@@ -1,0 +1,69 @@
+// Package paths is the layout of the data directory. Every component uses
+// it instead of joining paths itself, so the layout is the same with and
+// without plugin isolation:
+//
+//	<data>/                        root 0711 (isolated) or the core user 0700
+//	<data>/core/                   core 0700: everything the core writes
+//	<data>/core/smarthome.db*      core 0600
+//	<data>/core/secret.key         core 0600
+//	<data>/core/backups/           core 0700
+//	<data>/run/                    root 0711
+//	<data>/run/plugins/            core 0711: the core's plugin sockets
+//	<data>/run/plugins/<id>.sock   plugin 0600
+//	<data>/launcher/uids.json      root 0700/0600: plugin ID → UID
+//	<data>/plugins/                root 0711
+//	<data>/plugins/<id>/           plugin 0700: the plugin's data and HOME
+//
+// With isolation, <data>, run/, launcher/ and plugins/ belong to root, so
+// the core (which only owns core/ and run/plugins/) cannot rename or
+// replace the launcher's state. Without isolation everything belongs to
+// the user running smarthome.
+package paths
+
+import "path/filepath"
+
+// Layout is the data directory layout below Root (absolute).
+type Layout struct {
+	Root string
+}
+
+// New returns the layout of the data directory root.
+func New(root string) Layout { return Layout{Root: root} }
+
+// Core is the core's own directory.
+func (l Layout) Core() string { return filepath.Join(l.Root, "core") }
+
+// DB is the SQLite database.
+func (l Layout) DB() string { return filepath.Join(l.Core(), "smarthome.db") }
+
+// SecretKey is the key file of secrets.Box.
+func (l Layout) SecretKey() string { return filepath.Join(l.Core(), "secret.key") }
+
+// Backups holds the backups.
+func (l Layout) Backups() string { return filepath.Join(l.Core(), "backups") }
+
+// Run holds runtime files (root-owned with isolation).
+func (l Layout) Run() string { return filepath.Join(l.Root, "run") }
+
+// PluginSockets is the directory of the plugin sockets
+// (plugins.HostConfig.RunDir).
+func (l Layout) PluginSockets() string { return filepath.Join(l.Run(), "plugins") }
+
+// PluginSocket is the socket of plugin id.
+func (l Layout) PluginSocket(id string) string { return filepath.Join(l.PluginSockets(), id+".sock") }
+
+// Plugins is the parent of the plugins' data directories
+// (plugins.HostConfig.DataDir).
+func (l Layout) Plugins() string { return filepath.Join(l.Root, "plugins") }
+
+// PluginData is the data directory of plugin id.
+func (l Layout) PluginData(id string) string { return filepath.Join(l.Plugins(), id) }
+
+// Launcher is the launcher's private directory.
+func (l Layout) Launcher() string { return filepath.Join(l.Root, "launcher") }
+
+// LegacyFiles are core files at their pre-core/ location; serve refuses to
+// start while one exists.
+func (l Layout) LegacyFiles() []string {
+	return []string{filepath.Join(l.Root, "smarthome.db"), filepath.Join(l.Root, "secret.key")}
+}

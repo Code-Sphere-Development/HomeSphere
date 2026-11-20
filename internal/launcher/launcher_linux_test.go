@@ -19,9 +19,9 @@ import (
 
 const testCoreUID = 10000
 
-// rootEnv is a data directory laid out as the core leaves it before it
-// launches plugins: owned by the core UID, with the database, the key and
-// one listening socket per plugin.
+// rootEnv is a data directory laid out as serve leaves it before the core
+// launches plugins (PrepareDataDir), with the database, the key and one
+// listening socket per plugin, created as the core would.
 type rootEnv struct {
 	data  string
 	probe string
@@ -73,23 +73,17 @@ func newRootEnv(t *testing.T, ids ...string) *rootEnv {
 		t.Fatal(err)
 	}
 	e := &rootEnv{data: filepath.Join(base, "data"), probe: buildProbe(t, base)}
-	if err := os.Mkdir(e.data, 0o711); err != nil {
+	if err := PrepareDataDir(e.data, testCoreUID, testCoreUID); err != nil {
 		t.Fatal(err)
 	}
-	chownCore(t, e.data)
 	for _, f := range []string{"smarthome.db", "secret.key"} {
-		p := filepath.Join(e.data, f)
+		p := filepath.Join(e.data, "core", f)
 		if err := os.WriteFile(p, []byte("secret"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		chownCore(t, p)
 	}
 	run := filepath.Join(e.data, "run", "plugins")
-	if err := os.MkdirAll(run, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	chownCore(t, filepath.Dir(run))
-	chownCore(t, run)
 	for _, id := range ids {
 		p := filepath.Join(run, id+".sock")
 		lis, err := net.Listen("unix", p)
@@ -275,7 +269,7 @@ func TestPluginRunsAsOwnUID(t *testing.T) {
 func TestPluginCannotReadDatabaseOrKey(t *testing.T) {
 	e := newRootEnv(t, "alpha")
 	res := e.run(t, "alpha")
-	for _, key := range []string{"db", "key", "uids", "list_root"} {
+	for _, key := range []string{"db", "key", "uids", "list_root", "list_core"} {
 		if res[key] != "permission denied" {
 			t.Errorf("%s: %v, want permission denied", key, res[key])
 		}
@@ -419,9 +413,6 @@ func TestLauncherRefusesTamperedLayout(t *testing.T) {
 		if err := os.Mkdir(target, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Mkdir(filepath.Join(e.data, "plugins"), 0o711); err != nil {
-			t.Fatal(err)
-		}
 		if err := os.Symlink(target, filepath.Join(e.data, "plugins", "alpha")); err != nil {
 			t.Fatal(err)
 		}
@@ -441,14 +432,14 @@ func TestLauncherRefusesTamperedLayout(t *testing.T) {
 		e := newRootEnv(t, "alpha")
 		sock := filepath.Join(e.data, "run", "plugins", "alpha.sock")
 		os.Remove(sock)
-		if err := os.Symlink(filepath.Join(e.data, "secret.key"), sock); err != nil {
+		if err := os.Symlink(filepath.Join(e.data, "core", "secret.key"), sock); err != nil {
 			t.Fatal(err)
 		}
 		e.send(t, OpStart, "alpha")
 		if ev := e.event(t); ev.Event != EventError {
 			t.Fatalf("start: %+v, want error", ev)
 		}
-		fi, err := os.Stat(filepath.Join(e.data, "secret.key"))
+		fi, err := os.Stat(filepath.Join(e.data, "core", "secret.key"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -459,7 +450,6 @@ func TestLauncherRefusesTamperedLayout(t *testing.T) {
 	t.Run("launcher dir owned by the core", func(t *testing.T) {
 		needRoot(t)
 		data := t.TempDir()
-		chownCore(t, data)
 		dir := filepath.Join(data, "launcher")
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -470,8 +460,145 @@ func TestLauncherRefusesTamperedLayout(t *testing.T) {
 		chownCore(t, dir)
 		_, err := NewServer(Config{DataDir: data, CoreUID: testCoreUID, CoreGID: testCoreUID,
 			Resolve: func(string) (string, error) { return "", ErrUnknownPlugin }})
-		if err == nil {
-			t.Fatal("NewServer accepted a launcher directory the core owns")
+		if err == nil || !strings.Contains(err.Error(), "launcher is owned by uid") {
+			t.Fatalf("NewServer = %v, want refusal of a launcher directory the core owns", err)
 		}
 	})
+	t.Run("data dir owned by the core", func(t *testing.T) {
+		needRoot(t)
+		data := t.TempDir()
+		chownCore(t, data)
+		_, err := NewServer(Config{DataDir: data, CoreUID: testCoreUID, CoreGID: testCoreUID,
+			Resolve: func(string) (string, error) { return "", ErrUnknownPlugin }})
+		if err == nil || !strings.Contains(err.Error(), "not by root") {
+			t.Fatalf("NewServer = %v, want refusal of a data directory the core owns", err)
+		}
+	})
+}
+
+// mvAsCore renames as the core user, as a compromised core would.
+func mvAsCore(t *testing.T, from, to string) (string, error) {
+	t.Helper()
+	mv := exec.Command("/bin/mv", from, to)
+	mv.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: testCoreUID, Gid: testCoreUID, Groups: []uint32{}}}
+	out, err := mv.CombinedOutput()
+	return string(out), err
+}
+
+// TestCoreCannotMoveLauncherState: <data> belongs to root, so the core
+// cannot rename launcher/ and plugins/ away to reset the UID map and hand
+// a new plugin another plugin's UID.
+func TestCoreCannotMoveLauncherState(t *testing.T) {
+	e := newRootEnv(t, "alpha", "gamma")
+	ua := uidOf(t, e.run(t, "alpha"))
+	for _, name := range []string{"launcher", "plugins", "run", "core"} {
+		p := filepath.Join(e.data, name)
+		if out, err := mvAsCore(t, p, p+".old"); err == nil || !strings.Contains(out, "Permission denied") {
+			t.Fatalf("core moved %s: %v %s", name, err, out)
+		}
+	}
+	if out, err := mvAsCore(t, filepath.Join(e.data, "plugins", "alpha"), filepath.Join(e.data, "plugins", "gamma")); err == nil {
+		t.Fatalf("core moved a plugin directory: %s", out)
+	}
+	if ug := uidOf(t, e.run(t, "gamma")); ug == ua {
+		t.Fatalf("gamma got alpha's uid %d", ua)
+	}
+}
+
+func TestPrepareDataDir(t *testing.T) {
+	needRoot(t)
+	t.Run("layout", func(t *testing.T) {
+		data := filepath.Join(t.TempDir(), "data")
+		if err := os.MkdirAll(filepath.Join(data, "core", "backups"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(data, "core", "secret.key"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := PrepareDataDir(data, testCoreUID, testCoreUID); err != nil {
+			t.Fatal(err)
+		}
+		for rel, want := range map[string]struct {
+			uid  int
+			mode os.FileMode
+		}{
+			".":               {0, os.ModeDir | 0o711},
+			"core":            {testCoreUID, os.ModeDir | 0o700},
+			"core/backups":    {testCoreUID, os.ModeDir | 0o755},
+			"core/secret.key": {testCoreUID, 0o600},
+			"run":             {0, os.ModeDir | 0o711},
+			"run/plugins":     {testCoreUID, os.ModeDir | 0o711},
+		} {
+			fi, err := os.Lstat(filepath.Join(data, rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if uid := int(fi.Sys().(*syscall.Stat_t).Uid); uid != want.uid || fi.Mode() != want.mode {
+				t.Errorf("%s: uid %d mode %v, want uid %d mode %v", rel, uid, fi.Mode(), want.uid, want.mode)
+			}
+		}
+	})
+	for name, plant := range map[string]func(t *testing.T, data, victim string){
+		"symlinked data dir": nil,
+		"symlinked core": func(t *testing.T, data, victim string) {
+			if err := os.Symlink(filepath.Dir(victim), filepath.Join(data, "core")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"symlinked run": func(t *testing.T, data, victim string) {
+			if err := os.Symlink(filepath.Dir(victim), filepath.Join(data, "run")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"symlinked key": func(t *testing.T, data, victim string) {
+			mkdir(t, filepath.Join(data, "core"))
+			if err := os.Symlink(victim, filepath.Join(data, "core", "secret.key")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"hardlinked database": func(t *testing.T, data, victim string) {
+			mkdir(t, filepath.Join(data, "core"))
+			if err := os.Link(victim, filepath.Join(data, "core", "smarthome.db")); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			victimDir := filepath.Join(base, "victim")
+			mkdir(t, filepath.Join(victimDir, "plugins"))
+			victim := filepath.Join(victimDir, "file")
+			if err := os.WriteFile(victim, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			data := filepath.Join(base, "data")
+			if plant == nil {
+				if err := os.Symlink(victimDir, data); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				mkdir(t, data)
+				plant(t, data, victim)
+			}
+			if err := PrepareDataDir(data, testCoreUID, testCoreUID); err == nil {
+				t.Fatal("PrepareDataDir accepted the planted entry")
+			}
+			for _, p := range []string{victimDir, filepath.Join(victimDir, "plugins"), victim} {
+				fi, err := os.Lstat(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if uid := fi.Sys().(*syscall.Stat_t).Uid; uid != 0 {
+					t.Errorf("%s chowned to %d", p, uid)
+				}
+			}
+		})
+	}
+}
+
+func mkdir(t *testing.T, p string) {
+	t.Helper()
+	if err := os.MkdirAll(p, 0o700); err != nil {
+		t.Fatal(err)
+	}
 }

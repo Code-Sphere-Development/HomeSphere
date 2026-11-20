@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"golang.org/x/sys/unix"
+	"smarthome/internal/paths"
 )
 
 // Core user of an isolated installation (started as root, see
@@ -17,25 +17,44 @@ const (
 	coreGID = 10000
 )
 
-// hardenDataDir makes the data directory private to the core user: dir
-// itself gets mode (0700, or 0711 when plugins must traverse it) and
-// <data>/backups 0700. dir must be a real directory owned by the current
-// user.
-func hardenDataDir(dir string, mode os.FileMode) error {
-	if err := checkOwnDir(dir); err != nil {
+// refuseLegacyLayout stops serve while core files sit at their location
+// before the core/ subdirectory (no migration: nothing was deployed).
+func refuseLegacyLayout(l paths.Layout) error {
+	for _, p := range l.LegacyFiles() {
+		if _, err := os.Lstat(p); err == nil {
+			return fmt.Errorf("found %s at its old location; move it (and its -wal/-shm files) into %s", p, l.Core())
+		}
+	}
+	return nil
+}
+
+// prepareOwnDataDir is the data directory without isolation: a real
+// directory owned by the current user, mode 0700.
+func prepareOwnDataDir(l paths.Layout) error {
+	if err := os.MkdirAll(l.Root, 0o700); err != nil {
 		return err
 	}
-	if err := os.Chmod(dir, mode); err != nil {
-		return fmt.Errorf("data directory: %w", err)
-	}
-	backups := filepath.Join(dir, "backups")
-	if err := os.Mkdir(backups, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("backups directory: %w", err)
-	}
-	if err := checkOwnDir(backups); err != nil {
+	if err := checkOwnDir(l.Root); err != nil {
 		return err
 	}
-	return os.Chmod(backups, 0o700)
+	return os.Chmod(l.Root, 0o700)
+}
+
+// hardenCoreDir makes core/ and core/backups real directories of the
+// current user with mode 0700, creating them if missing.
+func hardenCoreDir(l paths.Layout) error {
+	for _, dir := range []string{l.Core(), l.Backups()} {
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		if err := checkOwnDir(dir); err != nil {
+			return err
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func checkOwnDir(dir string) error {
@@ -59,31 +78,6 @@ func hardenDBFiles(dbPath string) error {
 	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
 		if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("database file: %w", err)
-		}
-	}
-	return nil
-}
-
-// chownForCore hands the core's files, left by an earlier run as root, to
-// the core user before the core drops to it. It runs as root on a
-// directory the core controls, so it only touches direct entries, through
-// a descriptor of the data directory and without following symlinks.
-// run/ is not touched: the core creates it after dropping privileges (a
-// nested path would let a symlinked run/ redirect root's chown), and the
-// launcher's own entries (launcher/, plugins/) are left alone.
-func chownForCore(dataDir string) error {
-	fd, err := unix.Open(dataDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return fmt.Errorf("open data directory %s: %w", dataDir, err)
-	}
-	defer unix.Close(fd)
-	if err := unix.Fchown(fd, coreUID, coreGID); err != nil {
-		return fmt.Errorf("chown %s: %w", dataDir, err)
-	}
-	for _, name := range []string{"smarthome.db", "smarthome.db-wal", "smarthome.db-shm", "secret.key", "backups"} {
-		err := unix.Fchownat(fd, name, coreUID, coreGID, unix.AT_SYMLINK_NOFOLLOW)
-		if err != nil && !errors.Is(err, unix.ENOENT) {
-			return fmt.Errorf("chown %s: %w", filepath.Join(dataDir, name), err)
 		}
 	}
 	return nil

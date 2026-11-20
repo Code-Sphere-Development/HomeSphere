@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"smarthome/internal/paths"
 	"smarthome/internal/secrets"
 	"smarthome/internal/store"
 )
@@ -68,25 +69,21 @@ func serve(args []string) error {
 		return err
 	}
 	syscall.Umask(0o077) // everything the core creates is private
-	if err := os.MkdirAll(data, 0o700); err != nil {
+	layout := paths.New(data)
+	if err := refuseLegacyLayout(layout); err != nil {
 		return err
 	}
 	// As root on Linux this forks the launcher and drops to the core user;
 	// everything below runs (and creates files) as that user.
-	pl, err := startPluginLauncher(data, dirs, *dev)
+	pl, err := startPluginLauncher(layout, dirs, *dev)
 	if err != nil {
 		return err
 	}
 	defer pl.stop()
-	dataMode := os.FileMode(0o700)
-	if pl.isolated {
-		dataMode = 0o711 // plugins traverse to their own directory and socket
-	}
-	if err := hardenDataDir(data, dataMode); err != nil {
+	if err := hardenCoreDir(layout); err != nil {
 		return err
 	}
-	dbPath := filepath.Join(data, "smarthome.db")
-	db, err := store.Open(dbPath)
+	db, err := store.Open(layout.DB())
 	if err != nil {
 		return err
 	}
@@ -94,13 +91,15 @@ func serve(args []string) error {
 	if err := store.Migrate(db); err != nil {
 		return err
 	}
-	if err := hardenDBFiles(dbPath); err != nil {
+	if err := hardenDBFiles(layout.DB()); err != nil {
 		return err
 	}
-	if _, err := secrets.LoadOrCreate(filepath.Join(data, "secret.key")); err != nil {
+	if _, err := secrets.LoadOrCreate(layout.SecretKey()); err != nil {
 		return err
 	}
-	_ = pl.launcher // handed to plugins.NewHost once the host is wired into serve (Task 14)
+	// Handed to plugins.NewHost once the host is wired into serve (Task 14),
+	// with RunDir layout.PluginSockets() and DataDir layout.Plugins().
+	_ = pl.launcher
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/ping", func(w http.ResponseWriter, _ *http.Request) {

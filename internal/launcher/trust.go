@@ -14,7 +14,8 @@ import (
 // (exeRel, relative to the directory) must be owned by root and not
 // writable by group or others; every directory on the way from the plugin
 // directory to the executable as well. The executable may be a symlink
-// only to a file inside the plugin directory.
+// only to a file inside the plugin directory, and it must not have the
+// setuid or setgid bit.
 func TrustedExecutable(pluginDir, manifestName, exeRel string) (string, error) {
 	if err := checkRootOwned(pluginDir, true); err != nil {
 		return "", err
@@ -60,6 +61,9 @@ func checkRootOwned(path string, dir bool) error {
 	}
 	if !dir && !fi.Mode().IsRegular() {
 		return fmt.Errorf("launcher: %s is not a regular file (symlinks are not accepted here)", path)
+	}
+	if !dir && fi.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+		return fmt.Errorf("launcher: %s has the setuid or setgid bit", path)
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok || st.Uid != 0 || fi.Mode().Perm()&0o022 != 0 {

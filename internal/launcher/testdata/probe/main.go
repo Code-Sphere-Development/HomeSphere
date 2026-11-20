@@ -78,11 +78,13 @@ func main() {
 		}
 		res[key] = errText(err)
 	}
-	open("db", filepath.Join(root, "smarthome.db"))
-	open("key", filepath.Join(root, "secret.key"))
+	open("db", filepath.Join(root, "core", "smarthome.db"))
+	open("key", filepath.Join(root, "core", "secret.key"))
+	_, err := os.ReadDir(filepath.Join(root, "core"))
+	res["list_core"] = errText(err)
 	open("uids", filepath.Join(root, "launcher", "uids.json"))
 	open("other_data", filepath.Join(root, "plugins", other, "result.json"))
-	_, err := os.ReadDir(root)
+	_, err = os.ReadDir(root)
 	res["list_root"] = errText(err)
 	_, err = os.ReadDir(filepath.Join(root, "plugins"))
 	res["list_plugins"] = errText(err)

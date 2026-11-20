@@ -60,6 +60,8 @@ func TestTrustedExecutableAsRoot(t *testing.T) {
 	})
 	for name, tamper := range map[string]func(t *testing.T, dir string){
 		"writable executable": func(t *testing.T, dir string) { chmod(t, filepath.Join(dir, "bin", "run"), 0o777) },
+		"setuid executable":   func(t *testing.T, dir string) { chmod(t, filepath.Join(dir, "bin", "run"), 0o755|os.ModeSetuid) },
+		"setgid executable":   func(t *testing.T, dir string) { chmod(t, filepath.Join(dir, "bin", "run"), 0o755|os.ModeSetgid) },
 		"writable manifest":   func(t *testing.T, dir string) { chmod(t, filepath.Join(dir, "plugin.yaml"), 0o666) },
 		"writable dir":        func(t *testing.T, dir string) { chmod(t, dir, 0o777) },
 		"writable bin dir":    func(t *testing.T, dir string) { chmod(t, filepath.Join(dir, "bin"), 0o775) },

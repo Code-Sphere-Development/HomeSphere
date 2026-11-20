@@ -17,23 +17,16 @@
 // else. It exits, killing all plugins, when the core's end of the
 // socketpair closes.
 //
-// Layout under the data directory while isolation is on (core = the core
-// user, plugin = the plugin's own UID 20000+n):
+// The data directory layout is internal/paths. With isolation, <data>,
+// run/, launcher/ and plugins/ belong to root; the core owns only core/
+// and run/plugins/, so it cannot rename or replace the launcher's state.
 //
-//	<data>/                        core   0711  traversable, not listable
-//	<data>/smarthome.db*, secret.key core 0600
-//	<data>/launcher/uids.json      root   0700/0600  plugin ID → UID
-//	<data>/plugins/                root   0711  only the launcher creates entries
-//	<data>/plugins/<id>/           plugin 0700  the plugin's data and HOME
-//	<data>/run/plugins/            core   0711  the core listens here
-//	<data>/run/plugins/<id>.sock   plugin 0600  only this plugin can connect
-//
-// The core creates and listens on each socket; the launcher hands the
-// socket file to the plugin's UID before starting it. A listening socket
-// keeps accepting regardless of the file's owner, and connecting needs
-// write permission on the file, so no other plugin (and no other user)
-// can connect to it. The core can still remove and recreate it, since it
-// owns the directory.
+// The core creates and listens on each socket in run/plugins/; the
+// launcher hands the socket file to the plugin's UID before starting it.
+// A listening socket keeps accepting regardless of the file's owner, and
+// connecting needs write permission on the file, so no other plugin (and
+// no other user) can connect to it. The core can still remove and
+// recreate it, since it owns the directory.
 package launcher
 
 import (
@@ -42,7 +35,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"regexp"
 )
 
@@ -109,17 +101,3 @@ func DecodeRequest(line []byte) (Request, error) {
 	}
 	return r, nil
 }
-
-// RunDir is the directory of the plugin sockets under the data directory;
-// the core's plugins.HostConfig.RunDir must be this.
-func RunDir(dataDir string) string { return filepath.Join(dataDir, "run", "plugins") }
-
-// PluginsDir is the directory of the plugins' data directories; the core's
-// plugins.HostConfig.DataDir must be this.
-func PluginsDir(dataDir string) string { return filepath.Join(dataDir, "plugins") }
-
-// SocketPath is the socket of plugin id.
-func SocketPath(dataDir, id string) string { return filepath.Join(RunDir(dataDir), id+".sock") }
-
-// PluginDataDir is the data directory of plugin id.
-func PluginDataDir(dataDir, id string) string { return filepath.Join(PluginsDir(dataDir), id) }
