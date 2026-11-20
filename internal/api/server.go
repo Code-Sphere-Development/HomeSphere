@@ -131,6 +131,7 @@ func (s *server) apiRouter() http.Handler {
 			r.Get("/users/{id}/clients", s.adminListClients)
 			r.Delete("/users/{id}/clients/{clientID}", s.adminRevokeClient)
 			r.Post("/users/{id}/totp/reset", s.adminResetTOTP)
+			r.Post("/users/{id}/unlock", s.adminUnlock)
 			r.Get("/tokens", s.listTokens)
 			r.Post("/tokens", s.createToken)
 			r.Delete("/tokens/{id}", s.deleteToken)

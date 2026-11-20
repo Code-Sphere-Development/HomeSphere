@@ -44,7 +44,10 @@ var (
 	ErrInvalidCode     = errors.New("identity: invalid code")
 	ErrTOTPNotEnrolled = errors.New("identity: two-factor authentication not set up")
 	ErrTOTPNotPending  = errors.New("identity: no two-factor enrollment in progress")
-	errNoSecretBox     = errors.New("identity: secret box not configured")
+	// ErrTOTPAlreadyEnrolled: replacing a TOTP setup needs the current
+	// factor (a code or a recovery code).
+	ErrTOTPAlreadyEnrolled = errors.New("identity: two-factor authentication already set up")
+	errNoSecretBox         = errors.New("identity: secret box not configured")
 )
 
 // TOTPEnrollment is a started enrollment: the secret to enter into an
@@ -78,14 +81,29 @@ func (s *Service) MFAStatus(ctx context.Context, userID string) (MFAStatus, erro
 
 // BeginTOTP creates a new TOTP secret for the user and keeps it, sealed,
 // as pending until ConfirmTOTP. An existing confirmed secret stays valid
-// until then.
-func (s *Service) BeginTOTP(ctx context.Context, userID string) (TOTPEnrollment, error) {
+// until then. If the user is already enrolled, the current factor must be
+// given (code or recoveryCode, checked like VerifyMFA, counting toward the
+// lockout): otherwise ErrTOTPAlreadyEnrolled. A taken-over session alone
+// cannot replace the second factor.
+func (s *Service) BeginTOTP(ctx context.Context, userID, code, recoveryCode string) (TOTPEnrollment, error) {
 	if s.box == nil {
 		return TOTPEnrollment{}, errNoSecretBox
 	}
 	u, err := s.GetUser(ctx, userID)
 	if err != nil {
 		return TOTPEnrollment{}, err
+	}
+	st, err := s.MFAStatus(ctx, userID)
+	if err != nil {
+		return TOTPEnrollment{}, err
+	}
+	if st.Enrolled {
+		if code == "" && recoveryCode == "" {
+			return TOTPEnrollment{}, ErrTOTPAlreadyEnrolled
+		}
+		if err := s.VerifyMFA(ctx, userID, code, recoveryCode, CountFailures); err != nil {
+			return TOTPEnrollment{}, err
+		}
 	}
 	key, err := totp.Generate(totp.GenerateOpts{Issuer: TOTPIssuer, AccountName: u.Username,
 		Period: totpPeriod, Digits: totpDigits, Algorithm: totpAlgorithm})
@@ -152,9 +170,11 @@ func (s *Service) ConfirmTOTP(ctx context.Context, userID, code string) ([]strin
 // VerifyMFA checks the second factor of a login: a TOTP code, or else a
 // recovery code (used up on success). While the account is locked it
 // fails with ErrAccountLocked; a wrong code yields ErrInvalidCode and
-// counts toward the lockout (see RecordFailure, *LockoutTriggered). A TOTP
-// code is accepted at most once.
-func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode string) error {
+// counts toward the lockout (see RecordFailure, *LockoutTriggered) unless
+// counting is IgnoreFailures. A TOTP code is accepted at most once. A lock
+// triggered by a parallel attempt during the check wins over a correct
+// code, and then neither the TOTP step nor the recovery code is used up.
+func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode string, counting FailureCounting) error {
 	if s.box == nil {
 		return errNoSecretBox
 	}
@@ -174,21 +194,36 @@ func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode stri
 		return err
 	}
 	if recoveryCode != "" {
-		ok, err := s.useRecoveryCode(ctx, userID, recoveryCode)
+		id, err := s.matchRecoveryCode(ctx, userID, recoveryCode)
+		s.verified()
 		if err != nil {
 			return err
 		}
-		if !ok {
-			return s.failed(ctx, userID, FailureTOTP, ErrInvalidCode)
+		if id != "" {
+			if err := s.checkUnlocked(ctx, userID); err != nil {
+				return err
+			}
+			res, err := s.db.ExecContext(ctx, `UPDATE totp_recovery_codes SET used_at = ? WHERE id = ? AND used_at IS NULL`,
+				store.FormatTime(s.now()), id)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 1 {
+				return nil
+			} // 0: used concurrently
 		}
-		return nil
+		return s.failed(ctx, userID, FailureTOTP, ErrInvalidCode, counting)
 	}
 	secret, err := s.box.Open(sealed)
 	if err != nil {
 		return err
 	}
 	step, ok := matchTOTP(string(secret), code, s.now(), lastStep)
+	s.verified()
 	if ok {
+		if err := s.checkUnlocked(ctx, userID); err != nil {
+			return err
+		}
 		// Only a step after the last accepted one: concurrent use of the
 		// same code succeeds once.
 		res, err := s.db.ExecContext(ctx, `UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?`, step, userID, step)
@@ -199,7 +234,7 @@ func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode stri
 			return nil
 		}
 	}
-	return s.failed(ctx, userID, FailureTOTP, ErrInvalidCode)
+	return s.failed(ctx, userID, FailureTOTP, ErrInvalidCode, counting)
 }
 
 // matchTOTP checks code against secret at now ± totpSkew steps, skipping
@@ -330,16 +365,16 @@ func normalizeRecoveryCode(in string) (string, bool) {
 	return c[:4] + "-" + c[4:], true
 }
 
-// useRecoveryCode marks the matching unused recovery code as used; false
-// if none matches.
-func (s *Service) useRecoveryCode(ctx context.Context, userID, input string) (bool, error) {
+// matchRecoveryCode returns the ID of the user's unused recovery code
+// matching input; "" if none matches.
+func (s *Service) matchRecoveryCode(ctx context.Context, userID, input string) (string, error) {
 	code, ok := normalizeRecoveryCode(input)
 	if !ok {
-		return false, nil
+		return "", nil
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, code_hash FROM totp_recovery_codes WHERE user_id = ? AND used_at IS NULL ORDER BY id`, userID)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	type entry struct{ id, hash string }
 	var list []entry
@@ -347,27 +382,19 @@ func (s *Service) useRecoveryCode(ctx context.Context, userID, input string) (bo
 		var e entry
 		if err := rows.Scan(&e.id, &e.hash); err != nil {
 			rows.Close()
-			return false, err
+			return "", err
 		}
 		list = append(list, e)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return false, err
+		return "", err
 	}
 	rows.Close()
 	for _, e := range list {
-		ok, err := VerifyPassword(e.hash, code)
-		if err != nil || !ok {
-			continue
+		if ok, err := VerifyPassword(e.hash, code); err == nil && ok {
+			return e.id, nil
 		}
-		res, err := s.db.ExecContext(ctx, `UPDATE totp_recovery_codes SET used_at = ? WHERE id = ? AND used_at IS NULL`,
-			store.FormatTime(s.now()), e.id)
-		if err != nil {
-			return false, err
-		}
-		n, _ := res.RowsAffected()
-		return n == 1, nil // 0: used concurrently
 	}
-	return false, nil
+	return "", nil
 }

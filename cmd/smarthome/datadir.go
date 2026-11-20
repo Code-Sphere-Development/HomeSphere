@@ -72,6 +72,21 @@ func checkOwnDir(dir string) error {
 	return nil
 }
 
+// checkDBOwner refuses to open the database as a different user than its
+// owner (as root it would leave root-owned -wal/-shm files the core cannot
+// open).
+func checkDBOwner(dbPath string) error {
+	fi, err := os.Stat(dbPath)
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
+		return fmt.Errorf("%s is owned by uid %d; run this command as that user (e.g. docker exec -u %d …)",
+			dbPath, st.Uid, st.Uid)
+	}
+	return nil
+}
+
 // hardenDBFiles sets the database and its WAL files to 0600; missing
 // files are skipped.
 func hardenDBFiles(dbPath string) error {

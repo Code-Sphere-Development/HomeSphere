@@ -278,3 +278,41 @@ func TestWrongPINsLockAccount(t *testing.T) {
 		t.Fatalf("lockout not audited: %+v %v", list, err)
 	}
 }
+
+// TestUnlockOffline: the CLI recovery path unlocks an account directly in
+// the database (an administrator locked out of the web UI) and audits it
+// as the system.
+func TestUnlockOffline(t *testing.T) {
+	layout := paths.New(shortTempDir(t))
+	if err := Unlock(context.Background(), layout, "anna"); err == nil {
+		t.Fatal("unlock without database succeeded")
+	}
+	a, err := New(Config{Layout: layout, Launcher: plugins.ExecLauncher{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	u, err := a.identity.CreateUser(ctx, identity.NewUser{Username: "anna", Password: "korrekt-pferd-batterie", IsAdmin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := a.identity.RecordFailure(ctx, u.ID, identity.FailurePassword); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Unlock(ctx, layout, "nobody"); err == nil {
+		t.Fatal("unlock of unknown user succeeded")
+	}
+	if err := Unlock(ctx, layout, "anna"); err != nil {
+		t.Fatal(err)
+	}
+	if _, locked, err := a.identity.LockedUntil(ctx, u.ID); err != nil || locked {
+		t.Fatalf("still locked: %v", err)
+	}
+	list, _, err := a.audit.List(ctx, audit.Filter{})
+	if err != nil || len(list) == 0 || list[0].Action != "user.unlock" || list[0].ActorKind != "system" {
+		t.Fatalf("unlock not audited as system: %+v %v", list, err)
+	}
+	a.Close()
+}

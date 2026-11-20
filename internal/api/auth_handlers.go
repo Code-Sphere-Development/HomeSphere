@@ -121,6 +121,10 @@ func viewSession(u identity.User, mfa identity.MFAStatus, mfaPassed bool) sessio
 
 func (a *authInfo) auditActor() audit.Actor { return audit.ActorOf(a.actor, a.user.DisplayName) }
 
+// anonymousActor is an unauthenticated caller; name is what it claimed to
+// be (an attempted username), if anything.
+func anonymousActor(name string) audit.Actor { return audit.Actor{Kind: "anonymous", Name: name} }
+
 func userAuditActor(u identity.User) audit.Actor {
 	return audit.ActorOf(userActor(u), u.DisplayName)
 }
@@ -280,8 +284,8 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		invalidInput(w, "input too long")
 		return
 	}
-	u, err := s.deps.Identity.Authenticate(ctx, req.Username, req.Password)
-	anonymous := audit.Actor{Kind: "anonymous", Name: req.Username}
+	u, err := s.deps.Identity.Authenticate(ctx, req.Username, req.Password, s.failureCounting(r))
+	anonymous := anonymousActor(req.Username)
 	switch {
 	case errors.Is(err, identity.ErrAccountLocked):
 		s.record(ctx, securityEntry(anonymous, "auth.login_failed", "user", "", req.Username,

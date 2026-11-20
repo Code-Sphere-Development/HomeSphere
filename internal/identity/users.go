@@ -52,6 +52,10 @@ type Service struct {
 	now      func() time.Time // clock of sessions, clients, lockout, TOTP, tokens, invitations
 	settings *settings.Service
 	box      *secrets.Box
+
+	// afterVerify, if set, runs right after a slow credential check
+	// (tests: a lock triggered meanwhile).
+	afterVerify func()
 }
 
 // NewService creates the identity service. bus may be nil.
@@ -194,6 +198,19 @@ func (s *Service) GetUser(ctx context.Context, id string) (User, error) {
 		return User{}, err
 	}
 	return u, nil
+}
+
+// GetUserByUsername returns the user with that username (case-insensitive).
+func (s *Service) GetUserByUsername(ctx context.Context, username string) (User, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ?`, username).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, err
+	}
+	return s.GetUser(ctx, id)
 }
 
 // ListUsers returns all users sorted by display name, then username.
@@ -393,7 +410,11 @@ var dummyHash, _ = HashPassword("dummy-password-for-timing")
 // the account, the error also carries a *LockoutTriggered. Authenticate
 // does not reset the counter: the caller does that once the login is
 // complete (after the second factor, if any).
-func (s *Service) Authenticate(ctx context.Context, username, pw string) (User, error) {
+//
+// A lock triggered by a parallel attempt while the password was being
+// checked wins over a correct password (the lock is checked again).
+// counting IgnoreFailures leaves a wrong password uncounted.
+func (s *Service) Authenticate(ctx context.Context, username, pw string, counting FailureCounting) (User, error) {
 	var id, hash string
 	err := s.db.QueryRowContext(ctx, `SELECT id, password_hash FROM users WHERE username = ?`, username).Scan(&id, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -411,8 +432,12 @@ func (s *Service) Authenticate(ctx context.Context, username, pw string) (User, 
 		return User{}, err
 	}
 	ok, err := VerifyPassword(hash, pw)
+	s.verified()
 	if err != nil || !ok {
-		return User{}, s.failed(ctx, id, FailurePassword, ErrInvalidCredentials)
+		return User{}, s.failed(ctx, id, FailurePassword, ErrInvalidCredentials, counting)
+	}
+	if err := s.checkUnlocked(ctx, id); err != nil {
+		return User{}, err
 	}
 	u, err := s.GetUser(ctx, id)
 	if err != nil {

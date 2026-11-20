@@ -26,6 +26,11 @@ func main() {
 			slog.Error("serve failed", "err", err)
 			os.Exit(1)
 		}
+	case "unlock":
+		if err := unlock(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "unlock failed:", err)
+			os.Exit(1)
+		}
 	case "launcher":
 		if err := runLauncher(os.Args[2:]); err != nil {
 			slog.Error("launcher failed", "err", err)
@@ -39,7 +44,37 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: smarthome serve [--data-dir DIR] [--listen ADDR] [--plugin-dir DIR]... [--dev]")
+	fmt.Fprintln(os.Stderr, "       smarthome unlock [--data-dir DIR] USERNAME (lift an account lock, e.g. of the last admin)")
 	fmt.Fprintln(os.Stderr, "       smarthome launcher (started by serve; not for direct use)")
+}
+
+// unlock lifts the account lock of a user (app.Unlock). It must run as the
+// user owning the database, so that SQLite files it may create (-wal,
+// -shm) stay readable for the core.
+func unlock(args []string) error {
+	fs := flag.NewFlagSet("unlock", flag.ExitOnError)
+	dataDir := fs.String("data-dir", "./data", "data directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		usage()
+		return fmt.Errorf("exactly one username required")
+	}
+	data, err := filepath.Abs(*dataDir)
+	if err != nil {
+		return err
+	}
+	layout := paths.New(data)
+	if err := checkDBOwner(layout.DB()); err != nil {
+		return err
+	}
+	syscall.Umask(0o077)
+	if err := app.Unlock(context.Background(), layout, fs.Arg(0)); err != nil {
+		return err
+	}
+	fmt.Printf("account %q unlocked\n", fs.Arg(0))
+	return nil
 }
 
 func serve(args []string) error {

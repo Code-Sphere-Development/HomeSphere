@@ -2,9 +2,12 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -50,7 +53,7 @@ func (e *env) enrollTOTP(b *browser) string {
 func (e *env) enrollDirect(userID string, now time.Time) (string, []string) {
 	e.t.Helper()
 	ctx := context.Background()
-	en, err := e.ids.BeginTOTP(ctx, userID)
+	en, err := e.ids.BeginTOTP(ctx, userID, "", "")
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -308,16 +311,16 @@ func TestRateLimiterRefillAndBound(t *testing.T) {
 	l := newRateLimiter(func() time.Time { return now })
 	l.maxEntries = 3
 	for i := 0; i < 2; i++ {
-		if ok, _ := l.allow("1.1.1.1", 2); !ok {
+		if ok, _, _ := l.allow("1.1.1.1", 2); !ok {
 			t.Fatalf("attempt %d refused", i)
 		}
 	}
-	ok, wait := l.allow("1.1.1.1", 2)
+	ok, wait, _ := l.allow("1.1.1.1", 2)
 	if ok || wait <= 0 || wait > 30*time.Second {
 		t.Fatalf("third attempt: %v %v", ok, wait)
 	}
 	now = now.Add(30 * time.Second)
-	if ok, _ := l.allow("1.1.1.1", 2); !ok {
+	if ok, _, _ := l.allow("1.1.1.1", 2); !ok {
 		t.Fatal("not refilled after half a minute")
 	}
 	for _, ip := range []string{"2.2.2.2", "3.3.3.3", "4.4.4.4", "5.5.5.5"} {
@@ -575,5 +578,227 @@ func TestInviteSingleUseAndExpiry(t *testing.T) {
 	invs := list.body["invites"].([]any)
 	if len(invs) != 3 || invs[0].(map[string]any)["used_by"] == nil {
 		t.Fatalf("list (newest first): %s", list.raw)
+	}
+}
+
+func TestReplaceTOTPNeedsCurrentFactor(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.user("anna", pw, false)
+	b := e.browser()
+	b.login("anna", pw)
+	secret := e.enrollTOTP(b)
+	r := b.do("POST", "/api/v1/me/totp/begin", nil)
+	if r.status != http.StatusConflict || r.errCode() != "totp_already_enrolled" {
+		t.Fatalf("begin without factor: %d %s", r.status, r.raw)
+	}
+	if r := b.do("POST", "/api/v1/me/totp/begin", map[string]string{"code": "000000"}); r.status != 401 {
+		t.Fatalf("begin with wrong code: %d %s", r.status, r.raw)
+	}
+	r = b.do("POST", "/api/v1/me/totp/begin", map[string]string{"code": totpCode(t, secret, time.Now().Add(30*time.Second))})
+	if r.status != 200 || r.body["secret"] == secret {
+		t.Fatalf("begin with current code: %d %s", r.status, r.raw)
+	}
+	if !e.hasAudit("user.totp_begin", "ok") || !e.hasAudit("user.totp_begin", "invalid_credentials") ||
+		!e.hasAudit("user.totp_begin", "totp_already_enrolled") {
+		t.Fatal("begin attempts not audited")
+	}
+	if r := b.do("POST", "/api/v1/me/totp/confirm", map[string]string{"code": "000000"}); r.status != 401 {
+		t.Fatalf("confirm with wrong code: %d %s", r.status, r.raw)
+	}
+	if !e.hasAudit("user.totp_enroll", "invalid_credentials") {
+		t.Fatal("failed confirm not audited")
+	}
+}
+
+// TestInternalErrorDoesNotLogInviteToken: request logging uses the route
+// pattern, never the raw path with its secrets. Not parallel: it swaps
+// the default logger.
+func TestInternalErrorDoesNotLogInviteToken(t *testing.T) {
+	e := newEnv(t)
+	var buf syncBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	e.db.Close()
+	const token = "SECRETINVITETOKEN"
+	r := e.browser().do("GET", "/api/v1/auth/invite/"+token, nil)
+	if r.status != 500 {
+		t.Fatalf("closed db: %d %s", r.status, r.raw)
+	}
+	logged := buf.String()
+	if strings.Contains(logged, token) || !strings.Contains(logged, "/api/v1/auth/invite/{token}") {
+		t.Fatalf("log: %s", logged)
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func TestAdminUnlock(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a, _ := e.adminBrowser("admin")
+	anna := e.user("anna", pw, false)
+	ctx := context.Background()
+	for i := 0; i < 5; i++ {
+		if _, err := e.ids.RecordFailure(ctx, anna.ID, identity.FailurePassword); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := a.do("POST", "/api/v1/admin/users/"+anna.ID+"/unlock", nil); r.status != 204 {
+		t.Fatalf("unlock: %d %s", r.status, r.raw)
+	}
+	e.browser().login("anna", pw)
+	if r := a.do("POST", "/api/v1/admin/users/nope/unlock", nil); r.status != 404 {
+		t.Fatalf("unknown user: %d", r.status)
+	}
+	if !e.hasAudit("user.unlock", "ok") {
+		t.Fatal("unlock not audited")
+	}
+}
+
+// TestThrottledIPFailuresNotCounted: while the rate limit throttles a
+// client IP, its failed attempts do not count toward the account lock, so
+// one throttled address cannot keep an account locked.
+func TestThrottledIPFailuresNotCounted(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	anna := e.user("anna", pw, false)
+	if err := e.settings.Set(context.Background(), SettingLoginRatePerMinute, 3); err != nil {
+		t.Fatal(err)
+	}
+	b := e.browser()
+	wrong := func() result {
+		return b.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": "falsch"})
+	}
+	for i := 0; i < 3; i++ {
+		if r := wrong(); r.status != 401 {
+			t.Fatalf("attempt %d: %d", i+1, r.status)
+		}
+	}
+	if r := wrong(); r.status != http.StatusTooManyRequests {
+		t.Fatalf("4th attempt: %d", r.status)
+	}
+	if n := e.failures(anna.ID); n != 3 {
+		t.Fatalf("%d failures counted, want 3", n)
+	}
+	e.rateClock.add(20 * time.Second) // one attempt refilled, still throttled
+	if r := wrong(); r.status != 401 {
+		t.Fatalf("refilled attempt: %d %s", r.status, r.raw)
+	}
+	if n := e.failures(anna.ID); n != 3 {
+		t.Fatalf("throttled failure counted: %d", n)
+	}
+	e.rateClock.add(2 * time.Minute) // no longer throttled
+	if r := wrong(); r.status != 401 {
+		t.Fatalf("later attempt: %d", r.status)
+	}
+	if n := e.failures(anna.ID); n != 4 {
+		t.Fatalf("failure after throttling not counted: %d", n)
+	}
+	// Rate limit rejections are audited at most once per IP and minute.
+	n := 0
+	for _, a := range e.auditEntries() {
+		if a.Action == "auth.rate_limited" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d rate limit audit entries, want 1", n)
+	}
+}
+
+func TestRateLimitAuditedOncePerMinute(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	l := newRateLimiter(func() time.Time { return now })
+	l.allow("1.1.1.1", 1)
+	_, _, first := l.allow("1.1.1.1", 1)
+	_, _, second := l.allow("1.1.1.1", 1)
+	if !first || second {
+		t.Fatalf("first %v second %v", first, second)
+	}
+	now = now.Add(61 * time.Second)
+	l.allow("1.1.1.1", 1)
+	if _, _, again := l.allow("1.1.1.1", 1); !again {
+		t.Fatal("no audit after a minute")
+	}
+}
+
+func TestRateKeyIPv6Prefix(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.0.2.7":                 "192.0.2.7",
+		"2001:db8:1:2:aaaa::1":      "2001:db8:1:2::/64",
+		"2001:db8:1:2:bbbb:cccc::9": "2001:db8:1:2::/64",
+		"::ffff:192.0.2.7":          "192.0.2.7",
+		"not-an-ip":                 "not-an-ip",
+	} {
+		if got := rateKey(in); got != want {
+			t.Errorf("rateKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestInvalidInviteAcceptAudited(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	const token = "nosuchinvitetoken"
+	r := e.browser().do("POST", "/api/v1/auth/invite/"+token, map[string]string{"username": "x", "password": pw})
+	if r.status != http.StatusGone {
+		t.Fatalf("accept: %d %s", r.status, r.raw)
+	}
+	found := false
+	for _, a := range e.auditEntries() {
+		if a.Action == "invite.accept_failed" && a.Result == "invite_invalid" {
+			found = true
+			if raw, _ := json.Marshal(a); strings.Contains(string(raw), token) {
+				t.Fatalf("token in audit entry: %s", raw)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("failed accept not audited")
+	}
+}
+
+func TestTokenListShowsInvalidScope(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a, _ := e.adminBrowser("admin")
+	anna := e.user("anna", pw, false)
+	ctx := context.Background()
+	token, tok, err := e.ids.CreateToken(ctx, anna.ID, "kaputt", json.RawMessage(`{"read_only":true,"bogus":1}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.ids.CreateToken(ctx, anna.ID, "gut", json.RawMessage(`{}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	r := a.do("GET", "/api/v1/admin/tokens", nil)
+	if r.status != 200 {
+		t.Fatalf("list: %d %s", r.status, r.raw)
+	}
+	for _, v := range r.body["tokens"].([]any) {
+		m := v.(map[string]any)
+		if (m["id"] == tok.ID) != (m["scope_invalid"] == true) {
+			t.Fatalf("scope_invalid wrong: %s", r.raw)
+		}
+	}
+	if st := e.browser().do("GET", "/api/v1/auth/state", nil, "Authorization", "Bearer "+token); st.body["authenticated"] != false {
+		t.Fatalf("token with invalid scope accepted: %s", st.raw)
 	}
 }

@@ -30,8 +30,26 @@ const (
 	FailurePIN      = "pin"
 )
 
+// FailureCounting says whether a failed attempt counts toward the lockout.
+// The API passes IgnoreFailures for attempts from a client IP its rate
+// limit is currently throttling: such an address cannot keep an account
+// locked by trickling attempts.
+type FailureCounting bool
+
+// Values of FailureCounting.
+const (
+	CountFailures  FailureCounting = true
+	IgnoreFailures FailureCounting = false
+)
+
 // ErrAccountLocked is returned while an account is locked: no password,
 // TOTP or PIN is checked then. Existing sessions stay valid.
+//
+// Ways out of a lock (also for the last administrator): wait for
+// lockout_duration; another administrator calls
+// POST /api/v1/admin/users/{id}/unlock; or, with access to the server,
+// "smarthome unlock <username> --data-dir DIR" (app.Unlock), which opens
+// the database directly. All of them end in ResetFailures.
 var ErrAccountLocked = errors.New("identity: account locked")
 
 // LockoutTriggered reports that a failed attempt locked the account. It is
@@ -154,9 +172,13 @@ func (s *Service) RecordFailure(ctx context.Context, userID, kind string) (*Lock
 	return out, nil
 }
 
-// failed records a failed attempt and returns base, joined with the
-// *LockoutTriggered if the attempt locked the account.
-func (s *Service) failed(ctx context.Context, userID, kind string, base error) error {
+// failed records a failed attempt (unless counting is IgnoreFailures) and
+// returns base, joined with the *LockoutTriggered if the attempt locked
+// the account.
+func (s *Service) failed(ctx context.Context, userID, kind string, base error, counting FailureCounting) error {
+	if counting == IgnoreFailures {
+		return base
+	}
 	lt, err := s.RecordFailure(ctx, userID, kind)
 	if err != nil {
 		return err
@@ -167,8 +189,15 @@ func (s *Service) failed(ctx context.Context, userID, kind string, base error) e
 	return base
 }
 
+// verified runs the test hook after a slow credential check.
+func (s *Service) verified() {
+	if s.afterVerify != nil {
+		s.afterVerify()
+	}
+}
+
 // ResetFailures clears the account's failed attempts and any lock (after a
-// complete successful login).
+// complete successful login, or to unlock the account).
 func (s *Service) ResetFailures(ctx context.Context, userID string) error {
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM auth_failures WHERE user_id = ?`, userID); err != nil {
