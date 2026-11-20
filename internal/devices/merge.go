@@ -30,6 +30,17 @@ type Suggestion struct {
 	CreatedAt                    time.Time
 }
 
+// ReducedAccess is a user who has less access to a moved capability after a
+// merge than before (see policy.PreserveOnMoveTx).
+type ReducedAccess = policy.ReducedAccess
+
+// MergeResult reports the outcome of a merge. ReducedAccess lists the users
+// whose previous rights could not be reproduced without granting more; the
+// administrator should review them.
+type MergeResult struct {
+	ReducedAccess []ReducedAccess
+}
+
 // MergeHook is told about a merge after it was committed.
 type MergeHook func(ctx context.Context, fromID, intoID string) error
 
@@ -58,16 +69,27 @@ func (r *Registry) runMergeHooks(ctx context.Context, fromID, intoID string) {
 // rights stay exactly as they were: grants that reached a moved capability
 // through fromID or its area are rewritten into capability grants (see
 // policy.Store.PreserveOnMoveTx), then the grants on fromID are deleted.
-func (r *Registry) MergeDevices(ctx context.Context, intoID, fromID string) error {
+// Where the old rights cannot be reproduced without granting anyone more,
+// access is reduced instead; those users are returned and logged.
+func (r *Registry) MergeDevices(ctx context.Context, intoID, fromID string) (MergeResult, error) {
 	eff := newEffects()
 	if err := r.db.Tx(ctx, func(tx *sql.Tx) error {
 		return r.mergeTx(ctx, tx, intoID, fromID, eff)
 	}); err != nil {
-		return err
+		return MergeResult{}, err
 	}
 	r.publish(eff)
+	logReduced("merge", eff.reduced)
 	r.runMergeHooks(ctx, fromID, intoID)
-	return nil
+	return MergeResult{ReducedAccess: eff.reduced}, nil
+}
+
+// logReduced records reduced access after a committed move.
+func logReduced(op string, reduced []ReducedAccess) {
+	for _, ra := range reduced {
+		slog.Warn("devices: access reduced by "+op, "user", ra.UserID, "capability", ra.CapabilityID,
+			"before", int(ra.Before), "after", int(ra.After))
+	}
 }
 
 type devPlace struct{ id, areaID string }
@@ -132,11 +154,12 @@ func (r *Registry) moveCapabilitiesTx(ctx context.Context, tx *sql.Tx, capIDs []
 			To:   policy.CapRef{CapabilityID: c, DeviceID: to.id, AreaID: to.areaID},
 		}
 	}
-	n, err := r.grants.PreserveOnMoveTx(ctx, tx, moves, time.Now())
+	n, reduced, err := r.grants.PreserveOnMoveTx(ctx, tx, moves, time.Now())
 	if err != nil {
 		return err
 	}
 	eff.grants += n
+	eff.reduced = append(eff.reduced, reduced...)
 	for _, c := range capIDs {
 		if _, err := tx.ExecContext(ctx, `UPDATE capabilities SET device_id = ?,
 			position = (SELECT COALESCE(MAX(position)+1, 0) FROM capabilities WHERE device_id = ?) WHERE id = ?`,
@@ -198,6 +221,7 @@ func (r *Registry) AssignCapability(ctx context.Context, capabilityID, deviceID 
 		return err
 	}
 	r.publish(eff)
+	logReduced("assign", eff.reduced)
 	return nil
 }
 
@@ -230,6 +254,7 @@ func (r *Registry) SplitCapability(ctx context.Context, capabilityID string) (st
 		return "", err
 	}
 	r.publish(eff)
+	logReduced("split", eff.reduced)
 	return newID, nil
 }
 
@@ -270,8 +295,9 @@ func suggestionStatus(ctx context.Context, tx *sql.Tx, id string) (SuggestionSta
 }
 
 // AcceptSuggestion merges the two devices of an open suggestion: the device
-// created later is merged into the older one.
-func (r *Registry) AcceptSuggestion(ctx context.Context, id string) error {
+// created later is merged into the older one. The result is that of
+// MergeDevices.
+func (r *Registry) AcceptSuggestion(ctx context.Context, id string) (MergeResult, error) {
 	eff := newEffects()
 	var intoID, fromID string
 	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
@@ -296,11 +322,12 @@ func (r *Registry) AcceptSuggestion(ctx context.Context, id string) error {
 		return r.mergeTx(ctx, tx, intoID, fromID, eff)
 	})
 	if err != nil {
-		return err
+		return MergeResult{}, err
 	}
 	r.publish(eff)
+	logReduced("merge", eff.reduced)
 	r.runMergeHooks(ctx, fromID, intoID)
-	return nil
+	return MergeResult{ReducedAccess: eff.reduced}, nil
 }
 
 // RejectSuggestion marks a suggestion rejected; the pair is never suggested

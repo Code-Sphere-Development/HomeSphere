@@ -169,7 +169,7 @@ func TestRejectedSuggestionNeverReturns(t *testing.T) {
 	if n := f.count(t, `SELECT COUNT(*) FROM merge_suggestions WHERE status='rejected'`); n != 1 {
 		t.Fatalf("rejected rows = %d", n)
 	}
-	if err := f.reg.AcceptSuggestion(ctx, sugs[0].ID); !errors.Is(err, ErrInvalid) {
+	if _, err := f.reg.AcceptSuggestion(ctx, sugs[0].ID); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("accept rejected: %v", err)
 	}
 	if err := f.reg.RejectSuggestion(ctx, "nope"); !errors.Is(err, ErrNotFound) {
@@ -318,9 +318,9 @@ func TestUpsertUpdatesPluginFieldsKeepsAdminFields(t *testing.T) {
 	ch, cancel := f.bus.Subscribe(8, events.KindDeviceChanged)
 	defer cancel()
 	f.upsert(t, "hass", PluginDevice{ExternalID: "a", Name: "A2", Capabilities: []PluginCapability{
-		{ExternalID: "a.1", Key: "lock", Name: "Strom", Type: CapLock, ConfirmsState: true, Attributes: map[string]any{"x": 1.0}}}})
+		{ExternalID: "a.1", Key: "relay", Name: "Strom", Type: CapSwitch, ConfirmsState: true, Attributes: map[string]any{"x": 1.0}}}})
 	got := f.capOf(t, "hass", "a.1")
-	if got.ID != c.ID || got.Name != name || got.Type != CapLock || got.Key != "lock" || !got.ConfirmsState ||
+	if got.ID != c.ID || got.Name != name || got.Type != CapSwitch || got.Key != "relay" || !got.ConfirmsState ||
 		string(got.Attributes) != `{"x":1}` {
 		t.Fatalf("updated %+v attrs %s", got, got.Attributes)
 	}
@@ -349,5 +349,129 @@ func TestUpsertValidation(t *testing.T) {
 	}
 	if n := f.count(t, `SELECT COUNT(*) FROM devices`); n != 0 {
 		t.Fatalf("invalid input created %d devices", n)
+	}
+}
+
+// TestTypeChangeReplacesCapability: "ein Schloss ist ein Schloss". A plugin
+// cannot turn a switch into a lock that keeps the switch's settings.
+func TestTypeChangeReplacesCapability(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	u := f.user(t, "anna", false)
+	f.upsert(t, "hass", PluginDevice{ExternalID: "a", Name: "A", Capabilities: []PluginCapability{sw("a.1")}})
+	old := f.capOf(t, "hass", "a.1")
+	f.grant(t, u, policy.TargetCapability, old.ID, policy.LevelControl)
+	if old.SecurityRelevant {
+		t.Fatal("switch must not be security relevant")
+	}
+	f.upsert(t, "hass", PluginDevice{ExternalID: "a", Name: "A", Capabilities: []PluginCapability{
+		{ExternalID: "a.1", Key: "lock", Name: "Tür", Type: CapLock}}})
+	got := f.capOf(t, "hass", "a.1")
+	if got.ID == old.ID || got.Type != CapLock || !got.SecurityRelevant || got.DeviceID != old.DeviceID {
+		t.Fatalf("after type change %+v (old %s)", got, old.ID)
+	}
+	if _, err := f.reg.GetCapability(ctx, old.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("old capability survived: %v", err)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM grants`); n != 0 {
+		t.Fatal("grant of the old capability survived")
+	}
+	// The database refuses to change a type in place.
+	if _, err := f.db.Exec(`UPDATE capabilities SET type = 'switch' WHERE id = ?`, got.ID); err == nil {
+		t.Fatal("type changed in place")
+	}
+}
+
+func TestLockIsAlwaysSecurityRelevant(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.upsert(t, "hass", PluginDevice{ExternalID: "a", Name: "A", Capabilities: []PluginCapability{
+		{ExternalID: "a.1", Key: "lock", Type: CapLock}, {ExternalID: "a.2", Key: "cam", Type: CapCamera},
+		{ExternalID: "a.3", Key: "alarm", Type: CapAlarm}, sw("a.4")}})
+	no := false
+	for _, ext := range []string{"a.1", "a.2", "a.3"} {
+		c := f.capOf(t, "hass", ext)
+		if !c.SecurityRelevant {
+			t.Fatalf("%s not security relevant", c.Type)
+		}
+		if err := f.reg.UpdateCapability(ctx, c.ID, CapabilityPatch{SecurityRelevant: &no}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%s: want ErrInvalid, got %v", c.Type, err)
+		}
+		if _, err := f.db.Exec(`UPDATE capabilities SET security_relevant = 0 WHERE id = ?`, c.ID); err == nil {
+			t.Fatalf("%s: database allowed security_relevant = 0", c.Type)
+		}
+	}
+	s := f.capOf(t, "hass", "a.4")
+	if err := f.reg.UpdateCapability(ctx, s.ID, CapabilityPatch{SecurityRelevant: &no}); err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+}
+
+func TestWellFormedIdentifiers(t *testing.T) {
+	cases := []struct {
+		id   Identifier
+		want bool
+	}{
+		{Identifier{IDMAC, "aabbccddeeff"}, true},
+		{Identifier{IDMAC, "aabbccddee"}, false},
+		{Identifier{IDMAC, "zzbbccddeeff"}, false},
+		{Identifier{IDIEEE, "00178801ab12cd34"}, true},
+		{Identifier{IDIEEE, "00178801ab"}, false},
+		{Identifier{IDSerial, "1234"}, true},
+		{Identifier{IDSerial, "123"}, false},
+		{Identifier{IDMatter, "x"}, true},
+		{Identifier{IDName, "lampe"}, true},
+	}
+	for _, c := range cases {
+		if got := wellFormed(c.id); got != c.want {
+			t.Errorf("wellFormed(%+v) = %v", c.id, got)
+		}
+	}
+}
+
+// TestMalformedIdentifiersAreDroppedNotMerged: a plugin reporting junk
+// identifiers gets its device, but nothing is matched on them.
+func TestMalformedIdentifiersAreDroppedNotMerged(t *testing.T) {
+	f := newFixture(t)
+	junk := []Identifier{{Kind: "mac", Value: "00:00:00"}, {Kind: "serial", Value: "0"}, {Kind: "ieee", Value: "unknown"}}
+	f.upsert(t, "hass", PluginDevice{ExternalID: "a", Name: "A", Identifiers: junk, Capabilities: []PluginCapability{sw("a.1")}})
+	f.upsert(t, "fritz", PluginDevice{ExternalID: "b", Name: "B", Identifiers: junk, Capabilities: []PluginCapability{sw("b.1")}})
+	if f.deviceOf(t, "hass", "a") == f.deviceOf(t, "fritz", "b") {
+		t.Fatal("merged on malformed identifiers")
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM device_identifiers`); n != 0 {
+		t.Fatalf("%d malformed identifiers stored", n)
+	}
+}
+
+// TestAmbiguousStrongIdentifierOnlySuggests: two devices of another plugin
+// share the MAC, so a third report must not pick one of them by itself.
+func TestAmbiguousStrongIdentifierOnlySuggests(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	mac := []Identifier{{Kind: "mac", Value: "aa:bb:cc:dd:ee:ff"}}
+	f.upsert(t, "hass", PluginDevice{ExternalID: "a", Name: "A", Identifiers: mac, Capabilities: []PluginCapability{sw("a.1")}})
+	f.upsert(t, "hass", PluginDevice{ExternalID: "b", Name: "B", Identifiers: mac, Capabilities: []PluginCapability{sw("b.1")}})
+	f.upsert(t, "fritz", PluginDevice{ExternalID: "c", Name: "C", Identifiers: mac, Capabilities: []PluginCapability{sw("c.1")}})
+	da, db, dc := f.deviceOf(t, "hass", "a"), f.deviceOf(t, "hass", "b"), f.deviceOf(t, "fritz", "c")
+	if dc == da || dc == db {
+		t.Fatal("ambiguous strong identifier merged automatically")
+	}
+	sugs, err := f.reg.ListSuggestions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pairs := map[[2]string]string{}
+	for _, s := range sugs {
+		pairs[[2]string{s.DeviceA, s.DeviceB}] = s.Reason
+	}
+	for _, other := range []string{da, db} {
+		k := [2]string{min(dc, other), max(dc, other)}
+		if pairs[k] != "mac" {
+			t.Fatalf("no mac suggestion for %v: %+v", k, sugs)
+		}
+	}
+	if len(sugs) != 2 {
+		t.Fatalf("suggestions %+v", sugs)
 	}
 }

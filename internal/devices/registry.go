@@ -207,13 +207,24 @@ func queryStrings(ctx context.Context, tx *sql.Tx, q string, args ...any) ([]str
 	return out, rows.Err()
 }
 
-// UpdateCapability changes the administrator-editable settings of a capability.
+// UpdateCapability changes the administrator-editable settings of a
+// capability. Lock, alarm and camera capabilities cannot be made non-security
+// relevant (ErrInvalid); the database enforces this too.
 func (r *Registry) UpdateCapability(ctx context.Context, id string, p CapabilityPatch) error {
 	if p.Name != nil && strings.TrimSpace(*p.Name) == "" {
 		return fmt.Errorf("%w: name required", ErrInvalid)
 	}
 	if p.StaleAfter != nil && *p.StaleAfter < 0 {
 		return fmt.Errorf("%w: negative stale_after", ErrInvalid)
+	}
+	if p.SecurityRelevant != nil && !*p.SecurityRelevant {
+		c, err := r.GetCapability(ctx, id)
+		if err != nil {
+			return err
+		}
+		if DefaultSecurityRelevant(c.Type) {
+			return fmt.Errorf("%w: %s capabilities are always security relevant", ErrInvalid, c.Type)
+		}
 	}
 	if p.OfflineWindows != nil {
 		var arr []json.RawMessage

@@ -98,7 +98,8 @@ func Commands(t CapType) []CommandSpec {
 }
 
 // DefaultSecurityRelevant says whether capabilities of type t are security
-// relevant unless configured otherwise.
+// relevant by default. For these types (lock, alarm, camera) it is not a
+// default but a rule: they are always security relevant.
 func DefaultSecurityRelevant(t CapType) bool {
 	switch t {
 	case CapLock, CapAlarm, CapCamera:

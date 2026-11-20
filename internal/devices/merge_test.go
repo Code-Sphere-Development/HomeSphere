@@ -113,8 +113,12 @@ func TestMergePreservesEffectiveRights(t *testing.T) {
 	pc, cancel := f.bus.Subscribe(8, events.KindPolicyChanged)
 	defer cancel()
 
-	if err := f.reg.MergeDevices(ctx, into, from); err != nil {
+	res, err := f.reg.MergeDevices(ctx, into, from)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(res.ReducedAccess) != 0 {
+		t.Fatalf("fixture without tier conflicts reduced access: %+v", res.ReducedAccess)
 	}
 	after := f.levels(t, actors)
 	if len(after) != len(before) {
@@ -154,7 +158,7 @@ func TestMergeMovesSourcesAndPinsCapabilities(t *testing.T) {
 		calls = append(calls, [2]string{fromID, intoID})
 		return errors.New("hook failure is logged, not returned")
 	})
-	if err := f.reg.MergeDevices(ctx, into, from); err != nil {
+	if _, err := f.reg.MergeDevices(ctx, into, from); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 1 || calls[0] != [2]string{from, into} {
@@ -175,7 +179,7 @@ func TestMergeMovesSourcesAndPinsCapabilities(t *testing.T) {
 		t.Fatalf("new capability on %s", c.DeviceID)
 	}
 	for _, tc := range []struct{ into, from string }{{into, into}, {into, "nope"}, {"nope", into}} {
-		if err := f.reg.MergeDevices(ctx, tc.into, tc.from); err == nil {
+		if _, err := f.reg.MergeDevices(ctx, tc.into, tc.from); err == nil {
 			t.Errorf("merge %v: want error", tc)
 		}
 	}
@@ -206,13 +210,13 @@ func TestAcceptSuggestionMerges(t *testing.T) {
 			}
 		}
 	}
-	if err := f.reg.AcceptSuggestion(ctx, pick.ID); err != nil {
+	if _, err := f.reg.AcceptSuggestion(ctx, pick.ID); err != nil {
 		t.Fatal(err)
 	}
 	if f.deviceOf(t, "hass", "a") != f.deviceOf(t, "fritz", "b") {
 		t.Fatal("accept did not merge")
 	}
-	if err := f.reg.AcceptSuggestion(ctx, pick.ID); !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrInvalid) {
+	if _, err := f.reg.AcceptSuggestion(ctx, pick.ID); !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrInvalid) {
 		t.Fatalf("second accept: %v", err)
 	}
 }
@@ -251,5 +255,45 @@ func TestSplitCapabilityCreatesDevice(t *testing.T) {
 	}
 	if _, err := f.reg.SplitCapability(ctx, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("split unknown: %v", err)
+	}
+}
+
+// TestMergeNeverTurnsRoleRightsIntoPersonalGrants: role R has Control via
+// the merged device, user U only View via its area; areas differ. The merge
+// may reduce U (reported), but after U leaves R it must not keep Control.
+func TestMergeNeverTurnsRoleRightsIntoPersonalGrants(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	a1 := f.area(t, "Flur")
+	f.area(t, "Büro")
+	f.upsert(t, "hass", PluginDevice{ExternalID: "from", Name: "Von", SuggestedArea: "Flur", Capabilities: []PluginCapability{sw("from.1")}})
+	f.upsert(t, "fritz", PluginDevice{ExternalID: "into", Name: "Nach", SuggestedArea: "Büro", Capabilities: []PluginCapability{sw("into.1")}})
+	from, into := f.deviceOf(t, "hass", "from"), f.deviceOf(t, "fritz", "into")
+	c := f.capOf(t, "hass", "from.1").ID
+	u := f.user(t, "ulla", false)
+	r := f.role(t, "r")
+	f.setRoles(t, u, r)
+	f.roleGrant(t, r, policy.TargetDevice, from, policy.LevelControl, nil)
+	f.grant(t, u, policy.TargetArea, a1.ID, policy.LevelView)
+
+	res, err := f.reg.MergeDevices(ctx, into, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ReducedAccess{UserID: u.UserID, CapabilityID: c, Before: policy.LevelControl, After: policy.LevelView}
+	if len(res.ReducedAccess) != 1 || res.ReducedAccess[0] != want {
+		t.Fatalf("reduced %+v, want %+v", res.ReducedAccess, want)
+	}
+	d, _ := f.reg.GetDevice(ctx, into)
+	ref := policy.CapRef{CapabilityID: c, DeviceID: into, AreaID: d.AreaID}
+	if l, _ := f.eng.Level(ctx, u, ref); l != policy.LevelView {
+		t.Fatalf("after merge %d, want View", l)
+	}
+	f.setRoles(t, u)
+	if l, _ := f.eng.Level(ctx, u, ref); l > policy.LevelView {
+		t.Fatalf("after leaving the role U keeps %d (more than its own View)", l)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM grants WHERE user_id = ? AND level > 1`, u.UserID); n != 0 {
+		t.Fatalf("%d personal grants above View", n)
 	}
 }
