@@ -38,9 +38,14 @@ const (
 
 // RegisterSettings declares the settings of the plugins package.
 func RegisterSettings(s *settings.Service) {
-	s.Register(SettingCommandTimeout, defaultCommandTimeout)
-	s.Register(SettingStartTimeout, defaultStartTimeout)
-	s.Register(SettingLocale, defaultLocale)
+	s.Register(SettingCommandTimeout, defaultCommandTimeout, settings.Positive)
+	s.Register(SettingStartTimeout, defaultStartTimeout, settings.Positive)
+	s.Register(SettingLocale, defaultLocale, func(v any) error {
+		if l, _ := v.(string); l != "de" && l != "en" {
+			return errors.New("must be de or en")
+		}
+		return nil
+	})
 }
 
 // Masked replaces secret values in GetConfig; passed to SetConfig it keeps

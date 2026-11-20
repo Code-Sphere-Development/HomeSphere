@@ -4,25 +4,63 @@
 package settings
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"sort"
 	"sync"
 	"time"
 
 	"smarthome/internal/store"
 )
 
-// ErrUnknownKey is returned for keys that were never registered.
-var ErrUnknownKey = errors.New("settings: unknown key")
+// Errors of the settings registry.
+var (
+	// ErrUnknownKey is returned for keys that were never registered.
+	ErrUnknownKey = errors.New("settings: unknown key")
+	// ErrInvalidValue is returned by SetJSON and Check for a value that does
+	// not have the type of the key's default or fails its validator.
+	ErrInvalidValue = errors.New("settings: invalid value")
+)
+
+// Validator checks a decoded value (of the default's type) of a setting.
+type Validator func(v any) error
+
+// Positive is a Validator for integer and duration settings: the value must
+// be greater than zero.
+func Positive(v any) error {
+	switch x := v.(type) {
+	case int:
+		if x > 0 {
+			return nil
+		}
+	case time.Duration:
+		if x > 0 {
+			return nil
+		}
+	default:
+		return fmt.Errorf("unsupported type %T", v)
+	}
+	return errors.New("must be greater than zero")
+}
+
+// def is a registered key: its JSON-encoded default, the default's type
+// (new values must decode into it) and optional validators.
+type def struct {
+	raw        json.RawMessage
+	typ        reflect.Type
+	validators []Validator
+}
 
 // Service is the settings registry and accessor.
 type Service struct {
 	db    *store.DB
 	mu    sync.RWMutex
-	defs  map[string]json.RawMessage // JSON-encoded defaults
+	defs  map[string]def
 	cache map[string]json.RawMessage // JSON-encoded stored values
 }
 
@@ -30,28 +68,88 @@ type Service struct {
 func New(db *store.DB) *Service {
 	return &Service{
 		db:    db,
-		defs:  map[string]json.RawMessage{},
+		defs:  map[string]def{},
 		cache: map[string]json.RawMessage{},
 	}
 }
 
-// Register declares a known key with its typed default. It panics if the
-// default cannot be JSON-encoded (programming error).
-func (s *Service) Register(key string, def any) {
-	b, err := json.Marshal(def)
+// Register declares a known key with its typed default. Values set
+// through SetJSON must decode into the default's type and pass the
+// validators. It panics if the default cannot be JSON-encoded (programming
+// error).
+func (s *Service) Register(key string, defValue any, validators ...Validator) {
+	b, err := json.Marshal(defValue)
 	if err != nil {
 		panic(fmt.Sprintf("settings: default for %q not encodable: %v", key, err))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.defs[key] = b
+	s.defs[key] = def{raw: b, typ: reflect.TypeOf(defValue), validators: validators}
 	delete(s.cache, key)
+}
+
+// Keys returns all registered keys, sorted.
+func (s *Service) Keys() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]string, 0, len(s.defs))
+	for k := range s.defs {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Check reports whether raw is an acceptable value for key: ErrUnknownKey
+// for unregistered keys, ErrInvalidValue (with the reason) if raw is not
+// exactly of the default's type (no unknown fields, no null, no fraction
+// for an integer) or a validator rejects it.
+func (s *Service) Check(key string, raw json.RawMessage) error {
+	s.mu.RLock()
+	d, known := s.defs[key]
+	s.mu.RUnlock()
+	if !known {
+		return fmt.Errorf("%w: %s", ErrUnknownKey, key)
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return fmt.Errorf("%w: %s: null", ErrInvalidValue, key)
+	}
+	ptr := reflect.New(d.typ)
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(ptr.Interface()); err != nil || dec.More() {
+		return fmt.Errorf("%w: %s: want %s", ErrInvalidValue, key, d.typ)
+	}
+	v := ptr.Elem().Interface()
+	for _, validate := range d.validators {
+		if err := validate(v); err != nil {
+			return fmt.Errorf("%w: %s: %v", ErrInvalidValue, key, err)
+		}
+	}
+	return nil
+}
+
+// SetJSON stores raw for key after Check.
+func (s *Service) SetJSON(ctx context.Context, key string, raw json.RawMessage) error {
+	if err := s.Check(key, raw); err != nil {
+		return err
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, raw); err != nil {
+		return fmt.Errorf("%w: %s", ErrInvalidValue, key)
+	}
+	return s.setRaw(ctx, key, compact.Bytes())
+}
+
+// GetRaw returns the JSON value of key (the default if unset).
+func (s *Service) GetRaw(ctx context.Context, key string) (json.RawMessage, error) {
+	return s.raw(ctx, key)
 }
 
 // raw returns the stored value for key, falling back to the default.
 func (s *Service) raw(ctx context.Context, key string) (json.RawMessage, error) {
 	s.mu.RLock()
-	def, known := s.defs[key]
+	d, known := s.defs[key]
 	v, cached := s.cache[key]
 	s.mu.RUnlock()
 	if !known {
@@ -71,7 +169,7 @@ func (s *Service) raw(ctx context.Context, key string) (json.RawMessage, error) 
 	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&stored)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		v = def
+		v = d.raw
 	case err != nil:
 		return nil, err
 	default:
@@ -124,6 +222,11 @@ func (s *Service) Set(ctx context.Context, key string, value any) error {
 	if err != nil {
 		return fmt.Errorf("settings: encode %q: %w", key, err)
 	}
+	return s.setRaw(ctx, key, b)
+}
+
+// setRaw persists the JSON value b for a registered key.
+func (s *Service) setRaw(ctx context.Context, key string, b json.RawMessage) error {
 	// Hold the lock across DB write and cache update so DB and cache cannot
 	// diverge under concurrent Sets or a concurrent cache-miss load.
 	s.mu.Lock()

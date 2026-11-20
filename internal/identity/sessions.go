@@ -31,11 +31,11 @@ const (
 
 // RegisterSettings declares the settings of the identity package.
 func RegisterSettings(s *settings.Service) {
-	s.Register(SettingSessionLifetime, DefaultSessionLifetime)
-	s.Register(SettingPasswordMinLength, DefaultPasswordMinLength)
-	s.Register(SettingLockoutThreshold, DefaultLockoutThreshold)
-	s.Register(SettingLockoutWindow, DefaultLockoutWindow)
-	s.Register(SettingLockoutDuration, DefaultLockoutDuration)
+	s.Register(SettingSessionLifetime, DefaultSessionLifetime, settings.Positive)
+	s.Register(SettingPasswordMinLength, DefaultPasswordMinLength, settings.Positive)
+	s.Register(SettingLockoutThreshold, DefaultLockoutThreshold, settings.Positive)
+	s.Register(SettingLockoutWindow, DefaultLockoutWindow, settings.Positive)
+	s.Register(SettingLockoutDuration, DefaultLockoutDuration, settings.Positive)
 }
 
 // ErrSessionInvalid is returned for unknown, expired and revoked sessions

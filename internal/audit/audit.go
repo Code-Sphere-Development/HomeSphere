@@ -31,8 +31,8 @@ const (
 
 // RegisterSettings declares the audit settings with their defaults.
 func RegisterSettings(s *settings.Service) {
-	s.Register(SettingRetentionSecurityDays, defaultRetentionSecurityDays)
-	s.Register(SettingRetentionDays, defaultRetentionDays)
+	s.Register(SettingRetentionSecurityDays, defaultRetentionSecurityDays, settings.Positive)
+	s.Register(SettingRetentionDays, defaultRetentionDays, settings.Positive)
 }
 
 // ActionCommand is the action of a device command entry.
@@ -173,6 +173,9 @@ type Filter struct {
 	Cursor            string
 }
 
+// ErrInvalidCursor is returned by List for a cursor it did not hand out.
+var ErrInvalidCursor = errors.New("audit: invalid cursor")
+
 func encodeCursor(ts, id string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(ts + "|" + id))
 }
@@ -184,7 +187,7 @@ func decodeCursor(c string) (string, string, error) {
 			return ts, id, nil
 		}
 	}
-	return "", "", errors.New("audit: invalid cursor")
+	return "", "", ErrInvalidCursor
 }
 
 // List returns entries newest first (ts, then id, descending). next is the

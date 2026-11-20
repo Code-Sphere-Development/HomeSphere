@@ -39,13 +39,17 @@ func (t LocalizedText) In(lang string) string {
 	return ""
 }
 
-// Page is a UI page a plugin contributes: a custom element loaded from Script.
+// Page is a UI page a plugin contributes: a custom element loaded from
+// Script. Min is the level a user needs to see the page and to fetch the
+// plugin's UI files (admin, control or view, like Action.Min; default
+// admin), checked by the API.
 type Page struct {
 	ID      string        `yaml:"id"`
 	Title   LocalizedText `yaml:"title"`
 	Icon    string        `yaml:"icon"`
 	Element string        `yaml:"element"`
 	Script  string        `yaml:"script"`
+	Min     string        `yaml:"min"`
 }
 
 // Action is a plugin action callable through Host.Action; Min is the level
@@ -156,8 +160,15 @@ func (m *Manifest) validate() error {
 		}
 	}
 	seen := map[string]bool{}
-	for i, p := range m.UI.Pages {
+	for i := range m.UI.Pages {
+		p := &m.UI.Pages[i]
 		what := fmt.Sprintf("ui.pages[%d]", i)
+		if p.Min == "" {
+			p.Min = MinAdmin
+		}
+		if !validMin(p.Min) {
+			return fmt.Errorf("%s: min %q must be admin, control or view", what, p.Min)
+		}
 		if !itemIDPattern.MatchString(p.ID) || seen[p.ID] {
 			return fmt.Errorf("%s: id %q invalid or duplicate", what, p.ID)
 		}
@@ -178,14 +189,14 @@ func (m *Manifest) validate() error {
 			return fmt.Errorf("ui.actions[%d]: id %q invalid or duplicate", i, a.ID)
 		}
 		seen[a.ID] = true
-		switch a.Min {
-		case MinAdmin, MinControl, MinView:
-		default:
+		if !validMin(a.Min) {
 			return fmt.Errorf("ui.actions[%d]: min %q must be admin, control or view", i, a.Min)
 		}
 	}
 	return nil
 }
+
+func validMin(m string) bool { return m == MinAdmin || m == MinControl || m == MinView }
 
 // checkText requires a German and an English text.
 func checkText(what string, t LocalizedText) error {

@@ -156,3 +156,7 @@ func (e *Engine) NextBoundary(ctx context.Context, userID string) (time.Time, bo
 	}
 	return next, found
 }
+
+// Now is the engine's clock: the instant against which grant validity is
+// evaluated (callers scheduling NextBoundary timers use it).
+func (e *Engine) Now() time.Time { return e.clock() }

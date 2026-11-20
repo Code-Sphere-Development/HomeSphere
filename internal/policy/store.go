@@ -200,6 +200,15 @@ func scanGrant(r interface{ Scan(...any) error }, extra ...any) (Grant, error) {
 	return g, nil
 }
 
+// Get returns the grant with the given ID (ErrNotFound if there is none).
+func (s *Store) Get(ctx context.Context, id string) (Grant, error) {
+	g, err := scanGrant(s.db.QueryRowContext(ctx, `SELECT `+grantCols+` FROM grants g WHERE g.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Grant{}, ErrNotFound
+	}
+	return g, err
+}
+
 // loadAll returns every grant (stable order by ID); used by the Engine cache.
 func (s *Store) loadAll(ctx context.Context) ([]Grant, error) { return loadAllFrom(ctx, s.db) }
 
