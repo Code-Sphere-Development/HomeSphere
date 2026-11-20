@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"smarthome/internal/events"
@@ -427,8 +429,39 @@ func (s *Service) CheckPIN(ctx context.Context, userID, pin string) (bool, error
 	return true, nil
 }
 
+// fallbackDummyHash is a precomputed Argon2id hash of the dummy password
+// with the production parameters, used if hashing fails at runtime.
+const fallbackDummyHash = "$argon2id$v=19$m=65536,t=3,p=2$YwfZV6ZU2Re42BqhvpvR+g$OwnxxuBxNUOUnfvWs3SnlUucVfyy97C/hPNaOSJ5Z5o"
+
+// lazyHash computes the timing dummy once, on first use: hashing takes
+// 64 MiB and noticeable time, which processes that never authenticate
+// (launcher, CLI) should not pay at package init.
+type lazyHash struct {
+	once  sync.Once
+	hash  func(string) (string, error)
+	value string
+}
+
+func (l *lazyHash) get() string {
+	l.once.Do(func() { l.value = newDummyHash(l.hash) })
+	return l.value
+}
+
+// newDummyHash hashes the dummy password, falling back to
+// fallbackDummyHash (same parameters, so the same timing) on error.
+func newDummyHash(hash func(string) (string, error)) string {
+	h, err := hash("dummy-password-for-timing")
+	if err != nil {
+		slog.Warn("identity: timing dummy hash failed, using the precomputed one", "err", err)
+		return fallbackDummyHash
+	}
+	return h
+}
+
+var dummy = lazyHash{hash: HashPassword}
+
 // dummyHash equalises timing for unknown users.
-var dummyHash, _ = HashPassword("dummy-password-for-timing")
+func dummyHash() string { return dummy.get() }
 
 // Authenticate verifies username and password. Unknown, disabled and
 // service accounts, and wrong passwords, all yield ErrInvalidCredentials.
@@ -447,14 +480,14 @@ func (s *Service) Authenticate(ctx context.Context, username, pw string, c Clien
 	var id, hash string
 	err := s.db.QueryRowContext(ctx, `SELECT id, password_hash FROM users WHERE username = ?`, username).Scan(&id, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
-		_, _ = VerifyPassword(dummyHash, pw)
+		_, _ = VerifyPassword(dummyHash(), pw)
 		return User{}, ErrInvalidCredentials
 	}
 	if err != nil {
 		return User{}, err
 	}
 	if hash == "" {
-		_, _ = VerifyPassword(dummyHash, pw)
+		_, _ = VerifyPassword(dummyHash(), pw)
 		return User{}, ErrInvalidCredentials
 	}
 	if err := s.lockBlocks(ctx, id, c); err != nil {
@@ -491,7 +524,7 @@ func (s *Service) CheckPassword(ctx context.Context, userID, pw string) (bool, e
 		return false, err
 	}
 	if hash == "" {
-		_, _ = VerifyPassword(dummyHash, pw)
+		_, _ = VerifyPassword(dummyHash(), pw)
 		return false, nil
 	}
 	return VerifyPassword(hash, pw)
