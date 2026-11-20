@@ -12,16 +12,25 @@ curl -fsSL <url>/install.sh | sudo sh -s -- --yes  # ohne Rückfrage
 
 [`deploy/install.sh`](../deploy/install.sh) (POSIX-sh, lesbar, auch manuell ausführbar):
 
-1. prüft Linux und root;
+1. prüft Linux, root und dass ein Image angegeben ist (`SMARTHOME_IMAGE`, siehe unten) – sonst bricht es ab, bevor es
+   etwas schreibt;
 2. nutzt ein vorhandenes Docker mit Compose-Plugin; fehlt Docker, bietet es die Installation über das offizielle Skript
-   `https://get.docker.com` an – nur nach Rückfrage (`--yes` beantwortet sie; ohne Terminal und ohne `--yes` bricht es ab);
-3. legt `/opt/smarthome/compose.yaml` (eine vorhandene bleibt unverändert) und `/opt/smarthome/data` an;
-4. trägt gefundene Funk-Sticks unter `/dev/serial/by-id/` auskommentiert in die Compose-Datei ein;
+   `https://get.docker.com` an – nur nach Rückfrage (`--yes` beantwortet sie; ohne Terminal und ohne `--yes` bricht es ab).
+   Das Skript wird nur über HTTPS (TLS ≥ 1.2) geladen, in eine Datei geschrieben und dann ausgeführt. Wer das nicht möchte:
+   Docker vorher selbst aus dem signierten apt-Repository von Docker installieren
+   (<https://docs.docker.com/engine/install/debian/>, Paket `docker-ce` und `docker-compose-plugin`) – dann überspringt
+   der Installer diesen Schritt;
+3. legt `/opt/smarthome/compose.yaml` und `/opt/smarthome/data` an. Eine vorhandene `compose.yaml` bleibt unverändert;
+   nennt sie ein anderes Image als `SMARTHOME_IMAGE`, weist der Installer ausdrücklich darauf hin (Image dann in der Datei
+   ändern);
+4. trägt gefundene Funk-Sticks unter `/dev/serial/by-id/` auskommentiert in eine neu geschriebene Compose-Datei ein (bei
+   einer vorhandenen nennt er sie nur);
 5. startet mit `docker compose up -d`, wartet auf `/api/v1/ping` (Health-Check des Images) und gibt
    `http://<IP-Adresse>:8080` aus.
 
-Umgebungsvariablen: `SMARTHOME_IMAGE` (Image, Standard ist ein Platzhalter bis zur Veröffentlichung),
-`SMARTHOME_DIR` (Standard `/opt/smarthome`).
+Umgebungsvariablen: `SMARTHOME_IMAGE` (Image; Pflicht, solange kein Image veröffentlicht ist – z. B. das mit
+`make docker` gebaute `smarthome:dev`: `sudo SMARTHOME_IMAGE=smarthome:dev sh install.sh`), `SMARTHOME_DIR`
+(Standard `/opt/smarthome`).
 
 Der Container ([`deploy/compose.yaml`](../deploy/compose.yaml)):
 
@@ -29,6 +38,10 @@ Der Container ([`deploy/compose.yaml`](../deploy/compose.yaml)):
 - `restart: unless-stopped` – nötig für die Wiederherstellung (der Kern endet mit Exit-Code 75 und wird neu gestartet).
 - `./data:/data` – alles Veränderliche liegt dort (Datenbank, Schlüssel, Sicherungen, Plugin-Daten).
 - `devices:` (auskommentiert) – Funk-Sticks per stabilem Pfad `/dev/serial/by-id/…` durchreichen. Nie `privileged: true`.
+- `security_opt: [no-new-privileges:true]`, `cap_drop: [ALL]` und nur die nötigen Capabilities: `CHOWN`, `FOWNER`,
+  `DAC_READ_SEARCH` (Datenverzeichnis anlegen und prüfen), `SETUID`, `SETGID` (Kern und Plugins wechseln auf eigene
+  Benutzer), `KILL` (Plugins unter fremden UIDs beenden). Ermittelt durch Start mit `cap_drop: ALL` und schrittweises
+  Hinzufügen; `no-new-privileges` stört den Benutzerwechsel nicht (er läuft über `setuid()`, nicht über setuid-Programme).
 
 Das Image enthält den Kern, die Web-App und die eingebauten Plugins (Simulator, Home-Assistant-Brücke) unter
 `/opt/smarthome/plugins/<id>/`. Der Einstiegspunkt ([`deploy/entrypoint.sh`](../deploy/entrypoint.sh)) legt den
@@ -106,6 +119,11 @@ gehen dann nicht an HA. An HA wird nichts verändert außer dem eigenen Benutzer
 3. In Smarthome: Verwaltung → Plugins → Home Assistant: URL (z. B. `http://192.168.178.44:8123`) und Token eintragen,
    Modus „nur lesen“ lassen, Plugin aktivieren. Das Token wird verschlüsselt gespeichert und nie wieder angezeigt.
 4. Erst wenn alles passt, kann der Modus auf „steuern“ gestellt werden.
+
+**Achtung:** Das Token gehört einem HA-Administrator und erlaubt damit **volle Kontrolle über Home Assistant** – der
+Modus „nur lesen“ ist eine Einstellung von Smarthome, keine Einschränkung des Tokens. Wird die Brücke nicht mehr gebraucht
+oder besteht der Verdacht, dass Server, Sicherung oder Wiederherstellungsschlüssel in fremde Hände gelangt sind: das
+Token in HA widerrufen (Profil → Sicherheit → Langlebige Zugriffstoken → löschen) bzw. den HA-Benutzer deaktivieren.
 
 Ist HA nicht erreichbar, startet der Kern trotzdem; HA-Geräte stehen auf „unbekannt“ bzw. „nicht erreichbar“, die Brücke
 verbindet sich mit Backoff neu (Gesundheit: `bridge_disconnected`).
@@ -196,8 +214,10 @@ und prüft das selbst an – das Datenverzeichnis nie rekursiv `chown`en.
   Plugins, Verbindungen und Geräten: Verwaltung → Gesundheit.
 - **„… is owned by uid 0, not by the user the core runs as“ / „permission denied“ unter `<data>/run` im Dev-Betrieb:**
   Das Datenverzeichnis stammt aus einem Start als root (mit Isolation gehören `<data>`, `run/`, `launcher/` und `plugins/`
-  root). Für den Dev-Betrieb ein eigenes Datenverzeichnis nehmen oder es zurückgeben:
-  `sudo chown -R "$(id -u)" ./data`. Umgekehrt (erst Dev, dann Container) richtet der Kern die Rechte beim Start als root
+  root). Für den Dev-Betrieb ein eigenes Datenverzeichnis nehmen oder – **nur für ein Dev-Datenverzeichnis, nie für
+  `/opt/smarthome/data` oder ein anderes produktives** – es zurückgeben: `sudo chown -R "$(id -u)" ./data`. Ein
+  produktives Datenverzeichnis nie rekursiv `chown`en: es würde die Trennung zwischen Kern, Launcher und Plugins
+  aufheben. Umgekehrt (erst Dev, dann Container) richtet der Kern die Rechte beim Start als root
   selbst ein.
 - **macOS, Dev-Betrieb: „socket path … longer than 103 bytes“:** Unix-Socket-Pfade sind unter macOS auf 104 Byte begrenzt;
   `<data>/run/plugins/<id>.sock` wird bei tief liegenden Projektordnern zu lang. Ein kurzes Datenverzeichnis nehmen,

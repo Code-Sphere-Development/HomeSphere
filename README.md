@@ -29,10 +29,10 @@ Adresse aus. Danach im Browser `http://<IP-Adresse>:8080` öffnen und das erste 
 `.local`-Namen.
 
 > Noch gibt es kein veröffentlichtes Image. Bis dahin das Image selbst bauen (`make docker`) und dem Installer
-> mitgeben: `sudo SMARTHOME_IMAGE=smarthome:dev sh deploy/install.sh`.
+> mitgeben: `sudo SMARTHOME_IMAGE=smarthome:dev sh deploy/install.sh` – ohne `SMARTHOME_IMAGE` bricht er ab.
 
 Ohne Installer: [deploy/compose.yaml](deploy/compose.yaml) nach `/opt/smarthome/` kopieren und dort
-`docker compose up -d` ausführen. Betrieb ohne Docker (systemd): siehe [docs/betrieb.md](docs/betrieb.md#ohne-docker-systemd).
+`SMARTHOME_IMAGE=smarthome:dev docker compose up -d` ausführen (oder das Image in der Datei eintragen). Betrieb ohne Docker (systemd): siehe [docs/betrieb.md](docs/betrieb.md#ohne-docker-systemd).
 
 ## Entwicklung
 
