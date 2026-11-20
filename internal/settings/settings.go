@@ -60,6 +60,13 @@ func (s *Service) raw(ctx context.Context, key string) (json.RawMessage, error) 
 	if cached {
 		return v, nil
 	}
+	// Slow path: hold the write lock across the DB load so a concurrent Set
+	// cannot be overwritten by a stale value read before it.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v, ok := s.cache[key]; ok {
+		return v, nil
+	}
 	var stored string
 	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&stored)
 	switch {
@@ -70,9 +77,7 @@ func (s *Service) raw(ctx context.Context, key string) (json.RawMessage, error) 
 	default:
 		v = json.RawMessage(stored)
 	}
-	s.mu.Lock()
 	s.cache[key] = v
-	s.mu.Unlock()
 	return v, nil
 }
 
@@ -115,23 +120,22 @@ func (s *Service) GetDuration(ctx context.Context, key string) (time.Duration, e
 
 // Set persists value for a registered key and updates the cache.
 func (s *Service) Set(ctx context.Context, key string, value any) error {
-	s.mu.RLock()
-	_, known := s.defs[key]
-	s.mu.RUnlock()
-	if !known {
-		return fmt.Errorf("%w: %s", ErrUnknownKey, key)
-	}
 	b, err := json.Marshal(value)
 	if err != nil {
 		return fmt.Errorf("settings: encode %q: %w", key, err)
+	}
+	// Hold the lock across DB write and cache update so DB and cache cannot
+	// diverge under concurrent Sets or a concurrent cache-miss load.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, known := s.defs[key]; !known {
+		return fmt.Errorf("%w: %s", ErrUnknownKey, key)
 	}
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO settings(key, value) VALUES (?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, string(b)); err != nil {
 		return err
 	}
-	s.mu.Lock()
 	s.cache[key] = b
-	s.mu.Unlock()
 	return nil
 }

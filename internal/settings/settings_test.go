@@ -3,7 +3,9 @@ package settings
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -85,5 +87,37 @@ func TestUnknownKeyRejected(t *testing.T) {
 	}
 	if _, err := s.GetString(ctx, "nope"); !errors.Is(err, ErrUnknownKey) {
 		t.Fatalf("get: %v", err)
+	}
+}
+
+func TestConcurrentGetSet(t *testing.T) {
+	ctx := context.Background()
+	db := newDB(t)
+	for round := 0; round < 50; round++ {
+		s := newSvc(db) // fresh cache each round: Gets hit the miss path
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, _ = s.GetInt(ctx, "a.count")
+			}()
+		}
+		wg.Add(1)
+		go func(v int) {
+			defer wg.Done()
+			if err := s.Set(ctx, "a.count", v); err != nil {
+				t.Error(err)
+			}
+		}(100 + round)
+		wg.Wait()
+		got, _ := s.GetInt(ctx, "a.count")
+		var stored string
+		if err := db.QueryRow(`SELECT value FROM settings WHERE key='a.count'`).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		if want := 100 + round; got != want || stored != fmt.Sprint(want) {
+			t.Fatalf("round %d: cache=%d db=%s", round, got, stored)
+		}
 	}
 }
