@@ -1,0 +1,20 @@
+{
+  "sim.control.title": "Simulator-Steuerpult",
+  "sim.control.failure_mode": "Fehlermodus",
+  "sim.control.mode.none": "Normal",
+  "sim.control.mode.no_confirm": "Befehle nicht bestätigen",
+  "sim.control.mode.unavailable": "Alles nicht erreichbar",
+  "sim.control.availability": "Erreichbarkeit",
+  "sim.control.availability.available": "erreichbar",
+  "sim.control.availability.unavailable": "nicht erreichbar",
+  "sim.control.availability.unknown": "unbekannt",
+  "sim.control.state": "Zustand (JSON-Objekt)",
+  "sim.control.send": "Ereignis auslösen",
+  "sim.control.sent": "Ereignis gesendet",
+  "sim.control.error": "Fehler",
+  "sim.control.refresh": "Aktualisieren",
+  "sim.control.loading": "Lädt …",
+  "sim.control.invalid_json": "Der Zustand muss ein JSON-Objekt sein",
+  "sim.config.failure_mode": "Fehlermodus",
+  "sim.config.event_interval_seconds": "Ereignisintervall in Sekunden (0 = aus)"
+}

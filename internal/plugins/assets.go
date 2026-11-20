@@ -1,0 +1,109 @@
+package plugins
+
+import (
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+)
+
+// assetTypes lists the file types ServeAsset delivers, by extension. Anything
+// else is a 404, and X-Content-Type-Options: nosniff keeps browsers from
+// guessing another type.
+var assetTypes = map[string]string{
+	".js":    "text/javascript",
+	".css":   "text/css",
+	".json":  "application/json",
+	".svg":   "image/svg+xml",
+	".png":   "image/png",
+	".woff2": "font/woff2",
+}
+
+// uiDir is the directory of a plugin whose files are served as UI assets.
+const uiDir = "ui"
+
+// ServeAsset serves a UI file of a plugin. assetPath is relative to the
+// plugin directory ("ui/control.js") and must lie in the plugin's ui/
+// directory or be the script of a page in the manifest. Everything else is
+// a 404: unknown plugins, paths with ".." segments, unknown file types,
+// directories and symlinks that lead out of the directory the file is
+// served from (ui/, resp. the plugin directory for a manifest script). The
+// directory is opened with os.Root, which resolves symlinks inside the
+// directory only.
+func (h *Host) ServeAsset(w http.ResponseWriter, r *http.Request, pluginID, assetPath string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	p := h.plugin(pluginID)
+	if p == nil {
+		http.NotFound(w, r)
+		return
+	}
+	ctype, ok := assetTypes[strings.ToLower(path.Ext(assetPath))]
+	if !ok || !validAssetPath(assetPath) {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := openAsset(p.man, assetPath)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	hd := w.Header()
+	hd.Set("Content-Type", ctype)
+	hd.Set("Cache-Control", "no-cache")
+	hd.Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, "", fi.ModTime(), f)
+}
+
+// validAssetPath accepts only clean, relative, slash-separated paths without
+// ".." or empty segments, NUL bytes and backslashes.
+func validAssetPath(p string) bool {
+	if p == "" || strings.ContainsAny(p, "\x00\\") || !filepath.IsLocal(p) {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// openAsset opens assetPath if the manifest allows it.
+func openAsset(m Manifest, assetPath string) (*os.File, error) {
+	base, name := m.Dir, assetPath
+	if rest, ok := strings.CutPrefix(assetPath, uiDir+"/"); ok {
+		base, name = filepath.Join(m.Dir, uiDir), rest
+		// ui/ itself must not be a symlink out of the plugin.
+		if fi, err := os.Lstat(base); err != nil || !fi.IsDir() {
+			return nil, os.ErrNotExist
+		}
+	} else if !isPageScript(m, assetPath) {
+		return nil, os.ErrNotExist
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.Open(filepath.FromSlash(name))
+}
+
+func isPageScript(m Manifest, p string) bool {
+	for _, pg := range m.UI.Pages {
+		if path.Clean(filepath.ToSlash(pg.Script)) == p {
+			return true
+		}
+	}
+	return false
+}

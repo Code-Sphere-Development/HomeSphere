@@ -10,8 +10,11 @@ test-linux:
 	docker run --rm -v "$(CURDIR)":/src -w /src -v smarthome-gomod:/go/pkg/mod -v smarthome-gocache:/root/.cache/go-build \
 		$(GO_IMAGE) go test -tags linux -race ./internal/launcher/... ./internal/plugins/... ./internal/secrets/... ./cmd/...
 
+# The simulator binary is the manifest's executable, so the Host finds it in dev mode
+# (--plugin-dir plugins); it is git-ignored.
 build:
 	CGO_ENABLED=0 go build -o bin/smarthome ./cmd/smarthome
+	CGO_ENABLED=0 go build -o plugins/simulator/plugin-simulator ./cmd/plugin-simulator
 
 BUF_VERSION := v1.75.0
 
