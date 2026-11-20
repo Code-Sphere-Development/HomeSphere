@@ -1,13 +1,13 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { onMount } from 'svelte';
-  import { goto } from '$app/navigation';
+  import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import { locale, resolveLocale, setLocale, t } from '$lib/i18n';
   import { ApiError } from '$lib/api';
   import { detect } from '$lib/formfactor';
   import { buildNav, flatEntries } from '$lib/nav';
-  import { installBridge } from '$lib/plugins';
+  import { installBridge, needsReloadAfterPlugin } from '$lib/plugins';
   import { app, clearApp, formFactor, loadApp, reloadNavigation, reloadPlugins } from '$lib/stores/app';
   import { refresh, routeFor, session } from '$lib/stores/session';
   import { connect, disconnect, onAccessChanged } from '$lib/ws';
@@ -44,6 +44,11 @@
       off();
       disconnect();
     };
+  });
+
+  // Plugin code must not outlive its page: leaving it loads the app anew.
+  afterNavigate((nav) => {
+    if (nav.to && needsReloadAfterPlugin(nav.to.url.pathname)) location.reload();
   });
 
   const target = $derived($session.state ? routeFor($session.state, page.url.pathname) : null);

@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { mdiLightbulbGroup, mdiThermostat } from '@mdi/js';
-import { buildNav, flatEntries, loadNavigation, moveItem, saveNavigation, splitBottomBar, startPath, type Navigation } from './nav';
+import { buildNav, flatEntries, loadNavigation, moveItem, resetNavigation, saveNavigation, splitBottomBar, startPath, type Navigation } from './nav';
 import type { PluginUI } from './plugins';
 
 const item = (id: string, over: Partial<Navigation['items'][0]> = {}) => ({
@@ -30,7 +30,7 @@ test('navigation: visible dashboards with nav icon, fixed entries, plugin pages,
   expect(m.main.map((e) => e.href)).toEqual(['/d/a', '/d/c', '/devices']);
   expect(m.main[0].icon).toBe(mdiLightbulbGroup); // nav_icon wins
   expect(m.main[1].icon).toBe(mdiThermostat); // else the dashboard icon
-  expect(m.plugins).toEqual([{ name: 'Simulator', entries: [expect.objectContaining({ href: '/p/sim/control', label: 'Control' })] }]);
+  expect(m.plugins).toEqual([{ id: 'sim', name: 'Simulator', entries: [expect.objectContaining({ href: '/p/sim/control', label: 'Control' })] }]);
   expect(m.tail.map((e) => e.href)).toEqual(['/settings']);
   expect(buildNav(nav, [], true, 'de').tail.map((e) => e.href)).toEqual(['/admin', '/settings']);
 });
@@ -76,6 +76,12 @@ test('saveNavigation sends client_id explicitly and positions in list order', as
       { dashboard_id: 'a', visible: false, position: 1 }
     ] }],
     ['PUT', '/api/v1/me/start', { client_id: null, dashboard_id: 'b' }]
+  ]);
+  calls.length = 0;
+  await resetNavigation('cl1');
+  expect(calls).toEqual([
+    ['PUT', '/api/v1/me/navigation', { client_id: 'cl1', items: [] }],
+    ['PUT', '/api/v1/me/start', { client_id: 'cl1', dashboard_id: null }]
   ]);
   calls.length = 0;
   await loadNavigation('cl1');

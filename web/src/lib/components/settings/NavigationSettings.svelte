@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errorMessage } from '$lib/errors';
   import { t } from '$lib/i18n';
-  import { loadNavigation, moveItem, saveNavigation, type NavItem } from '$lib/nav';
+  import { loadNavigation, moveItem, resetNavigation, saveNavigation, type NavItem } from '$lib/nav';
   import { currentClientId, reloadNavigation } from '$lib/stores/app';
 
   /**
@@ -19,11 +19,13 @@
   let saved = $state(false);
   let dragFrom = $state<number | null>(null);
   let announce = $state('');
+  let resetDone = $state(false);
 
   async function load(s: 'client' | 'user') {
     loaded = false;
     error = '';
     saved = false;
+    resetDone = false;
     try {
       const nav = await loadNavigation(s === 'client' ? clientId : '');
       items = nav.items;
@@ -43,13 +45,33 @@
     if (next === items) return;
     items = next;
     saved = false;
+    resetDone = false;
     announce = t('settings.nav_moved', { title: items[to].title, position: to + 1, total: items.length });
+  }
+
+  // Drops this scope's own settings: the values inherit again (client →
+  // user → dashboard defaults).
+  async function reset() {
+    busy = true;
+    error = '';
+    saved = false;
+    try {
+      await resetNavigation(scope === 'client' ? clientId : null);
+      await reloadNavigation();
+      await load(scope);
+      resetDone = true;
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      busy = false;
+    }
   }
 
   async function save() {
     busy = true;
     error = '';
     saved = false;
+    resetDone = false;
     try {
       await saveNavigation(scope === 'client' ? clientId : null, items, start || null);
       await reloadNavigation();
@@ -130,7 +152,11 @@
     </select>
   </label>
   {#if saved}<p class="meta" role="status">{t('common.saved')}</p>{/if}
-  <div class="actions"><button type="button" disabled={busy} onclick={save}>{t('common.save')}</button></div>
+  <div class="actions">
+    <button type="button" class="secondary" disabled={busy} onclick={reset}>{t('settings.nav_reset')}</button>
+    <button type="button" disabled={busy} onclick={save}>{t('common.save')}</button>
+  </div>
+  {#if resetDone}<p class="meta" role="status">{t('settings.nav_reset_done')}</p>{/if}
 {:else if !error}
   <p class="meta">{t('common.loading')}</p>
 {/if}

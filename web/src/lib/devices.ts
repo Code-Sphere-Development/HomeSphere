@@ -26,6 +26,8 @@ export interface Capability {
   attributes: Record<string, unknown>;
   level: string; // none | view | control
   state: CapabilityState;
+  /** The commands the core accepts (for groups: over the members the user sees). */
+  commands: string[];
 }
 
 export interface Area {
@@ -49,32 +51,6 @@ export interface Device {
 /** GET /devices: sorted by area position, device name, capability order. */
 export async function loadDevices(): Promise<Device[]> {
   return (await request<{ devices: Device[] }>('GET', '/devices')).devices;
-}
-
-/**
- * The commands a capability offers. The API does not list them per
- * capability; this mirrors internal/devices commandTable. Groups offer the
- * common switch commands only (members that support more are reached one
- * by one), so the UI never offers what the core would refuse.
- */
-const commandTable: Record<string, string[]> = {
-  switch: ['turn_on', 'turn_off', 'toggle'],
-  light: ['turn_on', 'turn_off', 'toggle', 'set_brightness', 'set_color_temp', 'set_color'],
-  lock: ['lock', 'unlock'],
-  cover: ['open', 'close', 'stop', 'set_position'],
-  climate: ['set_mode', 'set_target_temperature'],
-  fan: ['turn_on', 'turn_off', 'set_percentage'],
-  vacuum: ['start', 'stop', 'pause', 'return_home'],
-  alarm: ['arm_home', 'arm_away', 'arm_night', 'disarm'],
-  number: ['set_value'],
-  select: ['select_option'],
-  media_player: ['turn_on', 'turn_off', 'play', 'pause', 'next', 'previous', 'set_volume'],
-  button: ['press']
-};
-
-export function offeredCommands(type: string, isGroup = false): string[] {
-  if (isGroup) return ['turn_on', 'turn_off', 'toggle'];
-  return commandTable[type] ?? [];
 }
 
 export interface CommandOptions {

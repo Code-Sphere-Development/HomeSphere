@@ -85,6 +85,9 @@ type capabilityView struct {
 	Attributes       json.RawMessage `json:"attributes"`
 	Level            string          `json:"level"`
 	State            stateView       `json:"state"`
+	// Commands are those the core accepts (devices.Execute): for a group
+	// the ones offered over the members the caller can see.
+	Commands []string `json:"commands"`
 }
 
 type deviceView struct {
@@ -105,6 +108,41 @@ func attributesOrEmpty(a json.RawMessage) json.RawMessage {
 	return a
 }
 
+func commandNames(specs []devices.CommandSpec) []string {
+	out := make([]string, 0, len(specs))
+	for _, c := range specs {
+		out = append(out, c.Name)
+	}
+	return out
+}
+
+// viewDevices turns the devices of the request's actor into views, with
+// the commands each capability offers that actor.
+func (s *server) viewDevices(r *http.Request, list []devices.DeviceView) ([]deviceView, error) {
+	ctx := r.Context()
+	out := make([]deviceView, 0, len(list))
+	for _, d := range list {
+		v := viewDevice(d)
+		for i := range v.Capabilities {
+			c := &v.Capabilities[i]
+			if !d.IsGroup {
+				c.Commands = commandNames(devices.Commands(devices.CapType(c.Type)))
+				continue
+			}
+			specs, err := s.deps.Devices.OfferedCommands(ctx, ActorFrom(ctx), c.ID)
+			if errors.Is(err, devices.ErrNotFound) {
+				specs, err = nil, nil // removed meanwhile
+			}
+			if err != nil {
+				return nil, err
+			}
+			c.Commands = commandNames(specs)
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
 func viewDevice(d devices.DeviceView) deviceView {
 	v := deviceView{ID: d.ID, Name: d.Name, Manufacturer: d.Manufacturer, Model: d.Model, Category: d.Category,
 		IsGroup: d.IsGroup, Capabilities: make([]capabilityView, 0, len(d.Capabilities))}
@@ -116,7 +154,7 @@ func viewDevice(d devices.DeviceView) deviceView {
 		v.Capabilities = append(v.Capabilities, capabilityView{ID: c.ID, DeviceID: c.DeviceID, Key: c.Key, Name: c.Name,
 			Type: string(c.Type), DisplayType: string(c.DisplayType), SecurityRelevant: c.SecurityRelevant,
 			RequirePIN: c.RequirePIN, ConfirmsState: c.ConfirmsState, Attributes: attributesOrEmpty(c.Attributes),
-			Level: levelName(c.Level), State: viewState(c.State)})
+			Level: levelName(c.Level), State: viewState(c.State), Commands: []string{}})
 	}
 	return v
 }
@@ -138,13 +176,14 @@ func (s *server) listDevices(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out := struct {
-		Devices []deviceView `json:"devices"`
-	}{Devices: make([]deviceView, 0, len(list))}
-	for _, d := range list { // area, device name, capability order (Registry)
-		out.Devices = append(out.Devices, viewDevice(d))
+	views, err := s.viewDevices(r, list) // area, device name, capability order (Registry)
+	if err != nil {
+		internalError(w, r, err)
+		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, struct {
+		Devices []deviceView `json:"devices"`
+	}{Devices: views})
 }
 
 func (s *server) getDevice(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +194,12 @@ func (s *server) getDevice(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	for _, d := range list {
 		if d.ID == id {
-			writeJSON(w, http.StatusOK, viewDevice(d))
+			views, err := s.viewDevices(r, []devices.DeviceView{d})
+			if err != nil {
+				internalError(w, r, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, views[0])
 			return
 		}
 	}

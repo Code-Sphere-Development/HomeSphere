@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Component } from 'svelte';
   import { ApiError } from '$lib/api';
-  import { currentState, offeredCommands, sendCommand, type Capability } from '$lib/devices';
+  import { currentState, sendCommand, type Capability } from '$lib/devices';
   import { errorMessage } from '$lib/errors';
   import { t } from '$lib/i18n';
   import { appIcons } from '$lib/icons';
@@ -73,7 +73,8 @@
   const disabled = $derived(locked || unavailable || busy);
   const pending = $derived(current.pending || localPending);
   const Control = $derived(isGroup ? SwitchControl : (controls[cap.type] ?? GenericControl));
-  const commands = $derived(offeredCommands(cap.type, isGroup));
+  // Only what the server offers is ever shown or sent.
+  const commands = $derived(cap.commands ?? []);
 
   // A new state (from the API or the WebSocket) replaces the local guess.
   $effect(() => {
@@ -101,10 +102,14 @@
 
   async function send(req: Req, pin?: string) {
     busy = true;
+    // A state that arrives while the request runs (WebSocket or a reload)
+    // is newer than the answer: then the local guess must not be set.
+    const liveBefore = live;
+    const stateBefore = cap.state;
     try {
       const res = await sendCommand(cap.id, req.name, req.args, { confirm: req.confirm, pin });
       pinReq = null;
-      localPending = res.pending;
+      localPending = res.pending && live === liveBefore && cap.state === stateBefore;
       const n = res.skipped.length;
       if (n > 0) notice = t(n === 1 ? 'controls.skipped_one' : 'controls.skipped', { count: n });
     } catch (e) {

@@ -10,14 +10,35 @@
 
   onMount(() => {
     const before = document.activeElement as HTMLElement | null;
-    box?.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
+    (box?.querySelector<HTMLElement>(FOCUSABLE) ?? box)?.focus();
     return () => before?.focus?.();
   });
 
+  const FOCUSABLE = 'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href]';
+
+  // Escape cancels; Tab and Shift+Tab cycle inside the dialog.
   function onkeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault();
       oncancel();
+      return;
+    }
+    if (e.key !== 'Tab' || !box) return;
+    const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)];
+    if (items.length === 0) {
+      e.preventDefault();
+      box.focus();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || !box.contains(active))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !box.contains(active))) {
+      e.preventDefault();
+      first.focus();
     }
   }
 </script>

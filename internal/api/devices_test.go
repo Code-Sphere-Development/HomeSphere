@@ -314,3 +314,57 @@ func TestGroupStateHidesInvisibleMembers(t *testing.T) {
 		t.Fatalf("command response reveals hidden members: %s", r.raw)
 	}
 }
+
+// TestDeviceViewCommands: every capability lists the commands the core
+// accepts for it: a leaf those of its type (none for sensors), a group
+// those offered over the members the caller can see.
+func TestDeviceViewCommands(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	b, uid := e.signedIn("anna", false)
+	admin, _ := e.signedIn("admin", true)
+	_, c1 := e.simDevice("plug", capOf("plug.p", "power", devices.CapSwitch))
+	_, c2 := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight))
+	sensorDev, _ := e.simDevice("temp", capOf("temp.t", "temperature", devices.CapSensor))
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetCapability, TargetID: c1["plug.p"], Level: policy.LevelControl})
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: sensorDev, Level: policy.LevelView})
+	g, err := e.devices.CreateGroup(ctx, "Alle", "", "", []string{c1["plug.p"], c2["lamp.l"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commandsOf := func(br *browser, deviceID string) []string {
+		t.Helper()
+		r := br.do("GET", "/api/v1/devices/"+deviceID, nil)
+		if r.status != 200 {
+			t.Fatalf("device %s: %d %s", deviceID, r.status, r.raw)
+		}
+		raw, ok := r.body["capabilities"].([]any)[0].(map[string]any)["commands"].([]any)
+		if !ok {
+			t.Fatalf("no commands array: %s", r.raw)
+		}
+		out := []string{}
+		for _, c := range raw {
+			out = append(out, c.(string))
+		}
+		return out
+	}
+	if got := commandsOf(b, sensorDev); len(got) != 0 {
+		t.Fatalf("sensor commands %v", got)
+	}
+	// The visible member is a plug: no brightness for anna; the admin sees the lamp too.
+	if got := commandsOf(b, g.ID); !slices.Equal(got, []string{"turn_on", "turn_off", "toggle"}) {
+		t.Fatalf("group commands for anna %v", got)
+	}
+	if got := commandsOf(admin, g.ID); !slices.Contains(got, "set_brightness") || !slices.Contains(got, "turn_on") {
+		t.Fatalf("group commands for admin %v", got)
+	}
+	r := admin.do("GET", "/api/v1/devices", nil)
+	for _, d := range listOf(r, "devices") {
+		if d["name"] == "lamp" {
+			cs := d["capabilities"].([]any)[0].(map[string]any)["commands"].([]any)
+			if len(cs) != 6 || cs[3] != "set_brightness" {
+				t.Fatalf("lamp commands %v", cs)
+			}
+		}
+	}
+}

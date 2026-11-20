@@ -34,7 +34,7 @@
 {/if}
 <ConfirmSlider
   label={action === 'unlock' ? t('controls.slide_to_unlock') : action === 'lock' ? t('controls.slide_to_lock') : t('controls.slide_to_run')}
-  disabled={disabled || !action}
+  disabled={disabled || !action || !commands.includes(action)}
   oncomplete={() => {
     if (action) run(action, {}, true);
     chosen = '';

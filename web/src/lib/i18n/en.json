@@ -348,6 +348,8 @@
     "move_down": "Move {title} down",
     "nav_moved": "{title} is now at position {position} of {total}.",
     "start_dashboard": "Start dashboard",
-    "start_default": "Default"
+    "start_default": "Default",
+    "nav_reset": "Reset",
+    "nav_reset_done": "Reset: the inherited settings apply again."
   }
 }

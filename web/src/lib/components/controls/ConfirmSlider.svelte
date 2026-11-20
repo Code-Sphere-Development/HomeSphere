@@ -6,7 +6,9 @@
    * only when the handle reaches the end. A tap, a click, Enter, Space or a
    * single key press never completes it. Pointer: drag the handle to the
    * end. Keyboard: hold (or press repeatedly) the right arrow key until
-   * 100 %; letting go early (focus lost, pointer released) springs back.
+   * 100 %; letting go early (focus lost, pointer released, 1.5 s without
+   * a key) springs back. After completing, keys are ignored until released,
+   * so a held key cannot run the action a second time.
    */
   let {
     label,
@@ -16,23 +18,47 @@
 
   const STEP = 10;
   const DONE_AT = 95; // pointer: close enough to the end
+  const IDLE_RESET = 1500; // keyboard progress expires after this pause
 
   let value = $state(0);
   let track = $state<HTMLDivElement>();
   let drag: { pointerId: number; startX: number; startValue: number; width: number } | null = null;
+  // Set when the keyboard completed the slider; cleared by releasing the key.
+  let holdAfterDone = false;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function stopIdleTimer() {
+    if (idleTimer !== null) clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+
+  $effect(() => stopIdleTimer); // on destroy
 
   function finish() {
     value = 0;
     drag = null;
+    stopIdleTimer();
     oncomplete();
   }
 
   function onkeydown(e: KeyboardEvent) {
-    if (disabled) return;
+    if (disabled || holdAfterDone) {
+      if (holdAfterDone) e.preventDefault();
+      return;
+    }
     if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
       e.preventDefault();
       value = Math.min(100, value + STEP);
-      if (value >= 100) finish();
+      stopIdleTimer();
+      if (value >= 100) {
+        holdAfterDone = true;
+        finish();
+      } else {
+        idleTimer = setTimeout(() => {
+          idleTimer = null;
+          if (!drag) value = 0;
+        }, IDLE_RESET);
+      }
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown' || e.key === 'Home' || e.key === 'Escape') {
       e.preventDefault();
       value = 0;
@@ -66,9 +92,15 @@
     }
   }
 
+  function onkeyup(e: KeyboardEvent) {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') holdAfterDone = false;
+  }
+
   function reset() {
     value = 0;
     drag = null;
+    holdAfterDone = false;
+    stopIdleTimer();
   }
 </script>
 
@@ -87,6 +119,7 @@
     aria-disabled={disabled}
     style:left="calc({value}% * 0.8)"
     {onkeydown}
+    {onkeyup}
     {onpointerdown}
     {onpointermove}
     {onpointerup}

@@ -38,7 +38,7 @@ export interface NavModel {
   /** Visible dashboards in navigation order, then the device list. */
   main: NavEntry[];
   /** Plugin pages, under their plugin (only what the user may use). */
-  plugins: { name: string; entries: NavEntry[] }[];
+  plugins: { id: string; name: string; entries: NavEntry[] }[];
   /** Administration (admins only) and settings. */
   tail: NavEntry[];
 }
@@ -55,6 +55,7 @@ export function buildNav(nav: Navigation | null, plugins: PluginUI[], isAdmin: b
   const pluginGroups = plugins
     .filter((p) => p.pages.length > 0)
     .map((p) => ({
+      id: p.plugin_id,
       name: localized(p.name, lang) || p.plugin_id,
       entries: p.pages.map((pg) => ({
         href: `/p/${encodeURIComponent(p.plugin_id)}/${encodeURIComponent(pg.id)}`,
@@ -114,4 +115,9 @@ export async function saveNavigation(
     items: items.map((it, i) => ({ dashboard_id: it.dashboard_id, visible: it.visible, position: i }))
   });
   return request<Navigation>('PUT', '/me/start', { client_id: clientId, dashboard_id: startDashboardId });
+}
+
+/** Clears the navigation and start dashboard of one scope, so they inherit again. */
+export async function resetNavigation(clientId: string | null): Promise<Navigation> {
+  return saveNavigation(clientId, [], null);
 }

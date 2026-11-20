@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { locale, t } from '$lib/i18n';
-  import { localized, pageScript } from '$lib/plugins';
+  import { localized, markPluginPageLoaded, pageScript } from '$lib/plugins';
   import { app } from '$lib/stores/app';
 
   /**
@@ -31,6 +31,9 @@
       error = t('plugins.invalid_page');
       return;
     }
+    // From here on the module stays loaded: leaving this page reloads the
+    // app (see markPluginPageLoaded in $lib/plugins).
+    markPluginPageLoaded(page.url.pathname);
     import(/* @vite-ignore */ url)
       .then(() =>
         Promise.race([

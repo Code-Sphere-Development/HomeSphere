@@ -42,7 +42,9 @@ const ELEMENT_RE = /^[a-z][a-z0-9._]*-[a-z0-9._-]*$/;
 export function pageScript(pluginId: string, page: PluginPage): string | null {
   const prefix = `${API_BASE}/plugins/${encodeURIComponent(pluginId)}/assets/`;
   const url = page.script_url;
-  if (!url.startsWith(prefix) || url.includes('..') || url.includes('//', 1) || !url.endsWith('.js')) return null;
+  // No dot segments, also not percent-encoded (%2e / %2E), no empty segments.
+  if (!url.startsWith(prefix) || url.includes('..') || /%2e/i.test(url) || url.includes('//', 1) || !url.endsWith('.js'))
+    return null;
   if (!ELEMENT_RE.test(page.element)) return null;
   return url;
 }
@@ -69,6 +71,29 @@ export function createBridge(): SmarthomeBridge {
       return t(String(key));
     }
   });
+}
+
+/*
+ * Plugin page code runs as a module in the app's own origin. A module stays
+ * loaded for the rest of the page's life, so the app reloads the page when
+ * the user leaves a plugin page (see markPluginPageLoaded). This is a
+ * stopgap for the built-in plugins: before third-party plugins (marketplace,
+ * Spec section 9) their UI must move into a sandboxed iframe or a separate
+ * origin.
+ */
+let loadedPluginPage: string | null = null;
+
+/** Records that plugin code was loaded for the page at path. */
+export function markPluginPageLoaded(path: string): void {
+  loadedPluginPage = path;
+}
+
+/**
+ * Whether navigating to path must reload the whole app, dropping plugin
+ * code loaded before (true for every path but the plugin page itself).
+ */
+export function needsReloadAfterPlugin(path: string): boolean {
+  return loadedPluginPage !== null && loadedPluginPage !== path;
 }
 
 /** Installs window.smarthome once; it cannot be replaced afterwards. */
