@@ -27,7 +27,7 @@ func parseUIDs(raw []byte) (uidMap, error) {
 	out := uidMap{}
 	seen := map[int]string{}
 	for id, uid := range m {
-		if !ValidPluginID(id) || uid < UIDBase || uid >= UIDBase+MaxPlugins {
+		if !ValidPluginID(id) || !inPluginRange(uid) {
 			return nil, fmt.Errorf("launcher: uids.json: invalid entry %q: %d", id, uid)
 		}
 		if other, dup := seen[uid]; dup {
@@ -41,9 +41,11 @@ func parseUIDs(raw []byte) (uidMap, error) {
 
 func (m uidMap) marshal() ([]byte, error) { return json.Marshal(m) }
 
-// assign returns the UID of id, assigning the lowest free one to a new ID;
+// assign returns the UID of id, assigning the lowest free one to a new ID:
+// a UID is free if no ID has it and taken(uid) is false (taken covers UIDs
+// still in use outside the map, such as owners of plugin directories).
 // changed reports a new assignment (to persist).
-func (m uidMap) assign(id string) (uid int, changed bool, err error) {
+func (m uidMap) assign(id string, taken func(uid int) bool) (uid int, changed bool, err error) {
 	if uid, ok := m[id]; ok {
 		return uid, false, nil
 	}
@@ -52,10 +54,23 @@ func (m uidMap) assign(id string) (uid int, changed bool, err error) {
 		used[u] = true
 	}
 	for n := range MaxPlugins {
-		if !used[UIDBase+n] {
-			m[id] = UIDBase + n
-			return UIDBase + n, true, nil
+		if u := UIDBase + n; !used[u] && !taken(u) {
+			m[id] = u
+			return u, true, nil
 		}
 	}
 	return 0, false, fmt.Errorf("launcher: all %d plugin uids are taken", MaxPlugins)
 }
+
+// owner returns the ID that has uid, if any.
+func (m uidMap) owner(uid int) (string, bool) {
+	for id, u := range m {
+		if u == uid {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+// inPluginRange reports whether uid is a plugin UID.
+func inPluginRange(uid int) bool { return uid >= UIDBase && uid < UIDBase+MaxPlugins }

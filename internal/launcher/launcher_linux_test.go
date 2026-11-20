@@ -25,8 +25,10 @@ const testCoreUID = 10000
 type rootEnv struct {
 	data  string
 	probe string
+	ids   []string
 	conn  net.Conn
 	sc    *bufio.Scanner
+	stop  func()
 }
 
 func needRoot(t *testing.T) {
@@ -109,9 +111,18 @@ func newRootEnv(t *testing.T, ids ...string) *rootEnv {
 		}
 		chownCore(t, p)
 	}
+	e.ids = ids
+	e.startServer(t)
+	t.Cleanup(func() { e.stopServer(t) })
+	return e
+}
+
+// startServer starts a launcher for the environment (as serve forks one).
+func (e *rootEnv) startServer(t *testing.T) {
+	t.Helper()
 	srv, err := NewServer(Config{DataDir: e.data, CoreUID: testCoreUID, CoreGID: testCoreUID,
 		Resolve: func(id string) (string, error) {
-			if slices.Contains(ids, id) {
+			if slices.Contains(e.ids, id) {
 				return e.probe, nil
 			}
 			return "", ErrUnknownPlugin
@@ -122,7 +133,8 @@ func newRootEnv(t *testing.T, ids ...string) *rootEnv {
 	core, l := net.Pipe()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(l) }()
-	t.Cleanup(func() {
+	e.conn, e.sc = core, bufio.NewScanner(core)
+	e.stop = func() {
 		core.Close()
 		select {
 		case <-done:
@@ -130,9 +142,16 @@ func newRootEnv(t *testing.T, ids ...string) *rootEnv {
 			t.Error("Serve did not return after the connection closed")
 		}
 		srv.Close()
-	})
-	e.conn, e.sc = core, bufio.NewScanner(core)
-	return e
+	}
+}
+
+// stopServer closes the core connection and waits for the launcher.
+func (e *rootEnv) stopServer(t *testing.T) {
+	t.Helper()
+	if e.stop != nil {
+		e.stop()
+		e.stop = nil
+	}
 }
 
 func (e *rootEnv) send(t *testing.T, op, id string) {
@@ -363,6 +382,33 @@ func processesOf(t *testing.T, uid int) int {
 		}
 	}
 	return n
+}
+
+// TestUIDsSurviveResetMap: the core can rename the launcher's directory
+// away (it owns <data>). The plugin directories still tell which UIDs are
+// in use, so a new plugin does not inherit another plugin's UID and data.
+func TestUIDsSurviveResetMap(t *testing.T) {
+	e := newRootEnv(t, "alpha", "beta", "gamma")
+	ua := uidOf(t, e.run(t, "alpha"))
+	ub := uidOf(t, e.run(t, "beta"))
+	e.stopServer(t)
+	if err := os.Rename(filepath.Join(e.data, "launcher"), filepath.Join(e.data, "launcher.old")); err != nil {
+		t.Fatal(err)
+	}
+	e.startServer(t)
+	g := e.run(t, "gamma")
+	if ug := uidOf(t, g); ug == ua || ug == ub {
+		t.Fatalf("gamma got uid %d (alpha %d, beta %d)", ug, ua, ub)
+	}
+	if g["other_data"] != "permission denied" {
+		t.Fatalf("gamma reads other data: %v", g["other_data"])
+	}
+	if ub2 := uidOf(t, e.run(t, "beta")); ub2 != ub {
+		t.Fatalf("beta got uid %d, want its directory's %d", ub2, ub)
+	}
+	if ua2 := uidOf(t, e.run(t, "alpha")); ua2 != ua {
+		t.Fatalf("alpha got uid %d, want its directory's %d", ua2, ua)
+	}
 }
 
 func TestLauncherRefusesTamperedLayout(t *testing.T) {

@@ -157,3 +157,47 @@ func TestServeAsRootStartsLauncherAndDropsPrivileges(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+func TestChownForCoreFollowsNoSymlinks(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root (run with make test-linux)")
+	}
+	base := t.TempDir()
+	data := filepath.Join(base, "data")
+	victim := filepath.Join(base, "victim")
+	for _, d := range []string{data, filepath.Join(victim, "plugins")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	victimKey := filepath.Join(base, "victim.key")
+	if err := os.WriteFile(victimKey, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Planted by a compromised core in its data directory.
+	if err := os.Symlink(victim, filepath.Join(data, "run")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victimKey, filepath.Join(data, "secret.key")); err != nil {
+		t.Fatal(err)
+	}
+	if err := chownForCore(data); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{victim, filepath.Join(victim, "plugins"), victimKey} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if uid := fi.Sys().(*syscall.Stat_t).Uid; uid != 0 {
+			t.Errorf("%s chowned to %d through a symlink", p, uid)
+		}
+	}
+	fi, err := os.Stat(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uid := fi.Sys().(*syscall.Stat_t).Uid; uid != coreUID {
+		t.Errorf("data directory owned by %d, want %d", uid, coreUID)
+	}
+}

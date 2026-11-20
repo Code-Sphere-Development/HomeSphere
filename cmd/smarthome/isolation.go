@@ -88,7 +88,7 @@ func runLauncher(args []string) error {
 		Resolve: func(id string) (string, error) {
 			for _, m := range plugins.Discover(pluginDirs) {
 				if m.ID == id {
-					return filepath.Join(m.Dir, m.Executable), nil
+					return launcher.TrustedExecutable(m.Dir, plugins.ManifestFile, m.Executable)
 				}
 			}
 			return "", launcher.ErrUnknownPlugin
