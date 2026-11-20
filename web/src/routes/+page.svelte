@@ -1,9 +1,13 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { t } from '$lib/i18n';
-  import { logout, session } from '$lib/stores/session';
+  import { startPath } from '$lib/nav';
+  import { app } from '$lib/stores/app';
+
+  // "/" opens the start dashboard of this client (else the first one, else the device list).
+  $effect(() => {
+    if ($app.navigation) void goto(startPath($app.navigation), { replaceState: true });
+  });
 </script>
 
-<main>
-  <h1>{t('home.welcome', { name: $session.state?.user?.display_name ?? '' })}</h1>
-  <button class="link" onclick={logout}>{t('common.logout')}</button>
-</main>
+<p class="meta">{t('common.loading')}</p>

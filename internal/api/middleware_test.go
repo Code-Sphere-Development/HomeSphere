@@ -118,6 +118,10 @@ func TestSecurityHeaders(t *testing.T) {
 	if !strings.HasPrefix(csp, "default-src 'self'; img-src 'self' data: blob:;") || !strings.Contains(csp, "frame-ancestors 'none'") {
 		t.Fatalf("CSP %q", csp)
 	}
+	// fetch and the WebSocket go to the core only (explicit, not just via default-src).
+	if got := cspDirective(csp, "connect-src"); got != "connect-src 'self'" {
+		t.Fatalf("connect-src directive %q in CSP %q", got, csp)
+	}
 	for k, want := range map[string]string{
 		"X-Content-Type-Options": "nosniff",
 		"Referrer-Policy":        "same-origin",
@@ -179,4 +183,15 @@ func TestOriginSchemeAndPort(t *testing.T) {
 	if r := b.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": pw}); r.status != 403 {
 		t.Fatalf("https origin on a plain HTTP request: %d %s", r.status, r.raw)
 	}
+}
+
+// cspDirective returns the directive named name of a CSP ("" if absent).
+func cspDirective(csp, name string) string {
+	for _, d := range strings.Split(csp, ";") {
+		d = strings.TrimSpace(d)
+		if d == name || strings.HasPrefix(d, name+" ") {
+			return d
+		}
+	}
+	return ""
 }

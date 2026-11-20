@@ -390,6 +390,46 @@ func TestPluginPagesAndAssets(t *testing.T) {
 	}
 }
 
+// TestPluginUIList: GET /plugins lists, per plugin, exactly what
+// manifest-ui would answer; plugins offering the caller nothing are left
+// out (so the UI can find plugin pages without knowing plugin IDs).
+func TestPluginUIList(t *testing.T) {
+	e := newEnv(t)
+	e.plugins.addPlugin(plugins.PluginStatus{ID: "sim", Name: simManifest().Name, Manifest: simManifest()})
+	e.plugins.addPlugin(plugins.PluginStatus{ID: "bare", Name: plugins.LocalizedText{"en": "Bare"},
+		Manifest: plugins.Manifest{ID: "bare", Name: plugins.LocalizedText{"en": "Bare"}}})
+	admin, _ := e.signedIn("admin", true)
+	viewer, uid := e.signedIn("anna", false)
+	nobody, _ := e.signedIn("bob", false)
+	dev, _ := e.simDevice("plug", capOf("plug.power", "power", devices.CapSwitch))
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: dev, Level: policy.LevelView})
+
+	r := viewer.do("GET", "/api/v1/plugins", nil)
+	ps := listOf(r, "plugins")
+	if r.status != 200 || len(ps) != 1 || ps[0]["plugin_id"] != "sim" {
+		t.Fatalf("viewer plugins: %d %s", r.status, r.raw)
+	}
+	pages, _ := ps[0]["pages"].([]any)
+	if len(pages) != 1 || pages[0].(map[string]any)["id"] != "status" ||
+		pages[0].(map[string]any)["script_url"] != "/api/v1/plugins/sim/assets/ui/status.js" {
+		t.Fatalf("viewer pages: %s", r.raw)
+	}
+	if name, _ := ps[0]["name"].(map[string]any); name["de"] != "Simulator" {
+		t.Fatalf("name: %s", r.raw)
+	}
+	r = admin.do("GET", "/api/v1/plugins", nil)
+	if ps := listOf(r, "plugins"); r.status != 200 || len(ps) != 1 || len(ps[0]["pages"].([]any)) != 2 {
+		t.Fatalf("admin plugins: %d %s", r.status, r.raw)
+	}
+	r = nobody.do("GET", "/api/v1/plugins", nil)
+	if ps, ok := r.body["plugins"].([]any); r.status != 200 || !ok || len(ps) != 0 {
+		t.Fatalf("plugins without rights: %d %s", r.status, r.raw)
+	}
+	if r := e.browser().do("GET", "/api/v1/plugins", nil); r.status != 401 {
+		t.Fatalf("anonymous: %d", r.status)
+	}
+}
+
 func TestAdminPluginsAndConfig(t *testing.T) {
 	e := newEnv(t)
 	e.plugins.addPlugin(plugins.PluginStatus{ID: "sim", Name: simManifest().Name, Manifest: simManifest(), Enabled: true,

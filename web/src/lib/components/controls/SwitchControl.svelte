@@ -1,0 +1,20 @@
+<script lang="ts">
+  import { bool, num } from '$lib/devices';
+  import { t } from '$lib/i18n';
+  import OnOffSwitch from './OnOffSwitch.svelte';
+  import type { ControlProps } from './types';
+
+  /** switch, and every group ("3 von 5 an"). */
+  let { cap, current, disabled, isGroup, run }: ControlProps = $props();
+
+  const on = $derived(bool(current.reported, 'on'));
+  const onCount = $derived(num(current.reported, 'on_count'));
+  const members = $derived(num(current.reported, 'member_count'));
+</script>
+
+<div class="row">
+  <OnOffSwitch {on} {disabled} label={cap.name} onchange={(v) => run(v ? 'turn_on' : 'turn_off')} />
+  {#if isGroup && onCount !== undefined && members !== undefined}
+    <span class="meta">{t('controls.group_count', { on: onCount, total: members })}</span>
+  {/if}
+</div>

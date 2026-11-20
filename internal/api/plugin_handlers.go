@@ -59,17 +59,27 @@ func (s *server) pluginFor(w http.ResponseWriter, r *http.Request) (plugins.Mani
 		notFound(w, r)
 		return plugins.Manifest{}, pluginRights{}, false
 	}
+	rights, err := s.pluginRightsOf(r, id)
+	if err != nil {
+		internalError(w, r, err)
+		return plugins.Manifest{}, pluginRights{}, false
+	}
+	return *man, rights, true
+}
+
+// pluginRightsOf returns the request's rights on plugin id.
+func (s *server) pluginRightsOf(r *http.Request, id string) (pluginRights, error) {
+	ctx := r.Context()
 	a := authFrom(ctx)
 	rights := pluginRights{admin: a.actor.Kind == policy.ActorUser && a.user.IsAdmin}
 	if !rights.admin {
 		lv, err := s.deps.Devices.PluginLevel(ctx, a.actor, id)
 		if err != nil {
-			internalError(w, r, err)
-			return plugins.Manifest{}, pluginRights{}, false
+			return pluginRights{}, err
 		}
 		rights.level = lv
 	}
-	return *man, rights, true
+	return rights, nil
 }
 
 type pluginPageView struct {
@@ -89,19 +99,19 @@ func assetURL(pluginID, file string) string {
 	return pluginAssetPrefix + pluginID + "/assets/" + path.Clean(file)
 }
 
-// manifestUI lists the pages and actions of a plugin the user may use, in
-// manifest order. A plugin offering the user nothing is a 404.
-func (s *server) manifestUI(w http.ResponseWriter, r *http.Request) {
-	man, rights, ok := s.pluginFor(w, r)
-	if !ok {
-		return
-	}
-	out := struct {
-		PluginID string                `json:"plugin_id"`
-		Name     plugins.LocalizedText `json:"name"`
-		Pages    []pluginPageView      `json:"pages"`
-		Actions  []pluginActionView    `json:"actions"`
-	}{PluginID: man.ID, Name: man.Name, Pages: []pluginPageView{}, Actions: []pluginActionView{}}
+// pluginUIView is what a plugin offers one user: its pages and actions the
+// user may use, in manifest order.
+type pluginUIView struct {
+	PluginID string                `json:"plugin_id"`
+	Name     plugins.LocalizedText `json:"name"`
+	Pages    []pluginPageView      `json:"pages"`
+	Actions  []pluginActionView    `json:"actions"`
+}
+
+func (v pluginUIView) empty() bool { return len(v.Pages) == 0 && len(v.Actions) == 0 }
+
+func viewPluginUI(man plugins.Manifest, rights pluginRights) pluginUIView {
+	out := pluginUIView{PluginID: man.ID, Name: man.Name, Pages: []pluginPageView{}, Actions: []pluginActionView{}}
 	for _, p := range man.UI.Pages {
 		if rights.allows(p.Min) {
 			out.Pages = append(out.Pages, pluginPageView{ID: p.ID, Title: p.Title, Icon: p.Icon, Element: p.Element,
@@ -113,9 +123,41 @@ func (s *server) manifestUI(w http.ResponseWriter, r *http.Request) {
 			out.Actions = append(out.Actions, pluginActionView{ID: a.ID, Min: a.Min})
 		}
 	}
-	if len(out.Pages) == 0 && len(out.Actions) == 0 {
+	return out
+}
+
+// manifestUI lists the pages and actions of a plugin the user may use, in
+// manifest order. A plugin offering the user nothing is a 404.
+func (s *server) manifestUI(w http.ResponseWriter, r *http.Request) {
+	man, rights, ok := s.pluginFor(w, r)
+	if !ok {
+		return
+	}
+	out := viewPluginUI(man, rights)
+	if out.empty() {
 		notFound(w, r)
 		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// listPluginUIs answers, for every plugin offering the user something, what
+// manifestUI would answer, in the host's order (name, then ID). Plugins
+// offering nothing are left out, so it reveals no more than manifestUI.
+func (s *server) listPluginUIs(w http.ResponseWriter, r *http.Request) {
+	out := struct {
+		Plugins []pluginUIView `json:"plugins"`
+	}{Plugins: []pluginUIView{}}
+	ctx := plugins.WithLanguage(r.Context(), authFrom(r.Context()).user.Locale)
+	for _, p := range s.deps.Plugins.List(ctx) {
+		rights, err := s.pluginRightsOf(r, p.ID)
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		if v := viewPluginUI(p.Manifest, rights); !v.empty() {
+			out.Plugins = append(out.Plugins, v)
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

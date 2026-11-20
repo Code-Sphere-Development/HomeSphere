@@ -1,0 +1,204 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { locale } from '$lib/i18n';
+import type { Capability } from '$lib/devices';
+import CapabilityControl from './CapabilityControl.svelte';
+
+function cap(over: Partial<Capability> & { reported?: unknown; availability?: string; pending?: boolean } = {}): Capability {
+  const { reported = { on: false }, availability = 'available', pending = false, ...rest } = over;
+  return {
+    id: 'c1',
+    device_id: 'd1',
+    key: 'main',
+    name: 'Haupt',
+    type: 'switch',
+    display_type: 'switch',
+    security_relevant: false,
+    require_pin: false,
+    confirms_state: true,
+    attributes: {},
+    level: 'control',
+    state: {
+      availability,
+      reported,
+      reported_at: null,
+      desired: null,
+      desired_at: null,
+      pending,
+      unconfirmed: false
+    },
+    ...rest
+  };
+}
+
+function lock(over: Partial<Capability> = {}): Capability {
+  return cap({ type: 'lock', display_type: 'lock', security_relevant: true, reported: { locked: true }, ...over });
+}
+
+let fetchMock: ReturnType<typeof vi.fn>;
+
+function reply(status: number, body: unknown) {
+  fetchMock.mockImplementationOnce(
+    async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  );
+}
+
+function sentBodies(): Record<string, unknown>[] {
+  return fetchMock.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string));
+}
+
+beforeEach(() => {
+  locale.set('de');
+  fetchMock = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ pending: true, skipped: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+  );
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+async function completeSlider(slider: HTMLElement) {
+  for (let i = 0; i < 10; i++) await fireEvent.keyDown(slider, { key: 'ArrowRight' });
+}
+
+test('lock control never sends command on single tap', async () => {
+  render(CapabilityControl, { cap: lock() });
+  const slider = screen.getByRole('slider');
+
+  // Tapping, clicking, a pointer press without sliding, Enter, Space and End
+  // trigger nothing; neither does any button of the control.
+  await fireEvent.click(slider);
+  await fireEvent.pointerDown(slider, { clientX: 5, pointerId: 1 });
+  await fireEvent.pointerUp(slider, { clientX: 5, pointerId: 1 });
+  for (const key of ['Enter', ' ', 'End']) await fireEvent.keyDown(slider, { key });
+  for (const b of screen.queryAllByRole('button')) await fireEvent.click(b);
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  // Half way and letting go (focus lost) springs back.
+  for (let i = 0; i < 5; i++) await fireEvent.keyDown(slider, { key: 'ArrowRight' });
+  await fireEvent.blur(slider);
+  expect(slider.getAttribute('aria-valuenow')).toBe('0');
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  // Sliding all the way sends the command, with confirm:true.
+  await completeSlider(slider);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/capabilities/c1/command');
+  expect(sentBodies()[0]).toEqual({ name: 'unlock', args: {}, confirm: true });
+});
+
+test('pin dialog shown when require_pin', async () => {
+  render(CapabilityControl, { cap: lock({ require_pin: true }) });
+  await completeSlider(screen.getByRole('slider'));
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  // A wrong PIN keeps the dialog open with a message.
+  reply(403, { error: { code: 'pin_invalid', message: 'PIN missing or wrong' } });
+  await fireEvent.input(screen.getByLabelText('PIN'), { target: { value: '0000' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Bestätigen' }));
+  await screen.findByText('Die PIN ist falsch.');
+  expect(screen.getByRole('dialog')).toBeTruthy();
+
+  await fireEvent.input(screen.getByLabelText('PIN'), { target: { value: '1234' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Bestätigen' }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(sentBodies()[1]).toEqual({ name: 'unlock', args: {}, confirm: true, pin: '1234' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+test('account lock after wrong PINs is shown clearly', async () => {
+  render(CapabilityControl, { cap: lock({ require_pin: true }) });
+  await completeSlider(screen.getByRole('slider'));
+  reply(423, { error: { code: 'account_locked', message: 'locked' } });
+  await fireEvent.input(await screen.findByLabelText('PIN'), { target: { value: '9999' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Bestätigen' }));
+  await screen.findByText(/vorübergehend gesperrt/);
+});
+
+test('alarm needs the slider too; choosing a mode sends nothing', async () => {
+  render(CapabilityControl, {
+    cap: cap({ type: 'alarm', display_type: 'alarm', security_relevant: true, reported: { mode: 'disarmed' } })
+  });
+  await fireEvent.click(screen.getByLabelText('Abwesend scharf'));
+  for (const b of screen.queryAllByRole('button')) await fireEvent.click(b);
+  expect(fetchMock).not.toHaveBeenCalled();
+  await completeSlider(screen.getByRole('slider'));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(sentBodies()[0]).toEqual({ name: 'arm_away', args: {}, confirm: true });
+});
+
+test('unavailable state shows text label, not only color', () => {
+  const { container } = render(CapabilityControl, { cap: cap({ availability: 'unavailable' }) });
+  const label = screen.getByText('nicht verfügbar');
+  expect(label.closest('[data-status="unavailable"]')?.querySelector('svg')).toBeTruthy();
+  for (const el of container.querySelectorAll('button, input, select')) {
+    expect((el as HTMLButtonElement).disabled).toBe(true);
+  }
+});
+
+test('read-only widget has disabled controls', async () => {
+  const { container } = render(CapabilityControl, {
+    cap: cap({ type: 'light', display_type: 'light', reported: { on: true, brightness: 50 } }),
+    readOnly: true
+  });
+  const controls = container.querySelectorAll('button, input, select');
+  expect(controls.length).toBeGreaterThan(0);
+  for (const el of controls) expect((el as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText('nur lesen')).toBeTruthy();
+  await fireEvent.click(screen.getByRole('switch'));
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test('view level alone is read-only too', () => {
+  const { container } = render(CapabilityControl, { cap: cap({ level: 'view' }) });
+  for (const el of container.querySelectorAll('button, input, select')) {
+    expect((el as HTMLButtonElement).disabled).toBe(true);
+  }
+});
+
+test('pending state shows "wird geschaltet…" until reported', async () => {
+  const { rerender } = render(CapabilityControl, { cap: cap({ pending: true, reported: { on: false } }) });
+  expect(screen.getByText('wird geschaltet…')).toBeTruthy();
+  await rerender({ cap: cap({ pending: false, reported: { on: true } }) });
+  expect(screen.queryByText('wird geschaltet…')).toBeNull();
+
+  // After an accepted command it shows at once, until the next state arrives.
+  await fireEvent.click(screen.getByRole('switch'));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(sentBodies()[0]).toEqual({ name: 'turn_off', args: {}, confirm: false });
+  await screen.findByText('wird geschaltet…');
+  await rerender({ cap: cap({ pending: false, reported: { on: false } }) });
+  expect(screen.queryByText('wird geschaltet…')).toBeNull();
+});
+
+test('group shows "3 von 5 an"', async () => {
+  render(CapabilityControl, {
+    cap: cap({ reported: { on: true, on_count: 3, member_count: 5 } }),
+    isGroup: true
+  });
+  expect(screen.getByText('3 von 5 an')).toBeTruthy();
+
+  // Skipped members are reported in a notice.
+  reply(200, { pending: true, skipped: ['x', 'y'] });
+  await fireEvent.click(screen.getByRole('switch'));
+  await screen.findByText('2 Mitglieder wurden übersprungen (keine Berechtigung oder nicht erreichbar).');
+});
+
+test('security relevant non-lock capability asks for confirmation first', async () => {
+  render(CapabilityControl, { cap: cap({ security_relevant: true }) });
+  await fireEvent.click(screen.getByRole('switch'));
+  expect(fetchMock).not.toHaveBeenCalled();
+  await screen.findByRole('dialog');
+  await fireEvent.click(screen.getByRole('button', { name: 'Ausführen' }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(sentBodies()[0]).toEqual({ name: 'turn_on', args: {}, confirm: true });
+});

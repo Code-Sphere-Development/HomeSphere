@@ -1,0 +1,86 @@
+import { expect, test, vi } from 'vitest';
+import { mdiLightbulbGroup, mdiThermostat } from '@mdi/js';
+import { buildNav, flatEntries, loadNavigation, moveItem, saveNavigation, splitBottomBar, startPath, type Navigation } from './nav';
+import type { PluginUI } from './plugins';
+
+const item = (id: string, over: Partial<Navigation['items'][0]> = {}) => ({
+  dashboard_id: id,
+  slug: id,
+  title: id.toUpperCase(),
+  icon: 'mdi:thermostat',
+  nav_icon: '',
+  visible: true,
+  position: 0,
+  ...over
+});
+
+const sim: PluginUI = {
+  plugin_id: 'sim',
+  name: { de: 'Simulator' },
+  pages: [{ id: 'control', title: { de: 'Steuerpult', en: 'Control' }, icon: 'mdi:flask', element: 'sim-x', script_url: '' }],
+  actions: []
+};
+
+test('navigation: visible dashboards with nav icon, fixed entries, plugin pages, admin only for admins', () => {
+  const nav: Navigation = {
+    items: [item('a', { nav_icon: 'mdi:lightbulb-group' }), item('b', { visible: false }), item('c')],
+    start_dashboard_id: null
+  };
+  const m = buildNav(nav, [sim, { ...sim, plugin_id: 'empty', pages: [] }], false, 'en');
+  expect(m.main.map((e) => e.href)).toEqual(['/d/a', '/d/c', '/devices']);
+  expect(m.main[0].icon).toBe(mdiLightbulbGroup); // nav_icon wins
+  expect(m.main[1].icon).toBe(mdiThermostat); // else the dashboard icon
+  expect(m.plugins).toEqual([{ name: 'Simulator', entries: [expect.objectContaining({ href: '/p/sim/control', label: 'Control' })] }]);
+  expect(m.tail.map((e) => e.href)).toEqual(['/settings']);
+  expect(buildNav(nav, [], true, 'de').tail.map((e) => e.href)).toEqual(['/admin', '/settings']);
+});
+
+test('bottom bar shows at most 5 entries, the rest under "Mehr"', () => {
+  const nav: Navigation = { items: ['a', 'b', 'c', 'd', 'e'].map((id) => item(id)), start_dashboard_id: null };
+  const all = flatEntries(buildNav(nav, [], false, 'de'));
+  expect(all.length).toBe(7);
+  const { bar, more } = splitBottomBar(all);
+  expect(bar.length).toBe(5);
+  expect(more.map((e) => e.href)).toEqual(['/devices', '/settings']);
+  expect(splitBottomBar(all.slice(0, 5)).more).toEqual([]);
+});
+
+test('start: start dashboard, else first visible, else the device list', () => {
+  const items = [item('a', { visible: false }), item('b'), item('c')];
+  expect(startPath({ items, start_dashboard_id: 'c' })).toBe('/d/c');
+  expect(startPath({ items, start_dashboard_id: null })).toBe('/d/b');
+  expect(startPath({ items, start_dashboard_id: 'gone' })).toBe('/d/b');
+  expect(startPath({ items: [], start_dashboard_id: null })).toBe('/devices');
+  expect(startPath(null)).toBe('/devices');
+});
+
+test('moveItem reorders without touching the input', () => {
+  const l = ['a', 'b', 'c'];
+  expect(moveItem(l, 0, 2)).toEqual(['b', 'c', 'a']);
+  expect(moveItem(l, 2, 0)).toEqual(['c', 'a', 'b']);
+  expect(moveItem(l, 0, 3)).toBe(l); // out of range: unchanged
+  expect(l).toEqual(['a', 'b', 'c']);
+});
+
+test('saveNavigation sends client_id explicitly and positions in list order', async () => {
+  const calls: [string, string, unknown][] = [];
+  const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+    calls.push([init.method!, url, init.body ? JSON.parse(init.body as string) : null]);
+    return new Response(JSON.stringify({ items: [], start_dashboard_id: null }), { status: 200 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  await saveNavigation(null, [{ dashboard_id: 'b', visible: true }, { dashboard_id: 'a', visible: false }], 'b');
+  expect(calls).toEqual([
+    ['PUT', '/api/v1/me/navigation', { client_id: null, items: [
+      { dashboard_id: 'b', visible: true, position: 0 },
+      { dashboard_id: 'a', visible: false, position: 1 }
+    ] }],
+    ['PUT', '/api/v1/me/start', { client_id: null, dashboard_id: 'b' }]
+  ]);
+  calls.length = 0;
+  await loadNavigation('cl1');
+  expect(fetchMock.mock.calls.at(-1)?.[0]).toBe('/api/v1/me/navigation?client_id=cl1');
+  await loadNavigation('');
+  expect(fetchMock.mock.calls.at(-1)?.[0]).toBe('/api/v1/me/navigation?client_id=');
+  vi.unstubAllGlobals();
+});

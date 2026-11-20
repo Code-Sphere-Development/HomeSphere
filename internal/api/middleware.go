@@ -204,7 +204,7 @@ func lastToken(values []string) string {
 // not core pages and get no frame options.
 const pluginAssetPrefix = "/api/v1/plugins/"
 
-const baseCSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; " +
+const baseCSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; " +
 	"object-src 'none'; base-uri 'self'; form-action 'self'"
 
 // securityHeaders sets the security headers of every response; core pages

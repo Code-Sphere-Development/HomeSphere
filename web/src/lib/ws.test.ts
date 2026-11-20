@@ -78,3 +78,34 @@ test('disconnect stops reconnecting', () => {
   c.disconnect();
   expect(timers.length).toBe(0);
 });
+
+test('subscriptions are counted; device_changed and reconnects notify listeners', () => {
+  const { c, timers } = setup();
+  c.connect();
+  const s = FakeSocket.instances[0];
+  s.open();
+  c.subscribe(['a', 'b']);
+  c.subscribe(['a']); // a second view shows a
+  expect(s.sent.map((m) => JSON.parse(m).capability_ids)).toEqual([['a', 'b']]);
+  c.unsubscribe(['a', 'b']);
+  expect(JSON.parse(s.sent[s.sent.length - 1])).toMatchObject({ type: 'unsubscribe', capability_ids: ['b'] });
+  c.unsubscribe(['a']);
+  expect(JSON.parse(s.sent[s.sent.length - 1])).toMatchObject({ type: 'unsubscribe', capability_ids: ['a'] });
+  const before = s.sent.length;
+  c.unsubscribe(['a']); // not subscribed any more: nothing to send
+  expect(s.sent.length).toBe(before);
+
+  const changed = vi.fn();
+  c.onDeviceChanged(changed);
+  s.recv({ type: 'device_changed', device_id: 'd1' });
+  expect(changed).toHaveBeenCalledWith('d1');
+
+  const reconnected = vi.fn();
+  c.onReconnected(reconnected);
+  c.subscribe(['x']);
+  s.close();
+  timers[0].fn();
+  FakeSocket.instances[1].open();
+  expect(reconnected).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(FakeSocket.instances[1].sent[0]).capability_ids).toEqual(['x']);
+});

@@ -212,7 +212,7 @@ func TestNotFoundAndPing(t *testing.T) {
 		t.Fatalf("non-API path: %d %s %s", r.status, r.header.Get("Content-Type"), r.raw)
 	}
 	if csp := r.header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") ||
-		!strings.Contains(csp, "script-src 'self'") {
+		!strings.HasPrefix(cspDirective(csp, "script-src"), "script-src 'self'") || cspDirective(csp, "connect-src") != "connect-src 'self'" {
 		t.Fatalf("SPA CSP: %q", csp)
 	}
 	// Only /api/v1 is the API: other /api/ paths are plain 404s, never the SPA.
