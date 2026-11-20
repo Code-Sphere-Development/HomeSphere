@@ -10,6 +10,7 @@ import (
 
 	"smarthome/internal/ids"
 	"smarthome/internal/policy"
+	"smarthome/internal/store"
 )
 
 // SuggestionStatus is the state of a merge suggestion.
@@ -299,7 +300,7 @@ func (r *Registry) ListSuggestions(ctx context.Context) ([]Suggestion, error) {
 			return nil, err
 		}
 		s.Status = SuggestionStatus(status)
-		if s.CreatedAt, err = time.Parse(time.RFC3339Nano, created); err != nil {
+		if s.CreatedAt, err = store.ParseTime(created); err != nil {
 			return nil, fmt.Errorf("devices: suggestion %s: bad created_at: %w", s.ID, err)
 		}
 		out = append(out, s)

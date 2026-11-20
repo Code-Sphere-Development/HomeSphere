@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"smarthome/internal/events"
+	"smarthome/internal/store"
 )
 
 func nullJSON(m json.RawMessage) any {
@@ -24,7 +25,7 @@ func parseTime(s sql.NullString) (*time.Time, error) {
 	if !s.Valid {
 		return nil, nil
 	}
-	t, err := time.Parse(time.RFC3339Nano, s.String)
+	t, err := store.ParseTime(s.String)
 	if err != nil {
 		return nil, err
 	}

@@ -39,7 +39,7 @@ func (r *Registry) changed(what string) {
 	}
 }
 
-func ts(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+func ts(t time.Time) string { return store.FormatTime(t) }
 
 func b2i(b bool) int {
 	if b {

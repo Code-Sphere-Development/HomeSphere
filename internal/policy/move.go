@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"smarthome/internal/ids"
+	"smarthome/internal/store"
 )
 
 // CapMove describes a capability that changes its device and/or area.
@@ -44,7 +45,7 @@ func (s *Store) PreserveOnMoveTx(ctx context.Context, tx *sql.Tx, moves []CapMov
 		return 0, nil, err
 	}
 	added, reduced := preserveOnMove(grants, subjects, moves, now)
-	created := time.Now().UTC().Format(time.RFC3339Nano)
+	created := store.FormatTime(time.Now())
 	for _, g := range added {
 		if err := validate(g); err != nil {
 			return 0, nil, err

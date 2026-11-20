@@ -72,7 +72,7 @@ func fmtTime(t *time.Time) any {
 	if t == nil {
 		return nil
 	}
-	return t.UTC().Format(time.RFC3339Nano)
+	return store.FormatTime(*t)
 }
 
 // Create stores a new grant (a fresh ID is assigned) and returns it.
@@ -85,7 +85,7 @@ func (s *Store) Create(ctx context.Context, g Grant) (Grant, error) {
 		`INSERT INTO grants (id, user_id, role_id, target_kind, target_id, level, valid_from, valid_until, created_at)
 		 VALUES (?,?,?,?,?,?,?,?,?)`,
 		g.ID, nullStr(g.UserID), nullStr(g.RoleID), string(g.Target), g.TargetID, int(g.Level),
-		fmtTime(g.ValidFrom), fmtTime(g.ValidUntil), time.Now().UTC().Format(time.RFC3339Nano))
+		fmtTime(g.ValidFrom), fmtTime(g.ValidUntil), store.FormatTime(time.Now()))
 	if err != nil {
 		return Grant{}, err
 	}
@@ -191,7 +191,7 @@ func scanGrant(r interface{ Scan(...any) error }, extra ...any) (Grant, error) {
 		if !p.in.Valid {
 			continue
 		}
-		t, err := time.Parse(time.RFC3339Nano, p.in.String)
+		t, err := store.ParseTime(p.in.String)
 		if err != nil {
 			return Grant{}, fmt.Errorf("policy: grant %s: bad time %q: %w", g.ID, p.in.String, err)
 		}

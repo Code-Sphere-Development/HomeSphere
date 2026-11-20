@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"smarthome/internal/ids"
+	"smarthome/internal/store"
 )
 
 // Role groups users for grants and policy.
@@ -23,7 +24,7 @@ func (s *Service) CreateRole(ctx context.Context, name string, require2FA bool) 
 	}
 	id := ids.New()
 	_, err := s.db.ExecContext(ctx, `INSERT INTO roles(id, name, require_2fa, created_at) VALUES (?,?,?,?)`,
-		id, name, b2i(require2FA), time.Now().UTC().Format(time.RFC3339Nano))
+		id, name, b2i(require2FA), store.FormatTime(time.Now()))
 	if isUnique(err) {
 		return Role{}, ErrDuplicate
 	}
