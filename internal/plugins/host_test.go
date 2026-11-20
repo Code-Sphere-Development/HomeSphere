@@ -41,6 +41,11 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	// Readable by every user: under isolation the plugin runs as its own UID.
+	if err := os.Chmod(dir, 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	fakeBin = filepath.Join(dir, "fakeplugin")
 	cmd := exec.Command("go", "build", "-o", fakeBin, "./testdata/fakeplugin")
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
@@ -104,6 +109,14 @@ type env struct {
 
 func newEnv(t *testing.T, specs ...fakeSpec) *env {
 	t.Helper()
+	return newEnvWithLauncher(t, nil, specs...)
+}
+
+// newEnvWithLauncher is newEnv with a launcher made by mk from the test's
+// data directory (whose layout is the core's: <root>/run/plugins for the
+// sockets, <root>/plugins for the plugins' data); nil uses testLauncher.
+func newEnvWithLauncher(t *testing.T, mk func(root string) Launcher, specs ...fakeSpec) *env {
+	t.Helper()
 	ctx := context.Background()
 	db, err := store.Open(filepath.Join(t.TempDir(), "d.db"))
 	if err != nil {
@@ -133,7 +146,7 @@ func newEnv(t *testing.T, specs ...fakeSpec) *env {
 
 	root := shortTempDir(t)
 	pluginDir := filepath.Join(root, "p")
-	launcher := &testLauncher{env: map[string][]string{}}
+	tl := &testLauncher{env: map[string][]string{}}
 	for _, s := range specs {
 		dir := filepath.Join(pluginDir, s.id)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -157,12 +170,16 @@ func newEnv(t *testing.T, specs ...fakeSpec) *env {
 		if err := os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte(m), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		launcher.env[s.id] = s.env
+		tl.env[s.id] = s.env
+	}
+	var launcher Launcher = tl
+	if mk != nil {
+		launcher = mk(root)
 	}
 	host := NewHost(HostConfig{
 		PluginDirs: []string{pluginDir},
-		RunDir:     filepath.Join(root, "r"),
-		DataDir:    filepath.Join(root, "d"),
+		RunDir:     filepath.Join(root, "run", "plugins"),
+		DataDir:    filepath.Join(root, "plugins"),
 		DB:         db,
 		Settings:   st,
 	}, reg, box, bus, launcher)
@@ -578,6 +595,9 @@ func TestAvailabilityResetAtStart(t *testing.T) {
 func TestServeFailureMarksUnavailable(t *testing.T) {
 	e := newEnv(t, fakeSpec{id: "fake", builtin: true})
 	e.seedAvailable(t, "fake")
+	if err := os.MkdirAll(filepath.Dir(e.host.cfg.RunDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(e.host.cfg.RunDir, nil, 0o600); err != nil { // RunDir cannot be created
 		t.Fatal(err)
 	}

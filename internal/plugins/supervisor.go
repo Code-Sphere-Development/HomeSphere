@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -101,10 +100,7 @@ func (h *Host) runOnce(ctx context.Context, p *plugin) (time.Duration, error) {
 	h.setStatus(p, StatusStarting)
 
 	id := p.man.ID
-	dataDir := filepath.Join(h.cfg.DataDir, id)
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return 0, fmt.Errorf("data directory: %w", err)
-	}
+	dataDir := filepath.Join(h.cfg.DataDir, id) // created by the launcher
 	sock := filepath.Join(h.cfg.RunDir, id+".sock")
 	spec := LaunchSpec{PluginID: id, Executable: filepath.Join(p.man.Dir, p.man.Executable), Dir: p.man.Dir,
 		DataDir: dataDir, Socket: sock,

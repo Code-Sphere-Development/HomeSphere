@@ -13,6 +13,8 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"go.yaml.in/yaml/v3"
+
+	"smarthome/internal/launcher"
 )
 
 // ManifestFile is the name of the manifest in a plugin directory.
@@ -86,7 +88,7 @@ const (
 )
 
 var (
-	pluginIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
+	pluginIDPattern = launcher.PluginIDPattern // the launcher builds paths from IDs
 	itemIDPattern   = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 	versionPattern  = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$`)
 	elementPattern  = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)+$`) // custom element name

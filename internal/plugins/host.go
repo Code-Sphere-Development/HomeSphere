@@ -135,7 +135,7 @@ func (h *Host) Start(ctx context.Context) error {
 	if h.ctx != nil {
 		return errors.New("plugins: host already started")
 	}
-	mans := h.discover()
+	mans := Discover(h.cfg.PluginDirs)
 	type found struct {
 		m       Manifest
 		enabled bool
@@ -190,11 +190,21 @@ func (h *Host) Stop() {
 	h.wg.Wait()
 }
 
-// discover loads the manifests of all plugin directories, sorted by ID.
-func (h *Host) discover() []Manifest {
+// IsolationEnabled reports whether plugins run isolated, each under its
+// own user (false with ExecLauncher; reported as plugin_isolation_disabled).
+func (h *Host) IsolationEnabled() bool {
+	i, ok := h.launcher.(interface{ Isolated() bool })
+	return ok && i.Isolated()
+}
+
+// Discover loads the manifests of all plugin directories, sorted by ID:
+// every subdirectory holding a plugin.yaml is one plugin, the first
+// directory wins for duplicate IDs, and invalid manifests are logged and
+// skipped.
+func Discover(pluginDirs []string) []Manifest {
 	seen := map[string]bool{}
 	var out []Manifest
-	for _, root := range h.cfg.PluginDirs {
+	for _, root := range pluginDirs {
 		entries, err := os.ReadDir(root)
 		if err != nil {
 			slog.Warn("plugins: cannot read plugin directory", "dir", root, "err", err)
