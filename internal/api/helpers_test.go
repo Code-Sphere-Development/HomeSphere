@@ -19,6 +19,7 @@ import (
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
+	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/policy"
 	"smarthome/internal/secrets"
@@ -120,7 +121,7 @@ func newEnv(t *testing.T) *env {
 	// (race-instrumented) Argon2 must not refill the budget during a test.
 	rl := &fakeClock{t: time.Now()}
 	h := NewServer(Deps{Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
-		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dashboards.New(db), Plugins: host, NewTimer: timers.newTimer})
+		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dashboards.New(db), History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	t.Cleanup(h.CloseWebSockets)
