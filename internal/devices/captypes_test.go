@@ -1,6 +1,10 @@
 package devices
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+)
 
 func TestCommandsTableMatchesSpec(t *testing.T) {
 	has := func(typ CapType, name string) bool {
@@ -112,5 +116,86 @@ func TestEffectiveDisplayType(t *testing.T) {
 	bad := Capability{Type: CapSensor, Attributes: raw(`not json`)}
 	if got := EffectiveDisplayType(bad, ""); got != "sensor" {
 		t.Errorf("bad attributes: %s", got)
+	}
+}
+
+func TestDisplayCompat(t *testing.T) {
+	// every capability type can be shown as itself
+	for typ := range commandTable {
+		if !DisplayCompatible(DisplayType(typ), typ) {
+			t.Errorf("%s not compatible with itself", typ)
+		}
+	}
+	for _, typ := range []CapType{CapSensor, CapBinarySensor, CapCamera, CapGeneric} {
+		if !DisplayCompatible(DisplayType(typ), typ) {
+			t.Errorf("%s not compatible with itself", typ)
+		}
+	}
+	// "ein Schloss ist ein Schloss": lock, alarm and camera only as themselves
+	for _, typ := range []CapType{CapLock, CapAlarm, CapCamera} {
+		for d := range displayCompat {
+			if d != DisplayType(typ) && DisplayCompatible(d, typ) {
+				t.Errorf("%s may be shown as %s", typ, d)
+			}
+		}
+	}
+	for _, c := range []struct {
+		d  DisplayType
+		t  CapType
+		ok bool
+	}{
+		{"light", CapLight, true}, {"light", CapSwitch, true}, {"outlet", CapSwitch, true}, {"outlet", CapLight, false},
+		{"door", CapBinarySensor, true}, {"window", CapBinarySensor, true}, {"motion", CapBinarySensor, true},
+		{"water", CapBinarySensor, true}, {"door", CapLock, false}, {"door", CapSwitch, false},
+		{"temperature", CapSensor, true}, {"humidity", CapSensor, true}, {"battery", CapSensor, true},
+		{"air_quality", CapSensor, true}, {"heating", CapClimate, true}, {"heating", CapSwitch, true},
+		{"switch", CapLock, false}, {"switch", CapLight, false}, {"warp", CapSwitch, false},
+	} {
+		if got := DisplayCompatible(c.d, c.t); got != c.ok {
+			t.Errorf("DisplayCompatible(%s, %s) = %v", c.d, c.t, got)
+		}
+	}
+}
+
+func TestEffectiveDisplayTypeIgnoresIncompatible(t *testing.T) {
+	lock := Capability{Type: CapLock, DisplayOverride: "door", Attributes: raw(`{"display_hint":"switch"}`)}
+	if got := EffectiveDisplayType(lock, "door"); got != "lock" {
+		t.Errorf("lock shown as %s", got)
+	}
+	if got := EffectiveDisplayType(Capability{Type: CapSensor, Attributes: raw(`{"display_hint":"warp_core"}`)}, ""); got != "sensor" {
+		t.Errorf("unknown hint used: %s", got)
+	}
+	if got := EffectiveDisplayType(Capability{Type: CapSensor, Attributes: raw(`{"display_hint":"temperature"}`)}, ""); got != "temperature" {
+		t.Errorf("compatible hint ignored: %s", got)
+	}
+	// an incompatible override falls through to category, hint and type
+	if got := EffectiveDisplayType(Capability{Type: CapSwitch, DisplayOverride: "door"}, "outlet"); got != "outlet" {
+		t.Errorf("incompatible override: %s", got)
+	}
+	if got := EffectiveDisplayType(Capability{Type: CapLight}, "lamp"); got != "light" {
+		t.Errorf("light on lamp: %s", got)
+	}
+}
+
+func TestUpdateCapabilityRejectsIncompatibleDisplay(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.device(t, "Haustür", "", "")
+	lock := f.capability(t, d, "lock", CapLock, "l")
+	plug := f.capability(t, d, "plug", CapSwitch, "s")
+	for _, disp := range []string{"door", "switch", "light", "nonsense"} {
+		v := disp
+		if err := f.reg.UpdateCapability(ctx, lock, CapabilityPatch{DisplayOverride: &v}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("lock as %s: want ErrInvalid, got %v", disp, err)
+		}
+	}
+	for _, disp := range []string{"light", "outlet", "heating", "switch", ""} {
+		v := disp
+		if err := f.reg.UpdateCapability(ctx, plug, CapabilityPatch{DisplayOverride: &v}); err != nil {
+			t.Errorf("switch as %q: %v", disp, err)
+		}
+	}
+	if c, _ := f.reg.GetCapability(ctx, lock); c.DisplayOverride != "" {
+		t.Fatalf("lock override stored: %q", c.DisplayOverride)
 	}
 }

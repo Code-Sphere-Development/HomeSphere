@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"smarthome/internal/events"
@@ -23,6 +24,8 @@ type Registry struct {
 
 	hookMu     sync.Mutex
 	mergeHooks []MergeHook
+
+	cmds atomic.Pointer[CommandConfig] // see ConfigureCommands
 }
 
 // NewRegistry creates the registry. bus may be nil.

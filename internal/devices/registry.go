@@ -97,10 +97,13 @@ func (r *Registry) GetCapability(ctx context.Context, id string) (Capability, er
 
 // UpdateDevice changes name, area and/or category. Changing the area by hand
 // clears AreaFromImport so a later import does not overwrite the choice.
+// The category changes how capabilities are shown, so group types follow.
 func (r *Registry) UpdateDevice(ctx context.Context, id string, p DevicePatch) error {
 	if p.Name != nil && strings.TrimSpace(*p.Name) == "" {
 		return fmt.Errorf("%w: name required", ErrInvalid)
 	}
+	eff := newEffects()
+	eff.device(id)
 	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM devices WHERE id=?`, id).Scan(&n); err != nil {
@@ -131,31 +134,36 @@ func (r *Registry) UpdateDevice(ctx context.Context, id string, p DevicePatch) e
 				return err
 			}
 		}
+		if p.Category != nil {
+			return syncGroupsTx(ctx, tx, eff)
+		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	r.changed("device:" + id)
+	r.publish(eff)
 	return nil
 }
 
 // DeleteDevice removes a device with its capabilities and state, and every
 // grant that pointed at the device or one of its capabilities, atomically.
+// Groups are deleted the same way; groups that lost members are updated.
 func (r *Registry) DeleteDevice(ctx context.Context, id string) error {
-	var grantsDeleted int
+	eff := newEffects()
 	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
-		var err error
-		grantsDeleted, err = r.deleteDeviceTx(ctx, tx, id)
-		return err
+		n, err := r.deleteDeviceTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		eff.grants += n
+		eff.device(id)
+		return syncGroupsTx(ctx, tx, eff)
 	})
 	if err != nil {
 		return err
 	}
-	if grantsDeleted > 0 {
-		r.grants.NotifyChanged()
-	}
-	r.changed("device:" + id)
+	r.publish(eff)
 	return nil
 }
 
@@ -209,22 +217,15 @@ func queryStrings(ctx context.Context, tx *sql.Tx, q string, args ...any) ([]str
 
 // UpdateCapability changes the administrator-editable settings of a
 // capability. Lock, alarm and camera capabilities cannot be made non-security
-// relevant (ErrInvalid); the database enforces this too.
+// relevant (ErrInvalid); the database enforces this too. A display override
+// must be compatible with the capability type (ErrInvalid otherwise; ""
+// removes it); group types follow display changes.
 func (r *Registry) UpdateCapability(ctx context.Context, id string, p CapabilityPatch) error {
 	if p.Name != nil && strings.TrimSpace(*p.Name) == "" {
 		return fmt.Errorf("%w: name required", ErrInvalid)
 	}
 	if p.StaleAfter != nil && *p.StaleAfter < 0 {
 		return fmt.Errorf("%w: negative stale_after", ErrInvalid)
-	}
-	if p.SecurityRelevant != nil && !*p.SecurityRelevant {
-		c, err := r.GetCapability(ctx, id)
-		if err != nil {
-			return err
-		}
-		if DefaultSecurityRelevant(c.Type) {
-			return fmt.Errorf("%w: %s capabilities are always security relevant", ErrInvalid, c.Type)
-		}
 	}
 	if p.OfflineWindows != nil {
 		var arr []json.RawMessage
@@ -253,21 +254,38 @@ func (r *Registry) UpdateCapability(ctx context.Context, id string, p Capability
 			args = append(args, s.val)
 		}
 	}
-	if len(cols) == 0 {
-		if _, err := r.GetCapability(ctx, id); err != nil {
+	eff := newEffects()
+	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+		c, err := scanCapability(tx.QueryRowContext(ctx, `SELECT `+capCols+` FROM capabilities c WHERE c.id = ?`, id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
 			return err
 		}
+		if p.SecurityRelevant != nil && !*p.SecurityRelevant && DefaultSecurityRelevant(c.Type) {
+			return fmt.Errorf("%w: %s capabilities are always security relevant", ErrInvalid, c.Type)
+		}
+		if p.DisplayOverride != nil && *p.DisplayOverride != "" && !DisplayCompatible(DisplayType(*p.DisplayOverride), c.Type) {
+			return fmt.Errorf("%w: %s cannot be shown as %q", ErrInvalid, c.Type, *p.DisplayOverride)
+		}
+		if len(cols) == 0 {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE capabilities SET `+strings.Join(cols, ", ")+` WHERE id = ?`,
+			append(args, id)...); err != nil {
+			return err
+		}
+		eff.touched["capability:"+id] = true
+		if p.DisplayOverride != nil {
+			return syncGroupsTx(ctx, tx, eff)
+		}
 		return nil
-	}
-	args = append(args, id)
-	res, err := r.db.ExecContext(ctx, `UPDATE capabilities SET `+strings.Join(cols, ", ")+` WHERE id = ?`, args...)
+	})
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	r.changed("capability:" + id)
+	r.publish(eff)
 	return nil
 }
 
@@ -295,13 +313,19 @@ func staleVal(d *time.Duration) any {
 // ListVisible returns the devices the actor may see, each with only the
 // capabilities the actor has at least policy.LevelView on, sorted by area
 // (position, name; devices without area last), then device name, then
-// capability position and name.
+// capability position and name. A group capability's level is the highest
+// level the actor has on any of its members (there are no group grants), so
+// a group is visible exactly if at least one member is.
 func (r *Registry) ListVisible(ctx context.Context, a policy.Actor) ([]DeviceView, error) {
 	level, err := r.engine.Evaluator(ctx, a)
 	if err != nil {
 		return nil, err
 	}
 	devs, err := r.sortedDevices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	members, err := loadGroupGraph(ctx, r.db)
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +337,12 @@ func (r *Registry) ListVisible(ctx context.Context, a policy.Actor) ([]DeviceVie
 		return nil, err
 	}
 	defer rows.Close()
-	caps := map[string][]CapabilityView{}
+	type capRow struct {
+		view CapabilityView
+		dev  DeviceView
+	}
+	var all []capRow
+	levels := map[string]policy.Level{} // non-group capabilities
 	for rows.Next() {
 		var raw stateRaw
 		c, err := scanCapability(rows, raw.dest()...)
@@ -324,20 +353,30 @@ func (r *Registry) ListVisible(ctx context.Context, a policy.Actor) ([]DeviceVie
 		if !ok {
 			continue
 		}
-		lv := level(policy.CapRef{CapabilityID: c.ID, DeviceID: c.DeviceID, AreaID: dev.AreaID})
-		if lv < policy.LevelView {
-			continue
-		}
 		st, err := raw.state()
 		if err != nil {
 			return nil, err
 		}
-		caps[c.DeviceID] = append(caps[c.DeviceID], CapabilityView{
-			Capability: c, Level: lv, State: st, DisplayType: EffectiveDisplayType(c, dev.Category),
-		})
+		if !dev.IsGroup {
+			levels[c.ID] = level(policy.CapRef{CapabilityID: c.ID, DeviceID: c.DeviceID, AreaID: dev.AreaID})
+		}
+		all = append(all, capRow{CapabilityView{Capability: c, State: st, DisplayType: EffectiveDisplayType(c, dev.Category)}, dev})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	caps := map[string][]CapabilityView{}
+	for _, cr := range all {
+		v := cr.view
+		if cr.dev.IsGroup {
+			v.Level = groupLevel(v.ID, members, levels)
+		} else {
+			v.Level = levels[v.ID]
+		}
+		if v.Level < policy.LevelView {
+			continue
+		}
+		caps[v.DeviceID] = append(caps[v.DeviceID], v)
 	}
 	var out []DeviceView
 	for _, id := range devs.order {

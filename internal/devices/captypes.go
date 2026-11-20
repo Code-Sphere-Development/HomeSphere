@@ -108,43 +108,84 @@ func DefaultSecurityRelevant(t CapType) bool {
 	return false
 }
 
-// DisplayType is how a capability is presented (icon, wording). It is open
-// ended; CapType values are valid display types too.
+// DisplayType is how a capability is presented (icon, wording, standard
+// dashboards). Only the display types in displayCompat exist, each usable
+// only for the capability types listed there.
 type DisplayType string
 
-// categoryDisplay maps a device category to a display type, restricted to the
-// capability types it makes sense for.
-var categoryDisplay = map[string]struct {
-	display DisplayType
-	types   []CapType
-}{
-	"lamp":    {"light", []CapType{CapSwitch}},
-	"outlet":  {"outlet", []CapType{CapSwitch}},
-	"heating": {"heating", []CapType{CapClimate, CapSwitch}},
-	"window":  {"window", []CapType{CapBinarySensor}},
-	"door":    {"door", []CapType{CapBinarySensor}},
+// displayCompat lists every known display type with the capability types it
+// may be used for. Every capability type is a display type compatible with
+// itself. lock, alarm and camera appear nowhere else and nothing else
+// appears for them: "ein Schloss ist ein Schloss" – a security relevant
+// capability can neither be disguised nor can something be disguised as one.
+var displayCompat = map[DisplayType][]CapType{
+	"light":       {CapLight, CapSwitch},
+	"outlet":      {CapSwitch},
+	"door":        {CapBinarySensor},
+	"window":      {CapBinarySensor},
+	"motion":      {CapBinarySensor},
+	"water":       {CapBinarySensor},
+	"temperature": {CapSensor},
+	"humidity":    {CapSensor},
+	"battery":     {CapSensor},
+	"air_quality": {CapSensor},
+	"heating":     {CapClimate, CapSwitch},
+
+	"switch":        {CapSwitch},
+	"lock":          {CapLock},
+	"cover":         {CapCover},
+	"climate":       {CapClimate},
+	"fan":           {CapFan},
+	"vacuum":        {CapVacuum},
+	"alarm":         {CapAlarm},
+	"sensor":        {CapSensor},
+	"binary_sensor": {CapBinarySensor},
+	"number":        {CapNumber},
+	"select":        {CapSelect},
+	"camera":        {CapCamera},
+	"media_player":  {CapMediaPlayer},
+	"button":        {CapButton},
+	"generic":       {CapGeneric},
+}
+
+// DisplayCompatible reports whether a capability of type t may be shown as d.
+// Unknown display types are compatible with nothing.
+func DisplayCompatible(d DisplayType, t CapType) bool {
+	for _, ct := range displayCompat[d] {
+		if ct == t {
+			return true
+		}
+	}
+	return false
+}
+
+// categoryDisplay maps a device category to a display type. It applies only
+// to capabilities compatible with that display type.
+var categoryDisplay = map[string]DisplayType{
+	"lamp":    "light",
+	"outlet":  "outlet",
+	"heating": "heating",
+	"window":  "window",
+	"door":    "door",
 }
 
 // EffectiveDisplayType resolves the presentation of c on a device with the
-// given category: the capability's own override, then the category mapping
-// (only if compatible with the capability type), then the plugin hint
-// (attributes.display_hint), then the capability type.
+// given category: the capability's own override, then the category mapping,
+// then the plugin hint (attributes.display_hint), then the capability type.
+// Each candidate is used only if it is compatible with the capability type;
+// unknown and incompatible values are skipped.
 func EffectiveDisplayType(c Capability, deviceCategory string) DisplayType {
-	if c.DisplayOverride != "" {
-		return DisplayType(c.DisplayOverride)
+	if d := DisplayType(c.DisplayOverride); d != "" && DisplayCompatible(d, c.Type) {
+		return d
 	}
-	if m, ok := categoryDisplay[deviceCategory]; ok {
-		for _, t := range m.types {
-			if t == c.Type {
-				return m.display
-			}
-		}
+	if d, ok := categoryDisplay[deviceCategory]; ok && DisplayCompatible(d, c.Type) {
+		return d
 	}
 	if len(c.Attributes) > 0 {
 		var a struct {
 			Hint string `json:"display_hint"`
 		}
-		if json.Unmarshal(c.Attributes, &a) == nil && a.Hint != "" {
+		if json.Unmarshal(c.Attributes, &a) == nil && DisplayCompatible(DisplayType(a.Hint), c.Type) {
 			return DisplayType(a.Hint)
 		}
 	}
