@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"smarthome/internal/paths"
 )
 
 // procStatus returns the "Uid:" (real uid) and "PPid:" fields of a process.
@@ -37,6 +39,31 @@ func procStatus(pid int) (uid, ppid int, ok bool) {
 		}
 	}
 	return uid, ppid, true
+}
+
+// procField returns a field of /proc/<pid>/status.
+func procField(pid int, name string) string {
+	raw, _ := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "status"))
+	for _, line := range strings.Split(string(raw), "\n") {
+		if v, ok := strings.CutPrefix(line, name); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func waitPath(t *testing.T, p string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Lstat(p); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s not created", p)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func children(pid int) []int {
@@ -65,16 +92,18 @@ func TestServeAsRootStartsLauncherAndDropsPrivileges(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(base) })
 	bin := filepath.Join(base, "smarthome")
 	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0") // as released
 	build.Stderr = os.Stderr
 	if err := build.Run(); err != nil {
 		t.Fatal(err)
 	}
 	data := filepath.Join(base, "data")
+	l := paths.New(data)
 	// Left behind by an earlier run as root: owned by root, too open.
-	if err := os.MkdirAll(filepath.Join(data, "backups"), 0o755); err != nil {
+	if err := os.MkdirAll(l.Backups(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(data, "secret.key"), make([]byte, 32), 0o600); err != nil {
+	if err := os.WriteFile(l.SecretKey(), make([]byte, 32), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(base, 0o755); err != nil {
@@ -119,18 +148,45 @@ func TestServeAsRootStartsLauncherAndDropsPrivileges(t *testing.T) {
 		t.Fatalf("launcher runs as uid %d, want 0", uid)
 	}
 
-	for path, want := range map[string]os.FileMode{
-		data:                                os.ModeDir | 0o711,
-		filepath.Join(data, "backups"):      os.ModeDir | 0o700,
-		filepath.Join(data, "secret.key"):   0o600,
-		filepath.Join(data, "smarthome.db"): 0o600,
+	waitPath(t, l.Launcher()) // created after no_new_privs was set
+	waitPath(t, l.Plugins())
+	if nnp := procField(launcherPID, "NoNewPrivs:"); nnp != "1" {
+		t.Errorf("launcher NoNewPrivs = %q, want 1", nnp)
+	}
+	for path, want := range map[string]struct {
+		uid  int
+		mode os.FileMode
+	}{
+		data:              {0, os.ModeDir | 0o711},
+		l.Core():          {coreUID, os.ModeDir | 0o700},
+		l.Backups():       {coreUID, os.ModeDir | 0o700},
+		l.SecretKey():     {coreUID, 0o600},
+		l.DB():            {coreUID, 0o600},
+		l.Run():           {0, os.ModeDir | 0o711},
+		l.PluginSockets(): {coreUID, os.ModeDir | 0o711},
+		l.Launcher():      {0, os.ModeDir | 0o700},
+		l.Plugins():       {0, os.ModeDir | 0o711},
 	} {
 		fi, err := os.Lstat(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if uid := int(fi.Sys().(*syscall.Stat_t).Uid); uid != coreUID || fi.Mode() != want {
-			t.Errorf("%s: uid %d mode %v, want uid %d mode %v", path, uid, fi.Mode(), coreUID, want)
+		if uid := int(fi.Sys().(*syscall.Stat_t).Uid); uid != want.uid || fi.Mode() != want.mode {
+			t.Errorf("%s: uid %d mode %v, want uid %d mode %v", path, uid, fi.Mode(), want.uid, want.mode)
+		}
+	}
+
+	// The core user cannot move the root-owned state away (the attack that
+	// reset the uid map: rename launcher/ and plugins/).
+	for _, p := range []string{l.Launcher(), l.Plugins(), l.Run()} {
+		mv := exec.Command("/bin/mv", p, p+".old")
+		mv.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: coreUID, Gid: coreGID, Groups: []uint32{}}}
+		out, err := mv.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "Permission denied") {
+			t.Errorf("core user moved %s: err %v, output %s", p, err, out)
+		}
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s gone: %v", p, err)
 		}
 	}
 
@@ -155,49 +211,5 @@ func TestServeAsRootStartsLauncherAndDropsPrivileges(t *testing.T) {
 			t.Fatal("launcher still running after the core stopped")
 		}
 		time.Sleep(20 * time.Millisecond)
-	}
-}
-
-func TestChownForCoreFollowsNoSymlinks(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("needs root (run with make test-linux)")
-	}
-	base := t.TempDir()
-	data := filepath.Join(base, "data")
-	victim := filepath.Join(base, "victim")
-	for _, d := range []string{data, filepath.Join(victim, "plugins")} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	victimKey := filepath.Join(base, "victim.key")
-	if err := os.WriteFile(victimKey, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// Planted by a compromised core in its data directory.
-	if err := os.Symlink(victim, filepath.Join(data, "run")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(victimKey, filepath.Join(data, "secret.key")); err != nil {
-		t.Fatal(err)
-	}
-	if err := chownForCore(data); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range []string{victim, filepath.Join(victim, "plugins"), victimKey} {
-		fi, err := os.Stat(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if uid := fi.Sys().(*syscall.Stat_t).Uid; uid != 0 {
-			t.Errorf("%s chowned to %d through a symlink", p, uid)
-		}
-	}
-	fi, err := os.Stat(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if uid := fi.Sys().(*syscall.Stat_t).Uid; uid != coreUID {
-		t.Errorf("data directory owned by %d, want %d", uid, coreUID)
 	}
 }

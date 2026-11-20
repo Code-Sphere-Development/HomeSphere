@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"smarthome/internal/launcher"
+	"smarthome/internal/paths"
 )
 
 // ErrLauncherGone is returned once the connection to the launcher ended.
@@ -19,24 +20,25 @@ var ErrLauncherGone = errors.New("plugins: launcher connection lost")
 // LauncherClient is the Launcher of an isolated core: it asks the
 // privileged launcher process (internal/launcher) to start plugins, each
 // under its own user. Only the plugin ID is sent; the launcher finds the
-// executable itself and computes the same paths, so HostConfig.RunDir and
-// HostConfig.DataDir must be launcher.RunDir(dataDir) and
-// launcher.PluginsDir(dataDir) (Start checks this).
+// executable itself and uses the same layout (internal/paths), so
+// HostConfig.RunDir and HostConfig.DataDir must be PluginSockets() and
+// Plugins() of that layout (Start checks this).
 type LauncherClient struct {
-	conn    io.ReadWriteCloser
-	dataDir string
+	conn   io.ReadWriteCloser
+	layout paths.Layout
 
 	wmu sync.Mutex // serializes writes
 
-	mu    sync.Mutex
-	procs map[string]*launchedProcess // by plugin ID, from start to exit
-	err   error                       // set when the connection ended
+	mu      sync.Mutex
+	procs   map[string]*launchedProcess // by plugin ID, from start to exit
+	err     error                       // set when the connection ended
+	closing bool                        // Close was called
 }
 
 // NewLauncherClient talks to the launcher over conn (the core's end of the
 // socketpair) for the data directory dataDir.
 func NewLauncherClient(conn io.ReadWriteCloser, dataDir string) *LauncherClient {
-	c := &LauncherClient{conn: conn, dataDir: dataDir, procs: map[string]*launchedProcess{}}
+	c := &LauncherClient{conn: conn, layout: paths.New(dataDir), procs: map[string]*launchedProcess{}}
 	go c.readLoop()
 	return c
 }
@@ -45,7 +47,12 @@ func NewLauncherClient(conn io.ReadWriteCloser, dataDir string) *LauncherClient 
 func (c *LauncherClient) Isolated() bool { return true }
 
 // Close closes the connection; the launcher then kills all plugins.
-func (c *LauncherClient) Close() error { return c.conn.Close() }
+func (c *LauncherClient) Close() error {
+	c.mu.Lock()
+	c.closing = true
+	c.mu.Unlock()
+	return c.conn.Close()
+}
 
 type launchedProcess struct {
 	c  *LauncherClient
@@ -60,8 +67,8 @@ type launchedProcess struct {
 // Start implements Launcher.
 func (c *LauncherClient) Start(ctx context.Context, spec LaunchSpec) (Process, error) {
 	id := spec.PluginID
-	if spec.Socket != launcher.SocketPath(c.dataDir, id) || spec.DataDir != launcher.PluginDataDir(c.dataDir, id) {
-		return nil, fmt.Errorf("plugins: paths of %s do not match the launcher's layout below %s", id, c.dataDir)
+	if spec.Socket != c.layout.PluginSocket(id) || spec.DataDir != c.layout.PluginData(id) {
+		return nil, fmt.Errorf("plugins: paths of %s do not match the launcher's layout below %s", id, c.layout.Root)
 	}
 	p := &launchedProcess{c: c, id: id, started: make(chan error, 1), exited: make(chan struct{})}
 	c.mu.Lock()
@@ -174,7 +181,9 @@ func (c *LauncherClient) connectionLost(cause error) {
 	if c.err != nil {
 		return
 	}
-	slog.Error("plugins: launcher connection lost", "err", cause)
+	if !c.closing {
+		slog.Error("plugins: launcher connection lost", "err", cause)
+	}
 	c.err = ErrLauncherGone
 	for id, p := range c.procs {
 		delete(c.procs, id)

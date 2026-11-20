@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"smarthome/internal/paths"
 )
 
 func mode(t *testing.T, path string) os.FileMode {
@@ -15,53 +17,72 @@ func mode(t *testing.T, path string) os.FileMode {
 	return fi.Mode()
 }
 
-func TestHardenDataDir(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "data")
-	if err := os.Mkdir(dir, 0o755); err != nil {
+func TestPrepareOwnDataDirAndCore(t *testing.T) {
+	l := paths.New(filepath.Join(t.TempDir(), "data"))
+	if err := os.MkdirAll(l.Backups(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(dir, "backups"), 0o755); err != nil {
+	if err := os.Chmod(l.Root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := hardenDataDir(dir, 0o700); err != nil {
+	if err := prepareOwnDataDir(l); err != nil {
 		t.Fatal(err)
 	}
-	if m := mode(t, dir); m != os.ModeDir|0o700 {
-		t.Fatalf("data dir mode %v", m)
-	}
-	if m := mode(t, filepath.Join(dir, "backups")); m != os.ModeDir|0o700 {
-		t.Fatalf("backups mode %v", m)
-	}
-	if err := hardenDataDir(dir, 0o711); err != nil {
+	if err := hardenCoreDir(l); err != nil {
 		t.Fatal(err)
 	}
-	if m := mode(t, dir); m != os.ModeDir|0o711 {
-		t.Fatalf("data dir mode %v", m)
+	for _, p := range []string{l.Root, l.Core(), l.Backups()} {
+		if m := mode(t, p); m != os.ModeDir|0o700 {
+			t.Fatalf("%s mode %v", p, m)
+		}
 	}
 }
 
-func TestHardenDataDirCreatesBackups(t *testing.T) {
-	dir := t.TempDir()
-	if err := hardenDataDir(dir, 0o700); err != nil {
+func TestHardenCoreDirCreates(t *testing.T) {
+	l := paths.New(t.TempDir())
+	if err := hardenCoreDir(l); err != nil {
 		t.Fatal(err)
 	}
-	if m := mode(t, filepath.Join(dir, "backups")); m != os.ModeDir|0o700 {
+	if m := mode(t, l.Backups()); m != os.ModeDir|0o700 {
 		t.Fatalf("backups mode %v", m)
 	}
 }
 
-func TestHardenDataDirRefusesSymlink(t *testing.T) {
+func TestDataDirRefusesSymlinks(t *testing.T) {
 	base := t.TempDir()
 	real := filepath.Join(base, "real")
-	if err := os.Mkdir(real, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(real, "inner"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(base, "data")
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := hardenDataDir(link, 0o700); err == nil {
+	if err := prepareOwnDataDir(paths.New(link)); err == nil {
 		t.Fatal("symlinked data dir accepted")
+	}
+	l := paths.New(filepath.Join(base, "data2"))
+	if err := os.Mkdir(l.Root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(real, "inner"), l.Core()); err != nil {
+		t.Fatal(err)
+	}
+	if err := hardenCoreDir(l); err == nil {
+		t.Fatal("symlinked core dir accepted")
+	}
+}
+
+func TestRefuseLegacyLayout(t *testing.T) {
+	l := paths.New(t.TempDir())
+	if err := refuseLegacyLayout(l); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.Root, "smarthome.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseLegacyLayout(l); err == nil {
+		t.Fatal("old smarthome.db location accepted")
 	}
 }
 

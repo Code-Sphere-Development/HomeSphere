@@ -34,6 +34,9 @@ type ForkConfig struct {
 // Fork is not supported on this OS.
 func Fork(ForkConfig) (net.Conn, *exec.Cmd, error) { return nil, nil, errUnsupported }
 
+// PrepareDataDir is not supported on this OS.
+func PrepareDataDir(string, int, int) error { return errUnsupported }
+
 // DropPrivileges is not supported on this OS.
 func DropPrivileges(int, int) error { return errUnsupported }
 

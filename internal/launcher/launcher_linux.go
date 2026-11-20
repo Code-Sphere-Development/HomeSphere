@@ -17,6 +17,8 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/unix"
+
+	"smarthome/internal/paths"
 )
 
 // Supported reports whether plugin isolation is available on this OS.
@@ -27,8 +29,9 @@ const coreFD = 3
 
 // platform holds the directories the launcher works in. Every path below
 // the data directory is opened step by step with O_NOFOLLOW relative to
-// these descriptors: the core owns the data directory and could swap
-// entries for symlinks, which root must never follow.
+// these descriptors: the core owns run/plugins/ (and owned the whole data
+// directory in earlier layouts) and could swap entries for symlinks,
+// which root must never follow.
 type platform struct {
 	dataFD     int
 	launcherFD int
@@ -51,10 +54,9 @@ func (p *platform) init(cfg Config) error {
 		p.close()
 		return err
 	}
-	if int(st.Uid) != cfg.CoreUID {
+	if st.Uid != 0 {
 		p.close()
-		return fmt.Errorf("launcher: data directory %s is owned by uid %d, not by the core user %d",
-			cfg.DataDir, st.Uid, cfg.CoreUID)
+		return fmt.Errorf("launcher: data directory %s is owned by uid %d, not by root", cfg.DataDir, st.Uid)
 	}
 	lfd, err := p.openDir(p.dataFD, "launcher", true, []int{0}, 0, 0, 0o700)
 	if err != nil {
@@ -71,6 +73,12 @@ func (p *platform) init(cfg Config) error {
 		p.close()
 		return err
 	}
+	plugins, err := p.openDir(p.dataFD, "plugins", true, []int{0}, 0, 0, 0o711)
+	if err != nil {
+		p.close()
+		return err
+	}
+	unix.Close(plugins)
 	return nil
 }
 
@@ -185,7 +193,7 @@ func (p *platform) spawn(cfg Config, id, exe string) (*exec.Cmd, error) {
 	if err := unix.Fchmod(p.dataFD, 0o711); err != nil {
 		return nil, fmt.Errorf("launcher: chmod data directory: %w", err)
 	}
-	plugins, err := p.openDir(p.dataFD, "plugins", true, []int{0, core}, 0, 0, 0o711)
+	plugins, err := p.openDir(p.dataFD, "plugins", true, []int{0}, 0, 0, 0o711)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +217,7 @@ func (p *platform) spawn(cfg Config, id, exe string) (*exec.Cmd, error) {
 		}
 	}
 
-	run, err := p.openDir(p.dataFD, "run", false, []int{core}, core, coreGID, 0o711)
+	run, err := p.openDir(p.dataFD, "run", true, []int{0}, 0, 0, 0o711)
 	if err != nil {
 		return nil, err
 	}
@@ -223,11 +231,12 @@ func (p *platform) spawn(cfg Config, id, exe string) (*exec.Cmd, error) {
 		return nil, err
 	}
 
-	data := PluginDataDir(cfg.DataDir, id)
+	layout := paths.New(cfg.DataDir)
+	data := layout.PluginData(id)
 	cmd := exec.Command(exe)
 	cmd.Dir = data // entered after the switch to the plugin's user
 	cmd.Env = []string{
-		EnvSocket + "=" + SocketPath(cfg.DataDir, id),
+		EnvSocket + "=" + layout.PluginSocket(id),
 		EnvData + "=" + data,
 		EnvID + "=" + id,
 		"HOME=" + data,
@@ -315,6 +324,111 @@ func chownSocket(dir int, name string, owners []int, uid int) error {
 	return nil
 }
 
+// PrepareDataDir lays out the data directory for an isolated core (see
+// internal/paths) before it drops to coreUID/coreGID: <data> belongs to
+// root (0711), core/ to the core (0700), run/ to root (0711) and
+// run/plugins/ to the core (0711). Files the core left in core/ are
+// handed to the core user. It runs as root; nothing is followed through a
+// symlink, and a symlinked data directory is refused.
+func PrepareDataDir(dataDir string, coreUID, coreGID int) error {
+	if !filepath.IsAbs(dataDir) {
+		return fmt.Errorf("launcher: data directory %q is not absolute", dataDir)
+	}
+	if err := os.MkdirAll(dataDir, 0o711); err != nil {
+		return fmt.Errorf("launcher: create data directory: %w", err)
+	}
+	data, err := unix.Open(dataDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+			return fmt.Errorf("launcher: data directory %s must be a directory, not a symlink", dataDir)
+		}
+		return fmt.Errorf("launcher: open data directory: %w", err)
+	}
+	defer unix.Close(data)
+	if err := setOwnerMode(data, "data directory", 0, 0, 0o711); err != nil {
+		return err
+	}
+	core, err := ensureDir(data, "core", coreUID, coreGID, 0o700)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(core)
+	for _, name := range []string{"smarthome.db", "smarthome.db-wal", "smarthome.db-shm", "secret.key", "backups"} {
+		if err := chownLeftover(core, name, coreUID, coreGID); err != nil {
+			return err
+		}
+	}
+	run, err := ensureDir(data, "run", 0, 0, 0o711)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(run)
+	sockets, err := ensureDir(run, "plugins", coreUID, coreGID, 0o711)
+	if err != nil {
+		return err
+	}
+	unix.Close(sockets)
+	return nil
+}
+
+// ensureDir creates parent/name if missing, opens it without following a
+// symlink and sets owner and mode.
+func ensureDir(parent int, name string, uid, gid int, mode uint32) (int, error) {
+	if err := unix.Mkdirat(parent, name, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
+		return -1, fmt.Errorf("launcher: create %s: %w", name, err)
+	}
+	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, fmt.Errorf("launcher: %s must be a directory, not a symlink: %w", name, err)
+	}
+	if err := setOwnerMode(fd, name, uid, gid, mode); err != nil {
+		unix.Close(fd)
+		return -1, err
+	}
+	return fd, nil
+}
+
+func setOwnerMode(fd int, name string, uid, gid int, mode uint32) error {
+	if err := unix.Fchown(fd, uid, gid); err != nil {
+		return fmt.Errorf("launcher: chown %s: %w", name, err)
+	}
+	if err := unix.Fchmod(fd, mode); err != nil {
+		return fmt.Errorf("launcher: chmod %s: %w", name, err)
+	}
+	return nil
+}
+
+// chownLeftover hands dir/name (if present) to uid:gid. Only a directory or
+// a regular file with one link is accepted: no symlink, and no hard link
+// to a file elsewhere planted to make root chown it.
+func chownLeftover(dir int, name string, uid, gid int) error {
+	fd, err := unix.Openat(dir, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("launcher: %s: %w", name, err)
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return fmt.Errorf("launcher: %s: %w", name, err)
+	}
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFDIR:
+	case unix.S_IFREG:
+		if st.Nlink != 1 {
+			return fmt.Errorf("launcher: core/%s has %d hard links; remove the extra links", name, st.Nlink)
+		}
+	default:
+		return fmt.Errorf("launcher: core/%s is neither a regular file nor a directory", name)
+	}
+	if err := unix.Fchownat(fd, "", uid, gid, unix.AT_EMPTY_PATH); err != nil {
+		return fmt.Errorf("launcher: chown core/%s: %w", name, err)
+	}
+	return nil
+}
+
 // ForkConfig describes the launcher process serve starts.
 type ForkConfig struct {
 	// Executable is the smarthome binary (os.Executable()).
@@ -393,6 +507,13 @@ func Run(cfg Config) error {
 	f.Close()
 	if err != nil {
 		return fmt.Errorf("launcher: file descriptor %d is not the core's socket: %w", coreFD, err)
+	}
+	// No plugin (nor anything it runs) can gain privileges through execve:
+	// setuid/setgid bits and file capabilities are ignored. Inherited by
+	// every child; needs all threads, which works without cgo (production
+	// builds are CGO_ENABLED=0).
+	if _, _, errno := syscall.AllThreadsSyscall(syscall.SYS_PRCTL, unix.PR_SET_NO_NEW_PRIVS, 1, 0); errno != 0 {
+		slog.Warn("launcher: cannot set no_new_privs; setuid executables are still refused", "err", errno)
 	}
 	srv, err := NewServer(cfg)
 	if err != nil {

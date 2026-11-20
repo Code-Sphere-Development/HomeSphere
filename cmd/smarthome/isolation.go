@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"smarthome/internal/launcher"
+	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
 )
 
@@ -20,12 +21,14 @@ type pluginLauncher struct {
 	stop     func() // ends the launcher process, if any
 }
 
-// startPluginLauncher isolates plugins when serve runs as root on Linux
-// without --dev: it hands the core's files to the core user, forks
-// "smarthome launcher" (stays root) and drops the core to the core user.
-// Otherwise plugins run as children of the core, as the same user, and a
-// warning is logged (health: plugin_isolation_disabled).
-func startPluginLauncher(dataDir string, pluginDirs []string, dev bool) (pluginLauncher, error) {
+// startPluginLauncher prepares the data directory (internal/paths) and
+// the plugin launcher. As root on Linux without --dev it isolates plugins:
+// <data> is laid out with root as owner of everything but core/ and
+// run/plugins/, "smarthome launcher" is forked (stays root) and the core
+// drops to the core user. Otherwise plugins run as children of the core,
+// as the same user, and a warning is logged (health:
+// plugin_isolation_disabled).
+func startPluginLauncher(l paths.Layout, pluginDirs []string, dev bool) (pluginLauncher, error) {
 	unisolated := pluginLauncher{launcher: plugins.ExecLauncher{Stdout: os.Stderr, Stderr: os.Stderr}, stop: func() {}}
 	reason := ""
 	switch {
@@ -38,17 +41,17 @@ func startPluginLauncher(dataDir string, pluginDirs []string, dev bool) (pluginL
 	}
 	if reason != "" {
 		slog.Warn("plugin isolation disabled: plugins run as the core's user", "reason", reason, "uid", os.Geteuid())
-		return unisolated, nil
+		return unisolated, prepareOwnDataDir(l)
 	}
 
-	if err := chownForCore(dataDir); err != nil {
+	if err := launcher.PrepareDataDir(l.Root, coreUID, coreGID); err != nil {
 		return pluginLauncher{}, err
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		return pluginLauncher{}, err
 	}
-	conn, cmd, err := launcher.Fork(launcher.ForkConfig{Executable: exe, DataDir: dataDir, PluginDirs: pluginDirs,
+	conn, cmd, err := launcher.Fork(launcher.ForkConfig{Executable: exe, DataDir: l.Root, PluginDirs: pluginDirs,
 		CoreUID: coreUID, CoreGID: coreGID})
 	if err != nil {
 		return pluginLauncher{}, err
@@ -59,7 +62,7 @@ func startPluginLauncher(dataDir string, pluginDirs []string, dev bool) (pluginL
 		return pluginLauncher{}, err
 	}
 	slog.Info("plugin isolation enabled", "core_uid", coreUID, "launcher_pid", cmd.Process.Pid)
-	client := plugins.NewLauncherClient(conn, dataDir)
+	client := plugins.NewLauncherClient(conn, l.Root)
 	return pluginLauncher{launcher: client, isolated: true, stop: func() {
 		client.Close() // the launcher kills the plugins and exits
 		_ = cmd.Wait()
