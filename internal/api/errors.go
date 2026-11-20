@@ -24,6 +24,7 @@ const (
 	CodeTOTPRequired         = "totp_required"
 	CodeRateLimited          = "rate_limited"
 	CodeConflict             = "conflict"
+	CodeHostNotAllowed       = "host_not_allowed"
 	CodeInternal             = "internal"
 )
 

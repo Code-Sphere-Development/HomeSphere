@@ -233,3 +233,41 @@ func TestRoleChangePublishesPolicyChanged(t *testing.T) {
 	_ = s.DeleteRole(ctx, r.ID)
 	expect("delete")
 }
+
+func TestUpdateProfileTouchesOnlyProfile(t *testing.T) {
+	s, bus, _ := newSvc(t)
+	ctx := context.Background()
+	mustUser(t, s, NewUser{Username: "admin", IsAdmin: true})
+	u := mustUser(t, s, NewUser{Username: "anna", IsAdmin: true})
+	u.IsAdmin, u.Disabled = false, true // an admin demotes and disables anna
+	if err := s.UpdateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	ch, cancel := bus.Subscribe(4)
+	defer cancel()
+	if err := s.UpdateProfile(ctx, u.ID, "  Anna B. ", "en"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetUser(ctx, u.ID)
+	if got.DisplayName != "Anna B." || got.Locale != "en" || got.IsAdmin || !got.Disabled || got.Username != "anna" {
+		t.Fatalf("after UpdateProfile: %+v", got)
+	}
+	select {
+	case e := <-ch:
+		t.Fatalf("UpdateProfile published %+v", e)
+	default:
+	}
+	// Empty values keep the column.
+	if err := s.UpdateProfile(ctx, u.ID, "", "de"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetUser(ctx, u.ID); got.DisplayName != "Anna B." || got.Locale != "de" {
+		t.Fatalf("partial update: %+v", got)
+	}
+	if err := s.UpdateProfile(ctx, u.ID, "x", "fr"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("bad locale: %v", err)
+	}
+	if err := s.UpdateProfile(ctx, "nobody", "x", "de"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown user: %v", err)
+	}
+}

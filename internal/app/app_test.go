@@ -214,3 +214,33 @@ func (a *App) pluginStatus(id string) (string, string) {
 	}
 	return "", ""
 }
+
+func TestRunCallsShutdownHooks(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(Config{Layout: paths.New(shortTempDir(t)), Listener: ln, Launcher: plugins.ExecLauncher{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := make(chan struct{})
+	a.OnShutdown(func() { close(called) })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("app did not stop")
+	}
+	select {
+	case <-called:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown hook not called")
+	}
+}

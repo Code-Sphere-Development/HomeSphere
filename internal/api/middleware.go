@@ -231,7 +231,7 @@ func originCheck(s *settings.Service) func(http.Handler) http.Handler {
 				writeError(w, http.StatusForbidden, CodeForbidden, "origin header required")
 				return
 			}
-			if !originAllowed(origin, r.Host, stringList(r.Context(), s, SettingAllowedOrigins)) {
+			if !originAllowed(origin, r.Host, requestIsHTTPS(r), stringList(r.Context(), s, SettingAllowedOrigins)) {
 				writeError(w, http.StatusForbidden, CodeForbidden, "origin not allowed")
 				return
 			}
@@ -240,46 +240,76 @@ func originCheck(s *settings.Service) func(http.Handler) http.Handler {
 	}
 }
 
-// normalizeOrigin splits an origin into its lower-case scheme and host
-// (with the port unless it is the scheme's default); ok is false if o is
-// not an http(s) origin ("null", paths, credentials).
-func normalizeOrigin(o string) (scheme, host string, ok bool) {
+// origin is a parsed http(s) origin: lower-case scheme and host name and
+// the effective port (the scheme's default if none is given).
+type origin struct {
+	scheme, host, port string
+}
+
+func defaultPort(scheme string) string {
+	if scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
+
+// splitHostPort splits "host[:port]" into the lower-case host name (IPv6
+// without brackets) and the effective port for scheme.
+func splitHostPort(hostport, scheme string) (string, string) {
+	hostport = strings.ToLower(hostport)
+	if h, p, err := net.SplitHostPort(hostport); err == nil {
+		return h, p
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(hostport, "["), "]"), defaultPort(scheme)
+}
+
+// parseOrigin parses an Origin value; ok is false if o is not an http(s)
+// origin ("null", paths, credentials, queries).
+func parseOrigin(o string) (origin, bool) {
 	u, err := url.Parse(strings.TrimSpace(o))
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
 		(u.Path != "" && u.Path != "/") {
-		return "", "", false
+		return origin{}, false
 	}
-	scheme = strings.ToLower(u.Scheme)
+	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return "", "", false
+		return origin{}, false
 	}
-	return scheme, stripDefaultPort(scheme, strings.ToLower(u.Host)), true
+	host, port := splitHostPort(u.Host, scheme)
+	return origin{scheme: scheme, host: host, port: port}, true
 }
 
-func stripDefaultPort(scheme, host string) string {
-	h, port, err := net.SplitHostPort(host)
-	if err != nil {
-		return host
+// requestOrigin is the origin the request itself was made to.
+func requestOrigin(requestHost string, https bool) origin {
+	scheme := "http"
+	if https {
+		scheme = "https"
 	}
-	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
-		if strings.Contains(h, ":") {
-			return "[" + h + "]"
-		}
-		return h
-	}
-	return host
+	host, port := splitHostPort(requestHost, scheme)
+	return origin{scheme: scheme, host: host, port: port}
 }
 
-func originAllowed(origin, requestHost string, allowed []string) bool {
-	scheme, host, ok := normalizeOrigin(origin)
+// originAllowed reports whether a request to requestHost (over HTTPS if
+// https) may come from o: o must be the request's own origin (scheme, host
+// and effective port), or be listed in allowed. On an HTTPS request the
+// origin must be https in either case.
+func originAllowed(o, requestHost string, https bool, allowed []string) bool {
+	po, ok := parseOrigin(o)
 	if !ok {
 		return false // also "null"
 	}
-	if host == stripDefaultPort(scheme, strings.ToLower(requestHost)) {
+	if https && po.scheme != "https" {
+		return false
+	}
+	if po == requestOrigin(requestHost, https) {
 		return true
 	}
+	return originListed(po, allowed)
+}
+
+func originListed(po origin, allowed []string) bool {
 	for _, a := range allowed {
-		if as, ah, ok := normalizeOrigin(a); ok && as == scheme && ah == host {
+		if pa, ok := parseOrigin(a); ok && pa == po {
 			return true
 		}
 	}
