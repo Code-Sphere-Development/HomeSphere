@@ -232,7 +232,7 @@ func importConfig(args []string) error {
 	}
 	for _, c := range changes {
 		if c.Action != backup.ActionUnchanged {
-			fmt.Printf("%-9s %-10s %s\n", c.Action, c.Kind, c.ID)
+			fmt.Printf("%-9s %-10s %s %s\n", c.Action, c.Kind, c.ID, c.Reason)
 		}
 	}
 	n := backup.Summarize(changes)
@@ -240,8 +240,8 @@ func importConfig(args []string) error {
 	if dryRun {
 		verb = "dry run, nothing applied"
 	}
-	fmt.Printf("%d created, %d updated, %d unchanged (%s)\n",
-		n[backup.ActionCreate], n[backup.ActionUpdate], n[backup.ActionUnchanged], verb)
+	fmt.Printf("%d created, %d updated, %d unchanged, %d skipped (%s)\n",
+		n[backup.ActionCreate], n[backup.ActionUpdate], n[backup.ActionUnchanged], n[backup.ActionSkipped], verb)
 	return nil
 }
 
