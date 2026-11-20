@@ -1,0 +1,645 @@
+package devices
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"regexp"
+	"strings"
+	"time"
+
+	"smarthome/internal/audit"
+	"smarthome/internal/events"
+	"smarthome/internal/policy"
+	"smarthome/internal/settings"
+)
+
+// Command is a command for a capability; Args are the parameters named in
+// its CommandSpec.
+type Command struct {
+	Name string
+	Args map[string]any
+}
+
+// ExecOptions carry the user's confirmation and PIN for a command.
+type ExecOptions struct {
+	Confirm bool
+	PIN     string
+}
+
+// ExecResult is the outcome of Execute. Pending is true while a desired
+// state awaits the device's report. Skipped lists the member capabilities of
+// a group the command was not sent to (no control right, unavailable, or
+// the plugin refused it).
+type ExecResult struct {
+	Pending bool
+	Skipped []string
+}
+
+// Dispatcher sends a command to the plugin that provides a capability.
+type Dispatcher interface {
+	Dispatch(ctx context.Context, pluginID, extCapID string, cmd Command) error
+}
+
+// PINChecker verifies a user's PIN (satisfied by *identity.Service).
+type PINChecker interface {
+	CheckPIN(ctx context.Context, userID, pin string) (bool, error)
+}
+
+// SettingCommandConfirmTimeout is the settings key of the confirmation
+// deadline (a duration).
+const SettingCommandConfirmTimeout = "command_confirm_timeout"
+
+const defaultConfirmTimeout = 10 * time.Second
+
+// RegisterSettings declares the settings of the devices package.
+func RegisterSettings(s *settings.Service) {
+	s.Register(SettingCommandConfirmTimeout, defaultConfirmTimeout)
+}
+
+// Audit results of command entries.
+const (
+	ResultOK             = "ok"
+	ResultForbidden      = "forbidden"
+	ResultInvalidCommand = "invalid_command"
+	ResultPINInvalid     = "pin_invalid"
+	ResultUnavailable    = "unavailable"
+	ResultDispatchFailed = "dispatch_failed"
+	ResultError          = "error"
+)
+
+// CommandConfig wires the command path. Dispatcher, Audit and PINs are
+// required; the other fields have defaults.
+type CommandConfig struct {
+	Dispatcher Dispatcher
+	Audit      *audit.Log
+	PINs       PINChecker
+	// Settings provides command_confirm_timeout; nil uses the default (10 s).
+	Settings *settings.Service
+	// ActorName resolves the display name stored in the audit log; nil
+	// stores the user ID.
+	ActorName func(ctx context.Context, a policy.Actor) string
+	// PINFailureHook is called on every wrong PIN (lockout, Task 13).
+	PINFailureHook func(ctx context.Context, userID string)
+	// Now and AfterFunc are the clock (defaults: time.Now, time.AfterFunc).
+	Now       func() time.Time
+	AfterFunc func(d time.Duration, f func())
+}
+
+// ConfigureCommands sets up the command path; Execute fails until it is
+// called. It may be called again to replace the configuration.
+func (r *Registry) ConfigureCommands(c CommandConfig) {
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	if c.AfterFunc == nil {
+		c.AfterFunc = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
+	}
+	if c.ActorName == nil {
+		c.ActorName = func(_ context.Context, a policy.Actor) string { return a.UserID }
+	}
+	if c.PINFailureHook == nil {
+		c.PINFailureHook = func(context.Context, string) {}
+	}
+	r.cmds.Store(&c)
+}
+
+func (c *CommandConfig) confirmTimeout(ctx context.Context) time.Duration {
+	if c.Settings == nil {
+		return defaultConfirmTimeout
+	}
+	d, err := c.Settings.GetDuration(ctx, SettingCommandConfirmTimeout)
+	if err != nil || d <= 0 {
+		if err != nil {
+			slog.Warn("devices: confirm timeout setting unreadable, using default", "err", err)
+		}
+		return defaultConfirmTimeout
+	}
+	return d
+}
+
+var errNotConfigured = errors.New("devices: command path not configured")
+
+// Execute runs a command on a capability for actor a. It is the only path
+// through which device commands flow:
+//
+//  1. Level below Control → ErrForbidden; Level None → ErrNotFound, so
+//     nobody learns that a capability exists they cannot see.
+//  2. Unknown command or bad arguments → ErrInvalidCommand.
+//  3. Security relevant without opt.Confirm → ErrConfirmationRequired; PIN
+//     required and missing or wrong → ErrPINInvalid (a wrong PIN calls
+//     PINFailureHook; a missing one does not).
+//  4. Availability unavailable (or no plugin source) → ErrUnavailable.
+//  5. desired is set, the plugin is called; if the plugin fails, the
+//     previous desired state is restored and the error returned.
+//  6. For capabilities that confirm their state, a missing confirmation
+//     within command_confirm_timeout raises HealthCommandUnconfirmed; the
+//     desired state stays for display until the next report.
+//
+// Every attempt on an existing capability is recorded in the audit log
+// (also rejections and failures), except ErrConfirmationRequired, which is
+// the normal first step of a confirmed command.
+//
+// On a group the command is checked and sent per member capability (see
+// executeGroup).
+func (r *Registry) Execute(ctx context.Context, a policy.Actor, capabilityID string, cmd Command, opt ExecOptions) (ExecResult, error) {
+	cfg := r.cmds.Load()
+	if cfg == nil || cfg.Dispatcher == nil || cfg.Audit == nil || cfg.PINs == nil {
+		return ExecResult{}, errNotConfigured
+	}
+	t, err := r.loadTarget(ctx, capabilityID)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	eval, err := r.engine.Evaluator(ctx, a)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	ec := &execCtx{r: r, cfg: cfg, actor: a, opt: opt, eval: eval, auditActor: audit.ActorOf(a, cfg.ActorName(ctx, a))}
+	if t.dev.IsGroup {
+		return ec.executeGroup(ctx, t, cmd)
+	}
+	p, result, err := ec.prepare(ctx, t, cmd)
+	if err != nil {
+		if result != "" {
+			ec.record(ctx, t, cmd, result, nil)
+		}
+		return ExecResult{}, err
+	}
+	pending, err := ec.perform(ctx, p)
+	return ExecResult{Pending: pending}, err
+}
+
+// execTarget is a capability with everything Execute needs.
+type execTarget struct {
+	cap      Capability
+	dev      Device
+	state    CapState
+	pluginID string // first plugin source; empty without source
+	extCapID string
+}
+
+func (t execTarget) ref() policy.CapRef {
+	return policy.CapRef{CapabilityID: t.cap.ID, DeviceID: t.dev.ID, AreaID: t.dev.AreaID}
+}
+
+func (t execTarget) name() string {
+	if t.dev.IsGroup || t.cap.Name == "" {
+		return t.dev.Name
+	}
+	return t.dev.Name + " / " + t.cap.Name
+}
+
+func (r *Registry) loadTarget(ctx context.Context, capID string) (execTarget, error) {
+	var t execTarget
+	var raw stateRaw
+	c, err := scanCapability(r.db.QueryRowContext(ctx, `SELECT `+capCols+`, `+stateCols+`
+		FROM capabilities c LEFT JOIN capability_state s ON s.capability_id = c.id WHERE c.id = ?`, capID), raw.dest()...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, ErrNotFound
+	}
+	if err != nil {
+		return t, err
+	}
+	t.cap = c
+	if t.state, err = raw.state(); err != nil {
+		return t, err
+	}
+	if t.dev, err = scanDevice(r.db.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM devices d WHERE d.id = ?`, c.DeviceID)); err != nil {
+		return t, err
+	}
+	err = r.db.QueryRowContext(ctx, `SELECT plugin_id, external_capability_id FROM capability_sources
+		WHERE capability_id = ? ORDER BY plugin_id, external_capability_id LIMIT 1`, capID).Scan(&t.pluginID, &t.extCapID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return t, err
+	}
+	return t, nil
+}
+
+// execCtx is one Execute call: the actor's evaluator and the PIN result
+// are shared by all members of a group.
+type execCtx struct {
+	r          *Registry
+	cfg        *CommandConfig
+	actor      policy.Actor
+	opt        ExecOptions
+	eval       func(policy.CapRef) policy.Level
+	auditActor audit.Actor
+
+	pinChecked bool
+	pinErr     error
+}
+
+// plan is a checked command, ready to be sent.
+type plan struct {
+	t   execTarget
+	cmd Command // arguments normalized
+}
+
+// prepare runs checks 1–4 for a non-group capability. On error, result is
+// the audit result to record ("" for none).
+func (ec *execCtx) prepare(ctx context.Context, t execTarget, cmd Command) (*plan, string, error) {
+	switch lv := ec.eval(t.ref()); {
+	case lv == policy.LevelNone:
+		return nil, ResultForbidden, ErrNotFound
+	case lv < policy.LevelControl:
+		return nil, ResultForbidden, ErrForbidden
+	}
+	norm, err := validateCommand(Commands(t.cap.Type), cmd)
+	if err != nil {
+		return nil, ResultInvalidCommand, err
+	}
+	if t.cap.SecurityRelevant && !ec.opt.Confirm {
+		return nil, "", ErrConfirmationRequired
+	}
+	if t.cap.RequirePIN {
+		if err := ec.checkPIN(ctx); err != nil {
+			if errors.Is(err, ErrPINInvalid) {
+				return nil, ResultPINInvalid, err
+			}
+			return nil, ResultError, err
+		}
+	}
+	if t.state.Availability == AvailUnavailable || t.pluginID == "" {
+		return nil, ResultUnavailable, ErrUnavailable
+	}
+	return &plan{t: t, cmd: norm}, "", nil
+}
+
+// checkPIN verifies opt.PIN once per Execute call.
+func (ec *execCtx) checkPIN(ctx context.Context) error {
+	if ec.pinChecked {
+		return ec.pinErr
+	}
+	ec.pinChecked = true
+	switch {
+	case ec.opt.PIN == "" || ec.actor.UserID == "":
+		ec.pinErr = ErrPINInvalid
+	default:
+		ok, err := ec.cfg.PINs.CheckPIN(ctx, ec.actor.UserID, ec.opt.PIN)
+		switch {
+		case err != nil:
+			ec.pinErr = fmt.Errorf("devices: check PIN: %w", err)
+		case !ok:
+			ec.cfg.PINFailureHook(ctx, ec.actor.UserID)
+			ec.pinErr = ErrPINInvalid
+		}
+	}
+	return ec.pinErr
+}
+
+// perform runs step 5 and 6 for a checked command and records the outcome.
+func (ec *execCtx) perform(ctx context.Context, p *plan) (bool, error) {
+	r, t := ec.r, p.t
+	desired := desiredFor(t, p.cmd)
+	var desiredAt string
+	if desired != nil {
+		var err error
+		if desiredAt, err = r.setDesired(ctx, t.cap.ID, desired, ec.cfg.Now()); err != nil {
+			ec.record(ctx, t, p.cmd, ResultError, nil)
+			return false, err
+		}
+		r.publishCapState(ctx, t)
+	}
+	if err := ec.cfg.Dispatcher.Dispatch(ctx, t.pluginID, t.extCapID, p.cmd); err != nil {
+		if desired != nil {
+			r.restoreDesired(ctx, t, desiredAt)
+		}
+		ec.record(ctx, t, p.cmd, ResultDispatchFailed, nil)
+		return false, fmt.Errorf("devices: dispatch to %s: %w", t.pluginID, err)
+	}
+	ec.record(ctx, t, p.cmd, ResultOK, nil)
+	if desired != nil && t.cap.ConfirmsState {
+		capID, devID, name := t.cap.ID, t.dev.ID, p.cmd.Name
+		ec.cfg.AfterFunc(ec.cfg.confirmTimeout(ctx), func() { r.confirmDeadline(capID, devID, desiredAt, name) })
+	}
+	return desired != nil, nil
+}
+
+// record writes the audit entry; a failing audit write is logged, it does
+// not change the outcome of a command already sent.
+func (ec *execCtx) record(ctx context.Context, t execTarget, cmd Command, result string, extra map[string]any) {
+	e := audit.CommandEntry(ec.auditActor, t.cap.ID, t.name(), cmd.Name, cmd.Args, result, t.cap.SecurityRelevant)
+	e.TS = ec.cfg.Now()
+	if d, ok := e.Details.(map[string]any); ok {
+		for k, v := range extra {
+			d[k] = v
+		}
+	}
+	if err := ec.cfg.Audit.Record(ctx, e); err != nil {
+		slog.Error("devices: audit record failed", "capability", t.cap.ID, "command", cmd.Name, "err", err)
+	}
+}
+
+func (r *Registry) publishCapState(ctx context.Context, t execTarget) {
+	if r.bus == nil {
+		return
+	}
+	st, err := r.State(ctx, t.cap.ID)
+	if err != nil {
+		return
+	}
+	r.bus.Publish(events.Event{Kind: events.KindState, Payload: StateEvent{CapabilityID: t.cap.ID, DeviceID: t.dev.ID, State: st}})
+}
+
+// restoreDesired puts back the desired state from before a failed dispatch,
+// unless another command replaced it meanwhile.
+func (r *Registry) restoreDesired(ctx context.Context, t execTarget, desiredAt string) {
+	var prev, prevAt any
+	if t.state.Desired != nil {
+		prev = string(t.state.Desired)
+	}
+	if t.state.DesiredAt != nil {
+		prevAt = ts(*t.state.DesiredAt)
+	}
+	if _, err := r.db.ExecContext(ctx, `UPDATE capability_state SET desired = ?, desired_at = ?, desired_unconfirmed = ?
+		WHERE capability_id = ? AND desired_at = ?`, prev, prevAt, b2i(t.state.Unconfirmed), t.cap.ID, desiredAt); err != nil {
+		slog.Error("devices: restore desired state failed", "capability", t.cap.ID, "err", err)
+		return
+	}
+	r.publishCapState(ctx, t)
+}
+
+// confirmDeadline runs when the confirmation deadline of the desired state
+// set at desiredAt passed. If that desired state is still pending, it is
+// marked unconfirmed and a health event is published.
+func (r *Registry) confirmDeadline(capID, devID, desiredAt, command string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	res, err := r.db.ExecContext(ctx, `UPDATE capability_state SET desired_unconfirmed = 1
+		WHERE capability_id = ? AND desired IS NOT NULL AND desired_at = ? AND desired_unconfirmed = 0`, capID, desiredAt)
+	if err != nil {
+		slog.Error("devices: mark command unconfirmed failed", "capability", capID, "err", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return // confirmed or replaced meanwhile
+	}
+	slog.Warn("devices: command not confirmed in time", "capability", capID, "command", command)
+	if r.bus != nil {
+		r.bus.Publish(events.Event{Kind: events.KindHealth, Payload: HealthEvent{
+			Problem: HealthCommandUnconfirmed, CapabilityID: capID, DeviceID: devID, Command: command}})
+		r.publishCapState(ctx, execTarget{cap: Capability{ID: capID}, dev: Device{ID: devID}})
+	}
+}
+
+// executeGroup runs a command on a group: visible if at least one member
+// is (else ErrNotFound); the command must be one the group offers; toggle
+// becomes turn_off if the group is on, else turn_on, so all members end up
+// alike. Every member capability (groups resolved recursively) is checked
+// on its own, with the same actor, confirmation and PIN (asked once).
+// Members without control right or unavailable are skipped; a member
+// needing confirmation or a PIN that was not given stops the whole command
+// before anything is sent. Extra commands (brightness, color) go only to
+// members supporting them. Without any member to send to: ErrForbidden, or
+// ErrUnavailable if controllable members exist but are unavailable.
+func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command) (ExecResult, error) {
+	g, err := loadGroupGraph(ctx, ec.r.db)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	var leaves []execTarget
+	best := policy.LevelNone
+	extras := map[string]bool{}
+	for _, id := range g.leaves(gt.cap.ID) {
+		t, err := ec.r.loadTarget(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			continue // deleted meanwhile
+		}
+		if err != nil {
+			return ExecResult{}, err
+		}
+		leaves = append(leaves, t)
+		if lv := ec.eval(t.ref()); lv > best {
+			best = lv
+		}
+		for _, c := range Commands(t.cap.Type) {
+			if groupExtraCommands[c.Name] {
+				extras[c.Name] = true
+			}
+		}
+	}
+	if best == policy.LevelNone {
+		ec.record(ctx, gt, cmd, ResultForbidden, nil)
+		return ExecResult{}, ErrNotFound
+	}
+	var specs []CommandSpec
+	for _, c := range Commands(CapLight) {
+		if !groupExtraCommands[c.Name] || extras[c.Name] {
+			specs = append(specs, c)
+		}
+	}
+	norm, err := validateCommand(specs, cmd)
+	if err != nil {
+		ec.record(ctx, gt, cmd, ResultInvalidCommand, nil)
+		return ExecResult{}, err
+	}
+	if norm.Name == "toggle" {
+		norm.Name = "turn_on"
+		if reportedOn(sql.NullString{String: string(gt.state.Reported), Valid: gt.state.Reported != nil}) {
+			norm.Name = "turn_off"
+		}
+	}
+	var (
+		plans       []*plan
+		skipped     []string
+		unavailable bool
+	)
+	for _, t := range leaves {
+		if groupExtraCommands[norm.Name] && !supports(t.cap.Type, norm.Name) {
+			continue
+		}
+		p, result, err := ec.prepare(ctx, t, norm)
+		switch {
+		case err == nil:
+			plans = append(plans, p)
+		case errors.Is(err, ErrNotFound), errors.Is(err, ErrForbidden):
+			skipped = append(skipped, t.cap.ID)
+		case errors.Is(err, ErrUnavailable):
+			skipped, unavailable = append(skipped, t.cap.ID), true
+		default:
+			if result != "" {
+				ec.record(ctx, gt, norm, result, nil)
+			}
+			return ExecResult{}, err
+		}
+	}
+	if len(plans) == 0 {
+		err, result := ErrForbidden, ResultForbidden
+		if unavailable {
+			err, result = ErrUnavailable, ResultUnavailable
+		}
+		ec.record(ctx, gt, norm, result, map[string]any{"skipped": skipped})
+		return ExecResult{Skipped: skipped}, err
+	}
+	var (
+		pending bool
+		sent    int
+		errs    []error
+	)
+	for _, p := range plans {
+		pend, err := ec.perform(ctx, p)
+		if err != nil {
+			skipped, errs = append(skipped, p.t.cap.ID), append(errs, err)
+			continue
+		}
+		sent++
+		pending = pending || pend
+	}
+	result := ResultOK
+	if sent == 0 {
+		result = ResultDispatchFailed
+	}
+	ec.record(ctx, gt, norm, result, map[string]any{"skipped": skipped})
+	if sent == 0 {
+		return ExecResult{Skipped: skipped}, errors.Join(errs...)
+	}
+	return ExecResult{Pending: pending, Skipped: skipped}, nil
+}
+
+func supports(t CapType, command string) bool {
+	for _, c := range Commands(t) {
+		if c.Name == command {
+			return true
+		}
+	}
+	return false
+}
+
+var colorRE = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+const maxStringArg = 200
+
+// validateCommand checks cmd against the offered specs and returns it with
+// normalized arguments (numbers as float64, colors lower case). Every
+// parameter is required; unknown arguments are rejected.
+func validateCommand(specs []CommandSpec, cmd Command) (Command, error) {
+	var spec *CommandSpec
+	for i := range specs {
+		if specs[i].Name == cmd.Name {
+			spec = &specs[i]
+			break
+		}
+	}
+	if spec == nil {
+		return Command{}, fmt.Errorf("%w: unknown command %q", ErrInvalidCommand, cmd.Name)
+	}
+	if len(cmd.Args) != len(spec.Params) {
+		return Command{}, fmt.Errorf("%w: %s takes %d argument(s)", ErrInvalidCommand, cmd.Name, len(spec.Params))
+	}
+	out := Command{Name: cmd.Name}
+	if len(spec.Params) > 0 {
+		out.Args = make(map[string]any, len(spec.Params))
+	}
+	for _, p := range spec.Params {
+		v, ok := cmd.Args[p.Name]
+		if !ok {
+			return Command{}, fmt.Errorf("%w: %s: missing %s", ErrInvalidCommand, cmd.Name, p.Name)
+		}
+		switch p.Kind {
+		case ParamNumber:
+			n, ok := toNumber(v)
+			if !ok || (p.Min != nil && n < *p.Min) || (p.Max != nil && n > *p.Max) {
+				return Command{}, fmt.Errorf("%w: %s: %s out of range", ErrInvalidCommand, cmd.Name, p.Name)
+			}
+			out.Args[p.Name] = n
+		case ParamColor:
+			s, ok := v.(string)
+			if !ok || !colorRE.MatchString(s) {
+				return Command{}, fmt.Errorf("%w: %s: %s must be #rrggbb", ErrInvalidCommand, cmd.Name, p.Name)
+			}
+			out.Args[p.Name] = strings.ToLower(s)
+		case ParamString:
+			s, ok := v.(string)
+			if !ok || strings.TrimSpace(s) == "" || len(s) > maxStringArg {
+				return Command{}, fmt.Errorf("%w: %s: %s must be a non-empty string", ErrInvalidCommand, cmd.Name, p.Name)
+			}
+			out.Args[p.Name] = s
+		default:
+			return Command{}, fmt.Errorf("%w: %s: unsupported parameter kind", ErrInvalidCommand, cmd.Name)
+		}
+	}
+	return out, nil
+}
+
+func toNumber(v any) (float64, bool) {
+	var f float64
+	switch n := v.(type) {
+	case float64:
+		f = n
+	case float32:
+		f = float64(n)
+	case int:
+		f = float64(n)
+	case int32:
+		f = float64(n)
+	case int64:
+		f = float64(n)
+	case uint:
+		f = float64(n)
+	case uint32:
+		f = float64(n)
+	case uint64:
+		f = float64(n)
+	case json.Number:
+		var err error
+		if f, err = n.Float64(); err != nil {
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+	return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
+// desiredKeys maps a command to the reported key it sets, for commands
+// whose argument is the new value. Plugins must report these keys for the
+// desired state to be confirmed (contract with Task 8).
+var desiredKeys = map[string]struct{ key, arg string }{
+	"set_brightness":         {"brightness", "value"},
+	"set_color_temp":         {"color_temp", "kelvin"},
+	"set_color":              {"color", "rgb"},
+	"set_position":           {"position", "value"},
+	"set_mode":               {"mode", "mode"},
+	"set_target_temperature": {"target_temperature", "value"},
+	"set_percentage":         {"percentage", "value"},
+	"set_value":              {"value", "value"},
+	"select_option":          {"option", "option"},
+	"set_volume":             {"volume", "value"},
+}
+
+// desiredFor returns the desired state a command leads to, or nil for
+// commands without a predictable state (stop, press, next, open, …).
+func desiredFor(t execTarget, cmd Command) json.RawMessage {
+	var d map[string]any
+	switch cmd.Name {
+	case "turn_on", "turn_off":
+		d = map[string]any{"on": cmd.Name == "turn_on"}
+	case "toggle":
+		if t.state.Reported == nil {
+			return nil
+		}
+		d = map[string]any{"on": !reportedOn(sql.NullString{String: string(t.state.Reported), Valid: true})}
+	case "lock", "unlock":
+		d = map[string]any{"locked": cmd.Name == "lock"}
+	case "arm_home", "arm_away", "arm_night":
+		d = map[string]any{"mode": "armed_" + strings.TrimPrefix(cmd.Name, "arm_")}
+	case "disarm":
+		d = map[string]any{"mode": "disarmed"}
+	default:
+		k, ok := desiredKeys[cmd.Name]
+		if !ok {
+			return nil
+		}
+		d = map[string]any{k.key: cmd.Args[k.arg]}
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		return nil
+	}
+	return b
+}

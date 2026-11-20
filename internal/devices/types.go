@@ -13,8 +13,14 @@ import (
 
 // Errors returned by Registry.
 var (
-	ErrNotFound = errors.New("devices: not found")
-	ErrInvalid  = errors.New("devices: invalid")
+	ErrNotFound             = errors.New("devices: not found")
+	ErrInvalid              = errors.New("devices: invalid")
+	ErrForbidden            = errors.New("devices: forbidden")
+	ErrInvalidCommand       = errors.New("devices: invalid command")
+	ErrConfirmationRequired = errors.New("devices: confirmation required")
+	ErrPINInvalid           = errors.New("devices: PIN invalid")
+	ErrUnavailable          = errors.New("devices: unavailable")
+	ErrGroupCycle           = errors.New("devices: group cycle")
 )
 
 // Availability says whether a capability can currently be reached. It is
@@ -30,7 +36,9 @@ const (
 )
 
 // CapState is the state of one capability. Pending is true while a desired
-// state is set that the device has not yet reported back.
+// state is set that the device has not yet reported back. Unconfirmed is
+// true once the confirmation deadline passed without a matching report; the
+// desired state then stays for display until the next report.
 type CapState struct {
 	Availability Availability
 	Reported     json.RawMessage
@@ -38,6 +46,7 @@ type CapState struct {
 	Desired      json.RawMessage
 	DesiredAt    *time.Time
 	Pending      bool
+	Unconfirmed  bool
 }
 
 // StateEvent is the payload of events.KindState.
@@ -45,6 +54,18 @@ type StateEvent struct {
 	CapabilityID string
 	DeviceID     string
 	State        CapState
+}
+
+// HealthCommandUnconfirmed is the HealthEvent problem raised when a device
+// did not confirm a command within the confirmation deadline.
+const HealthCommandUnconfirmed = "command_unconfirmed"
+
+// HealthEvent is the payload of events.KindHealth published by the registry.
+type HealthEvent struct {
+	Problem      string
+	CapabilityID string
+	DeviceID     string
+	Command      string
 }
 
 // Area groups devices (a room).

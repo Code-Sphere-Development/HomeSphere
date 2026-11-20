@@ -256,7 +256,7 @@ func TestUpdateCapability(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	c := f.capability(t, f.device(t, "Tür", "", ""), "lock", CapLock, "e1")
-	yes, disp := true, "door"
+	yes, disp := true, "lock"
 	stale := 90 * time.Second
 	win := raw(`[{"days":[1],"from":"01:00","to":"02:00"}]`)
 	err := f.reg.UpdateCapability(ctx, c, CapabilityPatch{RequirePIN: &yes, ExpectedOffline: &yes, SecurityRelevant: &yes,
@@ -268,7 +268,7 @@ func TestUpdateCapability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.RequirePIN || !got.ExpectedOffline || !got.SecurityRelevant || got.DisplayOverride != "door" ||
+	if !got.RequirePIN || !got.ExpectedOffline || !got.SecurityRelevant || got.DisplayOverride != "lock" ||
 		got.StaleAfter == nil || *got.StaleAfter != stale || string(got.OfflineWindows) != string(win) {
 		t.Fatalf("%+v", got)
 	}

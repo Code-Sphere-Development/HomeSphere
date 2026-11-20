@@ -82,9 +82,11 @@ func normalizeIdentifier(id Identifier) Identifier {
 }
 
 // wellFormed reports whether a normalized identifier is syntactically valid
-// for its kind: mac 12 and ieee 16 hex digits, serial at least 4
-// characters, others non-empty. Malformed values ("0", "unknown",
-// truncated MACs) must not drive automatic merging.
+// for its kind and not a placeholder: mac 12 and ieee 16 hex digits, not all
+// zeros or all ones; serial at least 4 characters, not a placeholder word
+// and not one repeated character; others non-empty. Malformed and
+// placeholder values ("0", "unknown", 00:00:00:00:00:00, truncated MACs)
+// are shared by unrelated devices and must not drive automatic merging.
 func wellFormed(id Identifier) bool {
 	hex := func(v string, n int) bool {
 		if len(v) != n {
@@ -95,7 +97,7 @@ func wellFormed(id Identifier) bool {
 				return false
 			}
 		}
-		return true
+		return !repeated(v, '0') && !repeated(v, 'f')
 	}
 	switch id.Kind {
 	case IDMAC:
@@ -103,9 +105,28 @@ func wellFormed(id Identifier) bool {
 	case IDIEEE:
 		return hex(id.Value, 16)
 	case IDSerial:
-		return utf8.RuneCountInString(id.Value) >= 4
+		v := strings.ToLower(strings.TrimSpace(id.Value))
+		if placeholderSerials[v] || utf8.RuneCountInString(v) < 4 {
+			return false
+		}
+		r, _ := utf8.DecodeRuneInString(v)
+		return !repeated(v, r)
 	}
 	return id.Value != ""
+}
+
+var placeholderSerials = map[string]bool{
+	"unknown": true, "none": true, "n/a": true, "na": true, "default": true, "0": true,
+}
+
+// repeated reports whether v consists of r only.
+func repeated(v string, r rune) bool {
+	for _, c := range v {
+		if c != r {
+			return false
+		}
+	}
+	return true
 }
 
 func validCapType(t CapType) bool {
@@ -118,9 +139,8 @@ func validCapType(t CapType) bool {
 }
 
 // validatePluginDevice checks the report and returns its identifiers
-// normalized, without duplicates, sorted. Unknown identifier kinds are an
-// error; malformed values are dropped (and logged) without failing the
-// report.
+// normalized, without duplicates, sorted. Identifiers of unknown kinds and
+// malformed values are dropped (and logged) without failing the report.
 func validatePluginDevice(pluginID string, d PluginDevice) ([]Identifier, error) {
 	if pluginID == "" || d.ExternalID == "" {
 		return nil, fmt.Errorf("%w: plugin and external device id required", ErrInvalid)
@@ -143,7 +163,9 @@ func validatePluginDevice(pluginID string, d PluginDevice) ([]Identifier, error)
 	for _, raw := range d.Identifiers {
 		id := normalizeIdentifier(raw)
 		if !knownKind(id.Kind) {
-			return nil, fmt.Errorf("%w: unknown identifier kind %q", ErrInvalid, raw.Kind)
+			slog.Warn("devices: dropping identifier of unknown kind", "plugin", pluginID, "device", d.ExternalID,
+				"kind", raw.Kind)
+			continue
 		}
 		if id.Value == "" || dup[id] {
 			continue
@@ -172,6 +194,7 @@ type effects struct {
 	touched map[string]bool
 	grants  int
 	reduced []policy.ReducedAccess
+	states  []StateEvent // derived group states that changed
 }
 
 func newEffects() *effects { return &effects{touched: map[string]bool{}} }
@@ -192,6 +215,7 @@ func (r *Registry) publish(e *effects) {
 	for _, k := range keys {
 		r.changed(k)
 	}
+	r.publishStates(e.states)
 }
 
 // UpsertFromPlugin records a device report of a plugin, in one transaction.
@@ -251,7 +275,10 @@ func (r *Registry) UpsertFromPlugin(ctx context.Context, pluginID string, d Plug
 		if err != nil {
 			return err
 		}
-		return r.cleanupDevicesTx(ctx, tx, append(touched, gone...), eff)
+		if err := r.cleanupDevicesTx(ctx, tx, append(touched, gone...), eff); err != nil {
+			return err
+		}
+		return syncGroupsTx(ctx, tx, eff) // display hints and removed members
 	})
 	if err != nil {
 		return err
@@ -287,7 +314,10 @@ func (r *Registry) RemoveFromPlugin(ctx context.Context, pluginID, externalDevic
 			return err
 		}
 		eff.device(devID)
-		return r.cleanupDevicesTx(ctx, tx, append(touched, devID), eff)
+		if err := r.cleanupDevicesTx(ctx, tx, append(touched, devID), eff); err != nil {
+			return err
+		}
+		return syncGroupsTx(ctx, tx, eff)
 	})
 	if err != nil {
 		return err
@@ -470,8 +500,10 @@ func (r *Registry) upsertCapability(ctx context.Context, tx *sql.Tx, pluginID, e
 		return nil, err
 	}
 	target := devID
-	err = tx.QueryRowContext(ctx, `SELECT device_id FROM manual_assignments WHERE plugin_id = ? AND external_capability_id = ?`,
-		pluginID, pc.ExternalID).Scan(&target)
+	// Groups never receive plugin capabilities, even if an assignment pointed there.
+	err = tx.QueryRowContext(ctx, `SELECT ma.device_id FROM manual_assignments ma
+		JOIN devices d ON d.id = ma.device_id AND d.is_group = 0
+		WHERE ma.plugin_id = ? AND ma.external_capability_id = ?`, pluginID, pc.ExternalID).Scan(&target)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}

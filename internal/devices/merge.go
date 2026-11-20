@@ -92,16 +92,23 @@ func logReduced(op string, reduced []ReducedAccess) {
 	}
 }
 
-type devPlace struct{ id, areaID string }
+type devPlace struct {
+	id, areaID string
+	group      bool
+}
 
 func loadPlace(ctx context.Context, tx *sql.Tx, deviceID string) (devPlace, error) {
 	p := devPlace{id: deviceID}
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(area_id, '') FROM devices WHERE id = ?`, deviceID).Scan(&p.areaID)
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(area_id, ''), is_group FROM devices WHERE id = ?`, deviceID).Scan(&p.areaID, &p.group)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
 	return p, err
 }
+
+// errGroupNotMovable is returned when merge, assign or split would put plugin
+// capabilities into a group or take the group capability out of it.
+var errGroupNotMovable = fmt.Errorf("%w: groups cannot be merged, assigned or split", ErrInvalid)
 
 func (r *Registry) mergeTx(ctx context.Context, tx *sql.Tx, intoID, fromID string, eff *effects) error {
 	if intoID == fromID {
@@ -114,6 +121,9 @@ func (r *Registry) mergeTx(ctx context.Context, tx *sql.Tx, intoID, fromID strin
 	from, err := loadPlace(ctx, tx, fromID)
 	if err != nil {
 		return err
+	}
+	if into.group || from.group {
+		return errGroupNotMovable
 	}
 	capIDs, err := queryStrings(ctx, tx, `SELECT id FROM capabilities WHERE device_id = ? ORDER BY position, id`, fromID)
 	if err != nil {
@@ -137,7 +147,7 @@ func (r *Registry) mergeTx(ctx context.Context, tx *sql.Tx, intoID, fromID strin
 	eff.grants += n
 	eff.device(fromID)
 	eff.device(intoID)
-	return nil
+	return syncGroupsTx(ctx, tx, eff)
 }
 
 // moveCapabilitiesTx moves capabilities from one device to another
@@ -187,8 +197,8 @@ func pinTx(ctx context.Context, tx *sql.Tx, capID, deviceID string) error {
 func capPlace(ctx context.Context, tx *sql.Tx, capID string) (devPlace, string, error) {
 	var p devPlace
 	var name string
-	err := tx.QueryRowContext(ctx, `SELECT c.device_id, COALESCE(d.area_id, ''), c.name
-		FROM capabilities c JOIN devices d ON d.id = c.device_id WHERE c.id = ?`, capID).Scan(&p.id, &p.areaID, &name)
+	err := tx.QueryRowContext(ctx, `SELECT c.device_id, COALESCE(d.area_id, ''), d.is_group, c.name
+		FROM capabilities c JOIN devices d ON d.id = c.device_id WHERE c.id = ?`, capID).Scan(&p.id, &p.areaID, &p.group, &name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, "", ErrNotFound
 	}
@@ -209,13 +219,19 @@ func (r *Registry) AssignCapability(ctx context.Context, capabilityID, deviceID 
 		if err != nil {
 			return err
 		}
+		if from.group || to.group {
+			return errGroupNotMovable
+		}
 		if from.id == to.id {
 			return pinTx(ctx, tx, capabilityID, deviceID)
 		}
 		if err := r.moveCapabilitiesTx(ctx, tx, []string{capabilityID}, from, to, eff); err != nil {
 			return err
 		}
-		return r.cleanupDevicesTx(ctx, tx, []string{from.id}, eff)
+		if err := r.cleanupDevicesTx(ctx, tx, []string{from.id}, eff); err != nil {
+			return err
+		}
+		return syncGroupsTx(ctx, tx, eff)
 	})
 	if err != nil {
 		return err
@@ -236,6 +252,9 @@ func (r *Registry) SplitCapability(ctx context.Context, capabilityID string) (st
 		if err != nil {
 			return err
 		}
+		if from.group {
+			return errGroupNotMovable
+		}
 		var area any
 		if from.areaID != "" {
 			area = from.areaID
@@ -248,7 +267,10 @@ func (r *Registry) SplitCapability(ctx context.Context, capabilityID string) (st
 		if err := r.moveCapabilitiesTx(ctx, tx, []string{capabilityID}, from, to, eff); err != nil {
 			return err
 		}
-		return r.cleanupDevicesTx(ctx, tx, []string{from.id}, eff)
+		if err := r.cleanupDevicesTx(ctx, tx, []string{from.id}, eff); err != nil {
+			return err
+		}
+		return syncGroupsTx(ctx, tx, eff)
 	})
 	if err != nil {
 		return "", err

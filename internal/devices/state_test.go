@@ -42,7 +42,7 @@ func TestDesiredClearedWhenReportedMatches(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	c := f.capability(t, f.device(t, "Lampe", "", ""), "light", CapLight, "e1")
-	if err := f.reg.setDesired(ctx, c, raw(`{"on":true,"brightness":50}`)); err != nil {
+	if _, err := f.reg.setDesired(ctx, c, raw(`{"on":true,"brightness":50}`), t0); err != nil {
 		t.Fatal(err)
 	}
 	if s := f.state(t, c); !s.Pending || s.DesiredAt == nil {

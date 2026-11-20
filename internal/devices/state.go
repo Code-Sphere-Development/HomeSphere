@@ -34,10 +34,13 @@ func parseTime(s sql.NullString) (*time.Time, error) {
 type rowScanner interface{ Scan(...any) error }
 
 // stateRaw holds the nullable state columns of one row (see stateCols).
-type stateRaw struct{ avail, rep, desired, repAt, desAt sql.NullString }
+type stateRaw struct {
+	avail, rep, desired, repAt, desAt sql.NullString
+	unconfirmed                       sql.NullInt64
+}
 
 func (r *stateRaw) dest() []any {
-	return []any{&r.avail, &r.rep, &r.repAt, &r.desired, &r.desAt}
+	return []any{&r.avail, &r.rep, &r.repAt, &r.desired, &r.desAt, &r.unconfirmed}
 }
 
 func (r *stateRaw) state() (CapState, error) {
@@ -51,6 +54,7 @@ func (r *stateRaw) state() (CapState, error) {
 	if r.desired.Valid {
 		s.Desired = json.RawMessage(r.desired.String)
 		s.Pending = true
+		s.Unconfirmed = r.unconfirmed.Int64 != 0
 	}
 	var err error
 	if s.ReportedAt, err = parseTime(r.repAt); err != nil {
@@ -70,7 +74,7 @@ func scanState(sc rowScanner) (CapState, error) {
 	return raw.state()
 }
 
-const stateCols = `s.availability, s.reported, s.reported_at, s.desired, s.desired_at`
+const stateCols = `s.availability, s.reported, s.reported_at, s.desired, s.desired_at, s.desired_unconfirmed`
 
 // State returns the state of a capability (unknown if none was reported yet).
 func (r *Registry) State(ctx context.Context, capID string) (CapState, error) {
@@ -85,7 +89,9 @@ func (r *Registry) State(ctx context.Context, capID string) (CapState, error) {
 // ApplyStateFromPlugin records a state report for the capability the plugin
 // knows as extCapID. avail is stored separately from the value: an
 // unavailable report with no value keeps the last reported value. A report
-// that satisfies the desired state clears it. Publishes events.KindState.
+// that satisfies the desired state clears it, as does any report once the
+// command went unconfirmed. Publishes events.KindState for the capability
+// and for every group whose derived state changed with it.
 func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID string, avail Availability, reported json.RawMessage, at time.Time) error {
 	switch avail {
 	case AvailAvailable, AvailUnavailable, AvailUnknown:
@@ -97,6 +103,7 @@ func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID 
 		return fmt.Errorf("%w: reported is not JSON", ErrInvalid)
 	}
 	var ev StateEvent
+	var groupEvents []StateEvent
 	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `SELECT c.id, c.device_id FROM capability_sources cs
 			JOIN capabilities c ON c.id = cs.capability_id
@@ -119,38 +126,56 @@ func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID 
 				rep, ts(at), ev.CapabilityID); err != nil {
 				return err
 			}
-			var desired sql.NullString
-			if err := tx.QueryRowContext(ctx, `SELECT desired FROM capability_state WHERE capability_id = ?`, ev.CapabilityID).Scan(&desired); err != nil {
+			var (
+				desired     sql.NullString
+				unconfirmed bool
+			)
+			if err := tx.QueryRowContext(ctx, `SELECT desired, desired_unconfirmed FROM capability_state WHERE capability_id = ?`,
+				ev.CapabilityID).Scan(&desired, &unconfirmed); err != nil {
 				return err
 			}
-			if desired.Valid && reportedSatisfiesDesired(json.RawMessage(desired.String), reported) {
-				if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET desired = NULL, desired_at = NULL WHERE capability_id = ?`, ev.CapabilityID); err != nil {
+			if desired.Valid && (unconfirmed || reportedSatisfiesDesired(json.RawMessage(desired.String), reported)) {
+				if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET desired = NULL, desired_at = NULL, desired_unconfirmed = 0
+					WHERE capability_id = ?`, ev.CapabilityID); err != nil {
 					return err
 				}
 			}
 		}
 		ev.State, err = scanState(tx.QueryRowContext(ctx, `SELECT `+stateCols+` FROM capability_state s WHERE s.capability_id = ?`, ev.CapabilityID))
+		if err != nil {
+			return err
+		}
+		groupEvents, err = propagateGroupStateTx(ctx, tx, ev.CapabilityID, at)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	if r.bus != nil {
-		r.bus.Publish(events.Event{Kind: events.KindState, Payload: ev})
-	}
+	r.publishStates(append([]StateEvent{ev}, groupEvents...))
 	return nil
 }
 
-// setDesired records a desired state. Command execution (Task 7) will use it.
-func (r *Registry) setDesired(ctx context.Context, capID string, desired json.RawMessage) error {
+func (r *Registry) publishStates(evs []StateEvent) {
+	if r.bus == nil {
+		return
+	}
+	for _, ev := range evs {
+		r.bus.Publish(events.Event{Kind: events.KindState, Payload: ev})
+	}
+}
+
+// setDesired records a desired state set at the given time and returns the
+// stored desired_at, which identifies this desired state (see Execute).
+func (r *Registry) setDesired(ctx context.Context, capID string, desired json.RawMessage, at time.Time) (string, error) {
 	d := nullJSON(desired)
 	if d == nil || !json.Valid(desired) {
-		return fmt.Errorf("%w: desired must be non-null JSON", ErrInvalid)
+		return "", fmt.Errorf("%w: desired must be non-null JSON", ErrInvalid)
 	}
+	at0 := ts(at)
 	_, err := r.db.ExecContext(ctx, `INSERT INTO capability_state (capability_id, desired, desired_at) VALUES (?,?,?)
-		ON CONFLICT(capability_id) DO UPDATE SET desired = excluded.desired, desired_at = excluded.desired_at`,
-		capID, d, ts(time.Now()))
-	return err
+		ON CONFLICT(capability_id) DO UPDATE SET desired = excluded.desired, desired_at = excluded.desired_at,
+		desired_unconfirmed = 0`, capID, d, at0)
+	return at0, err
 }
 
 // reportedSatisfiesDesired reports whether reported fulfils desired. For JSON

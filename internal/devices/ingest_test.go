@@ -337,7 +337,6 @@ func TestUpsertValidation(t *testing.T) {
 		{ExternalID: "a", Capabilities: []PluginCapability{{ExternalID: "", Type: CapSwitch}}},
 		{ExternalID: "a", Capabilities: []PluginCapability{{ExternalID: "c", Type: "warp_drive"}}},
 		{ExternalID: "a", Capabilities: []PluginCapability{sw("c"), sw("c")}},
-		{ExternalID: "a", Identifiers: []Identifier{{Kind: "zigbee", Value: "1"}}},
 	}
 	for i, d := range bad {
 		if err := f.reg.UpsertFromPlugin(ctx, "hass", d); !errors.Is(err, ErrInvalid) {
@@ -421,6 +420,19 @@ func TestWellFormedIdentifiers(t *testing.T) {
 		{Identifier{IDSerial, "123"}, false},
 		{Identifier{IDMatter, "x"}, true},
 		{Identifier{IDName, "lampe"}, true},
+		// placeholders
+		{Identifier{IDMAC, "000000000000"}, false},
+		{Identifier{IDMAC, "ffffffffffff"}, false},
+		{Identifier{IDSerial, "unknown"}, false},
+		{Identifier{IDSerial, "none"}, false},
+		{Identifier{IDSerial, "n/a"}, false},
+		{Identifier{IDSerial, "na"}, false},
+		{Identifier{IDSerial, "default"}, false},
+		{Identifier{IDSerial, "0"}, false},
+		{Identifier{IDSerial, "00000000"}, false},
+		{Identifier{IDSerial, "xxxx"}, false},
+		{Identifier{IDSerial, "1111"}, false},
+		{Identifier{IDSerial, "1112"}, true},
 	}
 	for _, c := range cases {
 		if got := wellFormed(c.id); got != c.want {
@@ -473,5 +485,34 @@ func TestAmbiguousStrongIdentifierOnlySuggests(t *testing.T) {
 	}
 	if len(sugs) != 2 {
 		t.Fatalf("suggestions %+v", sugs)
+	}
+}
+
+// TestPlaceholderIdentifiersNeverMerge: vendors report placeholder values
+// (zero MAC, serial "Unknown") for many unrelated devices.
+func TestPlaceholderIdentifiersNeverMerge(t *testing.T) {
+	f := newFixture(t)
+	junk := []Identifier{{Kind: "mac", Value: "00:00:00:00:00:00"}, {Kind: "mac", Value: "FF:FF:FF:FF:FF:FF"},
+		{Kind: "serial", Value: " Unknown "}, {Kind: "serial", Value: "N/A"}, {Kind: "serial", Value: "DEFAULT"},
+		{Kind: "serial", Value: "AAAAAAAA"}}
+	f.upsert(t, "hass", PluginDevice{ExternalID: "a", Name: "A", Identifiers: junk, Capabilities: []PluginCapability{sw("a.1")}})
+	f.upsert(t, "fritz", PluginDevice{ExternalID: "b", Name: "B", Identifiers: junk, Capabilities: []PluginCapability{sw("b.1")}})
+	if f.deviceOf(t, "hass", "a") == f.deviceOf(t, "fritz", "b") {
+		t.Fatal("merged on placeholder identifiers")
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM device_identifiers`); n != 0 {
+		t.Fatalf("%d placeholder identifiers stored", n)
+	}
+}
+
+// TestUnknownIdentifierKindIsDropped: a new identifier kind from a plugin
+// must not make the whole report fail.
+func TestUnknownIdentifierKindIsDropped(t *testing.T) {
+	f := newFixture(t)
+	f.upsert(t, "hass", PluginDevice{ExternalID: "a", Name: "A", Capabilities: []PluginCapability{sw("a.1")},
+		Identifiers: []Identifier{{Kind: "zigbee", Value: "1"}, {Kind: "mac", Value: "aa:bb:cc:dd:ee:ff"}}})
+	f.deviceOf(t, "hass", "a")
+	if n := f.count(t, `SELECT COUNT(*) FROM device_identifiers`); n != 1 {
+		t.Fatalf("%d identifiers stored, want only the mac", n)
 	}
 }
