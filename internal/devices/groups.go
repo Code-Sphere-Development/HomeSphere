@@ -530,3 +530,69 @@ func recomputeGroupStateTx(ctx context.Context, tx *sql.Tx, groupCapID, groupDev
 	ev.State, err = scanState(tx.QueryRowContext(ctx, `SELECT `+stateCols+` FROM capability_state s WHERE s.capability_id = ?`, groupCapID))
 	return ev, err == nil, err
 }
+
+// GroupPatch changes a group; nil fields stay as they are. AreaID points to
+// "" to remove the area, DisplayType to "" to remove the display override.
+type GroupPatch struct {
+	Name        *string
+	AreaID      *string
+	DisplayType *string
+	MemberIDs   *[]string
+}
+
+// UpdateGroup changes name, area, display type and members of the group
+// device groupID in one transaction: an invalid part (unknown area,
+// invalid members, incompatible display type) changes nothing.
+func (r *Registry) UpdateGroup(ctx context.Context, groupID string, p GroupPatch) error {
+	if p.Name != nil && strings.TrimSpace(*p.Name) == "" {
+		return fmt.Errorf("%w: name required", ErrInvalid)
+	}
+	eff := newEffects()
+	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+		capID, err := groupCapabilityTx(ctx, tx, groupID)
+		if err != nil {
+			return err
+		}
+		if p.Name != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE devices SET name=? WHERE id=?`, strings.TrimSpace(*p.Name), groupID); err != nil {
+				return err
+			}
+		}
+		if p.AreaID != nil {
+			var area any
+			if *p.AreaID != "" {
+				if err := areaExists(ctx, tx, *p.AreaID); err != nil {
+					return err
+				}
+				area = *p.AreaID
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE devices SET area_id=?, area_from_import=0 WHERE id=?`, area, groupID); err != nil {
+				return err
+			}
+		}
+		if p.MemberIDs != nil {
+			if err := setGroupMembersTx(ctx, tx, capID, *p.MemberIDs); err != nil {
+				return err
+			}
+		}
+		if p.DisplayType != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE capabilities SET display_override=? WHERE id=?`, *p.DisplayType, capID); err != nil {
+				return err
+			}
+		}
+		eff.device(groupID)
+		if err := syncGroupsTx(ctx, tx, eff); err != nil {
+			return err
+		}
+		var display string
+		if err := tx.QueryRowContext(ctx, `SELECT display_override FROM capabilities WHERE id=?`, capID).Scan(&display); err != nil {
+			return err
+		}
+		return checkGroupDisplayTx(ctx, tx, capID, display)
+	})
+	if err != nil {
+		return err
+	}
+	r.publish(eff)
+	return nil
+}
