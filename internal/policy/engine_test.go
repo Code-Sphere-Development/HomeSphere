@@ -344,3 +344,33 @@ func TestGrantTimesRoundTrip(t *testing.T) {
 		t.Fatalf("round trip: %+v", all)
 	}
 }
+
+func TestListAllSortsTargetsByName(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	u := f.user(t, "anna", false)
+	must := func(q string, a ...any) {
+		if _, err := f.db.ExecContext(ctx, q, a...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(`INSERT INTO areas (id,name,position,created_at) VALUES ('a1','Zimmer',0,''),('a2','Bad',1,'')`)
+	f.create(t, Grant{UserID: u.ID, Target: TargetArea, TargetID: "a1", Level: LevelView})
+	f.create(t, Grant{UserID: u.ID, Target: TargetArea, TargetID: "a2", Level: LevelView})
+	f.create(t, Grant{UserID: u.ID, Target: TargetArea, TargetID: "a0-missing", Level: LevelView})
+	all, err := f.st.ListAll(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, g := range all {
+		got = append(got, g.TargetID)
+	}
+	// "Bad" < "Zimmer"; missing name sorts by its id ("a0-missing" < "Bad" case-insensitively).
+	want := []string{"a0-missing", "a2", "a1"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+}

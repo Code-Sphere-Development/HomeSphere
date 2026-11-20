@@ -36,11 +36,11 @@ func (s TokenScope) matches(c CapRef) bool {
 				return true
 			}
 		case TargetDevice:
-			if t.ID == c.DeviceID {
+			if t.ID != "" && t.ID == c.DeviceID {
 				return true
 			}
 		case TargetCapability:
-			if t.ID == c.CapabilityID {
+			if t.ID != "" && t.ID == c.CapabilityID {
 				return true
 			}
 		}

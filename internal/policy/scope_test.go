@@ -35,3 +35,16 @@ func TestScopeClamp(t *testing.T) {
 		t.Fatalf("empty area matched: %d", got)
 	}
 }
+
+func TestClampEmptyTargetIDMatchesNothing(t *testing.T) {
+	c := CapRef{CapabilityID: "", DeviceID: "", AreaID: ""}
+	for _, k := range []TargetKind{TargetDevice, TargetCapability, TargetArea} {
+		s := TokenScope{Targets: []ScopeTarget{{k, ""}}}
+		if got := s.Clamp(LevelControl, c); got != LevelNone {
+			t.Fatalf("kind %s: empty id matched: %d", k, got)
+		}
+		if got := s.Clamp(LevelControl, CapRef{CapabilityID: "C", DeviceID: "D", AreaID: "A"}); got != LevelNone {
+			t.Fatalf("kind %s: got %d", k, got)
+		}
+	}
+}

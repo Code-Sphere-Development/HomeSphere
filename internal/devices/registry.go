@@ -1,0 +1,359 @@
+package devices
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"smarthome/internal/policy"
+)
+
+const deviceCols = `d.id, d.name, COALESCE(d.area_id,''), d.manufacturer, d.model, d.category, d.is_group, d.area_from_import, d.created_at`
+
+func scanDevice(sc rowScanner, extra ...any) (Device, error) {
+	var (
+		d              Device
+		isGroup, fromI int
+		created        string
+	)
+	dest := append([]any{&d.ID, &d.Name, &d.AreaID, &d.Manufacturer, &d.Model, &d.Category, &isGroup, &fromI, &created}, extra...)
+	if err := sc.Scan(dest...); err != nil {
+		return Device{}, err
+	}
+	d.IsGroup, d.AreaFromImport = isGroup != 0, fromI != 0
+	t, err := time.Parse(time.RFC3339Nano, created)
+	if err != nil {
+		return Device{}, fmt.Errorf("devices: device %s: bad created_at: %w", d.ID, err)
+	}
+	d.CreatedAt = t
+	return d, nil
+}
+
+const capCols = `c.id, c.device_id, c.key, c.name, c.type, c.display_override, c.security_relevant, c.confirms_state,
+	c.require_pin, c.expected_offline, c.offline_windows, c.stale_after_seconds, c.attributes, c.position`
+
+func scanCapability(sc rowScanner, extra ...any) (Capability, error) {
+	var (
+		c                     Capability
+		typ, windows, attrs   string
+		secRel, confirms, pin int
+		expOff                int
+		stale                 sql.NullInt64
+	)
+	dest := append([]any{&c.ID, &c.DeviceID, &c.Key, &c.Name, &typ, &c.DisplayOverride, &secRel, &confirms,
+		&pin, &expOff, &windows, &stale, &attrs, &c.Position}, extra...)
+	if err := sc.Scan(dest...); err != nil {
+		return Capability{}, err
+	}
+	c.Type = CapType(typ)
+	c.SecurityRelevant, c.ConfirmsState, c.RequirePIN, c.ExpectedOffline = secRel != 0, confirms != 0, pin != 0, expOff != 0
+	c.OfflineWindows, c.Attributes = json.RawMessage(windows), json.RawMessage(attrs)
+	if stale.Valid {
+		d := time.Duration(stale.Int64) * time.Second
+		c.StaleAfter = &d
+	}
+	return c, nil
+}
+
+// GetDevice returns a device with all its capabilities (administrator view;
+// no permission filtering).
+func (r *Registry) GetDevice(ctx context.Context, id string) (DeviceDetail, error) {
+	d, err := scanDevice(r.db.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM devices d WHERE d.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return DeviceDetail{}, ErrNotFound
+	}
+	if err != nil {
+		return DeviceDetail{}, err
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT `+capCols+` FROM capabilities c WHERE c.device_id = ?
+		ORDER BY c.position, c.name COLLATE NOCASE, c.id`, id)
+	if err != nil {
+		return DeviceDetail{}, err
+	}
+	defer rows.Close()
+	out := DeviceDetail{Device: d}
+	for rows.Next() {
+		c, err := scanCapability(rows)
+		if err != nil {
+			return DeviceDetail{}, err
+		}
+		out.Capabilities = append(out.Capabilities, c)
+	}
+	return out, rows.Err()
+}
+
+// GetCapability returns one capability (administrator view).
+func (r *Registry) GetCapability(ctx context.Context, id string) (Capability, error) {
+	c, err := scanCapability(r.db.QueryRowContext(ctx, `SELECT `+capCols+` FROM capabilities c WHERE c.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Capability{}, ErrNotFound
+	}
+	return c, err
+}
+
+// UpdateDevice changes name, area and/or category. Changing the area by hand
+// clears AreaFromImport so a later import does not overwrite the choice.
+func (r *Registry) UpdateDevice(ctx context.Context, id string, p DevicePatch) error {
+	if p.Name != nil && strings.TrimSpace(*p.Name) == "" {
+		return fmt.Errorf("%w: name required", ErrInvalid)
+	}
+	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM devices WHERE id=?`, id).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		if p.Name != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE devices SET name=? WHERE id=?`, strings.TrimSpace(*p.Name), id); err != nil {
+				return err
+			}
+		}
+		if p.Category != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE devices SET category=? WHERE id=?`, *p.Category, id); err != nil {
+				return err
+			}
+		}
+		if p.AreaID != nil {
+			var area any
+			if *p.AreaID != "" {
+				if err := areaExists(ctx, tx, *p.AreaID); err != nil {
+					return err
+				}
+				area = *p.AreaID
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE devices SET area_id=?, area_from_import=0 WHERE id=?`, area, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	r.changed("device:" + id)
+	return nil
+}
+
+// DeleteDevice removes a device with its capabilities and state, and every
+// grant that pointed at the device or one of its capabilities.
+func (r *Registry) DeleteDevice(ctx context.Context, id string) error {
+	var capIDs []string
+	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM capabilities WHERE device_id = ?`, id)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var c string
+			if err := rows.Scan(&c); err != nil {
+				rows.Close()
+				return err
+			}
+			capIDs = append(capIDs, c)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		res, err := tx.ExecContext(ctx, `DELETE FROM devices WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// IDs are ULIDs and never reused, so a failure below leaves inert rows only.
+	for _, c := range capIDs {
+		if err := r.grants.DeleteByTarget(ctx, policy.TargetCapability, c); err != nil {
+			return err
+		}
+	}
+	if err := r.grants.DeleteByTarget(ctx, policy.TargetDevice, id); err != nil {
+		return err
+	}
+	r.changed("device:" + id)
+	return nil
+}
+
+// UpdateCapability changes the administrator-editable settings of a capability.
+func (r *Registry) UpdateCapability(ctx context.Context, id string, p CapabilityPatch) error {
+	if p.Name != nil && strings.TrimSpace(*p.Name) == "" {
+		return fmt.Errorf("%w: name required", ErrInvalid)
+	}
+	if p.StaleAfter != nil && *p.StaleAfter < 0 {
+		return fmt.Errorf("%w: negative stale_after", ErrInvalid)
+	}
+	if p.OfflineWindows != nil {
+		var arr []json.RawMessage
+		if err := json.Unmarshal(p.OfflineWindows, &arr); err != nil {
+			return fmt.Errorf("%w: offline_windows must be a JSON array", ErrInvalid)
+		}
+	}
+	sets := []struct {
+		col string
+		val any
+		use bool
+	}{
+		{"name", valOr(p.Name, func(s string) any { return strings.TrimSpace(s) }), p.Name != nil},
+		{"display_override", valOr(p.DisplayOverride, func(s string) any { return s }), p.DisplayOverride != nil},
+		{"require_pin", valOrBool(p.RequirePIN), p.RequirePIN != nil},
+		{"expected_offline", valOrBool(p.ExpectedOffline), p.ExpectedOffline != nil},
+		{"security_relevant", valOrBool(p.SecurityRelevant), p.SecurityRelevant != nil},
+		{"offline_windows", string(p.OfflineWindows), p.OfflineWindows != nil},
+		{"stale_after_seconds", staleVal(p.StaleAfter), p.StaleAfter != nil},
+	}
+	var cols []string
+	var args []any
+	for _, s := range sets {
+		if s.use {
+			cols = append(cols, s.col+" = ?")
+			args = append(args, s.val)
+		}
+	}
+	if len(cols) == 0 {
+		if _, err := r.GetCapability(ctx, id); err != nil {
+			return err
+		}
+		return nil
+	}
+	args = append(args, id)
+	res, err := r.db.ExecContext(ctx, `UPDATE capabilities SET `+strings.Join(cols, ", ")+` WHERE id = ?`, args...)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	r.changed("capability:" + id)
+	return nil
+}
+
+func valOr(s *string, f func(string) any) any {
+	if s == nil {
+		return nil
+	}
+	return f(*s)
+}
+
+func valOrBool(b *bool) any {
+	if b == nil {
+		return nil
+	}
+	return b2i(*b)
+}
+
+func staleVal(d *time.Duration) any {
+	if d == nil || *d == 0 {
+		return nil
+	}
+	return int64(*d / time.Second)
+}
+
+// ListVisible returns the devices the actor may see, each with only the
+// capabilities the actor has at least policy.LevelView on, sorted by area
+// (position, name; devices without area last), then device name, then
+// capability position and name.
+func (r *Registry) ListVisible(ctx context.Context, a policy.Actor) ([]DeviceView, error) {
+	level, err := r.engine.Evaluator(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	devs, err := r.sortedDevices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Permission is checked once per capability through the cached evaluator.
+	rows, err := r.db.QueryContext(ctx, `SELECT `+capCols+`, `+stateCols+`
+		FROM capabilities c LEFT JOIN capability_state s ON s.capability_id = c.id
+		ORDER BY c.position, c.name COLLATE NOCASE, c.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	caps := map[string][]CapabilityView{}
+	for rows.Next() {
+		var raw stateRaw
+		c, err := scanCapability(rows, raw.dest()...)
+		if err != nil {
+			return nil, err
+		}
+		dev, ok := devs.get(c.DeviceID)
+		if !ok {
+			continue
+		}
+		lv := level(policy.CapRef{CapabilityID: c.ID, DeviceID: c.DeviceID, AreaID: dev.AreaID})
+		if lv < policy.LevelView {
+			continue
+		}
+		st, err := raw.state()
+		if err != nil {
+			return nil, err
+		}
+		caps[c.DeviceID] = append(caps[c.DeviceID], CapabilityView{
+			Capability: c, Level: lv, State: st, DisplayType: EffectiveDisplayType(c, dev.Category),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []DeviceView
+	for _, id := range devs.order {
+		if cs := caps[id]; len(cs) > 0 {
+			v, _ := devs.get(id)
+			v.Capabilities = cs
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+// deviceIndex maps device ID to its view (without capabilities) and keeps the
+// display order.
+type deviceIndex struct {
+	m     map[string]DeviceView
+	order []string
+}
+
+func (i deviceIndex) get(id string) (DeviceView, bool) { v, ok := i.m[id]; return v, ok }
+
+// sortedDevices loads all devices with their area, ordered by area (position,
+// name; no area last), then name.
+func (r *Registry) sortedDevices(ctx context.Context) (deviceIndex, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT `+deviceCols+`, a.id, a.name, a.position
+		FROM devices d LEFT JOIN areas a ON a.id = d.area_id
+		ORDER BY a.id IS NULL, a.position, a.name COLLATE NOCASE, a.id, d.name COLLATE NOCASE, d.id`)
+	if err != nil {
+		return deviceIndex{}, err
+	}
+	defer rows.Close()
+	idx := deviceIndex{m: map[string]DeviceView{}}
+	for rows.Next() {
+		var (
+			aID, aName sql.NullString
+			aPos       sql.NullInt64
+		)
+		d, err := scanDevice(rows, &aID, &aName, &aPos)
+		if err != nil {
+			return deviceIndex{}, err
+		}
+		v := DeviceView{Device: d}
+		if aID.Valid {
+			v.Area = &Area{ID: aID.String, Name: aName.String, Position: int(aPos.Int64)}
+		}
+		idx.m[d.ID] = v
+		idx.order = append(idx.order, d.ID)
+	}
+	return idx, rows.Err()
+}

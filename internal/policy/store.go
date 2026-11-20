@@ -223,18 +223,19 @@ func sortGrants(gs []Grant) {
 
 // ListAll returns all grants for administration, sorted by subject name
 // (case-insensitive), then target kind (all, area, device, capability), then
-// target.
-//
-// TODO(Task 5): sort by the target's display name once the areas/devices
-// tables exist; until then target_id is the placeholder key.
+// target display name (case-insensitive; targets without a name sort by id).
 func (s *Store) ListAll(ctx context.Context) ([]GrantView, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+grantCols+`, COALESCE(u.display_name, r.name, '')
 		FROM grants g
 		LEFT JOIN users u ON u.id = g.user_id
 		LEFT JOIN roles r ON r.id = g.role_id
+		LEFT JOIN areas ta ON g.target_kind = 'area' AND ta.id = g.target_id
+		LEFT JOIN devices td ON g.target_kind = 'device' AND td.id = g.target_id
+		LEFT JOIN capabilities tc ON g.target_kind = 'capability' AND tc.id = g.target_id
 		ORDER BY COALESCE(u.display_name, r.name) COLLATE NOCASE,
 		         COALESCE(g.user_id, g.role_id),
 		         CASE g.target_kind WHEN 'all' THEN 0 WHEN 'area' THEN 1 WHEN 'device' THEN 2 ELSE 3 END,
+		         COALESCE(ta.name, td.name, tc.name, g.target_id) COLLATE NOCASE,
 		         g.target_id, g.id`)
 	if err != nil {
 		return nil, err

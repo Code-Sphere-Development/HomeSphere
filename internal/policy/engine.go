@@ -85,31 +85,47 @@ func (e *Engine) grants(ctx context.Context) ([]Grant, error) {
 // unknown actors always get LevelNone; ActorSystem always gets LevelControl;
 // tokens resolve as their user and are then clamped by their scope.
 func (e *Engine) Level(ctx context.Context, a Actor, c CapRef) (Level, error) {
+	eval, err := e.Evaluator(ctx, a)
+	if err != nil {
+		return LevelNone, err
+	}
+	return eval(c), nil
+}
+
+// Evaluator resolves the actor's subject once and returns a function that
+// answers Level queries from the grants loaded now and a fixed point in time.
+// Use it when many capabilities are checked in one pass (listings); the rules
+// are exactly those of Level. The function is safe for concurrent use.
+func (e *Engine) Evaluator(ctx context.Context, a Actor) (func(CapRef) Level, error) {
 	if a.Kind == ActorSystem {
-		return LevelControl, nil
+		return func(CapRef) Level { return LevelControl }, nil
 	}
 	if a.Kind != ActorUser && a.Kind != ActorToken {
-		return LevelNone, nil
+		return func(CapRef) Level { return LevelNone }, nil
 	}
 	sub, err := e.users.GetSubject(ctx, a.UserID)
 	if err != nil {
-		return LevelNone, err
+		return nil, err
 	}
 	if sub.Disabled {
-		return LevelNone, nil
+		return func(CapRef) Level { return LevelNone }, nil
+	}
+	if a.Kind == ActorToken && a.Scope == nil {
+		return func(CapRef) Level { return LevelNone }, nil // malformed token; deny
 	}
 	gs, err := e.grants(ctx)
 	if err != nil {
-		return LevelNone, err
+		return nil, err
 	}
-	l := Resolve(sub, c, gs, e.clock())
-	if a.Kind == ActorToken {
-		if a.Scope == nil {
-			return LevelNone, nil // a token without a scope is malformed; deny
+	now := e.clock()
+	scope := a.Scope
+	return func(c CapRef) Level {
+		l := Resolve(sub, c, gs, now)
+		if scope != nil && a.Kind == ActorToken {
+			l = scope.Clamp(l, c)
 		}
-		l = a.Scope.Clamp(l, c)
-	}
-	return l, nil
+		return l
+	}, nil
 }
 
 // NextBoundary returns the earliest future instant at which a grant relevant
