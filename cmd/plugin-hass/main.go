@@ -9,11 +9,17 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
 	"smarthome/pkg/pluginsdk"
 )
+
+// knownDevicesFile in the plugin's data directory holds the devices last
+// reported to the core.
+const knownDevicesFile = "known_devices.json"
 
 // Modes (configuration "mode").
 const (
@@ -21,27 +27,39 @@ const (
 	modeControl  = "control"
 )
 
+// defaultExcludeDomains are HA domains not imported unless the
+// configuration's exclude_domains says otherwise (plugins/hass/schema.json).
+var defaultExcludeDomains = []string{"automation", "zone", "sun", "update", "persistent_notification",
+	"conversation", "tts", "stt", "wake_word", "tag", "event"}
+
 // config is the plugin configuration (plugins/hass/schema.json).
 type config struct {
-	URL   string `json:"url"`
-	Token string `json:"token"`
-	Mode  string `json:"mode"`
+	URL            string    `json:"url"`
+	Token          string    `json:"token"`
+	Mode           string    `json:"mode"`
+	ExcludeDomains *[]string `json:"exclude_domains"` // nil: defaultExcludeDomains
+
+	exclude map[string]bool // ExcludeDomains as a set
 }
 
 // parseConfig decodes and checks the configuration; URL loses a trailing
-// slash, Mode defaults to read_only. Errors never contain the token.
+// slash, Mode defaults to read_only. Errors contain neither the token nor
+// the URL (which might carry credentials).
 func parseConfig(raw json.RawMessage) (config, error) {
 	var c config
 	if len(raw) == 0 {
 		return c, errors.New("configuration missing: url and token are required")
 	}
 	if err := json.Unmarshal(raw, &c); err != nil {
-		return config{}, errors.New("configuration is not a JSON object")
+		return config{}, errors.New("configuration is not a JSON object of the expected shape")
 	}
 	c.URL = strings.TrimRight(strings.TrimSpace(c.URL), "/")
 	u, err := url.Parse(c.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return config{}, fmt.Errorf("configuration: url must be an http or https URL, got %q", c.URL)
+		return config{}, errors.New("configuration: url must be an http or https URL")
+	}
+	if u.User != nil {
+		return config{}, errors.New("configuration: url must not contain credentials; use the token field")
 	}
 	if c.Token == "" {
 		return config{}, errors.New("configuration: token is required")
@@ -52,6 +70,14 @@ func parseConfig(raw json.RawMessage) (config, error) {
 	case modeReadOnly, modeControl:
 	default:
 		return config{}, fmt.Errorf("configuration: mode must be %s or %s", modeReadOnly, modeControl)
+	}
+	domains := defaultExcludeDomains
+	if c.ExcludeDomains != nil {
+		domains = *c.ExcludeDomains
+	}
+	c.exclude = make(map[string]bool, len(domains))
+	for _, d := range domains {
+		c.exclude[d] = true
 	}
 	return c, nil
 }
@@ -79,6 +105,10 @@ func (h *handler) start(ctx context.Context, out sink, raw json.RawMessage) erro
 		mk = newBridge
 	}
 	b := mk(out)
+	if dir := os.Getenv(pluginsdk.EnvData); dir != "" && b.stateFile == "" {
+		b.stateFile = filepath.Join(dir, knownDevicesFile)
+	}
+	b.loadKnown()
 	h.mu.Lock()
 	if h.early != nil {
 		raw = h.early

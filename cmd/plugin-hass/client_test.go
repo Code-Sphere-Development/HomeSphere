@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -35,8 +36,10 @@ type fakeHA struct {
 	conns     map[*serverConn]bool
 	auths     int // successful authentications
 	authFails int
-	calls     []map[string]any // call_service messages
-	callError string           // non-empty: call_service fails with this message
+	calls     []map[string]any  // call_service messages
+	callError string            // non-empty: call_service fails with this message
+	failures  map[string]string // command type -> error code it fails with
+	authTimes []time.Time       // of successful authentications
 	snapshot  http.HandlerFunc
 }
 
@@ -168,6 +171,7 @@ func (f *fakeHA) serveWS(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	f.auths++
+	f.authTimes = append(f.authTimes, time.Now())
 	f.conns[c] = true
 	f.mu.Unlock()
 	defer func() {
@@ -219,7 +223,13 @@ func (f *fakeHA) serveWS(w http.ResponseWriter, r *http.Request) {
 		default:
 			f.mu.Lock()
 			res, ok := f.results[typ]
+			failCode := f.failures[typ]
 			f.mu.Unlock()
+			if failCode != "" {
+				f.write(c, map[string]any{"id": id, "type": "result", "success": false,
+					"error": map[string]any{"code": failCode, "message": "Unauthorized"}})
+				continue
+			}
 			if !ok {
 				f.write(c, map[string]any{"id": id, "type": "result", "success": false,
 					"error": map[string]any{"code": "unknown_command", "message": "Unknown command."}})
@@ -432,6 +442,26 @@ func TestParseConfig(t *testing.T) {
 	c, err = parseConfig(json.RawMessage(`{"url":"https://ha.example","token":"abc","mode":"control"}`))
 	if err != nil || c.Mode != modeControl {
 		t.Errorf("config = %+v, %v", c, err)
+	}
+	if !c.exclude["automation"] || !c.exclude["zone"] || len(c.exclude) != len(defaultExcludeDomains) {
+		t.Errorf("default exclude = %v", c.exclude)
+	}
+	c, err = parseConfig(json.RawMessage(`{"url":"http://x","token":"abc","exclude_domains":["person"]}`))
+	if err != nil || !c.exclude["person"] || c.exclude["automation"] {
+		t.Errorf("explicit exclude = %+v, %v", c.exclude, err)
+	}
+	c, err = parseConfig(json.RawMessage(`{"url":"http://x","token":"abc","exclude_domains":[]}`))
+	if err != nil || len(c.exclude) != 0 {
+		t.Errorf("empty exclude = %+v, %v", c.exclude, err)
+	}
+	// Credentials in the URL are refused, and the error does not echo them.
+	_, err = parseConfig(json.RawMessage(`{"url":"http://admin:hunter2@ha.local:8123","token":"abc"}`))
+	if err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "admin") {
+		t.Errorf("URL with credentials: %v", err)
+	}
+	if _, err := parseConfig(json.RawMessage(`{"url":"ftp://u:hunter2@x","token":"abc"}`)); err == nil ||
+		strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("bad URL error echoes it: %v", err)
 	}
 	for _, bad := range []string{``, `{}`, `{"url":"ftp://x","token":"a"}`, `{"url":"http://","token":"a"}`,
 		`{"url":"http://x"}`, `{"url":"http://x","token":"a","mode":"write"}`, `[1]`} {
@@ -838,5 +868,230 @@ func TestReenabledEntityReportedAgain(t *testing.T) {
 	waitFor(t, "lock state reported again", func() bool { return len(sink.history("lock.haustur")) > n })
 	if c, _ := sink.last("lock.haustur"); c.avail != pluginsdk.Available || c.reported["locked"] != true {
 		t.Errorf("lock = %+v", c)
+	}
+}
+
+// TestImportFailureKeepsBackingOff: a session that authenticates but fails
+// during the import (here: a non-admin user, registry lists unauthorized)
+// does not reset the backoff, and the cause is logged once as an error.
+func TestImportFailureKeepsBackingOff(t *testing.T) {
+	f := newFakeHA(t)
+	f.mu.Lock()
+	f.failures = map[string]string{"config/device_registry/list": "unauthorized"}
+	f.mu.Unlock()
+	sink := newFakeSink()
+	b := fastBridge(sink) // backoff 10 ms … 200 ms
+	runBridge(t, b, cfgJSON(f.url(), f.token, modeReadOnly))
+	time.Sleep(700 * time.Millisecond)
+	f.mu.Lock()
+	times := append([]time.Time(nil), f.authTimes...)
+	f.mu.Unlock()
+	// 10+20+40+80+160+200+200 ms: about 7 attempts in 700 ms; a reset to
+	// the minimum after each session would make dozens.
+	if len(times) < 3 || len(times) > 9 {
+		t.Fatalf("%d attempts in 700ms, want backoff growing to the maximum", len(times))
+	}
+	if gap := times[len(times)-1].Sub(times[len(times)-2]); gap < 150*time.Millisecond {
+		t.Errorf("last retry gap %s, want about the maximum backoff (200ms)", gap)
+	}
+	logs := sink.allLogs()
+	if n := strings.Count(logs, "error: Home Assistant refused the registry"); n != 1 {
+		t.Errorf("%d error logs for unauthorized, want 1; logs:\n%s", n, logs)
+	}
+	if !strings.Contains(logs, "Admin-Rechte") {
+		t.Errorf("no admin hint; logs:\n%s", logs)
+	}
+}
+
+// TestSessionResetsBackoffOnlyWhenStable: a session that imported but
+// dropped soon after keeps doubling; one that stayed up resets to the minimum.
+func TestSessionResetsBackoffOnlyWhenStable(t *testing.T) {
+	f, b, _ := startedBridge(t, modeReadOnly)
+	_ = b
+	for i := 0; i < 5; i++ {
+		f.dropAll()
+		n := i + 2
+		waitFor(t, "reconnect", func() bool { a, _ := f.counts(); return a >= n })
+	}
+	f.mu.Lock()
+	times := append([]time.Time(nil), f.authTimes...)
+	f.mu.Unlock()
+	// Drops right after the import: gaps grow 10, 20, 40, 80, 160 ms.
+	if gap := times[len(times)-1].Sub(times[len(times)-2]); gap < 100*time.Millisecond {
+		t.Errorf("gap after 5 quick drops %s, want growing backoff", gap)
+	}
+
+	f2 := newFakeHA(t)
+	sink := newFakeSink()
+	b2 := fastBridge(sink)
+	b2.stableAfter = 50 * time.Millisecond
+	runBridge(t, b2, cfgJSON(f2.url(), f2.token, modeReadOnly))
+	for i := 0; i < 5; i++ {
+		n := i + 1
+		waitFor(t, "connected", func() bool { a, _ := f2.counts(); return a >= n })
+		waitFor(t, "imported", func() bool { return isAvailable(sink, "light.leselampe") })
+		time.Sleep(80 * time.Millisecond) // stable
+		f2.dropAll()
+		waitFor(t, "unavailable", func() bool { return !isAvailable(sink, "light.leselampe") })
+	}
+	waitFor(t, "last reconnect", func() bool { a, _ := f2.counts(); return a >= 6 })
+	f2.mu.Lock()
+	times = append([]time.Time(nil), f2.authTimes...)
+	f2.mu.Unlock()
+	for i := 1; i < len(times); i++ {
+		if gap := times[i].Sub(times[i-1]); gap > 80*time.Millisecond+100*time.Millisecond {
+			t.Errorf("gap %d = %s after stable sessions, want the minimum backoff", i, gap)
+		}
+	}
+}
+
+func TestExcludedDomainsNotImported(t *testing.T) {
+	f := newFakeHA(t)
+	fx := loadFixtures(t)
+	ents := append(fx.entities,
+		Entity{EntityID: "automation.licht", OriginalName: "Licht", Platform: "automation"},
+		Entity{EntityID: "zone.home", OriginalName: "Zuhause", Platform: "zone"},
+		Entity{EntityID: "update.hue_firmware", OriginalName: "Firmware", Platform: "hue", DeviceID: devHueBridge},
+		Entity{EntityID: "person.collin", OriginalName: "Collin", Platform: "person"})
+	states := append(fx.states,
+		State{EntityID: "automation.licht", State: "on"}, State{EntityID: "zone.home", State: "1"},
+		State{EntityID: "update.hue_firmware", State: "off"}, State{EntityID: "person.collin", State: "home"})
+	f.setResult("config/entity_registry/list", ents)
+	f.setResult("get_states", states)
+	sink := newFakeSink()
+	b := fastBridge(sink)
+	runBridge(t, b, cfgJSON(f.url(), f.token, modeReadOnly))
+	waitFor(t, "import", func() bool { return isAvailable(sink, "person.collin") })
+	for _, id := range []string{"entity:automation.licht", "entity:zone.home"} {
+		if _, ok := sink.device(id); ok {
+			t.Errorf("%s imported although excluded", id)
+		}
+	}
+	if d, _ := sink.device(devHueBridge); len(d.Capabilities) != 1 {
+		t.Errorf("Hue Bridge capabilities = %+v, want only the connectivity sensor", d.Capabilities)
+	}
+	// Changing exclude_domains re-imports on the same connection.
+	cfg, _ := json.Marshal(map[string]any{"url": f.url(), "token": f.token, "exclude_domains": []string{"person"}})
+	if err := b.applyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "automation imported", func() bool { return isAvailable(sink, "automation.licht") })
+	waitFor(t, "person removed", func() bool { _, ok := sink.device("entity:person.collin"); return !ok })
+	if d, _ := sink.device(devHueBridge); len(d.Capabilities) != 2 {
+		t.Errorf("Hue Bridge capabilities = %+v, want two", d.Capabilities)
+	}
+	if auths, _ := f.counts(); auths != 1 {
+		t.Errorf("%d connections, want 1", auths)
+	}
+}
+
+// TestGhostDevicesRemovedAfterRestart: devices deleted in HA while the
+// plugin was not running are removed after the next import.
+func TestGhostDevicesRemovedAfterRestart(t *testing.T) {
+	state := filepath.Join(t.TempDir(), knownDevicesFile)
+	f := newFakeHA(t)
+	run := func() (*fakeSink, func()) {
+		sink := newFakeSink()
+		b := fastBridge(sink)
+		b.stateFile = state
+		b.loadKnown()
+		if err := b.applyConfig(json.RawMessage(cfgJSON(f.url(), f.token, modeReadOnly))); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { b.run(ctx); close(done) }()
+		return sink, func() { cancel(); <-done }
+	}
+	sink, stop := run()
+	waitFor(t, "first import", func() bool { _, ok := sink.last("scene.abendlicht"); return ok })
+	stop()
+	var k knownDevices
+	loadFile(t, state, &k)
+	if len(k.Devices) != 10 || !slices.IsSorted(k.Devices) || !slices.Contains(k.Devices, devHueLamp) {
+		t.Fatalf("stored devices = %v", k.Devices)
+	}
+
+	// While the plugin is down, the Hue lamp and the scene are deleted in HA.
+	fx := loadFixtures(t)
+	var devs []HADevice
+	for _, d := range fx.devices {
+		if d.ID != devHueLamp {
+			devs = append(devs, d)
+		}
+	}
+	var ents []Entity
+	for _, e := range fx.entities {
+		if e.DeviceID != devHueLamp && e.EntityID != "scene.abendlicht" {
+			ents = append(ents, e)
+		}
+	}
+	f.setResult("config/device_registry/list", devs)
+	f.setResult("config/entity_registry/list", ents)
+
+	sink, stop = run()
+	defer stop()
+	waitFor(t, "ghosts removed", func() bool {
+		sink.mu.Lock()
+		defer sink.mu.Unlock()
+		return slices.Contains(sink.removed, devHueLamp) && slices.Contains(sink.removed, "entity:scene.abendlicht")
+	})
+	sink.mu.Lock()
+	removed := append([]string(nil), sink.removed...)
+	sink.mu.Unlock()
+	if len(removed) != 2 {
+		t.Errorf("removed %v, want only the two deleted devices", removed)
+	}
+	waitFor(t, "state file updated", func() bool {
+		var k knownDevices
+		loadFile(t, state, &k)
+		return len(k.Devices) == 8 && !slices.Contains(k.Devices, devHueLamp)
+	})
+}
+
+func TestEmptyRegistryKeepsKnownDevices(t *testing.T) {
+	state := filepath.Join(t.TempDir(), knownDevicesFile)
+	if err := os.WriteFile(state, []byte(`{"devices":["dev-a","dev-b"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeHA(t)
+	for _, typ := range []string{"config/device_registry/list", "config/entity_registry/list", "get_states"} {
+		f.setResult(typ, []any{})
+	}
+	sink := newFakeSink()
+	b := fastBridge(sink)
+	b.stateFile = state
+	b.loadKnown()
+	runBridge(t, b, cfgJSON(f.url(), f.token, modeReadOnly))
+	waitFor(t, "warning", func() bool { return sink.hasLog("warn", "no devices") })
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if len(sink.removed) != 0 {
+		t.Errorf("removed %v after an empty registry", sink.removed)
+	}
+}
+
+func TestCorruptStateFileIgnored(t *testing.T) {
+	state := filepath.Join(t.TempDir(), knownDevicesFile)
+	if err := os.WriteFile(state, []byte(`{nope`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sink := newFakeSink()
+	b := fastBridge(sink)
+	b.stateFile = state
+	b.loadKnown()
+	if !sink.hasLog("warn", "known devices") {
+		t.Errorf("corrupt file not reported; logs:\n%s", sink.allLogs())
+	}
+}
+
+func loadFile(t *testing.T, path string, v any) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		t.Fatal(err)
 	}
 }

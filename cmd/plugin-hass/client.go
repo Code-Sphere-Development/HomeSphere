@@ -10,7 +10,10 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -276,6 +279,12 @@ type bridge struct {
 	minBackoff, maxBackoff time.Duration
 	coalesce               time.Duration // state events per entity within this window are merged
 	debounce               time.Duration // registry events within this window lead to one re-import
+	stableAfter            time.Duration // a session up this long after its import resets the backoff
+
+	// stateFile persists the external IDs of the devices reported to the
+	// core, so devices deleted in HA while the plugin was not running are
+	// removed after the next import; "" disables it.
+	stateFile string
 
 	outMu   sync.Mutex
 	devices map[string]pluginsdk.Device // last reported, by external ID
@@ -289,14 +298,16 @@ type bridge struct {
 	pending   map[string]*State               // state events to flush; nil value: entity removed
 	importing bool
 	flushSig  chan struct{}
+	reimport  chan struct{} // re-import on the current connection (registry events, excluded domains changed)
 }
 
 func newBridge(out sink) *bridge {
 	return &bridge{out: out, httpClient: &http.Client{Timeout: snapshotTimeout},
 		minBackoff: time.Second, maxBackoff: 60 * time.Second, coalesce: 50 * time.Millisecond, debounce: 2 * time.Second,
-		devices: map[string]pluginsdk.Device{}, sent: map[string]sentState{},
+		stableAfter: 30 * time.Second,
+		devices:     map[string]pluginsdk.Device{}, sent: map[string]sentState{},
 		changed: make(chan struct{}), caps: map[string]pluginsdk.Capability{}, pending: map[string]*State{},
-		flushSig: make(chan struct{}, 1)}
+		flushSig: make(chan struct{}, 1), reimport: make(chan struct{}, 1)}
 }
 
 // applyConfig sets a new configuration. The mode applies at once; a new URL
@@ -308,9 +319,12 @@ func (b *bridge) applyConfig(raw json.RawMessage) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if cfg.URL != b.cfg.URL || cfg.Token != b.cfg.Token {
+	switch {
+	case cfg.URL != b.cfg.URL || cfg.Token != b.cfg.Token:
 		close(b.changed)
 		b.changed = make(chan struct{})
+	case !reflect.DeepEqual(cfg.exclude, b.cfg.exclude):
+		notify(b.reimport)
 	}
 	b.cfg = cfg
 	return nil
@@ -332,6 +346,7 @@ func (b *bridge) run(ctx context.Context) {
 	defer wg.Wait()
 
 	delay := b.minBackoff
+	unauthorizedLogged := false
 	for ctx.Err() == nil {
 		cfg, changed := b.config()
 		if cfg.URL == "" { // not configured yet
@@ -349,24 +364,38 @@ func (b *bridge) run(ctx context.Context) {
 			case <-sctx.Done():
 			}
 		}()
-		connected, err := b.session(sctx, cfg)
+		importedAt, err := b.session(sctx, cfg)
 		cancel()
 		if ctx.Err() != nil {
 			return // shutting down: the core marks the capabilities unavailable itself
 		}
 		b.disconnected()
-		if connected {
+		// Only a session that imported and then stayed up resets the
+		// backoff; one failing during subscribe or import (a non-admin user,
+		// a flapping HA) keeps backing off.
+		if !importedAt.IsZero() && time.Since(importedAt) >= b.stableAfter {
 			delay = b.minBackoff
+			unauthorizedLogged = false
 		}
 		wait := delay
+		var he *haError
 		select {
 		case <-changed:
 			wait = 0
+			unauthorizedLogged = false
 		default:
-			if errors.Is(err, errAuthInvalid) {
+			switch {
+			case errors.Is(err, errAuthInvalid):
 				wait = b.maxBackoff
 				b.out.Logf("error", "Home Assistant rejected the access token (auth_invalid); retrying in %s", wait)
-			} else {
+			case errors.As(err, &he) && he.Code == "unauthorized":
+				level := "warn"
+				if !unauthorizedLogged {
+					level, unauthorizedLogged = "error", true
+				}
+				b.out.Logf(level, "Home Assistant refused the registry (%v): HA-Benutzer braucht Admin-Rechte "+
+					"(the HA user needs administrator rights); retrying in %s", err, wait)
+			default:
 				b.out.Logf("warn", "connection to Home Assistant failed: %v; retrying in %s", err, wait)
 			}
 			delay = min(delay*2, b.maxBackoff)
@@ -384,34 +413,41 @@ func (b *bridge) run(ctx context.Context) {
 }
 
 // session connects, imports and then serves the connection until it fails
-// or ctx ends. connected reports whether authentication succeeded.
-func (b *bridge) session(ctx context.Context, cfg config) (connected bool, err error) {
+// or ctx ends. importedAt is when the first import completed (zero if it
+// did not).
+func (b *bridge) session(ctx context.Context, cfg config) (importedAt time.Time, err error) {
 	c, err := dialHA(ctx, cfg.URL, cfg.Token)
 	if err != nil {
-		return false, err
+		return time.Time{}, err
 	}
 	defer func() {
 		c.close()
 		<-c.done
 	}()
-	reimport := make(chan struct{}, 1)
-	timer := time.AfterFunc(time.Hour, func() { notify(reimport) })
+	timer := time.AfterFunc(time.Hour, func() { notify(b.reimport) })
 	timer.Stop()
 	defer timer.Stop()
 	c.onEvent = func(raw json.RawMessage) { b.handleEvent(raw, timer) }
+	// Hold state events back from the first event on until the import is
+	// done (importAll clears the flag; disconnected does on failure).
+	b.mu.Lock()
+	b.importing = true
+	b.mu.Unlock()
+	drain(b.reimport) // the first import covers whatever was requested before
 	go c.readLoop()
 
 	for _, et := range eventTypes {
 		if _, err := c.call(ctx, map[string]any{"type": "subscribe_events", "event_type": et}); err != nil {
-			return true, fmt.Errorf("subscribe %s: %w", et, err)
+			return time.Time{}, fmt.Errorf("subscribe %s: %w", et, err)
 		}
 	}
 	b.mu.Lock()
 	b.conn = c
 	b.mu.Unlock()
-	if err := b.importAll(ctx, c); err != nil {
-		return true, err
+	if err := b.importAll(ctx, c, cfg.exclude); err != nil {
+		return time.Time{}, err
 	}
+	importedAt = time.Now()
 	b.out.Logf("info", "connected to Home Assistant %s at %s", c.haVersion, cfg.URL)
 
 	ping := time.NewTicker(pingInterval)
@@ -419,19 +455,20 @@ func (b *bridge) session(ctx context.Context, cfg config) (connected bool, err e
 	for {
 		select {
 		case <-ctx.Done():
-			return true, ctx.Err()
+			return importedAt, ctx.Err()
 		case <-c.done:
-			return true, c.err
-		case <-reimport:
-			if err := b.importAll(ctx, c); err != nil {
-				return true, err
+			return importedAt, c.err
+		case <-b.reimport:
+			cfg, _ := b.config()
+			if err := b.importAll(ctx, c, cfg.exclude); err != nil {
+				return importedAt, err
 			}
 		case <-ping.C:
 			pctx, cancel := context.WithTimeout(ctx, pingTimeout)
 			_, err := c.call(pctx, map[string]any{"type": "ping"})
 			cancel()
 			if err != nil {
-				return true, fmt.Errorf("ping: %w", err)
+				return importedAt, fmt.Errorf("ping: %w", err)
 			}
 		}
 	}
@@ -440,6 +477,13 @@ func (b *bridge) session(ctx context.Context, cfg config) (connected bool, err e
 func notify(ch chan struct{}) {
 	select {
 	case ch <- struct{}{}:
+	default:
+	}
+}
+
+func drain(ch chan struct{}) {
+	select {
+	case <-ch:
 	default:
 	}
 }
@@ -539,7 +583,8 @@ func (b *bridge) sendState(id string, avail pluginsdk.Availability, rep map[stri
 
 // importAll reads the registries and states and reports what changed:
 // new or changed devices, removed devices and every capability's state.
-func (b *bridge) importAll(ctx context.Context, c *haConn) error {
+// Entities of excluded domains are left out.
+func (b *bridge) importAll(ctx context.Context, c *haConn, exclude map[string]bool) error {
 	b.mu.Lock()
 	b.importing = true
 	b.mu.Unlock()
@@ -568,6 +613,15 @@ func (b *bridge) importAll(ctx context.Context, c *haConn) error {
 			return err
 		}
 	}
+	if len(exclude) > 0 {
+		kept := entities[:0]
+		for _, e := range entities {
+			if !exclude[domainOf(e.EntityID)] {
+				kept = append(kept, e)
+			}
+		}
+		entities = kept
+	}
 	mapped := MapRegistry(areas, devices, entities, states)
 	stateByID := make(map[string]*State, len(states))
 	for i := range states {
@@ -591,14 +645,21 @@ func (b *bridge) importAll(ctx context.Context, c *haConn) error {
 		}
 		b.devices[d.ExternalID] = d
 	}
-	for id := range b.devices {
-		if seen[id] {
-			continue
+	// Devices reported before (in this process or, through stateFile, an
+	// earlier one) that HA no longer has are removed. An empty registry is
+	// taken for a glitch, not for "delete everything".
+	if len(mapped) == 0 && len(b.devices) > 0 {
+		b.out.Logf("warn", "Home Assistant returned no devices; keeping the %d known ones", len(b.devices))
+	} else {
+		for id := range b.devices {
+			if seen[id] {
+				continue
+			}
+			if err := b.out.RemoveDevice(id); err != nil {
+				return fmt.Errorf("remove device %s: %w", id, err)
+			}
+			delete(b.devices, id)
 		}
-		if err := b.out.RemoveDevice(id); err != nil {
-			return fmt.Errorf("remove device %s: %w", id, err)
-		}
-		delete(b.devices, id)
 	}
 	// Forget what was sent for entities that are gone (removed, disabled), so
 	// their state is reported again should they come back.
@@ -616,7 +677,80 @@ func (b *bridge) importAll(ctx context.Context, c *haConn) error {
 			b.sendState(cp.ExternalID, avail, rep)
 		}
 	}
+	if err := b.saveKnown(); err != nil {
+		b.out.Logf("warn", "cannot store the known devices: %v", err)
+	}
 	return nil
+}
+
+// knownDevices is the content of stateFile.
+type knownDevices struct {
+	Devices []string `json:"devices"` // external IDs, sorted
+}
+
+// loadKnown reads stateFile: the devices an earlier run reported. They are
+// entered without details, so the first import reports every device again
+// and removes those HA no longer has. Call before run.
+func (b *bridge) loadKnown() {
+	if b.stateFile == "" {
+		return
+	}
+	raw, err := os.ReadFile(b.stateFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	var k knownDevices
+	if err == nil {
+		err = json.Unmarshal(raw, &k)
+	}
+	if err != nil {
+		b.out.Logf("warn", "ignoring the stored known devices: %v", err)
+		return
+	}
+	b.outMu.Lock()
+	defer b.outMu.Unlock()
+	for _, id := range k.Devices {
+		if _, ok := b.devices[id]; !ok && id != "" {
+			b.devices[id] = pluginsdk.Device{ExternalID: id}
+		}
+	}
+}
+
+// saveKnown writes the reported devices to stateFile atomically (temporary
+// file, then rename); outMu held.
+func (b *bridge) saveKnown() error {
+	if b.stateFile == "" {
+		return nil
+	}
+	k := knownDevices{Devices: make([]string, 0, len(b.devices))}
+	for id := range b.devices {
+		k.Devices = append(k.Devices, id)
+	}
+	sort.Strings(k.Devices)
+	raw, err := json.Marshal(k)
+	if err != nil {
+		return err
+	}
+	if old, err := os.ReadFile(b.stateFile); err == nil && bytes.Equal(old, raw) {
+		return nil
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(b.stateFile), ".known-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // no-op after the rename
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), b.stateFile)
 }
 
 // disconnected marks every capability unavailable and drops pending events.

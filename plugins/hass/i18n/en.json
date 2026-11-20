@@ -3,5 +3,6 @@
   "hass.config.token": "Long-lived access token",
   "hass.config.mode": "Mode",
   "hass.config.mode.read_only": "Read only",
-  "hass.config.mode.control": "Read and control"
+  "hass.config.mode.control": "Read and control",
+  "hass.config.exclude_domains": "Domains not imported (e.g. automation, zone)"
 }
