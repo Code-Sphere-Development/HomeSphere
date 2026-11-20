@@ -1,0 +1,20 @@
+{
+  "sim.control.title": "Simulator control panel",
+  "sim.control.failure_mode": "Failure mode",
+  "sim.control.mode.none": "Normal",
+  "sim.control.mode.no_confirm": "Do not confirm commands",
+  "sim.control.mode.unavailable": "Everything unreachable",
+  "sim.control.availability": "Availability",
+  "sim.control.availability.available": "available",
+  "sim.control.availability.unavailable": "unavailable",
+  "sim.control.availability.unknown": "unknown",
+  "sim.control.state": "State (JSON object)",
+  "sim.control.send": "Trigger event",
+  "sim.control.sent": "Event sent",
+  "sim.control.error": "Error",
+  "sim.control.refresh": "Refresh",
+  "sim.control.loading": "Loading …",
+  "sim.control.invalid_json": "The state must be a JSON object",
+  "sim.config.failure_mode": "Failure mode",
+  "sim.config.event_interval_seconds": "Event interval in seconds (0 = off)"
+}

@@ -195,9 +195,11 @@ func checkText(what string, t LocalizedText) error {
 	return nil
 }
 
-// checkFile requires rel to be a local path below the plugin directory that
-// exists (as a directory if dir) and, after resolving symlinks, is no
-// directory if !dir.
+// checkFile requires rel to be a lexically local path below the plugin
+// directory (no "..", not absolute) that exists (symlinks are followed by
+// os.Stat) and is a directory if dir, a non-directory otherwise. It does not
+// confine symlinks to the plugin directory; ServeAsset does that when files
+// are delivered.
 func (m *Manifest) checkFile(what, rel string, dir, required bool) error {
 	if rel == "" {
 		if required {
