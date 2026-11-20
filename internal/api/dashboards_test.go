@@ -353,3 +353,44 @@ func TestDashboardEndpointsRequireLogin(t *testing.T) {
 		}
 	}
 }
+
+// TestNavigationResetPerScope: PUT with no items clears the navigation of
+// that scope (client or user) and PUT /me/start with null its start
+// dashboard, so the values inherit again; the other scope is untouched.
+func TestNavigationResetPerScope(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	anna, annaID := e.signedIn("anna", false)
+	a, _ := newDash(t, admin, "Alpha", nil)
+	b, _ := newDash(t, admin, "Beta", nil)
+	allow(t, admin, a, annaID)
+	allow(t, admin, b, annaID)
+	clientID := listOf(anna.do("GET", "/api/v1/me/clients", nil), "clients")[0]["id"].(string)
+	first := func(r result) string { return listOf(r, "items")[0]["dashboard_id"].(string) }
+
+	anna.do("PUT", "/api/v1/me/navigation", map[string]any{"client_id": nil, "items": []map[string]any{{"dashboard_id": b, "position": -1}}})
+	anna.do("PUT", "/api/v1/me/start", map[string]any{"client_id": nil, "dashboard_id": b})
+	anna.do("PUT", "/api/v1/me/navigation", map[string]any{"client_id": clientID, "items": []map[string]any{
+		{"dashboard_id": a, "position": -9, "visible": false}}})
+	anna.do("PUT", "/api/v1/me/start", map[string]any{"client_id": clientID, "dashboard_id": a})
+
+	// Reset the client: the user's values apply again.
+	r := anna.do("PUT", "/api/v1/me/navigation", map[string]any{"client_id": clientID, "items": []map[string]any{}})
+	if r.status != 200 || first(r) != b || listOf(r, "items")[1]["visible"] != true {
+		t.Fatalf("client reset nav: %d %s", r.status, r.raw)
+	}
+	if r := anna.do("PUT", "/api/v1/me/start", map[string]any{"client_id": clientID, "dashboard_id": nil}); r.body["start_dashboard_id"] != b {
+		t.Fatalf("client reset start: %s", r.raw)
+	}
+	// Reset the user: the dashboards' defaults apply.
+	r = anna.do("PUT", "/api/v1/me/navigation", map[string]any{"client_id": nil, "items": []map[string]any{}})
+	if r.status != 200 || first(r) != a {
+		t.Fatalf("user reset nav: %d %s", r.status, r.raw)
+	}
+	if r := anna.do("PUT", "/api/v1/me/start", map[string]any{"client_id": nil, "dashboard_id": nil}); r.body["start_dashboard_id"] != a {
+		t.Fatalf("user reset start: %s", r.raw)
+	}
+	if r := anna.do("GET", "/api/v1/me/navigation?client_id="+clientID, nil); first(r) != a || r.body["start_dashboard_id"] != a {
+		t.Fatalf("after both resets: %s", r.raw)
+	}
+}

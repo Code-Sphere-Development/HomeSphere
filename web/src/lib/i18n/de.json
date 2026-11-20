@@ -348,6 +348,8 @@
     "move_down": "{title} nach unten",
     "nav_moved": "{title} ist jetzt an Position {position} von {total}.",
     "start_dashboard": "Start-Dashboard",
-    "start_default": "Vorgabe"
+    "start_default": "Vorgabe",
+    "nav_reset": "Zurücksetzen",
+    "nav_reset_done": "Zurückgesetzt: Es gelten wieder die übergeordneten Einstellungen."
   }
 }

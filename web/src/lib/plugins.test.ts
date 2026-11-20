@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, test, vi } from 'vitest';
-import { installBridge, pageScript, type PluginPage, type SmarthomeBridge } from './plugins';
+import { installBridge, markPluginPageLoaded, needsReloadAfterPlugin, pageScript, type PluginPage, type SmarthomeBridge } from './plugins';
 
 const page = (over: Partial<PluginPage> = {}): PluginPage => ({
   id: 'control',
@@ -19,6 +19,8 @@ test('plugin page scripts must be the plugin’s own assets and elements valid c
   expect(pageScript('sim', page({ script_url: 'https://evil.example/x.js' }))).toBeNull();
   expect(pageScript('sim', page({ script_url: '/api/v1/plugins/sim/assets/../../auth/x.js' }))).toBeNull();
   expect(pageScript('sim', page({ script_url: '/api/v1/plugins/sim/assets/ui/x.css' }))).toBeNull();
+  expect(pageScript('sim', page({ script_url: '/api/v1/plugins/sim/assets/%2e%2e/%2E%2E/auth/x.js' }))).toBeNull();
+  expect(pageScript('sim', page({ script_url: '/api/v1/plugins/sim/assets/ui/%2Ex.js' }))).toBeNull();
   expect(pageScript('sim', page({ element: 'script' }))).toBeNull();
   expect(pageScript('sim', page({ element: 'img onerror=x' }))).toBeNull();
 });
@@ -43,4 +45,12 @@ test('window.smarthome is frozen, not replaceable, and calls plugin actions', as
   expect(JSON.parse(init.body as string)).toEqual({ a: 1 });
   expect(bridge.t('common.cancel')).toBe('Abbrechen');
   expect(bridge.t('sim.unknown.key')).toBe('sim.unknown.key');
+});
+
+test('leaving a plugin page needs a full reload', () => {
+  expect(needsReloadAfterPlugin('/devices')).toBe(false);
+  markPluginPageLoaded('/p/sim/control');
+  expect(needsReloadAfterPlugin('/p/sim/control')).toBe(false);
+  expect(needsReloadAfterPlugin('/devices')).toBe(true);
+  expect(needsReloadAfterPlugin('/p/other/page')).toBe(true);
 });

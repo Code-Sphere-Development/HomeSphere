@@ -15,7 +15,12 @@
 </script>
 
 <div class="row">
-  <OnOffSwitch {on} {disabled} label={cap.name} onchange={(v) => run(v ? 'turn_on' : 'turn_off')} />
+  <OnOffSwitch
+    {on}
+    disabled={disabled || !commands.includes('turn_on') || !commands.includes('turn_off')}
+    label={cap.name}
+    onchange={(v) => run(v ? 'turn_on' : 'turn_off')}
+  />
 </div>
 {#if commands.includes('set_brightness')}
   <label class="field">

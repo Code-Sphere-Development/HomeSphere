@@ -10,16 +10,37 @@
   const split = $derived(splitBottomBar(entries));
   const moreActive = $derived(split.more.some((e) => isActive(e.href, path)));
   let open = $state(false);
+  let moreButton = $state<HTMLButtonElement>();
+  let sheet = $state<HTMLDivElement>();
 
   // Navigating closes the sheet.
   $effect(() => {
     void path;
     open = false;
   });
+
+  // Opening moves focus into the sheet.
+  $effect(() => {
+    if (open) sheet?.querySelector<HTMLElement>('a')?.focus();
+  });
+
+  function close() {
+    open = false;
+    moreButton?.focus();
+  }
+
+  function onkeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && open) {
+      e.preventDefault();
+      close();
+    }
+  }
 </script>
 
+<svelte:window {onkeydown} />
+
 {#if open}
-  <div class="sheet" id="nav-more">
+  <div class="sheet" id="nav-more" bind:this={sheet}>
     <ul>
       {#each split.more as e (e.href)}
         <li>
@@ -39,6 +60,7 @@
   {#if split.more.length > 0}
     <button
       type="button"
+      bind:this={moreButton}
       class:active={moreActive}
       aria-expanded={open}
       aria-controls="nav-more"

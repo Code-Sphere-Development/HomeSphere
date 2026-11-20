@@ -3,7 +3,7 @@
   import { formatNumber, t } from '$lib/i18n';
   import type { ControlProps } from './types';
 
-  let { cap, current, disabled, run }: ControlProps = $props();
+  let { cap, current, disabled, commands, run }: ControlProps = $props();
 
   const mode = $derived(str(current.reported, 'mode'));
   const target = $derived(num(current.reported, 'target_temperature'));
@@ -30,6 +30,7 @@
 {#if currentTemp !== undefined}
   <p class="value">{t('controls.current_temperature')}: {formatNumber(currentTemp, { maximumFractionDigits: 1 })} °C</p>
 {/if}
+{#if commands.includes('set_target_temperature')}
 <div class="row">
   <button
     type="button"
@@ -49,7 +50,8 @@
     onclick={() => setTarget((target ?? 0) + step)}>+</button
   >
 </div>
-{#if modes.length > 0}
+{/if}
+{#if modes.length > 0 && commands.includes('set_mode')}
   <label class="field">
     <span>{t('controls.mode')}</span>
     <select value={mode ?? ''} {disabled} onchange={(e) => run('set_mode', { mode: e.currentTarget.value })}>

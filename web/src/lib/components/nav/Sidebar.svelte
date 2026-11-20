@@ -16,7 +16,7 @@
       </li>
     {/each}
   </ul>
-  {#each model.plugins as p (p.name)}
+  {#each model.plugins as p (p.id)}
     <p class="group">{p.name}</p>
     <ul>
       {#each p.entries as e (e.href)}

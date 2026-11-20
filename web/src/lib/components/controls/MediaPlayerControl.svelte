@@ -4,7 +4,7 @@
   import OnOffSwitch from './OnOffSwitch.svelte';
   import type { ControlProps } from './types';
 
-  let { cap, current, disabled, run }: ControlProps = $props();
+  let { cap, current, disabled, run, commands }: ControlProps = $props();
 
   const on = $derived(bool(current.reported, 'on'));
   const playing = $derived(bool(current.reported, 'playing'));
@@ -12,18 +12,20 @@
 </script>
 
 <div class="row">
-  <OnOffSwitch {on} {disabled} label={cap.name} onchange={(v) => run(v ? 'turn_on' : 'turn_off')} />
+  <OnOffSwitch
+    {on}
+    disabled={disabled || !commands.includes('turn_on') || !commands.includes('turn_off')}
+    label={cap.name}
+    onchange={(v) => run(v ? 'turn_on' : 'turn_off')}
+  />
   {#if playing !== undefined}<span class="meta">{playing ? t('state.playing') : t('state.paused')}</span>{/if}
 </div>
 <div class="row">
-  <button type="button" class="secondary" {disabled} onclick={() => run('previous')}>{t('commands.previous')}</button>
-  {#if playing}
-    <button type="button" class="secondary" {disabled} onclick={() => run('pause')}>{t('commands.pause')}</button>
-  {:else}
-    <button type="button" class="secondary" {disabled} onclick={() => run('play')}>{t('commands.play')}</button>
-  {/if}
-  <button type="button" class="secondary" {disabled} onclick={() => run('next')}>{t('commands.next')}</button>
+  {#each ['previous', playing ? 'pause' : 'play', 'next'].filter((c) => commands.includes(c)) as c (c)}
+    <button type="button" class="secondary" {disabled} onclick={() => run(c)}>{t(`commands.${c}`)}</button>
+  {/each}
 </div>
+{#if commands.includes('set_volume')}
 <label class="field">
   <span>{t('controls.volume')}{volume !== undefined ? `: ${volume} %` : ''}</span>
   <input
@@ -36,3 +38,4 @@
     onchange={(e) => run('set_volume', { value: Number(e.currentTarget.value) })}
   />
 </label>
+{/if}

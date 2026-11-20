@@ -5,6 +5,14 @@ import { locale } from '$lib/i18n';
 import type { Capability } from '$lib/devices';
 import CapabilityControl from './CapabilityControl.svelte';
 
+// What the server lists per type (internal/devices commandTable).
+const COMMANDS: Record<string, string[]> = {
+  switch: ['turn_on', 'turn_off', 'toggle'],
+  light: ['turn_on', 'turn_off', 'toggle', 'set_brightness', 'set_color_temp', 'set_color'],
+  lock: ['lock', 'unlock'],
+  alarm: ['arm_home', 'arm_away', 'arm_night', 'disarm']
+};
+
 function cap(over: Partial<Capability> & { reported?: unknown; availability?: string; pending?: boolean } = {}): Capability {
   const { reported = { on: false }, availability = 'available', pending = false, ...rest } = over;
   return {
@@ -28,6 +36,7 @@ function cap(over: Partial<Capability> & { reported?: unknown; availability?: st
       pending,
       unconfirmed: false
     },
+    commands: COMMANDS[rest.type ?? 'switch'] ?? [],
     ...rest
   };
 }
@@ -201,4 +210,84 @@ test('security relevant non-lock capability asks for confirmation first', async 
   await fireEvent.click(screen.getByRole('button', { name: 'Ausführen' }));
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
   expect(sentBodies()[0]).toEqual({ name: 'turn_on', args: {}, confirm: true });
+});
+
+test('holding the arrow key completes the slider once; releasing re-arms it', async () => {
+  render(CapabilityControl, { cap: lock() });
+  const slider = screen.getByRole('slider');
+  for (let i = 0; i < 25; i++) await fireEvent.keyDown(slider, { key: 'ArrowRight', repeat: i > 0 });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  await new Promise((r) => setTimeout(r, 0));
+  for (let i = 0; i < 5; i++) await fireEvent.keyDown(slider, { key: 'ArrowRight', repeat: true });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await fireEvent.keyUp(slider, { key: 'ArrowRight' });
+  await completeSlider(slider);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+});
+
+test('keyboard progress springs back after a pause', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    render(CapabilityControl, { cap: lock() });
+    const slider = screen.getByRole('slider');
+    for (let i = 0; i < 5; i++) await fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    expect(slider.getAttribute('aria-valuenow')).toBe('50');
+    vi.advanceTimersByTime(1000);
+    await fireEvent.keyDown(slider, { key: 'ArrowRight' }); // input restarts the pause
+    vi.advanceTimersByTime(1000);
+    await Promise.resolve();
+    expect(slider.getAttribute('aria-valuenow')).toBe('60');
+    vi.advanceTimersByTime(600);
+    await Promise.resolve();
+    expect(slider.getAttribute('aria-valuenow')).toBe('0');
+    for (let i = 0; i < 4; i++) await fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('dragging the handle to the end completes, a short drag does not', async () => {
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    x: 0, y: 0, top: 0, left: 0, right: 250, bottom: 44, width: 250, height: 44, toJSON: () => ({})
+  } as DOMRect);
+  try {
+    render(CapabilityControl, { cap: lock() });
+    const slider = screen.getByRole('slider');
+    await fireEvent.pointerDown(slider, { clientX: 0, pointerId: 1 });
+    await fireEvent.pointerMove(slider, { clientX: 120, pointerId: 1 }); // 60 %
+    await fireEvent.pointerUp(slider, { clientX: 120, pointerId: 1 });
+    expect(slider.getAttribute('aria-valuenow')).toBe('0');
+    expect(fetchMock).not.toHaveBeenCalled();
+    await fireEvent.pointerDown(slider, { clientX: 0, pointerId: 2 });
+    await fireEvent.pointerMove(slider, { clientX: 200, pointerId: 2 }); // 100 % of the 200 px travel
+    await fireEvent.pointerUp(slider, { clientX: 200, pointerId: 2 });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(sentBodies()[0]).toEqual({ name: 'unlock', args: {}, confirm: true });
+  } finally {
+    rect.mockRestore();
+  }
+});
+
+test('a state arriving before the command answer is not overwritten by "wird geschaltet…"', async () => {
+  let answer: (r: Response) => void = () => {};
+  fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (answer = resolve)));
+  const { rerender } = render(CapabilityControl, { cap: cap({ reported: { on: false } }) });
+  await fireEvent.click(screen.getByRole('switch'));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  // The confirmation (pending:false) is faster than the HTTP answer.
+  await rerender({ cap: cap({ pending: false, reported: { on: true } }) });
+  answer(new Response(JSON.stringify({ pending: true, skipped: [] }), { status: 200 }));
+  await waitFor(() => expect(screen.getByRole('switch').hasAttribute('disabled')).toBe(false));
+  expect(screen.queryByText('wird geschaltet…')).toBeNull();
+});
+
+test('only commands offered by the server are shown', () => {
+  const { container } = render(CapabilityControl, {
+    cap: cap({ type: 'light', display_type: 'light', reported: { on: true, brightness: 50 }, commands: ['turn_on', 'turn_off'] })
+  });
+  expect(container.querySelector('input[type="range"]')).toBeNull();
+  expect((screen.getByRole('switch') as HTMLButtonElement).disabled).toBe(false);
+  render(CapabilityControl, { cap: cap({ type: 'button', display_type: 'button', commands: [] }) });
+  expect(screen.queryByRole('button', { name: 'Auslösen' })).toBeNull();
 });
