@@ -428,3 +428,37 @@ func (r *Registry) sortedDevices(ctx context.Context) (deviceIndex, error) {
 	}
 	return idx, rows.Err()
 }
+
+// ListDevices returns all devices with all their capabilities
+// (administrator view; no permission filtering), groups included, in the
+// order of ListVisible: by area (position, name; devices without area
+// last), then device name, then capability position and name.
+func (r *Registry) ListDevices(ctx context.Context) ([]DeviceDetail, error) {
+	devs, err := r.sortedDevices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT `+capCols+` FROM capabilities c
+		ORDER BY c.position, c.name COLLATE NOCASE, c.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	caps := map[string][]Capability{}
+	for rows.Next() {
+		c, err := scanCapability(rows)
+		if err != nil {
+			return nil, err
+		}
+		caps[c.DeviceID] = append(caps[c.DeviceID], c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]DeviceDetail, 0, len(devs.order))
+	for _, id := range devs.order {
+		v, _ := devs.get(id)
+		out = append(out, DeviceDetail{Device: v.Device, Capabilities: caps[id]})
+	}
+	return out, nil
+}

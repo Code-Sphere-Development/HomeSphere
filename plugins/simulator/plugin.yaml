@@ -12,6 +12,7 @@ ui:
       icon: "mdi:flask"
       element: sim-control-page
       script: ui/control.js
+      min: admin
   actions:
     - {id: trigger_event, min: admin}
     - {id: set_failure_mode, min: admin}

@@ -150,3 +150,24 @@ func TestManifestRejectsUnreachablePasswordFields(t *testing.T) {
 		t.Fatalf("nested password field: %v", err)
 	}
 }
+
+// TestPageMin: a page's min defaults to admin (Spec 6.x: plugin UI is for
+// administrators unless declared otherwise); view and control are allowed,
+// anything else is invalid.
+func TestPageMin(t *testing.T) {
+	m, err := LoadManifest(writePluginDir(t, exampleManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.UI.Pages[0].Min != MinAdmin {
+		t.Fatalf("default page min %q, want admin", m.UI.Pages[0].Min)
+	}
+	viewManifest := strings.Replace(exampleManifest, "script: ui/control.js}", "script: ui/control.js, min: view}", 1)
+	if m, err = LoadManifest(writePluginDir(t, viewManifest)); err != nil || m.UI.Pages[0].Min != MinView {
+		t.Fatalf("view page: %v %+v", err, m.UI.Pages)
+	}
+	badManifest := strings.Replace(exampleManifest, "script: ui/control.js}", "script: ui/control.js, min: root}", 1)
+	if _, err := LoadManifest(writePluginDir(t, badManifest)); err == nil {
+		t.Fatal("page min root accepted")
+	}
+}
