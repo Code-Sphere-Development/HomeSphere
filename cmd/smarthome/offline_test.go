@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -110,5 +111,34 @@ func TestImportRefusedWhileServing(t *testing.T) {
 	release()
 	if err := importConfig([]string{out, "--data-dir", dst.Root, "--plugin-dir", pluginDir}); err != nil {
 		t.Fatalf("import after stop: %v", err)
+	}
+}
+
+// TestServeLockRejectsSymlink: a symlink planted as core/serve.lock is not
+// followed (its target is neither created nor locked); a non-regular file
+// is rejected too.
+func TestServeLockRejectsSymlink(t *testing.T) {
+	l := paths.New(t.TempDir())
+	if err := os.Mkdir(l.Core(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "victim")
+	if err := os.Symlink(target, l.ServeLock()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acquireServeLock(l); err == nil || errors.Is(err, errServerRunning) {
+		t.Fatalf("symlink lock: %v, want a refusal", err)
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("symlink target was created: %v", err)
+	}
+	if err := os.Remove(l.ServeLock()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(l.ServeLock(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acquireServeLock(l); err == nil {
+		t.Fatal("directory as lock file accepted")
 	}
 }
