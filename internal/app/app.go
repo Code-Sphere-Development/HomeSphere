@@ -1,0 +1,206 @@
+// Package app wires the core's services together and runs them: store,
+// settings, identity, policy engine, device registry, audit log, plugin
+// host and the HTTP API. cmd/smarthome only parses flags, prepares the data
+// directory and the plugin launcher, and hands over to App.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	"smarthome/internal/api"
+	"smarthome/internal/audit"
+	"smarthome/internal/devices"
+	"smarthome/internal/events"
+	"smarthome/internal/identity"
+	"smarthome/internal/paths"
+	"smarthome/internal/plugins"
+	"smarthome/internal/policy"
+	"smarthome/internal/secrets"
+	"smarthome/internal/settings"
+	"smarthome/internal/store"
+)
+
+// shutdownTimeout bounds the graceful end of open HTTP requests.
+const shutdownTimeout = 10 * time.Second
+
+// Config configures an App.
+type Config struct {
+	// Layout is the data directory (internal/paths).
+	Layout paths.Layout
+	// Listen is the HTTP address, used when Listener is nil.
+	Listen string
+	// Listener, if set, is served instead of listening on Listen.
+	Listener net.Listener
+	// PluginDirs are searched for plugins.
+	PluginDirs []string
+	// Dev is development mode (plugin debug logs are passed on).
+	Dev bool
+	// Launcher starts plugin processes: the launcher client with
+	// isolation, plugins.ExecLauncher without (required).
+	Launcher plugins.Launcher
+}
+
+// App is the wired core. Create it with New, then call Run once; if Run is
+// never called, call Close.
+type App struct {
+	cfg Config
+
+	db       *store.DB
+	bus      *events.Bus
+	settings *settings.Service
+	identity *identity.Service
+	grants   *policy.Store
+	engine   *policy.Engine
+	devices  *devices.Registry
+	audit    *audit.Log
+	host     *plugins.Host
+	handler  http.Handler
+
+	closeOnce sync.Once
+	closeErr  error
+}
+
+// New opens the store (migrating it) and the secret key below cfg.Layout
+// and wires all services. Nothing runs until Run.
+func New(cfg Config) (*App, error) {
+	if cfg.Launcher == nil {
+		return nil, errors.New("app: launcher required")
+	}
+	l := cfg.Layout
+	if err := os.MkdirAll(l.Core(), 0o700); err != nil {
+		return nil, fmt.Errorf("app: core directory: %w", err)
+	}
+	db, err := store.Open(l.DB())
+	if err != nil {
+		return nil, err
+	}
+	if err := store.Migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	box, err := secrets.LoadOrCreate(l.SecretKey())
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+
+	a := &App{cfg: cfg, db: db, bus: events.New()}
+	a.settings = settings.New(db)
+	for _, register := range []func(*settings.Service){
+		api.RegisterSettings, identity.RegisterSettings, audit.RegisterSettings,
+		devices.RegisterSettings, plugins.RegisterSettings,
+	} {
+		register(a.settings)
+	}
+	a.identity = identity.NewService(db, a.bus)
+	a.grants = policy.NewStore(db, a.bus)
+	a.engine = policy.NewEngine(a.grants, policy.NewIdentityLookup(a.identity), nil)
+	a.devices = devices.NewRegistry(db, a.bus, a.engine, a.grants)
+	a.audit = audit.New(db)
+	a.audit.UseSettings(a.settings)
+	a.host = plugins.NewHost(plugins.HostConfig{
+		PluginDirs: cfg.PluginDirs,
+		RunDir:     l.PluginSockets(),
+		DataDir:    l.Plugins(),
+		Dev:        cfg.Dev,
+		DB:         db,
+		Settings:   a.settings,
+	}, a.devices, box, a.bus, cfg.Launcher)
+	a.devices.ConfigureCommands(devices.CommandConfig{
+		Dispatcher: a.host,
+		Audit:      a.audit,
+		PINs:       a.identity,
+		Settings:   a.settings,
+		ActorName:  a.actorName,
+	})
+	a.handler = api.NewServer(api.Deps{
+		Identity: a.identity,
+		Settings: a.settings,
+		Audit:    a.audit,
+		Bus:      a.bus,
+		Grants:   a.grants,
+		Engine:   a.engine,
+		Devices:  a.devices,
+		Plugins:  a.host,
+	})
+	return a, nil
+}
+
+// actorName is the display name of an actor's user for the audit log.
+func (a *App) actorName(ctx context.Context, act policy.Actor) string {
+	if act.UserID == "" {
+		return ""
+	}
+	u, err := a.identity.GetUser(ctx, act.UserID)
+	if err != nil {
+		return act.UserID
+	}
+	return u.DisplayName
+}
+
+// Handler is the HTTP handler of the core.
+func (a *App) Handler() http.Handler { return a.handler }
+
+// Run starts the policy engine, the plugin host and the HTTP server and
+// blocks until ctx is done or the server fails. It then shuts down in
+// reverse order – HTTP, plugin host, engine – and closes the store.
+func (a *App) Run(ctx context.Context) (err error) {
+	defer func() {
+		if cerr := a.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	ln := a.cfg.Listener
+	if ln == nil {
+		if ln, err = net.Listen("tcp", a.cfg.Listen); err != nil {
+			return err
+		}
+	}
+	defer ln.Close() // no-op after Shutdown closed it
+
+	engCtx, stopEngine := context.WithCancel(context.Background())
+	var engWG sync.WaitGroup
+	engWG.Go(func() { a.engine.Run(engCtx) })
+	defer func() {
+		stopEngine()
+		engWG.Wait()
+	}()
+
+	// The host's lifetime is ended by Stop below, not by ctx: plugins must
+	// outlive the HTTP server during shutdown.
+	if err := a.host.Start(context.Background()); err != nil {
+		return err
+	}
+	defer a.host.Stop()
+
+	srv := &http.Server{Handler: a.handler, ReadHeaderTimeout: 10 * time.Second}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+	slog.Info("listening", "addr", ln.Addr().String(), "dev", a.cfg.Dev, "plugin_isolation", a.host.IsolationEnabled())
+
+	select {
+	case err := <-serveErr:
+		return fmt.Errorf("app: http server: %w", err)
+	case <-ctx.Done():
+	}
+	shutCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// Close closes the store. Run calls it on return; it is idempotent.
+func (a *App) Close() error {
+	a.closeOnce.Do(func() { a.closeErr = a.db.Close() })
+	return a.closeErr
+}

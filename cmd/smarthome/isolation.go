@@ -16,9 +16,8 @@ import (
 
 // pluginLauncher is how serve starts plugins.
 type pluginLauncher struct {
-	launcher plugins.Launcher
-	isolated bool   // each plugin under its own user (plugins.Host.IsolationEnabled)
-	stop     func() // ends the launcher process, if any
+	launcher plugins.Launcher // isolated if it is the launcher client (plugins.Host.IsolationEnabled)
+	stop     func()           // ends the launcher process, if any
 }
 
 // startPluginLauncher prepares the data directory (internal/paths) and
@@ -63,7 +62,7 @@ func startPluginLauncher(l paths.Layout, pluginDirs []string, dev bool) (pluginL
 	}
 	slog.Info("plugin isolation enabled", "core_uid", coreUID, "launcher_pid", cmd.Process.Pid)
 	client := plugins.NewLauncherClient(conn, l.Root)
-	return pluginLauncher{launcher: client, isolated: true, stop: func() {
+	return pluginLauncher{launcher: client, stop: func() {
 		client.Close() // the launcher kills the plugins and exits
 		_ = cmd.Wait()
 	}}, nil
