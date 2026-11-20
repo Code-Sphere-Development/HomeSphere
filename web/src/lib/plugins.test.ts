@@ -21,6 +21,18 @@ test('plugin page scripts must be the plugin’s own assets and elements valid c
   expect(pageScript('sim', page({ script_url: '/api/v1/plugins/sim/assets/ui/x.css' }))).toBeNull();
   expect(pageScript('sim', page({ script_url: '/api/v1/plugins/sim/assets/%2e%2e/%2E%2E/auth/x.js' }))).toBeNull();
   expect(pageScript('sim', page({ script_url: '/api/v1/plugins/sim/assets/ui/%2Ex.js' }))).toBeNull();
+  for (const bad of [
+    '/api/v1/plugins/sim/assets/ui\\..\\x.js',
+    '/api/v1/plugins/sim/assets/ui/\tx.js',
+    '/api/v1/plugins/sim/assets/ui/x.js ',
+    '/api/v1/plugins/sim/assets/ui/a%2Fb.js',
+    'https://evil.example/api/v1/plugins/sim/assets/ui/x.js',
+    '//evil.example/api/v1/plugins/sim/assets/ui/x.js',
+    '/api/v1/plugins/sim/assets/ui/x.js?a=1',
+    '/api/v1/plugins/sim/assets/ui/x.js#h'
+  ]) {
+    expect(pageScript('sim', page({ script_url: bad })), bad).toBeNull();
+  }
   expect(pageScript('sim', page({ element: 'script' }))).toBeNull();
   expect(pageScript('sim', page({ element: 'img onerror=x' }))).toBeNull();
 });
