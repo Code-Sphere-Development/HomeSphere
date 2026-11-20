@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"smarthome/internal/devices"
+	"smarthome/internal/events"
 	"smarthome/internal/policy"
 )
 
@@ -343,5 +345,61 @@ func TestWSClosedWhenSessionRevoked(t *testing.T) {
 	}
 	if el := time.Since(start); el > 7*time.Second {
 		t.Fatalf("closed after %v", el)
+	}
+}
+
+// TestWSResyncsAfterDroppedEvents: when the connection's event buffer
+// overflows and the KindPolicyChanged of a revocation is lost, the
+// connection notices the drop, re-evaluates access (access_changed) and
+// sends no further state of the revoked capability.
+func TestWSResyncsAfterDroppedEvents(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	b, uid := e.signedIn("anna", false)
+	role, err := e.ids.CreateRole(ctx, "Familie", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ids.SetUserRoles(ctx, uid, []string{role.ID}); err != nil {
+		t.Fatal(err)
+	}
+	d, c := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight))
+	capID := c["lamp.l"]
+	e.grant(policy.Grant{RoleID: role.ID, Target: policy.TargetAll, Level: policy.LevelView})
+
+	// A one-event buffer, and a hook that holds the run loop on the first
+	// state event once armed: the next event fills the buffer, the
+	// revocation's event is dropped.
+	var armed atomic.Bool
+	blocked, release := make(chan struct{}), make(chan struct{})
+	e.handler.s.wsBuffer = 1
+	e.handler.s.wsEventHook = func(ev events.Event) {
+		if ev.Kind == events.KindState && armed.CompareAndSwap(true, false) {
+			close(blocked)
+			<-release
+		}
+	}
+	ws := b.ws()
+	ws.subscribe(1, capID)
+	armed.Store(true)
+	e.publishState(capID, d, `{"on":true}`)
+	<-blocked
+	e.publishState(capID, d, `{"on":false}`) // fills the buffer
+	before := e.bus.DroppedTotal()
+	if err := e.ids.SetUserRoles(ctx, uid, nil); err != nil {
+		t.Fatal(err)
+	}
+	if e.bus.DroppedTotal() == before {
+		t.Fatal("revocation event was not dropped")
+	}
+	close(release)
+
+	if m := ws.expect("state"); m["reported"].(map[string]any)["on"] != true {
+		t.Fatalf("first state %v", m)
+	}
+	ws.expect("access_changed")
+	e.publishState(capID, d, `{"on":true}`)
+	if msgs := ws.collect(300 * time.Millisecond); len(msgs) != 0 {
+		t.Fatalf("messages after the revocation: %v", msgs)
 	}
 }

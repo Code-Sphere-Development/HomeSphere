@@ -155,6 +155,12 @@ type server struct {
 	// wsSlow: a WebSocket client that takes no message for this long is
 	// disconnected (wsSlowConsumer; shorter in tests).
 	wsSlow time.Duration
+	// wsBuffer: bus events buffered per WebSocket connection
+	// (wsEventBuffer; smaller in tests to force drops).
+	wsBuffer int
+	// wsEventHook, if set (tests only), runs in a connection's run loop
+	// before each bus event is handled.
+	wsEventHook func(events.Event)
 }
 
 // Server is the HTTP handler of the core.
@@ -180,7 +186,7 @@ func NewServer(deps Deps) *Server {
 	if deps.NewTimer == nil {
 		deps.NewTimer = func(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }
 	}
-	s := &server{deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub(), wsSlow: wsSlowConsumer}
+	s := &server{deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub(), wsSlow: wsSlowConsumer, wsBuffer: wsEventBuffer}
 	root := chi.NewRouter()
 	var insecure func(string)
 	if deps.Health != nil {
