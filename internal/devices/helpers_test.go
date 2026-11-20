@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"smarthome/internal/events"
 	"smarthome/internal/identity"
@@ -21,6 +20,8 @@ type fixture struct {
 	pst   *policy.Store
 	eng   *policy.Engine
 	reg   *Registry
+
+	plugDevs map[string]*PluginDevice // device ID -> report, for f.capability
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -41,7 +42,8 @@ func newFixture(t *testing.T) *fixture {
 	done := make(chan struct{})
 	go func() { eng.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	return &fixture{db, bus, ident, pst, eng, NewRegistry(db, bus, eng, pst)}
+	return &fixture{db: db, bus: bus, ident: ident, pst: pst, eng: eng, reg: NewRegistry(db, bus, eng, pst),
+		plugDevs: map[string]*PluginDevice{}}
 }
 
 func (f *fixture) user(t *testing.T, name string, admin bool) policy.Actor {
@@ -60,26 +62,51 @@ func (f *fixture) exec(t *testing.T, q string, args ...any) {
 	}
 }
 
-// device inserts a device directly (plugin ingestion arrives with Task 6).
+// device creates a device through plugin ingestion (plugin "p", no
+// capabilities yet), then sets area and category like an administrator.
 func (f *fixture) device(t *testing.T, name, areaID, category string) string {
 	t.Helper()
-	id := ids.New()
-	var area any
-	if areaID != "" {
-		area = areaID
+	ctx := context.Background()
+	pd := &PluginDevice{ExternalID: "dev-" + ids.New(), Name: name}
+	if err := f.reg.UpsertFromPlugin(ctx, "p", *pd); err != nil {
+		t.Fatal(err)
 	}
-	f.exec(t, `INSERT INTO devices (id,name,area_id,category,created_at) VALUES (?,?,?,?,?)`,
-		id, name, area, category, time.Now().UTC().Format(time.RFC3339Nano))
+	var id string
+	if err := f.db.QueryRow(`SELECT device_id FROM plugin_devices WHERE plugin_id='p' AND external_device_id=?`,
+		pd.ExternalID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	patch := DevicePatch{}
+	if areaID != "" {
+		patch.AreaID = &areaID
+	}
+	if category != "" {
+		patch.Category = &category
+	}
+	if err := f.reg.UpdateDevice(ctx, id, patch); err != nil {
+		t.Fatal(err)
+	}
+	f.plugDevs[id] = pd
 	return id
 }
 
-// capability inserts a capability with state row and plugin source "p"/ext.
+// capability adds a capability with external id ext to a device made by
+// f.device, by re-reporting the plugin device with it.
 func (f *fixture) capability(t *testing.T, deviceID, key string, typ CapType, ext string) string {
 	t.Helper()
-	id := ids.New()
-	f.exec(t, `INSERT INTO capabilities (id,device_id,key,name,type) VALUES (?,?,?,?,?)`, id, deviceID, key, key, string(typ))
-	f.exec(t, `INSERT INTO capability_state (capability_id) VALUES (?)`, id)
-	f.exec(t, `INSERT INTO capability_sources VALUES (?,?,?,?)`, id, "p", "ext-dev", ext)
+	pd, ok := f.plugDevs[deviceID]
+	if !ok {
+		t.Fatalf("device %s not created by f.device", deviceID)
+	}
+	pd.Capabilities = append(pd.Capabilities, PluginCapability{ExternalID: ext, Key: key, Name: key, Type: typ})
+	if err := f.reg.UpsertFromPlugin(context.Background(), "p", *pd); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := f.db.QueryRow(`SELECT capability_id FROM capability_sources WHERE plugin_id='p' AND external_capability_id=?`,
+		ext).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
 	return id
 }
 

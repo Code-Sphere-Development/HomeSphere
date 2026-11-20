@@ -201,8 +201,13 @@ func scanGrant(r interface{ Scan(...any) error }, extra ...any) (Grant, error) {
 }
 
 // loadAll returns every grant (stable order by ID); used by the Engine cache.
-func (s *Store) loadAll(ctx context.Context) ([]Grant, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+grantCols+` FROM grants g ORDER BY g.id`)
+func (s *Store) loadAll(ctx context.Context) ([]Grant, error) { return loadAllFrom(ctx, s.db) }
+
+// loadAllFrom is loadAll on any querier (the database or a transaction).
+func loadAllFrom(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) ([]Grant, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+grantCols+` FROM grants g ORDER BY g.id`)
 	if err != nil {
 		return nil, err
 	}

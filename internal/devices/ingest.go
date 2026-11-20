@@ -1,0 +1,569 @@
+package devices
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"smarthome/internal/ids"
+	"smarthome/internal/policy"
+)
+
+// Identifier kinds. Strong kinds identify a physical device on their own and
+// lead to automatic merging across plugins; weak kinds only to suggestions.
+const (
+	IDMAC    = "mac"
+	IDIEEE   = "ieee"
+	IDSerial = "serial"
+	IDMatter = "matter"
+	IDName   = "name"
+	IDIP     = "ip"
+)
+
+// Identifier is one identifying property a plugin reports for a device.
+type Identifier struct {
+	Kind, Value string
+}
+
+// PluginCapability is a capability as a plugin reports it.
+type PluginCapability struct {
+	ExternalID, Key, Name string
+	Type                  CapType
+	DisplayHint           string
+	ConfirmsState         bool
+	Attributes            map[string]any
+}
+
+// PluginDevice is a device as a plugin reports it.
+type PluginDevice struct {
+	ExternalID, Name, Manufacturer, Model, SuggestedArea string
+	Identifiers                                          []Identifier
+	Capabilities                                         []PluginCapability
+}
+
+func strongKind(kind string) bool {
+	switch kind {
+	case IDMAC, IDIEEE, IDSerial, IDMatter:
+		return true
+	}
+	return false
+}
+
+func knownKind(kind string) bool { return strongKind(kind) || kind == IDName || kind == IDIP }
+
+// normalizeIdentifier makes equal identifiers compare equal: kinds and values
+// are lowercased; MAC and IEEE lose the separators ':', '-', '.', IEEE also a
+// leading "0x"; names are trimmed with whitespace collapsed; IPs stay as they
+// are (only trimmed).
+func normalizeIdentifier(id Identifier) Identifier {
+	kind := strings.ToLower(strings.TrimSpace(id.Kind))
+	v := strings.TrimSpace(id.Value)
+	switch kind {
+	case IDIP:
+	case IDName:
+		v = strings.Join(strings.Fields(strings.ToLower(v)), " ")
+	case IDMAC, IDIEEE:
+		v = strings.ToLower(v)
+		if kind == IDIEEE {
+			v = strings.TrimPrefix(v, "0x")
+		}
+		v = strings.NewReplacer(":", "", "-", "", ".", "").Replace(v)
+	default:
+		v = strings.ToLower(v)
+	}
+	return Identifier{Kind: kind, Value: v}
+}
+
+func validCapType(t CapType) bool {
+	switch t {
+	case CapSensor, CapBinarySensor, CapCamera, CapGeneric:
+		return true
+	}
+	_, ok := commandTable[t]
+	return ok
+}
+
+// validatePluginDevice checks the report and returns its identifiers
+// normalized, without empty values and duplicates, sorted.
+func validatePluginDevice(pluginID string, d PluginDevice) ([]Identifier, error) {
+	if pluginID == "" || d.ExternalID == "" {
+		return nil, fmt.Errorf("%w: plugin and external device id required", ErrInvalid)
+	}
+	seen := map[string]bool{}
+	for _, c := range d.Capabilities {
+		if c.ExternalID == "" {
+			return nil, fmt.Errorf("%w: capability without external id", ErrInvalid)
+		}
+		if seen[c.ExternalID] {
+			return nil, fmt.Errorf("%w: duplicate capability %q", ErrInvalid, c.ExternalID)
+		}
+		seen[c.ExternalID] = true
+		if !validCapType(c.Type) {
+			return nil, fmt.Errorf("%w: capability %q: unknown type %q", ErrInvalid, c.ExternalID, c.Type)
+		}
+	}
+	var out []Identifier
+	dup := map[Identifier]bool{}
+	for _, raw := range d.Identifiers {
+		id := normalizeIdentifier(raw)
+		if !knownKind(id.Kind) {
+			return nil, fmt.Errorf("%w: unknown identifier kind %q", ErrInvalid, raw.Kind)
+		}
+		if id.Value == "" || dup[id] {
+			continue
+		}
+		dup[id] = true
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		return out[i].Value < out[j].Value
+	})
+	return out, nil
+}
+
+// effects collects what a transaction changed so it can be announced after
+// commit: event payloads ("device:<id>", "area:<id>") and the number of
+// grants created or deleted.
+type effects struct {
+	touched map[string]bool
+	grants  int
+}
+
+func newEffects() *effects { return &effects{touched: map[string]bool{}} }
+
+func (e *effects) device(id string) { e.touched["device:"+id] = true }
+
+// publish announces committed effects: policy first (so listeners re-reading
+// devices already see the new rights), then one KindDeviceChanged per entry.
+func (r *Registry) publish(e *effects) {
+	if e.grants > 0 {
+		r.grants.NotifyChanged()
+	}
+	keys := make([]string, 0, len(e.touched))
+	for k := range e.touched {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		r.changed(k)
+	}
+}
+
+// UpsertFromPlugin records a device report of a plugin, in one transaction.
+// Placement rules, in this order:
+//
+//  1. A capability with a manual assignment goes to the assigned device.
+//  2. If the plugin's external device is known, its device is used.
+//  3. Else, if a strong identifier matches a device of another plugin, the
+//     report is attached to that device.
+//  4. Else a new device is created; SuggestedArea selects an area by name
+//     (case-insensitive) or creates one, only on creation (area_from_import).
+//  5. Weak identifiers (name, ip) matching a device of another plugin create
+//     an open merge suggestion unless the pair was rejected.
+//  6. Capabilities the plugin no longer reports are removed; a device left
+//     without capabilities and without plugin devices is deleted.
+//
+// Capabilities already known keep their device, name and administrator
+// settings; key, type, confirms_state and attributes follow the plugin.
+func (r *Registry) UpsertFromPlugin(ctx context.Context, pluginID string, d PluginDevice) error {
+	idents, err := validatePluginDevice(pluginID, d)
+	if err != nil {
+		return err
+	}
+	eff := newEffects()
+	err = r.db.Tx(ctx, func(tx *sql.Tx) error {
+		devID, err := r.placePluginDevice(ctx, tx, pluginID, d, idents, eff)
+		if err != nil {
+			return err
+		}
+		if err := replaceIdentifiers(ctx, tx, pluginID, d.ExternalID, idents); err != nil {
+			return err
+		}
+		reported := map[string]bool{}
+		for _, pc := range d.Capabilities {
+			reported[pc.ExternalID] = true
+			if err := r.upsertCapability(ctx, tx, pluginID, d.ExternalID, devID, pc, eff); err != nil {
+				return err
+			}
+		}
+		if err := suggestMerges(ctx, tx, pluginID, devID, idents); err != nil {
+			return err
+		}
+		touched, err := r.removeCapabilitiesTx(ctx, tx, pluginID, d.ExternalID, reported, eff)
+		if err != nil {
+			return err
+		}
+		return r.cleanupDevicesTx(ctx, tx, touched, eff)
+	})
+	if err != nil {
+		return err
+	}
+	r.publish(eff)
+	return nil
+}
+
+// RemoveFromPlugin removes everything a plugin reported for one external
+// device: its capabilities (rule 6), the plugin device and its identifiers.
+// Devices left without capabilities and plugin devices are deleted.
+func (r *Registry) RemoveFromPlugin(ctx context.Context, pluginID, externalDeviceID string) error {
+	eff := newEffects()
+	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+		var devID string
+		err := tx.QueryRowContext(ctx, `SELECT device_id FROM plugin_devices WHERE plugin_id = ? AND external_device_id = ?`,
+			pluginID, externalDeviceID).Scan(&devID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		touched, err := r.removeCapabilitiesTx(ctx, tx, pluginID, externalDeviceID, nil, eff)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM plugin_devices WHERE plugin_id = ? AND external_device_id = ?`,
+			pluginID, externalDeviceID); err != nil {
+			return err
+		}
+		if err := replaceIdentifiers(ctx, tx, pluginID, externalDeviceID, nil); err != nil {
+			return err
+		}
+		eff.device(devID)
+		return r.cleanupDevicesTx(ctx, tx, append(touched, devID), eff)
+	})
+	if err != nil {
+		return err
+	}
+	r.publish(eff)
+	return nil
+}
+
+// placePluginDevice applies rules 2–4 and returns the device of the plugin's
+// external device, linking it in plugin_devices if it was not yet.
+func (r *Registry) placePluginDevice(ctx context.Context, tx *sql.Tx, pluginID string, d PluginDevice, idents []Identifier, eff *effects) (string, error) {
+	var devID string
+	err := tx.QueryRowContext(ctx, `SELECT device_id FROM plugin_devices WHERE plugin_id = ? AND external_device_id = ?`,
+		pluginID, d.ExternalID).Scan(&devID)
+	if err == nil {
+		return devID, nil // rule 2
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	devID, err = matchStrongIdentifier(ctx, tx, pluginID, idents) // rule 3
+	if err != nil {
+		return "", err
+	}
+	if devID == "" { // rule 4
+		if devID, err = r.createImportedDevice(ctx, tx, d, eff); err != nil {
+			return "", err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO plugin_devices (plugin_id, external_device_id, device_id) VALUES (?,?,?)`,
+		pluginID, d.ExternalID, devID); err != nil {
+		return "", err
+	}
+	eff.device(devID)
+	return devID, nil
+}
+
+// identifierFilter returns an SQL condition on di.kind/di.value matching any
+// of the identifiers of the requested strength, with its arguments.
+func identifierFilter(idents []Identifier, strong bool) (string, []any) {
+	var conds []string
+	var args []any
+	for _, id := range idents {
+		if strongKind(id.Kind) == strong {
+			conds = append(conds, `(di.kind = ? AND di.value = ?)`)
+			args = append(args, id.Kind, id.Value)
+		}
+	}
+	return strings.Join(conds, " OR "), args
+}
+
+// matchStrongIdentifier returns the oldest device of another plugin sharing
+// a strong identifier, or "" if there is none.
+func matchStrongIdentifier(ctx context.Context, tx *sql.Tx, pluginID string, idents []Identifier) (string, error) {
+	cond, args := identifierFilter(idents, true)
+	if cond == "" {
+		return "", nil
+	}
+	var devID string
+	err := tx.QueryRowContext(ctx, `SELECT d.id FROM device_identifiers di
+		JOIN plugin_devices pd ON pd.plugin_id = di.plugin_id AND pd.external_device_id = di.external_device_id
+		JOIN devices d ON d.id = pd.device_id
+		WHERE di.plugin_id <> ? AND (`+cond+`)
+		ORDER BY d.created_at, d.id LIMIT 1`, append([]any{pluginID}, args...)...).Scan(&devID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return devID, err
+}
+
+func (r *Registry) createImportedDevice(ctx context.Context, tx *sql.Tx, d PluginDevice, eff *effects) (string, error) {
+	name := strings.TrimSpace(d.Name)
+	if name == "" {
+		name = d.ExternalID
+	}
+	var area any
+	fromImport := 0
+	if s := strings.TrimSpace(d.SuggestedArea); s != "" {
+		id, err := findOrCreateArea(ctx, tx, s, eff)
+		if err != nil {
+			return "", err
+		}
+		area, fromImport = id, 1
+	}
+	id := ids.New()
+	_, err := tx.ExecContext(ctx, `INSERT INTO devices (id, name, area_id, manufacturer, model, area_from_import, created_at)
+		VALUES (?,?,?,?,?,?,?)`, id, name, area, strings.TrimSpace(d.Manufacturer), strings.TrimSpace(d.Model), fromImport, ts(time.Now()))
+	return id, err
+}
+
+// findOrCreateArea returns the area with this name (case-insensitive; the
+// first by position if several) or creates it at the end of the order.
+func findOrCreateArea(ctx context.Context, tx *sql.Tx, name string, eff *effects) (string, error) {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM areas WHERE name = ? COLLATE NOCASE ORDER BY position, id LIMIT 1`, name).Scan(&id)
+	if err == nil || !errors.Is(err, sql.ErrNoRows) {
+		return id, err
+	}
+	id = ids.New()
+	_, err = tx.ExecContext(ctx, `INSERT INTO areas (id, name, position, created_at)
+		VALUES (?, ?, (SELECT COALESCE(MAX(position)+1, 0) FROM areas), ?)`, id, name, ts(time.Now()))
+	eff.touched["area:"+id] = true
+	return id, err
+}
+
+func replaceIdentifiers(ctx context.Context, tx *sql.Tx, pluginID, extDev string, idents []Identifier) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM device_identifiers WHERE plugin_id = ? AND external_device_id = ?`,
+		pluginID, extDev); err != nil {
+		return err
+	}
+	for _, id := range idents {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO device_identifiers (plugin_id, external_device_id, kind, value) VALUES (?,?,?,?)`,
+			pluginID, extDev, id.Kind, id.Value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func capAttributes(pc PluginCapability) (string, error) {
+	attrs := map[string]any{}
+	for k, v := range pc.Attributes {
+		attrs[k] = v
+	}
+	if pc.DisplayHint != "" {
+		attrs["display_hint"] = pc.DisplayHint
+	}
+	b, err := json.Marshal(attrs)
+	if err != nil {
+		return "", fmt.Errorf("%w: capability %q attributes: %v", ErrInvalid, pc.ExternalID, err)
+	}
+	return string(b), nil
+}
+
+// upsertCapability updates a known capability in place or creates it on the
+// manually assigned device (rule 1) or devID.
+func (r *Registry) upsertCapability(ctx context.Context, tx *sql.Tx, pluginID, extDev, devID string, pc PluginCapability, eff *effects) error {
+	attrs, err := capAttributes(pc)
+	if err != nil {
+		return err
+	}
+	var capID, curDev string
+	err = tx.QueryRowContext(ctx, `SELECT c.id, c.device_id FROM capability_sources cs
+		JOIN capabilities c ON c.id = cs.capability_id
+		WHERE cs.plugin_id = ? AND cs.external_capability_id = ?`, pluginID, pc.ExternalID).Scan(&capID, &curDev)
+	if err == nil {
+		res, err := tx.ExecContext(ctx, `UPDATE capabilities SET key = ?, type = ?, confirms_state = ?, attributes = ?
+			WHERE id = ? AND (key <> ? OR type <> ? OR confirms_state <> ? OR attributes <> ?)`,
+			pc.Key, string(pc.Type), b2i(pc.ConfirmsState), attrs,
+			capID, pc.Key, string(pc.Type), b2i(pc.ConfirmsState), attrs)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			eff.device(curDev)
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE capability_sources SET external_device_id = ?
+			WHERE plugin_id = ? AND external_capability_id = ?`, extDev, pluginID, pc.ExternalID)
+		return err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	target := devID
+	err = tx.QueryRowContext(ctx, `SELECT device_id FROM manual_assignments WHERE plugin_id = ? AND external_capability_id = ?`,
+		pluginID, pc.ExternalID).Scan(&target)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	name := strings.TrimSpace(pc.Name)
+	if name == "" {
+		name = pc.Key
+	}
+	if name == "" {
+		name = pc.ExternalID
+	}
+	capID = ids.New()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO capabilities (id, device_id, key, name, type, security_relevant, confirms_state, attributes, position)
+		VALUES (?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(position)+1, 0) FROM capabilities WHERE device_id = ?))`,
+		capID, target, pc.Key, name, string(pc.Type), b2i(DefaultSecurityRelevant(pc.Type)), b2i(pc.ConfirmsState), attrs, target); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO capability_state (capability_id) VALUES (?)`, capID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO capability_sources (capability_id, plugin_id, external_device_id, external_capability_id)
+		VALUES (?,?,?,?)`, capID, pluginID, extDev, pc.ExternalID); err != nil {
+		return err
+	}
+	eff.device(target)
+	return nil
+}
+
+// removeCapabilitiesTx drops the plugin's sources for extDev whose external
+// capability is not in keep (nil keeps none). A capability without any
+// source left is deleted together with its grants. It returns the devices
+// that lost a capability.
+func (r *Registry) removeCapabilitiesTx(ctx context.Context, tx *sql.Tx, pluginID, extDev string, keep map[string]bool, eff *effects) ([]string, error) {
+	type src struct{ capID, extCap, devID string }
+	rows, err := tx.QueryContext(ctx, `SELECT cs.capability_id, cs.external_capability_id, c.device_id
+		FROM capability_sources cs JOIN capabilities c ON c.id = cs.capability_id
+		WHERE cs.plugin_id = ? AND cs.external_device_id = ? ORDER BY cs.external_capability_id`, pluginID, extDev)
+	if err != nil {
+		return nil, err
+	}
+	var gone []src
+	for rows.Next() {
+		var s src
+		if err := rows.Scan(&s.capID, &s.extCap, &s.devID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if !keep[s.extCap] {
+			gone = append(gone, s)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var touched []string
+	for _, s := range gone {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM capability_sources WHERE plugin_id = ? AND external_capability_id = ?`,
+			pluginID, s.extCap); err != nil {
+			return nil, err
+		}
+		var left int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM capability_sources WHERE capability_id = ?`, s.capID).Scan(&left); err != nil {
+			return nil, err
+		}
+		if left > 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM capabilities WHERE id = ?`, s.capID); err != nil {
+			return nil, err
+		}
+		n, err := r.grants.DeleteByTargetTx(ctx, tx, policy.TargetCapability, s.capID)
+		if err != nil {
+			return nil, err
+		}
+		eff.grants += n
+		eff.device(s.devID)
+		touched = append(touched, s.devID)
+	}
+	return touched, nil
+}
+
+// cleanupDevicesTx deletes those of the given devices that have neither
+// capabilities nor plugin devices left (groups excepted).
+func (r *Registry) cleanupDevicesTx(ctx context.Context, tx *sql.Tx, devIDs []string, eff *effects) error {
+	done := map[string]bool{}
+	for _, id := range devIDs {
+		if done[id] {
+			continue
+		}
+		done[id] = true
+		var orphan bool
+		err := tx.QueryRowContext(ctx, `SELECT is_group = 0
+			AND NOT EXISTS (SELECT 1 FROM capabilities WHERE device_id = d.id)
+			AND NOT EXISTS (SELECT 1 FROM plugin_devices WHERE device_id = d.id)
+			FROM devices d WHERE d.id = ?`, id).Scan(&orphan)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !orphan {
+			continue
+		}
+		n, err := r.deleteDeviceTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		eff.grants += n
+		eff.device(id)
+	}
+	return nil
+}
+
+// suggestMerges applies rule 5: an open suggestion for every device of
+// another plugin sharing a weak identifier with devID. Existing pairs
+// (open, accepted or rejected) are left as they are.
+func suggestMerges(ctx context.Context, tx *sql.Tx, pluginID, devID string, idents []Identifier) error {
+	cond, args := identifierFilter(idents, false)
+	if cond == "" {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT pd.device_id, di.kind FROM device_identifiers di
+		JOIN plugin_devices pd ON pd.plugin_id = di.plugin_id AND pd.external_device_id = di.external_device_id
+		WHERE di.plugin_id <> ? AND pd.device_id <> ? AND (`+cond+`)
+		ORDER BY pd.device_id, di.kind`, append([]any{pluginID, devID}, args...)...)
+	if err != nil {
+		return err
+	}
+	reasons := map[string][]string{}
+	var order []string
+	for rows.Next() {
+		var other, kind string
+		if err := rows.Scan(&other, &kind); err != nil {
+			rows.Close()
+			return err
+		}
+		if _, ok := reasons[other]; !ok {
+			order = append(order, other)
+		}
+		reasons[other] = append(reasons[other], kind)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, other := range order {
+		a, b := devID, other
+		if b < a {
+			a, b = b, a
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO merge_suggestions (id, device_a, device_b, reason, status, created_at)
+			VALUES (?,?,?,?,'open',?) ON CONFLICT (device_a, device_b) DO NOTHING`,
+			ids.New(), a, b, strings.Join(reasons[other], ","), ts(time.Now())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
