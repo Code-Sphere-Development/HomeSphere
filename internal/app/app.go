@@ -20,6 +20,7 @@ import (
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
+	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
@@ -63,6 +64,7 @@ type App struct {
 	devices    *devices.Registry
 	dashboards *dashboards.Service
 	audit      *audit.Log
+	history    *history.Writer
 	host       *plugins.Host
 	api        *api.Server
 	handler    http.Handler
@@ -103,7 +105,7 @@ func New(cfg Config) (*App, error) {
 	a.settings = settings.New(db)
 	for _, register := range []func(*settings.Service){
 		api.RegisterSettings, identity.RegisterSettings, audit.RegisterSettings,
-		devices.RegisterSettings, plugins.RegisterSettings,
+		devices.RegisterSettings, plugins.RegisterSettings, history.RegisterSettings,
 	} {
 		register(a.settings)
 	}
@@ -120,6 +122,7 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("app: default dashboards: %w", err)
 	}
 	a.audit = audit.New(db)
+	a.history = history.NewWriter(db, a.bus, history.Config{Settings: a.settings})
 	a.audit.UseSettings(a.settings)
 	a.host = plugins.NewHost(plugins.HostConfig{
 		PluginDirs: cfg.PluginDirs,
@@ -148,6 +151,7 @@ func New(cfg Config) (*App, error) {
 		Engine:     a.engine,
 		Devices:    a.devices,
 		Dashboards: a.dashboards,
+		History:    history.NewReader(db),
 		Plugins:    a.host,
 		Tokens:     policy.NewIdentityTokens(a.identity),
 	})
@@ -196,9 +200,10 @@ func (a *App) OnShutdown(fn func()) { a.shutdownHooks = append(a.shutdownHooks, 
 // Handler is the HTTP handler of the core.
 func (a *App) Handler() http.Handler { return a.handler }
 
-// Run starts the policy engine, the plugin host and the HTTP server and
-// blocks until ctx is done or the server fails. It then shuts down in
-// reverse order – HTTP, plugin host, engine – and closes the store.
+// Run starts the policy engine, the history writer, the plugin host and the
+// HTTP server and blocks until ctx is done or the server fails. It then shuts down in
+// reverse order – HTTP, plugin host, history writer, engine – and closes the
+// store.
 func (a *App) Run(ctx context.Context) (err error) {
 	defer func() {
 		if cerr := a.Close(); err == nil {
@@ -219,6 +224,17 @@ func (a *App) Run(ctx context.Context) (err error) {
 	defer func() {
 		stopEngine()
 		engWG.Wait()
+	}()
+
+	// The history writer outlives the plugin host (whose shutdown still
+	// publishes state changes) and ends, flushing what is pending, before the
+	// store is closed.
+	histCtx, stopHistory := context.WithCancel(context.Background())
+	var histWG sync.WaitGroup
+	histWG.Go(func() { a.history.Run(histCtx) })
+	defer func() {
+		stopHistory()
+		histWG.Wait()
 	}()
 
 	// The host's lifetime is ended by Stop below, not by ctx: plugins must

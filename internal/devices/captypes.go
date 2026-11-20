@@ -191,3 +191,6 @@ func EffectiveDisplayType(c Capability, deviceCategory string) DisplayType {
 	}
 	return DisplayType(c.Type)
 }
+
+// KnownCapType reports whether t is a capability type.
+func KnownCapType(t CapType) bool { return DisplayCompatible(DisplayType(t), t) }

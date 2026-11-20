@@ -20,6 +20,7 @@ import (
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
+	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
@@ -90,6 +91,11 @@ type PluginHost interface {
 	ServeAsset(w http.ResponseWriter, r *http.Request, pluginID, assetPath string)
 }
 
+// HistoryReader is what the API uses of the history (*history.Reader).
+type HistoryReader interface {
+	Query(ctx context.Context, capID string, from, to time.Time, maxPoints int) (history.Result, error)
+}
+
 // Timer is a stoppable one-shot timer (see Deps.NewTimer).
 type Timer interface {
 	C() <-chan time.Time
@@ -115,8 +121,10 @@ type Deps struct {
 	Devices  *devices.Registry
 	// Dashboards is required by the dashboard endpoints.
 	Dashboards *dashboards.Service
-	Plugins    PluginHost
-	Tokens     TokenAuthenticator
+	// History is required by the history endpoint (404 without it).
+	History HistoryReader
+	Plugins PluginHost
+	Tokens  TokenAuthenticator
 	// Now is the clock of the sign-in rate limit; nil means time.Now.
 	Now func() time.Time
 	// NewTimer creates the WebSocket timers that fire when a grant of the
@@ -220,6 +228,7 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/areas", s.listAreas)
 		r.Post("/capabilities/{id}/command", s.command)
 		r.Get("/capabilities/{id}/snapshot", s.snapshot)
+		r.Get("/capabilities/{id}/history", s.capabilityHistory)
 		r.Get("/plugins/{id}/manifest-ui", s.manifestUI)
 		r.Post("/plugins/{id}/actions/{action}", s.pluginAction)
 		r.Get("/plugins/{id}/assets/*", s.pluginAsset)

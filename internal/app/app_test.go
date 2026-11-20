@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"smarthome/internal/audit"
+	"smarthome/internal/devices"
 	"smarthome/internal/identity"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
@@ -322,4 +323,50 @@ func TestUnlockOffline(t *testing.T) {
 		t.Fatalf("unlock not audited as system: %+v %v", list, err)
 	}
 	a.Close()
+}
+
+// TestShutdownFlushesHistory: state changes still pending in the history
+// writer when the app stops are written before the store is closed.
+func TestShutdownFlushesHistory(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(Config{Layout: paths.New(shortTempDir(t)), Listener: ln, Launcher: plugins.ExecLauncher{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bg := context.Background()
+	err = a.devices.UpsertFromPlugin(bg, "p", devices.PluginDevice{ExternalID: "d", Name: "d",
+		Capabilities: []devices.PluginCapability{{ExternalID: "c", Key: "k", Name: "k", Type: devices.CapSensor}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	a.beforeClose = func() {
+		if err := a.db.QueryRow(`SELECT COUNT(*) FROM state_history`).Scan(&rows); err != nil {
+			t.Error(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(bg)
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	// The writer flushes once per second: this change is still pending at cancel.
+	if err := a.devices.ApplyStateFromPlugin(bg, "p", "c", devices.AvailAvailable, json.RawMessage(`{"v":1}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("app did not stop")
+	}
+	// The reported value, and the "unknown" the plugin host sets on every
+	// capability of its plugins while stopping: the writer outlives the host.
+	if rows != 2 {
+		t.Fatalf("state_history rows at close = %d, want 2", rows)
+	}
 }
