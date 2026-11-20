@@ -34,10 +34,13 @@ type ExecOptions struct {
 // ExecResult is the outcome of Execute. Pending is true while a desired
 // state awaits the device's report. Skipped lists the member capabilities of
 // a group the command was not sent to (no control right, unavailable, or
-// the plugin refused it).
+// the plugin refused it) – only those the actor may see. Members the actor
+// cannot see are only counted in SkippedHidden, so a group never reveals
+// their IDs.
 type ExecResult struct {
-	Pending bool
-	Skipped []string
+	Pending       bool
+	Skipped       []string
+	SkippedHidden int
 }
 
 // Dispatcher sends a command to the plugin that provides a capability.
@@ -165,6 +168,7 @@ func (r *Registry) Execute(ctx context.Context, a policy.Actor, capabilityID str
 	}
 	p, result, err := ec.prepare(ctx, t, cmd)
 	if err != nil {
+		// result is "" for ErrConfirmationRequired: a UI prompt step, no action attempted, not audited.
 		if result != "" {
 			ec.record(ctx, t, cmd, result, nil)
 		}
@@ -172,6 +176,158 @@ func (r *Registry) Execute(ctx context.Context, a policy.Actor, capabilityID str
 	}
 	pending, err := ec.perform(ctx, p)
 	return ExecResult{Pending: pending}, err
+}
+
+// CapabilityLevel returns the actor's effective level on a capability. For
+// a group it is the highest level on any member capability (groups resolved
+// recursively; LevelNone without a visible member): grants on the group
+// itself or its area do not count. Every per-capability access check
+// outside ListVisible and Execute must use this, not policy.Engine directly.
+// Unknown capabilities return ErrNotFound.
+func (r *Registry) CapabilityLevel(ctx context.Context, a policy.Actor, capID string) (policy.Level, error) {
+	var ref policy.CapRef
+	var isGroup bool
+	err := r.db.QueryRowContext(ctx, `SELECT c.id, c.device_id, COALESCE(d.area_id, ''), d.is_group
+		FROM capabilities c JOIN devices d ON d.id = c.device_id WHERE c.id = ?`, capID).
+		Scan(&ref.CapabilityID, &ref.DeviceID, &ref.AreaID, &isGroup)
+	if errors.Is(err, sql.ErrNoRows) {
+		return policy.LevelNone, ErrNotFound
+	}
+	if err != nil {
+		return policy.LevelNone, err
+	}
+	eval, err := r.engine.Evaluator(ctx, a)
+	if err != nil {
+		return policy.LevelNone, err
+	}
+	if !isGroup {
+		return eval(ref), nil
+	}
+	g, err := loadGroupGraph(ctx, r.db)
+	if err != nil {
+		return policy.LevelNone, err
+	}
+	refs, err := capRefs(ctx, r.db, g.leaves(capID))
+	if err != nil {
+		return policy.LevelNone, err
+	}
+	best := policy.LevelNone
+	for _, ref := range refs {
+		best = max(best, eval(ref))
+	}
+	return best, nil
+}
+
+// capRefs returns the CapRefs of the given capabilities (missing ones are left out).
+func capRefs(ctx context.Context, q querier, capIDs []string) ([]policy.CapRef, error) {
+	if len(capIDs) == 0 {
+		return nil, nil
+	}
+	args := make([]any, len(capIDs))
+	for i, id := range capIDs {
+		args[i] = id
+	}
+	rows, err := q.QueryContext(ctx, `SELECT c.id, c.device_id, COALESCE(d.area_id, '') FROM capabilities c
+		JOIN devices d ON d.id = c.device_id WHERE c.id IN (?`+strings.Repeat(",?", len(capIDs)-1)+`) ORDER BY c.id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []policy.CapRef
+	for rows.Next() {
+		var ref policy.CapRef
+		if err := rows.Scan(&ref.CapabilityID, &ref.DeviceID, &ref.AreaID); err != nil {
+			return nil, err
+		}
+		out = append(out, ref)
+	}
+	return out, rows.Err()
+}
+
+// OfferedCommands returns the commands the capability accepts, as Execute
+// checks them: for a capability its type's commands; for a group turn_on,
+// turn_off and toggle plus brightness, color temperature and color if at
+// least one member the actor can see supports them (independent of the
+// group's display type). Capabilities the actor cannot see return
+// ErrNotFound. Whether the actor may also control them is a separate
+// question (CapabilityLevel).
+func (r *Registry) OfferedCommands(ctx context.Context, a policy.Actor, capID string) ([]CommandSpec, error) {
+	eval, err := r.engine.Evaluator(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	t, err := r.loadTarget(ctx, capID)
+	if err != nil {
+		return nil, err
+	}
+	if !t.dev.IsGroup {
+		if eval(t.ref()) == policy.LevelNone {
+			return nil, ErrNotFound
+		}
+		return Commands(t.cap.Type), nil
+	}
+	leaves, best, err := r.groupLeaves(ctx, eval, capID)
+	if err != nil {
+		return nil, err
+	}
+	if best == policy.LevelNone {
+		return nil, ErrNotFound
+	}
+	return groupCommands(leaves), nil
+}
+
+// groupLeaf is a member capability of a group with the actor's level on it.
+type groupLeaf struct {
+	t  execTarget
+	lv policy.Level
+}
+
+// groupLeaves loads the member capabilities of a group (recursively) with
+// the actor's level on each, and the highest of these levels.
+func (r *Registry) groupLeaves(ctx context.Context, eval func(policy.CapRef) policy.Level, groupCapID string) ([]groupLeaf, policy.Level, error) {
+	g, err := loadGroupGraph(ctx, r.db)
+	if err != nil {
+		return nil, policy.LevelNone, err
+	}
+	var out []groupLeaf
+	best := policy.LevelNone
+	for _, id := range g.leaves(groupCapID) {
+		t, err := r.loadTarget(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			continue // deleted meanwhile
+		}
+		if err != nil {
+			return nil, policy.LevelNone, err
+		}
+		lv := eval(t.ref())
+		out = append(out, groupLeaf{t, lv})
+		best = max(best, lv)
+	}
+	return out, best, nil
+}
+
+// groupCommands is what a group offers: the switch commands plus the extra
+// commands supported by at least one visible member. Invisible members do
+// not count, so the answer reveals nothing about them.
+func groupCommands(leaves []groupLeaf) []CommandSpec {
+	extras := map[string]bool{}
+	for _, l := range leaves {
+		if l.lv < policy.LevelView {
+			continue
+		}
+		for _, c := range Commands(l.t.cap.Type) {
+			if groupExtraCommands[c.Name] {
+				extras[c.Name] = true
+			}
+		}
+	}
+	var specs []CommandSpec
+	for _, c := range Commands(CapLight) {
+		if !groupExtraCommands[c.Name] || extras[c.Name] {
+			specs = append(specs, c)
+		}
+	}
+	return specs
 }
 
 // execTarget is a capability with everything Execute needs.
@@ -388,52 +544,27 @@ func (r *Registry) confirmDeadline(capID, devID, desiredAt, command string) {
 }
 
 // executeGroup runs a command on a group: visible if at least one member
-// is (else ErrNotFound); the command must be one the group offers; toggle
-// becomes turn_off if the group is on, else turn_on, so all members end up
-// alike. Every member capability (groups resolved recursively) is checked
-// on its own, with the same actor, confirmation and PIN (asked once).
-// Members without control right or unavailable are skipped; a member
-// needing confirmation or a PIN that was not given stops the whole command
-// before anything is sent. Extra commands (brightness, color) go only to
-// members supporting them. Without any member to send to: ErrForbidden, or
-// ErrUnavailable if controllable members exist but are unavailable.
+// is (else ErrNotFound); the command must be one the group offers
+// (groupCommands); toggle becomes turn_off if the group is on, else turn_on,
+// so all members end up alike. Every member capability (groups resolved
+// recursively) is checked on its own, with the same actor, confirmation and
+// PIN (asked once). Members without control right or unavailable are
+// skipped; a member needing confirmation or a PIN that was not given stops
+// the whole command before anything is sent, and the failure is audited on
+// that member. Extra commands (brightness, color) go only to members
+// supporting them. Without any member to send to: ErrForbidden, or
+// ErrUnavailable if controllable members exist but are unavailable. Skipped
+// members the actor cannot see are only counted (ExecResult.SkippedHidden).
 func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command) (ExecResult, error) {
-	g, err := loadGroupGraph(ctx, ec.r.db)
+	leaves, best, err := ec.r.groupLeaves(ctx, ec.eval, gt.cap.ID)
 	if err != nil {
 		return ExecResult{}, err
-	}
-	var leaves []execTarget
-	best := policy.LevelNone
-	extras := map[string]bool{}
-	for _, id := range g.leaves(gt.cap.ID) {
-		t, err := ec.r.loadTarget(ctx, id)
-		if errors.Is(err, ErrNotFound) {
-			continue // deleted meanwhile
-		}
-		if err != nil {
-			return ExecResult{}, err
-		}
-		leaves = append(leaves, t)
-		if lv := ec.eval(t.ref()); lv > best {
-			best = lv
-		}
-		for _, c := range Commands(t.cap.Type) {
-			if groupExtraCommands[c.Name] {
-				extras[c.Name] = true
-			}
-		}
 	}
 	if best == policy.LevelNone {
 		ec.record(ctx, gt, cmd, ResultForbidden, nil)
 		return ExecResult{}, ErrNotFound
 	}
-	var specs []CommandSpec
-	for _, c := range Commands(CapLight) {
-		if !groupExtraCommands[c.Name] || extras[c.Name] {
-			specs = append(specs, c)
-		}
-	}
-	norm, err := validateCommand(specs, cmd)
+	norm, err := validateCommand(groupCommands(leaves), cmd)
 	if err != nil {
 		ec.record(ctx, gt, cmd, ResultInvalidCommand, nil)
 		return ExecResult{}, err
@@ -446,24 +577,38 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 	}
 	var (
 		plans       []*plan
-		skipped     []string
+		res         ExecResult
+		auditSkip   []string // all skipped members, for the audit log only
 		unavailable bool
 	)
-	for _, t := range leaves {
-		if groupExtraCommands[norm.Name] && !supports(t.cap.Type, norm.Name) {
+	skip := func(l groupLeaf) {
+		auditSkip = append(auditSkip, l.t.cap.ID)
+		if l.lv >= policy.LevelView {
+			res.Skipped = append(res.Skipped, l.t.cap.ID)
+		} else {
+			res.SkippedHidden++
+		}
+	}
+	summary := gt // the group entry is security relevant if any targeted member is
+	for _, l := range leaves {
+		if groupExtraCommands[norm.Name] && !supports(l.t.cap.Type, norm.Name) {
 			continue
 		}
-		p, result, err := ec.prepare(ctx, t, norm)
+		summary.cap.SecurityRelevant = summary.cap.SecurityRelevant || l.t.cap.SecurityRelevant
+		p, result, err := ec.prepare(ctx, l.t, norm)
 		switch {
 		case err == nil:
 			plans = append(plans, p)
 		case errors.Is(err, ErrNotFound), errors.Is(err, ErrForbidden):
-			skipped = append(skipped, t.cap.ID)
+			skip(l)
 		case errors.Is(err, ErrUnavailable):
-			skipped, unavailable = append(skipped, t.cap.ID), true
+			skip(l)
+			unavailable = true
 		default:
+			// ErrConfirmationRequired (result ""): a UI prompt step, no action attempted, not audited.
 			if result != "" {
-				ec.record(ctx, gt, norm, result, nil)
+				ec.record(ctx, l.t, norm, result, map[string]any{"group": gt.cap.ID})
+				ec.record(ctx, summary, norm, result, map[string]any{"member": l.t.cap.ID})
 			}
 			return ExecResult{}, err
 		}
@@ -473,32 +618,34 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 		if unavailable {
 			err, result = ErrUnavailable, ResultUnavailable
 		}
-		ec.record(ctx, gt, norm, result, map[string]any{"skipped": skipped})
-		return ExecResult{Skipped: skipped}, err
+		ec.record(ctx, summary, norm, result, map[string]any{"skipped": auditSkip})
+		return res, err
 	}
 	var (
-		pending bool
-		sent    int
-		errs    []error
+		sent int
+		errs []error
 	)
 	for _, p := range plans {
 		pend, err := ec.perform(ctx, p)
 		if err != nil {
-			skipped, errs = append(skipped, p.t.cap.ID), append(errs, err)
+			auditSkip = append(auditSkip, p.t.cap.ID)
+			res.Skipped = append(res.Skipped, p.t.cap.ID) // controllable, so visible
+			errs = append(errs, err)
 			continue
 		}
 		sent++
-		pending = pending || pend
+		res.Pending = res.Pending || pend
 	}
 	result := ResultOK
 	if sent == 0 {
 		result = ResultDispatchFailed
 	}
-	ec.record(ctx, gt, norm, result, map[string]any{"skipped": skipped})
+	ec.record(ctx, summary, norm, result, map[string]any{"skipped": auditSkip})
 	if sent == 0 {
-		return ExecResult{Skipped: skipped}, errors.Join(errs...)
+		res.Pending = false
+		return res, errors.Join(errs...)
 	}
-	return ExecResult{Pending: pending, Skipped: skipped}, nil
+	return res, nil
 }
 
 func supports(t CapType, command string) bool {
