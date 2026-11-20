@@ -1,0 +1,325 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"smarthome/internal/audit"
+	"smarthome/internal/plugins"
+	"smarthome/internal/policy"
+)
+
+// sandboxCSP is set on plugin files that are not scripts (Ruling 22) and on
+// camera snapshots: opened directly, they cannot run script in the core's
+// origin.
+const sandboxCSP = "sandbox; default-src 'none'"
+
+// maxActionPayload bounds the payload of a plugin action.
+const maxActionPayload = 64 << 10
+
+// pluginRights says what the actor may do with one plugin: admin (signed-in
+// administrators, never tokens) may do everything, otherwise the highest
+// level the actor has on a capability of the plugin decides.
+type pluginRights struct {
+	admin bool
+	level policy.Level
+}
+
+func (p pluginRights) allows(min string) bool {
+	switch min {
+	case plugins.MinView:
+		return p.admin || p.level >= policy.LevelView
+	case plugins.MinControl:
+		return p.admin || p.level >= policy.LevelControl
+	default: // admin, also anything unknown
+		return p.admin
+	}
+}
+
+// pluginFor returns the plugin's manifest and the request's rights on it;
+// on failure (unknown plugin: 404) it has written the response.
+func (s *server) pluginFor(w http.ResponseWriter, r *http.Request) (plugins.Manifest, pluginRights, bool) {
+	ctx := r.Context()
+	id := chi.URLParam(r, "id")
+	var man *plugins.Manifest
+	for _, p := range s.deps.Plugins.List(ctx) {
+		if p.ID == id {
+			man = &p.Manifest
+			break
+		}
+	}
+	if man == nil {
+		notFound(w, r)
+		return plugins.Manifest{}, pluginRights{}, false
+	}
+	a := authFrom(ctx)
+	rights := pluginRights{admin: a.actor.Kind == policy.ActorUser && a.user.IsAdmin}
+	if !rights.admin {
+		lv, err := s.deps.Devices.PluginLevel(ctx, a.actor, id)
+		if err != nil {
+			internalError(w, r, err)
+			return plugins.Manifest{}, pluginRights{}, false
+		}
+		rights.level = lv
+	}
+	return *man, rights, true
+}
+
+type pluginPageView struct {
+	ID        string                `json:"id"`
+	Title     plugins.LocalizedText `json:"title"`
+	Icon      string                `json:"icon"`
+	Element   string                `json:"element"`
+	ScriptURL string                `json:"script_url"`
+}
+
+type pluginActionView struct {
+	ID  string `json:"id"`
+	Min string `json:"min"`
+}
+
+func assetURL(pluginID, file string) string {
+	return pluginAssetPrefix + pluginID + "/assets/" + path.Clean(file)
+}
+
+// manifestUI lists the pages and actions of a plugin the user may use, in
+// manifest order. A plugin offering the user nothing is a 404.
+func (s *server) manifestUI(w http.ResponseWriter, r *http.Request) {
+	man, rights, ok := s.pluginFor(w, r)
+	if !ok {
+		return
+	}
+	out := struct {
+		PluginID string                `json:"plugin_id"`
+		Name     plugins.LocalizedText `json:"name"`
+		Pages    []pluginPageView      `json:"pages"`
+		Actions  []pluginActionView    `json:"actions"`
+	}{PluginID: man.ID, Name: man.Name, Pages: []pluginPageView{}, Actions: []pluginActionView{}}
+	for _, p := range man.UI.Pages {
+		if rights.allows(p.Min) {
+			out.Pages = append(out.Pages, pluginPageView{ID: p.ID, Title: p.Title, Icon: p.Icon, Element: p.Element,
+				ScriptURL: assetURL(man.ID, p.Script)})
+		}
+	}
+	for _, a := range man.UI.Actions {
+		if rights.allows(a.Min) {
+			out.Actions = append(out.Actions, pluginActionView{ID: a.ID, Min: a.Min})
+		}
+	}
+	if len(out.Pages) == 0 && len(out.Actions) == 0 {
+		notFound(w, r)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// pluginAction runs a plugin action after checking its min level. Every
+// call is audited (without the payload, which may hold anything).
+func (s *server) pluginAction(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	man, rights, ok := s.pluginFor(w, r)
+	if !ok {
+		return
+	}
+	name := chi.URLParam(r, "action")
+	var action *plugins.Action
+	for i := range man.UI.Actions {
+		if man.UI.Actions[i].ID == name {
+			action = &man.UI.Actions[i]
+		}
+	}
+	if action == nil {
+		notFound(w, r)
+		return
+	}
+	if !rights.allows(action.Min) {
+		writeError(w, http.StatusForbidden, CodeForbidden, "insufficient rights for this action")
+		return
+	}
+	payload, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxActionPayload))
+	if err != nil {
+		invalidInput(w, "payload too large")
+		return
+	}
+	if len(payload) > 0 && !json.Valid(payload) {
+		invalidInput(w, "payload must be JSON")
+		return
+	}
+	res, err := s.deps.Plugins.Action(ctx, man.ID, name, payload)
+	a := authFrom(ctx)
+	result := audit.ResultOK
+	if err != nil {
+		result = "error"
+	}
+	e := audit.AdminEntry(a.auditActor(), "plugin.action", "plugin", man.ID, man.Name.In("en"), map[string]any{"action": name})
+	e.Result, e.SecurityRelevant = result, action.Min == plugins.MinAdmin
+	s.record(ctx, e)
+	switch {
+	case errors.Is(err, plugins.ErrNotFound), errors.Is(err, plugins.ErrUnknownAction):
+		notFound(w, r)
+		return
+	case errors.Is(err, plugins.ErrInvalidPayload):
+		invalidInput(w, "payload must be JSON")
+		return
+	case err != nil:
+		if !s.pluginError(w, r, err) {
+			internalError(w, r, err)
+		}
+		return
+	}
+	if len(res) == 0 {
+		res = json.RawMessage("null")
+	}
+	writeJSON(w, http.StatusOK, map[string]json.RawMessage{"result": res})
+}
+
+// pluginAsset serves a plugin UI file to users who may see at least one
+// of the plugin's pages. Files that are not scripts are sandboxed.
+func (s *server) pluginAsset(w http.ResponseWriter, r *http.Request) {
+	man, rights, ok := s.pluginFor(w, r)
+	if !ok {
+		return
+	}
+	visible := false
+	for _, p := range man.UI.Pages {
+		visible = visible || rights.allows(p.Min)
+	}
+	if !visible {
+		notFound(w, r)
+		return
+	}
+	file := chi.URLParam(r, "*")
+	if strings.ToLower(path.Ext(file)) != ".js" {
+		w.Header().Set("Content-Security-Policy", sandboxCSP)
+	}
+	s.deps.Plugins.ServeAsset(w, r, man.ID, file)
+}
+
+// Handlers: plugin administration.
+
+type adminPluginView struct {
+	ID          string                `json:"id"`
+	Name        plugins.LocalizedText `json:"name"`
+	Version     string                `json:"version"`
+	Builtin     bool                  `json:"builtin"`
+	Enabled     bool                  `json:"enabled"`
+	Status      string                `json:"status"`
+	LastError   string                `json:"last_error"`
+	Restarts24h int                   `json:"restarts_24h"`
+	UpdatedAt   *time.Time            `json:"updated_at"`
+	HasConfig   bool                  `json:"has_config"`
+	Pages       []adminPageView       `json:"pages"`
+	Actions     []pluginActionView    `json:"actions"`
+}
+
+type adminPageView struct {
+	ID    string                `json:"id"`
+	Title plugins.LocalizedText `json:"title"`
+	Min   string                `json:"min"`
+}
+
+func (s *server) adminListPlugins(w http.ResponseWriter, r *http.Request) {
+	ctx := plugins.WithLanguage(r.Context(), authFrom(r.Context()).user.Locale)
+	list := s.deps.Plugins.List(ctx) // name in the user's language, then ID
+	out := struct {
+		Plugins []adminPluginView `json:"plugins"`
+	}{Plugins: make([]adminPluginView, 0, len(list))}
+	for _, p := range list {
+		v := adminPluginView{ID: p.ID, Name: p.Name, Version: p.Version, Builtin: p.Builtin, Enabled: p.Enabled,
+			Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h, HasConfig: p.Manifest.ConfigSchema != "",
+			Pages: []adminPageView{}, Actions: []pluginActionView{}}
+		if !p.UpdatedAt.IsZero() {
+			t := p.UpdatedAt
+			v.UpdatedAt = &t
+		}
+		for _, pg := range p.Manifest.UI.Pages {
+			v.Pages = append(v.Pages, adminPageView{ID: pg.ID, Title: pg.Title, Min: pg.Min})
+		}
+		for _, a := range p.Manifest.UI.Actions {
+			v.Actions = append(v.Actions, pluginActionView{ID: a.ID, Min: a.Min})
+		}
+		out.Plugins = append(out.Plugins, v)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) setPluginEnabled(w http.ResponseWriter, r *http.Request, enabled bool) {
+	ctx := r.Context()
+	id := chi.URLParam(r, "id")
+	var err error
+	action := "plugin.enable"
+	if enabled {
+		err = s.deps.Plugins.Enable(ctx, id)
+	} else {
+		action = "plugin.disable"
+		err = s.deps.Plugins.Disable(ctx, id)
+	}
+	if errors.Is(err, plugins.ErrNotFound) {
+		notFound(w, r)
+		return
+	}
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, action, "plugin", id, "", nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) adminEnablePlugin(w http.ResponseWriter, r *http.Request) {
+	s.setPluginEnabled(w, r, true)
+}
+
+func (s *server) adminDisablePlugin(w http.ResponseWriter, r *http.Request) {
+	s.setPluginEnabled(w, r, false)
+}
+
+// adminGetPluginConfig returns the configuration with secret fields masked.
+func (s *server) adminGetPluginConfig(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.deps.Plugins.GetConfig(r.Context(), chi.URLParam(r, "id"))
+	if errors.Is(err, plugins.ErrNotFound) {
+		notFound(w, r)
+		return
+	}
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+// adminPutPluginConfig replaces the configuration (validated against the
+// plugin's schema). The audit entry names the changed plugin only: values
+// may be secrets.
+func (s *server) adminPutPluginConfig(w http.ResponseWriter, r *http.Request) {
+	var cfg json.RawMessage
+	if !decodeJSON(w, r, &cfg) {
+		return
+	}
+	id := chi.URLParam(r, "id")
+	err := s.deps.Plugins.SetConfig(r.Context(), id, cfg)
+	switch {
+	case errors.Is(err, plugins.ErrNotFound):
+		notFound(w, r)
+		return
+	case errors.Is(err, plugins.ErrInvalidConfig):
+		msg := "invalid configuration"
+		if detail := strings.TrimLeft(strings.TrimPrefix(err.Error(), plugins.ErrInvalidConfig.Error()), ": \n"); detail != "" {
+			msg += ": " + detail
+		}
+		invalidInput(w, msg)
+		return
+	case err != nil:
+		internalError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "plugin.config", "plugin", id, "", nil)
+	w.WriteHeader(http.StatusNoContent)
+}

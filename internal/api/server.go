@@ -6,8 +6,12 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -36,9 +40,33 @@ const (
 
 // RegisterSettings declares the settings of the api package.
 func RegisterSettings(s *settings.Service) {
-	s.Register(SettingTrustedProxies, []string{})
-	s.Register(SettingAllowedOrigins, []string{})
-	s.Register(SettingLoginRatePerMinute, DefaultLoginRatePerMinute)
+	s.Register(SettingTrustedProxies, []string{}, validTrustedProxies)
+	s.Register(SettingAllowedOrigins, []string{}, validOrigins)
+	s.Register(SettingLoginRatePerMinute, DefaultLoginRatePerMinute, settings.Positive)
+}
+
+// validTrustedProxies accepts CIDR prefixes and single addresses.
+func validTrustedProxies(v any) error {
+	for _, e := range v.([]string) {
+		e = strings.TrimSpace(e)
+		if _, err := netip.ParsePrefix(e); err == nil {
+			continue
+		}
+		if _, err := netip.ParseAddr(e); err != nil {
+			return fmt.Errorf("%q is neither an address nor a CIDR prefix", e)
+		}
+	}
+	return nil
+}
+
+// validOrigins accepts http(s) origins ("https://home.example:8443").
+func validOrigins(v any) error {
+	for _, o := range v.([]string) {
+		if _, ok := parseOrigin(o); !ok {
+			return fmt.Errorf("%q is not an http(s) origin", o)
+		}
+	}
+	return nil
 }
 
 // TokenAuthenticator resolves API tokens (Authorization: Bearer) to an
@@ -49,8 +77,33 @@ type TokenAuthenticator interface {
 	AuthenticateToken(ctx context.Context, token string) (policy.Actor, error)
 }
 
+// PluginHost is what the API uses of the plugin host (*plugins.Host).
+type PluginHost interface {
+	List(ctx context.Context) []plugins.PluginStatus
+	Enable(ctx context.Context, id string) error
+	Disable(ctx context.Context, id string) error
+	GetConfig(ctx context.Context, id string) (json.RawMessage, error)
+	SetConfig(ctx context.Context, id string, cfg json.RawMessage) error
+	Action(ctx context.Context, pluginID, action string, payload json.RawMessage) (json.RawMessage, error)
+	Snapshot(ctx context.Context, pluginID, extCapID string) ([]byte, string, error)
+	ServeAsset(w http.ResponseWriter, r *http.Request, pluginID, assetPath string)
+}
+
+// Timer is a stoppable one-shot timer (see Deps.NewTimer).
+type Timer interface {
+	C() <-chan time.Time
+	Stop() bool
+}
+
+type realTimer struct{ t *time.Timer }
+
+func (r realTimer) C() <-chan time.Time { return r.t.C }
+func (r realTimer) Stop() bool          { return r.t.Stop() }
+
 // Deps bundles the services the API uses. Identity and Settings are
-// required; Tokens may be nil (bearer tokens are then never valid).
+// required; Tokens may be nil (bearer tokens are then never valid). The
+// device, plugin and WebSocket endpoints need Bus, Grants, Engine, Devices
+// and Plugins.
 type Deps struct {
 	Identity *identity.Service
 	Settings *settings.Service
@@ -59,28 +112,47 @@ type Deps struct {
 	Grants   *policy.Store
 	Engine   *policy.Engine
 	Devices  *devices.Registry
-	Plugins  *plugins.Host
+	Plugins  PluginHost
 	Tokens   TokenAuthenticator
 	// Now is the clock of the sign-in rate limit; nil means time.Now.
 	Now func() time.Time
+	// NewTimer creates the WebSocket timers that fire when a grant of the
+	// connection's user starts or ends (the delay is measured on Engine's
+	// clock); nil means real timers.
+	NewTimer func(d time.Duration) Timer
 }
 
 type server struct {
 	deps    Deps
 	limiter *rateLimiter
+	ws      *wsHub
 }
+
+// Server is the HTTP handler of the core.
+type Server struct {
+	http.Handler
+	s *server
+}
+
+// CloseWebSockets closes all open WebSocket connections with 1001 (going
+// away) and refuses new ones. http.Server.Shutdown does not track hijacked
+// connections; register it with http.Server.RegisterOnShutdown.
+func (srv *Server) CloseWebSockets() { srv.s.ws.closeAll() }
 
 // NewServer returns the HTTP handler of the core. Paths outside /api/v1
 // are left to the web UI (Task 19) and answer 404 for now.
-func NewServer(deps Deps) http.Handler {
-	s := &server{deps: deps, limiter: newRateLimiter(deps.Now)}
+func NewServer(deps Deps) *Server {
+	if deps.NewTimer == nil {
+		deps.NewTimer = func(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }
+	}
+	s := &server{deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub()}
 	root := chi.NewRouter()
 	root.Use(realIP(deps.Settings), securityHeaders, originCheck(deps.Settings))
 	root.Mount("/api/v1", s.apiRouter())
 	root.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "404 page not found", http.StatusNotFound)
 	})
-	return root
+	return &Server{Handler: root, s: s}
 }
 
 func (s *server) apiRouter() http.Handler {
@@ -126,21 +198,85 @@ func (s *server) apiRouter() http.Handler {
 			r.Delete("/me/clients/{id}", s.revokeMyClient)
 			r.Post("/me/clients/{id}/copy-settings-to/{target}", s.copyClientSettings)
 		})
+		// Devices, plugin UI and the WebSocket: sessions and tokens, every
+		// access decided by devices.Registry.
+		r.Get("/devices", s.listDevices)
+		r.Get("/devices/{id}", s.getDevice)
+		r.Get("/areas", s.listAreas)
+		r.Post("/capabilities/{id}/command", s.command)
+		r.Get("/capabilities/{id}/snapshot", s.snapshot)
+		r.Get("/plugins/{id}/manifest-ui", s.manifestUI)
+		r.Post("/plugins/{id}/actions/{action}", s.pluginAction)
+		r.Get("/plugins/{id}/assets/*", s.pluginAsset)
+		r.Head("/plugins/{id}/assets/*", s.pluginAsset)
+		r.Get("/ws", s.serveWS)
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(requireAdmin)
-			r.Get("/users/{id}/clients", s.adminListClients)
-			r.Delete("/users/{id}/clients/{clientID}", s.adminRevokeClient)
-			r.Post("/users/{id}/totp/reset", s.adminResetTOTP)
-			r.Post("/users/{id}/unlock", s.adminUnlock)
-			r.Get("/tokens", s.listTokens)
-			r.Post("/tokens", s.createToken)
-			r.Delete("/tokens/{id}", s.deleteToken)
-			r.Get("/invites", s.listInvites)
-			r.Post("/invites", s.createInvite)
-			r.Delete("/invites/{id}", s.deleteInvite)
+			s.adminRoutes(r)
 		})
 	})
 	return r
+}
+
+// adminRoutes registers /admin/* (requireAdmin is applied by the caller).
+func (s *server) adminRoutes(r chi.Router) {
+	r.Get("/users", s.adminListUsers)
+	r.Post("/users", s.adminCreateUser)
+	r.Get("/users/{id}", s.adminGetUser)
+	r.Patch("/users/{id}", s.adminPatchUser)
+	r.Delete("/users/{id}", s.adminDeleteUser)
+	r.Get("/users/{id}/effective", s.adminEffective)
+	r.Get("/users/{id}/clients", s.adminListClients)
+	r.Delete("/users/{id}/clients/{clientID}", s.adminRevokeClient)
+	r.Post("/users/{id}/totp/reset", s.adminResetTOTP)
+	r.Post("/users/{id}/unlock", s.adminUnlock)
+	r.Get("/roles", s.adminListRoles)
+	r.Post("/roles", s.adminCreateRole)
+	r.Patch("/roles/{id}", s.adminPatchRole)
+	r.Delete("/roles/{id}", s.adminDeleteRole)
+	r.Get("/grants", s.adminListGrants)
+	r.Post("/grants", s.adminCreateGrant)
+	r.Patch("/grants/{id}", s.adminPatchGrant)
+	r.Delete("/grants/{id}", s.adminDeleteGrant)
+	r.Get("/tokens", s.listTokens)
+	r.Post("/tokens", s.createToken)
+	r.Delete("/tokens/{id}", s.deleteToken)
+	r.Get("/invites", s.listInvites)
+	r.Post("/invites", s.createInvite)
+	r.Delete("/invites/{id}", s.deleteInvite)
+	r.Get("/areas", s.adminListAreas)
+	r.Post("/areas", s.adminCreateArea)
+	r.Patch("/areas/{id}", s.adminPatchArea)
+	r.Delete("/areas/{id}", s.adminDeleteArea)
+	r.Get("/devices", s.adminListDevices)
+	r.Patch("/devices/{id}", s.adminPatchDevice)
+	r.Delete("/devices/{id}", s.adminDeleteDevice)
+	r.Post("/devices/{id}/merge", s.adminMergeDevices)
+	r.Patch("/capabilities/{id}", s.adminPatchCapability)
+	r.Post("/capabilities/{id}/assign", s.adminAssignCapability)
+	r.Post("/capabilities/{id}/split", s.adminSplitCapability)
+	r.Get("/merge-suggestions", s.adminListSuggestions)
+	r.Post("/merge-suggestions/{id}/accept", s.adminAcceptSuggestion)
+	r.Post("/merge-suggestions/{id}/reject", s.adminRejectSuggestion)
+	r.Get("/groups", s.adminListGroups)
+	r.Post("/groups", s.adminCreateGroup)
+	r.Patch("/groups/{id}", s.adminPatchGroup)
+	r.Delete("/groups/{id}", s.adminDeleteGroup)
+	r.Get("/audit", s.adminListAudit)
+	r.Get("/settings", s.adminGetSettings)
+	r.Patch("/settings", s.adminPatchSettings)
+	r.Get("/plugins", s.adminListPlugins)
+	r.Post("/plugins/{id}/enable", s.adminEnablePlugin)
+	r.Post("/plugins/{id}/disable", s.adminDisablePlugin)
+	r.Get("/plugins/{id}/config", s.adminGetPluginConfig)
+	r.Put("/plugins/{id}/config", s.adminPutPluginConfig)
+}
+
+// recordAdmin audits an administrative change by the request's
+// administrator; details must not contain secrets.
+func (s *server) recordAdmin(r *http.Request, action, targetKind, targetID, targetName string, details any) {
+	a := authFrom(r.Context())
+	s.record(r.Context(), audit.AdminEntry(a.auditActor(), action, targetKind, targetID, targetName, details))
 }
 
 // record writes an audit entry; a failure is logged, not shown to the

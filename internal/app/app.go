@@ -128,7 +128,7 @@ func New(cfg Config) (*App, error) {
 		// logins and PIN checks; existing sessions stay valid.
 		PINFailureHook: a.pinFailed,
 	})
-	a.handler = api.NewServer(api.Deps{
+	srv := api.NewServer(api.Deps{
 		Identity: a.identity,
 		Settings: a.settings,
 		Audit:    a.audit,
@@ -139,6 +139,10 @@ func New(cfg Config) (*App, error) {
 		Plugins:  a.host,
 		Tokens:   policy.NewIdentityTokens(a.identity),
 	})
+	a.handler = srv
+	// WebSockets are hijacked connections http.Server.Shutdown does not
+	// close: tell them to go away (1001).
+	a.OnShutdown(srv.CloseWebSockets)
 	return a, nil
 }
 

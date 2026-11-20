@@ -1,0 +1,266 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"smarthome/internal/devices"
+	"smarthome/internal/policy"
+)
+
+func TestWSRequiresAuthAndOrigin(t *testing.T) {
+	e := newEnv(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	url := "ws" + strings.TrimPrefix(e.srv.URL, "http") + "/api/v1/ws"
+	_, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: map[string][]string{"Origin": {e.srv.URL}}})
+	if err == nil || resp == nil || resp.StatusCode != 401 {
+		t.Fatalf("anonymous: %v %v", err, resp)
+	}
+	b, _ := e.signedIn("anna", false)
+	b.origin = "https://evil.example"
+	_, resp, err = websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: b.client,
+		HTTPHeader: map[string][]string{"Origin": {"https://evil.example"}}})
+	if err == nil || resp == nil || resp.StatusCode != 403 {
+		t.Fatalf("foreign origin: %v %v", err, resp)
+	}
+}
+
+// TestWSRejectsInvisibleSubscriptions: only capabilities with at least
+// View can be subscribed; the others are counted, not confirmed.
+func TestWSRejectsInvisibleSubscriptions(t *testing.T) {
+	e := newEnv(t)
+	b, uid := e.signedIn("anna", false)
+	d1, c1 := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight))
+	d2, c2 := e.simDevice("cam", capOf("cam.c", "camera", devices.CapCamera))
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: d1, Level: policy.LevelView})
+
+	ws := b.ws()
+	ack := ws.subscribe(7, c1["lamp.l"], c2["cam.c"], "does-not-exist")
+	if ack["rejected"] != float64(2) {
+		t.Fatalf("ack %v", ack)
+	}
+	if _, ok := ack["capability_ids"]; ok {
+		t.Fatalf("ack confirms IDs: %v", ack)
+	}
+	e.publishState(c2["cam.c"], d2, `{"motion":true}`)
+	e.publishState(c1["lamp.l"], d1, `{"on":true}`)
+	m := ws.expect("state")
+	if m["capability_id"] != c1["lamp.l"] || m["device_id"] != d1 || m["availability"] != "available" ||
+		m["reported"].(map[string]any)["on"] != true || m["pending"] != false {
+		t.Fatalf("state %v", m)
+	}
+
+	// Unsubscribed capabilities are not sent any more.
+	ws.send(map[string]any{"id": 8, "type": "unsubscribe", "capability_ids": []string{c1["lamp.l"]}})
+	if a := ws.expect("ack"); a["id"] != float64(8) {
+		t.Fatalf("ack %v", a)
+	}
+	e.publishState(c1["lamp.l"], d1, `{"on":false}`)
+	if msgs := ws.collect(300 * time.Millisecond); len(msgs) != 0 {
+		t.Fatalf("after unsubscribe: %v", msgs)
+	}
+}
+
+func TestWSBadRequests(t *testing.T) {
+	e := newEnv(t)
+	b, uid := e.signedIn("anna", false)
+	d, c := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight))
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: d, Level: policy.LevelView})
+	ws := b.ws()
+	ws.send(map[string]any{"id": 1, "type": "dance"})
+	if m := ws.expect("error"); m["id"] != float64(1) || m["code"] != CodeInvalidInput {
+		t.Fatalf("unknown type: %v", m)
+	}
+	ids := make([]string, 5001)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("c%d", i)
+	}
+	ws.send(map[string]any{"id": 2, "type": "subscribe", "capability_ids": ids})
+	if m := ws.expect("error"); m["id"] != float64(2) || m["code"] != CodeInvalidInput {
+		t.Fatalf("too many ids: %v", m)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := ws.c.Write(ctx, websocket.MessageText, []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	if m := ws.expect("error"); m["code"] != CodeInvalidInput {
+		t.Fatalf("malformed: %v", m)
+	}
+	// The connection still works.
+	if a := ws.subscribe(3, c["lamp.l"]); a["rejected"] != float64(0) {
+		t.Fatalf("ack %v", a)
+	}
+	// Messages over 64 KiB close the connection.
+	big := `{"type":"subscribe","capability_ids":["` + strings.Repeat("x", 70<<10) + `"]}`
+	if err := ws.c.Write(ctx, websocket.MessageText, []byte(big)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ws.read(5 * time.Second); websocket.CloseStatus(err) != websocket.StatusMessageTooBig {
+		t.Fatalf("oversized message: %v", err)
+	}
+}
+
+// TestWSStopsAfterGrantExpires (Review Focus 1): a grant ends while the
+// connection is open – access_changed, then no more state messages and no
+// commands, without reconnecting.
+func TestWSStopsAfterGrantExpires(t *testing.T) {
+	e := newEnv(t)
+	b, uid := e.signedIn("anna", false)
+	d, c := e.simDevice("valve", capOf("valve.v", "power", devices.CapSwitch))
+	capID := c["valve.v"]
+	until := e.policyClock.now().Add(time.Hour)
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: d, Level: policy.LevelControl, ValidUntil: &until})
+
+	ws := b.ws()
+	if a := ws.subscribe(1, capID); a["rejected"] != float64(0) {
+		t.Fatalf("ack %v", a)
+	}
+	e.publishState(capID, d, `{"on":true}`)
+	ws.expect("state")
+
+	timer := e.timers.waitActive(t, time.Hour)
+	e.policyClock.add(time.Hour)
+	timer.fire()
+	ws.expect("access_changed")
+
+	e.publishState(capID, d, `{"on":false}`)
+	if msgs := ws.collect(300 * time.Millisecond); len(msgs) != 0 {
+		t.Fatalf("messages after expiry: %v", msgs)
+	}
+	if r := b.do("POST", "/api/v1/capabilities/"+capID+"/command", map[string]any{"name": "turn_on"}); r.status != 404 {
+		t.Fatalf("command after expiry: %d %s", r.status, r.raw)
+	}
+}
+
+// TestWSAccessChangedOnRoleChange: removing the user's role takes effect
+// on the open connection.
+func TestWSAccessChangedOnRoleChange(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	b, uid := e.signedIn("anna", false)
+	role, err := e.ids.CreateRole(ctx, "Familie", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ids.SetUserRoles(ctx, uid, []string{role.ID}); err != nil {
+		t.Fatal(err)
+	}
+	d, c := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight))
+	capID := c["lamp.l"]
+	e.grant(policy.Grant{RoleID: role.ID, Target: policy.TargetAll, Level: policy.LevelView})
+
+	ws := b.ws()
+	ws.subscribe(1, capID)
+	if err := e.ids.SetUserRoles(ctx, uid, nil); err != nil {
+		t.Fatal(err)
+	}
+	ws.expect("access_changed")
+	e.publishState(capID, d, `{"on":true}`)
+	if msgs := ws.collect(300 * time.Millisecond); len(msgs) != 0 {
+		t.Fatalf("messages after role removal: %v", msgs)
+	}
+}
+
+// TestWSCoalescesBursts (Review Focus 3): 100 states of one capability in
+// 50 ms reach the client as at most 2 messages, the last with the last state.
+func TestWSCoalescesBursts(t *testing.T) {
+	e := newEnv(t)
+	b, uid := e.signedIn("anna", false)
+	d, c := e.simDevice("meter", capOf("meter.p", "power", devices.CapSensor))
+	capID := c["meter.p"]
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetAll, Level: policy.LevelView})
+	ws := b.ws()
+	ws.subscribe(1, capID)
+	start := time.Now()
+	for i := 0; i < 100; i++ {
+		e.publishState(capID, d, fmt.Sprintf(`{"value":%d}`, i))
+		time.Sleep(400 * time.Microsecond)
+	}
+	if el := time.Since(start); el > 90*time.Millisecond {
+		t.Logf("burst took %v", el)
+	}
+	msgs := ws.collect(500 * time.Millisecond)
+	if len(msgs) == 0 || len(msgs) > 2 {
+		t.Fatalf("%d messages, want 1–2: %v", len(msgs), msgs)
+	}
+	last := msgs[len(msgs)-1]
+	if last["type"] != "state" || last["reported"].(map[string]any)["value"] != float64(99) {
+		t.Fatalf("last message %v, want value 99", last)
+	}
+}
+
+// TestWSTokenWithinScope: an API token sees only what its scope allows.
+func TestWSTokenWithinScope(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	u := e.user("bridge", "", false)
+	d1, c1 := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight))
+	_, c2 := e.simDevice("lamp2", capOf("lamp2.l", "light", devices.CapLight))
+	e.grant(policy.Grant{UserID: u.ID, Target: policy.TargetAll, Level: policy.LevelControl})
+	scope, _ := json.Marshal(policy.TokenScope{Targets: []policy.ScopeTarget{{Kind: policy.TargetDevice, ID: d1}}})
+	token, _, err := e.ids.CreateToken(ctx, u.ID, "ha", scope, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := e.browser()
+	b.origin = ""
+	ws := b.ws("Authorization", "Bearer "+token)
+	if a := ws.subscribe(1, c1["lamp.l"], c2["lamp2.l"]); a["rejected"] != float64(1) {
+		t.Fatalf("ack %v", a)
+	}
+}
+
+// TestWSClosedOnShutdown: the server's shutdown hook closes open
+// connections with 1001 (going away).
+func TestWSClosedOnShutdown(t *testing.T) {
+	e := newEnv(t)
+	b, _ := e.signedIn("anna", false)
+	ws := b.ws()
+	ws.subscribe(1)
+	e.handler.CloseWebSockets()
+	_, err := ws.read(5 * time.Second)
+	if websocket.CloseStatus(err) != websocket.StatusGoingAway {
+		t.Fatalf("close status %v (%v), want 1001", websocket.CloseStatus(err), err)
+	}
+	// New connections are refused once shutting down.
+	ws2 := b.ws()
+	if _, err := ws2.read(5 * time.Second); websocket.CloseStatus(err) != websocket.StatusGoingAway {
+		t.Fatalf("connection after shutdown: %v", err)
+	}
+}
+
+// TestWSClosedWhenSessionEnds: a revoked session no longer receives
+// anything (checked on the next access evaluation).
+func TestWSClosedWhenUserDisabled(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	b, uid := e.signedIn("anna", false)
+	ws := b.ws()
+	ws.subscribe(1)
+	u, err := e.ids.GetUser(ctx, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Disabled = true
+	if err := e.ids.UpdateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		_, err := ws.read(5 * time.Second)
+		if err == nil {
+			continue // access_changed may come first
+		}
+		if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+			t.Fatalf("close status %v (%v), want 1008", websocket.CloseStatus(err), err)
+		}
+		break
+	}
+}

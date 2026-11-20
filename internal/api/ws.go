@@ -1,0 +1,630 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"smarthome/internal/devices"
+	"smarthome/internal/events"
+	"smarthome/internal/identity"
+	"smarthome/internal/policy"
+)
+
+// WebSocket limits and intervals.
+const (
+	wsMaxMessage   = 64 << 10 // bytes of an inbound message
+	wsMaxSubscribe = 5000     // capability IDs per subscribe/unsubscribe
+	// wsCoalesce: at most one state message per capability in this time,
+	// the last state wins (Review Focus 3); also the debounce of access
+	// re-evaluations.
+	wsCoalesce = 100 * time.Millisecond
+	// wsSlowConsumer: a client that cannot take messages for this long is
+	// disconnected.
+	wsSlowConsumer = 5 * time.Second
+	wsPingInterval = 30 * time.Second
+	wsPingTimeout  = 10 * time.Second
+	wsSendQueue    = 256  // messages waiting for the writer
+	wsBacklog      = 256  // non-state messages waiting for a full queue
+	wsEventBuffer  = 1024 // bus events waiting for the connection
+)
+
+// wsHub tracks the open connections so shutdown can close them
+// (http.Server does not track hijacked connections).
+type wsHub struct {
+	mu     sync.Mutex
+	conns  map[*wsConn]struct{}
+	closed bool
+}
+
+func newWSHub() *wsHub { return &wsHub{conns: map[*wsConn]struct{}{}} }
+
+// add registers c; false once the hub is closed.
+func (h *wsHub) add(c *wsConn) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return false
+	}
+	h.conns[c] = struct{}{}
+	return true
+}
+
+func (h *wsHub) remove(c *wsConn) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.conns, c)
+}
+
+// closeAll tells every connection to close with 1001 and refuses new ones.
+// It does not wait.
+func (h *wsHub) closeAll() {
+	h.mu.Lock()
+	h.closed = true
+	conns := make([]*wsConn, 0, len(h.conns))
+	for c := range h.conns {
+		conns = append(conns, c)
+	}
+	h.mu.Unlock()
+	for _, c := range conns {
+		c.stop(websocket.StatusGoingAway, "server shutting down")
+	}
+}
+
+// Messages.
+
+type wsInbound struct {
+	ID            json.RawMessage `json:"id"`
+	Type          string          `json:"type"`
+	CapabilityIDs []string        `json:"capability_ids"`
+}
+
+type wsState struct {
+	Type         string          `json:"type"`
+	CapabilityID string          `json:"capability_id"`
+	DeviceID     string          `json:"device_id"`
+	Availability string          `json:"availability"`
+	Reported     json.RawMessage `json:"reported"`
+	Desired      json.RawMessage `json:"desired"`
+	Pending      bool            `json:"pending"`
+}
+
+func encodeState(ev devices.StateEvent) []byte {
+	st := viewState(ev.State)
+	b, _ := json.Marshal(wsState{Type: "state", CapabilityID: ev.CapabilityID, DeviceID: ev.DeviceID,
+		Availability: st.Availability, Reported: st.Reported, Desired: st.Desired, Pending: st.Pending})
+	return b
+}
+
+func encode(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+// idOrNull echoes a request ID (null if there was none).
+func idOrNull(id json.RawMessage) json.RawMessage {
+	if len(id) == 0 {
+		return json.RawMessage("null")
+	}
+	return id
+}
+
+// visibleCap is what a connection may see of a capability.
+type visibleCap struct {
+	deviceID string
+	level    policy.Level
+}
+
+// wsConn is one WebSocket connection. Everything but the channels and the
+// close state is owned by the run loop.
+type wsConn struct {
+	s      *server
+	conn   *websocket.Conn
+	actor  policy.Actor
+	cookie string // session token (sessions)
+	bearer string // API token (tokens)
+
+	loopCtx  context.Context // ends the run loop and the writer
+	loopStop context.CancelFunc
+	out      chan []byte
+	inbound  chan []byte
+
+	closeMu     sync.Mutex
+	closeCode   websocket.StatusCode
+	closeReason string
+
+	// Run loop state.
+	visible   map[string]visibleCap // capability ID → device and level (Level ≥ View)
+	subs      map[string]bool
+	pending   map[string]devices.StateEvent // coalesced, not yet sent
+	lastSent  map[string]time.Time
+	backlog   [][]byte // non-state messages the queue could not take
+	fullSince time.Time
+	reeval    bool
+	changed   map[string]bool // device IDs reported changed since the last evaluation
+	flush     *time.Timer
+	flushAt   time.Time
+	boundary  Timer
+}
+
+// stop ends the connection with code (the first reason wins).
+func (c *wsConn) stop(code websocket.StatusCode, reason string) {
+	c.closeMu.Lock()
+	if c.closeReason == "" {
+		c.closeCode, c.closeReason = code, reason
+	}
+	c.closeMu.Unlock()
+	c.loopStop()
+}
+
+// serveWS upgrades to a WebSocket that delivers the state of subscribed
+// capabilities the actor can see (sessions and API tokens; the Origin was
+// checked by originCheck).
+func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
+	a := authFrom(r.Context())
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		InsecureSkipVerify: true, // originCheck allowed the Origin (own host or allowed_origins)
+	})
+	if err != nil {
+		return // Accept has answered
+	}
+	conn.SetReadLimit(wsMaxMessage)
+	c := &wsConn{s: s, conn: conn, actor: a.actor, cookie: a.token,
+		out: make(chan []byte, wsSendQueue), inbound: make(chan []byte),
+		subs: map[string]bool{}, pending: map[string]devices.StateEvent{}, lastSent: map[string]time.Time{},
+		changed: map[string]bool{}}
+	if a.session == nil {
+		c.cookie = ""
+		c.bearer, _ = bearerToken(r)
+	}
+	c.loopCtx, c.loopStop = context.WithCancel(context.Background())
+	if !s.ws.add(c) {
+		c.loopStop()
+		_ = conn.Close(websocket.StatusGoingAway, "server shutting down")
+		return
+	}
+	defer s.ws.remove(c)
+	c.run()
+}
+
+func (c *wsConn) run() {
+	ioCtx, ioStop := context.WithCancel(context.Background())
+	defer ioStop()
+	sub := c.s.deps.Bus.SubscribeWithStats(wsEventBuffer,
+		events.KindState, events.KindPolicyChanged, events.KindDeviceChanged, events.KindHealth)
+	defer sub.Cancel()
+
+	var wg sync.WaitGroup
+	wg.Go(func() { c.readLoop(ioCtx) })
+	var writer sync.WaitGroup
+	writer.Go(func() { c.writeLoop(ioCtx) })
+	wg.Go(func() { c.pingLoop(ioCtx) })
+
+	c.flush = time.NewTimer(time.Hour)
+	c.flush.Stop()
+	defer c.flush.Stop()
+	defer func() {
+		if c.boundary != nil {
+			c.boundary.Stop()
+		}
+	}()
+	if c.evaluate(false) {
+		c.loop(sub)
+	}
+
+	c.loopStop()
+	writer.Wait()
+	c.closeMu.Lock()
+	code, reason := c.closeCode, c.closeReason
+	c.closeMu.Unlock()
+	if reason == "" {
+		code, reason = websocket.StatusNormalClosure, ""
+	}
+	_ = c.conn.Close(code, reason)
+	ioStop()
+	wg.Wait()
+}
+
+func (c *wsConn) loop(sub *events.Subscription) {
+	recheck := time.NewTicker(wsPingInterval)
+	defer recheck.Stop()
+	for {
+		var boundary <-chan time.Time
+		if c.boundary != nil {
+			boundary = c.boundary.C()
+		}
+		select {
+		case <-c.loopCtx.Done():
+			return
+		case ev, ok := <-sub.C:
+			if !ok {
+				c.stop(websocket.StatusInternalError, "event subscription ended")
+				return
+			}
+			c.handleEvent(ev)
+		case raw := <-c.inbound:
+			c.handleRequest(raw)
+		case <-c.flush.C:
+			c.flushAt = time.Time{}
+			if !c.onFlush() {
+				return
+			}
+		case <-boundary:
+			c.boundary = nil
+			if !c.evaluate(true) {
+				return
+			}
+		case <-recheck.C:
+			if !c.credentialsValid() {
+				return
+			}
+		}
+	}
+}
+
+// readLoop passes inbound text messages to the run loop.
+func (c *wsConn) readLoop(ctx context.Context) {
+	for {
+		typ, data, err := c.conn.Read(ctx)
+		if err != nil {
+			if websocket.CloseStatus(err) == -1 && c.loopCtx.Err() == nil {
+				slog.Debug("api: websocket read", "err", err)
+			}
+			c.stop(websocket.StatusNormalClosure, "connection closed")
+			return
+		}
+		if typ != websocket.MessageText {
+			c.stop(websocket.StatusUnsupportedData, "text messages only")
+			return
+		}
+		select {
+		case c.inbound <- data:
+		case <-c.loopCtx.Done():
+			return
+		}
+	}
+}
+
+// writeLoop sends queued messages; a client that does not take a message
+// within wsSlowConsumer is disconnected.
+func (c *wsConn) writeLoop(ctx context.Context) {
+	for {
+		select {
+		case <-c.loopCtx.Done():
+			return
+		case msg := <-c.out:
+			wctx, cancel := context.WithTimeout(ctx, wsSlowConsumer)
+			err := c.conn.Write(wctx, websocket.MessageText, msg)
+			cancel()
+			if err != nil {
+				c.stop(websocket.StatusPolicyViolation, "slow consumer")
+				return
+			}
+		}
+	}
+}
+
+func (c *wsConn) pingLoop(ctx context.Context) {
+	t := time.NewTicker(wsPingInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.loopCtx.Done():
+			return
+		case <-t.C:
+			pctx, cancel := context.WithTimeout(ctx, wsPingTimeout)
+			err := c.conn.Ping(pctx)
+			cancel()
+			if err != nil {
+				c.stop(websocket.StatusGoingAway, "ping timeout")
+				return
+			}
+		}
+	}
+}
+
+// credentialsValid checks that the session or token the connection was
+// opened with still holds (revoked sessions, deleted tokens, disabled
+// users); otherwise the connection is closed (1008).
+func (c *wsConn) credentialsValid() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var err error
+	switch {
+	case c.cookie != "":
+		_, _, _, err = c.s.deps.Identity.ValidateSession(ctx, c.cookie, c.s.sessionLifetime(ctx))
+		if errors.Is(err, identity.ErrSessionInvalid) {
+			c.stop(websocket.StatusPolicyViolation, "session ended")
+			return false
+		}
+	case c.bearer != "" && c.s.deps.Tokens != nil:
+		var info *authInfo
+		info, err = c.s.tokenAuth(ctx, c.bearer)
+		if err == nil && info == nil {
+			c.stop(websocket.StatusPolicyViolation, "token no longer valid")
+			return false
+		}
+	}
+	if err != nil {
+		slog.Error("api: websocket credential check failed", "err", err)
+		c.stop(websocket.StatusInternalError, "internal error")
+		return false
+	}
+	return true
+}
+
+// evaluate recomputes what the connection may see (through
+// devices.Registry, groups visible iff a member is) and re-arms the
+// boundary timer. Subscriptions to capabilities no longer visible are
+// dropped. If notify, a change of visibility or level is announced with
+// access_changed, changed visible devices with device_changed. It returns
+// false if the connection was closed.
+func (c *wsConn) evaluate(notify bool) bool {
+	c.reeval = false
+	if !c.credentialsValid() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	list, err := c.s.deps.Devices.ListVisible(ctx, c.actor)
+	if errors.Is(err, identity.ErrNotFound) {
+		c.stop(websocket.StatusPolicyViolation, "user deleted")
+		return false
+	}
+	if err != nil {
+		slog.Error("api: websocket access evaluation failed", "err", err)
+		c.stop(websocket.StatusInternalError, "internal error")
+		return false
+	}
+	vis := map[string]visibleCap{}
+	for _, d := range list {
+		for _, cp := range d.Capabilities {
+			vis[cp.ID] = visibleCap{deviceID: d.ID, level: cp.Level}
+		}
+	}
+	accessChanged := len(vis) != len(c.visible)
+	for id, v := range vis {
+		if old, ok := c.visible[id]; !ok || old != v {
+			accessChanged = true
+		}
+	}
+	devicesBefore := c.visibleDevices()
+	c.visible = vis
+	for id := range c.subs {
+		if _, ok := vis[id]; !ok {
+			delete(c.subs, id)
+			delete(c.pending, id)
+			delete(c.lastSent, id)
+		}
+	}
+	if notify {
+		if accessChanged {
+			c.sendControl(encode(map[string]string{"type": "access_changed"}))
+		}
+		devicesAfter := c.visibleDevices()
+		for id := range c.changed {
+			if devicesBefore[id] || devicesAfter[id] {
+				c.sendControl(encode(map[string]string{"type": "device_changed", "device_id": id}))
+			}
+		}
+	}
+	clear(c.changed)
+	c.armBoundary()
+	return true
+}
+
+func (c *wsConn) visibleDevices() map[string]bool {
+	out := map[string]bool{}
+	for _, v := range c.visible {
+		out[v.deviceID] = true
+	}
+	return out
+}
+
+// armBoundary sets the timer to the next instant a grant of the user
+// starts or ends (measured on the policy engine's clock).
+func (c *wsConn) armBoundary() {
+	if c.boundary != nil {
+		c.boundary.Stop()
+		c.boundary = nil
+	}
+	if c.actor.UserID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	at, ok := c.s.deps.Engine.NextBoundary(ctx, c.actor.UserID)
+	if !ok {
+		return
+	}
+	c.boundary = c.s.deps.NewTimer(max(at.Sub(c.s.deps.Engine.Now()), 0))
+}
+
+func (c *wsConn) handleEvent(ev events.Event) {
+	switch ev.Kind {
+	case events.KindState:
+		st, ok := ev.Payload.(devices.StateEvent)
+		if !ok || !c.subs[st.CapabilityID] {
+			return
+		}
+		if _, ok := c.visible[st.CapabilityID]; ok {
+			c.queueState(st)
+		}
+	case events.KindPolicyChanged:
+		c.scheduleReeval()
+	case events.KindDeviceChanged:
+		if what, ok := ev.Payload.(string); ok {
+			kind, id, _ := strings.Cut(what, ":")
+			switch kind {
+			case "device":
+				c.changed[id] = true
+			case "capability":
+				if v, ok := c.visible[id]; ok {
+					c.changed[v.deviceID] = true
+				}
+			}
+		}
+		c.scheduleReeval()
+	case events.KindHealth:
+		h, ok := ev.Payload.(devices.HealthEvent)
+		if !ok {
+			return
+		}
+		if _, ok := c.visible[h.CapabilityID]; ok {
+			c.sendControl(encode(map[string]any{"type": "health", "summary": map[string]string{
+				"problem": h.Problem, "capability_id": h.CapabilityID, "device_id": h.DeviceID}}))
+		}
+	}
+}
+
+// scheduleReeval re-evaluates access after wsCoalesce, once for a burst of
+// changes.
+func (c *wsConn) scheduleReeval() {
+	c.reeval = true
+	c.armFlush(wsCoalesce)
+}
+
+func (c *wsConn) handleRequest(raw []byte) {
+	var req wsInbound
+	if err := json.Unmarshal(raw, &req); err != nil {
+		c.sendControl(encode(map[string]any{"type": "error", "id": nil, "code": CodeInvalidInput}))
+		return
+	}
+	id := idOrNull(req.ID)
+	if (req.Type == "subscribe" || req.Type == "unsubscribe") && len(req.CapabilityIDs) > wsMaxSubscribe {
+		c.sendControl(encode(map[string]any{"type": "error", "id": id, "code": CodeInvalidInput}))
+		return
+	}
+	rejected := 0
+	switch req.Type {
+	case "subscribe":
+		for _, capID := range req.CapabilityIDs {
+			if _, ok := c.visible[capID]; ok {
+				c.subs[capID] = true
+			} else {
+				rejected++
+			}
+		}
+	case "unsubscribe":
+		for _, capID := range req.CapabilityIDs {
+			delete(c.subs, capID)
+			delete(c.pending, capID)
+			delete(c.lastSent, capID)
+		}
+	default:
+		c.sendControl(encode(map[string]any{"type": "error", "id": id, "code": CodeInvalidInput}))
+		return
+	}
+	c.sendControl(encode(map[string]any{"type": "ack", "id": id, "rejected": rejected}))
+}
+
+// queueState sends a state at once if the capability's last message is at
+// least wsCoalesce old, else keeps the latest state until then.
+func (c *wsConn) queueState(st devices.StateEvent) {
+	id := st.CapabilityID
+	now := time.Now()
+	last, sent := c.lastSent[id]
+	if _, waiting := c.pending[id]; !waiting && (!sent || now.Sub(last) >= wsCoalesce) && len(c.backlog) == 0 {
+		if c.trySend(encodeState(st)) {
+			c.lastSent[id] = now
+			return
+		}
+	}
+	c.pending[id] = st
+	due := wsCoalesce
+	if sent {
+		due = max(last.Add(wsCoalesce).Sub(now), 0)
+	}
+	c.armFlush(due)
+}
+
+// trySend queues msg for the writer without blocking.
+func (c *wsConn) trySend(msg []byte) bool {
+	select {
+	case c.out <- msg:
+		c.fullSince = time.Time{}
+		return true
+	default:
+		if c.fullSince.IsZero() {
+			c.fullSince = time.Now()
+		}
+		return false
+	}
+}
+
+// sendControl queues a non-state message, keeping the order of such
+// messages when the queue is full.
+func (c *wsConn) sendControl(msg []byte) {
+	if len(c.backlog) == 0 && c.trySend(msg) {
+		return
+	}
+	if len(c.backlog) >= wsBacklog {
+		c.stop(websocket.StatusPolicyViolation, "slow consumer")
+		return
+	}
+	c.backlog = append(c.backlog, msg)
+	c.armFlush(wsCoalesce)
+}
+
+// armFlush makes the flush timer fire within d.
+func (c *wsConn) armFlush(d time.Duration) {
+	at := time.Now().Add(d)
+	if !c.flushAt.IsZero() && !c.flushAt.After(at) {
+		return
+	}
+	c.flushAt = at
+	c.flush.Reset(d)
+}
+
+// onFlush re-evaluates access if due, sends the backlog and the coalesced
+// states that are due, and disconnects a client whose queue has stayed
+// full too long. It returns false if the connection was closed.
+func (c *wsConn) onFlush() bool {
+	if c.reeval && !c.evaluate(true) {
+		return false
+	}
+	for len(c.backlog) > 0 && c.trySend(c.backlog[0]) {
+		c.backlog = c.backlog[1:]
+	}
+	now := time.Now()
+	next := time.Duration(-1)
+	for id, st := range c.pending {
+		due := c.lastSent[id].Add(wsCoalesce).Sub(now)
+		if due <= 0 && len(c.backlog) == 0 && c.trySend(encodeState(st)) {
+			delete(c.pending, id)
+			c.lastSent[id] = now
+			continue
+		}
+		if due <= 0 {
+			due = wsCoalesce // queue full: try again
+		}
+		if next < 0 || due < next {
+			next = due
+		}
+	}
+	if !c.fullSince.IsZero() {
+		if now.Sub(c.fullSince) > wsSlowConsumer {
+			c.stop(websocket.StatusPolicyViolation, "slow consumer")
+			return false
+		}
+		if next < 0 || wsCoalesce < next {
+			next = wsCoalesce
+		}
+	}
+	if len(c.backlog) > 0 && (next < 0 || wsCoalesce < next) {
+		next = wsCoalesce
+	}
+	if next >= 0 {
+		c.armFlush(next)
+	}
+	return true
+}
