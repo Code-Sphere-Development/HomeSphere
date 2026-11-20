@@ -1,0 +1,417 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"smarthome/internal/dashboards"
+	"smarthome/internal/identity"
+)
+
+// Dashboards (Spec 7.13). Admins create, change and delete dashboards and
+// set who may open them; users read what they may open and set their own
+// navigation and start dashboard (sessions only, never tokens).
+
+type dashboardView struct {
+	ID            string    `json:"id"`
+	Slug          string    `json:"slug"`
+	Title         string    `json:"title"`
+	Icon          string    `json:"icon"`
+	NavIcon       *string   `json:"nav_icon"`
+	ShowInSidebar bool      `json:"show_in_sidebar"`
+	Position      int       `json:"position"`
+	Template      *string   `json:"template"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+func viewDashboard(d dashboards.Dashboard) dashboardView {
+	v := dashboardView{ID: d.ID, Slug: d.Slug, Title: d.Title, Icon: d.Icon, ShowInSidebar: d.ShowInSidebar,
+		Position: d.Position, CreatedAt: d.CreatedAt}
+	if d.NavIcon != "" {
+		v.NavIcon = &d.NavIcon
+	}
+	if d.Template != "" {
+		v.Template = &d.Template
+	}
+	return v
+}
+
+type accessEntryView struct {
+	UserID  string `json:"user_id,omitempty"`
+	RoleID  string `json:"role_id,omitempty"`
+	Allowed bool   `json:"allowed"`
+}
+
+func viewAccess(list []dashboards.AccessEntry) []accessEntryView {
+	out := make([]accessEntryView, 0, len(list))
+	for _, e := range list {
+		out = append(out, accessEntryView{UserID: e.UserID, RoleID: e.RoleID, Allowed: e.Allowed})
+	}
+	return out
+}
+
+func (s *server) dashboardError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, dashboards.ErrNotFound):
+		notFound(w, r)
+	case errors.Is(err, dashboards.ErrInvalid):
+		invalidInput(w, "invalid dashboard data")
+	case errors.Is(err, dashboards.ErrConflict):
+		writeError(w, http.StatusConflict, CodeConflict, "slug or template already in use")
+	default:
+		internalError(w, r, err)
+	}
+}
+
+// Users.
+
+type navItemView struct {
+	DashboardID string `json:"dashboard_id"`
+	Slug        string `json:"slug"`
+	Title       string `json:"title"`
+	Icon        string `json:"icon"`
+	NavIcon     string `json:"nav_icon"`
+	Visible     bool   `json:"visible"`
+	Position    int    `json:"position"`
+}
+
+type navigationView struct {
+	Items            []navItemView `json:"items"`
+	StartDashboardID *string       `json:"start_dashboard_id"`
+}
+
+func viewNavigation(n dashboards.Navigation) navigationView {
+	v := navigationView{Items: make([]navItemView, 0, len(n.Items))}
+	for _, it := range n.Items {
+		v.Items = append(v.Items, navItemView{DashboardID: it.DashboardID, Slug: it.Slug, Title: it.Title, Icon: it.Icon,
+			NavIcon: it.NavIcon, Visible: it.Visible, Position: it.Position})
+	}
+	if n.StartDashboardID != "" {
+		v.StartDashboardID = &n.StartDashboardID
+	}
+	return v
+}
+
+// listDashboards returns the dashboards the caller may open, in the order of
+// their navigation (on the session's client, if any), hidden ones included.
+func (s *server) listDashboards(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	a := authFrom(ctx)
+	nav, err := s.deps.Dashboards.Navigation(ctx, a.actor.Subject, currentClientID(a))
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	all, err := s.deps.Dashboards.List(ctx)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	byID := make(map[string]dashboards.Dashboard, len(all))
+	for _, d := range all {
+		byID[d.ID] = d
+	}
+	type item struct {
+		dashboardView
+		Visible bool `json:"visible"`
+	}
+	out := struct {
+		Dashboards []item `json:"dashboards"`
+	}{Dashboards: make([]item, 0, len(nav.Items))}
+	for _, it := range nav.Items {
+		out.Dashboards = append(out.Dashboards, item{viewDashboard(byID[it.DashboardID]), it.Visible})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// clientFormFactor is the form factor of the session's client if it is fixed.
+func (s *server) clientFormFactor(r *http.Request) dashboards.FormFactor {
+	a := authFrom(r.Context())
+	if id := currentClientID(a); id != "" {
+		if c, err := s.deps.Identity.GetClient(r.Context(), id); err == nil {
+			if ff, ok := dashboards.ParseFormFactor(c.FormFactorOverride); ok {
+				return ff
+			}
+		}
+	}
+	return dashboards.FFDesktop
+}
+
+// getDashboard returns a dashboard with its layout for ?form_factor=
+// (default: the client's fixed form factor, else desktop). A dashboard the
+// caller may not open does not exist (404).
+func (s *server) getDashboard(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	d, err := s.deps.Dashboards.GetBySlug(ctx, chi.URLParam(r, "slug"))
+	if err != nil && !errors.Is(err, dashboards.ErrNotFound) {
+		internalError(w, r, err)
+		return
+	}
+	if err != nil || !s.deps.Dashboards.CanOpen(ctx, dashboards.KindDashboard, d.ID, ActorFrom(ctx).Subject) {
+		notFound(w, r)
+		return
+	}
+	ff := s.clientFormFactor(r)
+	if q := r.URL.Query().Get("form_factor"); q != "" {
+		var ok bool
+		if ff, ok = dashboards.ParseFormFactor(q); !ok {
+			invalidInput(w, "invalid form_factor")
+			return
+		}
+	}
+	visible, ok := s.visibleDevices(w, r)
+	if !ok {
+		return
+	}
+	layout, err := s.deps.Dashboards.LayoutFor(ctx, d, visible, ff)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Dashboard dashboardView     `json:"dashboard"`
+		Layout    dashboards.Layout `json:"layout"`
+	}{viewDashboard(d), layout})
+}
+
+// ownClient checks a client_id of a request: "" is allowed (the user's own
+// settings), else the client must be an active client of the user.
+func (s *server) ownClient(w http.ResponseWriter, r *http.Request, clientID string) bool {
+	if clientID == "" {
+		return true
+	}
+	c, err := s.deps.Identity.GetClient(r.Context(), clientID)
+	if err == nil && (c.UserID != authFrom(r.Context()).user.ID || c.Revoked) {
+		err = identity.ErrNotFound
+	}
+	if err != nil {
+		clientError(w, r, err)
+		return false
+	}
+	return true
+}
+
+func (s *server) writeNavigation(w http.ResponseWriter, r *http.Request, clientID string) {
+	a := authFrom(r.Context())
+	nav, err := s.deps.Dashboards.Navigation(r.Context(), a.actor.Subject, clientID)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, viewNavigation(nav))
+}
+
+// getNavigation resolves the navigation for ?client_id= (without it: the
+// user's own settings only).
+func (s *server) getNavigation(w http.ResponseWriter, r *http.Request) {
+	clientID := r.URL.Query().Get("client_id")
+	if !s.ownClient(w, r, clientID) {
+		return
+	}
+	s.writeNavigation(w, r, clientID)
+}
+
+func (s *server) putNavigation(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ClientID *string `json:"client_id"`
+		Items    []struct {
+			DashboardID string `json:"dashboard_id"`
+			Visible     *bool  `json:"visible"`
+			Position    *int   `json:"position"`
+		} `json:"items"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	clientID := ""
+	if req.ClientID != nil {
+		clientID = *req.ClientID
+	}
+	if !s.ownClient(w, r, clientID) {
+		return
+	}
+	items := make([]dashboards.NavPref, 0, len(req.Items))
+	for _, it := range req.Items {
+		items = append(items, dashboards.NavPref{DashboardID: it.DashboardID, Visible: it.Visible, Position: it.Position})
+	}
+	if err := s.deps.Dashboards.SetNavPrefs(r.Context(), authFrom(r.Context()).actor.Subject, clientID, items); err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	s.writeNavigation(w, r, clientID)
+}
+
+func (s *server) putStart(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ClientID    *string `json:"client_id"`
+		DashboardID *string `json:"dashboard_id"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	clientID, dashID := "", ""
+	if req.ClientID != nil {
+		clientID = *req.ClientID
+	}
+	if req.DashboardID != nil {
+		dashID = *req.DashboardID
+	}
+	if !s.ownClient(w, r, clientID) {
+		return
+	}
+	if err := s.deps.Dashboards.SetStart(r.Context(), authFrom(r.Context()).actor.Subject, clientID, dashID); err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	s.writeNavigation(w, r, clientID)
+}
+
+// Admin.
+
+type templateView struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Icon      string `json:"icon"`
+	Available bool   `json:"available"`
+	Exists    bool   `json:"exists"`
+}
+
+// listDashboardTemplates offers every template in specification order,
+// deleted ones included.
+func (s *server) listDashboardTemplates(w http.ResponseWriter, r *http.Request) {
+	list, err := s.deps.Dashboards.Templates(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	out := struct {
+		Templates []templateView `json:"templates"`
+	}{Templates: make([]templateView, 0, len(list))}
+	for _, t := range list {
+		out.Templates = append(out.Templates, templateView{ID: t.ID, Title: t.Title, Icon: t.Icon, Available: t.Available, Exists: t.Exists})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) adminListDashboards(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	list, err := s.deps.Dashboards.List(ctx)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	type item struct {
+		dashboardView
+		Access []accessEntryView `json:"access"`
+	}
+	out := struct {
+		Dashboards []item `json:"dashboards"`
+	}{Dashboards: make([]item, 0, len(list))}
+	for _, d := range list { // standard order
+		acc, err := s.deps.Dashboards.Access(ctx, dashboards.KindDashboard, d.ID)
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		out.Dashboards = append(out.Dashboards, item{viewDashboard(d), viewAccess(acc)})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) adminCreateDashboard(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Title         string `json:"title"`
+		Icon          string `json:"icon"`
+		NavIcon       string `json:"nav_icon"`
+		ShowInSidebar *bool  `json:"show_in_sidebar"`
+		Position      int    `json:"position"`
+		Slug          string `json:"slug"`
+		Template      string `json:"template"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	show := true
+	if req.ShowInSidebar != nil {
+		show = *req.ShowInSidebar
+	}
+	d, err := s.deps.Dashboards.Create(r.Context(), dashboards.NewDashboard{Title: req.Title, Icon: req.Icon, NavIcon: req.NavIcon,
+		ShowInSidebar: show, Position: req.Position, Slug: req.Slug, Template: req.Template})
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "dashboard.create", "dashboard", d.ID, d.Title, map[string]any{"slug": d.Slug, "template": d.Template})
+	writeJSON(w, http.StatusCreated, viewDashboard(d))
+}
+
+func (s *server) adminPatchDashboard(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Title         *string `json:"title"`
+		Icon          *string `json:"icon"`
+		NavIcon       *string `json:"nav_icon"`
+		ShowInSidebar *bool   `json:"show_in_sidebar"`
+		Position      *int    `json:"position"`
+		Slug          *string `json:"slug"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	id := chi.URLParam(r, "id")
+	before, err := s.deps.Dashboards.Get(r.Context(), id)
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	d, err := s.deps.Dashboards.Update(r.Context(), id, dashboards.Patch{Title: req.Title, Icon: req.Icon, NavIcon: req.NavIcon,
+		ShowInSidebar: req.ShowInSidebar, Position: req.Position, Slug: req.Slug})
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "dashboard.update", "dashboard", d.ID, d.Title,
+		map[string]any{"before": viewDashboard(before), "after": viewDashboard(d)})
+	writeJSON(w, http.StatusOK, viewDashboard(d))
+}
+
+func (s *server) adminDeleteDashboard(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	d, err := s.deps.Dashboards.Get(r.Context(), id)
+	if err == nil {
+		err = s.deps.Dashboards.Delete(r.Context(), id)
+	}
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "dashboard.delete", "dashboard", d.ID, d.Title, map[string]any{"slug": d.Slug, "template": d.Template})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) adminPutDashboardAccess(w http.ResponseWriter, r *http.Request) {
+	var req []accessEntryView
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	id := chi.URLParam(r, "id")
+	d, err := s.deps.Dashboards.Get(r.Context(), id)
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	entries := make([]dashboards.AccessEntry, 0, len(req))
+	for _, e := range req {
+		entries = append(entries, dashboards.AccessEntry{UserID: e.UserID, RoleID: e.RoleID, Allowed: e.Allowed})
+	}
+	if err := s.deps.Dashboards.SetAccess(r.Context(), dashboards.KindDashboard, id, entries); err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "dashboard.access", "dashboard", d.ID, d.Title, map[string]any{"access": viewAccess(entries)})
+	writeJSON(w, http.StatusOK, struct {
+		Access []accessEntryView `json:"access"`
+	}{viewAccess(entries)})
+}

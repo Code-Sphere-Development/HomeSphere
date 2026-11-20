@@ -17,6 +17,7 @@ import (
 
 	"smarthome/internal/api"
 	"smarthome/internal/audit"
+	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/identity"
@@ -53,17 +54,18 @@ type Config struct {
 type App struct {
 	cfg Config
 
-	db       *store.DB
-	bus      *events.Bus
-	settings *settings.Service
-	identity *identity.Service
-	grants   *policy.Store
-	engine   *policy.Engine
-	devices  *devices.Registry
-	audit    *audit.Log
-	host     *plugins.Host
-	api      *api.Server
-	handler  http.Handler
+	db         *store.DB
+	bus        *events.Bus
+	settings   *settings.Service
+	identity   *identity.Service
+	grants     *policy.Store
+	engine     *policy.Engine
+	devices    *devices.Registry
+	dashboards *dashboards.Service
+	audit      *audit.Log
+	host       *plugins.Host
+	api        *api.Server
+	handler    http.Handler
 
 	shutdownHooks []func() // see OnShutdown
 
@@ -111,6 +113,12 @@ func New(cfg Config) (*App, error) {
 	a.grants = policy.NewStore(db, a.bus)
 	a.engine = policy.NewEngine(a.grants, policy.NewIdentityLookup(a.identity), nil)
 	a.devices = devices.NewRegistry(db, a.bus, a.engine, a.grants)
+	a.dashboards = dashboards.New(db)
+	a.devices.OnDeviceMerged(a.dashboards.HandleDeviceMerged)
+	if err := a.dashboards.EnsureDefaults(context.Background()); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("app: default dashboards: %w", err)
+	}
 	a.audit = audit.New(db)
 	a.audit.UseSettings(a.settings)
 	a.host = plugins.NewHost(plugins.HostConfig{
@@ -132,15 +140,16 @@ func New(cfg Config) (*App, error) {
 		PINFailureHook: a.pinFailed,
 	})
 	srv := api.NewServer(api.Deps{
-		Identity: a.identity,
-		Settings: a.settings,
-		Audit:    a.audit,
-		Bus:      a.bus,
-		Grants:   a.grants,
-		Engine:   a.engine,
-		Devices:  a.devices,
-		Plugins:  a.host,
-		Tokens:   policy.NewIdentityTokens(a.identity),
+		Identity:   a.identity,
+		Settings:   a.settings,
+		Audit:      a.audit,
+		Bus:        a.bus,
+		Grants:     a.grants,
+		Engine:     a.engine,
+		Devices:    a.devices,
+		Dashboards: a.dashboards,
+		Plugins:    a.host,
+		Tokens:     policy.NewIdentityTokens(a.identity),
 	})
 	a.handler, a.api = srv, srv
 	return a, nil

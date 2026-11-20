@@ -174,14 +174,22 @@ func (s *Service) RevokeClient(ctx context.Context, userID, id string) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE clients SET revoked = 1, trusted_at = NULL, trust_hash = NULL WHERE id = ?`, id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE client_id = ?`, id)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE client_id = ?`, id); err != nil {
+			return err
+		}
+		// The client row stays (revoked), so the foreign key cascade of the
+		// per-client navigation settings does not fire.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM nav_prefs WHERE client_id = ?`, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM start_prefs WHERE client_id = ?`, id)
 		return err
 	})
 }
 
-// CopyClientSettings copies the per-client settings (currently the form
-// factor override; navigation and start dashboard follow with dashboards)
-// from one client of the user to another. Name and identity stay.
+// CopyClientSettings copies the per-client settings (form factor override,
+// navigation and start dashboard) from one client of the user to another,
+// replacing the target's. Name and identity stay.
 func (s *Service) CopyClientSettings(ctx context.Context, userID, fromID, toID string) error {
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		from, err := s.ownClient(ctx, tx, userID, fromID)
@@ -191,9 +199,29 @@ func (s *Service) CopyClientSettings(ctx context.Context, userID, fromID, toID s
 		if _, err := s.ownClient(ctx, tx, userID, toID); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE clients SET form_factor_override = NULLIF(?, '') WHERE id = ?`,
-			from.FormFactorOverride, toID)
-		return err
+		if _, err = tx.ExecContext(ctx, `UPDATE clients SET form_factor_override = NULLIF(?, '') WHERE id = ?`,
+			from.FormFactorOverride, toID); err != nil {
+			return err
+		}
+		if fromID == toID {
+			return nil
+		}
+		for _, st := range []struct {
+			q    string
+			args []any
+		}{
+			{`DELETE FROM nav_prefs WHERE client_id = ?`, []any{toID}},
+			{`DELETE FROM start_prefs WHERE client_id = ?`, []any{toID}},
+			{`INSERT INTO nav_prefs(user_id, client_id, dashboard_id, visible, position)
+				SELECT user_id, ?, dashboard_id, visible, position FROM nav_prefs WHERE client_id = ?`, []any{toID, fromID}},
+			{`INSERT INTO start_prefs(user_id, client_id, dashboard_id)
+				SELECT user_id, ?, dashboard_id FROM start_prefs WHERE client_id = ?`, []any{toID, fromID}},
+		} {
+			if _, err := tx.ExecContext(ctx, st.q, st.args...); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

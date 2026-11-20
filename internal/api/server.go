@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"smarthome/internal/audit"
+	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/identity"
@@ -112,8 +113,10 @@ type Deps struct {
 	Grants   *policy.Store
 	Engine   *policy.Engine
 	Devices  *devices.Registry
-	Plugins  PluginHost
-	Tokens   TokenAuthenticator
+	// Dashboards is required by the dashboard endpoints.
+	Dashboards *dashboards.Service
+	Plugins    PluginHost
+	Tokens     TokenAuthenticator
 	// Now is the clock of the sign-in rate limit; nil means time.Now.
 	Now func() time.Time
 	// NewTimer creates the WebSocket timers that fire when a grant of the
@@ -206,6 +209,9 @@ func (s *server) apiRouter() http.Handler {
 			r.Patch("/me/clients/{id}", s.patchMyClient)
 			r.Delete("/me/clients/{id}", s.revokeMyClient)
 			r.Post("/me/clients/{id}/copy-settings-to/{target}", s.copyClientSettings)
+			r.Get("/me/navigation", s.getNavigation)
+			r.Put("/me/navigation", s.putNavigation)
+			r.Put("/me/start", s.putStart)
 		})
 		// Devices, plugin UI and the WebSocket: sessions and tokens, every
 		// access decided by devices.Registry.
@@ -219,6 +225,10 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/plugins/{id}/assets/*", s.pluginAsset)
 		r.Head("/plugins/{id}/assets/*", s.pluginAsset)
 		r.Get("/ws", s.serveWS)
+		// Dashboards: sessions and tokens may read what they may open.
+		r.Get("/dashboards", s.listDashboards)
+		r.With(requireAdmin).Get("/dashboards/templates", s.listDashboardTemplates)
+		r.Get("/dashboards/{slug}", s.getDashboard)
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(requireAdmin)
 			s.adminRoutes(r)
@@ -271,6 +281,11 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Post("/groups", s.adminCreateGroup)
 	r.Patch("/groups/{id}", s.adminPatchGroup)
 	r.Delete("/groups/{id}", s.adminDeleteGroup)
+	r.Get("/dashboards", s.adminListDashboards)
+	r.Post("/dashboards", s.adminCreateDashboard)
+	r.Patch("/dashboards/{id}", s.adminPatchDashboard)
+	r.Delete("/dashboards/{id}", s.adminDeleteDashboard)
+	r.Put("/dashboards/{id}/access", s.adminPutDashboardAccess)
 	r.Get("/audit", s.adminListAudit)
 	r.Get("/settings", s.adminGetSettings)
 	r.Patch("/settings", s.adminPatchSettings)
