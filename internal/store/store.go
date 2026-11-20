@@ -64,3 +64,23 @@ func (d *DB) Tx(ctx context.Context, fn func(*sql.Tx) error) (err error) {
 	}
 	return tx.Commit()
 }
+
+// OpenReadOnly opens the SQLite file at path read-only and immutable: no
+// lock, no WAL or shared-memory file is created and nothing is written. It
+// is for files no one else writes (backups being checked); the file must
+// not change while it is open.
+func OpenReadOnly(path string) (*DB, error) {
+	q := url.Values{}
+	q.Set("mode", "ro")
+	q.Set("immutable", "1")
+	u := url.URL{Scheme: "file", Opaque: (&url.URL{Path: path}).EscapedPath(), RawQuery: q.Encode()}
+	sqlDB, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, fmt.Errorf("store: open %s: %w", path, err)
+	}
+	if err := sqlDB.Ping(); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("store: ping %s: %w", path, err)
+	}
+	return &DB{sqlDB}, nil
+}

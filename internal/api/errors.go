@@ -33,6 +33,8 @@ const (
 	CodePluginError          = "plugin_error"
 	CodeTimeout              = "timeout"
 	CodeInvalidUpstream      = "invalid_upstream"
+	CodeInvalidBackup        = "invalid_backup"
+	CodeTooLarge             = "too_large"
 	CodeInternal             = "internal"
 )
 

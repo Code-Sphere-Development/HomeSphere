@@ -605,3 +605,36 @@ func TestServeFailureMarksUnavailable(t *testing.T) {
 	waitFor(t, "failed", func() bool { return e.status(t, "fake").Status == StatusFailed })
 	e.waitReported(t, "fake", "cap1", devices.AvailUnavailable, `{"on":true}`)
 }
+
+// TestReloadStored: an enabled flag written to the database directly (the
+// configuration import) is applied by ReloadStored.
+func TestReloadStored(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "fake", builtin: true})
+	e.start(t)
+	ctx := context.Background()
+	e.waitReady(t, "fake")
+	if _, err := e.db.Exec(`UPDATE plugins SET enabled = 0 WHERE id = 'fake'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.host.ReloadStored(ctx, "fake"); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.status(t, "fake"); s.Enabled || s.Status != StatusDisabled {
+		t.Fatalf("after disabling import: %+v", s)
+	}
+	if _, err := e.db.Exec(`UPDATE plugins SET enabled = 1 WHERE id = 'fake'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.host.ReloadStored(ctx, "fake"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitReady(t, "fake")
+	// Unchanged and enabled: the configuration is sent again (no error).
+	if err := e.host.ReloadStored(ctx, "fake"); err != nil {
+		t.Fatal(err)
+	}
+	// Without a manifest there is nothing to apply.
+	if err := e.host.ReloadStored(ctx, "not-installed"); err != nil {
+		t.Fatal(err)
+	}
+}

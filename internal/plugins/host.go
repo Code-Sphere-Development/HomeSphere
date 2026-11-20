@@ -296,16 +296,56 @@ func (h *Host) setEnabled(ctx context.Context, id string, enabled bool) error {
 		b2i(enabled), store.FormatTime(h.now()), id); err != nil {
 		return err
 	}
+	h.applyEnabled(p, enabled)
+	return nil
+}
+
+// applyEnabled starts or stops the plugin's supervisor (caller holds
+// ctlMu).
+func (h *Host) applyEnabled(p *plugin, enabled bool) {
 	h.mu.Lock()
 	p.enabled = enabled
 	h.mu.Unlock()
 	if enabled {
 		h.startSupervisor(p)
-		return nil
+		return
 	}
 	h.stopSupervisor(p)
 	h.markUnavailable(p) // also if it never connected
 	h.setStatus(p, StatusDisabled)
+}
+
+// ReloadStored applies the stored enabled flag and configuration of a
+// plugin after they were written to the database directly (configuration
+// import): it starts or stops the plugin, or sends a running plugin its
+// configuration again. A plugin without a manifest is skipped (its row is
+// used once it is installed).
+func (h *Host) ReloadStored(ctx context.Context, id string) error {
+	h.ctlMu.Lock()
+	defer h.ctlMu.Unlock()
+	p := h.plugin(id)
+	if p == nil {
+		return nil
+	}
+	var enabled bool
+	if err := h.cfg.DB.QueryRowContext(ctx, `SELECT enabled FROM plugins WHERE id = ?`, id).Scan(&enabled); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	was := p.enabled
+	h.mu.Unlock()
+	if enabled != was {
+		h.applyEnabled(p, enabled)
+		return nil
+	}
+	if !enabled {
+		return nil
+	}
+	cfg, err := h.pluginConfig(ctx, id)
+	if err != nil {
+		return err
+	}
+	h.notifyConfig(ctx, p, string(cfg))
 	return nil
 }
 

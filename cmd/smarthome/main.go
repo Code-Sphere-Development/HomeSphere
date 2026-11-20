@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 
 	"smarthome/internal/app"
+	"smarthome/internal/backup"
 	"smarthome/internal/paths"
 )
 
@@ -23,13 +25,34 @@ func main() {
 	}
 	switch os.Args[1] {
 	case "serve":
-		if err := serve(os.Args[2:]); err != nil {
+		err := serve(os.Args[2:])
+		if errors.Is(err, app.ErrRestart) {
+			// A restore was staged: the restart policy starts the core
+			// again, which applies it.
+			os.Exit(backup.ExitRestart)
+		}
+		if err != nil {
 			slog.Error("serve failed", "err", err)
 			os.Exit(1)
 		}
 	case "unlock":
 		if err := unlock(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "unlock failed:", err)
+			os.Exit(1)
+		}
+	case "restore":
+		if err := restore(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "restore failed:", err)
+			os.Exit(1)
+		}
+	case "export":
+		if err := export(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "export failed:", err)
+			os.Exit(1)
+		}
+	case "import":
+		if err := importConfig(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "import failed:", err)
 			os.Exit(1)
 		}
 	case "launcher":
@@ -46,6 +69,9 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: smarthome serve [--data-dir DIR] [--listen ADDR] [--plugin-dir DIR]... [--dev]")
 	fmt.Fprintln(os.Stderr, "       smarthome unlock [--data-dir DIR] USERNAME (lift an account lock, e.g. of the last admin)")
+	fmt.Fprintln(os.Stderr, "       smarthome restore [--data-dir DIR] FILE (check a backup and restore it at the next start)")
+	fmt.Fprintln(os.Stderr, "       smarthome export [--data-dir DIR] DIR (write the configuration as YAML, without secrets)")
+	fmt.Fprintln(os.Stderr, "       smarthome import [--data-dir DIR] [--dry-run] DIR (apply exported YAML; stop the server first)")
 	fmt.Fprintln(os.Stderr, "       smarthome launcher (started by serve; not for direct use)")
 }
 
@@ -58,15 +84,10 @@ func unlock(args []string) error {
 		usage()
 		return err
 	}
-	data, err := filepath.Abs(dataDir)
+	layout, err := offlineLayout(dataDir, true)
 	if err != nil {
 		return err
 	}
-	layout := paths.New(data)
-	if err := checkDBOwner(layout.DB()); err != nil {
-		return err
-	}
-	syscall.Umask(0o077)
 	if err := app.Unlock(context.Background(), layout, username); err != nil {
 		return err
 	}
@@ -75,25 +96,126 @@ func unlock(args []string) error {
 }
 
 // parseUnlockArgs reads "[--data-dir DIR] USERNAME" with the flag before
-// or after the username (the flag package stops at the first non-flag).
+// or after the username.
 func parseUnlockArgs(args []string) (dataDir, username string, err error) {
-	fs := flag.NewFlagSet("unlock", flag.ContinueOnError)
+	dataDir, username, _, err = parseOfflineArgs("unlock", args, false)
+	return dataDir, username, err
+}
+
+// parseOfflineArgs reads "[--data-dir DIR] [--dry-run] ARG" of an offline
+// command, flags before or after the argument (the flag package stops at
+// the first non-flag); --dry-run only if allowDryRun.
+func parseOfflineArgs(cmd string, args []string, allowDryRun bool) (dataDir, arg string, dryRun bool, err error) {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	dir := fs.String("data-dir", "./data", "data directory")
+	var dry *bool
+	if allowDryRun {
+		dry = fs.Bool("dry-run", false, "only show the changes")
+	}
 	if err := fs.Parse(args); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	if fs.NArg() == 0 {
-		return "", "", fmt.Errorf("username required")
+		return "", "", false, fmt.Errorf("%s: argument required", cmd)
 	}
-	username = fs.Arg(0)
+	arg = fs.Arg(0)
 	if err := fs.Parse(fs.Args()[1:]); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	if fs.NArg() != 0 {
-		return "", "", fmt.Errorf("exactly one username required")
+		return "", "", false, fmt.Errorf("%s: exactly one argument required", cmd)
 	}
-	return *dir, username, nil
+	return *dir, arg, dry != nil && *dry, nil
+}
+
+// offlineLayout resolves the data directory of an offline command and
+// checks that it runs as the user owning the database (or, without one,
+// core/), so that files it creates stay readable for the core.
+func offlineLayout(dataDir string, needDB bool) (paths.Layout, error) {
+	data, err := filepath.Abs(dataDir)
+	if err != nil {
+		return paths.Layout{}, err
+	}
+	layout := paths.New(data)
+	if needDB {
+		err = checkDBOwner(layout.DB())
+	} else {
+		err = checkOwnDir(layout.Core())
+	}
+	if err != nil {
+		return paths.Layout{}, err
+	}
+	syscall.Umask(0o077)
+	return layout, nil
+}
+
+// restore checks a backup file and stages it; the server applies it at
+// its next start (a running one keeps running until restarted).
+func restore(args []string) error {
+	dataDir, file, _, err := parseOfflineArgs("restore", args, false)
+	if err != nil {
+		usage()
+		return err
+	}
+	layout, err := offlineLayout(dataDir, false)
+	if err != nil {
+		return err
+	}
+	if err := app.StageRestore(layout, file); err != nil {
+		return err
+	}
+	fmt.Printf("backup %s staged; it is restored at the next start of the server (the current database is kept in %s)\n",
+		file, layout.Backups())
+	return nil
+}
+
+// export writes the configuration as YAML files into a directory.
+func export(args []string) error {
+	dataDir, dir, _, err := parseOfflineArgs("export", args, false)
+	if err != nil {
+		usage()
+		return err
+	}
+	layout, err := offlineLayout(dataDir, true)
+	if err != nil {
+		return err
+	}
+	if err := app.Export(context.Background(), layout, dir); err != nil {
+		return err
+	}
+	fmt.Printf("configuration exported to %s\n", dir)
+	return nil
+}
+
+// importConfig applies exported YAML files and prints the changes.
+func importConfig(args []string) error {
+	dataDir, dir, dryRun, err := parseOfflineArgs("import", args, true)
+	if err != nil {
+		usage()
+		return err
+	}
+	layout, err := offlineLayout(dataDir, true)
+	if err != nil {
+		return err
+	}
+	changes, err := app.Import(context.Background(), layout, dir, dryRun)
+	if err != nil {
+		return err
+	}
+	for _, c := range changes {
+		if c.Action != backup.ActionUnchanged {
+			fmt.Printf("%-9s %-10s %s\n", c.Action, c.Kind, c.ID)
+		}
+	}
+	n := backup.Summarize(changes)
+	verb := "applied"
+	if dryRun {
+		verb = "dry run, nothing applied"
+	}
+	fmt.Printf("%d created, %d updated, %d unchanged (%s)\n",
+		n[backup.ActionCreate], n[backup.ActionUpdate], n[backup.ActionUnchanged], verb)
+	return nil
 }
 
 func serve(args []string) error {

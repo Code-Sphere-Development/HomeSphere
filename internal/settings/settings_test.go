@@ -121,3 +121,40 @@ func TestConcurrentGetSet(t *testing.T) {
 		}
 	}
 }
+
+func TestStoredAndInputValueAndReload(t *testing.T) {
+	db := newDB(t)
+	s := New(db)
+	s.Register("timeout", 5*time.Minute, MinDuration(time.Minute))
+	s.Register("count", 3, MinInt(1))
+	ctx := context.Background()
+	if d, _ := s.GetDuration(ctx, "timeout"); d != 5*time.Minute {
+		t.Fatalf("default %v", d) // cached now
+	}
+	stored, err := s.StoredValue("timeout", []byte(`"30m"`))
+	if err != nil || string(stored) != "1800000000000" {
+		t.Fatalf("StoredValue = %s %v", stored, err)
+	}
+	if _, err := s.StoredValue("timeout", []byte(`"1s"`)); !errors.Is(err, ErrInvalidValue) {
+		t.Fatalf("too short: %v", err)
+	}
+	if _, err := s.StoredValue("nope", []byte(`1`)); !errors.Is(err, ErrUnknownKey) {
+		t.Fatalf("unknown: %v", err)
+	}
+	if in, err := s.InputValue("timeout", stored); err != nil || string(in) != `"30m"` {
+		t.Fatalf("InputValue = %s %v", in, err)
+	}
+	if in, err := s.InputValue("count", []byte(`7`)); err != nil || string(in) != `7` {
+		t.Fatalf("InputValue int = %s %v", in, err)
+	}
+	if _, err := db.Exec(`INSERT INTO settings VALUES ('timeout', ?)`, string(stored)); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := s.GetDuration(ctx, "timeout"); d != 5*time.Minute {
+		t.Fatalf("cache bypassed: %v", d)
+	}
+	s.Reload()
+	if d, _ := s.GetDuration(ctx, "timeout"); d != 30*time.Minute {
+		t.Fatalf("after Reload: %v", d)
+	}
+}

@@ -137,3 +137,27 @@ func TestParseUnlockArgsBothOrders(t *testing.T) {
 		}
 	}
 }
+
+func TestParseOfflineArgsAnyOrder(t *testing.T) {
+	for _, args := range [][]string{
+		{"--data-dir", "/srv/data", "--dry-run", "/tmp/cfg"},
+		{"/tmp/cfg", "--dry-run", "--data-dir", "/srv/data"},
+		{"--dry-run", "/tmp/cfg", "--data-dir=/srv/data"},
+	} {
+		dir, arg, dry, err := parseOfflineArgs("import", args, true)
+		if err != nil || dir != "/srv/data" || arg != "/tmp/cfg" || !dry {
+			t.Errorf("%v: %q %q %v %v", args, dir, arg, dry, err)
+		}
+	}
+	if dir, arg, dry, err := parseOfflineArgs("export", []string{"/tmp/out"}, false); err != nil || dir != "./data" || arg != "/tmp/out" || dry {
+		t.Errorf("defaults: %q %q %v %v", dir, arg, dry, err)
+	}
+	for _, args := range [][]string{{}, {"a", "b"}, {"--nope", "a"}} {
+		if _, _, _, err := parseOfflineArgs("import", args, true); err == nil {
+			t.Errorf("%v accepted", args)
+		}
+	}
+	if _, _, _, err := parseOfflineArgs("export", []string{"--dry-run", "/tmp/out"}, false); err == nil {
+		t.Error("--dry-run accepted by export")
+	}
+}

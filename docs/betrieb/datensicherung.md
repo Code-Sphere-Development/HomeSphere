@@ -1,0 +1,65 @@
+# Datensicherung, Wiederherstellung, Export/Import
+
+## Sicherungen
+
+- Eine Sicherung ist eine vollständige, konsistente Kopie der Datenbank (`VACUUM INTO`, auch während der Kern schreibt):
+  `<data>/core/backups/smarthome-YYYYMMDD-HHMMSS.db` (Zeit in UTC). Plugin-Konfigurationen sind enthalten.
+- Zeitplan über Einstellungen (ohne Neustart änderbar):
+  - `backup_schedule` – Uhrzeit der täglichen Sicherung, Ortszeit, `"HH:MM"` (Standard `"03:30"`); leer = aus.
+  - `backup_keep` – so viele Sicherungen bleiben erhalten (Standard 7, mindestens 1). Gilt auch für manuelle Sicherungen;
+    `pre-restore-*`-Kopien werden nie automatisch gelöscht.
+  - `backup_target_dir` – optional, absoluter Pfad eines eingehängten Ziels (NAS); jede geplante Sicherung wird dorthin
+    kopiert, dort gilt dieselbe Anzahl. Das Verzeichnis muss für den Kern-Benutzer (UID 10000) beschreibbar sein.
+- Fehlschläge erscheinen in der Gesundheitsübersicht: `backup_failed` (Sicherung), `backup_target_failed` (Kopie ins Ziel),
+  `backup_old` (letzte Sicherung älter als 48 h).
+- API (nur Admins): `GET /api/v1/admin/backups` (neueste zuerst), `POST /api/v1/admin/backups` (sofort),
+  `GET /api/v1/admin/backups/{name}/download`, `DELETE /api/v1/admin/backups/{name}`.
+
+## Wiederherstellungsschlüssel
+
+`secret.key` wird **nicht** mitgesichert. Ohne ihn sind die verschlüsselten Geheimnisse einer Sicherung (Plugin-Passwörter,
+TOTP-Geheimnisse) auf einer anderen Installation nicht lesbar. Den Schlüssel einmal abrufen und getrennt von den Sicherungen
+aufbewahren: `POST /api/v1/admin/recovery-key` mit `{"password": "…"}` (erneute Passworteingabe, gedrosselt wie die Anmeldung,
+protokolliert). Die Antwort enthält den Schlüssel Base64-kodiert.
+
+## Wiederherstellen
+
+1. Über die API: `POST /api/v1/admin/backups/{name}/restore` oder Upload `POST /api/v1/admin/backups/upload`
+   (Datei als Request-Body, höchstens 1 GiB). Per Kommandozeile: `smarthome restore [--data-dir DIR] DATEI`.
+2. Die Datei wird geprüft (SQLite, `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, Schema nicht neuer als die laufende
+   Version) und als `<data>/core/restore-pending.db` bereitgelegt.
+3. Über die API beendet sich der Kern danach mit Exit-Code 75; die Restart-Policy des Containers startet ihn neu. Beim Start
+   wird die aktuelle Datenbank als `backups/pre-restore-*.db` behalten, dann ersetzt; die Migrationen bringen eine ältere
+   Sicherung auf den aktuellen Stand. Eine beim Start ungültige Datei wird als `restore-pending.db.rejected` beiseitegelegt,
+   die bisherige Datenbank bleibt.
+
+### Sicherung auf einer anderen Installation
+
+Vor dem ersten Start mit der wiederhergestellten Datenbank den Wiederherstellungsschlüssel als `secret.key` ablegen:
+
+```sh
+echo '<schlüssel>' | base64 -d > /data/core/secret.key
+chown 10000:10000 /data/core/secret.key && chmod 600 /data/core/secret.key
+```
+
+Ohne passenden Schlüssel startet der Kern trotzdem und meldet das Problem `secrets_unreadable`; die betroffenen Geheimnisse
+(Plugin-Passwörter, 2FA) müssen dann neu eingegeben werden.
+
+## Export/Import der Konfiguration
+
+- Export als YAML, eine Datei je Bereich: `settings.yaml`, `roles.yaml`, `areas.yaml`, `devices.yaml`, `groups.yaml`,
+  `users.yaml`, `grants.yaml`, `dashboards.yaml`, `plugins.yaml`. Sortiert nach ID, damit Git-Diffs klein bleiben.
+  Ohne Geheimnisse (keine Passwort-/PIN-/TOTP-Daten, keine Token-, Einladungs- oder Vertrauens-Hashes; geheime Plugin-Felder
+  als `null`), ohne Historie und Audit-Log.
+- `GET /api/v1/admin/export` liefert ein ZIP; `smarthome export [--data-dir DIR] VERZEICHNIS` schreibt die Dateien.
+- Import: `POST /api/v1/admin/import[?dry_run=true]` mit dem ZIP als Body; `smarthome import [--data-dir DIR] [--dry-run]
+  VERZEICHNIS` (Server vorher stoppen – ein laufender Server übernimmt Einstellungen und Plugin-Konfiguration erst nach einem
+  Neustart). Der Trockenlauf liefert die Änderungsliste `{kind, id, action: create|update|unchanged}`.
+- Regeln des Imports:
+  - Anlegen oder Aktualisieren nach ID in **einer** Transaktion; ist etwas ungültig (unbekannte Rolle, unbekannter Raum oder
+    unbekanntes Gerät, …), wird nichts übernommen. Gelöscht wird nichts.
+  - Anmeldedaten bleiben unberührt: bestehende Benutzer behalten Passwort, PIN und 2FA; neue Benutzer werden **deaktiviert**
+    und ohne Passwort angelegt – ein Admin setzt ein Passwort und aktiviert sie.
+  - Das eigene Admin- oder Deaktiviert-Kennzeichen kann der importierende Admin per Import nicht ändern (keine
+    Selbstaussperrung); ein Import, nach dem es keinen aktiven Admin mehr gäbe, wird abgelehnt.
+  - Geheime Plugin-Felder (`null` im Export) behalten ihren gespeicherten Wert.

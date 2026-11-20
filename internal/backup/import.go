@@ -1,0 +1,916 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+
+	"smarthome/internal/identity"
+	"smarthome/internal/ids"
+	"smarthome/internal/settings"
+	"smarthome/internal/store"
+)
+
+// ErrInvalidImport wraps every error caused by the imported files
+// (syntax, unknown fields, unknown references, refused changes); nothing
+// is applied then.
+var ErrInvalidImport = errors.New("backup: invalid import")
+
+// Actions of a Change.
+const (
+	ActionCreate    = "create"
+	ActionUpdate    = "update"
+	ActionUnchanged = "unchanged"
+)
+
+// Change is what an import does (or, in a dry run, would do) to one
+// entity of the files. Kind is setting, role, area, device, group, user,
+// grant, dashboard or plugin; ID is the entity's ID (the key of a
+// setting).
+type Change struct {
+	Kind   string `json:"kind"`
+	ID     string `json:"id"`
+	Action string `json:"action"`
+}
+
+// Summarize counts changes per action.
+func Summarize(changes []Change) map[string]int {
+	n := map[string]int{ActionCreate: 0, ActionUpdate: 0, ActionUnchanged: 0}
+	for _, c := range changes {
+		n[c.Action]++
+	}
+	return n
+}
+
+// ImportOptions control an import.
+type ImportOptions struct {
+	// DryRun computes the changes without applying them.
+	DryRun bool
+	// ActorUserID is the administrator importing (empty for the CLI): the
+	// import may not change their own admin or disabled flag, so they
+	// cannot lock themselves out.
+	ActorUserID string
+}
+
+// Import applies an export: every entity of the files is created or
+// updated by its ID, all in one transaction – if anything is invalid,
+// nothing is applied. Nothing is deleted. Rules:
+//
+//   - References (roles of users, areas of devices, grant subjects and
+//     targets, group members, access list entries) must exist after the
+//     import, else ErrInvalidImport.
+//   - Credentials are never touched: existing users keep password, PIN
+//     and second factor; new users are created disabled and without a
+//     password (an administrator sets one and enables them).
+//   - The importing administrator's own admin and disabled flags cannot
+//     change, and an import may not leave no active administrator.
+//   - Secret plugin fields (null in the export) keep their stored value.
+//   - Lists that belong to an entity (roles of a user, members of a group,
+//     layouts and access list of a dashboard) are replaced; plugin sources
+//     and manual assignments of devices are added or moved.
+//
+// The result lists every entity of the files with its action.
+func (s *Service) Import(ctx context.Context, b Bundle, opts ImportOptions) ([]Change, error) {
+	in, err := parseBundle(b)
+	if err != nil {
+		return nil, err
+	}
+	if in.Settings != nil && s.cfg.Settings == nil {
+		return nil, errors.New("backup: importing settings needs the settings registry")
+	}
+	tx, err := s.cfg.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	before, err := load(ctx, tx, s.cfg.Settings)
+	if err != nil {
+		return nil, err
+	}
+	im := &importer{ctx: ctx, tx: tx, st: s.cfg.Settings, now: store.FormatTime(s.cfg.Now()), opts: opts}
+	if err := im.apply(in); err != nil {
+		return nil, err
+	}
+	after, err := load(ctx, tx, s.cfg.Settings)
+	if err != nil {
+		return nil, err
+	}
+	changes, err := diff(in, before, after)
+	if err != nil {
+		return nil, err
+	}
+	if opts.DryRun {
+		return changes, nil // rolled back
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if s.cfg.OnImported != nil {
+		s.cfg.OnImported(ctx, changes)
+	}
+	return changes, nil
+}
+
+// input is the parsed files; a nil field means the file was not there.
+type input struct {
+	Settings   map[string]any
+	Roles      []Role
+	Areas      []Area
+	Devices    []Device
+	Groups     []Device
+	Users      []User
+	Grants     []Grant
+	Dashboards []Dashboard
+	Plugins    []Plugin
+}
+
+func parseBundle(b Bundle) (*input, error) {
+	in := &input{}
+	targets := map[string]any{
+		"settings.yaml": &in.Settings, "roles.yaml": &in.Roles, "areas.yaml": &in.Areas, "devices.yaml": &in.Devices,
+		"groups.yaml": &in.Groups, "users.yaml": &in.Users, "grants.yaml": &in.Grants, "dashboards.yaml": &in.Dashboards,
+		"plugins.yaml": &in.Plugins,
+	}
+	known := 0
+	for name, raw := range b {
+		dst, ok := targets[name]
+		if !ok {
+			return nil, fmt.Errorf("%w: unknown file %s", ErrInvalidImport, name)
+		}
+		known++
+		dec := yaml.NewDecoder(bytes.NewReader(raw))
+		dec.KnownFields(true)
+		err := dec.Decode(dst)
+		if errors.Is(err, io.EOF) {
+			err = nil // empty file
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %v", ErrInvalidImport, name, err)
+		}
+		// Mark the file as present even if it is an empty list.
+		switch v := dst.(type) {
+		case *map[string]any:
+			if *v == nil {
+				*v = map[string]any{}
+			}
+		default:
+			rv := reflect.ValueOf(dst).Elem()
+			if rv.IsNil() {
+				rv.Set(reflect.MakeSlice(rv.Type(), 0, 0))
+			}
+		}
+	}
+	if known == 0 {
+		return nil, fmt.Errorf("%w: no export files", ErrInvalidImport)
+	}
+	return in, nil
+}
+
+// importer applies an input within one transaction.
+type importer struct {
+	ctx  context.Context
+	tx   *sql.Tx
+	st   *settings.Service
+	now  string
+	opts ImportOptions
+}
+
+func invalid(kind, id, format string, args ...any) error {
+	return fmt.Errorf("%w: %s %q: %s", ErrInvalidImport, kind, id, fmt.Sprintf(format, args...))
+}
+
+// exec runs a statement; constraint violations (duplicate names, slugs,
+// …) are errors of the input.
+func (im *importer) exec(kind, id, query string, args ...any) error {
+	_, err := im.tx.ExecContext(im.ctx, query, args...)
+	if err != nil && strings.Contains(err.Error(), "constraint failed") {
+		return invalid(kind, id, "%v", err)
+	}
+	if err != nil {
+		return fmt.Errorf("backup: import %s %s: %w", kind, id, err)
+	}
+	return nil
+}
+
+func (im *importer) exists(table, id string) (bool, error) {
+	var n int
+	err := im.tx.QueryRowContext(im.ctx, `SELECT COUNT(*) FROM `+table+` WHERE id = ?`, id).Scan(&n)
+	return n > 0, err
+}
+
+// mustExist fails with ErrInvalidImport if table has no row id.
+func (im *importer) mustExist(kind, id, what, table, ref string) error {
+	ok, err := im.exists(table, ref)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return invalid(kind, id, "unknown %s %q", what, ref)
+	}
+	return nil
+}
+
+// uniqueIDs fails if an ID is empty or appears twice in one file.
+func uniqueIDs[T any](kind string, list []T, id func(T) string) error {
+	seen := map[string]bool{}
+	for _, x := range list {
+		v := id(x)
+		if v == "" {
+			return invalid(kind, "", "id required")
+		}
+		if seen[v] {
+			return invalid(kind, v, "appears twice")
+		}
+		seen[v] = true
+	}
+	return nil
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// encodeJSON stores a value decoded from YAML as JSON (def for nil).
+func encodeJSON(kind, id, field string, v any, def string) (string, error) {
+	if v == nil {
+		return def, nil
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "", invalid(kind, id, "%s: %v", field, err)
+	}
+	return string(raw), nil
+}
+
+func (im *importer) apply(in *input) error {
+	steps := []func(*input) error{
+		im.settings, im.roles, im.areas, im.devices, im.users, im.grants, im.dashboards, im.plugins,
+	}
+	for _, step := range steps {
+		if err := step(in); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (im *importer) settings(in *input) error {
+	for _, key := range slices.Sorted(maps.Keys(in.Settings)) {
+		raw, err := json.Marshal(in.Settings[key])
+		if err != nil {
+			return invalid("setting", key, "%v", err)
+		}
+		stored, err := im.st.StoredValue(key, raw)
+		if err != nil {
+			return invalid("setting", key, "%v", err)
+		}
+		if err := im.exec("setting", key, `INSERT INTO settings (key, value) VALUES (?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, string(stored)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (im *importer) roles(in *input) error {
+	if err := uniqueIDs("role", in.Roles, func(r Role) string { return r.ID }); err != nil {
+		return err
+	}
+	for _, r := range in.Roles {
+		if strings.TrimSpace(r.Name) == "" {
+			return invalid("role", r.ID, "name required")
+		}
+		if err := im.exec("role", r.ID, `INSERT INTO roles (id, name, require_2fa, created_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET name = excluded.name, require_2fa = excluded.require_2fa`,
+			r.ID, r.Name, b2i(r.Require2FA), im.now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (im *importer) areas(in *input) error {
+	if err := uniqueIDs("area", in.Areas, func(a Area) string { return a.ID }); err != nil {
+		return err
+	}
+	for _, a := range in.Areas {
+		if strings.TrimSpace(a.Name) == "" {
+			return invalid("area", a.ID, "name required")
+		}
+		if err := im.exec("area", a.ID, `INSERT INTO areas (id, name, position, created_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position`,
+			a.ID, a.Name, a.Position, im.now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// securityTypes must always be security relevant (migration 0006).
+var securityTypes = map[string]bool{"lock": true, "alarm": true, "camera": true}
+
+// devices imports devices.yaml and groups.yaml: devices and capabilities
+// first, then the group members (which may point at any capability).
+func (im *importer) devices(in *input) error {
+	all := slices.Concat(in.Devices, in.Groups)
+	if err := uniqueIDs("device", all, func(d Device) string { return d.ID }); err != nil {
+		return err
+	}
+	var caps []Capability
+	for _, d := range all {
+		caps = append(caps, d.Capabilities...)
+	}
+	if err := uniqueIDs("capability", caps, func(c Capability) string { return c.ID }); err != nil {
+		return err
+	}
+	for _, d := range in.Devices {
+		if err := im.device(d, false); err != nil {
+			return err
+		}
+	}
+	for _, g := range in.Groups {
+		if err := im.device(g, true); err != nil {
+			return err
+		}
+	}
+	for _, g := range in.Groups {
+		if err := im.members(g); err != nil {
+			return err
+		}
+	}
+	if len(in.Groups) > 0 {
+		return im.checkGroupCycles()
+	}
+	return nil
+}
+
+func (im *importer) device(d Device, group bool) error {
+	kind := "device"
+	if group {
+		kind = "group"
+	}
+	if strings.TrimSpace(d.Name) == "" {
+		return invalid(kind, d.ID, "name required")
+	}
+	var wasGroup bool
+	err := im.tx.QueryRowContext(im.ctx, `SELECT is_group FROM devices WHERE id = ?`, d.ID).Scan(&wasGroup)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return err
+	case wasGroup != group:
+		return invalid(kind, d.ID, "exists as a %s", map[bool]string{true: "group", false: "device"}[wasGroup])
+	}
+	if d.AreaID != nil {
+		if err := im.mustExist(kind, d.ID, "area", "areas", *d.AreaID); err != nil {
+			return err
+		}
+	}
+	if err := im.exec(kind, d.ID, `INSERT INTO devices (id, name, area_id, manufacturer, model, category, is_group,
+		area_from_import, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET name = excluded.name, area_id = excluded.area_id, manufacturer = excluded.manufacturer,
+		model = excluded.model, category = excluded.category, area_from_import = excluded.area_from_import`,
+		d.ID, d.Name, d.AreaID, d.Manufacturer, d.Model, d.Category, b2i(group), b2i(d.AreaFromImport), im.now); err != nil {
+		return err
+	}
+	for _, c := range d.Capabilities {
+		if err := im.capability(kind, d.ID, c, group); err != nil {
+			return err
+		}
+	}
+	for _, p := range d.PluginDevices {
+		if p.PluginID == "" || p.ExternalDeviceID == "" {
+			return invalid(kind, d.ID, "plugin device needs plugin_id and external_device_id")
+		}
+		if err := im.exec(kind, d.ID, `INSERT INTO plugin_devices (plugin_id, external_device_id, device_id) VALUES (?, ?, ?)
+			ON CONFLICT(plugin_id, external_device_id) DO UPDATE SET device_id = excluded.device_id`,
+			p.PluginID, p.ExternalDeviceID, d.ID); err != nil {
+			return err
+		}
+	}
+	for _, m := range d.ManualAssignments {
+		if m.PluginID == "" || m.ExternalCapabilityID == "" {
+			return invalid(kind, d.ID, "manual assignment needs plugin_id and external_capability_id")
+		}
+		if err := im.exec(kind, d.ID, `INSERT INTO manual_assignments (plugin_id, external_capability_id, device_id) VALUES (?, ?, ?)
+			ON CONFLICT(plugin_id, external_capability_id) DO UPDATE SET device_id = excluded.device_id`,
+			m.PluginID, m.ExternalCapabilityID, d.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (im *importer) capability(kind, deviceID string, c Capability, group bool) error {
+	if c.Key == "" || c.Type == "" {
+		return invalid("capability", c.ID, "key and type required (device %s)", deviceID)
+	}
+	if securityTypes[c.Type] && !c.SecurityRelevant {
+		return invalid("capability", c.ID, "a %s is always security relevant", c.Type)
+	}
+	if !group && len(c.Members) > 0 {
+		return invalid("capability", c.ID, "only group capabilities have members")
+	}
+	var oldType string
+	err := im.tx.QueryRowContext(im.ctx, `SELECT type FROM capabilities WHERE id = ?`, c.ID).Scan(&oldType)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return err
+	case oldType != c.Type && !(group && lightOrSwitch(oldType) && lightOrSwitch(c.Type)):
+		return invalid("capability", c.ID, "type %s cannot change to %s", oldType, c.Type)
+	}
+	ow, err := encodeJSON("capability", c.ID, "offline_windows", c.OfflineWindows, "[]")
+	if err != nil {
+		return err
+	}
+	attrs, err := encodeJSON("capability", c.ID, "attributes", c.Attributes, "{}")
+	if err != nil {
+		return err
+	}
+	if err := im.exec("capability", c.ID, `INSERT INTO capabilities (id, device_id, key, name, type, display_override,
+		security_relevant, confirms_state, require_pin, expected_offline, offline_windows, stale_after_seconds, attributes, position)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET device_id = excluded.device_id, key = excluded.key, name = excluded.name,
+		type = excluded.type, display_override = excluded.display_override, security_relevant = excluded.security_relevant,
+		confirms_state = excluded.confirms_state, require_pin = excluded.require_pin, expected_offline = excluded.expected_offline,
+		offline_windows = excluded.offline_windows, stale_after_seconds = excluded.stale_after_seconds,
+		attributes = excluded.attributes, position = excluded.position`,
+		c.ID, deviceID, c.Key, c.Name, c.Type, c.DisplayOverride, b2i(c.SecurityRelevant), b2i(c.ConfirmsState),
+		b2i(c.RequirePIN), b2i(c.ExpectedOffline), ow, c.StaleAfterSeconds, attrs, c.Position); err != nil {
+		return err
+	}
+	// The registry expects a state row for every capability.
+	if err := im.exec("capability", c.ID, `INSERT OR IGNORE INTO capability_state (capability_id) VALUES (?)`, c.ID); err != nil {
+		return err
+	}
+	for _, src := range c.Sources {
+		if src.PluginID == "" || src.ExternalCapabilityID == "" {
+			return invalid("capability", c.ID, "source needs plugin_id and external_capability_id")
+		}
+		if err := im.exec("capability", c.ID, `INSERT INTO capability_sources (capability_id, plugin_id, external_device_id,
+			external_capability_id) VALUES (?, ?, ?, ?)
+			ON CONFLICT(plugin_id, external_capability_id) DO UPDATE SET capability_id = excluded.capability_id,
+			external_device_id = excluded.external_device_id`,
+			c.ID, src.PluginID, src.ExternalDeviceID, src.ExternalCapabilityID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func lightOrSwitch(t string) bool { return t == "light" || t == "switch" }
+
+// members replaces the member lists of a group's capabilities.
+func (im *importer) members(g Device) error {
+	for _, c := range g.Capabilities {
+		if err := im.exec("group", g.ID, `DELETE FROM group_members WHERE group_capability_id = ?`, c.ID); err != nil {
+			return err
+		}
+		for i, m := range c.Members {
+			if err := im.mustExist("group", g.ID, "member capability", "capabilities", m); err != nil {
+				return err
+			}
+			if m == c.ID {
+				return invalid("group", g.ID, "a group cannot be its own member")
+			}
+			if err := im.exec("group", g.ID, `INSERT INTO group_members (group_capability_id, member_capability_id, position)
+				VALUES (?, ?, ?)`, c.ID, m, i); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkGroupCycles refuses groups that contain themselves through other
+// groups.
+func (im *importer) checkGroupCycles() error {
+	edges := map[string][]string{}
+	err := scanAll(im.ctx, im.tx, func(r *sql.Rows) error {
+		var g, m string
+		if err := r.Scan(&g, &m); err != nil {
+			return err
+		}
+		edges[g] = append(edges[g], m)
+		return nil
+	}, `SELECT group_capability_id, member_capability_id FROM group_members ORDER BY group_capability_id, position`)
+	if err != nil {
+		return err
+	}
+	const (
+		visiting = 1
+		done     = 2
+	)
+	state := map[string]int{}
+	var visit func(string) bool
+	visit = func(n string) bool {
+		switch state[n] {
+		case visiting:
+			return false
+		case done:
+			return true
+		}
+		state[n] = visiting
+		for _, m := range edges[n] {
+			if !visit(m) {
+				return false
+			}
+		}
+		state[n] = done
+		return true
+	}
+	for _, g := range slices.Sorted(maps.Keys(edges)) {
+		if !visit(g) {
+			return invalid("group", g, "groups contain each other (cycle)")
+		}
+	}
+	return nil
+}
+
+func activeAdmins(ctx context.Context, tx *sql.Tx) (int, error) {
+	var n int
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE is_admin = 1 AND disabled = 0 AND kind = 'person'`).Scan(&n)
+	return n, err
+}
+
+func (im *importer) users(in *input) error {
+	if err := uniqueIDs("user", in.Users, func(u User) string { return u.ID }); err != nil {
+		return err
+	}
+	if len(in.Users) == 0 {
+		return nil
+	}
+	adminsBefore, err := activeAdmins(im.ctx, im.tx)
+	if err != nil {
+		return err
+	}
+	for _, u := range in.Users {
+		if err := im.user(u); err != nil {
+			return err
+		}
+	}
+	if adminsBefore > 0 {
+		n, err := activeAdmins(im.ctx, im.tx)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("%w: the import would leave no active administrator", ErrInvalidImport)
+		}
+	}
+	return nil
+}
+
+func (im *importer) user(u User) error {
+	switch {
+	case strings.TrimSpace(u.Username) == "":
+		return invalid("user", u.ID, "username required")
+	case u.Kind != identity.KindPerson && u.Kind != identity.KindService:
+		return invalid("user", u.ID, "kind must be person or service")
+	case !identity.ValidLocale(u.Locale):
+		return invalid("user", u.ID, "unsupported locale %q", u.Locale)
+	}
+	var (
+		kind              string
+		isAdmin, disabled bool
+	)
+	err := im.tx.QueryRowContext(im.ctx, `SELECT kind, is_admin, disabled FROM users WHERE id = ?`, u.ID).
+		Scan(&kind, &isAdmin, &disabled)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		// New: disabled and without credentials until an administrator
+		// sets a password and enables the account.
+		if err := im.exec("user", u.ID, `INSERT INTO users (id, username, display_name, kind, locale, is_admin, disabled, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, 1, ?)`, u.ID, u.Username, u.DisplayName, u.Kind, u.Locale, b2i(u.IsAdmin), im.now); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	default:
+		if kind != u.Kind {
+			return invalid("user", u.ID, "kind %s cannot change to %s", kind, u.Kind)
+		}
+		if u.ID == im.opts.ActorUserID && (isAdmin != u.IsAdmin || disabled != u.Disabled) {
+			return invalid("user", u.ID, "you cannot change your own admin or disabled flag by import")
+		}
+		// Credentials (password, PIN, TOTP) stay as they are.
+		if err := im.exec("user", u.ID, `UPDATE users SET username = ?, display_name = ?, locale = ?, is_admin = ?, disabled = ?
+			WHERE id = ?`, u.Username, u.DisplayName, u.Locale, b2i(u.IsAdmin), b2i(u.Disabled), u.ID); err != nil {
+			return err
+		}
+	}
+	if err := im.exec("user", u.ID, `DELETE FROM user_roles WHERE user_id = ?`, u.ID); err != nil {
+		return err
+	}
+	for _, r := range u.Roles {
+		if err := im.mustExist("user", u.ID, "role", "roles", r); err != nil {
+			return err
+		}
+		if err := im.exec("user", u.ID, `INSERT OR IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?)`, u.ID, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// grantTargets maps a grant target kind to the table of its targets.
+var grantTargets = map[string]string{"area": "areas", "device": "devices", "capability": "capabilities"}
+
+func (im *importer) grants(in *input) error {
+	if err := uniqueIDs("grant", in.Grants, func(g Grant) string { return g.ID }); err != nil {
+		return err
+	}
+	for _, g := range in.Grants {
+		if err := im.grant(g); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (im *importer) grant(g Grant) error {
+	switch {
+	case (g.UserID == "") == (g.RoleID == ""):
+		return invalid("grant", g.ID, "exactly one of user_id and role_id required")
+	case g.Level < 0 || g.Level > 2:
+		return invalid("grant", g.ID, "level must be 0, 1 or 2")
+	}
+	if g.UserID != "" {
+		if err := im.mustExist("grant", g.ID, "user", "users", g.UserID); err != nil {
+			return err
+		}
+	} else if err := im.mustExist("grant", g.ID, "role", "roles", g.RoleID); err != nil {
+		return err
+	}
+	if g.TargetKind == "all" {
+		if g.TargetID != "" {
+			return invalid("grant", g.ID, "target all has no target_id")
+		}
+	} else {
+		table, ok := grantTargets[g.TargetKind]
+		if !ok {
+			return invalid("grant", g.ID, "unknown target_kind %q", g.TargetKind)
+		}
+		if err := im.mustExist("grant", g.ID, g.TargetKind, table, g.TargetID); err != nil {
+			return err
+		}
+	}
+	from, err := grantTime(g.ID, "valid_from", g.ValidFrom)
+	if err != nil {
+		return err
+	}
+	until, err := grantTime(g.ID, "valid_until", g.ValidUntil)
+	if err != nil {
+		return err
+	}
+	if from != nil && until != nil && *from >= *until {
+		return invalid("grant", g.ID, "valid_from must be before valid_until")
+	}
+	return im.exec("grant", g.ID, `INSERT INTO grants (id, user_id, role_id, target_kind, target_id, level, valid_from, valid_until, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET user_id = excluded.user_id, role_id = excluded.role_id, target_kind = excluded.target_kind,
+		target_id = excluded.target_id, level = excluded.level, valid_from = excluded.valid_from, valid_until = excluded.valid_until`,
+		g.ID, nullIfEmpty(g.UserID), nullIfEmpty(g.RoleID), g.TargetKind, g.TargetID, g.Level, from, until, im.now)
+}
+
+// grantTime normalizes a grant time to the stored layout (text order is
+// time order).
+func grantTime(id, field string, v *string) (*string, error) {
+	if v == nil {
+		return nil, nil
+	}
+	t, err := store.ParseTime(*v)
+	if err != nil {
+		return nil, invalid("grant", id, "%s: want an RFC 3339 time", field)
+	}
+	s := store.FormatTime(t)
+	return &s, nil
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// formFactors are the layouts a dashboard can have.
+var formFactors = map[string]bool{"phone": true, "tablet": true, "desktop": true}
+
+func (im *importer) dashboards(in *input) error {
+	if err := uniqueIDs("dashboard", in.Dashboards, func(d Dashboard) string { return d.ID }); err != nil {
+		return err
+	}
+	for _, d := range in.Dashboards {
+		if err := im.dashboard(d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (im *importer) dashboard(d Dashboard) error {
+	if strings.TrimSpace(d.Slug) == "" || strings.TrimSpace(d.Title) == "" {
+		return invalid("dashboard", d.ID, "slug and title required")
+	}
+	if err := im.exec("dashboard", d.ID, `INSERT INTO dashboards (id, slug, title, icon, nav_icon, show_in_sidebar, position, template, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET slug = excluded.slug, title = excluded.title, icon = excluded.icon, nav_icon = excluded.nav_icon,
+		show_in_sidebar = excluded.show_in_sidebar, position = excluded.position, template = excluded.template`,
+		d.ID, d.Slug, d.Title, d.Icon, d.NavIcon, b2i(d.ShowInSidebar), d.Position, d.Template, im.now); err != nil {
+		return err
+	}
+	if err := im.exec("dashboard", d.ID, `DELETE FROM dashboard_layouts WHERE dashboard_id = ?`, d.ID); err != nil {
+		return err
+	}
+	for _, ff := range slices.Sorted(maps.Keys(d.Layouts)) {
+		if !formFactors[ff] {
+			return invalid("dashboard", d.ID, "unknown form factor %q", ff)
+		}
+		if _, ok := d.Layouts[ff].(map[string]any); !ok {
+			return invalid("dashboard", d.ID, "layout %s must be an object", ff)
+		}
+		raw, err := encodeJSON("dashboard", d.ID, "layout "+ff, d.Layouts[ff], "{}")
+		if err != nil {
+			return err
+		}
+		if err := im.exec("dashboard", d.ID, `INSERT INTO dashboard_layouts (dashboard_id, form_factor, layout_json) VALUES (?, ?, ?)`,
+			d.ID, ff, raw); err != nil {
+			return err
+		}
+	}
+	if err := im.exec("dashboard", d.ID, `DELETE FROM access_entries WHERE resource_kind = 'dashboard' AND resource_id = ?`, d.ID); err != nil {
+		return err
+	}
+	for _, a := range d.Access {
+		if (a.UserID == "") == (a.RoleID == "") {
+			return invalid("dashboard", d.ID, "access entry needs exactly one of user_id and role_id")
+		}
+		if a.UserID != "" {
+			if err := im.mustExist("dashboard", d.ID, "user", "users", a.UserID); err != nil {
+				return err
+			}
+		} else if err := im.mustExist("dashboard", d.ID, "role", "roles", a.RoleID); err != nil {
+			return err
+		}
+		if err := im.exec("dashboard", d.ID, `INSERT INTO access_entries (id, resource_kind, resource_id, user_id, role_id, allowed)
+			VALUES (?, 'dashboard', ?, ?, ?, ?)`, ids.New(), d.ID, nullIfEmpty(a.UserID), nullIfEmpty(a.RoleID), b2i(a.Allowed)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (im *importer) plugins(in *input) error {
+	if err := uniqueIDs("plugin", in.Plugins, func(p Plugin) string { return p.ID }); err != nil {
+		return err
+	}
+	for _, p := range in.Plugins {
+		if err := im.plugin(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (im *importer) plugin(p Plugin) error {
+	cfg := map[string]any{}
+	if p.Config != nil {
+		m, ok := p.Config.(map[string]any)
+		if !ok {
+			return invalid("plugin", p.ID, "config must be an object")
+		}
+		cfg = m
+	}
+	// A null where a secret is stored is the export's placeholder for it:
+	// the stored secret stays (secret_fields is never written here).
+	var secRaw string
+	err := im.tx.QueryRowContext(im.ctx, `SELECT secret_fields FROM plugins WHERE id = ?`, p.ID).Scan(&secRaw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if secRaw != "" {
+		var sec map[string]string
+		if err := json.Unmarshal([]byte(secRaw), &sec); err != nil {
+			return fmt.Errorf("backup: plugin %s secret fields: %w", p.ID, err)
+		}
+		for ptr := range sec {
+			deleteNullAt(cfg, ptr)
+		}
+	}
+	raw, err := encodeJSON("plugin", p.ID, "config", cfg, "{}")
+	if err != nil {
+		return err
+	}
+	return im.exec("plugin", p.ID, `INSERT INTO plugins (id, enabled, config_json, updated_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, config_json = excluded.config_json, updated_at = excluded.updated_at
+		WHERE plugins.enabled IS NOT excluded.enabled OR plugins.config_json IS NOT excluded.config_json`,
+		p.ID, b2i(p.Enabled), raw, im.now)
+}
+
+// entities maps kind → ID → YAML of each entity of c, for comparison.
+func entities(c *config) (map[string]map[string][]byte, error) {
+	out := map[string]map[string][]byte{}
+	add := func(kind, id string, v any) error {
+		raw, err := yaml.Marshal(v)
+		if err != nil {
+			return err
+		}
+		if out[kind] == nil {
+			out[kind] = map[string][]byte{}
+		}
+		out[kind][id] = raw
+		return nil
+	}
+	var errs []error
+	for k, v := range c.Settings {
+		errs = append(errs, add("setting", k, v))
+	}
+	for _, x := range c.Roles {
+		errs = append(errs, add("role", x.ID, x))
+	}
+	for _, x := range c.Areas {
+		errs = append(errs, add("area", x.ID, x))
+	}
+	for _, x := range c.Devices {
+		errs = append(errs, add("device", x.ID, x))
+	}
+	for _, x := range c.Groups {
+		errs = append(errs, add("group", x.ID, x))
+	}
+	for _, x := range c.Users {
+		errs = append(errs, add("user", x.ID, x))
+	}
+	for _, x := range c.Grants {
+		errs = append(errs, add("grant", x.ID, x))
+	}
+	for _, x := range c.Dashboards {
+		errs = append(errs, add("dashboard", x.ID, x))
+	}
+	for _, x := range c.Plugins {
+		errs = append(errs, add("plugin", x.ID, x))
+	}
+	return out, errors.Join(errs...)
+}
+
+// diff lists every entity of in with what the import did to it, in file
+// order and by ID.
+func diff(in *input, before, after *config) ([]Change, error) {
+	b, err := entities(before)
+	if err != nil {
+		return nil, err
+	}
+	a, err := entities(after)
+	if err != nil {
+		return nil, err
+	}
+	var out []Change
+	addAll := func(kind string, idList []string) {
+		slices.Sort(idList)
+		for _, id := range idList {
+			old, existed := b[kind][id]
+			action := ActionUnchanged
+			switch {
+			case !existed:
+				action = ActionCreate
+			case !bytes.Equal(old, a[kind][id]):
+				action = ActionUpdate
+			}
+			out = append(out, Change{Kind: kind, ID: id, Action: action})
+		}
+	}
+	idsOf := func(n int, id func(int) string) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = id(i)
+		}
+		return out
+	}
+	addAll("setting", slices.Collect(maps.Keys(in.Settings)))
+	addAll("role", idsOf(len(in.Roles), func(i int) string { return in.Roles[i].ID }))
+	addAll("area", idsOf(len(in.Areas), func(i int) string { return in.Areas[i].ID }))
+	addAll("device", idsOf(len(in.Devices), func(i int) string { return in.Devices[i].ID }))
+	addAll("group", idsOf(len(in.Groups), func(i int) string { return in.Groups[i].ID }))
+	addAll("user", idsOf(len(in.Users), func(i int) string { return in.Users[i].ID }))
+	addAll("grant", idsOf(len(in.Grants), func(i int) string { return in.Grants[i].ID }))
+	addAll("dashboard", idsOf(len(in.Dashboards), func(i int) string { return in.Dashboards[i].ID }))
+	addAll("plugin", idsOf(len(in.Plugins), func(i int) string { return in.Plugins[i].ID }))
+	if out == nil {
+		out = []Change{}
+	}
+	return out, nil
+}

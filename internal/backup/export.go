@@ -1,0 +1,773 @@
+package backup
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+
+	"smarthome/internal/settings"
+)
+
+// Files are the files of an export, one per area, in import order.
+var Files = []string{
+	"settings.yaml", "roles.yaml", "areas.yaml", "devices.yaml", "groups.yaml",
+	"users.yaml", "grants.yaml", "dashboards.yaml", "plugins.yaml",
+}
+
+// maxFileBytes bounds one file of an import.
+const maxFileBytes = 32 << 20
+
+// Bundle is an export: file name (one of Files) → YAML.
+type Bundle map[string][]byte
+
+// The exported configuration. Lists are sorted by ID (members of a group
+// by their position, which is their meaning), so that exports of the same
+// configuration are byte-identical and diffs in Git stay small. Nothing
+// secret is part of it: no password, PIN or TOTP data, no token, invite or
+// trust hashes; secret plugin fields are null. State history and audit
+// log are not exported.
+
+// Area is an entry of areas.yaml.
+type Area struct {
+	ID       string `yaml:"id"`
+	Name     string `yaml:"name"`
+	Position int    `yaml:"position"`
+}
+
+// Role is an entry of roles.yaml.
+type Role struct {
+	ID         string `yaml:"id"`
+	Name       string `yaml:"name"`
+	Require2FA bool   `yaml:"require_2fa"`
+}
+
+// User is an entry of users.yaml (without any credentials).
+type User struct {
+	ID          string   `yaml:"id"`
+	Username    string   `yaml:"username"`
+	DisplayName string   `yaml:"display_name"`
+	Kind        string   `yaml:"kind"`
+	Locale      string   `yaml:"locale"`
+	IsAdmin     bool     `yaml:"is_admin"`
+	Disabled    bool     `yaml:"disabled"`
+	Roles       []string `yaml:"roles"`
+}
+
+// Grant is an entry of grants.yaml. Exactly one of UserID and RoleID is
+// set; times are UTC (store.TimeLayout).
+type Grant struct {
+	ID         string  `yaml:"id"`
+	UserID     string  `yaml:"user_id,omitempty"`
+	RoleID     string  `yaml:"role_id,omitempty"`
+	TargetKind string  `yaml:"target_kind"`
+	TargetID   string  `yaml:"target_id"`
+	Level      int     `yaml:"level"`
+	ValidFrom  *string `yaml:"valid_from,omitempty"`
+	ValidUntil *string `yaml:"valid_until,omitempty"`
+}
+
+// Device is an entry of devices.yaml or (a group, with one capability that
+// has Members) of groups.yaml.
+type Device struct {
+	ID                string             `yaml:"id"`
+	Name              string             `yaml:"name"`
+	AreaID            *string            `yaml:"area_id"`
+	Manufacturer      string             `yaml:"manufacturer"`
+	Model             string             `yaml:"model"`
+	Category          string             `yaml:"category"`
+	AreaFromImport    bool               `yaml:"area_from_import"`
+	Capabilities      []Capability       `yaml:"capabilities"`
+	PluginDevices     []PluginDevice     `yaml:"plugin_devices,omitempty"`
+	ManualAssignments []ManualAssignment `yaml:"manual_assignments,omitempty"`
+}
+
+// Capability is a capability of a Device: its settings (name, display
+// override, switches) and where it comes from (Sources), so that a plugin
+// finds it again after an import into a new installation.
+type Capability struct {
+	ID                string   `yaml:"id"`
+	Key               string   `yaml:"key"`
+	Name              string   `yaml:"name"`
+	Type              string   `yaml:"type"`
+	DisplayOverride   string   `yaml:"display_override"`
+	SecurityRelevant  bool     `yaml:"security_relevant"`
+	ConfirmsState     bool     `yaml:"confirms_state"`
+	RequirePIN        bool     `yaml:"require_pin"`
+	ExpectedOffline   bool     `yaml:"expected_offline"`
+	OfflineWindows    any      `yaml:"offline_windows"`
+	StaleAfterSeconds *int     `yaml:"stale_after_seconds"`
+	Attributes        any      `yaml:"attributes"`
+	Position          int      `yaml:"position"`
+	Sources           []Source `yaml:"sources,omitempty"`
+	// Members are the member capabilities of a group, in order.
+	Members []string `yaml:"members,omitempty"`
+}
+
+// Source is a plugin capability a Capability is fed by.
+type Source struct {
+	PluginID             string `yaml:"plugin_id"`
+	ExternalDeviceID     string `yaml:"external_device_id"`
+	ExternalCapabilityID string `yaml:"external_capability_id"`
+}
+
+// PluginDevice is a plugin device that belongs to a Device.
+type PluginDevice struct {
+	PluginID         string `yaml:"plugin_id"`
+	ExternalDeviceID string `yaml:"external_device_id"`
+}
+
+// ManualAssignment is a plugin capability an administrator placed on the
+// Device by hand.
+type ManualAssignment struct {
+	PluginID             string `yaml:"plugin_id"`
+	ExternalCapabilityID string `yaml:"external_capability_id"`
+}
+
+// Dashboard is an entry of dashboards.yaml with its layouts (form factor →
+// layout) and access list.
+type Dashboard struct {
+	ID            string         `yaml:"id"`
+	Slug          string         `yaml:"slug"`
+	Title         string         `yaml:"title"`
+	Icon          string         `yaml:"icon"`
+	NavIcon       *string        `yaml:"nav_icon"`
+	ShowInSidebar bool           `yaml:"show_in_sidebar"`
+	Position      int            `yaml:"position"`
+	Template      *string        `yaml:"template"`
+	Layouts       map[string]any `yaml:"layouts"`
+	Access        []Access       `yaml:"access"`
+}
+
+// Access is an entry of an access list (exactly one of UserID and RoleID).
+type Access struct {
+	UserID  string `yaml:"user_id,omitempty"`
+	RoleID  string `yaml:"role_id,omitempty"`
+	Allowed bool   `yaml:"allowed"`
+}
+
+// Plugin is an entry of plugins.yaml. Secret fields of Config are null.
+type Plugin struct {
+	ID      string `yaml:"id"`
+	Enabled bool   `yaml:"enabled"`
+	Config  any    `yaml:"config"`
+}
+
+// config is a whole exported configuration.
+type config struct {
+	Settings   map[string]any
+	Roles      []Role
+	Areas      []Area
+	Devices    []Device
+	Groups     []Device
+	Users      []User
+	Grants     []Grant
+	Dashboards []Dashboard
+	Plugins    []Plugin
+}
+
+// querier is *store.DB or *sql.Tx.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// Export returns the configuration as YAML files, read in one
+// transaction (a consistent state).
+func (s *Service) Export(ctx context.Context) (Bundle, error) {
+	tx, err := s.cfg.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	c, err := load(ctx, tx, s.cfg.Settings)
+	if err != nil {
+		return nil, err
+	}
+	return c.bundle()
+}
+
+func (c *config) bundle() (Bundle, error) {
+	b := Bundle{}
+	for name, v := range map[string]any{
+		"settings.yaml": c.Settings, "roles.yaml": c.Roles, "areas.yaml": c.Areas, "devices.yaml": c.Devices,
+		"groups.yaml": c.Groups, "users.yaml": c.Users, "grants.yaml": c.Grants, "dashboards.yaml": c.Dashboards,
+		"plugins.yaml": c.Plugins,
+	} {
+		raw, err := encodeYAML(v)
+		if err != nil {
+			return nil, fmt.Errorf("backup: encode %s: %w", name, err)
+		}
+		b[name] = raw
+	}
+	return b, nil
+}
+
+func encodeYAML(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// scanAll runs query and calls scan for each row.
+func scanAll(ctx context.Context, q querier, scan func(*sql.Rows) error, query string, args ...any) error {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		if err := scan(rows); err != nil {
+			rows.Close()
+			return err
+		}
+	}
+	return errors.Join(rows.Err(), rows.Close())
+}
+
+// decodeJSON decodes stored JSON for YAML output (nil for empty text).
+func decodeJSON(raw string) (any, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var v any
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// load reads the configuration from q. st converts stored settings to
+// their input form (durations as "30m"); settings it does not know are
+// left out. Without st settings are exported as stored.
+func load(ctx context.Context, q querier, st *settings.Service) (*config, error) {
+	c := &config{Settings: map[string]any{}}
+	steps := []struct {
+		what string
+		fn   func(context.Context, querier, *config) error
+	}{
+		{"settings", func(ctx context.Context, q querier, c *config) error { return loadSettings(ctx, q, st, c) }},
+		{"roles", loadRoles}, {"areas", loadAreas}, {"devices", loadDevices}, {"users", loadUsers},
+		{"grants", loadGrants}, {"dashboards", loadDashboards}, {"plugins", loadPlugins},
+	}
+	for _, step := range steps {
+		if err := step.fn(ctx, q, c); err != nil {
+			return nil, fmt.Errorf("backup: export %s: %w", step.what, err)
+		}
+	}
+	return c, nil
+}
+
+func loadSettings(ctx context.Context, q querier, st *settings.Service, c *config) error {
+	return scanAll(ctx, q, func(r *sql.Rows) error {
+		var key, raw string
+		if err := r.Scan(&key, &raw); err != nil {
+			return err
+		}
+		v := json.RawMessage(raw)
+		if st != nil {
+			in, err := st.InputValue(key, v)
+			if errors.Is(err, settings.ErrUnknownKey) {
+				return nil // a leftover of an older version
+			}
+			if err != nil {
+				return err
+			}
+			v = in
+		}
+		val, err := decodeJSON(string(v))
+		if err != nil {
+			return fmt.Errorf("setting %s: %w", key, err)
+		}
+		c.Settings[key] = val
+		return nil
+	}, `SELECT key, value FROM settings ORDER BY key`)
+}
+
+func loadRoles(ctx context.Context, q querier, c *config) error {
+	c.Roles = []Role{}
+	return scanAll(ctx, q, func(r *sql.Rows) error {
+		var x Role
+		if err := r.Scan(&x.ID, &x.Name, &x.Require2FA); err != nil {
+			return err
+		}
+		c.Roles = append(c.Roles, x)
+		return nil
+	}, `SELECT id, name, require_2fa FROM roles ORDER BY id`)
+}
+
+func loadAreas(ctx context.Context, q querier, c *config) error {
+	c.Areas = []Area{}
+	return scanAll(ctx, q, func(r *sql.Rows) error {
+		var x Area
+		if err := r.Scan(&x.ID, &x.Name, &x.Position); err != nil {
+			return err
+		}
+		c.Areas = append(c.Areas, x)
+		return nil
+	}, `SELECT id, name, position FROM areas ORDER BY id`)
+}
+
+func loadDevices(ctx context.Context, q querier, c *config) error {
+	c.Devices, c.Groups = []Device{}, []Device{}
+	byID := map[string]*Device{}
+	var order []string
+	isGroup := map[string]bool{}
+	err := scanAll(ctx, q, func(r *sql.Rows) error {
+		var (
+			d     Device
+			area  sql.NullString
+			group bool
+		)
+		if err := r.Scan(&d.ID, &d.Name, &area, &d.Manufacturer, &d.Model, &d.Category, &d.AreaFromImport, &group); err != nil {
+			return err
+		}
+		if area.Valid {
+			d.AreaID = &area.String
+		}
+		d.Capabilities = []Capability{}
+		byID[d.ID] = &d
+		isGroup[d.ID] = group
+		order = append(order, d.ID)
+		return nil
+	}, `SELECT id, name, area_id, manufacturer, model, category, area_from_import, is_group FROM devices ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	capIndex := map[string][2]int{} // capability → device position in order, index in Capabilities
+	devIndex := map[string]int{}
+	for i, id := range order {
+		devIndex[id] = i
+	}
+	err = scanAll(ctx, q, func(r *sql.Rows) error {
+		var (
+			x                Capability
+			devID, ow, attrs string
+			stale            sql.NullInt64
+		)
+		if err := r.Scan(&x.ID, &devID, &x.Key, &x.Name, &x.Type, &x.DisplayOverride, &x.SecurityRelevant, &x.ConfirmsState,
+			&x.RequirePIN, &x.ExpectedOffline, &ow, &stale, &attrs, &x.Position); err != nil {
+			return err
+		}
+		var err error
+		if x.OfflineWindows, err = decodeJSON(ow); err != nil {
+			return fmt.Errorf("capability %s: offline windows: %w", x.ID, err)
+		}
+		if x.Attributes, err = decodeJSON(attrs); err != nil {
+			return fmt.Errorf("capability %s: attributes: %w", x.ID, err)
+		}
+		if stale.Valid {
+			n := int(stale.Int64)
+			x.StaleAfterSeconds = &n
+		}
+		d := byID[devID]
+		capIndex[x.ID] = [2]int{devIndex[devID], len(d.Capabilities)}
+		d.Capabilities = append(d.Capabilities, x)
+		return nil
+	}, `SELECT id, device_id, key, name, type, display_override, security_relevant, confirms_state, require_pin,
+		expected_offline, offline_windows, stale_after_seconds, attributes, position FROM capabilities ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	capOf := func(id string) *Capability {
+		ix, ok := capIndex[id]
+		if !ok {
+			return nil
+		}
+		return &byID[order[ix[0]]].Capabilities[ix[1]]
+	}
+	err = scanAll(ctx, q, func(r *sql.Rows) error {
+		var capID string
+		var s Source
+		if err := r.Scan(&capID, &s.PluginID, &s.ExternalDeviceID, &s.ExternalCapabilityID); err != nil {
+			return err
+		}
+		if x := capOf(capID); x != nil {
+			x.Sources = append(x.Sources, s)
+		}
+		return nil
+	}, `SELECT capability_id, plugin_id, external_device_id, external_capability_id FROM capability_sources
+		ORDER BY plugin_id, external_capability_id`)
+	if err != nil {
+		return err
+	}
+	err = scanAll(ctx, q, func(r *sql.Rows) error {
+		var groupCap, member string
+		if err := r.Scan(&groupCap, &member); err != nil {
+			return err
+		}
+		if x := capOf(groupCap); x != nil {
+			x.Members = append(x.Members, member)
+		}
+		return nil
+	}, `SELECT group_capability_id, member_capability_id FROM group_members ORDER BY group_capability_id, position, member_capability_id`)
+	if err != nil {
+		return err
+	}
+	err = scanAll(ctx, q, func(r *sql.Rows) error {
+		var p PluginDevice
+		var devID string
+		if err := r.Scan(&p.PluginID, &p.ExternalDeviceID, &devID); err != nil {
+			return err
+		}
+		if d := byID[devID]; d != nil {
+			d.PluginDevices = append(d.PluginDevices, p)
+		}
+		return nil
+	}, `SELECT plugin_id, external_device_id, device_id FROM plugin_devices ORDER BY plugin_id, external_device_id`)
+	if err != nil {
+		return err
+	}
+	err = scanAll(ctx, q, func(r *sql.Rows) error {
+		var m ManualAssignment
+		var devID string
+		if err := r.Scan(&m.PluginID, &m.ExternalCapabilityID, &devID); err != nil {
+			return err
+		}
+		if d := byID[devID]; d != nil {
+			d.ManualAssignments = append(d.ManualAssignments, m)
+		}
+		return nil
+	}, `SELECT plugin_id, external_capability_id, device_id FROM manual_assignments ORDER BY plugin_id, external_capability_id`)
+	if err != nil {
+		return err
+	}
+	for _, id := range order {
+		if isGroup[id] {
+			c.Groups = append(c.Groups, *byID[id])
+		} else {
+			c.Devices = append(c.Devices, *byID[id])
+		}
+	}
+	return nil
+}
+
+func loadUsers(ctx context.Context, q querier, c *config) error {
+	c.Users = []User{}
+	index := map[string]int{}
+	err := scanAll(ctx, q, func(r *sql.Rows) error {
+		var u User
+		if err := r.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Kind, &u.Locale, &u.IsAdmin, &u.Disabled); err != nil {
+			return err
+		}
+		u.Roles = []string{}
+		index[u.ID] = len(c.Users)
+		c.Users = append(c.Users, u)
+		return nil
+	}, `SELECT id, username, display_name, kind, locale, is_admin, disabled FROM users ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	return scanAll(ctx, q, func(r *sql.Rows) error {
+		var userID, roleID string
+		if err := r.Scan(&userID, &roleID); err != nil {
+			return err
+		}
+		if i, ok := index[userID]; ok {
+			c.Users[i].Roles = append(c.Users[i].Roles, roleID)
+		}
+		return nil
+	}, `SELECT user_id, role_id FROM user_roles ORDER BY user_id, role_id`)
+}
+
+func loadGrants(ctx context.Context, q querier, c *config) error {
+	c.Grants = []Grant{}
+	return scanAll(ctx, q, func(r *sql.Rows) error {
+		var (
+			g          Grant
+			uid, rid   sql.NullString
+			from, till sql.NullString
+		)
+		if err := r.Scan(&g.ID, &uid, &rid, &g.TargetKind, &g.TargetID, &g.Level, &from, &till); err != nil {
+			return err
+		}
+		g.UserID, g.RoleID = uid.String, rid.String
+		if from.Valid {
+			g.ValidFrom = &from.String
+		}
+		if till.Valid {
+			g.ValidUntil = &till.String
+		}
+		c.Grants = append(c.Grants, g)
+		return nil
+	}, `SELECT id, user_id, role_id, target_kind, target_id, level, valid_from, valid_until FROM grants ORDER BY id`)
+}
+
+func loadDashboards(ctx context.Context, q querier, c *config) error {
+	c.Dashboards = []Dashboard{}
+	index := map[string]int{}
+	err := scanAll(ctx, q, func(r *sql.Rows) error {
+		var (
+			d             Dashboard
+			nav, template sql.NullString
+		)
+		if err := r.Scan(&d.ID, &d.Slug, &d.Title, &d.Icon, &nav, &d.ShowInSidebar, &d.Position, &template); err != nil {
+			return err
+		}
+		if nav.Valid {
+			d.NavIcon = &nav.String
+		}
+		if template.Valid {
+			d.Template = &template.String
+		}
+		d.Layouts, d.Access = map[string]any{}, []Access{}
+		index[d.ID] = len(c.Dashboards)
+		c.Dashboards = append(c.Dashboards, d)
+		return nil
+	}, `SELECT id, slug, title, icon, nav_icon, show_in_sidebar, position, template FROM dashboards ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	err = scanAll(ctx, q, func(r *sql.Rows) error {
+		var id, ff, raw string
+		if err := r.Scan(&id, &ff, &raw); err != nil {
+			return err
+		}
+		l, err := decodeJSON(raw)
+		if err != nil {
+			return fmt.Errorf("dashboard %s layout %s: %w", id, ff, err)
+		}
+		if i, ok := index[id]; ok {
+			c.Dashboards[i].Layouts[ff] = l
+		}
+		return nil
+	}, `SELECT dashboard_id, form_factor, layout_json FROM dashboard_layouts ORDER BY dashboard_id, form_factor`)
+	if err != nil {
+		return err
+	}
+	return scanAll(ctx, q, func(r *sql.Rows) error {
+		var id string
+		var a Access
+		if err := r.Scan(&id, &a.UserID, &a.RoleID, &a.Allowed); err != nil {
+			return err
+		}
+		if i, ok := index[id]; ok {
+			c.Dashboards[i].Access = append(c.Dashboards[i].Access, a)
+		}
+		return nil
+	}, `SELECT resource_id, COALESCE(user_id, ''), COALESCE(role_id, ''), allowed FROM access_entries
+		WHERE resource_kind = 'dashboard' ORDER BY resource_id, COALESCE(role_id, ''), COALESCE(user_id, '')`)
+}
+
+func loadPlugins(ctx context.Context, q querier, c *config) error {
+	c.Plugins = []Plugin{}
+	return scanAll(ctx, q, func(r *sql.Rows) error {
+		var (
+			p              Plugin
+			cfgRaw, secRaw string
+		)
+		if err := r.Scan(&p.ID, &p.Enabled, &cfgRaw, &secRaw); err != nil {
+			return err
+		}
+		cfg, err := decodeObject(cfgRaw)
+		if err != nil {
+			return fmt.Errorf("plugin %s config: %w", p.ID, err)
+		}
+		var sec map[string]string
+		if err := json.Unmarshal([]byte(secRaw), &sec); err != nil {
+			return fmt.Errorf("plugin %s secret fields: %w", p.ID, err)
+		}
+		// Only that a secret exists is exported, never its sealed value.
+		for _, ptr := range slices.Sorted(maps.Keys(sec)) {
+			setPointer(cfg, ptr, nil)
+		}
+		p.Config = cfg
+		c.Plugins = append(c.Plugins, p)
+		return nil
+	}, `SELECT id, enabled, config_json, secret_fields FROM plugins ORDER BY id`)
+}
+
+// decodeObject decodes a stored JSON object ({} for empty text).
+func decodeObject(raw string) (map[string]any, error) {
+	obj := map[string]any{}
+	if strings.TrimSpace(raw) == "" {
+		return obj, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+		return nil, err
+	}
+	if obj == nil { // "null"
+		obj = map[string]any{}
+	}
+	return obj, nil
+}
+
+// parsePointer splits a JSON pointer (RFC 6901, as plugins stores the
+// locations of secret fields) into its keys.
+func parsePointer(ptr string) []string {
+	if ptr == "" {
+		return nil
+	}
+	parts := strings.Split(strings.TrimPrefix(ptr, "/"), "/")
+	r := strings.NewReplacer("~1", "/", "~0", "~")
+	for i, p := range parts {
+		parts[i] = r.Replace(p)
+	}
+	return parts
+}
+
+// setPointer sets the value at ptr in obj, creating nested objects.
+func setPointer(obj map[string]any, ptr string, v any) {
+	keys := parsePointer(ptr)
+	if len(keys) == 0 {
+		return
+	}
+	cur := obj
+	for _, k := range keys[:len(keys)-1] {
+		next, ok := cur[k].(map[string]any)
+		if !ok {
+			next = map[string]any{}
+			cur[k] = next
+		}
+		cur = next
+	}
+	cur[keys[len(keys)-1]] = v
+}
+
+// deleteNullAt removes the value at ptr from obj if it is null.
+func deleteNullAt(obj map[string]any, ptr string) {
+	keys := parsePointer(ptr)
+	if len(keys) == 0 {
+		return
+	}
+	cur := obj
+	for _, k := range keys[:len(keys)-1] {
+		next, ok := cur[k].(map[string]any)
+		if !ok {
+			return
+		}
+		cur = next
+	}
+	last := keys[len(keys)-1]
+	if v, ok := cur[last]; ok && v == nil {
+		delete(cur, last)
+	}
+}
+
+// WriteDir writes the files into dir (created if missing, mode 0700;
+// files 0600).
+func (b Bundle) WriteDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("backup: %w", err)
+	}
+	for _, name := range Files {
+		raw, ok := b[name]
+		if !ok {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o600); err != nil {
+			return fmt.Errorf("backup: %w", err)
+		}
+	}
+	return nil
+}
+
+// WriteZip writes the files as a ZIP archive (deterministic: fixed order,
+// no timestamps).
+func (b Bundle) WriteZip(w io.Writer) error {
+	zw := zip.NewWriter(w)
+	for _, name := range Files {
+		raw, ok := b[name]
+		if !ok {
+			continue
+		}
+		f, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate})
+		if err != nil {
+			return err
+		}
+		if _, err := f.Write(raw); err != nil {
+			return err
+		}
+	}
+	return zw.Close()
+}
+
+// ReadDir reads the export files of dir; missing files are skipped, at
+// least one must exist.
+func ReadDir(dir string) (Bundle, error) {
+	b := Bundle{}
+	for _, name := range Files {
+		f, err := os.Open(filepath.Join(dir, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("backup: %w", err)
+		}
+		raw, err := readLimited(f, name)
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		b[name] = raw
+	}
+	if len(b) == 0 {
+		return nil, fmt.Errorf("%w: no export files (%s) in %s", ErrInvalidImport, strings.Join(Files, ", "), dir)
+	}
+	return b, nil
+}
+
+// ReadZip reads the export files of a ZIP archive (by their base name, so
+// a zipped directory works too); other entries are ignored, at least one
+// export file must be there.
+func ReadZip(data []byte) (Bundle, error) {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, fmt.Errorf("%w: not a ZIP archive", ErrInvalidImport)
+	}
+	b := Bundle{}
+	for _, f := range zr.File {
+		name := path.Base(f.Name)
+		if f.FileInfo().IsDir() || !slices.Contains(Files, name) {
+			continue
+		}
+		if _, dup := b[name]; dup {
+			return nil, fmt.Errorf("%w: %s appears twice", ErrInvalidImport, name)
+		}
+		if f.UncompressedSize64 > maxFileBytes {
+			return nil, fmt.Errorf("%w: %s is too large", ErrInvalidImport, name)
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %v", ErrInvalidImport, name, err)
+		}
+		raw, err := readLimited(rc, name)
+		rc.Close()
+		if err != nil {
+			return nil, err
+		}
+		b[name] = raw
+	}
+	if len(b) == 0 {
+		return nil, fmt.Errorf("%w: no export files in the archive", ErrInvalidImport)
+	}
+	return b, nil
+}
+
+func readLimited(r io.Reader, name string) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, maxFileBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrInvalidImport, name, err)
+	}
+	if len(raw) > maxFileBytes {
+		return nil, fmt.Errorf("%w: %s is too large", ErrInvalidImport, name)
+	}
+	return raw, nil
+}

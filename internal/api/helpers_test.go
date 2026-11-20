@@ -10,18 +10,20 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"smarthome/internal/audit"
+	"smarthome/internal/backup"
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/health"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
+	"smarthome/internal/paths"
 	"smarthome/internal/policy"
 	"smarthome/internal/secrets"
 	"smarthome/internal/settings"
@@ -62,6 +64,11 @@ type env struct {
 	// healthClock.
 	health      *health.Service
 	healthClock *fakeClock
+	// layout is the data directory (database, secret key, backups).
+	layout paths.Layout
+	backup *backup.Service
+	// restarts counts Deps.Restart calls.
+	restarts atomic.Int32
 }
 
 // fakeClock is a settable clock for the identity service.
@@ -87,7 +94,11 @@ func (e *env) useFakeClock() *fakeClock {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	db, err := store.Open(filepath.Join(t.TempDir(), "api.db"))
+	layout := paths.New(t.TempDir())
+	if err := os.MkdirAll(layout.Backups(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(layout.DB())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +110,8 @@ func newEnv(t *testing.T) *env {
 	RegisterSettings(st)
 	identity.RegisterSettings(st)
 	audit.RegisterSettings(st)
-	box, err := secrets.LoadOrCreate(filepath.Join(t.TempDir(), "secret.key"))
+	backup.RegisterSettings(st)
+	box, err := secrets.LoadOrCreate(layout.SecretKey())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,15 +140,19 @@ func newEnv(t *testing.T) *env {
 	// The rate limit clock stands still unless a test moves it: slow
 	// (race-instrumented) Argon2 must not refill the budget during a test.
 	rl := &fakeClock{t: time.Now()}
+	bk := backup.New(backup.Config{DB: db, Layout: layout, Settings: st})
+	e := &env{t: t, db: db, ids: ids, settings: st, audit: al, rateClock: rl,
+		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
+		dispatched: disp, health: hs, healthClock: hc, layout: layout, backup: bk}
 	h := NewServer(Deps{Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dashboards.New(db), History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
-		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal)})
+		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
+		Backup: bk, Restart: func() { e.restarts.Add(1) }})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	t.Cleanup(h.CloseWebSockets)
-	return &env{t: t, srv: srv, db: db, ids: ids, settings: st, audit: al, rateClock: rl,
-		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
-		dispatched: disp, handler: h, health: hs, healthClock: hc}
+	e.srv, e.handler = srv, h
+	return e
 }
 
 func (e *env) user(username, password string, admin bool) identity.User {

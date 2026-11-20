@@ -132,6 +132,12 @@ type Deps struct {
 	// Metrics serves /metrics (Prometheus) to API tokens with
 	// scope.metrics; 404 without it.
 	Metrics http.Handler
+	// Backup serves the backup, restore, export/import and recovery key
+	// endpoints (404 without it).
+	Backup BackupService
+	// Restart is called after a restore was staged (the app shuts down
+	// and exits with backup.ExitRestart); nil: no restart.
+	Restart func()
 	// Now is the clock of the sign-in rate limit; nil means time.Now.
 	Now func() time.Time
 	// NewTimer creates the WebSocket timers that fire when a grant of the
@@ -316,6 +322,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Post("/plugins/{id}/disable", s.adminDisablePlugin)
 	r.Get("/plugins/{id}/config", s.adminGetPluginConfig)
 	r.Put("/plugins/{id}/config", s.adminPutPluginConfig)
+	if s.deps.Backup != nil {
+		s.backupRoutes(r)
+	}
 }
 
 // recordAdmin audits an administrative change by the request's
