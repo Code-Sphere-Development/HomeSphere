@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"testing"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -23,15 +24,24 @@ const (
 
 var b64 = base64.RawStdEncoding
 
-// weakHashing: see UseWeakHashingForTests.
+// weakHashing: see UseWeakHashingForTests. Only honoured inside a test
+// binary (testing.Testing).
 var weakHashing atomic.Bool
 
 // UseWeakHashingForTests makes new password, PIN and recovery-code hashes
 // cheap (Argon2id with 64 KiB, t=1, p=1), so test suites that create and
-// sign in many users run quickly, notably under -race. The hashes stay
-// valid Argon2id: VerifyPassword reads the parameters from the hash. Call
-// it only from a TestMain, never from production code.
-func UseWeakHashingForTests() { weakHashing.Store(true) }
+// sign in many users run quickly, notably under -race. Call it only from a
+// TestMain: outside a test binary it panics, and hashArgon2id ignores the
+// switch there anyway, so a production binary always hashes with the full
+// parameters. VerifyPassword checks a hash with the parameters stored in
+// it, so a weak hash would verify anywhere; weak hashes exist only in the
+// throwaway databases of tests and never reach a real installation.
+func UseWeakHashingForTests() {
+	if !testing.Testing() {
+		panic("identity: UseWeakHashingForTests called outside a test binary")
+	}
+	weakHashing.Store(true)
+}
 
 // HashPassword returns an Argon2id hash in PHC format.
 func HashPassword(pw string) (string, error) {
@@ -41,7 +51,7 @@ func HashPassword(pw string) (string, error) {
 // hashArgon2id hashes pw with the given Argon2id parameters (PHC format;
 // VerifyPassword reads the parameters from the hash).
 func hashArgon2id(pw string, memory, time uint32, threads uint8) (string, error) {
-	if weakHashing.Load() {
+	if weakHashing.Load() && testing.Testing() {
 		memory, time, threads = 64, 1, 1
 	}
 	salt := make([]byte, argonSaltLen)
