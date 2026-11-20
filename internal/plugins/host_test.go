@@ -547,3 +547,41 @@ func TestListSortedByLanguage(t *testing.T) {
 		t.Fatalf("non-builtin plugin enabled on discovery: %+v", s)
 	}
 }
+
+// seedAvailable records a device of pluginID as the fake plugin reports it,
+// with its capability available – as left behind by an earlier core run.
+func (e *env) seedAvailable(t *testing.T, pluginID string) {
+	t.Helper()
+	ctx := context.Background()
+	err := e.reg.UpsertFromPlugin(ctx, pluginID, devices.PluginDevice{ExternalID: "dev1", Name: "Alt " + pluginID,
+		Capabilities: []devices.PluginCapability{{ExternalID: "cap1", Key: "power", Name: "Power", Type: devices.CapSwitch}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.reg.ApplyStateFromPlugin(ctx, pluginID, "cap1", devices.AvailAvailable, json.RawMessage(`{"on":true}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAvailabilityResetAtStart(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "off"}) // not builtin: disabled
+	e.seedAvailable(t, "off")
+	e.seedAvailable(t, "gone") // no manifest any more
+	e.start(t)
+	for _, id := range []string{"off", "gone"} {
+		if _, st, ok := e.capState(id, "cap1"); !ok || st.Availability != devices.AvailUnknown || string(st.Reported) != `{"on":true}` {
+			t.Fatalf("%s after start: %+v", id, st)
+		}
+	}
+}
+
+func TestServeFailureMarksUnavailable(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "fake", builtin: true})
+	e.seedAvailable(t, "fake")
+	if err := os.WriteFile(e.host.cfg.RunDir, nil, 0o600); err != nil { // RunDir cannot be created
+		t.Fatal(err)
+	}
+	e.start(t)
+	waitFor(t, "failed", func() bool { return e.status(t, "fake").Status == StatusFailed })
+	e.waitReported(t, "fake", "cap1", devices.AvailUnavailable, `{"on":true}`)
+}

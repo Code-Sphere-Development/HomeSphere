@@ -240,7 +240,36 @@ func (m *Manifest) compileSchema() error {
 		return err
 	}
 	m.schema = sch
-	return json.Unmarshal(raw, &m.schemaJSON)
+	if err := json.Unmarshal(raw, &m.schemaJSON); err != nil {
+		return err
+	}
+	// Fail closed: a password field secretPaths cannot locate would be stored
+	// and returned in plain text.
+	if all, found := countPasswordFormats(m.schemaJSON), len(secretPaths(m.schemaJSON)); all != found {
+		return fmt.Errorf(`"format": "password" is only supported on fields reached through nested "properties" `+
+			"(found %d, reachable %d)", all, found)
+	}
+	return nil
+}
+
+// countPasswordFormats counts every object with "format": "password"
+// anywhere in a decoded JSON document.
+func countPasswordFormats(v any) int {
+	n := 0
+	switch t := v.(type) {
+	case map[string]any:
+		if f, _ := t["format"].(string); f == "password" {
+			n++
+		}
+		for _, sub := range t {
+			n += countPasswordFormats(sub)
+		}
+	case []any:
+		for _, sub := range t {
+			n += countPasswordFormats(sub)
+		}
+	}
+	return n
 }
 
 // action returns the declared action with the given id.

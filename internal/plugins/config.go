@@ -111,7 +111,8 @@ func (p jsonPath) pointer() string {
 
 // secretPaths returns the fields of a schema with "format": "password",
 // following "properties" of nested objects (not $ref, arrays or
-// combinators), in a stable order.
+// combinators), in a stable order. LoadManifest rejects schemas with
+// password fields elsewhere (countPasswordFormats), so none is missed.
 func secretPaths(schema any) []jsonPath {
 	var out []jsonPath
 	var walk func(s any, prefix jsonPath)

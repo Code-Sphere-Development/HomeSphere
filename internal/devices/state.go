@@ -157,35 +157,148 @@ func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID 
 }
 
 // MarkPluginUnavailable marks every capability the plugin provides as
-// unavailable (reported values stay), e.g. when the plugin disconnects.
-// It applies one report per capability, so events and group states follow
-// as for ApplyStateFromPlugin.
+// unavailable (reported values stay), e.g. when the plugin disconnected.
 func (r *Registry) MarkPluginUnavailable(ctx context.Context, pluginID string, at time.Time) error {
-	rows, err := r.db.QueryContext(ctx, `SELECT external_capability_id FROM capability_sources WHERE plugin_id = ?
-		ORDER BY external_capability_id`, pluginID)
+	return r.SetPluginAvailability(ctx, pluginID, AvailUnavailable, at)
+}
+
+// SetPluginAvailability sets the availability of every capability the
+// plugin provides, in one transaction; reported values stay. Capabilities
+// already at avail are left alone, so repeating the call costs nothing and
+// publishes nothing. last_seen_at is not touched: this is the core's view,
+// nothing was heard from the plugin. events.KindState is published after
+// commit for each changed capability and each group whose derived state
+// changed with them.
+func (r *Registry) SetPluginAvailability(ctx context.Context, pluginID string, avail Availability, at time.Time) error {
+	switch avail {
+	case AvailAvailable, AvailUnavailable, AvailUnknown:
+	default:
+		return fmt.Errorf("%w: availability %q", ErrInvalid, avail)
+	}
+	var evs []StateEvent
+	groups := map[string]int{} // group capability ID -> index in evs
+	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+		evs = nil
+		clear(groups)
+		rows, err := tx.QueryContext(ctx, `SELECT c.id, c.device_id FROM capability_sources cs
+			JOIN capabilities c ON c.id = cs.capability_id
+			LEFT JOIN capability_state s ON s.capability_id = c.id
+			WHERE cs.plugin_id = ? AND COALESCE(s.availability, 'unknown') <> ?
+			ORDER BY c.id`, pluginID, string(avail))
+		if err != nil {
+			return err
+		}
+		var changed []StateEvent
+		for rows.Next() {
+			var ev StateEvent
+			if err := rows.Scan(&ev.CapabilityID, &ev.DeviceID); err != nil {
+				rows.Close()
+				return err
+			}
+			changed = append(changed, ev)
+		}
+		if err := closeRows(rows); err != nil {
+			return err
+		}
+		if len(changed) == 0 {
+			return nil
+		}
+		// Set-based: a bridge plugin may provide thousands of capabilities.
+		const ofPlugin = `SELECT capability_id FROM capability_sources WHERE plugin_id = ?`
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO capability_state (capability_id) `+ofPlugin, pluginID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?
+			WHERE availability <> ? AND capability_id IN (`+ofPlugin+`)`, string(avail), string(avail), pluginID); err != nil {
+			return err
+		}
+		states := map[string]CapState{}
+		rows, err = tx.QueryContext(ctx, `SELECT s.capability_id, `+stateCols+` FROM capability_state s
+			WHERE s.capability_id IN (`+ofPlugin+`)`, pluginID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var (
+				id  string
+				raw stateRaw
+			)
+			if err := rows.Scan(append([]any{&id}, raw.dest()...)...); err != nil {
+				rows.Close()
+				return err
+			}
+			if states[id], err = raw.state(); err != nil {
+				rows.Close()
+				return err
+			}
+		}
+		if err := closeRows(rows); err != nil {
+			return err
+		}
+		members := map[string]bool{}
+		rows, err = tx.QueryContext(ctx, `SELECT DISTINCT member_capability_id FROM group_members
+			WHERE member_capability_id IN (`+ofPlugin+`)`, pluginID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			members[id] = true
+		}
+		if err := closeRows(rows); err != nil {
+			return err
+		}
+		for _, ev := range changed {
+			ev.State = states[ev.CapabilityID]
+			evs = append(evs, ev)
+		}
+		for _, ev := range changed {
+			if !members[ev.CapabilityID] {
+				continue
+			}
+			gevs, err := propagateGroupStateTx(ctx, tx, ev.CapabilityID, at)
+			if err != nil {
+				return err
+			}
+			for _, g := range gevs { // a group shared by several capabilities: last state wins
+				if i, ok := groups[g.CapabilityID]; ok {
+					evs[i] = g
+					continue
+				}
+				groups[g.CapabilityID] = len(evs)
+				evs = append(evs, g)
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	var extIDs []string
+	r.publishStates(evs)
+	return nil
+}
+
+// SourcePlugins returns the IDs of all plugins that provide capabilities,
+// sorted.
+func (r *Registry) SourcePlugins(ctx context.Context) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT plugin_id FROM capability_sources ORDER BY plugin_id`)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			rows.Close()
-			return err
+			return nil, err
 		}
-		extIDs = append(extIDs, id)
+		out = append(out, id)
 	}
-	if err := closeRows(rows); err != nil {
-		return err
-	}
-	var errs []error
-	for _, id := range extIDs {
-		err := r.ApplyStateFromPlugin(ctx, pluginID, id, AvailUnavailable, nil, at)
-		if err != nil && !errors.Is(err, ErrNotFound) { // removed meanwhile
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
+	return out, closeRows(rows)
 }
 
 func (r *Registry) publishStates(evs []StateEvent) {

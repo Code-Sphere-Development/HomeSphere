@@ -135,8 +135,16 @@ func TestMarkPluginUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	_, grp := f.group(t, "Alle", "", c1, c2)
+	if s := f.state(t, grp); s.Availability != AvailAvailable {
+		t.Fatalf("group before: %+v", s)
+	}
+
 	if err := f.reg.MarkPluginUnavailable(ctx, "p", t0.Add(time.Minute)); err != nil {
 		t.Fatal(err)
+	}
+	if s := f.state(t, grp); s.Availability != AvailUnavailable {
+		t.Fatalf("group not derived from its unavailable members: %+v", s)
 	}
 	for _, c := range []string{c1, c2} {
 		if s := f.state(t, c); s.Availability != AvailUnavailable || string(s.Reported) != `{"on":true}` {
@@ -145,5 +153,75 @@ func TestMarkPluginUnavailable(t *testing.T) {
 	}
 	if s := f.state(t, other); s.Availability != AvailAvailable {
 		t.Fatalf("other plugin touched: %+v", s)
+	}
+}
+
+func TestSetPluginAvailabilityBatch(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const n = 2000
+	// Seeded with SQL: this test measures marking, not ingestion.
+	f.exec(t, `INSERT INTO devices (id, name, created_at) VALUES ('bridge', 'Bridge', ?)`, ts(t0))
+	f.exec(t, `WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM seq WHERE i < ?)
+		INSERT INTO capabilities (id, device_id, key, name, type) SELECT 'c' || i, 'bridge', 'k' || i, 'n' || i, 'switch' FROM seq`, n)
+	f.exec(t, `INSERT INTO capability_sources (capability_id, plugin_id, external_device_id, external_capability_id)
+		SELECT id, 'ha', 'bridge', 'e' || id FROM capabilities WHERE device_id = 'bridge'`)
+	f.exec(t, `INSERT INTO capability_state (capability_id, availability, reported)
+		SELECT id, 'available', '{"on":true}' FROM capabilities WHERE device_id = 'bridge'`)
+	count := func(avail string) int {
+		var c int
+		if err := f.db.QueryRow(`SELECT COUNT(*) FROM capability_state WHERE availability = ? AND reported = '{"on":true}'`,
+			avail).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	sub := f.bus.SubscribeWithStats(3*n, events.KindState)
+	defer sub.Cancel()
+	drain := func() int {
+		got := 0
+		for {
+			select {
+			case <-sub.C:
+				got++
+			default:
+				return got
+			}
+		}
+	}
+
+	start := time.Now()
+	if err := f.reg.MarkPluginUnavailable(ctx, "ha", t0); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("marking %d capabilities took %v", n, d)
+	}
+	if c := count("unavailable"); c != n {
+		t.Fatalf("%d of %d unavailable", c, n)
+	}
+	if got := drain(); got != n {
+		t.Fatalf("%d state events, want %d", got, n)
+	}
+
+	// Repeating changes nothing and publishes nothing.
+	if err := f.reg.MarkPluginUnavailable(ctx, "ha", t0); err != nil {
+		t.Fatal(err)
+	}
+	if got := drain(); got != 0 {
+		t.Fatalf("%d events for an unchanged availability", got)
+	}
+
+	if err := f.reg.SetPluginAvailability(ctx, "ha", AvailUnknown, t0); err != nil {
+		t.Fatal(err)
+	}
+	if c := count("unknown"); c != n {
+		t.Fatalf("%d of %d unknown", c, n)
+	}
+	if err := f.reg.SetPluginAvailability(ctx, "ha", "off", t0); err == nil {
+		t.Fatal("invalid availability accepted")
+	}
+	if ids, err := f.reg.SourcePlugins(ctx); err != nil || len(ids) != 1 || ids[0] != "ha" {
+		t.Fatalf("source plugins %v %v", ids, err)
 	}
 }

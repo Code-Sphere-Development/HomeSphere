@@ -118,3 +118,35 @@ func TestManifestValidation(t *testing.T) {
 		}
 	})
 }
+
+// A password field the host cannot locate would be stored and returned in
+// plain text, so such a schema is rejected.
+func TestManifestRejectsUnreachablePasswordFields(t *testing.T) {
+	schemas := map[string]string{
+		"$ref": `{"type":"object","$defs":{"secret":{"type":"string","format":"password"}},
+			"properties":{"token":{"$ref":"#/$defs/secret"}}}`,
+		"allOf":   `{"type":"object","allOf":[{"properties":{"token":{"type":"string","format":"password"}}}]}`,
+		"items":   `{"type":"object","properties":{"keys":{"type":"array","items":{"type":"string","format":"password"}}}}`,
+		"if/then": `{"type":"object","if":{"required":["a"]},"then":{"properties":{"b":{"format":"password"}}}}`,
+	}
+	for name, schema := range schemas {
+		t.Run(name, func(t *testing.T) {
+			dir := writePluginDir(t, exampleManifest)
+			if err := os.WriteFile(filepath.Join(dir, "schema.json"), []byte(schema), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadManifest(dir); err == nil || !strings.Contains(err.Error(), "password") {
+				t.Fatalf("want rejection, got %v", err)
+			}
+		})
+	}
+	// Nested properties are supported.
+	dir := writePluginDir(t, exampleManifest)
+	ok := `{"type":"object","properties":{"auth":{"type":"object","properties":{"token":{"type":"string","format":"password"}}}}}`
+	if err := os.WriteFile(filepath.Join(dir, "schema.json"), []byte(ok), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadManifest(dir); err != nil {
+		t.Fatalf("nested password field: %v", err)
+	}
+}
