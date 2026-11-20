@@ -372,7 +372,11 @@
       "min_length": "Mindestens {n} Zeichen.",
       "max_length": "Höchstens {n} Zeichen.",
       "unsupported": "Dieses Feld kann hier nicht bearbeitet werden; der Wert bleibt unverändert.",
-      "json": "Konfiguration (JSON)"
+      "json": "Konfiguration (JSON)",
+      "min_items": "Mindestens {n} Einträge.",
+      "max_items": "Höchstens {n} Einträge.",
+      "unique": "Jeder Eintrag darf nur einmal vorkommen.",
+      "one_per_line": "Ein Eintrag pro Zeile."
     },
     "add": "Hinzufügen",
     "all": "Alle",
@@ -411,7 +415,10 @@
       "unlock": "Entsperren",
       "totp_reset": "2FA zurücksetzen",
       "confirm_totp_reset": "Die Zwei-Faktor-Anmeldung von {name} wird zurückgesetzt. Beim nächsten Anmelden muss sie neu eingerichtet werden.",
-      "confirm_delete": "{name} wird gelöscht, samt Freigaben und Sitzungen. Das kann nicht rückgängig gemacht werden."
+      "confirm_delete": "{name} wird gelöscht, samt Freigaben und Sitzungen. Das kann nicht rückgängig gemacht werden.",
+      "confirm_demote": "{name} verliert die Administratorrechte.",
+      "confirm_disable": "{name} wird deaktiviert und kann sich nicht mehr anmelden.",
+      "confirm_self": "Das bist du selbst – du könntest dich aussperren."
     },
     "roles": {
       "title": "Rollen",
@@ -519,7 +526,15 @@
       "none": "Keine offenen Vorschläge.",
       "confirm_accept": "„{a}“ und „{b}“ werden zu einem Gerät zusammengeführt. Das kann nicht rückgängig gemacht werden.",
       "reduced_title": "Diese Benutzer verlieren Zugriff auf Fähigkeiten",
-      "done_no_loss": "Zusammengeführt. Niemand verliert dadurch Zugriff."
+      "done_no_loss": "Zusammengeführt. Niemand verliert dadurch Zugriff.",
+      "reasons": {
+        "mac": "MAC-Adresse",
+        "ieee": "IEEE-Adresse",
+        "serial": "Seriennummer",
+        "matter": "Matter-ID",
+        "name": "Name",
+        "ip": "IP-Adresse"
+      }
     },
     "groups": {
       "title": "Gruppen",
@@ -572,7 +587,9 @@
         "backoff": "wartet auf Neustart",
         "stopped": "angehalten",
         "failed": "fehlgeschlagen"
-      }
+      },
+      "config_invalid": "Die Konfiguration wurde abgelehnt. Bitte prüfe die Eingaben.",
+      "confirm_disable": "Das Plugin „{name}“ wird deaktiviert und angehalten; seine Geräte sind dann nicht mehr erreichbar."
     },
     "tokens": {
       "title": "API-Tokens",
@@ -625,7 +642,111 @@
       "from": "Von",
       "to": "Bis",
       "security_only": "Nur Sicherheitsereignisse",
-      "apply": "Filtern"
+      "apply": "Filtern",
+      "actions": {
+        "auth": {
+          "lockout": "Konto gesperrt",
+          "login_failed": "Anmeldung fehlgeschlagen",
+          "login": "Anmeldung",
+          "logout": "Abmeldung",
+          "mfa": "Zwei-Faktor-Anmeldung",
+          "mfa_failed": "Zwei-Faktor-Code falsch",
+          "setup": "Ersteinrichtung"
+        },
+        "backup": {
+          "create": "Sicherung erstellt",
+          "delete": "Sicherung gelöscht",
+          "download": "Sicherung heruntergeladen",
+          "restore": "Wiederherstellung vorbereitet"
+        },
+        "capability": {
+          "assign": "Fähigkeit verschoben",
+          "split": "Fähigkeit abgetrennt",
+          "update": "Fähigkeit geändert"
+        },
+        "client": {
+          "revoke": "Endgerät abgemeldet"
+        },
+        "command": "Befehl",
+        "config": {
+          "export": "Konfiguration exportiert",
+          "import": "Konfiguration importiert"
+        },
+        "dashboard": {
+          "access": "Dashboard-Zugriff geändert",
+          "create": "Dashboard angelegt",
+          "delete": "Dashboard gelöscht",
+          "update": "Dashboard geändert"
+        },
+        "device": {
+          "delete": "Gerät gelöscht",
+          "merge": "Geräte zusammengeführt",
+          "update": "Gerät geändert"
+        },
+        "grant": {
+          "create": "Freigabe angelegt",
+          "delete": "Freigabe gelöscht",
+          "update": "Freigabe geändert"
+        },
+        "group": {
+          "create": "Gruppe angelegt",
+          "delete": "Gruppe gelöscht",
+          "update": "Gruppe geändert"
+        },
+        "area": {
+          "create": "Raum angelegt",
+          "delete": "Raum gelöscht",
+          "update": "Raum geändert"
+        },
+        "invite": {
+          "accept_failed": "Einladung fehlgeschlagen",
+          "accept": "Einladung angenommen",
+          "create": "Einladung angelegt",
+          "delete": "Einladung gelöscht"
+        },
+        "merge_suggestion": {
+          "accept": "Vorschlag angenommen",
+          "reject": "Vorschlag abgelehnt"
+        },
+        "plugin": {
+          "config": "Plugin konfiguriert",
+          "action": "Plugin-Aktion",
+          "enable": "Plugin aktiviert",
+          "disable": "Plugin deaktiviert"
+        },
+        "role": {
+          "create": "Rolle angelegt",
+          "delete": "Rolle gelöscht",
+          "update": "Rolle geändert"
+        },
+        "security": {
+          "recovery_key": "Wiederherstellungsschlüssel angezeigt"
+        },
+        "settings": {
+          "update": "Einstellungen geändert"
+        },
+        "token": {
+          "create": "Token angelegt",
+          "delete": "Token gelöscht"
+        },
+        "user": {
+          "create": "Benutzer angelegt",
+          "delete": "Benutzer gelöscht",
+          "update": "Benutzer geändert",
+          "password_change": "Passwort geändert",
+          "pin_change": "PIN geändert",
+          "totp_begin": "2FA-Einrichtung begonnen",
+          "totp_enroll": "2FA eingerichtet",
+          "totp_recovery_codes": "Wiederherstellungscodes erneuert",
+          "totp_reset": "2FA zurückgesetzt",
+          "unlock": "Benutzer entsperrt"
+        }
+      },
+      "results": {
+        "ok": "ok",
+        "error": "Fehler",
+        "partial": "teilweise"
+      }
     },
     "health": {
       "title": "Systemzustand",
@@ -698,7 +819,21 @@
         "skipped": "übersprungen"
       },
       "apply": "Anwenden",
-      "confirm_import": "Die Änderungen aus dem Probelauf werden jetzt angewendet."
+      "confirm_import": "Die Änderungen aus dem Probelauf werden jetzt angewendet.",
+      "reasons": {
+        "not_writable": "Das Verzeichnis ist auf diesem Server nicht beschreibbar; es wird leer importiert."
+      },
+      "change_kinds": {
+        "setting": "Einstellung",
+        "role": "Rolle",
+        "area": "Raum",
+        "device": "Gerät",
+        "group": "Gruppe",
+        "user": "Benutzer",
+        "grant": "Freigabe",
+        "dashboard": "Dashboard",
+        "plugin": "Plugin"
+      }
     },
     "secret": {
       "copy": "Kopieren",

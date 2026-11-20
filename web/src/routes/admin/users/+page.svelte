@@ -76,10 +76,24 @@
     form = { id: u.id, username: u.username, display_name: u.display_name, kind: u.kind, locale: u.locale || 'de', password: '', is_admin: u.is_admin, disabled: u.disabled, role_ids: [...u.role_ids] };
   };
 
-  async function save(e: Event) {
+  function save(e: Event) {
     e.preventDefault();
     const f = form;
     if (!f) return;
+    const before = users.find((u) => u.id === f.id);
+    const demote = before && before.is_admin && !f.is_admin;
+    const disable = before && !before.disabled && f.disabled;
+    if (!demote && !disable) {
+      void doSave(f);
+      return;
+    }
+    // Taking away administrator rights or disabling an account: confirm first.
+    const self = f.id === $app.me?.id;
+    const what = demote ? t('admin.users.confirm_demote', { name: f.display_name }) : t('admin.users.confirm_disable', { name: f.display_name });
+    confirm.ask(self ? `${what} ${t('admin.users.confirm_self')}` : what, () => doSave(f), t('common.save'));
+  }
+
+  async function doSave(f: NonNullable<typeof form>) {
     const ok = await act.run(async () => {
       const person = f.kind === 'person';
       if (f.id === '') {

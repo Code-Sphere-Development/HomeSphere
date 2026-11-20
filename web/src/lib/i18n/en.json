@@ -372,7 +372,11 @@
       "min_length": "At least {n} characters.",
       "max_length": "At most {n} characters.",
       "unsupported": "This field cannot be edited here; its value stays unchanged.",
-      "json": "Configuration (JSON)"
+      "json": "Configuration (JSON)",
+      "min_items": "At least {n} entries.",
+      "max_items": "At most {n} entries.",
+      "unique": "Every entry may occur only once.",
+      "one_per_line": "One entry per line."
     },
     "add": "Add",
     "all": "All",
@@ -411,7 +415,10 @@
       "unlock": "Unlock",
       "totp_reset": "Reset 2FA",
       "confirm_totp_reset": "The two-factor sign-in of {name} will be reset. It must be set up again at the next sign-in.",
-      "confirm_delete": "{name} will be deleted, with grants and sessions. This cannot be undone."
+      "confirm_delete": "{name} will be deleted, with grants and sessions. This cannot be undone.",
+      "confirm_demote": "{name} loses administrator rights.",
+      "confirm_disable": "{name} will be disabled and can no longer sign in.",
+      "confirm_self": "That is you – you could lock yourself out."
     },
     "roles": {
       "title": "Roles",
@@ -519,7 +526,15 @@
       "none": "No open suggestions.",
       "confirm_accept": "\"{a}\" and \"{b}\" will be merged into one device. This cannot be undone.",
       "reduced_title": "These users lose access to capabilities",
-      "done_no_loss": "Merged. Nobody loses access because of it."
+      "done_no_loss": "Merged. Nobody loses access because of it.",
+      "reasons": {
+        "mac": "MAC address",
+        "ieee": "IEEE address",
+        "serial": "Serial number",
+        "matter": "Matter ID",
+        "name": "Name",
+        "ip": "IP address"
+      }
     },
     "groups": {
       "title": "Groups",
@@ -572,7 +587,9 @@
         "backoff": "waiting to restart",
         "stopped": "stopped",
         "failed": "failed"
-      }
+      },
+      "config_invalid": "The configuration was rejected. Please check the entries.",
+      "confirm_disable": "The plugin \"{name}\" will be disabled and stopped; its devices become unreachable."
     },
     "tokens": {
       "title": "API tokens",
@@ -625,7 +642,111 @@
       "from": "From",
       "to": "To",
       "security_only": "Security events only",
-      "apply": "Filter"
+      "apply": "Filter",
+      "actions": {
+        "auth": {
+          "lockout": "Account locked",
+          "login_failed": "Sign-in failed",
+          "login": "Sign-in",
+          "logout": "Sign-out",
+          "mfa": "Two-factor sign-in",
+          "mfa_failed": "Two-factor code wrong",
+          "setup": "Initial setup"
+        },
+        "backup": {
+          "create": "Backup created",
+          "delete": "Backup deleted",
+          "download": "Backup downloaded",
+          "restore": "Restore prepared"
+        },
+        "capability": {
+          "assign": "Capability moved",
+          "split": "Capability split off",
+          "update": "Capability changed"
+        },
+        "client": {
+          "revoke": "Client revoked"
+        },
+        "command": "Command",
+        "config": {
+          "export": "Configuration exported",
+          "import": "Configuration imported"
+        },
+        "dashboard": {
+          "access": "Dashboard access changed",
+          "create": "Dashboard created",
+          "delete": "Dashboard deleted",
+          "update": "Dashboard changed"
+        },
+        "device": {
+          "delete": "Device deleted",
+          "merge": "Devices merged",
+          "update": "Device changed"
+        },
+        "grant": {
+          "create": "Grant created",
+          "delete": "Grant deleted",
+          "update": "Grant changed"
+        },
+        "group": {
+          "create": "Group created",
+          "delete": "Group deleted",
+          "update": "Group changed"
+        },
+        "area": {
+          "create": "Area created",
+          "delete": "Area deleted",
+          "update": "Area changed"
+        },
+        "invite": {
+          "accept_failed": "Invitation failed",
+          "accept": "Invitation accepted",
+          "create": "Invitation created",
+          "delete": "Invitation deleted"
+        },
+        "merge_suggestion": {
+          "accept": "Suggestion accepted",
+          "reject": "Suggestion rejected"
+        },
+        "plugin": {
+          "config": "Plugin configured",
+          "action": "Plugin action",
+          "enable": "Plugin enabled",
+          "disable": "Plugin disabled"
+        },
+        "role": {
+          "create": "Role created",
+          "delete": "Role deleted",
+          "update": "Role changed"
+        },
+        "security": {
+          "recovery_key": "Recovery key shown"
+        },
+        "settings": {
+          "update": "Settings changed"
+        },
+        "token": {
+          "create": "Token created",
+          "delete": "Token deleted"
+        },
+        "user": {
+          "create": "User created",
+          "delete": "User deleted",
+          "update": "User changed",
+          "password_change": "Password changed",
+          "pin_change": "PIN changed",
+          "totp_begin": "2FA setup started",
+          "totp_enroll": "2FA set up",
+          "totp_recovery_codes": "Recovery codes renewed",
+          "totp_reset": "2FA reset",
+          "unlock": "User unlocked"
+        }
+      },
+      "results": {
+        "ok": "ok",
+        "error": "error",
+        "partial": "partial"
+      }
     },
     "health": {
       "title": "System health",
@@ -698,7 +819,21 @@
         "skipped": "skipped"
       },
       "apply": "Apply",
-      "confirm_import": "The changes from the dry run will now be applied."
+      "confirm_import": "The changes from the dry run will now be applied.",
+      "reasons": {
+        "not_writable": "The directory is not writable on this server; it is imported as empty."
+      },
+      "change_kinds": {
+        "setting": "Setting",
+        "role": "Role",
+        "area": "Area",
+        "device": "Device",
+        "group": "Group",
+        "user": "User",
+        "grant": "Grant",
+        "dashboard": "Dashboard",
+        "plugin": "Plugin"
+      }
     },
     "secret": {
       "copy": "Copy",

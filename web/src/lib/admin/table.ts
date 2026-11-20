@@ -1,3 +1,8 @@
+type Scalar = string | number | boolean | null | undefined;
+
+/** A scalar, or a tuple compared element by element. */
+export type SortKey = Scalar | Scalar[];
+
 export interface Column<R> {
   key: string;
   label: string;
@@ -5,7 +10,7 @@ export interface Column<R> {
   /** The value shown, sorted and searched (default: row[key]). */
   value?: (row: R) => string | number | boolean | null | undefined;
   /** Sort key when it differs from what is shown (e.g. several fields in order). */
-  sortValue?: (row: R) => string | number | boolean | null | undefined;
+  sortValue?: (row: R) => SortKey;
 }
 
 export interface Sort {

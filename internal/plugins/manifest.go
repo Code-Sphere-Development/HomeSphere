@@ -296,3 +296,35 @@ func (m *Manifest) action(id string) (Action, bool) {
 	}
 	return Action{}, false
 }
+
+// maxTranslationBytes bounds one translation file served to the admin UI.
+const maxTranslationBytes = 64 << 10
+
+// TranslationLanguages are the languages the core offers.
+var TranslationLanguages = []string{"de", "en"}
+
+// LoadTranslations reads the plugin's translation files (<translations>/<lang>.json,
+// a flat object of strings). Missing, oversized or invalid files are left out.
+func (m *Manifest) LoadTranslations() map[string]map[string]string {
+	out := map[string]map[string]string{}
+	if m.Translations == "" {
+		return out
+	}
+	for _, lang := range TranslationLanguages {
+		f, err := os.Open(filepath.Join(m.Dir, m.Translations, lang+".json"))
+		if err != nil {
+			continue
+		}
+		raw, err := io.ReadAll(io.LimitReader(f, maxTranslationBytes+1))
+		f.Close()
+		if err != nil || len(raw) > maxTranslationBytes {
+			continue
+		}
+		var msgs map[string]string
+		if json.Unmarshal(raw, &msgs) != nil {
+			continue
+		}
+		out[lang] = msgs
+	}
+	return out
+}

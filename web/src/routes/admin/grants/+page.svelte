@@ -75,7 +75,7 @@
       sortable: true,
       value: subject,
       // Subject, then kind of target, then its name (the default order).
-      sortValue: (g: Grant) => `${g.subject_name}\u0000${g.role_id ? 1 : 0}\u0000${g.target_kind}\u0000${targetName(g)}`
+      sortValue: (g: Grant) => [g.subject_name, g.role_id ? 1 : 0, g.target_kind, targetName(g)]
     },
     { key: 'kind', label: t('admin.grants.target_kind'), sortable: true, value: (g: Grant) => label('admin.grants.targets', g.target_kind) },
     { key: 'target', label: t('admin.grants.target'), sortable: true, value: targetName },

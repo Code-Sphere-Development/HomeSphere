@@ -47,9 +47,9 @@
   const stateText = (i: Invite) => (i.used_at ? t('admin.invites.used') : new Date(i.expires_at) < new Date() ? t('admin.invites.expired') : t('admin.invites.open'));
 
   const columns = [
-    { key: 'created', label: t('admin.invites.created'), sortable: true, value: (i: Invite) => fmt(i.created_at), sortValue: (i: Invite) => i.created_at },
+    { key: 'created', label: t('admin.invites.created'), sortable: true, value: (i: Invite) => fmt(i.created_at), sortValue: (i: Invite) => Date.parse(i.created_at) },
     { key: 'roles', label: t('admin.users.roles'), value: roleNames },
-    { key: 'expires', label: t('admin.invites.expires'), sortable: true, value: (i: Invite) => fmt(i.expires_at), sortValue: (i: Invite) => i.expires_at },
+    { key: 'expires', label: t('admin.invites.expires'), sortable: true, value: (i: Invite) => fmt(i.expires_at), sortValue: (i: Invite) => Date.parse(i.expires_at) },
     { key: 'state', label: t('admin.invites.state'), sortable: true, value: stateText }
   ];
 

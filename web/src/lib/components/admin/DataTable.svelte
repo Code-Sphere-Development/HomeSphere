@@ -55,6 +55,15 @@
   const text = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 
   function compare(a: unknown, b: unknown, loc: string): number {
+    if (Array.isArray(a) || Array.isArray(b)) {
+      const x = Array.isArray(a) ? a : [a];
+      const y = Array.isArray(b) ? b : [b];
+      for (let i = 0; i < Math.max(x.length, y.length); i++) {
+        const c = compare(x[i], y[i], loc);
+        if (c !== 0) return c;
+      }
+      return 0;
+    }
     const an = a === null || a === undefined || a === '';
     const bn = b === null || b === undefined || b === '';
     if (an || bn) return an === bn ? 0 : an ? 1 : -1; // empty values last

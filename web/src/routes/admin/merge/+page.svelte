@@ -3,6 +3,7 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
+  import { label } from '$lib/admin/format';
   import { listDevices, listSuggestions, listUsers, type AdminDevice, type AdminUser, type ReducedAccess, type Suggestion } from '$lib/admin/types';
   import { formatDate, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
@@ -37,10 +38,10 @@
 
   const name = (id: string) => devices.find((d) => d.id === id)?.name ?? id;
   const columns = [
-    { key: 'created', label: t('admin.merge.created'), sortable: true, value: (s: Suggestion) => formatDate(new Date(s.created_at)), sortValue: (s: Suggestion) => s.created_at },
+    { key: 'created', label: t('admin.merge.created'), sortable: true, value: (s: Suggestion) => formatDate(new Date(s.created_at)), sortValue: (s: Suggestion) => Date.parse(s.created_at) },
     { key: 'a', label: t('admin.merge.device_a'), sortable: true, value: (s: Suggestion) => name(s.device_a) },
     { key: 'b', label: t('admin.merge.device_b'), sortable: true, value: (s: Suggestion) => name(s.device_b) },
-    { key: 'reason', label: t('admin.merge.reason'), value: (s: Suggestion) => s.reason }
+    { key: 'reason', label: t('admin.merge.reason'), value: (s: Suggestion) => s.reason.split(',').map((k) => label('admin.merge.reasons', k.trim())).join(', ') }
   ];
 
   async function accept(s: Suggestion) {

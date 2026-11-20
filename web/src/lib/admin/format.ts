@@ -33,3 +33,13 @@ export function formatBytes(n: number): string {
   }
   return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`;
 }
+
+/** First translation found under any of the prefixes, else the raw key (unknown codes stay readable). */
+export function labelAny(prefixes: string[], key: string): string {
+  for (const p of prefixes) {
+    const k = `${p}.${key}`;
+    const s = t(k);
+    if (s !== k) return s;
+  }
+  return key;
+}

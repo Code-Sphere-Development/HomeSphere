@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { request } from '$lib/api';
-  import { fromLocalInput } from '$lib/admin/format';
+  import { fromLocalInput, label, labelAny } from '$lib/admin/format';
   import { listUsers, type AdminUser } from '$lib/admin/types';
   import { formatDate, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
@@ -71,11 +71,11 @@
   const details = (e: Entry) => (e.details === null || e.details === undefined ? '' : JSON.stringify(e.details, null, 2));
 
   const columns = [
-    { key: 'ts', label: t('admin.audit.time'), sortable: true, value: (e: Entry) => formatDate(new Date(e.ts), { dateStyle: 'short', timeStyle: 'medium' }), sortValue: (e: Entry) => e.ts },
+    { key: 'ts', label: t('admin.audit.time'), sortable: true, value: (e: Entry) => formatDate(new Date(e.ts), { dateStyle: 'short', timeStyle: 'medium' }), sortValue: (e: Entry) => Date.parse(e.ts) },
     { key: 'actor', label: t('admin.audit.actor'), sortable: true, value: (e: Entry) => e.actor_name || e.actor_id },
-    { key: 'action', label: t('admin.audit.action'), sortable: true },
+    { key: 'action', label: t('admin.audit.action'), sortable: true, value: (e: Entry) => label('admin.audit.actions', e.action) },
     { key: 'target', label: t('admin.audit.target'), sortable: true, value: (e: Entry) => [e.target_kind, e.target_name || e.target_id].filter(Boolean).join(': ') },
-    { key: 'result', label: t('admin.audit.result'), sortable: true },
+    { key: 'result', label: t('admin.audit.result'), sortable: true, value: (e: Entry) => labelAny(['admin.audit.results', 'errors'], e.result) },
     { key: 'security', label: t('admin.audit.security'), sortable: true, value: (e: Entry) => (e.security_relevant ? t('admin.yes') : '') },
     { key: 'details', label: t('admin.audit.details'), value: details }
   ];

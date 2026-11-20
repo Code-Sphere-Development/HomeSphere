@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { analyze, build, draftOf, validate, type Draft } from '$lib/admin/schema';
+  import { analyze, build, draftOf, MASK, validate, type Draft, type Translations } from '$lib/admin/schema';
   import { t } from '$lib/i18n';
 
   /**
@@ -13,18 +13,21 @@
     value,
     onsubmit,
     submitLabel,
-    busy = false
+    busy = false,
+    translations = {}
   }: {
     schema: unknown;
     value: unknown;
     onsubmit: (value: unknown) => void;
     submitLabel?: string;
     busy?: boolean;
+    /** The plugin's texts per language, for titles and enum options. */
+    translations?: Translations;
   } = $props();
 
   const uid = `sf-${Math.random().toString(36).slice(2)}`;
   // svelte-ignore state_referenced_locally
-  const fields = analyze(schema);
+  const fields = analyze(schema, translations);
   // svelte-ignore state_referenced_locally
   let draft = $state<Draft>(fields ? draftOf(fields, value) : {});
   let submitted = $state(false);
@@ -35,6 +38,14 @@
     submitted = true;
     if (!fields || Object.keys(validate(fields, draft)).length > 0) return;
     onsubmit(build(fields, draft, value));
+  }
+
+  /** A secret still showing the mask is cleared before the first keystroke applies. */
+  function clearMask(name: string, input: HTMLInputElement) {
+    if (draft[name] === MASK) {
+      draft[name] = '';
+      input.value = '';
+    }
   }
 
   const json = (v: unknown) => JSON.stringify(v ?? null, null, 2);
@@ -66,7 +77,7 @@
             onchange={(e) => (draft[f.name] = e.currentTarget.value)}
             aria-invalid={errors[f.name] ? 'true' : undefined}>
             {#if !f.required}<option value=""></option>{/if}
-            {#each f.enumValues as e (e)}<option value={String(e)}>{e}</option>{/each}
+            {#each f.enumValues as e, i (e)}<option value={String(e)}>{f.enumLabels[i]}</option>{/each}
           </select>
         {:else if f.kind === 'password'}
           <label for={id}>{f.title}</label>
@@ -75,8 +86,13 @@
             type="password"
             autocomplete="new-password"
             bind:value={draft[f.name] as string}
+            onbeforeinput={(e) => clearMask(f.name, e.currentTarget)}
             aria-invalid={errors[f.name] ? 'true' : undefined}
           />
+        {:else if f.kind === 'array'}
+          <label for={id}>{f.title}</label>
+          <textarea {id} rows="4" bind:value={draft[f.name] as string} aria-invalid={errors[f.name] ? 'true' : undefined}></textarea>
+          <span class="meta">{t('admin.schema.one_per_line')}</span>
         {:else}
           <label for={id}>{f.title}</label>
           <input

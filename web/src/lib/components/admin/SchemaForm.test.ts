@@ -62,15 +62,15 @@ test('unsupported constructs fall back to a read-only JSON view and keep their v
   const onsubmit = vi.fn();
   const s = {
     type: 'object',
-    properties: { name: { type: 'string', title: 'Name' }, list: { type: 'array', items: { type: 'string' }, title: 'Liste' } }
+    properties: { name: { type: 'string', title: 'Name' }, list: { type: 'array', items: { type: 'object' }, title: 'Liste' } }
   };
-  render(SchemaForm, { schema: s, value: { name: 'n', list: ['a', 'b'] }, onsubmit });
+  render(SchemaForm, { schema: s, value: { name: 'n', list: [{ a: 1 }, { b: 2 }] }, onsubmit });
   const area = screen.getByLabelText('Liste') as HTMLTextAreaElement;
   expect(area.readOnly).toBe(true);
-  expect(JSON.parse(area.value)).toEqual(['a', 'b']);
+  expect(JSON.parse(area.value)).toEqual([{ a: 1 }, { b: 2 }]);
   expect(screen.getByText(/nicht bearbeitet werden/)).toBeTruthy();
   await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
-  expect(onsubmit.mock.calls[0][0]).toEqual({ name: 'n', list: ['a', 'b'] });
+  expect(onsubmit.mock.calls[0][0]).toEqual({ name: 'n', list: [{ a: 1 }, { b: 2 }] });
 });
 
 test('a schema that is not an object with properties falls back completely', () => {
@@ -84,4 +84,68 @@ test('schema strings are shown as text, never as HTML', () => {
   const { container } = render(SchemaForm, { schema: s, value: {}, onsubmit: () => {} });
   expect(container.querySelector('img')).toBeNull();
   expect(container.textContent).toContain('<img src=x');
+});
+
+test('array of strings is edited one per line and sent back as a list', async () => {
+  const onsubmit = vi.fn();
+  const s = {
+    type: 'object',
+    properties: { domains: { type: 'array', items: { type: 'string' }, uniqueItems: true, maxItems: 3, title: 'Domänen' } }
+  };
+  render(SchemaForm, { schema: s, value: { domains: ['a', 'b'] }, onsubmit });
+  const area = screen.getByLabelText('Domänen') as HTMLTextAreaElement;
+  expect(area.readOnly).toBe(false);
+  expect(area.value).toBe('a\nb');
+  await fireEvent.input(area, { target: { value: ' a \n\nb\na' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(onsubmit).not.toHaveBeenCalled();
+  expect(screen.getByText('Jeder Eintrag darf nur einmal vorkommen.')).toBeTruthy();
+  await fireEvent.input(area, { target: { value: ' x \n\n y ' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(onsubmit.mock.calls[0][0]).toEqual({ domains: ['x', 'y'] });
+  await fireEvent.input(area, { target: { value: '1\n2\n3\n4' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(screen.getByText('Höchstens 3 Einträge.')).toBeTruthy();
+});
+
+test('number arrays are validated and typed', async () => {
+  const onsubmit = vi.fn();
+  const s = { type: 'object', properties: { ports: { type: 'array', items: { type: 'integer' }, title: 'Ports' } } };
+  render(SchemaForm, { schema: s, value: {}, onsubmit });
+  await fireEvent.input(screen.getByLabelText('Ports'), { target: { value: '80\nx' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(onsubmit).not.toHaveBeenCalled();
+  await fireEvent.input(screen.getByLabelText('Ports'), { target: { value: '80\n443' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(onsubmit.mock.calls[0][0]).toEqual({ ports: [80, 443] });
+});
+
+test('plugin translations label fields and enum options; unknown keys fall back to the property name', () => {
+  const s = {
+    type: 'object',
+    properties: {
+      mode: { type: 'string', enum: ['read_only', 'control'], title: 'hass.config.mode' },
+      other: { type: 'string', title: 'hass.config.unknown' }
+    }
+  };
+  const translations = {
+    de: { 'hass.config.mode': 'Modus', 'hass.config.mode.read_only': 'Nur lesen', 'hass.config.mode.control': 'Lesen und steuern' },
+    en: { 'hass.config.mode': 'Mode' }
+  };
+  render(SchemaForm, { schema: s, value: {}, onsubmit: () => {}, translations });
+  expect(screen.getByLabelText('Modus')).toBeTruthy();
+  expect(screen.getByRole('option', { name: 'Nur lesen' })).toBeTruthy();
+  expect(screen.getByRole('option', { name: 'Lesen und steuern' })).toBeTruthy();
+  expect(screen.getByLabelText('other')).toBeTruthy();
+});
+
+test('the first keystroke into a masked secret clears the mask', async () => {
+  const onsubmit = vi.fn();
+  render(SchemaForm, { schema, value: { url: 'http://a.b', token: '********' }, onsubmit });
+  const token = screen.getByLabelText('Token') as HTMLInputElement;
+  await fireEvent(token, new InputEvent('beforeinput', { bubbles: true, cancelable: true, data: 'n', inputType: 'insertText' }));
+  expect(token.value).toBe('');
+  await fireEvent.input(token, { target: { value: 'neu' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(onsubmit.mock.calls[0][0]).toMatchObject({ token: 'neu' });
 });

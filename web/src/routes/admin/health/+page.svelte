@@ -2,20 +2,12 @@
   import { onMount } from 'svelte';
   import { request } from '$lib/api';
   import { formatBytes, label } from '$lib/admin/format';
+  import { problemKey, problemSubject, type Problem } from '$lib/admin/health';
   import { listAreas, listDevices, type AdminArea, type AdminDevice } from '$lib/admin/types';
   import { formatDate, formatNumber, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import DataTable from '$lib/components/admin/DataTable.svelte';
 
-  interface Problem {
-    kind: string;
-    severity: string;
-    capability_id?: string;
-    device_id?: string;
-    area_id?: string;
-    plugin_id?: string;
-    since: string;
-  }
   interface PluginHealth {
     id: string;
     enabled: boolean;
@@ -59,10 +51,10 @@
   const areaName = (id: string) => (id ? (areas.find((a) => a.id === id)?.name ?? id) : t('devices.no_area'));
 
   const problemCols = [
-    { key: 'severity', label: t('admin.health.severity'), sortable: true, value: (p: Problem) => label('health.severity', p.severity), sortValue: (p: Problem) => `${p.severity === 'problem' ? 0 : 1}\u0000${p.since}` },
+    { key: 'severity', label: t('admin.health.severity'), sortable: true, value: (p: Problem) => label('health.severity', p.severity), sortValue: (p: Problem) => [p.severity === 'problem' ? 0 : 1, Date.parse(p.since)] },
     { key: 'kind', label: t('admin.health.kind'), sortable: true, value: (p: Problem) => label('health.kinds', p.kind) },
-    { key: 'subject', label: t('admin.health.subject'), sortable: true, value: (p: Problem) => deviceName(p.device_id) || p.plugin_id || '' },
-    { key: 'since', label: t('admin.health.since'), sortable: true, value: (p: Problem) => formatDate(new Date(p.since)), sortValue: (p: Problem) => p.since }
+    { key: 'subject', label: t('admin.health.subject'), sortable: true, value: (p: Problem) => problemSubject(p, deviceName) },
+    { key: 'since', label: t('admin.health.since'), sortable: true, value: (p: Problem) => formatDate(new Date(p.since)), sortValue: (p: Problem) => Date.parse(p.since) }
   ];
   const pluginCols = [
     { key: 'id', label: t('admin.plugins.name'), sortable: true },
@@ -98,7 +90,7 @@
   </p>
 
   <h2>{t('admin.health.platform_problems')}</h2>
-  <DataTable columns={problemCols} rows={report.problems} rowKey={(p) => `${p.kind}/${p.capability_id ?? ''}/${p.device_id ?? ''}/${p.plugin_id ?? ''}/${p.area_id ?? ''}`} defaultSort={{ key: 'severity', dir: 'asc' }} caption={t('admin.health.platform_problems')} empty={t('health.no_problems')} />
+  <DataTable columns={problemCols} rows={report.problems} rowKey={problemKey} defaultSort={{ key: 'severity', dir: 'asc' }} caption={t('admin.health.platform_problems')} empty={t('health.no_problems')} />
 
   {#if report.plugins}
     <h2>{t('admin.plugins.title')}</h2>
