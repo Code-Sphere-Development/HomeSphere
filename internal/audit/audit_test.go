@@ -207,3 +207,35 @@ func TestAuditRecordValidation(t *testing.T) {
 		t.Fatal("unencodable details accepted")
 	}
 }
+
+func TestAuditCounts(t *testing.T) {
+	l, _ := newLog(t)
+	ctx := context.Background()
+	a := Actor{Kind: "anonymous"}
+	for i, ts := range []time.Time{t0.Add(-2 * time.Hour), t0.Add(-30 * time.Minute), t0.Add(-time.Minute)} {
+		e := AdminEntry(a, "auth.login_failed", "user", "", "x", nil)
+		e.TS = ts
+		record(t, l, e)
+		if i == 2 {
+			e.ID, e.Action = "", "auth.mfa_failed"
+			record(t, l, e)
+		}
+	}
+	n, err := l.CountActions(ctx, []string{"auth.login_failed", "auth.mfa_failed"}, t0.Add(-time.Hour))
+	if err != nil || n != 3 {
+		t.Fatalf("%d %v", n, err)
+	}
+	u := Actor{Kind: "user", ID: "u1"}
+	for i, res := range []string{"ok", "ok", "dispatch_failed"} {
+		e := CommandEntry(u, "c1", "Lampe", "turn_on", nil, res, false)
+		e.TS = t0.Add(-time.Duration(i) * time.Hour)
+		record(t, l, e)
+	}
+	old := CommandEntry(u, "c1", "Lampe", "turn_on", nil, "ok", false)
+	old.TS = t0.Add(-8 * 24 * time.Hour)
+	record(t, l, old)
+	got, err := l.CountCommandsOK(ctx, []string{"c1", "c2"}, t0.Add(-7*24*time.Hour))
+	if err != nil || got["c1"] != 2 || got["c2"] != 0 {
+		t.Fatalf("%v %v", got, err)
+	}
+}

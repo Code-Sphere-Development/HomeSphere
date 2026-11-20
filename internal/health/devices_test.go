@@ -1,0 +1,405 @@
+package health
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"smarthome/internal/audit"
+	"smarthome/internal/devices"
+	"smarthome/internal/events"
+	"smarthome/internal/identity"
+	"smarthome/internal/policy"
+	"smarthome/internal/store"
+)
+
+func TestMain(m *testing.M) {
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	os.Exit(m.Run())
+}
+
+// t0 is a Friday, 12:00 UTC.
+var t0 = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time  { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) set(t time.Time) { c.mu.Lock(); c.t = t; c.mu.Unlock() }
+func (c *clock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+// fixture is a health service on a fresh database with fake plugins,
+// resources and backup information.
+type fixture struct {
+	t       *testing.T
+	db      *store.DB
+	bus     *events.Bus
+	ids     *identity.Service
+	audit   *audit.Log
+	reg     *devices.Registry
+	clock   *clock
+	plugins *fakePlugins
+	res     *fakeResources
+	backup  *fakeBackup
+	drops   *dropCounter
+	svc     *Service
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "h.db")
+	db, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := store.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	bus := events.New()
+	ids := identity.NewService(db, bus)
+	pst := policy.NewStore(db, bus)
+	eng := policy.NewEngine(pst, policy.NewIdentityLookup(ids), nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { eng.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	f := &fixture{t: t, db: db, bus: bus, ids: ids, audit: audit.New(db), reg: devices.NewRegistry(db, bus, eng, pst),
+		clock: &clock{t: t0}, plugins: &fakePlugins{isolated: true}, res: &fakeResources{free: 50, total: 100},
+		backup: &fakeBackup{}, drops: &dropCounter{}}
+	f.svc = New(Config{DB: db, Devices: f.reg, Bus: bus, Plugins: f.plugins, Admins: ids, Audit: f.audit,
+		Backup: f.backup, Resources: f.res, DataDir: dir, DBPath: dbPath, DropCounters: []func() uint64{f.drops.get},
+		Now: f.clock.now, Location: time.UTC})
+	return f
+}
+
+// capability reports a device of plugin "sim" with one capability and
+// returns the capability ID.
+func (f *fixture) capability(ext string, pc devices.PluginCapability) string {
+	f.t.Helper()
+	pc.ExternalID = ext
+	if pc.Key == "" {
+		pc.Key = string(pc.Type)
+	}
+	if pc.Name == "" {
+		pc.Name = pc.Key
+	}
+	ctx := context.Background()
+	if err := f.reg.UpsertFromPlugin(ctx, "sim", devices.PluginDevice{ExternalID: "dev-" + ext, Name: ext,
+		Capabilities: []devices.PluginCapability{pc}}); err != nil {
+		f.t.Fatal(err)
+	}
+	var id string
+	if err := f.db.QueryRow(`SELECT capability_id FROM capability_sources WHERE plugin_id='sim' AND external_capability_id=?`, ext).
+		Scan(&id); err != nil {
+		f.t.Fatal(err)
+	}
+	return id
+}
+
+func (f *fixture) report(ext string, a devices.Availability, reported string, at time.Time) {
+	f.t.Helper()
+	var rep json.RawMessage
+	if reported != "" {
+		rep = json.RawMessage(reported)
+	}
+	if err := f.reg.ApplyStateFromPlugin(context.Background(), "sim", ext, a, rep, at); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// check runs the checks and returns the problems.
+func (f *fixture) check() []Problem {
+	f.t.Helper()
+	if err := f.svc.Check(context.Background()); err != nil {
+		f.t.Fatal(err)
+	}
+	return f.svc.Snapshot().Problems
+}
+
+func find(ps []Problem, kind, capID string) (Problem, bool) {
+	for _, p := range ps {
+		if p.Kind == kind && (capID == "" || p.CapabilityID == capID) {
+			return p, true
+		}
+	}
+	return Problem{}, false
+}
+
+func TestUnavailableAfterTwoMinutes(t *testing.T) {
+	f := newFixture(t)
+	c := f.capability("lamp", devices.PluginCapability{Type: devices.CapLight})
+	f.report("lamp", devices.AvailUnavailable, "", t0)
+	f.clock.set(t0.Add(119 * time.Second))
+	if p, ok := find(f.check(), KindUnavailable, c); ok {
+		t.Fatalf("too early: %+v", p)
+	}
+	f.clock.set(t0.Add(2 * time.Minute))
+	p, ok := find(f.check(), KindUnavailable, c)
+	if !ok || p.Severity != SeverityProblem || !p.Since.Equal(t0) || p.PluginID != "sim" || p.DeviceID == "" {
+		t.Fatalf("%v %+v", ok, p)
+	}
+	if s := f.svc.Snapshot(); s.Status != StatusProblem {
+		t.Fatalf("status %s", s.Status)
+	}
+	f.report("lamp", devices.AvailAvailable, `{"on":true}`, t0.Add(3*time.Minute))
+	f.clock.set(t0.Add(3 * time.Minute))
+	if _, ok := find(f.check(), KindUnavailable, c); ok {
+		t.Fatal("problem stays after the device came back")
+	}
+	if s := f.svc.Snapshot(); s.Status != StatusOK {
+		t.Fatalf("status %s", s.Status)
+	}
+}
+
+// TestExpectedOfflineSuppressed: the simulator TV is unavailable by
+// default; marked expected offline it raises no problem (Abnahme 7.12).
+func TestExpectedOfflineSuppressed(t *testing.T) {
+	f := newFixture(t)
+	c := f.capability("sim-tv.player", devices.PluginCapability{Type: devices.CapMediaPlayer, ConfirmsState: true})
+	f.report("sim-tv.player", devices.AvailUnavailable, `{"on":false}`, t0)
+	f.clock.set(t0.Add(10 * time.Minute))
+	if _, ok := find(f.check(), KindUnavailable, c); !ok {
+		t.Fatal("unavailable TV not reported before it is marked")
+	}
+	yes := true
+	if err := f.reg.UpdateCapability(context.Background(), c, devices.CapabilityPatch{ExpectedOffline: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	if ps := f.check(); len(ps) != 0 {
+		t.Fatalf("expected offline still reported: %+v", ps)
+	}
+}
+
+func TestOfflineWindowAcrossMidnight(t *testing.T) {
+	loc := time.FixedZone("CET", 3600)
+	ws := []devices.OfflineWindow{{Days: []int{5}, From: "22:00", To: "07:00"}} // Friday night
+	at := func(day, hh, mm int) time.Time { return time.Date(2026, 11, day, hh, mm, 0, 0, loc) }
+	for _, tc := range []struct {
+		t    time.Time
+		want bool
+	}{
+		{at(20, 21, 59), false}, // Friday before
+		{at(20, 22, 0), true},   // Friday start
+		{at(20, 23, 59), true},
+		{at(21, 0, 0), true},    // Saturday morning: Friday's window
+		{at(21, 6, 59), true},   // until 07:00
+		{at(21, 7, 0), false},   // end is exclusive
+		{at(21, 22, 30), false}, // Saturday night: no window
+		{at(20, 3, 0), false},   // Friday morning belongs to Thursday
+		{at(20, 22, 0).UTC(), true},
+	} {
+		if got := InOfflineWindow(ws, tc.t, loc); got != tc.want {
+			t.Errorf("%v: %v, want %v", tc.t, got, tc.want)
+		}
+	}
+	// Same-day window and a window starting on Sunday ending Monday.
+	ws = []devices.OfflineWindow{{Days: []int{1}, From: "08:00", To: "09:00"}, {Days: []int{7}, From: "23:00", To: "01:00"}}
+	if !InOfflineWindow(ws, at(23, 8, 30), loc) || InOfflineWindow(ws, at(23, 9, 0), loc) || !InOfflineWindow(ws, at(23, 0, 30), loc) {
+		t.Error("monday windows")
+	}
+
+	// In the service: an unavailable capability in its window raises nothing.
+	f := newFixture(t)
+	f.svc.loc = loc
+	c := f.capability("tv", devices.PluginCapability{Type: devices.CapMediaPlayer})
+	win, _ := json.Marshal([]devices.OfflineWindow{{Days: []int{5}, From: "22:00", To: "07:00"}})
+	if err := f.reg.UpdateCapability(context.Background(), c, devices.CapabilityPatch{OfflineWindows: win}); err != nil {
+		t.Fatal(err)
+	}
+	f.report("tv", devices.AvailUnavailable, "", at(20, 21, 0))
+	f.clock.set(at(21, 2, 0))
+	if _, ok := find(f.check(), KindUnavailable, c); ok {
+		t.Fatal("reported inside the window")
+	}
+	f.clock.set(at(21, 7, 30))
+	if _, ok := find(f.check(), KindUnavailable, c); !ok {
+		t.Fatal("not reported after the window")
+	}
+}
+
+// noConfirm accepts every command and never reports a state, like the
+// simulator in failure_mode no_confirm.
+type noConfirm struct{}
+
+func (noConfirm) Dispatch(context.Context, string, string, devices.Command) error { return nil }
+
+// TestUnresponsiveFromNoConfirm: commands the device never confirms make
+// it unresponsive after the confirmation deadline, with the failure rate
+// of the last 7 days (Abnahme 7.12).
+func TestUnresponsiveFromNoConfirm(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	admin, err := f.ids.CreateUser(ctx, identity.NewUser{Username: "admin", IsAdmin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := policy.Actor{Kind: policy.ActorUser, UserID: admin.ID}
+	var mu sync.Mutex
+	var deadlines []func()
+	f.reg.ConfigureCommands(devices.CommandConfig{Dispatcher: noConfirm{}, Audit: f.audit, PINs: f.ids, Now: f.clock.now,
+		AfterFunc: func(_ time.Duration, fn func()) { mu.Lock(); deadlines = append(deadlines, fn); mu.Unlock() }})
+	c := f.capability("sim-lamp.light", devices.PluginCapability{Type: devices.CapLight, ConfirmsState: true})
+	f.report("sim-lamp.light", devices.AvailAvailable, `{"on":false}`, t0)
+
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { f.svc.Run(runCtx); close(done) }()
+	t.Cleanup(func() { stop(); <-done })
+
+	// A confirmed command first (the device reports the new state).
+	if _, err := f.reg.Execute(ctx, actor, c, devices.Command{Name: "turn_on"}, devices.ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f.report("sim-lamp.light", devices.AvailAvailable, `{"on":true}`, t0)
+	// Then one that is never confirmed.
+	if _, err := f.reg.Execute(ctx, actor, c, devices.Command{Name: "turn_off"}, devices.ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := find(f.check(), KindUnresponsive, c); ok {
+		t.Fatal("unresponsive before the deadline")
+	}
+	f.clock.add(10 * time.Second)
+	mu.Lock()
+	fire := deadlines
+	mu.Unlock()
+	for _, fn := range fire {
+		fn()
+	}
+	var p Problem
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var ok bool
+		if p, ok = find(f.check(), KindUnresponsive, c); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no unresponsive problem")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if p.Severity != SeverityWarning || p.Detail["failure_rate"] != 0.5 || !p.Since.Equal(t0.Add(10*time.Second)) {
+		t.Fatalf("%+v", p)
+	}
+	// After 24 h without a further miss the problem is gone.
+	f.clock.add(24*time.Hour + time.Second)
+	if _, ok := find(f.check(), KindUnresponsive, c); ok {
+		t.Fatal("still unresponsive after 24 h")
+	}
+}
+
+func TestBatteryThresholds(t *testing.T) {
+	f := newFixture(t)
+	c := f.capability("sim-temp.battery", devices.PluginCapability{Key: "battery", Type: devices.CapSensor, DisplayHint: "battery",
+		Attributes: map[string]any{"unit": "%"}})
+	for _, tc := range []struct {
+		value    float64
+		severity string
+	}{{87, ""}, {20, ""}, {19.5, SeverityWarning}, {10, SeverityWarning}, {9, SeverityProblem}} {
+		f.report("sim-temp.battery", devices.AvailAvailable, fmt.Sprintf(`{"value":%v}`, tc.value), f.clock.now())
+		p, ok := find(f.check(), KindBatteryLow, c)
+		if tc.severity == "" && ok || tc.severity != "" && (!ok || p.Severity != tc.severity || p.Detail["battery"] != tc.value) {
+			t.Errorf("battery %v: %v %+v", tc.value, ok, p)
+		}
+	}
+	// A temperature sensor's value is no battery level.
+	f.capability("t", devices.PluginCapability{Key: "temperature", Type: devices.CapSensor, DisplayHint: "temperature"})
+	f.report("t", devices.AvailAvailable, `{"value":5}`, f.clock.now())
+	if ps := f.check(); len(ps) != 1 {
+		t.Fatalf("%+v", ps)
+	}
+}
+
+func TestSignalWeak(t *testing.T) {
+	f := newFixture(t)
+	c := f.capability("z", devices.PluginCapability{Type: devices.CapBinarySensor})
+	f.report("z", devices.AvailAvailable, `{"on":false,"linkquality":40}`, t0)
+	if _, ok := find(f.check(), KindSignalWeak, c); ok {
+		t.Fatal("40 is not weak")
+	}
+	f.report("z", devices.AvailAvailable, `{"on":false,"linkquality":29}`, t0)
+	if p, ok := find(f.check(), KindSignalWeak, c); !ok || p.Severity != SeverityWarning || p.Detail["linkquality"] != 29.0 {
+		t.Fatalf("%v %+v", ok, p)
+	}
+}
+
+func TestStaleSensor(t *testing.T) {
+	f := newFixture(t)
+	s := f.capability("s", devices.PluginCapability{Type: devices.CapSensor})
+	l := f.capability("l", devices.PluginCapability{Type: devices.CapLight})
+	f.report("s", devices.AvailAvailable, `{"value":1}`, t0)
+	f.report("l", devices.AvailAvailable, `{"on":true}`, t0)
+	f.clock.set(t0.Add(6 * time.Hour))
+	if ps := f.check(); len(ps) != 0 {
+		t.Fatalf("%+v", ps)
+	}
+	f.clock.set(t0.Add(6*time.Hour + time.Second))
+	ps := f.check()
+	p, ok := find(ps, KindStale, s)
+	if !ok || len(ps) != 1 || p.Severity != SeverityWarning || !p.Since.Equal(t0.Add(6*time.Hour)) {
+		t.Fatalf("%+v", ps)
+	}
+	// A threshold per capability, also for types without a default.
+	d := time.Hour
+	if err := f.reg.UpdateCapability(context.Background(), l, devices.CapabilityPatch{StaleAfter: &d}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := find(f.check(), KindStale, l); !ok {
+		t.Fatal("light with stale_after not reported")
+	}
+}
+
+// TestCheckFast: the checks over 2000 capabilities finish quickly.
+func TestCheckFast(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	for d := range 200 {
+		var caps []devices.PluginCapability
+		for c := range 10 {
+			caps = append(caps, devices.PluginCapability{ExternalID: fmt.Sprintf("d%d.c%d", d, c), Key: fmt.Sprintf("c%d", c),
+				Name: "c", Type: devices.CapSensor})
+		}
+		if err := f.reg.UpsertFromPlugin(ctx, "sim", devices.PluginDevice{ExternalID: fmt.Sprintf("d%d", d), Name: "d",
+			Capabilities: caps}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One unavailable capability per device; states set in bulk (the
+	// registry path is tested elsewhere).
+	ts := store.FormatTime(t0)
+	if _, err := f.db.Exec(`INSERT OR REPLACE INTO capability_state
+		(capability_id, availability, reported, reported_at, last_seen_at, availability_since)
+		SELECT capability_id, CASE WHEN external_capability_id LIKE '%.c0' THEN 'unavailable' ELSE 'available' END,
+		'{"value":5}', ?, ?, ? FROM capability_sources WHERE plugin_id = 'sim'`, ts, ts, ts); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.set(t0.Add(time.Hour))
+	start := time.Now()
+	ps := f.check()
+	el := time.Since(start)
+	t.Logf("check of 2000 capabilities: %v", el)
+	limit := 500 * time.Millisecond
+	if raceBuild {
+		limit *= 4 // ~11 ms without, ~400 ms with the race detector
+	}
+	if el > limit {
+		t.Fatalf("check took %v", el)
+	}
+	if len(ps) != 200 {
+		t.Fatalf("%d problems", len(ps))
+	}
+}

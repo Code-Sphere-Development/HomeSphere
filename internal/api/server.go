@@ -20,6 +20,7 @@ import (
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
+	"smarthome/internal/health"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/plugins"
@@ -125,6 +126,12 @@ type Deps struct {
 	History HistoryReader
 	Plugins PluginHost
 	Tokens  TokenAuthenticator
+	// Health is required by GET /health and the WebSocket health
+	// summary; it is told about insecure external access (realIP).
+	Health *health.Service
+	// Metrics serves /metrics (Prometheus) to API tokens with
+	// scope.metrics; 404 without it.
+	Metrics http.Handler
 	// Now is the clock of the sign-in rate limit; nil means time.Now.
 	Now func() time.Time
 	// NewTimer creates the WebSocket timers that fire when a grant of the
@@ -159,16 +166,21 @@ func (srv *Server) CloseWebSockets() { srv.s.ws.closeAll() }
 // not ended.
 func (srv *Server) OpenWebSockets() int { return srv.s.ws.count() }
 
-// NewServer returns the HTTP handler of the core. Paths outside /api/v1
-// are left to the web UI (Task 19) and answer 404 for now.
+// NewServer returns the HTTP handler of the core: /api/v1 and /metrics.
+// Other paths are left to the web UI (Task 19) and answer 404 for now.
 func NewServer(deps Deps) *Server {
 	if deps.NewTimer == nil {
 		deps.NewTimer = func(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }
 	}
 	s := &server{deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub(), wsSlow: wsSlowConsumer}
 	root := chi.NewRouter()
-	root.Use(realIP(deps.Settings), securityHeaders, originCheck(deps.Settings))
+	var insecure func(string)
+	if deps.Health != nil {
+		insecure = deps.Health.RecordInsecureAccess
+	}
+	root.Use(realIP(deps.Settings, insecure), securityHeaders, originCheck(deps.Settings))
 	root.Mount("/api/v1", s.apiRouter())
+	root.With(s.authenticate).Get("/metrics", s.metrics)
 	root.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "404 page not found", http.StatusNotFound)
 	})
@@ -234,6 +246,7 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/plugins/{id}/assets/*", s.pluginAsset)
 		r.Head("/plugins/{id}/assets/*", s.pluginAsset)
 		r.Get("/ws", s.serveWS)
+		r.Get("/health", s.getHealth)
 		// Dashboards: sessions and tokens may read what they may open.
 		r.Get("/dashboards", s.listDashboards)
 		r.With(requireAdmin).Get("/dashboards/templates", s.listDashboardTemplates)

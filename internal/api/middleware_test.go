@@ -13,7 +13,7 @@ func TestRealIPOnlyFromTrustedProxy(t *testing.T) {
 	e := newEnv(t)
 	var gotIP string
 	var gotHTTPS bool
-	h := realIP(e.settings)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	h := realIP(e.settings, nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		gotIP, gotHTTPS = ClientIP(r.Context()), requestIsHTTPS(r)
 	}))
 	call := func(remote, xff, proto string) {

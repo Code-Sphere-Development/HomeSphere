@@ -271,3 +271,23 @@ func TestUpdateProfileTouchesOnlyProfile(t *testing.T) {
 		t.Fatalf("unknown user: %v", err)
 	}
 }
+
+func TestAdminsWithoutMFA(t *testing.T) {
+	s, _, db := newSvc(t)
+	ctx := context.Background()
+	a1 := mustUser(t, s, NewUser{Username: "zora", IsAdmin: true})
+	a2 := mustUser(t, s, NewUser{Username: "anna", IsAdmin: true})
+	mustUser(t, s, NewUser{Username: "bert"})
+	a3 := mustUser(t, s, NewUser{Username: "carl", IsAdmin: true})
+	if _, err := db.Exec(`UPDATE users SET totp_secret = 'v1:x' WHERE id = ?`, a2.ID); err != nil {
+		t.Fatal(err)
+	}
+	a3.Disabled = true
+	if err := s.UpdateUser(ctx, a3); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AdminsWithoutMFA(ctx)
+	if err != nil || len(got) != 1 || got[0].ID != a1.ID {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

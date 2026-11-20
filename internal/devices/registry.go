@@ -229,9 +229,8 @@ func (r *Registry) UpdateCapability(ctx context.Context, id string, p Capability
 		return fmt.Errorf("%w: negative stale_after", ErrInvalid)
 	}
 	if p.OfflineWindows != nil {
-		var arr []json.RawMessage
-		if err := json.Unmarshal(p.OfflineWindows, &arr); err != nil {
-			return fmt.Errorf("%w: offline_windows must be a JSON array", ErrInvalid)
+		if _, err := ParseOfflineWindows(p.OfflineWindows); err != nil {
+			return err
 		}
 	}
 	sets := []struct {

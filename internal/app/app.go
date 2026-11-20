@@ -20,6 +20,7 @@ import (
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
+	"smarthome/internal/health"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/paths"
@@ -66,6 +67,7 @@ type App struct {
 	audit      *audit.Log
 	history    *history.Writer
 	host       *plugins.Host
+	health     *health.Service
 	api        *api.Server
 	handler    http.Handler
 
@@ -132,6 +134,18 @@ func New(cfg Config) (*App, error) {
 		DB:         db,
 		Settings:   a.settings,
 	}, a.devices, box, a.bus, cfg.Launcher)
+	// Health only reads; Task 18 passes the backup package as Backup.
+	a.health = health.New(health.Config{
+		DB:           db,
+		Devices:      a.devices,
+		Bus:          a.bus,
+		Plugins:      a.host,
+		Admins:       a.identity,
+		Audit:        a.audit,
+		DataDir:      l.Root,
+		DBPath:       l.DB(),
+		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
+	})
 	a.devices.ConfigureCommands(devices.CommandConfig{
 		Dispatcher: a.host,
 		Audit:      a.audit,
@@ -141,6 +155,7 @@ func New(cfg Config) (*App, error) {
 		// Wrong PINs count toward the account lockout. A lock blocks new
 		// logins and PIN checks; existing sessions stay valid.
 		PINFailureHook: a.pinFailed,
+		OnResult:       a.health.CommandResult,
 	})
 	srv := api.NewServer(api.Deps{
 		Identity:   a.identity,
@@ -154,6 +169,8 @@ func New(cfg Config) (*App, error) {
 		History:    history.NewReader(db),
 		Plugins:    a.host,
 		Tokens:     policy.NewIdentityTokens(a.identity),
+		Health:     a.health,
+		Metrics:    health.MetricsHandler(a.health, a.bus.DroppedTotal),
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
@@ -200,10 +217,10 @@ func (a *App) OnShutdown(fn func()) { a.shutdownHooks = append(a.shutdownHooks, 
 // Handler is the HTTP handler of the core.
 func (a *App) Handler() http.Handler { return a.handler }
 
-// Run starts the policy engine, the history writer, the plugin host and the
-// HTTP server and blocks until ctx is done or the server fails. It then shuts down in
-// reverse order – HTTP, plugin host, history writer, engine – and closes the
-// store.
+// Run starts the policy engine, the history writer, the health checks, the
+// plugin host and the HTTP server and blocks until ctx is done or the
+// server fails. It then shuts down in reverse order – HTTP, plugin host,
+// health checks, history writer, engine – and closes the store.
 func (a *App) Run(ctx context.Context) (err error) {
 	defer func() {
 		if cerr := a.Close(); err == nil {
@@ -235,6 +252,16 @@ func (a *App) Run(ctx context.Context) (err error) {
 	defer func() {
 		stopHistory()
 		histWG.Wait()
+	}()
+
+	// The health checks read the store and the plugin host: they end after
+	// the host stopped and before the store is closed.
+	healthCtx, stopHealth := context.WithCancel(context.Background())
+	var healthWG sync.WaitGroup
+	healthWG.Go(func() { a.health.Run(healthCtx) })
+	defer func() {
+		stopHealth()
+		healthWG.Wait()
 	}()
 
 	// The host's lifetime is ended by Stop below, not by ctx: plugins must

@@ -19,6 +19,7 @@ import (
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
+	"smarthome/internal/health"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/policy"
@@ -57,6 +58,10 @@ type env struct {
 	dispatched *fakeDispatcher
 	// handler is the server (for CloseWebSockets).
 	handler *Server
+	// health is the health service (checks run by e.checkHealth), on
+	// healthClock.
+	health      *health.Service
+	healthClock *fakeClock
 }
 
 // fakeClock is a settable clock for the identity service.
@@ -112,22 +117,26 @@ func newEnv(t *testing.T) *env {
 	go func() { eng.Run(engCtx); close(engDone) }()
 	t.Cleanup(func() { stopEngine(); <-engDone })
 	reg := devices.NewRegistry(db, bus, eng, grants)
+	host := newFakeHost()
+	hc := &fakeClock{t: time.Now().UTC().Truncate(time.Second)}
+	hs := health.New(health.Config{DB: db, Devices: reg, Bus: bus, Plugins: host, Admins: ids, Audit: al,
+		DropCounters: []func() uint64{bus.DroppedTotal}, Now: hc.now})
 	disp := &fakeDispatcher{}
 	reg.ConfigureCommands(devices.CommandConfig{Dispatcher: disp, Audit: al, PINs: ids, Settings: st,
-		AfterFunc: func(time.Duration, func()) {}})
-	host := newFakeHost()
+		AfterFunc: func(time.Duration, func()) {}, OnResult: hs.CommandResult})
 	timers := &fakeTimers{}
 	// The rate limit clock stands still unless a test moves it: slow
 	// (race-instrumented) Argon2 must not refill the budget during a test.
 	rl := &fakeClock{t: time.Now()}
 	h := NewServer(Deps{Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
-		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dashboards.New(db), History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer})
+		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dashboards.New(db), History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
+		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal)})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	t.Cleanup(h.CloseWebSockets)
 	return &env{t: t, srv: srv, db: db, ids: ids, settings: st, audit: al, rateClock: rl,
 		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
-		dispatched: disp, handler: h}
+		dispatched: disp, handler: h, health: hs, healthClock: hc}
 }
 
 func (e *env) user(username, password string, admin bool) identity.User {

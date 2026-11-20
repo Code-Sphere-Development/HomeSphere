@@ -118,8 +118,9 @@ func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID 
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO capability_state (capability_id) VALUES (?)`, ev.CapabilityID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?, last_seen_at = ? WHERE capability_id = ?`,
-			string(avail), ts(at), ev.CapabilityID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?, last_seen_at = ?,
+			availability_since = CASE WHEN availability <> ? OR availability_since IS NULL THEN ? ELSE availability_since END
+			WHERE capability_id = ?`, string(avail), ts(at), string(avail), ts(at), ev.CapabilityID); err != nil {
 			return err
 		}
 		if rep != nil {
@@ -208,8 +209,8 @@ func (r *Registry) SetPluginAvailability(ctx context.Context, pluginID string, a
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO capability_state (capability_id) `+ofPlugin, pluginID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?
-			WHERE availability <> ? AND capability_id IN (`+ofPlugin+`)`, string(avail), string(avail), pluginID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?, availability_since = ?
+			WHERE availability <> ? AND capability_id IN (`+ofPlugin+`)`, string(avail), ts(at), string(avail), pluginID); err != nil {
 			return err
 		}
 		states := map[string]CapState{}
