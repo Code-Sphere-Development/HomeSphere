@@ -22,7 +22,11 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-docker run -d --name "$NAME" -e SMARTHOME_TEST_HOOKS=1 "$IMAGE" >/dev/null
+# Same hardening as deploy/compose.yaml (keep in sync).
+docker run -d --name "$NAME" -e SMARTHOME_TEST_HOOKS=1 \
+    --security-opt no-new-privileges:true --cap-drop ALL \
+    --cap-add CHOWN --cap-add DAC_READ_SEARCH --cap-add FOWNER --cap-add KILL --cap-add SETGID --cap-add SETUID \
+    "$IMAGE" >/dev/null
 
 echo "waiting for $NAME to become healthy …"
 i=0
@@ -37,6 +41,8 @@ done
 
 docker run --rm --network "container:$NAME" \
     -v "$E2E_DIR:/e2e" -v smarthome-e2e-node-modules:/e2e/node_modules -w /e2e \
-    -e CI=1 -e BASE_URL=http://127.0.0.1:8080 \
+    -e CI=1 -e BASE_URL=http://127.0.0.1:8080 -e HOST_IDS="$(id -u):$(id -g)" \
     "$PLAYWRIGHT_IMAGE" \
-    sh -c 'npm ci --no-audit --no-fund --loglevel=error && npx playwright test'
+    sh -c 'npm ci --no-audit --no-fund --loglevel=error && npx playwright test; status=$?
+        chown -R "$HOST_IDS" test-results 2>/dev/null || true # results belong to the caller, not root
+        exit $status'

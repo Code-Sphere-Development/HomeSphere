@@ -181,7 +181,7 @@ test('Einrichtung: erstes Admin-Konto, Zwei-Faktor-Anmeldung ist Pflicht', async
           const key = d.name as string;
           sim[key] = { id: d.id, caps: Object.fromEntries((d.capabilities as Json[]).map((c) => [c.key, c.id])) };
         }
-        return ['Simulator Lock', 'Simulator Camera', 'Simulator Temperature Sensor', 'Simulator Lamp', 'Simulator Lamp 2', 'Simulator Plug'].every(
+        return ['Simulator Lock', 'Simulator Camera', 'Simulator Temperature Sensor', 'Simulator Lamp', 'Simulator Lamp 2', 'Simulator Plug', 'Simulator TV'].every(
           (n) => sim[n]
         );
       },
@@ -458,4 +458,55 @@ test('Plugin-Absturz: Kern läuft weiter, Gesundheit zeigt den Fehler, Plugin wi
 
   await adminPage.goto('/admin/health');
   await expect(adminPage.getByRole('row').filter({ hasText: 'simulator' }).filter({ hasText: 'exit status 3' })).toBeVisible();
+});
+
+// --- 8. health of devices (7.12) -------------------------------------------------
+
+test('Gesundheit: reagiert nicht, „erwartet offline“ ohne Meldung, Gäste ohne Plattformdaten', async () => {
+  test.setTimeout(240_000);
+  const plug = sim['Simulator Plug'].caps.switch;
+  const problems = async (ctx: APIRequestContext) => (await ok(ctx, 'GET', '/health')).problems as Json[];
+
+  // Unresponsive: the simulator accepts commands but never confirms them.
+  await ok(admin.request, 'PATCH', '/admin/settings', { command_confirm_timeout: '1s' });
+  await ok(admin.request, 'POST', '/plugins/simulator/actions/set_failure_mode', { mode: 'no_confirm' });
+  try {
+    const res = await ok(admin.request, 'POST', `/capabilities/${plug}/command`, { name: 'turn_on' });
+    expect(res.pending).toBe(true);
+    await expect
+      .poll(async () => (await problems(admin.request)).some((p) => p.kind === 'unresponsive' && p.capability_id === plug), {
+        timeout: 30_000
+      })
+      .toBe(true);
+    await adminPage.goto('/admin/health');
+    await expect(adminPage.getByText('reagiert nicht auf Befehle').first()).toBeVisible();
+  } finally {
+    await ok(admin.request, 'POST', '/plugins/simulator/actions/set_failure_mode', { mode: 'none' });
+    await ok(admin.request, 'PATCH', '/admin/settings', { command_confirm_timeout: '10s' });
+  }
+
+  // The TV is offline by default: a problem after two minutes, none once
+  // it is marked "expected offline".
+  const tvCap = sim['Simulator TV'].caps.player;
+  await expect
+    .poll(async () => (await problems(admin.request)).some((p) => p.kind === 'unavailable' && p.capability_id === tvCap), {
+      timeout: 180_000,
+      intervals: [5_000]
+    })
+    .toBe(true);
+  await ok(admin.request, 'PATCH', `/admin/capabilities/${tvCap}`, { expected_offline: true });
+  await expect
+    .poll(async () => (await problems(admin.request)).some((p) => p.capability_id === tvCap), { timeout: 30_000 })
+    .toBe(false);
+
+  // Guests see only the state of devices they may see, nothing of the platform.
+  const guestHealth = await ok(guest.request, 'GET', '/health');
+  expect(guestHealth.plugins).toBeUndefined();
+  expect(guestHealth.resources).toBeUndefined();
+  expect(guestHealth.figures).toBeUndefined();
+  const visible = new Set(Object.values(sim['Simulator Lock'].caps));
+  for (const p of guestHealth.problems as Json[]) {
+    expect(p.plugin_id, JSON.stringify(p)).toBeUndefined();
+    expect(visible.has(p.capability_id), JSON.stringify(p)).toBe(true);
+  }
 });

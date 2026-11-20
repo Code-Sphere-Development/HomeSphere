@@ -19,17 +19,19 @@
 #      /api/v1/ping and prints the address of the web UI.
 #
 # Environment:
-#   SMARTHOME_IMAGE  image to run (default: see DEFAULT_IMAGE)
+#   SMARTHOME_IMAGE  image to run; required until an image is published
+#                    (e.g. smarthome:dev, built with make docker)
 #   SMARTHOME_DIR    installation directory (default: /opt/smarthome)
 set -eu
 
-# TODO: the project has no registry yet; set the published image here.
-DEFAULT_IMAGE="ghcr.io/OWNER/smarthome:latest"
+# TODO: the project has no registry yet. Once an image is published, make
+# it the default here and drop the check for the placeholder below.
+PLACEHOLDER_IMAGE="ghcr.io/OWNER/smarthome:latest"
 DOCKER_INSTALL_URL="https://get.docker.com"
 PORT=8080
 WAIT_SECONDS=180
 
-IMAGE="${SMARTHOME_IMAGE:-$DEFAULT_IMAGE}"
+IMAGE="${SMARTHOME_IMAGE:-$PLACEHOLDER_IMAGE}"
 DIR="${SMARTHOME_DIR:-/opt/smarthome}"
 ASSUME_YES=0
 
@@ -65,7 +67,9 @@ ask() {
     if [ "$ASSUME_YES" = 1 ]; then
         return 0
     fi
-    if ! { : </dev/tty; } 2>/dev/null; then
+    # A subshell: a failed redirection of the special built-in ":" would
+    # end the script itself (POSIX), without the message.
+    if ! (: </dev/tty) 2>/dev/null; then
         fail "keine Rückfrage möglich (kein Terminal); erneut mit --yes aufrufen"
     fi
     printf '%s [j/N] ' "$1" >/dev/tty
@@ -80,6 +84,9 @@ ask() {
 [ "$(uname -s)" = "Linux" ] || fail "nur Linux wird unterstützt (gefunden: $(uname -s))"
 if [ "$(id -u)" -ne 0 ]; then
     fail "bitte als root ausführen, z. B.: curl -fsSL <url>/install.sh | sudo sh"
+fi
+if [ "$IMAGE" = "$PLACEHOLDER_IMAGE" ]; then
+    fail "Noch kein veröffentlichtes Image – SMARTHOME_IMAGE setzen, z. B.: sudo SMARTHOME_IMAGE=smarthome:dev sh install.sh (Image selbst bauen: make docker)"
 fi
 
 # --- 2. Docker ---------------------------------------------------------------
@@ -96,7 +103,7 @@ if ! have_docker; then
     tmp="$(mktemp)"
     trap 'rm -f "$tmp"' EXIT
     say "Lade $DOCKER_INSTALL_URL herunter …"
-    curl -fsSL "$DOCKER_INSTALL_URL" -o "$tmp"
+    curl --proto '=https' --tlsv1.2 -fsSL "$DOCKER_INSTALL_URL" -o "$tmp"
     sh "$tmp"
     rm -f "$tmp"
     trap - EXIT
@@ -129,8 +136,19 @@ device_lines() {
     fi
 }
 
+WROTE=0
 if [ -e "$COMPOSE" ]; then
     say "$COMPOSE existiert bereits und bleibt unverändert."
+    existing="$(sed -n 's/^[[:space:]]*image:[[:space:]]*//p' "$COMPOSE" | head -n 1)"
+    # shellcheck disable=SC2016 # a literal ${…} in the file, not expanded here
+    case "$existing" in
+    '${SMARTHOME_IMAGE'*) existing="$IMAGE" ;; # the template: takes SMARTHOME_IMAGE from the environment
+    esac
+    if [ "$existing" != "$IMAGE" ]; then
+        say "Achtung: $COMPOSE startet das Image \"$existing\", nicht \"$IMAGE\" (SMARTHOME_IMAGE)."
+        say "         Zum Wechseln die Zeile \"image:\" in $COMPOSE anpassen und erneut starten."
+        IMAGE="$existing"
+    fi
 else
     {
         say "# Smarthome – geschrieben von install.sh (Vorlage: deploy/compose.yaml)."
@@ -142,20 +160,38 @@ else
         say "    network_mode: host"
         say "    # Nötig für die Wiederherstellung: der Kern endet mit Exit-Code 75 und wird neu gestartet."
         say "    restart: unless-stopped"
+        say "    # Nur die Rechte, die der Kern zum Anlegen des Datenverzeichnisses und der Launcher"
+        say "    # zum Starten der Plugins unter eigenen Benutzern braucht."
+        say "    security_opt:"
+        say "      - no-new-privileges:true"
+        say "    cap_drop:"
+        say "      - ALL"
+        say "    cap_add:"
+        say "      - CHOWN"
+        say "      - DAC_READ_SEARCH"
+        say "      - FOWNER"
+        say "      - KILL"
+        say "      - SETGID"
+        say "      - SETUID"
         say "    volumes:"
         say "      - ./data:/data"
         device_lines
     } >"$COMPOSE"
+    WROTE=1
     say "$COMPOSE geschrieben."
 fi
 for dev in /dev/serial/by-id/*; do
     [ -e "$dev" ] || continue
-    say "Hinweis: Funk-Stick gefunden: $dev (in $COMPOSE auskommentiert eingetragen)."
+    if [ "$WROTE" = 1 ]; then
+        say "Hinweis: Funk-Stick gefunden: $dev (in $COMPOSE auskommentiert eingetragen)."
+    else
+        say "Hinweis: Funk-Stick gefunden: $dev (zum Durchreichen in $COMPOSE unter devices: eintragen)."
+    fi
 done
 
 # --- 5. start ------------------------------------------------------------------
 say "Starte Smarthome ($IMAGE) …"
-docker compose -f "$COMPOSE" up -d
+SMARTHOME_IMAGE="$IMAGE" docker compose -f "$COMPOSE" up -d
 
 say "Warte auf den Start (höchstens $WAIT_SECONDS s) …"
 waited=0
