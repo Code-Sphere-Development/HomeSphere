@@ -340,6 +340,21 @@ func (s *server) adminGetPluginConfig(w http.ResponseWriter, r *http.Request) {
 // adminPutPluginConfig replaces the configuration (validated against the
 // plugin's schema). The audit entry names the changed plugin only: values
 // may be secrets.
+// adminGetPluginConfigSchema serves the plugin's JSON Schema for the
+// configuration form (404: unknown plugin or no configuration).
+func (s *server) adminGetPluginConfigSchema(w http.ResponseWriter, r *http.Request) {
+	schema, err := s.deps.Plugins.ConfigSchema(chi.URLParam(r, "id"))
+	if errors.Is(err, plugins.ErrNotFound) || (err == nil && len(schema) == 0) {
+		notFound(w, r)
+		return
+	}
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]json.RawMessage{"schema": schema})
+}
+
 func (s *server) adminPutPluginConfig(w http.ResponseWriter, r *http.Request) {
 	var cfg json.RawMessage
 	if !decodeJSON(w, r, &cfg) {

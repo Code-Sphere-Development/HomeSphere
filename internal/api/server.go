@@ -87,6 +87,7 @@ type PluginHost interface {
 	Enable(ctx context.Context, id string) error
 	Disable(ctx context.Context, id string) error
 	GetConfig(ctx context.Context, id string) (json.RawMessage, error)
+	ConfigSchema(id string) (json.RawMessage, error)
 	SetConfig(ctx context.Context, id string, cfg json.RawMessage) error
 	Action(ctx context.Context, pluginID, action string, payload json.RawMessage) (json.RawMessage, error)
 	Snapshot(ctx context.Context, pluginID, extCapID string) ([]byte, string, error)
@@ -327,6 +328,7 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Get("/settings", s.adminGetSettings)
 	r.Patch("/settings", s.adminPatchSettings)
 	r.Get("/plugins", s.adminListPlugins)
+	r.Get("/plugins/{id}/config-schema", s.adminGetPluginConfigSchema)
 	r.Post("/plugins/{id}/enable", s.adminEnablePlugin)
 	r.Post("/plugins/{id}/disable", s.adminDisablePlugin)
 	r.Get("/plugins/{id}/config", s.adminGetPluginConfig)

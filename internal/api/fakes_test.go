@@ -49,6 +49,7 @@ type fakeHost struct {
 	mu           sync.Mutex
 	plugins      []plugins.PluginStatus
 	config       map[string]json.RawMessage
+	schemas      map[string]json.RawMessage
 	actions      []string // "<plugin>/<action>"
 	actionResult json.RawMessage
 	snapshot     []byte
@@ -58,7 +59,7 @@ type fakeHost struct {
 }
 
 func newFakeHost() *fakeHost {
-	return &fakeHost{config: map[string]json.RawMessage{}, assets: map[string]string{}}
+	return &fakeHost{config: map[string]json.RawMessage{}, schemas: map[string]json.RawMessage{}, assets: map[string]string{}}
 }
 
 func (h *fakeHost) addPlugin(p plugins.PluginStatus) {
@@ -109,6 +110,18 @@ func (h *fakeHost) GetConfig(_ context.Context, id string) (json.RawMessage, err
 		return c, nil
 	}
 	return json.RawMessage(`{}`), nil
+}
+
+func (h *fakeHost) ConfigSchema(id string) (json.RawMessage, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.find(id) == nil {
+		return nil, plugins.ErrNotFound
+	}
+	if sc, ok := h.schemas[id]; ok {
+		return sc, nil
+	}
+	return nil, nil
 }
 
 func (h *fakeHost) SetConfig(_ context.Context, id string, cfg json.RawMessage) error {
