@@ -16,7 +16,7 @@ func TestAccountLockAfterFiveFailuresIdentity(t *testing.T) {
 	u := mustUser(t, s, NewUser{Username: "anna", Password: "geheim-geheim"})
 	var triggered *LockoutTriggered
 	for i := 0; i < 5; i++ {
-		_, err := s.Authenticate(ctx, "anna", "falsch", "")
+		_, err := s.Authenticate(ctx, "anna", "falsch", ClientProof{})
 		if !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatalf("attempt %d: %v", i+1, err)
 		}
@@ -27,7 +27,7 @@ func TestAccountLockAfterFiveFailuresIdentity(t *testing.T) {
 	if triggered.UserID != u.ID || !triggered.Until.Equal(c.now().Add(15*time.Minute)) || triggered.Kind != FailurePassword {
 		t.Fatalf("triggered %+v", triggered)
 	}
-	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ""); !errors.Is(err, ErrAccountLocked) {
+	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ClientProof{}); !errors.Is(err, ErrAccountLocked) {
 		t.Fatalf("correct password while locked: %v", err)
 	}
 	// While locked the PIN is not checked either.
@@ -38,7 +38,7 @@ func TestAccountLockAfterFiveFailuresIdentity(t *testing.T) {
 		t.Fatalf("PIN while locked: %v", err)
 	}
 	c.add(15 * time.Minute)
-	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ""); err != nil {
+	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ClientProof{}); err != nil {
 		t.Fatalf("after lock expired: %v", err)
 	}
 }
@@ -48,15 +48,15 @@ func TestFailuresOutsideWindowDoNotCount(t *testing.T) {
 	ctx := context.Background()
 	mustUser(t, s, NewUser{Username: "anna", Password: "geheim-geheim"})
 	for i := 0; i < 4; i++ {
-		_, _ = s.Authenticate(ctx, "anna", "falsch", "")
+		_, _ = s.Authenticate(ctx, "anna", "falsch", ClientProof{})
 	}
 	c.add(16 * time.Minute)
 	for i := 0; i < 4; i++ {
-		if _, err := s.Authenticate(ctx, "anna", "falsch", ""); errors.Is(err, ErrAccountLocked) {
+		if _, err := s.Authenticate(ctx, "anna", "falsch", ClientProof{}); errors.Is(err, ErrAccountLocked) {
 			t.Fatal("locked by failures outside the window")
 		}
 	}
-	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ""); err != nil {
+	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ClientProof{}); err != nil {
 		t.Fatalf("correct password: %v", err)
 	}
 }
@@ -66,15 +66,15 @@ func TestResetFailures(t *testing.T) {
 	ctx := context.Background()
 	u := mustUser(t, s, NewUser{Username: "anna", Password: "geheim-geheim"})
 	for i := 0; i < 4; i++ {
-		_, _ = s.Authenticate(ctx, "anna", "falsch", "")
+		_, _ = s.Authenticate(ctx, "anna", "falsch", ClientProof{})
 	}
 	if err := s.ResetFailures(ctx, u.ID); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 4; i++ {
-		_, _ = s.Authenticate(ctx, "anna", "falsch", "")
+		_, _ = s.Authenticate(ctx, "anna", "falsch", ClientProof{})
 	}
-	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ""); err != nil {
+	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ClientProof{}); err != nil {
 		t.Fatalf("locked although the counter was reset: %v", err)
 	}
 }
@@ -87,23 +87,23 @@ func TestPINAndTOTPFailuresCount(t *testing.T) {
 	u := mustUser(t, s, NewUser{Username: "anna", Password: "geheim-geheim"})
 	enroll(t, s, c, u.ID)
 	for i := 0; i < 3; i++ {
-		if lt, err := s.RecordFailure(ctx, u.ID, FailurePIN, ""); err != nil || lt != nil {
+		if lt, err := s.RecordFailure(ctx, u.ID, FailurePIN, ClientProof{}); err != nil || lt != nil {
 			t.Fatalf("PIN failure %d: %v %v", i, lt, err)
 		}
 	}
-	if err := s.VerifyMFA(ctx, u.ID, "000000", "", ""); !errors.Is(err, ErrInvalidCode) {
+	if err := s.VerifyMFA(ctx, u.ID, "000000", "", ClientProof{}); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("wrong code: %v", err)
 	}
-	err := s.VerifyMFA(ctx, u.ID, "000001", "", "")
+	err := s.VerifyMFA(ctx, u.ID, "000001", "", ClientProof{})
 	var lt *LockoutTriggered
 	if !errors.Is(err, ErrInvalidCode) || !errors.As(err, &lt) || lt.Kind != FailureTOTP {
 		t.Fatalf("fifth failure: %v", err)
 	}
-	if err := s.VerifyMFA(ctx, u.ID, "000002", "", ""); !errors.Is(err, ErrAccountLocked) {
+	if err := s.VerifyMFA(ctx, u.ID, "000002", "", ClientProof{}); !errors.Is(err, ErrAccountLocked) {
 		t.Fatalf("MFA while locked: %v", err)
 	}
 	// Failures while locked do not extend the lock.
-	if lt, err := s.RecordFailure(ctx, u.ID, FailurePIN, ""); err != nil || lt != nil {
+	if lt, err := s.RecordFailure(ctx, u.ID, FailurePIN, ClientProof{}); err != nil || lt != nil {
 		t.Fatalf("failure while locked: %v %v", lt, err)
 	}
 	if until, locked, _ := s.LockedUntil(ctx, u.ID); !locked || !until.Equal(c.now().Add(15*time.Minute)) {
@@ -124,10 +124,10 @@ func TestLockoutSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustUser(t, s, NewUser{Username: "anna", Password: "geheim-geheim"})
-	_, _ = s.Authenticate(ctx, "anna", "falsch", "")
-	_, _ = s.Authenticate(ctx, "anna", "falsch", "")
+	_, _ = s.Authenticate(ctx, "anna", "falsch", ClientProof{})
+	_, _ = s.Authenticate(ctx, "anna", "falsch", ClientProof{})
 	c.add(30 * time.Minute)
-	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ""); !errors.Is(err, ErrAccountLocked) {
+	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ClientProof{}); !errors.Is(err, ErrAccountLocked) {
 		t.Fatalf("threshold/duration from settings not used: %v", err)
 	}
 }
@@ -135,7 +135,7 @@ func TestLockoutSettings(t *testing.T) {
 func TestUnknownUserFailuresNotRecorded(t *testing.T) {
 	s, _ := newSecSvc(t)
 	ctx := context.Background()
-	if _, err := s.Authenticate(ctx, "niemand", "x", ""); !errors.Is(err, ErrInvalidCredentials) {
+	if _, err := s.Authenticate(ctx, "niemand", "x", ClientProof{}); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatal(err)
 	}
 	var n int
@@ -144,38 +144,70 @@ func TestUnknownUserFailuresNotRecorded(t *testing.T) {
 	}
 }
 
+// trustedClient creates a client of the user and makes it trusted.
+func trustedClient(t *testing.T, s *Service, userID string) ClientProof {
+	t.Helper()
+	ctx := context.Background()
+	c, err := s.CreateClient(ctx, userID, "Browser", "UA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := s.MarkClientTrusted(ctx, userID, c.ID)
+	if err != nil || secret == "" {
+		t.Fatalf("mark trusted: %q %v", secret, err)
+	}
+	return ClientProof{ID: c.ID, TrustSecret: secret}
+}
+
+func lockAccount(t *testing.T, s *Service, userID string) {
+	t.Helper()
+	for i := 0; i < 5; i++ {
+		if _, err := s.RecordFailure(context.Background(), userID, FailurePassword, ClientProof{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // TestTrustedClientBypassesLock: a lock set off by someone guessing does
-// not block the owner's trusted client; untrusted, foreign and revoked
-// clients stay blocked, and a trusted client loses its trust after too
-// many failures of its own during the lock.
+// not block the owner's trusted client, proven by client ID and trust
+// secret together; the client ID alone, a wrong or outdated secret,
+// foreign and revoked clients stay blocked, and a trusted client loses its
+// trust after too many failures of its own during the lock.
 func TestTrustedClientBypassesLock(t *testing.T) {
 	s, _ := newSecSvc(t)
 	ctx := context.Background()
 	u := mustUser(t, s, NewUser{Username: "anna", Password: "geheim-geheim"})
 	other := mustUser(t, s, NewUser{Username: "berta", Password: "geheim-geheim"})
-	client := func(userID string, trusted bool) string {
-		c, err := s.CreateClient(ctx, userID, "Browser", "UA")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if trusted {
-			if err := s.MarkClientTrusted(ctx, userID, c.ID); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return c.ID
-	}
-	trusted, untrusted, foreign, revoked := client(u.ID, true), client(u.ID, false), client(other.ID, true), client(u.ID, true)
-	if err := s.RevokeClient(ctx, u.ID, revoked); err != nil {
+	trusted := trustedClient(t, s, u.ID)
+	foreign := trustedClient(t, s, other.ID)
+	revoked := trustedClient(t, s, u.ID)
+	if err := s.RevokeClient(ctx, u.ID, revoked.ID); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 5; i++ {
-		_, _ = s.Authenticate(ctx, "anna", "falsch", "")
+	rotated := trustedClient(t, s, u.ID)
+	fresh, err := s.MarkClientTrusted(ctx, u.ID, rotated.ID) // a new full login replaces the secret
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, id := range map[string]string{"none": "", "untrusted": untrusted, "foreign": foreign, "revoked": revoked} {
-		if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", id); !errors.Is(err, ErrAccountLocked) {
-			t.Errorf("%s client during lock: %v", name, err)
+	if secret, err := s.MarkClientTrusted(ctx, u.ID, foreign.ID); err != nil || secret != "" {
+		t.Fatalf("foreign client marked: %q %v", secret, err)
+	}
+	lockAccount(t, s, u.ID)
+	for name, c := range map[string]ClientProof{
+		"none":          {},
+		"id only":       {ID: trusted.ID},
+		"wrong secret":  {ID: trusted.ID, TrustSecret: foreign.TrustSecret},
+		"foreign":       foreign,
+		"revoked":       revoked,
+		"replaced":      rotated,
+		"secret, no id": {TrustSecret: trusted.TrustSecret},
+	} {
+		if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", c); !errors.Is(err, ErrAccountLocked) {
+			t.Errorf("%s during lock: %v", name, err)
 		}
+	}
+	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ClientProof{ID: rotated.ID, TrustSecret: fresh}); err != nil {
+		t.Fatalf("current secret during lock: %v", err)
 	}
 	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", trusted); err != nil {
 		t.Fatalf("trusted client during lock: %v", err)
@@ -189,6 +221,59 @@ func TestTrustedClientBypassesLock(t *testing.T) {
 	}
 	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", trusted); !errors.Is(err, ErrAccountLocked) {
 		t.Fatalf("trusted client after five failures: %v", err)
+	}
+}
+
+// TestCredentialChangesResetTrust: changing the password or the second
+// factor (enrollment, replacement, admin reset) withdraws the trust of
+// all the user's clients.
+func TestCredentialChangesResetTrust(t *testing.T) {
+	s, c := newSecSvc(t)
+	ctx := context.Background()
+	u := mustUser(t, s, NewUser{Username: "anna", Password: "geheim-geheim"})
+	other := mustUser(t, s, NewUser{Username: "berta", Password: "geheim-geheim"})
+	bystander := trustedClient(t, s, other.ID)
+	check := func(event string, change func()) {
+		t.Helper()
+		proof := trustedClient(t, s, u.ID)
+		change()
+		if err := s.ResetFailures(ctx, u.ID); err != nil {
+			t.Fatal(err)
+		}
+		lockAccount(t, s, u.ID)
+		if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", proof); !errors.Is(err, ErrAccountLocked) {
+			t.Errorf("%s: trust survived: %v", event, err)
+		}
+	}
+	check("password change", func() {
+		if err := s.SetPassword(ctx, u.ID, "geheim-geheim"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	var secret string
+	check("TOTP enrollment", func() { secret, _ = enroll(t, s, c, u.ID) })
+	check("TOTP replacement", func() {
+		if err := s.ResetFailures(ctx, u.ID); err != nil {
+			t.Fatal(err)
+		}
+		c.add(time.Minute)
+		en, err := s.BeginTOTP(ctx, u.ID, codeAt(t, secret, c.now()), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ConfirmTOTP(ctx, u.ID, codeAt(t, en.Secret, c.now())); err != nil {
+			t.Fatal(err)
+		}
+	})
+	check("TOTP reset", func() {
+		if err := s.ResetTOTP(ctx, u.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	// Other users' clients are not touched.
+	lockAccount(t, s, other.ID)
+	if _, err := s.Authenticate(ctx, "berta", "geheim-geheim", bystander); err != nil {
+		t.Fatalf("other user's trust withdrawn: %v", err)
 	}
 }
 
@@ -208,7 +293,7 @@ func TestParallelAttemptsLockOnce(t *testing.T) {
 	for i := range errs {
 		wg.Go(func() {
 			<-start
-			_, errs[i] = s.Authenticate(ctx, "anna", "falsch", "")
+			_, errs[i] = s.Authenticate(ctx, "anna", "falsch", ClientProof{})
 		})
 	}
 	close(start)
@@ -226,7 +311,7 @@ func TestParallelAttemptsLockOnce(t *testing.T) {
 	if triggers != 1 {
 		t.Fatalf("%d lockout triggers, want 1", triggers)
 	}
-	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ""); !errors.Is(err, ErrAccountLocked) {
+	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ClientProof{}); !errors.Is(err, ErrAccountLocked) {
 		t.Fatalf("correct password after parallel lock: %v", err)
 	}
 	if _, locked, _ := s.LockedUntil(ctx, u.ID); !locked {
@@ -239,7 +324,7 @@ func TestUnlockByName(t *testing.T) {
 	ctx := context.Background()
 	u := mustUser(t, s, NewUser{Username: "Anna", Password: "geheim-geheim"})
 	for i := 0; i < 5; i++ {
-		_, _ = s.Authenticate(ctx, "anna", "falsch", "")
+		_, _ = s.Authenticate(ctx, "anna", "falsch", ClientProof{})
 	}
 	got, err := s.GetUserByUsername(ctx, "anna")
 	if err != nil || got.ID != u.ID {
@@ -248,7 +333,7 @@ func TestUnlockByName(t *testing.T) {
 	if err := s.ResetFailures(ctx, u.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ""); err != nil {
+	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ClientProof{}); err != nil {
 		t.Fatalf("after unlock: %v", err)
 	}
 	if _, err := s.GetUserByUsername(ctx, "niemand"); !errors.Is(err, ErrNotFound) {

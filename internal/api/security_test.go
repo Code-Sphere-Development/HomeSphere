@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -662,7 +663,7 @@ func TestAdminUnlock(t *testing.T) {
 	anna := e.user("anna", pw, false)
 	ctx := context.Background()
 	for i := 0; i < 5; i++ {
-		if _, err := e.ids.RecordFailure(ctx, anna.ID, identity.FailurePassword, ""); err != nil {
+		if _, err := e.ids.RecordFailure(ctx, anna.ID, identity.FailurePassword, identity.ClientProof{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -723,15 +724,46 @@ func TestThrottledClientRejectedWithoutCheck(t *testing.T) {
 	}
 }
 
+// jarCookie returns the value of the named cookie b holds for the server.
+func (b *browser) jarCookie(name string) string {
+	u, _ := url.Parse(b.e.srv.URL)
+	for _, c := range b.client.Jar.Cookies(u) {
+		if c.Name == name {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+func (e *env) lock(userID string) {
+	e.t.Helper()
+	for i := 0; i < 5; i++ {
+		if _, err := e.ids.RecordFailure(context.Background(), userID, identity.FailurePassword, identity.ClientProof{}); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+}
+
 // TestTrustedClientLogsInDuringLock: an attacker locking the account does
-// not lock out its owner's trusted browser; an unknown browser stays
-// blocked.
+// not lock out its owner's trusted browser (sh_client plus its sh_trust
+// secret); an unknown browser, and one that only copied the visible client
+// ID, stay blocked. The trust secret is never shown by the API or audit.
 func TestTrustedClientLogsInDuringLock(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.user("anna", pw, false)
 	owner := e.browser()
-	owner.login("anna", pw) // full login: this browser becomes trusted
+	r := owner.login("anna", pw) // full login: this browser becomes trusted
+	tc := cookie(r, trustCookie)
+	if tc == nil || tc.Value == "" || !tc.HttpOnly || tc.SameSite != http.SameSiteLaxMode || tc.Path != "/" ||
+		tc.MaxAge != int((400*24*time.Hour).Seconds()) {
+		t.Fatalf("trust cookie %+v", tc)
+	}
+	secret := tc.Value
+	clientID := owner.jarCookie(clientCookie)
+	if list := owner.do("GET", "/api/v1/me/clients", nil); strings.Contains(string(list.raw), secret) {
+		t.Fatal("trust secret in client list")
+	}
 	if r := owner.do("POST", "/api/v1/auth/logout", nil); r.status != 204 {
 		t.Fatalf("logout: %d", r.status)
 	}
@@ -742,13 +774,75 @@ func TestTrustedClientLogsInDuringLock(t *testing.T) {
 	if r := attacker.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": pw}); r.status != 403 || r.errCode() != "account_locked" {
 		t.Fatalf("untrusted client during lock: %d %s", r.status, r.raw)
 	}
-	stranger := e.browser()
-	if r := stranger.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": pw}); r.errCode() != "account_locked" {
-		t.Fatalf("new client during lock: %d %s", r.status, r.raw)
+	// Knowing the client ID (visible in lists and audit) is not enough.
+	copycat := e.browser()
+	r = copycat.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": pw},
+		"Cookie", clientCookie+"="+clientID)
+	if r.errCode() != "account_locked" {
+		t.Fatalf("client ID without trust secret during lock: %d %s", r.status, r.raw)
 	}
 	owner.login("anna", pw)
 	if r := owner.do("GET", "/api/v1/me", nil); r.status != 200 {
 		t.Fatalf("owner after login during lock: %d", r.status)
+	}
+	for _, a := range e.auditEntries() {
+		if raw, _ := json.Marshal(a); strings.Contains(string(raw), secret) {
+			t.Fatalf("trust secret in audit: %s", raw)
+		}
+	}
+}
+
+// TestPasswordChangeResetsTrust: after a password change no client keeps
+// its trust, the current one included; it re-earns it with the next full
+// login.
+func TestPasswordChangeResetsTrust(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	anna := e.user("anna", pw, false)
+	other := e.browser()
+	other.login("anna", pw)
+	other.do("POST", "/api/v1/auth/logout", nil)
+	b := e.browser()
+	b.login("anna", pw)
+	const newPW = "ganz-neues-passwort"
+	if r := b.do("POST", "/api/v1/me/password", map[string]string{"current": pw, "new": newPW}); r.status != 204 {
+		t.Fatalf("password change: %d %s", r.status, r.raw)
+	}
+	b.do("POST", "/api/v1/auth/logout", nil)
+	e.lock(anna.ID)
+	for name, br := range map[string]*browser{"other": other, "current": b} {
+		r := br.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": newPW})
+		if r.errCode() != "account_locked" {
+			t.Errorf("%s client after password change: %d %s", name, r.status, r.raw)
+		}
+	}
+	if err := e.ids.ResetFailures(context.Background(), anna.ID); err != nil {
+		t.Fatal(err)
+	}
+	b.login("anna", newPW) // re-earns trust
+	e.lock(anna.ID)
+	b.login("anna", newPW)
+}
+
+// TestTOTPEnrollmentResetsTrust: setting up 2FA withdraws the trust other
+// clients earned before; the enrolling client earns it anew.
+func TestTOTPEnrollmentResetsTrust(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	anna := e.user("anna", pw, false)
+	other := e.browser()
+	other.login("anna", pw)
+	other.do("POST", "/api/v1/auth/logout", nil)
+	b := e.browser()
+	b.login("anna", pw)
+	e.enrollTOTP(b)
+	b.do("POST", "/api/v1/auth/logout", nil)
+	e.lock(anna.ID)
+	if r := other.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": pw}); r.errCode() != "account_locked" {
+		t.Fatalf("client trusted before enrollment: %d %s", r.status, r.raw)
+	}
+	if r := b.login("anna", pw); r.body["mfa_pending"] != true {
+		t.Fatalf("enrolling client during lock: %s", r.raw)
 	}
 }
 
@@ -773,7 +867,7 @@ func TestTrustedClientNeedsCompleteLogin(t *testing.T) {
 	owner.do("POST", "/api/v1/auth/logout", nil)
 	ctx := context.Background()
 	for i := 0; i < 5; i++ {
-		if _, err := e.ids.RecordFailure(ctx, anna.ID, identity.FailurePassword, ""); err != nil {
+		if _, err := e.ids.RecordFailure(ctx, anna.ID, identity.FailurePassword, identity.ClientProof{}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -18,6 +18,10 @@ import (
 const (
 	sessionCookie = "sh_session"
 	clientCookie  = "sh_client"
+	// trustCookie holds the client's trust secret (identity.ClientProof):
+	// it proves a complete earlier login on this client, so the account
+	// lock does not block it. Never shown by the API or the audit log.
+	trustCookie = "sh_trust"
 
 	clientCookieMaxAge = 400 * 24 * time.Hour
 )
@@ -41,6 +45,11 @@ func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 
 func setClientCookie(w http.ResponseWriter, r *http.Request, clientID string) {
 	http.SetCookie(w, &http.Cookie{Name: clientCookie, Value: clientID, Path: "/", MaxAge: int(clientCookieMaxAge.Seconds()),
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r)})
+}
+
+func setTrustCookie(w http.ResponseWriter, r *http.Request, secret string) {
+	http.SetCookie(w, &http.Cookie{Name: trustCookie, Value: secret, Path: "/", MaxAge: int(clientCookieMaxAge.Seconds()),
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r)})
 }
 
@@ -172,20 +181,32 @@ const (
 	stageMFAPassed
 )
 
-// cookieClientID is the client named by the request's sh_client cookie
-// ("" if none); whose it is, is checked where it is used.
-func cookieClientID(r *http.Request) string {
-	if c, err := r.Cookie(clientCookie); err == nil {
+func cookieValue(r *http.Request, name string) string {
+	if c, err := r.Cookie(name); err == nil {
 		return c.Value
 	}
 	return ""
+}
+
+// cookieClientID is the client named by the request's sh_client cookie
+// ("" if none); whose it is, is checked where it is used.
+func cookieClientID(r *http.Request) string { return cookieValue(r, clientCookie) }
+
+// clientProof is the client the request comes from with its trust secret
+// (sh_trust); clientID overrides the sh_client cookie if not "".
+func clientProof(r *http.Request, clientID string) identity.ClientProof {
+	if clientID == "" {
+		clientID = cookieClientID(r)
+	}
+	return identity.ClientProof{ID: clientID, TrustSecret: cookieValue(r, trustCookie)}
 }
 
 // startSession signs u in on this browser: it picks the client (the
 // sh_client cookie's if it is u's and not revoked, else a new one), creates
 // the session (passed MFA at stageMFAPassed) and sets both cookies. A
 // complete login (stageComplete, stageMFAPassed) makes the client trusted
-// (see identity.ErrAccountLocked). An existing session cookie is ended, so
+// with a new trust secret in the sh_trust cookie (see
+// identity.ErrAccountLocked). An existing session cookie is ended, so
 // passing MFA also replaces the session token.
 func (s *server) startSession(w http.ResponseWriter, r *http.Request, u identity.User, stage loginStage) (identity.Client, error) {
 	ctx := r.Context()
@@ -199,8 +220,12 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, u identity
 		return identity.Client{}, err
 	}
 	if stage != stagePending {
-		if err := s.deps.Identity.MarkClientTrusted(ctx, u.ID, client.ID); err != nil {
+		secret, err := s.deps.Identity.MarkClientTrusted(ctx, u.ID, client.ID)
+		if err != nil {
 			return identity.Client{}, err
+		}
+		if secret != "" {
+			setTrustCookie(w, r, secret)
 		}
 	}
 	lifetime := s.sessionLifetime(ctx)
@@ -308,7 +333,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A trusted client of the user is not blocked by an account lock.
-	u, err := s.deps.Identity.Authenticate(ctx, req.Username, req.Password, cookieClientID(r))
+	u, err := s.deps.Identity.Authenticate(ctx, req.Username, req.Password, clientProof(r, ""))
 	anonymous := anonymousActor(req.Username)
 	switch {
 	case errors.Is(err, identity.ErrAccountLocked):

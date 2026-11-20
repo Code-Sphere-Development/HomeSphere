@@ -163,14 +163,15 @@ func (s *Service) UpdateClient(ctx context.Context, userID, id string, p ClientP
 	})
 }
 
-// RevokeClient marks a client of the user revoked and ends its sessions.
+// RevokeClient marks a client of the user revoked, withdraws its trust and
+// ends its sessions.
 // Clients of other users are ErrNotFound.
 func (s *Service) RevokeClient(ctx context.Context, userID, id string) error {
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := s.ownClient(ctx, tx, userID, id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE clients SET revoked = 1 WHERE id = ?`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE clients SET revoked = 1, trusted_at = NULL, trust_hash = NULL WHERE id = ?`, id); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE client_id = ?`, id)

@@ -112,20 +112,20 @@ func TestTOTPVerifyAndReplay(t *testing.T) {
 	secret, _ := enroll(t, s, c, u.ID)
 	c.add(time.Minute)
 	code := codeAt(t, secret, c.now())
-	if err := s.VerifyMFA(ctx, u.ID, code, "", ""); err != nil {
+	if err := s.VerifyMFA(ctx, u.ID, code, "", ClientProof{}); err != nil {
 		t.Fatalf("valid code: %v", err)
 	}
 	// The same code is not accepted twice.
-	if err := s.VerifyMFA(ctx, u.ID, code, "", ""); !errors.Is(err, ErrInvalidCode) {
+	if err := s.VerifyMFA(ctx, u.ID, code, "", ClientProof{}); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("replayed code: %v", err)
 	}
 	// ±1 step is accepted.
 	c.add(time.Minute)
-	if err := s.VerifyMFA(ctx, u.ID, codeAt(t, secret, c.now().Add(-30*time.Second)), "", ""); err != nil {
+	if err := s.VerifyMFA(ctx, u.ID, codeAt(t, secret, c.now().Add(-30*time.Second)), "", ClientProof{}); err != nil {
 		t.Fatalf("previous step: %v", err)
 	}
 	c.add(time.Minute)
-	if err := s.VerifyMFA(ctx, u.ID, codeAt(t, secret, c.now().Add(-90*time.Second)), "", ""); !errors.Is(err, ErrInvalidCode) {
+	if err := s.VerifyMFA(ctx, u.ID, codeAt(t, secret, c.now().Add(-90*time.Second)), "", ClientProof{}); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("three steps old: %v", err)
 	}
 }
@@ -137,10 +137,10 @@ func TestRecoveryCodeSingleUseIdentity(t *testing.T) {
 	_, codes := enroll(t, s, c, u.ID)
 	// Upper case and without the dash is the same code.
 	in := strings.ToUpper(strings.ReplaceAll(codes[3], "-", ""))
-	if err := s.VerifyMFA(ctx, u.ID, "", in, ""); err != nil {
+	if err := s.VerifyMFA(ctx, u.ID, "", in, ClientProof{}); err != nil {
 		t.Fatalf("recovery code: %v", err)
 	}
-	if err := s.VerifyMFA(ctx, u.ID, "", codes[3], ""); !errors.Is(err, ErrInvalidCode) {
+	if err := s.VerifyMFA(ctx, u.ID, "", codes[3], ClientProof{}); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("reused recovery code: %v", err)
 	}
 	// Regenerating invalidates the old set.
@@ -148,10 +148,10 @@ func TestRecoveryCodeSingleUseIdentity(t *testing.T) {
 	if err != nil || len(fresh) != 10 {
 		t.Fatalf("regenerate: %d %v", len(fresh), err)
 	}
-	if err := s.VerifyMFA(ctx, u.ID, "", codes[4], ""); !errors.Is(err, ErrInvalidCode) {
+	if err := s.VerifyMFA(ctx, u.ID, "", codes[4], ClientProof{}); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("old set still valid: %v", err)
 	}
-	if err := s.VerifyMFA(ctx, u.ID, "", fresh[0], ""); err != nil {
+	if err := s.VerifyMFA(ctx, u.ID, "", fresh[0], ClientProof{}); err != nil {
 		t.Fatalf("new set: %v", err)
 	}
 }
@@ -190,7 +190,7 @@ func TestResetTOTP(t *testing.T) {
 	if st, _ := s.MFAStatus(ctx, u.ID); st.Enrolled {
 		t.Fatal("still enrolled after reset")
 	}
-	if err := s.VerifyMFA(ctx, u.ID, "", codes[0], ""); !errors.Is(err, ErrTOTPNotEnrolled) {
+	if err := s.VerifyMFA(ctx, u.ID, "", codes[0], ClientProof{}); !errors.Is(err, ErrTOTPNotEnrolled) {
 		t.Fatalf("recovery code after reset: %v", err)
 	}
 	var left int
@@ -257,14 +257,14 @@ func TestLockRecheckedAfterVerification(t *testing.T) {
 		s.afterVerify = func() {
 			s.afterVerify = nil
 			for i := 0; i < 5; i++ {
-				if _, err := s.RecordFailure(ctx, u.ID, FailurePassword, ""); err != nil {
+				if _, err := s.RecordFailure(ctx, u.ID, FailurePassword, ClientProof{}); err != nil {
 					t.Error(err)
 				}
 			}
 		}
 	}
 	lockDuringVerify()
-	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ""); !errors.Is(err, ErrAccountLocked) {
+	if _, err := s.Authenticate(ctx, "anna", "geheim-geheim", ClientProof{}); !errors.Is(err, ErrAccountLocked) {
 		t.Fatalf("password success after lock: %v", err)
 	}
 	if err := s.ResetFailures(ctx, u.ID); err != nil {
@@ -272,14 +272,14 @@ func TestLockRecheckedAfterVerification(t *testing.T) {
 	}
 	code := codeAt(t, secret, c.now())
 	lockDuringVerify()
-	if err := s.VerifyMFA(ctx, u.ID, code, "", ""); !errors.Is(err, ErrAccountLocked) {
+	if err := s.VerifyMFA(ctx, u.ID, code, "", ClientProof{}); !errors.Is(err, ErrAccountLocked) {
 		t.Fatalf("TOTP success after lock: %v", err)
 	}
 	if err := s.ResetFailures(ctx, u.ID); err != nil {
 		t.Fatal(err)
 	}
 	lockDuringVerify()
-	if err := s.VerifyMFA(ctx, u.ID, "", codes[0], ""); !errors.Is(err, ErrAccountLocked) {
+	if err := s.VerifyMFA(ctx, u.ID, "", codes[0], ClientProof{}); !errors.Is(err, ErrAccountLocked) {
 		t.Fatalf("recovery success after lock: %v", err)
 	}
 	if err := s.ResetFailures(ctx, u.ID); err != nil {
@@ -297,10 +297,10 @@ func TestLockRecheckedAfterVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Neither the TOTP step nor the recovery code was used up.
-	if err := s.VerifyMFA(ctx, u.ID, code, "", ""); err != nil {
+	if err := s.VerifyMFA(ctx, u.ID, code, "", ClientProof{}); err != nil {
 		t.Fatalf("code after unlock: %v", err)
 	}
-	if err := s.VerifyMFA(ctx, u.ID, "", codes[0], ""); err != nil {
+	if err := s.VerifyMFA(ctx, u.ID, "", codes[0], ClientProof{}); err != nil {
 		t.Fatalf("recovery code after unlock: %v", err)
 	}
 }
