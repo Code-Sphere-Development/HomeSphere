@@ -854,3 +854,50 @@ func TestImportPluginConfigKeepsSecrets(t *testing.T) {
 		t.Fatalf("dry run: %v %v", err, reloaded)
 	}
 }
+
+func TestImportSkipsUnwritableTargetDir(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	target := t.TempDir()
+	if err := f.settings.SetJSON(ctx, SettingTargetDir, mustJSONString(target)); err != nil {
+		t.Fatal(err)
+	}
+	b := export(t, f)
+	if !strings.Contains(string(b["settings.yaml"]), target) {
+		t.Fatalf("settings.yaml %s", b["settings.yaml"])
+	}
+	// The new server does not have the share.
+	b["settings.yaml"] = bytes.ReplaceAll(b["settings.yaml"], []byte(target), []byte("/mnt/not-mounted-here"))
+	g := freshInstall(t)
+	want := Change{Kind: "setting", ID: SettingTargetDir, Action: ActionSkipped, Reason: ReasonNotWritable}
+	for _, dry := range []bool{true, false} {
+		changes, err := g.svc.Import(ctx, b, ImportOptions{DryRun: dry})
+		if err != nil {
+			t.Fatalf("dry=%v: %v", dry, err)
+		}
+		found := false
+		for _, c := range changes {
+			if c.Kind == want.Kind && c.ID == want.ID {
+				found = c == want
+			}
+		}
+		if !found {
+			t.Fatalf("dry=%v: no skip entry in %+v", dry, changes)
+		}
+		if n := Summarize(changes); n[ActionSkipped] != 1 {
+			t.Fatalf("summary %v", n)
+		}
+	}
+	g.settings.Reload()
+	if dir, err := g.settings.GetString(ctx, SettingTargetDir); err != nil || dir != "" {
+		t.Fatalf("target dir %q %v", dir, err)
+	}
+	// Other settings arrived; a relative path is still an error.
+	if n, _ := g.settings.GetInt(ctx, "password_min_length"); n != 12 {
+		t.Fatalf("password_min_length %d", n)
+	}
+	b["settings.yaml"] = []byte("backup_target_dir: relative/dir\n")
+	if _, err := g.svc.Import(ctx, b, ImportOptions{}); !errors.Is(err, ErrInvalidImport) {
+		t.Fatalf("relative path: %v", err)
+	}
+}

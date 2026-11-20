@@ -10,7 +10,9 @@
     `pre-restore-*`-Kopien werden nie automatisch gelöscht.
   - `backup_target_dir` – optional, absoluter Pfad eines eingehängten Ziels (NAS); jede Sicherung (geplant und manuell) wird
     dorthin kopiert, dort gilt dieselbe Anzahl. Das Verzeichnis muss existieren und für den Kern-Benutzer (UID 10000)
-    beschreibbar sein – das wird beim Setzen geprüft (sonst `invalid_input`), auch beim Import von `settings.yaml`.
+    beschreibbar sein – das wird beim Setzen geprüft (sonst `invalid_input`). Beim Import von `settings.yaml` wird ein auf
+    dem neuen Server nicht beschreibbares Ziel stattdessen leer übernommen und in der Änderungsliste als
+    `{kind: setting, id: backup_target_dir, action: skipped, reason: not_writable}` gemeldet.
 - Fehlschläge erscheinen in der Gesundheitsübersicht: `backup_failed` (Sicherung), `backup_target_failed` (Kopie ins Ziel),
   `backup_old` (letzte Sicherung älter als 48 h).
 - API (nur Admins): `GET /api/v1/admin/backups` (neueste zuerst), `POST /api/v1/admin/backups` (sofort),
@@ -57,7 +59,7 @@ Ohne passenden Schlüssel startet der Kern trotzdem und meldet das Problem `secr
 - Import: `POST /api/v1/admin/import[?dry_run=true]` mit dem ZIP als Body; `smarthome import [--data-dir DIR]
   [--plugin-dir DIR]… [--dry-run] VERZEICHNIS` (Server vorher stoppen – ein laufender Server übernimmt Einstellungen und
   Plugin-Konfiguration erst nach einem Neustart; `--plugin-dir` wie bei `serve`, Standard `./plugins`). Der Trockenlauf
-  liefert die Änderungsliste `{kind, id, action: create|update|unchanged}`.
+  liefert die Änderungsliste `{kind, id, action: create|update|unchanged|skipped, reason}`.
 - Ziel ist auch eine frisch eingerichtete Installation (nach dem ersten Start und dem Setup).
 - Regeln des Imports:
   - Anlegen oder Aktualisieren nach ID in **einer** Transaktion; ist etwas ungültig (unbekannte Rolle, unbekannter Raum oder

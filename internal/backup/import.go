@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -37,21 +38,33 @@ const (
 	ActionCreate    = "create"
 	ActionUpdate    = "update"
 	ActionUnchanged = "unchanged"
+	// ActionSkipped: the entity's value was not applied (see Reason).
+	ActionSkipped = "skipped"
+)
+
+// Reasons of a skipped change.
+const (
+	// ReasonNotWritable: the imported backup_target_dir is not a writable
+	// directory on this server (the share is not mounted here); it is
+	// imported as empty (no copies) instead of refusing the import.
+	ReasonNotWritable = "not_writable"
 )
 
 // Change is what an import does (or, in a dry run, would do) to one
 // entity of the files. Kind is setting, role, area, device, group, user,
 // grant, dashboard or plugin; ID is the entity's ID (the key of a
-// setting).
+// setting). Action skipped (with Reason) marks a value that was not
+// applied as given.
 type Change struct {
 	Kind   string `json:"kind"`
 	ID     string `json:"id"`
 	Action string `json:"action"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // Summarize counts changes per action.
 func Summarize(changes []Change) map[string]int {
-	n := map[string]int{ActionCreate: 0, ActionUpdate: 0, ActionUnchanged: 0}
+	n := map[string]int{ActionCreate: 0, ActionUpdate: 0, ActionUnchanged: 0, ActionSkipped: 0}
 	for _, c := range changes {
 		n[c.Action]++
 	}
@@ -90,6 +103,10 @@ type ImportOptions struct {
 //     without a password stays disabled whatever the file says.
 //   - The importing administrator's own admin and disabled flags cannot
 //     change, and an import may not leave no active administrator.
+//   - An imported backup_target_dir that is not a writable directory here
+//     (the share is not mounted on this server) is imported as empty and
+//     listed as skipped (reason not_writable) instead of refusing the
+//     import.
 //   - Plugin configurations go through the plugins package
 //     (Config.Plugins): validated against the manifest's schema, secret
 //     fields sealed, null keeps the stored secret; a plugin that is not
@@ -124,7 +141,7 @@ func (s *Service) Import(ctx context.Context, b Bundle, opts ImportOptions) ([]C
 	if err != nil {
 		return nil, err
 	}
-	changes, err := diff(in, before, after)
+	changes, err := diff(in, before, after, im.skipped)
 	if err != nil {
 		return nil, err
 	}
@@ -203,6 +220,8 @@ type importer struct {
 	pc   PluginConfigs
 	now  string
 	opts ImportOptions
+	// skipped: "kind/id" → reason of entities not applied as given.
+	skipped map[string]string
 }
 
 func invalid(kind, id, format string, args ...any) error {
@@ -326,6 +345,12 @@ func (im *importer) settings(in *input) error {
 			return invalid("setting", key, "%v", err)
 		}
 		stored, err := im.st.StoredValue(key, raw)
+		if err != nil && key == SettingTargetDir && unwritableTarget(in.Settings[key]) {
+			// The share of the exporting server is not mounted here: no
+			// copies until an administrator sets a target.
+			stored, err = im.st.StoredValue(key, json.RawMessage(`""`))
+			im.skip("setting", key, ReasonNotWritable)
+		}
 		if err != nil {
 			return invalid("setting", key, "%v", err)
 		}
@@ -335,6 +360,20 @@ func (im *importer) settings(in *input) error {
 		}
 	}
 	return nil
+}
+
+// unwritableTarget reports whether v is an absolute path that is not a
+// writable directory here (a relative path stays an error).
+func unwritableTarget(v any) bool {
+	dir, ok := v.(string)
+	return ok && filepath.IsAbs(dir) && checkWritableDir(dir) != nil
+}
+
+func (im *importer) skip(kind, id, reason string) {
+	if im.skipped == nil {
+		im.skipped = map[string]string{}
+	}
+	im.skipped[kind+"/"+id] = reason
 }
 
 func (im *importer) roles(in *input) error {
@@ -935,7 +974,7 @@ func entities(c *config) (map[string]map[string][]byte, error) {
 
 // diff lists every entity of in with what the import did to it, in file
 // order and by ID.
-func diff(in *input, before, after *config) ([]Change, error) {
+func diff(in *input, before, after *config, skipped map[string]string) ([]Change, error) {
 	b, err := entities(before)
 	if err != nil {
 		return nil, err
@@ -956,7 +995,11 @@ func diff(in *input, before, after *config) ([]Change, error) {
 			case !bytes.Equal(old, a[kind][id]):
 				action = ActionUpdate
 			}
-			out = append(out, Change{Kind: kind, ID: id, Action: action})
+			c := Change{Kind: kind, ID: id, Action: action}
+			if reason, ok := skipped[kind+"/"+id]; ok {
+				c.Action, c.Reason = ActionSkipped, reason
+			}
+			out = append(out, c)
 		}
 	}
 	idsOf := func(n int, id func(int) string) []string {
