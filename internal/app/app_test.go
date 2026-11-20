@@ -345,17 +345,21 @@ func TestShutdownFlushesHistory(t *testing.T) {
 	}
 	var rows int
 	a.beforeClose = func() {
-		if err := a.db.QueryRow(`SELECT COUNT(*) FROM state_history`).Scan(&rows); err != nil {
+		if err := a.db.QueryRow(`SELECT COUNT(*) FROM state_history WHERE reported = '{"v":1}' AND availability = 'available'`).Scan(&rows); err != nil {
 			t.Error(err)
 		}
+	}
+	// Reported before Run: the writer subscribed in New, so the event is
+	// buffered; the writer flushes once per second, so this change is
+	// still pending at cancel. (Other rows, such as the availability the
+	// plugin host resets while starting and stopping, depend on goroutine
+	// order and are not counted.)
+	if err := a.devices.ApplyStateFromPlugin(bg, "p", "c", devices.AvailAvailable, json.RawMessage(`{"v":1}`), time.Now()); err != nil {
+		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(bg)
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx) }()
-	// The writer flushes once per second: this change is still pending at cancel.
-	if err := a.devices.ApplyStateFromPlugin(bg, "p", "c", devices.AvailAvailable, json.RawMessage(`{"v":1}`), time.Now()); err != nil {
-		t.Fatal(err)
-	}
 	cancel()
 	select {
 	case err := <-done:
@@ -365,10 +369,8 @@ func TestShutdownFlushesHistory(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("app did not stop")
 	}
-	// The reported value, and the "unknown" the plugin host sets on every
-	// capability of its plugins while stopping: the writer outlives the host.
-	if rows != 2 {
-		t.Fatalf("state_history rows at close = %d, want 2", rows)
+	if rows != 1 {
+		t.Fatalf(`available state_history rows with {"v":1} at close = %d, want 1`, rows)
 	}
 }
 

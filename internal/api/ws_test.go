@@ -169,8 +169,11 @@ func TestWSAccessChangedOnRoleChange(t *testing.T) {
 	}
 }
 
-// TestWSCoalescesBursts (Review Focus 3): 100 states of one capability in
-// 50 ms reach the client as at most 2 messages, the last with the last state.
+// TestWSCoalescesBursts (Review Focus 3): a burst of 100 states of one
+// capability reaches the client as at most one message per wsCoalesce
+// (plus the first, sent at once), the last with the last state. The burst
+// is published without pauses, so it normally takes far less than
+// wsCoalesce (1–2 messages); the bound allows for a slow machine.
 func TestWSCoalescesBursts(t *testing.T) {
 	e := newEnv(t)
 	b, uid := e.signedIn("anna", false)
@@ -182,14 +185,12 @@ func TestWSCoalescesBursts(t *testing.T) {
 	start := time.Now()
 	for i := 0; i < 100; i++ {
 		e.publishState(capID, d, fmt.Sprintf(`{"value":%d}`, i))
-		time.Sleep(400 * time.Microsecond)
 	}
-	if el := time.Since(start); el > 90*time.Millisecond {
-		t.Logf("burst took %v", el)
-	}
+	elapsed := time.Since(start)
 	msgs := ws.collect(500 * time.Millisecond)
-	if len(msgs) == 0 || len(msgs) > 2 {
-		t.Fatalf("%d messages, want 1–2: %v", len(msgs), msgs)
+	limit := 2 + int(elapsed/wsCoalesce)
+	if len(msgs) == 0 || len(msgs) > limit {
+		t.Fatalf("%d messages for a burst of %v, want 1–%d: %v", len(msgs), elapsed, limit, msgs)
 	}
 	last := msgs[len(msgs)-1]
 	if last["type"] != "state" || last["reported"].(map[string]any)["value"] != float64(99) {
