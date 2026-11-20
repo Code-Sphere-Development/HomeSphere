@@ -231,3 +231,19 @@ func TestLayoutForCustomDashboard(t *testing.T) {
 		t.Fatalf("%+v %v", l, err)
 	}
 }
+
+// TestRestrictDropsInvisibleDevices: a stored widget that names a device
+// (with or without capability) the viewer cannot see is dropped, so the
+// device ID does not leak; a visible device's widget stays.
+func TestRestrictDropsInvisibleDevices(t *testing.T) {
+	vis := []devices.DeviceView{devView("d1", "A", nil, capView("c1", "c1", devices.CapLight, "light", policy.LevelControl))}
+	stored := Layout{Sections: []Section{{Widgets: []Widget{
+		{Kind: WidgetCapability, DeviceID: "d1"},
+		{Kind: WidgetCapability, DeviceID: "hidden"},
+		{Kind: WidgetCapability, CapabilityID: "c1", DeviceID: "hidden"},
+		{Kind: WidgetPlaceholder}}}}}
+	w := restrictToVisible(stored, vis, FFDesktop).Sections[0].Widgets
+	if len(w) != 2 || w[0].DeviceID != "d1" || w[1].Kind != WidgetPlaceholder {
+		t.Fatalf("%+v", w)
+	}
+}

@@ -149,11 +149,14 @@ func Generate(template string, visible []devices.DeviceView, ff FormFactor) Layo
 }
 
 // restrictToVisible returns a stored layout as the viewer may see it:
-// widgets that point at capabilities outside visible are dropped and
-// ReadOnly follows the viewer's level. Widgets without capability stay.
+// widgets that point at capabilities or devices outside visible are
+// dropped and ReadOnly follows the viewer's level. Widgets without
+// capability and device stay.
 func restrictToVisible(l Layout, visible []devices.DeviceView, ff FormFactor) Layout {
 	levels := map[string]policy.Level{}
+	devs := map[string]bool{}
 	for _, d := range visible {
+		devs[d.ID] = true
 		for _, c := range d.Capabilities {
 			levels[c.ID] = c.Level
 		}
@@ -164,6 +167,9 @@ func restrictToVisible(l Layout, visible []devices.DeviceView, ff FormFactor) La
 		ns.Compact = ff == FFPhone
 		ns.Widgets = make([]Widget, 0, len(s.Widgets))
 		for _, w := range s.Widgets {
+			if w.DeviceID != "" && !devs[w.DeviceID] {
+				continue
+			}
 			if w.CapabilityID != "" {
 				lvl, ok := levels[w.CapabilityID]
 				if !ok || lvl < policy.LevelView {
