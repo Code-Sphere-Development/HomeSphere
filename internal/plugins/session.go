@@ -20,6 +20,7 @@ import (
 
 	"smarthome/internal/devices"
 	"smarthome/internal/ids"
+	"smarthome/internal/launcher"
 	"smarthome/internal/pluginpb"
 )
 
@@ -34,9 +35,9 @@ const (
 
 // Environment variables passed to plugins.
 const (
-	EnvSocket = "SMARTHOME_PLUGIN_SOCKET"
-	EnvData   = "SMARTHOME_PLUGIN_DATA"
-	EnvID     = "SMARTHOME_PLUGIN_ID"
+	EnvSocket = launcher.EnvSocket
+	EnvData   = launcher.EnvData
+	EnvID     = launcher.EnvID
 )
 
 // Errors of plugin requests.

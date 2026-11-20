@@ -1,7 +1,14 @@
-.PHONY: test build proto web lint
+.PHONY: test test-linux build proto web lint
 
 test:
 	go test ./...
+
+# Linux-only tests (plugin isolation) as root in a container; also runs on macOS with Docker.
+GO_IMAGE := golang:1.27-bookworm
+
+test-linux:
+	docker run --rm -v "$(CURDIR)":/src -w /src -v smarthome-gomod:/go/pkg/mod -v smarthome-gocache:/root/.cache/go-build \
+		$(GO_IMAGE) go test -tags linux -race ./internal/launcher/... ./internal/plugins/... ./internal/secrets/... ./cmd/...
 
 build:
 	CGO_ENABLED=0 go build -o bin/smarthome ./cmd/smarthome

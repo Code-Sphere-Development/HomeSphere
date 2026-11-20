@@ -1,0 +1,61 @@
+package launcher
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+// UIDBase is the UID (and GID) of the first plugin; plugin n gets
+// UIDBase+n. MaxPlugins bounds n, keeping plugin UIDs clear of other
+// ranges.
+const (
+	UIDBase    = 20000
+	MaxPlugins = 10000
+)
+
+// uidMap assigns plugin IDs their UIDs; it is persisted as
+// <data>/launcher/uids.json so a plugin keeps owning its data.
+type uidMap map[string]int
+
+// parseUIDs reads uids.json and rejects anything the launcher would not
+// have written: invalid IDs, UIDs outside the plugin range, shared UIDs.
+func parseUIDs(raw []byte) (uidMap, error) {
+	var m map[string]int
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("launcher: uids.json: %w", err)
+	}
+	out := uidMap{}
+	seen := map[int]string{}
+	for id, uid := range m {
+		if !ValidPluginID(id) || uid < UIDBase || uid >= UIDBase+MaxPlugins {
+			return nil, fmt.Errorf("launcher: uids.json: invalid entry %q: %d", id, uid)
+		}
+		if other, dup := seen[uid]; dup {
+			return nil, fmt.Errorf("launcher: uids.json: %q and %q share uid %d", id, other, uid)
+		}
+		seen[uid] = id
+		out[id] = uid
+	}
+	return out, nil
+}
+
+func (m uidMap) marshal() ([]byte, error) { return json.Marshal(m) }
+
+// assign returns the UID of id, assigning the lowest free one to a new ID;
+// changed reports a new assignment (to persist).
+func (m uidMap) assign(id string) (uid int, changed bool, err error) {
+	if uid, ok := m[id]; ok {
+		return uid, false, nil
+	}
+	used := make(map[int]bool, len(m))
+	for _, u := range m {
+		used[u] = true
+	}
+	for n := range MaxPlugins {
+		if !used[UIDBase+n] {
+			m[id] = UIDBase + n
+			return UIDBase + n, true, nil
+		}
+	}
+	return 0, false, fmt.Errorf("launcher: all %d plugin uids are taken", MaxPlugins)
+}

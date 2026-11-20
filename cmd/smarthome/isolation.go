@@ -1,0 +1,122 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"syscall"
+
+	"smarthome/internal/launcher"
+	"smarthome/internal/plugins"
+)
+
+// pluginLauncher is how serve starts plugins.
+type pluginLauncher struct {
+	launcher plugins.Launcher
+	isolated bool   // each plugin under its own user (plugins.Host.IsolationEnabled)
+	stop     func() // ends the launcher process, if any
+}
+
+// startPluginLauncher isolates plugins when serve runs as root on Linux
+// without --dev: it hands the core's files to the core user, forks
+// "smarthome launcher" (stays root) and drops the core to the core user.
+// Otherwise plugins run as children of the core, as the same user, and a
+// warning is logged (health: plugin_isolation_disabled).
+func startPluginLauncher(dataDir string, pluginDirs []string, dev bool) (pluginLauncher, error) {
+	unisolated := pluginLauncher{launcher: plugins.ExecLauncher{Stdout: os.Stderr, Stderr: os.Stderr}, stop: func() {}}
+	reason := ""
+	switch {
+	case dev:
+		reason = "--dev"
+	case !launcher.Supported:
+		reason = "isolation needs Linux"
+	case os.Geteuid() != 0:
+		reason = "not started as root"
+	}
+	if reason != "" {
+		slog.Warn("plugin isolation disabled: plugins run as the core's user", "reason", reason, "uid", os.Geteuid())
+		return unisolated, nil
+	}
+
+	if err := chownForCore(dataDir); err != nil {
+		return pluginLauncher{}, err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return pluginLauncher{}, err
+	}
+	conn, cmd, err := launcher.Fork(launcher.ForkConfig{Executable: exe, DataDir: dataDir, PluginDirs: pluginDirs,
+		CoreUID: coreUID, CoreGID: coreGID})
+	if err != nil {
+		return pluginLauncher{}, err
+	}
+	if err := launcher.DropPrivileges(coreUID, coreGID); err != nil {
+		conn.Close()
+		_ = cmd.Wait()
+		return pluginLauncher{}, err
+	}
+	slog.Info("plugin isolation enabled", "core_uid", coreUID, "launcher_pid", cmd.Process.Pid)
+	client := plugins.NewLauncherClient(conn, dataDir)
+	return pluginLauncher{launcher: client, isolated: true, stop: func() {
+		client.Close() // the launcher kills the plugins and exits
+		_ = cmd.Wait()
+	}}, nil
+}
+
+// runLauncher is "smarthome launcher", forked by serve.
+func runLauncher(args []string) error {
+	fs := flag.NewFlagSet("launcher", flag.ExitOnError)
+	dataDir := fs.String("data-dir", "", "data directory (absolute)")
+	uid := fs.Int("core-uid", coreUID, "uid of the core")
+	gid := fs.Int("core-gid", coreGID, "gid of the core")
+	var dirs stringList
+	fs.Var(&dirs, "plugin-dir", "plugin directory, repeatable")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("launcher: unexpected arguments")
+	}
+	pluginDirs, err := trustedPluginDirs(dirs)
+	if err != nil {
+		return err
+	}
+	return launcher.Run(launcher.Config{DataDir: *dataDir, CoreUID: *uid, CoreGID: *gid, Stderr: os.Stderr,
+		Resolve: func(id string) (string, error) {
+			for _, m := range plugins.Discover(pluginDirs) {
+				if m.ID == id {
+					return filepath.Join(m.Dir, m.Executable), nil
+				}
+			}
+			return "", launcher.ErrUnknownPlugin
+		}})
+}
+
+// trustedPluginDirs keeps the plugin directories the core cannot change:
+// the launcher runs what their manifests name as root's choice, so a
+// directory must be owned by root and writable by nobody else. Missing
+// directories are skipped.
+func trustedPluginDirs(dirs []string) ([]string, error) {
+	var out []string
+	for _, d := range dirs {
+		if !filepath.IsAbs(d) {
+			return nil, fmt.Errorf("launcher: plugin directory %q is not absolute", d)
+		}
+		fi, err := os.Stat(d)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !fi.IsDir() || !ok || st.Uid != 0 || fi.Mode().Perm()&0o022 != 0 {
+			return nil, fmt.Errorf("launcher: plugin directory %s must be a directory owned by root and writable only by root", d)
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}

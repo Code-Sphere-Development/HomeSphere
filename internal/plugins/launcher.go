@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -11,8 +12,9 @@ import (
 
 // LaunchSpec describes a plugin process to start. Executable is an absolute
 // path inside Dir (the plugin directory); DataDir is the plugin's private
-// data directory and its working directory; Socket is the core's socket for
-// this plugin. Env holds the SMARTHOME_PLUGIN_* variables ("KEY=value").
+// data directory and its working directory, which the launcher creates;
+// Socket is the core's socket for this plugin. Env holds the
+// SMARTHOME_PLUGIN_* variables ("KEY=value").
 type LaunchSpec struct {
 	PluginID, Executable, Dir, DataDir, Socket string
 	Env                                        []string
@@ -44,6 +46,9 @@ const killDelay = 5 * time.Second
 
 // Start implements Launcher.
 func (l ExecLauncher) Start(ctx context.Context, spec LaunchSpec) (Process, error) {
+	if err := os.MkdirAll(spec.DataDir, 0o700); err != nil {
+		return nil, fmt.Errorf("data directory: %w", err)
+	}
 	cmd := exec.CommandContext(ctx, spec.Executable)
 	cmd.Dir = spec.DataDir
 	cmd.Env = append(baseEnv(), spec.Env...)

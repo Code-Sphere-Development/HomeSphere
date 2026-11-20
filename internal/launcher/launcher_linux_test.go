@@ -1,0 +1,431 @@
+//go:build linux
+
+package launcher
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+const testCoreUID = 10000
+
+// rootEnv is a data directory laid out as the core leaves it before it
+// launches plugins: owned by the core UID, with the database, the key and
+// one listening socket per plugin.
+type rootEnv struct {
+	data  string
+	probe string
+	conn  net.Conn
+	sc    *bufio.Scanner
+}
+
+func needRoot(t *testing.T) {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("needs root (run with make test-linux)")
+	}
+}
+
+// buildProbe builds testdata/probe into a directory every user can read.
+func buildProbe(t *testing.T, base string) string {
+	t.Helper()
+	bin := filepath.Join(base, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(bin, "probe")
+	cmd := exec.Command("go", "build", "-o", out, "./testdata/probe")
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("build probe: %v", err)
+	}
+	return out
+}
+
+func chownCore(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Lchown(path, testCoreUID, testCoreUID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newRootEnv(t *testing.T, ids ...string) *rootEnv {
+	t.Helper()
+	needRoot(t)
+	base, err := os.MkdirTemp("", "shl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e := &rootEnv{data: filepath.Join(base, "data"), probe: buildProbe(t, base)}
+	if err := os.Mkdir(e.data, 0o711); err != nil {
+		t.Fatal(err)
+	}
+	chownCore(t, e.data)
+	for _, f := range []string{"smarthome.db", "secret.key"} {
+		p := filepath.Join(e.data, f)
+		if err := os.WriteFile(p, []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		chownCore(t, p)
+	}
+	run := filepath.Join(e.data, "run", "plugins")
+	if err := os.MkdirAll(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	chownCore(t, filepath.Dir(run))
+	chownCore(t, run)
+	for _, id := range ids {
+		p := filepath.Join(run, id+".sock")
+		lis, err := net.Listen("unix", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { lis.Close() })
+		go func() {
+			for {
+				c, err := lis.Accept()
+				if err != nil {
+					return
+				}
+				c.Close()
+			}
+		}()
+		if err := os.Chmod(p, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		chownCore(t, p)
+	}
+	srv, err := NewServer(Config{DataDir: e.data, CoreUID: testCoreUID, CoreGID: testCoreUID,
+		Resolve: func(id string) (string, error) {
+			if slices.Contains(ids, id) {
+				return e.probe, nil
+			}
+			return "", ErrUnknownPlugin
+		}, Stderr: os.Stderr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	core, l := net.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(l) }()
+	t.Cleanup(func() {
+		core.Close()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			t.Error("Serve did not return after the connection closed")
+		}
+		srv.Close()
+	})
+	e.conn, e.sc = core, bufio.NewScanner(core)
+	return e
+}
+
+func (e *rootEnv) send(t *testing.T, op, id string) {
+	t.Helper()
+	send(t, e.conn, fmt.Sprintf(`{"op":%q,"plugin_id":%q}`, op, id))
+}
+
+func (e *rootEnv) event(t *testing.T) Event {
+	t.Helper()
+	return readEvent(t, e.conn, e.sc)
+}
+
+// run starts a probe and waits until it exited, returning its result.
+func (e *rootEnv) run(t *testing.T, id string) map[string]any {
+	t.Helper()
+	e.send(t, OpStart, id)
+	if ev := e.event(t); ev.Event != EventStarted || ev.PluginID != id {
+		t.Fatalf("start %s: %+v", id, ev)
+	}
+	if ev := e.event(t); ev.Event != EventExit || ev.PluginID != id || ev.Code != 0 {
+		t.Fatalf("exit %s: %+v", id, ev)
+	}
+	raw, err := os.ReadFile(filepath.Join(e.data, "plugins", id, "result.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res map[string]any
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// waitReady waits until a sleeper or ignorer probe has set up its signal
+// handling.
+func (e *rootEnv) waitReady(t *testing.T, id string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(e.data, "plugins", id, "ready")); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s not ready", id)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func uidOf(t *testing.T, res map[string]any) int {
+	t.Helper()
+	f, ok := res["uid"].(float64)
+	if !ok {
+		t.Fatalf("no uid in %v", res)
+	}
+	return int(f)
+}
+
+func TestPluginRunsAsOwnUID(t *testing.T) {
+	e := newRootEnv(t, "alpha", "beta")
+	a := e.run(t, "alpha")
+	b := e.run(t, "beta")
+	ua, ub := uidOf(t, a), uidOf(t, b)
+	if ua < UIDBase || ub < UIDBase || ua == ub {
+		t.Fatalf("uids alpha=%d beta=%d", ua, ub)
+	}
+	if gid := int(a["gid"].(float64)); gid != ua {
+		t.Fatalf("gid = %d, want %d", gid, ua)
+	}
+	if g, _ := a["groups"].([]any); len(g) != 0 {
+		t.Fatalf("supplementary groups %v", g)
+	}
+	if a2 := e.run(t, "alpha"); uidOf(t, a2) != ua {
+		t.Fatalf("uid of alpha changed: %d → %d", ua, uidOf(t, a2))
+	}
+
+	dataA := filepath.Join(e.data, "plugins", "alpha")
+	wantEnv := []string{
+		"HOME=" + dataA, "LANG=C.UTF-8", "SMARTHOME_PLUGIN_DATA=" + dataA, "SMARTHOME_PLUGIN_ID=alpha",
+		"SMARTHOME_PLUGIN_SOCKET=" + filepath.Join(e.data, "run", "plugins", "alpha.sock"),
+	}
+	var gotEnv []string
+	for _, v := range a["env"].([]any) {
+		gotEnv = append(gotEnv, v.(string))
+	}
+	slices.Sort(gotEnv)
+	if !slices.Equal(gotEnv, wantEnv) {
+		t.Fatalf("env = %v, want %v", gotEnv, wantEnv)
+	}
+	if a["wd"] != dataA || a["write_own"] != "ok" || a["own_socket"] != "ok" {
+		t.Fatalf("own resources: %v", a)
+	}
+
+	for path, want := range map[string]struct {
+		uid  int
+		mode os.FileMode
+	}{
+		dataA:                             {ua, os.ModeDir | 0o700},
+		filepath.Join(e.data, "plugins"):  {0, os.ModeDir | 0o711},
+		filepath.Join(e.data, "launcher"): {0, os.ModeDir | 0o700},
+		filepath.Join(e.data, "launcher", "uids.json"):        {0, 0o600},
+		filepath.Join(e.data, "run", "plugins", "alpha.sock"): {ua, os.ModeSocket | 0o600},
+	} {
+		fi, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if uid := int(fi.Sys().(*syscall.Stat_t).Uid); uid != want.uid || fi.Mode() != want.mode {
+			t.Errorf("%s: uid %d mode %v, want uid %d mode %v", path, uid, fi.Mode(), want.uid, want.mode)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(e.data, "launcher", "uids.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf(`"alpha":%d`, ua); !strings.Contains(string(raw), want) {
+		t.Fatalf("uids.json = %s, want %s", raw, want)
+	}
+}
+
+func TestPluginCannotReadDatabaseOrKey(t *testing.T) {
+	e := newRootEnv(t, "alpha")
+	res := e.run(t, "alpha")
+	for _, key := range []string{"db", "key", "uids", "list_root"} {
+		if res[key] != "permission denied" {
+			t.Errorf("%s: %v, want permission denied", key, res[key])
+		}
+	}
+}
+
+func TestPluginCannotReadOtherPluginData(t *testing.T) {
+	e := newRootEnv(t, "alpha", "beta")
+	e.run(t, "alpha")
+	b := e.run(t, "beta")
+	a := e.run(t, "alpha")
+	for name, res := range map[string]map[string]any{"alpha": a, "beta": b} {
+		for _, key := range []string{"other_data", "other_socket", "list_plugins"} {
+			if res[key] != "permission denied" {
+				t.Errorf("%s %s: %v, want permission denied", name, key, res[key])
+			}
+		}
+	}
+}
+
+func TestLauncherStopAndKill(t *testing.T) {
+	e := newRootEnv(t, "sleeper", "ignorer")
+	e.send(t, OpStart, "sleeper")
+	if ev := e.event(t); ev.Event != EventStarted {
+		t.Fatalf("start: %+v", ev)
+	}
+	e.send(t, OpStart, "sleeper")
+	if ev := e.event(t); ev.Event != EventError || ev.PluginID != "sleeper" {
+		t.Fatalf("second start: %+v, want error (already running)", ev)
+	}
+	e.waitReady(t, "sleeper")
+	e.send(t, OpStop, "sleeper")
+	if ev := e.event(t); ev.Event != EventExit || ev.Code != 0 {
+		t.Fatalf("stop: %+v", ev)
+	}
+
+	e.send(t, OpStart, "ignorer")
+	if ev := e.event(t); ev.Event != EventStarted {
+		t.Fatalf("start: %+v", ev)
+	}
+	e.waitReady(t, "ignorer")
+	e.send(t, OpKill, "ignorer")
+	if ev := e.event(t); ev.Event != EventExit || ev.Code != -1 {
+		t.Fatalf("kill: %+v", ev)
+	}
+}
+
+func TestLauncherKillsPluginsWhenCoreGoes(t *testing.T) {
+	needRoot(t)
+	e := newRootEnv(t, "ignorer")
+	e.send(t, OpStart, "ignorer")
+	if ev := e.event(t); ev.Event != EventStarted {
+		t.Fatalf("start: %+v", ev)
+	}
+	uids := readUIDs(t, e.data)
+	e.conn.Close()
+	deadline := time.Now().Add(10 * time.Second)
+	for processesOf(t, uids["ignorer"]) > 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("plugin still running after the core connection closed")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func readUIDs(t *testing.T, data string) uidMap {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(data, "launcher", "uids.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := parseUIDs(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// processesOf counts the live (not zombie) processes running as uid.
+func processesOf(t *testing.T, uid int) int {
+	t.Helper()
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, en := range entries {
+		raw, err := os.ReadFile(filepath.Join("/proc", en.Name(), "status"))
+		if err != nil {
+			continue
+		}
+		var state string
+		var ruid int
+		for _, line := range strings.Split(string(raw), "\n") {
+			if s, ok := strings.CutPrefix(line, "State:"); ok {
+				state = strings.TrimSpace(s)
+			}
+			if s, ok := strings.CutPrefix(line, "Uid:"); ok {
+				fmt.Sscan(s, &ruid)
+			}
+		}
+		if ruid == uid && !strings.HasPrefix(state, "Z") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestLauncherRefusesTamperedLayout(t *testing.T) {
+	needRoot(t)
+	t.Run("symlinked plugin data dir", func(t *testing.T) {
+		e := newRootEnv(t, "alpha")
+		target := filepath.Join(filepath.Dir(e.data), "elsewhere")
+		if err := os.Mkdir(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(e.data, "plugins"), 0o711); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(e.data, "plugins", "alpha")); err != nil {
+			t.Fatal(err)
+		}
+		e.send(t, OpStart, "alpha")
+		if ev := e.event(t); ev.Event != EventError {
+			t.Fatalf("start: %+v, want error", ev)
+		}
+		fi, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if uid := fi.Sys().(*syscall.Stat_t).Uid; uid != 0 {
+			t.Fatalf("symlink target chowned to %d", uid)
+		}
+	})
+	t.Run("socket replaced by a file", func(t *testing.T) {
+		e := newRootEnv(t, "alpha")
+		sock := filepath.Join(e.data, "run", "plugins", "alpha.sock")
+		os.Remove(sock)
+		if err := os.Symlink(filepath.Join(e.data, "secret.key"), sock); err != nil {
+			t.Fatal(err)
+		}
+		e.send(t, OpStart, "alpha")
+		if ev := e.event(t); ev.Event != EventError {
+			t.Fatalf("start: %+v, want error", ev)
+		}
+		fi, err := os.Stat(filepath.Join(e.data, "secret.key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if uid := fi.Sys().(*syscall.Stat_t).Uid; uid != testCoreUID {
+			t.Fatalf("secret.key chowned to %d", uid)
+		}
+	})
+	t.Run("launcher dir owned by the core", func(t *testing.T) {
+		needRoot(t)
+		data := t.TempDir()
+		chownCore(t, data)
+		dir := filepath.Join(data, "launcher")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "uids.json"), []byte(`{"alpha":20000}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		chownCore(t, dir)
+		_, err := NewServer(Config{DataDir: data, CoreUID: testCoreUID, CoreGID: testCoreUID,
+			Resolve: func(string) (string, error) { return "", ErrUnknownPlugin }})
+		if err == nil {
+			t.Fatal("NewServer accepted a launcher directory the core owns")
+		}
+	})
+}
