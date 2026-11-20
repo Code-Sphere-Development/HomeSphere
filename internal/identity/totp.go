@@ -79,6 +79,28 @@ func (s *Service) MFAStatus(ctx context.Context, userID string) (MFAStatus, erro
 	return MFAStatus{Enrolled: enrolled != 0, Required: required != 0}, nil
 }
 
+// AdminsWithoutMFA returns the active administrators (people, not
+// disabled) without a confirmed second factor, sorted by display name, then
+// username (health check admin_without_2fa). Role IDs are not loaded.
+func (s *Service) AdminsWithoutMFA(ctx context.Context) ([]User, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+userCols+` FROM users
+		WHERE is_admin <> 0 AND disabled = 0 AND kind = ? AND totp_secret = ''
+		ORDER BY display_name COLLATE NOCASE, username`, KindPerson)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 // BeginTOTP creates a new TOTP secret for the user and keeps it, sealed,
 // as pending until ConfirmTOTP. An existing confirmed secret stays valid
 // until then. If the user is already enrolled, the current factor must be

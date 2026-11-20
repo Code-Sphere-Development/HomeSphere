@@ -265,6 +265,59 @@ func (l *Log) List(ctx context.Context, f Filter) ([]Entry, string, error) {
 	return out, next, nil
 }
 
+// CountActions counts the entries with one of the given actions at or
+// after since (health check many_failed_logins).
+func (l *Log) CountActions(ctx context.Context, actions []string, since time.Time) (int, error) {
+	if len(actions) == 0 {
+		return 0, nil
+	}
+	args := []any{store.FormatTime(since)}
+	for _, a := range actions {
+		args = append(args, a)
+	}
+	var n int
+	err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE ts >= ?
+		AND action IN (?`+strings.Repeat(",?", len(actions)-1)+`)`, args...).Scan(&n)
+	return n, err
+}
+
+// CountCommandsOK counts, per capability, the device commands sent
+// successfully (result "ok") at or after since; capabilities without any
+// are left out (health: failure rate of unresponsive devices).
+func (l *Log) CountCommandsOK(ctx context.Context, capIDs []string, since time.Time) (map[string]int, error) {
+	out := map[string]int{}
+	const batch = 500
+	for start := 0; start < len(capIDs); start += batch {
+		chunk := capIDs[start:min(start+batch, len(capIDs))]
+		args := []any{ActionCommand, ResultOK, store.FormatTime(since)}
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		rows, err := l.db.QueryContext(ctx, `SELECT target_id, COUNT(*) FROM audit_log
+			WHERE action = ? AND result = ? AND ts >= ? AND target_kind = 'capability'
+			AND target_id IN (?`+strings.Repeat(",?", len(chunk)-1)+`) GROUP BY target_id`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			var n int
+			if err := rows.Scan(&id, &n); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = n
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func (l *Log) retention(ctx context.Context, key string, def int) (int, error) {
 	if l.settings == nil {
 		return def, nil

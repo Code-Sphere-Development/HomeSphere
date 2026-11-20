@@ -134,8 +134,10 @@ func parseRemoteAddr(remote string) (netip.Addr, bool) {
 // X-Forwarded-Proto are only believed when the connection comes from an
 // address in settings.trusted_proxies; then the client is the rightmost
 // X-Forwarded-For entry that is not itself a trusted proxy (entries further
-// left are whatever the client claimed).
-func realIP(s *settings.Service) func(http.Handler) http.Handler {
+// left are whatever the client claimed). A request the proxy received over
+// plain HTTP (X-Forwarded-Proto: http) from a public address is reported
+// to insecure (if set) with the client address.
+func realIP(s *settings.Service, insecure func(clientIP string)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ri := requestInfo{https: r.TLS != nil}
@@ -145,15 +147,30 @@ func realIP(s *settings.Service) func(http.Handler) http.Handler {
 			} else {
 				ri.clientIP = peer.String()
 				if trusted := trustedProxies(r.Context(), s); inPrefixes(trusted, peer) {
-					ri.clientIP = forwardedClient(r, trusted, peer).String()
-					if proto := lastToken(r.Header.Values("X-Forwarded-Proto")); strings.EqualFold(proto, "https") {
+					client := forwardedClient(r, trusted, peer)
+					ri.clientIP = client.String()
+					switch proto := lastToken(r.Header.Values("X-Forwarded-Proto")); {
+					case strings.EqualFold(proto, "https"):
 						ri.https = true
+					case strings.EqualFold(proto, "http") && insecure != nil && isPublic(client):
+						insecure(ri.clientIP)
 					}
 				}
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxRequestInfo, ri)))
 		})
 	}
+}
+
+// cgnat is the shared address space of carrier-grade NAT (and VPNs such
+// as Tailscale): not reachable from the internet.
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// isPublic reports whether a is an internet address (not private,
+// loopback, link-local, CGNAT or unspecified).
+func isPublic(a netip.Addr) bool {
+	return a.IsValid() && !a.IsPrivate() && !a.IsLoopback() && !a.IsLinkLocalUnicast() &&
+		!a.IsUnspecified() && !cgnat.Contains(a)
 }
 
 func forwardedClient(r *http.Request, trusted []netip.Prefix, peer netip.Addr) netip.Addr {

@@ -114,7 +114,8 @@ type Capability struct {
 }
 
 // CapabilityPatch changes a capability; nil fields stay as they are.
-// StaleAfter of 0 removes the threshold. OfflineWindows must be a JSON array.
+// StaleAfter of 0 removes the threshold. OfflineWindows must be valid (see
+// ParseOfflineWindows).
 type CapabilityPatch struct {
 	Name             *string
 	DisplayOverride  *string

@@ -76,6 +76,9 @@ func (h *fakeHost) find(id string) *plugins.PluginStatus {
 	return nil
 }
 
+// IsolationEnabled: the fake host runs plugins isolated (no health hint).
+func (h *fakeHost) IsolationEnabled() bool { return true }
+
 func (h *fakeHost) List(context.Context) []plugins.PluginStatus {
 	h.mu.Lock()
 	defer h.mu.Unlock()

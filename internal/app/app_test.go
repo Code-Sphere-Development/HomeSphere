@@ -19,6 +19,7 @@ import (
 
 	"smarthome/internal/audit"
 	"smarthome/internal/devices"
+	"smarthome/internal/health"
 	"smarthome/internal/identity"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
@@ -368,5 +369,30 @@ func TestShutdownFlushesHistory(t *testing.T) {
 	// capability of its plugins while stopping: the writer outlives the host.
 	if rows != 2 {
 		t.Fatalf("state_history rows at close = %d, want 2", rows)
+	}
+}
+
+// TestHealthRuns: the health checks run with the app (the simulator's
+// capabilities are counted, plugins without isolation are reported) and
+// /metrics is served, to API tokens only.
+func TestHealthRuns(t *testing.T) {
+	a, base := startApp(t)
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		snap := a.health.Snapshot()
+		isolation := false
+		for _, p := range snap.Problems {
+			isolation = isolation || p.Kind == health.KindPluginIsolationDisabled
+		}
+		if isolation && snap.Capabilities[devices.AvailAvailable] > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("health snapshot %+v", snap)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if st, _ := newClient(t, base).do("GET", "/metrics", nil); st != http.StatusUnauthorized {
+		t.Fatalf("metrics anonymous: %d", st)
 	}
 }

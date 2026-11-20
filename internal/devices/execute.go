@@ -91,6 +91,9 @@ type CommandConfig struct {
 	// Now and AfterFunc are the clock (defaults: time.Now, time.AfterFunc).
 	Now       func() time.Time
 	AfterFunc func(d time.Duration, f func())
+	// OnResult, if set, is called with the result of every audited
+	// command attempt (Result*; metrics).
+	OnResult func(result string)
 }
 
 // ConfigureCommands sets up the command path; Execute fails until it is
@@ -488,6 +491,9 @@ func (ec *execCtx) record(ctx context.Context, t execTarget, cmd Command, result
 	}
 	if err := ec.cfg.Audit.Record(ctx, e); err != nil {
 		slog.Error("devices: audit record failed", "capability", t.cap.ID, "command", cmd.Name, "err", err)
+	}
+	if ec.cfg.OnResult != nil {
+		ec.cfg.OnResult(result)
 	}
 }
 

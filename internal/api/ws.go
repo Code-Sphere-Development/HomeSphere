@@ -14,6 +14,7 @@ import (
 
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
+	"smarthome/internal/health"
 	"smarthome/internal/identity"
 	"smarthome/internal/policy"
 )
@@ -40,6 +41,9 @@ const (
 	wsSendQueue    = 256  // messages waiting for the writer
 	wsBacklog      = 256  // non-state messages waiting for a full queue
 	wsEventBuffer  = 1024 // bus events waiting for the connection
+	// wsHealthDebounce: a health change is summarized this much later, once
+	// for a burst of changes.
+	wsHealthDebounce = time.Second
 )
 
 // wsHub tracks the open connections so shutdown can close them
@@ -187,6 +191,11 @@ type wsConn struct {
 	flush     *time.Timer
 	flushAt   time.Time
 	boundary  Timer
+	// health: the debounce timer of the health summary (armed while
+	// healthDue), lastHealth the summary last sent (or the one at connect).
+	health     *time.Timer
+	healthDue  bool
+	lastHealth string
 }
 
 // stop ends the connection with code (the first reason wins).
@@ -245,12 +254,19 @@ func (c *wsConn) run() {
 	c.flush = time.NewTimer(time.Hour)
 	c.flush.Stop()
 	defer c.flush.Stop()
+	c.health = time.NewTimer(time.Hour)
+	c.health.Stop()
+	defer c.health.Stop()
 	defer func() {
 		if c.boundary != nil {
 			c.boundary.Stop()
 		}
 	}()
 	if c.evaluate(false) {
+		// Only changes are pushed: the client reads the state with GET /health.
+		if msg, ok := c.healthMessage(); ok {
+			c.lastHealth = string(msg)
+		}
 		c.loop(sub)
 	}
 
@@ -290,6 +306,12 @@ func (c *wsConn) loop(sub *events.Subscription) {
 			c.flushAt = time.Time{}
 			if !c.onFlush() {
 				return
+			}
+		case <-c.health.C:
+			c.healthDue = false
+			if msg, ok := c.healthMessage(); ok && string(msg) != c.lastHealth {
+				c.lastHealth = string(msg)
+				c.sendControl(msg)
 			}
 		case <-boundary:
 			c.boundary = nil
@@ -537,13 +559,11 @@ func (c *wsConn) handleEvent(ev events.Event) {
 		}
 		c.scheduleReeval()
 	case events.KindHealth:
-		h, ok := ev.Payload.(devices.HealthEvent)
-		if !ok {
-			return
-		}
-		if _, ok := c.visible[h.CapabilityID]; ok {
-			c.sendControl(encode(map[string]any{"type": "health", "summary": map[string]string{
-				"problem": h.Problem, "capability_id": h.CapabilityID, "device_id": h.DeviceID}}))
+		// A problem opened or was resolved: the summary as this actor sees
+		// it is sent after wsHealthDebounce if it changed.
+		if _, ok := ev.Payload.(health.ProblemEvent); ok && c.s.deps.Health != nil && !c.healthDue {
+			c.healthDue = true
+			c.health.Reset(wsHealthDebounce)
 		}
 	}
 }
@@ -569,6 +589,8 @@ func (c *wsConn) handleRequest(raw []byte) {
 	rejected := 0
 	switch req.Type {
 	case "subscribe":
+		var seeds []string
+		seeding := map[string]bool{}
 		for _, capID := range req.CapabilityIDs {
 			v, ok := c.visible[capID]
 			if !ok {
@@ -576,15 +598,15 @@ func (c *wsConn) handleRequest(raw []byte) {
 				continue
 			}
 			if v.isGroup && !c.subs[capID] {
-				// The group as the actor sees it now: later messages are
-				// sent only when this changes, so a hidden member's change
-				// never shows, not even as the first message.
-				if msg, ok := c.groupMessage(capID, v.deviceID); ok {
-					c.lastGroup[capID] = string(msg)
+				if !seeding[capID] {
+					seeding[capID] = true
+					seeds = append(seeds, capID)
 				}
+				continue
 			}
 			c.subs[capID] = true
 		}
+		rejected += c.seedGroups(seeds)
 	case "unsubscribe":
 		for _, capID := range req.CapabilityIDs {
 			delete(c.subs, capID)
@@ -597,6 +619,61 @@ func (c *wsConn) handleRequest(raw []byte) {
 		return
 	}
 	c.sendControl(encode(map[string]any{"type": "ack", "id": id, "rejected": rejected}))
+}
+
+// seedGroups subscribes the given visible groups, recording each group as
+// the actor sees it now: later messages are sent only when this changes,
+// so a hidden member's change never shows, not even as the first message.
+// All groups of one subscribe frame are derived in one batch. A group that
+// cannot be seeded (gone meanwhile, no visible member, error) is not
+// subscribed; it returns how many were rejected.
+func (c *wsConn) seedGroups(ids []string) int {
+	if len(ids) == 0 {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	states, err := c.s.deps.Devices.GroupStatesFor(ctx, c.actor, ids)
+	if err != nil {
+		slog.Error("api: websocket group states failed", "err", err)
+		return len(ids)
+	}
+	rejected := 0
+	for _, id := range ids {
+		st, ok := states[id]
+		if !ok {
+			rejected++
+			continue
+		}
+		c.lastGroup[id] = string(encodeState(devices.StateEvent{CapabilityID: id, DeviceID: c.visible[id].deviceID, State: st}))
+		c.subs[id] = true
+	}
+	return rejected
+}
+
+// healthMessage is the health summary as the connection's actor sees it
+// (administrators: all problems; others: device problems of visible
+// capabilities). The administrator flag is read fresh, so a demotion
+// takes effect at once.
+func (c *wsConn) healthMessage() ([]byte, bool) {
+	if c.s.deps.Health == nil {
+		return nil, false
+	}
+	v := health.Viewer{Visible: func(id string) bool { _, ok := c.visible[id]; return ok }}
+	if c.actor.Kind == policy.ActorUser {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		u, err := c.s.deps.Identity.GetUser(ctx, c.actor.UserID)
+		if err != nil {
+			if !errors.Is(err, identity.ErrNotFound) {
+				slog.Error("api: websocket health viewer failed", "err", err)
+			}
+			return nil, false
+		}
+		v.Admin = u.IsAdmin && !u.Disabled
+	}
+	status, n := c.s.deps.Health.Summary(v)
+	return encode(map[string]any{"type": "health", "status": status, "problems": n}), true
 }
 
 // queueState queues the state of a capability (see queue).

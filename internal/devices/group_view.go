@@ -96,9 +96,45 @@ func (r *Registry) GroupStateFor(ctx context.Context, a policy.Actor, groupCapID
 	if !g.isGroup[groupCapID] {
 		return CapState{}, false, ErrNotFound
 	}
-	// The group, its nested groups and its leaves.
-	var ids []string
-	seen := map[string]bool{}
+	out, err := r.groupStates(ctx, eval, g, []string{groupCapID})
+	if err != nil {
+		return CapState{}, false, err
+	}
+	st, ok := out[groupCapID]
+	return st, ok, nil
+}
+
+// GroupStatesFor is GroupStateFor for many groups at once, with one
+// permission evaluator, one group graph and one state query: the result
+// holds the groups the actor sees at least one member of. IDs that are not
+// group capabilities are left out.
+func (r *Registry) GroupStatesFor(ctx context.Context, a policy.Actor, groupCapIDs []string) (map[string]CapState, error) {
+	eval, err := r.engine.Evaluator(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	g, err := loadGroupGraph(ctx, r.db)
+	if err != nil {
+		return nil, err
+	}
+	var groups []string
+	for _, id := range groupCapIDs {
+		if g.isGroup[id] {
+			groups = append(groups, id)
+		}
+	}
+	return r.groupStates(ctx, eval, g, groups)
+}
+
+// groupStates derives the visible state of the given groups (all in g).
+func (r *Registry) groupStates(ctx context.Context, eval func(policy.CapRef) policy.Level, g groupGraph, groups []string) (map[string]CapState, error) {
+	out := map[string]CapState{}
+	if len(groups) == 0 {
+		return out, nil
+	}
+	// The groups, their nested groups and their leaves.
+	var ids, leaves []string
+	seen, seenLeaf := map[string]bool{}, map[string]bool{}
 	var walk func(string)
 	walk = func(id string) {
 		if seen[id] {
@@ -110,42 +146,66 @@ func (r *Registry) GroupStateFor(ctx context.Context, a policy.Actor, groupCapID
 			walk(m)
 		}
 	}
-	walk(groupCapID)
-	refs, err := capRefs(ctx, r.db, g.leaves(groupCapID))
+	for _, grp := range groups {
+		walk(grp)
+		for _, l := range g.leaves(grp) {
+			if !seenLeaf[l] {
+				seenLeaf[l] = true
+				leaves = append(leaves, l)
+			}
+		}
+	}
+	refs, err := capRefs(ctx, r.db, leaves)
 	if err != nil {
-		return CapState{}, false, err
+		return nil, err
 	}
 	levels := map[string]policy.Level{}
 	for _, ref := range refs {
 		levels[ref.CapabilityID] = eval(ref)
 	}
+	states := map[string]CapState{}
+	for start := 0; start < len(ids); start += stateBatch {
+		chunk := ids[start:min(start+stateBatch, len(ids))]
+		if err := loadStates(ctx, r.db, chunk, states); err != nil {
+			return nil, err
+		}
+	}
+	memo := map[string]groupVis{}
+	for _, grp := range groups {
+		if st, ok := visibleState(grp, g, levels, states, memo); ok {
+			out[grp] = st
+		}
+	}
+	return out, nil
+}
+
+// stateBatch bounds the IDs of one state query (SQLite variable limit).
+const stateBatch = 500
+
+// loadStates adds the state of the given capabilities to states.
+func loadStates(ctx context.Context, q querier, ids []string, states map[string]CapState) error {
 	args := make([]any, len(ids))
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT c.id, `+stateCols+` FROM capabilities c
+	rows, err := q.QueryContext(ctx, `SELECT c.id, `+stateCols+` FROM capabilities c
 		LEFT JOIN capability_state s ON s.capability_id = c.id
 		WHERE c.id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
 	if err != nil {
-		return CapState{}, false, err
+		return err
 	}
 	defer rows.Close()
-	states := map[string]CapState{}
 	for rows.Next() {
 		var id string
 		var raw stateRaw
 		if err := rows.Scan(append([]any{&id}, raw.dest()...)...); err != nil {
-			return CapState{}, false, err
+			return err
 		}
 		if states[id], err = raw.state(); err != nil {
-			return CapState{}, false, err
+			return err
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return CapState{}, false, err
-	}
-	st, ok := visibleState(groupCapID, g, levels, states, map[string]groupVis{})
-	return st, ok, nil
+	return rows.Err()
 }
 
 // GroupAncestors maps every capability that is a group member to the
