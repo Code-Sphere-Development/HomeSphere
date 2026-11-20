@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
+	"smarthome/internal/audit"
 	"smarthome/internal/events"
 	"smarthome/internal/policy"
 )
@@ -135,7 +138,8 @@ func TestGroupSkipsMembersWithoutRight(t *testing.T) {
 	b := f.controllable(t, anna, CapSwitch, "b")
 	c := f.controllable(t, policy.Actor{}, CapSwitch, "c")
 	f.grant(t, anna, policy.TargetCapability, c, policy.LevelView)
-	_, gc := f.group(t, "Alle", "", a, b, c)
+	hidden := f.controllable(t, policy.Actor{}, CapLight, "hidden") // Level None for anna
+	_, gc := f.group(t, "Alle", "", a, b, c, hidden)
 	res, err := f.reg.Execute(ctx, anna, gc, Command{Name: "turn_on"}, ExecOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -144,16 +148,30 @@ func TestGroupSkipsMembersWithoutRight(t *testing.T) {
 	if len(got) != 2 || got["a"] == "" || got["b"] == "" {
 		t.Fatalf("dispatched %v", got)
 	}
-	if len(res.Skipped) != 1 || res.Skipped[0] != c || !res.Pending {
+	if len(res.Skipped) != 1 || res.Skipped[0] != c || res.SkippedHidden != 1 || !res.Pending {
 		t.Fatalf("result %+v", res)
 	}
+	noLeak := func(res ExecResult, err error) {
+		t.Helper()
+		if strings.Contains(fmt.Sprintf("%+v", res), hidden) || (err != nil && strings.Contains(err.Error(), hidden)) {
+			t.Fatalf("hidden member leaked: %+v %v", res, err)
+		}
+	}
+	noLeak(res, err)
+	// the hidden light's brightness is not offered to anna either
+	_, err = f.reg.Execute(ctx, anna, gc, Command{Name: "set_brightness", Args: map[string]any{"value": 5}}, ExecOptions{})
+	if !errors.Is(err, ErrInvalidCommand) {
+		t.Fatalf("brightness via hidden member: %v", err)
+	}
+	noLeak(ExecResult{}, err)
 
 	// unavailable members are skipped too
 	f.report(t, "b", AvailUnavailable, "")
 	res, err = f.reg.Execute(ctx, anna, gc, Command{Name: "turn_off"}, ExecOptions{})
-	if err != nil || len(res.Skipped) != 2 {
+	if err != nil || len(res.Skipped) != 2 || res.SkippedHidden != 1 {
 		t.Fatalf("result %+v %v", res, err)
 	}
+	noLeak(res, err)
 	if got := exts(env.disp.taken()); len(got) != 1 || got["a"] != "turn_off" {
 		t.Fatalf("dispatched %v", got)
 	}
@@ -161,8 +179,17 @@ func TestGroupSkipsMembersWithoutRight(t *testing.T) {
 	// nothing controllable: forbidden; nothing visible: not found
 	bob := f.user(t, "bob", false)
 	f.grant(t, bob, policy.TargetCapability, a, policy.LevelView)
-	if _, err := f.reg.Execute(ctx, bob, gc, Command{Name: "turn_on"}, ExecOptions{}); !errors.Is(err, ErrForbidden) {
+	res, err = f.reg.Execute(ctx, bob, gc, Command{Name: "turn_on"}, ExecOptions{})
+	if !errors.Is(err, ErrForbidden) {
 		t.Fatalf("view only: want ErrForbidden, got %v", err)
+	}
+	if len(res.Skipped) != 1 || res.Skipped[0] != a || res.SkippedHidden != 3 {
+		t.Fatalf("view only result %+v", res)
+	}
+	for _, id := range []string{b, c, hidden} {
+		if strings.Contains(fmt.Sprintf("%+v", res), id) || strings.Contains(err.Error(), id) {
+			t.Fatalf("invisible member %s leaked to bob: %+v %v", id, res, err)
+		}
 	}
 	carl := f.user(t, "carl", false)
 	if _, err := f.reg.Execute(ctx, carl, gc, Command{Name: "turn_on"}, ExecOptions{}); !errors.Is(err, ErrNotFound) {
@@ -399,5 +426,158 @@ func TestGroupsAreNotPluginDevices(t *testing.T) {
 	// plugins cannot report state for a group
 	if n := f.count(t, `SELECT COUNT(*) FROM capability_sources WHERE capability_id = ?`, gc); n != 0 {
 		t.Fatal("group capability has a plugin source")
+	}
+}
+
+func offered(specs []CommandSpec) map[string]bool {
+	out := map[string]bool{}
+	for _, c := range specs {
+		out[c.Name] = true
+	}
+	return out
+}
+
+// TestOfferedCommandsMatchExecute: what a group offers follows its visible
+// members, not its display type, and Execute accepts exactly that.
+func TestOfferedCommandsMatchExecute(t *testing.T) {
+	f := newFixture(t)
+	env := f.commands(t)
+	ctx := context.Background()
+	admin := f.user(t, "admin", true)
+	light := f.controllable(t, admin, CapLight, "l")
+	plug := f.controllable(t, admin, CapSwitch, "p1")
+	plug2 := f.controllable(t, admin, CapSwitch, "p2")
+	asLight := "light"
+	for _, c := range []string{plug, plug2} {
+		if err := f.reg.UpdateCapability(ctx, c, CapabilityPatch{DisplayOverride: &asLight}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// a switch group containing a real light offers brightness
+	asOutlet := "outlet"
+	if err := f.reg.UpdateCapability(ctx, plug, CapabilityPatch{DisplayOverride: &asOutlet}); err != nil {
+		t.Fatal(err)
+	}
+	sg, sgc := f.group(t, "Gemischt", "", light, plug)
+	if f.groupCap(t, sg).Type != CapSwitch {
+		t.Fatal("expected a switch group")
+	}
+	cmds, err := f.reg.OfferedCommands(ctx, admin, sgc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := offered(cmds); !o["set_brightness"] || !o["set_color"] || !o["toggle"] || len(o) != 6 {
+		t.Fatalf("switch group with a light offers %v", o)
+	}
+	if _, err := f.reg.Execute(ctx, admin, sgc, Command{Name: "set_brightness", Args: map[string]any{"value": 30}}, ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := exts(env.disp.taken()); len(got) != 1 || got["l"] != "set_brightness" {
+		t.Fatalf("brightness reached %v", got)
+	}
+	// a light group of switches shown as lights offers no brightness
+	lg, lgc := f.group(t, "Stecker als Licht", "", plug2)
+	if f.groupCap(t, lg).Type != CapLight {
+		t.Fatal("expected a light group")
+	}
+	cmds, _ = f.reg.OfferedCommands(ctx, admin, lgc)
+	if o := offered(cmds); o["set_brightness"] || len(o) != 3 {
+		t.Fatalf("light group of switches offers %v", o)
+	}
+	if _, err := f.reg.Execute(ctx, admin, lgc, Command{Name: "set_brightness", Args: map[string]any{"value": 30}}, ExecOptions{}); !errors.Is(err, ErrInvalidCommand) {
+		t.Fatalf("want ErrInvalidCommand, got %v", err)
+	}
+	// only visible members count; invisible groups and capabilities are not found
+	anna := f.user(t, "anna", false)
+	f.grant(t, anna, policy.TargetCapability, plug, policy.LevelView)
+	cmds, err = f.reg.OfferedCommands(ctx, anna, sgc)
+	if o := offered(cmds); err != nil || o["set_brightness"] || len(o) != 3 {
+		t.Fatalf("anna sees %v (%v)", o, err)
+	}
+	if _, err := f.reg.OfferedCommands(ctx, anna, lgc); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("invisible group: %v", err)
+	}
+	if _, err := f.reg.OfferedCommands(ctx, anna, light); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("invisible capability: %v", err)
+	}
+	if cmds, err := f.reg.OfferedCommands(ctx, anna, plug); err != nil || len(cmds) != len(Commands(CapSwitch)) {
+		t.Fatalf("plain capability: %v %v", cmds, err)
+	}
+	if _, err := f.reg.OfferedCommands(ctx, anna, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
+	}
+}
+
+// TestGroupFailureAuditedOnMember: a security relevant failure through a
+// group is recorded on the member, security relevant, and the group entry too.
+func TestGroupFailureAuditedOnMember(t *testing.T) {
+	f := newFixture(t)
+	env := f.commands(t)
+	ctx := context.Background()
+	anna := f.user(t, "anna", false)
+	a := f.controllable(t, anna, CapSwitch, "a")
+	gate := f.controllable(t, anna, CapSwitch, "gate")
+	yes := true
+	if err := f.reg.UpdateCapability(ctx, gate, CapabilityPatch{SecurityRelevant: &yes, RequirePIN: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ident.SetPIN(ctx, anna.UserID, "4711"); err != nil {
+		t.Fatal(err)
+	}
+	_, gc := f.group(t, "G", "", a, gate)
+	if _, err := f.reg.Execute(ctx, anna, gc, Command{Name: "turn_on"}, ExecOptions{Confirm: true, PIN: "0000"}); !errors.Is(err, ErrPINInvalid) {
+		t.Fatal(err)
+	}
+	member, _, err := env.log.List(ctx, audit.Filter{TargetID: gate, SecurityOnly: true})
+	if err != nil || len(member) != 1 || member[0].Result != ResultPINInvalid {
+		t.Fatalf("member entry %+v %v", member, err)
+	}
+	group, _, _ := env.log.List(ctx, audit.Filter{TargetID: gc, SecurityOnly: true})
+	if len(group) != 1 || group[0].Result != ResultPINInvalid {
+		t.Fatalf("group entry %+v", group)
+	}
+	// success through the group: the summary is security relevant too
+	if _, err := f.reg.Execute(ctx, anna, gc, Command{Name: "turn_on"}, ExecOptions{Confirm: true, PIN: "4711"}); err != nil {
+		t.Fatal(err)
+	}
+	group, _, _ = env.log.List(ctx, audit.Filter{TargetID: gc, SecurityOnly: true})
+	if len(group) != 2 || group[0].Result != ResultOK {
+		t.Fatalf("group entries %+v", group)
+	}
+}
+
+func TestCapabilityLevel(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	area := f.area(t, "Flur")
+	anna := f.user(t, "anna", false)
+	a := f.controllable(t, policy.Actor{}, CapSwitch, "a")
+	b := f.controllable(t, policy.Actor{}, CapSwitch, "b")
+	gd, err := f.reg.CreateGroup(ctx, "G", area.ID, "", []string{a, b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gc := f.groupCap(t, gd.ID).ID
+	_, outer := f.group(t, "Außen", "", gc)
+	f.grant(t, anna, policy.TargetArea, area.ID, policy.LevelControl) // the group's area: does not count
+	f.grant(t, anna, policy.TargetDevice, gd.ID, policy.LevelControl) // nor the group device
+	level := func(id string) policy.Level {
+		t.Helper()
+		l, err := f.reg.CapabilityLevel(ctx, anna, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	if level(gc) != policy.LevelNone || level(outer) != policy.LevelNone || level(a) != policy.LevelNone {
+		t.Fatal("level without member grants")
+	}
+	f.grant(t, anna, policy.TargetCapability, a, policy.LevelView)
+	f.grant(t, anna, policy.TargetCapability, b, policy.LevelControl)
+	if level(a) != policy.LevelView || level(b) != policy.LevelControl || level(gc) != policy.LevelControl || level(outer) != policy.LevelControl {
+		t.Fatalf("levels a=%d b=%d g=%d outer=%d", level(a), level(b), level(gc), level(outer))
+	}
+	if _, err := f.reg.CapabilityLevel(ctx, anna, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
 	}
 }
