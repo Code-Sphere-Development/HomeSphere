@@ -482,6 +482,19 @@ func (h *Host) GetConfig(ctx context.Context, id string) (json.RawMessage, error
 	return b, err
 }
 
+// ConfigSchema returns the plugin's configuration schema (JSON) for the
+// administration form; nil if the plugin has none. ErrNotFound if unknown.
+func (h *Host) ConfigSchema(id string) (json.RawMessage, error) {
+	p := h.plugin(id)
+	if p == nil {
+		return nil, ErrNotFound
+	}
+	if p.man.schemaJSON == nil {
+		return nil, nil
+	}
+	return json.Marshal(p.man.schemaJSON)
+}
+
 // pluginConfig returns the configuration with secrets in plain text, as
 // sent to the plugin.
 func (h *Host) pluginConfig(ctx context.Context, id string) (json.RawMessage, error) {

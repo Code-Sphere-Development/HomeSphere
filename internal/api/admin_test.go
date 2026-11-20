@@ -449,6 +449,17 @@ func TestAdminPluginsAndConfig(t *testing.T) {
 	if r := admin.do("GET", "/api/v1/admin/plugins/sim/config", nil); r.status != 200 || r.body["a"] != float64(1) {
 		t.Fatalf("get config: %d %s", r.status, r.raw)
 	}
+	if r := admin.do("GET", "/api/v1/admin/plugins/sim/config-schema", nil); r.status != 404 {
+		t.Fatalf("schema without config: %d %s", r.status, r.raw)
+	}
+	e.plugins.schemas["sim"] = json.RawMessage(`{"type":"object"}`)
+	if r := admin.do("GET", "/api/v1/admin/plugins/sim/config-schema", nil); r.status != 200 ||
+		r.body["schema"].(map[string]any)["type"] != "object" {
+		t.Fatalf("schema: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("GET", "/api/v1/admin/plugins/nope/config-schema", nil); r.status != 404 {
+		t.Fatalf("schema of unknown plugin: %d", r.status)
+	}
 	if r := admin.do("POST", "/api/v1/admin/plugins/nope/enable", nil); r.status != 404 {
 		t.Fatalf("unknown plugin: %d", r.status)
 	}
