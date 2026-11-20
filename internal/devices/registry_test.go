@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -134,15 +135,59 @@ func TestDeleteAreaKeepsDevicesAndDropsAreaGrants(t *testing.T) {
 	if err != nil || dev.AreaID != "" || len(dev.Capabilities) != 1 || dev.Capabilities[0].ID != c {
 		t.Fatalf("device %+v %v", dev, err)
 	}
-	if v, _ := f.reg.ListVisible(ctx, u); len(v) != 0 {
-		t.Fatal("grant survived area deletion")
-	}
+	// The area grant is gone; the right it gave on the area's capabilities
+	// is kept as a capability grant (as if the device had moved out).
 	gs, _ := f.pst.ListAll(ctx)
-	if len(gs) != 0 {
-		t.Fatalf("grants left: %+v", gs)
+	if len(gs) != 1 || gs[0].Target != policy.TargetCapability || gs[0].TargetID != c || gs[0].Level != policy.LevelControl || gs[0].UserID != u.UserID {
+		t.Fatalf("grants after delete: %+v", gs)
 	}
 	if err := f.reg.DeleteArea(ctx, a.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second delete: %v", err)
+	}
+}
+
+// TestDeleteAreaDoesNotWidenAccess: a role with all:control but none on
+// the bedroom must not control the bedroom's devices once the bedroom is
+// deleted; the same holds when the user's own all:control meets a role's
+// area:none. Every effective level stays as it was.
+func TestDeleteAreaDoesNotWidenAccess(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	bed, kitchen := f.area(t, "Schlafzimmer"), f.area(t, "Küche")
+	c1 := f.capability(t, f.device(t, "Bettlampe", bed.ID, ""), "power", CapSwitch, "e1")
+	c2 := f.capability(t, f.device(t, "Herd", kitchen.ID, ""), "power", CapSwitch, "e2")
+	// Role case: guests control everything but the bedroom.
+	guests := f.role(t, "gaeste")
+	f.roleGrant(t, guests, policy.TargetAll, "", policy.LevelControl, nil)
+	f.roleGrant(t, guests, policy.TargetArea, bed.ID, policy.LevelNone, nil)
+	guest := f.user(t, "gast", false)
+	f.setRoles(t, guest, guests)
+	// User vs role: anna's own all:control, her role's bedroom:none.
+	kids := f.role(t, "kinder")
+	f.roleGrant(t, kids, policy.TargetArea, bed.ID, policy.LevelNone, nil)
+	anna := f.user(t, "anna", false)
+	f.grant(t, anna, policy.TargetAll, "", policy.LevelControl)
+	f.setRoles(t, anna, kids)
+	// Control: bob's own grants only.
+	bob := f.user(t, "bob", false)
+	f.grant(t, bob, policy.TargetAll, "", policy.LevelControl)
+	actors := []policy.Actor{guest, anna, bob}
+	before := f.levels(t, actors)
+	if before[[2]string{guest.UserID, c1}] != policy.LevelNone || before[[2]string{guest.UserID, c2}] != policy.LevelControl ||
+		before[[2]string{anna.UserID, c1}] != policy.LevelNone || before[[2]string{bob.UserID, c1}] != policy.LevelControl {
+		t.Fatalf("setup: %v", before)
+	}
+	if err := f.reg.DeleteArea(ctx, bed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if after := f.levels(t, actors); !reflect.DeepEqual(after, before) {
+		t.Fatalf("levels changed by area deletion:\nbefore %v\nafter  %v", before, after)
+	}
+	gs, _ := f.pst.ListAll(ctx)
+	for _, g := range gs {
+		if g.Target == policy.TargetArea && g.TargetID == bed.ID {
+			t.Fatalf("area grant left: %+v", g)
+		}
 	}
 }
 

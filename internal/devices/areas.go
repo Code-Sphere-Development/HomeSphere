@@ -100,25 +100,60 @@ func (r *Registry) UpdateArea(ctx context.Context, id string, p AreaPatch) error
 	return nil
 }
 
-// DeleteArea removes an area. Its devices stay, without an area; grants on
-// the area are deleted in the same transaction so they cannot dangle.
+// DeleteArea removes an area. Its devices stay, without an area. Rights
+// are preserved in the same transaction as if the devices had moved from
+// the area to "no area" (policy.Store.PreserveOnMoveTx, as for merge and
+// assign: area grants become capability grants, a subject shielded by an
+// area grant keeps that shield, nobody gains access; losses are logged),
+// then the grants on the area are deleted so they cannot dangle.
 func (r *Registry) DeleteArea(ctx context.Context, id string) error {
-	var grantsDeleted int
+	var grantsChanged int
+	var reduced []policy.ReducedAccess
 	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM areas WHERE id=?`, id)
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM areas WHERE id=?`, id).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT c.id, c.device_id FROM capabilities c
+			JOIN devices d ON d.id = c.device_id WHERE d.area_id = ? ORDER BY c.device_id, c.position, c.id`, id)
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return ErrNotFound
+		var moves []policy.CapMove
+		for rows.Next() {
+			var capID, devID string
+			if err := rows.Scan(&capID, &devID); err != nil {
+				rows.Close()
+				return err
+			}
+			moves = append(moves, policy.CapMove{
+				From: policy.CapRef{CapabilityID: capID, DeviceID: devID, AreaID: id},
+				To:   policy.CapRef{CapabilityID: capID, DeviceID: devID},
+			})
 		}
-		grantsDeleted, err = r.grants.DeleteByTargetTx(ctx, tx, policy.TargetArea, id)
+		if err := closeRows(rows); err != nil {
+			return err
+		}
+		added, red, err := r.grants.PreserveOnMoveTx(ctx, tx, moves, time.Now())
+		if err != nil {
+			return err
+		}
+		reduced = red
+		if _, err := tx.ExecContext(ctx, `DELETE FROM areas WHERE id=?`, id); err != nil {
+			return err
+		}
+		deleted, err := r.grants.DeleteByTargetTx(ctx, tx, policy.TargetArea, id)
+		grantsChanged = added + deleted
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	if grantsDeleted > 0 {
+	logReduced("area deletion", reduced)
+	if grantsChanged > 0 {
 		r.grants.NotifyChanged()
 	}
 	r.changed("area:" + id)
