@@ -1,0 +1,102 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+)
+
+// Error codes of API responses ({"error":{"code":…,"message":…}}).
+const (
+	CodeUnauthenticated      = "unauthenticated"
+	CodeForbidden            = "forbidden"
+	CodeNotFound             = "not_found"
+	CodeMethodNotAllowed     = "method_not_allowed"
+	CodeInvalidInput         = "invalid_input"
+	CodeInvalidCredentials   = "invalid_credentials"
+	CodeConfirmationRequired = "confirmation_required"
+	CodePINInvalid           = "pin_invalid"
+	CodeUnavailable          = "unavailable"
+	CodeAccountLocked        = "account_locked"
+	CodeTOTPRequired         = "totp_required"
+	CodeRateLimited          = "rate_limited"
+	CodeConflict             = "conflict"
+	CodeInternal             = "internal"
+)
+
+// maxBodyBytes bounds JSON request bodies.
+const maxBodyBytes = 1 << 20
+
+type errorBody struct {
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// writeJSON writes v with status. API responses are never cached.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	h := w.Header()
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.Debug("api: write response", "err", err)
+	}
+}
+
+// writeError writes an error response. message is English and must not
+// carry internal details.
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	var b errorBody
+	b.Error.Code, b.Error.Message = code, message
+	writeJSON(w, status, b)
+}
+
+// internalError logs err and answers 500 without revealing it.
+func internalError(w http.ResponseWriter, r *http.Request, err error) {
+	slog.Error("api: internal error", "method", r.Method, "path", r.URL.Path, "err", err)
+	writeError(w, http.StatusInternalServerError, CodeInternal, "internal error")
+}
+
+func notFound(w http.ResponseWriter, _ *http.Request) {
+	writeError(w, http.StatusNotFound, CodeNotFound, "not found")
+}
+
+func methodNotAllowed(w http.ResponseWriter, _ *http.Request) {
+	writeError(w, http.StatusMethodNotAllowed, CodeMethodNotAllowed, "method not allowed")
+}
+
+func invalidInput(w http.ResponseWriter, message string) {
+	writeError(w, http.StatusBadRequest, CodeInvalidInput, message)
+}
+
+// decodeJSON decodes the request body into dst; unknown fields, trailing
+// data and oversized bodies are invalid. On failure it has written the 400
+// response and returns false.
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		msg := "invalid JSON body"
+		var maxErr *http.MaxBytesError
+		switch {
+		case errors.As(err, &maxErr):
+			msg = "request body too large"
+		case errors.Is(err, io.EOF):
+			msg = "request body required"
+		case strings.HasPrefix(err.Error(), "json: unknown field "):
+			msg = "unknown field " + strings.TrimPrefix(err.Error(), "json: unknown field ")
+		}
+		invalidInput(w, msg)
+		return false
+	}
+	if dec.More() {
+		invalidInput(w, "invalid JSON body")
+		return false
+	}
+	return true
+}

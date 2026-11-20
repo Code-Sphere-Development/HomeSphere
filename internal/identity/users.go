@@ -19,6 +19,7 @@ var (
 	ErrDuplicate          = errors.New("identity: duplicate")
 	ErrInvalidCredentials = errors.New("identity: invalid credentials")
 	ErrLastAdmin          = errors.New("identity: cannot remove the last active admin")
+	ErrInvalidInput       = errors.New("identity: invalid input")
 )
 
 // User kinds.
@@ -46,11 +47,12 @@ type NewUser struct {
 type Service struct {
 	db  *store.DB
 	bus *events.Bus
+	now func() time.Time // clock of sessions and clients (replaced in tests)
 }
 
 // NewService creates the identity service. bus may be nil.
 func NewService(db *store.DB, bus *events.Bus) *Service {
-	return &Service{db: db, bus: bus}
+	return &Service{db: db, bus: bus, now: time.Now}
 }
 
 func (s *Service) publish(what string) {
@@ -109,14 +111,28 @@ func loadRoleIDs(ctx context.Context, q queryer, userID string) ([]string, error
 
 // CreateUser inserts a user. Usernames are unique case-insensitively.
 func (s *Service) CreateUser(ctx context.Context, nu NewUser) (User, error) {
+	nu, hash, err := prepareUser(nu)
+	if err != nil {
+		return User{}, err
+	}
+	id, err := s.insertUser(ctx, s.db, nu, hash)
+	if err != nil {
+		return User{}, err
+	}
+	s.publish("user:" + id)
+	return s.GetUser(ctx, id)
+}
+
+// prepareUser validates nu, fills in defaults and hashes the password.
+func prepareUser(nu NewUser) (NewUser, string, error) {
 	if strings.TrimSpace(nu.Username) == "" {
-		return User{}, errors.New("identity: username required")
+		return nu, "", errors.New("identity: username required")
 	}
 	if nu.Kind == "" {
 		nu.Kind = KindPerson
 	}
 	if nu.Kind != KindPerson && nu.Kind != KindService {
-		return User{}, fmt.Errorf("identity: invalid kind %q", nu.Kind)
+		return nu, "", fmt.Errorf("identity: invalid kind %q", nu.Kind)
 	}
 	if nu.Locale == "" {
 		nu.Locale = "de"
@@ -128,21 +144,26 @@ func (s *Service) CreateUser(ctx context.Context, nu NewUser) (User, error) {
 	if nu.Password != "" && nu.Kind == KindPerson {
 		var err error
 		if hash, err = HashPassword(nu.Password); err != nil {
-			return User{}, err
+			return nu, "", err
 		}
 	}
+	return nu, hash, nil
+}
+
+type execer interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+// insertUser inserts a prepared user and returns its ID.
+func (s *Service) insertUser(ctx context.Context, ex execer, nu NewUser, hash string) (string, error) {
 	id := ids.New()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO users(id, username, display_name, kind, password_hash, locale, is_admin, created_at)
+	_, err := ex.ExecContext(ctx, `INSERT INTO users(id, username, display_name, kind, password_hash, locale, is_admin, created_at)
 		VALUES (?,?,?,?,?,?,?,?)`, id, nu.Username, nu.DisplayName, nu.Kind, hash, nu.Locale, b2i(nu.IsAdmin),
-		store.FormatTime(time.Now()))
+		store.FormatTime(s.now()))
 	if isUnique(err) {
-		return User{}, ErrDuplicate
+		return "", ErrDuplicate
 	}
-	if err != nil {
-		return User{}, err
-	}
-	s.publish("user:" + id)
-	return s.GetUser(ctx, id)
+	return id, err
 }
 
 // GetUser returns a user with role IDs.
@@ -346,4 +367,23 @@ func (s *Service) Authenticate(ctx context.Context, username, pw string) (User, 
 		return User{}, ErrInvalidCredentials
 	}
 	return u, nil
+}
+
+// CheckPassword verifies the password of a person (for re-authentication
+// before changing credentials). It returns (false, nil) for a wrong
+// password and for accounts without one.
+func (s *Service) CheckPassword(ctx context.Context, userID, pw string) (bool, error) {
+	var hash string
+	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, userID).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	if hash == "" {
+		_, _ = VerifyPassword(dummyHash, pw)
+		return false, nil
+	}
+	return VerifyPassword(hash, pw)
 }

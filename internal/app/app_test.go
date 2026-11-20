@@ -1,0 +1,216 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"smarthome/internal/paths"
+	"smarthome/internal/plugins"
+)
+
+// pluginDir holds the simulator plugin (manifest, UI, translations and the
+// binary built in TestMain).
+var pluginDir string
+
+func TestMain(m *testing.M) {
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	dir, err := os.MkdirTemp("", "shapp")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := 1
+	if err := prepareSimulator(dir); err != nil {
+		fmt.Fprintln(os.Stderr, "prepare simulator:", err)
+	} else {
+		pluginDir = dir
+		code = m.Run()
+	}
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// prepareSimulator copies plugins/simulator (without a stale binary) to
+// <dir>/simulator and builds cmd/plugin-simulator into it.
+func prepareSimulator(dir string) error {
+	src := filepath.Join("..", "..", "plugins", "simulator")
+	dst := filepath.Join(dir, "simulator")
+	for _, rel := range []string{"plugin.yaml", "schema.json", "ui", "i18n"} {
+		if err := copyTree(filepath.Join(src, rel), filepath.Join(dst, rel)); err != nil {
+			return err
+		}
+	}
+	cmd := exec.Command("go", "build", "-o", filepath.Join(dst, "plugin-simulator"), "../../cmd/plugin-simulator")
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	return cmd.Run()
+}
+
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(target, raw, 0o644)
+	})
+}
+
+// shortTempDir is a temporary directory short enough for the plugin
+// sockets below it (Unix socket paths are limited to ~104 bytes; macOS's
+// TMPDIR is long).
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	base := os.TempDir()
+	if len(base) > 60 {
+		base = "/tmp"
+	}
+	dir, err := os.MkdirTemp(base, "sha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+type httpClient struct {
+	t    *testing.T
+	base string
+	c    *http.Client
+}
+
+func (h *httpClient) do(method, path string, body any) (int, map[string]any) {
+	h.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		raw, _ := json.Marshal(body)
+		rd = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, h.base+path, rd)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", h.base)
+	resp, err := h.c.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func newClient(t *testing.T, base string) *httpClient {
+	jar, _ := cookiejar.New(nil)
+	return &httpClient{t: t, base: base, c: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
+}
+
+func TestAppServesSetupLoginAndMe(t *testing.T) {
+	data := shortTempDir(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(Config{
+		Layout:     paths.New(data),
+		Listener:   ln,
+		PluginDirs: []string{pluginDir},
+		Dev:        true,
+		Launcher:   plugins.ExecLauncher{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Run: %v", err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Error("app did not stop")
+		}
+	})
+	base := "http://" + ln.Addr().String()
+
+	setup := newClient(t, base)
+	if st, body := setup.do("GET", "/api/v1/auth/state", nil); st != 200 || body["setup_required"] != true {
+		t.Fatalf("state: %d %v", st, body)
+	}
+	if st, body := setup.do("POST", "/api/v1/auth/setup", map[string]string{
+		"username": "collin", "password": "korrekt-pferd-batterie", "display_name": "Collin"}); st != 201 {
+		t.Fatalf("setup: %d %v", st, body)
+	}
+
+	c := newClient(t, base)
+	if st, _ := c.do("GET", "/api/v1/me", nil); st != 401 {
+		t.Fatalf("me before login: %d", st)
+	}
+	if st, body := c.do("POST", "/api/v1/auth/login", map[string]string{
+		"username": "collin", "password": "korrekt-pferd-batterie"}); st != 200 {
+		t.Fatalf("login: %d %v", st, body)
+	}
+	st, me := c.do("GET", "/api/v1/me", nil)
+	if st != 200 || me["username"] != "collin" || me["is_admin"] != true {
+		t.Fatalf("me: %d %v", st, me)
+	}
+
+	// The simulator plugin was started by the host and reports ready.
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if s, lastErr := a.pluginStatus("simulator"); s == plugins.StatusReady {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("simulator status %q (%s), want ready", s, lastErr)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestNewFailsOnBadDataDir(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(Config{Layout: paths.New(file), Launcher: plugins.ExecLauncher{}}); err == nil {
+		t.Fatal("New succeeded on a data directory that is a file")
+	}
+}
+
+// pluginStatus is the status and last error of plugin id ("" if unknown).
+func (a *App) pluginStatus(id string) (string, string) {
+	for _, p := range a.host.List(context.Background()) {
+		if p.ID == id {
+			return p.Status, p.LastError
+		}
+	}
+	return "", ""
+}
