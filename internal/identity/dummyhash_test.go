@@ -60,3 +60,14 @@ func TestWeakHashingForTests(t *testing.T) {
 		t.Fatalf("verify: %v %v", ok, err)
 	}
 }
+
+// TestFullHashingByDefault: without the test switch, password hashes use
+// the production parameters.
+func TestFullHashingByDefault(t *testing.T) {
+	weakHashing.Store(false)
+	h, err := HashPassword("pw")
+	want := fmt.Sprintf("$m=%d,t=%d,p=%d$", argonMemory, argonTime, argonThreads)
+	if err != nil || want != "$m=65536,t=3,p=2$" || !strings.Contains(h, want) {
+		t.Fatalf("%q %v, want %s", h, err, want)
+	}
+}
