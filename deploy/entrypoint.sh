@@ -6,8 +6,12 @@
 # then drops the core to the user smarthome (UID/GID 10000). Do not chown
 # /data here; the core checks and fixes ownership of its layout itself.
 #
-# Arguments are passed on to "smarthome serve", e.g. --listen :8081.
+# The listen address comes from SMARTHOME_LISTEN (default :8080); the
+# image's HEALTHCHECK reads the same variable, so change the port there,
+# not with --listen. Other arguments are passed on to "smarthome serve".
 set -eu
+
+SMARTHOME_LISTEN="${SMARTHOME_LISTEN:-:8080}"
 
 CORE_ID=10000
 
@@ -26,4 +30,5 @@ fi
 exec /usr/bin/tini -- /usr/local/bin/smarthome serve \
     --data-dir /data \
     --plugin-dir /opt/smarthome/plugins \
+    --listen "$SMARTHOME_LISTEN" \
     "$@"
