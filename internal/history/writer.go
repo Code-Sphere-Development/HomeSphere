@@ -51,7 +51,8 @@ const (
 	// removed before storing.
 	DiagPrefix = "diag_"
 
-	insertChunk = 100  // rows per INSERT statement
+	insertChunk = 100 // rows per INSERT statement
+	pruneYield  = 50 * time.Millisecond
 	pruneChunk  = 5000 // rows per DELETE, so a prune never holds the write lock for long
 	// maxPending bounds the rows kept while the database refuses writes.
 	maxPending = 100_000
@@ -274,8 +275,13 @@ func (w *Writer) flush() {
 			for _, r := range chunk {
 				args = append(args, r.capID, r.ts, r.avail, r.reported)
 			}
-			q := `INSERT INTO state_history (capability_id, ts, availability, reported) VALUES ` +
-				strings.TrimSuffix(strings.Repeat("(?,?,?,?),", len(chunk)), ",")
+			// Rows of capabilities deleted since the lookup are skipped: one
+			// vanished capability must not block the others (foreign key).
+			q := `WITH v(capability_id, ts, availability, reported) AS (VALUES ` +
+				strings.TrimSuffix(strings.Repeat("(?,?,?,?),", len(chunk)), ",") + `)
+				INSERT INTO state_history (capability_id, ts, availability, reported)
+				SELECT capability_id, ts, availability, reported FROM v
+				WHERE EXISTS (SELECT 1 FROM capabilities c WHERE c.id = v.capability_id)`
 			if _, err := tx.ExecContext(ctx, q, args...); err != nil {
 				return err
 			}
@@ -287,9 +293,6 @@ func (w *Writer) flush() {
 		if len(w.pending) > maxPending {
 			w.pending = w.pending[len(w.pending)-maxPending:]
 		}
-		// A row of a capability deleted since the lookup fails the whole
-		// batch (foreign key); forget the cached lookups so they are redone.
-		clear(w.groups)
 		return
 	}
 	w.flushes.Add(1)
@@ -345,6 +348,12 @@ func (w *Writer) Prune(ctx context.Context) (int64, error) {
 			total += n
 			if n < pruneChunk {
 				return nil
+			}
+			// Let command writers in between chunks of a large backlog.
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(pruneYield):
 			}
 		}
 	}
