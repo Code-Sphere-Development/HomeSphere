@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"smarthome/internal/events"
@@ -19,6 +20,9 @@ type Registry struct {
 	bus    *events.Bus
 	engine *policy.Engine
 	grants *policy.Store
+
+	hookMu     sync.Mutex
+	mergeHooks []MergeHook
 }
 
 // NewRegistry creates the registry. bus may be nil.
