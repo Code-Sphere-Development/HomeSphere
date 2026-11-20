@@ -435,3 +435,29 @@ func countRows(t *testing.T, e *env) int { return e.count(t) }
 type fakeDispatcher struct{}
 
 func (fakeDispatcher) Dispatch(context.Context, string, string, devices.Command) error { return nil }
+
+// A capability deleted between the event and the flush must not block the
+// rows of the others.
+func TestWriterSurvivesCapabilityDeletedBeforeFlush(t *testing.T) {
+	e := newEnv(t)
+	gone, _ := e.capability(t, devices.CapSensor)
+	kept, _ := e.capability(t, devices.CapSensor)
+	w, stop := e.start(t, Config{FlushInterval: time.Hour})
+	at := time.Now().Add(-time.Minute)
+	e.publish(gone, devices.AvailAvailable, `{"v":1}`, at)
+	e.publish(kept, devices.AvailAvailable, `{"v":1}`, at)
+	// Wait until the writer has looked both up (it caches group flags).
+	eventually(t, "events consumed", func() bool { return w.sub.Dropped() == 0 && len(w.sub.C) == 0 })
+	time.Sleep(50 * time.Millisecond)
+	if _, err := e.db.Exec(`DELETE FROM devices WHERE id = (SELECT device_id FROM capabilities WHERE id = ?)`, gone); err != nil {
+		t.Fatal(err)
+	}
+	e.publish(kept, devices.AvailAvailable, `{"v":2}`, at.Add(time.Second))
+	stop()
+	if got := len(e.rows(t, kept)); got != 2 {
+		t.Fatalf("kept rows = %d, want 2", got)
+	}
+	if n := e.count(t); n != 2 {
+		t.Fatalf("total rows = %d, want 2 (none for the deleted capability)", n)
+	}
+}
