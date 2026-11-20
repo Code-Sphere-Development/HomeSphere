@@ -1,0 +1,189 @@
+// Plugin protocol, version 1.
+//
+// Every plugin is a separate process. The core runs one gRPC server per
+// plugin on its own Unix socket (<data>/run/plugins/<id>.sock); the plugin
+// dials in and opens exactly one Session stream. The core knows which plugin
+// it talks to from the socket the session arrived on, never from the
+// messages: Hello.plugin_id must match or the session is rejected.
+//
+// Order: the plugin sends Hello, the core answers Welcome; the plugin
+// reports its devices and states and sends Ready once it accepts commands.
+// The core sends commands, action and snapshot requests only after Ready.
+// Every request carries a request_id that its result repeats.
+//
+// Limits: a message is at most 8 MiB; a snapshot image at most 4 MiB.
+syntax = "proto3";
+
+package smarthome.plugin.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "smarthome/internal/pluginpb;pluginpb";
+
+// Core is served by the core; the plugin is the client.
+service Core {
+  rpc Session(stream PluginMessage) returns (stream CoreMessage);
+}
+
+// PluginMessage is sent from the plugin to the core.
+message PluginMessage {
+  oneof msg {
+    Hello hello = 1;
+    UpsertDevice upsert_device = 2;
+    RemoveDevice remove_device = 3;
+    StateUpdate state_update = 4;
+    CommandResult command_result = 5;
+    ActionResult action_result = 6;
+    SnapshotResult snapshot_result = 7;
+    Log log = 8;
+    Ready ready = 9;
+  }
+}
+
+// CoreMessage is sent from the core to the plugin.
+message CoreMessage {
+  oneof msg {
+    Welcome welcome = 1;
+    Command command = 2;
+    ActionRequest action_request = 3;
+    SnapshotRequest snapshot_request = 4;
+    ConfigChanged config_changed = 5;
+    Shutdown shutdown = 6;
+  }
+}
+
+// Hello is the first message of a session.
+message Hello {
+  uint32 protocol_version = 1; // must be 1
+  string plugin_id = 2; // must match the socket's plugin
+}
+
+// UpsertDevice reports a device with all its capabilities. Capabilities the
+// plugin no longer lists are removed.
+message UpsertDevice {
+  Device device = 1;
+}
+
+// RemoveDevice removes a device the plugin reported before.
+message RemoveDevice {
+  string external_device_id = 1;
+}
+
+// Availability of a capability. It is not part of the value: an
+// unavailable capability keeps its last reported value.
+enum Availability {
+  AVAILABILITY_UNSPECIFIED = 0; // treated as unknown
+  AVAILABILITY_AVAILABLE = 1;
+  AVAILABILITY_UNAVAILABLE = 2;
+  AVAILABILITY_UNKNOWN = 3;
+}
+
+// StateUpdate reports the state of one capability. An empty reported_json
+// keeps the last reported value (e.g. when only availability changed).
+message StateUpdate {
+  string external_capability_id = 1;
+  Availability availability = 2;
+  string reported_json = 3; // JSON object, see pkg/pluginsdk for the keys
+  google.protobuf.Timestamp at = 4; // unset: time of receipt
+}
+
+// CommandResult answers Command. error_code is snake_case; "unavailable"
+// means the device cannot be reached.
+message CommandResult {
+  string request_id = 1;
+  bool ok = 2;
+  string error_code = 3;
+  string message = 4;
+}
+
+// ActionResult answers ActionRequest.
+message ActionResult {
+  string request_id = 1;
+  bool ok = 2;
+  string payload_json = 3;
+  string error_code = 4;
+}
+
+// SnapshotResult answers SnapshotRequest; image is at most 4 MiB.
+message SnapshotResult {
+  string request_id = 1;
+  bytes image = 2;
+  string content_type = 3;
+  string error_code = 4;
+}
+
+// Log is a log line of the plugin; level is debug, info, warn or error.
+message Log {
+  string level = 1;
+  string message = 2;
+}
+
+// Ready says the plugin is set up and accepts requests.
+message Ready {}
+
+// Welcome answers Hello with the plugin's configuration (secrets in plain
+// text) and the system language.
+message Welcome {
+  string config_json = 1;
+  string locale = 2;
+}
+
+// Command asks the plugin to execute a command on a capability; args_json is
+// a JSON object with the parameters of the command.
+message Command {
+  string request_id = 1;
+  string external_capability_id = 2;
+  string name = 3;
+  string args_json = 4;
+}
+
+// ActionRequest runs a plugin action declared in the manifest (ui.actions).
+message ActionRequest {
+  string request_id = 1;
+  string action = 2;
+  string payload_json = 3;
+}
+
+// SnapshotRequest asks for a still image of a camera capability.
+message SnapshotRequest {
+  string request_id = 1;
+  string external_capability_id = 2;
+}
+
+// ConfigChanged carries the new configuration (secrets in plain text).
+message ConfigChanged {
+  string config_json = 1;
+}
+
+// Shutdown asks the plugin to end the session and exit.
+message Shutdown {}
+
+// Device mirrors devices.PluginDevice.
+message Device {
+  string external_id = 1;
+  string name = 2;
+  string manufacturer = 3;
+  string model = 4;
+  string suggested_area = 5;
+  repeated Identifier identifiers = 6;
+  repeated Capability capabilities = 7;
+}
+
+// Identifier is one identifying property of a device (kind: mac, ieee,
+// serial, matter, name, ip).
+message Identifier {
+  string kind = 1;
+  string value = 2;
+}
+
+// Capability mirrors devices.PluginCapability; attributes_json is a JSON
+// object (empty: none).
+message Capability {
+  string external_id = 1;
+  string key = 2;
+  string name = 3;
+  string type = 4;
+  string display_hint = 5;
+  bool confirms_state = 6;
+  string attributes_json = 7;
+}

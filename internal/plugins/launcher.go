@@ -1,0 +1,72 @@
+package plugins
+
+import (
+	"context"
+	"io"
+	"os"
+	"os/exec"
+	"syscall"
+	"time"
+)
+
+// LaunchSpec describes a plugin process to start. Executable is an absolute
+// path inside Dir (the plugin directory); DataDir is the plugin's private
+// data directory and its working directory; Socket is the core's socket for
+// this plugin. Env holds the SMARTHOME_PLUGIN_* variables ("KEY=value").
+type LaunchSpec struct {
+	PluginID, Executable, Dir, DataDir, Socket string
+	Env                                        []string
+}
+
+// Process is a started plugin process. Wait is called exactly once and
+// returns when the process exited; Kill ends it at once.
+type Process interface {
+	Wait() error
+	Kill() error
+}
+
+// Launcher starts plugin processes. Cancelling ctx asks the process to stop
+// (SIGTERM); the host kills it if it does not exit in time.
+type Launcher interface {
+	Start(ctx context.Context, spec LaunchSpec) (Process, error)
+}
+
+// ExecLauncher starts plugins as child processes of the core, as the same
+// user (development; isolation is the job of the privileged launcher). The
+// process gets only PATH and TZ from the core's environment besides
+// spec.Env. Stdout and Stderr receive its output; nil discards it.
+type ExecLauncher struct {
+	Stdout, Stderr io.Writer
+}
+
+// killDelay is how long a process may take to exit after SIGTERM.
+const killDelay = 5 * time.Second
+
+// Start implements Launcher.
+func (l ExecLauncher) Start(ctx context.Context, spec LaunchSpec) (Process, error) {
+	cmd := exec.CommandContext(ctx, spec.Executable)
+	cmd.Dir = spec.DataDir
+	cmd.Env = append(baseEnv(), spec.Env...)
+	cmd.Stdout, cmd.Stderr = l.Stdout, l.Stderr
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = killDelay
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return execProcess{cmd}, nil
+}
+
+func baseEnv() []string {
+	var env []string
+	for _, k := range []string{"PATH", "TZ"} {
+		if v, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
+}
+
+type execProcess struct{ cmd *exec.Cmd }
+
+func (p execProcess) Wait() error { return p.cmd.Wait() }
+func (p execProcess) Kill() error { return p.cmd.Process.Kill() }

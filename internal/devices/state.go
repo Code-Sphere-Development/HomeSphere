@@ -156,6 +156,38 @@ func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID 
 	return nil
 }
 
+// MarkPluginUnavailable marks every capability the plugin provides as
+// unavailable (reported values stay), e.g. when the plugin disconnects.
+// It applies one report per capability, so events and group states follow
+// as for ApplyStateFromPlugin.
+func (r *Registry) MarkPluginUnavailable(ctx context.Context, pluginID string, at time.Time) error {
+	rows, err := r.db.QueryContext(ctx, `SELECT external_capability_id FROM capability_sources WHERE plugin_id = ?
+		ORDER BY external_capability_id`, pluginID)
+	if err != nil {
+		return err
+	}
+	var extIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		extIDs = append(extIDs, id)
+	}
+	if err := closeRows(rows); err != nil {
+		return err
+	}
+	var errs []error
+	for _, id := range extIDs {
+		err := r.ApplyStateFromPlugin(ctx, pluginID, id, AvailUnavailable, nil, at)
+		if err != nil && !errors.Is(err, ErrNotFound) { // removed meanwhile
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (r *Registry) publishStates(evs []StateEvent) {
 	if r.bus == nil {
 		return
