@@ -107,8 +107,14 @@ func viewUser(u identity.User) userView {
 }
 
 type sessionView struct {
-	User       userView `json:"user"`
-	MFAPending bool     `json:"mfa_pending"`
+	User                   userView `json:"user"`
+	MFAPending             bool     `json:"mfa_pending"`
+	TOTPEnrollmentRequired bool     `json:"totp_enrollment_required"`
+}
+
+func viewSession(u identity.User, mfa identity.MFAStatus, mfaPassed bool) sessionView {
+	return sessionView{User: viewUser(u), MFAPending: mfa.Enrolled && !mfaPassed,
+		TOTPEnrollmentRequired: mfa.Required && !mfa.Enrolled}
 }
 
 // Audit.
@@ -136,22 +142,26 @@ func (s *server) authState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := struct {
-		SetupRequired bool      `json:"setup_required"`
-		Authenticated bool      `json:"authenticated"`
-		User          *userView `json:"user,omitempty"`
-		MFAPending    bool      `json:"mfa_pending"`
+		SetupRequired          bool      `json:"setup_required"`
+		Authenticated          bool      `json:"authenticated"`
+		User                   *userView `json:"user,omitempty"`
+		MFAPending             bool      `json:"mfa_pending"`
+		TOTPEnrollmentRequired bool      `json:"totp_enrollment_required"`
 	}{SetupRequired: required}
 	if a := authFrom(r.Context()); a != nil {
 		u := viewUser(a.user)
 		out.Authenticated, out.User = true, &u
+		out.MFAPending, out.TOTPEnrollmentRequired = a.mfaPending(), a.enrollmentRequired()
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 // startSession signs u in on this browser: it picks the client (the
 // sh_client cookie's if it is u's and not revoked, else a new one), creates
-// the session and sets both cookies. An existing session cookie is ended.
-func (s *server) startSession(w http.ResponseWriter, r *http.Request, u identity.User) (identity.Client, error) {
+// the session (mfaPassed: the second factor was checked) and sets both
+// cookies. An existing session cookie is ended, so passing MFA also
+// replaces the session token.
+func (s *server) startSession(w http.ResponseWriter, r *http.Request, u identity.User, mfaPassed bool) (identity.Client, error) {
 	ctx := r.Context()
 	if old, err := r.Cookie(sessionCookie); err == nil && old.Value != "" {
 		if err := s.deps.Identity.DeleteSession(ctx, old.Value); err != nil {
@@ -167,8 +177,7 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, u identity
 		return identity.Client{}, err
 	}
 	lifetime := s.sessionLifetime(ctx)
-	// MFA is not passed: two-factor login arrives with Task 13.
-	token, _, err := s.deps.Identity.CreateSession(ctx, u.ID, client.ID, lifetime, false)
+	token, _, err := s.deps.Identity.CreateSession(ctx, u.ID, client.ID, lifetime, mfaPassed)
 	if err != nil {
 		return identity.Client{}, err
 	}
@@ -247,14 +256,15 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
-	client, err := s.startSession(w, r, u)
+	client, err := s.startSession(w, r, u, false)
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
 	s.record(ctx, securityEntry(userAuditActor(u), "auth.setup", "user", u.ID, u.DisplayName,
 		map[string]any{"ip": ClientIP(ctx), "client_id": client.ID}, audit.ResultOK))
-	writeJSON(w, http.StatusCreated, sessionView{User: viewUser(u)})
+	// The first administrator must set up two-factor authentication next.
+	writeJSON(w, http.StatusCreated, viewSession(u, identity.MFAStatus{Required: true}, false))
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
@@ -271,25 +281,44 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.deps.Identity.Authenticate(ctx, req.Username, req.Password)
-	if errors.Is(err, identity.ErrInvalidCredentials) {
+	anonymous := audit.Actor{Kind: "anonymous", Name: req.Username}
+	switch {
+	case errors.Is(err, identity.ErrAccountLocked):
+		s.record(ctx, securityEntry(anonymous, "auth.login_failed", "user", "", req.Username,
+			map[string]any{"ip": ClientIP(ctx)}, CodeAccountLocked))
+		writeError(w, http.StatusForbidden, CodeAccountLocked, "account temporarily locked after too many failed attempts")
+		return
+	case errors.Is(err, identity.ErrInvalidCredentials):
 		// The attempted username is recorded, never the password.
-		s.record(ctx, securityEntry(audit.Actor{Kind: "anonymous", Name: req.Username}, "auth.login_failed",
-			"user", "", req.Username, map[string]any{"ip": ClientIP(ctx)}, CodeInvalidCredentials))
+		s.record(ctx, securityEntry(anonymous, "auth.login_failed", "user", "", req.Username,
+			map[string]any{"ip": ClientIP(ctx)}, CodeInvalidCredentials))
+		s.recordLockout(ctx, anonymous, req.Username, err)
 		writeError(w, http.StatusUnauthorized, CodeInvalidCredentials, "invalid username or password")
 		return
+	case err != nil:
+		internalError(w, r, err)
+		return
 	}
+	mfa, err := s.deps.Identity.MFAStatus(ctx, u.ID)
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
-	client, err := s.startSession(w, r, u)
+	if !mfa.Enrolled {
+		// The login is complete; with 2FA that happens in /auth/mfa.
+		if err := s.deps.Identity.ResetFailures(ctx, u.ID); err != nil {
+			internalError(w, r, err)
+			return
+		}
+	}
+	client, err := s.startSession(w, r, u, false)
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
 	s.record(ctx, securityEntry(userAuditActor(u), "auth.login", "user", u.ID, u.DisplayName,
-		map[string]any{"ip": ClientIP(ctx), "client_id": client.ID}, audit.ResultOK))
-	writeJSON(w, http.StatusOK, sessionView{User: viewUser(u)})
+		map[string]any{"ip": ClientIP(ctx), "client_id": client.ID, "mfa_pending": mfa.Enrolled}, audit.ResultOK))
+	writeJSON(w, http.StatusOK, viewSession(u, mfa, false))
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {

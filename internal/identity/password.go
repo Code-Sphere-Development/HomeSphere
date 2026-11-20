@@ -24,13 +24,19 @@ var b64 = base64.RawStdEncoding
 
 // HashPassword returns an Argon2id hash in PHC format.
 func HashPassword(pw string) (string, error) {
+	return hashArgon2id(pw, argonMemory, argonTime, argonThreads)
+}
+
+// hashArgon2id hashes pw with the given Argon2id parameters (PHC format;
+// VerifyPassword reads the parameters from the hash).
+func hashArgon2id(pw string, memory, time uint32, threads uint8) (string, error) {
 	salt := make([]byte, argonSaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("identity: salt: %w", err)
 	}
-	key := argon2.IDKey([]byte(pw), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	key := argon2.IDKey([]byte(pw), salt, time, memory, threads, argonKeyLen)
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
-		argon2.Version, argonMemory, argonTime, argonThreads, b64.EncodeToString(salt), b64.EncodeToString(key)), nil
+		argon2.Version, memory, time, threads, b64.EncodeToString(salt), b64.EncodeToString(key)), nil
 }
 
 // VerifyPassword checks pw against a PHC Argon2id hash in constant time.

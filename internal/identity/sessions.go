@@ -33,6 +33,9 @@ const (
 func RegisterSettings(s *settings.Service) {
 	s.Register(SettingSessionLifetime, DefaultSessionLifetime)
 	s.Register(SettingPasswordMinLength, DefaultPasswordMinLength)
+	s.Register(SettingLockoutThreshold, DefaultLockoutThreshold)
+	s.Register(SettingLockoutWindow, DefaultLockoutWindow)
+	s.Register(SettingLockoutDuration, DefaultLockoutDuration)
 }
 
 // ErrSessionInvalid is returned for unknown, expired and revoked sessions

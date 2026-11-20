@@ -1,0 +1,373 @@
+package identity
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/pquerna/otp"
+	"github.com/pquerna/otp/totp"
+
+	"smarthome/internal/ids"
+	"smarthome/internal/store"
+)
+
+// TOTP parameters: RFC 6238 with SHA-1, 6 digits, 30 s steps; a code of
+// the previous or next step is accepted too.
+const (
+	TOTPIssuer    = "Smarthome"
+	totpPeriod    = 30
+	totpSkew      = 1
+	totpDigits    = otp.DigitsSix
+	totpAlgorithm = otp.AlgorithmSHA1
+)
+
+// Recovery codes: recoveryCodeCount codes of the form "xxxx-xxxx" over an
+// alphabet without ambiguous characters (Crockford base32, lower case),
+// that is 40 random bits each. They are stored as Argon2id hashes with
+// lighter parameters than passwords (OWASP minimum): the codes are random,
+// not chosen by people, and all codes of a user are checked per attempt.
+const (
+	recoveryCodeCount    = 10
+	recoveryAlphabet     = "0123456789abcdefghjkmnpqrstvwxyz"
+	recoveryArgonMemory  = 19 * 1024 // KiB
+	recoveryArgonTime    = 2
+	recoveryArgonThreads = 1
+)
+
+// Errors of two-factor authentication.
+var (
+	ErrInvalidCode     = errors.New("identity: invalid code")
+	ErrTOTPNotEnrolled = errors.New("identity: two-factor authentication not set up")
+	ErrTOTPNotPending  = errors.New("identity: no two-factor enrollment in progress")
+	errNoSecretBox     = errors.New("identity: secret box not configured")
+)
+
+// TOTPEnrollment is a started enrollment: the secret to enter into an
+// authenticator app, also as otpauth:// URL (QR code).
+type TOTPEnrollment struct {
+	Secret, URL string
+}
+
+// MFAStatus describes a user's two-factor state: Enrolled once a TOTP
+// secret is confirmed; Required for administrators and members of a role
+// with require_2fa.
+type MFAStatus struct {
+	Enrolled, Required bool
+}
+
+// MFAStatus returns the user's two-factor state.
+func (s *Service) MFAStatus(ctx context.Context, userID string) (MFAStatus, error) {
+	var enrolled, required int
+	err := s.db.QueryRowContext(ctx, `SELECT u.totp_secret <> '', u.is_admin <> 0 OR EXISTS (
+			SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+			WHERE ur.user_id = u.id AND r.require_2fa <> 0)
+		FROM users u WHERE u.id = ?`, userID).Scan(&enrolled, &required)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MFAStatus{}, ErrNotFound
+	}
+	if err != nil {
+		return MFAStatus{}, err
+	}
+	return MFAStatus{Enrolled: enrolled != 0, Required: required != 0}, nil
+}
+
+// BeginTOTP creates a new TOTP secret for the user and keeps it, sealed,
+// as pending until ConfirmTOTP. An existing confirmed secret stays valid
+// until then.
+func (s *Service) BeginTOTP(ctx context.Context, userID string) (TOTPEnrollment, error) {
+	if s.box == nil {
+		return TOTPEnrollment{}, errNoSecretBox
+	}
+	u, err := s.GetUser(ctx, userID)
+	if err != nil {
+		return TOTPEnrollment{}, err
+	}
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: TOTPIssuer, AccountName: u.Username,
+		Period: totpPeriod, Digits: totpDigits, Algorithm: totpAlgorithm})
+	if err != nil {
+		return TOTPEnrollment{}, err
+	}
+	sealed, err := s.box.Seal([]byte(key.Secret()))
+	if err != nil {
+		return TOTPEnrollment{}, err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE users SET totp_pending = ? WHERE id = ?`, sealed, userID); err != nil {
+		return TOTPEnrollment{}, err
+	}
+	return TOTPEnrollment{Secret: key.Secret(), URL: key.URL()}, nil
+}
+
+// ConfirmTOTP completes an enrollment with a code of the pending secret:
+// the secret becomes the user's, and a new set of recovery codes replaces
+// any old one. It returns the recovery codes (shown once).
+func (s *Service) ConfirmTOTP(ctx context.Context, userID, code string) ([]string, error) {
+	if s.box == nil {
+		return nil, errNoSecretBox
+	}
+	var pending string
+	err := s.db.QueryRowContext(ctx, `SELECT totp_pending FROM users WHERE id = ?`, userID).Scan(&pending)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if pending == "" {
+		return nil, ErrTOTPNotPending
+	}
+	secret, err := s.box.Open(pending)
+	if err != nil {
+		return nil, err
+	}
+	step, ok := matchTOTP(string(secret), code, s.now(), 0)
+	if !ok {
+		return nil, ErrInvalidCode
+	}
+	codes, hashes, err := newRecoveryCodes()
+	if err != nil {
+		return nil, err
+	}
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE users SET totp_secret = totp_pending, totp_pending = '', totp_last_step = ?
+			WHERE id = ? AND totp_pending = ?`, step, userID, pending)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrTOTPNotPending // replaced or confirmed concurrently
+		}
+		return s.replaceRecoveryCodes(ctx, tx, userID, hashes)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return codes, nil
+}
+
+// VerifyMFA checks the second factor of a login: a TOTP code, or else a
+// recovery code (used up on success). While the account is locked it
+// fails with ErrAccountLocked; a wrong code yields ErrInvalidCode and
+// counts toward the lockout (see RecordFailure, *LockoutTriggered). A TOTP
+// code is accepted at most once.
+func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode string) error {
+	if s.box == nil {
+		return errNoSecretBox
+	}
+	var sealed string
+	var lastStep int64
+	err := s.db.QueryRowContext(ctx, `SELECT totp_secret, totp_last_step FROM users WHERE id = ?`, userID).Scan(&sealed, &lastStep)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if sealed == "" {
+		return ErrTOTPNotEnrolled
+	}
+	if err := s.checkUnlocked(ctx, userID); err != nil {
+		return err
+	}
+	if recoveryCode != "" {
+		ok, err := s.useRecoveryCode(ctx, userID, recoveryCode)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return s.failed(ctx, userID, FailureTOTP, ErrInvalidCode)
+		}
+		return nil
+	}
+	secret, err := s.box.Open(sealed)
+	if err != nil {
+		return err
+	}
+	step, ok := matchTOTP(string(secret), code, s.now(), lastStep)
+	if ok {
+		// Only a step after the last accepted one: concurrent use of the
+		// same code succeeds once.
+		res, err := s.db.ExecContext(ctx, `UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?`, step, userID, step)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			return nil
+		}
+	}
+	return s.failed(ctx, userID, FailureTOTP, ErrInvalidCode)
+}
+
+// matchTOTP checks code against secret at now ± totpSkew steps, skipping
+// steps up to lastStep (already used). It returns the matching step.
+func matchTOTP(secret, code string, now time.Time, lastStep int64) (int64, bool) {
+	code = strings.TrimSpace(code)
+	if len(code) != totpDigits.Length() {
+		return 0, false
+	}
+	cur := now.Unix() / totpPeriod
+	for d := int64(-totpSkew); d <= totpSkew; d++ {
+		step := cur + d
+		if step <= lastStep {
+			continue
+		}
+		want, err := totp.GenerateCodeCustom(secret, time.Unix(step*totpPeriod, 0),
+			totp.ValidateOpts{Period: totpPeriod, Digits: totpDigits, Algorithm: totpAlgorithm})
+		if err != nil {
+			return 0, false
+		}
+		if subtle.ConstantTimeCompare([]byte(want), []byte(code)) == 1 {
+			return step, true
+		}
+	}
+	return 0, false
+}
+
+// RegenerateRecoveryCodes replaces the user's recovery codes with a new
+// set and returns it. The user must be enrolled.
+func (s *Service) RegenerateRecoveryCodes(ctx context.Context, userID string) ([]string, error) {
+	st, err := s.MFAStatus(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Enrolled {
+		return nil, ErrTOTPNotEnrolled
+	}
+	codes, hashes, err := newRecoveryCodes()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.db.Tx(ctx, func(tx *sql.Tx) error { return s.replaceRecoveryCodes(ctx, tx, userID, hashes) }); err != nil {
+		return nil, err
+	}
+	return codes, nil
+}
+
+// ResetTOTP removes the user's two-factor setup (secret, pending
+// enrollment, recovery codes), for an administrator helping a user who
+// lost the device.
+func (s *Service) ResetTOTP(ctx context.Context, userID string) error {
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE users SET totp_secret = '', totp_pending = '', totp_last_step = 0 WHERE id = ?`, userID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM totp_recovery_codes WHERE user_id = ?`, userID)
+		return err
+	})
+}
+
+func (s *Service) replaceRecoveryCodes(ctx context.Context, tx *sql.Tx, userID string, hashes []string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM totp_recovery_codes WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	now := store.FormatTime(s.now())
+	for _, h := range hashes {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO totp_recovery_codes(id, user_id, code_hash, created_at) VALUES (?,?,?,?)`,
+			ids.New(), userID, h, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// newRecoveryCodes returns a fresh set of recovery codes and their hashes.
+func newRecoveryCodes() ([]string, []string, error) {
+	codes := make([]string, recoveryCodeCount)
+	hashes := make([]string, recoveryCodeCount)
+	raw := make([]byte, 8)
+	for i := range codes {
+		if _, err := rand.Read(raw); err != nil {
+			return nil, nil, err
+		}
+		var b strings.Builder
+		for j, c := range raw {
+			if j == 4 {
+				b.WriteByte('-')
+			}
+			b.WriteByte(recoveryAlphabet[c&31]) // 256 is a multiple of 32: unbiased
+		}
+		codes[i] = b.String()
+		h, err := hashArgon2id(codes[i], recoveryArgonMemory, recoveryArgonTime, recoveryArgonThreads)
+		if err != nil {
+			return nil, nil, err
+		}
+		hashes[i] = h
+	}
+	return codes, hashes, nil
+}
+
+// normalizeRecoveryCode brings user input into the form "xxxx-xxxx":
+// case, spaces and dashes do not matter, and the letters Crockford base32
+// leaves out are read as the digits they resemble.
+func normalizeRecoveryCode(in string) (string, bool) {
+	var b strings.Builder
+	for _, r := range strings.ToLower(in) {
+		switch r {
+		case ' ', '-':
+			continue
+		case 'i', 'l':
+			r = '1'
+		case 'o':
+			r = '0'
+		}
+		if !strings.ContainsRune(recoveryAlphabet, r) {
+			return "", false
+		}
+		b.WriteRune(r)
+	}
+	c := b.String()
+	if len(c) != 8 {
+		return "", false
+	}
+	return c[:4] + "-" + c[4:], true
+}
+
+// useRecoveryCode marks the matching unused recovery code as used; false
+// if none matches.
+func (s *Service) useRecoveryCode(ctx context.Context, userID, input string) (bool, error) {
+	code, ok := normalizeRecoveryCode(input)
+	if !ok {
+		return false, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, code_hash FROM totp_recovery_codes WHERE user_id = ? AND used_at IS NULL ORDER BY id`, userID)
+	if err != nil {
+		return false, err
+	}
+	type entry struct{ id, hash string }
+	var list []entry
+	for rows.Next() {
+		var e entry
+		if err := rows.Scan(&e.id, &e.hash); err != nil {
+			rows.Close()
+			return false, err
+		}
+		list = append(list, e)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return false, err
+	}
+	rows.Close()
+	for _, e := range list {
+		ok, err := VerifyPassword(e.hash, code)
+		if err != nil || !ok {
+			continue
+		}
+		res, err := s.db.ExecContext(ctx, `UPDATE totp_recovery_codes SET used_at = ? WHERE id = ? AND used_at IS NULL`,
+			store.FormatTime(s.now()), e.id)
+		if err != nil {
+			return false, err
+		}
+		n, _ := res.RowsAffected()
+		return n == 1, nil // 0: used concurrently
+	}
+	return false, nil
+}

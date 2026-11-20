@@ -103,6 +103,8 @@ func New(cfg Config) (*App, error) {
 		register(a.settings)
 	}
 	a.identity = identity.NewService(db, a.bus)
+	a.identity.UseSettings(a.settings)
+	a.identity.UseSecretBox(box)
 	a.grants = policy.NewStore(db, a.bus)
 	a.engine = policy.NewEngine(a.grants, policy.NewIdentityLookup(a.identity), nil)
 	a.devices = devices.NewRegistry(db, a.bus, a.engine, a.grants)
@@ -122,6 +124,9 @@ func New(cfg Config) (*App, error) {
 		PINs:       a.identity,
 		Settings:   a.settings,
 		ActorName:  a.actorName,
+		// Wrong PINs count toward the account lockout. A lock blocks new
+		// logins and PIN checks; existing sessions stay valid.
+		PINFailureHook: a.pinFailed,
 	})
 	a.handler = api.NewServer(api.Deps{
 		Identity: a.identity,
@@ -132,8 +137,29 @@ func New(cfg Config) (*App, error) {
 		Engine:   a.engine,
 		Devices:  a.devices,
 		Plugins:  a.host,
+		Tokens:   policy.NewIdentityTokens(a.identity),
 	})
 	return a, nil
+}
+
+// pinFailed counts a wrong PIN toward the user's lockout and audits the
+// lock if this attempt triggered it.
+func (a *App) pinFailed(ctx context.Context, userID string) {
+	lt, err := a.identity.RecordFailure(ctx, userID, identity.FailurePIN)
+	if err != nil {
+		slog.Error("app: record PIN failure", "user_id", userID, "err", err)
+		return
+	}
+	if lt == nil {
+		return
+	}
+	name := a.actorName(ctx, policy.Actor{UserID: userID})
+	e := audit.AdminEntry(audit.Actor{Kind: "user", ID: userID, Name: name}, "auth.lockout", "user", userID, name,
+		map[string]any{"kind": lt.Kind, "until": lt.Until})
+	e.Result = "account_locked"
+	if err := a.audit.Record(ctx, e); err != nil {
+		slog.Error("app: audit lockout", "err", err)
+	}
 }
 
 // actorName is the display name of an actor's user for the audit log.

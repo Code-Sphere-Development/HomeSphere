@@ -2,16 +2,16 @@ package policy
 
 // ScopeTarget restricts a token to one area, device or capability.
 type ScopeTarget struct {
-	Kind TargetKind
-	ID   string
+	Kind TargetKind `json:"kind"`
+	ID   string     `json:"id,omitempty"`
 }
 
 // TokenScope narrows what an API token may do, on top of its user's rights.
 // Metrics is evaluated by the API layer, not by Clamp.
 type TokenScope struct {
-	ReadOnly bool
-	Targets  []ScopeTarget
-	Metrics  bool
+	ReadOnly bool          `json:"read_only"`
+	Targets  []ScopeTarget `json:"targets"`
+	Metrics  bool          `json:"metrics"`
 }
 
 // Clamp reduces l according to the scope. Empty Targets means no target
