@@ -112,16 +112,16 @@ func (h *fakeHost) GetConfig(_ context.Context, id string) (json.RawMessage, err
 	return json.RawMessage(`{}`), nil
 }
 
-func (h *fakeHost) ConfigSchema(id string) (json.RawMessage, error) {
+func (h *fakeHost) ConfigSchema(id string) (json.RawMessage, map[string]map[string]string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.find(id) == nil {
-		return nil, plugins.ErrNotFound
+		return nil, nil, plugins.ErrNotFound
 	}
 	if sc, ok := h.schemas[id]; ok {
-		return sc, nil
+		return sc, map[string]map[string]string{"de": {"sim.title": "Simulator"}}, nil
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 func (h *fakeHost) SetConfig(_ context.Context, id string, cfg json.RawMessage) error {

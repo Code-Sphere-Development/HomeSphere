@@ -87,7 +87,7 @@ type PluginHost interface {
 	Enable(ctx context.Context, id string) error
 	Disable(ctx context.Context, id string) error
 	GetConfig(ctx context.Context, id string) (json.RawMessage, error)
-	ConfigSchema(id string) (json.RawMessage, error)
+	ConfigSchema(id string) (json.RawMessage, map[string]map[string]string, error)
 	SetConfig(ctx context.Context, id string, cfg json.RawMessage) error
 	Action(ctx context.Context, pluginID, action string, payload json.RawMessage) (json.RawMessage, error)
 	Snapshot(ctx context.Context, pluginID, extCapID string) ([]byte, string, error)

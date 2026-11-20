@@ -43,7 +43,7 @@
       sortable: true,
       value: (d: AdminDevice) => areaName(d) || t('devices.no_area'),
       // Room (unassigned last), then the device's name: the default order.
-      sortValue: (d: AdminDevice) => `${areaName(d) || '￿'}\u0000${d.name}`
+      sortValue: (d: AdminDevice) => [areaName(d) ? 0 : 1, areaName(d), d.name]
     },
     { key: 'name', label: t('admin.devices.device'), sortable: true },
     { key: 'category', label: t('admin.devices.category'), sortable: true },

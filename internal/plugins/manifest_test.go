@@ -171,3 +171,31 @@ func TestPageMin(t *testing.T) {
 		t.Fatal("page min root accepted")
 	}
 }
+
+func TestLoadTranslations(t *testing.T) {
+	dir := writePluginDir(t, exampleManifest)
+	if err := os.WriteFile(filepath.Join(dir, "i18n", "de.json"), []byte(`{"a.b": "Eins"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "i18n", "en.json"), []byte(`[1]`), 0o644); err != nil { // not an object
+		t.Fatal(err)
+	}
+	m, err := LoadManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := m.LoadTranslations()
+	if tr["de"]["a.b"] != "Eins" {
+		t.Fatalf("de missing: %v", tr)
+	}
+	if _, ok := tr["en"]; ok {
+		t.Fatalf("invalid en file served: %v", tr)
+	}
+	big := `{"k": "` + strings.Repeat("x", maxTranslationBytes) + `"}`
+	if err := os.WriteFile(filepath.Join(dir, "i18n", "en.json"), []byte(big), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.LoadTranslations()["en"]; ok {
+		t.Fatal("oversized file served")
+	}
+}

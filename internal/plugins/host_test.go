@@ -696,3 +696,16 @@ func TestPrepareImportSealsAndKeepsSecrets(t *testing.T) {
 		t.Fatalf("unknown plugin: %v", err)
 	}
 }
+
+func TestHostConfigSchema(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "cfg", schema: secretSchema})
+	e.start(t)
+	schema, tr, err := e.host.ConfigSchema("cfg")
+	if err != nil || tr == nil {
+		t.Fatalf("schema: %v %v", err, tr)
+	}
+	assertJSON(t, schema, secretSchema)
+	if _, _, err := e.host.ConfigSchema("nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown plugin: %v", err)
+	}
+}

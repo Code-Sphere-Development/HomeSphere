@@ -454,7 +454,8 @@ func TestAdminPluginsAndConfig(t *testing.T) {
 	}
 	e.plugins.schemas["sim"] = json.RawMessage(`{"type":"object"}`)
 	if r := admin.do("GET", "/api/v1/admin/plugins/sim/config-schema", nil); r.status != 200 ||
-		r.body["schema"].(map[string]any)["type"] != "object" {
+		r.body["schema"].(map[string]any)["type"] != "object" ||
+		r.body["translations"].(map[string]any)["de"].(map[string]any)["sim.title"] != "Simulator" {
 		t.Fatalf("schema: %d %s", r.status, r.raw)
 	}
 	if r := admin.do("GET", "/api/v1/admin/plugins/nope/config-schema", nil); r.status != 404 {

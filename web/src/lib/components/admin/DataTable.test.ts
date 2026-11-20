@@ -58,3 +58,23 @@ test('search filters rows; cursor pagination asks for more', async () => {
   await fireEvent.click(screen.getByRole('button', { name: 'Mehr laden' }));
   expect(onmore).toHaveBeenCalled();
 });
+
+test('tuple sort keys compare element-wise: "Bad" stays before "Badezimmer" whatever follows', () => {
+  const data = [
+    { id: '1', name: 'Badezimmer', area: 'a' },
+    { id: '2', name: 'Bad', area: 'z' },
+    { id: '3', name: 'Bad', area: 'b' }
+  ];
+  render(DataTable, {
+    columns: [
+      { key: 'name', label: 'Name', sortable: true, sortValue: (r: { name: string; area: string }) => [r.name, r.area] },
+      { key: 'area', label: 'Raum' }
+    ],
+    rows: data,
+    rowKey: (r: { id: string }) => r.id,
+    caption: 'T',
+    defaultSort: { key: 'name', dir: 'asc' }
+  });
+  const ids = screen.getAllByRole('row').slice(1).map((r) => r.querySelectorAll('td')[1].textContent);
+  expect(ids).toEqual(['b', 'z', 'a']);
+});

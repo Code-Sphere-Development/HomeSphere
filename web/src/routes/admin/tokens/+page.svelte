@@ -68,11 +68,11 @@
   const fmt = (s: string | null) => (s ? formatDate(new Date(s)) : '');
 
   const columns = [
-    { key: 'created', label: t('admin.tokens.created'), sortable: true, value: (x: TokenRow) => fmt(x.created_at), sortValue: (x: TokenRow) => x.created_at },
+    { key: 'created', label: t('admin.tokens.created'), sortable: true, value: (x: TokenRow) => fmt(x.created_at), sortValue: (x: TokenRow) => Date.parse(x.created_at) },
     { key: 'name', label: t('admin.tokens.name'), sortable: true },
     { key: 'user', label: t('admin.tokens.user'), sortable: true, value: (x: TokenRow) => userName(x.user_id) },
     { key: 'scope', label: t('admin.tokens.scope'), value: scopeText },
-    { key: 'expires', label: t('admin.tokens.expires'), sortable: true, value: (x: TokenRow) => (x.expires_at ? fmt(x.expires_at) : t('admin.tokens.never')), sortValue: (x: TokenRow) => x.expires_at ?? '￿' },
+    { key: 'expires', label: t('admin.tokens.expires'), sortable: true, value: (x: TokenRow) => (x.expires_at ? fmt(x.expires_at) : t('admin.tokens.never')), sortValue: (x: TokenRow) => [x.expires_at ? 0 : 1, x.expires_at ? Date.parse(x.expires_at) : 0] },
     { key: 'used', label: t('admin.tokens.last_used'), value: (x: TokenRow) => fmt(x.last_used_at) }
   ];
 

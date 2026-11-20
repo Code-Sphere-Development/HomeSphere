@@ -66,17 +66,18 @@
   onMount(load);
 
   const columns = [
-    { key: 'created', label: t('admin.backup.created'), sortable: true, value: (b: Info) => formatDate(new Date(b.created_at)), sortValue: (b: Info) => b.created_at },
+    { key: 'created', label: t('admin.backup.created'), sortable: true, value: (b: Info) => formatDate(new Date(b.created_at)), sortValue: (b: Info) => Date.parse(b.created_at) },
     { key: 'name', label: t('admin.backup.name'), sortable: true },
     { key: 'kind', label: t('admin.backup.kind'), sortable: true, value: (b: Info) => label('admin.backup.kinds', b.kind) },
     { key: 'size', label: t('admin.backup.size'), sortable: true, value: (b: Info) => formatBytes(b.size), sortValue: (b: Info) => b.size }
   ];
   const changeCols = [
-    { key: 'kind', label: t('admin.backup.change_kind'), sortable: true, sortValue: (c: Change) => `${c.kind}\u0000${c.id}` },
+    { key: 'kind', label: t('admin.backup.change_kind'), sortable: true, value: (c: Change) => label('admin.backup.change_kinds', c.kind), sortValue: (c: Change) => [c.kind, c.id] },
     { key: 'id', label: t('admin.backup.change_id'), sortable: true },
     { key: 'action', label: t('admin.backup.change_action'), sortable: true, value: (c: Change) => label('admin.backup.actions', c.action) },
-    { key: 'reason', label: t('admin.backup.change_reason'), value: (c: Change) => c.reason ?? '' }
+    { key: 'reason', label: t('admin.backup.change_reason'), value: (c: Change) => reasonText(c) }
   ];
+  const reasonText = (c: Change) => (c.reason ? label('admin.backup.reasons', c.reason) : '');
   const skipped = $derived((importResult?.changes ?? []).filter((c) => c.action === 'skipped'));
 
   async function create() {
@@ -139,9 +140,10 @@
 
   async function showKey(e: Event) {
     e.preventDefault();
+    const pw = password;
+    password = ''; // never kept in the page, whether the request succeeds or not
     let key = '';
-    if (await act.run(async () => (key = (await request<{ key: string }>('POST', '/admin/recovery-key', { password })).key))) {
-      password = '';
+    if (await act.run(async () => (key = (await request<{ key: string }>('POST', '/admin/recovery-key', { password: pw })).key))) {
       recoveryKey = key;
     }
   }
@@ -231,7 +233,7 @@
       {#if skipped.length > 0}
         <div class="warnbox" role="note">
           <strong>{t('admin.backup.skipped_title')}</strong>
-          <ul>{#each skipped as c (`${c.kind}/${c.id}`)}<li>{c.kind} {c.id}{c.reason ? `: ${c.reason}` : ''}</li>{/each}</ul>
+          <ul>{#each skipped as c (`${c.kind}/${c.id}`)}<li>{label('admin.backup.change_kinds', c.kind)} {c.id}{c.reason ? `: ${reasonText(c)}` : ''}</li>{/each}</ul>
         </div>
       {/if}
       <DataTable columns={changeCols} rows={importResult.changes} rowKey={(c) => `${c.kind}/${c.id}`} defaultSort={{ key: 'kind', dir: 'asc' }} caption={t('admin.backup.dry_run_result')} />

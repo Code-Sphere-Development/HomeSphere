@@ -1,7 +1,11 @@
-import { t } from '$lib/i18n';
+import { get } from 'svelte/store';
+import { locale, t } from '$lib/i18n';
+
+/** A plugin's texts per language ({de: {key: text}}). */
+export type Translations = Record<string, Record<string, string>>;
 
 /** What SchemaForm can edit; anything else is shown read-only. */
-export type FieldKind = 'string' | 'uri' | 'password' | 'number' | 'integer' | 'boolean' | 'enum' | 'unsupported';
+export type FieldKind = 'string' | 'uri' | 'password' | 'number' | 'integer' | 'boolean' | 'enum' | 'array' | 'unsupported';
 
 export interface Field {
   name: string;
@@ -10,6 +14,12 @@ export interface Field {
   kind: FieldKind;
   required: boolean;
   enumValues: (string | number)[];
+  /** Display text per enum value (same order). */
+  enumLabels: string[];
+  itemKind?: 'string' | 'number' | 'integer';
+  uniqueItems?: boolean;
+  minItems?: number;
+  maxItems?: number;
   min?: number;
   max?: number;
   minLength?: number;
@@ -25,18 +35,29 @@ const COMPLEX = ['$ref', 'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else',
 
 export const MASK = '********';
 
-/** A schema title may be a translation key of the plugin; unknown keys are not shown raw. */
-function titleOf(name: string, p: Obj): string {
-  const raw = typeof p.title === 'string' ? p.title : '';
-  if (!raw) return name;
-  const translated = t(raw);
-  return translated === raw && /^[\w-]+(\.[\w-]+)+$/.test(raw) ? name : translated;
+/** Text for key from the plugin's catalog, then the core's; undefined if neither knows it. */
+function lookup(key: string, tr: Translations): string | undefined {
+  const lang = get(locale);
+  const own = tr[lang]?.[key] ?? tr.de?.[key];
+  if (own) return own;
+  const core = t(key);
+  return core === key ? undefined : core;
 }
 
-function fieldOf(name: string, p: unknown, required: boolean): Field {
-  const base: Field = { name, title: name, description: '', kind: 'unsupported', required, enumValues: [] };
+/** A schema title may be a translation key of the plugin; unknown keys fall back to the property name. */
+function titleOf(name: string, p: Obj, tr: Translations): string {
+  const raw = typeof p.title === 'string' ? p.title : '';
+  if (!raw) return name;
+  const translated = lookup(raw, tr);
+  if (translated) return translated;
+  return /^[\w-]+(\.[\w-]+)+$/.test(raw) ? name : raw;
+}
+
+function fieldOf(name: string, p: unknown, required: boolean, tr: Translations): Field {
+  const base: Field = { name, title: name, description: '', kind: 'unsupported', required, enumValues: [], enumLabels: [] };
   if (!isObj(p)) return base;
-  base.title = titleOf(name, p);
+  base.title = titleOf(name, p, tr);
+  const titleKey = typeof p.title === 'string' ? p.title : '';
   base.description = typeof p.description === 'string' ? p.description : '';
   if (COMPLEX.some((k) => k in p)) return base;
   const d = p.default;
@@ -45,7 +66,9 @@ function fieldOf(name: string, p: unknown, required: boolean): Field {
   if (Array.isArray(p.enum)) {
     const vals = p.enum;
     if (vals.length > 0 && vals.every((v) => typeof v === 'string' || typeof v === 'number')) {
-      return { ...base, kind: 'enum', enumValues: vals as (string | number)[] };
+      const enumValues = vals as (string | number)[];
+      const enumLabels = enumValues.map((v) => (titleKey && lookup(`${titleKey}.${v}`, tr)) || String(v));
+      return { ...base, kind: 'enum', enumValues, enumLabels };
     }
     return base;
   }
@@ -59,17 +82,24 @@ function fieldOf(name: string, p: unknown, required: boolean): Field {
       return { ...base, kind: p.type, min: num('minimum'), max: num('maximum') };
     case 'boolean':
       return { ...base, kind: 'boolean' };
+    case 'array': {
+      const it = p.items;
+      if (!isObj(it) || COMPLEX.some((k) => k in it) || 'enum' in it) return base;
+      if (it.type !== 'string' && it.type !== 'number' && it.type !== 'integer') return base;
+      const def = Array.isArray(p.default) ? p.default.map(String).join('\n') : undefined;
+      return { ...base, def, kind: 'array', itemKind: it.type, uniqueItems: p.uniqueItems === true, minItems: num('minItems'), maxItems: num('maxItems') };
+    }
     default:
       return base;
   }
 }
 
 /** The editable form of a schema, or null if it is not an object with properties we understand. */
-export function analyze(schema: unknown): Field[] | null {
+export function analyze(schema: unknown, tr: Translations = {}): Field[] | null {
   if (!isObj(schema) || schema.type !== 'object' || !isObj(schema.properties)) return null;
   if (COMPLEX.some((k) => k in schema)) return null;
   const required = new Set(Array.isArray(schema.required) ? (schema.required as string[]) : []);
-  return Object.entries(schema.properties).map(([name, p]) => fieldOf(name, p, required.has(name)));
+  return Object.entries(schema.properties).map(([name, p]) => fieldOf(name, p, required.has(name), tr));
 }
 
 export type Draft = Record<string, string | boolean>;
@@ -81,9 +111,15 @@ export function draftOf(fields: Field[], value: unknown): Draft {
   for (const f of fields) {
     if (f.kind === 'unsupported') continue;
     const cur = v[f.name] ?? f.def;
-    out[f.name] = f.kind === 'boolean' ? cur === true : cur === undefined || cur === null ? '' : String(cur);
+    if (f.kind === 'array') out[f.name] = Array.isArray(v[f.name]) ? (v[f.name] as unknown[]).join('\n') : typeof f.def === 'string' ? f.def : '';
+    else out[f.name] = f.kind === 'boolean' ? cur === true : cur === undefined || cur === null ? '' : String(cur);
   }
   return out;
+}
+
+/** One entry per line, trimmed, empty lines dropped. */
+function lines(text: string): string[] {
+  return text.split('\n').map((l) => l.trim()).filter(Boolean);
 }
 
 /** Validation message per field name (empty object: valid). */
@@ -91,6 +127,17 @@ export function validate(fields: Field[], draft: Draft): Record<string, string> 
   const errors: Record<string, string> = {};
   for (const f of fields) {
     if (f.kind === 'unsupported' || f.kind === 'boolean') continue;
+    if (f.kind === 'array') {
+      const items = lines(String(draft[f.name] ?? ''));
+      if (items.length === 0 && f.required) errors[f.name] = t('admin.schema.required');
+      else if (f.minItems !== undefined && items.length < f.minItems && (items.length > 0 || f.required)) errors[f.name] = t('admin.schema.min_items', { n: f.minItems });
+      else if (f.maxItems !== undefined && items.length > f.maxItems) errors[f.name] = t('admin.schema.max_items', { n: f.maxItems });
+      else if (f.uniqueItems && new Set(items).size !== items.length) errors[f.name] = t('admin.schema.unique');
+      else if (f.itemKind !== 'string' && items.some((i) => !Number.isFinite(Number(i)) || (f.itemKind === 'integer' && !Number.isInteger(Number(i))))) {
+        errors[f.name] = f.itemKind === 'integer' ? t('admin.schema.integer') : t('admin.schema.number');
+      }
+      continue;
+    }
     const raw = String(draft[f.name] ?? '');
     const s = f.kind === 'password' ? raw : raw.trim();
     if (s === '') {
@@ -134,6 +181,11 @@ export function build(fields: Field[], draft: Draft, original: unknown): Obj {
     }
     if (f.kind === 'boolean') {
       if (draft[f.name] === true || f.name in orig) out[f.name] = draft[f.name] === true;
+      continue;
+    }
+    if (f.kind === 'array') {
+      const items = lines(String(draft[f.name] ?? ''));
+      if (items.length > 0 || f.name in orig) out[f.name] = f.itemKind === 'string' ? items : items.map(Number);
       continue;
     }
     const raw = String(draft[f.name] ?? '');
