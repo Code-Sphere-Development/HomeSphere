@@ -431,3 +431,44 @@ func TestDeleteByTargetTxPublishesOnlyOnNotify(t *testing.T) {
 		t.Fatalf("want ErrInvalid, got %v", err)
 	}
 }
+
+// TestEngineSeesPolicyChangedBeforeRun: the engine subscribes when it is
+// created, so a KindPolicyChanged published before Run's goroutine is
+// scheduled is not lost.
+func TestEngineSeesPolicyChangedBeforeRun(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := store.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	bus := events.New()
+	ident := identity.NewService(db, bus)
+	st := NewStore(db, bus)
+	eng := NewEngine(st, NewIdentityLookup(ident), func() time.Time { return now })
+	u, err := ident.CreateUser(context.Background(), identity.NewUser{Username: "u", DisplayName: "u", Kind: identity.KindPerson})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := Actor{Kind: ActorUser, UserID: u.ID}
+	if _, err := st.Create(context.Background(), Grant{UserID: u.ID, Target: TargetAll, Level: LevelView}); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := eng.Level(context.Background(), a, cref); err != nil || l != LevelView { // warms the cache
+		t.Fatalf("got %d, %v", l, err)
+	}
+	if _, err := db.Exec(`UPDATE grants SET level = 2`); err != nil {
+		t.Fatal(err)
+	}
+	bus.Publish(events.Event{Kind: events.KindPolicyChanged}) // before Run
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { eng.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	eventually(t, func() bool {
+		l, err := eng.Level(context.Background(), a, cref)
+		return err == nil && l == LevelControl
+	})
+}
