@@ -463,6 +463,12 @@ var dummy = lazyHash{hash: HashPassword}
 // dummyHash equalises timing for unknown users.
 func dummyHash() string { return dummy.get() }
 
+// WarmTimingDummy computes the timing dummy now. The server calls it in
+// the background at startup, so the first sign-in of an unknown user does
+// not pay (and reveal by its timing) the one-time cost; processes that
+// never authenticate leave it uncomputed.
+func WarmTimingDummy() { dummyHash() }
+
 // Authenticate verifies username and password. Unknown, disabled and
 // service accounts, and wrong passwords, all yield ErrInvalidCredentials.
 // A locked account yields ErrAccountLocked without checking the password.

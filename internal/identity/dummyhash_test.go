@@ -37,3 +37,12 @@ func TestDummyHashLazy(t *testing.T) {
 		t.Fatalf("calls=%d a=%q b=%q", calls, a, b)
 	}
 }
+
+// TestWarmTimingDummy: warming computes the shared dummy, so a later
+// sign-in finds it ready.
+func TestWarmTimingDummy(t *testing.T) {
+	WarmTimingDummy()
+	if dummy.value == "" {
+		t.Fatal("dummy not computed")
+	}
+}
