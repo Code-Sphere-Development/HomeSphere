@@ -316,12 +316,18 @@ func TestRateLimiterRefillAndBound(t *testing.T) {
 		}
 	}
 	ok, wait, _ := l.allow("1.1.1.1", 2)
-	if ok || wait <= 0 || wait > 30*time.Second {
+	if ok || wait != time.Minute {
 		t.Fatalf("third attempt: %v %v", ok, wait)
 	}
+	// Refilled after half a minute, but still throttled (and the
+	// rejection restarts the minute).
 	now = now.Add(30 * time.Second)
+	if ok, _, _ := l.allow("1.1.1.1", 2); ok {
+		t.Fatal("throttled client let through")
+	}
+	now = now.Add(time.Minute)
 	if ok, _, _ := l.allow("1.1.1.1", 2); !ok {
-		t.Fatal("not refilled after half a minute")
+		t.Fatal("still rejected a minute after the last rejection")
 	}
 	for _, ip := range []string{"2.2.2.2", "3.3.3.3", "4.4.4.4", "5.5.5.5"} {
 		l.allow(ip, 2)
@@ -656,7 +662,7 @@ func TestAdminUnlock(t *testing.T) {
 	anna := e.user("anna", pw, false)
 	ctx := context.Background()
 	for i := 0; i < 5; i++ {
-		if _, err := e.ids.RecordFailure(ctx, anna.ID, identity.FailurePassword); err != nil {
+		if _, err := e.ids.RecordFailure(ctx, anna.ID, identity.FailurePassword, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -672,10 +678,10 @@ func TestAdminUnlock(t *testing.T) {
 	}
 }
 
-// TestThrottledIPFailuresNotCounted: while the rate limit throttles a
-// client IP, its failed attempts do not count toward the account lock, so
-// one throttled address cannot keep an account locked.
-func TestThrottledIPFailuresNotCounted(t *testing.T) {
+// TestThrottledClientRejectedWithoutCheck: once throttled, a client gets
+// 429 for every attempt during the following minute, without any check
+// (so without a counted failure), even after its bucket has refilled.
+func TestThrottledClientRejectedWithoutCheck(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	anna := e.user("anna", pw, false)
@@ -683,34 +689,28 @@ func TestThrottledIPFailuresNotCounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := e.browser()
-	wrong := func() result {
-		return b.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": "falsch"})
+	attempt := func(password string) result {
+		return b.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": password})
 	}
 	for i := 0; i < 3; i++ {
-		if r := wrong(); r.status != 401 {
+		if r := attempt("falsch"); r.status != 401 {
 			t.Fatalf("attempt %d: %d", i+1, r.status)
 		}
 	}
-	if r := wrong(); r.status != http.StatusTooManyRequests {
-		t.Fatalf("4th attempt: %d", r.status)
+	if r := attempt("falsch"); r.status != http.StatusTooManyRequests || r.header.Get("Retry-After") != "60" {
+		t.Fatalf("4th attempt: %d %v", r.status, r.header)
+	}
+	e.rateClock.add(30 * time.Second) // bucket partly refilled, client still throttled
+	for _, p := range []string{"falsch", pw} {
+		if r := attempt(p); r.status != http.StatusTooManyRequests {
+			t.Fatalf("throttled attempt (%s): %d %s", p, r.status, r.raw)
+		}
 	}
 	if n := e.failures(anna.ID); n != 3 {
-		t.Fatalf("%d failures counted, want 3", n)
+		t.Fatalf("%d failures counted, want 3 (throttled attempts are not checked)", n)
 	}
-	e.rateClock.add(20 * time.Second) // one attempt refilled, still throttled
-	if r := wrong(); r.status != 401 {
-		t.Fatalf("refilled attempt: %d %s", r.status, r.raw)
-	}
-	if n := e.failures(anna.ID); n != 3 {
-		t.Fatalf("throttled failure counted: %d", n)
-	}
-	e.rateClock.add(2 * time.Minute) // no longer throttled
-	if r := wrong(); r.status != 401 {
-		t.Fatalf("later attempt: %d", r.status)
-	}
-	if n := e.failures(anna.ID); n != 4 {
-		t.Fatalf("failure after throttling not counted: %d", n)
-	}
+	e.rateClock.add(61 * time.Second)
+	b.login("anna", pw)
 	// Rate limit rejections are audited at most once per IP and minute.
 	n := 0
 	for _, a := range e.auditEntries() {
@@ -720,6 +720,70 @@ func TestThrottledIPFailuresNotCounted(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("%d rate limit audit entries, want 1", n)
+	}
+}
+
+// TestTrustedClientLogsInDuringLock: an attacker locking the account does
+// not lock out its owner's trusted browser; an unknown browser stays
+// blocked.
+func TestTrustedClientLogsInDuringLock(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.user("anna", pw, false)
+	owner := e.browser()
+	owner.login("anna", pw) // full login: this browser becomes trusted
+	if r := owner.do("POST", "/api/v1/auth/logout", nil); r.status != 204 {
+		t.Fatalf("logout: %d", r.status)
+	}
+	attacker := e.browser()
+	for i := 0; i < 5; i++ {
+		attacker.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": "falsch"})
+	}
+	if r := attacker.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": pw}); r.status != 403 || r.errCode() != "account_locked" {
+		t.Fatalf("untrusted client during lock: %d %s", r.status, r.raw)
+	}
+	stranger := e.browser()
+	if r := stranger.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": pw}); r.errCode() != "account_locked" {
+		t.Fatalf("new client during lock: %d %s", r.status, r.raw)
+	}
+	owner.login("anna", pw)
+	if r := owner.do("GET", "/api/v1/me", nil); r.status != 200 {
+		t.Fatalf("owner after login during lock: %d", r.status)
+	}
+}
+
+// TestTrustedClientNeedsCompleteLogin: with 2FA, a client becomes trusted
+// only by passing the second factor, and the MFA step is not blocked by
+// the lock for it.
+func TestTrustedClientNeedsCompleteLogin(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	clock := e.useFakeClock()
+	anna := e.user("anna", pw, false)
+	secret, _ := e.enrollDirect(anna.ID, clock.now())
+	clock.add(time.Minute)
+	pendingOnly := e.browser()
+	pendingOnly.login("anna", pw) // password only, MFA never passed
+	pendingOnly.do("POST", "/api/v1/auth/logout", nil)
+	owner := e.browser()
+	owner.login("anna", pw)
+	if r := owner.do("POST", "/api/v1/auth/mfa", map[string]string{"code": totpCode(t, secret, clock.now())}); r.status != 200 {
+		t.Fatalf("mfa: %d %s", r.status, r.raw)
+	}
+	owner.do("POST", "/api/v1/auth/logout", nil)
+	ctx := context.Background()
+	for i := 0; i < 5; i++ {
+		if _, err := e.ids.RecordFailure(ctx, anna.ID, identity.FailurePassword, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := pendingOnly.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": pw}); r.errCode() != "account_locked" {
+		t.Fatalf("client without complete login during lock: %d %s", r.status, r.raw)
+	}
+	owner.login("anna", pw)
+	clock.add(time.Minute)
+	if r := owner.do("POST", "/api/v1/auth/mfa", map[string]string{"code": totpCode(t, secret, clock.now())}); r.status != 200 {
+		t.Fatalf("trusted mfa during lock: %d %s", r.status, r.raw)
 	}
 }
 

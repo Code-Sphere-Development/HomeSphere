@@ -297,7 +297,7 @@ func TestUnlockOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 5; i++ {
-		if _, err := a.identity.RecordFailure(ctx, u.ID, identity.FailurePassword); err != nil {
+		if _, err := a.identity.RecordFailure(ctx, u.ID, identity.FailurePassword, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

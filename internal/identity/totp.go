@@ -101,7 +101,7 @@ func (s *Service) BeginTOTP(ctx context.Context, userID, code, recoveryCode stri
 		if code == "" && recoveryCode == "" {
 			return TOTPEnrollment{}, ErrTOTPAlreadyEnrolled
 		}
-		if err := s.VerifyMFA(ctx, userID, code, recoveryCode, CountFailures); err != nil {
+		if err := s.VerifyMFA(ctx, userID, code, recoveryCode, ""); err != nil {
 			return TOTPEnrollment{}, err
 		}
 	}
@@ -170,11 +170,13 @@ func (s *Service) ConfirmTOTP(ctx context.Context, userID, code string) ([]strin
 // VerifyMFA checks the second factor of a login: a TOTP code, or else a
 // recovery code (used up on success). While the account is locked it
 // fails with ErrAccountLocked; a wrong code yields ErrInvalidCode and
-// counts toward the lockout (see RecordFailure, *LockoutTriggered) unless
-// counting is IgnoreFailures. A TOTP code is accepted at most once. A lock
-// triggered by a parallel attempt during the check wins over a correct
-// code, and then neither the TOTP step nor the recovery code is used up.
-func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode string, counting FailureCounting) error {
+// counts toward the lockout (see RecordFailure, *LockoutTriggered).
+// clientID is the client the attempt comes from ("" if none); a trusted
+// client of the user is not blocked by the lock. A TOTP code is accepted
+// at most once. A lock triggered by a parallel attempt during the check
+// wins over a correct code, and then neither the TOTP step nor the
+// recovery code is used up.
+func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode, clientID string) error {
 	if s.box == nil {
 		return errNoSecretBox
 	}
@@ -190,7 +192,7 @@ func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode stri
 	if sealed == "" {
 		return ErrTOTPNotEnrolled
 	}
-	if err := s.checkUnlocked(ctx, userID); err != nil {
+	if err := s.lockBlocks(ctx, userID, clientID); err != nil {
 		return err
 	}
 	if recoveryCode != "" {
@@ -200,7 +202,7 @@ func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode stri
 			return err
 		}
 		if id != "" {
-			if err := s.checkUnlocked(ctx, userID); err != nil {
+			if err := s.lockBlocks(ctx, userID, clientID); err != nil {
 				return err
 			}
 			res, err := s.db.ExecContext(ctx, `UPDATE totp_recovery_codes SET used_at = ? WHERE id = ? AND used_at IS NULL`,
@@ -212,7 +214,7 @@ func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode stri
 				return nil
 			} // 0: used concurrently
 		}
-		return s.failed(ctx, userID, FailureTOTP, ErrInvalidCode, counting)
+		return s.failed(ctx, userID, FailureTOTP, clientID, ErrInvalidCode)
 	}
 	secret, err := s.box.Open(sealed)
 	if err != nil {
@@ -221,7 +223,7 @@ func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode stri
 	step, ok := matchTOTP(string(secret), code, s.now(), lastStep)
 	s.verified()
 	if ok {
-		if err := s.checkUnlocked(ctx, userID); err != nil {
+		if err := s.lockBlocks(ctx, userID, clientID); err != nil {
 			return err
 		}
 		// Only a step after the last accepted one: concurrent use of the
@@ -234,7 +236,7 @@ func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode stri
 			return nil
 		}
 	}
-	return s.failed(ctx, userID, FailureTOTP, ErrInvalidCode, counting)
+	return s.failed(ctx, userID, FailureTOTP, clientID, ErrInvalidCode)
 }
 
 // matchTOTP checks code against secret at now ± totpSkew steps, skipping

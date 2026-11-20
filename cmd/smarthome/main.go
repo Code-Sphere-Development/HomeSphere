@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -52,16 +53,12 @@ func usage() {
 // user owning the database, so that SQLite files it may create (-wal,
 // -shm) stay readable for the core.
 func unlock(args []string) error {
-	fs := flag.NewFlagSet("unlock", flag.ExitOnError)
-	dataDir := fs.String("data-dir", "./data", "data directory")
-	if err := fs.Parse(args); err != nil {
+	dataDir, username, err := parseUnlockArgs(args)
+	if err != nil {
+		usage()
 		return err
 	}
-	if fs.NArg() != 1 {
-		usage()
-		return fmt.Errorf("exactly one username required")
-	}
-	data, err := filepath.Abs(*dataDir)
+	data, err := filepath.Abs(dataDir)
 	if err != nil {
 		return err
 	}
@@ -70,11 +67,33 @@ func unlock(args []string) error {
 		return err
 	}
 	syscall.Umask(0o077)
-	if err := app.Unlock(context.Background(), layout, fs.Arg(0)); err != nil {
+	if err := app.Unlock(context.Background(), layout, username); err != nil {
 		return err
 	}
-	fmt.Printf("account %q unlocked\n", fs.Arg(0))
+	fmt.Printf("account %q unlocked\n", username)
 	return nil
+}
+
+// parseUnlockArgs reads "[--data-dir DIR] USERNAME" with the flag before
+// or after the username (the flag package stops at the first non-flag).
+func parseUnlockArgs(args []string) (dataDir, username string, err error) {
+	fs := flag.NewFlagSet("unlock", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dir := fs.String("data-dir", "./data", "data directory")
+	if err := fs.Parse(args); err != nil {
+		return "", "", err
+	}
+	if fs.NArg() == 0 {
+		return "", "", fmt.Errorf("username required")
+	}
+	username = fs.Arg(0)
+	if err := fs.Parse(fs.Args()[1:]); err != nil {
+		return "", "", err
+	}
+	if fs.NArg() != 0 {
+		return "", "", fmt.Errorf("exactly one username required")
+	}
+	return *dir, username, nil
 }
 
 func serve(args []string) error {

@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"sync"
 	"time"
-
-	"smarthome/internal/identity"
 )
 
 // Rate limiting of the sign-in endpoints (login, MFA, setup, invitations):
@@ -18,11 +16,12 @@ import (
 // rate. Buckets live in memory only; a restart forgets them, the
 // per-account lockout (identity) does not.
 //
-// A client that was rejected within the last minute counts as throttled:
-// its failed attempts that still get through do not count toward the
-// account lockout (identity.IgnoreFailures), so a single address cannot
-// keep someone's account locked. Rejections are audited at most once per
-// client and minute.
+// A client that was rejected counts as throttled for a minute after its
+// last rejection: every attempt in that time is rejected too, without
+// checking anything, even if its bucket has refilled. Rejections are
+// audited at most once per client and minute. (Locking someone out through
+// the account lock is answered by trusted clients, see
+// identity.ErrAccountLocked.)
 
 // DefaultLoginRatePerMinute is the default of SettingLoginRatePerMinute.
 const DefaultLoginRatePerMinute = 10
@@ -75,8 +74,9 @@ func newRateLimiter(now func() time.Time) *rateLimiter {
 }
 
 // allow takes one attempt from key's bucket of perMinute capacity. If
-// none is left, it returns false, how long until the next one, and
-// whether this rejection should be audited (the first in throttleMemory).
+// none is left, or key is throttled, it returns false, how long the client
+// stays throttled, and whether this rejection should be audited (the
+// first in throttleMemory).
 func (l *rateLimiter) allow(key string, perMinute int) (ok bool, wait time.Duration, audit bool) {
 	if perMinute < 1 {
 		perMinute = 1
@@ -104,7 +104,8 @@ func (l *rateLimiter) allow(key string, perMinute int) (ok bool, wait time.Durat
 		b.tokens = math.Min(capacity, b.tokens+el*perSecond)
 	}
 	b.last = now
-	if b.tokens >= 1 {
+	throttled := !b.lastRejected.IsZero() && now.Sub(b.lastRejected) < throttleMemory
+	if !throttled && b.tokens >= 1 {
 		b.tokens--
 		return true, 0, false
 	}
@@ -112,17 +113,7 @@ func (l *rateLimiter) allow(key string, perMinute int) (ok bool, wait time.Durat
 	if now.Sub(b.lastAudited) >= throttleMemory {
 		b.lastAudited, audit = now, true
 	}
-	wait = time.Duration((1 - b.tokens) / perSecond * float64(time.Second))
-	return false, wait, audit
-}
-
-// throttled reports whether key was rejected within throttleMemory.
-func (l *rateLimiter) throttled(key string) bool {
-	now := l.now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	b, ok := l.buckets[key]
-	return ok && !b.lastRejected.IsZero() && now.Sub(b.lastRejected) < throttleMemory
+	return false, throttleMemory, audit
 }
 
 // sweep drops buckets that have refilled completely.
@@ -161,15 +152,6 @@ func (s *server) loginRatePerMinute(r *http.Request) int {
 		return DefaultLoginRatePerMinute
 	}
 	return n
-}
-
-// failureCounting says whether failed sign-in attempts of this request
-// count toward the account lockout: not while its client is throttled.
-func (s *server) failureCounting(r *http.Request) identity.FailureCounting {
-	if s.limiter.throttled(rateKey(ClientIP(r.Context()))) {
-		return identity.IgnoreFailures
-	}
-	return identity.CountFailures
 }
 
 // rateLimit rejects a client's attempts beyond login_rate_per_minute with

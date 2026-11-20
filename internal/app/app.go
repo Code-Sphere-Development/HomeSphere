@@ -145,7 +145,7 @@ func New(cfg Config) (*App, error) {
 // pinFailed counts a wrong PIN toward the user's lockout and audits the
 // lock if this attempt triggered it.
 func (a *App) pinFailed(ctx context.Context, userID string) {
-	lt, err := a.identity.RecordFailure(ctx, userID, identity.FailurePIN)
+	lt, err := a.identity.RecordFailure(ctx, userID, identity.FailurePIN, "")
 	if err != nil {
 		slog.Error("app: record PIN failure", "user_id", userID, "err", err)
 		return
