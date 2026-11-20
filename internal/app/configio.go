@@ -9,6 +9,8 @@ import (
 	"smarthome/internal/audit"
 	"smarthome/internal/backup"
 	"smarthome/internal/paths"
+	"smarthome/internal/plugins"
+	"smarthome/internal/secrets"
 	"smarthome/internal/store"
 )
 
@@ -36,15 +38,16 @@ func openCurrent(ctx context.Context, layout paths.Layout, cmd string) (*store.D
 }
 
 // Export writes the configuration below layout as YAML files into dir
-// ("smarthome export"); see backup.Service.Export. It is audited as the
-// system.
-func Export(ctx context.Context, layout paths.Layout, dir string) error {
+// ("smarthome export"); see backup.Service.Export. The manifests in
+// pluginDirs name the plugins' secret fields. It is audited as the system.
+func Export(ctx context.Context, layout paths.Layout, pluginDirs []string, dir string) error {
 	db, err := openCurrent(ctx, layout, "export")
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	b, err := backup.New(backup.Config{DB: db, Layout: layout, Settings: newSettings(db)}).Export(ctx)
+	codec := plugins.NewConfigCodec(plugins.Discover(pluginDirs), nil)
+	b, err := backup.New(backup.Config{DB: db, Layout: layout, Settings: newSettings(db), Plugins: codec}).Export(ctx)
 	if err != nil {
 		return err
 	}
@@ -58,11 +61,13 @@ func Export(ctx context.Context, layout paths.Layout, dir string) error {
 
 // Import applies the YAML files of dir to the database below layout
 // ("smarthome import"); see backup.Service.Import. A dry run only returns
-// the changes. Meant for a stopped server: a running one does not notice
+// the changes. Plugin configurations are checked against the manifests in
+// pluginDirs (the server's --plugin-dir) and their secrets sealed with the
+// secret key. Meant for a stopped server: a running one does not notice
 // imported settings and plugin configuration until it is restarted (the
 // API import, POST /api/v1/admin/import, applies them at once). An import
 // is audited as the system.
-func Import(ctx context.Context, layout paths.Layout, dir string, dryRun bool) ([]backup.Change, error) {
+func Import(ctx context.Context, layout paths.Layout, pluginDirs []string, dir string, dryRun bool) ([]backup.Change, error) {
 	b, err := backup.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -72,7 +77,12 @@ func Import(ctx context.Context, layout paths.Layout, dir string, dryRun bool) (
 		return nil, err
 	}
 	defer db.Close()
-	changes, err := backup.New(backup.Config{DB: db, Layout: layout, Settings: newSettings(db)}).
+	box, err := secrets.LoadOrCreate(layout.SecretKey())
+	if err != nil {
+		return nil, err
+	}
+	codec := plugins.NewConfigCodec(plugins.Discover(pluginDirs), box)
+	changes, err := backup.New(backup.Config{DB: db, Layout: layout, Settings: newSettings(db), Plugins: codec}).
 		Import(ctx, b, backup.ImportOptions{DryRun: dryRun})
 	if err != nil || dryRun {
 		return changes, err

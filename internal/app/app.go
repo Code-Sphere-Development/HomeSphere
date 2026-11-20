@@ -136,6 +136,7 @@ func New(cfg Config) (*App, error) {
 
 	a := &App{cfg: cfg, db: db, bus: events.New(), restart: make(chan struct{}, 1)}
 	a.settings = newSettings(db)
+	// Plugins is set once the host exists (below).
 	a.backup = backup.New(backup.Config{DB: db, Layout: l, Settings: a.settings, OnImported: a.afterImport})
 	// A database restored from another installation without its key:
 	// the core runs, the sealed secrets are reported (not fatal).
@@ -176,6 +177,9 @@ func New(cfg Config) (*App, error) {
 		DB:         db,
 		Settings:   a.settings,
 	}, a.devices, box, a.bus, cfg.Launcher)
+	// Imported plugin configurations are validated and sealed by the host
+	// (the manifests it discovers at start).
+	a.backup.UsePlugins(a.host)
 	// Health only reads.
 	a.health = health.New(health.Config{
 		DB:           db,

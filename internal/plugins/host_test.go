@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -636,5 +637,62 @@ func TestReloadStored(t *testing.T) {
 	// Without a manifest there is nothing to apply.
 	if err := e.host.ReloadStored(ctx, "not-installed"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestPrepareImportSealsAndKeepsSecrets: imported configurations are
+// validated and sealed like SetConfig; null keeps the stored secret.
+func TestPrepareImportSealsAndKeepsSecrets(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "cfg", schema: secretSchema})
+	e.start(t)
+	ctx := context.Background()
+	codec := NewConfigCodec(Discover(e.host.cfg.PluginDirs), e.box)
+	if ptrs, ok := codec.SecretPointers("cfg"); !ok || fmt.Sprint(ptrs) != "[/auth/token]" {
+		t.Fatalf("SecretPointers = %v %v", ptrs, ok)
+	}
+	imp := func(prep interface {
+		PrepareImportTx(context.Context, *sql.Tx, string, map[string]any) (string, string, error)
+	}, cfg map[string]any) error {
+		return e.db.Tx(ctx, func(tx *sql.Tx) error {
+			pub, sec, err := prep.PrepareImportTx(ctx, tx, "cfg", cfg)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(`UPDATE plugins SET config_json = ?, secret_fields = ? WHERE id = 'cfg'`, pub, sec)
+			return err
+		})
+	}
+	// A plain value is sealed, never stored as given, and masked.
+	if err := imp(codec, map[string]any{"host": "h", "auth": map[string]any{"token": "geheim"}}); err != nil {
+		t.Fatal(err)
+	}
+	var cfgJSON, secretJSON string
+	if err := e.db.QueryRow(`SELECT config_json, secret_fields FROM plugins WHERE id = 'cfg'`).Scan(&cfgJSON, &secretJSON); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(cfgJSON+secretJSON, "geheim") || !strings.Contains(secretJSON, `"v1:`) {
+		t.Fatalf("stored %s / %s", cfgJSON, secretJSON)
+	}
+	got, _ := e.host.GetConfig(ctx, "cfg")
+	assertJSON(t, got, `{"host":"h","auth":{"token":"********"}}`)
+	// null (the export's placeholder) keeps it; through the Host as well.
+	if err := imp(e.host, map[string]any{"host": "h2", "auth": map[string]any{"token": nil}}); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := e.host.pluginConfig(ctx, "cfg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertJSON(t, plain, `{"host":"h2","auth":{"token":"geheim"}}`)
+	// Invalid against the schema, unknown plugin.
+	if err := imp(codec, map[string]any{"host": 5}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("invalid config: %v", err)
+	}
+	err = e.db.Tx(ctx, func(tx *sql.Tx) error {
+		_, _, err := codec.PrepareImportTx(ctx, tx, "nope", map[string]any{})
+		return err
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown plugin: %v", err)
 	}
 }

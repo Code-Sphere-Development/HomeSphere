@@ -119,7 +119,7 @@ func TestOfflineExportImport(t *testing.T) {
 	layout := paths.New(shortTempDir(t))
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "export")
-	if err := Export(ctx, layout, dir); err == nil {
+	if err := Export(ctx, layout, nil, dir); err == nil {
 		t.Fatal("export without database succeeded")
 	}
 	a, err := New(Config{Layout: layout, Launcher: plugins.ExecLauncher{}})
@@ -130,7 +130,7 @@ func TestOfflineExportImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.Close()
-	if err := Export(ctx, layout, dir); err != nil {
+	if err := Export(ctx, layout, nil, dir); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "areas.yaml"))
@@ -140,14 +140,14 @@ func TestOfflineExportImport(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "areas.yaml"), []byte(strings.ReplaceAll(string(raw), "Küche", "Wohnküche")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changes, err := Import(ctx, layout, dir, true)
+	changes, err := Import(ctx, layout, nil, dir, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n := backup.Summarize(changes); n[backup.ActionUpdate] != 1 {
 		t.Fatalf("dry run %v", changes)
 	}
-	if _, err := Import(ctx, layout, dir, false); err != nil {
+	if _, err := Import(ctx, layout, nil, dir, false); err != nil {
 		t.Fatal(err)
 	}
 	b, err := New(Config{Layout: layout, Launcher: plugins.ExecLauncher{}})

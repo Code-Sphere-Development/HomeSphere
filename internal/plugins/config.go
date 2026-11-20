@@ -14,6 +14,7 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
+	"smarthome/internal/secrets"
 	"smarthome/internal/settings"
 	"smarthome/internal/store"
 )
@@ -233,8 +234,11 @@ func loadConfig(ctx context.Context, q interface {
 	return c, nil
 }
 
-func (h *Host) openSecret(sealed string) (any, error) {
-	plain, err := h.box.Open(sealed)
+func (h *Host) openSecret(sealed string) (any, error) { return openSealed(h.box, sealed) }
+
+// openSealed opens a sealed secret field value (JSON).
+func openSealed(box *secrets.Box, sealed string) (any, error) {
+	plain, err := box.Open(sealed)
 	if err != nil {
 		return nil, err
 	}
@@ -242,6 +246,91 @@ func (h *Host) openSecret(sealed string) (any, error) {
 	dec.UseNumber()
 	var v any
 	return v, dec.Decode(&v)
+}
+
+// prepareConfig validates the configuration obj of plugin man against its
+// schema and splits it into the public part (config_json) and the sealed
+// secret fields (secret_fields), given the stored configuration old. It
+// returns them with the full configuration as sent to the plugin.
+//
+// A secret field given as Masked keeps the stored secret. keepMissing
+// (configuration import) also keeps it for a field that is null or
+// absent; a secret that is then not stored either is missing: it is
+// validated as present (Masked in its place) and must be entered after the
+// import. Without keepMissing an absent secret field is removed and any
+// other value is sealed.
+func prepareConfig(man *Manifest, box *secrets.Box, old storedConfig, obj map[string]any, keepMissing bool) (pub, sec string, full map[string]any, err error) {
+	paths := secretPaths(man.schemaJSON)
+	sealedOut := map[string]string{}
+	var fresh, missing []jsonPath
+	for _, path := range paths {
+		v, ok := getPath(obj, path)
+		keep := keepMissing && (!ok || v == nil)
+		if s, isStr := v.(string); ok && isStr && s == Masked {
+			keep = true
+		}
+		if !ok && !keep {
+			continue
+		}
+		ptr := path.pointer()
+		if !keep {
+			fresh = append(fresh, path)
+			continue
+		}
+		sealed, had := old.secrets[ptr]
+		if !had {
+			deletePath(obj, path)
+			if keepMissing {
+				missing = append(missing, path)
+			}
+			continue
+		}
+		plain, err := openSealed(box, sealed)
+		if err != nil {
+			return "", "", nil, fmt.Errorf("plugins: open secret %s of %s: %w", ptr, man.ID, err)
+		}
+		setPath(obj, path, plain)
+		sealedOut[ptr] = sealed
+	}
+	if man.schema != nil {
+		check := obj
+		if len(missing) > 0 {
+			if check, err = deepCopy(obj); err != nil {
+				return "", "", nil, err
+			}
+			for _, path := range missing {
+				setPath(check, path, Masked)
+			}
+		}
+		if err := man.schema.Validate(any(check)); err != nil {
+			return "", "", nil, fmt.Errorf("%w: %s", ErrInvalidConfig, validationMessage(err, paths))
+		}
+	}
+	if full, err = deepCopy(obj); err != nil {
+		return "", "", nil, err
+	}
+	for _, path := range fresh {
+		v, _ := getPath(obj, path)
+		b, err := json.Marshal(v)
+		if err != nil {
+			return "", "", nil, err
+		}
+		if sealedOut[path.pointer()], err = box.Seal(b); err != nil {
+			return "", "", nil, err
+		}
+	}
+	for _, path := range paths {
+		deletePath(obj, path)
+	}
+	pubRaw, err := json.Marshal(obj)
+	if err != nil {
+		return "", "", nil, err
+	}
+	secRaw, err := json.Marshal(sealedOut)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return string(pubRaw), string(secRaw), full, nil
 }
 
 // SetConfig validates cfg against the plugin's config schema (any JSON
@@ -257,69 +346,18 @@ func (h *Host) SetConfig(ctx context.Context, id string, cfg json.RawMessage) er
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidConfig, err)
 	}
-	paths := secretPaths(p.man.schemaJSON)
 	var full map[string]any
 	err = h.cfg.DB.Tx(ctx, func(tx *sql.Tx) error {
 		old, err := loadConfig(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		secrets := map[string]string{}
-		var fresh []jsonPath // secrets to seal after validation
-		for _, path := range paths {
-			v, ok := getPath(obj, path)
-			if !ok {
-				continue
-			}
-			ptr := path.pointer()
-			if s, isStr := v.(string); isStr && s == Masked {
-				sealed, had := old.secrets[ptr]
-				if !had {
-					deletePath(obj, path)
-					continue
-				}
-				plain, err := h.openSecret(sealed)
-				if err != nil {
-					return fmt.Errorf("plugins: open secret %s of %s: %w", ptr, id, err)
-				}
-				setPath(obj, path, plain)
-				secrets[ptr] = sealed
-				continue
-			}
-			fresh = append(fresh, path)
-		}
-		if p.man.schema != nil {
-			if err := p.man.schema.Validate(any(obj)); err != nil {
-				return fmt.Errorf("%w: %s", ErrInvalidConfig, validationMessage(err, paths))
-			}
-		}
-		full, err = deepCopy(obj)
-		if err != nil {
-			return err
-		}
-		for _, path := range fresh {
-			v, _ := getPath(obj, path)
-			b, err := json.Marshal(v)
-			if err != nil {
-				return err
-			}
-			if secrets[path.pointer()], err = h.box.Seal(b); err != nil {
-				return err
-			}
-		}
-		for _, path := range paths {
-			deletePath(obj, path)
-		}
-		pub, err := json.Marshal(obj)
-		if err != nil {
-			return err
-		}
-		sec, err := json.Marshal(secrets)
-		if err != nil {
+		var pub, sec string
+		if pub, sec, full, err = prepareConfig(&p.man, h.box, old, obj, false); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE plugins SET config_json = ?, secret_fields = ?, updated_at = ? WHERE id = ?`,
-			string(pub), string(sec), store.FormatTime(h.now()), id)
+			pub, sec, store.FormatTime(h.now()), id)
 		return err
 	})
 	if err != nil {
@@ -331,6 +369,92 @@ func (h *Host) SetConfig(ctx context.Context, id string, cfg json.RawMessage) er
 	}
 	h.notifyConfig(ctx, p, string(b))
 	return nil
+}
+
+// ConfigCodec validates and seals plugin configurations for the
+// configuration import and tells the export which fields are secret,
+// from the plugins' manifests – without running them (the offline
+// commands; the running core uses the Host, which offers the same).
+type ConfigCodec struct {
+	mans map[string]*Manifest
+	box  *secrets.Box
+}
+
+// NewConfigCodec returns a codec for the manifests (Discover).
+func NewConfigCodec(mans []Manifest, box *secrets.Box) *ConfigCodec {
+	c := &ConfigCodec{mans: map[string]*Manifest{}, box: box}
+	for i := range mans {
+		c.mans[mans[i].ID] = &mans[i]
+	}
+	return c
+}
+
+// SecretPointers returns the JSON pointers of the secret fields of plugin
+// id; false if the plugin is not installed.
+func (c *ConfigCodec) SecretPointers(id string) ([]string, bool) {
+	m, ok := c.mans[id]
+	if !ok {
+		return nil, false
+	}
+	return secretPointers(m), true
+}
+
+// PrepareImportTx validates the imported configuration cfg of plugin id
+// against its manifest's schema and returns config_json and secret_fields
+// to store: secret fields that are null, absent or Masked keep the stored
+// sealed value (a secret neither given nor stored must be entered after
+// the import), other values are sealed. ErrNotFound if the plugin is not
+// installed, ErrInvalidConfig if the configuration does not match.
+func (c *ConfigCodec) PrepareImportTx(ctx context.Context, tx *sql.Tx, id string, cfg map[string]any) (string, string, error) {
+	m, ok := c.mans[id]
+	if !ok {
+		return "", "", ErrNotFound
+	}
+	return prepareImport(ctx, tx, m, c.box, id, cfg)
+}
+
+// SecretPointers is ConfigCodec.SecretPointers for the discovered plugins.
+func (h *Host) SecretPointers(id string) ([]string, bool) {
+	p := h.plugin(id)
+	if p == nil {
+		return nil, false
+	}
+	return secretPointers(&p.man), true
+}
+
+// PrepareImportTx is ConfigCodec.PrepareImportTx for the discovered
+// plugins. After committing, ReloadStored applies the configuration.
+func (h *Host) PrepareImportTx(ctx context.Context, tx *sql.Tx, id string, cfg map[string]any) (string, string, error) {
+	p := h.plugin(id)
+	if p == nil {
+		return "", "", ErrNotFound
+	}
+	return prepareImport(ctx, tx, &p.man, h.box, id, cfg)
+}
+
+func secretPointers(m *Manifest) []string {
+	paths := secretPaths(m.schemaJSON)
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = p.pointer()
+	}
+	return out
+}
+
+func prepareImport(ctx context.Context, tx *sql.Tx, m *Manifest, box *secrets.Box, id string, cfg map[string]any) (string, string, error) {
+	old, err := loadConfig(ctx, tx, id)
+	if errors.Is(err, ErrNotFound) {
+		old, err = storedConfig{public: map[string]any{}, secrets: map[string]string{}}, nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	obj, err := deepCopy(cfg)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %v", ErrInvalidConfig, err)
+	}
+	pub, sec, _, err := prepareConfig(m, box, old, obj, true)
+	return pub, sec, err
 }
 
 func deepCopy(obj map[string]any) (map[string]any, error) {
