@@ -140,3 +140,43 @@ func TestSecurityHeaders(t *testing.T) {
 		t.Fatal("nosniff missing on plugin asset")
 	}
 }
+
+func TestOriginSchemeAndPort(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		origin, host string
+		https        bool
+		allowed      []string
+		want         bool
+	}{
+		{"http://127.0.0.1:8080", "127.0.0.1:8080", false, nil, true},
+		{"http://127.0.0.1:9090", "127.0.0.1:8080", false, nil, false},      // other port
+		{"http://127.0.0.1", "127.0.0.1:8080", false, nil, false},           // 80 vs 8080
+		{"http://home.example:80", "home.example", false, nil, true},        // default port spelled out
+		{"https://home.example", "home.example", true, nil, true},           // 443 both
+		{"https://home.example:443", "home.example:443", true, nil, true},   // explicit default ports
+		{"http://home.example", "home.example", true, nil, false},           // downgrade on an HTTPS request
+		{"http://home.example:8443", "home.example:8443", true, nil, false}, // same port, http origin, HTTPS request
+		{"https://home.example", "home.example", false, nil, false},         // 443 vs 80
+		{"https://HOME.example", "home.EXAMPLE", true, nil, true},           // case
+		{"https://home.example.org", "10.0.0.2:8080", true, []string{"https://home.example.org"}, true},
+		{"http://home.example.org", "10.0.0.2:8080", true, []string{"http://home.example.org"}, false}, // listed, but downgrade
+		{"https://home.example.org:8443", "10.0.0.2:8080", true, []string{"https://home.example.org"}, false},
+		{"null", "home.example", false, nil, false},
+	} {
+		if got := originAllowed(tc.origin, tc.host, tc.https, tc.allowed); got != tc.want {
+			t.Errorf("origin %s host %s https %v allowed %v: %v, want %v", tc.origin, tc.host, tc.https, tc.allowed, got, tc.want)
+		}
+	}
+	e, _ := newEnv(t)
+	e.user("anna", pw, false)
+	b := e.browser()
+	b.origin = "http://127.0.0.1:1"
+	if r := b.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": pw}); r.status != 403 {
+		t.Fatalf("origin with another port: %d %s", r.status, r.raw)
+	}
+	b.origin = strings.Replace(e.srv.URL, "http://", "https://", 1)
+	if r := b.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": pw}); r.status != 403 {
+		t.Fatalf("https origin on a plain HTTP request: %d %s", r.status, r.raw)
+	}
+}

@@ -47,23 +47,28 @@ func (s *server) patchMe(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	u := a.user
+	var name, locale string
 	if req.DisplayName != nil {
-		name, ok := checkName(*req.DisplayName, maxDisplayNameLen)
-		if !ok {
+		var ok bool
+		if name, ok = checkName(*req.DisplayName, maxDisplayNameLen); !ok {
 			invalidInput(w, "invalid display name")
 			return
 		}
-		u.DisplayName = name
 	}
 	if req.Locale != nil {
-		if !locales[*req.Locale] {
+		if !identity.ValidLocale(*req.Locale) {
 			invalidInput(w, "unsupported locale")
 			return
 		}
-		u.Locale = *req.Locale
+		locale = *req.Locale
 	}
-	if err := s.deps.Identity.UpdateUser(ctx, u); err != nil {
+	// Only the profile columns: the session's user snapshot may be stale.
+	if err := s.deps.Identity.UpdateProfile(ctx, a.user.ID, name, locale); err != nil {
+		internalError(w, r, err)
+		return
+	}
+	u, err := s.deps.Identity.GetUser(ctx, a.user.ID)
+	if err != nil {
 		internalError(w, r, err)
 		return
 	}

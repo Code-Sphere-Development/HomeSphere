@@ -64,6 +64,8 @@ type App struct {
 	host     *plugins.Host
 	handler  http.Handler
 
+	shutdownHooks []func() // see OnShutdown
+
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -146,6 +148,12 @@ func (a *App) actorName(ctx context.Context, act policy.Actor) string {
 	return u.DisplayName
 }
 
+// OnShutdown registers fn to be called when the HTTP server begins to shut
+// down, for connections http.Server.Shutdown does not track (hijacked
+// ones such as WebSockets, Task 14): fn should tell them to close. Call it
+// before Run.
+func (a *App) OnShutdown(fn func()) { a.shutdownHooks = append(a.shutdownHooks, fn) }
+
 // Handler is the HTTP handler of the core.
 func (a *App) Handler() http.Handler { return a.handler }
 
@@ -182,6 +190,9 @@ func (a *App) Run(ctx context.Context) (err error) {
 	defer a.host.Stop()
 
 	srv := &http.Server{Handler: a.handler, ReadHeaderTimeout: 10 * time.Second}
+	for _, fn := range a.shutdownHooks {
+		srv.RegisterOnShutdown(fn)
+	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 	slog.Info("listening", "addr", ln.Addr().String(), "dev", a.cfg.Dev, "plugin_isolation", a.host.IsolationEnabled())
@@ -193,8 +204,13 @@ func (a *App) Run(ctx context.Context) (err error) {
 	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	if err := srv.Shutdown(shutCtx); err != nil {
+		// Requests still running after the grace period are cut off before
+		// the plugin host and the store go away under them.
+		_ = srv.Close()
+		if !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("app: http shutdown: %w", err)
+		}
 	}
 	return nil
 }

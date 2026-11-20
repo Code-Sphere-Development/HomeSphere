@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,8 +28,6 @@ const (
 	maxDisplayNameLen = 100
 	maxPasswordLen    = 1024
 )
-
-var locales = map[string]bool{"de": true, "en": true}
 
 func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, lifetime time.Duration) {
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", MaxAge: int(lifetime.Seconds()),
@@ -178,8 +177,28 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, u identity
 	return client, nil
 }
 
+// setupHostAllowed reports whether the first-run setup may be done through
+// requestHost: an IP literal, localhost, a .local name, or an origin listed
+// in allowed_origins. A DNS-rebinding page (attacker's name pointing at the
+// core) therefore cannot claim the admin account before its owner does.
+func setupHostAllowed(requestHost string, https bool, allowed []string) bool {
+	self := requestOrigin(requestHost, https)
+	if _, err := netip.ParseAddr(self.host); err == nil {
+		return true
+	}
+	if self.host == "localhost" || strings.HasSuffix(self.host, ".local") {
+		return true
+	}
+	return originListed(self, allowed)
+}
+
 func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	if !setupHostAllowed(r.Host, requestIsHTTPS(r), stringList(ctx, s.deps.Settings, SettingAllowedOrigins)) {
+		writeError(w, http.StatusForbidden, CodeHostNotAllowed,
+			"setup is only possible via the IP address (or localhost, or a .local name) of the server; open http://<ip address>:<port>/ instead")
+		return
+	}
 	var req struct {
 		Username    string `json:"username"`
 		Password    string `json:"password"`
@@ -210,7 +229,7 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 	if req.Locale == "" {
 		req.Locale = "de"
 	}
-	if !locales[req.Locale] {
+	if !identity.ValidLocale(req.Locale) {
 		invalidInput(w, "unsupported locale")
 		return
 	}

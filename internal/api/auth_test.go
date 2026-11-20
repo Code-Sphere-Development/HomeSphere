@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +114,8 @@ func TestSecureCookieBehindTrustedProxy(t *testing.T) {
 	if err := e.settings.Set(context.Background(), SettingTrustedProxies, []string{"127.0.0.0/8"}); err != nil {
 		t.Fatal(err)
 	}
+	// The browser is on the proxy's HTTPS origin now.
+	b.origin = strings.Replace(e.srv.URL, "http://", "https://", 1)
 	r = b.do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": pw}, hdr...)
 	if c := cookie(r, sessionCookie); c == nil || !c.Secure {
 		t.Fatalf("cookie not Secure behind trusted HTTPS proxy: %+v", c)
@@ -454,5 +457,79 @@ func TestInternalErrorNotLeaked(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(string(r.raw)), "sql") {
 		t.Fatalf("internal error text leaked: %s", r.raw)
+	}
+}
+
+// TestPatchMeCannotUndoDemotion: a PATCH /me that was authenticated before
+// an admin demoted and disabled the user must not write the stale
+// is_admin/disabled flags of its session snapshot back.
+func TestPatchMeCannotUndoDemotion(t *testing.T) {
+	t.Parallel()
+	e, _ := newEnv(t)
+	e.user("admin", pw, true)
+	anna := e.user("anna", pw, true)
+	ctx := context.Background()
+	stale := anna // what authenticate loaded before the demotion
+	anna.IsAdmin, anna.Disabled = false, true
+	if err := e.ids.UpdateUser(ctx, anna); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{deps: Deps{Identity: e.ids, Settings: e.settings}}
+	req := httptest.NewRequest("PATCH", "/api/v1/me", strings.NewReader(`{"display_name":"Anna"}`))
+	req = req.WithContext(context.WithValue(req.Context(), ctxAuth, &authInfo{actor: userActor(stale), user: stale}))
+	rec := httptest.NewRecorder()
+	s.patchMe(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("patch: %d %s", rec.Code, rec.Body)
+	}
+	got, _ := e.ids.GetUser(ctx, anna.ID)
+	if got.IsAdmin || !got.Disabled || got.DisplayName != "Anna" {
+		t.Fatalf("after PATCH /me: %+v", got)
+	}
+}
+
+// TestSetupOnlyViaLocalHost: against DNS rebinding, the first-run setup is
+// only accepted on an IP literal, localhost, a .local name or an origin
+// listed in allowed_origins.
+func TestSetupOnlyViaLocalHost(t *testing.T) {
+	t.Parallel()
+	e, _ := newEnv(t)
+	setupAs := func(host string) result {
+		t.Helper()
+		body := strings.NewReader(`{"username":"collin","password":"` + pw + `"}`)
+		req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/auth/setup", body)
+		req.Host = host
+		req.Header.Set("Origin", "http://"+host)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		out := result{status: resp.StatusCode, resp: resp}
+		_ = json.NewDecoder(resp.Body).Decode(&out.body)
+		return out
+	}
+	r := setupAs("rebind.evil.example")
+	if r.status != http.StatusForbidden || r.errCode() != "host_not_allowed" {
+		t.Fatalf("foreign host: %d %v", r.status, r.body)
+	}
+	if req, _ := e.ids.SetupRequired(context.Background()); !req {
+		t.Fatal("setup happened through a foreign host")
+	}
+	for _, h := range []string{"localhost:8080", "smarthome.local", "[::1]:8080"} {
+		if !setupHostAllowed(h, false, nil) {
+			t.Errorf("%s refused", h)
+		}
+	}
+	for _, h := range []string{"home.example.org", "local", "evil.localhost.example", "smarthome.local.evil.example"} {
+		if setupHostAllowed(h, false, nil) {
+			t.Errorf("%s accepted", h)
+		}
+	}
+	if err := e.settings.Set(context.Background(), SettingAllowedOrigins, []string{"http://home.example.org:8080"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := setupAs("home.example.org:8080"); r.status != http.StatusCreated {
+		t.Fatalf("listed origin: %d %v", r.status, r.body)
 	}
 }

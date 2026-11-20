@@ -254,6 +254,33 @@ func (s *Service) UpdateUser(ctx context.Context, u User) error {
 	return nil
 }
 
+// Locales a user can choose.
+var locales = map[string]bool{"de": true, "en": true}
+
+// ValidLocale reports whether l is a supported locale.
+func ValidLocale(l string) bool { return locales[l] }
+
+// UpdateProfile changes what a user may change about themselves: display
+// name and locale. An empty value keeps the stored one; a non-empty locale
+// must be valid (ErrInvalidInput). It writes no other column, so it cannot
+// undo an administrator's concurrent change of admin or disabled flags,
+// and it publishes nothing (no access depends on it).
+func (s *Service) UpdateProfile(ctx context.Context, userID, displayName, locale string) error {
+	displayName = strings.TrimSpace(displayName)
+	if locale != "" && !ValidLocale(locale) {
+		return ErrInvalidInput
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET display_name = COALESCE(NULLIF(?, ''), display_name),
+		locale = COALESCE(NULLIF(?, ''), locale) WHERE id = ?`, displayName, locale, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // DeleteUser removes a user (role memberships cascade). Deleting the last
 // active admin fails with ErrLastAdmin.
 func (s *Service) DeleteUser(ctx context.Context, id string) error {
