@@ -1,4 +1,4 @@
-.PHONY: test test-linux build proto web lint
+.PHONY: test test-linux build proto web web-test lint
 
 test:
 	go test ./...
@@ -23,8 +23,15 @@ proto:
 	go run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION) lint
 	go run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION) generate
 
+# Builds the frontend and stages it for //go:embed (internal/web/dist/app, git-ignored;
+# without it the binary serves a placeholder page).
 web:
 	cd web && npm ci && npm run build
+	rm -rf internal/web/dist/app
+	cp -R web/build internal/web/dist/app
+
+web-test:
+	cd web && npm ci && npm test && npm run check
 
 lint:
 	go vet ./...

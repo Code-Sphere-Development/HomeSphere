@@ -1,0 +1,128 @@
+import { writable } from 'svelte/store';
+import { API_BASE } from './api';
+
+export interface CapState {
+  capability_id: string;
+  device_id: string;
+  availability: string;
+  reported: unknown;
+  desired: unknown;
+  pending: boolean;
+}
+
+const MIN_DELAY = 1000;
+const MAX_DELAY = 30000;
+
+/** Reconnect delay after `attempt` consecutive failures: 1 s doubling up to 30 s. */
+export function nextDelay(attempt: number): number {
+  return Math.min(MAX_DELAY, MIN_DELAY * 2 ** attempt);
+}
+
+export interface WsOptions {
+  url?: string;
+  WebSocketImpl?: typeof WebSocket;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (h: unknown) => void;
+}
+
+function defaultUrl(): string {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${scheme}://${location.host}${API_BASE}/ws`;
+}
+
+export function createWsClient(opts: WsOptions = {}) {
+  const states = writable(new Map<string, CapState>());
+  const accessListeners = new Set<() => void>();
+  const wanted = new Set<string>();
+  const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = opts.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  let socket: WebSocket | null = null;
+  let timer: unknown = null;
+  let attempt = 0;
+  let running = false;
+  let nextId = 1;
+
+  function send(msg: Record<string, unknown>) {
+    if (socket && socket.readyState === 1) socket.send(JSON.stringify({ id: nextId++, ...msg }));
+  }
+
+  function onMessage(raw: string) {
+    let m: { type?: string } & Partial<CapState>;
+    try {
+      m = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (m.type === 'state' && typeof m.capability_id === 'string') {
+      const cap = m as CapState;
+      states.update((s) => new Map(s).set(cap.capability_id, cap));
+    } else if (m.type === 'access_changed') {
+      // The user's rights changed: what was visible may not be any more.
+      states.set(new Map());
+      accessListeners.forEach((cb) => cb());
+    }
+  }
+
+  function open() {
+    const Impl = opts.WebSocketImpl ?? WebSocket;
+    const s = new Impl(opts.url ?? defaultUrl());
+    socket = s;
+    s.onopen = () => {
+      attempt = 0;
+      if (wanted.size > 0) send({ type: 'subscribe', capability_ids: [...wanted] });
+    };
+    s.onmessage = (e) => onMessage(String(e.data));
+    s.onclose = () => {
+      if (socket !== s) return;
+      socket = null;
+      if (!running) return;
+      timer = setTimer(() => {
+        timer = null;
+        if (running) open();
+      }, nextDelay(attempt++));
+    };
+  }
+
+  return {
+    states: { subscribe: states.subscribe },
+    connect() {
+      if (running) return;
+      running = true;
+      open();
+    },
+    disconnect() {
+      running = false;
+      if (timer !== null) clearTimer(timer);
+      timer = null;
+      const s = socket;
+      socket = null;
+      s?.close();
+    },
+    subscribe(ids: string[]) {
+      ids.forEach((id) => wanted.add(id));
+      send({ type: 'subscribe', capability_ids: ids });
+    },
+    unsubscribe(ids: string[]) {
+      ids.forEach((id) => wanted.delete(id));
+      states.update((s) => {
+        const n = new Map(s);
+        ids.forEach((id) => n.delete(id));
+        return n;
+      });
+      send({ type: 'unsubscribe', capability_ids: ids });
+    },
+    onAccessChanged(cb: () => void): () => void {
+      accessListeners.add(cb);
+      return () => accessListeners.delete(cb);
+    }
+  };
+}
+
+/** The shared client of the app. */
+const client = createWsClient();
+export const states = client.states;
+export const connect = client.connect;
+export const disconnect = client.disconnect;
+export const subscribe = client.subscribe;
+export const unsubscribe = client.unsubscribe;
+export const onAccessChanged = client.onAccessChanged;

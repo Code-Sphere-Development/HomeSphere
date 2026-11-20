@@ -1,0 +1,71 @@
+{
+  "common": {
+    "app_name": "Smarthome",
+    "language": "Language",
+    "loading": "Loading …",
+    "username": "Username",
+    "password": "Password",
+    "display_name": "Display name",
+    "logout": "Sign out",
+    "working": "Please wait …"
+  },
+  "login": {
+    "title": "Sign in",
+    "intro": "Sign in with your username and password.",
+    "submit": "Sign in"
+  },
+  "setup": {
+    "title": "Setup",
+    "intro": "Welcome! Create the first administrator account. Setup is only possible via the server's IP address.",
+    "password_hint": "Choose a long, unique password.",
+    "submit": "Create account"
+  },
+  "mfa": {
+    "title": "Two-factor sign-in",
+    "intro": "Enter the 6-digit code from your authenticator app.",
+    "code": "Code",
+    "recovery_code": "Recovery code",
+    "use_recovery": "Use a recovery code",
+    "use_code": "Use the code from the app",
+    "submit": "Confirm"
+  },
+  "enroll": {
+    "title": "Set up two-factor authentication",
+    "intro": "Two-factor authentication is required for your account. Set it up now.",
+    "scan": "Scan the QR code with your authenticator app.",
+    "qr_alt": "QR code for setting up the authenticator app",
+    "manual": "Or enter this key manually:",
+    "code": "Code from the app",
+    "confirm": "Confirm",
+    "recovery_title": "Recovery codes",
+    "recovery_intro": "Keep these codes safe. Each code works once and is never shown again.",
+    "recovery_saved": "I have saved the codes",
+    "continue": "Continue"
+  },
+  "invite": {
+    "title": "Accept invitation",
+    "intro": "You have been invited. Create your account.",
+    "invalid": "This invitation is invalid, expired or has already been used.",
+    "require_2fa": "After signing in you must set up two-factor authentication.",
+    "submit": "Create account",
+    "to_login": "Go to sign-in"
+  },
+  "home": {
+    "welcome": "Welcome, {name}!"
+  },
+  "errors": {
+    "unknown": "Something went wrong. Please try again.",
+    "network": "No connection to the server.",
+    "unauthenticated": "Please sign in.",
+    "invalid_credentials": "Username, password or code is wrong.",
+    "account_locked": "The account is temporarily locked after too many failed attempts. Please try again later.",
+    "rate_limited": "Too many attempts. Please wait a moment and try again.",
+    "host_not_allowed": "Setup is only possible via the server's IP address (e.g. http://192.168.1.10:8080/), not via a name.",
+    "invite_invalid": "This invitation is invalid, expired or has already been used.",
+    "conflict": "Not possible: the username is taken or the action was already done.",
+    "invalid_input": "The input is invalid. Please check username and password (minimum length).",
+    "forbidden": "You do not have permission for this.",
+    "totp_required": "Two-factor sign-in is still pending.",
+    "totp_enrollment_required": "Two-factor authentication must be set up first."
+  }
+}

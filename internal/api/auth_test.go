@@ -206,9 +206,24 @@ func TestNotFoundAndPing(t *testing.T) {
 	if r := b.do("GET", "/api/v1/ping", nil); r.status != 200 || r.body["ok"] != true {
 		t.Fatalf("ping: %d %s", r.status, r.raw)
 	}
+	// Non-API paths belong to the SPA (public, no data): index or placeholder.
 	r := b.do("GET", "/somewhere", nil)
-	if r.status != 404 || strings.HasPrefix(r.header.Get("Content-Type"), "application/json") {
+	if r.status != 200 || !strings.HasPrefix(r.header.Get("Content-Type"), "text/html") {
 		t.Fatalf("non-API path: %d %s %s", r.status, r.header.Get("Content-Type"), r.raw)
+	}
+	if csp := r.header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") ||
+		!strings.Contains(csp, "script-src 'self'") {
+		t.Fatalf("SPA CSP: %q", csp)
+	}
+	// Only /api/v1 is the API: other /api/ paths are plain 404s, never the SPA.
+	if r := b.do("GET", "/api/other", nil); r.status != 404 || strings.HasPrefix(r.header.Get("Content-Type"), "text/html") {
+		t.Fatalf("/api/other: %d %s", r.status, r.header.Get("Content-Type"))
+	}
+	if r := b.do("GET", "/_app/immutable/missing.js", nil); r.status != 404 {
+		t.Fatalf("missing asset: %d", r.status)
+	}
+	if r := b.do("GET", "/manifest.webmanifest", nil); r.status != 200 && r.status != 404 {
+		t.Fatalf("manifest: %d", r.status)
 	}
 	b.login("anna", pw)
 	if r := b.do("GET", "/api/v1/nope", nil); r.status != 404 || r.errCode() != "not_found" {

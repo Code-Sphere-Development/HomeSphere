@@ -26,6 +26,7 @@ import (
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 	"smarthome/internal/settings"
+	"smarthome/internal/web"
 )
 
 // Settings keys of the api package.
@@ -172,8 +173,8 @@ func (srv *Server) CloseWebSockets() { srv.s.ws.closeAll() }
 // not ended.
 func (srv *Server) OpenWebSockets() int { return srv.s.ws.count() }
 
-// NewServer returns the HTTP handler of the core: /api/v1 and /metrics.
-// Other paths are left to the web UI (Task 19) and answer 404 for now.
+// NewServer returns the HTTP handler of the core: /api/v1, /metrics and the
+// embedded web UI for all other paths.
 func NewServer(deps Deps) *Server {
 	if deps.NewTimer == nil {
 		deps.NewTimer = func(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }
@@ -187,8 +188,15 @@ func NewServer(deps Deps) *Server {
 	root.Use(realIP(deps.Settings, insecure), securityHeaders, originCheck(deps.Settings))
 	root.Mount("/api/v1", s.apiRouter())
 	root.With(s.authenticate).Get("/metrics", s.metrics)
-	root.NotFound(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "404 page not found", http.StatusNotFound)
+	// Everything else is the web UI (static, public: it holds no data),
+	// except unknown /api/ paths, which stay plain 404s.
+	spa := web.Handler()
+	root.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			http.Error(w, "404 page not found", http.StatusNotFound)
+			return
+		}
+		spa.ServeHTTP(w, r)
 	})
 	return &Server{Handler: root, s: s}
 }

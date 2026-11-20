@@ -4,3 +4,4 @@
 /bin/
 /plugins/simulator/plugin-simulator
 /plugins/hass/plugin-hass
+/internal/web/dist/app/

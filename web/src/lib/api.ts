@@ -1,0 +1,42 @@
+/** An error answered by the core ({"error":{"code","message"}}) or a failed request. */
+export class ApiError extends Error {
+  constructor(
+    public readonly code: string,
+    public readonly status: number,
+    message?: string
+  ) {
+    super(message ?? code);
+    this.name = 'ApiError';
+  }
+}
+
+export const API_BASE = '/api/v1';
+
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const init: RequestInit = { method, credentials: 'same-origin', headers };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body);
+  }
+  let res: Response;
+  try {
+    res = await fetch(API_BASE + path, init);
+  } catch {
+    throw new ApiError('network', 0);
+  }
+  if (!res.ok) {
+    let code = 'unknown';
+    let message: string | undefined;
+    try {
+      const e = (await res.json())?.error;
+      if (typeof e?.code === 'string') code = e.code;
+      if (typeof e?.message === 'string') message = e.message;
+    } catch {
+      // not a JSON error body (e.g. from a proxy)
+    }
+    throw new ApiError(code, res.status, message);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}

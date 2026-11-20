@@ -1,0 +1,71 @@
+{
+  "common": {
+    "app_name": "Smarthome",
+    "language": "Sprache",
+    "loading": "Wird geladen …",
+    "username": "Benutzername",
+    "password": "Passwort",
+    "display_name": "Anzeigename",
+    "logout": "Abmelden",
+    "working": "Bitte warten …"
+  },
+  "login": {
+    "title": "Anmelden",
+    "intro": "Melde dich mit deinem Benutzernamen und Passwort an.",
+    "submit": "Anmelden"
+  },
+  "setup": {
+    "title": "Einrichtung",
+    "intro": "Willkommen! Lege das erste Administratorkonto an. Die Einrichtung ist nur über die IP-Adresse des Servers möglich.",
+    "password_hint": "Wähle ein langes, einmaliges Passwort.",
+    "submit": "Konto anlegen"
+  },
+  "mfa": {
+    "title": "Zwei-Faktor-Anmeldung",
+    "intro": "Gib den 6-stelligen Code aus deiner Authenticator-App ein.",
+    "code": "Code",
+    "recovery_code": "Wiederherstellungscode",
+    "use_recovery": "Wiederherstellungscode verwenden",
+    "use_code": "Code aus der App verwenden",
+    "submit": "Bestätigen"
+  },
+  "enroll": {
+    "title": "Zwei-Faktor-Anmeldung einrichten",
+    "intro": "Für dein Konto ist die Zwei-Faktor-Anmeldung vorgeschrieben. Richte sie jetzt ein.",
+    "scan": "Scanne den QR-Code mit deiner Authenticator-App.",
+    "qr_alt": "QR-Code zur Einrichtung der Authenticator-App",
+    "manual": "Oder gib diesen Schlüssel manuell ein:",
+    "code": "Code aus der App",
+    "confirm": "Bestätigen",
+    "recovery_title": "Wiederherstellungscodes",
+    "recovery_intro": "Bewahre diese Codes sicher auf. Jeder Code funktioniert einmal und wird nie wieder angezeigt.",
+    "recovery_saved": "Ich habe die Codes gesichert",
+    "continue": "Weiter"
+  },
+  "invite": {
+    "title": "Einladung annehmen",
+    "intro": "Du wurdest eingeladen. Lege dein Konto an.",
+    "invalid": "Diese Einladung ist ungültig, abgelaufen oder wurde bereits verwendet.",
+    "require_2fa": "Nach der Anmeldung musst du die Zwei-Faktor-Anmeldung einrichten.",
+    "submit": "Konto anlegen",
+    "to_login": "Zur Anmeldung"
+  },
+  "home": {
+    "welcome": "Willkommen, {name}!"
+  },
+  "errors": {
+    "unknown": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
+    "network": "Keine Verbindung zum Server.",
+    "unauthenticated": "Bitte melde dich an.",
+    "invalid_credentials": "Benutzername oder Passwort bzw. Code ist falsch.",
+    "account_locked": "Das Konto ist nach zu vielen Fehlversuchen vorübergehend gesperrt. Bitte versuche es später erneut.",
+    "rate_limited": "Zu viele Versuche. Bitte warte einen Moment und versuche es dann erneut.",
+    "host_not_allowed": "Die Einrichtung ist nur über die IP-Adresse des Servers möglich (z. B. http://192.168.1.10:8080/), nicht über einen Namen.",
+    "invite_invalid": "Diese Einladung ist ungültig, abgelaufen oder wurde bereits verwendet.",
+    "conflict": "Das ist nicht möglich: Der Benutzername ist vergeben oder die Aktion wurde bereits ausgeführt.",
+    "invalid_input": "Die Eingabe ist ungültig. Bitte prüfe Benutzername und Passwort (Mindestlänge).",
+    "forbidden": "Dafür fehlt die Berechtigung.",
+    "totp_required": "Die Zwei-Faktor-Anmeldung ist noch offen.",
+    "totp_enrollment_required": "Die Zwei-Faktor-Anmeldung muss zuerst eingerichtet werden."
+  }
+}
