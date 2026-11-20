@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"time"
 
 	"smarthome/internal/policy"
 )
@@ -31,12 +32,17 @@ func visibleState(id string, g groupGraph, levels map[string]policy.Level, state
 	memo[id] = groupVis{} // cycles are rejected on write; guard anyway
 	var rep groupReport
 	anyAvail, anyUnknown := false, false
+	var reportedAt *time.Time
 	for _, m := range g.members[id] {
 		st, ok := visibleState(m, g, levels, states, memo)
 		if !ok {
 			continue
 		}
 		rep.MemberCount++
+		if st.ReportedAt != nil && (reportedAt == nil || st.ReportedAt.After(*reportedAt)) {
+			t := *st.ReportedAt
+			reportedAt = &t
+		}
 		switch st.Availability {
 		case AvailAvailable:
 			anyAvail = true
@@ -50,6 +56,9 @@ func visibleState(id string, g groupGraph, levels map[string]policy.Level, state
 	}
 	rep.On = rep.OnCount > 0
 	st := states[id]
+	// The latest report of a visible member: the stored time also moves
+	// when a hidden member reports.
+	st.ReportedAt = reportedAt
 	switch {
 	case anyAvail:
 		st.Availability = AvailAvailable

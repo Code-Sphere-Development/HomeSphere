@@ -276,9 +276,17 @@ func TestGroupStateHidesInvisibleMembers(t *testing.T) {
 
 	ws := b.ws()
 	ws.subscribe(1, gcap)
-	// The hidden member changes: nothing reaches the user.
-	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "safe.l", devices.AvailAvailable, json.RawMessage(`{"on":false}`), time.Now()); err != nil {
-		t.Fatal(err)
+	// The hidden member changes, as the first change after subscribing and
+	// again: nothing reaches the user.
+	for _, rep := range []string{`{"on":false}`, `{"on":true}`} {
+		if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "safe.l", devices.AvailAvailable, json.RawMessage(rep), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if msgs := ws.collect(300 * time.Millisecond); len(msgs) != 0 {
+			t.Fatalf("hidden member change visible: %v", msgs)
+		}
+		ws = b.ws() // collect closed the connection
+		ws.subscribe(1, gcap)
 	}
 	// The visible member turns on: the group as the user sees it.
 	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailAvailable, json.RawMessage(`{"on":true}`), time.Now()); err != nil {

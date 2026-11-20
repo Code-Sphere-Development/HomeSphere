@@ -467,11 +467,11 @@ func TestAdminDeviceManagement(t *testing.T) {
 	must(admin.do("DELETE", "/api/v1/admin/areas/"+area["id"].(string), nil), 204)
 }
 
-// TestPartialGroupUpdateAudited: a multi-step change failing part-way
-// audits what was applied.
-func TestPartialGroupUpdateAudited(t *testing.T) {
+// TestGroupUpdateAtomic: an invalid part of a group change (here the
+// members) applies nothing and audits nothing.
+func TestGroupUpdateAtomic(t *testing.T) {
 	e := newEnv(t)
-	admin, adminID := e.signedIn("admin", true)
+	admin, _ := e.signedIn("admin", true)
 	_, c := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight))
 	g, err := e.devices.CreateGroup(context.Background(), "Alt", "", "", []string{c["lamp.l"]})
 	if err != nil {
@@ -481,14 +481,16 @@ func TestPartialGroupUpdateAudited(t *testing.T) {
 	if r.status != 400 {
 		t.Fatalf("invalid members: %d %s", r.status, r.raw)
 	}
+	if d, _ := e.devices.GetDevice(context.Background(), g.ID); d.Name != "Alt" {
+		t.Fatalf("name applied despite invalid members: %s", d.Name)
+	}
 	for _, en := range e.auditEntries() {
-		if en.Action == "group.update" && en.ActorID == adminID {
-			d := string(en.Details.(json.RawMessage))
-			if en.Result != "partial" || !strings.Contains(d, `"name":"Neu"`) || !strings.Contains(d, `"failed":"member_ids"`) {
-				t.Fatalf("partial entry %s %s", en.Result, d)
-			}
-			return
+		if en.Action == "group.update" {
+			t.Fatalf("failed change audited: %+v", en)
 		}
 	}
-	t.Fatal("partial group update not audited")
+	r = admin.do("PATCH", "/api/v1/admin/groups/"+g.ID, map[string]any{"name": "Neu", "display_type": "light"})
+	if r.status != 200 || r.body["name"] != "Neu" || r.body["display_override"] != "light" {
+		t.Fatalf("valid change: %d %s", r.status, r.raw)
+	}
 }

@@ -570,11 +570,20 @@ func (c *wsConn) handleRequest(raw []byte) {
 	switch req.Type {
 	case "subscribe":
 		for _, capID := range req.CapabilityIDs {
-			if _, ok := c.visible[capID]; ok {
-				c.subs[capID] = true
-			} else {
+			v, ok := c.visible[capID]
+			if !ok {
 				rejected++
+				continue
 			}
+			if v.isGroup && !c.subs[capID] {
+				// The group as the actor sees it now: later messages are
+				// sent only when this changes, so a hidden member's change
+				// never shows, not even as the first message.
+				if msg, ok := c.groupMessage(capID, v.deviceID); ok {
+					c.lastGroup[capID] = string(msg)
+				}
+			}
+			c.subs[capID] = true
 		}
 	case "unsubscribe":
 		for _, capID := range req.CapabilityIDs {
@@ -631,9 +640,19 @@ func (c *wsConn) stateMessage(p wsPending) ([]byte, bool) {
 	if !p.group {
 		return encodeState(p.ev), true
 	}
+	msg, ok := c.groupMessage(p.ev.CapabilityID, p.ev.DeviceID)
+	if !ok || c.lastGroup[p.ev.CapabilityID] == string(msg) {
+		return nil, false
+	}
+	return msg, true
+}
+
+// groupMessage encodes the state of a group as the connection's actor sees
+// it; ok is false if the actor sees no member (or on error).
+func (c *wsConn) groupMessage(capID, deviceID string) ([]byte, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	st, visible, err := c.s.deps.Devices.GroupStateFor(ctx, c.actor, p.ev.CapabilityID)
+	st, visible, err := c.s.deps.Devices.GroupStateFor(ctx, c.actor, capID)
 	if err != nil {
 		if !errors.Is(err, devices.ErrNotFound) {
 			slog.Error("api: websocket group state failed", "err", err)
@@ -643,12 +662,7 @@ func (c *wsConn) stateMessage(p wsPending) ([]byte, bool) {
 	if !visible {
 		return nil, false
 	}
-	p.ev.State = st
-	msg := encodeState(p.ev)
-	if c.lastGroup[p.ev.CapabilityID] == string(msg) {
-		return nil, false
-	}
-	return msg, true
+	return encodeState(devices.StateEvent{CapabilityID: capID, DeviceID: deviceID, State: st}), true
 }
 
 // sent records that the message of p went to the writer.
