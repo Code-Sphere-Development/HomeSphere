@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -140,24 +141,29 @@ func TestParseUnlockArgsBothOrders(t *testing.T) {
 
 func TestParseOfflineArgsAnyOrder(t *testing.T) {
 	for _, args := range [][]string{
-		{"--data-dir", "/srv/data", "--dry-run", "/tmp/cfg"},
-		{"/tmp/cfg", "--dry-run", "--data-dir", "/srv/data"},
-		{"--dry-run", "/tmp/cfg", "--data-dir=/srv/data"},
+		{"--data-dir", "/srv/data", "--dry-run", "--plugin-dir", "/p1", "/tmp/cfg", "--plugin-dir=/p2"},
+		{"/tmp/cfg", "--dry-run", "--plugin-dir", "/p1", "--data-dir", "/srv/data", "--plugin-dir", "/p2"},
+		{"--dry-run", "--plugin-dir=/p1", "--plugin-dir=/p2", "/tmp/cfg", "--data-dir=/srv/data"},
 	} {
-		dir, arg, dry, err := parseOfflineArgs("import", args, true)
-		if err != nil || dir != "/srv/data" || arg != "/tmp/cfg" || !dry {
-			t.Errorf("%v: %q %q %v %v", args, dir, arg, dry, err)
+		o, err := parseOfflineArgs("import", args, true, true)
+		if err != nil || o.dataDir != "/srv/data" || o.arg != "/tmp/cfg" || !o.dryRun || fmt.Sprint(o.pluginDirs) != "[/p1 /p2]" {
+			t.Errorf("%v: %+v %v", args, o, err)
 		}
 	}
-	if dir, arg, dry, err := parseOfflineArgs("export", []string{"/tmp/out"}, false); err != nil || dir != "./data" || arg != "/tmp/out" || dry {
-		t.Errorf("defaults: %q %q %v %v", dir, arg, dry, err)
+	o, err := parseOfflineArgs("export", []string{"/tmp/out"}, false, true)
+	wantPlugins, _ := filepath.Abs("./plugins")
+	if err != nil || o.dataDir != "./data" || o.arg != "/tmp/out" || o.dryRun || fmt.Sprint(o.pluginDirs) != "["+wantPlugins+"]" {
+		t.Errorf("defaults: %+v %v", o, err)
 	}
 	for _, args := range [][]string{{}, {"a", "b"}, {"--nope", "a"}} {
-		if _, _, _, err := parseOfflineArgs("import", args, true); err == nil {
+		if _, err := parseOfflineArgs("import", args, true, true); err == nil {
 			t.Errorf("%v accepted", args)
 		}
 	}
-	if _, _, _, err := parseOfflineArgs("export", []string{"--dry-run", "/tmp/out"}, false); err == nil {
+	if _, err := parseOfflineArgs("export", []string{"--dry-run", "/tmp/out"}, false, true); err == nil {
 		t.Error("--dry-run accepted by export")
+	}
+	if _, err := parseOfflineArgs("restore", []string{"--plugin-dir", "/p", "/tmp/x.db"}, false, false); err == nil {
+		t.Error("--plugin-dir accepted by restore")
 	}
 }

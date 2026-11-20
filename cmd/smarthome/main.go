@@ -70,8 +70,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: smarthome serve [--data-dir DIR] [--listen ADDR] [--plugin-dir DIR]... [--dev]")
 	fmt.Fprintln(os.Stderr, "       smarthome unlock [--data-dir DIR] USERNAME (lift an account lock, e.g. of the last admin)")
 	fmt.Fprintln(os.Stderr, "       smarthome restore [--data-dir DIR] FILE (check a backup and restore it at the next start)")
-	fmt.Fprintln(os.Stderr, "       smarthome export [--data-dir DIR] DIR (write the configuration as YAML, without secrets)")
-	fmt.Fprintln(os.Stderr, "       smarthome import [--data-dir DIR] [--dry-run] DIR (apply exported YAML; stop the server first)")
+	fmt.Fprintln(os.Stderr, "       smarthome export [--data-dir DIR] [--plugin-dir DIR]... DIR (write the configuration as YAML, without secrets)")
+	fmt.Fprintln(os.Stderr, "       smarthome import [--data-dir DIR] [--plugin-dir DIR]... [--dry-run] DIR (apply exported YAML; stop the server first)")
 	fmt.Fprintln(os.Stderr, "       smarthome launcher (started by serve; not for direct use)")
 }
 
@@ -98,14 +98,23 @@ func unlock(args []string) error {
 // parseUnlockArgs reads "[--data-dir DIR] USERNAME" with the flag before
 // or after the username.
 func parseUnlockArgs(args []string) (dataDir, username string, err error) {
-	dataDir, username, _, err = parseOfflineArgs("unlock", args, false)
-	return dataDir, username, err
+	o, err := parseOfflineArgs("unlock", args, false, false)
+	return o.dataDir, o.arg, err
 }
 
-// parseOfflineArgs reads "[--data-dir DIR] [--dry-run] ARG" of an offline
-// command, flags before or after the argument (the flag package stops at
-// the first non-flag); --dry-run only if allowDryRun.
-func parseOfflineArgs(cmd string, args []string, allowDryRun bool) (dataDir, arg string, dryRun bool, err error) {
+// offlineArgs are the arguments of an offline command.
+type offlineArgs struct {
+	dataDir    string
+	arg        string
+	dryRun     bool
+	pluginDirs []string // absolute; ./plugins if none given
+}
+
+// parseOfflineArgs reads "[--data-dir DIR] [--plugin-dir DIR]... [--dry-run]
+// ARG" of an offline command, flags before or after the argument (the flag
+// package stops at the first non-flag); --dry-run only if allowDryRun,
+// --plugin-dir only if allowPluginDirs.
+func parseOfflineArgs(cmd string, args []string, allowDryRun, allowPluginDirs bool) (offlineArgs, error) {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	dir := fs.String("data-dir", "./data", "data directory")
@@ -113,20 +122,35 @@ func parseOfflineArgs(cmd string, args []string, allowDryRun bool) (dataDir, arg
 	if allowDryRun {
 		dry = fs.Bool("dry-run", false, "only show the changes")
 	}
+	var pluginDirs stringList
+	if allowPluginDirs {
+		fs.Var(&pluginDirs, "plugin-dir", "plugin directory, repeatable (default ./plugins)")
+	}
 	if err := fs.Parse(args); err != nil {
-		return "", "", false, err
+		return offlineArgs{}, err
 	}
 	if fs.NArg() == 0 {
-		return "", "", false, fmt.Errorf("%s: argument required", cmd)
+		return offlineArgs{}, fmt.Errorf("%s: argument required", cmd)
 	}
-	arg = fs.Arg(0)
+	o := offlineArgs{arg: fs.Arg(0)}
 	if err := fs.Parse(fs.Args()[1:]); err != nil {
-		return "", "", false, err
+		return offlineArgs{}, err
 	}
 	if fs.NArg() != 0 {
-		return "", "", false, fmt.Errorf("%s: exactly one argument required", cmd)
+		return offlineArgs{}, fmt.Errorf("%s: exactly one argument required", cmd)
 	}
-	return *dir, arg, dry != nil && *dry, nil
+	o.dataDir, o.dryRun = *dir, dry != nil && *dry
+	if allowPluginDirs {
+		if len(pluginDirs) == 0 {
+			pluginDirs = stringList{"./plugins"}
+		}
+		abs, err := pluginDirs.abs()
+		if err != nil {
+			return offlineArgs{}, err
+		}
+		o.pluginDirs = abs
+	}
+	return o, nil
 }
 
 // offlineLayout resolves the data directory of an offline command and
@@ -153,12 +177,13 @@ func offlineLayout(dataDir string, needDB bool) (paths.Layout, error) {
 // restore checks a backup file and stages it; the server applies it at
 // its next start (a running one keeps running until restarted).
 func restore(args []string) error {
-	dataDir, file, _, err := parseOfflineArgs("restore", args, false)
+	o, err := parseOfflineArgs("restore", args, false, false)
 	if err != nil {
 		usage()
 		return err
 	}
-	layout, err := offlineLayout(dataDir, false)
+	file := o.arg
+	layout, err := offlineLayout(o.dataDir, false)
 	if err != nil {
 		return err
 	}
@@ -172,16 +197,17 @@ func restore(args []string) error {
 
 // export writes the configuration as YAML files into a directory.
 func export(args []string) error {
-	dataDir, dir, _, err := parseOfflineArgs("export", args, false)
+	o, err := parseOfflineArgs("export", args, false, true)
 	if err != nil {
 		usage()
 		return err
 	}
-	layout, err := offlineLayout(dataDir, true)
+	dir := o.arg
+	layout, err := offlineLayout(o.dataDir, true)
 	if err != nil {
 		return err
 	}
-	if err := app.Export(context.Background(), layout, dir); err != nil {
+	if err := app.Export(context.Background(), layout, o.pluginDirs, dir); err != nil {
 		return err
 	}
 	fmt.Printf("configuration exported to %s\n", dir)
@@ -190,16 +216,17 @@ func export(args []string) error {
 
 // importConfig applies exported YAML files and prints the changes.
 func importConfig(args []string) error {
-	dataDir, dir, dryRun, err := parseOfflineArgs("import", args, true)
+	o, err := parseOfflineArgs("import", args, true, true)
 	if err != nil {
 		usage()
 		return err
 	}
-	layout, err := offlineLayout(dataDir, true)
+	dryRun := o.dryRun
+	layout, err := offlineLayout(o.dataDir, true)
 	if err != nil {
 		return err
 	}
-	changes, err := app.Import(context.Background(), layout, dir, dryRun)
+	changes, err := app.Import(context.Background(), layout, o.pluginDirs, o.arg, dryRun)
 	if err != nil {
 		return err
 	}

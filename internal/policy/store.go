@@ -42,6 +42,11 @@ func (s *Store) changed(what string) {
 	}
 }
 
+// ValidateGrant checks a grant's fields (subject, target kind, level,
+// validity window) like Create does, without looking anything up; errors
+// wrap ErrInvalid. For the configuration import.
+func ValidateGrant(g Grant) error { return validate(g) }
+
 func validate(g Grant) error {
 	if (g.UserID == "") == (g.RoleID == "") {
 		return fmt.Errorf("%w: exactly one of user and role required", ErrInvalid)

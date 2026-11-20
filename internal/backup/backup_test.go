@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"smarthome/internal/health"
 	"smarthome/internal/identity"
 	"smarthome/internal/paths"
+	"smarthome/internal/plugins"
 	"smarthome/internal/secrets"
 	"smarthome/internal/settings"
 	"smarthome/internal/store"
@@ -52,6 +54,37 @@ type fixture struct {
 	settings *settings.Service
 	clock    *clock
 	svc      *Service
+	box      *secrets.Box
+}
+
+// hassSchema is the configuration schema of the test "hass" plugin.
+const hassSchema = `{"type":"object","properties":{"url":{"type":"string"},"token":{"type":"string","format":"password"},
+"options":{"type":"object"}},"required":["url"],"additionalProperties":false}`
+
+// pluginDir writes the manifests of the test plugins hass (with a secret
+// field) and simulator (no schema) and returns their directory.
+func pluginDir(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	for id, schema := range map[string]string{"hass": hassSchema, "simulator": ""} {
+		dir := filepath.Join(root, id)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		m := fmt.Sprintf("id: %s\nname: {de: %s, en: %s}\nversion: 1.0.0\nprotocol: 1\nexecutable: bin\n", id, id, id)
+		if schema != "" {
+			m += "config_schema: schema.json\n"
+			if err := os.WriteFile(filepath.Join(dir, "schema.json"), []byte(schema), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, body := range map[string]string{"plugin.yaml": m, "bin": "#!/bin/sh\n"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return root
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -63,8 +96,13 @@ func newFixture(t *testing.T) *fixture {
 	db := openDB(t, l.DB())
 	st := newSettings(db)
 	c := &clock{t: time.Date(2026, 11, 20, 3, 30, 0, 0, time.UTC)}
-	svc := New(Config{DB: db, Layout: l, Settings: st, Now: c.now, Location: time.UTC})
-	return &fixture{t: t, layout: l, db: db, settings: st, clock: c, svc: svc}
+	box, err := secrets.LoadOrCreate(l.SecretKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codec := plugins.NewConfigCodec(plugins.Discover([]string{pluginDir(t)}), box)
+	svc := New(Config{DB: db, Layout: l, Settings: st, Plugins: codec, Now: c.now, Location: time.UTC})
+	return &fixture{t: t, layout: l, db: db, settings: st, clock: c, svc: svc, box: box}
 }
 
 func openDB(t *testing.T, path string) *store.DB {
@@ -441,15 +479,35 @@ func TestScheduleSettingsValidated(t *testing.T) {
 			t.Errorf("%s=%s: %v", key, bad, err)
 		}
 	}
+	missing, _ := json.Marshal(filepath.Join(t.TempDir(), "not-mounted"))
+	notDir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	notDirJSON, _ := json.Marshal(notDir)
+	for key, bad := range map[string]string{
+		SettingTargetDir:       string(missing),
+		SettingTargetDir + " ": string(notDirJSON),
+	} {
+		key = strings.TrimSpace(key)
+		if err := f.settings.SetJSON(ctx, key, []byte(bad)); !errors.Is(err, settings.ErrInvalidValue) {
+			t.Errorf("%s=%s: %v", key, bad, err)
+		}
+	}
 	for key, good := range map[string]string{
 		SettingSchedule:  `""`,
 		SettingKeep:      `1`,
-		SettingTargetDir: `"/mnt/nas"`,
+		SettingTargetDir: string(mustJSONString(t.TempDir())),
 	} {
 		if err := f.settings.SetJSON(ctx, key, []byte(good)); err != nil {
 			t.Errorf("%s=%s: %v", key, good, err)
 		}
 	}
+}
+
+func mustJSONString(s string) []byte {
+	b, _ := json.Marshal(s)
+	return b
 }
 
 func problemKinds(ps []health.Problem) []string {
@@ -612,5 +670,39 @@ func TestSecretsUnreadableDetected(t *testing.T) {
 	f.svc.SetSecretsUnreadable(n)
 	if got := problemKinds(f.svc.Problems(ctx)); fmt.Sprint(got) != "[secrets_unreadable/problem]" {
 		t.Fatalf("problems %v", got)
+	}
+}
+
+func TestManualBackupCopiedToTarget(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	target := t.TempDir()
+	if err := f.settings.SetJSON(ctx, SettingTargetDir, mustJSONString(target)); err != nil {
+		t.Fatal(err)
+	}
+	info, err := f.svc.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(target, info.Name)); err != nil {
+		t.Fatalf("manual backup not copied: %v", err)
+	}
+}
+
+func TestConstraintErrorsByCode(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.db.Exec(`CREATE TEMP TRIGGER no_areas BEFORE INSERT ON areas BEGIN SELECT RAISE(ABORT, 'nope'); END`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.db.Exec(`INSERT INTO areas (id, name, created_at) VALUES ('a', 'A', '')`)
+	if err == nil || !isConstraint(err) {
+		t.Fatalf("trigger abort not a constraint error: %v", err)
+	}
+	_, err = f.db.Exec(`INSERT INTO roles (id, name, created_at) VALUES ('r1', 'X', ''), ('r2', 'X', '')`)
+	if !isConstraint(err) {
+		t.Fatalf("unique violation: %v", err)
+	}
+	if _, err := f.db.Exec(`SELECT * FROM no_such_table`); isConstraint(err) {
+		t.Fatal("other error taken for a constraint")
 	}
 }

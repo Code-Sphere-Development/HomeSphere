@@ -142,19 +142,32 @@ func (s *Service) CreateUser(ctx context.Context, nu NewUser) (User, error) {
 	return s.GetUser(ctx, id)
 }
 
+// ValidateUserFields checks the fields every account needs: a username, a
+// known kind and a supported locale (also used by the configuration
+// import).
+func ValidateUserFields(username, kind, locale string) error {
+	if strings.TrimSpace(username) == "" {
+		return errors.New("identity: username required")
+	}
+	if kind != KindPerson && kind != KindService {
+		return fmt.Errorf("identity: invalid kind %q", kind)
+	}
+	if !ValidLocale(locale) {
+		return fmt.Errorf("identity: unsupported locale %q", locale)
+	}
+	return nil
+}
+
 // prepareUser validates nu, fills in defaults and hashes the password.
 func prepareUser(nu NewUser) (NewUser, string, error) {
-	if strings.TrimSpace(nu.Username) == "" {
-		return nu, "", errors.New("identity: username required")
-	}
 	if nu.Kind == "" {
 		nu.Kind = KindPerson
 	}
-	if nu.Kind != KindPerson && nu.Kind != KindService {
-		return nu, "", fmt.Errorf("identity: invalid kind %q", nu.Kind)
-	}
 	if nu.Locale == "" {
 		nu.Locale = "de"
+	}
+	if err := ValidateUserFields(nu.Username, nu.Kind, nu.Locale); err != nil {
+		return nu, "", err
 	}
 	if nu.DisplayName == "" {
 		nu.DisplayName = nu.Username

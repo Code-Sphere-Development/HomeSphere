@@ -265,3 +265,21 @@ func TestRecoveryKeyNeedsPassword(t *testing.T) {
 		t.Fatal("no rate limit")
 	}
 }
+
+func TestBackupTargetDirMustBeWritable(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.adminBrowser("admin")
+	r := admin.do("PATCH", "/api/v1/admin/settings", map[string]any{"backup_target_dir": filepath.Join(t.TempDir(), "not-mounted")})
+	if r.status != http.StatusBadRequest || r.errCode() != CodeInvalidInput {
+		t.Fatalf("missing dir: %d %s", r.status, r.raw)
+	}
+	target := t.TempDir()
+	if r := admin.do("PATCH", "/api/v1/admin/settings", map[string]any{"backup_target_dir": target}); r.status != http.StatusOK {
+		t.Fatalf("writable dir: %d %s", r.status, r.raw)
+	}
+	r = admin.do("POST", "/api/v1/admin/backups", nil)
+	name, _ := r.body["name"].(string)
+	if _, err := os.Stat(filepath.Join(target, name)); err != nil {
+		t.Fatalf("manual backup not copied to the target: %v", err)
+	}
+}

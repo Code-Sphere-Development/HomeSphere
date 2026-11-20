@@ -191,7 +191,7 @@ func (s *Service) Export(ctx context.Context) (Bundle, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	c, err := load(ctx, tx, s.cfg.Settings)
+	c, err := load(ctx, tx, s.cfg.Settings, s.cfg.Plugins)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +257,9 @@ func decodeJSON(raw string) (any, error) {
 // load reads the configuration from q. st converts stored settings to
 // their input form (durations as "30m"); settings it does not know are
 // left out. Without st settings are exported as stored.
-func load(ctx context.Context, q querier, st *settings.Service) (*config, error) {
+// pc adds the secret fields of installed plugins (null) to their exported
+// configuration; without it only stored secrets are marked.
+func load(ctx context.Context, q querier, st *settings.Service, pc PluginConfigs) (*config, error) {
 	c := &config{Settings: map[string]any{}}
 	steps := []struct {
 		what string
@@ -265,7 +267,8 @@ func load(ctx context.Context, q querier, st *settings.Service) (*config, error)
 	}{
 		{"settings", func(ctx context.Context, q querier, c *config) error { return loadSettings(ctx, q, st, c) }},
 		{"roles", loadRoles}, {"areas", loadAreas}, {"devices", loadDevices}, {"users", loadUsers},
-		{"grants", loadGrants}, {"dashboards", loadDashboards}, {"plugins", loadPlugins},
+		{"grants", loadGrants}, {"dashboards", loadDashboards},
+		{"plugins", func(ctx context.Context, q querier, c *config) error { return loadPlugins(ctx, q, pc, c) }},
 	}
 	for _, step := range steps {
 		if err := step.fn(ctx, q, c); err != nil {
@@ -566,7 +569,7 @@ func loadDashboards(ctx context.Context, q querier, c *config) error {
 		WHERE resource_kind = 'dashboard' ORDER BY resource_id, COALESCE(role_id, ''), COALESCE(user_id, '')`)
 }
 
-func loadPlugins(ctx context.Context, q querier, c *config) error {
+func loadPlugins(ctx context.Context, q querier, pc PluginConfigs, c *config) error {
 	c.Plugins = []Plugin{}
 	return scanAll(ctx, q, func(r *sql.Rows) error {
 		var (
@@ -584,8 +587,16 @@ func loadPlugins(ctx context.Context, q querier, c *config) error {
 		if err := json.Unmarshal([]byte(secRaw), &sec); err != nil {
 			return fmt.Errorf("plugin %s secret fields: %w", p.ID, err)
 		}
-		// Only that a secret exists is exported, never its sealed value.
-		for _, ptr := range slices.Sorted(maps.Keys(sec)) {
+		// Only that a secret field exists is exported, never its value: the
+		// stored ones and, if the plugin is installed, all its secret
+		// fields (so an export does not depend on whether a secret is set).
+		ptrs := slices.Sorted(maps.Keys(sec))
+		if pc != nil {
+			if more, ok := pc.SecretPointers(p.ID); ok {
+				ptrs = append(ptrs, more...)
+			}
+		}
+		for _, ptr := range ptrs {
 			setPointer(cfg, ptr, nil)
 		}
 		p.Config = cfg
@@ -639,26 +650,6 @@ func setPointer(obj map[string]any, ptr string, v any) {
 		cur = next
 	}
 	cur[keys[len(keys)-1]] = v
-}
-
-// deleteNullAt removes the value at ptr from obj if it is null.
-func deleteNullAt(obj map[string]any, ptr string) {
-	keys := parsePointer(ptr)
-	if len(keys) == 0 {
-		return
-	}
-	cur := obj
-	for _, k := range keys[:len(keys)-1] {
-		next, ok := cur[k].(map[string]any)
-		if !ok {
-			return
-		}
-		cur = next
-	}
-	last := keys[len(keys)-1]
-	if v, ok := cur[last]; ok && v == nil {
-		delete(cur, last)
-	}
 }
 
 // WriteDir writes the files into dir (created if missing, mode 0700;

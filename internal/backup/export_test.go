@@ -13,6 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"smarthome/internal/dashboards"
 	"smarthome/internal/identity"
 	"smarthome/internal/secrets"
 	"smarthome/internal/store"
@@ -73,7 +74,7 @@ func seed(t *testing.T, db *store.DB, box *secrets.Box) {
 	exec(`INSERT INTO capabilities (id, device_id, key, name, type, display_override, security_relevant, confirms_state,
 		require_pin, expected_offline, offline_windows, stale_after_seconds, attributes, position)
 		VALUES (?, ?, 'lock', 'Schloss', 'lock', '', 1, 1, 1, 0, '[]', NULL, '{}', 0),
-		       (?, ?, 'light', 'Licht', 'light', 'switch', 0, 0, 0, 1, '[{"from":"22:00","to":"06:00"}]', 600,
+		       (?, ?, 'light', 'Licht', 'light', '', 0, 0, 0, 1, '[{"from":"22:00","to":"06:00"}]', 600,
 		        '{"min_mireds":153,"max_mireds":500,"effects":["blink"]}', 0)`,
 		capLock, devLock, capLamp, devLamp)
 	exec(`INSERT INTO capability_state (capability_id, availability, reported) VALUES (?, 'available', '{"locked":true}'), (?, 'available', '{"on":true}')`,
@@ -265,13 +266,38 @@ func importInto(t *testing.T, b Bundle, opts ImportOptions) (*fixture, []Change)
 	return g, changes
 }
 
+// freshInstall is a target as the server leaves it after its first start
+// and the setup: default dashboards and one administrator.
+func freshInstall(t *testing.T) *fixture {
+	t.Helper()
+	g := newFixture(t)
+	if err := dashboards.New(g.db).EnsureDefaults(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ids := identity.NewService(g.db, nil)
+	if _, err := ids.CreateUser(context.Background(), identity.NewUser{Username: "setup", Password: "korrekt-pferd-batterie",
+		IsAdmin: true}); err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
 func TestExportImportRoundTrip(t *testing.T) {
 	f, _ := seededFixture(t)
+	ctx := context.Background()
+	// The source has its own default dashboards (other IDs than the target's).
+	if err := dashboards.New(f.db).EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
 	first := export(t, f)
-	g, changes := importInto(t, first, ImportOptions{})
+	g := freshInstall(t)
+	changes, err := g.svc.Import(ctx, first, ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range changes {
-		if c.Action != ActionCreate {
-			t.Errorf("into an empty database: %+v", c)
+		if c.Action == ActionUnchanged {
+			t.Errorf("into a fresh install: %+v", c)
 		}
 	}
 	second := export(t, g)
@@ -283,7 +309,8 @@ func TestExportImportRoundTrip(t *testing.T) {
 			t.Errorf("%s differs:\n%s\n---\n%s", name, first[name], second[name])
 		}
 	}
-	// Users arrive disabled (they have no password yet); otherwise equal.
+	// Users arrive disabled (they have no password yet); the setup admin
+	// stays as it was.
 	var want, got []User
 	if err := yaml.Unmarshal(first["users.yaml"], &want); err != nil {
 		t.Fatal(err)
@@ -294,11 +321,23 @@ func TestExportImportRoundTrip(t *testing.T) {
 	for i := range want {
 		want[i].Disabled = true
 	}
-	if fmt.Sprintf("%+v", want) != fmt.Sprintf("%+v", got) {
-		t.Errorf("users:\n%+v\n%+v", want, got)
+	var setup *User
+	others := got[:0:0]
+	for i := range got {
+		if got[i].Username == "setup" {
+			setup = &got[i]
+		} else {
+			others = append(others, got[i])
+		}
+	}
+	if setup == nil || !setup.IsAdmin || setup.Disabled {
+		t.Fatalf("setup admin %+v", setup)
+	}
+	if fmt.Sprintf("%+v", want) != fmt.Sprintf("%+v", others) {
+		t.Errorf("users:\n%+v\n%+v", want, others)
 	}
 	// Importing the same again changes nothing.
-	changes, err := g.svc.Import(context.Background(), second, ImportOptions{})
+	changes, err = g.svc.Import(ctx, second, ImportOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,12 +346,252 @@ func TestExportImportRoundTrip(t *testing.T) {
 			t.Errorf("second import: %+v", c)
 		}
 	}
-	// The imported capability state is not part of it, but a state row
-	// exists for every imported capability (the registry expects one).
+	// A state row exists for every imported capability (the registry
+	// expects one).
 	var n int
 	if err := g.db.QueryRow(`SELECT COUNT(*) FROM capabilities c LEFT JOIN capability_state s ON s.capability_id = c.id
 		WHERE s.capability_id IS NULL`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("capabilities without state: %d %v", n, err)
+	}
+}
+
+func TestImportAdoptsDefaultDashboard(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	if err := dashboards.New(f.db).EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b := export(t, f)
+	g := freshInstall(t)
+	// The target's admin put its "lighting" default into the navigation.
+	var oldID, userID string
+	if err := g.db.QueryRow(`SELECT id FROM dashboards WHERE template = 'lighting'`).Scan(&oldID); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.db.QueryRow(`SELECT id FROM users WHERE username = 'setup'`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.db.Exec(`INSERT INTO nav_prefs (user_id, dashboard_id, visible) VALUES (?, ?, 0)`, userID, oldID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.db.Exec(`INSERT INTO start_prefs (user_id, dashboard_id) VALUES (?, ?)`, userID, oldID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.svc.Import(ctx, b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var newID string
+	if err := g.db.QueryRow(`SELECT id FROM dashboards WHERE template = 'lighting'`).Scan(&newID); err != nil {
+		t.Fatal(err)
+	}
+	var srcID string
+	if err := f.db.QueryRow(`SELECT id FROM dashboards WHERE template = 'lighting'`).Scan(&srcID); err != nil {
+		t.Fatal(err)
+	}
+	if newID != srcID || newID == oldID {
+		t.Fatalf("default not adopted: %s (source %s, old %s)", newID, srcID, oldID)
+	}
+	var nav, start string
+	if err := g.db.QueryRow(`SELECT dashboard_id FROM nav_prefs WHERE user_id = ?`, userID).Scan(&nav); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.db.QueryRow(`SELECT dashboard_id FROM start_prefs WHERE user_id = ?`, userID).Scan(&start); err != nil {
+		t.Fatal(err)
+	}
+	if nav != newID || start != newID {
+		t.Fatalf("preferences not moved: nav %s start %s", nav, start)
+	}
+}
+
+func TestImportConflictsNameBothIDs(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	b := export(t, f)
+	g := freshInstall(t)
+	// A different user with the same username.
+	var setupID string
+	if err := g.db.QueryRow(`SELECT id FROM users WHERE username = 'setup'`).Scan(&setupID); err != nil {
+		t.Fatal(err)
+	}
+	users := bytes.ReplaceAll(b["users.yaml"], []byte("username: admin"), []byte("username: SETUP"))
+	_, err := g.svc.Import(ctx, Bundle{"users.yaml": users, "roles.yaml": b["roles.yaml"]}, ImportOptions{})
+	if !errors.Is(err, ErrInvalidImport) || !strings.Contains(err.Error(), setupID) || !strings.Contains(err.Error(), userAdmin) {
+		t.Fatalf("username collision: %v", err)
+	}
+	// A dashboard (not a default) with a slug in use by another one.
+	ds := bytes.ReplaceAll(b["dashboards.yaml"], []byte("slug: zuhause"), []byte("slug: beleuchtung"))
+	_, err = g.svc.Import(ctx, Bundle{"dashboards.yaml": ds, "users.yaml": users, "roles.yaml": b["roles.yaml"]}, ImportOptions{})
+	if !errors.Is(err, ErrInvalidImport) {
+		t.Fatalf("slug collision: %v", err)
+	}
+	ds = bytes.ReplaceAll(b["dashboards.yaml"], []byte("slug: zuhause"), []byte("slug: beleuchtung"))
+	var dlist []Dashboard
+	_ = yaml.Unmarshal(ds, &dlist)
+	for i := range dlist {
+		dlist[i].Access = nil
+	}
+	_, err = g.svc.Import(ctx, Bundle{"dashboards.yaml": mustYAML(t, dlist)}, ImportOptions{})
+	if !errors.Is(err, ErrInvalidImport) || !strings.Contains(err.Error(), "beleuchtung") || !strings.Contains(err.Error(), dashHome) {
+		t.Fatalf("slug collision message: %v", err)
+	}
+}
+
+func TestImportRejectsDeviceRuleViolations(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	cases := map[string]func(b Bundle){
+		"lock in a light group": func(b Bundle) {
+			var gs []Device
+			_ = yaml.Unmarshal(b["groups.yaml"], &gs)
+			gs[0].Capabilities[0].Members = []string{capLamp, capLock}
+			b["groups.yaml"] = mustYAML(t, gs)
+		},
+		"group without members": func(b Bundle) {
+			var gs []Device
+			_ = yaml.Unmarshal(b["groups.yaml"], &gs)
+			gs[0].Capabilities[0].Members = nil
+			b["groups.yaml"] = mustYAML(t, gs)
+		},
+		"duplicate member": func(b Bundle) {
+			var gs []Device
+			_ = yaml.Unmarshal(b["groups.yaml"], &gs)
+			gs[0].Capabilities[0].Members = []string{capLamp, capLamp}
+			b["groups.yaml"] = mustYAML(t, gs)
+		},
+		"unknown capability type": func(b Bundle) {
+			var ds []Device
+			_ = yaml.Unmarshal(b["devices.yaml"], &ds)
+			ds[0].Capabilities = append(ds[0].Capabilities, Capability{ID: "01CAPNEW", Key: "x", Name: "X", Type: "teleporter"})
+			b["devices.yaml"] = mustYAML(t, ds)
+		},
+		"incompatible display override": func(b Bundle) {
+			var ds []Device
+			_ = yaml.Unmarshal(b["devices.yaml"], &ds)
+			ds[1].Capabilities[0].DisplayOverride = "light" // the lock
+			b["devices.yaml"] = mustYAML(t, ds)
+		},
+		"lock not security relevant": func(b Bundle) {
+			var ds []Device
+			_ = yaml.Unmarshal(b["devices.yaml"], &ds)
+			ds[1].Capabilities[0].SecurityRelevant = false
+			b["devices.yaml"] = mustYAML(t, ds)
+		},
+		"grant valid_until before valid_from": func(b Bundle) {
+			var gs []Grant
+			_ = yaml.Unmarshal(b["grants.yaml"], &gs)
+			gs[1].ValidFrom, gs[1].ValidUntil = gs[1].ValidUntil, gs[1].ValidFrom
+			b["grants.yaml"] = mustYAML(t, gs)
+		},
+		"unsupported locale": func(b Bundle) {
+			var us []User
+			_ = yaml.Unmarshal(b["users.yaml"], &us)
+			us[1].Locale = "fr"
+			b["users.yaml"] = mustYAML(t, us)
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			b := export(t, f)
+			mutate(b)
+			before := export(t, f)
+			if _, err := f.svc.Import(ctx, b, ImportOptions{}); !errors.Is(err, ErrInvalidImport) {
+				t.Fatalf("Import = %v", err)
+			}
+			after := export(t, f)
+			for _, n := range Files {
+				if !bytes.Equal(before[n], after[n]) {
+					t.Errorf("failed import changed %s", n)
+				}
+			}
+		})
+	}
+}
+
+func TestImportGroupTypeIsDerived(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	b := export(t, f)
+	// A switch joins the light group (whose type in the file stays light).
+	var ds []Device
+	_ = yaml.Unmarshal(b["devices.yaml"], &ds)
+	ds[0].Capabilities = append(ds[0].Capabilities, Capability{ID: "01CAPPLUG", Key: "plug", Name: "Steckdose", Type: "switch"})
+	b["devices.yaml"] = mustYAML(t, ds)
+	var gs []Device
+	_ = yaml.Unmarshal(b["groups.yaml"], &gs)
+	gs[0].Capabilities[0].Members = append(gs[0].Capabilities[0].Members, "01CAPPLUG")
+	b["groups.yaml"] = mustYAML(t, gs)
+	if _, err := f.svc.Import(ctx, b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var typ string
+	if err := f.db.QueryRow(`SELECT type FROM capabilities WHERE id = ?`, capGroup).Scan(&typ); err != nil {
+		t.Fatal(err)
+	}
+	// The file still says light; the derived type wins.
+	if typ != "switch" {
+		t.Fatalf("group type %s", typ)
+	}
+}
+
+func TestReimportKeepsUsersWithoutPasswordDisabled(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	b := export(t, f)
+	g := freshInstall(t)
+	if _, err := g.svc.Import(ctx, b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// The original export says disabled: false; still no password here.
+	if _, err := g.svc.Import(ctx, b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var disabled bool
+	if err := g.db.QueryRow(`SELECT disabled FROM users WHERE id = ?`, userAnna).Scan(&disabled); err != nil {
+		t.Fatal(err)
+	}
+	if !disabled {
+		t.Fatal("re-import enabled a user without password")
+	}
+}
+
+func TestImportPluginSecretIsSealed(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	b := export(t, f)
+	var ps []Plugin
+	if err := yaml.Unmarshal(b["plugins.yaml"], &ps); err != nil {
+		t.Fatal(err)
+	}
+	ps[0].Config.(map[string]any)["token"] = "neues-geheimnis"
+	b["plugins.yaml"] = mustYAML(t, ps)
+	if _, err := f.svc.Import(ctx, b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var cfg, sec string
+	if err := f.db.QueryRow(`SELECT config_json, secret_fields FROM plugins WHERE id = 'hass'`).Scan(&cfg, &sec); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(cfg+sec, "neues-geheimnis") || !strings.Contains(sec, "v1:") {
+		t.Fatalf("secret stored in plain text: %s / %s", cfg, sec)
+	}
+	if again := export(t, f); strings.Contains(string(again["plugins.yaml"]), "neues-geheimnis") {
+		t.Fatal("secret re-exported")
+	}
+	// Against the schema: rejected; a plugin that is not installed too.
+	for name, mutate := range map[string]func([]Plugin) []Plugin{
+		"invalid": func(ps []Plugin) []Plugin {
+			ps[0].Config.(map[string]any)["url"] = 8123
+			return ps
+		},
+		"not installed": func(ps []Plugin) []Plugin {
+			return append(ps, Plugin{ID: "zigbee", Enabled: true, Config: map[string]any{}})
+		},
+	} {
+		var fresh []Plugin
+		_ = yaml.Unmarshal(export(t, f)["plugins.yaml"], &fresh)
+		if _, err := f.svc.Import(ctx, Bundle{"plugins.yaml": mustYAML(t, mutate(fresh))}, ImportOptions{}); !errors.Is(err, ErrInvalidImport) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

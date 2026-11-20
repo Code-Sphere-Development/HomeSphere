@@ -24,8 +24,9 @@
 //
 // Scheduled backups run daily at backup_schedule (local time, "HH:MM",
 // empty disables them); backup_keep backups are kept; if
-// backup_target_dir is set, each scheduled backup is also copied there
-// (the same number is kept there). Failures are health warnings.
+// backup_target_dir is set (it must be a directory the core can write
+// to), every backup, scheduled or manual, is also copied there (the same
+// number is kept there). Failures are health warnings.
 //
 // The export (export.go) is the configuration without secrets and without
 // history or audit log; the import (import.go) upserts it by ID.
@@ -33,6 +34,7 @@ package backup
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -64,8 +66,8 @@ const (
 	SettingSchedule = "backup_schedule"
 	// SettingKeep is how many backups are kept (at least 1).
 	SettingKeep = "backup_keep"
-	// SettingTargetDir is an absolute directory (a mounted share) every
-	// scheduled backup is copied to; empty: none.
+	// SettingTargetDir is an absolute, writable directory (a mounted
+	// share) every backup is copied to; empty: none.
 	SettingTargetDir = "backup_target_dir"
 )
 
@@ -111,11 +113,34 @@ func RegisterSettings(s *settings.Service) {
 	})
 	s.Register(SettingKeep, DefaultKeep, settings.MinInt(1))
 	s.Register(SettingTargetDir, "", func(v any) error {
-		if dir, _ := v.(string); dir != "" && !filepath.IsAbs(dir) {
+		dir, _ := v.(string)
+		if dir == "" {
+			return nil
+		}
+		if !filepath.IsAbs(dir) {
 			return errors.New("must be an absolute path or empty")
 		}
-		return nil
+		return checkWritableDir(dir)
 	})
+}
+
+// checkWritableDir checks that dir is a directory the core can write to
+// (by creating and removing a file in it).
+func checkWritableDir(dir string) error {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("%s does not exist or cannot be read", dir)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	f, err := os.CreateTemp(dir, ".smarthome-write-test-*")
+	if err != nil {
+		return fmt.Errorf("%s is not writable for the core", dir)
+	}
+	f.Close()
+	os.Remove(f.Name())
+	return nil
 }
 
 // Info is a backup file.
@@ -135,6 +160,11 @@ type Config struct {
 	// Settings holds schedule, retention and target; nil means the
 	// defaults (and no target).
 	Settings *settings.Service
+	// Plugins validates and seals imported plugin configurations and names
+	// their secret fields for the export (*plugins.Host, or a
+	// plugins.ConfigCodec offline); without it plugins.yaml cannot be
+	// imported.
+	Plugins PluginConfigs
 	// OnImported is called after an import (not a dry run) committed,
 	// with its changes: the caller reloads what caches the imported data
 	// (policy engine, settings, plugins).
@@ -143,6 +173,18 @@ type Config struct {
 	// schedule (default time.Local).
 	Now      func() time.Time
 	Location *time.Location
+}
+
+// PluginConfigs is what the export and import use of the plugins package.
+type PluginConfigs interface {
+	// SecretPointers returns the JSON pointers of plugin id's secret
+	// fields; false if it is not installed.
+	SecretPointers(id string) ([]string, bool)
+	// PrepareImportTx validates an imported configuration and returns
+	// config_json and secret_fields to store (secrets sealed, null keeps
+	// the stored secret); plugins.ErrNotFound if the plugin is not
+	// installed, plugins.ErrInvalidConfig if it does not match.
+	PrepareImportTx(ctx context.Context, tx *sql.Tx, id string, cfg map[string]any) (configJSON, secretFields string, err error)
 }
 
 // Service makes, lists, deletes and stages backups and runs the schedule.
@@ -173,6 +215,9 @@ func New(cfg Config) *Service {
 	}
 	return &Service{cfg: cfg, maxUpload: MaxUploadBytes, wait: sleep}
 }
+
+// UsePlugins sets Config.Plugins (call before the service is used).
+func (s *Service) UsePlugins(p PluginConfigs) { s.cfg.Plugins = p }
 
 func sleep(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)
@@ -268,10 +313,40 @@ func (s *Service) Create(ctx context.Context) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	if err := prune(s.cfg.Layout.Backups(), s.keep(ctx)); err != nil {
+	keep := s.keep(ctx)
+	if err := prune(s.cfg.Layout.Backups(), keep); err != nil {
 		slog.Error("backup: retention failed", "err", err)
 	}
+	s.copyToTarget(ctx, path, keep)
 	return Info{Name: name, Kind: KindBackup, Size: fi.Size(), CreatedAt: now}, nil
+}
+
+// copyToTarget copies a new backup to backup_target_dir, if set; a
+// failure is a health warning until the next successful copy.
+func (s *Service) copyToTarget(ctx context.Context, path string, keep int) {
+	if s.cfg.Settings == nil {
+		return
+	}
+	target, err := s.cfg.Settings.GetString(ctx, SettingTargetDir)
+	if err != nil {
+		slog.Error("backup: read target directory", "err", err)
+		return
+	}
+	var terr error
+	if target != "" {
+		terr = copyToDir(path, target, keep)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if terr == nil {
+		s.targetAt, s.targetErr = time.Time{}, ""
+		return
+	}
+	slog.Error("backup: copy to target directory failed", "dir", target, "err", terr)
+	if s.targetAt.IsZero() {
+		s.targetAt = s.cfg.Now()
+	}
+	s.targetErr = fmt.Sprintf("%s: %v", target, terr)
 }
 
 // vacuumInto writes a consistent copy of db to path (mode 0600) through a
@@ -471,8 +546,9 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// runScheduled makes a scheduled backup and copies it to the target
-// directory; failures become health warnings until the next success.
+// runScheduled makes a scheduled backup (Create also copies it to the
+// target directory); a failure is a health warning until the next
+// success.
 func (s *Service) runScheduled(ctx context.Context) {
 	defer func() {
 		if s.afterScheduled != nil {
@@ -495,34 +571,11 @@ func (s *Service) runScheduled(ctx context.Context) {
 		return
 	}
 	slog.Info("backup: scheduled backup made", "name", info.Name, "bytes", info.Size)
-	target := ""
-	if s.cfg.Settings != nil {
-		if target, err = s.cfg.Settings.GetString(ctx, SettingTargetDir); err != nil {
-			slog.Error("backup: read target directory", "err", err)
-		}
-	}
-	var terr error
-	if target != "" {
-		terr = copyToTarget(filepath.Join(s.cfg.Layout.Backups(), info.Name), target, s.keep(ctx))
-	}
-	s.mu.Lock()
-	if terr != nil {
-		if s.targetAt.IsZero() {
-			s.targetAt = s.cfg.Now()
-		}
-		s.targetErr = fmt.Sprintf("%s: %v", target, terr)
-	} else {
-		s.targetAt, s.targetErr = time.Time{}, ""
-	}
-	s.mu.Unlock()
-	if terr != nil {
-		slog.Error("backup: copy to target directory failed", "dir", target, "err", terr)
-	}
 }
 
-// copyToTarget copies the backup at src into dir (through a temporary
-// file) and applies the retention there.
-func copyToTarget(src, dir string, keep int) error {
+// copyToDir copies the backup at src into dir (through a temporary file)
+// and applies the retention there.
+func copyToDir(src, dir string, keep int) error {
 	fi, err := os.Stat(dir)
 	if err != nil {
 		return err

@@ -8,8 +8,9 @@
   - `backup_schedule` – Uhrzeit der täglichen Sicherung, Ortszeit, `"HH:MM"` (Standard `"03:30"`); leer = aus.
   - `backup_keep` – so viele Sicherungen bleiben erhalten (Standard 7, mindestens 1). Gilt auch für manuelle Sicherungen;
     `pre-restore-*`-Kopien werden nie automatisch gelöscht.
-  - `backup_target_dir` – optional, absoluter Pfad eines eingehängten Ziels (NAS); jede geplante Sicherung wird dorthin
-    kopiert, dort gilt dieselbe Anzahl. Das Verzeichnis muss für den Kern-Benutzer (UID 10000) beschreibbar sein.
+  - `backup_target_dir` – optional, absoluter Pfad eines eingehängten Ziels (NAS); jede Sicherung (geplant und manuell) wird
+    dorthin kopiert, dort gilt dieselbe Anzahl. Das Verzeichnis muss existieren und für den Kern-Benutzer (UID 10000)
+    beschreibbar sein – das wird beim Setzen geprüft (sonst `invalid_input`), auch beim Import von `settings.yaml`.
 - Fehlschläge erscheinen in der Gesundheitsübersicht: `backup_failed` (Sicherung), `backup_target_failed` (Kopie ins Ziel),
   `backup_old` (letzte Sicherung älter als 48 h).
 - API (nur Admins): `GET /api/v1/admin/backups` (neueste zuerst), `POST /api/v1/admin/backups` (sofort),
@@ -51,15 +52,30 @@ Ohne passenden Schlüssel startet der Kern trotzdem und meldet das Problem `secr
   `users.yaml`, `grants.yaml`, `dashboards.yaml`, `plugins.yaml`. Sortiert nach ID, damit Git-Diffs klein bleiben.
   Ohne Geheimnisse (keine Passwort-/PIN-/TOTP-Daten, keine Token-, Einladungs- oder Vertrauens-Hashes; geheime Plugin-Felder
   als `null`), ohne Historie und Audit-Log.
-- `GET /api/v1/admin/export` liefert ein ZIP; `smarthome export [--data-dir DIR] VERZEICHNIS` schreibt die Dateien.
-- Import: `POST /api/v1/admin/import[?dry_run=true]` mit dem ZIP als Body; `smarthome import [--data-dir DIR] [--dry-run]
-  VERZEICHNIS` (Server vorher stoppen – ein laufender Server übernimmt Einstellungen und Plugin-Konfiguration erst nach einem
-  Neustart). Der Trockenlauf liefert die Änderungsliste `{kind, id, action: create|update|unchanged}`.
+- `GET /api/v1/admin/export` liefert ein ZIP; `smarthome export [--data-dir DIR] [--plugin-dir DIR]… VERZEICHNIS` schreibt
+  die Dateien.
+- Import: `POST /api/v1/admin/import[?dry_run=true]` mit dem ZIP als Body; `smarthome import [--data-dir DIR]
+  [--plugin-dir DIR]… [--dry-run] VERZEICHNIS` (Server vorher stoppen – ein laufender Server übernimmt Einstellungen und
+  Plugin-Konfiguration erst nach einem Neustart; `--plugin-dir` wie bei `serve`, Standard `./plugins`). Der Trockenlauf
+  liefert die Änderungsliste `{kind, id, action: create|update|unchanged}`.
+- Ziel ist auch eine frisch eingerichtete Installation (nach dem ersten Start und dem Setup).
 - Regeln des Imports:
   - Anlegen oder Aktualisieren nach ID in **einer** Transaktion; ist etwas ungültig (unbekannte Rolle, unbekannter Raum oder
     unbekanntes Gerät, …), wird nichts übernommen. Gelöscht wird nichts.
+  - Es gelten die Regeln der Fachbereiche: bekannte Fähigkeitstypen, passende Darstellungsarten, Schlösser/Alarme/Kameras
+    immer sicherheitsrelevant, Gruppen mit mindestens einem Mitglied aus Licht-, Schalter- oder Gruppenfähigkeiten (der
+    Gruppentyp wird neu abgeleitet), gültige Freigaben und Benutzerdaten.
+  - Benutzernamen, Rollennamen und Dashboard-Slugs, die in der Zielinstallation zu einer **anderen** ID gehören, führen zum
+    Abbruch (Fehlermeldung nennt beide IDs); es wird nichts zusammengeführt.
+  - Standard-Dashboards (mit Vorlage) werden über die Vorlage zugeordnet: das Standard-Dashboard der Zielinstallation
+    übernimmt die ID aus dem Export (Navigation und Start-Dashboard der Benutzer wandern mit) und wird aus der Datei
+    aktualisiert.
   - Anmeldedaten bleiben unberührt: bestehende Benutzer behalten Passwort, PIN und 2FA; neue Benutzer werden **deaktiviert**
-    und ohne Passwort angelegt – ein Admin setzt ein Passwort und aktiviert sie.
+    und ohne Passwort angelegt – ein Admin setzt ein Passwort und aktiviert sie. Eine Person ohne Passwort bleibt auch bei
+    erneutem Import deaktiviert.
   - Das eigene Admin- oder Deaktiviert-Kennzeichen kann der importierende Admin per Import nicht ändern (keine
     Selbstaussperrung); ein Import, nach dem es keinen aktiven Admin mehr gäbe, wird abgelehnt.
-  - Geheime Plugin-Felder (`null` im Export) behalten ihren gespeicherten Wert.
+  - Plugin-Konfigurationen werden gegen das Schema des Manifests geprüft; geheime Felder (`null` im Export) behalten ihren
+    gespeicherten Wert, ein im Import angegebener Wert wird verschlüsselt gespeichert. Ein geheimes Feld, das weder im Import
+    steht noch gespeichert ist, muss nach dem Import in der Oberfläche eingetragen werden. Plugins, die in der
+    Zielinstallation nicht installiert sind, können nicht importiert werden.
