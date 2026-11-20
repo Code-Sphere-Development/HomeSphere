@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -22,6 +23,16 @@ const (
 
 var b64 = base64.RawStdEncoding
 
+// weakHashing: see UseWeakHashingForTests.
+var weakHashing atomic.Bool
+
+// UseWeakHashingForTests makes new password, PIN and recovery-code hashes
+// cheap (Argon2id with 64 KiB, t=1, p=1), so test suites that create and
+// sign in many users run quickly, notably under -race. The hashes stay
+// valid Argon2id: VerifyPassword reads the parameters from the hash. Call
+// it only from a TestMain, never from production code.
+func UseWeakHashingForTests() { weakHashing.Store(true) }
+
 // HashPassword returns an Argon2id hash in PHC format.
 func HashPassword(pw string) (string, error) {
 	return hashArgon2id(pw, argonMemory, argonTime, argonThreads)
@@ -30,6 +41,9 @@ func HashPassword(pw string) (string, error) {
 // hashArgon2id hashes pw with the given Argon2id parameters (PHC format;
 // VerifyPassword reads the parameters from the hash).
 func hashArgon2id(pw string, memory, time uint32, threads uint8) (string, error) {
+	if weakHashing.Load() {
+		memory, time, threads = 64, 1, 1
+	}
 	salt := make([]byte, argonSaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("identity: salt: %w", err)

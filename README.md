@@ -57,7 +57,7 @@ Für die Arbeit an der Oberfläche: Kern wie oben starten, dann `cd web && npm r
 | Ziel | Zweck |
 |---|---|
 | `make test` | Go-Tests (macOS und Linux, ohne root) |
-| `make test-linux` | Linux-Tests als root im Container `golang:1.27-bookworm` (Plugin-Isolation, Launcher, Rechte im Datenverzeichnis) |
+| `make test-linux` | alle Go-Tests mit Race-Detector als root im Container `golang:1.27-bookworm` (zusätzlich Plugin-Isolation, Launcher, Rechte im Datenverzeichnis) |
 | `make build` | Binary und Plugin-Binaries (`CGO_ENABLED=0`) |
 | `make web` | Web-App bauen (`npm ci`, `vite build`) und einbetten |
 | `make web-test` | Komponententests (Vitest) und `svelte-check` |

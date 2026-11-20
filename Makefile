@@ -3,12 +3,15 @@
 test:
 	go test ./...
 
-# Linux-only tests (plugin isolation) as root in a container; also runs on macOS with Docker.
+# The whole suite on Linux with the race detector, as root in a container
+# (so the root-only launcher and isolation tests run too); also runs on
+# macOS with Docker. -timeout: go test's default of 10 min per package is
+# too short for -race on small machines.
 GO_IMAGE := golang:1.27-bookworm
 
 test-linux:
 	docker run --rm -v "$(CURDIR)":/src -w /src -v smarthome-gomod:/go/pkg/mod -v smarthome-gocache:/root/.cache/go-build \
-		$(GO_IMAGE) go test -tags linux -race ./internal/launcher/... ./internal/plugins/... ./internal/secrets/... ./cmd/...
+		$(GO_IMAGE) go test -tags linux -race -timeout 20m ./...
 
 # The plugin binaries are the manifests' executables, so the Host finds them in dev mode
 # (--plugin-dir plugins); they are git-ignored.

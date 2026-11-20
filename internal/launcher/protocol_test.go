@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +57,10 @@ func TestValidPluginID(t *testing.T) {
 // serveTest runs a Server on one end of a pipe and returns the other end.
 func serveTest(t *testing.T, cfg Config) (net.Conn, *bufio.Scanner) {
 	t.Helper()
+	// On Linux the server insists on a root-owned data directory.
+	if runtime.GOOS == "linux" && os.Geteuid() != 0 {
+		t.Skip("needs root on Linux (run with make test-linux)")
+	}
 	srv, err := NewServer(cfg)
 	if err != nil {
 		t.Fatal(err)
