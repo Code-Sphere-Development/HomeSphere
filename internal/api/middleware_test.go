@@ -10,7 +10,7 @@ import (
 
 func TestRealIPOnlyFromTrustedProxy(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	var gotIP string
 	var gotHTTPS bool
 	h := realIP(e.settings)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -59,7 +59,7 @@ func TestRealIPOnlyFromTrustedProxy(t *testing.T) {
 
 func TestPostWithForeignOriginRejected(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("anna", pw, false)
 	b := e.browser()
 	b.login("anna", pw)
@@ -112,7 +112,7 @@ func TestPostWithForeignOriginRejected(t *testing.T) {
 
 func TestSecurityHeaders(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	r := e.browser().do("GET", "/api/v1/auth/state", nil)
 	csp := r.header.Get("Content-Security-Policy")
 	if !strings.HasPrefix(csp, "default-src 'self'; img-src 'self' data: blob:;") || !strings.Contains(csp, "frame-ancestors 'none'") {
@@ -168,7 +168,7 @@ func TestOriginSchemeAndPort(t *testing.T) {
 			t.Errorf("origin %s host %s https %v allowed %v: %v, want %v", tc.origin, tc.host, tc.https, tc.allowed, got, tc.want)
 		}
 	}
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("anna", pw, false)
 	b := e.browser()
 	b.origin = "http://127.0.0.1:1"

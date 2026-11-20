@@ -8,6 +8,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -28,16 +29,22 @@ const (
 	// SettingAllowedOrigins lists further origins ("https://home.example")
 	// allowed to send unsafe requests besides the request's own host.
 	SettingAllowedOrigins = "allowed_origins"
+	// SettingLoginRatePerMinute is how many sign-in attempts (login, MFA,
+	// setup, invitations) one client IP may make per minute.
+	SettingLoginRatePerMinute = "login_rate_per_minute"
 )
 
 // RegisterSettings declares the settings of the api package.
 func RegisterSettings(s *settings.Service) {
 	s.Register(SettingTrustedProxies, []string{})
 	s.Register(SettingAllowedOrigins, []string{})
+	s.Register(SettingLoginRatePerMinute, DefaultLoginRatePerMinute)
 }
 
 // TokenAuthenticator resolves API tokens (Authorization: Bearer) to an
-// actor; any error means the token is not valid. Implemented in Task 13.
+// actor (policy.IdentityTokens). An error wrapping identity.ErrTokenInvalid
+// means the token is not valid (the request stays anonymous); any other
+// error is a failure to check it (500).
 type TokenAuthenticator interface {
 	AuthenticateToken(ctx context.Context, token string) (policy.Actor, error)
 }
@@ -54,16 +61,19 @@ type Deps struct {
 	Devices  *devices.Registry
 	Plugins  *plugins.Host
 	Tokens   TokenAuthenticator
+	// Now is the clock of the sign-in rate limit; nil means time.Now.
+	Now func() time.Time
 }
 
 type server struct {
-	deps Deps
+	deps    Deps
+	limiter *rateLimiter
 }
 
 // NewServer returns the HTTP handler of the core. Paths outside /api/v1
 // are left to the web UI (Task 19) and answer 404 for now.
 func NewServer(deps Deps) http.Handler {
-	s := &server{deps: deps}
+	s := &server{deps: deps, limiter: newRateLimiter(deps.Now)}
 	root := chi.NewRouter()
 	root.Use(realIP(deps.Settings), securityHeaders, originCheck(deps.Settings))
 	root.Mount("/api/v1", s.apiRouter())
@@ -75,7 +85,7 @@ func NewServer(deps Deps) http.Handler {
 
 func (s *server) apiRouter() http.Handler {
 	r := chi.NewRouter()
-	r.Use(s.authenticate)
+	r.Use(s.authenticate, mfaGate)
 	// Unknown API paths reveal nothing to anonymous callers.
 	r.NotFound(requireAuth(http.HandlerFunc(notFound)).ServeHTTP)
 	r.MethodNotAllowed(requireAuth(http.HandlerFunc(methodNotAllowed)).ServeHTTP)
@@ -85,18 +95,32 @@ func (s *server) apiRouter() http.Handler {
 	})
 	r.Route("/auth", func(r chi.Router) {
 		r.Get("/state", s.authState)
-		r.Post("/setup", s.setup)
-		r.Post("/login", s.login)
-		r.Post("/logout", s.logout)
+		r.With(s.rateLimit).Get("/invite/{token}", s.lookupInvite)
+		// Signing in and out is for people, not API tokens.
+		r.Group(func(r chi.Router) {
+			r.Use(rejectTokens)
+			r.Post("/logout", s.logout)
+			r.Group(func(r chi.Router) {
+				r.Use(s.rateLimit)
+				r.Post("/setup", s.setup)
+				r.Post("/login", s.login)
+				r.Post("/mfa", s.mfa)
+				r.Post("/invite/{token}", s.acceptInvite)
+			})
+		})
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(requireAuth)
-		r.Get("/me", s.getMe)
-		r.Patch("/me", s.patchMe)
+		// Everything personal needs a signed-in session, never a token.
 		r.Group(func(r chi.Router) {
 			r.Use(requireSession)
+			r.Get("/me", s.getMe)
+			r.Patch("/me", s.patchMe)
 			r.Post("/me/password", s.changePassword)
 			r.Post("/me/pin", s.changePIN)
+			r.Post("/me/totp/begin", s.beginTOTP)
+			r.Post("/me/totp/confirm", s.confirmTOTP)
+			r.Post("/me/totp/recovery-codes", s.regenerateRecoveryCodes)
 			r.Get("/me/clients", s.listMyClients)
 			r.Patch("/me/clients/{id}", s.patchMyClient)
 			r.Delete("/me/clients/{id}", s.revokeMyClient)
@@ -106,6 +130,13 @@ func (s *server) apiRouter() http.Handler {
 			r.Use(requireAdmin)
 			r.Get("/users/{id}/clients", s.adminListClients)
 			r.Delete("/users/{id}/clients/{clientID}", s.adminRevokeClient)
+			r.Post("/users/{id}/totp/reset", s.adminResetTOTP)
+			r.Get("/tokens", s.listTokens)
+			r.Post("/tokens", s.createToken)
+			r.Delete("/tokens/{id}", s.deleteToken)
+			r.Get("/invites", s.listInvites)
+			r.Post("/invites", s.createInvite)
+			r.Delete("/invites/{id}", s.deleteInvite)
 		})
 	})
 	return r

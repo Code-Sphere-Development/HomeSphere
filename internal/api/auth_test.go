@@ -16,7 +16,7 @@ const pw = "korrekt-pferd-batterie"
 
 func TestSetupOnlyOnce(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	b := e.browser()
 	st := b.do("GET", "/api/v1/auth/state", nil)
 	if st.status != 200 || st.body["setup_required"] != true || st.body["authenticated"] != false {
@@ -48,7 +48,7 @@ func TestSetupOnlyOnce(t *testing.T) {
 
 func TestSetupValidatesInput(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	b := e.browser()
 	for _, body := range []map[string]string{
 		{"username": "collin", "password": "kurz"},
@@ -66,7 +66,7 @@ func TestSetupValidatesInput(t *testing.T) {
 
 func TestLoginSetsHttpOnlyCookie(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("anna", pw, false)
 	b := e.browser()
 	r := b.login("anna", pw)
@@ -103,7 +103,7 @@ func TestLoginSetsHttpOnlyCookie(t *testing.T) {
 
 func TestSecureCookieBehindTrustedProxy(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("anna", pw, false)
 	b := e.browser()
 	hdr := []string{"X-Forwarded-Proto", "https"}
@@ -124,7 +124,7 @@ func TestSecureCookieBehindTrustedProxy(t *testing.T) {
 
 func TestLoginFailureAudited(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("anna", pw, false)
 	r := e.browser().do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": "falsch-falsch-123"})
 	if r.status != http.StatusUnauthorized || r.errCode() != "invalid_credentials" || cookie(r, sessionCookie) != nil {
@@ -141,7 +141,7 @@ func TestLoginFailureAudited(t *testing.T) {
 
 func TestSessionStoredHashedViaAPI(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("anna", pw, false)
 	r := e.browser().login("anna", pw)
 	token := cookie(r, sessionCookie).Value
@@ -156,7 +156,7 @@ func TestSessionStoredHashedViaAPI(t *testing.T) {
 
 func TestLogout(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("anna", pw, false)
 	b := e.browser()
 	b.login("anna", pw)
@@ -177,7 +177,7 @@ func TestLogout(t *testing.T) {
 
 func TestUnauthenticatedGets401(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	b := e.browser()
 	for _, p := range []string{"/api/v1/devices", "/api/v1/me", "/api/v1/me/clients", "/api/v1/admin/users/x/clients"} {
 		r := b.do("GET", p, nil)
@@ -200,7 +200,7 @@ func TestUnauthenticatedGets401(t *testing.T) {
 
 func TestNotFoundAndPing(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("anna", pw, false)
 	b := e.browser()
 	if r := b.do("GET", "/api/v1/ping", nil); r.status != 200 || r.body["ok"] != true {
@@ -221,7 +221,7 @@ func TestNotFoundAndPing(t *testing.T) {
 
 func TestNonAdminCannotAccessAdmin(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	admin := e.user("admin", pw, true)
 	anna := e.user("anna", pw, false)
 	b := e.browser()
@@ -233,6 +233,7 @@ func TestNonAdminCannotAccessAdmin(t *testing.T) {
 	}
 	a := e.browser()
 	a.login("admin", pw)
+	e.enrollTOTP(a)
 	r := a.do("GET", "/api/v1/admin/users/"+anna.ID+"/clients", nil)
 	if r.status != 200 || len(r.body["clients"].([]any)) != 1 {
 		t.Fatalf("admin list: %d %s", r.status, r.raw)
@@ -251,7 +252,7 @@ func TestNonAdminCannotAccessAdmin(t *testing.T) {
 
 func TestRevokeClientEndsSession(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("anna", pw, false)
 	phone, laptop := e.browser(), e.browser()
 	phone.login("anna", pw)
@@ -293,7 +294,7 @@ func TestRevokeClientEndsSession(t *testing.T) {
 
 func TestClientPatchAndCopy(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("anna", pw, false)
 	other := e.user("ben", pw, false)
 	a, b := e.browser(), e.browser()
@@ -330,7 +331,7 @@ func TestClientPatchAndCopy(t *testing.T) {
 
 func TestPasswordMinLength(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("anna", pw, false)
 	b, other := e.browser(), e.browser()
 	b.login("anna", pw)
@@ -371,7 +372,7 @@ func TestPasswordMinLength(t *testing.T) {
 
 func TestSetPIN(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	u := e.user("anna", pw, false)
 	b := e.browser()
 	b.login("anna", pw)
@@ -400,7 +401,7 @@ func TestSetPIN(t *testing.T) {
 
 func TestPatchMe(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("anna", pw, false)
 	b := e.browser()
 	b.login("anna", pw)
@@ -418,27 +419,37 @@ func TestPatchMe(t *testing.T) {
 
 func TestBearerTokenWithoutOrigin(t *testing.T) {
 	t.Parallel()
-	e, tokens := newEnv(t)
+	e := newEnv(t)
 	u := e.user("anna", pw, false)
-	tokens.userID = u.ID
+	token, _, err := e.ids.CreateToken(context.Background(), u.ID, "Skript", json.RawMessage(`{}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	api := e.browser()
 	api.origin = ""
-	r := api.do("PATCH", "/api/v1/me", map[string]string{"display_name": "Skript"}, "Authorization", "Bearer good-token")
-	if r.status != 200 {
-		t.Fatalf("token PATCH without Origin: %d %s", r.status, r.raw)
+	// The Origin check lets the token through; the profile is not a token's
+	// business (signed-in session required).
+	r := api.do("PATCH", "/api/v1/me", map[string]string{"display_name": "Skript"}, "Authorization", "Bearer "+token)
+	if r.status != 403 || r.errCode() != "forbidden" || !strings.Contains(string(r.raw), "session") {
+		t.Fatalf("token PATCH /me without Origin: %d %s", r.status, r.raw)
 	}
-	if r := api.do("GET", "/api/v1/me", nil, "Authorization", "Bearer bad-token"); r.status != 401 {
+	if got, _ := e.ids.GetUser(context.Background(), u.ID); got.DisplayName != "anna" {
+		t.Fatalf("token changed the profile: %q", got.DisplayName)
+	}
+	if r := api.do("GET", "/api/v1/me", nil, "Authorization", "Bearer sh_bad"); r.status != 401 {
 		t.Fatalf("bad token: %d", r.status)
 	}
 	// Personal credentials and clients need a signed-in session.
-	if r := api.do("GET", "/api/v1/me/clients", nil, "Authorization", "Bearer good-token"); r.status != 403 {
-		t.Fatalf("token on /me/clients: %d %s", r.status, r.raw)
+	for _, p := range []string{"/api/v1/me", "/api/v1/me/clients"} {
+		if r := api.do("GET", p, nil, "Authorization", "Bearer "+token); r.status != 403 {
+			t.Fatalf("token on %s: %d %s", p, r.status, r.raw)
+		}
 	}
 	// A bearer header does not lend a cookie session its Origin exemption.
 	b := e.browser()
 	b.login("anna", pw)
 	b.origin = ""
-	r = b.do("PATCH", "/api/v1/me", map[string]string{"display_name": "x"}, "Authorization", "Bearer bad-token")
+	r = b.do("PATCH", "/api/v1/me", map[string]string{"display_name": "x"}, "Authorization", "Bearer sh_bad")
 	if r.status != 401 {
 		t.Fatalf("cookie with bad bearer: %d %s", r.status, r.raw)
 	}
@@ -446,7 +457,7 @@ func TestBearerTokenWithoutOrigin(t *testing.T) {
 
 func TestInternalErrorNotLeaked(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("anna", pw, false)
 	b := e.browser()
 	b.login("anna", pw)
@@ -465,7 +476,7 @@ func TestInternalErrorNotLeaked(t *testing.T) {
 // is_admin/disabled flags of its session snapshot back.
 func TestPatchMeCannotUndoDemotion(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	e.user("admin", pw, true)
 	anna := e.user("anna", pw, true)
 	ctx := context.Background()
@@ -493,7 +504,7 @@ func TestPatchMeCannotUndoDemotion(t *testing.T) {
 // listed in allowed_origins.
 func TestSetupOnlyViaLocalHost(t *testing.T) {
 	t.Parallel()
-	e, _ := newEnv(t)
+	e := newEnv(t)
 	setupAs := func(host string) result {
 		t.Helper()
 		body := strings.NewReader(`{"username":"collin","password":"` + pw + `"}`)

@@ -22,6 +22,8 @@ const (
 	CodeUnavailable          = "unavailable"
 	CodeAccountLocked        = "account_locked"
 	CodeTOTPRequired         = "totp_required"
+	CodeTOTPEnrollment       = "totp_enrollment_required"
+	CodeInviteInvalid        = "invite_invalid"
 	CodeRateLimited          = "rate_limited"
 	CodeConflict             = "conflict"
 	CodeHostNotAllowed       = "host_not_allowed"

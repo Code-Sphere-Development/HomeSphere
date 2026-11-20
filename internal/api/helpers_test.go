@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,12 +11,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"smarthome/internal/audit"
 	"smarthome/internal/events"
 	"smarthome/internal/identity"
 	"smarthome/internal/policy"
+	"smarthome/internal/secrets"
 	"smarthome/internal/settings"
 	"smarthome/internal/store"
 )
@@ -37,18 +39,28 @@ type env struct {
 	audit    *audit.Log
 }
 
-// stubTokens accepts the bearer token "good-token" as user userID.
-type stubTokens struct{ userID string }
-
-func (s *stubTokens) AuthenticateToken(_ context.Context, token string) (policy.Actor, error) {
-	if s.userID == "" || token != "good-token" {
-		return policy.Actor{}, errors.New("bad token")
-	}
-	return policy.Actor{Kind: policy.ActorToken, UserID: s.userID, TokenID: "tok1",
-		Subject: policy.Subject{UserID: s.userID}, Scope: &policy.TokenScope{}}, nil
+// fakeClock is a settable clock for the identity service.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
 }
 
-func newEnv(t *testing.T) (*env, *stubTokens) {
+func (c *fakeClock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *fakeClock) add(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// useFakeClock replaces the identity service's clock (sessions, lockout,
+// TOTP, tokens, invitations) with a settable one.
+func (e *env) useFakeClock() *fakeClock {
+	c := &fakeClock{t: time.Now().UTC().Truncate(time.Second)}
+	e.ids.SetClock(c.now)
+	return c
+}
+
+func newEnv(t *testing.T) *env {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "api.db"))
 	if err != nil {
@@ -62,12 +74,21 @@ func newEnv(t *testing.T) (*env, *stubTokens) {
 	RegisterSettings(st)
 	identity.RegisterSettings(st)
 	audit.RegisterSettings(st)
+	box, err := secrets.LoadOrCreate(filepath.Join(t.TempDir(), "secret.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	ids := identity.NewService(db, events.New())
+	ids.UseSettings(st)
+	ids.UseSecretBox(box)
 	al := audit.New(db)
-	tokens := &stubTokens{}
-	srv := httptest.NewServer(NewServer(Deps{Identity: ids, Settings: st, Audit: al, Tokens: tokens}))
+	// The rate limit clock stands still: slow (race-instrumented) Argon2
+	// must not refill the budget during a test.
+	frozen := time.Now()
+	srv := httptest.NewServer(NewServer(Deps{Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
+		Now: func() time.Time { return frozen }}))
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, db: db, ids: ids, settings: st, audit: al}, tokens
+	return &env{t: t, srv: srv, db: db, ids: ids, settings: st, audit: al}
 }
 
 func (e *env) user(username, password string, admin bool) identity.User {

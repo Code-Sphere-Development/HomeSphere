@@ -10,6 +10,8 @@ import (
 
 	"smarthome/internal/events"
 	"smarthome/internal/ids"
+	"smarthome/internal/secrets"
+	"smarthome/internal/settings"
 	"smarthome/internal/store"
 )
 
@@ -45,15 +47,28 @@ type NewUser struct {
 
 // Service manages users and roles.
 type Service struct {
-	db  *store.DB
-	bus *events.Bus
-	now func() time.Time // clock of sessions and clients (replaced in tests)
+	db       *store.DB
+	bus      *events.Bus
+	now      func() time.Time // clock of sessions, clients, lockout, TOTP, tokens, invitations
+	settings *settings.Service
+	box      *secrets.Box
 }
 
 // NewService creates the identity service. bus may be nil.
 func NewService(db *store.DB, bus *events.Bus) *Service {
 	return &Service{db: db, bus: bus, now: time.Now}
 }
+
+// UseSettings makes the service read the lockout settings from s (see
+// RegisterSettings); without it the defaults apply. Call it before use.
+func (s *Service) UseSettings(st *settings.Service) { s.settings = st }
+
+// UseSecretBox sets the box that seals TOTP secrets; two-factor enrollment
+// and verification fail without it. Call it before use.
+func (s *Service) UseSecretBox(b *secrets.Box) { s.box = b }
+
+// SetClock replaces the service's clock (tests). Call it before use.
+func (s *Service) SetClock(now func() time.Time) { s.now = now }
 
 func (s *Service) publish(what string) {
 	if s.bus != nil {
@@ -347,7 +362,9 @@ func (s *Service) SetPIN(ctx context.Context, userID, pin string) error {
 	return s.setHash(ctx, "pin_hash", userID, pin)
 }
 
-// CheckPIN verifies a PIN. It returns (false, nil) when no PIN is set.
+// CheckPIN verifies a PIN. It returns (false, nil) when no PIN is set and
+// ErrAccountLocked while the account is locked. It does not count wrong
+// PINs itself; the command path reports them through RecordFailure.
 func (s *Service) CheckPIN(ctx context.Context, userID, pin string) (bool, error) {
 	var hash string
 	err := s.db.QueryRowContext(ctx, `SELECT pin_hash FROM users WHERE id = ?`, userID).Scan(&hash)
@@ -355,6 +372,9 @@ func (s *Service) CheckPIN(ctx context.Context, userID, pin string) (bool, error
 		return false, ErrNotFound
 	}
 	if err != nil {
+		return false, err
+	}
+	if err := s.checkUnlocked(ctx, userID); err != nil {
 		return false, err
 	}
 	if hash == "" {
@@ -368,6 +388,11 @@ var dummyHash, _ = HashPassword("dummy-password-for-timing")
 
 // Authenticate verifies username and password. Unknown, disabled and
 // service accounts, and wrong passwords, all yield ErrInvalidCredentials.
+// A locked account yields ErrAccountLocked without checking the password.
+// A wrong password counts toward the lockout (RecordFailure); if it locks
+// the account, the error also carries a *LockoutTriggered. Authenticate
+// does not reset the counter: the caller does that once the login is
+// complete (after the second factor, if any).
 func (s *Service) Authenticate(ctx context.Context, username, pw string) (User, error) {
 	var id, hash string
 	err := s.db.QueryRowContext(ctx, `SELECT id, password_hash FROM users WHERE username = ?`, username).Scan(&id, &hash)
@@ -382,9 +407,12 @@ func (s *Service) Authenticate(ctx context.Context, username, pw string) (User, 
 		_, _ = VerifyPassword(dummyHash, pw)
 		return User{}, ErrInvalidCredentials
 	}
+	if err := s.checkUnlocked(ctx, id); err != nil {
+		return User{}, err
+	}
 	ok, err := VerifyPassword(hash, pw)
 	if err != nil || !ok {
-		return User{}, ErrInvalidCredentials
+		return User{}, s.failed(ctx, id, FailurePassword, ErrInvalidCredentials)
 	}
 	u, err := s.GetUser(ctx, id)
 	if err != nil {

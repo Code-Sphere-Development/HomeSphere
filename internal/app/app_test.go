@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"smarthome/internal/audit"
+	"smarthome/internal/identity"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
 )
@@ -242,5 +245,36 @@ func TestRunCallsShutdownHooks(t *testing.T) {
 	case <-called:
 	case <-time.After(5 * time.Second):
 		t.Fatal("shutdown hook not called")
+	}
+}
+
+// TestWrongPINsLockAccount: the devices PIN failure hook is wired to the
+// account lockout, and the lock is audited.
+func TestWrongPINsLockAccount(t *testing.T) {
+	a, err := New(Config{Layout: paths.New(shortTempDir(t)), Launcher: plugins.ExecLauncher{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	ctx := context.Background()
+	u, err := a.identity.CreateUser(ctx, identity.NewUser{Username: "anna", Password: "korrekt-pferd-batterie"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.identity.SetPIN(ctx, u.ID, "1234"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		a.pinFailed(ctx, u.ID)
+	}
+	if _, locked, err := a.identity.LockedUntil(ctx, u.ID); err != nil || !locked {
+		t.Fatalf("not locked after 5 wrong PINs: %v", err)
+	}
+	if _, err := a.identity.CheckPIN(ctx, u.ID, "1234"); !errors.Is(err, identity.ErrAccountLocked) {
+		t.Fatalf("PIN checked while locked: %v", err)
+	}
+	list, _, err := a.audit.List(ctx, audit.Filter{})
+	if err != nil || len(list) == 0 || list[0].Action != "auth.lockout" || list[0].Result != "account_locked" {
+		t.Fatalf("lockout not audited: %+v %v", list, err)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
+
 	"smarthome/internal/identity"
 	"smarthome/internal/policy"
 	"smarthome/internal/settings"
@@ -28,13 +30,26 @@ type requestInfo struct {
 	https    bool
 }
 
-// authInfo is the authenticated party of a request. session and token are
-// set for cookie sessions only.
+// authInfo is the authenticated party of a request. session, token and
+// mfa are set for cookie sessions only.
 type authInfo struct {
 	actor   policy.Actor
 	user    identity.User
 	session *identity.Session
 	token   string // the sh_session cookie value
+	mfa     identity.MFAStatus
+}
+
+// mfaPending: the user has two-factor authentication, this session has
+// not passed it yet.
+func (a *authInfo) mfaPending() bool {
+	return a.session != nil && a.mfa.Enrolled && !a.session.MFAPassed
+}
+
+// enrollmentRequired: the user must set up two-factor authentication
+// before using this session for anything else.
+func (a *authInfo) enrollmentRequired() bool {
+	return a.session != nil && a.mfa.Required && !a.mfa.Enrolled
 }
 
 // ActorFrom returns the actor of an authenticated request; the zero Actor
@@ -346,11 +361,16 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 				internalError(w, r, err)
 				return
 			default:
+				mfa, err := s.deps.Identity.MFAStatus(ctx, u.ID)
+				if err != nil {
+					internalError(w, r, err)
+					return
+				}
 				if touched {
 					setSessionCookie(w, r, c.Value, lifetime)
 				}
 				ctx = context.WithValue(ctx, ctxAuth, &authInfo{
-					actor: userActor(u), user: u, session: &sess, token: c.Value})
+					actor: userActor(u), user: u, session: &sess, token: c.Value, mfa: mfa})
 			}
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
@@ -358,11 +378,14 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 }
 
 // tokenAuth resolves a bearer token; nil for invalid tokens and tokens of
-// disabled users.
+// disabled users, an error if the token could not be checked.
 func (s *server) tokenAuth(ctx context.Context, token string) (*authInfo, error) {
 	a, err := s.deps.Tokens.AuthenticateToken(ctx, token)
-	if err != nil {
+	if errors.Is(err, identity.ErrTokenInvalid) {
 		return nil, nil // invalid token: anonymous
+	}
+	if err != nil {
+		return nil, err
 	}
 	u, err := s.deps.Identity.GetUser(ctx, a.UserID)
 	if errors.Is(err, identity.ErrNotFound) {
@@ -405,8 +428,69 @@ func requireSession(next http.Handler) http.Handler {
 	})
 }
 
-// requireAdmin admits signed-in administrators only. Tokens are not
-// admitted here; their scopes are decided in Task 13.
+// rejectTokens refuses requests authenticated with an API token (signing
+// in and out is for people).
+func rejectTokens(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a := authFrom(r.Context()); a != nil && a.actor.Kind == policy.ActorToken {
+			writeError(w, http.StatusForbidden, CodeForbidden, "not available to API tokens")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// apiPath is the request path below /api/v1, as the API router matches it.
+func apiPath(r *http.Request) string {
+	if rctx := chi.RouteContext(r.Context()); rctx != nil && rctx.RoutePath != "" {
+		return rctx.RoutePath
+	}
+	p := r.URL.RawPath
+	if p == "" {
+		p = r.URL.Path
+	}
+	return strings.TrimPrefix(p, "/api/v1")
+}
+
+// Paths a session may use before passing its second factor.
+var mfaPendingPaths = map[string]bool{"/auth/state": true, "/auth/mfa": true, "/auth/logout": true}
+
+// mfaGate holds back sessions that lack two-factor authentication, for
+// every path (also ones added later), before routing:
+//   - the user has TOTP but the session has not passed it: only
+//     /auth/state, /auth/mfa and /auth/logout (totp_required);
+//   - the user must use 2FA (admin, or a role with require_2fa) but has
+//     not set it up: only /auth/*, /me/totp/* and GET /me
+//     (totp_enrollment_required).
+//
+// Anonymous requests and API tokens pass unchanged.
+func mfaGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a := authFrom(r.Context())
+		if a == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		p := apiPath(r)
+		switch {
+		case a.mfaPending():
+			if !mfaPendingPaths[p] {
+				writeError(w, http.StatusForbidden, CodeTOTPRequired, "two-factor authentication required")
+				return
+			}
+		case a.enrollmentRequired():
+			allowed := strings.HasPrefix(p, "/auth/") || strings.HasPrefix(p, "/me/totp/") ||
+				(p == "/me" && (r.Method == http.MethodGet || r.Method == http.MethodHead))
+			if !allowed {
+				writeError(w, http.StatusForbidden, CodeTOTPEnrollment, "two-factor authentication must be set up first")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requireAdmin admits signed-in administrators only, never API tokens.
 func requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := authFrom(r.Context())
