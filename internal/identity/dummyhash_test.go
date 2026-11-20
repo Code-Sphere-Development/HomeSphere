@@ -46,3 +46,17 @@ func TestWarmTimingDummy(t *testing.T) {
 		t.Fatal("dummy not computed")
 	}
 }
+
+// TestWeakHashingForTests: weak hashes are valid Argon2id with the cheap
+// parameters and verify like any other.
+func TestWeakHashingForTests(t *testing.T) {
+	UseWeakHashingForTests()
+	defer weakHashing.Store(false)
+	h, err := HashPassword("pw")
+	if err != nil || !strings.Contains(h, "$m=64,t=1,p=1$") {
+		t.Fatalf("%q %v", h, err)
+	}
+	if ok, err := VerifyPassword(h, "pw"); !ok || err != nil {
+		t.Fatalf("verify: %v %v", ok, err)
+	}
+}

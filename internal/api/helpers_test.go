@@ -32,6 +32,9 @@ import (
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// Hundreds of users are created and signed in: full-strength Argon2id
+	// (64 MiB) made the package exceed go test's timeout under -race.
+	identity.UseWeakHashingForTests()
 	os.Exit(m.Run())
 }
 
