@@ -266,6 +266,21 @@ func TestPluginRunsAsOwnUID(t *testing.T) {
 	}
 }
 
+// TestPluginGetsTestHooks: with SMARTHOME_TEST_HOOKS=1 in the launcher's
+// environment (serve hands it on, see Fork) the plugin gets it too.
+func TestPluginGetsTestHooks(t *testing.T) {
+	t.Setenv(EnvTestHooks, "1")
+	e := newRootEnv(t, "alpha")
+	res := e.run(t, "alpha")
+	var env []string
+	for _, v := range res["env"].([]any) {
+		env = append(env, v.(string))
+	}
+	if !slices.Contains(env, "SMARTHOME_TEST_HOOKS=1") {
+		t.Fatalf("env = %v, want SMARTHOME_TEST_HOOKS=1", env)
+	}
+}
+
 func TestPluginCannotReadDatabaseOrKey(t *testing.T) {
 	e := newRootEnv(t, "alpha")
 	res := e.run(t, "alpha")

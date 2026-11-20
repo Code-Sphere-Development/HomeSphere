@@ -1,0 +1,18 @@
+# Smarthome with Docker Compose. install.sh writes this file to
+# /opt/smarthome/compose.yaml; start with: docker compose up -d
+services:
+  smarthome:
+    # TODO: replace with the published image once a registry exists.
+    image: ${SMARTHOME_IMAGE:-ghcr.io/OWNER/smarthome:latest}
+    container_name: smarthome
+    # Host network: Matter and mDNS (from sub-project 2) need multicast on
+    # the LAN. The web UI listens on port 8080 of the host.
+    network_mode: host
+    # Needed for restores: the core exits with code 75 and is started again.
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
+    # Zigbee/Thread sticks (from sub-project 2): pass them through by their
+    # stable path. Never use "privileged: true".
+    # devices:
+    #   - /dev/serial/by-id/usb-EXAMPLE_STICK-if00-port0:/dev/serial/by-id/usb-EXAMPLE_STICK-if00-port0

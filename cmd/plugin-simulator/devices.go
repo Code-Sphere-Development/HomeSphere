@@ -10,10 +10,12 @@ import (
 	"image/png"
 	"math"
 	"math/rand/v2"
+	"os"
 	"regexp"
 	"slices"
 	"sort"
 	"sync"
+	"time"
 
 	"smarthome/pkg/pluginsdk"
 )
@@ -57,7 +59,19 @@ type simulator struct {
 	seconds  int           // event_interval_seconds
 	wake     chan struct{} // tells the event loop that seconds changed
 	tickRand *rand.Rand
+
+	// testHooks enables action crash (SMARTHOME_TEST_HOOKS=1, see main);
+	// exit ends the process (os.Exit, replaced in tests).
+	testHooks bool
+	exit      func(code int)
 }
+
+// crashDelay is how long action crash waits before exiting, so its answer
+// reaches the core first.
+const crashDelay = 200 * time.Millisecond
+
+// crashExitCode is the exit code of action crash.
+const crashExitCode = 3
 
 // capability external IDs, referenced by tests and the tick.
 const (
@@ -68,7 +82,7 @@ const (
 
 func newSimulator(out sink) *simulator {
 	s := &simulator{out: out, caps: map[string]*capState{}, mode: modeNone, wake: make(chan struct{}, 1),
-		tickRand: rand.New(rand.NewPCG(1, 2))}
+		tickRand: rand.New(rand.NewPCG(1, 2)), exit: os.Exit}
 	add := func(d pluginsdk.Device, states ...capInit) {
 		for i := range d.Capabilities {
 			c := d.Capabilities[i]
@@ -92,6 +106,10 @@ func newSimulator(out sink) *simulator {
 
 	add(dev("sim-lamp", "Simulator Lamp", []pluginsdk.Identifier{{Kind: "mac", Value: "02:00:00:00:00:01"}},
 		pluginsdk.Capability{ExternalID: "sim-lamp.light", Key: "light", Name: "Light", Type: pluginsdk.TypeLight, ConfirmsState: true,
+			Attributes: map[string]any{"min_kelvin": 1500, "max_kelvin": 9000}}),
+		capInit{reported: map[string]any{"on": false, "brightness": 100.0, "color_temp": 3000.0, "color": "#ffffff"}})
+	add(dev("sim-lamp-2", "Simulator Lamp 2", nil,
+		pluginsdk.Capability{ExternalID: "sim-lamp-2.light", Key: "light", Name: "Light", Type: pluginsdk.TypeLight, ConfirmsState: true,
 			Attributes: map[string]any{"min_kelvin": 1500, "max_kelvin": 9000}}),
 		capInit{reported: map[string]any{"on": false, "brightness": 100.0, "color_temp": 3000.0, "color": "#ffffff"}})
 	add(dev("sim-double-switch", "Simulator Double Switch", nil,
@@ -374,6 +392,10 @@ func (s *simulator) action(_ context.Context, name string, payload json.RawMessa
 		return json.RawMessage(`{"ok":true}`), nil
 	case "list_devices":
 		return s.listDevices()
+	case "crash":
+		if s.testHooks {
+			return s.crash()
+		}
 	}
 	return nil, pluginsdk.Errorf("unknown_action", "no action %q", name)
 }
@@ -416,6 +438,17 @@ func (s *simulator) triggerEvent(payload json.RawMessage) (json.RawMessage, erro
 	if err := s.reportLocked(c); err != nil {
 		return nil, err
 	}
+	return json.RawMessage(`{"ok":true}`), nil
+}
+
+// crash (test hook) answers and then ends the process with a non-zero
+// exit code, as a crashing plugin would; the core restarts it.
+func (s *simulator) crash() (json.RawMessage, error) {
+	exit := s.exit
+	go func() {
+		time.Sleep(crashDelay)
+		exit(crashExitCode)
+	}()
 	return json.RawMessage(`{"ok":true}`), nil
 }
 

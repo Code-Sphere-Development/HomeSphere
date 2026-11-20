@@ -7,19 +7,35 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
 	"sync"
 	"syscall"
 	"time"
 )
 
-// Environment variables a plugin gets (and nothing else besides HOME and
-// LANG).
+// Environment variables a plugin gets (and nothing else besides HOME,
+// LANG and PassedEnv).
 const (
 	EnvSocket = "SMARTHOME_PLUGIN_SOCKET"
 	EnvData   = "SMARTHOME_PLUGIN_DATA"
 	EnvID     = "SMARTHOME_PLUGIN_ID"
 )
+
+// EnvTestHooks switches on test-only plugin behaviour (the simulator's
+// action crash, used by the acceptance tests). Set to "1" in the core's
+// environment, it is handed on to the launcher and every plugin.
+const EnvTestHooks = "SMARTHOME_TEST_HOOKS"
+
+// PassedEnv is the part of the current environment handed on to the
+// launcher and the plugins besides their own variables: only
+// SMARTHOME_TEST_HOOKS=1, if set.
+func PassedEnv() []string {
+	if os.Getenv(EnvTestHooks) == "1" {
+		return []string{EnvTestHooks + "=1"}
+	}
+	return nil
+}
 
 // killDelay is how long a plugin may take to exit after SIGTERM (op stop).
 const killDelay = 5 * time.Second

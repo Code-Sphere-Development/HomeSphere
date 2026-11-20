@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"syscall"
 	"time"
+
+	"smarthome/internal/launcher"
 )
 
 // LaunchSpec describes a plugin process to start. Executable is an absolute
@@ -35,8 +37,9 @@ type Launcher interface {
 
 // ExecLauncher starts plugins as child processes of the core, as the same
 // user (development; isolation is the job of the privileged launcher). The
-// process gets only PATH and TZ from the core's environment besides
-// spec.Env. Stdout and Stderr receive its output; nil discards it.
+// process gets only PATH, TZ and launcher.PassedEnv from the core's
+// environment besides spec.Env. Stdout and Stderr receive its output; nil
+// discards it.
 type ExecLauncher struct {
 	Stdout, Stderr io.Writer
 }
@@ -68,7 +71,7 @@ func baseEnv() []string {
 			env = append(env, k+"="+v)
 		}
 	}
-	return env
+	return append(env, launcher.PassedEnv()...)
 }
 
 type execProcess struct{ cmd *exec.Cmd }

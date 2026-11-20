@@ -1,0 +1,85 @@
+# Smarthome
+
+Eine selbst gehostete Smart-Home-Plattform als Alternative zu Home Assistant – mit feingranularen
+Rechten (Rollen, Gast-Zugänge, Freigaben bis auf einzelne Fähigkeiten), Plugins in eigenen,
+isolierten Prozessen und einer Web-App (PWA) für Telefon, Tablet und Desktop. Ein einzelnes
+Go-Binary mit eingebetteter SQLite-Datenbank; kein externer Dienst nötig.
+
+Dieses Repository enthält das **Fundament** (Teilprojekt 1): Kern, Rechte, Geräte und Gruppen,
+Dashboards, Gesundheitsseite, Datensicherung, Plugin-Schnittstelle mit Simulator und einer
+Home-Assistant-Brücke (standardmäßig „nur lesen“), Container und Installer.
+
+- Spezifikation: [docs/superpowers/specs/2026-11-20-smart-home-plattform-design.md](docs/superpowers/specs/2026-11-20-smart-home-plattform-design.md)
+- Umsetzungsplan des Fundaments: [docs/superpowers/plans/2026-11-20-fundament.md](docs/superpowers/plans/2026-11-20-fundament.md)
+- Betrieb (Installation, Update, Reverse Proxy, Parallelbetrieb zu HA, Fehlersuche): [docs/betrieb.md](docs/betrieb.md)
+- Datensicherung und Wiederherstellung: [docs/betrieb/datensicherung.md](docs/betrieb/datensicherung.md)
+
+## Schnellstart
+
+Auf einem Linux-Rechner (Debian, Ubuntu, Raspberry Pi OS; amd64 oder arm64):
+
+```sh
+curl -fsSL <url>/install.sh | sudo sh     # URL folgt mit der ersten Veröffentlichung
+```
+
+Das Skript ([deploy/install.sh](deploy/install.sh)) ist lesbar und auch manuell ausführbar. Es installiert Docker nur nach
+Rückfrage, legt `/opt/smarthome/compose.yaml` und `/opt/smarthome/data` an, startet den Container und gibt die
+Adresse aus. Danach im Browser `http://<IP-Adresse>:8080` öffnen und das erste Administratorkonto anlegen
+(Zwei-Faktor-Anmeldung ist für Admins Pflicht). Die Einrichtung geht nur über die IP-Adresse, `localhost` oder einen
+`.local`-Namen.
+
+> Noch gibt es kein veröffentlichtes Image. Bis dahin das Image selbst bauen (`make docker`) und dem Installer
+> mitgeben: `sudo SMARTHOME_IMAGE=smarthome:dev sh deploy/install.sh`.
+
+Ohne Installer: [deploy/compose.yaml](deploy/compose.yaml) nach `/opt/smarthome/` kopieren und dort
+`docker compose up -d` ausführen. Betrieb ohne Docker (systemd): siehe [docs/betrieb.md](docs/betrieb.md#ohne-docker-systemd).
+
+## Entwicklung
+
+Voraussetzungen: Go 1.27, Node 20 (das `package-lock.json` der Web-App ist damit erzeugt), Docker für die
+Linux-, Container- und Abnahmetests.
+
+```sh
+make web                 # Web-App bauen und für das Binary bereitstellen (internal/web/dist/app)
+make build               # bin/smarthome und die Plugin-Binaries (plugins/*/plugin-*)
+bin/smarthome serve --dev --data-dir /tmp/sh --plugin-dir plugins
+```
+
+`--dev` schaltet die Plugin-Isolation ab (Plugins laufen als Kindprozesse des eigenen Benutzers); die
+Gesundheitsseite meldet das als `plugin_isolation_disabled`. Unter macOS das Datenverzeichnis kurz halten
+(Socket-Pfade sind auf 103 Byte begrenzt, siehe [Fehlersuche](docs/betrieb.md#fehlersuche)).
+
+Für die Arbeit an der Oberfläche: Kern wie oben starten, dann `cd web && npm run dev` – Vite leitet `/api`
+(auch den WebSocket) an `localhost:8080` weiter.
+
+### Make-Ziele
+
+| Ziel | Zweck |
+|---|---|
+| `make test` | Go-Tests (macOS und Linux, ohne root) |
+| `make test-linux` | Linux-Tests als root im Container `golang:1.27-bookworm` (Plugin-Isolation, Launcher, Rechte im Datenverzeichnis) |
+| `make build` | Binary und Plugin-Binaries (`CGO_ENABLED=0`) |
+| `make web` | Web-App bauen (`npm ci`, `vite build`) und einbetten |
+| `make web-test` | Komponententests (Vitest) und `svelte-check` |
+| `make proto` | gRPC-Code aus `proto/` erzeugen (buf) |
+| `make lint` | `go vet` und shellcheck für die Shell-Skripte |
+| `make docker` | Container-Image für die eigene Architektur bauen und als `smarthome:dev` laden |
+| `make docker-multiarch` | Image für `linux/amd64` und `linux/arm64` bauen (Build-Cache; Push folgt mit einer Registry) |
+| `make e2e` | Abnahmetests: Image bauen, Playwright gegen den Container (`e2e-ui`), frische Installation mit `install.sh` (`e2e-install`) |
+
+## Stand und Grenzen
+
+Das Fundament ist umgesetzt; die Abnahmekriterien aus Spezifikation 7.11/7.12 sind automatisiert geprüft
+(`make e2e`, Details in [e2e/acceptance.spec.ts](e2e/acceptance.spec.ts) und [e2e/install-test.sh](e2e/install-test.sh)), bis auf
+die Fälle, die Collins Home Assistant brauchen (alle HA-Geräte über die Brücke, Live-Zustände, FRITZ!-Schalter per MAC
+beim echten Gerät): Sie sind ein manueller Test gegen HA im Modus „nur lesen“.
+
+Bekannte Grenzen:
+
+- Noch keine Registry und keine Installer-URL; Image selbst bauen (siehe oben).
+- HTTPS nur über einen Reverse Proxy; eingebautes HTTPS folgt mit den Benachrichtigungen.
+- Plugin-Seiten laufen im Origin des Kerns. Für die eingebauten Plugins ist das in Ordnung; bevor fremde Plugins
+  (Marktplatz) möglich werden, müssen sie in eine Sandbox (eigener Origin bzw. `iframe sandbox`).
+- Die Web-App baut mit Node 20 und SvelteKit 2; das Update auf Node 22 / SvelteKit 3 steht aus.
+- Zigbee, Matter, Automationen und Benachrichtigungen sind spätere Teilprojekte; Host-Netzwerk und das
+  Durchreichen von Funk-Sticks sind im Container schon vorbereitet.
