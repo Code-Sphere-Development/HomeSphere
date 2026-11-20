@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"smarthome/internal/devices"
 )
 
 func TestBackoffSequence(t *testing.T) {
@@ -82,9 +84,24 @@ func TestStartTimeoutRestarts(t *testing.T) {
 	if err := e.settings.Set(context.Background(), SettingStartTimeout, 200*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
+	e.seedAvailable(t, "slow")
 	rec := &sleepRecorder{}
 	e.host.sleep = rec.sleep
 	e.start(t)
 	waitFor(t, "restart after start timeout", func() bool { return len(rec.taken()) >= 1 })
 	waitFor(t, "last error", func() bool { return strings.Contains(e.status(t, "slow").LastError, "ready") })
+	// Never ready: its capabilities are unavailable, not left "unknown".
+	e.waitReported(t, "slow", "cap1", devices.AvailUnavailable, `{"on":true}`)
+
+	// Disabling a plugin that never connected also marks them unavailable.
+	if err := e.host.Disable(context.Background(), "slow"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.reg.SetPluginAvailability(context.Background(), "slow", devices.AvailUnknown, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.host.Disable(context.Background(), "slow"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitReported(t, "slow", "cap1", devices.AvailUnavailable, `{"on":true}`)
 }

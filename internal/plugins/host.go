@@ -148,6 +148,18 @@ func (h *Host) Start(ctx context.Context) error {
 		}
 		all = append(all, found{m, enabled})
 	}
+	// Availability stored by an earlier run says nothing about now: every
+	// plugin's capabilities are unknown until the plugin reports them,
+	// including plugins whose manifest is gone or that are disabled.
+	sources, err := h.reg.SourcePlugins(ctx)
+	if err != nil {
+		return fmt.Errorf("plugins: list device sources: %w", err)
+	}
+	for _, id := range sources {
+		if err := h.reg.SetPluginAvailability(ctx, id, devices.AvailUnknown, h.now()); err != nil {
+			return fmt.Errorf("plugins: reset availability of %s: %w", id, err)
+		}
+	}
 	hctx, cancel := context.WithCancel(ctx)
 	h.mu.Lock()
 	h.ctx, h.cancel = hctx, cancel
@@ -282,8 +294,19 @@ func (h *Host) setEnabled(ctx context.Context, id string, enabled bool) error {
 		return nil
 	}
 	h.stopSupervisor(p)
+	h.markUnavailable(p) // also if it never connected
 	h.setStatus(p, StatusDisabled)
 	return nil
+}
+
+// markUnavailable marks all capabilities of the plugin unavailable; a
+// no-op for those already unavailable.
+func (h *Host) markUnavailable(p *plugin) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := h.reg.MarkPluginUnavailable(ctx, p.man.ID, h.now()); err != nil {
+		slog.Error("plugins: mark capabilities unavailable failed", "plugin", p.man.ID, "err", err)
+	}
 }
 
 type langKey struct{}

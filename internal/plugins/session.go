@@ -263,11 +263,7 @@ func (h *Host) detach(p *plugin, sess *session) {
 	current := p.sess == sess
 	h.mu.Unlock()
 	if current {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if err := h.reg.MarkPluginUnavailable(ctx, p.man.ID, h.now()); err != nil {
-			slog.Error("plugins: mark capabilities unavailable failed", "plugin", p.man.ID, "err", err)
-		}
-		cancel()
+		h.markUnavailable(p)
 		h.mu.Lock()
 		p.sess = nil
 		h.mu.Unlock()

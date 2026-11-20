@@ -66,6 +66,7 @@ func (h *Host) supervise(ctx context.Context, p *plugin) {
 	srv, err := h.serve(p)
 	if err != nil {
 		slog.Error("plugins: cannot serve plugin socket", "plugin", p.man.ID, "err", err)
+		h.markUnavailable(p)
 		h.fail(p, StatusFailed, err)
 		return
 	}
@@ -77,6 +78,7 @@ func (h *Host) supervise(ctx context.Context, p *plugin) {
 			h.setStatus(p, StatusStopped)
 			return
 		}
+		h.markUnavailable(p) // the session cleanup did it if there was one; not if it never connected
 		delay := bo.next(readyFor)
 		slog.Warn("plugins: plugin failed, restarting", "plugin", p.man.ID, "err", err, "delay", delay)
 		h.fail(p, StatusBackoff, err)
