@@ -1,0 +1,148 @@
+import { request } from '$lib/api';
+
+/** Views of internal/api/admin_*.go (field names as the core sends them). */
+export interface AdminUser {
+  id: string;
+  username: string;
+  display_name: string;
+  kind: string;
+  locale: string;
+  is_admin: boolean;
+  role_ids: string[];
+  disabled: boolean;
+  created_at: string;
+  locked_until: string | null;
+  totp_enrolled: boolean;
+}
+
+export interface Role {
+  id: string;
+  name: string;
+  require_2fa: boolean;
+}
+
+export interface Grant {
+  id: string;
+  user_id: string | null;
+  role_id: string | null;
+  subject_name: string;
+  target_kind: 'all' | 'area' | 'device' | 'capability';
+  target_id: string;
+  level: 'none' | 'view' | 'control';
+  valid_from: string | null;
+  valid_until: string | null;
+}
+
+export interface GrantRef {
+  grant_id: string;
+  target_kind: string;
+  target_id: string;
+  subject_kind: string;
+  subject_id: string;
+}
+
+export interface EffectiveEntry {
+  capability_id: string;
+  device_id: string;
+  level: string;
+  via: GrantRef | null;
+}
+
+export interface AdminArea {
+  id: string;
+  name: string;
+  position: number;
+}
+
+export interface OfflineWindow {
+  days: number[];
+  from: string;
+  to: string;
+}
+
+export interface AdminCapability {
+  id: string;
+  device_id: string;
+  key: string;
+  name: string;
+  type: string;
+  display_override: string;
+  display_type: string;
+  security_relevant: boolean;
+  confirms_state: boolean;
+  require_pin: boolean;
+  expected_offline: boolean;
+  offline_windows: OfflineWindow[];
+  stale_after_seconds: number | null;
+  position: number;
+}
+
+export interface AdminDevice {
+  id: string;
+  name: string;
+  area_id: string | null;
+  manufacturer: string;
+  model: string;
+  category: string;
+  is_group: boolean;
+  area_from_import: boolean;
+  created_at: string;
+  capabilities: AdminCapability[];
+}
+
+export interface Suggestion {
+  id: string;
+  device_a: string;
+  device_b: string;
+  reason: string;
+  status: string;
+  created_at: string;
+}
+
+export interface ReducedAccess {
+  user_id: string;
+  capability_id: string;
+  before: string;
+  after: string;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  area_id: string | null;
+  capability_id: string;
+  display_override: string;
+  member_ids: string[];
+}
+
+export const listUsers = async () => (await request<{ users: AdminUser[] }>('GET', '/admin/users')).users;
+export const listRoles = async () => (await request<{ roles: Role[] }>('GET', '/admin/roles')).roles;
+export const listAreas = async () => (await request<{ areas: AdminArea[] }>('GET', '/admin/areas')).areas;
+export const listDevices = async (unassignedOnly = false) =>
+  (await request<{ devices: AdminDevice[] }>('GET', `/admin/devices${unassignedOnly ? '?unassigned_only=true' : ''}`)).devices;
+export const listSuggestions = async () =>
+  (await request<{ suggestions: Suggestion[] }>('GET', '/admin/merge-suggestions')).suggestions;
+
+/**
+ * Which display types a capability of this type may be shown as
+ * (internal/devices displayCompat); "" = the automatic choice.
+ */
+const COMPAT: Record<string, string[]> = {
+  light: ['light', 'switch'],
+  outlet: ['switch'],
+  door: ['binary_sensor'],
+  window: ['binary_sensor'],
+  motion: ['binary_sensor'],
+  water: ['binary_sensor'],
+  temperature: ['sensor'],
+  humidity: ['sensor'],
+  battery: ['sensor'],
+  air_quality: ['sensor'],
+  heating: ['climate', 'switch']
+};
+
+export function displayTypesFor(capType: string): string[] {
+  const out: string[] = [];
+  for (const [d, types] of Object.entries(COMPAT)) if (types.includes(capType)) out.push(d);
+  return [capType, ...out];
+}

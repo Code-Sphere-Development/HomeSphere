@@ -1,0 +1,34 @@
+// @vitest-environment happy-dom
+import { beforeEach, expect, test } from 'vitest';
+import { ApiError } from '$lib/api';
+import { setLocale } from '$lib/i18n';
+import { changedSettings, SETTINGS, settingError } from './settings';
+
+beforeEach(() => setLocale('de'));
+
+test('only changed settings are sent', () => {
+  const original = { session_lifetime: '720h', backup_target_dir: '/gone', trusted_proxies: ['10.0.0.1'], backup_keep: 7 };
+  const texts = { session_lifetime: '48h', backup_target_dir: '/gone', trusted_proxies: '10.0.0.1', backup_keep: '7' };
+  const { body, errors } = changedSettings(SETTINGS, original, texts);
+  expect(body).toEqual({ session_lifetime: '48h' });
+  expect(errors).toEqual({});
+});
+
+test('lists are split by line, numbers and durations are validated before sending', () => {
+  const original = { allowed_origins: [], backup_keep: 7, lockout_window: '15m' };
+  const { body, errors } = changedSettings(SETTINGS, original, {
+    allowed_origins: 'https://a.example\n\n https://b.example ',
+    backup_keep: '7.5',
+    lockout_window: 'soon'
+  });
+  expect(body).toEqual({ allowed_origins: ['https://a.example', 'https://b.example'] });
+  expect(Object.keys(errors).sort()).toEqual(['backup_keep', 'lockout_window']);
+});
+
+test('core validation messages map to translated texts', () => {
+  const e = (m: string) => new ApiError('invalid_input', 400, m);
+  expect(settingError(e('invalid value: must be at least 1h'))).toContain('1h');
+  expect(settingError(e('invalid value: must be a time "HH:MM" or empty'))).toContain('HH:MM');
+  expect(settingError(e('invalid value: must be an absolute path or empty'))).toContain('absolut');
+  expect(settingError(new ApiError('forbidden', 403))).toBe('');
+});

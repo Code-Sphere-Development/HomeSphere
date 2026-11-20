@@ -1,0 +1,87 @@
+// @vitest-environment happy-dom
+import { beforeEach, expect, test, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/svelte';
+import { locale } from '$lib/i18n';
+import SchemaForm from './SchemaForm.svelte';
+
+const schema = {
+  type: 'object',
+  required: ['url', 'token'],
+  properties: {
+    url: { type: 'string', format: 'uri', title: 'Adresse' },
+    token: { type: 'string', format: 'password', title: 'Token' },
+    mode: { type: 'string', enum: ['read_only', 'control'], title: 'Modus' },
+    retries: { type: 'integer', minimum: 1, maximum: 5, title: 'Versuche' },
+    verbose: { type: 'boolean', title: 'Ausführlich' }
+  }
+};
+
+beforeEach(() => locale.set('de'));
+
+test('SchemaForm renders password field masked and keeps "********" untouched', async () => {
+  const onsubmit = vi.fn();
+  render(SchemaForm, { schema, value: { url: 'http://ha.local:8123', token: '********' }, onsubmit });
+  const token = screen.getByLabelText('Token') as HTMLInputElement;
+  expect(token.type).toBe('password');
+  expect(token.value).toBe('********');
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(onsubmit).toHaveBeenCalledTimes(1);
+  expect(onsubmit.mock.calls[0][0]).toMatchObject({ url: 'http://ha.local:8123', token: '********' });
+});
+
+test('SchemaForm validates required uri', async () => {
+  const onsubmit = vi.fn();
+  render(SchemaForm, { schema, value: { token: 'x' }, onsubmit });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(onsubmit).not.toHaveBeenCalled();
+  expect(screen.getByText('Pflichtfeld.')).toBeTruthy();
+  await fireEvent.input(screen.getByLabelText(/Adresse/), { target: { value: 'kein uri' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(onsubmit).not.toHaveBeenCalled();
+  expect(screen.getByText('Keine gültige Adresse (URI).')).toBeTruthy();
+  await fireEvent.input(screen.getByLabelText(/Adresse/), { target: { value: 'https://ha.example/' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(onsubmit).toHaveBeenCalledTimes(1);
+});
+
+test('SchemaForm checks number bounds and builds typed values', async () => {
+  const onsubmit = vi.fn();
+  render(SchemaForm, { schema, value: { url: 'http://a.b', token: 't' }, onsubmit });
+  await fireEvent.input(screen.getByLabelText('Versuche'), { target: { value: '9' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(onsubmit).not.toHaveBeenCalled();
+  expect(screen.getByText('Höchstens 5.')).toBeTruthy();
+  await fireEvent.input(screen.getByLabelText('Versuche'), { target: { value: '3' } });
+  await fireEvent.change(screen.getByLabelText('Modus'), { target: { value: 'control' } });
+  await fireEvent.click(screen.getByLabelText('Ausführlich'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(onsubmit.mock.calls[0][0]).toEqual({ url: 'http://a.b', token: 't', mode: 'control', retries: 3, verbose: true });
+});
+
+test('unsupported constructs fall back to a read-only JSON view and keep their value', async () => {
+  const onsubmit = vi.fn();
+  const s = {
+    type: 'object',
+    properties: { name: { type: 'string', title: 'Name' }, list: { type: 'array', items: { type: 'string' }, title: 'Liste' } }
+  };
+  render(SchemaForm, { schema: s, value: { name: 'n', list: ['a', 'b'] }, onsubmit });
+  const area = screen.getByLabelText('Liste') as HTMLTextAreaElement;
+  expect(area.readOnly).toBe(true);
+  expect(JSON.parse(area.value)).toEqual(['a', 'b']);
+  expect(screen.getByText(/nicht bearbeitet werden/)).toBeTruthy();
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(onsubmit.mock.calls[0][0]).toEqual({ name: 'n', list: ['a', 'b'] });
+});
+
+test('a schema that is not an object with properties falls back completely', () => {
+  render(SchemaForm, { schema: { type: 'array' }, value: [1], onsubmit: () => {} });
+  expect(screen.getByText(/nicht bearbeitet werden/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull();
+});
+
+test('schema strings are shown as text, never as HTML', () => {
+  const s = { type: 'object', properties: { a: { type: 'string', title: '<img src=x onerror=alert(1)>' } } };
+  const { container } = render(SchemaForm, { schema: s, value: {}, onsubmit: () => {} });
+  expect(container.querySelector('img')).toBeNull();
+  expect(container.textContent).toContain('<img src=x');
+});
