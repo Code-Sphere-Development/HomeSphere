@@ -1,0 +1,15 @@
+# Build context of deploy/Dockerfile: only what the image is built from.
+.git
+.superpowers
+.idea
+data
+bin
+docs
+e2e
+web/node_modules
+web/build
+web/.svelte-kit
+internal/web/dist/app
+plugins/simulator/plugin-simulator
+plugins/hass/plugin-hass
+**/.DS_Store

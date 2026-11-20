@@ -17,4 +17,5 @@ ui:
     - {id: trigger_event, min: admin}
     - {id: set_failure_mode, min: admin}
     - {id: list_devices, min: admin}
+    - {id: crash, min: admin}   # test hook: only with SMARTHOME_TEST_HOOKS=1, else unknown_action
 translations: i18n

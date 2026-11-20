@@ -1,4 +1,4 @@
-.PHONY: test test-linux build proto web web-test lint
+.PHONY: test test-linux build proto web web-test lint docker docker-multiarch e2e e2e-ui e2e-install shellcheck
 
 test:
 	go test ./...
@@ -33,5 +33,34 @@ web:
 web-test:
 	cd web && npm ci && npm test && npm run check
 
-lint:
+lint: shellcheck
 	go vet ./...
+
+SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+
+shellcheck:
+	docker run --rm -v "$(CURDIR)":/mnt:ro -w /mnt $(SHELLCHECK_IMAGE) -s sh \
+		deploy/install.sh deploy/entrypoint.sh e2e/run.sh e2e/install-test.sh
+
+# Container image (deploy/Dockerfile) for the local architecture, loaded as
+# $(IMAGE). docker-multiarch builds both target platforms (to the build
+# cache; add --push once a registry exists).
+IMAGE ?= smarthome:dev
+PLATFORMS := linux/amd64,linux/arm64
+
+docker:
+	docker buildx build -f deploy/Dockerfile --load -t $(IMAGE) .
+
+docker-multiarch:
+	docker buildx build -f deploy/Dockerfile --platform $(PLATFORMS) -t $(IMAGE) .
+
+# Acceptance tests (spec 7.11, 7.12) against the image: Playwright
+# (e2e-ui) and a fresh installation with install.sh (e2e-install: in
+# docker:dind and on an empty Debian with systemd, which downloads Docker).
+e2e: docker e2e-ui e2e-install
+
+e2e-ui:
+	IMAGE=$(IMAGE) e2e/run.sh
+
+e2e-install:
+	IMAGE=$(IMAGE) e2e/install-test.sh

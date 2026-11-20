@@ -1,0 +1,191 @@
+#!/bin/sh
+# Smarthome installer (Debian, Ubuntu, Raspberry Pi OS and other Linux
+# systems with Docker).
+#
+#   curl -fsSL <url>/install.sh | sudo sh            # URL follows with the first release
+#   curl -fsSL <url>/install.sh | sudo sh -s -- --yes
+#   sudo sh install.sh [--yes]
+#
+# What it does, step by step:
+#   1. checks: Linux, run as root;
+#   2. Docker: uses an installed Docker with the compose plugin; otherwise it
+#      offers to install Docker with the official script from
+#      https://get.docker.com (only after asking; --yes answers yes);
+#   3. writes $SMARTHOME_DIR/compose.yaml (kept if it already exists) and
+#      creates $SMARTHOME_DIR/data;
+#   4. adds Zigbee/Thread sticks found under /dev/serial/by-id/ to the
+#      compose file, commented out (used from sub-project 2);
+#   5. starts the container (docker compose up -d), waits until it answers
+#      /api/v1/ping and prints the address of the web UI.
+#
+# Environment:
+#   SMARTHOME_IMAGE  image to run (default: see DEFAULT_IMAGE)
+#   SMARTHOME_DIR    installation directory (default: /opt/smarthome)
+set -eu
+
+# TODO: the project has no registry yet; set the published image here.
+DEFAULT_IMAGE="ghcr.io/OWNER/smarthome:latest"
+DOCKER_INSTALL_URL="https://get.docker.com"
+PORT=8080
+WAIT_SECONDS=180
+
+IMAGE="${SMARTHOME_IMAGE:-$DEFAULT_IMAGE}"
+DIR="${SMARTHOME_DIR:-/opt/smarthome}"
+ASSUME_YES=0
+
+say() { printf '%s\n' "$*"; }
+fail() {
+    printf 'Fehler: %s\n' "$*" >&2
+    exit 1
+}
+
+usage() {
+    say "Aufruf: install.sh [--yes]"
+    say "  --yes   Rückfragen (Docker-Installation) mit Ja beantworten"
+    say "Umgebung: SMARTHOME_IMAGE (Image), SMARTHOME_DIR (Verzeichnis, Standard /opt/smarthome)"
+}
+
+for arg in "$@"; do
+    case "$arg" in
+    -y | --yes) ASSUME_YES=1 ;;
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        fail "unbekannte Option: $arg"
+        ;;
+    esac
+done
+
+# ask QUESTION: yes (0) or no (1). Reads from the terminal, because with
+# "curl … | sh" standard input is the script itself.
+ask() {
+    if [ "$ASSUME_YES" = 1 ]; then
+        return 0
+    fi
+    if ! { : </dev/tty; } 2>/dev/null; then
+        fail "keine Rückfrage möglich (kein Terminal); erneut mit --yes aufrufen"
+    fi
+    printf '%s [j/N] ' "$1" >/dev/tty
+    read -r answer </dev/tty || answer=""
+    case "$answer" in
+    j | J | ja | Ja | y | Y | yes | Yes) return 0 ;;
+    *) return 1 ;;
+    esac
+}
+
+# --- 1. checks ---------------------------------------------------------------
+[ "$(uname -s)" = "Linux" ] || fail "nur Linux wird unterstützt (gefunden: $(uname -s))"
+if [ "$(id -u)" -ne 0 ]; then
+    fail "bitte als root ausführen, z. B.: curl -fsSL <url>/install.sh | sudo sh"
+fi
+
+# --- 2. Docker ---------------------------------------------------------------
+have_docker() { command -v docker >/dev/null 2>&1; }
+have_compose() { docker compose version >/dev/null 2>&1; }
+
+if ! have_docker; then
+    say "Docker ist nicht installiert."
+    say "Es kann mit dem offiziellen Skript installiert werden: $DOCKER_INSTALL_URL"
+    if ! ask "Docker jetzt installieren?"; then
+        fail "Docker fehlt; bitte selbst installieren (https://docs.docker.com/engine/install/) und erneut starten"
+    fi
+    command -v curl >/dev/null 2>&1 || fail "curl fehlt (für den Download von $DOCKER_INSTALL_URL)"
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    say "Lade $DOCKER_INSTALL_URL herunter …"
+    curl -fsSL "$DOCKER_INSTALL_URL" -o "$tmp"
+    sh "$tmp"
+    rm -f "$tmp"
+    trap - EXIT
+    have_docker || fail "Docker wurde nicht installiert"
+fi
+docker info >/dev/null 2>&1 || fail "der Docker-Dienst läuft nicht (z. B.: systemctl start docker)"
+have_compose || fail "das Docker-Compose-Plugin fehlt (Paket docker-compose-plugin)"
+
+# --- 3./4. compose file and data directory -----------------------------------
+mkdir -p "$DIR/data"
+COMPOSE="$DIR/compose.yaml"
+
+# device_lines prints the commented devices: block for the sticks found.
+device_lines() {
+    found=0
+    for dev in /dev/serial/by-id/*; do
+        [ -e "$dev" ] || continue
+        if [ "$found" = 0 ]; then
+            say "    # Gefundene Funk-Sticks (ab Teilprojekt 2 genutzt). Zum Durchreichen die"
+            say "    # beiden Zeilen unten einkommentieren und neu starten: docker compose up -d"
+            say "    # devices:"
+            found=1
+        fi
+        say "    #   - $dev:$dev"
+    done
+    if [ "$found" = 0 ]; then
+        say "    # Funk-Sticks (ab Teilprojekt 2): per stabilem Pfad durchreichen, nie privileged."
+        say "    # devices:"
+        say "    #   - /dev/serial/by-id/usb-BEISPIEL-if00-port0:/dev/serial/by-id/usb-BEISPIEL-if00-port0"
+    fi
+}
+
+if [ -e "$COMPOSE" ]; then
+    say "$COMPOSE existiert bereits und bleibt unverändert."
+else
+    {
+        say "# Smarthome – geschrieben von install.sh (Vorlage: deploy/compose.yaml)."
+        say "services:"
+        say "  smarthome:"
+        say "    image: $IMAGE"
+        say "    container_name: smarthome"
+        say "    # Host-Netzwerk: Matter und mDNS (ab Teilprojekt 2) brauchen Multicast im LAN."
+        say "    network_mode: host"
+        say "    # Nötig für die Wiederherstellung: der Kern endet mit Exit-Code 75 und wird neu gestartet."
+        say "    restart: unless-stopped"
+        say "    volumes:"
+        say "      - ./data:/data"
+        device_lines
+    } >"$COMPOSE"
+    say "$COMPOSE geschrieben."
+fi
+for dev in /dev/serial/by-id/*; do
+    [ -e "$dev" ] || continue
+    say "Hinweis: Funk-Stick gefunden: $dev (in $COMPOSE auskommentiert eingetragen)."
+done
+
+# --- 5. start ------------------------------------------------------------------
+say "Starte Smarthome ($IMAGE) …"
+docker compose -f "$COMPOSE" up -d
+
+say "Warte auf den Start (höchstens $WAIT_SECONDS s) …"
+waited=0
+status=""
+while [ "$waited" -lt "$WAIT_SECONDS" ]; do
+    # The image's health check requests /api/v1/ping.
+    status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' smarthome 2>/dev/null || true)"
+    [ "$status" = "healthy" ] && break
+    sleep 2
+    waited=$((waited + 2))
+done
+if [ "$status" != "healthy" ]; then
+    docker compose -f "$COMPOSE" logs --tail 50 >&2 || true
+    fail "Smarthome antwortet nicht (Status: ${status:-unbekannt}); Protokoll: docker compose -f $COMPOSE logs"
+fi
+
+# primary_ip prints the address of the default route's interface.
+primary_ip() {
+    ip=""
+    if command -v ip >/dev/null 2>&1; then
+        ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}')"
+    fi
+    if [ -z "$ip" ] && command -v hostname >/dev/null 2>&1; then
+        ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+    fi
+    say "${ip:-<IP-Adresse>}"
+}
+
+say ""
+say "Smarthome läuft: http://$(primary_ip):$PORT"
+say "Die Einrichtung (erstes Administratorkonto) ist nur über die IP-Adresse, localhost"
+say "oder einen .local-Namen möglich, nicht über einen Reverse Proxy mit eigenem Namen."
+say "Daten: $DIR/data · Update: docker compose -f $COMPOSE pull && docker compose -f $COMPOSE up -d"

@@ -242,6 +242,7 @@ func (p *platform) spawn(cfg Config, id, exe string) (*exec.Cmd, error) {
 		"HOME=" + data,
 		"LANG=C.UTF-8",
 	}
+	cmd.Env = append(cmd.Env, PassedEnv()...)
 	cmd.Stdout, cmd.Stderr = cfg.Stderr, cfg.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(uid), Groups: []uint32{}},
@@ -464,7 +465,7 @@ func Fork(cfg ForkConfig) (net.Conn, *exec.Cmd, error) {
 		args = append(args, "--plugin-dir", d)
 	}
 	cmd := exec.Command(cfg.Executable, args...)
-	cmd.Env = []string{}
+	cmd.Env = append([]string{}, PassedEnv()...)
 	cmd.ExtraFiles = []*os.File{child}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

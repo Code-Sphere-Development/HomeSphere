@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"time"
 
 	"smarthome/pkg/pluginsdk"
@@ -16,6 +17,8 @@ type handler struct {
 
 func (h *handler) Start(ctx context.Context, c *pluginsdk.Client, config json.RawMessage) error {
 	h.sim = newSimulator(c)
+	// Handed on by the core only when set to 1 (launcher.EnvTestHooks).
+	h.sim.testHooks = os.Getenv("SMARTHOME_TEST_HOOKS") == "1"
 	// The config (failure mode) applies before the first report.
 	if err := h.sim.applyConfig(config); err != nil {
 		return err

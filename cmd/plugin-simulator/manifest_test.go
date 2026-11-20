@@ -28,7 +28,7 @@ func TestManifestValid(t *testing.T) {
 	for _, a := range m.UI.Actions {
 		got[a.ID] = true
 	}
-	for _, id := range []string{"trigger_event", "set_failure_mode", "list_devices"} {
+	for _, id := range []string{"trigger_event", "set_failure_mode", "list_devices", "crash"} {
 		if !got[id] {
 			t.Errorf("action %s not declared", id)
 		}

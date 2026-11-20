@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"smarthome/internal/devices"
 	"smarthome/pkg/pluginsdk"
@@ -78,7 +79,7 @@ func started(t *testing.T) (*simulator, *fakeSink) {
 func TestSimulatorDeviceSet(t *testing.T) {
 	s, _ := started(t)
 	want := map[string][]string{
-		"sim-lamp": {"light"}, "sim-double-switch": {"switch", "switch"}, "sim-plug": {"switch"}, "sim-lock": {"lock"},
+		"sim-lamp": {"light"}, "sim-lamp-2": {"light"}, "sim-double-switch": {"switch", "switch"}, "sim-plug": {"switch"}, "sim-lock": {"lock"},
 		"sim-camera": {"camera"}, "sim-temp": {"sensor", "sensor"}, "sim-door": {"binary_sensor"},
 		"sim-thermostat": {"climate"}, "sim-tv": {"media_player"},
 	}
@@ -410,7 +411,7 @@ func TestSimulatorListDevicesAction(t *testing.T) {
 	if err := json.Unmarshal(out, &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.FailureMode != "none" || len(res.Devices) != 9 || res.Devices[0].ID != "sim-camera" {
+	if res.FailureMode != "none" || len(res.Devices) != 10 || res.Devices[0].ID != "sim-camera" {
 		// sorted by ID: sim-camera first
 		t.Errorf("result = %+v", res)
 	}
@@ -464,5 +465,38 @@ func TestSimulatorSnapshot(t *testing.T) {
 	}
 	if _, _, err := s.snapshot(context.Background(), "sim-lamp.light"); err == nil {
 		t.Error("snapshot of a lamp accepted")
+	}
+}
+
+// TestSimulatorCrashHook: action crash (Abnahmetest "Plugin-Absturz") is
+// refused unless the test hooks are on; with them it answers and then ends
+// the process with a non-zero exit code.
+func TestSimulatorCrashHook(t *testing.T) {
+	s, _ := started(t)
+	exited := make(chan int, 1)
+	s.exit = func(code int) { exited <- code }
+	_, err := s.action(context.Background(), "crash", nil)
+	var pe *pluginsdk.Error
+	if !errors.As(err, &pe) || pe.Code != "unknown_action" {
+		t.Fatalf("crash without test hooks: %v, want unknown_action", err)
+	}
+	select {
+	case code := <-exited:
+		t.Fatalf("exited with %d without test hooks", code)
+	case <-time.After(3 * crashDelay):
+	}
+
+	s.testHooks = true
+	out, err := s.action(context.Background(), "crash", nil)
+	if err != nil || string(out) != `{"ok":true}` {
+		t.Fatalf("crash: %s %v", out, err)
+	}
+	select {
+	case code := <-exited:
+		if code == 0 {
+			t.Fatal("crash exited with 0")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("crash did not exit")
 	}
 }
