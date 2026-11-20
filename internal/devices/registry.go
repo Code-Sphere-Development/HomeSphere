@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"smarthome/internal/policy"
+	"smarthome/internal/store"
 )
 
 const deviceCols = `d.id, d.name, COALESCE(d.area_id,''), d.manufacturer, d.model, d.category, d.is_group, d.area_from_import, d.created_at`
@@ -25,7 +26,7 @@ func scanDevice(sc rowScanner, extra ...any) (Device, error) {
 		return Device{}, err
 	}
 	d.IsGroup, d.AreaFromImport = isGroup != 0, fromI != 0
-	t, err := time.Parse(time.RFC3339Nano, created)
+	t, err := store.ParseTime(created)
 	if err != nil {
 		return Device{}, fmt.Errorf("devices: device %s: bad created_at: %w", d.ID, err)
 	}

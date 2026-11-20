@@ -82,7 +82,7 @@ func scanUser(r rowScanner) (User, error) {
 		return User{}, err
 	}
 	u.IsAdmin, u.Disabled = admin != 0, disabled != 0
-	u.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+	u.CreatedAt, _ = store.ParseTime(created)
 	return u, nil
 }
 
@@ -134,7 +134,7 @@ func (s *Service) CreateUser(ctx context.Context, nu NewUser) (User, error) {
 	id := ids.New()
 	_, err := s.db.ExecContext(ctx, `INSERT INTO users(id, username, display_name, kind, password_hash, locale, is_admin, created_at)
 		VALUES (?,?,?,?,?,?,?,?)`, id, nu.Username, nu.DisplayName, nu.Kind, hash, nu.Locale, b2i(nu.IsAdmin),
-		time.Now().UTC().Format(time.RFC3339Nano))
+		store.FormatTime(time.Now()))
 	if isUnique(err) {
 		return User{}, ErrDuplicate
 	}

@@ -51,7 +51,7 @@ func Migrate(db *DB) error {
 				return err
 			}
 			_, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)`,
-				name, time.Now().UTC().Format(time.RFC3339))
+				name, FormatTime(time.Now()))
 			return err
 		})
 		if err != nil {

@@ -41,9 +41,6 @@ const ActionCommand = "command"
 // Result of an administrative change recorded through AdminEntry.
 const ResultOK = "ok"
 
-// tsLayout is fixed width so that text order equals time order.
-const tsLayout = "2006-01-02T15:04:05.000000000Z"
-
 // Actor is who performed an action. ID is the user ID (for tokens the
 // token's user, TokenID the token); empty for the system.
 type Actor struct {
@@ -160,7 +157,7 @@ func (l *Log) Record(ctx context.Context, e Entry) error {
 	}
 	_, err := l.db.ExecContext(ctx, `INSERT INTO audit_log (id, ts, actor_kind, actor_id, actor_name, action,
 		target_kind, target_id, target_name, details, result, security_relevant) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-		e.ID, e.TS.UTC().Format(tsLayout), e.ActorKind, e.ActorID, e.ActorName, e.Action,
+		e.ID, store.FormatTime(e.TS), e.ActorKind, e.ActorID, e.ActorName, e.Action,
 		e.TargetKind, e.TargetID, e.TargetName, details, e.Result, sec)
 	return err
 }
@@ -210,10 +207,10 @@ func (l *Log) List(ctx context.Context, f Filter) ([]Entry, string, error) {
 		add(`target_id = ?`, f.TargetID)
 	}
 	if !f.From.IsZero() {
-		add(`ts >= ?`, f.From.UTC().Format(tsLayout))
+		add(`ts >= ?`, store.FormatTime(f.From))
 	}
 	if !f.To.IsZero() {
-		add(`ts < ?`, f.To.UTC().Format(tsLayout))
+		add(`ts < ?`, store.FormatTime(f.To))
 	}
 	if f.SecurityOnly {
 		add(`security_relevant = 1`)
@@ -247,7 +244,7 @@ func (l *Log) List(ctx context.Context, f Filter) ([]Entry, string, error) {
 			&e.TargetID, &e.TargetName, &details, &e.Result, &sec); err != nil {
 			return nil, "", err
 		}
-		if e.TS, err = time.Parse(tsLayout, ts); err != nil {
+		if e.TS, err = store.ParseTime(ts); err != nil {
 			return nil, "", fmt.Errorf("audit: entry %s: bad ts: %w", e.ID, err)
 		}
 		e.Details, e.SecurityRelevant = json.RawMessage(details), sec != 0
@@ -260,7 +257,7 @@ func (l *Log) List(ctx context.Context, f Filter) ([]Entry, string, error) {
 	if len(out) > limit {
 		out = out[:limit]
 		last := out[limit-1]
-		next = encodeCursor(last.TS.UTC().Format(tsLayout), last.ID)
+		next = encodeCursor(store.FormatTime(last.TS), last.ID)
 	}
 	return out, next, nil
 }
@@ -291,7 +288,7 @@ func (l *Log) Prune(ctx context.Context, now time.Time) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	cutoff := func(d int) string { return now.Add(-time.Duration(d) * 24 * time.Hour).UTC().Format(tsLayout) }
+	cutoff := func(d int) string { return store.FormatTime(now.Add(-time.Duration(d) * 24 * time.Hour)) }
 	total := 0
 	err = l.db.Tx(ctx, func(tx *sql.Tx) error {
 		for _, q := range []struct {
