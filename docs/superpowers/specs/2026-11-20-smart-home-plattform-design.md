@@ -312,6 +312,16 @@ Standard-Dashboards (siehe 7.13); der Editor für eigene Inhalte kommt in Teilpr
   zeigen auf IDs. Umbenennen bricht nichts und erfordert keinen Neustart. **[Vorschlag]**
 - Jede Fähigkeit ist mit **sicherheitsrelevant ja/nein** markiert (Standard: `lock`, `camera`,
   Alarmanlage = ja). Steuert das, ob Aktionen ins Protokoll müssen (siehe 7.5).
+- **Ein Schloss ist ein Schloss** **[Collin]**: Bei `lock`, `alarm` und `camera` lässt sich
+  nichts an der Sicherheitseinstufung ändern – weder durch ein Plugin noch durch einen Admin.
+  „Sicherheitsrelevant" ist dort immer an, die Darstellungsart kann nicht auf etwas
+  Nicht-Sicherheitsrelevantes umgestellt werden. Der technische Typ einer Fähigkeit ist
+  unveränderlich: Meldet ein Plugin für dieselbe Fähigkeit plötzlich einen anderen Typ, wird die
+  alte Fähigkeit entfernt und eine neue angelegt (ohne die Fähigkeitsfreigaben der alten).
+- **Zusammenführen im Zweifel restriktiv** **[Vorschlag]**: Lässt sich beim Zusammenführen die
+  bisherige Rechtelage nicht exakt nachbilden, bekommt niemand mehr Rechte als vorher; wer
+  dadurch weniger darf, wird dem Admin angezeigt und protokolliert. Rollenrechte werden nie in
+  persönliche Freigaben umgewandelt (sonst bliebe ein Recht nach Entzug der Rolle bestehen).
 
 ### 7.3 Rechtemodell
 
