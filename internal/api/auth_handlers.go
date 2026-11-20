@@ -160,28 +160,51 @@ func (s *server) authState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// loginStage is how far a login has got when its session starts.
+type loginStage int
+
+const (
+	// stagePending: password checked, the second factor is still due.
+	stagePending loginStage = iota
+	// stageComplete: full login of a user without a second factor.
+	stageComplete
+	// stageMFAPassed: the second factor was checked too.
+	stageMFAPassed
+)
+
+// cookieClientID is the client named by the request's sh_client cookie
+// ("" if none); whose it is, is checked where it is used.
+func cookieClientID(r *http.Request) string {
+	if c, err := r.Cookie(clientCookie); err == nil {
+		return c.Value
+	}
+	return ""
+}
+
 // startSession signs u in on this browser: it picks the client (the
 // sh_client cookie's if it is u's and not revoked, else a new one), creates
-// the session (mfaPassed: the second factor was checked) and sets both
-// cookies. An existing session cookie is ended, so passing MFA also
-// replaces the session token.
-func (s *server) startSession(w http.ResponseWriter, r *http.Request, u identity.User, mfaPassed bool) (identity.Client, error) {
+// the session (passed MFA at stageMFAPassed) and sets both cookies. A
+// complete login (stageComplete, stageMFAPassed) makes the client trusted
+// (see identity.ErrAccountLocked). An existing session cookie is ended, so
+// passing MFA also replaces the session token.
+func (s *server) startSession(w http.ResponseWriter, r *http.Request, u identity.User, stage loginStage) (identity.Client, error) {
 	ctx := r.Context()
 	if old, err := r.Cookie(sessionCookie); err == nil && old.Value != "" {
 		if err := s.deps.Identity.DeleteSession(ctx, old.Value); err != nil {
 			return identity.Client{}, err
 		}
 	}
-	cookieClient := ""
-	if c, err := r.Cookie(clientCookie); err == nil {
-		cookieClient = c.Value
-	}
-	client, err := s.deps.Identity.ClientForLogin(ctx, u.ID, cookieClient, r.UserAgent(), u.Locale)
+	client, err := s.deps.Identity.ClientForLogin(ctx, u.ID, cookieClientID(r), r.UserAgent(), u.Locale)
 	if err != nil {
 		return identity.Client{}, err
 	}
+	if stage != stagePending {
+		if err := s.deps.Identity.MarkClientTrusted(ctx, u.ID, client.ID); err != nil {
+			return identity.Client{}, err
+		}
+	}
 	lifetime := s.sessionLifetime(ctx)
-	token, _, err := s.deps.Identity.CreateSession(ctx, u.ID, client.ID, lifetime, mfaPassed)
+	token, _, err := s.deps.Identity.CreateSession(ctx, u.ID, client.ID, lifetime, stage == stageMFAPassed)
 	if err != nil {
 		return identity.Client{}, err
 	}
@@ -260,7 +283,7 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
-	client, err := s.startSession(w, r, u, false)
+	client, err := s.startSession(w, r, u, stageComplete)
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -284,7 +307,8 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		invalidInput(w, "input too long")
 		return
 	}
-	u, err := s.deps.Identity.Authenticate(ctx, req.Username, req.Password, s.failureCounting(r))
+	// A trusted client of the user is not blocked by an account lock.
+	u, err := s.deps.Identity.Authenticate(ctx, req.Username, req.Password, cookieClientID(r))
 	anonymous := anonymousActor(req.Username)
 	switch {
 	case errors.Is(err, identity.ErrAccountLocked):
@@ -315,7 +339,11 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	client, err := s.startSession(w, r, u, false)
+	stage := stageComplete
+	if mfa.Enrolled {
+		stage = stagePending
+	}
+	client, err := s.startSession(w, r, u, stage)
 	if err != nil {
 		internalError(w, r, err)
 		return

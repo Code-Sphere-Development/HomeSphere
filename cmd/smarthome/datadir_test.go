@@ -116,3 +116,24 @@ func TestCheckDBOwner(t *testing.T) {
 		t.Fatalf("own database refused: %v", err)
 	}
 }
+
+func TestParseUnlockArgsBothOrders(t *testing.T) {
+	for _, args := range [][]string{
+		{"--data-dir", "/srv/data", "anna"},
+		{"anna", "--data-dir", "/srv/data"},
+		{"anna", "--data-dir=/srv/data"},
+	} {
+		dir, user, err := parseUnlockArgs(args)
+		if err != nil || dir != "/srv/data" || user != "anna" {
+			t.Errorf("%v: %q %q %v", args, dir, user, err)
+		}
+	}
+	if dir, user, err := parseUnlockArgs([]string{"anna"}); err != nil || dir != "./data" || user != "anna" {
+		t.Errorf("default dir: %q %q %v", dir, user, err)
+	}
+	for _, args := range [][]string{{}, {"anna", "berta"}, {"anna", "--data-dir", "/d", "berta"}, {"--nope", "anna"}} {
+		if _, _, err := parseUnlockArgs(args); err == nil {
+			t.Errorf("%v accepted", args)
+		}
+	}
+}

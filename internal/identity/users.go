@@ -391,13 +391,22 @@ func (s *Service) CheckPIN(ctx context.Context, userID, pin string) (bool, error
 	if err != nil {
 		return false, err
 	}
-	if err := s.checkUnlocked(ctx, userID); err != nil {
+	if err := s.lockBlocks(ctx, userID, ""); err != nil {
 		return false, err
 	}
 	if hash == "" {
 		return false, nil
 	}
-	return VerifyPassword(hash, pin)
+	ok, err := VerifyPassword(hash, pin)
+	s.verified()
+	if err != nil || !ok {
+		return ok, err
+	}
+	// A lock triggered by a parallel attempt during the check wins.
+	if err := s.lockBlocks(ctx, userID, ""); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // dummyHash equalises timing for unknown users.
@@ -411,10 +420,12 @@ var dummyHash, _ = HashPassword("dummy-password-for-timing")
 // does not reset the counter: the caller does that once the login is
 // complete (after the second factor, if any).
 //
-// A lock triggered by a parallel attempt while the password was being
-// checked wins over a correct password (the lock is checked again).
-// counting IgnoreFailures leaves a wrong password uncounted.
-func (s *Service) Authenticate(ctx context.Context, username, pw string, counting FailureCounting) (User, error) {
+// clientID is the client (sh_client cookie) the attempt comes from, "" if
+// none: a trusted client of the user is not blocked by the lock (see
+// ErrAccountLocked). A lock triggered by a parallel attempt while the
+// password was being checked wins over a correct password (the lock is
+// checked again).
+func (s *Service) Authenticate(ctx context.Context, username, pw, clientID string) (User, error) {
 	var id, hash string
 	err := s.db.QueryRowContext(ctx, `SELECT id, password_hash FROM users WHERE username = ?`, username).Scan(&id, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -428,15 +439,15 @@ func (s *Service) Authenticate(ctx context.Context, username, pw string, countin
 		_, _ = VerifyPassword(dummyHash, pw)
 		return User{}, ErrInvalidCredentials
 	}
-	if err := s.checkUnlocked(ctx, id); err != nil {
+	if err := s.lockBlocks(ctx, id, clientID); err != nil {
 		return User{}, err
 	}
 	ok, err := VerifyPassword(hash, pw)
 	s.verified()
 	if err != nil || !ok {
-		return User{}, s.failed(ctx, id, FailurePassword, ErrInvalidCredentials, counting)
+		return User{}, s.failed(ctx, id, FailurePassword, clientID, ErrInvalidCredentials)
 	}
-	if err := s.checkUnlocked(ctx, id); err != nil {
+	if err := s.lockBlocks(ctx, id, clientID); err != nil {
 		return User{}, err
 	}
 	u, err := s.GetUser(ctx, id)

@@ -83,7 +83,7 @@ func (s *server) mfa(w http.ResponseWriter, r *http.Request) {
 		invalidInput(w, "code too long")
 		return
 	}
-	err := s.deps.Identity.VerifyMFA(ctx, a.user.ID, req.Code, req.RecoveryCode, s.failureCounting(r))
+	err := s.deps.Identity.VerifyMFA(ctx, a.user.ID, req.Code, req.RecoveryCode, a.session.ClientID)
 	if s.verifyCodeError(w, r, a, "auth.mfa_failed", err) {
 		return
 	}
@@ -95,7 +95,7 @@ func (s *server) mfa(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
-	client, err := s.startSession(w, r, a.user, true)
+	client, err := s.startSession(w, r, a.user, stageMFAPassed)
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -182,7 +182,7 @@ func (s *server) confirmTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Possession of the second factor was just shown: this session has
 	// passed MFA (with a fresh token).
-	if _, err := s.startSession(w, r, a.user, true); err != nil {
+	if _, err := s.startSession(w, r, a.user, stageMFAPassed); err != nil {
 		internalError(w, r, err)
 		return
 	}
@@ -204,7 +204,7 @@ func (s *server) regenerateRecoveryCodes(w http.ResponseWriter, r *http.Request)
 		invalidInput(w, "code required")
 		return
 	}
-	err := s.deps.Identity.VerifyMFA(ctx, a.user.ID, req.Code, "", identity.CountFailures)
+	err := s.deps.Identity.VerifyMFA(ctx, a.user.ID, req.Code, "", "")
 	if errors.Is(err, identity.ErrTOTPNotEnrolled) {
 		writeError(w, http.StatusConflict, CodeConflict, "two-factor authentication is not set up")
 		return
@@ -539,7 +539,7 @@ func (s *server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
-	client, err := s.startSession(w, r, u, false)
+	client, err := s.startSession(w, r, u, stageComplete)
 	if err != nil {
 		internalError(w, r, err)
 		return
