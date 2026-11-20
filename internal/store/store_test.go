@@ -1,6 +1,9 @@
 package store
 
 import (
+	"context"
+	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -50,5 +53,89 @@ func TestOpenEnablesWALAndFK(t *testing.T) {
 	}
 	if fk != 1 {
 		t.Fatalf("foreign_keys = %d", fk)
+	}
+}
+
+func TestOpenEscapesSpecialCharactersInPath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a?b#c%d e")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "test.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE t (x INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("database not created at the given path: %v", err)
+	}
+	var fk int
+	if err := db.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil || fk != 1 {
+		t.Fatalf("pragmas not applied: fk=%d err=%v", fk, err)
+	}
+}
+
+func TestTxBeginsImmediate(t *testing.T) {
+	db := openTest(t)
+	if _, err := db.Exec(`CREATE TABLE t (x INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	// A deferred transaction takes no lock before its first write; an
+	// immediate one holds the write lock from BEGIN, so a second writer
+	// connection must fail (busy) while the first transaction is open.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA busy_timeout = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO t VALUES (1)`); err == nil {
+		t.Fatal("second writer succeeded while a transaction was open: BEGIN is not IMMEDIATE")
+	}
+}
+
+func TestTxRollsBackOnPanic(t *testing.T) {
+	db := openTest(t)
+	if _, err := db.Exec(`CREATE TABLE t (x INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		defer func() {
+			if r := recover(); r != "boom" {
+				t.Fatalf("recovered %v, want re-panic with boom", r)
+			}
+		}()
+		_ = db.Tx(context.Background(), func(tx *sql.Tx) error {
+			if _, err := tx.Exec(`INSERT INTO t VALUES (1)`); err != nil {
+				t.Fatal(err)
+			}
+			panic("boom")
+		})
+	}()
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM t`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("rows = %d after panic, want 0", n)
+	}
+	// The connection must be usable again (not stuck inside a transaction).
+	if err := db.Tx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO t VALUES (2)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

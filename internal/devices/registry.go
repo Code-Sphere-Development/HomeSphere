@@ -141,50 +141,70 @@ func (r *Registry) UpdateDevice(ctx context.Context, id string, p DevicePatch) e
 }
 
 // DeleteDevice removes a device with its capabilities and state, and every
-// grant that pointed at the device or one of its capabilities.
+// grant that pointed at the device or one of its capabilities, atomically.
 func (r *Registry) DeleteDevice(ctx context.Context, id string) error {
-	var capIDs []string
+	var grantsDeleted int
 	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM capabilities WHERE device_id = ?`, id)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var c string
-			if err := rows.Scan(&c); err != nil {
-				rows.Close()
-				return err
-			}
-			capIDs = append(capIDs, c)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		rows.Close()
-		res, err := tx.ExecContext(ctx, `DELETE FROM devices WHERE id = ?`, id)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return ErrNotFound
-		}
-		return nil
+		var err error
+		grantsDeleted, err = r.deleteDeviceTx(ctx, tx, id)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	// IDs are ULIDs and never reused, so a failure below leaves inert rows only.
-	for _, c := range capIDs {
-		if err := r.grants.DeleteByTarget(ctx, policy.TargetCapability, c); err != nil {
-			return err
-		}
-	}
-	if err := r.grants.DeleteByTarget(ctx, policy.TargetDevice, id); err != nil {
-		return err
+	if grantsDeleted > 0 {
+		r.grants.NotifyChanged()
 	}
 	r.changed("device:" + id)
 	return nil
+}
+
+// deleteDeviceTx deletes the device row (capabilities, state and sources
+// cascade) and all grants on the device and its capabilities. It returns the
+// number of deleted grants; the caller notifies the policy store after commit.
+func (r *Registry) deleteDeviceTx(ctx context.Context, tx *sql.Tx, id string) (int, error) {
+	capIDs, err := queryStrings(ctx, tx, `SELECT id FROM capabilities WHERE device_id = ?`, id)
+	if err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM devices WHERE id = ?`, id)
+	if err != nil {
+		return 0, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return 0, ErrNotFound
+	}
+	total := 0
+	for _, c := range capIDs {
+		n, err := r.grants.DeleteByTargetTx(ctx, tx, policy.TargetCapability, c)
+		if err != nil {
+			return 0, err
+		}
+		total += n
+	}
+	n, err := r.grants.DeleteByTargetTx(ctx, tx, policy.TargetDevice, id)
+	if err != nil {
+		return 0, err
+	}
+	return total + n, nil
+}
+
+// queryStrings returns the single string column of all rows of q.
+func queryStrings(ctx context.Context, tx *sql.Tx, q string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }
 
 // UpdateCapability changes the administrator-editable settings of a capability.

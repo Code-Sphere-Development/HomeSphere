@@ -94,18 +94,25 @@ func (r *Registry) UpdateArea(ctx context.Context, id string, p AreaPatch) error
 }
 
 // DeleteArea removes an area. Its devices stay, without an area; grants on
-// the area are deleted so they cannot dangle.
+// the area are deleted in the same transaction so they cannot dangle.
 func (r *Registry) DeleteArea(ctx context.Context, id string) error {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM areas WHERE id=?`, id)
+	var grantsDeleted int
+	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM areas WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		grantsDeleted, err = r.grants.DeleteByTargetTx(ctx, tx, policy.TargetArea, id)
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	// IDs are ULIDs and never reused, so a failure here leaves inert rows only.
-	if err := r.grants.DeleteByTarget(ctx, policy.TargetArea, id); err != nil {
-		return err
+	if grantsDeleted > 0 {
+		r.grants.NotifyChanged()
 	}
 	r.changed("area:" + id)
 	return nil
