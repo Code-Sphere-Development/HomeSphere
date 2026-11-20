@@ -103,3 +103,16 @@ func TestHardenDBFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckDBOwner(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "smarthome.db")
+	if err := checkDBOwner(p); err == nil {
+		t.Fatal("missing database accepted")
+	}
+	if err := os.WriteFile(p, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDBOwner(p); err != nil {
+		t.Fatalf("own database refused: %v", err)
+	}
+}

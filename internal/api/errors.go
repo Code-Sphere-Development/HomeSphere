@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/go-chi/chi/v5"
 )
 
 // Error codes of API responses ({"error":{"code":…,"message":…}}).
@@ -24,6 +26,7 @@ const (
 	CodeTOTPRequired         = "totp_required"
 	CodeTOTPEnrollment       = "totp_enrollment_required"
 	CodeInviteInvalid        = "invite_invalid"
+	CodeTOTPAlreadyEnrolled  = "totp_already_enrolled"
 	CodeRateLimited          = "rate_limited"
 	CodeConflict             = "conflict"
 	CodeHostNotAllowed       = "host_not_allowed"
@@ -59,9 +62,21 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, b)
 }
 
+// routePattern is the route the request matched ("/api/v1/auth/invite/{token}"),
+// for logs: the raw path may carry secrets (invitation tokens). Before
+// routing it is whatever prefix has matched so far.
+func routePattern(r *http.Request) string {
+	if rctx := chi.RouteContext(r.Context()); rctx != nil {
+		if p := rctx.RoutePattern(); p != "" {
+			return p
+		}
+	}
+	return "(unrouted)"
+}
+
 // internalError logs err and answers 500 without revealing it.
 func internalError(w http.ResponseWriter, r *http.Request, err error) {
-	slog.Error("api: internal error", "method", r.Method, "path", r.URL.Path, "err", err)
+	slog.Error("api: internal error", "method", r.Method, "route", routePattern(r), "err", err)
 	writeError(w, http.StatusInternalServerError, CodeInternal, "internal error")
 }
 

@@ -83,7 +83,7 @@ func (s *server) mfa(w http.ResponseWriter, r *http.Request) {
 		invalidInput(w, "code too long")
 		return
 	}
-	err := s.deps.Identity.VerifyMFA(ctx, a.user.ID, req.Code, req.RecoveryCode)
+	err := s.deps.Identity.VerifyMFA(ctx, a.user.ID, req.Code, req.RecoveryCode, s.failureCounting(r))
 	if s.verifyCodeError(w, r, a, "auth.mfa_failed", err) {
 		return
 	}
@@ -109,13 +109,40 @@ func (s *server) mfa(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, viewSession(a.user, a.mfa, true))
 }
 
+// beginTOTP starts a (re-)enrollment. The body is optional for a first
+// enrollment; replacing an existing setup needs the current factor,
+// {code} or {recovery_code}.
 func (s *server) beginTOTP(w http.ResponseWriter, r *http.Request) {
-	a := authFrom(r.Context())
-	en, err := s.deps.Identity.BeginTOTP(r.Context(), a.user.ID)
+	ctx := r.Context()
+	a := authFrom(ctx)
+	var req struct {
+		Code         string `json:"code"`
+		RecoveryCode string `json:"recovery_code"`
+	}
+	if r.ContentLength != 0 && !decodeJSON(w, r, &req) {
+		return
+	}
+	if len(req.Code) > maxCodeLen || len(req.RecoveryCode) > maxCodeLen {
+		invalidInput(w, "code too long")
+		return
+	}
+	en, err := s.deps.Identity.BeginTOTP(ctx, a.user.ID, req.Code, req.RecoveryCode)
+	if errors.Is(err, identity.ErrTOTPAlreadyEnrolled) {
+		s.record(ctx, securityEntry(a.auditActor(), "user.totp_begin", "user", a.user.ID, a.user.DisplayName,
+			map[string]any{"ip": ClientIP(ctx)}, CodeTOTPAlreadyEnrolled))
+		writeError(w, http.StatusConflict, CodeTOTPAlreadyEnrolled,
+			"two-factor authentication is set up; give the current code or a recovery code to replace it")
+		return
+	}
+	if s.verifyCodeError(w, r, a, "user.totp_begin", err) {
+		return
+	}
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
+	s.record(ctx, securityEntry(a.auditActor(), "user.totp_begin", "user", a.user.ID, a.user.DisplayName,
+		map[string]any{"ip": ClientIP(ctx)}, audit.ResultOK))
 	// The secret goes to its owner only, once, to set up the app.
 	writeJSON(w, http.StatusOK, map[string]string{"secret": en.Secret, "otpauth_url": en.URL})
 }
@@ -140,9 +167,13 @@ func (s *server) confirmTOTP(w http.ResponseWriter, r *http.Request) {
 	codes, err := s.deps.Identity.ConfirmTOTP(ctx, a.user.ID, req.Code)
 	switch {
 	case errors.Is(err, identity.ErrInvalidCode):
+		s.record(ctx, securityEntry(a.auditActor(), "user.totp_enroll", "user", a.user.ID, a.user.DisplayName,
+			map[string]any{"ip": ClientIP(ctx)}, CodeInvalidCredentials))
 		writeError(w, http.StatusUnauthorized, CodeInvalidCredentials, "invalid code")
 		return
 	case errors.Is(err, identity.ErrTOTPNotPending):
+		s.record(ctx, securityEntry(a.auditActor(), "user.totp_enroll", "user", a.user.ID, a.user.DisplayName,
+			map[string]any{"ip": ClientIP(ctx)}, CodeConflict))
 		writeError(w, http.StatusConflict, CodeConflict, "no two-factor setup in progress")
 		return
 	case err != nil:
@@ -173,7 +204,7 @@ func (s *server) regenerateRecoveryCodes(w http.ResponseWriter, r *http.Request)
 		invalidInput(w, "code required")
 		return
 	}
-	err := s.deps.Identity.VerifyMFA(ctx, a.user.ID, req.Code, "")
+	err := s.deps.Identity.VerifyMFA(ctx, a.user.ID, req.Code, "", identity.CountFailures)
 	if errors.Is(err, identity.ErrTOTPNotEnrolled) {
 		writeError(w, http.StatusConflict, CodeConflict, "two-factor authentication is not set up")
 		return
@@ -216,28 +247,56 @@ func (s *server) adminResetTOTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Handlers: API tokens.
-
-type tokenView struct {
-	ID         string            `json:"id"`
-	UserID     string            `json:"user_id"`
-	Name       string            `json:"name"`
-	Scope      policy.TokenScope `json:"scope"`
-	ExpiresAt  *time.Time        `json:"expires_at"`
-	CreatedAt  time.Time         `json:"created_at"`
-	LastUsedAt *time.Time        `json:"last_used_at"`
+// adminUnlock lifts an account lock and clears its failed attempts
+// (recovery from a lockout, also one used to lock out an administrator).
+func (s *server) adminUnlock(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	a := authFrom(ctx)
+	u, err := s.deps.Identity.GetUser(ctx, chi.URLParam(r, "id"))
+	if errors.Is(err, identity.ErrNotFound) {
+		notFound(w, r)
+		return
+	}
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	if err := s.deps.Identity.ResetFailures(ctx, u.ID); err != nil {
+		internalError(w, r, err)
+		return
+	}
+	s.record(ctx, securityEntry(a.auditActor(), "user.unlock", "user", u.ID, u.DisplayName,
+		map[string]any{"ip": ClientIP(ctx)}, audit.ResultOK))
+	w.WriteHeader(http.StatusNoContent)
 }
 
-func viewToken(t identity.Token) (tokenView, error) {
+// Handlers: API tokens.
+
+// tokenView is a token without its secret. ScopeInvalid marks a stored
+// scope that cannot be parsed; such a token is never accepted (see
+// policy.IdentityTokens) and its scope is shown empty.
+type tokenView struct {
+	ID           string            `json:"id"`
+	UserID       string            `json:"user_id"`
+	Name         string            `json:"name"`
+	Scope        policy.TokenScope `json:"scope"`
+	ScopeInvalid bool              `json:"scope_invalid"`
+	ExpiresAt    *time.Time        `json:"expires_at"`
+	CreatedAt    time.Time         `json:"created_at"`
+	LastUsedAt   *time.Time        `json:"last_used_at"`
+}
+
+func viewToken(t identity.Token) tokenView {
 	scope, err := policy.ParseTokenScope(t.Scope)
-	if err != nil {
-		return tokenView{}, err
+	invalid := err != nil
+	if invalid {
+		scope = policy.TokenScope{}
 	}
 	if scope.Targets == nil {
 		scope.Targets = []policy.ScopeTarget{}
 	}
-	return tokenView{ID: t.ID, UserID: t.UserID, Name: t.Name, Scope: scope, ExpiresAt: t.ExpiresAt,
-		CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt}, nil
+	return tokenView{ID: t.ID, UserID: t.UserID, Name: t.Name, Scope: scope, ScopeInvalid: invalid,
+		ExpiresAt: t.ExpiresAt, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt}
 }
 
 func (s *server) listTokens(w http.ResponseWriter, r *http.Request) {
@@ -250,12 +309,7 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request) {
 		Tokens []tokenView `json:"tokens"`
 	}{Tokens: make([]tokenView, 0, len(list))}
 	for _, t := range list { // created_at DESC by identity
-		v, err := viewToken(t)
-		if err != nil {
-			internalError(w, r, err)
-			return
-		}
-		out.Tokens = append(out.Tokens, v)
+		out.Tokens = append(out.Tokens, viewToken(t))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -304,11 +358,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
-	v, err := viewToken(t)
-	if err != nil {
-		internalError(w, r, err)
-		return
-	}
+	v := viewToken(t)
 	s.record(ctx, securityEntry(a.auditActor(), "token.create", "token", t.ID, t.Name,
 		map[string]any{"user_id": u.ID, "scope": v.Scope, "expires_at": t.ExpiresAt}, audit.ResultOK))
 	// The token is shown this once; only its hash is stored.
@@ -477,6 +527,9 @@ func (s *server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		DisplayName: displayName, Password: req.Password})
 	switch {
 	case errors.Is(err, identity.ErrInviteInvalid):
+		// The token is not recorded: it is a secret (for a still valid one).
+		s.record(ctx, securityEntry(anonymousActor(username), "invite.accept_failed", "invite", "", "",
+			map[string]any{"ip": ClientIP(ctx)}, CodeInviteInvalid))
 		writeError(w, http.StatusGone, CodeInviteInvalid, "invitation invalid, used or expired")
 		return
 	case errors.Is(err, identity.ErrDuplicate):

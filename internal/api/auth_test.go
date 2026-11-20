@@ -348,7 +348,7 @@ func TestPasswordMinLength(t *testing.T) {
 	if r.status != 204 {
 		t.Fatalf("change: %d %s", r.status, r.raw)
 	}
-	if _, err := e.ids.Authenticate(context.Background(), "anna", "neues-passwort-1"); err != nil {
+	if _, err := e.ids.Authenticate(context.Background(), "anna", "neues-passwort-1", identity.CountFailures); err != nil {
 		t.Fatalf("new password: %v", err)
 	}
 	if r := b.do("GET", "/api/v1/me", nil); r.status != 200 {

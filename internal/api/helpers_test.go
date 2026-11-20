@@ -37,6 +37,8 @@ type env struct {
 	ids      *identity.Service
 	settings *settings.Service
 	audit    *audit.Log
+	// rateClock is the clock of the sign-in rate limit (stands still).
+	rateClock *fakeClock
 }
 
 // fakeClock is a settable clock for the identity service.
@@ -82,13 +84,13 @@ func newEnv(t *testing.T) *env {
 	ids.UseSettings(st)
 	ids.UseSecretBox(box)
 	al := audit.New(db)
-	// The rate limit clock stands still: slow (race-instrumented) Argon2
-	// must not refill the budget during a test.
-	frozen := time.Now()
+	// The rate limit clock stands still unless a test moves it: slow
+	// (race-instrumented) Argon2 must not refill the budget during a test.
+	rl := &fakeClock{t: time.Now()}
 	srv := httptest.NewServer(NewServer(Deps{Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
-		Now: func() time.Time { return frozen }}))
+		Now: rl.now}))
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, db: db, ids: ids, settings: st, audit: al}
+	return &env{t: t, srv: srv, db: db, ids: ids, settings: st, audit: al, rateClock: rl}
 }
 
 func (e *env) user(username, password string, admin bool) identity.User {
