@@ -2,6 +2,7 @@ package policy
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"sync"
@@ -372,5 +373,61 @@ func TestListAllSortsTargetsByName(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("got %v, want %v", got, want)
 		}
+	}
+}
+
+func TestDeleteByTargetTxPublishesOnlyOnNotify(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	u := f.user(t, "u", false)
+	a := Actor{Kind: ActorUser, UserID: u.ID}
+	f.create(t, Grant{UserID: u.ID, Target: TargetDevice, TargetID: "D1", Level: LevelControl})
+	f.create(t, Grant{UserID: u.ID, Target: TargetDevice, TargetID: "D1", Level: LevelView})
+	if l := f.level(t, a, cref); l != LevelControl { // warms the cache
+		t.Fatalf("got %d", l)
+	}
+	ch, cancel := f.bus.Subscribe(8, events.KindPolicyChanged)
+	defer cancel()
+
+	// Rolled back: nothing changes, nothing is published.
+	errRollback := errors.New("rollback")
+	err := f.db.Tx(ctx, func(tx *sql.Tx) error {
+		n, err := f.st.DeleteByTargetTx(ctx, tx, TargetDevice, "D1")
+		if err != nil {
+			return err
+		}
+		if n != 2 {
+			t.Fatalf("deleted %d, want 2", n)
+		}
+		return errRollback
+	})
+	if !errors.Is(err, errRollback) {
+		t.Fatal(err)
+	}
+	if len(ch) != 0 {
+		t.Fatal("published inside a transaction")
+	}
+	if all, _ := f.st.ListAll(ctx); len(all) != 2 {
+		t.Fatalf("rollback lost grants: %+v", all)
+	}
+
+	if err := f.db.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := f.st.DeleteByTargetTx(ctx, tx, TargetDevice, "D1")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ch) != 0 {
+		t.Fatal("published before NotifyChanged")
+	}
+	f.st.NotifyChanged()
+	if len(ch) != 1 {
+		t.Fatal("NotifyChanged did not publish")
+	}
+	if l := f.level(t, a, cref); l != LevelNone {
+		t.Fatalf("engine still sees deleted grants: %d", l)
+	}
+	if _, err := f.st.DeleteByTargetTx(ctx, nil, TargetAll, ""); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("want ErrInvalid, got %v", err)
 	}
 }

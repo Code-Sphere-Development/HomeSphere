@@ -128,8 +128,8 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 // DeleteByTarget removes all grants pointing at the given area, device or
 // capability. Called when the target is deleted so no grant is left dangling.
 func (s *Store) DeleteByTarget(ctx context.Context, kind TargetKind, id string) error {
-	if kind == TargetAll || !kind.Valid() || id == "" {
-		return fmt.Errorf("%w: cannot delete by target %q/%q", ErrInvalid, kind, id)
+	if err := checkDeleteTarget(kind, id); err != nil {
+		return err
 	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM grants WHERE target_kind = ? AND target_id = ?`, string(kind), id)
 	if err != nil {
@@ -140,6 +140,34 @@ func (s *Store) DeleteByTarget(ctx context.Context, kind TargetKind, id string) 
 	}
 	return nil
 }
+
+// DeleteByTargetTx is DeleteByTarget inside the caller's transaction, so the
+// grants vanish atomically with their target. It returns the number of
+// deleted grants and publishes nothing: after a successful commit with n > 0
+// the caller must call NotifyChanged.
+func (s *Store) DeleteByTargetTx(ctx context.Context, tx *sql.Tx, kind TargetKind, id string) (int, error) {
+	if err := checkDeleteTarget(kind, id); err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM grants WHERE target_kind = ? AND target_id = ?`, string(kind), id)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
+func checkDeleteTarget(kind TargetKind, id string) error {
+	if kind == TargetAll || !kind.Valid() || id == "" {
+		return fmt.Errorf("%w: cannot delete by target %q/%q", ErrInvalid, kind, id)
+	}
+	return nil
+}
+
+// NotifyChanged announces grant changes made in a committed transaction
+// through the *Tx methods: the Engine cache is invalidated and
+// events.KindPolicyChanged is published.
+func (s *Store) NotifyChanged() { s.changed("tx") }
 
 const grantCols = `g.id, g.user_id, g.role_id, g.target_kind, g.target_id, g.level, g.valid_from, g.valid_until`
 
