@@ -255,6 +255,7 @@ func (s *server) apiRouter() http.Handler {
 		r.Post("/capabilities/{id}/command", s.command)
 		r.Get("/capabilities/{id}/snapshot", s.snapshot)
 		r.Get("/capabilities/{id}/history", s.capabilityHistory)
+		r.Get("/plugins", s.listPluginUIs)
 		r.Get("/plugins/{id}/manifest-ui", s.manifestUI)
 		r.Post("/plugins/{id}/actions/{action}", s.pluginAction)
 		r.Get("/plugins/{id}/assets/*", s.pluginAsset)

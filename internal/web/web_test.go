@@ -123,8 +123,14 @@ func TestIndexCSPAllowsOnlyItsInlineScript(t *testing.T) {
 	if !strings.Contains(csp, "default-src 'self'") || !strings.Contains(csp, "script-src 'self' "+want) {
 		t.Errorf("CSP %q lacks %s", csp, want)
 	}
-	if strings.Contains(csp, "unsafe-inline") && strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
-		t.Errorf("CSP allows inline scripts: %q", csp)
+	scriptSrc := ""
+	for _, d := range strings.Split(csp, ";") {
+		if d = strings.TrimSpace(d); strings.HasPrefix(d, "script-src ") {
+			scriptSrc = d
+		}
+	}
+	if scriptSrc == "" || strings.Contains(scriptSrc, "'unsafe-inline'") || strings.Contains(scriptSrc, "'unsafe-eval'") {
+		t.Errorf("script-src %q (CSP %q) must allow inline scripts by hash only", scriptSrc, csp)
 	}
 	// Assets keep the CSP they came with.
 	rec := httptest.NewRecorder()

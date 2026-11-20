@@ -1,0 +1,78 @@
+import { API_BASE, request } from './api';
+import { t } from './i18n';
+
+export type LocalizedText = Record<string, string>;
+
+/** pluginPageView of internal/api/plugin_handlers.go. */
+export interface PluginPage {
+  id: string;
+  title: LocalizedText;
+  icon: string;
+  element: string;
+  script_url: string;
+}
+
+/** pluginUIView: what a plugin offers the current user. */
+export interface PluginUI {
+  plugin_id: string;
+  name: LocalizedText;
+  pages: PluginPage[];
+  actions: { id: string; min: string }[];
+}
+
+/** The text in lang, falling back to German, English, then any (as the core does). */
+export function localized(text: LocalizedText | undefined, lang: string): string {
+  if (!text) return '';
+  for (const l of [lang, 'de', 'en']) if (text[l]) return text[l];
+  return Object.values(text).find((s) => s) ?? '';
+}
+
+/** GET /plugins: only plugins (and pages) the user may use are listed. */
+export async function loadPluginUIs(): Promise<PluginUI[]> {
+  return (await request<{ plugins: PluginUI[] }>('GET', '/plugins')).plugins;
+}
+
+const ELEMENT_RE = /^[a-z][a-z0-9._]*-[a-z0-9._-]*$/;
+
+/**
+ * Checks a page before its script runs: the script must be one of the
+ * plugin's own UI files served by the core, and the element a valid custom
+ * element name. Returns the script URL or null.
+ */
+export function pageScript(pluginId: string, page: PluginPage): string | null {
+  const prefix = `${API_BASE}/plugins/${encodeURIComponent(pluginId)}/assets/`;
+  const url = page.script_url;
+  if (!url.startsWith(prefix) || url.includes('..') || url.includes('//', 1) || !url.endsWith('.js')) return null;
+  if (!ELEMENT_RE.test(page.element)) return null;
+  return url;
+}
+
+/** The API plugin pages get: window.smarthome (frozen, not replaceable). */
+export interface SmarthomeBridge {
+  pluginAction(pluginId: string, action: string, payload?: unknown): Promise<unknown>;
+  t(key: string): string;
+}
+
+export function createBridge(): SmarthomeBridge {
+  return Object.freeze({
+    async pluginAction(pluginId: string, action: string, payload?: unknown): Promise<unknown> {
+      const res = await request<{ result: unknown }>(
+        'POST',
+        `/plugins/${encodeURIComponent(pluginId)}/actions/${encodeURIComponent(action)}`,
+        payload ?? {}
+      );
+      return res.result;
+    },
+    // The core's catalog; keys it does not know come back unchanged, so a
+    // plugin page falls back to its own text.
+    t(key: string): string {
+      return t(String(key));
+    }
+  });
+}
+
+/** Installs window.smarthome once; it cannot be replaced afterwards. */
+export function installBridge(w: Window & { smarthome?: SmarthomeBridge } = window): void {
+  if (Object.getOwnPropertyDescriptor(w, 'smarthome')) return;
+  Object.defineProperty(w, 'smarthome', { value: createBridge(), writable: false, configurable: false, enumerable: false });
+}

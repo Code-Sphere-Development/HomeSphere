@@ -40,10 +40,20 @@
     }
   }
 
-  // The session leaves "enrolment required" only now, so the codes stay visible until acknowledged.
+  // The session leaves "enrolment required" only now, so the codes stay
+  // visible until acknowledged, and until the refresh worked (on a network
+  // error they would otherwise be lost).
   async function done() {
-    recoveryCodes = [];
-    await refresh();
+    busy = true;
+    error = '';
+    try {
+      await refresh();
+      recoveryCodes = [];
+    } catch (err) {
+      error = errorMessage(err);
+    } finally {
+      busy = false;
+    }
   }
 </script>
 
@@ -52,7 +62,8 @@
     <ul class="codes">
       {#each recoveryCodes as c (c)}<li><code>{c}</code></li>{/each}
     </ul>
-    <button onclick={done}>{t('enroll.recovery_saved')}</button>
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    <button onclick={done} disabled={busy}>{t('enroll.recovery_saved')}</button>
   </AuthCard>
 {:else}
   <AuthCard title={t('enroll.title')} intro={t('enroll.intro')}>

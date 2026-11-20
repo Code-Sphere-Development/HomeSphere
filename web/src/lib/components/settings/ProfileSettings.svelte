@@ -1,0 +1,48 @@
+<script lang="ts">
+  import { request } from '$lib/api';
+  import { errorMessage } from '$lib/errors';
+  import { setLocale, t } from '$lib/i18n';
+  import { app, reloadMe } from '$lib/stores/app';
+  import { refresh } from '$lib/stores/session';
+
+  let displayName = $state($app.me?.display_name ?? '');
+  let lang = $state($app.me?.locale === 'en' ? 'en' : 'de');
+  let busy = $state(false);
+  let error = $state('');
+  let saved = $state(false);
+
+  async function save(e: SubmitEvent) {
+    e.preventDefault();
+    busy = true;
+    error = '';
+    saved = false;
+    try {
+      await request('PATCH', '/me', { display_name: displayName.trim(), locale: lang });
+      setLocale(lang);
+      await Promise.all([reloadMe(), refresh()]);
+      saved = true;
+    } catch (err) {
+      error = errorMessage(err);
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<form onsubmit={save}>
+  <p class="meta">{t('settings.username')}: {$app.me?.username}</p>
+  <label class="field">
+    <span>{t('common.display_name')}</span>
+    <input bind:value={displayName} required maxlength="100" autocomplete="name" />
+  </label>
+  <label class="field">
+    <span>{t('common.language')}</span>
+    <select bind:value={lang}>
+      <option value="de">Deutsch</option>
+      <option value="en">English</option>
+    </select>
+  </label>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if saved}<p class="meta" role="status">{t('common.saved')}</p>{/if}
+  <div class="actions"><button type="submit" disabled={busy}>{t('common.save')}</button></div>
+</form>

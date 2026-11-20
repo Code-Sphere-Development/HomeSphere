@@ -1,0 +1,66 @@
+<script lang="ts">
+  import { page } from '$app/state';
+  import { locale, t } from '$lib/i18n';
+  import { localized, pageScript } from '$lib/plugins';
+  import { app } from '$lib/stores/app';
+
+  /**
+   * A plugin page: its script (an ES module from the plugin's UI files,
+   * served by the core after a rights check) defines a custom element,
+   * which is rendered here. It talks to the core via window.smarthome.
+   */
+  const pluginId = $derived(page.params.plugin ?? '');
+  const pageId = $derived(page.params.page ?? '');
+  // Only pages the core listed for this user (GET /plugins) are loaded.
+  const plugin = $derived($app.plugins.find((p) => p.plugin_id === pluginId));
+  const pluginPage = $derived(plugin?.pages.find((p) => p.id === pageId));
+
+  const DEFINE_TIMEOUT = 10000; // the script must define its element by then
+
+  let host = $state<HTMLDivElement>();
+  let error = $state('');
+
+  $effect(() => {
+    const pg = pluginPage;
+    const el = host;
+    if (!pg || !el) return;
+    let cancelled = false;
+    error = '';
+    const url = pageScript(pluginId, pg);
+    if (!url) {
+      error = t('plugins.invalid_page');
+      return;
+    }
+    import(/* @vite-ignore */ url)
+      .then(() =>
+        Promise.race([
+          customElements.whenDefined(pg.element),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('element not defined')), DEFINE_TIMEOUT))
+        ])
+      )
+      .then(() => {
+        if (!cancelled) el.replaceChildren(document.createElement(pg.element));
+      })
+      .catch(() => {
+        if (!cancelled) error = t('plugins.load_failed');
+      });
+    return () => {
+      cancelled = true;
+      el.replaceChildren();
+    };
+  });
+
+  const title = $derived(pluginPage ? localized(pluginPage.title, $locale) : '');
+</script>
+
+<svelte:head><title>{title || t('common.app_name')}</title></svelte:head>
+
+{#if !pluginPage}
+  <h1 class="page-title">{t('plugins.not_found_title')}</h1>
+  <p>{t('plugins.not_found')}</p>
+{:else}
+  <h1 class="page-title">{title}</h1>
+  <p class="meta">{localized(plugin?.name, $locale)}</p>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  <div class="plugin-host" bind:this={host}></div>
+{/if}
