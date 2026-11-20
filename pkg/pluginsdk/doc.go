@@ -64,6 +64,18 @@
 // device cannot be reached, never "off". When the plugin disconnects, the
 // core marks all its capabilities unavailable until they are reported again.
 //
+// # Actions and pages
+//
+// plugin.yaml lists UI actions and pages with a min level: admin, control
+// or view. view and control are plugin-wide, not device-scoped: the core
+// checks the caller's highest level on any capability of the plugin. A
+// user who may control a single device of the plugin may call every
+// "min: control" action and open every "min: control" page; the action
+// gets no caller identity and cannot narrow this down. Actions that read
+// or change particular devices (or reveal anything about devices) should
+// therefore require admin, unless whatever they do is acceptable for
+// every user who can see or control any one of the plugin's devices.
+//
 // # Limits
 //
 // A message is at most 8 MiB; a snapshot image at most 4 MiB

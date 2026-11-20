@@ -735,6 +735,13 @@ festgehalten, damit die späteren Design-Dokumente es aufgreifen.
   Platzverschwendung; Zustände nicht nur über die Icon-Farbe unterscheidbar.
 - Eigene Widgets auch aus privaten Quellen installierbar.
 
+**Marktplatz (Teilprojekt 6)**
+- Voraussetzung, bevor Plugins aus dem Marktplatz installierbar werden: die UI-Seiten der Plugins
+  laufen isoliert (iframe mit `sandbox` bzw. eigener Origin, Kommunikation mit dem Kern nur über
+  eine `postMessage`-Brücke mit geprüften Nachrichten). Im Fundament laufen Plugin-Seiten als
+  Custom Elements in der Origin des Kerns und haben damit die Rechte der angemeldeten Sitzung –
+  vertretbar nur für mitgelieferte bzw. vom Admin selbst abgelegte Plugins.
+
 **Updates und Veröffentlichung (Teilprojekt 8)**
 - Vor jedem Update automatische Sicherung, Rückkehr zur Vorversion mit einem Klick.
 - Versionierte Plugin-Schnittstelle mit Abkündigungswarnungen statt stiller Brüche.

@@ -54,6 +54,16 @@ type Page struct {
 
 // Action is a plugin action callable through Host.Action; Min is the level
 // the caller needs (admin, control or view), checked by the API.
+//
+// view and control are plugin-wide, not device-scoped: they mean the
+// caller's highest level on ANY capability the plugin provides
+// (devices.Registry.PluginLevel). A user who may control one of the
+// plugin's lamps may therefore call every "min: control" action of the
+// plugin; the core does not know which devices an action touches. An
+// action that affects particular devices must either require admin or
+// check the device itself (it receives no caller identity), and must
+// never reveal or change devices beyond what its min level justifies for
+// every device of the plugin.
 type Action struct {
 	ID  string `yaml:"id"`
 	Min string `yaml:"min"`
