@@ -9,6 +9,10 @@ services:
     # Host network: Matter and mDNS (from sub-project 2) need multicast on
     # the LAN. The web UI listens on port 8080 of the host.
     network_mode: host
+    # Another port: set the listen address here (also used by the image's
+    # health check), not with --listen.
+    # environment:
+    #   SMARTHOME_LISTEN: ":8081"
     # Needed for restores: the core exits with code 75 and is started again.
     restart: unless-stopped
     # Least privilege: only what the core needs to lay out /data and the
