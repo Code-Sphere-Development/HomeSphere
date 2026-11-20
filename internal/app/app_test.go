@@ -132,7 +132,10 @@ func newClient(t *testing.T, base string) *httpClient {
 	return &httpClient{t: t, base: base, c: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
 }
 
-func TestAppServesSetupLoginAndMe(t *testing.T) {
+// startApp runs an app with the simulator plugin on a free port until the
+// test ends and returns it with its base URL.
+func startApp(t *testing.T) (*App, string) {
+	t.Helper()
 	data := shortTempDir(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -162,7 +165,11 @@ func TestAppServesSetupLoginAndMe(t *testing.T) {
 			t.Error("app did not stop")
 		}
 	})
-	base := "http://" + ln.Addr().String()
+	return a, "http://" + ln.Addr().String()
+}
+
+func TestAppServesSetupLoginAndMe(t *testing.T) {
+	a, base := startApp(t)
 
 	setup := newClient(t, base)
 	if st, body := setup.do("GET", "/api/v1/auth/state", nil); st != 200 || body["setup_required"] != true {

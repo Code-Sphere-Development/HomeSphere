@@ -30,6 +30,9 @@ const (
 	CodeRateLimited          = "rate_limited"
 	CodeConflict             = "conflict"
 	CodeHostNotAllowed       = "host_not_allowed"
+	CodePluginError          = "plugin_error"
+	CodeTimeout              = "timeout"
+	CodeInvalidUpstream      = "invalid_upstream"
 	CodeInternal             = "internal"
 )
 

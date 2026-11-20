@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"smarthome/internal/audit"
+	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/identity"
 	"smarthome/internal/policy"
@@ -39,6 +40,21 @@ type env struct {
 	audit    *audit.Log
 	// rateClock is the clock of the sign-in rate limit (stands still).
 	rateClock *fakeClock
+
+	bus     *events.Bus
+	grants  *policy.Store
+	engine  *policy.Engine
+	devices *devices.Registry
+	// policyClock is the policy engine's clock (grant validity).
+	policyClock *fakeClock
+	// timers are the WebSocket access boundary timers.
+	timers *fakeTimers
+	// plugins is the fake plugin host.
+	plugins *fakeHost
+	// dispatched records the commands sent to plugins.
+	dispatched *fakeDispatcher
+	// handler is the server (for CloseWebSockets).
+	handler *Server
 }
 
 // fakeClock is a settable clock for the identity service.
@@ -80,17 +96,36 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := identity.NewService(db, events.New())
+	devices.RegisterSettings(st)
+	bus := events.New()
+	ids := identity.NewService(db, bus)
 	ids.UseSettings(st)
 	ids.UseSecretBox(box)
 	al := audit.New(db)
+	grants := policy.NewStore(db, bus)
+	pc := &fakeClock{t: time.Now().UTC().Truncate(time.Second)}
+	eng := policy.NewEngine(grants, policy.NewIdentityLookup(ids), pc.now)
+	engCtx, stopEngine := context.WithCancel(context.Background())
+	engDone := make(chan struct{})
+	go func() { eng.Run(engCtx); close(engDone) }()
+	t.Cleanup(func() { stopEngine(); <-engDone })
+	reg := devices.NewRegistry(db, bus, eng, grants)
+	disp := &fakeDispatcher{}
+	reg.ConfigureCommands(devices.CommandConfig{Dispatcher: disp, Audit: al, PINs: ids, Settings: st,
+		AfterFunc: func(time.Duration, func()) {}})
+	host := newFakeHost()
+	timers := &fakeTimers{}
 	// The rate limit clock stands still unless a test moves it: slow
 	// (race-instrumented) Argon2 must not refill the budget during a test.
 	rl := &fakeClock{t: time.Now()}
-	srv := httptest.NewServer(NewServer(Deps{Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
-		Now: rl.now}))
+	h := NewServer(Deps{Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
+		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Plugins: host, NewTimer: timers.newTimer})
+	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, db: db, ids: ids, settings: st, audit: al, rateClock: rl}
+	t.Cleanup(h.CloseWebSockets)
+	return &env{t: t, srv: srv, db: db, ids: ids, settings: st, audit: al, rateClock: rl,
+		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
+		dispatched: disp, handler: h}
 }
 
 func (e *env) user(username, password string, admin bool) identity.User {

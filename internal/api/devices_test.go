@@ -1,0 +1,232 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"smarthome/internal/devices"
+	"smarthome/internal/identity"
+	"smarthome/internal/plugins"
+	"smarthome/internal/policy"
+)
+
+// TestCapabilityExceptionHiddenEverywhere (Abnahme 7.11, Funktions-Ausnahme):
+// control on a device but none on one of its capabilities – the capability
+// is missing from /devices, /devices/{id}, commands and WebSocket.
+func TestCapabilityExceptionHiddenEverywhere(t *testing.T) {
+	e := newEnv(t)
+	b, uid := e.signedIn("anna", false)
+	dev, caps := e.simDevice("plug", capOf("plug.power", "power", devices.CapSwitch), capOf("plug.energy", "energy", devices.CapSensor))
+	power, energy := caps["plug.power"], caps["plug.energy"]
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: dev, Level: policy.LevelControl})
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetCapability, TargetID: energy, Level: policy.LevelNone})
+
+	r := b.do("GET", "/api/v1/devices", nil)
+	list := listOf(r, "devices")
+	if r.status != 200 || len(list) != 1 || !slices.Equal(capIDsIn(list[0]), []string{power}) {
+		t.Fatalf("/devices: %d %s", r.status, r.raw)
+	}
+	if lv := list[0]["capabilities"].([]any)[0].(map[string]any)["level"]; lv != "control" {
+		t.Fatalf("level %v", lv)
+	}
+	r = b.do("GET", "/api/v1/devices/"+dev, nil)
+	if r.status != 200 || !slices.Equal(capIDsIn(r.body), []string{power}) {
+		t.Fatalf("/devices/{id}: %d %s", r.status, r.raw)
+	}
+	if r := b.do("POST", "/api/v1/capabilities/"+energy+"/command", map[string]any{"name": "turn_on"}); r.status != 404 {
+		t.Fatalf("command on hidden capability: %d %s", r.status, r.raw)
+	}
+	if r := b.do("GET", "/api/v1/capabilities/"+energy+"/snapshot", nil); r.status != 404 {
+		t.Fatalf("snapshot of hidden capability: %d", r.status)
+	}
+
+	ws := b.ws()
+	ack := ws.subscribe(1, power, energy)
+	if ack["rejected"] != float64(1) {
+		t.Fatalf("ack %v, want rejected 1", ack)
+	}
+	e.publishState(energy, dev, `{"value":1}`)
+	e.publishState(power, dev, `{"on":true}`)
+	if m := ws.expect("state"); m["capability_id"] != power {
+		t.Fatalf("state for %v, want only %s", m["capability_id"], power)
+	}
+}
+
+func TestDevicesNotVisibleWithoutGrant(t *testing.T) {
+	e := newEnv(t)
+	b, _ := e.signedIn("anna", false)
+	dev, _ := e.simDevice("plug", capOf("plug.power", "power", devices.CapSwitch))
+	if r := b.do("GET", "/api/v1/devices", nil); r.status != 200 || len(listOf(r, "devices")) != 0 {
+		t.Fatalf("/devices: %d %s", r.status, r.raw)
+	}
+	if r := b.do("GET", "/api/v1/devices/"+dev, nil); r.status != 404 {
+		t.Fatalf("/devices/{id}: %d", r.status)
+	}
+	if r := e.browser().do("GET", "/api/v1/devices", nil); r.status != 401 {
+		t.Fatalf("anonymous: %d", r.status)
+	}
+}
+
+func TestAreasOnlyWithVisibleDevices(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	b, uid := e.signedIn("anna", false)
+	kitchen, _ := e.devices.CreateArea(ctx, "Küche")
+	cellar, _ := e.devices.CreateArea(ctx, "Keller")
+	d1, _ := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight))
+	d2, _ := e.simDevice("pump", capOf("pump.p", "power", devices.CapSwitch))
+	for d, a := range map[string]string{d1: kitchen.ID, d2: cellar.ID} {
+		if err := e.devices.UpdateDevice(ctx, d, devices.DevicePatch{AreaID: &a}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: d1, Level: policy.LevelView})
+	r := b.do("GET", "/api/v1/areas", nil)
+	areas := listOf(r, "areas")
+	if r.status != 200 || len(areas) != 1 || areas[0]["id"] != kitchen.ID || areas[0]["name"] != "Küche" {
+		t.Fatalf("/areas: %d %s", r.status, r.raw)
+	}
+}
+
+// TestCommandErrors maps the command path's outcomes to HTTP.
+func TestCommandErrors(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	b, uid := e.signedIn("anna", false)
+	admin, _ := e.signedIn("admin", true)
+	dev, caps := e.simDevice("door", capOf("door.lock", "lock", devices.CapLock), capOf("door.light", "light", devices.CapLight))
+	lock, light := caps["door.lock"], caps["door.light"]
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetCapability, TargetID: lock, Level: policy.LevelControl})
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetCapability, TargetID: light, Level: policy.LevelView})
+	cmd := func(c *browser, capID string, body map[string]any) result {
+		return c.do("POST", "/api/v1/capabilities/"+capID+"/command", body)
+	}
+
+	if r := cmd(b, lock, map[string]any{"name": "unlock"}); r.status != 409 || r.errCode() != CodeConfirmationRequired {
+		t.Fatalf("without confirm: %d %s", r.status, r.raw)
+	}
+	r := cmd(b, lock, map[string]any{"name": "unlock", "confirm": true})
+	if r.status != 200 || r.body["pending"] != true || len(r.body["skipped"].([]any)) != 0 {
+		t.Fatalf("with confirm: %d %s", r.status, r.raw)
+	}
+	if got := e.dispatched.sent(); !slices.Equal(got, []string{"door.lock:unlock"}) {
+		t.Fatalf("dispatched %v", got)
+	}
+	if r := cmd(b, light, map[string]any{"name": "turn_on"}); r.status != 403 || r.errCode() != CodeForbidden {
+		t.Fatalf("view only: %d %s", r.status, r.raw)
+	}
+	if r := cmd(b, lock, map[string]any{"name": "explode", "confirm": true}); r.status != 400 || r.errCode() != CodeInvalidInput {
+		t.Fatalf("unknown command: %d %s", r.status, r.raw)
+	}
+	if r := cmd(b, lock, map[string]any{}); r.status != 400 {
+		t.Fatalf("no name: %d", r.status)
+	}
+
+	// A plugin's own message is for administrators only.
+	e.dispatched.setErr(&plugins.PluginError{PluginID: "sim", Code: "jammed", Message: "bolt stuck at 3mm"})
+	r = cmd(b, lock, map[string]any{"name": "lock", "confirm": true})
+	if r.status != 502 || r.errCode() != "jammed" || strings.Contains(string(r.raw), "bolt") {
+		t.Fatalf("plugin error for user: %d %s", r.status, r.raw)
+	}
+	r = cmd(admin, lock, map[string]any{"name": "lock", "confirm": true})
+	if r.status != 502 || r.errCode() != "jammed" || !strings.Contains(string(r.raw), "bolt stuck") {
+		t.Fatalf("plugin error for admin: %d %s", r.status, r.raw)
+	}
+	e.dispatched.setErr(nil)
+
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "door.lock", devices.AvailUnavailable, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if r := cmd(b, lock, map[string]any{"name": "lock", "confirm": true}); r.status != 503 || r.errCode() != CodeUnavailable {
+		t.Fatalf("unavailable: %d %s", r.status, r.raw)
+	}
+	_ = dev
+}
+
+// TestCommandPINAndLock: a capability requiring a PIN; a wrong PIN is
+// pin_invalid, a locked account account_locked (423).
+func TestCommandPINAndLock(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	b, uid := e.signedIn("anna", false)
+	_, caps := e.simDevice("gate", capOf("gate.sw", "power", devices.CapSwitch))
+	sw := caps["gate.sw"]
+	yes := true
+	if err := e.devices.UpdateCapability(ctx, sw, devices.CapabilityPatch{RequirePIN: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetCapability, TargetID: sw, Level: policy.LevelControl})
+	if err := e.ids.SetPIN(ctx, uid, "4711"); err != nil {
+		t.Fatal(err)
+	}
+	cmd := func(pin string) result {
+		return b.do("POST", "/api/v1/capabilities/"+sw+"/command", map[string]any{"name": "turn_on", "pin": pin})
+	}
+	if r := cmd("0000"); r.status != 403 || r.errCode() != CodePINInvalid {
+		t.Fatalf("wrong PIN: %d %s", r.status, r.raw)
+	}
+	if r := cmd("4711"); r.status != 200 {
+		t.Fatalf("right PIN: %d %s", r.status, r.raw)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := e.ids.RecordFailure(ctx, uid, identity.FailurePIN, identity.ClientProof{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := cmd("4711"); r.status != 423 || r.errCode() != CodeAccountLocked {
+		t.Fatalf("locked: %d %s", r.status, r.raw)
+	}
+}
+
+func TestSnapshot(t *testing.T) {
+	e := newEnv(t)
+	b, uid := e.signedIn("anna", false)
+	other, _ := e.signedIn("bob", false)
+	dev, caps := e.simDevice("cam", capOf("cam.c", "camera", devices.CapCamera))
+	cam := caps["cam.c"]
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: dev, Level: policy.LevelView})
+	png := []byte("\x89PNG\r\n\x1a\nfake")
+	e.plugins.mu.Lock()
+	e.plugins.snapshot, e.plugins.snapshotType = png, "image/png"
+	e.plugins.mu.Unlock()
+
+	r := b.do("GET", "/api/v1/capabilities/"+cam+"/snapshot", nil)
+	if r.status != 200 || string(r.raw) != string(png) || r.header.Get("Content-Type") != "image/png" ||
+		r.header.Get("Cache-Control") != "no-store" || r.header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("snapshot: %d %v", r.status, r.header)
+	}
+	if r := other.do("GET", "/api/v1/capabilities/"+cam+"/snapshot", nil); r.status != 404 {
+		t.Fatalf("without grant: %d", r.status)
+	}
+	for _, ct := range []string{"text/html", "image/svg+xml", ""} {
+		e.plugins.mu.Lock()
+		e.plugins.snapshotType = ct
+		e.plugins.mu.Unlock()
+		if r := b.do("GET", "/api/v1/capabilities/"+cam+"/snapshot", nil); r.status != 502 || r.errCode() != CodeInvalidUpstream {
+			t.Fatalf("content type %q: %d %s", ct, r.status, r.raw)
+		}
+	}
+}
+
+func TestDeviceViewJSON(t *testing.T) {
+	e := newEnv(t)
+	b, uid := e.signedIn("anna", false)
+	dev, caps := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight))
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetAll, Level: policy.LevelView})
+	if err := e.devices.ApplyStateFromPlugin(context.Background(), "sim", "lamp.l", devices.AvailAvailable,
+		json.RawMessage(`{"on":true}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r := b.do("GET", "/api/v1/devices/"+dev, nil)
+	c := r.body["capabilities"].([]any)[0].(map[string]any)
+	st := c["state"].(map[string]any)
+	if r.body["id"] != dev || r.body["area"] != nil || c["id"] != caps["lamp.l"] || c["type"] != "light" ||
+		c["display_type"] != "light" || c["level"] != "view" || st["availability"] != "available" ||
+		st["reported"].(map[string]any)["on"] != true || st["pending"] != false {
+		t.Fatalf("view: %s", r.raw)
+	}
+}

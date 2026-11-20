@@ -1,0 +1,656 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"smarthome/internal/devices"
+)
+
+// Input limits of the device administration.
+const (
+	maxAreaNameLen   = 100
+	maxDeviceNameLen = 200
+	maxCategoryLen   = 64
+)
+
+// deviceError answers an error of a registry administration call.
+func deviceError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, devices.ErrNotFound):
+		notFound(w, r)
+	case errors.Is(err, devices.ErrGroupCycle):
+		invalidInput(w, "groups must not contain themselves")
+	case errors.Is(err, devices.ErrInvalid):
+		invalidInput(w, invalidMessage(err))
+	default:
+		internalError(w, r, err)
+	}
+}
+
+// invalidMessage is the client message of a devices.ErrInvalid: the
+// registry's explanation without its prefix ("lock capabilities are always
+// security relevant").
+func invalidMessage(err error) string {
+	msg := strings.TrimPrefix(err.Error(), devices.ErrInvalid.Error())
+	msg = strings.Trim(strings.ReplaceAll(msg, "\n", ": "), ": ")
+	if msg == "" {
+		return "invalid input"
+	}
+	return msg
+}
+
+// Views.
+
+type adminCapabilityView struct {
+	ID                string          `json:"id"`
+	DeviceID          string          `json:"device_id"`
+	Key               string          `json:"key"`
+	Name              string          `json:"name"`
+	Type              string          `json:"type"`
+	DisplayOverride   string          `json:"display_override"`
+	DisplayType       string          `json:"display_type"`
+	SecurityRelevant  bool            `json:"security_relevant"`
+	ConfirmsState     bool            `json:"confirms_state"`
+	RequirePIN        bool            `json:"require_pin"`
+	ExpectedOffline   bool            `json:"expected_offline"`
+	OfflineWindows    json.RawMessage `json:"offline_windows"`
+	StaleAfterSeconds *int64          `json:"stale_after_seconds"`
+	Attributes        json.RawMessage `json:"attributes"`
+	Position          int             `json:"position"`
+}
+
+func viewAdminCapability(c devices.Capability, category string) adminCapabilityView {
+	v := adminCapabilityView{ID: c.ID, DeviceID: c.DeviceID, Key: c.Key, Name: c.Name, Type: string(c.Type),
+		DisplayOverride: c.DisplayOverride, DisplayType: string(devices.EffectiveDisplayType(c, category)),
+		SecurityRelevant: c.SecurityRelevant, ConfirmsState: c.ConfirmsState, RequirePIN: c.RequirePIN,
+		ExpectedOffline: c.ExpectedOffline, OfflineWindows: c.OfflineWindows, Attributes: attributesOrEmpty(c.Attributes),
+		Position: c.Position}
+	if len(v.OfflineWindows) == 0 {
+		v.OfflineWindows = json.RawMessage(`[]`)
+	}
+	if c.StaleAfter != nil {
+		sec := int64(*c.StaleAfter / time.Second)
+		v.StaleAfterSeconds = &sec
+	}
+	return v
+}
+
+type adminDeviceView struct {
+	ID             string                `json:"id"`
+	Name           string                `json:"name"`
+	AreaID         *string               `json:"area_id"`
+	Manufacturer   string                `json:"manufacturer"`
+	Model          string                `json:"model"`
+	Category       string                `json:"category"`
+	IsGroup        bool                  `json:"is_group"`
+	AreaFromImport bool                  `json:"area_from_import"`
+	CreatedAt      time.Time             `json:"created_at"`
+	Capabilities   []adminCapabilityView `json:"capabilities"`
+}
+
+func viewAdminDevice(d devices.DeviceDetail) adminDeviceView {
+	v := adminDeviceView{ID: d.ID, Name: d.Name, AreaID: optString(d.AreaID), Manufacturer: d.Manufacturer, Model: d.Model,
+		Category: d.Category, IsGroup: d.IsGroup, AreaFromImport: d.AreaFromImport, CreatedAt: d.CreatedAt,
+		Capabilities: make([]adminCapabilityView, 0, len(d.Capabilities))}
+	for _, c := range d.Capabilities {
+		v.Capabilities = append(v.Capabilities, viewAdminCapability(c, d.Category))
+	}
+	return v
+}
+
+// Handlers: areas.
+
+func (s *server) adminListAreas(w http.ResponseWriter, r *http.Request) {
+	list, err := s.deps.Devices.ListAreas(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	out := struct {
+		Areas []areaView `json:"areas"`
+	}{Areas: make([]areaView, 0, len(list))}
+	for _, a := range list { // position, name (Registry)
+		out.Areas = append(out.Areas, viewArea(a))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) adminCreateArea(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	name, ok := checkName(req.Name, maxAreaNameLen)
+	if !ok {
+		invalidInput(w, "invalid name")
+		return
+	}
+	a, err := s.deps.Devices.CreateArea(r.Context(), name)
+	if err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "area.create", "area", a.ID, a.Name, nil)
+	writeJSON(w, http.StatusCreated, viewArea(a))
+}
+
+func (s *server) adminPatchArea(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var req struct {
+		Name     *string `json:"name"`
+		Position *int    `json:"position"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	var p devices.AreaPatch
+	changes := map[string]any{}
+	if req.Name != nil {
+		name, ok := checkName(*req.Name, maxAreaNameLen)
+		if !ok {
+			invalidInput(w, "invalid name")
+			return
+		}
+		p.Name, changes["name"] = &name, name
+	}
+	if req.Position != nil {
+		p.Position, changes["position"] = req.Position, *req.Position
+	}
+	id := chi.URLParam(r, "id")
+	if err := s.deps.Devices.UpdateArea(ctx, id, p); err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	list, err := s.deps.Devices.ListAreas(ctx)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	for _, a := range list {
+		if a.ID == id {
+			s.recordAdmin(r, "area.update", "area", a.ID, a.Name, changes)
+			writeJSON(w, http.StatusOK, viewArea(a))
+			return
+		}
+	}
+	notFound(w, r) // deleted meanwhile
+}
+
+// adminDeleteArea deletes an area; its devices stay (without area), grants
+// on the area are deleted.
+func (s *server) adminDeleteArea(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if err := s.deps.Devices.DeleteArea(r.Context(), id); err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "area.delete", "area", id, "", nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Handlers: devices and capabilities.
+
+// adminListDevices lists all devices with all capabilities (groups
+// included), in area order; unassigned_only=true lists only the devices
+// without area (Spec 7.14 "ohne Raum").
+func (s *server) adminListDevices(w http.ResponseWriter, r *http.Request) {
+	list, err := s.deps.Devices.ListDevices(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	unassigned := r.URL.Query().Get("unassigned_only") == "true"
+	out := struct {
+		Devices []adminDeviceView `json:"devices"`
+	}{Devices: []adminDeviceView{}}
+	for _, d := range list {
+		if unassigned && d.AreaID != "" {
+			continue
+		}
+		out.Devices = append(out.Devices, viewAdminDevice(d))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) writeAdminDevice(w http.ResponseWriter, r *http.Request, status int, id string) {
+	d, err := s.deps.Devices.GetDevice(r.Context(), id)
+	if err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	writeJSON(w, status, viewAdminDevice(d))
+}
+
+// adminPatchDevice changes name, area (null or "" removes it) and category.
+func (s *server) adminPatchDevice(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name     *string        `json:"name"`
+		AreaID   nullableString `json:"area_id"`
+		Category *string        `json:"category"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	var p devices.DevicePatch
+	changes := map[string]any{}
+	if req.Name != nil {
+		name, ok := checkName(*req.Name, maxDeviceNameLen)
+		if !ok {
+			invalidInput(w, "invalid name")
+			return
+		}
+		p.Name, changes["name"] = &name, name
+	}
+	if req.AreaID.Set {
+		p.AreaID, changes["area_id"] = &req.AreaID.Val, req.AreaID.Val
+	}
+	if req.Category != nil {
+		if len(*req.Category) > maxCategoryLen {
+			invalidInput(w, "category too long")
+			return
+		}
+		p.Category, changes["category"] = req.Category, *req.Category
+	}
+	id := chi.URLParam(r, "id")
+	if err := s.deps.Devices.UpdateDevice(r.Context(), id, p); err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "device.update", "device", id, "", changes)
+	s.writeAdminDevice(w, r, http.StatusOK, id)
+}
+
+// adminDeleteDevice deletes a device (also a group) with its grants.
+func (s *server) adminDeleteDevice(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	d, err := s.deps.Devices.GetDevice(ctx, chi.URLParam(r, "id"))
+	if err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	if err := s.deps.Devices.DeleteDevice(ctx, d.ID); err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "device.delete", "device", d.ID, d.Name, nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type reducedAccessView struct {
+	UserID       string `json:"user_id"`
+	CapabilityID string `json:"capability_id"`
+	Before       string `json:"before"`
+	After        string `json:"after"`
+}
+
+func viewReduced(list []devices.ReducedAccess) []reducedAccessView {
+	out := make([]reducedAccessView, 0, len(list))
+	for _, ra := range list {
+		out = append(out, reducedAccessView{UserID: ra.UserID, CapabilityID: ra.CapabilityID,
+			Before: levelName(ra.Before), After: levelName(ra.After)})
+	}
+	return out
+}
+
+// adminMergeDevices merges device from_id into {id}, keeping effective
+// rights; users whose access had to be reduced are returned for review.
+func (s *server) adminMergeDevices(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		FromID string `json:"from_id"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	into := chi.URLParam(r, "id")
+	if req.FromID == "" || req.FromID == into {
+		invalidInput(w, "from_id must name another device")
+		return
+	}
+	res, err := s.deps.Devices.MergeDevices(r.Context(), into, req.FromID)
+	if err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	reduced := viewReduced(res.ReducedAccess)
+	s.recordAdmin(r, "device.merge", "device", into, "", map[string]any{"from_id": req.FromID, "reduced_access": reduced})
+	writeJSON(w, http.StatusOK, map[string]any{"reduced_access": reduced})
+}
+
+// adminPatchCapability changes a capability's administrator settings.
+// stale_after_seconds 0 removes the threshold.
+func (s *server) adminPatchCapability(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var req struct {
+		Name              *string         `json:"name"`
+		DisplayOverride   *string         `json:"display_override"`
+		RequirePIN        *bool           `json:"require_pin"`
+		ExpectedOffline   *bool           `json:"expected_offline"`
+		OfflineWindows    json.RawMessage `json:"offline_windows"`
+		StaleAfterSeconds *int64          `json:"stale_after_seconds"`
+		SecurityRelevant  *bool           `json:"security_relevant"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	p := devices.CapabilityPatch{DisplayOverride: req.DisplayOverride, RequirePIN: req.RequirePIN,
+		ExpectedOffline: req.ExpectedOffline, OfflineWindows: req.OfflineWindows, SecurityRelevant: req.SecurityRelevant}
+	changes := map[string]any{}
+	if req.Name != nil {
+		name, ok := checkName(*req.Name, maxDeviceNameLen)
+		if !ok {
+			invalidInput(w, "invalid name")
+			return
+		}
+		p.Name, changes["name"] = &name, name
+	}
+	if req.StaleAfterSeconds != nil {
+		if *req.StaleAfterSeconds < 0 || *req.StaleAfterSeconds > 365*24*3600 {
+			invalidInput(w, "stale_after_seconds out of range")
+			return
+		}
+		d := time.Duration(*req.StaleAfterSeconds) * time.Second
+		p.StaleAfter, changes["stale_after_seconds"] = &d, *req.StaleAfterSeconds
+	}
+	for k, v := range map[string]any{"display_override": req.DisplayOverride, "require_pin": req.RequirePIN,
+		"expected_offline": req.ExpectedOffline, "security_relevant": req.SecurityRelevant} {
+		switch x := v.(type) {
+		case *string:
+			if x != nil {
+				changes[k] = *x
+			}
+		case *bool:
+			if x != nil {
+				changes[k] = *x
+			}
+		}
+	}
+	if req.OfflineWindows != nil {
+		changes["offline_windows"] = req.OfflineWindows
+	}
+	id := chi.URLParam(r, "id")
+	if err := s.deps.Devices.UpdateCapability(ctx, id, p); err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	c, err := s.deps.Devices.GetCapability(ctx, id)
+	if err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	d, err := s.deps.Devices.GetDevice(ctx, c.DeviceID)
+	if err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "capability.update", "capability", id, c.Name, changes)
+	writeJSON(w, http.StatusOK, viewAdminCapability(c, d.Category))
+}
+
+// adminAssignCapability moves a capability to another device by hand.
+func (s *server) adminAssignCapability(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		DeviceID string `json:"device_id"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.DeviceID == "" {
+		invalidInput(w, "device_id required")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if err := s.deps.Devices.AssignCapability(r.Context(), id, req.DeviceID); err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "capability.assign", "capability", id, "", map[string]any{"device_id": req.DeviceID})
+	writeJSON(w, http.StatusOK, map[string]string{"capability_id": id, "device_id": req.DeviceID})
+}
+
+// adminSplitCapability moves a capability to a new device of its own.
+func (s *server) adminSplitCapability(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	devID, err := s.deps.Devices.SplitCapability(r.Context(), id)
+	if err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "capability.split", "capability", id, "", map[string]any{"device_id": devID})
+	writeJSON(w, http.StatusOK, map[string]string{"capability_id": id, "device_id": devID})
+}
+
+// Handlers: merge suggestions.
+
+type suggestionView struct {
+	ID        string    `json:"id"`
+	DeviceA   string    `json:"device_a"`
+	DeviceB   string    `json:"device_b"`
+	Reason    string    `json:"reason"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (s *server) adminListSuggestions(w http.ResponseWriter, r *http.Request) {
+	list, err := s.deps.Devices.ListSuggestions(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	out := struct {
+		Suggestions []suggestionView `json:"suggestions"`
+	}{Suggestions: make([]suggestionView, 0, len(list))}
+	for _, sg := range list { // newest first (Registry)
+		out.Suggestions = append(out.Suggestions, suggestionView{ID: sg.ID, DeviceA: sg.DeviceA, DeviceB: sg.DeviceB,
+			Reason: sg.Reason, Status: string(sg.Status), CreatedAt: sg.CreatedAt})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// suggestionError answers an error of accepting or rejecting: a
+// suggestion that is no longer open is a conflict.
+func suggestionError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, devices.ErrInvalid) {
+		writeError(w, http.StatusConflict, CodeConflict, invalidMessage(err))
+		return
+	}
+	deviceError(w, r, err)
+}
+
+func (s *server) adminAcceptSuggestion(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	res, err := s.deps.Devices.AcceptSuggestion(r.Context(), id)
+	if err != nil {
+		suggestionError(w, r, err)
+		return
+	}
+	reduced := viewReduced(res.ReducedAccess)
+	s.recordAdmin(r, "merge_suggestion.accept", "merge_suggestion", id, "", map[string]any{"reduced_access": reduced})
+	writeJSON(w, http.StatusOK, map[string]any{"reduced_access": reduced})
+}
+
+func (s *server) adminRejectSuggestion(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if err := s.deps.Devices.RejectSuggestion(r.Context(), id); err != nil {
+		suggestionError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "merge_suggestion.reject", "merge_suggestion", id, "", nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Handlers: groups.
+
+type groupView struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	AreaID          *string  `json:"area_id"`
+	CapabilityID    string   `json:"capability_id"`
+	DisplayOverride string   `json:"display_override"`
+	MemberIDs       []string `json:"member_ids"`
+}
+
+func (s *server) viewGroup(r *http.Request, d devices.DeviceDetail) (groupView, error) {
+	members, err := s.deps.Devices.GroupMembers(r.Context(), d.ID)
+	if err != nil {
+		return groupView{}, err
+	}
+	if members == nil {
+		members = []string{}
+	}
+	v := groupView{ID: d.ID, Name: d.Name, AreaID: optString(d.AreaID), MemberIDs: members}
+	if len(d.Capabilities) > 0 {
+		v.CapabilityID, v.DisplayOverride = d.Capabilities[0].ID, d.Capabilities[0].DisplayOverride
+	}
+	return v, nil
+}
+
+// groupByID loads the group device {id}; other devices are a 404.
+func (s *server) groupByID(w http.ResponseWriter, r *http.Request) (devices.DeviceDetail, bool) {
+	d, err := s.deps.Devices.GetDevice(r.Context(), chi.URLParam(r, "id"))
+	if err == nil && !d.IsGroup {
+		err = devices.ErrNotFound
+	}
+	if err != nil {
+		deviceError(w, r, err)
+		return devices.DeviceDetail{}, false
+	}
+	return d, true
+}
+
+func (s *server) writeGroup(w http.ResponseWriter, r *http.Request, status int, id string) {
+	d, err := s.deps.Devices.GetDevice(r.Context(), id)
+	if err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	v, err := s.viewGroup(r, d)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, status, v)
+}
+
+// adminListGroups lists the groups in device order (area, name).
+func (s *server) adminListGroups(w http.ResponseWriter, r *http.Request) {
+	list, err := s.deps.Devices.ListDevices(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	out := struct {
+		Groups []groupView `json:"groups"`
+	}{Groups: []groupView{}}
+	for _, d := range list {
+		if !d.IsGroup {
+			continue
+		}
+		v, err := s.viewGroup(r, d)
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		out.Groups = append(out.Groups, v)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name        string   `json:"name"`
+		AreaID      string   `json:"area_id"`
+		DisplayType string   `json:"display_type"`
+		MemberIDs   []string `json:"member_ids"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	name, ok := checkName(req.Name, maxDeviceNameLen)
+	if !ok {
+		invalidInput(w, "invalid name")
+		return
+	}
+	d, err := s.deps.Devices.CreateGroup(r.Context(), name, req.AreaID, req.DisplayType, req.MemberIDs)
+	if err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "group.create", "device", d.ID, d.Name, map[string]any{"area_id": req.AreaID,
+		"display_type": req.DisplayType, "member_ids": req.MemberIDs})
+	s.writeGroup(w, r, http.StatusCreated, d.ID)
+}
+
+// adminPatchGroup changes name, area, display type and members of a group.
+func (s *server) adminPatchGroup(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	g, ok := s.groupByID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Name        *string        `json:"name"`
+		AreaID      nullableString `json:"area_id"`
+		DisplayType *string        `json:"display_type"`
+		MemberIDs   *[]string      `json:"member_ids"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	var p devices.DevicePatch
+	changes := map[string]any{}
+	if req.Name != nil {
+		name, ok := checkName(*req.Name, maxDeviceNameLen)
+		if !ok {
+			invalidInput(w, "invalid name")
+			return
+		}
+		p.Name, changes["name"] = &name, name
+	}
+	if req.AreaID.Set {
+		p.AreaID, changes["area_id"] = &req.AreaID.Val, req.AreaID.Val
+	}
+	if p.Name != nil || p.AreaID != nil {
+		if err := s.deps.Devices.UpdateDevice(ctx, g.ID, p); err != nil {
+			deviceError(w, r, err)
+			return
+		}
+	}
+	if req.MemberIDs != nil {
+		if err := s.deps.Devices.UpdateGroupMembers(ctx, g.ID, *req.MemberIDs); err != nil {
+			deviceError(w, r, err)
+			return
+		}
+		changes["member_ids"] = *req.MemberIDs
+	}
+	if req.DisplayType != nil && len(g.Capabilities) > 0 {
+		if err := s.deps.Devices.UpdateCapability(ctx, g.Capabilities[0].ID,
+			devices.CapabilityPatch{DisplayOverride: req.DisplayType}); err != nil {
+			deviceError(w, r, err)
+			return
+		}
+		changes["display_type"] = *req.DisplayType
+	}
+	s.recordAdmin(r, "group.update", "device", g.ID, g.Name, changes)
+	s.writeGroup(w, r, http.StatusOK, g.ID)
+}
+
+func (s *server) adminDeleteGroup(w http.ResponseWriter, r *http.Request) {
+	g, ok := s.groupByID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.deps.Devices.DeleteDevice(r.Context(), g.ID); err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "group.delete", "device", g.ID, g.Name, nil)
+	w.WriteHeader(http.StatusNoContent)
+}
