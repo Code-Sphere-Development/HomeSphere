@@ -2,7 +2,9 @@ package identity
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -34,8 +36,9 @@ const (
 // TOTP or PIN is checked then. Existing sessions stay valid.
 //
 // Trusted clients: an attempt from a client (Endgerät, the sh_client
-// cookie) of the same user that is not revoked and has completed a full
-// login before (MarkClientTrusted) is not blocked by the lock, so whoever
+// cookie) of the same user that is not revoked, has completed a full login
+// before (MarkClientTrusted) and presents that login's trust secret (the
+// sh_trust cookie) is not blocked by the lock, so whoever
 // locks an account by guessing does not lock its owner out. Its failures
 // still count: before the lock toward the lock, during the lock toward the
 // client's own trust, which it loses after lockout_threshold failures in
@@ -114,35 +117,70 @@ func (s *Service) LockedUntil(ctx context.Context, userID string) (time.Time, bo
 	return lockedUntil(ctx, s.db, userID, s.now())
 }
 
+// ClientProof identifies the client (Endgerät) an attempt comes from: its
+// ID (sh_client cookie) and, if it was trusted, the trust secret
+// (sh_trust cookie). The zero value is "no client".
+type ClientProof struct {
+	ID, TrustSecret string
+}
+
+// trustSecretBytes is the entropy of a client trust secret.
+const trustSecretBytes = 32
+
 // MarkClientTrusted records that the user completed a full login
-// (password and, if enrolled, the second factor) on the client. A revoked
-// or foreign client is left alone.
-func (s *Service) MarkClientTrusted(ctx context.Context, userID, clientID string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE clients SET trusted_at = COALESCE(trusted_at, ?)
-		WHERE id = ? AND user_id = ? AND revoked = 0`, store.FormatTime(s.now()), clientID, userID)
+// (password and, if enrolled, the second factor) on the client and returns
+// a new trust secret for it (the sh_trust cookie; only its SHA-256 is
+// stored, any earlier secret of the client becomes invalid). For a revoked
+// or foreign client nothing changes and the secret is "".
+func (s *Service) MarkClientTrusted(ctx context.Context, userID, clientID string) (string, error) {
+	raw := make([]byte, trustSecretBytes)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	secret := base64.RawURLEncoding.EncodeToString(raw)
+	res, err := s.db.ExecContext(ctx, `UPDATE clients SET trusted_at = ?, trust_hash = ?
+		WHERE id = ? AND user_id = ? AND revoked = 0`, store.FormatTime(s.now()), hashToken(secret), clientID, userID)
+	if err != nil {
+		return "", err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return "", nil
+	}
+	return secret, nil
+}
+
+// ResetClientTrust withdraws the trust of all the user's clients (after a
+// change of password or second factor: trust earned with the old
+// credentials must not outlive them).
+func (s *Service) ResetClientTrust(ctx context.Context, userID string) error {
+	return resetClientTrust(ctx, s.db, userID)
+}
+
+func resetClientTrust(ctx context.Context, ex execer, userID string) error {
+	_, err := ex.ExecContext(ctx, `UPDATE clients SET trusted_at = NULL, trust_hash = NULL WHERE user_id = ?`, userID)
 	return err
 }
 
-// clientTrusted reports whether clientID is a trusted, not revoked client
-// of the user.
-func clientTrusted(ctx context.Context, q queryRower, userID, clientID string) (bool, error) {
-	if clientID == "" {
+// clientTrusted reports whether c proves a trusted, not revoked client of
+// the user: its ID and the matching trust secret.
+func clientTrusted(ctx context.Context, q queryRower, userID string, c ClientProof) (bool, error) {
+	if c.ID == "" || c.TrustSecret == "" {
 		return false, nil
 	}
 	var n int
 	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM clients WHERE id = ? AND user_id = ? AND revoked = 0
-		AND trusted_at IS NOT NULL`, clientID, userID).Scan(&n)
+		AND trusted_at IS NOT NULL AND trust_hash = ?`, c.ID, userID, hashToken(c.TrustSecret)).Scan(&n)
 	return n > 0, err
 }
 
 // lockBlocks returns ErrAccountLocked while the account is locked, unless
 // the attempt comes from a trusted client of the user.
-func (s *Service) lockBlocks(ctx context.Context, userID, clientID string) error {
+func (s *Service) lockBlocks(ctx context.Context, userID string, c ClientProof) error {
 	_, locked, err := s.LockedUntil(ctx, userID)
 	if err != nil || !locked {
 		return err
 	}
-	trusted, err := clientTrusted(ctx, s.db, userID, clientID)
+	trusted, err := clientTrusted(ctx, s.db, userID, c)
 	if err != nil {
 		return err
 	}
@@ -153,12 +191,12 @@ func (s *Service) lockBlocks(ctx context.Context, userID, clientID string) error
 }
 
 // RecordFailure counts a failed attempt of kind (Failure*) against the
-// account; clientID is the client it came from ("" if none). If the count
+// account; c is the client it came from (zero if none). If the count
 // reaches the threshold within the window, the account is locked and the
 // returned *LockoutTriggered describes the lock. While the account is
 // locked, attempts do not extend the lock; those of a trusted client count
 // toward that client's trust instead (see ErrAccountLocked).
-func (s *Service) RecordFailure(ctx context.Context, userID, kind, clientID string) (*LockoutTriggered, error) {
+func (s *Service) RecordFailure(ctx context.Context, userID, kind string, c ClientProof) (*LockoutTriggered, error) {
 	p := s.lockoutPolicy(ctx)
 	now := s.now()
 	var out *LockoutTriggered
@@ -172,10 +210,10 @@ func (s *Service) RecordFailure(ctx context.Context, userID, kind, clientID stri
 			return err
 		}
 		if locked {
-			return recordTrustedClientFailure(ctx, tx, userID, kind, clientID, now, p.threshold)
+			return recordTrustedClientFailure(ctx, tx, userID, kind, c, now, p.threshold)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO auth_failures(user_id, kind, at, client_id) VALUES (?,?,?,?)`,
-			userID, kind, store.FormatTime(now), nullIfEmpty(clientID)); err != nil {
+			userID, kind, store.FormatTime(now), nullIfEmpty(c.ID)); err != nil {
 			return err
 		}
 		var n int
@@ -205,8 +243,9 @@ func (s *Service) RecordFailure(ctx context.Context, userID, kind, clientID stri
 // trust of the client it came from, if that is trusted (others cannot
 // reach a check during the lock): at the threshold the client loses its
 // trust and is blocked by the lock like any other.
-func recordTrustedClientFailure(ctx context.Context, tx *sql.Tx, userID, kind, clientID string, now time.Time, threshold int) error {
-	trusted, err := clientTrusted(ctx, tx, userID, clientID)
+func recordTrustedClientFailure(ctx context.Context, tx *sql.Tx, userID, kind string, c ClientProof, now time.Time, threshold int) error {
+	trusted, err := clientTrusted(ctx, tx, userID, c)
+	clientID := c.ID
 	if err != nil || !trusted {
 		return err
 	}
@@ -222,17 +261,17 @@ func recordTrustedClientFailure(ctx context.Context, tx *sql.Tx, userID, kind, c
 	if n < threshold {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE clients SET trusted_at = NULL WHERE id = ?`, clientID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE clients SET trusted_at = NULL, trust_hash = NULL WHERE id = ?`, clientID); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM auth_failures WHERE user_id = ? AND client_id = ?`, userID, clientID)
 	return err
 }
 
-// failed records a failed attempt from clientID and returns base, joined
-// with the *LockoutTriggered if the attempt locked the account.
-func (s *Service) failed(ctx context.Context, userID, kind, clientID string, base error) error {
-	lt, err := s.RecordFailure(ctx, userID, kind, clientID)
+// failed records a failed attempt from c and returns base, joined with
+// the *LockoutTriggered if the attempt locked the account.
+func (s *Service) failed(ctx context.Context, userID, kind string, c ClientProof, base error) error {
+	lt, err := s.RecordFailure(ctx, userID, kind, c)
 	if err != nil {
 		return err
 	}

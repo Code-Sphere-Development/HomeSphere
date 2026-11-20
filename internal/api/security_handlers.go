@@ -83,7 +83,7 @@ func (s *server) mfa(w http.ResponseWriter, r *http.Request) {
 		invalidInput(w, "code too long")
 		return
 	}
-	err := s.deps.Identity.VerifyMFA(ctx, a.user.ID, req.Code, req.RecoveryCode, a.session.ClientID)
+	err := s.deps.Identity.VerifyMFA(ctx, a.user.ID, req.Code, req.RecoveryCode, clientProof(r, a.session.ClientID))
 	if s.verifyCodeError(w, r, a, "auth.mfa_failed", err) {
 		return
 	}
@@ -204,7 +204,7 @@ func (s *server) regenerateRecoveryCodes(w http.ResponseWriter, r *http.Request)
 		invalidInput(w, "code required")
 		return
 	}
-	err := s.deps.Identity.VerifyMFA(ctx, a.user.ID, req.Code, "", "")
+	err := s.deps.Identity.VerifyMFA(ctx, a.user.ID, req.Code, "", identity.ClientProof{})
 	if errors.Is(err, identity.ErrTOTPNotEnrolled) {
 		writeError(w, http.StatusConflict, CodeConflict, "two-factor authentication is not set up")
 		return

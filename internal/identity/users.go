@@ -356,7 +356,9 @@ func (s *Service) setHash(ctx context.Context, col, id, secret string) error {
 	return nil
 }
 
-// SetPassword sets a person's password. Service accounts cannot have one.
+// SetPassword sets a person's password and withdraws the trust of all the
+// user's clients (each re-earns it with its next full login). Service
+// accounts cannot have a password.
 func (s *Service) SetPassword(ctx context.Context, userID, pw string) error {
 	if pw == "" {
 		return errors.New("identity: empty password")
@@ -368,7 +370,10 @@ func (s *Service) SetPassword(ctx context.Context, userID, pw string) error {
 	if u.Kind != KindPerson {
 		return errors.New("identity: service accounts cannot have a password")
 	}
-	return s.setHash(ctx, "password_hash", userID, pw)
+	if err := s.setHash(ctx, "password_hash", userID, pw); err != nil {
+		return err
+	}
+	return s.ResetClientTrust(ctx, userID)
 }
 
 // SetPIN sets the user's PIN (stored as an Argon2id hash).
@@ -391,7 +396,7 @@ func (s *Service) CheckPIN(ctx context.Context, userID, pin string) (bool, error
 	if err != nil {
 		return false, err
 	}
-	if err := s.lockBlocks(ctx, userID, ""); err != nil {
+	if err := s.lockBlocks(ctx, userID, ClientProof{}); err != nil {
 		return false, err
 	}
 	if hash == "" {
@@ -403,7 +408,7 @@ func (s *Service) CheckPIN(ctx context.Context, userID, pin string) (bool, error
 		return ok, err
 	}
 	// A lock triggered by a parallel attempt during the check wins.
-	if err := s.lockBlocks(ctx, userID, ""); err != nil {
+	if err := s.lockBlocks(ctx, userID, ClientProof{}); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -420,12 +425,12 @@ var dummyHash, _ = HashPassword("dummy-password-for-timing")
 // does not reset the counter: the caller does that once the login is
 // complete (after the second factor, if any).
 //
-// clientID is the client (sh_client cookie) the attempt comes from, "" if
-// none: a trusted client of the user is not blocked by the lock (see
+// c is the client the attempt comes from (zero if none): a trusted client
+// of the user is not blocked by the lock (see
 // ErrAccountLocked). A lock triggered by a parallel attempt while the
 // password was being checked wins over a correct password (the lock is
 // checked again).
-func (s *Service) Authenticate(ctx context.Context, username, pw, clientID string) (User, error) {
+func (s *Service) Authenticate(ctx context.Context, username, pw string, c ClientProof) (User, error) {
 	var id, hash string
 	err := s.db.QueryRowContext(ctx, `SELECT id, password_hash FROM users WHERE username = ?`, username).Scan(&id, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -439,15 +444,15 @@ func (s *Service) Authenticate(ctx context.Context, username, pw, clientID strin
 		_, _ = VerifyPassword(dummyHash, pw)
 		return User{}, ErrInvalidCredentials
 	}
-	if err := s.lockBlocks(ctx, id, clientID); err != nil {
+	if err := s.lockBlocks(ctx, id, c); err != nil {
 		return User{}, err
 	}
 	ok, err := VerifyPassword(hash, pw)
 	s.verified()
 	if err != nil || !ok {
-		return User{}, s.failed(ctx, id, FailurePassword, clientID, ErrInvalidCredentials)
+		return User{}, s.failed(ctx, id, FailurePassword, c, ErrInvalidCredentials)
 	}
-	if err := s.lockBlocks(ctx, id, clientID); err != nil {
+	if err := s.lockBlocks(ctx, id, c); err != nil {
 		return User{}, err
 	}
 	u, err := s.GetUser(ctx, id)

@@ -108,7 +108,7 @@ func TestServiceAccountCannotPasswordLogin(t *testing.T) {
 	s, _, db := newSvc(t)
 	ctx := context.Background()
 	svc := mustUser(t, s, NewUser{Username: "bot", Kind: KindService, Password: "secret"})
-	if _, err := s.Authenticate(ctx, "bot", "secret", ""); !errors.Is(err, ErrInvalidCredentials) {
+	if _, err := s.Authenticate(ctx, "bot", "secret", ClientProof{}); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("want ErrInvalidCredentials, got %v", err)
 	}
 	// even a hash forced into the row must not allow login
@@ -116,7 +116,7 @@ func TestServiceAccountCannotPasswordLogin(t *testing.T) {
 	if _, err := db.Exec(`UPDATE users SET password_hash=? WHERE id=?`, h, svc.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Authenticate(ctx, "bot", "secret", ""); !errors.Is(err, ErrInvalidCredentials) {
+	if _, err := s.Authenticate(ctx, "bot", "secret", ClientProof{}); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("forced hash: %v", err)
 	}
 }
@@ -125,12 +125,12 @@ func TestAuthenticate(t *testing.T) {
 	s, _, _ := newSvc(t)
 	ctx := context.Background()
 	u := mustUser(t, s, NewUser{Username: "Anna", Password: "pw1"})
-	got, err := s.Authenticate(ctx, "anna", "pw1", "")
+	got, err := s.Authenticate(ctx, "anna", "pw1", ClientProof{})
 	if err != nil || got.ID != u.ID {
 		t.Fatalf("login: %+v %v", got, err)
 	}
 	for _, c := range [][2]string{{"anna", "bad"}, {"nobody", "pw1"}} {
-		if _, err := s.Authenticate(ctx, c[0], c[1], ""); !errors.Is(err, ErrInvalidCredentials) {
+		if _, err := s.Authenticate(ctx, c[0], c[1], ClientProof{}); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatalf("%v: %v", c, err)
 		}
 	}
@@ -139,7 +139,7 @@ func TestAuthenticate(t *testing.T) {
 	if err := s.UpdateUser(ctx, u); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Authenticate(ctx, "anna", "pw1", ""); !errors.Is(err, ErrInvalidCredentials) {
+	if _, err := s.Authenticate(ctx, "anna", "pw1", ClientProof{}); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("disabled: %v", err)
 	}
 	if err := s.SetPassword(ctx, u.ID, "pw2"); err != nil {
@@ -147,7 +147,7 @@ func TestAuthenticate(t *testing.T) {
 	}
 	u.Disabled = false
 	_ = s.UpdateUser(ctx, u)
-	if _, err := s.Authenticate(ctx, "anna", "pw2", ""); err != nil {
+	if _, err := s.Authenticate(ctx, "anna", "pw2", ClientProof{}); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -101,7 +101,7 @@ func (s *Service) BeginTOTP(ctx context.Context, userID, code, recoveryCode stri
 		if code == "" && recoveryCode == "" {
 			return TOTPEnrollment{}, ErrTOTPAlreadyEnrolled
 		}
-		if err := s.VerifyMFA(ctx, userID, code, recoveryCode, ""); err != nil {
+		if err := s.VerifyMFA(ctx, userID, code, recoveryCode, ClientProof{}); err != nil {
 			return TOTPEnrollment{}, err
 		}
 	}
@@ -122,7 +122,8 @@ func (s *Service) BeginTOTP(ctx context.Context, userID, code, recoveryCode stri
 
 // ConfirmTOTP completes an enrollment with a code of the pending secret:
 // the secret becomes the user's, and a new set of recovery codes replaces
-// any old one. It returns the recovery codes (shown once).
+// any old one. The trust of all the user's clients is withdrawn. It
+// returns the recovery codes (shown once).
 func (s *Service) ConfirmTOTP(ctx context.Context, userID, code string) ([]string, error) {
 	if s.box == nil {
 		return nil, errNoSecretBox
@@ -159,6 +160,10 @@ func (s *Service) ConfirmTOTP(ctx context.Context, userID, code string) ([]strin
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrTOTPNotPending // replaced or confirmed concurrently
 		}
+		// Trust earned without (or with the old) second factor ends.
+		if err := resetClientTrust(ctx, tx, userID); err != nil {
+			return err
+		}
 		return s.replaceRecoveryCodes(ctx, tx, userID, hashes)
 	})
 	if err != nil {
@@ -171,12 +176,12 @@ func (s *Service) ConfirmTOTP(ctx context.Context, userID, code string) ([]strin
 // recovery code (used up on success). While the account is locked it
 // fails with ErrAccountLocked; a wrong code yields ErrInvalidCode and
 // counts toward the lockout (see RecordFailure, *LockoutTriggered).
-// clientID is the client the attempt comes from ("" if none); a trusted
+// c is the client the attempt comes from (zero if none); a trusted
 // client of the user is not blocked by the lock. A TOTP code is accepted
 // at most once. A lock triggered by a parallel attempt during the check
 // wins over a correct code, and then neither the TOTP step nor the
 // recovery code is used up.
-func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode, clientID string) error {
+func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode string, c ClientProof) error {
 	if s.box == nil {
 		return errNoSecretBox
 	}
@@ -192,7 +197,7 @@ func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode, cli
 	if sealed == "" {
 		return ErrTOTPNotEnrolled
 	}
-	if err := s.lockBlocks(ctx, userID, clientID); err != nil {
+	if err := s.lockBlocks(ctx, userID, c); err != nil {
 		return err
 	}
 	if recoveryCode != "" {
@@ -202,7 +207,7 @@ func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode, cli
 			return err
 		}
 		if id != "" {
-			if err := s.lockBlocks(ctx, userID, clientID); err != nil {
+			if err := s.lockBlocks(ctx, userID, c); err != nil {
 				return err
 			}
 			res, err := s.db.ExecContext(ctx, `UPDATE totp_recovery_codes SET used_at = ? WHERE id = ? AND used_at IS NULL`,
@@ -214,7 +219,7 @@ func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode, cli
 				return nil
 			} // 0: used concurrently
 		}
-		return s.failed(ctx, userID, FailureTOTP, clientID, ErrInvalidCode)
+		return s.failed(ctx, userID, FailureTOTP, c, ErrInvalidCode)
 	}
 	secret, err := s.box.Open(sealed)
 	if err != nil {
@@ -223,7 +228,7 @@ func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode, cli
 	step, ok := matchTOTP(string(secret), code, s.now(), lastStep)
 	s.verified()
 	if ok {
-		if err := s.lockBlocks(ctx, userID, clientID); err != nil {
+		if err := s.lockBlocks(ctx, userID, c); err != nil {
 			return err
 		}
 		// Only a step after the last accepted one: concurrent use of the
@@ -236,7 +241,7 @@ func (s *Service) VerifyMFA(ctx context.Context, userID, code, recoveryCode, cli
 			return nil
 		}
 	}
-	return s.failed(ctx, userID, FailureTOTP, clientID, ErrInvalidCode)
+	return s.failed(ctx, userID, FailureTOTP, c, ErrInvalidCode)
 }
 
 // matchTOTP checks code against secret at now ± totpSkew steps, skipping
@@ -285,8 +290,8 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, userID string) ([
 }
 
 // ResetTOTP removes the user's two-factor setup (secret, pending
-// enrollment, recovery codes), for an administrator helping a user who
-// lost the device.
+// enrollment, recovery codes) and the trust of the user's clients, for an
+// administrator helping a user who lost the device.
 func (s *Service) ResetTOTP(ctx context.Context, userID string) error {
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE users SET totp_secret = '', totp_pending = '', totp_last_step = 0 WHERE id = ?`, userID)
@@ -296,8 +301,10 @@ func (s *Service) ResetTOTP(ctx context.Context, userID string) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM totp_recovery_codes WHERE user_id = ?`, userID)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM totp_recovery_codes WHERE user_id = ?`, userID); err != nil {
+			return err
+		}
+		return resetClientTrust(ctx, tx, userID)
 	})
 }
 
