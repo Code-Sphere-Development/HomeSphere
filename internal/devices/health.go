@@ -5,7 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"time"
 )
 
@@ -23,14 +25,22 @@ type OfflineWindow struct {
 // objects with non-empty days (1–7) and from/to "HH:MM" (00:00–23:59);
 // unknown fields are rejected. Errors wrap ErrInvalid.
 func ParseOfflineWindows(raw json.RawMessage) ([]OfflineWindow, error) {
-	if len(bytes.TrimSpace(raw)) == 0 {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
 		return nil, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	errShape := fmt.Errorf("%w: offline_windows must be an array of {days, from, to}", ErrInvalid)
+	if trimmed[0] != '[' { // also null
+		return nil, errShape
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	var ws []OfflineWindow
 	if err := dec.Decode(&ws); err != nil {
-		return nil, fmt.Errorf("%w: offline_windows must be an array of {days, from, to}", ErrInvalid)
+		return nil, errShape
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) { // trailing data
+		return nil, errShape
 	}
 	for i, w := range ws {
 		if len(w.Days) == 0 {

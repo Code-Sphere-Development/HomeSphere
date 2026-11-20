@@ -25,6 +25,9 @@ func TestOfflineWindowsValidated(t *testing.T) {
 		`[{"days":[1],"from":"22:00"}]`,
 		`[{"days":[1],"from":"22:00","to":"07:00","x":1}]`,
 		`[1]`,
+		`null`,
+		`[] []`,
+		`[]x`,
 	} {
 		if err := f.reg.UpdateCapability(ctx, c, CapabilityPatch{OfflineWindows: raw(bad)}); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v", bad, err)
