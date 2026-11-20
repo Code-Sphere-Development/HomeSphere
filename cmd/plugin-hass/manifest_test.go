@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"smarthome/internal/plugins"
@@ -35,19 +36,23 @@ func TestManifestValid(t *testing.T) {
 	var schema struct {
 		Required   []string `json:"required"`
 		Properties map[string]struct {
-			Type    string   `json:"type"`
-			Format  string   `json:"format"`
-			Enum    []string `json:"enum"`
-			Default string   `json:"default"`
+			Type    string          `json:"type"`
+			Format  string          `json:"format"`
+			Enum    []string        `json:"enum"`
+			Default json.RawMessage `json:"default"`
 		} `json:"properties"`
 	}
 	if err := json.Unmarshal(raw, &schema); err != nil {
 		t.Fatal(err)
 	}
 	p := schema.Properties
-	if p["url"].Format != "uri" || p["token"].Format != "password" || p["mode"].Default != modeReadOnly ||
-		len(p["mode"].Enum) != 2 {
+	if p["url"].Format != "uri" || p["token"].Format != "password" || string(p["mode"].Default) != `"`+modeReadOnly+`"` ||
+		len(p["mode"].Enum) != 2 || p["exclude_domains"].Type != "array" {
 		t.Errorf("schema properties = %+v", p)
+	}
+	var excl []string
+	if err := json.Unmarshal(p["exclude_domains"].Default, &excl); err != nil || !slices.Equal(excl, defaultExcludeDomains) {
+		t.Errorf("exclude_domains default = %s, want %v (%v)", p["exclude_domains"].Default, defaultExcludeDomains, err)
 	}
 	req := map[string]bool{}
 	for _, r := range schema.Required {

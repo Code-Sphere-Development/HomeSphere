@@ -3,5 +3,6 @@
   "hass.config.token": "Langlebiges Zugriffstoken",
   "hass.config.mode": "Modus",
   "hass.config.mode.read_only": "Nur lesen",
-  "hass.config.mode.control": "Lesen und steuern"
+  "hass.config.mode.control": "Lesen und steuern",
+  "hass.config.exclude_domains": "Nicht importierte Domänen (z. B. automation, zone)"
 }

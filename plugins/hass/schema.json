@@ -20,6 +20,13 @@
       "enum": ["read_only", "control"],
       "default": "read_only",
       "title": "hass.config.mode"
+    },
+    "exclude_domains": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+      "uniqueItems": true,
+      "default": ["automation", "zone", "sun", "update", "persistent_notification", "conversation", "tts", "stt", "wake_word", "tag", "event"],
+      "title": "hass.config.exclude_domains"
     }
   },
   "required": ["url", "token"],
