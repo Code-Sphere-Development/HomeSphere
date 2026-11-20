@@ -1,0 +1,360 @@
+// Package plugins runs plugins: it discovers their manifests, starts each
+// enabled plugin as a separate process (through a Launcher), serves the
+// plugin protocol (proto/plugin/v1) on one Unix socket per plugin, restarts
+// crashed plugins with backoff and routes commands, actions and snapshots
+// to them. Device reports go into devices.Registry under the plugin's ID,
+// which the core takes from the socket a session arrived on.
+package plugins
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"smarthome/internal/devices"
+	"smarthome/internal/events"
+	"smarthome/internal/secrets"
+	"smarthome/internal/settings"
+	"smarthome/internal/store"
+)
+
+// HostConfig configures a Host.
+type HostConfig struct {
+	// PluginDirs are searched for plugins: every subdirectory holding a
+	// plugin.yaml is one plugin. The first directory wins for duplicate IDs.
+	PluginDirs []string
+	// RunDir holds the sockets (<RunDir>/<id>.sock), usually <data>/run/plugins.
+	RunDir string
+	// DataDir holds the plugins' private data directories (<DataDir>/<id>).
+	DataDir string
+	// Dev passes debug log lines of plugins on (otherwise dropped).
+	Dev bool
+	// DB stores the plugins table (required).
+	DB *store.DB
+	// Settings provides the plugin_* settings; nil uses the defaults.
+	Settings *settings.Service
+}
+
+// Plugin states (PluginStatus.Status).
+const (
+	StatusDisabled = "disabled" // not enabled by an administrator
+	StatusStarting = "starting" // process started, waiting for Ready
+	StatusReady    = "ready"    // connected and accepting requests
+	StatusBackoff  = "backoff"  // failed, waiting to be restarted
+	StatusStopped  = "stopped"  // enabled but not running (core stopping)
+	StatusFailed   = "failed"   // cannot be run at all (see LastError)
+)
+
+// PluginStatus is a plugin as listed for administrators.
+type PluginStatus struct {
+	ID          string
+	Name        LocalizedText
+	Version     string
+	Builtin     bool
+	Enabled     bool
+	Status      string
+	LastError   string
+	Restarts24h int
+	UpdatedAt   time.Time
+	Manifest    Manifest
+}
+
+// StatusEvent is the payload of events.KindPluginStatus.
+type StatusEvent struct {
+	PluginID, Status, LastError string
+}
+
+// plugin is the host's state of one discovered plugin. All fields but man
+// are guarded by Host.mu.
+type plugin struct {
+	man Manifest
+
+	enabled   bool
+	status    string
+	lastError string
+	updatedAt time.Time
+	restarts  restartLog
+	sup       *supervisor
+	sess      *session
+	readyCh   chan struct{} // signalled when a session reports Ready
+	endedCh   chan struct{} // signalled when the current session ended
+}
+
+// Host runs the plugins. Construct it with NewHost.
+type Host struct {
+	cfg      HostConfig
+	reg      *devices.Registry
+	box      *secrets.Box
+	bus      *events.Bus
+	launcher Launcher
+
+	// now and sleep are the clock (replaced in tests).
+	now   func() time.Time
+	sleep func(ctx context.Context, d time.Duration) error
+
+	ctlMu sync.Mutex // serializes Start, Enable, Disable
+
+	mu      sync.Mutex
+	plugins map[string]*plugin
+	ctx     context.Context // set by Start; nil before
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup // supervisors
+}
+
+// NewHost creates a host; Start discovers and starts the plugins. bus may
+// be nil.
+func NewHost(cfg HostConfig, reg *devices.Registry, box *secrets.Box, bus *events.Bus, launcher Launcher) *Host {
+	return &Host{cfg: cfg, reg: reg, box: box, bus: bus, launcher: launcher, now: time.Now, sleep: sleepCtx,
+		plugins: map[string]*plugin{}}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Start discovers the plugin manifests and starts all enabled plugins in
+// parallel, without waiting for them. Invalid manifests are logged and
+// skipped. Plugins run until ctx is cancelled or Stop is called.
+func (h *Host) Start(ctx context.Context) error {
+	h.ctlMu.Lock()
+	defer h.ctlMu.Unlock()
+	if h.ctx != nil {
+		return errors.New("plugins: host already started")
+	}
+	mans := h.discover()
+	type found struct {
+		m       Manifest
+		enabled bool
+	}
+	var all []found
+	for _, m := range mans {
+		enabled, err := h.ensureRow(ctx, m)
+		if err != nil {
+			return fmt.Errorf("plugins: register %s: %w", m.ID, err)
+		}
+		all = append(all, found{m, enabled})
+	}
+	hctx, cancel := context.WithCancel(ctx)
+	h.mu.Lock()
+	h.ctx, h.cancel = hctx, cancel
+	for _, f := range all {
+		p := &plugin{man: f.m, enabled: f.enabled, readyCh: make(chan struct{}, 1), endedCh: make(chan struct{}, 1)}
+		h.plugins[f.m.ID] = p
+	}
+	h.mu.Unlock()
+	for _, f := range all {
+		p := h.plugin(f.m.ID)
+		if f.enabled {
+			h.startSupervisor(p)
+		} else {
+			h.setStatus(p, StatusDisabled)
+		}
+	}
+	return nil
+}
+
+// Stop stops all plugins and waits until their processes ended.
+func (h *Host) Stop() {
+	h.mu.Lock()
+	cancel := h.cancel
+	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	h.wg.Wait()
+}
+
+// discover loads the manifests of all plugin directories, sorted by ID.
+func (h *Host) discover() []Manifest {
+	seen := map[string]bool{}
+	var out []Manifest
+	for _, root := range h.cfg.PluginDirs {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			slog.Warn("plugins: cannot read plugin directory", "dir", root, "err", err)
+			continue
+		}
+		for _, e := range entries {
+			dir := filepath.Join(root, e.Name())
+			if !e.IsDir() {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(dir, ManifestFile)); err != nil {
+				continue
+			}
+			m, err := LoadManifest(dir)
+			if err != nil {
+				slog.Error("plugins: skipping plugin", "dir", dir, "err", err)
+				continue
+			}
+			if seen[m.ID] {
+				slog.Error("plugins: duplicate plugin id, skipping", "id", m.ID, "dir", dir)
+				continue
+			}
+			seen[m.ID] = true
+			out = append(out, m)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (h *Host) plugin(id string) *plugin {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.plugins[id]
+}
+
+func (h *Host) startSupervisor(p *plugin) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if p.sup != nil || h.ctx == nil || h.ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(h.ctx)
+	s := &supervisor{cancel: cancel, done: make(chan struct{})}
+	p.sup = s
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		defer close(s.done)
+		h.supervise(ctx, p)
+		h.mu.Lock()
+		if p.sup == s { // ended on its own (socket failure, host stopping)
+			p.sup = nil
+		}
+		h.mu.Unlock()
+	}()
+}
+
+func (h *Host) stopSupervisor(p *plugin) {
+	h.mu.Lock()
+	s := p.sup
+	p.sup = nil
+	h.mu.Unlock()
+	if s != nil {
+		s.cancel()
+		<-s.done
+	}
+}
+
+// Enable enables a plugin and starts it.
+func (h *Host) Enable(ctx context.Context, id string) error {
+	return h.setEnabled(ctx, id, true)
+}
+
+// Disable stops a plugin and disables it; its capabilities become
+// unavailable.
+func (h *Host) Disable(ctx context.Context, id string) error {
+	return h.setEnabled(ctx, id, false)
+}
+
+func (h *Host) setEnabled(ctx context.Context, id string, enabled bool) error {
+	h.ctlMu.Lock()
+	defer h.ctlMu.Unlock()
+	p := h.plugin(id)
+	if p == nil {
+		return ErrNotFound
+	}
+	if _, err := h.cfg.DB.ExecContext(ctx, `UPDATE plugins SET enabled = ?, updated_at = ? WHERE id = ?`,
+		b2i(enabled), store.FormatTime(h.now()), id); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	p.enabled = enabled
+	h.mu.Unlock()
+	if enabled {
+		h.startSupervisor(p)
+		return nil
+	}
+	h.stopSupervisor(p)
+	h.setStatus(p, StatusDisabled)
+	return nil
+}
+
+type langKey struct{}
+
+// WithLanguage returns a context carrying the user's language, which List
+// sorts by (default German).
+func WithLanguage(ctx context.Context, lang string) context.Context {
+	return context.WithValue(ctx, langKey{}, lang)
+}
+
+func language(ctx context.Context) string {
+	if l, _ := ctx.Value(langKey{}).(string); l != "" {
+		return l
+	}
+	return "de"
+}
+
+// List returns all discovered plugins sorted by their name in the language
+// of WithLanguage (case-insensitive), then by ID.
+func (h *Host) List(ctx context.Context) []PluginStatus {
+	lang := language(ctx)
+	now := h.now()
+	h.mu.Lock()
+	out := make([]PluginStatus, 0, len(h.plugins))
+	for _, p := range h.plugins {
+		out = append(out, PluginStatus{ID: p.man.ID, Name: p.man.Name, Version: p.man.Version, Builtin: p.man.Builtin,
+			Enabled: p.enabled, Status: p.status, LastError: p.lastError, Restarts24h: p.restarts.count(now),
+			UpdatedAt: p.updatedAt, Manifest: p.man})
+	}
+	h.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		a, b := strings.ToLower(out[i].Name.In(lang)), strings.ToLower(out[j].Name.In(lang))
+		if a != b {
+			return a < b
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+// setStatus records a new status (keeping the last error) and announces it.
+func (h *Host) setStatus(p *plugin, status string) {
+	h.mu.Lock()
+	lastErr := p.lastError
+	h.mu.Unlock()
+	h.updateStatus(p, status, lastErr)
+}
+
+// fail records a status with the error that caused it.
+func (h *Host) fail(p *plugin, status string, err error) {
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	h.updateStatus(p, status, msg)
+}
+
+func (h *Host) updateStatus(p *plugin, status, lastErr string) {
+	now := h.now()
+	h.mu.Lock()
+	p.status, p.lastError, p.updatedAt = status, lastErr, now
+	restarts := p.restarts.count(now)
+	h.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := h.cfg.DB.ExecContext(ctx, `UPDATE plugins SET status = ?, last_error = ?, restarts_24h = ?, updated_at = ?
+		WHERE id = ?`, status, lastErr, restarts, store.FormatTime(now), p.man.ID); err != nil {
+		slog.Error("plugins: store status failed", "plugin", p.man.ID, "err", err)
+	}
+	if h.bus != nil {
+		h.bus.Publish(events.Event{Kind: events.KindPluginStatus,
+			Payload: StatusEvent{PluginID: p.man.ID, Status: status, LastError: lastErr}})
+	}
+}

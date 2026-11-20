@@ -117,3 +117,33 @@ func TestReportedSatisfiesDesired(t *testing.T) {
 		}
 	}
 }
+
+func TestMarkPluginUnavailable(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.device(t, "Lampe", "", "")
+	c1 := f.capability(t, d, "power", CapSwitch, "e1")
+	c2 := f.capability(t, d, "light", CapLight, "e2")
+	for _, ext := range []string{"e1", "e2"} {
+		if err := f.reg.ApplyStateFromPlugin(ctx, "p", ext, AvailAvailable, raw(`{"on":true}`), t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := f.capability(t, f.device(t, "Fremd", "", ""), "power", CapSwitch, "x1")
+	f.exec(t, `UPDATE capability_sources SET plugin_id = 'q' WHERE capability_id = ?`, other)
+	if err := f.reg.ApplyStateFromPlugin(ctx, "q", "x1", AvailAvailable, raw(`{"on":true}`), t0); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.reg.MarkPluginUnavailable(ctx, "p", t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{c1, c2} {
+		if s := f.state(t, c); s.Availability != AvailUnavailable || string(s.Reported) != `{"on":true}` {
+			t.Fatalf("%s: %+v", c, s)
+		}
+	}
+	if s := f.state(t, other); s.Availability != AvailAvailable {
+		t.Fatalf("other plugin touched: %+v", s)
+	}
+}

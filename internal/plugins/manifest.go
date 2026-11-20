@@ -1,0 +1,254 @@
+package plugins
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"go.yaml.in/yaml/v3"
+)
+
+// ManifestFile is the name of the manifest in a plugin directory.
+const ManifestFile = "plugin.yaml"
+
+// ProtocolVersion is the plugin protocol version the core speaks.
+const ProtocolVersion = 1
+
+// LocalizedText is a text per language ("de", "en", …).
+type LocalizedText map[string]string
+
+// In returns the text in lang, falling back to German, English, then any.
+func (t LocalizedText) In(lang string) string {
+	for _, l := range []string{lang, "de", "en"} {
+		if s := t[l]; s != "" {
+			return s
+		}
+	}
+	for _, s := range t {
+		return s
+	}
+	return ""
+}
+
+// Page is a UI page a plugin contributes: a custom element loaded from Script.
+type Page struct {
+	ID      string        `yaml:"id"`
+	Title   LocalizedText `yaml:"title"`
+	Icon    string        `yaml:"icon"`
+	Element string        `yaml:"element"`
+	Script  string        `yaml:"script"`
+}
+
+// Action is a plugin action callable through Host.Action; Min is the level
+// the caller needs (admin, control or view), checked by the API.
+type Action struct {
+	ID  string `yaml:"id"`
+	Min string `yaml:"min"`
+}
+
+// UI lists what a plugin contributes to the user interface.
+type UI struct {
+	Pages   []Page   `yaml:"pages"`
+	Actions []Action `yaml:"actions"`
+}
+
+// Manifest is a parsed and validated plugin.yaml. Paths are relative to Dir.
+type Manifest struct {
+	ID           string        `yaml:"id"`
+	Name         LocalizedText `yaml:"name"`
+	Version      string        `yaml:"version"`
+	Protocol     int           `yaml:"protocol"`
+	Executable   string        `yaml:"executable"`
+	ConfigSchema string        `yaml:"config_schema"`
+	Builtin      bool          `yaml:"builtin"`
+	UI           UI            `yaml:"ui"`
+	Translations string        `yaml:"translations"`
+
+	// Dir is the absolute plugin directory.
+	Dir string `yaml:"-"`
+
+	schema     *jsonschema.Schema // compiled ConfigSchema, nil without one
+	schemaJSON any                // ConfigSchema as decoded JSON, for secret fields
+}
+
+// Action levels (Action.Min).
+const (
+	MinAdmin   = "admin"
+	MinControl = "control"
+	MinView    = "view"
+)
+
+var (
+	pluginIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
+	itemIDPattern   = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+	versionPattern  = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$`)
+	elementPattern  = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)+$`) // custom element name
+)
+
+// ErrInvalidManifest is wrapped by every validation error of LoadManifest.
+var ErrInvalidManifest = errors.New("plugins: invalid manifest")
+
+// LoadManifest reads and validates dir/plugin.yaml. Unknown fields, a wrong
+// protocol version, paths leaving the plugin directory and missing files
+// are errors; a config schema must compile as JSON Schema 2020-12.
+func LoadManifest(dir string) (Manifest, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return Manifest{}, err
+	}
+	raw, err := os.ReadFile(filepath.Join(abs, ManifestFile))
+	if err != nil {
+		return Manifest{}, fmt.Errorf("plugins: read manifest: %w", err)
+	}
+	var m Manifest
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(&m); err != nil {
+		return Manifest{}, fmt.Errorf("%w: %s: %v", ErrInvalidManifest, abs, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return Manifest{}, fmt.Errorf("%w: %s: more than one YAML document", ErrInvalidManifest, abs)
+	}
+	m.Dir = abs
+	if err := m.validate(); err != nil {
+		return Manifest{}, fmt.Errorf("%w: %s: %v", ErrInvalidManifest, abs, err)
+	}
+	return m, nil
+}
+
+func (m *Manifest) validate() error {
+	if !pluginIDPattern.MatchString(m.ID) {
+		return fmt.Errorf("id %q must match %s", m.ID, pluginIDPattern)
+	}
+	if err := checkText("name", m.Name); err != nil {
+		return err
+	}
+	if !versionPattern.MatchString(m.Version) {
+		return fmt.Errorf("version %q is not x.y.z", m.Version)
+	}
+	if m.Protocol != ProtocolVersion {
+		return fmt.Errorf("protocol %d not supported (want %d)", m.Protocol, ProtocolVersion)
+	}
+	if err := m.checkFile("executable", m.Executable, false, true); err != nil {
+		return err
+	}
+	if m.ConfigSchema != "" {
+		if err := m.checkFile("config_schema", m.ConfigSchema, false, false); err != nil {
+			return err
+		}
+		if err := m.compileSchema(); err != nil {
+			return fmt.Errorf("config_schema: %v", err)
+		}
+	}
+	if m.Translations != "" {
+		if err := m.checkFile("translations", m.Translations, true, false); err != nil {
+			return err
+		}
+	}
+	seen := map[string]bool{}
+	for i, p := range m.UI.Pages {
+		what := fmt.Sprintf("ui.pages[%d]", i)
+		if !itemIDPattern.MatchString(p.ID) || seen[p.ID] {
+			return fmt.Errorf("%s: id %q invalid or duplicate", what, p.ID)
+		}
+		seen[p.ID] = true
+		if err := checkText(what+".title", p.Title); err != nil {
+			return err
+		}
+		if !elementPattern.MatchString(p.Element) {
+			return fmt.Errorf("%s: element %q is not a custom element name", what, p.Element)
+		}
+		if err := m.checkFile(what+".script", p.Script, false, true); err != nil {
+			return err
+		}
+	}
+	seen = map[string]bool{}
+	for i, a := range m.UI.Actions {
+		if !itemIDPattern.MatchString(a.ID) || seen[a.ID] {
+			return fmt.Errorf("ui.actions[%d]: id %q invalid or duplicate", i, a.ID)
+		}
+		seen[a.ID] = true
+		switch a.Min {
+		case MinAdmin, MinControl, MinView:
+		default:
+			return fmt.Errorf("ui.actions[%d]: min %q must be admin, control or view", i, a.Min)
+		}
+	}
+	return nil
+}
+
+// checkText requires a German and an English text.
+func checkText(what string, t LocalizedText) error {
+	if strings.TrimSpace(t["de"]) == "" || strings.TrimSpace(t["en"]) == "" {
+		return fmt.Errorf("%s needs de and en", what)
+	}
+	return nil
+}
+
+// checkFile requires rel to be a local path below the plugin directory that
+// exists (as a directory if dir) and, after resolving symlinks, is no
+// directory if !dir.
+func (m *Manifest) checkFile(what, rel string, dir, required bool) error {
+	if rel == "" {
+		if required {
+			return fmt.Errorf("%s is required", what)
+		}
+		return nil
+	}
+	if !filepath.IsLocal(rel) {
+		return fmt.Errorf("%s %q must be a relative path inside the plugin directory", what, rel)
+	}
+	fi, err := os.Stat(filepath.Join(m.Dir, rel))
+	if err != nil {
+		return fmt.Errorf("%s: %v", what, err)
+	}
+	if fi.IsDir() != dir {
+		if dir {
+			return fmt.Errorf("%s %q is not a directory", what, rel)
+		}
+		return fmt.Errorf("%s %q is a directory", what, rel)
+	}
+	return nil
+}
+
+func (m *Manifest) compileSchema() error {
+	raw, err := os.ReadFile(filepath.Join(m.Dir, m.ConfigSchema))
+	if err != nil {
+		return err
+	}
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	c := jsonschema.NewCompiler()
+	c.DefaultDraft(jsonschema.Draft2020)
+	c.UseLoader(jsonschema.SchemeURLLoader{}) // no external references: nothing loaded from disk or network
+	const url = "plugin-config-schema.json"
+	if err := c.AddResource(url, doc); err != nil {
+		return err
+	}
+	sch, err := c.Compile(url)
+	if err != nil {
+		return err
+	}
+	m.schema = sch
+	return json.Unmarshal(raw, &m.schemaJSON)
+}
+
+// action returns the declared action with the given id.
+func (m *Manifest) action(id string) (Action, bool) {
+	for _, a := range m.UI.Actions {
+		if a.ID == id {
+			return a, true
+		}
+	}
+	return Action{}, false
+}

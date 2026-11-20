@@ -1,0 +1,120 @@
+package plugins
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const exampleManifest = `id: simulator                # ^[a-z][a-z0-9_-]{1,31}$
+name: {de: Simulator, en: Simulator}
+version: 0.1.0
+protocol: 1
+executable: plugin-simulator # relativ zum Plugin-Verzeichnis
+config_schema: schema.json   # optional, JSON Schema 2020-12
+builtin: true
+ui:
+  pages:   [{id: control, title: {de: Steuerpult, en: Control}, icon: "mdi:flask", element: sim-control-page, script: ui/control.js}]
+  actions: [{id: trigger_event, min: admin}]   # min: admin | control | view
+translations: i18n           # optional, i18n/de.json, i18n/en.json
+`
+
+const exampleSchema = `{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "host": {"type": "string"},
+    "token": {"type": "string", "format": "password"}
+  },
+  "additionalProperties": false
+}`
+
+// writePluginDir creates a plugin directory with the given manifest and the
+// files the example manifest refers to.
+func writePluginDir(t *testing.T, manifest string) string {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{
+		"plugin.yaml":      manifest,
+		"plugin-simulator": "#!/bin/sh\n",
+		"schema.json":      exampleSchema,
+		"ui/control.js":    "",
+		"i18n/de.json":     "{}",
+		"i18n/en.json":     "{}",
+	}
+	for name, body := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestManifestValidation(t *testing.T) {
+	m, err := LoadManifest(writePluginDir(t, exampleManifest))
+	if err != nil {
+		t.Fatalf("example manifest: %v", err)
+	}
+	if m.ID != "simulator" || m.Name["de"] != "Simulator" || m.Version != "0.1.0" || m.Protocol != 1 ||
+		!m.Builtin || m.Executable != "plugin-simulator" || m.ConfigSchema != "schema.json" || m.Translations != "i18n" {
+		t.Fatalf("manifest %+v", m)
+	}
+	if len(m.UI.Pages) != 1 || m.UI.Pages[0].Element != "sim-control-page" || m.UI.Pages[0].Title["en"] != "Control" ||
+		m.UI.Pages[0].Icon != "mdi:flask" || m.UI.Pages[0].Script != "ui/control.js" {
+		t.Fatalf("pages %+v", m.UI.Pages)
+	}
+	if len(m.UI.Actions) != 1 || m.UI.Actions[0].ID != "trigger_event" || m.UI.Actions[0].Min != "admin" {
+		t.Fatalf("actions %+v", m.UI.Actions)
+	}
+
+	bad := map[string]func(string) string{
+		"invalid id":     func(s string) string { return strings.Replace(s, "id: simulator", "id: Simulator", 1) },
+		"id too short":   func(s string) string { return strings.Replace(s, "id: simulator", "id: s", 1) },
+		"id too long":    func(s string) string { return strings.Replace(s, "id: simulator", "id: s"+strings.Repeat("x", 32), 1) },
+		"protocol 2":     func(s string) string { return strings.Replace(s, "protocol: 1", "protocol: 2", 1) },
+		"unknown field":  func(s string) string { return s + "colour: blue\n" },
+		"unknown nested": func(s string) string { return strings.Replace(s, "min: admin}", "min: admin, max: view}", 1) },
+		"bad min":        func(s string) string { return strings.Replace(s, "min: admin", "min: root", 1) },
+		"missing name en": func(s string) string {
+			return strings.Replace(s, "name: {de: Simulator, en: Simulator}", "name: {de: Simulator}", 1)
+		},
+		"missing version": func(s string) string { return strings.Replace(s, "version: 0.1.0\n", "", 1) },
+		"executable escapes": func(s string) string {
+			return strings.Replace(s, "executable: plugin-simulator", "executable: ../x", 1)
+		},
+		"executable missing": func(s string) string {
+			return strings.Replace(s, "executable: plugin-simulator", "executable: nope", 1)
+		},
+		"schema missing": func(s string) string {
+			return strings.Replace(s, "config_schema: schema.json", "config_schema: nope.json", 1)
+		},
+		"duplicate action": func(s string) string {
+			return strings.Replace(s, "[{id: trigger_event, min: admin}]", "[{id: a, min: admin}, {id: a, min: view}]", 1)
+		},
+		"bad element":         func(s string) string { return strings.Replace(s, "element: sim-control-page", "element: page", 1) },
+		"script escapes":      func(s string) string { return strings.Replace(s, "script: ui/control.js", "script: /etc/passwd", 1) },
+		"translations absent": func(s string) string { return strings.Replace(s, "translations: i18n", "translations: lang", 1) },
+	}
+	for name, mutate := range bad {
+		t.Run(name, func(t *testing.T) {
+			if _, err := LoadManifest(writePluginDir(t, mutate(exampleManifest))); err == nil {
+				t.Fatal("want error")
+			}
+		})
+	}
+
+	t.Run("invalid schema", func(t *testing.T) {
+		dir := writePluginDir(t, exampleManifest)
+		if err := os.WriteFile(filepath.Join(dir, "schema.json"), []byte(`{"type": 5}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadManifest(dir); err == nil {
+			t.Fatal("want error")
+		}
+	})
+}

@@ -1,0 +1,72 @@
+// Package pluginsdk is the Go SDK for smarthome plugins.
+//
+// A plugin is a separate process started by the core. The core passes three
+// environment variables:
+//
+//	SMARTHOME_PLUGIN_SOCKET  Unix socket of the core to dial
+//	SMARTHOME_PLUGIN_DATA    the plugin's private data directory
+//	SMARTHOME_PLUGIN_ID      the plugin ID from plugin.yaml
+//
+// A plugin implements Handler and calls Run from main:
+//
+//	func main() { pluginsdk.Run("simulator", &handler{}) }
+//
+// Run connects, says Hello, receives the configuration and calls
+// Handler.Start. Start reports the devices (Client.UpsertDevice) and their
+// states (Client.State) and returns once the plugin is set up; long-running
+// work goes into goroutines bound to the context. Run sends Ready after Start
+// returned, unless Start called Client.Ready itself. The core sends commands,
+// actions and snapshot requests only after Ready. If the plugin does not
+// report Ready within 30 seconds, or exits, the core restarts it with
+// exponential backoff (1 s up to 5 min).
+//
+// Command, Action and Snapshot run each in their own goroutine; the core
+// waits 10 seconds for the answer. Return an *Error (see Errorf) to give the
+// core an error code; ErrUnavailable says the device cannot be reached.
+// ConfigChanged runs in the receive loop and must not block for long.
+//
+// # Devices
+//
+// Device and Capability mirror the core's device model. ExternalID values
+// are the plugin's own stable IDs; the core maps them to its IDs. A device is
+// always reported with all its capabilities: capabilities left out are
+// removed. Capability.Type is one of the Type constants and cannot change
+// for a capability; Identifiers (mac, ieee, serial, matter, name, ip) let the
+// core recognize the same physical device across plugins.
+//
+// # State keys
+//
+// Client.State reports the state of a capability as a JSON object. The core
+// confirms a command by comparing the state it expects with the reported
+// one: every expected key must be present with an equal value (numbers
+// compare numerically, extra keys are ignored). Plugins must therefore use
+// these keys, or commands stay "pending" until they time out as unconfirmed:
+//
+//	key                 type     capability types / commands
+//	on                  bool     switch, light, fan, media_player: turn_on, turn_off, toggle
+//	locked              bool     lock: lock, unlock
+//	brightness          number   light: set_brightness (0–100)
+//	color_temp          number   light: set_color_temp (Kelvin)
+//	color               string   light: set_color ("#rrggbb")
+//	position            number   cover: set_position (0–100)
+//	mode                string   alarm: arm_home, arm_away, arm_night, disarm
+//	                             (armed_home | armed_away | armed_night | disarmed);
+//	                             climate: set_mode
+//	target_temperature  number   climate: set_target_temperature
+//	percentage          number   fan: set_percentage (0–100)
+//	value               number   number: set_value
+//	option              string   select: select_option
+//	volume              number   media_player: set_volume (0–100)
+//
+// Commands without a predictable result (open, close, stop, press, play,
+// next, …) expect no state; report what the device does anyway. Availability
+// is separate from the value: report Unavailable with a nil value when a
+// device cannot be reached, never "off". When the plugin disconnects, the
+// core marks all its capabilities unavailable until they are reported again.
+//
+// # Limits
+//
+// A message is at most 8 MiB; a snapshot image at most 4 MiB
+// (MaxSnapshotSize). A plugin only ever affects its own devices: the core
+// knows the plugin from the socket it connected to.
+package pluginsdk
