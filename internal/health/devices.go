@@ -143,6 +143,47 @@ func InOfflineWindow(ws []devices.OfflineWindow, t time.Time, loc *time.Location
 	return false
 }
 
+// lastWindowEnd returns the latest end of an occurrence of one of the
+// windows at or before t (in loc); ok is false if none ended within the
+// last 8 days.
+func lastWindowEnd(ws []devices.OfflineWindow, t time.Time, loc *time.Location) (time.Time, bool) {
+	t = t.In(loc)
+	var best time.Time
+	for _, w := range ws {
+		from, ok1 := devices.ClockMinutes(w.From)
+		to, ok2 := devices.ClockMinutes(w.To)
+		if !ok1 || !ok2 {
+			continue
+		}
+		for back := 0; back <= 8; back++ {
+			start := time.Date(t.Year(), t.Month(), t.Day()-back, 0, 0, 0, 0, loc)
+			day := int(start.Weekday())
+			if day == 0 {
+				day = 7
+			}
+			if !slices.Contains(w.Days, day) {
+				continue
+			}
+			end := time.Date(start.Year(), start.Month(), start.Day(), to/60, to%60, 0, 0, loc)
+			if to <= from { // crosses midnight: ends the next day
+				end = time.Date(start.Year(), start.Month(), start.Day()+1, to/60, to%60, 0, 0, loc)
+			}
+			if !end.After(t) && end.After(best) {
+				best = end
+			}
+		}
+	}
+	return best, !best.IsZero()
+}
+
+// laterOf returns the later of a and b.
+func laterOf(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
 // unconfirmedStats are the unconfirmed commands of one capability within
 // failureRateWindow: count, the successfully sent commands (total), and the
 // first one within unresponsiveFor (zero if none).
@@ -184,9 +225,14 @@ func checkDevices(in deviceInput) deviceResult {
 			res.problems = append(res.problems, p)
 		}
 		exempt := c.ExpectedOffline
+		// windowEnd: the end of the last offline window; grace periods
+		// (unavailable, stale) start no earlier, so a device off during
+		// its window is not reported the moment the window ends.
+		var windowEnd time.Time
 		if !exempt && len(c.OfflineWindows) > 2 {
 			if ws, err := devices.ParseOfflineWindows(c.OfflineWindows); err == nil {
 				exempt = InOfflineWindow(ws, in.now, in.loc)
+				windowEnd, _ = lastWindowEnd(ws, in.now, in.loc)
 			}
 		}
 		if exempt {
@@ -203,6 +249,7 @@ func checkDevices(in deviceInput) deviceResult {
 				if c.AvailabilitySince != nil {
 					since = *c.AvailabilitySince
 				}
+				since = laterOf(since, windowEnd)
 				if !in.now.Before(since.Add(unavailableAfter)) {
 					add(KindUnavailable, SeverityProblem, since, map[string]any{})
 				}
@@ -211,11 +258,16 @@ func checkDevices(in deviceInput) deviceResult {
 				add(KindUnresponsive, SeverityWarning, u.recent, map[string]any{"failure_rate": failureRate(u)})
 			}
 			if threshold, ok := staleThreshold(c); ok && c.Availability != devices.AvailUnavailable && c.LastSeenAt != nil {
-				if limit := c.LastSeenAt.Add(threshold); in.now.After(limit) {
+				if limit := laterOf(*c.LastSeenAt, windowEnd).Add(threshold); in.now.After(limit) {
 					add(KindStale, SeverityWarning, limit, map[string]any{
 						"last_seen_at": *c.LastSeenAt, "stale_after_seconds": int64(threshold / time.Second)})
 				}
 			}
+		}
+		// Battery and signal only from current values of devices that
+		// should be reachable now.
+		if exempt || c.Availability != devices.AvailAvailable {
+			continue
 		}
 		if c.Type == devices.CapSensor && c.DisplayType == "battery" {
 			if v, ok := number(rep["value"]); ok && v < batteryWarning {

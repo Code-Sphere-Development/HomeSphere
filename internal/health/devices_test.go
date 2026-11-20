@@ -403,3 +403,68 @@ func TestCheckFast(t *testing.T) {
 		t.Fatalf("%d problems", len(ps))
 	}
 }
+
+// TestGraceAfterOfflineWindow: when an offline window ends, an unavailable
+// or silent capability gets its grace period from the end of the window,
+// not from when it went offline.
+func TestGraceAfterOfflineWindow(t *testing.T) {
+	loc := time.FixedZone("CET", 3600)
+	at := func(day, hh, mm int) time.Time { return time.Date(2026, 11, day, hh, mm, 0, 0, loc) }
+	f := newFixture(t)
+	f.svc.loc = loc
+	win, _ := json.Marshal([]devices.OfflineWindow{{Days: []int{5}, From: "22:00", To: "07:00"}}) // Friday night
+	tv := f.capability("tv", devices.PluginCapability{Type: devices.CapMediaPlayer})
+	sensor := f.capability("s", devices.PluginCapability{Type: devices.CapSensor})
+	for _, c := range []string{tv, sensor} {
+		if err := f.reg.UpdateCapability(context.Background(), c, devices.CapabilityPatch{OfflineWindows: win}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.report("tv", devices.AvailUnavailable, "", at(20, 22, 0))
+	f.report("s", devices.AvailAvailable, `{"value":1}`, at(20, 22, 0)) // then silent
+	for _, tc := range []struct {
+		t    time.Time
+		want []string
+	}{
+		{at(21, 7, 0), nil},
+		{at(21, 7, 1), nil},
+		{at(21, 7, 2), []string{KindUnavailable}},
+		{at(21, 13, 0), []string{KindUnavailable}},
+		{at(21, 13, 0).Add(time.Second), []string{KindUnavailable, KindStale}},
+	} {
+		f.clock.set(tc.t)
+		ps := f.check()
+		var got []string
+		for _, p := range ps {
+			got = append(got, p.Kind)
+		}
+		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Fatalf("%v: %v, want %v", tc.t, got, tc.want)
+		}
+		if p, ok := find(ps, KindUnavailable, tv); ok && !p.Since.Equal(at(21, 7, 0)) {
+			t.Fatalf("since %v", p.Since)
+		}
+		if p, ok := find(ps, KindStale, sensor); ok && !p.Since.Equal(at(21, 13, 0)) {
+			t.Fatalf("stale since %v", p.Since)
+		}
+	}
+}
+
+// TestBatteryOnlyWhenAvailable: battery and signal are judged on available,
+// not exempt capabilities only.
+func TestBatteryOnlyWhenAvailable(t *testing.T) {
+	f := newFixture(t)
+	b := f.capability("b", devices.PluginCapability{Key: "battery", Type: devices.CapSensor, DisplayHint: "battery"})
+	f.report("b", devices.AvailUnavailable, `{"value":5,"linkquality":3}`, t0)
+	if _, ok := find(f.check(), KindBatteryLow, b); ok {
+		t.Fatal("battery of an unavailable sensor")
+	}
+	f.report("b", devices.AvailAvailable, `{"value":5,"linkquality":3}`, t0)
+	yes := true
+	if err := f.reg.UpdateCapability(context.Background(), b, devices.CapabilityPatch{ExpectedOffline: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	if ps := f.check(); len(ps) != 0 {
+		t.Fatalf("exempt capability: %+v", ps)
+	}
+}

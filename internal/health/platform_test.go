@@ -261,8 +261,7 @@ func TestHealthEventsPublished(t *testing.T) {
 
 func TestDailyValues(t *testing.T) {
 	f := newFixture(t)
-	c := f.capability("l", devices.PluginCapability{Type: devices.CapLight})
-	_ = c
+	f.capability("l", devices.PluginCapability{Type: devices.CapLight})
 	f.capability("m", devices.PluginCapability{Type: devices.CapLight})
 	f.report("l", devices.AvailAvailable, `{"on":true}`, t0)
 	f.report("m", devices.AvailUnavailable, "", t0)

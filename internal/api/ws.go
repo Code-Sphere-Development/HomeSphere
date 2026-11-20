@@ -490,7 +490,22 @@ func (c *wsConn) evaluate(notify bool) bool {
 	}
 	clear(c.changed)
 	c.armBoundary()
+	// Access or the admin flag may have changed what the health summary
+	// counts: recompute it (debounced).
+	if notify {
+		c.scheduleHealth()
+	}
 	return true
+}
+
+// scheduleHealth recomputes the health summary after wsHealthDebounce
+// (sent only if it changed), once for a burst of triggers.
+func (c *wsConn) scheduleHealth() {
+	if c.s.deps.Health == nil || c.healthDue {
+		return
+	}
+	c.healthDue = true
+	c.health.Reset(wsHealthDebounce)
 }
 
 func (c *wsConn) visibleDevices() map[string]bool {
@@ -561,9 +576,8 @@ func (c *wsConn) handleEvent(ev events.Event) {
 	case events.KindHealth:
 		// A problem opened or was resolved: the summary as this actor sees
 		// it is sent after wsHealthDebounce if it changed.
-		if _, ok := ev.Payload.(health.ProblemEvent); ok && c.s.deps.Health != nil && !c.healthDue {
-			c.healthDue = true
-			c.health.Reset(wsHealthDebounce)
+		if _, ok := ev.Payload.(health.ProblemEvent); ok {
+			c.scheduleHealth()
 		}
 	}
 }

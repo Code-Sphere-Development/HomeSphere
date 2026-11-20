@@ -362,3 +362,41 @@ func TestWSManyGroupsInOneFrame(t *testing.T) {
 		}
 	}
 }
+
+// TestWSHealthSummaryFollowsAccess: a grant that makes a problem visible
+// updates the guest's summary without a new health event.
+func TestWSHealthSummaryFollowsAccess(t *testing.T) {
+	e := newEnv(t)
+	guest, gid := e.signedIn("gast", false)
+	_, c := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight))
+	e.simDevice("other", capOf("other.l", "light", devices.CapLight))
+	e.unavailable("lamp.l")
+	e.healthClock.add(3 * time.Minute)
+	e.checkHealth()
+	e.grant(policy.Grant{UserID: gid, Target: policy.TargetCapability, TargetID: capIDOf(t, e, "other.l"), Level: policy.LevelView})
+	ws := guest.ws()
+	ws.subscribe(1)
+	e.grant(policy.Grant{UserID: gid, Target: policy.TargetCapability, TargetID: c["lamp.l"], Level: policy.LevelView})
+	for {
+		m := ws.expect2("access_changed", "health")
+		if m["type"] == "health" {
+			if m["status"] != "problem" || m["problems"] != float64(1) {
+				t.Fatalf("%v", m)
+			}
+			return
+		}
+	}
+}
+
+// expect2 reads the next message, which must be of one of the two types.
+func (w *wsClient) expect2(a, b string) map[string]any {
+	w.t.Helper()
+	m, err := w.read(5 * time.Second)
+	if err != nil {
+		w.t.Fatalf("waiting for %s/%s: %v", a, b, err)
+	}
+	if m["type"] != a && m["type"] != b {
+		w.t.Fatalf("got %v, want %s or %s", m, a, b)
+	}
+	return m
+}
