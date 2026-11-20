@@ -179,16 +179,6 @@ func (p *platform) saveUIDs() error {
 // spawn prepares the plugin's directories and socket and starts exe as the
 // plugin's own user.
 func (p *platform) spawn(cfg Config, id, exe string) (*exec.Cmd, error) {
-	uid, changed, err := p.uids.assign(id)
-	if err != nil {
-		return nil, err
-	}
-	if changed {
-		if err := p.saveUIDs(); err != nil {
-			delete(p.uids, id)
-			return nil, err
-		}
-	}
 	core, coreGID := cfg.CoreUID, cfg.CoreGID
 
 	// <data> traversable for the plugin (the core may have tightened it).
@@ -200,11 +190,24 @@ func (p *platform) spawn(cfg Config, id, exe string) (*exec.Cmd, error) {
 		return nil, err
 	}
 	defer unix.Close(plugins)
-	own, err := p.openDir(plugins, id, true, []int{0, core, uid}, uid, uid, 0o700)
+	uid, changed, err := p.pluginUID(plugins, id)
 	if err != nil {
 		return nil, err
 	}
+	own, err := p.openDir(plugins, id, true, []int{0, core, uid}, uid, uid, 0o700)
+	if err != nil {
+		if changed {
+			delete(p.uids, id)
+		}
+		return nil, err
+	}
 	unix.Close(own)
+	if changed { // only after the directory is the plugin's
+		if err := p.saveUIDs(); err != nil {
+			delete(p.uids, id)
+			return nil, err
+		}
+	}
 
 	run, err := p.openDir(p.dataFD, "run", false, []int{core}, core, coreGID, 0o711)
 	if err != nil {
@@ -241,11 +244,63 @@ func (p *platform) spawn(cfg Config, id, exe string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
+// pluginUID returns the UID of plugin id. uids.json is the record, but
+// the core can rename the launcher's directory away (it owns <data>), so
+// the owners of the plugin directories count as well: a plugin whose
+// directory is owned by a plugin UID nobody else has keeps that UID, and a
+// new plugin never gets a UID that still owns a plugin directory.
+func (p *platform) pluginUID(plugins int, id string) (uid int, changed bool, err error) {
+	owners := map[int]string{} // plugin UID → directory name
+	dup, err := unix.FcntlInt(uintptr(plugins), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return 0, false, fmt.Errorf("launcher: read plugins directory: %w", err)
+	}
+	f := os.NewFile(uintptr(dup), "plugins")
+	names, err := f.Readdirnames(-1)
+	f.Close()
+	if err != nil {
+		return 0, false, fmt.Errorf("launcher: read plugins directory: %w", err)
+	}
+	for _, name := range names {
+		var st unix.Stat_t
+		if err := unix.Fstatat(plugins, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			continue
+		}
+		if u := int(st.Uid); inPluginRange(u) {
+			owners[u] = name
+		}
+	}
+	if u, ok := p.uids[id]; ok {
+		if name, used := owners[u]; used && name != id {
+			return 0, false, fmt.Errorf("launcher: uid %d of %s owns the directory of %s", u, id, name)
+		}
+		return u, false, nil
+	}
+	for u, name := range owners {
+		if name != id {
+			continue
+		}
+		if other, assigned := p.uids.owner(u); assigned {
+			return 0, false, fmt.Errorf("launcher: directory of %s is owned by uid %d of %s", id, u, other)
+		}
+		p.uids[id] = u
+		return u, true, nil
+	}
+	return p.uids.assign(id, func(u int) bool { _, ok := owners[u]; return ok })
+}
+
 // chownSocket gives the socket dir/name to uid (group uid). The core
-// created it, so it must be a socket owned by one of owners.
+// created it, so it must be a socket owned by one of owners. The entry is
+// opened once (O_PATH, not following a symlink) and changed through that
+// descriptor, so it cannot be swapped between the check and the chown.
 func chownSocket(dir int, name string, owners []int, uid int) error {
+	fd, err := unix.Openat(dir, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("launcher: socket %s: %w", name, err)
+	}
+	defer unix.Close(fd)
 	var st unix.Stat_t
-	if err := unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	if err := unix.Fstat(fd, &st); err != nil {
 		return fmt.Errorf("launcher: socket %s: %w", name, err)
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFSOCK {
@@ -254,7 +309,7 @@ func chownSocket(dir int, name string, owners []int, uid int) error {
 	if !slices.Contains(owners, int(st.Uid)) {
 		return fmt.Errorf("launcher: socket %s is owned by uid %d", name, st.Uid)
 	}
-	if err := unix.Fchownat(dir, name, uid, uid, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	if err := unix.Fchownat(fd, "", uid, uid, unix.AT_EMPTY_PATH); err != nil {
 		return fmt.Errorf("launcher: chown socket %s: %w", name, err)
 	}
 	return nil

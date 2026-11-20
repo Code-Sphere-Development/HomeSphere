@@ -4,23 +4,36 @@ import "testing"
 
 func TestUIDMapAssign(t *testing.T) {
 	m := uidMap{}
-	a, changed, err := m.assign("alpha")
+	a, changed, err := m.assign("alpha", none)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a != UIDBase || !changed {
 		t.Fatalf("alpha = %d, %v", a, changed)
 	}
-	b, _, _ := m.assign("beta")
+	b, _, _ := m.assign("beta", none)
 	if b != UIDBase+1 {
 		t.Fatalf("beta = %d", b)
 	}
-	if again, changed, _ := m.assign("alpha"); again != a || changed {
+	if again, changed, _ := m.assign("alpha", none); again != a || changed {
 		t.Fatalf("alpha again = %d, %v", again, changed)
 	}
 	delete(m, "alpha")
-	if c, _, _ := m.assign("gamma"); c != UIDBase {
+	if c, _, _ := m.assign("gamma", none); c != UIDBase {
 		t.Fatalf("gamma = %d, want the free %d", c, UIDBase)
+	}
+}
+
+func none(int) bool { return false }
+
+func TestUIDMapAssignSkipsTaken(t *testing.T) {
+	m := uidMap{"alpha": UIDBase}
+	taken := func(uid int) bool { return uid == UIDBase+1 || uid == UIDBase+2 }
+	if u, _, _ := m.assign("beta", taken); u != UIDBase+3 {
+		t.Fatalf("beta = %d, want %d", u, UIDBase+3)
+	}
+	if id, ok := m.owner(UIDBase + 3); !ok || id != "beta" {
+		t.Fatalf("owner = %q %v", id, ok)
 	}
 }
 

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // Core user of an isolated installation (started as root, see
@@ -63,14 +65,25 @@ func hardenDBFiles(dbPath string) error {
 }
 
 // chownForCore hands the core's files, left by an earlier run as root, to
-// the core user before the core drops to it. Symlinks are not followed;
-// the launcher's own entries (launcher/, plugins/) are left alone.
+// the core user before the core drops to it. It runs as root on a
+// directory the core controls, so it only touches direct entries, through
+// a descriptor of the data directory and without following symlinks.
+// run/ is not touched: the core creates it after dropping privileges (a
+// nested path would let a symlinked run/ redirect root's chown), and the
+// launcher's own entries (launcher/, plugins/) are left alone.
 func chownForCore(dataDir string) error {
-	for _, rel := range []string{".", "smarthome.db", "smarthome.db-wal", "smarthome.db-shm", "secret.key",
-		"backups", "run", filepath.Join("run", "plugins")} {
-		p := filepath.Join(dataDir, rel)
-		if err := os.Lchown(p, coreUID, coreGID); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("chown %s: %w", p, err)
+	fd, err := unix.Open(dataDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open data directory %s: %w", dataDir, err)
+	}
+	defer unix.Close(fd)
+	if err := unix.Fchown(fd, coreUID, coreGID); err != nil {
+		return fmt.Errorf("chown %s: %w", dataDir, err)
+	}
+	for _, name := range []string{"smarthome.db", "smarthome.db-wal", "smarthome.db-shm", "secret.key", "backups"} {
+		err := unix.Fchownat(fd, name, coreUID, coreGID, unix.AT_SYMLINK_NOFOLLOW)
+		if err != nil && !errors.Is(err, unix.ENOENT) {
+			return fmt.Errorf("chown %s: %w", filepath.Join(dataDir, name), err)
 		}
 	}
 	return nil
