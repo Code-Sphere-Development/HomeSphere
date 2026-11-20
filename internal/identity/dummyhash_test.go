@@ -1,0 +1,39 @@
+package identity
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// TestDummyHashFallsBackOnError: if hashing fails, the timing dummy is
+// the precomputed hash, which verifies with the production parameters.
+func TestDummyHashFallsBackOnError(t *testing.T) {
+	h := newDummyHash(func(string) (string, error) { return "", errors.New("no entropy") })
+	if h != fallbackDummyHash {
+		t.Fatalf("got %q, want the fallback", h)
+	}
+	want := fmt.Sprintf("$m=%d,t=%d,p=%d$", argonMemory, argonTime, argonThreads)
+	if !strings.Contains(h, want) {
+		t.Fatalf("fallback %q lacks production parameters %s", h, want)
+	}
+	if ok, err := VerifyPassword(h, "dummy-password-for-timing"); err != nil || !ok {
+		t.Fatalf("fallback does not verify: %v %v", ok, err)
+	}
+}
+
+// TestDummyHashLazy: the dummy is computed on first use (not at package
+// init, which every process importing identity would pay for) and then
+// reused.
+func TestDummyHashLazy(t *testing.T) {
+	calls := 0
+	l := lazyHash{hash: func(pw string) (string, error) { calls++; return HashPassword(pw) }}
+	if calls != 0 {
+		t.Fatal("computed before use")
+	}
+	a, b := l.get(), l.get()
+	if calls != 1 || a != b || a == fallbackDummyHash {
+		t.Fatalf("calls=%d a=%q b=%q", calls, a, b)
+	}
+}
