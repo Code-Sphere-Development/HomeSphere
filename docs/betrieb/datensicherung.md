@@ -10,13 +10,45 @@
     `pre-restore-*`-Kopien werden nie automatisch gelöscht.
   - `backup_target_dir` – optional, absoluter Pfad eines eingehängten Ziels (NAS); jede Sicherung (geplant und manuell) wird
     dorthin kopiert, dort gilt dieselbe Anzahl. Das Verzeichnis muss existieren und für den Kern-Benutzer (UID 10000)
-    beschreibbar sein – das wird beim Setzen geprüft (sonst `invalid_input`). Beim Import von `settings.yaml` wird ein auf
+    beschreibbar sein – das wird beim Setzen geprüft (sonst `invalid_input`). Im Container muss das Ziel als eigenes Volume
+    eingehängt sein (siehe unten „NAS-Ziel im Container“). Beim Import von `settings.yaml` wird ein auf
     dem neuen Server nicht beschreibbares Ziel stattdessen leer übernommen und in der Änderungsliste als
     `{kind: setting, id: backup_target_dir, action: skipped, reason: not_writable}` gemeldet.
 - Fehlschläge erscheinen in der Gesundheitsübersicht: `backup_failed` (Sicherung), `backup_target_failed` (Kopie ins Ziel),
   `backup_old` (letzte Sicherung älter als 48 h).
 - API (nur Admins): `GET /api/v1/admin/backups` (neueste zuerst), `POST /api/v1/admin/backups` (sofort),
   `GET /api/v1/admin/backups/{name}/download`, `DELETE /api/v1/admin/backups/{name}`.
+
+### NAS-Ziel im Container
+
+Das Ziel ist ein Pfad **im Container**; ohne zusätzliches Volume landet die Kopie nur im Container-Dateisystem. In
+`/opt/smarthome/compose.yaml` ein Volume ergänzen, z. B. für ein auf dem Host unter `/mnt/nas/smarthome` eingehängtes NAS:
+
+```yaml
+    volumes:
+      - ./data:/data
+      - /mnt/nas/smarthome:/backup-target
+```
+
+Auf dem Host `chown 10000:10000 /mnt/nas/smarthome` (bzw. bei NFS/SMB die Freigabe für UID 10000 beschreibbar machen),
+`docker compose up -d`, dann `backup_target_dir` auf `/backup-target` setzen.
+
+## Kommandozeile im Container
+
+`smarthome restore`, `export` und `import` laufen als Kern-Benutzer (UID 10000), sonst lehnen sie ab (die Dateien unter
+`/data/core` gehören ihm); Datenverzeichnis und Plugins wie bei `serve` angeben:
+
+```sh
+docker exec -u 10000 smarthome smarthome export --data-dir /data --plugin-dir /opt/smarthome/plugins /data/export
+docker exec -u 10000 smarthome smarthome import --data-dir /data --plugin-dir /opt/smarthome/plugins --dry-run /data/export
+```
+
+Alle Dateien (Sicherung für `restore`, Export-/Import-Verzeichnis) müssen **im Container** liegen und für UID 10000
+lesbar bzw. beschreibbar sein – am einfachsten unter `/data` (auf dem Host `/opt/smarthome/data`), z. B.
+`cp sicherung.db /opt/smarthome/data/ && chown 10000:10000 /opt/smarthome/data/sicherung.db`, dann
+`docker exec -u 10000 smarthome smarthome restore --data-dir /data /data/sicherung.db`. Ein Import (ohne `--dry-run`)
+verlangt einen gestoppten Server (siehe unten); dafür den Container mit `docker compose run --rm --no-deps --entrypoint
+smarthome -u 10000 smarthome import …` statt `docker exec` nutzen, nachdem `docker compose stop` ihn beendet hat.
 
 ## Wiederherstellungsschlüssel
 
@@ -57,8 +89,10 @@ Ohne passenden Schlüssel startet der Kern trotzdem und meldet das Problem `secr
 - `GET /api/v1/admin/export` liefert ein ZIP; `smarthome export [--data-dir DIR] [--plugin-dir DIR]… VERZEICHNIS` schreibt
   die Dateien.
 - Import: `POST /api/v1/admin/import[?dry_run=true]` mit dem ZIP als Body; `smarthome import [--data-dir DIR]
-  [--plugin-dir DIR]… [--dry-run] VERZEICHNIS` (Server vorher stoppen – ein laufender Server übernimmt Einstellungen und
-  Plugin-Konfiguration erst nach einem Neustart; `--plugin-dir` wie bei `serve`, Standard `./plugins`). Der Trockenlauf
+  [--plugin-dir DIR]… [--dry-run] VERZEICHNIS` (`--plugin-dir` wie bei `serve`, Standard `./plugins`). Ohne `--dry-run`
+  verweigert der Befehl die Arbeit, solange ein Server auf demselben Datenverzeichnis läuft (er hält eine exklusive Sperre
+  auf `<data>/core/serve.lock`; sie verschwindet mit dem Prozess, auch nach einem Absturz) – Server vorher stoppen. Der
+  Trockenlauf ist auch bei laufendem Server möglich. Umgekehrt startet `serve` nicht, solange ein Import läuft. Der Trockenlauf
   liefert die Änderungsliste `{kind, id, action: create|update|unchanged|skipped, reason}`.
 - Ziel ist auch eine frisch eingerichtete Installation (nach dem ersten Start und dem Setup).
 - Regeln des Imports:

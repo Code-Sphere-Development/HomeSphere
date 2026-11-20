@@ -43,6 +43,10 @@ func (l Layout) SecretKey() string { return filepath.Join(l.Core(), "secret.key"
 // Backups holds the backups.
 func (l Layout) Backups() string { return filepath.Join(l.Core(), "backups") }
 
+// ServeLock is the lock file a running server holds (flock), so offline
+// commands that must not run alongside it can tell.
+func (l Layout) ServeLock() string { return filepath.Join(l.Core(), "serve.lock") }
+
 // RestorePending is a database staged for restore: the core replaces DB
 // with it at its next start (internal/backup).
 func (l Layout) RestorePending() string { return filepath.Join(l.Core(), "restore-pending.db") }

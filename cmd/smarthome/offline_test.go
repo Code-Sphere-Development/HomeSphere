@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -79,5 +80,35 @@ func TestImportIntoServeInitialisedDataDir(t *testing.T) {
 	}
 	if areas != 1 || users != 2 || defaults != 5 {
 		t.Fatalf("areas %d users %d template dashboards %d", areas, users, defaults)
+	}
+}
+
+// TestImportRefusedWhileServing: a running server holds core/serve.lock;
+// "smarthome import" refuses to apply changes then (a dry run is fine),
+// and works again once the server has stopped.
+func TestImportRefusedWhileServing(t *testing.T) {
+	src := initialised(t, "anna")
+	out := filepath.Join(t.TempDir(), "cfg")
+	pluginDir := t.TempDir()
+	if err := export([]string{"--data-dir", src.Root, "--plugin-dir", pluginDir, out}); err != nil {
+		t.Fatal(err)
+	}
+	dst := initialised(t, "setup")
+	release, err := acquireServeLock(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acquireServeLock(dst); !errors.Is(err, errServerRunning) {
+		t.Fatalf("second lock: %v, want errServerRunning", err)
+	}
+	if err := importConfig([]string{out, "--data-dir", dst.Root, "--plugin-dir", pluginDir}); !errors.Is(err, errServerRunning) {
+		t.Fatalf("import while serving: %v, want errServerRunning", err)
+	}
+	if err := importConfig([]string{out, "--dry-run", "--data-dir", dst.Root, "--plugin-dir", pluginDir}); err != nil {
+		t.Fatalf("dry run while serving: %v", err)
+	}
+	release()
+	if err := importConfig([]string{out, "--data-dir", dst.Root, "--plugin-dir", pluginDir}); err != nil {
+		t.Fatalf("import after stop: %v", err)
 	}
 }
