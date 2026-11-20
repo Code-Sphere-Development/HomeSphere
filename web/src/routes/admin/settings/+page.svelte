@@ -1,0 +1,111 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { request } from '$lib/api';
+  import { Act } from '$lib/admin/act.svelte';
+  import { changedSettings, settingError, SETTINGS, toText } from '$lib/admin/settings';
+  import { t } from '$lib/i18n';
+  import { errorMessage } from '$lib/errors';
+
+  let original = $state<Record<string, unknown>>({});
+  let texts = $state<Record<string, string>>({});
+  let loaded = $state(false);
+  let loadError = $state('');
+  let fieldErrors = $state<Record<string, string>>({});
+  let saved = $state(false);
+  let serverError = $state('');
+  const act = new Act();
+
+  const groups = ['access', 'security', 'retention', 'plugins', 'backup'] as const;
+  const defs = SETTINGS;
+
+  function adopt(settings: Record<string, unknown>) {
+    original = settings;
+    texts = Object.fromEntries(defs.filter((d) => d.key in settings).map((d) => [d.key, toText(d, settings[d.key])]));
+  }
+
+  onMount(async () => {
+    try {
+      adopt((await request<{ settings: Record<string, unknown> }>('GET', '/admin/settings')).settings);
+    } catch (e) {
+      loadError = errorMessage(e);
+    }
+    loaded = true;
+  });
+
+  async function save(e: Event) {
+    e.preventDefault();
+    saved = false;
+    serverError = '';
+    const { body, errors } = changedSettings(defs, original, texts);
+    fieldErrors = errors;
+    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(body).length === 0) {
+      saved = true; // nothing changed: nothing to send
+      return;
+    }
+    let res: { settings: Record<string, unknown> } | undefined;
+    const ok = await act.run(async () => {
+      try {
+        res = await request<{ settings: Record<string, unknown> }>('PATCH', '/admin/settings', body);
+      } catch (err) {
+        serverError = settingError(err);
+        throw err;
+      }
+    });
+    if (ok && res) {
+      adopt(res.settings);
+      saved = true;
+    }
+  }
+</script>
+
+<svelte:head><title>{t('admin.settings.title')}</title></svelte:head>
+
+<h1 class="page-title">{t('admin.settings.title')}</h1>
+{#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
+
+{#if loaded && !loadError}
+  <form onsubmit={save} novalidate>
+    {#each groups as g (g)}
+      <fieldset class="card group">
+        <legend>{t(`admin.settings.groups.${g}`)}</legend>
+        {#each defs.filter((d) => d.group === g && d.key in texts) as d (d.key)}
+          <label class="field">
+            <span>{t(`admin.settings.keys.${d.key}`)}</span>
+            {#if d.kind === 'lines' || d.kind === 'json'}
+              <textarea rows={d.kind === 'json' ? 4 : 3} bind:value={texts[d.key]} aria-invalid={fieldErrors[d.key] ? 'true' : undefined}></textarea>
+            {:else if d.kind === 'locale'}
+              <select bind:value={texts[d.key]}><option value="de">Deutsch</option><option value="en">English</option></select>
+            {:else}
+              <input bind:value={texts[d.key]} inputmode={d.kind === 'int' ? 'numeric' : 'text'} autocomplete="off" aria-invalid={fieldErrors[d.key] ? 'true' : undefined} />
+            {/if}
+            <span class="meta">{t(`admin.settings.hints.${d.kind}`)}</span>
+            {#if fieldErrors[d.key]}<span class="error" role="alert">{fieldErrors[d.key]}</span>{/if}
+          </label>
+        {/each}
+      </fieldset>
+    {/each}
+    {#if act.error}<p class="error" role="alert">{serverError || act.error}</p>{/if}
+    {#if saved}<p class="meta" role="status">{t('common.saved')}</p>{/if}
+    <div class="actions"><button type="submit" disabled={act.busy}>{t('common.save')}</button></div>
+  </form>
+{:else if !loaded}
+  <p class="meta">{t('common.loading')}</p>
+{/if}
+
+<style>
+  form {
+    max-width: 40rem;
+  }
+  .group {
+    display: grid;
+    gap: 0.8rem;
+  }
+  legend {
+    font-weight: 600;
+    padding: 0 0.4rem;
+  }
+  textarea {
+    font-family: ui-monospace, monospace;
+  }
+</style>

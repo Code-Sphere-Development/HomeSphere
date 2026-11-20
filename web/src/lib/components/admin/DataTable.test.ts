@@ -1,0 +1,60 @@
+// @vitest-environment happy-dom
+import { beforeEach, expect, test, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/svelte';
+import { locale } from '$lib/i18n';
+import type { Component } from 'svelte';
+import DataTableGeneric from './DataTable.svelte';
+
+// The component is generic in its row type; the tests use plain objects.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const DataTable = DataTableGeneric as unknown as Component<any>;
+
+interface Row {
+  id: string;
+  name: string;
+  pos: number;
+}
+const rows: Row[] = [
+  { id: 'a', name: 'Küche', pos: 2 },
+  { id: 'b', name: 'Bad', pos: 3 },
+  { id: 'c', name: 'Flur', pos: 1 }
+];
+const columns = [
+  { key: 'name', label: 'Name', sortable: true },
+  { key: 'pos', label: 'Position', sortable: true }
+];
+const base = { columns, rows, rowKey: (r: Row) => r.id, caption: 'Test' };
+const names = () => screen.getAllByRole('row').slice(1).map((r) => r.querySelector('td')!.textContent!.trim());
+
+beforeEach(() => locale.set('de'));
+
+test('DataTable requires defaultSort and sorts by it initially', () => {
+  expect(() => render(DataTable, { ...base })).toThrow(/defaultSort/);
+  expect(() => render(DataTable, { ...base, defaultSort: { key: 'nope', dir: 'asc' } })).toThrow(/defaultSort/);
+});
+
+test('initial order follows defaultSort, not the input order', () => {
+  render(DataTable, { ...base, defaultSort: { key: 'pos', dir: 'asc' } });
+  expect(names()).toEqual(['Flur', 'Küche', 'Bad']);
+});
+
+test('DataTable toggles sort direction on header click', async () => {
+  render(DataTable, { ...base, defaultSort: { key: 'name', dir: 'asc' } });
+  expect(names()).toEqual(['Bad', 'Flur', 'Küche']);
+  const header = screen.getByRole('columnheader', { name: /Name/ });
+  expect(header.getAttribute('aria-sort')).toBe('ascending');
+  await fireEvent.click(screen.getByRole('button', { name: /Name/ }));
+  expect(names()).toEqual(['Küche', 'Flur', 'Bad']);
+  expect(header.getAttribute('aria-sort')).toBe('descending');
+  await fireEvent.click(screen.getByRole('button', { name: /Position/ }));
+  expect(names()).toEqual(['Flur', 'Küche', 'Bad']);
+});
+
+test('search filters rows; cursor pagination asks for more', async () => {
+  const onmore = vi.fn();
+  render(DataTable, { ...base, defaultSort: { key: 'name', dir: 'asc' }, searchable: true, hasMore: true, onmore });
+  await fireEvent.input(screen.getByLabelText('Suche'), { target: { value: 'lu' } });
+  expect(names()).toEqual(['Flur']);
+  await fireEvent.click(screen.getByRole('button', { name: 'Mehr laden' }));
+  expect(onmore).toHaveBeenCalled();
+});

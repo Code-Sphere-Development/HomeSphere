@@ -13,11 +13,21 @@ export class ApiError extends Error {
 export const API_BASE = '/api/v1';
 
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (body === undefined) return send<T>(method, path);
+  return send<T>(method, path, JSON.stringify(body), 'application/json');
+}
+
+/** Sends a raw body (a file) with its own content type; answered like request(). */
+export async function requestRaw<T>(method: string, path: string, body: BodyInit, contentType: string): Promise<T> {
+  return send<T>(method, path, body, contentType);
+}
+
+async function send<T>(method: string, path: string, body?: BodyInit, contentType?: string): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   const init: RequestInit = { method, credentials: 'same-origin', headers };
   if (body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(body);
+    if (contentType) headers['Content-Type'] = contentType;
+    init.body = body;
   }
   let res: Response;
   try {

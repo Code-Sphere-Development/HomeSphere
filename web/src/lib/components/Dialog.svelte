@@ -67,6 +67,9 @@
     color: var(--text);
     border-radius: 1rem;
     padding: 1.25rem;
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+    box-sizing: border-box;
     box-shadow: 0 8px 32px rgb(0 0 0 / 0.3);
   }
   h2 {

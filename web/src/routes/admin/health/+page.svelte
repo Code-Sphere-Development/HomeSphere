@@ -1,0 +1,158 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { request } from '$lib/api';
+  import { formatBytes, label } from '$lib/admin/format';
+  import { listAreas, listDevices, type AdminArea, type AdminDevice } from '$lib/admin/types';
+  import { formatDate, formatNumber, t } from '$lib/i18n';
+  import { errorMessage } from '$lib/errors';
+  import DataTable from '$lib/components/admin/DataTable.svelte';
+
+  interface Problem {
+    kind: string;
+    severity: string;
+    capability_id?: string;
+    device_id?: string;
+    area_id?: string;
+    plugin_id?: string;
+    since: string;
+  }
+  interface PluginHealth {
+    id: string;
+    enabled: boolean;
+    status: string;
+    last_error: string;
+    restarts_24h: number;
+    updated_at: string | null;
+  }
+  interface Report {
+    status: string;
+    checked_at: string | null;
+    problems: Problem[];
+    plugins?: PluginHealth[];
+    resources?: { disk_free_bytes: number; disk_total_bytes: number; memory_bytes: number; db_bytes: number };
+    figures?: {
+      available_ratio: number;
+      capabilities: Record<string, number>;
+      by_area: { area_id: string; devices: number }[];
+      by_plugin: { plugin_id: string; devices: number }[];
+      daily: { day: string; available_ratio: number; problems: number }[];
+    };
+  }
+
+  let report = $state<Report | null>(null);
+  let devices = $state<AdminDevice[]>([]);
+  let areas = $state<AdminArea[]>([]);
+  let error = $state('');
+
+  async function load() {
+    try {
+      [report, devices, areas] = await Promise.all([request<Report>('GET', '/health'), listDevices(), listAreas()]);
+      error = '';
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+  onMount(load);
+
+  const percent = (r: number) => formatNumber(r, { style: 'percent', maximumFractionDigits: 1 });
+  const deviceName = (id?: string) => devices.find((d) => d.id === id)?.name ?? '';
+  const areaName = (id: string) => (id ? (areas.find((a) => a.id === id)?.name ?? id) : t('devices.no_area'));
+
+  const problemCols = [
+    { key: 'severity', label: t('admin.health.severity'), sortable: true, value: (p: Problem) => label('health.severity', p.severity), sortValue: (p: Problem) => `${p.severity === 'problem' ? 0 : 1}\u0000${p.since}` },
+    { key: 'kind', label: t('admin.health.kind'), sortable: true, value: (p: Problem) => label('health.kinds', p.kind) },
+    { key: 'subject', label: t('admin.health.subject'), sortable: true, value: (p: Problem) => deviceName(p.device_id) || p.plugin_id || '' },
+    { key: 'since', label: t('admin.health.since'), sortable: true, value: (p: Problem) => formatDate(new Date(p.since)), sortValue: (p: Problem) => p.since }
+  ];
+  const pluginCols = [
+    { key: 'id', label: t('admin.plugins.name'), sortable: true },
+    { key: 'status', label: t('admin.plugins.status'), sortable: true, value: (p: PluginHealth) => label('admin.plugins.statuses', p.status) },
+    { key: 'enabled', label: t('admin.plugins.enabled'), sortable: true, value: (p: PluginHealth) => (p.enabled ? t('admin.yes') : t('admin.no')) },
+    { key: 'restarts', label: t('admin.plugins.restarts'), sortable: true, value: (p: PluginHealth) => p.restarts_24h },
+    { key: 'error', label: t('admin.plugins.last_error'), value: (p: PluginHealth) => p.last_error }
+  ];
+  const dailyCols = [
+    { key: 'day', label: t('admin.health.day'), sortable: true },
+    { key: 'ratio', label: t('admin.health.available'), sortable: true, value: (d: { available_ratio: number }) => percent(d.available_ratio), sortValue: (d: { available_ratio: number }) => d.available_ratio },
+    { key: 'problems', label: t('admin.health.problems'), sortable: true }
+  ];
+  const areaCols = [
+    { key: 'area', label: t('admin.devices.area'), sortable: true, value: (a: { area_id: string }) => areaName(a.area_id) },
+    { key: 'devices', label: t('admin.devices.title'), sortable: true }
+  ];
+  const pluginCountCols = [
+    { key: 'plugin_id', label: t('admin.plugins.name'), sortable: true },
+    { key: 'devices', label: t('admin.devices.title'), sortable: true }
+  ];
+</script>
+
+<svelte:head><title>{t('admin.health.title')}</title></svelte:head>
+
+<h1 class="page-title">{t('admin.health.title')}</h1>
+{#if error}<p class="error" role="alert">{error}</p>{/if}
+
+{#if report}
+  <p data-status={report.status}>
+    <strong>{label('health.status', report.status)}</strong>
+    {#if report.checked_at}<span class="meta">({t('health.checked_at', { time: formatDate(new Date(report.checked_at)) })})</span>{/if}
+  </p>
+
+  <h2>{t('admin.health.platform_problems')}</h2>
+  <DataTable columns={problemCols} rows={report.problems} rowKey={(p) => `${p.kind}/${p.capability_id ?? ''}/${p.device_id ?? ''}/${p.plugin_id ?? ''}/${p.area_id ?? ''}`} defaultSort={{ key: 'severity', dir: 'asc' }} caption={t('admin.health.platform_problems')} empty={t('health.no_problems')} />
+
+  {#if report.plugins}
+    <h2>{t('admin.plugins.title')}</h2>
+    <DataTable columns={pluginCols} rows={report.plugins} rowKey={(p) => p.id} defaultSort={{ key: 'id', dir: 'asc' }} caption={t('admin.plugins.title')} />
+  {/if}
+
+  {#if report.resources}
+    <h2>{t('admin.health.resources')}</h2>
+    <dl class="facts">
+      <dt>{t('admin.health.disk')}</dt>
+      <dd>{t('admin.health.disk_value', { free: formatBytes(report.resources.disk_free_bytes), total: formatBytes(report.resources.disk_total_bytes) })}</dd>
+      <dt>{t('admin.health.memory')}</dt>
+      <dd>{formatBytes(report.resources.memory_bytes)}</dd>
+      <dt>{t('admin.health.db')}</dt>
+      <dd>{formatBytes(report.resources.db_bytes)}</dd>
+    </dl>
+  {/if}
+
+  {#if report.figures}
+    <h2>{t('admin.health.figures')}</h2>
+    <p>{t('admin.health.available_now')}: <strong>{percent(report.figures.available_ratio)}</strong></p>
+    <dl class="facts">
+      {#each Object.entries(report.figures.capabilities).sort(([a], [b]) => a.localeCompare(b)) as [type, n] (type)}
+        <dt>{label('display_types', type)}</dt>
+        <dd>{n}</dd>
+      {/each}
+    </dl>
+    <h3>{t('admin.health.by_area')}</h3>
+    <DataTable columns={areaCols} rows={report.figures.by_area} rowKey={(a) => a.area_id} defaultSort={{ key: 'devices', dir: 'desc' }} caption={t('admin.health.by_area')} />
+    <h3>{t('admin.health.by_plugin')}</h3>
+    <DataTable columns={pluginCountCols} rows={report.figures.by_plugin} rowKey={(a) => a.plugin_id} defaultSort={{ key: 'devices', dir: 'desc' }} caption={t('admin.health.by_plugin')} />
+    <h3>{t('admin.health.daily')}</h3>
+    <DataTable columns={dailyCols} rows={report.figures.daily} rowKey={(d) => d.day} defaultSort={{ key: 'day', dir: 'desc' }} caption={t('admin.health.daily')} />
+  {/if}
+{:else if !error}
+  <p class="meta">{t('common.loading')}</p>
+{/if}
+
+<style>
+  h2 {
+    font-size: 1.15rem;
+    margin: 1.4rem 0 0.5rem;
+  }
+  h3 {
+    font-size: 1rem;
+    margin: 1rem 0 0.4rem;
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.2rem 1rem;
+    margin: 0;
+  }
+  dd {
+    margin: 0;
+  }
+</style>
