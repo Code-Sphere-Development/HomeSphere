@@ -129,12 +129,19 @@ func TestCommandErrors(t *testing.T) {
 	// A plugin's own message is for administrators only.
 	e.dispatched.setErr(&plugins.PluginError{PluginID: "sim", Code: "jammed", Message: "bolt stuck at 3mm"})
 	r = cmd(b, lock, map[string]any{"name": "lock", "confirm": true})
-	if r.status != 502 || r.errCode() != "jammed" || strings.Contains(string(r.raw), "bolt") {
+	if r.status != 502 || r.errCode() != "plugin_jammed" || strings.Contains(string(r.raw), "bolt") {
 		t.Fatalf("plugin error for user: %d %s", r.status, r.raw)
 	}
 	r = cmd(admin, lock, map[string]any{"name": "lock", "confirm": true})
-	if r.status != 502 || r.errCode() != "jammed" || !strings.Contains(string(r.raw), "bolt stuck") {
+	if r.status != 502 || r.errCode() != "plugin_jammed" || !strings.Contains(string(r.raw), "bolt stuck") {
 		t.Fatalf("plugin error for admin: %d %s", r.status, r.raw)
+	}
+	// A plugin cannot answer with the core's codes.
+	for code, want := range map[string]string{"account_locked": "plugin_account_locked", "Bad Code!": "plugin_error", "": "plugin_error"} {
+		e.dispatched.setErr(&plugins.PluginError{PluginID: "sim", Code: code})
+		if r := cmd(b, lock, map[string]any{"name": "lock", "confirm": true}); r.status != 502 || r.errCode() != want {
+			t.Fatalf("plugin code %q: %d %s, want %s", code, r.status, r.raw, want)
+		}
 	}
 	e.dispatched.setErr(nil)
 
@@ -228,5 +235,74 @@ func TestDeviceViewJSON(t *testing.T) {
 		c["display_type"] != "light" || c["level"] != "view" || st["availability"] != "available" ||
 		st["reported"].(map[string]any)["on"] != true || st["pending"] != false {
 		t.Fatalf("view: %s", r.raw)
+	}
+}
+
+// TestGroupStateHidesInvisibleMembers: a group with a member the user
+// cannot see is shown with on/counts/availability over the visible members
+// only, in /devices, the WebSocket and command responses.
+func TestGroupStateHidesInvisibleMembers(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	b, uid := e.signedIn("anna", false)
+	admin, _ := e.signedIn("admin", true)
+	_, c1 := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight))
+	_, c2 := e.simDevice("safe", capOf("safe.l", "light", devices.CapLight))
+	visible, hidden := c1["lamp.l"], c2["safe.l"]
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetCapability, TargetID: visible, Level: policy.LevelControl})
+	g, err := e.devices.CreateGroup(ctx, "Alle", "", "", []string{visible, hidden})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gd, _ := e.devices.GetDevice(ctx, g.ID)
+	gcap := gd.Capabilities[0].ID
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "safe.l", devices.AvailAvailable, json.RawMessage(`{"on":true}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	groupReported := func(br *browser) map[string]any {
+		t.Helper()
+		r := br.do("GET", "/api/v1/devices/"+g.ID, nil)
+		if r.status != 200 {
+			t.Fatalf("group: %d %s", r.status, r.raw)
+		}
+		return r.body["capabilities"].([]any)[0].(map[string]any)["state"].(map[string]any)["reported"].(map[string]any)
+	}
+	if rep := groupReported(b); rep["on"] != false || rep["on_count"] != float64(0) || rep["member_count"] != float64(1) {
+		t.Fatalf("user sees %v", rep)
+	}
+	if rep := groupReported(admin); rep["on"] != true || rep["on_count"] != float64(1) || rep["member_count"] != float64(2) {
+		t.Fatalf("admin sees %v", rep)
+	}
+
+	ws := b.ws()
+	ws.subscribe(1, gcap)
+	// The hidden member changes: nothing reaches the user.
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "safe.l", devices.AvailAvailable, json.RawMessage(`{"on":false}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// The visible member turns on: the group as the user sees it.
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailAvailable, json.RawMessage(`{"on":true}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	msgs := ws.collect(500 * time.Millisecond)
+	if len(msgs) == 0 {
+		t.Fatal("no group state")
+	}
+	for _, m := range msgs {
+		rep := m["reported"].(map[string]any)
+		if m["capability_id"] != gcap || rep["member_count"] != float64(1) {
+			t.Fatalf("ws group state %v", m)
+		}
+	}
+	if last := msgs[len(msgs)-1]["reported"].(map[string]any); last["on"] != true || last["on_count"] != float64(1) {
+		t.Fatalf("last group state %v", last)
+	}
+
+	r := b.do("POST", "/api/v1/capabilities/"+gcap+"/command", map[string]any{"name": "turn_off"})
+	if r.status != 200 {
+		t.Fatalf("group command: %d %s", r.status, r.raw)
+	}
+	if _, ok := r.body["skipped_hidden"]; ok || len(r.body["skipped"].([]any)) != 0 {
+		t.Fatalf("command response reveals hidden members: %s", r.raw)
 	}
 }

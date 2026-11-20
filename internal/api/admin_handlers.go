@@ -301,11 +301,8 @@ func (s *server) adminPatchUser(w http.ResponseWriter, r *http.Request) {
 	if req.Disabled != nil {
 		u.Disabled, changes["disabled"] = *req.Disabled, *req.Disabled
 	}
-	if req.RoleIDs != nil {
-		if !s.checkRoles(w, r, *req.RoleIDs) {
-			return
-		}
-		changes["role_ids"] = *req.RoleIDs
+	if req.RoleIDs != nil && !s.checkRoles(w, r, *req.RoleIDs) {
+		return
 	}
 	if req.Password != nil {
 		if u.Kind != identity.KindPerson {
@@ -316,8 +313,9 @@ func (s *server) adminPatchUser(w http.ResponseWriter, r *http.Request) {
 			invalidInput(w, msg)
 			return
 		}
-		changes["password"] = "changed"
 	}
+	// Three steps (profile, roles, password); a later one failing leaves
+	// the earlier applied, which is audited as partial.
 	err := s.deps.Identity.UpdateUser(ctx, u)
 	switch {
 	case errors.Is(err, identity.ErrLastAdmin):
@@ -335,16 +333,21 @@ func (s *server) adminPatchUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.RoleIDs != nil {
 		if err := s.deps.Identity.SetUserRoles(ctx, u.ID, *req.RoleIDs); err != nil {
+			s.recordPartial(r, "user.update", "user", u.ID, u.DisplayName, changes, "role_ids")
 			internalError(w, r, err)
 			return
 		}
+		changes["role_ids"] = *req.RoleIDs
 	}
 	if req.Password != nil {
 		if err := s.deps.Identity.SetPassword(ctx, u.ID, *req.Password); err != nil {
+			s.recordPartial(r, "user.update", "user", u.ID, u.DisplayName, changes, "password")
 			internalError(w, r, err)
 			return
 		}
+		changes["password"] = "changed"
 		if err := s.deps.Identity.DeleteOtherSessions(ctx, u.ID, ""); err != nil {
+			s.recordPartial(r, "user.update", "user", u.ID, u.DisplayName, changes, "sessions")
 			internalError(w, r, err)
 			return
 		}
@@ -920,11 +923,11 @@ func (s *server) adminPatchSettings(w http.ResponseWriter, r *http.Request) {
 	changes := map[string]any{}
 	for _, k := range keys {
 		old, err := s.deps.Settings.GetRaw(ctx, k)
-		if err != nil {
-			internalError(w, r, err)
-			return
+		if err == nil {
+			err = s.deps.Settings.SetJSON(ctx, k, req[k])
 		}
-		if err := s.deps.Settings.SetJSON(ctx, k, req[k]); err != nil {
+		if err != nil {
+			s.recordPartial(r, "settings.update", "settings", "", "", changes, k)
 			internalError(w, r, err)
 			return
 		}

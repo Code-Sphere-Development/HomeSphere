@@ -264,3 +264,83 @@ func TestWSClosedWhenUserDisabled(t *testing.T) {
 		break
 	}
 }
+
+// TestWSSlowConsumerDisconnected: a client that stops reading is
+// disconnected once a message cannot be delivered within the slow
+// consumer limit (shortened here).
+func TestWSSlowConsumerDisconnected(t *testing.T) {
+	e := newEnv(t)
+	e.handler.s.wsSlow = 300 * time.Millisecond
+	b, uid := e.signedIn("anna", false)
+	var caps []devices.PluginCapability
+	for i := 0; i < 20; i++ {
+		caps = append(caps, capOf(fmt.Sprintf("big.%d", i), fmt.Sprintf("v%d", i), devices.CapSensor))
+	}
+	d, ids := e.simDevice("big", caps...)
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: d, Level: policy.LevelView})
+	ws := b.ws()
+	var all []string
+	for _, id := range ids {
+		all = append(all, id)
+	}
+	ws.subscribe(1, all...)
+	payload := `{"blob":"` + strings.Repeat("x", 60<<10) + `"}`
+	deadline := time.Now().Add(20 * time.Second)
+	for e.handler.OpenWebSockets() > 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("slow consumer still connected")
+		}
+		for _, id := range all {
+			e.publishState(id, d, payload)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestWSDrainedQueueIsNoSlowConsumer: once the send queue has room or
+// nothing is left to send, an earlier full queue no longer counts.
+func TestWSDrainedQueueIsNoSlowConsumer(t *testing.T) {
+	s := &server{wsSlow: time.Second}
+	c := &wsConn{s: s, out: make(chan []byte, 1), pending: map[string]wsPending{}, lastSent: map[string]time.Time{},
+		lastGroup: map[string]string{}}
+	c.loopCtx, c.loopStop = context.WithCancel(context.Background())
+	defer c.loopStop()
+	c.flush = time.NewTimer(time.Hour)
+	defer c.flush.Stop()
+	c.fullSince = time.Now().Add(-time.Minute) // full long ago, drained since
+	if !c.onFlush() || !c.fullSince.IsZero() || c.loopCtx.Err() != nil {
+		t.Fatal("drained client treated as slow consumer")
+	}
+	// Still full and something waiting: disconnected.
+	c.out <- []byte("x")
+	c.backlog = [][]byte{[]byte("y")}
+	c.fullSince = time.Now().Add(-time.Minute)
+	if c.onFlush() || c.loopCtx.Err() == nil {
+		t.Fatal("full queue for a minute not disconnected")
+	}
+}
+
+// TestWSClosedWhenSessionRevoked: revoking the session's client closes
+// the socket within the recheck interval of 5 s (1008).
+func TestWSClosedWhenSessionRevoked(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	b, uid := e.signedIn("anna", false)
+	ws := b.ws()
+	ws.subscribe(1)
+	clients, err := e.ids.ListClients(ctx, uid)
+	if err != nil || len(clients) != 1 {
+		t.Fatalf("clients %v %v", clients, err)
+	}
+	if err := e.ids.RevokeClient(ctx, uid, clients[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = ws.read(8 * time.Second)
+	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("close status %v (%v), want 1008", websocket.CloseStatus(err), err)
+	}
+	if el := time.Since(start); el > 7*time.Second {
+		t.Fatalf("closed after %v", el)
+	}
+}

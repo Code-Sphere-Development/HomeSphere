@@ -126,6 +126,9 @@ type server struct {
 	deps    Deps
 	limiter *rateLimiter
 	ws      *wsHub
+	// wsSlow: a WebSocket client that takes no message for this long is
+	// disconnected (wsSlowConsumer; shorter in tests).
+	wsSlow time.Duration
 }
 
 // Server is the HTTP handler of the core.
@@ -135,9 +138,15 @@ type Server struct {
 }
 
 // CloseWebSockets closes all open WebSocket connections with 1001 (going
-// away) and refuses new ones. http.Server.Shutdown does not track hijacked
-// connections; register it with http.Server.RegisterOnShutdown.
+// away), refuses new ones and waits (at most 5 s) until their handlers,
+// which use the store, have ended. http.Server.Shutdown does not track
+// hijacked connections: call it after Shutdown, before closing the
+// services the API uses.
 func (srv *Server) CloseWebSockets() { srv.s.ws.closeAll() }
+
+// OpenWebSockets is the number of WebSocket connections whose handler has
+// not ended.
+func (srv *Server) OpenWebSockets() int { return srv.s.ws.count() }
 
 // NewServer returns the HTTP handler of the core. Paths outside /api/v1
 // are left to the web UI (Task 19) and answer 404 for now.
@@ -145,7 +154,7 @@ func NewServer(deps Deps) *Server {
 	if deps.NewTimer == nil {
 		deps.NewTimer = func(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }
 	}
-	s := &server{deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub()}
+	s := &server{deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub(), wsSlow: wsSlowConsumer}
 	root := chi.NewRouter()
 	root.Use(realIP(deps.Settings), securityHeaders, originCheck(deps.Settings))
 	root.Mount("/api/v1", s.apiRouter())
@@ -277,6 +286,19 @@ func (s *server) adminRoutes(r chi.Router) {
 func (s *server) recordAdmin(r *http.Request, action, targetKind, targetID, targetName string, details any) {
 	a := authFrom(r.Context())
 	s.record(r.Context(), audit.AdminEntry(a.auditActor(), action, targetKind, targetID, targetName, details))
+}
+
+// recordPartial audits a multi-step administrative change that failed
+// part-way: what was applied before step failed (result "partial").
+func (s *server) recordPartial(r *http.Request, action, targetKind, targetID, targetName string, applied map[string]any, step string) {
+	if len(applied) == 0 {
+		return // nothing changed
+	}
+	a := authFrom(r.Context())
+	e := audit.AdminEntry(a.auditActor(), action, targetKind, targetID, targetName,
+		map[string]any{"applied": applied, "failed": step})
+	e.Result = "partial"
+	s.record(r.Context(), e)
 }
 
 // record writes an audit entry; a failure is logged, not shown to the

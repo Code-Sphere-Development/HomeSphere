@@ -61,7 +61,7 @@ const defaultConfirmTimeout = 10 * time.Second
 
 // RegisterSettings declares the settings of the devices package.
 func RegisterSettings(s *settings.Service) {
-	s.Register(SettingCommandConfirmTimeout, defaultConfirmTimeout, settings.Positive)
+	s.Register(SettingCommandConfirmTimeout, defaultConfirmTimeout, settings.MinDuration(time.Second))
 }
 
 // Audit results of command entries.

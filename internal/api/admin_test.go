@@ -249,18 +249,25 @@ func TestUnknownSettingRejected(t *testing.T) {
 		{"trusted_proxies": []string{"not-an-ip"}},
 		{"allowed_origins": []string{"javascript:alert(1)"}},
 		{"session_lifetime": "30d"},
+		{"session_lifetime": 3600000000000},
+		{"session_lifetime": "30m"},
+		{"password_min_length": 6},
+		{"lockout_window": "10s"},
+		{"command_confirm_timeout": "500ms"},
 	} {
 		if r := admin.do("PATCH", "/api/v1/admin/settings", body); r.status != 400 {
 			t.Errorf("%v: %d %s", body, r.status, r.raw)
 		}
 	}
-	r = admin.do("PATCH", "/api/v1/admin/settings", map[string]any{"trusted_proxies": []string{"10.0.0.0/8"}})
-	if r.status != 200 {
+	r = admin.do("PATCH", "/api/v1/admin/settings", map[string]any{"trusted_proxies": []string{"10.0.0.0/8"},
+		"session_lifetime": "48h"})
+	if r.status != 200 || r.body["settings"].(map[string]any)["session_lifetime"] != "48h" {
 		t.Fatalf("valid: %d %s", r.status, r.raw)
 	}
 	r = admin.do("GET", "/api/v1/admin/settings", nil)
 	s := r.body["settings"].(map[string]any)
-	if r.status != 200 || !slices.Equal(toStrings(s["trusted_proxies"]), []string{"10.0.0.0/8"}) || s["login_rate_per_minute"] == nil {
+	if r.status != 200 || !slices.Equal(toStrings(s["trusted_proxies"]), []string{"10.0.0.0/8"}) || s["login_rate_per_minute"] == nil ||
+		s["lockout_duration"] != "15m" {
 		t.Fatalf("settings: %s", r.raw)
 	}
 }
@@ -458,4 +465,30 @@ func TestAdminDeviceManagement(t *testing.T) {
 	}
 	must(admin.do("DELETE", "/api/v1/admin/devices/"+d1, nil), 204)
 	must(admin.do("DELETE", "/api/v1/admin/areas/"+area["id"].(string), nil), 204)
+}
+
+// TestPartialGroupUpdateAudited: a multi-step change failing part-way
+// audits what was applied.
+func TestPartialGroupUpdateAudited(t *testing.T) {
+	e := newEnv(t)
+	admin, adminID := e.signedIn("admin", true)
+	_, c := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight))
+	g, err := e.devices.CreateGroup(context.Background(), "Alt", "", "", []string{c["lamp.l"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := admin.do("PATCH", "/api/v1/admin/groups/"+g.ID, map[string]any{"name": "Neu", "member_ids": []string{}})
+	if r.status != 400 {
+		t.Fatalf("invalid members: %d %s", r.status, r.raw)
+	}
+	for _, en := range e.auditEntries() {
+		if en.Action == "group.update" && en.ActorID == adminID {
+			d := string(en.Details.(json.RawMessage))
+			if en.Result != "partial" || !strings.Contains(d, `"name":"Neu"`) || !strings.Contains(d, `"failed":"member_ids"`) {
+				t.Fatalf("partial entry %s %s", en.Result, d)
+			}
+			return
+		}
+	}
+	t.Fatal("partial group update not audited")
 }
