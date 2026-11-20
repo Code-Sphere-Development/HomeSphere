@@ -38,9 +38,13 @@ const (
 	// wsShutdownWait bounds how long closing all connections waits for
 	// their run loops to end.
 	wsShutdownWait = 5 * time.Second
-	wsSendQueue    = 256  // messages waiting for the writer
-	wsBacklog      = 256  // non-state messages waiting for a full queue
-	wsEventBuffer  = 1024 // bus events waiting for the connection
+	wsSendQueue    = 256 // messages waiting for the writer
+	wsBacklog      = 256 // non-state messages waiting for a full queue
+	// wsEventBuffer: bus events waiting for the connection. If it
+	// overflows, events are lost (the bus never blocks); the run loop
+	// notices that by the subscription's drop counter and resynchronizes
+	// (see resync).
+	wsEventBuffer = 1024
 	// wsHealthDebounce: a health change is summarized this much later, once
 	// for a burst of changes.
 	wsHealthDebounce = time.Second
@@ -187,6 +191,8 @@ type wsConn struct {
 	backlog   [][]byte          // non-state messages the queue could not take
 	fullSince time.Time
 	reeval    bool
+	dropped   uint64          // the subscription's drop count at the last resync
+	resyncing bool            // evaluate announces access_changed unconditionally
 	changed   map[string]bool // device IDs reported changed since the last evaluation
 	flush     *time.Timer
 	flushAt   time.Time
@@ -241,7 +247,7 @@ func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
 func (c *wsConn) run() {
 	ioCtx, ioStop := context.WithCancel(context.Background())
 	defer ioStop()
-	sub := c.s.deps.Bus.SubscribeWithStats(wsEventBuffer,
+	sub := c.s.deps.Bus.SubscribeWithStats(c.s.wsBuffer,
 		events.KindState, events.KindPolicyChanged, events.KindDeviceChanged, events.KindHealth)
 	defer sub.Cancel()
 
@@ -299,7 +305,13 @@ func (c *wsConn) loop(sub *events.Subscription) {
 				c.stop(websocket.StatusInternalError, "event subscription ended")
 				return
 			}
+			if c.s.wsEventHook != nil {
+				c.s.wsEventHook(ev)
+			}
 			c.handleEvent(ev)
+			if !c.resyncIfDropped(sub) {
+				return
+			}
 		case raw := <-c.inbound:
 			c.handleRequest(raw)
 		case <-c.flush.C:
@@ -319,11 +331,68 @@ func (c *wsConn) loop(sub *events.Subscription) {
 				return
 			}
 		case <-recheck.C:
-			if !c.credentialsValid() {
+			if !c.credentialsValid() || !c.resyncIfDropped(sub) {
 				return
 			}
 		}
 	}
+}
+
+// resyncIfDropped resynchronizes the connection if its subscription lost
+// events since the last check (see resync). It returns false if the
+// connection was closed.
+func (c *wsConn) resyncIfDropped(sub *events.Subscription) bool {
+	if sub.Dropped() == c.dropped {
+		return true
+	}
+	return c.resync(sub)
+}
+
+// resync recovers from lost bus events: a lost KindPolicyChanged would
+// leave the visible set stale (state of revoked capabilities would keep
+// flowing), a lost state the client's view outdated. The events still
+// buffered are older than what is read now and are discarded; access is
+// re-evaluated and access_changed is sent unconditionally (the client
+// reloads its devices, covering lost device_changed events); the current
+// state of every subscribed capability still visible is queued again. It
+// returns false if the connection was closed.
+func (c *wsConn) resync(sub *events.Subscription) bool {
+	for drained := false; !drained; {
+		select {
+		case _, ok := <-sub.C:
+			if !ok {
+				c.stop(websocket.StatusInternalError, "event subscription ended")
+				return false
+			}
+		default:
+			drained = true
+		}
+	}
+	c.dropped = sub.Dropped()
+	slog.Warn("api: websocket missed events, resynchronizing", "dropped_total", c.dropped)
+	c.resyncing = true
+	ok := c.evaluate(true) // groups are queued by evaluate
+	c.resyncing = false
+	if !ok {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for id := range c.subs {
+		v := c.visible[id]
+		if v.isGroup {
+			continue
+		}
+		st, err := c.s.deps.Devices.State(ctx, id)
+		if err != nil {
+			if !errors.Is(err, devices.ErrNotFound) {
+				slog.Error("api: websocket resync state failed", "err", err)
+			}
+			continue
+		}
+		c.queueState(devices.StateEvent{CapabilityID: id, DeviceID: v.deviceID, State: st})
+	}
+	return true
 }
 
 // readLoop passes inbound text messages to the run loop.
@@ -478,7 +547,7 @@ func (c *wsConn) evaluate(notify bool) bool {
 		}
 	}
 	if notify {
-		if accessChanged {
+		if accessChanged || c.resyncing {
 			c.sendControl(encode(map[string]string{"type": "access_changed"}))
 		}
 		devicesAfter := c.visibleDevices()
