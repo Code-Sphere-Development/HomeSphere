@@ -41,12 +41,21 @@ const ELEMENT_RE = /^[a-z][a-z0-9._]*-[a-z0-9._-]*$/;
  */
 export function pageScript(pluginId: string, page: PluginPage): string | null {
   const prefix = `${API_BASE}/plugins/${encodeURIComponent(pluginId)}/assets/`;
-  const url = page.script_url;
-  // No dot segments, also not percent-encoded (%2e / %2E), no empty segments.
-  if (!url.startsWith(prefix) || url.includes('..') || /%2e/i.test(url) || url.includes('//', 1) || !url.endsWith('.js'))
+  const raw = page.script_url;
+  // Nothing the URL parser could reinterpret: whitespace, control chars,
+  // backslashes and percent escapes (no %2e dot segments).
+  if (typeof raw !== 'string' || /[\s\x00-\x1f\x7f\\%]/.test(raw)) return null;
+  let u: URL;
+  try {
+    u = new URL(raw, location.origin);
+  } catch {
     return null;
+  }
+  if (u.origin !== location.origin || u.search || u.hash) return null;
+  if (!u.pathname.startsWith(prefix) || !u.pathname.endsWith('.js')) return null;
+  if (u.pathname.slice(prefix.length).split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) return null;
   if (!ELEMENT_RE.test(page.element)) return null;
-  return url;
+  return u.pathname;
 }
 
 /** The API plugin pages get: window.smarthome (frozen, not replaceable). */
