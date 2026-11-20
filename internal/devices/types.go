@@ -1,0 +1,127 @@
+// Package devices is the device registry: areas, devices, capabilities, their
+// state and the user-facing views. All device access goes through Registry,
+// which asks policy.Engine for every decision.
+package devices
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+
+	"smarthome/internal/policy"
+)
+
+// Errors returned by Registry.
+var (
+	ErrNotFound = errors.New("devices: not found")
+	ErrInvalid  = errors.New("devices: invalid")
+)
+
+// Availability says whether a capability can currently be reached. It is
+// never part of the reported value: an unavailable capability keeps its last
+// reported value and is not "off".
+type Availability string
+
+// Availability values.
+const (
+	AvailAvailable   Availability = "available"
+	AvailUnavailable Availability = "unavailable"
+	AvailUnknown     Availability = "unknown"
+)
+
+// CapState is the state of one capability. Pending is true while a desired
+// state is set that the device has not yet reported back.
+type CapState struct {
+	Availability Availability
+	Reported     json.RawMessage
+	ReportedAt   *time.Time
+	Desired      json.RawMessage
+	DesiredAt    *time.Time
+	Pending      bool
+}
+
+// StateEvent is the payload of events.KindState.
+type StateEvent struct {
+	CapabilityID string
+	DeviceID     string
+	State        CapState
+}
+
+// Area groups devices (a room).
+type Area struct {
+	ID       string
+	Name     string
+	Position int
+}
+
+// AreaPatch changes an area; nil fields stay as they are.
+type AreaPatch struct {
+	Name     *string
+	Position *int
+}
+
+// Device is a physical or virtual device. AreaID is empty without an area.
+type Device struct {
+	ID, Name, AreaID        string
+	Manufacturer, Model     string
+	Category                string
+	IsGroup, AreaFromImport bool
+	CreatedAt               time.Time
+}
+
+// DevicePatch changes a device; nil fields stay as they are. AreaID points to
+// "" to remove the area. Setting the area manually clears AreaFromImport.
+type DevicePatch struct {
+	Name     *string
+	AreaID   *string
+	Category *string
+}
+
+// Capability is one controllable or observable aspect of a device.
+type Capability struct {
+	ID, DeviceID, Key, Name string
+	Type                    CapType
+	DisplayOverride         string
+	SecurityRelevant        bool
+	ConfirmsState           bool
+	RequirePIN              bool
+	ExpectedOffline         bool
+	OfflineWindows          json.RawMessage // JSON array
+	StaleAfter              *time.Duration
+	Attributes              json.RawMessage // JSON object
+	Position                int
+}
+
+// CapabilityPatch changes a capability; nil fields stay as they are.
+// StaleAfter of 0 removes the threshold. OfflineWindows must be a JSON array.
+type CapabilityPatch struct {
+	Name             *string
+	DisplayOverride  *string
+	RequirePIN       *bool
+	ExpectedOffline  *bool
+	OfflineWindows   json.RawMessage
+	StaleAfter       *time.Duration
+	SecurityRelevant *bool
+}
+
+// DeviceDetail is the administrator's view of a device with all capabilities.
+type DeviceDetail struct {
+	Device
+	Capabilities []Capability
+}
+
+// CapabilityView is a capability as one actor sees it.
+type CapabilityView struct {
+	Capability
+	Level       policy.Level
+	State       CapState
+	DisplayType DisplayType
+}
+
+// DeviceView is a device as one actor sees it: only capabilities with at
+// least policy.LevelView. Area is nil for devices without an area.
+type DeviceView struct {
+	Device
+	Area         *Area
+	Capabilities []CapabilityView
+}

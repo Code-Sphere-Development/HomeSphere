@@ -36,6 +36,7 @@ func TestResolve(t *testing.T) {
 	}{
 		{"kein grant", sub, nil, C1, LevelNone},
 		{"admin", admin, nil, C1, LevelControl},
+		{"disabled admin → none", Subject{UserID: "adm", IsAdmin: true, Disabled: true}, nil, C1, LevelNone},
 		{"all view", sub, []Grant{role(R1, TargetAll, "", LevelView)}, C1, LevelView},
 		{"raum control schlägt all view", sub, []Grant{role(R1, TargetAll, "", LevelView), role(R1, TargetArea, A, LevelControl)}, C1, LevelControl},
 		{"gerät none schlägt raum control", sub, []Grant{role(R1, TargetArea, A, LevelControl), role(R1, TargetDevice, D, LevelNone)}, C1, LevelNone},

@@ -24,11 +24,15 @@ func (g Grant) forSubject(s Subject) bool {
 	return false
 }
 
-// Resolve computes the effective level of s on c. It is pure. The most
+// Resolve computes the effective level of s on c. It is pure. A disabled
+// subject always gets LevelNone. The most
 // specific matching tier (capability, device, area, all) decides; inside a
 // tier user grants win over role grants, and among role grants the highest
 // level wins. No matching grant means LevelNone.
 func Resolve(s Subject, c CapRef, grants []Grant, now time.Time) Level {
+	if s.Disabled {
+		return LevelNone
+	}
 	if s.IsAdmin {
 		return LevelControl
 	}
