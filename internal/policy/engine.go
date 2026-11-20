@@ -23,6 +23,10 @@ type Engine struct {
 	users UserLookup
 	clock func() time.Time
 	bus   *events.Bus
+	// sub receives KindPolicyChanged from the moment the engine is
+	// created (nil without a bus), so nothing published before Run's
+	// goroutine is scheduled is lost; Run consumes and cancels it.
+	sub *events.Subscription
 
 	busGen atomic.Uint64
 
@@ -37,19 +41,26 @@ func NewEngine(store *Store, users UserLookup, clock func() time.Time) *Engine {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Engine{store: store, users: users, clock: clock, bus: store.bus}
+	e := &Engine{store: store, users: users, clock: clock, bus: store.bus}
+	if e.bus != nil {
+		// A dropped event is harmless: any consumed one invalidates the
+		// cache, and a full buffer means events are still pending.
+		e.sub = e.bus.SubscribeWithStats(16, events.KindPolicyChanged)
+	}
+	return e
 }
 
-// Run subscribes to KindPolicyChanged and invalidates the cache until ctx is
-// done. It must be running for changes made outside the Store (such as user
-// or role deletion cascades) to be noticed. It blocks; call it in its own
-// goroutine.
+// Run invalidates the cache on every KindPolicyChanged published since the
+// engine was created, until ctx is done; then it cancels the subscription.
+// It must be running for changes made outside the Store (such as user or
+// role deletion cascades) to be noticed. It blocks; call it in its own
+// goroutine, at most once.
 func (e *Engine) Run(ctx context.Context) {
-	if e.bus == nil {
+	if e.sub == nil {
 		<-ctx.Done()
 		return
 	}
-	sub := e.bus.SubscribeWithStats(16, events.KindPolicyChanged)
+	sub := e.sub
 	defer sub.Cancel()
 	for {
 		select {
