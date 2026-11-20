@@ -310,6 +310,9 @@ func (a *App) Run(ctx context.Context) (err error) {
 		}
 	}
 	defer ln.Close() // no-op after Shutdown closed it
+	// Off the request path: the first unknown-user sign-in must not pay
+	// the timing dummy's one-time cost (a timing signal).
+	go identity.WarmTimingDummy()
 
 	engCtx, stopEngine := context.WithCancel(context.Background())
 	var engWG sync.WaitGroup
