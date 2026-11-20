@@ -226,6 +226,15 @@ func importConfig(args []string) error {
 	if err != nil {
 		return err
 	}
+	if !dryRun {
+		// Applying while the server runs would bypass its caches and
+		// events; a dry run only reads.
+		release, err := acquireServeLock(layout)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	changes, err := app.Import(context.Background(), layout, o.pluginDirs, o.arg, dryRun)
 	if err != nil {
 		return err
@@ -281,6 +290,13 @@ func serve(args []string) error {
 	if err := hardenCoreDir(layout); err != nil {
 		return err
 	}
+	// Held until serve returns (and by the kernel until the process ends):
+	// "smarthome import" refuses to apply changes meanwhile.
+	release, err := acquireServeLock(layout)
+	if err != nil {
+		return err
+	}
+	defer release()
 	a, err := app.New(app.Config{Layout: layout, Listen: *listen, PluginDirs: dirs, Dev: *dev, Launcher: pl.launcher})
 	if err != nil {
 		return err
