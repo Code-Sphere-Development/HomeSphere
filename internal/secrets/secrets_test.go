@@ -77,3 +77,24 @@ func TestSecretsRejectsTampered(t *testing.T) {
 		t.Fatal("expected error for bad version")
 	}
 }
+
+func TestReadKeyFile(t *testing.T) {
+	_, p := newBox(t)
+	key, err := ReadKeyFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(p)
+	if !bytes.Equal(key, raw) || len(key) != keySize {
+		t.Fatal("key differs from the key file")
+	}
+	if _, err := ReadKeyFile(filepath.Join(t.TempDir(), "missing.key")); err == nil {
+		t.Fatal("missing key file accepted")
+	}
+	if err := os.Chmod(p, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadKeyFile(p); err == nil {
+		t.Fatal("world-readable key file accepted")
+	}
+}

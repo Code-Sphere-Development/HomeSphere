@@ -17,6 +17,7 @@ import (
 
 	"smarthome/internal/api"
 	"smarthome/internal/audit"
+	"smarthome/internal/backup"
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
@@ -33,6 +34,27 @@ import (
 
 // shutdownTimeout bounds the graceful end of open HTTP requests.
 const shutdownTimeout = 10 * time.Second
+
+// ErrRestart is returned by Run after a restore was staged: the process
+// should end with backup.ExitRestart, so that it is started again and
+// applies the restore.
+var ErrRestart = errors.New("app: restart requested")
+
+// settingsRegistrars declare every package's settings.
+var settingsRegistrars = []func(*settings.Service){
+	api.RegisterSettings, identity.RegisterSettings, audit.RegisterSettings,
+	devices.RegisterSettings, plugins.RegisterSettings, history.RegisterSettings,
+	backup.RegisterSettings,
+}
+
+// newSettings returns the settings registry of db with all keys declared.
+func newSettings(db *store.DB) *settings.Service {
+	st := settings.New(db)
+	for _, register := range settingsRegistrars {
+		register(st)
+	}
+	return st
+}
 
 // Config configures an App.
 type Config struct {
@@ -68,10 +90,12 @@ type App struct {
 	history    *history.Writer
 	host       *plugins.Host
 	health     *health.Service
+	backup     *backup.Service
 	api        *api.Server
 	handler    http.Handler
 
 	shutdownHooks []func() // see OnShutdown
+	restart       chan struct{}
 
 	closeOnce sync.Once
 	closeErr  error
@@ -79,8 +103,9 @@ type App struct {
 	beforeClose func()
 }
 
-// New opens the store (migrating it) and the secret key below cfg.Layout
-// and wires all services. Nothing runs until Run.
+// New applies a staged restore (backup.ApplyPendingRestore), opens the
+// store (migrating it) and the secret key below cfg.Layout and wires all
+// services. Nothing runs until Run.
 func New(cfg Config) (*App, error) {
 	if cfg.Launcher == nil {
 		return nil, errors.New("app: launcher required")
@@ -88,6 +113,12 @@ func New(cfg Config) (*App, error) {
 	l := cfg.Layout
 	if err := os.MkdirAll(l.Core(), 0o700); err != nil {
 		return nil, fmt.Errorf("app: core directory: %w", err)
+	}
+	// Before the store is opened; the migrations then update the
+	// restored database.
+	restored, err := backup.ApplyPendingRestore(l, time.Now())
+	if err != nil {
+		return nil, err
 	}
 	db, err := store.Open(l.DB())
 	if err != nil {
@@ -103,13 +134,17 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 
-	a := &App{cfg: cfg, db: db, bus: events.New()}
-	a.settings = settings.New(db)
-	for _, register := range []func(*settings.Service){
-		api.RegisterSettings, identity.RegisterSettings, audit.RegisterSettings,
-		devices.RegisterSettings, plugins.RegisterSettings, history.RegisterSettings,
-	} {
-		register(a.settings)
+	a := &App{cfg: cfg, db: db, bus: events.New(), restart: make(chan struct{}, 1)}
+	a.settings = newSettings(db)
+	a.backup = backup.New(backup.Config{DB: db, Layout: l, Settings: a.settings, OnImported: a.afterImport})
+	// A database restored from another installation without its key:
+	// the core runs, the sealed secrets are reported (not fatal).
+	if n, err := backup.CheckSecrets(context.Background(), db, box); err != nil {
+		slog.Error("app: check secrets", "err", err)
+	} else if n > 0 {
+		slog.Warn("app: sealed secrets cannot be opened with the secret key (restored from another installation without its recovery key?)",
+			"count", n, "key", l.SecretKey())
+		a.backup.SetSecretsUnreadable(n)
 	}
 	a.identity = identity.NewService(db, a.bus)
 	a.identity.UseSettings(a.settings)
@@ -124,6 +159,13 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("app: default dashboards: %w", err)
 	}
 	a.audit = audit.New(db)
+	if restored {
+		e := audit.AdminEntry(audit.Actor{Kind: "system", Name: "smarthome"}, "backup.restore_applied", "backup", "", "",
+			map[string]any{})
+		if err := a.audit.Record(context.Background(), e); err != nil {
+			slog.Error("app: audit restore", "err", err)
+		}
+	}
 	a.history = history.NewWriter(db, a.bus, history.Config{Settings: a.settings})
 	a.audit.UseSettings(a.settings)
 	a.host = plugins.NewHost(plugins.HostConfig{
@@ -134,7 +176,7 @@ func New(cfg Config) (*App, error) {
 		DB:         db,
 		Settings:   a.settings,
 	}, a.devices, box, a.bus, cfg.Launcher)
-	// Health only reads; Task 18 passes the backup package as Backup.
+	// Health only reads.
 	a.health = health.New(health.Config{
 		DB:           db,
 		Devices:      a.devices,
@@ -142,6 +184,8 @@ func New(cfg Config) (*App, error) {
 		Plugins:      a.host,
 		Admins:       a.identity,
 		Audit:        a.audit,
+		Backup:       a.backup,
+		Extra:        []health.ProblemSource{a.backup},
 		DataDir:      l.Root,
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
@@ -171,6 +215,8 @@ func New(cfg Config) (*App, error) {
 		Tokens:     policy.NewIdentityTokens(a.identity),
 		Health:     a.health,
 		Metrics:    health.MetricsHandler(a.health, a.bus.DroppedTotal),
+		Backup:     a.backup,
+		Restart:    a.requestRestart,
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
@@ -208,6 +254,31 @@ func (a *App) actorName(ctx context.Context, act policy.Actor) string {
 	return u.DisplayName
 }
 
+// afterImport reloads what caches imported configuration: settings, the
+// policy engine (users, roles, grants), device views and the plugins whose
+// enabled flag or configuration changed.
+func (a *App) afterImport(ctx context.Context, changes []backup.Change) {
+	a.settings.Reload()
+	a.grants.NotifyChanged()
+	a.bus.Publish(events.Event{Kind: events.KindDeviceChanged, Payload: "import"})
+	for _, c := range changes {
+		if c.Kind != "plugin" || c.Action == backup.ActionUnchanged {
+			continue
+		}
+		if err := a.host.ReloadStored(ctx, c.ID); err != nil {
+			slog.Error("app: apply imported plugin configuration", "plugin", c.ID, "err", err)
+		}
+	}
+}
+
+// requestRestart ends Run with ErrRestart (after a restore was staged).
+func (a *App) requestRestart() {
+	select {
+	case a.restart <- struct{}{}:
+	default:
+	}
+}
+
 // OnShutdown registers fn to be called when the HTTP server begins to shut
 // down, for connections http.Server.Shutdown does not track (hijacked
 // ones such as WebSockets, Task 14): fn should tell them to close. Call it
@@ -218,9 +289,10 @@ func (a *App) OnShutdown(fn func()) { a.shutdownHooks = append(a.shutdownHooks, 
 func (a *App) Handler() http.Handler { return a.handler }
 
 // Run starts the policy engine, the history writer, the health checks, the
-// plugin host and the HTTP server and blocks until ctx is done or the
-// server fails. It then shuts down in reverse order – HTTP, plugin host,
-// health checks, history writer, engine – and closes the store.
+// backup schedule, the plugin host and the HTTP server and blocks until
+// ctx is done, the server fails or a restart is requested (ErrRestart).
+// It then shuts down in reverse order – HTTP, plugin host, backup
+// schedule, health checks, history writer, engine – and closes the store.
 func (a *App) Run(ctx context.Context) (err error) {
 	defer func() {
 		if cerr := a.Close(); err == nil {
@@ -264,6 +336,15 @@ func (a *App) Run(ctx context.Context) (err error) {
 		healthWG.Wait()
 	}()
 
+	// Scheduled backups use the store: they end before it is closed.
+	backupCtx, stopBackup := context.WithCancel(context.Background())
+	var backupWG sync.WaitGroup
+	backupWG.Go(func() { a.backup.Run(backupCtx) })
+	defer func() {
+		stopBackup()
+		backupWG.Wait()
+	}()
+
 	// The host's lifetime is ended by Stop below, not by ctx: plugins must
 	// outlive the HTTP server during shutdown.
 	if err := a.host.Start(context.Background()); err != nil {
@@ -287,10 +368,16 @@ func (a *App) Run(ctx context.Context) (err error) {
 	go func() { serveErr <- srv.Serve(ln) }()
 	slog.Info("listening", "addr", ln.Addr().String(), "dev", a.cfg.Dev, "plugin_isolation", a.host.IsolationEnabled())
 
+	restart := false
 	select {
 	case err := <-serveErr:
 		return fmt.Errorf("app: http server: %w", err)
 	case <-ctx.Done():
+	case <-a.restart:
+		// The response that staged the restore is sent: Shutdown waits for
+		// it.
+		slog.Info("restore staged, shutting down to apply it", "exit_code", backup.ExitRestart)
+		restart = true
 	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
@@ -301,6 +388,9 @@ func (a *App) Run(ctx context.Context) (err error) {
 		if !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("app: http shutdown: %w", err)
 		}
+	}
+	if restart {
+		return ErrRestart
 	}
 	return nil
 }

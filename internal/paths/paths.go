@@ -7,6 +7,7 @@
 //	<data>/core/smarthome.db*      core 0600
 //	<data>/core/secret.key         core 0600
 //	<data>/core/backups/           core 0700
+//	<data>/core/restore-pending.db core 0600: a restore applied at the next start
 //	<data>/run/                    root 0711
 //	<data>/run/plugins/            core 0711: the core's plugin sockets
 //	<data>/run/plugins/<id>.sock   plugin 0600
@@ -41,6 +42,10 @@ func (l Layout) SecretKey() string { return filepath.Join(l.Core(), "secret.key"
 
 // Backups holds the backups.
 func (l Layout) Backups() string { return filepath.Join(l.Core(), "backups") }
+
+// RestorePending is a database staged for restore: the core replaces DB
+// with it at its next start (internal/backup).
+func (l Layout) RestorePending() string { return filepath.Join(l.Core(), "restore-pending.db") }
 
 // Run holds runtime files (root-owned with isolation).
 func (l Layout) Run() string { return filepath.Join(l.Root, "run") }

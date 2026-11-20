@@ -58,6 +58,21 @@ func LoadOrCreate(path string) (*Box, error) {
 	return boxFromKey(path, key)
 }
 
+// ReadKeyFile returns the key of the key file at path, checked like
+// LoadOrCreate does (it never creates one). It is the recovery key an
+// administrator keeps to read sealed secrets of a restored database on
+// another installation; never log it.
+func ReadKeyFile(path string) ([]byte, error) {
+	key, err := readKey(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(key) != keySize {
+		return nil, fmt.Errorf("secrets: key file %s has %d bytes, want %d", path, len(key), keySize)
+	}
+	return key, nil
+}
+
 // readKey checks the key file (see LoadOrCreate) and reads it without
 // following a symlink. A missing file yields an error wrapping
 // os.ErrNotExist.

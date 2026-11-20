@@ -52,6 +52,8 @@ type Config struct {
 	Admins  AdminSource
 	Audit   ActionCounter
 	Backup  BackupInfo
+	// Extra are further sources of problems (see ProblemSource).
+	Extra []ProblemSource
 	// Resources measures disk (of DataDir) and memory.
 	Resources Resources
 	DataDir   string
@@ -280,6 +282,9 @@ func (s *Service) Check(ctx context.Context) error {
 
 	pin, snapPlugins, resources := s.platformInput(ctx, now, caps)
 	problems := append(dres.problems, checkPlatform(pin)...)
+	for _, src := range s.cfg.Extra {
+		problems = append(problems, src.Problems(ctx)...)
+	}
 	for i := range problems {
 		if problems[i].Since.IsZero() {
 			problems[i].Since = first(problems[i].key())

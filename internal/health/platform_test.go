@@ -315,3 +315,32 @@ func TestSortProblems(t *testing.T) {
 		t.Fatal("status")
 	}
 }
+
+type extraSource struct {
+	mu sync.Mutex
+	ps []Problem
+}
+
+func (e *extraSource) Problems(context.Context) []Problem {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]Problem(nil), e.ps...)
+}
+
+// TestExtraProblemSources: problems of further sources (the backup
+// package) are part of the check, with a first-seen Since.
+func TestExtraProblemSources(t *testing.T) {
+	f := newFixture(t)
+	extra := &extraSource{ps: []Problem{{Kind: KindSecretsUnreadable, Severity: SeverityProblem, Detail: map[string]any{"count": 2}}}}
+	f.svc.cfg.Extra = []ProblemSource{extra}
+	p, ok := find(f.check(), KindSecretsUnreadable, "")
+	if !ok || p.Severity != SeverityProblem || !p.Since.Equal(t0) {
+		t.Fatalf("%v %+v", ok, p)
+	}
+	extra.mu.Lock()
+	extra.ps = nil
+	extra.mu.Unlock()
+	if _, ok := find(f.check(), KindSecretsUnreadable, ""); ok {
+		t.Fatal("resolved problem still reported")
+	}
+}

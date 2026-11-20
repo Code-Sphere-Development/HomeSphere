@@ -22,6 +22,10 @@ const (
 	KindPluginIsolationDisabled = "plugin_isolation_disabled"
 	KindInsecureExternalAccess  = "insecure_external_access"
 	KindManyFailedLogins        = "many_failed_logins"
+	// Raised by the backup package (Config.Extra).
+	KindBackupFailed       = "backup_failed"
+	KindBackupTargetFailed = "backup_target_failed"
+	KindSecretsUnreadable  = "secrets_unreadable"
 )
 
 // BridgePluginID is the Home Assistant bridge plugin: when it runs but all
@@ -59,6 +63,13 @@ type NoBackupInfo struct{}
 
 // LastBackup implements BackupInfo.
 func (NoBackupInfo) LastBackup(context.Context) (time.Time, bool) { return time.Time{}, false }
+
+// ProblemSource reports problems a component knows about itself (the
+// backup package: failed backups, secrets the key cannot open). A Since
+// left zero is filled in like for the service's own problems.
+type ProblemSource interface {
+	Problems(ctx context.Context) []Problem
+}
 
 // AdminSource lists administrators without a second factor
 // (*identity.Service).

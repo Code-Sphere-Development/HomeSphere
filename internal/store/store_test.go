@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -137,5 +138,59 @@ func TestTxRollsBackOnPanic(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCheckSchema(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t)
+	if err := CheckSchema(ctx, db); err == nil {
+		t.Fatal("database without schema_migrations accepted")
+	}
+	if _, err := db.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSchema(ctx, db); !errors.Is(err, ErrSchemaOutdated) {
+		t.Fatalf("empty: %v", err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSchema(ctx, db); err != nil {
+		t.Fatalf("current: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO schema_migrations VALUES ('9999_future.sql', '')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSchema(ctx, db); !errors.Is(err, ErrSchemaNewer) {
+		t.Fatalf("newer: %v", err)
+	}
+}
+
+func TestOpenReadOnlyWritesNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ro.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	ro, err := OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	if err := CheckSchema(context.Background(), ro); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ro.Exec(`INSERT INTO settings VALUES ('k', '1')`); err == nil {
+		t.Fatal("write through a read-only handle succeeded")
+	}
+	for _, p := range []string{path + "-wal", path + "-shm"} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s created: %v", p, err)
+		}
 	}
 }

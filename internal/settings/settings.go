@@ -207,17 +207,43 @@ func (s *Service) GetRaw(ctx context.Context, key string) (json.RawMessage, erro
 	if err != nil {
 		return nil, err
 	}
+	return s.InputValue(key, v)
+}
+
+// StoredValue checks raw (see Check) and returns it in the form it is
+// stored in the settings table (durations as nanoseconds). For writing a
+// value in a transaction of one's own (configuration import); call Reload
+// after committing it.
+func (s *Service) StoredValue(key string, raw json.RawMessage) (json.RawMessage, error) {
+	return s.decode(key, raw)
+}
+
+// InputValue converts a value as stored in the settings table into the
+// form SetJSON takes and GetRaw returns (durations as Go duration
+// strings).
+func (s *Service) InputValue(key string, stored json.RawMessage) (json.RawMessage, error) {
 	s.mu.RLock()
-	typ := s.defs[key].typ
+	d, known := s.defs[key]
 	s.mu.RUnlock()
-	if typ != durationType {
-		return v, nil
+	if !known {
+		return nil, fmt.Errorf("%w: %s", ErrUnknownKey, key)
 	}
-	var d time.Duration
-	if err := json.Unmarshal(v, &d); err != nil {
+	if d.typ != durationType {
+		return stored, nil
+	}
+	var dur time.Duration
+	if err := json.Unmarshal(stored, &dur); err != nil {
 		return nil, fmt.Errorf("settings: decode %q: %w", key, err)
 	}
-	return json.Marshal(FormatDuration(d))
+	return json.Marshal(FormatDuration(dur))
+}
+
+// Reload forgets the cached values, so the next read loads them from the
+// database (after values were written there directly).
+func (s *Service) Reload() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.cache)
 }
 
 // raw returns the stored value for key, falling back to the default.
