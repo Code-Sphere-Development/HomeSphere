@@ -62,12 +62,15 @@ type App struct {
 	devices  *devices.Registry
 	audit    *audit.Log
 	host     *plugins.Host
+	api      *api.Server
 	handler  http.Handler
 
 	shutdownHooks []func() // see OnShutdown
 
 	closeOnce sync.Once
 	closeErr  error
+	// beforeClose, if set, runs right before the store is closed (tests).
+	beforeClose func()
 }
 
 // New opens the store (migrating it) and the secret key below cfg.Layout
@@ -139,10 +142,7 @@ func New(cfg Config) (*App, error) {
 		Plugins:  a.host,
 		Tokens:   policy.NewIdentityTokens(a.identity),
 	})
-	a.handler = srv
-	// WebSockets are hijacked connections http.Server.Shutdown does not
-	// close: tell them to go away (1001).
-	a.OnShutdown(srv.CloseWebSockets)
+	a.handler, a.api = srv, srv
 	return a, nil
 }
 
@@ -218,11 +218,19 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.host.Stop()
+	// WebSockets are hijacked connections http.Server.Shutdown neither
+	// tracks nor closes: once HTTP is shut down (this defer runs before
+	// host.Stop and Close), close them with 1001 and wait for their run
+	// loops, which use the store.
+	defer a.api.CloseWebSockets()
 
 	srv := &http.Server{Handler: a.handler, ReadHeaderTimeout: 10 * time.Second}
 	for _, fn := range a.shutdownHooks {
 		srv.RegisterOnShutdown(fn)
 	}
+	// Tell open WebSockets to go away as soon as shutdown begins (the
+	// deferred call above waits for them).
+	srv.RegisterOnShutdown(a.api.CloseWebSockets)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 	slog.Info("listening", "addr", ln.Addr().String(), "dev", a.cfg.Dev, "plugin_isolation", a.host.IsolationEnabled())
@@ -247,6 +255,11 @@ func (a *App) Run(ctx context.Context) (err error) {
 
 // Close closes the store. Run calls it on return; it is idempotent.
 func (a *App) Close() error {
-	a.closeOnce.Do(func() { a.closeErr = a.db.Close() })
+	a.closeOnce.Do(func() {
+		if a.beforeClose != nil {
+			a.beforeClose()
+		}
+		a.closeErr = a.db.Close()
+	})
 	return a.closeErr
 }

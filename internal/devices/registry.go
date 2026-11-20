@@ -316,7 +316,8 @@ func staleVal(d *time.Duration) any {
 // (position, name; devices without area last), then device name, then
 // capability position and name. A group capability's level is the highest
 // level the actor has on any of its members (there are no group grants), so
-// a group is visible exactly if at least one member is.
+// a group is visible exactly if at least one member is; its state (on,
+// counts, availability) is derived over the visible members only.
 func (r *Registry) ListVisible(ctx context.Context, a policy.Actor) ([]DeviceView, error) {
 	level, err := r.engine.Evaluator(ctx, a)
 	if err != nil {
@@ -366,11 +367,19 @@ func (r *Registry) ListVisible(ctx context.Context, a policy.Actor) ([]DeviceVie
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	// Groups are shown with the state derived over the members the actor
+	// can see, so hidden members leave no trace in counts or availability.
+	states := make(map[string]CapState, len(all))
+	for _, cr := range all {
+		states[cr.view.ID] = cr.view.State
+	}
+	memo := map[string]groupVis{}
 	caps := map[string][]CapabilityView{}
 	for _, cr := range all {
 		v := cr.view
 		if cr.dev.IsGroup {
 			v.Level = groupLevel(v.ID, members, levels)
+			v.State, _ = visibleState(v.ID, members, levels, states, memo)
 		} else {
 			v.Level = levels[v.ID]
 		}

@@ -214,8 +214,8 @@ func (s *server) command(w http.ResponseWriter, r *http.Request) {
 	if skipped == nil {
 		skipped = []string{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"pending": res.Pending, "skipped": skipped,
-		"skipped_hidden": res.SkippedHidden})
+	// Members the actor cannot see are not mentioned, not even counted.
+	writeJSON(w, http.StatusOK, map[string]any{"pending": res.Pending, "skipped": skipped})
 }
 
 // commandError answers a failed command.
@@ -239,8 +239,9 @@ func (s *server) commandError(w http.ResponseWriter, r *http.Request, err error)
 	}
 }
 
-// pluginCodeRe is the form a plugin's error code must have to be passed on.
-var pluginCodeRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+// pluginCodeRe is the form a plugin's error code must have to be passed on
+// (as plugin_<code>, so a plugin cannot pose as the core).
+var pluginCodeRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,55}$`)
 
 // pluginError answers errors of a plugin request; it reports whether err
 // was one. The message a plugin wrote is shown to administrators only;
@@ -249,9 +250,9 @@ func (s *server) pluginError(w http.ResponseWriter, r *http.Request, err error) 
 	var pe *plugins.PluginError
 	switch {
 	case errors.As(err, &pe):
-		code := pe.Code
-		if !pluginCodeRe.MatchString(code) {
-			code = CodePluginError
+		code := CodePluginError
+		if pluginCodeRe.MatchString(pe.Code) && pe.Code != "error" {
+			code = "plugin_" + pe.Code
 		}
 		msg := "the plugin refused the request"
 		if a := authFrom(r.Context()); a != nil && a.actor.Kind == policy.ActorUser && a.user.IsAdmin && pe.Message != "" {

@@ -1,12 +1,20 @@
 package app
 
 import (
+	"context"
+	"net"
+	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
+
+	"smarthome/internal/paths"
+	"smarthome/internal/plugins"
 )
 
 const guestPassword = "korrekt-pferd-batterie"
@@ -157,5 +165,61 @@ func TestPINLockoutThroughCommandAPI(t *testing.T) {
 	}
 	if st, body := cmd("4711"); st != 423 || errCode(body) != "account_locked" {
 		t.Fatalf("after 5 wrong PINs: %d %v, want 423 account_locked", st, body)
+	}
+}
+
+// TestShutdownClosesWebSockets: stopping the app closes open WebSockets
+// with 1001 and waits for their run loops before the store is closed.
+func TestShutdownClosesWebSockets(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(Config{Layout: paths.New(shortTempDir(t)), Listener: ln, PluginDirs: []string{pluginDir},
+		Launcher: plugins.ExecLauncher{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openAtClose := -1
+	a.beforeClose = func() { openAtClose = a.api.OpenWebSockets() }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	base := "http://" + ln.Addr().String()
+	admin := signInAdmin(t, base)
+
+	dctx, dcancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer dcancel()
+	conn, _, err := websocket.Dial(dctx, "ws"+strings.TrimPrefix(base, "http")+"/api/v1/ws",
+		&websocket.DialOptions{HTTPClient: admin.c, HTTPHeader: http.Header{"Origin": {base}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if err := conn.Write(dctx, websocket.MessageText, []byte(`{"id":1,"type":"subscribe","capability_ids":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := conn.Read(dctx); err != nil {
+		t.Fatalf("ack: %v", err)
+	}
+
+	cancel()
+	rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer rcancel()
+	_, _, err = conn.Read(rctx)
+	if websocket.CloseStatus(err) != websocket.StatusGoingAway {
+		t.Fatalf("close status %v (%v), want 1001", websocket.CloseStatus(err), err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("app did not stop")
+	}
+	if openAtClose != 0 {
+		t.Fatalf("%d WebSocket handlers still running when the store was closed", openAtClose)
 	}
 }

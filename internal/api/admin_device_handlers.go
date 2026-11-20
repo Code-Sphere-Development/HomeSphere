@@ -605,27 +605,39 @@ func (s *server) adminPatchGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var p devices.DevicePatch
-	changes := map[string]any{}
 	if req.Name != nil {
 		name, ok := checkName(*req.Name, maxDeviceNameLen)
 		if !ok {
 			invalidInput(w, "invalid name")
 			return
 		}
-		p.Name, changes["name"] = &name, name
+		p.Name = &name
 	}
 	if req.AreaID.Set {
-		p.AreaID, changes["area_id"] = &req.AreaID.Val, req.AreaID.Val
+		p.AreaID = &req.AreaID.Val
+	}
+	// Up to three steps (device, members, display); a later one failing
+	// leaves the earlier applied, which is audited as partial.
+	changes := map[string]any{}
+	fail := func(step string, err error) {
+		s.recordPartial(r, "group.update", "device", g.ID, g.Name, changes, step)
+		deviceError(w, r, err)
 	}
 	if p.Name != nil || p.AreaID != nil {
 		if err := s.deps.Devices.UpdateDevice(ctx, g.ID, p); err != nil {
-			deviceError(w, r, err)
+			fail("device", err)
 			return
+		}
+		if p.Name != nil {
+			changes["name"] = *p.Name
+		}
+		if p.AreaID != nil {
+			changes["area_id"] = *p.AreaID
 		}
 	}
 	if req.MemberIDs != nil {
 		if err := s.deps.Devices.UpdateGroupMembers(ctx, g.ID, *req.MemberIDs); err != nil {
-			deviceError(w, r, err)
+			fail("member_ids", err)
 			return
 		}
 		changes["member_ids"] = *req.MemberIDs
@@ -633,7 +645,7 @@ func (s *server) adminPatchGroup(w http.ResponseWriter, r *http.Request) {
 	if req.DisplayType != nil && len(g.Capabilities) > 0 {
 		if err := s.deps.Devices.UpdateCapability(ctx, g.Capabilities[0].ID,
 			devices.CapabilityPatch{DisplayOverride: req.DisplayType}); err != nil {
-			deviceError(w, r, err)
+			fail("display_type", err)
 			return
 		}
 		changes["display_type"] = *req.DisplayType

@@ -38,8 +38,8 @@ const (
 
 // RegisterSettings declares the settings of the plugins package.
 func RegisterSettings(s *settings.Service) {
-	s.Register(SettingCommandTimeout, defaultCommandTimeout, settings.Positive)
-	s.Register(SettingStartTimeout, defaultStartTimeout, settings.Positive)
+	s.Register(SettingCommandTimeout, defaultCommandTimeout, settings.MinDuration(time.Second))
+	s.Register(SettingStartTimeout, defaultStartTimeout, settings.MinDuration(time.Second))
 	s.Register(SettingLocale, defaultLocale, func(v any) error {
 		if l, _ := v.(string); l != "de" && l != "en" {
 			return errors.New("must be de or en")

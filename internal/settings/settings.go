@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +30,41 @@ var (
 
 // Validator checks a decoded value (of the default's type) of a setting.
 type Validator func(v any) error
+
+// MinInt is a Validator for integer settings: at least n.
+func MinInt(n int) Validator {
+	return func(v any) error {
+		if x, ok := v.(int); !ok || x < n {
+			return fmt.Errorf("must be at least %d", n)
+		}
+		return nil
+	}
+}
+
+// MinDuration is a Validator for duration settings: at least d.
+func MinDuration(d time.Duration) Validator {
+	return func(v any) error {
+		if x, ok := v.(time.Duration); !ok || x < d {
+			return fmt.Errorf("must be at least %s", FormatDuration(d))
+		}
+		return nil
+	}
+}
+
+var durationType = reflect.TypeOf(time.Duration(0))
+
+// FormatDuration writes a duration as Go duration string without zero
+// tails ("720h", "15m", "1m30s").
+func FormatDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = s[:len(s)-2]
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = s[:len(s)-2]
+	}
+	return s
+}
 
 // Positive is a Validator for integer and duration settings: the value must
 // be greater than zero.
@@ -103,47 +139,85 @@ func (s *Service) Keys() []string {
 // Check reports whether raw is an acceptable value for key: ErrUnknownKey
 // for unregistered keys, ErrInvalidValue (with the reason) if raw is not
 // exactly of the default's type (no unknown fields, no null, no fraction
-// for an integer) or a validator rejects it.
+// for an integer; durations as Go duration strings such as "15m") or a
+// validator rejects it.
 func (s *Service) Check(key string, raw json.RawMessage) error {
+	_, err := s.decode(key, raw)
+	return err
+}
+
+// decode checks raw (see Check) and returns the value to store.
+func (s *Service) decode(key string, raw json.RawMessage) (json.RawMessage, error) {
 	s.mu.RLock()
 	d, known := s.defs[key]
 	s.mu.RUnlock()
 	if !known {
-		return fmt.Errorf("%w: %s", ErrUnknownKey, key)
+		return nil, fmt.Errorf("%w: %s", ErrUnknownKey, key)
 	}
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return fmt.Errorf("%w: %s: null", ErrInvalidValue, key)
+		return nil, fmt.Errorf("%w: %s: null", ErrInvalidValue, key)
 	}
-	ptr := reflect.New(d.typ)
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(ptr.Interface()); err != nil || dec.More() {
-		return fmt.Errorf("%w: %s: want %s", ErrInvalidValue, key, d.typ)
+	var v any
+	if d.typ == durationType {
+		var str string
+		if err := json.Unmarshal(raw, &str); err != nil {
+			return nil, fmt.Errorf("%w: %s: want a duration such as \"15m\"", ErrInvalidValue, key)
+		}
+		dur, err := time.ParseDuration(str)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: want a duration such as \"15m\"", ErrInvalidValue, key)
+		}
+		v = dur
+	} else {
+		ptr := reflect.New(d.typ)
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(ptr.Interface()); err != nil || dec.More() {
+			return nil, fmt.Errorf("%w: %s: want %s", ErrInvalidValue, key, d.typ)
+		}
+		v = ptr.Elem().Interface()
 	}
-	v := ptr.Elem().Interface()
 	for _, validate := range d.validators {
 		if err := validate(v); err != nil {
-			return fmt.Errorf("%w: %s: %v", ErrInvalidValue, key, err)
+			return nil, fmt.Errorf("%w: %s: %v", ErrInvalidValue, key, err)
 		}
 	}
-	return nil
+	// Stored in the encoding GetJSON decodes (durations as nanoseconds).
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrInvalidValue, key)
+	}
+	return b, nil
 }
 
-// SetJSON stores raw for key after Check.
+// SetJSON stores raw for key after Check. Durations are given as Go
+// duration strings.
 func (s *Service) SetJSON(ctx context.Context, key string, raw json.RawMessage) error {
-	if err := s.Check(key, raw); err != nil {
+	b, err := s.decode(key, raw)
+	if err != nil {
 		return err
 	}
-	var compact bytes.Buffer
-	if err := json.Compact(&compact, raw); err != nil {
-		return fmt.Errorf("%w: %s", ErrInvalidValue, key)
-	}
-	return s.setRaw(ctx, key, compact.Bytes())
+	return s.setRaw(ctx, key, b)
 }
 
-// GetRaw returns the JSON value of key (the default if unset).
+// GetRaw returns the JSON value of key (the default if unset) as SetJSON
+// takes it: durations as Go duration strings ("720h").
 func (s *Service) GetRaw(ctx context.Context, key string) (json.RawMessage, error) {
-	return s.raw(ctx, key)
+	v, err := s.raw(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	typ := s.defs[key].typ
+	s.mu.RUnlock()
+	if typ != durationType {
+		return v, nil
+	}
+	var d time.Duration
+	if err := json.Unmarshal(v, &d); err != nil {
+		return nil, fmt.Errorf("settings: decode %q: %w", key, err)
+	}
+	return json.Marshal(FormatDuration(d))
 }
 
 // raw returns the stored value for key, falling back to the default.
