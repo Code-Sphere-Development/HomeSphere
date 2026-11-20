@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://",
+      "examples": ["http://192.168.178.44:8123"],
+      "title": "hass.config.url"
+    },
+    "token": {
+      "type": "string",
+      "format": "password",
+      "minLength": 1,
+      "title": "hass.config.token"
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["read_only", "control"],
+      "default": "read_only",
+      "title": "hass.config.mode"
+    }
+  },
+  "required": ["url", "token"],
+  "additionalProperties": false
+}

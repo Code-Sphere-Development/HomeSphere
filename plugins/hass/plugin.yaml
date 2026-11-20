@@ -1,0 +1,7 @@
+id: hass
+name: {de: Home Assistant, en: Home Assistant}
+version: 0.1.0
+protocol: 1
+executable: plugin-hass   # built by `make build` (go build ./cmd/plugin-hass)
+config_schema: schema.json
+translations: i18n

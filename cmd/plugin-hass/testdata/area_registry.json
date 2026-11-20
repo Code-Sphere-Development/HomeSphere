@@ -1,0 +1,6 @@
+[
+  {"aliases": [], "area_id": "flur", "floor_id": null, "humidity_entity_id": null, "icon": null, "labels": [], "name": "Flur", "picture": null, "temperature_entity_id": null, "created_at": 1700000000.0, "modified_at": 1700000000.0},
+  {"aliases": [], "area_id": "wohnzimmer", "floor_id": "erdgeschoss", "humidity_entity_id": null, "icon": "mdi:sofa", "labels": [], "name": "Wohnzimmer", "picture": null, "temperature_entity_id": null, "created_at": 1700000000.0, "modified_at": 1700000000.0},
+  {"aliases": ["Kitchen"], "area_id": "kuche", "floor_id": "erdgeschoss", "humidity_entity_id": null, "icon": null, "labels": [], "name": "Küche", "picture": null, "temperature_entity_id": null, "created_at": 1700000000.0, "modified_at": 1700000000.0},
+  {"aliases": [], "area_id": "buro", "floor_id": null, "humidity_entity_id": null, "icon": null, "labels": [], "name": "Büro", "picture": null, "temperature_entity_id": null, "created_at": 1700000000.0, "modified_at": 1700000000.0}
+]

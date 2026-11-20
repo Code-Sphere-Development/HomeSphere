@@ -1,0 +1,842 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"smarthome/pkg/pluginsdk"
+)
+
+// ---- fake Home Assistant ---------------------------------------------------
+
+// fakeHA speaks the Home Assistant WebSocket API on /api/websocket and
+// serves camera snapshots on /api/camera_proxy/.
+type fakeHA struct {
+	t     *testing.T
+	srv   *httptest.Server
+	token string
+
+	mu        sync.Mutex
+	results   map[string]json.RawMessage // command type -> result
+	down      bool                       // refuse connections
+	conns     map[*serverConn]bool
+	auths     int // successful authentications
+	authFails int
+	calls     []map[string]any // call_service messages
+	callError string           // non-empty: call_service fails with this message
+	snapshot  http.HandlerFunc
+}
+
+type serverConn struct {
+	ws   *websocket.Conn
+	mu   sync.Mutex
+	subs map[string]int64 // event type -> subscription id
+}
+
+func newFakeHA(t *testing.T) *fakeHA {
+	t.Helper()
+	f := &fakeHA{t: t, token: "test-token", results: map[string]json.RawMessage{}, conns: map[*serverConn]bool{}}
+	for typ, file := range map[string]string{
+		"config/area_registry/list":   "area_registry.json",
+		"config/device_registry/list": "device_registry.json",
+		"config/entity_registry/list": "entity_registry.json",
+		"get_states":                  "states.json",
+	} {
+		b, err := os.ReadFile(filepath.Join("testdata", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.results[typ] = b
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/websocket", f.serveWS)
+	mux.HandleFunc("/api/camera_proxy/", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		h := f.snapshot
+		f.mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer "+f.token {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if h == nil {
+			http.NotFound(w, r)
+			return
+		}
+		h(w, r)
+	})
+	f.srv = httptest.NewServer(mux)
+	t.Cleanup(func() {
+		f.dropAll()
+		f.srv.Close()
+	})
+	return f
+}
+
+func (f *fakeHA) url() string { return f.srv.URL }
+
+func (f *fakeHA) setResult(typ string, v any) {
+	f.t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.results[typ] = b
+	f.mu.Unlock()
+}
+
+func (f *fakeHA) setDown(down bool) {
+	f.mu.Lock()
+	f.down = down
+	f.mu.Unlock()
+}
+
+func (f *fakeHA) dropAll() {
+	f.mu.Lock()
+	conns := f.conns
+	f.conns = map[*serverConn]bool{}
+	f.mu.Unlock()
+	for c := range conns {
+		_ = c.ws.CloseNow()
+	}
+}
+
+func (f *fakeHA) counts() (auths, fails int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.auths, f.authFails
+}
+
+func (f *fakeHA) serviceCalls() []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]map[string]any(nil), f.calls...)
+}
+
+func (f *fakeHA) write(c *serverConn, v any) {
+	b, _ := json.Marshal(v)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = c.ws.Write(ctx, websocket.MessageText, b)
+}
+
+func (f *fakeHA) serveWS(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	down := f.down
+	f.mu.Unlock()
+	if down {
+		http.Error(w, "down", http.StatusBadGateway)
+		return
+	}
+	ws, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	ws.SetReadLimit(64 << 20)
+	c := &serverConn{ws: ws, subs: map[string]int64{}}
+	defer ws.CloseNow()
+	ctx := context.Background()
+	f.write(c, map[string]any{"type": "auth_required", "ha_version": "2026.11.1"})
+	_, data, err := ws.Read(ctx)
+	if err != nil {
+		return
+	}
+	var auth struct {
+		Type        string `json:"type"`
+		AccessToken string `json:"access_token"`
+	}
+	_ = json.Unmarshal(data, &auth)
+	if auth.Type != "auth" || auth.AccessToken != f.token {
+		f.mu.Lock()
+		f.authFails++
+		f.mu.Unlock()
+		f.write(c, map[string]any{"type": "auth_invalid", "message": "Invalid access token or password"})
+		return
+	}
+	f.mu.Lock()
+	f.auths++
+	f.conns[c] = true
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		delete(f.conns, c)
+		f.mu.Unlock()
+	}()
+	f.write(c, map[string]any{"type": "auth_ok", "ha_version": "2026.11.1"})
+
+	var lastID int64
+	for {
+		_, data, err := ws.Read(ctx)
+		if err != nil {
+			return
+		}
+		var msg map[string]any
+		if err := json.Unmarshal(data, &msg); err != nil {
+			f.t.Errorf("fake HA: invalid message %s", data)
+			return
+		}
+		idf, _ := msg["id"].(float64)
+		id := int64(idf)
+		if id <= lastID {
+			f.t.Errorf("fake HA: message id %d not increasing (last %d)", id, lastID)
+		}
+		lastID = id
+		typ, _ := msg["type"].(string)
+		switch typ {
+		case "subscribe_events":
+			et, _ := msg["event_type"].(string)
+			c.mu.Lock()
+			c.subs[et] = id
+			c.mu.Unlock()
+			f.write(c, map[string]any{"id": id, "type": "result", "success": true, "result": nil})
+		case "ping":
+			f.write(c, map[string]any{"id": id, "type": "pong"})
+		case "call_service":
+			f.mu.Lock()
+			f.calls = append(f.calls, msg)
+			callErr := f.callError
+			f.mu.Unlock()
+			if callErr != "" {
+				f.write(c, map[string]any{"id": id, "type": "result", "success": false,
+					"error": map[string]any{"code": "service_validation_error", "message": callErr}})
+				continue
+			}
+			f.write(c, map[string]any{"id": id, "type": "result", "success": true,
+				"result": map[string]any{"context": map[string]any{"id": "01JCTX"}, "response": nil}})
+		default:
+			f.mu.Lock()
+			res, ok := f.results[typ]
+			f.mu.Unlock()
+			if !ok {
+				f.write(c, map[string]any{"id": id, "type": "result", "success": false,
+					"error": map[string]any{"code": "unknown_command", "message": "Unknown command."}})
+				continue
+			}
+			f.write(c, map[string]any{"id": id, "type": "result", "success": true, "result": json.RawMessage(res)})
+		}
+	}
+}
+
+// push sends an event to every connection subscribed to its type.
+func (f *fakeHA) push(eventType string, data any) {
+	f.mu.Lock()
+	var conns []*serverConn
+	for c := range f.conns {
+		conns = append(conns, c)
+	}
+	f.mu.Unlock()
+	for _, c := range conns {
+		c.mu.Lock()
+		id, ok := c.subs[eventType]
+		c.mu.Unlock()
+		if !ok {
+			continue
+		}
+		f.write(c, map[string]any{"id": id, "type": "event", "event": map[string]any{"event_type": eventType,
+			"data": data, "origin": "LOCAL", "time_fired": "2026-11-20T08:00:00.000000+00:00"}})
+	}
+}
+
+func (f *fakeHA) pushState(entityID, state string, attrs map[string]any) {
+	f.push("state_changed", map[string]any{"entity_id": entityID, "old_state": nil,
+		"new_state": map[string]any{"entity_id": entityID, "state": state, "attributes": attrs}})
+}
+
+func (f *fakeHA) subscribed(eventType string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for c := range f.conns {
+		c.mu.Lock()
+		_, ok := c.subs[eventType]
+		c.mu.Unlock()
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+// ---- fake sink -------------------------------------------------------------
+
+type stateCall struct {
+	avail    pluginsdk.Availability
+	reported map[string]any
+}
+
+type fakeSink struct {
+	mu      sync.Mutex
+	devices map[string]pluginsdk.Device
+	upserts int
+	removed []string
+	states  map[string][]stateCall
+	logs    []string
+}
+
+func newFakeSink() *fakeSink {
+	return &fakeSink{devices: map[string]pluginsdk.Device{}, states: map[string][]stateCall{}}
+}
+
+func (s *fakeSink) UpsertDevice(d pluginsdk.Device) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.devices[d.ExternalID] = d
+	s.upserts++
+	return nil
+}
+
+func (s *fakeSink) RemoveDevice(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.devices, id)
+	s.removed = append(s.removed, id)
+	return nil
+}
+
+func (s *fakeSink) State(ext string, a pluginsdk.Availability, reported any) error {
+	var m map[string]any
+	if reported != nil {
+		b, err := json.Marshal(reported)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(b, &m); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.states[ext] = append(s.states[ext], stateCall{a, m})
+	return nil
+}
+
+func (s *fakeSink) Logf(level, format string, args ...any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.logs = append(s.logs, level+": "+fmt.Sprintf(format, args...))
+}
+
+func (s *fakeSink) last(ext string) (stateCall, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.states[ext]
+	if len(h) == 0 {
+		return stateCall{}, false
+	}
+	return h[len(h)-1], true
+}
+
+func (s *fakeSink) history(ext string) []stateCall {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]stateCall(nil), s.states[ext]...)
+}
+
+func (s *fakeSink) device(id string) (pluginsdk.Device, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.devices[id]
+	return d, ok
+}
+
+func (s *fakeSink) hasLog(prefix, substr string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.logs {
+		if strings.HasPrefix(l, prefix) && strings.Contains(l, substr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *fakeSink) allLogs() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(s.logs, "\n")
+}
+
+// ---- helpers ---------------------------------------------------------------
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func fastBridge(out sink) *bridge {
+	b := newBridge(out)
+	b.minBackoff, b.maxBackoff = 10*time.Millisecond, 200*time.Millisecond
+	b.debounce = 20 * time.Millisecond
+	return b
+}
+
+// runBridge starts b with the given configuration; the bridge stops at the
+// end of the test.
+func runBridge(t *testing.T, b *bridge, cfg string) {
+	t.Helper()
+	if err := b.applyConfig(json.RawMessage(cfg)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { b.run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+}
+
+func cfgJSON(url, token, mode string) string {
+	b, _ := json.Marshal(map[string]string{"url": url, "token": token, "mode": mode})
+	return string(b)
+}
+
+func isAvailable(s *fakeSink, ext string) bool {
+	c, ok := s.last(ext)
+	return ok && c.avail == pluginsdk.Available
+}
+
+func startedBridge(t *testing.T, mode string) (*fakeHA, *bridge, *fakeSink) {
+	t.Helper()
+	f := newFakeHA(t)
+	sink := newFakeSink()
+	b := fastBridge(sink)
+	runBridge(t, b, cfgJSON(f.url(), f.token, mode))
+	waitFor(t, "initial import", func() bool { return isAvailable(sink, "light.leselampe") })
+	waitFor(t, "subscription", func() bool { return f.subscribed("state_changed") })
+	return f, b, sink
+}
+
+// ---- tests -----------------------------------------------------------------
+
+func TestParseConfig(t *testing.T) {
+	c, err := parseConfig(json.RawMessage(`{"url":"http://192.168.178.44:8123/","token":"abc"}`))
+	if err != nil || c.URL != "http://192.168.178.44:8123" || c.Token != "abc" || c.Mode != modeReadOnly {
+		t.Errorf("config = %+v, %v", c, err)
+	}
+	c, err = parseConfig(json.RawMessage(`{"url":"https://ha.example","token":"abc","mode":"control"}`))
+	if err != nil || c.Mode != modeControl {
+		t.Errorf("config = %+v, %v", c, err)
+	}
+	for _, bad := range []string{``, `{}`, `{"url":"ftp://x","token":"a"}`, `{"url":"http://","token":"a"}`,
+		`{"url":"http://x"}`, `{"url":"http://x","token":"a","mode":"write"}`, `[1]`} {
+		if _, err := parseConfig(json.RawMessage(bad)); err == nil {
+			t.Errorf("%q accepted", bad)
+		} else if strings.Contains(err.Error(), "abc") {
+			t.Errorf("error leaks token: %v", err)
+		}
+	}
+}
+
+func TestImportReportsDevicesAndStates(t *testing.T) {
+	_, _, sink := startedBridge(t, modeReadOnly)
+	waitFor(t, "all states", func() bool { _, ok := sink.last("scene.abendlicht"); return ok })
+	want := mapFixtures(t)
+	for id, d := range want {
+		got, ok := sink.device(id)
+		if !ok {
+			t.Errorf("device %s not reported", id)
+			continue
+		}
+		if got.Name != d.Name || len(got.Capabilities) != len(d.Capabilities) {
+			t.Errorf("device %s = %+v, want %+v", id, got, d)
+		}
+	}
+	if c, _ := sink.last("light.leselampe"); c.reported["brightness"] != 50.0 || c.reported["on"] != true {
+		t.Errorf("lamp state = %+v", c)
+	}
+	if c, _ := sink.last("switch.kaffeemaschine"); c.avail != pluginsdk.Unavailable {
+		t.Errorf("plug state = %+v", c)
+	}
+	if !sink.hasLog("info", "2026.11.1") {
+		t.Errorf("no connect log; logs:\n%s", sink.allLogs())
+	}
+}
+
+func TestReadOnlyModeRejectsCommands(t *testing.T) {
+	f, b, sink := startedBridge(t, modeReadOnly)
+	err := b.command(context.Background(), "light.leselampe", "turn_on", nil)
+	if errCode(err) != "read_only" {
+		t.Fatalf("command error = %v, want read_only", err)
+	}
+	if calls := f.serviceCalls(); len(calls) != 0 {
+		t.Fatalf("service called in read-only mode: %v", calls)
+	}
+	// Switching to control applies at once, without reconnecting.
+	if err := b.applyConfig(json.RawMessage(cfgJSON(f.url(), f.token, modeControl))); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.command(context.Background(), "light.leselampe", "turn_on", nil); err != nil {
+		t.Fatalf("command in control mode: %v", err)
+	}
+	if auths, _ := f.counts(); auths != 1 {
+		t.Errorf("%d connections, want 1 (mode change must not reconnect)", auths)
+	}
+	_ = sink
+}
+
+func TestCommandSendsServiceCall(t *testing.T) {
+	f, b, _ := startedBridge(t, modeControl)
+	ctx := context.Background()
+	if err := b.command(ctx, "light.leselampe", "set_brightness", map[string]any{"value": 40.0}); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.serviceCalls()
+	if len(calls) != 1 {
+		t.Fatalf("calls = %v", calls)
+	}
+	got, _ := json.Marshal(map[string]any{"domain": calls[0]["domain"], "service": calls[0]["service"],
+		"service_data": calls[0]["service_data"], "target": calls[0]["target"]})
+	want := `{"domain":"light","service":"turn_on","service_data":{"brightness_pct":40},"target":{"entity_id":"light.leselampe"}}`
+	if string(got) != want {
+		t.Errorf("call = %s, want %s", got, want)
+	}
+	if err := b.command(ctx, "light.unknown", "turn_on", nil); errCode(err) != "unknown_capability" {
+		t.Errorf("unknown capability: %v", err)
+	}
+	if err := b.command(ctx, "binary_sensor.haustur_door", "turn_on", nil); errCode(err) != "unsupported" {
+		t.Errorf("sensor command: %v", err)
+	}
+	f.mu.Lock()
+	f.callError = "Entity is unavailable"
+	f.mu.Unlock()
+	if err := b.command(ctx, "lock.haustur", "unlock", nil); errCode(err) != "service_failed" ||
+		!strings.Contains(err.Error(), "Entity is unavailable") {
+		t.Errorf("failing service: %v", err)
+	}
+	// Disconnected: unavailable.
+	f.setDown(true)
+	f.dropAll()
+	waitFor(t, "disconnect", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.conn == nil })
+	if err := b.command(ctx, "lock.haustur", "unlock", nil); !errors.Is(err, pluginsdk.ErrUnavailable) {
+		t.Errorf("disconnected: %v", err)
+	}
+}
+
+func TestReconnectAfterDrop(t *testing.T) {
+	f, _, sink := startedBridge(t, modeReadOnly)
+	f.setDown(true)
+	f.dropAll()
+	waitFor(t, "unavailable after drop", func() bool {
+		for _, ext := range []string{"light.leselampe", "lock.haustur", "sensor.klima_wohnzimmer_temperature", "scene.abendlicht"} {
+			if c, ok := sink.last(ext); !ok || c.avail != pluginsdk.Unavailable || c.reported != nil {
+				return false
+			}
+		}
+		return true
+	})
+	if !sink.hasLog("warn", "Home Assistant") {
+		t.Errorf("no warning logged; logs:\n%s", sink.allLogs())
+	}
+	f.setDown(false)
+	waitFor(t, "available after reconnect", func() bool {
+		return isAvailable(sink, "light.leselampe") && isAvailable(sink, "lock.haustur")
+	})
+	if c, _ := sink.last("light.leselampe"); c.reported["on"] != true {
+		t.Errorf("lamp after reconnect = %+v", c)
+	}
+	if auths, _ := f.counts(); auths != 2 {
+		t.Errorf("%d authentications, want 2", auths)
+	}
+}
+
+func TestStartsWhileHAUnreachable(t *testing.T) {
+	f := newFakeHA(t)
+	f.setDown(true)
+	sink := newFakeSink()
+	h := &handler{newBridge: fastBridge}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	start := time.Now()
+	// Start returns at once (the SDK then sends Ready) although HA is down.
+	if err := h.start(ctx, sink, json.RawMessage(cfgJSON(f.url(), f.token, modeReadOnly))); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("start took %s", d)
+	}
+	waitFor(t, "a failed attempt logged", func() bool { return sink.hasLog("warn", "Home Assistant") })
+	f.setDown(false)
+	waitFor(t, "import after HA came up", func() bool { return isAvailable(sink, "light.leselampe") })
+	cancel()
+	h.wait()
+}
+
+func TestStartWithoutConfigWaits(t *testing.T) {
+	sink := newFakeSink()
+	h := &handler{newBridge: fastBridge}
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := h.start(ctx, sink, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !sink.hasLog("error", "configuration") {
+		t.Errorf("missing configuration not logged; logs:\n%s", sink.allLogs())
+	}
+	f := newFakeHA(t)
+	if err := h.ConfigChanged(ctx, json.RawMessage(cfgJSON(f.url(), f.token, modeReadOnly))); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "import after configuration", func() bool { return isAvailable(sink, "light.leselampe") })
+	cancel()
+	h.wait()
+}
+
+func TestAuthInvalidBacksOff(t *testing.T) {
+	f := newFakeHA(t)
+	sink := newFakeSink()
+	b := fastBridge(sink)
+	runBridge(t, b, cfgJSON(f.url(), "wrong-token", modeReadOnly))
+	waitFor(t, "auth failure", func() bool { _, fails := f.counts(); return fails >= 1 })
+	time.Sleep(500 * time.Millisecond)
+	// With max backoff 200 ms at most 4 attempts fit into ~500 ms; a tight
+	// loop (or the 10 ms minimum backoff) would make dozens.
+	if _, fails := f.counts(); fails > 4 {
+		t.Errorf("%d authentication attempts in 500ms, want backoff at maximum", fails)
+	}
+	if !sink.hasLog("error", "auth") {
+		t.Errorf("auth failure not logged as error; logs:\n%s", sink.allLogs())
+	}
+	if strings.Contains(sink.allLogs(), "wrong-token") {
+		t.Error("token logged")
+	}
+	// A new token from the configuration is used at once.
+	if err := b.applyConfig(json.RawMessage(cfgJSON(f.url(), f.token, modeReadOnly))); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "import with the new token", func() bool { return isAvailable(sink, "light.leselampe") })
+}
+
+func TestStateChangedForwarded(t *testing.T) {
+	f, _, sink := startedBridge(t, modeReadOnly)
+	f.pushState("light.leselampe", "on", map[string]any{"brightness": 255})
+	waitFor(t, "brightness 100", func() bool {
+		c, _ := sink.last("light.leselampe")
+		return c.reported["brightness"] == 100.0
+	})
+	f.pushState("lock.haustur", "unavailable", map[string]any{})
+	waitFor(t, "lock unavailable", func() bool {
+		c, _ := sink.last("lock.haustur")
+		return c.avail == pluginsdk.Unavailable
+	})
+	// Entities the bridge does not know (disabled, state-only) are ignored.
+	f.pushState("sensor.klima_wohnzimmer_linkquality", "120", nil)
+	f.pushState("sun.sun", "below_horizon", nil)
+
+	// A burst for one entity is coalesced; the last value wins.
+	ext := "sensor.klima_wohnzimmer_temperature"
+	before := len(sink.history(ext))
+	for i := 0; i < 50; i++ {
+		f.pushState(ext, fmt.Sprintf("%d", 100+i), map[string]any{"unit_of_measurement": "°C"})
+	}
+	waitFor(t, "last burst value", func() bool {
+		c, _ := sink.last(ext)
+		return c.reported["value"] == 149.0
+	})
+	if n := len(sink.history(ext)) - before; n > 10 {
+		t.Errorf("%d state reports for a burst of 50, want coalescing", n)
+	}
+	// An unchanged state is not reported again.
+	n, nLamp := len(sink.history(ext)), len(sink.history("light.leselampe"))
+	f.pushState(ext, "149", map[string]any{"unit_of_measurement": "°C", "last_reset": "x"})
+	f.pushState("light.leselampe", "on", map[string]any{"brightness": 254}) // still 100 %
+	f.pushState("lock.haustur", "locked", nil)                              // barrier: events are processed in order
+	waitFor(t, "lock available again", func() bool { return isAvailable(sink, "lock.haustur") })
+	if got := len(sink.history(ext)); got != n {
+		t.Errorf("unchanged sensor state reported again (%d -> %d)", n, got)
+	}
+	if got := len(sink.history("light.leselampe")); got != nLamp {
+		t.Errorf("unchanged lamp state reported again (%d -> %d)", nLamp, got)
+	}
+	for _, ext := range []string{"sensor.klima_wohnzimmer_linkquality", "sun.sun"} {
+		if _, ok := sink.last(ext); ok {
+			t.Errorf("state of unknown entity %s reported", ext)
+		}
+	}
+}
+
+func TestRegistryUpdateReimports(t *testing.T) {
+	f, _, sink := startedBridge(t, modeReadOnly)
+	fx := loadFixtures(t)
+	// Remove the Hue lamp, add a new standalone entity.
+	var devs []HADevice
+	for _, d := range fx.devices {
+		if d.ID != devHueLamp {
+			devs = append(devs, d)
+		}
+	}
+	var ents []Entity
+	for _, e := range fx.entities {
+		if e.DeviceID != devHueLamp {
+			ents = append(ents, e)
+		}
+	}
+	ents = append(ents, Entity{EntityID: "input_boolean.gaeste", OriginalName: "Gäste", Platform: "input_boolean"})
+	states := append(fx.states, State{EntityID: "input_boolean.gaeste", State: "on", Attributes: map[string]any{}})
+	f.setResult("config/device_registry/list", devs)
+	f.setResult("config/entity_registry/list", ents)
+	f.setResult("get_states", states)
+	upserts := func() int { sink.mu.Lock(); defer sink.mu.Unlock(); return sink.upserts }
+	before := upserts()
+	f.push("device_registry_updated", map[string]any{"action": "remove", "device_id": devHueLamp})
+	f.push("entity_registry_updated", map[string]any{"action": "create", "entity_id": "input_boolean.gaeste"})
+	waitFor(t, "new entity imported", func() bool { return isAvailable(sink, "input_boolean.gaeste") })
+	waitFor(t, "lamp removed", func() bool { _, ok := sink.device(devHueLamp); return !ok })
+	// Only the new device is reported again; unchanged devices are not.
+	if n := upserts() - before; n != 1 {
+		t.Errorf("%d devices re-reported, want 1", n)
+	}
+	// Two events within the debounce window lead to one re-import.
+	if auths, _ := f.counts(); auths != 1 {
+		t.Errorf("%d connections", auths)
+	}
+}
+
+func TestSnapshot(t *testing.T) {
+	f := newFakeHA(t)
+	fx := loadFixtures(t)
+	f.setResult("config/entity_registry/list", append(fx.entities,
+		Entity{EntityID: "camera.einfahrt", OriginalName: "Einfahrt", Platform: "unifiprotect"}))
+	f.setResult("get_states", append(fx.states,
+		State{EntityID: "camera.einfahrt", State: "idle", Attributes: map[string]any{"friendly_name": "Einfahrt"}}))
+	sink := newFakeSink()
+	b := fastBridge(sink)
+	runBridge(t, b, cfgJSON(f.url(), f.token, modeReadOnly))
+	waitFor(t, "camera imported", func() bool { return isAvailable(sink, "camera.einfahrt") })
+	ctx := context.Background()
+
+	var path string
+	f.mu.Lock()
+	f.snapshot = func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("jpegdata"))
+	}
+	f.mu.Unlock()
+	img, ct, err := b.snapshot(ctx, "camera.einfahrt")
+	if err != nil || string(img) != "jpegdata" || ct != "image/jpeg" || path != "/api/camera_proxy/camera.einfahrt" {
+		t.Fatalf("snapshot = %q %q %v (path %s)", img, ct, err, path)
+	}
+	f.mu.Lock()
+	f.snapshot = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<html>"))
+	}
+	f.mu.Unlock()
+	if _, _, err := b.snapshot(ctx, "camera.einfahrt"); errCode(err) != "snapshot_failed" {
+		t.Errorf("html response: %v", err)
+	}
+	f.mu.Lock()
+	f.snapshot = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(bytes.Repeat([]byte("x"), pluginsdk.MaxSnapshotSize+1))
+	}
+	f.mu.Unlock()
+	if _, _, err := b.snapshot(ctx, "camera.einfahrt"); errCode(err) != "snapshot_too_large" {
+		t.Errorf("oversized response: %v", err)
+	}
+	f.mu.Lock()
+	f.snapshot = func(w http.ResponseWriter, r *http.Request) { http.Error(w, "nope", http.StatusInternalServerError) }
+	f.mu.Unlock()
+	if _, _, err := b.snapshot(ctx, "camera.einfahrt"); errCode(err) != "snapshot_failed" {
+		t.Errorf("HTTP 500: %v", err)
+	}
+	if _, _, err := b.snapshot(ctx, "light.leselampe"); errCode(err) != "unsupported" {
+		t.Errorf("snapshot of a lamp: %v", err)
+	}
+	if _, _, err := b.snapshot(ctx, "camera.nope"); errCode(err) != "unknown_capability" {
+		t.Errorf("unknown camera: %v", err)
+	}
+}
+
+func TestReadsLargeMessages(t *testing.T) {
+	f := newFakeHA(t)
+	// A registry list of several MiB, as in large installations.
+	areas, devs, ents, states := syntheticRegistry(400, 8000)
+	for i := range states {
+		states[i].Attributes["padding"] = strings.Repeat("p", 600)
+	}
+	f.setResult("config/area_registry/list", areas)
+	f.setResult("config/device_registry/list", devs)
+	f.setResult("config/entity_registry/list", ents)
+	f.setResult("get_states", states)
+	f.mu.Lock()
+	size := len(f.results["get_states"])
+	f.mu.Unlock()
+	if size < 4<<20 {
+		t.Fatalf("test payload only %d bytes", size)
+	}
+	sink := newFakeSink()
+	b := fastBridge(sink)
+	runBridge(t, b, cfgJSON(f.url(), f.token, modeReadOnly))
+	waitFor(t, "large import", func() bool { return isAvailable(sink, ents[len(ents)-1].EntityID) })
+}
+
+func TestHandlerHasNoActions(t *testing.T) {
+	h := &handler{newBridge: fastBridge}
+	if _, err := h.Action(context.Background(), "x", nil); errCode(err) != "unknown_action" {
+		t.Errorf("action: %v", err)
+	}
+}
+
+func TestConfigChangedBeforeStart(t *testing.T) {
+	f := newFakeHA(t)
+	h := &handler{newBridge: fastBridge}
+	ctx, cancel := context.WithCancel(context.Background())
+	// The SDK runs Start and ConfigChanged concurrently; a change that wins
+	// the race replaces the configuration Start was given.
+	if err := h.ConfigChanged(ctx, json.RawMessage(cfgJSON(f.url(), f.token, modeControl))); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ConfigChanged(ctx, json.RawMessage(`{"url":"x"}`)); err == nil {
+		t.Error("invalid early configuration accepted")
+	}
+	sink := newFakeSink()
+	if err := h.start(ctx, sink, json.RawMessage(cfgJSON(f.url(), "stale", modeReadOnly))); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "import", func() bool { return isAvailable(sink, "light.leselampe") })
+	if err := h.Command(ctx, "light.leselampe", "turn_off", nil); err != nil {
+		t.Errorf("command with the early configuration (control): %v", err)
+	}
+	cancel()
+	h.wait()
+}
+
+func TestReenabledEntityReportedAgain(t *testing.T) {
+	f, _, sink := startedBridge(t, modeReadOnly)
+	fx := loadFixtures(t)
+	var ents []Entity
+	for _, e := range fx.entities {
+		if e.EntityID != "lock.haustur" {
+			ents = append(ents, e)
+		}
+	}
+	f.setResult("config/entity_registry/list", ents)
+	f.push("entity_registry_updated", map[string]any{"action": "update", "entity_id": "lock.haustur"})
+	waitFor(t, "lock removed", func() bool {
+		d, _ := sink.device(devMatterLock)
+		return len(d.Capabilities) == 1 // the door contact is left
+	})
+	n := len(sink.history("lock.haustur"))
+	f.setResult("config/entity_registry/list", fx.entities)
+	f.push("entity_registry_updated", map[string]any{"action": "update", "entity_id": "lock.haustur"})
+	waitFor(t, "lock state reported again", func() bool { return len(sink.history("lock.haustur")) > n })
+	if c, _ := sink.last("lock.haustur"); c.avail != pluginsdk.Available || c.reported["locked"] != true {
+		t.Errorf("lock = %+v", c)
+	}
+}
