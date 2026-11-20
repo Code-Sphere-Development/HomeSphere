@@ -1,0 +1,142 @@
+package policy
+
+import (
+	"context"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"smarthome/internal/events"
+)
+
+func sortSlice[T any](s []T, less func(a, b T) bool) {
+	sort.Slice(s, func(i, j int) bool { return less(s[i], s[j]) })
+}
+
+// Engine answers access questions. Grants are cached in memory and reloaded
+// after any change: changes made through the Store are noticed immediately
+// via its generation counter; changes made elsewhere (for example cascades
+// from deleting a user) arrive as KindPolicyChanged and are consumed by Run.
+type Engine struct {
+	store *Store
+	users UserLookup
+	clock func() time.Time
+	bus   *events.Bus
+
+	busGen atomic.Uint64
+
+	mu        sync.Mutex
+	cached    []Grant
+	loaded    bool
+	loadedGen [2]uint64
+}
+
+// NewEngine creates an engine. clock may be nil (time.Now).
+func NewEngine(store *Store, users UserLookup, clock func() time.Time) *Engine {
+	if clock == nil {
+		clock = time.Now
+	}
+	return &Engine{store: store, users: users, clock: clock, bus: store.bus}
+}
+
+// Run subscribes to KindPolicyChanged and invalidates the cache until ctx is
+// done. It must be running for changes made outside the Store (such as user
+// or role deletion cascades) to be noticed. It blocks; call it in its own
+// goroutine.
+func (e *Engine) Run(ctx context.Context) {
+	if e.bus == nil {
+		<-ctx.Done()
+		return
+	}
+	sub := e.bus.SubscribeWithStats(16, events.KindPolicyChanged)
+	defer sub.Cancel()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-sub.C:
+			if !ok {
+				return
+			}
+			e.busGen.Add(1)
+		}
+	}
+}
+
+func (e *Engine) grants(ctx context.Context) ([]Grant, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	// Read generations before querying: a change racing with the load leaves
+	// the generations ahead of loadedGen, forcing another reload.
+	gen := [2]uint64{e.store.gen.Load(), e.busGen.Load()}
+	if e.loaded && gen == e.loadedGen {
+		return e.cached, nil
+	}
+	gs, err := e.store.loadAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	e.cached, e.loaded, e.loadedGen = gs, true, gen
+	return gs, nil
+}
+
+// Level returns the effective level of the actor on c. A disabled user and
+// unknown actors always get LevelNone; ActorSystem always gets LevelControl;
+// tokens resolve as their user and are then clamped by their scope.
+func (e *Engine) Level(ctx context.Context, a Actor, c CapRef) (Level, error) {
+	if a.Kind == ActorSystem {
+		return LevelControl, nil
+	}
+	if a.Kind != ActorUser && a.Kind != ActorToken {
+		return LevelNone, nil
+	}
+	sub, err := e.users.GetSubject(ctx, a.UserID)
+	if err != nil {
+		return LevelNone, err
+	}
+	if sub.Disabled {
+		return LevelNone, nil
+	}
+	gs, err := e.grants(ctx)
+	if err != nil {
+		return LevelNone, err
+	}
+	l := Resolve(sub, c, gs, e.clock())
+	if a.Kind == ActorToken {
+		if a.Scope == nil {
+			return LevelNone, nil // a token without a scope is malformed; deny
+		}
+		l = a.Scope.Clamp(l, c)
+	}
+	return l, nil
+}
+
+// NextBoundary returns the earliest future instant at which a grant relevant
+// to the user (directly or via a role) starts or ends. ok is false if there
+// is none or the user cannot be resolved.
+func (e *Engine) NextBoundary(ctx context.Context, userID string) (time.Time, bool) {
+	sub, err := e.users.GetSubject(ctx, userID)
+	if err != nil {
+		return time.Time{}, false
+	}
+	gs, err := e.grants(ctx)
+	if err != nil {
+		return time.Time{}, false
+	}
+	now := e.clock()
+	var next time.Time
+	found := false
+	consider := func(t *time.Time) {
+		if t != nil && t.After(now) && (!found || t.Before(next)) {
+			next, found = *t, true
+		}
+	}
+	for _, g := range gs {
+		if g.forSubject(sub) {
+			consider(g.ValidFrom)
+			consider(g.ValidUntil)
+		}
+	}
+	return next, found
+}
