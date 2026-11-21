@@ -84,6 +84,25 @@ test('hostRejectsUnboundCapability', async () => {
   expect(d.openDetails).toHaveBeenCalledWith('mine');
 });
 
+test('host.stream opens the stream of a bound camera only', () => {
+  const camCap = cap({ id: 'cam 1', type: 'camera', display_type: 'camera' });
+  const lamp = cap({ id: 'lamp' });
+  const opened: string[] = [];
+  const handle = { url: 'u', status: 'connecting' as const, attach: () => {}, onStatus: () => () => {}, close: () => {} };
+  const host = createHost(
+    [
+      { cap: camCap, device: device('d1', [camCap]) },
+      { cap: lamp, device: device('d2', [lamp]) }
+    ],
+    deps({ openStream: (url: string) => (opened.push(url), handle) })
+  );
+  expect(host.stream('cam 1')).toBe(handle);
+  expect(opened).toEqual([`ws://${location.host}/api/v1/capabilities/cam%201/stream`]);
+  expect(host.stream('lamp')).toBeNull(); // no camera
+  expect(() => host.stream('foreign')).toThrow('not_allowed');
+  expect(opened).toHaveLength(1);
+});
+
 test('host.command rejects when the command was not sent (cancelled, refused, failed)', async () => {
   const c = cap();
   const host = createHost([{ cap: c, device: device('d1', [c]) }], deps({ run: vi.fn(async () => 'cancelled' as const) }));

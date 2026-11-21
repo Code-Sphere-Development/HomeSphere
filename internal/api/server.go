@@ -141,6 +141,9 @@ type Deps struct {
 	MQTT MQTTBroker
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
+	// Streams serves camera live video (GET /capabilities/{id}/stream;
+	// 503 stream_unavailable without it).
+	Streams StreamService
 	// Widgets serves the widget package endpoints (404 without it; GET
 	// /widgets then lists plugin widgets only).
 	Widgets WidgetStore
@@ -165,6 +168,9 @@ type server struct {
 	// wsBuffer: bus events buffered per WebSocket connection
 	// (wsEventBuffer; smaller in tests to force drops).
 	wsBuffer int
+	// streamRecheck: how often a camera stream re-checks the viewer's
+	// session or token and access (wsRecheck; shorter in tests).
+	streamRecheck time.Duration
 	// wsEventHook, if set (tests only), runs in a connection's run loop
 	// before each bus event is handled.
 	wsEventHook func(events.Event)
@@ -193,7 +199,8 @@ func NewServer(deps Deps) *Server {
 	if deps.NewTimer == nil {
 		deps.NewTimer = func(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }
 	}
-	s := &server{deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub(), wsSlow: wsSlowConsumer, wsBuffer: wsEventBuffer}
+	s := &server{deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub(), wsSlow: wsSlowConsumer, wsBuffer: wsEventBuffer,
+		streamRecheck: wsRecheck}
 	root := chi.NewRouter()
 	var insecure func(string)
 	if deps.Health != nil {
@@ -268,6 +275,7 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/areas", s.listAreas)
 		r.Post("/capabilities/{id}/command", s.command)
 		r.Get("/capabilities/{id}/snapshot", s.snapshot)
+		r.Get("/capabilities/{id}/stream", s.cameraStream)
 		r.Get("/capabilities/{id}/history", s.capabilityHistory)
 		r.Get("/plugins", s.listPluginUIs)
 		r.Get("/plugins/{id}/manifest-ui", s.manifestUI)

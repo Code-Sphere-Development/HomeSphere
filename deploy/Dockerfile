@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 #
 # Smarthome image: core (smarthome) with the built-in plugins (simulator,
-# Home Assistant bridge, Zigbee with Zigbee2MQTT, Matter, Hue) and the embedded
-# web UI.
+# Home Assistant bridge, Zigbee with Zigbee2MQTT, Matter, Hue), go2rtc for
+# camera live video and the embedded web UI.
 #
 #   docker buildx build -f deploy/Dockerfile --platform linux/amd64,linux/arm64 .
 #
@@ -77,6 +77,27 @@ RUN set -eu; \
     find /out/plugins -type f -exec chmod 0644 {} +; \
     chmod 0755 /out/plugins/simulator/plugin-simulator /out/plugins/hass/plugin-hass /out/plugins/zigbee/plugin-zigbee /out/plugins/hue/plugin-hue
 
+# --- go2rtc (camera live video, downloaded for the target architecture) ----
+# The upstream release binary (static, MIT), verified by SHA-256 per
+# architecture. The core starts it on demand bound to 127.0.0.1
+# (internal/stream). Update GO2RTC_VERSION, both checksums and
+# GO2RTC_LICENSE_SHA256 (runtime stage) together (current stable, at least
+# two weeks old); see THIRD_PARTY.md.
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS go2rtc
+ARG TARGETARCH
+ARG GO2RTC_VERSION=1.9.15
+ARG GO2RTC_SHA256_AMD64=20b46c6910734cb05ecefb234066f36868ff19b42ba1418a7a32e13a3e035712
+ARG GO2RTC_SHA256_ARM64=af416f22b21a24ab83b8d78642190b4932ae695b4e386853f11d1b0319781763
+ADD https://github.com/AlexxIT/go2rtc/releases/download/v${GO2RTC_VERSION}/go2rtc_linux_${TARGETARCH} /tmp/go2rtc
+RUN set -eu; \
+    case "$TARGETARCH" in \
+        amd64) sum="$GO2RTC_SHA256_AMD64" ;; \
+        arm64) sum="$GO2RTC_SHA256_ARM64" ;; \
+        *) echo "go2rtc: no checksum for $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    echo "$sum  /tmp/go2rtc" | sha256sum -c -; \
+    mkdir -p /out && install -m 0755 /tmp/go2rtc /out/go2rtc
+
 # --- Zigbee2MQTT + Node.js (built per target architecture) -----------------
 # Zigbee2MQTT is built from its tagged source with the lockfile it ships
 # (pnpm: pnpm-lock.yaml; the version of pnpm is the one in its package.json).
@@ -119,6 +140,8 @@ RUN apt-get update && \
 COPY --from=zigbee2mqtt /usr/local/bin/node /usr/local/bin/node
 COPY --from=zigbee2mqtt /opt/zigbee2mqtt /opt/zigbee2mqtt
 COPY --from=build /out/smarthome /usr/local/bin/smarthome
+# go2rtc: root-owned, not writable by others.
+COPY --from=go2rtc --chmod=0755 /out/go2rtc /usr/local/bin/go2rtc
 COPY --from=build /out/plugins /opt/smarthome/plugins
 COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 # License notices of the shipped third-party software (THIRD_PARTY.md: with
@@ -128,6 +151,9 @@ ARG NODE_LICENSE_SHA256=c738ae413cf561f174e34f6961f8ca458aae2369a73640dda6234c62
 COPY --chmod=0644 THIRD_PARTY.md /usr/share/doc/smarthome/THIRD_PARTY.md
 COPY --chmod=0644 third_party/mochi-mqtt/LICENSE.md /usr/share/doc/smarthome/LICENSE.mochi-mqtt.md
 ADD --chmod=0644 --checksum=sha256:${NODE_LICENSE_SHA256} https://raw.githubusercontent.com/nodejs/node/v${NODE_VERSION}/LICENSE /usr/share/doc/smarthome/LICENSE.nodejs
+ARG GO2RTC_VERSION=1.9.15
+ARG GO2RTC_LICENSE_SHA256=b0dcf4855af5a72b4dfbd9117c207b330f4cc35658576a0b5351d6e2becac546
+ADD --chmod=0644 --checksum=sha256:${GO2RTC_LICENSE_SHA256} https://raw.githubusercontent.com/AlexxIT/go2rtc/v${GO2RTC_VERSION}/LICENSE /usr/share/doc/smarthome/LICENSE.go2rtc
 RUN ln -s /opt/zigbee2mqtt/LICENSE /usr/share/doc/smarthome/LICENSE.zigbee2mqtt
 VOLUME /data
 # Listen address of the core (entrypoint.sh) and of the health check below:

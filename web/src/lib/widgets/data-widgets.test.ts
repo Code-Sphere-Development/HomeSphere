@@ -12,7 +12,7 @@ import Area from './builtin/Area.svelte';
 import Camera from './builtin/Camera.svelte';
 import Graph from './builtin/Graph.svelte';
 import { linePath, toSeries } from './builtin/series';
-import type { BoundCapability, HistoryPoint, WidgetProps } from './contract';
+import type { BoundCapability, HistoryPoint, StreamStatus, WidgetProps } from './contract';
 import { createHealthSource } from './health-source';
 import { createHost, type HostDeps } from './host';
 import { createRegistry } from './registry';
@@ -54,6 +54,7 @@ function props(caps: Capability[], over: Partial<HostDeps> = {}, p: Partial<Widg
     state: (id: string) => caps.find((c) => c.id === id)?.state,
     run: vi.fn(async () => 'sent' as const),
     openDetails: vi.fn(),
+    openStream: () => null,
     ...over
   } as HostDeps;
   return { config: {}, bound, size: { w: 4, h: 2 }, formFactor: 'phone', readOnly: false, host: createHost(bound, deps), deps, ...p };
@@ -145,11 +146,11 @@ test('Camera refreshes every 2 s only while visible, and stops when hidden', asy
   vi.stubGlobal('IntersectionObserver', FakeIO);
   const c = cap('cam', 'camera', {});
   const { container } = render(Camera, props([c]));
-  const urls = () => container.querySelectorAll('img').length;
+  const urls = () => container.querySelectorAll('img[src]').length;
   expect(urls()).toBe(0); // not on screen yet: nothing is fetched
   FakeIO.last.show(true);
   await tick();
-  const img = () => container.querySelector('img')!;
+  const img = () => container.querySelector<HTMLImageElement>('img[src*="/snapshot"]')!;
   const first = img().getAttribute('src')!;
   expect(first).toMatch(/\/capabilities\/cam\/snapshot\?t=\d+$/);
   await vi.advanceTimersByTimeAsync(2000);
@@ -174,21 +175,101 @@ test('Camera refreshes every 2 s only while visible, and stops when hidden', asy
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
 });
 
-test('Camera shows the live stream (no snapshot polling) when the host hands out a handle', async () => {
+/** A stream handle the test drives. */
+function fakeStream() {
+  let status: StreamStatus = 'connecting';
+  const listeners = new Set<(s: StreamStatus) => void>();
+  const handle = {
+    url: 'ws://x',
+    get status() {
+      return status;
+    },
+    attach: vi.fn(),
+    onStatus(cb: (s: StreamStatus) => void) {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    close: vi.fn(),
+    set(s: StreamStatus) {
+      status = s;
+      listeners.forEach((l) => l(s));
+    }
+  };
+  return handle;
+}
+
+test('Camera goes live: snapshots until the first frame, then video only; closed when unmounted', async () => {
   vi.useFakeTimers();
   vi.stubGlobal('IntersectionObserver', FakeIO);
   const c = cap('cam', 'camera', {});
-  const p = props([c]);
-  const close = vi.fn();
-  p.host.stream = () => ({ url: 'ws://x', close });
+  const h = fakeStream();
+  const openStream = vi.fn(() => h);
+  const p = props([c], { openStream });
   const { container, unmount } = render(Camera, p);
   FakeIO.last.show(true);
   await tick();
+  expect(openStream).toHaveBeenCalledWith(expect.stringMatching(/^ws:\/\/.+\/api\/v1\/capabilities\/cam\/stream$/));
+  const video = container.querySelector('video')!;
+  expect(h.attach).toHaveBeenCalledWith(video, expect.any(HTMLImageElement));
+  // Connecting: the snapshot is shown, the video hidden.
+  expect(container.querySelector('img[src*="/snapshot"]')).toBeTruthy();
+  expect(video.hidden).toBe(true);
+  h.set('video');
+  await tick();
+  // Live: the stale snapshot is gone, no more polling, the video shows.
+  expect(container.querySelector('img[src*="/snapshot"]')).toBeNull();
+  expect(video.hidden).toBe(false);
+  expect(video.muted).toBe(true);
   expect(screen.getByText('Live')).toBeTruthy();
   await vi.advanceTimersByTimeAsync(6000);
-  expect(container.querySelector('img')).toBeNull();
+  expect(container.querySelector('img[src*="/snapshot"]')).toBeNull();
   unmount();
-  expect(close).toHaveBeenCalled();
+  expect(h.close).toHaveBeenCalled();
+});
+
+test('Camera falls back to snapshots when the stream fails, retries later, and stops when hidden', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IntersectionObserver', FakeIO);
+  const c = cap('cam', 'camera', {});
+  const handles: ReturnType<typeof fakeStream>[] = [];
+  const openStream = vi.fn(() => {
+    const h = fakeStream();
+    handles.push(h);
+    return h;
+  });
+  const { container } = render(Camera, props([c], { openStream }));
+  FakeIO.last.show(true);
+  await tick();
+  handles[0].set('image'); // MJPEG camera
+  await tick();
+  expect(container.querySelector('img[src*="/snapshot"]')).toBeNull();
+  handles[0].set('failed'); // e.g. 503 stream_unavailable
+  await tick();
+  const snap = () => container.querySelector('img[src*="/snapshot"]')?.getAttribute('src');
+  const first = snap();
+  expect(first).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(snap()).not.toBe(first); // polling again
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(openStream).toHaveBeenCalledTimes(2); // retried
+  expect(handles[0].close).toHaveBeenCalled();
+  FakeIO.last.show(false);
+  await tick();
+  expect(handles[1].close).toHaveBeenCalled();
+});
+
+test('Camera says when it is unavailable and fetches nothing', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IntersectionObserver', FakeIO);
+  const c = cap('cam', 'camera', {});
+  c.state = { ...c.state, availability: 'unavailable', availability_reason: 'no_response' };
+  const openStream = vi.fn(() => fakeStream());
+  const { container } = render(Camera, props([c], { openStream }));
+  FakeIO.last.show(true);
+  await tick();
+  expect(screen.getByRole('status').textContent).toContain('Nicht verfügbar');
+  expect(openStream).not.toHaveBeenCalled();
+  expect(container.querySelector('img[src*="/snapshot"]')).toBeNull();
 });
 
 test('health source: loads once for all subscribers, reloads on change, keeps data on failure', async () => {

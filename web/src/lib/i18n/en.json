@@ -308,7 +308,8 @@
       "backup_target_failed": "backup target failed",
       "secrets_unreadable": "secrets unreadable",
       "mass_outage": "mass outage",
-      "mqtt_broker_down": "MQTT broker down"
+      "mqtt_broker_down": "MQTT broker down",
+      "stream_proxy_crashing": "camera live view keeps crashing"
     },
     "problem_count": "{count} reports",
     "checked_at": "checked {time}",
@@ -738,6 +739,9 @@
           "download": "Backup downloaded",
           "restore": "Restore prepared"
         },
+        "camera": {
+          "stream": "Camera live view opened"
+        },
         "capability": {
           "assign": "Capability moved",
           "split": "Capability split off",
@@ -1079,7 +1083,8 @@
       "alt": "Still image of {name}",
       "updated": "Updated at {time}",
       "no_image": "No image available",
-      "live": "Live"
+      "live": "Live",
+      "live_alt": "Live view of {name}"
     },
     "health": {
       "unavailable": "The health status could not be loaded."

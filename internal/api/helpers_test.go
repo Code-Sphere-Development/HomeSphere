@@ -120,7 +120,9 @@ func (e *env) useFakeClock() *fakeClock {
 	return c
 }
 
-func newEnv(t *testing.T) *env {
+// newEnv starts the API on a fresh database; opts may adjust the
+// dependencies (e.g. add Streams) before the server is created.
+func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	t.Helper()
 	layout := paths.New(t.TempDir())
 	if err := os.MkdirAll(layout.Backups(), 0o700); err != nil {
@@ -185,10 +187,14 @@ func newEnv(t *testing.T) *env {
 	e := &env{t: t, db: db, mqtt: mq, widgets: ws, hardware: hw, ids: ids, settings: st, audit: al, rateClock: rl,
 		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
 		dispatched: disp, health: hs, healthClock: hc, layout: layout, backup: bk}
-	h := NewServer(Deps{Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
+	deps := Deps{Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
-		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }})
+		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }}
+	for _, o := range opts {
+		o(&deps)
+	}
+	h := NewServer(deps)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	t.Cleanup(h.CloseWebSockets)

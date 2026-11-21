@@ -308,7 +308,8 @@
       "backup_target_failed": "Sicherungsziel fehlgeschlagen",
       "secrets_unreadable": "Geheimnisse nicht lesbar",
       "mass_outage": "Massenausfall",
-      "mqtt_broker_down": "MQTT-Broker ausgefallen"
+      "mqtt_broker_down": "MQTT-Broker ausgefallen",
+      "stream_proxy_crashing": "Kamera-Livebild stürzt wiederholt ab"
     },
     "problem_count": "{count} Meldungen",
     "checked_at": "geprüft {time}",
@@ -738,6 +739,9 @@
           "download": "Sicherung heruntergeladen",
           "restore": "Wiederherstellung vorbereitet"
         },
+        "camera": {
+          "stream": "Kamera-Livebild geöffnet"
+        },
         "capability": {
           "assign": "Fähigkeit verschoben",
           "split": "Fähigkeit abgetrennt",
@@ -1079,7 +1083,8 @@
       "alt": "Standbild von {name}",
       "updated": "Aktualisiert um {time}",
       "no_image": "Kein Bild verfügbar",
-      "live": "Live"
+      "live": "Live",
+      "live_alt": "Livebild von {name}"
     },
     "health": {
       "unavailable": "Der Gesundheitsstatus konnte nicht geladen werden."
