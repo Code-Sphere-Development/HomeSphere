@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"smarthome/internal/audit"
+	"smarthome/internal/automations"
 	"smarthome/internal/backup"
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
@@ -191,7 +192,9 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
 		dispatched: disp, health: hs, healthClock: hc, layout: layout, backup: bk}
 	e.helpers = helpers.New(db, reg, bus)
-	deps := Deps{Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
+	autos := automations.New(db, automations.NewRegistryRefs(reg, e.helpers))
+	reg.OnDeviceMerged(autos.HandleDeviceMerged)
+	deps := Deps{Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
 		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }}

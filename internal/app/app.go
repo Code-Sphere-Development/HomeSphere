@@ -18,6 +18,7 @@ import (
 
 	"smarthome/internal/api"
 	"smarthome/internal/audit"
+	"smarthome/internal/automations"
 	"smarthome/internal/backup"
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
@@ -87,26 +88,27 @@ type Config struct {
 type App struct {
 	cfg Config
 
-	db         *store.DB
-	bus        *events.Bus
-	settings   *settings.Service
-	identity   *identity.Service
-	grants     *policy.Store
-	engine     *policy.Engine
-	devices    *devices.Registry
-	dashboards *dashboards.Service
-	widgets    *widgets.Store
-	audit      *audit.Log
-	history    *history.Writer
-	host       *plugins.Host
-	helpers    *helpers.Service
-	health     *health.Service
-	backup     *backup.Service
-	mqtt       *mqtt.Broker
-	hardware   *hardware.Detector
-	streams    *stream.Manager
-	api        *api.Server
-	handler    http.Handler
+	db          *store.DB
+	bus         *events.Bus
+	settings    *settings.Service
+	identity    *identity.Service
+	grants      *policy.Store
+	engine      *policy.Engine
+	devices     *devices.Registry
+	dashboards  *dashboards.Service
+	widgets     *widgets.Store
+	audit       *audit.Log
+	history     *history.Writer
+	host        *plugins.Host
+	helpers     *helpers.Service
+	automations *automations.Service
+	health      *health.Service
+	backup      *backup.Service
+	mqtt        *mqtt.Broker
+	hardware    *hardware.Detector
+	streams     *stream.Manager
+	api         *api.Server
+	handler     http.Handler
 
 	shutdownHooks []func() // see OnShutdown
 	restart       chan struct{}
@@ -230,6 +232,8 @@ func New(cfg Config) (*App, error) {
 	// The core's own helper devices (modes) are commanded by the helpers
 	// service, plugin devices by the plugin host.
 	a.helpers = helpers.New(db, a.devices, a.bus)
+	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers))
+	a.devices.OnDeviceMerged(a.automations.HandleDeviceMerged)
 	a.devices.ConfigureCommands(devices.CommandConfig{
 		Dispatcher: helpers.NewDispatcher(a.helpers, a.host),
 		Audit:      a.audit,
@@ -242,26 +246,27 @@ func New(cfg Config) (*App, error) {
 		OnResult:       a.health.CommandResult,
 	})
 	srv := api.NewServer(api.Deps{
-		Identity:   a.identity,
-		Settings:   a.settings,
-		Audit:      a.audit,
-		Bus:        a.bus,
-		Grants:     a.grants,
-		Engine:     a.engine,
-		Devices:    a.devices,
-		Helpers:    a.helpers,
-		Dashboards: a.dashboards,
-		History:    history.NewReader(db),
-		Plugins:    a.host,
-		Tokens:     policy.NewIdentityTokens(a.identity),
-		Health:     a.health,
-		Metrics:    health.MetricsHandler(a.health, a.bus.DroppedTotal, a.mqtt),
-		MQTT:       a.mqtt,
-		Hardware:   a.hardware,
-		Widgets:    a.widgets,
-		Streams:    a.streams,
-		Backup:     a.backup,
-		Restart:    a.requestRestart,
+		Identity:    a.identity,
+		Settings:    a.settings,
+		Audit:       a.audit,
+		Bus:         a.bus,
+		Grants:      a.grants,
+		Engine:      a.engine,
+		Devices:     a.devices,
+		Helpers:     a.helpers,
+		Automations: a.automations,
+		Dashboards:  a.dashboards,
+		History:     history.NewReader(db),
+		Plugins:     a.host,
+		Tokens:      policy.NewIdentityTokens(a.identity),
+		Health:      a.health,
+		Metrics:     health.MetricsHandler(a.health, a.bus.DroppedTotal, a.mqtt),
+		MQTT:        a.mqtt,
+		Hardware:    a.hardware,
+		Widgets:     a.widgets,
+		Streams:     a.streams,
+		Backup:      a.backup,
+		Restart:     a.requestRestart,
 	})
 	a.handler, a.api = srv, srv
 	return a, nil

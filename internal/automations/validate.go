@@ -1,0 +1,580 @@
+package automations
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	maxNameLen   = 100
+	maxDescLen   = 2000
+	maxSourceLen = 20000
+	maxSeconds   = 7 * 24 * 3600
+)
+
+// CapInfo is what validation needs to know about a capability.
+type CapInfo struct {
+	SecurityRelevant bool
+	RequirePIN       bool
+}
+
+// RefChecker tells whether referenced objects exist (deleted or merged ones
+// do not). The context is the one of ValidateContext.
+type RefChecker interface {
+	// Capability reports whether the capability exists and how it is protected.
+	Capability(ctx context.Context, id string) (CapInfo, bool, error)
+	DeviceExists(ctx context.Context, id string) (bool, error)
+	ModeExists(ctx context.Context, id string) (bool, error)
+	PersonExists(ctx context.Context, id string) (bool, error)
+}
+
+var timeRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+
+var weekdays = map[string]bool{"mon": true, "tue": true, "wed": true, "thu": true, "fri": true, "sat": true, "sun": true}
+
+var (
+	triggerTypes = map[string]bool{"state": true, "event": true, "time": true, "sun": true, "interval": true,
+		"mode": true, "presence": true, "health": true, "availability": true}
+	conditionTypes = map[string]bool{"state": true, "mode": true, "presence": true, "time_window": true,
+		"weekday": true, "sun": true, "and": true, "or": true, "not": true, "script": true}
+	actionTypes = map[string]bool{"command": true, "set_mode": true, "notify": true, "delay": true, "wait": true,
+		"if": true, "choose": true, "script": true, "stop": true}
+	compareOps = map[string]bool{"eq": true, "ne": true, "gt": true, "lt": true, "ge": true, "le": true}
+)
+
+// Validate checks a rule: fields, definition structure, references, and the
+// security rules for commands. The result is nil or a *Error (matching
+// ErrInvalid); a failing RefChecker is returned as is.
+func Validate(a Automation, refs RefChecker) error {
+	return ValidateContext(context.Background(), a, refs)
+}
+
+// ValidateContext is Validate with the context for the reference lookups.
+func ValidateContext(ctx context.Context, a Automation, refs RefChecker) error {
+	v := &validator{ctx: ctx, refs: refs, a: a, caps: map[string]capLookup{}, exists: map[string]bool{}}
+	if err := v.rule(); err != nil {
+		return err
+	}
+	return v.err
+}
+
+type capLookup struct {
+	info CapInfo
+	ok   bool
+}
+
+// validator collects the first failure; a lookup error aborts with it.
+type validator struct {
+	ctx    context.Context
+	refs   RefChecker
+	a      Automation
+	err    error
+	nodes  int
+	caps   map[string]capLookup
+	exists map[string]bool // "kind:id" -> exists
+}
+
+func fail(code, path, format string, args ...any) *Error {
+	return &Error{Code: code, Path: path, Message: fmt.Sprintf(format, args...)}
+}
+
+// bad records the first validation failure.
+func (v *validator) bad(code, path, format string, args ...any) {
+	if v.err == nil {
+		v.err = fail(code, path, format, args...)
+	}
+}
+
+func (v *validator) rule() error {
+	a := v.a
+	name := strings.TrimSpace(a.Name)
+	switch {
+	case name == "":
+		return fail(CodeMissingField, "name", "name is required")
+	case utf8.RuneCountInString(name) > maxNameLen:
+		return fail(CodeInvalidValue, "name", "name is longer than %d characters", maxNameLen)
+	case utf8.RuneCountInString(a.Description) > maxDescLen:
+		return fail(CodeInvalidValue, "description", "description is longer than %d characters", maxDescLen)
+	case a.OwnerUserID == "":
+		return fail(CodeMissingField, "owner_user_id", "an owner is required")
+	}
+	switch a.Kind {
+	case KindEvent, KindState:
+	case "":
+		return fail(CodeMissingField, "kind", "kind is required")
+	default:
+		return fail(CodeInvalidValue, "kind", "kind must be event or state")
+	}
+	switch a.RunMode {
+	case RunSingle, RunRestart, RunQueued, RunParallel:
+	default:
+		return fail(CodeInvalidValue, "run_mode", "run_mode must be single, restart, queued or parallel")
+	}
+	if a.QueueLimit < 1 || a.QueueLimit > MaxQueueLimit {
+		return fail(CodeInvalidValue, "queue_limit", "queue_limit must be between 1 and %d", MaxQueueLimit)
+	}
+	switch a.Origin {
+	case OriginManual:
+	case OriginHAImport:
+		if a.OriginRef == "" {
+			return fail(CodeMissingField, "origin_ref", "an imported rule needs the Home Assistant ID")
+		}
+	default:
+		return fail(CodeInvalidValue, "origin", "origin must be manual or ha_import")
+	}
+	if err := v.override(a.Override); err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(a.Definition)) == 0 {
+		return fail(CodeMissingField, "definition", "definition is required")
+	}
+	if a.Kind == KindEvent {
+		return v.eventDefinition()
+	}
+	return v.stateDefinition()
+}
+
+func (v *validator) override(o Override) error {
+	switch o.Kind {
+	case OverrideNever:
+		if o.Value != nil {
+			return fail(CodeInvalidValue, "override.value", "never takes no value")
+		}
+	case OverrideMinutes:
+		n, ok := o.Value.(float64)
+		if i, isInt := o.Value.(int); isInt {
+			n, ok = float64(i), true
+		}
+		if !ok || n < 1 || n != float64(int(n)) || n > maxSeconds/60 {
+			return fail(CodeInvalidValue, "override.value", "minutes must be a whole number of at least 1")
+		}
+	case OverrideUntilTime:
+		if s, ok := o.Value.(string); !ok || !timeRe.MatchString(s) {
+			return fail(CodeInvalidValue, "override.value", "until_time needs a time as HH:MM")
+		}
+	case OverrideUntilMode:
+		s, ok := o.Value.(string)
+		if !ok || s == "" {
+			return fail(CodeMissingField, "override.value", "until_mode needs a mode ID")
+		}
+		if !v.exist("mode", s, v.refs.ModeExists) {
+			return v.refFail("override.value", "mode", s)
+		}
+	case "":
+		return fail(CodeMissingField, "override.kind", "override kind is required")
+	default:
+		return fail(CodeInvalidValue, "override.kind", "override kind must be minutes, until_time, until_mode or never")
+	}
+	return v.err
+}
+
+// decodeStrict parses the definition; unknown fields are tolerated (they
+// survive storage), a wrong shape is invalid_value.
+func (v *validator) decode(dst any) error {
+	if err := json.Unmarshal(v.a.Definition, dst); err != nil {
+		return fail(CodeInvalidValue, "definition", "definition is not valid for kind %s", v.a.Kind)
+	}
+	return nil
+}
+
+func (v *validator) eventDefinition() error {
+	var d EventDefinition
+	if err := v.decode(&d); err != nil {
+		return err
+	}
+	if d.Version != DefinitionVersion {
+		return fail(CodeInvalidValue, "version", "definition version must be %d", DefinitionVersion)
+	}
+	if len(d.Triggers) == 0 {
+		return fail(CodeMissingField, "triggers", "at least one trigger is required")
+	}
+	if len(d.Actions) == 0 {
+		return fail(CodeMissingField, "actions", "at least one action is required")
+	}
+	for i := range d.Triggers {
+		v.trigger(&d.Triggers[i], fmt.Sprintf("triggers[%d]", i), 1)
+	}
+	for i := range d.Conditions {
+		v.condition(&d.Conditions[i], fmt.Sprintf("conditions[%d]", i), 1)
+	}
+	v.actions(d.Actions, "actions", 1)
+	return v.finish()
+}
+
+func (v *validator) stateDefinition() error {
+	var d StateDefinition
+	if err := v.decode(&d); err != nil {
+		return err
+	}
+	if d.Version != DefinitionVersion {
+		return fail(CodeInvalidValue, "version", "definition version must be %d", DefinitionVersion)
+	}
+	if d.Condition == nil {
+		return fail(CodeMissingField, "condition", "a condition is required")
+	}
+	if d.Target == nil {
+		return fail(CodeMissingField, "target", "a target is required")
+	}
+	if d.DelaySeconds < 0 || d.DelaySeconds > maxSeconds {
+		return fail(CodeInvalidValue, "delay_seconds", "delay_seconds must be between 0 and %d", maxSeconds)
+	}
+	v.condition(d.Condition, "condition", 1)
+	v.target(d.Target, "target")
+	if d.ElseTarget != nil {
+		v.target(d.ElseTarget, "else_target")
+	}
+	return v.finish()
+}
+
+func (v *validator) finish() error { return v.err }
+
+// target is a command node whose type may be left out.
+func (v *validator) target(n *Node, path string) {
+	if n.Type == "" {
+		n.Type = "command"
+	}
+	if n.Type != "command" {
+		v.bad(CodeUnknownType, path, "a target must be a command")
+		return
+	}
+	v.count(path, 1)
+	v.command(n, path)
+}
+
+// count adds one node and checks the depth and size limits.
+func (v *validator) count(path string, depth int) bool {
+	if v.err != nil {
+		return false
+	}
+	if depth > MaxDepth {
+		v.bad(CodeTooDeep, path, "nesting deeper than %d levels", MaxDepth)
+		return false
+	}
+	v.nodes++
+	if v.nodes > MaxNodes {
+		v.bad(CodeTooMany, path, "more than %d nodes", MaxNodes)
+		return false
+	}
+	return true
+}
+
+func (v *validator) trigger(n *Node, path string, depth int) {
+	if !v.count(path, depth) {
+		return
+	}
+	if !triggerTypes[n.Type] {
+		v.bad(CodeUnknownType, path, "unknown trigger type %q", n.Type)
+		return
+	}
+	v.leaf(n, path, true)
+}
+
+func (v *validator) condition(n *Node, path string, depth int) {
+	if !v.count(path, depth) {
+		return
+	}
+	if !conditionTypes[n.Type] {
+		v.bad(CodeUnknownType, path, "unknown condition type %q", n.Type)
+		return
+	}
+	switch n.Type {
+	case "and", "or", "not":
+		if len(n.Items) == 0 {
+			v.bad(CodeMissingField, path+".items", "%s needs items", n.Type)
+		}
+		if n.Type == "not" && len(n.Items) != 1 {
+			v.bad(CodeInvalidValue, path+".items", "not takes exactly one item")
+		}
+		for i := range n.Items {
+			v.condition(&n.Items[i], fmt.Sprintf("%s.items[%d]", path, i), depth+1)
+		}
+	default:
+		v.leaf(n, path, false)
+	}
+}
+
+// leaf validates the fields of a trigger or a non-compound condition.
+func (v *validator) leaf(n *Node, path string, trigger bool) {
+	switch n.Type {
+	case "state":
+		v.capRef(n.CapabilityID, path+".capability_id")
+		if n.Op != "" {
+			if !compareOps[n.Op] {
+				v.bad(CodeInvalidValue, path+".op", "op must be eq, ne, gt, lt, ge or le")
+			}
+			if n.Value == nil {
+				v.bad(CodeMissingField, path+".value", "op needs a value")
+			}
+		}
+		if n.Op == "" && n.Key != "" && n.Value == nil && n.To == nil {
+			v.bad(CodeMissingField, path+".value", "key needs op and value")
+		}
+		if n.ForSeconds < 0 || n.ForSeconds > maxSeconds {
+			v.bad(CodeInvalidValue, path+".for_seconds", "for_seconds must be between 0 and %d", maxSeconds)
+		}
+	case "event":
+		v.capRef(n.CapabilityID, path+".capability_id")
+		if len(n.Events) == 0 {
+			v.bad(CodeMissingField, path+".events", "at least one event name is required")
+		}
+		for i, e := range n.Events {
+			if e == "" {
+				v.bad(CodeInvalidValue, fmt.Sprintf("%s.events[%d]", path, i), "event name is empty")
+			}
+		}
+	case "time":
+		if n.At == "" {
+			v.bad(CodeMissingField, path+".at", "at is required")
+		} else if !timeRe.MatchString(n.At) {
+			v.bad(CodeInvalidValue, path+".at", "at must be a time as HH:MM")
+		}
+		v.weekdayList(n.Weekdays, path)
+	case "sun":
+		v.sun(n, path, !trigger)
+	case "interval":
+		if n.Minutes < 1 || n.Minutes > maxSeconds/60 {
+			v.bad(CodeInvalidValue, path+".minutes", "minutes must be between 1 and %d", maxSeconds/60)
+		}
+	case "mode":
+		v.modeRef(n.ModeID, path+".mode_id")
+	case "presence":
+		if n.PersonID == "" {
+			v.bad(CodeMissingField, path+".person_id", "person_id is required (a person or \"anyone\")")
+		} else if n.PersonID != "anyone" && !v.exist("person", n.PersonID, v.refs.PersonExists) {
+			v.refFail(path+".person_id", "person", n.PersonID)
+		}
+		if to, _ := n.To.(string); to != "present" && to != "absent" {
+			v.bad(CodeInvalidValue, path+".to", "to must be present or absent")
+		}
+	case "health":
+		if n.Kind == "" {
+			v.bad(CodeMissingField, path+".kind", "kind is required")
+		}
+		if n.CapabilityID != "" {
+			v.capRef(n.CapabilityID, path+".capability_id")
+		}
+		if n.DeviceID != "" && !v.exist("device", n.DeviceID, v.refs.DeviceExists) {
+			v.refFail(path+".device_id", "device", n.DeviceID)
+		}
+	case "availability":
+		v.capRef(n.CapabilityID, path+".capability_id")
+		if to, _ := n.To.(string); to != "available" && to != "unavailable" {
+			v.bad(CodeInvalidValue, path+".to", "to must be available or unavailable")
+		}
+	case "time_window":
+		from, _ := n.From.(string)
+		to, _ := n.To.(string)
+		if from == "" || to == "" {
+			v.bad(CodeMissingField, path, "time_window needs from and to")
+		} else if !timeRe.MatchString(from) || !timeRe.MatchString(to) {
+			v.bad(CodeInvalidValue, path, "from and to must be times as HH:MM")
+		}
+	case "weekday":
+		if len(n.Weekdays) == 0 {
+			v.bad(CodeMissingField, path+".weekdays", "at least one weekday is required")
+		}
+		v.weekdayList(n.Weekdays, path)
+	case "script":
+		v.script(n, path)
+	}
+}
+
+func (v *validator) sun(n *Node, path string, condition bool) {
+	if n.Event != "sunrise" && n.Event != "sunset" {
+		v.bad(CodeInvalidValue, path+".event", "event must be sunrise or sunset")
+	}
+	if n.OffsetMinutes < -720 || n.OffsetMinutes > 720 {
+		v.bad(CodeInvalidValue, path+".offset_minutes", "offset_minutes must be between -720 and 720")
+	}
+	if condition && n.When != "before" && n.When != "after" {
+		v.bad(CodeInvalidValue, path+".when", "when must be before or after")
+	}
+}
+
+func (v *validator) script(n *Node, path string) {
+	switch {
+	case strings.TrimSpace(n.Source) == "":
+		v.bad(CodeMissingField, path+".source", "source is required")
+	case len(n.Source) > maxSourceLen:
+		v.bad(CodeInvalidValue, path+".source", "source is longer than %d bytes", maxSourceLen)
+	}
+}
+
+func (v *validator) weekdayList(list []string, path string) {
+	for i, d := range list {
+		if !weekdays[d] {
+			v.bad(CodeInvalidValue, fmt.Sprintf("%s.weekdays[%d]", path, i), "weekday must be mon, tue, wed, thu, fri, sat or sun")
+		}
+	}
+}
+
+func (v *validator) actions(list []Node, path string, depth int) {
+	for i := range list {
+		v.action(&list[i], fmt.Sprintf("%s[%d]", path, i), depth)
+	}
+}
+
+func (v *validator) action(n *Node, path string, depth int) {
+	if !v.count(path, depth) {
+		return
+	}
+	if !actionTypes[n.Type] {
+		v.bad(CodeUnknownType, path, "unknown action type %q", n.Type)
+		return
+	}
+	switch n.Type {
+	case "command":
+		v.command(n, path)
+	case "set_mode":
+		v.modeRef(n.ModeID, path+".mode_id")
+		if n.Value == nil {
+			v.bad(CodeMissingField, path+".value", "value is required")
+		}
+	case "notify":
+		// The notification shape belongs to the notification service.
+	case "delay":
+		if n.Seconds < 1 || n.Seconds > maxSeconds {
+			v.bad(CodeInvalidValue, path+".seconds", "seconds must be between 1 and %d", maxSeconds)
+		}
+	case "wait":
+		if n.TimeoutSeconds < 0 || n.TimeoutSeconds > maxSeconds {
+			v.bad(CodeInvalidValue, path+".timeout_seconds", "timeout_seconds must be between 0 and %d", maxSeconds)
+		}
+		if n.Until == nil {
+			v.bad(CodeMissingField, path+".until", "until is required")
+			return
+		}
+		v.until(n.Until, path+".until", depth+1)
+	case "if":
+		if n.Condition == nil {
+			v.bad(CodeMissingField, path+".condition", "condition is required")
+		} else {
+			v.condition(n.Condition, path+".condition", depth+1)
+		}
+		if len(n.Then) == 0 {
+			v.bad(CodeMissingField, path+".then", "then needs at least one action")
+		}
+		v.actions(n.Then, path+".then", depth+1)
+		v.actions(n.Else, path+".else", depth+1)
+	case "choose":
+		if len(n.Options) == 0 {
+			v.bad(CodeMissingField, path+".options", "at least one option is required")
+		}
+		for i := range n.Options {
+			o := &n.Options[i]
+			op := fmt.Sprintf("%s.options[%d]", path, i)
+			if o.Condition == nil {
+				v.bad(CodeMissingField, op+".condition", "condition is required")
+			} else {
+				v.condition(o.Condition, op+".condition", depth+1)
+			}
+			if len(o.Actions) == 0 {
+				v.bad(CodeMissingField, op+".actions", "an option needs at least one action")
+			}
+			v.actions(o.Actions, op+".actions", depth+1)
+		}
+		v.actions(n.Default, path+".default", depth+1)
+	case "script":
+		v.script(n, path)
+	case "stop":
+	}
+}
+
+// until validates the awaited thing of a wait: a condition or a trigger
+// (an event or state change to wait for).
+func (v *validator) until(n *Node, path string, depth int) {
+	if conditionTypes[n.Type] {
+		v.condition(n, path, depth)
+		return
+	}
+	v.trigger(n, path, depth)
+}
+
+func (v *validator) command(n *Node, path string) {
+	if n.CapabilityID == "" {
+		v.bad(CodeMissingField, path+".capability_id", "capability_id is required")
+		return
+	}
+	if n.Name == "" {
+		v.bad(CodeMissingField, path+".name", "command name is required")
+	}
+	if a := bytes.TrimSpace(n.Args); len(a) > 0 && !bytes.Equal(a, []byte("null")) && a[0] != '{' {
+		v.bad(CodeInvalidValue, path+".args", "args must be an object")
+	}
+	info, ok := v.capability(n.CapabilityID)
+	if !ok {
+		v.refFail(path+".capability_id", "capability", n.CapabilityID)
+		return
+	}
+	if info.RequirePIN {
+		v.bad(CodePinProtected, path+".capability_id", "capability %s is protected by a PIN; rules never command it", n.CapabilityID)
+	} else if info.SecurityRelevant && !v.a.AllowSecurity {
+		v.bad(CodeSecurityNotAllow, path+".capability_id", "capability %s is security relevant; the rule needs allow_security", n.CapabilityID)
+	}
+}
+
+// Reference lookups, memoised per Validate call. A lookup error ends
+// validation with that error (v.fatal).
+
+func (v *validator) capability(id string) (CapInfo, bool) {
+	if c, ok := v.caps[id]; ok {
+		return c.info, c.ok
+	}
+	if v.err != nil {
+		return CapInfo{}, true
+	}
+	info, ok, err := v.refs.Capability(v.ctx, id)
+	if err != nil {
+		v.err = err
+		return CapInfo{}, true
+	}
+	v.caps[id] = capLookup{info, ok}
+	return info, ok
+}
+
+func (v *validator) capRef(id, path string) {
+	if id == "" {
+		v.bad(CodeMissingField, path, "capability_id is required")
+		return
+	}
+	if _, ok := v.capability(id); !ok {
+		v.refFail(path, "capability", id)
+	}
+}
+
+func (v *validator) modeRef(id, path string) {
+	if id == "" {
+		v.bad(CodeMissingField, path, "mode_id is required")
+		return
+	}
+	if !v.exist("mode", id, v.refs.ModeExists) {
+		v.refFail(path, "mode", id)
+	}
+}
+
+func (v *validator) refFail(path, kind, id string) error {
+	v.bad(CodeUnknownRef, path, "unknown %s %q", kind, id)
+	return v.err
+}
+
+func (v *validator) exist(kind, id string, f func(context.Context, string) (bool, error)) bool {
+	if v.err != nil {
+		return true // already failing; avoid follow-up errors
+	}
+	key := kind + ":" + id
+	if ok, seen := v.exists[key]; seen {
+		return ok
+	}
+	ok, err := f(v.ctx, id)
+	if err != nil {
+		v.err = err
+		return true
+	}
+	v.exists[key] = ok
+	return ok
+}

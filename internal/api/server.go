@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"smarthome/internal/audit"
+	"smarthome/internal/automations"
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
@@ -141,6 +142,8 @@ type Deps struct {
 	MQTT MQTTBroker
 	// Helpers serves the mode endpoints (404 without it).
 	Helpers HelperService
+	// Automations serves the automation endpoints (404 without it).
+	Automations *automations.Service
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
 	// Streams serves camera live video (GET /capabilities/{id}/stream;
@@ -370,6 +373,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	}
 	if s.deps.Helpers != nil {
 		s.helperRoutes(r)
+	}
+	if s.deps.Automations != nil {
+		s.automationRoutes(r)
 	}
 	if s.deps.Hardware != nil {
 		s.hardwareRoutes(r)
