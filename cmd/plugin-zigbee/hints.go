@@ -84,7 +84,10 @@ func meshHints(m networkMap) []hint {
 		for _, side := range [][2]string{{l.Source, l.Target}, {l.Target, l.Source}} {
 			ed, other := side[0], side[1]
 			if typeOf(ed) == "EndDevice" && typeOf(other) != "EndDevice" {
-				if cur, ok := best[ed]; !ok || l.LinkQuality > cur.LinkQuality {
+				if l.LinkQuality == nil {
+					continue // unknown quality is no weak link
+				}
+				if cur, ok := best[ed]; !ok || *l.LinkQuality > *cur.LinkQuality {
 					best[ed] = mapLink{Source: ed, Target: other, LinkQuality: l.LinkQuality}
 				}
 			}
@@ -101,9 +104,9 @@ func meshHints(m networkMap) []hint {
 		}
 	}
 	for ieee, l := range best {
-		if l.LinkQuality < weakLinkLQI {
+		if *l.LinkQuality < weakLinkLQI {
 			out = append(out, hint{Kind: hintWeakLink, IEEE: ieee, name: nameOf(ieee),
-				Params: map[string]any{"name": nameOf(ieee), "parent": nameOf(l.Target), "parent_ieee": l.Target, "lqi": l.LinkQuality}})
+				Params: map[string]any{"name": nameOf(ieee), "parent": nameOf(l.Target), "parent_ieee": l.Target, "lqi": *l.LinkQuality}})
 		}
 	}
 	for _, c := range coords {

@@ -104,6 +104,13 @@ func (s *otaStore) beginUpdate(ieee string) bool {
 	return true
 }
 
+// endUpdate ends an update without recording an outcome.
+func (s *otaStore) endUpdate(ieee string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.updating, ieee)
+}
+
 // finishUpdate stores the outcome and ends the update.
 func (s *otaStore) finishUpdate(ieee string, r otaRecord) error {
 	s.mu.Lock()
@@ -325,6 +332,12 @@ func (h *handler) runOTAUpdate(ieee, version string) {
 		timeout = otaUpdateTimeout
 	}
 	_, err := h.request(h.ctx, "device/ota_update/update", map[string]any{"id": "0x" + ieee}, timeout)
+	if h.ctx.Err() != nil {
+		// Shutting down mid-transfer: the outcome is unknown; the device's
+		// own state tells after the restart.
+		h.ota.endUpdate(ieee)
+		return
+	}
 	rec := otaRecord{State: otaUpToDate, Version: version, At: nowStamp()}
 	if err != nil {
 		rec = otaRecord{State: otaFailed, At: nowStamp(), Reason: err.Error()}

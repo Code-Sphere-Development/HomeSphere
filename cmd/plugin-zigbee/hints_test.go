@@ -22,6 +22,8 @@ func hasKind(hs []hint, kind string) bool {
 	return false
 }
 
+func lq(v float64) *float64 { return &v }
+
 func ieeeN(i int) string { return fmt.Sprintf("ieee%03d", i) }
 
 const coordIEEE = "coord"
@@ -30,7 +32,7 @@ func baseMap(routers, ends int) networkMap {
 	m := networkMap{Nodes: []mapNode{{IEEE: coordIEEE, Name: "Coordinator", Type: "Coordinator"}}}
 	for i := 0; i < routers; i++ {
 		m.Nodes = append(m.Nodes, mapNode{IEEE: ieeeN(i), Name: fmt.Sprintf("R%02d", i), Type: "Router"})
-		m.Links = append(m.Links, mapLink{Source: ieeeN(i), Target: coordIEEE, LinkQuality: 150, Relationship: "child"})
+		m.Links = append(m.Links, mapLink{Source: ieeeN(i), Target: coordIEEE, LinkQuality: lq(150), Relationship: "child"})
 	}
 	for i := 0; i < ends; i++ {
 		id := ieeeN(100 + i)
@@ -39,7 +41,7 @@ func baseMap(routers, ends int) networkMap {
 		if routers > 0 {
 			parent = ieeeN(0)
 		}
-		m.Links = append(m.Links, mapLink{Source: id, Target: parent, LinkQuality: 100, Relationship: "child"})
+		m.Links = append(m.Links, mapLink{Source: id, Target: parent, LinkQuality: lq(100), Relationship: "child"})
 	}
 	return m
 }
@@ -59,20 +61,20 @@ func TestMeshHintsFewRouters(t *testing.T) {
 
 func TestMeshHintsWeakLink(t *testing.T) {
 	m := baseMap(3, 2)
-	m.Links[3].LinkQuality = 29 // E00 -> R00
-	m.Links[4].LinkQuality = 30 // E01: at the limit is fine
+	m.Links[3].LinkQuality = lq(29) // E00 -> R00
+	m.Links[4].LinkQuality = lq(30) // E01: at the limit is fine
 	hs := meshHints(m)
 	if len(hs) != 1 || hs[0].Kind != hintWeakLink || hs[0].IEEE != ieeeN(100) || hs[0].Params["parent"] != "R00" || hs[0].Params["name"] != "E00" {
 		t.Fatalf("hints = %+v", hs)
 	}
 	// A second, better link rescues the device.
-	m.Links = append(m.Links, mapLink{Source: ieeeN(100), Target: ieeeN(1), LinkQuality: 90, Relationship: "sibling"})
+	m.Links = append(m.Links, mapLink{Source: ieeeN(100), Target: ieeeN(1), LinkQuality: lq(90), Relationship: "sibling"})
 	if hasKind(meshHints(m), hintWeakLink) {
 		t.Error("the better link counts")
 	}
 	// Weak router links are not hinted.
 	m2 := baseMap(3, 0)
-	m2.Links[0].LinkQuality = 5
+	m2.Links[0].LinkQuality = lq(5)
 	if hasKind(meshHints(m2), hintWeakLink) {
 		t.Error("only end devices")
 	}
@@ -96,7 +98,7 @@ func TestMeshHintsMissingAndOrder(t *testing.T) {
 	m := baseMap(3, 2)
 	m.Nodes = append(m.Nodes, mapNode{IEEE: "zzz", Name: "Zeta", Type: "EndDevice"})
 	m.Known = []mapNode{{IEEE: "aaa", Name: "Alpha", Type: "EndDevice"}, {IEEE: ieeeN(0), Name: "R00", Type: "Router"}}
-	m.Links[3].LinkQuality = 1
+	m.Links[3].LinkQuality = lq(1)
 	hs := meshHints(m)
 	var got []string
 	for _, h := range hs {
@@ -105,5 +107,17 @@ func TestMeshHintsMissingAndOrder(t *testing.T) {
 	want := []string{"missing_from_map/Alpha", "missing_from_map/Zeta", "weak_link/E00"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("hints = %v, want %v", got, want)
+	}
+}
+
+func TestMeshHintsUnknownLQIIsNotWeak(t *testing.T) {
+	m := baseMap(3, 2)
+	m.Links[3].LinkQuality = nil
+	if hasKind(meshHints(m), hintWeakLink) {
+		t.Error("a link without quality is not weak")
+	}
+	nm, err := parseNetworkMap([]byte(`{"value":{"nodes":[],"links":[{"sourceIeeeAddr":"0xa","targetIeeeAddr":"0xb"},{"sourceIeeeAddr":"0xa","targetIeeeAddr":"0xc","linkquality":0}]}}`))
+	if err != nil || nm.Links[0].LinkQuality != nil || nm.Links[1].LinkQuality == nil || *nm.Links[1].LinkQuality != 0 {
+		t.Errorf("parsed %+v %v", nm.Links, err)
 	}
 }

@@ -27,6 +27,7 @@ type handler struct {
 	// Management actions (actions.go).
 	reqs    requester
 	ota     *otaStore
+	mapJob  mapJob
 	dataDir string
 	cfgMode string
 	// known says whether a joining IEEE has a settings backup (nil: none).

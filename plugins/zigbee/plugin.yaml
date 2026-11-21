@@ -26,4 +26,5 @@ ui:
     - {id: ota_update, min: admin}
     - {id: ota_status, min: admin}
     - {id: network_map, min: admin}
+    - {id: network_map_refresh, min: admin}
     - {id: coordinator_backup, min: admin}
