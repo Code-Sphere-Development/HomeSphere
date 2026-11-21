@@ -44,6 +44,8 @@
   "zigbee.overview.pair": "Pair a device",
   "zigbee.overview.map": "Network map",
   "zigbee.overview.backup": "Download coordinator backup",
+  "zigbee.overview.backup_running": "Creating the backup …",
+  "zigbee.overview.backup_timeout": "The backup takes too long; please try again later.",
   "zigbee.overview.empty": "No Zigbee devices yet.",
   "zigbee.overview.sort_by": "Sort by {column}",
   "zigbee.overview.col.name": "Name",

@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -37,25 +39,26 @@ type actionSpec struct {
 }
 
 var actionTable = map[string]actionSpec{
-	"list_devices":        {true, (*handler).actionListDevices},
-	"coordinator":         {true, (*handler).actionCoordinator},
-	"pairing_status":      {true, (*handler).actionPairingStatus},
-	"get_settings":        {true, (*handler).actionGetSettings},
-	"settings_backups":    {true, (*handler).actionSettingsBackups},
-	"restore_settings":    {false, (*handler).actionRestoreSettings},
-	"ota_status":          {true, (*handler).actionOTAStatus},
-	"permit_join":         {false, (*handler).actionPermitJoin},
-	"stop_join":           {false, (*handler).actionStopJoin},
-	"rename":              {false, (*handler).actionRename},
-	"remove":              {false, (*handler).actionRemove},
-	"reconfigure":         {false, (*handler).actionReconfigure},
-	"interview":           {false, (*handler).actionInterview},
-	"set_settings":        {false, (*handler).actionSetSettings},
-	"ota_check":           {false, (*handler).actionOTACheck},
-	"ota_update":          {false, (*handler).actionOTAUpdate},
-	"network_map":         {true, (*handler).actionNetworkMap},
-	"network_map_refresh": {true, (*handler).actionNetworkMapRefresh},
-	"coordinator_backup":  {false, (*handler).actionBackup},
+	"list_devices":             {true, (*handler).actionListDevices},
+	"coordinator":              {true, (*handler).actionCoordinator},
+	"pairing_status":           {true, (*handler).actionPairingStatus},
+	"get_settings":             {true, (*handler).actionGetSettings},
+	"settings_backups":         {true, (*handler).actionSettingsBackups},
+	"restore_settings":         {false, (*handler).actionRestoreSettings},
+	"ota_status":               {true, (*handler).actionOTAStatus},
+	"permit_join":              {false, (*handler).actionPermitJoin},
+	"stop_join":                {false, (*handler).actionStopJoin},
+	"rename":                   {false, (*handler).actionRename},
+	"remove":                   {false, (*handler).actionRemove},
+	"reconfigure":              {false, (*handler).actionReconfigure},
+	"interview":                {false, (*handler).actionInterview},
+	"set_settings":             {false, (*handler).actionSetSettings},
+	"ota_check":                {false, (*handler).actionOTACheck},
+	"ota_update":               {false, (*handler).actionOTAUpdate},
+	"network_map":              {true, (*handler).actionNetworkMap},
+	"network_map_refresh":      {false, (*handler).actionNetworkMapRefresh}, // sends a request into the mesh
+	"coordinator_backup":       {false, (*handler).actionBackup},            // holds the network key: manage
+	"coordinator_backup_start": {false, (*handler).actionBackupStart},
 }
 
 // Action runs a UI action. The core only lets admins call them (plugin.yaml,
@@ -510,18 +513,87 @@ func (h *handler) actionInterview(ctx context.Context, raw json.RawMessage) (any
 	return h.simpleDeviceRequest(ctx, raw, "device/interview")
 }
 
-func (h *handler) actionBackup(ctx context.Context, _ json.RawMessage) (any, error) {
-	data, err := h.request(ctx, "backup", nil, 30*time.Second)
-	if err != nil {
-		return nil, err
+// backupJob is the background coordinator backup and its last outcome.
+// Zigbee2MQTT may take longer than the core waits for an action (10 s), so
+// coordinator_backup_start starts it and coordinator_backup reads it.
+type backupJob struct {
+	mu       sync.Mutex
+	running  bool
+	err      string
+	filename string
+	zip      string // base64
+}
+
+// Coordinator backup states.
+const (
+	backupIdle    = "idle"
+	backupRunning = "running"
+	backupDone    = "done"
+	backupFailed  = "failed"
+)
+
+// backupTimeout bounds the wait for Zigbee2MQTT's backup answer.
+const backupTimeout = 60 * time.Second
+
+// actionBackupStart starts a backup unless one is running.
+func (h *handler) actionBackupStart(context.Context, json.RawMessage) (any, error) {
+	j := &h.backupJob
+	j.mu.Lock()
+	start := !j.running
+	if start {
+		j.running, j.err, j.filename, j.zip = true, "", "", ""
 	}
+	j.mu.Unlock()
+	if start {
+		go h.runBackup()
+	}
+	return map[string]any{"state": backupRunning}, nil
+}
+
+func (h *handler) runBackup() {
+	ctx := h.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	data, err := h.request(ctx, "backup", nil, backupTimeout)
 	var d struct {
 		Zip string `json:"zip"`
 	}
-	if json.Unmarshal(data, &d) != nil || d.Zip == "" {
-		return nil, pluginsdk.Errorf("bad_response", "Zigbee2MQTT sent no backup")
+	if err == nil && (json.Unmarshal(data, &d) != nil || d.Zip == "") {
+		err = pluginsdk.Errorf("bad_response", "Zigbee2MQTT sent no backup")
 	}
-	return map[string]any{"filename": fmt.Sprintf("coordinator-backup-%s.zip", time.Now().UTC().Format("20060102-150405")), "base64": d.Zip}, nil
+	j := &h.backupJob
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.running = false
+	if err != nil {
+		j.err = err.Error()
+		var pe *pluginsdk.Error
+		if errors.As(err, &pe) {
+			j.err = pe.Message
+		}
+		return
+	}
+	j.filename = fmt.Sprintf("coordinator-backup-%s.zip", time.Now().UTC().Format("20060102-150405"))
+	j.zip = d.Zip
+}
+
+// actionBackup reports the current or last backup: state, error and, once
+// done, filename and base64 (the zip).
+func (h *handler) actionBackup(context.Context, json.RawMessage) (any, error) {
+	j := &h.backupJob
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	state := backupIdle
+	switch {
+	case j.running:
+		state = backupRunning
+	case j.err != "":
+		state = backupFailed
+	case j.zip != "":
+		state = backupDone
+	}
+	return map[string]any{"state": state, "error": j.err, "filename": j.filename, "base64": j.zip}, nil
 }
 
 func (h *handler) mode() string {

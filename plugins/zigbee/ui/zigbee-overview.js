@@ -5,6 +5,9 @@ import {
   link, loadTexts, manageNotice, otaBadge, pageLink, signalClass, sortDevices, tr
 } from './shared.js';
 
+const BACKUP_POLL_MS = 1000;
+const BACKUP_POLLS = 90;
+
 const COLUMNS = [
   { key: 'name', label: 'zigbee.overview.col.name' },
   { key: 'signal', label: 'zigbee.overview.col.signal' },
@@ -56,7 +59,17 @@ class ZigbeeOverviewPage extends HTMLElement {
     if (canManage) {
       const backup = button(tr('zigbee.overview.backup'), () =>
         guarded(backup, status, async () => {
-          const b = await call('coordinator_backup');
+          // Zigbee2MQTT may need longer than an action may take: start, then poll.
+          await call('coordinator_backup_start');
+          status.textContent = tr('zigbee.overview.backup_running');
+          let b = { state: 'running' };
+          for (let i = 0; i < BACKUP_POLLS && b.state === 'running'; i++) {
+            await new Promise((r) => setTimeout(r, BACKUP_POLL_MS));
+            b = await call('coordinator_backup');
+          }
+          status.textContent = '';
+          if (b.state === 'running') throw new Error(tr('zigbee.overview.backup_timeout'));
+          if (b.state !== 'done') throw new Error(b.error || tr('zigbee.value.unknown'));
           downloadBase64(b.filename, b.base64);
         }));
       actions.append(backup);

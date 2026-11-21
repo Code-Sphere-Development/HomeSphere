@@ -75,7 +75,13 @@ func writeZ2MConfig(dataDir string, c config, mqttURL, user, pass string) (strin
 	setOrDelete(serial, "adapter", adapter)
 
 	adv := sub("advanced")
-	adv["channel"] = c.Channel
+	// The channel is the network's: changing it in an existing network
+	// takes every device offline until it is re-paired (and a migrated
+	// stick brings its own). It is only set when the file is new or has
+	// none; a different configured value is reported (z2mChannel).
+	if _, ok := adv["channel"]; !ok {
+		adv["channel"] = c.Channel
+	}
 	adv["network_key"] = "!secret.yaml network_key"
 	if _, ok := adv["pan_id"]; !ok {
 		adv["pan_id"] = "GENERATE"
@@ -97,6 +103,24 @@ func writeZ2MConfig(dataDir string, c config, mqttURL, user, pass string) (strin
 		return "", err
 	}
 	return path, nil
+}
+
+// z2mChannel returns the channel of an existing configuration.yaml
+// (false if there is none or it has no readable channel).
+func z2mChannel(dataDir string) (int, bool) {
+	raw, err := os.ReadFile(filepath.Join(z2mDataDir(dataDir), "configuration.yaml"))
+	if err != nil {
+		return 0, false
+	}
+	var conf struct {
+		Advanced struct {
+			Channel *int `yaml:"channel"`
+		} `yaml:"advanced"`
+	}
+	if yaml.Unmarshal(raw, &conf) != nil || conf.Advanced.Channel == nil {
+		return 0, false
+	}
+	return *conf.Advanced.Channel, true
 }
 
 func setOrDelete(m map[string]any, key, value string) {

@@ -201,6 +201,14 @@ func mapDevice(d z2mDevice) (pluginsdk.Device, []binding) {
 	}
 	m := &mapper{ieee: ieee, seen: map[string]bool{},
 		confirms: d.Type == "Router" || strings.HasPrefix(strings.ToLower(d.PowerSource), "mains")}
+	// Some thermostats (e.g. the Aqara E1 TRV in some Zigbee2MQTT versions)
+	// expose system_mode as a writable enum of its own next to the climate
+	// instead of as its feature: the climate takes it as its mode.
+	for _, e := range exposes {
+		if e.Type == "enum" && e.Name == "system_mode" && e.Property != "" && e.settable() && e.Category != "config" {
+			m.modes = append(m.modes, e)
+		}
+	}
 	for _, e := range exposes {
 		if e.Category == "config" {
 			continue // settings are no capabilities (plugin page, admin only)
@@ -240,6 +248,7 @@ func mapDevice(d z2mDevice) (pluginsdk.Device, []binding) {
 type mapper struct {
 	ieee     string
 	confirms bool
+	modes    []z2mExpose // standalone writable system_mode enums
 	seen     map[string]bool
 	caps     []pluginsdk.Capability
 	bindings []binding
@@ -424,7 +433,11 @@ func (m *mapper) climate(e z2mExpose) {
 			break
 		}
 	}
-	if f := e.feature("system_mode"); f != nil && f.Property != "" {
+	f := e.feature("system_mode")
+	if f == nil || f.Property == "" {
+		f = m.standaloneMode(e.Endpoint)
+	}
+	if f != nil && f.Property != "" {
 		b.ModeProp, b.Modes = f.Property, f.stringValues()
 		if len(b.Modes) > 0 {
 			attrs["modes"] = b.Modes
@@ -445,6 +458,17 @@ func (m *mapper) climate(e z2mExpose) {
 		c.Attributes = attrs
 	}
 	m.add(c, b, "climate"+endpointSuffix(e.Endpoint))
+}
+
+// standaloneMode returns the standalone system_mode enum of the endpoint
+// (nil if there is none).
+func (m *mapper) standaloneMode(endpoint string) *z2mExpose {
+	for i := range m.modes {
+		if m.modes[i].Endpoint == endpoint {
+			return &m.modes[i]
+		}
+	}
+	return nil
 }
 
 func (m *mapper) fan(e z2mExpose) {

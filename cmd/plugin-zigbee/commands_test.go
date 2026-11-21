@@ -388,3 +388,69 @@ func TestLockNullStateReplacesLocked(t *testing.T) {
 		t.Errorf("after online reported %+v", got)
 	}
 }
+
+const lockDevices = `[{"ieee_address":"0xAABBCCDDEEFF0011","friendly_name":"Tür","type":"Router","definition":{"exposes":[` +
+	`{"type":"lock","features":[{"type":"binary","name":"state","property":"state","access":7,"value_on":"LOCK","value_off":"UNLOCK"},` +
+	`{"type":"enum","name":"lock_state","property":"lock_state","access":1,"values":["locked","unlocked","not_fully_locked"]}]}]}}]`
+
+// After a lost MQTT connection Zigbee2MQTT replays no device state (it
+// retains none): a lock must not come back as available and "locked" from
+// the cache of before the outage.
+func TestLockStateDroppedOnReconnect(t *testing.T) {
+	b, out, _ := newTestBridge(t)
+	b.handleMessage(testBase+"/bridge/devices", []byte(lockDevices), true)
+	const id = "aabbccddeeff0011/state"
+	b.feed("Tür", `{"state":"LOCK","lock_state":"locked","battery":80}`)
+	if st, _ := out.last(id); st.Reported["locked"] != true {
+		t.Fatalf("state = %+v", st)
+	}
+	b.setConnected(false)
+	b.setConnected(true)
+	n := out.mark()
+	b.handleMessage(testBase+"/bridge/state", []byte(`{"state":"online"}`), true)
+	got := out.after(n)
+	if len(got) != 1 || got[0].Avail != pluginsdk.Available || got[0].Reported == nil || got[0].Reported["locked"] != nil {
+		t.Fatalf("after reconnect reported %+v, want available with an empty state", got)
+	}
+	// A fresh payload reports the lock again.
+	b.feed("Tür", `{"state":"UNLOCK","lock_state":"unlocked"}`)
+	if st, _ := out.last(id); st.Reported["locked"] != false {
+		t.Fatalf("fresh state = %+v", st)
+	}
+}
+
+func TestLockStateDroppedWhenDeviceOffline(t *testing.T) {
+	b, out, _ := newTestBridge(t)
+	b.handleMessage(testBase+"/bridge/devices", []byte(lockDevices), true)
+	const id = "aabbccddeeff0011/state"
+	b.feed("Tür", `{"state":"LOCK","lock_state":"locked"}`)
+	b.handleMessage(testBase+"/Tür/availability", []byte(`{"state":"offline"}`), false)
+	if st, _ := out.last(id); st.Avail != pluginsdk.Unavailable {
+		t.Fatalf("offline: %+v", st)
+	}
+	n := out.mark()
+	b.handleMessage(testBase+"/Tür/availability", []byte(`{"state":"online"}`), false)
+	got := out.after(n)
+	if len(got) != 1 || got[0].Avail != pluginsdk.Available || got[0].Reported == nil || got[0].Reported["locked"] != nil {
+		t.Fatalf("after online reported %+v, want an empty state", got)
+	}
+}
+
+// A late OnUp/OnDown of a replaced MQTT connection must not change the
+// bridge's connection state.
+func TestStaleConnectionCallbacksIgnored(t *testing.T) {
+	b, _, _ := newTestBridge(t)
+	h := &handler{b: b, connGen: 2}
+	h.connChanged(1, false) // the old connection reports its loss late
+	if !b.connected {
+		t.Fatal("stale OnDown marked the current connection down")
+	}
+	h.connChanged(2, false)
+	if b.connected {
+		t.Fatal("current OnDown ignored")
+	}
+	h.connChanged(1, true)
+	if b.connected {
+		t.Fatal("stale OnUp marked the bridge connected")
+	}
+}

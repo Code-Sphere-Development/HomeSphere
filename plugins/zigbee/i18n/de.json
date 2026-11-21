@@ -44,6 +44,8 @@
   "zigbee.overview.pair": "Gerät koppeln",
   "zigbee.overview.map": "Netzwerkkarte",
   "zigbee.overview.backup": "Koordinator-Backup herunterladen",
+  "zigbee.overview.backup_running": "Backup wird erstellt …",
+  "zigbee.overview.backup_timeout": "Das Backup dauert zu lange; bitte später erneut versuchen.",
   "zigbee.overview.empty": "Noch keine Zigbee-Geräte.",
   "zigbee.overview.sort_by": "Nach {column} sortieren",
   "zigbee.overview.col.name": "Name",

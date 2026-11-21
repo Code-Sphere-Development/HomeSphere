@@ -214,3 +214,18 @@ func TestCoordinatorOffline(t *testing.T) {
 		t.Errorf("state after recovery = %+v", st)
 	}
 }
+
+// Group state topics (<base>/<group>) look like device topics but never
+// get a device: they must not be kept as pending payloads.
+func TestGroupTopicsNotKept(t *testing.T) {
+	b, _, _ := newTestBridge(t)
+	b.feed("Wohnzimmer Lampen", `{"state":"ON"}`) // before bridge/groups: kept like any unknown name
+	b.handleMessage(testBase+"/bridge/groups", []byte(`[{"id":1,"friendly_name":"Wohnzimmer Lampen","members":[]}]`), true)
+	b.feed("Wohnzimmer Lampen", `{"state":"OFF"}`)
+	b.handleMessage(testBase+"/Wohnzimmer Lampen/availability", []byte(`online`), false)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.pendingPayload) != 0 || len(b.pendingAvail) != 0 {
+		t.Fatalf("pending = %v / %v", b.pendingPayload, b.pendingAvail)
+	}
+}

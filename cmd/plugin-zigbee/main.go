@@ -16,20 +16,24 @@ import (
 )
 
 type handler struct {
-	mu     sync.Mutex
-	b      *bridge
-	conn   *mqttConn
-	cur    connection // of conn
-	access func() (url, user, pass string, ok bool)
-	out    sink
-	ctx    context.Context
+	mu   sync.Mutex
+	b    *bridge
+	conn *mqttConn
+	cur  connection // of conn
+	// connGen counts the MQTT connections dialled; callbacks of older
+	// ones are ignored (connChanged).
+	connGen uint64
+	access  func() (url, user, pass string, ok bool)
+	out     sink
+	ctx     context.Context
 
 	// Management actions (actions.go).
-	reqs    requester
-	ota     *otaStore
-	mapJob  mapJob
-	dataDir string
-	cfgMode string
+	reqs      requester
+	ota       *otaStore
+	mapJob    mapJob
+	backupJob backupJob
+	dataDir   string
+	cfgMode   string
 	// Settings backup (settingsbackup.go); zero durations mean the default.
 	backups     *backupStore
 	restoreWait time.Duration
@@ -132,13 +136,28 @@ func (h *handler) apply(raw json.RawMessage) error {
 		h.b.setConnected(false)
 	}
 	h.cur = conn
+	h.connGen++
+	gen := h.connGen
 	h.conn = dialMQTT(conn, mqttHandlers{
 		OnMessage: h.onMessage,
-		OnUp:      func() { h.b.setConnected(true) },
-		OnDown:    func() { h.b.setConnected(false) },
+		OnUp:      func() { h.connChanged(gen, true) },
+		OnDown:    func() { h.connChanged(gen, false) },
 		Logf:      h.out.Logf,
 	})
 	return nil
+}
+
+// connChanged reports a connection's state to the bridge unless the
+// connection was replaced since (gen is the connection's generation): a
+// late callback of a closed connection must not mark the new one up or
+// down.
+func (h *handler) connChanged(gen uint64, up bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if gen != h.connGen {
+		return
+	}
+	h.b.setConnected(up)
 }
 
 // applyZ2M makes the builtin Zigbee2MQTT match the configuration: running
@@ -168,6 +187,11 @@ func (h *handler) applyZ2M(cfg config, conn connection) {
 		h.out.Logf("error", "Zigbee2MQTT not started: %s is not set", pluginsdk.EnvData)
 		h.b.setCoordinatorOffline(true)
 		return
+	}
+	if ch, ok := z2mChannel(dataDir); ok && ch != cfg.Channel {
+		h.out.Logf("warn", "Zigbee-Kanal %d aus der Plugin-Konfiguration wird nicht übernommen: das bestehende Netz funkt auf Kanal %d. "+
+			"Ein Kanalwechsel nimmt alle Geräte vom Netz; dafür advanced.channel in %s/configuration.yaml selbst ändern und die Geräte neu koppeln.",
+			cfg.Channel, ch, z2mDataDir(dataDir))
 	}
 	if _, err := writeZ2MConfig(dataDir, cfg, conn.URL, conn.Username, conn.Password); err != nil {
 		if errors.Is(err, errZ2MConfigCorrupt) {

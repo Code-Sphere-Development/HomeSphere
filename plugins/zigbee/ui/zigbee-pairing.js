@@ -182,7 +182,7 @@ class ZigbeePairingPage extends HTMLElement {
   // --- step 3: name and room ---
 
   stepName(j) {
-    const name = el('input', { id: 'name', value: j.name || '', required: true, maxLength: 64 });
+    const name = el('input', { id: 'name', value: j.name || '', required: true, maxLength: 128 }); // the plugin allows 128 characters
     const area = el('select', { id: 'area' }, el('option', { value: '', textContent: tr('zigbee.pair.no_area') }));
     const status = el('p', { role: 'status' });
     coreRequest('GET', '/admin/areas')
@@ -207,13 +207,19 @@ class ZigbeePairingPage extends HTMLElement {
   }
 
   async finish(j, name, areaId, status) {
-    if (name && name !== j.name) await call('rename', { ieee: j.ieee, name });
+    const renamed = name && name !== j.name;
+    if (renamed) await call('rename', { ieee: j.ieee, name });
+    // The core keeps the name a device had when it appeared: set the new
+    // name there too, with the room.
+    const patch = {};
+    if (renamed) patch.name = name;
+    if (areaId) patch.area_id = areaId;
     let areaWarning = false;
-    if (areaId) {
-      status.textContent = tr('zigbee.pair.assigning');
+    if (Object.keys(patch).length > 0) {
+      if (areaId) status.textContent = tr('zigbee.pair.assigning');
       const core = await findCoreDevice(j.ieee);
-      if (core) await coreRequest('PATCH', `/admin/devices/${encodeURIComponent(core.id)}`, { area_id: areaId });
-      else areaWarning = true;
+      if (core) await coreRequest('PATCH', `/admin/devices/${encodeURIComponent(core.id)}`, patch);
+      else areaWarning = Boolean(areaId);
     }
     try {
       await call('stop_join');
