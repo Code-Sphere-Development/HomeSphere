@@ -1,0 +1,217 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/go-chi/chi/v5"
+
+	"smarthome/internal/automations"
+	"smarthome/internal/identity"
+)
+
+// Automations (Spec TP4 §5): administrators create, change, enable and
+// delete rules and read their traces. Rules run as their owner.
+
+const codeAutomationConflict = "automation_conflict"
+
+// automationRoutes registers the automation endpoints below /admin
+// (requireAdmin is applied by the caller).
+func (s *server) automationRoutes(r chi.Router) {
+	r.Get("/automations", s.adminListAutomations)
+	r.Post("/automations", s.adminCreateAutomation)
+	r.Get("/automations/{id}", s.adminGetAutomation)
+	r.Patch("/automations/{id}", s.adminPatchAutomation)
+	r.Delete("/automations/{id}", s.adminDeleteAutomation)
+	r.Post("/automations/{id}/enable", s.adminEnableAutomation)
+	r.Post("/automations/{id}/disable", s.adminDisableAutomation)
+	r.Get("/automations/{id}/traces", s.adminListAutomationTraces)
+}
+
+func (s *server) automationError(w http.ResponseWriter, r *http.Request, err error) {
+	var ve *automations.Error
+	switch {
+	case errors.As(err, &ve):
+		msg := ve.Message
+		if ve.Path != "" {
+			msg = ve.Path + ": " + msg
+		}
+		writeError(w, http.StatusBadRequest, ve.Code, msg)
+	case errors.Is(err, automations.ErrNotFound):
+		notFound(w, r)
+	case errors.Is(err, automations.ErrRevisionConflict):
+		writeError(w, http.StatusConflict, codeAutomationConflict, "the automation was changed meanwhile; reload it")
+	case errors.Is(err, automations.ErrInvalidCursor):
+		invalidInput(w, "invalid cursor")
+	case errors.Is(err, automations.ErrInvalid):
+		invalidInput(w, "invalid automation data")
+	default:
+		internalError(w, r, err)
+	}
+}
+
+// checkOwner reports whether id is an existing user; it has written the
+// 400 response if not.
+func (s *server) checkOwner(w http.ResponseWriter, r *http.Request, id string) bool {
+	if _, err := s.deps.Identity.GetUser(r.Context(), id); err != nil {
+		if errors.Is(err, identity.ErrNotFound) {
+			invalidInput(w, "unknown owner_user_id")
+		} else {
+			internalError(w, r, err)
+		}
+		return false
+	}
+	return true
+}
+
+// automationDetails is the audit detail of a rule (never its definition,
+// which may hold script sources).
+func automationDetails(a automations.Automation) map[string]any {
+	return map[string]any{"kind": a.Kind, "enabled": a.Enabled, "owner_user_id": a.OwnerUserID,
+		"run_mode": a.RunMode, "allow_security": a.AllowSecurity, "revision": a.Revision}
+}
+
+func (s *server) adminListAutomations(w http.ResponseWriter, r *http.Request) {
+	list, err := s.deps.Automations.List(r.Context()) // sorted by name (service)
+	if err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"automations": list})
+}
+
+func (s *server) adminGetAutomation(w http.ResponseWriter, r *http.Request) {
+	a, err := s.deps.Automations.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *server) adminCreateAutomation(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name          string                `json:"name"`
+		Description   string                `json:"description"`
+		Kind          string                `json:"kind"`
+		Enabled       bool                  `json:"enabled"`
+		OwnerUserID   string                `json:"owner_user_id"`
+		RunMode       string                `json:"run_mode"`
+		QueueLimit    int                   `json:"queue_limit"`
+		AllowSecurity bool                  `json:"allow_security"`
+		Override      *automations.Override `json:"override"`
+		Definition    json.RawMessage       `json:"definition"`
+		Origin        string                `json:"origin"`
+		OriginRef     string                `json:"origin_ref"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	owner := req.OwnerUserID
+	if owner == "" {
+		owner = authFrom(r.Context()).user.ID
+	} else if !s.checkOwner(w, r, owner) {
+		return
+	}
+	a, err := s.deps.Automations.Create(r.Context(), automations.NewRule{Name: req.Name, Description: req.Description,
+		Kind: req.Kind, Enabled: req.Enabled, OwnerUserID: owner, RunMode: req.RunMode, QueueLimit: req.QueueLimit,
+		AllowSecurity: req.AllowSecurity, Override: req.Override, Definition: req.Definition, Origin: req.Origin,
+		OriginRef: req.OriginRef})
+	if err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "automation.create", "automation", a.ID, a.Name, automationDetails(a))
+	writeJSON(w, http.StatusCreated, a)
+}
+
+// adminPatchAutomation changes a rule if the revision the caller read is
+// current (409 automation_conflict otherwise). Enabling goes through
+// /enable and /disable.
+func (s *server) adminPatchAutomation(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Revision      *int                  `json:"revision"`
+		Name          *string               `json:"name"`
+		Description   *string               `json:"description"`
+		OwnerUserID   *string               `json:"owner_user_id"`
+		RunMode       *string               `json:"run_mode"`
+		QueueLimit    *int                  `json:"queue_limit"`
+		AllowSecurity *bool                 `json:"allow_security"`
+		Override      *automations.Override `json:"override"`
+		Definition    json.RawMessage       `json:"definition"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.Revision == nil {
+		invalidInput(w, "revision is required")
+		return
+	}
+	if req.OwnerUserID != nil && !s.checkOwner(w, r, *req.OwnerUserID) {
+		return
+	}
+	a, err := s.deps.Automations.Update(r.Context(), chi.URLParam(r, "id"), *req.Revision, automations.Patch{
+		Name: req.Name, Description: req.Description, OwnerUserID: req.OwnerUserID, RunMode: req.RunMode,
+		QueueLimit: req.QueueLimit, AllowSecurity: req.AllowSecurity, Override: req.Override, Definition: req.Definition})
+	if err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "automation.update", "automation", a.ID, a.Name, automationDetails(a))
+	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *server) adminDeleteAutomation(w http.ResponseWriter, r *http.Request) {
+	a, err := s.deps.Automations.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	if err := s.deps.Automations.Delete(r.Context(), a.ID); err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "automation.delete", "automation", a.ID, a.Name, nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) adminEnableAutomation(w http.ResponseWriter, r *http.Request) {
+	s.setAutomationEnabled(w, r, true, "automation.enable")
+}
+
+func (s *server) adminDisableAutomation(w http.ResponseWriter, r *http.Request) {
+	s.setAutomationEnabled(w, r, false, "automation.disable")
+}
+
+func (s *server) setAutomationEnabled(w http.ResponseWriter, r *http.Request, enabled bool, action string) {
+	a, err := s.deps.Automations.SetEnabled(r.Context(), chi.URLParam(r, "id"), enabled)
+	if err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, action, "automation", a.ID, a.Name, nil)
+	writeJSON(w, http.StatusOK, a)
+}
+
+// adminListAutomationTraces lists the runs of a rule newest first, paged by
+// limit (1–200, default 50) and cursor.
+func (s *server) adminListAutomationTraces(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := 0
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > automations.MaxTraceLimit {
+			invalidInput(w, "limit must be between 1 and "+strconv.Itoa(automations.MaxTraceLimit))
+			return
+		}
+		limit = n
+	}
+	list, next, err := s.deps.Automations.Traces(r.Context(), chi.URLParam(r, "id"), limit, q.Get("cursor"))
+	if err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"traces": list, "next_cursor": next})
+}
