@@ -457,6 +457,7 @@ func (a *App) Run(ctx context.Context) (err error) {
 	if err := a.helpers.Start(context.Background()); err != nil {
 		return err
 	}
+	defer a.helpers.Close()
 	// go2rtc ends after the camera stream connections (closed with the
 	// other WebSockets below).
 	defer a.streams.Close()

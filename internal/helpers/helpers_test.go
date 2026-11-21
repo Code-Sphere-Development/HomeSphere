@@ -39,6 +39,7 @@ type fixture struct {
 	reg   *devices.Registry
 	svc   *Service
 	plug  *plugDisp
+	clock *fakeClock
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -62,22 +63,34 @@ func newFixture(t *testing.T) *fixture {
 	reg := devices.NewRegistry(db, bus, eng, pst)
 	st := settings.New(db)
 	devices.RegisterSettings(st)
-	f := &fixture{db: db, bus: bus, ident: ident, pst: pst, reg: reg, plug: &plugDisp{}}
-	f.svc = New(db, reg, bus)
+	f := &fixture{db: db, bus: bus, ident: ident, pst: pst, reg: reg, plug: &plugDisp{}, clock: newFakeClock()}
+	f.svc = f.newService()
 	reg.ConfigureCommands(devices.CommandConfig{
 		Dispatcher: NewDispatcher(f.svc, f.plug),
 		Audit:      audit.New(db),
 		PINs:       ident,
 		Settings:   st,
 	})
+	if err := f.svc.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.svc.Close() })
 	return f
+}
+
+// newService creates a service on the fake clock.
+func (f *fixture) newService() *Service {
+	s := New(f.db, f.reg, f.bus)
+	s.now, s.afterFunc = f.clock.Now, f.clock.AfterFunc
+	return s
 }
 
 // restart simulates a core restart: a new service on the same database and
 // registry, started again.
 func (f *fixture) restart(t *testing.T) {
 	t.Helper()
-	f.svc = New(f.db, f.reg, f.bus)
+	f.svc.Close()
+	f.svc = f.newService()
 	f.reg.ConfigureCommands(devices.CommandConfig{
 		Dispatcher: NewDispatcher(f.svc, f.plug),
 		Audit:      audit.New(f.db),
@@ -87,6 +100,7 @@ func (f *fixture) restart(t *testing.T) {
 	if err := f.svc.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { f.svc.Close() })
 }
 
 func (f *fixture) user(t *testing.T, name string) policy.Actor {

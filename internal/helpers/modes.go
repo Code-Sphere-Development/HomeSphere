@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -153,12 +154,20 @@ func (s *Service) CreateMode(ctx context.Context, name, kind string, options []s
 		`INSERT INTO helper_modes (id, name, kind, options_json, value_json, created_at) VALUES (?,?,?,?,?,?)`,
 		m.ID, m.Name, m.Kind, string(opts), m.valueJSON(), store.FormatTime(m.CreatedAt))
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
+		if store.IsUniqueViolation(err) {
 			return Mode{}, ErrDuplicate
 		}
 		return Mode{}, err
 	}
 	if err := s.publish(ctx, m); err != nil {
+		// Roll back: no row without a (complete) device. Start also repairs
+		// leftovers of a failure in between.
+		if _, derr := s.db.ExecContext(ctx, `DELETE FROM helper_modes WHERE id = ?`, m.ID); derr != nil {
+			slog.Error("helpers: roll back mode", "mode", m.ID, "err", derr)
+		}
+		if rerr := s.reg.RemoveFromPlugin(ctx, devices.HelpersPluginID, ExternalID(m.ID)); rerr != nil && !errors.Is(rerr, devices.ErrNotFound) {
+			slog.Error("helpers: remove device of rolled back mode", "mode", m.ID, "err", rerr)
+		}
 		return Mode{}, err
 	}
 	return m, nil
@@ -202,17 +211,16 @@ func (s *Service) UpdateMode(ctx context.Context, id string, p ModePatch) (Mode,
 func (s *Service) DeleteMode(ctx context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	res, err := s.db.ExecContext(ctx, `DELETE FROM helper_modes WHERE id = ?`, id)
-	if err != nil {
+	if _, err := s.mode(ctx, id); err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
+	// Device first: if removing the row fails afterwards, Start reports the
+	// mode's device again; the other way round would leave an orphan device.
 	if err := s.reg.RemoveFromPlugin(ctx, devices.HelpersPluginID, ExternalID(id)); err != nil && !errors.Is(err, devices.ErrNotFound) {
 		return err
 	}
-	return nil
+	_, err := s.db.ExecContext(ctx, `DELETE FROM helper_modes WHERE id = ?`, id)
+	return err
 }
 
 // Modes lists all modes sorted by name (case-insensitive), then ID.
@@ -291,7 +299,7 @@ func (s *Service) store(ctx context.Context, m Mode) error {
 	opts, _ := json.Marshal(m.Options)
 	_, err := s.db.ExecContext(ctx, `UPDATE helper_modes SET name = ?, options_json = ?, value_json = ? WHERE id = ?`,
 		m.Name, string(opts), m.valueJSON(), m.ID)
-	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
+	if store.IsUniqueViolation(err) {
 		return ErrDuplicate
 	}
 	return err
