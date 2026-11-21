@@ -417,3 +417,15 @@ func TestHandlerLevelChangeDoesNotRestartZ2M(t *testing.T) {
 		t.Errorf("level not applied: %s", h.b.level)
 	}
 }
+
+func TestZ2MConfigAdapterAutoOmitted(t *testing.T) {
+	c := testZ2MConfig()
+	c.Adapter = "auto"
+	path, err := writeZ2MConfig(t.TempDir(), c, "tcp://127.0.0.1:1883", "u", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readYAML(t, path)["serial"].(map[string]any)["adapter"]; ok {
+		t.Error("adapter auto written")
+	}
+}

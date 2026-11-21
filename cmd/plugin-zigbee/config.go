@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
+	"path"
+	"strconv"
 	"strings"
 )
 
@@ -83,6 +86,11 @@ func parseConfig(raw json.RawMessage) (config, error) {
 	if c.Channel < 11 || c.Channel > 26 {
 		return config{}, errors.New("configuration: channel must be between 11 and 26")
 	}
+	if c.Mode == modeBuiltin {
+		if err := validateSerial(c.SerialPort, c.Adapter); err != nil {
+			return config{}, err
+		}
+	}
 	switch c.RestoreSettings {
 	case "":
 		c.RestoreSettings = "auto"
@@ -134,4 +142,52 @@ func connectionFor(cfg config, access func() (url, user, pass string, ok bool)) 
 		return connection{}, errors.New("the core gave no MQTT access (manifest needs: [mqtt])")
 	}
 	return connection{URL: u, Username: user, Password: pass, Base: cfg.BaseTopic}, nil
+}
+
+// validateSerial checks what ends up in Zigbee2MQTT's configuration.yaml:
+// the adapter is one of the known types ("auto" and "" mean autodetect), the
+// port empty, a plain absolute /dev/ path, or tcp://host:port (a network
+// coordinator).
+func validateSerial(port, adapter string) error {
+	switch adapter {
+	case "", "auto", "zstack", "ember", "deconz", "zigate":
+	default:
+		return errors.New("configuration: adapter must be auto, zstack, ember, deconz or zigate")
+	}
+	if port == "" {
+		return nil
+	}
+	for _, r := range port {
+		if r < 0x20 || r == 0x7f {
+			return errors.New("configuration: serial_port contains control characters")
+		}
+	}
+	if strings.HasPrefix(port, "tcp://") {
+		host, p, err := net.SplitHostPort(strings.TrimPrefix(port, "tcp://"))
+		n, perr := strconv.Atoi(p)
+		if err != nil || perr != nil || n < 1 || n > 65535 || !validHost(host) {
+			return errors.New("configuration: serial_port must be tcp://<host>:<port> with a port from 1 to 65535")
+		}
+		return nil
+	}
+	if !strings.HasPrefix(port, "/dev/") || path.Clean(port) != port || len(port) == len("/dev/") {
+		return errors.New("configuration: serial_port must be empty, an absolute path below /dev/ (without .. or //) or tcp://<host>:<port>")
+	}
+	return nil
+}
+
+// validHost accepts an IP address or a DNS name (letters, digits, - and .).
+func validHost(h string) bool {
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	if h == "" || len(h) > 253 || strings.HasPrefix(h, ".") || strings.HasSuffix(h, ".") || strings.Contains(h, "..") {
+		return false
+	}
+	for _, r := range h {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '.') {
+			return false
+		}
+	}
+	return true
 }
