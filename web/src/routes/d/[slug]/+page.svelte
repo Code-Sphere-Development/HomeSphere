@@ -4,7 +4,6 @@
   import { loadDashboard, type Dashboard, type Layout } from '$lib/dashboards';
   import { loadDevices, type Device } from '$lib/devices';
   import { errorMessage } from '$lib/errors';
-  import { loadHealth, type HealthReport } from '$lib/health';
   import { t } from '$lib/i18n';
   import { formFactor } from '$lib/stores/app';
   import type { FormFactor } from '$lib/formfactor';
@@ -17,7 +16,6 @@
   // The form factor the layout was loaded for (the grid follows it, not a newer one still loading).
   let layoutFor = $state<FormFactor>('desktop');
   let devices = $state<Device[]>([]);
-  let health = $state<HealthReport | null>(null);
   let error = $state('');
   let notFound = $state(false);
   let seq = 0;
@@ -29,15 +27,12 @@
     error = '';
     try {
       const [d, devs] = await Promise.all([loadDashboard(s, ff), loadDevices()]);
-      const wantsHealth = d.layout.sections.some((sec) => sec.widgets.some((w) => w.type.startsWith('health_')));
-      const h = wantsHealth ? await loadHealth().catch(() => null) : null;
       if (my !== seq) return; // a newer load is under way
       dashboard = d.dashboard;
       layout = d.layout;
       inheritedFrom = d.inherited_from;
       layoutFor = ff;
       devices = devs;
-      health = h;
       notFound = false;
     } catch (e) {
       if (my !== seq) return;
@@ -70,7 +65,7 @@
   <h1 class="page-title">{dashboard.title}</h1>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <!-- Grid subscribes the live states of exactly the capabilities it shows. -->
-  <Grid {layout} formFactor={layoutFor} {inheritedFrom} {devices} {health} dashboardId={dashboard.id} />
+  <Grid {layout} formFactor={layoutFor} {inheritedFrom} {devices} dashboardId={dashboard.id} />
 {:else if error}
   <p class="error" role="alert">{error}</p>
   <button onclick={() => load(slug, $formFactor)}>{t('common.retry')}</button>

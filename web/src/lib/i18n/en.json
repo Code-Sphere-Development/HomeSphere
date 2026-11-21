@@ -1013,5 +1013,37 @@
     "read_only": "Read only",
     "target": "Target",
     "failed": "Command failed: {error}"
+  },
+  "widgets": {
+    "graph": {
+      "empty": "No history yet.",
+      "range_1h": "1 hour",
+      "range_24h": "24 hours",
+      "range_7d": "7 days",
+      "summary": "{name}, {range}: current {current}, minimum {min}, maximum {max}.",
+      "min": "Min {value}",
+      "max": "Max {value}",
+      "loading": "Loading history …",
+      "failed": "History could not be loaded."
+    },
+    "area": {
+      "lights_on": "{count} light(s) on",
+      "open": "{count} door(s)/window(s) open",
+      "temperature": "Temperature {value}",
+      "humidity": "Humidity {value}",
+      "nothing": "No readings",
+      "details": "Area {name}: details",
+      "list_title": "Area {name}",
+      "unnamed": "Area"
+    },
+    "camera": {
+      "alt": "Still image of {name}",
+      "updated": "Updated at {time}",
+      "no_image": "No image available",
+      "live": "Live"
+    },
+    "health": {
+      "unavailable": "The health status could not be loaded."
+    }
   }
 }

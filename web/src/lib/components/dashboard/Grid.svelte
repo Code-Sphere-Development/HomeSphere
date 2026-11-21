@@ -2,7 +2,6 @@
   import type { Layout } from '$lib/dashboards';
   import type { Device } from '$lib/devices';
   import type { FormFactor } from '$lib/formfactor';
-  import type { HealthReport } from '$lib/health';
   import { t } from '$lib/i18n';
   import { columns, compact, place, reflow, type LayoutV2, type WidgetV2 } from '$lib/layout';
   import { createCapabilityWatcher } from '$lib/live';
@@ -10,7 +9,6 @@
   import type { BoundCapability } from '$lib/widgets/contract';
   import { boundCapabilities } from '$lib/widgets/host';
   import { getWidget, type RegisteredWidget } from '$lib/widgets/registry';
-  import { setDashboardData } from './data';
   import DetailsOverlay from './DetailsOverlay.svelte';
   import Section from './Section.svelte';
   import TileFrame from './TileFrame.svelte';
@@ -27,7 +25,6 @@
     formFactor,
     inheritedFrom = null,
     devices,
-    health = null,
     dashboardId,
     editing = false
   }: {
@@ -35,19 +32,9 @@
     formFactor: FormFactor;
     inheritedFrom?: FormFactor | null;
     devices: Device[];
-    health?: HealthReport | null;
     dashboardId: string;
     editing?: boolean;
   } = $props();
-
-  setDashboardData({
-    get devices() {
-      return devices;
-    },
-    get health() {
-      return health;
-    }
-  });
 
   type Resolved = { entry: RegisteredWidget; bound: BoundCapability[] };
 
