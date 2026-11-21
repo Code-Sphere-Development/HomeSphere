@@ -1013,5 +1013,37 @@
     "read_only": "Nur lesen",
     "target": "Soll",
     "failed": "Befehl fehlgeschlagen: {error}"
+  },
+  "widgets": {
+    "graph": {
+      "empty": "Noch keine Verlaufsdaten.",
+      "range_1h": "1 Stunde",
+      "range_24h": "24 Stunden",
+      "range_7d": "7 Tage",
+      "summary": "{name}, {range}: aktuell {current}, Minimum {min}, Maximum {max}.",
+      "min": "Min {value}",
+      "max": "Max {value}",
+      "loading": "Verlauf wird geladen …",
+      "failed": "Verlauf konnte nicht geladen werden."
+    },
+    "area": {
+      "lights_on": "{count} Licht(er) an",
+      "open": "{count} Tür(en)/Fenster offen",
+      "temperature": "Temperatur {value}",
+      "humidity": "Luftfeuchte {value}",
+      "nothing": "Keine Messwerte",
+      "details": "Raum {name}: Details",
+      "list_title": "Raum {name}",
+      "unnamed": "Raum"
+    },
+    "camera": {
+      "alt": "Standbild von {name}",
+      "updated": "Aktualisiert um {time}",
+      "no_image": "Kein Bild verfügbar",
+      "live": "Live"
+    },
+    "health": {
+      "unavailable": "Der Gesundheitsstatus konnte nicht geladen werden."
+    }
   }
 }

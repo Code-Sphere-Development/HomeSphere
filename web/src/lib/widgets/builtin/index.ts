@@ -2,9 +2,12 @@ import type { Component } from 'svelte';
 import specs from '../builtin-specs.json';
 import type { Locale, WidgetProps } from '../contract';
 import { registry, specFromJSON, type BuiltinSpecJSON, type Registry } from '../registry';
+import Area from './Area.svelte';
+import Camera from './Camera.svelte';
 import Climate from './Climate.svelte';
 import Clock from './Clock.svelte';
 import Cover from './Cover.svelte';
+import Graph from './Graph.svelte';
 import Group from './Group.svelte';
 import HealthList from './HealthList.svelte';
 import HealthSummary from './HealthSummary.svelte';
@@ -21,8 +24,7 @@ type Meta = { title: Record<Locale, string>; icon: string; component: Component<
 /**
  * Title, icon and component of each built-in with a component. Sizes and
  * bindings come only from builtin-specs.json (shared with the core); types
- * listed there without an entry here (graph, area, camera: Task 6) are not
- * registered yet.
+ * listed there without an entry here are not registered.
  */
 const builtins: Record<string, Meta> = {
   tile: { title: { de: 'Kachel', en: 'Tile' }, icon: 'mdi:toggle-switch', component: Tile },
@@ -32,6 +34,9 @@ const builtins: Record<string, Meta> = {
   lock: { title: { de: 'Schloss', en: 'Lock' }, icon: 'mdi:lock', component: Lock },
   media: { title: { de: 'Medien', en: 'Media' }, icon: 'mdi:television-play', component: Media },
   value: { title: { de: 'Messwert', en: 'Value' }, icon: 'mdi:numeric', component: Value },
+  graph: { title: { de: 'Verlauf', en: 'Graph' }, icon: 'mdi:chart-line', component: Graph },
+  area: { title: { de: 'Raum', en: 'Area' }, icon: 'mdi:door', component: Area },
+  camera: { title: { de: 'Kamera', en: 'Camera' }, icon: 'mdi:cctv', component: Camera },
   group: { title: { de: 'Gruppe', en: 'Group' }, icon: 'mdi:lightbulb-group', component: Group },
   health_summary: {
     title: { de: 'Gesundheit (Übersicht)', en: 'Health (summary)' },
