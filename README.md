@@ -21,6 +21,19 @@ Dazu kommt Teilprojekt 2, die **Funkanbindung**:
 
 Einrichtung: [docs/betrieb.md](docs/betrieb.md#zigbee-matter-hue). Lizenzen mitgelieferter Programme: [THIRD_PARTY.md](THIRD_PARTY.md).
 
+Teilprojekt 3, die **Oberfläche**:
+
+- eigenes Erscheinungsbild mit Hell, Dunkel und Automatisch; Zustände nie nur über die Farbe
+- **Dashboards** als dichtes Kachelraster mit eigenem Layout je Endgeräte-Typ (Handy, Tablet, Desktop, mit Vererbung) und
+  **Editor** direkt auf dem Dashboard (Ziehen, Größe ändern, Widget hinzufügen, auch per Tastatur); Standard-Dashboards
+  lassen sich in eigene umwandeln
+- **Widgets** mit einheitlichem Vertrag: eingebaute, von Plugins mitgebrachte und als ZIP hochgeladene Pakete
+- **Kiosk-Modus** für Wanddisplays (keine Navigation, Rückkehr zum Start-Dashboard, Bildschirm bleibt an, Nachtabdunklung)
+- **Kamera-Livebild** über go2rtc, mit Standbild als Rückfall
+
+Details: [Dashboards und Editor](docs/betrieb.md#dashboards-und-editor), [Widgets](docs/betrieb.md#widgets-und-widget-pakete),
+[Kiosk-Modus](docs/betrieb.md#kiosk-modus), [Kamera-Livebild](docs/betrieb.md#kamera-livebild-go2rtc).
+
 - Spezifikation: [docs/superpowers/specs/2026-11-20-smart-home-plattform-design.md](docs/superpowers/specs/2026-11-20-smart-home-plattform-design.md)
 - Umsetzungsplan des Fundaments: [docs/superpowers/plans/2026-11-20-fundament.md](docs/superpowers/plans/2026-11-20-fundament.md)
 - Betrieb (Installation, Update, Reverse Proxy, Parallelbetrieb zu HA, Fehlersuche): [docs/betrieb.md](docs/betrieb.md)
