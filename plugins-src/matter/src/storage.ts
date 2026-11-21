@@ -29,11 +29,17 @@ config.setProcessExitCodeOnError = false;
 export interface PluginState {
   /** Highest Matter event number reported per event capability (decimal strings). */
   lastEvents: Record<string, string>;
+  /**
+   * Per node: since when (ms since the epoch) it has been waiting for its
+   * first connection, kept across restarts so restarting the plugin does not
+   * start the connect grace again (bridge.ts).
+   */
+  awaiting: Record<string, number>;
 }
 
 /** The plugin's own state file; writes are serialized and atomic (temp file + rename). */
 export class StateStore {
-  private state: PluginState = { lastEvents: {} };
+  private state: PluginState = { lastEvents: {}, awaiting: {} };
   private writing: Promise<void> = Promise.resolve();
 
   constructor(private readonly file: string) {}
@@ -47,10 +53,29 @@ export class StateStore {
     try {
       const raw = JSON.parse(await readFile(this.file, "utf8")) as Partial<PluginState>;
       const ev = raw.lastEvents && typeof raw.lastEvents === "object" ? raw.lastEvents : {};
-      this.state = { lastEvents: Object.fromEntries(Object.entries(ev).filter(([, v]) => typeof v === "string" && /^\d+$/.test(v))) };
+      const aw = raw.awaiting && typeof raw.awaiting === "object" ? raw.awaiting : {};
+      this.state = {
+        lastEvents: Object.fromEntries(Object.entries(ev).filter(([, v]) => typeof v === "string" && /^\d+$/.test(v))),
+        awaiting: Object.fromEntries(Object.entries(aw).filter(([, v]) => typeof v === "number" && Number.isFinite(v) && v > 0)),
+      };
     } catch {
-      this.state = { lastEvents: {} };
+      this.state = { lastEvents: {}, awaiting: {} };
     }
+  }
+
+  awaitingSince(nodeId: string): number | undefined {
+    return this.state.awaiting[nodeId];
+  }
+
+  /** Records (or with undefined clears) since when a node waits for its first connection. */
+  setAwaitingSince(nodeId: string, since: number | undefined): Promise<void> {
+    if (since === undefined) {
+      if (!(nodeId in this.state.awaiting)) return this.writing;
+      delete this.state.awaiting[nodeId];
+    } else {
+      this.state.awaiting[nodeId] = since;
+    }
+    return this.save();
   }
 
   lastEvent(capId: string): bigint {
@@ -66,6 +91,7 @@ export class StateStore {
   /** Forgets everything about a node (decommissioned). */
   forgetNode(nodeId: string): Promise<void> {
     for (const k of Object.keys(this.state.lastEvents)) if (k.startsWith(`${nodeId}/`)) delete this.state.lastEvents[k];
+    delete this.state.awaiting[nodeId];
     return this.save();
   }
 
