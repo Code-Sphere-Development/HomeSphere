@@ -182,7 +182,10 @@ func (s *server) getDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var allAreas []string
-	if ActorFrom(ctx).Subject.IsAdmin { // admins edit what they read: keep every area
+	// Admins edit what they read: keep every area. Never for a token with
+	// target restrictions: area ids and titles outside its scope must not be
+	// revealed.
+	if actor := ActorFrom(ctx); actor.Subject.IsAdmin && (actor.Scope == nil || len(actor.Scope.Targets) == 0) {
 		areas, err := s.deps.Devices.ListAreas(ctx)
 		if err != nil {
 			internalError(w, r, err)
