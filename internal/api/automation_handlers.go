@@ -48,7 +48,9 @@ func (s *server) reloadAutomation(ctx context.Context, id string) {
 	if s.deps.AutomationEngine == nil {
 		return
 	}
-	if err := s.deps.AutomationEngine.Reload(ctx, id); err != nil {
+	// The change is committed: finish the reload even if the client
+	// went away.
+	if err := s.deps.AutomationEngine.Reload(context.WithoutCancel(ctx), id); err != nil {
 		slog.Error("api: reload automation", "automation", id, "err", err)
 	}
 }

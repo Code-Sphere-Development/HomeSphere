@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
@@ -18,11 +19,12 @@ type ruleRT struct {
 	e          *Engine
 	a          Automation
 	def        EventDefinition
-	triggers   []compiledTrigger // bus-driven
-	external   []compiledTrigger // time, sun, interval (TriggerSource)
-	needsInbox bool              // the rule has a wait action
-	waitCaps   map[string]bool   // capabilities its waits watch
-	waitHealth bool              // a wait waits for a health event
+	triggers   []compiledTrigger          // bus-driven
+	external   []compiledTrigger          // time, sun, interval (TriggerSource)
+	needsInbox bool                       // the rule has a wait action
+	waitCaps   map[string]bool            // capabilities its waits watch
+	waitHealth bool                       // a wait waits for a health event
+	sinceKeys  map[string]map[string]bool // capability -> keys of "for at least" conditions
 
 	dropped atomic.Uint64
 
@@ -31,6 +33,7 @@ type ruleRT struct {
 	queue     []TriggerInfo
 	forTimers map[int]*forTimer // pending for_seconds per trigger index
 	stops     []func()          // TriggerSource watches
+	drops     *dropBatch        // occurrences dropped during the current run(s)
 	closed    bool
 }
 
@@ -136,19 +139,47 @@ func (rt *ruleRT) fire(info TriggerInfo) {
 			rt.queue = append(rt.queue, info)
 		}
 	}
-	rt.mu.Unlock()
 	if drop != "" {
-		rt.drop(info, drop)
+		rt.dropLocked(info, drop)
 	}
+	rt.mu.Unlock()
 }
 
-// drop records a trigger occurrence that did not lead to a run.
-func (rt *ruleRT) drop(info TriggerInfo, reason string) {
+// dropBatch collects the occurrences dropped while runs are going on; they
+// are written as one trace (with the count) when a run finishes, not on
+// the event loop.
+type dropBatch struct {
+	first  TriggerInfo
+	reason string
+	count  int
+	last   time.Time
+}
+
+// dropLocked counts a trigger occurrence that did not lead to a run; rt.mu
+// is held. Drops only happen while a run is going on, which flushes them.
+func (rt *ruleRT) dropLocked(info TriggerInfo, reason string) {
 	rt.dropped.Add(1)
 	rt.e.runsDropped.Add(1)
-	now := rt.e.deps.Clock.Now()
-	rt.e.record(Trace{AutomationID: rt.a.ID, StartedAt: now, FinishedAt: &now, Trigger: mustJSON(info),
-		Result: ResultDropped, Error: reason})
+	if rt.drops == nil {
+		rt.drops = &dropBatch{first: info, reason: reason}
+	}
+	rt.drops.count++
+	rt.drops.last = info.At
+}
+
+// flushDrops writes the collected drops as one trace.
+func (rt *ruleRT) flushDrops() {
+	rt.mu.Lock()
+	b := rt.drops
+	rt.drops = nil
+	rt.mu.Unlock()
+	if b == nil {
+		return
+	}
+	fin := b.last
+	steps := []Step{{Path: "run", Type: "dropped", Result: ResultDropped, Reason: b.reason, Value: b.count, At: b.last}}
+	rt.e.record(Trace{AutomationID: rt.a.ID, StartedAt: b.first.At, FinishedAt: &fin, Trigger: mustJSON(b.first),
+		Steps: mustJSON(steps), Result: ResultDropped, Error: b.reason})
 }
 
 // startLocked starts a run; rt.mu is held.
@@ -169,6 +200,7 @@ func (rt *ruleRT) execute(r *run, info TriggerInfo) {
 	defer r.cancel()
 	t := rt.e.runRule(r.ctx, rt.a, rt.def, info, r, false)
 	rt.e.record(t)
+	rt.flushDrops()
 	rt.finish(r)
 }
 

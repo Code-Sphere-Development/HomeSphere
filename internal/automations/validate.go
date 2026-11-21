@@ -427,6 +427,12 @@ func (v *validator) action(n *Node, path string, depth int) {
 		v.bad(CodeUnknownType, path, "unknown action type %q", n.Type)
 		return
 	}
+	if n.ContinueOnError && n.Type != "command" && n.Type != "set_mode" {
+		v.bad(CodeInvalidValue, path+".continue_on_error", "continue_on_error applies to command and set_mode only")
+	}
+	if n.ContinueOnTimeout != nil && n.Type != "wait" {
+		v.bad(CodeInvalidValue, path+".continue_on_timeout", "continue_on_timeout applies to wait only")
+	}
 	switch n.Type {
 	case "command":
 		v.command(n, path)
@@ -448,6 +454,11 @@ func (v *validator) action(n *Node, path string, depth int) {
 		if n.Until == nil {
 			v.bad(CodeMissingField, path+".until", "until is required")
 			return
+		}
+		if n.TimeoutSeconds == 0 && conditionTypes[n.Until.Type] && !readsCapability(n.Until) {
+			// Nothing would ever re-check it (time windows are not
+			// re-evaluated as time passes): it could wait forever.
+			v.bad(CodeInvalidValue, path+".timeout_seconds", "waiting for a condition that reads no device needs timeout_seconds")
 		}
 		v.until(n.Until, path+".until", depth+1)
 	case "if":
@@ -577,4 +588,20 @@ func (v *validator) exist(kind, id string, f func(context.Context, string) (bool
 	}
 	v.exists[key] = ok
 	return ok
+}
+
+// readsCapability reports whether a condition reads a capability state
+// (state, mode, presence), so a wait on it is re-checked on changes.
+func readsCapability(n *Node) bool {
+	switch n.Type {
+	case "state", "mode", "presence":
+		return true
+	case "and", "or", "not":
+		for i := range n.Items {
+			if readsCapability(&n.Items[i]) {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -23,10 +23,12 @@ type runner struct {
 	run   *run // nil in a dry run
 	dry   bool
 
-	steps    []Step
-	refused  bool
-	failed   bool
-	firstErr string
+	steps     []Step
+	refused   bool
+	failed    bool
+	timedOut  bool // a wait timed out and ended the run
+	cancelled bool // the run was cancelled before it finished
+	firstErr  string
 }
 
 // runRule executes a run (r is nil in a dry run): owner check, conditions,
@@ -73,15 +75,19 @@ func (r *runner) execute(ctx context.Context, def EventDefinition) (result, errT
 		}
 	}
 	r.actions(ctx, def.Actions, "actions")
+	// Only a cancellation the actions saw counts: a run that finished all
+	// its actions is not relabelled by a late cancel.
 	switch {
-	case !r.dry && ctx.Err() != nil && r.run != nil && r.run.cancelled.Load():
+	case r.cancelled && r.run != nil && r.run.cancelled.Load():
 		return ResultCancelled, ""
-	case !r.dry && ctx.Err() != nil:
-		return ResultCancelled, ctx.Err().Error()
+	case r.cancelled:
+		return ResultCancelled, context.Canceled.Error()
 	case r.refused:
 		return ResultRefused, r.firstErr
 	case r.failed:
 		return ResultError, r.firstErr
+	case r.timedOut:
+		return ResultTimeout, r.firstErr
 	}
 	return ResultOK, ""
 }
@@ -102,6 +108,8 @@ func (r *runner) undeterminedReason(path string) string {
 func (r *runner) add(s Step) {
 	s.At = r.e.deps.Clock.Now()
 	switch s.Result {
+	case StepCancelled:
+		r.cancelled = true
 	case StepRefused:
 		r.refused = true
 	case StepError, StepUnavailable:
@@ -139,11 +147,12 @@ func (r *runner) action(ctx context.Context, n *Node, path string) bool {
 		args, err := decodeArgs(n.Args)
 		if err != nil {
 			r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonInvalid, CapabilityID: n.CapabilityID, Error: err.Error()})
-			return false
+			return !n.ContinueOnError
 		}
-		r.command(ctx, path, n.Type, n.CapabilityID, devices.Command{Name: n.Name, Args: args})
+		ok := r.command(ctx, path, n.Type, n.CapabilityID, devices.Command{Name: n.Name, Args: args})
+		return !ok && !n.ContinueOnError
 	case "set_mode":
-		r.setMode(ctx, n, path)
+		return !r.setMode(ctx, n, path) && !n.ContinueOnError
 	case "notify":
 		r.notify(ctx, n, path)
 	case "delay":
@@ -214,26 +223,27 @@ func decodeArgs(raw json.RawMessage) (map[string]any, error) {
 // or PIN protected after the rule was saved): PIN-protected capabilities are
 // never commanded (no PIN is ever sent), security-relevant ones only by
 // rules with allow_security, which is then the confirmation.
-func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devices.Command) {
+//
+// It returns false if the command was refused, failed or the capability is
+// unavailable (the step says which); the caller ends the run unless the
+// node continues on errors.
+func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devices.Command) bool {
 	s := Step{Path: path, Type: typ, CapabilityID: capID, Command: cmd.Name}
+	defer func() { r.add(s) }()
 	c, err := r.e.deps.Devices.GetCapability(ctx, capID)
 	switch {
 	case errors.Is(err, devices.ErrNotFound):
 		s.Result, s.Reason = StepError, ReasonMissing
-		r.add(s)
-		return
+		return false
 	case err != nil:
 		s.Result, s.Reason, s.Error = StepError, ReasonError, err.Error()
-		r.add(s)
-		return
+		return false
 	case c.RequirePIN:
 		s.Result, s.Reason = StepRefused, ReasonPIN
-		r.add(s)
-		return
+		return false
 	case c.SecurityRelevant && !r.a.AllowSecurity:
 		s.Result, s.Reason = StepRefused, ReasonSecurity
-		r.add(s)
-		return
+		return false
 	}
 	if r.dry {
 		lv, err := r.e.deps.Devices.CapabilityLevel(ctx, r.actor, capID)
@@ -242,8 +252,7 @@ func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devic
 		} else {
 			s.Result = StepWouldRun
 		}
-		r.add(s)
-		return
+		return s.Result == StepWouldRun
 	}
 	mctx := devices.WithAutomation(ctx, devices.AutomationRef{ID: r.a.ID, Name: r.a.Name})
 	res, err := r.e.deps.Devices.Execute(mctx, r.actor, capID, cmd, devices.ExecOptions{Confirm: r.a.AllowSecurity})
@@ -264,12 +273,12 @@ func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devic
 	default:
 		s.Result, s.Reason, s.Error = StepError, ReasonError, err.Error()
 	}
-	r.add(s)
+	return s.Result == StepOK
 }
 
 // setMode commands the mode's capability: turn_on/turn_off for a switch,
-// select_option for a select.
-func (r *runner) setMode(ctx context.Context, n *Node, path string) {
+// select_option for a select. It returns false on failure (see command).
+func (r *runner) setMode(ctx context.Context, n *Node, path string) bool {
 	m, err := r.e.deps.Helpers.Mode(ctx, n.ModeID)
 	if err != nil {
 		reason := ReasonError
@@ -277,12 +286,12 @@ func (r *runner) setMode(ctx context.Context, n *Node, path string) {
 			reason = ReasonMissing
 		}
 		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: reason, Value: n.ModeID})
-		return
+		return false
 	}
 	capID, err := r.e.modeCapability(ctx, n.ModeID)
 	if err != nil {
 		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonMissing, Value: n.ModeID})
-		return
+		return false
 	}
 	var cmd devices.Command
 	switch v := n.Value.(type) {
@@ -299,9 +308,9 @@ func (r *runner) setMode(ctx context.Context, n *Node, path string) {
 	}
 	if cmd.Name == "" {
 		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonInvalid, CapabilityID: capID, Value: n.Value})
-		return
+		return false
 	}
-	r.command(ctx, path, n.Type, capID, cmd)
+	return r.command(ctx, path, n.Type, capID, cmd)
 }
 
 func (r *runner) notify(ctx context.Context, n *Node, path string) {
@@ -375,7 +384,17 @@ func (r *runner) wait(ctx context.Context, n *Node, path string) bool {
 			r.add(Step{Path: path, Type: n.Type, Result: StepCancelled})
 			return true
 		case <-timeout:
-			r.add(Step{Path: path, Type: n.Type, Result: StepTimeout, Value: n.TimeoutSeconds})
+			s := Step{Path: path, Type: n.Type, Result: StepTimeout, Value: n.TimeoutSeconds}
+			if n.ContinueOnTimeout != nil && !*n.ContinueOnTimeout {
+				s.Reason = ReasonTimeout
+				r.add(s)
+				r.timedOut = true
+				if r.firstErr == "" {
+					r.firstErr = path + ": " + ReasonTimeout
+				}
+				return true
+			}
+			r.add(s)
 			return false
 		case ev := <-r.run.inbox:
 			if isCond {

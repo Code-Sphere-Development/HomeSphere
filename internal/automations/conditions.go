@@ -116,9 +116,14 @@ func (r *runner) evalLeaf(ctx context.Context, n *Node) condResult {
 		res.value = v
 		res.t = triOf(stateTargetHolds(*n, v))
 		if res.t == triTrue && n.ForSeconds > 0 {
-			// "for at least": the last report is the latest possible start
-			// of the value (conservative: a repeated report restarts it).
-			if st.ReportedAt == nil || now.Sub(*st.ReportedAt) < time.Duration(n.ForSeconds)*time.Second {
+			// "for at least": since when the value is held, as observed by
+			// the engine (repeated identical reports do not restart it).
+			// Not observed since start: undetermined.
+			since, ok := r.e.valueSince(n.CapabilityID, n.Key, v)
+			switch {
+			case !ok:
+				res.t, res.reason = triUndetermined, ReasonSinceUnknown
+			case now.Sub(since) < time.Duration(n.ForSeconds)*time.Second:
 				res.t = triFalse
 			}
 		}
@@ -239,6 +244,100 @@ func (e *Engine) conditionCaps(ctx context.Context, n *Node, out map[string]bool
 	case "and", "or", "not":
 		for i := range n.Items {
 			e.conditionCaps(ctx, &n.Items[i], out)
+		}
+	}
+}
+
+// sinceEntry is the last observed value of a capability key and when it
+// changed to it; a zero since means unknown (no change observed since the
+// engine or the rule started).
+type sinceEntry struct {
+	value any
+	ok    bool
+	since time.Time
+}
+
+// snapshotSinceLocked records the current value of a watched capability
+// without a known since; e.mu is held.
+func (e *Engine) snapshotSinceLocked(capID string, st devices.CapState) {
+	for k := range e.watchSince[capID] {
+		if e.since[capID] == nil {
+			e.since[capID] = map[string]*sinceEntry{}
+		}
+		if e.since[capID][k] != nil {
+			continue
+		}
+		v, ok := capValue(st, k)
+		e.since[capID][k] = &sinceEntry{value: v, ok: ok}
+	}
+}
+
+// observeSinceLocked follows a state change of a watched capability: a
+// changed value (or availability) starts a new since; repeating the same
+// value does not; e.mu is held.
+func (e *Engine) observeSinceLocked(capID string, st devices.CapState, now time.Time) {
+	for k := range e.watchSince[capID] {
+		if e.since[capID] == nil {
+			e.since[capID] = map[string]*sinceEntry{}
+		}
+		v, ok := capValue(st, k)
+		en := e.since[capID][k]
+		if en == nil {
+			e.since[capID][k] = &sinceEntry{value: v, ok: ok}
+			continue
+		}
+		if en.ok == ok && valuesEqual(en.value, v) {
+			continue
+		}
+		en.value, en.ok, en.since = v, ok, time.Time{}
+		if ok {
+			en.since = now
+		}
+	}
+}
+
+// valueSince returns since when the capability key has had value v; ok is
+// false if that is not known.
+func (e *Engine) valueSince(capID, key string, v any) (time.Time, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	en := e.since[capID][key]
+	if en == nil || !en.ok || en.since.IsZero() || !valuesEqual(en.value, v) {
+		return time.Time{}, false
+	}
+	return en.since, true
+}
+
+// collectSince records the capability keys read by "for at least" state
+// conditions in n.
+func (rt *ruleRT) collectSince(n *Node) {
+	if n == nil {
+		return
+	}
+	if n.Type == "state" && n.ForSeconds > 0 && n.CapabilityID != "" {
+		if rt.sinceKeys[n.CapabilityID] == nil {
+			rt.sinceKeys[n.CapabilityID] = map[string]bool{}
+		}
+		rt.sinceKeys[n.CapabilityID][n.Key] = true
+	}
+	for i := range n.Items {
+		rt.collectSince(&n.Items[i])
+	}
+}
+
+func (rt *ruleRT) collectSinceActions(list []Node) {
+	for i := range list {
+		n := &list[i]
+		rt.collectSince(n.Condition)
+		if n.Until != nil && conditionTypes[n.Until.Type] {
+			rt.collectSince(n.Until)
+		}
+		rt.collectSinceActions(n.Then)
+		rt.collectSinceActions(n.Else)
+		rt.collectSinceActions(n.Default)
+		for _, o := range n.Options {
+			rt.collectSince(o.Condition)
+			rt.collectSinceActions(o.Actions)
 		}
 	}
 }
