@@ -1,0 +1,17 @@
+{"errors":[],"data":[
+ {"id":"d-bridge","type":"device","metadata":{"name":"Hue Bridge","archetype":"bridge_v2"},
+  "product_data":{"model_id":"BSB002","manufacturer_name":"Signify Netherlands B.V.","product_name":"Hue Bridge","product_archetype":"bridge_v2"},
+  "services":[{"rid":"bridge-1","rtype":"bridge"},{"rid":"z-bridge","rtype":"zigbee_connectivity"}]},
+ {"id":"d-lamp","type":"device","metadata":{"name":"Stehlampe","archetype":"floor_shade"},
+  "product_data":{"model_id":"LCT015","manufacturer_name":"Signify Netherlands B.V.","product_name":"Hue color lamp","product_archetype":"sultan_bulb"},
+  "services":[{"rid":"l-lamp","rtype":"light"},{"rid":"z-lamp","rtype":"zigbee_connectivity"}]},
+ {"id":"d-plug","type":"device","metadata":{"name":"Stecker","archetype":"plug"},
+  "product_data":{"model_id":"LOM007","manufacturer_name":"Signify Netherlands B.V.","product_name":"Hue smart plug","product_archetype":"plug"},
+  "services":[{"rid":"l-plug","rtype":"light"},{"rid":"z-plug","rtype":"zigbee_connectivity"}]},
+ {"id":"d-motion","type":"device","metadata":{"name":"Flur Bewegung","archetype":"unknown_archetype"},
+  "product_data":{"model_id":"SML001","manufacturer_name":"Signify Netherlands B.V.","product_name":"Hue motion sensor","product_archetype":"unknown_archetype"},
+  "services":[{"rid":"m-motion","rtype":"motion"},{"rid":"t-motion","rtype":"temperature"},{"rid":"ll-motion","rtype":"light_level"},{"rid":"p-motion","rtype":"device_power"},{"rid":"z-motion","rtype":"zigbee_connectivity"}]},
+ {"id":"d-dimmer","type":"device","metadata":{"name":"Dimmer","archetype":"unknown_archetype"},
+  "product_data":{"model_id":"RWL021","manufacturer_name":"Signify Netherlands B.V.","product_name":"Hue dimmer switch","product_archetype":"unknown_archetype"},
+  "services":[{"rid":"b-1","rtype":"button"},{"rid":"b-2","rtype":"button"},{"rid":"b-3","rtype":"button"},{"rid":"b-4","rtype":"button"},{"rid":"p-dimmer","rtype":"device_power"},{"rid":"z-dimmer","rtype":"zigbee_connectivity"}]}
+]}

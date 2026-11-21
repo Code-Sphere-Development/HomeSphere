@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # Smarthome image: core (smarthome) with the built-in plugins (simulator,
-# Home Assistant bridge, Zigbee with Zigbee2MQTT, Matter) and the embedded
+# Home Assistant bridge, Zigbee with Zigbee2MQTT, Matter, Hue) and the embedded
 # web UI.
 #
 #   docker buildx build -f deploy/Dockerfile --platform linux/amd64,linux/arm64 .
@@ -52,12 +52,13 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/smarthome ./cmd/smarthome && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-simulator ./cmd/plugin-simulator && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-hass ./cmd/plugin-hass && \
-    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-zigbee ./cmd/plugin-zigbee
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-zigbee ./cmd/plugin-zigbee && \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-hue ./cmd/plugin-hue
 # Plugin tree: the launcher runs a plugin only if its directory, manifest
 # and executable belong to root and are writable by nobody else (COPY in
 # the runtime stage makes root the owner; the modes are set here).
 RUN set -eu; \
-    for id in simulator hass zigbee; do \
+    for id in simulator hass zigbee hue; do \
         mkdir -p /out/plugins/$id; \
         cp -R plugins/$id/. /out/plugins/$id/; \
         rm -f /out/plugins/$id/plugin-$id; \
@@ -68,7 +69,7 @@ RUN set -eu; \
     test -f /out/plugins/matter/dist/main.js; \
     find /out/plugins -type d -exec chmod 0755 {} +; \
     find /out/plugins -type f -exec chmod 0644 {} +; \
-    chmod 0755 /out/plugins/simulator/plugin-simulator /out/plugins/hass/plugin-hass /out/plugins/zigbee/plugin-zigbee
+    chmod 0755 /out/plugins/simulator/plugin-simulator /out/plugins/hass/plugin-hass /out/plugins/zigbee/plugin-zigbee /out/plugins/hue/plugin-hue
 
 # --- Zigbee2MQTT + Node.js (built per target architecture) -----------------
 # Zigbee2MQTT is built from its tagged source with the lockfile it ships

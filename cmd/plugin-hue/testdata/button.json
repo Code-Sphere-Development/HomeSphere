@@ -1,0 +1,6 @@
+{"errors":[],"data":[
+ {"id":"b-1","type":"button","owner":{"rid":"d-dimmer","rtype":"device"},"metadata":{"control_id":1},"button":{"last_event":"short_release"}},
+ {"id":"b-2","type":"button","owner":{"rid":"d-dimmer","rtype":"device"},"metadata":{"control_id":2},"button":{"last_event":"short_release"}},
+ {"id":"b-3","type":"button","owner":{"rid":"d-dimmer","rtype":"device"},"metadata":{"control_id":3},"button":{"last_event":"short_release"}},
+ {"id":"b-4","type":"button","owner":{"rid":"d-dimmer","rtype":"device"},"metadata":{"control_id":4},"button":{"last_event":"short_release"}}
+]}
