@@ -1,0 +1,103 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import { t } from '$lib/i18n';
+
+  /**
+   * A section of the grid: a slim heading (a button when it can be folded)
+   * and the tiles on a grid of `cols` columns with fixed row height.
+   */
+  let {
+    id,
+    title,
+    cols,
+    collapsible,
+    collapsed,
+    ontoggle,
+    children
+  }: {
+    id: string;
+    title: string;
+    cols: number;
+    collapsible: boolean;
+    collapsed: boolean;
+    ontoggle: () => void;
+    children: Snippet;
+  } = $props();
+
+  const bodyId = $derived(`section-${id}`);
+</script>
+
+<section class="section">
+  {#if collapsible && title}
+    <h2>
+      <button
+        type="button"
+        class="toggle"
+        aria-expanded={!collapsed}
+        aria-controls={bodyId}
+        aria-label={t(collapsed ? 'dashboard.expand' : 'dashboard.collapse', { title })}
+        onclick={ontoggle}
+      >
+        <span class="chevron" class:collapsed aria-hidden="true"></span>
+        <span>{title}</span>
+      </button>
+    </h2>
+  {:else if title}
+    <h2><span class="plain">{title}</span></h2>
+  {/if}
+  {#if !collapsed}
+    <div class="grid" id={bodyId} style:--cols={cols}>
+      {@render children()}
+    </div>
+  {/if}
+</section>
+
+<style>
+  .section + :global(.section) {
+    margin-top: var(--space-4);
+  }
+  h2 {
+    margin: 0 0 var(--space-2);
+    font-size: var(--font-size-s);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+  }
+  .toggle {
+    all: unset;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 2.75rem;
+    padding: 0 var(--space-2) 0 0;
+    cursor: pointer;
+    border-radius: var(--radius-s);
+  }
+  .toggle:focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  .plain {
+    display: inline-block;
+    padding: var(--space-1) 0;
+  }
+  .chevron {
+    width: 0.45rem;
+    height: 0.45rem;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: translateY(-2px) rotate(45deg);
+    transition: transform 0.15s;
+  }
+  .chevron.collapsed {
+    transform: rotate(-45deg);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    grid-auto-rows: var(--tile-row);
+    gap: var(--tile-gap);
+  }
+</style>

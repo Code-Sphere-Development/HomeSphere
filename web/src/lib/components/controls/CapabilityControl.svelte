@@ -1,14 +1,12 @@
 <script lang="ts">
   import type { Component } from 'svelte';
-  import { ApiError } from '$lib/api';
-  import { currentState, sendCommand, type Capability } from '$lib/devices';
-  import { errorMessage } from '$lib/errors';
+  import { currentState, type Capability } from '$lib/devices';
   import { t } from '$lib/i18n';
   import { appIcons } from '$lib/icons';
   import { states } from '$lib/ws';
   import Icon from '../Icon.svelte';
-  import ConfirmDialog from './ConfirmDialog.svelte';
-  import PinDialog from './PinDialog.svelte';
+  import { CommandFlow } from './command-flow.svelte';
+  import CommandDialogs from './CommandDialogs.svelte';
   import type { ControlProps } from './types';
   import AlarmControl from './AlarmControl.svelte';
   import BinarySensorControl from './BinarySensorControl.svelte';
@@ -33,7 +31,7 @@
    * (the commands are those of the type; the display type only changes
    * icon and wording). Handles the command flow: confirmation for security
    * relevant capabilities, PIN, errors, "wird geschaltet…" and skipped
-   * group members.
+   * group members (CommandFlow).
    */
   let { cap, readOnly = false, isGroup = false }: { cap: Capability; readOnly?: boolean; isGroup?: boolean } =
     $props();
@@ -58,93 +56,24 @@
     generic: GenericControl
   };
 
-  type Req = { name: string; args: Record<string, unknown>; confirm: boolean };
-
   const live = $derived($states.get(cap.id));
   const current = $derived(currentState(cap, live));
   const locked = $derived(readOnly || cap.level !== 'control');
   const unavailable = $derived(current.availability === 'unavailable');
-  let busy = $state(false);
-  let localPending = $state(false);
-  let confirmReq = $state<Req | null>(null);
-  let pinReq = $state<Req | null>(null);
-  let pinError = $state('');
-  let error = $state('');
-  let notice = $state('');
+  const flow = new CommandFlow(
+    () => cap,
+    () => live,
+    () => locked || unavailable
+  );
 
-  const disabled = $derived(locked || unavailable || busy);
-  const pending = $derived(current.pending || localPending);
+  const disabled = $derived(locked || unavailable || flow.busy);
+  const pending = $derived(current.pending || flow.pending);
   const Control = $derived(isGroup ? SwitchControl : (controls[cap.type] ?? GenericControl));
   // Only what the server offers is ever shown or sent.
   const commands = $derived(cap.commands ?? []);
 
-  // A new state (from the API or the WebSocket) replaces the local guess.
-  $effect(() => {
-    void live;
-    void cap.state;
-    localPending = false;
-  });
-
   function run(name: string, args: Record<string, unknown> = {}, confirmed = false) {
-    if (disabled || !commands.includes(name)) return;
-    error = '';
-    notice = '';
-    const req: Req = { name, args, confirm: cap.security_relevant && confirmed };
-    if (cap.security_relevant && !confirmed) {
-      confirmReq = req;
-      return;
-    }
-    if (cap.require_pin) {
-      pinError = '';
-      pinReq = req;
-      return;
-    }
-    void send(req);
-  }
-
-  async function send(req: Req, pin?: string) {
-    busy = true;
-    // A state that arrives while the request runs (WebSocket or a reload)
-    // is newer than the answer: then the local guess must not be set.
-    const liveBefore = live;
-    const stateBefore = cap.state;
-    try {
-      const res = await sendCommand(cap.id, req.name, req.args, { confirm: req.confirm, pin });
-      pinReq = null;
-      localPending = res.pending && live === liveBefore && cap.state === stateBefore;
-      const n = res.skipped.length;
-      if (n > 0) notice = t(n === 1 ? 'controls.skipped_one' : 'controls.skipped', { count: n });
-    } catch (e) {
-      const code = e instanceof ApiError ? e.code : '';
-      if (code === 'confirmation_required') {
-        // The core treats it as security relevant: ask, then send again.
-        pinReq = null;
-        confirmReq = { ...req, confirm: false };
-      } else if (code === 'pin_invalid') {
-        pinError = t('controls.pin_invalid');
-        pinReq = req;
-      } else {
-        pinReq = null;
-        error = errorMessage(e);
-      }
-    } finally {
-      busy = false;
-    }
-  }
-
-  function onConfirmed() {
-    const r = confirmReq;
-    confirmReq = null;
-    if (!r) return;
-    const req = { ...r, confirm: true };
-    if (cap.require_pin) {
-      pinError = '';
-      pinReq = req;
-    } else void send(req);
-  }
-
-  function onPin(pin: string) {
-    if (pinReq) void send(pinReq, pin);
+    void flow.run(name, args, confirmed);
   }
 </script>
 
@@ -171,25 +100,16 @@
 
   <Control {cap} {current} {disabled} {isGroup} {commands} {run} />
 
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if notice}
+  {#if flow.error}<p class="error" role="alert">{flow.error}</p>{/if}
+  {#if flow.notice}
     <p class="toast" role="status">
-      {notice}
-      <button type="button" class="link" onclick={() => (notice = '')}>{t('common.close')}</button>
+      {flow.notice}
+      <button type="button" class="link" onclick={() => (flow.notice = '')}>{t('common.close')}</button>
     </p>
   {/if}
 </div>
 
-{#if confirmReq}
-  <ConfirmDialog
-    message={t('controls.confirm_message', { name: cap.name, command: t(`commands.${confirmReq.name}`) })}
-    onconfirm={onConfirmed}
-    oncancel={() => (confirmReq = null)}
-  />
-{/if}
-{#if pinReq}
-  <PinDialog error={pinError} {busy} onsubmit={onPin} oncancel={() => (pinReq = null)} />
-{/if}
+<CommandDialogs {flow} name={cap.name} />
 
 <style>
   .cap {

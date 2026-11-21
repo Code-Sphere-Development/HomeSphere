@@ -1,0 +1,121 @@
+<script lang="ts">
+  import { mdiMinus, mdiPlus } from '@mdi/js';
+  import Icon from '$lib/components/Icon.svelte';
+  import { num, str } from '$lib/devices';
+  import { formatNumber } from '$lib/i18n';
+  import { iconPath } from '$lib/icons';
+  import type { WidgetProps } from '../contract';
+  import { isReadOnly, tileName, unavailableReason } from './describe';
+  import Tile from './Tile.svelte';
+  import TileBody from './TileBody.svelte';
+
+  /**
+   * `climate`: current temperature and mode; the target is changed with −/+
+   * on the tile (two rows or more). One row: like a plain tile. The mode is
+   * written out, the tile is not filled (a thermostat is "on" all the time).
+   */
+  let props: WidgetProps = $props();
+  const host = $derived(props.host);
+
+  const b = $derived(props.bound[0]);
+  const s = $derived(b ? host.state(b.cap.id) : undefined);
+  const mode = $derived(s ? str(s.reported, 'mode') : undefined);
+  const target = $derived(s ? num(s.reported, 'target_temperature') : undefined);
+  const now = $derived(s ? num(s.reported, 'current_temperature') : undefined);
+  const attr = (k: string, d: number) => Number(b?.cap.attributes[k]) || d;
+  const step = $derived(attr('temperature_step', 0.5));
+  const minT = $derived(attr('min_temperature', 5));
+  const maxT = $derived(attr('max_temperature', 30));
+  const deg = (n: number) => `${formatNumber(n, { maximumFractionDigits: 1 })} °C`;
+  const modeText = $derived.by(() => {
+    if (!mode) return '';
+    const k = `climate_modes.${mode}`;
+    const l = host.t(k);
+    return l === k ? mode : l;
+  });
+  const text = $derived([now !== undefined ? deg(now) : '–', modeText].filter(Boolean).join(' · '));
+  const canSet = $derived(
+    !!b && !isReadOnly(props.readOnly, b.cap) && (b.cap.commands ?? []).includes('set_target_temperature') && target !== undefined
+  );
+
+  function setTarget(v: number) {
+    if (!b) return;
+    const value = Math.min(maxT, Math.max(minT, Math.round(v / step) * step));
+    void host.command(b.cap.id, 'set_target_temperature', { value }).catch(() => {});
+  }
+</script>
+
+{#if props.size.h < 2}
+  <Tile {...props} />
+{:else if b && s}
+  <TileBody
+    {host}
+    capId={b.cap.id}
+    name={tileName(b)}
+    icon={iconPath(null, b.cap.display_type)}
+    {text}
+    active={undefined}
+    pending={s.pending}
+    unavailable={s.availability === 'unavailable'}
+    reason={unavailableReason(s, host.t)}
+    readOnly={isReadOnly(props.readOnly, b.cap)}
+    scale="l"
+  >
+    {#snippet children()}
+      <div class="adjust">
+        {#if canSet && target !== undefined}
+          <button
+            type="button"
+            class="secondary"
+            disabled={s.availability === 'unavailable' || target <= minT}
+            onclick={() => setTarget(target - step)}
+          >
+            <Icon path={mdiMinus} size="1.25rem" label={host.t('controls.colder')} />
+          </button>
+        {/if}
+        <span class="target">
+          <span class="label">{host.t('tile.target')}</span>
+          {target !== undefined ? deg(target) : '–'}
+        </span>
+        {#if canSet && target !== undefined}
+          <button
+            type="button"
+            class="secondary"
+            disabled={s.availability === 'unavailable' || target >= maxT}
+            onclick={() => setTarget(target + step)}
+          >
+            <Icon path={mdiPlus} size="1.25rem" label={host.t('controls.warmer')} />
+          </button>
+        {/if}
+      </div>
+    {/snippet}
+  </TileBody>
+{/if}
+
+<style>
+  .adjust {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .adjust button {
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    display: inline-grid;
+    place-items: center;
+    border-radius: 50%;
+  }
+  .target {
+    flex: 1;
+    text-align: center;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .label {
+    color: var(--color-text-muted);
+    font-weight: 400;
+    font-size: var(--font-size-s);
+    margin-right: var(--space-1);
+  }
+</style>

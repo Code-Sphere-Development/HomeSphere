@@ -1,0 +1,180 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import type { Layout, Widget } from '$lib/dashboards';
+import type { Capability, Device } from '$lib/devices';
+import { locale } from '$lib/i18n';
+import DetailsOverlay from './DetailsOverlay.svelte';
+import Grid from './Grid.svelte';
+
+function cap(id: string, over: Partial<Capability> & { reported?: unknown } = {}): Capability {
+  const { reported = { on: false }, ...rest } = over;
+  return {
+    id,
+    device_id: `d-${id}`,
+    key: 'main',
+    name: '',
+    type: 'switch',
+    display_type: 'switch',
+    security_relevant: false,
+    require_pin: false,
+    confirms_state: true,
+    attributes: {},
+    level: 'control',
+    state: { availability: 'available', reported, reported_at: null, desired: null, desired_at: null, pending: false, unconfirmed: false },
+    commands: ['turn_on', 'turn_off', 'toggle'],
+    ...rest
+  };
+}
+
+function dev(c: Capability, name = `Gerät ${c.id}`): Device {
+  return { id: c.device_id, name, area: null, manufacturer: '', model: '', category: '', is_group: false, capabilities: [c] };
+}
+
+function layoutOf(widgets: Widget[], over: Partial<Layout['sections'][number]> = {}): Layout {
+  return { version: 2, fit: false, sections: [{ id: 's1', title: 'Wohnzimmer', area_id: 'a1', collapsible: true, widgets, ...over }] };
+}
+
+const area = (el: Element | null) => (el as HTMLElement | null)?.style.gridArea.replace(/\s+/g, ' ');
+
+let fetchMock: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  locale.set('de');
+  localStorage.clear();
+  fetchMock = vi.fn(
+    async () => new Response(JSON.stringify({ pending: true, skipped: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  );
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+test('Grid places tiles at x/y/w/h via CSS grid-area', () => {
+  const a = cap('a');
+  const b = cap('b');
+  const { container } = render(Grid, {
+    layout: layoutOf([
+      { id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' },
+      { id: 'w2', type: 'tile', x: 2, y: 0, w: 2, h: 2, capability_id: 'b' }
+    ]),
+    formFactor: 'phone',
+    devices: [dev(a), dev(b)],
+    dashboardId: 'dash'
+  });
+  expect(area(container.querySelector('[data-widget="w1"]'))).toBe('1 / 1 / span 1 / span 2');
+  expect(area(container.querySelector('[data-widget="w2"]'))).toBe('1 / 3 / span 2 / span 2');
+  expect((container.querySelector('.grid') as HTMLElement).style.getPropertyValue('--cols')).toBe('4');
+});
+
+test('Grid: tiles the viewer may not see leave no hole (view mode compacts)', () => {
+  const b = cap('b');
+  const { container } = render(Grid, {
+    layout: layoutOf([
+      { id: 'w1', type: 'tile', x: 0, y: 0, w: 4, h: 1, capability_id: 'hidden' },
+      { id: 'w2', type: 'tile', x: 0, y: 1, w: 2, h: 1, capability_id: 'b' }
+    ]),
+    formFactor: 'phone',
+    devices: [dev(b)],
+    dashboardId: 'dash'
+  });
+  expect(container.querySelector('[data-widget="w1"]')).toBeNull();
+  expect(area(container.querySelector('[data-widget="w2"]'))).toBe('1 / 1 / span 1 / span 2');
+});
+
+test('Grid: an inherited desktop layout is reflowed onto the phone grid', () => {
+  const caps = ['a', 'b', 'c'].map((id) => cap(id));
+  const { container } = render(Grid, {
+    layout: layoutOf([
+      { id: 'w1', type: 'tile', x: 0, y: 0, w: 6, h: 1, capability_id: 'a' },
+      { id: 'w2', type: 'tile', x: 6, y: 0, w: 6, h: 1, capability_id: 'b' },
+      { id: 'w3', type: 'tile', x: 0, y: 1, w: 12, h: 1, capability_id: 'c' }
+    ]),
+    formFactor: 'phone',
+    inheritedFrom: 'desktop',
+    devices: caps.map((c) => dev(c)),
+    dashboardId: 'dash'
+  });
+  expect(area(container.querySelector('[data-widget="w1"]'))).toBe('1 / 1 / span 1 / span 2');
+  expect(area(container.querySelector('[data-widget="w2"]'))).toBe('1 / 3 / span 1 / span 2');
+  expect(area(container.querySelector('[data-widget="w3"]'))).toBe('2 / 1 / span 1 / span 4');
+});
+
+test('Grid folds a section and remembers it on this device', async () => {
+  const a = cap('a');
+  const props = {
+    layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]),
+    formFactor: 'phone' as const,
+    devices: [dev(a)],
+    dashboardId: 'dash'
+  };
+  const { container, unmount } = render(Grid, props);
+  const toggle = screen.getByRole('button', { name: 'Abschnitt „Wohnzimmer“ einklappen' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  await fireEvent.click(toggle);
+  expect(container.querySelector('[data-widget="w1"]')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Abschnitt „Wohnzimmer“ ausklappen' }).getAttribute('aria-expanded')).toBe('false');
+  unmount();
+
+  const again = render(Grid, props);
+  expect(again.container.querySelector('[data-widget="w1"]')).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Abschnitt „Wohnzimmer“ ausklappen' }));
+  expect(again.container.querySelector('[data-widget="w1"]')).not.toBeNull();
+});
+
+test('Lock widget asks for confirmation before anything is sent', async () => {
+  const l = cap('l', { type: 'lock', display_type: 'lock', reported: { locked: true }, commands: ['lock', 'unlock'] });
+  render(Grid, {
+    layout: layoutOf([{ id: 'w1', type: 'lock', x: 0, y: 0, w: 2, h: 1, capability_id: 'l' }]),
+    formFactor: 'phone',
+    devices: [dev(l, 'Haustür')],
+    dashboardId: 'dash'
+  });
+  const face = screen.getByRole('button', { name: /^Haustür/ });
+  expect(face.textContent).toContain('Verriegelt');
+  await fireEvent.click(face);
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(screen.getByRole('dialog', { name: 'Bitte bestätigen' })).toBeTruthy();
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }));
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  await fireEvent.click(face);
+  await fireEvent.click(screen.getByRole('button', { name: 'Ausführen' }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  const [url, init] = fetchMock.mock.calls[0];
+  expect(String(url)).toContain('/capabilities/l/command');
+  expect(JSON.parse((init as RequestInit).body as string)).toMatchObject({ name: 'unlock', confirm: true });
+});
+
+test('"…" opens the details overlay above the dashboard', async () => {
+  const a = cap('a');
+  render(Grid, {
+    layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]),
+    formFactor: 'phone',
+    devices: [dev(a, 'Stehlampe')],
+    dashboardId: 'dash'
+  });
+  await fireEvent.click(screen.getByRole('button', { name: 'Details zu Stehlampe' }));
+  const dialog = screen.getByRole('dialog', { name: 'Stehlampe' });
+  expect(dialog.querySelector('[role="switch"]')).not.toBeNull();
+  await fireEvent.keyDown(dialog, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('DetailsOverlay: focus moves in, Tab stays inside, Escape closes', async () => {
+  const a = cap('a', { attributes: {} });
+  const onclose = vi.fn();
+  render(DetailsOverlay, { cap: a, device: dev(a, 'Stehlampe'), onclose });
+  const dialog = screen.getByRole('dialog', { name: 'Stehlampe' });
+  const close = screen.getByRole('button', { name: 'Schließen' });
+  const sw = screen.getByRole('switch');
+  expect(document.activeElement).toBe(close);
+  sw.focus();
+  await fireEvent.keyDown(sw, { key: 'Tab' });
+  expect(document.activeElement).toBe(close);
+  await fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+  expect(document.activeElement).toBe(sw);
+  await fireEvent.keyDown(dialog, { key: 'Escape' });
+  expect(onclose).toHaveBeenCalledTimes(1);
+});

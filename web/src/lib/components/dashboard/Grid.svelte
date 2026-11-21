@@ -1,0 +1,172 @@
+<script lang="ts">
+  import type { Layout } from '$lib/dashboards';
+  import type { Device } from '$lib/devices';
+  import type { FormFactor } from '$lib/formfactor';
+  import type { HealthReport } from '$lib/health';
+  import { t } from '$lib/i18n';
+  import { columns, compact, place, reflow, type LayoutV2, type WidgetV2 } from '$lib/layout';
+  import { createCapabilityWatcher } from '$lib/live';
+  import '$lib/widgets/builtin';
+  import type { BoundCapability } from '$lib/widgets/contract';
+  import { boundCapabilities } from '$lib/widgets/host';
+  import { getWidget, type RegisteredWidget } from '$lib/widgets/registry';
+  import { setDashboardData } from './data';
+  import DetailsOverlay from './DetailsOverlay.svelte';
+  import Section from './Section.svelte';
+  import TileFrame from './TileFrame.svelte';
+
+  /**
+   * Renders a v2 layout as the tile grid of the form factor (4/8/12
+   * columns). An inherited layout is reflowed from the grid it was made
+   * for; in view mode the layout is compacted, so tiles the viewer may not
+   * see leave no holes. Tiles are only rendered with what the viewer may see
+   * (`devices`); live states are subscribed for exactly those capabilities.
+   */
+  let {
+    layout,
+    formFactor,
+    inheritedFrom = null,
+    devices,
+    health = null,
+    dashboardId,
+    editing = false
+  }: {
+    layout: Layout;
+    formFactor: FormFactor;
+    inheritedFrom?: FormFactor | null;
+    devices: Device[];
+    health?: HealthReport | null;
+    dashboardId: string;
+    editing?: boolean;
+  } = $props();
+
+  setDashboardData({
+    get devices() {
+      return devices;
+    },
+    get health() {
+      return health;
+    }
+  });
+
+  type Resolved = { entry: RegisteredWidget; bound: BoundCapability[] };
+
+  const cols = $derived(columns(formFactor));
+
+  /**
+   * The widgets that can be shown: a registered type (a widget of a type not
+   * known here that names a capability falls back to the plain tile) and,
+   * unless bound to nothing, at least one capability the viewer may see.
+   */
+  const resolved = $derived.by(() => {
+    const m = new Map<string, Resolved>();
+    for (const s of layout.sections) {
+      for (const w of s.widgets) {
+        const bound = boundCapabilities(w, devices);
+        const entry = getWidget(w.type) ?? (w.capability_id && bound.length > 0 ? getWidget('tile') : undefined);
+        if (!entry || (entry.spec.binding !== 'none' && bound.length === 0)) continue;
+        m.set(w.id, { entry, bound });
+      }
+    }
+    return m;
+  });
+
+  const shown = $derived.by((): LayoutV2 => {
+    const from = inheritedFrom && inheritedFrom !== formFactor ? columns(inheritedFrom) : cols;
+    let l: LayoutV2 = {
+      ...layout,
+      sections: layout.sections.map((s) => ({
+        ...s,
+        widgets: s.widgets.filter((w) => resolved.has(w.id)).map((w) => (from === cols ? { ...w, w: Math.min(w.w, cols) } : w))
+      }))
+    };
+    l = from !== cols ? reflow(l, from, cols) : place(l, cols);
+    if (!editing) {
+      l = compact(l, cols);
+      l = { ...l, sections: l.sections.filter((s) => s.widgets.length > 0) };
+    }
+    return l;
+  });
+
+  const placed = (w: WidgetV2): w is WidgetV2 & { x: number; y: number } => w.x !== undefined && w.y !== undefined;
+
+  // Live updates for the capabilities on screen (every shown widget, also in folded sections:
+  // a subscription brings no current state, so it must already run when a section unfolds).
+  const ids = $derived([...new Set([...resolved.values()].flatMap((r) => r.bound.map((b) => b.cap.id)))]);
+  const watcher = createCapabilityWatcher();
+  $effect(() => watcher.set(ids));
+  $effect(() => () => watcher.stop());
+
+  // Folded sections, remembered per dashboard on this device.
+  const storageKey = $derived(`smarthome.dashboard.collapsed.${dashboardId}`);
+  let collapsed = $state<string[]>([]);
+  $effect(() => {
+    collapsed = readCollapsed(storageKey);
+  });
+
+  function readCollapsed(key: string): string[] {
+    try {
+      const v = JSON.parse(localStorage.getItem(key) ?? '[]');
+      return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function toggle(sectionId: string) {
+    collapsed = collapsed.includes(sectionId) ? collapsed.filter((id) => id !== sectionId) : [...collapsed, sectionId];
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(collapsed));
+    } catch {
+      // storage full or disabled: folding still works for this visit
+    }
+  }
+
+  // The details overlay: only for a capability one of the widgets is bound to.
+  let details = $state<{ capId: string; readOnly: boolean } | null>(null);
+  const detailsRef = $derived.by(() => {
+    if (!details) return undefined;
+    for (const r of resolved.values()) {
+      const b = r.bound.find((x) => x.cap.id === details!.capId);
+      if (b) return b;
+    }
+    return undefined;
+  });
+</script>
+
+{#if shown.sections.length === 0}
+  <p class="meta">{t('dashboard.empty')}</p>
+{/if}
+{#each shown.sections as section (section.id)}
+  {@const title = section.title || (section.area_id === '' && shown.sections.length > 1 ? t('dashboard.no_area') : '')}
+  <Section
+    id={section.id}
+    {title}
+    {cols}
+    collapsible={section.collapsible}
+    collapsed={section.collapsible && !!title && collapsed.includes(section.id)}
+    ontoggle={() => toggle(section.id)}
+  >
+    {#each section.widgets.filter(placed) as w (w.id)}
+      {@const r = resolved.get(w.id)}
+      {#if r}
+        <TileFrame
+          widget={w}
+          entry={r.entry}
+          bound={r.bound}
+          {formFactor}
+          onDetails={(capId, readOnly) => (details = { capId, readOnly })}
+        />
+      {/if}
+    {/each}
+  </Section>
+{/each}
+
+{#if details && detailsRef}
+  <DetailsOverlay
+    cap={detailsRef.cap}
+    device={detailsRef.device}
+    readOnly={details.readOnly}
+    onclose={() => (details = null)}
+  />
+{/if}
