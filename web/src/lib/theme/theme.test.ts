@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { applyTheme, isTheme, resolveTheme } from './theme';
 
@@ -71,6 +72,8 @@ const pairs: [string, string][] = [
   ['--color-text-muted', '--color-bg'],
   ['--color-text-muted', '--color-surface'],
   ['--color-text-muted', '--color-surface-raised'],
+  ['--color-text', '--color-surface-sunken'],
+  ['--color-text-muted', '--color-surface-sunken'],
   ['--color-on-text', '--color-on'],
   ['--color-accent-text', '--color-accent']
 ];
@@ -108,4 +111,29 @@ test('every binding token is defined', () => {
     '--tile-gap'
   ];
   for (const n of names) expect(light[n], n).toBeTruthy();
+});
+
+/** The UI sources: web/src and the plugins' pages. */
+function* uiFiles(dir: string): Generator<string> {
+  for (const name of readdirSync(dir)) {
+    if (name === 'node_modules' || name === '.svelte-kit') continue;
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) yield* uiFiles(p);
+    else if (/\.(svelte|css|ts|js|html)$/.test(name) && !name.endsWith('.test.ts')) yield p;
+  }
+}
+
+test('every --color-* token used in the UI is defined in light and dark', () => {
+  const pluginUIs = readdirSync('../plugins')
+    .map((p) => join('../plugins', p, 'ui'))
+    .filter((p) => statSync(p, { throwIfNoEntry: false })?.isDirectory());
+  const used = new Set<string>();
+  for (const f of [...uiFiles('src'), ...pluginUIs.flatMap((d) => [...uiFiles(d)])]) {
+    for (const m of readFileSync(f, 'utf8').matchAll(/var\((--color-[\w-]+)/g)) used.add(m[1]);
+  }
+  expect(used.size).toBeGreaterThan(5);
+  for (const n of used) {
+    expect(light[n], `${n} (light)`).toBeTruthy();
+    expect(dark[n], `${n} (dark)`).toBeTruthy();
+  }
 });

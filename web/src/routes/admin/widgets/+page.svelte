@@ -60,7 +60,14 @@
     { key: 'binding', label: t('admin.widgets.binding'), sortable: true, value: (p: WidgetPackage) => label('admin.widgets.bindings', p.binding) },
     { key: 'size', label: t('admin.widgets.size'), value: (p: WidgetPackage) => formatBytes(p.bytes) },
     { key: 'by', label: t('admin.widgets.installed_by'), sortable: true, value: (p: WidgetPackage) => p.installed_by },
-    { key: 'at', label: t('admin.widgets.installed_at'), sortable: true, value: (p: WidgetPackage) => (p.installed_at ? formatDate(new Date(p.installed_at)) : '') }
+    {
+      key: 'at',
+      label: t('admin.widgets.installed_at'),
+      sortable: true,
+      value: (p: WidgetPackage) => (p.installed_at ? formatDate(new Date(p.installed_at)) : ''),
+      // By time, not by the formatted text ("10.1.2026" before "20.12.2025").
+      sortValue: (p: WidgetPackage) => (p.installed_at ? Date.parse(p.installed_at) : null)
+    }
   ];
 
   function pick(e: Event) {

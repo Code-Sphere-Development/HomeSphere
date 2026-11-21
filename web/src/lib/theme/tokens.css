@@ -19,6 +19,8 @@
   --color-bg: #edece8;
   --color-surface: #f8f7f4;
   --color-surface-raised: #ffffff;
+  /* behind media (camera image): below the page */
+  --color-surface-sunken: #e4e2dd;
   --color-text: #1b1a17;
   --color-text-muted: #57544e;
   --color-accent: #0c625c;
@@ -64,6 +66,7 @@
   --color-bg: #131518;
   --color-surface: #1b1e22;
   --color-surface-raised: #24282d;
+  --color-surface-sunken: #0f1114;
   --color-text: #eceae5;
   --color-text-muted: #a6a39c;
   --color-accent: #5cc4b8;
@@ -87,6 +90,7 @@
     --color-bg: #131518;
     --color-surface: #1b1e22;
     --color-surface-raised: #24282d;
+    --color-surface-sunken: #0f1114;
     --color-text: #eceae5;
     --color-text-muted: #a6a39c;
     --color-accent: #5cc4b8;

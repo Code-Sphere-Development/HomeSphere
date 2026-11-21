@@ -19,6 +19,8 @@
   const REFRESH_MS = 2000;
   const RETRY_MS = 60_000;
   const b = $derived(bound[0]);
+  // A string: effects keyed on it do not rerun when `bound` is rebuilt with the same camera.
+  const camId = $derived(b?.cap.id);
   const name = $derived(b ? tileName(b) : '');
   const s = $derived(b ? host.state(b.cap.id) : undefined);
   const unavailable = $derived(s?.availability === 'unavailable');
@@ -65,7 +67,7 @@
 
   // The live stream while visible.
   $effect(() => {
-    const capId = b?.cap.id;
+    const capId = camId;
     void attempt;
     if (!capId || !active || !video || !liveImg) return;
     const handle = host.stream(capId);
@@ -87,7 +89,7 @@
 
   // Snapshots while visible and not live.
   $effect(() => {
-    const capId = b?.cap.id;
+    const capId = camId;
     if (!capId || !active || live) return;
     refresh(capId);
     const timer = setInterval(() => refresh(capId), REFRESH_MS);
@@ -135,7 +137,7 @@
   .camera {
     position: relative;
     height: 100%;
-    background: var(--color-surface-sunken, #000);
+    background: var(--color-surface-sunken);
   }
   img,
   video {

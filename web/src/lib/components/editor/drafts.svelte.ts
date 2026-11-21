@@ -54,6 +54,12 @@ export class EditorDrafts {
   #drafts = new Map<FormFactor, Draft>();
   #tick = $state(0);
   #seq = 0;
+  /**
+   * Whether anything was stored on the server in this session (a layout
+   * saved or removed), also by a save that stopped at a later form factor:
+   * the dashboard view must load again when the editor closes.
+   */
+  storedAny = false;
 
   readonly dashboardId: string;
   readonly slug: string;
@@ -193,6 +199,7 @@ export class EditorDrafts {
     if (d.revision > 0) {
       try {
         await deleteLayout(this.dashboardId, ff);
+        this.storedAny = true;
       } catch (e) {
         d.error = errorMessage(e);
         this.#changed();
@@ -225,6 +232,7 @@ export class EditorDrafts {
         const layout = d.history.current;
         try {
           d.revision = await putLayout(this.dashboardId, ff, d.revision, layout as Layout);
+          this.storedAny = true;
           d.saved = json(layout);
           d.conflict = false;
           d.error = '';

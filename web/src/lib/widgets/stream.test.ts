@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, test, vi } from 'vitest';
 import type { StreamStatus } from './contract';
-import { openStream, supportedCodecs, type StreamEnv } from './stream';
+import { FIRST_FRAME_TIMEOUT_MS, openStream, supportedCodecs, type StreamEnv } from './stream';
 
 class FakeWS {
   static CONNECTING = 0;
@@ -198,4 +198,50 @@ test('the init segment is never dropped while segments pile up before sourceopen
   expect(appended[0]).toEqual([0]); // the init segment
   expect(appended[1]).toEqual([41]); // then the newest 59
   expect(appended).toHaveLength(60);
+});
+
+test('no frame within the timeout: failed (snapshots take over), the socket is closed', async () => {
+  vi.useFakeTimers();
+  try {
+    const h = openStream('ws://x', env());
+    const seen: StreamStatus[] = [];
+    h.onStatus((s) => seen.push(s));
+    const ws = FakeWS.last;
+    ws.open(); // go2rtc answers, the camera sends nothing
+    await vi.advanceTimersByTimeAsync(FIRST_FRAME_TIMEOUT_MS - 1);
+    expect(h.status).toBe('connecting');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.status).toBe('failed');
+    expect(seen).toEqual(['failed']);
+    expect(ws.close).toHaveBeenCalled();
+
+    // A stream that went live is not ended by the timer.
+    const live = openStream('ws://y', env(false));
+    FakeWS.last.open();
+    FakeWS.last.text({ type: 'mjpeg' });
+    FakeWS.last.binary([0xff, 0xd8]);
+    expect(live.status).toBe('image');
+    await vi.advanceTimersByTimeAsync(FIRST_FRAME_TIMEOUT_MS * 2);
+    expect(live.status).toBe('image');
+    live.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('attaching another video moves the playback listeners; remote playback is off', () => {
+  const h = openStream('ws://x', env());
+  const first = elements();
+  h.attach(first.video, first.image);
+  FakeWS.last.open();
+  FakeWS.last.text({ type: 'mse', value: 'video/mp4; codecs="avc1.640029"' });
+  expect((first.video as HTMLVideoElement & { disableRemotePlayback?: boolean }).disableRemotePlayback).toBe(true);
+  const second = elements();
+  h.attach(second.video, second.image);
+  // The old element no longer drives the status.
+  first.video.dispatchEvent(new Event('loadeddata'));
+  expect(h.status).toBe('connecting');
+  second.video.dispatchEvent(new Event('playing'));
+  expect(h.status).toBe('video');
+  h.close();
 });

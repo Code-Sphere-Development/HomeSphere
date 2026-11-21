@@ -46,14 +46,22 @@ export async function fetchHistory(capId: string, range: HistoryRange): Promise<
   return res.points;
 }
 
+/** A widget host as the page holds it: dispose() ends what the widget left open through it. */
+export interface OwnedHost extends WidgetHost {
+  /** Ends the subscriptions and closes the streams opened through this host. */
+  dispose(): void;
+}
+
 /**
  * The host API of one widget instance. Only the capabilities in `bound`
  * (built from what the viewer may see) are reachable: every method refuses
  * any other id with Error('not_allowed') before doing anything, so a widget
  * can neither act on nor learn about a foreign capability (Review Focus 1).
  */
-export function createHost(bound: BoundCapability[], deps: HostDeps): WidgetHost {
+export function createHost(bound: BoundCapability[], deps: HostDeps): OwnedHost {
   const allowed = new Set(bound.map((b) => b.cap.id));
+  const subscriptions = new Set<() => void>();
+  const streams = new Set<StreamHandle>();
   const check = (capId: string) => {
     if (typeof capId !== 'string' || !allowed.has(capId)) throw new Error('not_allowed');
   };
@@ -76,7 +84,7 @@ export function createHost(bound: BoundCapability[], deps: HostDeps): WidgetHost
       const ids = [...new Set(capIds)];
       ids.forEach(check);
       let last: Map<string, WsCapState> | null = null;
-      return deps.states.subscribe((m) => {
+      const off = deps.states.subscribe((m) => {
         const before = last;
         last = m;
         if (before === null) return; // the current value, not a new state
@@ -86,6 +94,12 @@ export function createHost(bound: BoundCapability[], deps: HostDeps): WidgetHost
           if (s) cb(id, s);
         }
       });
+      const unsubscribe = () => {
+        subscriptions.delete(unsubscribe);
+        off();
+      };
+      subscriptions.add(unsubscribe);
+      return unsubscribe;
     },
     command(capId, name, args = {}) {
       return checked(capId, async () => {
@@ -103,7 +117,9 @@ export function createHost(bound: BoundCapability[], deps: HostDeps): WidgetHost
     stream(capId) {
       check(capId);
       if (bound.find((b) => b.cap.id === capId)?.cap.type !== 'camera') return null;
-      return (deps.openStream ?? defaultOpenStream)(streamUrl(capId));
+      const handle = (deps.openStream ?? defaultOpenStream)(streamUrl(capId));
+      if (handle) streams.add(handle);
+      return handle;
     },
     openDetails(capId) {
       check(capId);
@@ -113,6 +129,11 @@ export function createHost(bound: BoundCapability[], deps: HostDeps): WidgetHost
     // Follows the language the user switches to while the widget is shown.
     get locale() {
       return deps.locale ?? get(localeStore);
+    },
+    dispose() {
+      for (const off of [...subscriptions]) off();
+      for (const h of streams) h.close();
+      streams.clear();
     }
   };
 }

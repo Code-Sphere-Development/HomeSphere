@@ -49,3 +49,24 @@ test('reset starts a new history', () => {
   expect(h.canUndo()).toBe(false);
   expect(h.canRedo()).toBe(false);
 });
+
+test('the editor default keeps 100 steps to undo', () => {
+  const h = createHistory(0);
+  for (let i = 1; i <= 150; i++) h.push(i);
+  let steps = 0;
+  while (h.canUndo()) {
+    h.undo();
+    steps++;
+  }
+  expect(steps).toBe(100);
+  expect(h.current).toBe(50);
+  // Redoing everything does not grow the history past the limit either.
+  while (h.canRedo()) h.redo();
+  h.push(151);
+  steps = 0;
+  while (h.canUndo()) {
+    h.undo();
+    steps++;
+  }
+  expect(steps).toBe(100);
+});

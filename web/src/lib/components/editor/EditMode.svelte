@@ -80,7 +80,6 @@
   let announce = $state('');
   let notice = $state('');
   let error = $state('');
-  let savedOnce = false;
   let leaving = false;
   let canvas = $state<HTMLDivElement>();
   let probeRow = $state<HTMLDivElement>();
@@ -307,7 +306,6 @@
     const ff = t(`editor.ff.${drafts.ff}`);
     confirmer.ask(t('editor.remove_own_confirm', { ff }), async () => {
       await drafts.removeOwn();
-      savedOnce = true;
     }, t('editor.remove_own'));
   }
 
@@ -322,16 +320,14 @@
   async function save() {
     notice = '';
     const r = await drafts.save();
-    if (r === 'saved') {
-      savedOnce = true;
-      notice = t('editor.saved');
-    }
+    if (r === 'saved') notice = t('editor.saved');
   }
 
   function close() {
     const done = () => {
       leaving = true;
-      onclose(savedOnce);
+      // Also after a save that stopped part-way: what was stored must be shown.
+      onclose(drafts.storedAny);
     };
     if (drafts.anyDirty) confirmer.ask(t('editor.close_confirm'), done, t('editor.discard'));
     else done();

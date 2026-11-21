@@ -178,6 +178,49 @@ test('save: a refused layout shows the reason', async () => {
   expect(d.draft()!.error).toContain('unknown capability');
 });
 
+test('save that stops part-way still reports what was stored (the view must reload)', async () => {
+  const own = (rev: number) => ({
+    layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]),
+    revision: rev,
+    inherited_from: null
+  });
+  serveDashboard({ desktop: own(3), phone: own(5) });
+  routes['PUT /admin/dashboards/dash1/layouts/desktop'] = () => json({ revision: 4 });
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ error: { code: 'unknown_ref', message: 'x' } }, 400);
+  const d = new EditorDrafts('dash1', 'mein');
+  expect(d.storedAny).toBe(false);
+  await d.select('phone');
+  d.apply(keyEdit(d.layout!, 'w1', 'ArrowRight', false, 4, limitsOf(undefined))!);
+  await d.select('desktop');
+  d.apply(keyEdit(d.layout!, 'w1', 'ArrowRight', false, 12, limitsOf(undefined))!);
+  expect(await d.save()).toBe('error');
+  expect(d.ff).toBe('phone');
+  expect(d.dirty('desktop')).toBe(false);
+  expect(d.storedAny).toBe(true);
+});
+
+test('edit mode: closing after a partial save tells the view to reload', async () => {
+  const a = cap('a');
+  const own = (rev: number) => ({
+    layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]),
+    revision: rev,
+    inherited_from: null
+  });
+  serveDashboard({ desktop: own(3), phone: own(5) });
+  routes['PUT /admin/dashboards/dash1/layouts/desktop'] = () => json({ revision: 4 });
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ error: { code: 'unknown_ref', message: 'x' } }, 400);
+  const { container, onclose } = renderEditor([dev(a, 'Lampe')]);
+  await fireEvent.keyDown(await tileOf(container, 'w1'), { key: 'ArrowRight' });
+  await fireEvent.click(screen.getByRole('button', { name: /^Desktop/ }));
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Desktop/ }).getAttribute('aria-pressed')).toBe('true'));
+  await fireEvent.keyDown(await tileOf(container, 'w1'), { key: 'ArrowRight' });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.filter((c) => c.method === 'PUT').length).toBe(2));
+  await fireEvent.click(screen.getByRole('button', { name: 'Fertig' }));
+  await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Verwerfen' }));
+  await waitFor(() => expect(onclose).toHaveBeenCalledWith(true));
+});
+
 test('removing an own layout deletes it on the server and inherits again', async () => {
   let deleted = false;
   serveDashboard({});

@@ -16,6 +16,8 @@
   const W = 200;
   const H = 80;
   const b = $derived(bound[0]);
+  // A string: the history is not fetched again when `bound` is rebuilt with the same capability.
+  const capId = $derived(b?.cap.id);
   const range = $derived<HistoryRange>(
     config.range === '1h' || config.range === '24h' || config.range === '7d' ? config.range : '24h'
   );
@@ -26,7 +28,7 @@
   let seq = 0;
 
   $effect(() => {
-    const cap = b?.cap.id;
+    const cap = capId;
     const r = range;
     if (!cap) return;
     const my = ++seq;
