@@ -256,8 +256,16 @@ func newEngineFixture(t *testing.T) *engineFixture {
 	f.report(t, "button", `{"event":"single","seq":0}`)
 	f.owner = f.user(t, "owner")
 	f.grant(t, f.owner, policy.TargetAll, "", policy.LevelControl)
-	f.eng = NewEngine(EngineDeps{Store: f.svc, Devices: reg, Bus: bus, Helpers: f.help,
-		Users: policy.NewIdentityLookup(ident), Notifier: f.notes, Clock: clock, Location: time.UTC})
+	f.startEngine(t)
+	return f
+}
+
+// startEngine creates and starts a new engine on the fixture (closed at
+// the end of the test).
+func (f *engineFixture) startEngine(t *testing.T) {
+	t.Helper()
+	f.eng = NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
+		Users: policy.NewIdentityLookup(f.ident), Notifier: f.notes, Clock: f.clock, Location: time.UTC})
 	f.eng.onEvent = func(ev events.Event) {
 		f.mu.Lock()
 		blk := f.block
@@ -280,11 +288,10 @@ func newEngineFixture(t *testing.T) *engineFixture {
 			h(ev)
 		}
 	}
-	if err := f.eng.Start(ctx); err != nil {
+	if err := f.eng.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.eng.Close)
-	return f
 }
 
 func (f *engineFixture) user(t *testing.T, name string) policy.Actor {

@@ -375,18 +375,22 @@ func (e *Engine) nextForCheck(n *Node, now time.Time) (time.Duration, bool) {
 
 // collectSince records the capability keys read by "for at least" state
 // conditions in n.
-func (rt *ruleRT) collectSince(n *Node) {
+func (rt *ruleRT) collectSince(n *Node) { addSinceKeys(rt.sinceKeys, n) }
+
+// addSinceKeys adds the capability keys read by "for at least" state
+// conditions in n to keys.
+func addSinceKeys(keys map[string]map[string]bool, n *Node) {
 	if n == nil {
 		return
 	}
 	if n.Type == "state" && n.ForSeconds > 0 && n.CapabilityID != "" {
-		if rt.sinceKeys[n.CapabilityID] == nil {
-			rt.sinceKeys[n.CapabilityID] = map[string]bool{}
+		if keys[n.CapabilityID] == nil {
+			keys[n.CapabilityID] = map[string]bool{}
 		}
-		rt.sinceKeys[n.CapabilityID][n.Key] = true
+		keys[n.CapabilityID][n.Key] = true
 	}
 	for i := range n.Items {
-		rt.collectSince(&n.Items[i])
+		addSinceKeys(keys, &n.Items[i])
 	}
 }
 

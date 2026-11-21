@@ -25,6 +25,7 @@ type ruleRT struct {
 	waitCaps   map[string]bool            // capabilities its waits watch
 	waitHealth bool                       // a wait waits for a health event
 	sinceKeys  map[string]map[string]bool // capability -> keys of "for at least" conditions
+	cmdCaps    map[string]bool            // capabilities its actions command
 
 	dropped atomic.Uint64
 

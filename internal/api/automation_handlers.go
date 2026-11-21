@@ -29,6 +29,7 @@ func (s *server) automationRoutes(r chi.Router) {
 	r.Delete("/automations/{id}", s.adminDeleteAutomation)
 	r.Post("/automations/{id}/enable", s.adminEnableAutomation)
 	r.Post("/automations/{id}/disable", s.adminDisableAutomation)
+	r.Post("/automations/{id}/resume", s.adminResumeAutomation)
 	r.Get("/automations/{id}/traces", s.adminListAutomationTraces)
 	if s.deps.AutomationEngine != nil {
 		r.Post("/automations/{id}/dry-run", s.adminDryRunAutomation)
@@ -238,6 +239,27 @@ func (s *server) setAutomationEnabled(w http.ResponseWriter, r *http.Request, en
 		return
 	}
 	s.recordAdmin(r, action, "automation", a.ID, a.Name, nil)
+	s.reloadAutomation(r.Context(), a.ID)
+	writeJSON(w, http.StatusOK, a)
+}
+
+// adminResumeAutomation resumes a rule the engine paused (flapping); a rule
+// that is not paused is returned unchanged.
+func (s *server) adminResumeAutomation(w http.ResponseWriter, r *http.Request) {
+	a, err := s.deps.Automations.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	if a.PausedReason == "" {
+		writeJSON(w, http.StatusOK, a)
+		return
+	}
+	if a, err = s.deps.Automations.SetPaused(r.Context(), a.ID, ""); err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "automation.resume", "automation", a.ID, a.Name, nil)
 	s.reloadAutomation(r.Context(), a.ID)
 	writeJSON(w, http.StatusOK, a)
 }

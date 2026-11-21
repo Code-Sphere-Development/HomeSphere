@@ -75,7 +75,14 @@ type Automation struct {
 	CreatedAt     time.Time       `json:"created_at"`
 	UpdatedAt     time.Time       `json:"updated_at"`
 	Revision      int             `json:"revision"`
+	// PausedReason is set while the engine paused the rule (PausedFlapping);
+	// it runs again once an administrator resumes it.
+	PausedReason string `json:"paused_reason"`
 }
+
+// PausedFlapping: the rule took part in commanding a capability back and
+// forth (see the flapping detector).
+const PausedFlapping = "flapping"
 
 // Node is a trigger, condition or action of a definition. One struct carries
 // the fields of all types; which are used depends on Type (see Validate).

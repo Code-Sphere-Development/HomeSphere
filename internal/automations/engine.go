@@ -92,9 +92,12 @@ type EngineDeps struct {
 	TriggerSources []TriggerSource
 }
 
-// Engine runs the enabled event rules: it follows the event bus, matches
-// triggers, queues runs per rule according to its run mode and executes
-// them as the rule's owner, writing a trace per run.
+// Engine runs the enabled rules that are not paused: for event rules it
+// follows the event bus, matches triggers, queues runs per rule according
+// to its run mode and executes them as the rule's owner, writing a trace
+// per run; state rules keep their target in line with their condition (see
+// stateRT). Commands of people lock rule commands (manual override), and
+// rules commanding a capability back and forth are paused (flapping).
 type Engine struct {
 	deps EngineDeps
 
@@ -109,7 +112,13 @@ type Engine struct {
 	rules  map[string]*ruleRT
 	byCap  map[string][]*ruleRT // capability ID -> rules with a trigger on it
 	health []*ruleRT            // rules with a health trigger
-	last   map[string]devices.CapState
+	// states are the loaded state rules; stateByCap indexes them by the
+	// capabilities their condition reads, stateByTarget by their targets
+	// (only to notice readiness after loading).
+	states        map[string]*stateRT
+	stateByCap    map[string][]*stateRT
+	stateByTarget map[string][]*stateRT
+	last          map[string]devices.CapState
 	// since tracks, for the capabilities and keys read by "for at least"
 	// state conditions, the value and when it last changed (see
 	// valueSince); watchSince lists them.
@@ -122,6 +131,10 @@ type Engine struct {
 	sub        *events.Subscription
 	done       chan struct{}
 	runs       sync.WaitGroup
+
+	overrides *overrides
+	flap      *flapDetector
+	flapCaps  map[string]string // rule paused for flapping -> capability
 
 	// onEvent, if set before Start, is called after each bus event was
 	// handled (tests).
@@ -161,8 +174,10 @@ func NewEngine(deps EngineDeps) *Engine {
 		deps.Location = time.Local
 	}
 	e := &Engine{deps: deps, rules: map[string]*ruleRT{}, byCap: map[string][]*ruleRT{},
+		states: map[string]*stateRT{}, stateByCap: map[string][]*stateRT{}, stateByTarget: map[string][]*stateRT{},
 		last: map[string]devices.CapState{}, since: map[string]map[string]*sinceEntry{},
-		watchSince: map[string]map[string]bool{}}
+		watchSince: map[string]map[string]bool{}, flap: newFlapDetector(), flapCaps: map[string]string{}}
+	e.overrides = newOverrides(e)
 	e.sched = newScheduler(deps.Clock, e.geo, e.recordSkippedTrigger)
 	// The built-in scheduler comes last: a source given in deps wins.
 	e.deps.TriggerSources = append(slices.Clone(deps.TriggerSources), e.sched)
@@ -178,8 +193,9 @@ func (e *Engine) recordSkippedTrigger(a Automation, idx int, n Node, reason stri
 		Steps: mustJSON(steps), Result: ResultSkipped, Error: reason})
 }
 
-// Start subscribes to the bus, loads the enabled event rules and starts
-// following events. ctx bounds the engine's lifetime (as does Close).
+// Start subscribes to the bus, loads the manual-override locks and the
+// enabled rules that are not paused and starts following events. ctx
+// bounds the engine's lifetime (as does Close).
 func (e *Engine) Start(ctx context.Context) error {
 	e.mu.Lock()
 	if e.started {
@@ -190,10 +206,15 @@ func (e *Engine) Start(ctx context.Context) error {
 	e.baseCtx, e.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	// Subscribe before loading, so no change between the snapshot of the
 	// states and the first event is lost.
-	e.sub = e.deps.Bus.SubscribeWithStats(busBuffer, events.KindState, events.KindDeviceEvent, events.KindHealth)
+	e.sub = e.deps.Bus.SubscribeWithStats(busBuffer, events.KindState, events.KindDeviceEvent, events.KindHealth,
+		events.KindCommand)
 	e.done = make(chan struct{})
 	e.mu.Unlock()
 	go e.loop()
+	if err := e.overrides.load(ctx); err != nil {
+		e.Close()
+		return err
+	}
 	list, err := e.deps.Store.List(ctx)
 	if err != nil {
 		e.Close()
@@ -201,10 +222,10 @@ func (e *Engine) Start(ctx context.Context) error {
 	}
 	n := 0
 	for _, a := range list {
-		if !a.Enabled || a.Kind != KindEvent {
+		if !a.Enabled || a.PausedReason != "" {
 			continue
 		}
-		if err := e.install(ctx, a); err != nil {
+		if err := e.installAny(ctx, a); err != nil {
 			slog.Error("automations: rule not loaded", "automation", a.ID, "err", err)
 			continue
 		}
@@ -224,13 +245,18 @@ func (e *Engine) Close() {
 		return
 	}
 	e.closed = true
-	rules := e.rules
+	rules, states := e.rules, e.states
 	e.rules, e.byCap, e.health = map[string]*ruleRT{}, map[string][]*ruleRT{}, nil
+	e.states, e.stateByCap, e.stateByTarget = map[string]*stateRT{}, map[string][]*stateRT{}, map[string][]*stateRT{}
 	sub, done, cancel := e.sub, e.done, e.cancel
 	e.mu.Unlock()
 	for _, rt := range rules {
 		rt.close()
 	}
+	for _, s := range states {
+		s.close()
+	}
+	e.overrides.close()
 	sub.Cancel()
 	cancel()
 	<-done
@@ -262,8 +288,8 @@ func (e *Engine) DroppedRuns(id string) uint64 {
 	return rt.dropped.Load()
 }
 
-// Reload applies the stored state of rule id: a deleted or disabled rule
-// stops (its runs are cancelled), a changed one is reloaded. Call it after
+// Reload applies the stored state of rule id: a deleted, disabled or paused
+// rule stops (its runs are cancelled), a changed one is reloaded. Call it after
 // every change of a rule. A rule whose revision did not change keeps
 // running untouched: every Update and every merge rewrite bumps the
 // revision; SetEnabled does not, but switches between removed and
@@ -283,7 +309,7 @@ func (e *Engine) reloadLocked(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if !a.Enabled || a.Kind != KindEvent {
+	if !a.Enabled || a.PausedReason != "" {
 		e.remove(id)
 		return nil
 	}
@@ -292,10 +318,23 @@ func (e *Engine) reloadLocked(ctx context.Context, id string) error {
 		e.mu.Unlock()
 		return nil
 	}
-	old := e.rules[id]
+	var old *Automation
+	if rt := e.rules[id]; rt != nil {
+		old = &rt.a
+	} else if s := e.states[id]; s != nil {
+		old = &s.a
+	}
 	e.mu.Unlock()
-	if old != nil && old.a.Revision == a.Revision && old.a.OwnerUserID == a.OwnerUserID {
+	if old != nil && old.Kind == a.Kind && old.Revision == a.Revision && old.OwnerUserID == a.OwnerUserID {
 		return nil
+	}
+	return e.installAny(ctx, a)
+}
+
+// installAny installs an event or a state rule.
+func (e *Engine) installAny(ctx context.Context, a Automation) error {
+	if a.Kind == KindState {
+		return e.installState(ctx, a)
 	}
 	return e.install(ctx, a)
 }
@@ -323,6 +362,11 @@ func (e *Engine) ReloadAll(ctx context.Context) {
 			gone = append(gone, id)
 		}
 	}
+	for id := range e.states {
+		if !seen[id] {
+			gone = append(gone, id)
+		}
+	}
 	e.mu.Unlock()
 	for _, id := range gone {
 		e.remove(id)
@@ -341,12 +385,16 @@ func (e *Engine) install(ctx context.Context, a Automation) error {
 		e.mu.Unlock()
 		return nil
 	}
-	old := e.rules[a.ID]
+	old, oldState := e.rules[a.ID], e.states[a.ID]
 	e.rules[a.ID] = rt
+	delete(e.states, a.ID)
 	e.reindexLocked()
 	e.mu.Unlock()
 	if old != nil {
 		old.close()
+	}
+	if oldState != nil {
+		oldState.close()
 	}
 	// Snapshot the states the triggers compare against. The rule is
 	// indexed first, so an event arriving meanwhile records its state
@@ -379,19 +427,32 @@ func (e *Engine) install(ctx context.Context, a Automation) error {
 
 func (e *Engine) remove(id string) {
 	e.mu.Lock()
-	old := e.rules[id]
+	old, oldState := e.rules[id], e.states[id]
 	delete(e.rules, id)
+	delete(e.states, id)
 	e.reindexLocked()
 	e.mu.Unlock()
 	if old != nil {
 		old.close()
 	}
+	if oldState != nil {
+		oldState.close()
+	}
 }
 
-// reindexLocked rebuilds byCap and health and forgets states no trigger
-// compares against any more.
+// reindexLocked rebuilds byCap, health and the state rule indexes and
+// forgets states no trigger compares against any more.
 func (e *Engine) reindexLocked() {
 	e.byCap, e.health = map[string][]*ruleRT{}, nil
+	e.stateByCap, e.stateByTarget = map[string][]*stateRT{}, map[string][]*stateRT{}
+	for _, s := range e.states {
+		for id := range s.condCaps {
+			e.stateByCap[id] = append(e.stateByCap[id], s)
+		}
+		for _, id := range s.targets {
+			e.stateByTarget[id] = append(e.stateByTarget[id], s)
+		}
+	}
 	for _, rt := range e.rules {
 		seen := map[string]bool{}
 		hasHealth := false
@@ -414,8 +475,8 @@ func (e *Engine) reindexLocked() {
 		}
 	}
 	e.watchSince = map[string]map[string]bool{}
-	for _, rt := range e.rules {
-		for id, keys := range rt.sinceKeys {
+	watch := func(sinceKeys map[string]map[string]bool) {
+		for id, keys := range sinceKeys {
 			if e.watchSince[id] == nil {
 				e.watchSince[id] = map[string]bool{}
 			}
@@ -423,6 +484,12 @@ func (e *Engine) reindexLocked() {
 				e.watchSince[id][k] = true
 			}
 		}
+	}
+	for _, rt := range e.rules {
+		watch(rt.sinceKeys)
+	}
+	for _, s := range e.states {
+		watch(s.sinceKeys)
 	}
 	for id, entries := range e.since {
 		for k := range entries {
@@ -444,8 +511,9 @@ func (e *Engine) compile(ctx context.Context, a Automation) (*ruleRT, error) {
 		return nil, fmt.Errorf("automations: rule %s: definition unreadable: %w", a.ID, err)
 	}
 	rt := &ruleRT{e: e, a: a, def: def, forTimers: map[int]*forTimer{}, waitCaps: map[string]bool{},
-		sinceKeys: map[string]map[string]bool{}}
+		sinceKeys: map[string]map[string]bool{}, cmdCaps: map[string]bool{}}
 	e.collectWaits(ctx, rt, def.Actions)
+	e.collectCommands(ctx, def.Actions, rt.cmdCaps)
 	for i := range def.Conditions {
 		rt.collectSince(&def.Conditions[i])
 	}
@@ -486,6 +554,30 @@ func (e *Engine) modeCapability(ctx context.Context, modeID string) (string, err
 
 func (e *Engine) presenceCapability(ctx context.Context, personID string) (string, error) {
 	return e.deps.Devices.CapabilityBySource(ctx, devices.HelpersPluginID, helpers.PresenceExternalID(personID))
+}
+
+// collectCommands records the capabilities the actions command (for
+// manual overrides).
+func (e *Engine) collectCommands(ctx context.Context, list []Node, out map[string]bool) {
+	for i := range list {
+		n := &list[i]
+		switch n.Type {
+		case "command":
+			if n.CapabilityID != "" {
+				out[n.CapabilityID] = true
+			}
+		case "set_mode":
+			if id, err := e.modeCapability(ctx, n.ModeID); err == nil {
+				out[id] = true
+			}
+		}
+		e.collectCommands(ctx, n.Then, out)
+		e.collectCommands(ctx, n.Else, out)
+		e.collectCommands(ctx, n.Default, out)
+		for _, o := range n.Options {
+			e.collectCommands(ctx, o.Actions, out)
+		}
+	}
 }
 
 // collectWaits records what the rule's wait actions wait for, so only
@@ -564,10 +656,24 @@ func (e *Engine) handle(ctx context.Context, ev events.Event) {
 		if len(rts) > 0 {
 			e.last[p.CapabilityID] = p.State
 		}
+		states := append([]*stateRT(nil), e.stateByCap[p.CapabilityID]...)
+		waiting := append([]*stateRT(nil), e.stateByTarget[p.CapabilityID]...)
 		e.mu.Unlock()
 		for _, rt := range rts {
 			rt.onState(ctx, p, prev, known, at)
 		}
+		for _, s := range states {
+			s.poke()
+		}
+		for _, s := range waiting {
+			s.pokeIfWaiting()
+		}
+		// A lock until a mode changes may have ended.
+		for _, id := range e.overrides.waitingOn(p.CapabilityID) {
+			e.pokeState(id)
+		}
+	case devices.CommandEvent:
+		e.manualCommand(ctx, p)
 	case devices.DeviceEvent:
 		e.mu.Lock()
 		rts := append([]*ruleRT(nil), e.byCap[p.CapabilityID]...)

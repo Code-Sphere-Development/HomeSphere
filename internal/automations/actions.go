@@ -226,6 +226,10 @@ func decodeArgs(raw json.RawMessage) (map[string]any, error) {
 // never commanded (no PIN is ever sent), security-relevant ones only by
 // rules with allow_security, which is then the confirmation.
 //
+// A command on a capability locked by a manual override is skipped (step
+// skipped, reason manual_override) and counts as done. Sent commands feed
+// the flapping detector.
+//
 // It returns false if the command was refused, failed or the capability is
 // unavailable (the step says which); the caller ends the run unless the
 // node continues on errors.
@@ -247,6 +251,12 @@ func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devic
 		s.Result, s.Reason = StepRefused, ReasonSecurity
 		return false
 	}
+	// A person commanded the capability: the rule keeps off it until the
+	// lock ends. Skipping is not a failure; the run goes on.
+	if l, locked := r.e.overrides.locked(ctx, r.a.ID, capID, r.e.deps.Clock.Now()); locked {
+		s.Result, s.Reason, s.Value = StepSkipped, ReasonManualOverride, l.describe()
+		return true
+	}
 	if r.dry {
 		lv, err := r.e.deps.Devices.CapabilityLevel(ctx, r.actor, capID)
 		if err != nil || lv < policy.LevelControl {
@@ -266,6 +276,7 @@ func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devic
 		s.Result = StepCancelled
 	case err == nil:
 		s.Result = StepOK
+		r.e.observeFlap(r.a, capID, cmd)
 	case errors.Is(err, devices.ErrForbidden), errors.Is(err, devices.ErrNotFound):
 		s.Result, s.Reason = StepRefused, ReasonNoRight
 	case errors.Is(err, devices.ErrConfirmationRequired):

@@ -20,6 +20,9 @@ const (
 	// the payload type.
 	KindHealth           = "health"
 	KindDashboardChanged = "dashboard_changed"
+	// KindCommand carries devices.CommandEvent: a command was sent
+	// successfully (who sent it, to which capabilities).
+	KindCommand = "command"
 )
 
 // Event is a single message on the bus.

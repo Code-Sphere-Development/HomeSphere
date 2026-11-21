@@ -70,6 +70,21 @@ type DeviceEvent struct {
 	At           time.Time
 }
 
+// CommandEvent is the payload of events.KindCommand, published after a
+// command was sent: CapabilityID is the commanded capability (a group or
+// not), Members the member capabilities of a group it reached. ActorKind
+// and UserID name who sent it; Automation is set for commands of an
+// automation (sent as its owner), so a person's command can be told apart.
+type CommandEvent struct {
+	CapabilityID string
+	Members      []string
+	Command      string
+	ActorKind    policy.ActorKind
+	UserID       string
+	Automation   *AutomationRef
+	At           time.Time
+}
+
 // HealthCommandUnconfirmed is the HealthEvent problem raised when a device
 // did not confirm a command within the confirmation deadline.
 const HealthCommandUnconfirmed = "command_unconfirmed"
