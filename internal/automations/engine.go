@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,21 +16,6 @@ import (
 	"smarthome/internal/helpers"
 	"smarthome/internal/policy"
 )
-
-// Timer is a started timer of a Clock.
-type Timer interface{ Stop() bool }
-
-// Clock is the engine's time source: for_seconds, delay and wait timeouts
-// run on it (replaced in tests).
-type Clock interface {
-	Now() time.Time
-	AfterFunc(d time.Duration, f func()) Timer
-}
-
-type realClock struct{}
-
-func (realClock) Now() time.Time                            { return time.Now() }
-func (realClock) AfterFunc(d time.Duration, f func()) Timer { return time.AfterFunc(d, f) }
 
 // Notification levels.
 const (
@@ -90,14 +76,19 @@ type TriggerSource interface {
 // required; Notifier defaults to a no-op, Clock to the wall clock and
 // Location (time windows, weekdays) to time.Local.
 type EngineDeps struct {
-	Store          *Service
-	Devices        Devices
-	Bus            *events.Bus
-	Helpers        Helpers
-	Users          policy.UserLookup
-	Notifier       Notifier
-	Clock          Clock
-	Location       *time.Location
+	Store    *Service
+	Devices  Devices
+	Bus      *events.Bus
+	Helpers  Helpers
+	Users    policy.UserLookup
+	Notifier Notifier
+	Clock    Clock
+	Location *time.Location
+	// Geo, if set, gives the home's coordinates and time zone (see
+	// SettingsGeo); it is read whenever needed, so changes apply after
+	// Engine.Reschedule. Without it Location is the zone and sun triggers
+	// and conditions cannot be decided.
+	Geo            func() Geo
 	TriggerSources []TriggerSource
 }
 
@@ -111,6 +102,8 @@ type Engine struct {
 	// installing or removing it, so a stale read cannot overwrite a newer
 	// change (a disable racing with an update).
 	reloadMu sync.Mutex
+
+	sched *scheduler // time, sun and interval triggers
 
 	mu     sync.Mutex
 	rules  map[string]*ruleRT
@@ -167,9 +160,22 @@ func NewEngine(deps EngineDeps) *Engine {
 	if deps.Location == nil {
 		deps.Location = time.Local
 	}
-	return &Engine{deps: deps, rules: map[string]*ruleRT{}, byCap: map[string][]*ruleRT{},
+	e := &Engine{deps: deps, rules: map[string]*ruleRT{}, byCap: map[string][]*ruleRT{},
 		last: map[string]devices.CapState{}, since: map[string]map[string]*sinceEntry{},
 		watchSince: map[string]map[string]bool{}}
+	e.sched = newScheduler(deps.Clock, e.geo, e.recordSkippedTrigger)
+	// The built-in scheduler comes last: a source given in deps wins.
+	e.deps.TriggerSources = append(slices.Clone(deps.TriggerSources), e.sched)
+	return e
+}
+
+// recordSkippedTrigger writes the trace of a sun trigger occurrence that
+// cannot happen (no location, polar day or night).
+func (e *Engine) recordSkippedTrigger(a Automation, idx int, n Node, reason string, at time.Time) {
+	info := TriggerInfo{Type: n.Type, Index: idx, Event: n.Event, At: at}
+	steps := []Step{{Path: fmt.Sprintf("triggers[%d]", idx), Type: n.Type, Result: ResultSkipped, Reason: reason, At: at}}
+	e.record(Trace{AutomationID: a.ID, StartedAt: at, FinishedAt: &at, Trigger: mustJSON(info),
+		Steps: mustJSON(steps), Result: ResultSkipped, Error: reason})
 }
 
 // Start subscribes to the bus, loads the enabled event rules and starts
