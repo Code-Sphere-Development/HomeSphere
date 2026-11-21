@@ -284,7 +284,7 @@ func (s *Service) Check(ctx context.Context) error {
 
 	pin, snapPlugins, resources := s.platformInput(ctx, now, caps)
 	problems := append(dres.problems, checkPlatform(pin)...)
-	s.observeOutages(caps, dres.exempt, now)
+	s.observeOutages(caps, dres.exempt, s.outageEligible(pin, now), now)
 	problems = append(problems, s.outage.Problems()...)
 	for _, src := range s.cfg.Extra {
 		problems = append(problems, src.Problems(ctx)...)
@@ -323,10 +323,34 @@ func (s *Service) Check(ctx context.Context) error {
 	return nil
 }
 
+// outageSettle is how long a plugin must have been ready before its
+// devices count for mass outages: right after a (core or plugin) start the
+// plugin is still reporting its devices' first states.
+const outageSettle = 2 * time.Minute
+
+// outageEligible returns which plugins take part in mass outage detection
+// (nil: all, when no plugin source is configured). A plugin that is not
+// ready, disabled or ready for less than outageSettle is left out — its
+// state is plugin_down's business, not a mass outage — and an outage open
+// for it is dropped.
+func (s *Service) outageEligible(pin platformInput, now time.Time) map[string]bool {
+	if !pin.hasPlugins {
+		return nil
+	}
+	ok := map[string]bool{}
+	for _, p := range pin.plugins {
+		if p.Enabled && p.Status == plugins.StatusReady && now.Sub(p.UpdatedAt) >= outageSettle {
+			ok[p.ID] = true
+		}
+	}
+	return ok
+}
+
 // observeOutages feeds the outage detector: a device counts as unavailable
 // when all its capabilities that are not expected offline are; devices
-// without any such capability are left out.
-func (s *Service) observeOutages(caps []devices.CapHealth, exempt map[string]bool, now time.Time) {
+// without any such capability are left out, as are devices of plugins not
+// in eligible (unless eligible is nil).
+func (s *Service) observeOutages(caps []devices.CapHealth, exempt, eligible map[string]bool, now time.Time) {
 	type dev struct {
 		plugin      string
 		total, down int
@@ -334,7 +358,7 @@ func (s *Service) observeOutages(caps []devices.CapHealth, exempt map[string]boo
 	}
 	byDev := map[string]*dev{}
 	for _, c := range caps {
-		if c.PluginID == "" || exempt[c.CapabilityID] {
+		if c.PluginID == "" || exempt[c.CapabilityID] || (eligible != nil && !eligible[c.PluginID]) {
 			continue
 		}
 		d := byDev[c.DeviceID]

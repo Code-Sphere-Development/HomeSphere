@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { problemDetail, reasonText, type Problem } from './health';
+import { problemDetail, problemKey, problemSubject, reasonText, type Problem } from './health';
 
 const tr = (key: string, params?: Record<string, string | number>) =>
   params ? `${key}:${JSON.stringify(params)}` : key;
@@ -20,4 +20,18 @@ test('unavailable problem shows its reason', () => {
 test('mass outage names plugin and counts', () => {
   const p: Problem = { ...base, kind: 'mass_outage', plugin_id: 'zigbee', detail: { unavailable: 10, total: 12 } };
   expect(problemDetail(p, tr)).toBe('health.mass_outage:{"plugin":"zigbee","unavailable":10,"total":12}');
+});
+
+test('mass outage uses the plugin name when known', () => {
+  const p: Problem = { ...base, kind: 'mass_outage', plugin_id: 'zigbee', detail: { unavailable: 10, total: 12 } };
+  const name = (id: string) => (id === 'zigbee' ? 'Zigbee' : id);
+  expect(problemDetail(p, tr, name)).toBe('health.mass_outage:{"plugin":"Zigbee","unavailable":10,"total":12}');
+  expect(problemSubject(p, () => '', name)).toBe('Zigbee');
+});
+
+test('problem key is stable while the counts change', () => {
+  const a: Problem = { ...base, kind: 'mass_outage', plugin_id: 'zigbee', detail: { unavailable: 10, total: 12 } };
+  const b: Problem = { ...a, detail: { unavailable: 11, total: 12 } };
+  expect(problemKey(a)).toBe(problemKey(b));
+  expect(problemKey(a)).not.toBe(problemKey({ ...a, plugin_id: 'hue' }));
 });

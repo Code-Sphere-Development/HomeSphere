@@ -48,8 +48,8 @@ func TestGuestSeesNoPlatformData(t *testing.T) {
 	}
 	e.unavailable("lamp.l")
 	e.unavailable("safe.l")
-	e.plugins.addPlugin(plugins.PluginStatus{ID: "sim", Enabled: true, Status: plugins.StatusBackoff,
-		LastError: "secret-plugin-error: connection refused", Restarts24h: 2})
+	e.plugins.addPlugin(plugins.PluginStatus{ID: "sim", Name: plugins.LocalizedText{"de": "Simulator", "en": "Simulator"},
+		Enabled: true, Status: plugins.StatusBackoff, LastError: "secret-plugin-error: connection refused", Restarts24h: 2})
 	e.healthClock.add(3 * time.Minute)
 	e.checkHealth()
 
@@ -60,6 +60,9 @@ func TestGuestSeesNoPlatformData(t *testing.T) {
 	if r.body["status"] != "problem" || len(problemsOf(r)) < 3 || r.body["plugins"] == nil || r.body["resources"] == nil ||
 		r.body["figures"] == nil || !strings.Contains(string(r.raw), "secret-plugin-error") {
 		t.Fatalf("admin view %s", r.raw)
+	}
+	if ps := listOf(r, "plugins"); len(ps) != 1 || ps[0]["name"].(map[string]any)["de"] != "Simulator" {
+		t.Fatalf("plugin name missing: %s", r.raw)
 	}
 
 	r = guest.do("GET", "/api/v1/health", nil)

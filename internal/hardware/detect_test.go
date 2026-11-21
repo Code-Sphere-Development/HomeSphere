@@ -8,6 +8,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/hashicorp/mdns"
 )
 
 // fakeHost builds a serial dir with one by-id link to ttyUSB0 and a sysfs
@@ -174,5 +176,23 @@ func TestLastAndLoopStopsWithContext(t *testing.T) {
 	}
 	if d.Last().CheckedAt.IsZero() {
 		t.Fatal("Last after runs must be set")
+	}
+}
+
+func TestCollectEntriesIgnoresForeignAnswers(t *testing.T) {
+	entries := make(chan *mdns.ServiceEntry, 4)
+	errc := make(chan error, 1)
+	entries <- &mdns.ServiceEntry{Name: "SLZB-06._slzb-06._tcp.local.", AddrV4: net.ParseIP("192.168.1.20")}
+	entries <- &mdns.ServiceEntry{Name: "Printer._ipp._tcp.local.", AddrV4: net.ParseIP("192.168.1.30")}   // overheard
+	entries <- &mdns.ServiceEntry{Name: "fake_slzb-06._tcp.local.", AddrV4: net.ParseIP("192.168.1.31")}   // not an instance
+	entries <- &mdns.ServiceEntry{Name: "Other._SLZB-06._TCP.local.", AddrV4: net.ParseIP("192.168.1.21")} // case-insensitive
+	close(entries)
+	errc <- nil
+	ips, err := collectEntries(context.Background(), "_slzb-06._tcp", entries, errc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ips, []string{"192.168.1.20", "192.168.1.21"}) {
+		t.Fatalf("ips: %v", ips)
 	}
 }

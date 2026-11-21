@@ -117,7 +117,9 @@ func normalizeReason(s string) string {
 	}
 	s = strings.ToValidUTF8(s, "")
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		// Cf: format characters such as bidi overrides, which could make
+		// the shown text differ from what it is.
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r

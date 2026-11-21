@@ -87,7 +87,8 @@
     "too_large": "Die Datei ist zu groß.",
     "invalid_backup": "Die Datei ist keine gültige Sicherung (oder stammt von einer neueren Version).",
     "internal": "Interner Fehler. Bitte versuche es später erneut.",
-    "method_not_allowed": "Diese Aktion ist nicht erlaubt."
+    "method_not_allowed": "Diese Aktion ist nicht erlaubt.",
+    "plugin_not_found": "Das Plugin ist nicht installiert."
   },
   "state": {
     "unknown": "unbekannt",

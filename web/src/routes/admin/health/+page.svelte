@@ -4,12 +4,14 @@
   import { formatBytes, label } from '$lib/admin/format';
   import { problemDetail, problemKey, problemSubject, type Problem } from '$lib/admin/health';
   import { listAreas, listDevices, type AdminArea, type AdminDevice } from '$lib/admin/types';
-  import { formatDate, formatNumber, t } from '$lib/i18n';
+  import { formatDate, formatNumber, locale, t } from '$lib/i18n';
+  import { localized, type LocalizedText } from '$lib/plugins';
   import { errorMessage } from '$lib/errors';
   import DataTable from '$lib/components/admin/DataTable.svelte';
 
   interface PluginHealth {
     id: string;
+    name?: LocalizedText;
     enabled: boolean;
     status: string;
     last_error: string;
@@ -48,17 +50,18 @@
 
   const percent = (r: number) => formatNumber(r, { style: 'percent', maximumFractionDigits: 1 });
   const deviceName = (id?: string) => devices.find((d) => d.id === id)?.name ?? '';
+  const pluginName = (id: string) => localized(report?.plugins?.find((p) => p.id === id)?.name, $locale) || id;
   const areaName = (id: string) => (id ? (areas.find((a) => a.id === id)?.name ?? id) : t('devices.no_area'));
 
   const problemCols = [
     { key: 'severity', label: t('admin.health.severity'), sortable: true, value: (p: Problem) => label('health.severity', p.severity), sortValue: (p: Problem) => [p.severity === 'problem' ? 0 : 1, Date.parse(p.since)] },
     { key: 'kind', label: t('admin.health.kind'), sortable: true, value: (p: Problem) => label('health.kinds', p.kind) },
-    { key: 'subject', label: t('admin.health.subject'), sortable: true, value: (p: Problem) => problemSubject(p, deviceName) },
-    { key: 'detail', label: t('admin.health.detail'), sortable: true, value: (p: Problem) => problemDetail(p, t) },
+    { key: 'subject', label: t('admin.health.subject'), sortable: true, value: (p: Problem) => problemSubject(p, deviceName, pluginName) },
+    { key: 'detail', label: t('admin.health.detail'), sortable: true, value: (p: Problem) => problemDetail(p, t, pluginName) },
     { key: 'since', label: t('admin.health.since'), sortable: true, value: (p: Problem) => formatDate(new Date(p.since)), sortValue: (p: Problem) => Date.parse(p.since) }
   ];
   const pluginCols = [
-    { key: 'id', label: t('admin.plugins.name'), sortable: true },
+    { key: 'id', label: t('admin.plugins.name'), sortable: true, value: (p: PluginHealth) => pluginName(p.id) },
     { key: 'status', label: t('admin.plugins.status'), sortable: true, value: (p: PluginHealth) => label('admin.plugins.statuses', p.status) },
     { key: 'enabled', label: t('admin.plugins.enabled'), sortable: true, value: (p: PluginHealth) => (p.enabled ? t('admin.yes') : t('admin.no')) },
     { key: 'restarts', label: t('admin.plugins.restarts'), sortable: true, value: (p: PluginHealth) => p.restarts_24h },

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -54,7 +55,10 @@ func (s *server) adminActivateZigbee(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	if !(strings.HasPrefix(in.Path, "/dev/") || strings.HasPrefix(in.Path, "tcp://")) || strings.ContainsAny(in.Path, "\x00\r\n") {
+	// A device path must already be clean: "/dev/../etc/x" passes a prefix
+	// check but is no device.
+	devPath := strings.HasPrefix(in.Path, "/dev/") && path.Clean(in.Path) == in.Path
+	if !(devPath || strings.HasPrefix(in.Path, "tcp://")) || strings.ContainsAny(in.Path, "\x00\r\n") {
 		invalidInput(w, "path must be a /dev/ device or a tcp:// address")
 		return
 	}

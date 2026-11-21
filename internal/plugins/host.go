@@ -83,8 +83,11 @@ type plugin struct {
 	restarts  restartLog
 	sup       *supervisor
 	sess      *session
-	readyCh   chan struct{} // signalled when a session reports Ready
-	endedCh   chan struct{} // signalled when the current session ended
+	topics    []string // MQTT topic prefixes of the current session's account
+	// conflict: why the plugin must not run (set by Start, then constant).
+	conflict error
+	readyCh  chan struct{} // signalled when a session reports Ready
+	endedCh  chan struct{} // signalled when the current session ended
 }
 
 // Host runs the plugins. Construct it with NewHost.
@@ -97,6 +100,8 @@ type Host struct {
 
 	mqttMu sync.Mutex
 	mqtt   MQTTIssuer // nil: plugins get no broker access
+	// topicsMu serializes choosing and recording sessions' MQTT topics.
+	topicsMu sync.Mutex
 
 	// now and sleep are the clock (replaced in tests).
 	now   func() time.Time
@@ -190,17 +195,22 @@ func (h *Host) Start(ctx context.Context) error {
 			return fmt.Errorf("plugins: reset availability of %s: %w", id, err)
 		}
 	}
+	conflicts := topicConflicts(mans)
 	hctx, cancel := context.WithCancel(ctx)
 	h.mu.Lock()
 	h.ctx, h.cancel = hctx, cancel
 	for _, f := range all {
-		p := &plugin{man: f.m, enabled: f.enabled, readyCh: make(chan struct{}, 1), endedCh: make(chan struct{}, 1)}
+		p := &plugin{man: f.m, enabled: f.enabled, conflict: conflicts[f.m.ID],
+			readyCh: make(chan struct{}, 1), endedCh: make(chan struct{}, 1)}
 		h.plugins[f.m.ID] = p
 	}
 	h.mu.Unlock()
 	for _, f := range all {
 		p := h.plugin(f.m.ID)
-		if f.enabled {
+		if p.conflict != nil {
+			slog.Error("plugins: not starting plugin", "plugin", p.man.ID, "err", p.conflict)
+			h.fail(p, StatusFailed, p.conflict)
+		} else if f.enabled {
 			h.startSupervisor(p)
 		} else {
 			h.setStatus(p, StatusDisabled)
@@ -274,7 +284,7 @@ func (h *Host) plugin(id string) *plugin {
 func (h *Host) startSupervisor(p *plugin) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if p.sup != nil || h.ctx == nil || h.ctx.Err() != nil {
+	if p.sup != nil || p.conflict != nil || h.ctx == nil || h.ctx.Err() != nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(h.ctx)
@@ -337,6 +347,10 @@ func (h *Host) applyEnabled(p *plugin, enabled bool) {
 	p.enabled = enabled
 	h.mu.Unlock()
 	if enabled {
+		if p.conflict != nil {
+			h.fail(p, StatusFailed, p.conflict)
+			return
+		}
 		h.startSupervisor(p)
 		return
 	}

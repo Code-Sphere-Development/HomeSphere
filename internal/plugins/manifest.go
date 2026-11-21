@@ -265,6 +265,39 @@ func validTopicPrefix(t string) bool {
 		!strings.HasPrefix(t, "/") && !strings.HasSuffix(t, "/")
 }
 
+// topicsOverlap reports whether two topic prefixes share topics: equal,
+// or one is a parent level of the other ("a" and "a/b", not "a" and "ab").
+func topicsOverlap(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+// topicConflicts finds the manifests whose mqtt_topics overlap another
+// manifest's: the broker isolates plugins by these prefixes, so two
+// plugins sharing one could read and write each other's messages. All
+// plugins of an overlap are affected (which one is legitimate cannot be
+// told). Returns an error per affected plugin ID.
+func topicConflicts(mans []Manifest) map[string]error {
+	out := map[string]error{}
+	for i, a := range mans {
+		for _, b := range mans[i+1:] {
+			for _, ta := range a.MQTTTopics {
+				for _, tb := range b.MQTTTopics {
+					if !topicsOverlap(ta, tb) {
+						continue
+					}
+					if out[a.ID] == nil {
+						out[a.ID] = fmt.Errorf("mqtt_topics %q overlaps %q of plugin %q", ta, tb, b.ID)
+					}
+					if out[b.ID] == nil {
+						out[b.ID] = fmt.Errorf("mqtt_topics %q overlaps %q of plugin %q", tb, ta, a.ID)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
 // NeedsContains reports whether the manifest lists need in needs.
 func (m *Manifest) NeedsContains(need string) bool { return slices.Contains(m.Needs, need) }
 
