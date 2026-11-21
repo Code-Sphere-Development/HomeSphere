@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"smarthome/pkg/pluginsdk"
@@ -33,10 +35,10 @@ type mapNode struct {
 // mapLink: Zigbee2MQTT lists a node's neighbour table entries as links from
 // the neighbour (source) to the table's owner (target).
 type mapLink struct {
-	Source       string  `json:"source"` // IEEE
-	Target       string  `json:"target"` // IEEE
-	LinkQuality  float64 `json:"linkquality"`
-	Relationship string  `json:"relationship"`
+	Source       string   `json:"source"`                // IEEE
+	Target       string   `json:"target"`                // IEEE
+	LinkQuality  *float64 `json:"linkquality,omitempty"` // nil: unknown
+	Relationship string   `json:"relationship"`
 }
 
 type networkMap struct {
@@ -92,12 +94,9 @@ func parseNetworkMap(data json.RawMessage) (networkMap, error) {
 		if src == "" || dst == "" {
 			continue
 		}
-		lq := 0.0
-		switch {
-		case l.LinkQuality != nil:
-			lq = *l.LinkQuality
-		case l.LQI != nil:
-			lq = *l.LQI
+		lq := l.LinkQuality
+		if lq == nil {
+			lq = l.LQI
 		}
 		rel := "unknown"
 		if l.Relationship != nil {
@@ -110,16 +109,86 @@ func parseNetworkMap(data json.RawMessage) (networkMap, error) {
 	return m, nil
 }
 
-// actionNetworkMap asks Zigbee2MQTT for the raw network map, adds the names
-// and signal strengths the plugin knows and the hints.
-func (h *handler) actionNetworkMap(ctx context.Context, _ json.RawMessage) (any, error) {
+// Network map states.
+const (
+	mapIdle    = "idle"
+	mapRunning = "running"
+	mapFailed  = "failed"
+)
+
+// mapJob is the background network map request and its last results. The
+// core waits only 10 s for an action, the map takes up to two minutes, so
+// network_map_refresh starts it and network_map reads the outcome.
+type mapJob struct {
+	mu      sync.Mutex
+	running bool
+	failed  bool
+	at, err string
+	last    networkMap // last successful map
+}
+
+// actionNetworkMapRefresh starts the request unless one is running.
+func (h *handler) actionNetworkMapRefresh(context.Context, json.RawMessage) (any, error) {
+	h.mapJob.mu.Lock()
+	start := !h.mapJob.running
+	h.mapJob.running = true
+	h.mapJob.mu.Unlock()
+	if start {
+		go h.runNetworkMap()
+	}
+	return map[string]any{"state": mapRunning}, nil
+}
+
+func (h *handler) runNetworkMap() {
+	m, err := h.fetchNetworkMap(h.ctx)
+	j := &h.mapJob
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.running = false
+	switch {
+	case err == nil:
+		j.last, j.failed, j.err, j.at = m, false, "", nowStamp()
+	case h.ctx.Err() != nil:
+		// shutting down: not a failure of the map
+	default:
+		j.failed, j.err, j.at = true, err.Error(), nowStamp()
+		var pe *pluginsdk.Error
+		if errors.As(err, &pe) {
+			j.err = pe.Message
+		}
+	}
+}
+
+// actionNetworkMap answers with the last successful map and the state of the
+// current or last refresh.
+func (h *handler) actionNetworkMap(context.Context, json.RawMessage) (any, error) {
+	j := &h.mapJob
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	state := mapIdle
+	switch {
+	case j.running:
+		state = mapRunning
+	case j.failed:
+		state = mapFailed
+	}
+	m := j.last
+	if m.Nodes == nil {
+		m = networkMap{Nodes: []mapNode{}, Links: []mapLink{}, Hints: []hint{}}
+	}
+	return map[string]any{"state": state, "at": j.at, "error": j.err, "nodes": m.Nodes, "links": m.Links, "hints": m.Hints}, nil
+}
+
+// fetchNetworkMap asks Zigbee2MQTT for the raw network map and adds the
+// names and signal strengths the plugin knows and the hints.
+func (h *handler) fetchNetworkMap(ctx context.Context) (networkMap, error) {
 	data, err := h.request(ctx, "networkmap", map[string]any{"type": "raw", "routes": false}, h.networkMapTimeout())
 	if err != nil {
-		return nil, err
+		return networkMap{}, err
 	}
 	m, err := parseNetworkMap(data)
 	if err != nil {
-		return nil, err
+		return networkMap{}, err
 	}
 	devs := h.b.snapshotDevices()
 	byIEEE := map[string]deviceSnapshot{}

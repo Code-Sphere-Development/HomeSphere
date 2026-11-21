@@ -30,6 +30,14 @@ const (
 // and waits until it knows n devices.
 func startZigbee(t *testing.T, br *testBroker, level, dataDir string, n int) (*handler, *recSink) {
 	t.Helper()
+	h, out, _ := startZigbeeCancel(t, br, level, dataDir, n)
+	return h, out
+}
+
+// startZigbeeCancel is startZigbee, also returning what ends the plugin's
+// context (a shutdown).
+func startZigbeeCancel(t *testing.T, br *testBroker, level, dataDir string, n int) (*handler, *recSink, context.CancelFunc) {
+	t.Helper()
 	cfg, _ := json.Marshal(map[string]any{"mode": "external", "level": level, "mqtt_url": br.url,
 		"mqtt_username": br.user, "mqtt_password": br.pass})
 	out := &recSink{}
@@ -40,7 +48,7 @@ func startZigbee(t *testing.T, br *testBroker, level, dataDir string, n int) (*h
 	}
 	t.Cleanup(func() { cancel(); h.stop() })
 	waitFor(t, "devices", smallWait, func() bool { return len(h.b.snapshotDevices()) >= n })
-	return h, out
+	return h, out, cancel
 }
 
 // act runs an action and decodes the answer into out (if not nil).
@@ -177,7 +185,7 @@ func TestManageActionsNeedManageLevel(t *testing.T) {
 		"reconfigure": map[string]any{"ieee": h2IEEE}, "interview": map[string]any{"ieee": h2IEEE},
 		"set_settings": map[string]any{"ieee": fp300IEEE, "values": map[string]any{"presence_sensitivity": "high"}},
 		"ota_check":    map[string]any{"ieee": fp300IEEE}, "ota_update": map[string]any{"ieee": fp300IEEE},
-		"network_map": nil, "coordinator_backup": nil,
+		"coordinator_backup": nil,
 	}
 	for _, level := range []string{levelControl, levelReadOnly} {
 		h, _ := startZigbee(t, br, level, "", 2)
@@ -555,57 +563,229 @@ func (h *handler) deviceRaw(ieee string) (z2mDevice, map[string]any, error) {
 	return d.dev, d.raw, err
 }
 
-func TestNetworkMapAction(t *testing.T) {
-	br := startTestBroker(t)
-	fake := startFake(t, br, "aqara_h2", "aqara_fp300", "aqara_wsdcgq11lm")
-	h, _ := startZigbee(t, br, levelManage, "", 3)
-	fake.Report(fp300Name, map[string]any{"linkquality": 12})
-	fake.SetNetworkMap(json.RawMessage(`{"nodes":[
+func mapState(t *testing.T, h *handler) (state, errText string, nodes, links, hints int, raw map[string]any) {
+	t.Helper()
+	var m map[string]any
+	if err := act(t, h, "network_map", nil, &m); err != nil {
+		t.Fatal(err)
+	}
+	n := func(k string) int { l, _ := m[k].([]any); return len(l) }
+	st, _ := m["state"].(string)
+	e, _ := m["error"].(string)
+	return st, e, n("nodes"), n("links"), n("hints"), m
+}
+
+const testMapJSON = `{"nodes":[
 	  {"ieeeAddr":"0x00124b0012345678","friendlyName":"Coordinator","type":"Coordinator","networkAddress":0},
 	  {"ieeeAddr":"0x54ef4410004e5f6a","friendlyName":"Wohnzimmer Schalter","type":"Router","networkAddress":1},
 	  {"ieeeAddr":"0x54ef44100aa11bb2","friendlyName":"Büro Präsenz","type":"EndDevice","networkAddress":2}],
 	 "links":[
 	  {"source":{"ieeeAddr":"0x54ef4410004e5f6a"},"target":{"ieeeAddr":"0x00124b0012345678"},"linkquality":120,"relationship":1},
-	  {"sourceIeeeAddr":"0x54ef44100aa11bb2","targetIeeeAddr":"0x54ef4410004e5f6a","lqi":12,"relationship":1}]}`))
+	  {"sourceIeeeAddr":"0x54ef44100aa11bb2","targetIeeeAddr":"0x54ef4410004e5f6a","lqi":12,"relationship":1}]}`
+
+func TestNetworkMapRefreshInBackground(t *testing.T) {
+	br := startTestBroker(t)
+	fake := startFake(t, br, "aqara_h2", "aqara_fp300", "aqara_wsdcgq11lm")
+	h, _ := startZigbee(t, br, levelControl, "", 3) // read-only actions: no manage level needed
+	fake.Report(fp300Name, map[string]any{"linkquality": 12})
+	fake.SetNetworkMap(json.RawMessage(testMapJSON))
 	waitFor(t, "linkquality", smallWait, func() bool {
 		d, _ := h.device(fp300IEEE)
 		return d.raw["linkquality"] != nil
 	})
+	if st, _, n, l, hn, _ := mapState(t, h); st != "idle" || n != 0 || l != 0 || hn != 0 {
+		t.Fatalf("before the first refresh: %s %d %d %d", st, n, l, hn)
+	}
+	fake.Delay("bridge/request/networkmap", 800*time.Millisecond)
+	start := time.Now()
+	var res map[string]any
+	if err := act(t, h, "network_map_refresh", nil, &res); err != nil || res["state"] != "running" {
+		t.Fatalf("refresh: %v %v", res, err)
+	}
+	if err := act(t, h, "network_map_refresh", nil, &res); err != nil || res["state"] != "running" {
+		t.Fatalf("second refresh: %v %v", res, err)
+	}
+	if time.Since(start) > 500*time.Millisecond {
+		t.Errorf("refresh took %s", time.Since(start))
+	}
+	if st, _, _, _, _, _ := mapState(t, h); st != "running" {
+		t.Errorf("state = %s", st)
+	}
+	waitFor(t, "the map", smallWait, func() bool { st, _, _, _, _, _ := mapState(t, h); return st == "idle" })
+	if rs := requestsOf(fake, "bridge/request/networkmap"); len(rs) != 1 || !strings.Contains(string(rs[0].Payload), `"type":"raw"`) || !strings.Contains(string(rs[0].Payload), `"routes":false`) {
+		t.Errorf("requests = %v", rs)
+	}
 	var m struct {
-		Nodes []mapNode
-		Links []mapLink
-		Hints []struct {
-			Kind, IEEE string
-			Params     map[string]any
+		State, At string
+		Nodes     []mapNode
+		Links     []mapLink
+		Hints     []struct {
+			Kind   string
+			Params map[string]any
 		}
 	}
 	if err := act(t, h, "network_map", nil, &m); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Nodes) != 3 || m.Nodes[0].Name != fp300Name || m.Nodes[1].Name != "Coordinator" || m.Nodes[2].Name != h2Name {
-		t.Fatalf("nodes = %+v", m.Nodes)
+	if m.At == "" || len(m.Nodes) != 3 || m.Nodes[0].Name != fp300Name || m.Nodes[1].Name != "Coordinator" || m.Nodes[2].Name != h2Name {
+		t.Fatalf("map = %+v", m)
 	}
 	if m.Nodes[0].LinkQuality == nil || *m.Nodes[0].LinkQuality != 12 || m.Nodes[1].LinkQuality != nil || m.Nodes[0].Type != "EndDevice" {
 		t.Errorf("nodes = %+v", m.Nodes)
 	}
 	if len(m.Links) != 2 || m.Links[0].Source != h2IEEE || m.Links[0].Target != "00124b0012345678" || m.Links[1].Source != fp300IEEE ||
-		m.Links[1].Target != h2IEEE || m.Links[1].LinkQuality != 12 || m.Links[1].Relationship != "child" {
+		m.Links[1].Target != h2IEEE || *m.Links[1].LinkQuality != 12 || m.Links[1].Relationship != "child" {
 		t.Errorf("links = %+v", m.Links)
 	}
 	var kinds []string
 	for _, hn := range m.Hints {
 		kinds = append(kinds, hn.Kind+":"+hn.Params["name"].(string))
 	}
-	// The weak end device link, and the sensor missing from the map.
 	if len(kinds) != 2 || kinds[0] != "missing_from_map:Bad Klima" || kinds[1] != "weak_link:"+fp300Name {
 		t.Errorf("hints = %v", kinds)
 	}
-	rs := requestsOf(fake, "bridge/request/networkmap")
-	if len(rs) != 1 || !strings.Contains(string(rs[0].Payload), `"type":"raw"`) || !strings.Contains(string(rs[0].Payload), `"routes":false`) {
-		t.Errorf("request = %v", rs)
+
+	// A failing refresh reports the error and keeps the previous map.
+	fake.Delay("bridge/request/networkmap", 0)
+	fake.FailNext("networkmap", "coordinator busy")
+	if err := act(t, h, "network_map_refresh", nil, nil); err != nil {
+		t.Fatal(err)
 	}
+	waitFor(t, "failure", smallWait, func() bool { st, _, _, _, _, _ := mapState(t, h); return st == "failed" })
+	if st, e, n, l, _, _ := mapState(t, h); st != "failed" || e != "coordinator busy" || n != 3 || l != 2 {
+		t.Errorf("after failure: %s %q %d %d", st, e, n, l)
+	}
+	// And the next success clears it.
+	if err := act(t, h, "network_map_refresh", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "recovery", smallWait, func() bool { st, e, _, _, _, _ := mapState(t, h); return st == "idle" && e == "" })
 	// Not a raw map.
 	if _, err := parseNetworkMap(json.RawMessage(`{"value":"digraph"}`)); errCode(err) != "bad_response" {
 		t.Errorf("graphviz value: %v", err)
+	}
+}
+
+func TestOTAUpdateFlow(t *testing.T) {
+	br := startTestBroker(t)
+	fake := startFake(t, br, "aqara_fp300", "unsupported_device")
+	h, _ := startZigbee(t, br, levelManage, t.TempDir(), 2)
+	fake.SetUpdateAvailable(fp300Name, true)
+	if err := act(t, h, "ota_update", map[string]any{"ieee": fp300IEEE}, nil); errCode(err) != "no_update_available" {
+		t.Errorf("before a check: %v", err)
+	}
+	if err := act(t, h, "ota_update", map[string]any{"ieee": unsuppIEEE}, nil); errCode(err) != "ota_not_supported" {
+		t.Errorf("unsupported: %v", err)
+	}
+	if err := act(t, h, "ota_check", map[string]any{"ieee": fp300IEEE}, nil); err != nil {
+		t.Fatal(err)
+	}
+	fake.Delay("ota_update/update", 500*time.Millisecond)
+	var st otaStatus
+	start := time.Now()
+	if err := act(t, h, "ota_update", map[string]any{"ieee": fp300IEEE}, &st); err != nil || st.State != otaUpdating {
+		t.Fatalf("update: %+v %v", st, err)
+	}
+	if time.Since(start) > 400*time.Millisecond {
+		t.Errorf("ota_update waited for the transfer: %s", time.Since(start))
+	}
+	if err := act(t, h, "ota_update", map[string]any{"ieee": fp300IEEE}, nil); errCode(err) != "ota_busy" {
+		t.Errorf("repeat: %v", err)
+	}
+	waitFor(t, "the request", smallWait, func() bool { return len(requestsOf(fake, "bridge/request/device/ota_update/update")) == 1 })
+	rs := requestsOf(fake, "bridge/request/device/ota_update/update")
+	var sent map[string]any
+	if len(rs) != 1 {
+		t.Fatalf("requests = %v", rs)
+	}
+	_ = json.Unmarshal(rs[0].Payload, &sent)
+	if sent["id"] != "0x"+fp300IEEE {
+		t.Errorf("sent %v", sent)
+	}
+	waitFor(t, "settled", smallWait, func() bool {
+		var s otaStatus
+		_ = act(t, h, "ota_status", map[string]any{"ieee": fp300IEEE}, &s)
+		return s.State == otaUpToDate
+	})
+
+	// Zigbee2MQTT refuses: failed with its message, kept until a good check.
+	fake.Delay("ota_update/update", 0)
+	if err := act(t, h, "ota_check", map[string]any{"ieee": fp300IEEE}, &st); err != nil || st.State != otaAvailable {
+		t.Fatalf("recheck: %+v %v", st, err)
+	}
+	fake.FailNext("ota_update/update", "Update of 'x' failed (battery too low)")
+	if err := act(t, h, "ota_update", map[string]any{"ieee": fp300IEEE}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "failure", smallWait, func() bool {
+		var s otaStatus
+		_ = act(t, h, "ota_status", map[string]any{"ieee": fp300IEEE}, &s)
+		return s.State == otaFailed && s.Reason == "Update of 'x' failed (battery too low)" && s.At != ""
+	})
+}
+
+func TestOTAUpdateShutdownIsNotAFailure(t *testing.T) {
+	br := startTestBroker(t)
+	fake := startFake(t, br, "aqara_fp300")
+	dir := t.TempDir()
+	h, _, cancel := startZigbeeCancel(t, br, levelManage, dir, 1)
+	fake.SetUpdateAvailable(fp300Name, true)
+	if err := act(t, h, "ota_check", map[string]any{"ieee": fp300IEEE}, nil); err != nil {
+		t.Fatal(err)
+	}
+	fake.Delay("ota_update/update", 5*time.Second)
+	if err := act(t, h, "ota_update", map[string]any{"ieee": fp300IEEE}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the request", smallWait, func() bool { return len(requestsOf(fake, "bridge/request/device/ota_update/update")) == 1 })
+	cancel()
+	waitFor(t, "the update to end", smallWait, func() bool { return !h.ota.isUpdating(fp300IEEE) })
+	if r, _ := h.ota.get(fp300IEEE); r.State == otaFailed {
+		t.Errorf("shutdown recorded %+v", r)
+	}
+	s, err := loadOTA(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := s.recs[fp300IEEE]; r.State == otaFailed || strings.Contains(r.Reason, "canceled") {
+		t.Errorf("persisted %+v", r)
+	}
+}
+
+func TestDeviceActionsSendTheRequest(t *testing.T) {
+	br := startTestBroker(t)
+	fake := startFake(t, br, "aqara_h2", "aqara_fp300")
+	h, _ := startZigbee(t, br, levelManage, "", 2)
+	cases := []struct {
+		action, topic string
+		payload       map[string]any
+		want          map[string]any
+	}{
+		{"reconfigure", "bridge/request/device/configure", map[string]any{"ieee": h2IEEE}, map[string]any{"id": "0x" + h2IEEE}},
+		{"interview", "bridge/request/device/interview", map[string]any{"ieee": fp300IEEE}, map[string]any{"id": "0x" + fp300IEEE}},
+		{"remove", "bridge/request/device/remove", map[string]any{"ieee": h2IEEE}, map[string]any{"id": "0x" + h2IEEE, "force": false}},
+	}
+	for _, c := range cases {
+		var res map[string]any
+		if err := act(t, h, c.action, c.payload, &res); err != nil || res["ok"] != true {
+			t.Errorf("%s: %v %v", c.action, res, err)
+		}
+		rs := requestsOf(fake, c.topic)
+		if len(rs) != 1 {
+			t.Errorf("%s: requests = %v", c.action, rs)
+			continue
+		}
+		var sent map[string]any
+		_ = json.Unmarshal(rs[0].Payload, &sent)
+		tx, _ := sent["transaction"].(string)
+		delete(sent, "transaction")
+		if tx == "" || len(sent) != len(c.want) {
+			t.Errorf("%s: sent %v", c.action, sent)
+		}
+		for k, v := range c.want {
+			if sent[k] != v {
+				t.Errorf("%s: %s = %v, want %v", c.action, k, sent[k], v)
+			}
+		}
 	}
 }
