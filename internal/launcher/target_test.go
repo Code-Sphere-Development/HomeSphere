@@ -2,8 +2,10 @@ package launcher
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -17,24 +19,38 @@ func asOwner(t *testing.T) {
 	t.Cleanup(func() { rootUID = old })
 }
 
+// nodeTree builds a plugin and a node binary below /opt: trustedBinary
+// checks every ancestor directory, and /tmp is world-writable. Root only.
 func nodeTree(t *testing.T) (info ManifestInfo, node string) {
 	t.Helper()
-	asOwner(t)
-	dir := pluginTree(t)
-	if err := os.MkdirAll(filepath.Join(dir, "dist"), 0o755); err != nil {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root (run with make test-linux)")
+	}
+	base, err := os.MkdirTemp("/opt", "shnode")
+	if err != nil {
+		t.Skipf("no /opt: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	if err := os.Chmod(base, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "dist", "index.js"), []byte("//\n"), 0o644); err != nil {
-		t.Fatal(err)
+	dir := filepath.Join(base, "p")
+	bin := filepath.Join(base, "nodebin", "deep")
+	for _, d := range []string{filepath.Join(dir, "dist"), bin} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	bin := filepath.Join(filepath.Dir(dir), "nodebin")
-	if err := os.Mkdir(bin, 0o755); err != nil {
-		t.Fatal(err)
+	for name, body := range map[string]string{
+		filepath.Join(dir, "plugin.yaml"):      "id: x\n",
+		filepath.Join(dir, "dist", "index.js"): "//\n",
+		filepath.Join(bin, "node"):             "#!/bin/sh\n",
+	} {
+		if err := os.WriteFile(name, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	node = filepath.Join(bin, "node")
-	if err := os.WriteFile(node, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv(EnvNode, node)
 	return ManifestInfo{Dir: dir, ManifestName: "plugin.yaml", Executable: "dist/index.js", Runtime: RuntimeNode}, node
 }
@@ -49,10 +65,29 @@ func TestResolveNodeTarget(t *testing.T) {
 		t.Fatalf("target = %+v", got)
 	}
 
+	t.Run("explicit node path wins over the environment", func(t *testing.T) {
+		t.Setenv(EnvNode, "/nonexistent/node")
+		explicit := info
+		explicit.Node = node
+		if got, err := ResolveTarget(explicit); err != nil || got.Exe != node {
+			t.Fatalf("target = %+v, %v", got, err)
+		}
+	})
 	t.Run("node writable by others", func(t *testing.T) {
 		if err := os.Chmod(node, 0o777); err != nil {
 			t.Fatal(err)
 		}
+		defer os.Chmod(node, 0o755)
+		if _, err := ResolveTarget(info); err == nil || !strings.Contains(err.Error(), "owned by root") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("writable grandparent directory", func(t *testing.T) {
+		gp := filepath.Dir(filepath.Dir(node))
+		if err := os.Chmod(gp, 0o777); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(gp, 0o755)
 		if _, err := ResolveTarget(info); err == nil || !strings.Contains(err.Error(), "owned by root") {
 			t.Fatalf("err = %v", err)
 		}
@@ -71,6 +106,22 @@ func TestResolveNodeTarget(t *testing.T) {
 			t.Fatal("unknown runtime accepted")
 		}
 	})
+}
+
+func TestLauncherNode(t *testing.T) {
+	t.Setenv(EnvNode, "")
+	if got, err := launcherNode("/usr/bin/node"); err != nil || got != "/usr/bin/node" {
+		t.Fatalf("explicit: %q, %v", got, err)
+	}
+	if _, err := launcherNode("node"); err == nil {
+		t.Fatal("relative node path accepted")
+	}
+	t.Setenv("PATH", "/nonexistent") // the launcher's lookup must not use PATH
+	if got, err := launcherNode(""); err == nil {
+		if !strings.HasPrefix(got, "/usr/") && !strings.HasPrefix(got, "/bin/") && !strings.HasPrefix(got, "/sbin/") {
+			t.Fatalf("lookup returned %q outside the safe path", got)
+		}
+	}
 }
 
 func TestResolveNativeTargetHasNoArgs(t *testing.T) {
@@ -107,9 +158,23 @@ func TestSerialGroups(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "dangling")); err != nil {
 		t.Fatal(err)
 	}
+	// Regular files are no serial devices: no group from them.
 	fi, _ := os.Stat(dev)
 	gid := fi.Sys().(*syscall.Stat_t).Gid
-	if got := serialGroups(dir); !slices.Contains(got, gid) || !slices.IsSorted(got) {
-		t.Fatalf("serialGroups = %v, want it to contain %d", got, gid)
+	if got := serialGroups(dir); slices.Contains(got, gid) && gid != 0 && !slices.Contains(got, dialoutGID(t)) {
+		t.Fatalf("serialGroups = %v took the group of a regular file", got)
 	}
+	if slices.Contains(serialGroups(dir), 0) {
+		t.Fatal("root group granted")
+	}
+}
+
+func dialoutGID(t *testing.T) uint32 {
+	t.Helper()
+	g, err := user.LookupGroup("dialout")
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.ParseUint(g.Gid, 10, 32)
+	return uint32(n)
 }

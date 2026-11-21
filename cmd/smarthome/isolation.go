@@ -50,8 +50,14 @@ func startPluginLauncher(l paths.Layout, pluginDirs []string, dev bool) (pluginL
 	if err != nil {
 		return pluginLauncher{}, err
 	}
+	// The launcher has no PATH: serve resolves node (best effort) for it.
+	node, nodeErr := launcher.NodePath()
+	if nodeErr != nil {
+		slog.Info("node not found; plugins with runtime node cannot start", "err", nodeErr)
+		node = ""
+	}
 	conn, cmd, err := launcher.Fork(launcher.ForkConfig{Executable: exe, DataDir: l.Root, PluginDirs: pluginDirs,
-		CoreUID: coreUID, CoreGID: coreGID})
+		CoreUID: coreUID, CoreGID: coreGID, Node: node})
 	if err != nil {
 		return pluginLauncher{}, err
 	}
@@ -74,6 +80,7 @@ func runLauncher(args []string) error {
 	dataDir := fs.String("data-dir", "", "data directory (absolute)")
 	uid := fs.Int("core-uid", coreUID, "uid of the core")
 	gid := fs.Int("core-gid", coreGID, "gid of the core")
+	node := fs.String("node", "", "absolute path of the node binary for runtime node plugins")
 	var dirs stringList
 	fs.Var(&dirs, "plugin-dir", "plugin directory, repeatable")
 	if err := fs.Parse(args); err != nil {
@@ -91,7 +98,7 @@ func runLauncher(args []string) error {
 			for _, m := range plugins.Discover(pluginDirs) {
 				if m.ID == id {
 					return launcher.ResolveTarget(launcher.ManifestInfo{Dir: m.Dir, ManifestName: plugins.ManifestFile,
-						Executable: m.Executable, Runtime: m.Runtime, Builtin: m.Builtin, Devices: m.Devices})
+						Executable: m.Executable, Runtime: m.Runtime, Node: *node, Builtin: m.Builtin, Devices: m.Devices})
 				}
 			}
 			return launcher.Target{}, launcher.ErrUnknownPlugin

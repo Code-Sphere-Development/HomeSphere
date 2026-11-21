@@ -251,12 +251,18 @@ func (m *Manifest) validateRuntime() error {
 		return fmt.Errorf("mqtt_topics needs needs: [mqtt]")
 	}
 	for _, t := range m.MQTTTopics {
-		if t == "" || strings.ContainsAny(t, "#+") || strings.HasPrefix(t, "$") ||
-			strings.HasPrefix(t, "/") || strings.HasSuffix(t, "/") {
+		if !validTopicPrefix(t) {
 			return fmt.Errorf("mqtt_topics %q is not a plain topic prefix", t)
 		}
 	}
 	return nil
+}
+
+// validTopicPrefix reports whether t is a plain MQTT topic prefix: not
+// empty, no wildcards, no leading $ or /, no trailing /.
+func validTopicPrefix(t string) bool {
+	return t != "" && !strings.ContainsAny(t, "#+") && !strings.HasPrefix(t, "$") &&
+		!strings.HasPrefix(t, "/") && !strings.HasSuffix(t, "/")
 }
 
 // NeedsContains reports whether the manifest lists need in needs.

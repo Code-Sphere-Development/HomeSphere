@@ -441,6 +441,9 @@ type ForkConfig struct {
 	PluginDirs []string
 	// CoreUID and CoreGID are the user the core drops to.
 	CoreUID, CoreGID int
+	// Node is the absolute node binary for runtime node plugins ("": the
+	// launcher looks it up itself); the launcher still checks its owner.
+	Node string
 }
 
 // Fork starts "smarthome launcher" (as the current user, root) with one
@@ -464,6 +467,9 @@ func Fork(cfg ForkConfig) (net.Conn, *exec.Cmd, error) {
 		"--core-uid", strconv.Itoa(cfg.CoreUID), "--core-gid", strconv.Itoa(cfg.CoreGID)}
 	for _, d := range cfg.PluginDirs {
 		args = append(args, "--plugin-dir", d)
+	}
+	if cfg.Node != "" {
+		args = append(args, "--node", cfg.Node)
 	}
 	cmd := exec.Command(cfg.Executable, args...)
 	cmd.Env = append([]string{}, PassedEnv()...)

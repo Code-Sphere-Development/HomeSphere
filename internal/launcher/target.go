@@ -34,7 +34,14 @@ type ManifestInfo struct {
 	Runtime      string
 	Builtin      bool
 	Devices      []string
+	// Node is the node binary for runtime node (absolute); empty: the
+	// launcher's own lookup (EnvNode, else a fixed safe PATH).
+	Node string
 }
+
+// safePath is where the root launcher looks for node when serve passed none:
+// its environment has no PATH of its own.
+const safePath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 // NodePath returns the absolute path of the node binary: $SMARTHOME_NODE,
 // else the first "node" in PATH.
@@ -47,6 +54,26 @@ func NodePath() (string, error) {
 		}
 	}
 	return filepath.Abs(p)
+}
+
+// launcherNode is the node binary the root launcher uses.
+func launcherNode(explicit string) (string, error) {
+	if explicit != "" {
+		if !filepath.IsAbs(explicit) {
+			return "", fmt.Errorf("launcher: node path %q is not absolute", explicit)
+		}
+		return explicit, nil
+	}
+	if p := os.Getenv(EnvNode); p != "" {
+		return filepath.Abs(p)
+	}
+	for _, d := range filepath.SplitList(safePath) {
+		p := filepath.Join(d, "node")
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("launcher: node not found in %s (set %s)", safePath, EnvNode)
 }
 
 // ResolveTarget derives the Target for a manifest the launcher trusts: the
@@ -62,7 +89,7 @@ func ResolveTarget(m ManifestInfo) (Target, error) {
 	switch m.Runtime {
 	case "":
 	case RuntimeNode:
-		node, err := NodePath()
+		node, err := launcherNode(m.Node)
 		if err != nil {
 			return Target{}, err
 		}
@@ -82,8 +109,8 @@ func ResolveTarget(m ManifestInfo) (Target, error) {
 	return t, nil
 }
 
-// trustedBinary resolves symlinks of path and requires the file and its
-// directory to be owned by root and not writable by others.
+// trustedBinary resolves symlinks of path and requires the file and every
+// directory up to / to be owned by root and not writable by others.
 func trustedBinary(path string) (string, error) {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -92,14 +119,19 @@ func trustedBinary(path string) (string, error) {
 	if err := checkRootOwned(real, false); err != nil {
 		return "", err
 	}
-	if err := checkRootOwned(filepath.Dir(real), true); err != nil {
-		return "", err
+	for d := filepath.Dir(real); ; d = filepath.Dir(d) {
+		if err := checkRootOwned(d, true); err != nil {
+			return "", err
+		}
+		if d == filepath.Dir(d) {
+			break
+		}
 	}
 	return real, nil
 }
 
 // serialGroups returns the groups owning the devices dir/* point to (the
-// serial adapters) plus the dialout group if it exists, sorted and unique.
+// serial adapters, character devices only, never root's group) plus the dialout group if it exists, sorted and unique.
 func serialGroups(dir string) []uint32 {
 	var gids []uint32
 	entries, _ := os.ReadDir(dir)
@@ -108,12 +140,15 @@ func serialGroups(dir string) []uint32 {
 		if err != nil {
 			continue
 		}
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		if fi.Mode()&os.ModeCharDevice == 0 {
+			continue
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Gid != 0 {
 			gids = append(gids, st.Gid)
 		}
 	}
 	if g, err := user.LookupGroup("dialout"); err == nil {
-		if n, err := strconv.ParseUint(g.Gid, 10, 32); err == nil {
+		if n, err := strconv.ParseUint(g.Gid, 10, 32); err == nil && n != 0 {
 			gids = append(gids, uint32(n))
 		}
 	}
