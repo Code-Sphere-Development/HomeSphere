@@ -595,6 +595,17 @@ func TestAvailabilityResetAtStart(t *testing.T) {
 	}
 }
 
+// The core's own helper source is no plugin: a core start must not reset
+// its capabilities to unknown.
+func TestHelpersAvailabilityKeptAtStart(t *testing.T) {
+	e := newEnv(t)
+	e.seedAvailable(t, devices.HelpersPluginID)
+	e.start(t)
+	if _, st, ok := e.capState(devices.HelpersPluginID, "cap1"); !ok || st.Availability != devices.AvailAvailable {
+		t.Fatalf("helpers capability after start: %+v", st)
+	}
+}
+
 func TestServeFailureMarksUnavailable(t *testing.T) {
 	e := newEnv(t, fakeSpec{id: "fake", builtin: true})
 	e.seedAvailable(t, "fake")

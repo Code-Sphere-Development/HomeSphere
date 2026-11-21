@@ -789,6 +789,11 @@
           "accept": "Vorschlag angenommen",
           "reject": "Vorschlag abgelehnt"
         },
+        "mode": {
+          "create": "Modus angelegt",
+          "update": "Modus geändert",
+          "delete": "Modus gelöscht"
+        },
         "mqtt": {
           "account": {
             "create": "MQTT-Konto angelegt",
@@ -923,6 +928,25 @@
         "dashboard": "Dashboard",
         "plugin": "Plugin"
       }
+    },
+    "helpers": {
+      "title": "Helfer",
+      "intro": "Modi sind virtuelle Geräte des Kerns: ein Schalter (an/aus) oder eine Auswahl. Wer einen Modus schalten darf, regeln die normalen Rechte; Dashboards, Verlauf und Automationen behandeln ihn wie jedes Gerät. Werte bleiben nach einem Neustart erhalten.",
+      "modes": "Modi",
+      "create": "Modus anlegen",
+      "edit": "Modus bearbeiten",
+      "name": "Name",
+      "kind": "Art",
+      "kind_switch": "Schalter (an/aus)",
+      "kind_select": "Auswahl",
+      "options": "Optionen",
+      "options_hint": "Eine Option pro Zeile, mindestens zwei.",
+      "initial": "Anfangswert",
+      "value": "Wert",
+      "on": "an",
+      "off": "aus",
+      "none": "Noch keine Modi.",
+      "confirm_delete": "Der Modus „{name}“ und sein Gerät werden gelöscht. Automationen, die ihn verwenden, melden danach einen fehlenden Verweis."
     },
     "mqtt": {
       "title": "MQTT-Broker",

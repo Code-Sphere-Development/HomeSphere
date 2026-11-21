@@ -24,6 +24,7 @@ import (
 	"smarthome/internal/events"
 	"smarthome/internal/hardware"
 	"smarthome/internal/health"
+	"smarthome/internal/helpers"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/mqtt"
@@ -98,6 +99,7 @@ type App struct {
 	audit      *audit.Log
 	history    *history.Writer
 	host       *plugins.Host
+	helpers    *helpers.Service
 	health     *health.Service
 	backup     *backup.Service
 	mqtt       *mqtt.Broker
@@ -225,8 +227,11 @@ func New(cfg Config) (*App, error) {
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
 	})
+	// The core's own helper devices (modes) are commanded by the helpers
+	// service, plugin devices by the plugin host.
+	a.helpers = helpers.New(db, a.devices, a.bus)
 	a.devices.ConfigureCommands(devices.CommandConfig{
-		Dispatcher: a.host,
+		Dispatcher: helpers.NewDispatcher(a.helpers, a.host),
 		Audit:      a.audit,
 		PINs:       a.identity,
 		Settings:   a.settings,
@@ -244,6 +249,7 @@ func New(cfg Config) (*App, error) {
 		Grants:     a.grants,
 		Engine:     a.engine,
 		Devices:    a.devices,
+		Helpers:    a.helpers,
 		Dashboards: a.dashboards,
 		History:    history.NewReader(db),
 		Plugins:    a.host,
@@ -446,6 +452,11 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.host.Stop()
+	// The helper devices are reported after the host reset the plugins'
+	// availability (the host leaves the "helpers" source alone).
+	if err := a.helpers.Start(context.Background()); err != nil {
+		return err
+	}
 	// go2rtc ends after the camera stream connections (closed with the
 	// other WebSockets below).
 	defer a.streams.Close()
