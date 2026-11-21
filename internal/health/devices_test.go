@@ -117,7 +117,7 @@ func (f *fixture) report(ext string, a devices.Availability, reported string, at
 	if reported != "" {
 		rep = json.RawMessage(reported)
 	}
-	if err := f.reg.ApplyStateFromPlugin(context.Background(), "sim", ext, a, rep, at); err != nil {
+	if err := f.reg.ApplyStateFromPlugin(context.Background(), "sim", ext, a, "", rep, at); err != nil {
 		f.t.Fatal(err)
 	}
 }

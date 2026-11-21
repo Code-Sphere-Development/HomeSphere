@@ -145,7 +145,7 @@ func TestCommandErrors(t *testing.T) {
 	}
 	e.dispatched.setErr(nil)
 
-	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "door.lock", devices.AvailUnavailable, nil, time.Now()); err != nil {
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "door.lock", devices.AvailUnavailable, "", nil, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if r := cmd(b, lock, map[string]any{"name": "lock", "confirm": true}); r.status != 503 || r.errCode() != CodeUnavailable {
@@ -224,7 +224,7 @@ func TestDeviceViewJSON(t *testing.T) {
 	b, uid := e.signedIn("anna", false)
 	dev, caps := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight))
 	e.grant(policy.Grant{UserID: uid, Target: policy.TargetAll, Level: policy.LevelView})
-	if err := e.devices.ApplyStateFromPlugin(context.Background(), "sim", "lamp.l", devices.AvailAvailable,
+	if err := e.devices.ApplyStateFromPlugin(context.Background(), "sim", "lamp.l", devices.AvailAvailable, "",
 		json.RawMessage(`{"on":true}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestGroupStateHidesInvisibleMembers(t *testing.T) {
 	}
 	gd, _ := e.devices.GetDevice(ctx, g.ID)
 	gcap := gd.Capabilities[0].ID
-	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "safe.l", devices.AvailAvailable, json.RawMessage(`{"on":true}`), time.Now()); err != nil {
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "safe.l", devices.AvailAvailable, "", json.RawMessage(`{"on":true}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	groupReported := func(br *browser) map[string]any {
@@ -279,7 +279,7 @@ func TestGroupStateHidesInvisibleMembers(t *testing.T) {
 	// The hidden member changes, as the first change after subscribing and
 	// again: nothing reaches the user.
 	for _, rep := range []string{`{"on":false}`, `{"on":true}`} {
-		if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "safe.l", devices.AvailAvailable, json.RawMessage(rep), time.Now()); err != nil {
+		if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "safe.l", devices.AvailAvailable, "", json.RawMessage(rep), time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		if msgs := ws.collect(300 * time.Millisecond); len(msgs) != 0 {
@@ -289,7 +289,7 @@ func TestGroupStateHidesInvisibleMembers(t *testing.T) {
 		ws.subscribe(1, gcap)
 	}
 	// The visible member turns on: the group as the user sees it.
-	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailAvailable, json.RawMessage(`{"on":true}`), time.Now()); err != nil {
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailAvailable, "", json.RawMessage(`{"on":true}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	msgs := ws.collect(500 * time.Millisecond)

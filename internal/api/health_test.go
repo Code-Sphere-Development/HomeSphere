@@ -25,7 +25,7 @@ func (e *env) checkHealth() {
 // now and moves the clock past the 2 minute grace period.
 func (e *env) unavailable(ext string) {
 	e.t.Helper()
-	if err := e.devices.ApplyStateFromPlugin(context.Background(), "sim", ext, devices.AvailUnavailable, nil, e.healthClock.now()); err != nil {
+	if err := e.devices.ApplyStateFromPlugin(context.Background(), "sim", ext, devices.AvailUnavailable, "", nil, e.healthClock.now()); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -184,7 +184,7 @@ func TestProblemsSortOrder(t *testing.T) {
 	}
 	// Battery warning first (oldest), then the old device unavailable,
 	// a minute later the new one.
-	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "bat.b", devices.AvailAvailable, json.RawMessage(`{"value":15}`), e.healthClock.now()); err != nil {
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "bat.b", devices.AvailAvailable, "", json.RawMessage(`{"value":15}`), e.healthClock.now()); err != nil {
 		t.Fatal(err)
 	}
 	e.checkHealth()
@@ -347,7 +347,7 @@ func TestWSManyGroupsInOneFrame(t *testing.T) {
 		t.Fatalf("ack %v", a)
 	}
 	t.Logf("subscribing %d groups took %v", n, time.Since(start))
-	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailAvailable, json.RawMessage(`{"on":true}`), time.Now()); err != nil {
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailAvailable, "", json.RawMessage(`{"on":true}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	seen := map[string]bool{}

@@ -41,12 +41,15 @@ const (
 // desired state then stays for display until the next report.
 type CapState struct {
 	Availability Availability
-	Reported     json.RawMessage
-	ReportedAt   *time.Time
-	Desired      json.RawMessage
-	DesiredAt    *time.Time
-	Pending      bool
-	Unconfirmed  bool
+	// AvailabilityReason says why the capability is unavailable (empty if
+	// available or unknown to the plugin).
+	AvailabilityReason string
+	Reported           json.RawMessage
+	ReportedAt         *time.Time
+	Desired            json.RawMessage
+	DesiredAt          *time.Time
+	Pending            bool
+	Unconfirmed        bool
 }
 
 // StateEvent is the payload of events.KindState.

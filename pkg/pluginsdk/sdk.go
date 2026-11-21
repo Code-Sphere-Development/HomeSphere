@@ -44,6 +44,16 @@ const (
 	Unknown     Availability = "unknown"
 )
 
+// Availability reasons for StateWithReason; any other text is shown as is.
+const (
+	ReasonNoResponse         = "no_response"
+	ReasonLeftNetwork        = "left_network"
+	ReasonBatteryEmpty       = "battery_empty"
+	ReasonCoordinatorOffline = "coordinator_offline"
+	ReasonBridgeOffline      = "bridge_offline"
+	ReasonInterviewFailed    = "interview_failed"
+)
+
 // Capability types (Capability.Type).
 const (
 	TypeSwitch       = "switch"
@@ -128,6 +138,7 @@ type Client struct {
 	stream pluginpb.Core_SessionClient
 	ready  atomic.Bool
 	locale string
+	mqtt   *pluginpb.MqttAccess
 }
 
 func (c *Client) send(m *pluginpb.PluginMessage) error {
@@ -146,6 +157,15 @@ func (c *Client) closeSend() {
 
 // Locale is the system language sent by the core ("de" or "en").
 func (c *Client) Locale() string { return c.locale }
+
+// MQTT returns the core's MQTT broker access. ok is false unless the plugin
+// declares needs: [mqtt] in its manifest.
+func (c *Client) MQTT() (url, username, password string, ok bool) {
+	if c.mqtt == nil {
+		return "", "", "", false
+	}
+	return c.mqtt.GetUrl(), c.mqtt.GetUsername(), c.mqtt.GetPassword(), true
+}
 
 // UpsertDevice reports a device with all its capabilities.
 func (c *Client) UpsertDevice(d Device) error {
@@ -185,6 +205,13 @@ var availabilities = map[Availability]pluginpb.Availability{
 // (an object with the keys listed in the package documentation); nil keeps
 // the last reported value.
 func (c *Client) State(extCapID string, avail Availability, reported any) error {
+	return c.StateWithReason(extCapID, avail, "", reported)
+}
+
+// StateWithReason is State with the reason a capability is unavailable (one
+// of the Reason constants or free text); the core ignores it unless avail is
+// Unavailable.
+func (c *Client) StateWithReason(extCapID string, avail Availability, reason string, reported any) error {
 	a, ok := availabilities[avail]
 	if !ok {
 		return fmt.Errorf("pluginsdk: invalid availability %q", avail)
@@ -198,7 +225,7 @@ func (c *Client) State(extCapID string, avail Availability, reported any) error 
 		rep = string(b)
 	}
 	return c.send(&pluginpb.PluginMessage{Msg: &pluginpb.PluginMessage_StateUpdate{StateUpdate: &pluginpb.StateUpdate{
-		ExternalCapabilityId: extCapID, Availability: a, ReportedJson: rep, At: timestamppb.Now()}}})
+		ExternalCapabilityId: extCapID, Availability: a, ReportedJson: rep, At: timestamppb.Now(), AvailabilityReason: reason}}})
 }
 
 // Ready tells the core that the plugin accepts commands.
@@ -258,6 +285,7 @@ func run(ctx context.Context, id, socket string, h Handler) error {
 		return fmt.Errorf("pluginsdk: expected welcome, got %T", first.GetMsg())
 	}
 	c.locale = welcome.GetLocale()
+	c.mqtt = welcome.GetMqtt()
 
 	startDone := make(chan error, 1)
 	go func() {

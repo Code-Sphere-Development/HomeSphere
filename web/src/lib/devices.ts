@@ -4,6 +4,7 @@ import type { CapState as WsCapState } from './ws';
 /** stateView of internal/api/device_handlers.go. */
 export interface CapabilityState {
   availability: string; // available | unavailable | unknown
+  availability_reason?: string; // no_response | left_network | … or free text
   reported: unknown;
   reported_at: string | null;
   desired: unknown;
@@ -81,6 +82,7 @@ export function currentState(cap: Capability, live?: WsCapState): CapabilityStat
   return {
     ...cap.state,
     availability: live.availability,
+    availability_reason: live.availability_reason,
     reported: live.reported,
     desired: live.desired,
     pending: live.pending
