@@ -1,0 +1,228 @@
+// matter-page: Matter devices (sorted by name), adding a device by pairing
+// code, sharing a device with another app, removing our fabric from it and
+// the takeover assistant for Matter devices Home Assistant already has.
+import {
+  baseStyle, button, call, coreGet, el, errorText, formatDateTime, guarded, loadTexts,
+  looksLikeCode, normalizeCode, sortNodes, takeoverCandidates, tr
+} from './matter-shared.js';
+
+const POLL_MS = 1000;
+const POLL_LIMIT_MS = 3 * 60 * 1000;
+
+const COLUMNS = [
+  { key: 'name', label: 'matter.col.name', sortable: true },
+  { key: 'product', label: 'matter.col.product' },
+  { key: 'serial', label: 'matter.col.serial' },
+  { key: 'reachable', label: 'matter.col.reachable', sortable: true },
+  { key: 'fabrics', label: 'matter.col.fabrics' },
+  { key: 'actions', label: 'matter.col.actions' }
+];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class MatterPage extends HTMLElement {
+  sortKey = 'name';
+  sortDir = 'asc';
+  nodes = [];
+  candidates = [];
+
+  async connectedCallback() {
+    this.attachShadow({ mode: 'open' });
+    await loadTexts();
+    await this.refresh();
+  }
+
+  disconnectedCallback() {
+    this.gone = true;
+  }
+
+  render(...nodes) {
+    this.shadowRoot.replaceChildren(el('style', { textContent: baseStyle }), ...nodes);
+  }
+
+  async refresh() {
+    if (!this.content) this.render(el('p', { textContent: tr('matter.loading') }));
+    try {
+      const [nodes, own] = await Promise.all([call('list_nodes'), call('takeover_candidates')]);
+      this.nodes = nodes || [];
+      let devices = [];
+      try {
+        devices = (await coreGet('/admin/devices')).devices || [];
+      } catch {
+        devices = []; // the assistant is optional; the node list still works
+      }
+      this.candidates = takeoverCandidates(devices, (own && own.serials) || []);
+      this.content = this.view();
+      this.render(this.content);
+    } catch (e) {
+      this.render(el('p', { className: 'error', role: 'alert', textContent: `${tr('matter.error')}: ${errorText(e)}` }));
+    }
+  }
+
+  setSort(key) {
+    if (this.sortKey === key) this.sortDir = this.sortDir === 'asc' ? 'desc' : 'asc';
+    else [this.sortKey, this.sortDir] = [key, 'asc'];
+    this.content = this.view();
+    this.render(this.content);
+  }
+
+  view() {
+    const wrap = el('div');
+    wrap.append(el('h2', { textContent: tr('matter.title') }), this.addSection(), this.nodesSection(), this.takeoverSection());
+    return wrap;
+  }
+
+  // --- add a device ---------------------------------------------------------
+
+  addSection() {
+    const sec = el('section', { attrs: { 'aria-labelledby': 'add-h' } });
+    const input = el('input', { type: 'text', autocomplete: 'off', spellcheck: false, attrs: { inputmode: 'text', 'aria-describedby': 'add-help' } });
+    this.codeInput = input;
+    const status = el('p', { role: 'status' });
+    const add = button(tr('matter.add.button'), () =>
+      guarded(add, status, async () => {
+        const code = normalizeCode(input.value);
+        if (!looksLikeCode(code)) {
+          status.className = 'error';
+          status.textContent = tr('matter.err.invalid_code');
+          return;
+        }
+        status.textContent = tr('matter.add.running');
+        let job = await call('commission', { code });
+        const started = Date.now();
+        while (job.state === 'running' && !this.gone && Date.now() - started < POLL_LIMIT_MS) {
+          await sleep(POLL_MS);
+          job = await call('commission_status');
+        }
+        if (job.state === 'done') {
+          input.value = '';
+          status.className = 'ok';
+          status.textContent = tr('matter.add.done', { name: job.name || job.node_id });
+          await this.refresh();
+        } else if (job.state === 'failed') {
+          status.className = 'error';
+          status.textContent = errorText({ code: job.error_code, message: job.error });
+        } else {
+          status.className = 'error';
+          status.textContent = tr('matter.add.still_running');
+        }
+      })
+    );
+    sec.append(
+      el('h3', { id: 'add-h', textContent: tr('matter.add.title') }),
+      el('label', { className: 'field' }, el('span', { textContent: tr('matter.add.code') }), input),
+      el('p', { id: 'add-help', className: 'meta', textContent: tr('matter.add.help') }),
+      el('div', { className: 'row' }, add),
+      status
+    );
+    return sec;
+  }
+
+  // --- node list ------------------------------------------------------------
+
+  nodesSection() {
+    const sec = el('section', { attrs: { 'aria-labelledby': 'nodes-h' } });
+    sec.append(el('h3', { id: 'nodes-h', textContent: tr('matter.nodes.title') }));
+    if (this.nodes.length === 0) {
+      sec.append(el('p', { className: 'meta', textContent: tr('matter.nodes.empty') }));
+      return sec;
+    }
+    const head = el('tr');
+    for (const c of COLUMNS) {
+      const th = el('th', { attrs: { scope: 'col' } });
+      if (c.sortable) {
+        const active = this.sortKey === c.key;
+        th.setAttribute('aria-sort', active ? (this.sortDir === 'asc' ? 'ascending' : 'descending') : 'none');
+        th.append(button(`${tr(c.label)}${active ? (this.sortDir === 'asc' ? ' ▲' : ' ▼') : ''}`, () => this.setSort(c.key)));
+      } else {
+        th.textContent = tr(c.label);
+      }
+      head.append(th);
+    }
+    const body = el('tbody');
+    for (const n of sortNodes(this.nodes, this.sortKey, this.sortDir)) body.append(...this.nodeRows(n));
+    sec.append(el('div', { className: 'table-wrap' }, el('table', {}, el('thead', {}, head), body)));
+    return sec;
+  }
+
+  nodeRows(n) {
+    const row = el('tr');
+    const detail = el('tr', { hidden: true });
+    const detailCell = el('td', { attrs: { colspan: String(COLUMNS.length) } });
+    detail.append(detailCell);
+    const status = el('p', { role: 'status' });
+    const fabrics = el('ul');
+    for (const f of n.fabrics || []) {
+      fabrics.append(el('li', { textContent: tr('matter.fabric', { label: f.label || tr('matter.fabric.unnamed'), vendor: f.vendor_id }) }));
+    }
+    const reach = el('span', { className: `badge ${n.reachable ? 'reachable' : 'unreachable'}`, textContent: n.reachable ? `✔ ${tr('matter.reachable.yes')}` : `✖ ${tr('matter.reachable.no')}` });
+    const showDetail = (...nodes) => {
+      detailCell.replaceChildren(...nodes, status);
+      detail.hidden = false;
+    };
+    const share = button(tr('matter.share.button'), () =>
+      guarded(share, status, async () => {
+        showDetail();
+        const w = await call('open_commissioning_window', { node_id: n.node_id });
+        showDetail(
+          el('p', { textContent: tr('matter.share.help') }),
+          el('p', {}, el('span', { textContent: `${tr('matter.share.manual')}: ` }), el('span', { className: 'code', textContent: w.manual_code })),
+          el('p', {}, el('span', { textContent: `${tr('matter.share.qr')}: ` }), el('span', { className: 'code', textContent: w.qr_code })),
+          el('p', { className: 'meta', textContent: tr('matter.share.expires', { time: formatDateTime(Date.parse(w.expires_at)) }) })
+        );
+      })
+    );
+    const interview = button(tr('matter.interview.button'), () =>
+      guarded(interview, status, async () => {
+        showDetail();
+        await call('interview', { node_id: n.node_id });
+        await this.refresh();
+      })
+    );
+    const remove = button(tr('matter.remove.button'), () => {
+      const yes = button(tr('matter.remove.yes'), () =>
+        guarded(yes, status, async () => {
+          await call('decommission', { node_id: n.node_id });
+          await this.refresh();
+        })
+      );
+      const no = button(tr('matter.remove.no'), () => {
+        detail.hidden = true;
+      });
+      showDetail(el('p', { textContent: tr('matter.remove.confirm', { name: n.name }) }), el('div', { className: 'row' }, yes, no));
+    });
+    row.append(
+      el('td', { textContent: n.name }),
+      el('td', { textContent: [n.vendor, n.product].filter(Boolean).join(' · ') }),
+      el('td', { textContent: n.serial || '–' }),
+      el('td', {}, reach),
+      el('td', {}, fabrics),
+      el('td', {}, el('div', { className: 'row' }, share, interview, remove))
+    );
+    return [row, detail];
+  }
+
+  // --- takeover assistant -----------------------------------------------------
+
+  takeoverSection() {
+    const sec = el('section', { attrs: { 'aria-labelledby': 'takeover-h' } });
+    sec.append(el('h3', { id: 'takeover-h', textContent: tr('matter.takeover.title') }), el('p', { textContent: tr('matter.takeover.help') }));
+    if (this.candidates.length === 0) {
+      sec.append(el('p', { className: 'meta', textContent: tr('matter.takeover.none') }));
+      return sec;
+    }
+    const list = el('ul');
+    for (const c of this.candidates) {
+      const go = button(tr('matter.takeover.enter_code'), () => {
+        this.codeInput.focus();
+        this.codeInput.scrollIntoView({ block: 'center' });
+      });
+      const what = [c.manufacturer, c.model].filter(Boolean).join(' ');
+      list.append(el('li', {}, el('div', { className: 'row' }, el('span', { textContent: c.name }), el('span', { className: 'meta', textContent: `${what} · ${tr('matter.col.serial')} ${c.serial}` }), go)));
+    }
+    sec.append(list, el('p', { className: 'meta', textContent: tr('matter.takeover.note') }));
+    return sec;
+  }
+}
+
+if (!customElements.get('matter-page')) customElements.define('matter-page', MatterPage);

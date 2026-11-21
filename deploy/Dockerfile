@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 #
 # Smarthome image: core (smarthome) with the built-in plugins (simulator,
-# Home Assistant bridge, Zigbee with Zigbee2MQTT) and the embedded web UI.
+# Home Assistant bridge, Zigbee with Zigbee2MQTT, Matter) and the embedded
+# web UI.
 #
 #   docker buildx build -f deploy/Dockerfile --platform linux/amd64,linux/arm64 .
 #
@@ -17,6 +18,21 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
+# --- Matter plugin (architecture independent, built once on the build host) -
+# plugins-src/matter bundled with matter.js and the plugin SDK into one file,
+# plugins/matter/dist/main.js (pure JavaScript; the bundler esbuild runs on
+# the build host only). Same Node image as the runtime below.
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS matter
+WORKDIR /src
+COPY sdk/typescript/package.json sdk/typescript/package-lock.json sdk/typescript/
+RUN --mount=type=cache,target=/root/.npm cd sdk/typescript && npm ci --no-audit --no-fund
+COPY sdk/typescript/ sdk/typescript/
+RUN cd sdk/typescript && npm run build
+COPY plugins-src/matter/package.json plugins-src/matter/package-lock.json plugins-src/matter/
+RUN --mount=type=cache,target=/root/.npm cd plugins-src/matter && npm ci --no-audit --no-fund
+COPY plugins-src/matter/ plugins-src/matter/
+RUN cd plugins-src/matter && npm run build
+
 # --- Go binaries, cross-compiled for the target architecture ---------------
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS build
 ARG TARGETOS
@@ -28,6 +44,7 @@ COPY third_party/ ./third_party/
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 COPY --from=web /src/web/build ./internal/web/dist/app
+COPY --from=matter /src/plugins/matter/dist ./plugins/matter/dist
 # CGO_ENABLED=0: static binaries, and required for no_new_privs in the
 # launcher (internal/launcher).
 ENV CGO_ENABLED=0
@@ -46,6 +63,9 @@ RUN set -eu; \
         rm -f /out/plugins/$id/plugin-$id; \
         cp /out/plugin-$id /out/plugins/$id/plugin-$id; \
     done; \
+    mkdir -p /out/plugins/matter; \
+    cp -R plugins/matter/. /out/plugins/matter/; \
+    test -f /out/plugins/matter/dist/main.js; \
     find /out/plugins -type d -exec chmod 0755 {} +; \
     find /out/plugins -type f -exec chmod 0644 {} +; \
     chmod 0755 /out/plugins/simulator/plugin-simulator /out/plugins/hass/plugin-hass /out/plugins/zigbee/plugin-zigbee
@@ -84,8 +104,9 @@ FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d
 RUN apt-get update && \
     apt-get install -y --no-install-recommends tini ca-certificates tzdata && \
     rm -rf /var/lib/apt/lists/*
-# Node.js (for Zigbee2MQTT) and Zigbee2MQTT: root-owned and not writable by
-# others; the launcher trust-checks node and every directory above it.
+# Node.js (for Zigbee2MQTT and the Matter plugin) and Zigbee2MQTT: root-owned
+# and not writable by others; the launcher trust-checks node and every
+# directory above it, and the plugin script (plugins/matter/dist/main.js).
 COPY --from=zigbee2mqtt /usr/local/bin/node /usr/local/bin/node
 COPY --from=zigbee2mqtt /opt/zigbee2mqtt /opt/zigbee2mqtt
 COPY --from=build /out/smarthome /usr/local/bin/smarthome

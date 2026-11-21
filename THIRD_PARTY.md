@@ -24,7 +24,7 @@ the core and the web UI are listed in `go.mod` and `web/package-lock.json`.
 - License: MIT (with the licenses of its bundled components, see
   https://github.com/nodejs/node/blob/main/LICENSE)
 - Source: https://github.com/nodejs/node
-- Use: runtime for Zigbee2MQTT (and, planned, the Matter plugin).
+- Use: runtime for Zigbee2MQTT and the Matter plugin.
 
 ## mochi-mqtt (embedded MQTT broker)
 
@@ -33,8 +33,21 @@ the core and the web UI are listed in `go.mod` and `web/package-lock.json`.
 - Source: https://github.com/mochi-mqtt/server
 - Changes: see `third_party/mochi-mqtt/PATCHES.md`.
 
-## matter.js (planned)
+## matter.js
 
-- Not part of the image yet. The Matter plugin will use matter.js
-  (https://github.com/project-chip/matter.js, Apache-2.0); its pinned
-  version and license text are added to this file when the plugin lands.
+- Version: 0.18.0 (`@matter/main`, `@matter/nodejs` and their `@matter/*`
+  packages, pinned exactly in `plugins-src/matter/package.json` and
+  `package-lock.json`)
+- License: Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+- Source: https://github.com/matter-js/matter.js (tag `v0.18.0`)
+- Use: the Matter plugin's controller. It is bundled unmodified, together
+  with the plugin SDK, into `plugins/matter/dist/main.js` (esbuild); the
+  bundle keeps the packages' license comments at its end. Bundled with it
+  (see `plugins-src/matter/package-lock.json` for exact versions):
+  `@noble/hashes`, `@noble/curves`, `@noble/post-quantum` (MIT, dependencies
+  of matter.js), and from the plugin SDK `@grpc/grpc-js` and
+  `@grpc/proto-loader` (Apache-2.0), `@bufbuild/protobuf` (Apache-2.0 AND
+  BSD-3-Clause) and their dependencies (`@js-sdsl/ordered-map` MIT,
+  `protobufjs` and `@protobufjs/*` BSD-3-Clause, `long` Apache-2.0,
+  `lodash.camelcase` MIT). matter.js's SQLite storage drivers are replaced by
+  stubs in the bundle (the plugin uses its file storage).

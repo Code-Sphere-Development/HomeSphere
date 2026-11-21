@@ -1,4 +1,4 @@
-.PHONY: test test-linux build proto proto-ts sdk-ts sdk-ts-test web web-test lint docker docker-multiarch e2e e2e-ui e2e-install shellcheck
+.PHONY: test test-linux build proto proto-ts sdk-ts sdk-ts-test matter matter-test test-matter web web-test lint docker docker-multiarch e2e e2e-ui e2e-install shellcheck
 
 test:
 	go test ./...
@@ -42,6 +42,22 @@ sdk-ts:
 
 sdk-ts-test:
 	cd sdk/typescript && npm ci && npm run build && npm test
+
+# Matter plugin (plugins-src/matter, TypeScript): bundled with matter.js and
+# the SDK into plugins/matter/dist/main.js, the manifest's executable
+# (git-ignored). matter-test runs its unit tests (Vitest).
+matter: sdk-ts
+	cd plugins-src/matter && npm ci && npm run build
+
+matter-test: sdk-ts
+	cd plugins-src/matter && npm ci && npm test
+
+# Integration test of the Matter plugin in Docker (deploy/test-matter.Dockerfile):
+# virtual matter.js devices and the plugin in one container network
+# namespace (mDNS and multicast stay inside it), driven by a Go test core.
+test-matter:
+	docker build -f deploy/test-matter.Dockerfile -t smarthome-test-matter .
+	docker run --rm --sysctl net.ipv6.conf.all.disable_ipv6=0 smarthome-test-matter
 
 # Builds the frontend and stages it for //go:embed (internal/web/dist/app, git-ignored;
 # without it the binary serves a placeholder page).
