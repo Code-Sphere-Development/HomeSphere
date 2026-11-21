@@ -19,6 +19,7 @@ const (
 	ResultUndetermined   = "undetermined"
 	ResultDropped        = "dropped"
 	ResultCancelled      = "cancelled"
+	ResultTimeout        = "timeout" // a wait timed out with continue_on_timeout false
 )
 
 // Condition step results.
@@ -64,6 +65,8 @@ const (
 	ReasonAlreadyRunning = "already_running"
 	ReasonQueueFull      = "queue_full"
 	ReasonEventsLost     = "events_lost"
+	ReasonSinceUnknown   = "since_unknown"
+	ReasonTimeout        = "timeout"
 )
 
 // Step is one evaluated condition or executed action of a run.

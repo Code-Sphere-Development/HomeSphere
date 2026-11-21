@@ -122,6 +122,12 @@ type Node struct {
 	Else           []Node          `json:"else,omitempty"`
 	Options        []Option        `json:"options,omitempty"`
 	Default        []Node          `json:"default,omitempty"`
+	// ContinueOnError (command, set_mode): a refused, failed or
+	// unavailable command does not end the run (default: it does).
+	ContinueOnError bool `json:"continue_on_error,omitempty"`
+	// ContinueOnTimeout (wait): false ends the run when the wait times
+	// out (default true).
+	ContinueOnTimeout *bool `json:"continue_on_timeout,omitempty"`
 
 	// notify (the shape is owned by the notification service; Key above
 	// is the deduplication key).

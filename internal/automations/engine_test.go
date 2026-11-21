@@ -136,14 +136,19 @@ func (d *simDispatcher) taken() []string {
 }
 
 type fakeNotifier struct {
-	mu   sync.Mutex
-	sent []Notification
+	mu     sync.Mutex
+	sent   []Notification
+	onSend func()
 }
 
 func (n *fakeNotifier) Send(_ context.Context, msg Notification, _ string) error {
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	n.sent = append(n.sent, msg)
+	hook := n.onSend
+	n.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	return nil
 }
 
@@ -735,11 +740,11 @@ func TestSingleDropsVisibly(t *testing.T) {
 	for range 3 {
 		f.press(t, "press")
 	}
-	tr := f.waitTraces(t, a.ID, 3)
-	for _, x := range tr {
-		if x.Result != ResultDropped || x.Error != ReasonAlreadyRunning {
-			t.Fatalf("drop trace %s %q", x.Result, x.Error)
-		}
+	f.settle(t)
+	// The drops are written as one trace when the run ends, not on the
+	// event loop.
+	if n := len(f.traces(t, a.ID)); n != 0 {
+		t.Fatalf("%d traces while running", n)
 	}
 	if d := f.eng.DroppedRuns(a.ID); d != 3 {
 		t.Fatalf("dropped %d", d)
@@ -748,9 +753,13 @@ func TestSingleDropsVisibly(t *testing.T) {
 		t.Fatalf("stats %+v", s)
 	}
 	f.clock.Advance(10 * time.Second)
-	tr = f.waitTraces(t, a.ID, 4)
-	if tr[3].Result != ResultOK {
-		t.Fatalf("run %s", tr[3].Result)
+	tr := byResult(f.waitTraces(t, a.ID, 2))
+	if tr[ResultOK] == nil {
+		t.Fatalf("no ok run: %+v", tr)
+	}
+	d := tr[ResultDropped]
+	if d == nil || d.Error != ReasonAlreadyRunning || stepAt(t, *d, "run").Value != float64(3) {
+		t.Fatalf("drop trace %+v", d)
 	}
 	if got := f.sim.taken(); len(got) != 1 {
 		t.Fatalf("commands %v", got)
@@ -776,14 +785,23 @@ func TestSingleDropsVisibly(t *testing.T) {
 	f.waitTimers(t, 1)
 	f.press(t, "press") // queued
 	f.press(t, "press") // dropped
-	tq := f.waitTraces(t, q.ID, 1)
-	if tq[0].Result != ResultDropped || tq[0].Error != ReasonQueueFull {
-		t.Fatalf("queue full: %s %q", tq[0].Result, tq[0].Error)
-	}
 	f.clock.Advance(10 * time.Second)
+	tq := byResult(f.waitTraces(t, q.ID, 2))
+	if d := tq[ResultDropped]; d == nil || d.Error != ReasonQueueFull || stepAt(t, *d, "run").Value != float64(1) {
+		t.Fatalf("queue full: %+v", tq)
+	}
 	f.waitTimers(t, 1)
 	f.clock.Advance(10 * time.Second)
 	f.waitTraces(t, q.ID, 3)
+}
+
+// byResult indexes traces by result (the last one per result wins).
+func byResult(list []Trace) map[string]*Trace {
+	m := map[string]*Trace{}
+	for i := range list {
+		m[list[i].Result] = &list[i]
+	}
+	return m
 }
 
 func TestRestartModeCancels(t *testing.T) {
@@ -994,4 +1012,197 @@ func TestDroppedBusEventsCounted(t *testing.T) {
 	f.mu.Unlock()
 	close(block)
 	waitFor(t, "drop count", func() bool { return f.eng.Stats().BusDropped > 0 })
+}
+
+// The occurrence that starts a run is not seen by that run's own wait.
+func TestTriggerNotInOwnWait(t *testing.T) {
+	f := newEngineFixture(t)
+	a := f.rule(t, RunQueued, false, pressTrigger, ``,
+		`{"type":"wait","until":{"type":"event","capability_id":"$button","events":["press"]},"timeout_seconds":60},`+fanOn)
+	f.press(t, "press")
+	f.waitTimers(t, 1)
+	f.settle(t)
+	if n := len(f.traces(t, a.ID)); n != 0 {
+		t.Fatalf("the trigger completed its own wait (%d traces)", n)
+	}
+	wantCalls(t, f.sim.taken())
+	f.press(t, "press") // completes the first run's wait, starts the next run
+	tr := f.waitTraces(t, a.ID, 1)
+	if s := stepAt(t, tr[0], "actions[0]"); s.Result != StepSatisfied || tr[0].Result != ResultOK {
+		t.Fatalf("first run %s %+v", tr[0].Result, s)
+	}
+	wantCalls(t, f.sim.taken(), "fan:turn_on")
+	f.waitTimers(t, 1) // the second run waits for a third press
+}
+
+func TestReloadSerializedAndRevisionForcesReinstall(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	a := f.rule(t, RunQueued, false, pressTrigger, ``, fanOn)
+	loaded := func() *ruleRT {
+		f.eng.mu.Lock()
+		defer f.eng.mu.Unlock()
+		return f.eng.rules[a.ID]
+	}
+	// Every Update bumps the revision, so each patch reinstalls.
+	limit, mode, yes := 3, RunSingle, true
+	ov := Override{Kind: OverrideNever}
+	for _, p := range []Patch{{QueueLimit: &limit}, {RunMode: &mode}, {AllowSecurity: &yes}, {Override: &ov}} {
+		before := loaded()
+		cur, err := f.svc.Get(ctx, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a, err = f.svc.Update(ctx, a.ID, cur.Revision, p); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.eng.Reload(ctx, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		if after := loaded(); after == before || after.a.Revision != a.Revision {
+			t.Fatalf("patch %+v not reinstalled", p)
+		}
+	}
+	// A reload without a change keeps the loaded rule.
+	before := loaded()
+	if err := f.eng.Reload(ctx, a.ID); err != nil || loaded() != before {
+		t.Fatalf("unchanged rule reinstalled (%v)", err)
+	}
+	// Concurrent reloads never resurrect a disabled rule.
+	for i := 0; i < 20; i++ {
+		if _, err := f.svc.SetEnabled(ctx, a.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_ = f.eng.Reload(ctx, a.ID)
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := f.svc.SetEnabled(ctx, a.ID, false); err != nil {
+				t.Error(err)
+			}
+			_ = f.eng.Reload(ctx, a.ID)
+		}()
+		wg.Wait()
+		if loaded() != nil {
+			t.Fatalf("iteration %d: disabled rule still loaded", i)
+		}
+	}
+}
+
+func TestCommandFailureStopsRun(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	m, err := f.help.CreateMode(ctx, "Gast", helpers.KindSwitch, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := `{"type":"notify","title":"danach"}`
+	stop := f.rule(t, RunQueued, false, pressTrigger, ``, fanOn+`,`+note)
+	cont := f.rule(t, RunQueued, false, pressTrigger, ``, `{"type":"command","capability_id":"$fan","name":"turn_on","continue_on_error":true},`+note)
+	badMode := f.rule(t, RunQueued, false, `{"type":"event","capability_id":"$button","events":["mode"]}`, ``,
+		`{"type":"set_mode","mode_id":"`+m.ID+`","value":5},`+note)
+	f.reportAvail(t, "fan", devices.AvailUnavailable, "")
+	f.press(t, "press")
+	ts := f.waitTraces(t, stop.ID, 1)[0]
+	tc := f.waitTraces(t, cont.ID, 1)[0]
+	if ts.Result != ResultError || stepAt(t, ts, "actions[0]").Result != StepUnavailable || len(steps(t, ts)) != 1 {
+		t.Fatalf("default stops: %s %s", ts.Result, ts.Steps)
+	}
+	if tc.Result != ResultError || stepAt(t, tc, "actions[1]").Result != StepOK {
+		t.Fatalf("continue_on_error: %s %s", tc.Result, tc.Steps)
+	}
+	if n := f.notes.count(); n != 1 {
+		t.Fatalf("%d notifications, want 1 (only the continuing rule)", n)
+	}
+	f.press(t, "mode")
+	tm := f.waitTraces(t, badMode.ID, 1)[0]
+	if tm.Result != ResultError || len(steps(t, tm)) != 1 || f.notes.count() != 1 {
+		t.Fatalf("set_mode failure: %s %s", tm.Result, tm.Steps)
+	}
+
+	// Wait timeout continues by default; continue_on_timeout false ends the run.
+	wait := `{"type":"wait","until":{"type":"event","capability_id":"$button","events":["never"]},"timeout_seconds":30`
+	goOn := f.rule(t, RunQueued, false, `{"type":"event","capability_id":"$button","events":["w1"]}`, ``, wait+`},`+note)
+	end := f.rule(t, RunQueued, false, `{"type":"event","capability_id":"$button","events":["w2"]}`, ``, wait+`,"continue_on_timeout":false},`+note)
+	f.press(t, "w1")
+	f.press(t, "w2")
+	f.waitTimers(t, 2)
+	f.clock.Advance(30 * time.Second)
+	tg := f.waitTraces(t, goOn.ID, 1)[0]
+	te := f.waitTraces(t, end.ID, 1)[0]
+	if tg.Result != ResultOK || stepAt(t, tg, "actions[0]").Result != StepTimeout || stepAt(t, tg, "actions[1]").Result != StepOK {
+		t.Fatalf("timeout continues: %s %s", tg.Result, tg.Steps)
+	}
+	if te.Result != ResultTimeout || len(steps(t, te)) != 1 {
+		t.Fatalf("timeout ends: %s %s", te.Result, te.Steps)
+	}
+	if n := f.notes.count(); n != 2 {
+		t.Fatalf("%d notifications, want 2", n)
+	}
+}
+
+// "for at least" counts from the last change of the value, observed by the
+// engine; a device repeating the same value does not restart it, and an
+// unobserved start is undetermined.
+func TestForAtLeastIgnoresRepeatedReports(t *testing.T) {
+	f := newEngineFixture(t)
+	a := f.rule(t, RunQueued, false, pressTrigger, `{"type":"state","capability_id":"$sensor","to":"on","for_seconds":60}`, `{"type":"stop"}`)
+	f.press(t, "press") // sensor was on before the rule loaded: since unknown
+	tr := f.waitTraces(t, a.ID, 1)
+	if tr[0].Result != ResultUndetermined || stepAt(t, tr[0], "conditions[0]").Reason != ReasonSinceUnknown {
+		t.Fatalf("unknown since: %s %s", tr[0].Result, tr[0].Steps)
+	}
+	f.report(t, "sensor", `{"on":false}`)
+	f.report(t, "sensor", `{"on":true}`) // the value starts now
+	for range 2 {
+		f.clock.Advance(20 * time.Second)
+		f.report(t, "sensor", `{"on":true}`) // periodic re-send of the same value
+	}
+	f.press(t, "press") // 40 s
+	tr = f.waitTraces(t, a.ID, 2)
+	if tr[1].Result != ResultConditionFalse {
+		t.Fatalf("after 40 s: %s %s", tr[1].Result, tr[1].Steps)
+	}
+	f.clock.Advance(20 * time.Second)
+	f.report(t, "sensor", `{"on":true}`)
+	f.press(t, "press") // 60 s, although the last report is 0 s old
+	tr = f.waitTraces(t, a.ID, 3)
+	if tr[2].Result != ResultOK {
+		t.Fatalf("after 60 s: %s %s", tr[2].Result, tr[2].Steps)
+	}
+	// Unavailable in between: unknown again until the value is seen anew.
+	f.reportAvail(t, "sensor", devices.AvailUnavailable, "")
+	f.report(t, "sensor", `{"on":true}`)
+	f.clock.Advance(30 * time.Second)
+	f.press(t, "press")
+	tr = f.waitTraces(t, a.ID, 4)
+	if tr[3].Result != ResultConditionFalse {
+		t.Fatalf("after outage: %s %s", tr[3].Result, tr[3].Steps)
+	}
+}
+
+// A cancel arriving after the last action ran does not relabel the run.
+func TestLateCancelKeepsResult(t *testing.T) {
+	f := newEngineFixture(t)
+	a := f.rule(t, RunQueued, false, pressTrigger, ``, `{"type":"notify","title":"x"}`)
+	var def EventDefinition
+	if err := json.Unmarshal(a.Definition, &def); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &run{ctx: ctx, cancel: cancel}
+	f.notes.mu.Lock()
+	f.notes.onSend = func() { r.cancelled.Store(true); cancel() }
+	f.notes.mu.Unlock()
+	tr := f.eng.runRule(ctx, a, def, TriggerInfo{Type: "event", CapabilityID: f.caps["button"]}, r, false)
+	if tr.Result != ResultOK {
+		t.Fatalf("result %s %s", tr.Result, tr.Error)
+	}
 }

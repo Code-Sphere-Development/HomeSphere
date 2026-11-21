@@ -425,3 +425,28 @@ func TestMergeRewritesAutomationRefs(t *testing.T) {
 		t.Errorf("readable rule not rewritten: %s", a.Definition)
 	}
 }
+
+func TestValidateContinueFlagsAndConditionWait(t *testing.T) {
+	refs := newRefs()
+	ok := []string{
+		`{"type":"command","capability_id":"lamp","name":"turn_on","continue_on_error":true}`,
+		`{"type":"set_mode","mode_id":"night","value":true,"continue_on_error":true}`,
+		`{"type":"wait","until":{"type":"event","capability_id":"button","events":["pressed"]},"timeout_seconds":5,"continue_on_timeout":false}`,
+		`{"type":"wait","until":{"type":"time_window","from":"22:00","to":"06:00"},"timeout_seconds":60}`,
+		`{"type":"wait","until":{"type":"and","items":[{"type":"weekday","weekdays":["mon"]},{"type":"mode","mode_id":"night"}]}}`,
+	}
+	for _, act := range ok {
+		if err := Validate(rule(eventDef(okTrigger, ``, act)), refs); err != nil {
+			t.Errorf("%s: %v", act, err)
+		}
+	}
+	bad := []string{
+		`{"type":"delay","seconds":5,"continue_on_error":true}`,
+		`{"type":"command","capability_id":"lamp","name":"turn_on","continue_on_timeout":true}`,
+		`{"type":"wait","until":{"type":"time_window","from":"22:00","to":"06:00"}}`,
+		`{"type":"wait","until":{"type":"not","items":[{"type":"weekday","weekdays":["mon"]}]}}`,
+	}
+	for _, act := range bad {
+		wantCode(t, Validate(rule(eventDef(okTrigger, ``, act)), refs), CodeInvalidValue)
+	}
+}
