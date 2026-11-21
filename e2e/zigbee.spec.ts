@@ -7,8 +7,10 @@
  * namespace) and is driven through its loopback control endpoint.
  *
  * The cases build on each other and run after acceptance.spec.ts and
- * hardware.spec.ts (the last one leaves a "builtin" configuration that
- * beforeAll replaces).
+ * hardware.spec.ts (playwright.config.ts: project dependencies). Whatever
+ * an earlier file left of the zigbee plugin (hardware.spec.ts enables it
+ * in mode "builtin") is reset in beforeAll: disabled, configured from
+ * scratch, enabled.
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -38,7 +40,7 @@ let fakeLog = '';
 
 /** A POST to the fake's control endpoint. */
 async function control(path: string, body: Record<string, unknown> = {}) {
-  const res = await fetch(`${CONTROL}${path}`, { method: 'POST', body: JSON.stringify(body) });
+  const res = await fetch(`${CONTROL}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   expect(res.status, `fake ${path}: ${await res.clone().text()}`).toBe(200);
 }
 
@@ -76,6 +78,7 @@ test.beforeAll(async ({ browser }) => {
     .poll(async () => (await fetch(`${CONTROL}/devices`).catch(() => null))?.status, { timeout: 20_000, message: `fake-z2m did not start: ${fakeLog}` })
     .toBe(200);
 
+  await ok(admin.request, 'POST', '/admin/plugins/zigbee/disable');
   await ok(admin.request, 'PUT', '/admin/plugins/zigbee/config', {
     mode: 'external',
     level: 'manage',
@@ -130,11 +133,11 @@ test('zigbee: pair, name, area, settings, rejoin restores', async () => {
   await expect(zigbeePage.getByText(`„${NEW_NAME}“ ist eingerichtet.`)).toBeVisible();
   await expect(zigbeePage.getByText(/noch nicht angelegt/)).toHaveCount(0); // the room was set
 
-  // The device is in the core's list, in "Flur".
+  // The device is in the core's list, in "Flur", under the new name (the
+  // pairing page sets it in the core too).
   await expect.poll(async () => (await coreDevice())?.area_id ?? null).toBe(area.id);
-  // Zigbee2MQTT (the plugin's device list) knows it under the new name. The
-  // core keeps the name it gave the device when it appeared; the plugin's
-  // rename does not change it (see the task report).
+  await expect.poll(async () => (await coreDevice())?.name ?? null).toBe(NEW_NAME);
+  // Zigbee2MQTT (the plugin's device list) knows it under the new name as well.
   await expect.poll(async () => ((await zigbee('list_devices')) as Json[]).find((d) => d.ieee === FP300_ID)?.name).toBe(NEW_NAME);
 
   // Change a setting: the plugin takes a snapshot once the device reports it.
@@ -198,6 +201,9 @@ test('zigbee: user without admin cannot open zigbee pages', async ({ browser }) 
 });
 
 test('health: mass outage', async () => {
+  // Mass outages count only for a plugin ready for 2 minutes (no false
+  // alarms while it starts): the poll waits that out if needed.
+  test.setTimeout(240_000);
   const names = (await (await fetch(`${CONTROL}/devices`)).json()) as string[];
   expect(names.length).toBeGreaterThanOrEqual(10);
   try {
@@ -205,12 +211,12 @@ test('health: mass outage', async () => {
     for (const n of names.slice(0, 10)) await control('/availability', { name: n, online: false });
     await expect
       .poll(async () => ((await ok(admin.request, 'GET', '/health')).problems as Json[]).some((p) => p.kind === 'mass_outage' && p.plugin_id === 'zigbee'), {
-        timeout: 30_000
+        timeout: 180_000
       })
       .toBe(true);
     await page.goto('/admin/health');
-    // The health page names the plugin by its ID ("zigbee"), not by its title.
-    await expect(page.getByRole('row').filter({ hasText: /Massenausfall bei zigbee: \d+ von \d+ Geräten nicht verfügbar/ })).toBeVisible();
+    // The health page names the plugin by its title ("Zigbee").
+    await expect(page.getByRole('row').filter({ hasText: /Massenausfall bei Zigbee: \d+ von \d+ Geräten nicht verfügbar/ })).toBeVisible();
   } finally {
     for (const n of names) await control('/availability', { name: n, online: true });
   }

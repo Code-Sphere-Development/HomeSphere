@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net"
 	"net/http"
 	"time"
@@ -12,6 +13,7 @@ import (
 )
 
 // controlServer lets end-to-end tests drive the fake at runtime: JSON POSTs
+// (Content-Type application/json)
 // to /press, /availability, /report, /event, /join and a GET of /devices. It
 // is test-only and refuses any address that is not on the loopback
 // interface.
@@ -87,6 +89,12 @@ type args struct {
 
 func (c *controlServer) json(fn func(args) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Only JSON: a web page cannot send that cross-origin without a
+		// preflight, so it cannot drive the fake (simple form POSTs).
+		if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+			http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+			return
+		}
 		var a args
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&a); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)

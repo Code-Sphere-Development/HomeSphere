@@ -127,6 +127,16 @@ COMPOSE="$DIR/compose.yaml"
 # the user chose to pass through; stays empty without a terminal or with --yes.
 ACCEPTED="
 "
+# safe_stick: whether the by-id name has only characters that are safe in
+# compose.yaml and in the shell ([A-Za-z0-9._+@=-]); other sticks are
+# skipped with a note (to be added by hand).
+safe_stick() {
+    case "${1#/dev/serial/by-id/}" in
+    "" | *[!A-Za-z0-9._+@=-]*) return 1 ;;
+    esac
+    return 0
+}
+
 # offer_sticks asks for each stick found (default yes).
 offer_sticks() {
     if [ "$ASSUME_YES" = 1 ] || ! have_tty; then
@@ -134,6 +144,7 @@ offer_sticks() {
     fi
     for dev in /dev/serial/by-id/*; do
         [ -e "$dev" ] || continue
+        safe_stick "$dev" || continue
         printf 'Zigbee-Stick %s durchreichen? [J/n] ' "$dev" >&2
         read -r answer <"$TTY" || answer=""
         case "$answer" in
@@ -158,16 +169,18 @@ device_lines() {
     found=0
     for dev in /dev/serial/by-id/*; do
         [ -e "$dev" ] || continue
+        safe_stick "$dev" || continue
         if accepted "$dev"; then
             if [ "$found" = 0 ]; then
                 say "    devices:"
                 found=1
             fi
-            say "      - $dev:$dev"
+            say "      - '$dev:$dev'"
         fi
     done
     for dev in /dev/serial/by-id/*; do
         [ -e "$dev" ] || continue
+        safe_stick "$dev" || continue
         accepted "$dev" && continue
         if [ "$found" = 0 ]; then
             say "    # Gefundene Funk-Sticks. Zum Durchreichen die beiden Zeilen unten"
@@ -175,12 +188,12 @@ device_lines() {
             say "    # devices:"
             found=2
         fi
-        say "    #   - $dev:$dev"
+        say "    #   - '$dev:$dev'"
     done
     if [ "$found" = 0 ]; then
         say "    # Funk-Sticks (Zigbee/Thread): per stabilem Pfad durchreichen, nie privileged."
         say "    # devices:"
-        say "    #   - /dev/serial/by-id/usb-BEISPIEL-if00-port0:/dev/serial/by-id/usb-BEISPIEL-if00-port0"
+        say "    #   - '/dev/serial/by-id/usb-BEISPIEL-if00-port0:/dev/serial/by-id/usb-BEISPIEL-if00-port0'"
     fi
 }
 
@@ -234,6 +247,11 @@ else
 fi
 for dev in /dev/serial/by-id/*; do
     [ -e "$dev" ] || continue
+    if ! safe_stick "$dev"; then
+        # The name is not printed: it may hold terminal control characters.
+        say "Hinweis: Ein Funk-Stick unter /dev/serial/by-id/ hat Sonderzeichen im Namen und wurde übersprungen; bei Bedarf selbst in $COMPOSE unter devices: eintragen."
+        continue
+    fi
     if [ "$WROTE" = 1 ] && accepted "$dev"; then
         say "Funk-Stick $dev wird durchgereicht (in $COMPOSE unter devices: eingetragen)."
     elif [ "$WROTE" = 1 ]; then
