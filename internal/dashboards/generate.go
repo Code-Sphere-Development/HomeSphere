@@ -154,8 +154,10 @@ func Generate(template string, visible []devices.DeviceView, ff FormFactor) Layo
 // cannot see are cleared from sections (with their title) and widgets,
 // sections left empty by this are dropped, so are widgets
 // missing the reference their type is bound to, and ReadOnly follows the
-// viewer's level on the capability. Widgets of types bound to nothing stay.
-func restrictToVisible(l LayoutV2, visible []devices.DeviceView, cat WidgetCatalog) LayoutV2 {
+// viewer's level on the capability. Areas are visible when they hold a
+// visible device or are listed in extraAreas (administrators: every area,
+// so that what they read and save back loses nothing). Widgets of types bound to nothing stay.
+func restrictToVisible(l LayoutV2, visible []devices.DeviceView, cat WidgetCatalog, extraAreas ...string) LayoutV2 {
 	levels := map[string]policy.Level{}
 	devs := map[string]bool{}
 	areas := map[string]bool{}
@@ -169,6 +171,9 @@ func restrictToVisible(l LayoutV2, visible []devices.DeviceView, cat WidgetCatal
 				}
 			}
 		}
+	}
+	for _, a := range extraAreas {
+		areas[a] = true
 	}
 	out := l
 	out.Sections = make([]SectionV2, 0, len(l.Sections))

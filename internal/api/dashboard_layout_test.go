@@ -189,3 +189,34 @@ func TestConvertTemplate(t *testing.T) {
 		t.Error("audit dashboard.convert missing")
 	}
 }
+
+// TestLayoutKeepsEmptyAreaForAdminOnly: a section of an area without any
+// device keeps title and area_id for admins (they save back what they read);
+// other viewers get them cleared.
+func TestLayoutKeepsEmptyAreaForAdminOnly(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	anna, annaID := e.signedIn("anna", false)
+	area, err := e.devices.CreateArea(context.Background(), "Leerer Raum")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, slug := newDash(t, admin, "Eigenes", nil)
+	allow(t, admin, id, annaID)
+	layout := map[string]any{"version": 2, "sections": []any{map[string]any{
+		"id": "s1", "title": "Leerer Raum", "area_id": area.ID, "widgets": []any{
+			map[string]any{"id": "t", "type": "text", "w": 2, "h": 1}}}}}
+	if r := admin.do("PUT", layoutPath(id, "desktop"), map[string]any{"revision": 0, "layout": layout}); r.status != 200 {
+		t.Fatalf("%d %s", r.status, r.raw)
+	}
+	sec := func(b *browser) map[string]any {
+		r := b.do("GET", dashPath+"/"+slug+"?form_factor=desktop", nil)
+		return r.body["layout"].(map[string]any)["sections"].([]any)[0].(map[string]any)
+	}
+	if s := sec(admin); s["title"] != "Leerer Raum" || s["area_id"] != area.ID {
+		t.Errorf("admin: %v", s)
+	}
+	if s := sec(anna); s["title"] != "" || s["area_id"] != "" {
+		t.Errorf("user: %v", s)
+	}
+}

@@ -586,8 +586,9 @@ func (s *Service) Convert(ctx context.Context, dashboardID string, visible []dev
 // LayoutFor returns what the viewer sees on the dashboard for ff. Template
 // dashboards are generated from visible; own dashboards use their stored
 // layout (own or inherited, restricted to what the viewer may see) or,
-// without one, an empty layout.
-func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.DeviceView, ff FormFactor) (LayoutView, error) {
+// without one, an empty layout. extraAreas are area ids treated as visible
+// besides those of visible devices (administrators pass all areas).
+func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.DeviceView, ff FormFactor, extraAreas ...string) (LayoutView, error) {
 	if d.Template != "" {
 		l := Place(convertLayout(Generate(d.Template, visible, ff)), Columns(ff))
 		return LayoutView{Layout: l}, nil
@@ -599,7 +600,7 @@ func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.
 	if !ok {
 		return LayoutView{Layout: LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}}, nil
 	}
-	v := LayoutView{Layout: restrictToVisible(st.Layout, visible, s.catalog), Revision: st.Revision}
+	v := LayoutView{Layout: restrictToVisible(st.Layout, visible, s.catalog, extraAreas...), Revision: st.Revision}
 	if st.From != ff {
 		v.InheritedFrom = st.From
 	}

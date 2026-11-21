@@ -283,3 +283,12 @@ func TestRestrictClearsInvisibleAreas(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestRestrictKeepsExtraAreas(t *testing.T) {
+	stored := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", Title: "Leer", AreaID: "empty", Widgets: []WidgetV2{{ID: "1", Type: "text", AreaID: "empty"}}},
+		{ID: "s2", Title: "Noch leerer", AreaID: "empty"}}}
+	got := restrictToVisible(stored, nil, BuiltinCatalog(), "empty").Sections
+	if len(got) != 2 || got[0].Title != "Leer" || got[0].AreaID != "empty" || got[0].Widgets[0].AreaID != "empty" || got[1].Title != "Noch leerer" {
+		t.Fatalf("%+v", got)
+	}
+}

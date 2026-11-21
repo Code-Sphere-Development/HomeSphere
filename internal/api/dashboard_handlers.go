@@ -181,7 +181,18 @@ func (s *server) getDashboard(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	view, err := s.deps.Dashboards.LayoutFor(ctx, d, visible, ff)
+	var allAreas []string
+	if ActorFrom(ctx).Subject.IsAdmin { // admins edit what they read: keep every area
+		areas, err := s.deps.Devices.ListAreas(ctx)
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		for _, a := range areas {
+			allAreas = append(allAreas, a.ID)
+		}
+	}
+	view, err := s.deps.Dashboards.LayoutFor(ctx, d, visible, ff, allAreas...)
 	if err != nil {
 		internalError(w, r, err)
 		return
