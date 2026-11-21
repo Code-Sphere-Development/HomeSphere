@@ -19,6 +19,8 @@ build:
 	CGO_ENABLED=0 go build -o bin/smarthome ./cmd/smarthome
 	CGO_ENABLED=0 go build -o plugins/simulator/plugin-simulator ./cmd/plugin-simulator
 	CGO_ENABLED=0 go build -o plugins/hass/plugin-hass ./cmd/plugin-hass
+	CGO_ENABLED=0 go build -o plugins/zigbee/plugin-zigbee ./cmd/plugin-zigbee
+	CGO_ENABLED=0 go build -o bin/fake-z2m ./cmd/fake-z2m
 
 BUF_VERSION := v1.75.0
 

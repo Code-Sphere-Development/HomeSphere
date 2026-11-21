@@ -1,0 +1,123 @@
+{
+  "ieee_address": "0x943469fffe123456",
+  "type": "Router",
+  "network_address": 3344,
+  "supported": true,
+  "disabled": false,
+  "friendly_name": "Büro Steckdose",
+  "description": "INSPELNING smart plug",
+  "endpoints": {
+    "1": {
+      "bindings": [],
+      "configured_reportings": [],
+      "clusters": {
+        "input": [
+          "genBasic"
+        ],
+        "output": []
+      },
+      "scenes": []
+    }
+  },
+  "definition": {
+    "model": "E2206",
+    "vendor": "IKEA",
+    "description": "INSPELNING smart plug",
+    "supports_ota": true,
+    "source": "native",
+    "exposes": [
+      {
+        "type": "switch",
+        "features": [
+          {
+            "type": "binary",
+            "name": "state",
+            "label": "State",
+            "property": "state",
+            "access": 7,
+            "value_on": "ON",
+            "value_off": "OFF",
+            "value_toggle": "TOGGLE"
+          }
+        ]
+      },
+      {
+        "type": "numeric",
+        "name": "power",
+        "label": "Power",
+        "property": "power",
+        "access": 1,
+        "unit": "W",
+        "description": "Instantaneous measured power"
+      },
+      {
+        "type": "numeric",
+        "name": "energy",
+        "label": "Energy",
+        "property": "energy",
+        "access": 1,
+        "unit": "kWh",
+        "description": "Sum of consumed energy"
+      },
+      {
+        "type": "numeric",
+        "name": "current",
+        "label": "Current",
+        "property": "current",
+        "access": 1,
+        "unit": "A"
+      },
+      {
+        "type": "numeric",
+        "name": "voltage",
+        "label": "Voltage",
+        "property": "voltage",
+        "access": 1,
+        "unit": "V"
+      },
+      {
+        "type": "enum",
+        "name": "power_on_behavior",
+        "label": "Power-on behavior",
+        "property": "power_on_behavior",
+        "access": 7,
+        "values": [
+          "off",
+          "on",
+          "toggle",
+          "previous"
+        ],
+        "category": "config"
+      },
+      {
+        "type": "binary",
+        "name": "child_lock",
+        "label": "Child lock",
+        "property": "child_lock",
+        "access": 7,
+        "value_on": "LOCK",
+        "value_off": "UNLOCK",
+        "category": "config"
+      },
+      {
+        "type": "numeric",
+        "name": "linkquality",
+        "label": "Linkquality",
+        "property": "linkquality",
+        "access": 1,
+        "unit": "lqi",
+        "description": "Link quality (signal strength)",
+        "value_min": 0,
+        "value_max": 255,
+        "category": "diagnostic"
+      }
+    ],
+    "options": []
+  },
+  "power_source": "Mains (single phase)",
+  "date_code": "20240101",
+  "model_id": "INSPELNING Smart plug",
+  "scenes": [],
+  "interview_state": "SUCCESSFUL",
+  "manufacturer": "IKEA of Sweden"
+}

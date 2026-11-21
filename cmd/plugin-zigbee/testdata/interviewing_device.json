@@ -1,0 +1,28 @@
+{
+  "ieee_address": "0x00ff00ff00ff00ff",
+  "type": "EndDevice",
+  "network_address": 777,
+  "supported": false,
+  "disabled": false,
+  "friendly_name": "0x00ff00ff00ff00ff",
+  "description": "",
+  "endpoints": {
+    "1": {
+      "bindings": [],
+      "configured_reportings": [],
+      "clusters": {
+        "input": [
+          "genBasic"
+        ],
+        "output": []
+      },
+      "scenes": []
+    }
+  },
+  "definition": null,
+  "power_source": "Unknown",
+  "date_code": "20240101",
+  "model_id": "",
+  "scenes": [],
+  "interview_state": "IN_PROGRESS"
+}

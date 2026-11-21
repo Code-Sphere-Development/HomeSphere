@@ -1,0 +1,149 @@
+{
+  "ieee_address": "0x00178801089abcde",
+  "type": "Router",
+  "network_address": 9001,
+  "supported": true,
+  "disabled": false,
+  "friendly_name": "Stehlampe",
+  "description": "Hue white and color ambiance E26/E27",
+  "endpoints": {
+    "1": {
+      "bindings": [],
+      "configured_reportings": [],
+      "clusters": {
+        "input": [
+          "genBasic"
+        ],
+        "output": []
+      },
+      "scenes": []
+    }
+  },
+  "definition": {
+    "model": "9290012573A",
+    "vendor": "Philips",
+    "description": "Hue white and color ambiance E26/E27",
+    "supports_ota": true,
+    "source": "native",
+    "exposes": [
+      {
+        "type": "light",
+        "features": [
+          {
+            "type": "binary",
+            "name": "state",
+            "label": "State",
+            "property": "state",
+            "access": 7,
+            "value_on": "ON",
+            "value_off": "OFF",
+            "value_toggle": "TOGGLE"
+          },
+          {
+            "type": "numeric",
+            "name": "brightness",
+            "label": "Brightness",
+            "property": "brightness",
+            "access": 7,
+            "value_min": 0,
+            "value_max": 254,
+            "description": "Brightness of this light"
+          },
+          {
+            "type": "numeric",
+            "name": "color_temp",
+            "label": "Color temperature",
+            "property": "color_temp",
+            "access": 7,
+            "unit": "mired",
+            "value_min": 153,
+            "value_max": 500,
+            "description": "Color temperature of this light",
+            "presets": [
+              {
+                "name": "coolest",
+                "value": 153
+              },
+              {
+                "name": "warmest",
+                "value": 500
+              }
+            ]
+          },
+          {
+            "type": "composite",
+            "name": "color_xy",
+            "label": "Color (X/Y)",
+            "property": "color",
+            "access": 7,
+            "description": "Color of this light in the CIE 1931 color space (x/y)",
+            "features": [
+              {
+                "type": "numeric",
+                "name": "x",
+                "label": "X",
+                "property": "x",
+                "access": 7
+              },
+              {
+                "type": "numeric",
+                "name": "y",
+                "label": "Y",
+                "property": "y",
+                "access": 7
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "enum",
+        "name": "effect",
+        "label": "Effect",
+        "property": "effect",
+        "access": 2,
+        "values": [
+          "blink",
+          "breathe",
+          "okay",
+          "channel_change",
+          "finish_effect",
+          "stop_effect"
+        ]
+      },
+      {
+        "type": "enum",
+        "name": "power_on_behavior",
+        "label": "Power-on behavior",
+        "property": "power_on_behavior",
+        "access": 7,
+        "values": [
+          "off",
+          "on",
+          "toggle",
+          "previous"
+        ],
+        "category": "config"
+      },
+      {
+        "type": "numeric",
+        "name": "linkquality",
+        "label": "Linkquality",
+        "property": "linkquality",
+        "access": 1,
+        "unit": "lqi",
+        "description": "Link quality (signal strength)",
+        "value_min": 0,
+        "value_max": 255,
+        "category": "diagnostic"
+      }
+    ],
+    "options": []
+  },
+  "power_source": "Mains (single phase)",
+  "date_code": "20240101",
+  "model_id": "LCT015",
+  "scenes": [],
+  "interview_state": "SUCCESSFUL",
+  "manufacturer": "Philips"
+}

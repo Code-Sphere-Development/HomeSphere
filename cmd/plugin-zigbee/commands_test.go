@@ -1,0 +1,232 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"testing"
+
+	"smarthome/pkg/pluginsdk"
+)
+
+func inlineDevice(t *testing.T, exposes string) z2mDevice {
+	t.Helper()
+	var d z2mDevice
+	raw := `{"ieee_address":"0xAABBCCDDEEFF0011","friendly_name":"inline","type":"Router","definition":{"exposes":[` + exposes + `]}}`
+	if err := json.Unmarshal([]byte(raw), &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func inlineBinding(t *testing.T, exposes, suffix string) binding {
+	t.Helper()
+	_, binds := mapDevice(inlineDevice(t, exposes))
+	return bindingByID(t, binds, "aabbccddeeff0011/"+suffix)
+}
+
+const (
+	lockExpose  = `{"type":"lock","features":[{"type":"binary","name":"state","property":"state","access":7,"value_on":"LOCK","value_off":"UNLOCK"},{"type":"enum","name":"lock_state","property":"lock_state","access":1,"values":["not_fully_locked","locked","unlocked"]}]}`
+	coverExpose = `{"type":"cover","features":[{"type":"enum","name":"state","property":"state","access":7,"values":["OPEN","CLOSE","STOP"]},{"type":"numeric","name":"position","property":"position","access":7,"value_min":0,"value_max":100}]}`
+	fanExpose   = `{"type":"fan","features":[{"type":"binary","name":"state","property":"state","access":7,"value_on":"ON","value_off":"OFF"},{"type":"enum","name":"mode","property":"mode","access":7,"values":["off","low","medium","high","auto"]}]}`
+	trvExpose   = `{"type":"climate","features":[{"type":"numeric","name":"current_heating_setpoint","property":"current_heating_setpoint","access":7,"value_min":5,"value_max":35,"value_step":0.5},{"type":"enum","name":"system_mode","property":"system_mode","access":7,"values":["off","auto","heat"]}]}`
+)
+
+func TestCommandPayloads(t *testing.T) {
+	bulb := func() binding {
+		_, b := mapDevice(fixture(t, "hue_color_bulb"))
+		return bindingByID(t, b, "00178801089abcde/state")
+	}()
+	h2 := func() binding {
+		_, b := mapDevice(fixture(t, "aqara_h2"))
+		return bindingByID(t, b, "54ef4410004e5f6a/state")
+	}()
+	h1 := func() binding {
+		_, b := mapDevice(fixture(t, "aqara_h1_double_rocker"))
+		return bindingByID(t, b, "54ef44100123abcd/state_right")
+	}()
+	e1 := func() binding {
+		_, b := mapDevice(fixture(t, "aqara_e1_srts_a01"))
+		return bindingByID(t, b, "54ef4410015566ff/climate")
+	}()
+	lock := inlineBinding(t, lockExpose, "state")
+	cover := inlineBinding(t, coverExpose, "cover")
+	fan := inlineBinding(t, fanExpose, "fan")
+	trv := inlineBinding(t, trvExpose, "climate")
+
+	type m = map[string]any
+	for _, c := range []struct {
+		name string
+		b    binding
+		cmd  string
+		args m
+		want m
+	}{
+		{"switch on", h2, "turn_on", nil, m{"state": "ON"}},
+		{"switch off", h2, "turn_off", nil, m{"state": "OFF"}},
+		{"switch toggle", h2, "toggle", nil, m{"state": "TOGGLE"}},
+		{"channel", h1, "turn_on", nil, m{"state_right": "ON"}},
+		{"light on", bulb, "turn_on", nil, m{"state": "ON"}},
+		{"light off", bulb, "turn_off", nil, m{"state": "OFF"}},
+		{"brightness 50", bulb, "set_brightness", m{"value": 50.0}, m{"brightness": 127.0}},
+		{"brightness 100", bulb, "set_brightness", m{"value": 100.0}, m{"brightness": 254.0}},
+		{"brightness 0", bulb, "set_brightness", m{"value": 0.0}, m{"brightness": 0.0}},
+		{"color temp 4000", bulb, "set_color_temp", m{"kelvin": 4000.0}, m{"color_temp": 250.0}},
+		{"color temp 2700", bulb, "set_color_temp", m{"kelvin": 2700.0}, m{"color_temp": 370.0}},
+		{"color temp clamped", bulb, "set_color_temp", m{"kelvin": 1500.0}, m{"color_temp": 500.0}},
+		{"color", bulb, "set_color", m{"rgb": "#FF8800"}, m{"color": m{"hex": "#ff8800"}}},
+		{"lock", lock, "lock", nil, m{"state": "LOCK"}},
+		{"unlock", lock, "unlock", nil, m{"state": "UNLOCK"}},
+		{"cover open", cover, "open", nil, m{"state": "OPEN"}},
+		{"cover close", cover, "close", nil, m{"state": "CLOSE"}},
+		{"cover stop", cover, "stop", nil, m{"state": "STOP"}},
+		{"cover position", cover, "set_position", m{"value": 40.0}, m{"position": 40.0}},
+		{"climate mode", e1, "set_mode", m{"mode": "heat"}, m{"system_mode": "heat"}},
+		{"climate target (occupied)", e1, "set_target_temperature", m{"value": 21.5}, m{"occupied_heating_setpoint": 21.5}},
+		{"climate target (current)", trv, "set_target_temperature", m{"value": 19.0}, m{"current_heating_setpoint": 19.0}},
+		{"climate mode (trv)", trv, "set_mode", m{"mode": "auto"}, m{"system_mode": "auto"}},
+		{"fan on", fan, "turn_on", nil, m{"state": "ON"}},
+		{"fan off", fan, "turn_off", nil, m{"state": "OFF"}},
+		{"fan 20%", fan, "set_percentage", m{"value": 20.0}, m{"mode": "low"}},
+		{"fan 60%", fan, "set_percentage", m{"value": 60.0}, m{"mode": "medium"}},
+		{"fan 100%", fan, "set_percentage", m{"value": 100.0}, m{"mode": "high"}},
+		{"fan 0%", fan, "set_percentage", m{"value": 0.0}, m{"mode": "off"}},
+	} {
+		got, err := commandPayload(c.b, c.cmd, c.args)
+		if err != nil || !reflect.DeepEqual(got, map[string]any(c.want)) {
+			t.Errorf("%s: payload = %v (err %v), want %v", c.name, got, err, c.want)
+		}
+	}
+
+	for _, c := range []struct {
+		name string
+		b    binding
+		cmd  string
+		args map[string]any
+		code string
+	}{
+		{"brightness range", bulb, "set_brightness", map[string]any{"value": 101.0}, "invalid_args"},
+		{"brightness missing", bulb, "set_brightness", nil, "invalid_args"},
+		{"brightness type", bulb, "set_brightness", map[string]any{"value": "50"}, "invalid_args"},
+		{"color format", bulb, "set_color", map[string]any{"rgb": "red"}, "invalid_args"},
+		{"setpoint range", e1, "set_target_temperature", map[string]any{"value": 40.0}, "invalid_args"},
+		{"unknown mode", e1, "set_mode", map[string]any{"mode": "cool"}, "invalid_args"},
+		{"switch has no brightness", h2, "set_brightness", map[string]any{"value": 5.0}, "unsupported"},
+		{"lock has no toggle", lock, "toggle", nil, "unsupported"},
+		{"no color on a white-only light", inlineBinding(t, `{"type":"light","features":[{"type":"binary","name":"state","property":"state","access":7,"value_on":"ON","value_off":"OFF"}]}`, "state"),
+			"set_color", map[string]any{"rgb": "#ffffff"}, "unsupported"},
+		{"unknown command", h2, "explode", nil, "unsupported"},
+	} {
+		_, err := commandPayload(c.b, c.cmd, c.args)
+		var e *pluginsdk.Error
+		if !errors.As(err, &e) || e.Code != c.code {
+			t.Errorf("%s: err = %v, want code %s", c.name, err, c.code)
+		}
+	}
+
+	// Sensors and events accept no command.
+	_, binds := mapDevice(fixture(t, "aqara_wsdcgq11lm"))
+	if _, err := commandPayload(binds[0], "turn_on", nil); err == nil {
+		t.Error("a sensor accepted a command")
+	}
+}
+
+func TestReadOnlyRejectsCommands(t *testing.T) {
+	b, out, pub := newTestBridge(t, "aqara_h2", "hue_color_bulb", "aqara_h1_double_rocker")
+	b.configure(testBase, levelReadOnly)
+	for id, cmds := range map[string][]string{
+		"54ef4410004e5f6a/state":      {"turn_on", "turn_off", "toggle"},
+		"00178801089abcde/state":      {"set_brightness", "set_color"},
+		"54ef44100123abcd/state_left": {"turn_on"},
+	} {
+		for _, c := range cmds {
+			err := b.command(id, c, map[string]any{"value": 10.0, "rgb": "#ffffff"})
+			var e *pluginsdk.Error
+			if !errors.As(err, &e) || e.Code != "read_only" {
+				t.Errorf("%s %s: err = %v, want read_only", id, c, err)
+			}
+		}
+	}
+	if len(pub.msgs) != 0 {
+		t.Errorf("read-only published %v", pub.msgs)
+	}
+	_ = out
+	// Back to control: the same command goes out.
+	b.configure(testBase, levelControl)
+	if err := b.command("54ef4410004e5f6a/state", "turn_on", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(pub.msgs) != 1 || pub.msgs[0].Topic != "zigbee2mqtt/Wohnzimmer Schalter/set" || pub.msgs[0].Payload != `{"state":"ON"}` {
+		t.Errorf("published %v", pub.msgs)
+	}
+}
+
+func TestCommandUnavailableAndUnknown(t *testing.T) {
+	b, _, pub := newTestBridge(t, "aqara_h2")
+	var e *pluginsdk.Error
+	if err := b.command("nope/state", "turn_on", nil); !errors.As(err, &e) || e.Code != "unknown_capability" {
+		t.Errorf("err = %v", err)
+	}
+	b.handleMessage(testBase+"/bridge/state", []byte(`{"state":"offline"}`), false)
+	if err := b.command("54ef4410004e5f6a/state", "turn_on", nil); !errors.Is(err, pluginsdk.ErrUnavailable) {
+		t.Errorf("err = %v, want unavailable", err)
+	}
+	b.handleMessage(testBase+"/bridge/state", []byte(`{"state":"online"}`), false)
+	pub.err = errors.New("boom")
+	if err := b.command("54ef4410004e5f6a/state", "turn_on", nil); !errors.As(err, &e) || e.Code != "mqtt_error" {
+		t.Errorf("err = %v, want mqtt_error", err)
+	}
+}
+
+// A commanded color temperature and color come back in other units; the
+// reported values map back to what was commanded so the core can confirm.
+func TestLightCommandsAreConfirmable(t *testing.T) {
+	b, out, _ := newTestBridge(t, "hue_color_bulb")
+	const id = "00178801089abcde/state"
+	if err := b.command(id, "set_color_temp", map[string]any{"kelvin": 2700.0}); err != nil {
+		t.Fatal(err)
+	}
+	b.feed("Stehlampe", `{"state":"ON","brightness":254,"color_temp":370}`)
+	if st, _ := out.last(id); st.Reported["color_temp"] != 2700.0 {
+		t.Errorf("state = %v, want color_temp 2700", st.Reported)
+	}
+	if err := b.command(id, "set_color", map[string]any{"rgb": "#3366cc"}); err != nil {
+		t.Fatal(err)
+	}
+	x, y, _ := hexToXY("#3366cc")
+	b.feed("Stehlampe", `{"color":{"x":`+jsonNum(x+0.0003)+`,"y":`+jsonNum(y-0.0002)+`}}`)
+	if st, _ := out.last(id); st.Reported["color"] != "#3366cc" {
+		t.Errorf("state = %v, want color #3366cc", st.Reported)
+	}
+	b.feed("Stehlampe", `{"color":{"x":0.17,"y":0.7}}`) // someone else changed the color
+	if st, _ := out.last(id); st.Reported["color"] == "#3366cc" {
+		t.Errorf("a different color was reported as the commanded one: %v", st.Reported)
+	}
+}
+
+func jsonNum(f float64) string { b, _ := json.Marshal(f); return string(b) }
+
+func TestColorConversions(t *testing.T) {
+	for _, hex := range []string{"#ff0000", "#00ff00", "#0000ff", "#ffffff", "#3366cc", "#ff8800"} {
+		x, y, ok := hexToXY(hex)
+		if !ok {
+			t.Fatal(hex)
+		}
+		if got := xyToHex(x, y); got != hex {
+			// xy carries no brightness: a color is only recovered up to scaling.
+			t.Logf("%s -> (%.4f, %.4f) -> %s", hex, x, y, got)
+		}
+	}
+	if got := hsToHex(0, 100); got != "#ff0000" {
+		t.Errorf("hs red = %s", got)
+	}
+	if got := hsToHex(120, 100); got != "#00ff00" {
+		t.Errorf("hs green = %s", got)
+	}
+	if got := hsToHex(240, 0); got != "#ffffff" {
+		t.Errorf("hs white = %s", got)
+	}
+	if got, ok := colorHex(map[string]any{"hex": "#ABCDEF"}); !ok || got != "#abcdef" {
+		t.Errorf("hex = %s", got)
+	}
+}

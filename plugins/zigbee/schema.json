@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "builtin",
+        "external"
+      ],
+      "default": "builtin",
+      "title": "zigbee.config.mode"
+    },
+    "level": {
+      "type": "string",
+      "enum": [
+        "read_only",
+        "control",
+        "manage"
+      ],
+      "title": "zigbee.config.level"
+    },
+    "base_topic": {
+      "type": "string",
+      "pattern": "^[^#+$/]([^#+]*[^#+/])?$",
+      "default": "zigbee2mqtt",
+      "title": "zigbee.config.base_topic"
+    },
+    "mqtt_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^(mqtt|mqtts|tcp|ssl|tls)://",
+      "examples": [
+        "mqtt://192.168.178.44:1883"
+      ],
+      "title": "zigbee.config.mqtt_url"
+    },
+    "mqtt_username": {
+      "type": "string",
+      "title": "zigbee.config.mqtt_username"
+    },
+    "mqtt_password": {
+      "type": "string",
+      "format": "password",
+      "title": "zigbee.config.mqtt_password"
+    },
+    "serial_port": {
+      "type": "string",
+      "title": "zigbee.config.serial_port"
+    },
+    "adapter": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "zstack",
+        "ember",
+        "deconz",
+        "zigate"
+      ],
+      "default": "auto",
+      "title": "zigbee.config.adapter"
+    },
+    "channel": {
+      "type": "integer",
+      "minimum": 11,
+      "maximum": 26,
+      "default": 11,
+      "title": "zigbee.config.channel"
+    },
+    "restore_settings": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "ask",
+        "off"
+      ],
+      "default": "auto",
+      "title": "zigbee.config.restore_settings"
+    }
+  },
+  "additionalProperties": false
+}

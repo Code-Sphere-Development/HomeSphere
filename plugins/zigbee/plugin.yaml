@@ -1,0 +1,10 @@
+id: zigbee
+name: {de: Zigbee, en: Zigbee}
+version: 0.1.0
+protocol: 1
+executable: plugin-zigbee   # built by `make build` (go build ./cmd/plugin-zigbee)
+config_schema: schema.json
+builtin: true
+needs: [mqtt]
+mqtt_topics: [zigbee2mqtt]   # the config key base_topic replaces the first entry
+translations: i18n

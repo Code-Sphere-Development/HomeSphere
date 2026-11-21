@@ -4,4 +4,5 @@
 /bin/
 /plugins/simulator/plugin-simulator
 /plugins/hass/plugin-hass
+/plugins/zigbee/plugin-zigbee
 /internal/web/dist/app/
