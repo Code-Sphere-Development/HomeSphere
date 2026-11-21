@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -142,6 +143,40 @@ func (h *Host) serve(p *plugin) (*socketServer, error) {
 	return s, nil
 }
 
+// mqttAccess issues the broker account of a plugin with needs: [mqtt]; revoke
+// ends it (never nil). Without a running broker the plugin gets no access
+// and its log says why.
+func (h *Host) mqttAccess(p *plugin, cfg []byte) (*pluginpb.MqttAccess, func()) {
+	none := func() {}
+	if !p.man.NeedsContains(NeedMQTT) {
+		return nil, none
+	}
+	b := h.mqttIssuer()
+	if b == nil || !b.Listening() {
+		h.pluginLog(p.man.ID, &pluginpb.Log{Level: "warn",
+			Message: "MQTT broker is not running (disabled or failed to start); the plugin gets no MQTT access"})
+		return nil, none
+	}
+	user, pass, revoke := b.IssueSessionAccount(p.man.ID, mqttTopics(p.man, cfg))
+	return &pluginpb.MqttAccess{Url: b.LocalURL(), Username: user, Password: pass}, revoke
+}
+
+// mqttTopics are the topic prefixes of a plugin's broker account: the
+// manifest's mqtt_topics, the first replaced by the config key base_topic.
+func mqttTopics(m Manifest, cfg []byte) []string {
+	topics := slices.Clone(m.MQTTTopics)
+	var c struct {
+		BaseTopic string `json:"base_topic"`
+	}
+	if json.Unmarshal(cfg, &c) == nil && c.BaseTopic != "" {
+		if len(topics) == 0 {
+			return []string{c.BaseTopic}
+		}
+		topics[0] = c.BaseTopic
+	}
+	return topics
+}
+
 func (s *socketServer) close() {
 	s.srv.Stop()
 	s.wg.Wait()
@@ -179,8 +214,10 @@ func (s *socketServer) Session(stream pluginpb.Core_SessionServer) error {
 		slog.Error("plugins: load config failed", "plugin", p.man.ID, "err", err)
 		return status.Error(codes.Internal, "configuration unavailable")
 	}
+	mq, revoke := h.mqttAccess(p, cfg)
+	defer revoke()
 	if err := stream.Send(&pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Welcome{Welcome: &pluginpb.Welcome{
-		ConfigJson: string(cfg), Locale: h.locale(ctx)}}}); err != nil {
+		ConfigJson: string(cfg), Locale: h.locale(ctx), Mqtt: mq}}}); err != nil {
 		return err
 	}
 	go sess.sendLoop(ctx, stream)

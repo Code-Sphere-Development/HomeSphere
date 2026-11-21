@@ -87,13 +87,14 @@ func runLauncher(args []string) error {
 		return err
 	}
 	return launcher.Run(launcher.Config{DataDir: *dataDir, CoreUID: *uid, CoreGID: *gid, Stderr: os.Stderr,
-		Resolve: func(id string) (string, error) {
+		Resolve: func(id string) (launcher.Target, error) {
 			for _, m := range plugins.Discover(pluginDirs) {
 				if m.ID == id {
-					return launcher.TrustedExecutable(m.Dir, plugins.ManifestFile, m.Executable)
+					return launcher.ResolveTarget(launcher.ManifestInfo{Dir: m.Dir, ManifestName: plugins.ManifestFile,
+						Executable: m.Executable, Runtime: m.Runtime, Builtin: m.Builtin, Devices: m.Devices})
 				}
 			}
-			return "", launcher.ErrUnknownPlugin
+			return launcher.Target{}, launcher.ErrUnknownPlugin
 		}})
 }
 

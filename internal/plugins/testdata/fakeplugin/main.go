@@ -2,6 +2,7 @@
 // one device "dev1" with a switch capability "cap1" and answers commands by
 // reporting the new state. Environment variables change its behaviour:
 //
+//	FAKE_WRITE_MQTT=1    Start writes the Welcome's MQTT access (JSON, or "none") to <data>/mqtt.json
 //	FAKE_HANG_START=1    Start blocks until shutdown; never Ready
 //	FAKE_HANG_COMMAND=1  Command blocks until shutdown
 //	FAKE_CRASH=once      exit(3) shortly after Ready, on the first run only
@@ -26,6 +27,15 @@ type handler struct {
 
 func (h *handler) Start(ctx context.Context, c *pluginsdk.Client, config json.RawMessage) error {
 	h.c = c
+	if os.Getenv("FAKE_WRITE_MQTT") == "1" {
+		out := []byte("none")
+		if url, user, pass, ok := c.MQTT(); ok {
+			out, _ = json.Marshal(map[string]string{"url": url, "username": user, "password": pass})
+		}
+		if err := os.WriteFile(filepath.Join(os.Getenv("SMARTHOME_PLUGIN_DATA"), "mqtt.json"), out, 0o600); err != nil {
+			return err
+		}
+	}
 	if os.Getenv("FAKE_HANG_START") == "1" {
 		<-ctx.Done()
 		return ctx.Err()

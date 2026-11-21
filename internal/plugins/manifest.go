@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -87,6 +88,19 @@ type Manifest struct {
 	UI           UI            `yaml:"ui"`
 	Translations string        `yaml:"translations"`
 
+	// Runtime is how Executable is run: "" starts it directly, "node" runs
+	// it as a script with the node binary.
+	Runtime string `yaml:"runtime"`
+	// Needs lists what the core provides to the plugin: "mqtt" (broker
+	// access in Welcome).
+	Needs []string `yaml:"needs"`
+	// Devices lists host devices the plugin process may use: "serial"
+	// (serial adapters, builtin plugins only).
+	Devices []string `yaml:"devices"`
+	// MQTTTopics are the topic prefixes the plugin's broker account may use
+	// (with needs: [mqtt]); the config key base_topic replaces the first.
+	MQTTTopics []string `yaml:"mqtt_topics"`
+
 	// Dir is the absolute plugin directory.
 	Dir string `yaml:"-"`
 
@@ -156,6 +170,9 @@ func (m *Manifest) validate() error {
 	if err := m.checkFile("executable", m.Executable, false, true); err != nil {
 		return err
 	}
+	if err := m.validateRuntime(); err != nil {
+		return err
+	}
 	if m.ConfigSchema != "" {
 		if err := m.checkFile("config_schema", m.ConfigSchema, false, false); err != nil {
 			return err
@@ -205,6 +222,45 @@ func (m *Manifest) validate() error {
 	}
 	return nil
 }
+
+// Values of Manifest.Runtime, Needs and Devices.
+const (
+	RuntimeNode  = launcher.RuntimeNode
+	NeedMQTT     = "mqtt"
+	DeviceSerial = launcher.DeviceSerial
+)
+
+func (m *Manifest) validateRuntime() error {
+	if m.Runtime != "" && m.Runtime != RuntimeNode {
+		return fmt.Errorf("runtime %q must be empty or %q", m.Runtime, RuntimeNode)
+	}
+	for _, n := range m.Needs {
+		if n != NeedMQTT {
+			return fmt.Errorf("needs %q is not supported (only %q)", n, NeedMQTT)
+		}
+	}
+	for _, d := range m.Devices {
+		if d != DeviceSerial {
+			return fmt.Errorf("devices %q is not supported (only %q)", d, DeviceSerial)
+		}
+		if !m.Builtin {
+			return fmt.Errorf("devices %q is only allowed for builtin plugins", d)
+		}
+	}
+	if len(m.MQTTTopics) > 0 && !m.NeedsContains(NeedMQTT) {
+		return fmt.Errorf("mqtt_topics needs needs: [mqtt]")
+	}
+	for _, t := range m.MQTTTopics {
+		if t == "" || strings.ContainsAny(t, "#+") || strings.HasPrefix(t, "$") ||
+			strings.HasPrefix(t, "/") || strings.HasSuffix(t, "/") {
+			return fmt.Errorf("mqtt_topics %q is not a plain topic prefix", t)
+		}
+	}
+	return nil
+}
+
+// NeedsContains reports whether the manifest lists need in needs.
+func (m *Manifest) NeedsContains(need string) bool { return slices.Contains(m.Needs, need) }
 
 func validMin(m string) bool { return m == MinAdmin || m == MinControl || m == MinView }
 
