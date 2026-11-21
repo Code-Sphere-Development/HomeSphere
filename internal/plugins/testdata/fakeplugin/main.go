@@ -5,6 +5,9 @@
 //	FAKE_WRITE_MQTT=1    Start writes the Welcome's MQTT access (JSON, or "none") to <data>/mqtt.json
 //	FAKE_HANG_START=1    Start blocks until shutdown; never Ready
 //	FAKE_HANG_COMMAND=1  Command blocks until shutdown
+//	FAKE_CAMERA=1        also reports a camera "cam1" (device "dev2")
+//	FAKE_STREAM=<kind>:<url>  answers stream requests with that source (needs FAKE_CAMERA;
+//	                     without it the plugin has no Stream method)
 //	FAKE_CRASH=once      exit(3) shortly after Ready, on the first run only
 //	                     (a marker file in the data directory remembers it)
 //	FAKE_CRASH=always    exit(3) shortly after Ready, on every run
@@ -16,6 +19,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"smarthome/pkg/pluginsdk"
@@ -49,6 +53,15 @@ func (h *handler) Start(ctx context.Context, c *pluginsdk.Client, config json.Ra
 	})
 	if err != nil {
 		return err
+	}
+	if os.Getenv("FAKE_CAMERA") == "1" {
+		if err := c.UpsertDevice(pluginsdk.Device{
+			ExternalID:   "dev2",
+			Name:         "Fake Camera",
+			Capabilities: []pluginsdk.Capability{{ExternalID: "cam1", Key: "camera", Name: "Camera", Type: pluginsdk.TypeCamera}},
+		}); err != nil {
+			return err
+		}
 	}
 	if err := c.State("cap1", pluginsdk.Available, map[string]any{"on": false}); err != nil {
 		return err
@@ -107,6 +120,24 @@ func (h *handler) ConfigChanged(_ context.Context, config json.RawMessage) error
 	return nil
 }
 
+// streamHandler is the handler of a plugin with live video (FAKE_STREAM).
+type streamHandler struct {
+	*handler
+	kind, url string
+}
+
+func (h *streamHandler) Stream(_ context.Context, extCapID string) (pluginsdk.StreamSource, error) {
+	if extCapID != "cam1" {
+		return pluginsdk.StreamSource{}, pluginsdk.Errorf("unknown_capability", "no camera %q", extCapID)
+	}
+	return pluginsdk.StreamSource{URL: h.url, Kind: h.kind, ExpiresAt: time.Now().Add(time.Minute)}, nil
+}
+
 func main() {
-	pluginsdk.Run(os.Getenv("SMARTHOME_PLUGIN_ID"), &handler{})
+	var h pluginsdk.Handler = &handler{}
+	if spec := os.Getenv("FAKE_STREAM"); spec != "" {
+		kind, url, _ := strings.Cut(spec, ":")
+		h = &streamHandler{handler: &handler{}, kind: kind, url: url}
+	}
+	pluginsdk.Run(os.Getenv("SMARTHOME_PLUGIN_ID"), h)
 }

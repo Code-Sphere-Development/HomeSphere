@@ -34,7 +34,7 @@ export const protobufFileName = "plugin/v1/plugin.proto";
  *
  * Order: the plugin sends Hello, the core answers Welcome; the plugin
  * reports its devices and states and sends Ready once it accepts commands.
- * The core sends commands, action and snapshot requests only after Ready.
+ * The core sends commands, action, snapshot and stream requests only after Ready.
  * Every request carries a request_id that its result repeats.
  *
  * Limits: a message is at most 8 MiB; a snapshot image at most 4 MiB.
@@ -101,6 +101,7 @@ export interface PluginMessage {
   snapshotResult?: SnapshotResult | undefined;
   log?: Log | undefined;
   ready?: Ready | undefined;
+  streamResult?: StreamResult | undefined;
 }
 
 /** CoreMessage is sent from the core to the plugin. */
@@ -111,6 +112,7 @@ export interface CoreMessage {
   snapshotRequest?: SnapshotRequest | undefined;
   configChanged?: ConfigChanged | undefined;
   shutdown?: Shutdown | undefined;
+  streamRequest?: StreamRequest | undefined;
 }
 
 /** Hello is the first message of a session. */
@@ -182,6 +184,21 @@ export interface SnapshotResult {
   errorCode: string;
 }
 
+/**
+ * StreamResult answers StreamRequest: where the core can pull a live video
+ * of a camera from. kind is rtsp, hls, mjpeg or webrtc-whep; url must use
+ * the scheme that fits (rtsp:// for rtsp, http(s):// otherwise). The core
+ * keeps the URL to itself. expires_at is optional (unset: no expiry).
+ * A plugin without live video answers error_code "unsupported".
+ */
+export interface StreamResult {
+  requestId: string;
+  url: string;
+  kind: string;
+  expiresAt: Date | undefined;
+  errorCode: string;
+}
+
 /** Log is a log line of the plugin; level is debug, info, warn or error. */
 export interface Log {
   level: string;
@@ -230,6 +247,12 @@ export interface ActionRequest {
 
 /** SnapshotRequest asks for a still image of a camera capability. */
 export interface SnapshotRequest {
+  requestId: string;
+  externalCapabilityId: string;
+}
+
+/** StreamRequest asks for the live video source of a camera capability. */
+export interface StreamRequest {
   requestId: string;
   externalCapabilityId: string;
 }
@@ -288,6 +311,7 @@ function createBasePluginMessage(): PluginMessage {
     snapshotResult: undefined,
     log: undefined,
     ready: undefined,
+    streamResult: undefined,
   };
 }
 
@@ -319,6 +343,9 @@ export const PluginMessage: MessageFns<PluginMessage> = {
     }
     if (message.ready !== undefined) {
       Ready.encode(message.ready, writer.uint32(74).fork()).join();
+    }
+    if (message.streamResult !== undefined) {
+      StreamResult.encode(message.streamResult, writer.uint32(82).fork()).join();
     }
     return writer;
   },
@@ -408,6 +435,14 @@ export const PluginMessage: MessageFns<PluginMessage> = {
             message.ready = Ready.decode(reader, reader.uint32());
             continue;
           }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.streamResult = StreamResult.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -455,6 +490,11 @@ export const PluginMessage: MessageFns<PluginMessage> = {
         : undefined,
       log: isSet(object.log) ? Log.fromJSON(object.log) : undefined,
       ready: isSet(object.ready) ? Ready.fromJSON(object.ready) : undefined,
+      streamResult: isSet(object.streamResult)
+        ? StreamResult.fromJSON(object.streamResult)
+        : isSet(object.stream_result)
+        ? StreamResult.fromJSON(object.stream_result)
+        : undefined,
     };
   },
 
@@ -487,6 +527,9 @@ export const PluginMessage: MessageFns<PluginMessage> = {
     if (message.ready !== undefined) {
       obj.ready = Ready.toJSON(message.ready);
     }
+    if (message.streamResult !== undefined) {
+      obj.streamResult = StreamResult.toJSON(message.streamResult);
+    }
     return obj;
   },
 
@@ -516,6 +559,9 @@ export const PluginMessage: MessageFns<PluginMessage> = {
       : undefined;
     message.log = (object.log !== undefined && object.log !== null) ? Log.fromPartial(object.log) : undefined;
     message.ready = (object.ready !== undefined && object.ready !== null) ? Ready.fromPartial(object.ready) : undefined;
+    message.streamResult = (object.streamResult !== undefined && object.streamResult !== null)
+      ? StreamResult.fromPartial(object.streamResult)
+      : undefined;
     return message;
   },
 };
@@ -528,6 +574,7 @@ function createBaseCoreMessage(): CoreMessage {
     snapshotRequest: undefined,
     configChanged: undefined,
     shutdown: undefined,
+    streamRequest: undefined,
   };
 }
 
@@ -550,6 +597,9 @@ export const CoreMessage: MessageFns<CoreMessage> = {
     }
     if (message.shutdown !== undefined) {
       Shutdown.encode(message.shutdown, writer.uint32(50).fork()).join();
+    }
+    if (message.streamRequest !== undefined) {
+      StreamRequest.encode(message.streamRequest, writer.uint32(58).fork()).join();
     }
     return writer;
   },
@@ -615,6 +665,14 @@ export const CoreMessage: MessageFns<CoreMessage> = {
             message.shutdown = Shutdown.decode(reader, reader.uint32());
             continue;
           }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.streamRequest = StreamRequest.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -647,6 +705,11 @@ export const CoreMessage: MessageFns<CoreMessage> = {
         ? ConfigChanged.fromJSON(object.config_changed)
         : undefined,
       shutdown: isSet(object.shutdown) ? Shutdown.fromJSON(object.shutdown) : undefined,
+      streamRequest: isSet(object.streamRequest)
+        ? StreamRequest.fromJSON(object.streamRequest)
+        : isSet(object.stream_request)
+        ? StreamRequest.fromJSON(object.stream_request)
+        : undefined,
     };
   },
 
@@ -669,6 +732,9 @@ export const CoreMessage: MessageFns<CoreMessage> = {
     }
     if (message.shutdown !== undefined) {
       obj.shutdown = Shutdown.toJSON(message.shutdown);
+    }
+    if (message.streamRequest !== undefined) {
+      obj.streamRequest = StreamRequest.toJSON(message.streamRequest);
     }
     return obj;
   },
@@ -695,6 +761,9 @@ export const CoreMessage: MessageFns<CoreMessage> = {
       : undefined;
     message.shutdown = (object.shutdown !== undefined && object.shutdown !== null)
       ? Shutdown.fromPartial(object.shutdown)
+      : undefined;
+    message.streamRequest = (object.streamRequest !== undefined && object.streamRequest !== null)
+      ? StreamRequest.fromPartial(object.streamRequest)
       : undefined;
     return message;
   },
@@ -1463,6 +1532,151 @@ export const SnapshotResult: MessageFns<SnapshotResult> = {
   },
 };
 
+function createBaseStreamResult(): StreamResult {
+  return { requestId: "", url: "", kind: "", expiresAt: undefined, errorCode: "" };
+}
+
+export const StreamResult: MessageFns<StreamResult> = {
+  encode(message: StreamResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.url !== "") {
+      writer.uint32(18).string(message.url);
+    }
+    if (message.kind !== "") {
+      writer.uint32(26).string(message.kind);
+    }
+    if (message.expiresAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.expiresAt), writer.uint32(34).fork()).join();
+    }
+    if (message.errorCode !== "") {
+      writer.uint32(42).string(message.errorCode);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StreamResult {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseStreamResult();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.url = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.kind = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.expiresAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.errorCode = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): StreamResult {
+    return {
+      requestId: isSet(object.requestId)
+        ? globalThis.String(object.requestId)
+        : isSet(object.request_id)
+        ? globalThis.String(object.request_id)
+        : "",
+      url: isSet(object.url) ? globalThis.String(object.url) : "",
+      kind: isSet(object.kind) ? globalThis.String(object.kind) : "",
+      expiresAt: isSet(object.expiresAt)
+        ? fromJsonTimestamp(object.expiresAt)
+        : isSet(object.expires_at)
+        ? fromJsonTimestamp(object.expires_at)
+        : undefined,
+      errorCode: isSet(object.errorCode)
+        ? globalThis.String(object.errorCode)
+        : isSet(object.error_code)
+        ? globalThis.String(object.error_code)
+        : "",
+    };
+  },
+
+  toJSON(message: StreamResult): unknown {
+    const obj: any = {};
+    if (message.requestId !== "") {
+      obj.requestId = message.requestId;
+    }
+    if (message.url !== "") {
+      obj.url = message.url;
+    }
+    if (message.kind !== "") {
+      obj.kind = message.kind;
+    }
+    if (message.expiresAt !== undefined) {
+      obj.expiresAt = message.expiresAt.toISOString();
+    }
+    if (message.errorCode !== "") {
+      obj.errorCode = message.errorCode;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StreamResult>, I>>(base?: I): StreamResult {
+    return StreamResult.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StreamResult>, I>>(object: I): StreamResult {
+    const message = createBaseStreamResult();
+    message.requestId = object.requestId ?? "";
+    message.url = object.url ?? "";
+    message.kind = object.kind ?? "";
+    message.expiresAt = object.expiresAt ?? undefined;
+    message.errorCode = object.errorCode ?? "";
+    return message;
+  },
+};
+
 function createBaseLog(): Log {
   return { level: "", message: "" };
 }
@@ -2133,6 +2347,99 @@ export const SnapshotRequest: MessageFns<SnapshotRequest> = {
   },
   fromPartial<I extends Exact<DeepPartial<SnapshotRequest>, I>>(object: I): SnapshotRequest {
     const message = createBaseSnapshotRequest();
+    message.requestId = object.requestId ?? "";
+    message.externalCapabilityId = object.externalCapabilityId ?? "";
+    return message;
+  },
+};
+
+function createBaseStreamRequest(): StreamRequest {
+  return { requestId: "", externalCapabilityId: "" };
+}
+
+export const StreamRequest: MessageFns<StreamRequest> = {
+  encode(message: StreamRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.externalCapabilityId !== "") {
+      writer.uint32(18).string(message.externalCapabilityId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StreamRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseStreamRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.externalCapabilityId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): StreamRequest {
+    return {
+      requestId: isSet(object.requestId)
+        ? globalThis.String(object.requestId)
+        : isSet(object.request_id)
+        ? globalThis.String(object.request_id)
+        : "",
+      externalCapabilityId: isSet(object.externalCapabilityId)
+        ? globalThis.String(object.externalCapabilityId)
+        : isSet(object.external_capability_id)
+        ? globalThis.String(object.external_capability_id)
+        : "",
+    };
+  },
+
+  toJSON(message: StreamRequest): unknown {
+    const obj: any = {};
+    if (message.requestId !== "") {
+      obj.requestId = message.requestId;
+    }
+    if (message.externalCapabilityId !== "") {
+      obj.externalCapabilityId = message.externalCapabilityId;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StreamRequest>, I>>(base?: I): StreamRequest {
+    return StreamRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StreamRequest>, I>>(object: I): StreamRequest {
+    const message = createBaseStreamRequest();
     message.requestId = object.requestId ?? "";
     message.externalCapabilityId = object.externalCapabilityId ?? "";
     return message;

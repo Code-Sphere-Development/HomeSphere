@@ -168,6 +168,13 @@ func TestSDKSession(t *testing.T) {
 		t.Fatalf("large snapshot: code %q, %d bytes", r.GetErrorCode(), len(r.GetImage()))
 	}
 
+	core.Next(t) // the warning logged for the failed snapshot
+	// testHandler has no Stream method: the SDK answers "unsupported".
+	core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_StreamRequest{StreamRequest: &pluginpb.StreamRequest{RequestId: "v0", ExternalCapabilityId: "c1"}}}
+	if r := core.Next(t).GetStreamResult(); r.GetRequestId() != "v0" || r.GetErrorCode() != "unsupported" || r.GetUrl() != "" {
+		t.Fatalf("stream without Streamer: %v", r)
+	}
+
 	core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_ConfigChanged{ConfigChanged: &pluginpb.ConfigChanged{ConfigJson: `{"b":2}`}}}
 	select {
 	case cfg := <-h.changed:
@@ -186,6 +193,48 @@ func TestSDKSession(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("run did not return after Shutdown")
+	}
+}
+
+// streamHandler adds the optional Streamer to testHandler.
+type streamHandler struct {
+	*testHandler
+	expires time.Time
+}
+
+func (h *streamHandler) Stream(_ context.Context, extCapID string) (StreamSource, error) {
+	if extCapID == "none" {
+		return StreamSource{}, Errorf("no_stream", "camera has no stream")
+	}
+	return StreamSource{URL: "rtsp://cam/" + extCapID, Kind: StreamRTSP, ExpiresAt: h.expires}, nil
+}
+
+func TestSDKStream(t *testing.T) {
+	core, sock := fakecore.ListenTemp(t)
+	base := &testHandler{started: make(chan *Client, 1), changed: make(chan json.RawMessage, 1)}
+	exp := time.Now().Add(time.Minute).Truncate(time.Second)
+	h := &streamHandler{testHandler: base, expires: exp}
+	go func() { _ = run(context.Background(), "sim", sock, h) }()
+	core.Next(t) // hello
+	core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Welcome{Welcome: &pluginpb.Welcome{ConfigJson: `{}`}}}
+	<-base.started
+	core.Next(t) // ready
+
+	ask := func(id, ext string) *pluginpb.StreamResult {
+		core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_StreamRequest{StreamRequest: &pluginpb.StreamRequest{RequestId: id, ExternalCapabilityId: ext}}}
+		return core.Next(t).GetStreamResult()
+	}
+	r := ask("v1", "c1")
+	if r.GetRequestId() != "v1" || r.GetUrl() != "rtsp://cam/c1" || r.GetKind() != "rtsp" || !r.GetExpiresAt().AsTime().Equal(exp) || r.GetErrorCode() != "" {
+		t.Fatalf("stream %v", r)
+	}
+	if r := ask("v2", "none"); r.GetErrorCode() != "no_stream" || r.GetUrl() != "" {
+		t.Fatalf("failing stream %v", r)
+	}
+	core.Next(t) // the warning logged for the failure
+	h.expires = time.Time{}
+	if r := ask("v3", "c1"); r.GetUrl() != "rtsp://cam/c1" || r.GetExpiresAt() != nil {
+		t.Fatalf("zero expiry sent: %v", r)
 	}
 }
 

@@ -41,6 +41,7 @@ type fakeHA struct {
 	failures  map[string]string // command type -> error code it fails with
 	authTimes []time.Time       // of successful authentications
 	snapshot  http.HandlerFunc
+	requests  map[string]map[string]any // command type -> last message of the generic commands
 }
 
 type serverConn struct {
@@ -224,6 +225,10 @@ func (f *fakeHA) serveWS(w http.ResponseWriter, r *http.Request) {
 			f.mu.Lock()
 			res, ok := f.results[typ]
 			failCode := f.failures[typ]
+			if f.requests == nil {
+				f.requests = map[string]map[string]any{}
+			}
+			f.requests[typ] = msg
 			f.mu.Unlock()
 			if failCode != "" {
 				f.write(c, map[string]any{"id": id, "type": "result", "success": false,
@@ -736,6 +741,13 @@ func TestRegistryUpdateReimports(t *testing.T) {
 	}
 }
 
+// request returns the last message of a generic command type.
+func (f *fakeHA) request(typ string) map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.requests[typ]
+}
+
 func TestSnapshot(t *testing.T) {
 	f := newFakeHA(t)
 	fx := loadFixtures(t)
@@ -1093,5 +1105,82 @@ func loadFile(t *testing.T, path string, v any) {
 	}
 	if err := json.Unmarshal(b, v); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStream(t *testing.T) {
+	f := newFakeHA(t)
+	fx := loadFixtures(t)
+	f.setResult("config/entity_registry/list", append(fx.entities,
+		Entity{EntityID: "camera.einfahrt", OriginalName: "Einfahrt", Platform: "unifiprotect"}))
+	f.setResult("get_states", append(fx.states,
+		State{EntityID: "camera.einfahrt", State: "idle", Attributes: map[string]any{"friendly_name": "Einfahrt"}}))
+	// A recorded camera/stream reply of Home Assistant.
+	rec, err := os.ReadFile(filepath.Join("testdata", "camera_stream.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.results["camera/stream"] = rec
+	f.mu.Unlock()
+	var recorded struct{ URL string }
+	if err := json.Unmarshal(rec, &recorded); err != nil {
+		t.Fatal(err)
+	}
+
+	sink := newFakeSink()
+	b := fastBridge(sink)
+	now := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+	b.now = func() time.Time { return now }
+	runBridge(t, b, cfgJSON(f.url(), f.token, modeReadOnly))
+	waitFor(t, "camera imported", func() bool { return isAvailable(sink, "camera.einfahrt") })
+	ctx := context.Background()
+
+	src, err := b.stream(ctx, "camera.einfahrt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.Kind != pluginsdk.StreamHLS || src.URL != f.url()+recorded.URL || !src.ExpiresAt.Equal(now.Add(5*time.Minute)) {
+		t.Fatalf("source = %+v, want %s%s expiring at %s", src, f.url(), recorded.URL, now.Add(5*time.Minute))
+	}
+	if req := f.request("camera/stream"); req["entity_id"] != "camera.einfahrt" || req["format"] != "hls" {
+		t.Errorf("request = %v", req)
+	}
+
+	if _, err := b.stream(ctx, "light.leselampe"); errCode(err) != "unsupported" {
+		t.Errorf("stream of a lamp: %v", err)
+	}
+	if _, err := b.stream(ctx, "camera.nope"); errCode(err) != "unknown_capability" {
+		t.Errorf("unknown camera: %v", err)
+	}
+
+	f.mu.Lock()
+	f.results["camera/stream"] = json.RawMessage(`{}`)
+	f.mu.Unlock()
+	if _, err := b.stream(ctx, "camera.einfahrt"); errCode(err) != "stream_failed" {
+		t.Errorf("reply without url: %v", err)
+	}
+	f.mu.Lock()
+	delete(f.results, "camera/stream") // HA: unknown_command
+	f.mu.Unlock()
+	if _, err := b.stream(ctx, "camera.einfahrt"); errCode(err) != "stream_failed" {
+		t.Errorf("HA error: %v", err)
+	}
+}
+
+func TestHLSURL(t *testing.T) {
+	for _, c := range []struct{ base, result, want string }{
+		{"http://ha:8123", `{"url":"/api/hls/t/master_playlist.m3u8"}`, "http://ha:8123/api/hls/t/master_playlist.m3u8"},
+		{"https://ha.example/prefix", `{"url":"/api/hls/t/m.m3u8?x=1"}`, "https://ha.example/prefix/api/hls/t/m.m3u8?x=1"},
+		{"http://ha:8123", `{"url":"https://cdn.example/s/m.m3u8"}`, "https://cdn.example/s/m.m3u8"},
+	} {
+		if got, err := hlsURL(c.base, json.RawMessage(c.result)); err != nil || got != c.want {
+			t.Errorf("hlsURL(%s, %s) = %q, %v; want %q", c.base, c.result, got, err, c.want)
+		}
+	}
+	for _, bad := range []string{`{}`, `{"url":""}`, `null`, `[]`, `{"url":"relative/path"}`, `{"url":"http://[bad"}`} {
+		if got, err := hlsURL("http://ha:8123", json.RawMessage(bad)); err == nil {
+			t.Errorf("hlsURL(%s) = %q, want an error", bad, got)
+		}
 	}
 }

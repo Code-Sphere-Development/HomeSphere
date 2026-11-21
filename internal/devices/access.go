@@ -20,6 +20,14 @@ func (r *Registry) SnapshotSource(ctx context.Context, a policy.Actor, capID str
 	if lv < policy.LevelView {
 		return "", "", ErrNotFound
 	}
+	return r.CameraSource(ctx, capID)
+}
+
+// CameraSource returns the plugin and the plugin's capability ID of the
+// camera capability capID, without any rights check: callers that serve a
+// person must check the level first (SnapshotSource does). A capability
+// that is no camera is ErrInvalid; one without a plugin source ErrUnavailable.
+func (r *Registry) CameraSource(ctx context.Context, capID string) (pluginID, extCapID string, err error) {
 	t, err := r.loadTarget(ctx, capID)
 	if err != nil {
 		return "", "", err

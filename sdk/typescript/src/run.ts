@@ -1,6 +1,6 @@
 import * as grpc from "@grpc/grpc-js";
 import { Client } from "./client.js";
-import { CoreClient, type ActionRequest, type Command, type CoreMessage, type PluginMessage, type SnapshotRequest, type SnapshotResult } from "./gen/plugin/v1/plugin.js";
+import { CoreClient, type ActionRequest, type Command, type CoreMessage, type PluginMessage, type SnapshotRequest, type SnapshotResult, type StreamRequest, type StreamResult } from "./gen/plugin/v1/plugin.js";
 import {
   EnvSocket,
   MaxMessageSize,
@@ -114,6 +114,7 @@ export function runSession(id: string, socket: string, h: Handler, signal: Abort
       if (m.command) void command(ctx, h, send, m.command);
       else if (m.actionRequest) void action(ctx, h, c, send, m.actionRequest);
       else if (m.snapshotRequest) void snapshot(ctx, h, c, send, m.snapshotRequest);
+      else if (m.streamRequest) void streamSource(ctx, h, c, send, m.streamRequest);
       else if (m.configChanged) {
         const cfg = m.configChanged.configJson;
         safeCall(() => h.configChanged(ctx, cfg === "" ? {} : JSON.parse(cfg))).catch((err: unknown) =>
@@ -203,5 +204,25 @@ async function snapshot(ctx: Context, h: Handler, c: Client, send: Send, m: Snap
   await send({ snapshotResult: res }).catch(() => {});
   if (failure !== undefined) {
     c.log("warn", `snapshot of ${m.externalCapabilityId} failed: ${errorCode(failure).message}`);
+  }
+}
+
+async function streamSource(ctx: Context, h: Handler, c: Client, send: Send, m: StreamRequest): Promise<void> {
+  const res: StreamResult = { requestId: m.requestId, url: "", kind: "", expiresAt: undefined, errorCode: "" };
+  let failure: unknown;
+  try {
+    if (!h.stream) throw new PluginError("unsupported", "plugin has no live video");
+    const str = h.stream.bind(h);
+    const out = await safeCall(() => str(ctx, m.externalCapabilityId));
+    res.url = out.url;
+    res.kind = out.kind;
+    res.expiresAt = out.expiresAt;
+  } catch (err) {
+    failure = err;
+    res.errorCode = errorCode(err).code;
+  }
+  await send({ streamResult: res }).catch(() => {});
+  if (failure !== undefined) {
+    c.log("warn", `stream of ${m.externalCapabilityId} failed: ${errorCode(failure).message}`);
   }
 }
