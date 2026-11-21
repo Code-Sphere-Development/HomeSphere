@@ -216,7 +216,7 @@ func TestTemplateDashboardShowsOnlyWhatUserMaySee(t *testing.T) {
 	rr := anna.do("GET", dashPath+"/"+slug+"?form_factor=phone", nil)
 	lay := rr.body["layout"].(map[string]any)
 	w0 := lay["sections"].([]any)[0].(map[string]any)["widgets"].([]any)[0].(map[string]any)
-	if lay["version"] != float64(2) || w0["type"] != "tile" || w0["w"] != float64(2) || w0["x"] != float64(0) ||
+	if lay["version"] != float64(2) || w0["type"] != "light" || w0["w"] != float64(2) || w0["x"] != float64(0) ||
 		rr.body["revision"] != float64(0) || rr.body["inherited_from"] != nil {
 		t.Errorf("phone layout: %s", rr.raw)
 	}
