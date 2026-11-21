@@ -203,7 +203,7 @@ func TestTemplateDashboardShowsOnlyWhatUserMaySee(t *testing.T) {
 	for _, s := range r.body["layout"].(map[string]any)["sections"].([]any) {
 		for _, w := range s.(map[string]any)["widgets"].([]any) {
 			wm := w.(map[string]any)
-			ro[wm["capability_id"].(string)] = wm["read_only"].(bool)
+			ro[wm["capability_id"].(string)], _ = wm["read_only"].(bool) // absent: false
 		}
 	}
 	if ro[ccaps["lamp.l"]] || !ro[pcaps["plug.s"]] {
@@ -212,9 +212,13 @@ func TestTemplateDashboardShowsOnlyWhatUserMaySee(t *testing.T) {
 	if rr := admin.do("GET", dashPath+"/"+slug, nil); len(layoutWidgetIDs(rr)) != 3 {
 		t.Errorf("admin sees all three: %s", rr.raw)
 	}
-	// Phone layout is compact; a token reads within its scope.
-	if rr := anna.do("GET", dashPath+"/"+slug+"?form_factor=phone", nil); rr.body["layout"].(map[string]any)["sections"].([]any)[0].(map[string]any)["compact"] != true {
-		t.Errorf("phone compact: %s", rr.raw)
+	// The layout is version 2 with placed tiles; a token reads within its scope.
+	rr := anna.do("GET", dashPath+"/"+slug+"?form_factor=phone", nil)
+	lay := rr.body["layout"].(map[string]any)
+	w0 := lay["sections"].([]any)[0].(map[string]any)["widgets"].([]any)[0].(map[string]any)
+	if lay["version"] != float64(2) || w0["type"] != "tile" || w0["w"] != float64(2) || w0["x"] != float64(0) ||
+		rr.body["revision"] != float64(0) || rr.body["inherited_from"] != nil {
+		t.Errorf("phone layout: %s", rr.raw)
 	}
 	token, _, err := e.ids.CreateToken(context.Background(), annaID, "ro", json.RawMessage(`{}`), nil)
 	if err != nil {

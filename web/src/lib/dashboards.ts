@@ -15,27 +15,40 @@ export interface Dashboard {
   created_at: string;
 }
 
-/** internal/dashboards Widget (kinds: capability, group, health_summary, health_list, placeholder). */
+/** internal/dashboards WidgetV2 (layout version 2; types: tile, group, health_summary, health_list, text, ...). */
 export interface Widget {
-  kind: string;
+  id: string;
+  type: string;
+  x?: number;
+  y?: number;
+  w: number;
+  h: number;
   capability_id?: string;
   device_id?: string;
-  read_only: boolean;
+  area_id?: string;
+  config?: Record<string, unknown>;
+  read_only?: boolean; // only set for the viewer's level when reading
 }
 
 export interface Section {
+  id: string;
   title: string;
   area_id: string; // "" = without area
-  compact: boolean;
+  collapsible: boolean;
   widgets: Widget[];
 }
 
 export interface Layout {
+  version: 2;
+  fit: boolean;
   sections: Section[];
 }
 
-/** GET /dashboards/{slug}?form_factor= (404 if the user may not open it). */
-export async function loadDashboard(slug: string, ff: FormFactor): Promise<{ dashboard: Dashboard; layout: Layout }> {
+/** GET /dashboards/{slug}?form_factor= (404 if the user may not open it). `revision` is the one of the own layout for this form factor (0: none), `inherited_from` the form factor an inherited layout comes from. */
+export async function loadDashboard(
+  slug: string,
+  ff: FormFactor
+): Promise<{ dashboard: Dashboard; layout: Layout; revision: number; inherited_from: FormFactor | null }> {
   return request('GET', `/dashboards/${encodeURIComponent(slug)}?form_factor=${ff}`);
 }
 

@@ -82,3 +82,17 @@ func devView(id, name string, area *devices.Area, caps ...devices.CapabilityView
 }
 
 func policyAdmin() policy.Subject { return policy.Subject{UserID: "admin", IsAdmin: true} }
+
+// noRefs accepts every reference.
+type noRefs struct{}
+
+func (noRefs) CapabilityExists(context.Context, string) (bool, error) { return true, nil }
+func (noRefs) DeviceExists(context.Context, string) (bool, error)     { return true, nil }
+func (noRefs) AreaExists(context.Context, string) (bool, error)       { return true, nil }
+
+// setRefs knows exactly the listed ids.
+type setRefs struct{ caps, devs, areas map[string]bool }
+
+func (r setRefs) CapabilityExists(_ context.Context, id string) (bool, error) { return r.caps[id], nil }
+func (r setRefs) DeviceExists(_ context.Context, id string) (bool, error)     { return r.devs[id], nil }
+func (r setRefs) AreaExists(_ context.Context, id string) (bool, error)       { return r.areas[id], nil }

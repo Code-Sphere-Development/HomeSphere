@@ -105,7 +105,7 @@ func seed(t *testing.T, db *store.DB, box *secrets.Box) {
 		grantUser, userAnna, capLamp, grantRole, roleFamily, areaLiving)
 	exec(`INSERT INTO dashboards (id, slug, title, icon, nav_icon, show_in_sidebar, position, template, created_at)
 		VALUES (?, 'zuhause', 'Zuhause', 'home', NULL, 1, 0, NULL, 'x')`, dashHome)
-	exec(`INSERT INTO dashboard_layouts VALUES (?, 'phone', '{"widgets":[{"type":"tile","capability_id":"`+capLamp+`","w":2}],"columns":4}'),
+	exec(`INSERT INTO dashboard_layouts(dashboard_id, form_factor, layout_json) VALUES (?, 'phone', '{"widgets":[{"type":"tile","capability_id":"`+capLamp+`","w":2}],"columns":4}'),
 		(?, 'desktop', '{"columns":12,"widgets":[]}')`, dashHome, dashHome)
 	exec(`INSERT INTO access_entries (id, resource_kind, resource_id, user_id, role_id, allowed)
 		VALUES ('a2', 'dashboard', ?, ?, NULL, 0), ('a1', 'dashboard', ?, NULL, ?, 1)`, dashHome, userAnna, dashHome, roleFamily)

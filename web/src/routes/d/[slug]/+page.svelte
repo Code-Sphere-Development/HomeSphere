@@ -26,7 +26,7 @@
     error = '';
     try {
       const [d, devs] = await Promise.all([loadDashboard(s, ff), loadDevices()]);
-      const wantsHealth = d.layout.sections.some((sec) => sec.widgets.some((w) => w.kind.startsWith('health_')));
+      const wantsHealth = d.layout.sections.some((sec) => sec.widgets.some((w) => w.type.startsWith('health_')));
       const h = wantsHealth ? await loadHealth().catch(() => null) : null;
       if (my !== seq) return; // a newer load is under way
       dashboard = d.dashboard;

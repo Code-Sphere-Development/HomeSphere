@@ -159,35 +159,37 @@ func TestLayoutFallbackOrder(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	d := f.dash("Eigenes")
-	mk := func(title string) Layout { return Layout{Sections: []Section{{Title: title, Widgets: []Widget{}}}} }
+	mk := func(title string) LayoutV2 {
+		return LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", Title: title, Widgets: []WidgetV2{}}}}
+	}
 	title := func(ff FormFactor) string {
 		l, ok, err := f.svc.StoredLayout(ctx, d.ID, ff)
 		if err != nil || !ok {
 			t.Fatalf("%s: %v %v", ff, ok, err)
 		}
-		return l.Sections[0].Title
+		return l.Layout.Sections[0].Title
+	}
+	set := func(ff FormFactor, title string) {
+		t.Helper()
+		if _, err := f.svc.SetLayout(ctx, d.ID, ff, 0, mk(title), noRefs{}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, ok, _ := f.svc.StoredLayout(ctx, d.ID, FFPhone); ok {
 		t.Fatal("no layouts yet")
 	}
-	if err := f.svc.SetLayout(ctx, d.ID, FFPhone, mk("phone")); err != nil {
-		t.Fatal(err)
-	}
+	set(FFPhone, "phone")
 	if title(FFPhone) != "phone" || title(FFDesktop) != "phone" {
 		t.Fatal("only phone: desktop falls back through tablet to phone")
 	}
 	if _, ok, _ := f.svc.StoredLayout(ctx, d.ID, FFTablet); ok {
 		t.Fatal("tablet never falls back to the smaller phone layout")
 	}
-	if err := f.svc.SetLayout(ctx, d.ID, FFTablet, mk("tablet")); err != nil {
-		t.Fatal(err)
-	}
+	set(FFTablet, "tablet")
 	if title(FFPhone) != "phone" || title(FFTablet) != "tablet" || title(FFDesktop) != "tablet" {
 		t.Fatal("phone+tablet")
 	}
-	if err := f.svc.SetLayout(ctx, d.ID, FFDesktop, mk("desktop")); err != nil {
-		t.Fatal(err)
-	}
+	set(FFDesktop, "desktop")
 	if title(FFDesktop) != "desktop" {
 		t.Fatal("desktop")
 	}
@@ -205,45 +207,62 @@ func TestLayoutForCustomDashboard(t *testing.T) {
 	ctx := context.Background()
 	d := f.dash("Eigenes")
 	vis := []devices.DeviceView{devView("d1", "A", nil, capView("c1", "c1", devices.CapLight, "light", policy.LevelView))}
-	// No stored layout: the "editor follows" placeholder.
-	l, err := f.svc.LayoutFor(ctx, d, vis, FFDesktop)
-	if err != nil || len(l.Sections) != 1 || len(l.Sections[0].Widgets) != 1 || l.Sections[0].Widgets[0].Kind != WidgetPlaceholder {
-		t.Fatalf("%+v %v", l, err)
+	// No stored layout: empty.
+	v, err := f.svc.LayoutFor(ctx, d, vis, FFDesktop)
+	if err != nil || v.Layout.Version != 2 || len(v.Layout.Sections) != 0 || v.Revision != 0 || v.InheritedFrom != "" {
+		t.Fatalf("%+v %v", v, err)
 	}
 	// Stored widgets pointing at capabilities the viewer cannot see are dropped; read-only follows the level.
-	stored := Layout{Sections: []Section{{Widgets: []Widget{
-		{Kind: WidgetCapability, CapabilityID: "c1"}, {Kind: WidgetCapability, CapabilityID: "hidden"}, {Kind: WidgetPlaceholder}}}}}
-	if err := f.svc.SetLayout(ctx, d.ID, FFDesktop, stored); err != nil {
+	stored := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", Widgets: []WidgetV2{
+		{ID: "w1", Type: "tile", W: 2, H: 1, CapabilityID: "c1"},
+		{ID: "w2", Type: "tile", W: 2, H: 1, CapabilityID: "hidden"},
+		{ID: "w3", Type: "text", W: 2, H: 1}}}}}
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFDesktop, 0, stored, noRefs{}); err != nil {
 		t.Fatal(err)
 	}
-	l, err = f.svc.LayoutFor(ctx, d, vis, FFDesktop)
+	v, err = f.svc.LayoutFor(ctx, d, vis, FFDesktop)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := l.Sections[0].Widgets
-	if len(w) != 2 || w[0].CapabilityID != "c1" || !w[0].ReadOnly || w[1].Kind != WidgetPlaceholder {
-		t.Fatalf("%+v", w)
+	w := v.Layout.Sections[0].Widgets
+	if len(w) != 2 || w[0].CapabilityID != "c1" || !w[0].ReadOnly || w[1].Type != "text" || w[1].X == nil || v.Revision != 1 {
+		t.Fatalf("%+v rev %d", w, v.Revision)
+	}
+	// Phone reads the desktop layout? No: phone falls back phone -> tablet -> desktop.
+	v, err = f.svc.LayoutFor(ctx, d, vis, FFPhone)
+	if err != nil || v.InheritedFrom != FFDesktop || v.Revision != 0 {
+		t.Fatalf("inherited %+v %v", v, err)
 	}
 	// A template dashboard is generated, never read from storage.
 	tpl := Dashboard{ID: d.ID, Template: "lighting"}
-	l, err = f.svc.LayoutFor(ctx, tpl, vis, FFDesktop)
-	if err != nil || len(l.Sections) != 1 || l.Sections[0].Widgets[0].CapabilityID != "c1" {
-		t.Fatalf("%+v %v", l, err)
+	v, err = f.svc.LayoutFor(ctx, tpl, vis, FFDesktop)
+	if err != nil || len(v.Layout.Sections) != 1 || v.Layout.Sections[0].Widgets[0].CapabilityID != "c1" ||
+		v.Layout.Sections[0].Widgets[0].X == nil {
+		t.Fatalf("%+v %v", v, err)
 	}
 }
 
-// TestRestrictDropsInvisibleDevices: a stored widget that names a device
+// TestRestrictToVisibleDeviceOnlyWidget: a stored widget that names a device
 // (with or without capability) the viewer cannot see is dropped, so the
-// device ID does not leak; a visible device's widget stays.
-func TestRestrictDropsInvisibleDevices(t *testing.T) {
-	vis := []devices.DeviceView{devView("d1", "A", nil, capView("c1", "c1", devices.CapLight, "light", policy.LevelControl))}
-	stored := Layout{Sections: []Section{{Widgets: []Widget{
-		{Kind: WidgetCapability, DeviceID: "d1"},
-		{Kind: WidgetCapability, DeviceID: "hidden"},
-		{Kind: WidgetCapability, CapabilityID: "c1", DeviceID: "hidden"},
-		{Kind: WidgetPlaceholder}}}}}
-	w := restrictToVisible(stored, vis, FFDesktop).Sections[0].Widgets
-	if len(w) != 2 || w[0].DeviceID != "d1" || w[1].Kind != WidgetPlaceholder {
-		t.Fatalf("%+v", w)
+// device ID does not leak; a visible device's widget of a device-bound type
+// stays; a capability-bound widget with only a device is dropped (nothing to
+// show); an area widget needs a visible area.
+func TestRestrictToVisibleDeviceOnlyWidget(t *testing.T) {
+	room := &devices.Area{ID: "a1", Name: "Raum"}
+	vis := []devices.DeviceView{devView("d1", "A", room, capView("c1", "c1", devices.CapLight, "light", policy.LevelControl))}
+	stored := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s", Widgets: []WidgetV2{
+		{ID: "1", Type: "group", DeviceID: "d1"},
+		{ID: "2", Type: "group", DeviceID: "hidden"},
+		{ID: "3", Type: "tile", CapabilityID: "c1", DeviceID: "hidden"},
+		{ID: "4", Type: "tile", DeviceID: "d1"},
+		{ID: "5", Type: "area", AreaID: "a1"},
+		{ID: "6", Type: "area", AreaID: "elsewhere"},
+		{ID: "7", Type: "text"}}}}}
+	var got []string
+	for _, w := range restrictToVisible(stored, vis, BuiltinCatalog()).Sections[0].Widgets {
+		got = append(got, w.ID)
+	}
+	if !reflect.DeepEqual(got, []string{"1", "5", "7"}) {
+		t.Fatalf("%v", got)
 	}
 }
