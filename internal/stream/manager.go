@@ -145,6 +145,9 @@ type stream struct {
 	refs     int
 	stop     func() bool // pending removal, if any
 	gone     bool        // removed (or go2rtc ended): not reusable
+	// detached: replaced for new viewers (source expired) while viewers
+	// still watch it; removed as soon as the last of them leaves.
+	detached bool
 }
 
 // process is a running go2rtc.
@@ -221,8 +224,9 @@ func (m *Manager) Open(ctx context.Context, capID, viewerID string) (*Session, e
 			slog.Debug("stream: viewer joined", "capability_id", capID, "viewer", viewerID, "viewers", s.refs)
 			return &Session{m: m, s: s, viewer: viewerID}, nil
 		}
-		// Source expired or go2rtc restarted: replace it.
-		m.removeLocked(s)
+		// Source expired or go2rtc restarted: the new viewer gets a fresh
+		// stream; current viewers keep the old one until they leave.
+		m.detachLocked(s)
 		break
 	}
 	s := &stream{capID: capID, creating: make(chan struct{})}
@@ -302,12 +306,31 @@ func go2rtcSource(src plugins.StreamSource) string {
 	return u
 }
 
-// release drops a viewer of s; the last one schedules its removal.
+// detachLocked takes s out of reuse. Without viewers it is removed now;
+// otherwise it stays registered in go2rtc for its viewers and is removed
+// when the last of them leaves (see release).
+func (m *Manager) detachLocked(s *stream) {
+	if s.refs == 0 || s.gone {
+		m.removeLocked(s)
+		return
+	}
+	s.detached = true
+	if m.streams[s.capID] == s {
+		delete(m.streams, s.capID)
+	}
+}
+
+// release drops a viewer of s; the last one schedules its removal (a
+// detached stream is removed right away: nobody can reuse it).
 func (m *Manager) release(s *stream) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s.refs--
 	if s.refs > 0 || s.gone {
+		return
+	}
+	if s.detached {
+		m.removeLocked(s)
 		return
 	}
 	s.stop = m.cfg.AfterFunc(RemoveDelay, func() {
@@ -391,7 +414,10 @@ func (m *Manager) endpoint(ctx context.Context) (Endpoint, error) {
 	if fi, err := os.Stat(m.binary); err != nil || fi.IsDir() || fi.Mode()&0o111 == 0 {
 		return Endpoint{}, fmt.Errorf("%w: go2rtc not installed (%s)", ErrUnavailable, m.binary)
 	}
-	p, err := m.start(ctx)
+	// Started detached from the request: a viewer leaving while go2rtc
+	// starts must neither abort the start nor count as a crash (awaitReady
+	// bounds the start by startTimeout).
+	p, err := m.start(context.WithoutCancel(ctx))
 	if err != nil {
 		m.mu.Lock()
 		m.recordExitLocked(err.Error())
