@@ -1,0 +1,111 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, test } from 'vitest';
+import { applyTheme, isTheme, resolveTheme } from './theme';
+
+describe('resolveTheme', () => {
+  test('client beats user beats auto', () => {
+    expect(resolveTheme()).toBe('auto');
+    expect(resolveTheme(null, null)).toBe('auto');
+    expect(resolveTheme('dark')).toBe('dark');
+    expect(resolveTheme('dark', null)).toBe('dark');
+    expect(resolveTheme('dark', 'light')).toBe('light');
+    expect(resolveTheme(undefined, 'light')).toBe('light');
+    // An explicit "auto" on the client is its own choice, too.
+    expect(resolveTheme('dark', 'auto')).toBe('auto');
+  });
+
+  test('unknown values count as not set', () => {
+    expect(resolveTheme('blue' as never, 'x' as never)).toBe('auto');
+    expect(isTheme('light') && isTheme('dark') && isTheme('auto')).toBe(true);
+    expect(isTheme('')).toBe(false);
+  });
+});
+
+test('applyTheme sets data-theme on the root element', () => {
+  const attrs: Record<string, string> = {};
+  const root = { setAttribute: (k: string, v: string) => (attrs[k] = v) } as unknown as HTMLElement;
+  applyTheme('dark', root);
+  expect(attrs['data-theme']).toBe('dark');
+  applyTheme('auto', root);
+  expect(attrs['data-theme']).toBe('auto');
+});
+
+// --- token contrast (WCAG 2.x) ------------------------------------------------
+
+/** The custom properties of the first rule whose selector list matches. */
+function block(css: string, selector: RegExp): Record<string, string> {
+  const m = selector.exec(css);
+  if (!m) throw new Error(`no rule ${selector}`);
+  const body = css.slice(m.index + m[0].length, css.indexOf('}', m.index));
+  const out: Record<string, string> = {};
+  for (const d of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) out[d[1]] = d[2].trim();
+  return out;
+}
+
+function luminance(hex: string): number {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!m) throw new Error(`not a #rrggbb colour: ${hex}`);
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const c = parseInt(m[1].slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+// Read from disk: Vitest does not hand CSS imports (not even ?raw) to tests.
+const tokens = readFileSync(new URL('./tokens.css', import.meta.url), 'utf8');
+
+const light = block(tokens, /:root\s*\{/);
+const dark = block(tokens, /:root\[data-theme='dark'\]\s*\{/);
+const darkAuto = block(tokens, /:root\[data-theme='auto'\],\s*:root:not\(\[data-theme\]\)\s*\{/);
+
+const pairs: [string, string][] = [
+  ['--color-text', '--color-bg'],
+  ['--color-text', '--color-surface'],
+  ['--color-text', '--color-surface-raised'],
+  ['--color-text-muted', '--color-bg'],
+  ['--color-text-muted', '--color-surface'],
+  ['--color-text-muted', '--color-surface-raised'],
+  ['--color-on-text', '--color-on'],
+  ['--color-accent-text', '--color-accent']
+];
+
+describe.each([
+  ['light', light],
+  ['dark', dark]
+])('%s theme', (_, theme) => {
+  test.each(pairs)('%s on %s meets WCAG AA (4.5:1)', (fg, bg) => {
+    expect(contrast(theme[fg], theme[bg])).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test.each(['--color-warn', '--color-problem', '--color-accent'])('%s as text on surface meets AA', (fg) => {
+    expect(contrast(theme[fg], theme['--color-surface'])).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+test('"auto" in a dark system uses exactly the dark colours', () => {
+  expect(darkAuto).toEqual(dark);
+  expect(Object.keys(dark).length).toBeGreaterThan(10);
+});
+
+test('every binding token is defined', () => {
+  const names = [
+    ...['bg', 'surface', 'surface-raised', 'text', 'text-muted', 'accent', 'accent-text', 'on', 'on-text'].map(
+      (n) => `--color-${n}`
+    ),
+    ...['warn', 'problem', 'border', 'focus'].map((n) => `--color-${n}`),
+    ...[1, 2, 3, 4, 5, 6].map((n) => `--space-${n}`),
+    ...['s', 'm', 'l'].map((n) => `--radius-${n}`),
+    '--shadow-1',
+    '--shadow-2',
+    ...['s', 'm', 'l', 'xl'].map((n) => `--font-size-${n}`),
+    '--tile-row',
+    '--tile-gap'
+  ];
+  for (const n of names) expect(light[n], n).toBeTruthy();
+});

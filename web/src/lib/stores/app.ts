@@ -3,6 +3,7 @@ import { request } from '../api';
 import type { FormFactor, FormFactorOverride } from '../formfactor';
 import { loadNavigation, type Navigation } from '../nav';
 import { loadPluginUIs, type PluginUI } from '../plugins';
+import type { Theme } from '../theme/theme';
 import type { User } from './session';
 
 /** clientView of internal/api/client_handlers.go. */
@@ -11,6 +12,8 @@ export interface Client {
   name: string;
   user_agent: string;
   form_factor_override: FormFactorOverride;
+  /** The client's own colour scheme; null inherits the user's. */
+  theme: Theme | null;
   created_at: string;
   last_seen_at: string;
   revoked: boolean;
@@ -20,6 +23,10 @@ export interface Client {
 /** GET /me: the user and, for sessions, the current client. */
 export interface Me extends User {
   client?: Client;
+  /** The colour scheme in effect (client -> user -> auto). */
+  theme: Theme;
+  /** The user's own colour scheme; null = not set. */
+  user_theme: Theme | null;
 }
 
 export interface AppData {

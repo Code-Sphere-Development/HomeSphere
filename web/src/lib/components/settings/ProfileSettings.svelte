@@ -4,9 +4,11 @@
   import { setLocale, t } from '$lib/i18n';
   import { app, reloadMe } from '$lib/stores/app';
   import { refresh } from '$lib/stores/session';
+  import { THEMES, type Theme } from '$lib/theme/theme';
 
   let displayName = $state($app.me?.display_name ?? '');
   let lang = $state($app.me?.locale === 'en' ? 'en' : 'de');
+  let theme = $state<Theme>($app.me?.user_theme ?? 'auto');
   let busy = $state(false);
   let error = $state('');
   let saved = $state(false);
@@ -17,7 +19,7 @@
     error = '';
     saved = false;
     try {
-      await request('PATCH', '/me', { display_name: displayName.trim(), locale: lang });
+      await request('PATCH', '/me', { display_name: displayName.trim(), locale: lang, theme });
       setLocale(lang);
       await Promise.all([reloadMe(), refresh()]);
       saved = true;
@@ -40,6 +42,12 @@
     <select bind:value={lang}>
       <option value="de">Deutsch</option>
       <option value="en">English</option>
+    </select>
+  </label>
+  <label class="field">
+    <span>{t('settings.theme')}</span>
+    <select bind:value={theme}>
+      {#each THEMES as th (th)}<option value={th}>{t(`settings.theme_${th}`)}</option>{/each}
     </select>
   </label>
   {#if error}<p class="error" role="alert">{error}</p>{/if}

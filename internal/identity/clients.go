@@ -28,29 +28,32 @@ const maxClientNameLen = 100
 
 // Client is an Endgerät: a browser or app a user signs in from. Its ID is
 // kept in the sh_client cookie. FormFactorOverride is "" when the form
-// factor is detected from the screen width. A revoked client has no
+// factor is detected from the screen width; Theme is "" when the client
+// inherits the user's colour scheme. A revoked client has no
 // sessions and is never reused for a login.
 type Client struct {
 	ID, UserID, Name, UserAgent string
 	FormFactorOverride          string
+	Theme                       string
 	CreatedAt, LastSeenAt       time.Time
 	Revoked                     bool
 }
 
 // ClientPatch changes a client; nil fields stay. FormFactorOverride ""
-// removes the override.
+// removes the override, Theme "" the client's own colour scheme.
 type ClientPatch struct {
 	Name               *string
 	FormFactorOverride *string
+	Theme              *string
 }
 
-const clientCols = `id, user_id, name, user_agent, COALESCE(form_factor_override, ''), created_at, last_seen_at, revoked`
+const clientCols = `id, user_id, name, user_agent, COALESCE(form_factor_override, ''), COALESCE(theme, ''), created_at, last_seen_at, revoked`
 
 func scanClient(r rowScanner) (Client, error) {
 	var c Client
 	var created, seen string
 	var revoked int
-	if err := r.Scan(&c.ID, &c.UserID, &c.Name, &c.UserAgent, &c.FormFactorOverride, &created, &seen, &revoked); err != nil {
+	if err := r.Scan(&c.ID, &c.UserID, &c.Name, &c.UserAgent, &c.FormFactorOverride, &c.Theme, &created, &seen, &revoked); err != nil {
 		return Client{}, err
 	}
 	c.CreatedAt, _ = store.ParseTime(created)
@@ -131,7 +134,8 @@ func (s *Service) ListClients(ctx context.Context, userID string) ([]Client, err
 	return out, rows.Err()
 }
 
-// UpdateClient renames a client of the user or sets its form factor.
+// UpdateClient renames a client of the user or sets its form factor or
+// colour scheme.
 // Clients of other users are ErrNotFound; invalid values ErrInvalidInput.
 func (s *Service) UpdateClient(ctx context.Context, userID, id string, p ClientPatch) error {
 	var name string
@@ -142,6 +146,9 @@ func (s *Service) UpdateClient(ctx context.Context, userID, id string, p ClientP
 		}
 	}
 	if p.FormFactorOverride != nil && *p.FormFactorOverride != "" && !ValidFormFactor(*p.FormFactorOverride) {
+		return ErrInvalidInput
+	}
+	if p.Theme != nil && *p.Theme != "" && !ValidTheme(*p.Theme) {
 		return ErrInvalidInput
 	}
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
@@ -156,6 +163,11 @@ func (s *Service) UpdateClient(ctx context.Context, userID, id string, p ClientP
 		if p.FormFactorOverride != nil {
 			if _, err := tx.ExecContext(ctx, `UPDATE clients SET form_factor_override = NULLIF(?, '') WHERE id = ?`,
 				*p.FormFactorOverride, id); err != nil {
+				return err
+			}
+		}
+		if p.Theme != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE clients SET theme = NULLIF(?, '') WHERE id = ?`, *p.Theme, id); err != nil {
 				return err
 			}
 		}
@@ -188,7 +200,7 @@ func (s *Service) RevokeClient(ctx context.Context, userID, id string) error {
 }
 
 // CopyClientSettings copies the per-client settings (form factor override,
-// navigation and start dashboard) from one client of the user to another,
+// colour scheme, navigation and start dashboard) from one client of the user to another,
 // replacing the target's. Name and identity stay.
 func (s *Service) CopyClientSettings(ctx context.Context, userID, fromID, toID string) error {
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
@@ -199,8 +211,8 @@ func (s *Service) CopyClientSettings(ctx context.Context, userID, fromID, toID s
 		if _, err := s.ownClient(ctx, tx, userID, toID); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE clients SET form_factor_override = NULLIF(?, '') WHERE id = ?`,
-			from.FormFactorOverride, toID); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE clients SET form_factor_override = NULLIF(?, ''), theme = NULLIF(?, '') WHERE id = ?`,
+			from.FormFactorOverride, from.Theme, toID); err != nil {
 			return err
 		}
 		if fromID == toID {
