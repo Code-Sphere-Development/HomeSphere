@@ -247,3 +247,11 @@ func TestManifestDevicesRequiresBuiltin(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// "helpers" is the core's own device source: no plugin may claim it.
+func TestHelpersPluginIDReserved(t *testing.T) {
+	_, err := LoadManifest(writePluginDir(t, strings.Replace(exampleManifest, "id: simulator", "id: helpers", 1)))
+	if err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("want reserved-id error, got %v", err)
+	}
+}

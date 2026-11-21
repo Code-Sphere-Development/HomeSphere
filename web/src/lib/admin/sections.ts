@@ -8,6 +8,7 @@ export const ADMIN_SECTIONS = [
   { href: '/admin/merge', label: 'admin.merge.title' },
   { href: '/admin/groups', label: 'admin.groups.title' },
   { href: '/admin/dashboards', label: 'admin.dashboards.title' },
+  { href: '/admin/helpers', label: 'admin.helpers.title' },
   { href: '/admin/plugins', label: 'admin.plugins.title' },
   { href: '/admin/widgets', label: 'admin.widgets.title' },
   { href: '/admin/mqtt', label: 'admin.mqtt.title' },

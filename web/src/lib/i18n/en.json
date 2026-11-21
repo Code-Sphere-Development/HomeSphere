@@ -789,6 +789,11 @@
           "accept": "Suggestion accepted",
           "reject": "Suggestion rejected"
         },
+        "mode": {
+          "create": "Mode created",
+          "update": "Mode changed",
+          "delete": "Mode deleted"
+        },
         "mqtt": {
           "account": {
             "create": "MQTT account created",
@@ -923,6 +928,25 @@
         "dashboard": "Dashboard",
         "plugin": "Plugin"
       }
+    },
+    "helpers": {
+      "title": "Helpers",
+      "intro": "Modes are virtual devices of the core: a switch (on/off) or a choice. The normal rights decide who may switch a mode; dashboards, history and automations treat it like any device. Values survive a restart.",
+      "modes": "Modes",
+      "create": "Create mode",
+      "edit": "Edit mode",
+      "name": "Name",
+      "kind": "Kind",
+      "kind_switch": "Switch (on/off)",
+      "kind_select": "Choice",
+      "options": "Options",
+      "options_hint": "One option per line, at least two.",
+      "initial": "Initial value",
+      "value": "Value",
+      "on": "on",
+      "off": "off",
+      "none": "No modes yet.",
+      "confirm_delete": "The mode \"{name}\" and its device will be deleted. Automations using it will report a missing reference."
     },
     "mqtt": {
       "title": "MQTT broker",

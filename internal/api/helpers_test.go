@@ -22,6 +22,7 @@ import (
 	"smarthome/internal/events"
 	"smarthome/internal/hardware"
 	"smarthome/internal/health"
+	"smarthome/internal/helpers"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/mqtt"
@@ -79,6 +80,8 @@ type env struct {
 	hardware *hardware.Detector
 	// mqtt is the broker behind the MQTT endpoints (not started).
 	mqtt *mqtt.Broker
+	// helpers is the helpers service behind the mode endpoints.
+	helpers *helpers.Service
 	// restarts counts Deps.Restart calls.
 	restarts atomic.Int32
 	// widgets is the widget package store (in layout.Widgets()).
@@ -187,7 +190,8 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	e := &env{t: t, db: db, mqtt: mq, widgets: ws, hardware: hw, ids: ids, settings: st, audit: al, rateClock: rl,
 		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
 		dispatched: disp, health: hs, healthClock: hc, layout: layout, backup: bk}
-	deps := Deps{Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
+	e.helpers = helpers.New(db, reg, bus)
+	deps := Deps{Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
 		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }}

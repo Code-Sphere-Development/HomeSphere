@@ -139,6 +139,8 @@ type Deps struct {
 	Backup BackupService
 	// MQTT serves the MQTT account and status endpoints (404 without it).
 	MQTT MQTTBroker
+	// Helpers serves the mode endpoints (404 without it).
+	Helpers HelperService
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
 	// Streams serves camera live video (GET /capabilities/{id}/stream;
@@ -365,6 +367,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	}
 	if s.deps.MQTT != nil {
 		s.mqttRoutes(r)
+	}
+	if s.deps.Helpers != nil {
+		s.helperRoutes(r)
 	}
 	if s.deps.Hardware != nil {
 		s.hardwareRoutes(r)
