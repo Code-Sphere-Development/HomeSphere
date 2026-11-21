@@ -22,7 +22,7 @@ class MatterPlugin implements Handler {
     const bridge = new Bridge(client, store);
     this.bridge = bridge;
     this.actions = new Actions(() => this.controller, bridge, ctx.signal);
-    const controller = await MatterController.create(fabricLabel, bridge);
+    const controller = await MatterController.create(fabricLabel, bridge, (level, msg) => client.log(level, msg));
     this.controller = controller;
     bridge.attach(controller); // before going online: the first reports must find the bridge ready
     try {

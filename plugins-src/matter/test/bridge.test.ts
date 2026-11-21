@@ -228,3 +228,87 @@ describe("Bridge", () => {
     expect(rep.devices).toHaveLength(1);
   });
 });
+
+describe("Bridge connect grace (no false mass outage at start)", () => {
+  function startDisconnected(graceMs = 1000) {
+    vi.useFakeTimers();
+    const rep = new FakeReporter();
+    const ctrl = new FakeController();
+    ctrl.connected = false; // still connecting right after the start
+    const bridge = new Bridge(rep, new FakeStore(), graceMs);
+    bridge.attach(ctrl);
+    return { rep, ctrl, bridge };
+  }
+
+  test("a node not connected yet is unknown until the grace is over, then no_response", () => {
+    const { rep } = startDisconnected();
+    expect(rep.states.map((s) => s.avail)).toEqual(["unknown", "unknown"]);
+    rep.states = [];
+    vi.advanceTimersByTime(1000);
+    expect(rep.states).toEqual([
+      { id: "5/1/light", avail: "unavailable", reason: "no_response", reported: undefined },
+      { id: "5/2/button", avail: "unavailable", reason: "no_response", reported: undefined },
+    ]);
+  });
+
+  test("a node that connects within the grace is available and stays so after it", () => {
+    const { rep, ctrl, bridge } = startDisconnected();
+    bridge.connectionChanged("5", false); // a failed first attempt: still unknown
+    expect(rep.states.every((s) => s.avail === "unknown")).toBe(true);
+    ctrl.connected = true;
+    bridge.connectionChanged("5", true);
+    rep.states = [];
+    vi.advanceTimersByTime(1000);
+    expect(rep.states).toEqual([]);
+    // Lost later: unavailable at once.
+    ctrl.connected = false;
+    bridge.connectionChanged("5", false);
+    expect(rep.states.map((s) => [s.avail, s.reason])).toEqual([
+      ["unavailable", "no_response"],
+      ["unavailable", "no_response"],
+    ]);
+  });
+
+  test("a lost subscription within the grace is unavailable at once", () => {
+    const { rep, ctrl, bridge } = setup();
+    rep.states = [];
+    ctrl.connected = false;
+    bridge.connectionChanged("5", false);
+    expect(rep.states.map((s) => s.avail)).toEqual(["unavailable", "unavailable"]);
+  });
+});
+
+describe("Bridge bridged devices", () => {
+  function bridged(reachable: boolean): NodeSnapshot {
+    return {
+      nodeId: "5",
+      basic: { productName: "Bridge", serialNumber: "B5" },
+      endpoints: [
+        { number: 1, deviceTypes: [0x000e], clusters: { descriptor: { partsList: [2] } } },
+        {
+          number: 2,
+          deviceTypes: [DeviceType.DoorLock],
+          clusters: { bridgedDeviceBasicInformation: { reachable }, doorLock: { lockState: 1 } },
+        },
+      ],
+    };
+  }
+
+  test("an unreachable bridged lock is unavailable, not locked", () => {
+    vi.useFakeTimers();
+    const rep = new FakeReporter();
+    const ctrl = new FakeController();
+    ctrl.snap = bridged(true);
+    const bridge = new Bridge(rep, new FakeStore());
+    bridge.attach(ctrl);
+    const lock = rep.states.find((s) => s.id.endsWith("/lock"));
+    expect(lock).toMatchObject({ avail: "available", reported: { locked: true } });
+    rep.states = [];
+    ctrl.snap = bridged(false);
+    bridge.attributesChanged("5", 2);
+    vi.runOnlyPendingTimers();
+    expect(rep.states.filter((s) => s.id.endsWith("/lock"))).toEqual([
+      { id: lock!.id, avail: "unavailable", reason: "no_response", reported: undefined },
+    ]);
+  });
+});
