@@ -157,23 +157,28 @@ func (h *Host) mqttAccess(p *plugin, cfg []byte) (*pluginpb.MqttAccess, func()) 
 			Message: "MQTT broker is not running (disabled or failed to start); the plugin gets no MQTT access"})
 		return nil, none
 	}
-	user, pass, revoke := b.IssueSessionAccount(p.man.ID, mqttTopics(p.man, cfg))
+	user, pass, revoke := b.IssueSessionAccount(p.man.ID, h.mqttTopics(p.man, cfg))
 	return &pluginpb.MqttAccess{Url: b.LocalURL(), Username: user, Password: pass}, revoke
 }
 
 // mqttTopics are the topic prefixes of a plugin's broker account: the
 // manifest's mqtt_topics, the first replaced by the config key base_topic.
-func mqttTopics(m Manifest, cfg []byte) []string {
+// The override only applies if the manifest declares topics and the value
+// is a valid prefix; otherwise the default stays and a warning is logged.
+func (h *Host) mqttTopics(m Manifest, cfg []byte) []string {
 	topics := slices.Clone(m.MQTTTopics)
 	var c struct {
 		BaseTopic string `json:"base_topic"`
 	}
-	if json.Unmarshal(cfg, &c) == nil && c.BaseTopic != "" {
-		if len(topics) == 0 {
-			return []string{c.BaseTopic}
-		}
-		topics[0] = c.BaseTopic
+	if len(topics) == 0 || json.Unmarshal(cfg, &c) != nil || c.BaseTopic == "" {
+		return topics
 	}
+	if !validTopicPrefix(c.BaseTopic) {
+		h.pluginLog(m.ID, &pluginpb.Log{Level: "warn",
+			Message: fmt.Sprintf("config base_topic %q is not a valid topic prefix; using %q", c.BaseTopic, topics[0])})
+		return topics
+	}
+	topics[0] = c.BaseTopic
 	return topics
 }
 

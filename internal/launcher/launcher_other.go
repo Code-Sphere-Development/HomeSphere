@@ -25,6 +25,7 @@ func (p *platform) spawn(Config, string, Target) (*exec.Cmd, error) { return nil
 
 // ForkConfig describes the launcher process serve starts.
 type ForkConfig struct {
+	Node             string
 	Executable       string
 	DataDir          string
 	PluginDirs       []string

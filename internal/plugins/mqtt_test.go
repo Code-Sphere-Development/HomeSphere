@@ -1,10 +1,13 @@
 package plugins
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -101,19 +104,61 @@ func TestSessionWithoutNeedGetsNoMQTT(t *testing.T) {
 }
 
 func TestMQTTTopicsBaseTopicOverridesFirst(t *testing.T) {
+	h := NewHost(HostConfig{}, nil, nil, nil, nil)
 	m := Manifest{MQTTTopics: []string{"zigbee2mqtt", "other"}}
+	def := []string{"zigbee2mqtt", "other"}
 	for cfg, want := range map[string][]string{
-		`{}`:                   {"zigbee2mqtt", "other"},
-		`{"base_topic":"z2m"}`: {"z2m", "other"},
-		`{"base_topic":""}`:    {"zigbee2mqtt", "other"},
-		`{"base_topic":5}`:     {"zigbee2mqtt", "other"},
-		`not json`:             {"zigbee2mqtt", "other"},
+		`{}`:                    def,
+		`{"base_topic":"z2m"}`:  {"z2m", "other"},
+		`{"base_topic":""}`:     def,
+		`{"base_topic":5}`:      def,
+		`not json`:              def,
+		`{"base_topic":"#"}`:    def,
+		`{"base_topic":"a/+"}`:  def,
+		`{"base_topic":"$SYS"}`: def,
+		`{"base_topic":"/a"}`:   def,
+		`{"base_topic":"a/"}`:   def,
 	} {
-		if got := mqttTopics(m, []byte(cfg)); !slices.Equal(got, want) {
+		if got := h.mqttTopics(m, []byte(cfg)); !slices.Equal(got, want) {
 			t.Errorf("%s: %v, want %v", cfg, got, want)
 		}
 	}
-	if got := mqttTopics(Manifest{}, []byte(`{"base_topic":"z2m"}`)); !slices.Equal(got, []string{"z2m"}) {
+	// Without manifest topics there is nothing to override.
+	if got := h.mqttTopics(Manifest{}, []byte(`{"base_topic":"z2m"}`)); len(got) != 0 {
 		t.Errorf("no manifest topics: %v", got)
 	}
+}
+
+// With isolation on the core does not look for node; the launcher does.
+func TestNodeRuntimeResolvedByCoreOnlyForExecLauncher(t *testing.T) {
+	t.Setenv("PATH", "")
+	t.Setenv("SMARTHOME_NODE", "")
+	e := newEnv(t, fakeSpec{id: "nodep", builtin: true, extra: "runtime: node\n"})
+	e.start(t)
+	waitFor(t, "failed launch", func() bool { return e.status(t, "nodep").LastError != "" })
+	if s := e.status(t, "nodep"); !strings.Contains(s.LastError, "node not found") {
+		t.Fatalf("direct launcher: %q", s.LastError)
+	}
+
+	iso := &isolatedStub{}
+	e2 := newEnvWithLauncher(t, func(string) Launcher { return iso }, fakeSpec{id: "nodep", builtin: true, extra: "runtime: node\n"})
+	e2.start(t)
+	waitFor(t, "launcher asked", func() bool { return iso.started() })
+	if strings.Contains(e2.status(t, "nodep").LastError, "node not found") {
+		t.Fatal("core resolved node although the launcher isolates")
+	}
+}
+
+type isolatedStub struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (s *isolatedStub) Isolated() bool { return true }
+func (s *isolatedStub) started() bool  { s.mu.Lock(); defer s.mu.Unlock(); return s.n > 0 }
+func (s *isolatedStub) Start(context.Context, LaunchSpec) (Process, error) {
+	s.mu.Lock()
+	s.n++
+	s.mu.Unlock()
+	return nil, errors.New("stub: not started")
 }

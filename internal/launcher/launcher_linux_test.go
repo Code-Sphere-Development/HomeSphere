@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const testCoreUID = 10000
@@ -628,5 +630,55 @@ func mkdir(t *testing.T, p string) {
 	t.Helper()
 	if err := os.MkdirAll(p, 0o700); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSerialGroupsCharDeviceOnly: only character devices count, with their
+// group; the root group never.
+func TestSerialGroupsCharDeviceOnly(t *testing.T) {
+	needRoot(t)
+	dir := t.TempDir()
+	mk := func(name string, mode uint32, gid int) {
+		path := filepath.Join(dir, name+"-dev")
+		if mode == syscall.S_IFCHR {
+			if err := syscall.Mknod(path, mode|0o660, int(unix.Mkdev(1, 3))); err != nil {
+				t.Skipf("mknod: %v", err)
+			}
+		} else if err := os.WriteFile(path, nil, 0o660); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(path, 0, gid); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("chr", syscall.S_IFCHR, 20456)
+	mk("reg", syscall.S_IFREG, 20457)
+	mk("rootchr", syscall.S_IFCHR, 0)
+	got := serialGroups(dir)
+	if !slices.Contains(got, 20456) || slices.Contains(got, 20457) || slices.Contains(got, 0) {
+		t.Fatalf("serialGroups = %v", got)
+	}
+}
+
+// TestForkPassesNode: serve hands the node path to the launcher as a flag.
+func TestForkPassesNode(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "args")
+	exe := filepath.Join(dir, "fake")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\necho \"$@\" > "+out+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	conn, cmd, err := Fork(ForkConfig{Executable: exe, DataDir: dir, PluginDirs: []string{"/p"}, CoreUID: 1, CoreGID: 1, Node: "/opt/node/bin/node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	_ = cmd.Wait()
+	raw, err := os.ReadFile(out)
+	if err != nil || !strings.Contains(string(raw), "--plugin-dir /p --node /opt/node/bin/node") {
+		t.Fatalf("args = %q, %v", raw, err)
 	}
 }
