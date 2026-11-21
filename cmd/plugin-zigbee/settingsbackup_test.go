@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"smarthome/internal/testkit/fakez2m"
 )
 
 type backupAnswer struct {
@@ -329,5 +331,121 @@ func TestRunPeriodic(t *testing.T) {
 	case <-done:
 	case <-time.After(smallWait):
 		t.Fatal("runPeriodic did not stop")
+	}
+}
+
+// startBackupHandler runs the plugin with a stored backup (one entry) for
+// ieee and the given level, restore mode and join timeout.
+func startBackupHandler(t *testing.T, fixture, ieee, level, mode string, joinTimeout time.Duration, pending bool) (*handler, *fakez2m.Fake) {
+	t.Helper()
+	br := startTestBroker(t)
+	fake := startFake(t, br, fixture)
+	dir := t.TempDir()
+	f := backupFile{IEEE: ieee, PendingRestore: pending, History: []backupEntry{{At: "2026-01-01T00:00:00.000Z", Values: map[string]any{"presence_sensitivity": "high"}}}}
+	if err := writeJSONFile(filepath.Join(dir, "settings", ieee+".json"), f); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := json.Marshal(map[string]any{"mode": "external", "level": level, "mqtt_url": br.url,
+		"mqtt_username": br.user, "mqtt_password": br.pass, "restore_settings": mode})
+	h := &handler{dataDir: dir, joinTimeout: joinTimeout}
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := h.start(ctx, &recSink{}, nil, cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); h.stop() })
+	waitFor(t, "devices", smallWait, func() bool { return len(h.b.snapshotDevices()) >= 1 })
+	return h, fake
+}
+
+func TestFailedInterviewKeepsRestoreDue(t *testing.T) {
+	h, fake := startBackupHandler(t, "aqara_fp300", fp300IEEE, levelManage, "auto", 0, false)
+	id := map[string]any{"friendly_name": fp300Name, "ieee_address": "0x" + fp300IEEE}
+	fake.Event("device_joined", id)
+	fake.Event("device_interview", map[string]any{"friendly_name": fp300Name, "ieee_address": "0x" + fp300IEEE, "status": "failed"})
+	waitFor(t, "pending", smallWait, func() bool { return getBackups(t, h, fp300IEEE).Pending })
+	if h.backups.holding(fp300IEEE) != true || h.backups.joined[fp300IEEE] != 0 {
+		t.Errorf("joined = %v", h.backups.joined)
+	}
+	fake.Report(fp300Name, map[string]any{"presence_sensitivity": "low"})
+	waitFor(t, "state", smallWait, func() bool { d, _ := h.device(fp300IEEE); return d.raw["presence_sensitivity"] == "low" })
+	h.snapshotAll()
+	if a := getBackups(t, h, fp300IEEE); len(a.History) != 1 {
+		t.Errorf("defaults became a snapshot: %+v", a.History)
+	}
+	if n := len(requestsOf(fake, fp300Name+"/set")); n != 0 {
+		t.Errorf("%d sets after a failed interview", n)
+	}
+	// A later successful interview applies the restore that was due.
+	fake.Event("device_interview", map[string]any{"friendly_name": fp300Name, "ieee_address": "0x" + fp300IEEE, "status": "successful"})
+	waitFor(t, "the restore", smallWait, func() bool { return len(requestsOf(fake, fp300Name+"/set")) == 1 })
+	waitFor(t, "cleared", smallWait, func() bool { a := getBackups(t, h, fp300IEEE); return !a.Pending && a.Last != nil })
+	// Snapshots work again (the echo reports "high", equal to the stored entry; a new value is stored).
+	fake.Report(fp300Name, map[string]any{"presence_sensitivity": "medium"})
+	waitFor(t, "state", smallWait, func() bool { d, _ := h.device(fp300IEEE); return d.raw["presence_sensitivity"] == "medium" })
+	h.snapshotAll()
+	if a := getBackups(t, h, fp300IEEE); len(a.History) != 2 {
+		t.Errorf("snapshots still held: %+v", a.History)
+	}
+}
+
+func TestInterviewTimeoutReleasesHold(t *testing.T) {
+	h, fake := startBackupHandler(t, "aqara_fp300", fp300IEEE, levelManage, "auto", 150*time.Millisecond, false)
+	fake.Event("device_joined", map[string]any{"friendly_name": fp300Name, "ieee_address": "0x" + fp300IEEE})
+	waitFor(t, "held", smallWait, func() bool {
+		h.backups.mu.Lock()
+		defer h.backups.mu.Unlock()
+		return h.backups.joined[fp300IEEE] != 0
+	})
+	waitFor(t, "pending after the timeout", smallWait, func() bool { return getBackups(t, h, fp300IEEE).Pending })
+	h.backups.mu.Lock()
+	n := len(h.backups.joined)
+	h.backups.mu.Unlock()
+	if n != 0 {
+		t.Errorf("join entry stays: %d", n)
+	}
+}
+
+func TestAutoRestoreBelowManageMarksPending(t *testing.T) {
+	h, fake := startBackupHandler(t, "aqara_fp300", fp300IEEE, levelControl, "auto", 0, false)
+	rejoin(fake)
+	waitFor(t, "pending", smallWait, func() bool { return getBackups(t, h, fp300IEEE).Pending })
+	fake.Report(fp300Name, map[string]any{"presence_sensitivity": "low"})
+	waitFor(t, "state", smallWait, func() bool { d, _ := h.device(fp300IEEE); return d.raw["presence_sensitivity"] == "low" })
+	h.snapshotAll()
+	if a := getBackups(t, h, fp300IEEE); len(a.History) != 1 {
+		t.Errorf("defaults became a snapshot: %+v", a.History)
+	}
+	if rs := requestsOf(fake, fp300Name+"/set"); len(rs) != 0 {
+		t.Errorf("written at level control: %v", rs)
+	}
+}
+
+func TestRestoreNotAttemptedStaysPending(t *testing.T) {
+	// A device without exposes: nothing can be written.
+	h, fake := startBackupHandler(t, "unsupported_device", unsuppIEEE, levelManage, "auto", 0, true)
+	err := act(t, h, "restore_settings", map[string]any{"ieee": unsuppIEEE}, nil)
+	if errCode(err) != "not_attempted" {
+		t.Fatalf("restore: %v", err)
+	}
+	a := getBackups(t, h, unsuppIEEE)
+	if !a.Pending || a.Last == nil || a.Last.NotAttempted == "" || len(a.Last.Restored) != 0 {
+		t.Errorf("after: %+v last %+v", a, a.Last)
+	}
+	if rs := requestsOf(fake, "unsupp"); len(rs) != 0 {
+		t.Errorf("sent %v", rs)
+	}
+
+	// A failing publish: also not attempted, pending stays.
+	h2, _ := startBackupHandler(t, "aqara_fp300", fp300IEEE, levelManage, "auto", 0, true)
+	h2.mu.Lock()
+	c := h2.conn
+	h2.mu.Unlock()
+	c.Close()
+	err = act(t, h2, "restore_settings", map[string]any{"ieee": fp300IEEE}, nil)
+	if errCode(err) != "not_attempted" {
+		t.Fatalf("restore with a closed connection: %v", err)
+	}
+	if a := getBackups(t, h2, fp300IEEE); !a.Pending || a.Last == nil || a.Last.NotAttempted == "" {
+		t.Errorf("after publish failure: %+v last %+v", a, a.Last)
 	}
 }

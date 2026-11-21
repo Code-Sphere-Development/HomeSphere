@@ -33,6 +33,7 @@ type handler struct {
 	// Settings backup (settingsbackup.go); zero durations mean the default.
 	backups     *backupStore
 	restoreWait time.Duration
+	joinTimeout time.Duration
 	snapFirst   time.Duration
 	snapEvery   time.Duration
 	// known says whether a joining IEEE has a settings backup (nil: none).
