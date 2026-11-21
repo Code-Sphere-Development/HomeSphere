@@ -28,8 +28,13 @@
         aria-label={props.host.t('controls.brightness')}
         aria-valuetext={brightness !== undefined ? `${brightness} %` : undefined}
         disabled={s.availability === 'unavailable'}
-        onchange={(e) =>
-          void props.host.command(b.cap.id, 'set_brightness', { value: Number(e.currentTarget.value) }).catch(() => {})}
+        onchange={(e) => {
+          const el = e.currentTarget;
+          // Cancelled, refused or failed: the slider goes back to the brightness the light reports.
+          props.host
+            .command(b.cap.id, 'set_brightness', { value: Number(el.value) })
+            .catch(() => (el.value = String(brightness ?? 0)));
+        }}
       />
     {/if}
   {/snippet}

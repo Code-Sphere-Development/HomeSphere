@@ -8,8 +8,9 @@ import type { StreamHandle, StreamStatus } from './contract';
  * fMP4 segments, which are fed into a MediaSource on the attached <video>.
  * Cameras that only deliver MJPEG answer the MSE request with an error;
  * the client then asks for MJPEG and shows the JPEG frames in the attached
- * <img>. A connection that fails or ends reports `failed`: the widget falls
- * back to snapshots.
+ * <img>. A connection that fails or ends, or shows no frame within
+ * FIRST_FRAME_TIMEOUT_MS, reports `failed`: the widget falls back to
+ * snapshots.
  */
 
 /** Codecs offered to go2rtc (those the browser plays are sent). */
@@ -18,6 +19,8 @@ const CODECS = ['avc1.640029', 'avc1.64002A', 'avc1.640033', 'hvc1.1.6.L153.B0',
 const KEEP_SECONDS = 10;
 /** Playback this far behind the newest frame jumps to the live edge. */
 const MAX_LAG_SECONDS = 2;
+/** A stream that shows no frame this long after opening counts as failed. */
+export const FIRST_FRAME_TIMEOUT_MS = 15_000;
 
 /** What openStream needs from the browser (injected in tests). */
 export interface StreamEnv {
@@ -49,6 +52,8 @@ export function openStream(url: string, env: StreamEnv): StreamHandle {
   let status: StreamStatus = 'connecting';
   const listeners = new Set<(s: StreamStatus) => void>();
   let video: HTMLVideoElement | null = null;
+  /** The video element the playback listeners are on. */
+  let boundVideo: HTMLVideoElement | null = null;
   let image: HTMLImageElement | null = null;
   let closed = false;
   let mode: 'mse' | 'mjpeg' | null = null;
@@ -68,8 +73,15 @@ export function openStream(url: string, env: StreamEnv): StreamHandle {
   const setStatus = (s: StreamStatus) => {
     if (status === s || status === 'closed') return;
     status = s;
+    if (s !== 'connecting') clearTimeout(firstFrameTimer);
     for (const l of listeners) l(s);
   };
+
+  // Connecting forever (go2rtc reachable, camera silent): give up and let
+  // the widget show snapshots.
+  const firstFrameTimer = setTimeout(() => {
+    if (status === 'connecting') fail();
+  }, FIRST_FRAME_TIMEOUT_MS);
 
   const ws = new env.WebSocket(url);
   ws.binaryType = 'arraybuffer';
@@ -133,10 +145,20 @@ export function openStream(url: string, env: StreamEnv): StreamHandle {
     if (mode === 'mse' && !closed) setStatus('video');
   };
 
+  function unbindVideo() {
+    boundVideo?.removeEventListener('loadeddata', onPlaying);
+    boundVideo?.removeEventListener('playing', onPlaying);
+    boundVideo = null;
+  }
+
   function bindVideo(v: HTMLVideoElement) {
     if (!msUrl) return;
+    if (boundVideo !== v) unbindVideo();
+    boundVideo = v;
     v.addEventListener('loadeddata', onPlaying);
     v.addEventListener('playing', onPlaying);
+    // iPhone (ManagedMediaSource) plays only with remote playback (AirPlay) off.
+    (v as HTMLVideoElement & { disableRemotePlayback?: boolean }).disableRemotePlayback = true;
     v.muted = true;
     v.playsInline = true;
     v.autoplay = true;
@@ -208,10 +230,10 @@ export function openStream(url: string, env: StreamEnv): StreamHandle {
 
   function cleanup() {
     closed = true;
+    clearTimeout(firstFrameTimer);
     ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
     if (ws.readyState === env.WebSocket.OPEN || ws.readyState === env.WebSocket.CONNECTING) ws.close();
-    video?.removeEventListener('loadeddata', onPlaying);
-    video?.removeEventListener('playing', onPlaying);
+    unbindVideo();
     if (video && msUrl) {
       video.removeAttribute('src');
       video.load?.();

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, test, vi } from 'vitest';
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { writable } from 'svelte/store';
 import { locale } from '$lib/i18n';
 import type { Capability, Device } from '$lib/devices';
@@ -8,6 +8,7 @@ import type { CapState as WsCapState } from '$lib/ws';
 import specs from './builtin-specs.json';
 import { registerBuiltins } from './builtin';
 import { describe as describeState, primaryAction } from './builtin/describe';
+import Light from './builtin/Light.svelte';
 import Tile from './builtin/Tile.svelte';
 import type { BoundCapability, WidgetProps } from './contract';
 import { boundCapabilities, createHost, type HostDeps } from './host';
@@ -124,6 +125,45 @@ test('host.subscribe reports new states of its capabilities only, and stops', ()
   off();
   states.set(new Map([['c1', ws('c1')]]));
   expect(cb).toHaveBeenCalledTimes(1);
+});
+
+test('host.dispose ends the subscriptions and streams opened through it', () => {
+  const c = cap();
+  const camCap = cap({ id: 'cam', type: 'camera', display_type: 'camera' });
+  const states = writable(new Map<string, WsCapState>());
+  const close = vi.fn();
+  const handle = { url: 'u', status: 'connecting' as const, attach: () => {}, onStatus: () => () => {}, close };
+  const host = createHost(
+    [
+      { cap: c, device: device('d1', [c]) },
+      { cap: camCap, device: device('d2', [camCap]) }
+    ],
+    deps({ states, state: () => c.state, openStream: () => handle })
+  );
+  const cb = vi.fn();
+  host.subscribe(['c1'], cb);
+  host.stream('cam');
+  host.dispose();
+  expect(close).toHaveBeenCalledTimes(1);
+  states.set(new Map([['c1', { capability_id: 'c1', device_id: 'd1', availability: 'available', reported: {}, desired: null, pending: false }]]));
+  expect(cb).not.toHaveBeenCalled();
+});
+
+test('Light: the brightness slider snaps back when the command is cancelled, refused or failed', async () => {
+  for (const outcome of ['cancelled', 'refused', 'failed'] as const) {
+    const c = cap({ type: 'light', display_type: 'light', reported: { on: true, brightness: 40 }, commands: ['turn_on', 'turn_off', 'set_brightness'] });
+    const bound: BoundCapability[] = [{ cap: c, device: device('d1', [c]) }];
+    const run = vi.fn(async () => outcome);
+    const host = createHost(bound, deps({ state: () => c.state, run }));
+    const { unmount } = render(Light, { config: {}, bound, size: { w: 2, h: 2 }, formFactor: 'phone', readOnly: false, host });
+    const slider = screen.getByRole('slider') as HTMLInputElement;
+    expect(slider.value).toBe('40');
+    slider.value = '90';
+    await fireEvent.change(slider);
+    expect(run).toHaveBeenCalledWith('c1', 'set_brightness', { value: 90 });
+    await waitFor(() => expect(slider.value).toBe('40'));
+    unmount();
+  }
 });
 
 test('bound capabilities come only from what the viewer may see', () => {

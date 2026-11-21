@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { currentState } from '$lib/devices';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
   import { appIcons } from '$lib/icons';
   import type { WidgetV2 } from '$lib/layout';
-  import type { BoundCapability, WidgetHost } from '$lib/widgets/contract';
+  import type { BoundCapability } from '$lib/widgets/contract';
   import CustomWidget from '$lib/widgets/CustomWidget.svelte';
   import { createHost } from '$lib/widgets/host';
   import type { RegisteredWidget } from '$lib/widgets/registry';
@@ -83,7 +83,19 @@
     run: (id: string, name: string, args: Record<string, unknown>) => flowFor(id).run(name, args),
     openDetails: (id: string) => onDetails(id, readOnly)
   };
-  const host: WidgetHost = $derived(createHost(bound, deps));
+  // The host only changes with the capabilities it guards (ids, levels,
+  // types): reloading the devices gives new `bound` objects, which must not
+  // restart what a widget runs through the host (camera stream, history).
+  const hostKey = $derived(bound.map((b) => `${b.cap.id}:${b.cap.level}:${b.cap.type}`).join('|'));
+  const host = $derived.by(() => {
+    void hostKey;
+    return untrack(() => createHost(bound, deps));
+  });
+  // What a replaced or removed host left open (subscriptions, streams) ends with it.
+  $effect(() => {
+    const h = host;
+    return () => h.dispose();
+  });
 
   const config = $derived(
     widget.config && typeof widget.config === 'object' && !Array.isArray(widget.config)

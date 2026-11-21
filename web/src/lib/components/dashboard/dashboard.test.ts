@@ -178,3 +178,58 @@ test('DetailsOverlay: focus moves in, Tab stays inside, Escape closes', async ()
   await fireEvent.keyDown(dialog, { key: 'Escape' });
   expect(onclose).toHaveBeenCalledTimes(1);
 });
+
+test('reloaded devices (new objects, same capabilities) neither reopen the camera stream nor refetch the history', async () => {
+  const sockets: { url: string; closed: boolean }[] = [];
+  class FakeWS {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    readyState = 0;
+    binaryType = '';
+    onopen = null;
+    onmessage = null;
+    onerror = null;
+    onclose = null;
+    rec: { url: string; closed: boolean };
+    constructor(url: string) {
+      this.rec = { url, closed: false };
+      sockets.push(this.rec);
+    }
+    send() {}
+    close() {
+      this.rec.closed = true;
+    }
+  }
+  vi.stubGlobal('WebSocket', FakeWS);
+  vi.stubGlobal('IntersectionObserver', undefined); // the tile counts as on screen
+  fetchMock.mockImplementation(
+    async () => new Response(JSON.stringify({ points: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  );
+  const devicesNow = () => [
+    dev(cap('cam', { type: 'camera', display_type: 'camera', level: 'view', commands: [], reported: {} })),
+    dev(cap('temp', { type: 'sensor', display_type: 'temperature', level: 'view', commands: [], reported: { value: 21 } }))
+  ];
+  const props = {
+    layout: layoutOf([
+      { id: 'c', type: 'camera', x: 0, y: 0, w: 4, h: 2, capability_id: 'cam' },
+      { id: 'g', type: 'graph', x: 0, y: 2, w: 4, h: 2, capability_id: 'temp' }
+    ]),
+    formFactor: 'phone' as const,
+    devices: devicesNow(),
+    dashboardId: 'dash'
+  };
+  const { rerender } = render(Grid, props);
+  const historyCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/history')).length;
+  await waitFor(() => expect(sockets.filter((s) => s.url.endsWith('/capabilities/cam/stream')).length).toBe(1));
+  await waitFor(() => expect(historyCalls()).toBe(1));
+
+  await rerender({ ...props, devices: devicesNow() });
+  await new Promise((r) => setTimeout(r, 20));
+  expect(sockets.length).toBe(1);
+  expect(sockets[0].closed).toBe(false);
+  expect(historyCalls()).toBe(1);
+
+  // Losing the right to the camera ends its stream (the host goes, and with it what it opened).
+  await rerender({ ...props, devices: devicesNow().slice(1) });
+  await waitFor(() => expect(sockets[0].closed).toBe(true));
+});

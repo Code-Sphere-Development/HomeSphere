@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { errorMessage } from '$lib/errors';
   import { t } from '$lib/i18n';
   import { EXIT_PRESS_MS, exitKiosk } from '$lib/kiosk';
@@ -16,6 +17,8 @@
     timer = setTimeout(() => (asking = true), EXIT_PRESS_MS);
   }
   const cancel = () => clearTimeout(timer);
+  // Leaving kiosk mode (or the page) while pressed: no dialog afterwards.
+  onDestroy(cancel);
 
   async function leave() {
     busy = true;
