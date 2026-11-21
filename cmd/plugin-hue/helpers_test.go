@@ -94,6 +94,7 @@ type fakeBridge struct {
 	puts        []putRec
 	linkPending int  // answers with error 101 this many more times
 	linkNever   bool // never hands out a key
+	stallPosts  bool // POST /api after the first one hangs until the client gives up
 	refuse      bool // the eventstream answers 503
 	posts       int
 	streams     int
@@ -114,8 +115,16 @@ func newFakeBridge(t testing.TB, certCN string) *fakeBridge {
 	})
 	mux.HandleFunc("/api", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		defer f.mu.Unlock()
 		f.posts++
+		if f.stallPosts && f.posts > 1 {
+			f.mu.Unlock()
+			// The body must be read for the server to notice the client
+			// giving up.
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+			return
+		}
+		defer f.mu.Unlock()
 		body, _ := io.ReadAll(r.Body)
 		if !strings.Contains(string(body), `"generateclientkey":true`) {
 			http.Error(w, "bad", 400)

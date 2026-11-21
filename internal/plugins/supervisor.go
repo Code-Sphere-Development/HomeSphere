@@ -153,6 +153,15 @@ func (h *Host) runOnce(ctx context.Context, p *plugin) (time.Duration, error) {
 			if h.readySession(id) != nil {
 				continue // an earlier session ended; the plugin reconnected
 			}
+			// A crashing plugin's session usually ends just before its
+			// process: report the exit, not the closed session.
+			grace := time.NewTimer(sessionExitGrace)
+			select {
+			case err := <-exited:
+				grace.Stop()
+				return h.now().Sub(readyAt), exitError(err)
+			case <-grace.C:
+			}
 			_ = proc.Kill()
 			<-exited
 			return h.now().Sub(readyAt), errors.New("plugin closed its session")
@@ -162,6 +171,10 @@ func (h *Host) runOnce(ctx context.Context, p *plugin) (time.Duration, error) {
 		}
 	}
 }
+
+// sessionExitGrace is how long the supervisor waits for the process to
+// exit after its session ended before it kills it.
+const sessionExitGrace = 200 * time.Millisecond
 
 // stopProcess asks the plugin to exit (Shutdown, then SIGTERM through the
 // launcher) and kills it after shutdownGrace.

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/secrets"
@@ -111,7 +112,8 @@ type Host struct {
 
 	mu      sync.Mutex
 	plugins map[string]*plugin
-	ctx     context.Context // set by Start; nil before
+	widgets dashboards.SpecMap // catalog of the enabled plugins' widgets; nil: to be built
+	ctx     context.Context    // set by Start; nil before
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup // supervisors
 }
@@ -204,6 +206,7 @@ func (h *Host) Start(ctx context.Context) error {
 			readyCh: make(chan struct{}, 1), endedCh: make(chan struct{}, 1)}
 		h.plugins[f.m.ID] = p
 	}
+	h.invalidateWidgetsLocked()
 	h.mu.Unlock()
 	for _, f := range all {
 		p := h.plugin(f.m.ID)
@@ -345,6 +348,7 @@ func (h *Host) setEnabled(ctx context.Context, id string, enabled bool) error {
 func (h *Host) applyEnabled(p *plugin, enabled bool) {
 	h.mu.Lock()
 	p.enabled = enabled
+	h.invalidateWidgetsLocked()
 	h.mu.Unlock()
 	if enabled {
 		if p.conflict != nil {
