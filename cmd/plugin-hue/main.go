@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"net"
@@ -26,6 +27,7 @@ type handler struct {
 	creds   *credentials // nil: not paired
 	client  *hueClient
 	stop    context.CancelFunc // of the runner
+	connErr string             // why the last connection attempt failed ("certificate_mismatch" or "")
 	dataDir string
 
 	pair pairJob
@@ -34,6 +36,9 @@ type handler struct {
 	browse                  func(ctx context.Context) ([]discovered, error)
 	pairTimeout, pairPeriod time.Duration
 	runMin, runMax, runIdle time.Duration
+	offlineGrace            time.Duration
+	// verifyHost checks that a relocated host presents the pinned key.
+	verifyHost func(ctx context.Context, host string, c credentials) error
 }
 
 func main() { pluginsdk.Run("hue", &handler{}) }
@@ -70,6 +75,7 @@ func (h *handler) start(ctx context.Context, out sink, raw json.RawMessage) erro
 		h.dataDir = os.Getenv(pluginsdk.EnvData)
 	}
 	h.b = newBridge(out, h, time.Now())
+	h.b.grace = h.offlineGrace
 	cfg, err := parseConfig(raw)
 	if err != nil {
 		out.Logf("error", "Hue plugin: %v", err)
@@ -82,7 +88,7 @@ func (h *handler) start(ctx context.Context, out sink, raw json.RawMessage) erro
 	}
 	creds, err := loadCredentials(h.dataDir)
 	if err != nil {
-		out.Logf("warn", "ignoring unreadable %s: %v", dataFile, err)
+		out.Logf("warn", "ignoring unusable %s (pair the bridge again): %v", dataFile, err)
 	}
 	h.mu.Unlock()
 	go func() {
@@ -134,34 +140,46 @@ func (h *handler) dial(ctx context.Context, bridgeID string) (*hueClient, error)
 	if h.creds == nil || h.creds.BridgeID != bridgeID || ctx.Err() != nil {
 		return nil, errors.New("no longer paired")
 	}
-	cl := newHueClient(credentials{BridgeID: bridgeID, Host: h.hostFor(*h.creds), AppKey: h.creds.AppKey})
+	cl := newHueClient(credentials{BridgeID: bridgeID, Host: h.hostFor(*h.creds), AppKey: h.creds.AppKey, KeyPin: h.creds.KeyPin})
 	h.client = cl
 	return cl, nil
 }
 
-// onConnectFailed looks for the bridge by mDNS when it cannot be reached
-// (DHCP may have given it another address) and stores the new address. A
+// onConnectFailed notes why the connection failed (a certificate that is not
+// the pinned one is reported by status) and looks for the bridge by mDNS when
+// it cannot be reached (DHCP may have given it another address). An
+// advertised host is only adopted and stored after a TLS handshake with it
+// presented the pinned key: mDNS answers come from anyone on the network. A
 // configured bridge_host is never replaced.
 func (h *handler) onConnectFailed(ctx context.Context, bridgeID string, err error) {
-	var ne net.Error
-	if errors.Is(err, errPin) || !errors.As(err, &ne) {
-		return
-	}
 	h.mu.Lock()
+	h.connErr = ""
+	if errors.Is(err, errPin) {
+		h.connErr = "certificate_mismatch"
+	}
 	configured := h.cfg.BridgeHost != ""
+	var cur credentials
+	if h.creds != nil {
+		cur = *h.creds
+	}
 	h.mu.Unlock()
-	if configured {
+	var ne net.Error
+	if errors.Is(err, errPin) || !errors.As(err, &ne) || configured || cur.BridgeID != bridgeID {
 		return
 	}
 	dctx, cancel := context.WithTimeout(ctx, 2*browseTimeout)
 	defer cancel()
 	list, _ := h.browseFn()(dctx)
 	for _, d := range list {
-		if d.ID != strings.ToLower(bridgeID) || !validHost(d.Host) {
+		if d.ID != strings.ToLower(bridgeID) || !validHost(d.Host) || d.Host == cur.Host {
+			continue
+		}
+		if verr := h.verifyFn()(dctx, d.Host, cur); verr != nil {
+			h.out.Logf("warn", "Hue bridge advertised at %s, but it does not present the pinned key: %v", d.Host, verr)
 			continue
 		}
 		h.mu.Lock()
-		if h.creds != nil && h.creds.BridgeID == bridgeID && h.creds.Host != d.Host {
+		if h.creds != nil && h.creds.BridgeID == bridgeID && h.creds.Host == cur.Host {
 			h.creds.Host = d.Host
 			if err := saveCredentials(h.dataDir, *h.creds); err != nil {
 				h.out.Logf("error", "saving %s failed: %v", dataFile, err)
@@ -171,6 +189,28 @@ func (h *handler) onConnectFailed(ctx context.Context, bridgeID string, err erro
 		h.mu.Unlock()
 		return
 	}
+}
+
+func (h *handler) verifyFn() func(context.Context, string, credentials) error {
+	if h.verifyHost != nil {
+		return h.verifyHost
+	}
+	return handshake
+}
+
+// handshake does a TLS handshake with host (port 443 unless given) and
+// succeeds only if the certificate is the pinned one.
+func handshake(ctx context.Context, host string, c credentials) error {
+	addr := host
+	if _, _, err := net.SplitHostPort(host); err != nil {
+		addr = net.JoinHostPort(strings.Trim(host, "[]"), "443")
+	}
+	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: tlsConfig(c.BridgeID, c.KeyPin, nil)}
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
 }
 
 func (h *handler) browseFn() func(context.Context) ([]discovered, error) {

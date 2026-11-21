@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"smarthome/internal/pluginutil"
 	"smarthome/pkg/pluginsdk"
 )
 
@@ -64,7 +65,7 @@ type cmdMemo struct {
 type bridge struct {
 	out    sink
 	pub    publisher
-	seq    *seqGen
+	seq    *pluginutil.SeqGen
 	logOut func(level, format string, args ...any)
 
 	mu           sync.Mutex
@@ -88,7 +89,7 @@ type bridge struct {
 }
 
 func newBridge(out sink, pub publisher, start time.Time) *bridge {
-	return &bridge{out: out, pub: pub, seq: newSeqGen(start), base: defaultBaseTopic, level: levelControl,
+	return &bridge{out: out, pub: pub, seq: pluginutil.NewSeqGen(start), base: defaultBaseTopic, level: levelControl,
 		devs: map[string]*devState{}, byName: map[string]string{}, caps: map[string]capRef{},
 		memo: map[string]*cmdMemo{}, pendingAvail: map[string]string{}, pendingPayload: map[string]map[string]any{}}
 }
@@ -445,7 +446,7 @@ func (b *bridge) emitEvent(ds *devState, action string) {
 		}
 	}
 	// Only event and seq: a later report must not drop seq.
-	b.report(id, pluginsdk.Available, "", map[string]any{"event": ev, "seq": b.seq.next(id)})
+	b.report(id, pluginsdk.Available, "", map[string]any{"event": ev, "seq": b.seq.Next(id)})
 }
 
 func (b *bridge) report(capID string, avail pluginsdk.Availability, reason string, state any) {
@@ -615,7 +616,7 @@ func (b *bridge) rememberCommand(bd binding, name string, args, payload map[stri
 	case "set_color":
 		m.hex = payload[bd.ColorProp].(map[string]any)["hex"].(string)
 		var ok bool
-		if m.x, m.y, ok = hexToXY(m.hex); !ok {
+		if m.x, m.y, ok = pluginutil.HexToXY(m.hex); !ok {
 			m.hex = ""
 		}
 	}

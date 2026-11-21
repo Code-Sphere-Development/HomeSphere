@@ -94,6 +94,7 @@ type fakeBridge struct {
 	puts        []putRec
 	linkPending int  // answers with error 101 this many more times
 	linkNever   bool // never hands out a key
+	refuse      bool // the eventstream answers 503
 	posts       int
 	streams     int
 	cur         chan string
@@ -159,6 +160,11 @@ func newFakeBridge(t testing.TB, certCN string) *fakeBridge {
 		}
 		ch := make(chan string, 16)
 		f.mu.Lock()
+		if f.refuse {
+			f.mu.Unlock()
+			http.Error(w, "down", 503)
+			return
+		}
 		f.streams++
 		f.cur = ch
 		f.mu.Unlock()
@@ -185,6 +191,9 @@ func newFakeBridge(t testing.TB, certCN string) *fakeBridge {
 	t.Cleanup(f.srv.Close)
 	return f
 }
+
+// pin is the key pin of the bridge's certificate.
+func (f *fakeBridge) pin() string { return spkiPin(f.srv.Certificate()) }
 
 func (f *fakeBridge) host() string { return f.srv.Listener.Addr().String() }
 
@@ -355,7 +364,7 @@ func startPlugin(t testing.TB, fb *fakeBridge, creds *credentials) (*handler, *r
 		}
 	}
 	s := &recSink{}
-	h := &handler{dataDir: dir, runMin: 10 * time.Millisecond, runMax: 50 * time.Millisecond,
+	h := &handler{dataDir: dir, offlineGrace: time.Hour, runMin: 10 * time.Millisecond, runMax: 50 * time.Millisecond,
 		pairPeriod: 10 * time.Millisecond, pairTimeout: 5 * time.Second}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -366,7 +375,7 @@ func startPlugin(t testing.TB, fb *fakeBridge, creds *credentials) (*handler, *r
 }
 
 func pairedCreds(fb *fakeBridge) *credentials {
-	return &credentials{BridgeID: fakeBridgeID, Host: fb.host(), AppKey: fakeKey}
+	return &credentials{BridgeID: fakeBridgeID, Host: fb.host(), AppKey: fakeKey, KeyPin: fb.pin()}
 }
 
 func capIDs(d pluginsdk.Device) []string {

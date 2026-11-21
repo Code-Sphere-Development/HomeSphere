@@ -142,7 +142,10 @@ class HuePage extends HTMLElement {
         el('dt', { textContent: tr('hue.status.connection') }),
         el('dd', { textContent: `${s.connected ? '✔' : '✖'} ${tr(s.connected ? 'hue.status.connected' : 'hue.status.disconnected')}` }))
       : el('p', { textContent: tr('hue.status.not_paired') });
-    return el('section', {}, el('h3', { textContent: tr('hue.status.title') }), body,
+    const problem = s.paired && !s.connected && s.connection_error
+      ? el('p', { className: 'error', role: 'alert', textContent: `${errorText({ code: s.connection_error })} ${tr('hue.status.repair_hint')}` })
+      : null;
+    return el('section', {}, el('h3', { textContent: tr('hue.status.title') }), body, ...(problem ? [problem] : []),
       el('p', {}, button(tr('hue.refresh'), () => this.refresh())));
   }
 

@@ -53,12 +53,17 @@ func (h *handler) status() map[string]any {
 	h.mu.Lock()
 	c := h.creds
 	h.mu.Unlock()
-	st := map[string]any{"paired": c != nil, "bridge_id": "", "host": "", "connected": false, "pairing": h.pair.status()}
+	st := map[string]any{"paired": c != nil, "bridge_id": "", "host": "", "connected": false, "connection_error": "", "pairing": h.pair.status()}
 	if c != nil {
 		h.mu.Lock()
 		st["bridge_id"], st["host"] = c.BridgeID, h.hostFor(*c)
 		h.mu.Unlock()
 		st["connected"] = h.b.isConnected()
+		if !h.b.isConnected() {
+			h.mu.Lock()
+			st["connection_error"] = h.connErr
+			h.mu.Unlock()
+		}
 	}
 	return st
 }
@@ -101,23 +106,25 @@ func (h *handler) actionPair(payload json.RawMessage) (any, error) {
 		timeout = defaultPairTimeout
 	}
 	j.state, j.err, j.deadline = pairPairing, "", time.Now().Add(timeout)
+	j.gen++
+	gen := j.gen
 	pctx, cancel := context.WithTimeout(ctx, timeout)
 	j.cancel = cancel
 	j.mu.Unlock()
-	go h.runPairing(pctx, cancel, host)
+	go h.runPairing(pctx, cancel, host, gen)
 	return h.pair.status(), nil
 }
 
-func (h *handler) runPairing(ctx context.Context, cancel context.CancelFunc, host string) {
+func (h *handler) runPairing(ctx context.Context, cancel context.CancelFunc, host string, gen int) {
 	defer cancel()
 	j := &h.pair
-	id, err := probeBridge(ctx, host)
+	id, pin, err := probeBridge(ctx, host)
 	if err != nil {
 		h.out.Logf("error", "pairing with %s failed: %v", host, err)
-		j.finish(pairFailed, pairErrorCode(err, nil))
+		j.finish(gen, pairFailed, pairErrorCode(err, nil))
 		return
 	}
-	cl := newHueClient(credentials{BridgeID: id, Host: host})
+	cl := newHueClient(credentials{BridgeID: id, Host: host, KeyPin: pin})
 	period := h.pairPeriod
 	if period <= 0 {
 		period = defaultPairInterval
@@ -127,20 +134,29 @@ func (h *handler) runPairing(ctx context.Context, cancel context.CancelFunc, hos
 		key, err := requestKey(ctx, cl)
 		switch {
 		case err == nil:
-			c := credentials{BridgeID: id, Host: host, AppKey: key}
+			c := credentials{BridgeID: id, Host: host, AppKey: key, KeyPin: pin}
+			// Under the job lock, so unpair either ran before (gen changed:
+			// nothing is saved) or runs after and removes it.
+			j.mu.Lock()
+			if j.gen != gen {
+				j.mu.Unlock()
+				return
+			}
 			if err := saveCredentials(h.dataDir, c); err != nil {
+				j.state, j.err = pairFailed, "save_failed"
+				j.mu.Unlock()
 				h.out.Logf("error", "saving %s failed: %v", dataFile, err)
-				j.finish(pairFailed, "save_failed")
 				return
 			}
 			h.useCredentials(c)
-			j.finish(pairPaired, "")
+			j.state, j.err = pairPaired, ""
+			j.mu.Unlock()
 			return
 		case errors.Is(err, errLinkButton):
 			lastNet = nil
 		case errors.Is(err, errPin), errors.Is(err, errNotHue):
 			h.out.Logf("error", "pairing with %s failed: %v", host, err)
-			j.finish(pairFailed, pairErrorCode(err, nil))
+			j.finish(gen, pairFailed, pairErrorCode(err, nil))
 			return
 		default:
 			lastNet = err
@@ -150,7 +166,7 @@ func (h *handler) runPairing(ctx context.Context, cancel context.CancelFunc, hos
 			if lastNet != nil {
 				h.out.Logf("error", "pairing with %s failed: %v", host, lastNet)
 			}
-			j.finish(pairFailed, pairErrorCode(errLinkButton, lastNet))
+			j.finish(gen, pairFailed, pairErrorCode(errLinkButton, lastNet))
 			return
 		case <-time.After(period):
 		}
@@ -161,19 +177,22 @@ func (h *handler) runPairing(ctx context.Context, cancel context.CancelFunc, hos
 // removed from the core. (The key stays registered on the bridge; it can be
 // removed in the Hue app.)
 func (h *handler) actionUnpair() (any, error) {
-	h.pair.mu.Lock()
-	if h.pair.cancel != nil {
-		h.pair.cancel()
+	j := &h.pair
+	j.mu.Lock()
+	j.gen++ // a pairing that is still running must not save anything any more
+	if j.cancel != nil {
+		j.cancel()
 	}
-	h.pair.mu.Unlock()
-	h.stopRunner()
-	if err := removeCredentials(h.dataDir); err != nil {
+	j.state, j.err = pairIdle, ""
+	err := removeCredentials(h.dataDir)
+	j.mu.Unlock()
+	if err != nil {
 		return nil, pluginsdk.Errorf("plugin_error", "removing %s failed: %v", dataFile, err)
 	}
+	h.stopRunner()
 	h.mu.Lock()
-	h.creds, h.client = nil, nil
+	h.creds, h.client, h.connErr = nil, nil, ""
 	h.mu.Unlock()
 	h.b.clear()
-	h.pair.finish(pairIdle, "")
 	return map[string]any{"paired": false}, nil
 }

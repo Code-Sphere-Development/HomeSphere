@@ -53,11 +53,32 @@ func (c *hueClient) openStream(ctx context.Context) (*http.Response, error) {
 	return resp, nil
 }
 
+// errTooLarge ends a stream whose message exceeds the limit.
+var errTooLarge = errors.New("eventstream message too large")
+
+// readLine reads one line without ever holding more than max bytes: it
+// gives up as soon as the limit is passed, not after the line was buffered.
+func readLine(br *bufio.Reader, max int) (string, error) {
+	var buf []byte
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if len(buf)+len(chunk) > max {
+			return "", errTooLarge
+		}
+		buf = append(buf, chunk...)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return string(buf), err
+	}
+}
+
 // readEvents parses a server-sent event stream: "data:" lines make up a
 // message, a blank line ends it, comments and other fields are ignored. Each
-// message is a JSON list of events. It returns when the stream ends (io.EOF
-// is reported as nil) or fails.
-func readEvents(r io.Reader, handle func([]hueEvent)) error {
+// message is a JSON list of events and at most limit bytes long. It returns
+// when the stream ends (io.EOF is reported as nil), fails or exceeds the
+// limit.
+func readEvents(r io.Reader, limit int, handle func([]hueEvent)) error {
 	br := bufio.NewReaderSize(r, 64<<10)
 	var data []string
 	flush := func() {
@@ -72,11 +93,11 @@ func readEvents(r io.Reader, handle func([]hueEvent)) error {
 	}
 	size := 0
 	for {
-		line, err := br.ReadString('\n')
-		size += len(line)
-		if size > maxEventLine {
-			return errors.New("eventstream message too large")
+		line, err := readLine(br, limit-size)
+		if errors.Is(err, errTooLarge) {
+			return err
 		}
+		size += len(line)
 		line = strings.TrimRight(line, "\r\n")
 		switch {
 		case line == "":
@@ -186,7 +207,7 @@ func (r *runner) session(ctx context.Context) (up bool, err error) {
 	r.b.sync(res)
 	timer := time.AfterFunc(idle, cancel)
 	defer timer.Stop()
-	err = readEvents(&idleReader{r: resp.Body, t: timer, d: idle}, func(evs []hueEvent) {
+	err = readEvents(&idleReader{r: resp.Body, t: timer, d: idle}, maxEventLine, func(evs []hueEvent) {
 		r.b.applyEvents(evs)
 	})
 	if ctx.Err() != nil {

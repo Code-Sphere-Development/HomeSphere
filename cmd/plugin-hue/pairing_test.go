@@ -53,7 +53,7 @@ func TestPairWaitsForLinkButton(t *testing.T) {
 	}
 	// the key is stored, the bridge ID learnt over TLS is pinned, the plugin connects with them
 	c, err := loadCredentials(dir)
-	if err != nil || c == nil || *c != (credentials{BridgeID: fakeBridgeID, Host: fb.host(), AppKey: fakeKey}) {
+	if err != nil || c == nil || *c != (credentials{BridgeID: fakeBridgeID, Host: fb.host(), AppKey: fakeKey, KeyPin: fb.pin()}) {
 		t.Fatalf("stored = %+v %v", c, err)
 	}
 	fi, err := os.Stat(filepath.Join(dir, "hue.json"))
@@ -140,14 +140,15 @@ func TestCredentialsFile(t *testing.T) {
 	if c, err := loadCredentials(dir); c != nil || err != nil {
 		t.Errorf("no file: %v %v", c, err)
 	}
-	if err := saveCredentials(dir, credentials{BridgeID: "AB", Host: "h", AppKey: "k"}); err != nil {
+	if err := saveCredentials(dir, credentials{BridgeID: "AB", Host: "h", AppKey: "k", KeyPin: "CD"}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := loadCredentials(dir)
-	if err != nil || c.BridgeID != "ab" {
+	if err != nil || c.BridgeID != "ab" || c.KeyPin != "cd" {
 		t.Errorf("loaded %+v %v (the ID is stored lowercase)", c, err)
 	}
-	for _, bad := range []string{"{", `{"bridge_id":"a"}`} {
+	// a file without the key pin (written before pinning existed) is unusable: pair again
+	for _, bad := range []string{"{", `{"bridge_id":"a"}`, `{"bridge_id":"a","host":"h","app_key":"k"}`} {
 		_ = os.WriteFile(filepath.Join(dir, "hue.json"), []byte(bad), 0o600)
 		if c, err := loadCredentials(dir); c != nil || err == nil {
 			t.Errorf("%q accepted: %v", bad, c)
@@ -191,30 +192,84 @@ func TestEntryToDiscovered(t *testing.T) {
 }
 
 // TestBridgeMovedIsFound: when the bridge cannot be reached, mDNS tells the
-// new address; a configured bridge_host is left alone.
+// new address; it is adopted and stored only after the host proved the pinned
+// key. A configured bridge_host is left alone.
 func TestBridgeMovedIsFound(t *testing.T) {
 	fb := newFakeBridge(t, fakeBridgeID)
-	h, _, dir := startPlugin(t, fb, nil)
-	_ = saveCredentials(dir, credentials{BridgeID: fakeBridgeID, Host: "192.0.2.1", AppKey: fakeKey})
-	h.creds = &credentials{BridgeID: fakeBridgeID, Host: "192.0.2.1", AppKey: fakeKey}
-	h.browse = func(context.Context) ([]discovered, error) {
-		return []discovered{{"001788fffe999999", "10.9.9.9"}, {fakeBridgeID, "192.0.2.77"}}, nil
+	impostor := newFakeBridge(t, fakeBridgeID) // same CN, another key
+	h, s, dir := startPlugin(t, fb, nil)
+	old := credentials{BridgeID: fakeBridgeID, Host: "192.0.2.1", AppKey: fakeKey, KeyPin: fb.pin()}
+	_ = saveCredentials(dir, old)
+	h.creds = &old
+	advertise := func(host string) {
+		h.browse = func(context.Context) ([]discovered, error) {
+			return []discovered{{"001788fffe999999", "10.9.9.9"}, {fakeBridgeID, host}}, nil
+		}
 	}
 	netErr := &net.OpError{Op: "dial", Err: errors.New("no route")}
+	stored := func() string { c, _ := loadCredentials(dir); return c.Host }
+
+	advertise(fb.host())
 	h.cfg.BridgeHost = "192.0.2.5"
 	h.onConnectFailed(context.Background(), fakeBridgeID, netErr)
-	if h.creds.Host != "192.0.2.1" {
+	if h.creds.Host != old.Host {
 		t.Errorf("configured bridge_host: host changed to %s", h.creds.Host)
 	}
 	h.cfg.BridgeHost = ""
 	h.onConnectFailed(context.Background(), fakeBridgeID, errPin) // pin errors are never "moved"
-	if h.creds.Host != "192.0.2.1" {
-		t.Errorf("pin error: host changed to %s", h.creds.Host)
+	if h.creds.Host != old.Host || h.status()["connection_error"] != "certificate_mismatch" {
+		t.Errorf("pin error: host %s, status %v", h.creds.Host, h.status())
 	}
+	// an advertised host that does not present the pinned key is not adopted nor stored
+	advertise(impostor.host())
 	h.onConnectFailed(context.Background(), fakeBridgeID, netErr)
-	c, _ := loadCredentials(dir)
-	if h.creds.Host != "192.0.2.77" || c.Host != "192.0.2.77" {
-		t.Errorf("host = %s, stored %v", h.creds.Host, c)
+	if h.creds.Host != old.Host || stored() != old.Host || !s.hasLog("pinned key") {
+		t.Errorf("impostor adopted: host %s, stored %s", h.creds.Host, stored())
+	}
+	// nothing listens at the advertised address
+	advertise("127.0.0.1:1")
+	h.onConnectFailed(context.Background(), fakeBridgeID, netErr)
+	if h.creds.Host != old.Host {
+		t.Errorf("dead address adopted: %s", h.creds.Host)
+	}
+	// the real bridge at its new address
+	advertise(fb.host())
+	h.onConnectFailed(context.Background(), fakeBridgeID, netErr)
+	if h.creds.Host != fb.host() || stored() != fb.host() {
+		t.Errorf("host = %s, stored %s", h.creds.Host, stored())
+	}
+}
+
+// TestPairRacesUnpair: an unpair while a pairing is about to finish wins:
+// nothing is stored afterwards.
+func TestPairRacesUnpair(t *testing.T) {
+	fb := newFakeBridge(t, fakeBridgeID)
+	fb.linkPending = 3
+	h, _, dir := startPlugin(t, fb, nil)
+	startPairing(t, h, fb.host())
+	if _, err := h.Action(context.Background(), "unpair", nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond) // the pairing would have succeeded by now
+	if _, err := os.Stat(filepath.Join(dir, "hue.json")); !os.IsNotExist(err) {
+		t.Errorf("hue.json after unpair: %v", err)
+	}
+	if st := h.status(); st["paired"] != false || pairStatus(h)["state"] != pairIdle {
+		t.Errorf("status = %v", st)
+	}
+}
+
+func TestHostsIPv6(t *testing.T) {
+	for h, ok := range map[string]bool{"::1": true, "[::1]:443": true, "fe80::1%eth0": false, "2001:db8::5": true, "1.2.3.4:99": true} {
+		if validHost(h) != ok {
+			t.Errorf("validHost(%q) = %v", h, !ok)
+		}
+	}
+	if urlHost("2001:db8::5") != "[2001:db8::5]" || urlHost("[::1]:443") != "[::1]:443" || urlHost("1.2.3.4") != "1.2.3.4" {
+		t.Error("urlHost")
+	}
+	if _, ok := entryToDiscovered(&mdns.ServiceEntry{AddrV6: net.ParseIP("fe80::1")}); ok {
+		t.Error("link-local IPv6 needs a zone and is skipped")
 	}
 }
 

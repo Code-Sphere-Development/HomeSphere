@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"smarthome/internal/pluginutil"
 	"smarthome/pkg/pluginsdk"
 )
 
@@ -50,10 +51,17 @@ type devState struct {
 type bridge struct {
 	out sink
 	put putter
-	seq *seqGen
+	seq *pluginutil.SeqGen
+
+	// grace is how long a lost connection may stay unnoticed: devices are
+	// only reported bridge_offline when the reconnect has not worked by then
+	// (a quiet reconnect must not look like an outage; zero: the default).
+	grace time.Duration
 
 	mu        sync.Mutex
 	connected bool // eventstream open and resources loaded
+	offline   bool // the devices were reported unavailable (bridge_offline)
+	timer     *time.Timer
 	res       resources
 	owner     map[string]string // service id -> device id
 	devs      map[string]*devState
@@ -67,7 +75,7 @@ type capRef struct {
 }
 
 func newBridge(out sink, p putter, start time.Time) *bridge {
-	return &bridge{out: out, put: p, seq: newSeqGen(start), res: resources{}, owner: map[string]string{},
+	return &bridge{out: out, put: p, seq: pluginutil.NewSeqGen(start), res: resources{}, owner: map[string]string{},
 		devs: map[string]*devState{}, caps: map[string]capRef{}, memo: map[string]*cmdMemo{}}
 }
 
@@ -79,29 +87,50 @@ func (b *bridge) isConnected() bool {
 	return b.connected
 }
 
+// defaultGrace is the default of bridge.grace.
+const defaultGrace = 15 * time.Second
+
 // sync replaces all resources with a fresh snapshot (the stream is open) and
 // reports every device and state.
 func (b *bridge) sync(res resources) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.res = res
-	b.connected = true
+	b.connected, b.offline = true, false
+	if b.timer != nil {
+		b.timer.Stop()
+	}
 	b.reindex()
 	b.refresh(b.allDeviceIDs())
 }
 
-// setConnected(false): the stream is down; every device is unavailable
-// until the next sync.
+// setConnected(false): the stream is down. Commands fail at once, but the
+// devices are only reported unavailable (bridge_offline) when the next sync
+// does not come within the grace period.
 func (b *bridge) setConnected(up bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.connected == up {
-		return
+	if up || !b.connected {
+		return // up is only ever set by sync
 	}
-	b.connected = up
-	for _, id := range b.sortedDevs() {
-		b.emit(b.devs[id])
+	b.connected = false
+	grace := b.grace
+	if grace <= 0 {
+		grace = defaultGrace
 	}
+	var t *time.Timer
+	t = time.AfterFunc(grace, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.timer != t || b.connected || b.offline {
+			return
+		}
+		b.offline = true
+		for _, id := range b.sortedDevs() {
+			b.emit(b.devs[id])
+		}
+	})
+	b.timer = t
 }
 
 // clear forgets everything (unpaired or another bridge): all devices are
@@ -116,7 +145,11 @@ func (b *bridge) clear() {
 	}
 	b.res, b.owner = resources{}, map[string]string{}
 	b.devs, b.caps, b.memo = map[string]*devState{}, map[string]capRef{}, map[string]*cmdMemo{}
-	b.connected = false
+	b.connected, b.offline = false, false
+	if b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
+	}
 }
 
 func (b *bridge) sortedDevs() []string {
@@ -310,7 +343,7 @@ func (b *bridge) applyEvents(evs []hueEvent) {
 	}
 	b.refresh(dirty)
 	for _, p := range presses {
-		b.report(p.capID, pluginsdk.Available, "", map[string]any{"event": p.event, "seq": b.seq.next(p.capID)})
+		b.report(p.capID, pluginsdk.Available, "", map[string]any{"event": p.event, "seq": b.seq.Next(p.capID)})
 	}
 }
 
@@ -348,7 +381,7 @@ func (b *bridge) report(capID string, avail pluginsdk.Availability, reason strin
 // availability of a device: bridge_offline while the eventstream is down,
 // no_response if the bridge sees the device as not connected.
 func (b *bridge) availability(ds *devState) (pluginsdk.Availability, string) {
-	if !b.connected {
+	if b.offline {
 		return pluginsdk.Unavailable, pluginsdk.ReasonBridgeOffline
 	}
 	if d := b.res["device"][ds.dev.ExternalID]; d != nil {
@@ -442,7 +475,7 @@ func (b *bridge) command(ctx context.Context, extCapID, name string, args map[st
 		return pluginsdk.Errorf("unknown_capability", "unknown capability %s", extCapID)
 	}
 	ds := b.devs[ref.devID]
-	if avail, _ := b.availability(ds); avail != pluginsdk.Available {
+	if avail, _ := b.availability(ds); avail != pluginsdk.Available || !b.connected {
 		b.mu.Unlock()
 		return pluginsdk.ErrUnavailable
 	}
@@ -547,7 +580,7 @@ func (b *bridge) lightRequest(bd binding, name string, args map[string]any) (req
 			return request{}, nil, unsupported(bd, name)
 		}
 		hex, _ := args["rgb"].(string)
-		x, y, ok := hexToXY(hex)
+		x, y, ok := pluginutil.HexToXY(hex)
 		if !ok {
 			return request{}, nil, invalid(`argument "rgb" must be "#rrggbb"`)
 		}
@@ -559,30 +592,3 @@ func (b *bridge) lightRequest(bd binding, name string, args map[string]any) (req
 }
 
 func round4(v float64) float64 { return math.Round(v*1e4) / 1e4 }
-
-// --- event sequence numbers ----------------------------------------------------
-
-// seqGen hands out the seq of event reports: strictly increasing per
-// capability, and across plugin restarts because the first number is the
-// start time in Unix milliseconds.
-type seqGen struct {
-	mu   sync.Mutex
-	base int64
-	seqs map[string]int64
-}
-
-func newSeqGen(start time.Time) *seqGen {
-	return &seqGen{base: start.UnixMilli(), seqs: map[string]int64{}}
-}
-
-func (g *seqGen) next(capID string) int64 {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	n, ok := g.seqs[capID]
-	if !ok {
-		n = g.base
-	}
-	n++
-	g.seqs[capID] = n
-	return n
-}

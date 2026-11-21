@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"smarthome/internal/pluginutil"
 	"smarthome/pkg/pluginsdk"
 )
 
@@ -91,12 +92,12 @@ func TestActionSameTwiceIncrementsSeq(t *testing.T) {
 	}
 	// A restart (a later start time) starts above everything before, as long
 	// as fewer events happened than milliseconds passed.
-	g1 := newSeqGen(start)
+	g1 := pluginutil.NewSeqGen(start)
 	var last int64
 	for i := 0; i < 5; i++ {
-		last = g1.next("c")
+		last = g1.Next("c")
 	}
-	if g2 := newSeqGen(start.Add(10 * time.Millisecond)); g2.next("c") <= last {
+	if g2 := pluginutil.NewSeqGen(start.Add(10 * time.Millisecond)); g2.Next("c") <= last {
 		t.Errorf("seq after a restart must exceed %d", last)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"smarthome/internal/pluginutil"
 	"smarthome/pkg/pluginsdk"
 )
 
@@ -178,41 +179,70 @@ func mapDevice(r resources, devID string) (pluginsdk.Device, []binding, bool) {
 	}
 	plug := digStr(d, "metadata", "archetype") == "plug" || digStr(d, "product_data", "product_archetype") == "plug"
 	var binds []binding
-	add := func(c pluginsdk.Capability, b binding) {
+	used := map[string]bool{}
+	// add reports a capability; when a device has several services of one
+	// kind each gets a number (in the order of the service ids, which is
+	// stable), so keys and external IDs stay unique.
+	add := func(c pluginsdk.Capability, b binding, n, of int) {
+		if of > 1 {
+			c.Key += fmt.Sprintf(".%d", n)
+			c.Name += fmt.Sprintf(" %d", n)
+		}
+		if used[c.Key] { // e.g. two buttons with the same control_id
+			c.Key += "." + b.ResID
+		}
+		used[c.Key] = true
 		c.ExternalID, b.CapID = devID+"."+c.Key, devID+"."+c.Key
 		b.Type = c.Type
 		dev.Capabilities = append(dev.Capabilities, c)
 		binds = append(binds, b)
 	}
-	for _, id := range r.services(d, "light") {
+	sorted := func(typ string) []string {
+		ids := r.services(d, typ)
+		sort.Strings(ids)
+		return ids
+	}
+	each := func(typ string, f func(id string, n, of int)) {
+		ids := sorted(typ)
+		for i, id := range ids {
+			f(id, i+1, len(ids))
+		}
+	}
+	each("light", func(id string, n, of int) {
 		l := r["light"][id]
 		if l == nil {
-			continue
+			return
 		}
 		if plug {
 			add(pluginsdk.Capability{Key: "switch", Name: "Switch", Type: pluginsdk.TypeSwitch, DisplayHint: "outlet", ConfirmsState: true},
-				binding{Kind: kindPlug, ResID: id})
-			continue
+				binding{Kind: kindPlug, ResID: id}, n, of)
+			return
 		}
-		add(lightCapability(l), lightBinding(l, id))
-	}
-	for _, id := range r.services(d, "motion") {
+		add(lightCapability(l), lightBinding(l, id), n, of)
+	})
+	each("motion", func(id string, n, of int) {
 		add(pluginsdk.Capability{Key: "motion", Name: "Motion", Type: pluginsdk.TypeBinarySensor, DisplayHint: "motion"},
-			binding{Kind: kindMotion, ResID: id})
-	}
-	for _, id := range r.services(d, "temperature") {
+			binding{Kind: kindMotion, ResID: id}, n, of)
+	})
+	each("temperature", func(id string, n, of int) {
 		add(pluginsdk.Capability{Key: "temperature", Name: "Temperature", Type: pluginsdk.TypeSensor, DisplayHint: "temperature",
-			Attributes: map[string]any{"unit": "°C"}}, binding{Kind: kindTemperature, ResID: id})
-	}
-	for _, id := range r.services(d, "light_level") {
+			Attributes: map[string]any{"unit": "°C"}}, binding{Kind: kindTemperature, ResID: id}, n, of)
+	})
+	each("light_level", func(id string, n, of int) {
 		add(pluginsdk.Capability{Key: "light_level", Name: "Illuminance", Type: pluginsdk.TypeSensor,
-			Attributes: map[string]any{"unit": "lx"}}, binding{Kind: kindLightLevel, ResID: id})
+			Attributes: map[string]any{"unit": "lx"}}, binding{Kind: kindLightLevel, ResID: id}, n, of)
+	})
+	var powers []string // only device_power services that report a battery level
+	for _, id := range sorted("device_power") {
+		if _, ok := digNum(r["device_power"][id], "power_state", "battery_level"); ok {
+			powers = append(powers, id)
+		}
 	}
-	for _, id := range r.services(d, "device_power") {
+	for i, id := range powers {
 		add(pluginsdk.Capability{Key: "battery", Name: "Battery", Type: pluginsdk.TypeSensor, DisplayHint: "battery",
-			Attributes: map[string]any{"unit": "%"}}, binding{Kind: kindBattery, ResID: id})
+			Attributes: map[string]any{"unit": "%"}}, binding{Kind: kindBattery, ResID: id}, i+1, len(powers))
 	}
-	for _, id := range r.services(d, "button") {
+	for _, id := range r.services(d, "button") { // keyed by control_id, which is unique per device
 		n, ok := digNum(r["button"][id], "metadata", "control_id")
 		if !ok {
 			continue
@@ -220,7 +250,7 @@ func mapDevice(r resources, devID string) (pluginsdk.Device, []binding, bool) {
 		c := int(n)
 		add(pluginsdk.Capability{Key: fmt.Sprintf("button.%d", c), Name: fmt.Sprintf("Button %d", c), Type: pluginsdk.TypeEvent,
 			Attributes: map[string]any{"events": []string{pluginsdk.EventPress, pluginsdk.EventDoublePress, pluginsdk.EventLongPress, pluginsdk.EventLongRelease}}},
-			binding{Kind: kindButton, ResID: id, Control: c})
+			binding{Kind: kindButton, ResID: id, Control: c}, 1, 1)
 	}
 	if len(binds) == 0 {
 		return pluginsdk.Device{}, nil, false
@@ -427,7 +457,7 @@ func (b binding) lightState(l map[string]any, memo *cmdMemo, st map[string]any) 
 	x, okx := digNum(l, "color", "xy", "x")
 	y, oky := digNum(l, "color", "xy", "y")
 	if okx && oky && y > 0 {
-		hex := xyToHex(x, y)
+		hex := pluginutil.XYToHex(x, y)
 		if memo != nil && memo.hex != "" {
 			if math.Abs(x-memo.x) < xyTolerance && math.Abs(y-memo.y) < xyTolerance {
 				hex = memo.hex
@@ -466,63 +496,4 @@ func mapButtonEvent(ev string) (string, bool) {
 	return ev, true
 }
 
-// --- color math (CIE 1931 xy <-> sRGB, as in the Zigbee plugin) ---------------
-
 const xyTolerance = 0.01
-
-func rgbHex(r, g, b float64) string {
-	c := func(v float64) int { return int(math.Round(math.Min(math.Max(v, 0), 255))) }
-	return fmt.Sprintf("#%02x%02x%02x", c(r), c(g), c(b))
-}
-
-func gamma(v float64) float64 {
-	if v <= 0.0031308 {
-		return 12.92 * v
-	}
-	return 1.055*math.Pow(v, 1/2.4) - 0.055
-}
-
-func ungamma(v float64) float64 {
-	if v <= 0.04045 {
-		return v / 12.92
-	}
-	return math.Pow((v+0.055)/1.055, 2.4)
-}
-
-// xyToHex converts xy (at full intensity: the brightness is a separate
-// state key) to "#rrggbb".
-func xyToHex(x, y float64) string {
-	z := 1 - x - y
-	bigX, bigZ := x/y, z/y
-	r := bigX*1.656492 - 0.354851 - bigZ*0.255038
-	g := -bigX*0.707196 + 1.655397 + bigZ*0.036152
-	b := bigX*0.051713 - 0.121364 + bigZ*1.011530
-	r, g, b = math.Max(r, 0), math.Max(g, 0), math.Max(b, 0)
-	if m := math.Max(r, math.Max(g, b)); m > 1 {
-		r, g, b = r/m, g/m, b/m
-	}
-	return rgbHex(gamma(r)*255, gamma(g)*255, gamma(b)*255)
-}
-
-var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
-
-// hexToXY is the inverse of xyToHex up to intensity.
-func hexToXY(hex string) (x, y float64, ok bool) {
-	if !hexColor.MatchString(hex) {
-		return 0, 0, false
-	}
-	var c [3]float64
-	for i := range c {
-		var n int
-		fmt.Sscanf(hex[1+2*i:3+2*i], "%02x", &n)
-		c[i] = ungamma(float64(n) / 255)
-	}
-	bigX := c[0]*0.664511 + c[1]*0.154324 + c[2]*0.162028
-	bigY := c[0]*0.283881 + c[1]*0.668433 + c[2]*0.047685
-	bigZ := c[0]*0.000088 + c[1]*0.072310 + c[2]*0.986039
-	sum := bigX + bigY + bigZ
-	if sum == 0 {
-		return 0, 0, false
-	}
-	return bigX / sum, bigY / sum, true
-}
