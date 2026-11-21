@@ -266,3 +266,20 @@ func TestRestrictToVisibleDeviceOnlyWidget(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// TestRestrictClearsInvisibleAreas: names of areas the viewer cannot see do
+// not reach the viewer through section titles or widget area ids.
+func TestRestrictClearsInvisibleAreas(t *testing.T) {
+	room := &devices.Area{ID: "a1", Name: "Sichtbar"}
+	vis := []devices.DeviceView{devView("d1", "A", room, capView("c1", "c1", devices.CapLight, "light", policy.LevelControl))}
+	stored := LayoutV2{Version: 2, Sections: []SectionV2{
+		{ID: "s1", Title: "Sichtbar", AreaID: "a1", Widgets: []WidgetV2{{ID: "1", Type: "tile", CapabilityID: "c1", AreaID: "secret"}}},
+		{ID: "s2", Title: "Geheimraum", AreaID: "secret", Widgets: []WidgetV2{{ID: "2", Type: "text"}}},
+		{ID: "s3", Title: "Geheim leer", AreaID: "secret", Widgets: []WidgetV2{{ID: "3", Type: "tile", CapabilityID: "hidden"}}},
+	}}
+	got := restrictToVisible(stored, vis, BuiltinCatalog()).Sections
+	if len(got) != 2 || got[0].Title != "Sichtbar" || got[0].AreaID != "a1" || got[0].Widgets[0].AreaID != "" ||
+		got[1].ID != "s2" || got[1].Title != "" || got[1].AreaID != "" {
+		t.Fatalf("%+v", got)
+	}
+}

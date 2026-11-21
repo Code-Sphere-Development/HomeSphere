@@ -150,7 +150,9 @@ func Generate(template string, visible []devices.DeviceView, ff FormFactor) Layo
 
 // restrictToVisible returns a stored layout as the viewer may see it:
 // widgets whose references (capability, device, and the area of an area
-// widget) are outside what the viewer sees are dropped, so are widgets
+// widget) are outside what the viewer sees are dropped, areas the viewer
+// cannot see are cleared from sections (with their title) and widgets,
+// sections left empty by this are dropped, so are widgets
 // missing the reference their type is bound to, and ReadOnly follows the
 // viewer's level on the capability. Widgets of types bound to nothing stay.
 func restrictToVisible(l LayoutV2, visible []devices.DeviceView, cat WidgetCatalog) LayoutV2 {
@@ -172,6 +174,9 @@ func restrictToVisible(l LayoutV2, visible []devices.DeviceView, cat WidgetCatal
 	out.Sections = make([]SectionV2, 0, len(l.Sections))
 	for _, s := range l.Sections {
 		ns := s
+		if ns.AreaID != "" && !areas[ns.AreaID] {
+			ns.AreaID, ns.Title = "", "" // the area (and its name) is not the viewer's to know
+		}
 		ns.Widgets = make([]WidgetV2, 0, len(s.Widgets))
 		for _, w := range s.Widgets {
 			w.ReadOnly = false
@@ -195,7 +200,13 @@ func restrictToVisible(l LayoutV2, visible []devices.DeviceView, cat WidgetCatal
 			if binding == BindArea && !areas[w.AreaID] {
 				continue
 			}
+			if w.AreaID != "" && !areas[w.AreaID] {
+				w.AreaID = ""
+			}
 			ns.Widgets = append(ns.Widgets, w)
+		}
+		if len(ns.Widgets) == 0 && len(s.Widgets) > 0 {
+			continue // everything in it is hidden from the viewer
 		}
 		out.Sections = append(out.Sections, ns)
 	}

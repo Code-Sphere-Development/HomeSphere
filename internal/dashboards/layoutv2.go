@@ -16,7 +16,10 @@ import (
 const (
 	MaxWidgets     = 500
 	MaxLayoutBytes = 256 * 1024
-	LayoutVersion  = 2
+	// maxWidgetH bounds the height of a widget (and with MaxWidgets the rows
+	// of a section), so placement and checks stay cheap on hostile input.
+	maxWidgetH    = 64
+	LayoutVersion = 2
 )
 
 // Validation error codes (LayoutError.Code).
@@ -200,6 +203,10 @@ func ptrInt(v int) *int { return &v }
 // below 1, w above cols) stay unplaced; Validate refuses them. The input is
 // not changed.
 func Place(l LayoutV2, cols int) LayoutV2 {
+	inBounds := func(w WidgetV2) bool {
+		return w.W >= 1 && w.W <= cols && w.H >= 1 && w.H <= maxWidgetH &&
+			w.X != nil && w.Y != nil && *w.X >= 0 && *w.X < cols && *w.Y >= 0 && *w.Y < MaxWidgets*maxWidgetH
+	}
 	out := l
 	out.Sections = make([]SectionV2, len(l.Sections))
 	for i, s := range l.Sections {
@@ -219,7 +226,9 @@ func Place(l LayoutV2, cols int) LayoutV2 {
 				w.X, w.Y = nil, nil
 				continue
 			}
-			mark(*w.X, *w.Y, w.W, w.H)
+			if inBounds(*w) { // out-of-bounds ones are refused by Validate
+				mark(*w.X, *w.Y, w.W, w.H)
+			}
 		}
 		for j := range ns.Widgets {
 			w := &ns.Widgets[j]
@@ -322,6 +331,15 @@ func validate(ctx context.Context, l LayoutV2, cols int, known WidgetCatalog, re
 		sectionIDs[s.ID] = true
 		if err := ref("area", s.AreaID, refs.AreaExists, "section "+s.ID); err != nil {
 			return err
+		}
+	}
+	// Bounds first: Place and the overlap check walk every cell.
+	for _, s := range l.Sections {
+		for _, w := range s.Widgets {
+			if w.W < 1 || w.W > cols || w.H < 1 || w.H > maxWidgetH ||
+				(w.X != nil && (*w.X < 0 || *w.X >= cols)) || (w.Y != nil && (*w.Y < 0 || *w.Y >= MaxWidgets*maxWidgetH)) {
+				return layoutErr(CodeOutOfGrid, "widget %s: size or position outside the %d columns", w.ID, cols)
+			}
 		}
 	}
 	for _, s := range Place(l, cols).Sections {

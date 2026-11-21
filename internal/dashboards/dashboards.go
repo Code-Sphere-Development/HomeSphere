@@ -451,8 +451,8 @@ func (s *Service) StoredLayout(ctx context.Context, dashboardID string, ff FormF
 // SetLayout stores the layout of an own dashboard for one form factor if
 // revision is the current revision of that layout (0 if there is none) and
 // returns the new revision. A stale revision gives ErrLayoutConflict, a
-// template dashboard or a layout that fails Validate (a *LayoutError) gives
-// ErrInvalid, a missing dashboard ErrNotFound. The viewer-only ReadOnly flag
+// template dashboard (code template_dashboard) or a layout that fails
+// Validate (a *LayoutError) gives ErrInvalid, a missing dashboard ErrNotFound. The viewer-only ReadOnly flag
 // is not stored.
 func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFactor, revision int, l LayoutV2, refs RefChecker) (int, error) {
 	if _, ok := ParseFormFactor(string(ff)); !ok || revision < 0 {
@@ -496,6 +496,13 @@ func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFact
 		if revision != 0 {
 			return ErrLayoutConflict
 		}
+		// A layout deleted earlier leaves its last revision behind.
+		var floor int
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(revision),0) FROM dashboard_layout_floor WHERE dashboard_id = ? AND form_factor = ?`,
+			dashboardID, string(ff)).Scan(&floor); err != nil {
+			return err
+		}
+		next = floor + 1
 		res, err = tx.ExecContext(ctx, `INSERT INTO dashboard_layouts(dashboard_id, form_factor, layout_json, revision) VALUES (?,?,?,?)
 			ON CONFLICT(dashboard_id, form_factor) DO NOTHING`, dashboardID, string(ff), string(raw), next)
 		if err != nil {
@@ -524,8 +531,16 @@ func (s *Service) DeleteLayout(ctx context.Context, dashboardID string, ff FormF
 	if _, err := s.Get(ctx, dashboardID); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM dashboard_layouts WHERE dashboard_id = ? AND form_factor = ?`, dashboardID, string(ff))
-	return err
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO dashboard_layout_floor(dashboard_id, form_factor, revision)
+			SELECT dashboard_id, form_factor, revision FROM dashboard_layouts WHERE dashboard_id = ? AND form_factor = ?
+			ON CONFLICT(dashboard_id, form_factor) DO UPDATE SET revision = MAX(revision, excluded.revision)`,
+			dashboardID, string(ff)); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM dashboard_layouts WHERE dashboard_id = ? AND form_factor = ?`, dashboardID, string(ff))
+		return err
+	})
 }
 
 // Convert turns a standard dashboard into an own one: the layouts generated

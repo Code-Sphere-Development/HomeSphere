@@ -223,8 +223,7 @@ func TestValidateUnknownRef(t *testing.T) {
 		"unbound":    oneSection(WidgetV2{ID: "a", Type: "tile", W: 2, H: 1}),
 		"group":      oneSection(WidgetV2{ID: "a", Type: "group", W: 2, H: 1}),
 	} {
-		wantCode(t, Validate(l, 4, cat, refs), CodeUnknownRef)
-		_ = name
+		t.Run(name, func(t *testing.T) { wantCode(t, Validate(l, 4, cat, refs), CodeUnknownRef) })
 	}
 	if err := Validate(oneSection(WidgetV2{ID: "a", Type: "group", W: 2, H: 1, DeviceID: "d1"}), 4, cat, refs); err != nil {
 		t.Fatal(err)
@@ -430,5 +429,47 @@ func TestConvertTemplate(t *testing.T) {
 	// The template can be created again next to the converted dashboard.
 	if _, err := f.svc.Create(ctx, NewDashboard{Template: TemplateLighting}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestValidateHostileSizesAreRejectedFast(t *testing.T) {
+	cat := BuiltinCatalog()
+	big := WidgetV2{ID: "a", Type: "text", W: 2, H: 2_000_000_000, X: ptrInt(0), Y: ptrInt(0)}
+	wide := WidgetV2{ID: "a", Type: "text", W: 2_000_000_000, H: 1}
+	far := WidgetV2{ID: "a", Type: "text", W: 1, H: 1, X: ptrInt(0), Y: ptrInt(1_000_000_000)}
+	partial := WidgetV2{ID: "a", Type: "text", W: 1, H: 1, Y: ptrInt(1_000_000_000)}
+	for name, w := range map[string]WidgetV2{"tall": big, "wide": wide, "far": far, "partial": partial} {
+		t.Run(name, func(t *testing.T) {
+			wantCode(t, Validate(oneSection(w, tile("b", 1, 1)), 12, cat, noRefs{}), CodeOutOfGrid)
+		})
+	}
+	// Place itself skips hostile fixed widgets instead of walking their cells.
+	_ = Place(oneSection(big, tile("b", 1, 1)), 12)
+}
+
+func TestSetLayoutRevisionSurvivesDelete(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.dash("X")
+	l := oneSection(tile("a", 2, 1))
+	if rev, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 0, l, noRefs{}); err != nil || rev != 1 {
+		t.Fatalf("%d %v", rev, err)
+	}
+	if err := f.svc.DeleteLayout(ctx, d.ID, FFTablet); err != nil {
+		t.Fatal(err)
+	}
+	rev, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 0, l, noRefs{}) // editor that saw "no layout"
+	if err != nil || rev != 2 {
+		t.Fatalf("recreate: %d %v", rev, err)
+	}
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 1, l, noRefs{}); !errors.Is(err, ErrLayoutConflict) {
+		t.Fatalf("stale editor holding the old revision 1: %v", err)
+	}
+	// Delete without recreate: a stale save is refused too.
+	if err := f.svc.DeleteLayout(ctx, d.ID, FFTablet); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 2, l, noRefs{}); !errors.Is(err, ErrLayoutConflict) {
+		t.Fatalf("stale after delete: %v", err)
 	}
 }
