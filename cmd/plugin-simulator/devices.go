@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"math"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"regexp"
 	"slices"
@@ -59,6 +60,11 @@ type simulator struct {
 	seconds  int           // event_interval_seconds
 	wake     chan struct{} // tells the event loop that seconds changed
 	tickRand *rand.Rand
+
+	// the MJPEG server of the camera stream, started by the first stream
+	// request (stream.go)
+	streamSrv *http.Server
+	streamURL string
 
 	// testHooks enables action crash (SMARTHOME_TEST_HOOKS=1, see main);
 	// exit ends the process (os.Exit, replaced in tests).

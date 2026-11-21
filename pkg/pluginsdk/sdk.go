@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -117,6 +118,30 @@ type Handler interface {
 	Action(ctx context.Context, action string, payload json.RawMessage) (json.RawMessage, error)
 	Snapshot(ctx context.Context, extCapID string) ([]byte, string, error)
 	ConfigChanged(ctx context.Context, config json.RawMessage) error
+}
+
+// Stream kinds (StreamSource.Kind).
+const (
+	StreamRTSP       = "rtsp"
+	StreamHLS        = "hls"
+	StreamMJPEG      = "mjpeg"
+	StreamWebRTCWHEP = "webrtc-whep"
+)
+
+// StreamSource is where the core can pull the live video of a camera from.
+// URL must use rtsp:// for StreamRTSP and http(s):// for the other kinds.
+// The core keeps the URL to itself. A zero ExpiresAt means no expiry.
+type StreamSource struct {
+	URL       string
+	Kind      string
+	ExpiresAt time.Time
+}
+
+// Streamer is implemented, in addition to Handler, by plugins that offer
+// live video. A plugin without it answers stream requests with the error
+// code "unsupported".
+type Streamer interface {
+	Stream(ctx context.Context, extCapID string) (StreamSource, error)
 }
 
 // Error is an error with a snake_case code the core understands.
@@ -347,6 +372,8 @@ func run(ctx context.Context, id, socket string, h Handler) error {
 				go c.action(ctx, h, msg.ActionRequest)
 			case *pluginpb.CoreMessage_SnapshotRequest:
 				go c.snapshot(ctx, h, msg.SnapshotRequest)
+			case *pluginpb.CoreMessage_StreamRequest:
+				go c.streamRequest(ctx, h, msg.StreamRequest)
 			case *pluginpb.CoreMessage_ConfigChanged:
 				if err := safeCall(func() error {
 					return h.ConfigChanged(ctx, json.RawMessage(msg.ConfigChanged.GetConfigJson()))
@@ -441,5 +468,34 @@ func (c *Client) snapshot(ctx context.Context, h Handler, m *pluginpb.SnapshotRe
 	_ = c.send(&pluginpb.PluginMessage{Msg: &pluginpb.PluginMessage_SnapshotResult{SnapshotResult: res}})
 	if err != nil {
 		c.Logf("warn", "snapshot of %s failed: %v", m.GetExternalCapabilityId(), err)
+	}
+}
+
+func (c *Client) streamRequest(ctx context.Context, h Handler, m *pluginpb.StreamRequest) {
+	res := &pluginpb.StreamResult{RequestId: m.GetRequestId()}
+	var (
+		src StreamSource
+		err error
+	)
+	if st, ok := h.(Streamer); ok {
+		err = safeCall(func() error {
+			var err error
+			src, err = st.Stream(ctx, m.GetExternalCapabilityId())
+			return err
+		})
+	} else {
+		err = Errorf("unsupported", "plugin has no live video")
+	}
+	if err != nil {
+		res.ErrorCode, _ = errorCode(err)
+	} else {
+		res.Url, res.Kind = src.URL, src.Kind
+		if !src.ExpiresAt.IsZero() {
+			res.ExpiresAt = timestamppb.New(src.ExpiresAt)
+		}
+	}
+	_ = c.send(&pluginpb.PluginMessage{Msg: &pluginpb.PluginMessage_StreamResult{StreamResult: res}})
+	if err != nil {
+		c.Logf("warn", "stream of %s failed: %v", m.GetExternalCapabilityId(), err)
 	}
 }

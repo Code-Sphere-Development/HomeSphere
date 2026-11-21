@@ -34,11 +34,13 @@ run("my-plugin", handler);
   resolved, unless `start` called `client.ready()` itself. It exits the
   process with status 0 on Shutdown, SIGTERM or SIGINT and with status 1 if
   the session fails (including a rejecting `start`).
-- `command`, `action` and optional `snapshot` run concurrently; the core
+- `command`, `action` and the optional `snapshot` and `stream` run concurrently; the core
   waits 10 seconds. Errors map to `error_code`: `PluginError.code`, otherwise
   `plugin_error`. Other codes set by the SDK: `invalid_args`,
   `invalid_payload`, `invalid_result`, `snapshot_too_large` (> 4 MiB) and
-  `unsupported` (no `snapshot` method).
+  `unsupported` (no `snapshot` or `stream` method). `stream` returns
+  `{ url, kind, expiresAt? }` (kind `rtsp`, `hls`, `mjpeg` or `webrtc-whep`;
+  `rtsp://` for rtsp, `http(s)://` otherwise); the core keeps the URL to itself.
 - `ctx.signal` aborts on Shutdown or SIGTERM/SIGINT.
 - `client.mqtt` is `{ url, username, password }` only for plugins that
   declare `needs: [mqtt]`; `client.locale` is the system language and

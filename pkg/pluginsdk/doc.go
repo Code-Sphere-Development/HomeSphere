@@ -16,12 +16,14 @@
 // states (Client.State) and returns once the plugin is set up; long-running
 // work goes into goroutines bound to the context. Run sends Ready after Start
 // returned, unless Start called Client.Ready itself. The core sends commands,
-// actions and snapshot requests only after Ready. If the plugin does not
+// actions, snapshot and stream requests only after Ready. If the plugin does not
 // report Ready within 30 seconds, or exits, the core restarts it with
 // exponential backoff (1 s up to 5 min).
 //
 // Command, Action and Snapshot run each in their own goroutine; the core
-// waits 10 seconds for the answer. Return an *Error (see Errorf) to give the
+// waits 10 seconds for the answer. A plugin with live video cameras also
+// implements Streamer (optional; without it stream requests are answered
+// "unsupported") and returns a StreamSource the core pulls from. Return an *Error (see Errorf) to give the
 // core an error code; ErrUnavailable says the device cannot be reached.
 // ConfigChanged runs in the receive loop and must not block for long.
 //
