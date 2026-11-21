@@ -1,6 +1,13 @@
 #!/bin/sh
 # Runs the Playwright acceptance tests against a fresh container of IMAGE
 # (default smarthome:dev, built by make docker) with the test hooks on.
+# Zigbee and hardware cases need two things the image does not carry, both
+# made here: cmd/fake-z2m (a Zigbee2MQTT stand-in, built for Linux with the
+# Docker server's architecture and started by the tests inside the
+# Playwright container, which talks to the core's embedded MQTT broker on
+# 127.0.0.1:1883) and a fake Zigbee stick (a by-id link below /dev and a
+# sysfs tree with USB IDs 10c4:ea60), mounted read-only into the core
+# container and found through SMARTHOME_HARDWARE_SERIAL_DIR/_SYSFS.
 # Playwright runs in its official image inside the container's network
 # namespace, so the tests reach the core at 127.0.0.1:8080 (setup is only
 # allowed via an IP address or localhost).
@@ -10,6 +17,9 @@ IMAGE="${IMAGE:-smarthome:dev}"
 PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f"
 NAME="smarthome-e2e-$$"
 E2E_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_DIR="$(dirname "$E2E_DIR")"
+# Below the repository (not /tmp): Docker Desktop shares it with the VM.
+WORK="$E2E_DIR/.work.$$"
 
 cleanup() {
     status=$?
@@ -18,12 +28,30 @@ cleanup() {
         docker logs "$NAME" 2>&1 | tail -n 100 >&2 || true
     fi
     docker rm -f -v "$NAME" >/dev/null 2>&1 || true
+    rm -rf "$WORK"
     exit "$status"
 }
 trap cleanup EXIT INT TERM
 
+mkdir -p "$WORK/bin"
+GOARCH="$(docker version --format '{{.Server.Arch}}')"
+(cd "$REPO_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$WORK/bin/fake-z2m" ./cmd/fake-z2m)
+
+# The fake stick: usb-Sonoff…-port0 -> ../../ttyUSB0 (readlink only), and
+# class/tty/ttyUSB0/device -> the USB device directory with the IDs.
+STICK_LINK="usb-Sonoff_Zigbee_3.0_USB_Dongle_Plus-if00-port0"
+mkdir -p "$WORK/serial/by-id" "$WORK/sys/class/tty/ttyUSB0" "$WORK/sys/devices/usb1/1-1/1-1:1.0"
+ln -s ../../ttyUSB0 "$WORK/serial/by-id/$STICK_LINK"
+ln -s ../../../devices/usb1/1-1/1-1:1.0 "$WORK/sys/class/tty/ttyUSB0/device"
+printf '10c4\n' >"$WORK/sys/devices/usb1/1-1/idVendor"
+printf 'ea60\n' >"$WORK/sys/devices/usb1/1-1/idProduct"
+printf 'Sonoff Zigbee 3.0 USB Dongle Plus\n' >"$WORK/sys/devices/usb1/1-1/product"
+chmod -R a+rX "$WORK"
+
 # Same hardening as deploy/compose.yaml (keep in sync).
 docker run -d --name "$NAME" -e SMARTHOME_TEST_HOOKS=1 \
+    -e SMARTHOME_HARDWARE_SERIAL_DIR=/dev/serial-e2e/by-id -e SMARTHOME_HARDWARE_SYSFS=/e2e-sys \
+    -v "$WORK/serial:/dev/serial-e2e:ro" -v "$WORK/sys:/e2e-sys:ro" \
     --security-opt no-new-privileges:true --cap-drop ALL \
     --cap-add CHOWN --cap-add DAC_READ_SEARCH --cap-add FOWNER --cap-add KILL --cap-add SETGID --cap-add SETUID \
     "$IMAGE" >/dev/null
@@ -41,8 +69,10 @@ done
 
 docker run --rm --network "container:$NAME" \
     -v "$E2E_DIR:/e2e" -v smarthome-e2e-node-modules:/e2e/node_modules -w /e2e \
-    -e CI=1 -e BASE_URL=http://127.0.0.1:8080 -e HOST_IDS="$(id -u):$(id -g)" \
+    -v "$WORK/bin:/fake:ro" -v "$REPO_DIR/cmd/plugin-zigbee/testdata:/fixtures:ro" \
+    -e FAKE_Z2M_BIN=/fake/fake-z2m -e FAKE_Z2M_FIXTURES=/fixtures \
+    -e PW_ARGS="${PW_ARGS:-}" -e CI=1 -e BASE_URL=http://127.0.0.1:8080 -e HOST_IDS="$(id -u):$(id -g)" \
     "$PLAYWRIGHT_IMAGE" \
-    sh -c 'npm ci --no-audit --no-fund --loglevel=error && npx playwright test; status=$?
+    sh -c 'npm ci --no-audit --no-fund --loglevel=error && npx playwright test $PW_ARGS; status=$?
         chown -R "$HOST_IDS" test-results 2>/dev/null || true # results belong to the caller, not root
         exit $status'

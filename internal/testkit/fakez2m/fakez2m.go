@@ -206,6 +206,60 @@ func availWord(online bool) string {
 	return "offline"
 }
 
+// AddDevice adds a device at runtime (a Zigbee2MQTT device object, or a JSON
+// list whose first non-coordinator entry is used), republishes the retained
+// bridge/devices and marks it online. It returns the friendly name and the
+// IEEE address; a device with that name already present is an error. Like
+// Zigbee2MQTT it sends no bridge/event: use Event for joined and interview.
+func (f *Fake) AddDevice(fixture []byte) (name, ieee string, err error) {
+	var list []map[string]any
+	if json.Unmarshal(fixture, &list) != nil {
+		var one map[string]any
+		if err := json.Unmarshal(fixture, &one); err != nil {
+			return "", "", errors.New("fakez2m: fixture is neither a device nor a list of devices")
+		}
+		list = []map[string]any{one}
+	}
+	var dev map[string]any
+	for _, d := range list {
+		if d["type"] != "Coordinator" {
+			dev = d
+			break
+		}
+	}
+	name, _ = dev["friendly_name"].(string)
+	ieee, _ = dev["ieee_address"].(string)
+	if dev == nil || name == "" {
+		return "", "", errors.New("fakez2m: fixture has no device with a friendly_name")
+	}
+	f.mu.Lock()
+	if f.names[name] || f.nameOf(ieee) != "" {
+		f.mu.Unlock()
+		return "", "", fmt.Errorf("fakez2m: device %q already present", name)
+	}
+	f.devices = append(f.devices, dev)
+	f.names[name] = true
+	f.state[name] = map[string]any{}
+	f.offline[name] = false
+	f.mu.Unlock()
+	c := f.client()
+	f.publishDevices(c)
+	f.publish(c, name+"/availability", true, map[string]string{"state": "online"})
+	return name, ieee, nil
+}
+
+// DeviceNames returns the friendly names of the devices, sorted.
+func (f *Fake) DeviceNames() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for n := range f.names {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // SetAvailability publishes the retained availability of a device.
 func (f *Fake) SetAvailability(name string, online bool) {
 	f.mu.Lock()

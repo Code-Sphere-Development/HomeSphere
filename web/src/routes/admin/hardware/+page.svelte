@@ -55,7 +55,8 @@
 
   const columns = [
     { key: 'name', label: t('admin.hardware.name'), sortable: true },
-    { key: 'kind', label: t('admin.hardware.path'), value: (c: Coordinator) => `${t(`admin.hardware.kind_${c.kind}`)}: ${c.path}`, sortable: true, sortValue: (c: Coordinator) => c.path }
+    { key: 'kind', label: t('admin.hardware.path'), value: (c: Coordinator) => `${t(`admin.hardware.kind_${c.kind}`)}: ${c.path}`, sortable: true, sortValue: (c: Coordinator) => c.path },
+    { key: 'adapter', label: t('admin.hardware.adapter'), sortable: true }
   ];
 
   const checks = $derived(
@@ -91,7 +92,7 @@
       <p class="meta">{t('admin.hardware.none_hint')}</p>
       <p><a href="/admin/plugins/zigbee">{t('admin.hardware.use_existing')}</a></p>
     {:else}
-      <DataTable {columns} rows={report.coordinators} rowKey={(c) => c.path} defaultSort={{ key: 'kind', dir: 'asc' }} caption={t('admin.hardware.zigbee')} empty={t('admin.hardware.none')}>
+      <DataTable {columns} rows={report.coordinators} rowKey={(c) => `${c.path} ${c.name}`} defaultSort={{ key: 'kind', dir: 'asc' }} caption={t('admin.hardware.zigbee')} empty={t('admin.hardware.none')}>
         {#snippet actions(c)}
           {#if !c.adapter}
             <select aria-label={t('admin.hardware.adapter')} bind:value={chosen[c.path]}>
