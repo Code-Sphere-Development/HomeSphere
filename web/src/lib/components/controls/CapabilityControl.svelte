@@ -16,6 +16,7 @@
   import CameraControl from './CameraControl.svelte';
   import ClimateControl from './ClimateControl.svelte';
   import CoverControl from './CoverControl.svelte';
+  import EventControl from './EventControl.svelte';
   import FanControl from './FanControl.svelte';
   import GenericControl from './GenericControl.svelte';
   import LightControl from './LightControl.svelte';
@@ -53,6 +54,7 @@
     camera: CameraControl,
     media_player: MediaPlayerControl,
     button: ButtonControl,
+    event: EventControl,
     generic: GenericControl
   };
 

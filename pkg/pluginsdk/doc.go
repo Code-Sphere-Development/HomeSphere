@@ -57,6 +57,10 @@
 //	value               number   number: set_value
 //	option              string   select: select_option
 //	volume              number   media_player: set_volume (0–100)
+//	event               string   event: no commands; EventPress, EventDoublePress, … or a
+//	                             vendor name, passed through unchanged
+//	seq                 number   event: increases with every occurrence, so the same
+//	                             event twice in a row is told apart
 //
 // Commands without a predictable result (open, close, stop, press, play,
 // next, …) expect no state; report what the device does anyway. Availability

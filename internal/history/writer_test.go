@@ -461,3 +461,19 @@ func TestWriterSurvivesCapabilityDeletedBeforeFlush(t *testing.T) {
 		t.Fatalf("total rows = %d, want 2 (none for the deleted capability)", n)
 	}
 }
+
+// TestWriterRecordsRepeatedEvents: the same event name twice in a row is
+// two history rows, because seq differs; a repeated report is not.
+func TestWriterRecordsRepeatedEvents(t *testing.T) {
+	e := newEnv(t)
+	id, _ := e.capability(t, devices.CapEvent)
+	_, stop := e.start(t, Config{FlushInterval: time.Hour})
+	at := time.Now().Add(-time.Minute)
+	for i, rep := range []string{`{"event":"press","seq":1}`, `{"event":"press","seq":2}`, `{"event":"press","seq":2}`} {
+		e.publish(id, devices.AvailAvailable, rep, at.Add(time.Duration(i)*time.Second))
+	}
+	stop()
+	if got := e.rows(t, id); len(got) != 2 {
+		t.Fatalf("rows = %+v, want 2", got)
+	}
+}

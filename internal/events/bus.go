@@ -10,6 +10,7 @@ import (
 // Event kinds.
 const (
 	KindState            = "state"
+	KindDeviceEvent      = "device_event"
 	KindDeviceChanged    = "device_changed"
 	KindPolicyChanged    = "policy_changed"
 	KindPluginStatus     = "plugin_status"

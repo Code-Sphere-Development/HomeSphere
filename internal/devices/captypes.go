@@ -22,6 +22,7 @@ const (
 	CapCamera       CapType = "camera"
 	CapMediaPlayer  CapType = "media_player"
 	CapButton       CapType = "button"
+	CapEvent        CapType = "event"
 	CapGeneric      CapType = "generic"
 )
 
@@ -80,7 +81,7 @@ var commandTable = map[CapType][]CommandSpec{
 	CapMediaPlayer: {cmd("turn_on"), cmd("turn_off"), cmd("play"), cmd("pause"), cmd("next"), cmd("previous"),
 		cmd("set_volume", percent("value"))},
 	CapButton: {cmd("press")},
-	// sensor, binary_sensor, camera, generic: no commands
+	// sensor, binary_sensor, camera, event, generic: no commands
 }
 
 // Commands returns the commands a capability of type t accepts. The result
@@ -118,6 +119,8 @@ type DisplayType string
 // itself. lock, alarm and camera appear nowhere else and nothing else
 // appears for them: "ein Schloss ist ein Schloss" – a security relevant
 // capability can neither be disguised nor can something be disguised as one.
+// event (button presses) is isolated the same way: view only, shown only as
+// itself, and nothing else is shown as event.
 var displayCompat = map[DisplayType][]CapType{
 	"light":       {CapLight, CapSwitch},
 	"outlet":      {CapSwitch},
@@ -145,6 +148,7 @@ var displayCompat = map[DisplayType][]CapType{
 	"camera":        {CapCamera},
 	"media_player":  {CapMediaPlayer},
 	"button":        {CapButton},
+	"event":         {CapEvent},
 	"generic":       {CapGeneric},
 }
 

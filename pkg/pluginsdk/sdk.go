@@ -71,7 +71,18 @@ const (
 	TypeCamera       = "camera"
 	TypeMediaPlayer  = "media_player"
 	TypeButton       = "button"
+	TypeEvent        = "event"
 	TypeGeneric      = "generic"
+)
+
+// Event names reported with capabilities of type TypeEvent (state key
+// "event"); vendor specific names may be passed through unchanged.
+const (
+	EventPress       = "press"
+	EventDoublePress = "double_press"
+	EventTriplePress = "triple_press"
+	EventLongPress   = "long_press"
+	EventLongRelease = "long_release"
 )
 
 // Identifier is one identifying property of a device; Kind is mac, ieee,

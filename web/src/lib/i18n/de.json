@@ -214,6 +214,18 @@
     "admin": "Verwaltung",
     "more": "Mehr"
   },
+  "events": {
+    "last": "Zuletzt: {event}, {time}",
+    "last_no_time": "Zuletzt: {event}",
+    "none": "Noch kein Ereignis",
+    "names": {
+      "press": "Gedrückt",
+      "double_press": "Doppelt gedrückt",
+      "triple_press": "Dreifach gedrückt",
+      "long_press": "Lang gedrückt",
+      "long_release": "Lang gedrückt, losgelassen"
+    }
+  },
   "display_types": {
     "light": "Licht",
     "outlet": "Steckdose",
@@ -240,6 +252,7 @@
     "camera": "Kamera",
     "media_player": "Medien",
     "button": "Taster",
+    "event": "Ereignis",
     "generic": "Sonstiges"
   },
   "dashboard": {
