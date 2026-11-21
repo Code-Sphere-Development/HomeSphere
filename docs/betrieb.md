@@ -159,6 +159,17 @@ anderen Installation nicht lesbar.
 Details zu Zeitplan, Wiederherstellen (Exit-Code 75 + Restart-Policy), Umzug auf eine andere Installation und
 Export/Import als YAML: [betrieb/datensicherung.md](betrieb/datensicherung.md).
 
+Nicht in der Datenbanksicherung (und nicht im YAML-Export) sind die **Widget-Pakete**: Sie liegen als Dateien unter
+`<Datenverzeichnis>/core/widgets/`. Die Layouts, die sie verwenden, sind gesichert. Für eine vollständige Sicherung das
+ganze Datenverzeichnis mitsichern (z. B. `/opt/smarthome/data` auf das NAS) oder die Pakete nach einer Wiederherstellung
+bzw. einem Umzug erneut hochladen; bis dahin zeigen ihre Kacheln einen Fehlerhinweis, bleiben im Layout und stören das
+Speichern nicht, solange sie unverändert bleiben.
+
+Der **Kiosk-Modus** ist eine Einstellung des Endgeräts und steckt in der Datenbanksicherung. Achtung beim Übernehmen
+von Einstellungen (Einstellungen → Meine Endgeräte → „Einstellungen kopieren nach“): Kiosk-Modus, Leerlaufzeit und
+Abdunkel-Zeitfenster werden mit den übrigen Endgerät-Einstellungen kopiert – wer die Einstellungen eines Wanddisplays
+auf das Handy kopiert, schaltet dort den Kiosk-Modus ein.
+
 ## Ausgesperrt? Wege aus einer Sperre
 
 Nach 5 Fehlversuchen (Passwort, 2FA-Code, PIN) in 15 Minuten ist ein Konto 15 Minuten gesperrt (einstellbar:

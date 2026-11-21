@@ -247,6 +247,10 @@ test('Gast sieht auf dem freigegebenen Dashboard nur Kacheln seiner Geräte', as
 // --- camera ---------------------------------------------------------------------
 
 test('Kamera-Kachel zeigt das Livebild des Simulators', async () => {
+  const camId = widgetsOf(await layoutOf(admin, slug, 'desktop')).find((w) => w.type === 'camera')?.capability_id;
+  expect(camId).toBeTruthy();
+  // Entries of this test only (a little slack for the clocks of browser and core).
+  const since = Date.now() - 5_000;
   await page.goto(`/d/${slug}`);
   const cam = page.locator('.camera');
   await expect(cam).toBeVisible();
@@ -264,9 +268,11 @@ test('Kamera-Kachel zeigt das Livebild des Simulators', async () => {
     )
     .toBe(true);
 
-  // Every stream start is in the audit log.
+  // This stream start is in the audit log.
   const entries = (await ok(admin.request, 'GET', '/admin/audit?limit=100')).entries as Json[];
-  expect(entries.some((e) => e.action === 'camera.stream' && e.result === 'ok')).toBe(true);
+  expect(
+    entries.some((e) => e.action === 'camera.stream' && e.result === 'ok' && e.target_id === camId && Date.parse(e.ts) >= since)
+  ).toBe(true);
 });
 
 // --- colour scheme and kiosk -------------------------------------------------------
@@ -335,24 +341,27 @@ binding: none
 });
 `;
   await page.goto('/admin/widgets');
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'e2e-gruss.zip',
-    mimeType: 'application/zip',
-    buffer: makeZip({ 'widget.yaml': manifest, 'widget.js': module })
-  });
-  await page.getByRole('button', { name: 'Hochladen' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'wurde installiert' })).toBeVisible();
-  await expect(page.getByRole('row').filter({ hasText: 'x-e2e-gruss' })).toBeVisible();
+  try {
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'e2e-gruss.zip',
+      mimeType: 'application/zip',
+      buffer: makeZip({ 'widget.yaml': manifest, 'widget.js': module })
+    });
+    await page.getByRole('button', { name: 'Hochladen' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'wurde installiert' })).toBeVisible();
+    await expect(page.getByRole('row').filter({ hasText: 'x-e2e-gruss' })).toBeVisible();
 
-  // In the palette of the editor, and on the dashboard.
-  await page.goto(`/d/${slug}`);
-  await page.getByRole('button', { name: 'Bearbeiten' }).click();
-  await addWidget(page, 'E2E Gruß');
-  await expect(tile(page, 'E2E Gruß')).toBeVisible();
-  await save(page);
-  await page.getByRole('button', { name: 'Fertig' }).click();
-  await expect(page.getByText('Hallo vom Paket')).toBeVisible();
-
-  // Cleanup so a re-run starts clean; the tile is gone with its type.
-  await ok(admin.request, 'DELETE', '/admin/widgets/e2e-gruss');
+    // In the palette of the editor, and on the dashboard.
+    await page.goto(`/d/${slug}`);
+    await page.getByRole('button', { name: 'Bearbeiten' }).click();
+    await addWidget(page, 'E2E Gruß');
+    await expect(tile(page, 'E2E Gruß')).toBeVisible();
+    await save(page);
+    await page.getByRole('button', { name: 'Fertig' }).click();
+    await expect(page.getByText('Hallo vom Paket')).toBeVisible();
+  } finally {
+    // Cleanup, also after a failure, so a re-run starts clean; the tile is gone with its type.
+    const r = await api(admin.request, 'DELETE', '/admin/widgets/e2e-gruss');
+    expect([204, 404]).toContain(r.status);
+  }
 });
