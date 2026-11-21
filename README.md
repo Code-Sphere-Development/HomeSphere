@@ -9,6 +9,18 @@ Dieses Repository enthält das **Fundament** (Teilprojekt 1): Kern, Rechte, Ger�
 Dashboards, Gesundheitsseite, Datensicherung, Plugin-Schnittstelle mit Simulator und einer
 Home-Assistant-Brücke (standardmäßig „nur lesen“), Container und Installer.
 
+Dazu kommt Teilprojekt 2, die **Funkanbindung**:
+
+- **Zigbee** über Zigbee2MQTT: mitgeliefert (Stick am Server, Koppeln in der Oberfläche) oder als Anbindung an ein
+  vorhandenes Zigbee2MQTT (z. B. in Home Assistant), in den Stufen nur lesen, steuern, verwalten
+- **Matter**: Geräte per Kopplungscode übernehmen, auch aus Home Assistant, Apple Home oder der Aqara-App („Gerät teilen“)
+- **Philips Hue** direkt an der Bridge, ohne Cloud
+- Tasten als Ereignisse (Einfach-, Doppel-, Dreifach-, Langdruck), Grund der Nichtverfügbarkeit, Meldung bei Massenausfall
+- eingebauter MQTT-Broker (immer mit Anmeldung, optional im Heimnetz)
+- Seite **Hardware**: erkennt Zigbee-Sticks und prüft die Matter-Voraussetzungen; der Installer reicht Sticks auf Wunsch durch
+
+Einrichtung: [docs/betrieb.md](docs/betrieb.md#zigbee-matter-hue). Lizenzen mitgelieferter Programme: [THIRD_PARTY.md](THIRD_PARTY.md).
+
 - Spezifikation: [docs/superpowers/specs/2026-11-20-smart-home-plattform-design.md](docs/superpowers/specs/2026-11-20-smart-home-plattform-design.md)
 - Umsetzungsplan des Fundaments: [docs/superpowers/plans/2026-11-20-fundament.md](docs/superpowers/plans/2026-11-20-fundament.md)
 - Betrieb (Installation, Update, Reverse Proxy, Parallelbetrieb zu HA, Fehlersuche): [docs/betrieb.md](docs/betrieb.md)
@@ -41,7 +53,9 @@ Linux-, Container- und Abnahmetests.
 
 ```sh
 make web                 # Web-App bauen und für das Binary bereitstellen (internal/web/dist/app)
-make build               # bin/smarthome und die Plugin-Binaries (plugins/*/plugin-*)
+make build               # bin/smarthome, die Plugin-Binaries (plugins/*/plugin-*) und bin/fake-z2m
+make matter              # Matter-Plugin (TypeScript) nach plugins/matter/dist/main.js bündeln
+make build-all           # beides: make build und make matter (braucht Node.js)
 bin/smarthome serve --dev --data-dir /tmp/sh --plugin-dir plugins
 ```
 
@@ -57,10 +71,16 @@ Für die Arbeit an der Oberfläche: Kern wie oben starten, dann `cd web && npm r
 | Ziel | Zweck |
 |---|---|
 | `make test` | Go-Tests (macOS und Linux, ohne root) |
+| `make test-all` | alles ohne Docker: Go, Web-App, TypeScript-SDK und Matter-Plugin |
 | `make test-linux` | alle Go-Tests mit Race-Detector als root im Container `golang:1.27-bookworm` (zusätzlich Plugin-Isolation, Launcher, Rechte im Datenverzeichnis) |
-| `make build` | Binary und Plugin-Binaries (`CGO_ENABLED=0`) |
+| `make build` | Binary, Plugin-Binaries (Zigbee, Hue, …) und `fake-z2m` (`CGO_ENABLED=0`) |
 | `make web` | Web-App bauen (`npm ci`, `vite build`) und einbetten |
 | `make web-test` | Komponententests (Vitest) und `svelte-check` |
+| `make matter` | Matter-Plugin (`plugins-src/matter`, matter.js) bauen: ein Bündel `plugins/matter/dist/main.js` |
+| `make build-all` | `make build` und `make matter` (das Matter-Plugin baut `make build` nicht mit, es braucht Node.js) |
+| `make sdk-ts` / `make sdk-ts-test` | TypeScript-SDK für Plugins bauen bzw. testen |
+| `make matter-test` | Komponententests des Matter-Plugins (Vitest) |
+| `make test-matter` | Integrationstest Matter in Docker: echtes Plugin unter einem Go-Testkern koppelt virtuelle matter.js-Geräte per Code, steuert sie, prüft Tastenereignisse (auch über einen Neustart) und offene Sockets |
 | `make proto` | gRPC-Code aus `proto/` erzeugen (buf) |
 | `make lint` | `go vet` und shellcheck für die Shell-Skripte |
 | `make docker` | Container-Image für die eigene Architektur bauen und als `smarthome:dev` laden |
@@ -81,5 +101,4 @@ Bekannte Grenzen:
 - Plugin-Seiten laufen im Origin des Kerns. Für die eingebauten Plugins ist das in Ordnung; bevor fremde Plugins
   (Marktplatz) möglich werden, müssen sie in eine Sandbox (eigener Origin bzw. `iframe sandbox`).
 - Die Web-App baut mit Node 20 und SvelteKit 2; das Update auf Node 22 / SvelteKit 3 steht aus.
-- Zigbee, Matter, Automationen und Benachrichtigungen sind spätere Teilprojekte; Host-Netzwerk und das
-  Durchreichen von Funk-Sticks sind im Container schon vorbereitet.
+- Automationen und Benachrichtigungen sind spätere Teilprojekte.

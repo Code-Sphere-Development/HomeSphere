@@ -13,8 +13,10 @@
 #      https://get.docker.com (only after asking; --yes answers yes);
 #   3. writes $SMARTHOME_DIR/compose.yaml (kept if it already exists) and
 #      creates $SMARTHOME_DIR/data;
-#   4. adds Zigbee/Thread sticks found under /dev/serial/by-id/ to the
-#      compose file, commented out (used from sub-project 2);
+#   4. Zigbee/Thread sticks found under /dev/serial/by-id/: with a terminal
+#      each one is offered ("durchreichen? [J/n]") and, on yes, written as an
+#      active devices: entry; without a terminal (or with --yes) they are
+#      listed commented out in the compose file;
 #   5. starts the container (docker compose up -d), waits until it answers
 #      /api/v1/ping and prints the address of the web UI.
 #
@@ -22,6 +24,7 @@
 #   SMARTHOME_IMAGE  image to run; required until an image is published
 #                    (e.g. smarthome:dev, built with make docker)
 #   SMARTHOME_DIR    installation directory (default: /opt/smarthome)
+#   SMARTHOME_TTY    file to read answers from (default: /dev/tty); for tests
 set -eu
 
 # TODO: the project has no registry yet. Once an image is published, make
@@ -34,6 +37,7 @@ WAIT_SECONDS=180
 IMAGE="${SMARTHOME_IMAGE:-$PLACEHOLDER_IMAGE}"
 DIR="${SMARTHOME_DIR:-/opt/smarthome}"
 ASSUME_YES=0
+TTY="${SMARTHOME_TTY:-/dev/tty}"
 
 say() { printf '%s\n' "$*"; }
 fail() {
@@ -61,19 +65,22 @@ for arg in "$@"; do
     esac
 done
 
+# have_tty: a terminal to ask on exists. A subshell: a failed redirection
+# of the special built-in ":" would end the script itself (POSIX).
+have_tty() { (: <"$TTY") 2>/dev/null; }
+
 # ask QUESTION: yes (0) or no (1). Reads from the terminal, because with
-# "curl … | sh" standard input is the script itself.
+# "curl … | sh" standard input is the script itself. The prompt goes to
+# standard error.
 ask() {
     if [ "$ASSUME_YES" = 1 ]; then
         return 0
     fi
-    # A subshell: a failed redirection of the special built-in ":" would
-    # end the script itself (POSIX), without the message.
-    if ! (: </dev/tty) 2>/dev/null; then
+    if ! have_tty; then
         fail "keine Rückfrage möglich (kein Terminal); erneut mit --yes aufrufen"
     fi
-    printf '%s [j/N] ' "$1" >/dev/tty
-    read -r answer </dev/tty || answer=""
+    printf '%s [j/N] ' "$1" >&2
+    read -r answer <"$TTY" || answer=""
     case "$answer" in
     j | J | ja | Ja | y | Y | yes | Yes) return 0 ;;
     *) return 1 ;;
@@ -116,23 +123,77 @@ have_compose || fail "das Docker-Compose-Plugin fehlt (Paket docker-compose-plug
 mkdir -p "$DIR/data"
 COMPOSE="$DIR/compose.yaml"
 
-# device_lines prints the commented devices: block for the sticks found.
+# ACCEPTED lists (newline-separated, with a newline at both ends) the sticks
+# the user chose to pass through; stays empty without a terminal or with --yes.
+ACCEPTED="
+"
+# safe_stick: whether the by-id name has only characters that are safe in
+# compose.yaml and in the shell ([A-Za-z0-9._+@=-]); other sticks are
+# skipped with a note (to be added by hand).
+safe_stick() {
+    case "${1#/dev/serial/by-id/}" in
+    "" | *[!A-Za-z0-9._+@=-]*) return 1 ;;
+    esac
+    return 0
+}
+
+# offer_sticks asks for each stick found (default yes).
+offer_sticks() {
+    if [ "$ASSUME_YES" = 1 ] || ! have_tty; then
+        return 0
+    fi
+    for dev in /dev/serial/by-id/*; do
+        [ -e "$dev" ] || continue
+        safe_stick "$dev" || continue
+        printf 'Zigbee-Stick %s durchreichen? [J/n] ' "$dev" >&2
+        read -r answer <"$TTY" || answer=""
+        case "$answer" in
+        n | N | nein | Nein | no | No) ;;
+        *) ACCEPTED="$ACCEPTED$dev
+" ;;
+        esac
+    done
+}
+accepted() {
+    case "$ACCEPTED" in
+    *"
+$1
+"*) return 0 ;;
+    esac
+    return 1
+}
+
+# device_lines prints the devices: block: accepted sticks active, the others
+# commented out.
 device_lines() {
     found=0
     for dev in /dev/serial/by-id/*; do
         [ -e "$dev" ] || continue
-        if [ "$found" = 0 ]; then
-            say "    # Gefundene Funk-Sticks (ab Teilprojekt 2 genutzt). Zum Durchreichen die"
-            say "    # beiden Zeilen unten einkommentieren und neu starten: docker compose up -d"
-            say "    # devices:"
-            found=1
+        safe_stick "$dev" || continue
+        if accepted "$dev"; then
+            if [ "$found" = 0 ]; then
+                say "    devices:"
+                found=1
+            fi
+            say "      - '$dev:$dev'"
         fi
-        say "    #   - $dev:$dev"
+    done
+    for dev in /dev/serial/by-id/*; do
+        [ -e "$dev" ] || continue
+        safe_stick "$dev" || continue
+        accepted "$dev" && continue
+        if [ "$found" = 0 ]; then
+            say "    # Gefundene Funk-Sticks. Zum Durchreichen die beiden Zeilen unten"
+            say "    # einkommentieren und neu starten: docker compose up -d"
+            say "    # devices:"
+            found=2
+        fi
+        say "    #   - '$dev:$dev'"
     done
     if [ "$found" = 0 ]; then
-        say "    # Funk-Sticks (ab Teilprojekt 2): per stabilem Pfad durchreichen, nie privileged."
+        say "    # Funk-Sticks (Zigbee/Thread): per stabilem Pfad durchreichen, nie privileged."
         say "    # devices:"
-        say "    #   - /dev/serial/by-id/usb-BEISPIEL-if00-port0:/dev/serial/by-id/usb-BEISPIEL-if00-port0"
+        say "    #   - '/dev/serial/by-id/usb-BEISPIEL-if00-port0:/dev/serial/by-id/usb-BEISPIEL-if00-port0'"
     fi
 }
 
@@ -150,13 +211,14 @@ if [ -e "$COMPOSE" ]; then
         IMAGE="$existing"
     fi
 else
+    offer_sticks
     {
         say "# Smarthome – geschrieben von install.sh (Vorlage: deploy/compose.yaml)."
         say "services:"
         say "  smarthome:"
         say "    image: $IMAGE"
         say "    container_name: smarthome"
-        say "    # Host-Netzwerk: Matter und mDNS (ab Teilprojekt 2) brauchen Multicast im LAN."
+        say "    # Host-Netzwerk: Matter und mDNS brauchen Multicast im LAN."
         say "    network_mode: host"
         say "    # Anderer Port: hier setzen (gilt auch für den Healthcheck des Images), nicht per --listen."
         say "    # environment:"
@@ -185,7 +247,14 @@ else
 fi
 for dev in /dev/serial/by-id/*; do
     [ -e "$dev" ] || continue
-    if [ "$WROTE" = 1 ]; then
+    if ! safe_stick "$dev"; then
+        # The name is not printed: it may hold terminal control characters.
+        say "Hinweis: Ein Funk-Stick unter /dev/serial/by-id/ hat Sonderzeichen im Namen und wurde übersprungen; bei Bedarf selbst in $COMPOSE unter devices: eintragen."
+        continue
+    fi
+    if [ "$WROTE" = 1 ] && accepted "$dev"; then
+        say "Funk-Stick $dev wird durchgereicht (in $COMPOSE unter devices: eingetragen)."
+    elif [ "$WROTE" = 1 ]; then
         say "Hinweis: Funk-Stick gefunden: $dev (in $COMPOSE auskommentiert eingetragen)."
     else
         say "Hinweis: Funk-Stick gefunden: $dev (zum Durchreichen in $COMPOSE unter devices: eintragen)."

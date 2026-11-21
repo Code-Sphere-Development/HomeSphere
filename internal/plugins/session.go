@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -142,6 +144,85 @@ func (h *Host) serve(p *plugin) (*socketServer, error) {
 	return s, nil
 }
 
+// mqttAccess issues the broker account of a plugin with needs: [mqtt]; revoke
+// ends it (never nil). Without a running broker the plugin gets no access
+// and its log says why.
+func (h *Host) mqttAccess(p *plugin, cfg []byte) (*pluginpb.MqttAccess, func()) {
+	none := func() {}
+	if !p.man.NeedsContains(NeedMQTT) {
+		return nil, none
+	}
+	b := h.mqttIssuer()
+	if b == nil || !b.Listening() {
+		h.pluginLog(p.man.ID, &pluginpb.Log{Level: "warn",
+			Message: "MQTT broker is not running (disabled or failed to start); the plugin gets no MQTT access"})
+		return nil, none
+	}
+	// Choosing the topics and recording them is one step, so two plugins
+	// starting at once cannot both claim overlapping base_topic overrides.
+	h.topicsMu.Lock()
+	topics := h.mqttTopics(p.man, cfg)
+	h.mu.Lock()
+	p.topics = topics
+	h.mu.Unlock()
+	h.topicsMu.Unlock()
+	user, pass, revoke := b.IssueSessionAccount(p.man.ID, topics)
+	return &pluginpb.MqttAccess{Url: b.LocalURL(), Username: user, Password: pass}, func() {
+		revoke()
+		h.mu.Lock()
+		p.topics = nil
+		h.mu.Unlock()
+	}
+}
+
+// mqttTopics are the topic prefixes of a plugin's broker account: the
+// manifest's mqtt_topics, the first replaced by the config key base_topic.
+// The override only applies if the manifest declares topics, the value
+// is a valid prefix and it does not overlap another plugin's topics
+// (declared or in use); otherwise the default stays and a warning is
+// logged.
+func (h *Host) mqttTopics(m Manifest, cfg []byte) []string {
+	topics := slices.Clone(m.MQTTTopics)
+	var c struct {
+		BaseTopic string `json:"base_topic"`
+	}
+	if len(topics) == 0 || json.Unmarshal(cfg, &c) != nil || c.BaseTopic == "" {
+		return topics
+	}
+	if !validTopicPrefix(c.BaseTopic) {
+		h.pluginLog(m.ID, &pluginpb.Log{Level: "warn",
+			Message: fmt.Sprintf("config base_topic %q is not a valid topic prefix; using %q", c.BaseTopic, topics[0])})
+		return topics
+	}
+	if other := h.topicOwner(m.ID, c.BaseTopic); other != "" {
+		h.pluginLog(m.ID, &pluginpb.Log{Level: "warn",
+			Message: fmt.Sprintf("config base_topic %q overlaps the MQTT topics of plugin %q; using %q", c.BaseTopic, other, topics[0])})
+		return topics
+	}
+	topics[0] = c.BaseTopic
+	return topics
+}
+
+// topicOwner returns the ID of a plugin other than id whose declared or
+// in-use MQTT topics overlap topic ("" if none).
+func (h *Host) topicOwner(id, topic string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ids := slices.Sorted(maps.Keys(h.plugins))
+	for _, oid := range ids {
+		if oid == id {
+			continue
+		}
+		q := h.plugins[oid]
+		for _, t := range slices.Concat(q.man.MQTTTopics, q.topics) {
+			if topicsOverlap(t, topic) {
+				return oid
+			}
+		}
+	}
+	return ""
+}
+
 func (s *socketServer) close() {
 	s.srv.Stop()
 	s.wg.Wait()
@@ -179,8 +260,10 @@ func (s *socketServer) Session(stream pluginpb.Core_SessionServer) error {
 		slog.Error("plugins: load config failed", "plugin", p.man.ID, "err", err)
 		return status.Error(codes.Internal, "configuration unavailable")
 	}
+	mq, revoke := h.mqttAccess(p, cfg)
+	defer revoke()
 	if err := stream.Send(&pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Welcome{Welcome: &pluginpb.Welcome{
-		ConfigJson: string(cfg), Locale: h.locale(ctx)}}}); err != nil {
+		ConfigJson: string(cfg), Locale: h.locale(ctx), Mqtt: mq}}}); err != nil {
 		return err
 	}
 	go sess.sendLoop(ctx, stream)
@@ -348,7 +431,7 @@ func (h *Host) applyState(ctx context.Context, pluginID string, u *pluginpb.Stat
 	if u.GetReportedJson() != "" {
 		reported = json.RawMessage(u.GetReportedJson())
 	}
-	err := h.reg.ApplyStateFromPlugin(ctx, pluginID, u.GetExternalCapabilityId(), avail, reported, at)
+	err := h.reg.ApplyStateFromPlugin(ctx, pluginID, u.GetExternalCapabilityId(), avail, u.GetAvailabilityReason(), reported, at)
 	switch {
 	case errors.Is(err, devices.ErrNotFound):
 		slog.Debug("plugins: state for unknown capability", "plugin", pluginID, "capability", u.GetExternalCapabilityId())

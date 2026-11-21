@@ -185,8 +185,8 @@ func (p *platform) saveUIDs() error {
 }
 
 // spawn prepares the plugin's directories and socket and starts exe as the
-// plugin's own user.
-func (p *platform) spawn(cfg Config, id, exe string) (*exec.Cmd, error) {
+// plugin's own user, with the target's extra groups.
+func (p *platform) spawn(cfg Config, id string, target Target) (*exec.Cmd, error) {
 	core, coreGID := cfg.CoreUID, cfg.CoreGID
 
 	// <data> traversable for the plugin (the core may have tightened it).
@@ -233,7 +233,7 @@ func (p *platform) spawn(cfg Config, id, exe string) (*exec.Cmd, error) {
 
 	layout := paths.New(cfg.DataDir)
 	data := layout.PluginData(id)
-	cmd := exec.Command(exe)
+	cmd := exec.Command(target.Exe, target.Args...)
 	cmd.Dir = data // entered after the switch to the plugin's user
 	cmd.Env = []string{
 		EnvSocket + "=" + layout.PluginSocket(id),
@@ -244,8 +244,9 @@ func (p *platform) spawn(cfg Config, id, exe string) (*exec.Cmd, error) {
 	}
 	cmd.Env = append(cmd.Env, PassedEnv()...)
 	cmd.Stdout, cmd.Stderr = cfg.Stderr, cfg.Stderr
+	groups := append([]uint32{}, target.ExtraGroups...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(uid), Groups: []uint32{}},
+		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(uid), Groups: groups},
 		Setpgid:    true,
 	}
 	if err := cmd.Start(); err != nil {
@@ -440,6 +441,9 @@ type ForkConfig struct {
 	PluginDirs []string
 	// CoreUID and CoreGID are the user the core drops to.
 	CoreUID, CoreGID int
+	// Node is the absolute node binary for runtime node plugins ("": the
+	// launcher looks it up itself); the launcher still checks its owner.
+	Node string
 }
 
 // Fork starts "smarthome launcher" (as the current user, root) with one
@@ -463,6 +467,9 @@ func Fork(cfg ForkConfig) (net.Conn, *exec.Cmd, error) {
 		"--core-uid", strconv.Itoa(cfg.CoreUID), "--core-gid", strconv.Itoa(cfg.CoreGID)}
 	for _, d := range cfg.PluginDirs {
 		args = append(args, "--plugin-dir", d)
+	}
+	if cfg.Node != "" {
+		args = append(args, "--node", cfg.Node)
 	}
 	cmd := exec.Command(cfg.Executable, args...)
 	cmd.Env = append([]string{}, PassedEnv()...)

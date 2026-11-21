@@ -585,8 +585,12 @@ type StateUpdate struct {
 	Availability         Availability           `protobuf:"varint,2,opt,name=availability,proto3,enum=smarthome.plugin.v1.Availability" json:"availability,omitempty"`
 	ReportedJson         string                 `protobuf:"bytes,3,opt,name=reported_json,json=reportedJson,proto3" json:"reported_json,omitempty"` // JSON object, see pkg/pluginsdk for the keys
 	At                   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=at,proto3" json:"at,omitempty"`                                         // unset: time of receipt
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Why the capability is unavailable (no_response, left_network,
+	// battery_empty, coordinator_offline, bridge_offline, interview_failed or
+	// free text); ignored unless availability is unavailable.
+	AvailabilityReason string `protobuf:"bytes,5,opt,name=availability_reason,json=availabilityReason,proto3" json:"availability_reason,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *StateUpdate) Reset() {
@@ -645,6 +649,13 @@ func (x *StateUpdate) GetAt() *timestamppb.Timestamp {
 		return x.At
 	}
 	return nil
+}
+
+func (x *StateUpdate) GetAvailabilityReason() string {
+	if x != nil {
+		return x.AvailabilityReason
+	}
+	return ""
 }
 
 // CommandResult answers Command. error_code is snake_case; "unavailable"
@@ -951,6 +962,7 @@ type Welcome struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ConfigJson    string                 `protobuf:"bytes,1,opt,name=config_json,json=configJson,proto3" json:"config_json,omitempty"`
 	Locale        string                 `protobuf:"bytes,2,opt,name=locale,proto3" json:"locale,omitempty"`
+	Mqtt          *MqttAccess            `protobuf:"bytes,3,opt,name=mqtt,proto3" json:"mqtt,omitempty"` // set only for plugins that declare needs: [mqtt]
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -999,6 +1011,74 @@ func (x *Welcome) GetLocale() string {
 	return ""
 }
 
+func (x *Welcome) GetMqtt() *MqttAccess {
+	if x != nil {
+		return x.Mqtt
+	}
+	return nil
+}
+
+// MqttAccess is the plugin's access to the core's MQTT broker.
+type MqttAccess struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Url           string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	Username      string                 `protobuf:"bytes,2,opt,name=username,proto3" json:"username,omitempty"`
+	Password      string                 `protobuf:"bytes,3,opt,name=password,proto3" json:"password,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MqttAccess) Reset() {
+	*x = MqttAccess{}
+	mi := &file_plugin_v1_plugin_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MqttAccess) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MqttAccess) ProtoMessage() {}
+
+func (x *MqttAccess) ProtoReflect() protoreflect.Message {
+	mi := &file_plugin_v1_plugin_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MqttAccess.ProtoReflect.Descriptor instead.
+func (*MqttAccess) Descriptor() ([]byte, []int) {
+	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *MqttAccess) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *MqttAccess) GetUsername() string {
+	if x != nil {
+		return x.Username
+	}
+	return ""
+}
+
+func (x *MqttAccess) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
 // Command asks the plugin to execute a command on a capability; args_json is
 // a JSON object with the parameters of the command.
 type Command struct {
@@ -1013,7 +1093,7 @@ type Command struct {
 
 func (x *Command) Reset() {
 	*x = Command{}
-	mi := &file_plugin_v1_plugin_proto_msgTypes[12]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1025,7 +1105,7 @@ func (x *Command) String() string {
 func (*Command) ProtoMessage() {}
 
 func (x *Command) ProtoReflect() protoreflect.Message {
-	mi := &file_plugin_v1_plugin_proto_msgTypes[12]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1038,7 +1118,7 @@ func (x *Command) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Command.ProtoReflect.Descriptor instead.
 func (*Command) Descriptor() ([]byte, []int) {
-	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{12}
+	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Command) GetRequestId() string {
@@ -1081,7 +1161,7 @@ type ActionRequest struct {
 
 func (x *ActionRequest) Reset() {
 	*x = ActionRequest{}
-	mi := &file_plugin_v1_plugin_proto_msgTypes[13]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1093,7 +1173,7 @@ func (x *ActionRequest) String() string {
 func (*ActionRequest) ProtoMessage() {}
 
 func (x *ActionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_plugin_v1_plugin_proto_msgTypes[13]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1106,7 +1186,7 @@ func (x *ActionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActionRequest.ProtoReflect.Descriptor instead.
 func (*ActionRequest) Descriptor() ([]byte, []int) {
-	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{13}
+	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ActionRequest) GetRequestId() string {
@@ -1141,7 +1221,7 @@ type SnapshotRequest struct {
 
 func (x *SnapshotRequest) Reset() {
 	*x = SnapshotRequest{}
-	mi := &file_plugin_v1_plugin_proto_msgTypes[14]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1153,7 +1233,7 @@ func (x *SnapshotRequest) String() string {
 func (*SnapshotRequest) ProtoMessage() {}
 
 func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_plugin_v1_plugin_proto_msgTypes[14]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1166,7 +1246,7 @@ func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotRequest.ProtoReflect.Descriptor instead.
 func (*SnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{14}
+	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SnapshotRequest) GetRequestId() string {
@@ -1193,7 +1273,7 @@ type ConfigChanged struct {
 
 func (x *ConfigChanged) Reset() {
 	*x = ConfigChanged{}
-	mi := &file_plugin_v1_plugin_proto_msgTypes[15]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1205,7 +1285,7 @@ func (x *ConfigChanged) String() string {
 func (*ConfigChanged) ProtoMessage() {}
 
 func (x *ConfigChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_plugin_v1_plugin_proto_msgTypes[15]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1218,7 +1298,7 @@ func (x *ConfigChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigChanged.ProtoReflect.Descriptor instead.
 func (*ConfigChanged) Descriptor() ([]byte, []int) {
-	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{15}
+	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ConfigChanged) GetConfigJson() string {
@@ -1237,7 +1317,7 @@ type Shutdown struct {
 
 func (x *Shutdown) Reset() {
 	*x = Shutdown{}
-	mi := &file_plugin_v1_plugin_proto_msgTypes[16]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1249,7 +1329,7 @@ func (x *Shutdown) String() string {
 func (*Shutdown) ProtoMessage() {}
 
 func (x *Shutdown) ProtoReflect() protoreflect.Message {
-	mi := &file_plugin_v1_plugin_proto_msgTypes[16]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1262,7 +1342,7 @@ func (x *Shutdown) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Shutdown.ProtoReflect.Descriptor instead.
 func (*Shutdown) Descriptor() ([]byte, []int) {
-	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{16}
+	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{17}
 }
 
 // Device mirrors devices.PluginDevice.
@@ -1281,7 +1361,7 @@ type Device struct {
 
 func (x *Device) Reset() {
 	*x = Device{}
-	mi := &file_plugin_v1_plugin_proto_msgTypes[17]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1293,7 +1373,7 @@ func (x *Device) String() string {
 func (*Device) ProtoMessage() {}
 
 func (x *Device) ProtoReflect() protoreflect.Message {
-	mi := &file_plugin_v1_plugin_proto_msgTypes[17]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1306,7 +1386,7 @@ func (x *Device) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Device.ProtoReflect.Descriptor instead.
 func (*Device) Descriptor() ([]byte, []int) {
-	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{17}
+	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Device) GetExternalId() string {
@@ -1370,7 +1450,7 @@ type Identifier struct {
 
 func (x *Identifier) Reset() {
 	*x = Identifier{}
-	mi := &file_plugin_v1_plugin_proto_msgTypes[18]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1382,7 +1462,7 @@ func (x *Identifier) String() string {
 func (*Identifier) ProtoMessage() {}
 
 func (x *Identifier) ProtoReflect() protoreflect.Message {
-	mi := &file_plugin_v1_plugin_proto_msgTypes[18]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1395,7 +1475,7 @@ func (x *Identifier) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Identifier.ProtoReflect.Descriptor instead.
 func (*Identifier) Descriptor() ([]byte, []int) {
-	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{18}
+	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Identifier) GetKind() string {
@@ -1429,7 +1509,7 @@ type Capability struct {
 
 func (x *Capability) Reset() {
 	*x = Capability{}
-	mi := &file_plugin_v1_plugin_proto_msgTypes[19]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1441,7 +1521,7 @@ func (x *Capability) String() string {
 func (*Capability) ProtoMessage() {}
 
 func (x *Capability) ProtoReflect() protoreflect.Message {
-	mi := &file_plugin_v1_plugin_proto_msgTypes[19]
+	mi := &file_plugin_v1_plugin_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1454,7 +1534,7 @@ func (x *Capability) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Capability.ProtoReflect.Descriptor instead.
 func (*Capability) Descriptor() ([]byte, []int) {
-	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{19}
+	return file_plugin_v1_plugin_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Capability) GetExternalId() string {
@@ -1536,12 +1616,13 @@ const file_plugin_v1_plugin_proto_rawDesc = "" +
 	"\fUpsertDevice\x123\n" +
 	"\x06device\x18\x01 \x01(\v2\x1b.smarthome.plugin.v1.DeviceR\x06device\"<\n" +
 	"\fRemoveDevice\x12,\n" +
-	"\x12external_device_id\x18\x01 \x01(\tR\x10externalDeviceId\"\xdb\x01\n" +
+	"\x12external_device_id\x18\x01 \x01(\tR\x10externalDeviceId\"\x8c\x02\n" +
 	"\vStateUpdate\x124\n" +
 	"\x16external_capability_id\x18\x01 \x01(\tR\x14externalCapabilityId\x12E\n" +
 	"\favailability\x18\x02 \x01(\x0e2!.smarthome.plugin.v1.AvailabilityR\favailability\x12#\n" +
 	"\rreported_json\x18\x03 \x01(\tR\freportedJson\x12*\n" +
-	"\x02at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"w\n" +
+	"\x02at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12/\n" +
+	"\x13availability_reason\x18\x05 \x01(\tR\x12availabilityReason\"w\n" +
 	"\rCommandResult\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x0e\n" +
@@ -1566,11 +1647,17 @@ const file_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x03Log\x12\x14\n" +
 	"\x05level\x18\x01 \x01(\tR\x05level\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\"\a\n" +
-	"\x05Ready\"B\n" +
+	"\x05Ready\"w\n" +
 	"\aWelcome\x12\x1f\n" +
 	"\vconfig_json\x18\x01 \x01(\tR\n" +
 	"configJson\x12\x16\n" +
-	"\x06locale\x18\x02 \x01(\tR\x06locale\"\x8f\x01\n" +
+	"\x06locale\x18\x02 \x01(\tR\x06locale\x123\n" +
+	"\x04mqtt\x18\x03 \x01(\v2\x1f.smarthome.plugin.v1.MqttAccessR\x04mqtt\"V\n" +
+	"\n" +
+	"MqttAccess\x12\x10\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\x12\x1a\n" +
+	"\busername\x18\x02 \x01(\tR\busername\x12\x1a\n" +
+	"\bpassword\x18\x03 \x01(\tR\bpassword\"\x8f\x01\n" +
 	"\aCommand\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x124\n" +
@@ -1635,7 +1722,7 @@ func file_plugin_v1_plugin_proto_rawDescGZIP() []byte {
 }
 
 var file_plugin_v1_plugin_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_plugin_v1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_plugin_v1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_plugin_v1_plugin_proto_goTypes = []any{
 	(Availability)(0),             // 0: smarthome.plugin.v1.Availability
 	(*PluginMessage)(nil),         // 1: smarthome.plugin.v1.PluginMessage
@@ -1650,15 +1737,16 @@ var file_plugin_v1_plugin_proto_goTypes = []any{
 	(*Log)(nil),                   // 10: smarthome.plugin.v1.Log
 	(*Ready)(nil),                 // 11: smarthome.plugin.v1.Ready
 	(*Welcome)(nil),               // 12: smarthome.plugin.v1.Welcome
-	(*Command)(nil),               // 13: smarthome.plugin.v1.Command
-	(*ActionRequest)(nil),         // 14: smarthome.plugin.v1.ActionRequest
-	(*SnapshotRequest)(nil),       // 15: smarthome.plugin.v1.SnapshotRequest
-	(*ConfigChanged)(nil),         // 16: smarthome.plugin.v1.ConfigChanged
-	(*Shutdown)(nil),              // 17: smarthome.plugin.v1.Shutdown
-	(*Device)(nil),                // 18: smarthome.plugin.v1.Device
-	(*Identifier)(nil),            // 19: smarthome.plugin.v1.Identifier
-	(*Capability)(nil),            // 20: smarthome.plugin.v1.Capability
-	(*timestamppb.Timestamp)(nil), // 21: google.protobuf.Timestamp
+	(*MqttAccess)(nil),            // 13: smarthome.plugin.v1.MqttAccess
+	(*Command)(nil),               // 14: smarthome.plugin.v1.Command
+	(*ActionRequest)(nil),         // 15: smarthome.plugin.v1.ActionRequest
+	(*SnapshotRequest)(nil),       // 16: smarthome.plugin.v1.SnapshotRequest
+	(*ConfigChanged)(nil),         // 17: smarthome.plugin.v1.ConfigChanged
+	(*Shutdown)(nil),              // 18: smarthome.plugin.v1.Shutdown
+	(*Device)(nil),                // 19: smarthome.plugin.v1.Device
+	(*Identifier)(nil),            // 20: smarthome.plugin.v1.Identifier
+	(*Capability)(nil),            // 21: smarthome.plugin.v1.Capability
+	(*timestamppb.Timestamp)(nil), // 22: google.protobuf.Timestamp
 }
 var file_plugin_v1_plugin_proto_depIdxs = []int32{
 	3,  // 0: smarthome.plugin.v1.PluginMessage.hello:type_name -> smarthome.plugin.v1.Hello
@@ -1671,23 +1759,24 @@ var file_plugin_v1_plugin_proto_depIdxs = []int32{
 	10, // 7: smarthome.plugin.v1.PluginMessage.log:type_name -> smarthome.plugin.v1.Log
 	11, // 8: smarthome.plugin.v1.PluginMessage.ready:type_name -> smarthome.plugin.v1.Ready
 	12, // 9: smarthome.plugin.v1.CoreMessage.welcome:type_name -> smarthome.plugin.v1.Welcome
-	13, // 10: smarthome.plugin.v1.CoreMessage.command:type_name -> smarthome.plugin.v1.Command
-	14, // 11: smarthome.plugin.v1.CoreMessage.action_request:type_name -> smarthome.plugin.v1.ActionRequest
-	15, // 12: smarthome.plugin.v1.CoreMessage.snapshot_request:type_name -> smarthome.plugin.v1.SnapshotRequest
-	16, // 13: smarthome.plugin.v1.CoreMessage.config_changed:type_name -> smarthome.plugin.v1.ConfigChanged
-	17, // 14: smarthome.plugin.v1.CoreMessage.shutdown:type_name -> smarthome.plugin.v1.Shutdown
-	18, // 15: smarthome.plugin.v1.UpsertDevice.device:type_name -> smarthome.plugin.v1.Device
+	14, // 10: smarthome.plugin.v1.CoreMessage.command:type_name -> smarthome.plugin.v1.Command
+	15, // 11: smarthome.plugin.v1.CoreMessage.action_request:type_name -> smarthome.plugin.v1.ActionRequest
+	16, // 12: smarthome.plugin.v1.CoreMessage.snapshot_request:type_name -> smarthome.plugin.v1.SnapshotRequest
+	17, // 13: smarthome.plugin.v1.CoreMessage.config_changed:type_name -> smarthome.plugin.v1.ConfigChanged
+	18, // 14: smarthome.plugin.v1.CoreMessage.shutdown:type_name -> smarthome.plugin.v1.Shutdown
+	19, // 15: smarthome.plugin.v1.UpsertDevice.device:type_name -> smarthome.plugin.v1.Device
 	0,  // 16: smarthome.plugin.v1.StateUpdate.availability:type_name -> smarthome.plugin.v1.Availability
-	21, // 17: smarthome.plugin.v1.StateUpdate.at:type_name -> google.protobuf.Timestamp
-	19, // 18: smarthome.plugin.v1.Device.identifiers:type_name -> smarthome.plugin.v1.Identifier
-	20, // 19: smarthome.plugin.v1.Device.capabilities:type_name -> smarthome.plugin.v1.Capability
-	1,  // 20: smarthome.plugin.v1.Core.Session:input_type -> smarthome.plugin.v1.PluginMessage
-	2,  // 21: smarthome.plugin.v1.Core.Session:output_type -> smarthome.plugin.v1.CoreMessage
-	21, // [21:22] is the sub-list for method output_type
-	20, // [20:21] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	22, // 17: smarthome.plugin.v1.StateUpdate.at:type_name -> google.protobuf.Timestamp
+	13, // 18: smarthome.plugin.v1.Welcome.mqtt:type_name -> smarthome.plugin.v1.MqttAccess
+	20, // 19: smarthome.plugin.v1.Device.identifiers:type_name -> smarthome.plugin.v1.Identifier
+	21, // 20: smarthome.plugin.v1.Device.capabilities:type_name -> smarthome.plugin.v1.Capability
+	1,  // 21: smarthome.plugin.v1.Core.Session:input_type -> smarthome.plugin.v1.PluginMessage
+	2,  // 22: smarthome.plugin.v1.Core.Session:output_type -> smarthome.plugin.v1.CoreMessage
+	22, // [22:23] is the sub-list for method output_type
+	21, // [21:22] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_plugin_v1_plugin_proto_init() }
@@ -1720,7 +1809,7 @@ func file_plugin_v1_plugin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_plugin_v1_plugin_proto_rawDesc), len(file_plugin_v1_plugin_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   20,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

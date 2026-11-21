@@ -92,12 +92,38 @@ type adminDeviceView struct {
 	AreaFromImport bool                  `json:"area_from_import"`
 	CreatedAt      time.Time             `json:"created_at"`
 	Capabilities   []adminCapabilityView `json:"capabilities"`
+	Sources        []adminSourceView     `json:"sources"`
+}
+
+// adminSourceView is a plugin device behind a core device; plugin pages use
+// it to find their core device by identifier.
+type adminSourceView struct {
+	PluginID    string                `json:"plugin_id"`
+	ExternalID  string                `json:"external_id"`
+	Identifiers []adminIdentifierView `json:"identifiers"`
+}
+
+type adminIdentifierView struct {
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+}
+
+func viewAdminSources(list []devices.DeviceSource) []adminSourceView {
+	out := make([]adminSourceView, 0, len(list))
+	for _, src := range list {
+		v := adminSourceView{PluginID: src.PluginID, ExternalID: src.ExternalID, Identifiers: make([]adminIdentifierView, 0, len(src.Identifiers))}
+		for _, id := range src.Identifiers {
+			v.Identifiers = append(v.Identifiers, adminIdentifierView{Kind: id.Kind, Value: id.Value})
+		}
+		out = append(out, v)
+	}
+	return out
 }
 
 func viewAdminDevice(d devices.DeviceDetail) adminDeviceView {
 	v := adminDeviceView{ID: d.ID, Name: d.Name, AreaID: optString(d.AreaID), Manufacturer: d.Manufacturer, Model: d.Model,
 		Category: d.Category, IsGroup: d.IsGroup, AreaFromImport: d.AreaFromImport, CreatedAt: d.CreatedAt,
-		Capabilities: make([]adminCapabilityView, 0, len(d.Capabilities))}
+		Capabilities: make([]adminCapabilityView, 0, len(d.Capabilities)), Sources: []adminSourceView{}}
 	for _, c := range d.Capabilities {
 		v.Capabilities = append(v.Capabilities, viewAdminCapability(c, d.Category))
 	}
@@ -207,6 +233,11 @@ func (s *server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	sources, err := s.deps.Devices.DeviceSources(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	unassigned := r.URL.Query().Get("unassigned_only") == "true"
 	out := struct {
 		Devices []adminDeviceView `json:"devices"`
@@ -215,7 +246,9 @@ func (s *server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 		if unassigned && d.AreaID != "" {
 			continue
 		}
-		out.Devices = append(out.Devices, viewAdminDevice(d))
+		v := viewAdminDevice(d)
+		v.Sources = viewAdminSources(sources[d.ID])
+		out.Devices = append(out.Devices, v)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -226,7 +259,14 @@ func (s *server) writeAdminDevice(w http.ResponseWriter, r *http.Request, status
 		deviceError(w, r, err)
 		return
 	}
-	writeJSON(w, status, viewAdminDevice(d))
+	v := viewAdminDevice(d)
+	sources, err := s.deps.Devices.DeviceSources(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	v.Sources = viewAdminSources(sources[d.ID])
+	writeJSON(w, status, v)
 }
 
 // adminPatchDevice changes name, area (null or "" removes it) and category.

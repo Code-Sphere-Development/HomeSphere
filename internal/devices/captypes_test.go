@@ -199,3 +199,42 @@ func TestUpdateCapabilityRejectsIncompatibleDisplay(t *testing.T) {
 		t.Fatalf("lock override stored: %q", c.DisplayOverride)
 	}
 }
+
+func TestEventTypeHasNoCommands(t *testing.T) {
+	if n := len(Commands(CapEvent)); n != 0 {
+		t.Fatalf("event has %d commands", n)
+	}
+	if !KnownCapType(CapEvent) {
+		t.Fatal("event is not a known capability type")
+	}
+	if DefaultSecurityRelevant(CapEvent) {
+		t.Fatal("event is security relevant by default")
+	}
+}
+
+func TestEventDisplayCompat(t *testing.T) {
+	// event is shown only as itself and nothing is shown as event
+	for d, types := range displayCompat {
+		for _, typ := range types {
+			if (d == "event") != (typ == CapEvent) {
+				t.Errorf("display %s with type %s", d, typ)
+			}
+		}
+	}
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.device(t, "Taster", "", "")
+	ev := f.capability(t, d, "button", CapEvent, "ev")
+	sw := f.capability(t, d, "plug", CapSwitch, "sw")
+	light := "light"
+	if err := f.reg.UpdateCapability(ctx, ev, CapabilityPatch{DisplayOverride: &light}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("event as light: want ErrInvalid, got %v", err)
+	}
+	event := "event"
+	if err := f.reg.UpdateCapability(ctx, sw, CapabilityPatch{DisplayOverride: &event}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("switch as event: want ErrInvalid, got %v", err)
+	}
+	if err := f.reg.UpdateCapability(ctx, ev, CapabilityPatch{DisplayOverride: &event}); err != nil {
+		t.Errorf("event as event: %v", err)
+	}
+}

@@ -1,0 +1,211 @@
+import { describe, expect, test } from "vitest";
+import { capabilityState, DeviceType, mapNode, parseCapId, planCommand, type NodeSnapshot } from "../src/mapping.js";
+
+const basic = {
+  vendorName: "Acme",
+  vendorId: 4447,
+  productId: 1234,
+  productName: "Bulb X",
+  nodeLabel: "",
+  serialNumber: "SN123",
+  uniqueId: "U-9",
+};
+
+const root = { number: 0, deviceTypes: [0x16], clusters: { basicInformation: basic } };
+
+function light(): NodeSnapshot {
+  return {
+    nodeId: "7",
+    basic,
+    endpoints: [
+      root,
+      {
+        number: 1,
+        deviceTypes: [DeviceType.ExtendedColorLight],
+        clusters: {
+          onOff: { onOff: true },
+          levelControl: { currentLevel: 127 },
+          colorControl: {
+            featureMap: { hueSaturation: true, xy: true, colorTemperature: true },
+            colorMode: 2,
+            colorTemperatureMireds: 370,
+            colorTempPhysicalMinMireds: 153,
+            colorTempPhysicalMaxMireds: 500,
+          },
+        },
+      },
+    ],
+  };
+}
+
+describe("mapNode", () => {
+  test("OnOffLight with Level and Color is one light capability", () => {
+    const { device, bindings } = mapNode(light());
+    expect(device.externalId).toBe("7");
+    expect(device.name).toBe("Bulb X");
+    expect(device.manufacturer).toBe("Acme");
+    expect(device.identifiers).toEqual([
+      { kind: "serial", value: "SN123" },
+      { kind: "matter", value: "4447:1234:U-9" },
+    ]);
+    expect(device.capabilities).toHaveLength(1);
+    const cap = device.capabilities[0]!;
+    expect(cap).toMatchObject({ externalId: "7/1/light", type: "light", confirmsState: true });
+    expect(cap.attributes).toEqual({ min_kelvin: 2000, max_kelvin: 6536, color_modes: ["color_temp", "hs", "xy"] });
+    const st = capabilityState(bindings[0]!, light().endpoints[1]!.clusters);
+    expect(st).toEqual({ on: true, brightness: 50, color_temp: 2703, color_mode: "color_temp" });
+  });
+
+  test("a plain OnOffLight is a light, a plug a switch", () => {
+    const n: NodeSnapshot = {
+      nodeId: "3",
+      basic: { productName: "P" },
+      endpoints: [
+        { number: 1, deviceTypes: [DeviceType.OnOffLight], clusters: { onOff: { onOff: false } } },
+        { number: 2, deviceTypes: [0x010a], clusters: { onOff: { onOff: true } } },
+      ],
+    };
+    const { device } = mapNode(n);
+    expect(device.capabilities.map((c) => [c.externalId, c.type])).toEqual([
+      ["3/1/light", "light"],
+      ["3/2/switch", "switch"],
+    ]);
+    expect(device.identifiers).toEqual([]);
+  });
+
+  test("DoorLock is a lock", () => {
+    const n: NodeSnapshot = {
+      nodeId: "9",
+      basic: { productName: "Lock", serialNumber: "L1" },
+      endpoints: [{ number: 1, deviceTypes: [DeviceType.DoorLock], clusters: { doorLock: { lockState: 1 } } }],
+    };
+    const { device, bindings } = mapNode(n);
+    expect(device.capabilities).toEqual([{ externalId: "9/1/lock", key: "1_lock", name: "Lock", type: "lock", confirmsState: true }]);
+    expect(capabilityState(bindings[0]!, { doorLock: { lockState: 1 } })).toEqual({ locked: true, lock_state: "locked" });
+    expect(capabilityState(bindings[0]!, { doorLock: { lockState: 2 } })).toEqual({ locked: false, lock_state: "unlocked" });
+    expect(capabilityState(bindings[0]!, { doorLock: { lockState: null } })).toEqual({ locked: null });
+    // without vendor and product ID there is no matter identifier
+    expect(device.identifiers).toEqual([{ kind: "serial", value: "L1" }]);
+  });
+
+  test("contact sensor: on means open", () => {
+    const clusters = {
+      descriptor: { deviceTypeList: [{ deviceType: DeviceType.ContactSensor, revision: 1 }] },
+      booleanState: { stateValue: true },
+    };
+    const n: NodeSnapshot = { nodeId: "4", basic: {}, endpoints: [{ number: 1, deviceTypes: [DeviceType.ContactSensor], clusters }] };
+    const { device, bindings } = mapNode(n);
+    expect(device.name).toBe("Matter 4");
+    expect(device.capabilities[0]).toMatchObject({ externalId: "4/1/contact", type: "binary_sensor", displayHint: "door" });
+    expect(capabilityState(bindings[0]!, clusters)).toEqual({ on: false });
+    expect(capabilityState(bindings[0]!, { ...clusters, booleanState: { stateValue: false } })).toEqual({ on: true });
+  });
+
+  test("temperature sensor in °C", () => {
+    const clusters = { temperatureMeasurement: { measuredValue: 2150 } };
+    const n: NodeSnapshot = { nodeId: "5", basic: {}, endpoints: [{ number: 1, deviceTypes: [DeviceType.TemperatureSensor], clusters }] };
+    const { device, bindings } = mapNode(n);
+    expect(device.capabilities[0]).toMatchObject({ externalId: "5/1/temperature", type: "sensor", displayHint: "temperature", attributes: { unit: "°C" } });
+    expect(capabilityState(bindings[0]!, clusters)).toEqual({ value: 21.5 });
+    expect(capabilityState(bindings[0]!, { temperatureMeasurement: { measuredValue: null } })).toBeUndefined();
+  });
+
+  test("generic switch with two endpoints has two event capabilities", () => {
+    const sw = (multi: boolean) => ({
+      switch: { featureMap: { momentarySwitch: true, momentarySwitchRelease: true, momentarySwitchLongPress: true, momentarySwitchMultiPress: multi } },
+    });
+    const n: NodeSnapshot = {
+      nodeId: "11",
+      basic: { productName: "Remote" },
+      endpoints: [
+        { number: 2, deviceTypes: [DeviceType.GenericSwitch], clusters: sw(false) },
+        { number: 1, deviceTypes: [DeviceType.GenericSwitch], clusters: sw(true) },
+      ],
+    };
+    const { device, bindings } = mapNode(n);
+    expect(device.capabilities).toEqual([
+      {
+        externalId: "11/1/button",
+        key: "1_button",
+        name: "Button 1",
+        type: "event",
+        attributes: { events: ["press", "double_press", "triple_press", "long_press", "long_release"] },
+      },
+      { externalId: "11/2/button", key: "2_button", name: "Button 2", type: "event", attributes: { events: ["press", "long_press", "long_release"] } },
+    ]);
+    expect(capabilityState(bindings[0]!, sw(true))).toBeUndefined();
+  });
+
+  test("a battery power source is a capability even before it reports a percentage", () => {
+    const clusters = { powerSource: { featureMap: { battery: true }, batPercentRemaining: null } };
+    const n: NodeSnapshot = { nodeId: "8", basic: {}, endpoints: [{ number: 0, deviceTypes: [0x16, 0x11], clusters }] };
+    const { device, bindings } = mapNode(n);
+    expect(device.capabilities).toEqual([
+      { externalId: "8/0/battery", key: "0_battery", name: "Battery", type: "sensor", displayHint: "battery", attributes: { unit: "%" } },
+    ]);
+    expect(capabilityState(bindings[0]!, clusters)).toBeUndefined();
+    expect(capabilityState(bindings[0]!, { powerSource: { featureMap: { battery: true }, batPercentRemaining: 170 } })).toEqual({ value: 85 });
+    // a mains power source is none
+    expect(mapNode({ nodeId: "8", basic: {}, endpoints: [{ number: 0, deviceTypes: [], clusters: { powerSource: { featureMap: { wired: true } } } }] }).device.capabilities.map((c) => c.type)).toEqual(["generic"]);
+  });
+
+  test("a node with nothing mappable gets a generic capability", () => {
+    const { device } = mapNode({ nodeId: "2", basic: { nodeLabel: "Odd" }, endpoints: [root] });
+    expect(device.name).toBe("Odd");
+    expect(device.capabilities).toEqual([{ externalId: "2/0/generic", key: "0_generic", name: "Generic", type: "generic" }]);
+  });
+});
+
+describe("parseCapId", () => {
+  test("round trip and rejects", () => {
+    expect(parseCapId("7/1/light")).toEqual({ nodeId: "7", endpoint: 1, kind: "light" });
+    expect(parseCapId("7/1/nope")).toBeUndefined();
+    expect(parseCapId("x/1/light")).toBeUndefined();
+  });
+});
+
+describe("planCommand", () => {
+  const n = light();
+  const { bindings } = mapNode(n);
+  const b = bindings[0]!;
+  const clusters = n.endpoints[1]!.clusters;
+
+  test("on/off/toggle", () => {
+    expect(planCommand(b, "turn_on", {}, clusters).ops).toEqual([{ op: "invoke", cluster: "onOff", command: "on" }]);
+    expect(planCommand(b, "toggle", {}, clusters).ops[0]).toMatchObject({ command: "toggle" });
+  });
+
+  test("brightness round-trips through the memo", () => {
+    const p = planCommand(b, "set_brightness", { value: 33.3 }, clusters);
+    expect(p.ops[0]).toMatchObject({ cluster: "levelControl", command: "moveToLevelWithOnOff", request: { level: 85 } });
+    const st = capabilityState(b, { ...clusters, levelControl: { currentLevel: 85 } }, p.memo);
+    expect(st?.brightness).toBe(33.3);
+    // another level: computed, not the memo
+    expect(capabilityState(b, { ...clusters, levelControl: { currentLevel: 254 } }, p.memo)?.brightness).toBe(100);
+  });
+
+  test("color temperature in Kelvin round-trips", () => {
+    const p = planCommand(b, "set_color_temp", { kelvin: 2700 }, clusters);
+    expect(p.ops[0]).toMatchObject({ command: "moveToColorTemperature", request: { colorTemperatureMireds: 370 } });
+    expect(capabilityState(b, clusters, p.memo)?.color_temp).toBe(2700);
+  });
+
+  test("colour via hue/saturation", () => {
+    const p = planCommand(b, "set_color", { rgb: "#FF0000" }, clusters);
+    expect(p.ops[0]).toMatchObject({ command: "moveToHueAndSaturation", request: { hue: 0, saturation: 254 } });
+    const cc = { ...clusters.colorControl, colorMode: 0, currentHue: 0, currentSaturation: 254 };
+    expect(capabilityState(b, { ...clusters, colorControl: cc }, p.memo)?.color).toBe("#ff0000");
+  });
+
+  test("bad arguments and unknown commands", () => {
+    expect(() => planCommand(b, "set_brightness", { value: "x" }, clusters)).toThrow(/number/);
+    expect(() => planCommand(b, "set_color", { rgb: "red" }, clusters)).toThrow(/rrggbb/);
+    expect(() => planCommand(b, "lock", {}, clusters)).toThrow(/not supported/);
+  });
+
+  test("lock commands", () => {
+    const lb = { capId: "9/1/lock", nodeId: "9", endpoint: 1, kind: "lock" as const, type: "lock" };
+    expect(planCommand(lb, "lock", {}, {}).ops).toEqual([{ op: "invoke", cluster: "doorLock", command: "lockDoor", request: {} }]);
+    expect(planCommand(lb, "unlock", {}, {}).ops[0]).toMatchObject({ command: "unlockDoor" });
+  });
+});

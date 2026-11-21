@@ -26,6 +26,10 @@
   const confirm = new Confirmer();
 
   const device = $derived(devices.find((d) => d.id === id));
+  // The IEEE address of the device's Zigbee source, if it has one.
+  const zigbeeIeee = $derived(
+    device?.sources?.find((s) => s.plugin_id === 'zigbee')?.identifiers.find((i) => i.kind === 'ieee')?.value
+  );
   const others = $derived(devices.filter((d) => d.id !== id && !d.is_group));
 
   async function load(resetForm = true) {
@@ -76,6 +80,9 @@
 {:else}
   <h1 class="page-title">{device.name}</h1>
   <p class="meta">{[device.manufacturer, device.model].filter(Boolean).join(' · ')}</p>
+  {#if zigbeeIeee}
+    <p><a href={`/p/zigbee/device?ieee=${encodeURIComponent(zigbeeIeee)}`}>{t('admin.devices.manage_in_zigbee')}</a></p>
+  {/if}
 
   {#if reduced}
     {#if reduced.length === 0}

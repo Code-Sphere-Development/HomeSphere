@@ -25,7 +25,7 @@ func (e *env) checkHealth() {
 // now and moves the clock past the 2 minute grace period.
 func (e *env) unavailable(ext string) {
 	e.t.Helper()
-	if err := e.devices.ApplyStateFromPlugin(context.Background(), "sim", ext, devices.AvailUnavailable, nil, e.healthClock.now()); err != nil {
+	if err := e.devices.ApplyStateFromPlugin(context.Background(), "sim", ext, devices.AvailUnavailable, "", nil, e.healthClock.now()); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -48,8 +48,8 @@ func TestGuestSeesNoPlatformData(t *testing.T) {
 	}
 	e.unavailable("lamp.l")
 	e.unavailable("safe.l")
-	e.plugins.addPlugin(plugins.PluginStatus{ID: "sim", Enabled: true, Status: plugins.StatusBackoff,
-		LastError: "secret-plugin-error: connection refused", Restarts24h: 2})
+	e.plugins.addPlugin(plugins.PluginStatus{ID: "sim", Name: plugins.LocalizedText{"de": "Simulator", "en": "Simulator"},
+		Enabled: true, Status: plugins.StatusBackoff, LastError: "secret-plugin-error: connection refused", Restarts24h: 2})
 	e.healthClock.add(3 * time.Minute)
 	e.checkHealth()
 
@@ -60,6 +60,9 @@ func TestGuestSeesNoPlatformData(t *testing.T) {
 	if r.body["status"] != "problem" || len(problemsOf(r)) < 3 || r.body["plugins"] == nil || r.body["resources"] == nil ||
 		r.body["figures"] == nil || !strings.Contains(string(r.raw), "secret-plugin-error") {
 		t.Fatalf("admin view %s", r.raw)
+	}
+	if ps := listOf(r, "plugins"); len(ps) != 1 || ps[0]["name"].(map[string]any)["de"] != "Simulator" {
+		t.Fatalf("plugin name missing: %s", r.raw)
 	}
 
 	r = guest.do("GET", "/api/v1/health", nil)
@@ -184,7 +187,7 @@ func TestProblemsSortOrder(t *testing.T) {
 	}
 	// Battery warning first (oldest), then the old device unavailable,
 	// a minute later the new one.
-	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "bat.b", devices.AvailAvailable, json.RawMessage(`{"value":15}`), e.healthClock.now()); err != nil {
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "bat.b", devices.AvailAvailable, "", json.RawMessage(`{"value":15}`), e.healthClock.now()); err != nil {
 		t.Fatal(err)
 	}
 	e.checkHealth()
@@ -347,7 +350,7 @@ func TestWSManyGroupsInOneFrame(t *testing.T) {
 		t.Fatalf("ack %v", a)
 	}
 	t.Logf("subscribing %d groups took %v", n, time.Since(start))
-	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailAvailable, json.RawMessage(`{"on":true}`), time.Now()); err != nil {
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailAvailable, "", json.RawMessage(`{"on":true}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	seen := map[string]bool{}

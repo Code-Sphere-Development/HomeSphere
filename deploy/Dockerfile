@@ -1,12 +1,19 @@
 # syntax=docker/dockerfile:1
 #
 # Smarthome image: core (smarthome) with the built-in plugins (simulator,
-# Home Assistant bridge) and the embedded web UI.
+# Home Assistant bridge, Zigbee with Zigbee2MQTT, Matter, Hue) and the embedded
+# web UI.
 #
 #   docker buildx build -f deploy/Dockerfile --platform linux/amd64,linux/arm64 .
 #
 # Build context is the repository root (see .dockerignore). Base images are
 # pinned by tag and digest; update both together.
+
+# The Node.js version of the node:22 image below (stage zigbee2mqtt): its
+# LICENSE, which the image leaves out, is shipped from the matching tag.
+# Update with the image digest (and NODE_LICENSE_SHA256 in the runtime
+# stage); the build fails if they disagree.
+ARG NODE_VERSION=22.23.5
 
 # --- Web UI (architecture independent, built once on the build host) -------
 # Node 20: web/package-lock.json was produced with it.
@@ -17,35 +24,87 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
+# --- Matter plugin (architecture independent, built once on the build host) -
+# plugins-src/matter bundled with matter.js and the plugin SDK into one file,
+# plugins/matter/dist/main.js (pure JavaScript; the bundler esbuild runs on
+# the build host only). Same Node image as the runtime below.
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS matter
+WORKDIR /src
+COPY sdk/typescript/package.json sdk/typescript/package-lock.json sdk/typescript/
+RUN --mount=type=cache,target=/root/.npm cd sdk/typescript && npm ci --no-audit --no-fund
+COPY sdk/typescript/ sdk/typescript/
+RUN cd sdk/typescript && npm run build
+COPY plugins-src/matter/package.json plugins-src/matter/package-lock.json plugins-src/matter/
+RUN --mount=type=cache,target=/root/.npm cd plugins-src/matter && npm ci --no-audit --no-fund
+COPY plugins-src/matter/ plugins-src/matter/
+RUN cd plugins-src/matter && npm run build
+
 # --- Go binaries, cross-compiled for the target architecture ---------------
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS build
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
+# go.mod replaces mochi-mqtt with the patched copy in third_party/.
 COPY go.mod go.sum ./
+COPY third_party/ ./third_party/
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 COPY --from=web /src/web/build ./internal/web/dist/app
+COPY --from=matter /src/plugins/matter/dist ./plugins/matter/dist
 # CGO_ENABLED=0: static binaries, and required for no_new_privs in the
 # launcher (internal/launcher).
 ENV CGO_ENABLED=0
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/smarthome ./cmd/smarthome && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-simulator ./cmd/plugin-simulator && \
-    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-hass ./cmd/plugin-hass
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-hass ./cmd/plugin-hass && \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-zigbee ./cmd/plugin-zigbee && \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-hue ./cmd/plugin-hue
 # Plugin tree: the launcher runs a plugin only if its directory, manifest
 # and executable belong to root and are writable by nobody else (COPY in
 # the runtime stage makes root the owner; the modes are set here).
 RUN set -eu; \
-    for id in simulator hass; do \
+    for id in simulator hass zigbee hue; do \
         mkdir -p /out/plugins/$id; \
         cp -R plugins/$id/. /out/plugins/$id/; \
         rm -f /out/plugins/$id/plugin-$id; \
         cp /out/plugin-$id /out/plugins/$id/plugin-$id; \
     done; \
+    mkdir -p /out/plugins/matter; \
+    cp -R plugins/matter/. /out/plugins/matter/; \
+    test -f /out/plugins/matter/dist/main.js; \
     find /out/plugins -type d -exec chmod 0755 {} +; \
     find /out/plugins -type f -exec chmod 0644 {} +; \
-    chmod 0755 /out/plugins/simulator/plugin-simulator /out/plugins/hass/plugin-hass
+    chmod 0755 /out/plugins/simulator/plugin-simulator /out/plugins/hass/plugin-hass /out/plugins/zigbee/plugin-zigbee /out/plugins/hue/plugin-hue
+
+# --- Zigbee2MQTT + Node.js (built per target architecture) -----------------
+# Zigbee2MQTT is built from its tagged source with the lockfile it ships
+# (pnpm: pnpm-lock.yaml; the version of pnpm is the one in its package.json).
+# The release tarball is verified by checksum. serialport comes with
+# prebuilt binaries for linux/amd64 and linux/arm64 (no compiler needed); the
+# native build of the optional unix-dgram is skipped (--no-optional).
+# Update ZIGBEE2MQTT_VERSION and ZIGBEE2MQTT_SHA256 together (current stable,
+# at least two weeks old); see THIRD_PARTY.md.
+FROM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS zigbee2mqtt
+ARG ZIGBEE2MQTT_VERSION=2.14.3
+ARG ZIGBEE2MQTT_SHA256=98eca6524601e67b568d6d14650e87eae71ced8a46ae1bfb7f4c42cf2c953dfc
+ARG NODE_VERSION
+ADD --checksum=sha256:${ZIGBEE2MQTT_SHA256} https://github.com/Koenkk/zigbee2mqtt/archive/refs/tags/${ZIGBEE2MQTT_VERSION}.tar.gz /tmp/z2m.tar.gz
+RUN --mount=type=cache,target=/root/.npm --mount=type=cache,id=pnpm-store,target=/tmp/pnpm-store \
+    set -eu; \
+    test "$(node -v)" = "v${NODE_VERSION}"; \
+    mkdir /build && tar -xzf /tmp/z2m.tar.gz --strip-components=1 -C /build; \
+    cd /build; \
+    npm install -g --no-audit --no-fund "$(node -p "require('./package.json').packageManager")"; \
+    export CI=true; \
+    pnpm config set store-dir /tmp/pnpm-store; \
+    pnpm install --frozen-lockfile; \
+    pnpm run build; \
+    rm -rf node_modules; \
+    pnpm install --frozen-lockfile --prod --no-optional; \
+    mkdir -p /opt/zigbee2mqtt; \
+    cp -R node_modules dist package.json LICENSE index.js /opt/zigbee2mqtt/; \
+    chmod -R go-w /opt/zigbee2mqtt
 
 # --- Runtime ---------------------------------------------------------------
 # Debian (not distroless): the entrypoint creates the core user and the
@@ -54,9 +113,22 @@ FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d
 RUN apt-get update && \
     apt-get install -y --no-install-recommends tini ca-certificates tzdata && \
     rm -rf /var/lib/apt/lists/*
+# Node.js (for Zigbee2MQTT and the Matter plugin) and Zigbee2MQTT: root-owned
+# and not writable by others; the launcher trust-checks node and every
+# directory above it, and the plugin script (plugins/matter/dist/main.js).
+COPY --from=zigbee2mqtt /usr/local/bin/node /usr/local/bin/node
+COPY --from=zigbee2mqtt /opt/zigbee2mqtt /opt/zigbee2mqtt
 COPY --from=build /out/smarthome /usr/local/bin/smarthome
 COPY --from=build /out/plugins /opt/smarthome/plugins
 COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
+# License notices of the shipped third-party software (THIRD_PARTY.md: with
+# the source of Zigbee2MQTT, GPL-3.0 §6) and the license texts.
+ARG NODE_VERSION
+ARG NODE_LICENSE_SHA256=c738ae413cf561f174e34f6961f8ca458aae2369a73640dda6234c629b98bcc4
+COPY --chmod=0644 THIRD_PARTY.md /usr/share/doc/smarthome/THIRD_PARTY.md
+COPY --chmod=0644 third_party/mochi-mqtt/LICENSE.md /usr/share/doc/smarthome/LICENSE.mochi-mqtt.md
+ADD --chmod=0644 --checksum=sha256:${NODE_LICENSE_SHA256} https://raw.githubusercontent.com/nodejs/node/v${NODE_VERSION}/LICENSE /usr/share/doc/smarthome/LICENSE.nodejs
+RUN ln -s /opt/zigbee2mqtt/LICENSE /usr/share/doc/smarthome/LICENSE.zigbee2mqtt
 VOLUME /data
 # Listen address of the core (entrypoint.sh) and of the health check below:
 # change the port with -e SMARTHOME_LISTEN=:8081 (or 127.0.0.1:8081), not

@@ -103,9 +103,9 @@ func send(t *testing.T, conn net.Conn, line string) {
 
 func TestLauncherRejectsUnknownPlugin(t *testing.T) {
 	var asked []string
-	cfg := Config{DataDir: t.TempDir(), Resolve: func(id string) (string, error) {
+	cfg := Config{DataDir: t.TempDir(), Resolve: func(id string) (Target, error) {
 		asked = append(asked, id)
-		return "", ErrUnknownPlugin
+		return Target{}, ErrUnknownPlugin
 	}}
 	conn, sc := serveTest(t, cfg)
 	send(t, conn, `{"op":"start","plugin_id":"nosuch"}`)
@@ -120,9 +120,9 @@ func TestLauncherRejectsUnknownPlugin(t *testing.T) {
 
 func TestLauncherIgnoresPathsFromCore(t *testing.T) {
 	resolved := false
-	cfg := Config{DataDir: t.TempDir(), Resolve: func(id string) (string, error) {
+	cfg := Config{DataDir: t.TempDir(), Resolve: func(id string) (Target, error) {
 		resolved = true
-		return "", errors.New("must not be asked")
+		return Target{}, errors.New("must not be asked")
 	}}
 	conn, sc := serveTest(t, cfg)
 	for _, line := range []string{

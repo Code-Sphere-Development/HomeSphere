@@ -15,18 +15,25 @@
   const plugin = $derived($app.plugins.find((p) => p.plugin_id === pluginId));
   const pluginPage = $derived(plugin?.pages.find((p) => p.id === pageId));
 
+  // The effect below depends on these two strings, not on the page object:
+  // the plugin list is loaded anew when access changes (a device the plugin
+  // just created does that), and a changed object identity must not rebuild
+  // the page, or a running pairing wizard would start over.
+  const elementName = $derived(pluginPage?.element ?? '');
+  const scriptUrl = $derived(pluginPage ? pageScript(pluginId, pluginPage) : null);
+
   const DEFINE_TIMEOUT = 10000; // the script must define its element by then
 
   let host = $state<HTMLDivElement>();
   let error = $state('');
 
   $effect(() => {
-    const pg = pluginPage;
+    const name = elementName;
+    const url = scriptUrl;
     const el = host;
-    if (!pg || !el) return;
+    if (!name || !el) return;
     let cancelled = false;
     error = '';
-    const url = pageScript(pluginId, pg);
     if (!url) {
       error = t('plugins.invalid_page');
       return;
@@ -37,12 +44,12 @@
     import(/* @vite-ignore */ url)
       .then(() =>
         Promise.race([
-          customElements.whenDefined(pg.element),
+          customElements.whenDefined(name),
           new Promise((_, reject) => setTimeout(() => reject(new Error('element not defined')), DEFINE_TIMEOUT))
         ])
       )
       .then(() => {
-        if (!cancelled) el.replaceChildren(document.createElement(pg.element));
+        if (!cancelled) el.replaceChildren(document.createElement(name));
       })
       .catch(() => {
         if (!cancelled) error = t('plugins.load_failed');

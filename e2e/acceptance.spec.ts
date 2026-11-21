@@ -7,59 +7,13 @@
  * Assistant and are a manual test (README).
  */
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
-import { currentStep, totpCode } from './totp';
+import { api, BASE, deviceCard, freshCode, ok, PASSWORD, saveTotpSecret, type Json } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 
-const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:8080';
-const PASSWORD = 'korrekt-pferd-batterie-abnahme';
 const PROXY_CLIENT_IP = '203.0.113.7'; // TEST-NET-3: the "real" client behind the proxy
 
 // --- helpers ------------------------------------------------------------------
-
-type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-
-interface Res {
-  status: number;
-  body: Json;
-}
-
-/** An API call with the Origin header the core requires for unsafe methods. */
-async function api(ctx: APIRequestContext, method: string, path: string, data?: unknown, headers: Record<string, string> = {}): Promise<Res> {
-  const res = await ctx.fetch(`${BASE}/api/v1${path}`, { method, data, headers: { Origin: BASE, ...headers } });
-  const text = await res.text();
-  let body: Json = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = text;
-  }
-  return { status: res.status(), body };
-}
-
-/** api, expecting a 2xx answer. */
-async function ok(ctx: APIRequestContext, method: string, path: string, data?: unknown, headers: Record<string, string> = {}): Promise<Json> {
-  const r = await api(ctx, method, path, data, headers);
-  expect(r.status, `${method} ${path}: ${JSON.stringify(r.body)}`).toBeGreaterThanOrEqual(200);
-  expect(r.status, `${method} ${path}: ${JSON.stringify(r.body)}`).toBeLessThan(300);
-  return r.body;
-}
-
-// The core refuses a TOTP step it has already accepted (replay
-// protection) and accepts now ± 1 step: every code is from a step not used
-// before, waiting for the next one if needed.
-const usedStep = new Map<string, number>();
-async function freshCode(secret: string): Promise<string> {
-  for (;;) {
-    const cur = currentStep();
-    const step = Math.max(cur, (usedStep.get(secret) ?? 0) + 1);
-    if (step <= cur + 1) {
-      usedStep.set(secret, step);
-      return totpCode(secret, step);
-    }
-    await new Promise((r) => setTimeout(r, 1000));
-  }
-}
 
 /** Subscribes to capabilities on a new WebSocket of the page's session; returns how many were rejected. */
 async function wsRejected(page: Page, capIds: string[]): Promise<number> {
@@ -90,10 +44,6 @@ async function uiLogin(page: Page, username: string) {
   await page.getByLabel('Passwort').fill(PASSWORD);
   await page.getByRole('button', { name: 'Anmelden' }).click();
   await expect(page.getByRole('navigation', { name: 'Hauptnavigation' })).toBeVisible();
-}
-
-function deviceCard(page: Page, name: string) {
-  return page.locator('article.card').filter({ has: page.getByRole('heading', { name, exact: true }) });
 }
 
 interface SimDevice {
@@ -156,6 +106,7 @@ test('Einrichtung: erstes Admin-Konto, Zwei-Faktor-Anmeldung ist Pflicht', async
   const secret = adminPage.locator('p', { hasText: 'Oder gib diesen Schlüssel manuell ein:' }).locator('code');
   await expect(secret).toHaveText(/^[A-Z2-7]+=*$/);
   totpSecret = (await secret.textContent())!.trim();
+  saveTotpSecret(totpSecret);
   expect((await api(admin.request, 'GET', '/devices')).status).toBe(403); // totp_enrollment_required
 
   await adminPage.getByLabel('Code aus der App').fill(await freshCode(totpSecret));

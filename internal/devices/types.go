@@ -41,12 +41,15 @@ const (
 // desired state then stays for display until the next report.
 type CapState struct {
 	Availability Availability
-	Reported     json.RawMessage
-	ReportedAt   *time.Time
-	Desired      json.RawMessage
-	DesiredAt    *time.Time
-	Pending      bool
-	Unconfirmed  bool
+	// AvailabilityReason says why the capability is unavailable (empty if
+	// available or unknown to the plugin).
+	AvailabilityReason string
+	Reported           json.RawMessage
+	ReportedAt         *time.Time
+	Desired            json.RawMessage
+	DesiredAt          *time.Time
+	Pending            bool
+	Unconfirmed        bool
 }
 
 // StateEvent is the payload of events.KindState.
@@ -54,6 +57,17 @@ type StateEvent struct {
 	CapabilityID string
 	DeviceID     string
 	State        CapState
+}
+
+// DeviceEvent is the payload of events.KindDeviceEvent: one occurrence of an
+// event capability (e.g. a button press). Seq distinguishes repeats of the
+// same Event name.
+type DeviceEvent struct {
+	CapabilityID string
+	DeviceID     string
+	Event        string
+	Seq          int64
+	At           time.Time
 }
 
 // HealthCommandUnconfirmed is the HealthEvent problem raised when a device

@@ -1,0 +1,58 @@
+id: zigbee
+name: {de: Zigbee, en: Zigbee}
+version: 0.1.0
+protocol: 1
+executable: plugin-zigbee   # built by `make build` (go build ./cmd/plugin-zigbee)
+config_schema: schema.json
+builtin: true
+needs: [mqtt]
+devices: [serial]   # USB passthrough of the Zigbee stick (builtin mode)
+mqtt_topics: [zigbee2mqtt]   # the config key base_topic replaces the first entry
+translations: i18n
+ui:
+  pages:   # all admin-only; the core serves the scripts only to users who may see a page
+    - id: overview
+      title: {de: Zigbee-Geräte, en: Zigbee devices}
+      icon: "mdi:zigbee"
+      element: zigbee-overview-page
+      script: ui/zigbee-overview.js
+      min: admin
+    - id: pair
+      title: {de: Gerät koppeln, en: Pair a device}
+      icon: "mdi:plus-network"
+      element: zigbee-pairing-page
+      script: ui/zigbee-pairing.js
+      min: admin
+    - id: device
+      title: {de: Zigbee-Gerät, en: Zigbee device}
+      icon: "mdi:chip"
+      element: zigbee-device-page
+      script: ui/zigbee-device.js
+      min: admin
+    - id: map
+      title: {de: Netzwerkkarte, en: Network map}
+      icon: "mdi:graph"
+      element: zigbee-map-page
+      script: ui/zigbee-map.js
+      min: admin
+  actions:   # all admin-only; all but the read-only ones also need the plugin level manage
+    - {id: list_devices, min: admin}
+    - {id: coordinator, min: admin}
+    - {id: permit_join, min: admin}
+    - {id: stop_join, min: admin}
+    - {id: pairing_status, min: admin}
+    - {id: rename, min: admin}
+    - {id: remove, min: admin}
+    - {id: reconfigure, min: admin}
+    - {id: interview, min: admin}
+    - {id: get_settings, min: admin}
+    - {id: set_settings, min: admin}
+    - {id: settings_backups, min: admin}
+    - {id: restore_settings, min: admin}
+    - {id: ota_check, min: admin}
+    - {id: ota_update, min: admin}
+    - {id: ota_status, min: admin}
+    - {id: network_map, min: admin}
+    - {id: network_map_refresh, min: admin}
+    - {id: coordinator_backup, min: admin}
+    - {id: coordinator_backup_start, min: admin}

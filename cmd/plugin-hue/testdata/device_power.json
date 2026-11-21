@@ -1,0 +1,40 @@
+{
+ "errors": [],
+ "data": [
+  {
+   "id": "p-motion",
+   "type": "device_power",
+   "owner": {
+    "rid": "d-motion",
+    "rtype": "device"
+   },
+   "power_state": {
+    "battery_state": "normal",
+    "battery_level": 87
+   }
+  },
+  {
+   "id": "p-dimmer",
+   "type": "device_power",
+   "owner": {
+    "rid": "d-dimmer",
+    "rtype": "device"
+   },
+   "power_state": {
+    "battery_state": "normal",
+    "battery_level": 64
+   }
+  },
+  {
+   "id": "p-multi",
+   "type": "device_power",
+   "owner": {
+    "rid": "d-multi",
+    "rtype": "device"
+   },
+   "power_state": {
+    "battery_state": "normal"
+   }
+  }
+ ]
+}

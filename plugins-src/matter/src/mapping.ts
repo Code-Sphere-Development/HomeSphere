@@ -1,0 +1,563 @@
+// Matter node -> core device. Pure: works on a plain snapshot of the node's
+// cached state (see controller.ts), so it can be tested without matter.js.
+//
+// One capability per endpoint and kind, external ID <nodeId>/<endpoint>/<kind>;
+// the device's external ID is the node ID. Cluster state is converted to the
+// state keys of pkg/pluginsdk (on, brightness 0-100, color_temp in Kelvin,
+// color "#rrggbb", locked, position, mode, target_temperature, percentage,
+// value; event capabilities only {event, seq}).
+import {
+  PluginError,
+  TypeBinarySensor,
+  TypeClimate,
+  TypeCover,
+  TypeEvent,
+  TypeFan,
+  TypeGeneric,
+  TypeLight,
+  TypeLock,
+  TypeSensor,
+  TypeSwitch,
+  type Capability,
+  type Device,
+  type Identifier,
+} from "@smarthome/plugin-sdk";
+import { hexToHS, hexToXY, hsToHex, isHexColor, xyToHex } from "./color.js";
+import { buttonEvents } from "./events.js";
+
+/** State of the clusters of one endpoint, keyed by matter.js behavior ID (onOff, levelControl, …). */
+export type Clusters = Record<string, Record<string, unknown> | undefined>;
+
+export interface EndpointSnapshot {
+  number: number;
+  deviceTypes: number[];
+  clusters: Clusters;
+}
+
+export interface NodeSnapshot {
+  /** Operational node ID as a decimal string. */
+  nodeId: string;
+  /** BasicInformation state of the root endpoint. */
+  basic: Record<string, unknown>;
+  endpoints: EndpointSnapshot[];
+}
+
+/** Matter device type IDs the mapping distinguishes. */
+export const DeviceType = {
+  OnOffLight: 0x0100,
+  DimmableLight: 0x0101,
+  ColorTemperatureLight: 0x010c,
+  ExtendedColorLight: 0x010d,
+  MountedDimmableLoadControl: 0x0110,
+  ContactSensor: 0x0015,
+  GenericSwitch: 0x000f,
+  DoorLock: 0x000a,
+  TemperatureSensor: 0x0302,
+} as const;
+
+const lightTypes = new Set<number>([
+  DeviceType.OnOffLight,
+  DeviceType.DimmableLight,
+  DeviceType.ColorTemperatureLight,
+  DeviceType.ExtendedColorLight,
+  DeviceType.MountedDimmableLoadControl,
+]);
+
+/** Capability kinds (last part of the external capability ID). */
+export type Kind =
+  | "light"
+  | "switch"
+  | "lock"
+  | "cover"
+  | "climate"
+  | "fan"
+  | "temperature"
+  | "humidity"
+  | "illuminance"
+  | "occupancy"
+  | "contact"
+  | "battery"
+  | "power"
+  | "energy"
+  | "button"
+  | "generic";
+
+/** Links a capability to the endpoint and clusters behind it. */
+export interface Binding {
+  capId: string;
+  nodeId: string;
+  endpoint: number;
+  kind: Kind;
+  type: string;
+}
+
+const titles: Record<Kind, string> = {
+  light: "Light",
+  switch: "Switch",
+  lock: "Lock",
+  cover: "Cover",
+  climate: "Climate",
+  fan: "Fan",
+  temperature: "Temperature",
+  humidity: "Humidity",
+  illuminance: "Illuminance",
+  occupancy: "Occupancy",
+  contact: "Contact",
+  battery: "Battery",
+  power: "Power",
+  energy: "Energy",
+  button: "Button",
+  generic: "Generic",
+};
+
+export function capId(nodeId: string, endpoint: number, kind: Kind): string {
+  return `${nodeId}/${endpoint}/${kind}`;
+}
+
+/** Parses an external capability ID; undefined if it is malformed. */
+export function parseCapId(id: string): { nodeId: string; endpoint: number; kind: Kind } | undefined {
+  const m = /^(\d+)\/(\d+)\/([a-z_]+)$/.exec(id);
+  if (!m || !(m[3]! in titles)) return undefined;
+  return { nodeId: m[1]!, endpoint: Number(m[2]), kind: m[3] as Kind };
+}
+
+function str(v: unknown): string {
+  return typeof v === "string" ? v.trim() : "";
+}
+
+function num(v: unknown): number | undefined {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "bigint") return Number(v);
+  return undefined;
+}
+
+function features(c: Record<string, unknown> | undefined): Record<string, unknown> {
+  const f = c?.featureMap;
+  return f && typeof f === "object" ? (f as Record<string, unknown>) : {};
+}
+
+/** The display name of a node: its label, else the product name, else "Matter <id>". */
+export function nodeName(n: NodeSnapshot): string {
+  return str(n.basic.nodeLabel) || str(n.basic.productName) || str(n.basic.productLabel) || `Matter ${n.nodeId}`;
+}
+
+/** Identifiers: serial (if the device has one) and matter = <vendorId>:<productId>:<uniqueId or serial>. */
+export function nodeIdentifiers(n: NodeSnapshot): Identifier[] {
+  const ids: Identifier[] = [];
+  const serial = str(n.basic.serialNumber);
+  if (serial) ids.push({ kind: "serial", value: serial });
+  const unique = str(n.basic.uniqueId) || serial;
+  const vendor = num(n.basic.vendorId);
+  const product = num(n.basic.productId);
+  if (unique && vendor !== undefined && product !== undefined) ids.push({ kind: "matter", value: `${vendor}:${product}:${unique}` });
+  return ids;
+}
+
+interface Candidate {
+  endpoint: number;
+  kind: Kind;
+  type: string;
+  displayHint?: string;
+  confirms?: boolean;
+  attributes?: Record<string, unknown>;
+}
+
+/** Capabilities of one endpoint, in a fixed order. */
+function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
+  const c = ep.clusters;
+  const out: Candidate[] = [];
+  const isLight = ep.deviceTypes.some((t) => lightTypes.has(t));
+  if (c.onOff && !c.fanControl) {
+    if (isLight || c.levelControl || c.colorControl) {
+      out.push({ endpoint: ep.number, kind: "light", type: TypeLight, confirms: true, attributes: lightAttributes(c) });
+    } else {
+      out.push({ endpoint: ep.number, kind: "switch", type: TypeSwitch, confirms: true });
+    }
+  }
+  if (c.doorLock) out.push({ endpoint: ep.number, kind: "lock", type: TypeLock, confirms: true });
+  if (c.windowCovering) out.push({ endpoint: ep.number, kind: "cover", type: TypeCover, confirms: true });
+  if (c.thermostat) out.push({ endpoint: ep.number, kind: "climate", type: TypeClimate, confirms: true, attributes: climateAttributes(c.thermostat) });
+  if (c.fanControl) out.push({ endpoint: ep.number, kind: "fan", type: TypeFan, confirms: true });
+  if (c.temperatureMeasurement)
+    out.push({ endpoint: ep.number, kind: "temperature", type: TypeSensor, displayHint: "temperature", attributes: { unit: "°C" } });
+  if (c.relativeHumidityMeasurement)
+    out.push({ endpoint: ep.number, kind: "humidity", type: TypeSensor, displayHint: "humidity", attributes: { unit: "%" } });
+  if (c.illuminanceMeasurement) out.push({ endpoint: ep.number, kind: "illuminance", type: TypeSensor, attributes: { unit: "lx" } });
+  if (c.occupancySensing) out.push({ endpoint: ep.number, kind: "occupancy", type: TypeBinarySensor, displayHint: "motion" });
+  if (c.booleanState) {
+    const contact = ep.deviceTypes.includes(DeviceType.ContactSensor);
+    out.push({ endpoint: ep.number, kind: "contact", type: TypeBinarySensor, displayHint: contact ? "door" : undefined });
+  }
+  // Created for every battery power source; its state stays unknown until the device reports a percentage.
+  if (c.powerSource && features(c.powerSource).battery)
+    out.push({ endpoint: ep.number, kind: "battery", type: TypeSensor, displayHint: "battery", attributes: { unit: "%" } });
+  if (c.electricalPowerMeasurement) out.push({ endpoint: ep.number, kind: "power", type: TypeSensor, attributes: { unit: "W" } });
+  if (c.electricalEnergyMeasurement) out.push({ endpoint: ep.number, kind: "energy", type: TypeSensor, attributes: { unit: "kWh" } });
+  if (c.switch && features(c.switch).momentarySwitch)
+    out.push({ endpoint: ep.number, kind: "button", type: TypeEvent, attributes: { events: buttonEvents(features(c.switch)) } });
+  return out;
+}
+
+function lightAttributes(c: Clusters): Record<string, unknown> | undefined {
+  const cc = c.colorControl;
+  if (!cc) return undefined;
+  const f = features(cc);
+  const attrs: Record<string, unknown> = {};
+  const modes: string[] = [];
+  if (f.colorTemperature) {
+    modes.push("color_temp");
+    const minM = num(cc.colorTempPhysicalMinMireds);
+    const maxM = num(cc.colorTempPhysicalMaxMireds);
+    if (minM && maxM && maxM > minM) {
+      attrs.min_kelvin = Math.round(1e6 / maxM);
+      attrs.max_kelvin = Math.round(1e6 / minM);
+    }
+  }
+  if (f.hueSaturation) modes.push("hs");
+  if (f.xy) modes.push("xy");
+  if (modes.length > 0) attrs.color_modes = modes;
+  return Object.keys(attrs).length > 0 ? attrs : undefined;
+}
+
+function climateAttributes(t: Record<string, unknown>): Record<string, unknown> | undefined {
+  const attrs: Record<string, unknown> = {};
+  const lo = num(t.absMinHeatSetpointLimit) ?? num(t.minHeatSetpointLimit);
+  const hi = num(t.absMaxHeatSetpointLimit) ?? num(t.maxHeatSetpointLimit);
+  if (lo !== undefined) attrs.min_temperature = lo / 100;
+  if (hi !== undefined) attrs.max_temperature = hi / 100;
+  const f = features(t);
+  const modes = ["off"];
+  if (f.heating) modes.push("heat");
+  if (f.cooling) modes.push("cool");
+  if (f.heating && f.cooling) modes.push("auto");
+  attrs.modes = modes;
+  return attrs;
+}
+
+/**
+ * Maps a node to a core device and the bindings of its capabilities. A node
+ * with nothing mappable gets one generic capability, so it is still listed.
+ * name overrides the name from BasicInformation.
+ */
+export function mapNode(n: NodeSnapshot, name?: string): { device: Device; bindings: Binding[] } {
+  const cands = [...n.endpoints].sort((a, b) => a.number - b.number).flatMap(endpointCandidates);
+  const perKind = new Map<Kind, number>();
+  for (const c of cands) perKind.set(c.kind, (perKind.get(c.kind) ?? 0) + 1);
+  const capabilities: Capability[] = [];
+  const bindings: Binding[] = [];
+  for (const c of cands) {
+    const id = capId(n.nodeId, c.endpoint, c.kind);
+    const title = (perKind.get(c.kind) ?? 0) > 1 ? `${titles[c.kind]} ${c.endpoint}` : titles[c.kind];
+    const cap: Capability = { externalId: id, key: `${c.endpoint}_${c.kind}`, name: title, type: c.type };
+    if (c.displayHint) cap.displayHint = c.displayHint;
+    if (c.confirms) cap.confirmsState = true;
+    if (c.attributes) cap.attributes = c.attributes;
+    capabilities.push(cap);
+    bindings.push({ capId: id, nodeId: n.nodeId, endpoint: c.endpoint, kind: c.kind, type: c.type });
+  }
+  if (capabilities.length === 0) {
+    const id = capId(n.nodeId, 0, "generic");
+    capabilities.push({ externalId: id, key: "0_generic", name: titles.generic, type: TypeGeneric });
+    bindings.push({ capId: id, nodeId: n.nodeId, endpoint: 0, kind: "generic", type: TypeGeneric });
+  }
+  const device: Device = {
+    externalId: n.nodeId,
+    name: name?.trim() || nodeName(n),
+    capabilities,
+    identifiers: nodeIdentifiers(n),
+  };
+  const vendor = str(n.basic.vendorName);
+  const model = str(n.basic.productName);
+  if (vendor) device.manufacturer = vendor;
+  if (model) device.model = model;
+  return { device, bindings };
+}
+
+// --- state ---------------------------------------------------------------
+
+/** Values of the last confirmable command per capability, so reports round-trip exactly. */
+export interface CommandMemo {
+  brightness?: { value: number; level: number };
+  kelvin?: { value: number; mireds: number };
+  color?: { hex: string; hue?: number; saturation?: number; x?: number; y?: number };
+}
+
+const lockStates: Record<number, string> = { 0: "not_fully_locked", 1: "locked", 2: "unlocked", 3: "unlatched" };
+const systemModes: Record<number, string> = { 0: "off", 1: "auto", 3: "cool", 4: "heat", 5: "emergency_heat", 6: "precooling", 7: "fan_only", 8: "dry", 9: "sleep" };
+const systemModeIds: Record<string, number> = { off: 0, auto: 1, cool: 3, heat: 4, fan_only: 7, dry: 8 };
+
+/** Level (1-254) to brightness 0-100. */
+export function levelToBrightness(level: number): number {
+  return Math.round((level * 100) / 254);
+}
+
+function brightnessToLevel(v: number): number {
+  return Math.round(Math.min(Math.max(v, 0), 100) * 2.54);
+}
+
+/**
+ * The state of a capability from its endpoint's clusters; undefined if
+ * nothing is known yet. Event capabilities have no state here (events.ts).
+ */
+export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Record<string, unknown> | undefined {
+  const r: Record<string, unknown> = {};
+  switch (b.kind) {
+    case "switch":
+      if (typeof c.onOff?.onOff === "boolean") r.on = c.onOff.onOff;
+      break;
+    case "light":
+      lightState(c, r, memo);
+      break;
+    case "lock": {
+      const s = num(c.doorLock?.lockState);
+      r.locked = s === 1 ? true : s === 2 || s === 3 ? false : null;
+      if (s !== undefined && lockStates[s]) r.lock_state = lockStates[s];
+      break;
+    }
+    case "cover": {
+      const p = num(c.windowCovering?.currentPositionLiftPercent100ths);
+      if (p !== undefined) r.position = Math.round(100 - p / 100);
+      break;
+    }
+    case "climate": {
+      const t = c.thermostat ?? {};
+      const mode = num(t.systemMode);
+      if (mode !== undefined && systemModes[mode]) r.mode = systemModes[mode];
+      const sp = num(mode === 3 ? t.occupiedCoolingSetpoint : t.occupiedHeatingSetpoint) ?? num(t.occupiedCoolingSetpoint);
+      if (sp !== undefined) r.target_temperature = sp / 100;
+      const cur = num(t.localTemperature);
+      if (cur !== undefined) r.current_temperature = cur / 100;
+      break;
+    }
+    case "fan": {
+      const f = c.fanControl ?? {};
+      const pct = num(f.percentSetting) ?? num(f.percentCurrent);
+      const mode = num(f.fanMode);
+      if (pct !== undefined) r.percentage = pct;
+      if (mode !== undefined) r.on = mode !== 0;
+      else if (pct !== undefined) r.on = pct > 0;
+      break;
+    }
+    case "temperature":
+      setValue(r, num(c.temperatureMeasurement?.measuredValue), (v) => v / 100);
+      break;
+    case "humidity":
+      setValue(r, num(c.relativeHumidityMeasurement?.measuredValue), (v) => v / 100);
+      break;
+    case "illuminance":
+      setValue(r, num(c.illuminanceMeasurement?.measuredValue), (v) => (v <= 0 ? 0 : Math.round(Math.pow(10, (v - 1) / 10000))));
+      break;
+    case "occupancy": {
+      const o = c.occupancySensing?.occupancy;
+      if (o && typeof o === "object") r.on = Boolean((o as Record<string, unknown>).occupied);
+      break;
+    }
+    case "contact": {
+      const v = c.booleanState?.stateValue;
+      // ContactSensor: true = closed; "on" is the alarming side (open).
+      if (typeof v === "boolean") r.on = isContact(c) ? !v : v;
+      break;
+    }
+    case "battery":
+      setValue(r, num(c.powerSource?.batPercentRemaining), (v) => Math.round(v / 2));
+      break;
+    case "power":
+      setValue(r, num(c.electricalPowerMeasurement?.activePower), (v) => v / 1000);
+      break;
+    case "energy": {
+      const e = c.electricalEnergyMeasurement?.cumulativeEnergyImported;
+      const mwh = e && typeof e === "object" ? num((e as Record<string, unknown>).energy) : undefined;
+      setValue(r, mwh, (v) => v / 1e6);
+      break;
+    }
+    case "button":
+    case "generic":
+      return undefined;
+  }
+  return Object.keys(r).length > 0 ? r : undefined;
+}
+
+// A booleanState endpoint counts as contact sensor unless it says otherwise;
+// the device type is not part of the clusters, so the descriptor decides.
+function isContact(c: Clusters): boolean {
+  const list = c.descriptor?.deviceTypeList;
+  if (!Array.isArray(list) || list.length === 0) return true;
+  return list.some((d) => num((d as Record<string, unknown>)?.deviceType) === DeviceType.ContactSensor);
+}
+
+function setValue(r: Record<string, unknown>, v: number | undefined, f: (v: number) => number): void {
+  if (v !== undefined) r.value = f(v);
+}
+
+function lightState(c: Clusters, r: Record<string, unknown>, memo?: CommandMemo): void {
+  if (typeof c.onOff?.onOff === "boolean") r.on = c.onOff.onOff;
+  const level = num(c.levelControl?.currentLevel);
+  if (level !== undefined) r.brightness = memo?.brightness?.level === level ? memo.brightness.value : levelToBrightness(level);
+  const cc = c.colorControl;
+  if (!cc) return;
+  const f = features(cc);
+  const mode = num(cc.colorMode);
+  const mireds = num(cc.colorTemperatureMireds);
+  if (f.colorTemperature && mireds && (mode === 2 || (!f.hueSaturation && !f.xy))) {
+    r.color_temp = memo?.kelvin?.mireds === mireds ? memo.kelvin.value : Math.round(1e6 / mireds);
+    r.color_mode = "color_temp";
+  }
+  if (f.hueSaturation && mode === 0) {
+    const hue = num(cc.currentHue);
+    const sat = num(cc.currentSaturation);
+    if (hue !== undefined && sat !== undefined) {
+      const m = memo?.color;
+      r.color = m && m.hue === hue && m.saturation === sat ? m.hex : hsToHex((hue * 360) / 254, (sat * 100) / 254);
+      r.color_mode = "hs";
+    }
+  } else if (f.xy && (mode === 1 || (mode === 0 && !f.hueSaturation))) {
+    const x = num(cc.currentX);
+    const y = num(cc.currentY);
+    if (x !== undefined && y !== undefined) {
+      const m = memo?.color;
+      r.color = m && m.x === x && m.y === y ? m.hex : xyToHex(x / 65536, y / 65536);
+      r.color_mode = "xy";
+    }
+  }
+}
+
+// --- commands ------------------------------------------------------------
+
+/** What to do on the endpoint for a command: invoke a cluster command or write attributes. */
+export type Operation =
+  | { op: "invoke"; cluster: string; command: string; request?: Record<string, unknown> }
+  | { op: "write"; cluster: string; values: Record<string, unknown> };
+
+export interface PlannedCommand {
+  ops: Operation[];
+  /** Memo update for the capability (replaces the given fields). */
+  memo?: Partial<CommandMemo>;
+}
+
+function invalid(msg: string): PluginError {
+  return new PluginError("invalid_args", msg);
+}
+
+function numberArg(args: Record<string, unknown>, name: string): number {
+  const v = args[name];
+  if (typeof v !== "number" || !Number.isFinite(v)) throw invalid(`argument ${name} must be a number`);
+  return v;
+}
+
+function unsupported(name: string, kind: string): PluginError {
+  return new PluginError("unsupported_command", `command ${name} is not supported by ${kind}`);
+}
+
+const noOptions = { optionsMask: {}, optionsOverride: {} };
+
+/**
+ * Plans a command for a capability given the endpoint's clusters. Throws a
+ * PluginError for unknown commands, bad arguments or missing clusters.
+ */
+export function planCommand(b: Binding, name: string, args: Record<string, unknown>, c: Clusters): PlannedCommand {
+  switch (b.kind) {
+    case "switch":
+    case "light":
+      return planLight(b, name, args, c);
+    case "lock":
+      if (name === "lock") return { ops: [{ op: "invoke", cluster: "doorLock", command: "lockDoor", request: {} }] };
+      if (name === "unlock") return { ops: [{ op: "invoke", cluster: "doorLock", command: "unlockDoor", request: {} }] };
+      break;
+    case "cover":
+      if (name === "open") return { ops: [{ op: "invoke", cluster: "windowCovering", command: "upOrOpen" }] };
+      if (name === "close") return { ops: [{ op: "invoke", cluster: "windowCovering", command: "downOrClose" }] };
+      if (name === "stop") return { ops: [{ op: "invoke", cluster: "windowCovering", command: "stopMotion" }] };
+      if (name === "set_position") {
+        const v = Math.round(Math.min(Math.max(numberArg(args, "value"), 0), 100));
+        return { ops: [{ op: "invoke", cluster: "windowCovering", command: "goToLiftPercentage", request: { liftPercent100thsValue: (100 - v) * 100 } }] };
+      }
+      break;
+    case "climate":
+      if (name === "set_target_temperature") {
+        const v = Math.round(numberArg(args, "value") * 100);
+        const cooling = num(c.thermostat?.systemMode) === 3;
+        return { ops: [{ op: "write", cluster: "thermostat", values: { [cooling ? "occupiedCoolingSetpoint" : "occupiedHeatingSetpoint"]: v } }] };
+      }
+      if (name === "set_mode") {
+        const mode = args.mode;
+        const id = typeof mode === "string" ? systemModeIds[mode] : undefined;
+        if (id === undefined) throw invalid(`unknown mode ${String(mode)}`);
+        return { ops: [{ op: "write", cluster: "thermostat", values: { systemMode: id } }] };
+      }
+      break;
+    case "fan":
+      if (name === "turn_off") return { ops: [{ op: "write", cluster: "fanControl", values: { fanMode: 0 } }] };
+      if (name === "turn_on") return { ops: [{ op: "write", cluster: "fanControl", values: { fanMode: 3 } }] };
+      if (name === "set_percentage") {
+        const v = Math.round(Math.min(Math.max(numberArg(args, "value"), 0), 100));
+        return { ops: [{ op: "write", cluster: "fanControl", values: { percentSetting: v } }] };
+      }
+      break;
+  }
+  throw unsupported(name, b.kind);
+}
+
+function planLight(b: Binding, name: string, args: Record<string, unknown>, c: Clusters): PlannedCommand {
+  switch (name) {
+    case "turn_on":
+      return { ops: [{ op: "invoke", cluster: "onOff", command: "on" }] };
+    case "turn_off":
+      return { ops: [{ op: "invoke", cluster: "onOff", command: "off" }] };
+    case "toggle":
+      return { ops: [{ op: "invoke", cluster: "onOff", command: "toggle" }] };
+  }
+  if (b.kind !== "light") throw unsupported(name, b.kind);
+  const cc = c.colorControl;
+  const f = features(cc);
+  switch (name) {
+    case "set_brightness": {
+      if (!c.levelControl) throw unsupported(name, "this light");
+      const value = numberArg(args, "value");
+      if (value < 0 || value > 100) throw invalid("value must be 0-100");
+      if (value === 0) return { ops: [{ op: "invoke", cluster: "onOff", command: "off" }] };
+      const level = Math.max(brightnessToLevel(value), 1);
+      return {
+        ops: [{ op: "invoke", cluster: "levelControl", command: "moveToLevelWithOnOff", request: { level, transitionTime: null, ...noOptions } }],
+        memo: { brightness: { value, level } },
+      };
+    }
+    case "set_color_temp": {
+      if (!cc || !f.colorTemperature) throw unsupported(name, "this light");
+      const value = numberArg(args, "kelvin");
+      if (value <= 0) throw invalid("kelvin must be positive");
+      let mireds = Math.round(1e6 / value);
+      const minM = num(cc.colorTempPhysicalMinMireds);
+      const maxM = num(cc.colorTempPhysicalMaxMireds);
+      if (minM && maxM && maxM > minM) mireds = Math.min(Math.max(mireds, minM), maxM);
+      return {
+        ops: [{ op: "invoke", cluster: "colorControl", command: "moveToColorTemperature", request: { colorTemperatureMireds: mireds, transitionTime: 0, ...noOptions } }],
+        memo: { kelvin: { value, mireds } },
+      };
+    }
+    case "set_color": {
+      const hex = typeof args.rgb === "string" ? args.rgb.toLowerCase() : undefined;
+      if (!isHexColor(hex)) throw invalid("rgb must be #rrggbb");
+      if (cc && f.hueSaturation) {
+        const hs = hexToHS(hex)!;
+        const hue = Math.round((hs.h * 254) / 360) % 255;
+        const saturation = Math.round((hs.s * 254) / 100);
+        return {
+          ops: [{ op: "invoke", cluster: "colorControl", command: "moveToHueAndSaturation", request: { hue, saturation, transitionTime: 0, ...noOptions } }],
+          memo: { color: { hex, hue, saturation } },
+        };
+      }
+      if (cc && f.xy) {
+        const xy = hexToXY(hex);
+        if (!xy) throw invalid("black has no colour; use turn_off");
+        const x = Math.round(xy.x * 65536);
+        const y = Math.round(xy.y * 65536);
+        return {
+          ops: [{ op: "invoke", cluster: "colorControl", command: "moveToColor", request: { colorX: x, colorY: y, transitionTime: 0, ...noOptions } }],
+          memo: { color: { hex, x, y } },
+        };
+      }
+      throw unsupported(name, "this light");
+    }
+  }
+  throw unsupported(name, b.kind);
+}

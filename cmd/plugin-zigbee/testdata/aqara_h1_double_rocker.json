@@ -1,0 +1,149 @@
+{
+  "ieee_address": "0x54ef44100123abcd",
+  "type": "Router",
+  "network_address": 22861,
+  "supported": true,
+  "disabled": false,
+  "friendly_name": "Flur Schalter",
+  "description": "Smart wall switch H1 EU (no neutral, double rocker)",
+  "endpoints": {
+    "1": {
+      "bindings": [],
+      "configured_reportings": [],
+      "clusters": {
+        "input": [
+          "genBasic"
+        ],
+        "output": []
+      },
+      "scenes": []
+    }
+  },
+  "definition": {
+    "model": "WS-EUK02",
+    "vendor": "Aqara",
+    "description": "Smart wall switch H1 EU (no neutral, double rocker)",
+    "supports_ota": true,
+    "source": "native",
+    "exposes": [
+      {
+        "type": "switch",
+        "features": [
+          {
+            "type": "binary",
+            "name": "state",
+            "label": "State",
+            "property": "state_left",
+            "access": 7,
+            "value_on": "ON",
+            "value_off": "OFF",
+            "value_toggle": "TOGGLE",
+            "endpoint": "left"
+          }
+        ],
+        "endpoint": "left"
+      },
+      {
+        "type": "switch",
+        "features": [
+          {
+            "type": "binary",
+            "name": "state",
+            "label": "State",
+            "property": "state_right",
+            "access": 7,
+            "value_on": "ON",
+            "value_off": "OFF",
+            "value_toggle": "TOGGLE",
+            "endpoint": "right"
+          }
+        ],
+        "endpoint": "right"
+      },
+      {
+        "type": "enum",
+        "name": "action",
+        "label": "Action",
+        "property": "action",
+        "access": 1,
+        "values": [
+          "single_left",
+          "single_right",
+          "single_both",
+          "double_left",
+          "double_right",
+          "double_both",
+          "hold_left",
+          "hold_right",
+          "hold_both",
+          "release_left",
+          "release_right",
+          "release_both"
+        ],
+        "description": "Triggered action (e.g. a button click)"
+      },
+      {
+        "type": "enum",
+        "name": "operation_mode_left",
+        "label": "Operation mode left",
+        "property": "operation_mode_left",
+        "access": 7,
+        "values": [
+          "control_relay",
+          "decoupled"
+        ],
+        "category": "config"
+      },
+      {
+        "type": "enum",
+        "name": "operation_mode_right",
+        "label": "Operation mode right",
+        "property": "operation_mode_right",
+        "access": 7,
+        "values": [
+          "control_relay",
+          "decoupled"
+        ],
+        "category": "config"
+      },
+      {
+        "type": "binary",
+        "name": "power_outage_memory",
+        "label": "Power outage memory",
+        "property": "power_outage_memory",
+        "access": 7,
+        "value_on": true,
+        "value_off": false,
+        "category": "config"
+      },
+      {
+        "type": "numeric",
+        "name": "device_temperature",
+        "label": "Device temperature",
+        "property": "device_temperature",
+        "access": 1,
+        "unit": "°C",
+        "category": "diagnostic"
+      },
+      {
+        "type": "numeric",
+        "name": "linkquality",
+        "label": "Linkquality",
+        "property": "linkquality",
+        "access": 1,
+        "unit": "lqi",
+        "description": "Link quality (signal strength)",
+        "value_min": 0,
+        "value_max": 255,
+        "category": "diagnostic"
+      }
+    ],
+    "options": []
+  },
+  "power_source": "Mains (single phase)",
+  "date_code": "20240101",
+  "model_id": "lumi.switch.l2aeu1",
+  "scenes": [],
+  "interview_state": "SUCCESSFUL",
+  "manufacturer": "LUMI"
+}

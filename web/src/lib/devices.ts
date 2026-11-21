@@ -1,9 +1,11 @@
 import { request } from './api';
+import { formatDate } from './i18n';
 import type { CapState as WsCapState } from './ws';
 
 /** stateView of internal/api/device_handlers.go. */
 export interface CapabilityState {
   availability: string; // available | unavailable | unknown
+  availability_reason?: string; // no_response | left_network | … or free text
   reported: unknown;
   reported_at: string | null;
   desired: unknown;
@@ -81,7 +83,9 @@ export function currentState(cap: Capability, live?: WsCapState): CapabilityStat
   return {
     ...cap.state,
     availability: live.availability,
+    availability_reason: live.availability_reason,
     reported: live.reported,
+    reported_at: live.reported_at ?? cap.state.reported_at,
     desired: live.desired,
     pending: live.pending
   };
@@ -112,4 +116,22 @@ export function bool(value: unknown, key: string): boolean | undefined {
 /** Whether a capability needs attention in the device list ("nur Probleme"). */
 export function hasProblem(state: CapabilityState): boolean {
   return state.availability !== 'available' || state.unconfirmed;
+}
+
+/**
+ * The last occurrence of an event capability, e.g. "Zuletzt: Doppelt
+ * gedrückt, 10:31"; empty if none was reported. Unknown (vendor) event names
+ * are shown as they are.
+ */
+export function formatEvent(
+  state: { reported: unknown; reported_at: string | null | undefined },
+  t: (key: string, params?: Record<string, string | number>) => string
+): string {
+  const name = str(state.reported, 'event');
+  if (!name) return '';
+  const key = `events.names.${name}`;
+  const label = t(key);
+  const at = state.reported_at ? new Date(state.reported_at) : null;
+  const time = at && !Number.isNaN(at.getTime()) ? formatDate(at, { timeStyle: 'short' }) : '';
+  return t(time ? 'events.last' : 'events.last_no_time', { event: label === key ? name : label, time });
 }

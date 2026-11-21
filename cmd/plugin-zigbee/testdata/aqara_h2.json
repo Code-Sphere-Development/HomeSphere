@@ -1,0 +1,89 @@
+{
+  "ieee_address": "0x54ef4410004e5f6a",
+  "type": "Router",
+  "network_address": 40213,
+  "supported": true,
+  "disabled": false,
+  "friendly_name": "Wohnzimmer Schalter",
+  "description": "Smart wall switch H2 EU",
+  "endpoints": {
+    "1": {
+      "bindings": [],
+      "configured_reportings": [],
+      "clusters": {
+        "input": [
+          "genBasic"
+        ],
+        "output": []
+      },
+      "scenes": []
+    }
+  },
+  "definition": {
+    "model": "WS-K07E",
+    "vendor": "Aqara",
+    "description": "Smart wall switch H2 EU",
+    "supports_ota": true,
+    "source": "native",
+    "exposes": [
+      {
+        "type": "switch",
+        "features": [
+          {
+            "type": "binary",
+            "name": "state",
+            "label": "State",
+            "property": "state",
+            "access": 7,
+            "value_on": "ON",
+            "value_off": "OFF",
+            "value_toggle": "TOGGLE"
+          }
+        ]
+      },
+      {
+        "type": "enum",
+        "name": "action",
+        "label": "Action",
+        "property": "action",
+        "access": 1,
+        "values": [
+          "single",
+          "double",
+          "hold",
+          "release"
+        ],
+        "description": "Triggered action (e.g. a button click)"
+      },
+      {
+        "type": "binary",
+        "name": "flip_indicator_light",
+        "label": "Flip indicator light",
+        "property": "flip_indicator_light",
+        "access": 7,
+        "value_on": "ON",
+        "value_off": "OFF",
+        "category": "config"
+      },
+      {
+        "type": "numeric",
+        "name": "linkquality",
+        "label": "Linkquality",
+        "property": "linkquality",
+        "access": 1,
+        "unit": "lqi",
+        "description": "Link quality (signal strength)",
+        "value_min": 0,
+        "value_max": 255,
+        "category": "diagnostic"
+      }
+    ],
+    "options": []
+  },
+  "power_source": "Mains (single phase)",
+  "date_code": "20240101",
+  "model_id": "lumi.switch.agl009",
+  "scenes": [],
+  "interview_state": "SUCCESSFUL",
+  "manufacturer": "LUMI"
+}

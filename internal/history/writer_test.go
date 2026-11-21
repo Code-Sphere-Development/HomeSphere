@@ -218,7 +218,7 @@ func TestWriterIgnoresGroupsAndUnknownCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, stop := e.start(t, Config{FlushInterval: time.Hour})
-	if err := e.reg.ApplyStateFromPlugin(context.Background(), "p", ext, devices.AvailAvailable, json.RawMessage(`{"on":true}`), time.Now()); err != nil {
+	if err := e.reg.ApplyStateFromPlugin(context.Background(), "p", ext, devices.AvailAvailable, "", json.RawMessage(`{"on":true}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	e.publish("no-such-capability", devices.AvailAvailable, `{"on":true}`, time.Now())
@@ -459,5 +459,21 @@ func TestWriterSurvivesCapabilityDeletedBeforeFlush(t *testing.T) {
 	}
 	if n := e.count(t); n != 2 {
 		t.Fatalf("total rows = %d, want 2 (none for the deleted capability)", n)
+	}
+}
+
+// TestWriterRecordsRepeatedEvents: the same event name twice in a row is
+// two history rows, because seq differs; a repeated report is not.
+func TestWriterRecordsRepeatedEvents(t *testing.T) {
+	e := newEnv(t)
+	id, _ := e.capability(t, devices.CapEvent)
+	_, stop := e.start(t, Config{FlushInterval: time.Hour})
+	at := time.Now().Add(-time.Minute)
+	for i, rep := range []string{`{"event":"press","seq":1}`, `{"event":"press","seq":2}`, `{"event":"press","seq":2}`} {
+		e.publish(id, devices.AvailAvailable, rep, at.Add(time.Duration(i)*time.Second))
+	}
+	stop()
+	if got := e.rows(t, id); len(got) != 2 {
+		t.Fatalf("rows = %+v, want 2", got)
 	}
 }

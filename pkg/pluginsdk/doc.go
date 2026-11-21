@@ -57,12 +57,26 @@
 //	value               number   number: set_value
 //	option              string   select: select_option
 //	volume              number   media_player: set_volume (0–100)
+//	event               string   event: no commands; EventPress, EventDoublePress, … or a
+//	                             vendor name, passed through unchanged
+//	seq                 number   event: increases with every occurrence, so the same
+//	                             event twice in a row is told apart
 //
 // Commands without a predictable result (open, close, stop, press, play,
 // next, …) expect no state; report what the device does anyway. Availability
 // is separate from the value: report Unavailable with a nil value when a
 // device cannot be reached, never "off". When the plugin disconnects, the
 // core marks all its capabilities unavailable until they are reported again.
+// StateWithReason adds why a capability is unavailable: ReasonNoResponse
+// (no_response), ReasonLeftNetwork (left_network), ReasonBatteryEmpty
+// (battery_empty), ReasonCoordinatorOffline (coordinator_offline),
+// ReasonBridgeOffline (bridge_offline), ReasonInterviewFailed
+// (interview_failed) or free text. The reason is cleared by the next
+// Available report. Plugins that declare needs: [mqtt] get the broker URL and
+// credentials from Client.MQTT. plugin.yaml may also set runtime: node (the
+// executable is a script run with node), devices: [serial] (builtin plugins
+// only: access to serial adapters) and mqtt_topics (topic prefixes of the
+// MQTT account; the config key base_topic replaces the first).
 //
 // # Actions and pages
 //

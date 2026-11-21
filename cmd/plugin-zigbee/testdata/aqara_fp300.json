@@ -1,0 +1,127 @@
+{
+  "ieee_address": "0x54ef44100aa11bb2",
+  "type": "EndDevice",
+  "network_address": 5517,
+  "supported": true,
+  "disabled": false,
+  "friendly_name": "Büro Präsenz",
+  "description": "Presence sensor FP300",
+  "endpoints": {
+    "1": {
+      "bindings": [],
+      "configured_reportings": [],
+      "clusters": {
+        "input": [
+          "genBasic"
+        ],
+        "output": []
+      },
+      "scenes": []
+    }
+  },
+  "definition": {
+    "model": "PS-S04D",
+    "vendor": "Aqara",
+    "description": "Presence sensor FP300",
+    "supports_ota": true,
+    "source": "native",
+    "exposes": [
+      {
+        "type": "binary",
+        "name": "presence",
+        "label": "Presence",
+        "property": "presence",
+        "access": 1,
+        "value_on": true,
+        "value_off": false,
+        "description": "Indicates whether the device detected presence"
+      },
+      {
+        "type": "numeric",
+        "name": "temperature",
+        "label": "Temperature",
+        "property": "temperature",
+        "access": 1,
+        "unit": "°C"
+      },
+      {
+        "type": "numeric",
+        "name": "humidity",
+        "label": "Humidity",
+        "property": "humidity",
+        "access": 1,
+        "unit": "%"
+      },
+      {
+        "type": "numeric",
+        "name": "illuminance",
+        "label": "Illuminance",
+        "property": "illuminance",
+        "access": 1,
+        "unit": "lx"
+      },
+      {
+        "type": "numeric",
+        "name": "target_distance",
+        "label": "Target distance",
+        "property": "target_distance",
+        "access": 1,
+        "unit": "m"
+      },
+      {
+        "type": "enum",
+        "name": "presence_sensitivity",
+        "label": "Presence sensitivity",
+        "property": "presence_sensitivity",
+        "access": 7,
+        "values": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "category": "config"
+      },
+      {
+        "type": "numeric",
+        "name": "battery",
+        "label": "Battery",
+        "property": "battery",
+        "access": 5,
+        "unit": "%",
+        "description": "Remaining battery in %, can take up to 24 hours before reported.",
+        "value_min": 0,
+        "value_max": 100,
+        "category": "diagnostic"
+      },
+      {
+        "type": "numeric",
+        "name": "voltage",
+        "label": "Voltage",
+        "property": "voltage",
+        "access": 5,
+        "unit": "mV",
+        "description": "Voltage of the battery in millivolts",
+        "category": "diagnostic"
+      },
+      {
+        "type": "numeric",
+        "name": "linkquality",
+        "label": "Linkquality",
+        "property": "linkquality",
+        "access": 1,
+        "unit": "lqi",
+        "description": "Link quality (signal strength)",
+        "value_min": 0,
+        "value_max": 255,
+        "category": "diagnostic"
+      }
+    ],
+    "options": []
+  },
+  "power_source": "Battery",
+  "date_code": "20240101",
+  "model_id": "lumi.sensor_occupy.agl8",
+  "scenes": [],
+  "interview_state": "SUCCESSFUL",
+  "manufacturer": "LUMI"
+}

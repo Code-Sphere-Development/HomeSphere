@@ -21,6 +21,7 @@ import (
 	"smarthome/internal/devices"
 	"smarthome/internal/health"
 	"smarthome/internal/identity"
+	"smarthome/internal/mqtt"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
 )
@@ -31,6 +32,8 @@ var pluginDir string
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// Apps of different tests must not fight over port 1883.
+	os.Setenv(mqtt.EnvListen, "127.0.0.1:0")
 	dir, err := os.MkdirTemp("", "shapp")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -354,7 +357,7 @@ func TestShutdownFlushesHistory(t *testing.T) {
 	// still pending at cancel. (Other rows, such as the availability the
 	// plugin host resets while starting and stopping, depend on goroutine
 	// order and are not counted.)
-	if err := a.devices.ApplyStateFromPlugin(bg, "p", "c", devices.AvailAvailable, json.RawMessage(`{"v":1}`), time.Now()); err != nil {
+	if err := a.devices.ApplyStateFromPlugin(bg, "p", "c", devices.AvailAvailable, "", json.RawMessage(`{"v":1}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(bg)

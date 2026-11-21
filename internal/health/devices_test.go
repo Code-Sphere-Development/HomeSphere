@@ -16,6 +16,7 @@ import (
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/identity"
+	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 	"smarthome/internal/store"
 )
@@ -117,7 +118,7 @@ func (f *fixture) report(ext string, a devices.Availability, reported string, at
 	if reported != "" {
 		rep = json.RawMessage(reported)
 	}
-	if err := f.reg.ApplyStateFromPlugin(context.Background(), "sim", ext, a, rep, at); err != nil {
+	if err := f.reg.ApplyStateFromPlugin(context.Background(), "sim", ext, a, "", rep, at); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -466,5 +467,111 @@ func TestBatteryOnlyWhenAvailable(t *testing.T) {
 	}
 	if ps := f.check(); len(ps) != 0 {
 		t.Fatalf("exempt capability: %+v", ps)
+	}
+}
+
+func TestUnavailableProblemCarriesReason(t *testing.T) {
+	f := newFixture(t)
+	c := f.capability("lamp", devices.PluginCapability{Type: devices.CapLight})
+	if err := f.reg.ApplyStateFromPlugin(context.Background(), "sim", "lamp", devices.AvailUnavailable, "no_response", nil, t0); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.set(t0.Add(2 * time.Minute))
+	p, ok := find(f.check(), KindUnavailable, c)
+	if !ok || p.Detail["reason"] != "no_response" {
+		t.Fatalf("%v %+v", ok, p)
+	}
+}
+
+// TestServiceMassOutage: the service raises a mass outage and publishes
+// MassOutage once; non-administrators do not see it.
+func TestServiceMassOutage(t *testing.T) {
+	f := newFixture(t)
+	f.plugins.set(plugins.PluginStatus{ID: "sim", Enabled: true, Status: plugins.StatusReady, UpdatedAt: t0.Add(-time.Hour)})
+	ch, cancel := f.bus.Subscribe(64, events.KindHealth)
+	defer cancel()
+	for i := 0; i < 6; i++ {
+		f.capability(fmt.Sprintf("d%d", i), devices.PluginCapability{Type: devices.CapLight})
+	}
+	for i := 0; i < 3; i++ {
+		f.report(fmt.Sprintf("d%d", i), devices.AvailUnavailable, "", t0)
+	}
+	f.clock.set(t0.Add(time.Minute))
+	p, ok := find(f.check(), KindMassOutage, "")
+	if !ok || p.PluginID != "sim" || p.Detail["unavailable"] != 3 || p.Detail["total"] != 6 || p.IsDevice() {
+		t.Fatalf("%v %+v", ok, p)
+	}
+	f.check() // no second event
+	got := 0
+	for done := false; !done; {
+		select {
+		case ev := <-ch:
+			if m, ok := ev.Payload.(MassOutage); ok && m.PluginID == "sim" && m.Unavailable == 3 && m.Total == 6 {
+				got++
+			}
+		case <-time.After(200 * time.Millisecond):
+			done = true
+		}
+	}
+	if got != 1 {
+		t.Fatalf("MassOutage events: %d", got)
+	}
+	for _, p := range visibleProblems(f.svc.Snapshot(), Viewer{Visible: func(string) bool { return true }}) {
+		if p.Kind == KindMassOutage {
+			t.Fatal("non-admin sees mass outage")
+		}
+	}
+}
+
+// outageSetup reports 6 devices of plugin "sim", half of them unavailable
+// since t0, and sets the clock to t0+1min.
+func outageSetup(t *testing.T) *fixture {
+	f := newFixture(t)
+	for i := 0; i < 6; i++ {
+		f.capability(fmt.Sprintf("d%d", i), devices.PluginCapability{Type: devices.CapLight})
+	}
+	for i := 0; i < 3; i++ {
+		f.report(fmt.Sprintf("d%d", i), devices.AvailUnavailable, "", t0)
+	}
+	f.clock.set(t0.Add(time.Minute))
+	return f
+}
+
+func TestMassOutageNotAfterCoreStart(t *testing.T) {
+	f := outageSetup(t)
+	// The core (and with it the plugin) just started: ready 30 s ago.
+	f.plugins.set(plugins.PluginStatus{ID: "sim", Enabled: true, Status: plugins.StatusReady, UpdatedAt: t0.Add(30 * time.Second)})
+	if p, ok := find(f.check(), KindMassOutage, ""); ok {
+		t.Fatalf("mass outage right after start: %+v", p)
+	}
+}
+
+func TestMassOutageNotForCrashedOrDisabledPlugin(t *testing.T) {
+	for _, st := range []plugins.PluginStatus{
+		{ID: "sim", Enabled: true, Status: plugins.StatusBackoff, UpdatedAt: t0.Add(-time.Hour)},
+		{ID: "sim", Enabled: true, Status: plugins.StatusStarting, UpdatedAt: t0.Add(-time.Hour)},
+		{ID: "sim", Enabled: false, Status: plugins.StatusDisabled, UpdatedAt: t0.Add(-time.Hour)},
+	} {
+		t.Run(st.Status, func(t *testing.T) {
+			f := outageSetup(t)
+			// Open while ready, then the plugin crashes / is disabled: the
+			// outage is dropped (plugin_down etc. report the plugin).
+			f.plugins.set(plugins.PluginStatus{ID: "sim", Enabled: true, Status: plugins.StatusReady, UpdatedAt: t0.Add(-time.Hour)})
+			if _, ok := find(f.check(), KindMassOutage, ""); !ok {
+				t.Fatal("real outage while ready did not open")
+			}
+			f.plugins.set(st)
+			if p, ok := find(f.check(), KindMassOutage, ""); ok {
+				t.Fatalf("mass outage for %s plugin: %+v", st.Status, p)
+			}
+		})
+	}
+}
+
+func TestMassOutageWithoutPluginInfo(t *testing.T) {
+	f := outageSetup(t)
+	f.plugins.set() // plugin unknown to the host (e.g. removed): not eligible
+	if p, ok := find(f.check(), KindMassOutage, ""); ok {
+		t.Fatalf("%+v", p)
 	}
 }

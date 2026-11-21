@@ -168,6 +168,7 @@ const byDisplayType: Record<string, string> = {
   camera: mdiCctv,
   media_player: mdiTelevision,
   button: mdiGestureTapButton,
+  event: mdiGestureTapButton,
   generic: mdiShape
 };
 

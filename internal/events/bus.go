@@ -9,10 +9,15 @@ import (
 
 // Event kinds.
 const (
-	KindState            = "state"
-	KindDeviceChanged    = "device_changed"
-	KindPolicyChanged    = "policy_changed"
-	KindPluginStatus     = "plugin_status"
+	KindState         = "state"
+	KindDeviceEvent   = "device_event"
+	KindDeviceChanged = "device_changed"
+	KindPolicyChanged = "policy_changed"
+	KindPluginStatus  = "plugin_status"
+	// KindHealth carries health.ProblemEvent (a problem opened or resolved)
+	// and, additionally when a mass outage opens, health.MassOutage
+	// (plugin, unavailable and total devices). Subscribers must switch on
+	// the payload type.
 	KindHealth           = "health"
 	KindDashboardChanged = "dashboard_changed"
 )

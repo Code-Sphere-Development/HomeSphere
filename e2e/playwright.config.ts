@@ -4,21 +4,30 @@ import { defineConfig, devices } from '@playwright/test';
 // it and runs this in the Playwright image inside the container's network
 // namespace, so 127.0.0.1:8080 is the core). The cases build on each other
 // (one installation), hence one worker and no retries.
+// The files build on each other (one installation): acceptance.spec.ts
+// sets the installation up, the others need it. Playwright orders files by
+// path, not by testMatch, so the order is made explicit with projects and
+// their dependencies.
+const use = {
+  ...devices['Desktop Chrome'],
+  baseURL: process.env.BASE_URL ?? 'http://127.0.0.1:8080',
+  locale: 'de-DE',
+  timezoneId: 'Europe/Berlin',
+  trace: 'retain-on-failure' as const
+};
+
 export default defineConfig({
   testDir: '.',
-  testMatch: 'acceptance.spec.ts',
+  projects: [
+    { name: 'acceptance', testMatch: 'acceptance.spec.ts', use },
+    { name: 'hardware', testMatch: 'hardware.spec.ts', dependencies: ['acceptance'], use },
+    { name: 'zigbee', testMatch: 'zigbee.spec.ts', dependencies: ['hardware'], use }
+  ],
   fullyParallel: false,
   workers: 1,
   retries: 0,
   timeout: 90_000,
   expect: { timeout: 15_000 },
   reporter: [['list']],
-  outputDir: 'test-results',
-  use: {
-    ...devices['Desktop Chrome'],
-    baseURL: process.env.BASE_URL ?? 'http://127.0.0.1:8080',
-    locale: 'de-DE',
-    timezoneId: 'Europe/Berlin',
-    trace: 'retain-on-failure'
-  }
+  outputDir: 'test-results'
 });

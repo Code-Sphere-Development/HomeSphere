@@ -88,6 +88,8 @@ export interface AdminDevice {
   area_from_import: boolean;
   created_at: string;
   capabilities: AdminCapability[];
+  /** The plugin devices behind this device, with their identifiers. */
+  sources: { plugin_id: string; external_id: string; identifiers: { kind: string; value: string }[] }[];
 }
 
 export interface Suggestion {

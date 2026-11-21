@@ -87,7 +87,8 @@
     "too_large": "The file is too large.",
     "invalid_backup": "The file is not a valid backup (or comes from a newer version).",
     "internal": "Internal error. Please try again later.",
-    "method_not_allowed": "This action is not allowed."
+    "method_not_allowed": "This action is not allowed.",
+    "plugin_not_found": "The plugin is not installed."
   },
   "state": {
     "unknown": "unknown",
@@ -214,6 +215,18 @@
     "admin": "Administration",
     "more": "More"
   },
+  "events": {
+    "last": "Last: {event}, {time}",
+    "last_no_time": "Last: {event}",
+    "none": "No event yet",
+    "names": {
+      "press": "Pressed",
+      "double_press": "Double pressed",
+      "triple_press": "Triple pressed",
+      "long_press": "Long pressed",
+      "long_release": "Long press released"
+    }
+  },
   "display_types": {
     "light": "Light",
     "outlet": "Outlet",
@@ -240,6 +253,7 @@
     "camera": "Camera",
     "media_player": "Media",
     "button": "Button",
+    "event": "Event",
     "generic": "Other"
   },
   "dashboard": {
@@ -288,12 +302,23 @@
       "many_failed_logins": "many failed logins",
       "backup_failed": "backup failed",
       "backup_target_failed": "backup target failed",
-      "secrets_unreadable": "secrets unreadable"
+      "secrets_unreadable": "secrets unreadable",
+      "mass_outage": "mass outage",
+      "mqtt_broker_down": "MQTT broker down"
     },
     "problem_count": "{count} reports",
     "checked_at": "checked {time}",
     "since": "since {time}",
-    "no_problems": "No problems."
+    "no_problems": "No problems.",
+    "mass_outage": "Mass outage at {plugin}: {unavailable} of {total} devices unavailable",
+    "reasons": {
+      "no_response": "Device does not respond",
+      "left_network": "Device left the network",
+      "battery_empty": "Battery empty",
+      "coordinator_offline": "Coordinator unreachable",
+      "bridge_offline": "Bridge unreachable",
+      "interview_failed": "Setup failed"
+    }
   },
   "plugins": {
     "not_found_title": "Page not found",
@@ -513,6 +538,7 @@
       "merge_from": "Device to take in",
       "merge": "Merge",
       "merge_hint": "The chosen device is merged into this one and disappears. Device grants are kept as capability grants; anyone who ends up with less access is listed afterwards.",
+      "manage_in_zigbee": "Manage in Zigbee",
       "confirm_merge": "\"{from}\" will be merged into \"{into}\" and disappear. This cannot be undone."
     },
     "merge": {
@@ -644,6 +670,11 @@
       "security_only": "Security events only",
       "apply": "Filter",
       "actions": {
+        "area": {
+          "create": "Area created",
+          "delete": "Area deleted",
+          "update": "Area changed"
+        },
         "auth": {
           "lockout": "Account locked",
           "login_failed": "Sign-in failed",
@@ -693,10 +724,8 @@
           "delete": "Group deleted",
           "update": "Group changed"
         },
-        "area": {
-          "create": "Area created",
-          "delete": "Area deleted",
-          "update": "Area changed"
+        "hardware": {
+          "activate_zigbee": "Zigbee coordinator activated"
         },
         "invite": {
           "accept_failed": "Invitation failed",
@@ -707,6 +736,13 @@
         "merge_suggestion": {
           "accept": "Suggestion accepted",
           "reject": "Suggestion rejected"
+        },
+        "mqtt": {
+          "account": {
+            "create": "MQTT account created",
+            "update": "MQTT account changed",
+            "delete": "MQTT account deleted"
+          }
         },
         "plugin": {
           "config": "Plugin configured",
@@ -767,7 +803,8 @@
       "daily": "Daily history",
       "day": "Day",
       "available": "Available",
-      "problems": "Problems"
+      "problems": "Problems",
+      "detail": "Details"
     },
     "backup": {
       "title": "Backup",
@@ -835,6 +872,37 @@
         "plugin": "Plugin"
       }
     },
+    "mqtt": {
+      "title": "MQTT broker",
+      "intro": "The built-in MQTT broker is used by Zigbee2MQTT. Plugins get their own short-lived access automatically; accounts are only needed for external clients (e.g. Zigbee2MQTT on another computer).",
+      "status": "Status",
+      "enabled": "Broker enabled",
+      "local_url": "Local address",
+      "lan_enabled": "Reachable from the home network",
+      "lan_port": "Port in the home network",
+      "connections": "Connected clients",
+      "save": "Save",
+      "saved": "Saved.",
+      "restart_note": "Changes are applied at the next restart.",
+      "lan_warning": "In the home network the broker is only protected by the accounts below. Use long passwords.",
+      "accounts": "Accounts",
+      "create": "Create account",
+      "edit": "Edit account",
+      "username": "Username",
+      "password": "Password",
+      "new_password": "New password (empty = unchanged)",
+      "password_hint": "At least 12 characters.",
+      "created": "Created",
+      "acl": "Access rules",
+      "acl_none": "no access",
+      "pattern": "Topic pattern",
+      "read": "Read",
+      "write": "Write",
+      "add_rule": "Add rule",
+      "remove_rule": "Remove rule",
+      "none": "No accounts yet.",
+      "confirm_delete": "The account \"{name}\" will be deleted and its connections closed."
+    },
     "secret": {
       "copy": "Copy",
       "copied": "Copied to the clipboard.",
@@ -889,6 +957,40 @@
       "err_locale": "German or English only.",
       "err_unknown": "Unknown setting {key}.",
       "err_invalid": "Invalid value: {detail}"
+    },
+    "hardware": {
+      "title": "Hardware",
+      "intro": "Shows which Zigbee coordinators and network prerequisites for Matter this computer offers.",
+      "refresh": "Search again",
+      "checked_at": "Last checked: {time}",
+      "zigbee": "Zigbee",
+      "none": "No Zigbee coordinator found.",
+      "none_hint": "Plug in a USB stick and pass it to the container by adding /dev/serial/by-id:/dev/serial/by-id:ro under \"devices:\" in the Compose file. Or use an existing Zigbee2MQTT.",
+      "use_existing": "Use an existing Zigbee2MQTT",
+      "name": "Name",
+      "path": "Connection",
+      "adapter": "Type",
+      "adapter_unknown": "Unknown – please choose",
+      "kind_serial": "USB",
+      "kind_network": "Network",
+      "activate": "Activate Zigbee",
+      "activated": "Zigbee is activated. The service is starting.",
+      "no_plugin": "The Zigbee plugin is not installed.",
+      "matter": "Matter",
+      "matter_intro": "Matter devices need a home network with IPv6 and multicast. Devices that use Thread also need a Thread border router (for example HomePod, Nest Hub or Apple TV).",
+      "ok": "OK",
+      "problem": "Problem",
+      "ipv6": "IPv6 in the home network",
+      "multicast": "Multicast (finding devices)",
+      "thread_route": "Thread border router",
+      "border_routers": "Border routers found: {list}"
+    }
+  },
+  "hardware": {
+    "matter": {
+      "no_ipv6": "This computer has no IPv6 address in the home network, so Matter will not work. Check that IPv6 is enabled on your router and that the container runs in host networking.",
+      "no_multicast": "Multicast messages are not possible in the home network, so Matter devices will not be found. The container must run in host networking.",
+      "no_thread_route": "No Thread border router was found. Devices on Wi-Fi or Ethernet still work, devices on Thread do not."
     }
   }
 }
