@@ -68,7 +68,11 @@ func writeZ2MConfig(dataDir string, c config, mqttURL, user, pass string) (strin
 
 	serial := sub("serial")
 	setOrDelete(serial, "port", c.SerialPort)
-	setOrDelete(serial, "adapter", c.Adapter)
+	adapter := c.Adapter
+	if adapter == "auto" {
+		adapter = "" // not a Zigbee2MQTT value: autodetect
+	}
+	setOrDelete(serial, "adapter", adapter)
 
 	adv := sub("advanced")
 	adv["channel"] = c.Channel

@@ -57,3 +57,37 @@ func TestConnectionFor(t *testing.T) {
 		t.Errorf("external = %+v, %v", conn, err)
 	}
 }
+
+func TestParseConfigSerialValidation(t *testing.T) {
+	ok := []string{"", "/dev/ttyUSB0", "/dev/serial/by-id/usb-Nabu_Casa-if00", "tcp://192.168.1.5:6638", "tcp://coordinator.local:6638", "tcp://[::1]:6638"}
+	for _, p := range ok {
+		raw, _ := json.Marshal(map[string]any{"serial_port": p})
+		if _, err := parseConfig(raw); err != nil {
+			t.Errorf("serial_port %q rejected: %v", p, err)
+		}
+	}
+	bad := []string{"/dev/../etc/passwd", "/etc/passwd", "ttyUSB0", "/dev/", "/dev//tty", "/dev/tty/", "tcp://x", "tcp://:6638",
+		"tcp://h:0", "tcp://h:65536", "tcp://h:abc", "tcp://h p:1", "tcp://h/x:1", "file:///x", "/dev/tty\x00", "/dev/tty\nUSB", "/dev/tty\x7f", "http://h:1"}
+	for _, p := range bad {
+		raw, _ := json.Marshal(map[string]any{"serial_port": p})
+		if _, err := parseConfig(raw); err == nil {
+			t.Errorf("serial_port %q accepted", p)
+		}
+	}
+	for _, a := range []string{"", "auto", "zstack", "ember", "deconz", "zigate"} {
+		raw, _ := json.Marshal(map[string]any{"adapter": a})
+		if _, err := parseConfig(raw); err != nil {
+			t.Errorf("adapter %q rejected: %v", a, err)
+		}
+	}
+	for _, a := range []string{"ezsp", "x\ny", "ember\n", "../x", "EMBER"} {
+		raw, _ := json.Marshal(map[string]any{"adapter": a})
+		if _, err := parseConfig(raw); err == nil {
+			t.Errorf("adapter %q accepted", a)
+		}
+	}
+	// External mode does not use them.
+	if _, err := parseConfig([]byte(`{"mode":"external","mqtt_url":"mqtt://h:1883","serial_port":"x","adapter":"y"}`)); err != nil {
+		t.Errorf("external mode: %v", err)
+	}
+}
