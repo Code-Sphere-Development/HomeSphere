@@ -200,11 +200,62 @@ Datenverzeichnis mit Isolation: `<data>` root 0711, `core/` (Datenbank, Schlüss
 `run/`, `launcher/`, `plugins/` root; die Plugins haben je ein eigenes Verzeichnis unter `plugins/<id>/`. Der Kern legt
 und prüft das selbst an – das Datenverzeichnis nie rekursiv `chown`en.
 
-## MQTT-Broker
+## Zigbee, Matter, Hue
+
+Drei Plugins binden Funk- und Herstellersysteme an: **Zigbee** (über Zigbee2MQTT), **Matter** und **Philips Hue**
+(direkt an der Bridge). Alle drei sind im Image enthalten, werden aber nie automatisch eingeschaltet: Verwaltung →
+Plugins → Plugin wählen, konfigurieren, aktivieren. Alle Verwaltungsseiten brauchen die Rolle Administrator.
+
+Die Einrichtungsschritte in diesem Abschnitt gelten für die Web-Oberfläche; die Seite **Verwaltung → Hardware** zeigt
+vorab, was der Rechner bietet (siehe [Hardware-Seite](#hardware-seite)).
+
+
+### MQTT-Broker
 
 Der eingebaute MQTT-Broker hört auf `127.0.0.1:1883` (optional auch im Heimnetz, Verwaltung unter Administration → MQTT-Broker). Externe Konten werden nach 10 falschen Passwörtern pro Minute von derselben Adresse bzw. 20 pro Minute für denselben Benutzernamen vorübergehend gesperrt; die Zugänge der Plugins sind davon nicht betroffen.
 
-## Zigbee (eingebauter Modus)
+- **Anmeldung ist immer nötig.** Plugins (Zigbee im Modus `builtin`) bekommen bei jedem Start eigene, kurzlebige
+  Zugangsdaten und dürfen nur unter ihrem `base_topic` schreiben und lesen. Dafür ist nichts einzurichten.
+- **Externe Konten** (Verwaltung → MQTT-Broker → Konto anlegen) brauchen nur Programme außerhalb der Plattform: Name,
+  Passwort (mindestens 12 Zeichen, wird nur als Hash gespeichert) und Zugriffsregeln als Topic-Muster mit Lesen/Schreiben.
+  Ohne Regel hat ein Konto keinen Zugriff. Anlegen, Ändern und Löschen stehen im Audit-Protokoll.
+- **Listener im Heimnetz (optional):** Standardmäßig ist der Broker nur lokal erreichbar. Der Schalter „Im Heimnetz
+  erreichbar“ (Port wählbar, Standard 1883) öffnet ihn zusätzlich im LAN; die Änderung gilt nach einem Neustart. Er wird
+  für **Variante B** gebraucht: Home Assistant (und dessen Zigbee2MQTT) nutzt dann den Broker dieser Plattform. Dafür ein
+  externes Konto für HA anlegen (Regel `zigbee2mqtt/#` lesen und schreiben, plus ggf. `homeassistant/#`), in HA als
+  MQTT-Server eintragen und lange Passwörter wählen, denn im Heimnetz schützt den Broker nur die Anmeldung. Wer den Broker
+  nicht braucht, lässt den Schalter aus.
+- Retained-Nachrichten (z. B. Zigbee2MQTT-Zustände) bleiben über einen Neustart erhalten.
+
+### Zigbee: Betriebsarten und Stufen
+
+Das Zigbee-Plugin hat zwei **Betriebsarten** (Einstellung `mode`):
+
+- **`builtin` (mitgeliefert):** Das Plugin startet Zigbee2MQTT selbst und verwaltet es. Dafür braucht der Container den USB-Stick (siehe unten). Das ist der Weg für ein neues Zigbee-Netz.
+- **`external` (vorhandenes Zigbee2MQTT):** Zigbee2MQTT läuft schon anderswo (z. B. als Home-Assistant-Add-on oder auf einem anderen Rechner) und bleibt dort der Besitzer des Sticks und des Netzes. Das Plugin verbindet sich nur mit dem MQTT-Broker, an dem Zigbee2MQTT hängt (`mqtt_url`, `mqtt_username`, `mqtt_password`, `base_topic`) und liest Geräte und Zustände von dort.
+
+Die **Stufe** (`level`) legt fest, was die Plattform tun darf:
+
+| Stufe | Bedeutung | Standard für |
+|---|---|---|
+| `read_only` | nur lesen: Geräte und Zustände anzeigen, nichts senden | |
+| `control` | zusätzlich steuern (Lampen schalten, Werte setzen) | `external` |
+| `manage` | zusätzlich koppeln, umbenennen, entfernen, Einstellungen und Firmware verwalten | `builtin` |
+
+Die Einstellung `restore_settings` (`auto`, `ask`, `off`; Standard `auto`) bestimmt, ob die Einstellungen eines Geräts (z. B. Helligkeit beim Einschalten) nach dem erneuten Koppeln automatisch wiederhergestellt werden, erst nachgefragt wird oder gar nicht.
+
+#### Fall: Home Assistant mit Zigbee2MQTT bleibt, Smarthome liest und steuert mit
+
+Wer Zigbee2MQTT in Home Assistant betreibt (Mosquitto-Add-on im selben HA), ändert dort fast nichts. Der Stick bleibt in HA, HA und Zigbee2MQTT laufen weiter wie bisher. Schritte:
+
+1. In HA: Einstellungen → Personen → Benutzer einen **eigenen Benutzer für die Plattform** anlegen (z. B. `smarthome`, nur für Mosquitto; kein Administrator nötig). Das Mosquitto-Add-on nutzt die HA-Benutzer für die Anmeldung. Das ist die einzige Änderung in HA.
+2. In Smarthome: Plugins → Zigbee: Betriebsart **`external`**, `mqtt_url` = `mqtt://<IP von HA>:1883`, Benutzer und Passwort aus Schritt 1, `base_topic` wie in Zigbee2MQTT (Standard `zigbee2mqtt`).
+3. Stufe **`control`** (so voreingestellt): Smarthome sieht alle Geräte und kann sie steuern, aber nichts koppeln oder entfernen; das bleibt in Zigbee2MQTT bzw. HA. Wer erst nur zuschauen will: `read_only`.
+4. Plugin aktivieren. Fehlt das Zigbee-Netz, prüfen, ob Zigbee2MQTT läuft (die Geräte stehen sonst auf „nicht erreichbar“ mit dem Grund `bridge_offline`).
+
+Ein späterer Umzug des Sticks aus der HA-VM in diesen Rechner („Variante B“, HA nutzt dann den Broker von Smarthome) ist ein eigener, begleiteter Schritt; siehe [MQTT-Broker](#mqtt-broker).
+
+### Zigbee: eingebauter Modus
 
 Im Modus `builtin` startet das Zigbee-Plugin Zigbee2MQTT (im Image unter `/opt/zigbee2mqtt`, mit eigenem Node.js) als
 Kindprozess und verbindet es mit dem eingebauten MQTT-Broker; die Zugangsdaten gelten pro Plugin-Sitzung und werden bei
@@ -228,6 +279,52 @@ startet das Plugin es mit wachsender Wartezeit (1 s bis 5 min) neu.
   im Log und alle Geräte als nicht verfügbar (`coordinator_offline`). Node.js wird über `SMARTHOME_NODE`, den `PATH` oder
   `/usr/local/bin/node` gefunden.
 - Lizenzen der mitgelieferten Programme: `THIRD_PARTY.md` (Zigbee2MQTT steht unter GPL-3.0 und läuft als eigenes Programm).
+
+### Matter
+
+Das Matter-Plugin ist ein eigener Matter-Controller (matter.js). Es öffnet nur die Sockets, die Matter selbst braucht
+(UDP-Port für den Betrieb, mDNS), keinen Web-Server.
+
+- **Host-Netzwerk ist Pflicht** (`network_mode: host`, im Installer und in `compose.yaml` schon so): Matter braucht IPv6
+  und Multicast/mDNS im Heimnetz. Im Bridge-Netzwerk von Docker werden Geräte nicht gefunden.
+- **Gerät aus einer anderen Plattform übernehmen (teilen):** Das Gerät bleibt in Home Assistant, Apple Home oder der
+  Aqara-App gekoppelt (Matter erlaubt mehrere Verwaltungen). Dort „Gerät teilen“ / „Kopplungsmodus aktivieren“ wählen; die
+  App zeigt einen Kopplungscode (Zahlencode oder QR). In Smarthome: Plugins → Matter → Gerät hinzufügen und den Code
+  eingeben. Der Code gilt nur kurze Zeit.
+- **Umgekehrt** („Teilen“-Schaltfläche am Gerät in Smarthome) erzeugt einen Code für eine andere App; das Gerät bleibt
+  in Smarthome gekoppelt.
+- **Thread-Geräte** brauchen einen **Thread-Border-Router** im Heimnetz (z. B. Aqara M3, HomePod, Apple TV, Nest Hub). Ohne
+  ihn funktionieren nur WLAN- und Ethernet-Geräte. Die [Hardware-Seite](#hardware-seite) zeigt, ob einer gefunden wurde.
+- Tasten kommen als Ereignisse (`press`, `double_press`, `triple_press`, `long_press`, `long_release`); Matter-Ereignisse
+  gehen auch bei kurzem Verbindungsabriss nicht verloren.
+- Die Matter-Zugangsdaten (Fabric) liegen im Datenverzeichnis des Plugins unter `<data>/plugins/matter/`. Sie gehören nicht zur Datensicherung des Kerns:
+  das Verzeichnis selbst sichern und wie ein Geheimnis behandeln; ohne sie müssen alle Geräte neu gekoppelt werden.
+
+### Hue
+
+Das Hue-Plugin spricht direkt mit der Hue-Bridge (CLIP v2), ohne Cloud.
+
+1. Plugins → Hue: Adresse der Bridge eingeben (oder suchen lassen) und **Koppeln** wählen.
+2. Innerhalb von 30 Sekunden die **runde Link-Taste** oben auf der Bridge drücken. Das Plugin erhält einen Schlüssel und
+   speichert ihn verschlüsselt; Geräte erscheinen danach von selbst.
+3. **Die Bridge wird beim ersten Koppeln an ihren Schlüssel gebunden (Pinning).** Die Bridge hat ein eigenes Zertifikat; das
+   Plugin merkt es sich und vertraut später nur diesem. Wird die Bridge zurückgesetzt oder ersetzt (neues Zertifikat),
+   verweigert das Plugin die Verbindung. Dann die Bridge im Plugin entfernen und **neu koppeln**.
+
+### Hardware-Seite
+
+Verwaltung → **Hardware** (nur Administratoren) zeigt, was der Rechner bietet, und prüft sich beim Start und alle 60
+Sekunden neu („Neu suchen“ erzwingt es):
+
+- **Zigbee:** gefundene Sticks (USB unter `/dev/serial/by-id/`) und Netzwerk-Koordinatoren mit erkanntem Typ. „Zigbee
+  aktivieren“ stellt das Plugin mit genau diesem Anschluss auf `builtin` und schaltet es ein; automatisch passiert nie
+  etwas. Ohne Stick steht dort, wie er in den Container kommt, oder dass ein vorhandenes Zigbee2MQTT genutzt werden kann.
+- **Matter:** je Voraussetzung eine Ampel (IPv6, Multicast, Thread-Border-Router) mit Klartext.
+
+Sticks reicht der Installer durch: im Terminal fragt er für jeden gefundenen Stick „Zigbee-Stick … durchreichen? [J/n]“
+und trägt ihn bei „Ja“ als aktiven `devices:`-Eintrag in `compose.yaml` ein; ohne Terminal oder mit `--yes` bleibt er
+auskommentiert. Eine vorhandene `compose.yaml` ändert der Installer nie; dann den Eintrag selbst ergänzen und
+`docker compose up -d` ausführen.
 
 ## Bekannte Grenzen
 

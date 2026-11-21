@@ -1,7 +1,11 @@
-.PHONY: test test-linux build proto proto-ts sdk-ts sdk-ts-test matter matter-test test-matter web web-test lint docker docker-multiarch e2e e2e-ui e2e-install shellcheck
+.PHONY: test test-all test-linux build proto proto-ts sdk-ts sdk-ts-test matter matter-test test-matter web web-test lint docker docker-multiarch e2e e2e-ui e2e-install shellcheck
 
 test:
 	go test ./...
+
+# Everything that runs without Docker: Go, web, TypeScript SDK and Matter
+# plugin unit tests (test stays Go-only; test-matter needs Docker).
+test-all: test web-test sdk-ts-test matter-test
 
 # The whole suite on Linux with the race detector, as root in a container
 # (so the root-only launcher and isolation tests run too); also runs on
