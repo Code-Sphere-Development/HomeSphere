@@ -318,13 +318,26 @@ func randomString(n int) string {
 	return base64.RawURLEncoding.EncodeToString(buf)
 }
 
-// authenticate checks a username and password. Session passwords are
-// compared in constant time; external passwords verified with the identity
-// package's Argon2id (also for unknown users, against a dummy hash, so that
-// timing does not tell which usernames exist).
-func (b *Broker) authenticate(username string, password []byte) bool {
-	if username == "" {
+// authenticate checks a username and password of a client at remote.
+// Session passwords are compared in constant time. External passwords are
+// verified with the identity package's Argon2id, also for unknown users
+// (against a dummy hash, so that timing does not tell which usernames
+// exist); that is bounded and throttled, see throttle.go.
+func (b *Broker) authenticate(username string, password []byte, remote string) bool {
+	now := b.now()
+	ip := remoteIP(remote)
+	if b.ipFailures.blocked(ip, now) {
 		return false
+	}
+	fail := func() bool {
+		b.ipFailures.fail(ip, now)
+		if username != "" {
+			b.userFailures.fail(username, now)
+		}
+		return false
+	}
+	if username == "" {
+		return fail()
 	}
 	b.mu.RLock()
 	sess := b.sessions[username]
@@ -332,14 +345,38 @@ func (b *Broker) authenticate(username string, password []byte) bool {
 	b.mu.RUnlock()
 	if sess != nil {
 		d := sha256.Sum256(password)
-		return subtle.ConstantTimeCompare(d[:], sess.digest[:]) == 1
+		if subtle.ConstantTimeCompare(d[:], sess.digest[:]) == 1 {
+			return true
+		}
+		return fail()
+	}
+	if b.userFailures.blocked(username, now) {
+		return false
+	}
+	select {
+	case b.verifySem <- struct{}{}:
+		defer func() { <-b.verifySem }()
+	default:
+		b.log.Warn("mqtt: too many password verifications, connection refused", "remote", remote)
+		return false // busy: not counted as a failure of the client
+	}
+	n := b.verifying.Add(1)
+	defer b.verifying.Add(-1)
+	for {
+		m := b.maxVerifying.Load()
+		if n <= m || b.maxVerifying.CompareAndSwap(m, n) {
+			break
+		}
 	}
 	hash := dummyHash()
 	if ext != nil {
 		hash = ext.hash
 	}
 	ok, err := identity.VerifyPassword(hash, string(password))
-	return ext != nil && err == nil && ok
+	if ext != nil && err == nil && ok {
+		return true
+	}
+	return fail()
 }
 
 // rulesFor returns the ACL of an authenticated username (none if the

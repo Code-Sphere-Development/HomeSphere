@@ -40,7 +40,7 @@ func (h *authHook) ID() string { return "smarthome-auth" }
 
 func (h *authHook) Provides(b byte) bool {
 	switch b {
-	case mochi.OnConnectAuthenticate, mochi.OnACLCheck, mochi.OnPublished:
+	case mochi.OnConnectAuthenticate, mochi.OnACLCheck, mochi.OnPublished, mochi.OnWill:
 		return true
 	}
 	return false
@@ -48,17 +48,42 @@ func (h *authHook) Provides(b byte) bool {
 
 func (h *authHook) OnConnectAuthenticate(cl *mochi.Client, pk packets.Packet) bool {
 	username := string(pk.Connect.Username)
-	if !h.b.authenticate(username, pk.Connect.Password) {
+	if !h.b.authenticate(username, pk.Connect.Password, cl.Net.Remote) {
 		h.b.log.Warn("mqtt: authentication failed", "username", username, "remote", cl.Net.Remote)
 		return false
 	}
-	// A client id belongs to one account: another account must not take
-	// over (and so disconnect) a session of its own.
-	if old, ok := h.b.currentClient(cl.ID); ok && string(old.Properties.Username) != username {
-		h.b.log.Warn("mqtt: client id in use by another account", "username", username, "client_id", cl.ID)
-		return false
+	// A Last Will is a publish the broker makes on the client's behalf: the
+	// account must be allowed to write its topic.
+	if pk.Connect.WillFlag {
+		if !allowed(h.b.rulesFor(username), pk.Connect.WillTopic, true) {
+			h.b.log.Warn("mqtt: last will refused, topic not writable", "username", username, "topic", pk.Connect.WillTopic)
+			return false
+		}
+		cl.Properties.Will.WillDelayInterval = 0 // no publishing long after the check
+	}
+	// A client id belongs to one account: another account must neither take
+	// over a connected session nor inherit a stored one (subscriptions,
+	// queued messages). A stored session of another account is discarded.
+	if srv := h.b.server(); srv != nil {
+		if old, ok := srv.Clients.Get(cl.ID); ok && string(old.Properties.Username) != username {
+			if !old.Closed() {
+				h.b.log.Warn("mqtt: client id in use by another account", "username", username, "client_id", cl.ID)
+				return false
+			}
+			wipeSession(srv, old)
+		}
 	}
 	return true
+}
+
+// OnWill is called when a Last Will is about to be published: it is
+// dropped (the topic cleared; empty topics are never delivered, nor
+// retained) if the account may no longer write it.
+func (h *authHook) OnWill(cl *mochi.Client, will mochi.Will) (mochi.Will, error) {
+	if !allowed(h.b.rulesFor(string(cl.Properties.Username)), will.TopicName, true) {
+		return mochi.Will{}, nil
+	}
+	return will, nil
 }
 
 // OnACLCheck is called for publishes (write, concrete topic), for

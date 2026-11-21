@@ -11,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	mochi "github.com/mochi-mqtt/server/v2"
 	"github.com/mochi-mqtt/server/v2/listeners"
@@ -81,6 +83,14 @@ type Broker struct {
 	startErr string // why the last Start failed
 
 	received atomic.Uint64
+
+	// Sign-in throttling (throttle.go).
+	now          func() time.Time
+	verifySem    chan struct{}
+	verifying    atomic.Int32
+	maxVerifying atomic.Int32 // highest concurrency seen (tests)
+	ipFailures   *failureLimiter
+	userFailures *failureLimiter
 }
 
 // New prepares a broker on db; nothing listens until Start.
@@ -95,7 +105,9 @@ func New(db *store.DB, opts Options) (*Broker, error) {
 		opts.Logger = slog.Default()
 	}
 	b := &Broker{db: db, opts: opts, log: opts.Logger.With("component", "mqtt"),
-		sessions: map[string]*sessionAccount{}, external: map[string]*extAccount{}}
+		sessions: map[string]*sessionAccount{}, external: map[string]*extAccount{},
+		now: time.Now, verifySem: make(chan struct{}, maxVerifications),
+		ipFailures: newFailureLimiter(maxFailuresPerIP), userFailures: newFailureLimiter(maxFailuresPerUser)}
 	return b, nil
 }
 
@@ -148,6 +160,7 @@ func (b *Broker) Start(ctx context.Context) (err error) {
 	}
 	caps := mochi.NewDefaultServerCapabilities()
 	caps.MaximumMessageExpiryInterval = retainedMaxAge
+	caps.MaximumClients = maxClients
 	srv := mochi.New(&mochi.Options{Capabilities: caps, Logger: b.log})
 	if err := srv.AddHook(&authHook{b: b}, nil); err != nil {
 		return err
@@ -155,16 +168,28 @@ func (b *Broker) Start(ctx context.Context) (err error) {
 	if err := srv.AddHook(&retainedHook{b: b}, nil); err != nil {
 		return err
 	}
-	local := listeners.NewTCP(listeners.Config{ID: "local", Address: b.opts.LocalAddr})
-	if err := srv.AddListener(local); err != nil {
-		_ = srv.Close()
-		return fmt.Errorf("mqtt: listen on %s: %w", b.opts.LocalAddr, err)
+	// Local and LAN listener on the same port (the defaults): the wildcard
+	// listener covers the loopback address, binding both would fail.
+	localAddr, lanAddr := b.opts.LocalAddr, b.opts.LANAddr
+	localURL := ""
+	if lanAddr != "" && coversLoopback(lanAddr, localAddr) {
+		_, port, _ := net.SplitHostPort(lanAddr)
+		localURL = "mqtt://" + net.JoinHostPort("127.0.0.1", port)
+		localAddr = ""
 	}
-	if b.opts.LANAddr != "" {
-		lan := listeners.NewTCP(listeners.Config{ID: "lan", Address: b.opts.LANAddr})
+	if localAddr != "" {
+		local := listeners.NewTCP(listeners.Config{ID: "local", Address: localAddr})
+		if err := srv.AddListener(local); err != nil {
+			_ = srv.Close()
+			return fmt.Errorf("mqtt: listen on %s: %w", localAddr, err)
+		}
+		localURL = "mqtt://" + local.Address()
+	}
+	if lanAddr != "" {
+		lan := listeners.NewTCP(listeners.Config{ID: "lan", Address: lanAddr})
 		if err := srv.AddListener(lan); err != nil {
 			_ = srv.Close()
-			return fmt.Errorf("mqtt: listen on %s: %w", b.opts.LANAddr, err)
+			return fmt.Errorf("mqtt: listen on %s: %w", lanAddr, err)
 		}
 	}
 	if err := srv.Serve(); err != nil {
@@ -173,9 +198,9 @@ func (b *Broker) Start(ctx context.Context) (err error) {
 	}
 	b.mu.Lock()
 	b.srv = srv
-	b.localURL = "mqtt://" + local.Address()
+	b.localURL = localURL
 	b.mu.Unlock()
-	b.log.Info("mqtt: broker listening", "local", local.Address(), "lan", b.opts.LANAddr)
+	b.log.Info("mqtt: broker listening", "local", localURL, "lan", b.opts.LANAddr)
 	if ctx != nil {
 		go func() {
 			<-ctx.Done()
@@ -183,6 +208,22 @@ func (b *Broker) Start(ctx context.Context) (err error) {
 		}()
 	}
 	return nil
+}
+
+// coversLoopback reports whether the LAN address is a wildcard address on
+// the same (non-zero) port as the local one, so that it also accepts
+// connections to the local address.
+func coversLoopback(lan, local string) bool {
+	lh, lp, err1 := net.SplitHostPort(lan)
+	_, op, err2 := net.SplitHostPort(local)
+	if err1 != nil || err2 != nil || lp != op || lp == "0" {
+		return false
+	}
+	switch lh {
+	case "", "0.0.0.0", "::":
+		return true
+	}
+	return false
 }
 
 // Close stops the broker and disconnects all clients; it is idempotent
@@ -243,22 +284,17 @@ func (b *Broker) Connections() int {
 // broker object was created.
 func (b *Broker) MessagesReceived() uint64 { return b.received.Load() }
 
-// currentClient returns the connected client with the id.
-func (b *Broker) currentClient(id string) (*mochi.Client, bool) {
+// server returns the running mochi server, nil if stopped.
+func (b *Broker) server() *mochi.Server {
 	b.mu.RLock()
 	srv := b.srv
 	b.mu.RUnlock()
-	if srv == nil {
-		return nil, false
-	}
-	cl, ok := srv.Clients.Get(id)
-	if ok && cl.Closed() {
-		return nil, false
-	}
-	return cl, ok
+	return srv
 }
 
-// disconnectUser closes the connections of an account.
+// disconnectUser closes the connections of an account and discards their
+// sessions (subscriptions, queued messages). The Last Will of such a
+// connection is not published: the account may no longer be allowed to.
 func (b *Broker) disconnectUser(username string) {
 	b.mu.RLock()
 	srv := b.srv
@@ -270,6 +306,15 @@ func (b *Broker) disconnectUser(username string) {
 		if cl.Net.Inline || string(cl.Properties.Username) != username {
 			continue
 		}
+		atomic.StoreUint32(&cl.Properties.Will.Flag, 0)
 		_ = srv.DisconnectClient(cl, packets.ErrNotAuthorized)
+		wipeSession(srv, cl)
 	}
+}
+
+// wipeSession removes a client's stored session.
+func wipeSession(srv *mochi.Server, cl *mochi.Client) {
+	srv.UnsubscribeClient(cl)
+	cl.ClearInflights()
+	srv.Clients.Delete(cl.ID)
 }

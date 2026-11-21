@@ -1,0 +1,294 @@
+package mqtt
+
+import (
+	"context"
+	"net"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+)
+
+func mqttString(s string) []byte {
+	return append([]byte{byte(len(s) >> 8), byte(len(s))}, s...)
+}
+
+// rawConnect opens a TCP connection and sends an MQTT 3.1.1 CONNECT with a
+// Last Will (if willTopic != ""). ok tells whether the broker accepted it.
+func rawConnect(t *testing.T, addr, user, pass, clientID, willTopic, willPayload string, willRetain, clean bool) (net.Conn, bool) {
+	t.Helper()
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flags := byte(0x80 | 0x40)
+	if clean {
+		flags |= 0x02
+	}
+	payload := mqttString(clientID)
+	if willTopic != "" {
+		flags |= 0x04
+		if willRetain {
+			flags |= 0x20
+		}
+		payload = append(payload, mqttString(willTopic)...)
+		payload = append(payload, mqttString(willPayload)...)
+	}
+	payload = append(payload, mqttString(user)...)
+	payload = append(payload, mqttString(pass)...)
+	body := append(mqttString("MQTT"), 4, flags, 0, 60)
+	body = append(body, payload...)
+	pkt := append([]byte{0x10, byte(len(body))}, body...) // bodies here are < 128 bytes
+	if _, err := conn.Write(pkt); err != nil {
+		t.Fatal(err)
+	}
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	ack := make([]byte, 4)
+	if _, err := conn.Read(ack); err != nil {
+		conn.Close()
+		return nil, false // closed without CONNACK
+	}
+	if ack[0] != 0x20 || ack[3] != 0 {
+		conn.Close()
+		return nil, false
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn, true
+}
+
+func retainedCount(t *testing.T, b *Broker, topic string) int {
+	t.Helper()
+	var n int
+	if err := b.db.QueryRow(`SELECT COUNT(*) FROM mqtt_retained WHERE topic = ?`, topic).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestLastWillNeedsWriteACL(t *testing.T) {
+	b := startBroker(t, testDB(t), "")
+	ctx := context.Background()
+	if _, err := b.CreateAccount(ctx, "reader", "reader-password-1", []ACLRule{{Pattern: "zigbee2mqtt/#", Read: true}}); err != nil {
+		t.Fatal(err)
+	}
+	zu, zp, zrev := b.IssueSessionAccount("zigbee", []string{"zigbee2mqtt"})
+	defer zrev()
+	zc, _ := mustConnect(t, addr(b), zu, zp, "z")
+	obs, err := subscribe(t, zc, "zigbee2mqtt/#")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Read-only account: a will on a protected topic is refused at CONNECT.
+	if _, ok := rawConnect(t, addr(b), "reader", "reader-password-1", "evil", "zigbee2mqtt/lock/set", `{"state":"UNLOCK"}`, true, true); ok {
+		t.Fatal("will on a topic the account cannot write was accepted")
+	}
+	// Another plugin's session account likewise.
+	ou, op, orev := b.IssueSessionAccount("other", []string{"other"})
+	defer orev()
+	if _, ok := rawConnect(t, addr(b), ou, op, "evil2", "zigbee2mqtt/lock/set", "x", true, true); ok {
+		t.Fatal("will of another plugin's account was accepted")
+	}
+	expectNone(t, obs)
+	if retainedCount(t, b, "zigbee2mqtt/lock/set") != 0 {
+		t.Fatal("will was retained")
+	}
+	// Control: a will on an own topic is delivered after an abrupt close.
+	conn, ok := rawConnect(t, addr(b), ou, op, "good", "other/state", "offline", false, true)
+	if !ok {
+		t.Fatal("legitimate will refused")
+	}
+	oc, _ := mustConnect(t, addr(b), ou, op, "obs2")
+	own, err := subscribe(t, oc, "other/#")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	expect(t, own, "other/state=offline")
+}
+
+func TestLastWillNotPublishedAfterRevoke(t *testing.T) {
+	b := startBroker(t, testDB(t), "")
+	ctx := context.Background()
+	zu, zp, zrev := b.IssueSessionAccount("obs", []string{"o"})
+	defer zrev()
+	zc, _ := mustConnect(t, addr(b), zu, zp, "obs")
+	own, err := subscribe(t, zc, "o/#")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Session account revoked: its will is dropped.
+	u, p, rev := b.IssueSessionAccount("p", []string{"o"})
+	if _, ok := rawConnect(t, addr(b), u, p, "p1", "o/will", "bye", true, true); !ok {
+		t.Fatal("connect")
+	}
+	rev()
+	expectNone(t, own)
+	// External account whose ACL is reduced (or that is deleted): likewise.
+	a, err := b.CreateAccount(ctx, "ext", "external-password-1", []ACLRule{{Pattern: "o/#", Read: true, Write: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rawConnect(t, addr(b), "ext", "external-password-1", "e1", "o/will2", "bye", true, true); !ok {
+		t.Fatal("connect ext")
+	}
+	if err := b.UpdateAccount(ctx, a.ID, nil, []ACLRule{{Pattern: "o/#", Read: true}}); err != nil {
+		t.Fatal(err)
+	}
+	expectNone(t, own)
+	if retainedCount(t, b, "o/will") != 0 || retainedCount(t, b, "o/will2") != 0 {
+		t.Fatal("a will was retained")
+	}
+	if _, ok := rawConnect(t, addr(b), "ext", "external-password-1", "e2", "o/will3", "bye", true, true); ok {
+		t.Fatal("read-only account may not set a will")
+	}
+}
+
+func TestSameRemoteAndPortListeners(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	local := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	b, err := New(testDB(t), Options{LocalAddr: local, LANAddr: net.JoinHostPort("0.0.0.0", strconv.Itoa(port))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(context.Background()); err != nil {
+		t.Fatalf("same port for local and LAN: %v", err)
+	}
+	defer b.Close()
+	if b.LocalURL() != "mqtt://"+local {
+		t.Fatalf("local url %q", b.LocalURL())
+	}
+	u, p, rev := b.IssueSessionAccount("x", []string{"x"})
+	defer rev()
+	mustConnect(t, local, u, p, "c") // loopback is served by the wildcard listener
+	if b.LANAddr() == "" {
+		t.Fatal("LAN listener missing")
+	}
+}
+
+func TestVerificationConcurrencyBounded(t *testing.T) {
+	b := startBroker(t, testDB(t), "")
+	if _, err := b.CreateAccount(context.Background(), "ext", "external-password-1", nil); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	okCount := 0
+	for i := 0; i < 24; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			// Distinct IPs: the per-IP limit is not what is tested.
+			if b.authenticate("ext", []byte("external-password-1"), "10.0.0."+strconv.Itoa(i)+":1") {
+				mu.Lock()
+				okCount++
+				mu.Unlock()
+			}
+		}(i)
+	}
+	wg.Wait()
+	if m := b.maxVerifying.Load(); m > maxVerifications || m < 1 {
+		t.Fatalf("max concurrent verifications %d, limit %d", m, maxVerifications)
+	}
+	if okCount == 0 {
+		t.Fatal("no attempt succeeded")
+	}
+	// A full semaphore rejects at once, even with the right password.
+	for i := 0; i < maxVerifications; i++ {
+		b.verifySem <- struct{}{}
+	}
+	if b.authenticate("ext", []byte("external-password-1"), "10.9.9.9:1") {
+		t.Fatal("accepted while all verification slots are taken")
+	}
+	for i := 0; i < maxVerifications; i++ {
+		<-b.verifySem
+	}
+	if !b.authenticate("ext", []byte("external-password-1"), "10.9.9.9:1") {
+		t.Fatal("refused after slots were freed")
+	}
+	// Session accounts need no slot.
+	u, p, rev := b.IssueSessionAccount("s", []string{"s"})
+	defer rev()
+	for i := 0; i < maxVerifications; i++ {
+		b.verifySem <- struct{}{}
+	}
+	if !b.authenticate(u, []byte(p), "10.9.9.9:1") {
+		t.Fatal("session account needed a verification slot")
+	}
+}
+
+func TestRepeatedFailuresAreRejectedWithoutVerification(t *testing.T) {
+	b := startBroker(t, testDB(t), "")
+	now := time.Now()
+	b.now = func() time.Time { return now }
+	if _, err := b.CreateAccount(context.Background(), "ext", "external-password-1", nil); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxFailuresPerIP; i++ {
+		if b.authenticate("ext", []byte("wrong-password-xx"), "192.0.2.7:5000") {
+			t.Fatal("wrong password accepted")
+		}
+	}
+	// Blocked: even the right password is refused, and nothing is verified.
+	before := b.maxVerifying.Load()
+	if b.authenticate("ext", []byte("external-password-1"), "192.0.2.7:5001") {
+		t.Fatal("blocked IP accepted")
+	}
+	if b.maxVerifying.Load() != before || b.verifying.Load() != 0 {
+		t.Fatal("blocked attempt was verified")
+	}
+	// Another IP is unaffected; the window expires.
+	if !b.authenticate("ext", []byte("external-password-1"), "192.0.2.8:5001") {
+		t.Fatal("other IP refused")
+	}
+	now = now.Add(failureWindow + time.Second)
+	if !b.authenticate("ext", []byte("external-password-1"), "192.0.2.7:5002") {
+		t.Fatal("IP still blocked after the window")
+	}
+	// Per username across many IPs.
+	for i := 0; i < maxFailuresPerUser; i++ {
+		b.authenticate("ext", []byte("wrong-password-xx"), "198.51.100."+strconv.Itoa(i)+":1")
+	}
+	if b.authenticate("ext", []byte("external-password-1"), "203.0.113.1:1") {
+		t.Fatal("blocked username accepted")
+	}
+}
+
+func TestStoredSessionOfOtherAccountIsNotInherited(t *testing.T) {
+	b := startBroker(t, testDB(t), "")
+	u1, p1, r1 := b.IssueSessionAccount("one", []string{"one"})
+	defer r1()
+	u2, p2, r2 := b.IssueSessionAccount("two", []string{"two"})
+	defer r2()
+	// Account one leaves a persistent session with a subscription.
+	c1, _, err := connect2(addr(b), u1, p1, "shared-id", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := subscribe(t, c1, "one/#"); err != nil {
+		t.Fatal(err)
+	}
+	c1.Disconnect(0)
+	time.Sleep(200 * time.Millisecond)
+	old, ok := b.srv.Clients.Get("shared-id")
+	if !ok || old.State.Subscriptions.Len() != 1 {
+		t.Fatalf("stored session missing (ok=%v)", ok)
+	}
+	// Account two, persistent as well, gets a fresh session.
+	c2, _, err := connect2(addr(b), u2, p2, "shared-id", false)
+	if err != nil {
+		t.Fatalf("connect with a stale client id: %v", err)
+	}
+	defer c2.Disconnect(0)
+	cur, ok := b.srv.Clients.Get("shared-id")
+	if !ok || string(cur.Properties.Username) != u2 || cur.State.Subscriptions.Len() != 0 {
+		t.Fatalf("session inherited: ok=%v user=%q subs=%d", ok, cur.Properties.Username, cur.State.Subscriptions.Len())
+	}
+	if n := len(b.srv.Topics.Subscribers("one/x").Subscriptions); n != 0 {
+		t.Fatalf("%d leftover subscriptions of the old session", n)
+	}
+}
