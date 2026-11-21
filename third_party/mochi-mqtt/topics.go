@@ -524,7 +524,7 @@ func (x *TopicsIndex) trim(n *particle) {
 // Messages returns a slice of any retained messages which match a filter.
 func (x *TopicsIndex) Messages(filter string) []packets.Packet {
 	// PATCH (smarthome): scanMessages reads particle.retainPath, which
-	// RetainMessage writes under the root lock; take it here too.
+	// RetainMessage writes under the root and node locks; take the root lock here too.
 	x.root.Lock()
 	defer x.root.Unlock()
 	return x.scanMessages(filter, 0, nil, []packets.Packet{})
