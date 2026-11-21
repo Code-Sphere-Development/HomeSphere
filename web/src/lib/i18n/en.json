@@ -261,9 +261,11 @@
   "dashboard": {
     "empty": "There is nothing here (yet) that you may see.",
     "no_area": "No room",
-    "placeholder": "This dashboard has no layout yet. The editor will follow.",
     "not_found_title": "Dashboard not found",
-    "not_found": "This dashboard does not exist or you may not open it."
+    "not_found": "This dashboard does not exist or you may not open it.",
+    "collapse": "Collapse section “{title}”",
+    "expand": "Expand section “{title}”",
+    "widget_error": "This widget could not be shown."
   },
   "devices": {
     "search": "Search",
@@ -999,5 +1001,17 @@
       "no_multicast": "Multicast messages are not possible in the home network, so Matter devices will not be found. The container must run in host networking.",
       "no_thread_route": "No Thread border router was found. Devices on Wi-Fi or Ethernet still work, devices on Thread do not."
     }
+  },
+  "tile": {
+    "open": "Open",
+    "closed": "Closed",
+    "open_percent": "{percent} % open",
+    "camera": "Camera",
+    "details": "Details of {name}",
+    "unavailable": "Unavailable",
+    "pending": "Switching …",
+    "read_only": "Read only",
+    "target": "Target",
+    "failed": "Command failed: {error}"
   }
 }

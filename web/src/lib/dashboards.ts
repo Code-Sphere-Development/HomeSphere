@@ -1,5 +1,4 @@
 import { request } from './api';
-import type { Capability, Device } from './devices';
 import type { FormFactor } from './formfactor';
 
 /** dashboardView of internal/api/dashboard_handlers.go. */
@@ -50,22 +49,4 @@ export async function loadDashboard(
   ff: FormFactor
 ): Promise<{ dashboard: Dashboard; layout: Layout; revision: number; inherited_from: FormFactor | null }> {
   return request('GET', `/dashboards/${encodeURIComponent(slug)}?form_factor=${ff}`);
-}
-
-/** The capabilities a layout shows (what the WebSocket subscribes to). */
-export function layoutCapabilityIds(layout: Layout | null): string[] {
-  const ids = new Set<string>();
-  for (const s of layout?.sections ?? []) for (const w of s.widgets) if (w.capability_id) ids.add(w.capability_id);
-  return [...ids];
-}
-
-export interface CapRef {
-  cap: Capability;
-  device: Device;
-}
-
-export function capabilityIndex(devices: Device[]): Map<string, CapRef> {
-  const m = new Map<string, CapRef>();
-  for (const device of devices) for (const cap of device.capabilities) m.set(cap.id, { cap, device });
-  return m;
 }

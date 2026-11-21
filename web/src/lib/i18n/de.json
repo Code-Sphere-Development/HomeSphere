@@ -261,9 +261,11 @@
   "dashboard": {
     "empty": "Hier gibt es (noch) nichts, was du sehen darfst.",
     "no_area": "Ohne Raum",
-    "placeholder": "Für dieses Dashboard gibt es noch kein Layout. Der Editor folgt.",
     "not_found_title": "Dashboard nicht gefunden",
-    "not_found": "Dieses Dashboard gibt es nicht oder du darfst es nicht öffnen."
+    "not_found": "Dieses Dashboard gibt es nicht oder du darfst es nicht öffnen.",
+    "collapse": "Abschnitt „{title}“ einklappen",
+    "expand": "Abschnitt „{title}“ ausklappen",
+    "widget_error": "Dieses Widget konnte nicht angezeigt werden."
   },
   "devices": {
     "search": "Suche",
@@ -999,5 +1001,17 @@
       "no_multicast": "Im Heimnetz sind keine Multicast-Meldungen möglich. Matter-Geräte werden dann nicht gefunden. Der Container muss im Host-Netzwerk laufen.",
       "no_thread_route": "Es wurde kein Thread-Border-Router gefunden. Geräte mit WLAN oder Ethernet funktionieren trotzdem, Geräte mit Thread nicht."
     }
+  },
+  "tile": {
+    "open": "Offen",
+    "closed": "Geschlossen",
+    "open_percent": "{percent} % offen",
+    "camera": "Kamera",
+    "details": "Details zu {name}",
+    "unavailable": "Nicht verfügbar",
+    "pending": "Wird geschaltet …",
+    "read_only": "Nur lesen",
+    "target": "Soll",
+    "failed": "Befehl fehlgeschlagen: {error}"
   }
 }

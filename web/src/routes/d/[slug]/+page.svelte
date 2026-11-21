@@ -1,18 +1,21 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { ApiError } from '$lib/api';
-  import { capabilityIndex, layoutCapabilityIds, loadDashboard, type Dashboard, type Layout } from '$lib/dashboards';
+  import { loadDashboard, type Dashboard, type Layout } from '$lib/dashboards';
   import { loadDevices, type Device } from '$lib/devices';
   import { errorMessage } from '$lib/errors';
   import { loadHealth, type HealthReport } from '$lib/health';
   import { t } from '$lib/i18n';
-  import { createCapabilityWatcher } from '$lib/live';
   import { formFactor } from '$lib/stores/app';
+  import type { FormFactor } from '$lib/formfactor';
   import { onAccessChanged, onDeviceChanged, onReconnected } from '$lib/ws';
-  import DashboardView from '$lib/components/DashboardView.svelte';
+  import Grid from '$lib/components/dashboard/Grid.svelte';
 
   let dashboard = $state<Dashboard | null>(null);
   let layout = $state<Layout | null>(null);
+  let inheritedFrom = $state<FormFactor | null>(null);
+  // The form factor the layout was loaded for (the grid follows it, not a newer one still loading).
+  let layoutFor = $state<FormFactor>('desktop');
   let devices = $state<Device[]>([]);
   let health = $state<HealthReport | null>(null);
   let error = $state('');
@@ -31,6 +34,8 @@
       if (my !== seq) return; // a newer load is under way
       dashboard = d.dashboard;
       layout = d.layout;
+      inheritedFrom = d.inherited_from;
+      layoutFor = ff;
       devices = devs;
       health = h;
       notFound = false;
@@ -48,20 +53,11 @@
     void load(slug, $formFactor);
   });
 
-  // Only the capabilities on this dashboard are subscribed; leaving it
-  // (or switching dashboards) unsubscribes them.
-  const ids = $derived(layoutCapabilityIds(layout));
-  const watcher = createCapabilityWatcher();
-  $effect(() => watcher.set(ids));
-  $effect(() => () => watcher.stop());
-
   $effect(() => {
     const reload = () => void load(slug, $formFactor);
     const offs = [onAccessChanged(reload), onReconnected(reload), onDeviceChanged(reload)];
     return () => offs.forEach((off) => off());
   });
-
-  const caps = $derived(capabilityIndex(devices));
 </script>
 
 <svelte:head><title>{dashboard?.title ?? t('common.app_name')}</title></svelte:head>
@@ -73,7 +69,8 @@
 {:else if layout && dashboard}
   <h1 class="page-title">{dashboard.title}</h1>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  <DashboardView {layout} {caps} {devices} {health} />
+  <!-- Grid subscribes the live states of exactly the capabilities it shows. -->
+  <Grid {layout} formFactor={layoutFor} {inheritedFrom} {devices} {health} dashboardId={dashboard.id} />
 {:else if error}
   <p class="error" role="alert">{error}</p>
   <button onclick={() => load(slug, $formFactor)}>{t('common.retry')}</button>
