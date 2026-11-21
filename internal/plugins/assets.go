@@ -25,10 +25,11 @@ const uiDir = "ui"
 
 // ServeAsset serves a UI file of a plugin. assetPath is relative to the
 // plugin directory ("ui/control.js") and must lie in the plugin's ui/
-// directory or be the script of a page in the manifest. Everything else is
-// a 404: unknown plugins, paths with ".." segments, unknown file types,
-// directories and symlinks that lead out of the directory the file is
-// served from (ui/, resp. the plugin directory for a manifest script). The
+// directory or be the script of a page or widget in the manifest.
+// Everything else is a 404: unknown plugins, paths with ".." segments,
+// unknown file types, directories and symlinks that lead out of the
+// directory the file is served from (ui/, resp. the plugin directory for a
+// manifest script). The
 // directory is opened with os.Root, which resolves symlinks inside the
 // directory only.
 func (h *Host) ServeAsset(w http.ResponseWriter, r *http.Request, pluginID, assetPath string) {
@@ -88,7 +89,7 @@ func openAsset(m Manifest, assetPath string) (*os.File, error) {
 		if fi, err := os.Lstat(base); err != nil || !fi.IsDir() {
 			return nil, os.ErrNotExist
 		}
-	} else if !isPageScript(m, assetPath) {
+	} else if !isPageScript(m, assetPath) && !IsWidgetScript(m, assetPath) {
 		return nil, os.ErrNotExist
 	}
 	root, err := os.OpenRoot(base)
@@ -102,6 +103,17 @@ func openAsset(m Manifest, assetPath string) (*os.File, error) {
 func isPageScript(m Manifest, p string) bool {
 	for _, pg := range m.UI.Pages {
 		if path.Clean(filepath.ToSlash(pg.Script)) == p {
+			return true
+		}
+	}
+	return false
+}
+
+// IsWidgetScript reports whether p (relative to the plugin directory) is
+// the script of a widget in the manifest.
+func IsWidgetScript(m Manifest, p string) bool {
+	for _, w := range m.UI.Widgets {
+		if path.Clean(filepath.ToSlash(w.Script)) == p {
 			return true
 		}
 	}

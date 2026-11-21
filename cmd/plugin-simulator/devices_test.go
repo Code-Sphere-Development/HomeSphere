@@ -5,8 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"image/jpeg"
 	"image/png"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/url"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -498,5 +505,62 @@ func TestSimulatorCrashHook(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("crash did not exit")
+	}
+}
+
+func TestSimulatorStream(t *testing.T) {
+	s, _ := started(t)
+	t.Cleanup(s.closeStream)
+	src, err := s.stream(context.Background(), "sim-camera.camera")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.Kind != pluginsdk.StreamMJPEG || src.ExpiresAt.Before(time.Now()) {
+		t.Fatalf("source %+v", src)
+	}
+	u, err := url.Parse(src.URL)
+	if err != nil || u.Scheme != "http" || !strings.HasPrefix(u.Host, "127.0.0.1:") || u.Port() == "" {
+		t.Fatalf("url %q: %v", src.URL, err)
+	}
+	again, err := s.stream(context.Background(), "sim-camera.camera")
+	if err != nil || again.URL != src.URL {
+		t.Errorf("second request started another server: %q vs %q (%v)", again.URL, src.URL, err)
+	}
+
+	resp, err := http.Get(src.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	mt, params, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || mt != "multipart/x-mixed-replace" || params["boundary"] == "" {
+		t.Fatalf("content type %q: %v", resp.Header.Get("Content-Type"), err)
+	}
+	mr := multipart.NewReader(resp.Body, params["boundary"])
+	var first []byte
+	for i := 0; i < 2; i++ {
+		part, err := mr.NextPart()
+		if err != nil {
+			t.Fatalf("frame %d: %v", i, err)
+		}
+		if ct := part.Header.Get("Content-Type"); ct != "image/jpeg" {
+			t.Fatalf("frame %d type %q", i, ct)
+		}
+		data, err := io.ReadAll(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := jpeg.Decode(bytes.NewReader(data)); err != nil {
+			t.Fatalf("frame %d is no JPEG: %v", i, err)
+		}
+		if i == 0 {
+			first = data
+		} else if bytes.Equal(first, data) {
+			t.Error("the stream shows the same frame twice")
+		}
+	}
+
+	if _, err := s.stream(context.Background(), "sim-lamp.light"); err == nil {
+		t.Error("stream of a lamp accepted")
 	}
 }

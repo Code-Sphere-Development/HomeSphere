@@ -1,0 +1,75 @@
+{
+  "name": "row-major-fill",
+  "description": "Widgets without x/y fill rows left to right; a widget that no longer fits starts the next row.",
+  "cols": 4,
+  "input": {
+    "version": 2,
+    "fit": false,
+    "sections": [
+      {
+        "id": "s1",
+        "title": "",
+        "area_id": "",
+        "collapsible": false,
+        "widgets": [
+          {
+            "id": "a",
+            "type": "tile",
+            "w": 2,
+            "h": 1
+          },
+          {
+            "id": "b",
+            "type": "tile",
+            "w": 2,
+            "h": 1
+          },
+          {
+            "id": "c",
+            "type": "tile",
+            "w": 2,
+            "h": 1
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "version": 2,
+    "fit": false,
+    "sections": [
+      {
+        "id": "s1",
+        "title": "",
+        "area_id": "",
+        "collapsible": false,
+        "widgets": [
+          {
+            "id": "a",
+            "type": "tile",
+            "w": 2,
+            "h": 1,
+            "x": 0,
+            "y": 0
+          },
+          {
+            "id": "b",
+            "type": "tile",
+            "w": 2,
+            "h": 1,
+            "x": 2,
+            "y": 0
+          },
+          {
+            "id": "c",
+            "type": "tile",
+            "w": 2,
+            "h": 1,
+            "x": 0,
+            "y": 1
+          }
+        ]
+      }
+    ]
+  }
+}

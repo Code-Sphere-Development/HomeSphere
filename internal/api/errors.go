@@ -37,6 +37,9 @@ const (
 	CodeInvalidBackup        = "invalid_backup"
 	CodeTooLarge             = "too_large"
 	CodeInternal             = "internal"
+	// CodeStreamUnavailable: camera live video cannot be served (go2rtc
+	// missing or not running); the client shows snapshots instead.
+	CodeStreamUnavailable = "stream_unavailable"
 )
 
 // maxBodyBytes bounds JSON request bodies.

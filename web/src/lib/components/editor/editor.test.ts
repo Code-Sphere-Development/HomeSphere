@@ -1,0 +1,506 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import type { Dashboard } from '$lib/dashboards';
+import type { Capability, Device } from '$lib/devices';
+import { locale } from '$lib/i18n';
+import type { LayoutV2 } from '$lib/layout';
+import '$lib/widgets/builtin';
+import { foreignWidgetsState, loadForeignWidgets } from '$lib/widgets/loader';
+import { getWidget } from '$lib/widgets/registry';
+import { get } from 'svelte/store';
+import { EditorDrafts } from './drafts.svelte';
+import EditMode from './EditMode.svelte';
+import { brokenReason, contentHeight, keyEdit, limitsOf, moveSection, addSection } from './ops';
+import { paletteEntries, searchPalette, suggestWidgetType } from './palette';
+
+vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn(), goto: vi.fn() }));
+
+function cap(id: string, display_type = 'switch', over: Partial<Capability> = {}): Capability {
+  return {
+    id,
+    device_id: `d-${id}`,
+    key: 'main',
+    name: '',
+    type: display_type,
+    display_type,
+    security_relevant: false,
+    require_pin: false,
+    confirms_state: true,
+    attributes: {},
+    level: 'control',
+    state: { availability: 'available', reported: { on: false }, reported_at: null, desired: null, desired_at: null, pending: false, unconfirmed: false },
+    commands: ['turn_on', 'turn_off', 'toggle'],
+    ...over
+  };
+}
+
+function dev(c: Capability, name: string, over: Partial<Device> = {}): Device {
+  return { id: c.device_id, name, area: null, manufacturer: '', model: '', category: '', is_group: false, capabilities: [c], ...over };
+}
+
+const layoutOf = (widgets: LayoutV2['sections'][number]['widgets']): LayoutV2 => ({
+  version: 2,
+  fit: false,
+  sections: [{ id: 's1', title: 'Wohnzimmer', area_id: '', collapsible: false, widgets }]
+});
+
+const dashboard: Dashboard = {
+  id: 'dash1',
+  slug: 'mein',
+  title: 'Mein Dashboard',
+  icon: '',
+  nav_icon: null,
+  show_in_sidebar: true,
+  position: 1,
+  template: null,
+  created_at: ''
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+type Call = { method: string; url: string; body: unknown };
+let calls: Call[];
+let routes: Record<string, (c: Call) => Response>;
+
+beforeEach(() => {
+  locale.set('de');
+  localStorage.clear();
+  calls = [];
+  routes = {};
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const c: Call = { method: init?.method ?? 'GET', url, body: init?.body ? JSON.parse(String(init.body)) : undefined };
+      calls.push(c);
+      const path = url.replace(/^\/api\/v1/, '').split('?')[0];
+      const h = routes[`${c.method} ${path}`];
+      return h ? h(c) : json({ error: { code: 'not_found' } }, 404);
+    })
+  );
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+function serveDashboard(layoutFor: Partial<Record<string, { layout: LayoutV2; revision: number; inherited_from: string | null }>>) {
+  routes['GET /dashboards/mein'] = (c) => {
+    const ff = new URL(c.url, 'http://x').searchParams.get('form_factor') ?? 'desktop';
+    const v = layoutFor[ff] ?? { layout: { version: 2, fit: false, sections: [] }, revision: 0, inherited_from: null };
+    return json({ dashboard, ...v });
+  };
+  routes['GET /admin/areas'] = () => json({ areas: [{ id: 'a1', name: 'Küche', position: 1 }] });
+}
+
+// --- undo / editor state ---------------------------------------------------
+
+test('drafts: undo/redo per form factor, unsaved changes survive switching the form factor', async () => {
+  serveDashboard({
+    desktop: { layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]), revision: 3, inherited_from: null },
+    phone: { layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]), revision: 0, inherited_from: 'desktop' }
+  });
+  const d = new EditorDrafts('dash1', 'mein');
+  await d.select('desktop');
+  expect(d.dirty()).toBe(false);
+  const moved = keyEdit(d.layout!, 'w1', 'ArrowRight', false, 12, limitsOf(getWidget('tile')?.spec))!;
+  d.apply(moved);
+  expect(d.dirty()).toBe(true);
+  expect(d.canUndo).toBe(true);
+  d.undo();
+  expect(d.layout!.sections[0].widgets[0].x).toBe(0);
+  expect(d.dirty()).toBe(false);
+  d.redo();
+  expect(d.layout!.sections[0].widgets[0].x).toBe(1);
+
+  await d.select('phone');
+  expect(d.editable).toBe(false); // inherited: read-only until an own layout is created
+  expect(d.draft()!.inheritedFrom).toBe('desktop');
+  await d.select('desktop');
+  expect(d.layout!.sections[0].widgets[0].x).toBe(1); // still there
+  expect(d.anyDirty).toBe(true);
+});
+
+test('drafts: an own layout created from the inherited one is the reflowed copy and gets saved', async () => {
+  serveDashboard({
+    phone: {
+      layout: layoutOf([
+        { id: 'w1', type: 'tile', x: 0, y: 0, w: 6, h: 1, capability_id: 'a' },
+        { id: 'w2', type: 'tile', x: 6, y: 0, w: 6, h: 1, capability_id: 'b' }
+      ]),
+      revision: 0,
+      inherited_from: 'desktop'
+    }
+  });
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ revision: 1 });
+  const d = new EditorDrafts('dash1', 'mein');
+  await d.select('phone');
+  d.createOwn();
+  expect(d.editable).toBe(true);
+  expect(d.dirty()).toBe(true);
+  expect(d.layout!.sections[0].widgets.map((w) => [w.x, w.y, w.w])).toEqual([
+    [0, 0, 2],
+    [2, 0, 2]
+  ]);
+  expect(await d.save()).toBe('saved');
+  const put = calls.find((c) => c.method === 'PUT')!;
+  expect(put.body).toMatchObject({ revision: 0, layout: { version: 2 } });
+  expect(d.dirty()).toBe(false);
+  expect(d.draft()!.revision).toBe(1);
+});
+
+test('save sends the loaded revision; a 409 is a conflict and nothing is marked saved', async () => {
+  serveDashboard({
+    desktop: { layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]), revision: 7, inherited_from: null }
+  });
+  routes['PUT /admin/dashboards/dash1/layouts/desktop'] = () =>
+    json({ error: { code: 'layout_conflict', message: 'stale revision' } }, 409);
+  const d = new EditorDrafts('dash1', 'mein');
+  await d.select('desktop');
+  d.apply(keyEdit(d.layout!, 'w1', 'ArrowDown', false, 12, limitsOf(undefined))!);
+  expect(await d.save()).toBe('conflict');
+  const put = calls.find((c) => c.method === 'PUT')!;
+  expect((put.body as { revision: number }).revision).toBe(7);
+  expect(d.draft()!.conflict).toBe(true);
+  expect(d.dirty()).toBe(true);
+});
+
+test('save: a refused layout shows the reason', async () => {
+  serveDashboard({
+    desktop: { layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]), revision: 1, inherited_from: null }
+  });
+  routes['PUT /admin/dashboards/dash1/layouts/desktop'] = () =>
+    json({ error: { code: 'unknown_ref', message: 'widget w1: unknown capability "a"' } }, 400);
+  const d = new EditorDrafts('dash1', 'mein');
+  await d.select('desktop');
+  d.apply(keyEdit(d.layout!, 'w1', 'ArrowRight', false, 12, limitsOf(undefined))!);
+  expect(await d.save()).toBe('error');
+  expect(d.draft()!.error).toContain('nicht mehr gibt');
+  expect(d.draft()!.error).toContain('unknown capability');
+});
+
+test('save that stops part-way still reports what was stored (the view must reload)', async () => {
+  const own = (rev: number) => ({
+    layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]),
+    revision: rev,
+    inherited_from: null
+  });
+  serveDashboard({ desktop: own(3), phone: own(5) });
+  routes['PUT /admin/dashboards/dash1/layouts/desktop'] = () => json({ revision: 4 });
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ error: { code: 'unknown_ref', message: 'x' } }, 400);
+  const d = new EditorDrafts('dash1', 'mein');
+  expect(d.storedAny).toBe(false);
+  await d.select('phone');
+  d.apply(keyEdit(d.layout!, 'w1', 'ArrowRight', false, 4, limitsOf(undefined))!);
+  await d.select('desktop');
+  d.apply(keyEdit(d.layout!, 'w1', 'ArrowRight', false, 12, limitsOf(undefined))!);
+  expect(await d.save()).toBe('error');
+  expect(d.ff).toBe('phone');
+  expect(d.dirty('desktop')).toBe(false);
+  expect(d.storedAny).toBe(true);
+});
+
+test('edit mode: closing after a partial save tells the view to reload', async () => {
+  const a = cap('a');
+  const own = (rev: number) => ({
+    layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]),
+    revision: rev,
+    inherited_from: null
+  });
+  serveDashboard({ desktop: own(3), phone: own(5) });
+  routes['PUT /admin/dashboards/dash1/layouts/desktop'] = () => json({ revision: 4 });
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ error: { code: 'unknown_ref', message: 'x' } }, 400);
+  const { container, onclose } = renderEditor([dev(a, 'Lampe')]);
+  await fireEvent.keyDown(await tileOf(container, 'w1'), { key: 'ArrowRight' });
+  await fireEvent.click(screen.getByRole('button', { name: /^Desktop/ }));
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Desktop/ }).getAttribute('aria-pressed')).toBe('true'));
+  await fireEvent.keyDown(await tileOf(container, 'w1'), { key: 'ArrowRight' });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.filter((c) => c.method === 'PUT').length).toBe(2));
+  await fireEvent.click(screen.getByRole('button', { name: 'Fertig' }));
+  await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Verwerfen' }));
+  await waitFor(() => expect(onclose).toHaveBeenCalledWith(true));
+});
+
+test('removing an own layout deletes it on the server and inherits again', async () => {
+  let deleted = false;
+  serveDashboard({});
+  routes['GET /dashboards/mein'] = () =>
+    json({
+      dashboard,
+      layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]),
+      revision: deleted ? 0 : 2,
+      inherited_from: deleted ? 'tablet' : null
+    });
+  routes['DELETE /admin/dashboards/dash1/layouts/phone'] = () => {
+    deleted = true;
+    return new Response(null, { status: 204 });
+  };
+  const d = new EditorDrafts('dash1', 'mein');
+  await d.select('phone');
+  expect(d.editable).toBe(true);
+  await d.removeOwn();
+  expect(deleted).toBe(true);
+  expect(d.editable).toBe(false);
+  expect(d.draft()!.inheritedFrom).toBe('tablet');
+});
+
+// --- pure ops ----------------------------------------------------------------
+
+test('keyboard: arrows move via the engine (pushing others down), Shift+arrows resize within the type limits', () => {
+  const l = layoutOf([
+    { id: 'a', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'x' },
+    { id: 'b', type: 'tile', x: 2, y: 0, w: 2, h: 1, capability_id: 'y' }
+  ]);
+  const tile = limitsOf(getWidget('tile')?.spec);
+  const moved = keyEdit(l, 'a', 'ArrowRight', false, 4, tile)!;
+  const byId = (x: LayoutV2, id: string) => x.sections[0].widgets.find((w) => w.id === id)!;
+  expect([byId(moved, 'a').x, byId(moved, 'a').y]).toEqual([1, 0]);
+  expect(byId(moved, 'b').y).toBe(1); // pushed below
+  const wider = keyEdit(l, 'a', 'ArrowDown', true, 4, tile)!;
+  expect([byId(wider, 'a').w, byId(wider, 'a').h]).toEqual([2, 2]);
+  // tile max is 4×4, the grid has 4 columns: no wider than that
+  let big = l;
+  for (let i = 0; i < 6; i++) big = keyEdit(big, 'a', 'ArrowRight', true, 4, tile)!;
+  expect(byId(big, 'a').w).toBe(4);
+  expect(keyEdit(l, 'a', 'x', false, 4, tile)).toBeNull();
+  expect(keyEdit(l, 'missing', 'ArrowRight', false, 4, tile)).toBeNull();
+});
+
+test('sections can be added and reordered', () => {
+  const { layout, id } = addSection(layoutOf([]), 'Neu');
+  expect(layout.sections.map((s) => s.id)).toEqual(['s1', id]);
+  expect(moveSection(layout, id, -1).sections.map((s) => s.id)).toEqual([id, 's1']);
+  expect(moveSection(layout, id, 1)).toBe(layout); // already last
+});
+
+test('broken tiles: a foreign type is "loading" while foreign widgets load', () => {
+  const w = { id: 'w', type: 'p-sim-scene', w: 1, h: 1 };
+  expect(brokenReason(w, undefined, [], null, true)).toBe('loading');
+  expect(brokenReason({ ...w, type: 'x-pkg' }, undefined, [], null, true)).toBe('loading');
+  expect(brokenReason(w, undefined, [], null, false)).toBe('unknown_type');
+  expect(brokenReason({ ...w, type: 'nope' }, undefined, [], null, true)).toBe('unknown_type');
+});
+
+test('broken tiles: unknown type and references that no longer exist', () => {
+  const a = cap('a');
+  const devices = [dev(a, 'Lampe')];
+  const areas = new Set(['a1']);
+  const spec = (type: string) => getWidget(type)?.spec;
+  expect(brokenReason({ id: 'w', type: 'tile', w: 1, h: 1, capability_id: 'a' }, spec('tile'), devices, areas)).toBeNull();
+  expect(brokenReason({ id: 'w', type: 'tile', w: 1, h: 1, capability_id: 'gone' }, spec('tile'), devices, areas)).toBe('unknown_ref');
+  expect(brokenReason({ id: 'w', type: 'nope', w: 1, h: 1 }, spec('nope'), devices, areas)).toBe('unknown_type');
+  expect(brokenReason({ id: 'w', type: 'area', w: 2, h: 2, area_id: 'old' }, spec('area'), devices, areas)).toBe('unknown_ref');
+  expect(brokenReason({ id: 'w', type: 'clock', w: 1, h: 1 }, spec('clock'), devices, areas)).toBeNull();
+});
+
+test('content height for the fit warning counts rows, gaps and headings', () => {
+  const l = layoutOf([{ id: 'a', type: 'tile', x: 0, y: 0, w: 2, h: 3 }]);
+  expect(contentHeight(l, 100, 10, 30, 20)).toBe(3 * 100 + 2 * 10 + 30);
+});
+
+// --- palette -------------------------------------------------------------------
+
+test('palette suggests the widget type of the display type: light → light, others → tile', () => {
+  expect(suggestWidgetType('light')).toBe('light');
+  expect(suggestWidgetType('temperature')).toBe('value');
+  expect(suggestWidgetType('switch')).toBe('tile');
+});
+
+test('palette lists capabilities, groups, areas and widget types sorted by name and searches them', () => {
+  const lamp = cap('l', 'light', { name: 'Decke' });
+  const group = dev(cap('g', 'light'), 'Alle Lichter', { is_group: true });
+  const entries = paletteEntries([dev(lamp, 'Wohnzimmerlampe'), group], [{ id: 'a1', name: 'Küche', position: 1 }]);
+  const labels = entries.map((e) => e.label);
+  expect(labels).toEqual([...labels].sort((x, y) => x.localeCompare(y, 'de')));
+  const light = entries.find((e) => e.key === 'c:l')!;
+  expect(light.suggested).toBe('light');
+  expect(light.types[0]).toBe('light');
+  expect(light.types).toContain('tile');
+  expect(entries.find((e) => e.key === 'g:d-g')?.suggested).toBe('group');
+  expect(entries.find((e) => e.key === 'a:a1')?.suggested).toBe('area');
+  expect(entries.some((e) => e.key === 'w:clock')).toBe(true);
+  expect(searchPalette(entries, 'wohnzimmer decke').map((e) => e.key)).toEqual(['c:l']);
+  expect(searchPalette(entries, 'küche').map((e) => e.key)).toEqual(['a:a1']);
+});
+
+// --- edit mode component -------------------------------------------------------
+
+function renderEditor(devices: Device[], over: Partial<Dashboard> = {}) {
+  const onclose = vi.fn();
+  const onconverted = vi.fn();
+  const r = render(EditMode, { dashboard: { ...dashboard, ...over }, devices, formFactor: 'phone', onclose, onconverted });
+  return { ...r, onclose, onconverted };
+}
+
+async function tileOf(container: HTMLElement, id: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const el = container.querySelector<HTMLElement>(`[data-edit-tile="${id}"]`);
+    if (!el) throw new Error(`tile ${id} not rendered`);
+    return el;
+  });
+}
+
+const gridArea = (el: Element | null) => (el as HTMLElement | null)?.style.gridArea.replace(/\s+/g, ' ');
+
+test('edit mode: keyboard moves and resizes the focused tile and announces it', async () => {
+  const a = cap('a');
+  serveDashboard({
+    phone: { layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]), revision: 1, inherited_from: null }
+  });
+  const { container } = renderEditor([dev(a, 'Lampe')]);
+  const tile = await tileOf(container, 'w1');
+  expect(gridArea(tile)).toBe('1 / 1 / span 1 / span 2');
+  tile.focus();
+  await fireEvent.keyDown(tile, { key: 'ArrowRight' });
+  await waitFor(() => expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('1 / 2 / span 1 / span 2'));
+  await waitFor(() => expect(container.textContent).toContain('verschoben nach Spalte 2, Zeile 1'));
+  await fireEvent.keyDown(container.querySelector('[data-edit-tile="w1"]')!, { key: 'ArrowDown', shiftKey: true });
+  await waitFor(() => expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('1 / 2 / span 2 / span 2'));
+  expect(screen.getByRole('button', { name: 'Speichern' }).hasAttribute('disabled')).toBe(false);
+
+  await fireEvent.keyDown(container.querySelector('[data-edit-tile="w1"]')!, { key: 'Enter' });
+  expect(await screen.findByRole('complementary')).toBeTruthy(); // settings panel
+  await fireEvent.keyDown(container.querySelector('[data-edit-tile="w1"]')!, { key: 'Delete' });
+  await waitFor(() => expect(container.querySelector('[data-edit-tile="w1"]')).toBeNull());
+});
+
+test('edit mode: a save conflict shows the message with a reload option', async () => {
+  const a = cap('a');
+  serveDashboard({
+    phone: { layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]), revision: 4, inherited_from: null }
+  });
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ error: { code: 'layout_conflict' } }, 409);
+  const { container } = renderEditor([dev(a, 'Lampe')]);
+  const tile = await tileOf(container, 'w1');
+  await fireEvent.keyDown(tile, { key: 'ArrowRight' });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(await screen.findByText('Jemand anderes hat dieses Dashboard geändert – neu laden?')).toBeTruthy();
+  await fireEvent.click(screen.getByRole('button', { name: 'Neu laden' }));
+  await waitFor(() => expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('1 / 1 / span 1 / span 2'));
+  expect(screen.queryByText('Jemand anderes hat dieses Dashboard geändert – neu laden?')).toBeNull();
+});
+
+test('edit mode: a broken tile is marked and can be removed', async () => {
+  serveDashboard({
+    phone: {
+      layout: layoutOf([
+        { id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'deleted' },
+        { id: 'w2', type: 'x-unknown', x: 2, y: 0, w: 2, h: 1 }
+      ]),
+      revision: 1,
+      inherited_from: null
+    }
+  });
+  const { container } = renderEditor([]);
+  await screen.findByText('Das verknüpfte Gerät, die Fähigkeit oder der Raum existiert nicht mehr.');
+  expect(screen.getByText('Unbekannter Widget-Typ „x-unknown“.')).toBeTruthy();
+  const remove = screen.getAllByRole('button', { name: /^„.*“ entfernen$/ });
+  await fireEvent.click(remove[0]);
+  await waitFor(() => expect(container.querySelector('[data-edit-tile="w1"]')).toBeNull());
+});
+
+test('edit mode: foreign widgets still loading are not broken and are saved unchanged', async () => {
+  const a = cap('a');
+  const foreign = { id: 'w2', type: 'x-late', x: 2, y: 0, w: 2, h: 1, config: { city: 'Köln' } };
+  serveDashboard({
+    phone: { layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }, foreign]), revision: 2, inherited_from: null }
+  });
+  let answer!: (r: Response) => void;
+  routes['GET /widgets'] = () => new Promise<Response>((r) => (answer = r)) as unknown as Response;
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ revision: 3 });
+  const loaded = loadForeignWidgets();
+  expect(get(foreignWidgetsState)).toBe('loading');
+
+  const { container } = renderEditor([dev(a, 'Lampe')]);
+  await screen.findByText('Widget „x-late“ wird geladen …');
+  expect(screen.queryByText('Unbekannter Widget-Typ „x-late“.')).toBeNull();
+  expect(container.querySelector('[data-edit-tile="w2"]')?.classList.contains('broken')).toBe(false);
+
+  // Saving now keeps the foreign tile as it is.
+  await fireEvent.keyDown(await tileOf(container, 'w1'), { key: 'ArrowDown' });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  const put = calls.find((c) => c.method === 'PUT')!.body as { layout: LayoutV2 };
+  expect(put.layout.sections[0].widgets.find((w) => w.id === 'w2')).toMatchObject(foreign);
+
+  // Loaded, and the type does not exist: now it is broken.
+  answer(json({ widgets: [] }));
+  await loaded;
+  expect(get(foreignWidgetsState)).toBe('done');
+  await screen.findByText('Unbekannter Widget-Typ „x-late“.');
+});
+
+test('edit mode: an inherited layout is read-only until an own layout is created', async () => {
+  const a = cap('a');
+  serveDashboard({
+    phone: { layout: layoutOf([{ id: 'w1', type: 'tile', x: 6, y: 0, w: 6, h: 1, capability_id: 'a' }]), revision: 0, inherited_from: 'desktop' }
+  });
+  const { container } = renderEditor([dev(a, 'Lampe')]);
+  await screen.findByText('Erbt von Desktop');
+  const tile = container.querySelector<HTMLElement>('[data-edit-tile="w1"]')!;
+  expect(tile.tabIndex).toBe(-1);
+  expect(gridArea(tile)).toBe('1 / 1 / span 1 / span 2'); // reflowed 12 → 4
+  await fireEvent.click(screen.getByRole('button', { name: 'Eigenes Layout anlegen' }));
+  await waitFor(() => expect(container.querySelector<HTMLElement>('[data-edit-tile="w1"]')!.tabIndex).toBe(0));
+  expect(screen.getByRole('button', { name: 'Eigenes Layout entfernen' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Eigenes Layout anlegen' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Speichern' }).hasAttribute('disabled')).toBe(false);
+});
+
+test('edit mode: adding a light from the palette uses the suggested light widget', async () => {
+  const lamp = cap('l', 'light', { name: 'Decke', commands: ['turn_on', 'turn_off'] });
+  serveDashboard({ phone: { layout: layoutOf([]), revision: 1, inherited_from: null } });
+  const { container } = renderEditor([dev(lamp, 'Wohnzimmerlampe')]);
+  await fireEvent.click((await screen.findAllByRole('button', { name: 'Widget hinzufügen' }))[0]);
+  await fireEvent.input(screen.getByLabelText('Suche'), { target: { value: 'decke' } });
+  const select = screen.getByLabelText('Widget-Typ für Wohnzimmerlampe: Decke') as HTMLSelectElement;
+  expect(select.value).toBe('light');
+  await fireEvent.click(screen.getByRole('button', { name: 'Wohnzimmerlampe: Decke hinzufügen' }));
+  await waitFor(() => expect(container.querySelector('[data-edit-tile]')).not.toBeNull());
+  const tile = container.querySelector<HTMLElement>('[data-edit-tile]')!;
+  expect(tile.getAttribute('aria-label')).toContain('Licht: Wohnzimmerlampe: Decke');
+});
+
+test('edit mode: a standard dashboard offers only converting', async () => {
+  serveDashboard({});
+  routes['POST /admin/dashboards/dash1/convert'] = () => json({ ...dashboard, template: null });
+  const { onconverted } = renderEditor([], { template: 'lighting' });
+  await fireEvent.click(screen.getByRole('button', { name: 'Umwandeln' }));
+  await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Umwandeln' }));
+  await waitFor(() => expect(onconverted).toHaveBeenCalledWith(expect.objectContaining({ template: null })));
+  expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull();
+});
+
+test('edit mode: in-app navigation with unsaved changes is held and asked for', async () => {
+  const nav = await import('$app/navigation');
+  const a = cap('a');
+  serveDashboard({
+    phone: { layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]), revision: 1, inherited_from: null }
+  });
+  vi.mocked(nav.beforeNavigate).mockClear();
+  const { container } = renderEditor([dev(a, 'Lampe')]);
+  const guard = vi.mocked(nav.beforeNavigate).mock.calls.at(-1)![0];
+  const navigation = (type: string) => ({
+    type,
+    willUnload: type === 'leave',
+    to: { url: new URL('http://x/devices') },
+    cancel: vi.fn()
+  });
+
+  const clean = navigation('link');
+  guard(clean as never);
+  expect(clean.cancel).not.toHaveBeenCalled();
+
+  await fireEvent.keyDown(await tileOf(container, 'w1'), { key: 'ArrowRight' });
+  const leave = navigation('leave');
+  guard(leave as never);
+  expect(leave.cancel).toHaveBeenCalled(); // the browser asks (beforeunload)
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  const link = navigation('link');
+  guard(link as never);
+  expect(link.cancel).toHaveBeenCalled();
+  const dialog = await screen.findByRole('dialog');
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Verlassen' }));
+  await waitFor(() => expect(nav.goto).toHaveBeenCalledWith(link.to.url));
+});

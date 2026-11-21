@@ -159,6 +159,17 @@ anderen Installation nicht lesbar.
 Details zu Zeitplan, Wiederherstellen (Exit-Code 75 + Restart-Policy), Umzug auf eine andere Installation und
 Export/Import als YAML: [betrieb/datensicherung.md](betrieb/datensicherung.md).
 
+Nicht in der Datenbanksicherung (und nicht im YAML-Export) sind die **Widget-Pakete**: Sie liegen als Dateien unter
+`<Datenverzeichnis>/core/widgets/`. Die Layouts, die sie verwenden, sind gesichert. Für eine vollständige Sicherung das
+ganze Datenverzeichnis mitsichern (z. B. `/opt/smarthome/data` auf das NAS) oder die Pakete nach einer Wiederherstellung
+bzw. einem Umzug erneut hochladen; bis dahin zeigen ihre Kacheln einen Fehlerhinweis, bleiben im Layout und stören das
+Speichern nicht, solange sie unverändert bleiben.
+
+Der **Kiosk-Modus** ist eine Einstellung des Endgeräts und steckt in der Datenbanksicherung. Achtung beim Übernehmen
+von Einstellungen (Einstellungen → Meine Endgeräte → „Einstellungen kopieren nach“): Kiosk-Modus, Leerlaufzeit und
+Abdunkel-Zeitfenster werden mit den übrigen Endgerät-Einstellungen kopiert – wer die Einstellungen eines Wanddisplays
+auf das Handy kopiert, schaltet dort den Kiosk-Modus ein.
+
 ## Ausgesperrt? Wege aus einer Sperre
 
 Nach 5 Fehlversuchen (Passwort, 2FA-Code, PIN) in 15 Minuten ist ein Konto 15 Minuten gesperrt (einstellbar:
@@ -338,6 +349,97 @@ Sticks reicht der Installer durch: im Terminal fragt er für jeden gefundenen St
 und trägt ihn bei „Ja“ als aktiven `devices:`-Eintrag in `compose.yaml` ein; ohne Terminal oder mit `--yes` bleibt er
 auskommentiert. Eine vorhandene `compose.yaml` ändert der Installer nie; dann den Eintrag selbst ergänzen und
 `docker compose up -d` ausführen.
+
+## Dashboards und Editor
+
+Beim ersten Start legt der Kern fünf Standard-Dashboards an (Beleuchtung, Medien, Sicherheit, Raumklima, Wartung/Health).
+Sie werden aus den Geräten erzeugt, die der jeweilige Betrachter sehen darf, und sind zunächst nur für Admins offen;
+wer sie noch sehen darf, legt die Verwaltung fest (Rollen und Freigaben). Dazu kommen eigene Dashboards.
+
+- **Bearbeiten:** Admins sehen auf jedem Dashboard die Schaltfläche „Bearbeiten“. Der Editor arbeitet direkt auf dem
+  Dashboard: Kacheln ziehen und am Griff unten rechts vergrößern, „Widget hinzufügen“ (Suche über Geräte, Fähigkeiten,
+  Gruppen, Räume und Widget-Typen), Einstellungen je Kachel, Abschnitte, Rückgängig/Wiederholen. Ohne Maus: Kachel
+  fokussieren, Pfeiltasten verschieben, Umschalt+Pfeiltasten ändern die Größe, Entf entfernt, die Eingabetaste öffnet
+  die Einstellungen. „Speichern“ legt alles auf einmal ab; wer mit ungespeicherten Änderungen geht, wird gefragt.
+- **Layouts je Endgeräte-Typ:** Handy (4 Spalten), Tablet (8) und Desktop (12) haben je ein eigenes Layout. Wo noch
+  keins angelegt ist, erbt das Handy vom Tablet und das Tablet vom Desktop; die geerbte Anordnung wird auf die schmalere
+  Spaltenzahl umgerechnet. Die Umschaltung steht in der Leiste des Editors, „Eigenes Layout anlegen“ löst einen Typ von
+  der Vererbung, „Eigenes Layout entfernen“ stellt sie wieder her. Welcher Typ gilt, richtet sich nach der Bildschirmbreite
+  (unter 600 px Handy, unter 1024 px Tablet) oder nach dem festen Typ unter Einstellungen → Meine Endgeräte.
+- **Standard-Dashboards umwandeln:** Ein Standard-Dashboard lässt sich erst bearbeiten, nachdem es mit „Umwandeln“ in ein
+  eigenes Dashboard überführt wurde (die erzeugten Layouts werden übernommen). Die Vorlage wird danach wieder angeboten.
+- **Gleichzeitiges Bearbeiten:** Speichert jemand anderes zwischendurch, meldet der Editor einen Konflikt, statt dessen
+  Stand still zu überschreiben; „Neu laden“ holt ihn. Kacheln, die auf gelöschte oder zusammengeführte Geräte zeigen,
+  markiert der Editor; gespeichert wird erst ohne sie.
+- **Grenzen:** höchstens 500 Widgets und 256 KB je Layout. Gäste und andere Betrachter sehen nur Kacheln zu Geräten,
+  die sie sehen dürfen; der Rest fehlt einfach.
+- **Farbschema:** Hell, Dunkel oder Automatisch (wie das System), je Benutzer und je Endgerät einstellbar (Einstellungen →
+  Meine Endgeräte, Vorgabe: wie für alle eigenen Endgeräte). Zustände erkennt man nie nur an der Farbe.
+
+## Widgets und Widget-Pakete
+
+Eingebaute Widgets (Kachel, Licht, Klima, Rollladen, Medien, Schloss, Kamera, Messwert, Verlauf, Gruppe, Raum, Gesundheit,
+Uhr, Text, Platzhalter) und fremde Widgets folgen demselben Vertrag: ein Widget bekommt nur die Zustände und Befehle der
+Fähigkeiten, an die es gebunden ist und die der Betrachter sehen bzw. ausführen darf; Befehle laufen wie überall durch
+Bestätigung und PIN. Ändern sich die gebundenen Fähigkeiten oder die Rechte daran, bekommt ein Widget eine neue
+`host`-Schnittstelle; Abos und Streams der alten enden dann, das Widget muss sie mit der neuen erneut anlegen.
+
+- **Plugin-Widgets** bringt ein Plugin im Manifest mit (`ui.widgets`); sie heißen `p-<plugin>-<typ>`.
+- **Widget-Pakete** laden Admins unter Verwaltung → Widget-Pakete hoch: eine ZIP-Datei (höchstens 2 MB) mit `widget.yaml`
+  im Hauptverzeichnis, ES-Modulen (`*.js`) und optional `i18n/de.json` und `i18n/en.json`. Das Paket erscheint als Typ
+  `x-<id>` in der Widget-Auswahl des Editors. Ein Paket mit der ID eines installierten ersetzt dieses; Entfernen steht in
+  derselben Liste. Geänderte Widgets erscheinen nach dem Neuladen der Seite. Der Kern prüft jedes Paket vor dem
+  Speichern (nur erlaubte Dateien, keine absoluten oder `..`-Pfade, keine Verknüpfungen, Größenlimits) und legt es
+  unter `<Datenverzeichnis>/core/widgets/<id>/` ab. Installieren, Aktualisieren und Entfernen stehen im Audit-Protokoll.
+  Ein Beispiel für `widget.yaml`:
+
+  ```yaml
+  id: wetter
+  version: 1.0.0
+  title: {de: Wetter, en: Weather}
+  icon: "mdi:weather-cloudy"
+  element: x-wetter-karte      # Name des Custom Elements, das widget.js definiert
+  module: widget.js
+  sizes: {min: {w: 2, h: 1}, max: {w: 6, h: 3}, default: {desktop: {w: 4, h: 2}}}
+  binding: capability          # capability | device | group | area | none
+  display_types: [temperature]
+  ```
+
+- **Sicherheitshinweis:** Fremde Widgets laufen im Ursprung des Kerns, mit den Rechten des angemeldeten Benutzers –
+  nur Pakete aus vertrauenswürdiger Quelle installieren. Sie erreichen nur über die ihnen übergebene Schnittstelle
+  Fähigkeiten (und nur gebundene), das ersetzt aber keine Abschottung; die kommt mit dem Marktplatz (Teilprojekt 6).
+
+## Kiosk-Modus
+
+Für Wanddisplays (z. B. Raspberry Pi mit FullPageOS): Einstellungen → Meine Endgeräte → Kiosk-Modus, **je Endgerät**.
+Im Kiosk-Modus fehlt die Navigation, das Start-Dashboard erscheint eingepasst (ohne Scrollen), der Bearbeiten-Knopf ist
+weg, der Bildschirm bleibt an (Wake Lock, soweit der Browser es erlaubt) und nach der eingestellten Leerlaufzeit
+(Standard 5 Minuten, 1 bis 120) kehrt die Anzeige zum Start-Dashboard zurück. Optional dunkelt ein Zeitfenster (Vorgabe
+22:00 bis 06:00) nachts ab; eine Berührung hellt für eine Minute auf. Beenden: 2 Sekunden in die linke obere Ecke
+drücken und bestätigen; zur Not den Schalter in den Einstellungen eines anderen Endgeräts ausschalten.
+
+## Kamera-Livebild (go2rtc)
+
+Kamera-Kacheln zeigen ein Livebild, wenn das Plugin der Kamera eine Stream-Quelle liefert (Simulator: MJPEG,
+HA-Brücke: HLS) und go2rtc vorhanden ist (Widget „Kamera“, auch im Kiosk-Modus); sonst – und bis das erste Bild ankommt – ein Standbild, das sich alle 2 s
+erneuert, solange die Kachel sichtbar ist.
+
+- **go2rtc** (1.9.15, MIT) liegt im Image unter `/usr/local/bin/go2rtc`; ohne Docker den Pfad mit
+  `SMARTHOME_GO2RTC=/pfad/zu/go2rtc` setzen. Fehlt es, antwortet `GET /api/v1/capabilities/{id}/stream` mit 503
+  `stream_unavailable` und die Kachel bleibt beim Standbild.
+- Der Kern startet go2rtc erst beim ersten Livebild, als eigenen Prozess mit erzeugter Konfiguration in einem privaten
+  Temp-Verzeichnis: API und WebRTC nur auf `127.0.0.1` mit zufälligen Ports, API mit Zufallspasswort (auch von
+  `127.0.0.1` aus, denn Plugins teilen sich das Loopback-Netz), nur `/api/streams` und `/api/ws` erreichbar (keine
+  Oberfläche), kein RTSP-Server, keine STUN-Server. Nach außen ist go2rtc nie erreichbar; der Browser spricht nur mit dem
+  Kern (WebSocket, MSE bzw. MJPEG), Stream-Adressen mit Zugangsdaten verlassen den Kern nicht. go2rtc schreibt ins
+  Kern-Log (`go2rtc: …`, Zugangsdaten und Query-Strings in Adressen maskiert); Tokens, die eine Kamera im Pfad der
+  Adresse trägt (z. B. `/live/<token>/stream`), können dort aber im Klartext erscheinen.
+- Je Betrachter prüft der Kern das Recht `sehen` auf die Kamera (wie beim Standbild) und während des Zuschauens alle 5 s
+  erneut; jeder Start steht im Audit-Protokoll (`camera.stream`). Mehrere Betrachter einer Kamera teilen sich einen
+  go2rtc-Stream; er wird 30 s nach dem letzten Betrachter entfernt.
+- Stürzt go2rtc ab, startet der Kern es beim nächsten Livebild neu, mit wachsender Wartezeit (1 s bis 1 min). Drei
+  Abstürze in 10 Minuten meldet die Gesundheit als `stream_proxy_crashing`.
+- Am Reverse Proxy ist nichts weiter einzurichten: das Livebild läuft über denselben WebSocket-Weg wie `/api/v1/ws`.
 
 ## Bekannte Grenzen
 

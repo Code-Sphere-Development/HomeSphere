@@ -55,15 +55,21 @@ const (
 // loops, which use the store, to end.
 type wsHub struct {
 	mu     sync.Mutex
-	conns  map[*wsConn]struct{}
+	conns  map[wsStopper]struct{}
 	closed bool
 	active sync.WaitGroup // one per connection until its handler returns
 }
 
-func newWSHub() *wsHub { return &wsHub{conns: map[*wsConn]struct{}{}} }
+// wsStopper is an open WebSocket connection the hub can tell to close
+// (state connections and camera streams).
+type wsStopper interface {
+	stop(code websocket.StatusCode, reason string)
+}
+
+func newWSHub() *wsHub { return &wsHub{conns: map[wsStopper]struct{}{}} }
 
 // add registers c; false once the hub is closed.
-func (h *wsHub) add(c *wsConn) bool {
+func (h *wsHub) add(c wsStopper) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -75,7 +81,7 @@ func (h *wsHub) add(c *wsConn) bool {
 }
 
 // remove unregisters c once its handler is done.
-func (h *wsHub) remove(c *wsConn) {
+func (h *wsHub) remove(c wsStopper) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.conns, c)
@@ -94,7 +100,7 @@ func (h *wsHub) count() int {
 func (h *wsHub) closeAll() {
 	h.mu.Lock()
 	h.closed = true
-	conns := make([]*wsConn, 0, len(h.conns))
+	conns := make([]wsStopper, 0, len(h.conns))
 	for c := range h.conns {
 		conns = append(conns, c)
 	}
@@ -476,28 +482,37 @@ func (c *wsConn) pingLoop(ctx context.Context) {
 func (c *wsConn) credentialsValid() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	var err error
-	switch {
-	case c.cookie != "":
-		_, _, _, err = c.s.deps.Identity.ValidateSession(ctx, c.cookie, c.s.sessionLifetime(ctx))
-		if errors.Is(err, identity.ErrSessionInvalid) {
-			c.stop(websocket.StatusPolicyViolation, "session ended")
-			return false
-		}
-	case c.bearer != "" && c.s.deps.Tokens != nil:
-		var info *authInfo
-		info, err = c.s.tokenAuth(ctx, c.bearer)
-		if err == nil && info == nil {
-			c.stop(websocket.StatusPolicyViolation, "token no longer valid")
-			return false
-		}
-	}
+	reason, err := c.s.credentialsEnded(ctx, c.cookie, c.bearer)
 	if err != nil {
 		slog.Error("api: websocket credential check failed", "err", err)
 		c.stop(websocket.StatusInternalError, "internal error")
 		return false
 	}
+	if reason != "" {
+		c.stop(websocket.StatusPolicyViolation, reason)
+		return false
+	}
 	return true
+}
+
+// credentialsEnded checks the session cookie or API token a long-lived
+// connection was opened with: reason is non-empty if it no longer holds
+// (revoked session, deleted token, disabled user).
+func (s *server) credentialsEnded(ctx context.Context, cookie, bearer string) (reason string, err error) {
+	switch {
+	case cookie != "":
+		_, _, _, err = s.deps.Identity.ValidateSession(ctx, cookie, s.sessionLifetime(ctx))
+		if errors.Is(err, identity.ErrSessionInvalid) {
+			return "session ended", nil
+		}
+	case bearer != "" && s.deps.Tokens != nil:
+		var info *authInfo
+		info, err = s.tokenAuth(ctx, bearer)
+		if err == nil && info == nil {
+			return "token no longer valid", nil
+		}
+	}
+	return "", err
 }
 
 // evaluate recomputes what the connection may see (through

@@ -1,0 +1,531 @@
+package dashboards
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"smarthome/internal/devices"
+	"smarthome/internal/policy"
+)
+
+func tile(id string, w, h int) WidgetV2 { return WidgetV2{ID: id, Type: "text", W: w, H: h} }
+
+func oneSection(ws ...WidgetV2) LayoutV2 {
+	return LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", Widgets: ws}}}
+}
+
+func TestColumns(t *testing.T) {
+	if Columns(FFPhone) != 4 || Columns(FFTablet) != 8 || Columns(FFDesktop) != 12 {
+		t.Fatal("columns")
+	}
+}
+
+func TestConvertV1(t *testing.T) {
+	raw := `{"sections":[
+	  {"title":"Wohnzimmer","area_id":"a1","compact":true,"widgets":[
+	    {"kind":"capability","capability_id":"c1","read_only":true},
+	    {"kind":"group","capability_id":"c2","read_only":false}]},
+	  {"title":"","area_id":"","compact":false,"widgets":[
+	    {"kind":"health_summary","read_only":false},{"kind":"health_list","read_only":false},{"kind":"placeholder","read_only":true}]}]}`
+	l, err := ConvertV1(json.RawMessage(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type sw struct {
+		Type string
+		W, H int
+		Cap  string
+	}
+	var got [][]sw
+	for _, s := range l.Sections {
+		var row []sw
+		for _, w := range s.Widgets {
+			if w.X != nil || w.Y != nil || w.ID == "" {
+				t.Errorf("v1 has no positions, ids are generated: %+v", w)
+			}
+			row = append(row, sw{w.Type, w.W, w.H, w.CapabilityID})
+		}
+		got = append(got, row)
+	}
+	want := [][]sw{{{"tile", 2, 1, "c1"}, {"group", 2, 1, "c2"}}, {{"health_summary", 4, 1, ""}, {"health_list", 4, 3, ""}, {"text", 4, 1, ""}}}
+	if l.Version != 2 || !reflect.DeepEqual(got, want) || l.Sections[0].Title != "Wohnzimmer" || l.Sections[0].AreaID != "a1" {
+		t.Fatalf("%+v", l)
+	}
+	if err := Validate(Place(l, 12), 12, BuiltinCatalog(), noRefs{}); err != nil {
+		t.Fatalf("converted layout must validate: %v", err)
+	}
+	// v2 passes through, unknown versions are refused.
+	again, err := ConvertV1(mustJSON(t, l))
+	if err != nil || !reflect.DeepEqual(again, l) {
+		t.Fatalf("v2 passthrough: %v", err)
+	}
+	if _, err := ConvertV1(json.RawMessage(`{"version":3,"sections":[]}`)); err == nil {
+		t.Fatal("version 3 accepted")
+	}
+	if _, err := ConvertV1(json.RawMessage(`{"sections": oops}`)); err == nil {
+		t.Fatal("garbage accepted")
+	}
+}
+
+func mustJSON(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestPlaceFillsGaps(t *testing.T) {
+	l := oneSection(
+		WidgetV2{ID: "fixed", Type: "text", W: 2, H: 1, X: ptrInt(0), Y: ptrInt(0)},
+		tile("a", 2, 1), tile("b", 2, 1), tile("c", 2, 1))
+	p := Place(l, 4)
+	pos := func(i int) [2]int { w := p.Sections[0].Widgets[i]; return [2]int{*w.X, *w.Y} }
+	if pos(0) != [2]int{0, 0} || pos(1) != [2]int{2, 0} || pos(2) != [2]int{0, 1} || pos(3) != [2]int{2, 1} {
+		t.Fatalf("%v %v %v %v", pos(0), pos(1), pos(2), pos(3))
+	}
+	if l.Sections[0].Widgets[1].X != nil {
+		t.Fatal("input changed")
+	}
+}
+
+type placeFixture struct {
+	Name     string   `json:"name"`
+	Cols     int      `json:"cols"`
+	Input    LayoutV2 `json:"input"`
+	Expected LayoutV2 `json:"expected"`
+}
+
+// TestPlaceFixtures runs the cases shared with the web engine
+// (web/src/lib/layout/fixtures).
+func TestPlaceFixtures(t *testing.T) {
+	files, err := filepath.Glob("../../web/src/lib/layout/fixtures/*.json")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no fixtures: %v", err)
+	}
+	canon := func(l LayoutV2) any {
+		var v any
+		if err := json.Unmarshal(mustJSON(t, l), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fx placeFixture
+		if err := json.Unmarshal(raw, &fx); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		t.Run(fx.Name, func(t *testing.T) {
+			if got := Place(fx.Input, fx.Cols); !reflect.DeepEqual(canon(got), canon(fx.Expected)) {
+				t.Fatalf("got %s\nwant %s", mustJSON(t, got), mustJSON(t, fx.Expected))
+			}
+		})
+	}
+}
+
+func wantCode(t *testing.T, err error, code string) {
+	t.Helper()
+	var le *LayoutError
+	if !errors.As(err, &le) || le.Code != code {
+		t.Fatalf("want code %s, got %v", code, err)
+	}
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("%v should match ErrInvalid", err)
+	}
+}
+
+func TestValidateOK(t *testing.T) {
+	l := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", AreaID: "a1", Widgets: []WidgetV2{
+		{ID: "w1", Type: "tile", W: 2, H: 1, CapabilityID: "c1", Config: json.RawMessage(`{"x":1}`)},
+		{ID: "w2", Type: "text", W: 4, H: 1}}}}}
+	refs := setRefs{caps: map[string]bool{"c1": true}, areas: map[string]bool{"a1": true}}
+	if err := Validate(l, 4, BuiltinCatalog(), refs); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateTooManyWidgets(t *testing.T) {
+	ws := make([]WidgetV2, MaxWidgets+1)
+	for i := range ws {
+		ws[i] = WidgetV2{ID: "w" + string(rune('A'+i%26)) + strings.Repeat("x", i/26), Type: "spacer", W: 1, H: 1}
+	}
+	wantCode(t, Validate(oneSection(ws...), 12, BuiltinCatalog(), noRefs{}), CodeTooManyWidgets)
+	if err := Validate(oneSection(ws[:MaxWidgets]...), 12, BuiltinCatalog(), noRefs{}); err != nil {
+		t.Fatalf("exactly %d widgets: %v", MaxWidgets, err)
+	}
+}
+
+func TestValidateTooLarge(t *testing.T) {
+	w := tile("w1", 2, 1)
+	w.Config = mustJSON(t, map[string]string{"text": strings.Repeat("x", MaxLayoutBytes)})
+	wantCode(t, Validate(oneSection(w), 4, BuiltinCatalog(), noRefs{}), CodeTooLarge)
+}
+
+func TestValidateOverlap(t *testing.T) {
+	a := WidgetV2{ID: "a", Type: "text", W: 2, H: 2, X: ptrInt(0), Y: ptrInt(0)}
+	b := WidgetV2{ID: "b", Type: "text", W: 2, H: 1, X: ptrInt(1), Y: ptrInt(1)}
+	wantCode(t, Validate(oneSection(a, b), 4, BuiltinCatalog(), noRefs{}), CodeOverlap)
+	b.X = ptrInt(2)
+	if err := Validate(oneSection(a, b), 4, BuiltinCatalog(), noRefs{}); err != nil {
+		t.Fatal(err)
+	}
+	// Auto-placed widgets never overlap fixed ones.
+	if err := Validate(oneSection(a, tile("c", 2, 2), tile("d", 4, 1)), 4, BuiltinCatalog(), noRefs{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateOutOfGrid(t *testing.T) {
+	cat := BuiltinCatalog()
+	for name, w := range map[string]WidgetV2{
+		"wider than grid": tile("a", 5, 1),
+		"zero height":     tile("a", 1, 0),
+		"past right edge": {ID: "a", Type: "text", W: 2, H: 1, X: ptrInt(3), Y: ptrInt(0)},
+		"negative":        {ID: "a", Type: "text", W: 2, H: 1, X: ptrInt(-1), Y: ptrInt(0)},
+		"above type max":  {ID: "a", Type: "tile", W: 4, H: 5, CapabilityID: "c"},
+		"below type min":  {ID: "a", Type: "graph", W: 1, H: 1, CapabilityID: "c"},
+	} {
+		if err := Validate(oneSection(w), 4, cat, noRefs{}); err == nil {
+			t.Errorf("%s accepted", name)
+		} else {
+			wantCode(t, err, CodeOutOfGrid)
+		}
+	}
+	// A type whose minimum is wider than the grid may fill the grid.
+	if err := Validate(oneSection(WidgetV2{ID: "a", Type: "health_summary", W: 4, H: 1}), 4, cat, noRefs{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateUnknownType(t *testing.T) {
+	wantCode(t, Validate(oneSection(WidgetV2{ID: "a", Type: "nope", W: 1, H: 1}), 4, BuiltinCatalog(), noRefs{}), CodeUnknownType)
+}
+
+func TestValidateUnknownRef(t *testing.T) {
+	refs := setRefs{caps: map[string]bool{"c1": true}, devs: map[string]bool{"d1": true}, areas: map[string]bool{"a1": true}}
+	cat := BuiltinCatalog()
+	for name, l := range map[string]LayoutV2{
+		"capability": oneSection(WidgetV2{ID: "a", Type: "tile", W: 2, H: 1, CapabilityID: "gone"}),
+		"device":     oneSection(WidgetV2{ID: "a", Type: "tile", W: 2, H: 1, CapabilityID: "c1", DeviceID: "merged"}),
+		"area":       oneSection(WidgetV2{ID: "a", Type: "area", W: 2, H: 2, AreaID: "gone"}),
+		"section":    {Version: 2, Sections: []SectionV2{{ID: "s", AreaID: "gone"}}},
+		"unbound":    oneSection(WidgetV2{ID: "a", Type: "tile", W: 2, H: 1}),
+		"group":      oneSection(WidgetV2{ID: "a", Type: "group", W: 2, H: 1}),
+	} {
+		t.Run(name, func(t *testing.T) { wantCode(t, Validate(l, 4, cat, refs), CodeUnknownRef) })
+	}
+	if err := Validate(oneSection(WidgetV2{ID: "a", Type: "group", W: 2, H: 1, DeviceID: "d1"}), 4, cat, refs); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type schemaCatalog struct{ schema string }
+
+func (c schemaCatalog) Lookup(t string) (WidgetSpec, bool) {
+	return WidgetSpec{MinW: 1, MinH: 1, MaxW: 4, MaxH: 4, Binding: BindNone, ConfigSchema: json.RawMessage(c.schema)}, t == "x-demo"
+}
+
+func TestValidateInvalidConfig(t *testing.T) {
+	cat := schemaCatalog{`{"type":"object","required":["n"],"additionalProperties":false,"properties":{
+		"n":{"type":"integer","minimum":1,"maximum":5},"mode":{"type":"string","enum":["a","b"]},"tags":{"type":"array","items":{"type":"string"}}}}`}
+	mk := func(cfg string) LayoutV2 {
+		return oneSection(WidgetV2{ID: "a", Type: "x-demo", W: 1, H: 1, Config: json.RawMessage(cfg)})
+	}
+	for _, bad := range []string{`{}`, `{"n":0}`, `{"n":6}`, `{"n":1.5}`, `{"n":"1"}`, `{"n":1,"mode":"c"}`, `{"n":1,"extra":true}`, `{"n":1,"tags":[1]}`, `[1]`, `"s"`, `{`} {
+		wantCode(t, Validate(mk(bad), 4, cat, noRefs{}), CodeInvalidConfig)
+	}
+	for _, good := range []string{`{"n":3}`, `{"n":5,"mode":"b","tags":["x"]}`} {
+		if err := Validate(mk(good), 4, cat, noRefs{}); err != nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
+	// Without a schema any object is fine, anything else is not.
+	if err := Validate(oneSection(WidgetV2{ID: "a", Type: "text", W: 1, H: 1, Config: json.RawMessage(`{"k":[1]}`)}), 4, BuiltinCatalog(), noRefs{}); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, Validate(oneSection(WidgetV2{ID: "a", Type: "text", W: 1, H: 1, Config: json.RawMessage(`5`)}), 4, BuiltinCatalog(), noRefs{}), CodeInvalidConfig)
+	// Version and ids.
+	wantCode(t, Validate(LayoutV2{Version: 1}, 4, BuiltinCatalog(), noRefs{}), CodeInvalidConfig)
+	wantCode(t, Validate(oneSection(tile("a", 1, 1), tile("a", 1, 1)), 4, BuiltinCatalog(), noRefs{}), CodeInvalidConfig)
+	wantCode(t, Validate(oneSection(tile("", 1, 1)), 4, BuiltinCatalog(), noRefs{}), CodeInvalidConfig)
+}
+
+// TestBuiltinSpecsMatchWebCopy keeps the Go and the web copy of the built-in
+// widget specs identical, and checks the catalog covers every type.
+func TestBuiltinSpecsMatchWebCopy(t *testing.T) {
+	web, err := os.ReadFile("../../web/src/lib/widgets/builtin-specs.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(web) != string(builtinSpecsJSON) {
+		t.Fatal("web/src/lib/widgets/builtin-specs.json differs from internal/dashboards/builtin-specs.json; copy the latter over it")
+	}
+	var list []BuiltinSpec
+	if err := json.Unmarshal(builtinSpecsJSON, &list); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"tile", "light", "climate", "cover", "lock", "media", "value", "graph", "group", "area",
+		"health_summary", "health_list", "camera", "clock", "text", "spacer"}
+	var got []string
+	for _, b := range list {
+		got = append(got, b.Type)
+		s, ok := BuiltinCatalog().Lookup(b.Type)
+		if !ok || s.Binding == "" {
+			t.Errorf("%s not in catalog", b.Type)
+		}
+		for ff, cols := range map[string]int{"phone": 4, "tablet": 8, "desktop": 12} {
+			d, ok := b.Sizes.Default[ff]
+			l := oneSection(WidgetV2{ID: "a", Type: b.Type, W: d.W, H: d.H, CapabilityID: "c", DeviceID: "d", AreaID: "a"})
+			if !ok || Validate(l, cols, BuiltinCatalog(), noRefs{}) != nil {
+				t.Errorf("%s: default size for %s missing or invalid", b.Type, ff)
+			}
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("types %v", got)
+	}
+}
+
+func TestSetLayoutRevisions(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.dash("X")
+	l := oneSection(tile("a", 2, 1))
+	rev, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 0, l, noRefs{})
+	if err != nil || rev != 1 {
+		t.Fatalf("%d %v", rev, err)
+	}
+	// Second creator with the same base loses.
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 0, l, noRefs{}); !errors.Is(err, ErrLayoutConflict) {
+		t.Fatalf("stale create: %v", err)
+	}
+	if rev, err = f.svc.SetLayout(ctx, d.ID, FFTablet, 1, l, noRefs{}); err != nil || rev != 2 {
+		t.Fatalf("%d %v", rev, err)
+	}
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 1, l, noRefs{}); !errors.Is(err, ErrLayoutConflict) {
+		t.Fatalf("stale update: %v", err)
+	}
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 7, l, noRefs{}); !errors.Is(err, ErrLayoutConflict) {
+		t.Fatalf("future revision: %v", err)
+	}
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFTablet, -1, l, noRefs{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("negative: %v", err)
+	}
+	if _, err := f.svc.SetLayout(ctx, "missing", FFTablet, 0, l, noRefs{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing dashboard: %v", err)
+	}
+	// Revisions are per form factor.
+	if rev, err = f.svc.SetLayout(ctx, d.ID, FFPhone, 0, l, noRefs{}); err != nil || rev != 1 {
+		t.Fatalf("phone %d %v", rev, err)
+	}
+	// ReadOnly is never stored; a legacy v1 row (revision 0) can be replaced.
+	ro := tile("r", 2, 1)
+	ro.ReadOnly = true
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFDesktop, 0, oneSection(ro), noRefs{}); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := f.db.QueryRow(`SELECT layout_json FROM dashboard_layouts WHERE form_factor='desktop'`).Scan(&raw); err != nil || strings.Contains(raw, "read_only") {
+		t.Fatalf("%s %v", raw, err)
+	}
+	if _, err := f.db.Exec(`UPDATE dashboard_layouts SET layout_json='{"sections":[]}', revision=0 WHERE form_factor='desktop'`); err != nil {
+		t.Fatal(err)
+	}
+	if st, ok, err := f.svc.StoredLayout(ctx, d.ID, FFDesktop); err != nil || !ok || st.Layout.Version != 2 || st.Revision != 0 {
+		t.Fatalf("v1 read as v2: %+v %v %v", st, ok, err)
+	}
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFDesktop, 0, l, noRefs{}); err != nil {
+		t.Fatalf("replace legacy row: %v", err)
+	}
+	// Template dashboards have no own layout.
+	tpl, err := f.svc.Create(ctx, NewDashboard{Template: TemplateLighting})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.SetLayout(ctx, tpl.ID, FFDesktop, 0, l, noRefs{}); err == nil {
+		t.Fatal("template layout accepted")
+	} else {
+		wantCode(t, err, CodeTemplateReadOnly)
+	}
+	// An invalid layout stores nothing.
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFDesktop, 2, oneSection(WidgetV2{ID: "a", Type: "nope", W: 1, H: 1}), noRefs{}); err == nil {
+		t.Fatal("unknown type accepted")
+	}
+}
+
+func TestDeleteLayoutInherits(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.dash("X")
+	for _, ff := range []FormFactor{FFTablet, FFDesktop} {
+		if _, err := f.svc.SetLayout(ctx, d.ID, ff, 0, oneSection(tile(string(ff), 2, 1)), noRefs{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v, err := f.svc.LayoutFor(ctx, d, nil, FFTablet)
+	if err != nil || v.InheritedFrom != "" || v.Revision != 1 {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if err := f.svc.DeleteLayout(ctx, d.ID, FFTablet); err != nil {
+		t.Fatal(err)
+	}
+	v, err = f.svc.LayoutFor(ctx, d, nil, FFTablet)
+	if err != nil || v.InheritedFrom != FFDesktop || v.Revision != 0 || v.Layout.Sections[0].Widgets[0].ID != "desktop" {
+		t.Fatalf("inherits the desktop layout: %+v %v", v, err)
+	}
+	if err := f.svc.DeleteLayout(ctx, d.ID, FFTablet); err != nil {
+		t.Fatalf("deleting twice: %v", err)
+	}
+	if err := f.svc.DeleteLayout(ctx, "missing", FFTablet); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+}
+
+func TestConvertTemplate(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	tpl, err := f.svc.Create(ctx, NewDashboard{Template: TemplateLighting})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vis := []devices.DeviceView{devView("d1", "Lampe", nil, capView("c1", "Licht", devices.CapLight, "light", policy.LevelControl))}
+	d, err := f.svc.Convert(ctx, tpl.ID, vis)
+	if err != nil || d.Template != "" || d.ID != tpl.ID {
+		t.Fatalf("%+v %v", d, err)
+	}
+	for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
+		st, ok, err := f.svc.StoredLayout(ctx, d.ID, ff)
+		if err != nil || !ok || st.From != ff || st.Revision != 1 || len(st.Layout.Sections) != 1 ||
+			st.Layout.Sections[0].Widgets[0].CapabilityID != "c1" || st.Layout.Sections[0].Widgets[0].X == nil {
+			t.Fatalf("%s: %+v %v %v", ff, st, ok, err)
+		}
+	}
+	list, err := f.svc.Templates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ti := range list {
+		if ti.ID == TemplateLighting && ti.Exists {
+			t.Fatal("template should be offered again")
+		}
+	}
+	if _, err := f.svc.Convert(ctx, d.ID, vis); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("convert own dashboard: %v", err)
+	}
+	if _, err := f.svc.Convert(ctx, "missing", vis); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+	// The template can be created again next to the converted dashboard.
+	if _, err := f.svc.Create(ctx, NewDashboard{Template: TemplateLighting}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateHostileSizesAreRejectedFast(t *testing.T) {
+	cat := BuiltinCatalog()
+	big := WidgetV2{ID: "a", Type: "text", W: 2, H: 2_000_000_000, X: ptrInt(0), Y: ptrInt(0)}
+	wide := WidgetV2{ID: "a", Type: "text", W: 2_000_000_000, H: 1}
+	far := WidgetV2{ID: "a", Type: "text", W: 1, H: 1, X: ptrInt(0), Y: ptrInt(1_000_000_000)}
+	partial := WidgetV2{ID: "a", Type: "text", W: 1, H: 1, Y: ptrInt(1_000_000_000)}
+	for name, w := range map[string]WidgetV2{"tall": big, "wide": wide, "far": far, "partial": partial} {
+		t.Run(name, func(t *testing.T) {
+			wantCode(t, Validate(oneSection(w, tile("b", 1, 1)), 12, cat, noRefs{}), CodeOutOfGrid)
+		})
+	}
+	// Place itself skips hostile fixed widgets instead of walking their cells.
+	_ = Place(oneSection(big, tile("b", 1, 1)), 12)
+}
+
+func TestSetLayoutRevisionSurvivesDelete(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.dash("X")
+	l := oneSection(tile("a", 2, 1))
+	if rev, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 0, l, noRefs{}); err != nil || rev != 1 {
+		t.Fatalf("%d %v", rev, err)
+	}
+	if err := f.svc.DeleteLayout(ctx, d.ID, FFTablet); err != nil {
+		t.Fatal(err)
+	}
+	rev, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 0, l, noRefs{}) // editor that saw "no layout"
+	if err != nil || rev != 2 {
+		t.Fatalf("recreate: %d %v", rev, err)
+	}
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 1, l, noRefs{}); !errors.Is(err, ErrLayoutConflict) {
+		t.Fatalf("stale editor holding the old revision 1: %v", err)
+	}
+	// Delete without recreate: a stale save is refused too.
+	if err := f.svc.DeleteLayout(ctx, d.ID, FFTablet); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 2, l, noRefs{}); !errors.Is(err, ErrLayoutConflict) {
+		t.Fatalf("stale after delete: %v", err)
+	}
+}
+
+// A widget whose foreign type is gone (package removed, plugin disabled)
+// does not block saving the rest of the layout while it stays unchanged;
+// a changed or new widget of an unknown type is still refused.
+func TestSetLayoutKeepsUnchangedUnknownForeignWidgets(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.dash("X")
+	foreign := SpecMap{
+		"x-gauge":    {MinW: 1, MinH: 1, MaxW: 4, MaxH: 4, Binding: BindNone, ConfigSchema: json.RawMessage(`{"type":"object"}`)},
+		"p-sim-dial": {MinW: 1, MinH: 1, MaxW: 4, MaxH: 4, Binding: BindNone},
+	}
+	f.svc.SetCatalog(Catalogs{BuiltinCatalog(), foreign})
+	gauge := WidgetV2{ID: "g", Type: "x-gauge", W: 2, H: 1, Config: json.RawMessage(`{"label":"Öl", "max":10}`)}
+	dial := WidgetV2{ID: "p", Type: "p-sim-dial", W: 1, H: 1}
+	rev, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 0, oneSection(gauge, dial, tile("a", 2, 1)), noRefs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.SetCatalog(BuiltinCatalog()) // package removed, plugin disabled
+
+	// Unchanged (config re-encoded, moved) plus another built-in tile: saved.
+	moved := gauge
+	moved.Config = json.RawMessage(`{"max":10,"label":"Öl"}`)
+	moved.X, moved.Y = ptrInt(4), ptrInt(2)
+	if rev, err = f.svc.SetLayout(ctx, d.ID, FFTablet, rev, oneSection(moved, dial, tile("a", 2, 1), tile("b", 1, 1)), noRefs{}); err != nil {
+		t.Fatalf("unchanged foreign widgets: %v", err)
+	}
+	changed := map[string]WidgetV2{}
+	c := gauge
+	c.Config = json.RawMessage(`{"label":"Gas"}`)
+	changed["config"] = c
+	c = gauge
+	c.W = 3
+	changed["size"] = c
+	c = gauge
+	c.Type = "x-other"
+	changed["type"] = c
+	c = gauge
+	c.ID = "new"
+	changed["new widget"] = c
+	c = gauge
+	c.CapabilityID = "cap1"
+	changed["binding"] = c
+	for name, w := range changed {
+		_, err := f.svc.SetLayout(ctx, d.ID, FFTablet, rev, oneSection(w, dial), noRefs{})
+		var le *LayoutError
+		if !errors.As(err, &le) || le.Code != CodeUnknownType {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Not a foreign namespace: an unknown built-in-looking type never passes.
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFTablet, rev, oneSection(WidgetV2{ID: "a", Type: "nope", W: 2, H: 1}), noRefs{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown plain type: %v", err)
+	}
+}

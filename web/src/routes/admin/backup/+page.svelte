@@ -270,12 +270,12 @@
   .btn {
     padding: 0.6rem 1rem;
     border-radius: 0.6rem;
-    background: var(--accent);
-    color: var(--accent-text);
+    background: var(--color-accent);
+    color: var(--color-accent-text);
     text-decoration: none;
   }
   .warnbox {
-    border: 2px solid var(--warn);
+    border: 2px solid var(--color-warn);
     border-radius: 0.6rem;
     padding: 0.5rem 0.9rem;
     margin: 0.6rem 0;

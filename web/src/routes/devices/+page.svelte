@@ -132,8 +132,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: end;
-    gap: 0.75rem;
-    margin-bottom: 1.25rem;
+    gap: var(--space-3);
+    margin-bottom: var(--space-5);
   }
   .filters .field {
     flex: 1 1 12rem;
@@ -141,19 +141,19 @@
   .check {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
-    padding-bottom: 0.6rem;
+    gap: var(--space-2);
+    padding-bottom: var(--space-2);
   }
   section + section {
-    margin-top: 1.5rem;
+    margin-top: var(--space-5);
   }
   h2 {
-    font-size: 1.05rem;
-    margin: 0 0 0.6rem;
+    font-size: var(--font-size-l);
+    margin: 0 0 var(--space-2);
   }
   .grid {
     display: grid;
-    gap: 0.75rem;
+    gap: var(--tile-gap);
     grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
   }
 </style>

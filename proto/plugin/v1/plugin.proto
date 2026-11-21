@@ -8,7 +8,7 @@
 //
 // Order: the plugin sends Hello, the core answers Welcome; the plugin
 // reports its devices and states and sends Ready once it accepts commands.
-// The core sends commands, action and snapshot requests only after Ready.
+// The core sends commands, action, snapshot and stream requests only after Ready.
 // Every request carries a request_id that its result repeats.
 //
 // Limits: a message is at most 8 MiB; a snapshot image at most 4 MiB.
@@ -37,6 +37,7 @@ message PluginMessage {
     SnapshotResult snapshot_result = 7;
     Log log = 8;
     Ready ready = 9;
+    StreamResult stream_result = 10;
   }
 }
 
@@ -49,6 +50,7 @@ message CoreMessage {
     SnapshotRequest snapshot_request = 4;
     ConfigChanged config_changed = 5;
     Shutdown shutdown = 6;
+    StreamRequest stream_request = 7;
   }
 }
 
@@ -116,6 +118,19 @@ message SnapshotResult {
   string error_code = 4;
 }
 
+// StreamResult answers StreamRequest: where the core can pull a live video
+// of a camera from. kind is rtsp, hls, mjpeg or webrtc-whep; url must use
+// the scheme that fits (rtsp:// for rtsp, http(s):// otherwise). The core
+// keeps the URL to itself. expires_at is optional (unset: no expiry).
+// A plugin without live video answers error_code "unsupported".
+message StreamResult {
+  string request_id = 1;
+  string url = 2;
+  string kind = 3;
+  google.protobuf.Timestamp expires_at = 4;
+  string error_code = 5;
+}
+
 // Log is a log line of the plugin; level is debug, info, warn or error.
 message Log {
   string level = 1;
@@ -158,6 +173,12 @@ message ActionRequest {
 
 // SnapshotRequest asks for a still image of a camera capability.
 message SnapshotRequest {
+  string request_id = 1;
+  string external_capability_id = 2;
+}
+
+// StreamRequest asks for the live video source of a camera capability.
+message StreamRequest {
   string request_id = 1;
   string external_capability_id = 2;
 }

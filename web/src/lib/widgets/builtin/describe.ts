@@ -1,0 +1,159 @@
+import { reasonText } from '$lib/admin/health';
+import { bool, field, formatEvent, num, str, type Capability, type CapabilityState } from '$lib/devices';
+import { formatNumber } from '$lib/i18n';
+
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+/** How a tile shows a capability: state in words, and whether it is "active" (on, open, unlocked, armed). */
+export interface Description {
+  /** Always set: the state as text ("An · 60 %", "Offen", "21,5 °C"). */
+  text: string;
+  /** true: on/open/unlocked/armed (filled tile + symbol); false: off; undefined: not an on/off kind. */
+  active: boolean | undefined;
+}
+
+/** First letter upper case ("an" → "An"): the state words of the controls start a tile's state line. */
+const cap1 = (s: string) => (s ? s[0].toLocaleUpperCase() + s.slice(1) : s);
+const pct = (n: number) => `${formatNumber(Math.round(n))} %`;
+const label = (t: Translate, prefix: string, key: string) => {
+  const k = `${prefix}.${key}`;
+  const s = t(k);
+  return s === k ? key : s;
+};
+
+function onOff(t: Translate, on: boolean | undefined, extra?: number): Description {
+  if (on === undefined) return { text: cap1(t('state.unknown')), active: undefined };
+  const base = cap1(t(on ? 'state.on' : 'state.off'));
+  return { text: on && extra !== undefined ? `${base} · ${pct(extra)}` : base, active: on };
+}
+
+function measured(value: unknown, unit: string): string {
+  if (typeof value === 'number') return `${formatNumber(value, { maximumFractionDigits: 1 })}${unit ? ` ${unit}` : ''}`;
+  return value == null || value === '' ? '–' : String(value);
+}
+
+/** The unit of a sensor: from the state, else from the capability. */
+export function unitOf(cap: Capability, s: CapabilityState): string {
+  return str(s.reported, 'unit') ?? (typeof cap.attributes.unit === 'string' ? cap.attributes.unit : '');
+}
+
+/** The state of a capability as tile text. Groups: "3 von 5 an". */
+export function describe(cap: Capability, s: CapabilityState, t: Translate, isGroup = false): Description {
+  const r = s.reported;
+  if (isGroup) {
+    const on = num(r, 'on_count');
+    const total = num(r, 'member_count');
+    if (on !== undefined && total !== undefined) return { text: t('controls.group_count', { on, total }), active: on > 0 };
+    return onOff(t, bool(r, 'on'));
+  }
+  switch (cap.type) {
+    case 'switch':
+      return onOff(t, bool(r, 'on'));
+    case 'light':
+      return onOff(t, bool(r, 'on'), num(r, 'brightness'));
+    case 'fan':
+      return onOff(t, bool(r, 'on'), num(r, 'percentage'));
+    case 'media_player': {
+      const on = bool(r, 'on');
+      const playing = bool(r, 'playing');
+      if (on && playing !== undefined) return { text: cap1(t(playing ? 'state.playing' : 'state.paused')), active: true };
+      return onOff(t, on);
+    }
+    case 'lock': {
+      const locked = bool(r, 'locked');
+      if (locked === undefined) return { text: cap1(t('state.unknown')), active: undefined };
+      return { text: cap1(t(locked ? 'state.locked' : 'state.unlocked')), active: !locked };
+    }
+    case 'cover': {
+      const p = num(r, 'position');
+      if (p === undefined) return { text: cap1(t('state.unknown')), active: undefined };
+      if (p <= 0) return { text: t('tile.closed'), active: false };
+      if (p >= 100) return { text: t('tile.open'), active: true };
+      return { text: t('tile.open_percent', { percent: formatNumber(Math.round(p)) }), active: true };
+    }
+    case 'climate': {
+      const mode = str(r, 'mode');
+      const target = num(r, 'target_temperature');
+      const parts = [mode ? label(t, 'climate_modes', mode) : '', target !== undefined ? `${formatNumber(target)} °C` : ''];
+      const text = parts.filter(Boolean).join(' · ');
+      return { text: text || cap1(t('state.unknown')), active: mode === undefined ? undefined : mode !== 'off' };
+    }
+    case 'sensor':
+      return { text: measured(field(r, 'value'), unitOf(cap, s)), active: undefined };
+    case 'number':
+      return { text: measured(num(r, 'value'), unitOf(cap, s)), active: undefined };
+    case 'select':
+      return { text: str(r, 'option') ?? '–', active: undefined };
+    case 'binary_sensor': {
+      const on = bool(r, 'on');
+      const kind = ['door', 'window', 'motion', 'water'].includes(cap.display_type) ? cap.display_type : 'default';
+      if (on === undefined) return { text: cap1(t('state.unknown')), active: undefined };
+      return { text: cap1(t(`binary.${kind}.${on ? 'on' : 'off'}`)), active: on };
+    }
+    case 'event':
+      return { text: formatEvent(s, t) || t('events.none'), active: undefined };
+    case 'alarm': {
+      const mode = str(r, 'mode');
+      if (!mode) return { text: cap1(t('state.unknown')), active: undefined };
+      return { text: label(t, 'alarm_modes', mode), active: mode !== 'disarmed' };
+    }
+    case 'vacuum':
+      return { text: str(r, 'state') ?? '–', active: undefined };
+    case 'button':
+      return { text: t('commands.press'), active: undefined };
+    case 'camera':
+      return { text: t('tile.camera'), active: undefined };
+    default:
+      return { text: '–', active: undefined };
+  }
+}
+
+/** Why a capability is unavailable, in words ("" when it gives no reason). Plain text, never HTML. */
+export function unavailableReason(s: CapabilityState, t: Translate): string {
+  return s.availability_reason ? reasonText(s.availability_reason, t) : '';
+}
+
+/**
+ * The command a tap on the tile sends, or null when a tap opens the details
+ * instead (no simple action, unknown state, or not offered by the server).
+ * Locks are confirmed by the command path.
+ */
+export function primaryAction(cap: Capability, s: CapabilityState, isGroup = false): { name: string } | null {
+  const r = s.reported;
+  const offered = (name: string) => ((cap.commands ?? []).includes(name) ? { name } : null);
+  const onOffAction = (on: boolean | undefined) =>
+    on === true ? offered('turn_off') : on === false ? offered('turn_on') : offered('toggle');
+  if (isGroup) {
+    const count = num(r, 'on_count');
+    return onOffAction(count !== undefined ? count > 0 : bool(r, 'on'));
+  }
+  switch (cap.type) {
+    case 'switch':
+    case 'light':
+    case 'fan':
+    case 'media_player':
+      return onOffAction(bool(r, 'on'));
+    case 'lock': {
+      const locked = bool(r, 'locked');
+      return locked === true ? offered('unlock') : locked === false ? offered('lock') : null;
+    }
+    case 'cover': {
+      const p = num(r, 'position');
+      return p === undefined ? null : p > 0 ? offered('close') : offered('open');
+    }
+    case 'button':
+      return offered('press');
+    default:
+      return null;
+  }
+}
+
+/** The name on a tile: the device, plus the capability when the device has several. */
+export function tileName(b: { cap: Capability; device: { name: string; capabilities: unknown[] } }): string {
+  return b.device.capabilities.length > 1 && b.cap.name ? `${b.device.name} · ${b.cap.name}` : b.device.name;
+}
+
+/** No commands for this viewer: the widget is read-only or the capability is only visible. */
+export function isReadOnly(readOnly: boolean, cap: Capability): boolean {
+  return readOnly || cap.level !== 'control';
+}

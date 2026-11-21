@@ -2,6 +2,7 @@ package dashboards
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"smarthome/internal/devices"
@@ -72,17 +73,78 @@ type Widget struct {
 	ReadOnly     bool   `json:"read_only"`
 }
 
-// Generate builds the layout of a template dashboard from the devices the
-// viewer may see (devices.Registry.ListVisible): it can show nothing else.
-// Sections follow the area order (without area last), widgets the device
-// name; ReadOnly is set below control level. Templates without device
-// content (and unknown ones) yield no sections.
-func Generate(template string, visible []devices.DeviceView, ff FormFactor) Layout {
-	out := Layout{Sections: []Section{}}
+// tileSize is a widget size per form factor.
+type tileSize struct{ phone, tablet, desktop Size }
+
+func (t tileSize) of(ff FormFactor) Size {
+	switch ff {
+	case FFPhone:
+		return t.phone
+	case FFTablet:
+		return t.tablet
+	}
+	return t.desktop
+}
+
+func same(w, h int) tileSize { s := Size{W: w, H: h}; return tileSize{s, s, s} }
+
+// generated pairs a widget type with its size per form factor.
+type generated struct {
+	typ  string
+	size tileSize
+}
+
+var (
+	genGroup  = generated{"group", same(2, 1)}
+	genTile   = generated{"tile", same(2, 1)}
+	genLight  = generated{"light", tileSize{Size{2, 1}, Size{2, 1}, Size{3, 1}}}
+	genClimat = generated{"climate", same(4, 2)}
+	genValue  = generated{"value", tileSize{Size{1, 1}, Size{2, 1}, Size{2, 1}}}
+	genLock   = generated{"lock", same(2, 1)}
+	genCamera = generated{"camera", tileSize{Size{4, 2}, Size{4, 3}, Size{6, 3}}}
+	genMedia  = generated{"media", same(4, 2)}
+)
+
+// generatedFor chooses the widget of a capability in a template dashboard.
+func generatedFor(template string, d devices.DeviceView, c devices.CapabilityView) generated {
+	if d.IsGroup {
+		if template == TemplateLighting {
+			return generated{"group", genLight.size}
+		}
+		return genGroup
+	}
+	switch c.DisplayType {
+	case "light":
+		return genLight
+	case "climate":
+		return genClimat
+	case "temperature", "humidity", "air_quality":
+		return genValue
+	case "lock":
+		return genLock
+	case "camera":
+		return genCamera
+	case "media_player":
+		return genMedia
+	}
+	return genTile // alarm, door, window, motion, water, fan, heating
+}
+
+// Generate builds the layout of a template dashboard for ff from the
+// devices the viewer may see (devices.Registry.ListVisible): it can show
+// nothing else. Sections follow the area order (without area last), widgets
+// the device name; ReadOnly is set below control level. Every widget has its
+// size for ff and is placed (Place), so the result fits the grid of ff
+// without gaps beyond what the sizes force. Templates without device content
+// (and unknown ones) yield no sections.
+func Generate(template string, visible []devices.DeviceView, ff FormFactor) LayoutV2 {
+	cols := Columns(ff)
+	out := LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}
 	if template == TemplateHealth {
-		out.Sections = append(out.Sections, Section{Compact: ff == FFPhone, Widgets: []Widget{
-			{Kind: WidgetHealthSummary}, {Kind: WidgetHealthList}}})
-		return out
+		out.Sections = append(out.Sections, SectionV2{ID: "s1", Widgets: []WidgetV2{
+			{ID: "w1", Type: "health_summary", W: cols, H: 1},
+			{ID: "w2", Type: "health_list", W: cols, H: 4}}})
+		return Place(out, cols)
 	}
 	tpl, ok := LookupTemplate(template)
 	if !ok || !tpl.Available {
@@ -130,56 +192,105 @@ func Generate(template string, visible []devices.DeviceView, ff FormFactor) Layo
 		}
 		return a.cap.ID < b.cap.ID
 	})
+	n := 0
 	for _, e := range entries {
 		areaID, title := "", ""
 		if e.dev.Area != nil {
 			areaID, title = e.dev.Area.ID, e.dev.Area.Name
 		}
-		if n := len(out.Sections); n == 0 || out.Sections[n-1].AreaID != areaID {
-			out.Sections = append(out.Sections, Section{Title: title, AreaID: areaID, Compact: ff == FFPhone, Widgets: []Widget{}})
+		if k := len(out.Sections); k == 0 || out.Sections[k-1].AreaID != areaID {
+			out.Sections = append(out.Sections, SectionV2{ID: "s" + strconv.Itoa(k+1), Title: title, AreaID: areaID, Widgets: []WidgetV2{}})
 		}
-		kind := WidgetCapability
-		if e.dev.IsGroup {
-			kind = WidgetGroup
-		}
+		g := generatedFor(template, e.dev, e.cap)
+		sz := g.size.of(ff)
+		n++
 		s := &out.Sections[len(out.Sections)-1]
-		s.Widgets = append(s.Widgets, Widget{Kind: kind, CapabilityID: e.cap.ID, ReadOnly: e.cap.Level < policy.LevelControl})
+		s.Widgets = append(s.Widgets, WidgetV2{ID: "w" + strconv.Itoa(n), Type: g.typ, W: min(sz.W, cols), H: sz.H,
+			CapabilityID: e.cap.ID, ReadOnly: e.cap.Level < policy.LevelControl})
 	}
-	return out
+	return Place(out, cols)
 }
 
 // restrictToVisible returns a stored layout as the viewer may see it:
-// widgets that point at capabilities or devices outside visible are
-// dropped and ReadOnly follows the viewer's level. Widgets without
-// capability and device stay.
-func restrictToVisible(l Layout, visible []devices.DeviceView, ff FormFactor) Layout {
+// widgets whose references (capability, device, and the area of an area
+// widget) are outside what the viewer sees are dropped, areas the viewer
+// cannot see are cleared from sections (with their title) and widgets,
+// sections left empty by this are dropped, so are widgets
+// missing the reference their type is bound to, and ReadOnly follows the
+// viewer's level on the capability. Areas are visible when they hold a
+// visible device or are listed in extraAreas (administrators: every area,
+// so that what they read and save back loses nothing). Widgets of types bound to nothing stay.
+func restrictToVisible(l LayoutV2, visible []devices.DeviceView, cat WidgetCatalog, extraAreas ...string) LayoutV2 {
 	levels := map[string]policy.Level{}
 	devs := map[string]bool{}
+	areas := map[string]bool{}
 	for _, d := range visible {
-		devs[d.ID] = true
 		for _, c := range d.Capabilities {
-			levels[c.ID] = c.Level
+			if c.Level >= policy.LevelView {
+				levels[c.ID] = c.Level
+				devs[d.ID] = true
+				if d.Area != nil {
+					areas[d.Area.ID] = true
+				}
+			}
 		}
 	}
-	out := Layout{Sections: make([]Section, 0, len(l.Sections))}
+	for _, a := range extraAreas {
+		areas[a] = true
+	}
+	out := l
+	out.Sections = make([]SectionV2, 0, len(l.Sections))
 	for _, s := range l.Sections {
 		ns := s
-		ns.Compact = ff == FFPhone
-		ns.Widgets = make([]Widget, 0, len(s.Widgets))
+		if ns.AreaID != "" && !areas[ns.AreaID] {
+			ns.AreaID, ns.Title = "", "" // the area (and its name) is not the viewer's to know
+		}
+		ns.Widgets = make([]WidgetV2, 0, len(s.Widgets))
 		for _, w := range s.Widgets {
+			w.ReadOnly = false
+			binding := BindNone
+			if spec, ok := cat.Lookup(w.Type); ok {
+				binding = spec.Binding
+			}
+			if !bindingSatisfied(w, binding) {
+				continue
+			}
 			if w.DeviceID != "" && !devs[w.DeviceID] {
 				continue
 			}
 			if w.CapabilityID != "" {
 				lvl, ok := levels[w.CapabilityID]
-				if !ok || lvl < policy.LevelView {
+				if !ok {
 					continue
 				}
 				w.ReadOnly = lvl < policy.LevelControl
 			}
+			if binding == BindArea && !areas[w.AreaID] {
+				continue
+			}
+			if w.AreaID != "" && !areas[w.AreaID] {
+				w.AreaID = ""
+			}
 			ns.Widgets = append(ns.Widgets, w)
+		}
+		if len(ns.Widgets) == 0 && len(s.Widgets) > 0 {
+			continue // everything in it is hidden from the viewer
 		}
 		out.Sections = append(out.Sections, ns)
 	}
 	return out
+}
+
+func bindingSatisfied(w WidgetV2, binding string) bool {
+	switch binding {
+	case BindCapability:
+		return w.CapabilityID != ""
+	case BindDevice:
+		return w.DeviceID != ""
+	case BindGroup:
+		return w.DeviceID != "" || w.CapabilityID != ""
+	case BindArea:
+		return w.AreaID != ""
+	}
+	return true
 }

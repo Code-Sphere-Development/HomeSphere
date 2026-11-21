@@ -30,6 +30,7 @@ async function connect(h: Partial<Handler>, welcome: Record<string, unknown> = {
     command: h.command ?? (async () => {}),
     action: h.action ?? (async () => undefined),
     snapshot: h.snapshot,
+    stream: h.stream,
     configChanged: h.configChanged ?? (async () => {}),
   };
   done = runSession("sim", core.socket, handler, ac.signal);
@@ -166,6 +167,39 @@ describe("session", () => {
     size = 4 * 1024 * 1024 + 1;
     core.send({ snapshotRequest: { requestId: "s2" } });
     expect((await core.next()).snapshotResult).toEqual({ requestId: "s2", errorCode: "snapshot_too_large" });
+  });
+
+  it("stream", async () => {
+    const expiresAt = new Date("2026-11-21T12:00:00Z");
+    let withExpiry = true;
+    await connect({
+      async stream(_ctx, extCapId) {
+        if (extCapId === "none") throw new PluginError("no_stream", "no stream");
+        return { url: `rtsp://cam/${extCapId}`, kind: "rtsp", expiresAt: withExpiry ? expiresAt : undefined };
+      },
+    });
+    await core.next();
+    core.send({ streamRequest: { requestId: "v1", externalCapabilityId: "c1" } });
+    expect((await core.next()).streamResult).toEqual({
+      requestId: "v1",
+      url: "rtsp://cam/c1",
+      kind: "rtsp",
+      expiresAt: "2026-11-21T12:00:00Z",
+    });
+    core.send({ streamRequest: { requestId: "v2", externalCapabilityId: "none" } });
+    expect((await core.next()).streamResult).toEqual({ requestId: "v2", errorCode: "no_stream" });
+    expect((await core.next()).log.level).toBe("warn");
+    withExpiry = false;
+    core.send({ streamRequest: { requestId: "v3", externalCapabilityId: "c1" } });
+    expect((await core.next()).streamResult).toEqual({ requestId: "v3", url: "rtsp://cam/c1", kind: "rtsp" });
+  });
+
+  it("stream without a handler method is unsupported", async () => {
+    await connect({});
+    await core.next();
+    core.send({ streamRequest: { requestId: "v0", externalCapabilityId: "c1" } });
+    expect((await core.next()).streamResult).toEqual({ requestId: "v0", errorCode: "unsupported" });
+    expect((await core.next()).log.level).toBe("warn");
   });
 
   it("config changed", async () => {

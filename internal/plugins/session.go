@@ -9,9 +9,11 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -400,6 +402,8 @@ func (h *Host) handle(ctx context.Context, p *plugin, sess *session, m *pluginpb
 		sess.deliver(msg.ActionResult.GetRequestId(), m)
 	case *pluginpb.PluginMessage_SnapshotResult:
 		sess.deliver(msg.SnapshotResult.GetRequestId(), m)
+	case *pluginpb.PluginMessage_StreamResult:
+		sess.deliver(msg.StreamResult.GetRequestId(), m)
 	case *pluginpb.PluginMessage_Log:
 		h.pluginLog(id, msg.Log)
 	case *pluginpb.PluginMessage_Ready:
@@ -622,6 +626,77 @@ func (h *Host) Snapshot(ctx context.Context, pluginID, extCapID string) ([]byte,
 		return nil, "", fmt.Errorf("%w: plugin %s: snapshot of %d bytes", ErrInvalidReply, pluginID, len(r.GetImage()))
 	}
 	return r.GetImage(), r.GetContentType(), nil
+}
+
+// Stream kinds a plugin may report.
+const (
+	StreamRTSP       = "rtsp"
+	StreamHLS        = "hls"
+	StreamMJPEG      = "mjpeg"
+	StreamWebRTCWHEP = "webrtc-whep"
+)
+
+// StreamSource is where the core pulls the live video of a camera from. The
+// URL may carry credentials or tokens: it stays inside the core and is never
+// sent to a browser.
+type StreamSource struct {
+	URL       string
+	Kind      string
+	ExpiresAt time.Time // zero: no expiry
+}
+
+// StreamSource asks the plugin that provides the camera capability capID for
+// its live video source. Rights are checked by the caller. A plugin without
+// live video answers with a *PluginError with code "unsupported"; a URL
+// whose scheme does not fit the kind is ErrInvalidReply.
+func (h *Host) StreamSource(ctx context.Context, capID string) (StreamSource, error) {
+	pluginID, extCapID, err := h.reg.CameraSource(ctx, capID)
+	if err != nil {
+		return StreamSource{}, err
+	}
+	res, err := h.request(ctx, pluginID, func(id string) *pluginpb.CoreMessage {
+		return &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_StreamRequest{StreamRequest: &pluginpb.StreamRequest{
+			RequestId: id, ExternalCapabilityId: extCapID}}}
+	})
+	if err != nil {
+		return StreamSource{}, err
+	}
+	r := res.GetStreamResult()
+	if r == nil {
+		return StreamSource{}, fmt.Errorf("%w: plugin %s answered a stream request with %T", ErrInvalidReply, pluginID, res.GetMsg())
+	}
+	if r.GetErrorCode() != "" {
+		return StreamSource{}, replyError(pluginID, r.GetErrorCode(), "")
+	}
+	src := StreamSource{URL: r.GetUrl(), Kind: r.GetKind()}
+	if r.GetExpiresAt() != nil {
+		src.ExpiresAt = r.GetExpiresAt().AsTime()
+	}
+	if err := validateStreamSource(src); err != nil {
+		return StreamSource{}, fmt.Errorf("%w: plugin %s: %v", ErrInvalidReply, pluginID, err)
+	}
+	return src, nil
+}
+
+// validateStreamSource checks that the kind is known and the URL has the
+// scheme that fits it: rtsp:// for rtsp, http(s):// for hls, mjpeg and
+// webrtc-whep. Hosts are not restricted (plugins are trusted with the
+// network), but the URL needs one.
+func validateStreamSource(s StreamSource) error {
+	var schemes []string
+	switch s.Kind {
+	case StreamRTSP:
+		schemes = []string{"rtsp"}
+	case StreamHLS, StreamMJPEG, StreamWebRTCWHEP:
+		schemes = []string{"http", "https"}
+	default:
+		return fmt.Errorf("unknown stream kind %q", s.Kind)
+	}
+	u, err := url.Parse(s.URL)
+	if err != nil || u.Host == "" || !slices.Contains(schemes, strings.ToLower(u.Scheme)) {
+		return fmt.Errorf("stream URL does not fit kind %s (want %s://)", s.Kind, strings.Join(schemes, "|"))
+	}
+	return nil
 }
 
 // notifyConfig sends ConfigChanged to the plugin's session, if connected.

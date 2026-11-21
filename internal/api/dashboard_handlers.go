@@ -54,11 +54,20 @@ func viewAccess(list []dashboards.AccessEntry) []accessEntryView {
 }
 
 func (s *server) dashboardError(w http.ResponseWriter, r *http.Request, err error) {
+	var le *dashboards.LayoutError
 	switch {
+	case errors.As(err, &le):
+		status := http.StatusBadRequest
+		if le.Code == dashboards.CodeTooLarge {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeError(w, status, le.Code, le.Message)
 	case errors.Is(err, dashboards.ErrNotFound):
 		notFound(w, r)
 	case errors.Is(err, dashboards.ErrInvalid):
 		invalidInput(w, "invalid dashboard data")
+	case errors.Is(err, dashboards.ErrLayoutConflict):
+		writeError(w, http.StatusConflict, "layout_conflict", "the layout was changed meanwhile; reload it")
 	case errors.Is(err, dashboards.ErrConflict):
 		writeError(w, http.StatusConflict, CodeConflict, "slug or template already in use")
 	default:
@@ -100,12 +109,14 @@ func viewNavigation(n dashboards.Navigation) navigationView {
 func (s *server) listDashboards(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	a := authFrom(ctx)
-	nav, err := s.deps.Dashboards.Navigation(ctx, a.actor.Subject, currentClientID(a))
+	// List first: a dashboard deleted before the navigation is read is then
+	// skipped below instead of shown as an empty entry.
+	all, err := s.deps.Dashboards.List(ctx)
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
-	all, err := s.deps.Dashboards.List(ctx)
+	nav, err := s.deps.Dashboards.Navigation(ctx, a.actor.Subject, currentClientID(a))
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -122,7 +133,11 @@ func (s *server) listDashboards(w http.ResponseWriter, r *http.Request) {
 		Dashboards []item `json:"dashboards"`
 	}{Dashboards: make([]item, 0, len(nav.Items))}
 	for _, it := range nav.Items {
-		out.Dashboards = append(out.Dashboards, item{viewDashboard(byID[it.DashboardID]), it.Visible})
+		d, ok := byID[it.DashboardID]
+		if !ok {
+			continue // created after List
+		}
+		out.Dashboards = append(out.Dashboards, item{viewDashboard(d), it.Visible})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -166,15 +181,36 @@ func (s *server) getDashboard(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	layout, err := s.deps.Dashboards.LayoutFor(ctx, d, visible, ff)
+	var allAreas []string
+	// Admins edit what they read: keep every area. Never for a token with
+	// target restrictions: area ids and titles outside its scope must not be
+	// revealed.
+	if actor := ActorFrom(ctx); actor.Subject.IsAdmin && (actor.Scope == nil || len(actor.Scope.Targets) == 0) {
+		areas, err := s.deps.Devices.ListAreas(ctx)
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		for _, a := range areas {
+			allAreas = append(allAreas, a.ID)
+		}
+	}
+	view, err := s.deps.Dashboards.LayoutFor(ctx, d, visible, ff, allAreas...)
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
+	var from *string
+	if view.InheritedFrom != "" {
+		f := string(view.InheritedFrom)
+		from = &f
+	}
 	writeJSON(w, http.StatusOK, struct {
-		Dashboard dashboardView     `json:"dashboard"`
-		Layout    dashboards.Layout `json:"layout"`
-	}{viewDashboard(d), layout})
+		Dashboard     dashboardView       `json:"dashboard"`
+		Layout        dashboards.LayoutV2 `json:"layout"`
+		Revision      int                 `json:"revision"`
+		InheritedFrom *string             `json:"inherited_from"`
+	}{viewDashboard(d), view.Layout, view.Revision, from})
 }
 
 // ownClient checks a client_id of a request: "" is allowed (the user's own
@@ -310,13 +346,13 @@ func (s *server) adminListDashboards(w http.ResponseWriter, r *http.Request) {
 	out := struct {
 		Dashboards []item `json:"dashboards"`
 	}{Dashboards: make([]item, 0, len(list))}
+	access, err := s.deps.Dashboards.AccessAll(ctx, dashboards.KindDashboard)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	for _, d := range list { // standard order
-		acc, err := s.deps.Dashboards.Access(ctx, dashboards.KindDashboard, d.ID)
-		if err != nil {
-			internalError(w, r, err)
-			return
-		}
-		out.Dashboards = append(out.Dashboards, item{viewDashboard(d), viewAccess(acc)})
+		out.Dashboards = append(out.Dashboards, item{viewDashboard(d), viewAccess(access[d.ID])})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -414,4 +450,82 @@ func (s *server) adminPutDashboardAccess(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, struct {
 		Access []accessEntryView `json:"access"`
 	}{viewAccess(entries)})
+}
+
+// layoutTarget reads {id} and {form_factor} of a layout route.
+func (s *server) layoutTarget(w http.ResponseWriter, r *http.Request) (dashboards.Dashboard, dashboards.FormFactor, bool) {
+	ff, ok := dashboards.ParseFormFactor(chi.URLParam(r, "form_factor"))
+	if !ok {
+		invalidInput(w, "invalid form_factor")
+		return dashboards.Dashboard{}, "", false
+	}
+	d, err := s.deps.Dashboards.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return dashboards.Dashboard{}, "", false
+	}
+	return d, ff, true
+}
+
+// adminPutDashboardLayout stores the layout of one form factor if the
+// caller's revision is current (409 layout_conflict otherwise).
+func (s *server) adminPutDashboardLayout(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Revision int                 `json:"revision"`
+		Layout   dashboards.LayoutV2 `json:"layout"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	d, ff, ok := s.layoutTarget(w, r)
+	if !ok {
+		return
+	}
+	rev, err := s.deps.Dashboards.SetLayout(r.Context(), d.ID, ff, req.Revision, req.Layout, dashboards.NewRegistryRefs(s.deps.Devices))
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	widgets := 0
+	for _, sec := range req.Layout.Sections {
+		widgets += len(sec.Widgets)
+	}
+	s.recordAdmin(r, "dashboard.layout.put", "dashboard", d.ID, d.Title,
+		map[string]any{"form_factor": ff, "revision": rev, "sections": len(req.Layout.Sections), "widgets": widgets})
+	writeJSON(w, http.StatusOK, struct {
+		Revision int `json:"revision"`
+	}{rev})
+}
+
+func (s *server) adminDeleteDashboardLayout(w http.ResponseWriter, r *http.Request) {
+	d, ff, ok := s.layoutTarget(w, r)
+	if !ok {
+		return
+	}
+	if err := s.deps.Dashboards.DeleteLayout(r.Context(), d.ID, ff); err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "dashboard.layout.delete", "dashboard", d.ID, d.Title, map[string]any{"form_factor": ff})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// adminConvertDashboard turns a standard dashboard into an own one.
+func (s *server) adminConvertDashboard(w http.ResponseWriter, r *http.Request) {
+	before, err := s.deps.Dashboards.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	visible, ok := s.visibleDevices(w, r)
+	if !ok {
+		return
+	}
+	d, err := s.deps.Dashboards.Convert(r.Context(), before.ID, visible)
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "dashboard.convert", "dashboard", d.ID, d.Title, map[string]any{"template": before.Template})
+	writeJSON(w, http.StatusOK, viewDashboard(d))
 }

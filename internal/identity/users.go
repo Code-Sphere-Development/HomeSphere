@@ -35,6 +35,7 @@ const (
 // User is an account. Hashes are never exposed.
 type User struct {
 	ID, Username, DisplayName, Kind, Locale string
+	Theme                                   string // "" = not set (inherits ThemeAuto)
 	IsAdmin, Disabled                       bool
 	RoleIDs                                 []string
 	CreatedAt                               time.Time
@@ -93,7 +94,7 @@ func b2i(b bool) int {
 	return 0
 }
 
-const userCols = `id, username, display_name, kind, locale, is_admin, disabled, created_at`
+const userCols = `id, username, display_name, kind, locale, COALESCE(theme, ''), is_admin, disabled, created_at`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -101,7 +102,7 @@ func scanUser(r rowScanner) (User, error) {
 	var u User
 	var admin, disabled int
 	var created string
-	if err := r.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Kind, &u.Locale, &admin, &disabled, &created); err != nil {
+	if err := r.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Kind, &u.Locale, &u.Theme, &admin, &disabled, &created); err != nil {
 		return User{}, err
 	}
 	u.IsAdmin, u.Disabled = admin != 0, disabled != 0

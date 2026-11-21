@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -21,6 +22,8 @@ var (
 	ErrNotFound = errors.New("dashboards: not found")
 	ErrInvalid  = errors.New("dashboards: invalid")
 	ErrConflict = errors.New("dashboards: conflict")
+	// ErrLayoutConflict: the layout was changed since the caller read it.
+	ErrLayoutConflict = errors.New("dashboards: layout revision is stale")
 )
 
 const (
@@ -70,12 +73,17 @@ type TemplateInfo struct {
 
 // Service stores dashboards, layouts, access lists and navigation settings.
 type Service struct {
-	db  *store.DB
-	now func() time.Time
+	db      *store.DB
+	now     func() time.Time
+	catalog WidgetCatalog
 }
 
-// New returns a Service on db.
-func New(db *store.DB) *Service { return &Service{db: db, now: time.Now} }
+// New returns a Service on db that knows the built-in widget types.
+func New(db *store.DB) *Service { return &Service{db: db, now: time.Now, catalog: BuiltinCatalog()} }
+
+// SetCatalog replaces the registered widget types (built-in ones plus those
+// of installed packages). Call before serving.
+func (s *Service) SetCatalog(c WidgetCatalog) { s.catalog = c }
 
 var umlauts = strings.NewReplacer("ä", "ae", "ö", "oe", "ü", "ue", "ß", "ss", "Ä", "ae", "Ö", "oe", "Ü", "ue")
 
@@ -388,71 +396,239 @@ func (s *Service) Templates(ctx context.Context) ([]TemplateInfo, error) {
 
 // Layouts.
 
+// StoredLayout is a stored layout as read for one form factor.
+type StoredLayout struct {
+	Layout LayoutV2
+	// From is the form factor the layout is stored for (the requested one or
+	// the one it falls back to along FallbackOrder).
+	From FormFactor
+	// Revision is the revision of the layout stored for exactly the requested
+	// form factor, 0 if there is none (inherited) or it predates revisions.
+	Revision int
+}
+
+// LayoutView is what a viewer gets: the layout, the revision of the own
+// layout for the requested form factor and the form factor an inherited
+// layout comes from ("" if the layout is the own one or generated).
+type LayoutView struct {
+	Layout        LayoutV2
+	Revision      int
+	InheritedFrom FormFactor
+}
+
+// ParseLayout reads a stored layout of version 1 or 2 as version 2.
+func ParseLayout(raw string) (LayoutV2, error) { return ConvertV1(json.RawMessage(raw)) }
+
 // StoredLayout returns the stored layout for ff, falling back along
-// FallbackOrder; ok is false if the dashboard has none for any form factor.
-func (s *Service) StoredLayout(ctx context.Context, dashboardID string, ff FormFactor) (Layout, bool, error) {
+// FallbackOrder, as version 2 with all widgets placed on the grid of the
+// form factor it is stored for; ok is false if the dashboard has none for
+// any form factor.
+func (s *Service) StoredLayout(ctx context.Context, dashboardID string, ff FormFactor) (StoredLayout, bool, error) {
 	for _, f := range FallbackOrder(ff) {
 		var raw string
-		err := s.db.QueryRowContext(ctx, `SELECT layout_json FROM dashboard_layouts WHERE dashboard_id = ? AND form_factor = ?`,
-			dashboardID, string(f)).Scan(&raw)
+		var rev int
+		err := s.db.QueryRowContext(ctx, `SELECT layout_json, revision FROM dashboard_layouts WHERE dashboard_id = ? AND form_factor = ?`,
+			dashboardID, string(f)).Scan(&raw, &rev)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
-			return Layout{}, false, err
+			return StoredLayout{}, false, err
 		}
-		var l Layout
-		if err := json.Unmarshal([]byte(raw), &l); err != nil {
-			return Layout{}, false, err
+		l, err := ParseLayout(raw)
+		if err != nil {
+			return StoredLayout{}, false, fmt.Errorf("dashboards: layout %s/%s: %w", dashboardID, f, err)
 		}
-		if l.Sections == nil {
-			l.Sections = []Section{}
+		out := StoredLayout{Layout: Place(l, Columns(f)), From: f}
+		if f == ff {
+			out.Revision = rev
 		}
-		return l, true, nil
+		return out, true, nil
 	}
-	return Layout{}, false, nil
+	return StoredLayout{}, false, nil
 }
 
-// SetLayout stores the layout of an own dashboard for one form factor (the
-// editor that calls this comes later).
-func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFactor, l Layout) error {
-	if _, ok := ParseFormFactor(string(ff)); !ok {
-		return ErrInvalid
+// SetLayout stores the layout of an own dashboard for one form factor if
+// revision is the current revision of that layout (0 if there is none) and
+// returns the new revision. A stale revision gives ErrLayoutConflict, a
+// template dashboard (code template_dashboard) or a layout that fails
+// Validate (a *LayoutError) gives ErrInvalid, a missing dashboard ErrNotFound. The viewer-only ReadOnly flag
+// is not stored. A widget of an unknown foreign type (removed package,
+// disabled plugin) is accepted only unchanged from the stored layout.
+func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFactor, revision int, l LayoutV2, refs RefChecker) (int, error) {
+	if _, ok := ParseFormFactor(string(ff)); !ok || revision < 0 {
+		return 0, ErrInvalid
+	}
+	d, err := s.Get(ctx, dashboardID)
+	if err != nil {
+		return 0, err
+	}
+	if d.Template != "" {
+		return 0, layoutErr(CodeTemplateReadOnly, "a standard dashboard has no own layout; convert it first")
+	}
+	l.Version = LayoutVersion
+	if l.Sections == nil {
+		l.Sections = []SectionV2{}
+	}
+	for i := range l.Sections {
+		ws := append([]WidgetV2(nil), l.Sections[i].Widgets...)
+		for j := range ws {
+			ws[j].ReadOnly = false
+		}
+		l.Sections[i].Widgets = ws
+	}
+	// Widgets of a foreign type that is gone meanwhile may stay as they
+	// are (they are compared with the layout the editor started from).
+	var stored map[string]WidgetV2
+	if st, ok, err := s.StoredLayout(ctx, dashboardID, ff); err != nil {
+		return 0, err
+	} else if ok {
+		stored = map[string]WidgetV2{}
+		for _, sec := range st.Layout.Sections {
+			for _, w := range sec.Widgets {
+				stored[w.ID] = w
+			}
+		}
+	}
+	if err := validate(ctx, l, Columns(ff), s.catalog, refs, stored); err != nil {
+		return 0, err
 	}
 	raw, err := json.Marshal(l)
 	if err != nil {
+		return 0, err
+	}
+	next := revision + 1
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE dashboard_layouts SET layout_json = ?, revision = ? WHERE dashboard_id = ? AND form_factor = ? AND revision = ?`,
+			string(raw), next, dashboardID, string(ff), revision)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			return nil
+		}
+		if revision != 0 {
+			return ErrLayoutConflict
+		}
+		// A layout deleted earlier leaves its last revision behind.
+		var floor int
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(revision),0) FROM dashboard_layout_floor WHERE dashboard_id = ? AND form_factor = ?`,
+			dashboardID, string(ff)).Scan(&floor); err != nil {
+			return err
+		}
+		next = floor + 1
+		res, err = tx.ExecContext(ctx, `INSERT INTO dashboard_layouts(dashboard_id, form_factor, layout_json, revision) VALUES (?,?,?,?)
+			ON CONFLICT(dashboard_id, form_factor) DO NOTHING`, dashboardID, string(ff), string(raw), next)
+		if err != nil {
+			if strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+				return ErrNotFound
+			}
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrLayoutConflict // someone stored a layout meanwhile
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return next, nil
+}
+
+// DeleteLayout removes the own layout of a dashboard for ff (it inherits
+// again). Without one it does nothing; a missing dashboard is ErrNotFound.
+func (s *Service) DeleteLayout(ctx context.Context, dashboardID string, ff FormFactor) error {
+	if _, ok := ParseFormFactor(string(ff)); !ok {
+		return ErrInvalid
+	}
+	if _, err := s.Get(ctx, dashboardID); err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO dashboard_layouts(dashboard_id, form_factor, layout_json) VALUES (?,?,?)
-		ON CONFLICT(dashboard_id, form_factor) DO UPDATE SET layout_json = excluded.layout_json`, dashboardID, string(ff), string(raw))
-	if err != nil && strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
-		return ErrNotFound
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO dashboard_layout_floor(dashboard_id, form_factor, revision)
+			SELECT dashboard_id, form_factor, revision FROM dashboard_layouts WHERE dashboard_id = ? AND form_factor = ?
+			ON CONFLICT(dashboard_id, form_factor) DO UPDATE SET revision = MAX(revision, excluded.revision)`,
+			dashboardID, string(ff)); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM dashboard_layouts WHERE dashboard_id = ? AND form_factor = ?`, dashboardID, string(ff))
+		return err
+	})
+}
+
+// Convert turns a standard dashboard into an own one: the layouts generated
+// from visible (the devices of the converting admin) for all three form
+// factors are stored and the template link is cleared, so the template is
+// offered again. ErrInvalid for a dashboard that is not a template one.
+func (s *Service) Convert(ctx context.Context, dashboardID string, visible []devices.DeviceView) (Dashboard, error) {
+	d, err := s.Get(ctx, dashboardID)
+	if err != nil {
+		return Dashboard{}, err
 	}
-	return err
+	if d.Template == "" {
+		return Dashboard{}, ErrInvalid
+	}
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE dashboards SET template = NULL WHERE id = ? AND template IS NOT NULL`, dashboardID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrConflict // converted meanwhile
+		}
+		for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
+			l := Generate(d.Template, visible, ff)
+			raw, err := json.Marshal(l)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO dashboard_layouts(dashboard_id, form_factor, layout_json, revision) VALUES (?,?,?,1)
+				ON CONFLICT(dashboard_id, form_factor) DO UPDATE SET layout_json = excluded.layout_json, revision = revision + 1`,
+				dashboardID, string(ff), string(raw)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Dashboard{}, err
+	}
+	return s.Get(ctx, dashboardID)
 }
 
 // LayoutFor returns what the viewer sees on the dashboard for ff. Template
 // dashboards are generated from visible; own dashboards use their stored
-// layout (restricted to what the viewer may see) or, without one, a single
-// placeholder widget ("Editor folgt").
-func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.DeviceView, ff FormFactor) (Layout, error) {
+// layout (own or inherited, restricted to what the viewer may see) or,
+// without one, an empty layout. extraAreas are area ids treated as visible
+// besides those of visible devices (administrators pass all areas).
+func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.DeviceView, ff FormFactor, extraAreas ...string) (LayoutView, error) {
 	if d.Template != "" {
-		return Generate(d.Template, visible, ff), nil
+		l := Generate(d.Template, visible, ff)
+		return LayoutView{Layout: l}, nil
 	}
-	l, ok, err := s.StoredLayout(ctx, d.ID, ff)
+	st, ok, err := s.StoredLayout(ctx, d.ID, ff)
 	if err != nil {
-		return Layout{}, err
+		return LayoutView{}, err
 	}
 	if !ok {
-		return Layout{Sections: []Section{{Compact: ff == FFPhone, Widgets: []Widget{{Kind: WidgetPlaceholder, ReadOnly: true}}}}}, nil
+		return LayoutView{Layout: LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}}, nil
 	}
-	return restrictToVisible(l, visible, ff), nil
+	v := LayoutView{Layout: restrictToVisible(st.Layout, visible, s.catalog, extraAreas...), Revision: st.Revision}
+	if st.From != ff {
+		v.InheritedFrom = st.From
+	}
+	return v, nil
 }
 
 // HandleDeviceMerged points device references of stored layouts at the
-// surviving device (register with devices.Registry.OnDeviceMerged).
+// surviving device (register with devices.Registry.OnDeviceMerged). A stored
+// layout that cannot be read is left alone and reported in the returned
+// error; the others are still updated. Rewritten layouts get a new revision
+// so open editors see a conflict, and are stored as version 2.
 func (s *Service) HandleDeviceMerged(ctx context.Context, fromID, intoID string) error {
-	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+	var bad []error
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT dashboard_id, form_factor, layout_json FROM dashboard_layouts WHERE instr(layout_json, ?) > 0`, fromID)
 		if err != nil {
 			return err
@@ -465,8 +641,9 @@ func (s *Service) HandleDeviceMerged(ctx context.Context, fromID, intoID string)
 				rows.Close()
 				return err
 			}
-			var l Layout
-			if err := json.Unmarshal([]byte(raw), &l); err != nil {
+			l, err := ParseLayout(raw)
+			if err != nil {
+				bad = append(bad, fmt.Errorf("layout %s/%s: %w", id, ff, err))
 				continue
 			}
 			changed := false
@@ -492,11 +669,15 @@ func (s *Service) HandleDeviceMerged(ctx context.Context, fromID, intoID string)
 		}
 		rows.Close()
 		for _, u := range todo {
-			if _, err := tx.ExecContext(ctx, `UPDATE dashboard_layouts SET layout_json = ? WHERE dashboard_id = ? AND form_factor = ?`,
+			if _, err := tx.ExecContext(ctx, `UPDATE dashboard_layouts SET layout_json = ?, revision = revision + 1 WHERE dashboard_id = ? AND form_factor = ?`,
 				u.raw, u.id, u.ff); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return errors.Join(bad...)
 }

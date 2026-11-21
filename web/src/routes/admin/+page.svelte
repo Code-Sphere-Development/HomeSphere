@@ -22,7 +22,7 @@
     gap: 0.75rem;
   }
   a {
-    color: var(--text);
+    color: var(--color-text);
     font-weight: 600;
     text-decoration: none;
   }

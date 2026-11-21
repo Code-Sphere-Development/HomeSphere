@@ -8,7 +8,7 @@
 //
 // Order: the plugin sends Hello, the core answers Welcome; the plugin
 // reports its devices and states and sends Ready once it accepts commands.
-// The core sends commands, action and snapshot requests only after Ready.
+// The core sends commands, action, snapshot and stream requests only after Ready.
 // Every request carries a request_id that its result repeats.
 //
 // Limits: a message is at most 8 MiB; a snapshot image at most 4 MiB.

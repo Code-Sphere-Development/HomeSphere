@@ -1,0 +1,60 @@
+import type { Component } from 'svelte';
+import specs from '../builtin-specs.json';
+import type { Locale, WidgetProps } from '../contract';
+import { registry, specFromJSON, type BuiltinSpecJSON, type Registry } from '../registry';
+import Area from './Area.svelte';
+import Camera from './Camera.svelte';
+import Climate from './Climate.svelte';
+import Clock from './Clock.svelte';
+import Cover from './Cover.svelte';
+import Graph from './Graph.svelte';
+import Group from './Group.svelte';
+import HealthList from './HealthList.svelte';
+import HealthSummary from './HealthSummary.svelte';
+import Light from './Light.svelte';
+import Lock from './Lock.svelte';
+import Media from './Media.svelte';
+import Spacer from './Spacer.svelte';
+import Text from './Text.svelte';
+import Tile from './Tile.svelte';
+import Value from './Value.svelte';
+
+type Meta = { title: Record<Locale, string>; icon: string; component: Component<WidgetProps> };
+
+/**
+ * Title, icon and component of each built-in with a component. Sizes and
+ * bindings come only from builtin-specs.json (shared with the core); types
+ * listed there without an entry here are not registered.
+ */
+const builtins: Record<string, Meta> = {
+  tile: { title: { de: 'Kachel', en: 'Tile' }, icon: 'mdi:toggle-switch', component: Tile },
+  light: { title: { de: 'Licht', en: 'Light' }, icon: 'mdi:lightbulb', component: Light },
+  climate: { title: { de: 'Klima', en: 'Climate' }, icon: 'mdi:thermostat', component: Climate },
+  cover: { title: { de: 'Rollladen', en: 'Cover' }, icon: 'mdi:window-shutter', component: Cover },
+  lock: { title: { de: 'Schloss', en: 'Lock' }, icon: 'mdi:lock', component: Lock },
+  media: { title: { de: 'Medien', en: 'Media' }, icon: 'mdi:television-play', component: Media },
+  value: { title: { de: 'Messwert', en: 'Value' }, icon: 'mdi:numeric', component: Value },
+  graph: { title: { de: 'Verlauf', en: 'Graph' }, icon: 'mdi:chart-line', component: Graph },
+  area: { title: { de: 'Raum', en: 'Area' }, icon: 'mdi:door', component: Area },
+  camera: { title: { de: 'Kamera', en: 'Camera' }, icon: 'mdi:cctv', component: Camera },
+  group: { title: { de: 'Gruppe', en: 'Group' }, icon: 'mdi:lightbulb-group', component: Group },
+  health_summary: {
+    title: { de: 'Gesundheit (Übersicht)', en: 'Health (summary)' },
+    icon: 'mdi:heart-pulse',
+    component: HealthSummary
+  },
+  health_list: { title: { de: 'Gesundheit (Liste)', en: 'Health (list)' }, icon: 'mdi:heart-pulse', component: HealthList },
+  clock: { title: { de: 'Uhr', en: 'Clock' }, icon: 'mdi:clock-outline', component: Clock },
+  text: { title: { de: 'Text', en: 'Text' }, icon: 'mdi:format-text', component: Text },
+  spacer: { title: { de: 'Abstand', en: 'Spacer' }, icon: 'mdi:arrow-expand-horizontal', component: Spacer }
+};
+
+/** Registers every built-in that has a component (idempotent). */
+export function registerBuiltins(r: Registry = registry): void {
+  for (const j of specs as BuiltinSpecJSON[]) {
+    const m = builtins[j.type];
+    if (m) r.registerBuiltin(specFromJSON(j, m.title, m.icon), m.component);
+  }
+}
+
+registerBuiltins();

@@ -17,6 +17,6 @@
     align-items: center;
     justify-content: flex-end;
     font-size: 0.85rem;
-    color: var(--muted);
+    color: var(--color-text-muted);
   }
 </style>

@@ -135,7 +135,7 @@
     box-sizing: border-box;
   }
   .warn {
-    color: var(--warn);
+    color: var(--color-warn);
     margin: 0;
     font-size: 0.85rem;
   }

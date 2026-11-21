@@ -141,6 +141,12 @@ type Deps struct {
 	MQTT MQTTBroker
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
+	// Streams serves camera live video (GET /capabilities/{id}/stream;
+	// 503 stream_unavailable without it).
+	Streams StreamService
+	// Widgets serves the widget package endpoints (404 without it; GET
+	// /widgets then lists plugin widgets only).
+	Widgets WidgetStore
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
@@ -162,6 +168,9 @@ type server struct {
 	// wsBuffer: bus events buffered per WebSocket connection
 	// (wsEventBuffer; smaller in tests to force drops).
 	wsBuffer int
+	// streamRecheck: how often a camera stream re-checks the viewer's
+	// session or token and access (wsRecheck; shorter in tests).
+	streamRecheck time.Duration
 	// wsEventHook, if set (tests only), runs in a connection's run loop
 	// before each bus event is handled.
 	wsEventHook func(events.Event)
@@ -190,7 +199,8 @@ func NewServer(deps Deps) *Server {
 	if deps.NewTimer == nil {
 		deps.NewTimer = func(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }
 	}
-	s := &server{deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub(), wsSlow: wsSlowConsumer, wsBuffer: wsEventBuffer}
+	s := &server{deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub(), wsSlow: wsSlowConsumer, wsBuffer: wsEventBuffer,
+		streamRecheck: wsRecheck}
 	root := chi.NewRouter()
 	var insecure func(string)
 	if deps.Health != nil {
@@ -265,12 +275,16 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/areas", s.listAreas)
 		r.Post("/capabilities/{id}/command", s.command)
 		r.Get("/capabilities/{id}/snapshot", s.snapshot)
+		r.Get("/capabilities/{id}/stream", s.cameraStream)
 		r.Get("/capabilities/{id}/history", s.capabilityHistory)
 		r.Get("/plugins", s.listPluginUIs)
 		r.Get("/plugins/{id}/manifest-ui", s.manifestUI)
 		r.Post("/plugins/{id}/actions/{action}", s.pluginAction)
 		r.Get("/plugins/{id}/assets/*", s.pluginAsset)
 		r.Head("/plugins/{id}/assets/*", s.pluginAsset)
+		r.Get("/widgets", s.listForeignWidgets)
+		r.With(requireSession).Get("/widgets/{id}/assets/*", s.widgetAsset)
+		r.With(requireSession).Head("/widgets/{id}/assets/*", s.widgetAsset)
 		r.Get("/ws", s.serveWS)
 		r.Get("/health", s.getHealth)
 		// Dashboards: sessions and tokens may read what they may open.
@@ -334,6 +348,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Patch("/dashboards/{id}", s.adminPatchDashboard)
 	r.Delete("/dashboards/{id}", s.adminDeleteDashboard)
 	r.Put("/dashboards/{id}/access", s.adminPutDashboardAccess)
+	r.Put("/dashboards/{id}/layouts/{form_factor}", s.adminPutDashboardLayout)
+	r.Delete("/dashboards/{id}/layouts/{form_factor}", s.adminDeleteDashboardLayout)
+	r.Post("/dashboards/{id}/convert", s.adminConvertDashboard)
 	r.Get("/audit", s.adminListAudit)
 	r.Get("/settings", s.adminGetSettings)
 	r.Patch("/settings", s.adminPatchSettings)
@@ -351,6 +368,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	}
 	if s.deps.Hardware != nil {
 		s.hardwareRoutes(r)
+	}
+	if s.deps.Widgets != nil {
+		s.widgetRoutes(r)
 	}
 }
 
