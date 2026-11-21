@@ -229,3 +229,22 @@ func TestProxyStreamGone(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+// TestProxyLimitsModeRequests: more than MaxModeRequests mode requests
+// close the connection.
+func TestProxyLimitsModeRequests(t *testing.T) {
+	pe := newProxyEnv(t, 0, func(d *go2rtctest.Double) { d.Frames = nil })
+	c := pe.dial(t)
+	for range MaxModeRequests {
+		send(t, c, map[string]any{"type": "mjpeg"})
+		expect(t, c, websocket.MessageText, `{"type":"mjpeg"}`)
+	}
+	send(t, c, map[string]any{"type": "mjpeg"})
+	if _, _, err := read(t, c); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("close: %v", err)
+	}
+	pe.wait(t)
+	if got := pe.d.Received(); len(got) != MaxModeRequests {
+		t.Fatalf("go2rtc received %d", len(got))
+	}
+}

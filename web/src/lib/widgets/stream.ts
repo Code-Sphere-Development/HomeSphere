@@ -60,6 +60,8 @@ export function openStream(url: string, env: StreamEnv): StreamHandle {
   let sb: SourceBuffer | null = null;
   let mseType = '';
   const queue: ArrayBuffer[] = [];
+  /** Something was appended (the init segment is in the buffer). */
+  let appendedAny = false;
   // MJPEG state.
   let frameUrl = '';
 
@@ -126,8 +128,15 @@ export function openStream(url: string, env: StreamEnv): StreamHandle {
     if (video) bindVideo(video);
   }
 
+  // Live once the video really shows frames, not when bytes arrive.
+  const onPlaying = () => {
+    if (mode === 'mse' && !closed) setStatus('video');
+  };
+
   function bindVideo(v: HTMLVideoElement) {
     if (!msUrl) return;
+    v.addEventListener('loadeddata', onPlaying);
+    v.addEventListener('playing', onPlaying);
     v.muted = true;
     v.playsInline = true;
     v.autoplay = true;
@@ -153,6 +162,7 @@ export function openStream(url: string, env: StreamEnv): StreamHandle {
     if (next) {
       try {
         sb.appendBuffer(next);
+        appendedAny = true;
       } catch {
         fail();
       }
@@ -179,10 +189,13 @@ export function openStream(url: string, env: StreamEnv): StreamHandle {
   function frame(data: ArrayBuffer) {
     if (mode === 'mse') {
       queue.push(data);
-      // A buffer that cannot keep up: drop the oldest (live view).
-      if (queue.length > 60) queue.splice(0, queue.length - 60);
+      // A buffer that cannot keep up: drop the oldest (live view), but
+      // never the init segment before it was appended.
+      if (queue.length > 60) {
+        const keep = appendedAny ? 0 : 1;
+        queue.splice(keep, queue.length - 60);
+      }
       pump();
-      setStatus('video');
     } else if (mode === 'mjpeg') {
       const next = env.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
       const prev = frameUrl;
@@ -197,6 +210,8 @@ export function openStream(url: string, env: StreamEnv): StreamHandle {
     closed = true;
     ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
     if (ws.readyState === env.WebSocket.OPEN || ws.readyState === env.WebSocket.CONNECTING) ws.close();
+    video?.removeEventListener('loadeddata', onPlaying);
+    video?.removeEventListener('playing', onPlaying);
     if (video && msUrl) {
       video.removeAttribute('src');
       video.load?.();

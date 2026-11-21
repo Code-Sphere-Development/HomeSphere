@@ -21,6 +21,9 @@ import (
 const (
 	// MaxClientMessage bounds a message from the browser (a mode request).
 	MaxClientMessage = 4 << 10
+	// MaxModeRequests bounds the mode requests per connection (MSE, then
+	// the MJPEG fallback, with room for one retry).
+	MaxModeRequests = 3
 	// MaxUpstreamMessage bounds a message from go2rtc (an fMP4 segment or a
 	// JPEG frame).
 	MaxUpstreamMessage = 8 << 20
@@ -145,10 +148,13 @@ func closeCause(ctx context.Context) (websocket.CloseError, bool) {
 // fromClient forwards the browser's mode requests, re-encoded; anything
 // else ends the connection.
 func (ss *Session) fromClient(ctx context.Context, client, up *websocket.Conn) error {
-	for {
+	for n := 1; ; n++ {
 		typ, data, err := client.Read(ctx)
 		if err != nil {
 			return err
+		}
+		if n > MaxModeRequests {
+			return websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "too many requests"}
 		}
 		var msg clientMessage
 		if typ != websocket.MessageText || json.Unmarshal(data, &msg) != nil ||
