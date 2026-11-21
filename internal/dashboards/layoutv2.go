@@ -1,0 +1,519 @@
+package dashboards
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	"smarthome/internal/devices"
+)
+
+// Layout limits.
+const (
+	MaxWidgets     = 500
+	MaxLayoutBytes = 256 * 1024
+	LayoutVersion  = 2
+)
+
+// Validation error codes (LayoutError.Code).
+const (
+	CodeTooManyWidgets   = "too_many_widgets"
+	CodeTooLarge         = "too_large"
+	CodeOverlap          = "overlap"
+	CodeOutOfGrid        = "out_of_grid"
+	CodeUnknownType      = "unknown_type"
+	CodeUnknownRef       = "unknown_ref"
+	CodeInvalidConfig    = "invalid_config"
+	CodeTemplateReadOnly = "template_dashboard"
+)
+
+// LayoutV2 is a dashboard layout of version 2. Columns follow the form
+// factor (Columns). Fit asks to scale the dashboard to the screen height.
+type LayoutV2 struct {
+	Version  int         `json:"version"`
+	Fit      bool        `json:"fit"`
+	Sections []SectionV2 `json:"sections"`
+}
+
+// SectionV2 groups widgets; its grid starts at row 0 and sections are shown
+// one below the other.
+type SectionV2 struct {
+	ID          string     `json:"id"`
+	Title       string     `json:"title"`
+	AreaID      string     `json:"area_id"`
+	Collapsible bool       `json:"collapsible"`
+	Widgets     []WidgetV2 `json:"widgets"`
+}
+
+// WidgetV2 is one widget. X and Y are optional (missing: placed
+// automatically). ReadOnly is only set when reading, for the viewer's level;
+// it is never stored.
+type WidgetV2 struct {
+	ID           string          `json:"id"`
+	Type         string          `json:"type"`
+	X            *int            `json:"x,omitempty"`
+	Y            *int            `json:"y,omitempty"`
+	W            int             `json:"w"`
+	H            int             `json:"h"`
+	CapabilityID string          `json:"capability_id,omitempty"`
+	DeviceID     string          `json:"device_id,omitempty"`
+	AreaID       string          `json:"area_id,omitempty"`
+	Config       json.RawMessage `json:"config,omitempty"`
+	ReadOnly     bool            `json:"read_only,omitempty"`
+}
+
+// LayoutError is a refused layout; Code is one of the Code* constants. It
+// matches ErrInvalid.
+type LayoutError struct {
+	Code    string
+	Message string
+}
+
+func (e *LayoutError) Error() string        { return "dashboards: layout " + e.Code + ": " + e.Message }
+func (e *LayoutError) Is(target error) bool { return target == ErrInvalid }
+
+func layoutErr(code, format string, a ...any) error {
+	return &LayoutError{Code: code, Message: fmt.Sprintf(format, a...)}
+}
+
+// RefChecker tells whether referenced objects exist (deleted or merged ones
+// do not).
+type RefChecker interface {
+	CapabilityExists(ctx context.Context, id string) (bool, error)
+	DeviceExists(ctx context.Context, id string) (bool, error)
+	AreaExists(ctx context.Context, id string) (bool, error)
+}
+
+type registryRefs struct{ reg *devices.Registry }
+
+// NewRegistryRefs checks references against the device registry.
+func NewRegistryRefs(reg *devices.Registry) RefChecker { return registryRefs{reg} }
+
+func (r registryRefs) CapabilityExists(ctx context.Context, id string) (bool, error) {
+	_, err := r.reg.GetCapability(ctx, id)
+	return found(err)
+}
+
+func (r registryRefs) DeviceExists(ctx context.Context, id string) (bool, error) {
+	_, err := r.reg.GetDevice(ctx, id)
+	return found(err)
+}
+
+func (r registryRefs) AreaExists(ctx context.Context, id string) (bool, error) {
+	list, err := r.reg.ListAreas(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, a := range list {
+		if a.ID == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func found(err error) (bool, error) {
+	if errors.Is(err, devices.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Columns returns the grid width of a form factor: 4, 8 or 12.
+func Columns(ff FormFactor) int {
+	switch ff {
+	case FFPhone:
+		return 4
+	case FFTablet:
+		return 8
+	}
+	return 12
+}
+
+// ConvertV1 reads a stored layout of version 1 (or, unchanged, version 2)
+// and returns it as version 2: capability widgets become 2×1 tiles, groups
+// 2×1 groups, health summary 4×1, health list 4×3, the placeholder a text
+// widget. Order is kept; positions are left to Place.
+func ConvertV1(raw json.RawMessage) (LayoutV2, error) {
+	var head struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
+		return LayoutV2{}, err
+	}
+	if head.Version == LayoutVersion {
+		var l LayoutV2
+		if err := json.Unmarshal(raw, &l); err != nil {
+			return LayoutV2{}, err
+		}
+		if l.Sections == nil {
+			l.Sections = []SectionV2{}
+		}
+		return l, nil
+	}
+	if head.Version != 0 && head.Version != 1 {
+		return LayoutV2{}, fmt.Errorf("dashboards: unknown layout version %d", head.Version)
+	}
+	var v1 Layout
+	if err := json.Unmarshal(raw, &v1); err != nil {
+		return LayoutV2{}, err
+	}
+	return convertLayout(v1), nil
+}
+
+func convertLayout(v1 Layout) LayoutV2 {
+	out := LayoutV2{Version: LayoutVersion, Sections: make([]SectionV2, 0, len(v1.Sections))}
+	n := 0
+	for i, s := range v1.Sections {
+		ns := SectionV2{ID: "s" + strconv.Itoa(i+1), Title: s.Title, AreaID: s.AreaID, Widgets: make([]WidgetV2, 0, len(s.Widgets))}
+		for _, w := range s.Widgets {
+			n++
+			nw := WidgetV2{ID: "w" + strconv.Itoa(n), W: 2, H: 1, CapabilityID: w.CapabilityID, DeviceID: w.DeviceID, ReadOnly: w.ReadOnly}
+			switch w.Kind {
+			case WidgetGroup:
+				nw.Type = "group"
+			case WidgetHealthSummary:
+				nw.Type, nw.W = "health_summary", 4
+			case WidgetHealthList:
+				nw.Type, nw.W, nw.H = "health_list", 4, 3
+			case WidgetPlaceholder:
+				nw.Type, nw.W = "text", 4
+			default:
+				nw.Type = "tile"
+			}
+			ns.Widgets = append(ns.Widgets, nw)
+		}
+		out.Sections = append(out.Sections, ns)
+	}
+	return out
+}
+
+func ptrInt(v int) *int { return &v }
+
+// Place gives every widget without x/y (or with only one of them) the first
+// free spot in its section, scanning row by row, left to right, around the
+// widgets that have positions. Widgets that cannot fit the grid (w or h
+// below 1, w above cols) stay unplaced; Validate refuses them. The input is
+// not changed.
+func Place(l LayoutV2, cols int) LayoutV2 {
+	out := l
+	out.Sections = make([]SectionV2, len(l.Sections))
+	for i, s := range l.Sections {
+		ns := s
+		ns.Widgets = append([]WidgetV2(nil), s.Widgets...)
+		occ := map[[2]int]bool{}
+		mark := func(x, y, w, h int) {
+			for dy := 0; dy < h; dy++ {
+				for dx := 0; dx < w; dx++ {
+					occ[[2]int{x + dx, y + dy}] = true
+				}
+			}
+		}
+		for j := range ns.Widgets {
+			w := &ns.Widgets[j]
+			if w.X == nil || w.Y == nil {
+				w.X, w.Y = nil, nil
+				continue
+			}
+			mark(*w.X, *w.Y, w.W, w.H)
+		}
+		for j := range ns.Widgets {
+			w := &ns.Widgets[j]
+			if w.X != nil || w.W < 1 || w.H < 1 || w.W > cols {
+				continue
+			}
+			x, y := firstFit(occ, w.W, w.H, cols)
+			w.X, w.Y = ptrInt(x), ptrInt(y)
+			mark(x, y, w.W, w.H)
+		}
+		out.Sections[i] = ns
+	}
+	return out
+}
+
+func firstFit(occ map[[2]int]bool, w, h, cols int) (int, int) {
+	for y := 0; ; y++ {
+		for x := 0; x+w <= cols; x++ {
+			free := true
+			for dy := 0; dy < h && free; dy++ {
+				for dx := 0; dx < w; dx++ {
+					if occ[[2]int{x + dx, y + dy}] {
+						free = false
+						break
+					}
+				}
+			}
+			if free {
+				return x, y
+			}
+		}
+	}
+}
+
+// memoRefs asks the RefChecker once per id.
+type memoRefs struct {
+	ctx  context.Context
+	refs RefChecker
+	seen map[string]bool
+}
+
+func (m *memoRefs) check(kind, id string, fn func(context.Context, string) (bool, error)) (bool, error) {
+	key := kind + ":" + id
+	if ok, done := m.seen[key]; done {
+		return ok, nil
+	}
+	ok, err := fn(m.ctx, id)
+	if err != nil {
+		return false, err
+	}
+	m.seen[key] = ok
+	return ok, nil
+}
+
+// Validate checks l for a grid of cols columns: the version, at most 500
+// widgets and 256 KB of JSON, unique non-empty ids, registered types, sizes
+// within the type's limits and the grid, no overlap after auto-placement,
+// existing references (and the one the type is bound to) and a config that
+// matches the type's schema. It returns a *LayoutError for a refused layout
+// and any other error for a failed lookup.
+func Validate(l LayoutV2, cols int, known WidgetCatalog, refs RefChecker) error {
+	return validate(context.Background(), l, cols, known, refs)
+}
+
+func validate(ctx context.Context, l LayoutV2, cols int, known WidgetCatalog, refs RefChecker) error {
+	if l.Version != LayoutVersion {
+		return layoutErr(CodeInvalidConfig, "version must be %d", LayoutVersion)
+	}
+	count := 0
+	for _, s := range l.Sections {
+		count += len(s.Widgets)
+	}
+	if count > MaxWidgets {
+		return layoutErr(CodeTooManyWidgets, "%d widgets, at most %d", count, MaxWidgets)
+	}
+	if raw, err := json.Marshal(l); err != nil {
+		return layoutErr(CodeInvalidConfig, "layout cannot be encoded: %v", err)
+	} else if len(raw) > MaxLayoutBytes {
+		return layoutErr(CodeTooLarge, "%d bytes, at most %d", len(raw), MaxLayoutBytes)
+	}
+	m := &memoRefs{ctx: ctx, refs: refs, seen: map[string]bool{}}
+	ref := func(kind, id string, fn func(context.Context, string) (bool, error), where string) error {
+		if id == "" {
+			return nil
+		}
+		ok, err := m.check(kind, id, fn)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return layoutErr(CodeUnknownRef, "%s: unknown %s %q", where, kind, id)
+		}
+		return nil
+	}
+	sectionIDs, widgetIDs := map[string]bool{}, map[string]bool{}
+	for _, s := range l.Sections {
+		if s.ID == "" || sectionIDs[s.ID] {
+			return layoutErr(CodeInvalidConfig, "section id %q empty or duplicate", s.ID)
+		}
+		sectionIDs[s.ID] = true
+		if err := ref("area", s.AreaID, refs.AreaExists, "section "+s.ID); err != nil {
+			return err
+		}
+	}
+	for _, s := range Place(l, cols).Sections {
+		occ := map[[2]int]string{}
+		for _, w := range s.Widgets {
+			if w.ID == "" || widgetIDs[w.ID] {
+				return layoutErr(CodeInvalidConfig, "widget id %q empty or duplicate", w.ID)
+			}
+			widgetIDs[w.ID] = true
+			spec, ok := known.Lookup(w.Type)
+			if !ok {
+				return layoutErr(CodeUnknownType, "widget %s: unknown type %q", w.ID, w.Type)
+			}
+			if err := checkSize(w, spec, cols); err != nil {
+				return err
+			}
+			if w.X == nil || w.Y == nil || *w.X < 0 || *w.Y < 0 || *w.X+w.W > cols {
+				return layoutErr(CodeOutOfGrid, "widget %s does not fit the %d columns", w.ID, cols)
+			}
+			for dy := 0; dy < w.H; dy++ {
+				for dx := 0; dx < w.W; dx++ {
+					c := [2]int{*w.X + dx, *w.Y + dy}
+					if other, taken := occ[c]; taken {
+						return layoutErr(CodeOverlap, "widgets %s and %s overlap", other, w.ID)
+					}
+					occ[c] = w.ID
+				}
+			}
+			if err := checkBinding(w, spec); err != nil {
+				return err
+			}
+			where := "widget " + w.ID
+			if err := ref("capability", w.CapabilityID, refs.CapabilityExists, where); err != nil {
+				return err
+			}
+			if err := ref("device", w.DeviceID, refs.DeviceExists, where); err != nil {
+				return err
+			}
+			if err := ref("area", w.AreaID, refs.AreaExists, where); err != nil {
+				return err
+			}
+			if err := checkConfig(w, spec); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func checkSize(w WidgetV2, spec WidgetSpec, cols int) error {
+	minW := min(spec.MinW, cols)
+	if w.W < 1 || w.H < 1 || w.W > cols {
+		return layoutErr(CodeOutOfGrid, "widget %s: size %d×%d outside the %d columns", w.ID, w.W, w.H, cols)
+	}
+	if w.W < minW || w.H < spec.MinH || (spec.MaxW > 0 && w.W > spec.MaxW) || (spec.MaxH > 0 && w.H > spec.MaxH) {
+		return layoutErr(CodeOutOfGrid, "widget %s: size %d×%d outside %d×%d to %d×%d of type %s",
+			w.ID, w.W, w.H, minW, spec.MinH, spec.MaxW, spec.MaxH, w.Type)
+	}
+	return nil
+}
+
+func checkBinding(w WidgetV2, spec WidgetSpec) error {
+	ok := true
+	switch spec.Binding {
+	case BindCapability:
+		ok = w.CapabilityID != ""
+	case BindDevice:
+		ok = w.DeviceID != ""
+	case BindGroup:
+		ok = w.DeviceID != "" || w.CapabilityID != ""
+	case BindArea:
+		ok = w.AreaID != ""
+	}
+	if !ok {
+		return layoutErr(CodeUnknownRef, "widget %s: type %s needs a %s reference", w.ID, w.Type, spec.Binding)
+	}
+	return nil
+}
+
+func checkConfig(w WidgetV2, spec WidgetSpec) error {
+	var cfg any = map[string]any{}
+	if t := strings.TrimSpace(string(w.Config)); t != "" && t != "null" {
+		if err := json.Unmarshal(w.Config, &cfg); err != nil {
+			return layoutErr(CodeInvalidConfig, "widget %s: config is not JSON", w.ID)
+		}
+		if _, isObj := cfg.(map[string]any); !isObj {
+			return layoutErr(CodeInvalidConfig, "widget %s: config must be an object", w.ID)
+		}
+	}
+	if len(spec.ConfigSchema) == 0 {
+		return nil
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(spec.ConfigSchema, &schema); err != nil {
+		return fmt.Errorf("dashboards: schema of %s: %w", w.Type, err)
+	}
+	if msg := schemaCheck(schema, cfg, "config"); msg != "" {
+		return layoutErr(CodeInvalidConfig, "widget %s: %s", w.ID, msg)
+	}
+	return nil
+}
+
+// schemaCheck validates v against a JSON Schema subset and returns the first
+// problem, or "".
+func schemaCheck(schema map[string]any, v any, path string) string {
+	if t, ok := schema["type"].(string); ok && !typeMatches(t, v) {
+		return path + " must be " + t
+	}
+	if en, ok := schema["enum"].([]any); ok {
+		match := false
+		for _, e := range en {
+			if fmt.Sprint(e) == fmt.Sprint(v) {
+				match = true
+			}
+		}
+		if !match {
+			return path + " not one of the allowed values"
+		}
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		props, _ := schema["properties"].(map[string]any)
+		if req, ok := schema["required"].([]any); ok {
+			for _, r := range req {
+				if name, _ := r.(string); name != "" {
+					if _, has := x[name]; !has {
+						return path + "." + name + " is required"
+					}
+				}
+			}
+		}
+		for name, val := range x {
+			sub, known := props[name].(map[string]any)
+			if !known {
+				if ap, ok := schema["additionalProperties"].(bool); ok && !ap {
+					return path + "." + name + " is not allowed"
+				}
+				continue
+			}
+			if msg := schemaCheck(sub, val, path+"."+name); msg != "" {
+				return msg
+			}
+		}
+	case []any:
+		if items, ok := schema["items"].(map[string]any); ok {
+			for i, val := range x {
+				if msg := schemaCheck(items, val, path+"["+strconv.Itoa(i)+"]"); msg != "" {
+					return msg
+				}
+			}
+		}
+	case float64:
+		if lim, ok := schema["minimum"].(float64); ok && x < lim {
+			return path + " below minimum"
+		}
+		if lim, ok := schema["maximum"].(float64); ok && x > lim {
+			return path + " above maximum"
+		}
+	case string:
+		n := float64(len([]rune(x)))
+		if lim, ok := schema["minLength"].(float64); ok && n < lim {
+			return path + " too short"
+		}
+		if lim, ok := schema["maxLength"].(float64); ok && n > lim {
+			return path + " too long"
+		}
+	}
+	return ""
+}
+
+func typeMatches(t string, v any) bool {
+	switch t {
+	case "object":
+		_, ok := v.(map[string]any)
+		return ok
+	case "array":
+		_, ok := v.([]any)
+		return ok
+	case "string":
+		_, ok := v.(string)
+		return ok
+	case "boolean":
+		_, ok := v.(bool)
+		return ok
+	case "number":
+		_, ok := v.(float64)
+		return ok
+	case "integer":
+		f, ok := v.(float64)
+		return ok && f == math.Trunc(f)
+	case "null":
+		return v == nil
+	}
+	return true
+}

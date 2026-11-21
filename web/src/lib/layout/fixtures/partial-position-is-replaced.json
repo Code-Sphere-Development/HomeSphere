@@ -1,0 +1,63 @@
+{
+  "name": "partial-position-is-replaced",
+  "description": "A widget with only x or only y counts as unplaced.",
+  "cols": 8,
+  "input": {
+    "version": 2,
+    "fit": false,
+    "sections": [
+      {
+        "id": "s1",
+        "title": "",
+        "area_id": "",
+        "collapsible": false,
+        "widgets": [
+          {
+            "id": "a",
+            "type": "tile",
+            "w": 2,
+            "h": 1,
+            "x": 6
+          },
+          {
+            "id": "b",
+            "type": "tile",
+            "w": 2,
+            "h": 1,
+            "y": 5
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "version": 2,
+    "fit": false,
+    "sections": [
+      {
+        "id": "s1",
+        "title": "",
+        "area_id": "",
+        "collapsible": false,
+        "widgets": [
+          {
+            "id": "a",
+            "type": "tile",
+            "w": 2,
+            "h": 1,
+            "x": 0,
+            "y": 0
+          },
+          {
+            "id": "b",
+            "type": "tile",
+            "w": 2,
+            "h": 1,
+            "x": 2,
+            "y": 0
+          }
+        ]
+      }
+    ]
+  }
+}

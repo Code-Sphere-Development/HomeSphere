@@ -20,15 +20,15 @@
 {#if layout.sections.length === 0}
   <p class="meta">{t('dashboard.empty')}</p>
 {/if}
-{#each layout.sections as section, si (si)}
+{#each layout.sections as section (section.id)}
   <section class="section">
     {#if section.title || section.area_id === ''}
       <h2>{section.title || (layout.sections.length > 1 ? t('dashboard.no_area') : '')}</h2>
     {/if}
-    <div class="grid" class:compact={section.compact}>
-      {#each section.widgets as w, wi (wi)}
+    <div class="grid">
+      {#each section.widgets as w (w.id)}
         {@const ref = w.capability_id ? caps.get(w.capability_id) : undefined}
-        {#if (w.kind === 'capability' || w.kind === 'group') && ref}
+        {#if (w.type === 'tile' || w.type === 'group') && ref}
           <article class="card">
             <h3>
               <Icon path={iconPath(null, ref.cap.display_type)} />
@@ -37,14 +37,14 @@
                 {#if ref.device.capabilities.length > 1 && ref.cap.name}<span class="meta">· {ref.cap.name}</span>{/if}
               </span>
             </h3>
-            <CapabilityControl cap={ref.cap} readOnly={w.read_only} isGroup={w.kind === 'group' || ref.device.is_group} />
+            <CapabilityControl cap={ref.cap} readOnly={w.read_only ?? false} isGroup={w.type === 'group' || ref.device.is_group} />
           </article>
-        {:else if (w.kind === 'health_summary' || w.kind === 'health_list') && health}
+        {:else if (w.type === 'health_summary' || w.type === 'health_list') && health}
           <article class="card wide">
-            <HealthWidget kind={w.kind === 'health_summary' ? 'summary' : 'list'} report={health} {devices} />
+            <HealthWidget kind={w.type === 'health_summary' ? 'summary' : 'list'} report={health} {devices} />
           </article>
-        {:else if w.kind === 'placeholder'}
-          <article class="card wide"><p class="meta">{t('dashboard.placeholder')}</p></article>
+        {:else if w.type === 'text'}
+          <article class="card wide"><p class="meta">{typeof w.config?.text === 'string' ? w.config.text : t('dashboard.placeholder')}</p></article>
         {/if}
       {/each}
     </div>
@@ -73,9 +73,6 @@
     display: grid;
     gap: 0.75rem;
     grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
-  }
-  .grid.compact {
-    grid-template-columns: 1fr;
   }
   .wide {
     grid-column: 1 / -1;

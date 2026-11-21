@@ -112,6 +112,12 @@ func (s *Service) openable(ctx context.Context, kind string, candidates []Dashbo
 	return out, nil
 }
 
+// AccessAll returns the access lists of all resources of a kind by resource
+// id, in one query (no entry: no key).
+func (s *Service) AccessAll(ctx context.Context, kind string) (map[string][]AccessEntry, error) {
+	return loadEntries(ctx, s.db, kind)
+}
+
 // Access returns the access list of a resource: user entries first, then
 // role entries, each by ID.
 func (s *Service) Access(ctx context.Context, kind, id string) ([]AccessEntry, error) {

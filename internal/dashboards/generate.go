@@ -149,37 +149,69 @@ func Generate(template string, visible []devices.DeviceView, ff FormFactor) Layo
 }
 
 // restrictToVisible returns a stored layout as the viewer may see it:
-// widgets that point at capabilities or devices outside visible are
-// dropped and ReadOnly follows the viewer's level. Widgets without
-// capability and device stay.
-func restrictToVisible(l Layout, visible []devices.DeviceView, ff FormFactor) Layout {
+// widgets whose references (capability, device, and the area of an area
+// widget) are outside what the viewer sees are dropped, so are widgets
+// missing the reference their type is bound to, and ReadOnly follows the
+// viewer's level on the capability. Widgets of types bound to nothing stay.
+func restrictToVisible(l LayoutV2, visible []devices.DeviceView, cat WidgetCatalog) LayoutV2 {
 	levels := map[string]policy.Level{}
 	devs := map[string]bool{}
+	areas := map[string]bool{}
 	for _, d := range visible {
-		devs[d.ID] = true
 		for _, c := range d.Capabilities {
-			levels[c.ID] = c.Level
+			if c.Level >= policy.LevelView {
+				levels[c.ID] = c.Level
+				devs[d.ID] = true
+				if d.Area != nil {
+					areas[d.Area.ID] = true
+				}
+			}
 		}
 	}
-	out := Layout{Sections: make([]Section, 0, len(l.Sections))}
+	out := l
+	out.Sections = make([]SectionV2, 0, len(l.Sections))
 	for _, s := range l.Sections {
 		ns := s
-		ns.Compact = ff == FFPhone
-		ns.Widgets = make([]Widget, 0, len(s.Widgets))
+		ns.Widgets = make([]WidgetV2, 0, len(s.Widgets))
 		for _, w := range s.Widgets {
+			w.ReadOnly = false
+			binding := BindNone
+			if spec, ok := cat.Lookup(w.Type); ok {
+				binding = spec.Binding
+			}
+			if !bindingSatisfied(w, binding) {
+				continue
+			}
 			if w.DeviceID != "" && !devs[w.DeviceID] {
 				continue
 			}
 			if w.CapabilityID != "" {
 				lvl, ok := levels[w.CapabilityID]
-				if !ok || lvl < policy.LevelView {
+				if !ok {
 					continue
 				}
 				w.ReadOnly = lvl < policy.LevelControl
+			}
+			if binding == BindArea && !areas[w.AreaID] {
+				continue
 			}
 			ns.Widgets = append(ns.Widgets, w)
 		}
 		out.Sections = append(out.Sections, ns)
 	}
 	return out
+}
+
+func bindingSatisfied(w WidgetV2, binding string) bool {
+	switch binding {
+	case BindCapability:
+		return w.CapabilityID != ""
+	case BindDevice:
+		return w.DeviceID != ""
+	case BindGroup:
+		return w.DeviceID != "" || w.CapabilityID != ""
+	case BindArea:
+		return w.AreaID != ""
+	}
+	return true
 }
