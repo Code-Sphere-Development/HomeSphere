@@ -27,8 +27,8 @@ func validFilter(f string) error {
 	if strings.ContainsRune(f, 0) {
 		return errors.New("pattern contains a NUL character")
 	}
-	if strings.HasPrefix(f, "$share/") {
-		return errors.New("shared subscriptions cannot be used in a pattern")
+	if strings.HasPrefix(f, "$") {
+		return errors.New("patterns must not start with $ (broker-internal topics)")
 	}
 	levels := strings.Split(f, "/")
 	for i, l := range levels {

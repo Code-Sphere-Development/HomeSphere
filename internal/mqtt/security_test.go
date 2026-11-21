@@ -5,6 +5,7 @@ import (
 	paho "github.com/eclipse/paho.mqtt.golang"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -375,5 +376,77 @@ func TestSubscribeRacingRetainedPublish(t *testing.T) {
 		case <-timeout:
 			t.Fatal("broker does not deliver after the run")
 		}
+	}
+}
+
+// A client that never reads (keepalive 0, retained payloads fill its
+// socket) blocks only itself: the broker keeps serving everybody else.
+func TestStalledClientDoesNotFreezeBroker(t *testing.T) {
+	b := startBroker(t, testDB(t), "")
+	u, p, rev := b.IssueSessionAccount("stall", []string{"big", "t"})
+	defer rev()
+	pub, _ := mustConnect(t, addr(b), u, p, "pub")
+	payload := strings.Repeat("x", 512<<10)
+	for i := 0; i < 24; i++ { // ~12 MB retained
+		if tok := pub.Publish("big/"+strconv.Itoa(i), 0, true, payload); !tok.WaitTimeout(5*time.Second) || tok.Error() != nil {
+			t.Fatalf("retained publish %d: %v", i, tok.Error())
+		}
+	}
+	conn, err := net.Dial("tcp", addr(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.(*net.TCPConn).SetReadBuffer(1024)
+	body := append(mqttString("MQTT"), 4, 0x80|0x40|0x02, 0, 0) // keepalive 0
+	body = append(body, mqttString("stalled")...)
+	body = append(body, mqttString(u)...)
+	body = append(body, mqttString(p)...)
+	conn.Write(append([]byte{0x10, byte(len(body))}, body...))
+	ack := make([]byte, 4)
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := conn.Read(ack); err != nil || ack[3] != 0 {
+		t.Fatalf("connack: %v %v", ack, err)
+	}
+	if cl, ok := b.srv.Clients.Get("stalled"); !ok || cl.State.Keepalive != maxKeepalive {
+		t.Fatal("keepalive 0 was not capped")
+	}
+	sub := func(id byte) []byte {
+		f := mqttString("big/#")
+		pk := append([]byte{0, id}, f...)
+		pk = append(pk, 0)
+		return append([]byte{0x82, byte(len(pk))}, pk...)
+	}
+	conn.Write(sub(1)) // ...and never read the SUBACK and retained messages
+	time.Sleep(500 * time.Millisecond)
+	conn.Write(sub(2))
+
+	done := make(chan error, 1)
+	go func() {
+		c, _, err := connect(addr(b), u, p, "other")
+		if err != nil {
+			done <- err
+			return
+		}
+		defer c.Disconnect(0)
+		for i := 0; i < 5; i++ {
+			if tok := c.Publish("t/r", 0, true, "v"+strconv.Itoa(i)); !tok.WaitTimeout(3*time.Second) || tok.Error() != nil {
+				done <- context.DeadlineExceeded
+				return
+			}
+			if tok := c.Subscribe("t/#", 0, func(paho.Client, paho.Message) {}); !tok.WaitTimeout(3*time.Second) || tok.Error() != nil {
+				done <- context.DeadlineExceeded
+				return
+			}
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("broker frozen by a stalled client: %v", err)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("broker frozen by a stalled client")
 	}
 }

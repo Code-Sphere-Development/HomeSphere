@@ -17,7 +17,6 @@ import (
 	"time"
 
 	mochi "github.com/mochi-mqtt/server/v2"
-	"github.com/mochi-mqtt/server/v2/listeners"
 	"github.com/mochi-mqtt/server/v2/packets"
 
 	"smarthome/internal/health"
@@ -165,9 +164,6 @@ func (b *Broker) Start(ctx context.Context) (err error) {
 	if err := srv.AddHook(&authHook{b: b}, nil); err != nil {
 		return err
 	}
-	if err := srv.AddHook(&retainGuard{}, nil); err != nil {
-		return err
-	}
 	if err := srv.AddHook(&retainedHook{b: b}, nil); err != nil {
 		return err
 	}
@@ -181,7 +177,7 @@ func (b *Broker) Start(ctx context.Context) (err error) {
 		localAddr = ""
 	}
 	if localAddr != "" {
-		local := listeners.NewTCP(listeners.Config{ID: "local", Address: localAddr})
+		local := newListener("local", localAddr)
 		if err := srv.AddListener(local); err != nil {
 			_ = srv.Close()
 			return fmt.Errorf("mqtt: listen on %s: %w", localAddr, err)
@@ -189,7 +185,7 @@ func (b *Broker) Start(ctx context.Context) (err error) {
 		localURL = "mqtt://" + local.Address()
 	}
 	if lanAddr != "" {
-		lan := listeners.NewTCP(listeners.Config{ID: "lan", Address: lanAddr})
+		lan := newListener("lan", lanAddr)
 		if err := srv.AddListener(lan); err != nil {
 			_ = srv.Close()
 			return fmt.Errorf("mqtt: listen on %s: %w", lanAddr, err)

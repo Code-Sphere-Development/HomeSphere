@@ -206,7 +206,7 @@ func TestSessionAccountWildcardSubscriptionsAreRefused(t *testing.T) {
 	defer orev()
 	oc, _ := mustConnect(t, addr(b), ou, op, "o")
 
-	for _, f := range []string{"#", "+/x", "+/#", "other/#", "$share/g/other/#", "$share/g/#"} {
+	for _, f := range []string{"#", "+/x", "+/#", "other/#", "$share/g/other/#", "$share/g/#", "$SYS/#", "$SYS/broker/version"} {
 		ch, err := subscribe(t, c, f)
 		if err == nil {
 			t.Errorf("subscription to %q accepted", f)
@@ -216,7 +216,7 @@ func TestSessionAccountWildcardSubscriptionsAreRefused(t *testing.T) {
 		expectNone(t, ch)
 	}
 	// Allowed forms: the broker's own topics and wildcards inside the prefix.
-	for _, f := range []string{"zigbee2mqtt", "zigbee2mqtt/+/set", "zigbee2mqtt/a/#", "$SYS/#", "$share/g/zigbee2mqtt/#"} {
+	for _, f := range []string{"zigbee2mqtt", "zigbee2mqtt/+/set", "zigbee2mqtt/a/#", "$share/g/zigbee2mqtt/#"} {
 		if _, err := subscribe(t, c, f); err != nil {
 			t.Errorf("subscription to %q refused: %v", f, err)
 		}
@@ -392,6 +392,8 @@ func TestAccountValidationAndOrder(t *testing.T) {
 		{"ok", "long-enough-pw1", []ACLRule{{Pattern: "a/#/b", Read: true}}},
 		{"ok", "long-enough-pw1", []ACLRule{{Pattern: "a+", Read: true}}},
 		{"ok", "long-enough-pw1", []ACLRule{{Pattern: "", Read: true}}},
+		{"ok", "long-enough-pw1", []ACLRule{{Pattern: "$SYS/#", Read: true}}},
+		{"ok", "long-enough-pw1", []ACLRule{{Pattern: "$SYS/x", Write: true}}},
 	} {
 		if _, err := b.CreateAccount(ctx, tc.user, tc.pass, tc.acl); err == nil {
 			t.Errorf("accepted %+v", tc)
