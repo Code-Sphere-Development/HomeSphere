@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,6 +41,9 @@ type credentials struct {
 	BridgeID string `json:"bridge_id"` // lowercase; the bridge certificate's CN
 	Host     string `json:"host"`
 	AppKey   string `json:"app_key"`
+	// KeyPin is the hex SHA-256 of the bridge certificate's public key
+	// (SubjectPublicKeyInfo), learnt at pairing.
+	KeyPin string `json:"key_pin"`
 }
 
 // loadCredentials reads the data file; (nil, nil) if there is none.
@@ -55,7 +60,8 @@ func loadCredentials(dir string) (*credentials, error) {
 		return nil, fmt.Errorf("%s is not valid: %w", dataFile, err)
 	}
 	c.BridgeID = strings.ToLower(strings.TrimSpace(c.BridgeID))
-	if c.BridgeID == "" || c.Host == "" || c.AppKey == "" {
+	c.KeyPin = strings.ToLower(strings.TrimSpace(c.KeyPin))
+	if c.BridgeID == "" || c.Host == "" || c.AppKey == "" || c.KeyPin == "" {
 		return nil, fmt.Errorf("%s is incomplete", dataFile)
 	}
 	return &c, nil
@@ -99,17 +105,29 @@ func removeCredentials(dir string) error {
 
 // --- TLS pinning ---------------------------------------------------------------
 
-// errPin is returned when the bridge certificate's CN is not the bridge ID.
-var errPin = errors.New("certificate of the bridge does not match its ID")
+// errPin is returned when the bridge certificate is not the pinned one.
+var errPin = errors.New("certificate of the bridge does not match its ID or pinned key")
 
-// tlsConfig accepts exactly the certificates whose subject CN equals the
-// bridge ID (case-insensitively; the stored ID is lowercase). The bridge's
-// certificate is signed by Signify's private CA, which is not in any trust
-// store, so the chain is not verified; InsecureSkipVerify only switches off
-// the default host name verification and VerifyPeerCertificate does the
-// pinning. observed (optional) receives the CN of the certificate presented,
-// pairing uses it to learn the bridge ID (an empty pin accepts any CN).
-func tlsConfig(bridgeID string, observed *string) *tls.Config {
+// certObservation is what a connection saw of the bridge certificate.
+type certObservation struct{ CN, Pin string }
+
+// spkiPin is the pin of a certificate: the hex SHA-256 of its
+// SubjectPublicKeyInfo.
+func spkiPin(cert *x509.Certificate) string {
+	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	return hex.EncodeToString(sum[:])
+}
+
+// tlsConfig accepts only the pinned bridge: the leaf's subject CN must equal
+// the bridge ID (case-insensitively; the stored ID is lowercase) and its
+// public key must match pin exactly. The bridge ID is public, so the CN alone
+// proves nothing; the key pin, learnt at pairing, authenticates. The
+// certificate is signed by Signify's private CA, which no trust store has,
+// so the chain is not verified; InsecureSkipVerify only switches off the
+// default host name verification and VerifyPeerCertificate does the pinning.
+// Pairing passes empty bridgeID and pin and reads obs to learn both (trust on
+// first use).
+func tlsConfig(bridgeID, pin string, obs *certObservation) *tls.Config {
 	return &tls.Config{
 		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: true, //nolint:gosec // replaced by VerifyPeerCertificate below
@@ -121,12 +139,15 @@ func tlsConfig(bridgeID string, observed *string) *tls.Config {
 			if err != nil {
 				return fmt.Errorf("%w: %v", errPin, err)
 			}
-			cn := strings.ToLower(cert.Subject.CommonName)
-			if observed != nil {
-				*observed = cn
+			cn, got := strings.ToLower(cert.Subject.CommonName), spkiPin(cert)
+			if obs != nil {
+				*obs = certObservation{cn, got}
 			}
 			if bridgeID != "" && cn != strings.ToLower(bridgeID) {
 				return fmt.Errorf("%w (certificate CN %q, expected %q)", errPin, cn, strings.ToLower(bridgeID))
+			}
+			if pin != "" && got != strings.ToLower(pin) {
+				return fmt.Errorf("%w (public key differs from the pinned key)", errPin)
 			}
 			return nil
 		},
@@ -150,7 +171,7 @@ type hueClient struct {
 }
 
 func newHueClient(c credentials) *hueClient {
-	return &hueClient{host: c.Host, bridgeID: c.BridgeID, key: c.AppKey, http: newHTTPClient(tlsConfig(c.BridgeID, nil))}
+	return &hueClient{host: c.Host, bridgeID: c.BridgeID, key: c.AppKey, http: newHTTPClient(tlsConfig(c.BridgeID, c.KeyPin, nil))}
 }
 
 func (c *hueClient) do(ctx context.Context, method, path string, body []byte, stream bool) (*http.Response, error) {
@@ -158,7 +179,7 @@ func (c *hueClient) do(ctx context.Context, method, path string, body []byte, st
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://"+c.host+path, rd)
+	req, err := http.NewRequestWithContext(ctx, method, "https://"+urlHost(c.host)+path, rd)
 	if err != nil {
 		return nil, err
 	}
@@ -258,6 +279,7 @@ type pairJob struct {
 	err      string // error code
 	deadline time.Time
 	cancel   context.CancelFunc
+	gen      int // of the current attempt; unpair ends it by changing gen
 }
 
 func (j *pairJob) status() map[string]any {
@@ -275,10 +297,13 @@ func (j *pairJob) status() map[string]any {
 	return map[string]any{"state": state, "error": j.err, "remaining": remaining}
 }
 
-func (j *pairJob) finish(state, errCode string) {
+// finish records the outcome of attempt gen unless unpair ended it.
+func (j *pairJob) finish(gen int, state, errCode string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.state, j.err = state, errCode
+	if j.gen == gen {
+		j.state, j.err = state, errCode
+	}
 }
 
 // validHost accepts a host name or IP address with an optional port.
@@ -294,8 +319,8 @@ func validHost(h string) bool {
 		}
 		host = hh
 	}
-	if _, err := netip.ParseAddr(host); err == nil {
-		return true
+	if a, err := netip.ParseAddr(host); err == nil {
+		return a.Zone() == ""
 	}
 	for _, r := range host {
 		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '.') {
@@ -305,34 +330,42 @@ func validHost(h string) bool {
 	return host != ""
 }
 
+// urlHost is host as it goes into a URL: bare IPv6 addresses need brackets.
+func urlHost(host string) string {
+	if a, err := netip.ParseAddr(host); err == nil && a.Is6() {
+		return "[" + host + "]"
+	}
+	return host
+}
+
 // probeBridge learns the bridge ID: /api/0/config names it, and the bridge
 // certificate's CN must say the same, so the ID that is pinned afterwards is
 // the one the device at that address proves.
-func probeBridge(ctx context.Context, host string) (string, error) {
-	var cn string
-	hc := newHTTPClient(tlsConfig("", &cn))
+func probeBridge(ctx context.Context, host string) (id, pin string, err error) {
+	var obs certObservation
+	hc := newHTTPClient(tlsConfig("", "", &obs))
 	ctx, cancel := context.WithTimeout(ctx, httpTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+host+"/api/0/config", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+urlHost(host)+"/api/0/config", nil)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer resp.Body.Close()
 	var cfg struct {
 		BridgeID string `json:"bridgeid"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&cfg); err != nil {
-		return "", fmt.Errorf("%w: /api/0/config is not a Hue answer", errNotHue)
+		return "", "", fmt.Errorf("%w: /api/0/config is not a Hue answer", errNotHue)
 	}
-	id := strings.ToLower(strings.TrimSpace(cfg.BridgeID))
-	if id == "" || id != cn {
-		return "", fmt.Errorf("%w: bridge ID %q, certificate CN %q", errPin, id, cn)
+	id = strings.ToLower(strings.TrimSpace(cfg.BridgeID))
+	if id == "" || id != obs.CN || obs.Pin == "" {
+		return "", "", fmt.Errorf("%w: bridge ID %q, certificate CN %q", errPin, id, obs.CN)
 	}
-	return id, nil
+	return id, obs.Pin, nil
 }
 
 var errNotHue = errors.New("not a Hue bridge")
@@ -345,7 +378,7 @@ func requestKey(ctx context.Context, c *hueClient) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, httpTimeout)
 	defer cancel()
 	body := []byte(`{"devicetype":"smarthome#plugin","generateclientkey":true}`)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+c.host+"/api", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+urlHost(c.host)+"/api", bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
@@ -410,8 +443,8 @@ func entryToDiscovered(e *mdns.ServiceEntry) (discovered, bool) {
 	switch {
 	case len(e.AddrV4) > 0:
 		host = e.AddrV4.String()
-	case len(e.AddrV6) > 0:
-		host = e.AddrV6.String()
+	case len(e.AddrV6) > 0 && !e.AddrV6.IsLinkLocalUnicast():
+		host = e.AddrV6.String() // link-local addresses need a zone: not usable
 	default:
 		return discovered{}, false
 	}

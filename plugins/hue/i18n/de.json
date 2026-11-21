@@ -11,6 +11,7 @@
   "hue.status.connection": "Verbindung",
   "hue.status.connected": "Verbunden",
   "hue.status.disconnected": "Nicht verbunden",
+  "hue.status.repair_hint": "Entferne die Bridge und koppele sie neu, wenn du sie zurückgesetzt oder ersetzt hast.",
   "hue.refresh": "Aktualisieren",
   "hue.discover.title": "Bridges finden",
   "hue.discover.start": "Im Netzwerk suchen",

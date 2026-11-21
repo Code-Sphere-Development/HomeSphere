@@ -2,10 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"smarthome/internal/pluginutil"
 	"smarthome/pkg/pluginsdk"
 )
 
@@ -33,6 +38,7 @@ func TestEventstreamUpdatesState(t *testing.T) {
 	fb := newFakeBridge(t, fakeBridgeID)
 	h, s, _ := startPlugin(t, fb, pairedCreds(fb))
 	waitState(t, s, "d-lamp.light", func(r stateRec) bool { return r.Avail == pluginsdk.Available && r.Reported["on"] == true })
+	waitFor(t, "connected", func() bool { return h.b.isConnected() }) // the snapshot is reported under the bridge lock
 	for _, id := range []string{"d-lamp", "d-plug", "d-motion", "d-dimmer", "room:r-living"} {
 		if _, ok := s.device(id); !ok {
 			t.Errorf("device %s not reported", id)
@@ -94,26 +100,23 @@ func countEvents(s *recSink, id string) int {
 	return n
 }
 
+// TestEventstreamReconnect: the server drops the stream, the plugin
+// reconnects and the states continue. A quick reconnect is silent: no device
+// is reported bridge_offline (that could trip the core's mass-outage problem).
 func TestEventstreamReconnect(t *testing.T) {
 	fb := newFakeBridge(t, fakeBridgeID)
 	h, s, _ := startPlugin(t, fb, pairedCreds(fb))
 	waitState(t, s, "d-lamp.light", func(r stateRec) bool { return r.Avail == pluginsdk.Available })
+	waitFor(t, "all devices", func() bool { return s.deviceCount() == 6 })
 	devices := s.deviceCount()
 	// the bridge changes while the stream is down
 	fb.mu.Lock()
-	fb.data["light"] = []byte(strings.Replace(string(fb.data["light"]), `"on":{"on":true}`, `"on":{"on":false}`, 1))
+	var lights map[string]any
+	_ = json.Unmarshal(fb.data["light"], &lights)
+	lights["data"].([]any)[0].(map[string]any)["on"] = map[string]any{"on": false} // l-lamp
+	fb.data["light"], _ = json.Marshal(lights)
 	fb.mu.Unlock()
 	fb.drop()
-	r := waitState(t, s, "d-lamp.light", func(r stateRec) bool { return r.Avail == pluginsdk.Unavailable })
-	if r.Reason != pluginsdk.ReasonBridgeOffline || r.Reported != nil {
-		t.Errorf("while disconnected: %+v, want bridge_offline without a value", r)
-	}
-	for _, id := range []string{"d-plug.switch", "d-dimmer.button.1", "room:r-living.scene"} {
-		if r, _ := s.last(id); r.Reason != pluginsdk.ReasonBridgeOffline {
-			t.Errorf("%s: %+v", id, r)
-		}
-	}
-	// reconnect: states continue from the fresh snapshot, without duplicate devices
 	waitFor(t, "second stream", func() bool { return fb.streamCount() >= 2 })
 	waitState(t, s, "d-lamp.light", func(r stateRec) bool { return r.Avail == pluginsdk.Available && r.Reported["on"] == false })
 	fb.sendEvents("update", `{"id":"l-lamp","type":"light","on":{"on":true}}`)
@@ -121,8 +124,163 @@ func TestEventstreamReconnect(t *testing.T) {
 	if got := s.deviceCount(); got != devices {
 		t.Errorf("%d devices reported after reconnect, was %d", got, devices)
 	}
+	s.mu.Lock()
+	for _, r := range s.states {
+		if r.Avail == pluginsdk.Unavailable && r.Reason == pluginsdk.ReasonBridgeOffline {
+			t.Errorf("quiet reconnect reported %s bridge_offline", r.ID)
+		}
+	}
+	s.mu.Unlock()
 	if !h.b.isConnected() {
 		t.Error("not connected again")
+	}
+}
+
+// TestEventstreamOfflineAfterGrace: when the reconnect does not work within
+// the grace period, every capability is bridge_offline without a value, and
+// the states continue when the bridge is back.
+func TestEventstreamOfflineAfterGrace(t *testing.T) {
+	fb := newFakeBridge(t, fakeBridgeID)
+	h, s, _ := startPlugin(t, fb, pairedCreds(fb))
+	h.b.mu.Lock()
+	h.b.grace = 60 * time.Millisecond
+	h.b.mu.Unlock()
+	waitState(t, s, "d-lamp.light", func(r stateRec) bool { return r.Avail == pluginsdk.Available })
+	fb.mu.Lock()
+	fb.refuse = true
+	fb.mu.Unlock()
+	fb.drop()
+	r := waitState(t, s, "d-lamp.light", func(r stateRec) bool { return r.Avail == pluginsdk.Unavailable })
+	if r.Reason != pluginsdk.ReasonBridgeOffline || r.Reported != nil {
+		t.Errorf("while disconnected: %+v, want bridge_offline without a value", r)
+	}
+	for _, id := range []string{"d-plug.switch", "d-dimmer.button.1", "room:r-living.scene"} {
+		waitState(t, s, id, func(r stateRec) bool { return r.Reason == pluginsdk.ReasonBridgeOffline })
+	}
+	if err := h.Command(context.Background(), "d-lamp.light", "turn_on", nil); !errors.Is(err, pluginsdk.ErrUnavailable) {
+		t.Errorf("command while offline: %v", err)
+	}
+	fb.mu.Lock()
+	fb.refuse = false
+	fb.mu.Unlock()
+	waitState(t, s, "d-lamp.light", func(r stateRec) bool { return r.Avail == pluginsdk.Available && r.Reported["on"] == true })
+}
+
+// TestBridgeGraceUnit: setConnected(false) alone is silent; sync within the
+// grace period cancels it; without a sync the devices go offline.
+func TestBridgeGraceUnit(t *testing.T) {
+	s := &recSink{}
+	b := newBridge(s, nil, time.Now())
+	b.grace = time.Hour
+	b.sync(loadFixtures(t))
+	n := s.stateCount()
+	b.setConnected(false)
+	if s.stateCount() != n || !b.offlineIs(false) {
+		t.Error("a lost connection was reported at once")
+	}
+	b.sync(loadFixtures(t))
+	if r, _ := s.last("d-lamp.light"); r.Avail != pluginsdk.Available {
+		t.Errorf("after sync: %+v", r)
+	}
+	b.grace = 20 * time.Millisecond
+	b.setConnected(false)
+	waitState(t, s, "d-lamp.light", func(r stateRec) bool { return r.Reason == pluginsdk.ReasonBridgeOffline })
+	b.sync(loadFixtures(t))
+	waitState(t, s, "d-lamp.light", func(r stateRec) bool { return r.Avail == pluginsdk.Available })
+}
+
+func (b *bridge) offlineIs(v bool) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.offline == v
+}
+
+func TestReadEventsLimit(t *testing.T) {
+	var got int
+	count := func(evs []hueEvent) { got += len(evs) }
+	// a normal message passes
+	msg := "data: [{\"type\":\"update\",\"data\":[]}]\n\n"
+	if err := readEvents(strings.NewReader(msg+msg), 1024, count); err != nil || got != 2 {
+		t.Fatalf("got %d err %v", got, err)
+	}
+	// one huge line without a newline: aborted at the limit, not buffered
+	r := &countingReader{r: strings.NewReader("data: " + strings.Repeat("x", 10<<20))}
+	if err := readEvents(r, 1<<20, count); !errors.Is(err, errTooLarge) {
+		t.Fatalf("err = %v, want errTooLarge", err)
+	}
+	if r.n > 1<<20+128<<10 {
+		t.Errorf("read %d bytes before giving up", r.n)
+	}
+	// many small lines add up to a too large message
+	big := strings.Repeat("data: "+strings.Repeat("y", 1000)+"\n", 2000)
+	if err := readEvents(strings.NewReader(big), 1<<20, count); !errors.Is(err, errTooLarge) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+type countingReader struct {
+	r io.Reader
+	n int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += n
+	return n, err
+}
+
+func TestMapMultipleServices(t *testing.T) {
+	res := loadFixtures(t)
+	dev, binds, ok := mapDevice(res, "d-multi")
+	want := []string{"d-multi.light.1", "d-multi.light.2", "d-multi.temperature.1", "d-multi.temperature.2"}
+	if !ok || !reflect.DeepEqual(capIDs(dev), want) { // no battery: device_power has no battery_level
+		t.Fatalf("caps = %v", capIDs(dev))
+	}
+	seen := map[string]bool{}
+	for _, c := range dev.Capabilities {
+		if seen[c.Key] {
+			t.Errorf("duplicate key %s", c.Key)
+		}
+		seen[c.Key] = true
+	}
+	// numbered in the order of the service ids, whatever the device lists first
+	byID := map[string]binding{}
+	for _, b := range binds {
+		byID[b.CapID] = b
+	}
+	if byID["d-multi.light.1"].ResID != "l-multi-a" || byID["d-multi.light.2"].ResID != "l-multi-b" {
+		t.Errorf("bindings = %+v", byID)
+	}
+	if st := byID["d-multi.temperature.2"].state(res, nil); st["value"] != 23.5 {
+		t.Errorf("state = %v", st)
+	}
+	if capByID(t, dev, "d-multi.light.2").Name != "Light 2" {
+		t.Errorf("names: %+v", dev.Capabilities)
+	}
+	// single services keep their plain keys
+	if d, _, _ := mapDevice(res, "d-lamp"); !reflect.DeepEqual(capIDs(d), []string{"d-lamp.light"}) {
+		t.Errorf("lamp = %v", capIDs(d))
+	}
+}
+
+// TestPinRejectsSameCNOtherKey: the bridge ID is public, so a certificate
+// with the right CN but another key is refused once the key is pinned.
+func TestPinRejectsSameCNOtherKey(t *testing.T) {
+	real := newFakeBridge(t, fakeBridgeID)
+	fake := newFakeBridge(t, fakeBridgeID) // same CN, its own self-signed key
+	creds := pairedCreds(real)
+	creds.Host = fake.host()
+	if _, err := newHueClient(*creds).getResource(context.Background(), "/resource/light"); !errors.Is(err, errPin) {
+		t.Fatalf("err = %v, want a pin error", err)
+	}
+	h, s, _ := startPlugin(t, fake, creds)
+	waitFor(t, "pin error in the log", func() bool { return s.hasLog("pinned key") })
+	waitFor(t, "status error", func() bool { return h.status()["connection_error"] == "certificate_mismatch" })
+	if s.deviceCount() != 0 || fake.streamCount() != 0 {
+		t.Errorf("devices=%d streams=%d after a refused connection", s.deviceCount(), fake.streamCount())
+	}
+	if _, err := newHueClient(*pairedCreds(real)).getResource(context.Background(), "/resource/light"); err != nil {
+		t.Errorf("the pinned bridge: %v", err)
 	}
 }
 
@@ -205,7 +363,7 @@ func TestCommandsBrightnessColor(t *testing.T) {
 	if !strings.HasPrefix(p.Body, `{"color":{"xy":{"x":0.`) || strings.Contains(p.Body, "dimming") {
 		t.Errorf("color PUT = %+v", p)
 	}
-	x, y, _ := hexToXY("#2060c0")
+	x, y, _ := pluginutil.HexToXY("#2060c0")
 	fb.sendEvents("update", `{"id":"l-lamp","type":"light","color":{"xy":{"x":`+ftoa(x+0.004)+`,"y":`+ftoa(y-0.004)+`}}}`)
 	waitState(t, s, "d-lamp.light", func(r stateRec) bool { return r.Reported["color"] == "#2060c0" })
 
@@ -259,8 +417,11 @@ func TestCommandsBrightnessColor(t *testing.T) {
 	}
 
 	// while the bridge is unreachable commands say so
+	fb.mu.Lock()
+	fb.refuse = true
+	fb.mu.Unlock()
 	fb.drop()
-	waitState(t, s, "d-lamp.light", func(r stateRec) bool { return r.Avail == pluginsdk.Unavailable })
+	waitFor(t, "disconnected", func() bool { return !h.b.isConnected() })
 	if err := cmd("d-lamp.light", "turn_on", nil); !errors.Is(err, pluginsdk.ErrUnavailable) {
 		t.Errorf("command while offline: %v", err)
 	}

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"smarthome/internal/pluginutil"
 	"smarthome/pkg/pluginsdk"
 )
 
@@ -202,7 +203,7 @@ func TestLightCommandsAreConfirmable(t *testing.T) {
 	if err := b.command(id, "set_color", map[string]any{"rgb": "#3366cc"}); err != nil {
 		t.Fatal(err)
 	}
-	x, y, _ := hexToXY("#3366cc")
+	x, y, _ := pluginutil.HexToXY("#3366cc")
 	b.feed("Stehlampe", `{"color":{"x":`+jsonNum(x+0.0003)+`,"y":`+jsonNum(y-0.0002)+`}}`)
 	if st, _ := out.last(id); st.Reported["color"] != "#3366cc" {
 		t.Errorf("state = %v, want color #3366cc", st.Reported)
@@ -217,22 +218,22 @@ func jsonNum(f float64) string { b, _ := json.Marshal(f); return string(b) }
 
 func TestColorConversions(t *testing.T) {
 	for _, hex := range []string{"#ff0000", "#00ff00", "#0000ff", "#ffffff", "#3366cc", "#ff8800"} {
-		x, y, ok := hexToXY(hex)
+		x, y, ok := pluginutil.HexToXY(hex)
 		if !ok {
 			t.Fatal(hex)
 		}
-		if got := xyToHex(x, y); got != hex {
+		if got := pluginutil.XYToHex(x, y); got != hex {
 			// xy carries no brightness: a color is only recovered up to scaling.
 			t.Logf("%s -> (%.4f, %.4f) -> %s", hex, x, y, got)
 		}
 	}
-	if got := hsToHex(0, 100); got != "#ff0000" {
+	if got := pluginutil.HSToHex(0, 100); got != "#ff0000" {
 		t.Errorf("hs red = %s", got)
 	}
-	if got := hsToHex(120, 100); got != "#00ff00" {
+	if got := pluginutil.HSToHex(120, 100); got != "#00ff00" {
 		t.Errorf("hs green = %s", got)
 	}
-	if got := hsToHex(240, 0); got != "#ffffff" {
+	if got := pluginutil.HSToHex(240, 0); got != "#ffffff" {
 		t.Errorf("hs white = %s", got)
 	}
 	if got, ok := colorHex(map[string]any{"hex": "#ABCDEF"}); !ok || got != "#abcdef" {

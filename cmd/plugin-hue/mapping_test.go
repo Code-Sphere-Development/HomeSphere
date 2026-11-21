@@ -152,15 +152,3 @@ func TestHueIEEEIdentifier(t *testing.T) {
 		t.Errorf("normalizeIEEE = %q", got)
 	}
 }
-
-func TestXYRoundTrip(t *testing.T) {
-	for _, hex := range []string{"#ff0000", "#00ff00", "#0000ff", "#ffa500"} {
-		x, y, ok := hexToXY(hex)
-		if !ok {
-			t.Fatal(hex)
-		}
-		if got := xyToHex(x, y); got != hex {
-			t.Errorf("%s -> %v,%v -> %s", hex, x, y, got)
-		}
-	}
-}

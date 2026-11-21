@@ -3,13 +3,11 @@ package main
 import (
 	"encoding/json"
 	"math"
-	"regexp"
 	"strings"
 
+	"smarthome/internal/pluginutil"
 	"smarthome/pkg/pluginsdk"
 )
-
-var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 // numArg returns the number argument name.
 func numArg(args map[string]any, name string) (float64, error) {
@@ -119,7 +117,7 @@ func lightCommand(b binding, name string, args map[string]any) (map[string]any, 
 			return nil, unsupported(b, name)
 		}
 		hex, _ := args["rgb"].(string)
-		if !hexColor.MatchString(hex) {
+		if !pluginutil.HexColor.MatchString(hex) {
 			return nil, pluginsdk.Errorf("invalid_args", `argument "rgb" must be "#rrggbb"`)
 		}
 		return map[string]any{b.ColorProp: map[string]any{"hex": strings.ToLower(hex)}}, nil
