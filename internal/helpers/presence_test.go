@@ -2,6 +2,7 @@ package helpers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"sync"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"smarthome/internal/devices"
+	"smarthome/internal/events"
 	"smarthome/internal/identity"
 	"smarthome/internal/policy"
 )
@@ -23,6 +25,7 @@ type fakeClock struct {
 type fakeTimer struct {
 	c       *fakeClock
 	at      time.Time
+	d       time.Duration
 	f       func()
 	stopped bool
 }
@@ -40,7 +43,7 @@ func (c *fakeClock) Now() time.Time {
 func (c *fakeClock) AfterFunc(d time.Duration, f func()) stopper {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	t := &fakeTimer{c: c, at: c.now.Add(d), f: f}
+	t := &fakeTimer{c: c, at: c.now.Add(d), d: d, f: f}
 	c.timers = append(c.timers, t)
 	return t
 }
@@ -53,13 +56,14 @@ func (t *fakeTimer) Stop() bool {
 	return was
 }
 
-// pending is the number of armed timers.
+// pending is the number of armed debounce timers (the periodic resync is
+// not counted).
 func (c *fakeClock) pending() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	n := 0
 	for _, t := range c.timers {
-		if !t.stopped {
+		if !t.stopped && t.d != resyncInterval {
 			n++
 		}
 	}
@@ -444,7 +448,7 @@ func TestPersonsSortedAndUpdated(t *testing.T) {
 
 type failingReg struct {
 	*devices.Registry
-	failUpsert, failRemove bool
+	failUpsert, failRemove, failApply bool
 }
 
 func (r *failingReg) UpsertFromPlugin(ctx context.Context, pluginID string, d devices.PluginDevice) error {
@@ -452,6 +456,13 @@ func (r *failingReg) UpsertFromPlugin(ctx context.Context, pluginID string, d de
 		return errors.New("boom")
 	}
 	return r.Registry.UpsertFromPlugin(ctx, pluginID, d)
+}
+
+func (r *failingReg) ApplyStateFromPlugin(ctx context.Context, pluginID, ext string, a devices.Availability, reason string, rep json.RawMessage, at time.Time) error {
+	if r.failApply {
+		return errors.New("boom")
+	}
+	return r.Registry.ApplyStateFromPlugin(ctx, pluginID, ext, a, reason, rep, at)
 }
 
 func (r *failingReg) RemoveFromPlugin(ctx context.Context, pluginID, ext string) error {
@@ -562,5 +573,112 @@ func TestStartRemovesOrphanDevices(t *testing.T) {
 	f.restart(t)
 	if n := f.count(t, `SELECT COUNT(*) FROM plugin_devices WHERE plugin_id = 'helpers' AND external_device_id = ?`, presenceDeviceID); n != 0 {
 		t.Fatal("presence device without persons survived start")
+	}
+}
+
+// quiet changes a source's reported value without any bus event (as a lost
+// or never published transition would).
+func (f *fixture) quiet(t *testing.T, capID, reported string) {
+	t.Helper()
+	if _, err := f.db.Exec(`UPDATE capability_state SET reported = ? WHERE capability_id = ?`, reported, capID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPresencePeriodicResync(t *testing.T) {
+	f := newFixture(t)
+	src := f.source(t, "s1", devices.CapBinarySensor)
+	f.set(t, "s1", devices.AvailAvailable, `{"on":true}`)
+	p := f.person(t, "Anna", intp(0), src)
+	anyone := f.capExt(t, extAnyone)
+	f.quiet(t, src, `{"on":false}`)
+	f.clock.Advance(59 * time.Second)
+	if got := f.personState(t, p); got != `{"on":true}` {
+		t.Fatalf("before the tick: %s", got)
+	}
+	f.clock.Advance(time.Second)
+	if got := f.personState(t, p); got != `{"on":false}` {
+		t.Fatalf("after the tick: %s", got)
+	}
+	if got := string(f.state(t, anyone).Reported); got != `{"on":false}` {
+		t.Fatalf("anyone after the tick: %s", got)
+	}
+	// The resync keeps ticking.
+	f.quiet(t, src, `{"on":true}`)
+	f.clock.Advance(time.Minute)
+	if got := f.personState(t, p); got != `{"on":true}` {
+		t.Fatalf("second tick: %s", got)
+	}
+	// Close ends the ticks.
+	f.svc.Close()
+	f.quiet(t, src, `{"on":false}`)
+	f.clock.Advance(time.Hour)
+	if got := f.personState(t, p); got != `{"on":true}` {
+		t.Fatalf("tick after Close: %s", got)
+	}
+}
+
+func TestPresenceDroppedEventsTriggerResync(t *testing.T) {
+	f := newFixture(t)
+	src := f.source(t, "s1", devices.CapBinarySensor)
+	f.set(t, "s1", devices.AvailAvailable, `{"on":true}`)
+	p := f.person(t, "Anna", intp(0), src)
+	f.quiet(t, src, `{"on":false}`)
+	// Hold the service so the listener stops draining, overflow the buffer,
+	// then let it go: no clock tick, the dropped counter alone resyncs.
+	f.svc.mu.Lock()
+	for range 400 {
+		f.bus.Publish(events.Event{Kind: events.KindState, Payload: devices.StateEvent{CapabilityID: "unrelated"}})
+	}
+	f.svc.mu.Unlock()
+	f.waitPerson(t, p, `{"on":false}`)
+}
+
+func TestPresenceDeletedSourceDropsOut(t *testing.T) {
+	f := newFixture(t)
+	a := f.source(t, "a", devices.CapBinarySensor)
+	b := f.source(t, "b", devices.CapBinarySensor)
+	f.set(t, "a", devices.AvailAvailable, `{"on":true}`)
+	f.set(t, "b", devices.AvailAvailable, `{"on":false}`)
+	p := f.person(t, "Anna", intp(0), a, b)
+	f.waitPerson(t, p, `{"on":true}`)
+	if err := f.reg.RemoveFromPlugin(context.Background(), "zigbee", "dev-a"); err != nil {
+		t.Fatal(err)
+	}
+	// The cascade removed the source row; the resync forgets the source and
+	// the remaining one decides, certain.
+	f.clock.Advance(time.Minute)
+	if got := f.personState(t, p); got != `{"on":false}` {
+		t.Fatalf("after source deletion: %s", got)
+	}
+	got, err := f.svc.Person(context.Background(), p.ID)
+	if err != nil || len(got.Sources) != 1 || got.Sources[0] != b || got.Uncertain {
+		t.Fatalf("person %+v %v", got, err)
+	}
+}
+
+func TestCreatePersonRollsBackWhenReportFails(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	fr := &failingReg{Registry: f.reg, failApply: true}
+	f.svc.reg = fr
+	if _, err := f.svc.CreatePerson(ctx, systemActor, PersonInput{Name: "Anna"}); err == nil {
+		t.Fatal("expected the report error")
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM helper_persons`); n != 0 {
+		t.Fatalf("%d person rows after failed create", n)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM plugin_devices WHERE plugin_id = 'helpers'`); n != 0 {
+		t.Fatalf("%d helper devices after failed create", n)
+	}
+	f.svc.mu.Lock()
+	left := len(f.svc.presence)
+	f.svc.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d live person states left", left)
+	}
+	fr.failApply = false
+	if _, err := f.svc.CreatePerson(ctx, systemActor, PersonInput{Name: "Anna"}); err != nil {
+		t.Fatalf("same name after rollback: %v", err)
 	}
 }

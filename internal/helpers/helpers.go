@@ -63,9 +63,12 @@ type Service struct {
 	presence map[string]*presenceState // by person ID
 	bySource map[string][]string       // source capability ID -> person IDs
 	anyone   anyoneState
-	sub      *events.Subscription
-	stopped  chan struct{} // closed when the state listener ended
-	cancel   context.CancelFunc
+
+	resyncTimer stopper
+	resyncGen   uint64
+	sub         *events.Subscription
+	stopped     chan struct{} // closed when the state listener ended
+	cancel      context.CancelFunc
 }
 
 // New creates the service. Call Start once the registry is usable and Close
@@ -123,6 +126,11 @@ func (s *Service) Close() {
 	for _, st := range s.presence {
 		st.stopTimer()
 	}
+	if s.resyncTimer != nil {
+		s.resyncTimer.Stop()
+		s.resyncTimer = nil
+	}
+	s.resyncGen++
 	stopped := s.stopped
 	s.sub, s.cancel, s.stopped = nil, nil, nil
 	s.mu.Unlock()

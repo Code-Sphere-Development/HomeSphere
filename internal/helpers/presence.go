@@ -42,6 +42,12 @@ const (
 	DefaultDebounceSeconds = 180
 	maxDebounceSeconds     = 86400
 	maxSources             = 20
+
+	// resyncInterval is how often all persons are recomputed from the
+	// registry: the bus drops events for slow subscribers and some
+	// transitions (stale detection, bulk availability changes) may not
+	// reach us, so the event path alone could leave presence wrong.
+	resyncInterval = 60 * time.Second
 )
 
 // Person is a tracked person. Present and Uncertain are the live state.
@@ -151,6 +157,7 @@ func (s *Service) startPresence(ctx context.Context, persons []Person) error {
 	lctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	s.sub = s.bus.SubscribeWithStats(256, events.KindState)
+	s.scheduleResync()
 	s.stopped = make(chan struct{})
 	go s.listen(lctx, s.sub, s.stopped)
 	if len(persons) == 0 {
@@ -170,6 +177,7 @@ func (s *Service) startPresence(ctx context.Context, persons []Person) error {
 // listen recomputes the persons whose source changed.
 func (s *Service) listen(ctx context.Context, sub *events.Subscription, done chan struct{}) {
 	defer close(done)
+	var seenDropped uint64
 	for {
 		select {
 		case <-ctx.Done():
@@ -183,6 +191,11 @@ func (s *Service) listen(ctx context.Context, sub *events.Subscription, done cha
 				continue
 			}
 			s.mu.Lock()
+			if d := sub.Dropped(); d > seenDropped {
+				// Events were lost: recompute everything, not just this source.
+				seenDropped = d
+				s.resync(ctx)
+			}
 			for _, pid := range s.bySource[se.CapabilityID] {
 				if st := s.presence[pid]; st != nil {
 					if err := s.recompute(ctx, st, false); err != nil {
@@ -197,6 +210,46 @@ func (s *Service) listen(ctx context.Context, sub *events.Subscription, done cha
 			}
 			s.mu.Unlock()
 		}
+	}
+}
+
+// scheduleResync arms the next periodic resync. s.mu is held.
+func (s *Service) scheduleResync() {
+	s.resyncGen++
+	gen := s.resyncGen
+	s.resyncTimer = s.afterFunc(resyncInterval, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.resyncGen != gen {
+			return
+		}
+		s.resync(context.Background())
+		s.scheduleResync()
+	})
+}
+
+// resync recomputes every person from the registry (and reloads the
+// sources, so a deleted capability drops out), reporting only changes.
+// s.mu is held.
+func (s *Service) resync(ctx context.Context) {
+	persons, err := s.persons(ctx)
+	if err != nil {
+		slog.Error("helpers: presence resync", "err", err)
+		return
+	}
+	for _, p := range persons {
+		if st := s.presence[p.ID]; st != nil {
+			st.sources = p.Sources
+		}
+	}
+	s.reindex()
+	for _, st := range s.presence {
+		if err := s.recompute(ctx, st, false); err != nil {
+			slog.Error("helpers: presence resync", "person", st.id, "err", err)
+		}
+	}
+	if err := s.reportAnyone(ctx, false); err != nil {
+		slog.Error("helpers: presence resync anyone", "err", err)
 	}
 }
 
@@ -466,14 +519,44 @@ func (s *Service) CreatePerson(ctx context.Context, actor policy.Actor, in Perso
 	st := &presenceState{id: p.ID, name: p.Name, debounce: time.Duration(debounce) * time.Second, sources: p.Sources, uncertain: true}
 	s.presence[p.ID] = st
 	s.reindex()
-	if err := s.recompute(ctx, st, true); err != nil {
-		return Person{}, err
+	err = s.recompute(ctx, st, true)
+	if err == nil {
+		err = s.reportAnyone(ctx, true)
 	}
-	if err := s.reportAnyone(ctx, true); err != nil {
+	if err != nil {
+		s.rollbackPerson(ctx, st)
 		return Person{}, err
 	}
 	p.Present, p.Uncertain = st.present, st.uncertain
 	return p, nil
+}
+
+// rollbackPerson undoes a CreatePerson that failed after the commit: row,
+// live state and capability. s.mu is held.
+func (s *Service) rollbackPerson(ctx context.Context, st *presenceState) {
+	st.stopTimer()
+	delete(s.presence, st.id)
+	s.reindex()
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM helper_persons WHERE id = ?`, st.id); err != nil {
+		slog.Error("helpers: roll back person", "person", st.id, "err", err)
+	}
+	rest, err := s.persons(ctx)
+	if err == nil {
+		if len(rest) == 0 {
+			err = s.reg.RemoveFromPlugin(ctx, devices.HelpersPluginID, presenceDeviceID)
+			if errors.Is(err, devices.ErrNotFound) {
+				err = nil
+			}
+		} else {
+			err = s.syncDevice(ctx, rest)
+		}
+	}
+	if err != nil {
+		slog.Error("helpers: roll back person device (Start repairs it)", "person", st.id, "err", err)
+	}
+	if err := s.reportAnyone(ctx, false); err != nil {
+		slog.Error("helpers: roll back person anyone", "err", err)
+	}
 }
 
 // UpdatePerson renames a person, relinks the user, changes the debounce time
