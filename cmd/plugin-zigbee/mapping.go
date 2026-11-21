@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -35,6 +36,10 @@ type z2mDefinition struct {
 	Model   string      `json:"model"`
 	Vendor  string      `json:"vendor"`
 	Exposes []z2mExpose `json:"exposes"`
+	// OTA support: supports_ota (bool) in bridge/devices; older or
+	// differing builds carry ota (bool or an object) instead.
+	SupportsOTA *bool           `json:"supports_ota"`
+	OTA         json.RawMessage `json:"ota"`
 }
 
 // z2mExpose is an entry of definition.exposes: a specific type (light,
