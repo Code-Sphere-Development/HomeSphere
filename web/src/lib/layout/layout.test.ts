@@ -63,6 +63,11 @@ describe('reflow', () => {
     expect(pos[1]).toBeLessThan(pos[2]);
     expect(findOverlaps(r, 4)).toEqual([]);
   });
+  it('terminates for a non-finite size', () => {
+    const r = reflow(lay(wd('a', NaN, NaN, 0, 0), wd('b', Infinity, 1, 0, 1)), 12, 4);
+    expect(at(r, 'a')).toMatchObject({ w: 1, h: 1 });
+    expect(at(r, 'b').w).toBeLessThanOrEqual(4);
+  });
   it('4→12 (inherited from phone) scales widths', () => {
     const r = reflow(lay(wd('a', 2, 1, 0, 0), wd('b', 2, 1, 2, 0)), 4, 12);
     expect(at(r, 'a')).toMatchObject({ w: 6, x: 0, y: 0 });
@@ -127,6 +132,10 @@ describe('compact', () => {
     const r = compact(lay(wd('a', 2, 1, 0, 0), wd('c', 2, 2, 0, 2), wd('b', 2, 1, 0, 5)), 4);
     expect(at(r, 'c')).toMatchObject({ y: 1 });
     expect(at(r, 'b')).toMatchObject({ y: 3 });
+  });
+  it('stops at the first obstruction above', () => {
+    const r = compact(lay(wd('s', 2, 1, 0, 0), wd('c', 4, 1, 0, 1), wd('x', 2, 1, 2, 3)), 4);
+    expect(at(r, 'x')).toMatchObject({ y: 2 });
   });
   it('does not pass through tiles above', () => {
     const r = compact(lay(wd('a', 4, 2, 0, 0), wd('b', 2, 1, 0, 5)), 4);

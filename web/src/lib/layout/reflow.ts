@@ -2,6 +2,7 @@ import { intersects } from './overlap';
 import { place } from './place';
 import { MAX_WIDGET_H, MAX_Y, type LayoutV2, type SectionV2, type SizeLimits, type WidgetV2 } from './types';
 
+const finiteOr1 = (n: number) => (Number.isFinite(n) ? n : 1);
 const reading = (a: WidgetV2, b: WidgetV2) => a.y! - b.y! || a.x! - b.x!;
 
 /**
@@ -21,8 +22,8 @@ export function reflow(l: LayoutV2, fromCols: number, toCols: number): LayoutV2 
     const widgets = [...positioned, ...rest].map((w) => {
       const c: WidgetV2 = {
         ...w,
-        w: Math.min(toCols, Math.max(1, Math.round(w.w * ratio))),
-        h: Math.min(MAX_WIDGET_H, Math.max(1, w.h))
+        w: Math.min(toCols, Math.max(1, finiteOr1(Math.round(w.w * ratio)))),
+        h: Math.min(MAX_WIDGET_H, Math.max(1, finiteOr1(w.h)))
       };
       delete c.x;
       delete c.y;
