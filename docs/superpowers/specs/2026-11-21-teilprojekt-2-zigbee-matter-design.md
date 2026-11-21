@@ -114,10 +114,12 @@ als in Home Assistant. **[Collin]** „Besser" heißt konkret (aus Collins Journ
 - Lauscht standardmäßig nur auf `127.0.0.1:1883`. Optional zusätzlich im LAN (Einstellung, Port
   wählbar) – für Variante B, wenn HA unseren Broker nutzt. **[Vorschlag]**
 - **Immer mit Anmeldung.** Zwei Arten von Konten:
-  - **Plugin-Konten:** der Kern erzeugt bei jedem Plugin-Start Zufallszugangsdaten für Plugins, die
-    im Manifest `needs: [mqtt]` angeben, und übergibt sie per Umgebungsvariablen
-    (`SMARTHOME_MQTT_URL`, `SMARTHOME_MQTT_USERNAME`, `SMARTHOME_MQTT_PASSWORD`). ACL: Plugin `zigbee`
-    darf `zigbee2mqtt/#` (bzw. das konfigurierte Basis-Topic).
+  - **Plugin-Konten:** der Kern erzeugt bei jeder Plugin-Sitzung Zufallszugangsdaten für Plugins, die
+    im Manifest `needs: [mqtt]` angeben, und übergibt sie im `Welcome` (neues Feld `mqtt` mit url,
+    username, password). Umgebungsvariablen scheiden aus: der privilegierte Launcher setzt die
+    Umgebung selbst und nimmt vom Kern nur die Plugin-ID entgegen. Die Zugangsdaten verfallen mit
+    dem Ende der Sitzung. ACL: das Plugin darf nur unter dem Topic-Präfix, das es in seiner
+    Konfiguration als `base_topic` führt (Standard `zigbee2mqtt`), plus `$SYS/#` lesend.
   - **Externe Konten:** vom Admin angelegt (Name, Passwort gehasht, ACL als Topic-Muster mit
     lesen/schreiben). Verwaltung in den Einstellungen; Änderungen im Audit-Protokoll.
 - Gesundheit: Broker läuft / Anzahl Verbindungen; Prometheus-Metriken.
@@ -230,6 +232,9 @@ als in Home Assistant. **[Collin]** „Besser" heißt konkret (aus Collins Journ
 4. **Netzwerkkarte:** Graph (Koordinator, Router, Endgeräte; Kanten mit LQI), Hinweise-Liste.
 5. Die Geräteansicht des Kerns verlinkt für Zigbee-Geräte auf die Plugin-Geräteseite.
 
+Live-Fortschritt (Kopplung, Firmware) holen die Seiten per Abfrage einer Status-Aktion im
+Sekundentakt; ein Push-Kanal vom Plugin zur Seite ist nicht nötig. **[Vorschlag]**
+
 ### 7.5 Einstellungs-Sicherung
 - Bei jeder bestätigten Änderung und täglich speichert das Plugin die Einstellungs-Werte je IEEE in
   seinem Datenverzeichnis (JSON-Datei je Gerät mit Historie der letzten 10 Stände).
@@ -286,9 +291,9 @@ als in Home Assistant. **[Collin]** „Besser" heißt konkret (aus Collins Journ
 
 - Bridge-Suche per mDNS (`_hue._tcp`) und manuelle IP; **keine** Abfrage des Hersteller-Cloud-
   Suchdienstes. **[Vorschlag]**
-- Kopplung per Aktion `pair`: „Link-Taste an der Bridge drücken" → Anwendungsschlüssel holen und
-  verschlüsselt in der Plugin-Konfiguration speichern (über die vorhandene Secret-Mechanik:
-  Plugin gibt den Schlüssel im Aktionsergebnis zurück, die Seite speichert ihn in der Konfiguration).
+- Kopplung per Aktion `pair`: „Link-Taste an der Bridge drücken" → Anwendungsschlüssel holen und im
+  Plugin-Datenverzeichnis speichern (nur die Plugin-UID kann es lesen, wie die Matter-Fabric-Daten).
+  **[Vorschlag]**
 - HTTPS mit Zertifikats-Pinning auf die Bridge-ID (die Bridge nutzt ein selbstsigniertes Zertifikat).
 - Live-Updates über den Event-Stream (`/eventstream/clip/v2`), Wiederverbindung mit Backoff.
 - Fähigkeiten: Lampen (`light`), Steckdosen (`switch`), Bewegung, Temperatur, Helligkeit,
