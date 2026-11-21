@@ -165,6 +165,9 @@ func (b *Broker) Start(ctx context.Context) (err error) {
 	if err := srv.AddHook(&authHook{b: b}, nil); err != nil {
 		return err
 	}
+	if err := srv.AddHook(&retainGuard{}, nil); err != nil {
+		return err
+	}
 	if err := srv.AddHook(&retainedHook{b: b}, nil); err != nil {
 		return err
 	}

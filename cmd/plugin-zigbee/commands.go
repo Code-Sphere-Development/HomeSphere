@@ -107,7 +107,7 @@ func lightCommand(b binding, name string, args map[string]any) (map[string]any, 
 			return nil, err
 		}
 		mired := math.Round(1e6 / k)
-		if b.MiredMin > 0 && (mired < b.MiredMin || mired > b.MiredMax) {
+		if b.MiredMin > 0 && b.MiredMax > b.MiredMin && (mired < b.MiredMin || mired > b.MiredMax) {
 			// Not clamped: a clamped value could not be confirmed against
 			// the kelvin the user asked for.
 			return nil, pluginsdk.Errorf("invalid_args", "argument \"kelvin\" must be between %v and %v for this light",

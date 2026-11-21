@@ -294,3 +294,96 @@ func TestNullStateIsNotOff(t *testing.T) {
 		t.Errorf("lock: %v", s)
 	}
 }
+
+// A fan memo ends with the next fan command, with a report that shows the
+// mode was changed elsewhere, and with a new device definition.
+func TestFanMemoIsCommandScoped(t *testing.T) {
+	b, out, _ := newTestBridge(t)
+	list := func(expose string) []byte {
+		return []byte(`[{"ieee_address":"0xAABBCCDDEEFF0011","friendly_name":"Fan","type":"Router","definition":{"exposes":[` + expose + `]}}]`)
+	}
+	b.handleMessage(testBase+"/bridge/devices", list(fanExpose), false)
+	const id = "aabbccddeeff0011/fan"
+	pct := func() any { st, _ := out.last(id); return st.Reported["percentage"] }
+
+	// Bad arguments never create a memo.
+	if err := b.command(id, "set_percentage", map[string]any{"value": "x"}); err == nil {
+		t.Fatal("bad value accepted")
+	}
+	if b.memo[id] != nil {
+		t.Error("a memo was created for a rejected command")
+	}
+
+	// Another command ends it.
+	_ = b.command(id, "set_percentage", map[string]any{"value": 50.0})
+	b.feed("Fan", `{"state":"ON","mode":"medium"}`)
+	if pct() != 50.0 {
+		t.Fatalf("percentage = %v", pct())
+	}
+	_ = b.command(id, "turn_on", nil)
+	b.feed("Fan", `{"state":"ON","mode":"medium"}`)
+	if pct() != 66.0 {
+		t.Errorf("percentage after turn_on = %v, want 66", pct())
+	}
+
+	// Mode changed elsewhere after a confirming report: spent.
+	_ = b.command(id, "set_percentage", map[string]any{"value": 50.0})
+	b.feed("Fan", `{"mode":"medium"}`)
+	b.feed("Fan", `{"mode":"high"}`)
+	b.feed("Fan", `{"mode":"medium"}`)
+	if pct() != 66.0 {
+		t.Errorf("percentage = %v, want 66 (memo spent)", pct())
+	}
+
+	// A changed definition drops it.
+	_ = b.command(id, "set_percentage", map[string]any{"value": 50.0})
+	b.handleMessage(testBase+"/bridge/devices", list(noOffFan), false)
+	b.feed("Fan", `{"state":"ON","mode":"medium"}`)
+	if pct() != 66.0 {
+		t.Errorf("percentage after redefinition = %v, want 66", pct())
+	}
+}
+
+func TestReversedMiredRangeIsNoRange(t *testing.T) {
+	bulb := inlineBinding(t, `{"type":"light","features":[{"type":"binary","name":"state","property":"state","access":7,"value_on":"ON","value_off":"OFF"},
+	  {"type":"numeric","name":"color_temp","property":"color_temp","access":7,"value_min":500,"value_max":153}]}`, "state")
+	if bulb.MiredMin != 0 || bulb.MiredMax != 0 {
+		t.Fatalf("range kept: %+v", bulb)
+	}
+	got, err := commandPayload(bulb, "set_color_temp", map[string]any{"kelvin": 4000.0})
+	if err != nil || got["color_temp"] != 250.0 {
+		t.Errorf("payload = %v, %v", got, err)
+	}
+	d, _ := mapDevice(inlineDevice(t, `{"type":"light","features":[{"type":"binary","name":"state","property":"state","access":7},{"type":"numeric","name":"color_temp","property":"color_temp","access":7,"value_min":500,"value_max":153}]}`))
+	if _, has := d.Capabilities[0].Attributes["min_kelvin"]; has {
+		t.Errorf("attributes = %v", d.Capabilities[0].Attributes)
+	}
+}
+
+// A lock whose state turns null (and has no lock_state) must not stay
+// "locked" in the core: the update is a report without `locked`, never
+// skipped or nil (the core keeps the previous value for a nil report).
+func TestLockNullStateReplacesLocked(t *testing.T) {
+	b, out, _ := newTestBridge(t)
+	b.handleMessage(testBase+"/bridge/devices", []byte(`[{"ieee_address":"0xAABBCCDDEEFF0011","friendly_name":"Tür","type":"Router","definition":{"exposes":[`+
+		`{"type":"lock","features":[{"type":"binary","name":"state","property":"state","access":7,"value_on":"LOCK","value_off":"UNLOCK"}]}]}}]`), false)
+	const id = "aabbccddeeff0011/state"
+	b.feed("Tür", `{"state":"LOCK"}`)
+	if st, _ := out.last(id); st.Reported["locked"] != true {
+		t.Fatalf("state = %+v", st)
+	}
+	n := out.mark()
+	b.feed("Tür", `{"state":null}`)
+	got := out.after(n)
+	if len(got) != 1 || got[0].ID != id || got[0].Reported == nil || got[0].Reported["locked"] != nil {
+		t.Fatalf("null update reported %+v, want an empty (non-nil) state", got)
+	}
+	// Also when the cached null is replayed after the device was unavailable.
+	b.handleMessage(testBase+"/Tür/availability", []byte(`offline`), false)
+	n = out.mark()
+	b.handleMessage(testBase+"/Tür/availability", []byte(`online`), false)
+	got = out.after(n)
+	if len(got) != 1 || got[0].Reported == nil || got[0].Reported["locked"] != nil {
+		t.Errorf("after online reported %+v", got)
+	}
+}

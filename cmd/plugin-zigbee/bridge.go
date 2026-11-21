@@ -56,6 +56,7 @@ type cmdMemo struct {
 	percent  float64
 	fanMode  string
 	fanValid bool
+	fanSeen  bool // a report matched the commanded mode
 }
 
 // bridge translates between Zigbee2MQTT's MQTT topics and the SDK. All its
@@ -215,6 +216,9 @@ func (b *bridge) onDevices(payload []byte) {
 			changed = true
 		}
 		if ds.sig != string(sigBytes) {
+			for _, old := range ds.bindings {
+				delete(b.memo, old.CapID) // remembered commands belong to the old definition
+			}
 			ds.sig, ds.dev, ds.bindings = string(sigBytes), dev, binds
 			changed = true
 			if err := b.out.UpsertDevice(dev); err != nil {
@@ -363,9 +367,17 @@ func (b *bridge) onDeviceState(name string, m map[string]any, retained bool) {
 		if bd.Type == pluginsdk.TypeEvent || !(bd.touches(m) || (extras && bd.carriesExtras())) {
 			continue
 		}
-		if st, ok := b.capState(ds, bd); ok {
-			b.report(bd.CapID, pluginsdk.Available, "", st)
+		st, ok := b.capState(ds, bd)
+		if !ok && !bd.touches(ds.raw) {
+			continue // nothing known about this capability yet
 		}
+		if !ok {
+			// The device sent the property without a usable value (null):
+			// report an empty state, never skip it, or the core would keep
+			// the previous value (a lock would stay "locked").
+			st = map[string]any{}
+		}
+		b.report(bd.CapID, pluginsdk.Available, "", st)
 	}
 }
 
@@ -434,6 +446,8 @@ func (b *bridge) emit(ds *devState) {
 		if bd.Type != pluginsdk.TypeEvent {
 			if s, ok := b.capState(ds, bd); ok {
 				st = s
+			} else if bd.touches(ds.raw) {
+				st = map[string]any{} // known property without a usable value: replace, do not keep
 			}
 		}
 		b.report(bd.CapID, pluginsdk.Available, "", st)
@@ -456,11 +470,13 @@ func (b *bridge) capState(ds *devState, bd binding) (map[string]any, bool) {
 	}
 	if m := b.memo[bd.CapID]; m != nil && bd.Type == pluginsdk.TypeFan && m.fanValid {
 		mode, _ := ds.raw[bd.ModeProp].(string)
+		match := (m.fanMode != "" && strings.EqualFold(mode, m.fanMode)) || (m.fanMode == "" && st["on"] == false)
 		switch {
-		case m.fanMode != "" && strings.EqualFold(mode, m.fanMode):
+		case match:
 			st["percentage"] = m.percent
-		case m.fanMode == "" && st["on"] == false:
-			st["percentage"] = m.percent
+			m.fanSeen = true
+		case m.fanSeen:
+			m.fanValid = false // changed elsewhere since: the memo is spent
 		}
 	}
 	if m := b.memo[bd.CapID]; m != nil && bd.Type == pluginsdk.TypeLight {
@@ -515,8 +531,14 @@ func (b *bridge) command(extCapID, name string, args map[string]any) error {
 }
 
 func (b *bridge) rememberCommand(bd binding, name string, args, payload map[string]any) {
-	if bd.Type != pluginsdk.TypeLight && !(bd.Type == pluginsdk.TypeFan && name == "set_percentage") {
+	if bd.Type != pluginsdk.TypeLight && bd.Type != pluginsdk.TypeFan {
 		return
+	}
+	if bd.Type == pluginsdk.TypeFan {
+		delete(b.memo, bd.CapID) // command-scoped: any fan command replaces or ends it
+		if name != "set_percentage" {
+			return
+		}
 	}
 	m := b.memo[bd.CapID]
 	if m == nil {
@@ -525,12 +547,21 @@ func (b *bridge) rememberCommand(bd binding, name string, args, payload map[stri
 	}
 	switch name {
 	case "set_percentage":
-		m.percent, _ = toFloat(args["value"])
+		v, err := numArg(args, "value") // validated by commandPayload already
+		if err != nil {
+			delete(b.memo, bd.CapID)
+			return
+		}
 		mode, _ := payload[bd.ModeProp].(string)
-		m.fanMode, m.fanValid = mode, true
+		m.percent, m.fanMode, m.fanValid, m.fanSeen = v, mode, true, false
 	case "set_color_temp":
-		m.kelvin, _ = toFloat(args["kelvin"])
-		m.mired, _ = toFloat(payload[bd.ColorTempProp])
+		k, err := numArg(args, "kelvin")
+		mired, ok := toFloat(payload[bd.ColorTempProp])
+		if err != nil || !ok {
+			m.kelvin, m.mired = 0, 0
+			return
+		}
+		m.kelvin, m.mired = k, mired
 	case "set_color":
 		m.hex = payload[bd.ColorProp].(map[string]any)["hex"].(string)
 		var ok bool

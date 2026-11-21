@@ -336,7 +336,8 @@ func (m *mapper) light(e z2mExpose) {
 	if ct := e.feature("color_temp"); ct != nil && ct.Property != "" {
 		b.ColorTempProp = ct.Property
 		modes = append(modes, "color_temp")
-		if ct.ValueMin != nil && ct.ValueMax != nil && *ct.ValueMin > 0 && *ct.ValueMax > 0 {
+		if ct.ValueMin != nil && ct.ValueMax != nil && *ct.ValueMin > 0 && *ct.ValueMax > *ct.ValueMin {
+			// A reversed or empty range is a broken definition: no range.
 			b.MiredMin, b.MiredMax = *ct.ValueMin, *ct.ValueMax
 			attrs["min_kelvin"] = math.Round(1e6 / b.MiredMax)
 			attrs["max_kelvin"] = math.Round(1e6 / b.MiredMin)

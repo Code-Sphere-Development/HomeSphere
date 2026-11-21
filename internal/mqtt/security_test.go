@@ -2,6 +2,7 @@ package mqtt
 
 import (
 	"context"
+	paho "github.com/eclipse/paho.mqtt.golang"
 	"net"
 	"strconv"
 	"sync"
@@ -313,5 +314,66 @@ func TestStoredSessionOfOtherAccountIsNotInherited(t *testing.T) {
 	}
 	if n := len(b.srv.Topics.Subscribers("one/x").Subscriptions); n != 0 {
 		t.Fatalf("%d leftover subscriptions of the old session", n)
+	}
+}
+
+// Wildcard subscriptions racing retained publishes (and clears) from other
+// clients must not trip the race detector: mochi reads a topic node's
+// retainPath unlocked (see retainGuard).
+func TestSubscribeRacingRetainedPublish(t *testing.T) {
+	b := startBroker(t, testDB(t), "")
+	u, p, rev := b.IssueSessionAccount("race", []string{"t"})
+	defer rev()
+	const rounds = 150
+	var wg sync.WaitGroup
+	for w := 0; w < 3; w++ {
+		c, _ := mustConnect(t, addr(b), u, p, "pub"+strconv.Itoa(w))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < rounds; i++ {
+				topic := "t/" + strconv.Itoa(i%7) + "/x"
+				c.Publish(topic, 0, true, "v").Wait()
+				c.Publish(topic, 0, true, "").Wait() // clears: writes retainPath ""
+			}
+		}()
+	}
+	for w := 0; w < 3; w++ {
+		c, _ := mustConnect(t, addr(b), u, p, "sub"+strconv.Itoa(w))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			h := func(paho.Client, paho.Message) {}
+			for i := 0; i < rounds; i++ {
+				c.Subscribe("t/#", 0, h).Wait()
+				c.Subscribe("t/+/x", 0, h).Wait()
+				c.Unsubscribe("t/#", "t/+/x").Wait()
+			}
+		}()
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("deadlock: publishers and subscribers did not finish")
+	}
+	// The broker still works.
+	c, _ := mustConnect(t, addr(b), u, p, "after")
+	ch, err := subscribe(t, c, "t/#")
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish(t, c, "t/ok", "1", false)
+	timeout := time.After(5 * time.Second)
+	for { // retained leftovers of the run may arrive first
+		select {
+		case got := <-ch:
+			if got == "t/ok=1" {
+				return
+			}
+		case <-timeout:
+			t.Fatal("broker does not deliver after the run")
+		}
 	}
 }
