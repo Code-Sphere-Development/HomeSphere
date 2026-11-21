@@ -2,8 +2,10 @@ package devices
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"smarthome/internal/events"
 )
@@ -329,5 +331,31 @@ func TestEventOnlyForEventCapabilities(t *testing.T) {
 	}
 	if len(ch) != 0 {
 		t.Fatal("device event for a switch")
+	}
+}
+
+func TestApplyStateReasonBounded(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	c := f.capability(t, f.device(t, "Lampe", "", ""), "power", CapSwitch, "e1")
+	apply := func(reason string) string {
+		t.Helper()
+		if err := f.reg.ApplyStateFromPlugin(ctx, "p", "e1", AvailUnavailable, reason, nil, t0); err != nil {
+			t.Fatal(err)
+		}
+		return f.state(t, c).AvailabilityReason
+	}
+	if got := apply(strings.Repeat("ä", 5000)); got != strings.Repeat("ä", 200) {
+		t.Fatalf("oversized reason: %d runes", utf8.RuneCountInString(got))
+	}
+	if got := apply("  no\x00_re\nsponse\x1b[0m\t "); got != "no_response[0m" {
+		t.Fatalf("control chars: %q", got)
+	}
+	got := apply("bad\xff\xfeutf8")
+	if !utf8.ValidString(got) || got != "badutf8" {
+		t.Fatalf("invalid utf-8: %q", got)
+	}
+	if got := apply("\x00 \n"); got != "" {
+		t.Fatalf("only control chars: %q", got)
 	}
 }
