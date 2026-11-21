@@ -7,7 +7,8 @@
   import { locale, resolveLocale, setLocale, t } from '$lib/i18n';
   import { ApiError } from '$lib/api';
   import { detect } from '$lib/formfactor';
-  import { buildNav, flatEntries } from '$lib/nav';
+  import { startKiosk, DEFAULT_IDLE_MINUTES } from '$lib/kiosk';
+  import { buildNav, flatEntries, startPath } from '$lib/nav';
   import { installBridge, needsReloadAfterPlugin } from '$lib/plugins';
   import { loadForeignWidgets } from '$lib/widgets/loader';
   import { app, clearApp, formFactor, loadApp, reloadNavigation, reloadPlugins } from '$lib/stores/app';
@@ -15,6 +16,7 @@
   import { applyTheme, resolveTheme } from '$lib/theme/theme';
   import { connect, disconnect, onAccessChanged } from '$lib/ws';
   import LanguageSwitch from '$lib/components/LanguageSwitch.svelte';
+  import KioskExit from '$lib/components/KioskExit.svelte';
   import Sidebar from '$lib/components/nav/Sidebar.svelte';
   import BottomBar from '$lib/components/nav/BottomBar.svelte';
 
@@ -108,6 +110,27 @@
   });
 
   const nav = $derived(buildNav($app.navigation, $app.plugins, !!$app.me?.is_admin, $locale));
+  // Kiosk (per client): no navigation, idle return, wake lock, night dimming.
+  const kiosk = $derived($app.me?.client?.kiosk === true);
+  const kioskIdle = $derived($app.me?.client?.kiosk_idle_minutes ?? DEFAULT_IDLE_MINUTES);
+  const kioskDimFrom = $derived($app.me?.client?.kiosk_dim?.from ?? '');
+  const kioskDimTo = $derived($app.me?.client?.kiosk_dim?.to ?? '');
+  const kioskStart = $derived(startPath($app.navigation));
+  $effect(() => {
+    if (!kiosk || !shell) return;
+    return startKiosk({
+      idleMinutes: kioskIdle,
+      startPath: kioskStart,
+      dim: kioskDimFrom && kioskDimTo ? { from: kioskDimFrom, to: kioskDimTo } : null,
+      navigate: (p) => void goto(p),
+      currentPath: () => page.url.pathname
+    });
+  });
+  // Entering kiosk mode (or opening the client in it) leads to the start dashboard.
+  $effect(() => {
+    if (kiosk && shell && !page.url.pathname.startsWith('/d/') && page.url.pathname !== kioskStart) void goto(kioskStart, { replaceState: true });
+  });
+
   const shell = $derived(ready && signedIn && appUser !== '' && appUser === userId);
 </script>
 
@@ -128,8 +151,9 @@
 {:else if signedIn && !shell}
   <div class="narrow"><p class="notice">{t('common.loading')}</p></div>
 {:else if shell}
-  <div class="app" data-form-factor={$formFactor}>
-    {#if $formFactor !== 'phone'}
+  <div class="app" class:kiosk data-form-factor={$formFactor}>
+    {#if kiosk}<KioskExit />{/if}
+    {#if $formFactor !== 'phone' && !kiosk}
       <aside><Sidebar model={nav} path={page.url.pathname} compact={$formFactor === 'tablet'} /></aside>
     {/if}
     <main class="content">
@@ -137,7 +161,7 @@
         {@render children()}
       {/key}
     </main>
-    {#if $formFactor === 'phone'}
+    {#if $formFactor === 'phone' && !kiosk}
       <BottomBar entries={flatEntries(nav)} path={page.url.pathname} />
     {/if}
   </div>
@@ -345,7 +369,13 @@
   .app[data-form-factor='tablet'] .content {
     padding-inline: var(--space-4);
   }
-  .app[data-form-factor='phone'] .content {
+  .app.kiosk {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app.kiosk .content {
+    padding: var(--space-3);
+  }
+  .app[data-form-factor='phone']:not(.kiosk) .content {
     padding: max(var(--space-3), env(safe-area-inset-top)) var(--space-3) calc(5rem + env(safe-area-inset-bottom));
   }
 </style>

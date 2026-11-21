@@ -14,6 +14,11 @@ export interface Client {
   form_factor_override: FormFactorOverride;
   /** The client's own colour scheme; null inherits the user's. */
   theme: Theme | null;
+  /** Kiosk mode of this client (wall display). */
+  kiosk: boolean;
+  kiosk_idle_minutes: number;
+  /** Dimming window in local time; null = none. */
+  kiosk_dim: { from: string; to: string } | null;
   created_at: string;
   last_seen_at: string;
   revoked: boolean;

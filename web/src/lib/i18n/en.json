@@ -388,7 +388,13 @@
     "theme_auto": "Automatic (follow the system)",
     "theme_light": "Light",
     "theme_dark": "Dark",
-    "theme_inherit": "Same as for all my devices"
+    "theme_inherit": "Same as for all my devices",
+    "kiosk": "Kiosk mode",
+    "kiosk_hint": "Wall display: no navigation, the start dashboard fitted to the screen, screen kept awake. To leave, press the top left corner for 2 seconds.",
+    "kiosk_idle": "Return to the start dashboard after (minutes)",
+    "kiosk_dim": "Dim at night",
+    "kiosk_dim_from": "From",
+    "kiosk_dim_to": "To"
   },
   "admin": {
     "table": {
@@ -1180,5 +1186,10 @@
       "invalid_config": "The settings of a widget are invalid.",
       "template_dashboard": "A standard dashboard has to be converted first."
     }
+  },
+  "kiosk": {
+    "exit_title": "Leave kiosk mode?",
+    "exit_text": "The navigation will be shown again on this device.",
+    "exit": "Leave"
   }
 }

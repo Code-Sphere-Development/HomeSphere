@@ -23,7 +23,8 @@
 
   const slug = $derived(page.params.slug ?? '');
   // Editing is for admins only (the core refuses the layout routes to anyone else, too).
-  const isAdmin = $derived($app.me?.is_admin === true);
+  const kiosk = $derived($app.me?.client?.kiosk === true);
+  const isAdmin = $derived($app.me?.is_admin === true && !kiosk); // no edit button in kiosk mode
   let editing = $state(false);
 
   async function load(s: string, ff: typeof $formFactor) {
@@ -73,7 +74,7 @@
   <p><a href="/devices">{t('nav.devices')}</a></p>
 {:else if layout && dashboard}
   <div class="head">
-    <h1 class="page-title">{dashboard.title}</h1>
+    {#if !kiosk}<h1 class="page-title">{dashboard.title}</h1>{/if}
     {#if isAdmin && !editing}
       <button type="button" class="secondary" onclick={() => (editing = true)}>{t('editor.edit')}</button>
     {/if}
@@ -97,7 +98,7 @@
     {/key}
   {:else}
     <!-- Grid subscribes the live states of exactly the capabilities it shows. -->
-    <Grid {layout} formFactor={layoutFor} {inheritedFrom} {devices} dashboardId={dashboard.id} />
+    <Grid {layout} fit={kiosk || layout.fit} formFactor={layoutFor} {inheritedFrom} {devices} dashboardId={dashboard.id} />
   {/if}
 {:else if error}
   <p class="error" role="alert">{error}</p>

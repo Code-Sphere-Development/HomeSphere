@@ -388,7 +388,13 @@
     "theme_auto": "Automatisch (wie das System)",
     "theme_light": "Hell",
     "theme_dark": "Dunkel",
-    "theme_inherit": "Wie für alle meine Endgeräte"
+    "theme_inherit": "Wie für alle meine Endgeräte",
+    "kiosk": "Kiosk-Modus",
+    "kiosk_hint": "Wanddisplay: keine Navigation, Start-Dashboard eingepasst, Bildschirm bleibt an. Beenden: 2 Sekunden in die linke obere Ecke drücken.",
+    "kiosk_idle": "Zurück zum Start-Dashboard nach (Minuten)",
+    "kiosk_dim": "Nachts abdunkeln",
+    "kiosk_dim_from": "Von",
+    "kiosk_dim_to": "Bis"
   },
   "admin": {
     "table": {
@@ -1180,5 +1186,10 @@
       "invalid_config": "Die Einstellungen eines Widgets sind ungültig.",
       "template_dashboard": "Ein Standard-Dashboard muss erst umgewandelt werden."
     }
+  },
+  "kiosk": {
+    "exit_title": "Kiosk-Modus beenden?",
+    "exit_text": "Die Navigation wird auf diesem Endgerät wieder eingeblendet.",
+    "exit": "Beenden"
   }
 }

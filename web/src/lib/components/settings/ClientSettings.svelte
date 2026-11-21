@@ -2,6 +2,7 @@
   import { request } from '$lib/api';
   import { errorMessage } from '$lib/errors';
   import { formatDate, t } from '$lib/i18n';
+  import { kioskPatch } from '$lib/kiosk';
   import { reloadMe, type Client } from '$lib/stores/app';
   import { refresh } from '$lib/stores/session';
   import { THEMES } from '$lib/theme/theme';
@@ -134,6 +135,65 @@
               {#each THEMES as th (th)}<option value={th}>{t(`settings.theme_${th}`)}</option>{/each}
             </select>
           </label>
+          <fieldset class="kiosk">
+            <legend>{t('settings.kiosk')}</legend>
+            <p class="meta">{t('settings.kiosk_hint')}</p>
+            <label class="field inline">
+              <input
+                type="checkbox"
+                checked={c.kiosk}
+                disabled={busy}
+                onchange={(e) => void patch(c, kioskPatch({ kiosk: e.currentTarget.checked }))}
+              />
+              <span>{t('settings.kiosk')}</span>
+            </label>
+            <label class="field">
+              <span>{t('settings.kiosk_idle')}</span>
+              <input
+                type="number"
+                min="1"
+                max="120"
+                value={c.kiosk_idle_minutes}
+                disabled={busy}
+                onchange={(e) => {
+                  const n = Math.round(e.currentTarget.valueAsNumber);
+                  if (n >= 1 && n <= 120) void patch(c, kioskPatch({ idle: n }));
+                  else e.currentTarget.value = String(c.kiosk_idle_minutes);
+                }}
+              />
+            </label>
+            <div class="inline">
+              <label class="field inline">
+                <input
+                  type="checkbox"
+                  checked={c.kiosk_dim !== null}
+                  disabled={busy}
+                  onchange={(e) => void patch(c, kioskPatch({ dim: e.currentTarget.checked ? { from: '22:00', to: '06:00' } : null }))}
+                />
+                <span>{t('settings.kiosk_dim')}</span>
+              </label>
+              {#if c.kiosk_dim}
+                <label class="field">
+                  <span>{t('settings.kiosk_dim_from')}</span>
+                  <input
+                    type="time"
+                    value={c.kiosk_dim.from}
+                    disabled={busy}
+                    onchange={(e) => e.currentTarget.value && void patch(c, kioskPatch({ dim: { from: e.currentTarget.value, to: c.kiosk_dim!.to } }))}
+                  />
+                </label>
+                <label class="field">
+                  <span>{t('settings.kiosk_dim_to')}</span>
+                  <input
+                    type="time"
+                    value={c.kiosk_dim.to}
+                    disabled={busy}
+                    onchange={(e) => e.currentTarget.value && void patch(c, kioskPatch({ dim: { from: c.kiosk_dim!.from, to: e.currentTarget.value } }))}
+                  />
+                </label>
+              {/if}
+            </div>
+          </fieldset>
           {#if others(c).length > 0}
             <div class="inline">
               <label class="field">
@@ -199,6 +259,17 @@
     flex-wrap: wrap;
     align-items: end;
     gap: 0.5rem;
+  }
+  .kiosk {
+    display: grid;
+    gap: 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    padding: 0.5rem 0.75rem 0.75rem;
+    margin: 0;
+  }
+  .kiosk .meta {
+    margin: 0;
   }
   .inline .field {
     flex: 1 1 12rem;
