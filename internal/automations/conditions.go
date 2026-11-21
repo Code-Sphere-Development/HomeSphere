@@ -198,8 +198,9 @@ func (r *runner) evalLeaf(ctx context.Context, n *Node) condResult {
 		ev = ev.Add(time.Duration(n.OffsetMinutes) * time.Minute)
 		// "before" holds until the event, "after" from it on.
 		return condResult{t: triOf(now.Before(ev) == (n.When == "before")), value: ev.Format("15:04")}
+	case "script":
+		return r.scriptCondition(ctx, n)
 	default:
-		// script (Task 7).
 		return condResult{t: triUndetermined, reason: ReasonUnsupported}
 	}
 }

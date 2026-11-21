@@ -210,8 +210,9 @@ func (r *runner) action(ctx context.Context, n *Node, path string) bool {
 	case "stop":
 		r.add(Step{Path: path, Type: n.Type, Result: StepStopped})
 		return true
+	case "script":
+		return !r.script(ctx, n, path) && !n.ContinueOnError
 	default:
-		// script (Task 7).
 		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonUnsupported})
 	}
 	return false
@@ -243,22 +244,31 @@ func decodeArgs(raw json.RawMessage) (map[string]any, error) {
 // unavailable (the step says which); the caller ends the run unless the
 // node continues on errors.
 func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devices.Command) bool {
+	_, ok := r.commandStep(ctx, path, typ, capID, cmd)
+	return ok
+}
+
+// commandStep is command that also returns the recorded step. Every command
+// of a rule, from a command action, set_mode, a state rule or a script,
+// goes through here, so all of them are subject to the same security and
+// PIN re-check, manual override, flapping detection and dry-run rule.
+func (r *runner) commandStep(ctx context.Context, path, typ, capID string, cmd devices.Command) (out Step, ok bool) {
 	s := Step{Path: path, Type: typ, CapabilityID: capID, Command: cmd.Name}
-	defer func() { r.add(s) }()
+	defer func() { r.add(s); out = s }()
 	c, err := r.e.deps.Devices.GetCapability(ctx, capID)
 	switch {
 	case errors.Is(err, devices.ErrNotFound):
 		s.Result, s.Reason = StepError, ReasonMissing
-		return false
+		return out, false
 	case err != nil:
 		s.Result, s.Reason, s.Error = StepError, ReasonError, err.Error()
-		return false
+		return out, false
 	case c.RequirePIN:
 		s.Result, s.Reason = StepRefused, ReasonPIN
-		return false
+		return out, false
 	case c.SecurityRelevant && !r.a.AllowSecurity:
 		s.Result, s.Reason = StepRefused, ReasonSecurity
-		return false
+		return out, false
 	}
 	// A person commanded the capability (or the group, or all its
 	// members): the rule keeps off it while its override setting says so.
@@ -271,7 +281,7 @@ func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devic
 		if d.unknown {
 			s.Reason = ReasonOverrideUnknown
 		}
-		return true
+		return out, true
 	}
 	if len(d.exclude) > 0 {
 		s.Value = map[string]any{"excluded": d.exclude, "reason": ReasonManualOverride}
@@ -283,7 +293,7 @@ func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devic
 		} else {
 			s.Result = StepWouldRun
 		}
-		return s.Result == StepWouldRun
+		return out, s.Result == StepWouldRun
 	}
 	mctx := devices.WithAutomation(ctx, devices.AutomationRef{ID: r.a.ID, Name: r.a.Name})
 	res, err := r.e.deps.Devices.Execute(mctx, r.actor, capID, cmd,
@@ -313,7 +323,7 @@ func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devic
 	default:
 		s.Result, s.Reason, s.Error = StepError, ReasonError, err.Error()
 	}
-	return s.Result == StepOK
+	return out, s.Result == StepOK
 }
 
 // setMode commands the mode's capability: turn_on/turn_off for a switch,
