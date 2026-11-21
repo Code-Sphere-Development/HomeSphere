@@ -648,3 +648,82 @@ func TestStartRaceDeadProcessNotKept(t *testing.T) {
 		t.Fatal("plugin asked")
 	}
 }
+
+// TestStartSurvivesViewerLeaving: a viewer whose request ends while go2rtc
+// is starting neither aborts the start nor counts as a crash.
+func TestStartSurvivesViewerLeaving(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := script(t, `sleep 0.5; `+envFake+`=1 exec "`+exe+`" "$@"`)
+	src := &fakeSource{answers: []plugins.StreamSource{mjpegSource()}}
+	m := New(Config{Sources: src, Binary: bin})
+	defer m.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, _ = m.Open(ctx, "cam1", "anna") // the viewer left: any outcome
+	m.mu.Lock()
+	proc, exits := m.proc, len(m.exits)
+	m.mu.Unlock()
+	if exits != 0 || proc == nil {
+		t.Fatalf("proc %v, exits %d", proc, exits)
+	}
+	if ps := m.Problems(context.Background()); len(ps) != 0 {
+		t.Fatalf("problems %+v", ps)
+	}
+	// The next viewer uses the running go2rtc.
+	s, err := m.Open(context.Background(), "cam1", "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+}
+
+// TestExpiredSourceKeepsCurrentViewers: a new viewer after the source
+// expired gets a fresh stream; the old one stays registered for its
+// viewers and is deleted when the last of them leaves.
+func TestExpiredSourceKeepsCurrentViewers(t *testing.T) {
+	now := newClock().Now()
+	first := plugins.StreamSource{URL: "http://cam/a.m3u8", Kind: plugins.StreamHLS, ExpiresAt: now.Add(time.Minute)}
+	second := plugins.StreamSource{URL: "http://cam/b.m3u8", Kind: plugins.StreamHLS, ExpiresAt: now.Add(time.Hour)}
+	src := &fakeSource{answers: []plugins.StreamSource{first, second}}
+	m, d, clock := newTestManager(t, src)
+	ctx := context.Background()
+	a, err := m.Open(ctx, "cam1", "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := m.Open(ctx, "cam1", "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute) // first source expired
+	c, err := m.Open(ctx, "cam1", "carl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.s == a.s {
+		t.Fatal("expired stream reused")
+	}
+	old := a.s.name
+	time.Sleep(50 * time.Millisecond) // a wrong background delete would have run
+	if puts, deletes, _ := d.Counts(); puts != 2 || deletes != 0 {
+		t.Fatalf("puts %d deletes %d", puts, deletes)
+	}
+	if _, ok := d.Streams()[old]; !ok {
+		t.Fatal("old stream removed while watched")
+	}
+	a.Close()
+	time.Sleep(50 * time.Millisecond)
+	if _, deletes, _ := d.Counts(); deletes != 0 {
+		t.Fatal("removed while bob still watches")
+	}
+	b.Close()
+	waitFor(t, "delete of the old stream", func() bool { _, deletes, _ := d.Counts(); return deletes == 1 })
+	streams := d.Streams()
+	if _, ok := streams[old]; ok || streams[c.s.name] != "http://cam/b.m3u8" {
+		t.Fatalf("streams %v", streams)
+	}
+}
