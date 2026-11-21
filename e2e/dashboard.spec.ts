@@ -360,7 +360,20 @@ binding: none
     await page.getByRole('button', { name: 'Fertig' }).click();
     await expect(page.getByText('Hallo vom Paket')).toBeVisible();
   } finally {
-    // Cleanup, also after a failure, so a re-run starts clean; the tile is gone with its type.
+    // Cleanup, also after a failure, so a re-run starts clean: tiles of a removed package type stay in
+    // layouts (shown as an error tile), so the test's tile is taken out first, then the package.
+    for (const ff of ['phone', 'tablet', 'desktop']) {
+      const view = await layoutOf(admin, slug, ff);
+      if (view.inherited_from || !widgetsOf(view).some((w) => w.type === 'x-e2e-gruss')) continue;
+      const layout = {
+        ...view.layout,
+        sections: (view.layout.sections as Json[]).map((s) => ({
+          ...s,
+          widgets: (s.widgets as Json[]).filter((w) => w.type !== 'x-e2e-gruss')
+        }))
+      };
+      await ok(admin.request, 'PUT', `/admin/dashboards/${dashboardId}/layouts/${ff}`, { revision: view.revision, layout });
+    }
     const r = await api(admin.request, 'DELETE', '/admin/widgets/e2e-gruss');
     expect([204, 404]).toContain(r.status);
   }

@@ -97,7 +97,9 @@ test('host.stream opens the stream of a bound camera only', () => {
     ],
     deps({ openStream: (url: string) => (opened.push(url), handle) })
   );
-  expect(host.stream('cam 1')).toBe(handle);
+  const got = host.stream('cam 1')!;
+  expect(got.url).toBe(handle.url);
+  expect(got.status).toBe('connecting');
   expect(opened).toEqual([`ws://${location.host}/api/v1/capabilities/cam%201/stream`]);
   expect(host.stream('lamp')).toBeNull(); // no camera
   expect(() => host.stream('foreign')).toThrow('not_allowed');
@@ -147,6 +149,27 @@ test('host.dispose ends the subscriptions and streams opened through it', () => 
   expect(close).toHaveBeenCalledTimes(1);
   states.set(new Map([['c1', { capability_id: 'c1', device_id: 'd1', availability: 'available', reported: {}, desired: null, pending: false }]]));
   expect(cb).not.toHaveBeenCalled();
+});
+
+test('host: closed stream handles are released, dispose closes only the open ones, once', () => {
+  const camCap = cap({ id: 'cam', type: 'camera', display_type: 'camera' });
+  const handles: { close: ReturnType<typeof vi.fn> }[] = [];
+  const host = createHost(
+    [{ cap: camCap, device: device('d1', [camCap]) }],
+    deps({
+      openStream: () => {
+        const h = { url: 'u', status: 'connecting' as const, attach: () => {}, onStatus: () => () => {}, close: vi.fn() };
+        handles.push(h);
+        return h;
+      }
+    })
+  );
+  const opened = Array.from({ length: 50 }, () => host.stream('cam')!);
+  opened.slice(0, 49).forEach((h) => h.close());
+  opened[0].close(); // twice: still one real close
+  host.dispose();
+  host.dispose();
+  expect(handles.map((h) => h.close.mock.calls.length)).toEqual(Array(50).fill(1));
 });
 
 test('Light: the brightness slider snaps back when the command is cancelled, refused or failed', async () => {
