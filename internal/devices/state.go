@@ -8,7 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"smarthome/internal/events"
 	"smarthome/internal/store"
@@ -93,10 +96,37 @@ func (r *Registry) State(ctx context.Context, capID string) (CapState, error) {
 // storedReason is the availability_reason column value: only unavailable
 // capabilities carry a reason.
 func storedReason(avail Availability, reason string) any {
-	if avail == AvailAvailable || reason == "" {
+	if avail == AvailAvailable {
+		return nil
+	}
+	if reason = normalizeReason(reason); reason == "" {
 		return nil
 	}
 	return reason
+}
+
+// maxReasonRunes bounds a plugin-supplied availability reason.
+const maxReasonRunes = 200
+
+// normalizeReason makes the untrusted reason safe to store and broadcast:
+// invalid UTF-8 is dropped, control characters are removed, surrounding
+// space is trimmed and the text is cut at maxReasonRunes.
+func normalizeReason(s string) string {
+	if len(s) > 4*maxReasonRunes+64 {
+		s = s[:4*maxReasonRunes+64] // bound the work on oversized input
+	}
+	s = strings.ToValidUTF8(s, "")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > maxReasonRunes {
+		s = string([]rune(s)[:maxReasonRunes])
+	}
+	return strings.TrimSpace(s)
 }
 
 // ApplyStateFromPlugin records a state report for the capability the plugin
