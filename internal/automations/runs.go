@@ -83,8 +83,11 @@ func (rt *ruleRT) close() {
 	stops := rt.stops
 	rt.stops = nil
 	rt.queue = nil
+	drops := rt.drops
+	rt.drops = nil
 	running := append([]*run(nil), rt.running...)
 	rt.mu.Unlock()
+	rt.writeDrops(drops)
 	for _, s := range stops {
 		s()
 	}
@@ -167,12 +170,8 @@ func (rt *ruleRT) dropLocked(info TriggerInfo, reason string) {
 	rt.drops.last = info.At
 }
 
-// flushDrops writes the collected drops as one trace.
-func (rt *ruleRT) flushDrops() {
-	rt.mu.Lock()
-	b := rt.drops
-	rt.drops = nil
-	rt.mu.Unlock()
+// writeDrops writes collected drops as one trace (nil: nothing).
+func (rt *ruleRT) writeDrops(b *dropBatch) {
 	if b == nil {
 		return
 	}
@@ -200,14 +199,17 @@ func (rt *ruleRT) execute(r *run, info TriggerInfo) {
 	defer r.cancel()
 	t := rt.e.runRule(r.ctx, rt.a, rt.def, info, r, false)
 	rt.e.record(t)
-	rt.flushDrops()
-	rt.finish(r)
+	rt.writeDrops(rt.finish(r))
 }
 
-// finish removes r and starts the next queued occurrence.
-func (rt *ruleRT) finish(r *run) {
+// finish removes r, takes the drops collected so far (under the same lock,
+// so none counted while r ran can be missed) and starts the next queued
+// occurrence. The caller writes the returned drops.
+func (rt *ruleRT) finish(r *run) *dropBatch {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
+	b := rt.drops
+	rt.drops = nil
 	for i, x := range rt.running {
 		if x == r {
 			rt.running = append(rt.running[:i], rt.running[i+1:]...)
@@ -215,11 +217,12 @@ func (rt *ruleRT) finish(r *run) {
 		}
 	}
 	if rt.closed || len(rt.queue) == 0 || len(rt.running) > 0 {
-		return
+		return b
 	}
 	next := rt.queue[0]
 	rt.queue = rt.queue[1:]
 	rt.startLocked(next)
+	return b
 }
 
 // deliver buffers ev for the running runs' wait actions, if one of them

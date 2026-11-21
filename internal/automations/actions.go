@@ -125,8 +125,10 @@ func (r *runner) add(s Step) {
 	r.steps = append(r.steps, s)
 }
 
-// actions runs list in order; it returns true when the run ends (stop,
-// cancellation). A failed or refused action does not end the run.
+// actions runs list in order; it returns true when the run ends: stop,
+// cancellation, a refused/failed/unavailable command or set_mode (unless
+// the node has continue_on_error), or a wait timing out with
+// continue_on_timeout false.
 func (r *runner) actions(ctx context.Context, list []Node, path string) bool {
 	for i := range list {
 		p := fmt.Sprintf("%s[%d]", path, i)
@@ -258,6 +260,10 @@ func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devic
 	res, err := r.e.deps.Devices.Execute(mctx, r.actor, capID, cmd, devices.ExecOptions{Confirm: r.a.AllowSecurity})
 	s.Pending, s.Skipped, s.SkippedHidden = res.Pending, res.Skipped, res.SkippedHidden
 	switch {
+	case err != nil && (ctx.Err() != nil || errors.Is(err, context.Canceled)):
+		// Cancelled while the command was in flight (restart, reload,
+		// shutdown): the run was cancelled, the command did not fail.
+		s.Result = StepCancelled
 	case err == nil:
 		s.Result = StepOK
 	case errors.Is(err, devices.ErrForbidden), errors.Is(err, devices.ErrNotFound):
@@ -351,7 +357,9 @@ func (r *runner) sleep(ctx context.Context, d time.Duration) bool {
 // wait waits until its condition holds or its event occurs, at most
 // timeout_seconds (0: no limit). Events since the start of the run are
 // buffered, so an event that arrived during an earlier action counts. A
-// timeout continues the run.
+// timeout continues the run unless continue_on_timeout is false, which ends
+// it (result timeout). A condition with "for at least" is also re-checked
+// when its duration would be reached, without waiting for a new event.
 func (r *runner) wait(ctx context.Context, n *Node, path string) bool {
 	until := n.Until
 	if until == nil {
@@ -370,6 +378,29 @@ func (r *runner) wait(ctx context.Context, n *Node, path string) bool {
 	caps := map[string]bool{}
 	if isCond {
 		r.e.conditionCaps(ctx, until, caps)
+	}
+	// recheck fires when a "for at least" in the condition may be reached.
+	var (
+		recheck      chan struct{}
+		recheckTimer Timer
+	)
+	armRecheck := func() {
+		if recheckTimer != nil {
+			recheckTimer.Stop()
+			recheckTimer, recheck = nil, nil
+		}
+		if d, ok := r.e.nextForCheck(until, r.e.deps.Clock.Now()); ok {
+			ch := make(chan struct{})
+			recheck, recheckTimer = ch, r.e.deps.Clock.AfterFunc(d, func() { close(ch) })
+		}
+	}
+	defer func() {
+		if recheckTimer != nil {
+			recheckTimer.Stop()
+		}
+	}()
+	if isCond {
+		armRecheck()
 	}
 	var timeout <-chan struct{}
 	if n.TimeoutSeconds > 0 {
@@ -396,12 +427,21 @@ func (r *runner) wait(ctx context.Context, n *Node, path string) bool {
 			}
 			r.add(s)
 			return false
+		case <-recheck:
+			if r.evalCondition(ctx, until, path+".until", nil) == triTrue {
+				r.add(Step{Path: path, Type: n.Type, Result: StepSatisfied})
+				return false
+			}
+			armRecheck()
 		case ev := <-r.run.inbox:
 			if isCond {
 				se, ok := ev.Payload.(devices.StateEvent)
-				if ok && caps[se.CapabilityID] && r.evalCondition(ctx, until, path+".until", nil) == triTrue {
-					r.add(Step{Path: path, Type: n.Type, Result: StepSatisfied})
-					return false
+				if ok && caps[se.CapabilityID] {
+					if r.evalCondition(ctx, until, path+".until", nil) == triTrue {
+						r.add(Step{Path: path, Type: n.Type, Result: StepSatisfied})
+						return false
+					}
+					armRecheck()
 				}
 				continue
 			}

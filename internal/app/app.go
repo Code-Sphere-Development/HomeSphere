@@ -245,7 +245,7 @@ func New(cfg Config) (*App, error) {
 	// reloads the rules whose revision changed.
 	a.devices.OnDeviceMerged(func(ctx context.Context, fromID, intoID string) error {
 		err := a.automations.HandleDeviceMerged(ctx, fromID, intoID)
-		a.autoEngine.ReloadAll(ctx)
+		a.autoEngine.ReloadAll(context.WithoutCancel(ctx))
 		return err
 	})
 	a.devices.ConfigureCommands(devices.CommandConfig{

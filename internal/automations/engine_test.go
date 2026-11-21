@@ -109,12 +109,21 @@ type simDispatcher struct {
 	reg   *devices.Registry
 	clock *engineClock
 	calls []string // "ext:command"
+	// hang, if set, makes Dispatch signal entered and block until ctx ends.
+	hang    bool
+	entered chan struct{}
 }
 
 func (d *simDispatcher) Dispatch(ctx context.Context, pluginID, ext string, cmd devices.Command) error {
 	d.mu.Lock()
 	d.calls = append(d.calls, ext+":"+cmd.Name)
+	hang, entered := d.hang, d.entered
 	d.mu.Unlock()
+	if hang {
+		close(entered)
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	var rep string
 	switch cmd.Name {
 	case "turn_on", "turn_off":
@@ -1149,42 +1158,131 @@ func TestCommandFailureStopsRun(t *testing.T) {
 }
 
 // "for at least" counts from the last change of the value, observed by the
-// engine; a device repeating the same value does not restart it, and an
-// unobserved start is undetermined.
+// engine; a device repeating the same value does not restart it. A value
+// whose start is unknown (seen first at load or after an outage) is
+// observed from then on: undetermined until the duration has been observed.
 func TestForAtLeastIgnoresRepeatedReports(t *testing.T) {
 	f := newEngineFixture(t)
 	a := f.rule(t, RunQueued, false, pressTrigger, `{"type":"state","capability_id":"$sensor","to":"on","for_seconds":60}`, `{"type":"stop"}`)
-	f.press(t, "press") // sensor was on before the rule loaded: since unknown
+	f.press(t, "press") // sensor was on before the rule loaded: start unknown
 	tr := f.waitTraces(t, a.ID, 1)
 	if tr[0].Result != ResultUndetermined || stepAt(t, tr[0], "conditions[0]").Reason != ReasonSinceUnknown {
 		t.Fatalf("unknown since: %s %s", tr[0].Result, tr[0].Steps)
 	}
+	f.clock.Advance(61 * time.Second)
+	f.press(t, "press") // observed for 61 s: holds
+	tr = f.waitTraces(t, a.ID, 2)
+	if tr[1].Result != ResultOK {
+		t.Fatalf("observed 61 s: %s %s", tr[1].Result, tr[1].Steps)
+	}
 	f.report(t, "sensor", `{"on":false}`)
-	f.report(t, "sensor", `{"on":true}`) // the value starts now
+	f.report(t, "sensor", `{"on":true}`) // an edge: the value starts now
 	for range 2 {
 		f.clock.Advance(20 * time.Second)
 		f.report(t, "sensor", `{"on":true}`) // periodic re-send of the same value
 	}
-	f.press(t, "press") // 40 s
-	tr = f.waitTraces(t, a.ID, 2)
-	if tr[1].Result != ResultConditionFalse {
-		t.Fatalf("after 40 s: %s %s", tr[1].Result, tr[1].Steps)
+	f.press(t, "press") // 40 s after a known start: false
+	tr = f.waitTraces(t, a.ID, 3)
+	if tr[2].Result != ResultConditionFalse {
+		t.Fatalf("after 40 s: %s %s", tr[2].Result, tr[2].Steps)
 	}
 	f.clock.Advance(20 * time.Second)
 	f.report(t, "sensor", `{"on":true}`)
 	f.press(t, "press") // 60 s, although the last report is 0 s old
-	tr = f.waitTraces(t, a.ID, 3)
-	if tr[2].Result != ResultOK {
-		t.Fatalf("after 60 s: %s %s", tr[2].Result, tr[2].Steps)
+	tr = f.waitTraces(t, a.ID, 4)
+	if tr[3].Result != ResultOK {
+		t.Fatalf("after 60 s: %s %s", tr[3].Result, tr[3].Steps)
 	}
-	// Unavailable in between: unknown again until the value is seen anew.
+	// After an outage the start is unknown again.
 	f.reportAvail(t, "sensor", devices.AvailUnavailable, "")
 	f.report(t, "sensor", `{"on":true}`)
 	f.clock.Advance(30 * time.Second)
 	f.press(t, "press")
-	tr = f.waitTraces(t, a.ID, 4)
-	if tr[3].Result != ResultConditionFalse {
-		t.Fatalf("after outage: %s %s", tr[3].Result, tr[3].Steps)
+	tr = f.waitTraces(t, a.ID, 5)
+	if tr[4].Result != ResultUndetermined || stepAt(t, tr[4], "conditions[0]").Reason != ReasonSinceUnknown {
+		t.Fatalf("30 s after outage: %s %s", tr[4].Result, tr[4].Steps)
+	}
+	f.clock.Advance(31 * time.Second)
+	f.press(t, "press")
+	tr = f.waitTraces(t, a.ID, 6)
+	if tr[5].Result != ResultOK {
+		t.Fatalf("61 s after outage: %s %s", tr[5].Result, tr[5].Steps)
+	}
+}
+
+// A wait for a condition with "for at least" completes when the duration
+// is reached, without a further event.
+func TestWaitForAtLeastRechecks(t *testing.T) {
+	f := newEngineFixture(t)
+	a := f.rule(t, RunQueued, false, pressTrigger, ``,
+		`{"type":"wait","until":{"type":"state","capability_id":"$sensor","to":"off","for_seconds":30},"timeout_seconds":120},`+fanOn)
+	f.press(t, "press") // sensor is on: waits
+	f.waitTimers(t, 1)
+	f.report(t, "sensor", `{"on":false}`) // edge; holds once 30 s passed
+	f.waitTimers(t, 2)                    // timeout + recheck
+	f.clock.Advance(30 * time.Second)
+	tr := f.waitTraces(t, a.ID, 1)
+	if s := stepAt(t, tr[0], "actions[0]"); s.Result != StepSatisfied || tr[0].Result != ResultOK {
+		t.Fatalf("wait %s %+v", tr[0].Result, s)
+	}
+	wantCalls(t, f.sim.taken(), "fan:turn_on")
+	if n := f.clock.pending(); n != 0 {
+		t.Fatalf("%d timers left", n)
+	}
+}
+
+// A command in flight when the run is cancelled is recorded as cancelled,
+// not as an error.
+func TestCancelDuringCommand(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	a := f.rule(t, RunQueued, false, pressTrigger, ``, fanOn+`,{"type":"notify","title":"x"}`)
+	entered := make(chan struct{})
+	f.sim.mu.Lock()
+	f.sim.hang, f.sim.entered = true, entered
+	f.sim.mu.Unlock()
+	f.press(t, "press")
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("command not sent")
+	}
+	if _, err := f.svc.SetEnabled(ctx, a.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.eng.Reload(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	tr := f.waitTraces(t, a.ID, 1)[0]
+	if tr.Result != ResultCancelled || stepAt(t, tr, "actions[0]").Result != StepCancelled || len(steps(t, tr)) != 1 {
+		t.Fatalf("cancelled command: %s %q %s", tr.Result, tr.Error, tr.Steps)
+	}
+	if f.notes.count() != 0 {
+		t.Fatal("run went on after cancel")
+	}
+}
+
+// Drops still collected when a rule closes are written, not lost.
+func TestDropsFlushedOnClose(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	a := f.rule(t, RunSingle, false, pressTrigger, ``, `{"type":"stop"}`)
+	f.eng.mu.Lock()
+	rt := f.eng.rules[a.ID]
+	f.eng.mu.Unlock()
+	rt.mu.Lock()
+	rt.dropLocked(TriggerInfo{Type: "event", At: f.clock.Now()}, ReasonAlreadyRunning)
+	rt.dropLocked(TriggerInfo{Type: "event", At: f.clock.Now()}, ReasonAlreadyRunning)
+	rt.mu.Unlock()
+	if _, err := f.svc.SetEnabled(ctx, a.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.eng.Reload(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	tr := f.waitTraces(t, a.ID, 1)[0]
+	if tr.Result != ResultDropped || stepAt(t, tr, "run").Value != float64(2) {
+		t.Fatalf("drop trace %s %s", tr.Result, tr.Steps)
 	}
 }
 
