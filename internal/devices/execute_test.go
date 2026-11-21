@@ -584,8 +584,10 @@ func TestExpectedReported(t *testing.T) {
 	}{
 		{Command{Name: "turn_on"}, ``, `map[on:true]`},
 		{Command{Name: "lock"}, ``, `map[locked:true]`},
-		{Command{Name: "open"}, ``, `map[position:100]`},
-		{Command{Name: "close"}, ``, `map[position:0]`},
+		{Command{Name: "open"}, `{"position":30}`, `map[position:100]`},
+		{Command{Name: "close"}, `{"position":30}`, `map[position:0]`},
+		{Command{Name: "open"}, `{"state":"closed"}`, `map[]`},
+		{Command{Name: "close"}, ``, `map[]`},
 		{Command{Name: "set_position", Args: map[string]any{"value": 40.0}}, ``, `map[position:40]`},
 		{Command{Name: "toggle"}, `{"on":true}`, `map[on:false]`},
 		{Command{Name: "stop"}, ``, `map[]`},

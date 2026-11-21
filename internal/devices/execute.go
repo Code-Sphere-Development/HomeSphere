@@ -30,6 +30,10 @@ type Command struct {
 type ExecOptions struct {
 	Confirm bool
 	PIN     string
+	// ExcludeMembers are member capabilities of a group the command must
+	// not be sent to (an automation keeps off members a person commanded).
+	// Ignored for a capability that is not a group.
+	ExcludeMembers []string
 }
 
 // ExecResult is the outcome of Execute. Pending is true while a desired
@@ -37,11 +41,13 @@ type ExecOptions struct {
 // a group the command was not sent to (no control right, unavailable, or
 // the plugin refused it) – only those the actor may see. Members the actor
 // cannot see are only counted in SkippedHidden, so a group never reveals
-// their IDs.
+// their IDs. Excluded lists the members left out by
+// ExecOptions.ExcludeMembers (visible ones also appear in Skipped).
 type ExecResult struct {
 	Pending       bool
 	Skipped       []string
 	SkippedHidden int
+	Excluded      []string
 }
 
 // Dispatcher sends a command to the plugin that provides a capability.
@@ -723,9 +729,22 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 			res.SkippedHidden++
 		}
 	}
+	exclude := map[string]bool{}
+	for _, id := range ec.opt.ExcludeMembers {
+		exclude[id] = true
+	}
+	var auditExcluded []string
 	summary := gt // the group entry is security relevant if any targeted member is
 	for _, l := range leaves {
 		if groupExtraCommands[norm.Name] && !supports(l.t.cap.Type, norm.Name) {
+			continue
+		}
+		if exclude[l.t.cap.ID] {
+			skip(l)
+			auditExcluded = append(auditExcluded, l.t.cap.ID)
+			if l.lv >= policy.LevelView {
+				res.Excluded = append(res.Excluded, l.t.cap.ID)
+			}
 			continue
 		}
 		summary.cap.SecurityRelevant = summary.cap.SecurityRelevant || l.t.cap.SecurityRelevant
@@ -752,7 +771,7 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 		if unavailable {
 			err, result = ErrUnavailable, ResultUnavailable
 		}
-		ec.record(ctx, summary, norm, result, map[string]any{"skipped": auditSkip})
+		ec.record(ctx, summary, norm, result, groupAudit(auditSkip, auditExcluded))
 		return res, nil, err
 	}
 	var (
@@ -774,12 +793,21 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 	if len(sent) == 0 {
 		result = ResultDispatchFailed
 	}
-	ec.record(ctx, summary, norm, result, map[string]any{"skipped": auditSkip})
+	ec.record(ctx, summary, norm, result, groupAudit(auditSkip, auditExcluded))
 	if len(sent) == 0 {
 		res.Pending = false
 		return res, nil, errors.Join(errs...)
 	}
 	return res, sent, nil
+}
+
+// groupAudit is the detail of a group command's summary entry.
+func groupAudit(skipped, excluded []string) map[string]any {
+	d := map[string]any{"skipped": skipped}
+	if len(excluded) > 0 {
+		d["excluded"] = excluded
+	}
+	return d
 }
 
 func supports(t CapType, command string) bool {
@@ -899,13 +927,23 @@ var desiredKeys = map[string]struct{ key, arg string }{
 // without a predictable state (stop, press, next, open, …).
 //
 // Unlike the desired state, open and close of a cover count as reaching
-// position 100 and 0: a cover takes longer to move than the confirmation
-// deadline, so they set no desired state, but their outcome is known.
+// position 100 and 0 if the cover reports a position: a cover takes longer
+// to move than the confirmation deadline, so they set no desired state, but
+// their outcome is known. Without a reported position they are not
+// predictable.
 func ExpectedReported(cmd Command, reported json.RawMessage) map[string]any {
 	switch cmd.Name {
-	case "open":
-		return map[string]any{"position": float64(100)}
-	case "close":
+	case "open", "close":
+		var cur map[string]any
+		if json.Unmarshal(reported, &cur) != nil {
+			return nil
+		}
+		if _, ok := cur["position"]; !ok {
+			return nil
+		}
+		if cmd.Name == "open" {
+			return map[string]any{"position": float64(100)}
+		}
 		return map[string]any{"position": float64(0)}
 	}
 	raw := desiredFor(execTarget{state: CapState{Reported: reported}}, cmd)

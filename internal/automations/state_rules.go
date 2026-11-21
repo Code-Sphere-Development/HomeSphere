@@ -301,13 +301,22 @@ func (s *stateRT) evaluate() {
 		s.finish(rn, now, "", ResultPaused, ReasonFlapping, true)
 	case last.Result == StepSkipped:
 		s.waitForLock(rn.lock, now)
-		s.finish(rn, now, key+":locked", ResultSkipped, ReasonManualOverride, first)
+		s.finish(rn, now, key+":locked:"+last.Reason, ResultSkipped, last.Reason, first)
 	case ok:
+		// Group members left out for a manual override are commanded
+		// once their lock ends.
+		s.waitForLock(rn.lock, now)
 		s.setApplied(b)
 		s.finish(rn, now, "", ResultOK, "", true)
 	case last.Result == StepCancelled:
 		s.finish(rn, now, key+":cancelled", ResultCancelled, "", true)
 	default:
+		if last.Result == StepUnavailable {
+			// Retry when the target reports again.
+			s.mu.Lock()
+			s.targetWait = true
+			s.mu.Unlock()
+		}
 		res := ResultError
 		if rn.refused {
 			res = ResultRefused
