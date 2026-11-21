@@ -668,6 +668,11 @@
       "security_only": "Nur Sicherheitsereignisse",
       "apply": "Filtern",
       "actions": {
+        "area": {
+          "create": "Raum angelegt",
+          "delete": "Raum gelöscht",
+          "update": "Raum geändert"
+        },
         "auth": {
           "lockout": "Konto gesperrt",
           "login_failed": "Anmeldung fehlgeschlagen",
@@ -717,10 +722,8 @@
           "delete": "Gruppe gelöscht",
           "update": "Gruppe geändert"
         },
-        "area": {
-          "create": "Raum angelegt",
-          "delete": "Raum gelöscht",
-          "update": "Raum geändert"
+        "hardware": {
+          "activate_zigbee": "Zigbee-Koordinator aktiviert"
         },
         "invite": {
           "accept_failed": "Einladung fehlgeschlagen",
@@ -952,6 +955,40 @@
       "err_locale": "Nur Deutsch oder Englisch.",
       "err_unknown": "Unbekannte Einstellung {key}.",
       "err_invalid": "Ungültiger Wert: {detail}"
+    },
+    "hardware": {
+      "title": "Hardware",
+      "intro": "Zeigt, welche Zigbee-Koordinatoren und Netzwerk-Voraussetzungen für Matter dieser Rechner bietet.",
+      "refresh": "Neu suchen",
+      "checked_at": "Zuletzt geprüft: {time}",
+      "zigbee": "Zigbee",
+      "none": "Kein Zigbee-Koordinator gefunden.",
+      "none_hint": "Stecken Sie einen USB-Stick an und geben Sie ihn dem Container frei, indem Sie in der Compose-Datei unter „devices:“ den Eintrag /dev/serial/by-id:/dev/serial/by-id:ro ergänzen. Oder verwenden Sie ein vorhandenes Zigbee2MQTT.",
+      "use_existing": "Vorhandenes Zigbee2MQTT nutzen",
+      "name": "Name",
+      "path": "Anschluss",
+      "adapter": "Typ",
+      "adapter_unknown": "Unbekannt – bitte wählen",
+      "kind_serial": "USB",
+      "kind_network": "Netzwerk",
+      "activate": "Zigbee aktivieren",
+      "activated": "Zigbee ist aktiviert. Der Dienst startet jetzt.",
+      "no_plugin": "Das Zigbee-Plugin ist nicht installiert.",
+      "matter": "Matter",
+      "matter_intro": "Matter-Geräte brauchen ein Heimnetz mit IPv6 und Multicast. Geräte, die Thread nutzen, brauchen außerdem einen Thread-Border-Router (z. B. HomePod, Nest Hub oder Apple TV).",
+      "ok": "In Ordnung",
+      "problem": "Problem",
+      "ipv6": "IPv6 im Heimnetz",
+      "multicast": "Multicast (Geräte finden)",
+      "thread_route": "Thread-Border-Router",
+      "border_routers": "Gefundene Border-Router: {list}"
+    }
+  },
+  "hardware": {
+    "matter": {
+      "no_ipv6": "Dieser Rechner hat keine IPv6-Adresse im Heimnetz. Matter funktioniert dann nicht. Prüfen Sie, ob IPv6 im Router aktiviert ist und der Container im Host-Netzwerk läuft.",
+      "no_multicast": "Im Heimnetz sind keine Multicast-Meldungen möglich. Matter-Geräte werden dann nicht gefunden. Der Container muss im Host-Netzwerk laufen.",
+      "no_thread_route": "Es wurde kein Thread-Border-Router gefunden. Geräte mit WLAN oder Ethernet funktionieren trotzdem, Geräte mit Thread nicht."
     }
   }
 }

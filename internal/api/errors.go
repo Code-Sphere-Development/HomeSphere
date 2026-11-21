@@ -16,6 +16,7 @@ const (
 	CodeUnauthenticated      = "unauthenticated"
 	CodeForbidden            = "forbidden"
 	CodeNotFound             = "not_found"
+	CodePluginNotFound       = "plugin_not_found"
 	CodeMethodNotAllowed     = "method_not_allowed"
 	CodeInvalidInput         = "invalid_input"
 	CodeInvalidCredentials   = "invalid_credentials"

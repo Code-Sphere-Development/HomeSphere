@@ -10,6 +10,7 @@ export const ADMIN_SECTIONS = [
   { href: '/admin/dashboards', label: 'admin.dashboards.title' },
   { href: '/admin/plugins', label: 'admin.plugins.title' },
   { href: '/admin/mqtt', label: 'admin.mqtt.title' },
+  { href: '/admin/hardware', label: 'admin.hardware.title' },
   { href: '/admin/tokens', label: 'admin.tokens.title' },
   { href: '/admin/invites', label: 'admin.invites.title' },
   { href: '/admin/audit', label: 'admin.audit.title' },

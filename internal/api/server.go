@@ -139,6 +139,8 @@ type Deps struct {
 	Backup BackupService
 	// MQTT serves the MQTT account and status endpoints (404 without it).
 	MQTT MQTTBroker
+	// Hardware serves the hardware detection endpoints (404 without it).
+	Hardware HardwareDetector
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
@@ -346,6 +348,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	}
 	if s.deps.MQTT != nil {
 		s.mqttRoutes(r)
+	}
+	if s.deps.Hardware != nil {
+		s.hardwareRoutes(r)
 	}
 }
 
