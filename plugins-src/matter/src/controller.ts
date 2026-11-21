@@ -13,6 +13,7 @@ import { ChangeNotificationService, ClientNode, ControllerBehavior, Logger, LogL
 import { FabricAuthority, Read } from "@matter/main/protocol";
 import type { EndpointSnapshot, NodeSnapshot, Operation } from "./mapping.js";
 import type { SwitchEvent } from "./events.js";
+import { logSafe } from "./logtext.js";
 
 /** Cluster behaviors whose state goes into a snapshot (everything mapping.ts reads). */
 const snapshotClusters = [
@@ -159,7 +160,7 @@ export class MatterController implements Controller {
       const loads = await Promise.allSettled([...node.peers].map((p) => p.construction.ready));
       for (const r of loads) {
         // Such a peer is unusable this run (its node is not reported); say so.
-        if (r.status === "rejected") log("warn", `loading a commissioned node from storage failed: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
+        if (r.status === "rejected") log("warn", `loading a commissioned node from storage failed: ${logSafe(r.reason instanceof Error ? r.reason.message : String(r.reason))}`);
       }
       return c;
     } catch (e) {

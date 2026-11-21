@@ -21,6 +21,9 @@ export interface EventStore {
   lastEvent(capId: string): bigint;
   setLastEvent(capId: string, n: bigint): Promise<void>;
   forgetNode(nodeId: string): Promise<void>;
+  /** Since when (ms since the epoch) a node waits for its first connection, across restarts. */
+  awaitingSince(nodeId: string): number | undefined;
+  setAwaitingSince(nodeId: string, since: number | undefined): Promise<void>;
 }
 
 interface NodeEntry {
@@ -38,11 +41,13 @@ const stateDelayMs = 30;
 /** Events kept per node until its first sync. */
 const maxPendingEvents = 256;
 /**
- * How long after start a node that has not connected yet is reported as
- * unknown rather than unavailable: right after a (re)start every node is
- * still connecting, and reporting them all unavailable would look like a
- * mass outage. Afterwards, or once a node's subscription was lost, it is
- * unavailable (no_response).
+ * How long a node that has not connected yet is reported as unknown rather
+ * than unavailable: right after a (re)start every node is still connecting,
+ * and reporting them all unavailable would look like a mass outage. The
+ * grace runs per node from when it is first reported, is persisted (a plugin
+ * restart continues it instead of starting over, so restarts cannot keep a
+ * dead node unknown) and always ends in unavailable (no_response). A node
+ * whose subscription was lost is unavailable at once.
  */
 export const defaultConnectGraceMs = 60_000;
 
@@ -58,9 +63,9 @@ export class Bridge implements ControllerListener {
   private readonly pendingEvents = new Map<string, { endpoint: number; event: SwitchEvent }[]>();
   /** Nodes seen connected in this run (a later disconnect is a lost subscription). */
   private readonly everConnected = new Set<string>();
-  /** True once the connect grace after attach is over. */
-  private graceOver = false;
-  private graceTimer: NodeJS.Timeout | undefined;
+  /** Running connect graces per node, and nodes whose grace is over. */
+  private readonly graceTimers = new Map<string, NodeJS.Timeout>();
+  private readonly graceOver = new Set<string>();
   private closed = false;
 
   constructor(
@@ -76,21 +81,15 @@ export class Bridge implements ControllerListener {
   attach(ctrl: Controller): void {
     this.ctrl = ctrl;
     this.startupNodes = new Set(ctrl.nodeIds());
-    this.graceTimer = setTimeout(() => {
-      this.graceTimer = undefined;
-      this.graceOver = true;
-      // Nodes still not connected are unavailable now.
-      for (const id of this.nodes.keys()) if (!this.everConnected.has(id)) this.reportStates(id);
-    }, this.connectGraceMs);
-    this.graceTimer.unref?.();
     for (const id of ctrl.nodeIds()) this.syncNode(id);
   }
 
   /** Stops all timers; nothing is reported afterwards. */
   close(): void {
     this.closed = true;
-    clearTimeout(this.graceTimer);
-    for (const t of [...this.structureTimers.values(), ...this.stateTimers.values()]) clearTimeout(t);
+    // The persisted start of each grace stays: a restart continues it.
+    for (const t of [...this.structureTimers.values(), ...this.stateTimers.values(), ...this.graceTimers.values()]) clearTimeout(t);
+    this.graceTimers.clear();
     this.structureTimers.clear();
     this.stateTimers.clear();
   }
@@ -161,6 +160,9 @@ export class Bridge implements ControllerListener {
     const had = this.nodes.delete(nodeId);
     this.connected.delete(nodeId);
     this.everConnected.delete(nodeId);
+    clearTimeout(this.graceTimers.get(nodeId));
+    this.graceTimers.delete(nodeId);
+    this.graceOver.delete(nodeId);
     this.pendingEvents.delete(nodeId);
     this.startupNodes.delete(nodeId);
     for (const timers of [this.structureTimers, this.stateTimers]) {
@@ -221,11 +223,11 @@ export class Bridge implements ControllerListener {
     const ctrl = this.ctrl;
     if (!n || !ctrl || this.closed) return;
     const connected = ctrl.isConnected(nodeId);
-    if (connected) this.everConnected.add(nodeId);
+    if (connected) this.connectedNow(nodeId);
     // Not connected (yet): unknown while the node may still be connecting
-    // after the start, unavailable once its subscription was lost or the
+    // after the start, unavailable once its subscription was lost or its
     // grace is over.
-    const lost = this.graceOver || this.everConnected.has(nodeId);
+    const lost = !connected && (this.everConnected.has(nodeId) || this.graceExpired(nodeId));
     const snap = ctrl.snapshot(nodeId);
     for (const b of n.bindings) {
       if (endpoints && !endpoints.has(b.endpoint)) continue;
@@ -247,6 +249,46 @@ export class Bridge implements ControllerListener {
       const clusters = snap?.endpoints.find((e) => e.number === b.endpoint)?.clusters ?? {};
       this.send(b.capId, "available", capabilityState(b, clusters, n.memo.get(b.capId)));
     }
+  }
+
+  /** A node is connected: its grace is no longer needed. */
+  private connectedNow(nodeId: string): void {
+    this.everConnected.add(nodeId);
+    clearTimeout(this.graceTimers.get(nodeId));
+    this.graceTimers.delete(nodeId);
+    if (this.store.awaitingSince(nodeId) !== undefined) {
+      this.store.setAwaitingSince(nodeId, undefined).catch((e: unknown) => this.client.log("warn", `saving node state: ${String(e)}`));
+    }
+  }
+
+  /**
+   * Whether the node's connect grace is over; starts it (persisted) on the
+   * first call and arms the timer that reports the node unavailable when it
+   * ends.
+   */
+  private graceExpired(nodeId: string): boolean {
+    if (this.graceOver.has(nodeId)) return true;
+    const now = Date.now();
+    let since = this.store.awaitingSince(nodeId);
+    if (since === undefined || since > now) {
+      since = now;
+      this.store.setAwaitingSince(nodeId, since).catch((e: unknown) => this.client.log("warn", `saving node state: ${String(e)}`));
+    }
+    const left = since + this.connectGraceMs - now;
+    if (left <= 0) {
+      this.graceOver.add(nodeId);
+      return true;
+    }
+    if (!this.graceTimers.has(nodeId) && !this.closed) {
+      const t = setTimeout(() => {
+        this.graceTimers.delete(nodeId);
+        this.graceOver.add(nodeId);
+        this.reportStates(nodeId); // still not connected: unavailable now
+      }, left);
+      t.unref?.();
+      this.graceTimers.set(nodeId, t);
+    }
+    return false;
   }
 
   private send(id: string, avail: "available" | "unavailable" | "unknown", reported: object | undefined, reason = ""): void {

@@ -24,6 +24,14 @@ class FakeReporter implements Reporter {
 
 class FakeStore implements EventStore {
   last = new Map<string, bigint>();
+  awaiting = new Map<string, number>();
+  awaitingSince(nodeId: string) {
+    return this.awaiting.get(nodeId);
+  }
+  async setAwaitingSince(nodeId: string, since: number | undefined) {
+    if (since === undefined) this.awaiting.delete(nodeId);
+    else this.awaiting.set(nodeId, since);
+  }
   lastEvent(id: string) {
     return this.last.get(id) ?? -1n;
   }
@@ -32,6 +40,7 @@ class FakeStore implements EventStore {
   }
   async forgetNode(nodeId: string) {
     for (const k of [...this.last.keys()]) if (k.startsWith(`${nodeId}/`)) this.last.delete(k);
+    this.awaiting.delete(nodeId);
   }
 }
 
@@ -230,15 +239,43 @@ describe("Bridge", () => {
 });
 
 describe("Bridge connect grace (no false mass outage at start)", () => {
-  function startDisconnected(graceMs = 1000) {
+  function startDisconnected(graceMs = 1000, store = new FakeStore()) {
     vi.useFakeTimers();
     const rep = new FakeReporter();
     const ctrl = new FakeController();
     ctrl.connected = false; // still connecting right after the start
-    const bridge = new Bridge(rep, new FakeStore(), graceMs);
+    const bridge = new Bridge(rep, store, graceMs);
     bridge.attach(ctrl);
-    return { rep, ctrl, bridge };
+    return { rep, ctrl, bridge, store };
   }
+
+  test("a node that never connects becomes unavailable after the grace, also across restarts", () => {
+    const { rep, bridge, store } = startDisconnected(1000);
+    expect(rep.states.map((s) => s.avail)).toEqual(["unknown", "unknown"]);
+    expect(store.awaiting.has("5")).toBe(true);
+    // The plugin restarts after 600 ms: the grace continues, it does not start over.
+    vi.advanceTimersByTime(600);
+    bridge.close();
+    const again = startDisconnected(1000, store);
+    expect(again.rep.states.map((s) => s.avail)).toEqual(["unknown", "unknown"]);
+    again.rep.states = [];
+    vi.advanceTimersByTime(400);
+    expect(again.rep.states.map((s) => [s.avail, s.reason])).toEqual([
+      ["unavailable", "no_response"],
+      ["unavailable", "no_response"],
+    ]);
+    // Restarted once more after the grace: unavailable at once.
+    again.bridge.close();
+    const third = startDisconnected(1000, store);
+    expect(third.rep.states.map((s) => s.avail)).toEqual(["unavailable", "unavailable"]);
+  });
+
+  test("connecting clears the persisted grace", () => {
+    const { ctrl, bridge, store } = startDisconnected(1000);
+    ctrl.connected = true;
+    bridge.connectionChanged("5", true);
+    expect(store.awaiting.has("5")).toBe(false);
+  });
 
   test("a node not connected yet is unknown until the grace is over, then no_response", () => {
     const { rep } = startDisconnected();
