@@ -131,11 +131,11 @@
     font-size: 0.8rem;
     padding: 0.1rem 0.5rem;
     border-radius: 1rem;
-    border: 1px solid var(--border);
-    color: var(--muted);
+    border: 1px solid var(--color-border);
+    color: var(--color-text-muted);
   }
   .badge.warn {
-    color: var(--warn);
+    color: var(--color-warn);
     border-color: currentColor;
     font-weight: 600;
   }
@@ -143,7 +143,7 @@
     margin: 0;
     padding: 0.5rem 0.75rem;
     border-radius: 0.5rem;
-    background: var(--notice-bg);
+    background: color-mix(in srgb, var(--color-accent) 12%, var(--color-surface));
     font-size: 0.9rem;
   }
 </style>

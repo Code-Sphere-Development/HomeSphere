@@ -187,7 +187,7 @@
     margin-top: 0;
   }
   .warnbox {
-    border: 2px solid var(--warn);
+    border: 2px solid var(--color-warn);
     border-radius: 0.6rem;
     padding: 0.5rem 0.9rem;
     margin: 0.6rem 0;

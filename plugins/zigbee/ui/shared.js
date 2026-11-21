@@ -100,15 +100,15 @@ export const baseStyle = `
   :host { display: block; padding: 1rem; font-family: inherit; }
   h2 { margin: 0 0 .75rem; font-size: 1.25rem; }
   h3 { margin: 0 0 .5rem; font-size: 1rem; }
-  section, .box { border: 1px solid #8884; border-radius: .5rem; padding: .75rem; margin-block: .75rem; }
+  section, .box { border: 1px solid var(--color-border, #8884); border-radius: .5rem; padding: .75rem; margin-block: .75rem; }
   .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-  .meta { color: #888; font-size: .85rem; }
-  .error { color: #c00; }
-  .ok { color: #080; }
-  .notice { border: 1px solid #b80; border-radius: .5rem; padding: .6rem .75rem; background: #fb03; }
+  .meta { color: var(--color-text-muted, #888); font-size: .85rem; }
+  .error { color: var(--color-problem, #c00); }
+  .ok { color: var(--color-accent, #080); }
+  .notice { border: 1px solid var(--color-warn, #b80); border-radius: .5rem; padding: .6rem .75rem; background: color-mix(in srgb, var(--color-warn, #b80) 15%, transparent); }
   .table-wrap { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: .35rem .6rem; border-bottom: 1px solid #8883; white-space: nowrap; }
+  th, td { text-align: left; padding: .35rem .6rem; border-bottom: 1px solid var(--color-border, #8883); white-space: nowrap; }
   th button { all: unset; cursor: pointer; font-weight: 700; }
   th button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
   .badge { display: inline-block; border: 1px solid currentColor; border-radius: 1rem; padding: 0 .55rem; font-size: .8rem; }

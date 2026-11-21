@@ -56,19 +56,6 @@
   --font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   --sidebar-width: 14rem;
   --sidebar-compact-width: 3.75rem;
-
-  /* Fundament names, kept until all pages use the tokens (Task 12). */
-  --bg: var(--color-bg);
-  --surface: var(--color-surface);
-  --text: var(--color-text);
-  --muted: var(--color-text-muted);
-  --accent: var(--color-accent);
-  --accent-text: var(--color-accent-text);
-  --danger: var(--color-problem);
-  --warn: var(--color-warn);
-  --notice-bg: color-mix(in srgb, var(--color-accent) 12%, var(--color-surface));
-  --border: var(--color-border);
-  --focus: var(--color-focus);
 }
 
 :root[data-theme='dark'] {
