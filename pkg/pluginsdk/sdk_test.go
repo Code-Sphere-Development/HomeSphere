@@ -295,3 +295,45 @@ func TestSDKStopsOnContextCancel(t *testing.T) {
 		t.Fatal("run did not return after cancel")
 	}
 }
+
+// startedClient runs the SDK against the fake core, answering Hello with welcome.
+func startedClient(t *testing.T, welcome *pluginpb.Welcome) (*fakeCore, *Client) {
+	t.Helper()
+	core, sock := startCore(t)
+	h := &testHandler{started: make(chan *Client, 1), changed: make(chan json.RawMessage, 1)}
+	go func() { _ = run(context.Background(), "sim", sock, h) }()
+	core.next(t) // hello
+	core.out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Welcome{Welcome: welcome}}
+	select {
+	case c := <-h.started:
+		return core, c
+	case <-time.After(5 * time.Second):
+		t.Fatal("Start not called")
+		return nil, nil
+	}
+}
+
+func TestSDKStateWithReason(t *testing.T) {
+	core, c := startedClient(t, &pluginpb.Welcome{ConfigJson: `{}`})
+	core.next(t) // ready
+	if err := c.StateWithReason("c1", Unavailable, ReasonBridgeOffline, nil); err != nil {
+		t.Fatal(err)
+	}
+	su := core.next(t).GetStateUpdate()
+	if su.GetAvailabilityReason() != "bridge_offline" || su.GetAvailability() != pluginpb.Availability_AVAILABILITY_UNAVAILABLE {
+		t.Fatalf("state %v", su)
+	}
+}
+
+func TestSDKMQTTFromWelcome(t *testing.T) {
+	_, c := startedClient(t, &pluginpb.Welcome{ConfigJson: `{}`,
+		Mqtt: &pluginpb.MqttAccess{Url: "mqtt://127.0.0.1:1883", Username: "u", Password: "p"}})
+	url, user, pass, ok := c.MQTT()
+	if !ok || url != "mqtt://127.0.0.1:1883" || user != "u" || pass != "p" {
+		t.Fatalf("mqtt %q %q %q %v", url, user, pass, ok)
+	}
+	_, c2 := startedClient(t, &pluginpb.Welcome{ConfigJson: `{}`})
+	if _, _, _, ok := c2.MQTT(); ok {
+		t.Fatal("want ok=false without mqtt access")
+	}
+}

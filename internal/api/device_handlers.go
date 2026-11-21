@@ -43,13 +43,14 @@ type areaView struct {
 func viewArea(a devices.Area) areaView { return areaView{ID: a.ID, Name: a.Name, Position: a.Position} }
 
 type stateView struct {
-	Availability string          `json:"availability"`
-	Reported     json.RawMessage `json:"reported"`
-	ReportedAt   *time.Time      `json:"reported_at"`
-	Desired      json.RawMessage `json:"desired"`
-	DesiredAt    *time.Time      `json:"desired_at"`
-	Pending      bool            `json:"pending"`
-	Unconfirmed  bool            `json:"unconfirmed"`
+	Availability       string          `json:"availability"`
+	AvailabilityReason string          `json:"availability_reason,omitempty"`
+	Reported           json.RawMessage `json:"reported"`
+	ReportedAt         *time.Time      `json:"reported_at"`
+	Desired            json.RawMessage `json:"desired"`
+	DesiredAt          *time.Time      `json:"desired_at"`
+	Pending            bool            `json:"pending"`
+	Unconfirmed        bool            `json:"unconfirmed"`
 }
 
 // rawOrNull keeps JSON null for absent values (a nil RawMessage would
@@ -66,7 +67,7 @@ func viewState(s devices.CapState) stateView {
 	if avail == "" {
 		avail = string(devices.AvailUnknown)
 	}
-	return stateView{Availability: avail, Reported: rawOrNull(s.Reported), ReportedAt: s.ReportedAt,
+	return stateView{Availability: avail, AvailabilityReason: s.AvailabilityReason, Reported: rawOrNull(s.Reported), ReportedAt: s.ReportedAt,
 		Desired: rawOrNull(s.Desired), DesiredAt: s.DesiredAt, Pending: s.Pending, Unconfirmed: s.Unconfirmed}
 }
 

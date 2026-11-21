@@ -218,7 +218,7 @@ func TestWriterIgnoresGroupsAndUnknownCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, stop := e.start(t, Config{FlushInterval: time.Hour})
-	if err := e.reg.ApplyStateFromPlugin(context.Background(), "p", ext, devices.AvailAvailable, json.RawMessage(`{"on":true}`), time.Now()); err != nil {
+	if err := e.reg.ApplyStateFromPlugin(context.Background(), "p", ext, devices.AvailAvailable, "", json.RawMessage(`{"on":true}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	e.publish("no-such-capability", devices.AvailAvailable, `{"on":true}`, time.Now())

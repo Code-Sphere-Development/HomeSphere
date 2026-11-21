@@ -36,18 +36,21 @@ type rowScanner interface{ Scan(...any) error }
 
 // stateRaw holds the nullable state columns of one row (see stateCols).
 type stateRaw struct {
-	avail, rep, desired, repAt, desAt sql.NullString
-	unconfirmed                       sql.NullInt64
+	avail, rep, desired, repAt, desAt, reason sql.NullString
+	unconfirmed                               sql.NullInt64
 }
 
 func (r *stateRaw) dest() []any {
-	return []any{&r.avail, &r.rep, &r.repAt, &r.desired, &r.desAt, &r.unconfirmed}
+	return []any{&r.avail, &r.rep, &r.repAt, &r.desired, &r.desAt, &r.unconfirmed, &r.reason}
 }
 
 func (r *stateRaw) state() (CapState, error) {
 	s := CapState{Availability: AvailUnknown}
 	if r.avail.Valid {
 		s.Availability = Availability(r.avail.String)
+	}
+	if r.reason.Valid {
+		s.AvailabilityReason = r.reason.String
 	}
 	if r.rep.Valid {
 		s.Reported = json.RawMessage(r.rep.String)
@@ -75,7 +78,7 @@ func scanState(sc rowScanner) (CapState, error) {
 	return raw.state()
 }
 
-const stateCols = `s.availability, s.reported, s.reported_at, s.desired, s.desired_at, s.desired_unconfirmed`
+const stateCols = `s.availability, s.reported, s.reported_at, s.desired, s.desired_at, s.desired_unconfirmed, s.availability_reason`
 
 // State returns the state of a capability (unknown if none was reported yet).
 func (r *Registry) State(ctx context.Context, capID string) (CapState, error) {
@@ -87,13 +90,24 @@ func (r *Registry) State(ctx context.Context, capID string) (CapState, error) {
 	return s, err
 }
 
+// storedReason is the availability_reason column value: only unavailable
+// capabilities carry a reason.
+func storedReason(avail Availability, reason string) any {
+	if avail == AvailAvailable || reason == "" {
+		return nil
+	}
+	return reason
+}
+
 // ApplyStateFromPlugin records a state report for the capability the plugin
 // knows as extCapID. avail is stored separately from the value: an
-// unavailable report with no value keeps the last reported value. A report
+// unavailable report with no value keeps the last reported value. reason
+// says why a capability is unavailable; it is cleared when avail is
+// available and otherwise replaced with every report. A report
 // that satisfies the desired state clears it, as does any report once the
 // command went unconfirmed. Publishes events.KindState for the capability
 // and for every group whose derived state changed with it.
-func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID string, avail Availability, reported json.RawMessage, at time.Time) error {
+func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID string, avail Availability, reason string, reported json.RawMessage, at time.Time) error {
 	switch avail {
 	case AvailAvailable, AvailUnavailable, AvailUnknown:
 	default:
@@ -119,8 +133,9 @@ func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?, last_seen_at = ?,
-			availability_since = CASE WHEN availability <> ? OR availability_since IS NULL THEN ? ELSE availability_since END
-			WHERE capability_id = ?`, string(avail), ts(at), string(avail), ts(at), ev.CapabilityID); err != nil {
+			availability_since = CASE WHEN availability <> ? OR availability_since IS NULL THEN ? ELSE availability_since END,
+			availability_reason = ?
+			WHERE capability_id = ?`, string(avail), ts(at), string(avail), ts(at), storedReason(avail, reason), ev.CapabilityID); err != nil {
 			return err
 		}
 		if rep != nil {
@@ -209,7 +224,7 @@ func (r *Registry) SetPluginAvailability(ctx context.Context, pluginID string, a
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO capability_state (capability_id) `+ofPlugin, pluginID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?, availability_since = ?
+		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?, availability_since = ?, availability_reason = NULL
 			WHERE availability <> ? AND capability_id IN (`+ofPlugin+`)`, string(avail), ts(at), string(avail), pluginID); err != nil {
 			return err
 		}

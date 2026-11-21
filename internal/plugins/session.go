@@ -348,7 +348,7 @@ func (h *Host) applyState(ctx context.Context, pluginID string, u *pluginpb.Stat
 	if u.GetReportedJson() != "" {
 		reported = json.RawMessage(u.GetReportedJson())
 	}
-	err := h.reg.ApplyStateFromPlugin(ctx, pluginID, u.GetExternalCapabilityId(), avail, reported, at)
+	err := h.reg.ApplyStateFromPlugin(ctx, pluginID, u.GetExternalCapabilityId(), avail, u.GetAvailabilityReason(), reported, at)
 	switch {
 	case errors.Is(err, devices.ErrNotFound):
 		slog.Debug("plugins: state for unknown capability", "plugin", pluginID, "capability", u.GetExternalCapabilityId())

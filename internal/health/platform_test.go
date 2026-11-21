@@ -105,7 +105,7 @@ func TestBridgeDisconnected(t *testing.T) {
 		Capabilities: []devices.PluginCapability{{ExternalID: "x.l", Key: "l", Name: "l", Type: devices.CapLight}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.reg.ApplyStateFromPlugin(ctx, BridgePluginID, "x.l", devices.AvailAvailable, nil, t0); err != nil {
+	if err := f.reg.ApplyStateFromPlugin(ctx, BridgePluginID, "x.l", devices.AvailAvailable, "", nil, t0); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := find(f.check(), KindBridgeDisconnected, ""); ok {

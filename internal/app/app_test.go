@@ -354,7 +354,7 @@ func TestShutdownFlushesHistory(t *testing.T) {
 	// still pending at cancel. (Other rows, such as the availability the
 	// plugin host resets while starting and stopping, depend on goroutine
 	// order and are not counted.)
-	if err := a.devices.ApplyStateFromPlugin(bg, "p", "c", devices.AvailAvailable, json.RawMessage(`{"v":1}`), time.Now()); err != nil {
+	if err := a.devices.ApplyStateFromPlugin(bg, "p", "c", devices.AvailAvailable, "", json.RawMessage(`{"v":1}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(bg)

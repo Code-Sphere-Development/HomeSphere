@@ -260,7 +260,7 @@ func (e *env) simDevice(name string, caps ...devices.PluginCapability) (string, 
 			e.t.Fatal(err)
 		}
 		ids[c.ExternalID] = id
-		if err := e.devices.ApplyStateFromPlugin(ctx, "sim", c.ExternalID, devices.AvailAvailable, json.RawMessage(`{}`), time.Now()); err != nil {
+		if err := e.devices.ApplyStateFromPlugin(ctx, "sim", c.ExternalID, devices.AvailAvailable, "", json.RawMessage(`{}`), time.Now()); err != nil {
 			e.t.Fatal(err)
 		}
 	}

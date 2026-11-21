@@ -85,6 +85,10 @@ message StateUpdate {
   Availability availability = 2;
   string reported_json = 3; // JSON object, see pkg/pluginsdk for the keys
   google.protobuf.Timestamp at = 4; // unset: time of receipt
+  // Why the capability is unavailable (no_response, left_network,
+  // battery_empty, coordinator_offline, bridge_offline, interview_failed or
+  // free text); ignored unless availability is unavailable.
+  string availability_reason = 5;
 }
 
 // CommandResult answers Command. error_code is snake_case; "unavailable"
@@ -126,6 +130,14 @@ message Ready {}
 message Welcome {
   string config_json = 1;
   string locale = 2;
+  MqttAccess mqtt = 3; // set only for plugins that declare needs: [mqtt]
+}
+
+// MqttAccess is the plugin's access to the core's MQTT broker.
+message MqttAccess {
+  string url = 1;
+  string username = 2;
+  string password = 3;
 }
 
 // Command asks the plugin to execute a command on a capability; args_json is

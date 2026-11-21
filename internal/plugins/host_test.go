@@ -576,7 +576,7 @@ func (e *env) seedAvailable(t *testing.T, pluginID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.reg.ApplyStateFromPlugin(ctx, pluginID, "cap1", devices.AvailAvailable, json.RawMessage(`{"on":true}`), time.Now()); err != nil {
+	if err := e.reg.ApplyStateFromPlugin(ctx, pluginID, "cap1", devices.AvailAvailable, "", json.RawMessage(`{"on":true}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }

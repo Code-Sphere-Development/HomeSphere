@@ -68,7 +68,7 @@ func TestAvailabilitySinceTracksChanges(t *testing.T) {
 	}
 	apply := func(a Availability, at time.Time) {
 		t.Helper()
-		if err := f.reg.ApplyStateFromPlugin(ctx, "p", "l1", a, raw(`{"on":true}`), at); err != nil {
+		if err := f.reg.ApplyStateFromPlugin(ctx, "p", "l1", a, "", raw(`{"on":true}`), at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -112,7 +112,7 @@ func TestHealthSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
-	if err := f.reg.ApplyStateFromPlugin(ctx, "p", "b1", AvailAvailable, raw(`{"value":9}`), at); err != nil {
+	if err := f.reg.ApplyStateFromPlugin(ctx, "p", "b1", AvailAvailable, "", raw(`{"value":9}`), at); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := f.reg.HealthSnapshot(ctx)
@@ -154,7 +154,7 @@ func TestGroupStatesForMatchesSingle(t *testing.T) {
 		d, _ := f.reg.GetDevice(ctx, g.ID)
 		groups = append(groups, d.Capabilities[0].ID)
 	}
-	if err := f.reg.ApplyStateFromPlugin(ctx, "p", "l2", AvailAvailable, raw(`{"on":true}`), time.Now()); err != nil {
+	if err := f.reg.ApplyStateFromPlugin(ctx, "p", "l2", AvailAvailable, "", raw(`{"on":true}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	batch, err := f.reg.GroupStatesFor(ctx, a, append(groups, "nope"))
@@ -188,7 +188,7 @@ func TestCommandResultObserved(t *testing.T) {
 	ctx := context.Background()
 	admin := f.user(t, "admin", true)
 	c := f.capability(t, f.device(t, "Lampe", "", ""), "light", CapLight, "l1")
-	if err := f.reg.ApplyStateFromPlugin(ctx, "p", "l1", AvailAvailable, raw(`{"on":false}`), time.Now()); err != nil {
+	if err := f.reg.ApplyStateFromPlugin(ctx, "p", "l1", AvailAvailable, "", raw(`{"on":false}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	var results []string

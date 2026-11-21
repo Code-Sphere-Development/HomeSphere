@@ -120,19 +120,20 @@ type wsInbound struct {
 }
 
 type wsState struct {
-	Type         string          `json:"type"`
-	CapabilityID string          `json:"capability_id"`
-	DeviceID     string          `json:"device_id"`
-	Availability string          `json:"availability"`
-	Reported     json.RawMessage `json:"reported"`
-	Desired      json.RawMessage `json:"desired"`
-	Pending      bool            `json:"pending"`
+	Type               string          `json:"type"`
+	CapabilityID       string          `json:"capability_id"`
+	DeviceID           string          `json:"device_id"`
+	Availability       string          `json:"availability"`
+	AvailabilityReason string          `json:"availability_reason,omitempty"`
+	Reported           json.RawMessage `json:"reported"`
+	Desired            json.RawMessage `json:"desired"`
+	Pending            bool            `json:"pending"`
 }
 
 func encodeState(ev devices.StateEvent) []byte {
 	st := viewState(ev.State)
 	b, _ := json.Marshal(wsState{Type: "state", CapabilityID: ev.CapabilityID, DeviceID: ev.DeviceID,
-		Availability: st.Availability, Reported: st.Reported, Desired: st.Desired, Pending: st.Pending})
+		Availability: st.Availability, AvailabilityReason: st.AvailabilityReason, Reported: st.Reported, Desired: st.Desired, Pending: st.Pending})
 	return b
 }
 

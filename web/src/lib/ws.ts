@@ -5,6 +5,7 @@ export interface CapState {
   capability_id: string;
   device_id: string;
   availability: string;
+  availability_reason?: string;
   reported: unknown;
   desired: unknown;
   pending: boolean;

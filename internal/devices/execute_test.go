@@ -137,7 +137,7 @@ func (f *fixture) report(t *testing.T, ext string, avail Availability, reported 
 	if reported != "" {
 		rep = raw(reported)
 	}
-	if err := f.reg.ApplyStateFromPlugin(context.Background(), "p", ext, avail, rep, t0); err != nil {
+	if err := f.reg.ApplyStateFromPlugin(context.Background(), "p", ext, avail, "", rep, t0); err != nil {
 		t.Fatal(err)
 	}
 }
