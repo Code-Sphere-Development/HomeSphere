@@ -381,7 +381,8 @@ wer sie noch sehen darf, legt die Verwaltung fest (Rollen und Freigaben). Dazu k
 Eingebaute Widgets (Kachel, Licht, Klima, Rollladen, Medien, Schloss, Kamera, Messwert, Verlauf, Gruppe, Raum, Gesundheit,
 Uhr, Text, Platzhalter) und fremde Widgets folgen demselben Vertrag: ein Widget bekommt nur die Zustände und Befehle der
 Fähigkeiten, an die es gebunden ist und die der Betrachter sehen bzw. ausführen darf; Befehle laufen wie überall durch
-Bestätigung und PIN.
+Bestätigung und PIN. Ändern sich die gebundenen Fähigkeiten oder die Rechte daran, bekommt ein Widget eine neue
+`host`-Schnittstelle; Abos und Streams der alten enden dann, das Widget muss sie mit der neuen erneut anlegen.
 
 - **Plugin-Widgets** bringt ein Plugin im Manifest mit (`ui.widgets`); sie heißen `p-<plugin>-<typ>`.
 - **Widget-Pakete** laden Admins unter Verwaltung → Widget-Pakete hoch: eine ZIP-Datei (höchstens 2 MB) mit `widget.yaml`

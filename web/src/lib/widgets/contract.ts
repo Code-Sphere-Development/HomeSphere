@@ -74,6 +74,9 @@ export interface StreamHandle {
  * Per widget instance, never global. Every method refuses a capability id
  * that is not bound to the instance with Error('not_allowed'): it is not
  * executed and nothing about it is revealed.
+ * The host is replaced when the bound capabilities (or their levels)
+ * change: subscriptions and streams of the old host end then, so a widget
+ * that receives a new `host` must subscribe (and open its stream) again.
  */
 export interface WidgetHost {
   state(capId: string): CapState | undefined;

@@ -118,8 +118,25 @@ export function createHost(bound: BoundCapability[], deps: HostDeps): OwnedHost 
       check(capId);
       if (bound.find((b) => b.cap.id === capId)?.cap.type !== 'camera') return null;
       const handle = (deps.openStream ?? defaultOpenStream)(streamUrl(capId));
-      if (handle) streams.add(handle);
-      return handle;
+      if (!handle) return null;
+      // The host lives as long as the tile: a closed handle must not stay in the set.
+      let closed = false;
+      const owned: StreamHandle = {
+        url: handle.url,
+        get status() {
+          return handle.status;
+        },
+        attach: (video, image) => handle.attach(video, image),
+        onStatus: (cb) => handle.onStatus(cb),
+        close() {
+          streams.delete(owned);
+          if (closed) return;
+          closed = true;
+          handle.close();
+        }
+      };
+      streams.add(owned);
+      return owned;
     },
     openDetails(capId) {
       check(capId);
@@ -132,8 +149,7 @@ export function createHost(bound: BoundCapability[], deps: HostDeps): OwnedHost 
     },
     dispose() {
       for (const off of [...subscriptions]) off();
-      for (const h of streams) h.close();
-      streams.clear();
+      for (const h of [...streams]) h.close();
     }
   };
 }
