@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"testing"
@@ -572,5 +573,73 @@ func TestExecutePublishesCommandEvent(t *testing.T) {
 	case ev := <-sub.C:
 		t.Fatalf("event for a refused command: %+v", ev)
 	default:
+	}
+}
+
+func TestExpectedReported(t *testing.T) {
+	for _, c := range []struct {
+		cmd  Command
+		rep  string
+		want string
+	}{
+		{Command{Name: "turn_on"}, ``, `map[on:true]`},
+		{Command{Name: "lock"}, ``, `map[locked:true]`},
+		{Command{Name: "open"}, ``, `map[position:100]`},
+		{Command{Name: "close"}, ``, `map[position:0]`},
+		{Command{Name: "set_position", Args: map[string]any{"value": 40.0}}, ``, `map[position:40]`},
+		{Command{Name: "toggle"}, `{"on":true}`, `map[on:false]`},
+		{Command{Name: "stop"}, ``, `map[]`},
+	} {
+		var rep json.RawMessage
+		if c.rep != "" {
+			rep = raw(c.rep)
+		}
+		if got := fmt.Sprint(ExpectedReported(c.cmd, rep)); got != c.want {
+			t.Errorf("%s: %s, want %s", c.cmd.Name, got, c.want)
+		}
+	}
+}
+
+// TestManualCommandHook: a person's command runs the hooks synchronously
+// (group: with the members reached); an automation's command does not.
+func TestManualCommandHook(t *testing.T) {
+	f := newFixture(t)
+	f.commands(t)
+	ctx := context.Background()
+	anna := f.user(t, "anna", false)
+	c1 := f.controllable(t, anna, CapSwitch, "e1")
+	c2 := f.controllable(t, anna, CapSwitch, "e2")
+	g, err := f.reg.CreateGroup(ctx, "G", "", "switch", []string{c1, c2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dd, err := f.reg.GetDevice(ctx, g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := dd.Capabilities[0].ID
+	var got []ManualCommand
+	f.reg.OnManualCommand(func(_ context.Context, c ManualCommand) { got = append(got, c) })
+	if _, err := f.reg.Execute(ctx, anna, group, Command{Name: "turn_on"}, ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.Execute(WithAutomation(ctx, AutomationRef{ID: "r"}), anna, c1, Command{Name: "turn_off"}, ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{c1, c2}
+	sort.Strings(want)
+	if len(got) != 1 || got[0].CapabilityID != group || fmt.Sprint(got[0].Members) != fmt.Sprint(want) ||
+		got[0].UserID != anna.UserID || !got[0].At.Equal(t0) {
+		t.Fatalf("hook calls %+v", got)
+	}
+	leaves, err := f.reg.LeafCapabilities(ctx, group)
+	if err != nil || fmt.Sprint(leaves) != fmt.Sprint(want) {
+		t.Fatalf("leaves %v %v", leaves, err)
+	}
+	if leaves, err := f.reg.LeafCapabilities(ctx, c1); err != nil || fmt.Sprint(leaves) != fmt.Sprint([]string{c1}) {
+		t.Fatalf("leaf of a capability %v %v", leaves, err)
+	}
+	if _, err := f.reg.LeafCapabilities(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
 	}
 }

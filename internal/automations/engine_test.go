@@ -232,6 +232,15 @@ func newEngineFixture(t *testing.T) *engineFixture {
 	}
 	t.Cleanup(f.help.Close)
 	f.svc = New(db, NewRegistryRefs(reg, f.help))
+	// Manual commands go to the current engine (startEngine replaces it).
+	reg.OnManualCommand(func(ctx context.Context, c devices.ManualCommand) {
+		f.mu.Lock()
+		eng := f.eng
+		f.mu.Unlock()
+		if eng != nil {
+			eng.RecordManualCommand(ctx, c)
+		}
+	})
 	err = reg.UpsertFromPlugin(ctx, "sim", devices.PluginDevice{ExternalID: "dev", Name: "Flur", Capabilities: []devices.PluginCapability{
 		{ExternalID: "lamp", Key: "lamp", Name: "Lampe", Type: devices.CapLight},
 		{ExternalID: "fan", Key: "fan", Name: "Lüfter", Type: devices.CapSwitch},
@@ -264,8 +273,11 @@ func newEngineFixture(t *testing.T) *engineFixture {
 // the end of the test).
 func (f *engineFixture) startEngine(t *testing.T) {
 	t.Helper()
-	f.eng = NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
+	eng := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
 		Users: policy.NewIdentityLookup(f.ident), Notifier: f.notes, Clock: f.clock, Location: time.UTC})
+	f.mu.Lock()
+	f.eng = eng
+	f.mu.Unlock()
 	f.eng.onEvent = func(ev events.Event) {
 		f.mu.Lock()
 		blk := f.block

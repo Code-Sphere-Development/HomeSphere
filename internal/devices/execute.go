@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -168,7 +169,9 @@ func AutomationFrom(ctx context.Context) (AutomationRef, bool) {
 //     within command_confirm_timeout raises HealthCommandUnconfirmed; the
 //     desired state stays for display until the next report.
 //  7. A sent command is announced as events.KindCommand (CommandEvent with
-//     the actor and the automation marker).
+//     the actor and the automation marker); a person's command (user or
+//     token actor, no automation marker) is also handed to the
+//     OnManualCommand hooks, synchronously and before Execute returns.
 //
 // Every attempt on an existing capability is recorded in the audit log
 // (also rejections and failures), except ErrConfirmationRequired, which is
@@ -217,17 +220,89 @@ func (r *Registry) Execute(ctx context.Context, a policy.Actor, capabilityID str
 }
 
 // publishCommand announces a sent command (events.KindCommand) with its
-// actor and automation marker.
+// actor and automation marker, and runs the manual-command hooks for a
+// person's command.
 func (ec *execCtx) publishCommand(ctx context.Context, capID string, members []string, command string) {
-	if ec.r.bus == nil {
-		return
-	}
 	ev := CommandEvent{CapabilityID: capID, Members: members, Command: command, ActorKind: ec.actor.Kind,
 		UserID: ec.actor.UserID, At: ec.cfg.Now()}
 	if ref, ok := AutomationFrom(ctx); ok {
 		ev.Automation = &ref
 	}
-	ec.r.bus.Publish(events.Event{Kind: events.KindCommand, Payload: ev, At: ev.At})
+	if ev.Automation == nil && (ev.ActorKind == policy.ActorUser || ev.ActorKind == policy.ActorToken) {
+		ec.r.runManualHooks(context.WithoutCancel(ctx), ManualCommand{CapabilityID: capID, Members: members,
+			Command: command, ActorKind: ev.ActorKind, UserID: ev.UserID, At: ev.At})
+	}
+	if ec.r.bus != nil {
+		ec.r.bus.Publish(events.Event{Kind: events.KindCommand, Payload: ev, At: ev.At})
+	}
+}
+
+// ManualCommand is a command a person (user or token actor, not an
+// automation) sent successfully: CapabilityID with, for a group, the
+// member capabilities it reached.
+type ManualCommand struct {
+	CapabilityID string
+	Members      []string
+	Command      string
+	ActorKind    policy.ActorKind
+	UserID       string
+	At           time.Time
+}
+
+// ManualCommandHook is told about every manual command.
+type ManualCommandHook func(ctx context.Context, c ManualCommand)
+
+// OnManualCommand registers fn to run after every successful command of a
+// person, synchronously within Execute (it must be quick). The automation
+// engine records manual overrides with it, so none can be lost.
+func (r *Registry) OnManualCommand(fn ManualCommandHook) {
+	r.hookMu.Lock()
+	defer r.hookMu.Unlock()
+	r.manualHooks = append(r.manualHooks, fn)
+}
+
+func (r *Registry) runManualHooks(ctx context.Context, c ManualCommand) {
+	r.hookMu.Lock()
+	hooks := append([]ManualCommandHook(nil), r.manualHooks...)
+	r.hookMu.Unlock()
+	for _, h := range hooks {
+		h(ctx, c)
+	}
+}
+
+// LeafCapabilities returns the capabilities a command on capID reaches:
+// capID itself for a capability, the member capabilities of a group
+// (nested groups resolved, sorted). ErrNotFound for an unknown capability.
+func (r *Registry) LeafCapabilities(ctx context.Context, capID string) ([]string, error) {
+	g, err := loadGroupGraph(ctx, r.db)
+	if err != nil {
+		return nil, err
+	}
+	if !g.isGroup[capID] {
+		if _, err := r.GetCapability(ctx, capID); err != nil {
+			return nil, err
+		}
+		return []string{capID}, nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	var walk func(id string)
+	walk = func(id string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		if !g.isGroup[id] {
+			out = append(out, id)
+			return
+		}
+		for _, m := range g.members[id] {
+			walk(m)
+		}
+	}
+	walk(capID)
+	sort.Strings(out)
+	return out, nil
 }
 
 // CapabilityLevel returns the actor's effective level on a capability. For
@@ -822,7 +897,17 @@ var desiredKeys = map[string]struct{ key, arg string }{
 // sets them as desired state and the device confirms them), given the
 // capability's current report (toggle depends on it); nil for commands
 // without a predictable state (stop, press, next, open, …).
+//
+// Unlike the desired state, open and close of a cover count as reaching
+// position 100 and 0: a cover takes longer to move than the confirmation
+// deadline, so they set no desired state, but their outcome is known.
 func ExpectedReported(cmd Command, reported json.RawMessage) map[string]any {
+	switch cmd.Name {
+	case "open":
+		return map[string]any{"position": float64(100)}
+	case "close":
+		return map[string]any{"position": float64(0)}
+	}
 	raw := desiredFor(execTarget{state: CapState{Reported: reported}}, cmd)
 	if raw == nil {
 		return nil

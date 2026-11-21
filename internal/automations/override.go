@@ -2,13 +2,15 @@ package automations
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"log/slog"
-	"sync"
+	"slices"
+	"strings"
 	"time"
 
 	"smarthome/internal/devices"
-	"smarthome/internal/policy"
 	"smarthome/internal/store"
 )
 
@@ -16,311 +18,201 @@ import (
 // commanded the capability (Step.Value says until when).
 const ReasonManualOverride = "manual_override"
 
-// overrideLock is the manual-override lock of one rule on one capability:
-// until a time (Until), or until the mode capability UntilCap no longer has
-// the value UntilValue it had when the lock was set (Until zero).
+// overrideFallback is the lock of an override setting that cannot be
+// applied (unknown kind, a mode that could not be read at the time of the
+// manual command): a person's command must not be overridden at once.
+const overrideFallback = 60 * time.Minute
+
+// manualRecord is the last command a person sent to a capability, with the
+// values of the "until mode change" modes at that time.
+type manualRecord struct {
+	CapabilityID string
+	At           time.Time
+	Modes        map[string]any // mode capability ID -> value
+}
+
+// overrideLock is a lock a manual command sets on a rule's command: until
+// a time (Until), or until the mode capability UntilCap no longer has the
+// value it had at the manual command (Until zero).
 type overrideLock struct {
-	Until      time.Time
-	UntilCap   string
-	UntilValue any
+	CapabilityID string // the capability the person commanded
+	Until        time.Time
+	UntilCap     string
 }
 
 // describe is the lock as shown in a trace step.
 func (l overrideLock) describe() map[string]any {
+	m := map[string]any{"capability_id": l.CapabilityID}
 	if l.UntilCap != "" {
-		return map[string]any{"until_mode_capability": l.UntilCap}
+		m["until_mode_capability"] = l.UntilCap
+	} else {
+		m["until"] = l.Until
 	}
-	return map[string]any{"until": l.Until}
+	return m
 }
 
-type lockKey struct{ rule, capID string }
-
-// overrides holds the manual-override locks (in memory, persisted in
-// automation_overrides so a restart keeps them). A command by a person
-// (user or token actor, not an automation) on a capability locks every
-// loaded rule that commands it, for as long as the rule's override setting
-// says; locked commands are skipped and traced.
-type overrides struct {
-	e *Engine
-
-	mu     sync.Mutex
-	locks  map[lockKey]overrideLock
-	timers map[lockKey]*lockTimer
-	closed bool
+// RecordManualCommand records a person's command (register with
+// devices.Registry.OnManualCommand: it runs synchronously within Execute,
+// so no manual command is lost). It records the commanded capability and
+// the group members reached, with the current values of the modes named by
+// "until mode change" override settings. It works whether or not the engine
+// runs.
+func (e *Engine) RecordManualCommand(ctx context.Context, c devices.ManualCommand) {
+	at := c.At
+	if at.IsZero() {
+		at = e.deps.Clock.Now()
+	}
+	modes := e.modeSnapshot(ctx)
+	caps := append([]string{c.CapabilityID}, c.Members...)
+	slices.Sort(caps)
+	for _, id := range slices.Compact(caps) {
+		if err := e.deps.Store.saveManual(ctx, manualRecord{CapabilityID: id, At: at, Modes: modes}, c.UserID); err != nil {
+			slog.Error("automations: record manual command", "capability", id, "err", err)
+		}
+	}
 }
 
-// lockTimer is the expiry timer of a time lock.
-type lockTimer struct{ t Timer }
-
-func newOverrides(e *Engine) *overrides {
-	return &overrides{e: e, locks: map[lockKey]overrideLock{}, timers: map[lockKey]*lockTimer{}}
-}
-
-// load reads the persisted locks (expired time locks are dropped).
-func (o *overrides) load(ctx context.Context) error {
-	stored, err := o.e.deps.Store.listOverrides(ctx)
+// modeSnapshot reads the modes named by until_mode settings of the stored
+// rules (also disabled and paused ones). A mode that cannot be read is left
+// out; a rule waiting for it then falls back to overrideFallback.
+func (e *Engine) modeSnapshot(ctx context.Context) map[string]any {
+	out := map[string]any{}
+	list, err := e.deps.Store.List(ctx)
 	if err != nil {
-		return err
+		return out
 	}
-	now := o.e.deps.Clock.Now()
-	for k, l := range stored {
-		if l.UntilCap == "" && !now.Before(l.Until) {
-			o.e.deps.Store.deleteOverride(ctx, k.rule, k.capID)
+	for _, a := range list {
+		id, ok := a.Override.Value.(string)
+		if a.Override.Kind != OverrideUntilMode || !ok {
 			continue
 		}
-		o.set(k, l)
-	}
-	return nil
-}
-
-// set stores a lock in memory and arms its expiry.
-func (o *overrides) set(k lockKey, l overrideLock) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.closed {
-		return
-	}
-	if lt := o.timers[k]; lt != nil {
-		lt.t.Stop()
-		delete(o.timers, k)
-	}
-	o.locks[k] = l
-	if l.UntilCap == "" {
-		d := l.Until.Sub(o.e.deps.Clock.Now())
-		if d < 0 {
-			d = 0
+		capID, err := e.modeCapability(ctx, id)
+		if err != nil {
+			continue
 		}
-		// The callback takes o.mu, so it sees lt.t set.
-		lt := &lockTimer{}
-		lt.t = o.e.deps.Clock.AfterFunc(d, func() { o.expired(k, lt) })
-		o.timers[k] = lt
-	}
-}
-
-// expired releases a time lock whose end has come and lets a state rule
-// reconcile its target.
-func (o *overrides) expired(k lockKey, lt *lockTimer) {
-	o.mu.Lock()
-	if o.closed || o.timers[k] != lt {
-		o.mu.Unlock()
-		return
-	}
-	delete(o.timers, k)
-	delete(o.locks, k)
-	o.mu.Unlock()
-	o.forget(k)
-	o.e.pokeState(k.rule)
-}
-
-// release removes a lock (memory and store).
-func (o *overrides) release(k lockKey) {
-	o.mu.Lock()
-	if lt := o.timers[k]; lt != nil {
-		lt.t.Stop()
-		delete(o.timers, k)
-	}
-	_, had := o.locks[k]
-	delete(o.locks, k)
-	o.mu.Unlock()
-	if had {
-		o.forget(k)
-	}
-}
-
-func (o *overrides) forget(k lockKey) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	o.e.deps.Store.deleteOverride(ctx, k.rule, k.capID)
-}
-
-func (o *overrides) close() {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.closed = true
-	for k, lt := range o.timers {
-		lt.t.Stop()
-		delete(o.timers, k)
-	}
-}
-
-// lock sets the lock of rule a on capID after a manual command at at,
-// according to the rule's override setting; "never" sets none. A newer
-// manual command replaces an older lock.
-func (o *overrides) lock(ctx context.Context, a Automation, capID string, at time.Time) {
-	l, ok := o.e.lockFor(ctx, a.Override, at)
-	if !ok {
-		return
-	}
-	k := lockKey{a.ID, capID}
-	o.set(k, l)
-	if err := o.e.deps.Store.saveOverride(ctx, k.rule, k.capID, l, at); err != nil {
-		slog.Error("automations: store manual override", "automation", a.ID, "capability", capID, "err", err)
-	}
-}
-
-// locked returns the lock of rule on capID, if one holds at now. A time
-// lock that ended and a mode lock whose mode changed are released here
-// (also when the change was missed while the core was down).
-func (o *overrides) locked(ctx context.Context, rule, capID string, now time.Time) (overrideLock, bool) {
-	k := lockKey{rule, capID}
-	o.mu.Lock()
-	l, ok := o.locks[k]
-	o.mu.Unlock()
-	if !ok {
-		return overrideLock{}, false
-	}
-	if l.UntilCap == "" {
-		if now.Before(l.Until) {
-			return l, true
+		if _, done := out[capID]; done {
+			continue
 		}
-		o.release(k)
-		return overrideLock{}, false
-	}
-	st, err := o.e.deps.Devices.State(ctx, l.UntilCap)
-	if err != nil {
-		return l, true
-	}
-	v, ok := modeValue(st)
-	if !ok || valuesEqual(v, l.UntilValue) {
-		// An unavailable mode is no change.
-		return l, true
-	}
-	o.release(k)
-	return overrideLock{}, false
-}
-
-// waitingOn returns the rules with a lock until the mode capability capID
-// changes.
-func (o *overrides) waitingOn(capID string) []string {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	var out []string
-	for k, l := range o.locks {
-		if l.UntilCap == capID {
-			out = append(out, k.rule)
+		if st, err := e.deps.Devices.State(ctx, capID); err == nil {
+			if v, ok := modeValue(st); ok {
+				out[capID] = v
+			}
 		}
 	}
 	return out
 }
 
-// lockFor computes the lock an override setting sets for a manual command
-// at at. An unusable setting (unknown kind, a mode that cannot be resolved)
-// falls back to the default of 60 minutes: a person's command must not be
-// overridden right away because of a broken setting.
-func (e *Engine) lockFor(ctx context.Context, ov Override, at time.Time) (overrideLock, bool) {
-	fallback := overrideLock{Until: at.Add(60 * time.Minute)}
+// manualLock returns the lock a manual command sets on rule a commanding
+// capID at now: a person's command on capID, or on any capability a group
+// capID reaches, that is still within the rule's override setting.
+func (e *Engine) manualLock(ctx context.Context, a Automation, capID string, now time.Time) (overrideLock, bool) {
+	if a.Override.Kind == OverrideNever {
+		return overrideLock{}, false
+	}
+	ids := []string{capID}
+	if leaves, err := e.deps.Devices.LeafCapabilities(ctx, capID); err == nil {
+		ids = append(ids, leaves...)
+	}
+	recs, err := e.deps.Store.manualRecords(ctx, ids)
+	if err != nil {
+		slog.Error("automations: read manual commands", "capability", capID, "err", err)
+		return overrideLock{}, false
+	}
+	for _, rec := range recs {
+		if l, held := e.lockOf(ctx, a.Override, rec, now); held {
+			return l, true
+		}
+	}
+	return overrideLock{}, false
+}
+
+// lockOf applies an override setting to a manual command: the lock it
+// sets and whether it still holds at now.
+func (e *Engine) lockOf(ctx context.Context, ov Override, rec manualRecord, now time.Time) (overrideLock, bool) {
+	l := overrideLock{CapabilityID: rec.CapabilityID, Until: rec.At.Add(overrideFallback)}
 	switch ov.Kind {
 	case OverrideNever:
 		return overrideLock{}, false
 	case OverrideMinutes:
 		if n, ok := number(ov.Value); ok && n > 0 {
-			return overrideLock{Until: at.Add(time.Duration(n * float64(time.Minute)))}, true
+			l.Until = rec.At.Add(time.Duration(n * float64(time.Minute)))
 		}
 	case OverrideUntilTime:
 		if s, ok := ov.Value.(string); ok {
-			if t := nextTimeOccurrence(at, e.geo().Loc, s, nil); !t.IsZero() {
-				return overrideLock{Until: t}, true
+			if t := nextTimeOccurrence(rec.At, e.geo().Loc, s, nil); !t.IsZero() {
+				l.Until = t
 			}
 		}
 	case OverrideUntilMode:
-		if id, ok := ov.Value.(string); ok {
-			capID, err := e.modeCapability(ctx, id)
-			if err == nil {
-				var v any
-				if st, err := e.deps.Devices.State(ctx, capID); err == nil {
-					v, _ = modeValue(st)
-				}
-				return overrideLock{UntilCap: capID, UntilValue: v}, true
-			}
-			slog.Warn("automations: override mode not found, locking 60 minutes", "mode", id, "err", err)
+		id, _ := ov.Value.(string)
+		capID, err := e.modeCapability(ctx, id)
+		if err != nil {
+			break
 		}
+		snap, ok := rec.Modes[capID]
+		if !ok {
+			break // not readable at the time of the command: fallback
+		}
+		l.Until, l.UntilCap = time.Time{}, capID
+		st, err := e.deps.Devices.State(ctx, capID)
+		if err != nil {
+			return l, true
+		}
+		v, ok := modeValue(st)
+		// An unavailable mode is no change.
+		return l, !ok || valuesEqual(v, snap)
 	}
-	return fallback, true
+	return l, now.Before(l.Until)
 }
 
-// manualCommand locks the loaded rules commanding one of the capabilities
-// a person just commanded.
-func (e *Engine) manualCommand(ctx context.Context, ev devices.CommandEvent) {
-	if ev.Automation != nil || (ev.ActorKind != policy.ActorUser && ev.ActorKind != policy.ActorToken) {
-		return
-	}
-	at := ev.At
-	if at.IsZero() {
-		at = e.deps.Clock.Now()
-	}
-	caps := append([]string{ev.CapabilityID}, ev.Members...)
-	type hit struct {
-		a     Automation
-		capID string
-	}
-	var hits []hit
-	e.mu.Lock()
-	for _, rt := range e.rules {
-		for _, c := range caps {
-			if rt.cmdCaps[c] {
-				hits = append(hits, hit{rt.a, c})
-			}
-		}
-	}
-	for _, s := range e.states {
-		for _, c := range caps {
-			if s.commands(c) {
-				hits = append(hits, hit{s.a, c})
-			}
-		}
-	}
-	e.mu.Unlock()
-	for _, h := range hits {
-		e.overrides.lock(ctx, h.a, h.capID, at)
-	}
-}
+// Persistence of manual commands.
 
-// Persistence of the locks.
-
-func (s *Service) saveOverride(ctx context.Context, rule, capID string, l overrideLock, at time.Time) error {
-	var until any
-	if l.UntilCap == "" {
-		until = store.FormatTime(l.Until)
-	}
-	v, err := json.Marshal(l.UntilValue)
+func (s *Service) saveManual(ctx context.Context, rec manualRecord, userID string) error {
+	modes, err := json.Marshal(rec.Modes)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO automation_overrides(automation_id, capability_id, until, until_cap, until_value, created_at)
-		VALUES (?,?,?,?,?,?) ON CONFLICT(automation_id, capability_id) DO UPDATE SET until = excluded.until,
-		until_cap = excluded.until_cap, until_value = excluded.until_value, created_at = excluded.created_at`,
-		rule, capID, until, l.UntilCap, string(v), store.FormatTime(at))
+	_, err = s.db.ExecContext(ctx, `INSERT INTO automation_manual_commands(capability_id, at, user_id, modes_json)
+		VALUES (?,?,?,?) ON CONFLICT(capability_id) DO UPDATE SET at = excluded.at, user_id = excluded.user_id,
+		modes_json = excluded.modes_json`, rec.CapabilityID, store.FormatTime(rec.At), userID, string(modes))
+	if err != nil && strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		return nil // the capability was deleted meanwhile
+	}
 	return err
 }
 
-func (s *Service) deleteOverride(ctx context.Context, rule, capID string) {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM automation_overrides WHERE automation_id = ? AND capability_id = ?`,
-		rule, capID); err != nil {
-		slog.Error("automations: delete manual override", "automation", rule, "capability", capID, "err", err)
-	}
-}
-
-func (s *Service) listOverrides(ctx context.Context) (map[lockKey]overrideLock, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT automation_id, capability_id, until, until_cap, until_value
-		FROM automation_overrides ORDER BY automation_id, capability_id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[lockKey]overrideLock{}
-	for rows.Next() {
-		var k lockKey
-		var until *string
-		var l overrideLock
-		var v string
-		if err := rows.Scan(&k.rule, &k.capID, &until, &l.UntilCap, &v); err != nil {
+// manualRecords returns the manual commands of the given capabilities,
+// sorted by capability ID.
+func (s *Service) manualRecords(ctx context.Context, ids []string) ([]manualRecord, error) {
+	var out []manualRecord
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		var at, modes string
+		err := s.db.QueryRowContext(ctx, `SELECT at, modes_json FROM automation_manual_commands WHERE capability_id = ?`,
+			id).Scan(&at, &modes)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
 			return nil, err
 		}
-		if until != nil {
-			l.Until, _ = store.ParseTime(*until)
-		}
-		_ = json.Unmarshal([]byte(v), &l.UntilValue)
-		out[k] = l
+		rec := manualRecord{CapabilityID: id, Modes: map[string]any{}}
+		rec.At, _ = store.ParseTime(at)
+		_ = json.Unmarshal([]byte(modes), &rec.Modes)
+		out = append(out, rec)
 	}
-	return out, rows.Err()
+	slices.SortFunc(out, func(a, b manualRecord) int {
+		switch {
+		case a.CapabilityID < b.CapabilityID:
+			return -1
+		case a.CapabilityID > b.CapabilityID:
+			return 1
+		}
+		return 0
+	})
+	return out, nil
 }

@@ -29,6 +29,9 @@ type runner struct {
 	timedOut  bool // a wait timed out and ended the run
 	cancelled bool // the run was cancelled before it finished
 	firstErr  string
+
+	lock     *overrideLock // the last command skipped for a manual override
+	pausedBy *Step         // this run's command paused the rule (flapping)
 }
 
 // runRule executes a run (r is nil in a dry run): owner check, conditions,
@@ -78,6 +81,12 @@ func (r *runner) execute(ctx context.Context, def EventDefinition) (result, errT
 	// Only a cancellation the actions saw counts: a run that finished all
 	// its actions is not relabelled by a late cancel.
 	switch {
+	case r.pausedBy != nil:
+		// The rule paused itself (which cancelled the rest of the run).
+		s := *r.pausedBy
+		s.At = r.e.deps.Clock.Now()
+		r.steps = append(r.steps, s)
+		return ResultPaused, ReasonFlapping
 	case r.cancelled && r.run != nil && r.run.cancelled.Load():
 		return ResultCancelled, ""
 	case r.cancelled:
@@ -251,10 +260,12 @@ func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devic
 		s.Result, s.Reason = StepRefused, ReasonSecurity
 		return false
 	}
-	// A person commanded the capability: the rule keeps off it until the
-	// lock ends. Skipping is not a failure; the run goes on.
-	if l, locked := r.e.overrides.locked(ctx, r.a.ID, capID, r.e.deps.Clock.Now()); locked {
+	// A person commanded the capability (or a member of the group): the
+	// rule keeps off it while its override setting says so. Skipping is
+	// not a failure; the run goes on.
+	if l, locked := r.e.manualLock(ctx, r.a, capID, r.e.deps.Clock.Now()); locked {
 		s.Result, s.Reason, s.Value = StepSkipped, ReasonManualOverride, l.describe()
+		r.lock = &l
 		return true
 	}
 	if r.dry {
@@ -276,7 +287,10 @@ func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devic
 		s.Result = StepCancelled
 	case err == nil:
 		s.Result = StepOK
-		r.e.observeFlap(r.a, capID, cmd)
+		if ids := r.e.observeFlap(r.a, capID, cmd); ids != nil {
+			r.pausedBy = &Step{Path: "run", Type: "flapping", Result: ResultPaused, Reason: ReasonFlapping,
+				CapabilityID: capID, Value: ids}
+		}
 	case errors.Is(err, devices.ErrForbidden), errors.Is(err, devices.ErrNotFound):
 		s.Result, s.Reason = StepRefused, ReasonNoRight
 	case errors.Is(err, devices.ErrConfirmationRequired):

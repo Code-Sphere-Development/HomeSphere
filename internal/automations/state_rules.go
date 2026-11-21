@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -78,6 +79,9 @@ type stateRT struct {
 	delayTimer Timer
 	applied    stateBranch // last outcome brought about or found in place
 	lastKey    string      // outcome of the last trace (dedupes traces)
+	targetWait bool        // the last evaluation could not use the target (unavailable, unreported)
+	lockCap    string      // a manual override holds until this mode capability changes
+	lockTimer  Timer       // a manual override ends: evaluate again
 	closed     bool
 }
 
@@ -111,16 +115,6 @@ func timeDependent(n *Node) bool {
 	}
 	for i := range n.Items {
 		if timeDependent(&n.Items[i]) {
-			return true
-		}
-	}
-	return false
-}
-
-// commands reports whether the rule commands capID.
-func (s *stateRT) commands(capID string) bool {
-	for _, t := range s.targets {
-		if t == capID {
 			return true
 		}
 	}
@@ -170,10 +164,16 @@ func (s *stateRT) poke() {
 	}
 }
 
-// pokeIfWaiting pokes a rule still waiting for its capabilities.
-func (s *stateRT) pokeIfWaiting() {
+// pokeIfWaitingOn pokes the rule after a state change of capID if it
+// waits for it: a target not reported yet after loading, a target that was
+// unavailable or unreported at the last evaluation (retried until it
+// reconciles), or the mode whose change ends a manual override.
+func (s *stateRT) pokeIfWaitingOn(capID string) {
 	s.mu.Lock()
-	waiting := !s.reconciled
+	waiting := s.lockCap != "" && s.lockCap == capID
+	if !s.reconciled || s.targetWait {
+		waiting = waiting || slices.Contains(s.targets, capID)
+	}
 	s.mu.Unlock()
 	if waiting {
 		s.poke()
@@ -185,7 +185,7 @@ func (s *stateRT) pokeIfWaiting() {
 func (s *stateRT) close() {
 	s.mu.Lock()
 	s.closed = true
-	for _, t := range []Timer{s.waitTimer, s.tickTimer, s.delayTimer} {
+	for _, t := range []Timer{s.waitTimer, s.tickTimer, s.delayTimer, s.lockTimer} {
 		if t != nil {
 			t.Stop()
 		}
@@ -221,6 +221,7 @@ func (s *stateRT) evaluate() {
 		}
 		s.setReconciled()
 	}
+	s.clearWaits()
 	t := rn.evalCondition(ctx, s.def.Condition, "condition", &rn.steps)
 	s.armTick(now)
 	var (
@@ -259,6 +260,9 @@ func (s *stateRT) evaluate() {
 		// The target is not reported (yet) or unavailable: nothing can be
 		// compared or sent.
 		s.cancelDelay()
+		s.mu.Lock()
+		s.targetWait = true
+		s.mu.Unlock()
 		rn.steps = append(rn.steps, Step{Path: path, Type: "command", Result: CondUndetermined, Reason: why,
 			CapabilityID: node.CapabilityID, Command: cmd.Name, At: now})
 		s.finish(rn, now, key+":"+why, ResultUndetermined, path+": "+why+" ("+node.CapabilityID+")", first)
@@ -289,7 +293,14 @@ func (s *stateRT) evaluate() {
 	ok := rn.command(ctx, path, "command", node.CapabilityID, cmd)
 	last := rn.steps[len(rn.steps)-1]
 	switch {
+	case rn.pausedBy != nil:
+		// This command paused the rule for flapping.
+		p := *rn.pausedBy
+		p.At = e.deps.Clock.Now()
+		rn.steps = append(rn.steps, p)
+		s.finish(rn, now, "", ResultPaused, ReasonFlapping, true)
 	case last.Result == StepSkipped:
+		s.waitForLock(rn.lock, now)
 		s.finish(rn, now, key+":locked", ResultSkipped, ReasonManualOverride, first)
 	case ok:
 		s.setApplied(b)
@@ -318,6 +329,39 @@ func (s *stateRT) finish(rn *runner, started time.Time, key, result, errText str
 	fin := s.e.deps.Clock.Now()
 	s.e.record(Trace{AutomationID: s.a.ID, StartedAt: started, FinishedAt: &fin, Trigger: mustJSON(rn.trig),
 		Steps: mustJSON(rn.steps), Result: result, Error: errText})
+}
+
+// clearWaits forgets what the last evaluation waited for.
+func (s *stateRT) clearWaits() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.targetWait, s.lockCap = false, ""
+	if s.lockTimer != nil {
+		s.lockTimer.Stop()
+		s.lockTimer = nil
+	}
+}
+
+// waitForLock arranges an evaluation when the manual override l ends: at
+// its time, or when its mode changes.
+func (s *stateRT) waitForLock(l *overrideLock, now time.Time) {
+	if l == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	if l.UntilCap != "" {
+		s.lockCap = l.UntilCap
+		return
+	}
+	d := l.Until.Sub(now)
+	if d < 0 {
+		d = 0
+	}
+	s.lockTimer = s.e.deps.Clock.AfterFunc(d, s.poke)
 }
 
 func (s *stateRT) setReconciled() {
@@ -520,14 +564,4 @@ func (e *Engine) installState(ctx context.Context, a Automation) error {
 	}
 	s.start()
 	return nil
-}
-
-// pokeState asks state rule id for an evaluation, if it is loaded.
-func (e *Engine) pokeState(id string) {
-	e.mu.Lock()
-	s := e.states[id]
-	e.mu.Unlock()
-	if s != nil {
-		s.poke()
-	}
 }

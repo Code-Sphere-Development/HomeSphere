@@ -243,6 +243,9 @@ func New(cfg Config) (*App, error) {
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
 	})
+	// A person's command locks automations on the capability (manual
+	// override); recorded synchronously within every command.
+	a.devices.OnManualCommand(a.autoEngine.RecordManualCommand)
 	// Time and sun triggers follow the home's location and time zone.
 	a.settings.OnChange(func(key string) {
 		if key == "" || strings.HasPrefix(key, "location.") {
