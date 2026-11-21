@@ -6,7 +6,8 @@ import { defineConfig, devices } from '@playwright/test';
 // (one installation), hence one worker and no retries.
 export default defineConfig({
   testDir: '.',
-  testMatch: 'acceptance.spec.ts',
+  // The files build on each other (one installation) and run in this order.
+  testMatch: ['acceptance.spec.ts', 'hardware.spec.ts', 'zigbee.spec.ts'],
   fullyParallel: false,
   workers: 1,
   retries: 0,

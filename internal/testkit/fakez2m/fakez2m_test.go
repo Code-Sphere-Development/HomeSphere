@@ -226,3 +226,37 @@ func TestFixtureFormats(t *testing.T) {
 	}()
 	New("tcp://x", "", "", "z", []byte(`nope`))
 }
+
+func TestAddDevice(t *testing.T) {
+	e := setup(t)
+	const second = `{"ieee_address":"0x00158d0002c3d4e5","type":"EndDevice","friendly_name":"Kontakt","supported":true,
+ "interview_state":"SUCCESSFUL","definition":{"model":"M2","vendor":"V","exposes":[]}}`
+	name, ieee, err := e.fake.AddDevice([]byte(second))
+	if err != nil || name != "Kontakt" || ieee != "0x00158d0002c3d4e5" {
+		t.Fatalf("AddDevice = %q %q %v", name, ieee, err)
+	}
+	if got := strings.Join(e.fake.DeviceNames(), ","); got != "Kontakt,Lampe" {
+		t.Errorf("names = %s", got)
+	}
+	if _, _, err := e.fake.AddDevice([]byte(second)); err == nil {
+		t.Error("adding the same device twice succeeded")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		e.mu.Lock()
+		found := false
+		for _, m := range e.msgs {
+			if m.Topic == "zigbee2mqtt/bridge/devices" && strings.Contains(m.Payload, "Kontakt") {
+				found = true
+			}
+		}
+		e.mu.Unlock()
+		if found {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("bridge/devices does not list the new device")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
