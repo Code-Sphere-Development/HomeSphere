@@ -31,6 +31,7 @@ func available(a pluginpb.Availability) bool {
 // controlled, report events (also across a restart of the switch), are
 // shared with a second controller and decommissioned from ours only.
 func TestMatterPlugin(t *testing.T) {
+	top := t // processes that outlive a subtest are bound to the whole test
 	light := startDevice(t, "light", 5541, 20202021, 3841)
 	lock := startDevice(t, "lock", 5542, 20202022, 3842)
 	sw := startDevice(t, "switch", 5543, 20202023, 3843)
@@ -140,15 +141,64 @@ func TestMatterPlugin(t *testing.T) {
 		}
 	})
 
-	t.Run("presses during a restart arrive after reconnect", func(t *testing.T) {
+	countEvents := func(from int, name string) int {
+		n := 0
+		for _, ev := range p.events(btn, from) {
+			if ev == name {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("presses during a device restart arrive after reconnect", func(t *testing.T) {
 		from := p.mark()
 		sw.send(map[string]any{"press": 1})
 		lastSeq = eventAfter(t, "press before restart", from, 15*time.Second, "press", lastSeq)
-		sw.stop()
 		from = p.mark()
-		sw.start() // same storage: same fabric, event numbers continue
+		sw.stop()
+		// the plugin notices: the subscription is gone
+		p.waitState("no_response", from, btn, 3*time.Minute, func(a pluginpb.Availability, reason string, _ map[string]any) bool {
+			return a == pluginpb.Availability_AVAILABILITY_UNAVAILABLE && reason == "no_response"
+		})
+		// The switch is pressed twice before it is back online: the events
+		// exist before the plugin can resubscribe, so only the resubscription
+		// from the last event number on can deliver them.
+		from = p.mark()
+		sw.startWith(2)
+		lastSeq = eventAfter(t, "double_press after reconnect", from, 2*time.Minute, "double_press", lastSeq)
+		time.Sleep(2 * time.Second)
+		if n := countEvents(from, "double_press"); n != 1 {
+			t.Errorf("double_press reported %d times, want once (%v)", n, p.events(btn, from))
+		}
+	})
+
+	t.Run("presses while the plugin is down arrive after its restart; no stale lock state", func(t *testing.T) {
+		p.shutdown()
+		devFrom := sw.mark()
 		sw.send(map[string]any{"press": 2})
-		eventAfter(t, "double_press after reconnect", from, 90*time.Second, "double_press", lastSeq)
+		sw.waitLine("pressed", devFrom, 10*time.Second, func(m map[string]any) bool { return m["done"] != nil })
+		// the lock is opened locally while nobody watches (it was locked before)
+		devFrom = lock.mark()
+		lock.send(map[string]any{"locked": false})
+		lock.waitLine("unlocked locally", devFrom, 10*time.Second, func(m map[string]any) bool { return m["locked"] == false })
+		time.Sleep(time.Second) // the multi-press sequence completes on the device
+
+		p = startPluginIn(top, "plugin", p.dataDir)
+		from := 0 // everything the restarted plugin sent
+		lastSeq = eventAfter(t, "double_press after the plugin restart", from, 2*time.Minute, "double_press", lastSeq)
+		p.waitState("lock unlocked after the restart", from, lockID+"/1/lock", time.Minute, func(a pluginpb.Availability, _ string, r map[string]any) bool {
+			return available(a) && r["locked"] == false
+		})
+		time.Sleep(2 * time.Second)
+		if n := countEvents(from, "double_press"); n != 1 {
+			t.Errorf("double_press reported %d times after the restart, want once (%v)", n, p.events(btn, from))
+		}
+		for _, r := range p.states(lockID+"/1/lock", from, pluginpb.Availability_AVAILABILITY_AVAILABLE) {
+			if r["locked"] != false {
+				t.Errorf("lock reported available with %v after the restart: stale state from before", r)
+			}
+		}
 	})
 
 	t.Run("share and decommission only our fabric", func(t *testing.T) {

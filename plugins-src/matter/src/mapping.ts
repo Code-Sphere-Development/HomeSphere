@@ -188,7 +188,8 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
     const contact = ep.deviceTypes.includes(DeviceType.ContactSensor);
     out.push({ endpoint: ep.number, kind: "contact", type: TypeBinarySensor, displayHint: contact ? "door" : undefined });
   }
-  if (c.powerSource && features(c.powerSource).battery && num(c.powerSource.batPercentRemaining) !== undefined)
+  // Created for every battery power source; its state stays unknown until the device reports a percentage.
+  if (c.powerSource && features(c.powerSource).battery)
     out.push({ endpoint: ep.number, kind: "battery", type: TypeSensor, displayHint: "battery", attributes: { unit: "%" } });
   if (c.electricalPowerMeasurement) out.push({ endpoint: ep.number, kind: "power", type: TypeSensor, attributes: { unit: "W" } });
   if (c.electricalEnergyMeasurement) out.push({ endpoint: ep.number, kind: "energy", type: TypeSensor, attributes: { unit: "kWh" } });

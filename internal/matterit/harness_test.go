@@ -64,10 +64,14 @@ func startDevice(t *testing.T, kind string, port, passcode, discrim int) *device
 	return d
 }
 
-func (d *device) start() {
+func (d *device) start() { d.startWith(0) }
+
+// startWith starts the device; a switch presses its button pressOnStart
+// times before it goes online (the events exist before anyone can subscribe).
+func (d *device) startWith(pressOnStart int) {
 	d.t.Helper()
 	script := filepath.Join(repoRoot, "plugins-src", "matter", "build", "test", "virtual-devices.js")
-	cmd := exec.Command(nodeBin(), script, d.kind, d.storage, strconv.Itoa(d.port), strconv.Itoa(d.passcode), strconv.Itoa(d.discrim))
+	cmd := exec.Command(nodeBin(), script, d.kind, d.storage, strconv.Itoa(d.port), strconv.Itoa(d.passcode), strconv.Itoa(d.discrim), strconv.Itoa(pressOnStart))
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		d.t.Fatal(err)
@@ -196,9 +200,19 @@ type plugin struct {
 
 func startPlugin(t *testing.T, name string) *plugin {
 	t.Helper()
+	return startPluginIn(t, name, t.TempDir())
+}
+
+// startPluginIn starts the plugin with the given data directory (a restart
+// passes the directory of the previous run).
+func startPluginIn(t *testing.T, name, dataDir string) *plugin {
+	t.Helper()
 	core, sock := fakecore.ListenTemp(t)
-	p := &plugin{t: t, name: name, core: core, dataDir: t.TempDir(), exited: make(chan struct{})}
+	p := &plugin{t: t, name: name, core: core, dataDir: dataDir, exited: make(chan struct{})}
 	script := filepath.Join(repoRoot, "plugins", "matter", "dist", "main.js")
+	if s := os.Getenv("MATTER_PLUGIN_SCRIPT"); s != "" {
+		script = s // e.g. the unbundled build/src/main.js while debugging
+	}
 	p.cmd = exec.Command(nodeBin(), script)
 	p.cmd.Env = append(os.Environ(), "SMARTHOME_PLUGIN_SOCKET="+sock, "SMARTHOME_PLUGIN_DATA="+p.dataDir, "SMARTHOME_PLUGIN_ID=matter")
 	p.cmd.Stdout = &prefixWriter{prefix: "[" + name + " out] "}
@@ -385,6 +399,35 @@ func (p *plugin) events(capID string, from int) []string {
 			if ev, ok := r["event"].(string); ok {
 				out = append(out, ev)
 			}
+		}
+	}
+	return out
+}
+
+// shutdown sends Shutdown like the core does and waits for the process to exit.
+func (p *plugin) shutdown() {
+	p.t.Helper()
+	p.core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Shutdown{Shutdown: &pluginpb.Shutdown{}}}
+	select {
+	case <-p.exited:
+	case <-time.After(15 * time.Second):
+		p.t.Fatalf("%s did not exit after Shutdown", p.name)
+	}
+}
+
+// states returns the reported states of capID with the given availability from index from on.
+func (p *plugin) states(capID string, from int, avail pluginpb.Availability) []map[string]any {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []map[string]any
+	for i := from; i < len(p.msgs); i++ {
+		s := p.msgs[i].GetStateUpdate()
+		if s.GetExternalCapabilityId() != capID || s.GetAvailability() != avail || s.GetReportedJson() == "" {
+			continue
+		}
+		var r map[string]any
+		if json.Unmarshal([]byte(s.GetReportedJson()), &r) == nil {
+			out = append(out, r)
 		}
 	}
 	return out

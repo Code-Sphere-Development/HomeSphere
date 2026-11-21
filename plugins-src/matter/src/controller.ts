@@ -123,28 +123,45 @@ export class MatterController implements Controller {
   ) {}
 
   /**
-   * Creates the controller node, reuses or creates the controller fabric and
-   * goes online (which connects and subscribes every commissioned peer).
+   * Creates the controller node and reuses or creates the controller fabric,
+   * with the listener installed but not online yet: the caller attaches what
+   * the listener needs and then calls goOnline(), which connects and
+   * subscribes every commissioned peer. So nothing of the first reports
+   * (including events that happened while the plugin was down) is missed.
    */
-  static async start(label: string, listener: ControllerListener): Promise<MatterController> {
+  static async create(label: string, listener: ControllerListener): Promise<MatterController> {
     Logger.level = LogLevel.WARN;
     const node = await ServerNode.create(ServerNode.RootEndpointWithoutGroupcast.with(ControllerBehavior), {
       id: "controller",
       commissioning: { enabled: false }, // never commissionable itself
       controller: { adminFabricLabel: label },
       subscriptions: { persistenceEnabled: false },
+      basicInformation: {
+        vendorName: "Smarthome",
+        productName: "Matter controller",
+        nodeLabel: label,
+        hardwareVersion: 1,
+        softwareVersion: 1,
+      },
     } as never);
     try {
       const authority = await node.env.load(FabricAuthority);
       await authority.defaultFabric({ adminFabricLabel: label } as never);
       const c = new MatterController(node, listener);
       c.install();
-      await node.start();
+      // Peers from the storage load asynchronously; until they are, their
+      // node IDs are unknown (the bridge would treat them as new nodes).
+      await Promise.allSettled([...node.peers].map((p) => p.construction.ready));
       return c;
     } catch (e) {
       await node.close().catch(() => {});
       throw e;
     }
+  }
+
+  /** Goes online: connects and subscribes the commissioned peers. */
+  async goOnline(): Promise<void> {
+    await this.node.start();
   }
 
   // Listeners go in before start(): going online connects the peers.
@@ -213,6 +230,10 @@ export class MatterController implements Controller {
   private nodeIdOf(peer: ClientNode): string | undefined {
     const known = this.ids.get(peer);
     if (known !== undefined) return known;
+    // Touching the state of a peer that is still loading from storage makes
+    // its initialization asynchronous, which matter.js refuses for known
+    // peers ("Unsupported async initialization"): the peer is then lost.
+    if (peer.construction.status !== "active") return undefined;
     let addr: { nodeId: unknown } | undefined;
     try {
       addr = (peer.state as any).commissioning?.peerAddress;

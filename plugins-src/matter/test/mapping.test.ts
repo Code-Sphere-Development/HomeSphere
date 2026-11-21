@@ -136,6 +136,19 @@ describe("mapNode", () => {
     expect(capabilityState(bindings[0]!, sw(true))).toBeUndefined();
   });
 
+  test("a battery power source is a capability even before it reports a percentage", () => {
+    const clusters = { powerSource: { featureMap: { battery: true }, batPercentRemaining: null } };
+    const n: NodeSnapshot = { nodeId: "8", basic: {}, endpoints: [{ number: 0, deviceTypes: [0x16, 0x11], clusters }] };
+    const { device, bindings } = mapNode(n);
+    expect(device.capabilities).toEqual([
+      { externalId: "8/0/battery", key: "0_battery", name: "Battery", type: "sensor", displayHint: "battery", attributes: { unit: "%" } },
+    ]);
+    expect(capabilityState(bindings[0]!, clusters)).toBeUndefined();
+    expect(capabilityState(bindings[0]!, { powerSource: { featureMap: { battery: true }, batPercentRemaining: 170 } })).toEqual({ value: 85 });
+    // a mains power source is none
+    expect(mapNode({ nodeId: "8", basic: {}, endpoints: [{ number: 0, deviceTypes: [], clusters: { powerSource: { featureMap: { wired: true } } } }] }).device.capabilities.map((c) => c.type)).toEqual(["generic"]);
+  });
+
   test("a node with nothing mappable gets a generic capability", () => {
     const { device } = mapNode({ nodeId: "2", basic: { nodeLabel: "Odd" }, endpoints: [root] });
     expect(device.name).toBe("Odd");
