@@ -204,6 +204,31 @@ und prüft das selbst an – das Datenverzeichnis nie rekursiv `chown`en.
 
 Der eingebaute MQTT-Broker hört auf `127.0.0.1:1883` (optional auch im Heimnetz, Verwaltung unter Administration → MQTT-Broker). Externe Konten werden nach 10 falschen Passwörtern pro Minute von derselben Adresse bzw. 20 pro Minute für denselben Benutzernamen vorübergehend gesperrt; die Zugänge der Plugins sind davon nicht betroffen.
 
+## Zigbee (eingebauter Modus)
+
+Im Modus `builtin` startet das Zigbee-Plugin Zigbee2MQTT (im Image unter `/opt/zigbee2mqtt`, mit eigenem Node.js) als
+Kindprozess und verbindet es mit dem eingebauten MQTT-Broker; die Zugangsdaten gelten pro Plugin-Sitzung und werden bei
+jedem Start neu in die Konfiguration geschrieben. Ein Neustart des Plugins startet auch Zigbee2MQTT neu; stürzt es ab,
+startet das Plugin es mit wachsender Wartezeit (1 s bis 5 min) neu.
+
+- **USB-Stick durchreichen:** Der Container braucht das Gerät, z. B. in `compose.yaml`
+  `devices: ["/dev/serial/by-id/usb-…:/dev/serial/by-id/usb-…"]`, und in der Plugin-Konfiguration den Eintrag
+  `serial_port` mit genau diesem Pfad (stabile `by-id`-Pfade statt `/dev/ttyUSB0`). Die automatische Erkennung braucht
+  `udevadm`, das im Image fehlt; `serial_port` deshalb immer setzen. Das Plugin-Programm läuft unter eigener UID; der
+  Launcher gibt ihm die Gruppen der Geräte unter `/dev/serial/by-id/` (und `dialout`), nie die Gruppe von root. Das Gerät
+  deshalb unter `/dev/serial/by-id/` einhängen und nicht root-only lassen.
+- **Daten:** `<data>/plugins/zigbee/z2m/` (`configuration.yaml`, `secret.yaml`, `database.db`, Zustandsdateien).
+  Die Konfigurationsdatei wird bei jedem Start im Kern (Zugang, Port, Kanal, Basis-Topic) überschrieben, alles, was
+  Zigbee2MQTT selbst darin ablegt (Gerätenamen, PAN-ID), bleibt erhalten.
+- **Netzwerkschlüssel sichern:** `secret.yaml` enthält den Schlüssel des Zigbee-Netzes. Er wird einmal erzeugt und nie
+  geändert; wer ihn (und `database.db`) verliert, muss alle Geräte neu anlernen. Die Datensicherung des Kerns sichert die
+  Plugin-Verzeichnisse nicht: `<data>/plugins/zigbee/z2m/` selbst sichern (z. B. bei gestopptem Container kopieren) und wie
+  ein Geheimnis behandeln; die Berechtigungen (0600) nicht lockern.
+- **Zigbee2MQTT fehlt** (z. B. beim Start ohne Image, `SMARTHOME_Z2M_DIR` zeigt ins Leere): Das Plugin meldet einen Fehler
+  im Log und alle Geräte als nicht verfügbar (`coordinator_offline`). Node.js wird über `SMARTHOME_NODE`, den `PATH` oder
+  `/usr/local/bin/node` gefunden.
+- Lizenzen der mitgelieferten Programme: `THIRD_PARTY.md` (Zigbee2MQTT steht unter GPL-3.0 und läuft als eigenes Programm).
+
 ## Bekannte Grenzen
 
 - Plugin-Seiten laufen im Origin des Kerns (mit dessen Sitzung). Für die eingebauten Plugins vertretbar; bevor fremde
