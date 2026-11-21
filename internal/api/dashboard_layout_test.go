@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"smarthome/internal/devices"
@@ -195,7 +196,7 @@ func TestConvertTemplate(t *testing.T) {
 // other viewers get them cleared.
 func TestLayoutKeepsEmptyAreaForAdminOnly(t *testing.T) {
 	e := newEnv(t)
-	admin, _ := e.signedIn("admin", true)
+	admin, adminID := e.signedIn("admin", true)
 	anna, annaID := e.signedIn("anna", false)
 	area, err := e.devices.CreateArea(context.Background(), "Leerer Raum")
 	if err != nil {
@@ -218,5 +219,22 @@ func TestLayoutKeepsEmptyAreaForAdminOnly(t *testing.T) {
 	}
 	if s := sec(anna); s["title"] != "" || s["area_id"] != "" {
 		t.Errorf("user: %v", s)
+	}
+	// An admin's token limited to another area must not learn this area.
+	other, err := e.devices.CreateArea(context.Background(), "Anderer Raum")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := json.RawMessage(`{"targets":[{"kind":"area","id":"` + other.ID + `"}]}`)
+	token, _, err := e.ids.CreateToken(context.Background(), adminID, "scoped", scope, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := e.browser().do("GET", dashPath+"/"+slug+"?form_factor=desktop", nil, "Authorization", "Bearer "+token)
+	if r.status != 200 {
+		t.Fatalf("scoped token: %d %s", r.status, r.raw)
+	}
+	if s := r.body["layout"].(map[string]any)["sections"].([]any)[0].(map[string]any); s["title"] != "" || s["area_id"] != "" {
+		t.Errorf("scoped admin token learned the area: %v", s)
 	}
 }
