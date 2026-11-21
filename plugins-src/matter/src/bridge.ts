@@ -6,7 +6,7 @@ import { ErrUnavailable, PluginError, ReasonNoResponse, TypeEvent, type Device }
 import type { Controller, ControllerListener } from "./controller.js";
 import type { SwitchEvent } from "./events.js";
 import { SwitchEventTranslator } from "./events.js";
-import { capabilityState, capId, mapNode, parseCapId, planCommand, type Binding, type CommandMemo } from "./mapping.js";
+import { capabilityState, capId, mapNode, parseCapId, planCommand, type Binding, type CommandMemo, type NodeSnapshot } from "./mapping.js";
 
 /** The part of the SDK client the bridge uses. */
 export interface Reporter {
@@ -37,6 +37,14 @@ const structureDelayMs = 150;
 const stateDelayMs = 30;
 /** Events kept per node until its first sync. */
 const maxPendingEvents = 256;
+/**
+ * How long after start a node that has not connected yet is reported as
+ * unknown rather than unavailable: right after a (re)start every node is
+ * still connecting, and reporting them all unavailable would look like a
+ * mass outage. Afterwards, or once a node's subscription was lost, it is
+ * unavailable (no_response).
+ */
+export const defaultConnectGraceMs = 60_000;
 
 export class Bridge implements ControllerListener {
   private ctrl: Controller | undefined;
@@ -48,11 +56,17 @@ export class Bridge implements ControllerListener {
   /** Nodes commissioned before this run: their events are kept until the node is synced. */
   private startupNodes = new Set<string>();
   private readonly pendingEvents = new Map<string, { endpoint: number; event: SwitchEvent }[]>();
+  /** Nodes seen connected in this run (a later disconnect is a lost subscription). */
+  private readonly everConnected = new Set<string>();
+  /** True once the connect grace after attach is over. */
+  private graceOver = false;
+  private graceTimer: NodeJS.Timeout | undefined;
   private closed = false;
 
   constructor(
     private readonly client: Reporter,
     private readonly store: EventStore,
+    private readonly connectGraceMs = defaultConnectGraceMs,
   ) {}
 
   /**
@@ -62,12 +76,20 @@ export class Bridge implements ControllerListener {
   attach(ctrl: Controller): void {
     this.ctrl = ctrl;
     this.startupNodes = new Set(ctrl.nodeIds());
+    this.graceTimer = setTimeout(() => {
+      this.graceTimer = undefined;
+      this.graceOver = true;
+      // Nodes still not connected are unavailable now.
+      for (const id of this.nodes.keys()) if (!this.everConnected.has(id)) this.reportStates(id);
+    }, this.connectGraceMs);
+    this.graceTimer.unref?.();
     for (const id of ctrl.nodeIds()) this.syncNode(id);
   }
 
   /** Stops all timers; nothing is reported afterwards. */
   close(): void {
     this.closed = true;
+    clearTimeout(this.graceTimer);
     for (const t of [...this.structureTimers.values(), ...this.stateTimers.values()]) clearTimeout(t);
     this.structureTimers.clear();
     this.stateTimers.clear();
@@ -96,7 +118,10 @@ export class Bridge implements ControllerListener {
     this.schedule(this.stateTimers, nodeId, stateDelayMs, () => {
       const eps = this.dirtyEndpoints.get(nodeId);
       this.dirtyEndpoints.delete(nodeId);
-      this.reportStates(nodeId, eps);
+      // A bridged device's reachability applies to its child endpoints too.
+      const snap = this.ctrl?.snapshot(nodeId);
+      const bridgedChanged = [...(eps ?? [])].some((ep) => snap?.endpoints.find((e) => e.number === ep)?.clusters.bridgedDeviceBasicInformation);
+      this.reportStates(nodeId, bridgedChanged ? undefined : eps);
     });
   }
 
@@ -135,6 +160,7 @@ export class Bridge implements ControllerListener {
   nodeRemoved(nodeId: string): void {
     const had = this.nodes.delete(nodeId);
     this.connected.delete(nodeId);
+    this.everConnected.delete(nodeId);
     this.pendingEvents.delete(nodeId);
     this.startupNodes.delete(nodeId);
     for (const timers of [this.structureTimers, this.stateTimers]) {
@@ -195,10 +221,22 @@ export class Bridge implements ControllerListener {
     const ctrl = this.ctrl;
     if (!n || !ctrl || this.closed) return;
     const connected = ctrl.isConnected(nodeId);
+    if (connected) this.everConnected.add(nodeId);
+    // Not connected (yet): unknown while the node may still be connecting
+    // after the start, unavailable once its subscription was lost or the
+    // grace is over.
+    const lost = this.graceOver || this.everConnected.has(nodeId);
     const snap = ctrl.snapshot(nodeId);
     for (const b of n.bindings) {
       if (endpoints && !endpoints.has(b.endpoint)) continue;
       if (!connected) {
+        if (lost) this.send(b.capId, "unavailable", undefined, ReasonNoResponse);
+        else this.send(b.capId, "unknown", undefined);
+        continue;
+      }
+      if (snap && unreachable(snap, b.endpoint)) {
+        // A bridged device the bridge reports unreachable: the bridge is
+        // connected, the device is not (its cached state is stale).
         this.send(b.capId, "unavailable", undefined, ReasonNoResponse);
         continue;
       }
@@ -211,7 +249,7 @@ export class Bridge implements ControllerListener {
     }
   }
 
-  private send(id: string, avail: "available" | "unavailable", reported: object | undefined, reason = ""): void {
+  private send(id: string, avail: "available" | "unavailable" | "unknown", reported: object | undefined, reason = ""): void {
     this.client.stateWithReason(id, avail, reason, reported).catch((e: unknown) => this.client.log("warn", `reporting state ${id}: ${String(e)}`));
   }
 
@@ -233,4 +271,20 @@ export class Bridge implements ControllerListener {
       throw new PluginError("device_error", e instanceof Error ? e.message : String(e));
     }
   }
+}
+
+/**
+ * Whether the endpoint belongs to a bridged device its bridge reports as
+ * unreachable (BridgedDeviceBasicInformation.reachable false), on the
+ * endpoint itself or on a bridged-device endpoint listing it as a part.
+ */
+export function unreachable(snap: NodeSnapshot, endpoint: number): boolean {
+  for (const ep of snap.endpoints) {
+    const bdbi = ep.clusters.bridgedDeviceBasicInformation;
+    if (!bdbi || bdbi.reachable !== false) continue;
+    if (ep.number === endpoint) return true;
+    const parts = ep.clusters.descriptor?.partsList;
+    if (Array.isArray(parts) && parts.some((p) => Number(p) === endpoint)) return true;
+  }
+  return false;
 }

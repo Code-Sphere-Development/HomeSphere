@@ -33,6 +33,7 @@ const snapshotClusters = [
   "electricalPowerMeasurement",
   "electricalEnergyMeasurement",
   "switch",
+  "bridgedDeviceBasicInformation", // reachable of bridged devices
 ];
 const snapshotSet = new Set(snapshotClusters);
 const structureClusters = new Set(["basicInformation", "descriptor"]);
@@ -129,7 +130,11 @@ export class MatterController implements Controller {
    * subscribes every commissioned peer. So nothing of the first reports
    * (including events that happened while the plugin was down) is missed.
    */
-  static async create(label: string, listener: ControllerListener): Promise<MatterController> {
+  static async create(
+    label: string,
+    listener: ControllerListener,
+    log: (level: "warn", msg: string) => void = () => {},
+  ): Promise<MatterController> {
     Logger.level = LogLevel.WARN;
     const node = await ServerNode.create(ServerNode.RootEndpointWithoutGroupcast.with(ControllerBehavior), {
       id: "controller",
@@ -151,7 +156,11 @@ export class MatterController implements Controller {
       c.install();
       // Peers from the storage load asynchronously; until they are, their
       // node IDs are unknown (the bridge would treat them as new nodes).
-      await Promise.allSettled([...node.peers].map((p) => p.construction.ready));
+      const loads = await Promise.allSettled([...node.peers].map((p) => p.construction.ready));
+      for (const r of loads) {
+        // Such a peer is unusable this run (its node is not reported); say so.
+        if (r.status === "rejected") log("warn", `loading a commissioned node from storage failed: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
+      }
       return c;
     } catch (e) {
       await node.close().catch(() => {});
