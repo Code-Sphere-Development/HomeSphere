@@ -25,3 +25,29 @@ export function problemSubject(p: Problem, deviceName: (id?: string) => string):
   const d = p.detail ?? {};
   return deviceName(p.device_id) || p.plugin_id || (typeof d.username === 'string' ? d.username : '');
 }
+
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+/** Availability reasons the core and plugins agree on; any other value is free text from the plugin. */
+export const REASONS = ['no_response', 'left_network', 'battery_empty', 'coordinator_offline', 'bridge_offline', 'interview_failed'];
+
+/** The translated reason of an unavailable problem; unknown (free text) reasons are shown as they are. */
+export function reasonText(reason: string, tr: Translate): string {
+  return REASONS.includes(reason) ? tr(`health.reasons.${reason}`) : reason;
+}
+
+/**
+ * Details of a problem in words: the reason an unavailable device gives, the
+ * counts of a mass outage. "" when there is nothing to add. Plain text only
+ * (reasons come from plugins: never render as HTML).
+ */
+export function problemDetail(p: Problem, tr: Translate): string {
+  const d = p.detail ?? {};
+  if (p.kind === 'mass_outage' && typeof d.unavailable === 'number' && typeof d.total === 'number') {
+    return tr('health.mass_outage', { plugin: p.plugin_id ?? '', unavailable: d.unavailable, total: d.total });
+  }
+  if (p.kind === 'unavailable' && typeof d.reason === 'string' && d.reason !== '') {
+    return reasonText(d.reason, tr);
+  }
+  return '';
+}

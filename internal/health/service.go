@@ -90,6 +90,7 @@ type Service struct {
 	loc    *time.Location
 	res    Resources
 	backup BackupInfo
+	outage *OutageDetector
 
 	checkMu sync.Mutex // one check at a time; guards the fields below
 	// firstSeen: when a problem without a start in the data was first seen.
@@ -133,6 +134,7 @@ func New(cfg Config) *Service {
 	if s.backup == nil {
 		s.backup = NoBackupInfo{}
 	}
+	s.outage = NewOutageDetector(s.now)
 	s.snap = Snapshot{Status: StatusOK, Capabilities: map[devices.Availability]int{}, AvailableRatio: 1}
 	return s
 }
@@ -282,6 +284,8 @@ func (s *Service) Check(ctx context.Context) error {
 
 	pin, snapPlugins, resources := s.platformInput(ctx, now, caps)
 	problems := append(dres.problems, checkPlatform(pin)...)
+	s.observeOutages(caps, dres.exempt, now)
+	problems = append(problems, s.outage.Problems()...)
 	for _, src := range s.cfg.Extra {
 		problems = append(problems, src.Problems(ctx)...)
 	}
@@ -317,6 +321,55 @@ func (s *Service) Check(ctx context.Context) error {
 	s.mu.Unlock()
 	s.publishChanges(prev, problems)
 	return nil
+}
+
+// observeOutages feeds the outage detector: a device counts as unavailable
+// when all its capabilities that are not expected offline are; devices
+// without any such capability are left out.
+func (s *Service) observeOutages(caps []devices.CapHealth, exempt map[string]bool, now time.Time) {
+	type dev struct {
+		plugin      string
+		total, down int
+		since       time.Time
+	}
+	byDev := map[string]*dev{}
+	for _, c := range caps {
+		if c.PluginID == "" || exempt[c.CapabilityID] {
+			continue
+		}
+		d := byDev[c.DeviceID]
+		if d == nil {
+			d = &dev{plugin: c.PluginID}
+			byDev[c.DeviceID] = d
+		}
+		d.total++
+		if c.Availability == devices.AvailUnavailable {
+			d.down++
+			at := now
+			if c.AvailabilitySince != nil {
+				at = *c.AvailabilitySince
+			}
+			if at.After(d.since) {
+				d.since = at
+			}
+		}
+	}
+	totals := map[string]int{}
+	keep := map[string]map[string]bool{}
+	for id, d := range byDev {
+		totals[d.plugin]++
+		if d.down == d.total {
+			if keep[d.plugin] == nil {
+				keep[d.plugin] = map[string]bool{}
+			}
+			keep[d.plugin][id] = true
+		}
+	}
+	s.outage.SetTotals(totals)
+	s.outage.retain(keep)
+	for id, d := range byDev {
+		s.outage.Observe(d.plugin, id, d.down != d.total, d.since)
+	}
 }
 
 // platformInput gathers the platform signals; lookups that fail are logged
@@ -496,6 +549,12 @@ func (s *Service) publishChanges(prev, cur []Problem) {
 	for _, p := range cur {
 		if !before[id(p)] {
 			s.cfg.Bus.Publish(events.Event{Kind: events.KindHealth, Payload: ProblemEvent{Opened: true, Problem: p}})
+			if p.Kind == KindMassOutage {
+				unavailable, _ := p.Detail["unavailable"].(int)
+				total, _ := p.Detail["total"].(int)
+				s.cfg.Bus.Publish(events.Event{Kind: events.KindHealth,
+					Payload: MassOutage{PluginID: p.PluginID, Unavailable: unavailable, Total: total}})
+			}
 		}
 	}
 }

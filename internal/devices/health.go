@@ -96,6 +96,8 @@ type CapHealth struct {
 	Availability                                  Availability
 	AvailabilitySince, LastSeenAt                 *time.Time
 	Reported                                      json.RawMessage
+	// Reason is the availability reason of an unavailable capability.
+	Reason string
 }
 
 // HealthSnapshot returns every non-group capability with its state, in one
@@ -104,7 +106,7 @@ type CapHealth struct {
 func (r *Registry) HealthSnapshot(ctx context.Context) ([]CapHealth, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT `+capCols+`, COALESCE(d.area_id, ''), d.category,
 		COALESCE((SELECT MIN(cs.plugin_id) FROM capability_sources cs WHERE cs.capability_id = c.id), ''),
-		COALESCE(s.availability, 'unknown'), s.availability_since, s.last_seen_at, s.reported
+		COALESCE(s.availability, 'unknown'), s.availability_since, s.last_seen_at, s.reported, s.availability_reason
 		FROM capabilities c JOIN devices d ON d.id = c.device_id
 		LEFT JOIN capability_state s ON s.capability_id = c.id
 		WHERE d.is_group = 0 ORDER BY c.id`)
@@ -115,11 +117,11 @@ func (r *Registry) HealthSnapshot(ctx context.Context) ([]CapHealth, error) {
 	var out []CapHealth
 	for rows.Next() {
 		var (
-			h                CapHealth
-			category, avail  string
-			since, seen, rep sql.NullString
+			h                        CapHealth
+			category, avail          string
+			since, seen, rep, reason sql.NullString
 		)
-		c, err := scanCapability(rows, &h.AreaID, &category, &h.PluginID, &avail, &since, &seen, &rep)
+		c, err := scanCapability(rows, &h.AreaID, &category, &h.PluginID, &avail, &since, &seen, &rep, &reason)
 		if err != nil {
 			return nil, err
 		}
@@ -134,6 +136,7 @@ func (r *Registry) HealthSnapshot(ctx context.Context) ([]CapHealth, error) {
 		if h.LastSeenAt, err = parseTime(seen); err != nil {
 			return nil, err
 		}
+		h.Reason = reason.String
 		if rep.Valid {
 			h.Reported = json.RawMessage(rep.String)
 		}

@@ -468,3 +468,55 @@ func TestBatteryOnlyWhenAvailable(t *testing.T) {
 		t.Fatalf("exempt capability: %+v", ps)
 	}
 }
+
+func TestUnavailableProblemCarriesReason(t *testing.T) {
+	f := newFixture(t)
+	c := f.capability("lamp", devices.PluginCapability{Type: devices.CapLight})
+	if err := f.reg.ApplyStateFromPlugin(context.Background(), "sim", "lamp", devices.AvailUnavailable, "no_response", nil, t0); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.set(t0.Add(2 * time.Minute))
+	p, ok := find(f.check(), KindUnavailable, c)
+	if !ok || p.Detail["reason"] != "no_response" {
+		t.Fatalf("%v %+v", ok, p)
+	}
+}
+
+// TestServiceMassOutage: the service raises a mass outage and publishes
+// MassOutage once; non-administrators do not see it.
+func TestServiceMassOutage(t *testing.T) {
+	f := newFixture(t)
+	ch, cancel := f.bus.Subscribe(64, events.KindHealth)
+	defer cancel()
+	for i := 0; i < 6; i++ {
+		f.capability(fmt.Sprintf("d%d", i), devices.PluginCapability{Type: devices.CapLight})
+	}
+	for i := 0; i < 3; i++ {
+		f.report(fmt.Sprintf("d%d", i), devices.AvailUnavailable, "", t0)
+	}
+	f.clock.set(t0.Add(time.Minute))
+	p, ok := find(f.check(), KindMassOutage, "")
+	if !ok || p.PluginID != "sim" || p.Detail["unavailable"] != 3 || p.Detail["total"] != 6 || p.IsDevice() {
+		t.Fatalf("%v %+v", ok, p)
+	}
+	f.check() // no second event
+	got := 0
+	for done := false; !done; {
+		select {
+		case ev := <-ch:
+			if m, ok := ev.Payload.(MassOutage); ok && m.PluginID == "sim" && m.Unavailable == 3 && m.Total == 6 {
+				got++
+			}
+		case <-time.After(200 * time.Millisecond):
+			done = true
+		}
+	}
+	if got != 1 {
+		t.Fatalf("MassOutage events: %d", got)
+	}
+	for _, p := range visibleProblems(f.svc.Snapshot(), Viewer{Visible: func(string) bool { return true }}) {
+		if p.Kind == KindMassOutage {
+			t.Fatal("non-admin sees mass outage")
+		}
+	}
+}
