@@ -623,3 +623,50 @@ func TestThemePreferenceInheritance(t *testing.T) {
 		t.Fatalf("after invalid: %s", r.raw)
 	}
 }
+
+func TestClientKioskSettings(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.user("anna", pw, false)
+	a, b := e.browser(), e.browser()
+	a.login("anna", pw)
+	b.login("anna", pw)
+	aID := a.do("GET", "/api/v1/me", nil).body["client"].(map[string]any)["id"].(string)
+	bID := b.do("GET", "/api/v1/me", nil).body["client"].(map[string]any)["id"].(string)
+	c := a.do("GET", "/api/v1/me", nil).body["client"].(map[string]any)
+	if c["kiosk"] != false || c["kiosk_idle_minutes"] != float64(5) || c["kiosk_dim"] != nil {
+		t.Fatalf("defaults: %v", c)
+	}
+	patch := func(body map[string]any) result { return a.do("PATCH", "/api/v1/me/clients/"+aID, body) }
+	r := patch(map[string]any{"kiosk": true, "kiosk_idle_minutes": 10, "kiosk_dim": map[string]any{"from": "22:00", "to": "06:00"}})
+	dim, _ := r.body["kiosk_dim"].(map[string]any)
+	if r.status != 200 || r.body["kiosk"] != true || r.body["kiosk_idle_minutes"] != float64(10) || dim["from"] != "22:00" || dim["to"] != "06:00" {
+		t.Fatalf("set: %d %s", r.status, r.raw)
+	}
+	for name, body := range map[string]map[string]any{
+		"idle 0":      {"kiosk_idle_minutes": 0},
+		"idle 121":    {"kiosk_idle_minutes": 121},
+		"bad time":    {"kiosk_dim": map[string]any{"from": "25:00", "to": "06:00"}},
+		"no colon":    {"kiosk_dim": map[string]any{"from": "2200", "to": "06:00"}},
+		"half window": {"kiosk_dim": map[string]any{"from": "22:00", "to": ""}},
+		"empty span":  {"kiosk_dim": map[string]any{"from": "07:00", "to": "07:00"}},
+		"not object":  {"kiosk_dim": "22:00"},
+	} {
+		if r := patch(body); r.status != 400 {
+			t.Fatalf("%s: %d %s", name, r.status, r.raw)
+		}
+	}
+	if r := patch(map[string]any{"kiosk_idle_minutes": 120}); r.status != 200 || r.body["kiosk_idle_minutes"] != float64(120) {
+		t.Fatalf("idle 120: %d %s", r.status, r.raw)
+	}
+	if r := a.do("POST", "/api/v1/me/clients/"+aID+"/copy-settings-to/"+bID, nil); r.status != 204 {
+		t.Fatalf("copy: %d", r.status)
+	}
+	bc := b.do("GET", "/api/v1/me", nil).body["client"].(map[string]any)
+	if bc["kiosk"] != true || bc["kiosk_idle_minutes"] != float64(120) || bc["kiosk_dim"] == nil {
+		t.Fatalf("not copied: %v", bc)
+	}
+	if r := patch(map[string]any{"kiosk": false, "kiosk_dim": nil}); r.status != 200 || r.body["kiosk"] != false || r.body["kiosk_dim"] != nil {
+		t.Fatalf("clear: %d %s", r.status, r.raw)
+	}
+}

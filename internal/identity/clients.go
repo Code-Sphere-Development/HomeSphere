@@ -35,6 +35,9 @@ type Client struct {
 	ID, UserID, Name, UserAgent string
 	FormFactorOverride          string
 	Theme                       string
+	Kiosk                       bool
+	KioskIdleMinutes            int
+	KioskDim                    KioskDim // zero = no dimming
 	CreatedAt, LastSeenAt       time.Time
 	Revoked                     bool
 }
@@ -45,17 +48,22 @@ type ClientPatch struct {
 	Name               *string
 	FormFactorOverride *string
 	Theme              *string
+	Kiosk              *bool
+	KioskIdleMinutes   *int
+	KioskDim           *KioskDim // the zero value removes the dimming window
 }
 
-const clientCols = `id, user_id, name, user_agent, COALESCE(form_factor_override, ''), COALESCE(theme, ''), created_at, last_seen_at, revoked`
+const clientCols = `id, user_id, name, user_agent, COALESCE(form_factor_override, ''), COALESCE(theme, ''), kiosk, kiosk_idle_minutes, COALESCE(kiosk_dim_from, ''), COALESCE(kiosk_dim_to, ''), created_at, last_seen_at, revoked`
 
 func scanClient(r rowScanner) (Client, error) {
 	var c Client
 	var created, seen string
-	var revoked int
-	if err := r.Scan(&c.ID, &c.UserID, &c.Name, &c.UserAgent, &c.FormFactorOverride, &c.Theme, &created, &seen, &revoked); err != nil {
+	var revoked, kiosk int
+	if err := r.Scan(&c.ID, &c.UserID, &c.Name, &c.UserAgent, &c.FormFactorOverride, &c.Theme, &kiosk, &c.KioskIdleMinutes,
+		&c.KioskDim.From, &c.KioskDim.To, &created, &seen, &revoked); err != nil {
 		return Client{}, err
 	}
+	c.Kiosk = kiosk != 0
 	c.CreatedAt, _ = store.ParseTime(created)
 	c.LastSeenAt, _ = store.ParseTime(seen)
 	c.Revoked = revoked != 0
@@ -151,6 +159,12 @@ func (s *Service) UpdateClient(ctx context.Context, userID, id string, p ClientP
 	if p.Theme != nil && *p.Theme != "" && !ValidTheme(*p.Theme) {
 		return ErrInvalidInput
 	}
+	if p.KioskIdleMinutes != nil && (*p.KioskIdleMinutes < MinKioskIdleMinutes || *p.KioskIdleMinutes > MaxKioskIdleMinutes) {
+		return ErrInvalidInput
+	}
+	if p.KioskDim != nil && !p.KioskDim.Valid() {
+		return ErrInvalidInput
+	}
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := s.ownClient(ctx, tx, userID, id); err != nil {
 			return err
@@ -168,6 +182,22 @@ func (s *Service) UpdateClient(ctx context.Context, userID, id string, p ClientP
 		}
 		if p.Theme != nil {
 			if _, err := tx.ExecContext(ctx, `UPDATE clients SET theme = NULLIF(?, '') WHERE id = ?`, *p.Theme, id); err != nil {
+				return err
+			}
+		}
+		if p.Kiosk != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE clients SET kiosk = ? WHERE id = ?`, *p.Kiosk, id); err != nil {
+				return err
+			}
+		}
+		if p.KioskIdleMinutes != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE clients SET kiosk_idle_minutes = ? WHERE id = ?`, *p.KioskIdleMinutes, id); err != nil {
+				return err
+			}
+		}
+		if p.KioskDim != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE clients SET kiosk_dim_from = NULLIF(?, ''), kiosk_dim_to = NULLIF(?, '') WHERE id = ?`,
+				p.KioskDim.From, p.KioskDim.To, id); err != nil {
 				return err
 			}
 		}
@@ -200,7 +230,7 @@ func (s *Service) RevokeClient(ctx context.Context, userID, id string) error {
 }
 
 // CopyClientSettings copies the per-client settings (form factor override,
-// colour scheme, navigation and start dashboard) from one client of the user to another,
+// colour scheme, kiosk mode, navigation and start dashboard) from one client of the user to another,
 // replacing the target's. Name and identity stay.
 func (s *Service) CopyClientSettings(ctx context.Context, userID, fromID, toID string) error {
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
@@ -211,8 +241,9 @@ func (s *Service) CopyClientSettings(ctx context.Context, userID, fromID, toID s
 		if _, err := s.ownClient(ctx, tx, userID, toID); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE clients SET form_factor_override = NULLIF(?, ''), theme = NULLIF(?, '') WHERE id = ?`,
-			from.FormFactorOverride, from.Theme, toID); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE clients SET form_factor_override = NULLIF(?, ''), theme = NULLIF(?, ''),
+			kiosk = ?, kiosk_idle_minutes = ?, kiosk_dim_from = NULLIF(?, ''), kiosk_dim_to = NULLIF(?, '') WHERE id = ?`,
+			from.FormFactorOverride, from.Theme, from.Kiosk, from.KioskIdleMinutes, from.KioskDim.From, from.KioskDim.To, toID); err != nil {
 			return err
 		}
 		if fromID == toID {

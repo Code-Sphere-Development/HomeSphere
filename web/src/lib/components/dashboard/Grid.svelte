@@ -26,7 +26,8 @@
     inheritedFrom = null,
     devices,
     dashboardId,
-    editing = false
+    editing = false,
+    fit = false
   }: {
     layout: Layout;
     formFactor: FormFactor;
@@ -34,6 +35,8 @@
     devices: Device[];
     dashboardId: string;
     editing?: boolean;
+    /** Fill the viewport height: the row height is derived from the number of rows (kiosk, layout.fit). */
+    fit?: boolean;
   } = $props();
 
   type Resolved = { entry: RegisteredWidget; bound: BoundCapability[] };
@@ -74,6 +77,17 @@
       l = { ...l, sections: l.sections.filter((s) => s.widgets.length > 0) };
     }
     return l;
+  });
+
+  // fit: rows over all sections, so the row height can be (viewport - chrome) / rows.
+  const rowCount = $derived(
+    shown.sections.reduce((n, s) => n + s.widgets.reduce((m, w) => Math.max(m, (w.y ?? 0) + w.h), 0), 0)
+  );
+  const fitRow = $derived.by(() => {
+    if (!fit || rowCount === 0) return undefined;
+    const sections = shown.sections.length;
+    // 2rem page padding, ~3rem per section for heading and spacing, the gaps between rows.
+    return `max(2.5rem, calc((100dvh - 2rem - ${sections} * 3rem - ${rowCount - sections} * var(--tile-gap)) / ${rowCount}))`;
   });
 
   const placed = (w: WidgetV2): w is WidgetV2 & { x: number; y: number } => w.x !== undefined && w.y !== undefined;
@@ -125,6 +139,7 @@
 {#if shown.sections.length === 0}
   <p class="meta">{t('dashboard.empty')}</p>
 {/if}
+<div style:--tile-row={fitRow}>
 {#each shown.sections as section (section.id)}
   {@const title = section.title || (section.area_id === '' && shown.sections.length > 1 ? t('dashboard.no_area') : '')}
   <Section
@@ -149,6 +164,7 @@
     {/each}
   </Section>
 {/each}
+</div>
 
 {#if details && detailsRef}
   <DetailsOverlay
