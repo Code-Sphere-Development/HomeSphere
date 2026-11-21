@@ -30,6 +30,11 @@ type handler struct {
 	mapJob  mapJob
 	dataDir string
 	cfgMode string
+	// Settings backup (settingsbackup.go); zero durations mean the default.
+	backups     *backupStore
+	restoreWait time.Duration
+	snapFirst   time.Duration
+	snapEvery   time.Duration
 	// known says whether a joining IEEE has a settings backup (nil: none).
 	known func(ieee string) bool
 	// Timeouts; zero means the default.
@@ -70,7 +75,27 @@ func (h *handler) start(ctx context.Context, out sink, access func() (string, st
 		out.Logf("warn", "ignoring unreadable %s: %v", otaFile, err)
 	}
 	h.ota = ota
+	h.backups = loadBackups(h.dataDir, time.Now)
+	if h.known == nil {
+		h.known = h.backups.has
+	}
+	h.b.pairHook = h.onPairEvent
+	h.b.stateHook = func(ieee string) {
+		if h.backups.expecting(ieee) {
+			go h.checkExpected(ieee)
+		}
+	}
+	first, every := h.snapFirst, h.snapEvery
+	if first == 0 {
+		first = firstSnapshotDelay
+	}
+	if every == 0 {
+		every = snapshotInterval
+	}
 	h.mu.Unlock()
+	if h.backups.enabled() {
+		go runPeriodic(ctx, first, every, h.snapshotAll)
+	}
 	go func() {
 		<-ctx.Done()
 		h.stop()
@@ -97,6 +122,7 @@ func (h *handler) apply(raw json.RawMessage) error {
 	defer h.mu.Unlock()
 	h.b.configure(cfg.BaseTopic, cfg.Level)
 	h.cfgMode = cfg.Mode
+	h.backups.setMode(cfg.RestoreSettings)
 	if h.conn != nil && h.cur == conn {
 		return nil
 	}

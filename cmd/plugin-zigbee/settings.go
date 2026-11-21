@@ -179,20 +179,33 @@ func (h *handler) actionSetSettings(_ context.Context, raw json.RawMessage) (any
 		}
 		payload[p] = v
 	}
-	name := d.dev.FriendlyName
+	if err := h.publishSet(d.dev.FriendlyName, payload); err != nil {
+		return nil, err
+	}
+	if h.backups.enabled() {
+		// Zigbee2MQTT sends no confirmation: snapshot once the device reports
+		// the values (checkExpected, also run now in case they are unchanged).
+		h.backups.expectValues(d.ieee, payload)
+		go h.checkExpected(d.ieee)
+	}
+	return map[string]any{"ok": true}, nil
+}
+
+// publishSet sends settings to <base>/<name>/set.
+func (h *handler) publishSet(name string, payload map[string]any) error {
 	if strings.ContainsAny(name, "#+") || name == "" {
-		return nil, pluginsdk.Errorf("invalid_name", "the device name %q cannot be used as a topic", name)
+		return pluginsdk.Errorf("invalid_name", "the device name %q cannot be used as a topic", name)
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return nil, pluginsdk.Errorf("plugin_error", "encoding the settings: %v", err)
+		return pluginsdk.Errorf("plugin_error", "encoding the settings: %v", err)
 	}
 	if err := h.Publish(h.b.baseTopic()+"/"+name+"/set", body); err != nil {
 		var pe *pluginsdk.Error
 		if errors.As(err, &pe) {
-			return nil, err
+			return err
 		}
-		return nil, pluginsdk.Errorf("mqtt_error", "%v", err)
+		return pluginsdk.Errorf("mqtt_error", "%v", err)
 	}
-	return map[string]any{"ok": true}, nil
+	return nil
 }
