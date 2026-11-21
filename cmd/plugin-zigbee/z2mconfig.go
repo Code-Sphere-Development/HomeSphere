@@ -11,6 +11,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// errZ2MConfigCorrupt: configuration.yaml exists but cannot be parsed; it is
+// left untouched.
+var errZ2MConfigCorrupt = errors.New("configuration.yaml ist beschädigt")
+
 // z2mDirName is the Zigbee2MQTT data directory below the plugin's data
 // directory (ZIGBEE2MQTT_DATA).
 const z2mDirName = "z2m"
@@ -43,9 +47,9 @@ func writeZ2MConfig(dataDir string, c config, mqttURL, user, pass string) (strin
 	conf := map[string]any{}
 	if raw, err := os.ReadFile(path); err == nil {
 		if err := yaml.Unmarshal(raw, &conf); err != nil || conf == nil {
-			// Unreadable: Zigbee2MQTT could not use it either. Keep a copy.
-			_ = os.Rename(path, path+".broken")
-			conf = map[string]any{}
+			// Never replace it: a fresh file would make Zigbee2MQTT form a new
+			// network and every paired device would be lost.
+			return "", fmt.Errorf("%w: %s", errZ2MConfigCorrupt, path)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
