@@ -51,6 +51,11 @@ type cmdMemo struct {
 	kelvin, mired float64
 	hex           string
 	x, y          float64
+	// Fan: the commanded percentage, the mode it was sent as ("" if
+	// switched off via the state property).
+	percent  float64
+	fanMode  string
+	fanValid bool
 }
 
 // bridge translates between Zigbee2MQTT's MQTT topics and the SDK. All its
@@ -449,6 +454,15 @@ func (b *bridge) capState(ds *devState, bd binding) (map[string]any, bool) {
 			}
 		}
 	}
+	if m := b.memo[bd.CapID]; m != nil && bd.Type == pluginsdk.TypeFan && m.fanValid {
+		mode, _ := ds.raw[bd.ModeProp].(string)
+		switch {
+		case m.fanMode != "" && strings.EqualFold(mode, m.fanMode):
+			st["percentage"] = m.percent
+		case m.fanMode == "" && st["on"] == false:
+			st["percentage"] = m.percent
+		}
+	}
 	if m := b.memo[bd.CapID]; m != nil && bd.Type == pluginsdk.TypeLight {
 		if mired, ok := toFloat(ds.raw[bd.ColorTempProp]); ok && m.kelvin > 0 && mired == m.mired {
 			st["color_temp"] = m.kelvin
@@ -501,7 +515,7 @@ func (b *bridge) command(extCapID, name string, args map[string]any) error {
 }
 
 func (b *bridge) rememberCommand(bd binding, name string, args, payload map[string]any) {
-	if bd.Type != pluginsdk.TypeLight {
+	if bd.Type != pluginsdk.TypeLight && !(bd.Type == pluginsdk.TypeFan && name == "set_percentage") {
 		return
 	}
 	m := b.memo[bd.CapID]
@@ -510,6 +524,10 @@ func (b *bridge) rememberCommand(bd binding, name string, args, payload map[stri
 		b.memo[bd.CapID] = m
 	}
 	switch name {
+	case "set_percentage":
+		m.percent, _ = toFloat(args["value"])
+		mode, _ := payload[bd.ModeProp].(string)
+		m.fanMode, m.fanValid = mode, true
 	case "set_color_temp":
 		m.kelvin, _ = toFloat(args["kelvin"])
 		m.mired, _ = toFloat(payload[bd.ColorTempProp])

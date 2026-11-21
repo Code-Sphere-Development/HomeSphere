@@ -29,6 +29,7 @@ const (
 	lockExpose  = `{"type":"lock","features":[{"type":"binary","name":"state","property":"state","access":7,"value_on":"LOCK","value_off":"UNLOCK"},{"type":"enum","name":"lock_state","property":"lock_state","access":1,"values":["not_fully_locked","locked","unlocked"]}]}`
 	coverExpose = `{"type":"cover","features":[{"type":"enum","name":"state","property":"state","access":7,"values":["OPEN","CLOSE","STOP"]},{"type":"numeric","name":"position","property":"position","access":7,"value_min":0,"value_max":100}]}`
 	fanExpose   = `{"type":"fan","features":[{"type":"binary","name":"state","property":"state","access":7,"value_on":"ON","value_off":"OFF"},{"type":"enum","name":"mode","property":"mode","access":7,"values":["off","low","medium","high","auto"]}]}`
+	noOffFan    = `{"type":"fan","features":[{"type":"binary","name":"state","property":"state","access":7,"value_on":"ON","value_off":"OFF"},{"type":"enum","name":"mode","property":"mode","access":7,"values":["low","medium","high"]}]}`
 	trvExpose   = `{"type":"climate","features":[{"type":"numeric","name":"current_heating_setpoint","property":"current_heating_setpoint","access":7,"value_min":5,"value_max":35,"value_step":0.5},{"type":"enum","name":"system_mode","property":"system_mode","access":7,"values":["off","auto","heat"]}]}`
 )
 
@@ -73,7 +74,6 @@ func TestCommandPayloads(t *testing.T) {
 		{"brightness 0", bulb, "set_brightness", m{"value": 0.0}, m{"brightness": 0.0}},
 		{"color temp 4000", bulb, "set_color_temp", m{"kelvin": 4000.0}, m{"color_temp": 250.0}},
 		{"color temp 2700", bulb, "set_color_temp", m{"kelvin": 2700.0}, m{"color_temp": 370.0}},
-		{"color temp clamped", bulb, "set_color_temp", m{"kelvin": 1500.0}, m{"color_temp": 500.0}},
 		{"color", bulb, "set_color", m{"rgb": "#FF8800"}, m{"color": m{"hex": "#ff8800"}}},
 		{"lock", lock, "lock", nil, m{"state": "LOCK"}},
 		{"unlock", lock, "unlock", nil, m{"state": "UNLOCK"}},
@@ -91,6 +91,8 @@ func TestCommandPayloads(t *testing.T) {
 		{"fan 60%", fan, "set_percentage", m{"value": 60.0}, m{"mode": "medium"}},
 		{"fan 100%", fan, "set_percentage", m{"value": 100.0}, m{"mode": "high"}},
 		{"fan 0%", fan, "set_percentage", m{"value": 0.0}, m{"mode": "off"}},
+		{"fan 0% without off mode", inlineBinding(t, noOffFan, "fan"), "set_percentage", m{"value": 0.0}, m{"state": "OFF"}},
+		{"color temp at the range end", bulb, "set_color_temp", m{"kelvin": 2000.0}, m{"color_temp": 500.0}},
 	} {
 		got, err := commandPayload(c.b, c.cmd, c.args)
 		if err != nil || !reflect.DeepEqual(got, map[string]any(c.want)) {
@@ -115,6 +117,10 @@ func TestCommandPayloads(t *testing.T) {
 		{"lock has no toggle", lock, "toggle", nil, "unsupported"},
 		{"no color on a white-only light", inlineBinding(t, `{"type":"light","features":[{"type":"binary","name":"state","property":"state","access":7,"value_on":"ON","value_off":"OFF"}]}`, "state"),
 			"set_color", map[string]any{"rgb": "#ffffff"}, "unsupported"},
+		{"color temp below the light's range", bulb, "set_color_temp", map[string]any{"kelvin": 1500.0}, "invalid_args"},
+		{"color temp above the light's range", bulb, "set_color_temp", map[string]any{"kelvin": 9000.0}, "invalid_args"},
+		{"fan 0% without off mode or state", inlineBinding(t, `{"type":"fan","features":[{"type":"enum","name":"mode","property":"mode","access":7,"values":["low","high"]}]}`, "fan"),
+			"set_percentage", map[string]any{"value": 0.0}, "invalid_args"},
 		{"unknown command", h2, "explode", nil, "unsupported"},
 	} {
 		_, err := commandPayload(c.b, c.cmd, c.args)
@@ -183,6 +189,9 @@ func TestCommandUnavailableAndUnknown(t *testing.T) {
 func TestLightCommandsAreConfirmable(t *testing.T) {
 	b, out, _ := newTestBridge(t, "hue_color_bulb")
 	const id = "00178801089abcde/state"
+	if err := b.command(id, "set_color_temp", map[string]any{"kelvin": 1500.0}); err == nil {
+		t.Error("kelvin below the light's range was accepted")
+	}
 	if err := b.command(id, "set_color_temp", map[string]any{"kelvin": 2700.0}); err != nil {
 		t.Fatal(err)
 	}
@@ -228,5 +237,60 @@ func TestColorConversions(t *testing.T) {
 	}
 	if got, ok := colorHex(map[string]any{"hex": "#ABCDEF"}); !ok || got != "#abcdef" {
 		t.Errorf("hex = %s", got)
+	}
+}
+
+// set_percentage 50 goes out as mode medium; the reported mode must come
+// back as the commanded 50 so the core can confirm.
+func TestFanPercentageIsConfirmable(t *testing.T) {
+	b, out, _ := newTestBridge(t)
+	b.handleMessage(testBase+"/bridge/devices", []byte(`[{"ieee_address":"0xAABBCCDDEEFF0011","friendly_name":"Fan","type":"Router","definition":{"exposes":[`+fanExpose+`]}}]`), false)
+	const id = "aabbccddeeff0011/fan"
+	if err := b.command(id, "set_percentage", map[string]any{"value": 50.0}); err != nil {
+		t.Fatal(err)
+	}
+	b.feed("Fan", `{"state":"ON","mode":"medium"}`)
+	if st, _ := out.last(id); st.Reported["percentage"] != 50.0 {
+		t.Errorf("state = %v, want percentage 50", st.Reported)
+	}
+	b.feed("Fan", `{"state":"ON","mode":"high"}`) // changed elsewhere
+	if st, _ := out.last(id); st.Reported["percentage"] != 100.0 {
+		t.Errorf("state = %v, want percentage 100", st.Reported)
+	}
+	// Off without an off mode: via the state property.
+	b.handleMessage(testBase+"/bridge/devices", []byte(`[{"ieee_address":"0xAABBCCDDEEFF0011","friendly_name":"Fan","type":"Router","definition":{"exposes":[`+noOffFan+`]}}]`), false)
+	if err := b.command(id, "set_percentage", map[string]any{"value": 0.0}); err != nil {
+		t.Fatal(err)
+	}
+	b.feed("Fan", `{"state":"OFF","mode":"low"}`)
+	if st, _ := out.last(id); st.Reported["on"] != false || st.Reported["percentage"] != 0.0 {
+		t.Errorf("state = %v, want off and percentage 0", st.Reported)
+	}
+}
+
+// A JSON null is unknown, not off.
+func TestNullStateIsNotOff(t *testing.T) {
+	b, out, _ := newTestBridge(t, "aqara_h2", "hue_color_bulb")
+	b.feed("Wohnzimmer Schalter", `{"state":null,"linkquality":50}`)
+	if st, ok := out.last("54ef4410004e5f6a/state"); ok && st.Reported != nil {
+		if _, has := st.Reported["on"]; has {
+			t.Errorf("switch: %v", st.Reported)
+		}
+	}
+	b.feed("Stehlampe", `{"state":null,"brightness":254}`)
+	st, _ := out.last("00178801089abcde/state")
+	if _, has := st.Reported["on"]; has || st.Reported["brightness"] != 100.0 {
+		t.Errorf("light: %v", st.Reported)
+	}
+	fan := inlineBinding(t, fanExpose, "fan")
+	if s, _ := fan.state(map[string]any{"state": nil}); s["on"] != nil {
+		t.Errorf("fan: %v", s)
+	}
+	lock := inlineBinding(t, lockExpose, "state")
+	if s, _ := lock.state(map[string]any{"state": nil, "lock_state": "locked"}); s["locked"] != true {
+		t.Errorf("lock: %v", s)
+	}
+	if s, ok := lock.state(map[string]any{"state": nil}); ok {
+		t.Errorf("lock: %v", s)
 	}
 }

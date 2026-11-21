@@ -43,7 +43,7 @@ func (b binding) state(raw map[string]any) (map[string]any, bool) {
 	r := map[string]any{}
 	switch b.Type {
 	case pluginsdk.TypeSwitch:
-		if v, ok := raw[b.Prop]; ok {
+		if v, ok := raw[b.Prop]; ok && v != nil {
 			r["on"] = sameValue(v, b.On)
 		}
 	case pluginsdk.TypeBinarySensor:
@@ -64,7 +64,7 @@ func (b binding) state(raw map[string]any) (map[string]any, bool) {
 			case "unlocked":
 				r["locked"] = false
 			}
-		} else if v, ok := raw[b.Prop]; ok {
+		} else if v, ok := raw[b.Prop]; ok && v != nil {
 			r["locked"] = sameValue(v, b.On) || strings.EqualFold(fmt.Sprint(v), "locked")
 		}
 	case pluginsdk.TypeCover:
@@ -86,7 +86,7 @@ func (b binding) state(raw map[string]any) (map[string]any, bool) {
 		}
 	case pluginsdk.TypeFan:
 		mode, hasMode := raw[b.ModeProp].(string)
-		if v, ok := raw[b.Prop]; ok && b.Prop != "" {
+		if v, ok := raw[b.Prop]; ok && v != nil && b.Prop != "" {
 			r["on"] = sameValue(v, b.On)
 		} else if hasMode && b.ModeProp != "" {
 			r["on"] = !strings.EqualFold(mode, "off")
@@ -114,7 +114,7 @@ func fanPercentage(mode string) float64 {
 }
 
 func (b binding) lightState(raw, r map[string]any) {
-	if v, ok := raw[b.Prop]; ok {
+	if v, ok := raw[b.Prop]; ok && v != nil {
 		r["on"] = sameValue(v, b.On)
 	}
 	if f, ok := toFloat(raw[b.BrightnessProp]); ok && b.BrightnessProp != "" && b.BrightnessMax > 0 {
