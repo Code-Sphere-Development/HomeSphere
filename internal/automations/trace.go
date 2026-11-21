@@ -19,7 +19,7 @@ const (
 	ResultUndetermined   = "undetermined"
 	ResultDropped        = "dropped"
 	ResultCancelled      = "cancelled"
-	ResultSkipped        = "skipped" // a sun trigger without sunrise/sunset that day
+	ResultSkipped        = "skipped" // a sun trigger without sunrise/sunset that day; a state rule's command under manual override
 	ResultTimeout        = "timeout" // a wait timed out with continue_on_timeout false
 )
 

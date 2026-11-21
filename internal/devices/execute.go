@@ -167,6 +167,8 @@ func AutomationFrom(ctx context.Context) (AutomationRef, bool) {
 //  6. For capabilities that confirm their state, a missing confirmation
 //     within command_confirm_timeout raises HealthCommandUnconfirmed; the
 //     desired state stays for display until the next report.
+//  7. A sent command is announced as events.KindCommand (CommandEvent with
+//     the actor and the automation marker).
 //
 // Every attempt on an existing capability is recorded in the audit log
 // (also rejections and failures), except ErrConfirmationRequired, which is
@@ -193,7 +195,11 @@ func (r *Registry) Execute(ctx context.Context, a policy.Actor, capabilityID str
 		ec.auditExtra = map[string]any{"automation_id": ref.ID}
 	}
 	if t.dev.IsGroup {
-		return ec.executeGroup(ctx, t, cmd)
+		res, members, err := ec.executeGroup(ctx, t, cmd)
+		if err == nil {
+			ec.publishCommand(ctx, t.cap.ID, members, cmd.Name)
+		}
+		return res, err
 	}
 	p, result, err := ec.prepare(ctx, t, cmd)
 	if err != nil {
@@ -204,7 +210,24 @@ func (r *Registry) Execute(ctx context.Context, a policy.Actor, capabilityID str
 		return ExecResult{}, err
 	}
 	pending, err := ec.perform(ctx, p)
+	if err == nil {
+		ec.publishCommand(ctx, t.cap.ID, nil, cmd.Name)
+	}
 	return ExecResult{Pending: pending}, err
+}
+
+// publishCommand announces a sent command (events.KindCommand) with its
+// actor and automation marker.
+func (ec *execCtx) publishCommand(ctx context.Context, capID string, members []string, command string) {
+	if ec.r.bus == nil {
+		return
+	}
+	ev := CommandEvent{CapabilityID: capID, Members: members, Command: command, ActorKind: ec.actor.Kind,
+		UserID: ec.actor.UserID, At: ec.cfg.Now()}
+	if ref, ok := AutomationFrom(ctx); ok {
+		ev.Automation = &ref
+	}
+	ec.r.bus.Publish(events.Event{Kind: events.KindCommand, Payload: ev, At: ev.At})
 }
 
 // CapabilityLevel returns the actor's effective level on a capability. For
@@ -591,19 +614,19 @@ func (r *Registry) confirmDeadline(capID, devID, desiredAt, command string) {
 // supporting them. Without any member to send to: ErrForbidden, or
 // ErrUnavailable if controllable members exist but are unavailable. Skipped
 // members the actor cannot see are only counted (ExecResult.SkippedHidden).
-func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command) (ExecResult, error) {
+func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command) (ExecResult, []string, error) {
 	leaves, best, err := ec.r.groupLeaves(ctx, ec.eval, gt.cap.ID)
 	if err != nil {
-		return ExecResult{}, err
+		return ExecResult{}, nil, err
 	}
 	if best == policy.LevelNone {
 		ec.record(ctx, gt, cmd, ResultForbidden, nil)
-		return ExecResult{}, ErrNotFound
+		return ExecResult{}, nil, ErrNotFound
 	}
 	norm, err := validateCommand(groupCommands(leaves), cmd)
 	if err != nil {
 		ec.record(ctx, gt, cmd, ResultInvalidCommand, nil)
-		return ExecResult{}, err
+		return ExecResult{}, nil, err
 	}
 	if norm.Name == "toggle" {
 		norm.Name = "turn_on"
@@ -646,7 +669,7 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 				ec.record(ctx, l.t, norm, result, map[string]any{"group": gt.cap.ID})
 				ec.record(ctx, summary, norm, result, map[string]any{"member": l.t.cap.ID})
 			}
-			return ExecResult{}, err
+			return ExecResult{}, nil, err
 		}
 	}
 	if len(plans) == 0 {
@@ -655,10 +678,10 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 			err, result = ErrUnavailable, ResultUnavailable
 		}
 		ec.record(ctx, summary, norm, result, map[string]any{"skipped": auditSkip})
-		return res, err
+		return res, nil, err
 	}
 	var (
-		sent int
+		sent []string
 		errs []error
 	)
 	for _, p := range plans {
@@ -669,19 +692,19 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 			errs = append(errs, err)
 			continue
 		}
-		sent++
+		sent = append(sent, p.t.cap.ID)
 		res.Pending = res.Pending || pend
 	}
 	result := ResultOK
-	if sent == 0 {
+	if len(sent) == 0 {
 		result = ResultDispatchFailed
 	}
 	ec.record(ctx, summary, norm, result, map[string]any{"skipped": auditSkip})
-	if sent == 0 {
+	if len(sent) == 0 {
 		res.Pending = false
-		return res, errors.Join(errs...)
+		return res, nil, errors.Join(errs...)
 	}
-	return res, nil
+	return res, sent, nil
 }
 
 func supports(t CapType, command string) bool {
@@ -793,6 +816,22 @@ var desiredKeys = map[string]struct{ key, arg string }{
 	"set_value":              {"value", "value"},
 	"select_option":          {"option", "option"},
 	"set_volume":             {"volume", "value"},
+}
+
+// ExpectedReported returns the reported keys a command leads to (as Execute
+// sets them as desired state and the device confirms them), given the
+// capability's current report (toggle depends on it); nil for commands
+// without a predictable state (stop, press, next, open, …).
+func ExpectedReported(cmd Command, reported json.RawMessage) map[string]any {
+	raw := desiredFor(execTarget{state: CapState{Reported: reported}}, cmd)
+	if raw == nil {
+		return nil
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	return m
 }
 
 // desiredFor returns the desired state a command leads to, or nil for

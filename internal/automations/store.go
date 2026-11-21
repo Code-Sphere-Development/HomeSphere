@@ -55,7 +55,7 @@ type Patch struct {
 }
 
 const ruleCols = `id, name, description, kind, enabled, owner_user_id, run_mode, queue_limit, allow_security,
-	override_json, definition_json, origin, origin_ref, created_at, updated_at, revision`
+	override_json, definition_json, origin, origin_ref, created_at, updated_at, revision, paused_reason`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -64,7 +64,7 @@ func scanRule(r rowScanner) (Automation, error) {
 	var enabled, allow int
 	var override, def, created, updated string
 	if err := r.Scan(&a.ID, &a.Name, &a.Description, &a.Kind, &enabled, &a.OwnerUserID, &a.RunMode, &a.QueueLimit, &allow,
-		&override, &def, &a.Origin, &a.OriginRef, &created, &updated, &a.Revision); err != nil {
+		&override, &def, &a.Origin, &a.OriginRef, &created, &updated, &a.Revision, &a.PausedReason); err != nil {
 		return Automation{}, err
 	}
 	a.Enabled, a.AllowSecurity = enabled != 0, allow != 0
@@ -124,7 +124,7 @@ func (s *Service) Create(ctx context.Context, n NewRule) (Automation, error) {
 	if err != nil {
 		return Automation{}, err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO automations(`+ruleCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err = s.db.ExecContext(ctx, `INSERT INTO automations(`+ruleCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'')`,
 		a.ID, a.Name, a.Description, a.Kind, b2i(a.Enabled), a.OwnerUserID, a.RunMode, a.QueueLimit, b2i(a.AllowSecurity),
 		string(override), string(a.Definition), a.Origin, a.OriginRef, store.FormatTime(a.CreatedAt),
 		store.FormatTime(a.UpdatedAt), a.Revision)
@@ -223,6 +223,21 @@ func (s *Service) Update(ctx context.Context, id string, revision int, p Patch) 
 func (s *Service) SetEnabled(ctx context.Context, id string, enabled bool) (Automation, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE automations SET enabled=?, updated_at=? WHERE id=?`,
 		b2i(enabled), store.FormatTime(s.now()), id)
+	if err != nil {
+		return Automation{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Automation{}, ErrNotFound
+	}
+	return s.Get(ctx, id)
+}
+
+// SetPaused pauses a rule (reason non-empty, e.g. PausedFlapping) or
+// resumes it (reason ""). A paused rule does not run until it is resumed;
+// the revision does not change.
+func (s *Service) SetPaused(ctx context.Context, id, reason string) (Automation, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE automations SET paused_reason=?, updated_at=? WHERE id=?`,
+		reason, store.FormatTime(s.now()), id)
 	if err != nil {
 		return Automation{}, err
 	}

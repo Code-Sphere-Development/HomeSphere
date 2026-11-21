@@ -512,3 +512,65 @@ func TestExecuteAutomationMarkerInAudit(t *testing.T) {
 		t.Fatalf("unmarked actor %q / %q", es[0].ActorName, es[1].ActorName)
 	}
 }
+
+// TestExecutePublishesCommandEvent: a sent command is announced with its
+// actor and automation marker (group commands with the members reached);
+// a refused one is not.
+func TestExecutePublishesCommandEvent(t *testing.T) {
+	f := newFixture(t)
+	f.commands(t)
+	ctx := context.Background()
+	anna := f.user(t, "anna", false)
+	c1 := f.controllable(t, anna, CapSwitch, "e1")
+	c2 := f.controllable(t, anna, CapSwitch, "e2")
+	g, err := f.reg.CreateGroup(ctx, "G", "", "switch", []string{c1, c2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dd, err := f.reg.GetDevice(ctx, g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := dd.Capabilities[0].ID
+	sub := f.bus.SubscribeWithStats(16, events.KindCommand)
+	defer sub.Cancel()
+	next := func() CommandEvent {
+		t.Helper()
+		select {
+		case ev := <-sub.C:
+			return ev.Payload.(CommandEvent)
+		case <-time.After(5 * time.Second):
+			t.Fatal("no command event")
+		}
+		return CommandEvent{}
+	}
+
+	if _, err := f.reg.Execute(ctx, anna, c1, Command{Name: "turn_on"}, ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if ev := next(); ev.CapabilityID != c1 || ev.Command != "turn_on" || ev.ActorKind != policy.ActorUser ||
+		ev.UserID != anna.UserID || ev.Automation != nil || len(ev.Members) != 0 || !ev.At.Equal(t0) {
+		t.Fatalf("user command event %+v", ev)
+	}
+	actx := WithAutomation(ctx, AutomationRef{ID: "r1", Name: "Regel"})
+	if _, err := f.reg.Execute(actx, anna, group, Command{Name: "turn_off"}, ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ev := next()
+	sort.Strings(ev.Members)
+	want := []string{c1, c2}
+	sort.Strings(want)
+	if ev.CapabilityID != group || ev.Automation == nil || ev.Automation.ID != "r1" ||
+		len(ev.Members) != 2 || ev.Members[0] != want[0] || ev.Members[1] != want[1] {
+		t.Fatalf("group automation command event %+v", ev)
+	}
+	f.report(t, "e1", AvailUnavailable, "")
+	if _, err := f.reg.Execute(ctx, anna, c1, Command{Name: "turn_on"}, ExecOptions{}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("want ErrUnavailable, got %v", err)
+	}
+	select {
+	case ev := <-sub.C:
+		t.Fatalf("event for a refused command: %+v", ev)
+	default:
+	}
+}

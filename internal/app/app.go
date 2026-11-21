@@ -217,20 +217,6 @@ func New(cfg Config) (*App, error) {
 	// Imported plugin configurations are validated and sealed by the host
 	// (the manifests it discovers at start).
 	a.backup.UsePlugins(a.host)
-	// Health only reads.
-	a.health = health.New(health.Config{
-		DB:           db,
-		Devices:      a.devices,
-		Bus:          a.bus,
-		Plugins:      a.host,
-		Admins:       a.identity,
-		Audit:        a.audit,
-		Backup:       a.backup,
-		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams},
-		DataDir:      l.Root,
-		DBPath:       l.DB(),
-		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
-	})
 	// The core's own helper devices (modes) are commanded by the helpers
 	// service, plugin devices by the plugin host.
 	a.helpers = helpers.New(db, a.devices, a.bus)
@@ -242,6 +228,20 @@ func New(cfg Config) (*App, error) {
 		Helpers: a.helpers,
 		Users:   policy.NewIdentityLookup(a.identity),
 		Geo:     automations.SettingsGeo(a.settings),
+	})
+	// Health only reads.
+	a.health = health.New(health.Config{
+		DB:           db,
+		Devices:      a.devices,
+		Bus:          a.bus,
+		Plugins:      a.host,
+		Admins:       a.identity,
+		Audit:        a.audit,
+		Backup:       a.backup,
+		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine},
+		DataDir:      l.Root,
+		DBPath:       l.DB(),
+		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
 	})
 	// Time and sun triggers follow the home's location and time zone.
 	a.settings.OnChange(func(key string) {

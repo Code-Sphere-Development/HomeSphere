@@ -294,3 +294,45 @@ func TestAutomationChangesReloadEngineAndDryRun(t *testing.T) {
 		t.Fatalf("reloads %v", fe.reloads)
 	}
 }
+
+func TestAutomationResume(t *testing.T) {
+	fe := &fakeAutomationEngine{}
+	e := newEnv(t, func(d *Deps) { d.AutomationEngine = fe })
+	admin, _ := e.adminBrowser("admin")
+	_, caps := e.simDevice("Lampe", capOf("btn", "btn", devices.CapEvent), capOf("lamp", "lamp", devices.CapLight))
+	id, _ := admin.do("POST", autoPath, eventRule("Regel", caps["btn"], caps["lamp"])).body["id"].(string)
+	if _, err := e.db.Exec(`UPDATE automations SET paused_reason = 'flapping' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if r := admin.do("GET", autoPath+"/"+id, nil); r.body["paused_reason"] != "flapping" {
+		t.Fatalf("paused: %s", r.raw)
+	}
+	e.user("anna", pw, false)
+	anna := e.browser()
+	anna.login("anna", pw)
+	if r := anna.do("POST", autoPath+"/"+id+"/resume", nil); r.status != http.StatusForbidden {
+		t.Fatalf("resume as non-admin: %d", r.status)
+	}
+	r := admin.do("POST", autoPath+"/"+id+"/resume", nil)
+	if r.status != http.StatusOK || r.body["paused_reason"] != "" || r.body["revision"] != float64(1) {
+		t.Fatalf("resume: %d %s", r.status, r.raw)
+	}
+	// Resuming a rule that is not paused changes nothing.
+	if r := admin.do("POST", autoPath+"/"+id+"/resume", nil); r.status != http.StatusOK {
+		t.Fatalf("resume again: %d", r.status)
+	}
+	if r := admin.do("POST", autoPath+"/ghost/resume", nil); r.status != http.StatusNotFound {
+		t.Fatalf("resume missing: %d", r.status)
+	}
+	n := 0
+	for _, en := range e.auditEntries() {
+		if en.Action == "automation.resume" {
+			n++
+		}
+	}
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
+	if n != 1 || strings.Join(fe.reloads, ",") != id+","+id {
+		t.Fatalf("audit %d, reloads %v", n, fe.reloads)
+	}
+}
