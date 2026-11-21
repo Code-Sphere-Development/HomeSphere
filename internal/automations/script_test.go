@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"smarthome/internal/devices"
 	"smarthome/internal/helpers"
@@ -39,7 +40,7 @@ func runPlain(t *testing.T, src string) (any, *plainAPI, error) {
 	if err != nil {
 		return nil, api, err
 	}
-	return v.Export(), api, nil
+	return v, api, nil
 }
 
 func TestScriptTimeout(t *testing.T) {
@@ -61,7 +62,7 @@ func TestScriptTimeoutExcludesHostCalls(t *testing.T) {
 	// A slow engine call does not use up the script's own time.
 	api := &slowAPI{plainAPI: &plainAPI{}, d: 700 * time.Millisecond}
 	v, err := RunScript(context.Background(), `for (let i=0;i<4;i++) ctx.state("x"); return "done"`, api, ScriptTimeLimit)
-	if err != nil || v.Export() != "done" {
+	if err != nil || v != "done" {
 		t.Fatalf("%v %v", v, err)
 	}
 }
@@ -452,5 +453,96 @@ func TestScriptSourceValidation(t *testing.T) {
 	wantCode(t, err, CodeInvalidValue)
 	if !errors.As(err, &ve) || ve.Path != "actions[0].source" {
 		t.Fatalf("%v", err)
+	}
+}
+
+// Conversions of script values (arguments, thrown value, return value) run
+// script code; they must stay under the time limit and cancellation.
+var loopVectors = map[string]string{
+	"toString arg":    `ctx.state({toString(){ while(true){} }})`,
+	"getter arg":      `ctx.command("c", "x", {get a(){ while(true){} }})`,
+	"getter notify":   `ctx.notify({get title(){ while(true){} }})`,
+	"toJSON arg":      `ctx.notify({toJSON(){ while(true){} }})`,
+	"thrown toString": `throw {toString(){ while(true){} }}`,
+	"thrown getter":   `throw {get message(){ while(true){} }, toString(){ return this.message }}`,
+	"returned getter": `return {get x(){ while(true){} }}`,
+	"returned toJSON": `return {toJSON(){ while(true){} }}`,
+	"setMode valueOf": `ctx.setMode("m", {valueOf(){ while(true){} }})`,
+	"log toString":    `ctx.log({toString(){ while(true){} }})`,
+}
+
+func TestScriptConversionsAreGuarded(t *testing.T) {
+	for name, src := range loopVectors {
+		t.Run(name+"/timeout", func(t *testing.T) {
+			start := time.Now()
+			_, err := RunScript(context.Background(), src, &plainAPI{}, ScriptTimeLimit)
+			if err == nil {
+				t.Fatal("no error")
+			}
+			if d := time.Since(start); d > 2500*time.Millisecond {
+				t.Fatalf("ran %v", d)
+			}
+		})
+		t.Run(name+"/cancel", func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			time.AfterFunc(100*time.Millisecond, cancel)
+			start := time.Now()
+			_, err := RunScript(ctx, src, &plainAPI{}, time.Minute)
+			if err == nil {
+				t.Fatal("no error")
+			}
+			if d := time.Since(start); d > 1500*time.Millisecond {
+				t.Fatalf("ran %v after cancel", d)
+			}
+		})
+	}
+}
+
+func TestScriptRejectsObjectIDs(t *testing.T) {
+	api := &plainAPI{}
+	_, err := RunScript(context.Background(), `ctx.state({})`, api, ScriptTimeLimit)
+	if err == nil || !strings.Contains(err.Error(), "must be a string") {
+		t.Fatalf("%v", err)
+	}
+	v, err := RunScript(context.Background(), `return {a: [1, "x", {b: true}]}`, api, ScriptTimeLimit)
+	if err != nil || toJSON(t, v) != `{"a":[1,"x",{"b":true}]}` {
+		t.Fatalf("%v %v", v, err)
+	}
+}
+
+func TestScriptThrownObjectMessage(t *testing.T) {
+	_, err := RunScript(context.Background(), "\nthrow {toString(){ return 'custom' }}", &plainAPI{}, ScriptTimeLimit)
+	var se *ScriptError
+	if !errors.As(err, &se) || se.Line != 2 || se.Message != "custom" {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestScriptConditionConversionsGuarded(t *testing.T) {
+	for _, src := range []string{`return {get x(){ while(true){} }}`, `throw {toString(){ while(true){} }}`} {
+		f := newEngineFixture(t)
+		a := f.rule(t, RunQueued, false, pressTrigger, scriptNode(t, src), fanOn)
+		start := time.Now()
+		f.press(t, "press")
+		tr := f.waitTraces(t, a.ID, 1)[0]
+		if s := stepAt(t, tr, "conditions[0]"); s.Result != CondUndetermined {
+			t.Fatalf("%+v", s)
+		}
+		if d := time.Since(start); d > 3*time.Second {
+			t.Fatalf("took %v", d)
+		}
+		wantCalls(t, f.sim.taken())
+	}
+}
+
+func TestScriptLogTruncationKeepsRunes(t *testing.T) {
+	_, api, err := runPlain(t, `var s = "ä".repeat(1000); for (var i=0;i<100;i++) ctx.log(s);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range api.logs {
+		if !utf8.ValidString(l) {
+			t.Fatalf("invalid UTF-8 in %q", l[len(l)-30:])
+		}
 	}
 }

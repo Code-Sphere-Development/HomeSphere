@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dop251/goja"
 	"github.com/dop251/goja/parser"
@@ -138,14 +139,89 @@ func (b *budget) pause() {
 	}
 }
 
+// builtins are the JS functions the sandbox itself calls, captured before
+// the script can replace them. Everything that converts script data runs
+// through them while the time limit is armed.
+type builtins struct {
+	json      goja.Value
+	stringify goja.Callable
+	str       goja.Callable
+	date      goja.Value
+}
+
+func captureBuiltins(vm *goja.Runtime) (*builtins, error) {
+	j := vm.Get("JSON")
+	sf, ok1 := goja.AssertFunction(j.ToObject(vm).Get("stringify"))
+	st, ok2 := goja.AssertFunction(vm.Get("String"))
+	if !ok1 || !ok2 {
+		return nil, errors.New("runtime lacks JSON or String")
+	}
+	return &builtins{json: j, stringify: sf, str: st, date: vm.Get("Date")}, nil
+}
+
+const maxErrText = 1024
+
+// plain converts a script value to JSON-like Go data (nil, bool, number,
+// string, map, slice) without leaving user code running unguarded: objects
+// go through JSON.stringify, which may run their toJSON/getters.
+func (b *builtins) plain(v goja.Value) (any, error) {
+	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+		return nil, nil
+	}
+	if _, isObj := v.(*goja.Object); !isObj {
+		switch x := v.Export().(type) {
+		case bool, string, int64, float64:
+			return x, nil
+		}
+		return nil, errors.New("value is not plain data")
+	}
+	res, err := b.stringify(b.json, v)
+	if err != nil {
+		return nil, err
+	}
+	if goja.IsUndefined(res) {
+		return nil, nil
+	}
+	var out any
+	if err := json.Unmarshal([]byte(res.String()), &out); err != nil {
+		return nil, errors.New("value is not plain data")
+	}
+	return out, nil
+}
+
+// text is the message of a thrown value (guarded; a fixed text if the
+// value cannot be converted).
+func (b *builtins) text(v goja.Value) string {
+	const fallback = "exception (message not available)"
+	if v == nil {
+		return fallback
+	}
+	if _, isObj := v.(*goja.Object); isObj {
+		res, err := b.str(goja.Undefined(), v)
+		if err != nil {
+			return fallback
+		}
+		v = res
+	}
+	s := v.String()
+	if len(s) > maxErrText {
+		s = strings.ToValidUTF8(s[:maxErrText], "")
+	}
+	return s
+}
+
+type scriptState struct{ limitHit bool }
+
 // RunScript runs src once in a fresh runtime with api as ctx and returns
-// the script's return value (usable after the call only to read it). The
-// run is interrupted after limit of script execution time and when ctx
-// ends; it can issue at most MaxScriptActions commands/notifications and
-// log MaxScriptLogBytes. The runtime has no require, console, process, file
-// or network access; eval and Function only compile code for the same
-// sandboxed runtime.
-func RunScript(ctx context.Context, src string, api ScriptAPI, limit time.Duration) (val goja.Value, err error) {
+// the script's return value as plain data (nil, bool, number, string, map,
+// slice). The run is interrupted after limit of script execution time and
+// when ctx ends; it can issue at most MaxScriptActions commands and
+// notifications and log MaxScriptLogBytes. The runtime has no require,
+// console, process, file or network access; eval and Function only compile
+// code for the same sandboxed runtime. All conversion of script values
+// (arguments, return value, exception) happens while the time limit and
+// cancellation are armed, and no script code runs after RunScript returns.
+func RunScript(ctx context.Context, src string, api ScriptAPI, limit time.Duration) (val any, err error) {
 	prog, err := compileScript(src)
 	if err != nil {
 		return nil, err
@@ -160,8 +236,13 @@ func RunScript(ctx context.Context, src string, api ScriptAPI, limit time.Durati
 		}
 	}()
 
+	g, err := captureBuiltins(vm)
+	if err != nil {
+		return nil, err
+	}
+	st := &scriptState{}
 	obj := vm.NewObject()
-	if err := bindScriptAPI(ctx, vm, b, obj, api); err != nil {
+	if err := bindScriptAPI(vm, b, g, st, obj, api); err != nil {
 		return nil, err
 	}
 
@@ -175,12 +256,19 @@ func RunScript(ctx context.Context, src string, api ScriptAPI, limit time.Durati
 		}
 	}()
 	b.resume()
-	val, err = execScript(vm, prog, obj)
+	var msg string
+	res, err := execScript(vm, prog, obj)
+	if err == nil {
+		val, err = g.plain(res)
+	}
+	if ex, ok := err.(*goja.Exception); ok {
+		msg = g.text(ex.Value())
+	}
 	b.pause()
 	close(stop)
 	<-stopped
 	if err != nil {
-		return nil, scriptFailure(err)
+		return nil, scriptFailure(err, msg, st)
 	}
 	return val, nil
 }
@@ -198,20 +286,22 @@ func execScript(vm *goja.Runtime, prog *goja.Program, ctxObj *goja.Object) (goja
 }
 
 // scriptFailure maps a goja error to a *ScriptError (or the context error).
-func scriptFailure(err error) error {
-	var ie *goja.InterruptedError
-	if errors.As(err, &ie) {
-		line := firstLine(ie.Stack())
-		switch v := ie.Value().(type) {
+// It never calls into the script (no errors.As/Unwrap on goja errors: those
+// can read script-controlled properties).
+func scriptFailure(err error, msg string, st *scriptState) error {
+	switch e := err.(type) {
+	case *goja.InterruptedError:
+		switch v := e.Value().(type) {
 		case timeoutInterrupt:
-			return &ScriptError{Line: line, Message: ErrScriptTimeout.Error(), cause: ErrScriptTimeout}
+			return &ScriptError{Line: firstLine(e.Stack()), Message: ErrScriptTimeout.Error(), cause: ErrScriptTimeout}
 		case ctxInterrupt:
 			return v.err
 		}
-	}
-	var ex *goja.Exception
-	if errors.As(err, &ex) {
-		se := &ScriptError{Line: firstLine(ex.Stack()), Message: ex.Value().String(), cause: ex.Unwrap()}
+	case *goja.Exception:
+		se := &ScriptError{Line: firstLine(e.Stack()), Message: msg}
+		if st.limitHit {
+			se.cause = ErrScriptLimit
+		}
 		return se
 	}
 	return &ScriptError{Message: err.Error(), cause: err}
@@ -226,79 +316,121 @@ func firstLine(frames []goja.StackFrame) int {
 	return 0
 }
 
-// bindScriptAPI defines the ctx members. Calls that reach the engine pause
-// the time budget; the action limit and log cap are enforced here, for any
+// bindScriptAPI defines the ctx members. Arguments are converted before the
+// time budget is paused for the call into the engine (conversion may run
+// script code); the action limit and log cap are enforced here, for any
 // ScriptAPI.
-func bindScriptAPI(ctx context.Context, vm *goja.Runtime, b *budget, obj *goja.Object, api ScriptAPI) error {
+func bindScriptAPI(vm *goja.Runtime, b *budget, g *builtins, st *scriptState, obj *goja.Object, api ScriptAPI) error {
 	actions, logged := 0, 0
 	truncated := false
 	throw := func(err error) { panic(vm.NewGoError(err)) }
-	host := func(counts bool, fn func(call goja.FunctionCall) goja.Value) func(goja.FunctionCall) goja.Value {
-		return func(call goja.FunctionCall) goja.Value {
+	typeErr := func(format string, a ...any) { panic(vm.NewTypeError(fmt.Sprintf(format, a...))) }
+	paused := func(run func() (any, error)) (any, error) {
+		b.pause()
+		defer b.resume()
+		return run()
+	}
+	host := func(counts bool, parse func(c goja.FunctionCall) func() (any, error)) func(goja.FunctionCall) goja.Value {
+		return func(c goja.FunctionCall) goja.Value {
 			if counts {
 				if actions++; actions > MaxScriptActions {
+					st.limitHit = true
 					throw(ErrScriptLimit)
 				}
 			}
-			b.pause()
-			defer b.resume()
-			return fn(call)
+			run := parse(c)
+			v, err := paused(run)
+			if err != nil {
+				throw(err)
+			}
+			return vm.ToValue(v)
 		}
 	}
-	str := func(call goja.FunctionCall, i int) string {
-		if i >= len(call.Arguments) || goja.IsUndefined(call.Argument(i)) || goja.IsNull(call.Argument(i)) {
-			return ""
+	// strArg: a primitive string (objects are rejected, so no toString
+	// runs); optional allows undefined/null as "".
+	strArg := func(c goja.FunctionCall, i int, optional bool) string {
+		a := c.Argument(i)
+		if goja.IsUndefined(a) || goja.IsNull(a) {
+			if optional {
+				return ""
+			}
+			typeErr("argument %d must be a string", i+1)
 		}
-		return call.Argument(i).String()
+		if _, isObj := a.(*goja.Object); !isObj {
+			if s, ok := a.Export().(string); ok {
+				return s
+			}
+		}
+		typeErr("argument %d must be a string", i+1)
+		return ""
 	}
-	export := func(call goja.FunctionCall, i int) any {
-		if i >= len(call.Arguments) {
+	// primArg: a primitive (bool, string, number) or nil.
+	primArg := func(c goja.FunctionCall, i int) any {
+		a := c.Argument(i)
+		if goja.IsUndefined(a) || goja.IsNull(a) {
 			return nil
 		}
-		return call.Argument(i).Export()
+		if _, isObj := a.(*goja.Object); !isObj {
+			switch x := a.Export().(type) {
+			case bool, string, int64, float64:
+				return x
+			}
+		}
+		typeErr("argument %d must be a boolean, string or number", i+1)
+		return nil
 	}
-	// toMap normalises a script object to JSON-like data (as the engine
-	// would read it from a stored definition).
-	toMap := func(v any) map[string]any {
-		if v == nil {
+	// dataArg: a plain object turned into data by JSON.stringify (armed).
+	dataArg := func(c goja.FunctionCall, i int) map[string]any {
+		a := c.Argument(i)
+		if goja.IsUndefined(a) || goja.IsNull(a) {
 			return nil
 		}
-		raw, err := json.Marshal(v)
-		if err != nil {
-			throw(fmt.Errorf("argument is not plain data: %w", err))
+		if _, isObj := a.(*goja.Object); !isObj {
+			typeErr("argument %d must be an object", i+1)
 		}
-		var m map[string]any
-		if err := json.Unmarshal(raw, &m); err != nil {
-			throw(errors.New("argument must be an object"))
+		v, err := g.plain(a)
+		m, ok := v.(map[string]any)
+		if err != nil || !ok {
+			typeErr("argument %d must be an object of plain data", i+1)
 		}
 		return m
-	}
-	ret := func(v any, err error) goja.Value {
-		if err != nil {
-			throw(err)
-		}
-		return vm.ToValue(v)
 	}
 	set := func(name string, f func(goja.FunctionCall) goja.Value) error {
 		return obj.Set(name, f)
 	}
 	for _, e := range []error{
-		set("state", host(false, func(c goja.FunctionCall) goja.Value { return ret(api.State(str(c, 0))) })),
-		set("command", host(true, func(c goja.FunctionCall) goja.Value {
-			return ret(api.Command(str(c, 0), str(c, 1), toMap(export(c, 2))))
+		set("state", host(false, func(c goja.FunctionCall) func() (any, error) {
+			id := strArg(c, 0, false)
+			return func() (any, error) { return api.State(id) }
 		})),
-		set("mode", host(false, func(c goja.FunctionCall) goja.Value { return ret(api.Mode(str(c, 0))) })),
-		set("setMode", host(true, func(c goja.FunctionCall) goja.Value {
-			return ret(api.SetMode(str(c, 0), export(c, 1)))
+		set("command", host(true, func(c goja.FunctionCall) func() (any, error) {
+			id, name, args := strArg(c, 0, false), strArg(c, 1, false), dataArg(c, 2)
+			return func() (any, error) { return api.Command(id, name, args) }
 		})),
-		set("present", host(false, func(c goja.FunctionCall) goja.Value { return ret(api.Present(str(c, 0))) })),
-		set("notify", host(true, func(c goja.FunctionCall) goja.Value {
-			return ret(api.Notify(toMap(export(c, 0))))
+		set("mode", host(false, func(c goja.FunctionCall) func() (any, error) {
+			id := strArg(c, 0, false)
+			return func() (any, error) { return api.Mode(id) }
+		})),
+		set("setMode", host(true, func(c goja.FunctionCall) func() (any, error) {
+			id, v := strArg(c, 0, false), primArg(c, 1)
+			return func() (any, error) { return api.SetMode(id, v) }
+		})),
+		set("present", host(false, func(c goja.FunctionCall) func() (any, error) {
+			p := strArg(c, 0, true)
+			return func() (any, error) { return api.Present(p) }
+		})),
+		set("notify", host(true, func(c goja.FunctionCall) func() (any, error) {
+			m := dataArg(c, 0)
+			return func() (any, error) { return api.Notify(m) }
 		})),
 		set("log", func(c goja.FunctionCall) goja.Value {
 			parts := make([]string, len(c.Arguments))
 			for i := range c.Arguments {
-				parts[i] = str(c, i)
+				a := c.Argument(i)
+				if goja.IsUndefined(a) || goja.IsNull(a) {
+					continue
+				}
+				parts[i] = a.String()
 			}
 			line := strings.Join(parts, " ")
 			if truncated {
@@ -306,14 +438,18 @@ func bindScriptAPI(ctx context.Context, vm *goja.Runtime, b *budget, obj *goja.O
 			}
 			if logged+len(line) > MaxScriptLogBytes {
 				truncated = true
-				line = line[:max(0, MaxScriptLogBytes-logged)] + " [log truncated]"
+				cut := max(0, MaxScriptLogBytes-logged)
+				for cut > 0 && !utf8.RuneStart(line[cut]) {
+					cut--
+				}
+				line = line[:cut] + " [log truncated]"
 			}
 			logged += len(line)
 			api.Log(line)
 			return goja.Undefined()
 		}),
 		set("now", func(goja.FunctionCall) goja.Value {
-			d, err := vm.New(vm.Get("Date"), vm.ToValue(api.Now().UnixMilli()))
+			d, err := vm.New(g.date, vm.ToValue(api.Now().UnixMilli()))
 			if err != nil {
 				throw(err)
 			}

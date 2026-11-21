@@ -363,7 +363,7 @@ func (r *runner) setMode(ctx context.Context, n *Node, path string) bool {
 	return r.command(ctx, path, n.Type, capID, cmd)
 }
 
-func (r *runner) notify(ctx context.Context, n *Node, path string) {
+func (r *runner) notify(ctx context.Context, n *Node, path string) Step {
 	msg := Notification{Level: n.Level, Title: n.Title, Body: n.Body, Key: n.Key, CapabilityIDs: n.CapabilityIDs}
 	if msg.Level == "" {
 		msg.Level = LevelInfo
@@ -375,7 +375,7 @@ func (r *runner) notify(ctx context.Context, n *Node, path string) {
 	if r.dry {
 		s.Result = StepWouldRun
 		r.add(s)
-		return
+		return s
 	}
 	if err := r.e.deps.Notifier.Send(ctx, msg, "automation:"+r.a.ID); err != nil {
 		s.Result, s.Reason, s.Error = StepError, ReasonError, err.Error()
@@ -383,6 +383,7 @@ func (r *runner) notify(ctx context.Context, n *Node, path string) {
 		s.Result = StepOK
 	}
 	r.add(s)
+	return s
 }
 
 // sleep waits d on the engine clock; false if ctx ended first.
