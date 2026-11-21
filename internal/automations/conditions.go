@@ -118,13 +118,19 @@ func (r *runner) evalLeaf(ctx context.Context, n *Node) condResult {
 		if res.t == triTrue && n.ForSeconds > 0 {
 			// "for at least": since when the value is held, as observed by
 			// the engine (repeated identical reports do not restart it).
-			// Not observed since start: undetermined.
-			since, ok := r.e.valueSince(n.CapabilityID, n.Key, v)
+			// If the value's start is unknown (seen first at engine/rule
+			// start or after an outage), observation starts then: until
+			// the duration is observed it is undetermined, afterwards it
+			// holds.
+			since, known, ok := r.e.valueSince(n.CapabilityID, n.Key, v)
 			switch {
 			case !ok:
 				res.t, res.reason = triUndetermined, ReasonSinceUnknown
-			case now.Sub(since) < time.Duration(n.ForSeconds)*time.Second:
+			case now.Sub(since) >= time.Duration(n.ForSeconds)*time.Second:
+			case known:
 				res.t = triFalse
+			default:
+				res.t, res.reason = triUndetermined, ReasonSinceUnknown
 			}
 		}
 		return res
@@ -248,64 +254,111 @@ func (e *Engine) conditionCaps(ctx context.Context, n *Node, out map[string]bool
 	}
 }
 
-// sinceEntry is the last observed value of a capability key and when it
-// changed to it; a zero since means unknown (no change observed since the
-// engine or the rule started).
+// sinceEntry is the last observed value of a capability key and since
+// when it is observed. known is true if since is the moment the value
+// changed (an observed edge); false if since is only when the engine first
+// saw the value (at engine or rule start, or when it returned after an
+// outage). since is zero while the capability is unavailable.
 type sinceEntry struct {
 	value any
 	ok    bool
+	known bool
 	since time.Time
 }
 
-// snapshotSinceLocked records the current value of a watched capability
-// without a known since; e.mu is held.
-func (e *Engine) snapshotSinceLocked(capID string, st devices.CapState) {
+// snapshotSinceLocked starts observing a watched capability at now (start
+// unknown); e.mu is held.
+func (e *Engine) snapshotSinceLocked(capID string, st devices.CapState, now time.Time) {
 	for k := range e.watchSince[capID] {
 		if e.since[capID] == nil {
 			e.since[capID] = map[string]*sinceEntry{}
 		}
-		if e.since[capID][k] != nil {
-			continue
+		if e.since[capID][k] == nil {
+			e.since[capID][k] = firstSighting(st, k, now)
 		}
-		v, ok := capValue(st, k)
-		e.since[capID][k] = &sinceEntry{value: v, ok: ok}
 	}
 }
 
+func firstSighting(st devices.CapState, key string, now time.Time) *sinceEntry {
+	v, ok := capValue(st, key)
+	en := &sinceEntry{value: v, ok: ok}
+	if ok {
+		en.since = now
+	}
+	return en
+}
+
 // observeSinceLocked follows a state change of a watched capability: a
-// changed value (or availability) starts a new since; repeating the same
-// value does not; e.mu is held.
+// changed value while available is an edge (known since); a value after an
+// outage starts an observation with unknown start; repeating the same value
+// changes nothing; e.mu is held.
 func (e *Engine) observeSinceLocked(capID string, st devices.CapState, now time.Time) {
 	for k := range e.watchSince[capID] {
 		if e.since[capID] == nil {
 			e.since[capID] = map[string]*sinceEntry{}
 		}
-		v, ok := capValue(st, k)
 		en := e.since[capID][k]
 		if en == nil {
-			e.since[capID][k] = &sinceEntry{value: v, ok: ok}
+			e.since[capID][k] = firstSighting(st, k, now)
 			continue
 		}
+		v, ok := capValue(st, k)
 		if en.ok == ok && valuesEqual(en.value, v) {
 			continue
 		}
-		en.value, en.ok, en.since = v, ok, time.Time{}
-		if ok {
-			en.since = now
+		switch {
+		case en.ok && ok:
+			en.since, en.known = now, true
+		case ok:
+			en.since, en.known = now, false
+		default:
+			en.since, en.known = time.Time{}, false
 		}
+		en.value, en.ok = v, ok
 	}
 }
 
-// valueSince returns since when the capability key has had value v; ok is
-// false if that is not known.
-func (e *Engine) valueSince(capID, key string, v any) (time.Time, bool) {
+// valueSince returns since when the capability key has been observed with
+// value v and whether that is the value's real start (known); ok is false
+// if the engine does not observe it with that value.
+func (e *Engine) valueSince(capID, key string, v any) (since time.Time, known, ok bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	en := e.since[capID][key]
 	if en == nil || !en.ok || en.since.IsZero() || !valuesEqual(en.value, v) {
-		return time.Time{}, false
+		return time.Time{}, false, false
 	}
-	return en.since, true
+	return en.since, en.known, true
+}
+
+// nextForCheck returns how long until a "for at least" state condition in
+// n whose value currently holds may be reached by the passing of time (the
+// shortest positive remaining duration); ok is false if there is none.
+func (e *Engine) nextForCheck(n *Node, now time.Time) (time.Duration, bool) {
+	var best time.Duration
+	found := false
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		if n.Type == "state" && n.ForSeconds > 0 {
+			e.mu.Lock()
+			en := e.since[n.CapabilityID][n.Key]
+			var since time.Time
+			if en != nil && en.ok && stateTargetHolds(*n, en.value) {
+				since = en.since
+			}
+			e.mu.Unlock()
+			if !since.IsZero() {
+				if d := since.Add(time.Duration(n.ForSeconds) * time.Second).Sub(now); d > 0 && (!found || d < best) {
+					best, found = d, true
+				}
+			}
+		}
+		for i := range n.Items {
+			walk(&n.Items[i])
+		}
+	}
+	walk(n)
+	return best, found
 }
 
 // collectSince records the capability keys read by "for at least" state

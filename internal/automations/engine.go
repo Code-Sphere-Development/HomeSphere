@@ -361,7 +361,7 @@ func (e *Engine) install(ctx context.Context, a Automation) error {
 		if _, ok := e.last[id]; !ok && len(e.byCap[id]) > 0 {
 			e.last[id] = st
 		}
-		e.snapshotSinceLocked(id, st)
+		e.snapshotSinceLocked(id, st, e.deps.Clock.Now())
 		e.mu.Unlock()
 	}
 	rt.armSources()
