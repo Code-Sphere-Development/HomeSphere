@@ -2,7 +2,7 @@
 // with the plugin's hints beside it.
 import {
   WEAK_LQI, baseStyle, button, call, dedupeLinks, el, errorText, forceLayout, formatDateTime, hintText, link, loadTexts,
-  pageLink, tr
+  manageNotice, pageLink, tr
 } from './shared.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -50,7 +50,10 @@ class ZigbeeMapPage extends HTMLElement {
 
   async load() {
     try {
-      this.map = await call('network_map');
+      // Refreshing sends a network map request into the mesh: level manage only.
+      const [map, coordinator] = await Promise.all([call('network_map'), call('coordinator')]);
+      this.map = map;
+      this.canManage = coordinator.level === 'manage';
       this.render(this.view());
       if (this.map.state === 'running') this.poll();
     } catch (e) {
@@ -66,8 +69,9 @@ class ZigbeeMapPage extends HTMLElement {
         this.map = await call('network_map');
         this.render(this.view());
         if (this.map.state === 'running') this.poll();
-      } catch {
-        this.poll();
+      } catch (e) {
+        // Stop polling and say why (a reload starts again).
+        this.render(this.view(), el('p', { className: 'error', role: 'alert', textContent: `${tr('zigbee.error')}: ${errorText(e)}` }));
       }
     }, POLL_MS);
   }
@@ -89,6 +93,7 @@ class ZigbeeMapPage extends HTMLElement {
       }
     });
     if (m.state === 'running') refresh.disabled = true;
+    const head = el('div', { className: 'row' }, link(`← ${tr('zigbee.overview.title')}`, pageLink('overview')), this.canManage ? refresh : '');
     const info = [];
     if (m.state === 'running') info.push(el('p', { role: 'status', textContent: `⟳ ${tr('zigbee.map.running')}` }));
     if (m.state === 'failed') info.push(el('p', { className: 'error', role: 'alert', textContent: `✖ ${tr('zigbee.map.failed')}: ${m.error || tr('zigbee.value.unknown')}` }));
@@ -96,8 +101,7 @@ class ZigbeeMapPage extends HTMLElement {
     const body = (m.nodes || []).length === 0
       ? el('p', { className: 'meta', textContent: tr('zigbee.map.empty') })
       : el('div', { className: 'layout' }, el('div', { className: 'graph' }, this.graph(), this.legend()), this.hints());
-    return el('div', {}, el('h2', { textContent: tr('zigbee.map.title') }),
-      el('div', { className: 'row' }, link(`← ${tr('zigbee.overview.title')}`, pageLink('overview')), refresh), status, ...info, body);
+    return el('div', {}, el('h2', { textContent: tr('zigbee.map.title') }), head, this.canManage ? '' : manageNotice(), status, ...info, body);
   }
 
   graph() {

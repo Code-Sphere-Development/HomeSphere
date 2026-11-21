@@ -83,7 +83,7 @@ func (b binding) state(raw map[string]any) (map[string]any, bool) {
 			r["current_temperature"] = f
 		}
 		if s, ok := raw[b.RunningProp].(string); ok && b.RunningProp != "" {
-			r["hvac_action"] = s
+			r["hvac_action"] = hvacAction(s)
 		}
 	case pluginsdk.TypeFan:
 		mode, hasMode := raw[b.ModeProp].(string)
@@ -153,4 +153,22 @@ func colorHex(c map[string]any) (string, bool) {
 		return pluginutil.RGBHex(r, g, bl), true
 	}
 	return "", false
+}
+
+// hvacAction maps Zigbee2MQTT's running_state to the hvac_action words the
+// Home Assistant plugin reports (heating, cooling, idle, fan), so the same
+// thermostat state reads the same whichever plugin it comes from. Other
+// values pass through.
+func hvacAction(running string) string {
+	switch strings.ToLower(running) {
+	case "heat", "heating":
+		return "heating"
+	case "cool", "cooling":
+		return "cooling"
+	case "idle", "off":
+		return "idle"
+	case "fan_only", "fan":
+		return "fan"
+	}
+	return running
 }

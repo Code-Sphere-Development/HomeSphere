@@ -62,7 +62,7 @@ class ZigbeeDevicePage extends HTMLElement {
       this.infoSection(),
       this.canManage ? this.renameSection() : '',
       this.settingsSection(),
-      this.firmwareSection(),
+      (this.firmwareEl = this.firmwareSection()),
       this.historySection(),
       this.canManage ? this.actionsSection() : '');
   }
@@ -180,6 +180,13 @@ class ZigbeeDevicePage extends HTMLElement {
 
   // --- firmware ---
 
+  /** Re-renders only the firmware section (polling must not reset the settings form being edited). */
+  renderFirmware() {
+    const n = this.firmwareSection();
+    if (this.firmwareEl && this.firmwareEl.isConnected) this.firmwareEl.replaceWith(n);
+    this.firmwareEl = n;
+  }
+
   firmwareSection() {
     const o = this.ota;
     const sec = el('section', {}, el('h3', { textContent: tr('zigbee.ota.title') }));
@@ -197,14 +204,14 @@ class ZigbeeDevicePage extends HTMLElement {
       const check = button(tr('zigbee.ota.check'), () =>
         guarded(check, status, async () => {
           this.ota = await call('ota_check', { ieee: this.ieee });
-          this.render(this.view());
+          this.renderFirmware();
         }));
       row.append(check);
       if (o.state === 'available') {
         const upd = button(tr('zigbee.ota.update'), () =>
           guarded(upd, status, async () => {
             this.ota = await call('ota_update', { ieee: this.ieee });
-            this.render(this.view());
+            this.renderFirmware();
             this.pollOTA();
           }));
         row.append(upd);
@@ -222,7 +229,7 @@ class ZigbeeDevicePage extends HTMLElement {
       if (this.gone) return;
       try {
         this.ota = await call('ota_status', { ieee: this.ieee });
-        this.render(this.view());
+        this.renderFirmware();
         if (this.ota.state === 'updating') this.pollOTA();
       } catch {
         this.pollOTA();

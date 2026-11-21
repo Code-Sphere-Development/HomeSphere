@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"smarthome/pkg/pluginsdk"
@@ -77,11 +78,60 @@ func TestMapE1Thermostat(t *testing.T) {
 	}
 	st, ok := b.state(map[string]any{"occupied_heating_setpoint": 21.5, "local_temperature": 20.4,
 		"system_mode": "heat", "running_state": "heat"})
-	if !ok || st["target_temperature"] != 21.5 || st["current_temperature"] != 20.4 || st["mode"] != "heat" || st["hvac_action"] != "heat" {
+	if !ok || st["target_temperature"] != 21.5 || st["current_temperature"] != 20.4 || st["mode"] != "heat" || st["hvac_action"] != "heating" {
 		t.Errorf("state = %v", st)
 	}
 	if capByID(t, d, "54ef4410015566ff/battery").Type != pluginsdk.TypeSensor {
 		t.Error("battery sensor missing")
+	}
+}
+
+func TestHVACActionNormalized(t *testing.T) {
+	for in, want := range map[string]string{"heat": "heating", "cool": "cooling", "idle": "idle", "fan_only": "fan", "IDLE": "idle", "dry": "dry"} {
+		if got := hvacAction(in); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+}
+
+// A variant of the E1 TRV exposes system_mode as a writable enum of its own
+// (not as a feature of the climate): it becomes the climate's mode.
+func TestMapE1ThermostatStandaloneSystemMode(t *testing.T) {
+	d := fixture(t, "aqara_e1_srts_a01")
+	climate := &d.Definition.Exposes[0]
+	var mode z2mExpose
+	features := climate.Features[:0]
+	for _, f := range climate.Features {
+		if f.Name == "system_mode" {
+			mode = f
+			continue
+		}
+		features = append(features, f)
+	}
+	if mode.Name == "" {
+		t.Fatal("fixture has no system_mode feature")
+	}
+	climate.Features = features
+	d.Definition.Exposes = append(d.Definition.Exposes, mode)
+	dev, binds := mapDevice(d)
+	c := capByID(t, dev, "54ef4410015566ff/climate")
+	if !slices.Equal(c.Attributes["modes"].([]string), []string{"off", "heat"}) {
+		t.Errorf("climate = %+v", c)
+	}
+	b := bindingByID(t, binds, c.ExternalID)
+	if b.ModeProp != "system_mode" {
+		t.Fatalf("binding = %+v", b)
+	}
+	if st, ok := b.state(map[string]any{"occupied_heating_setpoint": 20.0, "system_mode": "off"}); !ok || st["mode"] != "off" {
+		t.Errorf("state = %v", st)
+	}
+	if p, err := commandPayload(b, "set_mode", map[string]any{"mode": "heat"}); err != nil || p["system_mode"] != "heat" {
+		t.Errorf("set_mode payload = %v %v", p, err)
+	}
+	for _, id := range capIDs(dev) {
+		if strings.Contains(id, "system_mode") {
+			t.Errorf("standalone system_mode became a capability of its own: %s", id)
+		}
 	}
 }
 

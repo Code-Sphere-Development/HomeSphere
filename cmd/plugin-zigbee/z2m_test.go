@@ -429,3 +429,41 @@ func TestZ2MConfigAdapterAutoOmitted(t *testing.T) {
 		t.Error("adapter auto written")
 	}
 }
+
+// The channel belongs to the network: a new configuration gets the
+// configured one, an existing network keeps its own (changing it would
+// take every device offline).
+func TestZ2MConfigChannelOnlyForNewNetwork(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := z2mChannel(dir); ok {
+		t.Fatal("channel without a configuration")
+	}
+	path, err := writeZ2MConfig(dir, testZ2MConfig(), "tcp://127.0.0.1:1883", "u", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch, ok := z2mChannel(dir); !ok || ch != 15 {
+		t.Fatalf("new config channel = %d %v", ch, ok)
+	}
+	c := testZ2MConfig()
+	c.Channel = 25
+	if _, err := writeZ2MConfig(dir, c, "tcp://127.0.0.1:1883", "u", "p"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readYAML(t, path)["advanced"].(map[string]any)["channel"]; got != 15 {
+		t.Fatalf("channel after a config change = %v, want 15 (kept)", got)
+	}
+	// A migrated stick's configuration with its own channel stays as it is.
+	m := readYAML(t, path)
+	m["advanced"].(map[string]any)["channel"] = 20
+	raw, _ := yaml.Marshal(m)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeZ2MConfig(dir, testZ2MConfig(), "tcp://127.0.0.1:1883", "u", "p"); err != nil {
+		t.Fatal(err)
+	}
+	if ch, _ := z2mChannel(dir); ch != 20 {
+		t.Fatalf("migrated channel = %d, want 20", ch)
+	}
+}

@@ -55,3 +55,4 @@ ui:
     - {id: network_map, min: admin}
     - {id: network_map_refresh, min: admin}
     - {id: coordinator_backup, min: admin}
+    - {id: coordinator_backup_start, min: admin}

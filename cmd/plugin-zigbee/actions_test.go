@@ -185,7 +185,7 @@ func TestManageActionsNeedManageLevel(t *testing.T) {
 		"reconfigure": map[string]any{"ieee": h2IEEE}, "interview": map[string]any{"ieee": h2IEEE},
 		"set_settings": map[string]any{"ieee": fp300IEEE, "values": map[string]any{"presence_sensitivity": "high"}},
 		"ota_check":    map[string]any{"ieee": fp300IEEE}, "ota_update": map[string]any{"ieee": fp300IEEE},
-		"coordinator_backup": nil,
+		"coordinator_backup": nil, "coordinator_backup_start": nil, "network_map_refresh": nil,
 	}
 	for _, level := range []string{levelControl, levelReadOnly} {
 		h, _ := startZigbee(t, br, level, "", 2)
@@ -194,7 +194,7 @@ func TestManageActionsNeedManageLevel(t *testing.T) {
 				t.Errorf("%s at level %s: %v, want level_too_low", action, level, err)
 			}
 		}
-		for _, action := range []string{"list_devices", "coordinator", "pairing_status", "ota_status"} {
+		for _, action := range []string{"list_devices", "coordinator", "pairing_status", "ota_status", "network_map"} {
 			if err := act(t, h, action, nil, nil); err != nil {
 				t.Errorf("read-only action %s at level %s: %v", action, level, err)
 			}
@@ -361,10 +361,14 @@ func TestListDevicesCoordinatorBackup(t *testing.T) {
 	if c["type"] != "fake" || c["ieee"] != "00124b0012345678" || c["firmware"] != "20240101" || c["channel"] != 11.0 || c["pan_id"] != 6754.0 || c["level"] != levelManage {
 		t.Errorf("coordinator = %v", c)
 	}
-	var bk struct{ Filename, Base64 string }
-	if err := act(t, h, "coordinator_backup", nil, &bk); err != nil {
-		t.Fatal(err)
+	var bk struct{ State, Filename, Base64 string }
+	if err := act(t, h, "coordinator_backup_start", nil, &bk); err != nil || bk.State != "running" {
+		t.Fatalf("backup start: %+v %v", bk, err)
 	}
+	waitFor(t, "backup", smallWait, func() bool {
+		bk = struct{ State, Filename, Base64 string }{}
+		return act(t, h, "coordinator_backup", nil, &bk) == nil && bk.State == "done"
+	})
 	if !strings.HasPrefix(bk.Filename, "coordinator-backup-") || !strings.HasSuffix(bk.Filename, ".zip") || bk.Base64 != "ZmFrZSBiYWNrdXA=" {
 		t.Errorf("backup = %+v", bk)
 	}
@@ -586,7 +590,7 @@ const testMapJSON = `{"nodes":[
 func TestNetworkMapRefreshInBackground(t *testing.T) {
 	br := startTestBroker(t)
 	fake := startFake(t, br, "aqara_h2", "aqara_fp300", "aqara_wsdcgq11lm")
-	h, _ := startZigbee(t, br, levelControl, "", 3) // read-only actions: no manage level needed
+	h, _ := startZigbee(t, br, levelManage, "", 3) // refreshing sends a request into the mesh: manage
 	fake.Report(fp300Name, map[string]any{"linkquality": 12})
 	fake.SetNetworkMap(json.RawMessage(testMapJSON))
 	waitFor(t, "linkquality", smallWait, func() bool {

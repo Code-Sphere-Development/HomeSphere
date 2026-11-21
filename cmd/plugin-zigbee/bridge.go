@@ -86,6 +86,9 @@ type bridge struct {
 	// messages arrive in any order.
 	pendingAvail   map[string]string
 	pendingPayload map[string]map[string]any
+	// groups are the friendly names of Zigbee2MQTT's groups (bridge/groups):
+	// their state topics look like a device's but never belong to one.
+	groups map[string]bool
 }
 
 func newBridge(out sink, pub publisher, start time.Time) *bridge {
@@ -125,6 +128,9 @@ func (b *bridge) setConnected(up bool) {
 	b.connected = up
 	if !up {
 		b.bridgeState = ""
+		for _, ds := range b.devs {
+			b.forgetLockState(ds)
+		}
 		b.emitAll()
 		return
 	}
@@ -150,6 +156,8 @@ func (b *bridge) handleMessage(topic string, payload []byte, retained bool) {
 		b.onBridgeEvent(payload)
 	case rest == "bridge/info":
 		b.onBridgeInfo(payload)
+	case rest == "bridge/groups":
+		b.onGroups(payload)
 	case strings.HasPrefix(rest, "bridge/"):
 	case strings.HasSuffix(rest, "/availability"):
 		b.onAvailability(strings.TrimSuffix(rest, "/availability"), stateWord(payload))
@@ -362,6 +370,9 @@ func (b *bridge) onAvailability(name, word string) {
 		return
 	}
 	ds := b.devs[b.byName[name]]
+	if ds == nil && b.groups[name] {
+		return
+	}
 	if ds == nil {
 		if len(b.pendingAvail) < maxPending {
 			b.pendingAvail[name] = word
@@ -372,11 +383,54 @@ func (b *bridge) onAvailability(name, word string) {
 		return
 	}
 	ds.avail = word
+	if word == "offline" {
+		b.forgetLockState(ds)
+	}
 	b.emit(ds)
+}
+
+// forgetLockState drops the cached lock state of the device. Zigbee2MQTT
+// does not retain device states, so after a lost connection or while the
+// device was offline the cached value is stale: a lock must not come back
+// claiming "locked" from before the outage. It reports an empty state
+// until the device sends a fresh one.
+func (b *bridge) forgetLockState(ds *devState) {
+	for _, bd := range ds.bindings {
+		if bd.Type != pluginsdk.TypeLock {
+			continue
+		}
+		delete(ds.raw, bd.Prop)
+		if bd.LockStateProp != "" {
+			delete(ds.raw, bd.LockStateProp)
+		}
+	}
+}
+
+// onGroups records the group names and drops what was kept for them.
+func (b *bridge) onGroups(payload []byte) {
+	var gs []struct {
+		FriendlyName string `json:"friendly_name"`
+	}
+	if err := json.Unmarshal(payload, &gs); err != nil {
+		b.logf("warn", "bridge/groups is not a list: %v", err)
+		return
+	}
+	b.groups = make(map[string]bool, len(gs))
+	for _, g := range gs {
+		if g.FriendlyName == "" {
+			continue
+		}
+		b.groups[g.FriendlyName] = true
+		delete(b.pendingPayload, g.FriendlyName)
+		delete(b.pendingAvail, g.FriendlyName)
+	}
 }
 
 func (b *bridge) onDeviceState(name string, m map[string]any, retained bool) {
 	ds := b.devs[b.byName[name]]
+	if ds == nil && b.groups[name] {
+		return // a group's state: not kept for a device that never comes
+	}
 	if ds == nil {
 		if _, ok := b.pendingPayload[name]; ok || len(b.pendingPayload) < maxPending {
 			delete(m, "action")
@@ -497,8 +551,11 @@ func (b *bridge) emit(ds *devState) {
 		if bd.Type != pluginsdk.TypeEvent {
 			if s, ok := b.capState(ds, bd); ok {
 				st = s
-			} else if bd.touches(ds.raw) {
-				st = map[string]any{} // known property without a usable value: replace, do not keep
+			} else if bd.touches(ds.raw) || bd.Type == pluginsdk.TypeLock {
+				// Known property without a usable value, or a lock whose
+				// state was forgotten (forgetLockState): replace, do not
+				// keep the last value.
+				st = map[string]any{}
 			}
 		}
 		b.report(bd.CapID, pluginsdk.Available, "", st)
