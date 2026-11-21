@@ -33,6 +33,7 @@ const (
 	snapshotInterval   = 24 * time.Hour
 	defaultRestoreWait = 30 * time.Second
 	restorePoll        = 250 * time.Millisecond
+	defaultJoinTimeout = 10 * time.Minute
 
 	restoreAuto = "auto"
 	restoreAsk  = "ask"
@@ -72,6 +73,8 @@ type restoreResult struct {
 	Restored []string    `json:"restored"`
 	Rejected []rejection `json:"rejected"`
 	At       string      `json:"at"`
+	// NotAttempted is the reason nothing was written (the restore stays due).
+	NotAttempted string `json:"not_attempted,omitempty"`
 }
 
 // backupStore keeps the backup files. An empty dir disables it (nothing is
@@ -84,12 +87,14 @@ type backupStore struct {
 	known  map[string]bool           // IEEEs with a backup file
 	expect map[string]map[string]any // after set_settings: values to see reported
 	joined map[string]int            // known devices that joined again
+	pend   map[string]bool           // devices with a restore due (mirrors pending_restore of the files)
+	seq    map[string]uint64         // join counter per device (stale timeouts)
 	mode   string                    // restore_settings (own lock: the bridge calls onPairEvent with its lock held)
 }
 
 // loadBackups indexes the existing backup files of <dataDir>/settings.
 func loadBackups(dataDir string, now func() time.Time) *backupStore {
-	s := &backupStore{now: now, known: map[string]bool{}, expect: map[string]map[string]any{}, joined: map[string]int{}}
+	s := &backupStore{now: now, known: map[string]bool{}, expect: map[string]map[string]any{}, joined: map[string]int{}, pend: map[string]bool{}, seq: map[string]uint64{}}
 	if dataDir == "" {
 		return s
 	}
@@ -98,6 +103,10 @@ func loadBackups(dataDir string, now func() time.Time) *backupStore {
 	for _, e := range entries {
 		if id, ok := strings.CutSuffix(e.Name(), ".json"); ok && ieeeFileRE.MatchString(id) {
 			s.known[id] = true
+			var f backupFile
+			if readJSONFile(filepath.Join(s.dir, e.Name()), &f) == nil && f.PendingRestore {
+				s.pend[id] = true
+			}
 		}
 	}
 	return s
@@ -243,8 +252,9 @@ func (s *backupStore) snapshot(ieee, model string, values map[string]any) (bool,
 	return true, s.save(f)
 }
 
-// finishRestore stores the result and clears the pending mark.
-func (s *backupStore) finishRestore(ieee string, r restoreResult) error {
+// finishRestore stores the result; clear also drops the pending mark (the
+// restore was attempted), otherwise the restore stays due.
+func (s *backupStore) finishRestore(ieee string, r restoreResult, clear bool) error {
 	p, err := s.path(ieee, ".result.json")
 	if err != nil {
 		return err
@@ -254,9 +264,16 @@ func (s *backupStore) finishRestore(ieee string, r restoreResult) error {
 	if err := writeJSONFile(p, r); err != nil {
 		return err
 	}
+	if !clear {
+		return nil
+	}
 	f, err := s.load(ieee)
-	if err != nil || !f.PendingRestore {
+	if err != nil {
 		return err
+	}
+	delete(s.pend, ieee)
+	if !f.PendingRestore {
+		return nil
 	}
 	f.PendingRestore = false
 	return s.save(f)
@@ -265,20 +282,23 @@ func (s *backupStore) finishRestore(ieee string, r restoreResult) error {
 func (s *backupStore) setPending(ieee string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.setPendingLocked(ieee)
+}
+
+func (s *backupStore) setPendingLocked(ieee string) error {
 	f, err := s.load(ieee)
 	if err != nil {
 		return err
 	}
 	f.PendingRestore = true
+	s.pend[ieee] = true
 	return s.save(f)
 }
 
 func (s *backupStore) pending(ieee string) bool {
-	if !s.enabled() || !s.has(ieee) {
-		return false
-	}
-	f, err := s.read(ieee)
-	return err == nil && f.PendingRestore
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pend[ieee]
 }
 
 // holding reports whether snapshots of the device must wait: it joined
@@ -412,6 +432,10 @@ func (h *handler) restoreMode() string {
 
 // onPairEvent follows known devices through joining and interviewing; it is
 // called with the bridge locked, so it only records and starts goroutines.
+// A joined device whose interview does not succeed (failed, or no result
+// within joinTimeout) is released again but keeps its restore due, so the
+// next successful interview or a manual restore still applies it and its
+// snapshots stay held.
 func (h *handler) onPairEvent(typ, ieee, status string) {
 	s := h.backups
 	s.mu.Lock()
@@ -420,16 +444,49 @@ func (h *handler) onPairEvent(typ, ieee, status string) {
 	case "device_joined":
 		if s.known[ieee] && s.restoreModeLocked() != restoreOff && s.joined[ieee] == 0 {
 			s.joined[ieee] = joinAwaitInterview
+			s.seq[ieee]++
+			n := s.seq[ieee]
+			timeout := h.joinTimeout
+			if timeout == 0 {
+				timeout = defaultJoinTimeout
+			}
+			time.AfterFunc(timeout, func() { h.joinTimedOut(ieee, n) })
 		}
 	case "device_leave":
 		if s.joined[ieee] == joinAwaitInterview {
 			delete(s.joined, ieee)
 		}
 	case "device_interview":
-		if status == "successful" && s.joined[ieee] == joinAwaitInterview {
+		switch {
+		case status == "successful" && s.joined[ieee] == 0 && s.pend[ieee] && s.restoreModeLocked() == restoreAuto:
+			s.joined[ieee] = joinRestoring // a restore still due, e.g. after a failed interview
+			go h.restoreAfterJoin(ieee)
+		case status == "successful" && s.joined[ieee] == joinAwaitInterview:
 			s.joined[ieee] = joinRestoring
 			go h.restoreAfterJoin(ieee)
+		case status == "failed" && s.joined[ieee] == joinAwaitInterview:
+			delete(s.joined, ieee)
+			h.dueLocked(ieee, "interview failed")
 		}
+	}
+}
+
+// dueLocked keeps a restore due after the device could not be restored now.
+func (h *handler) dueLocked(ieee, why string) {
+	if err := h.backups.setPendingLocked(ieee); err != nil {
+		h.out.Logf("warn", "marking the restore of %s failed: %v", ieee, err)
+		return
+	}
+	h.out.Logf("warn", "%s: settings not restored yet (%s); restore stays pending", ieee, why)
+}
+
+func (h *handler) joinTimedOut(ieee string, n uint64) {
+	s := h.backups
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seq[ieee] == n && s.joined[ieee] == joinAwaitInterview {
+		delete(s.joined, ieee)
+		h.dueLocked(ieee, "no successful interview")
 	}
 }
 
@@ -452,7 +509,12 @@ func (h *handler) restoreAfterJoin(ieee string) {
 		h.out.Logf("info", "%s joined again; its stored settings can be restored", ieee)
 	case restoreAuto:
 		if h.b.currentLevel() != levelManage {
-			h.out.Logf("warn", "%s joined again; its settings are not restored at level %s (needs %s)", ieee, h.b.currentLevel(), levelManage)
+			// No write to the device, but keep the restore due: snapshots stay
+			// held and defaults never become the newest entry.
+			if err := h.backups.setPending(ieee); err != nil {
+				h.out.Logf("warn", "marking the restore of %s failed: %v", ieee, err)
+			}
+			h.out.Logf("warn", "%s joined again; its settings are not restored at level %s (needs %s), restore stays pending", ieee, h.b.currentLevel(), levelManage)
 			return
 		}
 		wait := h.restoreWait
@@ -461,6 +523,9 @@ func (h *handler) restoreAfterJoin(ieee string) {
 		}
 		if _, err := h.restoreEntry(ieee, f.History[0], wait); err != nil {
 			h.out.Logf("warn", "restoring the settings of %s failed: %v", ieee, err)
+			if err := h.backups.setPending(ieee); err != nil {
+				h.out.Logf("warn", "marking the restore of %s failed: %v", ieee, err)
+			}
 		}
 	}
 }
@@ -492,6 +557,16 @@ func (h *handler) restoreEntry(ieee string, e backupEntry, wait time.Duration) (
 		case <-time.After(restorePoll):
 		}
 	}
+	notAttempted := func(reason string) (restoreResult, error) {
+		r := restoreResult{Restored: []string{}, Rejected: []rejection{}, At: h.backups.now().UTC().Format(backupTimeLayout), NotAttempted: reason}
+		if err := h.backups.finishRestore(ieee, r, false); err != nil {
+			h.out.Logf("warn", "saving the restore result of %s failed: %v", ieee, err)
+		}
+		return r, pluginsdk.Errorf("not_attempted", "the settings were not restored: %s", reason)
+	}
+	if len(fields) == 0 {
+		return notAttempted("the device's settings are not known yet (no exposes)")
+	}
 	byProp := map[string]settingField{}
 	for _, f := range fields {
 		byProp[f.Property] = f
@@ -518,20 +593,15 @@ func (h *handler) restoreEntry(ieee string, e backupEntry, wait time.Duration) (
 	}
 	if len(payload) > 0 {
 		if err := h.publishSet(d.dev.FriendlyName, payload); err != nil {
-			for _, p := range props {
-				if _, ok := payload[p]; ok {
-					res.Rejected = append(res.Rejected, rejection{p, err.Error()})
-				}
-			}
-		} else {
-			for _, p := range props {
-				if _, ok := payload[p]; ok {
-					res.Restored = append(res.Restored, p)
-				}
+			return notAttempted(err.Error()) // nothing was sent
+		}
+		for _, p := range props {
+			if _, ok := payload[p]; ok {
+				res.Restored = append(res.Restored, p)
 			}
 		}
 	}
-	if err := h.backups.finishRestore(ieee, res); err != nil {
+	if err := h.backups.finishRestore(ieee, res, true); err != nil {
 		h.out.Logf("warn", "saving the restore result of %s failed: %v", ieee, err)
 	}
 	h.out.Logf("info", "%s: %d settings restored, %d rejected", ieee, len(res.Restored), len(res.Rejected))
