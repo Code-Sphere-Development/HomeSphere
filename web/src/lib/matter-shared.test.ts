@@ -46,10 +46,10 @@ describe('takeoverCandidates', () => {
     { id: 'd5', name: 'Odd', sources: [hass([{ kind: 'matter', value: 'y' }])] },
     { id: 'd0', name: 'aqara', sources: [hass([{ kind: 'matter', value: 'z' }, { kind: 'serial', value: 'aq-1' }])] }
   ];
-  test('Matter devices from HA whose serial no node has, sorted by name', () => {
+  test('Matter devices from HA whose serial no node has (compared case-insensitively, shown as given), sorted by name', () => {
     expect(takeoverCandidates(devices, ['sn1'])).toEqual([
       { id: 'd0', name: 'aqara', manufacturer: '', model: '', serial: 'aq-1' },
-      { id: 'd2', name: 'Plug', manufacturer: 'Eve', model: 'Energy', serial: 'abc' }
+      { id: 'd2', name: 'Plug', manufacturer: 'Eve', model: 'Energy', serial: 'ABC' }
     ]);
   });
 });

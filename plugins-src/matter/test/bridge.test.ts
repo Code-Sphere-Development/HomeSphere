@@ -51,7 +51,7 @@ function lightAndButton(on: boolean): NodeSnapshot {
 }
 
 class FakeController implements Controller {
-  snap: NodeSnapshot = lightAndButton(false);
+  snap: NodeSnapshot | undefined = lightAndButton(false);
   connected = true;
   executed: { nodeId: string; endpoint: number; ops: Operation[] }[] = [];
   fail = false;
@@ -154,6 +154,39 @@ describe("Bridge", () => {
     bridge.switchEvent("5", 2, { name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 1 }, number: 20 });
     bridge.switchEvent("5", 2, { name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 1 }, number: 21 });
     expect(rep.states.map((s) => s.reported)).toEqual([{ event: "press", seq: 21 }]);
+  });
+
+  test("events of a known node that is not synced yet are reported once it is (no loss at startup)", () => {
+    const rep = new FakeReporter();
+    const store = new FakeStore();
+    const ctrl = new FakeController();
+    ctrl.snap = undefined; // structure not known yet when the first report comes in
+    const bridge = new Bridge(rep, store);
+    bridge.attach(ctrl);
+    bridge.switchEvent("5", 2, { name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 2 }, number: 30 });
+    bridge.switchEvent("5", 2, { name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 2 }, number: 30 });
+    expect(rep.states).toEqual([]);
+    ctrl.snap = lightAndButton(false);
+    bridge.syncNode("5");
+    expect(rep.states.filter((s) => s.reported && "event" in s.reported)).toEqual([
+      { id: "5/2/button", avail: "available", reason: "", reported: { event: "double_press", seq: 30 } },
+    ]);
+    expect(store.lastEvent("5/2/button")).toBe(30n);
+  });
+
+  test("events of a node being commissioned now are not reported (presses from before pairing)", () => {
+    const rep = new FakeReporter();
+    const ctrl = new FakeController();
+    ctrl.snap = undefined;
+    const ids = ctrl.nodeIds;
+    ctrl.nodeIds = () => []; // not commissioned when the bridge was attached
+    const bridge = new Bridge(rep, new FakeStore());
+    bridge.attach(ctrl);
+    ctrl.nodeIds = ids;
+    bridge.switchEvent("5", 2, { name: "longPress", number: 4 });
+    ctrl.snap = lightAndButton(false);
+    bridge.syncNode("5");
+    expect(rep.states.filter((s) => s.reported && "event" in s.reported)).toEqual([]);
   });
 
   test("events of unknown nodes or endpoints are ignored", () => {

@@ -35,6 +35,8 @@ interface NodeEntry {
 /** Delays for coalescing bursts of matter.js change notifications. */
 const structureDelayMs = 150;
 const stateDelayMs = 30;
+/** Events kept per node until its first sync. */
+const maxPendingEvents = 256;
 
 export class Bridge implements ControllerListener {
   private ctrl: Controller | undefined;
@@ -43,6 +45,9 @@ export class Bridge implements ControllerListener {
   private readonly stateTimers = new Map<string, NodeJS.Timeout>();
   private readonly dirtyEndpoints = new Map<string, Set<number>>();
   private readonly connected = new Map<string, boolean>();
+  /** Nodes commissioned before this run: their events are kept until the node is synced. */
+  private startupNodes = new Set<string>();
+  private readonly pendingEvents = new Map<string, { endpoint: number; event: SwitchEvent }[]>();
   private closed = false;
 
   constructor(
@@ -50,9 +55,13 @@ export class Bridge implements ControllerListener {
     private readonly store: EventStore,
   ) {}
 
-  /** Starts reporting for a running controller: every known node is synced. */
+  /**
+   * Starts reporting for a controller: every known node is synced. Call it
+   * before the controller goes online, so no first report is missed.
+   */
   attach(ctrl: Controller): void {
     this.ctrl = ctrl;
+    this.startupNodes = new Set(ctrl.nodeIds());
     for (const id of ctrl.nodeIds()) this.syncNode(id);
   }
 
@@ -92,10 +101,20 @@ export class Bridge implements ControllerListener {
   }
 
   switchEvent(nodeId: string, endpoint: number, event: SwitchEvent): void {
-    // Events of a node that was never reported (e.g. buffered presses read
-    // while commissioning) are not reported.
+    if (this.closed) return;
     const n = this.nodes.get(nodeId);
-    if (!n || this.closed) return;
+    if (!n) {
+      // A node of an earlier run whose structure is not known yet (not
+      // seeded): keep its events (e.g. presses while the plugin was down)
+      // until it is synced; the event numbers make the replay safe. Events of
+      // a node being commissioned now (presses from before it was paired)
+      // are not reported.
+      if (!this.startupNodes.has(nodeId)) return;
+      let list = this.pendingEvents.get(nodeId);
+      if (!list) this.pendingEvents.set(nodeId, (list = []));
+      if (list.length < maxPendingEvents) list.push({ endpoint, event });
+      return;
+    }
     const id = capId(nodeId, endpoint, "button");
     if (!n.bindings.some((b) => b.capId === id)) return;
     const t = n.translators.get(id);
@@ -116,6 +135,8 @@ export class Bridge implements ControllerListener {
   nodeRemoved(nodeId: string): void {
     const had = this.nodes.delete(nodeId);
     this.connected.delete(nodeId);
+    this.pendingEvents.delete(nodeId);
+    this.startupNodes.delete(nodeId);
     for (const timers of [this.structureTimers, this.stateTimers]) {
       clearTimeout(timers.get(nodeId));
       timers.delete(nodeId);
@@ -163,6 +184,9 @@ export class Bridge implements ControllerListener {
       this.client.upsertDevice(device).catch((e: unknown) => this.client.log("warn", `reporting device ${nodeId}: ${String(e)}`));
     }
     this.reportStates(nodeId);
+    const pending = this.pendingEvents.get(nodeId);
+    this.pendingEvents.delete(nodeId);
+    for (const p of pending ?? []) this.switchEvent(nodeId, p.endpoint, p.event);
   }
 
   /** Reports the states (and availability) of a node's capabilities, optionally only of some endpoints. */

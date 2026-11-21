@@ -178,8 +178,8 @@ export function takeoverCandidates(devices, ourSerials) {
     if (sources.some((s) => s.plugin_id === PLUGIN_ID)) continue;
     const ids = sources.filter((s) => s.plugin_id === 'hass').flatMap((s) => s.identifiers || []);
     if (!ids.some((i) => i.kind === 'matter')) continue;
-    const serials = ids.filter((i) => i.kind === 'serial').map((i) => normSerial(i.value)).filter((s) => s !== '');
-    if (serials.length === 0 || serials.some((s) => ours.has(s))) continue;
+    const serials = ids.filter((i) => i.kind === 'serial' && normSerial(i.value) !== '').map((i) => String(i.value).trim());
+    if (serials.length === 0 || serials.some((s) => ours.has(normSerial(s)))) continue;
     out.push({ id: d.id, name: d.name || '', manufacturer: d.manufacturer || '', model: d.model || '', serial: serials[0] });
   }
   return out.sort((a, b) => (lower(a.name) < lower(b.name) ? -1 : lower(a.name) > lower(b.name) ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

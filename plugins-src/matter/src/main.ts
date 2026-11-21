@@ -22,9 +22,16 @@ class MatterPlugin implements Handler {
     const bridge = new Bridge(client, store);
     this.bridge = bridge;
     this.actions = new Actions(() => this.controller, bridge, ctx.signal);
-    const controller = await MatterController.start(fabricLabel, bridge);
+    const controller = await MatterController.create(fabricLabel, bridge);
     this.controller = controller;
-    bridge.attach(controller);
+    bridge.attach(controller); // before going online: the first reports must find the bridge ready
+    try {
+      await controller.goOnline();
+    } catch (e) {
+      bridge.close();
+      await controller.close().catch(() => {});
+      throw e;
+    }
     ctx.signal.addEventListener("abort", () => {
       bridge.close();
       // Best effort: the SDK exits the process right after Shutdown.

@@ -1,17 +1,21 @@
 // Virtual Matter devices for the integration test (make test-matter). One
 // process runs one device as a matter.js ServerNode; the Go test drives it:
 //
-//   node build/test/virtual-devices.js <kind> <storageDir> <port> <passcode> <discriminator>
+//   node build/test/virtual-devices.js <kind> <storageDir> <port> <passcode> <discriminator> [pressOnStart]
+//
+// pressOnStart (switch only): presses the button that often before the node
+// goes online, so the events exist before any controller can subscribe.
 //
 // kind: light | lock | switch | sensor. stdout: one JSON object per line
 // ({"ready":true,"manualCode":"…"}, {"onOff":true}, {"locked":true},
 // {"fabrics":n}); stdin: one command per line ({"press":2} presses the
 // switch twice quickly, {"long":true} holds it, {"temperature":2150} sets
-// the sensor, {"exit":true} stops the device).
+// the sensor, {"locked":false} changes the lock locally, {"exit":true} stops
+// the device).
 import { config } from "@matter/nodejs/config";
 import { createInterface } from "node:readline";
 
-const [kind, storageDir, portArg, passcodeArg, discriminatorArg] = process.argv.slice(2);
+const [kind, storageDir, portArg, passcodeArg, discriminatorArg, pressOnStartArg] = process.argv.slice(2);
 if (!kind || !storageDir || !portArg || !passcodeArg || !discriminatorArg) {
   console.error("usage: virtual-devices <light|lock|switch|sensor> <storageDir> <port> <passcode> <discriminator>");
   process.exit(2);
@@ -55,6 +59,8 @@ const node = await ServerNode.create({
     productLabel: `Virtual ${kind}`,
     productId,
     serialNumber: `SN-${kind}-0001`,
+    hardwareVersion: 1,
+    softwareVersion: 1,
     uniqueId: `uid-${kind}-0001`,
   },
 });
@@ -132,6 +138,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         await sleep(1200);
         await endpoint.set({ switch: { rawPosition: 0 } });
       }
+      if (typeof cmd.locked === "boolean")
+        await endpoint.set({ doorLock: { lockState: cmd.locked ? DoorLock.LockState.Locked : DoorLock.LockState.Unlocked } });
       if (typeof cmd.temperature === "number") await endpoint.set({ temperatureMeasurement: { measuredValue: cmd.temperature } });
       emit({ done: cmd });
     } catch (e) {
@@ -139,6 +147,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
   })();
 });
+
+const pressOnStart = Number(pressOnStartArg ?? 0);
+if (kind === "switch" && pressOnStart > 0) {
+  await press(pressOnStart);
+  await sleep(1000); // multiPressDelay: the sequence completes before going online
+}
 
 await node.start();
 emit({

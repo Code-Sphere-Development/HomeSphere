@@ -25,6 +25,7 @@ class MatterPage extends HTMLElement {
   sortDir = 'asc';
   nodes = [];
   candidates = [];
+  addOutcome = null;
 
   async connectedCallback() {
     this.attachShadow({ mode: 'open' });
@@ -78,7 +79,9 @@ class MatterPage extends HTMLElement {
     const sec = el('section', { attrs: { 'aria-labelledby': 'add-h' } });
     const input = el('input', { type: 'text', autocomplete: 'off', spellcheck: false, attrs: { inputmode: 'text', 'aria-describedby': 'add-help' } });
     this.codeInput = input;
-    const status = el('p', { role: 'status' });
+    // The outcome of the last commissioning survives the re-render after it.
+    const status = el('p', { role: 'status', className: this.addOutcome ? this.addOutcome.className : '', textContent: this.addOutcome ? this.addOutcome.text : '' });
+    this.addOutcome = null;
     const add = button(tr('matter.add.button'), () =>
       guarded(add, status, async () => {
         const code = normalizeCode(input.value);
@@ -98,6 +101,7 @@ class MatterPage extends HTMLElement {
           input.value = '';
           status.className = 'ok';
           status.textContent = tr('matter.add.done', { name: job.name || job.node_id });
+          this.addOutcome = { className: 'ok', text: status.textContent };
           await this.refresh();
         } else if (job.state === 'failed') {
           status.className = 'error';
