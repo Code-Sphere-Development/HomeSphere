@@ -22,6 +22,8 @@ ui:
     - {id: interview, min: admin}
     - {id: get_settings, min: admin}
     - {id: set_settings, min: admin}
+    - {id: settings_backups, min: admin}
+    - {id: restore_settings, min: admin}
     - {id: ota_check, min: admin}
     - {id: ota_update, min: admin}
     - {id: ota_status, min: admin}

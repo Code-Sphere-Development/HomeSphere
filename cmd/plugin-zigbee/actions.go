@@ -41,6 +41,8 @@ var actionTable = map[string]actionSpec{
 	"coordinator":         {true, (*handler).actionCoordinator},
 	"pairing_status":      {true, (*handler).actionPairingStatus},
 	"get_settings":        {true, (*handler).actionGetSettings},
+	"settings_backups":    {true, (*handler).actionSettingsBackups},
+	"restore_settings":    {false, (*handler).actionRestoreSettings},
 	"ota_status":          {true, (*handler).actionOTAStatus},
 	"permit_join":         {false, (*handler).actionPermitJoin},
 	"stop_join":           {false, (*handler).actionStopJoin},
@@ -366,7 +368,9 @@ func (h *handler) actionPairingStatus(context.Context, json.RawMessage) (any, er
 		Name  string `json:"name"`
 		Stage string `json:"stage"`
 		Known bool   `json:"known"`
-		Model string `json:"model,omitempty"`
+		// PendingRestore: restore_settings is "ask" and waits for the user.
+		PendingRestore bool   `json:"pending_restore"`
+		Model          string `json:"model,omitempty"`
 	}
 	list := []joined{}
 	for _, p := range h.b.mgmt.pair {
@@ -379,6 +383,7 @@ func (h *handler) actionPairingStatus(context.Context, json.RawMessage) (any, er
 	h.b.mu.Unlock()
 	for i := range list {
 		list[i].Known = h.known != nil && h.known(list[i].IEEE)
+		list[i].PendingRestore = h.backups.pending(list[i].IEEE)
 	}
 	return map[string]any{"open": remaining > 0, "remaining": remaining, "joined": list}, nil
 }

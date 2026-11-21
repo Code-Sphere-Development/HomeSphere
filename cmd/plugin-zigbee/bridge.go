@@ -77,6 +77,9 @@ type bridge struct {
 	caps         map[string]capRef
 	memo         map[string]*cmdMemo
 	mgmt         mgmtState // what the management actions know (actions.go)
+	// Hooks called with mu held; they must not block or call back in.
+	pairHook  func(typ, ieee, status string) // bridge/event of a device
+	stateHook func(ieee string)              // a state report arrived
 
 	// Messages for names that bridge/devices does not list (yet): retained
 	// messages arrive in any order.
@@ -323,6 +326,9 @@ func (b *bridge) onBridgeEvent(payload []byte) {
 		model = ev.Data.Definition.Model
 	}
 	b.mgmt.trackPairing(ev.Type, normalizeIEEE(ev.Data.IEEEAddress), ev.Data.FriendlyName, ev.Data.Status, model)
+	if ieee := normalizeIEEE(ev.Data.IEEEAddress); ieee != "" && b.pairHook != nil {
+		b.pairHook(ev.Type, ieee, ev.Data.Status)
+	}
 	ds := b.devs[normalizeIEEE(ev.Data.IEEEAddress)]
 	if ds == nil {
 		ds = b.devs[b.byName[ev.Data.FriendlyName]]
@@ -392,6 +398,9 @@ func (b *bridge) onDeviceState(name string, m map[string]any, retained bool) {
 	delete(m, "action")
 	for k, v := range m {
 		ds.raw[k] = v
+	}
+	if b.stateHook != nil {
+		b.stateHook(ds.ieee)
 	}
 	if avail, _ := b.availability(ds); avail != pluginsdk.Available {
 		return // cached; reported when the device is available again
