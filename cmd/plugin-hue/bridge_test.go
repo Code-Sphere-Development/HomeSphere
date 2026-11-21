@@ -428,3 +428,14 @@ func TestCommandsBrightnessColor(t *testing.T) {
 }
 
 func ftoa(f float64) string { return strings.TrimRight(strings.TrimRight(strconvF(f), "0"), ".") }
+
+// A known bridge without a pinned key is not trusted by its CN alone.
+func TestPinRequiredForKnownBridge(t *testing.T) {
+	fb := newFakeBridge(t, fakeBridgeID)
+	c := *pairedCreds(fb)
+	c.KeyPin = ""
+	_, err := newHueClient(c).getResource(context.Background(), "/resource/light")
+	if !errors.Is(err, errPin) || !strings.Contains(err.Error(), "no pinned key") {
+		t.Fatalf("err = %v, want a pin error", err)
+	}
+}

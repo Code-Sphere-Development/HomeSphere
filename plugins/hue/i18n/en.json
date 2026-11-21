@@ -12,6 +12,7 @@
   "hue.status.connected": "Connected",
   "hue.status.disconnected": "Not connected",
   "hue.status.repair_hint": "Remove the bridge and pair it again if you reset or replaced it.",
+  "hue.status.certificate_mismatch": "Connection refused – the bridge's certificate has changed (reset or replaced?). Remove the bridge and pair it again.",
   "hue.refresh": "Refresh",
   "hue.discover.title": "Find bridges",
   "hue.discover.start": "Search the network",

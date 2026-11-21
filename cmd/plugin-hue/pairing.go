@@ -128,6 +128,9 @@ func spkiPin(cert *x509.Certificate) string {
 // Pairing passes empty bridgeID and pin and reads obs to learn both (trust on
 // first use).
 func tlsConfig(bridgeID, pin string, obs *certObservation) *tls.Config {
+	// A known bridge is only ever trusted by its pinned key: without a pin
+	// there is no CN-only fallback (any device can present that CN).
+	pinMissing := bridgeID != "" && pin == ""
 	return &tls.Config{
 		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: true, //nolint:gosec // replaced by VerifyPeerCertificate below
@@ -145,6 +148,9 @@ func tlsConfig(bridgeID, pin string, obs *certObservation) *tls.Config {
 			}
 			if bridgeID != "" && cn != strings.ToLower(bridgeID) {
 				return fmt.Errorf("%w (certificate CN %q, expected %q)", errPin, cn, strings.ToLower(bridgeID))
+			}
+			if pinMissing {
+				return fmt.Errorf("%w (no pinned key for bridge %q)", errPin, strings.ToLower(bridgeID))
 			}
 			if pin != "" && got != strings.ToLower(pin) {
 				return fmt.Errorf("%w (public key differs from the pinned key)", errPin)
