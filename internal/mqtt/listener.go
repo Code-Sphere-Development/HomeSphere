@@ -19,7 +19,17 @@ const (
 // stalling whoever publishes to it. A variable for tests.
 var writeTimeout atomic.Int64 // nanoseconds
 
-func init() { writeTimeout.Store(int64(10 * time.Second)) }
+// connectTimeout bounds how long a new connection may take to send its
+// CONNECT packet: an unauthenticated client must not hold a connection
+// slot by sending nothing (or one byte at a time). mochi replaces the
+// deadline with the keepalive-based one once CONNECT is read. A variable
+// for tests.
+var connectTimeout atomic.Int64 // nanoseconds
+
+func init() {
+	writeTimeout.Store(int64(10 * time.Second))
+	connectTimeout.Store(int64(10 * time.Second))
+}
 
 // deadlineConn sets a write deadline before every write and closes the
 // connection when a write fails: a timed-out write may have sent half a
@@ -38,7 +48,7 @@ func (c deadlineConn) Write(p []byte) (int, error) {
 }
 
 // tcpListener is mochi's TCP listener handing out connections with write
-// deadlines.
+// deadlines and a read deadline for the CONNECT packet.
 type tcpListener struct{ *listeners.TCP }
 
 func newListener(id, addr string) *tcpListener {
@@ -46,5 +56,8 @@ func newListener(id, addr string) *tcpListener {
 }
 
 func (l *tcpListener) Serve(establish listeners.EstablishFn) {
-	l.TCP.Serve(func(id string, c net.Conn) error { return establish(id, deadlineConn{c}) })
+	l.TCP.Serve(func(id string, c net.Conn) error {
+		_ = c.SetReadDeadline(time.Now().Add(time.Duration(connectTimeout.Load())))
+		return establish(id, deadlineConn{c})
+	})
 }

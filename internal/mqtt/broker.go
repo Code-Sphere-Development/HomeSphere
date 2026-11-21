@@ -44,6 +44,18 @@ const (
 // default would drop them after 24 hours).
 const retainedMaxAge = 10 * 365 * 24 * 3600
 
+// maxPacketSize caps an MQTT packet (fixed header included). mochi
+// allocates a packet's whole remaining length before authentication, so
+// without a cap one unauthenticated CONNECT header announcing 256 MiB
+// costs 256 MiB. 4 MiB leaves ample room for the largest legitimate
+// message: Zigbee2MQTT's retained bridge/devices is roughly 5–20 KiB per
+// device with its exposes, i.e. up to ~2 MiB for 100 devices.
+const maxPacketSize = 4 << 20
+
+// maxSessionExpiry caps (seconds) how long a disconnected persistent
+// session (its subscriptions and queued messages) is kept.
+const maxSessionExpiry = 24 * 3600
+
 // RegisterSettings declares the settings of the broker.
 func RegisterSettings(s *settings.Service) {
 	s.Register(SettingEnabled, true)
@@ -160,6 +172,8 @@ func (b *Broker) Start(ctx context.Context) (err error) {
 	caps := mochi.NewDefaultServerCapabilities()
 	caps.MaximumMessageExpiryInterval = retainedMaxAge
 	caps.MaximumClients = maxClients
+	caps.MaximumPacketSize = maxPacketSize
+	caps.MaximumSessionExpiryInterval = maxSessionExpiry
 	srv := mochi.New(&mochi.Options{Capabilities: caps, Logger: b.log})
 	if err := srv.AddHook(&authHook{b: b}, nil); err != nil {
 		return err

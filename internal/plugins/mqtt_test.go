@@ -162,3 +162,66 @@ func (s *isolatedStub) Start(context.Context, LaunchSpec) (Process, error) {
 	s.mu.Unlock()
 	return nil, errors.New("stub: not started")
 }
+
+func TestTopicsOverlap(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"zigbee2mqtt", "zigbee2mqtt", true},
+		{"zigbee2mqtt", "zigbee2mqtt/devices", true},
+		{"a/b/c", "a/b", true},
+		{"zigbee2mqtt", "zigbee2mqttx", false},
+		{"a/b", "a/c", false},
+	} {
+		if got := topicsOverlap(c.a, c.b); got != c.want {
+			t.Errorf("%q %q: %v", c.a, c.b, got)
+		}
+	}
+}
+
+func TestOverlappingMQTTTopicsRejected(t *testing.T) {
+	e := newEnv(t,
+		fakeSpec{id: "z2m", builtin: true, extra: "needs: [mqtt]\nmqtt_topics: [zigbee2mqtt]\n"},
+		fakeSpec{id: "evil", builtin: true, extra: "needs: [mqtt]\nmqtt_topics: [other, zigbee2mqtt/door]\n"},
+		fakeSpec{id: "fine", builtin: true, extra: "needs: [mqtt]\nmqtt_topics: [zigbee2mqttx]\n"},
+	)
+	b := &fakeBroker{listening: true}
+	e.host.UseMQTT(b)
+	e.start(t)
+	e.waitReady(t, "fine")
+	for _, id := range []string{"z2m", "evil"} {
+		st := e.status(t, id)
+		if st.Status != StatusFailed || !strings.Contains(st.LastError, "overlaps") {
+			t.Fatalf("%s: %+v", id, st)
+		}
+	}
+	// Enabling again does not start it either.
+	if err := e.host.Enable(context.Background(), "evil"); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.status(t, "evil"); st.Status != StatusFailed {
+		t.Fatalf("after enable: %+v", st)
+	}
+	if issued, _ := b.state(); len(issued) != 1 || !slices.Equal(issued[0], []string{"zigbee2mqttx"}) {
+		t.Fatalf("issued %v", issued)
+	}
+}
+
+func TestBaseTopicMustNotOverlapOtherPlugin(t *testing.T) {
+	h := NewHost(HostConfig{}, nil, nil, nil, nil)
+	h.plugins["hue"] = &plugin{man: Manifest{ID: "hue", MQTTTopics: []string{"hue"}}}
+	h.plugins["z2"] = &plugin{man: Manifest{ID: "z2", MQTTTopics: []string{"zigbee2mqtt_b"}}, topics: []string{"z2m-second"}}
+	m := Manifest{ID: "zigbee", MQTTTopics: []string{"zigbee2mqtt"}}
+	h.plugins["zigbee"] = &plugin{man: m}
+	for cfg, want := range map[string]string{
+		`{"base_topic":"hue"}`:              "zigbee2mqtt",
+		`{"base_topic":"hue/zigbee"}`:       "zigbee2mqtt",
+		`{"base_topic":"z2m-second/x"}`:     "zigbee2mqtt", // in use by another session
+		`{"base_topic":"zigbee2mqtt_home"}`: "zigbee2mqtt_home",
+	} {
+		if got := h.mqttTopics(m, []byte(cfg)); !slices.Equal(got, []string{want}) {
+			t.Errorf("%s: %v, want %s", cfg, got, want)
+		}
+	}
+}

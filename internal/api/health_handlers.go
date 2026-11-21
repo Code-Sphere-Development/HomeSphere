@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"smarthome/internal/health"
+	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 )
 
@@ -20,12 +21,13 @@ type healthProblemView struct {
 }
 
 type healthPluginView struct {
-	ID          string     `json:"id"`
-	Enabled     bool       `json:"enabled"`
-	Status      string     `json:"status"`
-	LastError   string     `json:"last_error"`
-	Restarts24h int        `json:"restarts_24h"`
-	UpdatedAt   *time.Time `json:"updated_at"`
+	ID          string                `json:"id"`
+	Name        plugins.LocalizedText `json:"name"`
+	Enabled     bool                  `json:"enabled"`
+	Status      string                `json:"status"`
+	LastError   string                `json:"last_error"`
+	Restarts24h int                   `json:"restarts_24h"`
+	UpdatedAt   *time.Time            `json:"updated_at"`
 }
 
 type healthResourcesView struct {
@@ -125,7 +127,7 @@ func (s *server) getHealth(w http.ResponseWriter, r *http.Request) {
 	if a := rep.Admin; a != nil {
 		out.Plugins = make([]healthPluginView, 0, len(a.Plugins))
 		for _, p := range a.Plugins { // the host's order: name, then ID
-			v := healthPluginView{ID: p.ID, Enabled: p.Enabled, Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h}
+			v := healthPluginView{ID: p.ID, Name: p.Name, Enabled: p.Enabled, Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h}
 			if !p.UpdatedAt.IsZero() {
 				t := p.UpdatedAt
 				v.UpdatedAt = &t

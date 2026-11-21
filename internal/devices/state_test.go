@@ -358,4 +358,7 @@ func TestApplyStateReasonBounded(t *testing.T) {
 	if got := apply("\x00 \n"); got != "" {
 		t.Fatalf("only control chars: %q", got)
 	}
+	if got := apply("no_\u202eesnopser\u202c\u200b\ufeff"); got != "no_esnopser" {
+		t.Fatalf("format (bidi) chars: %q", got)
+	}
 }

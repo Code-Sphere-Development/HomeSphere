@@ -2,8 +2,10 @@ package mqtt
 
 import (
 	"context"
+	"errors"
 	paho "github.com/eclipse/paho.mqtt.golang"
 	"net"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -500,5 +502,71 @@ func TestStalledQoS1SubscriberIsDisconnected(t *testing.T) {
 			t.Fatal("stalled subscriber still connected after the write timeout")
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// closedWithin reports whether the broker closes conn within d.
+func closedWithin(conn net.Conn, d time.Duration) bool {
+	conn.SetReadDeadline(time.Now().Add(d))
+	buf := make([]byte, 16)
+	for {
+		if _, err := conn.Read(buf); err != nil {
+			var ne net.Error
+			return !(errors.As(err, &ne) && ne.Timeout())
+		}
+	}
+}
+
+func TestOversizePacketRejectedBeforeAuth(t *testing.T) {
+	b := startBroker(t, testDB(t), "")
+	conn, err := net.Dial("tcp", addr(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	// CONNECT announcing the largest remaining length MQTT allows (256 MiB).
+	if _, err := conn.Write([]byte{0x10, 0xff, 0xff, 0xff, 0x7f}); err != nil {
+		t.Fatal(err)
+	}
+	if !closedWithin(conn, 3*time.Second) {
+		t.Fatal("connection with oversize packet not closed")
+	}
+	runtime.ReadMemStats(&after)
+	if grown := after.TotalAlloc - before.TotalAlloc; grown > 32<<20 {
+		t.Fatalf("broker allocated %d MiB for an unauthenticated header", grown>>20)
+	}
+}
+
+func TestIdleUnauthenticatedConnectionClosed(t *testing.T) {
+	old := connectTimeout.Swap(int64(300 * time.Millisecond))
+	t.Cleanup(func() { connectTimeout.Store(old) })
+	b := startBroker(t, testDB(t), "")
+	conn, err := net.Dial("tcp", addr(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte{0x10}); err != nil { // half a header, then nothing
+		t.Fatal(err)
+	}
+	if !closedWithin(conn, 3*time.Second) {
+		t.Fatal("idle unauthenticated connection still open")
+	}
+}
+
+func TestAuthenticatedClientKeepsConnectionPastConnectTimeout(t *testing.T) {
+	old := connectTimeout.Swap(int64(300 * time.Millisecond))
+	t.Cleanup(func() { connectTimeout.Store(old) })
+	b := startBroker(t, testDB(t), "")
+	user, pass, revoke := b.IssueSessionAccount("zigbee", []string{"zigbee2mqtt"})
+	defer revoke()
+	conn, ok := rawConnect(t, addr(b), user, pass, "z", "", "", false, true)
+	if !ok {
+		t.Fatal("connect refused")
+	}
+	if closedWithin(conn, time.Second) {
+		t.Fatal("authenticated connection closed by the CONNECT deadline")
 	}
 }

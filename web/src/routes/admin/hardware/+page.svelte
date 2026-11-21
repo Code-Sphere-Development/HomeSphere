@@ -56,8 +56,12 @@
   const columns = [
     { key: 'name', label: t('admin.hardware.name'), sortable: true },
     { key: 'kind', label: t('admin.hardware.path'), value: (c: Coordinator) => `${t(`admin.hardware.kind_${c.kind}`)}: ${c.path}`, sortable: true, sortValue: (c: Coordinator) => c.path },
-    { key: 'adapter', label: t('admin.hardware.adapter'), sortable: true }
+    { key: 'adapter', label: t('admin.hardware.adapter'), sortable: true, value: (c: Coordinator) => c.adapter || '–' }
   ];
+
+  // The same address can be reported more than once (one host announcing
+  // several services): the key gets the position in the report.
+  const rows = $derived((report?.coordinators ?? []).map((c, i) => ({ ...c, key: `${c.kind}|${c.path}|${c.name}|${i}` })));
 
   const checks = $derived(
     report
@@ -92,7 +96,7 @@
       <p class="meta">{t('admin.hardware.none_hint')}</p>
       <p><a href="/admin/plugins/zigbee">{t('admin.hardware.use_existing')}</a></p>
     {:else}
-      <DataTable {columns} rows={report.coordinators} rowKey={(c) => `${c.path} ${c.name}`} defaultSort={{ key: 'kind', dir: 'asc' }} caption={t('admin.hardware.zigbee')} empty={t('admin.hardware.none')}>
+      <DataTable {columns} {rows} rowKey={(c) => c.key} defaultSort={{ key: 'kind', dir: 'asc' }} caption={t('admin.hardware.zigbee')} empty={t('admin.hardware.none')}>
         {#snippet actions(c)}
           {#if !c.adapter}
             <select aria-label={t('admin.hardware.adapter')} bind:value={chosen[c.path]}>

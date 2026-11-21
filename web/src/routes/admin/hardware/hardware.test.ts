@@ -37,3 +37,11 @@ test('a found stick is activated with its path and adapter', async () => {
   expect(calls[0].url).toBe('/api/v1/admin/hardware/activate-zigbee');
   expect(JSON.parse(calls[0].body)).toEqual({ path: stick.path, adapter: 'zstack' });
 });
+
+test('duplicate coordinators render (unique row keys) and an unknown adapter shows a dash', async () => {
+  const net = { path: 'tcp://192.168.1.20:6638', adapter: '', name: 'SLZB-06', kind: 'network' };
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(report([net, { ...net }])), { status: 200 })));
+  render(Page);
+  await waitFor(() => expect(screen.getAllByText('SLZB-06')).toHaveLength(2));
+  expect(screen.getAllByText('–')).toHaveLength(2);
+});

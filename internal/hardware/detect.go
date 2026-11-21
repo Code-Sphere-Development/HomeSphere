@@ -241,6 +241,20 @@ func browseMDNS(ctx context.Context, service string) ([]string, error) {
 		errc <- mdns.Query(p)
 		close(entries)
 	}()
+	return collectEntries(ctx, service, entries, errc)
+}
+
+// entryOf reports whether e is an instance of service. The mDNS client
+// hands out every answer it overhears on the multicast group, including
+// other services' instances (another host's query being answered), which
+// must not show up as coordinators or border routers.
+func entryOf(e *mdns.ServiceEntry, service string) bool {
+	return e != nil && strings.HasSuffix(strings.ToLower(e.Name), "."+strings.ToLower(service)+".local.")
+}
+
+// collectEntries gathers the IPs of the entries of service until entries
+// is closed (then returns the error from errc) or ctx is done.
+func collectEntries(ctx context.Context, service string, entries <-chan *mdns.ServiceEntry, errc <-chan error) ([]string, error) {
 	seen := map[string]bool{}
 	var ips []string
 	for {
@@ -251,6 +265,9 @@ func browseMDNS(ctx context.Context, service string) ([]string, error) {
 			if !ok {
 				sort.Strings(ips)
 				return ips, <-errc
+			}
+			if !entryOf(e, service) {
+				continue
 			}
 			for _, a := range []net.IP{e.AddrV4, e.AddrV6} {
 				if addr, ok := netip.AddrFromSlice(a); ok && !seen[addr.Unmap().String()] {

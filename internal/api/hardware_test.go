@@ -91,6 +91,9 @@ func TestActivateZigbeeErrors(t *testing.T) {
 	e.plugins.addPlugin(plugins.PluginStatus{ID: "zigbee"})
 	for _, body := range []map[string]any{
 		{"path": "/etc/passwd", "adapter": "zstack"},
+		{"path": "/dev/../etc/passwd", "adapter": "zstack"},
+		{"path": "/dev//ttyUSB0", "adapter": "zstack"},
+		{"path": "/dev/serial/by-id/../../sda", "adapter": "zstack"},
 		{"path": "/dev/ttyUSB0", "adapter": "bogus"},
 		{"path": "/dev/ttyUSB0"},
 	} {
