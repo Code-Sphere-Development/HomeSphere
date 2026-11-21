@@ -6,7 +6,9 @@ import type { Capability, Device } from '$lib/devices';
 import { locale } from '$lib/i18n';
 import type { LayoutV2 } from '$lib/layout';
 import '$lib/widgets/builtin';
+import { foreignWidgetsState, loadForeignWidgets } from '$lib/widgets/loader';
 import { getWidget } from '$lib/widgets/registry';
+import { get } from 'svelte/store';
 import { EditorDrafts } from './drafts.svelte';
 import EditMode from './EditMode.svelte';
 import { brokenReason, contentHeight, keyEdit, limitsOf, moveSection, addSection } from './ops';
@@ -228,6 +230,14 @@ test('sections can be added and reordered', () => {
   expect(moveSection(layout, id, 1)).toBe(layout); // already last
 });
 
+test('broken tiles: a foreign type is "loading" while foreign widgets load', () => {
+  const w = { id: 'w', type: 'p-sim-scene', w: 1, h: 1 };
+  expect(brokenReason(w, undefined, [], null, true)).toBe('loading');
+  expect(brokenReason({ ...w, type: 'x-pkg' }, undefined, [], null, true)).toBe('loading');
+  expect(brokenReason(w, undefined, [], null, false)).toBe('unknown_type');
+  expect(brokenReason({ ...w, type: 'nope' }, undefined, [], null, true)).toBe('unknown_type');
+});
+
 test('broken tiles: unknown type and references that no longer exist', () => {
   const a = cap('a');
   const devices = [dev(a, 'Lampe')];
@@ -344,6 +354,37 @@ test('edit mode: a broken tile is marked and can be removed', async () => {
   const remove = screen.getAllByRole('button', { name: /^„.*“ entfernen$/ });
   await fireEvent.click(remove[0]);
   await waitFor(() => expect(container.querySelector('[data-edit-tile="w1"]')).toBeNull());
+});
+
+test('edit mode: foreign widgets still loading are not broken and are saved unchanged', async () => {
+  const a = cap('a');
+  const foreign = { id: 'w2', type: 'x-late', x: 2, y: 0, w: 2, h: 1, config: { city: 'Köln' } };
+  serveDashboard({
+    phone: { layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }, foreign]), revision: 2, inherited_from: null }
+  });
+  let answer!: (r: Response) => void;
+  routes['GET /widgets'] = () => new Promise<Response>((r) => (answer = r)) as unknown as Response;
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ revision: 3 });
+  const loaded = loadForeignWidgets();
+  expect(get(foreignWidgetsState)).toBe('loading');
+
+  const { container } = renderEditor([dev(a, 'Lampe')]);
+  await screen.findByText('Widget „x-late“ wird geladen …');
+  expect(screen.queryByText('Unbekannter Widget-Typ „x-late“.')).toBeNull();
+  expect(container.querySelector('[data-edit-tile="w2"]')?.classList.contains('broken')).toBe(false);
+
+  // Saving now keeps the foreign tile as it is.
+  await fireEvent.keyDown(await tileOf(container, 'w1'), { key: 'ArrowDown' });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  const put = calls.find((c) => c.method === 'PUT')!.body as { layout: LayoutV2 };
+  expect(put.layout.sections[0].widgets.find((w) => w.id === 'w2')).toMatchObject(foreign);
+
+  // Loaded, and the type does not exist: now it is broken.
+  answer(json({ widgets: [] }));
+  await loaded;
+  expect(get(foreignWidgetsState)).toBe('done');
+  await screen.findByText('Unbekannter Widget-Typ „x-late“.');
 });
 
 test('edit mode: an inherited layout is read-only until an own layout is created', async () => {

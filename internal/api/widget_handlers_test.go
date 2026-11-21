@@ -245,9 +245,15 @@ func TestPluginWidgetsInCatalog(t *testing.T) {
 		t.Fatalf("plugin widget config: %d %s", r.status, r.raw)
 	}
 
-	// A disabled plugin's widgets leave the catalog.
+	// A disabled plugin's widgets leave the catalog, layouts and its script is no longer served.
 	_ = e.plugins.setEnabled("sim", false)
 	if c := user.do("GET", "/api/v1/widgets", nil); strings.Contains(string(c.raw), "p-sim-scene") {
 		t.Fatalf("disabled plugin listed: %s", c.raw)
+	}
+	if r := user.do("GET", "/api/v1/plugins/sim/assets/ui/scene.js", nil); r.status != 404 {
+		t.Fatalf("widget script of a disabled plugin: %d", r.status)
+	}
+	if r := admin.do("PUT", layoutPath(id, "phone"), map[string]any{"revision": 1, "layout": lay(nil)}); r.status != 400 || r.errCode() != "unknown_type" {
+		t.Fatalf("disabled plugin widget in layout: %d %s", r.status, r.raw)
 	}
 }

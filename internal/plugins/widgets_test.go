@@ -1,6 +1,9 @@
 package plugins
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -85,5 +88,36 @@ func TestPluginWidgetsDuplicateFullType(t *testing.T) {
 	got := PluginWidgets([]Manifest{ab, a})
 	if len(got) != 2 || got[0].PluginID != "a" || got[0].Type != "p-a-b-c" || got[1].Type != "p-a-b-d" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// The catalog is taken from the host when the app is built, before Start
+// discovers the plugins: it must see them afterwards (and only enabled ones).
+func TestHostWidgetCatalogIsLive(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "wid", builtin: true, extra: `  widgets:
+    - type: scene
+      title: {de: Szene, en: Scene}
+      element: wid-scene-widget
+      script: scene.js
+      sizes: {min: {w: 1, h: 1}, max: {w: 2, h: 2}}
+      binding: none
+`})
+	if err := os.WriteFile(filepath.Join(e.host.cfg.PluginDirs[0], "wid", "scene.js"), []byte("//"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat := e.host.WidgetCatalog()
+	if _, ok := cat.Lookup("p-wid-scene"); ok {
+		t.Fatal("known before Start")
+	}
+	e.start(t)
+	spec, ok := cat.Lookup("p-wid-scene")
+	if !ok || spec.MaxW != 2 || spec.Binding != "none" {
+		t.Fatalf("after Start: %+v %v", spec, ok)
+	}
+	if err := e.host.Disable(context.Background(), "wid"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cat.Lookup("p-wid-scene"); ok {
+		t.Fatal("disabled plugin's widget still known")
 	}
 }

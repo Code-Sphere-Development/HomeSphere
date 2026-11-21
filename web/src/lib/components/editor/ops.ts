@@ -116,7 +116,8 @@ export function defaultSize(spec: WidgetSpec, ff: FormFactor, cols: number): { w
 }
 
 /** Why a tile cannot be shown: its type is not registered, or what it refers to does not exist (any more). */
-export type Broken = 'unknown_type' | 'unknown_ref';
+/** Why a tile cannot be shown; 'loading': a foreign widget type whose script is still loading (not broken). */
+export type Broken = 'unknown_type' | 'unknown_ref' | 'loading';
 
 /**
  * Whether a widget is broken (Review Focus 3): an unknown type, a missing
@@ -124,9 +125,14 @@ export type Broken = 'unknown_type' | 'unknown_ref';
  * `areaIds` null: areas are not known (not checked).
  */
 export function brokenReason(
-  w: WidgetV2, spec: WidgetSpec | undefined, devices: Device[], areaIds: Set<string> | null
+  w: WidgetV2,
+  spec: WidgetSpec | undefined,
+  devices: Device[],
+  areaIds: Set<string> | null,
+  /** Foreign widgets (p-…, x-…) are still being loaded: their types are not known yet. */
+  foreignLoading = false
 ): Broken | null {
-  if (!spec) return 'unknown_type';
+  if (!spec) return foreignLoading && /^[px]-/.test(w.type) ? 'loading' : 'unknown_type';
   const needs =
     spec.binding === 'capability'
       ? !!w.capability_id

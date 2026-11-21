@@ -3,6 +3,7 @@ package plugins
 import (
 	"log/slog"
 	"sort"
+	"strings"
 
 	"smarthome/internal/dashboards"
 )
@@ -46,15 +47,30 @@ func WidgetCatalog(mans []Manifest) dashboards.SpecMap {
 	return out
 }
 
-// WidgetCatalog returns the widget types of the discovered plugins
-// (enabled or not: a disabled plugin's widgets stay valid in layouts).
-// The set of plugins is fixed when the host is created.
-func (h *Host) WidgetCatalog() dashboards.SpecMap {
+// WidgetCatalog returns the widget types of the enabled plugins as a live
+// catalog: every lookup reads the host's current plugins, so it works when
+// obtained before Start (which discovers the plugins) and follows Enable
+// and Disable.
+func (h *Host) WidgetCatalog() dashboards.WidgetCatalog { return hostWidgetCatalog{h} }
+
+type hostWidgetCatalog struct{ h *Host }
+
+func (c hostWidgetCatalog) Lookup(t string) (dashboards.WidgetSpec, bool) {
+	if !strings.HasPrefix(t, "p-") {
+		return dashboards.WidgetSpec{}, false
+	}
+	return WidgetCatalog(c.h.enabledManifests()).Lookup(t)
+}
+
+// enabledManifests returns the manifests of the enabled plugins.
+func (h *Host) enabledManifests() []Manifest {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	mans := make([]Manifest, 0, len(h.plugins))
 	for _, p := range h.plugins {
-		mans = append(mans, p.man)
+		if p.enabled {
+			mans = append(mans, p.man)
+		}
 	}
-	h.mu.Unlock()
-	return WidgetCatalog(mans)
+	return mans
 }

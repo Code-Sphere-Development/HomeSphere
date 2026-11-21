@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -230,8 +231,8 @@ func (s *server) pluginAction(w http.ResponseWriter, r *http.Request) {
 }
 
 // pluginAsset serves a plugin UI file to users who may see at least one
-// of the plugin's pages, and the plugin's widget scripts to everyone (a
-// widget may sit on any dashboard). Files that are not scripts are
+// of the plugin's pages, and the widget scripts of an enabled plugin to
+// everyone (a widget may sit on any dashboard). Files that are not scripts are
 // sandboxed.
 func (s *server) pluginAsset(w http.ResponseWriter, r *http.Request) {
 	man, rights, ok := s.pluginFor(w, r)
@@ -239,7 +240,7 @@ func (s *server) pluginAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	file := chi.URLParam(r, "*")
-	visible := plugins.IsWidgetScript(man, file)
+	visible := plugins.IsWidgetScript(man, file) && s.pluginEnabled(r.Context(), man.ID)
 	for _, p := range man.UI.Pages {
 		visible = visible || rights.allows(p.Min)
 	}
@@ -391,4 +392,14 @@ func (s *server) adminPutPluginConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAdmin(r, "plugin.config", "plugin", id, "", nil)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// pluginEnabled reports whether the plugin is enabled.
+func (s *server) pluginEnabled(ctx context.Context, id string) bool {
+	for _, p := range s.deps.Plugins.List(ctx) {
+		if p.ID == id {
+			return p.Enabled
+		}
+	}
+	return false
 }

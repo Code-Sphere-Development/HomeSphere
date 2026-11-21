@@ -1139,7 +1139,8 @@
     "broken": {
       "unknown_type": "Unknown widget type “{type}”.",
       "unknown_ref": "The linked device, capability or area no longer exists.",
-      "hint": "This tile cannot be shown. Remove it before saving."
+      "hint": "This tile cannot be shown. Remove it before saving.",
+      "loading": "Loading widget “{type}” …"
     },
     "palette": {
       "title": "Add widget",

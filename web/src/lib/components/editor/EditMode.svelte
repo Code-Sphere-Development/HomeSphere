@@ -13,6 +13,7 @@
   import { createCapabilityWatcher } from '$lib/live';
   import '$lib/widgets/builtin';
   import { boundCapabilities } from '$lib/widgets/host';
+  import { foreignWidgetsState } from '$lib/widgets/loader';
   import { getWidget, listWidgets, widgetRevision } from '$lib/widgets/registry';
   import ConfirmHost from '../admin/ConfirmHost.svelte';
   import Icon from '../Icon.svelte';
@@ -121,7 +122,7 @@
   function describe(w: WidgetV2): Info {
     const entry = getWidget(w.type);
     const bound = boundCapabilities(w, devices);
-    const broken = brokenReason(w, entry?.spec, devices, areaIds);
+    const broken = brokenReason(w, entry?.spec, devices, areaIds, $foreignWidgetsState === 'loading');
     const typeTitle = entry?.spec.title[$locale] ?? w.type;
     let target = '';
     if (w.capability_id) {
