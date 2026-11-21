@@ -301,12 +301,22 @@
       "many_failed_logins": "viele fehlgeschlagene Anmeldungen",
       "backup_failed": "Sicherung fehlgeschlagen",
       "backup_target_failed": "Sicherungsziel fehlgeschlagen",
-      "secrets_unreadable": "Geheimnisse nicht lesbar"
+      "secrets_unreadable": "Geheimnisse nicht lesbar",
+      "mass_outage": "Massenausfall"
     },
     "problem_count": "{count} Meldungen",
     "checked_at": "geprüft {time}",
     "since": "seit {time}",
-    "no_problems": "Keine Probleme."
+    "no_problems": "Keine Probleme.",
+    "mass_outage": "Massenausfall bei {plugin}: {unavailable} von {total} Geräten nicht verfügbar",
+    "reasons": {
+      "no_response": "Gerät antwortet nicht",
+      "left_network": "Gerät hat das Netz verlassen",
+      "battery_empty": "Batterie leer",
+      "coordinator_offline": "Koordinator nicht erreichbar",
+      "bridge_offline": "Bridge nicht erreichbar",
+      "interview_failed": "Einrichtung fehlgeschlagen"
+    }
   },
   "plugins": {
     "not_found_title": "Seite nicht gefunden",
@@ -780,7 +790,8 @@
       "daily": "Verlauf je Tag",
       "day": "Tag",
       "available": "Erreichbar",
-      "problems": "Meldungen"
+      "problems": "Meldungen",
+      "detail": "Details"
     },
     "backup": {
       "title": "Sicherung",

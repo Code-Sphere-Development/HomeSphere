@@ -22,6 +22,9 @@ const (
 	KindPluginIsolationDisabled = "plugin_isolation_disabled"
 	KindInsecureExternalAccess  = "insecure_external_access"
 	KindManyFailedLogins        = "many_failed_logins"
+	// KindMassOutage: many of a plugin's devices went unavailable at once
+	// (see OutageDetector).
+	KindMassOutage = "mass_outage"
 	// Raised by the backup package (Config.Extra).
 	KindBackupFailed       = "backup_failed"
 	KindBackupTargetFailed = "backup_target_failed"

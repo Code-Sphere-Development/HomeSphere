@@ -301,12 +301,22 @@
       "many_failed_logins": "many failed logins",
       "backup_failed": "backup failed",
       "backup_target_failed": "backup target failed",
-      "secrets_unreadable": "secrets unreadable"
+      "secrets_unreadable": "secrets unreadable",
+      "mass_outage": "mass outage"
     },
     "problem_count": "{count} reports",
     "checked_at": "checked {time}",
     "since": "since {time}",
-    "no_problems": "No problems."
+    "no_problems": "No problems.",
+    "mass_outage": "Mass outage at {plugin}: {unavailable} of {total} devices unavailable",
+    "reasons": {
+      "no_response": "Device does not respond",
+      "left_network": "Device left the network",
+      "battery_empty": "Battery empty",
+      "coordinator_offline": "Coordinator unreachable",
+      "bridge_offline": "Bridge unreachable",
+      "interview_failed": "Setup failed"
+    }
   },
   "plugins": {
     "not_found_title": "Page not found",
@@ -780,7 +790,8 @@
       "daily": "Daily history",
       "day": "Day",
       "available": "Available",
-      "problems": "Problems"
+      "problems": "Problems",
+      "detail": "Details"
     },
     "backup": {
       "title": "Backup",
