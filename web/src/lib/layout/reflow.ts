@@ -8,7 +8,8 @@ const reading = (a: WidgetV2, b: WidgetV2) => a.y! - b.y! || a.x! - b.x!;
  * Moves a layout to another grid width: x and w scale by toCols/fromCols, w is
  * clamped to [1, toCols], then every widget is placed again in reading order
  * (top to bottom, left to right; unpositioned ones keep their list order at
- * the end). The result fits the grid and has no overlap. Also used for an
+ * the end) with a cursor, so the reading order is kept. The result fits the
+ * grid and has no overlap. Also used for an
  * inherited layout (`inherited_from`): fromCols = columns of the source form
  * factor, toCols = columns of the current one.
  */
@@ -29,7 +30,33 @@ export function reflow(l: LayoutV2, fromCols: number, toCols: number): LayoutV2 
     });
     return { ...s, widgets };
   });
-  return place({ ...l, sections }, toCols);
+  return { ...l, sections: sections.map((s) => flowSection(s, toCols)) };
+}
+
+/**
+ * Places the widgets one after the other: each starts at or after the cell of
+ * its predecessor (no back-filling into earlier gaps), so reading order holds.
+ */
+function flowSection(s: SectionV2, cols: number): SectionV2 {
+  const occ = new Set<number>();
+  const free = (x: number, y: number, w: number, h: number) => {
+    for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) if (occ.has((y + dy) * cols + x + dx)) return false;
+    return true;
+  };
+  let cy = 0;
+  let cx = 0;
+  const widgets = s.widgets.map((w) => {
+    for (let y = cy; ; y++) {
+      for (let x = y === cy ? cx : 0; x + w.w <= cols; x++) {
+        if (!free(x, y, w.w, w.h)) continue;
+        for (let dy = 0; dy < w.h; dy++) for (let dx = 0; dx < w.w; dx++) occ.add((y + dy) * cols + x + dx);
+        cy = y;
+        cx = x;
+        return { ...w, x, y };
+      }
+    }
+  });
+  return { ...s, widgets };
 }
 
 /**
@@ -41,8 +68,8 @@ export function compact(l: LayoutV2, cols: number): LayoutV2 {
     const placed: WidgetV2[] = [];
     const moved = new Map<string, number>();
     for (const w of s.widgets.filter((w) => w.x !== undefined).sort(reading)) {
-      let y = 0;
-      while (y < w.y! && placed.some((p) => intersects({ ...w, y }, p))) y++;
+      let y = w.y!;
+      while (y > 0 && !placed.some((p) => intersects({ ...w, y: y - 1 }, p))) y--;
       placed.push({ ...w, y });
       moved.set(w.id, y);
     }
