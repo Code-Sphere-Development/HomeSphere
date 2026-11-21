@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -62,11 +63,12 @@ func (s *server) cameraStream(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 	case errors.Is(err, stream.ErrUnavailable):
-		slog.Warn("api: camera stream unavailable", "capability_id", capID, "err", err)
+		// The error is not logged: it may concern the source URL.
+		slog.Warn("api: camera stream unavailable", "capability_id", capID, "reason", "go2rtc_unavailable")
 		writeError(w, http.StatusServiceUnavailable, CodeStreamUnavailable, "live video is not available")
 		return
 	case errors.Is(err, stream.ErrInvalidSource):
-		slog.Warn("api: camera stream source unusable", "capability_id", capID, "err", err)
+		slog.Warn("api: camera stream source unusable", "capability_id", capID, "reason", "invalid_source")
 		writeError(w, http.StatusBadGateway, CodeInvalidUpstream, "the plugin returned no usable stream")
 		return
 	case errors.Is(err, devices.ErrNotFound):
@@ -79,18 +81,19 @@ func (s *server) cameraStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer sess.Close()
-	name := ""
-	if c, err := s.deps.Devices.GetCapability(ctx, capID); err == nil {
-		name = c.Name
-	}
-	s.record(ctx, audit.CameraStreamEntry(a.auditActor(), capID, name))
-
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true, // originCheck allowed the Origin (own host or allowed_origins)
 	})
 	if err != nil {
 		return // Accept has answered
 	}
+	// Audited once the viewer is connected.
+	actx := context.WithoutCancel(ctx)
+	name := ""
+	if c, err := s.deps.Devices.GetCapability(actx, capID); err == nil {
+		name = c.Name
+	}
+	s.record(actx, audit.CameraStreamEntry(a.auditActor(), capID, name))
 	pctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
 	sc := &streamConn{cancel: cancel}
@@ -104,10 +107,15 @@ func (s *server) cameraStream(w http.ResponseWriter, r *http.Request) {
 		cookie = ""
 		bearer, _ = bearerToken(r)
 	}
-	go s.watchAccess(pctx, sc, a.actor, capID, cookie, bearer)
+	var watcher sync.WaitGroup
+	watcher.Go(func() { s.watchAccess(pctx, sc, a.actor, capID, cookie, bearer) })
 	if err := sess.Proxy(pctx, conn); err != nil {
 		slog.Debug("api: camera stream ended", "capability_id", capID, "err", err)
 	}
+	// The access watcher uses the store: it ends before the hub lets
+	// shutdown go on (deferred remove).
+	cancel(nil)
+	watcher.Wait()
 }
 
 // canWatch answers the request and returns false unless the request's

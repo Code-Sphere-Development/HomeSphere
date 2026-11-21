@@ -130,6 +130,9 @@ type Manager struct {
 	lastErr   string
 	failures  int       // unexpected exits in a row
 	notBefore time.Time // no start before (backoff)
+	// afterReady, if set (tests), runs between a successful start and
+	// registering the process.
+	afterReady func(*process)
 }
 
 // stream is one temporary go2rtc stream, shared by the viewers of a camera.
@@ -347,7 +350,13 @@ func (m *Manager) call(ctx context.Context, ep Endpoint, method string, q url.Va
 	req.SetBasicAuth(ep.Username, ep.Password)
 	resp, err := m.client.Do(req)
 	if err != nil {
-		return err
+		// *url.Error names the request URL, whose query holds the source
+		// (it may carry credentials): keep only the cause.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("go2rtc %s /api/streams: %s", method, maskSecrets(err.Error()))
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
@@ -387,14 +396,26 @@ func (m *Manager) endpoint(ctx context.Context) (Endpoint, error) {
 		m.mu.Lock()
 		m.recordExitLocked(err.Error())
 		m.mu.Unlock()
-		slog.Error("stream: go2rtc did not start", "err", err)
+		slog.Error("stream: go2rtc did not start", "err", maskSecrets(err.Error()))
 		return Endpoint{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	if m.afterReady != nil {
+		m.afterReady(p)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
 		m.stopProcess(p)
 		return Endpoint{}, ErrUnavailable
+	}
+	// Exited between the readiness check and now: wait did not count it
+	// (it was not registered yet), so it is a failed start.
+	select {
+	case <-p.done:
+		m.recordExitLocked("go2rtc exited right after start")
+		slog.Error("stream: go2rtc exited right after start")
+		return Endpoint{}, fmt.Errorf("%w: go2rtc exited right after start", ErrUnavailable)
+	default:
 	}
 	m.proc = p
 	return p.ep, nil
@@ -513,14 +534,14 @@ func (m *Manager) wait(p *process) {
 		m.failures = 0
 	}
 	m.recordExitLocked(msg)
-	slog.Error("stream: go2rtc exited unexpectedly", "err", msg, "restart_after", m.notBefore.Sub(m.cfg.Now()).Round(time.Second))
+	slog.Error("stream: go2rtc exited unexpectedly", "err", maskSecrets(msg), "restart_after", m.notBefore.Sub(m.cfg.Now()).Round(time.Second))
 }
 
 // recordExitLocked counts a failed start or unexpected exit.
 func (m *Manager) recordExitLocked(msg string) {
 	now := m.cfg.Now()
 	m.exits = append(m.exits, now)
-	m.lastErr = msg
+	m.lastErr = maskSecrets(msg)
 	m.failures++
 	backoff := minBackoff << min(m.failures-1, 10)
 	m.notBefore = now.Add(min(backoff, maxBackoff))
@@ -644,23 +665,58 @@ func buildConfig(apiPort, webrtcPort int, user, pass string) ([]byte, error) {
 // information and query strings.
 var secretInLog = regexp.MustCompile(`(://)[^/\s@]*@|\?[^\s"']*`)
 
-// forwardLog passes go2rtc's output to the core log, line by line, with
-// credentials and query strings of URLs masked.
-func forwardLog(r io.Reader) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 4096), 64<<10)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
+// cutUserinfo matches a URL scheme at the end of a truncated line.
+var cutUserinfo = regexp.MustCompile(`://[^/\s@]*$`)
+
+// maxLogLine bounds a forwarded go2rtc log line; the rest is dropped.
+const maxLogLine = 4 << 10
+
+// maskSecrets masks user information and query strings of URLs in s.
+func maskSecrets(s string) string {
+	return secretInLog.ReplaceAllStringFunc(s, func(m string) string {
+		if strings.HasPrefix(m, "://") {
+			return "://***@"
 		}
-		line = secretInLog.ReplaceAllStringFunc(line, func(s string) string {
-			if strings.HasPrefix(s, "://") {
-				return "://***@"
+		return "?***"
+	})
+}
+
+// forwardLog passes go2rtc's output to the core log, line by line
+// (truncated to maxLogLine), with credentials and query strings of URLs
+// masked. It reads r until EOF or an error, so go2rtc never blocks on its
+// output.
+func forwardLog(r io.Reader) {
+	br := bufio.NewReaderSize(r, maxLogLine)
+	var line []byte
+	truncated := false
+	emit := func() {
+		if l := strings.TrimSpace(string(line)); l != "" {
+			if truncated {
+				// A URL cut inside its user information has no "@" left.
+				l = cutUserinfo.ReplaceAllString(l, "://***") + " …"
 			}
-			return "?***"
-		})
-		slog.Info("go2rtc: " + line)
+			slog.Info("go2rtc: " + maskSecrets(l))
+		}
+		line, truncated = line[:0], false
+	}
+	for {
+		chunk, isPrefix, err := br.ReadLine()
+		if err != nil {
+			emit()
+			_, _ = io.Copy(io.Discard, r)
+			return
+		}
+		if room := maxLogLine - len(line); room > 0 {
+			line = append(line, chunk[:min(len(chunk), room)]...)
+			if len(chunk) > room {
+				truncated = true
+			}
+		} else if len(chunk) > 0 {
+			truncated = true
+		}
+		if !isPrefix {
+			emit()
+		}
 	}
 }
 

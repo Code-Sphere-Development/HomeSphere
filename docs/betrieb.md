@@ -353,7 +353,8 @@ erneuert, solange die Kachel sichtbar ist.
   `127.0.0.1` aus, denn Plugins teilen sich das Loopback-Netz), nur `/api/streams` und `/api/ws` erreichbar (keine
   Oberfläche), kein RTSP-Server, keine STUN-Server. Nach außen ist go2rtc nie erreichbar; der Browser spricht nur mit dem
   Kern (WebSocket, MSE bzw. MJPEG), Stream-Adressen mit Zugangsdaten verlassen den Kern nicht. go2rtc schreibt ins
-  Kern-Log (`go2rtc: …`, Zugangsdaten und Query-Strings in Adressen maskiert).
+  Kern-Log (`go2rtc: …`, Zugangsdaten und Query-Strings in Adressen maskiert); Tokens, die eine Kamera im Pfad der
+  Adresse trägt (z. B. `/live/<token>/stream`), können dort aber im Klartext erscheinen.
 - Je Betrachter prüft der Kern das Recht `sehen` auf die Kamera (wie beim Standbild) und während des Zuschauens alle 5 s
   erneut; jeder Start steht im Audit-Protokoll (`camera.stream`). Mehrere Betrachter einer Kamera teilen sich einen
   go2rtc-Stream; er wird 30 s nach dem letzten Betrachter entfernt.

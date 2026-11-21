@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -303,5 +304,81 @@ func TestCameraStreamClosedOnShutdown(t *testing.T) {
 			t.Fatalf("close: %v", err)
 		}
 		break
+	}
+}
+
+type secretSource struct{ src plugins.StreamSource }
+
+func (s secretSource) StreamSource(context.Context, string) (plugins.StreamSource, error) {
+	return s.src, nil
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// TestCameraStreamFailuresLogNoSource: refused streams are logged with the
+// capability and a reason, never with the source URL.
+func TestCameraStreamFailuresLogNoSource(t *testing.T) {
+	var buf syncBuf
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(old)
+	secret := "rtsp://admin:hunter2@cam/live?token=abc123"
+	gone := go2rtctest.New().Start()
+	gone.Close()
+	for name, tc := range map[string]struct {
+		src  plugins.StreamSource
+		want int
+	}{
+		"go2rtc unreachable": {plugins.StreamSource{URL: secret, Kind: plugins.StreamRTSP}, http.StatusServiceUnavailable},
+		"source too long":    {plugins.StreamSource{URL: secret + strings.Repeat("a", stream.MaxSourceURL), Kind: plugins.StreamRTSP}, http.StatusBadGateway},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := stream.New(stream.Config{Sources: secretSource{tc.src}, Endpoint: &stream.Endpoint{BaseURL: gone.URL, Username: "u", Password: "p"}})
+			t.Cleanup(m.Close)
+			e := newEnv(t, func(d *Deps) { d.Streams = m })
+			anna, uid := e.signedIn("anna", false)
+			camDev, caps := e.simDevice("cam", capOf("cam.c", "camera", devices.CapCamera))
+			e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: camDev, Level: policy.LevelView})
+			if _, status := anna.dialStream(caps["cam.c"]); status != tc.want {
+				t.Fatalf("status %d", status)
+			}
+			out := buf.String()
+			if !strings.Contains(out, caps["cam.c"]) {
+				t.Fatalf("capability not logged: %s", out)
+			}
+			for _, bad := range []string{"hunter2", "abc123", "cam/live"} {
+				if strings.Contains(out, bad) {
+					t.Fatalf("log leaks %q: %s", bad, out)
+				}
+			}
+		})
+	}
+}
+
+// TestCameraStreamAuditedOnlyWhenConnected: a failed WebSocket handshake
+// after the stream was opened is not audited.
+func TestCameraStreamAuditedOnlyWhenConnected(t *testing.T) {
+	e := newStreamEnv(t)
+	anna, uid := e.signedIn("anna", false)
+	camDev, caps := e.simDevice("cam", capOf("cam.c", "camera", devices.CapCamera))
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: camDev, Level: policy.LevelView})
+	r := anna.do("GET", "/api/v1/capabilities/"+caps["cam.c"]+"/stream", nil, "Origin", e.srv.URL,
+		"Connection", "Upgrade", "Upgrade", "websocket", "Sec-WebSocket-Version", "12", "Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	if r.status == http.StatusSwitchingProtocols {
+		t.Fatalf("handshake accepted: %d", r.status)
+	}
+	if e.src.count() != 1 {
+		t.Fatalf("stream not opened (%d): the test does not reach Accept", e.src.count())
+	}
+	for _, en := range e.auditEntries() {
+		if en.Action == audit.ActionCameraStream {
+			t.Fatalf("audited without connection: %+v", en)
+		}
 	}
 }

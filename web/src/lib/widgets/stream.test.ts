@@ -123,6 +123,9 @@ test('MSE: asks with the codecs, plays the announced type into the video, report
   ws.binary([3]);
   await new Promise((r) => setTimeout(r, 0));
   expect(FakeMS.last.sb!.appended).toEqual([[1, 2], [3]]);
+  // Bytes alone are not live: only when the video shows a frame.
+  expect(h.status).toBe('connecting');
+  video.dispatchEvent(new Event('loadeddata'));
   expect(h.status).toBe('video');
   expect(seen).toEqual(['video']);
   h.close();
@@ -179,4 +182,20 @@ test('close before anything arrived ends the socket quietly', () => {
   expect(FakeWS.last.close).toHaveBeenCalled();
   FakeWS.last.onclose?.();
   expect(seen).toEqual(['closed']);
+});
+
+test('the init segment is never dropped while segments pile up before sourceopen', async () => {
+  const h = openStream('ws://x', env());
+  const { video, image } = elements();
+  h.attach(video, image);
+  const ws = FakeWS.last;
+  ws.open();
+  ws.text({ type: 'mse', value: 'video/mp4; codecs="avc1.640029"' });
+  for (let i = 0; i < 100; i++) ws.binary([i]);
+  FakeMS.last.dispatchEvent(new Event('sourceopen'));
+  await new Promise((r) => setTimeout(r, 0));
+  const appended = FakeMS.last.sb!.appended;
+  expect(appended[0]).toEqual([0]); // the init segment
+  expect(appended[1]).toEqual([41]); // then the newest 59
+  expect(appended).toHaveLength(60);
 });

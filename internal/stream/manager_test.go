@@ -563,3 +563,88 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	defer l.mu.Unlock()
 	return l.w.Write(p)
 }
+
+// TestLogForwardingSurvivesLongLines: a line longer than any buffer is
+// truncated (secrets cut inside it stay masked), the next lines are still
+// forwarded, and go2rtc's writes never block.
+func TestLogForwardingSurvivesLongLines(t *testing.T) {
+	var buf strings.Builder
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&lockedWriter{w: &buf}, nil)))
+	defer slog.SetDefault(old)
+	r, w := io.Pipe()
+	done := make(chan struct{})
+	go func() { forwardLog(r); close(done) }()
+	long := strings.Repeat("x", maxLogLine-10) + " rtsp://admin:hunter2secretsecret@cam/" + strings.Repeat("y", 70<<10)
+	writes := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(w, long+"\nafter the long line\n"+strings.Repeat("z", 100<<10)+"\n")
+		_ = w.Close()
+		writes <- err
+	}()
+	select {
+	case err := <-writes:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("writer blocked")
+	}
+	<-done
+	out := buf.String()
+	if !strings.Contains(out, "after the long line") || strings.Contains(out, "hunter2") || strings.Contains(out, strings.Repeat("y", maxLogLine)) {
+		t.Fatalf("log (%d bytes) wrong: %.300s", len(out), out)
+	}
+}
+
+// TestRegistrationErrorHidesSource: a failing registration does not carry
+// the source URL (credentials, tokens) in its error.
+func TestRegistrationErrorHidesSource(t *testing.T) {
+	d := go2rtctest.New()
+	srv := d.Start()
+	srv.Close() // go2rtc unreachable
+	src := &fakeSource{answers: []plugins.StreamSource{{URL: "rtsp://admin:hunter2@cam/live?token=abc123", Kind: plugins.StreamRTSP}}}
+	m := New(Config{Sources: src, Endpoint: &Endpoint{BaseURL: srv.URL, Username: "u", Password: "p"}})
+	defer m.Close()
+	_, err := m.Open(context.Background(), "cam1", "anna")
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("got %v", err)
+	}
+	for _, bad := range []string{"hunter2", "abc123", "admin", "cam/live", "src="} {
+		if strings.Contains(err.Error(), bad) {
+			t.Fatalf("error leaks %q: %v", bad, err)
+		}
+	}
+	if maskSecrets("x rtsp://a:b@h/p?t=1") != "x rtsp://***@h/p?***" {
+		t.Fatal(maskSecrets("x rtsp://a:b@h/p?t=1"))
+	}
+}
+
+// TestStartRaceDeadProcessNotKept: go2rtc dying between the readiness
+// check and its registration is a failed start, not a stored dead process.
+func TestStartRaceDeadProcessNotKept(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := script(t, envFake+`=1 exec "`+exe+`" "$@"`)
+	src := &fakeSource{answers: []plugins.StreamSource{mjpegSource()}}
+	m := New(Config{Sources: src, Binary: bin})
+	defer m.Close()
+	m.afterReady = func(p *process) {
+		_ = p.cmd.Process.Kill()
+		<-p.done
+	}
+	if _, err := m.Open(context.Background(), "cam1", "anna"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("got %v", err)
+	}
+	m.mu.Lock()
+	proc, exits := m.proc, len(m.exits)
+	m.mu.Unlock()
+	if proc != nil || exits != 1 {
+		t.Fatalf("proc %v, exits %d", proc, exits)
+	}
+	if src.count() != 0 {
+		t.Fatal("plugin asked")
+	}
+}
