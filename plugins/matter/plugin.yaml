@@ -1,0 +1,25 @@
+id: matter
+name: {de: Matter, en: Matter}
+version: 0.1.0
+protocol: 1
+runtime: node
+executable: dist/main.js   # built by `make matter` (plugins-src/matter, bundled with matter.js)
+config_schema: schema.json
+builtin: true
+translations: i18n
+ui:
+  pages:   # admin-only; the core serves the script only to users who may see the page
+    - id: matter
+      title: {de: Matter, en: Matter}
+      icon: "mdi:home-automation"
+      element: matter-page
+      script: ui/matter-page.js
+      min: admin
+  actions:   # all admin-only: they pair, share and remove devices or reveal them
+    - {id: commission, min: admin}
+    - {id: commission_status, min: admin}
+    - {id: decommission, min: admin}
+    - {id: open_commissioning_window, min: admin}
+    - {id: list_nodes, min: admin}
+    - {id: interview, min: admin}
+    - {id: takeover_candidates, min: admin}

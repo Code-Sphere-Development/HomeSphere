@@ -1,0 +1,212 @@
+// Bridge between the controller and the core: reports devices, states and
+// button events, and runs commands. Listens to the controller's callbacks
+// (ControllerListener) and works on plain snapshots, so it is testable with
+// a fake controller.
+import { ErrUnavailable, PluginError, ReasonNoResponse, TypeEvent, type Device } from "@smarthome/plugin-sdk";
+import type { Controller, ControllerListener } from "./controller.js";
+import type { SwitchEvent } from "./events.js";
+import { SwitchEventTranslator } from "./events.js";
+import { capabilityState, capId, mapNode, parseCapId, planCommand, type Binding, type CommandMemo } from "./mapping.js";
+
+/** The part of the SDK client the bridge uses. */
+export interface Reporter {
+  upsertDevice(d: Device): Promise<void>;
+  removeDevice(extId: string): Promise<void>;
+  stateWithReason(extCapId: string, avail: "available" | "unavailable" | "unknown", reason: string, reported?: object): Promise<void>;
+  log(level: "debug" | "info" | "warn" | "error", msg: string): void;
+}
+
+/** Where the last reported event numbers are kept (storage.ts StateStore). */
+export interface EventStore {
+  lastEvent(capId: string): bigint;
+  setLastEvent(capId: string, n: bigint): Promise<void>;
+  forgetNode(nodeId: string): Promise<void>;
+}
+
+interface NodeEntry {
+  name: string;
+  serial: string;
+  bindings: Binding[];
+  deviceJson: string;
+  memo: Map<string, CommandMemo>;
+  translators: Map<string, SwitchEventTranslator>;
+}
+
+/** Delays for coalescing bursts of matter.js change notifications. */
+const structureDelayMs = 150;
+const stateDelayMs = 30;
+
+export class Bridge implements ControllerListener {
+  private ctrl: Controller | undefined;
+  private readonly nodes = new Map<string, NodeEntry>();
+  private readonly structureTimers = new Map<string, NodeJS.Timeout>();
+  private readonly stateTimers = new Map<string, NodeJS.Timeout>();
+  private readonly dirtyEndpoints = new Map<string, Set<number>>();
+  private readonly connected = new Map<string, boolean>();
+  private closed = false;
+
+  constructor(
+    private readonly client: Reporter,
+    private readonly store: EventStore,
+  ) {}
+
+  /** Starts reporting for a running controller: every known node is synced. */
+  attach(ctrl: Controller): void {
+    this.ctrl = ctrl;
+    for (const id of ctrl.nodeIds()) this.syncNode(id);
+  }
+
+  /** Stops all timers; nothing is reported afterwards. */
+  close(): void {
+    this.closed = true;
+    for (const t of [...this.structureTimers.values(), ...this.stateTimers.values()]) clearTimeout(t);
+    this.structureTimers.clear();
+    this.stateTimers.clear();
+  }
+
+  /** Name and serial of a reported node (actions use them), undefined before its first sync. */
+  nodeInfo(nodeId: string): { name: string; serial: string } | undefined {
+    const n = this.nodes.get(nodeId);
+    return n ? { name: n.name, serial: n.serial } : undefined;
+  }
+
+  // --- controller callbacks ------------------------------------------------
+
+  structureChanged(nodeId: string): void {
+    this.schedule(this.structureTimers, nodeId, structureDelayMs, () => this.syncNode(nodeId));
+  }
+
+  attributesChanged(nodeId: string, endpoint: number): void {
+    if (!this.nodes.has(nodeId)) {
+      this.structureChanged(nodeId);
+      return;
+    }
+    let set = this.dirtyEndpoints.get(nodeId);
+    if (!set) this.dirtyEndpoints.set(nodeId, (set = new Set()));
+    set.add(endpoint);
+    this.schedule(this.stateTimers, nodeId, stateDelayMs, () => {
+      const eps = this.dirtyEndpoints.get(nodeId);
+      this.dirtyEndpoints.delete(nodeId);
+      this.reportStates(nodeId, eps);
+    });
+  }
+
+  switchEvent(nodeId: string, endpoint: number, event: SwitchEvent): void {
+    // Events of a node that was never reported (e.g. buffered presses read
+    // while commissioning) are not reported.
+    const n = this.nodes.get(nodeId);
+    if (!n || this.closed) return;
+    const id = capId(nodeId, endpoint, "button");
+    if (!n.bindings.some((b) => b.capId === id)) return;
+    const t = n.translators.get(id);
+    if (!t) return;
+    const out = t.translate(event);
+    if (!out) return;
+    this.store.setLastEvent(id, t.lastNumber).catch((e: unknown) => this.client.log("warn", `saving event number: ${String(e)}`));
+    this.send(id, "available", out);
+  }
+
+  connectionChanged(nodeId: string, connected: boolean): void {
+    if (this.connected.get(nodeId) === true && !connected) this.client.log("info", `node ${nodeId}: subscription lost, reconnecting`);
+    this.connected.set(nodeId, connected);
+    if (this.nodes.has(nodeId)) this.reportStates(nodeId);
+    else this.structureChanged(nodeId);
+  }
+
+  nodeRemoved(nodeId: string): void {
+    const had = this.nodes.delete(nodeId);
+    this.connected.delete(nodeId);
+    for (const timers of [this.structureTimers, this.stateTimers]) {
+      clearTimeout(timers.get(nodeId));
+      timers.delete(nodeId);
+    }
+    this.store.forgetNode(nodeId).catch(() => {});
+    if (had && !this.closed) this.client.removeDevice(nodeId).catch((e: unknown) => this.client.log("warn", `removing device ${nodeId}: ${String(e)}`));
+  }
+
+  // --- reporting -----------------------------------------------------------
+
+  private schedule(timers: Map<string, NodeJS.Timeout>, nodeId: string, ms: number, f: () => void): void {
+    if (this.closed || timers.has(nodeId)) return;
+    timers.set(
+      nodeId,
+      setTimeout(() => {
+        timers.delete(nodeId);
+        if (!this.closed) f();
+      }, ms),
+    );
+  }
+
+  /** Maps the node again, reports the device if it changed and all its states. */
+  syncNode(nodeId: string): void {
+    const snap = this.ctrl?.snapshot(nodeId);
+    if (!snap || this.closed) return; // not seeded yet; seeded triggers another sync
+    const prev = this.nodes.get(nodeId);
+    const { device, bindings } = mapNode(snap);
+    const json = JSON.stringify(device);
+    const entry: NodeEntry = prev ?? { name: "", serial: "", bindings: [], deviceJson: "", memo: new Map(), translators: new Map() };
+    entry.name = device.name;
+    entry.serial = String(snap.basic.serialNumber ?? "").trim();
+    entry.bindings = bindings;
+    for (const b of bindings) {
+      if (b.type !== TypeEvent) continue;
+      const ep = snap.endpoints.find((e) => e.number === b.endpoint);
+      const f = (ep?.clusters.switch?.featureMap ?? {}) as Record<string, unknown>;
+      const multi = Boolean(f.momentarySwitchMultiPress);
+      const t = entry.translators.get(b.capId);
+      if (t) t.setMultiPress(multi);
+      else entry.translators.set(b.capId, new SwitchEventTranslator(multi, this.store.lastEvent(b.capId)));
+    }
+    this.nodes.set(nodeId, entry);
+    if (json !== entry.deviceJson) {
+      entry.deviceJson = json;
+      this.client.upsertDevice(device).catch((e: unknown) => this.client.log("warn", `reporting device ${nodeId}: ${String(e)}`));
+    }
+    this.reportStates(nodeId);
+  }
+
+  /** Reports the states (and availability) of a node's capabilities, optionally only of some endpoints. */
+  private reportStates(nodeId: string, endpoints?: Set<number>): void {
+    const n = this.nodes.get(nodeId);
+    const ctrl = this.ctrl;
+    if (!n || !ctrl || this.closed) return;
+    const connected = ctrl.isConnected(nodeId);
+    const snap = ctrl.snapshot(nodeId);
+    for (const b of n.bindings) {
+      if (endpoints && !endpoints.has(b.endpoint)) continue;
+      if (!connected) {
+        this.send(b.capId, "unavailable", undefined, ReasonNoResponse);
+        continue;
+      }
+      if (b.type === TypeEvent) {
+        if (!endpoints) this.send(b.capId, "available", undefined);
+        continue;
+      }
+      const clusters = snap?.endpoints.find((e) => e.number === b.endpoint)?.clusters ?? {};
+      this.send(b.capId, "available", capabilityState(b, clusters, n.memo.get(b.capId)));
+    }
+  }
+
+  private send(id: string, avail: "available" | "unavailable", reported: object | undefined, reason = ""): void {
+    this.client.stateWithReason(id, avail, reason, reported).catch((e: unknown) => this.client.log("warn", `reporting state ${id}: ${String(e)}`));
+  }
+
+  // --- commands --------------------------------------------------------------
+
+  async command(extCapId: string, name: string, args: Record<string, unknown>): Promise<void> {
+    const ref = parseCapId(extCapId);
+    const n = ref && this.nodes.get(ref.nodeId);
+    const b = n?.bindings.find((x) => x.capId === extCapId);
+    const ctrl = this.ctrl;
+    if (!ref || !n || !b) throw new PluginError("unknown_capability", `unknown capability ${extCapId}`);
+    if (!ctrl || !ctrl.isConnected(ref.nodeId)) throw ErrUnavailable;
+    const clusters = ctrl.snapshot(ref.nodeId)?.endpoints.find((e) => e.number === ref.endpoint)?.clusters ?? {};
+    const plan = planCommand(b, name, args, clusters);
+    if (plan.memo) n.memo.set(b.capId, { ...n.memo.get(b.capId), ...plan.memo });
+    try {
+      await ctrl.execute(ref.nodeId, ref.endpoint, plan.ops);
+    } catch (e) {
+      throw new PluginError("device_error", e instanceof Error ? e.message : String(e));
+    }
+  }
+}

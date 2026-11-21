@@ -42,6 +42,7 @@ Linux-, Container- und Abnahmetests.
 ```sh
 make web                 # Web-App bauen und für das Binary bereitstellen (internal/web/dist/app)
 make build               # bin/smarthome und die Plugin-Binaries (plugins/*/plugin-*)
+make matter              # Matter-Plugin (TypeScript) nach plugins/matter/dist/main.js bündeln
 bin/smarthome serve --dev --data-dir /tmp/sh --plugin-dir plugins
 ```
 
@@ -61,6 +62,9 @@ Für die Arbeit an der Oberfläche: Kern wie oben starten, dann `cd web && npm r
 | `make build` | Binary und Plugin-Binaries (`CGO_ENABLED=0`) |
 | `make web` | Web-App bauen (`npm ci`, `vite build`) und einbetten |
 | `make web-test` | Komponententests (Vitest) und `svelte-check` |
+| `make matter` | Matter-Plugin (`plugins-src/matter`, matter.js) bauen: ein Bündel `plugins/matter/dist/main.js` |
+| `make matter-test` | Komponententests des Matter-Plugins (Vitest) |
+| `make test-matter` | Integrationstest Matter in Docker: echtes Plugin unter einem Go-Testkern koppelt virtuelle matter.js-Geräte per Code, steuert sie, prüft Tastenereignisse (auch über einen Neustart) und offene Sockets |
 | `make proto` | gRPC-Code aus `proto/` erzeugen (buf) |
 | `make lint` | `go vet` und shellcheck für die Shell-Skripte |
 | `make docker` | Container-Image für die eigene Architektur bauen und als `smarthome:dev` laden |
