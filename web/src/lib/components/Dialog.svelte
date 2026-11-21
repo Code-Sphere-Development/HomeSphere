@@ -83,8 +83,8 @@
   }
   .dialog {
     width: min(24rem, 100%);
-    background: var(--surface);
-    color: var(--text);
+    background: var(--color-surface);
+    color: var(--color-text);
     border-radius: 1rem;
     padding: 1.25rem;
     max-height: calc(100dvh - 2rem);

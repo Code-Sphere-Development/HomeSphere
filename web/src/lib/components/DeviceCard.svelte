@@ -24,24 +24,32 @@
 </article>
 
 <style>
+  /* The tile look of the dashboard: raised surface, large radius, soft shadow. */
+  .card {
+    background: var(--color-surface-raised);
+    border: 0;
+    border-radius: var(--radius-l);
+    box-shadow: var(--shadow-1);
+    padding: var(--space-3);
+  }
   h3 {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    margin: 0 0 0.5rem;
-    font-size: 1rem;
+    gap: var(--space-2);
+    margin: 0 0 var(--space-2);
+    font-size: var(--font-size-m);
   }
   .capability + .capability {
-    border-top: 1px solid var(--border);
-    margin-top: 0.6rem;
-    padding-top: 0.6rem;
+    border-top: 1px solid var(--color-border);
+    margin-top: var(--space-3);
+    padding-top: var(--space-3);
   }
   .capname {
     display: flex;
     align-items: center;
-    gap: 0.35rem;
-    margin: 0 0 0.35rem;
-    font-size: 0.9rem;
-    color: var(--muted);
+    gap: var(--space-1);
+    margin: 0 0 var(--space-1);
+    font-size: var(--font-size-s);
+    color: var(--color-text-muted);
   }
 </style>

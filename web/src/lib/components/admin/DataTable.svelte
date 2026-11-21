@@ -164,7 +164,7 @@
   td {
     text-align: left;
     padding: 0.45rem 0.6rem;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--color-border);
     vertical-align: top;
   }
   th {
@@ -172,7 +172,7 @@
     white-space: nowrap;
   }
   .head {
-    color: var(--text);
+    color: var(--color-text);
     text-decoration: none;
     padding: 0;
     font-weight: 600;

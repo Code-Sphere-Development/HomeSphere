@@ -231,7 +231,7 @@
     display: grid;
     gap: 0.6rem;
     padding-bottom: 1rem;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--color-border);
   }
   .client.revoked {
     opacity: 0.7;
@@ -251,8 +251,8 @@
     font-size: 0.75rem;
     padding: 0.05rem 0.5rem;
     border-radius: 1rem;
-    border: 1px solid var(--border);
-    color: var(--muted);
+    border: 1px solid var(--color-border);
+    color: var(--color-text-muted);
   }
   .inline {
     display: flex;
@@ -263,7 +263,7 @@
   .kiosk {
     display: grid;
     gap: 0.5rem;
-    border: 1px solid var(--border);
+    border: 1px solid var(--color-border);
     border-radius: var(--radius-m);
     padding: 0.5rem 0.75rem 0.75rem;
     margin: 0;

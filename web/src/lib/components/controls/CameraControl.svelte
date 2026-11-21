@@ -32,7 +32,7 @@
   img {
     width: 100%;
     border-radius: 0.5rem;
-    background: var(--bg);
+    background: var(--color-bg);
     aspect-ratio: 16 / 9;
     object-fit: contain;
   }

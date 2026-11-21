@@ -149,6 +149,6 @@
   form + form {
     margin-top: 1.25rem;
     padding-top: 1.25rem;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--color-border);
   }
 </style>

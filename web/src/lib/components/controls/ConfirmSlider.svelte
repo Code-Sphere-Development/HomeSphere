@@ -135,8 +135,8 @@
     position: relative;
     height: 2.75rem;
     border-radius: 1.4rem;
-    background: var(--bg);
-    border: 1px solid var(--border);
+    background: var(--color-bg);
+    border: 1px solid var(--color-border);
     overflow: hidden;
     user-select: none;
     touch-action: none;
@@ -152,13 +152,13 @@
     justify-content: center;
     padding-left: 20%;
     font-size: 0.9rem;
-    color: var(--muted);
+    color: var(--color-text-muted);
     pointer-events: none;
   }
   .fill {
     position: absolute;
     inset: 0 auto 0 0;
-    background: color-mix(in srgb, var(--accent) 25%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 25%, transparent);
     pointer-events: none;
   }
   .handle {
@@ -171,13 +171,13 @@
     align-items: center;
     justify-content: center;
     border-radius: 1.4rem;
-    background: var(--accent);
-    color: var(--accent-text);
+    background: var(--color-accent);
+    color: var(--color-accent-text);
     font-size: 1.3rem;
     cursor: grab;
   }
   .handle:focus-visible {
-    outline: 3px solid var(--focus);
+    outline: 3px solid var(--color-focus);
     outline-offset: 2px;
   }
   .disabled .handle {

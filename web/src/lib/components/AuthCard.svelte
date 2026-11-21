@@ -14,7 +14,7 @@
 
 <style>
   .card {
-    background: var(--surface);
+    background: var(--color-surface);
     border-radius: 1rem;
     padding: 1.5rem;
     box-shadow: 0 1px 8px rgb(0 0 0 / 0.12);
@@ -25,11 +25,11 @@
   }
   .intro {
     margin: 0 0 1rem;
-    color: var(--muted);
+    color: var(--color-text-muted);
   }
   .brand {
     text-align: center;
-    color: var(--muted);
+    color: var(--color-text-muted);
     font-size: 0.85rem;
   }
 </style>
