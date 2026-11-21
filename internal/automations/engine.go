@@ -133,6 +133,9 @@ type Engine struct {
 	// onEvent, if set before Start, is called after each bus event was
 	// handled (tests).
 	onEvent func(events.Event)
+	// afterDeliver, if set before Start, is called after an event was
+	// handed to waiting runs, before triggers are matched (tests).
+	afterDeliver func(events.Event)
 
 	processed   atomic.Uint64
 	busDropped  atomic.Uint64
@@ -530,9 +533,19 @@ func (e *Engine) loop() {
 }
 
 func (e *Engine) handle(ctx context.Context, ev events.Event) {
-	// Runs existing before this event get it first; a run the event
+	// The "value since" record follows the state first, so a waiting run
+	// that re-checks on this event sees it (and arms its re-check timer).
+	if p, ok := ev.Payload.(devices.StateEvent); ok {
+		e.mu.Lock()
+		e.observeSinceLocked(p.CapabilityID, p.State, e.deps.Clock.Now())
+		e.mu.Unlock()
+	}
+	// Runs existing before this event get it next; a run the event
 	// starts below must not see its own trigger in a wait.
 	e.deliver(ev)
+	if e.afterDeliver != nil {
+		e.afterDeliver(ev)
+	}
 	at := ev.At
 	if at.IsZero() {
 		at = e.deps.Clock.Now()
@@ -545,7 +558,6 @@ func (e *Engine) handle(ctx context.Context, ev events.Event) {
 		if len(rts) > 0 {
 			e.last[p.CapabilityID] = p.State
 		}
-		e.observeSinceLocked(p.CapabilityID, p.State, e.deps.Clock.Now())
 		e.mu.Unlock()
 		for _, rt := range rts {
 			rt.onState(ctx, p, prev, known, at)

@@ -187,6 +187,8 @@ type engineFixture struct {
 	mu       sync.Mutex
 	barriers map[int]chan struct{}
 	block    chan struct{} // blocks the engine's event loop while set
+	// afterDeliver, if set, runs in the engine loop after delivery.
+	afterDeliver func(events.Event)
 }
 
 type barrier struct{ n int }
@@ -268,6 +270,14 @@ func newEngineFixture(t *testing.T) *engineFixture {
 			ch := f.barriers[b.n]
 			f.mu.Unlock()
 			close(ch)
+		}
+	}
+	f.eng.afterDeliver = func(ev events.Event) {
+		f.mu.Lock()
+		h := f.afterDeliver
+		f.mu.Unlock()
+		if h != nil {
+			h(ev)
 		}
 	}
 	if err := f.eng.Start(ctx); err != nil {
@@ -1302,5 +1312,42 @@ func TestLateCancelKeepsResult(t *testing.T) {
 	tr := f.eng.runRule(ctx, a, def, TriggerInfo{Type: "event", CapabilityID: f.caps["button"]}, r, false)
 	if tr.Result != ResultOK {
 		t.Fatalf("result %s %s", tr.Result, tr.Error)
+	}
+}
+
+// The wait arms its re-check timer on the very event that changes the
+// value: the "value since" record is updated before the event reaches the
+// waiting run. The engine loop is held right after delivery (before
+// anything else could update state) until the timer is armed.
+func TestWaitArmsRecheckOnChangingEvent(t *testing.T) {
+	f := newEngineFixture(t)
+	a := f.rule(t, RunQueued, false, pressTrigger, ``,
+		`{"type":"wait","until":{"type":"state","capability_id":"$sensor","to":"off","for_seconds":30},"timeout_seconds":120},`+fanOn)
+	f.press(t, "press")
+	f.waitTimers(t, 1) // timeout only
+	armed := make(chan bool, 1)
+	f.mu.Lock()
+	f.afterDeliver = func(ev events.Event) {
+		se, ok := ev.Payload.(devices.StateEvent)
+		if !ok || se.CapabilityID != f.caps["sensor"] {
+			return
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for f.clock.pending() < 2 && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		armed <- f.clock.pending() == 2
+	}
+	f.mu.Unlock()
+	f.report(t, "sensor", `{"on":false}`)
+	if !<-armed {
+		t.Fatal("the wait did not arm its re-check on the changing event")
+	}
+	f.mu.Lock()
+	f.afterDeliver = nil
+	f.mu.Unlock()
+	f.clock.Advance(30 * time.Second)
+	if tr := f.waitTraces(t, a.ID, 1); stepAt(t, tr[0], "actions[0]").Result != StepSatisfied {
+		t.Fatalf("wait %s", tr[0].Steps)
 	}
 }
