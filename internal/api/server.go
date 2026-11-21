@@ -144,6 +144,9 @@ type Deps struct {
 	Helpers HelperService
 	// Automations serves the automation endpoints (404 without it).
 	Automations *automations.Service
+	// AutomationEngine is told about every rule change and serves dry
+	// runs (POST /admin/automations/{id}/dry-run: 404 without it).
+	AutomationEngine AutomationEngine
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
 	// Streams serves camera live video (GET /capabilities/{id}/stream;

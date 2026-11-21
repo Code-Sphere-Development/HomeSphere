@@ -1,0 +1,411 @@
+package automations
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"smarthome/internal/devices"
+	"smarthome/internal/events"
+	"smarthome/internal/helpers"
+	"smarthome/internal/policy"
+)
+
+// runner executes one run (or dry run) of a rule.
+type runner struct {
+	e     *Engine
+	a     Automation
+	actor policy.Actor
+	trig  TriggerInfo
+	run   *run // nil in a dry run
+	dry   bool
+
+	steps    []Step
+	refused  bool
+	failed   bool
+	firstErr string
+}
+
+// runRule executes a run (r is nil in a dry run): owner check, conditions,
+// actions. The trace is returned, not stored.
+func (e *Engine) runRule(ctx context.Context, a Automation, def EventDefinition, trig TriggerInfo, r *run, dry bool) Trace {
+	started := e.deps.Clock.Now()
+	t := Trace{AutomationID: a.ID, StartedAt: started, Trigger: mustJSON(trig)}
+	rn := &runner{e: e, a: a, trig: trig, run: r, dry: dry}
+	t.Result, t.Error = rn.execute(ctx, def)
+	if r != nil && r.dropped.Load() > 0 {
+		rn.steps = append(rn.steps, Step{Path: "run", Type: "events", Result: StepError, Reason: ReasonEventsLost,
+			Value: r.dropped.Load(), At: e.deps.Clock.Now()})
+	}
+	t.Steps = mustJSON(rn.steps)
+	fin := e.deps.Clock.Now()
+	t.FinishedAt = &fin
+	return t
+}
+
+func (r *runner) execute(ctx context.Context, def EventDefinition) (result, errText string) {
+	actor, reason, err := r.e.ownerActor(ctx, r.a)
+	if err != nil {
+		r.steps = append(r.steps, Step{Path: "owner", Type: "owner", Result: StepRefused, Reason: reason,
+			Error: err.Error(), At: r.e.deps.Clock.Now()})
+		return ResultRefused, reason
+	}
+	r.actor = actor
+	// The owner must be able to see what triggered the rule.
+	if capID := r.trig.CapabilityID; capID != "" {
+		lv, err := r.e.deps.Devices.CapabilityLevel(ctx, actor, capID)
+		if err != nil || lv < policy.LevelView {
+			r.steps = append(r.steps, Step{Path: "trigger", Type: r.trig.Type, Result: StepRefused, Reason: ReasonNoRight,
+				CapabilityID: capID, At: r.e.deps.Clock.Now()})
+			return ResultRefused, ReasonNoRight
+		}
+	}
+	for i := range def.Conditions {
+		path := fmt.Sprintf("conditions[%d]", i)
+		switch r.evalCondition(ctx, &def.Conditions[i], path, &r.steps) {
+		case triFalse:
+			return ResultConditionFalse, ""
+		case triUndetermined:
+			return ResultUndetermined, path + ": " + r.undeterminedReason(path)
+		}
+	}
+	r.actions(ctx, def.Actions, "actions")
+	switch {
+	case !r.dry && ctx.Err() != nil && r.run != nil && r.run.cancelled.Load():
+		return ResultCancelled, ""
+	case !r.dry && ctx.Err() != nil:
+		return ResultCancelled, ctx.Err().Error()
+	case r.refused:
+		return ResultRefused, r.firstErr
+	case r.failed:
+		return ResultError, r.firstErr
+	}
+	return ResultOK, ""
+}
+
+// undeterminedReason is the reason of the first undetermined leaf below path.
+func (r *runner) undeterminedReason(path string) string {
+	for _, s := range r.steps {
+		if s.Result == CondUndetermined && len(s.Path) >= len(path) && s.Path[:len(path)] == path && s.Reason != "" {
+			if s.CapabilityID != "" {
+				return s.Reason + " (" + s.CapabilityID + ")"
+			}
+			return s.Reason
+		}
+	}
+	return CondUndetermined
+}
+
+func (r *runner) add(s Step) {
+	s.At = r.e.deps.Clock.Now()
+	switch s.Result {
+	case StepRefused:
+		r.refused = true
+	case StepError, StepUnavailable:
+		r.failed = true
+	}
+	if (s.Result == StepRefused || s.Result == StepError || s.Result == StepUnavailable) && r.firstErr == "" {
+		msg := s.Reason
+		if s.Error != "" {
+			msg = joinReason(msg, s.Error)
+		}
+		r.firstErr = s.Path + ": " + msg
+	}
+	r.steps = append(r.steps, s)
+}
+
+// actions runs list in order; it returns true when the run ends (stop,
+// cancellation). A failed or refused action does not end the run.
+func (r *runner) actions(ctx context.Context, list []Node, path string) bool {
+	for i := range list {
+		p := fmt.Sprintf("%s[%d]", path, i)
+		if !r.dry && ctx.Err() != nil {
+			r.add(Step{Path: p, Type: list[i].Type, Result: StepCancelled})
+			return true
+		}
+		if r.action(ctx, &list[i], p) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *runner) action(ctx context.Context, n *Node, path string) bool {
+	switch n.Type {
+	case "command":
+		args, err := decodeArgs(n.Args)
+		if err != nil {
+			r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonInvalid, CapabilityID: n.CapabilityID, Error: err.Error()})
+			return false
+		}
+		r.command(ctx, path, n.Type, n.CapabilityID, devices.Command{Name: n.Name, Args: args})
+	case "set_mode":
+		r.setMode(ctx, n, path)
+	case "notify":
+		r.notify(ctx, n, path)
+	case "delay":
+		if r.dry {
+			r.add(Step{Path: path, Type: n.Type, Result: StepSkipped, Value: n.Seconds})
+			return false
+		}
+		if !r.sleep(ctx, time.Duration(n.Seconds)*time.Second) {
+			r.add(Step{Path: path, Type: n.Type, Result: StepCancelled})
+			return true
+		}
+		r.add(Step{Path: path, Type: n.Type, Result: StepOK, Value: n.Seconds})
+	case "wait":
+		return r.wait(ctx, n, path)
+	case "if":
+		var t tri = triUndetermined
+		if n.Condition != nil {
+			t = r.evalCondition(ctx, n.Condition, path+".condition", &r.steps)
+		}
+		switch t {
+		case triTrue:
+			r.add(Step{Path: path, Type: n.Type, Result: StepThen})
+			return r.actions(ctx, n.Then, path+".then")
+		case triFalse:
+			r.add(Step{Path: path, Type: n.Type, Result: StepElse})
+			return r.actions(ctx, n.Else, path+".else")
+		}
+		// Undetermined: neither branch runs.
+		r.add(Step{Path: path, Type: n.Type, Result: StepNone, Reason: CondUndetermined})
+	case "choose":
+		for i := range n.Options {
+			o := &n.Options[i]
+			op := fmt.Sprintf("%s.options[%d]", path, i)
+			if o.Condition != nil && r.evalCondition(ctx, o.Condition, op+".condition", &r.steps) == triTrue {
+				r.add(Step{Path: path, Type: n.Type, Result: StepOK, Value: i})
+				return r.actions(ctx, o.Actions, op+".actions")
+			}
+		}
+		if len(n.Default) > 0 {
+			r.add(Step{Path: path, Type: n.Type, Result: StepOK, Value: "default"})
+			return r.actions(ctx, n.Default, path+".default")
+		}
+		r.add(Step{Path: path, Type: n.Type, Result: StepNone})
+	case "stop":
+		r.add(Step{Path: path, Type: n.Type, Result: StepStopped})
+		return true
+	default:
+		// script (Task 7).
+		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonUnsupported})
+	}
+	return false
+}
+
+func decodeArgs(raw json.RawMessage) (map[string]any, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil, nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, errors.New("args must be an object")
+	}
+	return m, nil
+}
+
+// command sends cmd to capID as the owner. The security rules are checked
+// again on every command (the capability may have become security relevant
+// or PIN protected after the rule was saved): PIN-protected capabilities are
+// never commanded (no PIN is ever sent), security-relevant ones only by
+// rules with allow_security, which is then the confirmation.
+func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devices.Command) {
+	s := Step{Path: path, Type: typ, CapabilityID: capID, Command: cmd.Name}
+	c, err := r.e.deps.Devices.GetCapability(ctx, capID)
+	switch {
+	case errors.Is(err, devices.ErrNotFound):
+		s.Result, s.Reason = StepError, ReasonMissing
+		r.add(s)
+		return
+	case err != nil:
+		s.Result, s.Reason, s.Error = StepError, ReasonError, err.Error()
+		r.add(s)
+		return
+	case c.RequirePIN:
+		s.Result, s.Reason = StepRefused, ReasonPIN
+		r.add(s)
+		return
+	case c.SecurityRelevant && !r.a.AllowSecurity:
+		s.Result, s.Reason = StepRefused, ReasonSecurity
+		r.add(s)
+		return
+	}
+	if r.dry {
+		lv, err := r.e.deps.Devices.CapabilityLevel(ctx, r.actor, capID)
+		if err != nil || lv < policy.LevelControl {
+			s.Result, s.Reason = StepRefused, ReasonNoRight
+		} else {
+			s.Result = StepWouldRun
+		}
+		r.add(s)
+		return
+	}
+	mctx := devices.WithAutomation(ctx, devices.AutomationRef{ID: r.a.ID, Name: r.a.Name})
+	res, err := r.e.deps.Devices.Execute(mctx, r.actor, capID, cmd, devices.ExecOptions{Confirm: r.a.AllowSecurity})
+	s.Pending, s.Skipped, s.SkippedHidden = res.Pending, res.Skipped, res.SkippedHidden
+	switch {
+	case err == nil:
+		s.Result = StepOK
+	case errors.Is(err, devices.ErrForbidden), errors.Is(err, devices.ErrNotFound):
+		s.Result, s.Reason = StepRefused, ReasonNoRight
+	case errors.Is(err, devices.ErrConfirmationRequired):
+		s.Result, s.Reason = StepRefused, ReasonSecurity
+	case errors.Is(err, devices.ErrPINInvalid):
+		s.Result, s.Reason = StepRefused, ReasonPIN
+	case errors.Is(err, devices.ErrUnavailable):
+		s.Result, s.Reason = StepUnavailable, ReasonUnavailable
+	case errors.Is(err, devices.ErrInvalidCommand):
+		s.Result, s.Reason, s.Error = StepError, ReasonInvalid, err.Error()
+	default:
+		s.Result, s.Reason, s.Error = StepError, ReasonError, err.Error()
+	}
+	r.add(s)
+}
+
+// setMode commands the mode's capability: turn_on/turn_off for a switch,
+// select_option for a select.
+func (r *runner) setMode(ctx context.Context, n *Node, path string) {
+	m, err := r.e.deps.Helpers.Mode(ctx, n.ModeID)
+	if err != nil {
+		reason := ReasonError
+		if errors.Is(err, helpers.ErrNotFound) {
+			reason = ReasonMissing
+		}
+		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: reason, Value: n.ModeID})
+		return
+	}
+	capID, err := r.e.modeCapability(ctx, n.ModeID)
+	if err != nil {
+		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonMissing, Value: n.ModeID})
+		return
+	}
+	var cmd devices.Command
+	switch v := n.Value.(type) {
+	case bool:
+		if m.Kind == helpers.KindSwitch {
+			cmd.Name = onWord(v, "turn_on", "turn_off")
+		}
+	case string:
+		if m.Kind == helpers.KindSelect {
+			cmd = devices.Command{Name: "select_option", Args: map[string]any{"option": v}}
+		} else if v == "on" || v == "off" {
+			cmd.Name = onWord(v == "on", "turn_on", "turn_off")
+		}
+	}
+	if cmd.Name == "" {
+		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonInvalid, CapabilityID: capID, Value: n.Value})
+		return
+	}
+	r.command(ctx, path, n.Type, capID, cmd)
+}
+
+func (r *runner) notify(ctx context.Context, n *Node, path string) {
+	msg := Notification{Level: n.Level, Title: n.Title, Body: n.Body, Key: n.Key, CapabilityIDs: n.CapabilityIDs}
+	if msg.Level == "" {
+		msg.Level = LevelInfo
+	}
+	if n.Recipients != nil {
+		msg.Recipients = Recipients{UserIDs: n.Recipients.UserIDs, RoleIDs: n.Recipients.RoleIDs, AllUsers: n.Recipients.AllUsers}
+	}
+	s := Step{Path: path, Type: n.Type, Value: msg.Level}
+	if r.dry {
+		s.Result = StepWouldRun
+		r.add(s)
+		return
+	}
+	if err := r.e.deps.Notifier.Send(ctx, msg, "automation:"+r.a.ID); err != nil {
+		s.Result, s.Reason, s.Error = StepError, ReasonError, err.Error()
+	} else {
+		s.Result = StepOK
+	}
+	r.add(s)
+}
+
+// sleep waits d on the engine clock; false if ctx ended first.
+func (r *runner) sleep(ctx context.Context, d time.Duration) bool {
+	ch := make(chan struct{})
+	t := r.e.deps.Clock.AfterFunc(d, func() { close(ch) })
+	select {
+	case <-ch:
+		return true
+	case <-ctx.Done():
+		t.Stop()
+		return false
+	}
+}
+
+// wait waits until its condition holds or its event occurs, at most
+// timeout_seconds (0: no limit). Events since the start of the run are
+// buffered, so an event that arrived during an earlier action counts. A
+// timeout continues the run.
+func (r *runner) wait(ctx context.Context, n *Node, path string) bool {
+	until := n.Until
+	if until == nil {
+		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonInvalid})
+		return false
+	}
+	isCond := conditionTypes[until.Type]
+	if isCond && r.evalCondition(ctx, until, path+".until", nil) == triTrue {
+		r.add(Step{Path: path, Type: n.Type, Result: StepSatisfied})
+		return false
+	}
+	if r.dry || r.run == nil || r.run.inbox == nil {
+		r.add(Step{Path: path, Type: n.Type, Result: StepWouldWait, Value: n.TimeoutSeconds})
+		return false
+	}
+	caps := map[string]bool{}
+	if isCond {
+		r.e.conditionCaps(ctx, until, caps)
+	}
+	var timeout <-chan struct{}
+	if n.TimeoutSeconds > 0 {
+		ch := make(chan struct{})
+		t := r.e.deps.Clock.AfterFunc(time.Duration(n.TimeoutSeconds)*time.Second, func() { close(ch) })
+		defer t.Stop()
+		timeout = ch
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			r.add(Step{Path: path, Type: n.Type, Result: StepCancelled})
+			return true
+		case <-timeout:
+			r.add(Step{Path: path, Type: n.Type, Result: StepTimeout, Value: n.TimeoutSeconds})
+			return false
+		case ev := <-r.run.inbox:
+			if isCond {
+				se, ok := ev.Payload.(devices.StateEvent)
+				if ok && caps[se.CapabilityID] && r.evalCondition(ctx, until, path+".until", nil) == triTrue {
+					r.add(Step{Path: path, Type: n.Type, Result: StepSatisfied})
+					return false
+				}
+				continue
+			}
+			if waitMatches(until, ev) {
+				r.add(Step{Path: path, Type: n.Type, Result: StepSatisfied})
+				return false
+			}
+		}
+	}
+}
+
+// waitMatches reports whether ev is the occurrence a wait for a trigger
+// (event, availability, health) waits for.
+func waitMatches(n *Node, ev events.Event) bool {
+	switch p := ev.Payload.(type) {
+	case devices.DeviceEvent:
+		return n.Type == "event" && eventMatches(*n, p)
+	case devices.StateEvent:
+		return n.Type == "availability" && p.CapabilityID == n.CapabilityID && n.To == string(p.State.Availability)
+	default:
+		if h, ok := healthOf(p); ok {
+			return n.Type == "health" && h.matches(*n)
+		}
+	}
+	return false
+}

@@ -81,6 +81,15 @@ type PersonPatch struct {
 // personExt is the external ID of the capability of person id.
 func personExt(id string) string { return extPersonPrefix + id }
 
+// PresenceExternalID is the external capability ID of the presence of
+// person id, or of "Jemand zu Hause" for id "anyone".
+func PresenceExternalID(id string) string {
+	if id == extAnyone {
+		return extAnyone
+	}
+	return personExt(id)
+}
+
 // presenceState is the live state of one person; guarded by Service.mu.
 type presenceState struct {
 	id        string

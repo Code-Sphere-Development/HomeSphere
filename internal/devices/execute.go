@@ -130,6 +130,28 @@ func (c *CommandConfig) confirmTimeout(ctx context.Context) time.Duration {
 
 var errNotConfigured = errors.New("devices: command path not configured")
 
+// AutomationRef marks a command as sent by an automation: the audit entry
+// names the actor "Automation <Name> (für <owner>)" and carries the rule ID,
+// and later logic (manual override) can tell automation commands from
+// commands of people. The actor itself stays the rule's owner, so every
+// policy check is the owner's.
+type AutomationRef struct {
+	ID, Name string
+}
+
+type automationKey struct{}
+
+// WithAutomation returns ctx marked as carrying commands of rule ref.
+func WithAutomation(ctx context.Context, ref AutomationRef) context.Context {
+	return context.WithValue(ctx, automationKey{}, ref)
+}
+
+// AutomationFrom returns the automation marker of ctx, if any.
+func AutomationFrom(ctx context.Context) (AutomationRef, bool) {
+	ref, ok := ctx.Value(automationKey{}).(AutomationRef)
+	return ref, ok
+}
+
 // Execute runs a command on a capability for actor a. It is the only path
 // through which device commands flow:
 //
@@ -166,6 +188,10 @@ func (r *Registry) Execute(ctx context.Context, a policy.Actor, capabilityID str
 		return ExecResult{}, err
 	}
 	ec := &execCtx{r: r, cfg: cfg, actor: a, opt: opt, eval: eval, auditActor: audit.ActorOf(a, cfg.ActorName(ctx, a))}
+	if ref, ok := AutomationFrom(ctx); ok {
+		ec.auditActor.Name = fmt.Sprintf("Automation %s (für %s)", ref.Name, ec.auditActor.Name)
+		ec.auditExtra = map[string]any{"automation_id": ref.ID}
+	}
 	if t.dev.IsGroup {
 		return ec.executeGroup(ctx, t, cmd)
 	}
@@ -388,6 +414,7 @@ type execCtx struct {
 	opt        ExecOptions
 	eval       func(policy.CapRef) policy.Level
 	auditActor audit.Actor
+	auditExtra map[string]any // added to every entry (automation marker)
 
 	pinChecked bool
 	pinErr     error
@@ -485,6 +512,9 @@ func (ec *execCtx) record(ctx context.Context, t execTarget, cmd Command, result
 	e := audit.CommandEntry(ec.auditActor, t.cap.ID, t.name(), cmd.Name, cmd.Args, result, t.cap.SecurityRelevant)
 	e.TS = ec.cfg.Now()
 	if d, ok := e.Details.(map[string]any); ok {
+		for k, v := range ec.auditExtra {
+			d[k] = v
+		}
 		for k, v := range extra {
 			d[k] = v
 		}

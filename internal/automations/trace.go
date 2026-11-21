@@ -1,0 +1,123 @@
+package automations
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"time"
+
+	"smarthome/internal/store"
+)
+
+// Run results (Trace.Result).
+const (
+	ResultOK             = "ok"
+	ResultError          = "error"
+	ResultRefused        = "refused"
+	ResultConditionFalse = "condition_false"
+	ResultUndetermined   = "undetermined"
+	ResultDropped        = "dropped"
+	ResultCancelled      = "cancelled"
+)
+
+// Condition step results.
+const (
+	CondTrue         = "true"
+	CondFalse        = "false"
+	CondUndetermined = "undetermined"
+)
+
+// Action step results.
+const (
+	StepOK          = "ok"
+	StepRefused     = "refused"
+	StepError       = "error"
+	StepUnavailable = "unavailable"
+	StepWouldRun    = "would_run" // dry run
+	StepSkipped     = "skipped"   // dry run: delay not waited
+	StepSatisfied   = "satisfied"
+	StepWouldWait   = "would_wait" // dry run
+	StepTimeout     = "timeout"
+	StepCancelled   = "cancelled"
+	StepStopped     = "stopped"
+	StepThen        = "then"
+	StepElse        = "else"
+	StepNone        = "none" // if/choose: no branch taken
+)
+
+// Reasons (Step.Reason, Trace.Error of dropped and refused runs). They are
+// codes; the UI translates them.
+const (
+	ReasonOwnerMissing   = "owner_missing"
+	ReasonOwnerDisabled  = "owner_disabled"
+	ReasonNoRight        = "no_right"
+	ReasonSecurity       = "security_not_allowed"
+	ReasonPIN            = "pin_protected"
+	ReasonMissing        = "missing"
+	ReasonUnavailable    = "unavailable"
+	ReasonUnknown        = "unknown"
+	ReasonNoValue        = "no_value"
+	ReasonUnsupported    = "unsupported"
+	ReasonInvalid        = "invalid"
+	ReasonError          = "error"
+	ReasonAlreadyRunning = "already_running"
+	ReasonQueueFull      = "queue_full"
+	ReasonEventsLost     = "events_lost"
+)
+
+// Step is one evaluated condition or executed action of a run.
+type Step struct {
+	Path          string    `json:"path"`
+	Type          string    `json:"type"`
+	Result        string    `json:"result"`
+	Reason        string    `json:"reason,omitempty"`
+	CapabilityID  string    `json:"capability_id,omitempty"`
+	Command       string    `json:"command,omitempty"`
+	Value         any       `json:"value,omitempty"`
+	Pending       bool      `json:"pending,omitempty"`
+	Skipped       []string  `json:"skipped,omitempty"`
+	SkippedHidden int       `json:"skipped_hidden,omitempty"`
+	Error         string    `json:"error,omitempty"`
+	At            time.Time `json:"at"`
+}
+
+// Trace retention: the last TraceKeepRuns runs per rule, none older than
+// TraceKeepAge.
+const (
+	TraceKeepRuns = 200
+	TraceKeepAge  = 30 * 24 * time.Hour
+)
+
+func mustJSON(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage(`null`)
+	}
+	return b
+}
+
+// record stores a trace and prunes old ones. It runs even while the engine
+// shuts down (the run's own context may be cancelled).
+func (e *Engine) record(t Trace) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := e.deps.Store.RecordTrace(ctx, t); err != nil {
+		if !errors.Is(err, ErrNotFound) { // the rule was deleted meanwhile
+			slog.Error("automations: record trace", "automation", t.AutomationID, "err", err)
+		}
+		return
+	}
+	if err := e.deps.Store.PruneTraces(ctx, t.AutomationID, TraceKeepRuns, e.deps.Clock.Now().Add(-TraceKeepAge)); err != nil {
+		slog.Error("automations: prune traces", "automation", t.AutomationID, "err", err)
+	}
+}
+
+// PruneTraces keeps the newest keep traces of a rule and deletes those that
+// started before before.
+func (s *Service) PruneTraces(ctx context.Context, id string, keep int, before time.Time) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM automation_traces WHERE automation_id = ? AND (started_at < ? OR id IN (
+		SELECT id FROM automation_traces WHERE automation_id = ? ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET ?))`,
+		id, store.FormatTime(before), id, keep)
+	return err
+}

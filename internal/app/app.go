@@ -102,6 +102,7 @@ type App struct {
 	host        *plugins.Host
 	helpers     *helpers.Service
 	automations *automations.Service
+	autoEngine  *automations.Engine
 	health      *health.Service
 	backup      *backup.Service
 	mqtt        *mqtt.Broker
@@ -233,7 +234,20 @@ func New(cfg Config) (*App, error) {
 	// service, plugin devices by the plugin host.
 	a.helpers = helpers.New(db, a.devices, a.bus)
 	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers))
-	a.devices.OnDeviceMerged(a.automations.HandleDeviceMerged)
+	a.autoEngine = automations.NewEngine(automations.EngineDeps{
+		Store:   a.automations,
+		Devices: a.devices,
+		Bus:     a.bus,
+		Helpers: a.helpers,
+		Users:   policy.NewIdentityLookup(a.identity),
+	})
+	// A merge rewrites device references in stored rules; the engine then
+	// reloads the rules whose revision changed.
+	a.devices.OnDeviceMerged(func(ctx context.Context, fromID, intoID string) error {
+		err := a.automations.HandleDeviceMerged(ctx, fromID, intoID)
+		a.autoEngine.ReloadAll(ctx)
+		return err
+	})
 	a.devices.ConfigureCommands(devices.CommandConfig{
 		Dispatcher: helpers.NewDispatcher(a.helpers, a.host),
 		Audit:      a.audit,
@@ -246,27 +260,28 @@ func New(cfg Config) (*App, error) {
 		OnResult:       a.health.CommandResult,
 	})
 	srv := api.NewServer(api.Deps{
-		Identity:    a.identity,
-		Settings:    a.settings,
-		Audit:       a.audit,
-		Bus:         a.bus,
-		Grants:      a.grants,
-		Engine:      a.engine,
-		Devices:     a.devices,
-		Helpers:     a.helpers,
-		Automations: a.automations,
-		Dashboards:  a.dashboards,
-		History:     history.NewReader(db),
-		Plugins:     a.host,
-		Tokens:      policy.NewIdentityTokens(a.identity),
-		Health:      a.health,
-		Metrics:     health.MetricsHandler(a.health, a.bus.DroppedTotal, a.mqtt),
-		MQTT:        a.mqtt,
-		Hardware:    a.hardware,
-		Widgets:     a.widgets,
-		Streams:     a.streams,
-		Backup:      a.backup,
-		Restart:     a.requestRestart,
+		Identity:         a.identity,
+		Settings:         a.settings,
+		Audit:            a.audit,
+		Bus:              a.bus,
+		Grants:           a.grants,
+		Engine:           a.engine,
+		Devices:          a.devices,
+		Helpers:          a.helpers,
+		Automations:      a.automations,
+		AutomationEngine: a.autoEngine,
+		Dashboards:       a.dashboards,
+		History:          history.NewReader(db),
+		Plugins:          a.host,
+		Tokens:           policy.NewIdentityTokens(a.identity),
+		Health:           a.health,
+		Metrics:          health.MetricsHandler(a.health, a.bus.DroppedTotal, a.mqtt),
+		MQTT:             a.mqtt,
+		Hardware:         a.hardware,
+		Widgets:          a.widgets,
+		Streams:          a.streams,
+		Backup:           a.backup,
+		Restart:          a.requestRestart,
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
@@ -463,6 +478,12 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.helpers.Close()
+	// Automations run once the helper devices (modes, presence) are
+	// reported; they stop before the helpers and the plugin host.
+	if err := a.autoEngine.Start(context.Background()); err != nil {
+		return err
+	}
+	defer a.autoEngine.Close()
 	// go2rtc ends after the camera stream connections (closed with the
 	// other WebSockets below).
 	defer a.streams.Close()
