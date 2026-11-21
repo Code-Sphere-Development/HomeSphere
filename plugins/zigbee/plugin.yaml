@@ -9,3 +9,21 @@ needs: [mqtt]
 devices: [serial]   # USB passthrough of the Zigbee stick (builtin mode)
 mqtt_topics: [zigbee2mqtt]   # the config key base_topic replaces the first entry
 translations: i18n
+ui:
+  actions:   # all admin-only; all but the read-only ones also need the plugin level manage
+    - {id: list_devices, min: admin}
+    - {id: coordinator, min: admin}
+    - {id: permit_join, min: admin}
+    - {id: stop_join, min: admin}
+    - {id: pairing_status, min: admin}
+    - {id: rename, min: admin}
+    - {id: remove, min: admin}
+    - {id: reconfigure, min: admin}
+    - {id: interview, min: admin}
+    - {id: get_settings, min: admin}
+    - {id: set_settings, min: admin}
+    - {id: ota_check, min: admin}
+    - {id: ota_update, min: admin}
+    - {id: ota_status, min: admin}
+    - {id: network_map, min: admin}
+    - {id: coordinator_backup, min: admin}

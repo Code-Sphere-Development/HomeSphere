@@ -37,6 +37,9 @@ type Fake struct {
 	reqs    []Request
 	fail    map[string]string        // topic suffix -> error for the next match
 	delay   map[string]time.Duration // topic suffix -> answer delay
+	updates map[string]bool          // device name -> an OTA update is available
+	netmap  json.RawMessage          // networkmap data.value; nil: derived from the devices
+	joinEnd time.Time
 	c       paho.Client
 }
 
@@ -46,7 +49,7 @@ type Fake struct {
 func New(brokerURL, user, pass, base string, fixtures ...[]byte) *Fake {
 	f := &Fake{url: brokerURL, user: user, pass: pass, base: base, names: map[string]bool{},
 		state: map[string]map[string]any{}, offline: map[string]bool{},
-		fail: map[string]string{}, delay: map[string]time.Duration{}}
+		fail: map[string]string{}, delay: map[string]time.Duration{}, updates: map[string]bool{}}
 	for _, raw := range fixtures {
 		var list []map[string]any
 		if err := json.Unmarshal(raw, &list); err != nil {
@@ -150,12 +153,11 @@ func (f *Fake) publish(c paho.Client, rest string, retained bool, v any) paho.To
 
 func (f *Fake) publishInitial(c paho.Client) {
 	f.mu.Lock()
-	devices := []any{map[string]any{"ieee_address": "0x00124b0012345678", "type": "Coordinator", "network_address": 0,
-		"supported": true, "disabled": false, "friendly_name": "Coordinator", "interview_state": "SUCCESSFUL",
-		"definition": nil, "power_source": "Mains (single phase)"}}
+	devices := []any{f.coordinator()}
 	for _, d := range f.devices {
 		devices = append(devices, d)
 	}
+	devRaw, _ := json.Marshal(devices) // under the lock: renames modify the maps
 	offline := map[string]bool{}
 	for n, v := range f.offline {
 		offline[n] = v
@@ -168,9 +170,8 @@ func (f *Fake) publishInitial(c paho.Client) {
 	sort.Strings(names)
 	toks := []paho.Token{
 		f.publish(c, "bridge/state", true, map[string]string{"state": "online"}),
-		f.publish(c, "bridge/info", true, map[string]any{"version": "2.0.0", "commit": "fake", "permit_join": false,
-			"coordinator": map[string]any{"type": "fake", "ieee_address": "0x00124b0012345678"}}),
-		f.publish(c, "bridge/devices", true, devices),
+		f.publish(c, "bridge/info", true, f.info()),
+		f.publish(c, "bridge/devices", true, json.RawMessage(devRaw)),
 	}
 	for _, n := range names {
 		toks = append(toks, f.publish(c, n+"/availability", true, map[string]string{"state": availWord(!offline[n])}))
@@ -182,6 +183,20 @@ func (f *Fake) publishInitial(c paho.Client) {
 			t.WaitTimeout(5 * time.Second)
 		}
 	}
+}
+
+// info is the content of bridge/info: version, coordinator, network and
+// whether joining is permitted.
+func (f *Fake) info() map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	info := map[string]any{"version": "2.0.0", "commit": "fake", "permit_join": false,
+		"coordinator": map[string]any{"type": "fake", "ieee_address": "0x00124b0012345678", "meta": map[string]any{"revision": 20240101}},
+		"network":     map[string]any{"channel": 11, "pan_id": 6754, "extended_pan_id": "0xdddddddddddddddd"}}
+	if time.Now().Before(f.joinEnd) {
+		info["permit_join"], info["permit_join_end"] = true, f.joinEnd.UnixMilli()
+	}
+	return info
 }
 
 func availWord(online bool) string {
@@ -333,12 +348,14 @@ func (f *Fake) respond(c paho.Client, rest string, payload []byte, failMsg strin
 	var req map[string]any
 	_ = json.Unmarshal(payload, &req) // not an object: no data, no transaction
 	resp := map[string]any{"data": map[string]any{}, "status": "ok"}
-	if data := cloneWithout(req, "transaction"); len(data) > 0 {
-		resp["data"] = data
-	}
+	data := cloneWithout(req, "transaction")
 	if failed {
 		resp["status"], resp["error"] = "error", failMsg
-		resp["data"] = map[string]any{}
+	} else {
+		f.apply(c, strings.TrimPrefix(rest, "bridge/request/"), data)
+		if len(data) > 0 {
+			resp["data"] = data
+		}
 	}
 	if tx, ok := req["transaction"]; ok {
 		resp["transaction"] = tx
@@ -354,4 +371,137 @@ func cloneWithout(m map[string]any, key string) map[string]any {
 		}
 	}
 	return out
+}
+
+// apply performs the effect of a successful request and completes data (the
+// request without its transaction) into the response's data.
+func (f *Fake) apply(c paho.Client, req string, data map[string]any) {
+	id, _ := data["id"].(string)
+	switch req {
+	case "permit_join":
+		secs, _ := data["time"].(float64)
+		f.mu.Lock()
+		f.joinEnd = time.Now().Add(time.Duration(secs * float64(time.Second)))
+		f.mu.Unlock()
+		f.publish(c, "bridge/info", true, f.info())
+	case "device/rename":
+		from, _ := data["from"].(string)
+		to, _ := data["to"].(string)
+		f.rename(c, from, to)
+	case "device/remove":
+		f.remove(c, id)
+	case "device/ota_update/check":
+		f.mu.Lock()
+		data["update_available"] = f.updates[f.nameOf(id)]
+		f.mu.Unlock()
+	case "networkmap":
+		data["value"] = f.networkMap()
+	case "backup":
+		data["zip"] = "ZmFrZSBiYWNrdXA=" // "fake backup"
+	}
+}
+
+// nameOf resolves a device ID (friendly name or IEEE address) to the
+// friendly name; the caller holds f.mu.
+func (f *Fake) nameOf(id string) string {
+	for _, d := range f.devices {
+		n, _ := d["friendly_name"].(string)
+		if n == id || strings.EqualFold(fmt.Sprint(d["ieee_address"]), id) {
+			return n
+		}
+	}
+	return ""
+}
+
+func (f *Fake) rename(c paho.Client, from, to string) {
+	f.mu.Lock()
+	old := f.nameOf(from)
+	for _, d := range f.devices {
+		if n, _ := d["friendly_name"].(string); n == old && old != "" {
+			d["friendly_name"] = to
+			delete(f.names, old)
+			f.names[to] = true
+			f.state[to] = f.state[old]
+			delete(f.state, old)
+			f.updates[to] = f.updates[old]
+			delete(f.updates, old)
+		}
+	}
+	f.mu.Unlock()
+	f.publishDevices(c)
+}
+
+func (f *Fake) remove(c paho.Client, id string) {
+	f.mu.Lock()
+	name := f.nameOf(id)
+	var keep []map[string]any
+	for _, d := range f.devices {
+		if n, _ := d["friendly_name"].(string); n != name || name == "" {
+			keep = append(keep, d)
+		}
+	}
+	f.devices = keep
+	delete(f.names, name)
+	delete(f.state, name)
+	f.mu.Unlock()
+	f.publishDevices(c)
+}
+
+// publishDevices republishes the retained bridge/devices.
+func (f *Fake) publishDevices(c paho.Client) {
+	f.mu.Lock()
+	devices := []any{f.coordinator()}
+	for _, d := range f.devices {
+		devices = append(devices, d)
+	}
+	b, err := json.Marshal(devices) // under the lock: renames modify the maps
+	f.mu.Unlock()
+	if err == nil && c != nil {
+		c.Publish(f.topic("bridge/devices"), 1, true, b)
+	}
+}
+
+func (f *Fake) coordinator() map[string]any {
+	return map[string]any{"ieee_address": "0x00124b0012345678", "type": "Coordinator", "network_address": 0,
+		"supported": true, "disabled": false, "friendly_name": "Coordinator", "interview_state": "SUCCESSFUL",
+		"definition": nil, "power_source": "Mains (single phase)"}
+}
+
+// networkMap is the value of a raw networkmap response: the configured map,
+// or the coordinator with every device as its child.
+func (f *Fake) networkMap() any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.netmap != nil {
+		return f.netmap
+	}
+	nodes := []any{map[string]any{"ieeeAddr": "0x00124b0012345678", "friendlyName": "Coordinator", "type": "Coordinator", "networkAddress": 0}}
+	var links []any
+	for _, d := range f.devices {
+		nodes = append(nodes, map[string]any{"ieeeAddr": d["ieee_address"], "friendlyName": d["friendly_name"], "type": d["type"]})
+		links = append(links, map[string]any{"source": map[string]any{"ieeeAddr": d["ieee_address"]},
+			"target": map[string]any{"ieeeAddr": "0x00124b0012345678"}, "linkquality": 100, "relationship": 1})
+	}
+	return map[string]any{"nodes": nodes, "links": links}
+}
+
+// SetNetworkMap sets the value of the raw networkmap response (a JSON object
+// with nodes and links in Zigbee2MQTT's shape).
+func (f *Fake) SetNetworkMap(value json.RawMessage) {
+	f.mu.Lock()
+	f.netmap = value
+	f.mu.Unlock()
+}
+
+// SetUpdateAvailable decides what an OTA check of the device answers.
+func (f *Fake) SetUpdateAvailable(name string, available bool) {
+	f.mu.Lock()
+	f.updates[name] = available
+	f.mu.Unlock()
+}
+
+// Event publishes a bridge/event ({"type":…,"data":…}) like Zigbee2MQTT
+// does for joining, interviews and leaving devices.
+func (f *Fake) Event(typ string, data map[string]any) {
+	f.publish(f.client(), "bridge/event", false, map[string]any{"type": typ, "data": data})
 }

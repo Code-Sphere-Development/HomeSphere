@@ -76,6 +76,7 @@ type bridge struct {
 	byName       map[string]string // friendly name -> ieee
 	caps         map[string]capRef
 	memo         map[string]*cmdMemo
+	mgmt         mgmtState // what the management actions know (actions.go)
 
 	// Messages for names that bridge/devices does not list (yet): retained
 	// messages arrive in any order.
@@ -143,6 +144,8 @@ func (b *bridge) handleMessage(topic string, payload []byte, retained bool) {
 		b.onDevices(payload)
 	case rest == "bridge/event":
 		b.onBridgeEvent(payload)
+	case rest == "bridge/info":
+		b.onBridgeInfo(payload)
 	case strings.HasPrefix(rest, "bridge/"):
 	case strings.HasSuffix(rest, "/availability"):
 		b.onAvailability(strings.TrimSuffix(rest, "/availability"), stateWord(payload))
@@ -196,6 +199,8 @@ func (b *bridge) onDevices(payload []byte) {
 	seen := map[string]bool{}
 	var dirty []*devState
 	unreadable := false
+	meta := map[string]z2mDevice{}
+	var coord z2mDevice
 	for _, raw := range raws {
 		var d z2mDevice
 		if err := json.Unmarshal(raw, &d); err != nil {
@@ -204,6 +209,11 @@ func (b *bridge) onDevices(payload []byte) {
 			continue
 		}
 		ieee := normalizeIEEE(d.IEEEAddress)
+		if d.Type == "Coordinator" {
+			coord = d
+		} else if ieee != "" {
+			meta[ieee] = d // every device Zigbee2MQTT lists, for the management actions
+		}
 		if ieee == "" || d.Type == "Coordinator" || d.Disabled {
 			continue
 		}
@@ -257,6 +267,14 @@ func (b *bridge) onDevices(payload []byte) {
 			dirty = append(dirty, ds)
 		}
 	}
+	if unreadable {
+		for ieee, d := range b.mgmt.meta {
+			if _, ok := meta[ieee]; !ok {
+				meta[ieee] = d
+			}
+		}
+	}
+	b.mgmt.meta, b.mgmt.coord = meta, coord
 	b.reindex()
 	for _, ds := range dirty {
 		if w, ok := b.pendingAvail[ds.name]; ok && ds.avail == "" {
@@ -292,11 +310,19 @@ func (b *bridge) onBridgeEvent(payload []byte) {
 			IEEEAddress  string `json:"ieee_address"`
 			FriendlyName string `json:"friendly_name"`
 			Status       string `json:"status"`
+			Definition   *struct {
+				Model string `json:"model"`
+			} `json:"definition"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(payload, &ev) != nil {
 		return
 	}
+	model := ""
+	if ev.Data.Definition != nil {
+		model = ev.Data.Definition.Model
+	}
+	b.mgmt.trackPairing(ev.Type, normalizeIEEE(ev.Data.IEEEAddress), ev.Data.FriendlyName, ev.Data.Status, model)
 	ds := b.devs[normalizeIEEE(ev.Data.IEEEAddress)]
 	if ds == nil {
 		ds = b.devs[b.byName[ev.Data.FriendlyName]]

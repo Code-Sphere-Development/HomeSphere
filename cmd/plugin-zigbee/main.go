@@ -24,6 +24,16 @@ type handler struct {
 	out    sink
 	ctx    context.Context
 
+	// Management actions (actions.go).
+	reqs    requester
+	ota     *otaStore
+	dataDir string
+	cfgMode string
+	// known says whether a joining IEEE has a settings backup (nil: none).
+	known func(ieee string) bool
+	// Timeouts; zero means the default.
+	requestTimeout, otaCheckTimeout, otaUpdateTimeout, mapTimeout time.Duration
+
 	// Builtin Zigbee2MQTT; z2mMu serializes (re)starts, which wait for the
 	// old child to exit (it holds the serial port).
 	z2mMu  sync.Mutex
@@ -51,6 +61,14 @@ func (h *handler) start(ctx context.Context, out sink, access func() (string, st
 	h.mu.Lock()
 	h.out, h.access, h.ctx = out, access, ctx
 	h.b = newBridge(out, h, time.Now())
+	if h.dataDir == "" {
+		h.dataDir = os.Getenv(pluginsdk.EnvData)
+	}
+	ota, err := loadOTA(h.dataDir)
+	if err != nil {
+		out.Logf("warn", "ignoring unreadable %s: %v", otaFile, err)
+	}
+	h.ota = ota
 	h.mu.Unlock()
 	go func() {
 		<-ctx.Done()
@@ -77,6 +95,7 @@ func (h *handler) apply(raw json.RawMessage) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.b.configure(cfg.BaseTopic, cfg.Level)
+	h.cfgMode = cfg.Mode
 	if h.conn != nil && h.cur == conn {
 		return nil
 	}
@@ -86,7 +105,7 @@ func (h *handler) apply(raw json.RawMessage) error {
 	}
 	h.cur = conn
 	h.conn = dialMQTT(conn, mqttHandlers{
-		OnMessage: h.b.handleMessage,
+		OnMessage: h.onMessage,
 		OnUp:      func() { h.b.setConnected(true) },
 		OnDown:    func() { h.b.setConnected(false) },
 		Logf:      h.out.Logf,
@@ -161,10 +180,6 @@ func (h *handler) Publish(topic string, payload []byte) error {
 
 func (h *handler) Command(_ context.Context, extCapID, name string, args map[string]any) error {
 	return h.b.command(extCapID, name, args)
-}
-
-func (h *handler) Action(context.Context, string, json.RawMessage) (json.RawMessage, error) {
-	return nil, pluginsdk.Errorf("unknown_action", "the Zigbee plugin has no actions yet")
 }
 
 func (h *handler) Snapshot(context.Context, string) ([]byte, string, error) {
