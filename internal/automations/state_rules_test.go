@@ -467,11 +467,16 @@ func annaCommands(t *testing.T, f *engineFixture, capID, cmd string) {
 	}
 }
 
-// A person's command on a group member locks rules commanding the group.
-func TestManualOverrideGroupMember(t *testing.T) {
-	f := newEngineFixture(t)
+// groupOf creates a group of the given sim capabilities and returns its
+// capability ID.
+func groupOf(t *testing.T, f *engineFixture, exts ...string) string {
+	t.Helper()
 	ctx := context.Background()
-	g, err := f.reg.CreateGroup(ctx, "Alle", "", "switch", []string{f.caps["lamp"], f.caps["fan"]})
+	var members []string
+	for _, e := range exts {
+		members = append(members, f.caps[e])
+	}
+	g, err := f.reg.CreateGroup(ctx, "Alle", "", "switch", members)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +484,15 @@ func TestManualOverrideGroupMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	group := dd.Capabilities[0].ID
+	return dd.Capabilities[0].ID
+}
+
+// A person's command on a group member leaves that member out of rules
+// commanding the group; the group is skipped only when all members are
+// locked.
+func TestManualOverrideGroupMember(t *testing.T) {
+	f := newEngineFixture(t)
+	group := groupOf(t, f, "lamp", "fan")
 	groupOn := `{"type":"command","capability_id":"` + group + `","name":"turn_on"}`
 	ev := f.rule(t, RunQueued, false, pressTrigger, ``, groupOn)
 	f.report(t, "sensor", `{"on":false}`)
@@ -490,16 +503,157 @@ func TestManualOverrideGroupMember(t *testing.T) {
 
 	f.report(t, "sensor", `{"on":true}`)
 	f.stateIdle(t, sr.ID)
-	wantCalls(t, f.sim.taken())
-	s := wantLockedTrace(t, f, sr.ID)
-	if v, _ := s.Value.(map[string]any); v["capability_id"] != f.caps["lamp"] {
-		t.Fatalf("lock %v", s.Value)
+	wantCalls(t, f.sim.taken(), "fan:turn_on")
+	tr := lastTrace(t, f, sr.ID)
+	s := stepAt(t, tr, "target")
+	v, _ := s.Value.(map[string]any)
+	if tr.Result != ResultOK || s.Result != StepOK || fmt.Sprint(v["excluded"]) != fmt.Sprint([]string{f.caps["lamp"]}) ||
+		v["reason"] != ReasonManualOverride || !slices.Contains(s.Skipped, f.caps["lamp"]) {
+		t.Fatalf("group with a locked member: %s %s", tr.Result, tr.Steps)
 	}
 	f.press(t, "press")
-	tr := f.waitTraces(t, ev.ID, 1)[0]
-	if s := stepAt(t, tr, "actions[0]"); s.Reason != ReasonManualOverride {
-		t.Fatalf("event rule on group: %s", tr.Steps)
+	etr := f.waitTraces(t, ev.ID, 1)[0]
+	if s := stepAt(t, etr, "actions[0]"); s.Result != StepOK || !slices.Contains(s.Skipped, f.caps["lamp"]) {
+		t.Fatalf("event rule on group: %s", etr.Steps)
 	}
+	wantCalls(t, f.sim.taken(), "fan:turn_on")
+
+	// Both members commanded by people: the group is skipped.
+	annaCommands(t, f, f.caps["fan"], "turn_off")
+	f.settle(t)
+	f.sim.taken()
+	toggleSensor(t, f, sr.ID)
+	wantCalls(t, f.sim.taken())
+	wantLockedTrace(t, f, sr.ID)
+	f.clock.Advance(61 * time.Minute)
+	f.stateIdle(t, sr.ID)
+	got := f.sim.taken()
+	slices.Sort(got)
+	wantCalls(t, got, "fan:turn_on", "lamp:turn_on")
+}
+
+// A mode lock is used up once its mode changed: the mode going back does
+// not revive it. Every lock ends after 24 hours.
+func TestManualOverrideLockConsumedAndCapped(t *testing.T) {
+	ctx := context.Background()
+	f := newEngineFixture(t)
+	m, err := f.help.CreateMode(ctx, "Nacht", "switch", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.settle(t)
+	modeCap, err := f.eng.modeCapability(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setMode := func(on bool) {
+		t.Helper()
+		if _, err := f.reg.Execute(ctx, f.owner, modeCap, devices.Command{Name: onWord(on, "turn_on", "turn_off")}, devices.ExecOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		f.settle(t)
+	}
+	sr := f.stateRule(t, sensorOn, lampOn, lampOff, 0, &Override{Kind: OverrideUntilMode, Value: m.ID})
+	f.sim.taken()
+	annaCommands(t, f, f.caps["lamp"], "turn_off")
+	f.settle(t)
+	f.sim.taken()
+	toggleSensor(t, f, sr.ID)
+	wantCalls(t, f.sim.taken())
+	setMode(true) // the lock ends: reconciled
+	f.stateIdle(t, sr.ID)
+	wantCalls(t, f.sim.taken(), "lamp:turn_on")
+	setMode(false) // back to the value at the manual command: no new lock
+	f.report(t, "lamp", `{"on":false}`)
+	toggleSensor(t, f, sr.ID)
+	wantCalls(t, f.sim.taken(), "lamp:turn_on")
+
+	f2 := newEngineFixture(t)
+	sr2 := f2.stateRule(t, sensorOn, lampOn, lampOff, 0, &Override{Kind: OverrideMinutes, Value: 3000})
+	f2.sim.taken()
+	annaCommands(t, f2, f2.caps["lamp"], "turn_off")
+	f2.settle(t)
+	f2.sim.taken()
+	toggleSensor(t, f2, sr2.ID)
+	s := wantLockedTrace(t, f2, sr2.ID)
+	if v, _ := s.Value.(map[string]any); v["until"] != "2026-11-22T12:00:00Z" {
+		t.Fatalf("capped lock %v", s.Value)
+	}
+	f2.clock.Advance(24 * time.Hour)
+	f2.stateIdle(t, sr2.ID)
+	wantCalls(t, f2.sim.taken(), "lamp:turn_on")
+}
+
+// Fail closed: when manual commands cannot be stored or read, the command
+// is skipped (override_unknown) and the store failure is a health problem.
+func TestManualOverrideFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	f := newEngineFixture(t)
+	sr := f.stateRule(t, sensorOn, lampOn, lampOff, 0, nil)
+	f.sim.taken()
+	if _, err := f.db.ExecContext(ctx, `DROP TABLE automation_manual_commands`); err != nil {
+		t.Fatal(err)
+	}
+	annaCommands(t, f, f.caps["lamp"], "turn_off") // the command itself works
+	f.settle(t)
+	wantCalls(t, f.sim.taken(), "lamp:turn_off")
+	probs := f.eng.Problems(ctx)
+	if len(probs) != 1 || probs[0].Kind != KindOverrideStoreFailed || probs[0].Detail["error"] == "" {
+		t.Fatalf("problems %+v", probs)
+	}
+	toggleSensor(t, f, sr.ID)
+	wantCalls(t, f.sim.taken())
+	tr := lastTrace(t, f, sr.ID)
+	if s := stepAt(t, tr, "target"); tr.Result != ResultSkipped || s.Reason != ReasonOverrideUnknown || tr.Error != ReasonOverrideUnknown {
+		t.Fatalf("unknown override: %s %q %s", tr.Result, tr.Error, tr.Steps)
+	}
+}
+
+// A command Execute finds unavailable is retried when the target reports.
+func TestStateRuleRetriesWhenExecuteUnavailable(t *testing.T) {
+	f := newEngineFixture(t)
+	group := groupOf(t, f, "lamp", "fan")
+	f.reportAvail(t, "lamp", devices.AvailUnavailable, "") // the group stays available (fan)
+	f.report(t, "sensor", `{"on":false}`)
+	sr := f.stateRule(t, sensorOn, `{"type":"command","capability_id":"`+group+`","name":"set_brightness","args":{"value":50}}`, "", 0, nil)
+	f.report(t, "sensor", `{"on":true}`)
+	f.stateIdle(t, sr.ID)
+	wantCalls(t, f.sim.taken())
+	if tr := lastTrace(t, f, sr.ID); stepAt(t, tr, "target").Result != StepUnavailable {
+		t.Fatalf("unavailable: %s", tr.Steps)
+	}
+	f.report(t, "lamp", `{"on":true}`)
+	f.stateIdle(t, sr.ID)
+	wantCalls(t, f.sim.taken(), "lamp:set_brightness")
+}
+
+// Open/close of a cover without a reported position cannot be compared:
+// sent when the outcome changes, not on every evaluation.
+func TestStateRuleCoverWithoutPosition(t *testing.T) {
+	ctx := context.Background()
+	f := newEngineFixture(t)
+	if err := f.reg.UpsertFromPlugin(ctx, "sim", devices.PluginDevice{ExternalID: "dev2", Name: "Fenster", Capabilities: []devices.PluginCapability{
+		{ExternalID: "cover", Key: "cover", Name: "Rollo", Type: devices.CapCover},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	cover, err := f.reg.CapabilityBySource(ctx, "sim", "cover")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.report(t, "cover", `{"state":"closed"}`)
+	sr := f.stateRule(t, sensorOn, `{"type":"command","capability_id":"`+cover+`","name":"open"}`, "", 0, nil)
+	wantCalls(t, f.sim.taken()) // first evaluation: not predictable, nothing sent
+	f.report(t, "sensor", `{"on":true,"battery":90}`)
+	f.stateIdle(t, sr.ID)
+	wantCalls(t, f.sim.taken())
+	f.report(t, "sensor", `{"on":false}`)
+	f.stateIdle(t, sr.ID)
+	f.report(t, "sensor", `{"on":true}`) // the outcome changed: sent once
+	f.stateIdle(t, sr.ID)
+	wantCalls(t, f.sim.taken(), "cover:open")
+	f.report(t, "sensor", `{"on":true,"battery":80}`)
+	f.stateIdle(t, sr.ID)
 	wantCalls(t, f.sim.taken())
 }
 

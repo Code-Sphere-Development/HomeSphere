@@ -42,6 +42,9 @@ func flapDirection(cmd devices.Command) (string, bool) {
 	if cmd.Name == "toggle" {
 		return "", false // depends on the state; not a direction
 	}
+	if cmd.Name == "open" || cmd.Name == "close" {
+		return "position=" + cmd.Name, true
+	}
 	exp := devices.ExpectedReported(cmd, nil)
 	for _, k := range flapKeys {
 		if v, ok := exp[k]; ok {
@@ -145,11 +148,17 @@ func (e *Engine) pauseFlapping(capID string, ids []string, self string) {
 
 // Problems implements health.ProblemSource: rules paused for flapping are
 // one problem automation_flapping naming them and the capabilities they
-// fought over.
+// fought over; a manual command that could not be recorded is
+// automation_override_store_failed (until one is recorded again).
 func (e *Engine) Problems(ctx context.Context) []health.Problem {
+	var out []health.Problem
+	if f := e.storeFail.Load(); f != nil {
+		out = append(out, health.Problem{Kind: KindOverrideStoreFailed, Severity: health.SeverityProblem, Since: f.at,
+			Detail: map[string]any{"error": f.err}})
+	}
 	list, err := e.deps.Store.List(ctx)
 	if err != nil {
-		return nil
+		return out
 	}
 	var ids, caps []string
 	for _, a := range list {
@@ -162,10 +171,10 @@ func (e *Engine) Problems(ctx context.Context) []health.Problem {
 		}
 	}
 	if len(ids) == 0 {
-		return nil
+		return out
 	}
 	slices.Sort(ids)
 	slices.Sort(caps)
-	return []health.Problem{{Kind: KindAutomationFlapping, Severity: health.SeverityProblem,
-		Detail: map[string]any{"automation_ids": ids, "capability_ids": caps}}}
+	return append(out, health.Problem{Kind: KindAutomationFlapping, Severity: health.SeverityProblem,
+		Detail: map[string]any{"automation_ids": ids, "capability_ids": caps}})
 }

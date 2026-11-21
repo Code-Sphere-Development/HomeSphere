@@ -30,7 +30,7 @@ type runner struct {
 	cancelled bool // the run was cancelled before it finished
 	firstErr  string
 
-	lock     *overrideLock // the last command skipped for a manual override
+	lock     *overrideLock // the manual override (whole or of group members) of the last command
 	pausedBy *Step         // this run's command paused the rule (flapping)
 }
 
@@ -260,13 +260,21 @@ func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devic
 		s.Result, s.Reason = StepRefused, ReasonSecurity
 		return false
 	}
-	// A person commanded the capability (or a member of the group): the
-	// rule keeps off it while its override setting says so. Skipping is
-	// not a failure; the run goes on.
-	if l, locked := r.e.manualLock(ctx, r.a, capID, r.e.deps.Clock.Now()); locked {
-		s.Result, s.Reason, s.Value = StepSkipped, ReasonManualOverride, l.describe()
-		r.lock = &l
+	// A person commanded the capability (or the group, or all its
+	// members): the rule keeps off it while its override setting says so.
+	// Members of a group a person commanded are left out. Skipping is not
+	// a failure; the run goes on.
+	d := r.e.manualDecision(ctx, r.a, capID, r.e.deps.Clock.Now())
+	r.lock = d.next()
+	if d.all != nil {
+		s.Result, s.Reason, s.Value = StepSkipped, ReasonManualOverride, d.all.describe()
+		if d.unknown {
+			s.Reason = ReasonOverrideUnknown
+		}
 		return true
+	}
+	if len(d.exclude) > 0 {
+		s.Value = map[string]any{"excluded": d.exclude, "reason": ReasonManualOverride}
 	}
 	if r.dry {
 		lv, err := r.e.deps.Devices.CapabilityLevel(ctx, r.actor, capID)
@@ -278,7 +286,8 @@ func (r *runner) command(ctx context.Context, path, typ, capID string, cmd devic
 		return s.Result == StepWouldRun
 	}
 	mctx := devices.WithAutomation(ctx, devices.AutomationRef{ID: r.a.ID, Name: r.a.Name})
-	res, err := r.e.deps.Devices.Execute(mctx, r.actor, capID, cmd, devices.ExecOptions{Confirm: r.a.AllowSecurity})
+	res, err := r.e.deps.Devices.Execute(mctx, r.actor, capID, cmd,
+		devices.ExecOptions{Confirm: r.a.AllowSecurity, ExcludeMembers: d.exclude})
 	s.Pending, s.Skipped, s.SkippedHidden = res.Pending, res.Skipped, res.SkippedHidden
 	switch {
 	case err != nil && (ctx.Err() != nil || errors.Is(err, context.Canceled)):

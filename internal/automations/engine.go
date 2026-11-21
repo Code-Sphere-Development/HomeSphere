@@ -132,6 +132,11 @@ type Engine struct {
 	runs       sync.WaitGroup
 
 	flap *flapDetector
+	// storeFail is the last failure to record a manual command (nil: the
+	// last one was recorded); untilModes caches the mode IDs named by
+	// until_mode settings (nil: reload on next use; reset on every reload).
+	storeFail  atomic.Pointer[storeFailure]
+	untilModes atomic.Pointer[[]string]
 
 	// onEvent, if set before Start, is called after each bus event was
 	// handled (tests).
@@ -286,6 +291,7 @@ func (e *Engine) DroppedRuns(id string) uint64 {
 // revision; SetEnabled does not, but switches between removed and
 // installed. Reloads are serialized.
 func (e *Engine) Reload(ctx context.Context, id string) error {
+	e.untilModes.Store(nil)
 	e.reloadMu.Lock()
 	defer e.reloadMu.Unlock()
 	return e.reloadLocked(ctx, id)
@@ -332,6 +338,7 @@ func (e *Engine) installAny(ctx context.Context, a Automation) error {
 
 // ReloadAll reloads every rule (after a device merge rewrote references).
 func (e *Engine) ReloadAll(ctx context.Context) {
+	e.untilModes.Store(nil)
 	e.reloadMu.Lock()
 	defer e.reloadMu.Unlock()
 	list, err := e.deps.Store.List(ctx)
