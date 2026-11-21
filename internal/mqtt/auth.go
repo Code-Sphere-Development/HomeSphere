@@ -40,10 +40,22 @@ func (h *authHook) ID() string { return "smarthome-auth" }
 
 func (h *authHook) Provides(b byte) bool {
 	switch b {
-	case mochi.OnConnectAuthenticate, mochi.OnACLCheck, mochi.OnPublished, mochi.OnWill:
+	case mochi.OnConnect, mochi.OnConnectAuthenticate, mochi.OnACLCheck, mochi.OnPublished, mochi.OnWill:
 		return true
 	}
 	return false
+}
+
+// OnConnect caps the keepalive: 0 (no timeout) and anything above
+// maxKeepalive become maxKeepalive, so a silent connection cannot live
+// forever (MQTT 5 clients are told; others are simply disconnected after
+// 1.5 times that without a packet).
+func (h *authHook) OnConnect(cl *mochi.Client, _ packets.Packet) error {
+	if cl.State.Keepalive == 0 || cl.State.Keepalive > maxKeepalive {
+		cl.State.Keepalive = maxKeepalive
+		cl.State.ServerKeepalive = true
+	}
+	return nil
 }
 
 func (h *authHook) OnConnectAuthenticate(cl *mochi.Client, pk packets.Packet) bool {

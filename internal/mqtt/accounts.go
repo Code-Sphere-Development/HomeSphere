@@ -265,7 +265,7 @@ func (b *Broker) reload(ctx context.Context) error {
 
 // IssueSessionAccount creates a short-lived account for a plugin process:
 // it may read and write below each of topicPrefixes (the prefix itself and
-// "<prefix>/#") and read $SYS/#. Prefixes that are empty, contain wildcards
+// "<prefix>/#"), nothing else. Prefixes that are empty, contain wildcards
 // or start with "$" are ignored. revoke removes the account and closes its
 // connections; it is idempotent.
 func (b *Broker) IssueSessionAccount(pluginID string, topicPrefixes []string) (username, password string, revoke func()) {
@@ -280,7 +280,6 @@ func (b *Broker) IssueSessionAccount(pluginID string, topicPrefixes []string) (u
 			ACLRule{Pattern: p, Read: true, Write: true},
 			ACLRule{Pattern: p + "/#", Read: true, Write: true})
 	}
-	rules = append(rules, ACLRule{Pattern: "$SYS/#", Read: true})
 	username = SessionUserPrefix + sanitizeID(pluginID) + "-" + randomString(6)
 	password = randomString(32)
 	b.mu.Lock()

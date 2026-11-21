@@ -22,7 +22,9 @@ FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:4fa7c968ba93f16356705
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
+# go.mod replaces mochi-mqtt with the patched copy in third_party/.
 COPY go.mod go.sum ./
+COPY third_party/ ./third_party/
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 COPY --from=web /src/web/build ./internal/web/dist/app
