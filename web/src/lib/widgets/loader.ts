@@ -1,0 +1,129 @@
+import type { Component } from 'svelte';
+import { API_BASE, request } from '$lib/api';
+import { assetScript } from '$lib/plugins';
+import { ELEMENT_RE } from './adapter';
+import type { Locale, Size, WidgetProps, WidgetSpec } from './contract';
+import CustomWidget from './CustomWidget.svelte';
+import { registry, specFromJSON, type Registry } from './registry';
+
+/**
+ * Foreign widgets (plugin widgets p-<plugin>-<type>, widget packages
+ * x-<id>): the core lists them (GET /widgets); each one's script, an ES
+ * module the core serves, is imported once and must define the widget's
+ * custom element within 10 s. Only then is the type registered, rendered by
+ * CustomWidget (adapter.ts) with the same contract as built-in widgets.
+ *
+ * Foreign widget code runs in the app's origin with the signed-in user's
+ * rights (until the sandbox of Teilprojekt 6); the core only installs what
+ * an administrator uploaded or a plugin brings.
+ */
+
+/** One entry of GET /widgets (foreignWidgetView of internal/api/widget_handlers.go). */
+export interface ForeignWidgetJSON {
+  type: string;
+  source: 'plugin' | 'package';
+  /** The plugin ID or the package ID. */
+  origin: string;
+  script_url: string;
+  title: Record<string, string>;
+  icon: string;
+  element: string;
+  sizes: { min: Size; max: Size; default: Record<string, Size> };
+  binding: string;
+  display_types?: string[];
+  config_schema?: object;
+}
+
+/** The script must define its element by then (as plugin pages). */
+export const DEFINE_TIMEOUT = 10_000;
+
+/**
+ * The script URL of a foreign widget, if it is a file the core serves for
+ * exactly that widget's plugin or package (same origin, below its assets
+ * path, a .js file, no tricks); null otherwise. The element name must be a
+ * valid custom element name.
+ */
+export function widgetScript(w: ForeignWidgetJSON): string | null {
+  if (!w || typeof w.origin !== 'string' || typeof w.type !== 'string' || typeof w.element !== 'string') return null;
+  if (!ELEMENT_RE.test(w.element) || !/^[a-z][a-z0-9_-]*$/.test(w.origin)) return null;
+  let prefix: string;
+  if (w.source === 'plugin' && w.type.startsWith(`p-${w.origin}-`)) {
+    prefix = `${API_BASE}/plugins/${w.origin}/assets/`;
+  } else if (w.source === 'package' && w.type === `x-${w.origin}`) {
+    prefix = `${API_BASE}/widgets/${w.origin}/assets/`;
+  } else {
+    return null;
+  }
+  return assetScript(w.script_url, prefix);
+}
+
+/** The WidgetSpec of a listed foreign widget. */
+export function foreignSpec(w: ForeignWidgetJSON): WidgetSpec {
+  const title: Record<Locale, string> = { de: w.title.de ?? w.title.en ?? w.type, en: w.title.en ?? w.title.de ?? w.type };
+  return specFromJSON(
+    { type: w.type, binding: w.binding, display_types: w.display_types, sizes: w.sizes, config_schema: w.config_schema },
+    title,
+    w.icon || 'mdi:puzzle'
+  );
+}
+
+/** How scripts are imported and elements awaited (replaced in tests). */
+export interface LoaderEnv {
+  importScript(url: string): Promise<unknown>;
+  whenDefined(element: string): Promise<unknown>;
+  timeoutMs: number;
+}
+
+const browserEnv: LoaderEnv = {
+  importScript: (url) => import(/* @vite-ignore */ url),
+  whenDefined: (element) => customElements.whenDefined(element),
+  timeoutMs: DEFINE_TIMEOUT
+};
+
+/**
+ * Loads one foreign widget and registers it. Rejects for a refused script
+ * URL (nothing is imported), a failing script or an element not defined in
+ * time. A type already registered is left alone.
+ */
+export async function loadForeignWidget(w: ForeignWidgetJSON, r: Registry = registry, env: LoaderEnv = browserEnv): Promise<void> {
+  const url = widgetScript(w);
+  if (url === null) throw new Error('widget_refused');
+  if (r.getWidget(w.type)) return;
+  await env.importScript(url);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      env.whenDefined(w.element),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('element not defined')), env.timeoutMs);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+  r.registerForeign(foreignSpec(w), w.element, CustomWidget as unknown as Component<WidgetProps>);
+}
+
+let loading: Promise<void> | null = null;
+
+/**
+ * Loads all foreign widgets once per page load. Widgets that fail are
+ * skipped (logged); a failed list request is tried again on the next call.
+ */
+export function loadForeignWidgets(): Promise<void> {
+  loading ??= (async () => {
+    let list: ForeignWidgetJSON[];
+    try {
+      list = (await request<{ widgets: ForeignWidgetJSON[] }>('GET', '/widgets')).widgets;
+    } catch {
+      loading = null;
+      return;
+    }
+    await Promise.all(
+      list.map((w) =>
+        loadForeignWidget(w).catch((e) => console.warn(`widget ${String(w?.type)} not loaded:`, e instanceof Error ? e.message : e))
+      )
+    );
+  })();
+  return loading;
+}

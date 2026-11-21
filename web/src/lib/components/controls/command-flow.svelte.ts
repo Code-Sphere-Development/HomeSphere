@@ -31,6 +31,8 @@ export class CommandFlow {
   notice = $state('');
   /** The state seen when a command was answered "pending"; pending holds while it is unchanged. */
   #mark = $state.raw<{ live: WsCapState | undefined; state: unknown } | null>(null);
+  /** dispose() was called: no dialog is opened any more. */
+  #disposed = false;
 
   constructor(
     private readonly cap: () => Capability,
@@ -58,12 +60,37 @@ export class CommandFlow {
     if (this.blocked() || this.busy || !(c.commands ?? []).includes(name)) return Promise.resolve('refused');
     this.error = '';
     this.notice = '';
+    // A dialog still open belongs to an earlier run(): it ends as cancelled,
+    // or the caller awaiting it would wait forever.
+    this.settleOpen();
     return new Promise((done) => {
       const req: Req = { name, args, confirm: c.security_relevant && confirmed, done };
       if (this.needsConfirm(c) && !confirmed) this.confirmReq = req;
       else if (c.require_pin) this.askPin(req);
       else void this.send(req);
     });
+  }
+
+  /**
+   * Settles the open confirmation and PIN requests as cancelled (a PIN
+   * request whose send is running is settled by send()).
+   */
+  private settleOpen() {
+    const confirmReq = this.confirmReq;
+    const pinReq = this.busy ? null : this.pinReq;
+    this.confirmReq = null;
+    if (pinReq) this.pinReq = null;
+    confirmReq?.done('cancelled');
+    pinReq?.done('cancelled');
+  }
+
+  /**
+   * Ends the flow (its tile goes away): open requests are settled as
+   * cancelled, and a running send opens no dialog afterwards.
+   */
+  dispose() {
+    this.#disposed = true;
+    this.settleOpen();
   }
 
   private askPin(req: Req) {
@@ -87,7 +114,10 @@ export class CommandFlow {
       req.done('sent');
     } catch (e) {
       const code = e instanceof ApiError ? e.code : '';
-      if (code === 'confirmation_required') {
+      if (this.#disposed && (code === 'confirmation_required' || code === 'pin_invalid')) {
+        this.pinReq = null;
+        req.done('cancelled');
+      } else if (code === 'confirmation_required') {
         // The core treats it as security relevant: ask, then send again.
         this.pinReq = null;
         this.confirmReq = { ...req, confirm: false };

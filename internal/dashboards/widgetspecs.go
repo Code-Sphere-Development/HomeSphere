@@ -39,21 +39,25 @@ var builtinSpecsJSON []byte
 
 // BuiltinSpec is one entry of builtin-specs.json (also used by the web UI).
 type BuiltinSpec struct {
-	Type         string   `json:"type"`
-	Binding      string   `json:"binding"`
-	DisplayTypes []string `json:"display_types,omitempty"`
-	Sizes        struct {
-		Min     Size            `json:"min"`
-		Max     Size            `json:"max"`
-		Default map[string]Size `json:"default"`
-	} `json:"sizes"`
+	Type         string          `json:"type"`
+	Binding      string          `json:"binding"`
+	DisplayTypes []string        `json:"display_types,omitempty"`
+	Sizes        WidgetSizes     `json:"sizes"`
 	ConfigSchema json.RawMessage `json:"config_schema"`
 }
 
 // Size is a size in grid cells.
 type Size struct {
-	W int `json:"w"`
-	H int `json:"h"`
+	W int `json:"w" yaml:"w"`
+	H int `json:"h" yaml:"h"`
+}
+
+// WidgetSizes are the size limits of a widget type in grid cells and its
+// default size per form factor ("phone", "tablet", "desktop").
+type WidgetSizes struct {
+	Min     Size            `json:"min" yaml:"min"`
+	Max     Size            `json:"max" yaml:"max"`
+	Default map[string]Size `json:"default" yaml:"default"`
 }
 
 type builtinCatalog map[string]WidgetSpec

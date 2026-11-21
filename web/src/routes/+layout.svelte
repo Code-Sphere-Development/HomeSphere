@@ -9,6 +9,7 @@
   import { detect } from '$lib/formfactor';
   import { buildNav, flatEntries } from '$lib/nav';
   import { installBridge, needsReloadAfterPlugin } from '$lib/plugins';
+  import { loadForeignWidgets } from '$lib/widgets/loader';
   import { app, clearApp, formFactor, loadApp, reloadNavigation, reloadPlugins } from '$lib/stores/app';
   import { refresh, routeFor, session } from '$lib/stores/session';
   import { applyTheme, resolveTheme } from '$lib/theme/theme';
@@ -74,6 +75,8 @@
     loadingFor = id;
     try {
       await loadApp();
+      // Foreign widgets (plugins, packages) load in the background; tiles appear once registered.
+      void loadForeignWidgets();
       if (loadingFor === id) appUser = id;
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;

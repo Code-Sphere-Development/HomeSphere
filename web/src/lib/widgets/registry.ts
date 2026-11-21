@@ -1,11 +1,13 @@
 import type { Component } from 'svelte';
-import { get } from 'svelte/store';
+import { get, writable, type Readable } from 'svelte/store';
 import { locale } from '$lib/i18n';
 import type { Binding, Locale, Size, WidgetProps, WidgetSpec } from './contract';
 
 export interface RegisteredWidget {
   spec: WidgetSpec;
   component: Component<WidgetProps>;
+  /** Foreign widgets: the custom element rendered by CustomWidget (adapter.ts) in place of component. */
+  element?: string;
 }
 
 /** One entry of builtin-specs.json (shared with internal/dashboards/widgetspecs.go). */
@@ -33,10 +35,26 @@ export function specFromJSON(j: BuiltinSpecJSON, title: Record<Locale, string>, 
 
 export function createRegistry() {
   const widgets = new Map<string, RegisteredWidget>();
+  /** Counts registrations: foreign widgets arrive after the page has rendered. */
+  const revision = writable(0);
   return {
+    /** Changes whenever a widget type is registered (read it to recompute with new types). */
+    revision: { subscribe: revision.subscribe } as Readable<number>,
     /** Registers (or replaces) a built-in widget type. */
     registerBuiltin(spec: WidgetSpec, component: Component<WidgetProps>): void {
       widgets.set(spec.type, { spec, component });
+      revision.update((n) => n + 1);
+    },
+    /**
+     * Registers a foreign widget type rendered by a custom element (plugin
+     * widgets, widget packages). It never replaces a built-in or an already
+     * registered type; returns whether it was registered.
+     */
+    registerForeign(spec: WidgetSpec, element: string, component: Component<WidgetProps>): boolean {
+      if (widgets.has(spec.type)) return false;
+      widgets.set(spec.type, { spec, component, element });
+      revision.update((n) => n + 1);
+      return true;
     },
     getWidget(type: string): RegisteredWidget | undefined {
       return widgets.get(type);
@@ -66,3 +84,5 @@ export const registry = createRegistry();
 export const registerBuiltin = registry.registerBuiltin;
 export const getWidget = registry.getWidget;
 export const listWidgets = registry.listWidgets;
+/** Changes when a widget type is registered (see Registry.revision). */
+export const widgetRevision = registry.revision;

@@ -26,10 +26,12 @@ import (
 	"smarthome/internal/identity"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/paths"
+	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 	"smarthome/internal/secrets"
 	"smarthome/internal/settings"
 	"smarthome/internal/store"
+	"smarthome/internal/widgets"
 )
 
 func TestMain(m *testing.M) {
@@ -79,6 +81,19 @@ type env struct {
 	mqtt *mqtt.Broker
 	// restarts counts Deps.Restart calls.
 	restarts atomic.Int32
+	// widgets is the widget package store (in layout.Widgets()).
+	widgets *widgets.Store
+}
+
+// hostWidgetCatalog is the widget catalog of the fake host's plugins.
+type hostWidgetCatalog struct{ h *fakeHost }
+
+func (c hostWidgetCatalog) Lookup(t string) (dashboards.WidgetSpec, bool) {
+	var mans []plugins.Manifest
+	for _, p := range c.h.List(context.Background()) {
+		mans = append(mans, p.Manifest)
+	}
+	return plugins.WidgetCatalog(mans).Lookup(t)
 }
 
 // fakeClock is a settable clock for the identity service.
@@ -158,11 +173,17 @@ func newEnv(t *testing.T) *env {
 	}
 	hw := hardware.NewDetector(hardware.DetectorOptions{SerialDir: t.TempDir(), SysfsRoot: t.TempDir(),
 		Browse: func(context.Context, string) ([]string, error) { return nil, nil }})
-	e := &env{t: t, db: db, mqtt: mq, hardware: hw, ids: ids, settings: st, audit: al, rateClock: rl,
+	ws, err := widgets.NewStore(layout.Widgets())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dash := dashboards.New(db)
+	dash.SetCatalog(dashboards.Catalogs{dashboards.BuiltinCatalog(), hostWidgetCatalog{host}, ws})
+	e := &env{t: t, db: db, mqtt: mq, widgets: ws, hardware: hw, ids: ids, settings: st, audit: al, rateClock: rl,
 		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
 		dispatched: disp, health: hs, healthClock: hc, layout: layout, backup: bk}
 	h := NewServer(Deps{Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
-		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dashboards.New(db), History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
+		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
 		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }})
 	srv := httptest.NewServer(h)

@@ -106,12 +106,19 @@ type pluginUIView struct {
 	Name     plugins.LocalizedText `json:"name"`
 	Pages    []pluginPageView      `json:"pages"`
 	Actions  []pluginActionView    `json:"actions"`
+	// Widgets are the plugin's dashboard widget types (p-<plugin>-<type>,
+	// see GET /widgets); they do not make a plugin listed on their own.
+	Widgets []string `json:"widgets"`
 }
 
 func (v pluginUIView) empty() bool { return len(v.Pages) == 0 && len(v.Actions) == 0 }
 
 func viewPluginUI(man plugins.Manifest, rights pluginRights) pluginUIView {
-	out := pluginUIView{PluginID: man.ID, Name: man.Name, Pages: []pluginPageView{}, Actions: []pluginActionView{}}
+	out := pluginUIView{PluginID: man.ID, Name: man.Name, Pages: []pluginPageView{}, Actions: []pluginActionView{},
+		Widgets: []string{}}
+	for _, w := range man.UI.Widgets {
+		out.Widgets = append(out.Widgets, plugins.WidgetType(man.ID, w.Type))
+	}
 	for _, p := range man.UI.Pages {
 		if rights.allows(p.Min) {
 			out.Pages = append(out.Pages, pluginPageView{ID: p.ID, Title: p.Title, Icon: p.Icon, Element: p.Element,
@@ -223,13 +230,16 @@ func (s *server) pluginAction(w http.ResponseWriter, r *http.Request) {
 }
 
 // pluginAsset serves a plugin UI file to users who may see at least one
-// of the plugin's pages. Files that are not scripts are sandboxed.
+// of the plugin's pages, and the plugin's widget scripts to everyone (a
+// widget may sit on any dashboard). Files that are not scripts are
+// sandboxed.
 func (s *server) pluginAsset(w http.ResponseWriter, r *http.Request) {
 	man, rights, ok := s.pluginFor(w, r)
 	if !ok {
 		return
 	}
-	visible := false
+	file := chi.URLParam(r, "*")
+	visible := plugins.IsWidgetScript(man, file)
 	for _, p := range man.UI.Pages {
 		visible = visible || rights.allows(p.Min)
 	}
@@ -237,7 +247,6 @@ func (s *server) pluginAsset(w http.ResponseWriter, r *http.Request) {
 		notFound(w, r)
 		return
 	}
-	file := chi.URLParam(r, "*")
 	if strings.ToLower(path.Ext(file)) != ".js" {
 		w.Header().Set("Content-Security-Policy", sandboxCSP)
 	}

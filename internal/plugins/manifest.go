@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"go.yaml.in/yaml/v3"
 
+	"smarthome/internal/dashboards"
 	"smarthome/internal/launcher"
 )
 
@@ -70,10 +72,21 @@ type Action struct {
 	Min string `yaml:"min"`
 }
 
+// Widget is a dashboard widget type a plugin contributes: a custom element
+// defined by Script (an ES module of the plugin, bundled into one file:
+// only the widget scripts themselves are served to every user). Type is
+// namespaced as p-<plugin>-<type> (WidgetType).
+type Widget struct {
+	Type                  string `yaml:"type"`
+	Script                string `yaml:"script"`
+	dashboards.WidgetDecl `yaml:",inline"`
+}
+
 // UI lists what a plugin contributes to the user interface.
 type UI struct {
 	Pages   []Page   `yaml:"pages"`
 	Actions []Action `yaml:"actions"`
+	Widgets []Widget `yaml:"widgets"`
 }
 
 // Manifest is a parsed and validated plugin.yaml. Paths are relative to Dir.
@@ -119,7 +132,8 @@ var (
 	pluginIDPattern = launcher.PluginIDPattern // the launcher builds paths from IDs
 	itemIDPattern   = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 	versionPattern  = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$`)
-	elementPattern  = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)+$`) // custom element name
+	elementPattern  = dashboards.ElementPattern // custom element name
+	widgetPattern   = regexp.MustCompile(`^[a-z][a-z0-9-]{1,40}$`)
 )
 
 // ErrInvalidManifest is wrapped by every validation error of LoadManifest.
@@ -210,6 +224,9 @@ func (m *Manifest) validate() error {
 			return err
 		}
 	}
+	if err := m.validateWidgets(); err != nil {
+		return err
+	}
 	seen = map[string]bool{}
 	for i, a := range m.UI.Actions {
 		if !itemIDPattern.MatchString(a.ID) || seen[a.ID] {
@@ -218,6 +235,31 @@ func (m *Manifest) validate() error {
 		seen[a.ID] = true
 		if !validMin(a.Min) {
 			return fmt.Errorf("ui.actions[%d]: min %q must be admin, control or view", i, a.Min)
+		}
+	}
+	return nil
+}
+
+// WidgetType is the dashboard widget type of a plugin widget.
+func WidgetType(pluginID, widgetType string) string { return "p-" + pluginID + "-" + widgetType }
+
+func (m *Manifest) validateWidgets() error {
+	seen := map[string]bool{}
+	for i := range m.UI.Widgets {
+		w := &m.UI.Widgets[i]
+		what := fmt.Sprintf("ui.widgets[%d]", i)
+		if !widgetPattern.MatchString(w.Type) || seen[w.Type] {
+			return fmt.Errorf("%s: type %q must match %s and be unique", what, w.Type, widgetPattern)
+		}
+		seen[w.Type] = true
+		if err := w.WidgetDecl.Validate(); err != nil {
+			return fmt.Errorf("%s: %v", what, err)
+		}
+		if strings.ToLower(path.Ext(w.Script)) != ".js" {
+			return fmt.Errorf("%s: script %q must be a .js file", what, w.Script)
+		}
+		if err := m.checkFile(what+".script", w.Script, false, true); err != nil {
+			return err
 		}
 	}
 	return nil

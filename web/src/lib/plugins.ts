@@ -18,6 +18,8 @@ export interface PluginUI {
   name: LocalizedText;
   pages: PluginPage[];
   actions: { id: string; min: string }[];
+  /** The plugin's dashboard widget types (p-<plugin>-<type>; loaded via GET /widgets). */
+  widgets?: string[];
 }
 
 /** The text in lang, falling back to German, English, then any (as the core does). */
@@ -40,8 +42,18 @@ const ELEMENT_RE = /^[a-z][a-z0-9._]*-[a-z0-9._-]*$/;
  * element name. Returns the script URL or null.
  */
 export function pageScript(pluginId: string, page: PluginPage): string | null {
-  const prefix = `${API_BASE}/plugins/${encodeURIComponent(pluginId)}/assets/`;
-  const raw = page.script_url;
+  const url = assetScript(page.script_url, `${API_BASE}/plugins/${encodeURIComponent(pluginId)}/assets/`);
+  if (url === null || !ELEMENT_RE.test(page.element)) return null;
+  return url;
+}
+
+/**
+ * Checks a script URL before it is imported: a same-origin path below
+ * prefix (a directory of files the core serves), ending in .js, without
+ * query, fragment, dot segments or anything the URL parser could
+ * reinterpret. Returns the path or null.
+ */
+export function assetScript(raw: unknown, prefix: string): string | null {
   // Nothing the URL parser could reinterpret: whitespace, control chars,
   // backslashes and percent escapes (no %2e dot segments).
   if (typeof raw !== 'string' || /[\s\x00-\x1f\x7f\\%]/.test(raw)) return null;
@@ -54,7 +66,6 @@ export function pageScript(pluginId: string, page: PluginPage): string | null {
   if (u.origin !== location.origin || u.search || u.hash) return null;
   if (!u.pathname.startsWith(prefix) || !u.pathname.endsWith('.js')) return null;
   if (u.pathname.slice(prefix.length).split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) return null;
-  if (!ELEMENT_RE.test(page.element)) return null;
   return u.pathname;
 }
 
