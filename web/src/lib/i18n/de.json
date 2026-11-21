@@ -537,6 +537,7 @@
       "merge_from": "Aufzunehmendes Gerät",
       "merge": "Zusammenführen",
       "merge_hint": "Das gewählte Gerät geht in dieses auf und verschwindet. Gerätefreigaben bleiben als Fähigkeitsfreigaben erhalten; wer dadurch weniger darf, wird danach angezeigt.",
+      "manage_in_zigbee": "In Zigbee verwalten",
       "confirm_merge": "„{from}“ wird in „{into}“ aufgenommen und verschwindet. Das kann nicht rückgängig gemacht werden."
     },
     "merge": {

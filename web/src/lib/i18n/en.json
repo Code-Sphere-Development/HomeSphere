@@ -537,6 +537,7 @@
       "merge_from": "Device to take in",
       "merge": "Merge",
       "merge_hint": "The chosen device is merged into this one and disappears. Device grants are kept as capability grants; anyone who ends up with less access is listed afterwards.",
+      "manage_in_zigbee": "Manage in Zigbee",
       "confirm_merge": "\"{from}\" will be merged into \"{into}\" and disappear. This cannot be undone."
     },
     "merge": {
