@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -290,10 +291,14 @@ func (m *memoRefs) check(kind, id string, fn func(context.Context, string) (bool
 // matches the type's schema. It returns a *LayoutError for a refused layout
 // and any other error for a failed lookup.
 func Validate(l LayoutV2, cols int, known WidgetCatalog, refs RefChecker) error {
-	return validate(context.Background(), l, cols, known, refs)
+	return validate(context.Background(), l, cols, known, refs, nil)
 }
 
-func validate(ctx context.Context, l LayoutV2, cols int, known WidgetCatalog, refs RefChecker) error {
+// validate is Validate; stored holds the widgets of the layout stored so
+// far (by id): a widget of an unknown foreign type (package removed,
+// plugin disabled) that is unchanged from it is kept without the checks
+// its type would need.
+func validate(ctx context.Context, l LayoutV2, cols int, known WidgetCatalog, refs RefChecker, stored map[string]WidgetV2) error {
 	if l.Version != LayoutVersion {
 		return layoutErr(CodeInvalidConfig, "version must be %d", LayoutVersion)
 	}
@@ -350,11 +355,13 @@ func validate(ctx context.Context, l LayoutV2, cols int, known WidgetCatalog, re
 			}
 			widgetIDs[w.ID] = true
 			spec, ok := known.Lookup(w.Type)
-			if !ok {
+			if !ok && !unchangedForeign(w, stored) {
 				return layoutErr(CodeUnknownType, "widget %s: unknown type %q", w.ID, w.Type)
 			}
-			if err := checkSize(w, spec, cols); err != nil {
-				return err
+			if ok {
+				if err := checkSize(w, spec, cols); err != nil {
+					return err
+				}
 			}
 			if w.X == nil || w.Y == nil || *w.X < 0 || *w.Y < 0 || *w.X+w.W > cols {
 				return layoutErr(CodeOutOfGrid, "widget %s does not fit the %d columns", w.ID, cols)
@@ -368,8 +375,10 @@ func validate(ctx context.Context, l LayoutV2, cols int, known WidgetCatalog, re
 					occ[c] = w.ID
 				}
 			}
-			if err := checkBinding(w, spec); err != nil {
-				return err
+			if ok {
+				if err := checkBinding(w, spec); err != nil {
+					return err
+				}
 			}
 			where := "widget " + w.ID
 			if err := ref("capability", w.CapabilityID, refs.CapabilityExists, where); err != nil {
@@ -381,12 +390,38 @@ func validate(ctx context.Context, l LayoutV2, cols int, known WidgetCatalog, re
 			if err := ref("area", w.AreaID, refs.AreaExists, where); err != nil {
 				return err
 			}
-			if err := checkConfig(w, spec); err != nil {
-				return err
+			if ok {
+				if err := checkConfig(w, spec); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	return nil
+}
+
+// unchangedForeign reports whether w has a foreign type (p-…, x-…) and is
+// stored with the same id, type, size, references and config.
+func unchangedForeign(w WidgetV2, stored map[string]WidgetV2) bool {
+	if !strings.HasPrefix(w.Type, "p-") && !strings.HasPrefix(w.Type, "x-") {
+		return false
+	}
+	old, ok := stored[w.ID]
+	return ok && old.Type == w.Type && old.W == w.W && old.H == w.H &&
+		old.CapabilityID == w.CapabilityID && old.DeviceID == w.DeviceID && old.AreaID == w.AreaID &&
+		sameJSON(old.Config, w.Config)
+}
+
+// sameJSON compares two JSON values by content (absent equals null).
+func sameJSON(a, b json.RawMessage) bool {
+	var va, vb any
+	if len(a) > 0 && json.Unmarshal(a, &va) != nil {
+		return false
+	}
+	if len(b) > 0 && json.Unmarshal(b, &vb) != nil {
+		return false
+	}
+	return reflect.DeepEqual(va, vb)
 }
 
 func checkSize(w WidgetV2, spec WidgetSpec, cols int) error {
