@@ -122,6 +122,21 @@ type Node struct {
 	Else           []Node          `json:"else,omitempty"`
 	Options        []Option        `json:"options,omitempty"`
 	Default        []Node          `json:"default,omitempty"`
+
+	// notify (the shape is owned by the notification service; Key above
+	// is the deduplication key).
+	Level         string            `json:"level,omitempty"`
+	Title         string            `json:"title,omitempty"`
+	Body          string            `json:"body,omitempty"`
+	CapabilityIDs []string          `json:"capability_ids,omitempty"`
+	Recipients    *NotifyRecipients `json:"recipients,omitempty"`
+}
+
+// NotifyRecipients are the recipients of a notify action.
+type NotifyRecipients struct {
+	UserIDs  []string `json:"user_ids,omitempty"`
+	RoleIDs  []string `json:"role_ids,omitempty"`
+	AllUsers bool     `json:"all_users,omitempty"`
 }
 
 // Option is one branch of a choose action.

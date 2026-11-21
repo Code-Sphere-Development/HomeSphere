@@ -2,7 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -223,5 +226,71 @@ func TestAutomationMergeRewritesDeviceRefs(t *testing.T) {
 	trig := got.body["definition"].(map[string]any)["triggers"].([]any)[0].(map[string]any)
 	if trig["device_id"] != devA || got.body["revision"] != float64(2) {
 		t.Fatalf("after merge: %s", got.raw)
+	}
+}
+
+// fakeAutomationEngine records reloads and answers dry runs.
+type fakeAutomationEngine struct {
+	mu      sync.Mutex
+	reloads []string
+	trigger *automations.TriggerInfo
+}
+
+func (f *fakeAutomationEngine) Reload(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reloads = append(f.reloads, id)
+	return nil
+}
+
+func (f *fakeAutomationEngine) DryRun(_ context.Context, id string, trig *automations.TriggerInfo) (automations.Trace, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id == "ghost" {
+		return automations.Trace{}, automations.ErrNotFound
+	}
+	f.trigger = trig
+	return automations.Trace{AutomationID: id, Result: automations.ResultOK, Steps: json.RawMessage(`[]`), Trigger: json.RawMessage(`null`)}, nil
+}
+
+func TestAutomationChangesReloadEngineAndDryRun(t *testing.T) {
+	fe := &fakeAutomationEngine{}
+	e := newEnv(t, func(d *Deps) { d.AutomationEngine = fe })
+	admin, _ := e.adminBrowser("admin")
+	_, caps := e.simDevice("Lampe", capOf("btn", "btn", devices.CapEvent), capOf("lamp", "lamp", devices.CapLight))
+	r := admin.do("POST", autoPath, eventRule("Regel", caps["btn"], caps["lamp"]))
+	id, _ := r.body["id"].(string)
+	admin.do("PATCH", autoPath+"/"+id, map[string]any{"revision": 1, "name": "Neu"})
+	admin.do("POST", autoPath+"/"+id+"/enable", nil)
+	admin.do("POST", autoPath+"/"+id+"/disable", nil)
+	// A failed change does not reload.
+	admin.do("PATCH", autoPath+"/"+id, map[string]any{"revision": 1, "name": "Alt"})
+
+	r = admin.do("POST", autoPath+"/"+id+"/dry-run", map[string]any{"trigger": map[string]any{"type": "event", "event": "pressed"}})
+	if r.status != http.StatusOK || r.body["result"] != "ok" || r.body["automation_id"] != id {
+		t.Fatalf("dry run: %d %s", r.status, r.raw)
+	}
+	if fe.trigger == nil || fe.trigger.Event != "pressed" {
+		t.Fatalf("simulated trigger %+v", fe.trigger)
+	}
+	if r := admin.do("POST", autoPath+"/"+id+"/dry-run", nil); r.status != http.StatusOK || fe.trigger != nil {
+		t.Fatalf("dry run without body: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("POST", autoPath+"/ghost/dry-run", nil); r.status != http.StatusNotFound {
+		t.Fatalf("dry run missing: %d", r.status)
+	}
+	e.user("anna", pw, false)
+	anna := e.browser()
+	anna.login("anna", pw)
+	if r := anna.do("POST", autoPath+"/"+id+"/dry-run", nil); r.status != http.StatusForbidden {
+		t.Fatalf("dry run as non-admin: %d", r.status)
+	}
+	if r := admin.do("DELETE", autoPath+"/"+id, nil); r.status != http.StatusNoContent {
+		t.Fatalf("delete: %d", r.status)
+	}
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
+	if got := strings.Join(fe.reloads, ","); got != strings.Repeat(id+",", 4)+id {
+		t.Fatalf("reloads %v", fe.reloads)
 	}
 }

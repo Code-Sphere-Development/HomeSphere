@@ -1,0 +1,579 @@
+package automations
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"smarthome/internal/devices"
+	"smarthome/internal/events"
+	"smarthome/internal/helpers"
+	"smarthome/internal/policy"
+)
+
+// Timer is a started timer of a Clock.
+type Timer interface{ Stop() bool }
+
+// Clock is the engine's time source: for_seconds, delay and wait timeouts
+// run on it (replaced in tests).
+type Clock interface {
+	Now() time.Time
+	AfterFunc(d time.Duration, f func()) Timer
+}
+
+type realClock struct{}
+
+func (realClock) Now() time.Time                            { return time.Now() }
+func (realClock) AfterFunc(d time.Duration, f func()) Timer { return time.AfterFunc(d, f) }
+
+// Notification levels.
+const (
+	LevelInfo     = "info"
+	LevelWarning  = "warning"
+	LevelCritical = "critical"
+)
+
+// Notification is a message of the notify action. The notification service
+// resolves the recipients and delivers only to those with at least view
+// right on all CapabilityIDs.
+type Notification struct {
+	Level, Title, Body, Key string
+	CapabilityIDs           []string
+	Recipients              Recipients
+}
+
+// Recipients of a notification.
+type Recipients struct {
+	UserIDs, RoleIDs []string
+	AllUsers         bool
+}
+
+// Notifier delivers notifications; origin names the sender
+// ("automation:<id>").
+type Notifier interface {
+	Send(ctx context.Context, n Notification, origin string) error
+}
+
+type noopNotifier struct{}
+
+func (noopNotifier) Send(context.Context, Notification, string) error { return nil }
+
+// Devices is what the engine uses of *devices.Registry. Every read and
+// command made for a rule passes the rule owner as actor.
+type Devices interface {
+	Execute(ctx context.Context, a policy.Actor, capID string, cmd devices.Command, opt devices.ExecOptions) (devices.ExecResult, error)
+	State(ctx context.Context, capID string) (devices.CapState, error)
+	GetCapability(ctx context.Context, id string) (devices.Capability, error)
+	CapabilityLevel(ctx context.Context, a policy.Actor, capID string) (policy.Level, error)
+	CapabilityBySource(ctx context.Context, pluginID, extCapID string) (string, error)
+}
+
+// Helpers is what the engine uses of *helpers.Service.
+type Helpers interface {
+	Mode(ctx context.Context, id string) (helpers.Mode, error)
+}
+
+// TriggerSource is an extension point for triggers not driven by the event
+// bus (time, sun, interval). Arm starts watching trigger idx of rule a and
+// calls fire for every occurrence; ok is false if the source does not
+// handle n. stop ends the watch.
+type TriggerSource interface {
+	Arm(a Automation, idx int, n Node, fire func(TriggerInfo)) (stop func(), ok bool)
+}
+
+// EngineDeps wires the engine. Store, Devices, Bus, Helpers and Users are
+// required; Notifier defaults to a no-op, Clock to the wall clock and
+// Location (time windows, weekdays) to time.Local.
+type EngineDeps struct {
+	Store          *Service
+	Devices        Devices
+	Bus            *events.Bus
+	Helpers        Helpers
+	Users          policy.UserLookup
+	Notifier       Notifier
+	Clock          Clock
+	Location       *time.Location
+	TriggerSources []TriggerSource
+}
+
+// Engine runs the enabled event rules: it follows the event bus, matches
+// triggers, queues runs per rule according to its run mode and executes
+// them as the rule's owner, writing a trace per run.
+type Engine struct {
+	deps EngineDeps
+
+	mu      sync.Mutex
+	rules   map[string]*ruleRT
+	byCap   map[string][]*ruleRT // capability ID -> rules with a trigger on it
+	health  []*ruleRT            // rules with a health trigger
+	last    map[string]devices.CapState
+	started bool
+	closed  bool
+	baseCtx context.Context
+	cancel  context.CancelFunc
+	sub     *events.Subscription
+	done    chan struct{}
+	runs    sync.WaitGroup
+
+	// onEvent, if set before Start, is called after each bus event was
+	// handled (tests).
+	onEvent func(events.Event)
+
+	processed   atomic.Uint64
+	busDropped  atomic.Uint64
+	runsStarted atomic.Uint64
+	runsDropped atomic.Uint64
+}
+
+// Stats are the engine's counters. BusDropped counts bus events the engine
+// lost because its buffer was full: event triggers cannot be replayed, so
+// these occurrences are gone (reported as a health problem).
+type Stats struct {
+	EventsProcessed uint64 `json:"events_processed"`
+	BusDropped      uint64 `json:"bus_dropped"`
+	RunsStarted     uint64 `json:"runs_started"`
+	RunsDropped     uint64 `json:"runs_dropped"`
+}
+
+// busBuffer is the engine's own buffer on the event bus.
+const busBuffer = 1024
+
+// NewEngine creates an engine; nothing runs until Start.
+func NewEngine(deps EngineDeps) *Engine {
+	if deps.Notifier == nil {
+		deps.Notifier = noopNotifier{}
+	}
+	if deps.Clock == nil {
+		deps.Clock = realClock{}
+	}
+	if deps.Location == nil {
+		deps.Location = time.Local
+	}
+	return &Engine{deps: deps, rules: map[string]*ruleRT{}, byCap: map[string][]*ruleRT{},
+		last: map[string]devices.CapState{}}
+}
+
+// Start subscribes to the bus, loads the enabled event rules and starts
+// following events. ctx bounds the engine's lifetime (as does Close).
+func (e *Engine) Start(ctx context.Context) error {
+	e.mu.Lock()
+	if e.started {
+		e.mu.Unlock()
+		return errors.New("automations: engine already started")
+	}
+	e.started = true
+	e.baseCtx, e.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	// Subscribe before loading, so no change between the snapshot of the
+	// states and the first event is lost.
+	e.sub = e.deps.Bus.SubscribeWithStats(busBuffer, events.KindState, events.KindDeviceEvent, events.KindHealth)
+	e.done = make(chan struct{})
+	e.mu.Unlock()
+	go e.loop()
+	list, err := e.deps.Store.List(ctx)
+	if err != nil {
+		e.Close()
+		return err
+	}
+	n := 0
+	for _, a := range list {
+		if !a.Enabled || a.Kind != KindEvent {
+			continue
+		}
+		if err := e.install(ctx, a); err != nil {
+			slog.Error("automations: rule not loaded", "automation", a.ID, "err", err)
+			continue
+		}
+		n++
+	}
+	slog.Info("automation engine started", "rules", n)
+	return nil
+}
+
+// Close stops following events, cancels running runs (they record their
+// trace as cancelled) and waits for them.
+func (e *Engine) Close() {
+	e.mu.Lock()
+	if e.closed || !e.started {
+		e.closed = true
+		e.mu.Unlock()
+		return
+	}
+	e.closed = true
+	rules := e.rules
+	e.rules, e.byCap, e.health = map[string]*ruleRT{}, map[string][]*ruleRT{}, nil
+	sub, done, cancel := e.sub, e.done, e.cancel
+	e.mu.Unlock()
+	for _, rt := range rules {
+		rt.close()
+	}
+	sub.Cancel()
+	cancel()
+	<-done
+	e.runs.Wait()
+}
+
+// Stats returns the counters.
+func (e *Engine) Stats() Stats {
+	e.mu.Lock()
+	sub := e.sub
+	e.mu.Unlock()
+	var dropped uint64
+	if sub != nil {
+		dropped = sub.Dropped()
+	}
+	return Stats{EventsProcessed: e.processed.Load(), BusDropped: dropped,
+		RunsStarted: e.runsStarted.Load(), RunsDropped: e.runsDropped.Load()}
+}
+
+// DroppedRuns returns how many trigger occurrences of the rule were dropped
+// (run mode single, full queue) since it was loaded.
+func (e *Engine) DroppedRuns(id string) uint64 {
+	e.mu.Lock()
+	rt := e.rules[id]
+	e.mu.Unlock()
+	if rt == nil {
+		return 0
+	}
+	return rt.dropped.Load()
+}
+
+// Reload applies the stored state of rule id: a deleted or disabled rule
+// stops (its runs are cancelled), a changed one is reloaded. Call it after
+// every change of a rule. A rule whose revision and enabled flag did not
+// change keeps running untouched.
+func (e *Engine) Reload(ctx context.Context, id string) error {
+	a, err := e.deps.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		e.remove(id)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !a.Enabled || a.Kind != KindEvent {
+		e.remove(id)
+		return nil
+	}
+	e.mu.Lock()
+	if !e.started || e.closed {
+		e.mu.Unlock()
+		return nil
+	}
+	old := e.rules[id]
+	e.mu.Unlock()
+	if old != nil && old.a.Revision == a.Revision && old.a.OwnerUserID == a.OwnerUserID {
+		return nil
+	}
+	return e.install(ctx, a)
+}
+
+// ReloadAll reloads every rule (after a device merge rewrote references).
+func (e *Engine) ReloadAll(ctx context.Context) {
+	list, err := e.deps.Store.List(ctx)
+	if err != nil {
+		slog.Error("automations: reload rules", "err", err)
+		return
+	}
+	seen := map[string]bool{}
+	for _, a := range list {
+		seen[a.ID] = true
+		if err := e.Reload(ctx, a.ID); err != nil {
+			slog.Error("automations: reload rule", "automation", a.ID, "err", err)
+		}
+	}
+	e.mu.Lock()
+	var gone []string
+	for id := range e.rules {
+		if !seen[id] {
+			gone = append(gone, id)
+		}
+	}
+	e.mu.Unlock()
+	for _, id := range gone {
+		e.remove(id)
+	}
+}
+
+// install compiles a and replaces the running copy of the rule.
+func (e *Engine) install(ctx context.Context, a Automation) error {
+	rt, err := e.compile(ctx, a)
+	if err != nil {
+		e.remove(a.ID)
+		return err
+	}
+	// Snapshot the states the triggers compare against, before the rule
+	// sees events.
+	snap := map[string]devices.CapState{}
+	for _, t := range rt.triggers {
+		if t.capID == "" || !t.needsPrev() {
+			continue
+		}
+		if st, err := e.deps.Devices.State(ctx, t.capID); err == nil {
+			snap[t.capID] = st
+		}
+	}
+	e.mu.Lock()
+	if !e.started || e.closed {
+		e.mu.Unlock()
+		return nil
+	}
+	old := e.rules[a.ID]
+	e.rules[a.ID] = rt
+	for id, st := range snap {
+		if _, ok := e.last[id]; !ok {
+			e.last[id] = st
+		}
+	}
+	e.reindexLocked()
+	e.mu.Unlock()
+	if old != nil {
+		old.close()
+	}
+	rt.armSources()
+	return nil
+}
+
+func (e *Engine) remove(id string) {
+	e.mu.Lock()
+	old := e.rules[id]
+	delete(e.rules, id)
+	e.reindexLocked()
+	e.mu.Unlock()
+	if old != nil {
+		old.close()
+	}
+}
+
+// reindexLocked rebuilds byCap and health and forgets states no trigger
+// compares against any more.
+func (e *Engine) reindexLocked() {
+	e.byCap, e.health = map[string][]*ruleRT{}, nil
+	for _, rt := range e.rules {
+		seen := map[string]bool{}
+		hasHealth := false
+		for _, t := range rt.triggers {
+			if t.node.Type == "health" {
+				hasHealth = true
+			}
+			if t.capID != "" && !seen[t.capID] {
+				seen[t.capID] = true
+				e.byCap[t.capID] = append(e.byCap[t.capID], rt)
+			}
+		}
+		if hasHealth {
+			e.health = append(e.health, rt)
+		}
+	}
+	for id := range e.last {
+		if _, ok := e.byCap[id]; !ok {
+			delete(e.last, id)
+		}
+	}
+}
+
+// compile parses the definition and resolves mode and presence triggers to
+// their capabilities.
+func (e *Engine) compile(ctx context.Context, a Automation) (*ruleRT, error) {
+	var def EventDefinition
+	if err := json.Unmarshal(a.Definition, &def); err != nil {
+		return nil, fmt.Errorf("automations: rule %s: definition unreadable: %w", a.ID, err)
+	}
+	rt := &ruleRT{e: e, a: a, def: def, forTimers: map[int]*forTimer{}, waitCaps: map[string]bool{}}
+	e.collectWaits(ctx, rt, def.Actions)
+	for i, n := range def.Triggers {
+		t := compiledTrigger{idx: i, node: n}
+		switch n.Type {
+		case "state", "event", "availability":
+			t.capID = n.CapabilityID
+		case "mode":
+			id, err := e.modeCapability(ctx, n.ModeID)
+			if err != nil {
+				slog.Warn("automations: mode trigger without capability", "automation", a.ID, "mode", n.ModeID, "err", err)
+				continue
+			}
+			t.capID = id
+		case "presence":
+			id, err := e.presenceCapability(ctx, n.PersonID)
+			if err != nil {
+				slog.Warn("automations: presence trigger without capability", "automation", a.ID, "person", n.PersonID, "err", err)
+				continue
+			}
+			t.capID = id
+		case "health":
+		default:
+			// time, sun, interval: armed by a TriggerSource, if any.
+			rt.external = append(rt.external, t)
+			continue
+		}
+		rt.triggers = append(rt.triggers, t)
+	}
+	return rt, nil
+}
+
+func (e *Engine) modeCapability(ctx context.Context, modeID string) (string, error) {
+	return e.deps.Devices.CapabilityBySource(ctx, devices.HelpersPluginID, helpers.ExternalID(modeID))
+}
+
+func (e *Engine) presenceCapability(ctx context.Context, personID string) (string, error) {
+	return e.deps.Devices.CapabilityBySource(ctx, devices.HelpersPluginID, helpers.PresenceExternalID(personID))
+}
+
+// collectWaits records what the rule's wait actions wait for, so only
+// those events are buffered for its runs.
+func (e *Engine) collectWaits(ctx context.Context, rt *ruleRT, list []Node) {
+	for i := range list {
+		n := &list[i]
+		if n.Type == "wait" && n.Until != nil {
+			rt.needsInbox = true
+			u := n.Until
+			switch {
+			case conditionTypes[u.Type]:
+				e.conditionCaps(ctx, u, rt.waitCaps)
+			case u.Type == "health":
+				rt.waitHealth = true
+			case u.CapabilityID != "":
+				rt.waitCaps[u.CapabilityID] = true
+			}
+		}
+		e.collectWaits(ctx, rt, n.Then)
+		e.collectWaits(ctx, rt, n.Else)
+		e.collectWaits(ctx, rt, n.Default)
+		for _, o := range n.Options {
+			e.collectWaits(ctx, rt, o.Actions)
+		}
+	}
+}
+
+// loop follows the bus until the engine is closed.
+func (e *Engine) loop() {
+	defer close(e.done)
+	for {
+		select {
+		case <-e.baseCtx.Done():
+			return
+		case ev, ok := <-e.sub.C:
+			if !ok {
+				return
+			}
+			e.handle(e.baseCtx, ev)
+			if d := e.sub.Dropped(); d != e.busDropped.Load() {
+				slog.Warn("automations: bus events dropped; event triggers cannot be replayed", "total", d)
+				e.busDropped.Store(d)
+			}
+			e.processed.Add(1)
+			if e.onEvent != nil {
+				e.onEvent(ev)
+			}
+		}
+	}
+}
+
+func (e *Engine) handle(ctx context.Context, ev events.Event) {
+	at := ev.At
+	if at.IsZero() {
+		at = e.deps.Clock.Now()
+	}
+	switch p := ev.Payload.(type) {
+	case devices.StateEvent:
+		e.mu.Lock()
+		rts := append([]*ruleRT(nil), e.byCap[p.CapabilityID]...)
+		prev, known := e.last[p.CapabilityID]
+		if len(rts) > 0 {
+			e.last[p.CapabilityID] = p.State
+		}
+		e.mu.Unlock()
+		for _, rt := range rts {
+			rt.onState(ctx, p, prev, known, at)
+		}
+	case devices.DeviceEvent:
+		e.mu.Lock()
+		rts := append([]*ruleRT(nil), e.byCap[p.CapabilityID]...)
+		e.mu.Unlock()
+		for _, rt := range rts {
+			rt.onDeviceEvent(p, at)
+		}
+	default:
+		if h, ok := healthOf(p); ok {
+			e.mu.Lock()
+			rts := append([]*ruleRT(nil), e.health...)
+			e.mu.Unlock()
+			for _, rt := range rts {
+				rt.onHealth(h, at)
+			}
+		}
+	}
+	e.deliver(ev)
+}
+
+// deliver hands the event to the runs waiting in a wait action (and to
+// those that may wait later: events during a run are buffered).
+func (e *Engine) deliver(ev events.Event) {
+	e.mu.Lock()
+	var rts []*ruleRT
+	for _, rt := range e.rules {
+		if rt.needsInbox {
+			rts = append(rts, rt)
+		}
+	}
+	e.mu.Unlock()
+	for _, rt := range rts {
+		rt.deliver(ev)
+	}
+}
+
+// ownerActor resolves the owner of a fresh for a run: a missing or disabled
+// owner refuses the run (reason owner_missing / owner_disabled).
+func (e *Engine) ownerActor(ctx context.Context, a Automation) (policy.Actor, string, error) {
+	sub, err := e.deps.Users.GetSubject(ctx, a.OwnerUserID)
+	if err != nil {
+		return policy.Actor{}, ReasonOwnerMissing, err
+	}
+	if sub.Disabled {
+		return policy.Actor{}, ReasonOwnerDisabled, errors.New("the owner is disabled")
+	}
+	return policy.Actor{Kind: policy.ActorUser, UserID: a.OwnerUserID, Subject: sub}, "", nil
+}
+
+// DryRun evaluates rule id against the current states with the simulated
+// trigger (nil: the rule's first trigger) and returns the trace of what
+// would happen. It never sends a command or a notification and stores
+// nothing.
+func (e *Engine) DryRun(ctx context.Context, id string, trig *TriggerInfo) (Trace, error) {
+	a, err := e.deps.Store.Get(ctx, id)
+	if err != nil {
+		return Trace{}, err
+	}
+	return e.DryRunRule(ctx, a, trig)
+}
+
+// DryRunRule is DryRun for a rule that need not be stored (an editor's
+// unsaved copy).
+func (e *Engine) DryRunRule(ctx context.Context, a Automation, trig *TriggerInfo) (Trace, error) {
+	if a.Kind != KindEvent {
+		return Trace{}, fail(CodeInvalidValue, "kind", "dry runs are available for event rules")
+	}
+	var def EventDefinition
+	if err := json.Unmarshal(a.Definition, &def); err != nil {
+		return Trace{}, fail(CodeInvalidValue, "definition", "definition is not valid for kind %s", a.Kind)
+	}
+	var info TriggerInfo
+	if trig != nil {
+		info = *trig
+	} else if len(def.Triggers) > 0 {
+		n := def.Triggers[0]
+		info = TriggerInfo{Type: n.Type, CapabilityID: n.CapabilityID, To: n.To, Kind: n.Kind}
+		if len(n.Events) > 0 {
+			info.Event = n.Events[0]
+		}
+	}
+	info.Simulated = true
+	if info.At.IsZero() {
+		info.At = e.deps.Clock.Now()
+	}
+	return e.runRule(ctx, a, def, info, nil, true), nil
+}

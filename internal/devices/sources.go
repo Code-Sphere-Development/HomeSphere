@@ -1,6 +1,10 @@
 package devices
 
-import "context"
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
 
 // DeviceSource is a plugin device a core device is made of, with the
 // identifiers the plugin reported for it (normalized, sorted).
@@ -39,4 +43,17 @@ func (r *Registry) DeviceSources(ctx context.Context) (map[string][]DeviceSource
 		out[devID] = list
 	}
 	return out, rows.Err()
+}
+
+// CapabilityBySource returns the ID of the capability a plugin reports as
+// extCapID (ErrNotFound if there is none), e.g. the capability of a helper
+// mode or person.
+func (r *Registry) CapabilityBySource(ctx context.Context, pluginID, extCapID string) (string, error) {
+	var id string
+	err := r.db.QueryRowContext(ctx, `SELECT capability_id FROM capability_sources
+		WHERE plugin_id = ? AND external_capability_id = ?`, pluginID, extCapID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return id, err
 }

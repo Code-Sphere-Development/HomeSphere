@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -28,6 +30,45 @@ func (s *server) automationRoutes(r chi.Router) {
 	r.Post("/automations/{id}/enable", s.adminEnableAutomation)
 	r.Post("/automations/{id}/disable", s.adminDisableAutomation)
 	r.Get("/automations/{id}/traces", s.adminListAutomationTraces)
+	if s.deps.AutomationEngine != nil {
+		r.Post("/automations/{id}/dry-run", s.adminDryRunAutomation)
+	}
+}
+
+// AutomationEngine is what the API uses of *automations.Engine.
+type AutomationEngine interface {
+	Reload(ctx context.Context, id string) error
+	DryRun(ctx context.Context, id string, trig *automations.TriggerInfo) (automations.Trace, error)
+}
+
+// reloadAutomation tells the engine about a stored change. The change is
+// saved either way; a failed reload is logged (the engine reloads all
+// rules on the next start).
+func (s *server) reloadAutomation(ctx context.Context, id string) {
+	if s.deps.AutomationEngine == nil {
+		return
+	}
+	if err := s.deps.AutomationEngine.Reload(ctx, id); err != nil {
+		slog.Error("api: reload automation", "automation", id, "err", err)
+	}
+}
+
+// adminDryRunAutomation evaluates a rule against the current states with an
+// optional simulated trigger and returns the trace of what would happen;
+// nothing is sent or stored.
+func (s *server) adminDryRunAutomation(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Trigger *automations.TriggerInfo `json:"trigger"`
+	}
+	if r.ContentLength != 0 && !decodeJSON(w, r, &req) {
+		return
+	}
+	t, err := s.deps.AutomationEngine.DryRun(r.Context(), chi.URLParam(r, "id"), req.Trigger)
+	if err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
 }
 
 func (s *server) automationError(w http.ResponseWriter, r *http.Request, err error) {
@@ -124,6 +165,7 @@ func (s *server) adminCreateAutomation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recordAdmin(r, "automation.create", "automation", a.ID, a.Name, automationDetails(a))
+	s.reloadAutomation(r.Context(), a.ID)
 	writeJSON(w, http.StatusCreated, a)
 }
 
@@ -160,6 +202,7 @@ func (s *server) adminPatchAutomation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recordAdmin(r, "automation.update", "automation", a.ID, a.Name, automationDetails(a))
+	s.reloadAutomation(r.Context(), a.ID)
 	writeJSON(w, http.StatusOK, a)
 }
 
@@ -174,6 +217,7 @@ func (s *server) adminDeleteAutomation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recordAdmin(r, "automation.delete", "automation", a.ID, a.Name, nil)
+	s.reloadAutomation(r.Context(), a.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -192,6 +236,7 @@ func (s *server) setAutomationEnabled(w http.ResponseWriter, r *http.Request, en
 		return
 	}
 	s.recordAdmin(r, action, "automation", a.ID, a.Name, nil)
+	s.reloadAutomation(r.Context(), a.ID)
 	writeJSON(w, http.StatusOK, a)
 }
 

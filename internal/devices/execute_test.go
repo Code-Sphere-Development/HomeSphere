@@ -479,3 +479,36 @@ func TestExecuteNotConfigured(t *testing.T) {
 		t.Fatal("executed without a configured command path")
 	}
 }
+
+func TestExecuteAutomationMarkerInAudit(t *testing.T) {
+	f := newFixture(t)
+	env := f.commands(t)
+	anna := f.user(t, "anna", false)
+	c := f.controllable(t, anna, CapSwitch, "e1")
+	ctx := WithAutomation(context.Background(), AutomationRef{ID: "rule1", Name: "Flurlicht"})
+	if _, err := f.reg.Execute(ctx, anna, c, Command{Name: "turn_on"}, ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if ref, ok := AutomationFrom(ctx); !ok || ref.ID != "rule1" {
+		t.Fatalf("marker %+v %v", ref, ok)
+	}
+	es := f.auditEntries(t, env)
+	if len(es) != 1 {
+		t.Fatalf("entries %+v", es)
+	}
+	e := es[0]
+	if e.ActorKind != "user" || e.ActorID != anna.UserID || e.ActorName != "Automation Flurlicht (für name-of-"+anna.UserID+")" {
+		t.Fatalf("actor %q %q %q", e.ActorKind, e.ActorID, e.ActorName)
+	}
+	var d map[string]any
+	if err := json.Unmarshal(e.Details.(json.RawMessage), &d); err != nil || d["automation_id"] != "rule1" {
+		t.Fatalf("details %s %v", e.Details, err)
+	}
+	// Without the marker the actor is the user.
+	if _, err := f.reg.Execute(context.Background(), anna, c, Command{Name: "turn_off"}, ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if es := f.auditEntries(t, env); es[0].ActorName != "name-of-"+anna.UserID && es[1].ActorName != "name-of-"+anna.UserID {
+		t.Fatalf("unmarked actor %q / %q", es[0].ActorName, es[1].ActorName)
+	}
+}
