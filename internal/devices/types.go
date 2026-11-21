@@ -59,6 +59,17 @@ type StateEvent struct {
 	State        CapState
 }
 
+// DeviceEvent is the payload of events.KindDeviceEvent: one occurrence of an
+// event capability (e.g. a button press). Seq distinguishes repeats of the
+// same Event name.
+type DeviceEvent struct {
+	CapabilityID string
+	DeviceID     string
+	Event        string
+	Seq          int64
+	At           time.Time
+}
+
 // HealthCommandUnconfirmed is the HealthEvent problem raised when a device
 // did not confirm a command within the confirmation deadline.
 const HealthCommandUnconfirmed = "command_unconfirmed"

@@ -266,3 +266,68 @@ func TestApplyStateReasonKeepsValue(t *testing.T) {
 		t.Fatalf("state %s / %q", s.Reported, s.AvailabilityReason)
 	}
 }
+
+func TestEventPublishesDeviceEvent(t *testing.T) {
+	f := newFixture(t)
+	ch, cancel := f.bus.Subscribe(8, events.KindDeviceEvent)
+	defer cancel()
+	dev := f.device(t, "Taster", "", "")
+	c := f.capability(t, dev, "button", CapEvent, "e1")
+	if err := f.reg.ApplyStateFromPlugin(context.Background(), "p", "e1", AvailAvailable, "", raw(`{"event":"double_press","seq":1}`), t0); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-ch:
+		de, ok := ev.Payload.(DeviceEvent)
+		if !ok || de.CapabilityID != c || de.DeviceID != dev || de.Event != "double_press" || de.Seq != 1 || !de.At.Equal(t0) {
+			t.Fatalf("payload %+v", ev.Payload)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no device event")
+	}
+	select {
+	case ev := <-ch:
+		t.Fatalf("second event %+v", ev.Payload)
+	default:
+	}
+}
+
+func TestEventSameNameTwice(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	ch, cancel := f.bus.Subscribe(8, events.KindDeviceEvent)
+	defer cancel()
+	f.capability(t, f.device(t, "Taster", "", ""), "button", CapEvent, "e1")
+	for i, rep := range []string{`{"event":"press","seq":1}`, `{"event":"press","seq":2}`, `{"event":"press","seq":2}`} {
+		if err := f.reg.ApplyStateFromPlugin(ctx, "p", "e1", AvailAvailable, "", raw(rep), t0.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An availability-only report and a report without event publish nothing.
+	if err := f.reg.ApplyStateFromPlugin(ctx, "p", "e1", AvailUnavailable, "no_response", nil, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.reg.ApplyStateFromPlugin(ctx, "p", "e1", AvailAvailable, "", raw(`{"battery":80}`), t0.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var seqs []int64
+	for len(ch) > 0 {
+		seqs = append(seqs, (<-ch).Payload.(DeviceEvent).Seq)
+	}
+	if len(seqs) != 2 || seqs[0] != 1 || seqs[1] != 2 {
+		t.Fatalf("seqs %v, want [1 2]", seqs)
+	}
+}
+
+func TestEventOnlyForEventCapabilities(t *testing.T) {
+	f := newFixture(t)
+	ch, cancel := f.bus.Subscribe(8, events.KindDeviceEvent)
+	defer cancel()
+	f.capability(t, f.device(t, "Lampe", "", ""), "power", CapSwitch, "e1")
+	if err := f.reg.ApplyStateFromPlugin(context.Background(), "p", "e1", AvailAvailable, "", raw(`{"event":"press","seq":1}`), t0); err != nil {
+		t.Fatal(err)
+	}
+	if len(ch) != 0 {
+		t.Fatal("device event for a switch")
+	}
+}

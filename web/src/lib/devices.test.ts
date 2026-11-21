@@ -1,0 +1,30 @@
+// @vitest-environment happy-dom
+import { beforeEach, expect, test } from 'vitest';
+import { formatEvent } from './devices';
+import { locale, t } from './i18n';
+
+beforeEach(() => locale.set('de'));
+
+// Local time, so the expected "10:31" does not depend on the machine's zone.
+const at = new Date(2026, 10, 21, 10, 31).toISOString();
+
+test('formatEvent names the last event and its time', () => {
+  expect(formatEvent({ reported: { event: 'double_press', seq: 3 }, reported_at: at }, t)).toBe(
+    'Zuletzt: Doppelt gedrückt, 10:31'
+  );
+  expect(formatEvent({ reported: { event: 'press', seq: 1 }, reported_at: at }, t)).toBe('Zuletzt: Gedrückt, 10:31');
+  expect(formatEvent({ reported: { event: 'long_press', seq: 1 }, reported_at: at }, t)).toBe('Zuletzt: Lang gedrückt, 10:31');
+});
+
+test('formatEvent shows unknown event names raw and handles missing data', () => {
+  expect(formatEvent({ reported: { event: 'rotate_left', seq: 1 }, reported_at: at }, t)).toBe('Zuletzt: rotate_left, 10:31');
+  expect(formatEvent({ reported: { event: 'none', seq: 1 }, reported_at: at }, t)).toBe('Zuletzt: none, 10:31');
+  expect(formatEvent({ reported: { event: 'press', seq: 1 }, reported_at: null }, t)).toBe('Zuletzt: Gedrückt');
+  expect(formatEvent({ reported: {}, reported_at: at }, t)).toBe('');
+  expect(formatEvent({ reported: null, reported_at: null }, t)).toBe('');
+});
+
+test('formatEvent speaks English', () => {
+  locale.set('en');
+  expect(formatEvent({ reported: { event: 'double_press', seq: 2 }, reported_at: at }, t)).toMatch(/^Last: Double pressed, 10:31/);
+});

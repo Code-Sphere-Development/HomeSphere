@@ -214,6 +214,18 @@
     "admin": "Administration",
     "more": "More"
   },
+  "events": {
+    "last": "Last: {event}, {time}",
+    "last_no_time": "Last: {event}",
+    "none": "No event yet",
+    "names": {
+      "press": "Pressed",
+      "double_press": "Double pressed",
+      "triple_press": "Triple pressed",
+      "long_press": "Long pressed",
+      "long_release": "Long press released"
+    }
+  },
   "display_types": {
     "light": "Light",
     "outlet": "Outlet",
@@ -240,6 +252,7 @@
     "camera": "Camera",
     "media_player": "Media",
     "button": "Button",
+    "event": "Event",
     "generic": "Other"
   },
   "dashboard": {

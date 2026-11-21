@@ -106,7 +106,9 @@ func storedReason(avail Availability, reason string) any {
 // available and otherwise replaced with every report. A report
 // that satisfies the desired state clears it, as does any report once the
 // command went unconfirmed. Publishes events.KindState for the capability
-// and for every group whose derived state changed with it.
+// and for every group whose derived state changed with it. For a capability
+// of type event it also publishes events.KindDeviceEvent when the report
+// carries a new seq.
 func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID string, avail Availability, reason string, reported json.RawMessage, at time.Time) error {
 	switch avail {
 	case AvailAvailable, AvailUnavailable, AvailUnknown:
@@ -119,10 +121,13 @@ func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID 
 	}
 	var ev StateEvent
 	var groupEvents []StateEvent
+	var devEvent *DeviceEvent
 	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT c.id, c.device_id FROM capability_sources cs
+		devEvent = nil // the transaction may run again
+		var capType CapType
+		err := tx.QueryRowContext(ctx, `SELECT c.id, c.device_id, c.type FROM capability_sources cs
 			JOIN capabilities c ON c.id = cs.capability_id
-			WHERE cs.plugin_id = ? AND cs.external_capability_id = ?`, pluginID, extCapID).Scan(&ev.CapabilityID, &ev.DeviceID)
+			WHERE cs.plugin_id = ? AND cs.external_capability_id = ?`, pluginID, extCapID).Scan(&ev.CapabilityID, &ev.DeviceID, &capType)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -139,6 +144,12 @@ func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID 
 			return err
 		}
 		if rep != nil {
+			if capType == CapEvent {
+				var err error
+				if devEvent, err = newDeviceEventTx(ctx, tx, ev, reported, at); err != nil {
+					return err
+				}
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET reported = ?, reported_at = ? WHERE capability_id = ?`,
 				rep, ts(at), ev.CapabilityID); err != nil {
 				return err
@@ -169,7 +180,37 @@ func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID 
 		return err
 	}
 	r.publishStates(append([]StateEvent{ev}, groupEvents...))
+	if devEvent != nil && r.bus != nil {
+		r.bus.Publish(events.Event{Kind: events.KindDeviceEvent, Payload: *devEvent, At: at})
+	}
 	return nil
+}
+
+// newDeviceEventTx returns the DeviceEvent a report of an event capability
+// stands for, or nil if it carries none: the report needs an "event" string
+// and an integer "seq" that differs from the stored one (the first report
+// counts). Must run before the report replaces the stored state.
+func newDeviceEventTx(ctx context.Context, tx *sql.Tx, ev StateEvent, reported json.RawMessage, at time.Time) (*DeviceEvent, error) {
+	var rep struct {
+		Event *string      `json:"event"`
+		Seq   *json.Number `json:"seq"`
+	}
+	if json.Unmarshal(reported, &rep) != nil || rep.Event == nil || *rep.Event == "" || rep.Seq == nil {
+		return nil, nil
+	}
+	seq, err := rep.Seq.Int64()
+	if err != nil {
+		return nil, nil
+	}
+	var prev sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT CAST(json_extract(reported, '$.seq') AS INTEGER)
+		FROM capability_state WHERE capability_id = ?`, ev.CapabilityID).Scan(&prev); err != nil {
+		return nil, err
+	}
+	if prev.Valid && prev.Int64 == seq {
+		return nil, nil
+	}
+	return &DeviceEvent{CapabilityID: ev.CapabilityID, DeviceID: ev.DeviceID, Event: *rep.Event, Seq: seq, At: at}, nil
 }
 
 // MarkPluginUnavailable marks every capability the plugin provides as

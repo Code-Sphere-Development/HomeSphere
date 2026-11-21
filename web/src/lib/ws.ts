@@ -7,6 +7,7 @@ export interface CapState {
   availability: string;
   availability_reason?: string;
   reported: unknown;
+  reported_at?: string | null;
   desired: unknown;
   pending: boolean;
 }
