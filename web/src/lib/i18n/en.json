@@ -1045,5 +1045,106 @@
     "health": {
       "unavailable": "The health status could not be loaded."
     }
+  },
+  "editor": {
+    "edit": "Edit",
+    "done": "Done",
+    "toolbar": "Edit dashboard",
+    "form_factor": "Device type",
+    "ff": {
+      "phone": "Phone",
+      "tablet": "Tablet",
+      "desktop": "Desktop"
+    },
+    "ff_unsaved": "{ff} (unsaved)",
+    "own_layout": "Own layout",
+    "inherits_from": "Inherits from {from}",
+    "unsaved": "Unsaved changes",
+    "create_own": "Create own layout",
+    "remove_own": "Remove own layout",
+    "remove_own_confirm": "Remove the own layout for {ff}? {ff} then inherits from the next larger device type again.",
+    "undo": "Undo",
+    "redo": "Redo",
+    "discard": "Discard",
+    "discard_confirm": "Discard all unsaved changes?",
+    "save": "Save",
+    "saved": "Saved.",
+    "conflict": "Someone else has changed this dashboard – reload?",
+    "reload": "Reload",
+    "leave_confirm": "There are unsaved changes. Leave anyway? The changes will be lost.",
+    "leave": "Leave",
+    "close_confirm": "There are unsaved changes. Stop editing and discard them?",
+    "fit": "Fit to screen (kiosk)",
+    "fit_overflow": "In fit/kiosk mode the content does not fit on the screen. Make tiles smaller or remove some.",
+    "inherited_readonly": "This layout is inherited from {from}. Create an own layout to change it for {ff}.",
+    "template": "This is a standard dashboard: it is generated from your devices and can only be edited after converting it.",
+    "convert": "Convert",
+    "convert_confirm": "Convert the standard dashboard into an own dashboard? It can then be edited freely; the template is offered again.",
+    "add_widget": "Add widget",
+    "add_section": "Add section",
+    "section_title": "Section title",
+    "section_untitled": "Untitled section",
+    "section_up": "Move section “{title}” up",
+    "section_down": "Move section “{title}” down",
+    "section_delete": "Delete section “{title}”",
+    "section_delete_confirm": "Delete section “{title}” with {count} widget(s)?",
+    "section_empty": "No widgets in this section yet.",
+    "tile": "Tile",
+    "tile_label": "{title}, column {x}, row {y}, size {w} × {h}",
+    "tile_help": "Arrow keys move, Shift+arrow keys resize, Delete removes, Enter opens the settings.",
+    "settings_of": "Settings of “{title}”",
+    "remove_widget": "Remove “{title}”",
+    "resize": "Resize “{title}”",
+    "announce": {
+      "moved": "{title} moved to column {x}, row {y}.",
+      "resized": "{title}: size {w} × {h}.",
+      "removed": "{title} removed.",
+      "added": "{title} added.",
+      "undo": "Undone.",
+      "redo": "Redone."
+    },
+    "broken": {
+      "unknown_type": "Unknown widget type “{type}”.",
+      "unknown_ref": "The linked device, capability or area no longer exists.",
+      "hint": "This tile cannot be shown. Remove it before saving."
+    },
+    "palette": {
+      "title": "Add widget",
+      "search": "Search",
+      "search_hint": "Devices, capabilities, groups, areas or widget types",
+      "section": "Into section",
+      "type_for": "Widget type for {name}",
+      "suggested": "{title} (suggested)",
+      "add": "Add",
+      "add_named": "Add {name}",
+      "none": "Nothing found.",
+      "more": "{count} more matches – refine the search.",
+      "new_section": "New section"
+    },
+    "kind": {
+      "group": "Group",
+      "area": "Area",
+      "widget": "Widget"
+    },
+    "config": {
+      "title": "Settings",
+      "type": "Widget type",
+      "section": "Section",
+      "target": "Linked to",
+      "none": "This widget has no further settings.",
+      "apply": "Apply",
+      "remove": "Remove widget",
+      "text": "Text"
+    },
+    "errors": {
+      "too_many_widgets": "Too many widgets (at most 500).",
+      "too_large": "The layout is too large (at most 256 KB).",
+      "overlap": "Tiles overlap.",
+      "out_of_grid": "A tile does not fit the grid or has a size its type does not allow.",
+      "unknown_type": "A widget type is unknown. Remove the marked tiles.",
+      "unknown_ref": "A tile refers to a device, capability or area that no longer exists. Remove the marked tiles.",
+      "invalid_config": "The settings of a widget are invalid.",
+      "template_dashboard": "A standard dashboard has to be converted first."
+    }
   }
 }
