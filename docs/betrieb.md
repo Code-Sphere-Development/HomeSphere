@@ -339,6 +339,28 @@ und trägt ihn bei „Ja“ als aktiven `devices:`-Eintrag in `compose.yaml` ein
 auskommentiert. Eine vorhandene `compose.yaml` ändert der Installer nie; dann den Eintrag selbst ergänzen und
 `docker compose up -d` ausführen.
 
+## Kamera-Livebild (go2rtc)
+
+Kamera-Kacheln zeigen ein Livebild, wenn das Plugin der Kamera eine Stream-Quelle liefert (Simulator: MJPEG,
+HA-Brücke: HLS) und go2rtc vorhanden ist; sonst – und bis das erste Bild ankommt – ein Standbild, das sich alle 2 s
+erneuert, solange die Kachel sichtbar ist.
+
+- **go2rtc** (1.9.15, MIT) liegt im Image unter `/usr/local/bin/go2rtc`; ohne Docker den Pfad mit
+  `SMARTHOME_GO2RTC=/pfad/zu/go2rtc` setzen. Fehlt es, antwortet `GET /api/v1/capabilities/{id}/stream` mit 503
+  `stream_unavailable` und die Kachel bleibt beim Standbild.
+- Der Kern startet go2rtc erst beim ersten Livebild, als eigenen Prozess mit erzeugter Konfiguration in einem privaten
+  Temp-Verzeichnis: API und WebRTC nur auf `127.0.0.1` mit zufälligen Ports, API mit Zufallspasswort (auch von
+  `127.0.0.1` aus, denn Plugins teilen sich das Loopback-Netz), nur `/api/streams` und `/api/ws` erreichbar (keine
+  Oberfläche), kein RTSP-Server, keine STUN-Server. Nach außen ist go2rtc nie erreichbar; der Browser spricht nur mit dem
+  Kern (WebSocket, MSE bzw. MJPEG), Stream-Adressen mit Zugangsdaten verlassen den Kern nicht. go2rtc schreibt ins
+  Kern-Log (`go2rtc: …`, Zugangsdaten und Query-Strings in Adressen maskiert).
+- Je Betrachter prüft der Kern das Recht `sehen` auf die Kamera (wie beim Standbild) und während des Zuschauens alle 5 s
+  erneut; jeder Start steht im Audit-Protokoll (`camera.stream`). Mehrere Betrachter einer Kamera teilen sich einen
+  go2rtc-Stream; er wird 30 s nach dem letzten Betrachter entfernt.
+- Stürzt go2rtc ab, startet der Kern es beim nächsten Livebild neu, mit wachsender Wartezeit (1 s bis 1 min). Drei
+  Abstürze in 10 Minuten meldet die Gesundheit als `stream_proxy_crashing`.
+- Am Reverse Proxy ist nichts weiter einzurichten: das Livebild läuft über denselben WebSocket-Weg wie `/api/v1/ws`.
+
 ## Bekannte Grenzen
 
 - Plugin-Seiten laufen im Origin des Kerns (mit dessen Sitzung). Für die eingebauten Plugins vertretbar; bevor fremde

@@ -1,30 +1,43 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Icon from '$lib/components/Icon.svelte';
   import { formatDate } from '$lib/i18n';
-  import type { WidgetProps } from '../contract';
-  import { tileName } from './describe';
+  import { appIcons } from '$lib/icons';
+  import type { StreamStatus, WidgetProps } from '../contract';
+  import { tileName, unavailableReason } from './describe';
 
   /**
-   * `camera`: a snapshot, refreshed every 2 s but only while the tile is on
-   * screen (IntersectionObserver) and the page is visible. When the host
-   * hands out a live stream (Task 11) that is shown instead (the handle is
-   * closed as soon as the tile or page is hidden).
+   * `camera`: the live stream (host.stream) while the tile is on screen
+   * (IntersectionObserver) and the page is visible; snapshots refreshed
+   * every 2 s until the first live frame arrives and whenever there is no
+   * live stream (none offered, go2rtc missing, connection broken – retried
+   * after RETRY_MS). The stream is closed as soon as the tile or page is
+   * hidden. An unavailable camera is said so in text; nothing is fetched.
    */
   let { bound, host }: WidgetProps = $props();
 
   const REFRESH_MS = 2000;
+  const RETRY_MS = 60_000;
   const b = $derived(bound[0]);
   const name = $derived(b ? tileName(b) : '');
+  const s = $derived(b ? host.state(b.cap.id) : undefined);
+  const unavailable = $derived(s?.availability === 'unavailable');
 
   let root = $state<HTMLElement>();
+  let video = $state<HTMLVideoElement>();
+  let liveImg = $state<HTMLImageElement>();
   let src = $state('');
   let updated = $state<Date | null>(null);
   let failed = $state(false);
   let onScreen = $state(false);
   let pageVisible = $state(true);
-  let live = $state(false);
+  let streamStatus = $state<StreamStatus | null>(null);
+  /** Bumped to try the live stream again after it failed. */
+  let attempt = $state(0);
 
-  const active = $derived(onScreen && pageVisible);
+  const active = $derived(onScreen && pageVisible && !unavailable);
+  /** Frames are arriving: the snapshot is stale and hidden. */
+  const live = $derived(streamStatus === 'video' || streamStatus === 'image');
 
   onMount(() => {
     pageVisible = document.visibilityState !== 'hidden';
@@ -50,17 +63,32 @@
     src = `${host.snapshotUrl(capId)}?t=${Date.now()}`;
   }
 
+  // The live stream while visible.
   $effect(() => {
     const capId = b?.cap.id;
-    if (!capId || !active) return;
+    void attempt;
+    if (!capId || !active || !video || !liveImg) return;
     const handle = host.stream(capId);
-    if (handle) {
-      live = true;
-      return () => {
-        live = false;
-        handle.close();
-      };
-    }
+    if (!handle) return;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    streamStatus = handle.status;
+    const off = handle.onStatus((st) => {
+      streamStatus = st;
+      if (st === 'failed') retry = setTimeout(() => attempt++, RETRY_MS);
+    });
+    handle.attach(video, liveImg);
+    return () => {
+      off();
+      clearTimeout(retry);
+      handle.close();
+      streamStatus = null;
+    };
+  });
+
+  // Snapshots while visible and not live.
+  $effect(() => {
+    const capId = b?.cap.id;
+    if (!capId || !active || live) return;
     refresh(capId);
     const timer = setInterval(() => refresh(capId), REFRESH_MS);
     return () => clearInterval(timer);
@@ -69,24 +97,35 @@
 
 <div class="camera" bind:this={root}>
   {#if b}
-    {#if src}
-      <img
-        {src}
-        hidden={failed}
-        alt={host.t('widgets.camera.alt', { name })}
-        onload={() => {
-          failed = false;
-          updated = new Date();
-        }}
-        onerror={() => (failed = true)}
-      />
-    {/if}
-    {#if failed}
-      <p class="none meta" role="status">{host.t('widgets.camera.no_image')}</p>
+    <!-- svelte-ignore a11y_media_has_caption (camera video has no speech to caption) -->
+    <video bind:this={video} hidden={streamStatus !== 'video'} muted playsinline autoplay aria-label={host.t('widgets.camera.live_alt', { name })}></video>
+    <img bind:this={liveImg} hidden={streamStatus !== 'image'} alt={host.t('widgets.camera.live_alt', { name })} />
+    {#if unavailable}
+      <p class="none meta" role="status">
+        <Icon path={appIcons.unavailable} size="1.2em" />
+        <span>{host.t('tile.unavailable')}{#if s && unavailableReason(s, host.t)}: {unavailableReason(s, host.t)}{/if}</span>
+      </p>
+    {:else if !live}
+      {#if src}
+        <img
+          {src}
+          hidden={failed}
+          alt={host.t('widgets.camera.alt', { name })}
+          onload={() => {
+            failed = false;
+            updated = new Date();
+          }}
+          onerror={() => (failed = true)}
+        />
+      {/if}
+      {#if failed}
+        <p class="none meta" role="status">{host.t('widgets.camera.no_image')}</p>
+      {/if}
     {/if}
     <p class="caption">
       <strong>{name}</strong>
-      {#if live}<span>{host.t('widgets.camera.live')}</span>
+      {#if unavailable}<span>{host.t('tile.unavailable')}</span>
+      {:else if live}<span>{host.t('widgets.camera.live')}</span>
       {:else if updated}<span>{host.t('widgets.camera.updated', { time: formatDate(updated, { timeStyle: 'medium' }) })}</span>{/if}
     </p>
   {/if}
@@ -98,17 +137,26 @@
     height: 100%;
     background: var(--color-surface-sunken, #000);
   }
-  img {
+  img,
+  video {
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: block;
   }
+  img[hidden],
+  video[hidden] {
+    display: none;
+  }
   .none {
     margin: 0;
     height: 100%;
-    display: grid;
-    place-items: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+    padding: var(--space-2);
+    text-align: center;
   }
   .caption {
     position: absolute;

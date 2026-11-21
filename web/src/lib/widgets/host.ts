@@ -4,7 +4,8 @@ import type { CommandOutcome } from '$lib/components/controls/command-flow.svelt
 import type { Device } from '$lib/devices';
 import { locale as localeStore, t as translate } from '$lib/i18n';
 import type { CapState as WsCapState } from '$lib/ws';
-import type { BoundCapability, CapState, HistoryPoint, HistoryRange, WidgetHost } from './contract';
+import type { BoundCapability, CapState, HistoryPoint, HistoryRange, StreamHandle, WidgetHost } from './contract';
+import { browserEnv, openStream } from './stream';
 
 /** What a host needs from the page (injected, so tests need no network or WebSocket). */
 export interface HostDeps {
@@ -18,6 +19,20 @@ export interface HostDeps {
   history?: (capId: string, range: HistoryRange) => Promise<HistoryPoint[]>;
   t?: (key: string, params?: Record<string, string | number>) => string;
   locale?: string;
+  /** Opens a camera stream WebSocket (default: openStream in the browser; null: none). */
+  openStream?: (url: string) => StreamHandle | null;
+}
+
+/** The camera stream in this browser, or null without WebSocket. */
+function defaultOpenStream(url: string): StreamHandle | null {
+  const env = browserEnv();
+  return env ? openStream(url, env) : null;
+}
+
+/** ws(s):// URL of the camera stream of capId on this host. */
+export function streamUrl(capId: string): string {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${scheme}://${location.host}${API_BASE}/capabilities/${encodeURIComponent(capId)}/stream`;
 }
 
 const RANGE_MS: Record<HistoryRange, number> = { '1h': 3_600_000, '24h': 86_400_000, '7d': 7 * 86_400_000 };
@@ -87,7 +102,8 @@ export function createHost(bound: BoundCapability[], deps: HostDeps): WidgetHost
     },
     stream(capId) {
       check(capId);
-      return null; // live streams follow with the camera stream (Task 11)
+      if (bound.find((b) => b.cap.id === capId)?.cap.type !== 'camera') return null;
+      return (deps.openStream ?? defaultOpenStream)(streamUrl(capId));
     },
     openDetails(capId) {
       check(capId);

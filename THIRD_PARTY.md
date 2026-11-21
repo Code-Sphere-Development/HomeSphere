@@ -33,6 +33,19 @@ the core and the web UI are listed in `go.mod` and `web/package-lock.json`.
 - Source: https://github.com/nodejs/node
 - Use: runtime for Zigbee2MQTT and the Matter plugin.
 
+## go2rtc
+
+- Version: 1.9.15 (pinned in `deploy/Dockerfile`; the release binaries
+  `go2rtc_linux_amd64` and `go2rtc_linux_arm64` are verified by SHA-256:
+  amd64 `20b46c6910734cb05ecefb234066f36868ff19b42ba1418a7a32e13a3e035712`,
+  arm64 `af416f22b21a24ab83b8d78642190b4932ae695b4e386853f11d1b0319781763`)
+- License: MIT; the text of that version is in the image at
+  `/usr/share/doc/smarthome/LICENSE.go2rtc`.
+- Source: https://github.com/AlexxIT/go2rtc (tag `v1.9.15`)
+- Use: camera live video. The core starts the unmodified binary
+  (`/usr/local/bin/go2rtc`) as a separate program on demand, bound to
+  127.0.0.1, and talks to it over its local HTTP API and WebSocket.
+
 ## mochi-mqtt (embedded MQTT broker)
 
 - Version: v2.7.9, vendored and patched in `third_party/mochi-mqtt`

@@ -49,10 +49,24 @@ export interface HistoryPoint {
 
 export type HistoryRange = '1h' | '24h' | '7d';
 
-/** A live stream of a camera (Task 11); null where there is none. */
+/**
+ * State of a camera live stream: `connecting` until the first frame,
+ * `video` (MSE into the <video>) or `image` (MJPEG frames into the <img>)
+ * while frames arrive, `failed` when it could not be started or broke off
+ * (show snapshots instead), `closed` after close().
+ */
+export type StreamStatus = 'connecting' | 'video' | 'image' | 'failed' | 'closed';
+
+/** A live stream of a camera (see host.stream); null where there is none. */
 export interface StreamHandle {
-  /** WebSocket URL of the MSE stream. */
-  url: string;
+  /** WebSocket URL of the stream. */
+  readonly url: string;
+  readonly status: StreamStatus;
+  /** Where to play it: MSE video into `video`, MJPEG frames into `image`. */
+  attach(video: HTMLVideoElement, image: HTMLImageElement): void;
+  /** Calls cb on every status change; returns the unsubscribe function. */
+  onStatus(cb: (status: StreamStatus) => void): () => void;
+  /** Ends the stream (the server removes it 30 s after its last viewer). */
   close(): void;
 }
 
@@ -69,6 +83,7 @@ export interface WidgetHost {
   command(capId: string, name: string, args?: Record<string, unknown>): Promise<void>;
   history(capId: string, range: HistoryRange): Promise<HistoryPoint[]>;
   snapshotUrl(capId: string): string;
+  /** Opens the live stream of a bound camera; null where the browser cannot play one. */
   stream(capId: string): StreamHandle | null;
   /** Opens the details overlay of the capability (no page navigation). */
   openDetails(capId: string): void;
