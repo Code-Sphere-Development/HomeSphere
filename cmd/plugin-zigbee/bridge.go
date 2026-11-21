@@ -1,0 +1,523 @@
+package main
+
+import (
+	"encoding/json"
+	"math"
+	"strings"
+	"sync"
+	"time"
+
+	"smarthome/pkg/pluginsdk"
+)
+
+// sink is what the bridge reports to (the SDK client).
+type sink interface {
+	UpsertDevice(pluginsdk.Device) error
+	StateWithReason(extCapID string, avail pluginsdk.Availability, reason string, reported any) error
+	Logf(level, format string, args ...any)
+}
+
+// publisher sends MQTT messages.
+type publisher interface {
+	Publish(topic string, payload []byte) error
+}
+
+// maxPending bounds the messages kept for names not (yet) in bridge/devices.
+const maxPending = 1024
+
+// devState is what the bridge knows about one device.
+type devState struct {
+	ieee, name string
+	dev        pluginsdk.Device
+	bindings   []binding
+	sig        string // of dev and bindings: what was last upserted
+
+	raw             map[string]any // accumulated payload of <base>/<name>
+	avail           string         // availability topic: "", online, offline
+	left            bool           // left the network or gone from bridge/devices
+	interviewFailed bool
+}
+
+type capRef struct {
+	ds *devState
+	bd binding
+}
+
+// cmdMemo remembers the last commanded color values: Zigbee2MQTT reports
+// them in other units (mired, x/y) and rounding would stop the core from
+// confirming the command, so an unchanged reported value maps back to what
+// was commanded.
+type cmdMemo struct {
+	kelvin, mired float64
+	hex           string
+	x, y          float64
+}
+
+// bridge translates between Zigbee2MQTT's MQTT topics and the SDK. All its
+// methods are safe for concurrent use.
+type bridge struct {
+	out    sink
+	pub    publisher
+	seq    *seqGen
+	logOut func(level, format string, args ...any)
+
+	mu          sync.Mutex
+	base, level string
+	connected   bool   // MQTT connection up and subscribed
+	bridgeState string // "", online, offline (bridge/state)
+	devs        map[string]*devState
+	byName      map[string]string // friendly name -> ieee
+	caps        map[string]capRef
+	memo        map[string]*cmdMemo
+
+	// Messages for names that bridge/devices does not list (yet): retained
+	// messages arrive in any order.
+	pendingAvail   map[string]string
+	pendingPayload map[string]map[string]any
+}
+
+func newBridge(out sink, pub publisher, start time.Time) *bridge {
+	return &bridge{out: out, pub: pub, seq: newSeqGen(start), base: defaultBaseTopic, level: levelControl,
+		devs: map[string]*devState{}, byName: map[string]string{}, caps: map[string]capRef{},
+		memo: map[string]*cmdMemo{}, pendingAvail: map[string]string{}, pendingPayload: map[string]map[string]any{}}
+}
+
+// configure sets the base topic and level; the topic only matters for
+// messages that arrive afterwards.
+func (b *bridge) configure(base, level string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.base, b.level = base, level
+}
+
+func (b *bridge) logf(level, format string, args ...any) { b.out.Logf(level, format, args...) }
+
+// setConnected is called when the MQTT connection (with its subscription)
+// comes up or goes down. Down: every device is unavailable (bridge_offline)
+// until the retained bridge/state says online again.
+func (b *bridge) setConnected(up bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.connected = up
+	if !up {
+		b.bridgeState = ""
+		b.emitAll()
+		return
+	}
+	if b.bridgeState != "" {
+		b.emitAll() // the retained bridge/state came in before the subscription completed
+	}
+}
+
+// handleMessage processes one message below the base topic.
+func (b *bridge) handleMessage(topic string, payload []byte, retained bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rest, ok := strings.CutPrefix(topic, b.base+"/")
+	if !ok || len(payload) == 0 {
+		return
+	}
+	switch {
+	case rest == "bridge/state":
+		b.onBridgeState(stateWord(payload))
+	case rest == "bridge/devices":
+		b.onDevices(payload)
+	case rest == "bridge/event":
+		b.onBridgeEvent(payload)
+	case strings.HasPrefix(rest, "bridge/"):
+	case strings.HasSuffix(rest, "/availability"):
+		b.onAvailability(strings.TrimSuffix(rest, "/availability"), stateWord(payload))
+	case strings.HasSuffix(rest, "/set"), strings.HasSuffix(rest, "/get"):
+	default:
+		var m map[string]any
+		if err := json.Unmarshal(payload, &m); err != nil {
+			return // not a state payload (plain text, group topics, …)
+		}
+		b.onDeviceState(rest, m, retained)
+	}
+}
+
+// stateWord returns the state of an availability or bridge/state payload:
+// {"state":"online"} (2.x) or the plain word.
+func stateWord(payload []byte) string {
+	s := strings.TrimSpace(string(payload))
+	if strings.HasPrefix(s, "{") {
+		var v struct {
+			State string `json:"state"`
+		}
+		if json.Unmarshal(payload, &v) != nil {
+			return ""
+		}
+		s = v.State
+	}
+	return strings.ToLower(strings.Trim(s, `"`))
+}
+
+func (b *bridge) onBridgeState(word string) {
+	if word != "online" && word != "offline" {
+		return
+	}
+	if b.bridgeState == word {
+		return
+	}
+	b.bridgeState = word
+	b.emitAll()
+}
+
+func (b *bridge) onDevices(payload []byte) {
+	var raws []json.RawMessage
+	if err := json.Unmarshal(payload, &raws); err != nil {
+		b.logf("warn", "bridge/devices is not a list: %v", err)
+		return
+	}
+	if len(raws) == 0 {
+		b.logf("warn", "bridge/devices is empty (Zigbee2MQTT always lists the coordinator); ignoring it")
+		return
+	}
+	seen := map[string]bool{}
+	var dirty []*devState
+	unreadable := false
+	for _, raw := range raws {
+		var d z2mDevice
+		if err := json.Unmarshal(raw, &d); err != nil {
+			b.logf("warn", "skipping an unreadable bridge/devices entry: %v", err)
+			unreadable = true
+			continue
+		}
+		ieee := normalizeIEEE(d.IEEEAddress)
+		if ieee == "" || d.Type == "Coordinator" || d.Disabled {
+			continue
+		}
+		state := d.interview()
+		ds := b.devs[ieee]
+		if d.Definition == nil && (state == "PENDING" || state == "IN_PROGRESS") {
+			// Still interviewing: reported once the definition arrives.
+			if ds != nil {
+				seen[ieee] = true
+			}
+			continue
+		}
+		seen[ieee] = true
+		dev, binds := mapDevice(d)
+		sigBytes, _ := json.Marshal(struct {
+			D pluginsdk.Device
+			B []binding
+		}{dev, binds})
+		changed := false
+		if ds == nil {
+			ds = &devState{ieee: ieee, raw: map[string]any{}}
+			b.devs[ieee] = ds
+			changed = true
+		}
+		if ds.sig != string(sigBytes) {
+			ds.sig, ds.dev, ds.bindings = string(sigBytes), dev, binds
+			changed = true
+			if err := b.out.UpsertDevice(dev); err != nil {
+				b.logf("error", "reporting device %s failed: %v", dev.Name, err)
+			}
+		}
+		ds.name = dev.Name
+		if ds.left {
+			ds.left, changed = false, true
+		}
+		if failed := state == interviewFailed; ds.interviewFailed != failed {
+			ds.interviewFailed, changed = failed, true
+		}
+		if changed {
+			dirty = append(dirty, ds)
+		}
+	}
+	for ieee, ds := range b.devs {
+		// With an unreadable entry the list is incomplete: do not conclude
+		// that the missing devices are gone.
+		if !seen[ieee] && !ds.left && !unreadable {
+			ds.left = true // removed from Zigbee2MQTT (or left the network)
+			dirty = append(dirty, ds)
+		}
+	}
+	b.reindex()
+	for _, ds := range dirty {
+		if w, ok := b.pendingAvail[ds.name]; ok && ds.avail == "" {
+			ds.avail = w
+			delete(b.pendingAvail, ds.name)
+		}
+		if m, ok := b.pendingPayload[ds.name]; ok {
+			for k, v := range m {
+				ds.raw[k] = v
+			}
+			delete(b.pendingPayload, ds.name)
+		}
+		b.emit(ds)
+	}
+}
+
+// reindex rebuilds the name and capability lookups.
+func (b *bridge) reindex() {
+	b.byName = make(map[string]string, len(b.devs))
+	b.caps = make(map[string]capRef, len(b.caps))
+	for ieee, ds := range b.devs {
+		b.byName[ds.name] = ieee
+		for _, bd := range ds.bindings {
+			b.caps[bd.CapID] = capRef{ds, bd}
+		}
+	}
+}
+
+func (b *bridge) onBridgeEvent(payload []byte) {
+	var ev struct {
+		Type string `json:"type"`
+		Data struct {
+			IEEEAddress  string `json:"ieee_address"`
+			FriendlyName string `json:"friendly_name"`
+			Status       string `json:"status"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(payload, &ev) != nil {
+		return
+	}
+	ds := b.devs[normalizeIEEE(ev.Data.IEEEAddress)]
+	if ds == nil {
+		ds = b.devs[b.byName[ev.Data.FriendlyName]]
+	}
+	if ds == nil {
+		return
+	}
+	switch ev.Type {
+	case "device_leave":
+		ds.left = true
+	case "device_joined":
+		ds.left = false
+	case "device_interview":
+		switch ev.Data.Status {
+		case "failed":
+			ds.interviewFailed = true
+		case "successful":
+			ds.interviewFailed = false
+		default:
+			return
+		}
+	default:
+		return
+	}
+	b.emit(ds)
+}
+
+func (b *bridge) onAvailability(name, word string) {
+	if word != "online" && word != "offline" {
+		return
+	}
+	ds := b.devs[b.byName[name]]
+	if ds == nil {
+		if len(b.pendingAvail) < maxPending {
+			b.pendingAvail[name] = word
+		}
+		return
+	}
+	if ds.avail == word {
+		return
+	}
+	ds.avail = word
+	b.emit(ds)
+}
+
+func (b *bridge) onDeviceState(name string, m map[string]any, retained bool) {
+	ds := b.devs[b.byName[name]]
+	if ds == nil {
+		if _, ok := b.pendingPayload[name]; ok || len(b.pendingPayload) < maxPending {
+			delete(m, "action")
+			cur := b.pendingPayload[name]
+			if cur == nil {
+				cur = map[string]any{}
+				b.pendingPayload[name] = cur
+			}
+			for k, v := range m {
+				cur[k] = v
+			}
+		}
+		return
+	}
+	// Actions are events: a retained one is an old message (the broker
+	// replays it after a reconnect), not a new press.
+	if a, ok := m["action"].(string); ok && a != "" && !retained {
+		b.emitEvent(ds, a)
+	}
+	delete(m, "action")
+	for k, v := range m {
+		ds.raw[k] = v
+	}
+	if avail, _ := b.availability(ds); avail != pluginsdk.Available {
+		return // cached; reported when the device is available again
+	}
+	extras := false
+	for _, k := range extraStateKeys {
+		if _, ok := m[k]; ok {
+			extras = true
+		}
+	}
+	for _, bd := range ds.bindings {
+		if bd.Type == pluginsdk.TypeEvent || !(bd.touches(m) || (extras && bd.carriesExtras())) {
+			continue
+		}
+		if st, ok := b.capState(ds, bd); ok {
+			b.report(bd.CapID, pluginsdk.Available, "", st)
+		}
+	}
+}
+
+// emitEvent reports an action as an event of its button capability; an
+// action of an undeclared button falls back to the plain action capability.
+func (b *bridge) emitEvent(ds *devState, action string) {
+	if !b.connected || b.bridgeState == "offline" || ds.left {
+		return
+	}
+	suffix, ev := mapAction(action)
+	id := eventCapID(ds.ieee, suffix)
+	if _, ok := b.caps[id]; !ok {
+		id, ev = eventCapID(ds.ieee, ""), action
+		if _, ok := b.caps[id]; !ok {
+			b.logf("debug", "ignoring action %q of %s: no event capability", action, ds.name)
+			return
+		}
+	}
+	// Only event and seq: a later report must not drop seq.
+	b.report(id, pluginsdk.Available, "", map[string]any{"event": ev, "seq": b.seq.next(id)})
+}
+
+func (b *bridge) report(capID string, avail pluginsdk.Availability, reason string, state any) {
+	if err := b.out.StateWithReason(capID, avail, reason, state); err != nil {
+		b.logf("error", "reporting state of %s failed: %v", capID, err)
+	}
+}
+
+// availability of a device: bridge_offline while the MQTT connection or
+// Zigbee2MQTT is down, Unknown until bridge/state was seen.
+func (b *bridge) availability(ds *devState) (pluginsdk.Availability, string) {
+	switch {
+	case !b.connected || b.bridgeState == "offline":
+		return pluginsdk.Unavailable, pluginsdk.ReasonBridgeOffline
+	case b.bridgeState == "":
+		return pluginsdk.Unknown, ""
+	case ds.left:
+		return pluginsdk.Unavailable, pluginsdk.ReasonLeftNetwork
+	case ds.interviewFailed:
+		return pluginsdk.Unavailable, pluginsdk.ReasonInterviewFailed
+	case ds.avail == "offline":
+		return pluginsdk.Unavailable, pluginsdk.ReasonNoResponse
+	}
+	return pluginsdk.Available, ""
+}
+
+func (b *bridge) emitAll() {
+	for _, ds := range b.devs {
+		b.emit(ds)
+	}
+}
+
+// emit reports availability and, if available, the last known state of
+// every capability of the device.
+func (b *bridge) emit(ds *devState) {
+	avail, reason := b.availability(ds)
+	if avail == pluginsdk.Unknown {
+		return
+	}
+	for _, bd := range ds.bindings {
+		if avail != pluginsdk.Available {
+			b.report(bd.CapID, avail, reason, nil)
+			continue
+		}
+		var st any // nil keeps the last value (events always)
+		if bd.Type != pluginsdk.TypeEvent {
+			if s, ok := b.capState(ds, bd); ok {
+				st = s
+			}
+		}
+		b.report(bd.CapID, pluginsdk.Available, "", st)
+	}
+}
+
+// capState is the state of a capability from the device's accumulated
+// payload, with battery and linkquality merged in. false: nothing known.
+func (b *bridge) capState(ds *devState, bd binding) (map[string]any, bool) {
+	st, ok := bd.state(ds.raw)
+	if !ok {
+		return nil, false
+	}
+	if bd.carriesExtras() {
+		for _, k := range extraStateKeys {
+			if f, ok := toFloat(ds.raw[k]); ok {
+				st[k] = f
+			}
+		}
+	}
+	if m := b.memo[bd.CapID]; m != nil && bd.Type == pluginsdk.TypeLight {
+		if mired, ok := toFloat(ds.raw[bd.ColorTempProp]); ok && m.kelvin > 0 && mired == m.mired {
+			st["color_temp"] = m.kelvin
+		}
+		if c, ok := ds.raw[bd.ColorProp].(map[string]any); ok && m.hex != "" {
+			x, okx := toFloat(c["x"])
+			y, oky := toFloat(c["y"])
+			if okx && oky && math.Abs(x-m.x) < 0.005 && math.Abs(y-m.y) < 0.005 {
+				st["color"] = m.hex
+			}
+		}
+	}
+	return st, true
+}
+
+// command sends a command for a capability as <base>/<name>/set. The core
+// confirms it by the state Zigbee2MQTT reports afterwards.
+func (b *bridge) command(extCapID, name string, args map[string]any) error {
+	b.mu.Lock()
+	ref, ok := b.caps[extCapID]
+	if !ok {
+		b.mu.Unlock()
+		return pluginsdk.Errorf("unknown_capability", "unknown capability %s", extCapID)
+	}
+	if b.level == levelReadOnly {
+		b.mu.Unlock()
+		return pluginsdk.Errorf("read_only", "the Zigbee plugin is configured read-only")
+	}
+	payload, err := commandPayload(ref.bd, name, args)
+	if err != nil {
+		b.mu.Unlock()
+		return err
+	}
+	if !b.connected || b.bridgeState == "offline" || ref.ds.left {
+		b.mu.Unlock()
+		return pluginsdk.ErrUnavailable
+	}
+	b.rememberCommand(ref.bd, name, args, payload)
+	topic := b.base + "/" + ref.ds.name + "/set"
+	b.mu.Unlock()
+
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return pluginsdk.Errorf("plugin_error", "encoding the command: %v", err)
+	}
+	if err := b.pub.Publish(topic, body); err != nil {
+		return pluginsdk.Errorf("mqtt_error", "%v", err)
+	}
+	return nil
+}
+
+func (b *bridge) rememberCommand(bd binding, name string, args, payload map[string]any) {
+	if bd.Type != pluginsdk.TypeLight {
+		return
+	}
+	m := b.memo[bd.CapID]
+	if m == nil {
+		m = &cmdMemo{}
+		b.memo[bd.CapID] = m
+	}
+	switch name {
+	case "set_color_temp":
+		m.kelvin, _ = toFloat(args["kelvin"])
+		m.mired, _ = toFloat(payload[bd.ColorTempProp])
+	case "set_color":
+		m.hex = payload[bd.ColorProp].(map[string]any)["hex"].(string)
+		var ok bool
+		if m.x, m.y, ok = hexToXY(m.hex); !ok {
+			m.hex = ""
+		}
+	}
+}

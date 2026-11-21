@@ -1,0 +1,29 @@
+{
+  "ieee_address": "0x0123456789abcdef",
+  "type": "EndDevice",
+  "network_address": 4242,
+  "supported": false,
+  "disabled": false,
+  "friendly_name": "Unbekanntes Ding",
+  "description": "",
+  "endpoints": {
+    "1": {
+      "bindings": [],
+      "configured_reportings": [],
+      "clusters": {
+        "input": [
+          "genBasic"
+        ],
+        "output": []
+      },
+      "scenes": []
+    }
+  },
+  "definition": null,
+  "power_source": "Battery",
+  "date_code": "20240101",
+  "model_id": "TS9999",
+  "scenes": [],
+  "interview_state": "SUCCESSFUL",
+  "manufacturer": "_TZ9999_xyz"
+}

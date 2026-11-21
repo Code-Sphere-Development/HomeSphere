@@ -1,0 +1,82 @@
+{
+  "ieee_address": "0x00158d0002c3d4e5",
+  "type": "EndDevice",
+  "network_address": 17001,
+  "supported": true,
+  "disabled": false,
+  "friendly_name": "Haustür Kontakt",
+  "description": "Door and window sensor",
+  "endpoints": {
+    "1": {
+      "bindings": [],
+      "configured_reportings": [],
+      "clusters": {
+        "input": [
+          "genBasic"
+        ],
+        "output": []
+      },
+      "scenes": []
+    }
+  },
+  "definition": {
+    "model": "MCCGQ11LM",
+    "vendor": "Aqara",
+    "description": "Door and window sensor",
+    "supports_ota": true,
+    "source": "native",
+    "exposes": [
+      {
+        "type": "binary",
+        "name": "contact",
+        "label": "Contact",
+        "property": "contact",
+        "access": 1,
+        "value_on": false,
+        "value_off": true,
+        "description": "Indicates if the contact is closed (= true) or open (= false)"
+      },
+      {
+        "type": "numeric",
+        "name": "battery",
+        "label": "Battery",
+        "property": "battery",
+        "access": 5,
+        "unit": "%",
+        "description": "Remaining battery in %, can take up to 24 hours before reported.",
+        "value_min": 0,
+        "value_max": 100,
+        "category": "diagnostic"
+      },
+      {
+        "type": "numeric",
+        "name": "voltage",
+        "label": "Voltage",
+        "property": "voltage",
+        "access": 5,
+        "unit": "mV",
+        "description": "Voltage of the battery in millivolts",
+        "category": "diagnostic"
+      },
+      {
+        "type": "numeric",
+        "name": "linkquality",
+        "label": "Linkquality",
+        "property": "linkquality",
+        "access": 1,
+        "unit": "lqi",
+        "description": "Link quality (signal strength)",
+        "value_min": 0,
+        "value_max": 255,
+        "category": "diagnostic"
+      }
+    ],
+    "options": []
+  },
+  "power_source": "Battery",
+  "date_code": "20240101",
+  "model_id": "lumi.sensor_magnet.aq2",
+  "scenes": [],
+  "interview_state": "SUCCESSFUL",
+  "manufacturer": "LUMI"
+}
