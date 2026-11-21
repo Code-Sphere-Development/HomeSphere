@@ -21,6 +21,7 @@ import (
 	"smarthome/internal/devices"
 	"smarthome/internal/health"
 	"smarthome/internal/identity"
+	"smarthome/internal/mqtt"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
 )
@@ -31,6 +32,8 @@ var pluginDir string
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// Apps of different tests must not fight over port 1883.
+	os.Setenv(mqtt.EnvListen, "127.0.0.1:0")
 	dir, err := os.MkdirTemp("", "shapp")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

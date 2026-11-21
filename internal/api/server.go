@@ -137,6 +137,8 @@ type Deps struct {
 	// Backup serves the backup, restore, export/import and recovery key
 	// endpoints (404 without it).
 	Backup BackupService
+	// MQTT serves the MQTT account and status endpoints (404 without it).
+	MQTT MQTTBroker
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
@@ -341,6 +343,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Put("/plugins/{id}/config", s.adminPutPluginConfig)
 	if s.deps.Backup != nil {
 		s.backupRoutes(r)
+	}
+	if s.deps.MQTT != nil {
+		s.mqttRoutes(r)
 	}
 }
 

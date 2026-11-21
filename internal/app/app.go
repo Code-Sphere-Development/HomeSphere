@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"smarthome/internal/health"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
+	"smarthome/internal/mqtt"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
@@ -44,7 +46,7 @@ var ErrRestart = errors.New("app: restart requested")
 var settingsRegistrars = []func(*settings.Service){
 	api.RegisterSettings, identity.RegisterSettings, audit.RegisterSettings,
 	devices.RegisterSettings, plugins.RegisterSettings, history.RegisterSettings,
-	backup.RegisterSettings,
+	backup.RegisterSettings, mqtt.RegisterSettings,
 }
 
 // newSettings returns the settings registry of db with all keys declared.
@@ -68,6 +70,9 @@ type Config struct {
 	PluginDirs []string
 	// Dev is development mode (plugin debug logs are passed on).
 	Dev bool
+	// MQTTLocalAddr overrides the broker's loopback address (default
+	// mqtt.DefaultLocalAddr, or the environment variable mqtt.EnvListen).
+	MQTTLocalAddr string
 	// Launcher starts plugin processes: the launcher client with
 	// isolation, plugins.ExecLauncher without (required).
 	Launcher plugins.Launcher
@@ -91,6 +96,7 @@ type App struct {
 	host       *plugins.Host
 	health     *health.Service
 	backup     *backup.Service
+	mqtt       *mqtt.Broker
 	api        *api.Server
 	handler    http.Handler
 
@@ -147,6 +153,11 @@ func New(cfg Config) (*App, error) {
 			"count", n, "key", l.SecretKey())
 		a.backup.SetSecretsUnreadable(n)
 	}
+	a.mqtt, err = newMQTT(db, a.settings, cfg)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	a.identity = identity.NewService(db, a.bus)
 	a.identity.UseSettings(a.settings)
 	a.identity.UseSecretBox(box)
@@ -189,7 +200,7 @@ func New(cfg Config) (*App, error) {
 		Admins:       a.identity,
 		Audit:        a.audit,
 		Backup:       a.backup,
-		Extra:        []health.ProblemSource{a.backup},
+		Extra:        []health.ProblemSource{a.backup, a.mqtt},
 		DataDir:      l.Root,
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
@@ -218,12 +229,40 @@ func New(cfg Config) (*App, error) {
 		Plugins:    a.host,
 		Tokens:     policy.NewIdentityTokens(a.identity),
 		Health:     a.health,
-		Metrics:    health.MetricsHandler(a.health, a.bus.DroppedTotal),
+		Metrics:    health.MetricsHandler(a.health, a.bus.DroppedTotal, a.mqtt),
+		MQTT:       a.mqtt,
 		Backup:     a.backup,
 		Restart:    a.requestRestart,
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
+}
+
+// newMQTT creates the embedded MQTT broker from the settings (read at
+// start: changes apply when the core is started the next time).
+func newMQTT(db *store.DB, st *settings.Service, cfg Config) (*mqtt.Broker, error) {
+	ctx := context.Background()
+	opts := mqtt.Options{LocalAddr: cfg.MQTTLocalAddr}
+	if opts.LocalAddr == "" {
+		opts.LocalAddr = os.Getenv(mqtt.EnvListen)
+	}
+	lan, err := st.GetBool(ctx, mqtt.SettingLANEnabled)
+	if err != nil {
+		return nil, fmt.Errorf("app: %w", err)
+	}
+	if lan {
+		port, err := st.GetInt(ctx, mqtt.SettingLANPort)
+		if err != nil {
+			return nil, fmt.Errorf("app: %w", err)
+		}
+		opts.LANAddr = net.JoinHostPort("", strconv.Itoa(port))
+	}
+	b, err := mqtt.New(db, opts)
+	if err != nil {
+		return nil, err
+	}
+	b.UseSettings(st)
+	return b, nil
 }
 
 // pinFailed counts a wrong PIN toward the user's lockout and audits the
@@ -351,6 +390,16 @@ func (a *App) Run(ctx context.Context) (err error) {
 		stopBackup()
 		backupWG.Wait()
 	}()
+
+	// The MQTT broker is what plugins (Zigbee2MQTT) talk to: it starts
+	// before the plugin host and ends after it. A broker that cannot start
+	// (port in use) is a health problem, not fatal.
+	if on, err := a.settings.GetBool(context.Background(), mqtt.SettingEnabled); err != nil || on {
+		if err := a.mqtt.Start(context.Background()); err != nil {
+			slog.Error("app: mqtt broker not started", "err", err)
+		}
+	}
+	defer a.mqtt.Close()
 
 	// The host's lifetime is ended by Stop below, not by ctx: plugins must
 	// outlive the HTTP server during shutdown.

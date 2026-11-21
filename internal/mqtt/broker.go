@@ -1,0 +1,275 @@
+// Package mqtt is the core's embedded MQTT broker (mochi-mqtt). Zigbee2MQTT
+// and other clients talk to it; it listens on the loopback interface and,
+// if enabled, on the LAN. Every connection must authenticate (accounts of
+// plugins for their lifetime, external accounts managed by the admin) and
+// every publish and subscription is checked against the account's ACL.
+// Retained messages are persisted in SQLite.
+package mqtt
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+
+	mochi "github.com/mochi-mqtt/server/v2"
+	"github.com/mochi-mqtt/server/v2/listeners"
+	"github.com/mochi-mqtt/server/v2/packets"
+
+	"smarthome/internal/health"
+	"smarthome/internal/settings"
+	"smarthome/internal/store"
+)
+
+// Settings keys of the broker. Changes apply when the core starts the
+// broker (next core start).
+const (
+	SettingEnabled    = "mqtt.enabled"
+	SettingLANEnabled = "mqtt.lan_enabled"
+	SettingLANPort    = "mqtt.lan_port"
+)
+
+// DefaultLocalAddr is the loopback listener, DefaultLANPort the LAN port.
+const (
+	DefaultLocalAddr = "127.0.0.1:1883"
+	DefaultLANPort   = 1883
+	// EnvListen overrides the loopback listener address.
+	EnvListen = "SMARTHOME_MQTT_LISTEN"
+)
+
+// retainedMaxAge keeps retained messages effectively forever (the broker's
+// default would drop them after 24 hours).
+const retainedMaxAge = 10 * 365 * 24 * 3600
+
+// RegisterSettings declares the settings of the broker.
+func RegisterSettings(s *settings.Service) {
+	s.Register(SettingEnabled, true)
+	s.Register(SettingLANEnabled, false)
+	s.Register(SettingLANPort, DefaultLANPort, validPort)
+}
+
+func validPort(v any) error {
+	if p, ok := v.(int); !ok || p < 1 || p > 65535 {
+		return errors.New("must be a port between 1 and 65535")
+	}
+	return nil
+}
+
+// Options configure a Broker.
+type Options struct {
+	// LocalAddr is the loopback listener ("127.0.0.1:0" picks a port).
+	LocalAddr string
+	// LANAddr is the optional LAN listener; "" means off.
+	LANAddr string
+	Logger  *slog.Logger
+}
+
+// Broker is the embedded MQTT broker.
+type Broker struct {
+	db   *store.DB
+	opts Options
+	log  *slog.Logger
+
+	mu       sync.RWMutex
+	sessions map[string]*sessionAccount
+	external map[string]*extAccount
+	srv      *mochi.Server
+	localURL string // actual address while running
+	st       *settings.Service
+	startErr string // why the last Start failed
+
+	received atomic.Uint64
+}
+
+// New prepares a broker on db; nothing listens until Start.
+func New(db *store.DB, opts Options) (*Broker, error) {
+	if db == nil {
+		return nil, errors.New("mqtt: database required")
+	}
+	if opts.LocalAddr == "" {
+		opts.LocalAddr = DefaultLocalAddr
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	b := &Broker{db: db, opts: opts, log: opts.Logger.With("component", "mqtt"),
+		sessions: map[string]*sessionAccount{}, external: map[string]*extAccount{}}
+	return b, nil
+}
+
+// UseSettings lets Problems know whether the broker is enabled
+// (SettingEnabled); without it the broker counts as enabled.
+func (b *Broker) UseSettings(st *settings.Service) {
+	b.mu.Lock()
+	b.st = st
+	b.mu.Unlock()
+}
+
+// Problems implements health.ProblemSource: the broker is enabled but not
+// listening.
+func (b *Broker) Problems(ctx context.Context) []health.Problem {
+	b.mu.RLock()
+	st, running, startErr := b.st, b.srv != nil, b.startErr
+	b.mu.RUnlock()
+	if running {
+		return nil
+	}
+	if st != nil {
+		if on, err := st.GetBool(ctx, SettingEnabled); err == nil && !on {
+			return nil
+		}
+	}
+	return []health.Problem{{Kind: health.KindMQTTBrokerDown, Severity: health.SeverityProblem,
+		Detail: map[string]any{"error": startErr}}}
+}
+
+// Start loads the accounts and retained messages and begins listening; a
+// listener that cannot bind makes Start fail (nothing keeps listening).
+// The broker stops on Close or when ctx is done.
+func (b *Broker) Start(ctx context.Context) (err error) {
+	defer func() {
+		b.mu.Lock()
+		b.startErr = ""
+		if err != nil {
+			b.startErr = err.Error()
+		}
+		b.mu.Unlock()
+	}()
+	b.mu.Lock()
+	if b.srv != nil {
+		b.mu.Unlock()
+		return errors.New("mqtt: already started")
+	}
+	b.mu.Unlock()
+	if err := b.reload(ctx); err != nil {
+		return fmt.Errorf("mqtt: load accounts: %w", err)
+	}
+	caps := mochi.NewDefaultServerCapabilities()
+	caps.MaximumMessageExpiryInterval = retainedMaxAge
+	srv := mochi.New(&mochi.Options{Capabilities: caps, Logger: b.log})
+	if err := srv.AddHook(&authHook{b: b}, nil); err != nil {
+		return err
+	}
+	if err := srv.AddHook(&retainedHook{b: b}, nil); err != nil {
+		return err
+	}
+	local := listeners.NewTCP(listeners.Config{ID: "local", Address: b.opts.LocalAddr})
+	if err := srv.AddListener(local); err != nil {
+		_ = srv.Close()
+		return fmt.Errorf("mqtt: listen on %s: %w", b.opts.LocalAddr, err)
+	}
+	if b.opts.LANAddr != "" {
+		lan := listeners.NewTCP(listeners.Config{ID: "lan", Address: b.opts.LANAddr})
+		if err := srv.AddListener(lan); err != nil {
+			_ = srv.Close()
+			return fmt.Errorf("mqtt: listen on %s: %w", b.opts.LANAddr, err)
+		}
+	}
+	if err := srv.Serve(); err != nil {
+		_ = srv.Close()
+		return err
+	}
+	b.mu.Lock()
+	b.srv = srv
+	b.localURL = "mqtt://" + local.Address()
+	b.mu.Unlock()
+	b.log.Info("mqtt: broker listening", "local", local.Address(), "lan", b.opts.LANAddr)
+	if ctx != nil {
+		go func() {
+			<-ctx.Done()
+			_ = b.Close()
+		}()
+	}
+	return nil
+}
+
+// Close stops the broker and disconnects all clients; it is idempotent
+// and the broker can be started again.
+func (b *Broker) Close() error {
+	b.mu.Lock()
+	srv := b.srv
+	b.srv = nil
+	b.mu.Unlock()
+	if srv == nil {
+		return nil
+	}
+	return srv.Close()
+}
+
+// Listening reports whether the broker is running.
+func (b *Broker) Listening() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.srv != nil
+}
+
+// LocalURL is the URL of the loopback listener ("mqtt://127.0.0.1:1883"),
+// the actual address while running.
+func (b *Broker) LocalURL() string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if b.srv != nil {
+		return b.localURL
+	}
+	return "mqtt://" + b.opts.LocalAddr
+}
+
+// LANAddr is the address of the LAN listener while it is running, else "".
+func (b *Broker) LANAddr() string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if b.srv == nil || b.opts.LANAddr == "" {
+		return ""
+	}
+	if l, ok := b.srv.Listeners.Get("lan"); ok {
+		return l.Address()
+	}
+	return ""
+}
+
+// Connections is the number of connected clients.
+func (b *Broker) Connections() int {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if b.srv == nil {
+		return 0
+	}
+	return int(b.srv.Info.ClientsConnected)
+}
+
+// MessagesReceived is the number of messages clients published since the
+// broker object was created.
+func (b *Broker) MessagesReceived() uint64 { return b.received.Load() }
+
+// currentClient returns the connected client with the id.
+func (b *Broker) currentClient(id string) (*mochi.Client, bool) {
+	b.mu.RLock()
+	srv := b.srv
+	b.mu.RUnlock()
+	if srv == nil {
+		return nil, false
+	}
+	cl, ok := srv.Clients.Get(id)
+	if ok && cl.Closed() {
+		return nil, false
+	}
+	return cl, ok
+}
+
+// disconnectUser closes the connections of an account.
+func (b *Broker) disconnectUser(username string) {
+	b.mu.RLock()
+	srv := b.srv
+	b.mu.RUnlock()
+	if srv == nil {
+		return
+	}
+	for _, cl := range srv.Clients.GetAll() {
+		if cl.Net.Inline || string(cl.Properties.Username) != username {
+			continue
+		}
+		_ = srv.DisconnectClient(cl, packets.ErrNotAuthorized)
+	}
+}
