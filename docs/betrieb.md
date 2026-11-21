@@ -226,6 +226,14 @@ Der eingebaute MQTT-Broker hört auf `127.0.0.1:1883` (optional auch im Heimnetz
   MQTT-Server eintragen und lange Passwörter wählen, denn im Heimnetz schützt den Broker nur die Anmeldung. Wer den Broker
   nicht braucht, lässt den Schalter aus.
 - Retained-Nachrichten (z. B. Zigbee2MQTT-Zustände) bleiben über einen Neustart erhalten.
+- **Topic-Trennung der Plugins:** Jedes Plugin darf nur die Topic-Präfixe aus seinem Manifest (`mqtt_topics`, das erste
+  ersetzt durch `base_topic`). Überschneiden sich die Präfixe zweier Plugins (gleich oder eines liegt unter dem anderen),
+  startet keines von beiden (Status „fehlgeschlagen“ mit Grund); ein `base_topic`, das in die Präfixe eines anderen
+  Plugins fällt, wird ignoriert (Warnung im Plugin-Log, Standard-Topic gilt). Die Sitzungszugänge der Plugins sehen keine
+  `$SYS`-Topics des Brokers.
+- **Grenzen gegen Missbrauch:** Ein MQTT-Paket darf höchstens 4 MiB groß sein (genug für `bridge/devices` von weit über
+  100 Zigbee-Geräten); eine neue Verbindung muss sich innerhalb von 10 Sekunden anmelden, sonst wird sie getrennt.
+  Getrennte persistente Sitzungen werden höchstens einen Tag aufbewahrt.
 
 ### Zigbee: Betriebsarten und Stufen
 
@@ -269,8 +277,11 @@ startet das Plugin es mit wachsender Wartezeit (1 s bis 5 min) neu.
   Launcher gibt ihm die Gruppen der Geräte unter `/dev/serial/by-id/` (und `dialout`), nie die Gruppe von root. Das Gerät
   deshalb unter `/dev/serial/by-id/` einhängen und nicht root-only lassen.
 - **Daten:** `<data>/plugins/zigbee/z2m/` (`configuration.yaml`, `secret.yaml`, `database.db`, Zustandsdateien).
-  Die Konfigurationsdatei wird bei jedem Start im Kern (Zugang, Port, Kanal, Basis-Topic) überschrieben, alles, was
-  Zigbee2MQTT selbst darin ablegt (Gerätenamen, PAN-ID), bleibt erhalten.
+  Die Konfigurationsdatei wird bei jedem Start im Kern (Zugang, Port, Basis-Topic) überschrieben, alles, was
+  Zigbee2MQTT selbst darin ablegt (Gerätenamen, PAN-ID), bleibt erhalten. Den **Kanal** (`channel`) schreibt das Plugin
+  nur in eine neue Konfiguration: ein bestehendes Netz (auch ein umgezogener Stick) behält seinen Kanal, eine abweichende
+  Einstellung meldet das Plugin-Log als Warnung. Ein Kanalwechsel nimmt alle Geräte vom Netz; wer ihn wirklich will,
+  ändert `advanced.channel` in `configuration.yaml` selbst und koppelt die Geräte neu.
 - **Netzwerkschlüssel sichern:** `secret.yaml` enthält den Schlüssel des Zigbee-Netzes. Er wird einmal erzeugt und nie
   geändert; wer ihn (und `database.db`) verliert, muss alle Geräte neu anlernen. Die Datensicherung des Kerns sichert die
   Plugin-Verzeichnisse nicht: `<data>/plugins/zigbee/z2m/` selbst sichern (z. B. bei gestopptem Container kopieren) und wie
@@ -306,7 +317,9 @@ Das Hue-Plugin spricht direkt mit der Hue-Bridge (CLIP v2), ohne Cloud.
 
 1. Plugins → Hue: Adresse der Bridge eingeben (oder suchen lassen) und **Koppeln** wählen.
 2. Innerhalb von 30 Sekunden die **runde Link-Taste** oben auf der Bridge drücken. Das Plugin erhält einen Schlüssel und
-   speichert ihn verschlüsselt; Geräte erscheinen danach von selbst.
+   speichert ihn **unverschlüsselt** in seinem Datenverzeichnis (`<data>/plugins/hue/hue.json`, nur für das Plugin
+   lesbar, 0600); Geräte erscheinen danach von selbst. Wer den Schlüssel hat, steuert die Bridge im Heimnetz: die Datei
+   wie ein Geheimnis behandeln. Sie gehört nicht zur Datensicherung des Kerns (nach Verlust einfach neu koppeln).
 3. **Die Bridge wird beim ersten Koppeln an ihren Schlüssel gebunden (Pinning).** Die Bridge hat ein eigenes Zertifikat; das
    Plugin merkt es sich und vertraut später nur diesem. Wird die Bridge zurückgesetzt oder ersetzt (neues Zertifikat),
    verweigert das Plugin die Verbindung. Dann die Bridge im Plugin entfernen und **neu koppeln**.

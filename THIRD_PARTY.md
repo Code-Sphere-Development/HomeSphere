@@ -1,7 +1,8 @@
 # Third-party software
 
 This file lists software shipped with or vendored into the Smarthome image
-that is not covered by the project's own license. Go and npm dependencies of
+that is not covered by the project's own license. The image carries this
+file and the license texts under `/usr/share/doc/smarthome/`. Go and npm dependencies of
 the core and the web UI are listed in `go.mod` and `web/package-lock.json`.
 
 ## Zigbee2MQTT
@@ -9,7 +10,13 @@ the core and the web UI are listed in `go.mod` and `web/package-lock.json`.
 - Version: 2.14.3 (pinned in `deploy/Dockerfile`; the source archive is
   verified by SHA-256)
 - License: GPL-3.0
-- Source: https://github.com/Koenkk/zigbee2mqtt (tag `2.14.3`)
+- Source: https://github.com/Koenkk/zigbee2mqtt (tag `2.14.3`). The
+  corresponding source of the program in the image is exactly that tag's
+  archive, https://github.com/Koenkk/zigbee2mqtt/archive/refs/tags/2.14.3.tar.gz
+  (SHA-256 `98eca6524601e67b568d6d14650e87eae71ced8a46ae1bfb7f4c42cf2c953dfc`),
+  with the dependencies fixed by its `pnpm-lock.yaml`; the build steps are in
+  `deploy/Dockerfile` (stage `zigbee2mqtt`). Its license text is in the image
+  at `/opt/zigbee2mqtt/LICENSE` (also `/usr/share/doc/smarthome/LICENSE.zigbee2mqtt`).
 - Use: the Zigbee plugin starts it as a separate program (child process,
   `node /opt/zigbee2mqtt/index.js`) and talks to it only over MQTT. It is
   built unmodified from the tagged source with its own lockfile
@@ -19,10 +26,10 @@ the core and the web UI are listed in `go.mod` and `web/package-lock.json`.
 
 ## Node.js
 
-- Version: 22.x, taken from the digest-pinned `node:22-bookworm-slim` image
+- Version: 22.23.5, taken from the digest-pinned `node:22-bookworm-slim` image
   (`deploy/Dockerfile`); the `node` binary is copied to `/usr/local/bin/node`.
-- License: MIT (with the licenses of its bundled components, see
-  https://github.com/nodejs/node/blob/main/LICENSE)
+- License: MIT (with the licenses of its bundled components); the full text
+  of that version is in the image at `/usr/share/doc/smarthome/LICENSE.nodejs`.
 - Source: https://github.com/nodejs/node
 - Use: runtime for Zigbee2MQTT and the Matter plugin.
 

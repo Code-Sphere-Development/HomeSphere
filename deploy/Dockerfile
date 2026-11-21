@@ -9,6 +9,12 @@
 # Build context is the repository root (see .dockerignore). Base images are
 # pinned by tag and digest; update both together.
 
+# The Node.js version of the node:22 image below (stage zigbee2mqtt): its
+# LICENSE, which the image leaves out, is shipped from the matching tag.
+# Update with the image digest (and NODE_LICENSE_SHA256 in the runtime
+# stage); the build fails if they disagree.
+ARG NODE_VERSION=22.23.5
+
 # --- Web UI (architecture independent, built once on the build host) -------
 # Node 20: web/package-lock.json was produced with it.
 FROM --platform=$BUILDPLATFORM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS web
@@ -82,9 +88,11 @@ RUN set -eu; \
 FROM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS zigbee2mqtt
 ARG ZIGBEE2MQTT_VERSION=2.14.3
 ARG ZIGBEE2MQTT_SHA256=98eca6524601e67b568d6d14650e87eae71ced8a46ae1bfb7f4c42cf2c953dfc
+ARG NODE_VERSION
 ADD --checksum=sha256:${ZIGBEE2MQTT_SHA256} https://github.com/Koenkk/zigbee2mqtt/archive/refs/tags/${ZIGBEE2MQTT_VERSION}.tar.gz /tmp/z2m.tar.gz
 RUN --mount=type=cache,target=/root/.npm --mount=type=cache,id=pnpm-store,target=/tmp/pnpm-store \
     set -eu; \
+    test "$(node -v)" = "v${NODE_VERSION}"; \
     mkdir /build && tar -xzf /tmp/z2m.tar.gz --strip-components=1 -C /build; \
     cd /build; \
     npm install -g --no-audit --no-fund "$(node -p "require('./package.json').packageManager")"; \
@@ -113,6 +121,14 @@ COPY --from=zigbee2mqtt /opt/zigbee2mqtt /opt/zigbee2mqtt
 COPY --from=build /out/smarthome /usr/local/bin/smarthome
 COPY --from=build /out/plugins /opt/smarthome/plugins
 COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
+# License notices of the shipped third-party software (THIRD_PARTY.md: with
+# the source of Zigbee2MQTT, GPL-3.0 §6) and the license texts.
+ARG NODE_VERSION
+ARG NODE_LICENSE_SHA256=c738ae413cf561f174e34f6961f8ca458aae2369a73640dda6234c629b98bcc4
+COPY --chmod=0644 THIRD_PARTY.md /usr/share/doc/smarthome/THIRD_PARTY.md
+COPY --chmod=0644 third_party/mochi-mqtt/LICENSE.md /usr/share/doc/smarthome/LICENSE.mochi-mqtt.md
+ADD --chmod=0644 --checksum=sha256:${NODE_LICENSE_SHA256} https://raw.githubusercontent.com/nodejs/node/v${NODE_VERSION}/LICENSE /usr/share/doc/smarthome/LICENSE.nodejs
+RUN ln -s /opt/zigbee2mqtt/LICENSE /usr/share/doc/smarthome/LICENSE.zigbee2mqtt
 VOLUME /data
 # Listen address of the core (entrypoint.sh) and of the health check below:
 # change the port with -e SMARTHOME_LISTEN=:8081 (or 127.0.0.1:8081), not

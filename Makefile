@@ -1,4 +1,4 @@
-.PHONY: test test-all test-linux build proto proto-ts sdk-ts sdk-ts-test matter matter-test test-matter web web-test lint docker docker-multiarch e2e e2e-ui e2e-install shellcheck
+.PHONY: test test-all test-linux build build-all proto proto-ts sdk-ts sdk-ts-test matter matter-test test-matter web web-test lint docker docker-multiarch e2e e2e-ui e2e-install shellcheck
 
 test:
 	go test ./...
@@ -18,7 +18,11 @@ test-linux:
 		$(GO_IMAGE) go test -tags linux -race -timeout 20m ./...
 
 # The plugin binaries are the manifests' executables, so the Host finds them in dev mode
-# (--plugin-dir plugins); they are git-ignored.
+# (--plugin-dir plugins); they are git-ignored. build is Go only (no Node.js
+# needed); the Matter plugin (TypeScript, with the SDK) needs `make matter`,
+# build-all builds both.
+build-all: build matter
+
 build:
 	CGO_ENABLED=0 go build -o bin/smarthome ./cmd/smarthome
 	CGO_ENABLED=0 go build -o plugins/simulator/plugin-simulator ./cmd/plugin-simulator

@@ -59,7 +59,7 @@ check_installation() {
     esac
     compose="$(docker exec "$NAME" cat /opt/smarthome/compose.yaml)"
     case "$compose" in
-    *"#   - $STICK:$STICK"*) ;;
+    *"#   - '$STICK:$STICK'"*) ;;
     *) fail "stick $STICK not listed in compose.yaml: $compose" ;;
     esac
     case "$compose" in
@@ -130,14 +130,14 @@ test_dind() {
             case "$compose" in
             *"
     devices:
-      - $STICK:$STICK"*) ;;
+      - '$STICK:$STICK'"*) ;;
             *) fail "accepted stick is not an active devices: entry: $compose" ;;
             esac
         else
             case "$compose" in
             *"
     devices:"*) fail "declined stick became active: $compose" ;;
-            *"#   - $STICK:$STICK"*) ;;
+            *"#   - '$STICK:$STICK'"*) ;;
             *) fail "declined stick is not listed commented out: $compose" ;;
             esac
         fi
