@@ -302,7 +302,8 @@
       "backup_failed": "backup failed",
       "backup_target_failed": "backup target failed",
       "secrets_unreadable": "secrets unreadable",
-      "mass_outage": "mass outage"
+      "mass_outage": "mass outage",
+      "mqtt_broker_down": "MQTT broker down"
     },
     "problem_count": "{count} reports",
     "checked_at": "checked {time}",
@@ -731,6 +732,13 @@
           "accept": "Suggestion accepted",
           "reject": "Suggestion rejected"
         },
+        "mqtt": {
+          "account": {
+            "create": "MQTT account created",
+            "update": "MQTT account changed",
+            "delete": "MQTT account deleted"
+          }
+        },
         "plugin": {
           "config": "Plugin configured",
           "action": "Plugin action",
@@ -858,6 +866,37 @@
         "dashboard": "Dashboard",
         "plugin": "Plugin"
       }
+    },
+    "mqtt": {
+      "title": "MQTT broker",
+      "intro": "The built-in MQTT broker is used by Zigbee2MQTT. Plugins get their own short-lived access automatically; accounts are only needed for external clients (e.g. Zigbee2MQTT on another computer).",
+      "status": "Status",
+      "enabled": "Broker enabled",
+      "local_url": "Local address",
+      "lan_enabled": "Reachable from the home network",
+      "lan_port": "Port in the home network",
+      "connections": "Connected clients",
+      "save": "Save",
+      "saved": "Saved.",
+      "restart_note": "Changes are applied at the next restart.",
+      "lan_warning": "In the home network the broker is only protected by the accounts below. Use long passwords.",
+      "accounts": "Accounts",
+      "create": "Create account",
+      "edit": "Edit account",
+      "username": "Username",
+      "password": "Password",
+      "new_password": "New password (empty = unchanged)",
+      "password_hint": "At least 12 characters.",
+      "created": "Created",
+      "acl": "Access rules",
+      "acl_none": "no access",
+      "pattern": "Topic pattern",
+      "read": "Read",
+      "write": "Write",
+      "add_rule": "Add rule",
+      "remove_rule": "Remove rule",
+      "none": "No accounts yet.",
+      "confirm_delete": "The account \"{name}\" will be deleted and its connections closed."
     },
     "secret": {
       "copy": "Copy",

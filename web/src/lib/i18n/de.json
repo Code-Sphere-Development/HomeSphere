@@ -302,7 +302,8 @@
       "backup_failed": "Sicherung fehlgeschlagen",
       "backup_target_failed": "Sicherungsziel fehlgeschlagen",
       "secrets_unreadable": "Geheimnisse nicht lesbar",
-      "mass_outage": "Massenausfall"
+      "mass_outage": "Massenausfall",
+      "mqtt_broker_down": "MQTT-Broker ausgefallen"
     },
     "problem_count": "{count} Meldungen",
     "checked_at": "geprüft {time}",
@@ -731,6 +732,13 @@
           "accept": "Vorschlag angenommen",
           "reject": "Vorschlag abgelehnt"
         },
+        "mqtt": {
+          "account": {
+            "create": "MQTT-Konto angelegt",
+            "update": "MQTT-Konto geändert",
+            "delete": "MQTT-Konto gelöscht"
+          }
+        },
         "plugin": {
           "config": "Plugin konfiguriert",
           "action": "Plugin-Aktion",
@@ -858,6 +866,37 @@
         "dashboard": "Dashboard",
         "plugin": "Plugin"
       }
+    },
+    "mqtt": {
+      "title": "MQTT-Broker",
+      "intro": "Der eingebaute MQTT-Broker wird von Zigbee2MQTT genutzt. Plugins erhalten automatisch einen eigenen, kurzlebigen Zugang; Konten brauchen nur externe Clients (z. B. Zigbee2MQTT auf einem anderen Rechner).",
+      "status": "Status",
+      "enabled": "Broker aktiviert",
+      "local_url": "Lokale Adresse",
+      "lan_enabled": "Im Heimnetz erreichbar",
+      "lan_port": "Port im Heimnetz",
+      "connections": "Verbundene Clients",
+      "save": "Speichern",
+      "saved": "Gespeichert.",
+      "restart_note": "Änderungen werden beim nächsten Neustart übernommen.",
+      "lan_warning": "Im Heimnetz schützen den Broker nur die Konten unten. Verwenden Sie lange Passwörter.",
+      "accounts": "Konten",
+      "create": "Konto anlegen",
+      "edit": "Konto bearbeiten",
+      "username": "Benutzername",
+      "password": "Passwort",
+      "new_password": "Neues Passwort (leer = unverändert)",
+      "password_hint": "Mindestens 12 Zeichen.",
+      "created": "Erstellt",
+      "acl": "Zugriffsregeln",
+      "acl_none": "kein Zugriff",
+      "pattern": "Topic-Muster",
+      "read": "Lesen",
+      "write": "Schreiben",
+      "add_rule": "Regel hinzufügen",
+      "remove_rule": "Regel entfernen",
+      "none": "Noch keine Konten.",
+      "confirm_delete": "Das Konto „{name}“ wird gelöscht und seine Verbindungen werden getrennt."
     },
     "secret": {
       "copy": "Kopieren",

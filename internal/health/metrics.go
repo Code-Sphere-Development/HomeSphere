@@ -28,6 +28,32 @@ var (
 		"Events dropped on the internal event bus because a subscriber was too slow.", nil, nil)
 )
 
+var (
+	descMQTTConnections = prometheus.NewDesc("smarthome_mqtt_connections",
+		"Clients connected to the embedded MQTT broker.", nil, nil)
+	descMQTTReceived = prometheus.NewDesc("smarthome_mqtt_messages_received_total",
+		"Messages clients published to the embedded MQTT broker.", nil, nil)
+)
+
+// MQTTStats is what the metrics use of the MQTT broker (*mqtt.Broker).
+type MQTTStats interface {
+	Connections() int
+	MessagesReceived() uint64
+}
+
+// mqttCollector exposes the broker's counters on every scrape.
+type mqttCollector struct{ b MQTTStats }
+
+func (c mqttCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- descMQTTConnections
+	ch <- descMQTTReceived
+}
+
+func (c mqttCollector) Collect(ch chan<- prometheus.Metric) {
+	ch <- prometheus.MustNewConstMetric(descMQTTConnections, prometheus.GaugeValue, float64(c.b.Connections()))
+	ch <- prometheus.MustNewConstMetric(descMQTTReceived, prometheus.CounterValue, float64(c.b.MessagesReceived()))
+}
+
 // collector exposes the service's state on every scrape.
 type collector struct {
 	s       *Service
@@ -111,8 +137,14 @@ func (c collector) Collect(ch chan<- prometheus.Metric) {
 // from a private registry (never the global default): the smarthome_*
 // metrics plus the Go runtime's. dropped is the bus's dropped event
 // counter. Access control is the caller's (API: tokens with scope.metrics).
-func MetricsHandler(s *Service, dropped func() uint64) http.Handler {
+// With a non-nil mqtt the broker's metrics are exposed too.
+func MetricsHandler(s *Service, dropped func() uint64, mqtt ...MQTTStats) http.Handler {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collector{s: s, dropped: dropped}, collectors.NewGoCollector())
+	for _, b := range mqtt {
+		if b != nil {
+			reg.MustRegister(mqttCollector{b: b})
+		}
+	}
 	return promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg})
 }

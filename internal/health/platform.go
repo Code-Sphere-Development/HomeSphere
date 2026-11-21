@@ -25,6 +25,9 @@ const (
 	// KindMassOutage: many of a plugin's devices went unavailable at once
 	// (see OutageDetector).
 	KindMassOutage = "mass_outage"
+	// KindMQTTBrokerDown: the embedded MQTT broker is enabled but not
+	// listening (raised by the mqtt package).
+	KindMQTTBrokerDown = "mqtt_broker_down"
 	// Raised by the backup package (Config.Extra).
 	KindBackupFailed       = "backup_failed"
 	KindBackupTargetFailed = "backup_target_failed"
