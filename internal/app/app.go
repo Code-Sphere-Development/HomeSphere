@@ -33,6 +33,7 @@ import (
 	"smarthome/internal/secrets"
 	"smarthome/internal/settings"
 	"smarthome/internal/store"
+	"smarthome/internal/widgets"
 )
 
 // shutdownTimeout bounds the graceful end of open HTTP requests.
@@ -92,6 +93,7 @@ type App struct {
 	engine     *policy.Engine
 	devices    *devices.Registry
 	dashboards *dashboards.Service
+	widgets    *widgets.Store
 	audit      *audit.Log
 	history    *history.Writer
 	host       *plugins.Host
@@ -193,6 +195,14 @@ func New(cfg Config) (*App, error) {
 		Settings:   a.settings,
 	}, a.devices, box, a.bus, cfg.Launcher)
 	a.host.UseMQTT(a.mqtt)
+	a.widgets, err = widgets.NewStore(l.Widgets())
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	// Layouts may use built-in, plugin (p-<plugin>-<type>) and package
+	// (x-<id>) widget types; the prefixes keep them apart.
+	a.dashboards.SetCatalog(dashboards.Catalogs{dashboards.BuiltinCatalog(), a.host.WidgetCatalog(), a.widgets})
 	// Imported plugin configurations are validated and sealed by the host
 	// (the manifests it discovers at start).
 	a.backup.UsePlugins(a.host)
@@ -237,6 +247,7 @@ func New(cfg Config) (*App, error) {
 		Metrics:    health.MetricsHandler(a.health, a.bus.DroppedTotal, a.mqtt),
 		MQTT:       a.mqtt,
 		Hardware:   a.hardware,
+		Widgets:    a.widgets,
 		Backup:     a.backup,
 		Restart:    a.requestRestart,
 	})

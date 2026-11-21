@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { currentState } from '$lib/devices';
   import type { FormFactor } from '$lib/formfactor';
@@ -6,6 +7,7 @@
   import { appIcons } from '$lib/icons';
   import type { WidgetV2 } from '$lib/layout';
   import type { BoundCapability, WidgetHost } from '$lib/widgets/contract';
+  import CustomWidget from '$lib/widgets/CustomWidget.svelte';
   import { createHost } from '$lib/widgets/host';
   import type { RegisteredWidget } from '$lib/widgets/registry';
   import { states, type CapState as WsCapState } from '$lib/ws';
@@ -46,6 +48,10 @@
   });
   // One command path per capability, created on its first command.
   const flows = new SvelteMap<string, { flow: CommandFlow; name: string }>();
+  // A dialog open when the tile goes away ends as cancelled (host.command settles).
+  onDestroy(() => {
+    for (const { flow } of flows.values()) flow.dispose();
+  });
 
   function blocked(id: string): boolean {
     const b = byId.get(id);
@@ -97,7 +103,11 @@
   data-type={widget.type}
 >
   <svelte:boundary>
-    <entry.component {config} {bound} {size} {formFactor} {readOnly} {host} />
+    {#if entry.element}
+      <CustomWidget element={entry.element} {config} {bound} {size} {formFactor} {readOnly} {host} />
+    {:else}
+      <entry.component {config} {bound} {size} {formFactor} {readOnly} {host} />
+    {/if}
     {#snippet failed()}
       <p class="broken" role="status"><Icon path={appIcons.unavailable} size="1.1em" />{t('dashboard.widget_error')}</p>
     {/snippet}

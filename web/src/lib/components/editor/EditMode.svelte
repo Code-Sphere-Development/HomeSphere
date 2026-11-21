@@ -13,7 +13,7 @@
   import { createCapabilityWatcher } from '$lib/live';
   import '$lib/widgets/builtin';
   import { boundCapabilities } from '$lib/widgets/host';
-  import { getWidget, listWidgets } from '$lib/widgets/registry';
+  import { getWidget, listWidgets, widgetRevision } from '$lib/widgets/registry';
   import ConfirmHost from '../admin/ConfirmHost.svelte';
   import Icon from '../Icon.svelte';
   import ConfigPanel from './ConfigPanel.svelte';
@@ -111,6 +111,7 @@
   };
 
   const infos = $derived.by(() => {
+    void $widgetRevision; // foreign widgets arrive later
     const m = new Map<string, Info>();
     if (!layout) return m;
     for (const s of layout.sections) for (const w of s.widgets) m.set(w.id, describe(w));
@@ -268,7 +269,10 @@
 
   // --- palette -------------------------------------------------------------
 
-  const entries = $derived(paletteOpen ? paletteEntries(devices, areas) : []);
+  const entries = $derived.by(() => {
+    void $widgetRevision; // foreign widgets arrive later
+    return paletteOpen ? paletteEntries(devices, areas) : [];
+  });
   const paletteSection = $derived(selected?.section.id ?? layout?.sections.at(-1)?.id ?? '');
 
   function add(entry: PaletteEntry, type: string, sectionId: string) {

@@ -7,6 +7,7 @@
 //	<data>/core/smarthome.db*      core 0600
 //	<data>/core/secret.key         core 0600
 //	<data>/core/backups/           core 0700
+//	<data>/core/widgets/<id>/      core 0700: uploaded widget packages
 //	<data>/core/restore-pending.db core 0600: a restore applied at the next start
 //	<data>/run/                    root 0711
 //	<data>/run/plugins/            core 0711: the core's plugin sockets
@@ -42,6 +43,11 @@ func (l Layout) SecretKey() string { return filepath.Join(l.Core(), "secret.key"
 
 // Backups holds the backups.
 func (l Layout) Backups() string { return filepath.Join(l.Core(), "backups") }
+
+// Widgets holds the uploaded widget packages (internal/widgets). It lies
+// below core/: with isolation the core cannot create directories in
+// <data> itself.
+func (l Layout) Widgets() string { return filepath.Join(l.Core(), "widgets") }
 
 // ServeLock is the lock file a running server holds (flock), so offline
 // commands that must not run alongside it can tell.

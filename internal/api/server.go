@@ -141,6 +141,9 @@ type Deps struct {
 	MQTT MQTTBroker
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
+	// Widgets serves the widget package endpoints (404 without it; GET
+	// /widgets then lists plugin widgets only).
+	Widgets WidgetStore
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
@@ -271,6 +274,9 @@ func (s *server) apiRouter() http.Handler {
 		r.Post("/plugins/{id}/actions/{action}", s.pluginAction)
 		r.Get("/plugins/{id}/assets/*", s.pluginAsset)
 		r.Head("/plugins/{id}/assets/*", s.pluginAsset)
+		r.Get("/widgets", s.listForeignWidgets)
+		r.With(requireSession).Get("/widgets/{id}/assets/*", s.widgetAsset)
+		r.With(requireSession).Head("/widgets/{id}/assets/*", s.widgetAsset)
 		r.Get("/ws", s.serveWS)
 		r.Get("/health", s.getHealth)
 		// Dashboards: sessions and tokens may read what they may open.
@@ -354,6 +360,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	}
 	if s.deps.Hardware != nil {
 		s.hardwareRoutes(r)
+	}
+	if s.deps.Widgets != nil {
+		s.widgetRoutes(r)
 	}
 }
 

@@ -73,7 +73,8 @@ export interface WidgetHost {
   /** Opens the details overlay of the capability (no page navigation). */
   openDetails(capId: string): void;
   t(key: string, params?: Record<string, string | number>): string;
-  locale: string;
+  /** The current language of the user (follows changes). */
+  readonly locale: string;
 }
 
 /** The inputs of a widget instance. */

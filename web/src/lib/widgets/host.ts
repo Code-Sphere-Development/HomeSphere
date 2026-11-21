@@ -94,7 +94,10 @@ export function createHost(bound: BoundCapability[], deps: HostDeps): WidgetHost
       deps.openDetails(capId);
     },
     t: deps.t ?? translate,
-    locale: deps.locale ?? get(localeStore)
+    // Follows the language the user switches to while the widget is shown.
+    get locale() {
+      return deps.locale ?? get(localeStore);
+    }
   };
 }
 

@@ -8,7 +8,7 @@
   import '$lib/widgets/builtin';
   import type { BoundCapability } from '$lib/widgets/contract';
   import { boundCapabilities } from '$lib/widgets/host';
-  import { getWidget, type RegisteredWidget } from '$lib/widgets/registry';
+  import { getWidget, widgetRevision, type RegisteredWidget } from '$lib/widgets/registry';
   import DetailsOverlay from './DetailsOverlay.svelte';
   import Section from './Section.svelte';
   import TileFrame from './TileFrame.svelte';
@@ -46,6 +46,7 @@
    * unless bound to nothing, at least one capability the viewer may see.
    */
   const resolved = $derived.by(() => {
+    void $widgetRevision; // foreign widgets register once their scripts are loaded (loader.ts)
     const m = new Map<string, Resolved>();
     for (const s of layout.sections) {
       for (const w of s.widgets) {
