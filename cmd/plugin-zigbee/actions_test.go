@@ -358,7 +358,7 @@ func TestListDevicesCoordinatorBackup(t *testing.T) {
 	if err := act(t, h, "coordinator", nil, &c); err != nil {
 		t.Fatal(err)
 	}
-	if c["type"] != "fake" || c["ieee"] != "00124b0012345678" || c["firmware"] != "20240101" || c["channel"] != 11.0 || c["pan_id"] != 6754.0 {
+	if c["type"] != "fake" || c["ieee"] != "00124b0012345678" || c["firmware"] != "20240101" || c["channel"] != 11.0 || c["pan_id"] != 6754.0 || c["level"] != levelManage {
 		t.Errorf("coordinator = %v", c)
 	}
 	var bk struct{ Filename, Base64 string }

@@ -347,6 +347,7 @@ func (h *handler) actionListDevices(context.Context, json.RawMessage) (any, erro
 }
 
 func (h *handler) actionCoordinator(context.Context, json.RawMessage) (any, error) {
+	level := h.b.currentLevel() // the pages show a notice instead of buttons below manage
 	h.b.mu.Lock()
 	defer h.b.mu.Unlock()
 	in := h.b.mgmt.info
@@ -354,7 +355,7 @@ func (h *handler) actionCoordinator(context.Context, json.RawMessage) (any, erro
 	if ieee == "" {
 		ieee = normalizeIEEE(h.b.mgmt.coord.IEEEAddress)
 	}
-	return map[string]any{"type": in.coordType, "ieee": ieee, "firmware": in.firmware, "channel": in.channel, "pan_id": in.panID}, nil
+	return map[string]any{"type": in.coordType, "ieee": ieee, "firmware": in.firmware, "channel": in.channel, "pan_id": in.panID, "level": level}, nil
 }
 
 func (h *handler) actionPairingStatus(context.Context, json.RawMessage) (any, error) {
