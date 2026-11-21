@@ -95,6 +95,9 @@ type Host struct {
 	bus      *events.Bus
 	launcher Launcher
 
+	mqttMu sync.Mutex
+	mqtt   MQTTIssuer // nil: plugins get no broker access
+
 	// now and sleep are the clock (replaced in tests).
 	now   func() time.Time
 	sleep func(ctx context.Context, d time.Duration) error
@@ -113,6 +116,33 @@ type Host struct {
 func NewHost(cfg HostConfig, reg *devices.Registry, box *secrets.Box, bus *events.Bus, launcher Launcher) *Host {
 	return &Host{cfg: cfg, reg: reg, box: box, bus: bus, launcher: launcher, now: time.Now, sleep: sleepCtx,
 		plugins: map[string]*plugin{}}
+}
+
+// MQTTIssuer is the core's MQTT broker as far as plugin sessions need it
+// (internal/mqtt.Broker; an interface because that package depends on this
+// one).
+type MQTTIssuer interface {
+	// Listening reports whether the broker accepts connections.
+	Listening() bool
+	// LocalURL is the URL plugins connect to.
+	LocalURL() string
+	// IssueSessionAccount creates credentials limited to topicPrefixes;
+	// revoke ends them.
+	IssueSessionAccount(pluginID string, topicPrefixes []string) (username, password string, revoke func())
+}
+
+// UseMQTT sets the broker plugins with needs: [mqtt] get access to. Call it
+// before Start.
+func (h *Host) UseMQTT(b MQTTIssuer) {
+	h.mqttMu.Lock()
+	h.mqtt = b
+	h.mqttMu.Unlock()
+}
+
+func (h *Host) mqttIssuer() MQTTIssuer {
+	h.mqttMu.Lock()
+	defer h.mqttMu.Unlock()
+	return h.mqtt
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {

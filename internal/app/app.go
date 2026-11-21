@@ -188,6 +188,7 @@ func New(cfg Config) (*App, error) {
 		DB:         db,
 		Settings:   a.settings,
 	}, a.devices, box, a.bus, cfg.Launcher)
+	a.host.UseMQTT(a.mqtt)
 	// Imported plugin configurations are validated and sealed by the host
 	// (the manifests it discovers at start).
 	a.backup.UsePlugins(a.host)

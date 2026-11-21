@@ -23,12 +23,13 @@ const testCoreUID = 10000
 // launches plugins (PrepareDataDir), with the database, the key and one
 // listening socket per plugin, created as the core would.
 type rootEnv struct {
-	data  string
-	probe string
-	ids   []string
-	conn  net.Conn
-	sc    *bufio.Scanner
-	stop  func()
+	data        string
+	probe       string
+	extraGroups []uint32 // Target.ExtraGroups of every plugin
+	ids         []string
+	conn        net.Conn
+	sc          *bufio.Scanner
+	stop        func()
 }
 
 func needRoot(t *testing.T) {
@@ -115,11 +116,11 @@ func newRootEnv(t *testing.T, ids ...string) *rootEnv {
 func (e *rootEnv) startServer(t *testing.T) {
 	t.Helper()
 	srv, err := NewServer(Config{DataDir: e.data, CoreUID: testCoreUID, CoreGID: testCoreUID,
-		Resolve: func(id string) (string, error) {
+		Resolve: func(id string) (Target, error) {
 			if slices.Contains(e.ids, id) {
-				return e.probe, nil
+				return Target{Exe: e.probe, ExtraGroups: e.extraGroups}, nil
 			}
-			return "", ErrUnknownPlugin
+			return Target{}, ErrUnknownPlugin
 		}, Stderr: os.Stderr})
 	if err != nil {
 		t.Fatal(err)
@@ -192,6 +193,18 @@ func (e *rootEnv) waitReady(t *testing.T, id string) {
 			t.Fatalf("%s not ready", id)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestSpawnExtraGroups: Target.ExtraGroups are the plugin's only
+// supplementary groups.
+func TestSpawnExtraGroups(t *testing.T) {
+	e := newRootEnv(t, "alpha")
+	e.extraGroups = []uint32{20123}
+	res := e.run(t, "alpha")
+	g, _ := res["groups"].([]any)
+	if len(g) != 1 || int(g[0].(float64)) != 20123 {
+		t.Fatalf("groups = %v, want [20123]", g)
 	}
 }
 
@@ -474,7 +487,7 @@ func TestLauncherRefusesTamperedLayout(t *testing.T) {
 		}
 		chownCore(t, dir)
 		_, err := NewServer(Config{DataDir: data, CoreUID: testCoreUID, CoreGID: testCoreUID,
-			Resolve: func(string) (string, error) { return "", ErrUnknownPlugin }})
+			Resolve: func(string) (Target, error) { return Target{}, ErrUnknownPlugin }})
 		if err == nil || !strings.Contains(err.Error(), "launcher is owned by uid") {
 			t.Fatalf("NewServer = %v, want refusal of a launcher directory the core owns", err)
 		}
@@ -484,7 +497,7 @@ func TestLauncherRefusesTamperedLayout(t *testing.T) {
 		data := t.TempDir()
 		chownCore(t, data)
 		_, err := NewServer(Config{DataDir: data, CoreUID: testCoreUID, CoreGID: testCoreUID,
-			Resolve: func(string) (string, error) { return "", ErrUnknownPlugin }})
+			Resolve: func(string) (Target, error) { return Target{}, ErrUnknownPlugin }})
 		if err == nil || !strings.Contains(err.Error(), "not by root") {
 			t.Fatalf("NewServer = %v, want refusal of a data directory the core owns", err)
 		}

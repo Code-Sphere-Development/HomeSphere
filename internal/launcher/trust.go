@@ -8,6 +8,9 @@ import (
 	"syscall"
 )
 
+// rootUID is the owner trusted files must have; tests replace it.
+var rootUID uint32
+
 // TrustedExecutable checks that root alone controls what the launcher is
 // about to run for a plugin and returns the executable's resolved path.
 // The plugin directory, its manifest (manifestName) and the executable
@@ -66,7 +69,7 @@ func checkRootOwned(path string, dir bool) error {
 		return fmt.Errorf("launcher: %s has the setuid or setgid bit", path)
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok || st.Uid != 0 || fi.Mode().Perm()&0o022 != 0 {
+	if !ok || st.Uid != rootUID || fi.Mode().Perm()&0o022 != 0 {
 		return fmt.Errorf("launcher: %s must be owned by root and writable only by root", path)
 	}
 	return nil

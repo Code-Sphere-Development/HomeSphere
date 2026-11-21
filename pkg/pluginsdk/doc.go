@@ -73,7 +73,10 @@
 // ReasonBridgeOffline (bridge_offline), ReasonInterviewFailed
 // (interview_failed) or free text. The reason is cleared by the next
 // Available report. Plugins that declare needs: [mqtt] get the broker URL and
-// credentials from Client.MQTT.
+// credentials from Client.MQTT. plugin.yaml may also set runtime: node (the
+// executable is a script run with node), devices: [serial] (builtin plugins
+// only: access to serial adapters) and mqtt_topics (topic prefixes of the
+// MQTT account; the config key base_topic replaces the first).
 //
 // # Actions and pages
 //

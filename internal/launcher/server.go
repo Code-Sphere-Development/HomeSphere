@@ -44,15 +44,26 @@ const killDelay = 5 * time.Second
 // manifest.
 var ErrUnknownPlugin = errors.New("launcher: unknown plugin")
 
+// Target is what the launcher runs for a plugin: the absolute executable,
+// its arguments and the supplementary groups the process gets besides its
+// own (none by default). It is derived from the trusted manifest and the
+// host filesystem only, never from the core.
+type Target struct {
+	Exe         string
+	Args        []string
+	ExtraGroups []uint32
+}
+
 // Config configures the launcher.
 type Config struct {
 	// DataDir is the absolute data directory; it must be owned by CoreUID.
 	DataDir string
 	// CoreUID and CoreGID are the user the core runs as.
 	CoreUID, CoreGID int
-	// Resolve returns the absolute executable of plugin id from the
+	// Resolve returns what to run for plugin id, derived from the
 	// manifests in the fixed plugin directories (ErrUnknownPlugin if none).
-	Resolve func(id string) (executable string, err error)
+	// Nothing in the Target may come from the core's request.
+	Resolve func(id string) (Target, error)
 	// Stderr receives the plugins' stdout and stderr; nil discards them.
 	Stderr io.Writer
 }
@@ -156,11 +167,11 @@ func (s *Server) start(id string) error {
 	if s.proc(id) != nil {
 		return fmt.Errorf("launcher: plugin %s is already running", id)
 	}
-	exe, err := s.cfg.Resolve(id)
+	target, err := s.cfg.Resolve(id)
 	if err != nil {
 		return err
 	}
-	cmd, err := s.plat.spawn(s.cfg, id, exe)
+	cmd, err := s.plat.spawn(s.cfg, id, target)
 	if err != nil {
 		return err
 	}

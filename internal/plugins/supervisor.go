@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"smarthome/internal/launcher"
 	"smarthome/internal/pluginpb"
 )
 
@@ -105,6 +106,14 @@ func (h *Host) runOnce(ctx context.Context, p *plugin) (time.Duration, error) {
 	spec := LaunchSpec{PluginID: id, Executable: filepath.Join(p.man.Dir, p.man.Executable), Dir: p.man.Dir,
 		DataDir: dataDir, Socket: sock,
 		Env: []string{EnvSocket + "=" + sock, EnvData + "=" + dataDir, EnvID + "=" + id}}
+	if p.man.Runtime == RuntimeNode {
+		// The launcher resolves (and checks) node itself; this is for ExecLauncher.
+		node, err := launcher.NodePath()
+		if err != nil {
+			return 0, fmt.Errorf("launch: %w", err)
+		}
+		spec.Executable, spec.Args = node, []string{filepath.Join(p.man.Dir, p.man.Executable)}
+	}
 	procCtx, stopProc := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopProc()
 	proc, err := h.launcher.Start(procCtx, spec)

@@ -199,3 +199,51 @@ func TestLoadTranslations(t *testing.T) {
 		t.Fatal("oversized file served")
 	}
 }
+
+func TestManifestRuntimeNode(t *testing.T) {
+	m, err := LoadManifest(writePluginDir(t, exampleManifest+
+		"runtime: node\nneeds: [mqtt]\ndevices: [serial]\nmqtt_topics: [zigbee2mqtt]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Runtime != RuntimeNode || !m.NeedsContains(NeedMQTT) || len(m.Devices) != 1 || m.Devices[0] != DeviceSerial ||
+		len(m.MQTTTopics) != 1 || m.MQTTTopics[0] != "zigbee2mqtt" {
+		t.Fatalf("manifest %+v", m)
+	}
+	plain, err := LoadManifest(writePluginDir(t, exampleManifest))
+	if err != nil || plain.Runtime != "" || plain.Needs != nil || plain.Devices != nil {
+		t.Fatalf("defaults: %+v, %v", plain, err)
+	}
+}
+
+func TestManifestRejectsUnknownRuntime(t *testing.T) {
+	for _, rt := range []string{"python", "Node", "docker"} {
+		if _, err := LoadManifest(writePluginDir(t, exampleManifest+"runtime: "+rt+"\n")); err == nil {
+			t.Errorf("runtime %q accepted", rt)
+		}
+	}
+}
+
+func TestManifestRejectsUnknownNeeds(t *testing.T) {
+	for _, extra := range []string{"needs: [network]\n", "needs: [mqtt, root]\n",
+		"mqtt_topics: [a]\n", // without needs: [mqtt]
+		"needs: [mqtt]\nmqtt_topics: ['a/#']\n", "needs: [mqtt]\nmqtt_topics: ['']\n",
+		"needs: [mqtt]\nmqtt_topics: ['$SYS']\n", "needs: [mqtt]\nmqtt_topics: ['/a']\n"} {
+		if _, err := LoadManifest(writePluginDir(t, exampleManifest+extra)); err == nil {
+			t.Errorf("%q accepted", extra)
+		}
+	}
+}
+
+func TestManifestDevicesRequiresBuiltin(t *testing.T) {
+	notBuiltin := strings.Replace(exampleManifest, "builtin: true", "builtin: false", 1)
+	if _, err := LoadManifest(writePluginDir(t, notBuiltin+"devices: [serial]\n")); err == nil {
+		t.Fatal("devices accepted for a non-builtin plugin")
+	}
+	if _, err := LoadManifest(writePluginDir(t, exampleManifest+"devices: [usb]\n")); err == nil {
+		t.Fatal("unknown device accepted")
+	}
+	if _, err := LoadManifest(writePluginDir(t, notBuiltin)); err != nil {
+		t.Fatal(err)
+	}
+}
