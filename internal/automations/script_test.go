@@ -458,15 +458,22 @@ func TestScriptSourceValidation(t *testing.T) {
 
 // Conversions of script values (arguments, thrown value, return value) run
 // script code; they must stay under the time limit and cancellation.
+const deepSrc = `var o={}; for (var i=0;i<100000;i++) o={a:o};\n`
+
 var loopVectors = map[string]string{
 	"toString arg":    `ctx.state({toString(){ while(true){} }})`,
 	"getter arg":      `ctx.command("c", "x", {get a(){ while(true){} }})`,
 	"getter notify":   `ctx.notify({get title(){ while(true){} }})`,
-	"toJSON arg":      `ctx.notify({toJSON(){ while(true){} }})`,
+	"toJSON arg":      `ctx.notify({toJSON(){ while(true){} }}); throw new Error("x")`,
 	"thrown toString": `throw {toString(){ while(true){} }}`,
 	"thrown getter":   `throw {get message(){ while(true){} }, toString(){ return this.message }}`,
 	"returned getter": `return {get x(){ while(true){} }}`,
-	"returned toJSON": `return {toJSON(){ while(true){} }}`,
+	"deep return":     deepSrc + `return o`,
+	"deep array":      `var o=[]; for (var i=0;i<100000;i++) o=[o]; return o`,
+	"deep notify":     deepSrc + `ctx.notify(o)`,
+	"deep command":    deepSrc + `ctx.command("c","x",o)`,
+	"wide return":     `var o={}; for (var i=0;i<100000;i++) o["k"+i]=i; return o`,
+	"huge string":     `return {s: "x".repeat(100000)}`,
 	"setMode valueOf": `ctx.setMode("m", {valueOf(){ while(true){} }})`,
 	"log toString":    `ctx.log({toString(){ while(true){} }})`,
 }
@@ -544,5 +551,53 @@ func TestScriptLogTruncationKeepsRunes(t *testing.T) {
 		if !utf8.ValidString(l) {
 			t.Fatalf("invalid UTF-8 in %q", l[len(l)-30:])
 		}
+	}
+}
+
+func TestScriptValidNestedValuesPass(t *testing.T) {
+	v, err := RunScript(context.Background(),
+		`var o={n:1}; for (var i=0;i<20;i++) o={a:o, l:[1,"x",null,{b:true}], f:function(){}, u:undefined}; return o`,
+		&plainAPI{}, ScriptTimeLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := v.(map[string]any)
+	if m == nil || m["l"] == nil || m["f"] != nil || m["u"] != nil {
+		t.Fatalf("%v", v)
+	}
+	api := &plainAPI{}
+	if _, err := RunScript(context.Background(), `ctx.command("c","x",{a:{b:[1,2,{c:3}]}}); ctx.notify({title:"t"})`, api, ScriptTimeLimit); err != nil || api.commands != 2 {
+		t.Fatalf("%v %d", err, api.commands)
+	}
+	// Accessors are errors, not invoked.
+	_, err = RunScript(context.Background(), `return {get a(){ throw new Error("ran") }}`, &plainAPI{}, ScriptTimeLimit)
+	if err == nil || strings.Contains(err.Error(), "ran") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestScriptLimitIsNotCatchable(t *testing.T) {
+	api := &plainAPI{}
+	_, err := RunScript(context.Background(), `for (var i=0;i<1000;i++) { try { ctx.command("c","x") } catch (e) {} }`, api, ScriptTimeLimit)
+	if !errors.Is(err, ErrScriptLimit) || api.commands != MaxScriptActions {
+		t.Fatalf("%v %d", err, api.commands)
+	}
+	// A later unrelated throw is not labelled as the limit.
+	_, err = RunScript(context.Background(), `throw new Error("plain")`, api, ScriptTimeLimit)
+	if errors.Is(err, ErrScriptLimit) {
+		t.Fatal("mislabelled")
+	}
+}
+
+func TestScriptInterruptedConversionReportsTimeout(t *testing.T) {
+	_, err := RunScript(context.Background(), `throw {toString(){ while(true){} }}`, &plainAPI{}, ScriptTimeLimit)
+	if !errors.Is(err, ErrScriptTimeout) {
+		t.Fatalf("%v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	_, err = RunScript(ctx, `throw {toString(){ while(true){} }}`, &plainAPI{}, time.Minute)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("%v", err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -110,6 +111,10 @@ type budget struct {
 	vm    *goja.Runtime
 	limit time.Duration
 
+	timedOut atomic.Bool // the timer interrupted the run
+	limitHit atomic.Bool
+	ctxErr   atomic.Value // the context error that interrupted the run (error)
+
 	mu    sync.Mutex
 	used  time.Duration
 	since time.Time
@@ -117,6 +122,7 @@ type budget struct {
 }
 
 type timeoutInterrupt struct{}
+type limitInterrupt struct{}
 type ctxInterrupt struct{ err error }
 
 func (b *budget) resume() {
@@ -125,10 +131,15 @@ func (b *budget) resume() {
 	remaining := b.limit - b.used
 	b.since = time.Now()
 	if remaining <= 0 {
-		b.vm.Interrupt(timeoutInterrupt{})
+		b.timeout()
 		return
 	}
-	b.timer = time.AfterFunc(remaining, func() { b.vm.Interrupt(timeoutInterrupt{}) })
+	b.timer = time.AfterFunc(remaining, b.timeout)
+}
+
+func (b *budget) timeout() {
+	b.timedOut.Store(true)
+	b.vm.Interrupt(timeoutInterrupt{})
 }
 
 func (b *budget) pause() {
@@ -147,6 +158,90 @@ type builtins struct {
 	stringify goja.Callable
 	str       goja.Callable
 	date      goja.Value
+	sanitize  goja.Callable
+}
+
+// Limits of a script value handed to the engine (arguments, return value).
+const (
+	maxValueDepth  = 32
+	maxValueNodes  = 10000
+	maxValueString = 64 << 10
+)
+
+// sanitizeSrc is a JS function (built before any user code, with captured
+// built-ins) that copies a value iteratively into plain data: own enumerable
+// data properties only (an accessor is an error and is not invoked), bounded
+// depth, node count and string length. Native JSON.stringify is only applied
+// to the copy; on the original it does quadratic work per nesting level that
+// neither the interrupt nor cancellation can stop.
+const sanitizeSrc = `(function(keys, gopd, isArray, create, TypeError, MAXD, MAXN, MAXS){
+  return function(root){
+    var nodes = 0;
+    function leaf(v){
+      var t = typeof v;
+      if (v === null || t === "boolean" || t === "number") return v;
+      if (t === "string") {
+        if (v.length > MAXS) throw new TypeError("value too large");
+        return v;
+      }
+      return undefined;
+    }
+    if (root === null || typeof root !== "object") return leaf(root);
+    var srcs = [], dsts = [], depths = [], sp = 0;
+    var top = isArray(root) ? [] : create(null);
+    srcs[0] = root; dsts[0] = top; depths[0] = 1; sp = 1;
+    while (sp > 0) {
+      sp = sp - 1;
+      var src = srcs[sp], dst = dsts[sp], d = depths[sp];
+      if (d > MAXD) throw new TypeError("value too deep");
+      var arr = isArray(src), ks, n, i;
+      if (arr) { n = src.length; if (n > MAXN) throw new TypeError("value too large"); }
+      else { ks = keys(src); n = ks.length; }
+      for (i = 0; i < n; i++) {
+        var k = arr ? i : ks[i];
+        if (!arr && k.length > MAXS) throw new TypeError("value too large");
+        nodes = nodes + 1;
+        if (nodes > MAXN) throw new TypeError("value too large");
+        var desc = gopd(src, k), v;
+        if (desc === undefined) v = null;
+        else if (!("value" in desc)) throw new TypeError("accessor properties are not allowed");
+        else v = desc.value;
+        if (v !== null && typeof v === "object") {
+          var child = isArray(v) ? [] : create(null);
+          dst[k] = child;
+          srcs[sp] = v; dsts[sp] = child; depths[sp] = d + 1; sp = sp + 1;
+        } else {
+          var x = leaf(v);
+          if (x !== undefined) dst[k] = x;
+          else if (arr) dst[k] = null;
+        }
+      }
+    }
+    return top;
+  };
+})`
+
+func compileSanitize(vm *goja.Runtime) (goja.Callable, error) {
+	v, err := vm.RunString(sanitizeSrc)
+	if err != nil {
+		return nil, err
+	}
+	mk, ok := goja.AssertFunction(v)
+	if !ok {
+		return nil, errors.New("sanitizer did not compile")
+	}
+	o := vm.Get("Object").ToObject(vm)
+	arr := vm.Get("Array").ToObject(vm)
+	fn, err := mk(goja.Undefined(), o.Get("keys"), o.Get("getOwnPropertyDescriptor"), arr.Get("isArray"),
+		o.Get("create"), vm.Get("TypeError"), vm.ToValue(maxValueDepth), vm.ToValue(maxValueNodes), vm.ToValue(maxValueString))
+	if err != nil {
+		return nil, err
+	}
+	f, ok := goja.AssertFunction(fn)
+	if !ok {
+		return nil, errors.New("sanitizer is not a function")
+	}
+	return f, nil
 }
 
 func captureBuiltins(vm *goja.Runtime) (*builtins, error) {
@@ -156,26 +251,39 @@ func captureBuiltins(vm *goja.Runtime) (*builtins, error) {
 	if !ok1 || !ok2 {
 		return nil, errors.New("runtime lacks JSON or String")
 	}
-	return &builtins{json: j, stringify: sf, str: st, date: vm.Get("Date")}, nil
+	san, err := compileSanitize(vm)
+	if err != nil {
+		return nil, err
+	}
+	return &builtins{json: j, stringify: sf, str: st, date: vm.Get("Date"), sanitize: san}, nil
 }
 
 const maxErrText = 1024
 
 // plain converts a script value to JSON-like Go data (nil, bool, number,
-// string, map, slice) without leaving user code running unguarded: objects
-// go through JSON.stringify, which may run their toJSON/getters.
+// string, map, slice). Objects are copied by the bounded sanitizer first
+// (no accessor or toJSON is invoked), then stringified.
 func (b *builtins) plain(v goja.Value) (any, error) {
 	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 		return nil, nil
 	}
 	if _, isObj := v.(*goja.Object); !isObj {
 		switch x := v.Export().(type) {
-		case bool, string, int64, float64:
+		case string:
+			if len(x) > maxValueString {
+				return nil, errors.New("value too large")
+			}
+			return x, nil
+		case bool, int64, float64:
 			return x, nil
 		}
 		return nil, errors.New("value is not plain data")
 	}
-	res, err := b.stringify(b.json, v)
+	cp, err := b.sanitize(goja.Undefined(), v)
+	if err != nil {
+		return nil, err
+	}
+	res, err := b.stringify(b.json, cp)
 	if err != nil {
 		return nil, err
 	}
@@ -210,8 +318,6 @@ func (b *builtins) text(v goja.Value) string {
 	return s
 }
 
-type scriptState struct{ limitHit bool }
-
 // RunScript runs src once in a fresh runtime with api as ctx and returns
 // the script's return value as plain data (nil, bool, number, string, map,
 // slice). The run is interrupted after limit of script execution time and
@@ -240,9 +346,8 @@ func RunScript(ctx context.Context, src string, api ScriptAPI, limit time.Durati
 	if err != nil {
 		return nil, err
 	}
-	st := &scriptState{}
 	obj := vm.NewObject()
-	if err := bindScriptAPI(vm, b, g, st, obj, api); err != nil {
+	if err := bindScriptAPI(vm, b, g, obj, api); err != nil {
 		return nil, err
 	}
 
@@ -251,6 +356,7 @@ func RunScript(ctx context.Context, src string, api ScriptAPI, limit time.Durati
 		defer close(stopped)
 		select {
 		case <-ctx.Done():
+			b.ctxErr.Store(ctx.Err())
 			vm.Interrupt(ctxInterrupt{ctx.Err()})
 		case <-stop:
 		}
@@ -268,7 +374,7 @@ func RunScript(ctx context.Context, src string, api ScriptAPI, limit time.Durati
 	close(stop)
 	<-stopped
 	if err != nil {
-		return nil, scriptFailure(err, msg, st)
+		return nil, scriptFailure(err, msg, b)
 	}
 	return val, nil
 }
@@ -288,21 +394,32 @@ func execScript(vm *goja.Runtime, prog *goja.Program, ctxObj *goja.Object) (goja
 // scriptFailure maps a goja error to a *ScriptError (or the context error).
 // It never calls into the script (no errors.As/Unwrap on goja errors: those
 // can read script-controlled properties).
-func scriptFailure(err error, msg string, st *scriptState) error {
+func scriptFailure(err error, msg string, b *budget) error {
+	// An exception raised while the run was being interrupted (for example
+	// during the conversion of a thrown value) is the interruption.
+	if _, isInt := err.(*goja.InterruptedError); !isInt {
+		if b.limitHit.Load() {
+			return &ScriptError{Message: ErrScriptLimit.Error(), cause: ErrScriptLimit}
+		}
+		if ce, ok := b.ctxErr.Load().(error); ok {
+			return ce
+		}
+		if b.timedOut.Load() {
+			return &ScriptError{Message: ErrScriptTimeout.Error(), cause: ErrScriptTimeout}
+		}
+	}
 	switch e := err.(type) {
 	case *goja.InterruptedError:
 		switch v := e.Value().(type) {
+		case limitInterrupt:
+			return &ScriptError{Line: firstLine(e.Stack()), Message: ErrScriptLimit.Error(), cause: ErrScriptLimit}
 		case timeoutInterrupt:
 			return &ScriptError{Line: firstLine(e.Stack()), Message: ErrScriptTimeout.Error(), cause: ErrScriptTimeout}
 		case ctxInterrupt:
 			return v.err
 		}
 	case *goja.Exception:
-		se := &ScriptError{Line: firstLine(e.Stack()), Message: msg}
-		if st.limitHit {
-			se.cause = ErrScriptLimit
-		}
-		return se
+		return &ScriptError{Line: firstLine(e.Stack()), Message: msg}
 	}
 	return &ScriptError{Message: err.Error(), cause: err}
 }
@@ -320,7 +437,7 @@ func firstLine(frames []goja.StackFrame) int {
 // time budget is paused for the call into the engine (conversion may run
 // script code); the action limit and log cap are enforced here, for any
 // ScriptAPI.
-func bindScriptAPI(vm *goja.Runtime, b *budget, g *builtins, st *scriptState, obj *goja.Object, api ScriptAPI) error {
+func bindScriptAPI(vm *goja.Runtime, b *budget, g *builtins, obj *goja.Object, api ScriptAPI) error {
 	actions, logged := 0, 0
 	truncated := false
 	throw := func(err error) { panic(vm.NewGoError(err)) }
@@ -334,7 +451,9 @@ func bindScriptAPI(vm *goja.Runtime, b *budget, g *builtins, st *scriptState, ob
 		return func(c goja.FunctionCall) goja.Value {
 			if counts {
 				if actions++; actions > MaxScriptActions {
-					st.limitHit = true
+					// Not catchable by the script: interrupt, then unwind.
+					b.limitHit.Store(true)
+					vm.Interrupt(limitInterrupt{})
 					throw(ErrScriptLimit)
 				}
 			}
@@ -391,7 +510,11 @@ func bindScriptAPI(vm *goja.Runtime, b *budget, g *builtins, st *scriptState, ob
 		v, err := g.plain(a)
 		m, ok := v.(map[string]any)
 		if err != nil || !ok {
-			typeErr("argument %d must be an object of plain data", i+1)
+			reason := "not plain data"
+			if ex, isEx := err.(*goja.Exception); isEx {
+				reason = g.text(ex.Value())
+			}
+			typeErr("argument %d must be an object of plain data (%s)", i+1, reason)
 		}
 		return m
 	}
