@@ -319,38 +319,33 @@ func randomString(n int) string {
 }
 
 // authenticate checks a username and password of a client at remote.
-// Session passwords are compared in constant time. External passwords are
+// Session passwords are compared in constant time, unthrottled. External passwords are
 // verified with the identity package's Argon2id, also for unknown users
 // (against a dummy hash, so that timing does not tell which usernames
 // exist); that is bounded and throttled, see throttle.go.
 func (b *Broker) authenticate(username string, password []byte, remote string) bool {
-	now := b.now()
-	ip := remoteIP(remote)
-	if b.ipFailures.blocked(ip, now) {
-		return false
-	}
-	fail := func() bool {
-		b.ipFailures.fail(ip, now)
-		if username != "" {
-			b.userFailures.fail(username, now)
-		}
-		return false
-	}
 	if username == "" {
-		return fail()
+		return false
 	}
+	// Plugin session accounts first: their 32-byte random passwords cannot be
+	// guessed, so neither the throttling nor the verification slots apply
+	// (stale clients retrying revoked credentials must not lock out the
+	// plugins, which all connect from the loopback address). Failures here
+	// do not count toward the IP or username budget.
 	b.mu.RLock()
 	sess := b.sessions[username]
 	ext := b.external[username]
 	b.mu.RUnlock()
 	if sess != nil {
 		d := sha256.Sum256(password)
-		if subtle.ConstantTimeCompare(d[:], sess.digest[:]) == 1 {
-			return true
-		}
-		return fail()
+		return subtle.ConstantTimeCompare(d[:], sess.digest[:]) == 1
 	}
-	if b.userFailures.blocked(username, now) {
+	if strings.HasPrefix(username, SessionUserPrefix) {
+		return false // unknown or revoked session account; external ones cannot have this prefix
+	}
+	now := b.now()
+	ip := remoteIP(remote)
+	if b.ipFailures.blocked(ip, now) || b.userFailures.blocked(username, now) {
 		return false
 	}
 	select {
@@ -376,7 +371,9 @@ func (b *Broker) authenticate(username string, password []byte, remote string) b
 	if ext != nil && err == nil && ok {
 		return true
 	}
-	return fail()
+	b.ipFailures.fail(ip, now)
+	b.userFailures.fail(username, now)
+	return false
 }
 
 // rulesFor returns the ACL of an authenticated username (none if the

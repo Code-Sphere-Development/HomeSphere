@@ -200,6 +200,10 @@ Datenverzeichnis mit Isolation: `<data>` root 0711, `core/` (Datenbank, Schlüss
 `run/`, `launcher/`, `plugins/` root; die Plugins haben je ein eigenes Verzeichnis unter `plugins/<id>/`. Der Kern legt
 und prüft das selbst an – das Datenverzeichnis nie rekursiv `chown`en.
 
+## MQTT-Broker
+
+Der eingebaute MQTT-Broker hört auf `127.0.0.1:1883` (optional auch im Heimnetz, Verwaltung unter Administration → MQTT-Broker). Externe Konten werden nach 10 falschen Passwörtern pro Minute von derselben Adresse bzw. 20 pro Minute für denselben Benutzernamen vorübergehend gesperrt; die Zugänge der Plugins sind davon nicht betroffen.
+
 ## Bekannte Grenzen
 
 - Plugin-Seiten laufen im Origin des Kerns (mit dessen Sitzung). Für die eingebauten Plugins vertretbar; bevor fremde

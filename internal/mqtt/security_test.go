@@ -249,6 +249,29 @@ func TestRepeatedFailuresAreRejectedWithoutVerification(t *testing.T) {
 	if !b.authenticate("ext", []byte("external-password-1"), "192.0.2.7:5002") {
 		t.Fatal("IP still blocked after the window")
 	}
+	// Session accounts are not affected by a blocked IP, and their own wrong
+	// passwords do not use up the IP budget.
+	su, sp, srev := b.IssueSessionAccount("plug", []string{"p"})
+	defer srev()
+	if b.authenticate("ext", []byte("external-password-1"), "192.0.2.9:1") != true {
+		t.Fatal("fresh IP refused")
+	}
+	for i := 0; i < maxFailuresPerIP; i++ {
+		b.authenticate("ext", []byte("wrong-password-xx"), "192.0.2.9:1")
+	}
+	if b.authenticate("ext", []byte("external-password-1"), "192.0.2.9:2") {
+		t.Fatal("IP not blocked for external accounts")
+	}
+	if !b.authenticate(su, []byte(sp), "192.0.2.9:3") {
+		t.Fatal("session account refused from an IP blocked for external accounts")
+	}
+	for i := 0; i < 3*maxFailuresPerIP; i++ {
+		b.authenticate(su, []byte("wrong"), "192.0.2.50:1")
+		b.authenticate("plugin-gone-abcdefgh", []byte("x"), "192.0.2.50:1")
+	}
+	if !b.authenticate("ext", []byte("external-password-1"), "192.0.2.50:2") {
+		t.Fatal("session-account failures counted toward the IP budget")
+	}
 	// Per username across many IPs.
 	for i := 0; i < maxFailuresPerUser; i++ {
 		b.authenticate("ext", []byte("wrong-password-xx"), "198.51.100."+strconv.Itoa(i)+":1")
