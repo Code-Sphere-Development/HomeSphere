@@ -253,7 +253,12 @@ func TestPluginWidgetsInCatalog(t *testing.T) {
 	if r := user.do("GET", "/api/v1/plugins/sim/assets/ui/scene.js", nil); r.status != 404 {
 		t.Fatalf("widget script of a disabled plugin: %d", r.status)
 	}
-	if r := admin.do("PUT", layoutPath(id, "phone"), map[string]any{"revision": 1, "layout": lay(nil)}); r.status != 400 || r.errCode() != "unknown_type" {
-		t.Fatalf("disabled plugin widget in layout: %d %s", r.status, r.raw)
+	// The stored widget may stay unchanged (the rest of the layout can still
+	// be saved); a changed one of the unknown type is refused.
+	if r := admin.do("PUT", layoutPath(id, "phone"), map[string]any{"revision": 1, "layout": lay(nil)}); r.status != 200 {
+		t.Fatalf("unchanged disabled plugin widget in layout: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PUT", layoutPath(id, "phone"), map[string]any{"revision": 2, "layout": lay(map[string]any{"label": "x"})}); r.status != 400 || r.errCode() != "unknown_type" {
+		t.Fatalf("changed disabled plugin widget in layout: %d %s", r.status, r.raw)
 	}
 }

@@ -183,7 +183,9 @@ func (s *server) uploadError(w http.ResponseWriter, err error) {
 }
 
 // adminRemoveWidget removes a widget package (audited as widget.remove).
-// Layouts keep widgets of the removed type; viewers no longer see them.
+// Layouts keep widgets of the removed type: viewers see an error tile in
+// their place (the code is gone), and a layout save keeps them as long
+// as they are unchanged (see dashboards.Service.SetLayout).
 func (s *server) adminRemoveWidget(w http.ResponseWriter, r *http.Request) {
 	a := authFrom(r.Context())
 	p, err := s.deps.Widgets.Remove(r.Context(), chi.URLParam(r, "id"), a.user.Username)

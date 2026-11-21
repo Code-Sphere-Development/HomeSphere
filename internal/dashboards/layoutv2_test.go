@@ -473,3 +473,59 @@ func TestSetLayoutRevisionSurvivesDelete(t *testing.T) {
 		t.Fatalf("stale after delete: %v", err)
 	}
 }
+
+// A widget whose foreign type is gone (package removed, plugin disabled)
+// does not block saving the rest of the layout while it stays unchanged;
+// a changed or new widget of an unknown type is still refused.
+func TestSetLayoutKeepsUnchangedUnknownForeignWidgets(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.dash("X")
+	foreign := SpecMap{
+		"x-gauge":    {MinW: 1, MinH: 1, MaxW: 4, MaxH: 4, Binding: BindNone, ConfigSchema: json.RawMessage(`{"type":"object"}`)},
+		"p-sim-dial": {MinW: 1, MinH: 1, MaxW: 4, MaxH: 4, Binding: BindNone},
+	}
+	f.svc.SetCatalog(Catalogs{BuiltinCatalog(), foreign})
+	gauge := WidgetV2{ID: "g", Type: "x-gauge", W: 2, H: 1, Config: json.RawMessage(`{"label":"Öl", "max":10}`)}
+	dial := WidgetV2{ID: "p", Type: "p-sim-dial", W: 1, H: 1}
+	rev, err := f.svc.SetLayout(ctx, d.ID, FFTablet, 0, oneSection(gauge, dial, tile("a", 2, 1)), noRefs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.SetCatalog(BuiltinCatalog()) // package removed, plugin disabled
+
+	// Unchanged (config re-encoded, moved) plus another built-in tile: saved.
+	moved := gauge
+	moved.Config = json.RawMessage(`{"max":10,"label":"Öl"}`)
+	moved.X, moved.Y = ptrInt(4), ptrInt(2)
+	if rev, err = f.svc.SetLayout(ctx, d.ID, FFTablet, rev, oneSection(moved, dial, tile("a", 2, 1), tile("b", 1, 1)), noRefs{}); err != nil {
+		t.Fatalf("unchanged foreign widgets: %v", err)
+	}
+	changed := map[string]WidgetV2{}
+	c := gauge
+	c.Config = json.RawMessage(`{"label":"Gas"}`)
+	changed["config"] = c
+	c = gauge
+	c.W = 3
+	changed["size"] = c
+	c = gauge
+	c.Type = "x-other"
+	changed["type"] = c
+	c = gauge
+	c.ID = "new"
+	changed["new widget"] = c
+	c = gauge
+	c.CapabilityID = "cap1"
+	changed["binding"] = c
+	for name, w := range changed {
+		_, err := f.svc.SetLayout(ctx, d.ID, FFTablet, rev, oneSection(w, dial), noRefs{})
+		var le *LayoutError
+		if !errors.As(err, &le) || le.Code != CodeUnknownType {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Not a foreign namespace: an unknown built-in-looking type never passes.
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFTablet, rev, oneSection(WidgetV2{ID: "a", Type: "nope", W: 2, H: 1}), noRefs{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown plain type: %v", err)
+	}
+}

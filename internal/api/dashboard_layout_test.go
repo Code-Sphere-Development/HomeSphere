@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"smarthome/internal/devices"
@@ -142,14 +143,28 @@ func TestDeleteLayoutInheritsAndAudits(t *testing.T) {
 
 func TestLayoutAdminOnly(t *testing.T) {
 	e := newEnv(t)
-	admin, _ := e.signedIn("admin", true)
+	admin, adminID := e.signedIn("admin", true)
 	anna, annaID := e.signedIn("anna", false)
 	id, _ := newDash(t, admin, "Eigenes", nil)
 	allow(t, admin, id, annaID)
+	// An admin's API token limited to some targets is no admin (requireAdmin
+	// refuses every token).
+	area, err := e.devices.CreateArea(context.Background(), "Bereich")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := json.RawMessage(`{"targets":[{"kind":"area","id":"` + area.ID + `"}]}`)
+	token, _, err := e.ids.CreateToken(context.Background(), adminID, "scoped", scope, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range [][2]string{{"PUT", layoutPath(id, "phone")}, {"DELETE", layoutPath(id, "phone")},
 		{"POST", "/api/v1/admin/dashboards/" + id + "/convert"}} {
 		if r := anna.do(c[0], c[1], map[string]any{"revision": 0, "layout": capLayout(id)}); r.status != 403 {
 			t.Errorf("%s %s as user: %d", c[0], c[1], r.status)
+		}
+		if r := e.browser().do(c[0], c[1], map[string]any{"revision": 0, "layout": capLayout(id)}, "Authorization", "Bearer "+token); r.status != 403 || !strings.Contains(string(r.raw), "administrators only") {
+			t.Errorf("%s %s with a scoped admin token: %d %s", c[0], c[1], r.status, r.raw)
 		}
 		if r := e.browser().do(c[0], c[1], nil); r.status != 401 {
 			t.Errorf("%s %s anonymous: %d", c[0], c[1], r.status)

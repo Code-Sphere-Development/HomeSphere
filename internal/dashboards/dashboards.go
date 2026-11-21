@@ -453,7 +453,8 @@ func (s *Service) StoredLayout(ctx context.Context, dashboardID string, ff FormF
 // returns the new revision. A stale revision gives ErrLayoutConflict, a
 // template dashboard (code template_dashboard) or a layout that fails
 // Validate (a *LayoutError) gives ErrInvalid, a missing dashboard ErrNotFound. The viewer-only ReadOnly flag
-// is not stored.
+// is not stored. A widget of an unknown foreign type (removed package,
+// disabled plugin) is accepted only unchanged from the stored layout.
 func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFactor, revision int, l LayoutV2, refs RefChecker) (int, error) {
 	if _, ok := ParseFormFactor(string(ff)); !ok || revision < 0 {
 		return 0, ErrInvalid
@@ -476,7 +477,20 @@ func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFact
 		}
 		l.Sections[i].Widgets = ws
 	}
-	if err := validate(ctx, l, Columns(ff), s.catalog, refs); err != nil {
+	// Widgets of a foreign type that is gone meanwhile may stay as they
+	// are (they are compared with the layout the editor started from).
+	var stored map[string]WidgetV2
+	if st, ok, err := s.StoredLayout(ctx, dashboardID, ff); err != nil {
+		return 0, err
+	} else if ok {
+		stored = map[string]WidgetV2{}
+		for _, sec := range st.Layout.Sections {
+			for _, w := range sec.Widgets {
+				stored[w.ID] = w
+			}
+		}
+	}
+	if err := validate(ctx, l, Columns(ff), s.catalog, refs, stored); err != nil {
 		return 0, err
 	}
 	raw, err := json.Marshal(l)
