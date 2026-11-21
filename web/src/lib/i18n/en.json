@@ -1006,7 +1006,8 @@
         "security": "Security and periods",
         "retention": "Retention",
         "plugins": "Plugins",
-        "backup": "Backup plan"
+        "backup": "Backup plan",
+        "location": "Location and time"
       },
       "keys": {
         "trusted_proxies": "Trusted proxies",
@@ -1027,7 +1028,12 @@
         "plugin_locale": "Language for plugins",
         "backup_schedule": "Daily backup at (HH:MM, empty = off)",
         "backup_keep": "Backups to keep",
-        "backup_target_dir": "Additional backup directory (absolute path, empty = none)"
+        "backup_target_dir": "Additional backup directory (absolute path, empty = none)",
+        "location": {
+          "latitude": "Latitude (degrees, north positive)",
+          "longitude": "Longitude (degrees, east positive)",
+          "timezone": "Time zone (e.g. Europe/Berlin, empty = system)"
+        }
       },
       "hints": {
         "duration": "Duration, e.g. 90s, 15m, 72h",
@@ -1035,10 +1041,15 @@
         "lines": "One entry per line",
         "text": "Text",
         "locale": "Language",
-        "json": "JSON object"
+        "json": "JSON object",
+        "number": "Decimal number, e.g. 52.52",
+        "timezone": "IANA time zone or empty"
       },
       "err_duration": "Invalid duration. Examples: 90s, 15m, 72h, 1h30m.",
       "err_int": "Please enter a whole number.",
+      "err_number": "Please enter a number.",
+      "err_range": "The value must be between {min} and {max}.",
+      "err_timezone": "Unknown time zone. Example: Europe/Berlin.",
       "err_json": "Not a valid JSON object.",
       "err_min": "The value must be at least {min}.",
       "err_schedule": "A time as HH:MM or empty.",

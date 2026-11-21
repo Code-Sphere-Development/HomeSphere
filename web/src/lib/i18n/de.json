@@ -1006,7 +1006,8 @@
         "security": "Sicherheit und Fristen",
         "retention": "Aufbewahrung",
         "plugins": "Plugins",
-        "backup": "Sicherungsplan"
+        "backup": "Sicherungsplan",
+        "location": "Standort und Zeit"
       },
       "keys": {
         "trusted_proxies": "Vertrauenswürdige Proxys",
@@ -1027,7 +1028,12 @@
         "plugin_locale": "Sprache für Plugins",
         "backup_schedule": "Tägliche Sicherung um (HH:MM, leer = aus)",
         "backup_keep": "Aufzubewahrende Sicherungen",
-        "backup_target_dir": "Zusätzliches Sicherungsverzeichnis (absoluter Pfad, leer = keins)"
+        "backup_target_dir": "Zusätzliches Sicherungsverzeichnis (absoluter Pfad, leer = keins)",
+        "location": {
+          "latitude": "Breitengrad (Grad, Nord positiv)",
+          "longitude": "Längengrad (Grad, Ost positiv)",
+          "timezone": "Zeitzone (z. B. Europe/Berlin, leer = System)"
+        }
       },
       "hints": {
         "duration": "Dauer, z. B. 90s, 15m, 72h",
@@ -1035,10 +1041,15 @@
         "lines": "Ein Eintrag pro Zeile",
         "text": "Text",
         "locale": "Sprache",
-        "json": "JSON-Objekt"
+        "json": "JSON-Objekt",
+        "number": "Dezimalzahl, z. B. 52.52",
+        "timezone": "IANA-Zeitzone oder leer"
       },
       "err_duration": "Ungültige Dauer. Beispiele: 90s, 15m, 72h, 1h30m.",
       "err_int": "Bitte eine ganze Zahl eingeben.",
+      "err_number": "Bitte eine Zahl eingeben.",
+      "err_range": "Der Wert muss zwischen {min} und {max} liegen.",
+      "err_timezone": "Unbekannte Zeitzone. Beispiel: Europe/Berlin.",
       "err_json": "Kein gültiges JSON-Objekt.",
       "err_min": "Der Wert muss mindestens {min} betragen.",
       "err_schedule": "Uhrzeit im Format HH:MM oder leer.",

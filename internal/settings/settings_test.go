@@ -158,3 +158,28 @@ func TestStoredAndInputValueAndReload(t *testing.T) {
 		t.Fatalf("after Reload: %v", d)
 	}
 }
+
+func TestOnChange(t *testing.T) {
+	ctx := context.Background()
+	s := newSvc(newDB(t))
+	var keys []string
+	s.OnChange(func(key string) {
+		// Called without the registry's lock: reading must not deadlock.
+		if key != "" {
+			if _, err := s.GetInt(ctx, "a.count"); err != nil {
+				t.Error(err)
+			}
+		}
+		keys = append(keys, key)
+	})
+	if err := s.Set(ctx, "a.count", 4); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set(ctx, "nope", 1); err == nil {
+		t.Fatal("unknown key accepted")
+	}
+	s.Reload()
+	if fmt.Sprint(keys) != "[a.count ]" {
+		t.Fatalf("notified %q, want the key after a write (not after a failed one) and \"\" after Reload", keys)
+	}
+}

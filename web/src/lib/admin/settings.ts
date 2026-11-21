@@ -2,12 +2,12 @@ import { ApiError } from '$lib/api';
 import { t } from '$lib/i18n';
 import { isGoDuration } from './duration';
 
-export type SettingKind = 'duration' | 'int' | 'lines' | 'text' | 'locale' | 'json';
+export type SettingKind = 'duration' | 'int' | 'lines' | 'text' | 'locale' | 'json' | 'number' | 'timezone';
 
 export interface SettingDef {
   key: string;
   kind: SettingKind;
-  group: 'access' | 'security' | 'retention' | 'plugins' | 'backup';
+  group: 'access' | 'security' | 'retention' | 'plugins' | 'backup' | 'location';
 }
 
 /** The core's settings (the Register calls in internal/), grouped for the page. */
@@ -30,7 +30,10 @@ export const SETTINGS: SettingDef[] = [
   { key: 'plugin_locale', kind: 'locale', group: 'plugins' },
   { key: 'backup_schedule', kind: 'text', group: 'backup' },
   { key: 'backup_keep', kind: 'int', group: 'backup' },
-  { key: 'backup_target_dir', kind: 'text', group: 'backup' }
+  { key: 'backup_target_dir', kind: 'text', group: 'backup' },
+  { key: 'location.latitude', kind: 'number', group: 'location' },
+  { key: 'location.longitude', kind: 'number', group: 'location' },
+  { key: 'location.timezone', kind: 'timezone', group: 'location' }
 ];
 
 /** Editable text of a setting's JSON value. */
@@ -48,6 +51,11 @@ export function fromText(def: SettingDef, text: string): { ok: true; value: unkn
     case 'int': {
       const n = Number(text.trim());
       return text.trim() !== '' && Number.isInteger(n) ? { ok: true, value: n } : { ok: false, error: t('admin.settings.err_int') };
+    }
+    case 'number': {
+      const s = text.trim().replace(',', '.');
+      const n = Number(s);
+      return s !== '' && Number.isFinite(n) ? { ok: true, value: n } : { ok: false, error: t('admin.settings.err_number') };
     }
     case 'lines':
       return { ok: true, value: text.split('\n').map((l) => l.trim()).filter(Boolean) };
@@ -89,6 +97,8 @@ export function settingError(e: unknown): string {
   const m = e.message;
   let r: RegExpMatchArray | null;
   if ((r = m.match(/must be at least (\S+)/))) return t('admin.settings.err_min', { min: r[1] });
+  if ((r = m.match(/must be between (\S+) and (\S+)/))) return t('admin.settings.err_range', { min: r[1], max: r[2] });
+  if (/time zone/.test(m)) return t('admin.settings.err_timezone');
   if (/HH:MM/.test(m)) return t('admin.settings.err_schedule');
   if (/absolute path/.test(m)) return t('admin.settings.err_abs_path');
   if (/directory|writable|permission/i.test(m)) return t('admin.settings.err_dir');

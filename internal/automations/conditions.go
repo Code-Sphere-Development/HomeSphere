@@ -102,7 +102,8 @@ func joinReason(a, b string) string {
 }
 
 func (r *runner) evalLeaf(ctx context.Context, n *Node) condResult {
-	now := r.e.deps.Clock.Now().In(r.e.deps.Location)
+	geo := r.e.geo()
+	now := r.e.deps.Clock.Now().In(geo.Loc)
 	switch n.Type {
 	case "state":
 		st, res, ok := r.readState(ctx, n.CapabilityID)
@@ -186,8 +187,19 @@ func (r *runner) evalLeaf(ctx context.Context, n *Node) condResult {
 	case "weekday":
 		d := strings.ToLower(now.Weekday().String()[:3])
 		return condResult{t: triOf(slices.Contains(n.Weekdays, d)), value: d}
+	case "sun":
+		if !geo.Set {
+			return condResult{t: triUndetermined, reason: ReasonNoLocation}
+		}
+		ev, ok := sunEventOf(now, geo, n.Event)
+		if !ok {
+			return condResult{t: triUndetermined, reason: ReasonNoSunEvent}
+		}
+		ev = ev.Add(time.Duration(n.OffsetMinutes) * time.Minute)
+		// "before" holds until the event, "after" from it on.
+		return condResult{t: triOf(now.Before(ev) == (n.When == "before")), value: ev.Format("15:04")}
 	default:
-		// sun (needs the location, Task 5) and script (Task 7).
+		// script (Task 7).
 		return condResult{t: triUndetermined, reason: ReasonUnsupported}
 	}
 }

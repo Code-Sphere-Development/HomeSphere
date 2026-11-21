@@ -15,7 +15,7 @@
   let serverError = $state('');
   const act = new Act();
 
-  const groups = ['access', 'security', 'retention', 'plugins', 'backup'] as const;
+  const groups = ['access', 'security', 'retention', 'plugins', 'backup', 'location'] as const;
   const defs = SETTINGS;
 
   function adopt(settings: Record<string, unknown>) {
@@ -77,7 +77,7 @@
             {:else if d.kind === 'locale'}
               <select bind:value={texts[d.key]}><option value="de">Deutsch</option><option value="en">English</option></select>
             {:else}
-              <input bind:value={texts[d.key]} inputmode={d.kind === 'int' ? 'numeric' : 'text'} autocomplete="off" aria-invalid={fieldErrors[d.key] ? 'true' : undefined} />
+              <input bind:value={texts[d.key]} inputmode={d.kind === 'int' ? 'numeric' : d.kind === 'number' ? 'decimal' : 'text'} autocomplete="off" aria-invalid={fieldErrors[d.key] ? 'true' : undefined} />
             {/if}
             <span class="meta">{t(`admin.settings.hints.${d.kind}`)}</span>
             {#if fieldErrors[d.key]}<span class="error" role="alert">{fieldErrors[d.key]}</span>{/if}

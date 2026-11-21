@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -51,7 +52,7 @@ var ErrRestart = errors.New("app: restart requested")
 var settingsRegistrars = []func(*settings.Service){
 	api.RegisterSettings, identity.RegisterSettings, audit.RegisterSettings,
 	devices.RegisterSettings, plugins.RegisterSettings, history.RegisterSettings,
-	backup.RegisterSettings, mqtt.RegisterSettings,
+	backup.RegisterSettings, mqtt.RegisterSettings, automations.RegisterSettings,
 }
 
 // newSettings returns the settings registry of db with all keys declared.
@@ -240,6 +241,13 @@ func New(cfg Config) (*App, error) {
 		Bus:     a.bus,
 		Helpers: a.helpers,
 		Users:   policy.NewIdentityLookup(a.identity),
+		Geo:     automations.SettingsGeo(a.settings),
+	})
+	// Time and sun triggers follow the home's location and time zone.
+	a.settings.OnChange(func(key string) {
+		if key == "" || strings.HasPrefix(key, "location.") {
+			a.autoEngine.Reschedule()
+		}
 	})
 	// A merge rewrites device references in stored rules; the engine then
 	// reloads the rules whose revision changed.
