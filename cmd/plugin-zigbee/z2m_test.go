@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"smarthome/pkg/pluginsdk"
 )
 
 func readYAML(t *testing.T, path string) map[string]any {
@@ -117,6 +120,28 @@ func TestZ2MConfigKeepsLearnedSettings(t *testing.T) {
 	if m["advanced"].(map[string]any)["pan_id"] != 6754 || m["version"] != 5 || m["devices"] == nil ||
 		m["mqtt"].(map[string]any)["user"] != "new" {
 		t.Errorf("config after rewrite = %v", m)
+	}
+}
+
+func TestZ2MConfigCorruptFileUntouched(t *testing.T) {
+	dir := t.TempDir()
+	path, err := writeZ2MConfig(dir, testZ2MConfig(), "tcp://127.0.0.1:1883", "u", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := []byte("mqtt: [unclosed\n\t- x: :\n")
+	if err := os.WriteFile(path, bad, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = writeZ2MConfig(dir, testZ2MConfig(), "tcp://127.0.0.1:1883", "u", "p")
+	if !errors.Is(err, errZ2MConfigCorrupt) {
+		t.Fatalf("err = %v", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(bad) {
+		t.Errorf("file changed: %q", got)
+	}
+	if _, err := os.Stat(path + ".broken"); err == nil {
+		t.Error(".broken created")
 	}
 }
 
@@ -303,5 +328,92 @@ func TestHandlerBuiltinRunsZ2M(t *testing.T) {
 	}
 	if h.z2m != nil {
 		t.Error("child still supervised in external mode")
+	}
+}
+
+// builtinHandler starts a builtin-mode handler on a recording sink with a
+// device known to the bridge.
+func builtinHandler(t *testing.T) (*handler, *recSink) {
+	t.Helper()
+	out := &recSink{}
+	h := &handler{}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	access := func() (string, string, string, bool) { return "tcp://127.0.0.1:1", "u", "p", true }
+	if err := h.start(ctx, out, access, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.stop)
+	return h, out
+}
+
+func TestHandlerCorruptConfigNoStartCoordinatorOffline(t *testing.T) {
+	shortBackoff(t)
+	counter := fakeNode(t, "sleep 30\n")
+	data := t.TempDir()
+	t.Setenv("SMARTHOME_PLUGIN_DATA", data)
+	if err := os.MkdirAll(filepath.Join(data, "z2m"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(data, "z2m", "configuration.yaml")
+	if err := os.WriteFile(cfg, []byte("mqtt: [unclosed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h, out := builtinHandler(t)
+	h.b.handleMessage("zigbee2mqtt/bridge/devices", devicesPayload(t, "aqara_h2"), true)
+	if err := h.apply(nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if starts(counter) != 0 || h.z2m != nil {
+		t.Error("Zigbee2MQTT started with a corrupt configuration")
+	}
+	if got, _ := os.ReadFile(cfg); string(got) != "mqtt: [unclosed\n" {
+		t.Errorf("file changed: %q", got)
+	}
+	if st, _ := out.last(h2Switch); st.Reason != pluginsdk.ReasonCoordinatorOffline {
+		t.Errorf("state = %+v", st)
+	}
+}
+
+func TestHandlerWriteFailureCoordinatorOffline(t *testing.T) {
+	fakeNode(t, "sleep 30\n")
+	data := t.TempDir()
+	// A file where the z2m directory must be: MkdirAll fails.
+	if err := os.WriteFile(filepath.Join(data, "z2m"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SMARTHOME_PLUGIN_DATA", data)
+	h, out := builtinHandler(t)
+	h.b.handleMessage("zigbee2mqtt/bridge/devices", devicesPayload(t, "aqara_h2"), true)
+	if err := h.apply(nil); err != nil {
+		t.Fatal(err)
+	}
+	if h.z2m != nil {
+		t.Error("child started")
+	}
+	if st, _ := out.last(h2Switch); st.Reason != pluginsdk.ReasonCoordinatorOffline {
+		t.Errorf("state = %+v", st)
+	}
+}
+
+func TestHandlerLevelChangeDoesNotRestartZ2M(t *testing.T) {
+	shortBackoff(t)
+	counter := fakeNode(t, "sleep 30\n")
+	t.Setenv("SMARTHOME_PLUGIN_DATA", t.TempDir())
+	h, _ := builtinHandler(t)
+	for d := time.Now().Add(5 * time.Second); starts(counter) < 1 && time.Now().Before(d); time.Sleep(10 * time.Millisecond) {
+	}
+	for _, lvl := range []string{"read_only", "control", "manage"} {
+		if err := h.apply([]byte(`{"level":"` + lvl + `"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := starts(counter); n != 1 {
+		t.Errorf("child started %d times, want 1", n)
+	}
+	if h.b.level != levelManage {
+		t.Errorf("level not applied: %s", h.b.level)
 	}
 }

@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"sync"
 	"time"
@@ -106,7 +107,10 @@ func (h *handler) applyZ2M(cfg config, conn connection) {
 		h.b.setCoordinatorOffline(false)
 		return
 	}
+	// The level only matters to the plugin, never to Zigbee2MQTT: changing it
+	// must not restart the child (and drop the radio).
 	key := z2mSettings{cfg: cfg, conn: conn}
+	key.cfg.Level = ""
 	if h.z2m != nil && h.z2mKey == key {
 		return
 	}
@@ -115,10 +119,16 @@ func (h *handler) applyZ2M(cfg config, conn connection) {
 	dataDir := os.Getenv(pluginsdk.EnvData)
 	if dataDir == "" {
 		h.out.Logf("error", "Zigbee2MQTT not started: %s is not set", pluginsdk.EnvData)
+		h.b.setCoordinatorOffline(true)
 		return
 	}
 	if _, err := writeZ2MConfig(dataDir, cfg, conn.URL, conn.Username, conn.Password); err != nil {
-		h.out.Logf("error", "Zigbee2MQTT configuration not written: %v", err)
+		if errors.Is(err, errZ2MConfigCorrupt) {
+			h.out.Logf("error", "%v – bitte reparieren oder aus der Sicherung wiederherstellen; Zigbee2MQTT wird nicht gestartet", err)
+		} else {
+			h.out.Logf("error", "Zigbee2MQTT configuration not written: %v", err)
+		}
+		h.b.setCoordinatorOffline(true)
 		return
 	}
 	h.z2m, h.z2mKey = startZ2M(h.ctx, dataDir, func(level, msg string) { h.out.Logf(level, "%s", msg) }), key
