@@ -95,6 +95,7 @@ type fakeSpec struct {
 	builtin bool          // builtin plugins are enabled on discovery
 	env     []string
 	schema  string // config schema; empty: none
+	extra   string // further manifest lines (needs: …)
 }
 
 type env struct {
@@ -162,6 +163,7 @@ func newEnvWithLauncher(t *testing.T, mk func(root string) Launcher, specs ...fa
 		}
 		m := fmt.Sprintf("id: %s\nname: {de: %q, en: %q}\nversion: 1.0.0\nprotocol: 1\nexecutable: fakeplugin\nbuiltin: %t\n"+
 			"ui:\n  actions: [{id: echo, min: control}]\n", s.id, name["de"], name["en"], s.builtin)
+		m += s.extra
 		if s.schema != "" {
 			m += "config_schema: schema.json\n"
 			if err := os.WriteFile(filepath.Join(dir, "schema.json"), []byte(s.schema), 0o644); err != nil {
@@ -576,7 +578,7 @@ func (e *env) seedAvailable(t *testing.T, pluginID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.reg.ApplyStateFromPlugin(ctx, pluginID, "cap1", devices.AvailAvailable, json.RawMessage(`{"on":true}`), time.Now()); err != nil {
+	if err := e.reg.ApplyStateFromPlugin(ctx, pluginID, "cap1", devices.AvailAvailable, "", json.RawMessage(`{"on":true}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }

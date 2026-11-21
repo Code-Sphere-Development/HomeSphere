@@ -21,13 +21,13 @@ func TestHostWithIsolatingLauncher(t *testing.T) {
 	}
 	e := newEnvWithLauncher(t, func(root string) Launcher {
 		srv, err := launcher.NewServer(launcher.Config{DataDir: root, CoreUID: 0, CoreGID: 0, Stderr: os.Stderr,
-			Resolve: func(id string) (string, error) {
+			Resolve: func(id string) (launcher.Target, error) {
 				for _, m := range Discover([]string{filepath.Join(root, "p")}) {
 					if m.ID == id {
-						return filepath.Join(m.Dir, m.Executable), nil
+						return launcher.Target{Exe: filepath.Join(m.Dir, m.Executable)}, nil
 					}
 				}
-				return "", launcher.ErrUnknownPlugin
+				return launcher.Target{}, launcher.ErrUnknownPlugin
 			}})
 		if err != nil {
 			t.Fatal(err)

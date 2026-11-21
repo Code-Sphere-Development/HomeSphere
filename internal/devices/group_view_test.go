@@ -104,7 +104,7 @@ func TestGroupReportedAtFromVisibleMembers(t *testing.T) {
 	a := f.controllable(t, u, CapSwitch, "a")
 	b := f.controllable(t, policy.Actor{}, CapSwitch, "b")
 	_, gc := f.group(t, "G", "", a, b)
-	if err := f.reg.ApplyStateFromPlugin(ctx, "p", "b", AvailAvailable, raw(`{"on":true}`), t0.Add(time.Hour)); err != nil {
+	if err := f.reg.ApplyStateFromPlugin(ctx, "p", "b", AvailAvailable, "", raw(`{"on":true}`), t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	st, ok, err := f.reg.GroupStateFor(ctx, u, gc)

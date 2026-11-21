@@ -131,7 +131,7 @@ func repeated(v string, r rune) bool {
 
 func validCapType(t CapType) bool {
 	switch t {
-	case CapSensor, CapBinarySensor, CapCamera, CapGeneric:
+	case CapSensor, CapBinarySensor, CapCamera, CapEvent, CapGeneric:
 		return true
 	}
 	_, ok := commandTable[t]

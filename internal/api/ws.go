@@ -120,20 +120,32 @@ type wsInbound struct {
 }
 
 type wsState struct {
-	Type         string          `json:"type"`
-	CapabilityID string          `json:"capability_id"`
-	DeviceID     string          `json:"device_id"`
-	Availability string          `json:"availability"`
-	Reported     json.RawMessage `json:"reported"`
-	Desired      json.RawMessage `json:"desired"`
-	Pending      bool            `json:"pending"`
+	Type               string          `json:"type"`
+	CapabilityID       string          `json:"capability_id"`
+	DeviceID           string          `json:"device_id"`
+	Availability       string          `json:"availability"`
+	AvailabilityReason string          `json:"availability_reason,omitempty"`
+	Reported           json.RawMessage `json:"reported"`
+	ReportedAt         *time.Time      `json:"reported_at,omitempty"`
+	Desired            json.RawMessage `json:"desired"`
+	Pending            bool            `json:"pending"`
 }
 
 func encodeState(ev devices.StateEvent) []byte {
 	st := viewState(ev.State)
 	b, _ := json.Marshal(wsState{Type: "state", CapabilityID: ev.CapabilityID, DeviceID: ev.DeviceID,
-		Availability: st.Availability, Reported: st.Reported, Desired: st.Desired, Pending: st.Pending})
+		Availability: st.Availability, AvailabilityReason: st.AvailabilityReason, Reported: st.Reported, ReportedAt: st.ReportedAt, Desired: st.Desired, Pending: st.Pending})
 	return b
+}
+
+// wsDeviceEvent is one occurrence of an event capability (a button press).
+type wsDeviceEvent struct {
+	Type         string    `json:"type"`
+	CapabilityID string    `json:"capability_id"`
+	DeviceID     string    `json:"device_id"`
+	Event        string    `json:"event"`
+	Seq          int64     `json:"seq"`
+	At           time.Time `json:"at"`
 }
 
 func encode(v any) []byte {
@@ -248,7 +260,7 @@ func (c *wsConn) run() {
 	ioCtx, ioStop := context.WithCancel(context.Background())
 	defer ioStop()
 	sub := c.s.deps.Bus.SubscribeWithStats(c.s.wsBuffer,
-		events.KindState, events.KindPolicyChanged, events.KindDeviceChanged, events.KindHealth)
+		events.KindState, events.KindDeviceEvent, events.KindPolicyChanged, events.KindDeviceChanged, events.KindHealth)
 	defer sub.Cancel()
 
 	var wg sync.WaitGroup
@@ -623,6 +635,18 @@ func (c *wsConn) handleEvent(ev events.Event) {
 			if c.subs[g] {
 				c.queueGroup(g)
 			}
+		}
+	case events.KindDeviceEvent:
+		// Like a state: only for subscribed capabilities the actor can see.
+		// Never coalesced (two presses are two events), sent in order with
+		// the other control messages.
+		de, ok := ev.Payload.(devices.DeviceEvent)
+		if !ok {
+			return
+		}
+		if _, ok := c.visible[de.CapabilityID]; ok && c.subs[de.CapabilityID] {
+			c.sendControl(encode(wsDeviceEvent{Type: "device_event", CapabilityID: de.CapabilityID, DeviceID: de.DeviceID,
+				Event: de.Event, Seq: de.Seq, At: de.At}))
 		}
 	case events.KindPolicyChanged:
 		// Access is re-evaluated at once: no state may follow a revocation.

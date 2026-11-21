@@ -8,7 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"smarthome/internal/events"
 	"smarthome/internal/store"
@@ -36,18 +39,21 @@ type rowScanner interface{ Scan(...any) error }
 
 // stateRaw holds the nullable state columns of one row (see stateCols).
 type stateRaw struct {
-	avail, rep, desired, repAt, desAt sql.NullString
-	unconfirmed                       sql.NullInt64
+	avail, rep, desired, repAt, desAt, reason sql.NullString
+	unconfirmed                               sql.NullInt64
 }
 
 func (r *stateRaw) dest() []any {
-	return []any{&r.avail, &r.rep, &r.repAt, &r.desired, &r.desAt, &r.unconfirmed}
+	return []any{&r.avail, &r.rep, &r.repAt, &r.desired, &r.desAt, &r.unconfirmed, &r.reason}
 }
 
 func (r *stateRaw) state() (CapState, error) {
 	s := CapState{Availability: AvailUnknown}
 	if r.avail.Valid {
 		s.Availability = Availability(r.avail.String)
+	}
+	if r.reason.Valid {
+		s.AvailabilityReason = r.reason.String
 	}
 	if r.rep.Valid {
 		s.Reported = json.RawMessage(r.rep.String)
@@ -75,7 +81,7 @@ func scanState(sc rowScanner) (CapState, error) {
 	return raw.state()
 }
 
-const stateCols = `s.availability, s.reported, s.reported_at, s.desired, s.desired_at, s.desired_unconfirmed`
+const stateCols = `s.availability, s.reported, s.reported_at, s.desired, s.desired_at, s.desired_unconfirmed, s.availability_reason`
 
 // State returns the state of a capability (unknown if none was reported yet).
 func (r *Registry) State(ctx context.Context, capID string) (CapState, error) {
@@ -87,13 +93,55 @@ func (r *Registry) State(ctx context.Context, capID string) (CapState, error) {
 	return s, err
 }
 
+// storedReason is the availability_reason column value: only unavailable
+// capabilities carry a reason.
+func storedReason(avail Availability, reason string) any {
+	if avail == AvailAvailable {
+		return nil
+	}
+	if reason = normalizeReason(reason); reason == "" {
+		return nil
+	}
+	return reason
+}
+
+// maxReasonRunes bounds a plugin-supplied availability reason.
+const maxReasonRunes = 200
+
+// normalizeReason makes the untrusted reason safe to store and broadcast:
+// invalid UTF-8 is dropped, control characters are removed, surrounding
+// space is trimmed and the text is cut at maxReasonRunes.
+func normalizeReason(s string) string {
+	if len(s) > 4*maxReasonRunes+64 {
+		s = s[:4*maxReasonRunes+64] // bound the work on oversized input
+	}
+	s = strings.ToValidUTF8(s, "")
+	s = strings.Map(func(r rune) rune {
+		// Cf: format characters such as bidi overrides, which could make
+		// the shown text differ from what it is.
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > maxReasonRunes {
+		s = string([]rune(s)[:maxReasonRunes])
+	}
+	return strings.TrimSpace(s)
+}
+
 // ApplyStateFromPlugin records a state report for the capability the plugin
 // knows as extCapID. avail is stored separately from the value: an
-// unavailable report with no value keeps the last reported value. A report
+// unavailable report with no value keeps the last reported value. reason
+// says why a capability is unavailable; it is cleared when avail is
+// available and otherwise replaced with every report. A report
 // that satisfies the desired state clears it, as does any report once the
 // command went unconfirmed. Publishes events.KindState for the capability
-// and for every group whose derived state changed with it.
-func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID string, avail Availability, reported json.RawMessage, at time.Time) error {
+// and for every group whose derived state changed with it. For a capability
+// of type event it also publishes events.KindDeviceEvent when the report
+// carries a new seq.
+func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID string, avail Availability, reason string, reported json.RawMessage, at time.Time) error {
 	switch avail {
 	case AvailAvailable, AvailUnavailable, AvailUnknown:
 	default:
@@ -105,10 +153,13 @@ func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID 
 	}
 	var ev StateEvent
 	var groupEvents []StateEvent
+	var devEvent *DeviceEvent
 	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT c.id, c.device_id FROM capability_sources cs
+		devEvent = nil // the transaction may run again
+		var capType CapType
+		err := tx.QueryRowContext(ctx, `SELECT c.id, c.device_id, c.type FROM capability_sources cs
 			JOIN capabilities c ON c.id = cs.capability_id
-			WHERE cs.plugin_id = ? AND cs.external_capability_id = ?`, pluginID, extCapID).Scan(&ev.CapabilityID, &ev.DeviceID)
+			WHERE cs.plugin_id = ? AND cs.external_capability_id = ?`, pluginID, extCapID).Scan(&ev.CapabilityID, &ev.DeviceID, &capType)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -119,11 +170,18 @@ func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?, last_seen_at = ?,
-			availability_since = CASE WHEN availability <> ? OR availability_since IS NULL THEN ? ELSE availability_since END
-			WHERE capability_id = ?`, string(avail), ts(at), string(avail), ts(at), ev.CapabilityID); err != nil {
+			availability_since = CASE WHEN availability <> ? OR availability_since IS NULL THEN ? ELSE availability_since END,
+			availability_reason = ?
+			WHERE capability_id = ?`, string(avail), ts(at), string(avail), ts(at), storedReason(avail, reason), ev.CapabilityID); err != nil {
 			return err
 		}
 		if rep != nil {
+			if capType == CapEvent {
+				var err error
+				if devEvent, err = newDeviceEventTx(ctx, tx, ev, reported, at); err != nil {
+					return err
+				}
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET reported = ?, reported_at = ? WHERE capability_id = ?`,
 				rep, ts(at), ev.CapabilityID); err != nil {
 				return err
@@ -154,7 +212,37 @@ func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID 
 		return err
 	}
 	r.publishStates(append([]StateEvent{ev}, groupEvents...))
+	if devEvent != nil && r.bus != nil {
+		r.bus.Publish(events.Event{Kind: events.KindDeviceEvent, Payload: *devEvent, At: at})
+	}
 	return nil
+}
+
+// newDeviceEventTx returns the DeviceEvent a report of an event capability
+// stands for, or nil if it carries none: the report needs an "event" string
+// and an integer "seq" that differs from the stored one (the first report
+// counts). Must run before the report replaces the stored state.
+func newDeviceEventTx(ctx context.Context, tx *sql.Tx, ev StateEvent, reported json.RawMessage, at time.Time) (*DeviceEvent, error) {
+	var rep struct {
+		Event *string      `json:"event"`
+		Seq   *json.Number `json:"seq"`
+	}
+	if json.Unmarshal(reported, &rep) != nil || rep.Event == nil || *rep.Event == "" || rep.Seq == nil {
+		return nil, nil
+	}
+	seq, err := rep.Seq.Int64()
+	if err != nil {
+		return nil, nil
+	}
+	var prev sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT CAST(json_extract(reported, '$.seq') AS INTEGER)
+		FROM capability_state WHERE capability_id = ?`, ev.CapabilityID).Scan(&prev); err != nil {
+		return nil, err
+	}
+	if prev.Valid && prev.Int64 == seq {
+		return nil, nil
+	}
+	return &DeviceEvent{CapabilityID: ev.CapabilityID, DeviceID: ev.DeviceID, Event: *rep.Event, Seq: seq, At: at}, nil
 }
 
 // MarkPluginUnavailable marks every capability the plugin provides as
@@ -209,7 +297,7 @@ func (r *Registry) SetPluginAvailability(ctx context.Context, pluginID string, a
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO capability_state (capability_id) `+ofPlugin, pluginID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?, availability_since = ?
+		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?, availability_since = ?, availability_reason = NULL
 			WHERE availability <> ? AND capability_id IN (`+ofPlugin+`)`, string(avail), ts(at), string(avail), pluginID); err != nil {
 			return err
 		}

@@ -20,9 +20,11 @@ import (
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
+	"smarthome/internal/hardware"
 	"smarthome/internal/health"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
+	"smarthome/internal/mqtt"
 	"smarthome/internal/paths"
 	"smarthome/internal/policy"
 	"smarthome/internal/secrets"
@@ -70,6 +72,11 @@ type env struct {
 	// layout is the data directory (database, secret key, backups).
 	layout paths.Layout
 	backup *backup.Service
+	// hardware is the detection behind the hardware endpoints (no stick, no
+	// network coordinators).
+	hardware *hardware.Detector
+	// mqtt is the broker behind the MQTT endpoints (not started).
+	mqtt *mqtt.Broker
 	// restarts counts Deps.Restart calls.
 	restarts atomic.Int32
 }
@@ -114,6 +121,7 @@ func newEnv(t *testing.T) *env {
 	identity.RegisterSettings(st)
 	audit.RegisterSettings(st)
 	backup.RegisterSettings(st)
+	mqtt.RegisterSettings(st)
 	box, err := secrets.LoadOrCreate(layout.SecretKey())
 	if err != nil {
 		t.Fatal(err)
@@ -144,13 +152,19 @@ func newEnv(t *testing.T) *env {
 	// (race-instrumented) Argon2 must not refill the budget during a test.
 	rl := &fakeClock{t: time.Now()}
 	bk := backup.New(backup.Config{DB: db, Layout: layout, Settings: st})
-	e := &env{t: t, db: db, ids: ids, settings: st, audit: al, rateClock: rl,
+	mq, err := mqtt.New(db, mqtt.Options{LocalAddr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hw := hardware.NewDetector(hardware.DetectorOptions{SerialDir: t.TempDir(), SysfsRoot: t.TempDir(),
+		Browse: func(context.Context, string) ([]string, error) { return nil, nil }})
+	e := &env{t: t, db: db, mqtt: mq, hardware: hw, ids: ids, settings: st, audit: al, rateClock: rl,
 		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
 		dispatched: disp, health: hs, healthClock: hc, layout: layout, backup: bk}
 	h := NewServer(Deps{Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dashboards.New(db), History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
-		Backup: bk, Restart: func() { e.restarts.Add(1) }})
+		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	t.Cleanup(h.CloseWebSockets)

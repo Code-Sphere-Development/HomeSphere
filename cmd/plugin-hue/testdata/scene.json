@@ -1,0 +1,6 @@
+{"errors":[],"data":[
+ {"id":"s-relax","type":"scene","metadata":{"name":"Entspannen"},"group":{"rid":"r-living","rtype":"room"},"status":{"active":"inactive"}},
+ {"id":"s-focus","type":"scene","metadata":{"name":"Konzentrieren"},"group":{"rid":"r-living","rtype":"room"},"status":{"active":"inactive"}},
+ {"id":"s-energy","type":"scene","metadata":{"name":"Energie tanken"},"group":{"rid":"r-living","rtype":"room"},"status":{"active":"static"}},
+ {"id":"s-zone","type":"scene","metadata":{"name":"Zonenszene"},"group":{"rid":"zone-1","rtype":"zone"},"status":{"active":"inactive"}}
+]}

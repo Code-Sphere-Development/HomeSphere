@@ -15,7 +15,8 @@
 #
 # There is no registry yet: the image reaches the inner Docker through
 # "docker load" (dind) or a throwaway registry on localhost (debian). A fake
-# stick under /dev/serial/by-id/ checks its detection.
+# stick (a device node, so Docker can pass it through) under
+# /dev/serial/by-id/ checks its detection.
 set -eu
 
 IMAGE="${IMAGE:-smarthome:dev}"
@@ -58,7 +59,7 @@ check_installation() {
     esac
     compose="$(docker exec "$NAME" cat /opt/smarthome/compose.yaml)"
     case "$compose" in
-    *"#   - $STICK:$STICK"*) ;;
+    *"#   - '$STICK:$STICK'"*) ;;
     *) fail "stick $STICK not listed in compose.yaml: $compose" ;;
     esac
     case "$compose" in
@@ -88,7 +89,7 @@ test_dind() {
     done
     docker save "$IMAGE" | docker exec -i "$NAME" docker load >/dev/null
     docker cp "$ROOT/deploy/install.sh" "$NAME:/root/install.sh"
-    docker exec "$NAME" sh -c "mkdir -p /dev/serial/by-id && touch $STICK"
+    docker exec "$NAME" sh -c "mkdir -p /dev/serial/by-id && mknod $STICK c 1 3"
 
     # Without SMARTHOME_IMAGE (no image is published yet) it stops before
     # writing anything.
@@ -111,6 +112,36 @@ test_dind() {
     case "$out" in
     *"auskommentiert eingetragen"*) fail "second run claims to have written the stick: $out" ;;
     esac
+
+    # With a terminal the stick is offered: "j" passes it through as an
+    # active devices: entry, "n" keeps it commented out. SMARTHOME_TTY
+    # stands in for /dev/tty (the scripted answer).
+    for answer in j n; do
+        docker exec "$NAME" docker rm -f smarthome >/dev/null
+        docker exec "$NAME" sh -c "rm -rf /opt/smarthome-tty && echo $answer >/root/answer"
+        out="$(docker exec -e SMARTHOME_IMAGE="$IMAGE" -e SMARTHOME_DIR=/opt/smarthome-tty -e SMARTHOME_TTY=/root/answer \
+            "$NAME" sh /root/install.sh 2>&1)" || fail "interactive run ($answer) failed: $out"
+        case "$out" in
+        *"Zigbee-Stick $STICK durchreichen? [J/n]"*) ;;
+        *) fail "stick not offered interactively: $out" ;;
+        esac
+        compose="$(docker exec "$NAME" cat /opt/smarthome-tty/compose.yaml)"
+        if [ "$answer" = j ]; then
+            case "$compose" in
+            *"
+    devices:
+      - '$STICK:$STICK'"*) ;;
+            *) fail "accepted stick is not an active devices: entry: $compose" ;;
+            esac
+        else
+            case "$compose" in
+            *"
+    devices:"*) fail "declined stick became active: $compose" ;;
+            *"#   - '$STICK:$STICK'"*) ;;
+            *) fail "declined stick is not listed commented out: $compose" ;;
+            esac
+        fi
+    done
     docker rm -f -v "$NAME" >/dev/null
     echo "PASS: fresh installation with install.sh (docker:dind)"
 }
@@ -159,7 +190,7 @@ EOF
         sleep 1
     done
     docker cp "$ROOT/deploy/install.sh" "$NAME:/root/install.sh"
-    docker exec "$NAME" sh -c "mkdir -p /dev/serial/by-id && touch $STICK"
+    docker exec "$NAME" sh -c "mkdir -p /dev/serial/by-id && mknod $STICK c 1 3"
 
     # Without a terminal and without --yes it must not install anything,
     # and say how to go on (Debian's sh is dash).

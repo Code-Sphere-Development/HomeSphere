@@ -13,3 +13,8 @@ internal/web/dist/app
 plugins/simulator/plugin-simulator
 plugins/hass/plugin-hass
 **/.DS_Store
+sdk/typescript/node_modules
+sdk/typescript/dist
+plugins-src/matter/node_modules
+plugins-src/matter/build
+plugins/matter/dist

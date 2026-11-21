@@ -403,3 +403,37 @@ func TestWSResyncsAfterDroppedEvents(t *testing.T) {
 		t.Fatalf("messages after the revocation: %v", msgs)
 	}
 }
+
+// TestWSDeviceEventFiltered: a device_event reaches only connections that
+// may view the capability (and subscribed to it), like state messages.
+func TestWSDeviceEventFiltered(t *testing.T) {
+	e := newEnv(t)
+	bAnna, anna := e.signedIn("anna", false)
+	bBob, _ := e.signedIn("bob", false)
+	d, c := e.simDevice("taster", capOf("taster.b", "button", devices.CapEvent))
+	capID := c["taster.b"]
+	e.grant(policy.Grant{UserID: anna, Target: policy.TargetDevice, TargetID: d, Level: policy.LevelView})
+
+	wsAnna, wsBob := bAnna.ws(), bBob.ws()
+	if ack := wsAnna.subscribe(1, capID); ack["rejected"] != float64(0) {
+		t.Fatalf("anna ack %v", ack)
+	}
+	if ack := wsBob.subscribe(1, capID); ack["rejected"] != float64(1) {
+		t.Fatalf("bob ack %v", ack)
+	}
+	at := time.Date(2026, 11, 21, 10, 31, 0, 0, time.UTC)
+	for seq := int64(1); seq <= 2; seq++ { // the same name twice in a row: both arrive
+		e.bus.Publish(events.Event{Kind: events.KindDeviceEvent, Payload: devices.DeviceEvent{
+			CapabilityID: capID, DeviceID: d, Event: "press", Seq: seq, At: at}})
+	}
+	for seq := float64(1); seq <= 2; seq++ {
+		m := wsAnna.expect("device_event")
+		if m["capability_id"] != capID || m["device_id"] != d || m["event"] != "press" || m["seq"] != seq ||
+			m["at"] != "2026-11-21T10:31:00Z" {
+			t.Fatalf("device_event %v", m)
+		}
+	}
+	if msgs := wsBob.collect(300 * time.Millisecond); len(msgs) != 0 {
+		t.Fatalf("bob received %v", msgs)
+	}
+}

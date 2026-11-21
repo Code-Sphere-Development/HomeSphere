@@ -6,7 +6,7 @@ services:
     # set SMARTHOME_IMAGE (e.g. smarthome:dev, built with make docker).
     image: ${SMARTHOME_IMAGE:?SMARTHOME_IMAGE setzen - noch kein veröffentlichtes Image}
     container_name: smarthome
-    # Host network: Matter and mDNS (from sub-project 2) need multicast on
+    # Host network: Matter and mDNS need multicast on
     # the LAN. The web UI listens on port 8080 of the host.
     network_mode: host
     # Another port: set the listen address here (also used by the image's
@@ -33,7 +33,7 @@ services:
       - SETUID          # core and plugins drop to their own UIDs
     volumes:
       - ./data:/data
-    # Zigbee/Thread sticks (from sub-project 2): pass them through by their
+    # Zigbee/Thread sticks: pass them through by their
     # stable path. Never use "privileged: true".
     # devices:
     #   - /dev/serial/by-id/usb-EXAMPLE_STICK-if00-port0:/dev/serial/by-id/usb-EXAMPLE_STICK-if00-port0

@@ -251,7 +251,11 @@ func checkDevices(in deviceInput) deviceResult {
 				}
 				since = laterOf(since, windowEnd)
 				if !in.now.Before(since.Add(unavailableAfter)) {
-					add(KindUnavailable, SeverityProblem, since, map[string]any{})
+					detail := map[string]any{}
+					if c.Reason != "" {
+						detail["reason"] = c.Reason
+					}
+					add(KindUnavailable, SeverityProblem, since, detail)
 				}
 			}
 			if u, ok := in.unconfirmed[c.CapabilityID]; ok && !u.recent.IsZero() {

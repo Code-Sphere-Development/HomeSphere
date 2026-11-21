@@ -1,0 +1,8 @@
+: hi
+
+id: 1700000000:0
+data: [{"creationtime":"2026-11-21T10:00:00Z","data":[{"id":"l-lamp","id_v1":"/lights/1","owner":{"rid":"d-lamp","rtype":"device"},"on":{"on":false},"type":"light"}],"id":"e1","type":"update"}]
+
+id: 1700000001:0
+data: [{"creationtime":"2026-11-21T10:00:01Z","data":[{"id":"b-2","id_v1":"/sensors/9","button":{"last_event":"initial_press"},"type":"button"}],"id":"e2","type":"update"},{"creationtime":"2026-11-21T10:00:01Z","data":[{"id":"b-2","button":{"last_event":"short_release"},"type":"button"}],"id":"e3","type":"update"}]
+

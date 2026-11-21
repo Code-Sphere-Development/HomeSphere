@@ -1,7 +1,11 @@
-.PHONY: test test-linux build proto web web-test lint docker docker-multiarch e2e e2e-ui e2e-install shellcheck
+.PHONY: test test-all test-linux build build-all proto proto-ts sdk-ts sdk-ts-test matter matter-test test-matter web web-test lint docker docker-multiarch e2e e2e-ui e2e-install shellcheck
 
 test:
 	go test ./...
+
+# Everything that runs without Docker: Go, web, TypeScript SDK and Matter
+# plugin unit tests (test stays Go-only; test-matter needs Docker).
+test-all: test web-test sdk-ts-test matter-test
 
 # The whole suite on Linux with the race detector, as root in a container
 # (so the root-only launcher and isolation tests run too); also runs on
@@ -14,17 +18,55 @@ test-linux:
 		$(GO_IMAGE) go test -tags linux -race -timeout 20m ./...
 
 # The plugin binaries are the manifests' executables, so the Host finds them in dev mode
-# (--plugin-dir plugins); they are git-ignored.
+# (--plugin-dir plugins); they are git-ignored. build is Go only (no Node.js
+# needed); the Matter plugin (TypeScript, with the SDK) needs `make matter`,
+# build-all builds both.
+build-all: build matter
+
 build:
 	CGO_ENABLED=0 go build -o bin/smarthome ./cmd/smarthome
 	CGO_ENABLED=0 go build -o plugins/simulator/plugin-simulator ./cmd/plugin-simulator
 	CGO_ENABLED=0 go build -o plugins/hass/plugin-hass ./cmd/plugin-hass
+	CGO_ENABLED=0 go build -o plugins/zigbee/plugin-zigbee ./cmd/plugin-zigbee
+	CGO_ENABLED=0 go build -o plugins/hue/plugin-hue ./cmd/plugin-hue
+	CGO_ENABLED=0 go build -o bin/fake-z2m ./cmd/fake-z2m
 
 BUF_VERSION := v1.75.0
 
 proto:
 	go run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION) lint
 	go run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION) generate
+
+# TypeScript stubs for the plugin SDK (committed under sdk/typescript/src/gen);
+# needs the SDK's devDependencies (ts-proto).
+proto-ts:
+	cd sdk/typescript && npm ci
+	go run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION) generate --template buf.gen.ts.yaml
+
+# TypeScript plugin SDK (sdk/typescript). The tests start cmd/sdk-testcore as
+# the core, so they need Go; the SDK is built first because one test runs a
+# plugin from dist/.
+sdk-ts:
+	cd sdk/typescript && npm ci && npm run build
+
+sdk-ts-test:
+	cd sdk/typescript && npm ci && npm run build && npm test
+
+# Matter plugin (plugins-src/matter, TypeScript): bundled with matter.js and
+# the SDK into plugins/matter/dist/main.js, the manifest's executable
+# (git-ignored). matter-test runs its unit tests (Vitest).
+matter: sdk-ts
+	cd plugins-src/matter && npm ci && npm run build
+
+matter-test: sdk-ts
+	cd plugins-src/matter && npm ci && npm test
+
+# Integration test of the Matter plugin in Docker (deploy/test-matter.Dockerfile):
+# virtual matter.js devices and the plugin in one container network
+# namespace (mDNS and multicast stay inside it), driven by a Go test core.
+test-matter:
+	docker build -f deploy/test-matter.Dockerfile -t smarthome-test-matter .
+	docker run --rm --sysctl net.ipv6.conf.all.disable_ipv6=0 smarthome-test-matter
 
 # Builds the frontend and stages it for //go:embed (internal/web/dist/app, git-ignored;
 # without it the binary serves a placeholder page).

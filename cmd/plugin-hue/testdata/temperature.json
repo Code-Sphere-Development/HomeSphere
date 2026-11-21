@@ -1,0 +1,42 @@
+{
+ "errors": [],
+ "data": [
+  {
+   "id": "t-motion",
+   "type": "temperature",
+   "owner": {
+    "rid": "d-motion",
+    "rtype": "device"
+   },
+   "enabled": true,
+   "temperature": {
+    "temperature": 21.35,
+    "temperature_valid": true
+   }
+  },
+  {
+   "id": "t-multi-a",
+   "type": "temperature",
+   "owner": {
+    "rid": "d-multi",
+    "rtype": "device"
+   },
+   "temperature": {
+    "temperature": 19.0,
+    "temperature_valid": true
+   }
+  },
+  {
+   "id": "t-multi-b",
+   "type": "temperature",
+   "owner": {
+    "rid": "d-multi",
+    "rtype": "device"
+   },
+   "temperature": {
+    "temperature": 23.5,
+    "temperature_valid": true
+   }
+  }
+ ]
+}

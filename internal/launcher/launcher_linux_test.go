@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const testCoreUID = 10000
@@ -23,12 +25,13 @@ const testCoreUID = 10000
 // launches plugins (PrepareDataDir), with the database, the key and one
 // listening socket per plugin, created as the core would.
 type rootEnv struct {
-	data  string
-	probe string
-	ids   []string
-	conn  net.Conn
-	sc    *bufio.Scanner
-	stop  func()
+	data        string
+	probe       string
+	extraGroups []uint32 // Target.ExtraGroups of every plugin
+	ids         []string
+	conn        net.Conn
+	sc          *bufio.Scanner
+	stop        func()
 }
 
 func needRoot(t *testing.T) {
@@ -115,11 +118,11 @@ func newRootEnv(t *testing.T, ids ...string) *rootEnv {
 func (e *rootEnv) startServer(t *testing.T) {
 	t.Helper()
 	srv, err := NewServer(Config{DataDir: e.data, CoreUID: testCoreUID, CoreGID: testCoreUID,
-		Resolve: func(id string) (string, error) {
+		Resolve: func(id string) (Target, error) {
 			if slices.Contains(e.ids, id) {
-				return e.probe, nil
+				return Target{Exe: e.probe, ExtraGroups: e.extraGroups}, nil
 			}
-			return "", ErrUnknownPlugin
+			return Target{}, ErrUnknownPlugin
 		}, Stderr: os.Stderr})
 	if err != nil {
 		t.Fatal(err)
@@ -192,6 +195,18 @@ func (e *rootEnv) waitReady(t *testing.T, id string) {
 			t.Fatalf("%s not ready", id)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestSpawnExtraGroups: Target.ExtraGroups are the plugin's only
+// supplementary groups.
+func TestSpawnExtraGroups(t *testing.T) {
+	e := newRootEnv(t, "alpha")
+	e.extraGroups = []uint32{20123}
+	res := e.run(t, "alpha")
+	g, _ := res["groups"].([]any)
+	if len(g) != 1 || int(g[0].(float64)) != 20123 {
+		t.Fatalf("groups = %v, want [20123]", g)
 	}
 }
 
@@ -474,7 +489,7 @@ func TestLauncherRefusesTamperedLayout(t *testing.T) {
 		}
 		chownCore(t, dir)
 		_, err := NewServer(Config{DataDir: data, CoreUID: testCoreUID, CoreGID: testCoreUID,
-			Resolve: func(string) (string, error) { return "", ErrUnknownPlugin }})
+			Resolve: func(string) (Target, error) { return Target{}, ErrUnknownPlugin }})
 		if err == nil || !strings.Contains(err.Error(), "launcher is owned by uid") {
 			t.Fatalf("NewServer = %v, want refusal of a launcher directory the core owns", err)
 		}
@@ -484,7 +499,7 @@ func TestLauncherRefusesTamperedLayout(t *testing.T) {
 		data := t.TempDir()
 		chownCore(t, data)
 		_, err := NewServer(Config{DataDir: data, CoreUID: testCoreUID, CoreGID: testCoreUID,
-			Resolve: func(string) (string, error) { return "", ErrUnknownPlugin }})
+			Resolve: func(string) (Target, error) { return Target{}, ErrUnknownPlugin }})
 		if err == nil || !strings.Contains(err.Error(), "not by root") {
 			t.Fatalf("NewServer = %v, want refusal of a data directory the core owns", err)
 		}
@@ -615,5 +630,55 @@ func mkdir(t *testing.T, p string) {
 	t.Helper()
 	if err := os.MkdirAll(p, 0o700); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSerialGroupsCharDeviceOnly: only character devices count, with their
+// group; the root group never.
+func TestSerialGroupsCharDeviceOnly(t *testing.T) {
+	needRoot(t)
+	dir := t.TempDir()
+	mk := func(name string, mode uint32, gid int) {
+		path := filepath.Join(dir, name+"-dev")
+		if mode == syscall.S_IFCHR {
+			if err := syscall.Mknod(path, mode|0o660, int(unix.Mkdev(1, 3))); err != nil {
+				t.Skipf("mknod: %v", err)
+			}
+		} else if err := os.WriteFile(path, nil, 0o660); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(path, 0, gid); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("chr", syscall.S_IFCHR, 20456)
+	mk("reg", syscall.S_IFREG, 20457)
+	mk("rootchr", syscall.S_IFCHR, 0)
+	got := serialGroups(dir)
+	if !slices.Contains(got, 20456) || slices.Contains(got, 20457) || slices.Contains(got, 0) {
+		t.Fatalf("serialGroups = %v", got)
+	}
+}
+
+// TestForkPassesNode: serve hands the node path to the launcher as a flag.
+func TestForkPassesNode(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "args")
+	exe := filepath.Join(dir, "fake")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\necho \"$@\" > "+out+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	conn, cmd, err := Fork(ForkConfig{Executable: exe, DataDir: dir, PluginDirs: []string{"/p"}, CoreUID: 1, CoreGID: 1, Node: "/opt/node/bin/node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	_ = cmd.Wait()
+	raw, err := os.ReadFile(out)
+	if err != nil || !strings.Contains(string(raw), "--plugin-dir /p --node /opt/node/bin/node") {
+		t.Fatalf("args = %q, %v", raw, err)
 	}
 }

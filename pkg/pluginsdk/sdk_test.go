@@ -4,83 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
-	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"google.golang.org/grpc"
-
 	"smarthome/internal/pluginpb"
+	"smarthome/internal/testkit/fakecore"
 )
-
-// fakeCore is a core with one session: it records what the plugin sends
-// and lets the test send core messages.
-type fakeCore struct {
-	pluginpb.UnimplementedCoreServer
-	in  chan *pluginpb.PluginMessage
-	out chan *pluginpb.CoreMessage
-}
-
-func (c *fakeCore) Session(stream pluginpb.Core_SessionServer) error {
-	ctx := stream.Context()
-	go func() {
-		for {
-			select {
-			case m := <-c.out:
-				if err := stream.Send(m); err != nil {
-					return
-				}
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	for {
-		m, err := stream.Recv()
-		if err != nil {
-			return nil
-		}
-		c.in <- m
-	}
-}
-
-func (c *fakeCore) next(t *testing.T) *pluginpb.PluginMessage {
-	t.Helper()
-	select {
-	case m := <-c.in:
-		return m
-	case <-time.After(5 * time.Second):
-		t.Fatal("no message from plugin")
-		return nil
-	}
-}
-
-func startCore(t *testing.T) (*fakeCore, string) {
-	t.Helper()
-	base := os.TempDir()
-	if len(base) > 60 {
-		base = "/tmp"
-	}
-	dir, err := os.MkdirTemp(base, "sdk")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "p.sock")
-	lis, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	core := &fakeCore{in: make(chan *pluginpb.PluginMessage, 16), out: make(chan *pluginpb.CoreMessage, 16)}
-	srv := grpc.NewServer()
-	pluginpb.RegisterCoreServer(srv, core)
-	go func() { _ = srv.Serve(lis) }()
-	t.Cleanup(srv.Stop)
-	return core, sock
-}
 
 type testHandler struct {
 	mu       sync.Mutex
@@ -130,16 +60,16 @@ func (h *testHandler) ConfigChanged(_ context.Context, config json.RawMessage) e
 }
 
 func TestSDKSession(t *testing.T) {
-	core, sock := startCore(t)
+	core, sock := fakecore.ListenTemp(t)
 	h := &testHandler{started: make(chan *Client, 1), changed: make(chan json.RawMessage, 1), snapshot: []byte("jpg")}
 	done := make(chan error, 1)
 	go func() { done <- run(context.Background(), "sim", sock, h) }()
 
-	hello := core.next(t).GetHello()
+	hello := core.Next(t).GetHello()
 	if hello == nil || hello.GetProtocolVersion() != 1 || hello.GetPluginId() != "sim" {
 		t.Fatalf("hello %v", hello)
 	}
-	core.out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Welcome{Welcome: &pluginpb.Welcome{ConfigJson: `{"a":1}`, Locale: "de"}}}
+	core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Welcome{Welcome: &pluginpb.Welcome{ConfigJson: `{"a":1}`, Locale: "de"}}}
 	var c *Client
 	select {
 	case c = <-h.started:
@@ -153,7 +83,7 @@ func TestSDKSession(t *testing.T) {
 		t.Fatalf("locale %q", c.Locale())
 	}
 	// Start returned without Ready: Run sends it.
-	if core.next(t).GetReady() == nil {
+	if core.Next(t).GetReady() == nil {
 		t.Fatal("want Ready after Start")
 	}
 
@@ -163,7 +93,7 @@ func TestSDKSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := core.next(t).GetUpsertDevice().GetDevice()
+	d := core.Next(t).GetUpsertDevice().GetDevice()
 	if d.GetExternalId() != "d1" || d.GetName() != "Lampe" || d.GetManufacturer() != "ACME" || d.GetModel() != "L1" ||
 		d.GetSuggestedArea() != "Küche" || len(d.GetIdentifiers()) != 1 || d.GetIdentifiers()[0].GetKind() != "mac" ||
 		len(d.GetCapabilities()) != 1 {
@@ -178,7 +108,7 @@ func TestSDKSession(t *testing.T) {
 	if err := c.State("c1", Available, map[string]any{"on": true}); err != nil {
 		t.Fatal(err)
 	}
-	su := core.next(t).GetStateUpdate()
+	su := core.Next(t).GetStateUpdate()
 	if su.GetExternalCapabilityId() != "c1" || su.GetAvailability() != pluginpb.Availability_AVAILABILITY_AVAILABLE ||
 		su.GetReportedJson() != `{"on":true}` || su.GetAt() == nil {
 		t.Fatalf("state %v", su)
@@ -186,24 +116,24 @@ func TestSDKSession(t *testing.T) {
 	if err := c.State("c1", Unavailable, nil); err != nil {
 		t.Fatal(err)
 	}
-	if su := core.next(t).GetStateUpdate(); su.GetReportedJson() != "" || su.GetAvailability() != pluginpb.Availability_AVAILABILITY_UNAVAILABLE {
+	if su := core.Next(t).GetStateUpdate(); su.GetReportedJson() != "" || su.GetAvailability() != pluginpb.Availability_AVAILABILITY_UNAVAILABLE {
 		t.Fatalf("unavailable state %v", su)
 	}
 	if err := c.RemoveDevice("d1"); err != nil {
 		t.Fatal(err)
 	}
-	if core.next(t).GetRemoveDevice().GetExternalDeviceId() != "d1" {
+	if core.Next(t).GetRemoveDevice().GetExternalDeviceId() != "d1" {
 		t.Fatal("remove device")
 	}
 	c.Logf("warn", "hello %d", 7)
-	if l := core.next(t).GetLog(); l.GetLevel() != "warn" || l.GetMessage() != "hello 7" {
+	if l := core.Next(t).GetLog(); l.GetLevel() != "warn" || l.GetMessage() != "hello 7" {
 		t.Fatalf("log %v", l)
 	}
 
 	cmd := func(id, name, args string) *pluginpb.CommandResult {
-		core.out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Command{Command: &pluginpb.Command{
+		core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Command{Command: &pluginpb.Command{
 			RequestId: id, ExternalCapabilityId: "c1", Name: name, ArgsJson: args}}}
-		return core.next(t).GetCommandResult()
+		return core.Next(t).GetCommandResult()
 	}
 	if r := cmd("r1", "turn_on", ""); r.GetRequestId() != "r1" || !r.GetOk() {
 		t.Fatalf("ok command %v", r)
@@ -221,24 +151,24 @@ func TestSDKSession(t *testing.T) {
 		t.Fatalf("bad args %v", r)
 	}
 
-	core.out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_ActionRequest{ActionRequest: &pluginpb.ActionRequest{RequestId: "a1", Action: "go"}}}
-	if r := core.next(t).GetActionResult(); r.GetRequestId() != "a1" || !r.GetOk() || r.GetPayloadJson() != `{"action":"go"}` {
+	core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_ActionRequest{ActionRequest: &pluginpb.ActionRequest{RequestId: "a1", Action: "go"}}}
+	if r := core.Next(t).GetActionResult(); r.GetRequestId() != "a1" || !r.GetOk() || r.GetPayloadJson() != `{"action":"go"}` {
 		t.Fatalf("action %v", r)
 	}
 
-	core.out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_SnapshotRequest{SnapshotRequest: &pluginpb.SnapshotRequest{RequestId: "s1", ExternalCapabilityId: "c1"}}}
-	if r := core.next(t).GetSnapshotResult(); r.GetRequestId() != "s1" || string(r.GetImage()) != "jpg" || r.GetContentType() != "image/jpeg" {
+	core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_SnapshotRequest{SnapshotRequest: &pluginpb.SnapshotRequest{RequestId: "s1", ExternalCapabilityId: "c1"}}}
+	if r := core.Next(t).GetSnapshotResult(); r.GetRequestId() != "s1" || string(r.GetImage()) != "jpg" || r.GetContentType() != "image/jpeg" {
 		t.Fatalf("snapshot %v", r)
 	}
 	h.mu.Lock()
 	h.snapshot = make([]byte, MaxSnapshotSize+1)
 	h.mu.Unlock()
-	core.out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_SnapshotRequest{SnapshotRequest: &pluginpb.SnapshotRequest{RequestId: "s2"}}}
-	if r := core.next(t).GetSnapshotResult(); r.GetErrorCode() != "snapshot_too_large" || len(r.GetImage()) != 0 {
+	core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_SnapshotRequest{SnapshotRequest: &pluginpb.SnapshotRequest{RequestId: "s2"}}}
+	if r := core.Next(t).GetSnapshotResult(); r.GetErrorCode() != "snapshot_too_large" || len(r.GetImage()) != 0 {
 		t.Fatalf("large snapshot: code %q, %d bytes", r.GetErrorCode(), len(r.GetImage()))
 	}
 
-	core.out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_ConfigChanged{ConfigChanged: &pluginpb.ConfigChanged{ConfigJson: `{"b":2}`}}}
+	core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_ConfigChanged{ConfigChanged: &pluginpb.ConfigChanged{ConfigJson: `{"b":2}`}}}
 	select {
 	case cfg := <-h.changed:
 		if string(cfg) != `{"b":2}` {
@@ -248,7 +178,7 @@ func TestSDKSession(t *testing.T) {
 		t.Fatal("ConfigChanged not called")
 	}
 
-	core.out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Shutdown{Shutdown: &pluginpb.Shutdown{}}}
+	core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Shutdown{Shutdown: &pluginpb.Shutdown{}}}
 	select {
 	case err := <-done:
 		if err != nil {
@@ -260,12 +190,12 @@ func TestSDKSession(t *testing.T) {
 }
 
 func TestSDKFailsWithoutWelcome(t *testing.T) {
-	core, sock := startCore(t)
+	core, sock := fakecore.ListenTemp(t)
 	h := &testHandler{started: make(chan *Client, 1), changed: make(chan json.RawMessage, 1)}
 	done := make(chan error, 1)
 	go func() { done <- run(context.Background(), "sim", sock, h) }()
-	core.next(t) // hello
-	core.out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Shutdown{Shutdown: &pluginpb.Shutdown{}}}
+	core.Next(t) // hello
+	core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Shutdown{Shutdown: &pluginpb.Shutdown{}}}
 	select {
 	case err := <-done:
 		if err == nil {
@@ -277,13 +207,13 @@ func TestSDKFailsWithoutWelcome(t *testing.T) {
 }
 
 func TestSDKStopsOnContextCancel(t *testing.T) {
-	core, sock := startCore(t)
+	core, sock := fakecore.ListenTemp(t)
 	h := &testHandler{started: make(chan *Client, 1), changed: make(chan json.RawMessage, 1)}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, "sim", sock, h) }()
-	core.next(t)
-	core.out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Welcome{Welcome: &pluginpb.Welcome{ConfigJson: `{}`}}}
+	core.Next(t)
+	core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Welcome{Welcome: &pluginpb.Welcome{ConfigJson: `{}`}}}
 	<-h.started
 	cancel()
 	select {
@@ -293,5 +223,47 @@ func TestSDKStopsOnContextCancel(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("run did not return after cancel")
+	}
+}
+
+// startedClient runs the SDK against the fake core, answering Hello with welcome.
+func startedClient(t *testing.T, welcome *pluginpb.Welcome) (*fakecore.Core, *Client) {
+	t.Helper()
+	core, sock := fakecore.ListenTemp(t)
+	h := &testHandler{started: make(chan *Client, 1), changed: make(chan json.RawMessage, 1)}
+	go func() { _ = run(context.Background(), "sim", sock, h) }()
+	core.Next(t) // hello
+	core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Welcome{Welcome: welcome}}
+	select {
+	case c := <-h.started:
+		return core, c
+	case <-time.After(5 * time.Second):
+		t.Fatal("Start not called")
+		return nil, nil
+	}
+}
+
+func TestSDKStateWithReason(t *testing.T) {
+	core, c := startedClient(t, &pluginpb.Welcome{ConfigJson: `{}`})
+	core.Next(t) // ready
+	if err := c.StateWithReason("c1", Unavailable, ReasonBridgeOffline, nil); err != nil {
+		t.Fatal(err)
+	}
+	su := core.Next(t).GetStateUpdate()
+	if su.GetAvailabilityReason() != "bridge_offline" || su.GetAvailability() != pluginpb.Availability_AVAILABILITY_UNAVAILABLE {
+		t.Fatalf("state %v", su)
+	}
+}
+
+func TestSDKMQTTFromWelcome(t *testing.T) {
+	_, c := startedClient(t, &pluginpb.Welcome{ConfigJson: `{}`,
+		Mqtt: &pluginpb.MqttAccess{Url: "mqtt://127.0.0.1:1883", Username: "u", Password: "p"}})
+	url, user, pass, ok := c.MQTT()
+	if !ok || url != "mqtt://127.0.0.1:1883" || user != "u" || pass != "p" {
+		t.Fatalf("mqtt %q %q %q %v", url, user, pass, ok)
+	}
+	_, c2 := startedClient(t, &pluginpb.Welcome{ConfigJson: `{}`})
+	if _, _, _, ok := c2.MQTT(); ok {
+		t.Fatal("want ok=false without mqtt access")
 	}
 }

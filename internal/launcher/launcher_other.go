@@ -21,10 +21,11 @@ type platform struct{}
 func (p *platform) init(Config) error { return nil }
 func (p *platform) close()            {}
 
-func (p *platform) spawn(Config, string, string) (*exec.Cmd, error) { return nil, errUnsupported }
+func (p *platform) spawn(Config, string, Target) (*exec.Cmd, error) { return nil, errUnsupported }
 
 // ForkConfig describes the launcher process serve starts.
 type ForkConfig struct {
+	Node             string
 	Executable       string
 	DataDir          string
 	PluginDirs       []string
