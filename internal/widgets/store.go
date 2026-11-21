@@ -28,8 +28,9 @@ const installFile = "install.json"
 
 // Name prefixes of the store's working directories below its root.
 const (
-	tmpPrefix = ".tmp-"
-	oldPrefix = ".old-"
+	tmpPrefix = ".tmp-" // an install being written
+	oldPrefix = ".old-" // the package an update replaces (put back if the update did not finish)
+	delPrefix = ".del-" // a removed package (always deleted)
 )
 
 type installInfo struct {
@@ -76,8 +77,8 @@ func NewStore(dir string) (*Store, error) {
 	return s, nil
 }
 
-// recover removes temporary directories and puts back a package whose
-// replacement was interrupted between its two renames.
+// recover removes temporary and removed packages' directories and puts
+// back a package whose replacement was interrupted between its two renames.
 func (s *Store) recover() {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
@@ -87,7 +88,7 @@ func (s *Store) recover() {
 	for _, e := range entries {
 		name := e.Name()
 		switch {
-		case strings.HasPrefix(name, tmpPrefix):
+		case strings.HasPrefix(name, tmpPrefix), strings.HasPrefix(name, delPrefix):
 			s.removeAll(name)
 		case strings.HasPrefix(name, oldPrefix):
 			id, _, _ := strings.Cut(strings.TrimPrefix(name, oldPrefix), ".")
@@ -307,7 +308,9 @@ func (s *Store) Remove(_ context.Context, id, actor string) (Package, error) {
 	if !ok {
 		return Package{}, ErrNotFound
 	}
-	old := filepath.Join(s.dir, oldPrefix+id+"."+randomSuffix())
+	// A removal must stay a removal: .del- directories are deleted at the
+	// next start, never put back like an interrupted update's .old-.
+	old := filepath.Join(s.dir, delPrefix+id+"."+randomSuffix())
 	if err := os.Rename(filepath.Join(s.dir, id), old); err != nil {
 		return Package{}, fmt.Errorf("widgets: %w", err)
 	}

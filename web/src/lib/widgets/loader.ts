@@ -1,4 +1,5 @@
 import type { Component } from 'svelte';
+import { writable, type Readable } from 'svelte/store';
 import { API_BASE, request } from '$lib/api';
 import { assetScript } from '$lib/plugins';
 import { ELEMENT_RE } from './adapter';
@@ -106,17 +107,25 @@ export async function loadForeignWidget(w: ForeignWidgetJSON, r: Registry = regi
 
 let loading: Promise<void> | null = null;
 
+/** idle: not started (or the list failed), loading: scripts are being loaded, done. */
+export type ForeignWidgetsState = 'idle' | 'loading' | 'done';
+const state = writable<ForeignWidgetsState>('idle');
+/** Whether foreign widgets are still loading: their types are then unknown but not broken. */
+export const foreignWidgetsState: Readable<ForeignWidgetsState> = { subscribe: state.subscribe };
+
 /**
  * Loads all foreign widgets once per page load. Widgets that fail are
  * skipped (logged); a failed list request is tried again on the next call.
  */
 export function loadForeignWidgets(): Promise<void> {
   loading ??= (async () => {
+    state.set('loading');
     let list: ForeignWidgetJSON[];
     try {
       list = (await request<{ widgets: ForeignWidgetJSON[] }>('GET', '/widgets')).widgets;
     } catch {
       loading = null;
+      state.set('idle');
       return;
     }
     await Promise.all(
@@ -124,6 +133,7 @@ export function loadForeignWidgets(): Promise<void> {
         loadForeignWidget(w).catch((e) => console.warn(`widget ${String(w?.type)} not loaded:`, e instanceof Error ? e.message : e))
       )
     );
+    state.set('done');
   })();
   return loading;
 }

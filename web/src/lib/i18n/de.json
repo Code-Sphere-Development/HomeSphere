@@ -1139,7 +1139,8 @@
     "broken": {
       "unknown_type": "Unbekannter Widget-Typ „{type}“.",
       "unknown_ref": "Das verknüpfte Gerät, die Fähigkeit oder der Raum existiert nicht mehr.",
-      "hint": "Diese Kachel kann nicht angezeigt werden. Entferne sie vor dem Speichern."
+      "hint": "Diese Kachel kann nicht angezeigt werden. Entferne sie vor dem Speichern.",
+      "loading": "Widget „{type}“ wird geladen …"
     },
     "palette": {
       "title": "Widget hinzufügen",

@@ -85,13 +85,16 @@ type env struct {
 	widgets *widgets.Store
 }
 
-// hostWidgetCatalog is the widget catalog of the fake host's plugins.
+// hostWidgetCatalog is the widget catalog of the fake host's enabled
+// plugins (as plugins.Host.WidgetCatalog).
 type hostWidgetCatalog struct{ h *fakeHost }
 
 func (c hostWidgetCatalog) Lookup(t string) (dashboards.WidgetSpec, bool) {
 	var mans []plugins.Manifest
 	for _, p := range c.h.List(context.Background()) {
-		mans = append(mans, p.Manifest)
+		if p.Enabled {
+			mans = append(mans, p.Manifest)
+		}
 	}
 	return plugins.WidgetCatalog(mans).Lookup(t)
 }

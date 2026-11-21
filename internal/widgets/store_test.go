@@ -216,7 +216,7 @@ func readPackageNoSizeLimit(z []byte) (map[string][]byte, manifest, error) {
 }
 
 func TestWidgetPackageRejectsUnknownFile(t *testing.T) {
-	for _, name := range []string{"README.md", "widget.wasm", "style.css", "i18n/deutsch.json", "data.json",
+	for _, name := range []string{"README.md", "widget.wasm", "style.css", "i18n/deutsch.json", "i18n/fr.json", "data.json",
 		"i18n/de.yaml", "sub/widget.yaml", "install.json"} {
 		t.Run(name, func(t *testing.T) {
 			assertRejected(t, goodZip(t, entry{name: name, body: "{}"}), ErrInvalidPackage)
@@ -224,6 +224,10 @@ func TestWidgetPackageRejectsUnknownFile(t *testing.T) {
 	}
 	t.Run("duplicate", func(t *testing.T) {
 		assertRejected(t, goodZip(t, entry{name: "Widget.js", body: "x"}), ErrInvalidPackage)
+	})
+	t.Run("file and directory", func(t *testing.T) {
+		assertRejected(t, goodZip(t, entry{name: "a.js", body: "x"}, entry{name: "a.js/b.js", body: "y"}), ErrInvalidPackage)
+		assertRejected(t, goodZip(t, entry{name: "widget.js/x.js", body: "y"}), ErrInvalidPackage)
 	})
 	t.Run("translation not a string map", func(t *testing.T) {
 		assertRejected(t, goodZip(t, entry{name: "i18n/en.json", body: `{"a":{"b":1}}`}), ErrInvalidPackage)
@@ -429,5 +433,33 @@ func TestWidgetStoreConcurrentInstall(t *testing.T) {
 	wg.Wait()
 	if l, _ := s.List(context.Background()); len(l) != 1 {
 		t.Fatalf("list %+v", l)
+	}
+}
+
+func TestWidgetStoreInterruptedRemoveStaysRemoved(t *testing.T) {
+	s, base := newStore(t)
+	dir := filepath.Join(base, "data", "widgets")
+	if _, err := install(s, goodZip(t)); err != nil {
+		t.Fatal(err)
+	}
+	// Crash after Remove's rename, before its RemoveAll: what Remove leaves.
+	if _, err := s.Remove(context.Background(), "weather", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, ".del-weather.abc"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".del-weather.abc", ManifestFile), []byte(goodManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s2.Lookup("x-weather"); ok {
+		t.Fatal("removed package came back")
+	}
+	if got := tree(t, dir); strings.Join(got, ",") != "." {
+		t.Fatalf("tree %v", got)
 	}
 }

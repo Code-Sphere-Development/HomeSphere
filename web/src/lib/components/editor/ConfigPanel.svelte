@@ -55,7 +55,9 @@
     <button type="button" class="secondary close" aria-label={t('common.close')} onclick={onclose}><Icon path={mdiClose} size="1.1em" /></button>
   </header>
 
-  {#if broken}
+  {#if broken === 'loading'}
+    <p class="meta" role="status">{t('editor.broken.loading', { type: widget.type })}</p>
+  {:else if broken}
     <p class="error" role="note">
       {broken === 'unknown_type' ? t('editor.broken.unknown_type', { type: widget.type }) : t('editor.broken.unknown_ref')}
       {t('editor.broken.hint')}

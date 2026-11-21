@@ -114,7 +114,7 @@
   bind:this={el}
   class="etile"
   class:selected
-  class:broken={!!broken}
+  class:broken={!!broken && broken !== 'loading'}
   class:editable
   role="group"
   aria-roledescription={t('editor.tile')}
@@ -132,7 +132,9 @@
   onpointerup={end}
   onpointercancel={cancel}
 >
-  {#if broken}
+  {#if broken === 'loading'}
+    <p class="notice meta" role="status">{t('editor.broken.loading', { type: widget.type })}</p>
+  {:else if broken}
     <div class="notice" role="note">
       <Icon path={mdiAlert} size="1.2em" />
       <div>

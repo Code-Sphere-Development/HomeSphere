@@ -1,6 +1,6 @@
 // Package widgets stores the widget packages administrators upload: a zip
 // with widget.yaml, ES modules (*.js) and optional translations
-// (i18n/<lang>.json), at most 2 MB, installed below <data>/core/widgets/<id>/
+// (i18n/de.json, i18n/en.json), at most 2 MB, installed below <data>/core/widgets/<id>/
 // and offered as dashboard widget type x-<id>.
 //
 // Packages are untrusted input: every entry is checked (no absolute paths,
@@ -61,7 +61,7 @@ var (
 	idPattern      = regexp.MustCompile(`^[a-z][a-z0-9-]{1,32}$`)
 	versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$`)
 	segmentPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$`)
-	i18nPattern    = regexp.MustCompile(`^i18n/[a-z]{2}\.json$`)
+	i18nPattern    = regexp.MustCompile(`^i18n/(de|en)\.json$`)
 )
 
 // Package is an installed widget package.
@@ -144,7 +144,7 @@ func readPackage(r io.ReaderAt, size int64) (map[string][]byte, manifest, error)
 			return nil, manifest{}, invalid("entry %q: invalid path", name)
 		}
 		if !allowedFile(name) {
-			return nil, manifest{}, invalid("entry %q: only %s, *.js and i18n/<lang>.json are allowed", name, ManifestFile)
+			return nil, manifest{}, invalid("entry %q: only %s, *.js, i18n/de.json and i18n/en.json are allowed", name, ManifestFile)
 		}
 		if l := strings.ToLower(name); lower[l] {
 			return nil, manifest{}, invalid("entry %q appears twice", name)
@@ -164,6 +164,15 @@ func readPackage(r io.ReaderAt, size int64) (map[string][]byte, manifest, error)
 		}
 		files[name] = body
 	}
+	// A file that is also a directory of another file ("a.js" and
+	// "a.js/b.js") could not be written.
+	for name := range files {
+		for i := strings.IndexByte(name, '/'); i >= 0; i = nextSlash(name, i) {
+			if _, clash := files[name[:i]]; clash {
+				return nil, manifest{}, invalid("entry %q is a file and a directory", name[:i])
+			}
+		}
+	}
 	m, err := parseManifest(files[ManifestFile])
 	if err != nil {
 		return nil, manifest{}, err
@@ -172,6 +181,14 @@ func readPackage(r io.ReaderAt, size int64) (map[string][]byte, manifest, error)
 		return nil, manifest{}, err
 	}
 	return files, m, nil
+}
+
+// nextSlash returns the index of the next "/" in s after i, or -1.
+func nextSlash(s string, i int) int {
+	if j := strings.IndexByte(s[i+1:], '/'); j >= 0 {
+		return i + 1 + j
+	}
+	return -1
 }
 
 // readEntry decompresses one entry, stopping after MaxEntryBytes whatever
