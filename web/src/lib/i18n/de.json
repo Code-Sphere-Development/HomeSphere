@@ -1045,5 +1045,106 @@
     "health": {
       "unavailable": "Der Gesundheitsstatus konnte nicht geladen werden."
     }
+  },
+  "editor": {
+    "edit": "Bearbeiten",
+    "done": "Fertig",
+    "toolbar": "Dashboard bearbeiten",
+    "form_factor": "Endgeräte-Typ",
+    "ff": {
+      "phone": "Handy",
+      "tablet": "Tablet",
+      "desktop": "Desktop"
+    },
+    "ff_unsaved": "{ff} (ungespeichert)",
+    "own_layout": "Eigenes Layout",
+    "inherits_from": "Erbt von {from}",
+    "unsaved": "Ungespeicherte Änderungen",
+    "create_own": "Eigenes Layout anlegen",
+    "remove_own": "Eigenes Layout entfernen",
+    "remove_own_confirm": "Eigenes Layout für {ff} entfernen? Danach erbt {ff} wieder vom nächstgrößeren Endgeräte-Typ.",
+    "undo": "Rückgängig",
+    "redo": "Wiederholen",
+    "discard": "Verwerfen",
+    "discard_confirm": "Alle ungespeicherten Änderungen verwerfen?",
+    "save": "Speichern",
+    "saved": "Gespeichert.",
+    "conflict": "Jemand anderes hat dieses Dashboard geändert – neu laden?",
+    "reload": "Neu laden",
+    "leave_confirm": "Es gibt ungespeicherte Änderungen. Trotzdem verlassen? Die Änderungen gehen verloren.",
+    "leave": "Verlassen",
+    "close_confirm": "Es gibt ungespeicherte Änderungen. Bearbeiten beenden und Änderungen verwerfen?",
+    "fit": "Einpassen (Kiosk)",
+    "fit_overflow": "Im Einpass-/Kiosk-Modus passt der Inhalt nicht auf den Bildschirm. Verkleinere Kacheln oder entferne welche.",
+    "inherited_readonly": "Dieses Layout ist von {from} geerbt. Lege ein eigenes Layout an, um es für {ff} zu ändern.",
+    "template": "Dies ist ein Standard-Dashboard: Es wird automatisch aus deinen Geräten erzeugt und lässt sich erst nach dem Umwandeln bearbeiten.",
+    "convert": "Umwandeln",
+    "convert_confirm": "Standard-Dashboard in ein eigenes Dashboard umwandeln? Danach lässt es sich frei bearbeiten; die Vorlage wird wieder angeboten.",
+    "add_widget": "Widget hinzufügen",
+    "add_section": "Abschnitt hinzufügen",
+    "section_title": "Titel des Abschnitts",
+    "section_untitled": "Abschnitt ohne Titel",
+    "section_up": "Abschnitt „{title}“ nach oben",
+    "section_down": "Abschnitt „{title}“ nach unten",
+    "section_delete": "Abschnitt „{title}“ löschen",
+    "section_delete_confirm": "Abschnitt „{title}“ mit {count} Widget(s) löschen?",
+    "section_empty": "Noch keine Widgets in diesem Abschnitt.",
+    "tile": "Kachel",
+    "tile_label": "{title}, Spalte {x}, Zeile {y}, Größe {w} × {h}",
+    "tile_help": "Pfeiltasten verschieben, Umschalt+Pfeiltasten ändern die Größe, Entf entfernt, Eingabetaste öffnet die Einstellungen.",
+    "settings_of": "Einstellungen von „{title}“",
+    "remove_widget": "„{title}“ entfernen",
+    "resize": "Größe von „{title}“ ändern",
+    "announce": {
+      "moved": "{title} verschoben nach Spalte {x}, Zeile {y}.",
+      "resized": "{title}: Größe {w} × {h}.",
+      "removed": "{title} entfernt.",
+      "added": "{title} hinzugefügt.",
+      "undo": "Rückgängig gemacht.",
+      "redo": "Wiederholt."
+    },
+    "broken": {
+      "unknown_type": "Unbekannter Widget-Typ „{type}“.",
+      "unknown_ref": "Das verknüpfte Gerät, die Fähigkeit oder der Raum existiert nicht mehr.",
+      "hint": "Diese Kachel kann nicht angezeigt werden. Entferne sie vor dem Speichern."
+    },
+    "palette": {
+      "title": "Widget hinzufügen",
+      "search": "Suche",
+      "search_hint": "Geräte, Fähigkeiten, Gruppen, Räume oder Widget-Typen",
+      "section": "In Abschnitt",
+      "type_for": "Widget-Typ für {name}",
+      "suggested": "{title} (Vorschlag)",
+      "add": "Hinzufügen",
+      "add_named": "{name} hinzufügen",
+      "none": "Nichts gefunden.",
+      "more": "{count} weitere Treffer – Suche verfeinern.",
+      "new_section": "Neuer Abschnitt"
+    },
+    "kind": {
+      "group": "Gruppe",
+      "area": "Raum",
+      "widget": "Widget"
+    },
+    "config": {
+      "title": "Einstellungen",
+      "type": "Widget-Typ",
+      "section": "Abschnitt",
+      "target": "Verknüpft mit",
+      "none": "Dieses Widget hat keine weiteren Einstellungen.",
+      "apply": "Übernehmen",
+      "remove": "Widget entfernen",
+      "text": "Text"
+    },
+    "errors": {
+      "too_many_widgets": "Zu viele Widgets (höchstens 500).",
+      "too_large": "Das Layout ist zu groß (höchstens 256 KB).",
+      "overlap": "Kacheln überlappen sich.",
+      "out_of_grid": "Eine Kachel passt nicht ins Raster oder hat eine für ihren Typ unzulässige Größe.",
+      "unknown_type": "Ein Widget-Typ ist unbekannt. Entferne die markierten Kacheln.",
+      "unknown_ref": "Eine Kachel verweist auf ein Gerät, eine Fähigkeit oder einen Raum, die es nicht mehr gibt. Entferne die markierten Kacheln.",
+      "invalid_config": "Die Einstellungen eines Widgets sind ungültig.",
+      "template_dashboard": "Ein Standard-Dashboard muss erst umgewandelt werden."
+    }
   }
 }
