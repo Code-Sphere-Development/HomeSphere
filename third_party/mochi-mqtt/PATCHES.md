@@ -9,7 +9,7 @@ requirements they need (the broker uses none of them).
 ## 1. Data race on `particle.retainPath` (topics.go)
 
 `TopicsIndex.RetainMessage` writes a topic node's `retainPath` string while
-holding the root lock, but `TopicsIndex.Messages` / `scanMessages` (called
+holding the root lock and the node's own lock, but `TopicsIndex.Messages` / `scanMessages` (called
 when a client SUBSCRIBEs, to deliver retained messages) read it without any
 lock. A wildcard SUBSCRIBE racing a retained PUBLISH (or a clear) is a data
 race on a string header; a torn read can crash the process.

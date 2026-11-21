@@ -450,3 +450,55 @@ func TestStalledClientDoesNotFreezeBroker(t *testing.T) {
 		t.Fatal("broker frozen by a stalled client")
 	}
 }
+
+// A QoS 1 subscriber that stops reading is disconnected after a write
+// timeout, and publishers to it are not held up meanwhile.
+func TestStalledQoS1SubscriberIsDisconnected(t *testing.T) {
+	old := writeTimeout.Swap(int64(time.Second))
+	t.Cleanup(func() { writeTimeout.Store(old) })
+	b := startBroker(t, testDB(t), "")
+	u, p, rev := b.IssueSessionAccount("q", []string{"q"})
+	defer rev()
+	conn, err := net.Dial("tcp", addr(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.(*net.TCPConn).SetReadBuffer(1024)
+	body := append(mqttString("MQTT"), 4, 0x80|0x40|0x02, 0, 0)
+	body = append(body, mqttString("stalled-q")...)
+	body = append(body, mqttString(u)...)
+	body = append(body, mqttString(p)...)
+	conn.Write(append([]byte{0x10, byte(len(body))}, body...))
+	ack := make([]byte, 4)
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := conn.Read(ack); err != nil || ack[3] != 0 {
+		t.Fatalf("connack: %v %v", ack, err)
+	}
+	f := mqttString("q/#")
+	sub := append([]byte{0, 1}, f...)
+	sub = append(sub, 1) // QoS 1
+	conn.Write(append([]byte{0x82, byte(len(sub))}, sub...))
+	// From here on the client reads nothing.
+
+	pub, _ := mustConnect(t, addr(b), u, p, "qpub")
+	payload := strings.Repeat("y", 256<<10)
+	start := time.Now()
+	for i := 0; i < 40; i++ {
+		tok := pub.Publish("q/x", 1, false, payload)
+		if !tok.WaitTimeout(3 * time.Second) {
+			t.Fatalf("publish %d held up by the stalled subscriber (after %s)", i, time.Since(start))
+		}
+	}
+	deadline := time.Now().Add(time.Second + 3*time.Second)
+	for {
+		cl, ok := b.srv.Clients.Get("stalled-q")
+		if !ok || cl.Closed() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stalled subscriber still connected after the write timeout")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
