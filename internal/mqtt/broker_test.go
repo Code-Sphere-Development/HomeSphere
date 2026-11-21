@@ -56,9 +56,14 @@ func addr(b *Broker) string { return strings.TrimPrefix(b.LocalURL(), "mqtt://")
 // connect returns a client; err is the connect error. lost is closed when an
 // established connection drops.
 func connect(addr, user, pass string, clientID string) (paho.Client, <-chan struct{}, error) {
+	return connect2(addr, user, pass, clientID, true)
+}
+
+// connect2 is connect with the choice of a clean session.
+func connect2(addr, user, pass string, clientID string, clean bool) (paho.Client, <-chan struct{}, error) {
 	lost := make(chan struct{})
 	o := paho.NewClientOptions().AddBroker("tcp://" + addr).SetClientID(clientID).
-		SetAutoReconnect(false).SetConnectRetry(false).SetConnectTimeout(5 * time.Second).
+		SetCleanSession(clean).SetAutoReconnect(false).SetConnectRetry(false).SetConnectTimeout(5 * time.Second).
 		SetConnectionLostHandler(func(paho.Client, error) { close(lost) })
 	if user != "" {
 		o.SetUsername(user).SetPassword(pass)
