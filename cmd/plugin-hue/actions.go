@@ -159,7 +159,11 @@ func (h *handler) runPairing(ctx context.Context, cancel context.CancelFunc, hos
 			j.finish(gen, pairFailed, pairErrorCode(err, nil))
 			return
 		default:
-			lastNet = err
+			// A request cut off by the end of the pairing window says
+			// nothing about the bridge: the answer before it counts.
+			if ctx.Err() == nil {
+				lastNet = err
+			}
 		}
 		select {
 		case <-ctx.Done():

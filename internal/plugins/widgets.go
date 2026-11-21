@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 
 	"smarthome/internal/dashboards"
 )
@@ -18,7 +19,8 @@ type PluginWidget struct {
 // PluginWidgets lists the widgets the manifests contribute, by plugin ID
 // and then manifest order. Plugin IDs may contain "-", so two plugins can
 // declare the same full type ("a" with "b-c", "a-b" with "c"): the plugin
-// with the smaller ID keeps it, the other one is logged and left out.
+// with the smaller ID keeps it, the other one is logged (once per process)
+// and left out.
 func PluginWidgets(mans []Manifest) []PluginWidget {
 	sorted := append([]Manifest(nil), mans...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
@@ -28,7 +30,9 @@ func PluginWidgets(mans []Manifest) []PluginWidget {
 		for _, w := range m.UI.Widgets {
 			t := WidgetType(m.ID, w.Type)
 			if seen[t] {
-				slog.Warn("plugins: widget type declared twice, ignored", "plugin", m.ID, "type", t)
+				if _, logged := loggedDuplicates.LoadOrStore(m.ID+" "+t, true); !logged {
+					slog.Warn("plugins: widget type declared twice, ignored", "plugin", m.ID, "type", t)
+				}
 				continue
 			}
 			seen[t] = true
@@ -37,6 +41,10 @@ func PluginWidgets(mans []Manifest) []PluginWidget {
 	}
 	return out
 }
+
+// loggedDuplicates holds the "<plugin> <type>" duplicates already logged:
+// the widget list is built per request.
+var loggedDuplicates sync.Map
 
 // WidgetCatalog returns the widget types the manifests contribute.
 func WidgetCatalog(mans []Manifest) dashboards.SpecMap {
@@ -48,9 +56,10 @@ func WidgetCatalog(mans []Manifest) dashboards.SpecMap {
 }
 
 // WidgetCatalog returns the widget types of the enabled plugins as a live
-// catalog: every lookup reads the host's current plugins, so it works when
+// catalog: it follows the host's current plugins, so it works when
 // obtained before Start (which discovers the plugins) and follows Enable
-// and Disable.
+// and Disable. The catalog is built once per such change (see
+// invalidateWidgetsLocked).
 func (h *Host) WidgetCatalog() dashboards.WidgetCatalog { return hostWidgetCatalog{h} }
 
 type hostWidgetCatalog struct{ h *Host }
@@ -59,18 +68,21 @@ func (c hostWidgetCatalog) Lookup(t string) (dashboards.WidgetSpec, bool) {
 	if !strings.HasPrefix(t, "p-") {
 		return dashboards.WidgetSpec{}, false
 	}
-	return WidgetCatalog(c.h.enabledManifests()).Lookup(t)
-}
-
-// enabledManifests returns the manifests of the enabled plugins.
-func (h *Host) enabledManifests() []Manifest {
+	h := c.h
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	mans := make([]Manifest, 0, len(h.plugins))
-	for _, p := range h.plugins {
-		if p.enabled {
-			mans = append(mans, p.man)
+	if h.widgets == nil {
+		mans := make([]Manifest, 0, len(h.plugins))
+		for _, p := range h.plugins {
+			if p.enabled {
+				mans = append(mans, p.man)
+			}
 		}
+		h.widgets = WidgetCatalog(mans)
 	}
-	return mans
+	return h.widgets.Lookup(t)
 }
+
+// invalidateWidgetsLocked drops the cached widget catalog after the set of
+// plugins or their enabled state changed (caller holds h.mu).
+func (h *Host) invalidateWidgetsLocked() { h.widgets = nil }

@@ -1,7 +1,9 @@
 package plugins
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,5 +121,27 @@ func TestHostWidgetCatalogIsLive(t *testing.T) {
 	}
 	if _, ok := cat.Lookup("p-wid-scene"); ok {
 		t.Fatal("disabled plugin's widget still known")
+	}
+	if err := e.host.Enable(context.Background(), "wid"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cat.Lookup("p-wid-scene"); !ok {
+		t.Fatal("re-enabled plugin's widget unknown")
+	}
+}
+
+// A duplicate full type is logged once, not on every build of the list.
+func TestPluginWidgetsDuplicateLoggedOnce(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	a := Manifest{ID: "dupa", UI: UI{Widgets: []Widget{{Type: "b-c"}}}}
+	ab := Manifest{ID: "dupa-b", UI: UI{Widgets: []Widget{{Type: "c"}}}}
+	for range 3 {
+		PluginWidgets([]Manifest{a, ab})
+	}
+	if n := strings.Count(buf.String(), "declared twice"); n != 1 {
+		t.Fatalf("logged %d times:\n%s", n, buf.String())
 	}
 }

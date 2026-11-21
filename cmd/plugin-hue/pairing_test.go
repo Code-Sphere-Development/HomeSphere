@@ -71,7 +71,9 @@ func TestPairTimeout(t *testing.T) {
 	fb := newFakeBridge(t, fakeBridgeID)
 	fb.linkNever = true
 	h, _, dir := startPlugin(t, fb, nil)
-	h.pairTimeout = 150 * time.Millisecond
+	// The bridge answers 101 at once; the window leaves headroom for the
+	// probe, and a request cut off by its end must not count as unreachable.
+	h.pairTimeout = 500 * time.Millisecond
 	startPairing(t, h, fb.host())
 	waitFor(t, "failure", func() bool { return pairStatus(h)["state"] == pairFailed })
 	if st := pairStatus(h); st["error"] != "link_button_not_pressed" {
@@ -86,6 +88,21 @@ func TestPairTimeout(t *testing.T) {
 	fb.mu.Unlock()
 	startPairing(t, h, fb.host())
 	waitFor(t, "paired", func() bool { return pairStatus(h)["state"] == pairPaired })
+}
+
+// TestPairTimeoutDuringRequest: a key request cut off by the end of the
+// pairing window is not "unreachable": the bridge answered 101 before.
+func TestPairTimeoutDuringRequest(t *testing.T) {
+	fb := newFakeBridge(t, fakeBridgeID)
+	fb.linkNever = true
+	fb.stallPosts = true
+	h, _, _ := startPlugin(t, fb, nil)
+	h.pairTimeout = 500 * time.Millisecond
+	startPairing(t, h, fb.host())
+	waitFor(t, "failure", func() bool { return pairStatus(h)["state"] == pairFailed })
+	if st := pairStatus(h); st["error"] != "link_button_not_pressed" {
+		t.Errorf("pairing = %v", st)
+	}
 }
 
 func TestPairErrors(t *testing.T) {
