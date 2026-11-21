@@ -123,8 +123,7 @@ func (h *scriptHost) Notify(m map[string]any) (bool, error) {
 		return false, fmt.Errorf("%s: %w", ReasonInvalid, err)
 	}
 	n.Type = "notify"
-	h.r.notify(h.ctx, &n, h.next("notify"))
-	last := h.r.steps[len(h.r.steps)-1]
+	last := h.r.notify(h.ctx, &n, h.next("notify"))
 	return last.Result == StepOK || last.Result == StepWouldRun, nil
 }
 
@@ -151,10 +150,8 @@ func (r *runner) script(ctx context.Context, n *Node, path string) bool {
 	switch {
 	case err == nil:
 		s.Result = StepOK
-		if v != nil && v.Export() != nil {
-			if raw, e := json.Marshal(v.Export()); e == nil {
-				out["return"] = json.RawMessage(raw)
-			}
+		if v != nil {
+			out["return"] = v
 		}
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		s.Result = StepCancelled
@@ -182,10 +179,10 @@ func (r *runner) scriptCondition(ctx context.Context, n *Node) condResult {
 		}
 		return condResult{t: triUndetermined, reason: reason, value: err.Error()}
 	}
-	b, ok := v.Export().(bool)
+	b, ok := v.(bool)
 	if !ok {
 		return condResult{t: triUndetermined, reason: ReasonInvalid,
-			value: fmt.Sprintf("script must return a boolean, got %s", describeJS(v.Export()))}
+			value: fmt.Sprintf("script must return a boolean, got %s", describeJS(v))}
 	}
 	var value any = b
 	if len(h.logs) > 0 {
