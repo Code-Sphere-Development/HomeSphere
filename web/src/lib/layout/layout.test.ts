@@ -55,6 +55,14 @@ describe('reflow', () => {
     const ys = r.sections[0].widgets.map((w) => w.y! * 4 + w.x!);
     expect(ys).toEqual([...ys].sort((p, q) => p - q));
   });
+  it('a narrow tile after a wide one does not back-fill above it', () => {
+    const l = lay(wd('a', 6, 1, 0, 0), wd('b', 12, 1, 0, 1), wd('c', 3, 1, 0, 2));
+    const r = reflow(l, 12, 4);
+    const pos = ['a', 'b', 'c'].map((id) => at(r, id).y! * 4 + at(r, id).x!);
+    expect(pos[0]).toBeLessThan(pos[1]);
+    expect(pos[1]).toBeLessThan(pos[2]);
+    expect(findOverlaps(r, 4)).toEqual([]);
+  });
   it('4→12 (inherited from phone) scales widths', () => {
     const r = reflow(lay(wd('a', 2, 1, 0, 0), wd('b', 2, 1, 2, 0)), 4, 12);
     expect(at(r, 'a')).toMatchObject({ w: 6, x: 0, y: 0 });
@@ -113,6 +121,12 @@ describe('compact', () => {
     expect(at(r, 'c')).toMatchObject({ x: 0, y: 1 });
     expect(at(r, 'd')).toMatchObject({ x: 2, y: 0 });
     expect(findOverlaps(r, 4)).toEqual([]);
+  });
+  it('does not jump over a blocker into a gap above it', () => {
+    // gap at y=1 (x 0-1) under a; c blocks y=2..3; b below must stay below c
+    const r = compact(lay(wd('a', 2, 1, 0, 0), wd('c', 2, 2, 0, 2), wd('b', 2, 1, 0, 5)), 4);
+    expect(at(r, 'c')).toMatchObject({ y: 1 });
+    expect(at(r, 'b')).toMatchObject({ y: 3 });
   });
   it('does not pass through tiles above', () => {
     const r = compact(lay(wd('a', 4, 2, 0, 0), wd('b', 2, 1, 0, 5)), 4);
