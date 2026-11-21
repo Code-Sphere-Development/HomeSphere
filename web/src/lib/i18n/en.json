@@ -213,7 +213,9 @@
     "devices": "Devices",
     "settings": "Settings",
     "admin": "Administration",
-    "more": "More"
+    "more": "More",
+    "expand": "Expand navigation",
+    "collapse": "Collapse navigation"
   },
   "events": {
     "last": "Last: {event}, {time}",
@@ -379,7 +381,12 @@
     "start_dashboard": "Start dashboard",
     "start_default": "Default",
     "nav_reset": "Reset",
-    "nav_reset_done": "Reset: the inherited settings apply again."
+    "nav_reset_done": "Reset: the inherited settings apply again.",
+    "theme": "Colour scheme",
+    "theme_auto": "Automatic (follow the system)",
+    "theme_light": "Light",
+    "theme_dark": "Dark",
+    "theme_inherit": "Same as for all my devices"
   },
   "admin": {
     "table": {

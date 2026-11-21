@@ -1,0 +1,117 @@
+/*
+ * Design tokens: the only colours, spacings, radii, shadows and type sizes
+ * components use. The names are binding (plugins and widgets rely on them).
+ *
+ * Look: warm paper greys, ink-dark text, a deep petrol accent for
+ * interaction, and a warm amber for "on" (light/power), so an active tile
+ * reads like a lit lamp. Colour never carries a state alone; the tile shows
+ * the state as text and fill as well.
+ *
+ * Theme: <html data-theme="light|dark|auto"> (theme.ts). "auto" and no
+ * attribute (before the app knows the user) follow prefers-color-scheme.
+ * The dark colours appear twice (explicit and system); a test keeps both
+ * blocks identical and checks every text pair for WCAG AA.
+ */
+
+:root {
+  color-scheme: light;
+
+  --color-bg: #edece8;
+  --color-surface: #f8f7f4;
+  --color-surface-raised: #ffffff;
+  --color-text: #1b1a17;
+  --color-text-muted: #57544e;
+  --color-accent: #0c625c;
+  --color-accent-text: #ffffff;
+  --color-on: #f3c457;
+  --color-on-text: #2a1e00;
+  --color-warn: #8f4f00;
+  --color-problem: #b3261e;
+  --color-border: #d6d3cc;
+  --color-focus: #1d5fd6;
+
+  /* 4-px grid (at the default 16 px root size) */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  --radius-s: 0.25rem;
+  --radius-m: 0.5rem;
+  --radius-l: 0.75rem;
+
+  --shadow-1: 0 1px 2px rgb(40 34 24 / 0.08), 0 0 0 1px rgb(40 34 24 / 0.04);
+  --shadow-2: 0 6px 20px rgb(40 34 24 / 0.14), 0 1px 3px rgb(40 34 24 / 0.08);
+
+  --font-size-s: 0.8125rem;
+  --font-size-m: 0.9375rem;
+  --font-size-l: 1.125rem;
+  --font-size-xl: 1.5rem;
+
+  --tile-row: 4.5rem;
+  --tile-gap: var(--space-2);
+
+  --font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --sidebar-width: 14rem;
+  --sidebar-compact-width: 3.75rem;
+
+  /* Fundament names, kept until all pages use the tokens (Task 12). */
+  --bg: var(--color-bg);
+  --surface: var(--color-surface);
+  --text: var(--color-text);
+  --muted: var(--color-text-muted);
+  --accent: var(--color-accent);
+  --accent-text: var(--color-accent-text);
+  --danger: var(--color-problem);
+  --warn: var(--color-warn);
+  --notice-bg: color-mix(in srgb, var(--color-accent) 12%, var(--color-surface));
+  --border: var(--color-border);
+  --focus: var(--color-focus);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --color-bg: #131518;
+  --color-surface: #1b1e22;
+  --color-surface-raised: #24282d;
+  --color-text: #eceae5;
+  --color-text-muted: #a6a39c;
+  --color-accent: #5cc4b8;
+  --color-accent-text: #062421;
+  --color-on: #eeb54a;
+  --color-on-text: #231800;
+  --color-warn: #f0a640;
+  --color-problem: #ff8b82;
+  --color-border: #343a41;
+  --color-focus: #8cb6ff;
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4), 0 0 0 1px rgb(255 255 255 / 0.03);
+  --shadow-2: 0 8px 24px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='auto'],
+  :root:not([data-theme]) {
+    color-scheme: dark;
+
+    --color-bg: #131518;
+    --color-surface: #1b1e22;
+    --color-surface-raised: #24282d;
+    --color-text: #eceae5;
+    --color-text-muted: #a6a39c;
+    --color-accent: #5cc4b8;
+    --color-accent-text: #062421;
+    --color-on: #eeb54a;
+    --color-on-text: #231800;
+    --color-warn: #f0a640;
+    --color-problem: #ff8b82;
+    --color-border: #343a41;
+    --color-focus: #8cb6ff;
+
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4), 0 0 0 1px rgb(255 255 255 / 0.03);
+    --shadow-2: 0 8px 24px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+  }
+}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import '$lib/theme/tokens.css';
   import type { Snippet } from 'svelte';
   import { onMount } from 'svelte';
   import { afterNavigate, goto } from '$app/navigation';
@@ -10,6 +11,7 @@
   import { installBridge, needsReloadAfterPlugin } from '$lib/plugins';
   import { app, clearApp, formFactor, loadApp, reloadNavigation, reloadPlugins } from '$lib/stores/app';
   import { refresh, routeFor, session } from '$lib/stores/session';
+  import { applyTheme, resolveTheme } from '$lib/theme/theme';
   import { connect, disconnect, onAccessChanged } from '$lib/ws';
   import LanguageSwitch from '$lib/components/LanguageSwitch.svelte';
   import Sidebar from '$lib/components/nav/Sidebar.svelte';
@@ -97,6 +99,11 @@
     formFactor.set(detect(innerWidth, $app.me?.client?.form_factor_override));
   });
 
+  // Signed out (no me): "auto", i.e. the system setting.
+  $effect(() => {
+    applyTheme(resolveTheme($app.me?.user_theme, $app.me?.client?.theme));
+  });
+
   const nav = $derived(buildNav($app.navigation, $app.plugins, !!$app.me?.is_admin, $locale));
   const shell = $derived(ready && signedIn && appUser !== '' && appUser === userId);
 </script>
@@ -120,7 +127,7 @@
 {:else if shell}
   <div class="app" data-form-factor={$formFactor}>
     {#if $formFactor !== 'phone'}
-      <aside><Sidebar model={nav} path={page.url.pathname} /></aside>
+      <aside><Sidebar model={nav} path={page.url.pathname} compact={$formFactor === 'tablet'} /></aside>
     {/if}
     <main class="content">
       {#key $locale}
@@ -141,200 +148,201 @@
 {/if}
 
 <style>
-  :global(:root) {
-    --bg: #f1f5f9;
-    --surface: #ffffff;
-    --text: #0f172a;
-    --muted: #475569;
-    --accent: #0f766e;
-    --accent-text: #ffffff;
-    --danger: #b91c1c;
-    --warn: #b45309;
-    --notice-bg: #e0f2fe;
-    --border: #cbd5e1;
-    --focus: #2563eb;
-    color-scheme: light dark;
-  }
-  @media (prefers-color-scheme: dark) {
-    :global(:root) {
-      --bg: #0f172a;
-      --surface: #1e293b;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --accent: #2dd4bf;
-      --accent-text: #042f2e;
-      --danger: #fca5a5;
-      --warn: #fbbf24;
-      --notice-bg: #0c4a6e;
-      --border: #475569;
-      --focus: #93c5fd;
-    }
-  }
+  /* Colours, spacing and type: $lib/theme/tokens.css (the only source). */
   :global(body) {
     margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-    line-height: 1.5;
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-family: var(--font-family);
+    font-size: var(--font-size-m);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  :global(h1, h2, h3) {
+    line-height: 1.25;
+    letter-spacing: -0.01em;
   }
   :global(form) {
     display: grid;
-    gap: 0.9rem;
+    gap: var(--space-3);
   }
   :global(label.field) {
     display: grid;
-    gap: 0.25rem;
-    font-size: 0.9rem;
+    gap: var(--space-1);
+    font-size: var(--font-size-s);
+    font-weight: 500;
   }
   :global(label.field.inline) {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: var(--space-2);
   }
   :global(input, select, textarea) {
     font: inherit;
-    padding: 0.6rem 0.75rem;
-    border-radius: 0.6rem;
-    border: 1px solid var(--border);
-    background: var(--bg);
-    color: var(--text);
+    font-size: var(--font-size-m);
+    font-weight: 400;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-m);
+    border: 1px solid var(--color-border);
+    background: var(--color-surface-raised);
+    color: var(--color-text);
   }
   :global(input[type='range']) {
     padding: 0;
-    accent-color: var(--accent);
+    accent-color: var(--color-accent);
   }
   :global(input[type='color']) {
-    padding: 0.1rem;
+    padding: 2px;
     width: 3rem;
-    height: 2.2rem;
+    height: 2.25rem;
   }
   :global(input[type='checkbox'], input[type='radio']) {
-    accent-color: var(--accent);
-    width: 1.1rem;
-    height: 1.1rem;
+    accent-color: var(--color-accent);
+    width: 1.125rem;
+    height: 1.125rem;
   }
   :global(button) {
     font: inherit;
-    padding: 0.6rem 1rem;
-    border-radius: 0.6rem;
+    font-weight: 600;
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-m);
     border: 0;
-    background: var(--accent);
-    color: var(--accent-text);
+    background: var(--color-accent);
+    color: var(--color-accent-text);
     cursor: pointer;
   }
   :global(button.secondary) {
-    background: var(--bg);
-    color: var(--text);
-    border: 1px solid var(--border);
+    background: var(--color-surface-raised);
+    color: var(--color-text);
+    border: 1px solid var(--color-border);
   }
   :global(button.danger) {
-    background: var(--danger);
-    color: var(--surface);
+    background: var(--color-problem);
+    color: var(--color-surface);
   }
   :global(button.link) {
     background: none;
-    color: var(--muted);
+    color: var(--color-text-muted);
+    font-weight: 400;
     text-decoration: underline;
-    padding: 0.25rem;
+    padding: var(--space-1);
   }
   :global(button:disabled, input:disabled, select:disabled) {
     opacity: 0.55;
     cursor: not-allowed;
   }
   :global(:focus-visible) {
-    outline: 3px solid var(--focus);
+    outline: 3px solid var(--color-focus);
     outline-offset: 2px;
   }
   :global(.error) {
-    color: var(--danger);
+    color: var(--color-problem);
     margin: 0;
   }
   :global(.meta) {
-    color: var(--muted);
-    font-size: 0.875rem;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-s);
   }
   :global(.row) {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--space-2);
   }
   :global(.actions) {
     display: flex;
     justify-content: flex-end;
     flex-wrap: wrap;
-    gap: 0.5rem;
+    gap: var(--space-2);
   }
   :global(.value) {
     margin: 0;
     display: flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: var(--space-2);
+    font-variant-numeric: tabular-nums;
   }
   :global(.value.big) {
-    font-size: 1.15rem;
+    font-size: var(--font-size-l);
     font-weight: 600;
   }
   :global(.card) {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 0.9rem;
-    padding: 0.9rem 1rem;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-l);
+    padding: var(--space-3) var(--space-4);
+    box-shadow: var(--shadow-1);
   }
   :global(fieldset.choices) {
-    border: 1px solid var(--border);
-    border-radius: 0.6rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-m);
     margin: 0;
-    padding: 0.4rem 0.75rem 0.6rem;
+    padding: var(--space-1) var(--space-3) var(--space-2);
     display: flex;
     flex-wrap: wrap;
-    gap: 0.3rem 1rem;
+    gap: var(--space-1) var(--space-4);
   }
   :global(fieldset.choices legend) {
-    font-size: 0.85rem;
-    color: var(--muted);
+    font-size: var(--font-size-s);
+    color: var(--color-text-muted);
   }
   :global(fieldset.choices label) {
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: var(--space-1);
   }
   :global(.page-title) {
-    font-size: 1.4rem;
-    margin: 0 0 1rem;
+    font-size: var(--font-size-xl);
+    margin: 0 0 var(--space-4);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(*, *::before, *::after) {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
   .narrow {
     max-width: 26rem;
     margin: 0 auto;
-    padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
+    padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
     min-height: 100dvh;
     box-sizing: border-box;
   }
   .notice {
     text-align: center;
-    color: var(--muted);
+    color: var(--color-text-muted);
     margin-top: 30dvh;
   }
   .app {
     display: grid;
-    grid-template-columns: 15rem 1fr;
+    grid-template-columns: auto minmax(0, 1fr);
     min-height: 100dvh;
   }
   .app[data-form-factor='phone'] {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   aside {
     position: sticky;
     top: 0;
+    z-index: 30;
     height: 100dvh;
-    overflow: auto;
+  }
+  /* Tablet: the column stays narrow; the unfolded list lies over the content. */
+  .app[data-form-factor='tablet'] aside {
+    width: var(--sidebar-compact-width);
   }
   .content {
     min-width: 0;
-    padding: max(1rem, env(safe-area-inset-top)) 1.25rem 2rem;
+    padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-5) var(--space-6);
     box-sizing: border-box;
   }
+  .app[data-form-factor='tablet'] .content {
+    padding-inline: var(--space-4);
+  }
   .app[data-form-factor='phone'] .content {
-    padding: max(0.75rem, env(safe-area-inset-top)) 0.75rem calc(5rem + env(safe-area-inset-bottom));
+    padding: max(var(--space-3), env(safe-area-inset-top)) var(--space-3) calc(5rem + env(safe-area-inset-bottom));
   }
 </style>

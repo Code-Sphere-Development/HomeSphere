@@ -17,6 +17,7 @@ type clientView struct {
 	Name               string    `json:"name"`
 	UserAgent          string    `json:"user_agent"`
 	FormFactorOverride *string   `json:"form_factor_override"`
+	Theme              *string   `json:"theme"` // the client's own; null = inherits the user's
 	CreatedAt          time.Time `json:"created_at"`
 	LastSeenAt         time.Time `json:"last_seen_at"`
 	Revoked            bool      `json:"revoked"`
@@ -25,7 +26,7 @@ type clientView struct {
 
 func viewClient(c identity.Client, currentID string) clientView {
 	v := clientView{ID: c.ID, Name: c.Name, UserAgent: c.UserAgent, CreatedAt: c.CreatedAt, LastSeenAt: c.LastSeenAt,
-		Revoked: c.Revoked, Current: c.ID == currentID}
+		Revoked: c.Revoked, Current: c.ID == currentID, Theme: optional(c.Theme)}
 	if c.FormFactorOverride != "" {
 		ff := c.FormFactorOverride
 		v.FormFactorOverride = &ff
@@ -82,6 +83,7 @@ func (s *server) patchMyClient(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name               *string         `json:"name"`
 		FormFactorOverride json.RawMessage `json:"form_factor_override"`
+		Theme              json.RawMessage `json:"theme"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -97,6 +99,12 @@ func (s *server) patchMyClient(w http.ResponseWriter, r *http.Request) {
 		}
 		patch.FormFactorOverride = &ff
 	}
+	theme, ok := decodeTheme(req.Theme)
+	if !ok {
+		invalidInput(w, "invalid theme")
+		return
+	}
+	patch.Theme = theme
 	id := chi.URLParam(r, "id")
 	if err := s.deps.Identity.UpdateClient(ctx, a.user.ID, id, patch); err != nil {
 		clientError(w, r, err)

@@ -4,8 +4,9 @@
   import { formatDate, t } from '$lib/i18n';
   import { reloadMe, type Client } from '$lib/stores/app';
   import { refresh } from '$lib/stores/session';
+  import { THEMES } from '$lib/theme/theme';
 
-  /** "Meine Endgeräte": name, fixed form factor, sign out, copy settings. */
+  /** "Meine Endgeräte": name, fixed form factor, colour scheme, sign out, copy settings. */
   let clients = $state<Client[] | null>(null);
   let names = $state<Record<string, string>>({});
   let copyTarget = $state<Record<string, string>>({});
@@ -57,7 +58,7 @@
   const patch = (c: Client, body: Record<string, unknown>) =>
     act(async () => {
       await request('PATCH', `/me/clients/${encodeURIComponent(c.id)}`, body);
-      if (c.current) await reloadMe(); // the shell follows a fixed form factor at once
+      if (c.current) await reloadMe(); // the shell follows form factor and colour scheme at once
     }, t('common.saved'));
 
   const revoke = (c: Client) =>
@@ -117,6 +118,20 @@
               <option value="phone">{t('settings.ff_phone')}</option>
               <option value="tablet">{t('settings.ff_tablet')}</option>
               <option value="desktop">{t('settings.ff_desktop')}</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>{t('settings.theme')}</span>
+            <select
+              value={c.theme ?? 'inherit'}
+              disabled={busy}
+              onchange={(e) => {
+                const v = e.currentTarget.value;
+                void patch(c, { theme: v === 'inherit' ? null : v });
+              }}
+            >
+              <option value="inherit">{t('settings.theme_inherit')}</option>
+              {#each THEMES as th (th)}<option value={th}>{t(`settings.theme_${th}`)}</option>{/each}
             </select>
           </label>
           {#if others(c).length > 0}

@@ -79,9 +79,9 @@
     z-index: 20;
     display: flex;
     justify-content: space-around;
-    background: var(--surface);
-    border-top: 1px solid var(--border);
-    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--color-surface);
+    border-top: 1px solid var(--color-border);
+    padding: var(--space-1) var(--space-1) max(var(--space-1), env(safe-area-inset-bottom));
   }
   .bar a,
   .bar button {
@@ -90,13 +90,19 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.1rem;
-    padding: 0.45rem 0.15rem;
-    font-size: 0.7rem;
-    color: var(--muted);
+    gap: 2px;
+    padding: var(--space-1) 2px;
+    font-size: 0.6875rem;
+    color: var(--color-text-muted);
     text-decoration: none;
     background: none;
-    border-radius: 0;
+    border-radius: var(--radius-m);
+  }
+  /* The icon sits in a pill that fills for the current page. */
+  .bar :global(svg) {
+    box-sizing: content-box;
+    padding: 2px var(--space-3);
+    border-radius: 999px;
   }
   .bar span {
     max-width: 100%;
@@ -106,35 +112,42 @@
   }
   .bar [aria-current='page'],
   .bar .active {
-    color: var(--accent);
+    color: var(--color-text);
     font-weight: 700;
+  }
+  .bar [aria-current='page'] :global(svg),
+  .bar .active :global(svg) {
+    background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface));
+    color: var(--color-accent);
   }
   .sheet {
     position: fixed;
-    inset: auto 0 calc(3.6rem + env(safe-area-inset-bottom)) 0;
+    inset: auto 0 calc(3.75rem + env(safe-area-inset-bottom)) 0;
     z-index: 21;
-    background: var(--surface);
-    border-top: 1px solid var(--border);
-    box-shadow: 0 -4px 16px rgb(0 0 0 / 0.15);
+    background: var(--color-surface-raised);
+    border-top: 1px solid var(--color-border);
+    border-radius: var(--radius-l) var(--radius-l) 0 0;
+    box-shadow: var(--shadow-2);
     max-height: 60dvh;
     overflow: auto;
   }
   .sheet ul {
     list-style: none;
     margin: 0;
-    padding: 0.5rem;
+    padding: var(--space-2);
   }
   .sheet a {
     display: flex;
-    gap: 0.6rem;
+    gap: var(--space-3);
     align-items: center;
-    padding: 0.7rem;
-    color: var(--text);
+    min-height: 2.75rem;
+    padding: 0 var(--space-3);
+    color: var(--color-text);
     text-decoration: none;
-    border-radius: 0.5rem;
+    border-radius: var(--radius-m);
   }
   .sheet a[aria-current='page'] {
-    background: var(--accent);
-    color: var(--accent-text);
+    background: color-mix(in srgb, var(--color-accent) 13%, var(--color-surface-raised));
+    font-weight: 600;
   }
 </style>

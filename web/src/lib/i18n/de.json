@@ -213,7 +213,9 @@
     "devices": "Geräte",
     "settings": "Einstellungen",
     "admin": "Verwaltung",
-    "more": "Mehr"
+    "more": "Mehr",
+    "expand": "Navigation aufklappen",
+    "collapse": "Navigation einklappen"
   },
   "events": {
     "last": "Zuletzt: {event}, {time}",
@@ -379,7 +381,12 @@
     "start_dashboard": "Start-Dashboard",
     "start_default": "Vorgabe",
     "nav_reset": "Zurücksetzen",
-    "nav_reset_done": "Zurückgesetzt: Es gelten wieder die übergeordneten Einstellungen."
+    "nav_reset_done": "Zurückgesetzt: Es gelten wieder die übergeordneten Einstellungen.",
+    "theme": "Farbschema",
+    "theme_auto": "Automatisch (wie das System)",
+    "theme_light": "Hell",
+    "theme_dark": "Dunkel",
+    "theme_inherit": "Wie für alle meine Endgeräte"
   },
   "admin": {
     "table": {
