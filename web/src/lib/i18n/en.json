@@ -668,6 +668,11 @@
       "security_only": "Security events only",
       "apply": "Filter",
       "actions": {
+        "area": {
+          "create": "Area created",
+          "delete": "Area deleted",
+          "update": "Area changed"
+        },
         "auth": {
           "lockout": "Account locked",
           "login_failed": "Sign-in failed",
@@ -717,10 +722,8 @@
           "delete": "Group deleted",
           "update": "Group changed"
         },
-        "area": {
-          "create": "Area created",
-          "delete": "Area deleted",
-          "update": "Area changed"
+        "hardware": {
+          "activate_zigbee": "Zigbee coordinator activated"
         },
         "invite": {
           "accept_failed": "Invitation failed",
@@ -952,6 +955,40 @@
       "err_locale": "German or English only.",
       "err_unknown": "Unknown setting {key}.",
       "err_invalid": "Invalid value: {detail}"
+    },
+    "hardware": {
+      "title": "Hardware",
+      "intro": "Shows which Zigbee coordinators and network prerequisites for Matter this computer offers.",
+      "refresh": "Search again",
+      "checked_at": "Last checked: {time}",
+      "zigbee": "Zigbee",
+      "none": "No Zigbee coordinator found.",
+      "none_hint": "Plug in a USB stick and pass it to the container by adding /dev/serial/by-id:/dev/serial/by-id:ro under \"devices:\" in the Compose file. Or use an existing Zigbee2MQTT.",
+      "use_existing": "Use an existing Zigbee2MQTT",
+      "name": "Name",
+      "path": "Connection",
+      "adapter": "Type",
+      "adapter_unknown": "Unknown – please choose",
+      "kind_serial": "USB",
+      "kind_network": "Network",
+      "activate": "Activate Zigbee",
+      "activated": "Zigbee is activated. The service is starting.",
+      "no_plugin": "The Zigbee plugin is not installed.",
+      "matter": "Matter",
+      "matter_intro": "Matter devices need a home network with IPv6 and multicast. Devices that use Thread also need a Thread border router (for example HomePod, Nest Hub or Apple TV).",
+      "ok": "OK",
+      "problem": "Problem",
+      "ipv6": "IPv6 in the home network",
+      "multicast": "Multicast (finding devices)",
+      "thread_route": "Thread border router",
+      "border_routers": "Border routers found: {list}"
+    }
+  },
+  "hardware": {
+    "matter": {
+      "no_ipv6": "This computer has no IPv6 address in the home network, so Matter will not work. Check that IPv6 is enabled on your router and that the container runs in host networking.",
+      "no_multicast": "Multicast messages are not possible in the home network, so Matter devices will not be found. The container must run in host networking.",
+      "no_thread_route": "No Thread border router was found. Devices on Wi-Fi or Ethernet still work, devices on Thread do not."
     }
   }
 }

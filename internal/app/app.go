@@ -22,6 +22,7 @@ import (
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
+	"smarthome/internal/hardware"
 	"smarthome/internal/health"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
@@ -97,6 +98,7 @@ type App struct {
 	health     *health.Service
 	backup     *backup.Service
 	mqtt       *mqtt.Broker
+	hardware   *hardware.Detector
 	api        *api.Server
 	handler    http.Handler
 
@@ -158,6 +160,8 @@ func New(cfg Config) (*App, error) {
 		db.Close()
 		return nil, err
 	}
+	a.hardware = hardware.NewDetector(hardware.DetectorOptions{
+		SerialDir: os.Getenv(EnvHardwareSerialDir), SysfsRoot: os.Getenv(EnvHardwareSysfs)})
 	a.identity = identity.NewService(db, a.bus)
 	a.identity.UseSettings(a.settings)
 	a.identity.UseSecretBox(box)
@@ -232,12 +236,20 @@ func New(cfg Config) (*App, error) {
 		Health:     a.health,
 		Metrics:    health.MetricsHandler(a.health, a.bus.DroppedTotal, a.mqtt),
 		MQTT:       a.mqtt,
+		Hardware:   a.hardware,
 		Backup:     a.backup,
 		Restart:    a.requestRestart,
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
 }
+
+// Environment variables that point the hardware detection at other
+// directories (end-to-end tests fake a stick with them).
+const (
+	EnvHardwareSerialDir = "SMARTHOME_HARDWARE_SERIAL_DIR"
+	EnvHardwareSysfs     = "SMARTHOME_HARDWARE_SYSFS"
+)
 
 // newMQTT creates the embedded MQTT broker from the settings (read at
 // start: changes apply when the core is started the next time).
@@ -381,6 +393,15 @@ func (a *App) Run(ctx context.Context) (err error) {
 	defer func() {
 		stopHealth()
 		healthWG.Wait()
+	}()
+
+	// The hardware detection refreshes every minute until ctx is done.
+	hwCtx, stopHardware := context.WithCancel(context.Background())
+	var hwWG sync.WaitGroup
+	hwWG.Go(func() { a.hardware.Loop(hwCtx) })
+	defer func() {
+		stopHardware()
+		hwWG.Wait()
 	}()
 
 	// Scheduled backups use the store: they end before it is closed.
