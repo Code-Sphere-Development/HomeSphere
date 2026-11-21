@@ -1,18 +1,17 @@
 -- Automations: a rule paused by the engine (flapping) stays paused until an
 -- administrator resumes it; paused_reason is empty for a rule that is not
--- paused.
+-- paused, paused_capability_id names the capability it fought over.
 ALTER TABLE automations ADD COLUMN paused_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE automations ADD COLUMN paused_capability_id TEXT NOT NULL DEFAULT '';
 
--- Manual override: a command by a person locks a rule's commands on that
--- capability. until is the end of a time-bound lock (minutes, until_time);
--- a lock until a mode change has until NULL and names the mode's
--- capability with its value at lock time (released once it differs).
-CREATE TABLE automation_overrides (
-  automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
-  capability_id TEXT NOT NULL REFERENCES capabilities(id) ON DELETE CASCADE,
-  until         TEXT,
-  until_cap     TEXT NOT NULL DEFAULT '',
-  until_value   TEXT NOT NULL DEFAULT 'null',
-  created_at    TEXT NOT NULL,
-  PRIMARY KEY (automation_id, capability_id)
+-- Manual override: the last command a person sent to a capability (for a
+-- group: the group and every member it reached). Each rule decides by its
+-- own override setting whether that command still locks its commands.
+-- modes_json holds the values of the modes named by "until mode change"
+-- settings at the time of the command (mode capability ID -> value).
+CREATE TABLE automation_manual_commands (
+  capability_id TEXT PRIMARY KEY REFERENCES capabilities(id) ON DELETE CASCADE,
+  at            TEXT NOT NULL,
+  user_id       TEXT NOT NULL DEFAULT '',
+  modes_json    TEXT NOT NULL DEFAULT '{}'
 );

@@ -78,6 +78,9 @@ type Automation struct {
 	// PausedReason is set while the engine paused the rule (PausedFlapping);
 	// it runs again once an administrator resumes it.
 	PausedReason string `json:"paused_reason"`
+	// PausedCapabilityID is the capability a rule paused for flapping
+	// fought over.
+	PausedCapabilityID string `json:"paused_capability_id"`
 }
 
 // PausedFlapping: the rule took part in commanding a capability back and

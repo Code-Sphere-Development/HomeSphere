@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"smarthome/internal/devices"
+	"smarthome/internal/events"
 	"smarthome/internal/policy"
 )
 
@@ -384,7 +385,15 @@ func TestFlappingPausesRules(t *testing.T) {
 	if p := trOn[4]; p.Result != ResultPaused || p.Error != ReasonFlapping || stepAt(t, p, "run").CapabilityID != f.caps["lamp"] {
 		t.Fatalf("paused trace %s %s %s", p.Result, p.Error, p.Steps)
 	}
-	f.waitTraces(t, off.ID, 5)
+	// The run that paused its own rule is recorded as paused.
+	trOff := f.waitTraces(t, off.ID, 4)
+	if p := trOff[3]; p.Result != ResultPaused || p.Error != ReasonFlapping || stepAt(t, p, "actions[0]").Result != StepOK ||
+		stepAt(t, p, "run").CapabilityID != f.caps["lamp"] {
+		t.Fatalf("self-paused run %s %s %s", p.Result, p.Error, p.Steps)
+	}
+	f.restart(t) // the problem with its capability survives a restart
+	f.report(t, "button", `{"event":"x","seq":1}`)
+	f.report(t, "lamp", `{"on":false}`)
 	probs := f.eng.Problems(ctx)
 	ids := []string{on.ID, off.ID}
 	slices.Sort(ids)
@@ -403,7 +412,7 @@ func TestFlappingPausesRules(t *testing.T) {
 		t.Fatalf("paused rule ran: %d traces", n)
 	}
 	// An administrator resumes them.
-	if _, err := f.svc.SetPaused(ctx, on.ID, ""); err != nil {
+	if _, err := f.svc.SetPaused(ctx, on.ID, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.eng.Reload(ctx, on.ID); err != nil {
@@ -414,7 +423,7 @@ func TestFlappingPausesRules(t *testing.T) {
 	if probs := f.eng.Problems(ctx); len(probs) != 1 || fmt.Sprint(probs[0].Detail["automation_ids"]) != fmt.Sprint([]string{off.ID}) {
 		t.Fatalf("problems after resuming one: %+v", probs)
 	}
-	if _, err := f.svc.SetPaused(ctx, off.ID, ""); err != nil {
+	if _, err := f.svc.SetPaused(ctx, off.ID, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if probs := f.eng.Problems(ctx); probs != nil {
@@ -445,5 +454,164 @@ func TestStateRuleDelayDebounces(t *testing.T) {
 	wantCalls(t, f.sim.taken(), "lamp:turn_on")
 	if tr := lastTrace(t, f, sr.ID); tr.Result != ResultOK || stepAt(t, tr, "target").Result != StepOK {
 		t.Fatalf("after delay: %s %s", tr.Result, tr.Steps)
+	}
+}
+
+// annaCommands lets a person with control right send cmd to capID.
+func annaCommands(t *testing.T, f *engineFixture, capID, cmd string) {
+	t.Helper()
+	anna := f.user(t, fmt.Sprintf("anna%d", time.Now().UnixNano()))
+	f.grant(t, anna, policy.TargetAll, "", policy.LevelControl)
+	if _, err := f.reg.Execute(context.Background(), anna, capID, devices.Command{Name: cmd}, devices.ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A person's command on a group member locks rules commanding the group.
+func TestManualOverrideGroupMember(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	g, err := f.reg.CreateGroup(ctx, "Alle", "", "switch", []string{f.caps["lamp"], f.caps["fan"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dd, err := f.reg.GetDevice(ctx, g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := dd.Capabilities[0].ID
+	groupOn := `{"type":"command","capability_id":"` + group + `","name":"turn_on"}`
+	ev := f.rule(t, RunQueued, false, pressTrigger, ``, groupOn)
+	f.report(t, "sensor", `{"on":false}`)
+	sr := f.stateRule(t, sensorOn, groupOn, "", 0, nil)
+	annaCommands(t, f, f.caps["lamp"], "turn_off")
+	f.settle(t)
+	f.sim.taken()
+
+	f.report(t, "sensor", `{"on":true}`)
+	f.stateIdle(t, sr.ID)
+	wantCalls(t, f.sim.taken())
+	s := wantLockedTrace(t, f, sr.ID)
+	if v, _ := s.Value.(map[string]any); v["capability_id"] != f.caps["lamp"] {
+		t.Fatalf("lock %v", s.Value)
+	}
+	f.press(t, "press")
+	tr := f.waitTraces(t, ev.ID, 1)[0]
+	if s := stepAt(t, tr, "actions[0]"); s.Reason != ReasonManualOverride {
+		t.Fatalf("event rule on group: %s", tr.Steps)
+	}
+	wantCalls(t, f.sim.taken())
+}
+
+// Manual commands are recorded independently of the loaded rules: a rule
+// enabled after the command is locked too.
+func TestManualOverrideRuleEnabledLater(t *testing.T) {
+	f := newEngineFixture(t)
+	annaCommands(t, f, f.caps["lamp"], "turn_off")
+	f.sim.taken()
+	sr := f.stateRule(t, sensorOn, lampOn, "", 0, nil)
+	wantCalls(t, f.sim.taken())
+	wantLockedTrace(t, f, sr.ID)
+	f.clock.Advance(61 * time.Minute) // default 60 minutes
+	f.stateIdle(t, sr.ID)
+	wantCalls(t, f.sim.taken(), "lamp:turn_on")
+}
+
+// A mode that cannot be read at the time of the manual command: the rule
+// waiting for its change falls back to 60 minutes.
+func TestManualOverrideUntilModeFallback(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	m, err := f.help.CreateMode(ctx, "Nacht", "switch", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.settle(t)
+	sr := f.stateRule(t, sensorOn, lampOn, "", 0, &Override{Kind: OverrideUntilMode, Value: m.ID})
+	wantCalls(t, f.sim.taken(), "lamp:turn_on")
+	if err := f.reg.SetPluginAvailability(ctx, devices.HelpersPluginID, devices.AvailUnavailable, f.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	annaCommands(t, f, f.caps["lamp"], "turn_off")
+	if err := f.reg.SetPluginAvailability(ctx, devices.HelpersPluginID, devices.AvailAvailable, f.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.settle(t)
+	f.sim.taken()
+	toggleSensor(t, f, sr.ID)
+	wantCalls(t, f.sim.taken())
+	s := wantLockedTrace(t, f, sr.ID)
+	if v, _ := s.Value.(map[string]any); v["until"] != "2026-11-21T13:00:00Z" {
+		t.Fatalf("fallback lock %v", s.Value)
+	}
+	f.clock.Advance(61 * time.Minute)
+	f.stateIdle(t, sr.ID)
+	wantCalls(t, f.sim.taken(), "lamp:turn_on")
+}
+
+// The lock is recorded within the command itself, not from the bus: it
+// holds even when the engine's bus subscription dropped events.
+func TestManualOverrideSurvivesBusDrops(t *testing.T) {
+	f := newEngineFixture(t)
+	sr := f.stateRule(t, sensorOn, lampOn, lampOff, 0, nil)
+	f.sim.taken()
+	blk := make(chan struct{})
+	f.mu.Lock()
+	f.block = blk
+	f.mu.Unlock()
+	for i := 0; i < 2*busBuffer; i++ {
+		f.bus.Publish(events.Event{Kind: events.KindHealth, Payload: struct{}{}})
+	}
+	annaCommands(t, f, f.caps["lamp"], "turn_off")
+	f.mu.Lock()
+	f.block = nil
+	f.mu.Unlock()
+	close(blk)
+	waitFor(t, "engine drained", func() bool { return len(f.eng.sub.C) == 0 })
+	f.settle(t)
+	if f.eng.Stats().BusDropped == 0 {
+		t.Fatal("no bus events dropped")
+	}
+	f.sim.taken()
+	toggleSensor(t, f, sr.ID)
+	wantCalls(t, f.sim.taken())
+	wantLockedTrace(t, f, sr.ID)
+}
+
+// A target that was unavailable is retried once it reports again.
+func TestStateRuleRetriesUnavailableTarget(t *testing.T) {
+	f := newEngineFixture(t)
+	f.reportAvail(t, "lamp", devices.AvailUnavailable, "")
+	sr := f.stateRule(t, sensorOn, lampOn, "", 0, nil)
+	wantCalls(t, f.sim.taken())
+	if tr := lastTrace(t, f, sr.ID); tr.Result != ResultUndetermined || !strings.Contains(tr.Error, ReasonUnavailable) {
+		t.Fatalf("unavailable target: %s %q", tr.Result, tr.Error)
+	}
+	f.report(t, "lamp", `{"on":false}`)
+	f.stateIdle(t, sr.ID)
+	wantCalls(t, f.sim.taken(), "lamp:turn_on")
+	// Once reconciled, target changes alone are not followed again.
+	f.report(t, "lamp", `{"on":false}`)
+	f.stateIdle(t, sr.ID)
+	wantCalls(t, f.sim.taken())
+}
+
+// Manual command records go with their capability.
+func TestManualRecordsPrunedWithCapability(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	annaCommands(t, f, f.caps["lamp"], "turn_off")
+	if recs, err := f.svc.manualRecords(ctx, []string{f.caps["lamp"]}); err != nil || len(recs) != 1 {
+		t.Fatalf("records %v %v", recs, err)
+	}
+	c, err := f.reg.GetCapability(ctx, f.caps["lamp"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.reg.DeleteDevice(ctx, c.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	if recs, err := f.svc.manualRecords(ctx, []string{f.caps["lamp"]}); err != nil || len(recs) != 0 {
+		t.Fatalf("records after delete %v %v", recs, err)
 	}
 }

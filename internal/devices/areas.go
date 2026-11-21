@@ -22,8 +22,9 @@ type Registry struct {
 	engine *policy.Engine
 	grants *policy.Store
 
-	hookMu     sync.Mutex
-	mergeHooks []MergeHook
+	hookMu      sync.Mutex
+	mergeHooks  []MergeHook
+	manualHooks []ManualCommandHook
 
 	cmds atomic.Pointer[CommandConfig] // see ConfigureCommands
 }

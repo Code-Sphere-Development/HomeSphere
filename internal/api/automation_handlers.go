@@ -255,7 +255,7 @@ func (s *server) adminResumeAutomation(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, a)
 		return
 	}
-	if a, err = s.deps.Automations.SetPaused(r.Context(), a.ID, ""); err != nil {
+	if a, err = s.deps.Automations.SetPaused(r.Context(), a.ID, "", ""); err != nil {
 		s.automationError(w, r, err)
 		return
 	}
