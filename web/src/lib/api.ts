@@ -22,6 +22,11 @@ export async function requestRaw<T>(method: string, path: string, body: BodyInit
   return send<T>(method, path, body, contentType);
 }
 
+/** Sends multipart/form-data (the browser sets the boundary); answered like request(). */
+export async function requestForm<T>(method: string, path: string, form: FormData): Promise<T> {
+  return send<T>(method, path, form);
+}
+
 async function send<T>(method: string, path: string, body?: BodyInit, contentType?: string): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   const init: RequestInit = { method, credentials: 'same-origin', headers };

@@ -33,6 +33,8 @@ import (
 	"smarthome/internal/secrets"
 	"smarthome/internal/settings"
 	"smarthome/internal/store"
+	"smarthome/internal/stream"
+	"smarthome/internal/widgets"
 )
 
 // shutdownTimeout bounds the graceful end of open HTTP requests.
@@ -92,6 +94,7 @@ type App struct {
 	engine     *policy.Engine
 	devices    *devices.Registry
 	dashboards *dashboards.Service
+	widgets    *widgets.Store
 	audit      *audit.Log
 	history    *history.Writer
 	host       *plugins.Host
@@ -99,6 +102,7 @@ type App struct {
 	backup     *backup.Service
 	mqtt       *mqtt.Broker
 	hardware   *hardware.Detector
+	streams    *stream.Manager
 	api        *api.Server
 	handler    http.Handler
 
@@ -193,6 +197,17 @@ func New(cfg Config) (*App, error) {
 		Settings:   a.settings,
 	}, a.devices, box, a.bus, cfg.Launcher)
 	a.host.UseMQTT(a.mqtt)
+	// Camera live video: go2rtc is started on the first stream
+	// ($SMARTHOME_GO2RTC or /usr/local/bin/go2rtc).
+	a.streams = stream.New(stream.Config{Sources: a.host})
+	a.widgets, err = widgets.NewStore(l.Widgets())
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	// Layouts may use built-in, plugin (p-<plugin>-<type>) and package
+	// (x-<id>) widget types; the prefixes keep them apart.
+	a.dashboards.SetCatalog(dashboards.Catalogs{dashboards.BuiltinCatalog(), a.host.WidgetCatalog(), a.widgets})
 	// Imported plugin configurations are validated and sealed by the host
 	// (the manifests it discovers at start).
 	a.backup.UsePlugins(a.host)
@@ -205,7 +220,7 @@ func New(cfg Config) (*App, error) {
 		Admins:       a.identity,
 		Audit:        a.audit,
 		Backup:       a.backup,
-		Extra:        []health.ProblemSource{a.backup, a.mqtt},
+		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams},
 		DataDir:      l.Root,
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
@@ -237,6 +252,8 @@ func New(cfg Config) (*App, error) {
 		Metrics:    health.MetricsHandler(a.health, a.bus.DroppedTotal, a.mqtt),
 		MQTT:       a.mqtt,
 		Hardware:   a.hardware,
+		Widgets:    a.widgets,
+		Streams:    a.streams,
 		Backup:     a.backup,
 		Restart:    a.requestRestart,
 	})
@@ -429,6 +446,9 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.host.Stop()
+	// go2rtc ends after the camera stream connections (closed with the
+	// other WebSockets below).
+	defer a.streams.Close()
 	// WebSockets are hijacked connections http.Server.Shutdown neither
 	// tracks nor closes: once HTTP is shut down (this defer runs before
 	// host.Stop and Close), close them with 1001 and wait for their run

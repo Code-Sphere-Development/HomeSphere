@@ -106,9 +106,26 @@ export class PluginError extends Error {
 /** Says the device cannot be reached. */
 export const ErrUnavailable = new PluginError("unavailable", "device unavailable");
 
+/** Kinds of live video sources. */
+export const StreamRTSP = "rtsp";
+export const StreamHLS = "hls";
+export const StreamMJPEG = "mjpeg";
+export const StreamWebRTCWHEP = "webrtc-whep";
+
+/**
+ * Where the core can pull the live video of a camera from. `url` must use
+ * rtsp:// for `rtsp` and http(s):// for the other kinds; the core keeps it to
+ * itself. No `expiresAt`: no expiry.
+ */
+export interface StreamSource {
+  url: string;
+  kind: typeof StreamRTSP | typeof StreamHLS | typeof StreamMJPEG | typeof StreamWebRTCWHEP;
+  expiresAt?: Date;
+}
+
 /**
  * Implemented by a plugin; see README.md for when each method is called.
- * Command, action and snapshot calls run concurrently; the core waits 10
+ * Command, action, snapshot and stream calls run concurrently; the core waits 10
  * seconds for the answer.
  */
 export interface Handler {
@@ -116,6 +133,8 @@ export interface Handler {
   command(ctx: Context, extCapId: string, name: string, args: Record<string, unknown>): Promise<void>;
   action(ctx: Context, action: string, payload: unknown): Promise<unknown>;
   snapshot?(ctx: Context, extCapId: string): Promise<{ image: Uint8Array; contentType: string }>;
+  /** Optional: live video; without it stream requests are answered "unsupported". */
+  stream?(ctx: Context, extCapId: string): Promise<StreamSource>;
   configChanged(ctx: Context, config: unknown): Promise<void>;
 }
 

@@ -105,7 +105,7 @@ func seed(t *testing.T, db *store.DB, box *secrets.Box) {
 		grantUser, userAnna, capLamp, grantRole, roleFamily, areaLiving)
 	exec(`INSERT INTO dashboards (id, slug, title, icon, nav_icon, show_in_sidebar, position, template, created_at)
 		VALUES (?, 'zuhause', 'Zuhause', 'home', NULL, 1, 0, NULL, 'x')`, dashHome)
-	exec(`INSERT INTO dashboard_layouts VALUES (?, 'phone', '{"widgets":[{"type":"tile","capability_id":"`+capLamp+`","w":2}],"columns":4}'),
+	exec(`INSERT INTO dashboard_layouts(dashboard_id, form_factor, layout_json) VALUES (?, 'phone', '{"widgets":[{"type":"tile","capability_id":"`+capLamp+`","w":2}],"columns":4}'),
 		(?, 'desktop', '{"columns":12,"widgets":[]}')`, dashHome, dashHome)
 	exec(`INSERT INTO access_entries (id, resource_kind, resource_id, user_id, role_id, allowed)
 		VALUES ('a2', 'dashboard', ?, ?, NULL, 0), ('a1', 'dashboard', ?, NULL, ?, 1)`, dashHome, userAnna, dashHome, roleFamily)
@@ -899,5 +899,47 @@ func TestImportSkipsUnwritableTargetDir(t *testing.T) {
 	b["settings.yaml"] = []byte("backup_target_dir: relative/dir\n")
 	if _, err := g.svc.Import(ctx, b, ImportOptions{}); !errors.Is(err, ErrInvalidImport) {
 		t.Fatalf("relative path: %v", err)
+	}
+}
+
+// Imported layouts get a revision above the replaced ones: an editor
+// still holding the old layout (or "none") gets a conflict instead of
+// silently overwriting the import.
+func TestImportRaisesLayoutRevisions(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	b := export(t, f)
+	if _, err := f.db.Exec(`UPDATE dashboard_layouts SET revision = 5 WHERE dashboard_id = ? AND form_factor = 'desktop'`, dashHome); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`INSERT INTO dashboard_layout_floor (dashboard_id, form_factor, revision) VALUES (?, 'phone', 3)`, dashHome); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Import(ctx, b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	revs := map[string]int{}
+	rows, err := f.db.Query(`SELECT form_factor, revision FROM dashboard_layouts WHERE dashboard_id = ?`, dashHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var ff string
+		var rev int
+		if err := rows.Scan(&ff, &rev); err != nil {
+			t.Fatal(err)
+		}
+		revs[ff] = rev
+	}
+	rows.Close()
+	if revs["desktop"] != 6 || revs["phone"] != 4 {
+		t.Fatalf("revisions %v", revs)
+	}
+	svc := dashboards.New(f.db)
+	l := dashboards.LayoutV2{Version: 2, Sections: []dashboards.SectionV2{}}
+	for ff, stale := range map[dashboards.FormFactor]int{dashboards.FFDesktop: 5, dashboards.FFPhone: 0} {
+		if _, err := svc.SetLayout(ctx, dashHome, ff, stale, l, nil); !errors.Is(err, dashboards.ErrLayoutConflict) {
+			t.Errorf("%s with stale revision %d: %v", ff, stale, err)
+		}
 	}
 }

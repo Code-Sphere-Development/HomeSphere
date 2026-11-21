@@ -1,38 +1,43 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { ApiError } from '$lib/api';
-  import { capabilityIndex, layoutCapabilityIds, loadDashboard, type Dashboard, type Layout } from '$lib/dashboards';
+  import { loadDashboard, type Dashboard, type Layout } from '$lib/dashboards';
   import { loadDevices, type Device } from '$lib/devices';
   import { errorMessage } from '$lib/errors';
-  import { loadHealth, type HealthReport } from '$lib/health';
   import { t } from '$lib/i18n';
-  import { createCapabilityWatcher } from '$lib/live';
-  import { formFactor } from '$lib/stores/app';
+  import { app, formFactor } from '$lib/stores/app';
+  import type { FormFactor } from '$lib/formfactor';
   import { onAccessChanged, onDeviceChanged, onReconnected } from '$lib/ws';
-  import DashboardView from '$lib/components/DashboardView.svelte';
+  import Grid from '$lib/components/dashboard/Grid.svelte';
+  import EditMode from '$lib/components/editor/EditMode.svelte';
 
   let dashboard = $state<Dashboard | null>(null);
   let layout = $state<Layout | null>(null);
+  let inheritedFrom = $state<FormFactor | null>(null);
+  // The form factor the layout was loaded for (the grid follows it, not a newer one still loading).
+  let layoutFor = $state<FormFactor>('desktop');
   let devices = $state<Device[]>([]);
-  let health = $state<HealthReport | null>(null);
   let error = $state('');
   let notFound = $state(false);
   let seq = 0;
 
   const slug = $derived(page.params.slug ?? '');
+  // Editing is for admins only (the core refuses the layout routes to anyone else, too).
+  const kiosk = $derived($app.me?.client?.kiosk === true);
+  const isAdmin = $derived($app.me?.is_admin === true && !kiosk); // no edit button in kiosk mode
+  let editing = $state(false);
 
   async function load(s: string, ff: typeof $formFactor) {
     const my = ++seq;
     error = '';
     try {
       const [d, devs] = await Promise.all([loadDashboard(s, ff), loadDevices()]);
-      const wantsHealth = d.layout.sections.some((sec) => sec.widgets.some((w) => w.kind.startsWith('health_')));
-      const h = wantsHealth ? await loadHealth().catch(() => null) : null;
       if (my !== seq) return; // a newer load is under way
       dashboard = d.dashboard;
       layout = d.layout;
+      inheritedFrom = d.inherited_from;
+      layoutFor = ff;
       devices = devs;
-      health = h;
       notFound = false;
     } catch (e) {
       if (my !== seq) return;
@@ -48,20 +53,17 @@
     void load(slug, $formFactor);
   });
 
-  // Only the capabilities on this dashboard are subscribed; leaving it
-  // (or switching dashboards) unsubscribes them.
-  const ids = $derived(layoutCapabilityIds(layout));
-  const watcher = createCapabilityWatcher();
-  $effect(() => watcher.set(ids));
-  $effect(() => () => watcher.stop());
+  // Another dashboard: not in edit mode (the editor asked before leaving).
+  $effect(() => {
+    void slug;
+    editing = false;
+  });
 
   $effect(() => {
     const reload = () => void load(slug, $formFactor);
     const offs = [onAccessChanged(reload), onReconnected(reload), onDeviceChanged(reload)];
     return () => offs.forEach((off) => off());
   });
-
-  const caps = $derived(capabilityIndex(devices));
 </script>
 
 <svelte:head><title>{dashboard?.title ?? t('common.app_name')}</title></svelte:head>
@@ -71,12 +73,46 @@
   <p>{t('dashboard.not_found')}</p>
   <p><a href="/devices">{t('nav.devices')}</a></p>
 {:else if layout && dashboard}
-  <h1 class="page-title">{dashboard.title}</h1>
+  <div class="head">
+    {#if !kiosk}<h1 class="page-title">{dashboard.title}</h1>{/if}
+    {#if isAdmin && !editing}
+      <button type="button" class="secondary" onclick={() => (editing = true)}>{t('editor.edit')}</button>
+    {/if}
+  </div>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  <DashboardView {layout} {caps} {devices} {health} />
+  {#if editing && isAdmin}
+    {#key `${dashboard.id}:${dashboard.template}`}
+      <EditMode
+        {dashboard}
+        {devices}
+        formFactor={layoutFor}
+        onclose={(saved) => {
+          editing = false;
+          if (saved) void load(slug, $formFactor);
+        }}
+        onconverted={(d) => {
+          dashboard = d;
+          void load(slug, $formFactor);
+        }}
+      />
+    {/key}
+  {:else}
+    <!-- Grid subscribes the live states of exactly the capabilities it shows. -->
+    <Grid {layout} fit={kiosk || layout.fit} formFactor={layoutFor} {inheritedFrom} {devices} dashboardId={dashboard.id} />
+  {/if}
 {:else if error}
   <p class="error" role="alert">{error}</p>
   <button onclick={() => load(slug, $formFactor)}>{t('common.retry')}</button>
 {:else}
   <p class="meta">{t('common.loading')}</p>
 {/if}
+
+<style>
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+</style>

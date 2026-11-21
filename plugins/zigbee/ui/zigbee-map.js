@@ -21,10 +21,10 @@ const mapStyle = `
   .layout { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
   .graph { flex: 3 1 24rem; min-width: 0; overflow: auto; }
   .side { flex: 1 1 14rem; }
-  svg { width: 100%; height: auto; max-height: 75vh; border: 1px solid #8884; border-radius: .5rem; }
+  svg { width: 100%; height: auto; max-height: 75vh; border: 1px solid var(--color-border, #8884); border-radius: .5rem; }
   svg text { font-size: 12px; fill: currentColor; }
-  svg .edge { stroke: #888; stroke-width: 1.5; }
-  svg .edge.weak { stroke: #c00; stroke-width: 2.5; stroke-dasharray: 7 5; }
+  svg .edge { stroke: var(--color-text-muted, #888); stroke-width: 1.5; }
+  svg .edge.weak { stroke: var(--color-problem, #c00); stroke-width: 2.5; stroke-dasharray: 7 5; }
   svg .label { paint-order: stroke; stroke: Canvas; stroke-width: 3px; font-size: 11px; }
   svg .node { fill: Canvas; stroke: currentColor; stroke-width: 2; }
   svg a:focus-visible .node, svg a:hover .node { stroke-width: 4; }

@@ -47,6 +47,11 @@ func (h *handler) Snapshot(ctx context.Context, extCapID string) ([]byte, string
 	return h.sim.snapshot(ctx, extCapID)
 }
 
+// Stream makes the handler a pluginsdk.Streamer.
+func (h *handler) Stream(ctx context.Context, extCapID string) (pluginsdk.StreamSource, error) {
+	return h.sim.stream(ctx, extCapID)
+}
+
 func (h *handler) ConfigChanged(_ context.Context, config json.RawMessage) error {
 	return h.sim.applyConfig(config)
 }

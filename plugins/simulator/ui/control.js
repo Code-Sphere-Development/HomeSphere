@@ -41,15 +41,15 @@ class SimControlPage extends HTMLElement {
     const style = el('style', {
       textContent: `
         :host { display: block; padding: 1rem; font-family: inherit; }
-        section { border: 1px solid #8884; border-radius: .5rem; padding: .75rem; margin-block: .75rem; }
+        section { border: 1px solid var(--color-border, #8884); border-radius: .5rem; padding: .75rem; margin-block: .75rem; }
         h3 { margin: 0 0 .5rem; font-size: 1rem; }
-        .cap { display: grid; gap: .4rem; border-top: 1px solid #8883; padding-block: .6rem; }
+        .cap { display: grid; gap: .4rem; border-top: 1px solid var(--color-border, #8883); padding-block: .6rem; }
         .cap:first-of-type { border-top: 0; }
-        .meta { color: #888; font-size: .85rem; }
+        .meta { color: var(--color-text-muted, #888); font-size: .85rem; }
         textarea { width: 100%; box-sizing: border-box; font-family: monospace; min-height: 3.5rem; }
         .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-        .error { color: #c00; }
-        .ok { color: #080; }
+        .error { color: var(--color-problem, #c00); }
+        .ok { color: var(--color-accent, #080); }
       `,
     });
     this.shadowRoot.replaceChildren(style, ...nodes);

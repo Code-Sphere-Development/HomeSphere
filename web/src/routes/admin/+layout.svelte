@@ -31,17 +31,17 @@
     gap: 0.25rem 0.5rem;
     margin-bottom: 1rem;
     padding-bottom: 0.6rem;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--color-border);
   }
   a {
     padding: 0.3rem 0.65rem;
     border-radius: 0.5rem;
-    color: var(--text);
+    color: var(--color-text);
     text-decoration: none;
     font-size: 0.9rem;
   }
   a[aria-current='page'] {
-    background: var(--accent);
-    color: var(--accent-text);
+    background: var(--color-accent);
+    color: var(--color-accent-text);
   }
 </style>

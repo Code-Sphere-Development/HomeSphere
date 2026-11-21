@@ -213,7 +213,9 @@
     "devices": "Devices",
     "settings": "Settings",
     "admin": "Administration",
-    "more": "More"
+    "more": "More",
+    "expand": "Expand navigation",
+    "collapse": "Collapse navigation"
   },
   "events": {
     "last": "Last: {event}, {time}",
@@ -259,9 +261,11 @@
   "dashboard": {
     "empty": "There is nothing here (yet) that you may see.",
     "no_area": "No room",
-    "placeholder": "This dashboard has no layout yet. The editor will follow.",
     "not_found_title": "Dashboard not found",
-    "not_found": "This dashboard does not exist or you may not open it."
+    "not_found": "This dashboard does not exist or you may not open it.",
+    "collapse": "Collapse section “{title}”",
+    "expand": "Expand section “{title}”",
+    "widget_error": "This widget could not be shown."
   },
   "devices": {
     "search": "Search",
@@ -304,7 +308,8 @@
       "backup_target_failed": "backup target failed",
       "secrets_unreadable": "secrets unreadable",
       "mass_outage": "mass outage",
-      "mqtt_broker_down": "MQTT broker down"
+      "mqtt_broker_down": "MQTT broker down",
+      "stream_proxy_crashing": "camera live view keeps crashing"
     },
     "problem_count": "{count} reports",
     "checked_at": "checked {time}",
@@ -379,7 +384,18 @@
     "start_dashboard": "Start dashboard",
     "start_default": "Default",
     "nav_reset": "Reset",
-    "nav_reset_done": "Reset: the inherited settings apply again."
+    "nav_reset_done": "Reset: the inherited settings apply again.",
+    "theme": "Colour scheme",
+    "theme_auto": "Automatic (follow the system)",
+    "theme_light": "Light",
+    "theme_dark": "Dark",
+    "theme_inherit": "Same as for all my devices",
+    "kiosk": "Kiosk mode",
+    "kiosk_hint": "Wall display: no navigation, the start dashboard fitted to the screen, screen kept awake. To leave, press the top left corner for 2 seconds.",
+    "kiosk_idle": "Return to the start dashboard after (minutes)",
+    "kiosk_dim": "Dim at night",
+    "kiosk_dim_from": "From",
+    "kiosk_dim_to": "To"
   },
   "admin": {
     "table": {
@@ -617,6 +633,39 @@
       "config_invalid": "The configuration was rejected. Please check the entries.",
       "confirm_disable": "The plugin \"{name}\" will be disabled and stopped; its devices become unreachable."
     },
+    "widgets": {
+      "title": "Widget packages",
+      "warning_title": "Caution",
+      "warning": "Foreign widgets have the rights of the signed-in user – install only trusted ones. Until they are sandboxed (Teilprojekt 6) they run in the core's origin, like plugin pages.",
+      "list": "Installed packages",
+      "empty": "No widget packages installed yet.",
+      "name": "Title",
+      "type": "Type",
+      "version": "Version",
+      "binding": "Binding",
+      "installed_by": "Installed by",
+      "installed_at": "Installed at",
+      "size": "Size",
+      "upload": "Upload or update a package",
+      "upload_hint": "A zip file (at most 2 MB) with widget.yaml at the top level, ES modules (*.js) and optionally i18n/de.json and i18n/en.json. A package with the ID of an installed one replaces it (update).",
+      "file": "Zip file",
+      "install": "Upload",
+      "too_large": "The file is larger than 2 MB.",
+      "rejected": "The package was rejected: {reason}",
+      "installed": "“{name}” {version} was installed.",
+      "updated": "“{name}” was updated from {previous} to {version}.",
+      "reload_hint": "Changed widgets appear on every device after the page is reloaded.",
+      "confirm_remove": "The widget package “{name}” will be removed. Tiles of this type are no longer shown on dashboards.",
+      "remove": "Remove",
+      "removed": "“{name}” was removed.",
+      "bindings": {
+        "capability": "Capability",
+        "device": "Device",
+        "group": "Group",
+        "area": "Area",
+        "none": "none"
+      }
+    },
     "tokens": {
       "title": "API tokens",
       "create": "Create token",
@@ -689,6 +738,9 @@
           "delete": "Backup deleted",
           "download": "Backup downloaded",
           "restore": "Restore prepared"
+        },
+        "camera": {
+          "stream": "Camera live view opened"
         },
         "capability": {
           "assign": "Capability moved",
@@ -992,5 +1044,157 @@
       "no_multicast": "Multicast messages are not possible in the home network, so Matter devices will not be found. The container must run in host networking.",
       "no_thread_route": "No Thread border router was found. Devices on Wi-Fi or Ethernet still work, devices on Thread do not."
     }
+  },
+  "tile": {
+    "open": "Open",
+    "closed": "Closed",
+    "open_percent": "{percent} % open",
+    "camera": "Camera",
+    "details": "Details of {name}",
+    "unavailable": "Unavailable",
+    "pending": "Switching …",
+    "read_only": "Read only",
+    "target": "Target",
+    "failed": "Command failed: {error}"
+  },
+  "widgets": {
+    "graph": {
+      "empty": "No history yet.",
+      "range_1h": "1 hour",
+      "range_24h": "24 hours",
+      "range_7d": "7 days",
+      "summary": "{name}, {range}: current {current}, minimum {min}, maximum {max}.",
+      "min": "Min {value}",
+      "max": "Max {value}",
+      "loading": "Loading history …",
+      "failed": "History could not be loaded."
+    },
+    "area": {
+      "lights_on": "{count} light(s) on",
+      "open": "{count} door(s)/window(s) open",
+      "temperature": "Temperature {value}",
+      "humidity": "Humidity {value}",
+      "nothing": "No readings",
+      "details": "Area {name}: details",
+      "list_title": "Area {name}",
+      "unnamed": "Area"
+    },
+    "camera": {
+      "alt": "Still image of {name}",
+      "updated": "Updated at {time}",
+      "no_image": "No image available",
+      "live": "Live",
+      "live_alt": "Live view of {name}"
+    },
+    "health": {
+      "unavailable": "The health status could not be loaded."
+    }
+  },
+  "editor": {
+    "edit": "Edit",
+    "done": "Done",
+    "toolbar": "Edit dashboard",
+    "form_factor": "Device type",
+    "ff": {
+      "phone": "Phone",
+      "tablet": "Tablet",
+      "desktop": "Desktop"
+    },
+    "ff_unsaved": "{ff} (unsaved)",
+    "own_layout": "Own layout",
+    "inherits_from": "Inherits from {from}",
+    "unsaved": "Unsaved changes",
+    "create_own": "Create own layout",
+    "remove_own": "Remove own layout",
+    "remove_own_confirm": "Remove the own layout for {ff}? {ff} then inherits from the next larger device type again.",
+    "undo": "Undo",
+    "redo": "Redo",
+    "discard": "Discard",
+    "discard_confirm": "Discard all unsaved changes?",
+    "save": "Save",
+    "saved": "Saved.",
+    "conflict": "Someone else has changed this dashboard – reload?",
+    "reload": "Reload",
+    "leave_confirm": "There are unsaved changes. Leave anyway? The changes will be lost.",
+    "leave": "Leave",
+    "close_confirm": "There are unsaved changes. Stop editing and discard them?",
+    "fit": "Fit to screen (kiosk)",
+    "fit_overflow": "In fit/kiosk mode the content does not fit on the screen. Make tiles smaller or remove some.",
+    "inherited_readonly": "This layout is inherited from {from}. Create an own layout to change it for {ff}.",
+    "template": "This is a standard dashboard: it is generated from your devices and can only be edited after converting it.",
+    "convert": "Convert",
+    "convert_confirm": "Convert the standard dashboard into an own dashboard? It can then be edited freely; the template is offered again.",
+    "add_widget": "Add widget",
+    "add_section": "Add section",
+    "section_title": "Section title",
+    "section_untitled": "Untitled section",
+    "section_up": "Move section “{title}” up",
+    "section_down": "Move section “{title}” down",
+    "section_delete": "Delete section “{title}”",
+    "section_delete_confirm": "Delete section “{title}” with {count} widget(s)?",
+    "section_empty": "No widgets in this section yet.",
+    "tile": "Tile",
+    "tile_label": "{title}, column {x}, row {y}, size {w} × {h}",
+    "tile_help": "Arrow keys move, Shift+arrow keys resize, Delete removes, Enter opens the settings.",
+    "settings_of": "Settings of “{title}”",
+    "remove_widget": "Remove “{title}”",
+    "resize": "Resize “{title}”",
+    "announce": {
+      "moved": "{title} moved to column {x}, row {y}.",
+      "resized": "{title}: size {w} × {h}.",
+      "removed": "{title} removed.",
+      "added": "{title} added.",
+      "undo": "Undone.",
+      "redo": "Redone."
+    },
+    "broken": {
+      "unknown_type": "Unknown widget type “{type}”.",
+      "unknown_ref": "The linked device, capability or area no longer exists.",
+      "hint": "This tile cannot be shown. Remove it before saving.",
+      "loading": "Loading widget “{type}” …"
+    },
+    "palette": {
+      "title": "Add widget",
+      "search": "Search",
+      "search_hint": "Devices, capabilities, groups, areas or widget types",
+      "section": "Into section",
+      "type_for": "Widget type for {name}",
+      "suggested": "{title} (suggested)",
+      "add": "Add",
+      "add_named": "Add {name}",
+      "none": "Nothing found.",
+      "more": "{count} more matches – refine the search.",
+      "new_section": "New section"
+    },
+    "kind": {
+      "group": "Group",
+      "area": "Area",
+      "widget": "Widget"
+    },
+    "config": {
+      "title": "Settings",
+      "type": "Widget type",
+      "section": "Section",
+      "target": "Linked to",
+      "none": "This widget has no further settings.",
+      "apply": "Apply",
+      "remove": "Remove widget",
+      "text": "Text"
+    },
+    "errors": {
+      "too_many_widgets": "Too many widgets (at most 500).",
+      "too_large": "The layout is too large (at most 256 KB).",
+      "overlap": "Tiles overlap.",
+      "out_of_grid": "A tile does not fit the grid or has a size its type does not allow.",
+      "unknown_type": "A widget type is unknown. Remove the marked tiles.",
+      "unknown_ref": "A tile refers to a device, capability or area that no longer exists. Remove the marked tiles.",
+      "invalid_config": "The settings of a widget are invalid.",
+      "template_dashboard": "A standard dashboard has to be converted first."
+    }
+  },
+  "kiosk": {
+    "exit_title": "Leave kiosk mode?",
+    "exit_text": "The navigation will be shown again on this device.",
+    "exit": "Leave"
   }
 }

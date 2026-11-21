@@ -100,6 +100,20 @@ func CommandEntry(a Actor, capabilityID, capabilityName, command string, args ma
 	}
 }
 
+// ActionCameraStream is the action of a camera live view entry.
+const ActionCameraStream = "camera.stream"
+
+// CameraStreamEntry builds the entry for the start of a camera live view
+// (cameras are security relevant: who watched which camera when).
+func CameraStreamEntry(a Actor, capabilityID, capabilityName string) Entry {
+	return Entry{
+		ActorKind: a.Kind, ActorID: a.ID, ActorName: a.Name,
+		Action:     ActionCameraStream,
+		TargetKind: "capability", TargetID: capabilityID, TargetName: capabilityName,
+		Details: withToken(a, map[string]any{}), Result: ResultOK, SecurityRelevant: true,
+	}
+}
+
 // AdminEntry builds the entry for an administrative change (users, roles,
 // grants, device patches, merges, tokens, invitations, plugin
 // configuration). action names it, e.g. "user.update"; details describes the

@@ -3,6 +3,7 @@ package dashboards
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -169,7 +170,7 @@ func TestDeleteDashboardRemovesDependents(t *testing.T) {
 	if err := f.svc.SetAccess(ctx, KindDashboard, d.ID, []AccessEntry{{UserID: u.ID, Allowed: true}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.svc.SetLayout(ctx, d.ID, FFPhone, Layout{Sections: []Section{}}); err != nil {
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFPhone, 0, LayoutV2{Version: 2}, noRefs{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.svc.SetNavPrefs(ctx, sub(u), "", []NavPref{{DashboardID: d.ID, Visible: ptr(false)}}); err != nil {
@@ -196,8 +197,10 @@ func TestDeviceMergedRewritesLayouts(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	d := f.dash("X")
-	lay := Layout{Sections: []Section{{Widgets: []Widget{{Kind: WidgetCapability, CapabilityID: "c1", DeviceID: "from"}, {Kind: WidgetCapability, CapabilityID: "c2", DeviceID: "other"}}}}}
-	if err := f.svc.SetLayout(ctx, d.ID, FFDesktop, lay); err != nil {
+	lay := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", Widgets: []WidgetV2{
+		{ID: "w1", Type: "tile", W: 2, H: 1, CapabilityID: "c1", DeviceID: "from"},
+		{ID: "w2", Type: "tile", W: 2, H: 1, CapabilityID: "c2", DeviceID: "other"}}}}}
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFDesktop, 0, lay, noRefs{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.svc.HandleDeviceMerged(ctx, "from", "into"); err != nil {
@@ -207,9 +210,31 @@ func TestDeviceMergedRewritesLayouts(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	w := got.Sections[0].Widgets
-	if w[0].DeviceID != "into" || w[1].DeviceID != "other" {
-		t.Fatalf("%+v", w)
+	w := got.Layout.Sections[0].Widgets
+	if w[0].DeviceID != "into" || w[1].DeviceID != "other" || got.Revision != 2 {
+		t.Fatalf("%+v rev %d", w, got.Revision)
+	}
+}
+
+// TestDeviceMergedReportsUnreadableLayout: a broken stored layout is
+// reported (not swallowed) but does not stop the others.
+func TestDeviceMergedReportsUnreadableLayout(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	bad, good := f.dash("Kaputt"), f.dash("Gut")
+	// A v1 layout of the good dashboard is converted while rewriting.
+	if _, err := f.db.Exec(`INSERT INTO dashboard_layouts(dashboard_id, form_factor, layout_json) VALUES (?,?,?), (?,?,?)`,
+		bad.ID, "desktop", `{"sections": from}`,
+		good.ID, "desktop", `{"sections":[{"title":"","area_id":"","compact":false,"widgets":[{"kind":"capability","capability_id":"c1","device_id":"from","read_only":false}]}]}`); err != nil {
+		t.Fatal(err)
+	}
+	err := f.svc.HandleDeviceMerged(ctx, "from", "into")
+	if err == nil || !strings.Contains(err.Error(), bad.ID) {
+		t.Fatalf("error %v should name the broken layout", err)
+	}
+	got, ok, serr := f.svc.StoredLayout(ctx, good.ID, FFDesktop)
+	if serr != nil || !ok || got.Layout.Sections[0].Widgets[0].DeviceID != "into" || got.Layout.Version != 2 {
+		t.Fatalf("good layout not rewritten: %+v %v %v", got, ok, serr)
 	}
 }
 

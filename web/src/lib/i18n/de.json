@@ -213,7 +213,9 @@
     "devices": "Geräte",
     "settings": "Einstellungen",
     "admin": "Verwaltung",
-    "more": "Mehr"
+    "more": "Mehr",
+    "expand": "Navigation aufklappen",
+    "collapse": "Navigation einklappen"
   },
   "events": {
     "last": "Zuletzt: {event}, {time}",
@@ -259,9 +261,11 @@
   "dashboard": {
     "empty": "Hier gibt es (noch) nichts, was du sehen darfst.",
     "no_area": "Ohne Raum",
-    "placeholder": "Für dieses Dashboard gibt es noch kein Layout. Der Editor folgt.",
     "not_found_title": "Dashboard nicht gefunden",
-    "not_found": "Dieses Dashboard gibt es nicht oder du darfst es nicht öffnen."
+    "not_found": "Dieses Dashboard gibt es nicht oder du darfst es nicht öffnen.",
+    "collapse": "Abschnitt „{title}“ einklappen",
+    "expand": "Abschnitt „{title}“ ausklappen",
+    "widget_error": "Dieses Widget konnte nicht angezeigt werden."
   },
   "devices": {
     "search": "Suche",
@@ -304,7 +308,8 @@
       "backup_target_failed": "Sicherungsziel fehlgeschlagen",
       "secrets_unreadable": "Geheimnisse nicht lesbar",
       "mass_outage": "Massenausfall",
-      "mqtt_broker_down": "MQTT-Broker ausgefallen"
+      "mqtt_broker_down": "MQTT-Broker ausgefallen",
+      "stream_proxy_crashing": "Kamera-Livebild stürzt wiederholt ab"
     },
     "problem_count": "{count} Meldungen",
     "checked_at": "geprüft {time}",
@@ -379,7 +384,18 @@
     "start_dashboard": "Start-Dashboard",
     "start_default": "Vorgabe",
     "nav_reset": "Zurücksetzen",
-    "nav_reset_done": "Zurückgesetzt: Es gelten wieder die übergeordneten Einstellungen."
+    "nav_reset_done": "Zurückgesetzt: Es gelten wieder die übergeordneten Einstellungen.",
+    "theme": "Farbschema",
+    "theme_auto": "Automatisch (wie das System)",
+    "theme_light": "Hell",
+    "theme_dark": "Dunkel",
+    "theme_inherit": "Wie für alle meine Endgeräte",
+    "kiosk": "Kiosk-Modus",
+    "kiosk_hint": "Wanddisplay: keine Navigation, Start-Dashboard eingepasst, Bildschirm bleibt an. Beenden: 2 Sekunden in die linke obere Ecke drücken.",
+    "kiosk_idle": "Zurück zum Start-Dashboard nach (Minuten)",
+    "kiosk_dim": "Nachts abdunkeln",
+    "kiosk_dim_from": "Von",
+    "kiosk_dim_to": "Bis"
   },
   "admin": {
     "table": {
@@ -617,6 +633,39 @@
       "config_invalid": "Die Konfiguration wurde abgelehnt. Bitte prüfe die Eingaben.",
       "confirm_disable": "Das Plugin „{name}“ wird deaktiviert und angehalten; seine Geräte sind dann nicht mehr erreichbar."
     },
+    "widgets": {
+      "title": "Widget-Pakete",
+      "warning_title": "Achtung",
+      "warning": "Fremde Widgets haben die Rechte des angemeldeten Benutzers – nur vertrauenswürdige installieren. Bis zur Abschottung (Teilprojekt 6) laufen sie im Ursprung des Kerns, wie Plugin-Seiten.",
+      "list": "Installierte Pakete",
+      "empty": "Noch keine Widget-Pakete installiert.",
+      "name": "Titel",
+      "type": "Typ",
+      "version": "Version",
+      "binding": "Bindung",
+      "installed_by": "Installiert von",
+      "installed_at": "Installiert am",
+      "size": "Größe",
+      "upload": "Paket hochladen oder aktualisieren",
+      "upload_hint": "Eine ZIP-Datei (höchstens 2 MB) mit widget.yaml im Hauptverzeichnis, ES-Modulen (*.js) und optional i18n/de.json und i18n/en.json. Ein Paket mit der ID eines installierten ersetzt dieses (Aktualisierung).",
+      "file": "ZIP-Datei",
+      "install": "Hochladen",
+      "too_large": "Die Datei ist größer als 2 MB.",
+      "rejected": "Das Paket wurde abgelehnt: {reason}",
+      "installed": "„{name}“ {version} wurde installiert.",
+      "updated": "„{name}“ wurde von {previous} auf {version} aktualisiert.",
+      "reload_hint": "Geänderte Widgets erscheinen nach dem Neuladen der Seite auf allen Endgeräten.",
+      "confirm_remove": "Das Widget-Paket „{name}“ wird entfernt. Kacheln dieses Typs werden auf Dashboards nicht mehr angezeigt.",
+      "remove": "Entfernen",
+      "removed": "„{name}“ wurde entfernt.",
+      "bindings": {
+        "capability": "Fähigkeit",
+        "device": "Gerät",
+        "group": "Gruppe",
+        "area": "Raum",
+        "none": "keine"
+      }
+    },
     "tokens": {
       "title": "API-Tokens",
       "create": "Token anlegen",
@@ -689,6 +738,9 @@
           "delete": "Sicherung gelöscht",
           "download": "Sicherung heruntergeladen",
           "restore": "Wiederherstellung vorbereitet"
+        },
+        "camera": {
+          "stream": "Kamera-Livebild geöffnet"
         },
         "capability": {
           "assign": "Fähigkeit verschoben",
@@ -992,5 +1044,157 @@
       "no_multicast": "Im Heimnetz sind keine Multicast-Meldungen möglich. Matter-Geräte werden dann nicht gefunden. Der Container muss im Host-Netzwerk laufen.",
       "no_thread_route": "Es wurde kein Thread-Border-Router gefunden. Geräte mit WLAN oder Ethernet funktionieren trotzdem, Geräte mit Thread nicht."
     }
+  },
+  "tile": {
+    "open": "Offen",
+    "closed": "Geschlossen",
+    "open_percent": "{percent} % offen",
+    "camera": "Kamera",
+    "details": "Details zu {name}",
+    "unavailable": "Nicht verfügbar",
+    "pending": "Wird geschaltet …",
+    "read_only": "Nur lesen",
+    "target": "Soll",
+    "failed": "Befehl fehlgeschlagen: {error}"
+  },
+  "widgets": {
+    "graph": {
+      "empty": "Noch keine Verlaufsdaten.",
+      "range_1h": "1 Stunde",
+      "range_24h": "24 Stunden",
+      "range_7d": "7 Tage",
+      "summary": "{name}, {range}: aktuell {current}, Minimum {min}, Maximum {max}.",
+      "min": "Min {value}",
+      "max": "Max {value}",
+      "loading": "Verlauf wird geladen …",
+      "failed": "Verlauf konnte nicht geladen werden."
+    },
+    "area": {
+      "lights_on": "{count} Licht(er) an",
+      "open": "{count} Tür(en)/Fenster offen",
+      "temperature": "Temperatur {value}",
+      "humidity": "Luftfeuchte {value}",
+      "nothing": "Keine Messwerte",
+      "details": "Raum {name}: Details",
+      "list_title": "Raum {name}",
+      "unnamed": "Raum"
+    },
+    "camera": {
+      "alt": "Standbild von {name}",
+      "updated": "Aktualisiert um {time}",
+      "no_image": "Kein Bild verfügbar",
+      "live": "Live",
+      "live_alt": "Livebild von {name}"
+    },
+    "health": {
+      "unavailable": "Der Gesundheitsstatus konnte nicht geladen werden."
+    }
+  },
+  "editor": {
+    "edit": "Bearbeiten",
+    "done": "Fertig",
+    "toolbar": "Dashboard bearbeiten",
+    "form_factor": "Endgeräte-Typ",
+    "ff": {
+      "phone": "Handy",
+      "tablet": "Tablet",
+      "desktop": "Desktop"
+    },
+    "ff_unsaved": "{ff} (ungespeichert)",
+    "own_layout": "Eigenes Layout",
+    "inherits_from": "Erbt von {from}",
+    "unsaved": "Ungespeicherte Änderungen",
+    "create_own": "Eigenes Layout anlegen",
+    "remove_own": "Eigenes Layout entfernen",
+    "remove_own_confirm": "Eigenes Layout für {ff} entfernen? Danach erbt {ff} wieder vom nächstgrößeren Endgeräte-Typ.",
+    "undo": "Rückgängig",
+    "redo": "Wiederholen",
+    "discard": "Verwerfen",
+    "discard_confirm": "Alle ungespeicherten Änderungen verwerfen?",
+    "save": "Speichern",
+    "saved": "Gespeichert.",
+    "conflict": "Jemand anderes hat dieses Dashboard geändert – neu laden?",
+    "reload": "Neu laden",
+    "leave_confirm": "Es gibt ungespeicherte Änderungen. Trotzdem verlassen? Die Änderungen gehen verloren.",
+    "leave": "Verlassen",
+    "close_confirm": "Es gibt ungespeicherte Änderungen. Bearbeiten beenden und Änderungen verwerfen?",
+    "fit": "Einpassen (Kiosk)",
+    "fit_overflow": "Im Einpass-/Kiosk-Modus passt der Inhalt nicht auf den Bildschirm. Verkleinere Kacheln oder entferne welche.",
+    "inherited_readonly": "Dieses Layout ist von {from} geerbt. Lege ein eigenes Layout an, um es für {ff} zu ändern.",
+    "template": "Dies ist ein Standard-Dashboard: Es wird automatisch aus deinen Geräten erzeugt und lässt sich erst nach dem Umwandeln bearbeiten.",
+    "convert": "Umwandeln",
+    "convert_confirm": "Standard-Dashboard in ein eigenes Dashboard umwandeln? Danach lässt es sich frei bearbeiten; die Vorlage wird wieder angeboten.",
+    "add_widget": "Widget hinzufügen",
+    "add_section": "Abschnitt hinzufügen",
+    "section_title": "Titel des Abschnitts",
+    "section_untitled": "Abschnitt ohne Titel",
+    "section_up": "Abschnitt „{title}“ nach oben",
+    "section_down": "Abschnitt „{title}“ nach unten",
+    "section_delete": "Abschnitt „{title}“ löschen",
+    "section_delete_confirm": "Abschnitt „{title}“ mit {count} Widget(s) löschen?",
+    "section_empty": "Noch keine Widgets in diesem Abschnitt.",
+    "tile": "Kachel",
+    "tile_label": "{title}, Spalte {x}, Zeile {y}, Größe {w} × {h}",
+    "tile_help": "Pfeiltasten verschieben, Umschalt+Pfeiltasten ändern die Größe, Entf entfernt, Eingabetaste öffnet die Einstellungen.",
+    "settings_of": "Einstellungen von „{title}“",
+    "remove_widget": "„{title}“ entfernen",
+    "resize": "Größe von „{title}“ ändern",
+    "announce": {
+      "moved": "{title} verschoben nach Spalte {x}, Zeile {y}.",
+      "resized": "{title}: Größe {w} × {h}.",
+      "removed": "{title} entfernt.",
+      "added": "{title} hinzugefügt.",
+      "undo": "Rückgängig gemacht.",
+      "redo": "Wiederholt."
+    },
+    "broken": {
+      "unknown_type": "Unbekannter Widget-Typ „{type}“.",
+      "unknown_ref": "Das verknüpfte Gerät, die Fähigkeit oder der Raum existiert nicht mehr.",
+      "hint": "Diese Kachel kann nicht angezeigt werden. Entferne sie vor dem Speichern.",
+      "loading": "Widget „{type}“ wird geladen …"
+    },
+    "palette": {
+      "title": "Widget hinzufügen",
+      "search": "Suche",
+      "search_hint": "Geräte, Fähigkeiten, Gruppen, Räume oder Widget-Typen",
+      "section": "In Abschnitt",
+      "type_for": "Widget-Typ für {name}",
+      "suggested": "{title} (Vorschlag)",
+      "add": "Hinzufügen",
+      "add_named": "{name} hinzufügen",
+      "none": "Nichts gefunden.",
+      "more": "{count} weitere Treffer – Suche verfeinern.",
+      "new_section": "Neuer Abschnitt"
+    },
+    "kind": {
+      "group": "Gruppe",
+      "area": "Raum",
+      "widget": "Widget"
+    },
+    "config": {
+      "title": "Einstellungen",
+      "type": "Widget-Typ",
+      "section": "Abschnitt",
+      "target": "Verknüpft mit",
+      "none": "Dieses Widget hat keine weiteren Einstellungen.",
+      "apply": "Übernehmen",
+      "remove": "Widget entfernen",
+      "text": "Text"
+    },
+    "errors": {
+      "too_many_widgets": "Zu viele Widgets (höchstens 500).",
+      "too_large": "Das Layout ist zu groß (höchstens 256 KB).",
+      "overlap": "Kacheln überlappen sich.",
+      "out_of_grid": "Eine Kachel passt nicht ins Raster oder hat eine für ihren Typ unzulässige Größe.",
+      "unknown_type": "Ein Widget-Typ ist unbekannt. Entferne die markierten Kacheln.",
+      "unknown_ref": "Eine Kachel verweist auf ein Gerät, eine Fähigkeit oder einen Raum, die es nicht mehr gibt. Entferne die markierten Kacheln.",
+      "invalid_config": "Die Einstellungen eines Widgets sind ungültig.",
+      "template_dashboard": "Ein Standard-Dashboard muss erst umgewandelt werden."
+    }
+  },
+  "kiosk": {
+    "exit_title": "Kiosk-Modus beenden?",
+    "exit_text": "Die Navigation wird auf diesem Endgerät wieder eingeblendet.",
+    "exit": "Beenden"
   }
 }

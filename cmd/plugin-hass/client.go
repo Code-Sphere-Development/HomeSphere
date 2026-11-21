@@ -274,6 +274,7 @@ type sentState struct {
 type bridge struct {
 	out        sink
 	httpClient *http.Client
+	now        func() time.Time // time.Now; tests replace it
 
 	// Timing; tests shorten them.
 	minBackoff, maxBackoff time.Duration
@@ -302,7 +303,7 @@ type bridge struct {
 }
 
 func newBridge(out sink) *bridge {
-	return &bridge{out: out, httpClient: &http.Client{Timeout: snapshotTimeout},
+	return &bridge{out: out, httpClient: &http.Client{Timeout: snapshotTimeout}, now: time.Now,
 		minBackoff: time.Second, maxBackoff: 60 * time.Second, coalesce: 50 * time.Millisecond, debounce: 2 * time.Second,
 		stableAfter: 30 * time.Second,
 		devices:     map[string]pluginsdk.Device{}, sent: map[string]sentState{},

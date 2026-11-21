@@ -45,7 +45,7 @@
 
 <style>
   .alert {
-    border: 2px solid var(--warn);
+    border: 2px solid var(--color-warn);
     border-radius: 0.7rem;
     padding: 0.7rem 1rem;
     margin: 0.8rem 0;
@@ -53,6 +53,6 @@
   h2 {
     margin: 0 0 0.4rem;
     font-size: 1.05rem;
-    color: var(--warn);
+    color: var(--color-warn);
   }
 </style>

@@ -174,16 +174,16 @@
     align-items: center;
     gap: 0.5rem;
     padding: 0.35rem 0.5rem;
-    border: 1px solid var(--border);
+    border: 1px solid var(--color-border);
     border-radius: 0.6rem;
-    background: var(--surface);
+    background: var(--color-surface);
   }
   .items li.dragging {
     opacity: 0.5;
   }
   .grip {
     cursor: grab;
-    color: var(--muted);
+    color: var(--color-text-muted);
   }
   .vis {
     flex: 1;

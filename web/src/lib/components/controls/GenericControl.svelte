@@ -31,7 +31,7 @@
     font-size: 0.9rem;
   }
   dt {
-    color: var(--muted);
+    color: var(--color-text-muted);
   }
   dd {
     margin: 0;

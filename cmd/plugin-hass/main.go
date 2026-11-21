@@ -149,6 +149,11 @@ func (h *handler) Snapshot(ctx context.Context, extCapID string) ([]byte, string
 	return h.bridge().snapshot(ctx, extCapID)
 }
 
+// Stream makes the handler a pluginsdk.Streamer.
+func (h *handler) Stream(ctx context.Context, extCapID string) (pluginsdk.StreamSource, error) {
+	return h.bridge().stream(ctx, extCapID)
+}
+
 // ConfigChanged runs concurrently with Start (both are driven by the SDK's
 // receive loop); a change arriving first is kept for Start.
 func (h *handler) ConfigChanged(_ context.Context, config json.RawMessage) error {

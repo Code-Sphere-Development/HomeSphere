@@ -28,6 +28,9 @@ const (
 	// KindMQTTBrokerDown: the embedded MQTT broker is enabled but not
 	// listening (raised by the mqtt package).
 	KindMQTTBrokerDown = "mqtt_broker_down"
+	// KindStreamProxyCrashing: go2rtc (camera live video) keeps exiting
+	// (raised by the stream package).
+	KindStreamProxyCrashing = "stream_proxy_crashing"
 	// Raised by the backup package (Config.Extra).
 	KindBackupFailed       = "backup_failed"
 	KindBackupTargetFailed = "backup_target_failed"

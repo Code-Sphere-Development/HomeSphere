@@ -31,24 +31,24 @@
     gap: 0.5rem;
     padding: 0.35rem 0.75rem 0.35rem 0.35rem;
     border-radius: 2rem;
-    background: var(--bg);
-    color: var(--text);
-    border: 1px solid var(--border);
+    background: var(--color-bg);
+    color: var(--color-text);
+    border: 1px solid var(--color-border);
     min-height: 2.5rem;
   }
   .knob {
     width: 1.6rem;
     height: 1.6rem;
     border-radius: 50%;
-    background: var(--muted);
+    background: var(--color-text-muted);
     transition: transform 0.15s;
   }
   .on {
-    background: var(--accent);
-    color: var(--accent-text);
-    border-color: var(--accent);
+    background: var(--color-accent);
+    color: var(--color-accent-text);
+    border-color: var(--color-accent);
   }
   .on .knob {
-    background: var(--accent-text);
+    background: var(--color-accent-text);
   }
 </style>

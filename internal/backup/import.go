@@ -811,6 +811,7 @@ func (im *importer) adoptDefault(d Dashboard) error {
 	}
 	for _, q := range []string{
 		`UPDATE dashboard_layouts SET dashboard_id = ? WHERE dashboard_id = ?`,
+		`UPDATE dashboard_layout_floor SET dashboard_id = ? WHERE dashboard_id = ?`,
 		`UPDATE nav_prefs SET dashboard_id = ? WHERE dashboard_id = ?`,
 		`UPDATE start_prefs SET dashboard_id = ? WHERE dashboard_id = ?`,
 		`UPDATE access_entries SET resource_id = ? WHERE resource_kind = 'dashboard' AND resource_id = ?`,
@@ -841,6 +842,14 @@ func (im *importer) dashboard(d Dashboard) error {
 		d.ID, d.Slug, d.Title, d.Icon, d.NavIcon, b2i(d.ShowInSidebar), d.Position, d.Template, im.now); err != nil {
 		return err
 	}
+	// Imported layouts get a revision above every earlier one, so an editor
+	// still holding the replaced layout (or "none") gets a conflict instead
+	// of overwriting the import (as dashboards.DeleteLayout keeps the floor).
+	if err := im.exec("dashboard", d.ID, `INSERT INTO dashboard_layout_floor (dashboard_id, form_factor, revision)
+		SELECT dashboard_id, form_factor, revision FROM dashboard_layouts WHERE dashboard_id = ?
+		ON CONFLICT(dashboard_id, form_factor) DO UPDATE SET revision = MAX(revision, excluded.revision)`, d.ID); err != nil {
+		return err
+	}
 	if err := im.exec("dashboard", d.ID, `DELETE FROM dashboard_layouts WHERE dashboard_id = ?`, d.ID); err != nil {
 		return err
 	}
@@ -855,8 +864,9 @@ func (im *importer) dashboard(d Dashboard) error {
 		if err != nil {
 			return err
 		}
-		if err := im.exec("dashboard", d.ID, `INSERT INTO dashboard_layouts (dashboard_id, form_factor, layout_json) VALUES (?, ?, ?)`,
-			d.ID, ff, raw); err != nil {
+		if err := im.exec("dashboard", d.ID, `INSERT INTO dashboard_layouts (dashboard_id, form_factor, layout_json, revision)
+			VALUES (?, ?, ?, 1 + COALESCE((SELECT revision FROM dashboard_layout_floor WHERE dashboard_id = ? AND form_factor = ?), 0))`,
+			d.ID, ff, raw, d.ID, ff); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,57 @@
+{
+  "name": "keeps-other-fields",
+  "description": "Place changes x and y only.",
+  "cols": 12,
+  "input": {
+    "version": 2,
+    "fit": false,
+    "sections": [
+      {
+        "id": "s1",
+        "title": "",
+        "area_id": "",
+        "collapsible": false,
+        "widgets": [
+          {
+            "id": "a",
+            "type": "tile",
+            "w": 2,
+            "h": 1,
+            "capability_id": "c1",
+            "device_id": "d1",
+            "config": {
+              "label": "Lampe"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "version": 2,
+    "fit": false,
+    "sections": [
+      {
+        "id": "s1",
+        "title": "",
+        "area_id": "",
+        "collapsible": false,
+        "widgets": [
+          {
+            "id": "a",
+            "type": "tile",
+            "w": 2,
+            "h": 1,
+            "x": 0,
+            "y": 0,
+            "capability_id": "c1",
+            "device_id": "d1",
+            "config": {
+              "label": "Lampe"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

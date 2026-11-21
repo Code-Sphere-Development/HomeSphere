@@ -2,6 +2,7 @@ package dashboards
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"sort"
 	"testing"
@@ -10,7 +11,7 @@ import (
 	"smarthome/internal/policy"
 )
 
-func widgetIDs(l Layout) [][]string {
+func widgetIDs(l LayoutV2) [][]string {
 	out := [][]string{}
 	for _, s := range l.Sections {
 		ids := []string{}
@@ -39,7 +40,7 @@ func TestGenerateLightingIncludesOutletDisplayedAsLight(t *testing.T) {
 	if got := widgetIDs(l); !reflect.DeepEqual(got, want) {
 		t.Fatalf("lighting: got %v want %v", got, want)
 	}
-	if l.Sections[1].Widgets[0].Kind != WidgetGroup || l.Sections[0].Widgets[0].Kind != WidgetCapability {
+	if l.Sections[1].Widgets[0].Type != "group" || l.Sections[0].Widgets[0].Type != "light" {
 		t.Errorf("widget kinds: %+v", l)
 	}
 	if got := widgetIDs(Generate("media", vis, FFDesktop)); !reflect.DeepEqual(got, [][]string{{"c-media"}}) {
@@ -88,7 +89,7 @@ func TestGenerateTemplateMapping(t *testing.T) {
 	}
 	h := Generate("health", vis, FFTablet)
 	if len(h.Sections) != 1 || len(h.Sections[0].Widgets) != 2 ||
-		h.Sections[0].Widgets[0].Kind != WidgetHealthSummary || h.Sections[0].Widgets[1].Kind != WidgetHealthList {
+		h.Sections[0].Widgets[0].Type != "health_summary" || h.Sections[0].Widgets[1].Type != "health_list" {
 		t.Errorf("health %+v", h)
 	}
 }
@@ -107,12 +108,6 @@ func TestGenerateHidesInvisibleAndMarksReadOnly(t *testing.T) {
 	}
 	if !l.Sections[0].Widgets[0].ReadOnly || l.Sections[0].Widgets[1].ReadOnly {
 		t.Errorf("read only flags: %+v", l.Sections[0].Widgets)
-	}
-	if !l.Sections[0].Compact {
-		t.Error("phone sections are compact")
-	}
-	if Generate("lighting", vis, FFDesktop).Sections[0].Compact {
-		t.Error("desktop is not compact")
 	}
 	// Nothing visible: no sections (an empty array, not null).
 	if l := Generate("lighting", nil, FFDesktop); l.Sections == nil || len(l.Sections) != 0 {
@@ -159,35 +154,37 @@ func TestLayoutFallbackOrder(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	d := f.dash("Eigenes")
-	mk := func(title string) Layout { return Layout{Sections: []Section{{Title: title, Widgets: []Widget{}}}} }
+	mk := func(title string) LayoutV2 {
+		return LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", Title: title, Widgets: []WidgetV2{}}}}
+	}
 	title := func(ff FormFactor) string {
 		l, ok, err := f.svc.StoredLayout(ctx, d.ID, ff)
 		if err != nil || !ok {
 			t.Fatalf("%s: %v %v", ff, ok, err)
 		}
-		return l.Sections[0].Title
+		return l.Layout.Sections[0].Title
+	}
+	set := func(ff FormFactor, title string) {
+		t.Helper()
+		if _, err := f.svc.SetLayout(ctx, d.ID, ff, 0, mk(title), noRefs{}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, ok, _ := f.svc.StoredLayout(ctx, d.ID, FFPhone); ok {
 		t.Fatal("no layouts yet")
 	}
-	if err := f.svc.SetLayout(ctx, d.ID, FFPhone, mk("phone")); err != nil {
-		t.Fatal(err)
-	}
+	set(FFPhone, "phone")
 	if title(FFPhone) != "phone" || title(FFDesktop) != "phone" {
 		t.Fatal("only phone: desktop falls back through tablet to phone")
 	}
 	if _, ok, _ := f.svc.StoredLayout(ctx, d.ID, FFTablet); ok {
 		t.Fatal("tablet never falls back to the smaller phone layout")
 	}
-	if err := f.svc.SetLayout(ctx, d.ID, FFTablet, mk("tablet")); err != nil {
-		t.Fatal(err)
-	}
+	set(FFTablet, "tablet")
 	if title(FFPhone) != "phone" || title(FFTablet) != "tablet" || title(FFDesktop) != "tablet" {
 		t.Fatal("phone+tablet")
 	}
-	if err := f.svc.SetLayout(ctx, d.ID, FFDesktop, mk("desktop")); err != nil {
-		t.Fatal(err)
-	}
+	set(FFDesktop, "desktop")
 	if title(FFDesktop) != "desktop" {
 		t.Fatal("desktop")
 	}
@@ -205,45 +202,249 @@ func TestLayoutForCustomDashboard(t *testing.T) {
 	ctx := context.Background()
 	d := f.dash("Eigenes")
 	vis := []devices.DeviceView{devView("d1", "A", nil, capView("c1", "c1", devices.CapLight, "light", policy.LevelView))}
-	// No stored layout: the "editor follows" placeholder.
-	l, err := f.svc.LayoutFor(ctx, d, vis, FFDesktop)
-	if err != nil || len(l.Sections) != 1 || len(l.Sections[0].Widgets) != 1 || l.Sections[0].Widgets[0].Kind != WidgetPlaceholder {
-		t.Fatalf("%+v %v", l, err)
+	// No stored layout: empty.
+	v, err := f.svc.LayoutFor(ctx, d, vis, FFDesktop)
+	if err != nil || v.Layout.Version != 2 || len(v.Layout.Sections) != 0 || v.Revision != 0 || v.InheritedFrom != "" {
+		t.Fatalf("%+v %v", v, err)
 	}
 	// Stored widgets pointing at capabilities the viewer cannot see are dropped; read-only follows the level.
-	stored := Layout{Sections: []Section{{Widgets: []Widget{
-		{Kind: WidgetCapability, CapabilityID: "c1"}, {Kind: WidgetCapability, CapabilityID: "hidden"}, {Kind: WidgetPlaceholder}}}}}
-	if err := f.svc.SetLayout(ctx, d.ID, FFDesktop, stored); err != nil {
+	stored := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", Widgets: []WidgetV2{
+		{ID: "w1", Type: "tile", W: 2, H: 1, CapabilityID: "c1"},
+		{ID: "w2", Type: "tile", W: 2, H: 1, CapabilityID: "hidden"},
+		{ID: "w3", Type: "text", W: 2, H: 1}}}}}
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFDesktop, 0, stored, noRefs{}); err != nil {
 		t.Fatal(err)
 	}
-	l, err = f.svc.LayoutFor(ctx, d, vis, FFDesktop)
+	v, err = f.svc.LayoutFor(ctx, d, vis, FFDesktop)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := l.Sections[0].Widgets
-	if len(w) != 2 || w[0].CapabilityID != "c1" || !w[0].ReadOnly || w[1].Kind != WidgetPlaceholder {
-		t.Fatalf("%+v", w)
+	w := v.Layout.Sections[0].Widgets
+	if len(w) != 2 || w[0].CapabilityID != "c1" || !w[0].ReadOnly || w[1].Type != "text" || w[1].X == nil || v.Revision != 1 {
+		t.Fatalf("%+v rev %d", w, v.Revision)
+	}
+	// Phone reads the desktop layout? No: phone falls back phone -> tablet -> desktop.
+	v, err = f.svc.LayoutFor(ctx, d, vis, FFPhone)
+	if err != nil || v.InheritedFrom != FFDesktop || v.Revision != 0 {
+		t.Fatalf("inherited %+v %v", v, err)
 	}
 	// A template dashboard is generated, never read from storage.
 	tpl := Dashboard{ID: d.ID, Template: "lighting"}
-	l, err = f.svc.LayoutFor(ctx, tpl, vis, FFDesktop)
-	if err != nil || len(l.Sections) != 1 || l.Sections[0].Widgets[0].CapabilityID != "c1" {
-		t.Fatalf("%+v %v", l, err)
+	v, err = f.svc.LayoutFor(ctx, tpl, vis, FFDesktop)
+	if err != nil || len(v.Layout.Sections) != 1 || v.Layout.Sections[0].Widgets[0].CapabilityID != "c1" ||
+		v.Layout.Sections[0].Widgets[0].X == nil {
+		t.Fatalf("%+v %v", v, err)
 	}
 }
 
-// TestRestrictDropsInvisibleDevices: a stored widget that names a device
+// TestRestrictToVisibleDeviceOnlyWidget: a stored widget that names a device
 // (with or without capability) the viewer cannot see is dropped, so the
-// device ID does not leak; a visible device's widget stays.
-func TestRestrictDropsInvisibleDevices(t *testing.T) {
-	vis := []devices.DeviceView{devView("d1", "A", nil, capView("c1", "c1", devices.CapLight, "light", policy.LevelControl))}
-	stored := Layout{Sections: []Section{{Widgets: []Widget{
-		{Kind: WidgetCapability, DeviceID: "d1"},
-		{Kind: WidgetCapability, DeviceID: "hidden"},
-		{Kind: WidgetCapability, CapabilityID: "c1", DeviceID: "hidden"},
-		{Kind: WidgetPlaceholder}}}}}
-	w := restrictToVisible(stored, vis, FFDesktop).Sections[0].Widgets
-	if len(w) != 2 || w[0].DeviceID != "d1" || w[1].Kind != WidgetPlaceholder {
-		t.Fatalf("%+v", w)
+// device ID does not leak; a visible device's widget of a device-bound type
+// stays; a capability-bound widget with only a device is dropped (nothing to
+// show); an area widget needs a visible area.
+func TestRestrictToVisibleDeviceOnlyWidget(t *testing.T) {
+	room := &devices.Area{ID: "a1", Name: "Raum"}
+	vis := []devices.DeviceView{devView("d1", "A", room, capView("c1", "c1", devices.CapLight, "light", policy.LevelControl))}
+	stored := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s", Widgets: []WidgetV2{
+		{ID: "1", Type: "group", DeviceID: "d1"},
+		{ID: "2", Type: "group", DeviceID: "hidden"},
+		{ID: "3", Type: "tile", CapabilityID: "c1", DeviceID: "hidden"},
+		{ID: "4", Type: "tile", DeviceID: "d1"},
+		{ID: "5", Type: "area", AreaID: "a1"},
+		{ID: "6", Type: "area", AreaID: "elsewhere"},
+		{ID: "7", Type: "text"}}}}}
+	var got []string
+	for _, w := range restrictToVisible(stored, vis, BuiltinCatalog()).Sections[0].Widgets {
+		got = append(got, w.ID)
+	}
+	if !reflect.DeepEqual(got, []string{"1", "5", "7"}) {
+		t.Fatalf("%v", got)
+	}
+}
+
+// TestRestrictClearsInvisibleAreas: names of areas the viewer cannot see do
+// not reach the viewer through section titles or widget area ids.
+func TestRestrictClearsInvisibleAreas(t *testing.T) {
+	room := &devices.Area{ID: "a1", Name: "Sichtbar"}
+	vis := []devices.DeviceView{devView("d1", "A", room, capView("c1", "c1", devices.CapLight, "light", policy.LevelControl))}
+	stored := LayoutV2{Version: 2, Sections: []SectionV2{
+		{ID: "s1", Title: "Sichtbar", AreaID: "a1", Widgets: []WidgetV2{{ID: "1", Type: "tile", CapabilityID: "c1", AreaID: "secret"}}},
+		{ID: "s2", Title: "Geheimraum", AreaID: "secret", Widgets: []WidgetV2{{ID: "2", Type: "text"}}},
+		{ID: "s3", Title: "Geheim leer", AreaID: "secret", Widgets: []WidgetV2{{ID: "3", Type: "tile", CapabilityID: "hidden"}}},
+	}}
+	got := restrictToVisible(stored, vis, BuiltinCatalog()).Sections
+	if len(got) != 2 || got[0].Title != "Sichtbar" || got[0].AreaID != "a1" || got[0].Widgets[0].AreaID != "" ||
+		got[1].ID != "s2" || got[1].Title != "" || got[1].AreaID != "" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestRestrictKeepsExtraAreas(t *testing.T) {
+	stored := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", Title: "Leer", AreaID: "empty", Widgets: []WidgetV2{{ID: "1", Type: "text", AreaID: "empty"}}},
+		{ID: "s2", Title: "Noch leerer", AreaID: "empty"}}}
+	got := restrictToVisible(stored, nil, BuiltinCatalog(), "empty").Sections
+	if len(got) != 2 || got[0].Title != "Leer" || got[0].AreaID != "empty" || got[0].Widgets[0].AreaID != "empty" || got[1].Title != "Noch leerer" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func genAllCaps() []devices.DeviceView {
+	room := &devices.Area{ID: "a1", Name: "Wohnzimmer"}
+	mk := func(id string, typ devices.CapType, disp devices.DisplayType) devices.CapabilityView {
+		return capView(id, id, typ, disp, policy.LevelControl)
+	}
+	return []devices.DeviceView{
+		devView("d1", "Alles", room,
+			mk("light", devices.CapLight, "light"), mk("lock", devices.CapLock, "lock"),
+			mk("camera", devices.CapCamera, "camera"), mk("door", devices.CapBinarySensor, "door"),
+			mk("climate", devices.CapClimate, "climate"), mk("temp", devices.CapSensor, "temperature"),
+			mk("hum", devices.CapSensor, "humidity"), mk("media", devices.CapMediaPlayer, "media_player")),
+	}
+}
+
+func TestGenerateValidAndFitsEveryTemplateAndFormFactor(t *testing.T) {
+	vis := genAllCaps()
+	for _, tpl := range []string{"lighting", "media", "security", "climate", "health"} {
+		for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
+			l := Generate(tpl, vis, ff)
+			if len(l.Sections) == 0 {
+				t.Fatalf("%s/%s: empty", tpl, ff)
+			}
+			if err := Validate(l, Columns(ff), BuiltinCatalog(), noRefs{}); err != nil {
+				t.Errorf("%s/%s: %v", tpl, ff, err)
+			}
+			for _, s := range l.Sections {
+				for _, w := range s.Widgets {
+					if w.X == nil || w.Y == nil || *w.X+w.W > Columns(ff) {
+						t.Errorf("%s/%s: %s outside grid: %+v", tpl, ff, w.ID, w)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestGenerateSizesPerFormFactor(t *testing.T) {
+	vis := genAllCaps()
+	size := func(tpl string, ff FormFactor, typ string) [2]int {
+		for _, s := range Generate(tpl, vis, ff).Sections {
+			for _, w := range s.Widgets {
+				if w.Type == typ {
+					return [2]int{w.W, w.H}
+				}
+			}
+		}
+		t.Fatalf("%s/%s: no %s", tpl, ff, typ)
+		return [2]int{}
+	}
+	cases := []struct {
+		tpl, typ string
+		want     map[FormFactor][2]int
+	}{
+		{"lighting", "light", map[FormFactor][2]int{FFPhone: {2, 1}, FFTablet: {2, 1}, FFDesktop: {3, 1}}},
+		{"climate", "climate", map[FormFactor][2]int{FFPhone: {4, 2}, FFTablet: {4, 2}, FFDesktop: {4, 2}}},
+		{"climate", "value", map[FormFactor][2]int{FFPhone: {1, 1}, FFTablet: {2, 1}, FFDesktop: {2, 1}}},
+		{"security", "lock", map[FormFactor][2]int{FFPhone: {2, 1}, FFTablet: {2, 1}, FFDesktop: {2, 1}}},
+		{"security", "camera", map[FormFactor][2]int{FFPhone: {4, 2}, FFTablet: {4, 3}, FFDesktop: {6, 3}}},
+		{"security", "tile", map[FormFactor][2]int{FFPhone: {2, 1}, FFTablet: {2, 1}, FFDesktop: {2, 1}}},
+		{"media", "media", map[FormFactor][2]int{FFPhone: {4, 2}, FFTablet: {4, 2}, FFDesktop: {4, 2}}},
+		{"health", "health_summary", map[FormFactor][2]int{FFPhone: {4, 1}, FFTablet: {8, 1}, FFDesktop: {12, 1}}},
+		{"health", "health_list", map[FormFactor][2]int{FFPhone: {4, 4}, FFTablet: {8, 4}, FFDesktop: {12, 4}}},
+	}
+	for _, c := range cases {
+		for ff, want := range c.want {
+			if got := size(c.tpl, ff, c.typ); got != want {
+				t.Errorf("%s %s %s: got %v want %v", c.tpl, c.typ, ff, got, want)
+			}
+		}
+	}
+}
+
+func TestGenerateClimateGroupsByArea(t *testing.T) {
+	living := &devices.Area{ID: "w", Name: "Wohnzimmer", Position: 1}
+	bed := &devices.Area{ID: "b", Name: "Schlafzimmer", Position: 2}
+	lvl := policy.LevelControl
+	vis := []devices.DeviceView{
+		devView("d1", "Thermostat Bett", bed, capView("c-bed", "t", devices.CapClimate, "climate", lvl)),
+		devView("d2", "Thermostat Wohn", living, capView("c-liv", "t", devices.CapClimate, "climate", lvl)),
+		devView("d3", "Sensor Wohn", living, capView("c-temp", "t", devices.CapSensor, "temperature", lvl),
+			capView("c-hum", "h", devices.CapSensor, "humidity", lvl)),
+		devView("d4", "Flur", nil, capView("c-air", "a", devices.CapSensor, "air_quality", lvl)),
+	}
+	l := Generate("climate", vis, FFDesktop)
+	if got, want := widgetIDs(l), [][]string{{"c-hum", "c-temp", "c-liv"}, {"c-bed"}, {"c-air"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	if l.Sections[0].AreaID != "w" || l.Sections[1].AreaID != "b" || l.Sections[2].AreaID != "" {
+		t.Errorf("areas %+v", l.Sections)
+	}
+	for _, s := range l.Sections {
+		for _, w := range s.Widgets {
+			if w.Type == "area" {
+				t.Errorf("no area widget expected: %+v", w)
+			}
+		}
+	}
+	if err := Validate(l, 12, BuiltinCatalog(), noRefs{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGenerateLightsPackDensely(t *testing.T) {
+	var vis []devices.DeviceView
+	for i := 0; i < 20; i++ {
+		id := fmt.Sprintf("l%02d", i)
+		vis = append(vis, devView(id, id, nil, capView("c"+id, id, devices.CapLight, "light", policy.LevelControl)))
+	}
+	for _, c := range []struct {
+		ff   FormFactor
+		rows int
+	}{{FFDesktop, 5}, {FFTablet, 5}, {FFPhone, 10}} {
+		l := Generate("lighting", vis, c.ff)
+		cols, bottom, cells := Columns(c.ff), 0, 0
+		perRow := map[int]int{}
+		for _, w := range l.Sections[0].Widgets {
+			bottom = max(bottom, *w.Y+w.H)
+			cells += w.W * w.H
+			perRow[*w.Y] += w.W
+		}
+		if bottom > c.rows {
+			t.Errorf("%s: %d rows, want at most %d", c.ff, bottom, c.rows)
+		}
+		if density := float64(cells) / float64(bottom*cols); density < 0.8 {
+			t.Errorf("%s: density %.2f", c.ff, density)
+		}
+		for y := 0; y < bottom-1; y++ { // every row but the last is full
+			if perRow[y] < cols-1 {
+				t.Errorf("%s: row %d holds %d of %d cells", c.ff, y, perRow[y], cols)
+			}
+		}
+	}
+}
+
+func TestConvertStoresPerFormFactorLayouts(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	tpl, err := f.svc.Create(ctx, NewDashboard{Title: "Klima", Template: "security"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Convert(ctx, tpl.ID, genAllCaps()); err != nil {
+		t.Fatal(err)
+	}
+	for ff, wantW := range map[FormFactor]int{FFPhone: 4, FFTablet: 4, FFDesktop: 6} {
+		st, ok, err := f.svc.StoredLayout(ctx, tpl.ID, ff)
+		if err != nil || !ok {
+			t.Fatalf("%s: %v %v", ff, ok, err)
+		}
+		found := false
+		for _, w := range st.Layout.Sections[0].Widgets {
+			if w.Type == "camera" {
+				found = w.W == wantW
+			}
+		}
+		if !found {
+			t.Errorf("%s: camera not %d wide", ff, wantW)
+		}
 	}
 }

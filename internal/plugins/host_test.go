@@ -711,3 +711,76 @@ func TestHostConfigSchema(t *testing.T) {
 		t.Fatalf("unknown plugin: %v", err)
 	}
 }
+
+// camEnv starts a fake plugin with a camera and returns the camera's
+// capability ID.
+func camEnv(t *testing.T, stream string) (*env, string) {
+	t.Helper()
+	envs := []string{"FAKE_CAMERA=1"}
+	if stream != "" {
+		envs = append(envs, "FAKE_STREAM="+stream)
+	}
+	e := newEnv(t, fakeSpec{id: "fake", builtin: true, env: envs})
+	e.start(t)
+	e.waitReady(t, "fake")
+	var capID string
+	waitFor(t, "camera reported", func() bool {
+		id, _, ok := e.capState("fake", "cam1")
+		capID = id
+		return ok
+	})
+	return e, capID
+}
+
+func TestStreamSource(t *testing.T) {
+	e, capID := camEnv(t, "hls:http://127.0.0.1:1/live/master.m3u8")
+	src, err := e.host.StreamSource(context.Background(), capID)
+	if err != nil || src.Kind != StreamHLS || src.URL != "http://127.0.0.1:1/live/master.m3u8" {
+		t.Fatalf("stream source: %+v, %v", src, err)
+	}
+	if d := time.Until(src.ExpiresAt); d < 30*time.Second || d > 2*time.Minute {
+		t.Errorf("expires_at %v is not about a minute away", src.ExpiresAt)
+	}
+	if _, err := e.host.StreamSource(context.Background(), "nope"); !errors.Is(err, devices.ErrNotFound) {
+		t.Errorf("unknown capability: %v", err)
+	}
+}
+
+func TestStreamSourceUnsupportedWithoutStreamer(t *testing.T) {
+	e, capID := camEnv(t, "")
+	var pe *PluginError
+	if _, err := e.host.StreamSource(context.Background(), capID); !errors.As(err, &pe) || pe.Code != "unsupported" {
+		t.Fatalf("plugin without Stream: %v", err)
+	}
+}
+
+func TestStreamSourceRejectsSchemeKindMismatch(t *testing.T) {
+	for _, spec := range []string{
+		"rtsp:http://cam/live", "hls:rtsp://cam/live", "mjpeg:file:///etc/passwd",
+		"webrtc-whep:rtsp://cam/x", "hls:javascript:alert(1)", "hls:http://", "dash:http://cam/x",
+	} {
+		e, capID := camEnv(t, spec)
+		if _, err := e.host.StreamSource(context.Background(), capID); !errors.Is(err, ErrInvalidReply) {
+			t.Errorf("%s accepted: %v", spec, err)
+		}
+	}
+}
+
+func TestValidateStreamSource(t *testing.T) {
+	for _, s := range []StreamSource{
+		{URL: "rtsp://u:p@cam:554/s", Kind: StreamRTSP}, {URL: "http://h/a", Kind: StreamMJPEG},
+		{URL: "https://h/a.m3u8", Kind: StreamHLS}, {URL: "HTTPS://h/whep", Kind: StreamWebRTCWHEP},
+	} {
+		if err := validateStreamSource(s); err != nil {
+			t.Errorf("%+v rejected: %v", s, err)
+		}
+	}
+	for _, s := range []StreamSource{
+		{URL: "http://h/a", Kind: StreamRTSP}, {URL: "rtsp://h/a", Kind: StreamHLS}, {URL: "ftp://h/a", Kind: StreamMJPEG},
+		{URL: "", Kind: StreamHLS}, {URL: "http://h/a", Kind: ""}, {URL: "//h/a", Kind: StreamHLS},
+	} {
+		if err := validateStreamSource(s); err == nil {
+			t.Errorf("%+v accepted", s)
+		}
+	}
+}
