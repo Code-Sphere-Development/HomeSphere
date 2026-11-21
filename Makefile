@@ -1,4 +1,4 @@
-.PHONY: test test-linux build proto web web-test lint docker docker-multiarch e2e e2e-ui e2e-install shellcheck
+.PHONY: test test-linux build proto proto-ts sdk-ts sdk-ts-test web web-test lint docker docker-multiarch e2e e2e-ui e2e-install shellcheck
 
 test:
 	go test ./...
@@ -25,6 +25,21 @@ BUF_VERSION := v1.75.0
 proto:
 	go run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION) lint
 	go run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION) generate
+
+# TypeScript stubs for the plugin SDK (committed under sdk/typescript/src/gen);
+# needs the SDK's devDependencies (ts-proto).
+proto-ts:
+	cd sdk/typescript && npm ci
+	go run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION) generate --template buf.gen.ts.yaml
+
+# TypeScript plugin SDK (sdk/typescript). The tests start cmd/sdk-testcore as
+# the core, so they need Go; the SDK is built first because one test runs a
+# plugin from dist/.
+sdk-ts:
+	cd sdk/typescript && npm ci && npm run build
+
+sdk-ts-test:
+	cd sdk/typescript && npm ci && npm run build && npm test
 
 # Builds the frontend and stages it for //go:embed (internal/web/dist/app, git-ignored;
 # without it the binary serves a placeholder page).
