@@ -12,6 +12,7 @@
   "hue.status.connected": "Verbunden",
   "hue.status.disconnected": "Nicht verbunden",
   "hue.status.repair_hint": "Entferne die Bridge und koppele sie neu, wenn du sie zurückgesetzt oder ersetzt hast.",
+  "hue.status.certificate_mismatch": "Verbindung abgelehnt – das Zertifikat der Bridge hat sich geändert (zurückgesetzt oder ersetzt?). Entferne die Bridge und koppele sie neu.",
   "hue.refresh": "Aktualisieren",
   "hue.discover.title": "Bridges finden",
   "hue.discover.start": "Im Netzwerk suchen",
