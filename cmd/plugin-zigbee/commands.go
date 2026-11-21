@@ -107,8 +107,11 @@ func lightCommand(b binding, name string, args map[string]any) (map[string]any, 
 			return nil, err
 		}
 		mired := math.Round(1e6 / k)
-		if b.MiredMin > 0 {
-			mired = math.Min(math.Max(mired, b.MiredMin), b.MiredMax)
+		if b.MiredMin > 0 && (mired < b.MiredMin || mired > b.MiredMax) {
+			// Not clamped: a clamped value could not be confirmed against
+			// the kelvin the user asked for.
+			return nil, pluginsdk.Errorf("invalid_args", "argument \"kelvin\" must be between %v and %v for this light",
+				math.Round(1e6/b.MiredMax), math.Round(1e6/b.MiredMin))
 		}
 		return map[string]any{b.ColorTempProp: mired}, nil
 	case "set_color":
@@ -211,8 +214,14 @@ func fanCommand(b binding, name string, args map[string]any) (map[string]any, er
 		if err != nil {
 			return nil, err
 		}
-		if v == 0 && contains(b.Modes, "off") {
-			return map[string]any{b.ModeProp: "off"}, nil
+		if v == 0 {
+			if contains(b.Modes, "off") {
+				return map[string]any{b.ModeProp: "off"}, nil
+			}
+			if b.Prop != "" {
+				return map[string]any{b.Prop: b.Off}, nil
+			}
+			return nil, pluginsdk.Errorf("invalid_args", "the fan cannot be set to 0%%: it has no off mode")
 		}
 		for _, s := range fanSteps {
 			if v <= s.percent && contains(b.Modes, s.mode) {
