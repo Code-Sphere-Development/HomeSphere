@@ -402,6 +402,10 @@ func (v *validator) script(n *Node, path string) {
 		v.bad(CodeMissingField, path+".source", "source is required")
 	case len(n.Source) > maxSourceLen:
 		v.bad(CodeInvalidValue, path+".source", "source is longer than %d bytes", maxSourceLen)
+	default:
+		if _, err := compileScript(n.Source); err != nil {
+			v.bad(CodeInvalidValue, path+".source", "%s", err.Error())
+		}
 	}
 }
 

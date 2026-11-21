@@ -1,0 +1,456 @@
+package automations
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"smarthome/internal/devices"
+	"smarthome/internal/helpers"
+	"smarthome/internal/policy"
+)
+
+// plainAPI is a ScriptAPI without an engine: it records what a script does.
+type plainAPI struct {
+	logs     []string
+	commands int
+}
+
+func (p *plainAPI) State(string) (map[string]any, error) { return map[string]any{"value": "on"}, nil }
+func (p *plainAPI) Command(string, string, map[string]any) (map[string]any, error) {
+	p.commands++
+	return map[string]any{"ok": true}, nil
+}
+func (p *plainAPI) Mode(string) (any, error)            { return true, nil }
+func (p *plainAPI) SetMode(string, any) (bool, error)   { p.commands++; return true, nil }
+func (p *plainAPI) Present(string) (any, error)         { return true, nil }
+func (p *plainAPI) Notify(map[string]any) (bool, error) { p.commands++; return true, nil }
+func (p *plainAPI) Log(s string)                        { p.logs = append(p.logs, s) }
+func (p *plainAPI) Now() time.Time                      { return time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC) }
+func (p *plainAPI) Trigger() map[string]any             { return map[string]any{"type": "event"} }
+
+func runPlain(t *testing.T, src string) (any, *plainAPI, error) {
+	t.Helper()
+	api := &plainAPI{}
+	v, err := RunScript(context.Background(), src, api, ScriptTimeLimit)
+	if err != nil {
+		return nil, api, err
+	}
+	return v.Export(), api, nil
+}
+
+func TestScriptTimeout(t *testing.T) {
+	start := time.Now()
+	_, _, err := runPlain(t, `while(true){}`)
+	if !errors.Is(err, ErrScriptTimeout) {
+		t.Fatalf("err %v", err)
+	}
+	if d := time.Since(start); d > 2500*time.Millisecond || d < time.Second {
+		t.Fatalf("stopped after %v", d)
+	}
+	var se *ScriptError
+	if !errors.As(err, &se) || se.Line != 1 {
+		t.Fatalf("no line in %v", err)
+	}
+}
+
+func TestScriptTimeoutExcludesHostCalls(t *testing.T) {
+	// A slow engine call does not use up the script's own time.
+	api := &slowAPI{plainAPI: &plainAPI{}, d: 700 * time.Millisecond}
+	v, err := RunScript(context.Background(), `for (let i=0;i<4;i++) ctx.state("x"); return "done"`, api, ScriptTimeLimit)
+	if err != nil || v.Export() != "done" {
+		t.Fatalf("%v %v", v, err)
+	}
+}
+
+type slowAPI struct {
+	*plainAPI
+	d time.Duration
+}
+
+func (s *slowAPI) State(string) (map[string]any, error) {
+	time.Sleep(s.d)
+	return map[string]any{}, nil
+}
+
+func TestScriptCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	_, err := RunScript(ctx, `while(true){}`, &plainAPI{}, ScriptTimeLimit)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestScriptNoHostAccess(t *testing.T) {
+	v, _, err := runPlain(t, `
+		var names = ["require","process","console","fs","net","fetch","XMLHttpRequest","setTimeout","setInterval","os","Buffer","module","exports"];
+		var found = names.filter(function(n){ return typeof globalThis[n] !== "undefined"; });
+		// eval and Function reach nothing more than the global object.
+		var viaFn = (new Function("return typeof require + typeof process"))();
+		var viaEval = eval("typeof require");
+		return found.join(",") + "|" + viaFn + "|" + viaEval;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v != "|undefinedundefined|undefined" {
+		t.Fatalf("host objects visible: %v", v)
+	}
+	for _, src := range []string{`require("fs")`, `process.exit()`, `console.log(1)`} {
+		if _, _, err := runPlain(t, src); err == nil || !strings.Contains(err.Error(), "not defined") {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+}
+
+func TestScriptErrorLine(t *testing.T) {
+	_, _, err := runPlain(t, "var a = 1;\n\nthrow new Error('boom');")
+	var se *ScriptError
+	if !errors.As(err, &se) || se.Line != 3 || !strings.Contains(se.Message, "boom") {
+		t.Fatalf("%v", err)
+	}
+	if !strings.Contains(err.Error(), "line 3") {
+		t.Fatal(err)
+	}
+	// An error thrown by the host reports the script line that called it.
+	_, _, err = runPlain(t, "var a = 1;\nctx.nothing();")
+	if !errors.As(err, &se) || se.Line != 2 {
+		t.Fatalf("%v", err)
+	}
+	// Syntax errors carry the line too.
+	_, _, err = runPlain(t, "var a = 1;\nvar b = ;")
+	if !errors.As(err, &se) || se.Line != 2 {
+		t.Fatalf("syntax: %v", err)
+	}
+}
+
+func TestScriptLimits(t *testing.T) {
+	_, api, err := runPlain(t, `for (var i=0;i<1000;i++) ctx.command("c","turn_on");`)
+	if !errors.Is(err, ErrScriptLimit) || api.commands != MaxScriptActions {
+		t.Fatalf("commands %d, err %v", api.commands, err)
+	}
+	_, api, err = runPlain(t, `var s = "x".repeat(1000); for (var i=0;i<1000;i++) ctx.log(s);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, l := range api.logs {
+		total += len(l)
+	}
+	if total > MaxScriptLogBytes+64 || !strings.HasSuffix(api.logs[len(api.logs)-1], "[log truncated]") {
+		t.Fatalf("log total %d in %d lines", total, len(api.logs))
+	}
+}
+
+func TestScriptRuntimeIsFresh(t *testing.T) {
+	if _, _, err := runPlain(t, `globalThis.leak = 41; Array.prototype.x = 1;`); err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := runPlain(t, `return typeof globalThis.leak + typeof [].x`)
+	if err != nil || v != "undefinedundefined" {
+		t.Fatalf("%v %v", v, err)
+	}
+}
+
+func TestScriptAPIValues(t *testing.T) {
+	v, api, err := runPlain(t, `
+		ctx.log("a", 1, {x:1});
+		return [ctx.state("c").value, ctx.mode("m"), ctx.present(), ctx.now().getFullYear(), ctx.trigger.type];`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := json.Marshal(v); string(got) != `["on",true,true,2026,"event"]` {
+		t.Fatalf("%s", got)
+	}
+	if len(api.logs) != 1 || api.logs[0] != "a 1 [object Object]" {
+		t.Fatalf("logs %q", api.logs)
+	}
+}
+
+// scriptCond is the JSON of a script node.
+func scriptNode(t *testing.T, src string) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"type": "script", "source": src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestScriptCommandAsOwner(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	a := f.rule(t, RunQueued, false, pressTrigger, ``, scriptNode(t,
+		`var r = ctx.command("$lamp", "turn_on"); ctx.log("ok=" + r.ok + " " + r.result); return r.ok;`))
+	f.press(t, "press")
+	tr := f.waitTraces(t, a.ID, 1)[0]
+	if tr.Result != ResultOK {
+		t.Fatalf("%s %s %s", tr.Result, tr.Error, tr.Steps)
+	}
+	wantCalls(t, f.sim.taken(), "lamp:turn_on")
+	cmd := stepAt(t, tr, "actions[0].commands[0]")
+	if cmd.Result != StepOK || cmd.Command != "turn_on" || cmd.CapabilityID != f.caps["lamp"] {
+		t.Fatalf("%+v", cmd)
+	}
+	sc := stepAt(t, tr, "actions[0]")
+	if v, _ := sc.Value.(map[string]any); sc.Result != StepOK || v["return"] != true {
+		t.Fatalf("script step %+v", sc)
+	}
+
+	// An owner without the right to control: refused, nothing sent, the
+	// script sees it.
+	anna := f.user(t, "anna")
+	f.grant(t, anna, policy.TargetAll, "", policy.LevelView)
+	b := f.rule(t, RunQueued, false, pressTrigger, ``, scriptNode(t,
+		`var r = ctx.command("$fan", "turn_on"); ctx.log(r.result + "/" + r.reason);`))
+	id := anna.UserID
+	b, err := f.svc.Update(ctx, b.ID, b.Revision, Patch{OwnerUserID: &id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.eng.Reload(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.press(t, "press")
+	trs := f.waitTraces(t, b.ID, 1)
+	if trs[0].Result != ResultRefused {
+		t.Fatalf("%s %s", trs[0].Result, trs[0].Steps)
+	}
+	if s := stepAt(t, trs[0], "actions[0].commands[0]"); s.Result != StepRefused || s.Reason != ReasonNoRight {
+		t.Fatalf("%+v", s)
+	}
+	if s := stepAt(t, trs[0], "actions[0]"); s.Result != StepOK || !strings.Contains(toJSON(t, s.Value), "refused/no_right") {
+		t.Fatalf("script step %+v", s)
+	}
+	f.waitTraces(t, a.ID, 2)
+	wantCalls(t, f.sim.taken(), "lamp:turn_on") // from the first rule only
+}
+
+func toJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestScriptCommandSecurityAndPIN(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	src := scriptNode(t, `var r = ctx.command("$lock", "lock"); if (!r.ok) throw new Error(r.reason);`)
+	plain := f.rule(t, RunQueued, false, pressTrigger, ``, src)
+	allowed := f.rule(t, RunQueued, true, pressTrigger, ``, src)
+	yes := true
+	if err := f.reg.UpdateCapability(ctx, f.caps["lock"], devices.CapabilityPatch{SecurityRelevant: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	f.press(t, "press")
+	tp := f.waitTraces(t, plain.ID, 1)[0]
+	ta := f.waitTraces(t, allowed.ID, 1)[0]
+	var tas []Trace
+	if s := stepAt(t, tp, "actions[0].commands[0]"); s.Reason != ReasonSecurity || s.Result != StepRefused {
+		t.Fatalf("plain %+v", s)
+	}
+	if ta.Result != ResultOK {
+		t.Fatalf("allowed %s %s", ta.Result, ta.Steps)
+	}
+	wantCalls(t, f.sim.taken(), "lock:lock")
+	if err := f.reg.UpdateCapability(ctx, f.caps["lock"], devices.CapabilityPatch{RequirePIN: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	f.press(t, "press")
+	tas = f.waitTraces(t, allowed.ID, 2)
+	if s := stepAt(t, tas[1], "actions[0].commands[0]"); s.Reason != ReasonPIN || s.Result != StepRefused {
+		t.Fatalf("pin %+v", s)
+	}
+	wantCalls(t, f.sim.taken())
+}
+
+func TestScriptCommandManualOverride(t *testing.T) {
+	f := newEngineFixture(t)
+	a := f.rule(t, RunQueued, false, pressTrigger, ``, scriptNode(t, `ctx.log(ctx.command("$lamp", "turn_on").result)`))
+	anna := f.user(t, "anna")
+	f.grant(t, anna, policy.TargetAll, "", policy.LevelControl)
+	if _, err := f.reg.Execute(context.Background(), anna, f.caps["lamp"], devices.Command{Name: "turn_on"}, devices.ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f.settle(t)
+	f.sim.taken()
+	f.press(t, "press")
+	tr := f.waitTraces(t, a.ID, 1)[0]
+	if s := stepAt(t, tr, "actions[0].commands[0]"); s.Result != StepSkipped || s.Reason != ReasonManualOverride {
+		t.Fatalf("%+v", s)
+	}
+	wantCalls(t, f.sim.taken())
+}
+
+func TestScriptDryRunSendsNothing(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	m, err := f.help.CreateMode(ctx, "Nacht", helpers.KindSwitch, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := f.rule(t, RunQueued, false, pressTrigger, ``, scriptNode(t,
+		`ctx.command("$fan","turn_on"); ctx.setMode("`+m.ID+`", true); ctx.notify({title:"x", level:"warning"});`))
+	tr, err := f.eng.DryRun(ctx, a.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Result != ResultOK {
+		t.Fatalf("%s %s", tr.Result, tr.Steps)
+	}
+	for _, p := range []string{"actions[0].commands[0]", "actions[0].set_mode[1]", "actions[0].notify[2]"} {
+		if s := stepAt(t, tr, p); s.Result != StepWouldRun {
+			t.Errorf("%s: %+v", p, s)
+		}
+	}
+	wantCalls(t, f.sim.taken())
+	if f.notes.count() != 0 {
+		t.Fatal("notification in dry run")
+	}
+	if v, _ := f.help.ModeValue(ctx, m.ID); v != false {
+		t.Fatal("mode changed in dry run")
+	}
+}
+
+func TestScriptSetModeNotifyAndReads(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	m, err := f.help.CreateMode(ctx, "Nacht", helpers.KindSwitch, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := f.rule(t, RunQueued, false, pressTrigger, ``, scriptNode(t, `
+		var before = ctx.mode("`+m.ID+`");
+		var ok = ctx.setMode("`+m.ID+`", true);
+		var s = ctx.state("$sensor");
+		ctx.notify({title:"hi", level:"warning", key:"k", capability_ids:["$sensor"]});
+		ctx.log(JSON.stringify([before, ok, s.available, s.value, ctx.mode("`+m.ID+`"), ctx.trigger.event]));`))
+	f.press(t, "press")
+	tr := f.waitTraces(t, a.ID, 1)[0]
+	if tr.Result != ResultOK {
+		t.Fatalf("%s %s", tr.Result, tr.Steps)
+	}
+	if v, _ := f.help.ModeValue(ctx, m.ID); v != true {
+		t.Fatalf("mode %v", v)
+	}
+	if f.notes.count() != 1 || f.notes.sent[0].Title != "hi" || f.notes.sent[0].Level != "warning" || f.notes.sent[0].Key != "k" {
+		t.Fatalf("notifications %+v", f.notes.sent)
+	}
+	if !strings.Contains(toJSON(t, stepAt(t, tr, "actions[0]").Value), `[false,true,true,\"on\",true,\"press\"]`) {
+		t.Fatalf("log %s", tr.Steps)
+	}
+	if s := stepAt(t, tr, "actions[0].set_mode[0]"); s.Result != StepOK || s.Type != "set_mode" {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestScriptConditionBoolean(t *testing.T) {
+	cases := []struct {
+		name, src, result, reason string
+		runs                      bool
+	}{
+		{"true", `return ctx.state("$sensor").value === "on"`, CondTrue, "", true},
+		{"false", `return false`, CondFalse, "", false},
+		{"number", `return 1`, CondUndetermined, ReasonInvalid, false},
+		{"string", `return "yes"`, CondUndetermined, ReasonInvalid, false},
+		{"nothing", `var x = true;`, CondUndetermined, ReasonInvalid, false},
+		{"throws", "\n\nthrow new Error('kaputt')", CondUndetermined, ReasonError, false},
+		{"missing cap", `return ctx.state("nope").available`, CondUndetermined, ReasonError, false},
+		{"timeout", `while(true){}`, CondUndetermined, ReasonTimeout, false},
+		{"command", `ctx.command("$lamp","turn_on"); return true`, CondUndetermined, ReasonError, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newEngineFixture(t)
+			a := f.rule(t, RunQueued, false, pressTrigger, scriptNode(t, c.src), fanOn)
+			f.press(t, "press")
+			tr := f.waitTraces(t, a.ID, 1)[0]
+			s := stepAt(t, tr, "conditions[0]")
+			if s.Result != c.result || s.Reason != c.reason {
+				t.Fatalf("condition %+v", s)
+			}
+			if c.runs {
+				wantCalls(t, f.sim.taken(), "fan:turn_on")
+			} else {
+				wantCalls(t, f.sim.taken())
+			}
+			if !c.runs && tr.Result == ResultOK {
+				t.Fatalf("run result %s", tr.Result)
+			}
+			if c.name == "throws" && !strings.Contains(toJSON(t, s.Value), "line 3") {
+				t.Fatalf("no line: %+v", s)
+			}
+		})
+	}
+}
+
+func TestScriptConditionUnavailableIsVisible(t *testing.T) {
+	f := newEngineFixture(t)
+	f.reportAvail(t, "sensor", devices.AvailUnavailable, "")
+	a := f.rule(t, RunQueued, false, pressTrigger, scriptNode(t, `var s = ctx.state("$sensor"); if (!s.available) throw new Error("sensor " + s.availability); return true`), fanOn)
+	f.press(t, "press")
+	tr := f.waitTraces(t, a.ID, 1)[0]
+	if s := stepAt(t, tr, "conditions[0]"); s.Result != CondUndetermined || !strings.Contains(toJSON(t, s.Value), "sensor unavailable") {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestScriptErrorFailsRun(t *testing.T) {
+	f := newEngineFixture(t)
+	a := f.rule(t, RunQueued, false, pressTrigger, ``, scriptNode(t, "var a;\nthrow new Error('x')")+`,`+fanOn)
+	f.press(t, "press")
+	tr := f.waitTraces(t, a.ID, 1)[0]
+	if s := stepAt(t, tr, "actions[0]"); tr.Result != ResultError || s.Result != StepError || !strings.Contains(s.Error, "line 2") {
+		t.Fatalf("%s %+v", tr.Result, s)
+	}
+	wantCalls(t, f.sim.taken())
+}
+
+func TestScriptFlappingPausesRules(t *testing.T) {
+	ctx := context.Background()
+	f := newEngineFixture(t)
+	on := f.rule(t, RunQueued, false, `{"type":"event","capability_id":"$button","events":["a"]}`, ``, scriptNode(t, `ctx.command("$lamp","turn_on")`))
+	off := f.rule(t, RunQueued, false, `{"type":"event","capability_id":"$button","events":["b"]}`, ``, scriptNode(t, `ctx.command("$lamp","turn_off")`))
+	for i := 0; i < 8; i++ {
+		if i%2 == 0 {
+			f.press(t, "a")
+		} else {
+			f.press(t, "b")
+		}
+		if a, _ := f.svc.Get(ctx, on.ID); a.PausedReason == PausedFlapping {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	waitFor(t, "rules paused", func() bool {
+		a, _ := f.svc.Get(ctx, on.ID)
+		b, _ := f.svc.Get(ctx, off.ID)
+		return a.PausedReason == PausedFlapping && b.PausedReason == PausedFlapping
+	})
+}
+
+func TestScriptSourceValidation(t *testing.T) {
+	ok := eventDef(okTrigger, scriptNode(t, `return true`), scriptNode(t, `ctx.log("x")`))
+	if err := Validate(rule(ok), newRefs()); err != nil {
+		t.Fatal(err)
+	}
+	bad := eventDef(okTrigger, scriptNode(t, "var a = 1;\nvar b = ;"), scriptNode(t, `ctx.log("x")`))
+	err := Validate(rule(bad), newRefs())
+	wantCode(t, err, CodeInvalidValue)
+	var ve *Error
+	if !errors.As(err, &ve) || ve.Path != "conditions[0].source" || !strings.Contains(ve.Message, "line 2") {
+		t.Fatalf("%v", err)
+	}
+	bad = eventDef(okTrigger, ``, scriptNode(t, "ctx.log('x'"))
+	err = Validate(rule(bad), newRefs())
+	wantCode(t, err, CodeInvalidValue)
+	if !errors.As(err, &ve) || ve.Path != "actions[0].source" {
+		t.Fatalf("%v", err)
+	}
+}
