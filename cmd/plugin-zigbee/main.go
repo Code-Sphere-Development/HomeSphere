@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"sync"
 	"time"
 
@@ -20,6 +21,20 @@ type handler struct {
 	cur    connection // of conn
 	access func() (url, user, pass string, ok bool)
 	out    sink
+	ctx    context.Context
+
+	// Builtin Zigbee2MQTT; z2mMu serializes (re)starts, which wait for the
+	// old child to exit (it holds the serial port).
+	z2mMu  sync.Mutex
+	z2m    *z2mProcess
+	z2mKey z2mSettings
+}
+
+// z2mSettings is everything the Zigbee2MQTT configuration file depends on;
+// the child is restarted when it changes.
+type z2mSettings struct {
+	cfg  config
+	conn connection
 }
 
 func main() { pluginsdk.Run("zigbee", &handler{}) }
@@ -33,7 +48,7 @@ func (h *handler) Start(ctx context.Context, c *pluginsdk.Client, config json.Ra
 // the background. Without a valid configuration it waits for ConfigChanged.
 func (h *handler) start(ctx context.Context, out sink, access func() (string, string, string, bool), raw json.RawMessage) error {
 	h.mu.Lock()
-	h.out, h.access = out, access
+	h.out, h.access, h.ctx = out, access, ctx
 	h.b = newBridge(out, h, time.Now())
 	h.mu.Unlock()
 	go func() {
@@ -57,6 +72,7 @@ func (h *handler) apply(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
+	h.applyZ2M(cfg, conn)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.b.configure(cfg.BaseTopic, cfg.Level)
@@ -77,7 +93,43 @@ func (h *handler) apply(raw json.RawMessage) error {
 	return nil
 }
 
+// applyZ2M makes the builtin Zigbee2MQTT match the configuration: running
+// with a fresh configuration file in builtin mode (restarted when the
+// settings or the session's broker credentials changed), stopped in
+// external mode.
+func (h *handler) applyZ2M(cfg config, conn connection) {
+	h.z2mMu.Lock()
+	defer h.z2mMu.Unlock()
+	if cfg.Mode != modeBuiltin {
+		h.z2m.Stop()
+		h.z2m, h.z2mKey = nil, z2mSettings{}
+		h.b.setCoordinatorOffline(false)
+		return
+	}
+	key := z2mSettings{cfg: cfg, conn: conn}
+	if h.z2m != nil && h.z2mKey == key {
+		return
+	}
+	h.z2m.Stop()
+	h.z2m = nil
+	dataDir := os.Getenv(pluginsdk.EnvData)
+	if dataDir == "" {
+		h.out.Logf("error", "Zigbee2MQTT not started: %s is not set", pluginsdk.EnvData)
+		return
+	}
+	if _, err := writeZ2MConfig(dataDir, cfg, conn.URL, conn.Username, conn.Password); err != nil {
+		h.out.Logf("error", "Zigbee2MQTT configuration not written: %v", err)
+		return
+	}
+	h.z2m, h.z2mKey = startZ2M(h.ctx, dataDir, func(level, msg string) { h.out.Logf(level, "%s", msg) }), key
+	h.b.setCoordinatorOffline(h.z2m.Missing())
+}
+
 func (h *handler) stop() {
+	h.z2mMu.Lock()
+	h.z2m.Stop()
+	h.z2m = nil
+	h.z2mMu.Unlock()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.conn != nil {

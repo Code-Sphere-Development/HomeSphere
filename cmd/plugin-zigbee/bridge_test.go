@@ -201,3 +201,16 @@ func TestSetAndGetTopicsAreIgnored(t *testing.T) {
 		t.Errorf("reported %+v", got)
 	}
 }
+
+func TestCoordinatorOffline(t *testing.T) {
+	b, out, _ := newTestBridge(t, "aqara_h2")
+	b.feed("Wohnzimmer Schalter", `{"state":"ON"}`)
+	b.setCoordinatorOffline(true)
+	if st, _ := out.last(h2Switch); st.Avail != pluginsdk.Unavailable || st.Reason != pluginsdk.ReasonCoordinatorOffline {
+		t.Errorf("state = %+v", st)
+	}
+	b.setCoordinatorOffline(false)
+	if st, _ := out.last(h2Switch); st.Avail != pluginsdk.Available {
+		t.Errorf("state after recovery = %+v", st)
+	}
+}

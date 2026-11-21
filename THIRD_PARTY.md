@@ -1,0 +1,40 @@
+# Third-party software
+
+This file lists software shipped with or vendored into the Smarthome image
+that is not covered by the project's own license. Go and npm dependencies of
+the core and the web UI are listed in `go.mod` and `web/package-lock.json`.
+
+## Zigbee2MQTT
+
+- Version: 2.14.3 (pinned in `deploy/Dockerfile`; the source archive is
+  verified by SHA-256)
+- License: GPL-3.0
+- Source: https://github.com/Koenkk/zigbee2mqtt (tag `2.14.3`)
+- Use: the Zigbee plugin starts it as a separate program (child process,
+  `node /opt/zigbee2mqtt/index.js`) and talks to it only over MQTT. It is
+  built unmodified from the tagged source with its own lockfile
+  (`pnpm-lock.yaml`) and installed in the image under `/opt/zigbee2mqtt`.
+  Its license applies to Zigbee2MQTT and its dependencies, not to the
+  Smarthome code, which does not link against it.
+
+## Node.js
+
+- Version: 22.x, taken from the digest-pinned `node:22-bookworm-slim` image
+  (`deploy/Dockerfile`); the `node` binary is copied to `/usr/local/bin/node`.
+- License: MIT (with the licenses of its bundled components, see
+  https://github.com/nodejs/node/blob/main/LICENSE)
+- Source: https://github.com/nodejs/node
+- Use: runtime for Zigbee2MQTT (and, planned, the Matter plugin).
+
+## mochi-mqtt (embedded MQTT broker)
+
+- Version: v2.7.9, vendored and patched in `third_party/mochi-mqtt`
+- License: MIT (`third_party/mochi-mqtt/LICENSE.md`)
+- Source: https://github.com/mochi-mqtt/server
+- Changes: see `third_party/mochi-mqtt/PATCHES.md`.
+
+## matter.js (planned)
+
+- Not part of the image yet. The Matter plugin will use matter.js
+  (https://github.com/project-chip/matter.js, Apache-2.0); its pinned
+  version and license text are added to this file when the plugin lands.

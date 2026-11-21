@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # Smarthome image: core (smarthome) with the built-in plugins (simulator,
-# Home Assistant bridge) and the embedded web UI.
+# Home Assistant bridge, Zigbee with Zigbee2MQTT) and the embedded web UI.
 #
 #   docker buildx build -f deploy/Dockerfile --platform linux/amd64,linux/arm64 .
 #
@@ -34,12 +34,13 @@ ENV CGO_ENABLED=0
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/smarthome ./cmd/smarthome && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-simulator ./cmd/plugin-simulator && \
-    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-hass ./cmd/plugin-hass
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-hass ./cmd/plugin-hass && \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-zigbee ./cmd/plugin-zigbee
 # Plugin tree: the launcher runs a plugin only if its directory, manifest
 # and executable belong to root and are writable by nobody else (COPY in
 # the runtime stage makes root the owner; the modes are set here).
 RUN set -eu; \
-    for id in simulator hass; do \
+    for id in simulator hass zigbee; do \
         mkdir -p /out/plugins/$id; \
         cp -R plugins/$id/. /out/plugins/$id/; \
         rm -f /out/plugins/$id/plugin-$id; \
@@ -47,7 +48,34 @@ RUN set -eu; \
     done; \
     find /out/plugins -type d -exec chmod 0755 {} +; \
     find /out/plugins -type f -exec chmod 0644 {} +; \
-    chmod 0755 /out/plugins/simulator/plugin-simulator /out/plugins/hass/plugin-hass
+    chmod 0755 /out/plugins/simulator/plugin-simulator /out/plugins/hass/plugin-hass /out/plugins/zigbee/plugin-zigbee
+
+# --- Zigbee2MQTT + Node.js (built per target architecture) -----------------
+# Zigbee2MQTT is built from its tagged source with the lockfile it ships
+# (pnpm: pnpm-lock.yaml; the version of pnpm is the one in its package.json).
+# The release tarball is verified by checksum. serialport comes with
+# prebuilt binaries for linux/amd64 and linux/arm64 (no compiler needed); the
+# native build of the optional unix-dgram is skipped (--no-optional).
+# Update ZIGBEE2MQTT_VERSION and ZIGBEE2MQTT_SHA256 together (current stable,
+# at least two weeks old); see THIRD_PARTY.md.
+FROM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS zigbee2mqtt
+ARG ZIGBEE2MQTT_VERSION=2.14.3
+ARG ZIGBEE2MQTT_SHA256=98eca6524601e67b568d6d14650e87eae71ced8a46ae1bfb7f4c42cf2c953dfc
+ADD --checksum=sha256:${ZIGBEE2MQTT_SHA256} https://github.com/Koenkk/zigbee2mqtt/archive/refs/tags/${ZIGBEE2MQTT_VERSION}.tar.gz /tmp/z2m.tar.gz
+RUN --mount=type=cache,target=/root/.npm --mount=type=cache,id=pnpm-store,target=/tmp/pnpm-store \
+    set -eu; \
+    mkdir /build && tar -xzf /tmp/z2m.tar.gz --strip-components=1 -C /build; \
+    cd /build; \
+    npm install -g --no-audit --no-fund "$(node -p "require('./package.json').packageManager")"; \
+    export CI=true; \
+    pnpm config set store-dir /tmp/pnpm-store; \
+    pnpm install --frozen-lockfile; \
+    pnpm run build; \
+    rm -rf node_modules; \
+    pnpm install --frozen-lockfile --prod --no-optional; \
+    mkdir -p /opt/zigbee2mqtt; \
+    cp -R node_modules dist package.json LICENSE index.js /opt/zigbee2mqtt/; \
+    chmod -R go-w /opt/zigbee2mqtt
 
 # --- Runtime ---------------------------------------------------------------
 # Debian (not distroless): the entrypoint creates the core user and the
@@ -56,6 +84,10 @@ FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d
 RUN apt-get update && \
     apt-get install -y --no-install-recommends tini ca-certificates tzdata && \
     rm -rf /var/lib/apt/lists/*
+# Node.js (for Zigbee2MQTT) and Zigbee2MQTT: root-owned and not writable by
+# others; the launcher trust-checks node and every directory above it.
+COPY --from=zigbee2mqtt /usr/local/bin/node /usr/local/bin/node
+COPY --from=zigbee2mqtt /opt/zigbee2mqtt /opt/zigbee2mqtt
 COPY --from=build /out/smarthome /usr/local/bin/smarthome
 COPY --from=build /out/plugins /opt/smarthome/plugins
 COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/entrypoint.sh

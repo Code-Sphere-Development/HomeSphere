@@ -67,14 +67,15 @@ type bridge struct {
 	seq    *seqGen
 	logOut func(level, format string, args ...any)
 
-	mu          sync.Mutex
-	base, level string
-	connected   bool   // MQTT connection up and subscribed
-	bridgeState string // "", online, offline (bridge/state)
-	devs        map[string]*devState
-	byName      map[string]string // friendly name -> ieee
-	caps        map[string]capRef
-	memo        map[string]*cmdMemo
+	mu           sync.Mutex
+	base, level  string
+	connected    bool   // MQTT connection up and subscribed
+	bridgeState  string // "", online, offline (bridge/state)
+	coordOffline bool   // builtin Zigbee2MQTT is not installed
+	devs         map[string]*devState
+	byName       map[string]string // friendly name -> ieee
+	caps         map[string]capRef
+	memo         map[string]*cmdMemo
 
 	// Messages for names that bridge/devices does not list (yet): retained
 	// messages arrive in any order.
@@ -97,6 +98,18 @@ func (b *bridge) configure(base, level string) {
 }
 
 func (b *bridge) logf(level, format string, args ...any) { b.out.Logf(level, format, args...) }
+
+// setCoordinatorOffline marks the coordinator as unusable (the builtin
+// Zigbee2MQTT is missing): every device reports coordinator_offline.
+func (b *bridge) setCoordinatorOffline(off bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.coordOffline == off {
+		return
+	}
+	b.coordOffline = off
+	b.emitAll()
+}
 
 // setConnected is called when the MQTT connection (with its subscription)
 // comes up or goes down. Down: every device is unavailable (bridge_offline)
@@ -410,6 +423,8 @@ func (b *bridge) report(capID string, avail pluginsdk.Availability, reason strin
 // Zigbee2MQTT is down, Unknown until bridge/state was seen.
 func (b *bridge) availability(ds *devState) (pluginsdk.Availability, string) {
 	switch {
+	case b.coordOffline:
+		return pluginsdk.Unavailable, pluginsdk.ReasonCoordinatorOffline
 	case !b.connected || b.bridgeState == "offline":
 		return pluginsdk.Unavailable, pluginsdk.ReasonBridgeOffline
 	case b.bridgeState == "":
