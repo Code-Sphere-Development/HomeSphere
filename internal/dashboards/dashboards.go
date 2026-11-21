@@ -564,7 +564,7 @@ func (s *Service) Convert(ctx context.Context, dashboardID string, visible []dev
 			return ErrConflict // converted meanwhile
 		}
 		for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
-			l := Place(convertLayout(Generate(d.Template, visible, ff)), Columns(ff))
+			l := Generate(d.Template, visible, ff)
 			raw, err := json.Marshal(l)
 			if err != nil {
 				return err
@@ -590,7 +590,7 @@ func (s *Service) Convert(ctx context.Context, dashboardID string, visible []dev
 // besides those of visible devices (administrators pass all areas).
 func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.DeviceView, ff FormFactor, extraAreas ...string) (LayoutView, error) {
 	if d.Template != "" {
-		l := Place(convertLayout(Generate(d.Template, visible, ff)), Columns(ff))
+		l := Generate(d.Template, visible, ff)
 		return LayoutView{Layout: l}, nil
 	}
 	st, ok, err := s.StoredLayout(ctx, d.ID, ff)
