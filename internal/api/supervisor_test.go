@@ -20,6 +20,8 @@ type fakeSuper struct {
 	installed []supervisor.Installed
 	jobState  string
 	err       error
+	removeErr error
+	jobErr    error
 	calls     []string
 	tail      int
 }
@@ -50,6 +52,9 @@ func (f *fakeSuper) Update(_ context.Context, id string) (string, error) {
 	return f.job("update " + id)
 }
 func (f *fakeSuper) Remove(_ context.Context, id string, del bool) (string, error) {
+	if f.removeErr != nil {
+		return "", f.removeErr
+	}
 	if del {
 		return f.job("remove+data " + id)
 	}
@@ -62,6 +67,9 @@ func (f *fakeSuper) Logs(_ context.Context, _ string, tail int) ([]string, error
 	return []string{"line"}, f.err
 }
 func (f *fakeSuper) Job(context.Context, string) (supervisor.JobResponse, error) {
+	if f.jobErr != nil {
+		return supervisor.JobResponse{}, f.jobErr
+	}
 	return supervisor.JobResponse{ID: "abc123", State: f.jobState}, f.err
 }
 
@@ -96,8 +104,16 @@ func TestAdminSupervisorNonAdmin403(t *testing.T) {
 	e := newEnv(t)
 	e.withSuper(&fakeSuper{})
 	anna, _ := e.signedIn("anna", false)
-	if r := anna.do("GET", adminSuperPath, nil); r.status != 403 {
-		t.Fatalf("%d %s", r.status, r.raw)
+	for _, c := range []struct{ method, path string }{
+		{"GET", adminSuperPath}, {"GET", adminSuperPath + "/apps"}, {"POST", adminSuperPath + "/apps"},
+		{"POST", adminSuperPath + "/apps/uptime-kuma/start"}, {"POST", adminSuperPath + "/apps/uptime-kuma/stop"},
+		{"POST", adminSuperPath + "/apps/uptime-kuma/restart"}, {"POST", adminSuperPath + "/apps/uptime-kuma/update"},
+		{"DELETE", adminSuperPath + "/apps/uptime-kuma"}, {"GET", adminSuperPath + "/apps/uptime-kuma/logs"},
+		{"GET", adminSuperPath + "/jobs/abc"},
+	} {
+		if r := anna.do(c.method, c.path, map[string]any{}); r.status != 403 {
+			t.Fatalf("%s %s: %d %s", c.method, c.path, r.status, r.raw)
+		}
 	}
 }
 
@@ -139,7 +155,7 @@ func TestAdminInstallAudited(t *testing.T) {
 		}
 	}
 	// The follow-up reconciles: the app record appears.
-	e.appSvc.WaitJobs()
+	e.appSvc.waitIdle()
 	list, err := e.appSvc.Store.List(context.Background())
 	if err != nil || len(list) != 1 || list[0].Kind != apps.KindInstalled || list[0].UpstreamURL != "http://127.0.0.1:18100" {
 		t.Fatalf("apps: %+v, %v", list, err)
@@ -176,7 +192,7 @@ func TestAdminSupervisorOpsAudited(t *testing.T) {
 	if !e.hasAudit("app.remove", "") {
 		t.Fatal("audit app.remove missing")
 	}
-	e.appSvc.WaitJobs()
+	e.appSvc.waitIdle()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.calls[len(f.calls)-1] != "remove+data uptime-kuma" {
@@ -246,7 +262,7 @@ func TestRemoveJobDeletesInstalledApp(t *testing.T) {
 	if r := admin.do("DELETE", adminSuperPath+"/apps/uptime-kuma", nil); r.status != 202 {
 		t.Fatalf("%d %s", r.status, r.raw)
 	}
-	e.appSvc.WaitJobs()
+	e.appSvc.waitIdle()
 	if _, err := e.appSvc.Store.Get(ctx, a.ID); err != nil {
 		t.Fatalf("record gone after failed job: %v", err)
 	}
@@ -256,8 +272,87 @@ func TestRemoveJobDeletesInstalledApp(t *testing.T) {
 	if r := admin.do("DELETE", adminSuperPath+"/apps/uptime-kuma", nil); r.status != 202 {
 		t.Fatalf("%d %s", r.status, r.raw)
 	}
-	e.appSvc.WaitJobs()
+	e.appSvc.waitIdle()
 	if list, _ := e.appSvc.Store.List(ctx); len(list) != 0 {
 		t.Fatalf("apps: %+v", list)
+	}
+}
+
+func TestRemoveOrphanRecordRetry(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	f := &fakeSuper{removeErr: appsup.ErrNotInstalled}
+	e.withSuper(f)
+	admin, _ := e.signedIn("admin", true)
+	a, err := e.appSvc.Store.Create(ctx, apps.NewApp{Name: "Kuma", UpstreamURL: "http://h", Kind: apps.KindInstalled, CatalogID: "uptime-kuma"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The supervisor still lists the app: the 409 stays, the record too.
+	f.installed = []supervisor.Installed{{CatalogID: "uptime-kuma", HostPort: 18100}}
+	if r := admin.do("DELETE", adminSuperPath+"/apps/uptime-kuma", nil); r.status != 409 || r.errCode() != "not_installed" {
+		t.Fatalf("listed: %d %s", r.status, r.raw)
+	}
+	if _, err := e.appSvc.Store.Get(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Gone from the supervisor: the retry clears the record.
+	f.installed = nil
+	r := admin.do("DELETE", adminSuperPath+"/apps/uptime-kuma", nil)
+	if r.status != 200 || r.body["removed"] != true {
+		t.Fatalf("orphan: %d %s", r.status, r.raw)
+	}
+	if _, err := e.appSvc.Store.Get(ctx, a.ID); err == nil {
+		t.Fatal("record kept")
+	}
+	if !e.hasAudit("app.remove", "") {
+		t.Fatal("audit app.remove missing")
+	}
+	// Nothing left to clear: plain 409 again.
+	if r := admin.do("DELETE", adminSuperPath+"/apps/uptime-kuma", nil); r.status != 409 {
+		t.Fatalf("again: %d %s", r.status, r.raw)
+	}
+}
+
+func TestLostRemoveJobClearsOnlyUnlistedApp(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	f := &fakeSuper{jobErr: appsup.ErrNotFound}
+	e.withSuper(f)
+	admin, _ := e.signedIn("admin", true)
+	a, err := e.appSvc.Store.Create(ctx, apps.NewApp{Name: "Kuma", UpstreamURL: "http://h", Kind: apps.KindInstalled, CatalogID: "uptime-kuma"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.installed = []supervisor.Installed{{CatalogID: "uptime-kuma", HostPort: 18100}}
+	if r := admin.do("DELETE", adminSuperPath+"/apps/uptime-kuma", nil); r.status != 202 {
+		t.Fatalf("%d %s", r.status, r.raw)
+	}
+	e.appSvc.waitIdle()
+	if _, err := e.appSvc.Store.Get(ctx, a.ID); err != nil {
+		t.Fatalf("listed app lost its record: %v", err)
+	}
+	f.mu.Lock()
+	f.installed = nil
+	f.mu.Unlock()
+	if r := admin.do("DELETE", adminSuperPath+"/apps/uptime-kuma", nil); r.status != 202 {
+		t.Fatalf("%d %s", r.status, r.raw)
+	}
+	e.appSvc.waitIdle()
+	if _, err := e.appSvc.Store.Get(ctx, a.ID); err == nil {
+		t.Fatal("record kept although the app is gone")
+	}
+}
+
+func TestWaitJobsRefusesNewFollowers(t *testing.T) {
+	e := newEnv(t)
+	f := &fakeSuper{jobState: supervisor.JobDone}
+	e.withSuper(f)
+	e.appSvc.WaitJobs()
+	ran := false
+	e.appSvc.goFollower(func() { ran = true })
+	e.appSvc.waitIdle()
+	if ran {
+		t.Fatal("follower started after WaitJobs")
 	}
 }

@@ -38,6 +38,10 @@ type AppService struct {
 	PollInterval time.Duration
 	JobTimeout   time.Duration
 
+	// followers are the background syncs and job follow-ups; closed (set by
+	// WaitJobs under mu) refuses new ones so Add never races with Wait.
+	mu        sync.Mutex
+	closed    bool
 	followers sync.WaitGroup
 }
 
