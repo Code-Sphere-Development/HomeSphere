@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"smarthome/internal/apps"
 	appsup "smarthome/internal/apps/supervisor"
 	"smarthome/internal/supervisor"
 )
@@ -62,9 +63,66 @@ func (a *AppService) baseCtx() context.Context {
 	return context.Background()
 }
 
-// WaitJobs waits for the running job follow-ups (tests, shutdown after
-// BaseCtx is canceled).
-func (a *AppService) WaitJobs() { a.followers.Wait() }
+// WaitJobs is the shutdown call: it refuses new follow-ups and waits for
+// the running ones (cancel BaseCtx first).
+func (a *AppService) WaitJobs() {
+	a.mu.Lock()
+	a.closed = true
+	a.mu.Unlock()
+	a.followers.Wait()
+}
+
+// waitIdle waits for the running follow-ups without closing (tests).
+func (a *AppService) waitIdle() { a.followers.Wait() }
+
+// goFollower runs fn as a tracked background task, unless WaitJobs ran.
+func (a *AppService) goFollower(fn func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed {
+		return
+	}
+	a.followers.Go(fn)
+}
+
+// clearOrphan deletes the installed-app records of catalogID when the
+// supervisor answers and does not list the app (its container is gone, e.g.
+// a remove job whose outcome was missed). It reports whether a record was
+// deleted; any error or a still listed app keeps the records.
+func (a *AppService) clearOrphan(ctx context.Context, catalogID string) bool {
+	if a.Super == nil {
+		return false
+	}
+	installed, err := a.Super.Installed(ctx)
+	if err != nil {
+		return false
+	}
+	for _, in := range installed {
+		if in.CatalogID == catalogID {
+			return false
+		}
+	}
+	list, err := a.Store.List(ctx)
+	if err != nil {
+		return false
+	}
+	deleted := false
+	for _, app := range list {
+		if app.Kind == apps.KindInstalled && app.CatalogID == catalogID {
+			if err := a.Store.DeleteInstalled(ctx, app.ID); err != nil {
+				slog.Warn("api: delete orphan app failed", "catalog_id", catalogID, "err", err)
+				continue
+			}
+			deleted = true
+		}
+	}
+	if deleted {
+		if err := a.Manager.Reload(ctx); err != nil {
+			slog.Error("api: apps reload failed", "err", err)
+		}
+	}
+	return deleted
+}
 
 // Sync reconciles the app records with the supervisor's installed apps and
 // reloads the listeners. removedID, if set, names a catalog entry whose
@@ -88,7 +146,7 @@ func (a *AppService) Sync(ctx context.Context, removedID string) error {
 			return err
 		}
 		for _, app := range list {
-			if app.CatalogID == removedID {
+			if app.Kind == apps.KindInstalled && app.CatalogID == removedID {
 				if err := a.Store.DeleteInstalled(ctx, app.ID); err != nil {
 					return err
 				}
@@ -120,7 +178,7 @@ func (a *AppService) SyncAtStart(ctx context.Context) {
 
 // StartSync runs SyncAtStart in the background, bound to BaseCtx.
 func (a *AppService) StartSync() {
-	a.followers.Go(func() { a.SyncAtStart(a.baseCtx()) })
+	a.goFollower(func() { a.SyncAtStart(a.baseCtx()) })
 }
 
 // follow polls a started job until it ends (at most JobTimeout), then
@@ -134,10 +192,10 @@ func (a *AppService) follow(jobID, catalogID string, remove bool) {
 	if limit <= 0 {
 		limit = defaultJobTimeout
 	}
-	a.followers.Go(func() {
+	a.goFollower(func() {
 		pollCtx, cancel := context.WithTimeout(base, limit)
 		defer cancel()
-		state := ""
+		state, lost := "", false
 		t := time.NewTicker(every)
 		defer t.Stop()
 	poll:
@@ -148,7 +206,10 @@ func (a *AppService) follow(jobID, catalogID string, remove bool) {
 				state = j.State
 				break poll
 			case errors.Is(err, appsup.ErrNotFound):
+				lost = true
 				break poll // the supervisor forgot the job; look at the result anyway
+			case err != nil:
+				slog.Debug("api: job poll failed", "job", jobID, "err", err)
 			}
 			select {
 			case <-pollCtx.Done():
@@ -162,6 +223,13 @@ func (a *AppService) follow(jobID, catalogID string, remove bool) {
 		ctx, cancelSync := context.WithTimeout(base, syncTimeout)
 		defer cancelSync()
 		removed := ""
+		if remove && lost {
+			// The outcome is unknown: delete only if the supervisor no
+			// longer lists the app.
+			ctxOrphan, cancelOrphan := context.WithTimeout(base, syncTimeout)
+			a.clearOrphan(ctxOrphan, catalogID)
+			cancelOrphan()
+		}
 		if remove && state == supervisor.JobDone {
 			removed = catalogID
 		}
@@ -337,6 +405,14 @@ func (s *server) adminSupervisorRemove(w http.ResponseWriter, r *http.Request) {
 		del = b
 	}
 	jobID, err := svc.Super.Remove(r.Context(), id, del)
+	if errors.Is(err, appsup.ErrNotInstalled) && svc.clearOrphan(r.Context(), id) {
+		// Only the record was left: the container is gone.
+		s.recordAdmin(r, "app.remove", "app", id, "", map[string]any{"catalog_id": id, "orphan": true})
+		writeJSON(w, http.StatusOK, struct {
+			Removed bool `json:"removed"`
+		}{true})
+		return
+	}
 	if err != nil {
 		s.supervisorError(w, r, err)
 		return
