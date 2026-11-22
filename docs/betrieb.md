@@ -471,7 +471,11 @@ Wichtig für den Betrieb:
   „unbestimmt“, die Regel läuft dann nicht, das Protokoll nennt den Grund.
 - **Probelauf:** Im Editor führt „Probelauf starten“ die Regel mit einem simulierten Auslöser aus, ohne etwas zu steuern;
   das Ergebnis zeigt je Schritt „würde ausgeführt“ oder den Grund der Ablehnung.
-- **Ablaufprotokoll:** Je Regel die letzten 200 Läufe, nicht älter als 30 Tage.
+- **Ablaufprotokoll:** Je Regel die letzten 200 Läufe, nicht älter als 30 Tage. Die Liste zeigt je Regel den letzten
+  Lauf mit Ergebnis und ob sie pausiert oder von Hand gesperrt ist; der Filter „Probleme“ zeigt Regeln mit Fehler oder
+  Ablehnung im letzten Lauf, pausierte und solche mit Gesundheitsproblem.
+- **Standort und Zeitzone** (nötig für Sonnenauslöser, auch für Zeitfenster und Wochentage): Verwaltung → Einstellungen
+  → Standort und Zeit.
 - **Skripte** (Bedingung oder Aktion, nur Administratoren) laufen in einer Sandbox: höchstens 2 s, kein `require`, kein
   Dateisystem, kein Netz, bei jedem Lauf eine frische Laufzeit.
 - Änderungen von Administratoren stehen im Protokoll (`automation.*`, `mode.*`, `person.*`, `notify.*`).
@@ -483,7 +487,8 @@ Türen bei Abwesenheit. Sie sind **ausgeschaltet** (ein Klick schaltet sie ein) 
 gelöschte Standard-Regel bleibt gelöscht. Die **Wasserleck-Regel übernimmt neue Wassersensoren automatisch, solange sie
 unverändert ist**; eine geänderte oder gelöschte Regel wird nicht angefasst, Sensoren, die dann nicht abgedeckt sind,
 meldet die Gesundheit als `automation_sensor_uncovered`. Probleme von Regeln (fehlende Verweise, wiederholte Fehler,
-fehlender Standort für Sonnenstand, verworfene Ereignisse) stehen unter Verwaltung → Gesundheit.
+wiederholte Ablehnungen (`automation_refused`, ab 3 in einer Stunde), fehlender Standort für Sonnenstand, verworfene
+Ereignisse) stehen unter Verwaltung → Gesundheit.
 
 ## Modi und Anwesenheit
 

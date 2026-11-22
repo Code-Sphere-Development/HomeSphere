@@ -83,6 +83,22 @@ test('no permission: nothing is subscribed', async () => {
   expect(created.length).toBe(0);
 });
 
+test('dropBrowserSubscription gives up after 3 s (a hanging service worker never blocks the sign-out)', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal('navigator', { serviceWorker: { getRegistration: () => new Promise(() => {}) } });
+    let done = false;
+    const p = dropBrowserSubscription().then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await p;
+    expect(done).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('dropBrowserSubscription unsubscribes this browser and never throws', async () => {
   current = fakeSub('https://push.example/x');
   const sub = current;

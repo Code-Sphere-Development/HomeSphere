@@ -7,6 +7,7 @@
     reasonLabel,
     resultLabel,
     resultTone,
+    splitTraceError,
     stepResultLabel,
     stepTypeLabel,
     type SummaryRefs,
@@ -63,7 +64,14 @@
         </button>
         {#if isOpen(id)}
           <div class="body">
-            {#if tr.error}<p class="error">{reasonLabel(tr.error)}</p>{/if}
+            {#if tr.error}
+              {@const err = splitTraceError(tr.error)}
+              <p class="error" data-testid="trace-error">
+                {reasonLabel(err.reason)}
+                {#if err.path}<span class="path ae-code">{err.path}</span>{/if}
+                {#if err.detail}<span class="meta">{err.detail}</span>{/if}
+              </p>
+            {/if}
             {#if steps(tr).length === 0}
               <p class="meta">{t('automations.trace.no_steps')}</p>
             {:else}

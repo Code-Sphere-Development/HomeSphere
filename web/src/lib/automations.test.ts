@@ -10,20 +10,24 @@ import {
   dayList,
   draftOf,
   formatDuration,
+  hasProblem,
   healthKindChoices,
   isPlatformHealthKind,
   issueMessage,
   joinDuration,
+  missingIds,
   newDraft,
   newNode,
   normalizeStateTargets,
   pickerOptions,
+  problemRuleIds,
   reasonLabel,
   resultLabel,
   savePayload,
   serverIssue,
   simulatedTrigger,
   splitDuration,
+  splitTraceError,
   stepResultLabel,
   summarizeRule,
   validateDraft,
@@ -110,7 +114,10 @@ const waterLeakDefault = (): Automation => ({
   revision: 3,
   paused_reason: '',
   paused_capability_id: '',
-  default_id: 'water_leak'
+  default_id: 'water_leak',
+  last_run_at: null,
+  last_result: '',
+  locked: false
 });
 
 describe('round trip (CARRY 1)', () => {
@@ -180,6 +187,19 @@ describe('validation mirrors the core', () => {
     const msgs = validateDraft(d).map(issueMessage);
     expect(msgs[0]).toBe('Name fehlt.');
     expect(msgs[1]).toBe('Gerät / Fähigkeit fehlt.');
+  });
+
+  test('like the core, only absent or null values are missing ("" and false are values)', () => {
+    const d = draftWith(
+      [
+        { type: 'state', capability_id: 'c-temp', op: 'eq', value: '' },
+        { type: 'state', capability_id: 'c-temp', key: 'mode', to: '' }
+      ],
+      [{ type: 'stop', continue_on_timeout: null }]
+    );
+    expect(codes(d)).toEqual([]);
+    const bad = draftWith([{ type: 'state', capability_id: 'c-temp', op: 'eq', value: null }], [{ type: 'stop', continue_on_timeout: false }]);
+    expect(codes(bad)).toEqual(['missing_field@triggers[0].value', 'invalid_value@actions[0].continue_on_timeout']);
   });
 
   test('empty rule needs a trigger and an action', () => {
@@ -509,4 +529,43 @@ test('every static translation key used by the automations UI exists in both lan
     }
   }
   expect(missing).toEqual([]);
+});
+
+describe('list status and the problems filter (U1)', () => {
+  const problems = [
+    { kind: 'automation_failing', detail: { automation_ids: ['a1', 'a2'], runs: { a1: 3 } } },
+    { kind: 'automation_refused', detail: { automation_ids: ['a3'] } },
+    { kind: 'plugin_down', detail: { automation_ids: ['x'] } },
+    { kind: 'automation_events_dropped', detail: { dropped: 4 } },
+    { kind: 'automation_owner_missing', detail: null }
+  ];
+  test('problem rule IDs come from the automation health kinds only', () => {
+    expect([...problemRuleIds(problems)].sort()).toEqual(['a1', 'a2', 'a3']);
+  });
+  test('a rule is a problem when its last run failed or was refused, it is paused, or health names it', () => {
+    const ids = problemRuleIds(problems);
+    const rule = (id: string, last_result: string, paused_reason = '') => ({ id, last_result, paused_reason });
+    expect(hasProblem(rule('r', 'error'), ids)).toBe(true);
+    expect(hasProblem(rule('r', 'refused'), ids)).toBe(true);
+    expect(hasProblem(rule('r', 'ok', 'flapping'), ids)).toBe(true);
+    expect(hasProblem(rule('a3', 'ok'), ids)).toBe(true);
+    expect(hasProblem(rule('r', 'ok'), ids)).toBe(false);
+    expect(hasProblem(rule('r', ''), ids)).toBe(false);
+    expect(hasProblem(rule('r', 'condition_false'), ids)).toBe(false);
+  });
+});
+
+test('a trace error is split into path, reason code and detail', () => {
+  expect(splitTraceError('actions[0]: no_right')).toEqual({ path: 'actions[0]', reason: 'no_right', detail: '' });
+  expect(splitTraceError('actions[0].then[1]: error,dial tcp: refused')).toEqual({ path: 'actions[0].then[1]', reason: 'error', detail: 'dial tcp: refused' });
+  expect(splitTraceError('conditions[0]: unavailable (cap1)')).toEqual({ path: 'conditions[0]', reason: 'unavailable', detail: 'cap1' });
+  expect(splitTraceError('owner_missing')).toEqual({ path: '', reason: 'owner_missing', detail: '' });
+  setLocale('de');
+  const { reason } = splitTraceError('actions[0]: no_right');
+  expect(reasonLabel(reason)).not.toContain('Unbekannt');
+});
+
+test('selected IDs outside the loaded options are kept (shown as unknown)', () => {
+  expect(missingIds(['u1', 'gone', 'u2'], [{ id: 'u1' }, { id: 'u2' }])).toEqual(['gone']);
+  expect(missingIds([], [{ id: 'u1' }])).toEqual([]);
 });

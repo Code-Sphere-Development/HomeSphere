@@ -6,6 +6,7 @@
     hasIssueIn,
     issuesAt,
     list,
+    missingIds,
     newNode,
     num,
     str,
@@ -201,12 +202,18 @@
           {#each [...env.users].sort((a, b) => a.display_name.localeCompare(b.display_name)) as u (u.id)}
             <option value={u.id} selected={strings(recipients, 'user_ids').includes(u.id)}>{u.display_name}</option>
           {/each}
+          {#each missingIds(strings(recipients, 'user_ids'), env.users) as id (id)}
+            <option value={id} selected>{t('automations.unknown_option', { id })}</option>
+          {/each}
         </select>
       </Field>
       <Field label={t('automations.recipients_roles')}>
         <select multiple size="4" onchange={(e) => setRecipients('role_ids', selected(e))}>
           {#each [...env.roles].sort((a, b) => a.name.localeCompare(b.name)) as r (r.id)}
             <option value={r.id} selected={strings(recipients, 'role_ids').includes(r.id)}>{r.name}</option>
+          {/each}
+          {#each missingIds(strings(recipients, 'role_ids'), env.roles) as id (id)}
+            <option value={id} selected>{t('automations.unknown_option', { id })}</option>
           {/each}
         </select>
       </Field>
@@ -220,6 +227,9 @@
         <select multiple size="4" onchange={(e) => { const v = selected(e); if (v.length) node.capability_ids = v; else delete node.capability_ids; }}>
           {#each [...env.caps].sort((a, b) => a.label.localeCompare(b.label)) as c (c.id)}
             <option value={c.id} selected={strings(node, 'capability_ids').includes(c.id)}>{c.label}</option>
+          {/each}
+          {#each missingIds(strings(node, 'capability_ids'), env.caps) as id (id)}
+            <option value={id} selected>{t('automations.unknown_option', { id })}</option>
           {/each}
         </select>
       </Field>

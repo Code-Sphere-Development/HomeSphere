@@ -313,6 +313,26 @@ func (e *Engine) DroppedRuns(id string) uint64 {
 	return rt.dropped.Load()
 }
 
+// LockedRules returns the IDs of the loaded state rules a manual override
+// currently holds off (they wait for its end or its mode to change).
+func (e *Engine) LockedRules() map[string]bool {
+	e.mu.Lock()
+	states := make([]*stateRT, 0, len(e.states))
+	for _, s := range e.states {
+		states = append(states, s)
+	}
+	e.mu.Unlock()
+	out := map[string]bool{}
+	for _, s := range states {
+		s.mu.Lock()
+		if s.lockCap != "" || s.lockTimer != nil {
+			out[s.a.ID] = true
+		}
+		s.mu.Unlock()
+	}
+	return out
+}
+
 // Reload applies the stored state of rule id: a deleted, disabled or paused
 // rule stops (its runs are cancelled), a changed one is reloaded. Call it after
 // every change of a rule. A rule whose revision did not change keeps

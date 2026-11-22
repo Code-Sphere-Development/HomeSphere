@@ -35,6 +35,9 @@
   }: { node: Node; path: string; types?: readonly string[]; onremove?: () => void; removable?: boolean; bare?: boolean } = $props();
 
   const env = getEnv();
+  // Several triggers are on one page: each datalist needs its own id.
+  const uid = $props.id();
+  const listId = `ev-names-${uid}`;
   const at = (f: string) => issuesAt(env.issues, path, f);
   const mode = $derived(env.modes.find((m) => m.id === node.mode_id));
   const kinds = $derived(healthKindChoices(env.ownerIsAdmin));
@@ -73,9 +76,9 @@
   {:else if node.type === 'event'}
     <CapabilityPicker bind:value={() => str(node, 'capability_id'), (v) => (node.capability_id = v)} label={t('automations.fields.capability_id')} types={['event']} issues={at('capability_id')} />
     <Field label={t('automations.fields.events')} hint={t('automations.events_hint')} issues={at('events')}>
-      <input value={events} onchange={setEvents} list="ev-names" autocomplete="off" placeholder="press, double_press" />
+      <input value={events} onchange={setEvents} list={listId} autocomplete="off" placeholder="press, double_press" />
     </Field>
-    <datalist id="ev-names">{#each knownEvents as e (e)}<option value={e}>{t(`events.names.${e}`)}</option>{/each}</datalist>
+    <datalist id={listId}>{#each knownEvents as e (e)}<option value={e}>{t(`events.names.${e}`)}</option>{/each}</datalist>
   {:else if node.type === 'time'}
     <div class="ae-grid">
       <Field label={t('automations.fields.at')} issues={at('at')}><input type="time" bind:value={node.at} /></Field>

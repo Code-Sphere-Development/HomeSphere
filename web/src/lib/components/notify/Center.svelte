@@ -11,17 +11,22 @@
    */
   let { onclose }: { onclose?: () => void } = $props();
   let busy = $state(false);
+  /** Why the last read/acknowledge failed ('' while none did). */
+  let actionError = $state('');
 
   onMount(() => {
     if (!$notifications.loaded) void loadNotifications();
   });
 
-  async function run(fn: () => Promise<void>) {
+  /** Runs a read/acknowledge; a failure is shown (an unacknowledged critical entry must not look handled). */
+  async function run(fn: () => Promise<void>, failure = 'notify.action_failed') {
     busy = true;
+    actionError = '';
     try {
       await fn();
     } catch {
-      await loadNotifications();
+      actionError = t(failure);
+      await loadNotifications().catch(() => {});
     } finally {
       busy = false;
     }
@@ -39,7 +44,10 @@
     </div>
   </header>
   {#if $notifications.failed}<p class="error" role="alert">{t('notify.loading_failed')}</p>{/if}
-  {#if $notifications.loaded && $notifications.items.length === 0}
+  {#if actionError}<p class="error" role="alert">{actionError}</p>{/if}
+  {#if !$notifications.loaded && !$notifications.failed}
+    <p class="meta" aria-live="polite">{t('common.loading')}</p>
+  {:else if $notifications.loaded && $notifications.items.length === 0}
     <p class="meta">{t('notify.empty')}</p>
   {:else}
     <ul>
@@ -56,7 +64,7 @@
           <div class="row">
             {#if n.level === 'critical' && !n.acked_at}
               <span class="needs-ack">{t('notify.needs_ack')}</span>
-              <button type="button" disabled={busy} onclick={() => run(() => ack(n.id))}>{t('notify.ack')}</button>
+              <button type="button" disabled={busy} onclick={() => run(() => ack(n.id), 'notify.ack_failed')}>{t('notify.ack')}</button>
             {:else if n.level === 'critical'}
               <span class="meta">{t('notify.acked')}</span>
             {/if}

@@ -6,9 +6,21 @@
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import { EditorEnv, setEnv } from '$lib/components/automations/env.svelte';
-  import { deleteAutomation, listAutomations, resumeAutomation, setAutomationEnabled, summarizeRule, type Automation } from '$lib/automations';
+  import {
+    deleteAutomation,
+    hasProblem,
+    listAutomations,
+    problemRuleIds,
+    resultLabel,
+    resultTone,
+    resumeAutomation,
+    setAutomationEnabled,
+    summarizeRule,
+    type Automation
+  } from '$lib/automations';
   import { errorMessage } from '$lib/errors';
-  import { t } from '$lib/i18n';
+  import { loadHealth } from '$lib/health';
+  import { formatDate, locale, t } from '$lib/i18n';
 
   const env = new EditorEnv();
   setEnv(env);
@@ -18,7 +30,9 @@
   let rules = $state<Automation[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
-  let status = $state<'all' | 'active' | 'inactive' | 'paused'>('all');
+  let status = $state<'all' | 'active' | 'inactive' | 'paused' | 'problems'>('all');
+  /** Rules an open health problem names (best effort: without health the filter uses the rest). */
+  let problemIds = $state(new Set<string>());
   let kind = $state<'all' | 'event' | 'state'>('all');
 
   async function load() {
@@ -29,6 +43,11 @@
       loadError = errorMessage(e);
     }
     loaded = true;
+    try {
+      problemIds = problemRuleIds((await loadHealth()).problems);
+    } catch {
+      /* the list works without */
+    }
   }
   onMount(() => {
     void load();
@@ -41,19 +60,37 @@
     rules.filter(
       (a) =>
         (kind === 'all' || a.kind === kind) &&
-        (status === 'all' || (status === 'active' && a.enabled && !pausedOf(a)) || (status === 'inactive' && !a.enabled) || (status === 'paused' && pausedOf(a)))
+        (status === 'all' ||
+          (status === 'active' && a.enabled && !pausedOf(a)) ||
+          (status === 'inactive' && !a.enabled) ||
+          (status === 'paused' && pausedOf(a)) ||
+          (status === 'problems' && hasProblem(a, problemIds)))
     )
   );
   const ownerName = (a: Automation) => env.users.find((u) => u.id === a.owner_user_id)?.display_name ?? '';
-  const statusText = (a: Automation) => (pausedOf(a) ? t('automations.status.paused') : a.enabled ? t('automations.status.active') : t('automations.status.inactive'));
+  const statusText = (a: Automation) =>
+    pausedOf(a)
+      ? t('automations.status.paused')
+      : !a.enabled
+        ? t('automations.status.inactive')
+        : a.locked
+          ? t('automations.status.locked')
+          : t('automations.status.active');
+  const lastRunText = (a: Automation) =>
+    a.last_run_at ? `${formatDate(new Date(a.last_run_at))} · ${resultLabel(a.last_result)}` : t('automations.status.never_ran');
   const summary = (a: Automation) => summarizeRule(env.refs, a.kind, a.definition);
 
-  const columns = [
-    { key: 'name', label: t('automations.fields.name'), sortable: true, value: (a: Automation) => a.name },
-    { key: 'kind', label: t('automations.fields.kind'), sortable: true, value: (a: Automation) => t(`automations.kinds.${a.kind}`) },
-    { key: 'status', label: t('automations.status.title'), sortable: true, value: statusText },
-    { key: 'owner', label: t('automations.fields.owner'), sortable: true, value: ownerName }
-  ];
+  // $locale: the labels follow a change of the language.
+  const columns = $derived.by(() => {
+    void $locale;
+    return [
+      { key: 'name', label: t('automations.fields.name'), sortable: true, value: (a: Automation) => a.name },
+      { key: 'kind', label: t('automations.fields.kind'), sortable: true, value: (a: Automation) => t(`automations.kinds.${a.kind}`) },
+      { key: 'status', label: t('automations.status.title'), sortable: true, value: statusText },
+      { key: 'last_run', label: t('automations.status.last_run'), sortable: true, value: lastRunText, sortValue: (a: Automation) => a.last_run_at ?? '' },
+      { key: 'owner', label: t('automations.fields.owner'), sortable: true, value: ownerName }
+    ];
+  });
 
   const toggle = async (a: Automation) => {
     if (await act.run(() => setAutomationEnabled(a.id, !a.enabled))) await load();
@@ -85,6 +122,7 @@
       <option value="active">{t('automations.status.active')}</option>
       <option value="inactive">{t('automations.status.inactive')}</option>
       <option value="paused">{t('automations.status.paused')}</option>
+      <option value="problems">{t('automations.status.problems')}</option>
     </select>
   </label>
   <label class="field inline">
@@ -106,7 +144,18 @@
         {#if a.paused_reason}<span class="ae-badge ae-warn">{t('automations.status.paused')}</span>{/if}
         <div class="meta summary">{summary(a)}</div>
       {:else if col.key === 'status'}
-        <span class="ae-badge" class:ae-ok={a.enabled && !a.paused_reason} class:ae-warn={!!a.paused_reason}>{text}</span>
+        <span class="ae-badge" class:ae-ok={a.enabled && !a.paused_reason && !a.locked} class:ae-warn={!!a.paused_reason || (a.enabled && a.locked)}>{text}</span>
+        {#if problemIds.has(a.id)}<span class="ae-badge ae-warn">{t('automations.status.health_problem')}</span>{/if}
+      {:else if col.key === 'last_run'}
+        {#if a.last_run_at}
+          <span class="meta">{formatDate(new Date(a.last_run_at))}</span>
+          <span
+            class="ae-badge"
+            class:ae-ok={resultTone(a.last_result) === 'ok'}
+            class:ae-warn={resultTone(a.last_result) === 'warn'}
+            class:ae-problem={resultTone(a.last_result) === 'problem'}>{resultLabel(a.last_result)}</span
+          >
+        {:else}<span class="meta">{text}</span>{/if}
       {:else}{text}{/if}
     {/snippet}
     {#snippet actions(a)}

@@ -120,6 +120,37 @@ func (e *Engine) record(t Trace) {
 	}
 }
 
+// LastRun is when a rule last ran (its newest trace) and with what result.
+type LastRun struct {
+	At     time.Time
+	Result string
+}
+
+// LastRuns returns the newest trace of every rule that has one (one index
+// lookup per rule).
+func (s *Service) LastRuns(ctx context.Context) (map[string]LastRun, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id, t.started_at, t.result FROM automations a
+		JOIN automation_traces t ON t.id = (SELECT id FROM automation_traces WHERE automation_id = a.id
+		  ORDER BY started_at DESC, id DESC LIMIT 1)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]LastRun{}
+	for rows.Next() {
+		var id, at, result string
+		if err := rows.Scan(&id, &at, &result); err != nil {
+			return nil, err
+		}
+		t, err := store.ParseTime(at)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = LastRun{At: t, Result: result}
+	}
+	return out, rows.Err()
+}
+
 // PruneTraces keeps the newest keep traces of a rule and deletes those that
 // started before before.
 func (s *Service) PruneTraces(ctx context.Context, id string, keep int, before time.Time) error {

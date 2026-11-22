@@ -369,12 +369,18 @@ func TestModeLockCapWakesStateRule(t *testing.T) {
 	toggleSensor(t, f, sr.ID)
 	wantCalls(t, f.sim.taken())
 	wantLockedTrace(t, f, sr.ID)
+	if !f.eng.LockedRules()[sr.ID] {
+		t.Fatal("locked rule not reported (U1)")
+	}
 	f.clock.Advance(23*time.Hour + 59*time.Minute)
 	f.stateIdle(t, sr.ID)
 	wantCalls(t, f.sim.taken())
 	f.clock.Advance(time.Minute)
 	f.stateIdle(t, sr.ID)
 	wantCalls(t, f.sim.taken(), "lamp:turn_on")
+	if f.eng.LockedRules()[sr.ID] {
+		t.Fatal("rule still reported locked after the lock ended")
+	}
 }
 
 // Cheap item: the trace of a group command names only the excluded members
