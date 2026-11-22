@@ -52,12 +52,14 @@ type fakeDocker struct {
 	seq        int
 
 	// Failure injection.
-	FailPull     bool
-	FailStart    map[string]bool // by container name
-	FailCreate   bool
-	IgnoreFilter bool // /containers/json returns every container
-	Redirect     bool // /version answers 301 to /containers/json
-	BadInspectID bool // container inspect returns a malformed Id
+	FailPull       bool
+	FailStart      map[string]bool // by container name
+	FailCreate     bool
+	FailStartOnce  map[string]bool // by container name; consumed by the first failing start
+	NewImageOnPull bool            // a pull replaces an existing local image ID
+	IgnoreFilter   bool            // /containers/json returns every container
+	Redirect       bool            // /version answers 301 to /containers/json
+	BadInspectID   bool            // container inspect returns a malformed Id
 }
 
 func newFakeDocker(t *testing.T) *fakeDocker {
@@ -72,7 +74,7 @@ func newFakeDocker(t *testing.T) *fakeDocker {
 		containers: map[string]*fakeContainer{},
 		images:     map[string]string{},
 		volumes:    map[string]map[string]string{},
-		FailStart:  map[string]bool{},
+		FailStart:  map[string]bool{}, FailStartOnce: map[string]bool{},
 	}
 	ln, err := net.Listen("unix", f.Socket)
 	if err != nil {
@@ -237,6 +239,8 @@ func (f *fakeDocker) pull(w http.ResponseWriter, repo, tag string) {
 	ref := repo + ":" + tag
 	if _, ok := f.images[ref]; !ok {
 		f.images[ref] = fakeImageID(ref)
+	} else if f.NewImageOnPull {
+		f.images[ref] = fakeImageID(ref + "#new")
 	}
 	_ = enc.Encode(map[string]string{"status": "Status: Downloaded newer image for " + ref})
 }
@@ -343,6 +347,11 @@ func (f *fakeDocker) containerOp(w http.ResponseWriter, r *http.Request, p, newN
 			"NetworkSettings": map[string]any{"Ports": ports},
 		})
 	case op == "start" && r.Method == http.MethodPost:
+		if f.FailStartOnce[c.Name] {
+			delete(f.FailStartOnce, c.Name)
+			apiErr(w, 500, "cannot start container "+c.Name)
+			return
+		}
 		if f.FailStart[c.Name] {
 			apiErr(w, 500, "cannot start container "+c.Name)
 			return
