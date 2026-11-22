@@ -43,6 +43,12 @@ Teilprojekt 4, **Automationen und Benachrichtigungen**:
 - **Benachrichtigungen** mit Mitteilungszentrale, Web Push und Telegram; kritische Meldungen bleiben bis zur Bestätigung offen,
   und wer ein Gerät nicht sehen darf, erfährt auch nichts darüber
 
+Teilprojekt 5, **Apps**:
+
+- **Apps** neben den Dashboards: bestehende Web-Anwendungen (z. B. Uptime Kuma) über den Kern durchgeleitet einbinden, mit
+  Rechten je App, Erreichbarkeitsprüfung und Anmeldung per Einmal-Ticket; Katalog-Apps installiert ein getrennter
+  Supervisor-Dienst (Docker), Details: [Apps](docs/betrieb.md#apps)
+
 Details: [Automationen](docs/betrieb.md#automationen), [Modi und Anwesenheit](docs/betrieb.md#modi-und-anwesenheit),
 [Benachrichtigungen](docs/betrieb.md#benachrichtigungen), [Umzug aus Home Assistant](docs/betrieb.md#umzug-aus-home-assistant).
 

@@ -13,6 +13,10 @@ services:
     # health check), not with --listen.
     # environment:
     #   SMARTHOME_LISTEN: ":8081"
+    #   # Port range for apps in port mode (default 8100-8199). The core uses
+    #   # the host network, so these ports are directly on the host: open
+    #   # them in the firewall only for the LAN.
+    #   SMARTHOME_APP_PORTS: "8100-8199"
     # Needed for restores: the core exits with code 75 and is started again.
     restart: unless-stopped
     # Least privilege: only what the core needs to lay out /data and the
@@ -37,3 +41,29 @@ services:
     # stable path. Never use "privileged: true".
     # devices:
     #   - /dev/serial/by-id/usb-EXAMPLE_STICK-if00-port0:/dev/serial/by-id/usb-EXAMPLE_STICK-if00-port0
+
+  # App supervisor: the only process that talks to Docker. It installs and
+  # manages catalog apps for the core over a Unix socket (data/supervisor/
+  # supervisor.sock, root:10000, 0660). Remove this service if Docker apps
+  # are not wanted: embedded apps keep working without it.
+  supervisor:
+    image: ${SMARTHOME_IMAGE:?SMARTHOME_IMAGE setzen - noch kein veröffentlichtes Image}
+    container_name: smarthome-supervisor
+    # The binary directly, not the core's entrypoint.sh. Runs as root: it
+    # needs docker.sock (owned by root) and chowns its socket to GID 10000.
+    entrypoint: ["/usr/local/bin/smarthome-supervisor"]
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    # CHOWN alone: the chown of the socket and its directory to a foreign
+    # group. FOWNER and DAC_OVERRIDE are not needed: it only chmods what it
+    # owns (root, the creator), and docker.sock is owned by root too. No
+    # host network (default bridge network).
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data/supervisor:/run/smarthome-supervisor
