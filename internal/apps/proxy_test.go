@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net"
@@ -121,6 +122,27 @@ func (e *proxyEnv) authed(path string, hdr ...string) *http.Response {
 	return e.get(path, append([]string{"Cookie", "sh_app_app1=" + e.session()}, hdr...)...)
 }
 
+// rawGet sends a GET with the request target exactly as written (the
+// client would normalise "//x" into a host) and returns the response.
+func (e *proxyEnv) rawGet(target, cookie string) *http.Response {
+	e.t.Helper()
+	conn, err := net.Dial("tcp", strings.TrimPrefix(e.srv.URL, "http://"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(func() { conn.Close() })
+	host := strings.TrimPrefix(e.srv.URL, "http://")
+	if _, err := io.WriteString(conn, "GET "+target+" HTTP/1.1\r\nHost: "+host+"\r\nCookie: "+cookie+"\r\nConnection: close\r\n\r\n"); err != nil {
+		e.t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
 func respCookie(resp *http.Response, name string) *http.Cookie {
 	for _, c := range resp.Cookies() {
 		if c.Name == name {
@@ -147,10 +169,25 @@ func wantPlatformRedirect(t *testing.T, resp *http.Response, next string) {
 	}
 }
 
+// wantInvalidLink expects the 400 invalid-link page linking to the app's
+// platform page, and no app cookie.
+func wantInvalidLink(t *testing.T, resp *http.Response) {
+	t.Helper()
+	b := body(t, resp)
+	if resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Location") != "" ||
+		resp.Header.Get("Cache-Control") != "no-store" || !strings.Contains(b, "Link abgelaufen oder ungültig") ||
+		!strings.Contains(b, `href="`+testPlatform+`/apps/my-app"`) {
+		t.Fatalf("got %d %v %q", resp.StatusCode, resp.Header, b)
+	}
+	if c := respCookie(resp, "sh_app_app1"); c != nil && c.MaxAge >= 0 {
+		t.Fatal("failed redemption set a cookie")
+	}
+}
+
 func TestEnterSetsCookieAndRedirects(t *testing.T) {
 	e := newProxyEnv(t, nil, nil)
 	tk := e.auth.IssueTicket("app1", "plat", "u1")
-	resp := e.get("/__smarthome/enter?ticket=" + url.QueryEscape(tk) + "&next=" + url.QueryEscape("/dash?x=1"))
+	resp := e.get("/__smarthome/enter?ticket="+url.QueryEscape(tk)+"&next="+url.QueryEscape("/dash?x=1"), "Cookie", "sh_session=plat")
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/dash?x=1" {
 		t.Fatalf("got %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
@@ -167,12 +204,9 @@ func TestEnterSetsCookieAndRedirects(t *testing.T) {
 	if hits, _ := e.seen.get(); hits != 0 {
 		t.Fatal("enter reached the upstream")
 	}
-	// The ticket is used up: a replay ends at the platform.
-	resp = e.get("/__smarthome/enter?ticket=" + url.QueryEscape(tk) + "&next=/dash")
-	wantPlatformRedirect(t, resp, "/dash")
-	if respCookie(resp, "sh_app_app1") != nil && respCookie(resp, "sh_app_app1").MaxAge >= 0 {
-		t.Fatal("replayed ticket set a cookie")
-	}
+	// The ticket is used up: a replay shows the invalid-link page.
+	resp = e.get("/__smarthome/enter?ticket="+url.QueryEscape(tk)+"&next=/dash", "Cookie", "sh_session=plat")
+	wantInvalidLink(t, resp)
 
 	// Over HTTPS the cookie is Secure.
 	h := NewAppHandler(e.app, e.auth, func(*http.Request) string { return testPlatform }, ProxyOptions{})
@@ -180,7 +214,9 @@ func TestEnterSetsCookieAndRedirects(t *testing.T) {
 	defer ts.Close()
 	cl := ts.Client()
 	cl.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	r2, err := cl.Get(ts.URL + "/__smarthome/enter?ticket=" + url.QueryEscape(e.auth.IssueTicket("app1", "plat", "u1")))
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/__smarthome/enter?ticket="+url.QueryEscape(e.auth.IssueTicket("app1", "plat", "u1")), nil)
+	req.Header.Set("Cookie", "sh_session=plat")
+	r2, err := cl.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,16 +228,13 @@ func TestEnterSetsCookieAndRedirects(t *testing.T) {
 
 // TestEnterRejectsForeignPlatformSession: a ticket redeemed in a browser
 // with another platform session (or a conflicting pair) sets no cookie and
-// ends in the no-cookie redirect.
+// shows the invalid-link page.
 func TestEnterRejectsForeignPlatformSession(t *testing.T) {
 	e := newProxyEnv(t, nil, nil)
 	for _, cookie := range []string{"sh_session=other", "sh_session=plat; sh_session=plat"} {
 		tk := e.auth.IssueTicket("app1", "plat", "u1")
 		resp := e.get("/__smarthome/enter?ticket="+url.QueryEscape(tk)+"&next=/x", "Cookie", cookie)
-		wantPlatformRedirect(t, resp, "/x")
-		if c := respCookie(resp, "sh_app_app1"); c != nil && c.MaxAge >= 0 {
-			t.Fatalf("%q: cookie set", cookie)
-		}
+		wantInvalidLink(t, resp)
 	}
 	tk := e.auth.IssueTicket("app1", "plat", "u1")
 	resp := e.get("/__smarthome/enter?ticket="+url.QueryEscape(tk)+"&next=/x", "Cookie", "sh_session=plat")
@@ -214,7 +247,7 @@ func TestUnsafeNextFallsBackToRoot(t *testing.T) {
 	e := newProxyEnv(t, nil, nil)
 	for _, next := range []string{"//evil", "/\\evil", "http://x", "", "evil", "/\t/evil", "/\n/evil", "/%2F/evil"} {
 		tk := e.auth.IssueTicket("app1", "plat", "u1")
-		resp := e.get("/__smarthome/enter?ticket=" + url.QueryEscape(tk) + "&next=" + url.QueryEscape(next))
+		resp := e.get("/__smarthome/enter?ticket="+url.QueryEscape(tk)+"&next="+url.QueryEscape(next), "Cookie", "sh_session=plat")
 		loc := resp.Header.Get("Location")
 		if next == "/%2F/evil" {
 			// A percent-encoded slash is a plain local path, not a scheme-relative URL.
@@ -247,7 +280,7 @@ func TestNoCookieRedirectsToPlatform(t *testing.T) {
 
 func TestPlatformCookiesStripped(t *testing.T) {
 	e := newProxyEnv(t, nil, nil)
-	resp := e.get("/", "Cookie", "sh_session=s; kuma=1; sh_app_app1="+e.session()+"; sh_app_x=y; other=a=b")
+	resp := e.get("/", "Cookie", "sh_session=s; kuma=1; sh_app_app1="+e.session()+"; sh_app_x=y; other=a=b; =sh_session=n; sh_bare; = sh_x=1")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
@@ -269,11 +302,20 @@ func TestUpstreamCannotSetPlatformCookie(t *testing.T) {
 		w.Header().Add("Set-Cookie", "sh_app_app1=evil; Path=/")
 		w.Header().Add("Set-Cookie", " sh_x=1")
 		w.Header().Add("Set-Cookie", "sh_nameless")
+		w.Header().Add("Set-Cookie", "=sh_session=evil; Path=/")
+		w.Header().Add("Set-Cookie", " =sh_app_app1=evil")
+		w.Header().Add("Set-Cookie", "=harmless")
+		w.Header().Add("Set-Cookie", "nameless; Path=/")
 		w.Header().Add("Set-Cookie", "own=1; Path=/")
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		w.Header().Set("Clear-Site-Data", `"cookies"`)
 	}, nil)
 	resp := e.authed("/")
 	if got := resp.Header.Values("Set-Cookie"); len(got) != 1 || got[0] != "own=1; Path=/" {
 		t.Fatalf("Set-Cookie = %q", got)
+	}
+	if resp.Header.Get("Strict-Transport-Security") != "" || resp.Header.Get("Clear-Site-Data") != "" {
+		t.Fatalf("HSTS or Clear-Site-Data kept: %v", resp.Header)
 	}
 }
 
@@ -395,8 +437,9 @@ func TestUpstreamDown502(t *testing.T) {
 
 func TestSmarthomePathsNotProxied(t *testing.T) {
 	e := newProxyEnv(t, nil, nil)
-	for _, p := range []string{"/__smarthome/other", "/__smarthome/", "/__smarthome", "/__smarthome/enter/x"} {
-		if resp := e.authed(p); resp.StatusCode != http.StatusNotFound {
+	for _, p := range []string{"/__smarthome/other", "/__smarthome/", "/__smarthome", "/__smarthome/enter/x",
+		"//__smarthome/x", "/./__smarthome/x", "/a/../__smarthome/x", "/app/__smarthome/x", "/%5F_smarthome/x"} {
+		if resp := e.rawGet(p, "sh_app_app1="+e.session()); resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("%s: status %d", p, resp.StatusCode)
 		}
 	}
@@ -438,7 +481,9 @@ func TestCookieConflictOnAppOrigin(t *testing.T) {
 // its side of the connection ends.
 func wsEcho(ended chan<- struct{}) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		c, err := websocket.Accept(w, r, nil)
+		// The upstream sees its own Host but the browser's Origin, as any
+		// app behind a reverse proxy does; the proxy checks the Origin.
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 		if err != nil {
 			return
 		}
@@ -527,5 +572,120 @@ func TestWebSocketClosedOnRevoke(t *testing.T) {
 	case <-ended:
 	case <-time.After(2 * time.Second):
 		t.Fatal("upstream side not closed after revoke")
+	}
+}
+
+func TestEnterOnlyGET(t *testing.T) {
+	e := newProxyEnv(t, nil, nil)
+	tk := e.auth.IssueTicket("app1", "plat", "u1")
+	for _, m := range []string{http.MethodHead, http.MethodPost} {
+		resp := e.do(m, "/__smarthome/enter?ticket="+url.QueryEscape(tk), "Cookie", "sh_session=plat")
+		if resp.StatusCode != http.StatusMethodNotAllowed || respCookie(resp, "sh_app_app1") != nil {
+			t.Fatalf("%s: status %d", m, resp.StatusCode)
+		}
+	}
+	resp := e.get("/__smarthome/enter?ticket="+url.QueryEscape(tk), "Cookie", "sh_session=plat")
+	if resp.StatusCode != http.StatusSeeOther || respCookie(resp, "sh_app_app1") == nil {
+		t.Fatalf("ticket consumed by HEAD/POST: %d", resp.StatusCode)
+	}
+}
+
+// TestEnterPortModeRequiresPlatformSession: on a port the platform cookie
+// always arrives, so a redemption without it comes from a foreign browser.
+func TestEnterPortModeRequiresPlatformSession(t *testing.T) {
+	e := newProxyEnv(t, nil, nil)
+	tk := e.auth.IssueTicket("app1", "plat", "u1")
+	wantInvalidLink(t, e.get("/__smarthome/enter?ticket="+url.QueryEscape(tk)))
+}
+
+// TestEnterHostnameModeWithoutPlatformSession: on its own hostname the
+// platform cookie never reaches the app, so its absence is accepted.
+func TestEnterHostnameModeWithoutPlatformSession(t *testing.T) {
+	e := newProxyEnv(t, nil, func(e *proxyEnv, _ *ProxyOptions) { e.app.Port, e.app.Hostname = 0, "app.example.org" })
+	tk := e.auth.IssueTicket("app1", "plat", "u1")
+	resp := e.get("/__smarthome/enter?ticket=" + url.QueryEscape(tk))
+	if resp.StatusCode != http.StatusSeeOther || respCookie(resp, "sh_app_app1") == nil {
+		t.Fatalf("hostname mode refused: %d", resp.StatusCode)
+	}
+	// A foreign platform session is still rejected there.
+	tk = e.auth.IssueTicket("app1", "plat", "u1")
+	wantInvalidLink(t, e.get("/__smarthome/enter?ticket="+url.QueryEscape(tk), "Cookie", "sh_session=other"))
+}
+
+func TestCrossOriginPostRejected(t *testing.T) {
+	e := newProxyEnv(t, nil, nil)
+	for _, origin := range []string{"http://127.0.0.1:8101", testPlatform, "null"} {
+		for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
+			if resp := e.do(m, "/api", "Cookie", "sh_app_app1="+e.session(), "Origin", origin); resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("%s from %s: status %d", m, origin, resp.StatusCode)
+			}
+		}
+	}
+	if hits, _ := e.seen.get(); hits != 0 {
+		t.Fatal("cross-origin request reached the upstream")
+	}
+	// Same origin, no Origin at all, and safe methods from elsewhere pass.
+	if resp := e.do(http.MethodPost, "/api", "Cookie", "sh_app_app1="+e.session(), "Origin", e.srv.URL); resp.StatusCode != http.StatusOK {
+		t.Fatalf("same-origin POST: %d", resp.StatusCode)
+	}
+	if resp := e.do(http.MethodPost, "/api", "Cookie", "sh_app_app1="+e.session()); resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST without Origin: %d", resp.StatusCode)
+	}
+	if resp := e.authed("/", "Origin", testPlatform); resp.StatusCode != http.StatusOK {
+		t.Fatalf("cross-origin GET: %d", resp.StatusCode)
+	}
+}
+
+func TestCrossOriginUpgradeRejected(t *testing.T) {
+	e := newProxyEnv(t, wsEcho(nil), nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h := http.Header{"Cookie": {"sh_app_app1=" + e.session()}, "Origin": {"http://127.0.0.1:8101"}}
+	_, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: h})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin upgrade: err %v resp %v", err, resp)
+	}
+	if hits, _ := e.seen.get(); hits != 0 {
+		t.Fatal("cross-origin upgrade reached the upstream")
+	}
+	h.Set("Origin", e.srv.URL)
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: h})
+	if err != nil {
+		t.Fatalf("same-origin upgrade: %v", err)
+	}
+	defer c.CloseNow()
+	if err := echo(t, c, "hi"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestIsHTTPSOption: behind a TLS-terminating proxy the option decides
+// the cookie's Secure flag, the own origin (Location, Origin check) and
+// X-Forwarded-Proto.
+func TestIsHTTPSOption(t *testing.T) {
+	var upURL string
+	e := newProxyEnv(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", upURL+"/next")
+		w.WriteHeader(http.StatusFound)
+	}, func(e *proxyEnv, opts *ProxyOptions) {
+		upURL = e.up.URL
+		opts.IsHTTPS = func(*http.Request) bool { return true }
+	})
+	httpsSelf := "https://" + strings.TrimPrefix(e.srv.URL, "http://")
+
+	tk := e.auth.IssueTicket("app1", "plat", "u1")
+	resp := e.get("/__smarthome/enter?ticket="+url.QueryEscape(tk), "Cookie", "sh_session=plat")
+	if c := respCookie(resp, "sh_app_app1"); c == nil || !c.Secure {
+		t.Fatalf("cookie not Secure: %+v", c)
+	}
+	resp = e.authed("/x", "Origin", httpsSelf)
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != httpsSelf+"/next" {
+		t.Fatalf("got %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if _, r := e.seen.get(); r.Header.Get("X-Forwarded-Proto") != "https" {
+		t.Fatalf("X-Forwarded-Proto = %q", r.Header.Get("X-Forwarded-Proto"))
+	}
+	if resp := e.do(http.MethodPost, "/x", "Cookie", "sh_app_app1="+e.session(), "Origin", e.srv.URL); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("http Origin accepted on https origin: %d", resp.StatusCode)
 	}
 }
