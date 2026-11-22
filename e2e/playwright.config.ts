@@ -27,7 +27,10 @@ export default defineConfig({
     { name: 'dashboard', testMatch: 'dashboard.spec.ts', dependencies: ['acceptance'], use },
     // Teilprojekt 4 (Automationen, Benachrichtigungen): needs the installation,
     // the simulator devices and the role "Gast" of acceptance.spec.ts.
-    { name: 'automations', testMatch: 'automations.spec.ts', dependencies: ['acceptance'], use }
+    { name: 'automations', testMatch: 'automations.spec.ts', dependencies: ['acceptance'], use },
+    // Teilprojekt 5 (Apps): needs the installation; the upstream is
+    // cmd/fake-app on 127.0.0.1:18200 (started by run.sh).
+    { name: 'apps', testMatch: 'apps.spec.ts', dependencies: ['acceptance'], use }
   ],
   fullyParallel: false,
   workers: 1,
