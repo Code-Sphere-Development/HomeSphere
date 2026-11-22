@@ -24,7 +24,10 @@ export default defineConfig({
     { name: 'zigbee', testMatch: 'zigbee.spec.ts', dependencies: ['hardware'], use },
     // Teilprojekt 3 (Oberfläche): needs the installation and the simulator
     // devices of acceptance.spec.ts, not the Zigbee configuration.
-    { name: 'dashboard', testMatch: 'dashboard.spec.ts', dependencies: ['acceptance'], use }
+    { name: 'dashboard', testMatch: 'dashboard.spec.ts', dependencies: ['acceptance'], use },
+    // Teilprojekt 4 (Automationen, Benachrichtigungen): needs the installation,
+    // the simulator devices and the role "Gast" of acceptance.spec.ts.
+    { name: 'automations', testMatch: 'automations.spec.ts', dependencies: ['acceptance'], use }
   ],
   fullyParallel: false,
   workers: 1,
