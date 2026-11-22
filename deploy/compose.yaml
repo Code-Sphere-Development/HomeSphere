@@ -54,12 +54,20 @@ services:
     entrypoint: ["/usr/local/bin/smarthome-supervisor"]
     restart: unless-stopped
     read_only: true
+    # No network at all: it only talks over Unix sockets (docker.sock and its
+    # own); image pulls are done by dockerd.
+    network_mode: none
+    # The image's health check probes the core on :8080; it does not apply.
+    healthcheck:
+      disable: true
+    # Running jobs get up to 2 minutes to finish on shutdown (an update must
+    # not be cut in the middle of the container swap).
+    stop_grace_period: 3m
     security_opt:
       - no-new-privileges:true
     # CHOWN alone: the chown of the socket and its directory to a foreign
     # group. FOWNER and DAC_OVERRIDE are not needed: it only chmods what it
-    # owns (root, the creator), and docker.sock is owned by root too. No
-    # host network (default bridge network).
+    # owns (root, the creator), and docker.sock is owned by root too.
     cap_drop:
       - ALL
     cap_add:

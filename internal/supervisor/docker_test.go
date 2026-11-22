@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -490,5 +491,39 @@ func TestDemuxRejectsOversizedFrame(t *testing.T) {
 	// Only the header is present: the error must come before any payload copy.
 	if _, err := demuxLines(bytes.NewReader(h)); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCreateRejectsMalformedID(t *testing.T) {
+	d, f := newTestDocker(t)
+	f.BadCreateID = true
+	if _, err := d.Create(context.Background(), "smarthome-app-a", testSpec()); err == nil || !strings.Contains(err.Error(), "invalid container id") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLogsCapKeepsNewest(t *testing.T) {
+	d, f := newTestDocker(t)
+	ctx := context.Background()
+	id, _ := d.Create(ctx, "smarthome-app-a", testSpec())
+	c := f.Container("smarthome-app-a")
+	pad := strings.Repeat("x", 1000)
+	f.mu.Lock()
+	for i := 0; i < 6000; i++ { // ~6 MiB, above the 4 MiB cap
+		c.Logs = append(c.Logs, muxFrame(1, fmt.Sprintf("%04d %s\n", i, pad))...)
+	}
+	f.mu.Unlock()
+	lines, err := d.Logs(ctx, id, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) == 0 || len(lines) > 4200 {
+		t.Fatalf("lines = %d, expected capped output", len(lines))
+	}
+	if !strings.HasPrefix(lines[len(lines)-1], "5999 ") {
+		t.Errorf("last line %.10q, want the newest", lines[len(lines)-1])
+	}
+	if len(lines[0]) != len(lines[1]) {
+		t.Errorf("first line is cut: %d bytes", len(lines[0]))
 	}
 }

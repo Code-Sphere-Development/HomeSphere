@@ -176,7 +176,8 @@ func isRunning(state string) bool { return state == "running" || state == "resta
 
 // Reconcile repairs the leftovers of an interrupted update.
 //
-// A -retired container (see Update) is always removed first. A -old container only exists while an update has not completed: Update
+// A -retired container (see Update) is always removed first; a failure is
+// only logged. A -old container only exists while an update has not completed: Update
 // removes it as its last step, and a rollback renames it back. So -old is the
 // last copy known to have worked. If the primary container runs, the swap
 // succeeded and -old is removed. If the primary is in any other state
@@ -196,9 +197,12 @@ func (m *Manager) Reconcile(ctx context.Context, id string) error {
 	if retired != nil {
 		// A completed swap whose old container could not be removed: it is
 		// never the good copy, whatever state the primary is in.
+		// A failure does not block the job: -retired is never restored, it
+		// only holds a host port until a later Reconcile removes it.
 		reportStep(ctx, "reconcile")
-		if err := m.d.Remove(ctx, retired.ID); err != nil {
-			return fmt.Errorf("remove retired container %s: %w", retired.Name, err)
+		if err := m.d.Remove(ctx, retired.ID); err != nil && !errors.Is(err, ErrNotFound) {
+			slog.Warn("retired container could not be removed", "catalog_id", id, "err", err)
+			reportStep(ctx, "reconcile: retired container not removed: "+err.Error())
 		}
 	}
 	if old == nil {
@@ -207,8 +211,12 @@ func (m *Manager) Reconcile(ctx context.Context, id string) error {
 	reportStep(ctx, "reconcile")
 	if primary != nil {
 		if isRunning(primary.State) {
-			if err := m.d.Remove(ctx, old.ID); err != nil {
-				return fmt.Errorf("remove leftover container %s: %w", old.Name, err)
+			// The swap succeeded. If -old cannot be removed it is retired
+			// (or, failing that too, left for a later Reconcile); either way
+			// the running primary is fine and the job goes on.
+			if err := m.removeOrRetire(ctx, old.ID, id); err != nil {
+				slog.Warn("leftover container could not be removed", "catalog_id", id, "err", err)
+				reportStep(ctx, "reconcile: leftover container not removed: "+err.Error())
 			}
 			m.takePrior(id)
 			return nil
@@ -556,7 +564,7 @@ func (m *Manager) Update(ctx context.Context, id string) (string, error) {
 	}
 	reportStep(ctx, "cleanup")
 	if err := m.removeOrRetire(ctx, old.ID, id); err != nil {
-		return "", err
+		return "", fmt.Errorf("updated, but %w", err)
 	}
 	m.takePrior(id)
 	m.setSeen(id, false)
@@ -568,12 +576,15 @@ func (m *Manager) Update(ctx context.Context, id string) (string, error) {
 // it for the good copy and revert the update. If even the rename fails, -old
 // stays and the job reports it; a later Reconcile may then revert the update.
 // That is the one remaining edge case.
+// It uses a cleanup context, so a cancelled job still finishes the swap.
 func (m *Manager) removeOrRetire(ctx context.Context, oldID, id string) error {
-	err := m.d.Remove(ctx, oldID)
+	cctx, cancel := cleanupCtx(ctx)
+	defer cancel()
+	err := m.d.Remove(cctx, oldID)
 	if err != nil && !errors.Is(err, ErrNotFound) {
-		if err = m.d.Remove(ctx, oldID); err != nil && !errors.Is(err, ErrNotFound) {
-			if rerr := m.d.Rename(ctx, oldID, containerName(id)+retiredSuffix); rerr != nil {
-				return fmt.Errorf("updated, but the old container %s could be neither removed (%v) nor retired: %w",
+		if err = m.d.Remove(cctx, oldID); err != nil && !errors.Is(err, ErrNotFound) {
+			if rerr := m.d.Rename(cctx, oldID, containerName(id)+retiredSuffix); rerr != nil {
+				return fmt.Errorf("the old container %s could be neither removed (%v) nor retired: %w",
 					containerName(id)+oldSuffix, err, rerr)
 			}
 			slog.Warn("old container could not be removed; retired it", "catalog_id", id, "err", err)

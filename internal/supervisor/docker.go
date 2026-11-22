@@ -34,7 +34,8 @@ const (
 
 	stopTimeoutSeconds = 10
 	defaultLogTail     = 200
-	maxLogBytes        = 4 << 20
+	maxLogBytes        = 4 << 20  // kept payload: the newest bytes
+	maxLogRead         = 64 << 20 // read bound of the whole stream
 	maxLogTail         = 1000
 )
 
@@ -440,7 +441,7 @@ func (d *Docker) Inspect(ctx context.Context, ref string) (Container, error) {
 }
 
 // ListManaged returns all containers (any state) with smarthome.managed=true,
-// sorted by name.
+// sorted by name. HostPort is filled for every state.
 func (d *Docker) ListManaged(ctx context.Context) ([]Container, error) {
 	filters, _ := json.Marshal(map[string][]string{"label": {LabelManaged + "=true"}})
 	var items []listItem
@@ -462,6 +463,18 @@ func (d *Docker) ListManaged(ctx context.Context) ([]Container, error) {
 		}
 		if !isManaged(c) { // defense in depth against a misbehaving filter
 			continue
+		}
+		if c.HostPort == 0 {
+			// Docker lists ports only for running containers. A stopped or
+			// created one still owns its binding: read it from inspect.
+			full, err := d.inspectRaw(ctx, c.ID)
+			switch {
+			case errors.Is(err, ErrNotFound):
+				continue // removed since the list
+			case err != nil:
+				return nil, err
+			}
+			c.HostPort = full.HostPort
 		}
 		out = append(out, c)
 	}
@@ -567,6 +580,9 @@ func (d *Docker) Create(ctx context.Context, name string, spec ContainerSpec) (s
 	if err := d.call(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, body, &out); err != nil {
 		return "", err
 	}
+	if !containerIDRe.MatchString(out.ID) {
+		return "", fmt.Errorf("docker: engine returned an invalid container id %q", out.ID)
+	}
 	return out.ID, nil
 }
 
@@ -630,13 +646,25 @@ func (d *Docker) Logs(ctx context.Context, ref string, tail int) ([]string, erro
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return demuxLines(io.LimitReader(resp.Body, maxLogBytes))
+	return demuxLines(io.LimitReader(resp.Body, maxLogRead))
 }
 
 // demuxLines reads Docker's multiplexed stream (8-byte header: stream type,
 // 3 zero bytes, big-endian payload size) and splits the payload into lines.
+// Only the newest maxLogBytes are kept; a line cut by that cap is dropped.
 func demuxLines(r io.Reader) ([]string, error) {
 	var payload bytes.Buffer
+	truncated := false
+	// keepNewest drops all but the last maxLogBytes of the payload.
+	keepNewest := func() {
+		if payload.Len() <= maxLogBytes {
+			return
+		}
+		tail := append([]byte(nil), payload.Bytes()[payload.Len()-maxLogBytes:]...)
+		payload.Reset()
+		payload.Write(tail)
+		truncated = true
+	}
 	hdr := make([]byte, 8)
 	for {
 		if _, err := io.ReadFull(r, hdr); err != nil {
@@ -650,14 +678,27 @@ func demuxLines(r io.Reader) ([]string, error) {
 		if n > maxLogBytes {
 			return nil, fmt.Errorf("docker: logs frame of %d bytes exceeds the %d byte cap", n, maxLogBytes)
 		}
-		if _, err := io.CopyN(&payload, r, n); err != nil {
+		_, err := io.CopyN(&payload, r, n)
+		if payload.Len() > 2*maxLogBytes { // trim in batches, not per frame
+			keepNewest()
+		}
+		if err != nil {
 			if errors.Is(err, io.EOF) {
 				break
 			}
 			return nil, fmt.Errorf("docker: logs stream: %w", err)
 		}
 	}
-	text := strings.TrimRight(payload.String(), "\r\n")
+	keepNewest()
+	text := payload.String()
+	if truncated {
+		if i := strings.IndexByte(text, '\n'); i >= 0 {
+			text = text[i+1:]
+		} else {
+			text = ""
+		}
+	}
+	text = strings.TrimRight(text, "\r\n")
 	if text == "" {
 		return []string{}, nil
 	}
