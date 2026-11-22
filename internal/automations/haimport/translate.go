@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -540,6 +541,9 @@ func (t *translator) trigger(m map[string]any, path string, depth int) []automat
 	if typ == "" {
 		typ = str(m, "platform")
 	}
+	if keys, known := triggerKeys[typ]; known && t.unknownKeys(m, keys, path) {
+		return nil // fewer triggers is stricter
+	}
 	switch typ {
 	case "state":
 		return t.stateTrigger(m, path)
@@ -564,6 +568,22 @@ func (t *translator) trigger(m map[string]any, path string, depth int) []automat
 		t.gap(path, CodeUnsupportedTrig, typ)
 		return nil
 	}
+}
+
+// unknownKeys reports the keys of m outside allowed (one gap); true if any.
+func (t *translator) unknownKeys(m map[string]any, allowed map[string]bool, path string) bool {
+	var bad []string
+	for k := range m {
+		if !allowed[k] {
+			bad = append(bad, k)
+		}
+	}
+	if len(bad) == 0 {
+		return false
+	}
+	sort.Strings(bad)
+	t.gap(path, CodeUnsupportedOption, "unknown key "+strings.Join(bad, ", "))
+	return true
 }
 
 // one counts a node and returns it as a one-element list.

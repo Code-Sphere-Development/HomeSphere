@@ -324,7 +324,7 @@ func TestServiceCalls(t *testing.T) {
 	  {"action":"fan.set_percentage","target":{"entity_id":"fan.bad"},"data":{"percentage":150}},
 	  {"action":"media_player.volume_set","target":{"entity_id":"media_player.tv"},"data":{"volume_level":0.25}},
 	  {"action":"number.set_value","target":{"entity_id":"number.helligkeit"},"data":{"value":"42"}},
-	  {"action":"script.gute_nacht"},
+	  {"action":"script.turn_on","target":{"entity_id":"script.gute_nacht"}},
 	  {"action":"scene.turn_on","target":{"entity_id":"scene.nicht_da"}},
 	  {"scene":"light.flur"},
 	  {"action":"switch.turn_on","target":{"entity_id":"light.flur"}},

@@ -308,3 +308,59 @@ var weekdayNames = map[string]bool{"mon": true, "tue": true, "wed": true, "thu":
 func isTemplate(s string) bool {
 	return strings.Contains(s, "{{") || strings.Contains(s, "{%") || strings.Contains(s, "{#")
 }
+
+// Key whitelists: the keys of each node type the translator handles (plus
+// harmless metadata). An unknown key is an option the translation would
+// silently ignore, which could loosen the rule: in a condition it makes the
+// condition incomplete, in a trigger it omits the trigger, in an action it
+// omits the action and cuts the rest of the sequence.
+var metaKeys = []string{"alias", "id", "enabled", "description"}
+
+func keySet(groups ...[]string) map[string]bool {
+	out := map[string]bool{}
+	for _, g := range groups {
+		for _, k := range g {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+var meta = metaKeys
+
+var triggerKeys = map[string]map[string]bool{
+	"state":         keySet(meta, []string{"trigger", "platform", "entity_id", "to", "from", "for", "attribute", "not_to", "not_from", "match_all_attributes"}),
+	"numeric_state": keySet(meta, []string{"trigger", "platform", "entity_id", "above", "below", "for", "attribute", "value_template"}),
+	"time":          keySet(meta, []string{"trigger", "platform", "at"}),
+	"time_pattern":  keySet(meta, []string{"trigger", "platform", "hours", "minutes", "seconds"}),
+	"sun":           keySet(meta, []string{"trigger", "platform", "event", "offset"}),
+	"homeassistant": keySet(meta, []string{"trigger", "platform", "event"}),
+	"device":        keySet(meta, []string{"trigger", "platform", "domain", "device_id", "type", "subtype", "entity_id", "for", "metadata", "discovery_id"}),
+}
+
+var conditionKeys = map[string]map[string]bool{
+	"state":         keySet(meta, []string{"condition", "entity_id", "state", "attribute", "for", "match"}),
+	"numeric_state": keySet(meta, []string{"condition", "entity_id", "above", "below", "attribute", "value_template"}),
+	"time":          keySet(meta, []string{"condition", "after", "before", "weekday"}),
+	"sun":           keySet(meta, []string{"condition", "after", "before", "after_offset", "before_offset"}),
+	"device":        keySet(meta, []string{"condition", "domain", "device_id", "type", "entity_id", "metadata", "discovery_id"}),
+	"and":           keySet(meta, []string{"condition", "conditions"}),
+	"or":            keySet(meta, []string{"condition", "conditions"}),
+	"not":           keySet(meta, []string{"condition", "conditions"}),
+}
+
+// actionKeys by the key that names the action; continue_on_error may stay
+// ignored (the engine is stricter: a failed command ends the run).
+var actionKeys = map[string]map[string]bool{
+	"service": keySet(meta, []string{"action", "service", "target", "entity_id", "data", "service_data", "data_template", "metadata", "continue_on_error"}),
+	"scene":   keySet(meta, []string{"scene", "continue_on_error"}),
+	"delay":   keySet(meta, []string{"delay", "continue_on_error"}),
+	"wait":    keySet(meta, []string{"wait_for_trigger", "timeout", "continue_on_timeout", "continue_on_error"}),
+	"choose":  keySet(meta, []string{"choose", "default", "continue_on_error"}),
+	"if":      keySet(meta, []string{"if", "then", "else", "continue_on_error"}),
+	"stop":    keySet(meta, []string{"stop", "error"}),
+	"seq":     keySet(meta, []string{"sequence", "continue_on_error"}),
+}
+
+// optionKeys are the keys of one choose option.
+var optionKeys = keySet(meta, []string{"conditions", "sequence"})

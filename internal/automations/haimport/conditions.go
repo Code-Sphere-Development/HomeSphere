@@ -97,7 +97,11 @@ func (t *translator) condition(raw any, path string, depth int) (*automations.No
 		t.note(path, CodeDisabledNode, "condition is disabled in HA")
 		return nil, true
 	}
-	switch typ := str(m, "condition"); typ {
+	typ := str(m, "condition")
+	if keys, known := conditionKeys[typ]; known && t.unknownKeys(m, keys, path) {
+		return nil, false
+	}
+	switch typ {
 	case "state":
 		return leaf(t.stateCondition(m, path))
 	case "numeric_state":
@@ -120,6 +124,11 @@ func (t *translator) condition(raw any, path string, depth int) (*automations.No
 			return nil, false
 		}
 		if len(items) == 0 {
+			if typ == "or" {
+				// An or without a member that can hold is false in HA.
+				t.gap(path, CodeIncompleteCond, "or without enabled conditions")
+				return nil, false
+			}
 			return nil, true
 		}
 		return t.group(typ, path, items)
