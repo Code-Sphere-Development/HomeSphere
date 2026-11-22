@@ -125,3 +125,56 @@ test('logs are shown as plain text, never as HTML', async () => {
   expect(baseElement.querySelector('pre img')).toBeNull();
   expect(baseElement.querySelector('pre')!.textContent).toBe('<img src=x onerror=alert(1)>\nsecond');
 });
+
+const grafana = { catalog_id: 'grafana', name: 'Grafana', state: 'running', image: 'y', host_port: 8001, update_available: false };
+
+test('unmounting mid-job stops polling, reload and onchange', async () => {
+  let fetches = 0;
+  const onchange = vi.fn();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      fetches++;
+      if (url.endsWith('/admin/supervisor')) return json({ available: true, status: { docker: true }, catalog });
+      if (url.endsWith('/admin/supervisor/apps') && init?.method === 'POST') return json({ job_id: 'j1' }, 202);
+      if (url.endsWith('/admin/supervisor/apps')) return json({ apps: [] });
+      return json({ id: 'j1', state: 'running', step: 'pulling' });
+    })
+  );
+  const { unmount } = render(SupervisorSection, { onchange, pollMs: 5 });
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Installieren' }).length).toBe(2));
+  await fireEvent.click(screen.getAllByRole('button', { name: 'Installieren' })[0]);
+  await waitFor(() => expect(screen.getByText('Läuft: pulling')).toBeTruthy());
+  unmount();
+  await new Promise((r) => setTimeout(r, 20)); // let an in-flight poll finish
+  const after = fetches;
+  await new Promise((r) => setTimeout(r, 60));
+  expect(fetches).toBe(after);
+  expect(onchange).not.toHaveBeenCalled();
+});
+
+test('an app that is updating after a page reload is refreshed every 2 s until it is done, and not after unmount', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let listCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/admin/supervisor')) return json({ available: true, status: { docker: true }, catalog });
+        listCalls++;
+        return json({ apps: [{ ...grafana, updating: listCalls < 3 }] });
+      })
+    );
+    const { unmount } = render(SupervisorSection, {});
+    await waitFor(() => expect(listCalls).toBe(1));
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(listCalls).toBe(2);
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(listCalls).toBe(3); // now not updating any more
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(listCalls).toBe(3);
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});

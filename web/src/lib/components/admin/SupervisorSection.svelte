@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import {
     appAction,
     appLogs,
@@ -20,6 +20,15 @@
   /** The "Installieren" section of the apps page: catalog, installed apps, jobs and logs. */
   let { onchange, pollMs = 1000 }: { onchange?: () => void | Promise<void>; pollMs?: number } = $props();
 
+  // Aborted on destroy: no polling, reload or onchange after unmount.
+  const ctl = new AbortController();
+  const alive = () => !ctl.signal.aborted;
+  let ticker: ReturnType<typeof setInterval> | undefined;
+  onDestroy(() => {
+    ctl.abort();
+    clearInterval(ticker);
+  });
+
   let info = $state<SupervisorInfo | null>(null);
   let installed = $state<InstalledApp[]>([]);
   let loaded = $state(false);
@@ -34,9 +43,10 @@
 
   async function reload() {
     try {
-      installed = info ? await listInstalled() : [];
+      const list = info ? await listInstalled() : [];
+      if (alive()) installed = list;
     } catch (e) {
-      error = errorMessage(e);
+      if (alive()) error = errorMessage(e);
     }
   }
 
@@ -45,37 +55,44 @@
       info = await getSupervisor();
       await reload();
     } catch (e) {
-      error = errorMessage(e);
+      if (alive()) error = errorMessage(e);
     }
     loaded = true;
+    // After a page reload a job may still run (updating): its id is not known,
+    // so the installed list is refreshed every 2 s while any app is updating.
+    ticker = setInterval(() => {
+      if (installed.some((a) => a.updating) && Object.keys(jobs).length === 0) reload();
+    }, 2000);
   });
 
   /** Follows a job every second until it ends, then reloads both lists. */
   async function track(catalogId: string, jobId: string) {
     jobs[catalogId] = t('admin.apps.install.job_step_default');
     try {
-      const j = await followJob(jobId, (u) => (jobs[catalogId] = u.step || t('admin.apps.install.job_step_default')), pollMs);
-      if (j.state === 'failed') error = t('admin.apps.install.job_failed', { error: j.error ?? '' });
+      const j = await followJob(jobId, (u) => (jobs[catalogId] = u.step || t('admin.apps.install.job_step_default')), pollMs, ctl.signal);
+      if (j?.state === 'failed') error = t('admin.apps.install.job_failed', { error: j.error ?? '' });
     } catch (e) {
-      error = errorMessage(e);
+      if (alive()) error = errorMessage(e);
     }
+    if (!alive()) return;
     delete jobs[catalogId];
     await reload();
-    await onchange?.();
+    if (alive()) await onchange?.();
   }
 
   async function start(catalogId: string, call: () => Promise<string | null>) {
     error = '';
     try {
       const id = await call();
+      if (!alive()) return;
       if (id) await track(catalogId, id);
       else {
         // An orphaned record only: already gone.
         await reload();
-        await onchange?.();
+        if (alive()) await onchange?.();
       }
     } catch (e) {
-      error = errorMessage(e);
+      if (alive()) error = errorMessage(e);
     }
   }
 

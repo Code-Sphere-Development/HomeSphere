@@ -90,7 +90,18 @@ test('followJob polls until the job is no longer running', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => json({ id: 'j', ...states[i++] })));
   const steps: (string | undefined)[] = [];
   const j = await followJob('j', (u) => steps.push(u.step), 1);
-  expect(j.state).toBe('done');
+  expect(j?.state).toBe('done');
   expect(i).toBe(3);
   expect(steps).toEqual(['a', 'b', undefined]);
+});
+
+test('followJob stops without another poll or callback once aborted', async () => {
+  const f = vi.fn(async (..._a: unknown[]) => json({ id: 'j', state: 'running', step: 's' }));
+  vi.stubGlobal('fetch', f);
+  const ctl = new AbortController();
+  const seen: unknown[] = [];
+  const p = followJob('j', (u) => { seen.push(u); ctl.abort(); }, 1, ctl.signal);
+  expect(await p).toBeNull();
+  expect(seen).toHaveLength(1);
+  expect(f).toHaveBeenCalledTimes(1);
 });

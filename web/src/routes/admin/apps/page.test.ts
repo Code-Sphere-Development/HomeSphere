@@ -30,11 +30,13 @@ const app = (id: string, name: string, extra: Record<string, unknown> = {}) => (
 let list: ReturnType<typeof app>[];
 let calls: { method: string; url: string; body?: unknown }[];
 let createError: Response | null;
+let patchError: Response | null;
 
 beforeEach(() => {
   locale.set('de');
   calls = [];
   createError = null;
+  patchError = null;
   list = [app('c', 'Charlie', { port_busy: true }), app('a', 'Alpha'), app('k', 'Kuma', { kind: 'installed', catalog_id: 'uptime-kuma', port: 0, hostname: 'kuma.example.org' })];
   vi.stubGlobal(
     'fetch',
@@ -44,6 +46,7 @@ beforeEach(() => {
       calls.push({ method, url, body });
       if (url === '/api/v1/admin/apps' && method === 'GET') return json({ apps: list });
       if (url === '/api/v1/admin/apps' && method === 'POST') return createError ?? json({}, 201);
+      if (url.startsWith('/api/v1/admin/apps/') && method === 'PATCH') return patchError ?? json({});
       if (url === '/api/v1/admin/apps/order') return new Response(null, { status: 204 });
       if (url === '/api/v1/admin/users') return json({ users: [] });
       if (url === '/api/v1/admin/roles') return json({ roles: [] });
@@ -99,4 +102,33 @@ test('a validation error names the field and shows its message there', async () 
 test('the page shows the supervisor hint when there is no supervisor', async () => {
   render(Page);
   await waitFor(() => expect(screen.getByText(/Installieren ist nicht verfügbar/)).toBeTruthy());
+});
+
+test('a 409 conflict shows the port or hostname message', async () => {
+  createError = json({ error: { code: 'conflict', message: 'port or hostname already in use' } }, 409);
+  render(Page);
+  await waitFor(() => expect(names()).toHaveLength(3));
+  await fireEvent.click(screen.getByRole('button', { name: 'Hinzufügen' }));
+  await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'Neu' } });
+  await fireEvent.input(screen.getByLabelText(/Upstream-Adresse/), { target: { value: 'http://x' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(await screen.findByText('Port oder Hostname wird schon von einer anderen App genutzt.')).toBeTruthy();
+});
+
+test('editing sends a PATCH with the changed form and reloads; a field error shows in the dialog', async () => {
+  render(Page);
+  await waitFor(() => expect(names()).toHaveLength(3));
+  const alphaRow = screen.getAllByRole('row').find((r) => r.textContent!.includes('Alpha'))!;
+  await fireEvent.click(Array.from(alphaRow.querySelectorAll('button')).find((b) => b.textContent === 'Bearbeiten')!);
+  expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Alpha');
+  await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'Alpha 2' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.url).toBe('/api/v1/admin/apps/a'));
+  expect(calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ name: 'Alpha 2', port: 8100, hostname: '' });
+  await waitFor(() => expect(screen.queryByLabelText('Name')).toBeNull());
+
+  patchError = json({ error: { code: 'invalid_input', message: 'invalid: port' } }, 400);
+  await fireEvent.click(Array.from(alphaRow.querySelectorAll('button')).find((b) => b.textContent === 'Bearbeiten')!);
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(await screen.findByText(/Ungültiger Port/)).toBeTruthy();
 });
