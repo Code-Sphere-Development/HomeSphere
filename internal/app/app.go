@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"smarthome/internal/api"
+	"smarthome/internal/apps"
 	"smarthome/internal/audit"
 	"smarthome/internal/automations"
 	"smarthome/internal/backup"
@@ -56,7 +57,7 @@ var settingsRegistrars = []func(*settings.Service){
 	api.RegisterSettings, identity.RegisterSettings, audit.RegisterSettings,
 	devices.RegisterSettings, plugins.RegisterSettings, history.RegisterSettings,
 	backup.RegisterSettings, mqtt.RegisterSettings, automations.RegisterSettings,
-	webpush.RegisterSettings,
+	webpush.RegisterSettings, apps.RegisterSettings,
 }
 
 // newSettings returns the settings registry of db with all keys declared.
