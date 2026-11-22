@@ -2,12 +2,12 @@ import { ApiError } from '$lib/api';
 import { t } from '$lib/i18n';
 import { isGoDuration } from './duration';
 
-export type SettingKind = 'duration' | 'int' | 'lines' | 'text' | 'locale' | 'json' | 'number' | 'timezone';
+export type SettingKind = 'duration' | 'int' | 'lines' | 'text' | 'locale' | 'json' | 'number' | 'timezone' | 'url';
 
 export interface SettingDef {
   key: string;
   kind: SettingKind;
-  group: 'access' | 'security' | 'retention' | 'plugins' | 'backup' | 'location';
+  group: 'access' | 'security' | 'retention' | 'plugins' | 'backup' | 'location' | 'apps';
 }
 
 /** The core's settings (the Register calls in internal/), grouped for the page. */
@@ -34,7 +34,8 @@ export const SETTINGS: SettingDef[] = [
   { key: 'backup_target_dir', kind: 'text', group: 'backup' },
   { key: 'location.latitude', kind: 'number', group: 'location' },
   { key: 'location.longitude', kind: 'number', group: 'location' },
-  { key: 'location.timezone', kind: 'timezone', group: 'location' }
+  { key: 'location.timezone', kind: 'timezone', group: 'location' },
+  { key: 'apps.platform_url', kind: 'url', group: 'apps' }
 ];
 
 /** Editable text of a setting's JSON value. */

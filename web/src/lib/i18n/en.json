@@ -336,7 +336,9 @@
       "automation_no_location": "sun trigger without a location",
       "notify_telegram_token_invalid": "telegram bot token rejected",
       "automation_sensor_uncovered": "water sensor without an automation",
-      "command_unconfirmed": "command unconfirmed"
+      "command_unconfirmed": "command unconfirmed",
+      "app_unreachable": "App unreachable",
+      "supervisor_unreachable": "Supervisor unreachable"
     },
     "problem_count": "{count} reports",
     "checked_at": "checked {time}",
@@ -1086,7 +1088,8 @@
         "retention": "Retention",
         "plugins": "Plugins",
         "backup": "Backup plan",
-        "location": "Location and time"
+        "location": "Location and time",
+        "apps": "Apps"
       },
       "keys": {
         "trusted_proxies": "Trusted proxies",
@@ -1115,6 +1118,9 @@
           "latitude": "Latitude (degrees, north positive)",
           "longitude": "Longitude (degrees, east positive)",
           "timezone": "Time zone (e.g. Europe/Berlin, empty = system)"
+        },
+        "apps": {
+          "platform_url": "Public address of the platform"
         }
       },
       "hints": {
@@ -1125,7 +1131,8 @@
         "locale": "Language",
         "json": "JSON object",
         "number": "Decimal number, e.g. 52.52",
-        "timezone": "IANA time zone or empty"
+        "timezone": "IANA time zone or empty",
+        "url": "Only needed for apps with their own hostname, e.g. https://home.example.org"
       },
       "err_duration": "Invalid duration. Examples: 90s, 15m, 72h, 1h30m.",
       "err_int": "Please enter a whole number.",
@@ -1192,6 +1199,100 @@
     },
     "haimport": {
       "title": "HA import"
+    },
+    "apps": {
+      "title": "Apps",
+      "create": "Add",
+      "edit": "Edit app",
+      "create_title": "Add app",
+      "order": "No.",
+      "name": "Name",
+      "status": "Status",
+      "kind": "Kind",
+      "address": "Address",
+      "mode": "Access type",
+      "port_or_host": "Port / hostname",
+      "kinds": {
+        "external": "external",
+        "installed": "installed"
+      },
+      "modes": {
+        "port": "Port",
+        "hostname": "Hostname"
+      },
+      "port_busy": "Port busy",
+      "no_origin": "–",
+      "status_up": "Running",
+      "status_down": "Unreachable",
+      "status_unknown": "Unknown",
+      "move_up": "Move up",
+      "move_down": "Move down",
+      "remove_via_supervisor": "remove via supervisor",
+      "confirm_delete": "The app \"{name}\" will be removed.",
+      "edit_access": "Access",
+      "access_title": "Access to \"{name}\"",
+      "upstream_url": "Upstream address",
+      "upstream_hint": "http(s)://host[:port][/path], without credentials",
+      "icon": "Icon",
+      "tls_skip_verify": "Do not verify certificate (self-signed)",
+      "open_mode": "Open as",
+      "open_frame": "Embedded (frame)",
+      "open_tab": "New tab",
+      "port": "Port",
+      "port_hint": "Empty = assigned automatically from the port range",
+      "hostname": "Hostname",
+      "hostname_hint": "e.g. kuma.home.example.org; needs the platform's public address in the settings",
+      "errors": {
+        "name": "Please enter a name (at most 100 characters).",
+        "icon": "Invalid icon.",
+        "upstream_url": "Invalid address. Allowed is http(s)://host[:port][/path] without credentials.",
+        "open_mode": "Invalid open mode.",
+        "port": "Invalid port: it must be inside the port range (and port and hostname are mutually exclusive).",
+        "hostname": "Invalid hostname, or the platform's public address is not set.",
+        "conflict": "The port or hostname is already used by another app.",
+        "port_required": "Please give a port when switching to \"Port\"."
+      },
+      "install": {
+        "title": "Install",
+        "unavailable": "Installing is not available: no supervisor (Docker) is running.",
+        "unavailable_docs": "See docs/betrieb.md, section \"Der Supervisor\".",
+        "docker_down": "Docker is not reachable: {reason}",
+        "catalog": "Catalog",
+        "install": "Install",
+        "installed_badge": "Installed",
+        "memory": "{mb} MB memory",
+        "installed": "Installed apps",
+        "none": "No app installed yet.",
+        "state": "State",
+        "image": "Image",
+        "host_port": "Port",
+        "start": "Start",
+        "stop": "Stop",
+        "restart": "Restart",
+        "update": "Update",
+        "update_available": "Update available",
+        "remove": "Remove",
+        "logs": "Logs",
+        "job_running": "Running: {step}",
+        "job_failed": "The job failed: {error}",
+        "job_step_default": "working",
+        "remove_title": "Remove \"{name}\"",
+        "remove_question": "Remove the app \"{name}\"?",
+        "delete_data": "Also delete data",
+        "delete_data_hint": "Without this box the app's data stays in Docker volumes.",
+        "logs_title": "Logs of \"{name}\"",
+        "logs_reload": "Reload",
+        "logs_empty": "No log lines.",
+        "close": "Close",
+        "states": {
+          "running": "running",
+          "exited": "stopped",
+          "created": "created",
+          "restarting": "restarting",
+          "paused": "paused",
+          "missing": "missing"
+        }
+      }
     }
   },
   "hardware": {

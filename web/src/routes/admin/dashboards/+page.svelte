@@ -3,19 +3,16 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
+  import { accessSubjectName, type AccessEntry } from '$lib/admin/access';
   import { listRoles, listUsers, type AdminUser, type Role } from '$lib/admin/types';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import type { Dashboard } from '$lib/dashboards';
+  import AccessEditor from '$lib/components/admin/AccessEditor.svelte';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
 
-  interface AccessEntry {
-    user_id?: string;
-    role_id?: string;
-    allowed: boolean;
-  }
   type Row = Dashboard & { access: AccessEntry[] };
   interface Template {
     id: string;
@@ -53,8 +50,7 @@
   }
   onMount(load);
 
-  const subjectName = (e: AccessEntry) =>
-    e.user_id ? (users.find((u) => u.id === e.user_id)?.display_name ?? e.user_id) : t('admin.effective.role', { name: roles.find((r) => r.id === e.role_id)?.name ?? e.role_id ?? '' });
+  const subjectName = (e: AccessEntry) => accessSubjectName(e, users, roles);
   const accessText = (d: Row) =>
     d.access.length === 0 ? t('admin.dashboards.admins_only') : d.access.map((e) => `${e.allowed ? '+' : '−'} ${subjectName(e)}`).join(', ');
 
@@ -68,7 +64,7 @@
   ];
 
   let form = $state<null | { id: string; title: string; slug: string; icon: string; nav_icon: string; position: number; show_in_sidebar: boolean; template: string }>(null);
-  let accessForm = $state<null | { id: string; title: string; entries: AccessEntry[]; subject: string; allowed: boolean }>(null);
+  let accessForm = $state<null | { id: string; title: string; entries: AccessEntry[] }>(null);
 
   const openCreate = () => {
     act.error = '';
@@ -113,23 +109,13 @@
     if (await act.run(() => request('DELETE', `/admin/dashboards/${encodeURIComponent(d.id)}`))) await load();
   }
 
-  async function saveAccess(e: Event) {
-    e.preventDefault();
+  async function saveAccess(entries: AccessEntry[]) {
     const f = accessForm;
     if (!f) return;
-    if (await act.run(() => request('PUT', `/admin/dashboards/${encodeURIComponent(f.id)}/access`, f.entries))) {
+    if (await act.run(() => request('PUT', `/admin/dashboards/${encodeURIComponent(f.id)}/access`, entries))) {
       accessForm = null;
       await load();
     }
-  }
-  function addEntry() {
-    const f = accessForm;
-    if (!f || !f.subject) return;
-    const [kind, id] = f.subject.split(':');
-    const entry: AccessEntry = kind === 'user' ? { user_id: id, allowed: f.allowed } : { role_id: id, allowed: f.allowed };
-    const same = (x: AccessEntry) => x.user_id === entry.user_id && x.role_id === entry.role_id;
-    f.entries = [...f.entries.filter((x) => !same(x)), entry];
-    f.subject = '';
   }
   const availableTemplates = $derived(templates.filter((x) => x.available && !x.exists));
 </script>
@@ -145,7 +131,7 @@
   <DataTable {columns} {rows} rowKey={(d) => d.id} defaultSort={{ key: 'position', dir: 'asc' }} caption={t('admin.dashboards.title')}>
     {#snippet actions(d)}
       <button type="button" class="secondary" onclick={() => openEdit(d)}>{t('admin.edit')}</button>
-      <button type="button" class="secondary" onclick={() => ((act.error = ''), (accessForm = { id: d.id, title: d.title, entries: d.access.map((e) => ({ ...e })), subject: '', allowed: true }))}>{t('admin.dashboards.edit_access')}</button>
+      <button type="button" class="secondary" onclick={() => ((act.error = ''), (accessForm = { id: d.id, title: d.title, entries: d.access.map((e) => ({ ...e })) }))}>{t('admin.dashboards.edit_access')}</button>
       <button type="button" class="danger" onclick={() => confirm.ask(t('admin.dashboards.confirm_delete', { name: d.title }), () => remove(d), t('admin.delete'))}>{t('admin.delete')}</button>
     {/snippet}
   </DataTable>
@@ -182,52 +168,8 @@
 
 {#if accessForm}
   <Dialog title={t('admin.dashboards.access_title', { name: accessForm.title })} oncancel={() => (accessForm = null)}>
-    <form onsubmit={saveAccess}>
-      <p class="meta">{t('admin.dashboards.access_hint')}</p>
-      <ul class="entries">
-        {#each accessForm.entries as e, i (`${e.user_id ?? ''}/${e.role_id ?? ''}`)}
-          <li class="row">
-            <span>{subjectName(e)}</span>
-            <strong>{e.allowed ? t('admin.dashboards.allowed') : t('admin.dashboards.denied')}</strong>
-            <button type="button" class="secondary" onclick={() => accessForm && (accessForm.entries = accessForm.entries.filter((_, j) => j !== i))}>{t('admin.delete')}</button>
-          </li>
-        {/each}
-      </ul>
-      <div class="row">
-        <label class="field">
-          <span>{t('admin.grants.subject')}</span>
-          <select bind:value={accessForm.subject}>
-            <option value=""></option>
-            {#each users as u (u.id)}<option value={`user:${u.id}`}>{u.display_name}</option>{/each}
-            {#each roles as r (r.id)}<option value={`role:${r.id}`}>{t('admin.effective.role', { name: r.name })}</option>{/each}
-          </select>
-        </label>
-        <label class="field">
-          <span>{t('admin.dashboards.decision')}</span>
-          <select bind:value={accessForm.allowed}>
-            <option value={true}>{t('admin.dashboards.allowed')}</option>
-            <option value={false}>{t('admin.dashboards.denied')}</option>
-          </select>
-        </label>
-        <button type="button" class="secondary" onclick={addEntry}>{t('admin.add')}</button>
-      </div>
-      {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
-      <div class="actions">
-        <button type="button" class="secondary" onclick={() => (accessForm = null)}>{t('common.cancel')}</button>
-        <button type="submit" disabled={act.busy}>{t('common.save')}</button>
-      </div>
-    </form>
+    <AccessEditor entries={accessForm.entries} {users} {roles} onsave={saveAccess} oncancel={() => (accessForm = null)} busy={act.busy} error={act.error} />
   </Dialog>
 {/if}
 
 <ConfirmHost c={confirm} />
-
-<style>
-  .entries {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 0.3rem;
-  }
-</style>

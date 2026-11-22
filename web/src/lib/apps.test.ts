@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { launchApp, listApps, safeNext } from './apps';
+import { ApiError } from './api';
+import { appInvalidField, followJob, getSupervisor, launchApp, listApps, removeInstalled, safeNext } from './apps';
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -48,4 +49,48 @@ test('launchApp posts next (only if given) and returns the url', async () => {
   expect(JSON.parse(init.body as string)).toEqual({ next: '/x' });
   await launchApp('a');
   expect(JSON.parse((f.mock.calls[1] as unknown as [string, RequestInit])[1].body as string)).toEqual({});
+});
+
+const err = (status: number, code: string, message = code) => json({ error: { code, message } }, status);
+
+test.each([
+  ['invalid: upstream_url', 'upstream_url'],
+  ['invalid: port', 'port'],
+  ['invalid: hostname', 'hostname'],
+  ['invalid', null],
+  ['invalid: something_else', null]
+])('appInvalidField(%j) = %j', (message, want) => {
+  expect(appInvalidField(new ApiError('invalid_input', 400, message))).toBe(want);
+});
+
+test('appInvalidField ignores other errors', () => {
+  expect(appInvalidField(new ApiError('conflict', 409, 'invalid: port'))).toBeNull();
+  expect(appInvalidField(new Error('x'))).toBeNull();
+});
+
+test('getSupervisor is null on 503 supervisor_unavailable, other errors throw', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => err(503, 'supervisor_unavailable')));
+  expect(await getSupervisor()).toBeNull();
+  vi.stubGlobal('fetch', vi.fn(async () => err(502, 'supervisor_error')));
+  await expect(getSupervisor()).rejects.toMatchObject({ code: 'supervisor_error' });
+});
+
+test('removeInstalled returns the job id, or null for an orphan', async () => {
+  const f = vi.fn(async (..._args: unknown[]) => json({ job_id: 'j1' }, 202));
+  vi.stubGlobal('fetch', f);
+  expect(await removeInstalled('grafana', true)).toBe('j1');
+  expect(f.mock.calls[0][0]).toBe('/api/v1/admin/supervisor/apps/grafana?delete_data=true');
+  vi.stubGlobal('fetch', vi.fn(async () => json({ removed: true })));
+  expect(await removeInstalled('grafana', false)).toBeNull();
+});
+
+test('followJob polls until the job is no longer running', async () => {
+  const states = [{ state: 'running', step: 'a' }, { state: 'running', step: 'b' }, { state: 'done' }];
+  let i = 0;
+  vi.stubGlobal('fetch', vi.fn(async () => json({ id: 'j', ...states[i++] })));
+  const steps: (string | undefined)[] = [];
+  const j = await followJob('j', (u) => steps.push(u.step), 1);
+  expect(j.state).toBe('done');
+  expect(i).toBe(3);
+  expect(steps).toEqual(['a', 'b', undefined]);
 });
