@@ -178,11 +178,15 @@ export const getJob = (id: string) => request<Job>('GET', `/admin/supervisor/job
 
 /**
  * Polls a job every `intervalMs` (1 s) until it is done or failed and
- * resolves to its final state. onUpdate sees every answer (the step).
+ * resolves to its final state. onUpdate sees every answer (the step). The
+ * signal is checked before each poll and before every callback; an aborted
+ * follow resolves to null without calling onUpdate again.
  */
-export async function followJob(id: string, onUpdate?: (j: Job) => void, intervalMs = 1000): Promise<Job> {
+export async function followJob(id: string, onUpdate?: (j: Job) => void, intervalMs = 1000, signal?: AbortSignal): Promise<Job | null> {
   for (;;) {
+    if (signal?.aborted) return null;
     const j = await getJob(id);
+    if (signal?.aborted) return null;
     onUpdate?.(j);
     if (j.state !== 'running') return j;
     await new Promise((r) => setTimeout(r, intervalMs));
