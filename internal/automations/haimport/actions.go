@@ -97,7 +97,13 @@ func (t *translator) action(raw any, path string, depth int) []automations.Node 
 		t.cut = true
 		return nil
 	}
-	if !enabled(m) {
+	on, bad := enabled(m)
+	if bad {
+		t.badEnabled(m, path)
+		t.cut = true
+		return nil
+	}
+	if !on {
 		t.note(path, CodeDisabledNode, "action is disabled in HA")
 		t.skipped = true
 		return nil

@@ -82,6 +82,7 @@ export const GAP_CODES = [
   'approximation',
   'source_no_id',
   'source_unavailable',
+  'source_bad_id',
   'source_too_large',
   'source_over_budget',
   'cut_after_gap',

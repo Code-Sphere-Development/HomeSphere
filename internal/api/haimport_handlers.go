@@ -185,9 +185,14 @@ func (s *server) haTranslate(ctx context.Context, list []haAutomation, owner str
 			it.Alias = h.EntityID
 		}
 		it.Status = haimport.StatusUntranslatable
-		if h.Error != "" || len(h.Config) == 0 || h.ID == "" {
+		if h.Error != "" || len(h.Config) == 0 || h.ID == "" || !haIDPattern.MatchString(h.ID) {
 			code := h.Error
-			if code == "" {
+			switch {
+			case code != "":
+			case h.ID != "" && !haIDPattern.MatchString(h.ID):
+				// The import route would refuse this ID: never offer it.
+				code = "bad_id"
+			default:
 				code = "unavailable"
 			}
 			it.Gaps = append(it.Gaps, haSourceGap(code))

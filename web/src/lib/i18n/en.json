@@ -1910,7 +1910,7 @@
       "validation": "The platform's validation rejected the result ({detail}).",
       "disabled_node": "Switched off in Home Assistant, not imported.",
       "ha_start": "Home Assistant start has no equivalent; the rule does not run at start.",
-      "notify_target": "The notification goes to the administrators; the Home Assistant target ({detail}) has no equivalent.",
+      "notify_target": "The notification goes to all administrators; the Home Assistant target ({detail}) has no equivalent.",
       "event_name": "Event name taken from the Home Assistant device ({detail}); check it in the editor.",
       "approximation": "Approximation: {detail}",
       "source_no_id": "Defined in Home Assistant without an ID (YAML), the configuration cannot be read.",
@@ -1920,7 +1920,8 @@
       "cut_after_gap": "Cut off because a node before it that it depends on is missing (it would run too early or unguarded).",
       "incomplete_condition": "The condition can only be translated in part and would make the rule looser: {detail}",
       "too_many_entities": "Too many entities in one field ({detail}).",
-      "too_many_gaps": "Further gaps are not listed one by one."
+      "too_many_gaps": "Further gaps are not listed one by one.",
+      "source_bad_id": "The automation's ID in Home Assistant contains characters that are not allowed; it cannot be imported."
     },
     "severity": {
       "omit": "omitted",

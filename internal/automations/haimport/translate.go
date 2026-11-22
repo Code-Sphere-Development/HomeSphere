@@ -353,9 +353,53 @@ func str(m map[string]any, key string) string {
 }
 
 // enabled reports whether a node is not switched off (enabled: false).
-func enabled(m map[string]any) bool {
-	b, ok := m["enabled"].(bool)
-	return !ok || b
+// bad is true for an enabled that is no boolean (a template): such a node
+// is treated like one with an unknown key.
+func enabled(m map[string]any) (on, bad bool) {
+	v, has := m["enabled"]
+	if !has {
+		return true, false
+	}
+	b, ok := v.(bool)
+	if !ok {
+		return false, true
+	}
+	return b, false
+}
+
+// badEnabled reports an enabled that is no boolean.
+func (t *translator) badEnabled(m map[string]any, path string) {
+	t.gap(path+".enabled", CodeUnsupportedOption, "enabled is not true or false: "+clip(fmt.Sprint(m["enabled"]), 80))
+}
+
+// attrKeys maps, per capability type, the HA attributes the bridge reports
+// unchanged (same values and scale, maybe renamed) to their reported key
+// (cmd/plugin-hass MapState). Others (brightness 0-255 vs 0-100, color
+// temperatures, volume) differ and are not translated.
+var attrKeys = map[string]map[string]string{
+	"climate": {"current_temperature": "current_temperature", "temperature": "target_temperature", "hvac_action": "hvac_action"},
+	"cover":   {"current_position": "position"},
+	"fan":     {"percentage": "percentage"},
+}
+
+// stateKey is the reported key a HA comparison of an entity's state or
+// attribute reads: HA's raw state, kept by the bridge as "state", without
+// an attribute; the key of a whitelisted attribute; ok false otherwise.
+func stateKey(c Cap, attr string) (string, bool) {
+	if attr == "" {
+		return "state", true
+	}
+	k, ok := attrKeys[c.Type][attr]
+	return k, ok
+}
+
+// keyFor is stateKey that reports an attribute it cannot translate.
+func (t *translator) keyFor(c Cap, attr, path string) (string, bool) {
+	k, ok := stateKey(c, attr)
+	if !ok {
+		t.gap(path+".attribute", CodeUnsupportedOption, attr+": the bridge reports this attribute differently or not at all")
+	}
+	return k, ok
 }
 
 // entities returns the entity IDs of an entity_id value (a string, a
@@ -466,27 +510,36 @@ func (t *translator) seconds(v any, path, what string) (int, bool) {
 // clock reads "HH:MM[:SS]" as the platform's "HH:MM"; withSecs says whether
 // seconds were dropped.
 func clock(v any) (hhmm string, droppedSeconds, ok bool) {
+	h, m, sec, ok := clockParts(v)
+	if !ok {
+		return "", false, false
+	}
+	return fmt.Sprintf("%02d:%02d", h, m), sec != 0, true
+}
+
+// clockParts reads "HH:MM" or "HH:MM:SS".
+func clockParts(v any) (h, m int, sec float64, ok bool) {
 	s, isStr := v.(string)
 	if !isStr {
-		return "", false, false
+		return 0, 0, 0, false
 	}
 	parts := strings.Split(strings.TrimSpace(s), ":")
 	if len(parts) < 2 || len(parts) > 3 {
-		return "", false, false
+		return 0, 0, 0, false
 	}
 	h, errH := strconv.Atoi(parts[0])
 	m, errM := strconv.Atoi(parts[1])
 	if errH != nil || errM != nil || h < 0 || h > 23 || m < 0 || m > 59 {
-		return "", false, false
+		return 0, 0, 0, false
 	}
 	if len(parts) == 3 {
-		sec, err := strconv.ParseFloat(parts[2], 64)
+		var err error
+		sec, err = strconv.ParseFloat(parts[2], 64)
 		if err != nil || sec < 0 || sec >= 60 {
-			return "", false, false
+			return 0, 0, 0, false
 		}
-		droppedSeconds = sec != 0
 	}
-	return fmt.Sprintf("%02d:%02d", h, m), droppedSeconds, true
+	return h, m, sec, true
 }
 
 // resolve looks the entity up; an unknown one is reported at path.
@@ -527,7 +580,12 @@ func (t *translator) triggers(list []any, key string, depth int) []automations.N
 			t.gap(path, CodeUnsupportedTrig, "not an object")
 			continue
 		}
-		if !enabled(m) {
+		on, bad := enabled(m)
+		if bad {
+			t.badEnabled(m, path)
+			continue // fewer triggers is stricter
+		}
+		if !on {
 			t.note(path, CodeDisabledNode, "trigger is disabled in HA")
 			continue
 		}
@@ -655,6 +713,13 @@ func (t *translator) stateTrigger(m map[string]any, path string) []automations.N
 		t.gap(path+".attribute", CodeUnsupportedOption, "attribute without to")
 		return nil
 	}
+	// Without to, the trigger compares the main value (any change fires
+	// in HA anyway, attributes included); from or for would compare it as
+	// HA's state, which it is not for every type.
+	if attr == "" && toV == nil && (fromV != nil || forSecs > 0) {
+		t.gap(path, CodeUnsupportedOption, "from or for without to")
+		return nil
+	}
 	var out []automations.Node
 	for _, id := range ids {
 		c, ok := t.resolve(id, path+".entity_id")
@@ -678,8 +743,14 @@ func (t *translator) stateTrigger(m map[string]any, path string) []automations.N
 				continue
 			}
 			out = append(out, t.one(path, automations.Node{Type: "availability", CapabilityID: c.ID, To: "unavailable"})...)
+		case toV == nil:
+			out = append(out, t.one(path, automations.Node{Type: "state", CapabilityID: c.ID})...)
 		default:
-			out = append(out, t.one(path, automations.Node{Type: "state", CapabilityID: c.ID, Key: attr,
+			key, ok := t.keyFor(c, attr, path)
+			if !ok {
+				continue // fewer triggers is stricter
+			}
+			out = append(out, t.one(path, automations.Node{Type: "state", CapabilityID: c.ID, Key: key,
 				From: fromV, To: toV, ForSeconds: forSecs})...)
 		}
 	}
@@ -738,10 +809,16 @@ func (t *translator) numericTrigger(m map[string]any, path string) []automations
 	}
 	var out []automations.Node
 	for _, id := range ids {
-		if c, ok := t.resolve(id, path+".entity_id"); ok {
-			out = append(out, t.one(path, automations.Node{Type: "state", CapabilityID: c.ID, Key: str(m, "attribute"),
-				Op: op, Value: val, ForSeconds: forSecs})...)
+		c, ok := t.resolve(id, path+".entity_id")
+		if !ok {
+			continue
 		}
+		key, ok := t.keyFor(c, str(m, "attribute"), path)
+		if !ok {
+			continue
+		}
+		out = append(out, t.one(path, automations.Node{Type: "state", CapabilityID: c.ID, Key: key,
+			Op: op, Value: val, ForSeconds: forSecs})...)
 	}
 	return out
 }
@@ -772,12 +849,19 @@ func (t *translator) timeTrigger(m map[string]any, path string) []automations.No
 
 func (t *translator) patternTrigger(m map[string]any, path string) []automations.Node {
 	mins, _ := m["minutes"].(string)
-	for _, k := range []string{"hours", "seconds"} {
-		if v, has := m[k]; has {
-			if s, _ := v.(string); s != "*" && s != "0" && v != float64(0) {
-				t.gap(path+"."+k, CodeUnsupportedOption, k)
-				return nil
-			}
+	// hours: only every hour ("*"); hours 0 would be once a day, not an
+	// interval. seconds: at second 0 or every second (the interval fires
+	// at most as often).
+	if v, has := m["hours"]; has {
+		if s, _ := v.(string); s != "*" {
+			t.gap(path+".hours", CodeUnsupportedOption, "hours "+fmt.Sprint(v))
+			return nil
+		}
+	}
+	if v, has := m["seconds"]; has {
+		if s, _ := v.(string); s != "*" && s != "0" && v != float64(0) {
+			t.gap(path+".seconds", CodeUnsupportedOption, "seconds")
+			return nil
 		}
 	}
 	n, err := strconv.Atoi(strings.TrimPrefix(mins, "/"))
@@ -789,8 +873,10 @@ func (t *translator) patternTrigger(m map[string]any, path string) []automations
 	return t.one(path, automations.Node{Type: "interval", Minutes: n})
 }
 
-// offsetMinutes reads a sun offset as whole minutes (rounded, noted).
-func (t *translator) offsetMinutes(m map[string]any, key, path string) (int, bool) {
+// offsetMinutes reads a sun offset as whole minutes (rounded, noted); round
+// is math.Round for a trigger, math.Ceil or math.Floor for a condition
+// window, which must never widen.
+func (t *translator) offsetMinutes(m map[string]any, key, path string, round func(float64) float64) (int, bool) {
 	v, has := m[key]
 	if !has {
 		return 0, true
@@ -804,7 +890,7 @@ func (t *translator) offsetMinutes(m map[string]any, key, path string) (int, boo
 		t.gap(path+"."+key, CodeBadValue, fmt.Sprint(v))
 		return 0, false
 	}
-	mins := int(math.Round(s / 60))
+	mins := int(round(s / 60))
 	if math.Mod(s, 60) != 0 {
 		t.note(path+"."+key, CodeApproximation, "offset rounded to whole minutes")
 	}
@@ -817,7 +903,7 @@ func (t *translator) sunTrigger(m map[string]any, path string) []automations.Nod
 		t.gap(path+".event", CodeBadValue, ev)
 		return nil
 	}
-	off, ok := t.offsetMinutes(m, "offset", path)
+	off, ok := t.offsetMinutes(m, "offset", path, math.Round)
 	if !ok {
 		return nil
 	}
@@ -852,7 +938,7 @@ func (t *translator) deviceTrigger(m map[string]any, path string) []automations.
 			}
 			forSecs = s
 		}
-		return t.one(path, automations.Node{Type: "state", CapabilityID: c.ID, To: to, ForSeconds: forSecs})
+		return t.one(path, automations.Node{Type: "state", CapabilityID: c.ID, Key: "state", To: to, ForSeconds: forSecs})
 	case c.Type == "event":
 		name := sub
 		if name == "" {

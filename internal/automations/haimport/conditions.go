@@ -2,6 +2,7 @@ package haimport
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"smarthome/internal/automations"
@@ -93,7 +94,12 @@ func (t *translator) condition(raw any, path string, depth int) (*automations.No
 		t.gap(path, CodeUnsupportedCond, "not an object")
 		return nil, false
 	}
-	if !enabled(m) {
+	on, bad := enabled(m)
+	if bad {
+		t.badEnabled(m, path)
+		return nil, false
+	}
+	if !on {
 		t.note(path, CodeDisabledNode, "condition is disabled in HA")
 		return nil, true
 	}
@@ -195,12 +201,16 @@ func (t *translator) stateCondition(m map[string]any, path string) *automations.
 		if !ok {
 			return nil // a conjunct is lost: incomplete
 		}
+		key, ok := t.keyFor(c, attr, path)
+		if !ok {
+			return nil
+		}
 		var alts []automations.Node
 		for _, v := range vals {
 			if !t.emit(path) {
 				return nil
 			}
-			alts = append(alts, automations.Node{Type: "state", CapabilityID: c.ID, Key: attr, To: v, ForSeconds: forSecs})
+			alts = append(alts, automations.Node{Type: "state", CapabilityID: c.ID, Key: key, To: v, ForSeconds: forSecs})
 		}
 		n, ok := t.group("or", path, alts)
 		if !ok {
@@ -237,18 +247,22 @@ func (t *translator) numericCondition(m map[string]any, path string) *automation
 		if !ok {
 			return nil
 		}
+		key, ok := t.keyFor(c, str(m, "attribute"), path)
+		if !ok {
+			return nil
+		}
 		var parts []automations.Node
 		if hasAbove {
 			if !t.emit(path) {
 				return nil
 			}
-			parts = append(parts, automations.Node{Type: "state", CapabilityID: c.ID, Key: str(m, "attribute"), Op: "gt", Value: above})
+			parts = append(parts, automations.Node{Type: "state", CapabilityID: c.ID, Key: key, Op: "gt", Value: above})
 		}
 		if hasBelow {
 			if !t.emit(path) {
 				return nil
 			}
-			parts = append(parts, automations.Node{Type: "state", CapabilityID: c.ID, Key: str(m, "attribute"), Op: "lt", Value: below})
+			parts = append(parts, automations.Node{Type: "state", CapabilityID: c.ID, Key: key, Op: "lt", Value: below})
 		}
 		n, ok := t.group("and", path, parts)
 		if !ok {
@@ -266,19 +280,37 @@ func (t *translator) timeCondition(m map[string]any, path string) *automations.N
 	before, hasBefore := m["before"]
 	if hasAfter || hasBefore {
 		from, to := "00:00", "23:59"
+		// Seconds never widen the window: after rounds up to the next
+		// minute, before down.
 		read := func(key string, v any, dst *string) bool {
-			hhmm, dropped, ok := clock(v)
+			h, mi, sec, ok := clockParts(v)
 			if !ok {
 				t.gap(path+"."+key, CodeUnsupportedOption, fmt.Sprint(v))
 				return false
 			}
-			if dropped {
-				t.note(path+"."+key, CodeApproximation, "seconds dropped")
+			if sec != 0 {
+				if key == "after" {
+					if mi++; mi == 60 {
+						mi, h = 0, h+1
+					}
+					if h == 24 {
+						t.gap(path+".after", CodeUnsupportedOption, fmt.Sprint(v)+": rounding up passes midnight")
+						return false
+					}
+					t.note(path+"."+key, CodeApproximation, "seconds rounded up to the next minute")
+				} else {
+					t.note(path+"."+key, CodeApproximation, "seconds dropped")
+				}
 			}
-			*dst = hhmm
+			*dst = fmt.Sprintf("%02d:%02d", h, mi)
 			return true
 		}
 		if hasAfter && !read("after", after, &from) || hasBefore && !read("before", before, &to) {
+			return nil
+		}
+		if from == to {
+			// The platform reads an empty window as the whole day.
+			t.gap(path, CodeUnsupportedOption, "time window "+from+" to "+to+" is empty or the whole day")
 			return nil
 		}
 		if hasAfter != hasBefore {
@@ -327,7 +359,13 @@ func (t *translator) sunCondition(m map[string]any, path string) *automations.No
 			t.gap(path+"."+side, CodeBadValue, fmt.Sprint(ev))
 			return nil
 		}
-		off, ok := t.offsetMinutes(m, side+"_offset", path)
+		// after: the window starts at the event; rounding up never widens
+		// it. before: it ends there; rounding down.
+		round := math.Ceil
+		if side == "before" {
+			round = math.Floor
+		}
+		off, ok := t.offsetMinutes(m, side+"_offset", path, round)
 		if !ok || !t.emit(path) {
 			return nil
 		}
@@ -359,5 +397,5 @@ func (t *translator) deviceCondition(m map[string]any, path string) *automations
 	if typ == "is_off" {
 		to = "off"
 	}
-	return &automations.Node{Type: "state", CapabilityID: c.ID, To: to}
+	return &automations.Node{Type: "state", CapabilityID: c.ID, Key: "state", To: to}
 }
