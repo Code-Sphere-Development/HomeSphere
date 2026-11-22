@@ -426,7 +426,27 @@
     "push_removed": "Subscription removed.",
     "push_unknown_client": "Unknown device",
     "push_contact_hint": "For iPhone and Safari, set a contact email (setting \"Contact for push notifications\", e.g. mailto:name@example.org). Without it Apple's push service rejects messages.",
-    "push_contact_link": "Open settings"
+    "push_contact_link": "Open settings",
+    "telegram": "Telegram",
+    "telegram_intro": "Receive notifications in a private Telegram chat with this smart home's bot.",
+    "telegram_no_token": "Telegram is not set up yet. Ask an administrator to set up the bot.",
+    "telegram_no_token_admin": "Telegram is not set up yet: enter the bot's token (from @BotFather) below.",
+    "telegram_linked": "Linked to Telegram",
+    "telegram_since": "since {when}",
+    "telegram_not_linked": "Not linked",
+    "telegram_link": "Link Telegram",
+    "telegram_new_code": "Create a new code",
+    "telegram_unlink": "Unlink",
+    "telegram_instruction_bot": "Send {command} to {bot} in a private chat (the code alone works too).",
+    "telegram_instruction": "Send {command} to the bot in a private chat (the code alone works too).",
+    "telegram_expires": "The code is valid for {minutes} more min. and works once.",
+    "telegram_open": "Open the bot in Telegram",
+    "telegram_not_configured": "Telegram is not set up.",
+    "telegram_token": "Bot token",
+    "telegram_token_set": "Token stored (enter a new one to replace it)",
+    "telegram_token_save": "Save token",
+    "telegram_token_remove": "Remove token",
+    "telegram_token_invalid": "Telegram rejected the token. Polling stopped; set a valid token."
   },
   "admin": {
     "table": {

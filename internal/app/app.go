@@ -31,6 +31,7 @@ import (
 	"smarthome/internal/identity"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/notify"
+	"smarthome/internal/notify/telegram"
 	"smarthome/internal/notify/webpush"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
@@ -109,6 +110,7 @@ type App struct {
 	autoEngine  *automations.Engine
 	notifier    *notify.Notifier
 	push        *webpush.Service
+	telegram    *telegram.Service
 	health      *health.Service
 	backup      *backup.Service
 	mqtt        *mqtt.Broker
@@ -244,6 +246,10 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("app: web push: %w", err)
 	}
 	a.notifier.RegisterChannel(a.push)
+	// Telegram: the bot token is sealed in the database; polling starts in
+	// Run once a token is configured.
+	a.telegram = telegram.New(telegram.Config{DB: db, Box: box})
+	a.notifier.RegisterChannel(a.telegram)
 	a.autoEngine = automations.NewEngine(automations.EngineDeps{
 		Notifier: a.notifier.AutomationNotifier(),
 		Store:    a.automations,
@@ -306,6 +312,7 @@ func New(cfg Config) (*App, error) {
 		Automations:      a.automations,
 		Notify:           a.notifier,
 		Push:             a.push,
+		Telegram:         a.telegram,
 		AutomationEngine: a.autoEngine,
 		Dashboards:       a.dashboards,
 		History:          history.NewReader(db),
@@ -515,6 +522,12 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.helpers.Close()
+	// Telegram polls for link codes; it closes after the notifier, whose
+	// worker may still be delivering through it.
+	if err := a.telegram.Start(); err != nil {
+		return err
+	}
+	defer a.telegram.Close()
 	// Critical messages still waiting for acknowledgement resume
 	// repeating; the notifier outlives the automations that send to it.
 	if err := a.notifier.Start(context.Background()); err != nil {

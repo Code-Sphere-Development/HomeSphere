@@ -156,10 +156,23 @@ func (s *server) loginRatePerMinute(r *http.Request) int {
 
 // rateLimit rejects a client's attempts beyond login_rate_per_minute with
 // 429 rate_limited and Retry-After.
-func (s *server) rateLimit(next http.Handler) http.Handler {
+func (s *server) rateLimit(next http.Handler) http.Handler { return s.rateLimitIn("")(next) }
+
+// rateLimitIn is rateLimit with a bucket of its own (key suffix bucket), so
+// an endpoint that is not a sign-in attempt neither consumes nor is
+// starved by the sign-in budget of the client's address.
+func (s *server) rateLimitIn(bucket string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler { return s.limit(bucket, next) }
+}
+
+func (s *server) limit(bucket string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		ok, wait, audit := s.limiter.allow(rateKey(ClientIP(ctx)), s.loginRatePerMinute(r))
+		key := rateKey(ClientIP(ctx))
+		if bucket != "" {
+			key += "|" + bucket
+		}
+		ok, wait, audit := s.limiter.allow(key, s.loginRatePerMinute(r))
 		if !ok {
 			if audit {
 				s.record(ctx, securityEntry(anonymousActor(""), "auth.rate_limited", "client", "", "",
