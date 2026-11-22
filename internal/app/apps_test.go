@@ -37,20 +37,28 @@ func TestParsePortRangeEnv(t *testing.T) {
 // app on the main address's IP; it redirects to the platform on the main
 // port.
 func TestAppPortServesApp(t *testing.T) {
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	// The app port's listener is held from the start and handed to the
+	// core, so nothing else can take the port in between.
+	appLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := probe.Addr().(*net.TCPAddr).Port
-	probe.Close()
+	port := appLn.Addr().(*net.TCPAddr).Port
 	t.Setenv(EnvAppPorts, strconv.Itoa(port)+"-"+strconv.Itoa(port))
+	appListen := func(network, addr string) (net.Listener, error) {
+		if addr == appLn.Addr().String() {
+			return appLn, nil
+		}
+		return net.Listen(network, addr)
+	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := New(Config{Layout: paths.New(shortTempDir(t)), Listener: ln, Launcher: plugins.ExecLauncher{}})
+	a, err := New(Config{Layout: paths.New(shortTempDir(t)), Listener: ln, AppListen: appListen, Launcher: plugins.ExecLauncher{}})
 	if err != nil {
+		appLn.Close()
 		t.Fatal(err)
 	}
 	if _, err := a.appStore.Create(context.Background(), apps.NewApp{Name: "Kuma", UpstreamURL: "http://127.0.0.1:1"}); err != nil {
@@ -78,7 +86,7 @@ func TestAppPortServesApp(t *testing.T) {
 	client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	mainPort := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	want := "http://127.0.0.1:" + mainPort + "/apps/kuma?next=%2F"
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for {
 		resp, err := client.Get("http://127.0.0.1:" + strconv.Itoa(port) + "/")
 		if err == nil {

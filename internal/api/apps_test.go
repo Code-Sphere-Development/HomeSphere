@@ -5,9 +5,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"smarthome/internal/apps"
 )
 
 // fakeApps routes one app hostname and reports fixed frame origins.
@@ -121,14 +125,17 @@ func TestDuplicateSessionCookieSignsOut(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("two session cookies: %d %s", resp.StatusCode, body)
 	}
-	var cleared bool
+	// Expired for every path the browser may have sent a duplicate with.
+	cleared := map[string]bool{}
 	for _, c := range resp.Cookies() {
-		if c.Name == sessionCookie && c.MaxAge < 0 {
-			cleared = true
+		if c.Name == sessionCookie && c.MaxAge < 0 && c.Domain == "" {
+			cleared[c.Path] = true
 		}
 	}
-	if !cleared {
-		t.Fatalf("session cookie not cleared: %v", resp.Header.Values("Set-Cookie"))
+	for _, p := range []string{"/", "/api", "/api/", "/api/v1", "/api/v1/", "/api/v1/me"} {
+		if !cleared[p] {
+			t.Fatalf("session cookie not cleared for %s: %v", p, resp.Header.Values("Set-Cookie"))
+		}
 	}
 	entries := e.auditEntries()
 	if len(entries) == 0 || entries[0].Action != "auth.cookie_conflict" || !entries[0].SecurityRelevant {
@@ -137,6 +144,63 @@ func TestDuplicateSessionCookieSignsOut(t *testing.T) {
 	// The real session is not ended: alone, the cookie still works.
 	if resp, body := rawDo(t, e, "GET", "", "/api/v1/me", "Cookie", sessionCookie+"="+token); resp.StatusCode != 200 {
 		t.Fatalf("single cookie afterwards: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestCookiePathPrefixes(t *testing.T) {
+	t.Parallel()
+	got := strings.Join(cookiePathPrefixes("/api/v1/me"), " ")
+	if got != "/ /api /api/ /api/v1 /api/v1/ /api/v1/me" {
+		t.Fatalf("prefixes %q", got)
+	}
+	if got := strings.Join(cookiePathPrefixes("/"), " "); got != "/" {
+		t.Fatalf("root %q", got)
+	}
+	if got := strings.Join(cookiePathPrefixes("/a;b/c"), " "); got != "/" {
+		t.Fatalf("invalid byte %q", got)
+	}
+	if n := len(cookiePathPrefixes(strings.Repeat("/x", 100))); n != maxConflictPaths {
+		t.Fatalf("not capped: %d", n)
+	}
+}
+
+// TestPlantedPathCookieCleared: a duplicate planted with Path=/api is
+// expired by the conflict, so signing in again works (no lasting lockout).
+func TestPlantedPathCookieCleared(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.user("anna", pw, false)
+	b := e.browser()
+	u, _ := url.Parse(e.srv.URL + "/api/v1/me")
+	b.client.Jar.SetCookies(u, []*http.Cookie{{Name: sessionCookie, Value: "planted", Path: "/api"}})
+	b.login("anna", pw)
+	if r := b.do("GET", "/api/v1/me", nil); r.status != http.StatusUnauthorized {
+		t.Fatalf("with planted duplicate: %d %s", r.status, r.raw)
+	}
+	b.login("anna", pw)
+	if r := b.do("GET", "/api/v1/me", nil); r.status != 200 {
+		t.Fatalf("after signing in again: %d %s", r.status, r.raw)
+	}
+}
+
+// TestConflictClearsPlatformDomains: with apps.platform_url set, the
+// duplicates are also expired as Domain cookies of its host and parent.
+func TestConflictClearsPlatformDomains(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	apps.RegisterSettings(e.settings)
+	if err := e.settings.Set(context.Background(), apps.SettingPlatformURL, "https://home.example.org"); err != nil {
+		t.Fatal(err)
+	}
+	resp, _ := rawDo(t, e, "GET", "", "/api/v1/me", "Cookie", sessionCookie+"=a; "+sessionCookie+"=b")
+	domains := map[string]bool{}
+	for _, c := range resp.Cookies() {
+		if c.Name == sessionCookie && c.MaxAge < 0 && c.Path == "/api" {
+			domains[c.Domain] = true
+		}
+	}
+	if !domains[""] || !domains["home.example.org"] || !domains["example.org"] || len(domains) != 3 {
+		t.Fatalf("domains %v: %v", domains, resp.Header.Values("Set-Cookie"))
 	}
 }
 
@@ -185,6 +249,20 @@ func TestAppSessions(t *testing.T) {
 	if _, ok := checker.Subject(ctx, ""); ok {
 		t.Fatal("empty token accepted")
 	}
+	// Sessions mfaGate holds back are refused: second factor pending ...
+	bob := e.user("bob", pw, false)
+	e.enrollDirect(bob.ID, time.Now())
+	pending := cookie(e.browser().login("bob", pw), sessionCookie).Value
+	if _, ok := checker.Subject(ctx, pending); ok {
+		t.Fatal("MFA-pending session accepted")
+	}
+	// ... or two-factor authentication still to be set up (admins).
+	e.user("root", pw, true)
+	enroll := cookie(e.browser().login("root", pw), sessionCookie).Value
+	if _, ok := checker.Subject(ctx, enroll); ok {
+		t.Fatal("enrollment-required session accepted")
+	}
+
 	u.Disabled = true
 	if err := e.ids.UpdateUser(ctx, u); err != nil {
 		t.Fatal(err)

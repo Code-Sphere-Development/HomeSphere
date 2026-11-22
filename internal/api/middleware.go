@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"smarthome/internal/apps"
 	"smarthome/internal/identity"
 	"smarthome/internal/policy"
 	"smarthome/internal/settings"
@@ -425,7 +426,7 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 			// an app): sign out rather than guess which one is ours, so an
 			// app can at worst sign the viewer out, never into another
 			// account.
-			clearSessionCookie(w, r)
+			s.clearConflictingSessionCookies(w, r)
 			s.record(ctx, securityEntry(anonymousActor(""), "auth.cookie_conflict", "session", "", "",
 				map[string]any{"ip": ClientIP(ctx)}, "signed_out"))
 			next.ServeHTTP(w, r)
@@ -448,6 +449,83 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// maxConflictPaths bounds the Set-Cookie headers of a cookie conflict.
+const maxConflictPaths = 32
+
+// clearConflictingSessionCookies expires sh_session in every variant the
+// browser may have sent it in: a cookie reaches a request only if its path
+// is a prefix of the request path, so every path prefix ("/", "/api",
+// "/api/", "/api/v1", …) is expired, host-only and, if apps.platform_url
+// names a host, with Domain= that host and its parent domain (a cookie a
+// sibling subdomain set for both). Expiring only Path=/ would leave a
+// planted Path=/api duplicate in place: every later sign-in would conflict
+// with it again.
+func (s *server) clearConflictingSessionCookies(w http.ResponseWriter, r *http.Request) {
+	domains := append([]string{""}, s.platformCookieDomains(r.Context())...)
+	for _, d := range domains {
+		for _, p := range cookiePathPrefixes(r.URL.EscapedPath()) {
+			http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: p, Domain: d, MaxAge: -1,
+				HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r)})
+		}
+	}
+}
+
+// cookiePathPrefixes returns "/" and every prefix of p ending before or
+// at a "/" (both "/a" and "/a/"), and p itself; at most maxConflictPaths.
+// Prefixes with bytes a cookie path cannot hold end the list.
+func cookiePathPrefixes(p string) []string {
+	out := []string{"/"}
+	seen := map[string]bool{"/": true}
+	add := func(v string) bool {
+		for i := 0; i < len(v); i++ {
+			if v[i] < 0x20 || v[i] >= 0x7f || v[i] == ';' {
+				return false
+			}
+		}
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+		return len(out) < maxConflictPaths
+	}
+	if !strings.HasPrefix(p, "/") {
+		return out
+	}
+	for i := 1; i < len(p); i++ {
+		if p[i] == '/' && (!add(p[:i]) || !add(p[:i+1])) {
+			return out
+		}
+	}
+	add(p)
+	return out
+}
+
+// platformCookieDomains returns the host of apps.platform_url and its
+// parent domain (if that still has a dot), for Domain= cookies; none for
+// an IP address or when the setting is not set.
+func (s *server) platformCookieDomains(ctx context.Context) []string {
+	raw, err := s.deps.Settings.GetString(ctx, apps.SettingPlatformURL)
+	if err != nil || raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return nil
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return nil
+	}
+	out := []string{host}
+	if _, parent, ok := strings.Cut(host, "."); ok && strings.Contains(parent, ".") {
+		out = append(out, parent)
+	}
+	return out
 }
 
 // cookieSession resolves a session cookie value as authenticate does:
