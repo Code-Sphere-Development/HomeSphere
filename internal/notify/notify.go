@@ -93,7 +93,11 @@ type Delivered struct {
 
 // Channel delivers a notification to one user outside the app (Web Push,
 // Telegram). The center entry exists before Deliver is called; an error is
-// logged and does not affect other channels.
+// logged and does not affect other channels. Deliver may block up to its
+// context's timeout (15 s) but is called only from the notifier's single
+// delivery worker, never from Send or the repetition timer; a channel need
+// not queue on its own. ctx ends at the timeout or when the notifier
+// closes. Deliveries are dropped (logged) if the worker's queue is full.
 type Channel interface {
 	Name() string
 	Deliver(ctx context.Context, userID string, n Delivered) error
@@ -138,12 +142,15 @@ func (realClock) AfterFunc(d time.Duration, f func()) Timer { return time.AfterF
 // Clock defaults to the wall clock, Location (the zone of quiet hours) to
 // the system's.
 type Config struct {
-	DB       *store.DB
-	Users    Users
-	Access   Access
-	Bus      *events.Bus
-	Clock    Clock
-	Location func() *time.Location
+	DB    *store.DB
+	Users Users
+	// DeliveryQueue is how many channel deliveries may wait for the worker
+	// (default 256); more are dropped, the center entry exists anyway.
+	DeliveryQueue int
+	Access        Access
+	Bus           *events.Bus
+	Clock         Clock
+	Location      func() *time.Location
 }
 
 // Notifier is the notification service.
@@ -154,6 +161,11 @@ type Notifier struct {
 
 	chMu     sync.RWMutex
 	channels []Channel
+	disp     *dispatcher
+
+	// afterNextRepeat, if set (tests only), runs in armRepeat right after the
+	// next due repetition was read.
+	afterNextRepeat func()
 
 	repeatMu sync.Mutex // serializes runRepeats
 	timerMu  sync.Mutex
@@ -170,7 +182,9 @@ func New(cfg Config) *Notifier {
 	if cfg.Location == nil {
 		cfg.Location = func() *time.Location { return time.Local }
 	}
-	return &Notifier{cfg: cfg, db: &db{cfg.DB}, flaps: flapGuard{keys: map[string]*flapState{}}}
+	n := &Notifier{cfg: cfg, db: &db{cfg.DB}, flaps: flapGuard{keys: map[string]*flapState{}}}
+	n.disp = newDispatcher(cfg.DeliveryQueue, n.deliver)
+	return n
 }
 
 // RegisterChannel adds a delivery channel (Web Push, Telegram).
@@ -339,21 +353,13 @@ func (n *Notifier) deliverTo(ctx context.Context, u identity.User, m message, no
 	if quiet && m.Level != LevelCritical {
 		return false, nil
 	}
-	n.toChannels(ctx, u.ID, e, 0)
+	n.toChannels(u.ID, e, 0)
 	return false, nil
 }
 
-func (n *Notifier) toChannels(ctx context.Context, userID string, e Entry, repeat int) {
-	n.chMu.RLock()
-	chs := slices.Clone(n.channels)
-	n.chMu.RUnlock()
-	d := Delivered{ID: e.ID, Level: e.Level, Title: e.Title, Body: e.Body, Key: e.Key,
-		CapabilityIDs: e.CapabilityIDs, At: e.LastAt, Count: e.Count, Repeat: repeat}
-	for _, c := range chs {
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		if err := c.Deliver(cctx, userID, d); err != nil {
-			slog.Warn("notify: channel delivery failed", "channel", c.Name(), "user", userID, "err", err)
-		}
-		cancel()
-	}
+// toChannels queues the delivery of an entry to the channels; it never
+// blocks (see dispatcher).
+func (n *Notifier) toChannels(userID string, e Entry, repeat int) {
+	n.disp.enqueue(delivery{userID: userID, d: Delivered{ID: e.ID, Level: e.Level, Title: e.Title, Body: e.Body, Key: e.Key,
+		CapabilityIDs: e.CapabilityIDs, At: e.LastAt, Count: e.Count, Repeat: repeat}})
 }

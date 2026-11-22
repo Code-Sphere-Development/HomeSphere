@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,10 +28,10 @@ type testClock struct {
 type testTimer struct {
 	at      time.Time
 	f       func()
-	stopped bool
+	stopped atomic.Bool
 }
 
-func (t *testTimer) Stop() bool { t.stopped = true; return true }
+func (t *testTimer) Stop() bool { t.stopped.Store(true); return true }
 
 func (c *testClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
 
@@ -49,7 +50,7 @@ func (c *testClock) Advance(d time.Duration) {
 		c.mu.Lock()
 		var next *testTimer
 		for _, t := range c.timers {
-			if !t.stopped && !t.at.After(end) && (next == nil || t.at.Before(next.at)) {
+			if !t.stopped.Load() && !t.at.After(end) && (next == nil || t.at.Before(next.at)) {
 				next = t
 			}
 		}
@@ -58,7 +59,7 @@ func (c *testClock) Advance(d time.Duration) {
 			c.mu.Unlock()
 			return
 		}
-		next.stopped = true
+		next.stopped.Store(true)
 		if next.at.After(c.now) {
 			c.now = next.at
 		}
@@ -68,6 +69,7 @@ func (c *testClock) Advance(d time.Duration) {
 }
 
 type fakeChannel struct {
+	sync func() // waits until queued deliveries are done
 	mu   sync.Mutex
 	got  []Delivered
 	user []string
@@ -81,7 +83,14 @@ func (f *fakeChannel) Deliver(_ context.Context, userID string, n Delivered) err
 	f.user = append(f.user, userID)
 	return nil
 }
-func (f *fakeChannel) count() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.got) }
+func (f *fakeChannel) count() int {
+	if f.sync != nil {
+		f.sync()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.got)
+}
 
 type fixture struct {
 	n     *Notifier
@@ -127,10 +136,14 @@ func newFixture(t *testing.T) *fixture {
 	clock := &testClock{now: time.Date(2026, 11, 21, 12, 0, 0, 0, loc)}
 	f := &fixture{db: db, ident: ident, pst: pst, bus: bus, clock: clock, ch: &fakeChannel{}, cap: capID, loc: loc}
 	f.n = New(Config{DB: db, Users: ident, Access: reg, Bus: bus, Clock: clock, Location: func() *time.Location { return loc }})
+	f.ch.sync = f.flush
 	f.n.RegisterChannel(f.ch)
 	t.Cleanup(f.n.Close)
 	return f
 }
+
+// flush waits until the delivery worker has handled everything queued.
+func (f *fixture) flush() { f.n.disp.pending.Wait() }
 
 func (f *fixture) user(t *testing.T, name string) identity.User {
 	t.Helper()
@@ -209,6 +222,7 @@ func TestNotifyFiltersByViewRight(t *testing.T) {
 	if got := f.list(t, guest); len(got) != 0 {
 		t.Fatalf("guest got %v", got)
 	}
+	f.flush()
 	for _, u := range f.ch.user {
 		if u == guest.ID {
 			t.Fatal("channel delivery to the guest")
@@ -457,6 +471,7 @@ func TestCriticalRepeatsUntilAck(t *testing.T) {
 	}
 
 	// Without ack: at most MaxRepeats repetitions.
+	f.flush()
 	f.ch.mu.Lock()
 	f.ch.got, f.ch.user = nil, nil
 	f.ch.mu.Unlock()
@@ -481,7 +496,7 @@ func TestCriticalRepeatSurvivesRestart(t *testing.T) {
 	f.clock.now = f.clock.now.Add(RepeatEvery + time.Minute)
 	f.clock.mu.Unlock()
 	n2 := New(Config{DB: f.db, Users: f.ident, Access: f.n.cfg.Access, Bus: f.bus, Clock: f.clock})
-	ch := &fakeChannel{}
+	ch := &fakeChannel{sync: func() { n2.disp.pending.Wait() }}
 	n2.RegisterChannel(ch)
 	t.Cleanup(n2.Close)
 	if err := n2.Start(context.Background()); err != nil {
