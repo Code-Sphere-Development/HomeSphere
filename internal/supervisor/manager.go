@@ -46,6 +46,7 @@ type Installed struct {
 	Image           string `json:"image"`
 	HostPort        int    `json:"host_port"`
 	UpdateAvailable bool   `json:"update_available"`
+	Updating        bool   `json:"updating,omitempty"` // a job for this app is running
 }
 
 // Manager implements the app lifecycle on top of Docker. The operations are
@@ -59,11 +60,13 @@ type Manager struct {
 
 	seenMu sync.Mutex
 	seen   map[string]bool // catalog id -> last update pull saw a new image ID
+	active map[string]int  // catalog id -> running operations
+	prior  map[string]bool // catalog id -> was running before an update started
 }
 
 // NewManager returns a manager for the given (validated) catalog.
 func NewManager(d *Docker, catalog []CatalogEntry) *Manager {
-	m := &Manager{d: d, catalog: catalog, byID: map[string]CatalogEntry{}, seen: map[string]bool{}}
+	m := &Manager{d: d, catalog: catalog, byID: map[string]CatalogEntry{}, seen: map[string]bool{}, active: map[string]int{}, prior: map[string]bool{}}
 	for _, e := range catalog {
 		m.byID[e.ID] = e
 	}
@@ -85,41 +88,138 @@ func (m *Manager) entry(id string) (CatalogEntry, error) {
 	return e, nil
 }
 
-// find returns the container of a catalog entry (not the -old one).
+// pick returns the primary and the -old container of a catalog entry from a
+// ListManaged result (nil when absent).
+func pick(list []Container, id string) (primary, old *Container) {
+	for i, c := range list {
+		if c.Labels[LabelCatalogID] != id {
+			continue
+		}
+		switch c.Name {
+		case containerName(id):
+			primary = &list[i]
+		case containerName(id) + oldSuffix:
+			old = &list[i]
+		}
+	}
+	return primary, old
+}
+
+// find returns the container of a catalog entry. While an update swaps the
+// containers only the -old one exists; it stands in for the app then.
 func (m *Manager) find(ctx context.Context, id string) (Container, bool, error) {
 	list, err := m.d.ListManaged(ctx)
 	if err != nil {
 		return Container{}, false, err
 	}
-	for _, c := range list {
-		if c.Name == containerName(id) && c.Labels[LabelCatalogID] == id {
-			return c, true, nil
-		}
+	primary, old := pick(list, id)
+	switch {
+	case primary != nil:
+		return *primary, true, nil
+	case old != nil:
+		return *old, true, nil
 	}
 	return Container{}, false, nil
 }
 
-// Prepare checks that op may run for the catalog entry: the entry exists and
-// the install state fits. The server calls it before it starts a job so that
-// the caller gets the error synchronously.
+// track marks an operation on id as running; call the result when it ends.
+func (m *Manager) track(id string) func() {
+	m.seenMu.Lock()
+	m.active[id]++
+	m.seenMu.Unlock()
+	return func() {
+		m.seenMu.Lock()
+		defer m.seenMu.Unlock()
+		if m.active[id]--; m.active[id] <= 0 {
+			delete(m.active, id)
+		}
+	}
+}
+
+// Prepare checks that the catalog entry exists and that the install state
+// fits (install: not installed yet; otherwise: installed). The server calls
+// it before it starts a job so that the caller gets the error synchronously.
 func (m *Manager) Prepare(ctx context.Context, id string, install bool) error {
-	if _, err := m.entry(id); err != nil {
-		return err
+	return m.prepare(ctx, id, install, false)
+}
+
+// PrepareLoose is Prepare for operations on installed apps that must work
+// even when the catalog entry is gone (stop, remove).
+func (m *Manager) PrepareLoose(ctx context.Context, id string) error {
+	return m.prepare(ctx, id, false, true)
+}
+
+func (m *Manager) prepare(ctx context.Context, id string, install, loose bool) error {
+	_, entryErr := m.entry(id)
+	if entryErr != nil && !loose {
+		return entryErr
 	}
 	_, ok, err := m.find(ctx, id)
 	if err != nil {
 		return err
 	}
-	if install && ok {
+	switch {
+	case install && ok:
 		return ErrAlreadyInstalled
-	}
-	if !install && !ok {
+	case !install && !ok && entryErr != nil:
+		return entryErr
+	case !install && !ok:
 		return ErrNotInstalled
 	}
 	return nil
 }
 
-// Installed lists the installed apps sorted by name.
+// Reconcile repairs the leftovers of an interrupted update. A -old container
+// next to a primary one is removed. Without a primary the -old container gets
+// its name back and is started again, unless it is known to have been stopped
+// before the update.
+func (m *Manager) Reconcile(ctx context.Context, id string) error {
+	list, err := m.d.ListManaged(ctx)
+	if err != nil {
+		return err
+	}
+	primary, old := pick(list, id)
+	if old == nil {
+		return nil
+	}
+	reportStep(ctx, "reconcile")
+	if primary != nil {
+		if err := m.d.Remove(ctx, old.ID); err != nil {
+			return fmt.Errorf("remove leftover container %s: %w", old.Name, err)
+		}
+		m.takePrior(id)
+		return nil
+	}
+	if err := m.d.Rename(ctx, old.ID, containerName(id)); err != nil {
+		return fmt.Errorf("restore container %s: %w", old.Name, err)
+	}
+	if m.takePrior(id) {
+		if err := m.d.Start(ctx, old.ID); err != nil {
+			return fmt.Errorf("start restored container: %w", err)
+		}
+	}
+	slog.Warn("restored the container of an interrupted update", "catalog_id", id)
+	return nil
+}
+
+func (m *Manager) setPrior(id string, running bool) {
+	m.seenMu.Lock()
+	defer m.seenMu.Unlock()
+	m.prior[id] = running
+}
+
+// takePrior returns and forgets the recorded pre-update state; unknown means
+// running.
+func (m *Manager) takePrior(id string) bool {
+	m.seenMu.Lock()
+	defer m.seenMu.Unlock()
+	running, ok := m.prior[id]
+	delete(m.prior, id)
+	return !ok || running
+}
+
+// Installed lists the installed apps sorted by name. During an update swap
+// the -old container is reported in place of the missing primary one.
 func (m *Manager) Installed(ctx context.Context) ([]Installed, error) {
 	list, err := m.d.ListManaged(ctx)
 	if err != nil {
@@ -130,14 +230,23 @@ func (m *Manager) Installed(ctx context.Context) ([]Installed, error) {
 	out := []Installed{}
 	for _, c := range list {
 		id := c.Labels[LabelCatalogID]
-		if id == "" || c.Name != containerName(id) {
-			continue // foreign or the -old container of a running update
+		if id == "" {
+			continue // foreign
+		}
+		switch c.Name {
+		case containerName(id):
+		case containerName(id) + oldSuffix:
+			if primary, _ := pick(list, id); primary != nil {
+				continue // the swap already created the new container
+			}
+		default:
+			continue
 		}
 		img := c.Labels[LabelImage]
 		if img == "" {
 			img = c.Image
 		}
-		it := Installed{CatalogID: id, Name: id, State: c.State, Image: img, HostPort: c.HostPort}
+		it := Installed{CatalogID: id, Name: id, State: c.State, Image: img, HostPort: c.HostPort, Updating: m.active[id] > 0}
 		if e, ok := m.byID[id]; ok {
 			it.Name = e.Name
 			it.UpdateAvailable = c.Labels[LabelImage] != e.Image || m.seen[id]
@@ -226,6 +335,10 @@ func (m *Manager) Install(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	defer m.track(id)()
+	if err := m.Reconcile(ctx, id); err != nil {
+		return "", err
+	}
 	if err := m.Prepare(ctx, id, true); err != nil {
 		return "", err
 	}
@@ -256,8 +369,9 @@ func (m *Manager) Install(ctx context.Context, id string) (string, error) {
 	return "installed", nil
 }
 
-func (m *Manager) simple(ctx context.Context, id, step string, op func(context.Context, string) error, result string) (string, error) {
-	if err := m.Prepare(ctx, id, false); err != nil {
+func (m *Manager) simple(ctx context.Context, id, step string, loose bool, op func(context.Context, string) error, result string) (string, error) {
+	defer m.track(id)()
+	if err := m.prepare(ctx, id, false, loose); err != nil {
 		return "", err
 	}
 	reportStep(ctx, step)
@@ -269,17 +383,18 @@ func (m *Manager) simple(ctx context.Context, id, step string, op func(context.C
 
 // Start starts the app container.
 func (m *Manager) Start(ctx context.Context, id string) (string, error) {
-	return m.simple(ctx, id, "start", m.d.Start, "started")
+	return m.simple(ctx, id, "start", false, m.d.Start, "started")
 }
 
-// Stop stops the app container.
+// Stop stops the app container. It also works for apps that are no longer
+// in the catalog.
 func (m *Manager) Stop(ctx context.Context, id string) (string, error) {
-	return m.simple(ctx, id, "stop", m.d.Stop, "stopped")
+	return m.simple(ctx, id, "stop", true, m.d.Stop, "stopped")
 }
 
 // Restart restarts the app container.
 func (m *Manager) Restart(ctx context.Context, id string) (string, error) {
-	return m.simple(ctx, id, "restart", m.d.Restart, "restarted")
+	return m.simple(ctx, id, "restart", false, m.d.Restart, "restarted")
 }
 
 // Logs returns the last tail lines of the app container.
@@ -290,14 +405,15 @@ func (m *Manager) Logs(ctx context.Context, id string, tail int) ([]string, erro
 	return m.d.Logs(ctx, containerName(id), tail)
 }
 
-// Remove stops and removes the container. The volumes are removed only with
-// deleteData.
+// Remove stops and removes the container. The volumes (the catalog's and
+// every managed volume labeled with the catalog id) are removed only with
+// deleteData. It also works for apps that are no longer in the catalog.
 func (m *Manager) Remove(ctx context.Context, id string, deleteData bool) (string, error) {
-	e, err := m.entry(id)
-	if err != nil {
+	defer m.track(id)()
+	if err := m.Reconcile(ctx, id); err != nil {
 		return "", err
 	}
-	if err := m.Prepare(ctx, id, false); err != nil {
+	if err := m.PrepareLoose(ctx, id); err != nil {
 		return "", err
 	}
 	reportStep(ctx, "stop")
@@ -313,9 +429,27 @@ func (m *Manager) Remove(ctx context.Context, id string, deleteData bool) (strin
 		return "removed", nil
 	}
 	reportStep(ctx, "delete_data")
-	for _, v := range e.Volumes {
-		if err := m.d.RemoveVolume(ctx, volumeName(id, v.Name)); err != nil && !errors.Is(err, ErrNotFound) {
-			return "", fmt.Errorf("container removed, but volume %s was not: %w", v.Name, err)
+	names := map[string]bool{}
+	if e, ok := m.byID[id]; ok {
+		for _, v := range e.Volumes {
+			names[volumeName(id, v.Name)] = true
+		}
+	}
+	labeled, err := m.d.ListManagedVolumes(ctx, LabelCatalogID, id)
+	if err != nil {
+		return "", fmt.Errorf("container removed, but the volumes could not be listed: %w", err)
+	}
+	for _, n := range labeled {
+		names[n] = true
+	}
+	sorted := make([]string, 0, len(names))
+	for n := range names {
+		sorted = append(sorted, n)
+	}
+	sort.Strings(sorted)
+	for _, n := range sorted {
+		if err := m.d.RemoveVolume(ctx, n); err != nil && !errors.Is(err, ErrNotFound) {
+			return "", fmt.Errorf("container removed, but volume %s was not: %w", n, err)
 		}
 	}
 	return "removed_with_data", nil
@@ -332,11 +466,16 @@ func (m *Manager) setSeen(id string, v bool) {
 }
 
 // Update pulls the catalog image and, if it is new, replaces the container.
-// The old container is kept (renamed to -old) until the new one runs, and
-// is restored if anything fails. Volumes are never touched.
+// The old container is kept (renamed to -old) until the new one runs, and is
+// restored if anything fails. The running or stopped state is preserved.
+// Volumes are never touched.
 func (m *Manager) Update(ctx context.Context, id string) (string, error) {
 	e, err := m.entry(id)
 	if err != nil {
+		return "", err
+	}
+	defer m.track(id)()
+	if err := m.Reconcile(ctx, id); err != nil {
 		return "", err
 	}
 	if err := m.Prepare(ctx, id, false); err != nil {
@@ -363,31 +502,41 @@ func (m *Manager) Update(ctx context.Context, id string) (string, error) {
 	m.setSeen(id, true)
 
 	reportStep(ctx, "replace")
+	wasRunning := old.State == "running"
+	m.setPrior(id, wasRunning) // lets Reconcile repair a swap cut short by a crash
 	oldName := containerName(id) + oldSuffix
+	rb := func(newID string, renamed bool, cause error) error {
+		return m.rollbackUpdate(ctx, id, old.ID, newID, renamed, wasRunning, cause)
+	}
 	if err := m.d.Stop(ctx, old.ID); err != nil {
-		return "", err
+		return "", rb("", false, fmt.Errorf("stop old container: %w", err))
 	}
 	if err := m.d.Rename(ctx, old.ID, oldName); err != nil {
-		return "", m.rollbackUpdate(ctx, old.ID, old.Name, "", false, fmt.Errorf("rename old container: %w", err))
+		return "", rb("", false, fmt.Errorf("rename old container: %w", err))
 	}
 	newID, err := m.createContainer(ctx, containerName(id), e, old.HostPort)
 	if err != nil {
-		return "", m.rollbackUpdate(ctx, old.ID, old.Name, "", true, fmt.Errorf("create new container: %w", err))
+		return "", rb("", true, fmt.Errorf("create new container: %w", err))
 	}
-	if err := m.d.Start(ctx, newID); err != nil {
-		return "", m.rollbackUpdate(ctx, old.ID, old.Name, newID, true, fmt.Errorf("start new container: %w", err))
+	if wasRunning {
+		if err := m.d.Start(ctx, newID); err != nil {
+			return "", rb(newID, true, fmt.Errorf("start new container: %w", err))
+		}
 	}
 	reportStep(ctx, "cleanup")
 	if err := m.d.Remove(ctx, old.ID); err != nil {
 		return "", fmt.Errorf("updated, but the old container %s could not be removed: %w", oldName, err)
 	}
+	m.takePrior(id)
 	m.setSeen(id, false)
 	return "updated", nil
 }
 
 // rollbackUpdate removes the new container (if any), restores the old name
-// and starts the old container again. cause is the error that triggered it.
-func (m *Manager) rollbackUpdate(ctx context.Context, oldID, origName, newID string, renamed bool, cause error) error {
+// and starts the old container again if it was running. cause is the error
+// that triggered it. A failed rollback leaves the prior state recorded so
+// that Reconcile can finish the job.
+func (m *Manager) rollbackUpdate(ctx context.Context, id, oldID, newID string, renamed, wasRunning bool, cause error) error {
 	cctx, cancel := cleanupCtx(ctx)
 	defer cancel()
 	var errs []string
@@ -397,16 +546,19 @@ func (m *Manager) rollbackUpdate(ctx context.Context, oldID, origName, newID str
 		}
 	}
 	if renamed {
-		if err := m.d.Rename(cctx, oldID, origName); err != nil {
+		if err := m.d.Rename(cctx, oldID, containerName(id)); err != nil {
 			errs = append(errs, "rename old container back: "+err.Error())
 		}
 	}
-	if err := m.d.Start(cctx, oldID); err != nil {
-		errs = append(errs, "start old container: "+err.Error())
+	if wasRunning {
+		if err := m.d.Start(cctx, oldID); err != nil {
+			errs = append(errs, "start old container: "+err.Error())
+		}
 	}
 	if len(errs) > 0 {
 		slog.Error("update rollback failed", "err", cause, "rollback", strings.Join(errs, "; "))
 		return fmt.Errorf("update failed: %v; rollback failed: %s", cause, strings.Join(errs, "; "))
 	}
+	m.takePrior(id)
 	return fmt.Errorf("update failed, previous version restored: %w", cause)
 }

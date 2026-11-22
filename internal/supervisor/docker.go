@@ -320,6 +320,30 @@ func (d *Docker) RemoveVolume(ctx context.Context, name string) error {
 	return d.call(ctx, http.MethodDelete, "/volumes/"+url.PathEscape(name), nil, nil, nil)
 }
 
+// ListManagedVolumes returns the names of the supervisor volumes that carry
+// the managed label and label key=value.
+func (d *Docker) ListManagedVolumes(ctx context.Context, key, value string) ([]string, error) {
+	filters, _ := json.Marshal(map[string][]string{"label": {LabelManaged + "=true", key + "=" + value}})
+	var out struct {
+		Volumes []struct {
+			Name   string
+			Labels map[string]string
+		}
+	}
+	if err := d.call(ctx, http.MethodGet, "/volumes", url.Values{"filters": {string(filters)}}, nil, &out); err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, v := range out.Volumes {
+		// Defense in depth against a misbehaving filter.
+		if checkVolumeName(v.Name) == nil && v.Labels[LabelManaged] == "true" && v.Labels[key] == value {
+			names = append(names, v.Name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
 type portBinding struct {
 	HostIP   string `json:"HostIp"`
 	HostPort string

@@ -17,7 +17,10 @@ import (
 	"smarthome/internal/supervisor"
 )
 
-const defaultCoreGID = 10000
+const (
+	defaultCoreGID   = 10000
+	jobShutdownGrace = 2 * time.Minute
+)
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
@@ -46,12 +49,14 @@ func run() error {
 		return err
 	}
 	m := supervisor.NewManager(supervisor.NewDocker(*dockerSock), catalog)
+	reconcileAll(m, catalog)
 	ln, err := supervisor.ListenSocket(*socket, gid)
 	if err != nil {
 		return err
 	}
+	jobs := supervisor.NewJobs()
 	srv := &http.Server{
-		Handler:           supervisor.NewServer(m, supervisor.NewJobs()),
+		Handler:           supervisor.NewServer(m, jobs),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -69,5 +74,20 @@ func run() error {
 	slog.Info("shutting down")
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return srv.Shutdown(sctx)
+	err = srv.Shutdown(sctx)
+	// Let running jobs finish; after the bound they are cancelled and the
+	// reconcile at the next start repairs a half-done update.
+	jobs.Shutdown(jobShutdownGrace)
+	return err
+}
+
+// reconcileAll repairs the leftovers of an update that was cut short.
+func reconcileAll(m *supervisor.Manager, catalog []supervisor.CatalogEntry) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, e := range catalog {
+		if err := m.Reconcile(ctx, e.ID); err != nil {
+			slog.Warn("startup reconcile failed", "catalog_id", e.ID, "err", err)
+		}
+	}
 }

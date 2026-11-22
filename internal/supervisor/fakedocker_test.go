@@ -55,6 +55,9 @@ type fakeDocker struct {
 	FailPull       bool
 	FailStart      map[string]bool // by container name
 	FailCreate     bool
+	FailStop       map[string]bool // by container name
+	FailRenameTo   map[string]bool // by new name
+	BeforeCreate   func()          // runs while a create is pending, without the fake lock
 	FailStartOnce  map[string]bool // by container name; consumed by the first failing start
 	NewImageOnPull bool            // a pull replaces an existing local image ID
 	IgnoreFilter   bool            // /containers/json returns every container
@@ -74,7 +77,7 @@ func newFakeDocker(t *testing.T) *fakeDocker {
 		containers: map[string]*fakeContainer{},
 		images:     map[string]string{},
 		volumes:    map[string]map[string]string{},
-		FailStart:  map[string]bool{}, FailStartOnce: map[string]bool{},
+		FailStart:  map[string]bool{}, FailStartOnce: map[string]bool{}, FailStop: map[string]bool{}, FailRenameTo: map[string]bool{},
 	}
 	ln, err := net.Listen("unix", f.Socket)
 	if err != nil {
@@ -201,6 +204,16 @@ func (f *fakeDocker) handle(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(body, &in)
 		f.volumes[in.Name] = in.Labels
 		writeJSON(w, 201, map[string]any{"Name": in.Name, "Labels": in.Labels})
+	case p == "/volumes" && r.Method == http.MethodGet:
+		var flt map[string][]string
+		_ = json.Unmarshal([]byte(q.Get("filters")), &flt)
+		vols := []map[string]any{}
+		for name, labels := range f.volumes {
+			if matchLabels(labels, flt["label"]) {
+				vols = append(vols, map[string]any{"Name": name, "Labels": labels})
+			}
+		}
+		writeJSON(w, 200, map[string]any{"Volumes": vols, "Warnings": nil})
 	case strings.HasPrefix(p, "/volumes/") && r.Method == http.MethodGet:
 		name := strings.TrimPrefix(p, "/volumes/")
 		labels, ok := f.volumes[name]
@@ -289,6 +302,11 @@ func matchLabels(have map[string]string, want []string) bool {
 }
 
 func (f *fakeDocker) create(w http.ResponseWriter, name string, body []byte) {
+	if f.BeforeCreate != nil {
+		f.mu.Unlock()
+		f.BeforeCreate()
+		f.mu.Lock()
+	}
 	if f.FailCreate {
 		apiErr(w, 500, "create failed")
 		return
@@ -363,6 +381,10 @@ func (f *fakeDocker) containerOp(w http.ResponseWriter, r *http.Request, p, newN
 		c.State = "running"
 		w.WriteHeader(204)
 	case op == "stop" && r.Method == http.MethodPost:
+		if f.FailStop[c.Name] {
+			apiErr(w, 500, "cannot stop container "+c.Name)
+			return
+		}
 		if c.State != "running" {
 			w.WriteHeader(304)
 			return
@@ -373,6 +395,10 @@ func (f *fakeDocker) containerOp(w http.ResponseWriter, r *http.Request, p, newN
 		c.State = "running"
 		w.WriteHeader(204)
 	case op == "rename" && r.Method == http.MethodPost:
+		if f.FailRenameTo[newName] {
+			apiErr(w, 500, "cannot rename to "+newName)
+			return
+		}
 		if f.byRef(newName) != nil {
 			apiErr(w, 409, "Conflict. The container name is already in use")
 			return
