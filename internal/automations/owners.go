@@ -28,8 +28,9 @@ func (o ownerInfo) readsPlatform() bool { return !o.missing && !o.disabled && o.
 type ownerCache struct {
 	mu      sync.Mutex
 	m       map[string]ownerInfo
-	gen     uint64          // bumped on every invalidation: a fill started before is dropped
-	filling map[string]bool // asynchronous refills in flight
+	gen     uint64            // bumped when all entries are cleared: a fill started before is dropped
+	userGen map[string]uint64 // per user, bumped when that entry is invalidated
+	filling map[string]bool   // asynchronous refills in flight
 }
 
 // viewCacheTTL bounds how long a cached view decision is used (device moves
@@ -56,7 +57,7 @@ func (e *Engine) ownerLookup(ctx context.Context, userID string) (ownerInfo, err
 		c.mu.Unlock()
 		return info, nil
 	}
-	gen := c.gen
+	gen, ugen := c.gen, c.userGen[userID]
 	c.mu.Unlock()
 	sub, err := e.deps.Users.GetSubject(ctx, userID)
 	var info ownerInfo
@@ -69,7 +70,7 @@ func (e *Engine) ownerLookup(ctx context.Context, userID string) (ownerInfo, err
 		info = ownerInfo{disabled: sub.Disabled, admin: sub.IsAdmin}
 	}
 	c.mu.Lock()
-	if c.gen == gen {
+	if c.gen == gen && c.userGen[userID] == ugen {
 		if c.m == nil {
 			c.m = map[string]ownerInfo{}
 		}
@@ -77,6 +78,16 @@ func (e *Engine) ownerLookup(ctx context.Context, userID string) (ownerInfo, err
 	}
 	c.mu.Unlock()
 	return info, nil
+}
+
+// ownerPeek returns the cached owner account without waiting and without
+// starting a refill.
+func (e *Engine) ownerPeek(userID string) (ownerInfo, bool) {
+	c := &e.owners
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	info, ok := c.m[userID]
+	return info, ok
 }
 
 // ownerCached returns the cached owner account without waiting; on a miss
@@ -122,7 +133,11 @@ func (e *Engine) invalidateOwner(userID string) {
 	c := &e.owners
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.gen++
+	// Only this user's fills in flight are stale, not those of others.
+	if c.userGen == nil {
+		c.userGen = map[string]uint64{}
+	}
+	c.userGen[userID]++
 	_, had := c.m[userID]
 	delete(c.m, userID)
 	if had {

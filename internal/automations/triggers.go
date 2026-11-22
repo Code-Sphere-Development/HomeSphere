@@ -127,7 +127,14 @@ func (rt *ruleRT) onHealth(h healthInfo, at time.Time) {
 			PluginID: h.pluginID, Detail: h.detail, At: at}
 		switch {
 		case platformHealth(t.node):
-			if !rt.e.ownerReadsPlatform(rt.a) {
+			owner, known := rt.e.ownerPeek(rt.a.OwnerUserID)
+			if !known {
+				// Not cached (cleared by a role change or lost events):
+				// decided in the background, never dropped as a miss.
+				rt.fireIfPlatformOwner(info, h)
+				continue
+			}
+			if !owner.readsPlatform() {
 				rt.refuseHealth(t.idx, h, at)
 				continue
 			}
@@ -145,6 +152,24 @@ func (rt *ruleRT) onHealth(h healthInfo, at time.Time) {
 		}
 		rt.fire(info)
 	}
+}
+
+// fireIfPlatformOwner fires info in the background once the owner is
+// confirmed an enabled administrator (filling the cache); a confirmed
+// non-administrator or a failed lookup is refused (fail closed).
+func (rt *ruleRT) fireIfPlatformOwner(info TriggerInfo, h healthInfo) {
+	e := rt.e
+	e.bg.Add(1)
+	go func() {
+		defer e.bg.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), ownerTimeout)
+		defer cancel()
+		if o, err := e.ownerLookup(ctx, rt.a.OwnerUserID); err == nil && o.readsPlatform() {
+			rt.fire(info)
+			return
+		}
+		rt.refuseHealth(info.Index, h, info.At)
+	}()
 }
 
 // fireIfVisible fires info in the background once the owner's view right
