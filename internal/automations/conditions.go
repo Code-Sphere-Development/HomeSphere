@@ -102,8 +102,14 @@ func joinReason(a, b string) string {
 }
 
 func (r *runner) evalLeaf(ctx context.Context, n *Node) condResult {
-	geo := r.e.geo()
-	now := r.e.deps.Clock.Now().In(geo.Loc)
+	// Only time windows, weekdays and the sun need the location.
+	var geo Geo
+	now := r.e.deps.Clock.Now()
+	switch n.Type {
+	case "time_window", "weekday", "sun":
+		geo = r.e.geo()
+		now = now.In(geo.Loc)
+	}
 	switch n.Type {
 	case "state":
 		st, res, ok := r.readState(ctx, n.CapabilityID)

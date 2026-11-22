@@ -257,7 +257,7 @@ func New(cfg Config) (*App, error) {
 		Bus:      a.bus,
 		Helpers:  a.helpers,
 		Users:    policy.NewIdentityLookup(a.identity),
-		Geo:      automations.SettingsGeo(a.settings),
+		Geo:      geo,
 		WaterSensors: func(ctx context.Context) []string {
 			caps, err := a.devices.HealthSnapshot(ctx)
 			var out []string

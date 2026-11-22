@@ -329,6 +329,7 @@
       "automation_owner_missing": "Automation ohne gültigen Besitzer",
       "automation_events_dropped": "Automationen haben Ereignisse verpasst",
       "automation_failing": "Automation schlägt wiederholt fehl",
+      "automation_refused": "Automation wird wiederholt verweigert",
       "automation_no_location": "Sonnen-Auslöser ohne Standort",
       "notify_telegram_token_invalid": "Telegram-Bot-Token abgelehnt",
       "automation_sensor_uncovered": "Wassermelder ohne Automation",

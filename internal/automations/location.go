@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"smarthome/internal/settings"
@@ -54,11 +56,29 @@ func rangeValidator(lo, hi float64) settings.Validator {
 	}
 }
 
-// SettingsGeo reads the location from the settings on every call (they
-// are cached); unreadable or invalid values fall back to the system zone
-// and "not set".
+// SettingsGeo returns the location from the settings. The result is
+// cached (with the loaded time zone) until a location setting changes or
+// the settings are reloaded; unreadable or invalid values fall back to the
+// system zone and "not set".
 func SettingsGeo(s *settings.Service) func() Geo {
+	type entry struct {
+		ver uint64
+		geo Geo
+	}
+	var (
+		ver   atomic.Uint64
+		cache atomic.Pointer[entry]
+	)
+	s.OnChange(func(key string) {
+		if key == "" || strings.HasPrefix(key, "location.") {
+			ver.Add(1)
+		}
+	})
 	return func() Geo {
+		v := ver.Load()
+		if c := cache.Load(); c != nil && c.ver == v {
+			return c.geo
+		}
 		ctx := context.Background()
 		var g Geo
 		_ = s.GetJSON(ctx, SettingLatitude, &g.Lat)
@@ -69,6 +89,9 @@ func SettingsGeo(s *settings.Service) func() Geo {
 				g.Loc = loc
 			}
 		}
+		// Stamped with the version read before: a change meanwhile makes
+		// the entry stale at once.
+		cache.Store(&entry{ver: v, geo: g})
 		return g
 	}
 }

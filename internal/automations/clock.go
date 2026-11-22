@@ -110,13 +110,15 @@ func (s *scheduler) reschedule() {
 
 // schedule (re)starts the entry's timer for its next occurrence.
 func (e *schedEntry) schedule() {
-	now := e.s.clock.Now()
-	g := e.s.geo()
 	e.mu.Lock()
 	if e.stopped {
 		e.mu.Unlock()
 		return
 	}
+	// Read under e.mu, so a concurrent schedule cannot compute from an
+	// older time or location and win.
+	now := e.s.clock.Now()
+	g := e.s.geo()
 	if e.timer != nil {
 		e.timer.Stop()
 		e.timer = nil

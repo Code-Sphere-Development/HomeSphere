@@ -108,6 +108,7 @@ export const PLATFORM_HEALTH_KINDS = [
   'automation_broken_reference',
   'automation_flapping',
   'automation_failing',
+  'automation_refused',
   'automation_owner_missing',
   'automation_events_dropped',
   'automation_no_location',
