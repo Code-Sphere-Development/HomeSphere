@@ -26,26 +26,30 @@ test('every gap code of the core has a text in de and en', () => {
 });
 
 test('gapText fills in the detail; an unknown code shows itself', () => {
-  expect(gapText({ path: 'actions[0]', code: 'unknown_entity', severity: 'gap', detail: 'light.x' })).toContain('light.x');
-  expect(gapText({ path: 'a', code: 'brand_new', severity: 'gap', detail: 'x' })).toBe('brand_new: x');
+  expect(gapText({ path: 'actions[0]', code: 'unknown_entity', severity: 'omit', detail: 'light.x' })).toContain('light.x');
+  expect(gapText({ path: 'a', code: 'brand_new', severity: 'omit', detail: 'x' })).toBe('brand_new: x');
   setLocale('en');
-  expect(gapText({ path: 'a', code: 'no_actions', severity: 'gap' })).toBe(en.haimport.gap.no_actions);
+  expect(gapText({ path: 'a', code: 'no_actions', severity: 'omit' })).toBe(en.haimport.gap.no_actions);
 });
 
-test('splitGaps separates gaps from notes', () => {
+test('splitGaps separates loosened, omitted and notes', () => {
   const g = [
-    { path: 'a', code: 'template', severity: 'gap' as const },
-    { path: 'b', code: 'ha_start', severity: 'note' as const }
+    { path: 'a', code: 'template', severity: 'omit' as const },
+    { path: 'b', code: 'ha_start', severity: 'note' as const },
+    { path: 'c', code: 'incomplete_condition', severity: 'loosened' as const }
   ];
-  expect(splitGaps(g).gaps.map((x) => x.path)).toEqual(['a']);
-  expect(splitGaps(g).notes.map((x) => x.path)).toEqual(['b']);
+  const s = splitGaps(g);
+  expect(s.omitted.map((x) => x.path)).toEqual(['a']);
+  expect(s.notes.map((x) => x.path)).toEqual(['b']);
+  expect(s.loosened.map((x) => x.path)).toEqual(['c']);
 });
 
-test('canImport: not untranslatable and not yet imported', () => {
+test('canImport: not untranslatable, nothing loosened, not yet imported', () => {
   expect(canImport(item({}))).toBe(true);
   expect(canImport(item({ status: 'partial' }))).toBe(true);
   expect(canImport(item({ status: 'untranslatable' }))).toBe(false);
   expect(canImport(item({ imported_rule_id: 'r1' }))).toBe(false);
+  expect(canImport(item({ status: 'partial', gaps: [{ path: 'c', code: 'incomplete_condition', severity: 'loosened' }] }))).toBe(false);
 });
 
 test('sortItems: alias case-insensitive, then id', () => {

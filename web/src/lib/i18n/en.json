@@ -1873,7 +1873,7 @@
     "ha_active": "Still active – disable it in Home Assistant once the rule runs here",
     "ha_inactive": "Off",
     "ha_hint": "The platform switches nothing off in Home Assistant.",
-    "gap_count": "{n} gaps, {m} notes",
+    "gap_count": "{n} omitted, {l} loosened, {m} notes",
     "gap_none": "none",
     "show_gaps": "Details",
     "path": "Node {path}",
@@ -1913,7 +1913,16 @@
       "source_no_id": "Defined in Home Assistant without an ID (YAML), the configuration cannot be read.",
       "source_unavailable": "Home Assistant did not deliver a configuration.",
       "source_too_large": "The configuration is too large.",
-      "source_over_budget": "Not loaded because of the total size."
+      "source_over_budget": "Not loaded because of the total size.",
+      "cut_after_gap": "Cut off because a node before it that it depends on is missing (it would run too early or unguarded).",
+      "incomplete_condition": "The condition can only be translated in part and would make the rule looser: {detail}",
+      "too_many_entities": "Too many entities in one field ({detail}).",
+      "too_many_gaps": "Further gaps are not listed one by one."
+    },
+    "severity": {
+      "omit": "omitted",
+      "loosened": "loosened – cannot be imported",
+      "note": "note"
     }
   }
 }

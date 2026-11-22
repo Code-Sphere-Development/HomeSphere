@@ -34,13 +34,21 @@ const (
 	CodeNotifyTarget      = "notify_target"
 	CodeEventName         = "event_name" // event name taken from an HA device trigger
 	CodeApproximation     = "approximation"
+	CodeCutAfterGap       = "cut_after_gap"        // node cut because an earlier one it depends on was lost
+	CodeIncompleteCond    = "incomplete_condition" // a guard could not be translated completely
+	CodeTooManyEntities   = "too_many_entities"
+	CodeTooManyGaps       = "too_many_gaps"
 )
 
-// Severities of a gap: a "gap" is something that was left out or changed
-// (the rule is "partial"), a "note" something the administrator should know.
+// Severities of a gap. The invariant of the import: it may only omit
+// behaviour, never loosen it. "omit": something was left out (the rule is
+// "partial"). "loosened": the result would run in more cases or earlier than
+// the HA automation; such a translation is refused (untranslatable). "note":
+// something the administrator should know.
 const (
-	SeverityGap  = "gap"
-	SeverityNote = "note"
+	SeverityOmit     = "omit"     // a node or part was left out; behaviour is lost, never added
+	SeverityLoosened = "loosened" // the rule would be looser than in HA: not importable
+	SeverityNote     = "note"
 )
 
 // Translation limits (the HA configuration is untrusted input).
@@ -50,6 +58,8 @@ const (
 	maxVisits      = 2000
 	maxSeconds     = 7 * 24 * 3600
 	maxTextRunes   = 1000
+	maxEntities    = 50  // entities per field
+	maxGaps        = 200 // gaps per automation
 	maxTitleRunes  = 100
 )
 

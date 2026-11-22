@@ -144,7 +144,7 @@ func TestHAImportListSortedWithStatus(t *testing.T) {
 	status := func(id string) string { s, _ := byID[id]["status"].(string); return s }
 	for id, want := range map[string]string{"1700000000001": "translatable", "1700000000002": "translatable",
 		"1700000000003": "partial", "1700000000004": "translatable", "1700000000005": "partial",
-		"1700000000006": "untranslatable", "1700000000007": "partial", "": "untranslatable"} {
+		"1700000000006": "untranslatable", "1700000000007": "untranslatable", "": "untranslatable"} {
 		if got := status(id); got != want {
 			t.Errorf("status of %q = %q, want %q", id, got, want)
 		}
@@ -156,7 +156,7 @@ func TestHAImportListSortedWithStatus(t *testing.T) {
 	found := false
 	for _, g := range gaps {
 		m := g.(map[string]any)
-		found = found || (m["path"] == "actions[1]" && m["code"] == "unsupported_action" && m["severity"] == "gap")
+		found = found || (m["path"] == "actions[1]" && m["code"] == "unsupported_action" && m["severity"] == "omit")
 	}
 	if !found {
 		t.Errorf("gaps of automation 3: %v", gaps)
@@ -166,6 +166,13 @@ func TestHAImportListSortedWithStatus(t *testing.T) {
 	}
 	if byID["1700000000007"]["ha_enabled"] != false || byID["1700000000001"]["ha_enabled"] != true {
 		t.Error("ha_enabled")
+	}
+	loosened := false
+	for _, g := range byID["1700000000007"]["gaps"].([]any) {
+		loosened = loosened || g.(map[string]any)["severity"] == "loosened"
+	}
+	if !loosened {
+		t.Error("automation 7 has no loosened gap")
 	}
 	// The lock of automation 7 is never commanded.
 	hasSecurity := false
@@ -222,6 +229,10 @@ func TestHAImportCreatesDisabledRule(t *testing.T) {
 	// Untranslatable, unknown and malformed ids.
 	if r := admin.do("POST", haImportPath+"/1700000000006", nil); r.status != http.StatusUnprocessableEntity || r.errCode() != "ha_untranslatable" {
 		t.Fatalf("untranslatable: %d %s", r.status, r.raw)
+	}
+	// A translation that would loosen the rule (loosened gap) is refused too.
+	if r := admin.do("POST", haImportPath+"/1700000000007", nil); r.status != http.StatusUnprocessableEntity || r.errCode() != "ha_untranslatable" {
+		t.Fatalf("loosened: %d %s", r.status, r.raw)
 	}
 	if r := admin.do("POST", haImportPath+"/nope", nil); r.status != http.StatusNotFound {
 		t.Fatalf("unknown: %d %s", r.status, r.raw)

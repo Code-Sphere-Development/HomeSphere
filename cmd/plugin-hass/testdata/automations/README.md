@@ -17,6 +17,6 @@ The file name is the automation id (the `id` field of the configuration).
 | 1700000000002 | motion light with wait_for_trigger and delay | translatable (notes) |
 | 1700000000003 | button double press (device trigger), `repeat` action | partial |
 | 1700000000004 | sun based cover, weekdays | translatable |
-| 1700000000005 | notify on water leak, `wait_template`, red light | partial |
+| 1700000000005 | notify on water leak, `wait_template`, red light | partial (the rest after the wait is cut) |
 | 1700000000006 | no actions, only toggled by others | untranslatable, suggest a mode |
-| 1700000000007 | legacy keys (`platform`, `service`), HA start, lock | partial |
+| 1700000000007 | legacy keys (`platform`, `service`), HA start, lock; template inside an `or` | untranslatable (the template would loosen the condition) |

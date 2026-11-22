@@ -1423,3 +1423,29 @@ func TestPlatformHealthRefusedAfterOwnerDemoted(t *testing.T) {
 		}
 	}
 }
+
+// The guard the HA import generates for a condition step ("if not C then
+// stop", the negation true while C is undetermined) stops the run when C
+// cannot be decided, like HA, where such a run fails.
+func TestImportedConditionStepStopsWhenUndetermined(t *testing.T) {
+	f := newEngineFixture(t)
+	guard := `{"type":"if","condition":{"type":"not","on_undetermined":true,"items":[{"type":"state","capability_id":"$sensor","to":"on"}]},"then":[{"type":"stop"}]}`
+	a := f.rule(t, RunQueued, false, pressTrigger, "", guard+","+fanOn)
+
+	f.reportAvail(t, "sensor", devices.AvailUnavailable, "")
+	f.press(t, "press")
+	f.waitTraces(t, a.ID, 1)
+	wantCalls(t, f.sim.taken()) // undetermined: stopped, no command
+
+	f.report(t, "sensor", `{"on":false}`)
+	f.press(t, "press")
+	f.waitTraces(t, a.ID, 2)
+	wantCalls(t, f.sim.taken()) // false: stopped
+
+	f.report(t, "sensor", `{"on":true}`)
+	f.press(t, "press")
+	f.waitTraces(t, a.ID, 3)
+	if got := f.sim.taken(); len(got) != 1 { // true: goes on
+		t.Fatalf("commands %v", got)
+	}
+}
