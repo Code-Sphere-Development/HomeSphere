@@ -243,7 +243,7 @@ func TestEnterRejectsForeignPlatformSession(t *testing.T) {
 	}
 }
 
-func TestUnsafeNextFallsBackToRoot(t *testing.T) {
+func TestUnSafeNextFallsBackToRoot(t *testing.T) {
 	e := newProxyEnv(t, nil, nil)
 	for _, next := range []string{"//evil", "/\\evil", "http://x", "", "evil", "/\t/evil", "/\n/evil", "/%2F/evil"} {
 		tk := e.auth.IssueTicket("app1", "plat", "u1")

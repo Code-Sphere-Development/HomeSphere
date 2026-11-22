@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"net/netip"
@@ -8,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 )
+
+// ErrNoOrigin: no origin can be computed for the app and request.
+var ErrNoOrigin = errors.New("apps: no origin")
 
 // requestLabelRe is a DNS label of a request's Host. It is laxer than
 // hostLabelRe (underscores, as in some container names) but admits
@@ -139,13 +143,37 @@ func (m *Manager) FrameOrigins(r *http.Request) []string {
 		}
 	}
 	if len(snap.hostnames) > 0 {
-		scheme := "https"
-		if strings.HasPrefix(m.configuredPlatform(r), "http://") {
-			scheme = "http"
-		}
+		scheme := m.hostnameScheme(r)
 		for _, h := range snap.hostnames {
 			out = append(out, formatOrigin(scheme, h, 0))
 		}
 	}
 	return out
+}
+
+// hostnameScheme is the scheme of hostname app origins: https unless
+// apps.platform_url is http.
+func (m *Manager) hostnameScheme(r *http.Request) string {
+	if strings.HasPrefix(m.configuredPlatform(r), "http://") {
+		return "http"
+	}
+	return "https"
+}
+
+// AppOrigin is the origin (scheme://host[:port]) of app a as reached from
+// the browser that sent r; it is the element of FrameOrigins(r) for a.
+// ErrNoOrigin when it cannot be computed: an invalid Host for a port app,
+// a hostname app without apps.platform_url.
+func (m *Manager) AppOrigin(a App, r *http.Request) (string, error) {
+	if a.Hostname != "" {
+		if m.configuredPlatform(r) == "" {
+			return "", ErrNoOrigin
+		}
+		return formatOrigin(m.hostnameScheme(r), strings.ToLower(a.Hostname), 0), nil
+	}
+	host, ok := requestHostname(r.Host)
+	if !ok || a.Port == 0 {
+		return "", ErrNoOrigin
+	}
+	return formatOrigin(schemeOf(m.opts.IsHTTPS(r)), host, a.Port), nil
 }

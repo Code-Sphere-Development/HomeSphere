@@ -218,7 +218,7 @@ func (h *appHandler) enter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	next := safeNext(q.Get("next"))
+	next := SafeNext(q.Get("next"))
 	presented := ""
 	switch sc := r.CookiesNamed(platformSession); {
 	case len(sc) == 1:
@@ -274,10 +274,10 @@ func (h *appHandler) clearCookie(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// safeNext returns next if it is a local path: starting with "/" but not
+// SafeNext returns next if it is a local path: starting with "/" but not
 // with "//" or "/\", and free of control characters (browsers drop tabs
 // and newlines, which would turn "/\t/x" into "//x"). Otherwise "/".
-func safeNext(next string) string {
+func SafeNext(next string) string {
 	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, `/\`) {
 		return "/"
 	}

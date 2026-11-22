@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strconv"
@@ -26,6 +27,10 @@ var (
 	// ErrInstalled: an installed app is removed by the supervisor only.
 	ErrInstalled = errors.New("apps: installed app")
 )
+
+// invalid is ErrInvalid naming the offending request field; the API shows
+// the text after "apps: invalid: " to the admin.
+func invalid(field string) error { return fmt.Errorf("%w: %s", ErrInvalid, field) }
 
 // Kinds of apps and ways to open them.
 const (
@@ -213,11 +218,11 @@ func uniqueSlug(ctx context.Context, tx *sql.Tx, base string) (string, error) {
 // checkHostname validates h (lower-case) including the platform host rule.
 func (s *Store) checkHostname(ctx context.Context, h string) error {
 	if err := validHostname(h); err != nil {
-		return ErrInvalid
+		return invalid("hostname")
 	}
 	ph := hostOf(s.platformHost(ctx))
 	if ph == "" || h == ph {
-		return ErrInvalid // hostname mode needs the platform address; never the platform itself
+		return invalid("hostname") // hostname mode needs the platform address; never the platform itself
 	}
 	return nil
 }
@@ -283,24 +288,32 @@ func (s *Store) Create(ctx context.Context, n NewApp) (App, error) {
 	}
 	n.Name = strings.TrimSpace(n.Name)
 	n.Hostname = strings.ToLower(strings.TrimSpace(n.Hostname))
-	if !validText(n.Name, maxNameLen) || !validText(n.Icon, maxIconLen) || !validOpenMode(n.OpenMode) ||
-		validUpstreamURL(n.UpstreamURL) != nil || (n.Port != 0 && n.Hostname != "") {
-		return App{}, ErrInvalid
+	switch {
+	case !validText(n.Name, maxNameLen):
+		return App{}, invalid("name")
+	case !validText(n.Icon, maxIconLen):
+		return App{}, invalid("icon")
+	case !validOpenMode(n.OpenMode):
+		return App{}, invalid("open_mode")
+	case validUpstreamURL(n.UpstreamURL) != nil:
+		return App{}, invalid("upstream_url")
+	case n.Port != 0 && n.Hostname != "":
+		return App{}, invalid("port")
 	}
 	switch n.Kind {
 	case KindExternal:
 		if n.CatalogID != "" {
-			return App{}, ErrInvalid
+			return App{}, invalid("catalog_id")
 		}
 	case KindInstalled:
 		if n.CatalogID == "" {
-			return App{}, ErrInvalid
+			return App{}, invalid("catalog_id")
 		}
 	default:
-		return App{}, ErrInvalid
+		return App{}, invalid("kind")
 	}
 	if n.Port != 0 && !s.ports.Contains(n.Port) {
-		return App{}, ErrInvalid
+		return App{}, invalid("port")
 	}
 	if n.Hostname != "" {
 		if err := s.checkHostname(ctx, n.Hostname); err != nil {
@@ -352,10 +365,15 @@ func (s *Store) Create(ctx context.Context, n NewApp) (App, error) {
 // ErrConflict as for Create; the result must have exactly one of port and
 // hostname.
 func (s *Store) Update(ctx context.Context, id string, p Patch) (App, error) {
-	if (p.Name != nil && !validText(*p.Name, maxNameLen)) || (p.Icon != nil && !validText(*p.Icon, maxIconLen)) ||
-		(p.OpenMode != nil && !validOpenMode(*p.OpenMode)) ||
-		(p.UpstreamURL != nil && validUpstreamURL(*p.UpstreamURL) != nil) {
-		return App{}, ErrInvalid
+	switch {
+	case p.Name != nil && !validText(*p.Name, maxNameLen):
+		return App{}, invalid("name")
+	case p.Icon != nil && !validText(*p.Icon, maxIconLen):
+		return App{}, invalid("icon")
+	case p.OpenMode != nil && !validOpenMode(*p.OpenMode):
+		return App{}, invalid("open_mode")
+	case p.UpstreamURL != nil && validUpstreamURL(*p.UpstreamURL) != nil:
+		return App{}, invalid("upstream_url")
 	}
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
 		a, err := s.one(ctx, tx, `id = ?`, id)
@@ -385,11 +403,11 @@ func (s *Store) Update(ctx context.Context, id string, p Patch) (App, error) {
 			a.Hostname = strings.ToLower(strings.TrimSpace(*p.Hostname))
 		}
 		if (a.Port != 0) == (a.Hostname != "") {
-			return ErrInvalid // exactly one of port and hostname
+			return invalid("port") // exactly one of port and hostname
 		}
 		if a.Port != 0 && a.Port != oldPort {
 			if !s.ports.Contains(a.Port) {
-				return ErrInvalid
+				return invalid("port")
 			}
 			if taken, err := portTaken(ctx, tx, a.Port, id); err != nil {
 				return err
@@ -468,7 +486,7 @@ func (s *Store) SetOrder(ctx context.Context, ids []string) error {
 		slices.Sort(want)
 		slices.Sort(have)
 		if !slices.Equal(want, have) { // also catches duplicates
-			return ErrInvalid
+			return invalid("ids")
 		}
 		now := store.FormatTime(s.now())
 		for i, id := range ids {

@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -269,5 +272,313 @@ func TestAppSessions(t *testing.T) {
 	}
 	if _, ok := checker.Subject(ctx, token); ok {
 		t.Fatal("disabled user accepted")
+	}
+}
+
+const (
+	appsPath      = "/api/v1/apps"
+	adminAppsPath = "/api/v1/admin/apps"
+)
+
+// newApp creates an external app as an admin and returns its ID.
+func newApp(t *testing.T, admin *browser, name string, extra map[string]any) string {
+	t.Helper()
+	body := map[string]any{"name": name, "upstream_url": "http://127.0.0.1:9"}
+	for k, v := range extra {
+		body[k] = v
+	}
+	r := admin.do("POST", adminAppsPath, body)
+	if r.status != 201 {
+		t.Fatalf("create %q: %d %s", name, r.status, r.raw)
+	}
+	return r.body["id"].(string)
+}
+
+func allowApp(t *testing.T, admin *browser, appID string, userIDs ...string) {
+	t.Helper()
+	var list []map[string]any
+	for _, u := range userIDs {
+		list = append(list, map[string]any{"user_id": u, "allowed": true})
+	}
+	if r := admin.do("PUT", adminAppsPath+"/"+appID+"/access", list); r.status != 200 {
+		t.Fatalf("access: %d %s", r.status, r.raw)
+	}
+}
+
+func TestListAppsFiltersByAccess(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	anna, annaID := e.signedIn("anna", false)
+	bob, bobID := e.signedIn("bob", false)
+	a := newApp(t, admin, "Alpha", nil)
+	newApp(t, admin, "Beta", nil)
+	allowApp(t, admin, a, annaID, bobID)
+
+	r := admin.do("GET", appsPath, nil)
+	if got := listOf(r, "apps"); r.status != 200 || len(got) != 2 {
+		t.Fatalf("admin: %d %s", r.status, r.raw)
+	}
+	r = anna.do("GET", appsPath, nil)
+	got := listOf(r, "apps")
+	if len(got) != 1 || got[0]["id"] != a || got[0]["name"] != "Alpha" || got[0]["open_mode"] != "frame" {
+		t.Fatalf("anna: %d %s", r.status, r.raw)
+	}
+	keys := map[string]bool{}
+	for k := range got[0] {
+		keys[k] = true
+	}
+	for _, k := range []string{"id", "slug", "name", "icon", "open_mode", "status"} {
+		delete(keys, k)
+	}
+	if len(keys) != 0 || got[0]["slug"] != "alpha" || got[0]["status"] == "" {
+		t.Fatalf("fields: %s", r.raw)
+	}
+
+	// A disabled user sees none (the session is gone or the list empty).
+	u, err := e.ids.GetUser(context.Background(), bobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Disabled = true
+	if err := e.ids.UpdateUser(context.Background(), u); err != nil {
+		t.Fatal(err)
+	}
+	if r := bob.do("GET", appsPath, nil); len(listOf(r, "apps")) != 0 {
+		t.Fatalf("disabled: %d %s", r.status, r.raw)
+	}
+}
+
+func TestLaunchWithoutRight404(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	anna, _ := e.signedIn("anna", false)
+	id := newApp(t, admin, "Alpha", nil)
+	hidden := anna.do("POST", appsPath+"/"+id+"/launch", map[string]string{})
+	missing := anna.do("POST", appsPath+"/gibt-es-nicht/launch", map[string]string{})
+	if hidden.status != 404 || missing.status != 404 || string(hidden.raw) != string(missing.raw) {
+		t.Fatalf("no existence leak: %d %s vs %d %s", hidden.status, hidden.raw, missing.status, missing.raw)
+	}
+}
+
+func TestLaunchReturnsTicketURL(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	id := newApp(t, admin, "Alpha", map[string]any{"port": 8123})
+	r := admin.do("POST", appsPath+"/"+id+"/launch", map[string]string{"next": "/a b?x=1&y=2"})
+	if r.status != 200 {
+		t.Fatalf("launch: %d %s", r.status, r.raw)
+	}
+	raw, _ := r.body["url"].(string)
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, _, _ := net.SplitHostPort(strings.TrimPrefix(e.srv.URL, "http://"))
+	if u.Scheme != "http" || u.Host != net.JoinHostPort(host, "8123") || u.Path != "/__smarthome/enter" {
+		t.Fatalf("url: %s", raw)
+	}
+	if u.Query().Get("next") != "/a b?x=1&y=2" || u.Query().Get("ticket") == "" {
+		t.Fatalf("query: %s", raw)
+	}
+	// The launch origin is one the core page may frame.
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Host = strings.TrimPrefix(e.srv.URL, "http://")
+	a, err := e.appSvc.Store.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, err := e.appSvc.Manager.AppOrigin(a, req)
+	if err != nil || !strings.HasPrefix(raw, origin+"/") || !slices.Contains(e.appSvc.Manager.FrameOrigins(req), origin) {
+		t.Fatalf("origin %q (%v) not in %v", origin, err, e.appSvc.Manager.FrameOrigins(req))
+	}
+	// An unsafe next falls back to "/".
+	r = admin.do("POST", appsPath+"/"+id+"/launch", map[string]string{"next": "//evil.example"})
+	u, _ = url.Parse(r.body["url"].(string))
+	if r.status != 200 || u.Query().Get("next") != "/" {
+		t.Fatalf("unsafe next: %d %s", r.status, r.raw)
+	}
+	// No body at all is fine too.
+	if r := admin.do("POST", appsPath+"/"+id+"/launch", nil); r.status != 200 {
+		t.Fatalf("no body: %d %s", r.status, r.raw)
+	}
+}
+
+func TestLaunchHostnameModeOrigin(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	if err := e.settings.Set(context.Background(), apps.SettingPlatformURL, "https://home.example.org"); err != nil {
+		t.Fatal(err)
+	}
+	id := newApp(t, admin, "Alpha", map[string]any{"hostname": "alpha.example.org"})
+	r := admin.do("POST", appsPath+"/"+id+"/launch", map[string]string{})
+	if raw, _ := r.body["url"].(string); r.status != 200 || !strings.HasPrefix(raw, "https://alpha.example.org/__smarthome/enter?ticket=") {
+		t.Fatalf("launch: %d %s", r.status, r.raw)
+	}
+}
+
+func TestLaunchRequiresCookieSession(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	u := e.user("anna", pw, false)
+	id := newApp(t, admin, "Alpha", nil)
+	allowApp(t, admin, id, u.ID)
+	token, _, err := e.ids.CreateToken(context.Background(), u.ID, "Skript", json.RawMessage(`{}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := e.browser()
+	api.origin = ""
+	if r := api.do("POST", appsPath+"/"+id+"/launch", map[string]string{}, "Authorization", "Bearer "+token); r.status != 403 {
+		t.Fatalf("token launch: %d %s", r.status, r.raw)
+	}
+	if r := e.browser().do("POST", appsPath+"/"+id+"/launch", map[string]string{}); r.status != 401 {
+		t.Fatalf("anonymous launch: %d %s", r.status, r.raw)
+	}
+}
+
+func TestAdminAppsNonAdmin403(t *testing.T) {
+	e := newEnv(t)
+	anna, _ := e.signedIn("anna", false)
+	for _, c := range []struct{ method, path string }{
+		{"GET", adminAppsPath}, {"POST", adminAppsPath}, {"GET", adminAppsPath + "/x"}, {"PATCH", adminAppsPath + "/x"},
+		{"DELETE", adminAppsPath + "/x"}, {"GET", adminAppsPath + "/x/access"}, {"PUT", adminAppsPath + "/x/access"},
+		{"PUT", adminAppsPath + "/order"},
+	} {
+		if r := anna.do(c.method, c.path, map[string]any{}); r.status != 403 {
+			t.Fatalf("%s %s: %d %s", c.method, c.path, r.status, r.raw)
+		}
+	}
+}
+
+func TestAdminCreateValidation(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	for field, body := range map[string]map[string]any{
+		"name":         {"name": "", "upstream_url": "http://h"},
+		"upstream_url": {"name": "x", "upstream_url": "ftp://h"},
+		"open_mode":    {"name": "x", "upstream_url": "http://h", "open_mode": "popup"},
+		"port":         {"name": "x", "upstream_url": "http://h", "port": 22},
+		"hostname":     {"name": "x", "upstream_url": "http://h", "hostname": "no.platform.url"},
+	} {
+		r := admin.do("POST", adminAppsPath, body)
+		msg, _ := r.body["error"].(map[string]any)["message"].(string)
+		if r.status != 400 || r.errCode() != "invalid_input" || !strings.Contains(msg, field) {
+			t.Fatalf("%s: %d %s", field, r.status, r.raw)
+		}
+	}
+	if r := admin.do("POST", adminAppsPath, map[string]any{"name": "x", "upstream_url": "http://h", "kind": "installed"}); r.status != 400 {
+		t.Fatalf("unknown field kind: %d %s", r.status, r.raw)
+	}
+	// Defaults and the admin shape.
+	r := admin.do("POST", adminAppsPath, map[string]any{"name": "Grafana", "upstream_url": "http://127.0.0.1:3000"})
+	if r.status != 201 || r.body["slug"] != "grafana" || r.body["kind"] != "external" || r.body["open_mode"] != "frame" ||
+		r.body["port"] != float64(8100) || r.body["origin"] == "" || r.body["port_busy"] != false || r.body["status"] == "" {
+		t.Fatalf("created: %d %s", r.status, r.raw)
+	}
+	id := r.body["id"].(string)
+	if r := admin.do("PATCH", adminAppsPath+"/"+id, map[string]any{"upstream_url": "nope"}); r.status != 400 ||
+		!strings.Contains(string(r.raw), "upstream_url") {
+		t.Fatalf("patch invalid: %d %s", r.status, r.raw)
+	}
+	r = admin.do("PATCH", adminAppsPath+"/"+id, map[string]any{"name": "Grafana 2", "open_mode": "tab"})
+	if r.status != 200 || r.body["name"] != "Grafana 2" || r.body["open_mode"] != "tab" {
+		t.Fatalf("patch: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("GET", adminAppsPath+"/"+id, nil); r.status != 200 || r.body["id"] != id {
+		t.Fatalf("get: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("GET", adminAppsPath+"/nope", nil); r.status != 404 {
+		t.Fatalf("get unknown: %d", r.status)
+	}
+	if r := admin.do("GET", adminAppsPath, nil); r.status != 200 || len(listOf(r, "apps")) != 1 {
+		t.Fatalf("list: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("DELETE", adminAppsPath+"/"+id, nil); r.status != 204 {
+		t.Fatalf("delete: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("DELETE", adminAppsPath+"/"+id, nil); r.status != 404 {
+		t.Fatalf("delete again: %d", r.status)
+	}
+}
+
+func TestAdminConflict409(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	newApp(t, admin, "Alpha", map[string]any{"port": 8150})
+	r := admin.do("POST", adminAppsPath, map[string]any{"name": "Beta", "upstream_url": "http://h", "port": 8150})
+	if r.status != 409 || r.errCode() != "conflict" {
+		t.Fatalf("duplicate port: %d %s", r.status, r.raw)
+	}
+}
+
+func TestDeleteInstalled409(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	a, err := e.appSvc.Store.Create(context.Background(), apps.NewApp{Name: "HA", UpstreamURL: "http://h", Kind: apps.KindInstalled, CatalogID: "ha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := admin.do("DELETE", adminAppsPath+"/"+a.ID, nil)
+	if r.status != 409 || r.errCode() != "app_installed" {
+		t.Fatalf("delete installed: %d %s", r.status, r.raw)
+	}
+	if _, err := e.appSvc.Store.Get(context.Background(), a.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOrder(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	a := newApp(t, admin, "Alpha", nil)
+	b := newApp(t, admin, "Beta", nil)
+	if r := admin.do("PUT", adminAppsPath+"/order", map[string]any{"ids": []string{a}}); r.status != 400 {
+		t.Fatalf("partial order: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PUT", adminAppsPath+"/order", map[string]any{"ids": []string{b, a}}); r.status != 204 {
+		t.Fatalf("order: %d %s", r.status, r.raw)
+	}
+	var ids []string
+	for _, it := range listOf(admin.do("GET", adminAppsPath, nil), "apps") {
+		ids = append(ids, it["id"].(string))
+	}
+	if !slices.Equal(ids, []string{b, a}) {
+		t.Fatalf("order after: %v", ids)
+	}
+	var ids2 []string
+	for _, it := range listOf(admin.do("GET", appsPath, nil), "apps") {
+		ids2 = append(ids2, it["id"].(string))
+	}
+	if !slices.Equal(ids2, []string{b, a}) || !e.hasAudit("app.order", "") {
+		t.Fatalf("user list order: %v", ids2)
+	}
+}
+
+func TestAccessPutAudited(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	_, annaID := e.signedIn("anna", false)
+	id := newApp(t, admin, "Alpha", nil)
+	allowApp(t, admin, id, annaID)
+	r := admin.do("GET", adminAppsPath+"/"+id+"/access", nil)
+	acc := listOf(r, "access")
+	if r.status != 200 || len(acc) != 1 || acc[0]["user_id"] != annaID || acc[0]["allowed"] != true {
+		t.Fatalf("get access: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PUT", adminAppsPath+"/"+id+"/access", []map[string]any{{"user_id": "nope", "allowed": true}}); r.status != 400 {
+		t.Fatalf("unknown user: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PUT", adminAppsPath+"/nope/access", []map[string]any{}); r.status != 404 {
+		t.Fatalf("unknown app: %d %s", r.status, r.raw)
+	}
+	for _, act := range []string{"app.create", "app.access"} {
+		if !e.hasAudit(act, "") {
+			t.Fatalf("audit %s missing", act)
+		}
+	}
+	for _, en := range e.auditEntries() {
+		if en.Action == "app.access" && (en.TargetKind != "app" || en.TargetID != id) {
+			t.Fatalf("audit target: %+v", en)
+		}
 	}
 }
