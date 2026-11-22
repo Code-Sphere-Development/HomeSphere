@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"sync"
@@ -117,7 +118,15 @@ func (a *Auth) IssueTicket(appID, sessionToken, userID string) string {
 
 // Redeem exchanges a ticket for an app session. A ticket works once, only
 // for the app it was issued for and only until it expires.
-func (a *Auth) Redeem(appID, tk string) (string, bool) {
+//
+// presentedSession is the platform session cookie the redeeming browser
+// sent, if any. When it is non-empty it must be the session the ticket was
+// issued for. A ticket leaked from a URL can then only be redeemed in a
+// browser without a platform session or in the issuing user's own browser.
+// An empty value is accepted because in hostname mode the platform cookie
+// never reaches the app host. Either way the first Check revalidates the
+// session and the right.
+func (a *Auth) Redeem(appID, tk, presentedSession string) (string, bool) {
 	now := a.clock()
 	key := hashToken(tk)
 	a.mu.Lock()
@@ -128,6 +137,9 @@ func (a *Auth) Redeem(appID, tk string) (string, bool) {
 	}
 	delete(a.tickets, key) // single use, even when the checks below fail
 	if t.appID != appID || !now.Before(t.expires) {
+		return "", false
+	}
+	if presentedSession != "" && subtle.ConstantTimeCompare([]byte(presentedSession), []byte(t.sessionToken)) != 1 {
 		return "", false
 	}
 	sess := randomToken()

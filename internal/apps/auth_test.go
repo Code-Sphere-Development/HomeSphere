@@ -54,7 +54,7 @@ func newAuthEnv() *authEnv {
 func (e *authEnv) session(t *testing.T) string {
 	t.Helper()
 	tk := e.a.IssueTicket("app1", "plat", "u1")
-	sess, ok := e.a.Redeem("app1", tk)
+	sess, ok := e.a.Redeem("app1", tk, "")
 	if !ok || sess == "" {
 		t.Fatal("redeem failed")
 	}
@@ -64,10 +64,10 @@ func (e *authEnv) session(t *testing.T) string {
 func TestTicketSingleUse(t *testing.T) {
 	e := newAuthEnv()
 	tk := e.a.IssueTicket("app1", "plat", "u1")
-	if _, ok := e.a.Redeem("app1", tk); !ok {
+	if _, ok := e.a.Redeem("app1", tk, ""); !ok {
 		t.Fatal("first redeem should succeed")
 	}
-	if _, ok := e.a.Redeem("app1", tk); ok {
+	if _, ok := e.a.Redeem("app1", tk, ""); ok {
 		t.Fatal("second redeem should fail")
 	}
 }
@@ -76,7 +76,7 @@ func TestTicketExpires(t *testing.T) {
 	e := newAuthEnv()
 	tk := e.a.IssueTicket("app1", "plat", "u1")
 	e.now = e.now.Add(61 * time.Second)
-	if _, ok := e.a.Redeem("app1", tk); ok {
+	if _, ok := e.a.Redeem("app1", tk, ""); ok {
 		t.Fatal("expired ticket must fail")
 	}
 }
@@ -84,7 +84,7 @@ func TestTicketExpires(t *testing.T) {
 func TestTicketBoundToApp(t *testing.T) {
 	e := newAuthEnv()
 	tk := e.a.IssueTicket("app1", "plat", "u1")
-	if _, ok := e.a.Redeem("app2", tk); ok {
+	if _, ok := e.a.Redeem("app2", tk, ""); ok {
 		t.Fatal("ticket for another app must fail")
 	}
 }
@@ -185,11 +185,31 @@ func TestAuthConcurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			tk := e.a.IssueTicket("app1", "plat", "u1")
-			if s, ok := e.a.Redeem("app1", tk); ok {
+			if s, ok := e.a.Redeem("app1", tk, ""); ok {
 				e.a.Check(context.Background(), "app1", s)
 				e.a.Revoke(s)
 			}
 		}()
 	}
 	wg.Wait()
+}
+
+// TestRedeemRejectsForeignPlatformSession: a ticket redeemed in a browser
+// that presents a different platform session fails and is still consumed;
+// the issuing session and an absent platform cookie are accepted.
+func TestRedeemRejectsForeignPlatformSession(t *testing.T) {
+	e := newAuthEnv()
+	tk := e.a.IssueTicket("app1", "plat", "u1")
+	if _, ok := e.a.Redeem("app1", tk, "other"); ok {
+		t.Fatal("foreign platform session must fail")
+	}
+	if _, ok := e.a.Redeem("app1", tk, "plat"); ok {
+		t.Fatal("ticket must be consumed by the failed redemption")
+	}
+	if _, ok := e.a.Redeem("app1", e.a.IssueTicket("app1", "plat", "u1"), "plat"); !ok {
+		t.Fatal("issuing platform session must succeed")
+	}
+	if _, ok := e.a.Redeem("app1", e.a.IssueTicket("app1", "plat", "u1"), ""); !ok {
+		t.Fatal("no platform cookie (hostname mode) must succeed")
+	}
 }
