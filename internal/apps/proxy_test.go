@@ -481,9 +481,8 @@ func TestCookieConflictOnAppOrigin(t *testing.T) {
 // its side of the connection ends.
 func wsEcho(ended chan<- struct{}) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// The upstream sees its own Host but the browser's Origin, as any
-		// app behind a reverse proxy does; the proxy checks the Origin.
-		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		// Default Accept compares Origin with Host, like Uptime Kuma does.
+		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
 		}
@@ -687,5 +686,52 @@ func TestIsHTTPSOption(t *testing.T) {
 	}
 	if resp := e.do(http.MethodPost, "/x", "Cookie", "sh_app_app1="+e.session(), "Origin", e.srv.URL); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("http Origin accepted on https origin: %d", resp.StatusCode)
+	}
+}
+
+// TestOriginRewrittenToUpstream: a same-origin Origin and Referer reach the
+// upstream as its own origin, so upstreams that compare Origin with Host
+// (default websocket.Accept, Uptime Kuma) accept proxied requests.
+func TestOriginRewrittenToUpstream(t *testing.T) {
+	e := newProxyEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") != "" {
+			wsEcho(nil)(w, r)
+		}
+	}, func(e *proxyEnv, _ *ProxyOptions) { e.app.UpstreamURL = e.up.URL + "/sub" })
+
+	// POST from the app's own page.
+	resp := e.do(http.MethodPost, "/api", "Cookie", "sh_app_app1="+e.session(), "Origin", e.srv.URL, "Referer", e.srv.URL+"/page?x=1")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	_, r := e.seen.get()
+	if r.Header.Get("Origin") != e.up.URL || r.Header.Get("Referer") != e.up.URL+"/page?x=1" {
+		t.Fatalf("upstream Origin %q Referer %q", r.Header.Get("Origin"), r.Header.Get("Referer"))
+	}
+
+	// No Origin stays without; a foreign Referer and a look-alike stay as they are.
+	e.authed("/", "Referer", "https://example.org/")
+	if _, r := e.seen.get(); len(r.Header.Values("Origin")) != 0 || r.Header.Get("Referer") != "https://example.org/" {
+		t.Fatalf("upstream Origin %q Referer %q", r.Header.Values("Origin"), r.Header.Get("Referer"))
+	}
+	e.authed("/", "Referer", e.srv.URL+"0/x")
+	if _, r := e.seen.get(); r.Header.Get("Referer") != e.srv.URL+"0/x" {
+		t.Fatalf("look-alike Referer rewritten: %q", r.Header.Get("Referer"))
+	}
+
+	// WebSocket from the app's own page passes the upstream's Origin check.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h := http.Header{"Cookie": {"sh_app_app1=" + e.session()}, "Origin": {e.srv.URL}}
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: h})
+	if err != nil {
+		t.Fatalf("same-origin upgrade refused by upstream: %v", err)
+	}
+	defer c.CloseNow()
+	if err := echo(t, c, "kuma"); err != nil {
+		t.Fatal(err)
+	}
+	if _, r := e.seen.get(); r.Header.Get("Origin") != e.up.URL {
+		t.Fatalf("upgrade Origin %q", r.Header.Get("Origin"))
 	}
 }
