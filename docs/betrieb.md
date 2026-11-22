@@ -359,8 +359,8 @@ Plattform-Cookies (`sh_…`) nie. Zwei Arten: **eingebunden** (die App läuft an
 
 ### Einbinden: Port oder Hostname
 
-Verwaltung → Apps → Hinzufügen, dort die Adresse der App (`http(s)://host[:port][/pfad]`, ohne Zugangsdaten) und die
-Zugangsart:
+Verwaltung → Apps → „Hinzufügen“, dort die „Upstream-Adresse“ der App (`http(s)://host[:port][/pfad]`, ohne Zugangsdaten)
+und die „Zugangsart“ („Port“ oder „Hostname“):
 
 - **Port** (einfach): Die App erscheint unter dem Namen der Plattform auf einem eigenen Port aus dem Bereich
   `SMARTHOME_APP_PORTS` (Standard `8100-8199`, Umgebungsvariable des Kerns, siehe `compose.yaml`). Der Kern nutzt das
@@ -398,7 +398,8 @@ Kern `X-Forwarded-Proto` nicht und die Cookies der App bekommen kein `Secure`.
 
 ### `apps.platform_url`
 
-Die öffentliche Adresse der Plattform (z. B. `https://home.example.org`), Verwaltung → Einstellungen. **Nur für den
+Die öffentliche Adresse der Plattform (z. B. `https://home.example.org`), Verwaltung → Einstellungen → Gruppe „Apps“, Feld
+„Öffentliche Adresse der Plattform“. **Nur für den
 Hostname-Modus nötig, dort aber Pflicht**: Ohne sie lehnt die API Hostnamen ab. Die Apps leiten Benutzer ohne gültige
 App-Sitzung dorthin zurück, und der Hostname einer App darf nicht der der Plattform sein. Im Port-Modus wird die Adresse aus
 der Anfrage abgeleitet.
@@ -430,7 +431,8 @@ Wer den Supervisor-Dienst kontrolliert, kontrolliert Docker (wie bei jedem Zugri
 deshalb als root, aber mit `cap_drop: ALL` (nur `CHOWN`), `read_only`, `no-new-privileges` und ohne Host-Netzwerk.
 
 **Ohne Docker** (Betrieb per systemd, oder den Dienst `supervisor` aus der `compose.yaml` entfernt) funktionieren nur
-eingebundene Apps; die Oberfläche zeigt bei „Installieren“ „nicht verfügbar“. Der Installer schreibt den Dienst immer mit,
+eingebundene Apps; die Oberfläche zeigt im Abschnitt „Installieren“ (Verwaltung → Apps) den Hinweis „Installieren ist nicht verfügbar: Es läuft
+kein Supervisor (Docker).“. Der Installer schreibt den Dienst immer mit,
 weil er Docker voraussetzt. Beim Update einer bestehenden `compose.yaml` den Dienst `supervisor` von Hand aus
 `deploy/compose.yaml` übernehmen (der Installer ändert eine vorhandene Datei nie).
 
@@ -452,8 +454,9 @@ docker run --rm -v smarthome-app-uptime-kuma-data:/v -v "$PWD":/b busybox tar cz
 docker run --rm -v smarthome-app-uptime-kuma-data:/v -v "$PWD":/b busybox tar xzf /b/kuma.tgz -C /v
 ```
 
-Die Volumes einer App zeigt `docker volume ls --filter name=smarthome-app-`. Beim Entfernen einer App fragt die Oberfläche, ob
-die Daten gelöscht werden sollen.
+Die Volumes einer App zeigt `docker volume ls --filter name=smarthome-app-`. Beim Entfernen einer installierten App (Verwaltung → Apps → „Installieren“ →
+„Entfernen“) fragt die Oberfläche „Die App … entfernen?“ mit dem Häkchen „Daten auch löschen“ (Standard: aus; dann bleiben die
+Daten in den Volumes). Eine installierte App lässt sich in der Tabelle nicht löschen („über Supervisor entfernen“).
 
 ### Restrisiken
 

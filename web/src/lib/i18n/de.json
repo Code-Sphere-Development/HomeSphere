@@ -336,7 +336,9 @@
       "automation_no_location": "Sonnen-Auslöser ohne Standort",
       "notify_telegram_token_invalid": "Telegram-Bot-Token abgelehnt",
       "automation_sensor_uncovered": "Wassermelder ohne Automation",
-      "command_unconfirmed": "Befehl nicht bestätigt"
+      "command_unconfirmed": "Befehl nicht bestätigt",
+      "app_unreachable": "App nicht erreichbar",
+      "supervisor_unreachable": "Supervisor nicht erreichbar"
     },
     "problem_count": "{count} Meldungen",
     "checked_at": "geprüft {time}",
@@ -1086,7 +1088,8 @@
         "retention": "Aufbewahrung",
         "plugins": "Plugins",
         "backup": "Sicherungsplan",
-        "location": "Standort und Zeit"
+        "location": "Standort und Zeit",
+        "apps": "Apps"
       },
       "keys": {
         "trusted_proxies": "Vertrauenswürdige Proxys",
@@ -1115,6 +1118,9 @@
           "latitude": "Breitengrad (Grad, Nord positiv)",
           "longitude": "Längengrad (Grad, Ost positiv)",
           "timezone": "Zeitzone (z. B. Europe/Berlin, leer = System)"
+        },
+        "apps": {
+          "platform_url": "Öffentliche Adresse der Plattform"
         }
       },
       "hints": {
@@ -1125,7 +1131,8 @@
         "locale": "Sprache",
         "json": "JSON-Objekt",
         "number": "Dezimalzahl, z. B. 52.52",
-        "timezone": "IANA-Zeitzone oder leer"
+        "timezone": "IANA-Zeitzone oder leer",
+        "url": "Nur für Apps mit eigenem Hostnamen nötig, z. B. https://home.example.org"
       },
       "err_duration": "Ungültige Dauer. Beispiele: 90s, 15m, 72h, 1h30m.",
       "err_int": "Bitte eine ganze Zahl eingeben.",
@@ -1192,6 +1199,100 @@
     },
     "haimport": {
       "title": "HA-Import"
+    },
+    "apps": {
+      "title": "Apps",
+      "create": "Hinzufügen",
+      "edit": "App bearbeiten",
+      "create_title": "App einbinden",
+      "order": "Nr.",
+      "name": "Name",
+      "status": "Status",
+      "kind": "Art",
+      "address": "Adresse",
+      "mode": "Zugangsart",
+      "port_or_host": "Port / Hostname",
+      "kinds": {
+        "external": "eingebunden",
+        "installed": "installiert"
+      },
+      "modes": {
+        "port": "Port",
+        "hostname": "Hostname"
+      },
+      "port_busy": "Port belegt",
+      "no_origin": "–",
+      "status_up": "Läuft",
+      "status_down": "Nicht erreichbar",
+      "status_unknown": "Unbekannt",
+      "move_up": "Nach oben",
+      "move_down": "Nach unten",
+      "remove_via_supervisor": "über Supervisor entfernen",
+      "confirm_delete": "Die App „{name}“ wird entfernt.",
+      "edit_access": "Zugriff",
+      "access_title": "Zugriff auf „{name}“",
+      "upstream_url": "Upstream-Adresse",
+      "upstream_hint": "http(s)://host[:port][/pfad], ohne Zugangsdaten",
+      "icon": "Symbol",
+      "tls_skip_verify": "Zertifikat nicht prüfen (selbstsigniert)",
+      "open_mode": "Öffnen als",
+      "open_frame": "Eingebettet (Rahmen)",
+      "open_tab": "Neuer Tab",
+      "port": "Port",
+      "port_hint": "Leer = automatisch aus dem Portbereich",
+      "hostname": "Hostname",
+      "hostname_hint": "z. B. kuma.home.example.org; verlangt die öffentliche Adresse der Plattform in den Einstellungen",
+      "errors": {
+        "name": "Bitte einen Namen eingeben (höchstens 100 Zeichen).",
+        "icon": "Ungültiges Symbol.",
+        "upstream_url": "Ungültige Adresse. Erlaubt ist http(s)://host[:port][/pfad] ohne Zugangsdaten.",
+        "open_mode": "Ungültige Öffnungsart.",
+        "port": "Ungültiger Port: Er muss im Portbereich liegen (und Port und Hostname schließen sich aus).",
+        "hostname": "Ungültiger Hostname, oder die öffentliche Adresse der Plattform ist nicht gesetzt.",
+        "conflict": "Port oder Hostname wird schon von einer anderen App genutzt.",
+        "port_required": "Beim Wechsel zu „Port“ bitte einen Port angeben."
+      },
+      "install": {
+        "title": "Installieren",
+        "unavailable": "Installieren ist nicht verfügbar: Es läuft kein Supervisor (Docker).",
+        "unavailable_docs": "Siehe docs/betrieb.md, Abschnitt „Der Supervisor“.",
+        "docker_down": "Docker ist nicht erreichbar: {reason}",
+        "catalog": "Katalog",
+        "install": "Installieren",
+        "installed_badge": "Installiert",
+        "memory": "{mb} MB Arbeitsspeicher",
+        "installed": "Installierte Apps",
+        "none": "Noch keine App installiert.",
+        "state": "Zustand",
+        "image": "Image",
+        "host_port": "Port",
+        "start": "Starten",
+        "stop": "Stoppen",
+        "restart": "Neustarten",
+        "update": "Aktualisieren",
+        "update_available": "Update verfügbar",
+        "remove": "Entfernen",
+        "logs": "Protokoll",
+        "job_running": "Läuft: {step}",
+        "job_failed": "Der Auftrag ist fehlgeschlagen: {error}",
+        "job_step_default": "in Arbeit",
+        "remove_title": "„{name}“ entfernen",
+        "remove_question": "Die App „{name}“ entfernen?",
+        "delete_data": "Daten auch löschen",
+        "delete_data_hint": "Ohne dieses Häkchen bleiben die Daten der App in Docker-Volumes erhalten.",
+        "logs_title": "Protokoll von „{name}“",
+        "logs_reload": "Neu laden",
+        "logs_empty": "Keine Protokollzeilen.",
+        "close": "Schließen",
+        "states": {
+          "running": "läuft",
+          "exited": "angehalten",
+          "created": "angelegt",
+          "restarting": "startet neu",
+          "paused": "pausiert",
+          "missing": "fehlt"
+        }
+      }
     }
   },
   "hardware": {

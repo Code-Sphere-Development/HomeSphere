@@ -43,3 +43,11 @@ test('location settings: decimal numbers (comma allowed) and range/zone messages
   expect(settingError(e('invalid value: must be between -90 and 90'))).toContain('-90');
   expect(settingError(e('invalid value: must be an IANA time zone such as Europe/Berlin or empty'))).toContain('Zeitzone');
 });
+
+test('apps.platform_url is a trimmed text setting of its own group', () => {
+  const def = SETTINGS.find((d) => d.key === 'apps.platform_url');
+  expect(def).toMatchObject({ kind: 'url', group: 'apps' });
+  const { body, errors } = changedSettings(SETTINGS, { 'apps.platform_url': '' }, { 'apps.platform_url': ' https://home.example.org ' });
+  expect(errors).toEqual({});
+  expect(body).toEqual({ 'apps.platform_url': 'https://home.example.org' });
+});

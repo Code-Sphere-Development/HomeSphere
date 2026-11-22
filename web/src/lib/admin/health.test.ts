@@ -1,4 +1,7 @@
 import { expect, test } from 'vitest';
+import { PLATFORM_HEALTH_KINDS, healthKindChoices } from '$lib/automations';
+import de from '$lib/i18n/de.json';
+import en from '$lib/i18n/en.json';
 import { problemDetail, problemKey, problemSubject, reasonText, type Problem } from './health';
 
 const tr = (key: string, params?: Record<string, string | number>) =>
@@ -34,4 +37,12 @@ test('problem key is stable while the counts change', () => {
   const b: Problem = { ...a, detail: { unavailable: 11, total: 12 } };
   expect(problemKey(a)).toBe(problemKey(b));
   expect(problemKey(a)).not.toBe(problemKey({ ...a, plugin_id: 'hue' }));
+});
+
+test.each(['app_unreachable', 'supervisor_unreachable'])('health kind %s has texts in both languages and is an automation kind', (kind) => {
+  expect((de.health.kinds as Record<string, string>)[kind]).toBeTruthy();
+  expect((en.health.kinds as Record<string, string>)[kind]).toBeTruthy();
+  expect(PLATFORM_HEALTH_KINDS).toContain(kind);
+  expect(healthKindChoices(true)).toContain(kind);
+  expect(healthKindChoices(false)).not.toContain(kind);
 });
