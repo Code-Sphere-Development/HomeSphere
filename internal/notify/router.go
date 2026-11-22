@@ -16,6 +16,7 @@ func (n *Notifier) Start(ctx context.Context) error {
 	n.timerMu.Lock()
 	n.closed = false
 	n.timerMu.Unlock()
+	n.disp.reopen()
 	n.runRepeats()
 	return nil
 }
@@ -29,25 +30,34 @@ func (n *Notifier) Close() {
 		n.timer = nil
 	}
 	n.timerMu.Unlock()
-	// Wait for a running repetition.
+	// Wait for a running repetition, then stop the delivery worker (bounded).
 	n.repeatMu.Lock()
-	defer n.repeatMu.Unlock()
+	n.repeatMu.Unlock() //nolint:staticcheck // barrier only
+	n.disp.close()
 }
 
 // armRepeat (re)sets the timer to the earliest pending repetition.
 func (n *Notifier) armRepeat() {
-	next, ok, err := n.db.nextRepeat(context.Background())
-	if err != nil {
-		slog.Error("notify: next repetition", "err", err)
-		return
-	}
+	// The query runs under the lock: whoever arms last reads fresh state,
+	// so a concurrent Ack cannot stop the timer of a newer critical Send.
 	n.timerMu.Lock()
 	defer n.timerMu.Unlock()
 	if n.timer != nil {
 		n.timer.Stop()
 		n.timer = nil
 	}
-	if !ok || n.closed {
+	if n.closed {
+		return
+	}
+	next, ok, err := n.db.nextRepeat(context.Background())
+	if err != nil {
+		slog.Error("notify: next repetition", "err", err)
+		return
+	}
+	if n.afterNextRepeat != nil {
+		n.afterNextRepeat()
+	}
+	if !ok {
 		return
 	}
 	d := max(next.Sub(n.cfg.Clock.Now()), 0)
@@ -77,7 +87,7 @@ func (n *Notifier) runRepeats() {
 		if ok := n.stillEntitled(ctx, e); !ok {
 			next, cnt = nil, e.repeats
 		} else {
-			n.toChannels(ctx, e.UserID, e, cnt)
+			n.toChannels(e.UserID, e, cnt)
 		}
 		if err := n.db.setRepeat(ctx, e.ID, cnt, next); err != nil {
 			slog.Error("notify: store repetition", "id", e.ID, "err", err)
