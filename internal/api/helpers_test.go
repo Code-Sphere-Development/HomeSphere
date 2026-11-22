@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"smarthome/internal/apps"
 	"smarthome/internal/audit"
 	"smarthome/internal/automations"
 	"smarthome/internal/backup"
@@ -102,6 +104,8 @@ type env struct {
 	restarts atomic.Int32
 	// widgets is the widget package store (in layout.Widgets()).
 	widgets *widgets.Store
+	// appSvc is the apps store and manager behind Deps.AppService.
+	appSvc *AppService
 }
 
 // hostWidgetCatalog is the widget catalog of the fake host's enabled
@@ -203,6 +207,7 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 		t.Fatal(err)
 	}
 	dash := dashboards.New(db)
+	apps.RegisterSettings(st)
 	dash.SetCatalog(dashboards.Catalogs{dashboards.BuiltinCatalog(), hostWidgetCatalog{host}, ws})
 	e := &env{t: t, db: db, mqtt: mq, widgets: ws, hardware: hw, ids: ids, settings: st, audit: al, rateClock: rl,
 		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
@@ -242,7 +247,18 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	e.telegram = telegram.New(telegram.Config{DB: db, Box: box, BaseURL: tgSrv.URL,
 		Wait: func(ctx context.Context, d time.Duration) error { return ctx.Err() }})
 	t.Cleanup(e.telegram.Close)
-	deps := Deps{Telegram: e.telegram, Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
+	appStore := apps.NewStore(db, dash, apps.PortRange{From: 8100, To: 8199}, func(ctx context.Context) string {
+		v, _ := st.GetString(ctx, apps.SettingPlatformURL)
+		return v
+	})
+	appAuth := apps.NewAuth(NewAppSessions(ids, st), dash, time.Now)
+	appMgr := apps.NewManager(appStore, appAuth, "127.0.0.1",
+		apps.ProxyOptions{IsHTTPS: RequestIsHTTPS})
+	// App ports are opened on free ports of the machine, never the real ones.
+	appMgr.Listen = func(network, _ string) (net.Listener, error) { return net.Listen(network, "127.0.0.1:0") }
+	t.Cleanup(appMgr.Close)
+	e.appSvc = &AppService{Store: appStore, Auth: appAuth, Manager: appMgr, Checker: apps.NewChecker(appStore, nil, time.Now)}
+	deps := Deps{AppService: e.appSvc, Telegram: e.telegram, Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
 		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }}

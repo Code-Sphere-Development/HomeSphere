@@ -374,6 +374,7 @@ func New(cfg Config) (*App, error) {
 		Backup:           a.backup,
 		Restart:          a.requestRestart,
 		Apps:             a.appsMgr,
+		AppService:       &api.AppService{Store: a.appStore, Auth: a.appAuth, Manager: a.appsMgr, Checker: a.appCheck},
 	})
 	a.handler, a.api = srv, srv
 	return a, nil

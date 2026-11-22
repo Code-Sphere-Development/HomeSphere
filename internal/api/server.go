@@ -183,6 +183,9 @@ type Deps struct {
 	// Apps routes app hostnames and adds the app origins to frame-src
 	// (nil: no apps).
 	Apps AppsRouter
+	// AppService serves the app endpoints: the list, launch and the admin
+	// management (404 without it).
+	AppService *AppService
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
@@ -348,6 +351,10 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/dashboards", s.listDashboards)
 		r.With(requireAdmin).Get("/dashboards/templates", s.listDashboardTemplates)
 		r.Get("/dashboards/{slug}", s.getDashboard)
+		// Apps: sessions and tokens may list what they may open; only
+		// sessions launch (the ticket is bound to the session).
+		r.Get("/apps", s.listApps)
+		r.With(requireSession).Post("/apps/{id}/launch", s.launchApp)
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(requireAdmin)
 			s.adminRoutes(r)
@@ -411,6 +418,14 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Put("/dashboards/{id}/layouts/{form_factor}", s.adminPutDashboardLayout)
 	r.Delete("/dashboards/{id}/layouts/{form_factor}", s.adminDeleteDashboardLayout)
 	r.Post("/dashboards/{id}/convert", s.adminConvertDashboard)
+	r.Get("/apps", s.adminListApps)
+	r.Post("/apps", s.adminCreateApp)
+	r.Put("/apps/order", s.adminPutAppOrder)
+	r.Get("/apps/{id}", s.adminGetApp)
+	r.Patch("/apps/{id}", s.adminPatchApp)
+	r.Delete("/apps/{id}", s.adminDeleteApp)
+	r.Get("/apps/{id}/access", s.adminGetAppAccess)
+	r.Put("/apps/{id}/access", s.adminPutAppAccess)
 	r.Get("/audit", s.adminListAudit)
 	r.Get("/settings", s.adminGetSettings)
 	r.Patch("/settings", s.adminPatchSettings)
