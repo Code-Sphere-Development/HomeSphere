@@ -226,3 +226,53 @@ func TestUnknownAndNotInstalled(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// Docker lists ports only for running containers: a stopped or created app
+// must still hold its host port.
+func TestPortOfStoppedAppIsNotReused(t *testing.T) {
+	m, f := newTestManager(t)
+	ctx := context.Background()
+	mustInstall(t, m, "node-red")
+	if _, err := m.Stop(ctx, "node-red"); err != nil {
+		t.Fatal(err)
+	}
+	mustInstall(t, m, kuma)
+	a, b := f.Container("smarthome-app-node-red").HostPort, f.Container(kumaName).HostPort
+	if a == b {
+		t.Errorf("both apps got port %d", a)
+	}
+}
+
+func TestPortOfCreatedContainerIsNotReused(t *testing.T) {
+	m, f := newTestManager(t)
+	ctx := context.Background()
+	e, _ := m.entry("node-red")
+	if _, err := m.createContainer(ctx, containerName("node-red"), e, 0); err != nil {
+		t.Fatal(err)
+	}
+	mustInstall(t, m, kuma)
+	c := f.Container("smarthome-app-node-red")
+	if c.State != "created" || c.HostPort == f.Container(kumaName).HostPort {
+		t.Errorf("node-red %s on %d, kuma on %d", c.State, c.HostPort, f.Container(kumaName).HostPort)
+	}
+}
+
+func TestUpdateOfStoppedAppKeepsHostPort(t *testing.T) {
+	m, f := newTestManager(t)
+	ctx := context.Background()
+	mustInstall(t, m, "node-red") // 18100
+	mustInstall(t, m, kuma)       // 18101
+	if _, err := m.Remove(ctx, "node-red", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Stop(ctx, kuma); err != nil {
+		t.Fatal(err)
+	}
+	f.NewImageOnPull = true
+	if res, err := m.Update(ctx, kuma); err != nil || res != "updated" {
+		t.Fatalf("%q %v", res, err)
+	}
+	if p := f.Container(kumaName).HostPort; p != 18101 {
+		t.Errorf("port after update = %d, want 18101", p)
+	}
+}

@@ -64,6 +64,7 @@ type fakeDocker struct {
 	IgnoreFilter   bool            // /containers/json returns every container
 	Redirect       bool            // /version answers 301 to /containers/json
 	BadInspectID   bool            // container inspect returns a malformed Id
+	BadCreateID    bool            // container create returns a malformed Id
 }
 
 func newFakeDocker(t *testing.T) *fakeDocker {
@@ -267,8 +268,10 @@ func (f *fakeDocker) list(w http.ResponseWriter, filters string) {
 		if !f.IgnoreFilter && !matchLabels(c.Labels, flt["label"]) {
 			continue
 		}
+		// Like Docker: the list reports published ports only for running
+		// containers. Inspect keeps HostConfig.PortBindings in every state.
 		ports := []map[string]any{}
-		if c.HostPort > 0 {
+		if c.HostPort > 0 && c.State == "running" {
 			ports = append(ports, map[string]any{"IP": "127.0.0.1", "PrivatePort": c.WebPort, "PublicPort": c.HostPort, "Type": "tcp"})
 		}
 		out = append(out, map[string]any{"Id": c.ID, "Names": []string{"/" + c.Name}, "State": c.State, "Image": c.Image, "Labels": c.Labels, "Ports": ports})
@@ -334,7 +337,11 @@ func (f *fakeDocker) create(w http.ResponseWriter, name string, body []byte) {
 		}
 	}
 	c.Create = raw
-	writeJSON(w, 201, map[string]any{"Id": c.ID, "Warnings": []string{}})
+	id := c.ID
+	if f.BadCreateID {
+		id = "../images/x"
+	}
+	writeJSON(w, 201, map[string]any{"Id": id, "Warnings": []string{}})
 }
 
 func (f *fakeDocker) containerOp(w http.ResponseWriter, r *http.Request, p, newName, tail string) {
@@ -352,7 +359,10 @@ func (f *fakeDocker) containerOp(w http.ResponseWriter, r *http.Request, p, newN
 		if c.HostPort > 0 {
 			key := fmt.Sprintf("%d/tcp", c.WebPort)
 			b := []map[string]string{{"HostIp": "127.0.0.1", "HostPort": strconv.Itoa(c.HostPort)}}
-			ports[key], binds[key] = b, b
+			binds[key] = b
+			if c.State == "running" { // NetworkSettings only while running
+				ports[key] = b
+			}
 		}
 		id := c.ID
 		if f.BadInspectID {

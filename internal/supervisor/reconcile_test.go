@@ -414,3 +414,55 @@ func TestRetiredCountsForPortAndIsRemovedByRemove(t *testing.T) {
 		t.Errorf("remove: %v, %d containers left", err, len(f.containers))
 	}
 }
+
+func TestReconcileRetiredRemoveFailureDoesNotBlock(t *testing.T) {
+	m, f := newTestManager(t)
+	ctx := context.Background()
+	mustInstall(t, m, kuma)
+	f.AddContainer(kumaRetiredName, "exited", oldLabels())
+	f.FailRemove[kumaRetiredName] = true
+	if res, err := m.Stop(ctx, kuma); err != nil || res != "stopped" {
+		t.Fatalf("stop: %q %v", res, err)
+	}
+	if f.Container(kumaName).State != "exited" || f.Container(kumaRetiredName) == nil {
+		t.Error("primary not stopped or retired container vanished")
+	}
+}
+
+func TestReconcileOldRemoveFailureRetiresAndContinues(t *testing.T) {
+	m, f := newTestManager(t)
+	ctx := context.Background()
+	mustInstall(t, m, kuma)
+	old := f.AddContainer(kumaOldName, "exited", oldLabels())
+	f.FailRemove[kumaOldName] = true
+	if err := m.Reconcile(ctx, kuma); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if r := f.Container(kumaRetiredName); r == nil || r.ID != old.ID || f.Container(kumaName).State != "running" {
+		t.Errorf("old not retired: %+v", r)
+	}
+
+	// Neither removable nor renamable: a warning, and the job goes on.
+	f.AddContainer(kumaOldName, "exited", oldLabels())
+	f.FailRenameTo[kumaRetiredName] = true
+	if res, err := m.Restart(ctx, kuma); err != nil || res != "restarted" {
+		t.Fatalf("restart: %q %v", res, err)
+	}
+	if f.Container(kumaOldName) == nil {
+		t.Error("-old must stay")
+	}
+}
+
+func TestRemoveOrRetireSurvivesCancelledJob(t *testing.T) {
+	m, f := newTestManager(t)
+	mustInstall(t, m, kuma)
+	id := f.Container(kumaName).ID
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := m.removeOrRetire(ctx, id, kuma); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if f.Container(kumaName) != nil {
+		t.Error("old container not removed")
+	}
+}
