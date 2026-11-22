@@ -231,7 +231,7 @@ func newEngineFixture(t *testing.T) *engineFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.help.Close)
-	f.svc = New(db, NewRegistryRefs(reg, f.help))
+	f.svc = New(db, NewRegistryRefs(reg, f.help, ident))
 	// Manual commands go to the current engine (startEngine replaces it).
 	reg.OnManualCommand(func(ctx context.Context, c devices.ManualCommand) {
 		f.mu.Lock()
@@ -263,7 +263,7 @@ func newEngineFixture(t *testing.T) *engineFixture {
 	f.report(t, "sensor", `{"on":true}`)
 	f.report(t, "lock", `{"locked":false}`)
 	f.report(t, "button", `{"event":"single","seq":0}`)
-	f.owner = f.user(t, "owner")
+	f.owner = f.adminUser(t, "owner")
 	f.grant(t, f.owner, policy.TargetAll, "", policy.LevelControl)
 	f.startEngine(t)
 	return f
@@ -307,8 +307,17 @@ func (f *engineFixture) startEngine(t *testing.T) {
 }
 
 func (f *engineFixture) user(t *testing.T, name string) policy.Actor {
+	return f.newUser(t, name, false)
+}
+
+// adminUser is a user the health triggers of platform problems are allowed for.
+func (f *engineFixture) adminUser(t *testing.T, name string) policy.Actor {
+	return f.newUser(t, name, true)
+}
+
+func (f *engineFixture) newUser(t *testing.T, name string, admin bool) policy.Actor {
 	t.Helper()
-	u, err := f.ident.CreateUser(context.Background(), identity.NewUser{Username: name, DisplayName: name, Kind: identity.KindPerson})
+	u, err := f.ident.CreateUser(context.Background(), identity.NewUser{Username: name, DisplayName: name, Kind: identity.KindPerson, IsAdmin: admin})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -32,6 +32,7 @@ func (s *server) automationRoutes(r chi.Router) {
 	r.Post("/automations/{id}/resume", s.adminResumeAutomation)
 	r.Get("/automations/{id}/traces", s.adminListAutomationTraces)
 	if s.deps.AutomationEngine != nil {
+		r.Post("/automations/dry-run", s.adminDryRunDraft)
 		r.Post("/automations/{id}/dry-run", s.adminDryRunAutomation)
 	}
 }
@@ -40,6 +41,7 @@ func (s *server) automationRoutes(r chi.Router) {
 type AutomationEngine interface {
 	Reload(ctx context.Context, id string) error
 	DryRun(ctx context.Context, id string, trig *automations.TriggerInfo) (automations.Trace, error)
+	DryRunRule(ctx context.Context, a automations.Automation, trig *automations.TriggerInfo) (automations.Trace, error)
 }
 
 // reloadAutomation tells the engine about a stored change. The change is
@@ -67,6 +69,45 @@ func (s *server) adminDryRunAutomation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, err := s.deps.AutomationEngine.DryRun(r.Context(), chi.URLParam(r, "id"), req.Trigger)
+	if err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+// adminDryRunDraft is the dry run of a rule that is not saved (the editor's
+// copy): the body holds the rule as for creating it, plus an optional
+// simulated trigger. The rule is validated like on saving.
+func (s *server) adminDryRunDraft(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name          string                   `json:"name"`
+		Kind          string                   `json:"kind"`
+		OwnerUserID   string                   `json:"owner_user_id"`
+		RunMode       string                   `json:"run_mode"`
+		QueueLimit    int                      `json:"queue_limit"`
+		AllowSecurity bool                     `json:"allow_security"`
+		Override      *automations.Override    `json:"override"`
+		Definition    json.RawMessage          `json:"definition"`
+		Trigger       *automations.TriggerInfo `json:"trigger"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	owner := req.OwnerUserID
+	if owner == "" {
+		owner = authFrom(r.Context()).user.ID
+	} else if !s.checkOwner(w, r, owner) {
+		return
+	}
+	a, err := s.deps.Automations.Draft(r.Context(), automations.NewRule{Name: req.Name, Kind: req.Kind,
+		OwnerUserID: owner, RunMode: req.RunMode, QueueLimit: req.QueueLimit, AllowSecurity: req.AllowSecurity,
+		Override: req.Override, Definition: req.Definition})
+	if err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	t, err := s.deps.AutomationEngine.DryRunRule(r.Context(), a, req.Trigger)
 	if err != nil {
 		s.automationError(w, r, err)
 		return
@@ -117,13 +158,29 @@ func automationDetails(a automations.Automation) map[string]any {
 		"run_mode": a.RunMode, "allow_security": a.AllowSecurity, "revision": a.Revision}
 }
 
+// automationView is a rule with the default it was created as ("" for
+// rules of administrators), so the UI can mark the built-in ones.
+type automationView struct {
+	automations.Automation
+	DefaultID string `json:"default_id"`
+}
+
 func (s *server) adminListAutomations(w http.ResponseWriter, r *http.Request) {
 	list, err := s.deps.Automations.List(r.Context()) // sorted by name (service)
 	if err != nil {
 		s.automationError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"automations": list})
+	defaults, err := s.deps.Automations.DefaultRuleIDs(r.Context())
+	if err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	out := make([]automationView, len(list))
+	for i, a := range list {
+		out[i] = automationView{a, defaults[a.ID]}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"automations": out})
 }
 
 func (s *server) adminGetAutomation(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +189,12 @@ func (s *server) adminGetAutomation(w http.ResponseWriter, r *http.Request) {
 		s.automationError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a)
+	defaults, err := s.deps.Automations.DefaultRuleIDs(r.Context())
+	if err != nil {
+		s.automationError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, automationView{a, defaults[a.ID]})
 }
 
 func (s *server) adminCreateAutomation(w http.ResponseWriter, r *http.Request) {

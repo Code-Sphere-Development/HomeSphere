@@ -234,6 +234,15 @@ type fakeAutomationEngine struct {
 	mu      sync.Mutex
 	reloads []string
 	trigger *automations.TriggerInfo
+	drafts  []automations.Automation
+}
+
+func (f *fakeAutomationEngine) DryRunRule(_ context.Context, a automations.Automation, trig *automations.TriggerInfo) (automations.Trace, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.drafts = append(f.drafts, a)
+	f.trigger = trig
+	return automations.Trace{AutomationID: a.ID, Result: automations.ResultOK, Steps: json.RawMessage(`[]`), Trigger: json.RawMessage(`null`)}, nil
 }
 
 func (f *fakeAutomationEngine) Reload(_ context.Context, id string) error {
@@ -334,5 +343,68 @@ func TestAutomationResume(t *testing.T) {
 	defer fe.mu.Unlock()
 	if n != 1 || strings.Join(fe.reloads, ",") != id+","+id {
 		t.Fatalf("audit %d, reloads %v", n, fe.reloads)
+	}
+}
+
+// Dry run of an unsaved definition: validated like on saving, admin only,
+// nothing stored.
+func TestAutomationDryRunDraft(t *testing.T) {
+	fe := &fakeAutomationEngine{}
+	e := newEnv(t, func(d *Deps) { d.AutomationEngine = fe })
+	admin, adminUser := e.adminBrowser("admin")
+	_, caps := e.simDevice("Lampe", capOf("btn", "btn", devices.CapEvent), capOf("lamp", "lamp", devices.CapLight))
+	body := eventRule("Entwurf", caps["btn"], caps["lamp"])
+	body["trigger"] = map[string]any{"type": "event", "event": "pressed"}
+	r := admin.do("POST", autoPath+"/dry-run", body)
+	if r.status != http.StatusOK || r.body["result"] != "ok" {
+		t.Fatalf("draft dry run: %d %s", r.status, r.raw)
+	}
+	if len(fe.drafts) != 1 || fe.drafts[0].OwnerUserID != adminUser.ID || fe.drafts[0].ID != "" || fe.trigger == nil {
+		t.Fatalf("draft %+v trigger %+v", fe.drafts, fe.trigger)
+	}
+	if list, _ := admin.do("GET", autoPath, nil).body["automations"].([]any); len(list) != 0 {
+		t.Fatalf("a dry run stored a rule: %v", list)
+	}
+	bad := eventRule("Kaputt", "does-not-exist", caps["lamp"])
+	if r := admin.do("POST", autoPath+"/dry-run", bad); r.status != http.StatusBadRequest || r.errCode() != "unknown_ref" {
+		t.Fatalf("invalid draft: %d %s", r.status, r.raw)
+	}
+	e.user("anna", pw, false)
+	anna := e.browser()
+	anna.login("anna", pw)
+	if r := anna.do("POST", autoPath+"/dry-run", body); r.status != http.StatusForbidden {
+		t.Fatalf("draft dry run as non-admin: %d", r.status)
+	}
+}
+
+// The list says which rules are built-in defaults.
+func TestAutomationListMarksDefaults(t *testing.T) {
+	e := newEnv(t)
+	admin, adminUser := e.adminBrowser("admin")
+	_, caps := e.simDevice("Lampe", capOf("btn", "btn", devices.CapEvent), capOf("lamp", "lamp", devices.CapLight))
+	own, _ := admin.do("POST", autoPath, eventRule("Eigene", caps["btn"], caps["lamp"])).body["id"].(string)
+	if err := e.automations.EnsureDefaults(context.Background(), automations.DefaultsInput{OwnerUserID: adminUser.ID, Locale: "de"}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := admin.do("GET", autoPath, nil).body["automations"].([]any)
+	got := map[string]string{}
+	for _, it := range list {
+		m := it.(map[string]any)
+		got[m["id"].(string)], _ = m["default_id"].(string)
+	}
+	defaults := 0
+	for id, d := range got {
+		if id == own && d != "" {
+			t.Fatalf("own rule marked as default %q", d)
+		}
+		if d == automations.DefaultMassOutage {
+			defaults++
+			if one := admin.do("GET", autoPath+"/"+id, nil); one.body["default_id"] != d {
+				t.Fatalf("get: %s", one.raw)
+			}
+		}
+	}
+	if defaults != 1 || len(got) < 4 {
+		t.Fatalf("defaults %d of %v", defaults, got)
 	}
 }

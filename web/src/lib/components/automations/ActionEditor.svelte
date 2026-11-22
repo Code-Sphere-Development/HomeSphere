@@ -1,0 +1,290 @@
+<script lang="ts">
+  import { t } from '$lib/i18n';
+  import {
+    COMMAND_PARAMS,
+    commandLabel,
+    hasIssueIn,
+    issuesAt,
+    list,
+    newNode,
+    num,
+    str,
+    strings,
+    type Node
+  } from '$lib/automations';
+  import ActionList from './ActionList.svelte';
+  import CapabilityPicker from './CapabilityPicker.svelte';
+  import ConditionEditor from './ConditionEditor.svelte';
+  import DurationInput from './DurationInput.svelte';
+  import Field from './Field.svelte';
+  import ScriptField from './ScriptField.svelte';
+  import { getEnv } from './env.svelte';
+  import { ACTION_TYPES } from '$lib/automations';
+
+  /**
+   * One action. The type decides the fields; if/choose hold lists of actions of
+   * their own. Edits go into the node in place, so fields the form does not show
+   * (a notify action's recipients.all_users, trigger_capability …) are kept.
+   */
+  let {
+    node = $bindable(),
+    path,
+    depth = 1,
+    onremove,
+    onmove,
+    first = false,
+    last = false,
+    lockType = false
+  }: {
+    node: Node;
+    path: string;
+    depth?: number;
+    onremove?: () => void;
+    onmove?: (dir: -1 | 1) => void;
+    first?: boolean;
+    last?: boolean;
+    /** A state rule's target: always a command, no type choice. */
+    lockType?: boolean;
+  } = $props();
+
+  const env = getEnv();
+  const at = (f: string) => issuesAt(env.issues, path, f);
+  const cap = $derived(env.cap(node.capability_id));
+  const params = $derived(COMMAND_PARAMS[str(node, 'name')] ?? []);
+  const args = $derived((node.args && typeof node.args === 'object' ? node.args : {}) as Record<string, unknown>);
+  const mode = $derived(env.modes.find((m) => m.id === node.mode_id));
+  const recipients = $derived((node.recipients ?? {}) as Record<string, unknown>);
+  const noRecipients = $derived(
+    node.type === 'notify' &&
+      !(recipients.admins === true || recipients.all_users === true || strings(recipients, 'user_ids').length || strings(recipients, 'role_ids').length)
+  );
+
+  const setType = (e: Event) => (node = newNode('action', (e.currentTarget as HTMLSelectElement).value));
+
+  function setCommand(e: Event) {
+    node.name = (e.currentTarget as HTMLSelectElement).value;
+    delete node.args;
+  }
+  function setCapability(id: string) {
+    node.capability_id = id;
+    const next = env.cap(id);
+    if (!next?.commands.includes(str(node, 'name'))) {
+      node.name = next?.commands[0] ?? '';
+      delete node.args;
+    }
+  }
+  function setArg(name: string, v: unknown) {
+    const a = { ...args };
+    if (v === undefined || v === '') delete a[name];
+    else a[name] = v;
+    if (Object.keys(a).length) node.args = a;
+    else delete node.args;
+  }
+  function flag(k: string, on: boolean) {
+    if (on) node[k] = true;
+    else delete node[k];
+  }
+  function setRecipients(k: string, v: unknown) {
+    const r = { ...recipients };
+    if (v === false || (Array.isArray(v) && v.length === 0)) delete r[k];
+    else r[k] = v;
+    node.recipients = r;
+  }
+  const selected = (e: Event) => [...(e.currentTarget as HTMLSelectElement).selectedOptions].map((o) => o.value);
+  const modeValueChoice = (e: Event) => {
+    const v = (e.currentTarget as HTMLSelectElement).value;
+    node.value = mode?.kind === 'select' ? v : v === 'true';
+  };
+  const options = $derived(list(node, 'options') as unknown as { condition: Node | null; actions: Node[] }[]);
+  function addOption() {
+    node.options = [...options, { condition: newNode('condition', 'state'), actions: [newNode('action', 'stop')] }];
+  }
+  const removeOption = (i: number) => (node.options = options.filter((_, k) => k !== i));
+  const addElse = () => (node.else = [newNode('action', 'stop')]);
+  const addDefault = () => (node.default = [newNode('action', 'stop')]);
+  const levelOf = (e: Event) => (node.level = (e.currentTarget as HTMLSelectElement).value);
+  const awaitContinue = $derived(node.continue_on_timeout !== false);
+</script>
+
+<div class="ae-node" class:ae-bare={lockType} class:ae-bad={hasIssueIn(env.issues, path)} data-testid="action">
+  {#if !lockType}<div class="ae-head">
+    <select value={node.type} onchange={setType} aria-label={t('automations.type')}>
+      {#each ACTION_TYPES as ty (ty)}<option value={ty}>{t(`automations.action_types.${ty}`)}</option>{/each}
+    </select>
+    {#each at('') as i (i.code)}<span class="error" role="alert">{t(`automations.errors.${i.code}`, { field: '' })}</span>{/each}
+    <span class="ae-spacer"></span>
+    <span class="ae-tools">
+      {#if onmove}
+        <button type="button" class="secondary" disabled={first} onclick={() => onmove(-1)} aria-label={t('automations.move_up')}>↑</button>
+        <button type="button" class="secondary" disabled={last} onclick={() => onmove(1)} aria-label={t('automations.move_down')}>↓</button>
+      {/if}
+      {#if onremove}<button type="button" class="secondary" onclick={onremove} aria-label={t('automations.remove')}>✕</button>{/if}
+    </span>
+  </div>{/if}
+
+  {#if node.type === 'command'}
+    <div class="ae-grid">
+      <CapabilityPicker bind:value={() => str(node, 'capability_id'), setCapability} label={t('automations.fields.capability_id')} accept={(c) => c.commands.length > 0} issues={at('capability_id')} />
+      <Field label={t('automations.fields.name')} issues={at('name')}>
+        <select value={str(node, 'name')} onchange={setCommand}>
+          {#if !str(node, 'name')}<option value="">{t('automations.choose')}</option>{/if}
+          {#if str(node, 'name') && !cap?.commands.includes(str(node, 'name'))}<option value={str(node, 'name')}>{commandLabel(str(node, 'name'))}</option>{/if}
+          {#each cap?.commands ?? [] as c (c)}<option value={c}>{commandLabel(c)}</option>{/each}
+        </select>
+      </Field>
+      {#each params as p (p.name)}
+        {@const options = p.name === 'option' ? ((cap?.attributes.options as string[] | undefined) ?? []) : p.name === 'mode' ? ((cap?.attributes.modes as string[] | undefined) ?? []) : []}
+        <Field label={t(`automations.params.${p.name}`)} issues={at(`args.${p.name}`)}>
+          {#if options.length}
+            <select value={String(args[p.name] ?? '')} onchange={(e) => setArg(p.name, e.currentTarget.value)}>
+              <option value="">{t('automations.choose')}</option>
+              {#each options as o (o)}<option value={o}>{o}</option>{/each}
+            </select>
+          {:else if p.kind === 'color'}
+            <input type="color" value={String(args[p.name] ?? '#ffffff')} oninput={(e) => setArg(p.name, e.currentTarget.value)} />
+          {:else if p.kind === 'number'}
+            <input type="number" step="any" min={p.min} max={p.max} value={args[p.name] === undefined ? '' : Number(args[p.name])} oninput={(e) => setArg(p.name, e.currentTarget.value === '' ? undefined : Number(e.currentTarget.value))} />
+          {:else}
+            <input value={String(args[p.name] ?? '')} oninput={(e) => setArg(p.name, e.currentTarget.value)} autocomplete="off" />
+          {/if}
+        </Field>
+      {/each}
+    </div>
+    {#if cap?.require_pin}
+      <p class="error" role="note">{t('automations.pin_protected')}</p>
+    {:else if cap?.security_relevant && !env.allowSecurity}
+      <p class="meta warn" role="note">{t('automations.security_needed')}</p>
+    {/if}
+    <label class="field inline"><input type="checkbox" checked={node.continue_on_error === true} onchange={(e) => flag('continue_on_error', e.currentTarget.checked)} /> {t('automations.continue_on_error')}</label>
+  {:else if node.type === 'set_mode'}
+    <div class="ae-grid">
+      <Field label={t('automations.fields.mode_id')} issues={at('mode_id')}>
+        <select value={node.mode_id} onchange={(e) => (node.mode_id = e.currentTarget.value)}>
+          <option value="">{t('automations.choose')}</option>
+          {#each [...env.modes].sort((a, b) => a.name.localeCompare(b.name)) as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
+        </select>
+      </Field>
+      <Field label={t('automations.fields.value')} issues={at('value')}>
+        {#if mode?.kind === 'select'}
+          <select value={str(node, 'value')} onchange={modeValueChoice}>
+            <option value="">{t('automations.choose')}</option>
+            {#each mode.options as o (o)}<option value={o}>{o}</option>{/each}
+          </select>
+        {:else}
+          <select value={node.value === undefined ? '' : String(node.value)} onchange={modeValueChoice}>
+            {#if node.value === undefined}<option value="">{t('automations.choose')}</option>{/if}
+            <option value="true">{t('state.on')}</option>
+            <option value="false">{t('state.off')}</option>
+          </select>
+        {/if}
+      </Field>
+    </div>
+    <label class="field inline"><input type="checkbox" checked={node.continue_on_error === true} onchange={(e) => flag('continue_on_error', e.currentTarget.checked)} /> {t('automations.continue_on_error')}</label>
+  {:else if node.type === 'notify'}
+    <div class="ae-grid">
+      <Field label={t('automations.fields.level')}>
+        <select value={str(node, 'level')} onchange={levelOf}>
+          {#each ['info', 'warning', 'critical'] as l (l)}<option value={l}>{t(`notify.level.${l}`)}</option>{/each}
+        </select>
+      </Field>
+      <Field label={t('automations.fields.title')}><input bind:value={node.title} autocomplete="off" /></Field>
+    </div>
+    <Field label={t('automations.fields.body')}><textarea rows="2" bind:value={node.body}></textarea></Field>
+    <fieldset class="choices">
+      <legend>{t('automations.fields.recipients')}</legend>
+      <label><input type="checkbox" checked={recipients.admins === true} onchange={(e) => setRecipients('admins', e.currentTarget.checked)} /> {t('automations.recipients_admins')}</label>
+      <label><input type="checkbox" checked={recipients.all_users === true} onchange={(e) => setRecipients('all_users', e.currentTarget.checked)} /> {t('automations.recipients_all')}</label>
+    </fieldset>
+    <div class="ae-grid">
+      <Field label={t('automations.recipients_users')}>
+        <select multiple size="4" onchange={(e) => setRecipients('user_ids', selected(e))}>
+          {#each [...env.users].sort((a, b) => a.display_name.localeCompare(b.display_name)) as u (u.id)}
+            <option value={u.id} selected={strings(recipients, 'user_ids').includes(u.id)}>{u.display_name}</option>
+          {/each}
+        </select>
+      </Field>
+      <Field label={t('automations.recipients_roles')}>
+        <select multiple size="4" onchange={(e) => setRecipients('role_ids', selected(e))}>
+          {#each [...env.roles].sort((a, b) => a.name.localeCompare(b.name)) as r (r.id)}
+            <option value={r.id} selected={strings(recipients, 'role_ids').includes(r.id)}>{r.name}</option>
+          {/each}
+        </select>
+      </Field>
+    </div>
+    {#if noRecipients}<p class="error" role="alert">{t('automations.no_recipients')}</p>{/if}
+    <details class="ae-adv" open={node.trigger_capability === true || list(node, 'capability_ids').length > 0 || !!node.key}>
+      <summary>{t('automations.advanced')}</summary>
+      <label class="field inline"><input type="checkbox" checked={node.trigger_capability === true} onchange={(e) => flag('trigger_capability', e.currentTarget.checked)} /> {t('automations.trigger_capability')}</label>
+      <p class="meta">{t('automations.trigger_capability_hint')}</p>
+      <Field label={t('automations.fields.capability_ids')} hint={t('automations.capability_ids_hint')}>
+        <select multiple size="4" onchange={(e) => { const v = selected(e); if (v.length) node.capability_ids = v; else delete node.capability_ids; }}>
+          {#each [...env.caps].sort((a, b) => a.label.localeCompare(b.label)) as c (c.id)}
+            <option value={c.id} selected={strings(node, 'capability_ids').includes(c.id)}>{c.label}</option>
+          {/each}
+        </select>
+      </Field>
+      <Field label={t('automations.fields.key')} hint={t('automations.notify_key_hint')}>
+        <input value={str(node, 'key')} oninput={(e) => { if (e.currentTarget.value) node.key = e.currentTarget.value; else delete node.key; }} autocomplete="off" />
+      </Field>
+    </details>
+  {:else if node.type === 'delay'}
+    <DurationInput bind:seconds={() => num(node, 'seconds'), (v) => (node.seconds = v)} label={t('automations.fields.seconds')} issues={at('seconds')} />
+  {:else if node.type === 'wait'}
+    <div class="ae-sub">
+      <h4>{t('automations.wait_for')}</h4>
+      <ConditionEditor bind:node={node.until} path="{path}.until" depth={depth + 1} awaitTriggers />
+    </div>
+    <div class="ae-grid">
+      <DurationInput bind:seconds={() => num(node, 'timeout_seconds'), (v) => (node.timeout_seconds = v)} label={t('automations.fields.timeout_seconds')} hint={t('automations.timeout_hint')} issues={at('timeout_seconds')} />
+      <label class="field inline"><input type="checkbox" checked={awaitContinue} onchange={(e) => { if (e.currentTarget.checked) delete node.continue_on_timeout; else node.continue_on_timeout = false; }} /> {t('automations.continue_on_timeout')}</label>
+    </div>
+  {:else if node.type === 'if'}
+    <div class="ae-sub">
+      <h4>{t('automations.if_condition')}</h4>
+      <ConditionEditor bind:node={node.condition} path="{path}.condition" depth={depth + 1} />
+    </div>
+    <div class="ae-sub">
+      <h4>{t('automations.then')}</h4>
+      <ActionList bind:actions={node.then} path="{path}.then" depth={depth + 1} />
+      {#each at('then') as i (i.code)}<span class="error" role="alert">{t(`automations.errors.${i.code}`, { field: t('automations.then') })}</span>{/each}
+    </div>
+    <div class="ae-sub">
+      <h4>{t('automations.else')}</h4>
+      {#if Array.isArray(node.else) && node.else.length > 0}
+        <ActionList bind:actions={node.else} path="{path}.else" depth={depth + 1} />
+      {:else}
+        <button type="button" class="secondary" onclick={addElse}>+ {t('automations.add_else')}</button>
+      {/if}
+    </div>
+  {:else if node.type === 'choose'}
+    {#each options as _, i (i)}
+      <div class="ae-node">
+        <div class="ae-head">
+          <strong>{t('automations.case', { n: i + 1 })}</strong><span class="ae-spacer"></span>
+          {#if options.length > 1}<button type="button" class="secondary" onclick={() => removeOption(i)} aria-label={t('automations.remove')}>✕</button>{/if}
+        </div>
+        <div class="ae-sub">
+          <h4>{t('automations.if_condition')}</h4>
+          <ConditionEditor bind:node={node.options[i].condition} path="{path}.options[{i}].condition" depth={depth + 2} />
+        </div>
+        <div class="ae-sub">
+          <h4>{t('automations.then')}</h4>
+          <ActionList bind:actions={node.options[i].actions} path="{path}.options[{i}].actions" depth={depth + 2} />
+        </div>
+      </div>
+    {/each}
+    <button type="button" class="secondary" onclick={addOption}>+ {t('automations.add_case')}</button>
+    <div class="ae-sub">
+      <h4>{t('automations.default_branch')}</h4>
+      {#if Array.isArray(node.default) && node.default.length > 0}
+        <ActionList bind:actions={node.default} path="{path}.default" depth={depth + 1} />
+      {:else}
+        <button type="button" class="secondary" onclick={addDefault}>+ {t('automations.add_default')}</button>
+      {/if}
+    </div>
+  {:else if node.type === 'script'}
+    <ScriptField bind:source={() => str(node, 'source'), (v) => (node.source = v)} label={t('automations.fields.source')} issues={at('source')} />
+  {:else if node.type === 'stop'}
+    <p class="meta">{t('automations.stop_hint')}</p>
+  {/if}
+</div>

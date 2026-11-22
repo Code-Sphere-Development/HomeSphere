@@ -260,3 +260,22 @@ func (s *Service) extendDefault(ctx context.Context, flag string, caps []string,
 	}
 	return nil
 }
+
+// DefaultRuleIDs maps the IDs of the rules created as defaults to their
+// default (the Default… constants), for marking them in the list.
+func (s *Service) DefaultRuleIDs(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name, rule_id FROM automation_flags WHERE rule_id <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var name, ruleID string
+		if err := rows.Scan(&name, &ruleID); err != nil {
+			return nil, err
+		}
+		out[ruleID] = strings.TrimPrefix(name, flagPrefix)
+	}
+	return out, rows.Err()
+}

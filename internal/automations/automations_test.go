@@ -18,6 +18,12 @@ type fakeRefs struct {
 	devices map[string]bool
 	modes   map[string]bool
 	persons map[string]bool
+	// nonAdmins are owners that are no administrators (all others are).
+	nonAdmins map[string]bool
+}
+
+func (f *fakeRefs) OwnerIsAdmin(_ context.Context, id string) (bool, error) {
+	return !f.nonAdmins[id], nil
 }
 
 func newRefs() *fakeRefs {
@@ -450,3 +456,41 @@ func TestValidateContinueFlagsAndConditionWait(t *testing.T) {
 		wantCode(t, Validate(rule(eventDef(okTrigger, ``, act)), refs), CodeInvalidValue)
 	}
 }
+
+// Health triggers on platform problems (and plugin filters) read
+// administrator information: only for rules owned by an administrator;
+// a checker that cannot tell fails closed.
+func TestHealthTriggerPlatformKindsNeedAdminOwner(t *testing.T) {
+	platform := []string{
+		`{"type":"health","kind":"plugin_down"}`,
+		`{"type":"health","kind":"mass_outage","plugin_id":"hue"}`,
+		`{"type":"health","kind":"automation_failing"}`,
+		`{"type":"health","kind":"battery_low","plugin_id":"hue"}`,
+	}
+	device := []string{
+		`{"type":"health","kind":"battery_low"}`,
+		`{"type":"health","kind":"stale","device_id":"dev1","capability_id":"lamp"}`,
+		`{"type":"health","kind":"unavailable"}`,
+		`{"type":"health","kind":"command_unconfirmed"}`,
+	}
+	refs := newRefs()
+	refs.nonAdmins = map[string]bool{"u1": true}
+	for _, tr := range platform {
+		wantCode(t, Validate(rule(eventDef(tr, ``, okAction)), refs), CodeOwnerNotAdmin)
+		// An until of a wait is checked like a trigger.
+		wantCode(t, Validate(rule(eventDef(okTrigger, ``, `{"type":"wait","until":`+tr+`,"timeout_seconds":5}`)), refs), CodeOwnerNotAdmin)
+		if err := Validate(rule(eventDef(tr, ``, okAction)), newRefs()); err != nil {
+			t.Fatalf("admin owner, %s: %v", tr, err)
+		}
+	}
+	for _, tr := range device {
+		if err := Validate(rule(eventDef(tr, ``, okAction)), refs); err != nil {
+			t.Fatalf("non-admin owner, %s: %v", tr, err)
+		}
+	}
+	// A RefChecker that does not know owners fails closed.
+	wantCode(t, Validate(rule(eventDef(platform[0], ``, okAction)), noOwnerRefs{newRefs()}), CodeOwnerNotAdmin)
+}
+
+// noOwnerRefs hides OwnerIsAdmin of the wrapped checker.
+type noOwnerRefs struct{ RefChecker }

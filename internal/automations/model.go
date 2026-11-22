@@ -220,6 +220,9 @@ const (
 	CodeTooMany          = "too_many"
 	CodeSecurityNotAllow = "security_not_allowed"
 	CodePinProtected     = "pin_protected"
+	// CodeOwnerNotAdmin: the rule reads administrator information (platform
+	// health) but its owner is no administrator.
+	CodeOwnerNotAdmin = "owner_not_admin"
 )
 
 // Limits of a definition.
