@@ -153,10 +153,11 @@ test('unmounting mid-job stops polling, reload and onchange', async () => {
   expect(onchange).not.toHaveBeenCalled();
 });
 
-test('an app that is updating after a page reload is refreshed every 2 s until it is done, and not after unmount', async () => {
+test('an app that is updating after a page reload is refreshed every 2 s; onchange once when it ends; nothing after unmount', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     let listCalls = 0;
+    const onchange = vi.fn();
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
@@ -165,15 +166,68 @@ test('an app that is updating after a page reload is refreshed every 2 s until i
         return json({ apps: [{ ...grafana, updating: listCalls < 3 }] });
       })
     );
-    const { unmount } = render(SupervisorSection, {});
+    const { unmount } = render(SupervisorSection, { onchange });
     await waitFor(() => expect(listCalls).toBe(1));
     await vi.advanceTimersByTimeAsync(2100);
     expect(listCalls).toBe(2);
+    expect(onchange).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(2100);
-    expect(listCalls).toBe(3); // now not updating any more
+    expect(listCalls).toBe(3); // not updating any more
+    expect(onchange).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(6000);
     expect(listCalls).toBe(3);
     unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('after unmount no refresh happens, even while the app is still updating', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let listCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/admin/supervisor')) return json({ available: true, status: { docker: true }, catalog });
+        listCalls++;
+        return json({ apps: [{ ...grafana, updating: true }] });
+      })
+    );
+    const { unmount } = render(SupervisorSection, {});
+    await waitFor(() => expect(listCalls).toBe(1));
+    unmount();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(listCalls).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('unmounting before the initial load resolves creates no interval', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let listCalls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        await gate;
+        if (url.endsWith('/admin/supervisor')) return json({ available: true, status: { docker: true }, catalog });
+        listCalls++;
+        return json({ apps: [{ ...grafana, updating: true }] });
+      })
+    );
+    const { unmount } = render(SupervisorSection, {});
+    unmount();
+    release();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(listCalls).toBeLessThanOrEqual(1); // at most the load already in flight
+    const settled = listCalls;
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(listCalls).toBe(settled);
+    expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.useRealTimers();
   }
