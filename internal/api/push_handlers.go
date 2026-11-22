@@ -1,0 +1,117 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"smarthome/internal/notify/webpush"
+)
+
+// Web Push (Spec TP4 §7): a browser registers its push subscription for the
+// signed-in user's client; a user sees, tests and deletes only their own.
+
+// pushRoutes registers the endpoints below /me (sessions only).
+func (s *server) pushRoutes(r chi.Router) {
+	r.Get("/me/push-subscriptions", s.listMyPushSubscriptions)
+	r.Post("/me/push-subscriptions", s.createMyPushSubscription)
+	r.Delete("/me/push-subscriptions/{id}", s.deleteMyPushSubscription)
+	r.Post("/me/push-subscriptions/{id}/test", s.testMyPushSubscription)
+}
+
+// pushView is a subscription as the API shows it. The endpoint is the
+// owner's own (the page matches it with its browser's subscription); the
+// keys are never returned.
+type pushView struct {
+	ID        string     `json:"id"`
+	ClientID  string     `json:"client_id"`
+	Endpoint  string     `json:"endpoint"`
+	CreatedAt time.Time  `json:"created_at"`
+	LastOKAt  *time.Time `json:"last_ok_at"`
+	Failures  int        `json:"failures"`
+}
+
+func viewPush(s webpush.Subscription) pushView {
+	return pushView{ID: s.ID, ClientID: s.ClientID, Endpoint: s.Endpoint, CreatedAt: s.CreatedAt, LastOKAt: s.LastOKAt, Failures: s.Failures}
+}
+
+// getVAPIDKey serves the application server key every signed-in actor needs
+// to subscribe.
+func (s *server) getVAPIDKey(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"public_key": s.deps.Push.PublicKey()})
+}
+
+// listMyPushSubscriptions: oldest first.
+func (s *server) listMyPushSubscriptions(w http.ResponseWriter, r *http.Request) {
+	subs, err := s.deps.Push.List(r.Context(), authFrom(r.Context()).user.ID)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	out := make([]pushView, len(subs))
+	for i, sub := range subs {
+		out[i] = viewPush(sub)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"subscriptions": out})
+}
+
+// createMyPushSubscription takes the browser's PushSubscription as JSON
+// ({endpoint, keys: {p256dh, auth}}); the client is the session's.
+func (s *server) createMyPushSubscription(w http.ResponseWriter, r *http.Request) {
+	a := authFrom(r.Context())
+	var req struct {
+		Endpoint string `json:"endpoint"`
+		Keys     struct {
+			P256dh string `json:"p256dh"`
+			Auth   string `json:"auth"`
+		} `json:"keys"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	sub, err := s.deps.Push.Subscribe(r.Context(), a.user.ID, a.session.ClientID, req.Endpoint, req.Keys.P256dh, req.Keys.Auth)
+	switch {
+	case errors.Is(err, webpush.ErrInvalid):
+		invalidInput(w, "invalid push subscription: https endpoint of a push service and valid keys required")
+	case errors.Is(err, webpush.ErrLimit):
+		writeError(w, http.StatusConflict, CodeConflict, "too many push subscriptions")
+	case err != nil:
+		internalError(w, r, err)
+	default:
+		writeJSON(w, http.StatusCreated, viewPush(sub))
+	}
+}
+
+func (s *server) deleteMyPushSubscription(w http.ResponseWriter, r *http.Request) {
+	err := s.deps.Push.Delete(r.Context(), authFrom(r.Context()).user.ID, chi.URLParam(r, "id"))
+	switch {
+	case errors.Is(err, webpush.ErrNotFound):
+		notFound(w, r)
+	case err != nil:
+		internalError(w, r, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// testMyPushSubscription sends a test push to the subscription. A push
+// service that dropped it (404/410) leaves it deleted and answers 404; any
+// other refusal is 502 push_failed.
+func (s *server) testMyPushSubscription(w http.ResponseWriter, r *http.Request) {
+	a := authFrom(r.Context())
+	title, body := "Smarthome", "Push-Benachrichtigungen funktionieren."
+	if a.user.Locale == "en" {
+		body = "Push notifications work."
+	}
+	err := s.deps.Push.SendTest(r.Context(), a.user.ID, chi.URLParam(r, "id"), title, body)
+	switch {
+	case errors.Is(err, webpush.ErrNotFound), errors.Is(err, webpush.ErrGone):
+		notFound(w, r)
+	case err != nil:
+		writeError(w, http.StatusBadGateway, CodePushFailed, "the push service did not accept the message")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}

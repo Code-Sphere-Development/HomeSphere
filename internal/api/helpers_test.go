@@ -3,12 +3,15 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -28,6 +31,7 @@ import (
 	"smarthome/internal/identity"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/notify"
+	"smarthome/internal/notify/webpush"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
@@ -56,11 +60,16 @@ type env struct {
 	// rateClock is the clock of the sign-in rate limit (stands still).
 	rateClock *fakeClock
 
-	bus     *events.Bus
-	notify  *notify.Notifier
-	grants  *policy.Store
-	engine  *policy.Engine
-	devices *devices.Registry
+	bus    *events.Bus
+	notify *notify.Notifier
+	// push is the Web Push service; pushSrv its fake push service (TLS on
+	// 127.0.0.1, let through by the test guard), answering pushStatus.
+	push       *webpush.Service
+	pushSrv    *httptest.Server
+	pushStatus atomic.Int32
+	grants     *policy.Store
+	engine     *policy.Engine
+	devices    *devices.Registry
 	// policyClock is the policy engine's clock (grant validity).
 	policyClock *fakeClock
 	// timers are the WebSocket access boundary timers.
@@ -148,6 +157,7 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	audit.RegisterSettings(st)
 	backup.RegisterSettings(st)
 	mqtt.RegisterSettings(st)
+	webpush.RegisterSettings(st)
 	box, err := secrets.LoadOrCreate(layout.SecretKey())
 	if err != nil {
 		t.Fatal(err)
@@ -197,7 +207,20 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	autos := automations.New(db, automations.NewRegistryRefs(reg, e.helpers))
 	reg.OnDeviceMerged(autos.HandleDeviceMerged)
 	e.notify = notify.New(notify.Config{DB: db, Users: ids, Access: reg, Bus: bus})
-	deps := Deps{Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
+	e.pushStatus.Store(http.StatusCreated)
+	e.pushSrv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(int(e.pushStatus.Load()))
+	}))
+	t.Cleanup(e.pushSrv.Close)
+	pool := x509.NewCertPool()
+	pool.AddCert(e.pushSrv.Certificate())
+	pg := &webpush.Guard{Allow: func(a netip.Addr) bool { return a.IsLoopback() }}
+	e.push, err = webpush.NewService(context.Background(), webpush.Config{DB: db, Box: box, Settings: st, Guard: pg,
+		Client: pg.Client(&tls.Config{RootCAs: pool}, 5*time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := Deps{Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
 		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }}

@@ -37,6 +37,8 @@ const (
 	CodeInvalidBackup        = "invalid_backup"
 	CodeTooLarge             = "too_large"
 	CodeInternal             = "internal"
+	// CodePushFailed: a push service refused or could not be reached.
+	CodePushFailed = "push_failed"
 	// CodeStreamUnavailable: camera live video cannot be served (go2rtc
 	// missing or not running); the client shows snapshots instead.
 	CodeStreamUnavailable = "stream_unavailable"

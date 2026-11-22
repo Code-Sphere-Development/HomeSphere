@@ -3,6 +3,7 @@
   import { mdiBell } from '@mdi/js';
   import { t } from '$lib/i18n';
   import { loadNotifications, notifications, onNotificationMessage, resetNotifications } from '$lib/notify';
+  import { isOpenCenterMessage, wantsCenter } from '$lib/push';
   import { onAccessChanged, onNotification, onReconnected } from '$lib/ws';
   import Icon from '../Icon.svelte';
   import Center from './Center.svelte';
@@ -19,8 +20,21 @@
 
   onMount(() => {
     void loadNotifications();
+    // A click on a push message: a new window arrives with ?notifications=1,
+    // an open one gets a message from the service worker.
+    if (wantsCenter(location.search)) {
+      open = true;
+      const u = new URL(location.href);
+      u.searchParams.delete('notifications');
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    }
+    const onWorkerMessage = (e: MessageEvent) => {
+      if (isOpenCenterMessage(e.data)) open = true;
+    };
+    navigator.serviceWorker?.addEventListener('message', onWorkerMessage);
     const offs = [onNotification(onNotificationMessage), onReconnected(() => void loadNotifications()), onAccessChanged(() => void loadNotifications())];
     return () => {
+      navigator.serviceWorker?.removeEventListener('message', onWorkerMessage);
       offs.forEach((off) => off());
       resetNotifications();
     };
