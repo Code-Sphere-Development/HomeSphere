@@ -1,7 +1,9 @@
 package supervisor
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -59,6 +61,9 @@ func TestCreateRequestShape(t *testing.T) {
 	}
 	if !reflect.DeepEqual(hc["SecurityOpt"], []any{"no-new-privileges"}) {
 		t.Errorf("SecurityOpt = %v", hc["SecurityOpt"])
+	}
+	if hc["MemorySwap"] != hc["Memory"] {
+		t.Errorf("MemorySwap = %v, Memory = %v", hc["MemorySwap"], hc["Memory"])
 	}
 	if hc["Memory"] != float64(512*1024*1024) {
 		t.Errorf("Memory = %v", hc["Memory"])
@@ -124,7 +129,7 @@ func TestForeignContainerNeverTouched(t *testing.T) {
 			"stop":    d.Stop(ctx, ref),
 			"restart": d.Restart(ctx, ref),
 			"start":   d.Start(ctx, ref),
-			"rename":  d.Rename(ctx, ref, "other-name"),
+			"rename":  d.Rename(ctx, ref, "smarthome-app-other"),
 			"remove":  d.Remove(ctx, ref),
 		}
 		_, logsErr := d.Logs(ctx, ref, 10)
@@ -299,6 +304,16 @@ func TestVolumes(t *testing.T) {
 	if err := d.RemoveVolume(ctx, "postgres-data"); err == nil {
 		t.Fatal("foreign volume removal accepted")
 	}
+	f.volumes["smarthome-app-x-nolabel"] = nil
+	if err := d.RemoveVolume(ctx, "smarthome-app-x-nolabel"); !errors.Is(err, ErrNotManaged) {
+		t.Fatalf("unlabeled volume removal = %v, want ErrNotManaged", err)
+	}
+	if _, ok := f.volumes["smarthome-app-x-nolabel"]; !ok {
+		t.Fatal("unlabeled volume was deleted")
+	}
+	if err := d.CreateVolume(ctx, "smarthome-app-../x", nil); err == nil {
+		t.Fatal("bad volume name accepted")
+	}
 	if err := d.RemoveVolume(ctx, name); err != nil {
 		t.Fatal(err)
 	}
@@ -326,5 +341,154 @@ func TestAPIErrorCarriesStatusAndMessage(t *testing.T) {
 	v, err := d.Version(ctx)
 	if err != nil || v.APIVersion == "" {
 		t.Fatalf("Version = %+v %v", v, err)
+	}
+}
+
+func TestRefsCannotAlterRoutes(t *testing.T) {
+	d, f := newTestDocker(t)
+	ctx := context.Background()
+	for _, ref := range []string{"../images/evil:1", "..", ".", "a/b", "a?x=1", "", "-x", "a%2Fb"} {
+		if err := d.Stop(ctx, ref); err == nil {
+			t.Errorf("Stop(%q) accepted", ref)
+		}
+		if _, err := d.Inspect(ctx, ref); err == nil {
+			t.Errorf("Inspect(%q) accepted", ref)
+		}
+		if _, err := d.Logs(ctx, ref, 1); err == nil {
+			t.Errorf("Logs(%q) accepted", ref)
+		}
+	}
+	for _, n := range []string{"../x", "other-name", "smarthome-app-a/b"} {
+		if _, err := d.Create(ctx, n, testSpec()); err == nil {
+			t.Errorf("Create(%q) accepted", n)
+		}
+	}
+	if err := d.Rename(ctx, "smarthome-app-a", "x"); err == nil {
+		t.Error("Rename to foreign-looking name accepted")
+	}
+	if n := len(f.Requests()); n != 0 {
+		t.Fatalf("%d requests reached the engine: %v", n, f.Requests())
+	}
+}
+
+func TestBadImagesRejected(t *testing.T) {
+	d, f := newTestDocker(t)
+	ctx := context.Background()
+	for _, img := range []string{"../containers/x", "../containers/x:1", "a/../b:1", "x:latest", "x", "x:1@sha256:ab", "x/y:1?z"} {
+		if err := d.Pull(ctx, img); err == nil {
+			t.Errorf("Pull(%q) accepted", img)
+		}
+		if _, err := d.ImageID(ctx, img); err == nil {
+			t.Errorf("ImageID(%q) accepted", img)
+		}
+		s := testSpec()
+		s.Image = img
+		if _, err := d.Create(ctx, "smarthome-app-a", s); err == nil {
+			t.Errorf("Create(%q) accepted", img)
+		}
+	}
+	if n := len(f.Requests()); n != 0 {
+		t.Fatalf("%d requests reached the engine", n)
+	}
+}
+
+func TestRedirectNotFollowed(t *testing.T) {
+	d, f := newTestDocker(t)
+	f.Redirect = true
+	_, err := d.Version(context.Background())
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != 301 {
+		t.Fatalf("err = %v, want APIError 301", err)
+	}
+	for _, r := range f.Requests() {
+		if r.Path == "/containers/json" {
+			t.Fatal("redirect was followed")
+		}
+	}
+}
+
+func TestMalformedContainerIDRejected(t *testing.T) {
+	d, f := newTestDocker(t)
+	ctx := context.Background()
+	if _, err := d.Create(ctx, "smarthome-app-a", testSpec()); err != nil {
+		t.Fatal(err)
+	}
+	f.BadInspectID = true
+	if err := d.Stop(ctx, "smarthome-app-a"); err == nil {
+		t.Fatal("malformed id accepted")
+	}
+	for _, r := range f.Mutating() {
+		if strings.Contains(r.Path, "stop") {
+			t.Fatalf("mutating call after bad id: %v", r)
+		}
+	}
+}
+
+func TestCreateFailureSurfaced(t *testing.T) {
+	d, f := newTestDocker(t)
+	f.FailCreate = true
+	_, err := d.Create(context.Background(), "smarthome-app-a", testSpec())
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != 500 {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestMountTargetRules(t *testing.T) {
+	d, _ := newTestDocker(t)
+	for _, p := range []string{"/", "data", "/a/../b", "/data/"} {
+		s := testSpec()
+		s.Volumes = map[string]string{"smarthome-app-x-data": p}
+		if _, err := d.Create(context.Background(), "smarthome-app-a", s); err == nil {
+			t.Errorf("target %q accepted", p)
+		}
+	}
+}
+
+func TestLogsCapped(t *testing.T) {
+	d, f := newTestDocker(t)
+	ctx := context.Background()
+	id, _ := d.Create(ctx, "smarthome-app-a", testSpec())
+	c := f.Container("smarthome-app-a")
+	line := strings.Repeat("x", 1023) + "\n"
+	f.mu.Lock()
+	for i := 0; i < 6000; i++ { // ~6 MiB
+		c.Logs = append(c.Logs, muxFrame(1, line)...)
+	}
+	f.mu.Unlock()
+	lines, err := d.Logs(ctx, id, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) == 0 || len(lines) > 4100 {
+		t.Fatalf("lines = %d, expected capped output", len(lines))
+	}
+}
+
+func TestLogsTailClamped(t *testing.T) {
+	d, f := newTestDocker(t)
+	ctx := context.Background()
+	id, _ := d.Create(ctx, "smarthome-app-a", testSpec())
+	if _, err := d.Logs(ctx, id, 5000); err != nil {
+		t.Fatal(err)
+	}
+	var q string
+	for _, r := range f.Requests() {
+		if strings.HasSuffix(r.Path, "/logs") {
+			q = r.Query
+		}
+	}
+	if !strings.Contains(q, "tail=1000") {
+		t.Errorf("logs query %q, want tail=1000", q)
+	}
+}
+
+func TestDemuxRejectsOversizedFrame(t *testing.T) {
+	h := make([]byte, 8)
+	h[0] = 1
+	binary.BigEndian.PutUint32(h[4:], maxLogBytes+1)
+	// Only the header is present: the error must come before any payload copy.
+	if _, err := demuxLines(bytes.NewReader(h)); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("err = %v", err)
 	}
 }
