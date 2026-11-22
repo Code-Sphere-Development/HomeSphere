@@ -424,7 +424,9 @@
     "push_failures": "{count} failed attempts in a row",
     "push_remove": "Remove",
     "push_removed": "Subscription removed.",
-    "push_unknown_client": "Unknown device"
+    "push_unknown_client": "Unknown device",
+    "push_contact_hint": "For iPhone and Safari, set a contact email (setting \"Contact for push notifications\", e.g. mailto:name@example.org). Without it Apple's push service rejects messages.",
+    "push_contact_link": "Open settings"
   },
   "admin": {
     "table": {
@@ -1042,6 +1044,9 @@
         "trusted_proxies": "Trusted proxies",
         "allowed_origins": "Allowed origins",
         "login_rate_per_minute": "Sign-in attempts per minute",
+        "notify": {
+          "push_contact": "Contact for push notifications (mailto: or https:, empty = none)"
+        },
         "session_lifetime": "Session lifetime",
         "password_min_length": "Minimum password length",
         "lockout_threshold": "Failed attempts before lockout",

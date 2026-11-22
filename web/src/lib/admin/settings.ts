@@ -15,6 +15,7 @@ export const SETTINGS: SettingDef[] = [
   { key: 'trusted_proxies', kind: 'lines', group: 'access' },
   { key: 'allowed_origins', kind: 'lines', group: 'access' },
   { key: 'login_rate_per_minute', kind: 'int', group: 'access' },
+  { key: 'notify.push_contact', kind: 'text', group: 'access' },
   { key: 'session_lifetime', kind: 'duration', group: 'security' },
   { key: 'password_min_length', kind: 'int', group: 'security' },
   { key: 'lockout_threshold', kind: 'int', group: 'security' },

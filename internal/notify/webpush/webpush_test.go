@@ -178,6 +178,7 @@ type pushServer struct {
 	headers http.Header
 	body    []byte
 	hits    int
+	delay   time.Duration
 }
 
 func newPushServer(t *testing.T, status int) *pushServer {
@@ -189,13 +190,16 @@ func newPushServer(t *testing.T, status int) *pushServer {
 		ps.mu.Lock()
 		ps.hits++
 		ps.headers, ps.body = r.Header.Clone(), buf.Bytes()
-		st := ps.status
+		st, delay := ps.status, ps.delay
 		ps.mu.Unlock()
+		time.Sleep(delay)
 		w.WriteHeader(st)
 	}))
 	t.Cleanup(ps.Close)
 	return ps
 }
+
+func (ps *pushServer) setDelay(d time.Duration) { ps.mu.Lock(); ps.delay = d; ps.mu.Unlock() }
 
 func (ps *pushServer) setStatus(s int) { ps.mu.Lock(); ps.status = s; ps.mu.Unlock() }
 
@@ -391,15 +395,34 @@ func TestSubscriptionsOwnOnlyAndValidation(t *testing.T) {
 	if err := e.Delete(ctx, "anna", a.ID); err != nil {
 		t.Fatal(err)
 	}
-	// Re-subscribing the same endpoint moves it to the new owner, same ID.
+	// The same user re-subscribing updates in place; another user's endpoint
+	// is a conflict and stays untouched (no takeover).
 	p, au := newBrowserKeys(t)
 	first, _ := e.Subscribe(ctx, "anna", "c-anna", e.ps.URL+"/same", p, au)
-	moved, err := e.Subscribe(ctx, "bob", "c-bob", e.ps.URL+"/same", p, au)
-	if err != nil || moved.ID != first.ID || moved.UserID != "bob" {
-		t.Fatalf("move: %v %v", moved, err)
+	p2, au2 := newBrowserKeys(t)
+	again, err := e.Subscribe(ctx, "anna", "c-anna", e.ps.URL+"/same", p2, au2)
+	if err != nil || again.ID != first.ID || again.P256dh != p2 {
+		t.Fatalf("update in place: %v %v", again, err)
 	}
-	if l, _ := e.List(ctx, "anna"); len(l) != 0 {
-		t.Fatalf("anna still has it: %v", l)
+	if _, err := e.db.Exec(`UPDATE push_subscriptions SET failures = 3 WHERE id = ?`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	p3, au3 := newBrowserKeys(t)
+	if _, err := e.Subscribe(ctx, "bob", "c-bob", e.ps.URL+"/same", p3, au3); !errors.Is(err, ErrConflict) {
+		t.Fatalf("takeover: %v", err)
+	}
+	l, _ := e.List(ctx, "anna")
+	var kept Subscription
+	for _, x := range l {
+		if x.ID == first.ID {
+			kept = x
+		}
+	}
+	if kept.UserID != "anna" || kept.P256dh != p2 || kept.Auth != au2 || kept.Failures != 3 || kept.ClientID != "c-anna" {
+		t.Fatalf("anna's row changed by bob's attempt: %+v", kept)
+	}
+	if lb, _ := e.List(ctx, "bob"); len(lb) != 1 {
+		t.Fatalf("bob got the endpoint: %v", lb)
 	}
 	// Validation.
 	if _, err := e.Subscribe(ctx, "anna", "c-anna", "http://example.org/x", p, au); !errors.Is(err, ErrInvalid) {
@@ -417,7 +440,7 @@ func TestSubscriptionsOwnOnlyAndValidation(t *testing.T) {
 		t.Fatalf("loopback in production: %v", err)
 	}
 	e.cfg.Guard = &Guard{Allow: func(a netip.Addr) bool { return a.IsLoopback() }}
-	for i := 0; i < MaxPerUser; i++ {
+	for i := 0; i < MaxPerUser-1; i++ {
 		if _, err := e.Subscribe(ctx, "anna", "c-anna", e.ps.URL+"/many/"+string(rune('a'+i)), p, au); err != nil {
 			t.Fatalf("%d: %v", i, err)
 		}
@@ -476,7 +499,47 @@ func TestDeliverMapsLevelCountsFailures(t *testing.T) {
 	if l[0].LastOKAt == nil || l[0].Failures != 0 {
 		t.Fatalf("success not recorded: %+v", l[0])
 	}
-	e.ps.setStatus(http.StatusInternalServerError)
+	// Transient answers (5xx, 429, 408) and a rejected VAPID identity (403)
+	// are errors but say nothing about the subscription: not counted.
+	for _, st := range []int{500, 503, 429, 408, 403} {
+		e.ps.setStatus(st)
+		if err := e.Deliver(ctx, "anna", notify.Delivered{ID: "n", Level: notify.LevelInfo, Title: "T"}); err == nil {
+			t.Fatalf("%d not reported", st)
+		}
+		if l, _ = e.List(ctx, "anna"); len(l) != 1 || l[0].Failures != 0 {
+			t.Fatalf("%d counted: %+v", st, l)
+		}
+	}
+	// So are transport errors: a deadline, an unresolvable host, a refused connection.
+	for name, mutate := range map[string]func(){
+		"deadline": func() { e.ps.setStatus(201); e.ps.setDelay(300 * time.Millisecond) },
+		"dns": func() {
+			e.ps.setDelay(0)
+			e.cfg.Guard.Lookup = func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("nxdomain") }
+			if _, err := e.db.Exec(`UPDATE push_subscriptions SET endpoint = 'https://nowhere.example/x' WHERE user_id = 'anna'`); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		mutate()
+		dctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		if name == "dns" {
+			dctx = ctx
+		}
+		err := e.Deliver(dctx, "anna", notify.Delivered{ID: "n", Level: notify.LevelInfo, Title: "T"})
+		cancel()
+		if err == nil {
+			t.Fatalf("%s not reported", name)
+		}
+		if l, _ = e.List(ctx, "anna"); len(l) != 1 || l[0].Failures != 0 {
+			t.Fatalf("%s counted: %+v", name, l)
+		}
+	}
+	e.ps.setDelay(0)
+	e.cfg.Guard.Lookup = nil
+	e.db.Exec(`UPDATE push_subscriptions SET endpoint = ? WHERE user_id = 'anna'`, e.ps.URL+"/a")
+	// A definitive refusal (400) is counted; success resets the count.
+	e.ps.setStatus(http.StatusBadRequest)
 	if err := e.Deliver(ctx, "anna", notify.Delivered{ID: "n", Level: notify.LevelInfo, Title: "T"}); err == nil {
 		t.Fatal("failure not reported")
 	}
@@ -488,14 +551,30 @@ func TestDeliverMapsLevelCountsFailures(t *testing.T) {
 	if l, _ = e.List(ctx, "anna"); l[0].Failures != 0 {
 		t.Fatalf("success must reset the count: %+v", l)
 	}
-	// Persistently failing subscriptions are pruned.
+	// Persistently refused subscriptions are pruned.
 	if _, err := e.db.Exec(`UPDATE push_subscriptions SET failures = ?`, MaxFailures-1); err != nil {
 		t.Fatal(err)
 	}
-	e.ps.setStatus(http.StatusInternalServerError)
+	e.ps.setStatus(http.StatusBadRequest)
 	_ = e.Deliver(ctx, "anna", notify.Delivered{ID: "n", Level: notify.LevelInfo, Title: "T"})
 	if l, _ = e.List(ctx, "anna"); len(l) != 0 {
 		t.Fatalf("not pruned: %+v", l)
+	}
+}
+
+func TestDeleteForClient(t *testing.T) {
+	e := newSvc(t)
+	ctx := context.Background()
+	e.sub(t, "anna", "/a")
+	e.sub(t, "bob", "/b")
+	if n, err := e.DeleteForClient(ctx, "c-anna"); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	if l, _ := e.List(ctx, "anna"); len(l) != 0 {
+		t.Fatal("kept")
+	}
+	if l, _ := e.List(ctx, "bob"); len(l) != 1 {
+		t.Fatal("bob's was removed")
 	}
 }
 

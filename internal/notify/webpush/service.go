@@ -65,6 +65,8 @@ var (
 	ErrNotFound = errors.New("webpush: subscription not found")
 	ErrLimit    = errors.New("webpush: too many subscriptions")
 	ErrInvalid  = errors.New("webpush: invalid subscription")
+	// ErrConflict: the endpoint belongs to another user; ownership is never transferred.
+	ErrConflict = errors.New("webpush: endpoint belongs to another user")
 )
 
 // RegisterSettings declares the contact setting.
@@ -138,6 +140,10 @@ func (s *Service) contact() string {
 	return v
 }
 
+// ContactConfigured reports whether an administrator set the VAPID contact
+// (Apple's push service refuses the default).
+func (s *Service) ContactConfigured() bool { return s.contact() != "" }
+
 func (s *Service) loadKeys(ctx context.Context) (*Keys, error) {
 	var sealed string
 	err := s.cfg.DB.QueryRowContext(ctx, `SELECT private_sealed FROM push_vapid WHERE id = 1`).Scan(&sealed)
@@ -207,10 +213,12 @@ func scanSub(r interface{ Scan(...any) error }) (Subscription, error) {
 }
 
 // Subscribe stores the subscription of a client. The endpoint must pass the
-// Guard and the keys be valid (ErrInvalid wraps the reason). The same
-// endpoint again (the browser re-subscribing, maybe for another user) keeps
-// its ID and takes the new owner, client and keys. ErrLimit when the user
-// has MaxPerUser others.
+// Guard and the keys be valid (ErrInvalid wraps the reason, which callers
+// log but do not show: it would tell what the core's network can reach). The
+// same endpoint again by the same user updates the row in place (client and
+// keys); an endpoint of another user is ErrConflict and stays untouched,
+// ownership is never transferred. ErrLimit when the user has MaxPerUser
+// others.
 func (s *Service) Subscribe(ctx context.Context, userID, clientID, endpoint, p256dh, auth string) (Subscription, error) {
 	if endpoint == "" || len(endpoint) > MaxEndpointLen {
 		return Subscription{}, fmt.Errorf("%w: endpoint missing or too long", ErrInvalid)
@@ -223,6 +231,14 @@ func (s *Service) Subscribe(ctx context.Context, userID, clientID, endpoint, p25
 	}
 	var out Subscription
 	err := s.cfg.DB.Tx(ctx, func(tx *sql.Tx) error {
+		var owner string
+		switch err := tx.QueryRowContext(ctx, `SELECT user_id FROM push_subscriptions WHERE endpoint = ?`, endpoint).Scan(&owner); {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return err
+		case owner != userID:
+			return ErrConflict
+		}
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ? AND endpoint <> ?`,
 			userID, endpoint).Scan(&n); err != nil {
@@ -233,8 +249,9 @@ func (s *Service) Subscribe(ctx context.Context, userID, clientID, endpoint, p25
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO push_subscriptions(id, user_id, client_id, endpoint, p256dh, auth, created_at)
 			VALUES (?,?,?,?,?,?,?)
-			ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, client_id = excluded.client_id,
-			  p256dh = excluded.p256dh, auth = excluded.auth, failures = 0`,
+			ON CONFLICT(endpoint) DO UPDATE SET client_id = excluded.client_id,
+			  p256dh = excluded.p256dh, auth = excluded.auth, failures = 0
+			  WHERE user_id = excluded.user_id`,
 			ids.New(), userID, clientID, endpoint, p256dh, auth, store.FormatTime(s.cfg.Now())); err != nil {
 			return err
 		}
@@ -275,6 +292,18 @@ func (s *Service) Delete(ctx context.Context, userID, id string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// DeleteForClient removes the subscriptions of a client (sign-out or
+// revocation): the next person on that device must not receive the previous
+// user's notifications. It returns how many were removed.
+func (s *Service) DeleteForClient(ctx context.Context, clientID string) (int, error) {
+	res, err := s.cfg.DB.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE client_id = ?`, clientID)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
 }
 
 func (s *Service) get(ctx context.Context, userID, id string) (Subscription, error) {
@@ -359,6 +388,29 @@ func (s *Service) Deliver(ctx context.Context, userID string, n notify.Delivered
 	return errors.Join(errs...)
 }
 
+// countsAsFailure: only a definitive refusal by the push service counts
+// toward pruning: a 4xx answer other than 408 and 429 (transient) and 403
+// (the core's VAPID identity is refused: a configuration error that hits
+// every subscription alike). Transport, DNS, TLS, deadline and 5xx errors
+// say nothing about the subscription (an outage of the core's uplink must not
+// delete everybody's subscriptions).
+func countsAsFailure(err error) bool {
+	var se *StatusError
+	if !errors.As(err, &se) {
+		return false
+	}
+	switch se.Status {
+	case http.StatusForbidden, http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return false
+	}
+	return se.Status >= 400 && se.Status < 500
+}
+
+func isRejectedAuth(err error) bool {
+	var se *StatusError
+	return errors.As(err, &se) && se.Status == http.StatusForbidden
+}
+
 // push sends to one subscription and records the outcome.
 func (s *Service) push(ctx context.Context, sub Subscription, body []byte, urgency Urgency, ttl time.Duration) error {
 	err := s.sender.Send(ctx, sub, body, urgency, ttl)
@@ -374,6 +426,13 @@ func (s *Service) push(ctx context.Context, sub Subscription, body []byte, urgen
 		}
 		slog.Info("webpush: subscription gone, deleted", "user", sub.UserID, "client", sub.ClientID)
 		return ErrGone
+	}
+	if !countsAsFailure(err) {
+		if isRejectedAuth(err) {
+			slog.Warn("webpush: push service rejected the VAPID identity (403); check the contact setting "+ContactSetting,
+				"user", sub.UserID, "client", sub.ClientID)
+		}
+		return err
 	}
 	if _, uerr := s.cfg.DB.ExecContext(bg, `UPDATE push_subscriptions SET failures = failures + 1 WHERE id = ?`, sub.ID); uerr != nil {
 		slog.Warn("webpush: count failure", "err", uerr)
