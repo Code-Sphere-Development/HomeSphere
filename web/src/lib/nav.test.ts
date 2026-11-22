@@ -90,3 +90,20 @@ test('saveNavigation sends client_id explicitly and positions in list order', as
   expect(fetchMock.mock.calls.at(-1)?.[0]).toBe('/api/v1/me/navigation?client_id=');
   vi.unstubAllGlobals();
 });
+
+test('apps: section only with apps, API order kept, status carried, last in the phone list', () => {
+  const nav: Navigation = { items: [item('a')], start_dashboard_id: null };
+  expect(buildNav(nav, [], false, 'de').apps).toEqual([]);
+  const apps = [
+    { id: '2', slug: 'z-app', name: 'Zed', icon: 'mdi:home', open_mode: 'frame' as const, status: 'up' as const },
+    { id: '1', slug: 'a app', name: 'Alpha', icon: '', open_mode: 'tab' as const, status: 'down' as const }
+  ];
+  const m = buildNav(nav, [], false, 'de', apps);
+  expect(m.apps.map((e) => [e.href, e.label, e.status])).toEqual([
+    ['/apps/z-app', 'Zed', 'up'],
+    ['/apps/a%20app', 'Alpha', 'down']
+  ]);
+  const flat = flatEntries(m).map((e) => e.href);
+  expect(flat.slice(-2)).toEqual(['/apps/z-app', '/apps/a%20app']);
+  expect(flat.indexOf('/settings')).toBeLessThan(flat.indexOf('/apps/z-app'));
+});

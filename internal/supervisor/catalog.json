@@ -1,0 +1,32 @@
+[
+  {
+    "id": "uptime-kuma",
+    "name": "Uptime Kuma",
+    "description": {
+      "de": "Überwacht Dienste und Webseiten und meldet Ausfälle.",
+      "en": "Monitors services and websites and reports outages."
+    },
+    "icon": "activity",
+    "image": "louislam/uptime-kuma:1",
+    "web_port": 3001,
+    "volumes": [{ "name": "data", "path": "/app/data" }],
+    "env": {},
+    "cap_add": ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER"],
+    "memory_mb": 512
+  },
+  {
+    "id": "node-red",
+    "name": "Node-RED",
+    "description": {
+      "de": "Grafischer Flow-Editor zum Verbinden von Geräten und Diensten.",
+      "en": "Visual flow editor for wiring devices and services together."
+    },
+    "icon": "workflow",
+    "image": "nodered/node-red:4.0",
+    "web_port": 1880,
+    "volumes": [{ "name": "data", "path": "/data" }],
+    "env": {},
+    "cap_add": [],
+    "memory_mb": 512
+  }
+]

@@ -11,10 +11,10 @@
   import { buildNav, flatEntries, startPath } from '$lib/nav';
   import { installBridge, needsReloadAfterPlugin } from '$lib/plugins';
   import { loadForeignWidgets } from '$lib/widgets/loader';
-  import { app, clearApp, formFactor, loadApp, reloadNavigation, reloadPlugins } from '$lib/stores/app';
+  import { app, clearApp, formFactor, loadApp, reloadApps, reloadNavigation, reloadPlugins, startAppsRefresh } from '$lib/stores/app';
   import { refresh, routeFor, session } from '$lib/stores/session';
   import { applyTheme, resolveTheme } from '$lib/theme/theme';
-  import { connect, disconnect, onAccessChanged } from '$lib/ws';
+  import { connect, disconnect, onAccessChanged, onAppsChanged } from '$lib/ws';
   import LanguageSwitch from '$lib/components/LanguageSwitch.svelte';
   import KioskExit from '$lib/components/KioskExit.svelte';
   import Sidebar from '$lib/components/nav/Sidebar.svelte';
@@ -46,8 +46,14 @@
       void reloadNavigation().catch(() => {});
       void reloadPlugins();
     });
+    // App status and the app list: on every app change and once a minute
+    // while the page is visible.
+    const offApps = onAppsChanged(() => void reloadApps());
+    const stopApps = startAppsRefresh(reloadApps);
     return () => {
       off();
+      offApps();
+      stopApps();
       disconnect();
     };
   });
@@ -110,7 +116,7 @@
     applyTheme(resolveTheme($app.me?.user_theme, $app.me?.client?.theme));
   });
 
-  const nav = $derived(buildNav($app.navigation, $app.plugins, !!$app.me?.is_admin, $locale));
+  const nav = $derived(buildNav($app.navigation, $app.plugins, !!$app.me?.is_admin, $locale, $app.apps));
   // Kiosk (per client): no navigation, idle return, wake lock, night dimming.
   const kiosk = $derived($app.me?.client?.kiosk === true);
   const kioskIdle = $derived($app.me?.client?.kiosk_idle_minutes ?? DEFAULT_IDLE_MINUTES);

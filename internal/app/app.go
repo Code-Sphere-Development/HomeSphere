@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"smarthome/internal/api"
+	"smarthome/internal/apps"
+	appsup "smarthome/internal/apps/supervisor"
 	"smarthome/internal/audit"
 	"smarthome/internal/automations"
 	"smarthome/internal/backup"
@@ -56,7 +58,7 @@ var settingsRegistrars = []func(*settings.Service){
 	api.RegisterSettings, identity.RegisterSettings, audit.RegisterSettings,
 	devices.RegisterSettings, plugins.RegisterSettings, history.RegisterSettings,
 	backup.RegisterSettings, mqtt.RegisterSettings, automations.RegisterSettings,
-	webpush.RegisterSettings,
+	webpush.RegisterSettings, apps.RegisterSettings,
 }
 
 // newSettings returns the settings registry of db with all keys declared.
@@ -83,6 +85,9 @@ type Config struct {
 	// MQTTLocalAddr overrides the broker's loopback address (default
 	// mqtt.DefaultLocalAddr, or the environment variable mqtt.EnvListen).
 	MQTTLocalAddr string
+	// AppListen, if set, opens the app ports instead of net.Listen
+	// (tests hand out listeners they already hold).
+	AppListen func(network, addr string) (net.Listener, error)
 	// Launcher starts plugin processes: the launcher client with
 	// isolation, plugins.ExecLauncher without (required).
 	Launcher plugins.Launcher
@@ -116,6 +121,15 @@ type App struct {
 	mqtt        *mqtt.Broker
 	hardware    *hardware.Detector
 	streams     *stream.Manager
+	appStore    *apps.Store
+	appAuth     *apps.Auth
+	appsMgr     *apps.Manager
+	appCheck    *apps.Checker
+	appService  *api.AppService
+	// appJobsCtx is the lifetime of the supervisor job follow-ups; Run
+	// cancels it (stopAppJobs) at shutdown.
+	appJobsCtx  context.Context
+	stopAppJobs context.CancelFunc
 	api         *api.Server
 	handler     http.Handler
 
@@ -134,6 +148,18 @@ type App struct {
 func New(cfg Config) (*App, error) {
 	if cfg.Launcher == nil {
 		return nil, errors.New("app: launcher required")
+	}
+	appPorts, err := apps.ParsePortRange(os.Getenv(EnvAppPorts))
+	if err != nil {
+		return nil, fmt.Errorf("app: %s: %w", EnvAppPorts, err)
+	}
+	listenHost, mainPort, err := listenAddr(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if mainPort != 0 && appPorts.Contains(mainPort) {
+		return nil, fmt.Errorf("app: %s: range %d-%d contains the main listen port %d",
+			EnvAppPorts, appPorts.From, appPorts.To, mainPort)
 	}
 	l := cfg.Layout
 	if err := os.MkdirAll(l.Core(), 0o700); err != nil {
@@ -272,6 +298,17 @@ func New(cfg Config) (*App, error) {
 			return out
 		},
 	})
+	// The apps' store and availability checker exist before health, which
+	// reads the checker's problems.
+	a.appStore = apps.NewStore(db, a.dashboards, appPorts, a.platformURL)
+	a.appCheck = apps.NewChecker(a.appStore, nil, time.Now)
+	// The supervisor is optional: without its socket the probe fails, which
+	// only matters (health problem) once an installed app exists.
+	appSuper := appsup.NewClient(cfg.Layout.SupervisorSocket())
+	a.appCheck.SetSupervisorProbe(func(ctx context.Context) error {
+		_, err := appSuper.Status(ctx)
+		return err
+	}, a.appStore.HasInstalled)
 	// Health only reads.
 	a.health = health.New(health.Config{
 		DB:           db,
@@ -281,7 +318,7 @@ func New(cfg Config) (*App, error) {
 		Admins:       a.identity,
 		Audit:        a.audit,
 		Backup:       a.backup,
-		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram},
+		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram, a.appCheck},
 		DataDir:      l.Root,
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
@@ -313,6 +350,25 @@ func New(cfg Config) (*App, error) {
 		PINFailureHook: a.pinFailed,
 		OnResult:       a.health.CommandResult,
 	})
+	// Apps: each on its own origin (a port of appPorts on the main
+	// address's IP, or a hostname routed by the main listener). App
+	// traffic is checked against the platform sessions and app rights.
+	a.appAuth = apps.NewAuth(api.NewAppSessions(a.identity, a.settings), a.dashboards, time.Now)
+	a.appsMgr = apps.NewManager(a.appStore, a.appAuth, listenHost, apps.ProxyOptions{
+		IsHTTPS: api.RequestIsHTTPS,
+		Audit:   a.auditAppEvent,
+	})
+	a.appsMgr.MainPort = mainPort
+	a.appsMgr.Listen = cfg.AppListen
+	// The app ports trust X-Forwarded-* from the same proxies as the main
+	// listener; nothing else of the core's middleware applies there (the
+	// proxy sets its own framing and Origin rules).
+	a.appsMgr.Middleware = api.RealIP(a.settings, a.health.RecordInsecureAccess)
+	a.appJobsCtx, a.stopAppJobs = context.WithCancel(context.Background())
+	a.appService = &api.AppService{Store: a.appStore, Auth: a.appAuth, Manager: a.appsMgr, Checker: a.appCheck,
+		Super: appSuper, BaseCtx: a.appJobsCtx, Bus: a.bus}
+	// A port taken by something else is tried again every check round.
+	a.appCheck.SetPortRetry(a.appsMgr.AnyPortBusy, a.appsMgr.Reload)
 	srv := api.NewServer(api.Deps{
 		Identity:         a.identity,
 		Settings:         a.settings,
@@ -339,6 +395,8 @@ func New(cfg Config) (*App, error) {
 		Streams:          a.streams,
 		Backup:           a.backup,
 		Restart:          a.requestRestart,
+		Apps:             a.appsMgr,
+		AppService:       a.appService,
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
@@ -350,6 +408,53 @@ const (
 	EnvHardwareSerialDir = "SMARTHOME_HARDWARE_SERIAL_DIR"
 	EnvHardwareSysfs     = "SMARTHOME_HARDWARE_SYSFS"
 )
+
+// EnvAppPorts is the environment variable with the range app ports are
+// taken from ("from-to", default apps.DefaultPortRange).
+const EnvAppPorts = "SMARTHOME_APP_PORTS"
+
+// listenAddr returns the host and port of the main listener: those of
+// cfg.Listener if set, else of cfg.Listen. An empty Listen gives "" and 0.
+func listenAddr(cfg Config) (string, int, error) {
+	addr := cfg.Listen
+	if cfg.Listener != nil {
+		addr = cfg.Listener.Addr().String()
+	}
+	if addr == "" {
+		return "", 0, nil
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", 0, fmt.Errorf("app: listen address %q: %w", addr, err)
+	}
+	p, err := net.LookupPort("tcp", port)
+	if err != nil {
+		return "", 0, fmt.Errorf("app: listen address %q: %w", addr, err)
+	}
+	return host, p, nil
+}
+
+// platformURL is the apps.platform_url setting ("" if unset or unreadable).
+func (a *App) platformURL(ctx context.Context) string {
+	v, err := a.settings.GetString(ctx, apps.SettingPlatformURL)
+	if err != nil {
+		slog.Warn("app: platform url unreadable", "err", err)
+		return ""
+	}
+	return v
+}
+
+// auditAppEvent records a security event on an app origin (a planted
+// second app session cookie: "auth.cookie_conflict").
+func (a *App) auditAppEvent(action string, r *http.Request) {
+	ctx := context.WithoutCancel(r.Context())
+	e := audit.AdminEntry(audit.Actor{Kind: "anonymous"}, action, "app", apps.AuditAppID(r), "",
+		map[string]any{"ip": api.ClientIP(ctx)})
+	e.Result = "signed_out"
+	if err := a.audit.Record(ctx, e); err != nil {
+		slog.Error("app: audit app event", "action", action, "err", err)
+	}
+}
 
 // newMQTT creates the embedded MQTT broker from the settings (read at
 // start: changes apply when the core is started the next time).
@@ -571,6 +676,30 @@ func (a *App) Run(ctx context.Context) (err error) {
 	// host.Stop and Close), close them with 1001 and wait for their run
 	// loops, which use the store.
 	defer a.api.CloseWebSockets()
+	// The app ports proxy with the platform sessions (store): opened
+	// before the main listener, closed right after its shutdown, once the
+	// availability checks and the job follow-ups deferred below have ended
+	// (defers run in reverse). A busy port is logged, not fatal.
+	if err := a.appsMgr.Start(context.Background()); err != nil {
+		return fmt.Errorf("app: app ports: %w", err)
+	}
+	defer a.appsMgr.Close()
+	// Installed apps are reconciled with the supervisor in the background,
+	// only when it answers, so the start never waits for it. Job follow-ups
+	// of the admin API end with the app (before the store closes).
+	a.appService.StartSync()
+	defer func() {
+		a.stopAppJobs()
+		a.appService.WaitJobs()
+	}()
+	// Availability checks of the apps feed the health problems.
+	checkCtx, stopChecks := context.WithCancel(context.Background())
+	var checkWG sync.WaitGroup
+	checkWG.Go(func() { a.appCheck.Run(checkCtx) })
+	defer func() {
+		stopChecks()
+		checkWG.Wait()
+	}()
 
 	srv := &http.Server{Handler: a.handler, ReadHeaderTimeout: 10 * time.Second}
 	for _, fn := range a.shutdownHooks {

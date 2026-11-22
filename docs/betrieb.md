@@ -350,6 +350,140 @@ und trägt ihn bei „Ja“ als aktiven `devices:`-Eintrag in `compose.yaml` ein
 auskommentiert. Eine vorhandene `compose.yaml` ändert der Installer nie; dann den Eintrag selbst ergänzen und
 `docker compose up -d` ausführen.
 
+## Apps
+
+Apps sind Web-Anwendungen neben den Dashboards (z. B. Uptime Kuma, Grafana, ein NAS-Dashboard). Der Kern leitet sie durch,
+prüft bei jeder Anfrage Sitzung und Recht und meldet den Benutzer per Einmal-Ticket an der App an; die App sieht die
+Plattform-Cookies (`sh_…`) nie. Zwei Arten: **eingebunden** (die App läuft anderswo, nur die Adresse wird eingetragen) und
+**installiert** (aus dem Katalog, vom Supervisor als Docker-Container gestartet).
+
+### Einbinden: Port oder Hostname
+
+Verwaltung → Apps → „Hinzufügen“, dort die „Upstream-Adresse“ der App (`http(s)://host[:port][/pfad]`, ohne Zugangsdaten)
+und die „Zugangsart“ („Port“ oder „Hostname“):
+
+- **Port** (einfach): Die App erscheint unter dem Namen der Plattform auf einem eigenen Port aus dem Bereich
+  `SMARTHOME_APP_PORTS` (Standard `8100-8199`, Umgebungsvariable des Kerns, siehe `compose.yaml`). Der Kern nutzt das
+  Host-Netzwerk, die Ports liegen also direkt am Host: in der Firewall nur fürs Heimnetz öffnen und beim Reverse Proxy
+  durchreichen, falls die Plattform über HTTPS erreichbar sein soll. Der Port wird automatisch vergeben und kann
+  innerhalb des Bereichs geändert werden. Dafür ist keine Einstellung nötig. Der Bereich darf den Port der Plattform
+  nicht enthalten (sonst startet der Kern nicht). Ist ein Port beim Start belegt, gilt die App als „down“; der Kern
+  versucht ihn jede Minute erneut. Apps auf demselben Host teilen sich ihre eigenen Cookies (nicht die der Plattform)
+  über alle Ports hinweg; wer das nicht will, nimmt den Hostname-Modus.
+- **Hostname**: Die App bekommt einen eigenen Namen (z. B. `kuma.home.example.org`), den ein Reverse Proxy auf den Kern
+  leitet. Das ist sauberer (kein zusätzlicher Port, die Cookies jeder App getrennt), verlangt aber `apps.platform_url`
+  (siehe unten) und einen DNS-Eintrag je App.
+
+Beispiel Reverse Proxy für den Hostname-Modus (nginx; Caddy: `reverse_proxy <kern>:8080` genügt, es reicht Host,
+`X-Forwarded-Proto` und WebSockets von sich aus durch):
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name kuma.home.example.org;      # je App ein Name (oder ein Platzhalter-Zertifikat)
+    # ssl_certificate / ssl_certificate_key …
+
+    location / {
+        proxy_pass http://<IP des Smarthome-Servers>:8080;
+        proxy_set_header Host $host;                       # unverändert: der Kern wählt die App nach dem Host
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;                            # WebSocket-Upgrades
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;   # map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+Die Adresse des Proxys muss unter `trusted_proxies` stehen (siehe [Reverse Proxy](#reverse-proxy-zoraxy)); sonst glaubt der
+Kern `X-Forwarded-Proto` nicht und die Cookies der App bekommen kein `Secure`.
+
+### `apps.platform_url`
+
+Die öffentliche Adresse der Plattform (z. B. `https://home.example.org`), Verwaltung → Einstellungen → Gruppe „Apps“, Feld
+„Öffentliche Adresse der Plattform“. **Nur für den
+Hostname-Modus nötig, dort aber Pflicht**: Ohne sie lehnt die API Hostnamen ab. Hostname-Apps leiten Benutzer ohne gültige
+App-Sitzung dorthin zurück. Der Hostname einer App darf nicht der der Plattform sein, und umgekehrt lässt sich die Adresse
+nicht auf den Hostnamen einer vorhandenen App setzen. Ein abschließender `/` ist erlaubt und wird ignoriert. Im Port-Modus
+gilt die Einstellung nicht: Dort wird die Adresse immer aus der Anfrage abgeleitet (Schema und Hostname der Anfrage, dazu
+der Port der Plattform).
+
+### Rechte, Erreichbarkeit, Gesundheit
+
+- **Rechte je App**: Wie bei Dashboards darf eine App, wer in der Verwaltung freigegeben ist (Rolle oder Benutzer);
+  Administratoren dürfen immer, deaktivierte Benutzer nie. Der Entzug wirkt binnen Sekunden, auch bei offenen WebSockets.
+- **Erreichbarkeitsprüfung**: Der Kern prüft regelmäßig, ob die Upstream-Adresse antwortet. Die Gesundheit zeigt
+  `app_unreachable` (eine App antwortet nicht) und `supervisor_unreachable` (der Supervisor-Socket fehlt oder antwortet
+  nicht, obwohl installierte Apps vorhanden sind). Beim Aufruf einer nicht erreichbaren App zeigt der Kern eine Fehlerseite
+  („App nicht erreichbar“, 502).
+
+### Der Supervisor
+
+Der Supervisor (`smarthome-supervisor`, zweiter Compose-Dienst `supervisor`, gleiches Image) ist der **einzige** Prozess mit
+Zugriff auf `docker.sock`; der Kern selbst hat ihn nicht. Er bietet dem Kern nur eine kleine API über einen Unix-Socket
+(`data/supervisor/supervisor.sock`, `root:10000`, Modus `0660`); Plugins laufen unter anderen Benutzern und erreichen ihn nicht.
+
+Die Sicherheitsgrenze:
+
+- **Nur Katalog**: Er startet ausschließlich Einträge des eingebauten Katalogs (Image, Ports, Volumes sind dort festgelegt),
+  nie beliebige Images oder Parameter des Aufrufers.
+- **Keine privilegierten Container**, **kein Host-Netzwerk**, **keine Binds** (nur benannte Volumes `smarthome-app-…`).
+- **Nur eigene Container**: Er verwaltet nur Container, die er selbst mit seinen Labels angelegt hat, und fasst nichts anderes
+  an.
+
+Wer den Supervisor-Dienst kontrolliert, kontrolliert Docker (wie bei jedem Zugriff auf `docker.sock`): Der Dienst läuft
+deshalb als root, aber mit `cap_drop: ALL` (nur `CHOWN`), `read_only`, `no-new-privileges` und `network_mode: none`. Er
+braucht kein Netzwerk: Er spricht nur über Unix-Sockets, die Images lädt der Docker-Dienst selbst. Der Health-Check des
+Images (er prüft den Kern auf Port 8080) ist für ihn abgeschaltet (`healthcheck: disable: true`). Mit
+`stop_grace_period: 3m` bekommen laufende Aufträge beim Beenden bis zu 2 Minuten, um fertig zu werden; ein Update wird so
+nicht mitten im Austausch der Container abgebrochen.
+
+**Ohne Docker** (Betrieb per systemd, oder den Dienst `supervisor` aus der `compose.yaml` entfernt) funktionieren nur
+eingebundene Apps. Die Oberfläche zeigt dann im Abschnitt „Installieren“ (Verwaltung → Apps) den Hinweis „Installieren ist
+nicht verfügbar: Es läuft kein Supervisor (Docker).“. Der Installer schreibt den Dienst immer mit, weil er Docker
+voraussetzt. **Bestehende Installationen** bekommen ihn nicht von selbst: Den Dienst `supervisor` von Hand aus
+`deploy/compose.yaml` in die vorhandene `compose.yaml` übernehmen (der Installer ändert eine vorhandene Datei nie).
+
+### Updates
+
+Ein Update einer installierten App legt den neuen Container neben dem alten an: Der alte wird in `…-old` umbenannt, der neue
+gestartet und geprüft. Schlägt das fehl, wird zurückgerollt (der alte Container läuft wieder, Daten bleiben unberührt). Reste
+(`-old`, `-retired`) nach einem Abbruch (etwa ein Neustart mitten im Update) räumt der Supervisor beim nächsten Start
+automatisch auf.
+
+### Datensicherung der Apps
+
+Die Daten installierter Apps liegen in Docker-Volumes `smarthome-app-<id>-*` und sind **nicht** Teil der
+Plattform-Datensicherung (auch nicht im YAML-Export). Von Hand sichern, z. B. für Uptime Kuma:
+
+```sh
+docker run --rm -v smarthome-app-uptime-kuma-data:/v -v "$PWD":/b busybox tar czf /b/kuma.tgz -C /v .
+# Zurückspielen (App vorher stoppen):
+docker run --rm -v smarthome-app-uptime-kuma-data:/v -v "$PWD":/b busybox tar xzf /b/kuma.tgz -C /v
+```
+
+Die Volumes einer App zeigt `docker volume ls --filter name=smarthome-app-`. Beim Entfernen einer installierten App (Verwaltung → Apps → „Installieren“ →
+„Entfernen“) fragt die Oberfläche „Die App … entfernen?“ mit dem Häkchen „Daten auch löschen“ (Standard: aus; dann bleiben die
+Daten in den Volumes). Eine installierte App lässt sich in der Tabelle nicht löschen („über Supervisor entfernen“).
+
+### Restrisiken
+
+- **Cookie-Tossing**: Cookies sind nicht nach Port getrennt, und Subdomains können Cookies für die Elterndomain setzen. Eine
+  bösartige App kann ein eigenes `sh_session`-Cookie setzen. Kommen mehrere solche Cookies an, gilt die Anfrage als nicht
+  angemeldet (Audit-Eintrag `auth.cookie_conflict`, auf der Plattform höchstens einmal pro Minute und Client, auf dem App-Ursprung bei jedem Vorfall). Die App kann einen Benutzer
+  damit abmelden. Solange er abgemeldet ist, könnte sie ihm außerdem eine Sitzung des Angreifers unterschieben: Der Benutzer
+  handelt dann unbemerkt als der Angreifer, Zugriff auf seine eigenen Daten bekommt der Angreifer dadurch nicht. Ein
+  `__Host-`-Cookie würde das verhindern und ist als spätere Härtung vorgesehen.
+- **Installierte Apps am Host**: Der Supervisor bindet installierte Apps an `127.0.0.1` des Hosts. Dort erreichen sie
+  lokale Prozesse und Container im Standard-Bridge-Netz auch **ohne** Anmeldung an der Plattform. Node-RED hat ab Werk
+  keine Anmeldung für den Editor, und die Einrichtungsseite von Uptime Kuma gehört dem, der sie zuerst öffnet: Die eigene
+  Anmeldung der App direkt nach der Installation einrichten.
+- **Tickets im Hostname-Modus**: Ein Startlink (Einmal-Ticket) ist 60 s gültig und einmal einlösbar. Gelangt er in fremde
+  Hände, kann ihn in dieser Zeit ein Browser **ohne** Plattform-Sitzung einlösen. Wem ein untergeschobener Link angeboten
+  wird, sieht die App dann unter der Identität des Angreifers; Zugriff auf Daten des Opfers entsteht dadurch nicht. Startlinks
+  nicht weitergeben und nicht in Protokollen ablegen (Reverse-Proxy-Zugriffsprotokolle enthalten die URL).
+
 ## Dashboards und Editor
 
 Beim ersten Start legt der Kern fünf Standard-Dashboards an (Beleuchtung, Medien, Sicherheit, Raumklima, Wartung/Health).

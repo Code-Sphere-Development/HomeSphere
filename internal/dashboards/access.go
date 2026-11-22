@@ -23,6 +23,10 @@ type AccessEntry struct {
 	Allowed        bool
 }
 
+// Decide is the access decision for a resource whose entries were loaded
+// beforehand (AccessAll), for callers that filter a list in one query.
+func Decide(entries []AccessEntry, s policy.Subject) bool { return decide(entries, s) }
+
 // decide applies Spec 7.3: admins always; an entry for the user beats the
 // entries of roles; of the roles one allowing entry is enough; default no.
 func decide(entries []AccessEntry, s policy.Subject) bool {

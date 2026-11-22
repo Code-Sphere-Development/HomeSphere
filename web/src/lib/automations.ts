@@ -136,7 +136,9 @@ export const PLATFORM_HEALTH_KINDS = [
   'automation_events_dropped',
   'automation_no_location',
   'automation_override_store_failed',
-  'automation_sensor_uncovered'
+  'automation_sensor_uncovered',
+  'app_unreachable',
+  'supervisor_unreachable'
 ];
 
 /** Whether a health kind reports platform problems (only for rules of administrators). */

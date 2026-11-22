@@ -15,7 +15,7 @@
   let serverError = $state('');
   const act = new Act();
 
-  const groups = ['access', 'security', 'retention', 'plugins', 'backup', 'location'] as const;
+  const groups = ['access', 'security', 'retention', 'plugins', 'backup', 'location', 'apps'] as const;
   const defs = SETTINGS;
 
   function adopt(settings: Record<string, unknown>) {

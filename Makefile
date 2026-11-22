@@ -25,6 +25,7 @@ build-all: build matter
 
 build:
 	CGO_ENABLED=0 go build -o bin/smarthome ./cmd/smarthome
+	CGO_ENABLED=0 go build -o bin/smarthome-supervisor ./cmd/smarthome-supervisor
 	CGO_ENABLED=0 go build -o plugins/simulator/plugin-simulator ./cmd/plugin-simulator
 	CGO_ENABLED=0 go build -o plugins/hass/plugin-hass ./cmd/plugin-hass
 	CGO_ENABLED=0 go build -o plugins/zigbee/plugin-zigbee ./cmd/plugin-zigbee
