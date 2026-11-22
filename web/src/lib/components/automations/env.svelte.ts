@@ -18,6 +18,7 @@ export interface UserRef {
   id: string;
   display_name: string;
   is_admin: boolean;
+  disabled: boolean;
 }
 
 /** What the editors of one rule share: the things a rule can refer to, who is editing and the findings of validation. */
@@ -36,19 +37,45 @@ export class EditorEnv {
   allowSecurity = $state(false);
 
   /** Loads what rules refer to (devices, modes, persons, users, roles); throws on a failed request. */
+  /** Which reference lists could be loaded; a list that failed is not used to judge references or owners. */
+  loaded = $state({ caps: false, modes: false, persons: false, users: false, roles: false });
+
+  /**
+   * Loads what rules refer to (devices, modes, persons, users, roles). One failed
+   * request does not discard the others; the first error is thrown afterwards.
+   */
   async load(): Promise<void> {
-    const [devices, modes, persons, users, roles] = await Promise.all([
+    const [devices, modes, persons, users, roles] = await Promise.allSettled([
       loadDevices(),
       request<{ modes: ModeRef[] }>('GET', '/admin/modes'),
       request<{ persons: PersonRef[] }>('GET', '/admin/persons'),
       listUsers(),
       listRoles()
     ]);
-    this.caps = capRefs(devices);
-    this.modes = modes.modes;
-    this.persons = persons.persons;
-    this.users = users;
-    this.roles = roles;
+    if (devices.status === 'fulfilled') this.caps = capRefs(devices.value);
+    if (modes.status === 'fulfilled') this.modes = modes.value.modes;
+    if (persons.status === 'fulfilled') this.persons = persons.value.persons;
+    if (users.status === 'fulfilled') this.users = users.value;
+    if (roles.status === 'fulfilled') this.roles = roles.value;
+    this.loaded = {
+      caps: devices.status === 'fulfilled',
+      modes: modes.status === 'fulfilled',
+      persons: persons.status === 'fulfilled',
+      users: users.status === 'fulfilled',
+      roles: roles.status === 'fulfilled'
+    };
+    const failed = [devices, modes, persons, users, roles].find((r) => r.status === 'rejected');
+    if (failed) throw (failed as PromiseRejectedResult).reason;
+  }
+
+  /**
+   * Whether a user is an enabled administrator, as the core counts it; undefined
+   * while the users could not be loaded (then the core decides).
+   */
+  isEnabledAdmin(id: string | undefined): boolean | undefined {
+    if (!this.loaded.users) return undefined;
+    const u = this.users.find((x) => x.id === id);
+    return !!u && u.is_admin && !u.disabled;
   }
 
   cap = (id: unknown): CapRef | undefined => (typeof id === 'string' ? this.caps.find((c) => c.id === id) : undefined);

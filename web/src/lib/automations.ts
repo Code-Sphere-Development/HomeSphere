@@ -424,6 +424,8 @@ export interface Issue {
   code: IssueCode;
   path: string;
   detail?: string;
+  /** The core would accept it: shown as a hint, never blocks saving (the core is authoritative). */
+  warning?: boolean;
 }
 
 export interface RefLookup {
@@ -452,6 +454,7 @@ function readsCapability(n: Node): boolean {
 export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
   const out: Issue[] = [];
   const bad = (code: IssueCode, path: string, detail?: string) => out.push({ code, path, detail });
+  const warn = (code: IssueCode, path: string) => out.push({ code, path, warning: true });
   const refs = o.refs ?? {};
   const ownerIsAdmin = o.ownerIsAdmin ?? true;
   let nodes = 0;
@@ -617,9 +620,10 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
     for (const p of COMMAND_PARAMS[str(n, 'name')] ?? []) {
       const v = (n.args as Record<string, unknown> | undefined)?.[p.name];
       const argPath = `${path}.args.${p.name}`;
-      if (blank(v)) bad('missing_field', argPath);
+      // The core only requires args to be an object; a missing or out-of-range value fails at run time, so it is a hint.
+      if (blank(v)) warn('missing_field', argPath);
       else if (p.kind === 'number' && (typeof v !== 'number' || !Number.isFinite(v) || (p.min !== undefined && v < p.min) || (p.max !== undefined && v > p.max)))
-        bad('invalid_value', argPath);
+        warn('invalid_value', argPath);
     }
     const info = refs.capability?.(str(n, 'capability_id'));
     if (refs.capability && !info) return bad('unknown_ref', `${path}.capability_id`);
@@ -714,6 +718,17 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
   return out;
 }
 
+/** The findings that block saving: the ones the core would also reject. */
+export const blockingIssues = (issues: Issue[]): Issue[] => issues.filter((i) => !i.warning);
+
+/** Whether the draft differs from the baseline (the JSON of the draft as loaded or saved). */
+export const isDirty = (d: Draft | null, baseline: string): boolean => !!d && JSON.stringify(d) !== baseline;
+
+/** The baseline after switching the rule on or off: only `enabled` changes, pending edits stay pending. */
+export function baselineWithEnabled(baseline: string, enabled: boolean): string {
+  return JSON.stringify({ ...JSON.parse(baseline), enabled });
+}
+
 /** The issues at a node's own field ("actions[0]" + "name") or at the node itself (field ''). */
 export function issuesAt(issues: Issue[], path: string, field = ''): Issue[] {
   const p = field ? `${path}.${field}` : path;
@@ -722,7 +737,7 @@ export function issuesAt(issues: Issue[], path: string, field = ''): Issue[] {
 
 /** Whether any issue lies inside a node (for marking a collapsed block). */
 export const hasIssueIn = (issues: Issue[], path: string): boolean =>
-  issues.some((i) => i.path === path || i.path.startsWith(`${path}.`) || i.path.startsWith(`${path}[`));
+  issues.some((i) => !i.warning && (i.path === path || i.path.startsWith(`${path}.`) || i.path.startsWith(`${path}[`)));
 
 /** The translated message of an issue. */
 export function issueMessage(i: Issue): string {

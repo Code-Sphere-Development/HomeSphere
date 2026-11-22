@@ -495,6 +495,10 @@ func (r *runner) wait(ctx context.Context, n *Node, path string) bool {
 				continue
 			}
 			if waitMatches(until, ev) {
+				if until.Type == "health" && platformHealth(*until) && !r.e.ownerReadsPlatform(r.a) {
+					r.add(Step{Path: path, Type: n.Type, Result: StepRefused, Reason: ReasonOwnerNotAdmin})
+					continue
+				}
 				r.add(Step{Path: path, Type: n.Type, Result: StepSatisfied})
 				return false
 			}

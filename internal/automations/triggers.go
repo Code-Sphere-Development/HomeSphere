@@ -10,6 +10,7 @@ import (
 
 	"smarthome/internal/devices"
 	"smarthome/internal/health"
+	"smarthome/internal/ids"
 )
 
 // TriggerInfo describes what started a run (stored as the trace's
@@ -118,10 +119,24 @@ func (rt *ruleRT) onDeviceEvent(ev devices.DeviceEvent, at time.Time) {
 func (rt *ruleRT) onHealth(h healthInfo, at time.Time) {
 	for _, t := range rt.triggers {
 		if t.node.Type == "health" && h.matches(t.node) {
+			if platformHealth(t.node) && !rt.e.ownerReadsPlatform(rt.a) {
+				rt.refuseHealth(t.idx, h, at)
+				continue
+			}
 			rt.fire(TriggerInfo{Type: "health", Index: t.idx, Kind: h.kind, CapabilityID: h.capID, DeviceID: h.devID,
 				PluginID: h.pluginID, Detail: h.detail, At: at})
 		}
 	}
+}
+
+// refuseHealth records that a platform health occurrence was not handed to
+// a rule whose owner is no administrator (any more).
+func (rt *ruleRT) refuseHealth(idx int, h healthInfo, at time.Time) {
+	fin := at
+	rt.e.record(Trace{ID: ids.New(), AutomationID: rt.a.ID, StartedAt: at, FinishedAt: &fin,
+		Trigger: mustJSON(TriggerInfo{Type: "health", Index: idx, Kind: h.kind, At: at}),
+		Steps:   mustJSON([]Step{{Path: "trigger", Type: "health", Result: StepRefused, Reason: ReasonOwnerNotAdmin, At: at}}),
+		Result:  ResultRefused, Error: ReasonOwnerNotAdmin})
 }
 
 // checkFor cancels a pending for_seconds whose state no longer holds.

@@ -35,7 +35,7 @@
     ></textarea>
   </div>
   <span class="meta">{t('automations.script_hint')}</span>
-  {#each issues as i (i.path + i.code)}<span class="error ae-code" role="alert">{issueMessage(i)}</span>{/each}
+  {#each issues as i (i.path + i.code)}<span class="ae-code {i.warning ? 'meta warn' : 'error'}" role={i.warning ? undefined : 'alert'}>{issueMessage(i)}</span>{/each}
 </div>
 
 <style>

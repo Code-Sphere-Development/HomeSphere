@@ -18,7 +18,7 @@
   env.caps = caps;
   // svelte-ignore state_referenced_locally
   env.ownerIsAdmin = ownerIsAdmin;
-  env.users = [{ id: 'u1', display_name: 'Anna', is_admin: false }];
+  env.users = [{ id: 'u1', display_name: 'Anna', is_admin: false, disabled: false }];
   setEnv(env);
   // svelte-ignore state_referenced_locally
   let node = $state<Node>(JSON.parse(JSON.stringify(initial)));

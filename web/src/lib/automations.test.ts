@@ -2,6 +2,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, test } from 'vitest';
 import {
+  baselineWithEnabled,
+  blockingIssues,
+  isDirty,
   clone,
   describeAction,
   dayList,
@@ -237,6 +240,37 @@ describe('validation mirrors the core', () => {
     expect(codes(d)).toEqual(['missing_field@actions[0].args.value', 'invalid_value@actions[1].args.value']);
   });
 
+  test('parameter findings are hints: the core accepts such rules, so they never block saving', () => {
+    const d = draftWith([{ type: 'state', capability_id: 'c-water' }], [{ type: 'command', capability_id: 'c-lamp', name: 'set_brightness' }]);
+    const issues = validateDraft(d, { refs: lookup });
+    expect(issues).toHaveLength(1);
+    expect(issues[0].warning).toBe(true);
+    expect(blockingIssues(issues)).toEqual([]);
+    // A rule from the API or an import that the core stores can be renamed.
+    d.name = 'Umbenannt';
+    expect(blockingIssues(validateDraft(d, { refs: lookup }))).toEqual([]);
+  });
+
+  test('unknown owner status (users not loaded) does not block', () => {
+    const d = draftWith([{ type: 'health', kind: 'plugin_down' }]);
+    expect(validateDraft(d, {}).map((i) => i.code)).toEqual([]);
+  });
+
+  test('toggling enabled keeps pending edits pending', () => {
+    const rule = waterLeakDefault();
+    const d = draftOf(rule);
+    let baseline = JSON.stringify(d);
+    expect(isDirty(d, baseline)).toBe(false);
+    d.name = 'Geändert';
+    expect(isDirty(d, baseline)).toBe(true);
+    // The page switches the rule on: draft and baseline both take the new flag.
+    d.enabled = true;
+    baseline = baselineWithEnabled(baseline, true);
+    expect(isDirty(d, baseline)).toBe(true);
+    d.name = rule.name;
+    expect(isDirty(d, baseline)).toBe(false);
+  });
+
   test('rule settings', () => {
     const d = draftWith([{ type: 'state', capability_id: 'c-water' }]);
     d.run_mode = 'sometimes' as never;
@@ -454,4 +488,25 @@ test('new nodes pass the core validation as a starting point where a field is no
   expect(newNode('trigger', 'time')).toEqual({ type: 'time', at: '07:00' });
   expect(newNode('condition', 'sun')).toMatchObject({ event: 'sunset', when: 'after' });
   expect(newNode('action', 'notify')).toMatchObject({ level: 'info', recipients: { admins: true } });
+});
+
+
+test('every static translation key used by the automations UI exists in both languages', () => {
+  const dirs = [resolve(process.cwd(), 'src/lib/components/automations'), resolve(process.cwd(), 'src/routes/admin/automations'), resolve(process.cwd(), 'src/routes/admin/notifications')];
+  const files: string[] = [resolve(process.cwd(), 'src/lib/automations.ts')];
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(resolve(d, e.name));
+      else if (/\.(svelte|ts)$/.test(e.name) && !e.name.includes('.test.')) files.push(resolve(d, e.name));
+    }
+  };
+  dirs.forEach(walk);
+  const has = (cat: unknown, key: string) => typeof key.split('.').reduce<unknown>((o, k) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined), cat) === 'string';
+  const missing: string[] = [];
+  for (const f of files) {
+    for (const m of readFileSync(f, 'utf8').matchAll(/\bt\(\s*'([a-z_]+(?:\.[a-z_]+)+)'/g)) {
+      for (const [name, cat] of [['de', de], ['en', en]] as const) if (!has(cat, m[1])) missing.push(`${name}: ${m[1]} (${f.split('/').pop()})`);
+    }
+  }
+  expect(missing).toEqual([]);
 });

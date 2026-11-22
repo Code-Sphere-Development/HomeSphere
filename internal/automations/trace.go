@@ -51,8 +51,11 @@ const (
 // Reasons (Step.Reason, Trace.Error of dropped and refused runs). They are
 // codes; the UI translates them.
 const (
-	ReasonOwnerMissing   = "owner_missing"
-	ReasonOwnerDisabled  = "owner_disabled"
+	ReasonOwnerMissing  = "owner_missing"
+	ReasonOwnerDisabled = "owner_disabled"
+	// ReasonOwnerNotAdmin: a health trigger on platform problems of a rule
+	// whose owner is no (enabled) administrator.
+	ReasonOwnerNotAdmin  = "owner_not_admin"
 	ReasonNoRight        = "no_right"
 	ReasonSecurity       = "security_not_allowed"
 	ReasonPIN            = "pin_protected"

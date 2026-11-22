@@ -38,7 +38,7 @@
     </select>
   </span>
   {#if hint}<span class="meta">{hint}</span>{/if}
-  {#each issues as i (i.path + i.code)}<span class="error" role="alert">{issueMessage(i)}</span>{/each}
+  {#each issues as i (i.path + i.code)}<span class={i.warning ? 'meta warn' : 'error'} role={i.warning ? undefined : 'alert'}>{issueMessage(i)}</span>{/each}
 </div>
 
 <style>

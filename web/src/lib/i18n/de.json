@@ -1471,6 +1471,9 @@
       "script": "Skript",
       "stop": "Beenden"
     },
+    "before": "davor",
+    "after": "danach",
+    "warnings_title": "Hinweise (kein Hindernis beim Speichern):",
     "await_events": "Auf ein Ereignis warten",
     "sun": {
       "sunrise": "Sonnenaufgang",
@@ -1632,6 +1635,7 @@
       "reason": {
         "owner_missing": "Besitzer existiert nicht mehr",
         "owner_disabled": "Besitzer ist deaktiviert",
+        "owner_not_admin": "Plattform-Probleme nur für Regeln von Administratoren (Besitzer ist kein aktiver Administrator)",
         "no_right": "Besitzer hat dafür kein Recht",
         "security_not_allowed": "sicherheitsrelevant, Regel nicht freigegeben",
         "pin_protected": "durch PIN geschützt",

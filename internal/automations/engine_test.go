@@ -1379,3 +1379,47 @@ func TestWaitArmsRecheckOnChangingEvent(t *testing.T) {
 		t.Fatalf("wait %s", tr[0].Steps)
 	}
 }
+
+// Platform health reaches only rules of enabled administrators, also after
+// the owner was demoted (validation alone runs on writes only).
+func TestPlatformHealthRefusedAfterOwnerDemoted(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	f.adminUser(t, "second") // so the owner is not the last administrator
+	hl := f.rule(t, RunQueued, false, `{"type":"health","kind":"mass_outage","plugin_id":"sim"}`, ``, `{"type":"stop"}`)
+	wait := f.rule(t, RunQueued, false, pressTrigger, ``, `{"type":"wait","until":{"type":"health","kind":"plugin_down"},"timeout_seconds":60}`)
+	outage := func() {
+		f.bus.Publish(events.Event{Kind: events.KindHealth, Payload: health.MassOutage{PluginID: "sim", Unavailable: 5, Total: 6}})
+		f.settle(t)
+	}
+	outage()
+	if tr := f.waitTraces(t, hl.ID, 1); tr[0].Result != ResultOK {
+		t.Fatalf("admin owner: %s %s", tr[0].Result, tr[0].Error)
+	}
+
+	u, err := f.ident.GetUser(ctx, f.owner.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.IsAdmin = false
+	if err := f.ident.UpdateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	outage()
+	tr := f.waitTraces(t, hl.ID, 2)
+	if tr[1].Result != ResultRefused || tr[1].Error != ReasonOwnerNotAdmin || stepAt(t, tr[1], "trigger").Reason != ReasonOwnerNotAdmin {
+		t.Fatalf("demoted owner: %s %q %s", tr[1].Result, tr[1].Error, tr[1].Steps)
+	}
+
+	// A wait on a platform problem is not satisfied either.
+	f.press(t, "press")
+	f.settle(t)
+	f.bus.Publish(events.Event{Kind: events.KindHealth, Payload: health.ProblemEvent{Opened: true, Problem: health.Problem{Kind: health.KindPluginDown, PluginID: "sim"}}})
+	f.settle(t)
+	time.Sleep(200 * time.Millisecond)
+	for _, s := range f.traces(t, wait.ID) {
+		if strings.Contains(string(s.Steps), "satisfied") {
+			t.Fatalf("wait satisfied by a platform problem: %s", s.Steps)
+		}
+	}
+}
