@@ -10,11 +10,14 @@ import type { Automation } from './automations';
 
 export type Translation = 'translatable' | 'partial' | 'untranslatable';
 
-/** Something not translated ('gap') or worth knowing ('note') at a node of the HA configuration. */
+/**
+ * Something not translated at a node of the HA configuration: left out ('omit'),
+ * making the rule looser than in HA ('loosened': not importable) or worth knowing ('note').
+ */
 export interface Gap {
   path: string;
   code: string;
-  severity: 'gap' | 'note';
+  severity: 'omit' | 'loosened' | 'note';
   detail?: string;
 }
 
@@ -80,7 +83,11 @@ export const GAP_CODES = [
   'source_no_id',
   'source_unavailable',
   'source_too_large',
-  'source_over_budget'
+  'source_over_budget',
+  'cut_after_gap',
+  'incomplete_condition',
+  'too_many_entities',
+  'too_many_gaps'
 ] as const;
 
 /** The text of a gap; an unknown code (a newer core) shows the code itself. */
@@ -90,13 +97,17 @@ export function gapText(g: Gap): string {
   return text === key ? [g.code, g.detail].filter(Boolean).join(': ') : text.replace(/\s*\(\)/g, '').replace(/:\s*$/, '');
 }
 
-/** Gaps that left something out, and notes. Gaps come first, in the core's order. */
-export function splitGaps(gaps: Gap[]): { gaps: Gap[]; notes: Gap[] } {
-  return { gaps: gaps.filter((g) => g.severity === 'gap'), notes: gaps.filter((g) => g.severity !== 'gap') };
+/** Gaps by severity; loosened ones come first, then omissions, then notes. */
+export function splitGaps(gaps: Gap[]): { loosened: Gap[]; omitted: Gap[]; notes: Gap[] } {
+  return {
+    loosened: gaps.filter((g) => g.severity === 'loosened'),
+    omitted: gaps.filter((g) => g.severity === 'omit'),
+    notes: gaps.filter((g) => g.severity === 'note')
+  };
 }
 
-/** Importable: something can be translated and it has not been imported yet. */
-export const canImport = (i: HAItem) => i.status !== 'untranslatable' && i.imported_rule_id === '';
+/** Importable: something can be translated, nothing would loosen the rule, and it has not been imported yet. */
+export const canImport = (i: HAItem) => i.status !== 'untranslatable' && i.imported_rule_id === '' && !i.gaps.some((g) => g.severity === 'loosened');
 
 /** The same order the core sends: alias (case-insensitive), then id. */
 export function sortItems(items: HAItem[], locale: string): HAItem[] {

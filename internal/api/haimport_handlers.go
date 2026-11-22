@@ -153,7 +153,7 @@ func (r *haResolver) Resolve(entityID string) (haimport.Cap, bool) {
 
 // haSourceGap is the gap of an automation the bridge could not read.
 func haSourceGap(code string) haimport.Gap {
-	return haimport.Gap{Code: "source_" + code, Severity: haimport.SeverityGap}
+	return haimport.Gap{Code: "source_" + code, Severity: haimport.SeverityOmit}
 }
 
 // haTranslate translates the automations, validates each result like
@@ -200,6 +200,13 @@ func (s *server) haTranslate(ctx context.Context, list []haAutomation, owner str
 		}
 		it.Gaps = append(it.Gaps, gaps...)
 		it.Status = haimport.Status(a, gaps)
+		// A loosened gap makes the item not importable (Translate already
+		// returns no definition; checked here on its own).
+		for _, g := range gaps {
+			if g.Severity == haimport.SeverityLoosened {
+				it.Status, a.Definition = haimport.StatusUntranslatable, nil
+			}
+		}
 		if len(a.Definition) > 0 {
 			nr := automations.NewRule{Name: a.Name, Description: a.Description, Kind: a.Kind, Enabled: false,
 				OwnerUserID: owner, RunMode: a.RunMode, QueueLimit: a.QueueLimit, Override: &a.Override,
@@ -212,7 +219,7 @@ func (s *server) haTranslate(ctx context.Context, list []haAutomation, owner str
 				// The server validation is authoritative: no invalid rule.
 				it.Status = haimport.StatusUntranslatable
 				it.Gaps = append(it.Gaps, haimport.Gap{Path: ve.Path, Code: haimport.CodeValidation,
-					Severity: haimport.SeverityGap, Detail: ve.Code})
+					Severity: haimport.SeverityOmit, Detail: ve.Code})
 			} else {
 				it.rule = nr
 			}
@@ -307,11 +314,11 @@ func (s *server) adminImportHAAutomation(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusCreated, map[string]any{"automation": a, "status": it.Status, "gaps": it.Gaps})
 }
 
-// countGaps counts the gaps that left something out (not the notes).
+// countGaps counts the gaps that left something out or loosened (not the notes).
 func countGaps(gaps []haimport.Gap) int {
 	n := 0
 	for _, g := range gaps {
-		if g.Severity == haimport.SeverityGap {
+		if g.Severity != haimport.SeverityNote {
 			n++
 		}
 	}

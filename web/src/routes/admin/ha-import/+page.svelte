@@ -88,11 +88,13 @@
         {#if i.gaps.length === 0}
           <span class="meta">{t('haimport.gap_none')}</span>
         {:else}
-          <details>
-            <summary>{t('haimport.gap_count', { n: s.gaps.length, m: s.notes.length })} – {t('haimport.show_gaps')}</summary>
+          <!-- Reasons that block the import or lose something are open by default. -->
+          <details open={i.status === 'untranslatable' || s.loosened.length > 0}>
+            <summary>{t('haimport.gap_count', { n: s.omitted.length, l: s.loosened.length, m: s.notes.length })} – {t('haimport.show_gaps')}</summary>
             <ul class="gaps">
-              {#each [...s.gaps, ...s.notes] as g, n (n)}
+              {#each [...s.loosened, ...s.omitted, ...s.notes] as g, n (n)}
                 <li class:note={g.severity === 'note'}>
+                  <span class="ae-badge" class:ae-problem={g.severity === 'loosened'} class:ae-warn={g.severity === 'omit'}>{t(`haimport.severity.${g.severity}`)}</span>
                   {#if g.path}<code class="path" title={t('haimport.path', { path: g.path })}>{g.path}</code>{/if}
                   {gapText(g)}
                 </li>

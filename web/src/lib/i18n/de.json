@@ -1873,7 +1873,7 @@
     "ha_active": "Noch aktiv – in Home Assistant deaktivieren, sobald die Regel hier läuft",
     "ha_inactive": "Aus",
     "ha_hint": "Die Plattform schaltet in Home Assistant nichts ab.",
-    "gap_count": "{n} Lücken, {m} Hinweise",
+    "gap_count": "{n} ausgelassen, {l} gelockert, {m} Hinweise",
     "gap_none": "keine",
     "show_gaps": "Details",
     "path": "Knoten {path}",
@@ -1913,7 +1913,16 @@
       "source_no_id": "In Home Assistant ohne ID definiert (YAML), die Konfiguration ist nicht lesbar.",
       "source_unavailable": "Home Assistant hat keine Konfiguration geliefert.",
       "source_too_large": "Die Konfiguration ist zu groß.",
-      "source_over_budget": "Wegen der Gesamtgröße nicht geladen."
+      "source_over_budget": "Wegen der Gesamtgröße nicht geladen.",
+      "cut_after_gap": "Abgeschnitten, weil ein Baustein davor fehlt, von dem er abhängt (er liefe sonst zu früh oder ungeschützt).",
+      "incomplete_condition": "Die Bedingung ist nur teilweise übersetzbar und würde die Regel lockerer machen: {detail}",
+      "too_many_entities": "Zu viele Entitäten in einem Feld ({detail}).",
+      "too_many_gaps": "Weitere Lücken werden nicht einzeln aufgeführt."
+    },
+    "severity": {
+      "omit": "ausgelassen",
+      "loosened": "gelockert – nicht übernehmbar",
+      "note": "Hinweis"
     }
   }
 }
