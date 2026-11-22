@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"smarthome/internal/apps"
 	"smarthome/internal/audit"
 	"smarthome/internal/devices"
 	"smarthome/internal/identity"
@@ -917,6 +918,22 @@ func (s *server) adminPatchSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		case err != nil:
 			internalError(w, r, err)
+			return
+		}
+	}
+	if raw, ok := req[apps.SettingPlatformURL]; ok && s.deps.AppService != nil {
+		// The platform must never share its host with a hostname app (the
+		// app would be served where the platform is expected). Checked
+		// here: the settings validators have no access to the apps.
+		var v string
+		_ = json.Unmarshal(raw, &v) // Check accepted it as a string
+		used, err := s.deps.AppService.Store.HostnameInUse(ctx, v)
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		if used {
+			invalidInput(w, "invalid value: "+apps.SettingPlatformURL+": an app uses this host name")
 			return
 		}
 	}

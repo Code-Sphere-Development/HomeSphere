@@ -12,6 +12,7 @@ import (
 
 	"smarthome/internal/audit"
 	"smarthome/internal/identity"
+	"smarthome/internal/settings"
 )
 
 // Cookies.
@@ -54,7 +55,13 @@ func setTrustCookie(w http.ResponseWriter, r *http.Request, secret string) {
 }
 
 func (s *server) sessionLifetime(ctx context.Context) time.Duration {
-	d, err := s.deps.Settings.GetDuration(ctx, identity.SettingSessionLifetime)
+	return sessionLifetimeOf(ctx, s.deps.Settings)
+}
+
+// sessionLifetimeOf reads the session lifetime setting; the default when
+// it is unreadable or not positive.
+func sessionLifetimeOf(ctx context.Context, st *settings.Service) time.Duration {
+	d, err := st.GetDuration(ctx, identity.SettingSessionLifetime)
 	if err != nil || d <= 0 {
 		if err != nil {
 			slog.Warn("api: session lifetime unreadable, using default", "err", err)

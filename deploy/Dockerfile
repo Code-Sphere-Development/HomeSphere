@@ -59,7 +59,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-simulator ./cmd/plugin-simulator && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-hass ./cmd/plugin-hass && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-zigbee ./cmd/plugin-zigbee && \
-    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-hue ./cmd/plugin-hue
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-hue ./cmd/plugin-hue && \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/smarthome-supervisor ./cmd/smarthome-supervisor
 # Plugin tree: the launcher runs a plugin only if its directory, manifest
 # and executable belong to root and are writable by nobody else (COPY in
 # the runtime stage makes root the owner; the modes are set here).
@@ -140,6 +141,8 @@ RUN apt-get update && \
 COPY --from=zigbee2mqtt /usr/local/bin/node /usr/local/bin/node
 COPY --from=zigbee2mqtt /opt/zigbee2mqtt /opt/zigbee2mqtt
 COPY --from=build /out/smarthome /usr/local/bin/smarthome
+# App supervisor (own compose service, same image; see deploy/compose.yaml).
+COPY --from=build /out/smarthome-supervisor /usr/local/bin/smarthome-supervisor
 # go2rtc: root-owned, not writable by others.
 COPY --from=go2rtc --chmod=0755 /out/go2rtc /usr/local/bin/go2rtc
 COPY --from=build /out/plugins /opt/smarthome/plugins

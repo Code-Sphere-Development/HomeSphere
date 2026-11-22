@@ -9,9 +9,12 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"smarthome/internal/apps"
 	"smarthome/internal/identity"
 	"smarthome/internal/policy"
 	"smarthome/internal/settings"
@@ -72,6 +75,19 @@ func ClientIP(ctx context.Context) string {
 		return ri.clientIP
 	}
 	return ""
+}
+
+// RequestIsHTTPS reports whether the client reached us over HTTPS: directly,
+// or according to X-Forwarded-Proto of a trusted proxy. It needs RealIP in
+// front of the handler (as NewServer installs it); without, only a direct
+// TLS connection counts.
+func RequestIsHTTPS(r *http.Request) bool { return requestIsHTTPS(r) }
+
+// RealIP is the middleware that determines the client address and scheme
+// from settings.trusted_proxies (see realIP), for handlers served outside
+// NewServer such as the app ports.
+func RealIP(s *settings.Service, insecure func(clientIP string)) func(http.Handler) http.Handler {
+	return realIP(s, insecure)
 }
 
 // requestIsHTTPS reports whether the client reached us over HTTPS: directly,
@@ -208,17 +224,54 @@ const baseCSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self
 	"object-src 'none'; base-uri 'self'; form-action 'self'"
 
 // securityHeaders sets the security headers of every response; core pages
-// must not be framed.
-func securityHeaders(next http.Handler) http.Handler {
+// must not be framed. They may frame themselves and the app origins apps
+// reports for the request (frame-src); apps may be nil.
+func securityHeaders(apps AppsRouter) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("Referrer-Policy", "same-origin")
+			if strings.HasPrefix(r.URL.Path, pluginAssetPrefix) {
+				h.Set("Content-Security-Policy", baseCSP)
+			} else {
+				h.Set("Content-Security-Policy", baseCSP+"; "+frameSrc(apps, r)+"; frame-ancestors 'none'")
+				h.Set("X-Frame-Options", "DENY")
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// frameSrc is the frame-src directive of a core page: 'self' and the app
+// origins. An origin that is not a plain scheme://host[:port] is skipped,
+// so nothing can inject CSP syntax.
+func frameSrc(apps AppsRouter, r *http.Request) string {
+	var b strings.Builder
+	b.WriteString("frame-src 'self'")
+	if apps == nil {
+		return b.String()
+	}
+	for _, o := range apps.FrameOrigins(r) {
+		if _, ok := parseOrigin(o); !ok || strings.ContainsAny(o, " \t\r\n;,'\"") {
+			continue
+		}
+		b.WriteString(" ")
+		b.WriteString(o)
+	}
+	return b.String()
+}
+
+// hostRouter sends requests whose Host names a hostname app to that app's
+// handler, before any core middleware but realIP (which runs in front):
+// the proxy sets its own framing and Origin rules. Everything else goes
+// to next, the platform; an app hostname never reaches the platform and
+// the platform host never reaches an app.
+func hostRouter(apps AppsRouter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "same-origin")
-		if strings.HasPrefix(r.URL.Path, pluginAssetPrefix) {
-			h.Set("Content-Security-Policy", baseCSP)
-		} else {
-			h.Set("Content-Security-Policy", baseCSP+"; frame-ancestors 'none'")
-			h.Set("X-Frame-Options", "DENY")
+		if h, ok := apps.HostHandler(r.Host); ok {
+			h.ServeHTTP(w, r)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -368,30 +421,211 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
+		if len(r.CookiesNamed(sessionCookie)) > 1 {
+			// A second session cookie can only be planted (cookies are not
+			// isolated by port, subdomains can set parent cookies, e.g. by
+			// an app): sign out rather than guess which one is ours, so an
+			// app can at worst sign the viewer out, never into another
+			// account.
+			s.clearConflictingSessionCookies(w, r)
+			if s.conflicts.due(rateKey(ClientIP(ctx)), s.limiter.now()) {
+				s.record(ctx, securityEntry(anonymousActor(""), "auth.cookie_conflict", "session", "", "",
+					map[string]any{"ip": ClientIP(ctx)}, "signed_out"))
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
-			lifetime := s.sessionLifetime(ctx)
-			sess, u, touched, err := s.deps.Identity.ValidateSession(ctx, c.Value, lifetime)
+			info, touched, lifetime, err := cookieSession(ctx, s.deps.Identity, s.deps.Settings, c.Value)
 			switch {
-			case errors.Is(err, identity.ErrSessionInvalid):
-				clearSessionCookie(w, r)
 			case err != nil:
 				internalError(w, r, err)
 				return
+			case info == nil:
+				clearSessionCookie(w, r)
 			default:
-				mfa, err := s.deps.Identity.MFAStatus(ctx, u.ID)
-				if err != nil {
-					internalError(w, r, err)
-					return
-				}
 				if touched {
 					setSessionCookie(w, r, c.Value, lifetime)
 				}
-				ctx = context.WithValue(ctx, ctxAuth, &authInfo{
-					actor: userActor(u), user: u, session: &sess, token: c.Value, mfa: mfa})
+				ctx = context.WithValue(ctx, ctxAuth, info)
 			}
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// Bounds of the Set-Cookie headers of a cookie conflict: every path prefix
+// up to maxConflictPaths host-only, Domain= variants only for the first
+// maxConflictDomainPaths of them.
+const (
+	maxConflictPaths       = 16
+	maxConflictDomainPaths = 4
+)
+
+// conflictAuditEvery is how often a client's cookie conflicts are audited
+// at most (a planted cookie conflicts on every request).
+const conflictAuditEvery = time.Minute
+
+// conflictAudits remembers when each client's cookie conflict was last
+// audited.
+type conflictAudits struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+// due reports whether a conflict of client key at now is to be audited,
+// and if so remembers it. Entries older than conflictAuditEvery are
+// swept when the map grows large.
+func (c *conflictAudits) due(key string, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.last == nil {
+		c.last = map[string]time.Time{}
+	}
+	if t, ok := c.last[key]; ok && now.Sub(t) < conflictAuditEvery {
+		return false
+	}
+	if len(c.last) >= rateLimiterMaxEntries {
+		for k, t := range c.last {
+			if now.Sub(t) >= conflictAuditEvery {
+				delete(c.last, k)
+			}
+		}
+		if len(c.last) >= rateLimiterMaxEntries {
+			return false // flooded: the rows written so far tell the story
+		}
+	}
+	c.last[key] = now
+	return true
+}
+
+// clearConflictingSessionCookies expires sh_session in every variant the
+// browser may have sent it in: a cookie reaches a request only if its path
+// is a prefix of the request path, so every path prefix ("/", "/api",
+// "/api/", "/api/v1", …) is expired host-only and, if apps.platform_url
+// names a host, the shortest prefixes also with Domain= each dotted suffix
+// of that host (a cookie a sibling subdomain set for a parent domain).
+// Expiring only Path=/ would leave a planted Path=/api duplicate in place:
+// every later sign-in would conflict with it again.
+func (s *server) clearConflictingSessionCookies(w http.ResponseWriter, r *http.Request) {
+	domains := append([]string{""}, s.platformCookieDomains(r.Context())...)
+	paths := cookiePathPrefixes(r.URL.EscapedPath())
+	for _, d := range domains {
+		for i, p := range paths {
+			if d != "" && i >= maxConflictDomainPaths {
+				break
+			}
+			http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: p, Domain: d, MaxAge: -1,
+				HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r)})
+		}
+	}
+}
+
+// cookiePathPrefixes returns "/" and every prefix of p ending before or
+// at a "/" (both "/a" and "/a/"), and p itself; at most maxConflictPaths.
+// Prefixes with bytes a cookie path cannot hold end the list.
+func cookiePathPrefixes(p string) []string {
+	out := []string{"/"}
+	seen := map[string]bool{"/": true}
+	add := func(v string) bool {
+		for i := 0; i < len(v); i++ {
+			if v[i] < 0x20 || v[i] >= 0x7f || v[i] == ';' {
+				return false
+			}
+		}
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+		return len(out) < maxConflictPaths
+	}
+	if !strings.HasPrefix(p, "/") {
+		return out
+	}
+	for i := 1; i < len(p); i++ {
+		if p[i] == '/' && (!add(p[:i]) || !add(p[:i+1])) {
+			return out
+		}
+	}
+	add(p)
+	return out
+}
+
+// platformCookieDomains returns the host of apps.platform_url (without a
+// trailing dot) and every parent domain that still has a dot, for Domain=
+// cookies; none for an IP address, a single-label host or when the setting
+// is not set.
+func (s *server) platformCookieDomains(ctx context.Context) []string {
+	raw, err := s.deps.Settings.GetString(ctx, apps.SettingPlatformURL)
+	if err != nil || raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if !strings.Contains(host, ".") {
+		return nil
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return nil
+	}
+	var out []string
+	for d := host; strings.Contains(d, "."); {
+		out = append(out, d)
+		_, d, _ = strings.Cut(d, ".")
+	}
+	return out
+}
+
+// cookieSession resolves a session cookie value as authenticate does:
+// info is nil (without error) for an invalid or expired session or a
+// disabled user; an error means the session could not be checked. Like
+// every validation it extends the session (touched: the cookie should be
+// renewed for lifetime).
+func cookieSession(ctx context.Context, ids *identity.Service, st *settings.Service, token string) (info *authInfo, touched bool, lifetime time.Duration, err error) {
+	lifetime = sessionLifetimeOf(ctx, st)
+	sess, u, touched, err := ids.ValidateSession(ctx, token, lifetime)
+	if errors.Is(err, identity.ErrSessionInvalid) {
+		return nil, false, lifetime, nil
+	}
+	if err != nil {
+		return nil, false, lifetime, err
+	}
+	mfa, err := ids.MFAStatus(ctx, u.ID)
+	if err != nil {
+		return nil, false, lifetime, err
+	}
+	return &authInfo{actor: userActor(u), user: u, session: &sess, token: token, mfa: mfa}, touched, lifetime, nil
+}
+
+// AppSessions resolves platform session tokens for the apps proxy
+// (apps.SessionChecker) with the same checks as authenticate.
+type AppSessions struct {
+	ids *identity.Service
+	st  *settings.Service
+}
+
+// NewAppSessions creates the session checker of the apps proxy.
+func NewAppSessions(ids *identity.Service, st *settings.Service) *AppSessions {
+	return &AppSessions{ids: ids, st: st}
+}
+
+// Subject returns the subject of a session token. false for an invalid or
+// expired session, a disabled user, a session mfaGate would hold back
+// (second factor pending or to be set up first) and when the session could
+// not be checked (fail closed).
+func (a *AppSessions) Subject(ctx context.Context, sessionToken string) (policy.Subject, bool) {
+	info, _, _, err := cookieSession(ctx, a.ids, a.st, sessionToken)
+	if err != nil {
+		slog.Error("api: app session check failed", "err", err)
+		return policy.Subject{}, false
+	}
+	if info == nil || info.mfaPending() || info.enrollmentRequired() {
+		return policy.Subject{}, false
+	}
+	return info.actor.Subject, true
 }
 
 // tokenAuth resolves a bearer token; nil for invalid tokens and tokens of

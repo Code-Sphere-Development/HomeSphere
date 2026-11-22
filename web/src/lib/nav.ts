@@ -1,5 +1,6 @@
 import { request } from './api';
 import { appIcons, iconPath } from './icons';
+import type { AppItem, AppStatus } from './apps';
 import { t } from './i18n';
 import { localized, type PluginUI } from './plugins';
 
@@ -32,6 +33,8 @@ export interface NavEntry {
   href: string;
   label: string;
   icon: string;
+  /** Apps only: the health dot. */
+  status?: AppStatus;
 }
 
 export interface NavModel {
@@ -39,11 +42,13 @@ export interface NavModel {
   main: NavEntry[];
   /** Plugin pages, under their plugin (only what the user may use). */
   plugins: { id: string; name: string; entries: NavEntry[] }[];
+  /** Apps in API order, after the dashboards; empty = no section. */
+  apps: NavEntry[];
   /** Administration (admins only) and settings. */
   tail: NavEntry[];
 }
 
-export function buildNav(nav: Navigation | null, plugins: PluginUI[], isAdmin: boolean, lang: string): NavModel {
+export function buildNav(nav: Navigation | null, plugins: PluginUI[], isAdmin: boolean, lang: string, apps: AppItem[] = []): NavModel {
   const main: NavEntry[] = (nav?.items ?? [])
     .filter((it) => it.visible)
     .map((it) => ({
@@ -66,12 +71,21 @@ export function buildNav(nav: Navigation | null, plugins: PluginUI[], isAdmin: b
   const tail: NavEntry[] = [];
   if (isAdmin) tail.push({ href: '/admin', label: t('nav.admin'), icon: appIcons.admin });
   tail.push({ href: '/settings', label: t('nav.settings'), icon: appIcons.settings });
-  return { main, plugins: pluginGroups, tail };
+  const appEntries: NavEntry[] = apps.map((a) => ({
+    href: `/apps/${encodeURIComponent(a.slug)}`,
+    label: a.name,
+    icon: a.icon ? iconPath(a.icon, null) : appIcons.app,
+    status: a.status
+  }));
+  return { main, plugins: pluginGroups, apps: appEntries, tail };
 }
 
-/** All entries in one list, in sidebar order. */
+/**
+ * All entries in one list for the phone bar. Apps come last so they never
+ * push dashboards or settings out of the bar; they land under "Mehr".
+ */
 export function flatEntries(m: NavModel): NavEntry[] {
-  return [...m.main, ...m.plugins.flatMap((p) => p.entries), ...m.tail];
+  return [...m.main, ...m.plugins.flatMap((p) => p.entries), ...m.tail, ...m.apps];
 }
 
 /**

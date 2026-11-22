@@ -281,7 +281,7 @@ func (c *wsConn) run() {
 	defer ioStop()
 	sub := c.s.deps.Bus.SubscribeWithStats(c.s.wsBuffer,
 		events.KindState, events.KindDeviceEvent, events.KindPolicyChanged, events.KindDeviceChanged, events.KindHealth,
-		events.KindNotification)
+		events.KindNotification, events.KindAppsChanged)
 	defer sub.Cancel()
 
 	var wg sync.WaitGroup
@@ -696,6 +696,10 @@ func (c *wsConn) handleEvent(ev events.Event) {
 			}
 		}
 		c.scheduleReeval()
+	case events.KindAppsChanged:
+		// Only a signal: the client reloads its app list, which applies
+		// the actor's own access.
+		c.sendControl(encode(map[string]string{"type": "apps_changed"}))
 	case events.KindNotification:
 		// Personal: only the connections of the recipient (a session, never
 		// an API token) get it.

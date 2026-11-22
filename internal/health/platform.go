@@ -35,6 +35,10 @@ const (
 	KindBackupFailed       = "backup_failed"
 	KindBackupTargetFailed = "backup_target_failed"
 	KindSecretsUnreadable  = "secrets_unreadable"
+	// Raised by the apps package (Config.Extra): an app's upstream does not
+	// answer, or installed apps exist but the supervisor does not.
+	KindAppUnreachable        = "app_unreachable"
+	KindSupervisorUnreachable = "supervisor_unreachable"
 )
 
 // BridgePluginID is the Home Assistant bridge plugin: when it runs but all

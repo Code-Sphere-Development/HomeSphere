@@ -115,6 +115,18 @@ type realTimer struct{ t *time.Timer }
 func (r realTimer) C() <-chan time.Time { return r.t.C }
 func (r realTimer) Stop() bool          { return r.t.Stop() }
 
+// AppsRouter gives the platform what it needs of the apps
+// (*apps.Manager): the handlers of hostname apps and the app origins core
+// pages may frame.
+type AppsRouter interface {
+	// HostHandler returns the handler of the app reached under host (a
+	// Host header value), if any.
+	HostHandler(host string) (http.Handler, bool)
+	// FrameOrigins lists the app origins (scheme://host[:port]) a core
+	// page served for r may frame.
+	FrameOrigins(r *http.Request) []string
+}
+
 // Deps bundles the services the API uses. Identity and Settings are
 // required; Tokens may be nil (bearer tokens are then never valid). The
 // device, plugin and WebSocket endpoints need Bus, Grants, Engine, Devices
@@ -168,10 +180,17 @@ type Deps struct {
 	// Widgets serves the widget package endpoints (404 without it; GET
 	// /widgets then lists plugin widgets only).
 	Widgets WidgetStore
+	// Apps routes app hostnames and adds the app origins to frame-src
+	// (nil: no apps).
+	Apps AppsRouter
+	// AppService serves the app endpoints: the list, launch and the admin
+	// management (404 without it).
+	AppService *AppService
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
-	// Now is the clock of the sign-in rate limit; nil means time.Now.
+	// Now is the clock of the sign-in rate limit and of the cookie conflict
+	// audit limit; nil means time.Now.
 	Now func() time.Time
 	// NewTimer creates the WebSocket timers that fire when a grant of the
 	// connection's user starts or ends (the delay is measured on Engine's
@@ -185,7 +204,9 @@ type server struct {
 	// not imported twice by concurrent requests.
 	haImportMu sync.Mutex
 	limiter    *rateLimiter
-	ws         *wsHub
+	// conflicts rate-limits the audit rows of session cookie conflicts.
+	conflicts conflictAudits
+	ws        *wsHub
 	// wsSlow: a WebSocket client that takes no message for this long is
 	// disconnected (wsSlowConsumer; shorter in tests).
 	wsSlow time.Duration
@@ -230,7 +251,7 @@ func NewServer(deps Deps) *Server {
 	if deps.Health != nil {
 		insecure = deps.Health.RecordInsecureAccess
 	}
-	root.Use(realIP(deps.Settings, insecure), securityHeaders, originCheck(deps.Settings))
+	root.Use(securityHeaders(deps.Apps), originCheck(deps.Settings))
 	root.Mount("/api/v1", s.apiRouter())
 	root.With(s.authenticate).Get("/metrics", s.metrics)
 	// Everything else is the web UI (static, public: it holds no data),
@@ -243,7 +264,13 @@ func NewServer(deps Deps) *Server {
 		}
 		spa.ServeHTTP(w, r)
 	})
-	return &Server{Handler: root, s: s}
+	// realIP runs first, also for app hostnames; those then leave before
+	// any other core middleware.
+	var h http.Handler = root
+	if deps.Apps != nil {
+		h = hostRouter(deps.Apps, root)
+	}
+	return &Server{Handler: realIP(deps.Settings, insecure)(h), s: s}
 }
 
 func (s *server) apiRouter() http.Handler {
@@ -327,6 +354,10 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/dashboards", s.listDashboards)
 		r.With(requireAdmin).Get("/dashboards/templates", s.listDashboardTemplates)
 		r.Get("/dashboards/{slug}", s.getDashboard)
+		// Apps: sessions and tokens may list what they may open; only
+		// sessions launch (the ticket is bound to the session).
+		r.Get("/apps", s.listApps)
+		r.With(requireSession).Post("/apps/{id}/launch", s.launchApp)
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(requireAdmin)
 			s.adminRoutes(r)
@@ -390,6 +421,24 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Put("/dashboards/{id}/layouts/{form_factor}", s.adminPutDashboardLayout)
 	r.Delete("/dashboards/{id}/layouts/{form_factor}", s.adminDeleteDashboardLayout)
 	r.Post("/dashboards/{id}/convert", s.adminConvertDashboard)
+	r.Get("/apps", s.adminListApps)
+	r.Post("/apps", s.adminCreateApp)
+	r.Put("/apps/order", s.adminPutAppOrder)
+	r.Get("/apps/{id}", s.adminGetApp)
+	r.Patch("/apps/{id}", s.adminPatchApp)
+	r.Delete("/apps/{id}", s.adminDeleteApp)
+	r.Get("/apps/{id}/access", s.adminGetAppAccess)
+	r.Put("/apps/{id}/access", s.adminPutAppAccess)
+	r.Get("/supervisor", s.adminSupervisor)
+	r.Get("/supervisor/apps", s.adminSupervisorApps)
+	r.Post("/supervisor/apps", s.adminSupervisorInstall)
+	r.Post("/supervisor/apps/{catalog_id}/start", s.adminSupervisorOp("app.start", SupervisorClient.Start))
+	r.Post("/supervisor/apps/{catalog_id}/stop", s.adminSupervisorOp("app.stop", SupervisorClient.Stop))
+	r.Post("/supervisor/apps/{catalog_id}/restart", s.adminSupervisorOp("app.restart", SupervisorClient.Restart))
+	r.Post("/supervisor/apps/{catalog_id}/update", s.adminSupervisorOp("app.update_image", SupervisorClient.Update))
+	r.Delete("/supervisor/apps/{catalog_id}", s.adminSupervisorRemove)
+	r.Get("/supervisor/apps/{catalog_id}/logs", s.adminSupervisorLogs)
+	r.Get("/supervisor/jobs/{id}", s.adminSupervisorJob)
 	r.Get("/audit", s.adminListAudit)
 	r.Get("/settings", s.adminGetSettings)
 	r.Patch("/settings", s.adminPatchSettings)

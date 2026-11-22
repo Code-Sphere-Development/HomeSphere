@@ -47,6 +47,7 @@ export function createWsClient(opts: WsOptions = {}) {
   const deviceListeners = new Set<(deviceId: string) => void>();
   const reconnectListeners = new Set<() => void>();
   const notificationListeners = new Set<(m: NotificationMessage) => void>();
+  const appsListeners = new Set<() => void>();
   // Subscriptions are counted: two views showing the same capability
   // (e.g. while one page replaces another) unsubscribe independently.
   const wanted = new Map<string, number>();
@@ -77,6 +78,9 @@ export function createWsClient(opts: WsOptions = {}) {
       // The user's rights changed: what was visible may not be any more.
       states.set(new Map());
       accessListeners.forEach((cb) => cb());
+    } else if (m.type === 'apps_changed') {
+      // An app was added, changed, removed or its access changed.
+      appsListeners.forEach((cb) => cb());
     } else if (m.type === 'notification') {
       const n = m as unknown as NotificationMessage;
       notificationListeners.forEach((cb) => cb(n));
@@ -165,6 +169,10 @@ export function createWsClient(opts: WsOptions = {}) {
     onReconnected(cb: () => void): () => void {
       reconnectListeners.add(cb);
       return () => reconnectListeners.delete(cb);
+    },
+    onAppsChanged(cb: () => void): () => void {
+      appsListeners.add(cb);
+      return () => appsListeners.delete(cb);
     }
   };
 }
@@ -180,3 +188,4 @@ export const onAccessChanged = client.onAccessChanged;
 export const onDeviceChanged = client.onDeviceChanged;
 export const onNotification = client.onNotification;
 export const onReconnected = client.onReconnected;
+export const onAppsChanged = client.onAppsChanged;
