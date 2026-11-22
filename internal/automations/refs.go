@@ -6,17 +6,35 @@ import (
 
 	"smarthome/internal/devices"
 	"smarthome/internal/helpers"
+	"smarthome/internal/identity"
 )
 
+// UserLookup is what the reference checks use of the identity service
+// (*identity.Service).
+type UserLookup interface {
+	GetUser(ctx context.Context, id string) (identity.User, error)
+}
+
 type registryRefs struct {
-	reg *devices.Registry
-	h   *helpers.Service
+	reg   *devices.Registry
+	h     *helpers.Service
+	users UserLookup
 }
 
 // NewRegistryRefs checks references against the device registry (capabilities,
-// devices) and the helpers service (modes, persons).
-func NewRegistryRefs(reg *devices.Registry, h *helpers.Service) RefChecker {
-	return registryRefs{reg, h}
+// devices), the helpers service (modes, persons) and the identity service
+// (whether an owner is an administrator).
+func NewRegistryRefs(reg *devices.Registry, h *helpers.Service, users UserLookup) RefChecker {
+	return registryRefs{reg, h, users}
+}
+
+// OwnerIsAdmin implements OwnerChecker; an unknown owner is no administrator.
+func (r registryRefs) OwnerIsAdmin(ctx context.Context, userID string) (bool, error) {
+	u, err := r.users.GetUser(ctx, userID)
+	if errors.Is(err, identity.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && u.IsAdmin && !u.Disabled, err
 }
 
 func (r registryRefs) Capability(ctx context.Context, id string) (CapInfo, bool, error) {

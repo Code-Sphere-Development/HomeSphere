@@ -8,6 +8,9 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"smarthome/internal/devices"
+	"smarthome/internal/health"
 )
 
 const (
@@ -31,6 +34,22 @@ type RefChecker interface {
 	DeviceExists(ctx context.Context, id string) (bool, error)
 	ModeExists(ctx context.Context, id string) (bool, error)
 	PersonExists(ctx context.Context, id string) (bool, error)
+}
+
+// OwnerChecker is implemented by a RefChecker that knows the owners. A
+// RefChecker without it treats every owner as a non-administrator (fail
+// closed).
+type OwnerChecker interface {
+	OwnerIsAdmin(ctx context.Context, userID string) (bool, error)
+}
+
+// deviceHealthKinds are the health trigger kinds about devices; everything
+// else (plugins, platform, security, mass outages, automation problems)
+// is administrator information and only for rules owned by an
+// administrator, as non-administrators see device problems only.
+var deviceHealthKinds = map[string]bool{
+	health.KindUnavailable: true, health.KindUnresponsive: true, health.KindStale: true,
+	health.KindBatteryLow: true, health.KindSignalWeak: true, devices.HealthCommandUnconfirmed: true,
 }
 
 var timeRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
@@ -354,6 +373,11 @@ func (v *validator) leaf(n *Node, path string, trigger bool) {
 	case "health":
 		if n.Kind == "" {
 			v.bad(CodeMissingField, path+".kind", "kind is required")
+		} else if !deviceHealthKinds[n.Kind] {
+			v.adminOwner(path+".kind", "health kind %q reports platform problems", n.Kind)
+		}
+		if n.PluginID != "" {
+			v.adminOwner(path+".plugin_id", "a plugin filter reveals platform details")
 		}
 		if n.CapabilityID != "" {
 			v.capRef(n.CapabilityID, path+".capability_id")
@@ -382,6 +406,25 @@ func (v *validator) leaf(n *Node, path string, trigger bool) {
 	case "script":
 		v.script(n, path)
 	}
+}
+
+// adminOwner fails with CodeOwnerNotAdmin unless the rule's owner is an
+// administrator (also if that cannot be told).
+func (v *validator) adminOwner(path, format string, args ...any) {
+	if v.err != nil {
+		return
+	}
+	if oc, ok := v.refs.(OwnerChecker); ok {
+		admin, err := oc.OwnerIsAdmin(v.ctx, v.a.OwnerUserID)
+		if err != nil {
+			v.err = err
+			return
+		}
+		if admin {
+			return
+		}
+	}
+	v.bad(CodeOwnerNotAdmin, path, format+"; the rule's owner must be an administrator", args...)
 }
 
 func (v *validator) sun(n *Node, path string, condition bool) {

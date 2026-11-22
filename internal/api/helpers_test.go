@@ -96,7 +96,8 @@ type env struct {
 	// mqtt is the broker behind the MQTT endpoints (not started).
 	mqtt *mqtt.Broker
 	// helpers is the helpers service behind the mode endpoints.
-	helpers *helpers.Service
+	helpers     *helpers.Service
+	automations *automations.Service
 	// restarts counts Deps.Restart calls.
 	restarts atomic.Int32
 	// widgets is the widget package store (in layout.Widgets()).
@@ -207,7 +208,8 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
 		dispatched: disp, health: hs, healthClock: hc, layout: layout, backup: bk}
 	e.helpers = helpers.New(db, reg, bus)
-	autos := automations.New(db, automations.NewRegistryRefs(reg, e.helpers))
+	autos := automations.New(db, automations.NewRegistryRefs(reg, e.helpers, ids))
+	e.automations = autos
 	reg.OnDeviceMerged(autos.HandleDeviceMerged)
 	e.notify = notify.New(notify.Config{DB: db, Users: ids, Access: reg, Bus: bus})
 	e.pushStatus.Store(http.StatusCreated)

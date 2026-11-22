@@ -94,11 +94,11 @@ func compactJSON(raw json.RawMessage) json.RawMessage {
 	return buf.Bytes()
 }
 
-// Create validates and stores a rule (revision 1). A *Error (ErrInvalid) is
-// returned for bad input.
-func (s *Service) Create(ctx context.Context, n NewRule) (Automation, error) {
+// Draft is the rule Create would store for n, validated but not stored (no
+// ID, no times): an editor's unsaved copy for a dry run.
+func (s *Service) Draft(ctx context.Context, n NewRule) (Automation, error) {
 	a := Automation{
-		ID: ids.New(), Name: strings.TrimSpace(n.Name), Description: n.Description, Kind: n.Kind, Enabled: n.Enabled,
+		Name: strings.TrimSpace(n.Name), Description: n.Description, Kind: n.Kind, Enabled: n.Enabled,
 		OwnerUserID: n.OwnerUserID, RunMode: n.RunMode, QueueLimit: n.QueueLimit, AllowSecurity: n.AllowSecurity,
 		Override: DefaultOverride(), Definition: compactJSON(n.Definition), Origin: n.Origin, OriginRef: n.OriginRef,
 		Revision: 1,
@@ -118,6 +118,17 @@ func (s *Service) Create(ctx context.Context, n NewRule) (Automation, error) {
 	if err := ValidateContext(ctx, a, s.refs); err != nil {
 		return Automation{}, err
 	}
+	return a, nil
+}
+
+// Create validates and stores a rule (revision 1). A *Error (ErrInvalid) is
+// returned for bad input.
+func (s *Service) Create(ctx context.Context, n NewRule) (Automation, error) {
+	a, err := s.Draft(ctx, n)
+	if err != nil {
+		return Automation{}, err
+	}
+	a.ID = ids.New()
 	a.CreatedAt = s.now().UTC()
 	a.UpdatedAt = a.CreatedAt
 	override, err := json.Marshal(a.Override)

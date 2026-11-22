@@ -1,0 +1,106 @@
+/* Shared look of the automation editors (global classes, prefix ae-). */
+.ae-node {
+  border: 1px solid var(--color-border);
+  border-left: 4px solid var(--color-accent);
+  border-radius: var(--radius-m);
+  background: var(--color-surface-raised);
+  padding: var(--space-3);
+  display: grid;
+  gap: var(--space-3);
+}
+.ae-node.ae-bad {
+  border-left-color: var(--color-problem);
+}
+.ae-node .ae-node {
+  background: var(--color-surface);
+}
+.ae-node.ae-bare {
+  border: 0;
+  padding: 0;
+  background: none;
+}
+.ae-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.ae-head select {
+  font-weight: 600;
+}
+.ae-spacer {
+  flex: 1 1 auto;
+}
+.ae-tools {
+  display: flex;
+  gap: var(--space-1);
+}
+.ae-tools button {
+  padding: var(--space-1) var(--space-2);
+  min-width: 2rem;
+}
+.ae-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+.ae-list {
+  display: grid;
+  gap: var(--space-2);
+}
+.ae-sub {
+  display: grid;
+  gap: var(--space-2);
+}
+.ae-sub > h4 {
+  margin: 0;
+  font-size: var(--font-size-s);
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.ae-adv > summary {
+  cursor: pointer;
+  font-size: var(--font-size-s);
+  color: var(--color-text-muted);
+}
+.ae-adv[open] > summary {
+  margin-bottom: var(--space-2);
+}
+.ae-badge {
+  display: inline-block;
+  font-size: var(--font-size-s);
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
+  white-space: nowrap;
+}
+.ae-badge.ae-warn {
+  border-color: var(--color-warn);
+  color: var(--color-warn);
+}
+.ae-badge.ae-problem {
+  border-color: var(--color-problem);
+  color: var(--color-problem);
+}
+.ae-badge.ae-ok {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+.ae-code {
+  font-family: ui-monospace, monospace;
+}
+.ae-section {
+  display: grid;
+  gap: var(--space-3);
+}
+.ae-section > h2 {
+  margin: 0;
+  font-size: var(--font-size-l);
+}
+.meta.warn {
+  color: var(--color-warn);
+}

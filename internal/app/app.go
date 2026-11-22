@@ -227,7 +227,7 @@ func New(cfg Config) (*App, error) {
 	// The core's own helper devices (modes) are commanded by the helpers
 	// service, plugin devices by the plugin host.
 	a.helpers = helpers.New(db, a.devices, a.bus)
-	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers))
+	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity))
 	// Notifications: the center of every user; Web Push and Telegram
 	// register as channels.
 	geo := automations.SettingsGeo(a.settings)
