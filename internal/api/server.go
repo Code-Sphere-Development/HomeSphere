@@ -115,6 +115,18 @@ type realTimer struct{ t *time.Timer }
 func (r realTimer) C() <-chan time.Time { return r.t.C }
 func (r realTimer) Stop() bool          { return r.t.Stop() }
 
+// AppsRouter gives the platform what it needs of the apps
+// (*apps.Manager): the handlers of hostname apps and the app origins core
+// pages may frame.
+type AppsRouter interface {
+	// HostHandler returns the handler of the app reached under host (a
+	// Host header value), if any.
+	HostHandler(host string) (http.Handler, bool)
+	// FrameOrigins lists the app origins (scheme://host[:port]) a core
+	// page served for r may frame.
+	FrameOrigins(r *http.Request) []string
+}
+
 // Deps bundles the services the API uses. Identity and Settings are
 // required; Tokens may be nil (bearer tokens are then never valid). The
 // device, plugin and WebSocket endpoints need Bus, Grants, Engine, Devices
@@ -168,6 +180,9 @@ type Deps struct {
 	// Widgets serves the widget package endpoints (404 without it; GET
 	// /widgets then lists plugin widgets only).
 	Widgets WidgetStore
+	// Apps routes app hostnames and adds the app origins to frame-src
+	// (nil: no apps).
+	Apps AppsRouter
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
@@ -230,7 +245,7 @@ func NewServer(deps Deps) *Server {
 	if deps.Health != nil {
 		insecure = deps.Health.RecordInsecureAccess
 	}
-	root.Use(realIP(deps.Settings, insecure), securityHeaders, originCheck(deps.Settings))
+	root.Use(securityHeaders(deps.Apps), originCheck(deps.Settings))
 	root.Mount("/api/v1", s.apiRouter())
 	root.With(s.authenticate).Get("/metrics", s.metrics)
 	// Everything else is the web UI (static, public: it holds no data),
@@ -243,7 +258,13 @@ func NewServer(deps Deps) *Server {
 		}
 		spa.ServeHTTP(w, r)
 	})
-	return &Server{Handler: root, s: s}
+	// realIP runs first, also for app hostnames; those then leave before
+	// any other core middleware.
+	var h http.Handler = root
+	if deps.Apps != nil {
+		h = hostRouter(deps.Apps, root)
+	}
+	return &Server{Handler: realIP(deps.Settings, insecure)(h), s: s}
 }
 
 func (s *server) apiRouter() http.Handler {

@@ -136,7 +136,7 @@ func TestSecurityHeaders(t *testing.T) {
 	// Plugin UI files are not core pages: no frame options.
 	req := httptest.NewRequest("GET", "/api/v1/plugins/sim/assets/ui/control.js", nil)
 	rec := httptest.NewRecorder()
-	securityHeaders(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(rec, req)
+	securityHeaders(nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(rec, req)
 	if rec.Header().Get("X-Frame-Options") != "" || strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors") {
 		t.Fatalf("plugin asset headers %v", rec.Header())
 	}
