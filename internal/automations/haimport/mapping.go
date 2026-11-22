@@ -1,0 +1,300 @@
+package haimport
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+)
+
+// Gap codes. The user interface shows a text per code (de/en) and the
+// Detail of the gap.
+const (
+	CodeInvalidConfig     = "invalid_config"      // not a JSON object / blueprint
+	CodeTooLarge          = "too_large"           // configuration above MaxConfigBytes
+	CodeTooDeep           = "too_deep"            // nesting above the limits
+	CodeTooMany           = "too_many"            // more nodes than the platform allows
+	CodeUnsupportedTrig   = "unsupported_trigger" // trigger type without equivalent
+	CodeUnsupportedCond   = "unsupported_condition"
+	CodeUnsupportedAction = "unsupported_action"
+	CodeUnsupportedOption = "unsupported_option" // an option of a supported node
+	CodeUnsupportedSvc    = "unsupported_service"
+	CodeTemplate          = "template"       // templates are never evaluated
+	CodeUnknownEntity     = "unknown_entity" // no platform capability for the HA entity
+	CodeSecurity          = "security_relevant"
+	CodePIN               = "pin_protected"
+	CodeBadValue          = "invalid_value"
+	CodeIgnoredData       = "ignored_data" // service data without equivalent
+	CodeTargetScope       = "target_scope" // area/device/label targets
+	CodeNoTrigger         = "no_trigger"
+	CodeNoActions         = "no_actions"
+	CodeValidation        = "validation" // the platform's validation refused the result
+	CodeDisabledNode      = "disabled_node"
+	CodeHAStart           = "ha_start"
+	CodeNotifyTarget      = "notify_target"
+	CodeEventName         = "event_name" // event name taken from an HA device trigger
+	CodeApproximation     = "approximation"
+)
+
+// Severities of a gap: a "gap" is something that was left out or changed
+// (the rule is "partial"), a "note" something the administrator should know.
+const (
+	SeverityGap  = "gap"
+	SeverityNote = "note"
+)
+
+// Translation limits (the HA configuration is untrusted input).
+const (
+	MaxConfigBytes = 256 << 10
+	MaxConfigDepth = 40 // JSON nesting
+	maxVisits      = 2000
+	maxSeconds     = 7 * 24 * 3600
+	maxTextRunes   = 1000
+	maxTitleRunes  = 100
+)
+
+// serviceCmd is one platform command a HA service call turns into.
+type serviceCmd struct {
+	name string
+	args map[string]any
+}
+
+// serviceHandler turns the data of a HA service call into commands. It
+// marks the data keys it used in used; a value it cannot take (a template,
+// a wrong type, out of range) is reported with an error and the call is
+// left out.
+type serviceHandler func(data map[string]any, used map[string]bool) ([]serviceCmd, error)
+
+func fixedCmd(name string) serviceHandler {
+	return func(map[string]any, map[string]bool) ([]serviceCmd, error) {
+		return []serviceCmd{{name: name}}, nil
+	}
+}
+
+// numData returns the number in data[key] (numbers and numeric strings).
+func numData(data map[string]any, key string, used map[string]bool) (float64, bool, error) {
+	v, ok := data[key]
+	if !ok {
+		return 0, false, nil
+	}
+	used[key] = true
+	if s, isStr := v.(string); isStr && isTemplate(s) {
+		return 0, true, errTemplate{key}
+	}
+	f, ok := toFloat(v)
+	if !ok || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, true, fmt.Errorf("%s: not a number", key)
+	}
+	return f, true, nil
+}
+
+func strData(data map[string]any, key string, used map[string]bool) (string, bool, error) {
+	v, ok := data[key]
+	if !ok {
+		return "", false, nil
+	}
+	used[key] = true
+	s, isStr := v.(string)
+	if !isStr || s == "" {
+		return "", true, fmt.Errorf("%s: not a text", key)
+	}
+	if isTemplate(s) {
+		return "", true, errTemplate{key}
+	}
+	return s, true, nil
+}
+
+// errTemplate marks a value that is a template.
+type errTemplate struct{ key string }
+
+func (e errTemplate) Error() string { return e.key + ": template" }
+
+func toFloat(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case string:
+		f, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		return f, err == nil
+	}
+	return 0, false
+}
+
+// numberCmd is a command with one number argument from data[key].
+func numberCmd(cmd, key, arg string, mul, lo, hi float64) serviceHandler {
+	return func(data map[string]any, used map[string]bool) ([]serviceCmd, error) {
+		f, ok, err := numData(data, key, used)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("%s: missing", key)
+		}
+		f *= mul
+		if f < lo || f > hi {
+			return nil, fmt.Errorf("%s: out of range", key)
+		}
+		return []serviceCmd{{name: cmd, args: map[string]any{arg: round(f)}}}, nil
+	}
+}
+
+func round(f float64) float64 { return math.Round(f*100) / 100 }
+
+// textCmd is a command with one text argument from data[key].
+func textCmd(cmd, key, arg string) serviceHandler {
+	return func(data map[string]any, used map[string]bool) ([]serviceCmd, error) {
+		s, ok, err := strData(data, key, used)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("%s: missing", key)
+		}
+		return []serviceCmd{{name: cmd, args: map[string]any{arg: s}}}, nil
+	}
+}
+
+// lightOn turns data like brightness_pct into set_* commands; without any
+// it is turn_on.
+func lightOn(data map[string]any, used map[string]bool) ([]serviceCmd, error) {
+	var out []serviceCmd
+	if k, ok, err := numData(data, "color_temp_kelvin", used); err != nil {
+		return nil, err
+	} else if ok {
+		if k < 1500 || k > 9000 {
+			return nil, fmt.Errorf("color_temp_kelvin: out of range")
+		}
+		out = append(out, serviceCmd{name: "set_color_temp", args: map[string]any{"kelvin": round(k)}})
+	}
+	if rgb, ok := data["rgb_color"]; ok {
+		used["rgb_color"] = true
+		hex, valid := rgbHex(rgb)
+		if !valid {
+			return nil, fmt.Errorf("rgb_color: not [r, g, b]")
+		}
+		out = append(out, serviceCmd{name: "set_color", args: map[string]any{"rgb": hex}})
+	}
+	pct, okPct, err := numData(data, "brightness_pct", used)
+	if err != nil {
+		return nil, err
+	}
+	if !okPct {
+		b, okB, err := numData(data, "brightness", used)
+		if err != nil {
+			return nil, err
+		}
+		if okB {
+			pct, okPct = b*100/255, true
+		}
+	}
+	if okPct {
+		if pct < 0 || pct > 100 {
+			return nil, fmt.Errorf("brightness: out of range")
+		}
+		out = append(out, serviceCmd{name: "set_brightness", args: map[string]any{"value": math.Round(pct)}})
+	}
+	if len(out) == 0 {
+		out = []serviceCmd{{name: "turn_on"}}
+	}
+	return out, nil
+}
+
+func rgbHex(v any) (string, bool) {
+	list, ok := v.([]any)
+	if !ok || len(list) != 3 {
+		return "", false
+	}
+	var sb strings.Builder
+	sb.WriteByte('#')
+	for _, e := range list {
+		f, ok := e.(float64)
+		if !ok || f < 0 || f > 255 {
+			return "", false
+		}
+		fmt.Fprintf(&sb, "%02x", int(math.Round(f)))
+	}
+	return sb.String(), true
+}
+
+// climateTemperature is set_temperature: only the target temperature is
+// taken; an hvac_mode in the same call becomes a second command.
+func climateTemperature(data map[string]any, used map[string]bool) ([]serviceCmd, error) {
+	var out []serviceCmd
+	if m, ok, err := strData(data, "hvac_mode", used); err != nil {
+		return nil, err
+	} else if ok {
+		out = append(out, serviceCmd{name: "set_mode", args: map[string]any{"mode": m}})
+	}
+	t, ok, err := numData(data, "temperature", used)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("temperature: missing (target_temp_high/low are not supported)")
+	}
+	return append(out, serviceCmd{name: "set_target_temperature", args: map[string]any{"value": round(t)}}), nil
+}
+
+// onOffToggle are the services of switch-like domains.
+var onOffToggle = map[string]serviceHandler{
+	"turn_on": fixedCmd("turn_on"), "turn_off": fixedCmd("turn_off"), "toggle": fixedCmd("toggle"),
+}
+
+// services maps per HA domain each HA service the migration understands to
+// the platform command(s) (the inverse of the HA bridge's service table).
+var services = map[string]map[string]serviceHandler{
+	"light":         {"turn_on": lightOn, "turn_off": fixedCmd("turn_off"), "toggle": fixedCmd("toggle")},
+	"switch":        onOffToggle,
+	"input_boolean": onOffToggle,
+	"lock":          {"lock": fixedCmd("lock"), "unlock": fixedCmd("unlock")},
+	"cover": {
+		"open_cover": fixedCmd("open"), "close_cover": fixedCmd("close"), "stop_cover": fixedCmd("stop"),
+		"set_cover_position": numberCmd("set_position", "position", "value", 1, 0, 100),
+	},
+	"climate": {
+		"set_hvac_mode":   textCmd("set_mode", "hvac_mode", "mode"),
+		"set_temperature": climateTemperature,
+	},
+	"fan": {
+		"turn_on": fixedCmd("turn_on"), "turn_off": fixedCmd("turn_off"),
+		"set_percentage": numberCmd("set_percentage", "percentage", "value", 1, 0, 100),
+	},
+	"vacuum": {
+		"start": fixedCmd("start"), "stop": fixedCmd("stop"), "pause": fixedCmd("pause"),
+		"return_to_base": fixedCmd("return_home"),
+	},
+	"alarm_control_panel": {
+		"alarm_arm_home": fixedCmd("arm_home"), "alarm_arm_away": fixedCmd("arm_away"),
+		"alarm_arm_night": fixedCmd("arm_night"), "alarm_disarm": fixedCmd("disarm"),
+	},
+	"number":       {"set_value": numberCmd("set_value", "value", "value", 1, -1e12, 1e12)},
+	"input_number": {"set_value": numberCmd("set_value", "value", "value", 1, -1e12, 1e12)},
+	"select":       {"select_option": textCmd("select_option", "option", "option")},
+	"input_select": {"select_option": textCmd("select_option", "option", "option")},
+	"media_player": {
+		"turn_on": fixedCmd("turn_on"), "turn_off": fixedCmd("turn_off"), "media_play": fixedCmd("play"),
+		"media_pause": fixedCmd("pause"), "media_next_track": fixedCmd("next"), "media_previous_track": fixedCmd("previous"),
+		"volume_set": numberCmd("set_volume", "volume_level", "value", 100, 0, 100),
+	},
+	"button": {"press": fixedCmd("press")},
+	"scene":  {"turn_on": fixedCmd("press")},
+	"script": {"turn_on": fixedCmd("press")},
+}
+
+// securityDomains are always security relevant (devices.DefaultSecurityRelevant):
+// imported rules never command them; the administrator adds such a command
+// by hand and allows it for the rule.
+var securityDomains = map[string]bool{"lock": true, "alarm_control_panel": true, "camera": true}
+
+// harmlessData are service data keys that may be dropped without changing
+// what the command does (reported as a note).
+var harmlessData = map[string]bool{"transition": true}
+
+// weekdayNames are HA's weekday keys, equal to the platform's.
+var weekdayNames = map[string]bool{"mon": true, "tue": true, "wed": true, "thu": true, "fri": true, "sat": true, "sun": true}
+
+// isTemplate reports whether s contains Jinja template syntax. Templates are
+// never evaluated, only recognized.
+func isTemplate(s string) bool {
+	return strings.Contains(s, "{{") || strings.Contains(s, "{%") || strings.Contains(s, "{#")
+}

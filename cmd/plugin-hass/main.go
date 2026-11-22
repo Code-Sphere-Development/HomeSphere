@@ -141,8 +141,12 @@ func (h *handler) Command(ctx context.Context, extCapID, name string, args map[s
 	return h.bridge().command(ctx, extCapID, name, args)
 }
 
-func (h *handler) Action(context.Context, string, json.RawMessage) (json.RawMessage, error) {
-	return nil, pluginsdk.Errorf("unknown_action", "the Home Assistant bridge has no actions")
+// Action runs list_automations (read-only); the bridge has no other actions.
+func (h *handler) Action(ctx context.Context, action string, payload json.RawMessage) (json.RawMessage, error) {
+	if action == actionListAutomations {
+		return h.listAutomations(ctx, payload)
+	}
+	return nil, pluginsdk.Errorf("unknown_action", "the Home Assistant bridge has no action %q", action)
 }
 
 func (h *handler) Snapshot(ctx context.Context, extCapID string) ([]byte, string, error) {

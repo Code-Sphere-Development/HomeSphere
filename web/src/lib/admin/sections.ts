@@ -9,6 +9,7 @@ export const ADMIN_SECTIONS = [
   { href: '/admin/groups', label: 'admin.groups.title' },
   { href: '/admin/dashboards', label: 'admin.dashboards.title' },
   { href: '/admin/automations', label: 'admin.automations.title' },
+  { href: '/admin/ha-import', label: 'admin.haimport.title' },
   { href: '/admin/helpers', label: 'admin.helpers.title' },
   { href: '/admin/notifications', label: 'admin.notifications.title' },
   { href: '/admin/plugins', label: 'admin.plugins.title' },
