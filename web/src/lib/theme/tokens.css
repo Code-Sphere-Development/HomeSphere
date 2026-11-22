@@ -28,6 +28,7 @@
   --color-on: #f3c457;
   --color-on-text: #2a1e00;
   --color-warn: #8f4f00;
+  --color-ok: #1f7a3d;
   --color-problem: #b3261e;
   --color-border: #d6d3cc;
   --color-focus: #1d5fd6;
@@ -74,6 +75,7 @@
   --color-on: #eeb54a;
   --color-on-text: #231800;
   --color-warn: #f0a640;
+  --color-ok: #6fd08c;
   --color-problem: #ff8b82;
   --color-border: #343a41;
   --color-focus: #8cb6ff;
@@ -98,7 +100,8 @@
     --color-on: #eeb54a;
     --color-on-text: #231800;
     --color-warn: #f0a640;
-    --color-problem: #ff8b82;
+    --color-ok: #6fd08c;
+  --color-problem: #ff8b82;
     --color-border: #343a41;
     --color-focus: #8cb6ff;
 

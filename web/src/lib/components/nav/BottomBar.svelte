@@ -3,6 +3,7 @@
   import { appIcons } from '$lib/icons';
   import { isActive, splitBottomBar, type NavEntry } from '$lib/nav';
   import Icon from '../Icon.svelte';
+  import StatusDot from './StatusDot.svelte';
 
   /** Phone navigation: up to five entries at the bottom, the rest under "Mehr". */
   let { entries, path }: { entries: NavEntry[]; path: string } = $props();
@@ -44,7 +45,7 @@
     <ul>
       {#each split.more as e (e.href)}
         <li>
-          <a href={e.href} aria-current={isActive(e.href, path) ? 'page' : undefined}><Icon path={e.icon} />{e.label}</a>
+          <a href={e.href} aria-current={isActive(e.href, path) ? 'page' : undefined}><Icon path={e.icon} />{e.label}{#if e.status}<span class="status"><StatusDot status={e.status} /></span>{/if}</a>
         </li>
       {/each}
     </ul>
@@ -145,6 +146,10 @@
     color: var(--color-text);
     text-decoration: none;
     border-radius: var(--radius-m);
+  }
+  .sheet .status {
+    margin-left: auto;
+    display: flex;
   }
   .sheet a[aria-current='page'] {
     background: color-mix(in srgb, var(--color-accent) 13%, var(--color-surface-raised));

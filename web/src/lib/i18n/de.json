@@ -230,7 +230,8 @@
     "admin": "Verwaltung",
     "more": "Mehr",
     "expand": "Navigation aufklappen",
-    "collapse": "Navigation einklappen"
+    "collapse": "Navigation einklappen",
+    "apps": "Apps"
   },
   "events": {
     "last": "Zuletzt: {event}, {time}",
@@ -1937,5 +1938,19 @@
       "loosened": "gelockert – nicht übernehmbar",
       "note": "Hinweis"
     }
+  },
+  "apps": {
+    "label_status": "Status",
+    "status_up": "Läuft",
+    "status_down": "Nicht erreichbar",
+    "status_unknown": "Unbekannt",
+    "not_found_title": "App nicht gefunden",
+    "not_found": "Diese App gibt es nicht oder du darfst sie nicht öffnen.",
+    "open_new_tab": "In neuem Tab öffnen",
+    "reload": "Neu laden",
+    "open": "App öffnen",
+    "opens_in_tab": "Diese App öffnet in einem eigenen Tab.",
+    "popup_blocked": "Der Browser hat das neue Fenster blockiert. Öffne die App mit dem Knopf.",
+    "launch_failed": "Die App konnte nicht gestartet werden."
   }
 }
