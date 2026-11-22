@@ -86,18 +86,33 @@ export async function subscribePush(): Promise<boolean> {
   return true;
 }
 
+/** How long a sign-out waits for the browser to drop its push subscription. */
+export const DROP_TIMEOUT_MS = 3000;
+
 /**
  * Drops this browser's push subscription without asking the core (the core
  * removes the client's rows at sign-out itself). Best effort and quick: at
- * sign-out there may be no worker, and it must never block.
+ * sign-out there may be no worker, and it must never block (at most
+ * DROP_TIMEOUT_MS).
  */
 export async function dropBrowserSubscription(): Promise<void> {
+  const drop = async () => {
+    try {
+      if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+      const reg = await navigator.serviceWorker.getRegistration();
+      await (await reg?.pushManager?.getSubscription())?.unsubscribe();
+    } catch {
+      /* nothing to do */
+    }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, DROP_TIMEOUT_MS);
+  });
   try {
-    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
-    const reg = await navigator.serviceWorker.getRegistration();
-    await (await reg?.pushManager?.getSubscription())?.unsubscribe();
-  } catch {
-    /* nothing to do */
+    await Promise.race([drop(), timeout]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

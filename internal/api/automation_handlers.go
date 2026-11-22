@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -42,6 +43,8 @@ type AutomationEngine interface {
 	Reload(ctx context.Context, id string) error
 	DryRun(ctx context.Context, id string, trig *automations.TriggerInfo) (automations.Trace, error)
 	DryRunRule(ctx context.Context, a automations.Automation, trig *automations.TriggerInfo) (automations.Trace, error)
+	// LockedRules lists the rules a manual override currently holds off.
+	LockedRules() map[string]bool
 }
 
 // reloadAutomation tells the engine about a stored change. The change is
@@ -159,10 +162,41 @@ func automationDetails(a automations.Automation) map[string]any {
 }
 
 // automationView is a rule with the default it was created as ("" for
-// rules of administrators), so the UI can mark the built-in ones.
+// rules of administrators), so the UI can mark the built-in ones, and its
+// status (Spec TP4 §9): the last run (null: none), its result, and whether
+// a manual override holds it off.
 type automationView struct {
 	automations.Automation
-	DefaultID string `json:"default_id"`
+	DefaultID  string     `json:"default_id"`
+	LastRunAt  *time.Time `json:"last_run_at"`
+	LastResult string     `json:"last_result"`
+	Locked     bool       `json:"locked"`
+}
+
+// automationViews adds defaults and status to rules.
+func (s *server) automationViews(ctx context.Context, list []automations.Automation) ([]automationView, error) {
+	defaults, err := s.deps.Automations.DefaultRuleIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	last, err := s.deps.Automations.LastRuns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var locked map[string]bool
+	if s.deps.AutomationEngine != nil {
+		locked = s.deps.AutomationEngine.LockedRules()
+	}
+	out := make([]automationView, len(list))
+	for i, a := range list {
+		v := automationView{Automation: a, DefaultID: defaults[a.ID], Locked: locked[a.ID]}
+		if lr, ok := last[a.ID]; ok {
+			at := lr.At
+			v.LastRunAt, v.LastResult = &at, lr.Result
+		}
+		out[i] = v
+	}
+	return out, nil
 }
 
 func (s *server) adminListAutomations(w http.ResponseWriter, r *http.Request) {
@@ -171,14 +205,10 @@ func (s *server) adminListAutomations(w http.ResponseWriter, r *http.Request) {
 		s.automationError(w, r, err)
 		return
 	}
-	defaults, err := s.deps.Automations.DefaultRuleIDs(r.Context())
+	out, err := s.automationViews(r.Context(), list)
 	if err != nil {
 		s.automationError(w, r, err)
 		return
-	}
-	out := make([]automationView, len(list))
-	for i, a := range list {
-		out[i] = automationView{a, defaults[a.ID]}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"automations": out})
 }
@@ -189,12 +219,12 @@ func (s *server) adminGetAutomation(w http.ResponseWriter, r *http.Request) {
 		s.automationError(w, r, err)
 		return
 	}
-	defaults, err := s.deps.Automations.DefaultRuleIDs(r.Context())
+	out, err := s.automationViews(r.Context(), []automations.Automation{a})
 	if err != nil {
 		s.automationError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, automationView{a, defaults[a.ID]})
+	writeJSON(w, http.StatusOK, out[0])
 }
 
 func (s *server) adminCreateAutomation(w http.ResponseWriter, r *http.Request) {

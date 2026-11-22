@@ -207,11 +207,19 @@
 
   // --- Probelauf ---
   const triggers = $derived(draft && draft.kind === 'event' ? ((draft.definition.triggers ?? []) as { type: string }[]) : []);
+  // The chosen trigger is an index: a trigger added or removed makes it
+  // point elsewhere, so the choice goes back to the first one.
+  $effect(() => {
+    void triggers.length;
+    dryTrigger = 'first';
+  });
   async function runDry() {
     if (!draft) return;
     dry = null;
     const d = draft;
-    const info = dryTrigger === 'first' ? null : simulatedTrigger(triggers[Number(dryTrigger)] as never, Number(dryTrigger));
+    const idx = Number(dryTrigger);
+    const chosen = dryTrigger === 'first' ? undefined : triggers[idx];
+    const info = chosen ? simulatedTrigger(chosen as never, idx) : null;
     await dryAct.run(async () => {
       try {
         dry = await dryRun(d, info);

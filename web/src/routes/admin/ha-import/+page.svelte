@@ -27,12 +27,16 @@
   const items = $derived(sortItems(data?.automations ?? [], $locale));
   const statusText = (i: HAItem) => t(`haimport.status.${i.status}`);
 
-  const columns = [
-    { key: 'alias', label: t('haimport.cols.alias'), sortable: true, value: (i: HAItem) => i.alias },
-    { key: 'ha_state', label: t('haimport.cols.ha_state'), sortable: true, value: (i: HAItem) => (i.ha_enabled ? t('haimport.ha_active') : t('haimport.ha_inactive')), sortValue: (i: HAItem) => (i.ha_enabled ? 1 : 0) },
-    { key: 'status', label: t('haimport.cols.status'), sortable: true, value: statusText },
-    { key: 'gaps', label: t('haimport.cols.gaps'), sortable: false, value: (i: HAItem) => i.gaps.map(gapText).join(' ') }
-  ];
+  // $locale: the labels follow a change of the language.
+  const columns = $derived.by(() => {
+    void $locale;
+    return [
+      { key: 'alias', label: t('haimport.cols.alias'), sortable: true, value: (i: HAItem) => i.alias },
+      { key: 'ha_state', label: t('haimport.cols.ha_state'), sortable: true, value: (i: HAItem) => (i.ha_enabled ? t('haimport.ha_active') : t('haimport.ha_inactive')), sortValue: (i: HAItem) => (i.ha_enabled ? 1 : 0) },
+      { key: 'status', label: t('haimport.cols.status'), sortable: true, value: statusText },
+      { key: 'gaps', label: t('haimport.cols.gaps'), sortable: false, value: (i: HAItem) => i.gaps.map(gapText).join(' ') }
+    ];
+  });
 
   async function doImport(i: HAItem) {
     busyId = i.id;

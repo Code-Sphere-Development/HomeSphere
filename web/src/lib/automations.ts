@@ -50,7 +50,30 @@ export interface Automation {
   paused_capability_id: string;
   /** Set for the built-in default rules (water_leak, …); '' for others. */
   default_id: string;
+  /** Start of the newest run (null: never ran) and its result ('' then). */
+  last_run_at: string | null;
+  last_result: string;
+  /** A manual override currently holds the rule off. */
+  locked: boolean;
 }
+
+/** The selected IDs that are none of the loaded options (deleted, or not visible): kept, shown as unknown. */
+export const missingIds = (selected: string[], known: { id: string }[]): string[] => selected.filter((id) => !known.some((k) => k.id === id));
+
+/** The IDs of the rules an open health problem names (detail.automation_ids of the automation_* kinds). */
+export function problemRuleIds(problems: { kind: string; detail?: Record<string, unknown> | null }[]): Set<string> {
+  const ids = new Set<string>();
+  for (const p of problems) {
+    if (!p.kind.startsWith('automation_')) continue;
+    const list = p.detail?.automation_ids;
+    if (Array.isArray(list)) for (const id of list) if (typeof id === 'string') ids.add(id);
+  }
+  return ids;
+}
+
+/** Whether a rule belongs under the "problems" filter: its last run failed or was refused, it is paused, or a health problem names it. */
+export const hasProblem = (a: Pick<Automation, 'id' | 'last_result' | 'paused_reason'>, problemIds: Set<string>): boolean =>
+  a.last_result === 'error' || a.last_result === 'refused' || a.paused_reason !== '' || problemIds.has(a.id);
 
 /** What the editor changes of a rule (id and revision identify the stored one). */
 export interface Draft {
@@ -444,6 +467,8 @@ export interface ValidateOpts {
 const TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 const isNode = (v: unknown): v is Node => typeof v === 'object' && v !== null && !Array.isArray(v) && typeof (v as Node).type === 'string';
 const blank = (v: unknown) => v === undefined || v === null || v === '';
+/** Missing as the core reads a JSON value: absent or null ("" and false are values). */
+const missing = (v: unknown) => v === undefined || v === null;
 
 /** Reads a capability state (so a wait on it is re-checked on changes). */
 function readsCapability(n: Node): boolean {
@@ -526,9 +551,9 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
         const op = str(n, 'op');
         if (op) {
           if (!(COMPARE_OPS as readonly string[]).includes(op)) bad('invalid_value', `${path}.op`);
-          if (blank(n.value)) bad('missing_field', `${path}.value`);
+          if (missing(n.value)) bad('missing_field', `${path}.value`);
         }
-        if (!op && str(n, 'key') && blank(n.value) && blank(n.to)) bad('missing_field', `${path}.value`);
+        if (!op && str(n, 'key') && missing(n.value) && missing(n.to)) bad('missing_field', `${path}.value`);
         const f = num(n, 'for_seconds');
         if (f < 0 || f > MAX_SECONDS) bad('invalid_value', `${path}.for_seconds`);
         break;
@@ -647,14 +672,14 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
     if (!count(path, depth)) return;
     if (!isNode(n) || !(ACTION_TYPES as readonly string[]).includes(n.type)) return bad('unknown_type', path);
     if (n.continue_on_error && n.type !== 'command' && n.type !== 'set_mode') bad('invalid_value', `${path}.continue_on_error`);
-    if (n.continue_on_timeout !== undefined && n.type !== 'wait') bad('invalid_value', `${path}.continue_on_timeout`);
+    if (!missing(n.continue_on_timeout) && n.type !== 'wait') bad('invalid_value', `${path}.continue_on_timeout`);
     switch (n.type) {
       case 'command':
         command(n, path);
         break;
       case 'set_mode':
         modeRef(n.mode_id, `${path}.mode_id`);
-        if (blank(n.value)) bad('missing_field', `${path}.value`);
+        if (missing(n.value)) bad('missing_field', `${path}.value`);
         break;
       case 'delay': {
         const s = num(n, 'seconds');
@@ -1014,6 +1039,33 @@ export const reasonLabel = (reason: string): string =>
     .filter(Boolean)
     .map((r) => label(`automations.trace.reason.${r}`, 'automations.trace.unknown_reason', r))
     .join(', ');
+
+/**
+ * The parts of a trace's error text ("path: reason[,error]" for a step,
+ * "path: reason (capability)" for an undetermined condition, or a bare
+ * reason): path ('' without), the reason code and the remaining detail.
+ */
+export function splitTraceError(text: string): { path: string; reason: string; detail: string } {
+  let path = '';
+  let rest = text.trim();
+  const m = /^([A-Za-z_]+(?:\[\d+\])?(?:\.[A-Za-z_]+(?:\[\d+\])?)*): (.*)$/s.exec(rest);
+  if (m) {
+    path = m[1];
+    rest = m[2];
+  }
+  let reason = rest;
+  let detail = '';
+  const comma = rest.indexOf(',');
+  const paren = /^([a-z_]+) \((.*)\)$/.exec(rest);
+  if (paren) {
+    reason = paren[1];
+    detail = paren[2];
+  } else if (comma >= 0) {
+    reason = rest.slice(0, comma);
+    detail = rest.slice(comma + 1).trim();
+  }
+  return { path, reason, detail };
+}
 
 export const stepTypeLabel = (type: string): string => {
   const key = `automations.trace.type.${type}`;

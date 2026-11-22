@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { botLink, minutesLeft, startCommand } from './telegram';
+import { botLink, codeExpired, minutesLeft, startCommand } from './telegram';
 
 describe('telegram helpers', () => {
   test('start command carries the code', () => {
@@ -18,4 +18,11 @@ describe('telegram helpers', () => {
     expect(minutesLeft('2026-01-01T11:00:00Z', now)).toBe(0);
     expect(minutesLeft('garbage', now)).toBe(0);
   });
+});
+
+test('an expired code stops the polling (and shows as expired)', () => {
+  const now = new Date('2026-01-01T12:00:00Z');
+  expect(codeExpired('2026-01-01T12:00:01Z', now)).toBe(false);
+  expect(codeExpired('2026-01-01T12:00:00Z', now)).toBe(true);
+  expect(codeExpired('garbage', now)).toBe(true);
 });

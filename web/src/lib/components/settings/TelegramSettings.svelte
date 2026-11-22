@@ -7,6 +7,7 @@
   import {
     botLink,
     clearTelegramToken,
+    codeExpired,
     createTelegramLink,
     getTelegram,
     getTelegramAdmin,
@@ -31,6 +32,7 @@
   const isAdmin = $derived(!!$session.state?.user?.is_admin);
   const bot = $derived(link?.bot_username || me?.bot_username || '');
   const left = $derived(link ? minutesLeft(link.expires_at, now) : 0);
+  const expired = $derived(!!link && codeExpired(link.expires_at, now));
 
   async function load() {
     try {
@@ -45,10 +47,10 @@
 
   onMount(() => {
     void load();
-    // While a code is waiting, look whether the bot received it.
+    // While a code is waiting (not expired), look whether the bot received it.
     const timer = setInterval(() => {
       now = new Date();
-      if (link && !busy) void load();
+      if (link && !busy && !codeExpired(link.expires_at, now)) void load();
     }, 3000);
     return () => clearInterval(timer);
   });
@@ -108,7 +110,7 @@
         <p class="code" aria-live="polite"><code>{link.code}</code></p>
         <p class="meta">
           {#if bot}{t('settings.telegram_instruction_bot', { bot: '@' + bot, command: startCommand(link.code) })}{:else}{t('settings.telegram_instruction', { command: startCommand(link.code) })}{/if}
-          {t('settings.telegram_expires', { minutes: left })}
+          {#if expired}<strong class="expired">{t('settings.telegram_expired')}</strong>{:else}{t('settings.telegram_expires', { minutes: left })}{/if}
         </p>
         {#if botLink(bot, link.code)}<p><a href={botLink(bot, link.code)} target="_blank" rel="noopener noreferrer">{t('settings.telegram_open')}</a></p>{/if}
       {/if}

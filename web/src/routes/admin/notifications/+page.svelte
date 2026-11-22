@@ -6,7 +6,7 @@
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import { listAutomations, setAutomationEnabled, type Automation } from '$lib/automations';
   import { errorMessage } from '$lib/errors';
-  import { t } from '$lib/i18n';
+  import { locale, t } from '$lib/i18n';
   import { getTelegramAdmin, type TelegramAdminState } from '$lib/telegram';
 
   const CONTACT = 'notify.push_contact';
@@ -60,11 +60,15 @@
     if (await act.run(() => setAutomationEnabled(a.id, !a.enabled))) await loadDefaults();
   };
 
-  const columns = [
-    { key: 'name', label: t('automations.fields.name'), sortable: true, value: (a: Automation) => a.name },
-    { key: 'status', label: t('automations.status.title'), sortable: true, value: (a: Automation) => (a.enabled ? t('automations.status.active') : t('automations.status.inactive')) },
-    { key: 'description', label: t('automations.fields.description'), value: (a: Automation) => a.description }
-  ];
+  // $locale: the labels follow a change of the language.
+  const columns = $derived.by(() => {
+    void $locale;
+    return [
+      { key: 'name', label: t('automations.fields.name'), sortable: true, value: (a: Automation) => a.name },
+      { key: 'status', label: t('automations.status.title'), sortable: true, value: (a: Automation) => (a.enabled ? t('automations.status.active') : t('automations.status.inactive')) },
+      { key: 'description', label: t('automations.fields.description'), value: (a: Automation) => a.description }
+    ];
+  });
 
   const telegramState = $derived(!telegram ? '' : telegram.token_invalid ? t('admin.notifications.telegram_invalid') : telegram.configured ? t('admin.notifications.telegram_on', { bot: telegram.bot_username ? `@${telegram.bot_username}` : '' }) : t('admin.notifications.telegram_off'));
 </script>

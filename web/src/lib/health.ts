@@ -8,6 +8,7 @@ export interface HealthProblem {
   device_id?: string;
   plugin_id?: string;
   since: string;
+  detail?: Record<string, unknown> | null;
 }
 
 /** healthView (problems: problem before warning, then oldest first). */

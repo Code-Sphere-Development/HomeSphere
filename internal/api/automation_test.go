@@ -235,6 +235,7 @@ type fakeAutomationEngine struct {
 	reloads []string
 	trigger *automations.TriggerInfo
 	drafts  []automations.Automation
+	locked  map[string]bool
 }
 
 func (f *fakeAutomationEngine) DryRunRule(_ context.Context, a automations.Automation, trig *automations.TriggerInfo) (automations.Trace, error) {
@@ -243,6 +244,12 @@ func (f *fakeAutomationEngine) DryRunRule(_ context.Context, a automations.Autom
 	f.drafts = append(f.drafts, a)
 	f.trigger = trig
 	return automations.Trace{AutomationID: a.ID, Result: automations.ResultOK, Steps: json.RawMessage(`[]`), Trigger: json.RawMessage(`null`)}, nil
+}
+
+func (f *fakeAutomationEngine) LockedRules() map[string]bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.locked
 }
 
 func (f *fakeAutomationEngine) Reload(_ context.Context, id string) error {
@@ -406,5 +413,41 @@ func TestAutomationListMarksDefaults(t *testing.T) {
 	}
 	if defaults != 1 || len(got) < 4 {
 		t.Fatalf("defaults %d of %v", defaults, got)
+	}
+}
+
+// U1: the list shows per rule the last run with its result and whether a
+// manual override holds it off (null / "" / false without).
+func TestAutomationListStatus(t *testing.T) {
+	fe := &fakeAutomationEngine{}
+	e := newEnv(t, func(d *Deps) { d.AutomationEngine = fe })
+	admin, _ := e.adminBrowser("admin")
+	_, caps := e.simDevice("Lampe", capOf("btn", "btn", devices.CapEvent), capOf("lamp", "lamp", devices.CapLight))
+	ran, _ := admin.do("POST", autoPath, eventRule("A lief", caps["btn"], caps["lamp"])).body["id"].(string)
+	idle, _ := admin.do("POST", autoPath, eventRule("B nie", caps["btn"], caps["lamp"])).body["id"].(string)
+	base := time.Date(2026, 11, 21, 8, 0, 0, 0, time.UTC)
+	for i, res := range []string{automations.ResultOK, automations.ResultRefused} {
+		if _, err := e.automations.RecordTrace(context.Background(), automations.Trace{AutomationID: ran,
+			StartedAt: base.Add(time.Duration(i) * time.Minute), Result: res}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fe.mu.Lock()
+	fe.locked = map[string]bool{idle: true}
+	fe.mu.Unlock()
+	r := admin.do("GET", autoPath, nil)
+	list, _ := r.body["automations"].([]any)
+	if r.status != http.StatusOK || len(list) != 2 {
+		t.Fatalf("list: %d %s", r.status, r.raw)
+	}
+	a, b := list[0].(map[string]any), list[1].(map[string]any)
+	if a["id"] != ran || a["last_result"] != automations.ResultRefused || a["last_run_at"] != "2026-11-21T08:01:00Z" || a["locked"] != false {
+		t.Fatalf("rule that ran: %v", a)
+	}
+	if b["id"] != idle || b["last_result"] != "" || b["last_run_at"] != nil || b["locked"] != true {
+		t.Fatalf("rule that never ran: %v", b)
+	}
+	if r := admin.do("GET", autoPath+"/"+ran, nil); r.body["last_result"] != automations.ResultRefused {
+		t.Fatalf("get: %s", r.raw)
 	}
 }

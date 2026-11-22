@@ -39,6 +39,12 @@ export function botLink(username: string, code: string): string {
   return `https://t.me/${username}?start=${code}`;
 }
 
+/** Whether a link code has expired (an unreadable time counts as expired). */
+export function codeExpired(expiresAt: string, now: Date): boolean {
+  const t = new Date(expiresAt).getTime();
+  return !Number.isFinite(t) || t <= now.getTime();
+}
+
 /** Whole minutes left until an ISO time (never negative). */
 export function minutesLeft(expiresAt: string, now: Date): number {
   const ms = new Date(expiresAt).getTime() - now.getTime();
