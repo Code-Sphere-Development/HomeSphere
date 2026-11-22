@@ -1,0 +1,188 @@
+package automations
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	"smarthome/internal/health"
+	"smarthome/internal/store"
+)
+
+// Health problem kinds of the automations (flapping: see flapping.go).
+// They are platform problems: only administrators see them, and they name
+// rules by ID only, never by name or device.
+const (
+	KindAutomationBrokenReference = "automation_broken_reference"
+	KindAutomationOwnerMissing    = "automation_owner_missing"
+	KindAutomationEventsDropped   = "automation_events_dropped"
+	KindAutomationFailing         = "automation_failing"
+	KindAutomationNoLocation      = "automation_no_location"
+)
+
+// Thresholds.
+const (
+	// FailingRuns failed runs within FailingWindow make a rule failing.
+	FailingRuns   = 3
+	FailingWindow = time.Hour
+	// droppedWindow: bus drops are reported for this long after the last.
+	droppedWindow = time.Hour
+)
+
+// Problems implements health.ProblemSource. Each kind is one problem
+// listing the rule IDs concerned, and clears once nothing is left:
+//   - automation_flapping: rules paused for flapping,
+//   - automation_override_store_failed: a manual command could not be
+//     recorded,
+//   - automation_broken_reference: enabled rules naming a deleted device,
+//     capability, mode or person,
+//   - automation_owner_missing: enabled rules whose owner was deleted or
+//     disabled; their runs are refused (trace owner_missing/owner_disabled)
+//     and they run again once the owner is enabled again or a new owner is
+//     set (Patch.OwnerUserID),
+//   - automation_events_dropped: the engine lost bus events within the
+//     last hour,
+//   - automation_failing: rules with at least FailingRuns failed runs in
+//     the last hour,
+//   - automation_no_location: sun triggers without a home location.
+func (e *Engine) Problems(ctx context.Context) []health.Problem {
+	var out []health.Problem
+	if f := e.storeFail.Load(); f != nil {
+		out = append(out, health.Problem{Kind: KindOverrideStoreFailed, Severity: health.SeverityProblem, Since: f.at,
+			Detail: map[string]any{"error": f.err}})
+	}
+	now := e.deps.Clock.Now()
+	if p, ok := e.droppedProblem(now); ok {
+		out = append(out, p)
+	}
+	list, err := e.deps.Store.List(ctx)
+	if err != nil {
+		return out
+	}
+	var flapIDs, flapCaps, ownerIDs, ownerUsers, locIDs []string
+	for _, a := range list {
+		if a.PausedReason == PausedFlapping {
+			flapIDs = append(flapIDs, a.ID)
+			if c := a.PausedCapabilityID; c != "" && !slices.Contains(flapCaps, c) {
+				flapCaps = append(flapCaps, c)
+			}
+		}
+		if !a.Enabled || a.PausedReason != "" {
+			continue
+		}
+		if sub, err := e.deps.Users.GetSubject(ctx, a.OwnerUserID); err != nil || sub.Disabled {
+			ownerIDs = append(ownerIDs, a.ID)
+			if !slices.Contains(ownerUsers, a.OwnerUserID) {
+				ownerUsers = append(ownerUsers, a.OwnerUserID)
+			}
+		}
+		if !e.geo().Set && hasSunTrigger(a) {
+			locIDs = append(locIDs, a.ID)
+		}
+	}
+	add := func(kind, sev string, ids []string, extra map[string]any) {
+		if len(ids) == 0 {
+			return
+		}
+		slices.Sort(ids)
+		d := map[string]any{"automation_ids": ids}
+		for k, v := range extra {
+			d[k] = v
+		}
+		out = append(out, health.Problem{Kind: kind, Severity: sev, Detail: d})
+	}
+	slices.Sort(flapCaps)
+	slices.Sort(ownerUsers)
+	add(KindAutomationFlapping, health.SeverityProblem, flapIDs, map[string]any{"capability_ids": flapCaps})
+	add(KindAutomationOwnerMissing, health.SeverityProblem, ownerIDs, map[string]any{"owner_user_ids": ownerUsers})
+	add(KindAutomationNoLocation, health.SeverityWarning, locIDs, nil)
+	if ids, err := e.deps.Store.BrokenReferences(ctx); err == nil {
+		add(KindAutomationBrokenReference, health.SeverityProblem, ids, nil)
+	}
+	if failing, err := e.deps.Store.FailingRules(ctx, now.Add(-FailingWindow), FailingRuns); err == nil {
+		ids := make([]string, 0, len(failing))
+		for id := range failing {
+			ids = append(ids, id)
+		}
+		add(KindAutomationFailing, health.SeverityProblem, ids, map[string]any{"runs": failing, "window_seconds": int(FailingWindow.Seconds())})
+	}
+	return out
+}
+
+// droppedProblem tracks the engine's bus drops: the problem stays open
+// until droppedWindow passed without a new drop.
+func (e *Engine) droppedProblem(now time.Time) (health.Problem, bool) {
+	total := e.Stats().BusDropped
+	e.dropMu.Lock()
+	defer e.dropMu.Unlock()
+	if total > e.dropTotal {
+		if e.dropLast.IsZero() || now.Sub(e.dropLast) >= droppedWindow {
+			e.dropSince = now
+		}
+		e.dropLast = now
+	}
+	e.dropTotal = total
+	if e.dropLast.IsZero() || now.Sub(e.dropLast) >= droppedWindow {
+		return health.Problem{}, false
+	}
+	return health.Problem{Kind: KindAutomationEventsDropped, Severity: health.SeverityProblem, Since: e.dropSince,
+		Detail: map[string]any{"dropped": total}}, true
+}
+
+// hasSunTrigger reports whether an event rule has a sun trigger.
+func hasSunTrigger(a Automation) bool {
+	if a.Kind != KindEvent {
+		return false
+	}
+	var d EventDefinition
+	if json.Unmarshal(a.Definition, &d) != nil {
+		return false
+	}
+	return slices.ContainsFunc(d.Triggers, func(n Node) bool { return n.Type == "sun" })
+}
+
+// BrokenReferences returns the IDs of the enabled rules (not paused) that
+// refer to a device, capability, mode or person that no longer exists.
+// Other validation problems are not reported here.
+func (s *Service) BrokenReferences(ctx context.Context) ([]string, error) {
+	list, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, a := range list {
+		if !a.Enabled || a.PausedReason != "" {
+			continue
+		}
+		err := ValidateContext(ctx, a, s.refs)
+		var ve *Error
+		if errors.As(err, &ve) && ve.Code == CodeUnknownRef {
+			ids = append(ids, a.ID)
+		}
+	}
+	return ids, nil
+}
+
+// FailingRules returns, per rule, the number of failed runs (result error)
+// started since, for the rules with at least min of them.
+func (s *Service) FailingRules(ctx context.Context, since time.Time, min int) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT automation_id, COUNT(*) FROM automation_traces
+		WHERE result = ? AND started_at >= ? GROUP BY automation_id HAVING COUNT(*) >= ?`,
+		ResultError, store.FormatTime(since), min)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}

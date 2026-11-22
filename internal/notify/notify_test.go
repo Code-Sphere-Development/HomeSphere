@@ -257,6 +257,16 @@ func TestNotifyRecipients(t *testing.T) {
 	if len(res.Delivered) != 2 || len(f.list(t, off)) != 0 {
 		t.Fatalf("all users: %+v", res)
 	}
+	// The admins selector reaches administrators only, including ones
+	// added later.
+	root := f.user(t, "root")
+	root.IsAdmin = true
+	if err := f.ident.UpdateUser(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.send(t, Notification{Title: "admins", Recipients: Recipients{Admins: true}}); len(res.Delivered) != 1 || res.Delivered[0] != root.ID {
+		t.Fatalf("admins: %+v", res)
+	}
 	f.send(t, Notification{Title: "nur anna", Recipients: to(anna)})
 	if len(f.list(t, anna)) != 2 || len(f.list(t, bob)) != 1 {
 		t.Fatal("explicit user recipients")

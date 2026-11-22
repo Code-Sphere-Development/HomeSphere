@@ -369,7 +369,7 @@ func (r *runner) notify(ctx context.Context, n *Node, path string) Step {
 		msg.Level = LevelInfo
 	}
 	if n.Recipients != nil {
-		msg.Recipients = Recipients{UserIDs: n.Recipients.UserIDs, RoleIDs: n.Recipients.RoleIDs, AllUsers: n.Recipients.AllUsers}
+		msg.Recipients = Recipients{UserIDs: n.Recipients.UserIDs, RoleIDs: n.Recipients.RoleIDs, AllUsers: n.Recipients.AllUsers, Admins: n.Recipients.Admins}
 	}
 	s := Step{Path: path, Type: n.Type, Value: msg.Level}
 	if r.dry {

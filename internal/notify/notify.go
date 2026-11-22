@@ -64,6 +64,9 @@ type Notification struct {
 type Recipients struct {
 	UserIDs, RoleIDs []string
 	AllUsers         bool
+	// Admins selects the enabled administrators (resolved on delivery, so
+	// administrators added later are included).
+	Admins bool
 }
 
 // SendResult says what became of a Send.
@@ -311,7 +314,7 @@ func (n *Notifier) resolve(ctx context.Context, r Recipients) ([]identity.User, 
 		if u.Disabled || u.Kind != identity.KindPerson {
 			continue
 		}
-		if r.AllUsers || slices.Contains(r.UserIDs, u.ID) ||
+		if r.AllUsers || (r.Admins && u.IsAdmin) || slices.Contains(r.UserIDs, u.ID) ||
 			slices.ContainsFunc(u.RoleIDs, func(id string) bool { return slices.Contains(r.RoleIDs, id) }) {
 			out = append(out, u)
 		}

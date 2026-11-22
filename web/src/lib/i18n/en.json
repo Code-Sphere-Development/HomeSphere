@@ -309,7 +309,15 @@
       "secrets_unreadable": "secrets unreadable",
       "mass_outage": "mass outage",
       "mqtt_broker_down": "MQTT broker down",
-      "stream_proxy_crashing": "camera live view keeps crashing"
+      "stream_proxy_crashing": "camera live view keeps crashing",
+      "automation_broken_reference": "automation refers to something deleted",
+      "automation_flapping": "automations flapping (paused)",
+      "automation_override_store_failed": "manual command not recorded",
+      "automation_owner_missing": "automation without a valid owner",
+      "automation_events_dropped": "automations missed events",
+      "automation_failing": "automation keeps failing",
+      "automation_no_location": "sun trigger without a location",
+      "notify_telegram_token_invalid": "telegram bot token rejected"
     },
     "problem_count": "{count} reports",
     "checked_at": "checked {time}",

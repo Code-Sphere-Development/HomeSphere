@@ -37,6 +37,9 @@ type Notification struct {
 type Recipients struct {
 	UserIDs, RoleIDs []string
 	AllUsers         bool
+	// Admins selects the enabled administrators (resolved on delivery, so
+	// administrators added later are included).
+	Admins bool
 }
 
 // Notifier delivers notifications; origin names the sender
@@ -149,6 +152,12 @@ type Engine struct {
 	busDropped  atomic.Uint64
 	runsStarted atomic.Uint64
 	runsDropped atomic.Uint64
+
+	// drop tracks bus drops for the health problem (see droppedProblem).
+	dropMu    sync.Mutex
+	dropTotal uint64
+	dropSince time.Time // first drop of the current run of drops
+	dropLast  time.Time // last increase seen
 }
 
 // Stats are the engine's counters. BusDropped counts bus events the engine
