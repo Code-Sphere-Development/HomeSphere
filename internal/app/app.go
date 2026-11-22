@@ -31,6 +31,7 @@ import (
 	"smarthome/internal/identity"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/notify"
+	"smarthome/internal/notify/webpush"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
@@ -54,6 +55,7 @@ var settingsRegistrars = []func(*settings.Service){
 	api.RegisterSettings, identity.RegisterSettings, audit.RegisterSettings,
 	devices.RegisterSettings, plugins.RegisterSettings, history.RegisterSettings,
 	backup.RegisterSettings, mqtt.RegisterSettings, automations.RegisterSettings,
+	webpush.RegisterSettings,
 }
 
 // newSettings returns the settings registry of db with all keys declared.
@@ -106,6 +108,7 @@ type App struct {
 	automations *automations.Service
 	autoEngine  *automations.Engine
 	notifier    *notify.Notifier
+	push        *webpush.Service
 	health      *health.Service
 	backup      *backup.Service
 	mqtt        *mqtt.Broker
@@ -233,6 +236,14 @@ func New(cfg Config) (*App, error) {
 			}
 			return time.Local
 		}})
+	// Web Push: the VAPID key pair lives in the database (private key
+	// sealed with the secret key).
+	a.push, err = webpush.NewService(context.Background(), webpush.Config{DB: db, Box: box, Settings: a.settings})
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("app: web push: %w", err)
+	}
+	a.notifier.RegisterChannel(a.push)
 	a.autoEngine = automations.NewEngine(automations.EngineDeps{
 		Notifier: a.notifier.AutomationNotifier(),
 		Store:    a.automations,
@@ -294,6 +305,7 @@ func New(cfg Config) (*App, error) {
 		Helpers:          a.helpers,
 		Automations:      a.automations,
 		Notify:           a.notifier,
+		Push:             a.push,
 		AutomationEngine: a.autoEngine,
 		Dashboards:       a.dashboards,
 		History:          history.NewReader(db),

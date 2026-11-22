@@ -25,6 +25,7 @@ import (
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/notify"
+	"smarthome/internal/notify/webpush"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 	"smarthome/internal/settings"
@@ -151,6 +152,9 @@ type Deps struct {
 	// Notify serves the notification center and quiet hours endpoints
 	// below /me (404 without it).
 	Notify *notify.Notifier
+	// Push serves the Web Push subscription endpoints below /me and the
+	// VAPID public key (404 without it).
+	Push *webpush.Service
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
 	// Streams serves camera live video (GET /capabilities/{id}/stream;
@@ -282,9 +286,15 @@ func (s *server) apiRouter() http.Handler {
 			if s.deps.Notify != nil {
 				s.notifyRoutes(r)
 			}
+			if s.deps.Push != nil {
+				s.pushRoutes(r)
+			}
 		})
 		// Devices, plugin UI and the WebSocket: sessions and tokens, every
 		// access decided by devices.Registry.
+		if s.deps.Push != nil {
+			r.Get("/push/vapid-public-key", s.getVAPIDKey)
+		}
 		r.Get("/devices", s.listDevices)
 		r.Get("/devices/{id}", s.getDevice)
 		r.Get("/areas", s.listAreas)

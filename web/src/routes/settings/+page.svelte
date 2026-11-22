@@ -8,6 +8,7 @@
   import ClientSettings from '$lib/components/settings/ClientSettings.svelte';
   import NavigationSettings from '$lib/components/settings/NavigationSettings.svelte';
   import NotifySettings from '$lib/components/settings/NotifySettings.svelte';
+  import PushSettings from '$lib/components/settings/PushSettings.svelte';
 </script>
 
 <svelte:head><title>{t('nav.settings')}</title></svelte:head>
@@ -26,6 +27,7 @@
   <section class="card" aria-labelledby="s-notify">
     <h2 id="s-notify">{t('settings.notify')}</h2>
     <NotifySettings />
+    <PushSettings />
   </section>
   <section class="card" aria-labelledby="s-clients">
     <h2 id="s-clients">{t('settings.clients')}</h2>
