@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,21 +75,31 @@ type server struct {
 func NewServer(m *Manager, j *Jobs) http.Handler {
 	s := &server{m: m, j: j}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/status", s.status)
-	mux.HandleFunc("GET /v1/catalog", s.catalog)
-	mux.HandleFunc("GET /v1/apps", s.apps)
-	mux.HandleFunc("POST /v1/apps", s.install)
-	mux.HandleFunc("POST /v1/apps/{id}/start", s.op(m.Start, false))
-	mux.HandleFunc("POST /v1/apps/{id}/stop", s.op(m.Stop, true))
-	mux.HandleFunc("POST /v1/apps/{id}/restart", s.op(m.Restart, false))
-	mux.HandleFunc("POST /v1/apps/{id}/update", s.op(m.Update, false))
-	mux.HandleFunc("DELETE /v1/apps/{id}", s.remove)
-	mux.HandleFunc("GET /v1/apps/{id}/logs", s.logs)
-	mux.HandleFunc("GET /v1/jobs/{id}", s.job)
+	// handle registers a route and records its method for the 405 answer.
+	var methods []string
+	handle := func(pattern string, h http.HandlerFunc) {
+		method, _, _ := strings.Cut(pattern, " ")
+		methods = append(methods, method)
+		if method == http.MethodGet {
+			methods = append(methods, http.MethodHead) // GET routes also serve HEAD
+		}
+		mux.HandleFunc(pattern, h)
+	}
+	handle("GET /v1/status", s.status)
+	handle("GET /v1/catalog", s.catalog)
+	handle("GET /v1/apps", s.apps)
+	handle("POST /v1/apps", s.install)
+	handle("POST /v1/apps/{id}/start", s.op(m.Start, false))
+	handle("POST /v1/apps/{id}/stop", s.op(m.Stop, true))
+	handle("POST /v1/apps/{id}/restart", s.op(m.Restart, false))
+	handle("POST /v1/apps/{id}/update", s.op(m.Update, false))
+	handle("DELETE /v1/apps/{id}", s.remove)
+	handle("GET /v1/apps/{id}/logs", s.logs)
+	handle("GET /v1/jobs/{id}", s.job)
 	// Catch-all: 405 when the path exists for another method, else 404.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		var allow []string
-		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+		for _, method := range slices.Compact(slices.Sorted(slices.Values(methods))) {
 			probe := r.Clone(r.Context())
 			probe.Method = method
 			if _, pattern := mux.Handler(probe); pattern != "" && pattern != "/" {

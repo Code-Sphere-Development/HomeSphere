@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -30,18 +31,72 @@ func TestReconcileRemovesOldNextToRunningPrimary(t *testing.T) {
 	}
 }
 
-func TestReconcileRemovesOldNextToStoppedPrimary(t *testing.T) {
+func TestReconcileKeepsOldWhenPrimaryIsCreated(t *testing.T) {
 	m, f := newTestManager(t)
-	mustInstall(t, m, kuma)
-	if _, err := m.Stop(context.Background(), kuma); err != nil {
-		t.Fatal(err)
-	}
-	f.AddContainer(kumaOldName, "exited", oldLabels())
+	good := f.AddContainer(kumaOldName, "running", oldLabels())
+	f.AddContainer(kumaName, "created", oldLabels())
 	if err := m.Reconcile(context.Background(), kuma); err != nil {
 		t.Fatal(err)
 	}
-	if f.Container(kumaOldName) != nil || f.Container(kumaName).State != "exited" {
-		t.Error("old not removed or primary changed")
+	c := f.Container(kumaName)
+	if c == nil || c.ID != good.ID || c.State != "running" || len(f.containers) != 1 {
+		t.Errorf("container = %+v (%d total)", c, len(f.containers))
+	}
+}
+
+func TestReconcileRestoresOldWhenPrimaryExited(t *testing.T) {
+	m, f := newTestManager(t)
+	good := f.AddContainer(kumaOldName, "exited", oldLabels())
+	f.AddContainer(kumaName, "exited", oldLabels())
+	if err := m.Reconcile(context.Background(), kuma); err != nil {
+		t.Fatal(err)
+	}
+	c := f.Container(kumaName)
+	if c == nil || c.ID != good.ID || c.State != "running" || len(f.containers) != 1 {
+		t.Errorf("container = %+v (%d total)", c, len(f.containers))
+	}
+}
+
+func TestReconcileStartFailureDoesNotBlock(t *testing.T) {
+	m, f := newTestManager(t)
+	f.AddContainer(kumaOldName, "exited", oldLabels())
+	f.FailStart[kumaName] = true
+	if err := m.Reconcile(context.Background(), kuma); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if f.Container(kumaName) == nil || f.Container(kumaOldName) != nil {
+		t.Error("old was not renamed back")
+	}
+	if _, err := m.Remove(context.Background(), kuma, false); err != nil {
+		t.Errorf("remove after failed restore start: %v", err)
+	}
+}
+
+func TestStartStopRestartReconcileFirst(t *testing.T) {
+	for name, op := range map[string]func(*Manager, context.Context) (string, error){
+		"start":   func(m *Manager, c context.Context) (string, error) { return m.Start(c, kuma) },
+		"stop":    func(m *Manager, c context.Context) (string, error) { return m.Stop(c, kuma) },
+		"restart": func(m *Manager, c context.Context) (string, error) { return m.Restart(c, kuma) },
+	} {
+		m, f := newTestManager(t)
+		mustInstall(t, m, kuma)
+		f.AddContainer(kumaOldName, "exited", oldLabels())
+		if _, err := op(m, context.Background()); err != nil || f.Container(kumaOldName) != nil {
+			t.Errorf("%s: err %v, old present %v", name, err, f.Container(kumaOldName) != nil)
+		}
+	}
+}
+
+func TestUpdateOfRestartingAppCountsAsRunning(t *testing.T) {
+	m, f := newTestManager(t)
+	mustInstall(t, m, kuma)
+	f.Container(kumaName).State = "restarting"
+	f.NewImageOnPull = true
+	if _, err := m.Update(context.Background(), kuma); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.Container(kumaName); c == nil || c.State != "running" {
+		t.Errorf("container = %+v", c)
 	}
 }
 
@@ -247,6 +302,14 @@ func TestWrongMethodIs405(t *testing.T) {
 	for _, c := range [][2]string{{"GET", "/v1/apps/uptime-kuma/start"}, {"PUT", "/v1/apps"}, {"POST", "/v1/status"}, {"POST", "/v1/jobs/x"}} {
 		if status, body := a.do(t, c[0], c[1], ""); status != http.StatusMethodNotAllowed || !strings.Contains(body, "method_not_allowed") {
 			t.Errorf("%s %s: %d %s", c[0], c[1], status, body)
+		}
+	}
+	for path, want := range map[string]string{"/v1/apps": "GET, HEAD, POST", "/v1/apps/x": "DELETE", "/v1/apps/x/start": "POST"} {
+		req := httptest.NewRequest("PUT", path, nil)
+		rec := httptest.NewRecorder()
+		a.h.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Allow"); got != want {
+			t.Errorf("Allow for %s = %q, want %q", path, got, want)
 		}
 	}
 	if status, _ := a.do(t, "GET", "/v1/nope", ""); status != http.StatusNotFound {
