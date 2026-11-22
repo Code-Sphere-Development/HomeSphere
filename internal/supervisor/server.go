@@ -78,14 +78,28 @@ func NewServer(m *Manager, j *Jobs) http.Handler {
 	mux.HandleFunc("GET /v1/catalog", s.catalog)
 	mux.HandleFunc("GET /v1/apps", s.apps)
 	mux.HandleFunc("POST /v1/apps", s.install)
-	mux.HandleFunc("POST /v1/apps/{id}/start", s.op(m.Start))
-	mux.HandleFunc("POST /v1/apps/{id}/stop", s.op(m.Stop))
-	mux.HandleFunc("POST /v1/apps/{id}/restart", s.op(m.Restart))
-	mux.HandleFunc("POST /v1/apps/{id}/update", s.op(m.Update))
+	mux.HandleFunc("POST /v1/apps/{id}/start", s.op(m.Start, false))
+	mux.HandleFunc("POST /v1/apps/{id}/stop", s.op(m.Stop, true))
+	mux.HandleFunc("POST /v1/apps/{id}/restart", s.op(m.Restart, false))
+	mux.HandleFunc("POST /v1/apps/{id}/update", s.op(m.Update, false))
 	mux.HandleFunc("DELETE /v1/apps/{id}", s.remove)
 	mux.HandleFunc("GET /v1/apps/{id}/logs", s.logs)
 	mux.HandleFunc("GET /v1/jobs/{id}", s.job)
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+	// Catch-all: 405 when the path exists for another method, else 404.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		var allow []string
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+			probe := r.Clone(r.Context())
+			probe.Method = method
+			if _, pattern := mux.Handler(probe); pattern != "" && pattern != "/" {
+				allow = append(allow, method)
+			}
+		}
+		if len(allow) > 0 {
+			w.Header().Set("Allow", strings.Join(allow, ", "))
+			respondError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+			return
+		}
 		respondError(w, http.StatusNotFound, "not_found", "no such route")
 	})
 	return mux
@@ -201,9 +215,11 @@ func noQuery(w http.ResponseWriter, r *http.Request, allowed ...string) bool {
 }
 
 // startJob checks the app state synchronously and then runs fn as a job.
-func (s *server) startJob(w http.ResponseWriter, r *http.Request, id string, install bool,
+// loose lets the operation run for an installed app that is no longer in
+// the catalog.
+func (s *server) startJob(w http.ResponseWriter, r *http.Request, id string, install, loose bool,
 	fn func(ctx context.Context) (string, error)) {
-	if _, err := s.m.entry(id); err != nil {
+	if _, err := s.m.entry(id); err != nil && !loose {
 		fail(w, err)
 		return
 	}
@@ -211,7 +227,7 @@ func (s *server) startJob(w http.ResponseWriter, r *http.Request, id string, ins
 		fail(w, ErrBusy)
 		return
 	}
-	if err := s.m.Prepare(r.Context(), id, install); err != nil {
+	if err := s.m.prepare(r.Context(), id, install, loose); err != nil {
 		fail(w, err)
 		return
 	}
@@ -242,16 +258,16 @@ func (s *server) install(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := req.CatalogID
-	s.startJob(w, r, id, true, func(ctx context.Context) (string, error) { return s.m.Install(ctx, id) })
+	s.startJob(w, r, id, true, false, func(ctx context.Context) (string, error) { return s.m.Install(ctx, id) })
 }
 
-func (s *server) op(f func(context.Context, string) (string, error)) http.HandlerFunc {
+func (s *server) op(f func(context.Context, string) (string, error), loose bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !noQuery(w, r) {
 			return
 		}
 		id := r.PathValue("id")
-		s.startJob(w, r, id, false, func(ctx context.Context) (string, error) { return f(ctx, id) })
+		s.startJob(w, r, id, false, loose, func(ctx context.Context) (string, error) { return f(ctx, id) })
 	}
 }
 
@@ -269,7 +285,7 @@ func (s *server) remove(w http.ResponseWriter, r *http.Request) {
 		del = b
 	}
 	id := r.PathValue("id")
-	s.startJob(w, r, id, false, func(ctx context.Context) (string, error) { return s.m.Remove(ctx, id, del) })
+	s.startJob(w, r, id, false, true, func(ctx context.Context) (string, error) { return s.m.Remove(ctx, id, del) })
 }
 
 func (s *server) logs(w http.ResponseWriter, r *http.Request) {
