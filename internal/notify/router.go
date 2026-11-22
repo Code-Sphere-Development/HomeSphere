@@ -2,11 +2,13 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
 
 	"smarthome/internal/automations"
+	"smarthome/internal/identity"
 )
 
 // Start resumes the repetitions of critical messages still waiting for
@@ -84,27 +86,45 @@ func (n *Notifier) runRepeats() {
 			t := now.Add(RepeatEvery)
 			next = &t
 		}
-		if ok := n.stillEntitled(ctx, e); !ok {
+		ok, err := n.stillEntitled(ctx, e)
+		send := ok && err == nil
+		switch {
+		case err != nil:
+			// Not decidable now: nothing is sent, the next repetition
+			// stays due (it is not counted).
+			slog.Warn("notify: repetition postponed, recipient not checkable", "id", e.ID, "user", e.UserID, "err", err)
+			t := now.Add(RepeatEvery)
+			next, cnt = &t, e.repeats
+		case !ok:
 			next, cnt = nil, e.repeats
-		} else {
-			n.toChannels(e.UserID, e, cnt)
 		}
-		if err := n.db.setRepeat(ctx, e.ID, cnt, next); err != nil {
+		// Recorded first: an entry acknowledged meanwhile is not sent.
+		applied, err := n.db.setRepeat(ctx, e.ID, cnt, next)
+		if err != nil {
 			slog.Error("notify: store repetition", "id", e.ID, "err", err)
+			continue
+		}
+		if send && applied {
+			n.toChannels(e.UserID, e, cnt)
 		}
 	}
 	n.armRepeat()
 }
 
 // stillEntitled reports whether the entry's user is still enabled and may
-// view the entry's capabilities.
-func (n *Notifier) stillEntitled(ctx context.Context, e Entry) bool {
+// view the entry's capabilities. Only a deleted or disabled user and a
+// missing view right say no; a failed lookup is returned as error.
+func (n *Notifier) stillEntitled(ctx context.Context, e Entry) (bool, error) {
 	u, err := n.cfg.Users.GetUser(ctx, e.UserID)
-	if err != nil || u.Disabled {
-		return false
+	switch {
+	case errors.Is(err, identity.ErrNotFound):
+		return false, nil
+	case err != nil:
+		return false, err
+	case u.Disabled:
+		return false, nil
 	}
-	ok, _ := n.mayViewAll(ctx, e.UserID, e.CapabilityIDs)
-	return ok
+	return n.viewCheck(ctx, e.UserID, e.CapabilityIDs)
 }
 
 // quiet reports whether now is within the user's quiet hours.
@@ -189,13 +209,14 @@ func (n *Notifier) Prefs(ctx context.Context, userID string) (Prefs, error) {
 	return n.db.prefs(ctx, userID)
 }
 
-// SetPrefs stores the user's quiet hours: both "HH:MM" or both empty.
+// SetPrefs stores the user's quiet hours: both "HH:MM" and different, or
+// both empty.
 func (n *Notifier) SetPrefs(ctx context.Context, userID string, p Prefs) error {
 	p.QuietFrom, p.QuietTo = strings.TrimSpace(p.QuietFrom), strings.TrimSpace(p.QuietTo)
 	if p.QuietFrom != "" || p.QuietTo != "" {
-		_, ok1 := parseClock(p.QuietFrom)
-		_, ok2 := parseClock(p.QuietTo)
-		if !ok1 || !ok2 {
+		from, ok1 := parseClock(p.QuietFrom)
+		to, ok2 := parseClock(p.QuietTo)
+		if !ok1 || !ok2 || from == to {
 			return ErrInvalidPrefs
 		}
 	}

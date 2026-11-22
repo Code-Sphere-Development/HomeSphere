@@ -111,14 +111,15 @@ func TestNotifyPrefs(t *testing.T) {
 	if r := b.do("GET", "/api/v1/me/notify-prefs", nil); r.status != http.StatusOK || r.body["quiet_from"] != "" {
 		t.Fatalf("default: %d %s", r.status, r.raw)
 	}
-	r := b.do("PUT", "/api/v1/me/notify-prefs", map[string]any{"quiet_from": "22:00", "quiet_to": "07:00"})
-	if r.status != http.StatusOK {
-		t.Fatalf("put: %d %s", r.status, r.raw)
+	r := b.do("PUT", "/api/v1/me/notify-prefs", map[string]any{"quiet_from": " 22:00", "quiet_to": "07:00 "})
+	if r.status != http.StatusOK || r.body["quiet_from"] != "22:00" || r.body["quiet_to"] != "07:00" {
+		t.Fatalf("put answers the stored prefs: %d %s", r.status, r.raw)
 	}
 	if r := b.do("GET", "/api/v1/me/notify-prefs", nil); r.body["quiet_from"] != "22:00" || r.body["quiet_to"] != "07:00" {
 		t.Fatalf("get: %s", r.raw)
 	}
-	for _, body := range []map[string]any{{"quiet_from": "22:00", "quiet_to": ""}, {"quiet_from": "9", "quiet_to": "10:00"}, {"nope": 1}} {
+	for _, body := range []map[string]any{{"quiet_from": "22:00", "quiet_to": ""}, {"quiet_from": "9", "quiet_to": "10:00"}, {"nope": 1},
+		{"quiet_from": "22:00", "quiet_to": "22:00"}} {
 		if r := b.do("PUT", "/api/v1/me/notify-prefs", body); r.status != http.StatusBadRequest {
 			t.Errorf("%v: %d", body, r.status)
 		}

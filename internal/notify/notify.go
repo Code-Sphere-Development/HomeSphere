@@ -286,6 +286,18 @@ func (n *Notifier) Send(ctx context.Context, msg Notification, origin string) (S
 // capability that no longer exists is skipped; one that cannot be checked
 // (any other error) counts as not viewable.
 func (n *Notifier) mayViewAll(ctx context.Context, userID string, caps []string) (bool, error) {
+	ok, err := n.viewCheck(ctx, userID, caps)
+	if err != nil {
+		// A failure: fail closed.
+		slog.Warn("notify: capability not checkable, treated as not viewable", "user", userID, "err", err)
+		return false, nil
+	}
+	return ok, nil
+}
+
+// viewCheck is mayViewAll that returns a failed check as error (ok false)
+// instead of deciding it.
+func (n *Notifier) viewCheck(ctx context.Context, userID string, caps []string) (bool, error) {
 	a := policy.Actor{Kind: policy.ActorUser, UserID: userID}
 	for _, c := range caps {
 		lv, err := n.cfg.Access.CapabilityLevel(ctx, a, c)
@@ -299,9 +311,7 @@ func (n *Notifier) mayViewAll(ctx context.Context, userID string, caps []string)
 			// cannot be viewed by anyone and does not restrict the others.
 			continue
 		default:
-			// Unknown capability or a failure: fail closed.
-			slog.Warn("notify: capability not checkable, treated as not viewable", "capability", c, "err", err)
-			return false, nil
+			return false, fmt.Errorf("capability %s: %w", c, err)
 		}
 	}
 	return true, nil

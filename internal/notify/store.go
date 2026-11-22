@@ -164,14 +164,6 @@ func (s *db) list(ctx context.Context, userID string, limit int, cursor string) 
 	return out, next, nil
 }
 
-func (s *db) get(ctx context.Context, id string) (Entry, error) {
-	e, err := scanEntry(s.QueryRowContext(ctx, `SELECT `+entryCols+` FROM notifications WHERE id = ?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Entry{}, ErrNotFound
-	}
-	return e, err
-}
-
 func (s *db) unread(ctx context.Context, userID string) (n int, err error) {
 	err = s.QueryRowContext(ctx, `SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL`, userID).Scan(&n)
 	return n, err
@@ -243,12 +235,23 @@ func (s *db) nextRepeat(ctx context.Context) (time.Time, bool, error) {
 	return t, err == nil, err
 }
 
-// setRepeat records a repetition sent (n in total) and when the next is due
-// (nil: no more); an acknowledged entry is left alone.
-func (s *db) setRepeat(ctx context.Context, id string, n int, next *time.Time) error {
-	_, err := s.ExecContext(ctx, `UPDATE notifications SET repeats = ?, next_repeat_at = ? WHERE id = ? AND acked_at IS NULL`,
+// setRepeat records a repetition (n in total) and when the next is due
+// (nil: no more); an acknowledged entry is left alone. applied is false if
+// the entry was acknowledged (or deleted) meanwhile.
+func (s *db) setRepeat(ctx context.Context, id string, n int, next *time.Time) (applied bool, err error) {
+	res, err := s.ExecContext(ctx, `UPDATE notifications SET repeats = ?, next_repeat_at = ? WHERE id = ? AND acked_at IS NULL`,
 		n, nullTime(next), id)
-	return err
+	if err != nil {
+		return false, err
+	}
+	rows, err := res.RowsAffected()
+	if err != nil || rows == 1 {
+		return rows == 1, err
+	}
+	// Acknowledged: make sure no due time is left behind (it would be due
+	// again at once).
+	_, err = s.ExecContext(ctx, `UPDATE notifications SET next_repeat_at = NULL WHERE id = ? AND acked_at IS NOT NULL`, id)
+	return false, err
 }
 
 // Prefs are the notification settings of a user: quiet hours as local

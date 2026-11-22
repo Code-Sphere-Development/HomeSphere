@@ -88,19 +88,26 @@ func (s *server) getNotifyPrefs(w http.ResponseWriter, r *http.Request) {
 }
 
 // putNotifyPrefs sets the quiet hours: both "HH:MM" (local time of the
-// home) or both empty.
+// home) and different, or both empty; it answers the stored settings.
 func (s *server) putNotifyPrefs(w http.ResponseWriter, r *http.Request) {
 	var p notify.Prefs
 	if !decodeJSON(w, r, &p) {
 		return
 	}
-	err := s.deps.Notify.SetPrefs(r.Context(), authFrom(r.Context()).user.ID, p)
+	userID := authFrom(r.Context()).user.ID
+	err := s.deps.Notify.SetPrefs(r.Context(), userID, p)
 	switch {
 	case errors.Is(err, notify.ErrInvalidPrefs):
-		invalidInput(w, "quiet_from and quiet_to must both be HH:MM or both empty")
+		invalidInput(w, "quiet_from and quiet_to must both be HH:MM and differ, or both be empty")
 	case err != nil:
 		internalError(w, r, err)
 	default:
-		writeJSON(w, http.StatusOK, p)
+		// What was stored (normalized), not what was sent.
+		saved, err := s.deps.Notify.Prefs(r.Context(), userID)
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, saved)
 	}
 }

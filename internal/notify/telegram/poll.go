@@ -45,6 +45,11 @@ func (s *Service) poll(ctx context.Context, token string, done chan struct{}) {
 	}
 }
 
+// pollLimit is how many updates one getUpdates returns at most: a batch of
+// long messages stays well below maxResponse, so polling never stalls on a
+// response it cannot read.
+const pollLimit = 10
+
 // pollOnce fetches and handles one batch of updates; it returns their count.
 func (s *Service) pollOnce(ctx context.Context, token string) (int, error) {
 	if s.Status().BotUsername == "" {
@@ -68,7 +73,7 @@ func (s *Service) pollOnce(ctx context.Context, token string) (int, error) {
 	var updates []update
 	cctx, cancel := context.WithTimeout(ctx, PollSeconds*time.Second+SendTimeout)
 	err := s.call(cctx, token, "getUpdates", map[string]any{
-		"offset": offset, "timeout": PollSeconds, "allowed_updates": []string{"message"},
+		"offset": offset, "limit": pollLimit, "timeout": PollSeconds, "allowed_updates": []string{"message"},
 	}, &updates)
 	cancel()
 	if err != nil {
@@ -82,7 +87,10 @@ func (s *Service) pollOnce(ctx context.Context, token string) (int, error) {
 		}
 	}
 	if next != offset {
-		if _, err := s.cfg.DB.ExecContext(ctx, `UPDATE telegram_config SET update_offset = ? WHERE id = 1`, next); err != nil {
+		// Compare-and-set: a token set meanwhile reset the offset, which
+		// must not be overwritten with the old bot's.
+		if _, err := s.cfg.DB.ExecContext(ctx, `UPDATE telegram_config SET update_offset = ? WHERE id = 1 AND update_offset = ?`,
+			next, offset); err != nil {
 			return len(updates), err
 		}
 	}

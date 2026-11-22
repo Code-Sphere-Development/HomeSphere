@@ -20,7 +20,7 @@ import (
 func (s *server) telegramRoutes(r chi.Router) {
 	r.Get("/me/telegram", s.getMyTelegram)
 	// Its own bucket: issuing codes is not a sign-in attempt.
-	r.With(s.rateLimitIn("telegram")).Post("/me/telegram/link", s.linkMyTelegram)
+	r.With(s.rateLimitUser("telegram")).Post("/me/telegram/link", s.linkMyTelegram)
 	r.Delete("/me/telegram", s.unlinkMyTelegram)
 }
 
@@ -51,6 +51,8 @@ func (s *server) linkMyTelegram(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, telegram.ErrNotConfigured):
 		writeError(w, http.StatusConflict, CodeConflict, "telegram bot is not configured")
+	case errors.Is(err, telegram.ErrTokenInvalid):
+		writeError(w, http.StatusConflict, CodeTelegramTokenInvalid, "telegram rejected the bot token")
 	case err != nil:
 		internalError(w, r, err)
 	default:

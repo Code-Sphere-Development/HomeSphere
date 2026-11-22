@@ -59,7 +59,7 @@
     try {
       await fn();
     } catch (e) {
-      error = e instanceof ApiError && e.status === 409 ? t('settings.telegram_not_configured') : errorMessage(e);
+      error = e instanceof ApiError && e.code === 'conflict' ? t('settings.telegram_not_configured') : errorMessage(e);
     } finally {
       busy = false;
       await load();

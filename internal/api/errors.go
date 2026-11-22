@@ -39,6 +39,11 @@ const (
 	CodeInternal             = "internal"
 	// CodePushFailed: a push service refused or could not be reached.
 	CodePushFailed = "push_failed"
+	// CodePushLimit: the user has the maximum number of push subscriptions.
+	CodePushLimit = "push_limit"
+	// CodeTelegramTokenInvalid: Telegram rejected the bot token; no link
+	// code is issued until an administrator sets a valid one.
+	CodeTelegramTokenInvalid = "telegram_token_invalid"
 	// CodeStreamUnavailable: camera live video cannot be served (go2rtc
 	// missing or not running); the client shows snapshots instead.
 	CodeStreamUnavailable = "stream_unavailable"

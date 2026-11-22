@@ -78,7 +78,9 @@ export async function subscribePush(): Promise<boolean> {
   try {
     await attempt();
   } catch (e) {
-    if (!(e instanceof ApiError) || e.status !== 409) throw e;
+    // Only the conflict code means "endpoint of another user"; other 409s
+    // (push_limit) are not retried.
+    if (!(e instanceof ApiError) || e.code !== 'conflict') throw e;
     await attempt();
   }
   return true;

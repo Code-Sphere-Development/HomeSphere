@@ -34,6 +34,11 @@ const (
 	SendTimeout = 10 * time.Second
 	// maxParallel bounds the concurrent pushes of one delivery.
 	maxParallel = 8
+	// FailingPruneAge: a subscription that has failed since its last
+	// accepted push (or its creation) for longer than this is deleted.
+	FailingPruneAge = 30 * 24 * time.Hour
+	// pruneEvery is how often a delivery prunes failing subscriptions.
+	pruneEvery = time.Hour
 
 	// ContactSetting is the setting holding the VAPID contact (mailto: or
 	// https: URL, empty: DefaultSubject).
@@ -102,6 +107,9 @@ type Service struct {
 	cfg    Config
 	keys   *Keys
 	sender *Sender
+
+	pruneMu   sync.Mutex
+	lastPrune time.Time
 }
 
 // NewService loads the VAPID key pair, creating and storing it (private key
@@ -294,6 +302,62 @@ func (s *Service) Delete(ctx context.Context, userID, id string) error {
 	return nil
 }
 
+// deliveryList returns the user's subscriptions to push to: those of
+// clients that are not revoked (a revoked client's subscriptions are
+// deleted on revocation; this is the second line of defence).
+func (s *Service) deliveryList(ctx context.Context, userID string) ([]Subscription, error) {
+	rows, err := s.cfg.DB.QueryContext(ctx, `SELECT `+prefixed("p.", subCols)+` FROM push_subscriptions p
+		JOIN clients c ON c.id = p.client_id WHERE p.user_id = ? AND c.revoked = 0
+		ORDER BY p.created_at, p.id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Subscription
+	for rows.Next() {
+		sub, err := scanSub(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sub)
+	}
+	return out, rows.Err()
+}
+
+// prefixed qualifies each column of cols with p.
+func prefixed(p, cols string) string {
+	parts := strings.Split(cols, ", ")
+	for i := range parts {
+		parts[i] = p + parts[i]
+	}
+	return strings.Join(parts, ", ")
+}
+
+// prune deletes, at most every pruneEvery, the subscriptions that have only
+// failed for longer than FailingPruneAge: an error after the last accepted
+// push (or the creation), which lies more than FailingPruneAge back. An
+// idle subscription without errors is never pruned.
+func (s *Service) prune(ctx context.Context) {
+	now := s.cfg.Now()
+	s.pruneMu.Lock()
+	if !s.lastPrune.IsZero() && now.Sub(s.lastPrune) < pruneEvery {
+		s.pruneMu.Unlock()
+		return
+	}
+	s.lastPrune = now
+	s.pruneMu.Unlock()
+	res, err := s.cfg.DB.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE last_error_at IS NOT NULL
+		AND last_error_at > COALESCE(last_ok_at, created_at) AND COALESCE(last_ok_at, created_at) < ?`,
+		store.FormatTime(now.Add(-FailingPruneAge)))
+	if err != nil {
+		slog.Warn("webpush: prune failing subscriptions", "err", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		slog.Info("webpush: failing subscriptions pruned", "count", n)
+	}
+}
+
 // DeleteForClient removes the subscriptions of a client (sign-out or
 // revocation): the next person on that device must not receive the previous
 // user's notifications. It returns how many were removed.
@@ -347,10 +411,12 @@ func encodePayload(d notify.Delivered) ([]byte, error) {
 func (s *Service) Name() string { return "webpush" }
 
 // Deliver implements notify.Channel: it pushes n to every subscription of
-// the user (a few at a time). Gone subscriptions are deleted, other
-// failures counted. A user without subscriptions is not an error.
+// the user on a client that is not revoked (a few at a time). Gone
+// subscriptions are deleted, other failures counted; long failing ones are
+// pruned first. A user without subscriptions is not an error.
 func (s *Service) Deliver(ctx context.Context, userID string, n notify.Delivered) error {
-	subs, err := s.List(ctx, userID)
+	s.prune(ctx)
+	subs, err := s.deliveryList(ctx, userID)
 	if err != nil || len(subs) == 0 {
 		return err
 	}
@@ -426,6 +492,11 @@ func (s *Service) push(ctx context.Context, sub Subscription, body []byte, urgen
 		}
 		slog.Info("webpush: subscription gone, deleted", "user", sub.UserID, "client", sub.ClientID)
 		return ErrGone
+	}
+	// Every failure other than "gone" is noted (see prune).
+	if _, uerr := s.cfg.DB.ExecContext(bg, `UPDATE push_subscriptions SET last_error_at = ? WHERE id = ?`,
+		store.FormatTime(s.cfg.Now()), sub.ID); uerr != nil {
+		slog.Warn("webpush: note failure", "err", uerr)
 	}
 	if !countsAsFailure(err) {
 		if isRejectedAuth(err) {

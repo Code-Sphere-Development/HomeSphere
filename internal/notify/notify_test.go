@@ -429,7 +429,8 @@ func TestSetPrefsValidation(t *testing.T) {
 	f := newFixture(t)
 	anna := f.user(t, "anna")
 	ctx := context.Background()
-	for _, p := range []Prefs{{QuietFrom: "22:00"}, {QuietFrom: "25:00", QuietTo: "07:00"}, {QuietFrom: "7:00", QuietTo: "08:00"}, {QuietFrom: "x", QuietTo: "y"}} {
+	for _, p := range []Prefs{{QuietFrom: "22:00"}, {QuietFrom: "25:00", QuietTo: "07:00"}, {QuietFrom: "7:00", QuietTo: "08:00"}, {QuietFrom: "x", QuietTo: "y"},
+		{QuietFrom: "22:00", QuietTo: "22:00"}} { // an empty range is refused
 		if err := f.n.SetPrefs(ctx, anna.ID, p); !errors.Is(err, ErrInvalidPrefs) {
 			t.Errorf("%+v: %v", p, err)
 		}
@@ -631,4 +632,54 @@ func TestAutomationNotifierAdapter(t *testing.T) {
 
 func automationsNote(userID string) automations.Notification {
 	return automations.Notification{Level: "warning", Title: "T", Body: "B", Recipients: automations.Recipients{UserIDs: []string{userID}}}
+}
+
+// flakyUsers fails GetUser while fail is set (a transient error).
+type flakyUsers struct {
+	*identity.Service
+	fail atomic.Bool
+}
+
+func (u *flakyUsers) GetUser(ctx context.Context, id string) (identity.User, error) {
+	if u.fail.Load() {
+		return identity.User{}, errors.New("database is locked")
+	}
+	return u.Service.GetUser(ctx, id)
+}
+
+// A recipient that cannot be checked right now postpones the repetition
+// (nothing sent, not counted) instead of ending it.
+func TestRepeatKeptOnTransientError(t *testing.T) {
+	f := newFixture(t)
+	anna := f.user(t, "anna")
+	users := &flakyUsers{Service: f.ident}
+	f.n.cfg.Users = users
+	f.send(t, Notification{Level: LevelCritical, Title: "Wasser", Recipients: to(anna)})
+	users.fail.Store(true)
+	f.clock.Advance(RepeatEvery)
+	if f.ch.count() != 1 {
+		t.Fatalf("sent without a check: %d", f.ch.count())
+	}
+	users.fail.Store(false)
+	f.clock.Advance(RepeatEvery)
+	if f.ch.count() != 2 || f.ch.got[1].Repeat != 1 {
+		t.Fatalf("repetition ended by a transient error: %+v", f.ch.got)
+	}
+}
+
+// The repetition is recorded before it is sent: an entry acknowledged
+// meanwhile is not sent again.
+func TestRepeatNotSentWhenAckedMeanwhile(t *testing.T) {
+	f := newFixture(t)
+	anna := f.user(t, "anna")
+	f.send(t, Notification{Level: LevelCritical, Title: "Wasser", Recipients: to(anna)})
+	// Acknowledged after the due repetitions were read (simulated: the due
+	// time stays).
+	if _, err := f.db.Exec(`UPDATE notifications SET acked_at = ?`, store.FormatTime(f.clock.Now())); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(RepeatEvery)
+	if f.ch.count() != 1 {
+		t.Fatalf("acknowledged entry repeated: %d", f.ch.count())
+	}
 }

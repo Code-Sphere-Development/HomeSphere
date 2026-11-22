@@ -101,7 +101,9 @@
     "owner_not_admin": "Platform problems are only available to rules owned by an administrator.",
     "ha_untranslatable": "This Home Assistant automation cannot be translated into a valid rule.",
     "ha_already_imported": "This Home Assistant automation was already imported.",
-    "ha_unavailable": "Home Assistant is not reachable through the bridge right now."
+    "ha_unavailable": "Home Assistant is not reachable through the bridge right now.",
+    "push_limit": "Too many push subscriptions. Remove an old device.",
+    "telegram_token_invalid": "Telegram rejected the bot token. Linking is possible again once an administrator sets a valid token."
   },
   "state": {
     "unknown": "unknown",

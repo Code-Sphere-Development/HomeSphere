@@ -101,7 +101,9 @@
     "owner_not_admin": "Plattform-Probleme sind nur für Regeln von Administratoren verfügbar.",
     "ha_untranslatable": "Diese Home-Assistant-Automation lässt sich nicht in eine gültige Regel übersetzen.",
     "ha_already_imported": "Diese Home-Assistant-Automation wurde bereits übernommen.",
-    "ha_unavailable": "Home Assistant ist über die Brücke gerade nicht erreichbar."
+    "ha_unavailable": "Home Assistant ist über die Brücke gerade nicht erreichbar.",
+    "push_limit": "Zu viele Push-Abonnements. Entferne ein altes Gerät.",
+    "telegram_token_invalid": "Telegram hat das Bot-Token abgelehnt. Eine Verknüpfung ist erst wieder möglich, wenn ein Administrator ein gültiges Token hinterlegt."
   },
   "state": {
     "unknown": "unbekannt",

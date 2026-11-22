@@ -1,9 +1,10 @@
 -- Web Push (Spec TP4 §7): the browsers that receive notifications and the
 -- core's VAPID key pair. A subscription belongs to one client (device) of a
 -- user and disappears with either. The endpoint is unique: the same browser
--- subscribing again (maybe as another user) replaces the row's owner and
--- keys. failures counts consecutive failed pushes, last_ok_at the last
--- accepted one.
+-- subscribing again as the same user updates the row's client and keys; an
+-- endpoint of another user is refused, its owner is never replaced.
+-- failures counts consecutive failed pushes, last_ok_at the last accepted
+-- one.
 CREATE TABLE push_subscriptions (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
