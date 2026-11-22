@@ -418,16 +418,17 @@ func TestScriptFlappingPausesRules(t *testing.T) {
 	f := newEngineFixture(t)
 	on := f.rule(t, RunQueued, false, `{"type":"event","capability_id":"$button","events":["a"]}`, ``, scriptNode(t, `ctx.command("$lamp","turn_on")`))
 	off := f.rule(t, RunQueued, false, `{"type":"event","capability_id":"$button","events":["b"]}`, ``, scriptNode(t, `ctx.command("$lamp","turn_off")`))
+	// The two rules run concurrently: wait for each run before the next
+	// press so their commands reach the detector strictly alternating
+	// (8 commands, 7 changes).
 	for i := 0; i < 8; i++ {
 		if i%2 == 0 {
 			f.press(t, "a")
+			f.waitTraces(t, on.ID, i/2+1)
 		} else {
 			f.press(t, "b")
+			f.waitTraces(t, off.ID, i/2+1)
 		}
-		if a, _ := f.svc.Get(ctx, on.ID); a.PausedReason == PausedFlapping {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
 	}
 	waitFor(t, "rules paused", func() bool {
 		a, _ := f.svc.Get(ctx, on.ID)
