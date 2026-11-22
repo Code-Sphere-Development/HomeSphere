@@ -471,7 +471,7 @@ Daten in den Volumes). Eine installierte App lässt sich in der Tabelle nicht l�
 
 - **Cookie-Tossing**: Cookies sind nicht nach Port getrennt, und Subdomains können Cookies für die Elterndomain setzen. Eine
   bösartige App kann ein eigenes `sh_session`-Cookie setzen. Kommen mehrere solche Cookies an, gilt die Anfrage als nicht
-  angemeldet (Audit-Eintrag `auth.cookie_conflict`, höchstens einmal pro Minute und Client). Die App kann einen Benutzer
+  angemeldet (Audit-Eintrag `auth.cookie_conflict`, auf der Plattform höchstens einmal pro Minute und Client, auf dem App-Ursprung bei jedem Vorfall). Die App kann einen Benutzer
   damit abmelden. Solange er abgemeldet ist, könnte sie ihm außerdem eine Sitzung des Angreifers unterschieben: Der Benutzer
   handelt dann unbemerkt als der Angreifer, Zugriff auf seine eigenen Daten bekommt der Angreifer dadurch nicht. Ein
   `__Host-`-Cookie würde das verhindern und ist als spätere Härtung vorgesehen.
