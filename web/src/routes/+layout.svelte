@@ -11,10 +11,10 @@
   import { buildNav, flatEntries, startPath } from '$lib/nav';
   import { installBridge, needsReloadAfterPlugin } from '$lib/plugins';
   import { loadForeignWidgets } from '$lib/widgets/loader';
-  import { app, clearApp, formFactor, loadApp, reloadNavigation, reloadPlugins } from '$lib/stores/app';
+  import { app, clearApp, formFactor, loadApp, reloadApps, reloadNavigation, reloadPlugins, startAppsRefresh } from '$lib/stores/app';
   import { refresh, routeFor, session } from '$lib/stores/session';
   import { applyTheme, resolveTheme } from '$lib/theme/theme';
-  import { connect, disconnect, onAccessChanged } from '$lib/ws';
+  import { connect, disconnect, onAccessChanged, onAppsChanged } from '$lib/ws';
   import LanguageSwitch from '$lib/components/LanguageSwitch.svelte';
   import KioskExit from '$lib/components/KioskExit.svelte';
   import Sidebar from '$lib/components/nav/Sidebar.svelte';
@@ -46,8 +46,14 @@
       void reloadNavigation().catch(() => {});
       void reloadPlugins();
     });
+    // App status and the app list: on every app change and once a minute
+    // while the page is visible.
+    const offApps = onAppsChanged(() => void reloadApps());
+    const stopApps = startAppsRefresh(reloadApps);
     return () => {
       off();
+      offApps();
+      stopApps();
       disconnect();
     };
   });

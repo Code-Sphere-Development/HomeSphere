@@ -124,3 +124,20 @@ test('notification messages reach their listeners', () => {
   s.recv({ type: 'notification', unread: 5 });
   expect(got).toHaveLength(2);
 });
+
+test('apps_changed notifies its listeners only', () => {
+  const { c } = setup();
+  c.connect();
+  const s = FakeSocket.instances[0];
+  s.open();
+  const apps = vi.fn();
+  const access = vi.fn();
+  const offApps = c.onAppsChanged(apps);
+  c.onAccessChanged(access);
+  s.recv({ type: 'apps_changed' });
+  expect(apps).toHaveBeenCalledTimes(1);
+  expect(access).not.toHaveBeenCalled();
+  offApps();
+  s.recv({ type: 'apps_changed' });
+  expect(apps).toHaveBeenCalledTimes(1);
+});
