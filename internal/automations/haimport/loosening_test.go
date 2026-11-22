@@ -311,3 +311,110 @@ func TestConditionsAndFlow(t *testing.T) {
 		t.Error("status")
 	}
 }
+
+func defOf(t *testing.T, a automations.Automation) automations.EventDefinition {
+	t.Helper()
+	var d automations.EventDefinition
+	_ = json.Unmarshal(a.Definition, &d)
+	return d
+}
+
+// Round 2, item 1: data the translation cannot read omits the command.
+func TestUnreadableServiceDataOmitsTheCommand(t *testing.T) {
+	for name, act := range map[string]string{
+		"data_template": `{"service":"light.turn_on","entity_id":"light.flur","data_template":{"brightness_pct":"{{ 10 }}"}}`,
+		"data string":   `{"action":"light.turn_on","target":{"entity_id":"light.flur"},"data":"{{ {'brightness_pct': 10} }}"}`,
+		"service_data":  `{"action":"light.turn_on","target":{"entity_id":"light.flur"},"service_data":"x"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, gaps := tr(t, `{"alias":"x",`+trig+`,"actions":[`+act+`,{"action":"light.turn_off","target":{"entity_id":"light.leselampe"}}]}`)
+			d := defOf(t, a)
+			if len(d.Actions) != 1 || d.Actions[0].Name != "turn_off" || !hasSeverity(gaps, SeverityOmit) || !hasGap(gaps, CodeIgnoredData, "") {
+				t.Errorf("actions %s gaps %v", a.Definition, codes(gaps))
+			}
+		})
+	}
+}
+
+// Round 2, item 2: an or without an enabled member is false in HA.
+func TestOrWithoutEnabledMembersIsIncomplete(t *testing.T) {
+	a, gaps := tr(t, `{"alias":"x",`+trig+`,"conditions":[{"condition":"or","conditions":[{"condition":"state","entity_id":"light.flur","state":"on","enabled":false}]}],
+	  "actions":[{"action":"light.turn_on","target":{"entity_id":"light.flur"}}]}`)
+	if len(a.Definition) != 0 || !hasSeverity(gaps, SeverityLoosened) {
+		t.Errorf("definition %s gaps %v", a.Definition, codes(gaps))
+	}
+	// An and of disabled members holds, as in HA.
+	a, gaps = tr(t, `{"alias":"x",`+trig+`,"conditions":[{"condition":"and","conditions":[{"condition":"state","entity_id":"light.flur","state":"on","enabled":false}]}],
+	  "actions":[{"action":"light.turn_on","target":{"entity_id":"light.flur"}}]}`)
+	if len(a.Definition) == 0 || hasSeverity(gaps, SeverityLoosened) {
+		t.Errorf("and: definition %s gaps %v", a.Definition, codes(gaps))
+	}
+}
+
+// Round 2, item 3a: a device condition with for is not a plain is_on.
+func TestDeviceConditionWithForIsIncomplete(t *testing.T) {
+	a, gaps := tr(t, `{"alias":"x",`+trig+`,"conditions":[{"condition":"device","type":"is_on","entity_id":"light.flur","device_id":"d","domain":"light","for":{"minutes":5}}],
+	  "actions":[{"action":"light.turn_on","target":{"entity_id":"light.leselampe"}}]}`)
+	if len(a.Definition) != 0 || !hasSeverity(gaps, SeverityLoosened) {
+		t.Errorf("definition %s gaps %v", a.Definition, codes(gaps))
+	}
+	// Without for it translates.
+	a, _ = tr(t, `{"alias":"x",`+trig+`,"conditions":[{"condition":"device","type":"is_on","entity_id":"light.flur","device_id":"d","domain":"light"}],
+	  "actions":[{"action":"light.turn_on","target":{"entity_id":"light.leselampe"}}]}`)
+	if len(a.Definition) == 0 {
+		t.Error("device condition without for not translated")
+	}
+}
+
+// Round 2, item 3b: script.<name> waits for the script; leaving it out cuts the rest.
+func TestScriptCallByNameCutsTheRest(t *testing.T) {
+	a, gaps := tr(t, `{"alias":"x",`+trig+`,"actions":[{"action":"light.turn_on","target":{"entity_id":"light.flur"}},
+	  {"action":"script.gute_nacht"},{"action":"light.turn_off","target":{"entity_id":"light.flur"}}]}`)
+	d := defOf(t, a)
+	if len(d.Actions) != 1 || !hasGap(gaps, CodeUnsupportedSvc, "actions[1]") || !hasGap(gaps, CodeCutAfterGap, "actions[2]") {
+		t.Errorf("actions %s gaps %v", a.Definition, codes(gaps))
+	}
+}
+
+// Round 2, item 3c: unknown keys of a trigger omit it, of a condition make it incomplete.
+func TestUnknownKeysOmitTriggersAndLoosenConditions(t *testing.T) {
+	a, gaps := tr(t, `{"alias":"x","triggers":[{"trigger":"time","at":"07:00","weekday":["mon"]},{"trigger":"state","entity_id":"light.flur","to":"on","bogus":1}],
+	  "actions":[{"action":"light.turn_on","target":{"entity_id":"light.flur"}}]}`)
+	if len(a.Definition) != 0 || Status(a, gaps) != StatusUntranslatable || !hasGap(gaps, CodeUnsupportedOption, "triggers[0]") || !hasGap(gaps, CodeUnsupportedOption, "triggers[1]") {
+		t.Errorf("definition %s gaps %v", a.Definition, codes(gaps))
+	}
+	// A good trigger stays, the unknown-key one is omitted.
+	a, gaps = tr(t, `{"alias":"x","triggers":[{"trigger":"time","at":"07:00","weekday":["mon"]},{"trigger":"time","at":"08:00","alias":"morning"}],
+	  "actions":[{"action":"light.turn_on","target":{"entity_id":"light.flur"}}]}`)
+	if d := defOf(t, a); len(d.Triggers) != 1 || d.Triggers[0].At != "08:00" || Status(a, gaps) != StatusPartial {
+		t.Errorf("definition %s gaps %v", a.Definition, codes(gaps))
+	}
+	a, gaps = tr(t, `{"alias":"x",`+trig+`,"conditions":[{"condition":"time","after":"07:00","bogus":true}],"actions":[{"action":"light.turn_on","target":{"entity_id":"light.flur"}}]}`)
+	if len(a.Definition) != 0 || !hasSeverity(gaps, SeverityLoosened) {
+		t.Errorf("condition: %s %v", a.Definition, codes(gaps))
+	}
+}
+
+// Round 2, item 3d: an unknown key, a non-object or an unknown item in an action list cuts the rest.
+func TestUnknownActionItemsCutTheRest(t *testing.T) {
+	for name, bad := range map[string]string{
+		"unknown key":  `{"action":"light.turn_on","target":{"entity_id":"light.flur"},"bogus":1}`,
+		"string item":  `"{{ is_state('light.flur','on') }}"`,
+		"unknown item": `{"frobnicate":true}`,
+		"delay option": `{"delay":5,"bogus":1}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, gaps := tr(t, `{"alias":"x",`+trig+`,"actions":[{"action":"light.turn_on","target":{"entity_id":"light.flur"}},`+bad+`,
+			  {"action":"light.turn_off","target":{"entity_id":"light.leselampe"}}]}`)
+			d := defOf(t, a)
+			if len(d.Actions) != 1 || !hasGap(gaps, CodeCutAfterGap, "actions[2]") {
+				t.Errorf("actions %s gaps %v", a.Definition, codes(gaps))
+			}
+		})
+	}
+	// continue_on_error stays harmless.
+	a, _ := tr(t, `{"alias":"x",`+trig+`,"actions":[{"action":"light.turn_on","target":{"entity_id":"light.flur"},"continue_on_error":true,"alias":"a"}]}`)
+	if len(a.Definition) == 0 {
+		t.Error("continue_on_error blocked the action")
+	}
+}

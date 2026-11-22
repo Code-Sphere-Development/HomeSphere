@@ -94,11 +94,21 @@ func (t *translator) action(raw any, path string, depth int) []automations.Node 
 	m := asMap(raw)
 	if m == nil {
 		t.gap(path, CodeUnsupportedAction, "not an object")
+		t.cut = true
 		return nil
 	}
 	if !enabled(m) {
 		t.note(path, CodeDisabledNode, "action is disabled in HA")
 		t.skipped = true
+		return nil
+	}
+	kind := has(m, "action", "service", "delay", "wait_for_trigger", "wait_template", "choose", "if", "condition",
+		"stop", "sequence", "scene", "repeat", "parallel", "event", "variables")
+	keys := map[string]map[string]bool{"action": actionKeys["service"], "service": actionKeys["service"], "scene": actionKeys["scene"],
+		"delay": actionKeys["delay"], "wait_for_trigger": actionKeys["wait"], "choose": actionKeys["choose"], "if": actionKeys["if"],
+		"stop": actionKeys["stop"], "sequence": actionKeys["seq"]}[kind]
+	if keys != nil && t.unknownKeys(m, keys, path) {
+		t.cut = true
 		return nil
 	}
 	switch has(m, "action", "service", "delay", "wait_for_trigger", "wait_template", "choose", "if", "condition",
@@ -137,6 +147,7 @@ func (t *translator) action(raw any, path string, depth int) []automations.Node 
 		return t.actions(asList(m["sequence"]), path+".sequence", depth)
 	case "":
 		t.gap(path, CodeUnsupportedAction, "unknown action")
+		t.cut = true
 	default:
 		t.gap(path, CodeUnsupportedAction, has(m, "repeat", "parallel", "event", "variables"))
 	}
@@ -188,13 +199,26 @@ func (t *translator) serviceCall(m map[string]any, svc, path string, depth int) 
 	if data == nil {
 		data = asMap(m["service_data"])
 	}
+	// Data the translation cannot read (legacy data_template, a templated or
+	// otherwise non-object data) would change what the command does: the
+	// command is left out.
+	for _, k := range []string{"data_template", "data", "service_data"} {
+		if v, present := m[k]; present && (k == "data_template" || asMap(v) == nil) {
+			t.gap(path+"."+k, CodeIgnoredData, k)
+			return nil
+		}
+	}
 	if domain == "notify" || (domain == "persistent_notification" && service == "create") {
 		return t.notify(svc, data, path)
 	}
 	var ids []string
 	if domain == "script" && service != "turn_on" && service != "turn_off" && service != "toggle" && service != "reload" {
-		// script.<name> runs the script <name>.
-		ids, service = []string{"script." + service}, "turn_on"
+		// script.<name> waits for the script to finish; a started script
+		// (turn_on) does not, so later actions would run earlier: left out,
+		// and the rest of the sequence is cut.
+		t.gap(path, CodeUnsupportedSvc, svc+": waits for the script to finish")
+		t.cut = true
+		return nil
 	} else {
 		ids = t.targetEntities(m, data, path)
 	}
@@ -356,7 +380,7 @@ func (t *translator) choose(m map[string]any, path string, depth int) []automati
 		}
 		d := depth + len(opts) // this option's if node
 		om := asMap(raw)
-		if om == nil || d+1 > automations.MaxDepth {
+		if om == nil || d+1 > automations.MaxDepth || t.unknownKeys(om, optionKeys, p) {
 			t.gap(p, CodeUnsupportedAction, "option cannot be translated")
 			failed = true
 			continue
