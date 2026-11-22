@@ -426,7 +426,27 @@
     "push_removed": "Abonnement entfernt.",
     "push_unknown_client": "Unbekanntes Endgerät",
     "push_contact_hint": "Für iPhone und Safari eine Kontakt-E-Mail hinterlegen (Einstellung „Kontakt für Push-Benachrichtigungen“, z. B. mailto:name@example.org). Ohne sie lehnt Apples Push-Dienst Nachrichten ab.",
-    "push_contact_link": "Einstellungen öffnen"
+    "push_contact_link": "Einstellungen öffnen",
+    "telegram": "Telegram",
+    "telegram_intro": "Erhalte Benachrichtigungen in einem privaten Telegram-Chat mit dem Bot dieses Smarthomes.",
+    "telegram_no_token": "Telegram ist noch nicht eingerichtet. Bitte eine Administratorin oder einen Administrator, den Bot einzurichten.",
+    "telegram_no_token_admin": "Telegram ist noch nicht eingerichtet: Hinterlege unten das Token des Bots (von @BotFather).",
+    "telegram_linked": "Mit Telegram verknüpft",
+    "telegram_since": "seit {when}",
+    "telegram_not_linked": "Nicht verknüpft",
+    "telegram_link": "Mit Telegram verknüpfen",
+    "telegram_new_code": "Neuen Code erzeugen",
+    "telegram_unlink": "Verknüpfung lösen",
+    "telegram_instruction_bot": "Sende {command} an {bot} (ein privater Chat mit dem Bot, der Code allein genügt auch).",
+    "telegram_instruction": "Sende {command} in einem privaten Chat an den Bot (der Code allein genügt auch).",
+    "telegram_expires": "Der Code ist noch {minutes} Min. gültig und nur einmal verwendbar.",
+    "telegram_open": "Bot in Telegram öffnen",
+    "telegram_not_configured": "Telegram ist nicht eingerichtet.",
+    "telegram_token": "Bot-Token",
+    "telegram_token_set": "Token hinterlegt (zum Ersetzen neues eingeben)",
+    "telegram_token_save": "Token speichern",
+    "telegram_token_remove": "Token entfernen",
+    "telegram_token_invalid": "Telegram hat das Token abgelehnt. Die Abfrage ist gestoppt, hinterlege ein gültiges Token."
   },
   "admin": {
     "table": {

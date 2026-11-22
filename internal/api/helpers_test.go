@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -31,6 +32,7 @@ import (
 	"smarthome/internal/identity"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/notify"
+	"smarthome/internal/notify/telegram"
 	"smarthome/internal/notify/webpush"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
@@ -65,6 +67,7 @@ type env struct {
 	// push is the Web Push service; pushSrv its fake push service (TLS on
 	// 127.0.0.1, let through by the test guard), answering pushStatus.
 	push       *webpush.Service
+	telegram   *telegram.Service
 	pushSrv    *httptest.Server
 	pushStatus atomic.Int32
 	grants     *policy.Store
@@ -220,7 +223,24 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deps := Deps{Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
+	// Telegram: a Bot API that knows no updates.
+	tgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/getUpdates") {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(50 * time.Millisecond):
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"username":"home_bot"}}`))
+	}))
+	t.Cleanup(tgSrv.Close)
+	e.telegram = telegram.New(telegram.Config{DB: db, Box: box, BaseURL: tgSrv.URL,
+		Wait: func(ctx context.Context, d time.Duration) error { return ctx.Err() }})
+	t.Cleanup(e.telegram.Close)
+	deps := Deps{Telegram: e.telegram, Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
 		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }}

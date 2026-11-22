@@ -25,6 +25,7 @@ import (
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/notify"
+	"smarthome/internal/notify/telegram"
 	"smarthome/internal/notify/webpush"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
@@ -155,6 +156,9 @@ type Deps struct {
 	// Push serves the Web Push subscription endpoints below /me and the
 	// VAPID public key (404 without it).
 	Push *webpush.Service
+	// Telegram serves the Telegram link endpoints below /me and the bot
+	// token endpoints below /admin (404 without it).
+	Telegram *telegram.Service
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
 	// Streams serves camera live video (GET /capabilities/{id}/stream;
@@ -289,6 +293,9 @@ func (s *server) apiRouter() http.Handler {
 			if s.deps.Push != nil {
 				s.pushRoutes(r)
 			}
+			if s.deps.Telegram != nil {
+				s.telegramRoutes(r)
+			}
 		})
 		// Devices, plugin UI and the WebSocket: sessions and tokens, every
 		// access decided by devices.Registry.
@@ -344,6 +351,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Post("/grants", s.adminCreateGrant)
 	r.Patch("/grants/{id}", s.adminPatchGrant)
 	r.Delete("/grants/{id}", s.adminDeleteGrant)
+	if s.deps.Telegram != nil {
+		s.telegramAdminRoutes(r)
+	}
 	r.Get("/tokens", s.listTokens)
 	r.Post("/tokens", s.createToken)
 	r.Delete("/tokens/{id}", s.deleteToken)
