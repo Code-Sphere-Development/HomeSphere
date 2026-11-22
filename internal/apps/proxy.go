@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,10 @@ const (
 	// cookies arrive. A cookie value cannot contain NUL, so it never
 	// matches a real session token and the redemption fails.
 	conflictSession = "\x00conflict"
+	// missingSession is passed to Redeem in port mode when no platform
+	// session cookie arrives: there the platform cookie always reaches the
+	// app port, so its absence means a foreign browser.
+	missingSession = "\x00missing"
 )
 
 // ProxyOptions tunes an app handler. Zero durations take the defaults:
@@ -38,6 +43,9 @@ type ProxyOptions struct {
 	// Audit, when set, records security events such as
 	// "auth.cookie_conflict".
 	Audit func(action string, r *http.Request)
+	// IsHTTPS reports whether the browser reached the app origin over
+	// HTTPS, e.g. via a trusted TLS-terminating proxy. nil means r.TLS != nil.
+	IsHTTPS func(r *http.Request) bool
 }
 
 func (o ProxyOptions) withDefaults() ProxyOptions {
@@ -49,6 +57,9 @@ func (o ProxyOptions) withDefaults() ProxyOptions {
 	}
 	if o.WSRecheck <= 0 {
 		o.WSRecheck = 30 * time.Second
+	}
+	if o.IsHTTPS == nil {
+		o.IsHTTPS = func(r *http.Request) bool { return r.TLS != nil }
 	}
 	return o
 }
@@ -95,6 +106,9 @@ func NewAppHandler(app App, auth *Auth, platformOrigin func(r *http.Request) str
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(up) // also sets Host to the upstream host
 			pr.SetXForwarded()
+			if h.https(pr.In) {
+				pr.Out.Header.Set("X-Forwarded-Proto", "https")
+			}
 			stripPlatformCookies(pr.Out.Header)
 		},
 		Transport:      newTransport(app, h.opts),
@@ -128,15 +142,19 @@ func newTransport(app App, opts ProxyOptions) *http.Transport {
 }
 
 func (h *appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch p := r.URL.Path; {
-	case p == enterPath:
-		h.enter(w, r)
+	if hasSmarthomeSegment(r) {
+		switch path.Clean(r.URL.Path) {
+		case enterPath:
+			h.enter(w, r)
+		case logoutPath:
+			h.logout(w, r)
+		default:
+			http.NotFound(w, r)
+		}
 		return
-	case p == logoutPath:
-		h.logout(w, r)
-		return
-	case p == smarthomePrefix || strings.HasPrefix(p, smarthomePrefix+"/"):
-		http.NotFound(w, r)
+	}
+	if !h.sameOriginOK(r) {
+		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 		return
 	}
 
@@ -165,7 +183,7 @@ func (h *appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	info := reqInfo{platform: h.platformOrigin(r), self: requestOrigin(r)}
+	info := reqInfo{platform: h.platformOrigin(r), self: h.origin(r)}
 	if h.proxy == nil {
 		writeUnreachable(w, r, info.platform)
 		return
@@ -179,10 +197,11 @@ func (h *appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // enter redeems a ticket, sets the app session cookie and redirects to the
-// local path next.
+// local path next. Only GET redeems: HEAD (link previews, prefetchers)
+// must not use up the ticket.
 func (h *appHandler) enter(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
@@ -194,10 +213,14 @@ func (h *appHandler) enter(w http.ResponseWriter, r *http.Request) {
 		presented = sc[0].Value
 	case len(sc) > 1:
 		presented = conflictSession
+	case h.app.Port != 0:
+		presented = missingSession
 	}
 	sess, ok := h.auth.Redeem(h.app.ID, q.Get("ticket"), presented)
 	if !ok {
-		h.toPlatform(w, r, next)
+		// An error page instead of a redirect: a ticket that cannot be
+		// redeemed must not bounce between platform and app forever.
+		writeInvalidLink(w, r, h.platformOrigin(r), h.platformOrigin(r)+"/apps/"+url.PathEscape(h.app.Slug))
 		return
 	}
 	for _, old := range r.CookiesNamed(h.cookieName) {
@@ -205,7 +228,7 @@ func (h *appHandler) enter(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: h.cookieName, Value: sess, Path: "/",
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: requestHTTPS(r),
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: h.https(r),
 	})
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -235,7 +258,7 @@ func (h *appHandler) toPlatform(w http.ResponseWriter, r *http.Request, next str
 func (h *appHandler) clearCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: h.cookieName, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: requestHTTPS(r),
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: h.https(r),
 	})
 }
 
@@ -254,20 +277,54 @@ func safeNext(next string) string {
 	return next
 }
 
-// requestHTTPS reports whether the request reached this origin over TLS.
-func requestHTTPS(r *http.Request) bool { return r.TLS != nil }
+// https reports whether the browser reached this origin over HTTPS.
+func (h *appHandler) https(r *http.Request) bool { return h.opts.IsHTTPS(r) }
 
-// requestOrigin is the origin the browser used for this request.
-func requestOrigin(r *http.Request) string {
-	if requestHTTPS(r) {
+// origin is the origin the browser used for this request.
+func (h *appHandler) origin(r *http.Request) string {
+	if h.https(r) {
 		return "https://" + r.Host
 	}
 	return "http://" + r.Host
 }
 
+// sameOriginOK guards against cross-site request forgery from other app
+// origins and the platform, which are same-site with this one, so the Lax
+// app cookie travels along. Unsafe methods and upgrades (WebSocket) that
+// carry an Origin must come from this very origin. Requests without Origin
+// (non-browser clients) pass.
+func (h *appHandler) sameOriginOK(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		if r.Header.Get("Upgrade") == "" {
+			return true
+		}
+	}
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 {
+		return true
+	}
+	return len(origins) == 1 && strings.EqualFold(origins[0], h.origin(r))
+}
+
+// hasSmarthomeSegment reports whether the cleaned or the raw path contains
+// a "__smarthome" segment. Such requests belong to the core and are never
+// proxied, however the path is spelled ("//__smarthome/x", "/./__smarthome").
+func hasSmarthomeSegment(r *http.Request) bool {
+	for _, p := range []string{path.Clean(r.URL.Path), r.URL.EscapedPath()} {
+		for _, seg := range strings.Split(p, "/") {
+			if seg == smarthomePrefix[1:] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // stripPlatformCookies rebuilds the Cookie header without any cookie whose
-// name starts with "sh_". The other cookies keep their text; the header is
-// dropped when none remain.
+// name starts with "sh_", including nameless ones ("=sh_x=1", "sh_x")
+// whose text starts with it. The other cookies keep their text; the header
+// is dropped when none remain.
 func stripPlatformCookies(h http.Header) {
 	var kept []string
 	for _, line := range h.Values("Cookie") {
@@ -276,7 +333,7 @@ func stripPlatformCookies(h http.Header) {
 			if part == "" {
 				continue
 			}
-			name, _, _ := strings.Cut(part, "=")
+			name, _, _ := strings.Cut(strings.TrimLeft(part, "= \t"), "=")
 			if strings.HasPrefix(strings.TrimSpace(name), platformCookiePrefix) {
 				continue
 			}
@@ -290,15 +347,21 @@ func stripPlatformCookies(h http.Header) {
 	h.Set("Cookie", strings.Join(kept, "; "))
 }
 
-// isPlatformSetCookie reports whether a Set-Cookie value names a cookie
-// starting with "sh_". A value without "=" is a nameless cookie whose
-// value browsers send like a name, so it is judged by that text.
-func isPlatformSetCookie(v string) bool {
+// droppedSetCookie reports whether a Set-Cookie value must not reach the
+// browser: its name starts with "sh_", or it has no name at all. Browsers
+// send a nameless cookie back as its bare value, so "=sh_session=x" would
+// arrive as "sh_session=x".
+func droppedSetCookie(v string) bool {
 	pair, _, _ := strings.Cut(v, ";")
-	name, _, _ := strings.Cut(pair, "=")
-	return strings.HasPrefix(strings.TrimSpace(name), platformCookiePrefix)
+	name, _, hasEq := strings.Cut(pair, "=")
+	name = strings.TrimSpace(name)
+	return !hasEq || name == "" || strings.HasPrefix(name, platformCookiePrefix)
 }
 
+// modifyResponse rewrites the final upstream response. 1xx informational
+// responses (e.g. 103 Early Hints) are forwarded by ReverseProxy without
+// passing through here; that is acceptable because browsers ignore
+// Set-Cookie and framing headers on them.
 func (h *appHandler) modifyResponse(resp *http.Response) error {
 	info, _ := resp.Request.Context().Value(reqInfoKey{}).(reqInfo)
 	hdr := resp.Header
@@ -306,7 +369,7 @@ func (h *appHandler) modifyResponse(resp *http.Response) error {
 	if sc := hdr.Values("Set-Cookie"); len(sc) > 0 {
 		var kept []string
 		for _, v := range sc {
-			if !isPlatformSetCookie(v) {
+			if !droppedSetCookie(v) {
 				kept = append(kept, v)
 			}
 		}
@@ -317,6 +380,10 @@ func (h *appHandler) modifyResponse(resp *http.Response) error {
 	}
 
 	hdr.Del("X-Frame-Options")
+	// HSTS would pin the whole platform host to HTTPS, Clear-Site-Data
+	// would wipe the platform's cookies: neither is the app's to decide.
+	hdr.Del("Strict-Transport-Security")
+	hdr.Del("Clear-Site-Data")
 	ancestor := frameAncestor(info.platform)
 	if csp := hdr.Values("Content-Security-Policy"); len(csp) > 0 {
 		hdr.Del("Content-Security-Policy")
