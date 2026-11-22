@@ -109,3 +109,18 @@ test('subscriptions are counted; device_changed and reconnects notify listeners'
   expect(reconnected).toHaveBeenCalledTimes(1);
   expect(JSON.parse(FakeSocket.instances[1].sent[0]).capability_ids).toEqual(['x']);
 });
+
+test('notification messages reach their listeners', () => {
+  const { c } = setup();
+  const got: unknown[] = [];
+  const off = c.onNotification((m) => got.push(m));
+  c.connect();
+  const s = FakeSocket.instances[0];
+  s.open();
+  s.recv({ type: 'notification', notification: { id: 'n1' }, unread: 2 });
+  s.recv({ type: 'notification', unread: 0 });
+  expect(got).toEqual([{ type: 'notification', notification: { id: 'n1' }, unread: 2 }, { type: 'notification', unread: 0 }]);
+  off();
+  s.recv({ type: 'notification', unread: 5 });
+  expect(got).toHaveLength(2);
+});

@@ -16,6 +16,7 @@ import (
 	"smarthome/internal/events"
 	"smarthome/internal/health"
 	"smarthome/internal/identity"
+	"smarthome/internal/notify"
 	"smarthome/internal/policy"
 )
 
@@ -154,6 +155,19 @@ type wsDeviceEvent struct {
 	At           time.Time `json:"at"`
 }
 
+// encodeNotification is the "notification" message: the added or updated
+// center entry, or (no entry) a read/acknowledge change after which the
+// client reloads; unread is the user's unread count. (A lost event is
+// covered by resync: its access_changed makes the client reload the
+// center, too.)
+func encodeNotification(ne notify.Event) []byte {
+	return encode(struct {
+		Type         string        `json:"type"`
+		Notification *notify.Entry `json:"notification,omitempty"`
+		Unread       int           `json:"unread"`
+	}{"notification", ne.Entry, ne.Unread})
+}
+
 func encode(v any) []byte {
 	b, _ := json.Marshal(v)
 	return b
@@ -266,7 +280,8 @@ func (c *wsConn) run() {
 	ioCtx, ioStop := context.WithCancel(context.Background())
 	defer ioStop()
 	sub := c.s.deps.Bus.SubscribeWithStats(c.s.wsBuffer,
-		events.KindState, events.KindDeviceEvent, events.KindPolicyChanged, events.KindDeviceChanged, events.KindHealth)
+		events.KindState, events.KindDeviceEvent, events.KindPolicyChanged, events.KindDeviceChanged, events.KindHealth,
+		events.KindNotification)
 	defer sub.Cancel()
 
 	var wg sync.WaitGroup
@@ -681,6 +696,14 @@ func (c *wsConn) handleEvent(ev events.Event) {
 			}
 		}
 		c.scheduleReeval()
+	case events.KindNotification:
+		// Personal: only the connections of the recipient (a session, never
+		// an API token) get it.
+		ne, ok := ev.Payload.(notify.Event)
+		if !ok || c.actor.Kind != policy.ActorUser || c.cookie == "" || ne.UserID != c.actor.UserID {
+			return
+		}
+		c.sendControl(encodeNotification(ne))
 	case events.KindHealth:
 		// A problem opened or was resolved: the summary as this actor sees
 		// it is sent after wsHealthDebounce if it changed.

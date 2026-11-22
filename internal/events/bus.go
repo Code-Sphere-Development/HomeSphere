@@ -23,6 +23,9 @@ const (
 	// KindCommand carries devices.CommandEvent: a command was sent
 	// successfully (who sent it, to which capabilities).
 	KindCommand = "command"
+	// KindNotification carries notify.Event: an entry of a user's
+	// notification center was added or changed (delivered to that user only).
+	KindNotification = "notification"
 )
 
 // Event is a single message on the bus.

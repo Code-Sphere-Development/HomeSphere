@@ -7,6 +7,7 @@
   import TotpSettings from '$lib/components/settings/TotpSettings.svelte';
   import ClientSettings from '$lib/components/settings/ClientSettings.svelte';
   import NavigationSettings from '$lib/components/settings/NavigationSettings.svelte';
+  import NotifySettings from '$lib/components/settings/NotifySettings.svelte';
 </script>
 
 <svelte:head><title>{t('nav.settings')}</title></svelte:head>
@@ -21,6 +22,10 @@
   <section class="card" aria-labelledby="s-nav">
     <h2 id="s-nav">{t('settings.navigation')}</h2>
     <NavigationSettings />
+  </section>
+  <section class="card" aria-labelledby="s-notify">
+    <h2 id="s-notify">{t('settings.notify')}</h2>
+    <NotifySettings />
   </section>
   <section class="card" aria-labelledby="s-clients">
     <h2 id="s-clients">{t('settings.clients')}</h2>

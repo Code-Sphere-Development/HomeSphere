@@ -27,6 +27,7 @@ import (
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/mqtt"
+	"smarthome/internal/notify"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
@@ -56,6 +57,7 @@ type env struct {
 	rateClock *fakeClock
 
 	bus     *events.Bus
+	notify  *notify.Notifier
 	grants  *policy.Store
 	engine  *policy.Engine
 	devices *devices.Registry
@@ -194,7 +196,8 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	e.helpers = helpers.New(db, reg, bus)
 	autos := automations.New(db, automations.NewRegistryRefs(reg, e.helpers))
 	reg.OnDeviceMerged(autos.HandleDeviceMerged)
-	deps := Deps{Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
+	e.notify = notify.New(notify.Config{DB: db, Users: ids, Access: reg, Bus: bus})
+	deps := Deps{Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
 		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }}
