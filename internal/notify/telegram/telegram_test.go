@@ -36,6 +36,7 @@ type fakeAPI struct {
 	pollCalls   int
 	sendStatus  func(n int) (int, map[string]any) // nth sendMessage (1-based)
 	badTokenAll bool
+	onPoll      func() // called during getUpdates (after reading the queue)
 }
 
 func newFakeAPI(t *testing.T) *fakeAPI {
@@ -68,13 +69,22 @@ func (f *fakeAPI) handle(w http.ResponseWriter, r *http.Request) {
 		status := f.pollStatus
 		off, _ := body["offset"].(float64)
 		f.offsets = append(f.offsets, int64(off))
+		// Like the Bot API: at most limit updates (default 100).
+		limit := 100
+		if l, ok := body["limit"].(float64); ok && l >= 1 && l < 100 {
+			limit = int(l)
+		}
 		var out []map[string]any
 		for _, u := range f.queue {
-			if int64(u["update_id"].(int)) >= int64(off) {
+			if int64(u["update_id"].(int)) >= int64(off) && len(out) < limit {
 				out = append(out, u)
 			}
 		}
+		hook := f.onPoll
 		f.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
 		if status != http.StatusOK {
 			reply(w, status, map[string]any{"ok": false, "error_code": status, "description": "boom"})
 			return
@@ -584,4 +594,77 @@ func TestTelegramSetTokenValidatesAndClears(t *testing.T) {
 		t.Fatalf("deliver without token: %v", err)
 	}
 	_ = io.Discard
+}
+
+// N4: many long messages do not stall polling: a batch is limited to
+// pollLimit updates, whose response stays readable, so the offset advances.
+func TestTelegramPollLimitKeepsAdvancing(t *testing.T) {
+	e := newEnv(t)
+	huge := strings.Repeat("\U0001F600", 4096) // 4096 emoji: 16 KB each, 100 of them exceed maxResponse
+	for i := 1; i <= 100; i++ {
+		e.api.push(i, int64(1000+i), "private", huge)
+	}
+	if err := e.SetToken(context.Background(), testToken); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "offset past all updates", func() bool {
+		var o int64
+		_ = e.db.QueryRow(`SELECT update_offset FROM telegram_config`).Scan(&o)
+		return o == 101
+	})
+	e.api.mu.Lock()
+	defer e.api.mu.Unlock()
+	if len(e.api.offsets) < 100/pollLimit {
+		t.Fatalf("%d polls for 100 updates", len(e.api.offsets))
+	}
+}
+
+// The persisted offset is written compare-and-set: a reset by a new token
+// in between is not overwritten with the old bot's offset.
+func TestTelegramOffsetCompareAndSet(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := e.SetToken(ctx, testToken); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "bot username", func() bool { return e.Status().BotUsername == "home_bot" })
+	e.Close()
+	if _, err := e.db.Exec(`UPDATE telegram_config SET update_offset = 0`); err != nil {
+		t.Fatal(err)
+	}
+	e.api.push(5, 1, "private", "hello")
+	// The offset was 3 when this poll read it; meanwhile it was reset.
+	if _, err := e.db.Exec(`UPDATE telegram_config SET update_offset = 3`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	e.api.mu.Lock()
+	e.api.onPoll = func() {
+		_, _ = e.db.Exec(`UPDATE telegram_config SET update_offset = 0`)
+		close(done)
+	}
+	e.api.mu.Unlock()
+	if n, err := e.pollOnce(ctx, testToken); err != nil || n != 1 {
+		t.Fatalf("poll: %d %v", n, err)
+	}
+	<-done
+	var o int64
+	_ = e.db.QueryRow(`SELECT update_offset FROM telegram_config`).Scan(&o)
+	if o != 0 {
+		t.Fatalf("offset %d overwrote the reset", o)
+	}
+}
+
+// No link code is issued while the Bot API rejects the token.
+func TestTelegramNoCodeWhileTokenInvalid(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.api.badTokenAll = true
+	if err := e.SetToken(ctx, testToken); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "token invalid", func() bool { return e.Status().TokenInvalid })
+	if _, _, err := e.CreateLinkCode(ctx, "anna"); err != ErrTokenInvalid {
+		t.Fatalf("code with a rejected token: %v", err)
+	}
 }

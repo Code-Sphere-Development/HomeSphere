@@ -389,7 +389,11 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"ip": ClientIP(ctx), "client_id": a.session.ClientID}, audit.ResultOK))
 		// The device's push subscriptions would deliver this user's
 		// notifications to the next person on it.
-		s.dropPush(r, a.session.ClientID)
+		if err := s.dropPush(r, a.session.ClientID); err != nil {
+			// The sign-out itself succeeded; delivery skips revoked
+			// clients, so this is a leftover row, not a leak.
+			slog.Error("api: delete push subscriptions of signed-out client", "client", a.session.ClientID, "err", err)
+		}
 	}
 	clearSessionCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -17,9 +18,10 @@ import (
 // pushRoutes registers the endpoints below /me (sessions only).
 func (s *server) pushRoutes(r chi.Router) {
 	r.Get("/me/push-subscriptions", s.listMyPushSubscriptions)
-	r.With(s.rateLimit).Post("/me/push-subscriptions", s.createMyPushSubscription)
+	// A bucket per user: these are no sign-in attempts.
+	r.With(s.rateLimitUser("push")).Post("/me/push-subscriptions", s.createMyPushSubscription)
 	r.Delete("/me/push-subscriptions/{id}", s.deleteMyPushSubscription)
-	r.With(s.rateLimit).Post("/me/push-subscriptions/{id}/test", s.testMyPushSubscription)
+	r.With(s.rateLimitUser("push")).Post("/me/push-subscriptions/{id}/test", s.testMyPushSubscription)
 }
 
 // pushView is a subscription as the API shows it. The endpoint is the
@@ -82,7 +84,7 @@ func (s *server) createMyPushSubscription(w http.ResponseWriter, r *http.Request
 	case errors.Is(err, webpush.ErrConflict):
 		writeError(w, http.StatusConflict, CodeConflict, "push endpoint already registered")
 	case errors.Is(err, webpush.ErrLimit):
-		writeError(w, http.StatusConflict, CodeConflict, "too many push subscriptions")
+		writeError(w, http.StatusConflict, CodePushLimit, "too many push subscriptions")
 	case err != nil:
 		internalError(w, r, err)
 	default:
@@ -122,13 +124,26 @@ func (s *server) testMyPushSubscription(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// dropPushTimeout bounds one attempt to delete a client's subscriptions.
+const dropPushTimeout = 5 * time.Second
+
 // dropPush removes the push subscriptions of a client that signed out or
-// was revoked (best effort: the sign-out itself has succeeded).
-func (s *server) dropPush(r *http.Request, clientID string) {
+// was revoked. It is not cancelled with the request (the client may hang
+// up after its sign-out) and retries once; the error is the caller's to
+// report (delivery skips revoked clients in any case).
+func (s *server) dropPush(r *http.Request, clientID string) error {
 	if s.deps.Push == nil || clientID == "" {
-		return
+		return nil
 	}
-	if _, err := s.deps.Push.DeleteForClient(r.Context(), clientID); err != nil {
-		slog.Warn("api: delete push subscriptions of client", "err", err)
+	base := context.WithoutCancel(r.Context())
+	var err error
+	for range 2 {
+		ctx, cancel := context.WithTimeout(base, dropPushTimeout)
+		_, err = s.deps.Push.DeleteForClient(ctx, clientID)
+		cancel()
+		if err == nil {
+			return nil
+		}
 	}
+	return err
 }

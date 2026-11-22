@@ -218,3 +218,89 @@ func TestVAPIDKeyReportsContact(t *testing.T) {
 		t.Fatalf("%s", r.raw)
 	}
 }
+
+// exhaustPush posts to the push route until it answers 429.
+func exhaustPush(t *testing.T, b *browser) {
+	t.Helper()
+	for i := 0; i < DefaultLoginRatePerMinute+5; i++ {
+		if b.do("POST", pushPath, pushBody("http://x.example/")).status == http.StatusTooManyRequests {
+			return
+		}
+	}
+	t.Fatal("push route is not rate limited")
+}
+
+// N1: the push routes have a bucket per user: using it up leaves the
+// sign-in budget of the address alone, another user behind the same
+// address is not starved, and the rejection is audited as
+// notify.rate_limited.
+func TestPushRateBucketPerUser(t *testing.T) {
+	e := newEnv(t)
+	anna, _ := e.signedIn("anna", false)
+	bob, _ := e.signedIn("bob", false)
+	exhaustPush(t, anna)
+	if r := anna.do("POST", pushPath+"/unknown/test", nil); r.status != http.StatusTooManyRequests {
+		t.Fatalf("test route shares the push bucket: %d", r.status)
+	}
+	if r := e.browser().do("POST", "/api/v1/auth/login", map[string]string{"username": "anna", "password": pw}); r.status != http.StatusOK {
+		t.Fatalf("login after the push bucket was used up: %d %s", r.status, r.raw)
+	}
+	if r := bob.do("POST", pushPath, pushBody(e.pushSrv.URL+"/push/bob")); r.status != http.StatusCreated {
+		t.Fatalf("bob starved by anna: %d %s", r.status, r.raw)
+	}
+	found := false
+	for _, a := range e.auditEntries() {
+		if a.Action == "auth.rate_limited" {
+			t.Fatalf("push rejection audited as sign-in: %+v", a)
+		}
+		found = found || a.Action == "notify.rate_limited"
+	}
+	if !found {
+		t.Fatal("rejection not audited as notify.rate_limited")
+	}
+}
+
+// N2: revoking a client whose push subscriptions cannot be deleted answers
+// 500 (the revocation itself stands); a sign-out still succeeds.
+func TestDropPushFailureReported(t *testing.T) {
+	e := newEnv(t)
+	laptop, _ := e.signedIn("anna", false)
+	phone := e.browser()
+	phone.login("anna", pw)
+	cl := laptop.do("GET", "/api/v1/me/clients", nil).body["clients"].([]any)
+	phoneID := ""
+	for _, c := range cl {
+		if m := c.(map[string]any); m["current"] != true {
+			phoneID = m["id"].(string)
+		}
+	}
+	if _, err := e.db.Exec(`ALTER TABLE push_subscriptions RENAME TO push_subscriptions_gone`); err != nil {
+		t.Fatal(err)
+	}
+	if r := laptop.do("DELETE", "/api/v1/me/clients/"+phoneID, nil); r.status != http.StatusInternalServerError {
+		t.Fatalf("revoke with undeletable subscriptions: %d %s", r.status, r.raw)
+	}
+	if r := phone.do("GET", "/api/v1/me", nil); r.status != http.StatusUnauthorized {
+		t.Fatalf("client not revoked: %d", r.status)
+	}
+	if r := laptop.do("POST", "/api/v1/auth/logout", nil); r.status != http.StatusNoContent {
+		t.Fatalf("logout: %d", r.status)
+	}
+}
+
+// ErrLimit has its own code, so the client retries only on a conflict.
+func TestPushLimitHasOwnCode(t *testing.T) {
+	e := newEnv(t)
+	anna, annaID := e.signedIn("anna", false)
+	for i := 0; i < 25; i++ {
+		if _, err := e.db.Exec(`INSERT INTO push_subscriptions(id, user_id, client_id, endpoint, p256dh, auth, created_at)
+			SELECT 'x' || ?, ?, id, 'https://p.example/' || ?, 'k', 'a', '2026-01-01T00:00:00Z' FROM clients WHERE user_id = ? LIMIT 1`,
+			i, annaID, i, annaID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := anna.do("POST", pushPath, pushBody(e.pushSrv.URL+"/push/anna"))
+	if code, _ := r.body["error"].(map[string]any)["code"].(string); r.status != http.StatusConflict || code != CodePushLimit {
+		t.Fatalf("limit: %d %s", r.status, r.raw)
+	}
+}

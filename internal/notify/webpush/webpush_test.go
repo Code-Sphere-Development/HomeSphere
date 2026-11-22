@@ -7,12 +7,14 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -583,5 +585,83 @@ func TestPayloadFitsAndTruncates(t *testing.T) {
 	b, err := encodePayload(notify.Delivered{ID: "i", Level: "info", Title: long, Body: long, Key: long})
 	if err != nil || len(b) > MaxPayload {
 		t.Fatalf("payload %d bytes: %v", len(b), err)
+	}
+}
+
+// N3: every failure other than "gone" notes last_error_at; a subscription
+// failing for more than 30 days since its last accepted push is pruned on a
+// delivery, an idle one (no errors) never.
+func TestPruneLongFailingSubscriptions(t *testing.T) {
+	e := newSvc(t)
+	ctx := context.Background()
+	e.ps.setStatus(http.StatusInternalServerError)
+	s := e.sub(t, "anna", "/err")
+	_ = e.Deliver(ctx, "anna", notify.Delivered{ID: "n", Level: notify.LevelInfo, Title: "T"})
+	var lastErr sql.NullString
+	if err := e.db.QueryRow(`SELECT last_error_at FROM push_subscriptions WHERE id = ?`, s.ID).Scan(&lastErr); err != nil || !lastErr.Valid {
+		t.Fatalf("last_error_at not set: %v %v", lastErr, err)
+	}
+
+	now := time.Now()
+	ago := func(d time.Duration) any { return store.FormatTime(now.Add(-d)) }
+	day := 24 * time.Hour
+	set := func(id string, created, ok, failed any) {
+		t.Helper()
+		if _, err := e.db.Exec(`UPDATE push_subscriptions SET created_at = ?, last_ok_at = ?, last_error_at = ? WHERE id = ?`,
+			created, ok, failed, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idle := e.sub(t, "anna", "/idle")
+	set(idle.ID, ago(90*day), nil, nil)
+	idleOK := e.sub(t, "anna", "/idle-ok")
+	set(idleOK.ID, ago(90*day), ago(60*day), nil)
+	failing := e.sub(t, "anna", "/failing")
+	set(failing.ID, ago(90*day), ago(40*day), ago(day))
+	failingNew := e.sub(t, "anna", "/failing-new")
+	set(failingNew.ID, ago(40*day), nil, ago(day))
+	recent := e.sub(t, "anna", "/recent")
+	set(recent.ID, ago(90*day), ago(10*day), ago(day))
+	recovered := e.sub(t, "anna", "/recovered")
+	set(recovered.ID, ago(90*day), ago(31*day), ago(40*day))
+	set(s.ID, ago(day), nil, ago(time.Hour))
+
+	e.lastPrune = time.Time{}
+	if err := e.Deliver(ctx, "nobody", notify.Delivered{ID: "n", Level: notify.LevelInfo, Title: "T"}); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := e.List(ctx, "anna")
+	var left []string
+	for _, sub := range l {
+		left = append(left, sub.ID)
+	}
+	slices.Sort(left)
+	want := []string{idle.ID, idleOK.ID, recent.ID, recovered.ID, s.ID}
+	slices.Sort(want)
+	if !slices.Equal(left, want) {
+		t.Fatalf("left %v, want %v (failing %s, failing-new %s pruned)", left, want, failing.ID, failingNew.ID)
+	}
+}
+
+// N2: a delivery never reaches a revoked client, even if its
+// subscriptions are still stored.
+func TestDeliverSkipsRevokedClients(t *testing.T) {
+	e := newSvc(t)
+	ctx := context.Background()
+	e.sub(t, "anna", "/a")
+	if _, err := e.db.Exec(`UPDATE clients SET revoked = 1 WHERE id = 'c-anna'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Deliver(ctx, "anna", notify.Delivered{ID: "n", Level: notify.LevelInfo, Title: "T"}); err != nil {
+		t.Fatal(err)
+	}
+	e.ps.mu.Lock()
+	hits := e.ps.hits
+	e.ps.mu.Unlock()
+	if hits != 0 {
+		t.Fatalf("pushed to a revoked client (%d)", hits)
+	}
+	if l, _ := e.List(ctx, "anna"); len(l) != 1 {
+		t.Fatal("the settings list still shows the stored subscription")
 	}
 }

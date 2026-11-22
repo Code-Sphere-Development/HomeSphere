@@ -58,6 +58,16 @@ test('a second 409 is an error and leaves no browser subscription behind', async
   expect(created.every((s) => s.unsubscribe.mock.calls.length > 0)).toBe(true);
 });
 
+test('the subscription limit (409 push_limit) is not retried', async () => {
+  api.request.mockImplementation(async (method: string, path: string) => {
+    if (path === '/push/vapid-public-key') return { public_key: key, contact_configured: true };
+    if (method === 'POST') throw new ApiError('push_limit', 409);
+    return {};
+  });
+  await expect(subscribePush()).rejects.toBeInstanceOf(ApiError);
+  expect(created.length).toBe(1);
+});
+
 test('other errors are not retried', async () => {
   api.request.mockImplementation(async (_m: string, path: string) => {
     if (path === '/push/vapid-public-key') return { public_key: key, contact_configured: true };

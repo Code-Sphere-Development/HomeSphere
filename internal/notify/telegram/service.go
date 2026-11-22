@@ -68,6 +68,9 @@ var (
 	ErrNotConfigured = errors.New("telegram: no bot token configured")
 	// ErrInvalidToken: the token is not shaped like a bot token.
 	ErrInvalidToken = errors.New("telegram: invalid bot token")
+	// ErrTokenInvalid: the Bot API rejected the configured token; no chat
+	// can be linked until a valid one is set.
+	ErrTokenInvalid = errors.New("telegram: bot token rejected by the Bot API")
 )
 
 // tokenRe is the shape of a bot token: <bot id>:<secret>.
@@ -323,10 +326,15 @@ func newCode() (string, error) {
 }
 
 // CreateLinkCode issues the user's one-time code (a previous one stops
-// working). ErrNotConfigured without a token.
+// working). ErrNotConfigured without a token, ErrTokenInvalid while the
+// Bot API rejects it (nobody would read the code).
 func (s *Service) CreateLinkCode(ctx context.Context, userID string) (code string, expires time.Time, err error) {
-	if s.currentToken() == "" {
+	st := s.Status()
+	if !st.Configured {
 		return "", time.Time{}, ErrNotConfigured
+	}
+	if st.TokenInvalid {
+		return "", time.Time{}, ErrTokenInvalid
 	}
 	if code, err = newCode(); err != nil {
 		return "", time.Time{}, err

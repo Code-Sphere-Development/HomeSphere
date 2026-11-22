@@ -159,11 +159,17 @@ func (s *server) revokeClient(w http.ResponseWriter, r *http.Request, a *authInf
 		clientError(w, r, err)
 		return
 	}
-	s.dropPush(r, clientID)
+	dropErr := s.dropPush(r, clientID)
 	s.record(ctx, securityEntry(a.auditActor(), "client.revoke", "client", c.ID, c.Name,
 		map[string]any{"user_id": userID, "ip": ClientIP(ctx)}, audit.ResultOK))
 	if clientID == currentClientID(a) {
 		clearSessionCookie(w, r)
+	}
+	if dropErr != nil {
+		// Revoked, but its push subscriptions are left: the caller learns
+		// it and may retry (delivery skips revoked clients meanwhile).
+		internalError(w, r, dropErr)
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
