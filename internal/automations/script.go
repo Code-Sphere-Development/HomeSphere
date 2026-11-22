@@ -159,7 +159,23 @@ type builtins struct {
 	str       goja.Callable
 	date      goja.Value
 	encode    goja.Callable
-	out       *strings.Builder
+	// out is the text of the conversion in progress (nil when none runs);
+	// nested records a ctx call or conversion attempted during it.
+	out    *strings.Builder
+	nested bool
+}
+
+// errNestedConversion: script code run by a conversion (a Proxy trap) must
+// not call ctx or start another conversion.
+var errNestedConversion = errors.New("nested call during value conversion")
+
+// rejectNested throws in the VM when a conversion is in progress, and makes
+// that conversion fail even if the script catches the error.
+func (b *builtins) rejectNested(vm *goja.Runtime) {
+	if b.out != nil {
+		b.nested = true
+		panic(vm.NewTypeError(errNestedConversion.Error()))
+	}
 }
 
 // Limits of a script value handed to the engine (arguments, return value).
@@ -247,15 +263,27 @@ const encodeSrc = `(function(keys, gopd, isArray, create, TypeError, stringify, 
 })`
 
 // encodeValue is the JSON text of a script value, bounded (see encodeSrc).
+// Each conversion writes to its own builder; it is not re-entrant: a ctx
+// call or conversion from script code it runs (Proxy traps) is rejected and
+// the conversion fails.
 func (b *builtins) encodeValue(v goja.Value) (string, error) {
-	b.out.Reset()
+	if b.out != nil {
+		b.nested = true
+		return "", errNestedConversion
+	}
+	out := &strings.Builder{}
+	b.out, b.nested = out, false
+	defer func() { b.out = nil }()
 	if _, err := b.encode(goja.Undefined(), v); err != nil {
 		return "", err
 	}
-	return b.out.String(), nil
+	if b.nested {
+		return "", errNestedConversion
+	}
+	return out.String(), nil
 }
 
-func compileEncoder(vm *goja.Runtime, out *strings.Builder) (goja.Callable, error) {
+func compileEncoder(vm *goja.Runtime, b *builtins) (goja.Callable, error) {
 	v, err := vm.RunString(encodeSrc)
 	if err != nil {
 		return nil, err
@@ -267,6 +295,10 @@ func compileEncoder(vm *goja.Runtime, out *strings.Builder) (goja.Callable, erro
 	o := vm.Get("Object").ToObject(vm)
 	arr := vm.Get("Array").ToObject(vm)
 	emit := vm.ToValue(func(c goja.FunctionCall) goja.Value {
+		out := b.out
+		if out == nil {
+			panic(vm.NewTypeError("no value conversion in progress"))
+		}
 		s := c.Argument(0).String()
 		if out.Len()+len(s) > 2*maxValueJSON {
 			panic(vm.NewTypeError("value too large"))
@@ -294,12 +326,13 @@ func captureBuiltins(vm *goja.Runtime) (*builtins, error) {
 	if !ok1 || !ok2 {
 		return nil, errors.New("runtime lacks JSON or String")
 	}
-	out := &strings.Builder{}
-	enc, err := compileEncoder(vm, out)
+	b := &builtins{json: j, stringify: sf, str: st, date: vm.Get("Date")}
+	enc, err := compileEncoder(vm, b)
 	if err != nil {
 		return nil, err
 	}
-	return &builtins{json: j, stringify: sf, str: st, date: vm.Get("Date"), encode: enc, out: out}, nil
+	b.encode = enc
+	return b, nil
 }
 
 const maxErrText = 1024
@@ -489,6 +522,7 @@ func bindScriptAPI(vm *goja.Runtime, b *budget, g *builtins, obj *goja.Object, a
 	}
 	host := func(counts bool, parse func(c goja.FunctionCall) func() (any, error)) func(goja.FunctionCall) goja.Value {
 		return func(c goja.FunctionCall) goja.Value {
+			g.rejectNested(vm)
 			if counts {
 				if actions++; actions > MaxScriptActions {
 					// Not catchable by the script: interrupt, then unwind.
@@ -553,6 +587,8 @@ func bindScriptAPI(vm *goja.Runtime, b *budget, g *builtins, obj *goja.Object, a
 			reason := "not plain data"
 			if ex, isEx := err.(*goja.Exception); isEx {
 				reason = g.text(ex.Value())
+			} else if err == errNestedConversion {
+				reason = err.Error()
 			}
 			typeErr("argument %d must be an object of plain data (%s)", i+1, reason)
 		}
@@ -587,6 +623,7 @@ func bindScriptAPI(vm *goja.Runtime, b *budget, g *builtins, obj *goja.Object, a
 			return func() (any, error) { return api.Notify(m) }
 		})),
 		set("log", func(c goja.FunctionCall) goja.Value {
+			g.rejectNested(vm)
 			parts := make([]string, len(c.Arguments))
 			for i := range c.Arguments {
 				a := c.Argument(i)
