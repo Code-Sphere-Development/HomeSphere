@@ -458,3 +458,47 @@ func TestDeviceHealthSkippedWithoutView(t *testing.T) {
 		t.Fatalf("trigger %s", tr[0].Trigger)
 	}
 }
+
+// E2 follow-up: after a role change (or lost events) cleared the owner
+// cache, a platform health occurrence of an administrator's rule is decided
+// in the background and runs; it is neither lost nor refused.
+func TestPlatformHealthAfterCacheClearRuns(t *testing.T) {
+	f := newEngineFixture(t)
+	a := f.rule(t, RunQueued, false, `{"type":"health","kind":"mass_outage","plugin_id":"sim"}`, ``, `{"type":"stop"}`)
+	for i := range 2 {
+		if i == 0 {
+			f.bus.Publish(events.Event{Kind: events.KindPolicyChanged, Payload: "role:any"})
+		} else {
+			f.eng.clearOwners() // as on lost bus events
+		}
+		f.bus.Publish(events.Event{Kind: events.KindHealth, Payload: health.MassOutage{PluginID: "sim", Unavailable: 5, Total: 6}})
+		f.settle(t)
+		tr := f.waitTraces(t, a.ID, i+1)
+		if tr[i].Result != ResultOK {
+			t.Fatalf("run %d after a cache clear: %s %q", i, tr[i].Result, tr[i].Error)
+		}
+	}
+	// A demoted owner whose entry is not cached is still refused.
+	f.demote(t)
+	f.eng.clearOwners()
+	f.bus.Publish(events.Event{Kind: events.KindHealth, Payload: health.MassOutage{PluginID: "sim", Unavailable: 5, Total: 6}})
+	f.settle(t)
+	if tr := f.waitTraces(t, a.ID, 3); tr[2].Result != ResultRefused || tr[2].Error != ReasonOwnerNotAdmin {
+		t.Fatalf("demoted owner: %s %q", tr[2].Result, tr[2].Error)
+	}
+}
+
+// Invalidating one owner does not discard another owner's fill in flight.
+func TestInvalidateOwnerKeepsOtherFills(t *testing.T) {
+	f := newEngineFixture(t)
+	c := &f.eng.owners
+	c.mu.Lock()
+	gen, ugen := c.gen, c.userGen[f.owner.UserID]
+	c.mu.Unlock()
+	f.eng.invalidateOwner("someone-else")
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gen != gen || c.userGen[f.owner.UserID] != ugen {
+		t.Fatal("invalidating another user made this owner's fill stale")
+	}
+}
