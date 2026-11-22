@@ -1471,6 +1471,9 @@
       "script": "Script",
       "stop": "Stop"
     },
+    "before": "before",
+    "after": "after",
+    "warnings_title": "Hints (they do not prevent saving):",
     "await_events": "Wait for an event",
     "sun": {
       "sunrise": "sunrise",
@@ -1632,6 +1635,7 @@
       "reason": {
         "owner_missing": "owner no longer exists",
         "owner_disabled": "owner is disabled",
+        "owner_not_admin": "platform problems only for rules of administrators (owner is no active administrator)",
         "no_right": "owner has no right for this",
         "security_not_allowed": "security relevant, rule not permitted",
         "pin_protected": "protected by a PIN",

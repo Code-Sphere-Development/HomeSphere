@@ -13,10 +13,13 @@
   import TriggerEditor from '$lib/components/automations/TriggerEditor.svelte';
   import {
     createAutomation,
+    baselineWithEnabled,
+    blockingIssues,
     describeTrigger,
     draftOf,
     dryRun,
     getAutomation,
+    isDirty,
     issueMessage,
     listTraces,
     newDraft,
@@ -69,29 +72,32 @@
   const dryAct = new Act();
 
   const me = $derived($app.me);
-  const dirty = $derived(!!draft && JSON.stringify(draft) !== baseline);
+  const dirty = $derived(isDirty(draft, baseline));
 
-  const localIssues = $derived(
+  const allLocal = $derived(
     draft
       ? validateDraft(draft, {
           ownerIsAdmin: env.ownerIsAdmin,
-          refs: env.caps.length
-            ? {
-                capability: (cid) => env.cap(cid),
-                modeExists: (mid) => env.modes.some((m) => m.id === mid),
-                personExists: (pid) => env.persons.some((p) => p.id === pid)
-              }
-            : undefined
+          // A list that could not be loaded must not make references look unknown.
+          refs: {
+            capability: env.loaded.caps ? (cid) => env.cap(cid) : undefined,
+            modeExists: env.loaded.modes ? (mid) => env.modes.some((m) => m.id === mid) : undefined,
+            personExists: env.loaded.persons ? (pid) => env.persons.some((p) => p.id === pid) : undefined
+          }
         })
       : []
   );
+  // Only what the core would reject blocks saving; hints (warnings) never do.
+  const localIssues = $derived(blockingIssues(allLocal));
+  const warnings = $derived(allLocal.filter((i) => i.warning));
   $effect(() => {
-    env.issues = [...localIssues, ...serverIssues];
+    env.issues = [...allLocal, ...serverIssues];
   });
   $effect(() => {
     env.isAdmin = !!me?.is_admin;
     const owner = draft?.owner_user_id;
-    env.ownerIsAdmin = owner === me?.id ? !!me?.is_admin : (env.users.find((u) => u.id === owner)?.is_admin ?? false);
+    // Unknown (users not loaded): do not block, the core decides.
+    env.ownerIsAdmin = owner === me?.id ? !!me?.is_admin : (env.isEnabledAdmin(owner) ?? true);
     env.allowSecurity = draft?.allow_security ?? false;
   });
   // A finding the core reported goes away when the draft changes.
@@ -192,7 +198,7 @@
     if (await act.run(async () => (r = await setAutomationEnabled(stored!.id, !stored!.enabled))) && r) {
       stored = { ...stored, enabled: r.enabled, revision: r.revision };
       if (draft) draft.enabled = r.enabled;
-      baseline = JSON.stringify(draft);
+      baseline = baselineWithEnabled(baseline, r.enabled);
     }
   };
   const resume = async () => {
@@ -253,7 +259,7 @@
       <label class="field title">
         <span>{t('automations.fields.name')}</span>
         <input bind:value={draft.name} maxlength="100" autocomplete="off" placeholder={t('automations.name_placeholder')} aria-invalid={baseIssues(['name']).length ? 'true' : undefined} />
-        {#each baseIssues(['name']) as i (i.code)}<span class="error" role="alert">{issueMessage(i)}</span>{/each}
+        {#each baseIssues(['name']) as i (i.code)}<span class={i.warning ? 'meta warn' : 'error'} role={i.warning ? undefined : 'alert'}>{issueMessage(i)}</span>{/each}
       </label>
       <div class="row badges">
         <span class="ae-badge">{t(`automations.kinds.${draft.kind}`)}</span>
@@ -287,7 +293,7 @@
           <option value="">+ {t('automations.add_trigger')}</option>
           {#each TRIGGER_TYPES as ty (ty)}<option value={ty}>{t(`automations.trigger_types.${ty}`)}</option>{/each}
         </select>
-        {#each baseIssues(['triggers']).filter((i) => i.path === 'triggers') as i (i.code)}<span class="error" role="alert">{issueMessage(i)}</span>{/each}
+        {#each baseIssues(['triggers']).filter((i) => i.path === 'triggers') as i (i.code)}<span class={i.warning ? 'meta warn' : 'error'} role={i.warning ? undefined : 'alert'}>{issueMessage(i)}</span>{/each}
       </section>
 
       <section class="card ae-section" aria-labelledby="h-cond">
@@ -305,7 +311,7 @@
         <h2 id="h-act">{t('automations.actions')}</h2>
         <p class="meta">{t('automations.actions_hint')}</p>
         <ActionList bind:actions={draft.definition.actions} path="actions" />
-        {#each baseIssues(['actions']).filter((i) => i.path === 'actions') as i (i.code)}<span class="error" role="alert">{issueMessage(i)}</span>{/each}
+        {#each baseIssues(['actions']).filter((i) => i.path === 'actions') as i (i.code)}<span class={i.warning ? 'meta warn' : 'error'} role={i.warning ? undefined : 'alert'}>{issueMessage(i)}</span>{/each}
       </section>
     {:else}
       <StateRuleEditor bind:definition={draft.definition} />
@@ -325,7 +331,7 @@
               {#each [...env.users].sort((a, b) => a.display_name.localeCompare(b.display_name)) as u (u.id)}<option value={u.id}>{u.display_name}</option>{/each}
             </select>
             <span class="meta">{t('automations.owner_hint')}</span>
-            {#each baseIssues(['owner_user_id']) as i (i.code)}<span class="error" role="alert">{issueMessage(i)}</span>{/each}
+            {#each baseIssues(['owner_user_id']) as i (i.code)}<span class={i.warning ? 'meta warn' : 'error'} role={i.warning ? undefined : 'alert'}>{issueMessage(i)}</span>{/each}
           </label>
           <label class="field">
             <span>{t('automations.fields.run_mode')}</span>
@@ -338,7 +344,7 @@
             <label class="field">
               <span>{t('automations.fields.queue_limit')}</span>
               <input type="number" min="1" max="100" step="1" bind:value={draft.queue_limit} aria-invalid={baseIssues(['queue_limit']).length ? 'true' : undefined} />
-              {#each baseIssues(['queue_limit']) as i (i.code)}<span class="error" role="alert">{issueMessage(i)}</span>{/each}
+              {#each baseIssues(['queue_limit']) as i (i.code)}<span class={i.warning ? 'meta warn' : 'error'} role={i.warning ? undefined : 'alert'}>{issueMessage(i)}</span>{/each}
             </label>
           {/if}
         </div>
@@ -370,7 +376,7 @@
             </label>
           {/if}
           <span class="meta">{t('automations.override_hint')}</span>
-          {#each baseIssues(['override']) as i (i.path + i.code)}<span class="error" role="alert">{issueMessage(i)}</span>{/each}
+          {#each baseIssues(['override']) as i (i.path + i.code)}<span class={i.warning ? 'meta warn' : 'error'} role={i.warning ? undefined : 'alert'}>{issueMessage(i)}</span>{/each}
         </fieldset>
 
         {#if me?.is_admin}
@@ -386,6 +392,12 @@
       </p>
     {:else if act.error}
       <p class="error" role="alert">{act.error}</p>
+    {/if}
+    {#if warnings.length > 0}
+      <div class="meta warn">
+        <strong>{t('automations.warnings_title')}</strong>
+        <ul>{#each warnings as i (i.path + i.code)}<li><span class="ae-code">{i.path}</span>: {issueMessage(i)}</li>{/each}</ul>
+      </div>
     {/if}
     {#if showIssues && localIssues.length > 0}
       <div class="error" role="alert">

@@ -52,6 +52,12 @@ var deviceHealthKinds = map[string]bool{
 	health.KindBatteryLow: true, health.KindSignalWeak: true, devices.HealthCommandUnconfirmed: true,
 }
 
+// platformHealth reports whether a health trigger reads administrator
+// information: a platform kind or a plugin filter.
+func platformHealth(n Node) bool {
+	return n.Kind != "" && !deviceHealthKinds[n.Kind] || n.PluginID != ""
+}
+
 var timeRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 
 var weekdays = map[string]bool{"mon": true, "tue": true, "wed": true, "thu": true, "fri": true, "sat": true, "sun": true}

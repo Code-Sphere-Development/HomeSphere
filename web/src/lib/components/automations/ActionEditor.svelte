@@ -211,7 +211,7 @@
         </select>
       </Field>
     </div>
-    {#if noRecipients}<p class="error" role="alert">{t('automations.no_recipients')}</p>{/if}
+    {#if noRecipients}<p class="meta warn" role="note">{t('automations.no_recipients')}</p>{/if}
     <details class="ae-adv" open={node.trigger_capability === true || list(node, 'capability_ids').length > 0 || !!node.key}>
       <summary>{t('automations.advanced')}</summary>
       <label class="field inline"><input type="checkbox" checked={node.trigger_capability === true} onchange={(e) => flag('trigger_capability', e.currentTarget.checked)} /> {t('automations.trigger_capability')}</label>

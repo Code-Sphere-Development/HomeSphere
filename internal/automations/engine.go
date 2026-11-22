@@ -720,6 +720,16 @@ func (e *Engine) ownerActor(ctx context.Context, a Automation) (policy.Actor, st
 	return policy.Actor{Kind: policy.ActorUser, UserID: a.OwnerUserID, Subject: sub}, "", nil
 }
 
+// ownerReadsPlatform reports whether the owner of a rule is an enabled
+// administrator, the only owners whose rules may react to platform health
+// problems. It fails closed: a lookup error counts as no.
+func (e *Engine) ownerReadsPlatform(a Automation) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sub, err := e.deps.Users.GetSubject(ctx, a.OwnerUserID)
+	return err == nil && sub.IsAdmin && !sub.Disabled
+}
+
 // DryRun evaluates rule id against the current states with the simulated
 // trigger (nil: the rule's first trigger) and returns the trace of what
 // would happen. It never sends a command or a notification and stores
