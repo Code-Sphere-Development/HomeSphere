@@ -24,6 +24,7 @@ import (
 	"smarthome/internal/health"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
+	"smarthome/internal/notify"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 	"smarthome/internal/settings"
@@ -147,6 +148,9 @@ type Deps struct {
 	// AutomationEngine is told about every rule change and serves dry
 	// runs (POST /admin/automations/{id}/dry-run: 404 without it).
 	AutomationEngine AutomationEngine
+	// Notify serves the notification center and quiet hours endpoints
+	// below /me (404 without it).
+	Notify *notify.Notifier
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
 	// Streams serves camera live video (GET /capabilities/{id}/stream;
@@ -275,6 +279,9 @@ func (s *server) apiRouter() http.Handler {
 			r.Get("/me/navigation", s.getNavigation)
 			r.Put("/me/navigation", s.putNavigation)
 			r.Put("/me/start", s.putStart)
+			if s.deps.Notify != nil {
+				s.notifyRoutes(r)
+			}
 		})
 		// Devices, plugin UI and the WebSocket: sessions and tokens, every
 		// access decided by devices.Registry.

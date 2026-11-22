@@ -395,7 +395,15 @@
     "kiosk_idle": "Return to the start dashboard after (minutes)",
     "kiosk_dim": "Dim at night",
     "kiosk_dim_from": "From",
-    "kiosk_dim_to": "To"
+    "kiosk_dim_to": "To",
+    "notify": "Notifications",
+    "notify_intro": "During quiet hours you only get information and warnings in the notification center, not as push messages. Critical messages always come through.",
+    "quiet_from": "Quiet from",
+    "quiet_to": "Quiet until",
+    "quiet_save": "Save quiet hours",
+    "quiet_clear": "Remove quiet hours",
+    "quiet_incomplete": "Enter both times or none.",
+    "quiet_saved": "Quiet hours saved."
   },
   "admin": {
     "table": {
@@ -1245,5 +1253,26 @@
     "exit_title": "Leave kiosk mode?",
     "exit_text": "The navigation will be shown again on this device.",
     "exit": "Leave"
+  },
+  "notify": {
+    "title": "Notifications",
+    "bell": "Notifications",
+    "bell_unread": "Notifications, {count} unread",
+    "empty": "No notifications.",
+    "new": "New",
+    "mark_read": "Mark as read",
+    "ack": "Acknowledge",
+    "acked": "Acknowledged",
+    "read_all": "Mark all as read",
+    "load_more": "Show older",
+    "close": "Close",
+    "count": "{count}×",
+    "needs_ack": "Needs acknowledgement",
+    "level": {
+      "info": "Info",
+      "warning": "Warning",
+      "critical": "Critical"
+    },
+    "loading_failed": "Notifications could not be loaded."
   }
 }

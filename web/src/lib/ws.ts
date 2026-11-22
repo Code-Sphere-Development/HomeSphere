@@ -12,6 +12,15 @@ export interface CapState {
   pending: boolean;
 }
 
+/**
+ * A "notification" message (only the user's own): the added or updated
+ * center entry, or none after a read/acknowledge change (reload).
+ */
+export interface NotificationMessage {
+  notification?: unknown;
+  unread: number;
+}
+
 const MIN_DELAY = 1000;
 const MAX_DELAY = 30000;
 
@@ -37,6 +46,7 @@ export function createWsClient(opts: WsOptions = {}) {
   const accessListeners = new Set<() => void>();
   const deviceListeners = new Set<(deviceId: string) => void>();
   const reconnectListeners = new Set<() => void>();
+  const notificationListeners = new Set<(m: NotificationMessage) => void>();
   // Subscriptions are counted: two views showing the same capability
   // (e.g. while one page replaces another) unsubscribe independently.
   const wanted = new Map<string, number>();
@@ -67,6 +77,9 @@ export function createWsClient(opts: WsOptions = {}) {
       // The user's rights changed: what was visible may not be any more.
       states.set(new Map());
       accessListeners.forEach((cb) => cb());
+    } else if (m.type === 'notification') {
+      const n = m as unknown as NotificationMessage;
+      notificationListeners.forEach((cb) => cb(n));
     } else if (m.type === 'device_changed' && typeof m.device_id === 'string') {
       const id = m.device_id;
       deviceListeners.forEach((cb) => cb(id));
@@ -145,6 +158,10 @@ export function createWsClient(opts: WsOptions = {}) {
       deviceListeners.add(cb);
       return () => deviceListeners.delete(cb);
     },
+    onNotification(cb: (m: NotificationMessage) => void): () => void {
+      notificationListeners.add(cb);
+      return () => notificationListeners.delete(cb);
+    },
     onReconnected(cb: () => void): () => void {
       reconnectListeners.add(cb);
       return () => reconnectListeners.delete(cb);
@@ -161,4 +178,5 @@ export const subscribe = client.subscribe;
 export const unsubscribe = client.unsubscribe;
 export const onAccessChanged = client.onAccessChanged;
 export const onDeviceChanged = client.onDeviceChanged;
+export const onNotification = client.onNotification;
 export const onReconnected = client.onReconnected;

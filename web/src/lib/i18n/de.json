@@ -395,7 +395,15 @@
     "kiosk_idle": "Zurück zum Start-Dashboard nach (Minuten)",
     "kiosk_dim": "Nachts abdunkeln",
     "kiosk_dim_from": "Von",
-    "kiosk_dim_to": "Bis"
+    "kiosk_dim_to": "Bis",
+    "notify": "Mitteilungen",
+    "notify_intro": "In den Ruhezeiten erhältst du Infos und Warnungen nur in der Mitteilungszentrale, nicht als Push-Nachricht. Kritische Meldungen kommen immer an.",
+    "quiet_from": "Ruhe von",
+    "quiet_to": "Ruhe bis",
+    "quiet_save": "Ruhezeit speichern",
+    "quiet_clear": "Ruhezeit entfernen",
+    "quiet_incomplete": "Beide Zeiten oder keine angeben.",
+    "quiet_saved": "Ruhezeit gespeichert."
   },
   "admin": {
     "table": {
@@ -1245,5 +1253,26 @@
     "exit_title": "Kiosk-Modus beenden?",
     "exit_text": "Die Navigation wird auf diesem Endgerät wieder eingeblendet.",
     "exit": "Beenden"
+  },
+  "notify": {
+    "title": "Mitteilungen",
+    "bell": "Mitteilungen",
+    "bell_unread": "Mitteilungen, {count} ungelesen",
+    "empty": "Keine Mitteilungen.",
+    "new": "Neu",
+    "mark_read": "Als gelesen markieren",
+    "ack": "Bestätigen",
+    "acked": "Bestätigt",
+    "read_all": "Alle als gelesen markieren",
+    "load_more": "Ältere anzeigen",
+    "close": "Schließen",
+    "count": "{count}×",
+    "needs_ack": "Bestätigung erforderlich",
+    "level": {
+      "info": "Info",
+      "warning": "Warnung",
+      "critical": "Kritisch"
+    },
+    "loading_failed": "Die Mitteilungen konnten nicht geladen werden."
   }
 }

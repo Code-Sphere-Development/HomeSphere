@@ -30,6 +30,7 @@ import (
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/mqtt"
+	"smarthome/internal/notify"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
@@ -104,6 +105,7 @@ type App struct {
 	helpers     *helpers.Service
 	automations *automations.Service
 	autoEngine  *automations.Engine
+	notifier    *notify.Notifier
 	health      *health.Service
 	backup      *backup.Service
 	mqtt        *mqtt.Broker
@@ -221,13 +223,24 @@ func New(cfg Config) (*App, error) {
 	// service, plugin devices by the plugin host.
 	a.helpers = helpers.New(db, a.devices, a.bus)
 	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers))
+	// Notifications: the center of every user; Web Push and Telegram
+	// register as channels.
+	geo := automations.SettingsGeo(a.settings)
+	a.notifier = notify.New(notify.Config{DB: db, Users: a.identity, Access: a.devices, Bus: a.bus,
+		Location: func() *time.Location {
+			if loc := geo().Loc; loc != nil {
+				return loc
+			}
+			return time.Local
+		}})
 	a.autoEngine = automations.NewEngine(automations.EngineDeps{
-		Store:   a.automations,
-		Devices: a.devices,
-		Bus:     a.bus,
-		Helpers: a.helpers,
-		Users:   policy.NewIdentityLookup(a.identity),
-		Geo:     automations.SettingsGeo(a.settings),
+		Notifier: a.notifier.AutomationNotifier(),
+		Store:    a.automations,
+		Devices:  a.devices,
+		Bus:      a.bus,
+		Helpers:  a.helpers,
+		Users:    policy.NewIdentityLookup(a.identity),
+		Geo:      automations.SettingsGeo(a.settings),
 	})
 	// Health only reads.
 	a.health = health.New(health.Config{
@@ -280,6 +293,7 @@ func New(cfg Config) (*App, error) {
 		Devices:          a.devices,
 		Helpers:          a.helpers,
 		Automations:      a.automations,
+		Notify:           a.notifier,
 		AutomationEngine: a.autoEngine,
 		Dashboards:       a.dashboards,
 		History:          history.NewReader(db),
@@ -489,6 +503,12 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.helpers.Close()
+	// Critical messages still waiting for acknowledgement resume
+	// repeating; the notifier outlives the automations that send to it.
+	if err := a.notifier.Start(context.Background()); err != nil {
+		return err
+	}
+	defer a.notifier.Close()
 	// Automations run once the helper devices (modes, presence) are
 	// reported; they stop before the helpers and the plugin host.
 	if err := a.autoEngine.Start(context.Background()); err != nil {
