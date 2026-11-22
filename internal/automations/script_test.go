@@ -628,3 +628,57 @@ func TestScriptRoundTripValues(t *testing.T) {
 		t.Fatalf("%v %v", v, err)
 	}
 }
+
+// notifyRecorder records the notifications a script delivers.
+type notifyRecorder struct {
+	plainAPI
+	got []map[string]any
+}
+
+func (n *notifyRecorder) Notify(m map[string]any) (bool, error) {
+	n.got = append(n.got, m)
+	return true, nil
+}
+
+func TestScriptConversionIsNotReentrant(t *testing.T) {
+	const trap = `var trap = new Proxy({}, {ownKeys(){
+	  try { ctx.notify({evil:"X", arr:["y".repeat(70000)]}) } catch(e) { caught = String(e) }
+	  return [] }}); var caught = "";`
+	for name, src := range map[string]string{
+		"argument":     trap + `ctx.notify({a:[trap]}); return "ok"`,
+		"return value": trap + `return {a:[trap]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := &notifyRecorder{}
+			v, err := RunScript(context.Background(), src, api, ScriptTimeLimit)
+			if err == nil || !strings.Contains(err.Error(), "nested call during value conversion") {
+				t.Fatalf("want nested-call failure, got v=%v err=%v", v, err)
+			}
+			if len(api.got) != 0 {
+				t.Fatalf("delivered %v", api.got)
+			}
+		})
+	}
+	// The inner call throws and the outer conversion fails even when the
+	// script swallows both errors; nothing is delivered.
+	api := &notifyRecorder{}
+	v, err := RunScript(context.Background(), trap+
+		`var outer = ""; try { ctx.notify({a:[trap]}) } catch(e) { outer = String(e) } return [caught, outer]`,
+		api, ScriptTimeLimit)
+	if err != nil || len(api.got) != 0 {
+		t.Fatalf("%v %v %v", v, err, api.got)
+	}
+	got := v.([]any)
+	for i, want := range []string{"TypeError: nested call during value conversion",
+		"argument 1 must be an object of plain data (nested call during value conversion)"} {
+		if !strings.Contains(got[i].(string), want) {
+			t.Fatalf("%d: %q lacks %q", i, got[i], want)
+		}
+	}
+	// Other ctx calls from inside a conversion are rejected as well.
+	_, err = RunScript(context.Background(),
+		`var p = new Proxy({}, {ownKeys(){ ctx.log("x"); return [] }}); return {p:p}`, &plainAPI{}, ScriptTimeLimit)
+	if err == nil || !strings.Contains(err.Error(), "nested call during value conversion") {
+		t.Fatalf("%v", err)
+	}
+}
