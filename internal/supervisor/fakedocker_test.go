@@ -56,6 +56,8 @@ type fakeDocker struct {
 	FailStart    map[string]bool // by container name
 	FailCreate   bool
 	IgnoreFilter bool // /containers/json returns every container
+	Redirect     bool // /version answers 301 to /containers/json
+	BadInspectID bool // container inspect returns a malformed Id
 }
 
 func newFakeDocker(t *testing.T) *fakeDocker {
@@ -110,7 +112,7 @@ func (f *fakeDocker) AddContainer(name, state string, labels map[string]string) 
 func (f *fakeDocker) add(name, image, state string, labels map[string]string, web, host int) *fakeContainer {
 	f.seq++
 	c := &fakeContainer{
-		ID: fmt.Sprintf("c%03d%s", f.seq, strings.Repeat("0", 8)), Name: name, Image: image,
+		ID: fmt.Sprintf("%064x", f.seq), Name: name, Image: image,
 		State: state, Labels: labels, WebPort: web, HostPort: host,
 	}
 	f.containers[c.ID] = c
@@ -174,6 +176,9 @@ func (f *fakeDocker) handle(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
 	switch {
+	case p == "/version" && r.Method == http.MethodGet && f.Redirect:
+		w.Header().Set("Location", "/v1.41/containers/json")
+		w.WriteHeader(301)
 	case p == "/version" && r.Method == http.MethodGet:
 		writeJSON(w, 200, map[string]string{"Version": "27.0.0", "ApiVersion": "1.46", "MinAPIVersion": "1.24"})
 	case p == "/images/create" && r.Method == http.MethodPost:
@@ -194,6 +199,14 @@ func (f *fakeDocker) handle(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(body, &in)
 		f.volumes[in.Name] = in.Labels
 		writeJSON(w, 201, map[string]any{"Name": in.Name, "Labels": in.Labels})
+	case strings.HasPrefix(p, "/volumes/") && r.Method == http.MethodGet:
+		name := strings.TrimPrefix(p, "/volumes/")
+		labels, ok := f.volumes[name]
+		if !ok {
+			apiErr(w, 404, "No such volume: "+name)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"Name": name, "Labels": labels})
 	case strings.HasPrefix(p, "/volumes/") && r.Method == http.MethodDelete:
 		name := strings.TrimPrefix(p, "/volumes/")
 		if _, ok := f.volumes[name]; !ok {
@@ -318,8 +331,12 @@ func (f *fakeDocker) containerOp(w http.ResponseWriter, r *http.Request, p, newN
 			b := []map[string]string{{"HostIp": "127.0.0.1", "HostPort": strconv.Itoa(c.HostPort)}}
 			ports[key], binds[key] = b, b
 		}
+		id := c.ID
+		if f.BadInspectID {
+			id = "../images/x"
+		}
 		writeJSON(w, 200, map[string]any{
-			"Id": c.ID, "Name": "/" + c.Name,
+			"Id": id, "Name": "/" + c.Name,
 			"State":           map[string]string{"Status": c.State},
 			"Config":          map[string]any{"Image": c.Image, "Labels": c.Labels},
 			"HostConfig":      map[string]any{"PortBindings": binds},

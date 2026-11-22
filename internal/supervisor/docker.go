@@ -15,6 +15,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,7 +34,35 @@ const (
 
 	stopTimeoutSeconds = 10
 	defaultLogTail     = 200
+	maxLogBytes        = 4 << 20
+	maxLogTail         = 1000
 )
+
+var (
+	// refRe limits container refs and names to a shape that cannot alter the
+	// request path (no slashes, no dot segments, no query characters).
+	refRe         = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+	containerIDRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	volumeRe      = regexp.MustCompile(`^smarthome-app-[a-z0-9][a-z0-9_.-]*$`)
+)
+
+func checkRef(ref string) error {
+	if !refRe.MatchString(ref) || ref == "." || ref == ".." {
+		return fmt.Errorf("docker: invalid container reference %q", ref)
+	}
+	return nil
+}
+
+// checkName validates a name given to Create or Rename.
+func checkName(name string) error {
+	if err := checkRef(name); err != nil {
+		return err
+	}
+	if !strings.HasPrefix(name, VolumePrefix) {
+		return fmt.Errorf("docker: container name %q must start with %s", name, VolumePrefix)
+	}
+	return nil
+}
 
 var (
 	// ErrNotManaged is returned for containers without smarthome.managed=true.
@@ -102,7 +132,11 @@ func NewDocker(socketPath string) *Docker {
 		IdleConnTimeout:       30 * time.Second,
 		ResponseHeaderTimeout: 5 * time.Minute, // pulls and stops can be slow
 	}
-	return &Docker{client: &http.Client{Transport: tr}}
+	return &Docker{client: &http.Client{
+		Transport: tr,
+		// Never follow redirects: a redirect could turn one API route into another.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 }
 
 // do sends a request and returns the open response for 2xx (and tolerated)
@@ -196,6 +230,9 @@ func escapeImagePath(image string) string {
 // Pull pulls repo:tag and consumes the progress stream. Any stream object
 // with a non-empty error or errorDetail fails the pull.
 func (d *Docker) Pull(ctx context.Context, image string) error {
+	if err := validateImage(image); err != nil {
+		return fmt.Errorf("docker: %w", err)
+	}
 	repo, tag := splitImageRef(image)
 	resp, err := d.do(ctx, http.MethodPost, "/images/create", url.Values{"fromImage": {repo}, "tag": {tag}}, nil)
 	if err != nil {
@@ -231,6 +268,9 @@ func (d *Docker) Pull(ctx context.Context, image string) error {
 
 // ImageID returns the local image ID of image (repo:tag).
 func (d *Docker) ImageID(ctx context.Context, image string) (string, error) {
+	if err := validateImage(image); err != nil {
+		return "", fmt.Errorf("docker: %w", err)
+	}
 	var out struct {
 		ID string `json:"Id"`
 	}
@@ -241,7 +281,7 @@ func (d *Docker) ImageID(ctx context.Context, image string) (string, error) {
 }
 
 func checkVolumeName(name string) error {
-	if !strings.HasPrefix(name, VolumePrefix) || len(name) == len(VolumePrefix) {
+	if !volumeRe.MatchString(name) {
 		return fmt.Errorf("volume %q is not a supervisor volume", name)
 	}
 	return nil
@@ -252,17 +292,30 @@ func (d *Docker) CreateVolume(ctx context.Context, name string, labels map[strin
 	if err := checkVolumeName(name); err != nil {
 		return err
 	}
+	l := make(map[string]string, len(labels)+1)
+	for k, v := range labels {
+		l[k] = v
+	}
+	l[LabelManaged] = "true"
 	return d.call(ctx, http.MethodPost, "/volumes/create", nil,
 		struct {
 			Name   string
-			Labels map[string]string `json:",omitempty"`
-		}{name, labels}, nil)
+			Labels map[string]string
+		}{name, l}, nil)
 }
 
-// RemoveVolume removes a named volume. Only supervisor-prefixed names are accepted.
+// RemoveVolume removes a named volume. Only supervisor-named volumes that
+// carry the managed label are removed.
 func (d *Docker) RemoveVolume(ctx context.Context, name string) error {
 	if err := checkVolumeName(name); err != nil {
 		return err
+	}
+	var v struct{ Labels map[string]string }
+	if err := d.call(ctx, http.MethodGet, "/volumes/"+url.PathEscape(name), nil, nil, &v); err != nil {
+		return err
+	}
+	if v.Labels[LabelManaged] != "true" {
+		return ErrNotManaged
 	}
 	return d.call(ctx, http.MethodDelete, "/volumes/"+url.PathEscape(name), nil, nil, nil)
 }
@@ -319,9 +372,15 @@ func firstHostPort(m map[string][]portBinding) int {
 // inspectRaw returns a container by ID or name. It does not check the label;
 // callers that act on the container use requireManaged.
 func (d *Docker) inspectRaw(ctx context.Context, ref string) (Container, error) {
+	if err := checkRef(ref); err != nil {
+		return Container{}, err
+	}
 	var r inspectResp
 	if err := d.call(ctx, http.MethodGet, "/containers/"+url.PathEscape(ref)+"/json", nil, nil, &r); err != nil {
 		return Container{}, err
+	}
+	if !containerIDRe.MatchString(r.ID) {
+		return Container{}, fmt.Errorf("docker: engine returned an invalid container id %q", r.ID)
 	}
 	port := firstHostPort(r.NetworkSettings.Ports)
 	if port == 0 {
@@ -405,6 +464,7 @@ type createHostConfig struct {
 	CapAdd      []string      `json:"CapAdd,omitempty"`
 	SecurityOpt []string      `json:"SecurityOpt"`
 	Memory      int64         `json:"Memory"`
+	MemorySwap  int64         `json:"MemorySwap"` // equal to Memory: no swap
 	Mounts      []createMount `json:"Mounts,omitempty"`
 }
 
@@ -415,8 +475,8 @@ type createMount struct {
 }
 
 func buildCreateBody(spec ContainerSpec) (createBody, error) {
-	if spec.Image == "" {
-		return createBody{}, errors.New("docker: image is required")
+	if err := validateImage(spec.Image); err != nil {
+		return createBody{}, fmt.Errorf("docker: %w", err)
 	}
 	if spec.WebPort < 1 || spec.WebPort > 65535 || spec.HostPort < 1 || spec.HostPort > 65535 {
 		return createBody{}, errors.New("docker: port out of range")
@@ -449,6 +509,7 @@ func buildCreateBody(spec ContainerSpec) (createBody, error) {
 	hc.CapAdd = spec.CapAdd
 	hc.SecurityOpt = []string{"no-new-privileges"}
 	hc.Memory = int64(spec.MemoryMB) * 1024 * 1024
+	hc.MemorySwap = hc.Memory
 	names := make([]string, 0, len(spec.Volumes))
 	for n := range spec.Volumes {
 		names = append(names, n)
@@ -458,7 +519,7 @@ func buildCreateBody(spec ContainerSpec) (createBody, error) {
 		if err := checkVolumeName(n); err != nil {
 			return createBody{}, err
 		}
-		if !strings.HasPrefix(spec.Volumes[n], "/") {
+		if p := spec.Volumes[n]; !path.IsAbs(p) || path.Clean(p) != p || p == "/" {
 			return createBody{}, fmt.Errorf("docker: volume path %q is not absolute", spec.Volumes[n])
 		}
 		hc.Mounts = append(hc.Mounts, createMount{Type: "volume", Source: n, Target: spec.Volumes[n]})
@@ -469,6 +530,9 @@ func buildCreateBody(spec ContainerSpec) (createBody, error) {
 // Create creates (but does not start) a container in the hardened shape and
 // returns its ID. The managed label is always added.
 func (d *Docker) Create(ctx context.Context, name string, spec ContainerSpec) (string, error) {
+	if err := checkName(name); err != nil {
+		return "", err
+	}
 	body, err := buildCreateBody(spec)
 	if err != nil {
 		return "", err
@@ -512,6 +576,9 @@ func (d *Docker) Restart(ctx context.Context, ref string) error {
 
 // Rename renames a managed container.
 func (d *Docker) Rename(ctx context.Context, ref, newName string) error {
+	if err := checkName(newName); err != nil {
+		return err
+	}
 	return d.act(ctx, ref, http.MethodPost, "rename", url.Values{"name": {newName}})
 }
 
@@ -530,13 +597,16 @@ func (d *Docker) Logs(ctx context.Context, ref string, tail int) ([]string, erro
 	if tail <= 0 {
 		tail = defaultLogTail
 	}
+	if tail > maxLogTail {
+		tail = maxLogTail
+	}
 	q := url.Values{"stdout": {"1"}, "stderr": {"1"}, "tail": {strconv.Itoa(tail)}}
 	resp, err := d.do(ctx, http.MethodGet, "/containers/"+url.PathEscape(c.ID)+"/logs", q, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return demuxLines(resp.Body)
+	return demuxLines(io.LimitReader(resp.Body, maxLogBytes))
 }
 
 // demuxLines reads Docker's multiplexed stream (8-byte header: stream type,
@@ -546,13 +616,20 @@ func demuxLines(r io.Reader) ([]string, error) {
 	hdr := make([]byte, 8)
 	for {
 		if _, err := io.ReadFull(r, hdr); err != nil {
-			if errors.Is(err, io.EOF) {
+			// A clean end or a stream cut by the size cap ends the output.
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 				break
 			}
 			return nil, fmt.Errorf("docker: logs stream: %w", err)
 		}
 		n := int64(binary.BigEndian.Uint32(hdr[4:8]))
+		if n > maxLogBytes {
+			return nil, fmt.Errorf("docker: logs frame of %d bytes exceeds the %d byte cap", n, maxLogBytes)
+		}
 		if _, err := io.CopyN(&payload, r, n); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
 			return nil, fmt.Errorf("docker: logs stream: %w", err)
 		}
 	}
