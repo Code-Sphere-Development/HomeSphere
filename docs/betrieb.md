@@ -441,13 +441,131 @@ erneuert, solange die Kachel sichtbar ist.
   Abstürze in 10 Minuten meldet die Gesundheit als `stream_proxy_crashing`.
 - Am Reverse Proxy ist nichts weiter einzurichten: das Livebild läuft über denselben WebSocket-Weg wie `/api/v1/ws`.
 
+## Automationen
+
+Verwaltung → Automationen. Es gibt zwei Arten von Regeln:
+
+- **Ereignisregeln** („wenn …, dann …“): Auslöser (Gerätezustand, Taste, Uhrzeit, Sonnenstand, Intervall, Modus,
+  Anwesenheit, Gesundheitsproblem, Erreichbarkeit), optionale Bedingungen und Aktionen (Gerät steuern, Modus setzen,
+  benachrichtigen, warten, Fallunterscheidung, Skript, beenden).
+- **Zustandsregeln** („solange …, soll … sein“): Solange die Bedingung gilt, wird das Ziel gesteuert, sonst das
+  Sonst-Ziel. Nach einem Neustart gleicht eine Zustandsregel den Zustand einmal ab, ohne etwas umzuschalten.
+
+Wichtig für den Betrieb:
+
+- **Besitzer:** Jede Regel läuft mit den Rechten ihres Besitzers, nie als System. Verliert der Besitzer das Recht auf ein
+  Gerät oder wird er deaktiviert oder gelöscht, lehnt die Regel die Aktion ab; das steht im Ablaufprotokoll und als
+  Gesundheitsproblem (`automation_owner_missing`, `automation_broken_reference`).
+- **Sicherheitsrelevante Geräte** (Schlösser, Alarmanlagen u. Ä.) steuert nur eine Regel mit der Freigabe „Darf
+  sicherheitsrelevante Geräte steuern“ (nur Administratoren können sie setzen). **PIN-geschützte Geräte steuert keine
+  Automation, nie.**
+- **Handbefehl schlägt Automatik:** Schaltet eine Person ein Gerät von Hand, sperrt das die Befehle von Regeln auf diesem
+  Gerät – standardmäßig 60 Minuten, einstellbar je Regel (Minuten, bis Uhrzeit, bis ein Modus wechselt, nie), höchstens
+  24 Stunden. Das Ablaufprotokoll nennt den Grund `manual_override`.
+- **Ablauf-Modi:** `single`, `restart`, `queued` (Standard, höchstens 10 wartende Läufe), `parallel`. Verworfene Läufe
+  werden gezählt und protokolliert.
+- **Hin und her:** Befehlen zwei Regeln dasselbe Gerät in entgegengesetzte Richtung öfter als 6-mal in 10 Minuten, werden
+  beide pausiert (`automation_flapping`). Fortsetzen: in der Liste „Fortsetzen“.
+- **Unbekannt und nicht erreichbar:** Zustandsauslöser feuern nicht bei einem Wechsel von „unbekannt“ oder „nicht
+  erreichbar“ (dafür gibt es den Auslöser „Erreichbarkeit“). Eine Bedingung auf ein nicht erreichbares Gerät ist
+  „unbestimmt“, die Regel läuft dann nicht, das Protokoll nennt den Grund.
+- **Probelauf:** Im Editor führt „Probelauf starten“ die Regel mit einem simulierten Auslöser aus, ohne etwas zu steuern;
+  das Ergebnis zeigt je Schritt „würde ausgeführt“ oder den Grund der Ablehnung.
+- **Ablaufprotokoll:** Je Regel die letzten 200 Läufe, nicht älter als 30 Tage.
+- **Skripte** (Bedingung oder Aktion, nur Administratoren) laufen in einer Sandbox: höchstens 2 s, kein `require`, kein
+  Dateisystem, kein Netz, bei jedem Lauf eine frische Laufzeit.
+- Änderungen von Administratoren stehen im Protokoll (`automation.*`, `mode.*`, `person.*`, `notify.*`).
+
+### Standard-Regeln
+
+Beim Start legt der Kern fünf Regeln an: Wasserleck, verstummte Geräte, schwache Batterien, Massenausfall und offene
+Türen bei Abwesenheit. Sie sind **ausgeschaltet** (ein Klick schaltet sie ein) und werden nur einmal angelegt; eine
+gelöschte Standard-Regel bleibt gelöscht. Die **Wasserleck-Regel übernimmt neue Wassersensoren automatisch, solange sie
+unverändert ist**; eine geänderte oder gelöschte Regel wird nicht angefasst, Sensoren, die dann nicht abgedeckt sind,
+meldet die Gesundheit als `automation_sensor_uncovered`. Probleme von Regeln (fehlende Verweise, wiederholte Fehler,
+fehlender Standort für Sonnenstand, verworfene Ereignisse) stehen unter Verwaltung → Gesundheit.
+
+## Modi und Anwesenheit
+
+Verwaltung → Helfer.
+
+- **Modi** sind virtuelle Geräte des Kerns: ein Schalter (an/aus) oder eine Auswahl, etwa „Kino“, „Urlaub“, „Nacht“.
+  Sie erscheinen wie jedes Gerät in Dashboards, Verlauf und Automationen; wer sie schalten darf, regeln die normalen
+  Rechte. Werte bleiben nach einem Neustart erhalten.
+- **Personen** fassen Anwesenheitsquellen zusammen (Binärsensoren, etwa Präsenzmelder oder Tür-Kontakte, oder
+  Personen-/Tracker-Zustände aus Home Assistant). Eine Person ist **zu Hause**, sobald eine Quelle an ist, und
+  **abwesend** erst, wenn alle Quellen die Entprellzeit lang (Standard 3 Minuten) aus waren. **Eine nicht erreichbare
+  Quelle zählt nie als abwesend**: ohne Quelle an und mit einer nicht erreichbaren gilt der Zustand als unsicher, die
+  Person bleibt, wie sie war. Die Fähigkeit „Jemand zu Hause“ fasst alle Personen zusammen.
+
+## Benachrichtigungen
+
+Jede Meldung steht in der **Mitteilungszentrale** (Glocke oben in der Oberfläche, live aktualisiert). Zusätzlich gibt es
+optional Web Push und Telegram. Stufen: `info`, `warning`, `critical`.
+
+- **Doppelte Meldungen:** Dieselbe Meldung (gleicher Schlüssel) innerhalb von 10 Minuten wird zusammengefasst („3×“). Wechselt
+  eine Meldung öfter als 4-mal in 15 Minuten, gibt es eine Sammelmeldung und 30 Minuten Ruhe.
+- **Kritisch** bleibt offen, bis sie bestätigt wird, und wird alle 5 Minuten wiederholt, höchstens 6-mal.
+- **Ruhezeiten** (je Benutzer in den Einstellungen) unterdrücken Push nur für `info` und `warning`, nie für `critical`.
+- **Sichtrecht:** Eine Meldung, die Geräte nennt, bekommt nur, wer auf **alle** genannten Geräte mindestens Sichtrecht
+  hat. Ein Gast ohne Recht auf die Lampe erfährt weder, dass sie etwas gemeldet hat, noch, wie sie heißt.
+
+### Web Push
+
+- **HTTPS ist Pflicht**: Browser erlauben Push nur über HTTPS, also hinter dem Reverse Proxy (siehe
+  [Reverse Proxy](#reverse-proxy-zoraxy)), nicht über `http://<IP-Adresse>:8080`.
+- **Kontakt-E-Mail:** In den Einstellungen (Verwaltung → Einstellungen, `notify.push_contact`, z. B.
+  `mailto:name@example.org`) einen Kontakt für Push-Benachrichtigungen eintragen. **Ohne ihn lehnt Apples Push-Dienst
+  die Nachrichten ab** (Safari, iPhone, iPad, Mac).
+- **iPhone und iPad:** Push funktioniert nur in der **Homescreen-App**: Seite in Safari öffnen, Teilen → „Zum
+  Home-Bildschirm“, die App von dort starten und erst dort Push aktivieren.
+- Die Abonnements gelten **je Endgerät**: Jeder Benutzer aktiviert Push selbst unter Einstellungen → Push-Benachrichtigungen.
+  Beim **Abmelden** wird das Abonnement des Geräts entfernt. Höchstens **25 Abonnements je Benutzer**; Abonnements, deren
+  Zustellung wiederholt scheitert oder die der Push-Dienst nicht mehr kennt, räumt der Kern selbst weg.
+- Der private VAPID-Schlüssel liegt im Secrets-Speicher und wird von der Schnittstelle nie ausgegeben.
+- Ein Test-Push ist unter Einstellungen möglich. Übersicht der Kanäle: Verwaltung → Benachrichtigungen.
+
+### Telegram
+
+1. Bei `@BotFather` in Telegram einen Bot anlegen und das Token kopieren.
+2. Ein Administrator trägt es unter Einstellungen → Telegram → „Bot-Token“ ein. Das Token ist **nur schreibbar**: Es wird
+   verschlüsselt gespeichert und nie wieder angezeigt (ersetzen oder entfernen geht jederzeit). Lehnt Telegram das Token
+   ab, hält der Kern die Abfrage an und meldet `notify_telegram_token_invalid`.
+3. Jeder Benutzer verknüpft sich selbst: Einstellungen → Telegram → „Mit Telegram verknüpfen“ erzeugt einen
+   **Einmal-Code, der 10 Minuten gilt**. Ihn in einem **privaten Chat** an den Bot senden (`/start <Code>` oder nur den
+   Code); Gruppen werden nicht akzeptiert. Danach kommen Meldungen in diesen Chat; „Verknüpfung lösen“ beendet das. Ein
+   Chat, der schon mit einem anderen Benutzer verknüpft ist, wird nie umgehängt (der Code verfällt, der Bot schweigt).
+
+Der Kern holt Nachrichten per Long Polling ab; es ist keine eingehende Verbindung und keine öffentliche Adresse nötig.
+
+## Umzug aus Home Assistant
+
+Verwaltung → Automationen → „Aus Home Assistant übernehmen“ (braucht die Brücke, siehe
+[Parallelbetrieb zu Home Assistant](#parallelbetrieb-zu-home-assistant)). Der Umzug ist **nur lesend**: In HA wird
+nichts verändert, und HA-Automationen laufen dort weiter.
+
+- Die Liste zeigt je HA-Automation, was sich übernehmen lässt, und die **Lücken** nach Schwere: `omit` (ein Teil wurde
+  weggelassen, Verhalten geht verloren), `note` (Hinweis) und `loosened`.
+- **Übernommen wird nur, was die Regel nie lockerer macht als in HA:** Es wird ausschließlich **weggelassen**, nie
+  gelockert oder geraten. Alles, was die Regel lockern würde (etwa eine Bedingung, die sich nicht abbilden lässt), macht
+  die Automation **nicht übernehmbar**; ein ausgelassener Wächter, eine Wartezeit oder ein Abbruch schneiden den Rest
+  der Aktionsfolge ab.
+- **Vorlagen (Templates) werden nie ausgeführt**, und aus HA wird nie ein Skript. Was nur mit Vorlagen ausdrückbar
+  ist, wird als Lücke gemeldet.
+- **Übernommene Regeln sind immer ausgeschaltet.** Erst nach Durchsicht der Lücken und einem Probelauf im Editor
+  einschalten.
+- **Schlösser, Alarmanlagen und PIN-Geräte steuert ein Import nie**: Die übernommene Regel hat keine Sicherheitsfreigabe;
+  Befehle dafür fallen als Lücke weg.
+- Ein HA-„Helfer“ ohne Aktionen (ein Schalter, den andere Automationen setzen) lässt sich besser als Modus anlegen
+  (Verwaltung → Helfer).
+
 ## Bekannte Grenzen
 
 - Plugin-Seiten laufen im Origin des Kerns (mit dessen Sitzung). Für die eingebauten Plugins vertretbar; bevor fremde
   Plugins installiert werden können (Marktplatz), müssen ihre Seiten in eine Sandbox.
 - Die Web-App baut mit Node 20 / SvelteKit 2; das Update auf Node 22 / SvelteKit 3 steht aus.
 - Noch keine Image-Registry und keine Installer-URL.
-- HTTPS nur über einen Reverse Proxy.
+- HTTPS nur über einen Reverse Proxy; Web Push braucht ihn (siehe [Benachrichtigungen](#benachrichtigungen)).
 
 ## Fehlersuche
 
