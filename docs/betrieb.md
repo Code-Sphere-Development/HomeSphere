@@ -366,10 +366,13 @@ und die „Zugangsart“ („Port“ oder „Hostname“):
   `SMARTHOME_APP_PORTS` (Standard `8100-8199`, Umgebungsvariable des Kerns, siehe `compose.yaml`). Der Kern nutzt das
   Host-Netzwerk, die Ports liegen also direkt am Host: in der Firewall nur fürs Heimnetz öffnen und beim Reverse Proxy
   durchreichen, falls die Plattform über HTTPS erreichbar sein soll. Der Port wird automatisch vergeben und kann
-  innerhalb des Bereichs geändert werden. Dafür ist keine Einstellung nötig.
+  innerhalb des Bereichs geändert werden. Dafür ist keine Einstellung nötig. Der Bereich darf den Port der Plattform
+  nicht enthalten (sonst startet der Kern nicht). Ist ein Port beim Start belegt, gilt die App als „down“; der Kern
+  versucht ihn jede Minute erneut. Apps auf demselben Host teilen sich ihre eigenen Cookies (nicht die der Plattform)
+  über alle Ports hinweg; wer das nicht will, nimmt den Hostname-Modus.
 - **Hostname**: Die App bekommt einen eigenen Namen (z. B. `kuma.home.example.org`), den ein Reverse Proxy auf den Kern
-  leitet. Das ist sauberer (kein zusätzlicher Port, Cookies besser getrennt), verlangt aber `apps.platform_url` (siehe unten)
-  und einen DNS-Eintrag je App.
+  leitet. Das ist sauberer (kein zusätzlicher Port, die Cookies jeder App getrennt), verlangt aber `apps.platform_url`
+  (siehe unten) und einen DNS-Eintrag je App.
 
 Beispiel Reverse Proxy für den Hostname-Modus (nginx; Caddy: `reverse_proxy <kern>:8080` genügt, es reicht Host,
 `X-Forwarded-Proto` und WebSockets von sich aus durch):
@@ -400,9 +403,11 @@ Kern `X-Forwarded-Proto` nicht und die Cookies der App bekommen kein `Secure`.
 
 Die öffentliche Adresse der Plattform (z. B. `https://home.example.org`), Verwaltung → Einstellungen → Gruppe „Apps“, Feld
 „Öffentliche Adresse der Plattform“. **Nur für den
-Hostname-Modus nötig, dort aber Pflicht**: Ohne sie lehnt die API Hostnamen ab. Die Apps leiten Benutzer ohne gültige
-App-Sitzung dorthin zurück, und der Hostname einer App darf nicht der der Plattform sein. Im Port-Modus wird die Adresse aus
-der Anfrage abgeleitet.
+Hostname-Modus nötig, dort aber Pflicht**: Ohne sie lehnt die API Hostnamen ab. Hostname-Apps leiten Benutzer ohne gültige
+App-Sitzung dorthin zurück. Der Hostname einer App darf nicht der der Plattform sein, und umgekehrt lässt sich die Adresse
+nicht auf den Hostnamen einer vorhandenen App setzen. Ein abschließender `/` ist erlaubt und wird ignoriert. Im Port-Modus
+gilt die Einstellung nicht: Dort wird die Adresse immer aus der Anfrage abgeleitet (Schema und Hostname der Anfrage, dazu
+der Port der Plattform).
 
 ### Rechte, Erreichbarkeit, Gesundheit
 
@@ -428,13 +433,17 @@ Die Sicherheitsgrenze:
   an.
 
 Wer den Supervisor-Dienst kontrolliert, kontrolliert Docker (wie bei jedem Zugriff auf `docker.sock`): Der Dienst läuft
-deshalb als root, aber mit `cap_drop: ALL` (nur `CHOWN`), `read_only`, `no-new-privileges` und ohne Host-Netzwerk.
+deshalb als root, aber mit `cap_drop: ALL` (nur `CHOWN`), `read_only`, `no-new-privileges` und `network_mode: none`. Er
+braucht kein Netzwerk: Er spricht nur über Unix-Sockets, die Images lädt der Docker-Dienst selbst. Der Health-Check des
+Images (er prüft den Kern auf Port 8080) ist für ihn abgeschaltet (`healthcheck: disable: true`). Mit
+`stop_grace_period: 3m` bekommen laufende Aufträge beim Beenden bis zu 2 Minuten, um fertig zu werden; ein Update wird so
+nicht mitten im Austausch der Container abgebrochen.
 
 **Ohne Docker** (Betrieb per systemd, oder den Dienst `supervisor` aus der `compose.yaml` entfernt) funktionieren nur
-eingebundene Apps; die Oberfläche zeigt im Abschnitt „Installieren“ (Verwaltung → Apps) den Hinweis „Installieren ist nicht verfügbar: Es läuft
-kein Supervisor (Docker).“. Der Installer schreibt den Dienst immer mit,
-weil er Docker voraussetzt. Beim Update einer bestehenden `compose.yaml` den Dienst `supervisor` von Hand aus
-`deploy/compose.yaml` übernehmen (der Installer ändert eine vorhandene Datei nie).
+eingebundene Apps. Die Oberfläche zeigt dann im Abschnitt „Installieren“ (Verwaltung → Apps) den Hinweis „Installieren ist
+nicht verfügbar: Es läuft kein Supervisor (Docker).“. Der Installer schreibt den Dienst immer mit, weil er Docker
+voraussetzt. **Bestehende Installationen** bekommen ihn nicht von selbst: Den Dienst `supervisor` von Hand aus
+`deploy/compose.yaml` in die vorhandene `compose.yaml` übernehmen (der Installer ändert eine vorhandene Datei nie).
 
 ### Updates
 
@@ -450,7 +459,7 @@ Plattform-Datensicherung (auch nicht im YAML-Export). Von Hand sichern, z. B. f�
 
 ```sh
 docker run --rm -v smarthome-app-uptime-kuma-data:/v -v "$PWD":/b busybox tar czf /b/kuma.tgz -C /v .
-# Zurückspielen (App vorher stoppen): 
+# Zurückspielen (App vorher stoppen):
 docker run --rm -v smarthome-app-uptime-kuma-data:/v -v "$PWD":/b busybox tar xzf /b/kuma.tgz -C /v
 ```
 
@@ -462,8 +471,14 @@ Daten in den Volumes). Eine installierte App lässt sich in der Tabelle nicht l�
 
 - **Cookie-Tossing**: Cookies sind nicht nach Port getrennt, und Subdomains können Cookies für die Elterndomain setzen. Eine
   bösartige App kann ein eigenes `sh_session`-Cookie setzen. Kommen mehrere solche Cookies an, gilt die Anfrage als nicht
-  angemeldet (Audit-Eintrag `auth.cookie_conflict`); die App kann einen Benutzer damit höchstens abmelden, nie in ein
-  fremdes Konto einschleusen.
+  angemeldet (Audit-Eintrag `auth.cookie_conflict`, höchstens einmal pro Minute und Client). Die App kann einen Benutzer
+  damit abmelden. Solange er abgemeldet ist, könnte sie ihm außerdem eine Sitzung des Angreifers unterschieben: Der Benutzer
+  handelt dann unbemerkt als der Angreifer, Zugriff auf seine eigenen Daten bekommt der Angreifer dadurch nicht. Ein
+  `__Host-`-Cookie würde das verhindern und ist als spätere Härtung vorgesehen.
+- **Installierte Apps am Host**: Der Supervisor bindet installierte Apps an `127.0.0.1` des Hosts. Dort erreichen sie
+  lokale Prozesse und Container im Standard-Bridge-Netz auch **ohne** Anmeldung an der Plattform. Node-RED hat ab Werk
+  keine Anmeldung für den Editor, und die Einrichtungsseite von Uptime Kuma gehört dem, der sie zuerst öffnet: Die eigene
+  Anmeldung der App direkt nach der Installation einrichten.
 - **Tickets im Hostname-Modus**: Ein Startlink (Einmal-Ticket) ist 60 s gültig und einmal einlösbar. Gelangt er in fremde
   Hände, kann ihn in dieser Zeit ein Browser **ohne** Plattform-Sitzung einlösen. Wem ein untergeschobener Link angeboten
   wird, sieht die App dann unter der Identität des Angreifers; Zugriff auf Daten des Opfers entsteht dadurch nicht. Startlinks

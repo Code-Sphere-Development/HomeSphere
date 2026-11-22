@@ -76,6 +76,41 @@ export async function reloadNavigation(): Promise<void> {
   app.update((a) => ({ ...a, navigation, apps }));
 }
 
+/** Reloads the app list (status, rights, order) of the signed-in shell. */
+export async function reloadApps(): Promise<void> {
+  if (!current.me) return; // not signed in: nothing to show
+  const apps = await listApps().catch(() => current.apps); // keep the old list on errors
+  app.update((a) => ({ ...a, apps }));
+}
+
+/** How often the app list (with each app's status) is refreshed. */
+export const APPS_REFRESH_MS = 60_000;
+
+/**
+ * Calls reload every `everyMs` while the document is visible and once when it
+ * becomes visible again; a call still running skips the next one. Returns
+ * the function that stops it (on unmount).
+ */
+export function startAppsRefresh(reload: () => Promise<unknown>, everyMs = APPS_REFRESH_MS, doc: Document = document): () => void {
+  let pending = false;
+  const run = () => {
+    if (pending || doc.visibilityState !== 'visible') return;
+    pending = true;
+    void reload()
+      .catch(() => {})
+      .finally(() => (pending = false));
+  };
+  const timer = setInterval(run, everyMs);
+  const onVisibility = () => {
+    if (doc.visibilityState === 'visible') run();
+  };
+  doc.addEventListener('visibilitychange', onVisibility);
+  return () => {
+    clearInterval(timer);
+    doc.removeEventListener('visibilitychange', onVisibility);
+  };
+}
+
 export async function reloadPlugins(): Promise<void> {
   const plugins = await loadPluginUIs().catch(() => [] as PluginUI[]);
   app.update((a) => ({ ...a, plugins }));

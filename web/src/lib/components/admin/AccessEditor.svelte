@@ -32,6 +32,18 @@
   let allowed = $state(true);
 
   const name = (e: AccessEntry) => accessSubjectName(e, users, roles);
+  const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+  const keyOf = (e: AccessEntry) => `${e.user_id ?? ''}/${e.role_id ?? ''}`;
+  // Shown users first, then roles, each by name (the saved list keeps its order).
+  const sorted = $derived(
+    [...entries].sort((a, b) => {
+      const ra = a.user_id ? 0 : 1;
+      const rb = b.user_id ? 0 : 1;
+      return ra - rb || byName(name(a), name(b)) || byName(keyOf(a), keyOf(b));
+    })
+  );
+  const sortedUsers = $derived([...users].sort((a, b) => byName(a.display_name, b.display_name) || byName(a.id, b.id)));
+  const sortedRoles = $derived([...roles].sort((a, b) => byName(a.name, b.name) || byName(a.id, b.id)));
 
   function addEntry() {
     if (!subject) return;
@@ -51,11 +63,11 @@
 <form onsubmit={submit}>
   <p class="meta">{t('admin.dashboards.access_hint')}</p>
   <ul class="entries">
-    {#each entries as e, i (`${e.user_id ?? ''}/${e.role_id ?? ''}`)}
+    {#each sorted as e (keyOf(e))}
       <li class="row">
         <span>{name(e)}</span>
         <strong>{e.allowed ? t('admin.dashboards.allowed') : t('admin.dashboards.denied')}</strong>
-        <button type="button" class="secondary" onclick={() => (entries = entries.filter((_, j) => j !== i))}>{t('admin.delete')}</button>
+        <button type="button" class="secondary" onclick={() => (entries = entries.filter((x) => keyOf(x) !== keyOf(e)))}>{t('admin.delete')}</button>
       </li>
     {/each}
   </ul>
@@ -64,8 +76,8 @@
       <span>{t('admin.grants.subject')}</span>
       <select bind:value={subject}>
         <option value=""></option>
-        {#each users as u (u.id)}<option value={`user:${u.id}`}>{u.display_name}</option>{/each}
-        {#each roles as r (r.id)}<option value={`role:${r.id}`}>{t('admin.effective.role', { name: r.name })}</option>{/each}
+        {#each sortedUsers as u (u.id)}<option value={`user:${u.id}`}>{u.display_name}</option>{/each}
+        {#each sortedRoles as r (r.id)}<option value={`role:${r.id}`}>{t('admin.effective.role', { name: r.name })}</option>{/each}
       </select>
     </label>
     <label class="field">

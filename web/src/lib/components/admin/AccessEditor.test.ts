@@ -71,3 +71,45 @@ test('unknown subjects show their id; the passed list is not mutated', async () 
   await fireEvent.click(screen.getByText('Löschen'));
   expect(entries).toHaveLength(1);
 });
+
+test('entries list users first, then roles, each by name; the subject options are sorted by name', () => {
+  const many = [
+    { id: 'u2', username: 'zora', display_name: 'Zora' },
+    { id: 'u1', username: 'anna', display_name: 'anna' }
+  ] as AdminUser[];
+  const rs = [
+    { id: 'r2', name: 'Zeta', require_2fa: false },
+    { id: 'r1', name: 'Alpha', require_2fa: false }
+  ] as Role[];
+  render(AccessEditor, {
+    entries: [
+      { role_id: 'r2', allowed: true },
+      { user_id: 'u2', allowed: true },
+      { role_id: 'r1', allowed: false },
+      { user_id: 'u1', allowed: true }
+    ],
+    users: many,
+    roles: rs,
+    onsave: vi.fn()
+  });
+  expect(subjects()).toEqual(['anna', 'Zora', 'Rolle Alpha', 'Rolle Zeta']);
+  const [subject] = screen.getAllByRole('combobox') as HTMLSelectElement[];
+  expect([...subject.options].map((o) => o.value)).toEqual(['', 'user:u1', 'user:u2', 'role:r1', 'role:r2']);
+});
+
+test('deleting from the sorted list removes the right entry', async () => {
+  const onsave = vi.fn();
+  render(AccessEditor, {
+    entries: [
+      { role_id: 'r1', allowed: true },
+      { user_id: 'u1', allowed: false }
+    ],
+    users,
+    roles,
+    onsave
+  });
+  expect(subjects()).toEqual(['Anna', 'Rolle Familie']);
+  await fireEvent.click(screen.getAllByText('Löschen')[0]);
+  await fireEvent.click(screen.getByText('Speichern'));
+  expect(onsave).toHaveBeenCalledWith([{ role_id: 'r1', allowed: true }]);
+});
