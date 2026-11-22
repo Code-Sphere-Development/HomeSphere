@@ -74,6 +74,12 @@ func (l Layout) Plugins() string { return filepath.Join(l.Root, "plugins") }
 // PluginData is the data directory of plugin id.
 func (l Layout) PluginData(id string) string { return filepath.Join(l.Plugins(), id) }
 
+// SupervisorSocket is the API socket of the app supervisor
+// (cmd/smarthome-supervisor); the core's client connects to it.
+func (l Layout) SupervisorSocket() string {
+	return filepath.Join(l.Root, "supervisor", "supervisor.sock")
+}
+
 // Launcher is the launcher's private directory.
 func (l Layout) Launcher() string { return filepath.Join(l.Root, "launcher") }
 

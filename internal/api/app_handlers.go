@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -27,6 +28,17 @@ type AppService struct {
 	Auth    *apps.Auth
 	Manager *apps.Manager
 	Checker *apps.Checker
+	// Super is the supervisor client; nil answers the supervisor endpoints
+	// like a missing socket (503).
+	Super SupervisorClient
+	// BaseCtx is the lifetime of the job follow-ups (the app's, not a
+	// request's); nil means context.Background(). PollInterval (default 1 s)
+	// and JobTimeout (default 15 min) tune them.
+	BaseCtx      context.Context
+	PollInterval time.Duration
+	JobTimeout   time.Duration
+
+	followers sync.WaitGroup
 }
 
 // appsService returns the service, or answers 404 when apps are not wired.

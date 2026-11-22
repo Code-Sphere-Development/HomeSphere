@@ -19,6 +19,7 @@ import (
 
 	"smarthome/internal/api"
 	"smarthome/internal/apps"
+	appsup "smarthome/internal/apps/supervisor"
 	"smarthome/internal/audit"
 	"smarthome/internal/automations"
 	"smarthome/internal/backup"
@@ -124,6 +125,11 @@ type App struct {
 	appAuth     *apps.Auth
 	appsMgr     *apps.Manager
 	appCheck    *apps.Checker
+	appService  *api.AppService
+	// appJobsCtx is the lifetime of the supervisor job follow-ups; Run
+	// cancels it (stopAppJobs) at shutdown.
+	appJobsCtx  context.Context
+	stopAppJobs context.CancelFunc
 	api         *api.Server
 	handler     http.Handler
 
@@ -292,6 +298,13 @@ func New(cfg Config) (*App, error) {
 	// reads the checker's problems.
 	a.appStore = apps.NewStore(db, a.dashboards, appPorts, a.platformURL)
 	a.appCheck = apps.NewChecker(a.appStore, nil, time.Now)
+	// The supervisor is optional: without its socket the probe fails, which
+	// only matters (health problem) once an installed app exists.
+	appSuper := appsup.NewClient(cfg.Layout.SupervisorSocket())
+	a.appCheck.SetSupervisorProbe(func(ctx context.Context) error {
+		_, err := appSuper.Status(ctx)
+		return err
+	}, a.appStore.HasInstalled)
 	// Health only reads.
 	a.health = health.New(health.Config{
 		DB:           db,
@@ -347,6 +360,9 @@ func New(cfg Config) (*App, error) {
 	// listener; nothing else of the core's middleware applies there (the
 	// proxy sets its own framing and Origin rules).
 	a.appsMgr.Middleware = api.RealIP(a.settings, a.health.RecordInsecureAccess)
+	a.appJobsCtx, a.stopAppJobs = context.WithCancel(context.Background())
+	a.appService = &api.AppService{Store: a.appStore, Auth: a.appAuth, Manager: a.appsMgr, Checker: a.appCheck,
+		Super: appSuper, BaseCtx: a.appJobsCtx}
 	srv := api.NewServer(api.Deps{
 		Identity:         a.identity,
 		Settings:         a.settings,
@@ -374,7 +390,7 @@ func New(cfg Config) (*App, error) {
 		Backup:           a.backup,
 		Restart:          a.requestRestart,
 		Apps:             a.appsMgr,
-		AppService:       &api.AppService{Store: a.appStore, Auth: a.appAuth, Manager: a.appsMgr, Checker: a.appCheck},
+		AppService:       a.appService,
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
@@ -661,6 +677,14 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return fmt.Errorf("app: app ports: %w", err)
 	}
 	defer a.appsMgr.Close()
+	// Installed apps are reconciled with the supervisor in the background,
+	// only when it answers, so the start never waits for it. Job follow-ups
+	// of the admin API end with the app (before the store closes).
+	a.appService.StartSync()
+	defer func() {
+		a.stopAppJobs()
+		a.appService.WaitJobs()
+	}()
 	// Availability checks of the apps feed the health problems.
 	checkCtx, stopChecks := context.WithCancel(context.Background())
 	var checkWG sync.WaitGroup
