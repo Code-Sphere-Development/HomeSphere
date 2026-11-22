@@ -154,6 +154,7 @@ func TestOwnerGoneHealthProblem(t *testing.T) {
 	if err := f.ident.UpdateUser(ctx, u); err != nil {
 		t.Fatal(err)
 	}
+	f.settle(t) // the engine's owner cache follows the account change
 	p, ok := problemOf(f.problems(t), KindAutomationOwnerMissing)
 	if !ok || !slices.Equal(problemIDs(t, p), []string{a.ID}) || p.Severity != health.SeverityProblem || p.IsDevice() {
 		t.Fatalf("problem: %+v ok=%v", p, ok)
@@ -170,6 +171,7 @@ func TestOwnerGoneHealthProblem(t *testing.T) {
 	if err := f.ident.UpdateUser(ctx, u); err != nil {
 		t.Fatal(err)
 	}
+	f.settle(t) // the engine's owner cache follows the account change
 	if _, ok := problemOf(f.problems(t), KindAutomationOwnerMissing); ok {
 		t.Fatal("problem after the owner was enabled")
 	}
@@ -184,6 +186,7 @@ func TestOwnerGoneHealthProblem(t *testing.T) {
 	if err := f.ident.DeleteUser(ctx, anna.UserID); err != nil {
 		t.Fatal(err)
 	}
+	f.settle(t) // the engine's owner cache follows the account change
 	if p, ok := problemOf(f.problems(t), KindAutomationOwnerMissing); !ok || !slices.Equal(problemIDs(t, p), []string{a.ID}) {
 		t.Fatalf("deleted owner: %+v ok=%v", p, ok)
 	}

@@ -362,11 +362,15 @@ func (s *stateRT) waitForLock(l *overrideLock, now time.Time) {
 	if s.closed {
 		return
 	}
+	end := l.Until
 	if l.UntilCap != "" {
-		s.lockCap = l.UntilCap
-		return
+		// Until the mode changes, but at the latest at the 24 h cap.
+		s.lockCap, end = l.UntilCap, l.CapEnd
+		if end.IsZero() {
+			return
+		}
 	}
-	d := l.Until.Sub(now)
+	d := end.Sub(now)
 	if d < 0 {
 		d = 0
 	}

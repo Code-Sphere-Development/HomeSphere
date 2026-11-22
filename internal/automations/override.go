@@ -46,11 +46,13 @@ type manualRecord struct {
 
 // overrideLock is a lock a manual command sets on a rule's command: until
 // a time (Until), or until the mode capability UntilCap no longer has the
-// value it had at the manual command (Until zero).
+// value it had at the manual command (Until zero), at the latest until
+// CapEnd (maxManualAge after the manual command).
 type overrideLock struct {
 	CapabilityID string // the capability the person commanded
 	Until        time.Time
 	UntilCap     string
+	CapEnd       time.Time // set for a mode lock
 }
 
 // describe is the lock as shown in a trace step.
@@ -218,7 +220,7 @@ func (e *Engine) manualDecision(ctx context.Context, a Automation, capID string,
 		}
 	}
 	if len(d.exclude) == len(leaves) {
-		return lockDecision{all: &d.locks[0]}
+		return lockDecision{all: d.next()}
 	}
 	return d
 }
@@ -260,7 +262,7 @@ func (e *Engine) lockOf(ctx context.Context, ov Override, rec manualRecord, now 
 		if !ok {
 			break // not readable at the time of the command: fallback
 		}
-		l.Until, l.UntilCap = time.Time{}, capID
+		l.Until, l.UntilCap, l.CapEnd = time.Time{}, capID, maxEnd
 		st, err := e.deps.Devices.State(ctx, capID)
 		if err != nil {
 			return l, true

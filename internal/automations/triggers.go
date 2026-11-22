@@ -116,27 +116,83 @@ func (rt *ruleRT) onDeviceEvent(ev devices.DeviceEvent, at time.Time) {
 	}
 }
 
+// onHealth runs on the event loop: it decides from the engine's caches and
+// leaves database work to background goroutines.
 func (rt *ruleRT) onHealth(h healthInfo, at time.Time) {
 	for _, t := range rt.triggers {
-		if t.node.Type == "health" && h.matches(t.node) {
-			if platformHealth(t.node) && !rt.e.ownerReadsPlatform(rt.a) {
+		if t.node.Type != "health" || !h.matches(t.node) {
+			continue
+		}
+		info := TriggerInfo{Type: "health", Index: t.idx, Kind: h.kind, CapabilityID: h.capID, DeviceID: h.devID,
+			PluginID: h.pluginID, Detail: h.detail, At: at}
+		switch {
+		case platformHealth(t.node):
+			if !rt.e.ownerReadsPlatform(rt.a) {
 				rt.refuseHealth(t.idx, h, at)
 				continue
 			}
-			rt.fire(TriggerInfo{Type: "health", Index: t.idx, Kind: h.kind, CapabilityID: h.capID, DeviceID: h.devID,
-				PluginID: h.pluginID, Detail: h.detail, At: at})
+		case h.capID != "":
+			// Device health of a capability the owner cannot see is
+			// skipped silently (the rule must not learn about it).
+			ok, known := rt.e.viewCached(rt.a.OwnerUserID, h.capID)
+			if !known {
+				rt.fireIfVisible(info)
+				continue
+			}
+			if !ok {
+				continue
+			}
 		}
+		rt.fire(info)
 	}
 }
 
+// fireIfVisible fires info in the background once the owner's view right
+// on its capability is confirmed (and cached).
+func (rt *ruleRT) fireIfVisible(info TriggerInfo) {
+	e := rt.e
+	e.bg.Add(1)
+	go func() {
+		defer e.bg.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), ownerTimeout)
+		defer cancel()
+		if e.canView(ctx, rt.a.OwnerUserID, info.CapabilityID) {
+			rt.fire(info)
+		}
+	}()
+}
+
+// refuseThrottle is how often a refused platform health occurrence is
+// traced per rule and trigger.
+const refuseThrottle = 10 * time.Minute
+
 // refuseHealth records that a platform health occurrence was not handed to
-// a rule whose owner is no administrator (any more).
+// a rule whose owner is no administrator (any more): at most one trace per
+// rule and trigger per refuseThrottle, written off the event loop.
 func (rt *ruleRT) refuseHealth(idx int, h healthInfo, at time.Time) {
+	e := rt.e
+	key := rt.a.ID + "\x00" + strconv.Itoa(idx)
+	now := e.deps.Clock.Now()
+	e.refusedMu.Lock()
+	if last, ok := e.refusedAt[key]; ok && now.Sub(last) < refuseThrottle {
+		e.refusedMu.Unlock()
+		return
+	}
+	if e.refusedAt == nil {
+		e.refusedAt = map[string]time.Time{}
+	}
+	e.refusedAt[key] = now
+	e.refusedMu.Unlock()
 	fin := at
-	rt.e.record(Trace{ID: ids.New(), AutomationID: rt.a.ID, StartedAt: at, FinishedAt: &fin,
+	tr := Trace{ID: ids.New(), AutomationID: rt.a.ID, StartedAt: at, FinishedAt: &fin,
 		Trigger: mustJSON(TriggerInfo{Type: "health", Index: idx, Kind: h.kind, At: at}),
 		Steps:   mustJSON([]Step{{Path: "trigger", Type: "health", Result: StepRefused, Reason: ReasonOwnerNotAdmin, At: at}}),
-		Result:  ResultRefused, Error: ReasonOwnerNotAdmin})
+		Result:  ResultRefused, Error: ReasonOwnerNotAdmin}
+	e.bg.Add(1)
+	go func() {
+		defer e.bg.Done()
+		e.record(tr)
+	}()
 }
 
 // checkFor cancels a pending for_seconds whose state no longer holds.

@@ -15,6 +15,7 @@ import (
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/helpers"
+	"smarthome/internal/identity"
 	"smarthome/internal/policy"
 )
 
@@ -162,6 +163,20 @@ type Engine struct {
 	dropTotal uint64
 	dropSince time.Time // first drop of the current run of drops
 	dropLast  time.Time // last increase seen
+
+	// owners and views cache owner accounts and view decisions for the
+	// event loop (see owners.go); bg tracks the background work they and
+	// the loop start (refills, refusal traces).
+	owners  ownerCache
+	viewMu  sync.Mutex
+	views   map[string]viewEntry
+	viewGen uint64
+	bg      sync.WaitGroup
+
+	// refusedAt throttles the traces of refused platform health
+	// occurrences per rule and trigger (see refuseHealth).
+	refusedMu sync.Mutex
+	refusedAt map[string]time.Time
 }
 
 // Stats are the engine's counters. BusDropped counts bus events the engine
@@ -270,6 +285,7 @@ func (e *Engine) Close() {
 	cancel()
 	<-done
 	e.runs.Wait()
+	e.bg.Wait()
 }
 
 // Stats returns the counters.
@@ -432,6 +448,11 @@ func (e *Engine) install(ctx context.Context, a Automation) error {
 		e.snapshotSinceLocked(id, st, e.deps.Clock.Now())
 		e.mu.Unlock()
 	}
+	// Platform health is decided on the event loop from the owner cache:
+	// fill it now, so the first occurrence is not refused as a miss.
+	if rt.platform {
+		_, _ = e.ownerLookup(ctx, a.OwnerUserID)
+	}
 	rt.armSources()
 	return nil
 }
@@ -545,6 +566,7 @@ func (e *Engine) compile(ctx context.Context, a Automation) (*ruleRT, error) {
 			}
 			t.capID = id
 		case "health":
+			rt.platform = rt.platform || platformHealth(n)
 		default:
 			// time, sun, interval: armed by a TriggerSource, if any.
 			rt.external = append(rt.external, t)
@@ -576,6 +598,7 @@ func (e *Engine) collectWaits(ctx context.Context, rt *ruleRT, list []Node) {
 				e.conditionCaps(ctx, u, rt.waitCaps)
 			case u.Type == "health":
 				rt.waitHealth = true
+				rt.platform = rt.platform || platformHealth(*u)
 			case u.CapabilityID != "":
 				rt.waitCaps[u.CapabilityID] = true
 			}
@@ -604,6 +627,8 @@ func (e *Engine) loop() {
 			if d := e.sub.Dropped(); d != e.busDropped.Load() {
 				slog.Warn("automations: bus events dropped; event triggers cannot be replayed", "total", d)
 				e.busDropped.Store(d)
+				// A lost policy change may have changed any account or right.
+				e.clearOwners()
 			}
 			e.processed.Add(1)
 			if e.onEvent != nil {
@@ -664,9 +689,16 @@ func (e *Engine) handle(ctx context.Context, ev events.Event) {
 			rt.onDeviceEvent(p, at)
 		}
 	case string:
+		// A policy change: cached view decisions are stale; a role change
+		// may concern any account.
+		e.clearViews()
+		if strings.HasPrefix(p, "role:") {
+			e.clearOwners()
+		}
 		// An account changed ("user:<id>"): state rules it owns evaluate
 		// again, so one whose owner is valid again converges.
 		if id, ok := strings.CutPrefix(p, "user:"); ok {
+			e.invalidateOwner(id)
 			e.mu.Lock()
 			var owned []*stateRT
 			for _, s := range e.states {
@@ -707,27 +739,21 @@ func (e *Engine) deliver(ev events.Event) {
 	}
 }
 
-// ownerActor resolves the owner of a fresh for a run: a missing or disabled
-// owner refuses the run (reason owner_missing / owner_disabled).
+// ownerActor resolves the owner afresh for a run: a missing or disabled
+// owner refuses the run (reason owner_missing / owner_disabled); a failed
+// lookup refuses it with reason error.
 func (e *Engine) ownerActor(ctx context.Context, a Automation) (policy.Actor, string, error) {
 	sub, err := e.deps.Users.GetSubject(ctx, a.OwnerUserID)
-	if err != nil {
+	if errors.Is(err, identity.ErrNotFound) {
 		return policy.Actor{}, ReasonOwnerMissing, err
+	}
+	if err != nil {
+		return policy.Actor{}, ReasonError, err
 	}
 	if sub.Disabled {
 		return policy.Actor{}, ReasonOwnerDisabled, errors.New("the owner is disabled")
 	}
 	return policy.Actor{Kind: policy.ActorUser, UserID: a.OwnerUserID, Subject: sub}, "", nil
-}
-
-// ownerReadsPlatform reports whether the owner of a rule is an enabled
-// administrator, the only owners whose rules may react to platform health
-// problems. It fails closed: a lookup error counts as no.
-func (e *Engine) ownerReadsPlatform(a Automation) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	sub, err := e.deps.Users.GetSubject(ctx, a.OwnerUserID)
-	return err == nil && sub.IsAdmin && !sub.Disabled
 }
 
 // DryRun evaluates rule id against the current states with the simulated

@@ -284,10 +284,14 @@ func (r *runner) commandStep(ctx context.Context, path, typ, capID string, cmd d
 		}
 		return out, true
 	}
-	if len(d.exclude) > 0 {
-		s.Value = map[string]any{"excluded": d.exclude, "reason": ReasonManualOverride}
-	}
 	if r.dry {
+		var visible []string
+		for _, id := range d.exclude {
+			if lv, err := r.e.deps.Devices.CapabilityLevel(ctx, r.actor, id); err == nil && lv >= policy.LevelView {
+				visible = append(visible, id)
+			}
+		}
+		s.Value = excludedValue(visible, len(d.exclude))
 		lv, err := r.e.deps.Devices.CapabilityLevel(ctx, r.actor, capID)
 		if err != nil || lv < policy.LevelControl {
 			s.Result, s.Reason = StepRefused, ReasonNoRight
@@ -300,6 +304,7 @@ func (r *runner) commandStep(ctx context.Context, path, typ, capID string, cmd d
 	res, err := r.e.deps.Devices.Execute(mctx, r.actor, capID, cmd,
 		devices.ExecOptions{Confirm: r.a.AllowSecurity, ExcludeMembers: d.exclude})
 	s.Pending, s.Skipped, s.SkippedHidden = res.Pending, res.Skipped, res.SkippedHidden
+	s.Value = excludedValue(res.Excluded, len(d.exclude))
 	switch {
 	case err != nil && (ctx.Err() != nil || errors.Is(err, context.Canceled)):
 		// Cancelled while the command was in flight (restart, reload,
@@ -325,6 +330,23 @@ func (r *runner) commandStep(ctx context.Context, path, typ, capID string, cmd d
 		s.Result, s.Reason, s.Error = StepError, ReasonError, err.Error()
 	}
 	return out, s.Result == StepOK
+}
+
+// excludedValue is the step value naming the group members left out for a
+// manual override: only those the owner may see (visible), the others
+// counted as hidden. nil if none were left out.
+func excludedValue(visible []string, total int) any {
+	if total == 0 {
+		return nil
+	}
+	if visible == nil {
+		visible = []string{}
+	}
+	v := map[string]any{"excluded": visible, "reason": ReasonManualOverride}
+	if total > len(visible) {
+		v["excluded_hidden"] = total - len(visible)
+	}
+	return v
 }
 
 // setMode commands the mode's capability: turn_on/turn_off for a switch,
@@ -495,8 +517,16 @@ func (r *runner) wait(ctx context.Context, n *Node, path string) bool {
 				continue
 			}
 			if waitMatches(until, ev) {
-				if until.Type == "health" && platformHealth(*until) && !r.e.ownerReadsPlatform(r.a) {
-					r.add(Step{Path: path, Type: n.Type, Result: StepRefused, Reason: ReasonOwnerNotAdmin})
+				if until.Type == "health" && platformHealth(*until) {
+					// The owner may have been demoted since the rule was
+					// saved: the run ends refused (once, not per event).
+					if info, err := r.e.ownerLookup(ctx, r.a.OwnerUserID); err != nil || !info.readsPlatform() {
+						r.add(Step{Path: path, Type: n.Type, Result: StepRefused, Reason: ReasonOwnerNotAdmin})
+						return true
+					}
+				} else if capID := eventCapability(ev); capID != "" && !r.e.canView(ctx, r.a.OwnerUserID, capID) {
+					// An occurrence on a capability the owner cannot see
+					// does not count.
 					continue
 				}
 				r.add(Step{Path: path, Type: n.Type, Result: StepSatisfied})
@@ -504,6 +534,22 @@ func (r *runner) wait(ctx context.Context, n *Node, path string) bool {
 			}
 		}
 	}
+}
+
+// eventCapability is the capability a device, state or health event is
+// about ("" if none).
+func eventCapability(ev events.Event) string {
+	switch p := ev.Payload.(type) {
+	case devices.DeviceEvent:
+		return p.CapabilityID
+	case devices.StateEvent:
+		return p.CapabilityID
+	default:
+		if h, ok := healthOf(p); ok {
+			return h.capID
+		}
+	}
+	return ""
 }
 
 // waitMatches reports whether ev is the occurrence a wait for a trigger

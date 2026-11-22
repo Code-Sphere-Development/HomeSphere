@@ -19,6 +19,7 @@ const (
 	KindAutomationOwnerMissing    = "automation_owner_missing"
 	KindAutomationEventsDropped   = "automation_events_dropped"
 	KindAutomationFailing         = "automation_failing"
+	KindAutomationRefused         = "automation_refused"
 	KindAutomationNoLocation      = "automation_no_location"
 	KindAutomationSensorUncovered = "automation_sensor_uncovered"
 )
@@ -28,6 +29,10 @@ const (
 	// FailingRuns failed runs within FailingWindow make a rule failing.
 	FailingRuns   = 3
 	FailingWindow = time.Hour
+	// RefusedRuns refused runs within RefusedWindow make a rule refused
+	// (the owner lacks a right, a security or PIN rule blocks a command).
+	RefusedRuns   = 3
+	RefusedWindow = time.Hour
 	// droppedWindow: bus drops are reported for this long after the last.
 	droppedWindow = time.Hour
 )
@@ -46,7 +51,10 @@ const (
 //   - automation_events_dropped: the engine lost bus events within the
 //     last hour,
 //   - automation_failing: rules with at least FailingRuns failed runs in
-//     the last hour,
+//     the last hour (result error only),
+//   - automation_refused: rules with at least RefusedRuns refused runs in
+//     the last hour; refusals for a missing or disabled owner are left out
+//     (automation_owner_missing reports them),
 //   - automation_no_location: sun triggers without a home location.
 func (e *Engine) Problems(ctx context.Context) []health.Problem {
 	var out []health.Problem
@@ -63,6 +71,7 @@ func (e *Engine) Problems(ctx context.Context) []health.Problem {
 		return out
 	}
 	var flapIDs, flapCaps, ownerIDs, ownerUsers, locIDs []string
+	geoSet := e.geo().Set
 	for _, a := range list {
 		if a.PausedReason == PausedFlapping {
 			flapIDs = append(flapIDs, a.ID)
@@ -73,13 +82,15 @@ func (e *Engine) Problems(ctx context.Context) []health.Problem {
 		if !a.Enabled || a.PausedReason != "" {
 			continue
 		}
-		if sub, err := e.deps.Users.GetSubject(ctx, a.OwnerUserID); err != nil || sub.Disabled {
+		// A failed lookup is no evidence: only a missing or disabled
+		// account is reported.
+		if info, err := e.ownerLookup(ctx, a.OwnerUserID); err == nil && (info.missing || info.disabled) {
 			ownerIDs = append(ownerIDs, a.ID)
 			if !slices.Contains(ownerUsers, a.OwnerUserID) {
 				ownerUsers = append(ownerUsers, a.OwnerUserID)
 			}
 		}
-		if !e.geo().Set && hasSunTrigger(a) {
+		if !geoSet && hasSunTrigger(a) {
 			locIDs = append(locIDs, a.ID)
 		}
 	}
@@ -111,6 +122,13 @@ func (e *Engine) Problems(ctx context.Context) []health.Problem {
 			ids = append(ids, id)
 		}
 		add(KindAutomationFailing, health.SeverityProblem, ids, map[string]any{"runs": failing, "window_seconds": int(FailingWindow.Seconds())})
+	}
+	if refused, err := e.deps.Store.RefusedRules(ctx, now.Add(-RefusedWindow), RefusedRuns); err == nil {
+		ids := make([]string, 0, len(refused))
+		for id := range refused {
+			ids = append(ids, id)
+		}
+		add(KindAutomationRefused, health.SeverityProblem, ids, map[string]any{"runs": refused, "window_seconds": int(RefusedWindow.Seconds())})
 	}
 	return out
 }
@@ -212,12 +230,33 @@ func (s *Service) BrokenReferences(ctx context.Context) ([]string, error) {
 	return ids, nil
 }
 
-// FailingRules returns, per rule, the number of failed runs (result error)
-// started since, for the rules with at least min of them.
+// FailingRules returns, per enabled rule that is not paused, the number of
+// failed runs (result error) started since, for the rules with at least min
+// of them.
 func (s *Service) FailingRules(ctx context.Context, since time.Time, min int) (map[string]int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT automation_id, COUNT(*) FROM automation_traces
-		WHERE result = ? AND started_at >= ? GROUP BY automation_id HAVING COUNT(*) >= ?`,
-		ResultError, store.FormatTime(since), min)
+	return s.countRuns(ctx, ResultError, since, min)
+}
+
+// RefusedRules is FailingRules for refused runs, leaving out refusals for a
+// missing or disabled owner.
+func (s *Service) RefusedRules(ctx context.Context, since time.Time, min int) (map[string]int, error) {
+	return s.countRuns(ctx, ResultRefused, since, min, ReasonOwnerMissing, ReasonOwnerDisabled)
+}
+
+// countRuns counts, per enabled rule that is not paused, the runs with the
+// result started since whose error is none of skipErrors, for the rules
+// with at least min of them.
+func (s *Service) countRuns(ctx context.Context, result string, since time.Time, min int, skipErrors ...string) (map[string]int, error) {
+	q := `SELECT t.automation_id, COUNT(*) FROM automation_traces t JOIN automations a ON a.id = t.automation_id
+		WHERE a.enabled = 1 AND a.paused_reason = '' AND t.result = ? AND t.started_at >= ?`
+	args := []any{result, store.FormatTime(since)}
+	for _, e := range skipErrors {
+		q += ` AND t.error <> ?`
+		args = append(args, e)
+	}
+	q += ` GROUP BY t.automation_id HAVING COUNT(*) >= ?`
+	args = append(args, min)
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -24,6 +24,7 @@ type ruleRT struct {
 	needsInbox bool                       // the rule has a wait action
 	waitCaps   map[string]bool            // capabilities its waits watch
 	waitHealth bool                       // a wait waits for a health event
+	platform   bool                       // a trigger or wait is on platform health
 	sinceKeys  map[string]map[string]bool // capability -> keys of "for at least" conditions
 
 	dropped atomic.Uint64

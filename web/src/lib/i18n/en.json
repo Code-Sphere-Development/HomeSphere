@@ -329,6 +329,7 @@
       "automation_owner_missing": "automation without a valid owner",
       "automation_events_dropped": "automations missed events",
       "automation_failing": "automation keeps failing",
+      "automation_refused": "automation keeps being refused",
       "automation_no_location": "sun trigger without a location",
       "notify_telegram_token_invalid": "telegram bot token rejected",
       "automation_sensor_uncovered": "water sensor without an automation",
