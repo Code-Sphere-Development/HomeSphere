@@ -27,13 +27,10 @@ const apps = [
   { id: 'a2', slug: 'grafana', name: 'Grafana', icon: '', open_mode: 'tab' as const, status: 'down' as const }
 ];
 
-function setActivation(active: boolean) {
-  Object.defineProperty(navigator, 'userActivation', { value: { isActive: active }, configurable: true });
-}
-
 let n = 0;
 let fetchMock: ReturnType<typeof vi.fn>;
 let open: ReturnType<typeof vi.fn>;
+let child: { opener: unknown; location: { href: string }; close: ReturnType<typeof vi.fn> };
 
 beforeEach(() => {
   locale.set('de');
@@ -45,9 +42,10 @@ beforeEach(() => {
     url.includes('/launch') ? json({ url: `https://wiki.example/t?ticket=${++n}` }) : json({}, 404)
   );
   vi.stubGlobal('fetch', fetchMock);
-  open = vi.fn(() => ({}));
+  child = { opener: 'parent', location: { href: '' }, close: vi.fn() };
+  // As in the spec: noopener makes window.open return null.
+  open = vi.fn((_u: string, _t: string, features?: string) => (features?.includes('noopener') ? null : child));
   vi.stubGlobal('open', open);
-  setActivation(false);
 });
 
 afterEach(() => {
@@ -75,31 +73,51 @@ test('frame mode without next sends none; reload gets a fresh url', async () => 
   await waitFor(() => expect(screen.getByTitle('Wiki').getAttribute('src')).toBe('https://wiki.example/t?ticket=2'));
 });
 
-test('"In neuem Tab öffnen" launches anew and opens noopener', async () => {
+test('"In neuem Tab öffnen" opens a window in the click, then sets a fresh url', async () => {
   render(Page);
   await screen.findByTitle('Wiki');
   await fireEvent.click(screen.getByRole('button', { name: 'In neuem Tab öffnen' }));
-  await waitFor(() => expect(open).toHaveBeenCalledWith('https://wiki.example/t?ticket=2', '_blank', 'noopener'));
+  expect(open).toHaveBeenCalledWith('', '_blank');
+  await waitFor(() => expect(child.location.href).toBe('https://wiki.example/t?ticket=2'));
+  expect(child.opener).toBeNull();
 });
 
-test('tab mode: no auto-open without a click, button opens', async () => {
+test('tab mode: no launch on load, the button opens', async () => {
   h.slug = 'grafana';
   render(Page);
   const btn = await screen.findByRole('button', { name: 'App öffnen' });
   expect(open).not.toHaveBeenCalled();
   expect(fetchMock).not.toHaveBeenCalled();
   await fireEvent.click(btn);
-  await waitFor(() => expect(open).toHaveBeenCalledWith('https://wiki.example/t?ticket=1', '_blank', 'noopener'));
+  await waitFor(() => expect(child.location.href).toBe('https://wiki.example/t?ticket=1'));
+  expect(child.opener).toBeNull();
 });
 
-test('tab mode: auto-opens after a click, hint when blocked', async () => {
-  setActivation(true);
+test('blocked window shows the hint and does not launch', async () => {
   open.mockReturnValue(null);
   h.slug = 'grafana';
   render(Page);
-  await screen.findByText(/blockiert/);
-  expect(open).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole('button', { name: 'App öffnen' })).toBeTruthy();
+  await fireEvent.click(await screen.findByRole('button', { name: 'App öffnen' }));
+  expect(await screen.findByText(/blockiert/)).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test('launch error closes the opened window', async () => {
+  h.slug = 'grafana';
+  fetchMock.mockImplementation(async () => json({ error: { code: 'x' } }, 500));
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'App öffnen' }));
+  await waitFor(() => expect(child.close).toHaveBeenCalled());
+  expect(child.location.href).toBe('');
+});
+
+test('refreshing the app list does not re-launch the frame', async () => {
+  render(Page);
+  await screen.findByTitle('Wiki');
+  app.update((a) => ({ ...a, apps: a.apps.map((x) => ({ ...x, status: 'down' as const })) }));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(screen.getByTitle('Wiki').getAttribute('src')).toBe('https://wiki.example/t?ticket=1');
 });
 
 test('unknown slug and launch 404 show not found', async () => {

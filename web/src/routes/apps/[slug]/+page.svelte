@@ -19,30 +19,22 @@
   let busy = $state(false);
   let seq = 0;
 
-  /** Whether the click that led here still allows a popup. */
-  function mayPopup(): boolean {
-    return (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive === true;
-  }
-
   function fail(e: unknown) {
     if (e instanceof ApiError && e.status === 404) notFound = true;
     else error = errorMessage(e) || t('apps.launch_failed');
   }
 
-  // Frame: every (re)load fetches a fresh ticket; tab: only try to auto-open after a click.
-  async function load(id: string, mode: 'frame' | 'tab', n: string | undefined) {
+  // Frame: every (re)load fetches a fresh ticket.
+  async function load(id: string, n: string | undefined) {
     const my = ++seq;
     error = '';
     notFound = false;
     blocked = false;
     src = '';
-    if (mode === 'tab' && !mayPopup()) return;
     busy = true;
     try {
       const url = await launchApp(id, n);
-      if (my !== seq) return;
-      if (mode === 'frame') src = url;
-      else if (!window.open(url, '_blank', 'noopener')) blocked = true;
+      if (my === seq) src = url;
     } catch (e) {
       if (my === seq) fail(e);
     } finally {
@@ -50,24 +42,35 @@
     }
   }
 
+  // Depends on primitives only: a refreshed app list must not re-launch the frame.
+  const itemId = $derived(item?.id ?? '');
+  const itemMode = $derived(item?.open_mode ?? '');
   $effect(() => {
-    if (item) void load(item.id, item.open_mode, next);
+    if (itemId && itemMode === 'frame') void load(itemId, next);
     else {
       seq++;
       src = '';
     }
   });
 
-  // A new tab needs its own ticket: tickets are single use.
+  // A new tab needs its own ticket (single use). The window is opened inside the
+  // click, before any await, so Safari allows it; the ticket URL follows.
   async function openInTab() {
     if (!item) return;
     error = '';
     blocked = false;
+    const w = window.open('', '_blank');
+    if (!w) {
+      blocked = true;
+      return;
+    }
     busy = true;
     try {
       const url = await launchApp(item.id, next);
-      if (!window.open(url, '_blank', 'noopener')) blocked = true;
+      w.opener = null;
+      w.location.href = url;
     } catch (e) {
+      w.close();
       fail(e);
     } finally {
       busy = false;
@@ -75,7 +78,7 @@
   }
 
   function reload() {
-    if (item) void load(item.id, item.open_mode, next);
+    if (itemId) void load(itemId, next);
   }
 </script>
 
@@ -115,7 +118,7 @@
   .frame {
     display: flex;
     flex-direction: column;
-    height: calc(100dvh - 2 * var(--space-4));
+    height: calc(100dvh - var(--space-4) - var(--space-6));
     gap: var(--space-2);
   }
   :global(.app[data-form-factor='phone']) .frame {
