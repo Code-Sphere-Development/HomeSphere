@@ -1,0 +1,284 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, test } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { locale } from '$lib/i18n';
+import type { CapRef, Trace } from '$lib/automations';
+import AllowSecuritySwitch from './AllowSecuritySwitch.svelte';
+import CapabilityPicker from './CapabilityPicker.svelte';
+import Harness from './Harness.svelte';
+import TraceView from './TraceView.svelte';
+
+const cap = (id: string, label: string, type: string, extra: Partial<CapRef> = {}): CapRef => ({
+  id,
+  label,
+  deviceName: label,
+  name: label,
+  type,
+  display_type: type,
+  commands: [],
+  attributes: {},
+  security_relevant: false,
+  require_pin: false,
+  ...extra
+});
+const CAPS = [
+  cap('c-water', 'Wassersensor Küche', 'binary_sensor', { display_type: 'water' }),
+  cap('c-lamp', 'Lampe Flur', 'light', { commands: ['turn_on', 'turn_off'] }),
+  cap('c-btn', 'Taster Bad', 'event'),
+  cap('c-door', 'Haustür', 'binary_sensor', { display_type: 'door' })
+];
+const opts = (sel: HTMLElement) => Array.from(sel.querySelectorAll('option'));
+const json = () => JSON.parse(screen.getByTestId('json').textContent!);
+
+beforeEach(() => locale.set('de'));
+
+describe('typed editors build the definition JSON', () => {
+  test('a state trigger', async () => {
+    render(Harness, { kind: 'trigger', initial: { type: 'state' }, caps: CAPS });
+    await fireEvent.change(screen.getByLabelText('Gerät / Fähigkeit'), { target: { value: 'c-water' } });
+    // The value input follows the capability: a water sensor is wet or dry.
+    const to = screen.getByLabelText('Wird (Zielwert)') as HTMLSelectElement;
+    expect(opts(to).map((o) => o.textContent)).toEqual(['(beliebig)', 'nass', 'trocken']);
+    await fireEvent.change(to, { target: { value: 'on' } });
+    expect(json()).toEqual({ type: 'state', capability_id: 'c-water', to: 'on' });
+  });
+
+  test('a numeric comparison with key, operator and duration', async () => {
+    render(Harness, { kind: 'trigger', initial: { type: 'state', capability_id: 'c-lamp' }, caps: CAPS });
+    await fireEvent.change(screen.getByLabelText('Prüfen auf'), { target: { value: 'compare' } });
+    await fireEvent.change(screen.getByLabelText('Vergleich'), { target: { value: 'ge' } });
+    await fireEvent.input(screen.getByLabelText('Wert'), { target: { value: '50' } });
+    await fireEvent.input(screen.getByLabelText('Muss anhalten für'), { target: { value: '5' } });
+    await fireEvent.change(screen.getByLabelText('Muss anhalten für: Einheit'), { target: { value: 'minutes' } });
+    await fireEvent.input(screen.getByLabelText(/^Schlüssel \(optional\)/), { target: { value: 'brightness' } });
+    expect(json()).toEqual({ type: 'state', capability_id: 'c-lamp', op: 'ge', value: 50, for_seconds: 300, key: 'brightness' });
+  });
+
+  test('changing the type starts a fresh node', async () => {
+    render(Harness, { kind: 'trigger', initial: { type: 'state', capability_id: 'c-water', to: 'on' }, caps: CAPS });
+    await fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'time' } });
+    expect(json()).toEqual({ type: 'time', at: '07:00' });
+    await fireEvent.click(screen.getByLabelText('Mo'));
+    await fireEvent.click(screen.getByLabelText('Fr'));
+    expect(json()).toEqual({ type: 'time', at: '07:00', weekdays: ['mon', 'fri'] });
+  });
+
+  test('a command action offers the capability\'s commands and parameters', async () => {
+    const lamp = cap('c-dim', 'Wohnzimmerlicht', 'light', { commands: ['turn_on', 'set_brightness'] });
+    render(Harness, { kind: 'action', initial: { type: 'command' }, caps: [...CAPS, lamp] });
+    const picker = screen.getByLabelText('Gerät / Fähigkeit') as HTMLSelectElement;
+    // Only capabilities that accept commands are offered.
+    expect(opts(picker).map((o) => o.value)).toEqual(['', 'c-lamp', 'c-dim']);
+    await fireEvent.change(picker, { target: { value: 'c-dim' } });
+    expect(json()).toEqual({ type: 'command', capability_id: 'c-dim', name: 'turn_on' });
+    await fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'set_brightness' } });
+    await fireEvent.input(screen.getByLabelText('Wert'), { target: { value: '40' } });
+    expect(json()).toEqual({ type: 'command', capability_id: 'c-dim', name: 'set_brightness', args: { value: 40 } });
+  });
+});
+
+describe('round trip through the editors (CARRY 1)', () => {
+  const notify = {
+    type: 'notify',
+    level: 'critical',
+    key: 'default:water_leak',
+    title: 'Wasserleck',
+    body: 'nass',
+    trigger_capability: true,
+    recipients: { admins: true, all_users: false, future: { x: [1] } },
+    future_field: 7
+  };
+
+  test('editing a notify action keeps recipients, trigger_capability and unknown fields', async () => {
+    render(Harness, { kind: 'action', initial: notify, caps: CAPS });
+    await fireEvent.input(screen.getByLabelText('Titel'), { target: { value: 'Wasser im Keller' } });
+    await fireEvent.change(screen.getByLabelText('Stufe'), { target: { value: 'warning' } });
+    expect(json()).toEqual({ ...notify, title: 'Wasser im Keller', level: 'warning' });
+  });
+
+  test('toggling one recipient flag leaves the others', async () => {
+    render(Harness, { kind: 'action', initial: notify, caps: CAPS });
+    await fireEvent.click(screen.getByLabelText('Alle Benutzer'));
+    expect(json().recipients).toEqual({ admins: true, all_users: true, future: { x: [1] } });
+    await fireEvent.click(screen.getByLabelText('Administratoren'));
+    expect(json().recipients).toEqual({ all_users: true, future: { x: [1] } });
+    expect(json().trigger_capability).toBe(true);
+  });
+
+  test('editing a state trigger keeps fields the form does not show', async () => {
+    render(Harness, { kind: 'trigger', initial: { type: 'state', capability_id: 'c-water', to: 'on', future: [1, 2] }, caps: CAPS });
+    await fireEvent.change(screen.getByLabelText('Wird (Zielwert)'), { target: { value: 'off' } });
+    expect(json()).toEqual({ type: 'state', capability_id: 'c-water', to: 'off', future: [1, 2] });
+  });
+});
+
+describe('platform health kinds are for administrators (CARRY 3)', () => {
+  const kinds = () => [];
+
+  test('a rule of an administrator may pick platform problems', () => {
+    render(Harness, { kind: 'trigger', initial: { type: 'health', kind: 'battery_low' }, ownerIsAdmin: true });
+    const labels = screen.getAllByRole('combobox').flatMap((s) => opts(s).map((o) => (o as HTMLOptionElement).value));
+    expect(labels).toContain('plugin_down');
+    expect(labels).toContain('mass_outage');
+  });
+
+  test('a rule of someone else offers device problems only and says why', () => {
+    render(Harness, { kind: 'trigger', initial: { type: 'health', kind: 'battery_low' }, ownerIsAdmin: false });
+    const values = screen.getAllByRole('combobox').flatMap((s) => opts(s).map((o) => (o as HTMLOptionElement).value));
+    expect(values).toContain('battery_low');
+    expect(values).not.toContain('plugin_down');
+    expect(values).not.toContain('mass_outage');
+    expect(screen.getByText(/nur Regeln von Administratoren/)).toBeTruthy();
+    expect(screen.queryByLabelText('Plugin (optional)')).toBeNull();
+    void kinds;
+  });
+
+  test('an existing platform kind stays visible so it can be corrected', () => {
+    render(Harness, { kind: 'trigger', initial: { type: 'health', kind: 'plugin_down' }, ownerIsAdmin: false });
+    const values = screen.getAllByRole('combobox').flatMap((s) => opts(s).map((o) => (o as HTMLOptionElement).value));
+    expect(values).toContain('plugin_down');
+    expect(values).not.toContain('disk_low');
+  });
+});
+
+describe('CapabilityPicker', () => {
+  const options = () => opts(screen.getByRole('combobox'));
+
+  test('sorted by name and filtered by type', () => {
+    render(CapabilityPicker, { label: 'Gerät', caps: CAPS, types: ['binary_sensor'], value: '' });
+    expect(options().map((o) => o.value)).toEqual(['', 'c-door', 'c-water']);
+  });
+
+  test('without a filter every capability, still by name', () => {
+    render(CapabilityPicker, { label: 'Gerät', caps: CAPS, value: 'c-btn' });
+    expect(options().map((o) => o.value)).toEqual(['c-door', 'c-lamp', 'c-btn', 'c-water']);
+  });
+
+  test('a reference to something gone is shown, not hidden', () => {
+    render(CapabilityPicker, { label: 'Gerät', caps: CAPS, value: 'ghost' });
+    expect(options().map((o) => o.textContent).join('|')).toContain('Unbekannt (ghost)');
+  });
+
+  test('long lists get a search box', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => cap(`x${i}`, `Gerät ${String(i).padStart(2, '0')}`, 'light'));
+    render(CapabilityPicker, { label: 'Gerät', caps: many, value: '' });
+    await fireEvent.input(screen.getByRole('searchbox'), { target: { value: '07' } });
+    expect(options().map((o) => o.value)).toEqual(['', 'x7']);
+  });
+});
+
+describe('TraceView', () => {
+  const base = { automation_id: 'a1', finished_at: '2026-11-22T08:00:01Z', error: '' };
+  const traces: Trace[] = [
+    {
+      ...base,
+      id: 'old',
+      started_at: '2026-11-22T07:00:00Z',
+      trigger: { type: 'event', index: 0, capability_id: 'c-btn', event: 'press' },
+      steps: [],
+      result: 'condition_false'
+    },
+    {
+      ...base,
+      id: 'new',
+      started_at: '2026-11-22T08:00:00Z',
+      trigger: { type: 'state', index: 0, capability_id: 'c-water', from: 'off', to: 'on' },
+      steps: [
+        { path: 'conditions[0]', type: 'presence', result: 'true', at: '2026-11-22T08:00:00Z' },
+        { path: 'actions[0]', type: 'command', result: 'refused', reason: 'security_not_allowed', capability_id: 'c-lamp', command: 'turn_on', at: '2026-11-22T08:00:00Z' },
+        { path: 'actions[1]', type: 'notify', result: 'skipped', reason: 'manual_override', at: '2026-11-22T08:00:00Z' }
+      ],
+      result: 'error',
+      error: 'security_not_allowed'
+    },
+    { ...base, id: 'odd', started_at: '2026-11-22T06:00:00Z', trigger: null, steps: null, result: 'from_the_future' }
+  ];
+
+  test('runs are listed newest first', () => {
+    render(TraceView, { traces });
+    const rows = screen.getAllByTestId('trace').map((r) => r.querySelector('[data-result]')!.getAttribute('data-result'));
+    expect(rows).toEqual(['error', 'condition_false', 'from_the_future']);
+  });
+
+  test('steps are hidden until a run is expanded', async () => {
+    render(TraceView, { traces, refs: { cap: (id) => CAPS.find((c) => c.id === id), mode: () => undefined, person: () => undefined, user: () => undefined, role: () => undefined } });
+    expect(screen.queryAllByTestId('step')).toHaveLength(0);
+    const head = within(screen.getAllByTestId('trace')[0]).getByRole('button');
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+    await fireEvent.click(head);
+    expect(head.getAttribute('aria-expanded')).toBe('true');
+    const steps = screen.getAllByTestId('step');
+    expect(steps).toHaveLength(3);
+    expect(steps[1].textContent).toContain('Lampe Flur');
+    expect(steps[1].textContent).toContain('abgelehnt');
+    expect(steps[1].textContent).toContain('sicherheitsrelevant, Regel nicht freigegeben');
+    // The skipped step and the manual override reason have labels (CARRY 2).
+    expect(steps[2].textContent).toContain('übersprungen');
+    expect(steps[2].textContent).toContain('von Hand übersteuert');
+    await fireEvent.click(head);
+    expect(screen.queryAllByTestId('step')).toHaveLength(0);
+  });
+
+  test('an unknown result shows a fallback label, not the raw key', () => {
+    render(TraceView, { traces });
+    const odd = screen.getAllByTestId('trace')[2];
+    expect(odd.textContent).toContain('Unbekanntes Ergebnis (from_the_future)');
+    expect(odd.textContent).not.toContain('automations.trace');
+  });
+
+  test('a dry run renders what would happen', () => {
+    const dry: Trace = {
+      ...base,
+      id: '',
+      started_at: '2026-11-22T09:00:00Z',
+      trigger: { type: 'state', index: 0, capability_id: 'c-water', to: 'on', simulated: true },
+      steps: [
+        { path: 'actions[0]', type: 'command', result: 'would_run', capability_id: 'c-lamp', command: 'turn_on', at: '2026-11-22T09:00:00Z' },
+        { path: 'actions[1]', type: 'delay', result: 'skipped', at: '2026-11-22T09:00:00Z' },
+        { path: 'actions[2]', type: 'wait', result: 'would_wait', at: '2026-11-22T09:00:00Z' }
+      ],
+      result: 'ok'
+    };
+    render(TraceView, { traces: [dry], sorted: false, expandFirst: true, refs: { cap: (id) => CAPS.find((c) => c.id === id), mode: () => undefined, person: () => undefined, user: () => undefined, role: () => undefined } });
+    const text = screen.getByTestId('trace').textContent!;
+    expect(text).toContain('Wassersensor Küche');
+    expect(text).toContain('Probelauf');
+    expect(screen.getAllByTestId('step').map((s) => s.textContent)).toEqual([
+      expect.stringContaining('würde ausgeführt'),
+      expect.stringContaining('übersprungen'),
+      expect.stringContaining('würde warten')
+    ]);
+  });
+
+  test('empty list says so', () => {
+    render(TraceView, { traces: [] });
+    expect(screen.getByText('Noch keine Läufe.')).toBeTruthy();
+  });
+});
+
+describe('allow_security switch', () => {
+  test('switching it on needs a confirmation, off does not', async () => {
+    const calls: boolean[] = [];
+    render(AllowSecuritySwitch, { checked: false, onchange: (on: boolean) => calls.push(on) });
+    const box = screen.getByLabelText('Darf sicherheitsrelevante Geräte steuern') as HTMLInputElement;
+    await fireEvent.click(box);
+    expect(calls).toEqual([]); // nothing until confirmed
+    expect(screen.getByText(/ohne dass jemand bestätigt/)).toBeTruthy();
+    // Cancel keeps it off.
+    await fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }));
+    expect(calls).toEqual([]);
+    expect(box.checked).toBe(false);
+    // Confirm switches it on.
+    await fireEvent.click(box);
+    await fireEvent.click(screen.getByRole('button', { name: 'Freigeben' }));
+    expect(calls).toEqual([true]);
+  });
+
+  test('switching it off is immediate', async () => {
+    const calls: boolean[] = [];
+    render(AllowSecuritySwitch, { checked: true, onchange: (on: boolean) => calls.push(on) });
+    await fireEvent.click(screen.getByLabelText('Darf sicherheitsrelevante Geräte steuern'));
+    expect(calls).toEqual([false]);
+    expect(screen.queryByRole('button', { name: 'Freigeben' })).toBeNull();
+  });
+});

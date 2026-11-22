@@ -17,6 +17,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"smarthome/internal/dashboards"
+	"smarthome/internal/devices"
 	"smarthome/internal/launcher"
 )
 
@@ -171,6 +172,9 @@ func LoadManifest(dir string) (Manifest, error) {
 func (m *Manifest) validate() error {
 	if !pluginIDPattern.MatchString(m.ID) {
 		return fmt.Errorf("id %q must match %s", m.ID, pluginIDPattern)
+	}
+	if m.ID == devices.HelpersPluginID {
+		return fmt.Errorf("id %q is reserved for the core's helpers", m.ID)
 	}
 	if err := checkText("name", m.Name); err != nil {
 		return err

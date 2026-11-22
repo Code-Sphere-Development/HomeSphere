@@ -19,6 +19,7 @@
   import KioskExit from '$lib/components/KioskExit.svelte';
   import Sidebar from '$lib/components/nav/Sidebar.svelte';
   import BottomBar from '$lib/components/nav/BottomBar.svelte';
+  import Bell from '$lib/components/notify/Bell.svelte';
 
   let { children }: { children: Snippet } = $props();
   let failed = $state(false);
@@ -152,7 +153,7 @@
   <div class="narrow"><p class="notice">{t('common.loading')}</p></div>
 {:else if shell}
   <div class="app" class:kiosk data-form-factor={$formFactor}>
-    {#if kiosk}<KioskExit />{/if}
+    {#if kiosk}<KioskExit />{:else}<Bell />{/if}
     {#if $formFactor !== 'phone' && !kiosk}
       <aside><Sidebar model={nav} path={page.url.pathname} compact={$formFactor === 'tablet'} /></aside>
     {/if}

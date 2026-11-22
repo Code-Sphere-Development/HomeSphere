@@ -1,6 +1,7 @@
 import { writable } from 'svelte/store';
 import { request } from '../api';
 import { setLocale } from '../i18n';
+import { dropBrowserSubscription } from '../pushClient';
 
 export interface User {
   id: string;
@@ -38,6 +39,8 @@ export async function refresh(): Promise<AuthState> {
 }
 
 export async function logout(): Promise<void> {
+  // The next person on this device must not receive this user's notifications.
+  await dropBrowserSubscription();
   try {
     await request('POST', '/auth/logout');
   } finally {

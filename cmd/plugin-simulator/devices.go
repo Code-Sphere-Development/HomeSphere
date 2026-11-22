@@ -136,6 +136,10 @@ func newSimulator(out sink) *simulator {
 		capInit{reported: map[string]any{"on": false}}) // on = open
 	add(dev("sim-thermostat", "Simulator Thermostat", nil, ctl("sim-thermostat.climate", "climate", "Thermostat", pluginsdk.TypeClimate, "")),
 		capInit{reported: map[string]any{"mode": "heat", "target_temperature": 21.0, "current_temperature": 20.5}})
+	// A wall button for automation tests: action trigger_event with
+	// reported {"event":"double_press","seq":N} presses it (a new seq per press).
+	add(dev("sim-button", "Simulator Button", nil, obs("sim-button.button", "button", "Button", pluginsdk.TypeEvent, "", nil)),
+		capInit{})
 	// The TV is offline by default, for "expected offline" tests.
 	add(dev("sim-tv", "Simulator TV", nil, ctl("sim-tv.player", "player", "TV", pluginsdk.TypeMediaPlayer, "")),
 		capInit{reported: map[string]any{"on": false, "volume": 20.0, "playing": false}, unavailable: true})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"testing"
@@ -477,5 +478,170 @@ func TestExecuteNotConfigured(t *testing.T) {
 	c := f.controllable(t, policy.Actor{}, CapSwitch, "e1")
 	if _, err := f.reg.Execute(context.Background(), anna, c, Command{Name: "turn_on"}, ExecOptions{}); err == nil {
 		t.Fatal("executed without a configured command path")
+	}
+}
+
+func TestExecuteAutomationMarkerInAudit(t *testing.T) {
+	f := newFixture(t)
+	env := f.commands(t)
+	anna := f.user(t, "anna", false)
+	c := f.controllable(t, anna, CapSwitch, "e1")
+	ctx := WithAutomation(context.Background(), AutomationRef{ID: "rule1", Name: "Flurlicht"})
+	if _, err := f.reg.Execute(ctx, anna, c, Command{Name: "turn_on"}, ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if ref, ok := AutomationFrom(ctx); !ok || ref.ID != "rule1" {
+		t.Fatalf("marker %+v %v", ref, ok)
+	}
+	es := f.auditEntries(t, env)
+	if len(es) != 1 {
+		t.Fatalf("entries %+v", es)
+	}
+	e := es[0]
+	if e.ActorKind != "user" || e.ActorID != anna.UserID || e.ActorName != "Automation Flurlicht (für name-of-"+anna.UserID+")" {
+		t.Fatalf("actor %q %q %q", e.ActorKind, e.ActorID, e.ActorName)
+	}
+	var d map[string]any
+	if err := json.Unmarshal(e.Details.(json.RawMessage), &d); err != nil || d["automation_id"] != "rule1" {
+		t.Fatalf("details %s %v", e.Details, err)
+	}
+	// Without the marker the actor is the user.
+	if _, err := f.reg.Execute(context.Background(), anna, c, Command{Name: "turn_off"}, ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if es := f.auditEntries(t, env); es[0].ActorName != "name-of-"+anna.UserID && es[1].ActorName != "name-of-"+anna.UserID {
+		t.Fatalf("unmarked actor %q / %q", es[0].ActorName, es[1].ActorName)
+	}
+}
+
+// TestExecutePublishesCommandEvent: a sent command is announced with its
+// actor and automation marker (group commands with the members reached);
+// a refused one is not.
+func TestExecutePublishesCommandEvent(t *testing.T) {
+	f := newFixture(t)
+	f.commands(t)
+	ctx := context.Background()
+	anna := f.user(t, "anna", false)
+	c1 := f.controllable(t, anna, CapSwitch, "e1")
+	c2 := f.controllable(t, anna, CapSwitch, "e2")
+	g, err := f.reg.CreateGroup(ctx, "G", "", "switch", []string{c1, c2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dd, err := f.reg.GetDevice(ctx, g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := dd.Capabilities[0].ID
+	sub := f.bus.SubscribeWithStats(16, events.KindCommand)
+	defer sub.Cancel()
+	next := func() CommandEvent {
+		t.Helper()
+		select {
+		case ev := <-sub.C:
+			return ev.Payload.(CommandEvent)
+		case <-time.After(5 * time.Second):
+			t.Fatal("no command event")
+		}
+		return CommandEvent{}
+	}
+
+	if _, err := f.reg.Execute(ctx, anna, c1, Command{Name: "turn_on"}, ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if ev := next(); ev.CapabilityID != c1 || ev.Command != "turn_on" || ev.ActorKind != policy.ActorUser ||
+		ev.UserID != anna.UserID || ev.Automation != nil || len(ev.Members) != 0 || !ev.At.Equal(t0) {
+		t.Fatalf("user command event %+v", ev)
+	}
+	actx := WithAutomation(ctx, AutomationRef{ID: "r1", Name: "Regel"})
+	if _, err := f.reg.Execute(actx, anna, group, Command{Name: "turn_off"}, ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ev := next()
+	sort.Strings(ev.Members)
+	want := []string{c1, c2}
+	sort.Strings(want)
+	if ev.CapabilityID != group || ev.Automation == nil || ev.Automation.ID != "r1" ||
+		len(ev.Members) != 2 || ev.Members[0] != want[0] || ev.Members[1] != want[1] {
+		t.Fatalf("group automation command event %+v", ev)
+	}
+	f.report(t, "e1", AvailUnavailable, "")
+	if _, err := f.reg.Execute(ctx, anna, c1, Command{Name: "turn_on"}, ExecOptions{}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("want ErrUnavailable, got %v", err)
+	}
+	select {
+	case ev := <-sub.C:
+		t.Fatalf("event for a refused command: %+v", ev)
+	default:
+	}
+}
+
+func TestExpectedReported(t *testing.T) {
+	for _, c := range []struct {
+		cmd  Command
+		rep  string
+		want string
+	}{
+		{Command{Name: "turn_on"}, ``, `map[on:true]`},
+		{Command{Name: "lock"}, ``, `map[locked:true]`},
+		{Command{Name: "open"}, `{"position":30}`, `map[position:100]`},
+		{Command{Name: "close"}, `{"position":30}`, `map[position:0]`},
+		{Command{Name: "open"}, `{"state":"closed"}`, `map[]`},
+		{Command{Name: "close"}, ``, `map[]`},
+		{Command{Name: "set_position", Args: map[string]any{"value": 40.0}}, ``, `map[position:40]`},
+		{Command{Name: "toggle"}, `{"on":true}`, `map[on:false]`},
+		{Command{Name: "stop"}, ``, `map[]`},
+	} {
+		var rep json.RawMessage
+		if c.rep != "" {
+			rep = raw(c.rep)
+		}
+		if got := fmt.Sprint(ExpectedReported(c.cmd, rep)); got != c.want {
+			t.Errorf("%s: %s, want %s", c.cmd.Name, got, c.want)
+		}
+	}
+}
+
+// TestManualCommandHook: a person's command runs the hooks synchronously
+// (group: with the members reached); an automation's command does not.
+func TestManualCommandHook(t *testing.T) {
+	f := newFixture(t)
+	f.commands(t)
+	ctx := context.Background()
+	anna := f.user(t, "anna", false)
+	c1 := f.controllable(t, anna, CapSwitch, "e1")
+	c2 := f.controllable(t, anna, CapSwitch, "e2")
+	g, err := f.reg.CreateGroup(ctx, "G", "", "switch", []string{c1, c2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dd, err := f.reg.GetDevice(ctx, g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := dd.Capabilities[0].ID
+	var got []ManualCommand
+	f.reg.OnManualCommand(func(_ context.Context, c ManualCommand) { got = append(got, c) })
+	if _, err := f.reg.Execute(ctx, anna, group, Command{Name: "turn_on"}, ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.Execute(WithAutomation(ctx, AutomationRef{ID: "r"}), anna, c1, Command{Name: "turn_off"}, ExecOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{c1, c2}
+	sort.Strings(want)
+	if len(got) != 1 || got[0].CapabilityID != group || fmt.Sprint(got[0].Members) != fmt.Sprint(want) ||
+		got[0].UserID != anna.UserID || !got[0].At.Equal(t0) {
+		t.Fatalf("hook calls %+v", got)
+	}
+	leaves, err := f.reg.LeafCapabilities(ctx, group)
+	if err != nil || fmt.Sprint(leaves) != fmt.Sprint(want) {
+		t.Fatalf("leaves %v %v", leaves, err)
+	}
+	if leaves, err := f.reg.LeafCapabilities(ctx, c1); err != nil || fmt.Sprint(leaves) != fmt.Sprint([]string{c1}) {
+		t.Fatalf("leaf of a capability %v %v", leaves, err)
+	}
+	if _, err := f.reg.LeafCapabilities(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
 	}
 }

@@ -88,7 +88,7 @@ func TestSimulatorDeviceSet(t *testing.T) {
 	want := map[string][]string{
 		"sim-lamp": {"light"}, "sim-lamp-2": {"light"}, "sim-double-switch": {"switch", "switch"}, "sim-plug": {"switch"}, "sim-lock": {"lock"},
 		"sim-camera": {"camera"}, "sim-temp": {"sensor", "sensor"}, "sim-door": {"binary_sensor"},
-		"sim-thermostat": {"climate"}, "sim-tv": {"media_player"},
+		"sim-thermostat": {"climate"}, "sim-tv": {"media_player"}, "sim-button": {"event"},
 	}
 	got := map[string][]string{}
 	seen := map[string]bool{}
@@ -418,8 +418,8 @@ func TestSimulatorListDevicesAction(t *testing.T) {
 	if err := json.Unmarshal(out, &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.FailureMode != "none" || len(res.Devices) != 10 || res.Devices[0].ID != "sim-camera" {
-		// sorted by ID: sim-camera first
+	if res.FailureMode != "none" || len(res.Devices) != 11 || res.Devices[0].ID != "sim-button" {
+		// sorted by ID: sim-button first
 		t.Errorf("result = %+v", res)
 	}
 }

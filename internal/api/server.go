@@ -12,17 +12,22 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"smarthome/internal/audit"
+	"smarthome/internal/automations"
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/health"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
+	"smarthome/internal/notify"
+	"smarthome/internal/notify/telegram"
+	"smarthome/internal/notify/webpush"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 	"smarthome/internal/settings"
@@ -139,6 +144,22 @@ type Deps struct {
 	Backup BackupService
 	// MQTT serves the MQTT account and status endpoints (404 without it).
 	MQTT MQTTBroker
+	// Helpers serves the mode endpoints (404 without it).
+	Helpers HelperService
+	// Automations serves the automation endpoints (404 without it).
+	Automations *automations.Service
+	// AutomationEngine is told about every rule change and serves dry
+	// runs (POST /admin/automations/{id}/dry-run: 404 without it).
+	AutomationEngine AutomationEngine
+	// Notify serves the notification center and quiet hours endpoints
+	// below /me (404 without it).
+	Notify *notify.Notifier
+	// Push serves the Web Push subscription endpoints below /me and the
+	// VAPID public key (404 without it).
+	Push *webpush.Service
+	// Telegram serves the Telegram link endpoints below /me and the bot
+	// token endpoints below /admin (404 without it).
+	Telegram *telegram.Service
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
 	// Streams serves camera live video (GET /capabilities/{id}/stream;
@@ -159,9 +180,12 @@ type Deps struct {
 }
 
 type server struct {
-	deps    Deps
-	limiter *rateLimiter
-	ws      *wsHub
+	deps Deps
+	// haImportMu serializes imports of Home Assistant automations, so one is
+	// not imported twice by concurrent requests.
+	haImportMu sync.Mutex
+	limiter    *rateLimiter
+	ws         *wsHub
 	// wsSlow: a WebSocket client that takes no message for this long is
 	// disconnected (wsSlowConsumer; shorter in tests).
 	wsSlow time.Duration
@@ -267,9 +291,21 @@ func (s *server) apiRouter() http.Handler {
 			r.Get("/me/navigation", s.getNavigation)
 			r.Put("/me/navigation", s.putNavigation)
 			r.Put("/me/start", s.putStart)
+			if s.deps.Notify != nil {
+				s.notifyRoutes(r)
+			}
+			if s.deps.Push != nil {
+				s.pushRoutes(r)
+			}
+			if s.deps.Telegram != nil {
+				s.telegramRoutes(r)
+			}
 		})
 		// Devices, plugin UI and the WebSocket: sessions and tokens, every
 		// access decided by devices.Registry.
+		if s.deps.Push != nil {
+			r.Get("/push/vapid-public-key", s.getVAPIDKey)
+		}
 		r.Get("/devices", s.listDevices)
 		r.Get("/devices/{id}", s.getDevice)
 		r.Get("/areas", s.listAreas)
@@ -319,6 +355,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Post("/grants", s.adminCreateGrant)
 	r.Patch("/grants/{id}", s.adminPatchGrant)
 	r.Delete("/grants/{id}", s.adminDeleteGrant)
+	if s.deps.Telegram != nil {
+		s.telegramAdminRoutes(r)
+	}
 	r.Get("/tokens", s.listTokens)
 	r.Post("/tokens", s.createToken)
 	r.Delete("/tokens/{id}", s.deleteToken)
@@ -365,6 +404,15 @@ func (s *server) adminRoutes(r chi.Router) {
 	}
 	if s.deps.MQTT != nil {
 		s.mqttRoutes(r)
+	}
+	if s.deps.Helpers != nil {
+		s.helperRoutes(r)
+	}
+	if s.deps.Automations != nil {
+		s.automationRoutes(r)
+		if s.deps.Plugins != nil && s.deps.Devices != nil {
+			s.haImportRoutes(r)
+		}
 	}
 	if s.deps.Hardware != nil {
 		s.hardwareRoutes(r)

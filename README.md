@@ -34,6 +34,18 @@ Teilprojekt 3, die **Oberfläche**:
 Details: [Dashboards und Editor](docs/betrieb.md#dashboards-und-editor), [Widgets](docs/betrieb.md#widgets-und-widget-pakete),
 [Kiosk-Modus](docs/betrieb.md#kiosk-modus), [Kamera-Livebild](docs/betrieb.md#kamera-livebild-go2rtc).
 
+Teilprojekt 4, **Automationen und Benachrichtigungen**:
+
+- **Automationen**: Ereignisregeln und Zustandsregeln mit Editor, Probelauf und Ablaufprotokoll; sie laufen mit den Rechten
+  ihres Besitzers, ein Handbefehl schlägt die Automatik, sicherheitsrelevante und PIN-geschützte Geräte sind besonders geschützt
+- **Modi und Anwesenheit** als eigene Helfer, mitgelieferte **Standard-Regeln** (ausgeschaltet) und ein **Umzugsassistent** für
+  Home-Assistant-Automationen (nur lesend, lockert nie, Ergebnisse immer ausgeschaltet)
+- **Benachrichtigungen** mit Mitteilungszentrale, Web Push und Telegram; kritische Meldungen bleiben bis zur Bestätigung offen,
+  und wer ein Gerät nicht sehen darf, erfährt auch nichts darüber
+
+Details: [Automationen](docs/betrieb.md#automationen), [Modi und Anwesenheit](docs/betrieb.md#modi-und-anwesenheit),
+[Benachrichtigungen](docs/betrieb.md#benachrichtigungen), [Umzug aus Home Assistant](docs/betrieb.md#umzug-aus-home-assistant).
+
 - Spezifikation: [docs/superpowers/specs/2026-11-20-smart-home-plattform-design.md](docs/superpowers/specs/2026-11-20-smart-home-plattform-design.md)
 - Umsetzungsplan des Fundaments: [docs/superpowers/plans/2026-11-20-fundament.md](docs/superpowers/plans/2026-11-20-fundament.md)
 - Betrieb (Installation, Update, Reverse Proxy, Parallelbetrieb zu HA, Fehlersuche): [docs/betrieb.md](docs/betrieb.md)
@@ -110,8 +122,7 @@ beim echten Gerät): Sie sind ein manueller Test gegen HA im Modus „nur lesen�
 Bekannte Grenzen:
 
 - Noch keine Registry und keine Installer-URL; Image selbst bauen (siehe oben).
-- HTTPS nur über einen Reverse Proxy; eingebautes HTTPS folgt mit den Benachrichtigungen.
+- HTTPS nur über einen Reverse Proxy (Web Push braucht ihn).
 - Plugin-Seiten laufen im Origin des Kerns. Für die eingebauten Plugins ist das in Ordnung; bevor fremde Plugins
   (Marktplatz) möglich werden, müssen sie in eine Sandbox (eigener Origin bzw. `iframe sandbox`).
 - Die Web-App baut mit Node 20 und SvelteKit 2; das Update auf Node 22 / SvelteKit 3 steht aus.
-- Automationen und Benachrichtigungen sind spätere Teilprojekte.

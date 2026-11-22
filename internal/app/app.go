@@ -13,20 +13,26 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"smarthome/internal/api"
 	"smarthome/internal/audit"
+	"smarthome/internal/automations"
 	"smarthome/internal/backup"
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/hardware"
 	"smarthome/internal/health"
+	"smarthome/internal/helpers"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/mqtt"
+	"smarthome/internal/notify"
+	"smarthome/internal/notify/telegram"
+	"smarthome/internal/notify/webpush"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
@@ -49,7 +55,8 @@ var ErrRestart = errors.New("app: restart requested")
 var settingsRegistrars = []func(*settings.Service){
 	api.RegisterSettings, identity.RegisterSettings, audit.RegisterSettings,
 	devices.RegisterSettings, plugins.RegisterSettings, history.RegisterSettings,
-	backup.RegisterSettings, mqtt.RegisterSettings,
+	backup.RegisterSettings, mqtt.RegisterSettings, automations.RegisterSettings,
+	webpush.RegisterSettings,
 }
 
 // newSettings returns the settings registry of db with all keys declared.
@@ -86,25 +93,31 @@ type Config struct {
 type App struct {
 	cfg Config
 
-	db         *store.DB
-	bus        *events.Bus
-	settings   *settings.Service
-	identity   *identity.Service
-	grants     *policy.Store
-	engine     *policy.Engine
-	devices    *devices.Registry
-	dashboards *dashboards.Service
-	widgets    *widgets.Store
-	audit      *audit.Log
-	history    *history.Writer
-	host       *plugins.Host
-	health     *health.Service
-	backup     *backup.Service
-	mqtt       *mqtt.Broker
-	hardware   *hardware.Detector
-	streams    *stream.Manager
-	api        *api.Server
-	handler    http.Handler
+	db          *store.DB
+	bus         *events.Bus
+	settings    *settings.Service
+	identity    *identity.Service
+	grants      *policy.Store
+	engine      *policy.Engine
+	devices     *devices.Registry
+	dashboards  *dashboards.Service
+	widgets     *widgets.Store
+	audit       *audit.Log
+	history     *history.Writer
+	host        *plugins.Host
+	helpers     *helpers.Service
+	automations *automations.Service
+	autoEngine  *automations.Engine
+	notifier    *notify.Notifier
+	push        *webpush.Service
+	telegram    *telegram.Service
+	health      *health.Service
+	backup      *backup.Service
+	mqtt        *mqtt.Broker
+	hardware    *hardware.Detector
+	streams     *stream.Manager
+	api         *api.Server
+	handler     http.Handler
 
 	shutdownHooks []func() // see OnShutdown
 	restart       chan struct{}
@@ -211,6 +224,54 @@ func New(cfg Config) (*App, error) {
 	// Imported plugin configurations are validated and sealed by the host
 	// (the manifests it discovers at start).
 	a.backup.UsePlugins(a.host)
+	// The core's own helper devices (modes) are commanded by the helpers
+	// service, plugin devices by the plugin host.
+	a.helpers = helpers.New(db, a.devices, a.bus)
+	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity))
+	// Notifications: the center of every user; Web Push and Telegram
+	// register as channels.
+	geo := automations.SettingsGeo(a.settings)
+	a.notifier = notify.New(notify.Config{DB: db, Users: a.identity, Access: a.devices, Bus: a.bus,
+		Location: func() *time.Location {
+			if loc := geo().Loc; loc != nil {
+				return loc
+			}
+			return time.Local
+		}})
+	// Web Push: the VAPID key pair lives in the database (private key
+	// sealed with the secret key).
+	a.push, err = webpush.NewService(context.Background(), webpush.Config{DB: db, Box: box, Settings: a.settings})
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("app: web push: %w", err)
+	}
+	a.notifier.RegisterChannel(a.push)
+	// Telegram: the bot token is sealed in the database; polling starts in
+	// Run once a token is configured.
+	a.telegram = telegram.New(telegram.Config{DB: db, Box: box})
+	a.notifier.RegisterChannel(a.telegram)
+	a.autoEngine = automations.NewEngine(automations.EngineDeps{
+		Notifier: a.notifier.AutomationNotifier(),
+		Store:    a.automations,
+		Devices:  a.devices,
+		Bus:      a.bus,
+		Helpers:  a.helpers,
+		Users:    policy.NewIdentityLookup(a.identity),
+		Geo:      geo,
+		WaterSensors: func(ctx context.Context) []string {
+			caps, err := a.devices.HealthSnapshot(ctx)
+			var out []string
+			for _, c := range caps {
+				if c.DisplayType == "water" {
+					out = append(out, c.CapabilityID)
+				}
+			}
+			if err != nil {
+				return nil
+			}
+			return out
+		},
+	})
 	// Health only reads.
 	a.health = health.New(health.Config{
 		DB:           db,
@@ -220,13 +281,29 @@ func New(cfg Config) (*App, error) {
 		Admins:       a.identity,
 		Audit:        a.audit,
 		Backup:       a.backup,
-		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams},
+		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram},
 		DataDir:      l.Root,
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
 	})
+	// A person's command locks automations on the capability (manual
+	// override); recorded synchronously within every command.
+	a.devices.OnManualCommand(a.autoEngine.RecordManualCommand)
+	// Time and sun triggers follow the home's location and time zone.
+	a.settings.OnChange(func(key string) {
+		if key == "" || strings.HasPrefix(key, "location.") {
+			a.autoEngine.Reschedule()
+		}
+	})
+	// A merge rewrites device references in stored rules; the engine then
+	// reloads the rules whose revision changed.
+	a.devices.OnDeviceMerged(func(ctx context.Context, fromID, intoID string) error {
+		err := a.automations.HandleDeviceMerged(ctx, fromID, intoID)
+		a.autoEngine.ReloadAll(context.WithoutCancel(ctx))
+		return err
+	})
 	a.devices.ConfigureCommands(devices.CommandConfig{
-		Dispatcher: a.host,
+		Dispatcher: helpers.NewDispatcher(a.helpers, a.host),
 		Audit:      a.audit,
 		PINs:       a.identity,
 		Settings:   a.settings,
@@ -237,25 +314,31 @@ func New(cfg Config) (*App, error) {
 		OnResult:       a.health.CommandResult,
 	})
 	srv := api.NewServer(api.Deps{
-		Identity:   a.identity,
-		Settings:   a.settings,
-		Audit:      a.audit,
-		Bus:        a.bus,
-		Grants:     a.grants,
-		Engine:     a.engine,
-		Devices:    a.devices,
-		Dashboards: a.dashboards,
-		History:    history.NewReader(db),
-		Plugins:    a.host,
-		Tokens:     policy.NewIdentityTokens(a.identity),
-		Health:     a.health,
-		Metrics:    health.MetricsHandler(a.health, a.bus.DroppedTotal, a.mqtt),
-		MQTT:       a.mqtt,
-		Hardware:   a.hardware,
-		Widgets:    a.widgets,
-		Streams:    a.streams,
-		Backup:     a.backup,
-		Restart:    a.requestRestart,
+		Identity:         a.identity,
+		Settings:         a.settings,
+		Audit:            a.audit,
+		Bus:              a.bus,
+		Grants:           a.grants,
+		Engine:           a.engine,
+		Devices:          a.devices,
+		Helpers:          a.helpers,
+		Automations:      a.automations,
+		Notify:           a.notifier,
+		Push:             a.push,
+		Telegram:         a.telegram,
+		AutomationEngine: a.autoEngine,
+		Dashboards:       a.dashboards,
+		History:          history.NewReader(db),
+		Plugins:          a.host,
+		Tokens:           policy.NewIdentityTokens(a.identity),
+		Health:           a.health,
+		Metrics:          health.MetricsHandler(a.health, a.bus.DroppedTotal, a.mqtt),
+		MQTT:             a.mqtt,
+		Hardware:         a.hardware,
+		Widgets:          a.widgets,
+		Streams:          a.streams,
+		Backup:           a.backup,
+		Restart:          a.requestRestart,
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
@@ -446,6 +529,40 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.host.Stop()
+	// The helper devices are reported after the host reset the plugins'
+	// availability (the host leaves the "helpers" source alone).
+	if err := a.helpers.Start(context.Background()); err != nil {
+		return err
+	}
+	defer a.helpers.Close()
+	// Telegram polls for link codes; it closes after the notifier, whose
+	// worker may still be delivering through it.
+	if err := a.telegram.Start(); err != nil {
+		return err
+	}
+	defer a.telegram.Close()
+	// Critical messages still waiting for acknowledgement resume
+	// repeating; the notifier outlives the automations that send to it.
+	if err := a.notifier.Start(context.Background()); err != nil {
+		return err
+	}
+	defer a.notifier.Close()
+	// Automations run once the helper devices (modes, presence) are
+	// reported; they stop before the helpers and the plugin host.
+	if err := a.autoEngine.Start(context.Background()); err != nil {
+		return err
+	}
+	defer a.autoEngine.Close()
+	// The default rules (disabled) are created once an administrator and
+	// matching devices exist: right away, and later while some are still
+	// missing (first setup, devices added afterwards).
+	defaultsCtx, stopDefaults := context.WithCancel(context.Background())
+	var defaultsWG sync.WaitGroup
+	defaultsWG.Go(func() { a.ensureDefaultRules(defaultsCtx) })
+	defer func() {
+		stopDefaults()
+		defaultsWG.Wait()
+	}()
 	// go2rtc ends after the camera stream connections (closed with the
 	// other WebSockets below).
 	defer a.streams.Close()
@@ -502,4 +619,54 @@ func (a *App) Close() error {
 		a.closeErr = a.db.Close()
 	})
 	return a.closeErr
+}
+
+// defaultRulesEvery is how often missing default rules are looked for.
+const defaultRulesEvery = 10 * time.Minute
+
+// ensureDefaultRules creates the default automation rules, now and every
+// defaultRulesEvery until ctx ends. Each default is created only once.
+func (a *App) ensureDefaultRules(ctx context.Context) {
+	t := time.NewTicker(defaultRulesEvery)
+	defer t.Stop()
+	for {
+		if err := a.createDefaultRules(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("app: default automation rules", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (a *App) createDefaultRules(ctx context.Context) error {
+	users, err := a.identity.ListUsers(ctx)
+	if err != nil {
+		return err
+	}
+	var in automations.DefaultsInput
+	for _, u := range users {
+		if u.IsAdmin && !u.Disabled && u.Kind == identity.KindPerson {
+			in.OwnerUserID, in.Locale = u.ID, u.Locale
+			break
+		}
+	}
+	if in.OwnerUserID == "" {
+		return nil
+	}
+	caps, err := a.devices.HealthSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range caps {
+		in.Capabilities = append(in.Capabilities, automations.DefaultCap{ID: c.CapabilityID, DisplayType: c.DisplayType})
+	}
+	in.OnChange = func(ctx context.Context, id string) {
+		if err := a.autoEngine.Reload(ctx, id); err != nil {
+			slog.Error("app: reload default rule", "automation", id, "err", err)
+		}
+	}
+	return a.automations.EnsureDefaults(ctx, in)
 }

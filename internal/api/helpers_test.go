@@ -3,28 +3,37 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"smarthome/internal/audit"
+	"smarthome/internal/automations"
 	"smarthome/internal/backup"
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/hardware"
 	"smarthome/internal/health"
+	"smarthome/internal/helpers"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/mqtt"
+	"smarthome/internal/notify"
+	"smarthome/internal/notify/telegram"
+	"smarthome/internal/notify/webpush"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
@@ -53,10 +62,17 @@ type env struct {
 	// rateClock is the clock of the sign-in rate limit (stands still).
 	rateClock *fakeClock
 
-	bus     *events.Bus
-	grants  *policy.Store
-	engine  *policy.Engine
-	devices *devices.Registry
+	bus    *events.Bus
+	notify *notify.Notifier
+	// push is the Web Push service; pushSrv its fake push service (TLS on
+	// 127.0.0.1, let through by the test guard), answering pushStatus.
+	push       *webpush.Service
+	telegram   *telegram.Service
+	pushSrv    *httptest.Server
+	pushStatus atomic.Int32
+	grants     *policy.Store
+	engine     *policy.Engine
+	devices    *devices.Registry
 	// policyClock is the policy engine's clock (grant validity).
 	policyClock *fakeClock
 	// timers are the WebSocket access boundary timers.
@@ -79,6 +95,9 @@ type env struct {
 	hardware *hardware.Detector
 	// mqtt is the broker behind the MQTT endpoints (not started).
 	mqtt *mqtt.Broker
+	// helpers is the helpers service behind the mode endpoints.
+	helpers     *helpers.Service
+	automations *automations.Service
 	// restarts counts Deps.Restart calls.
 	restarts atomic.Int32
 	// widgets is the widget package store (in layout.Widgets()).
@@ -142,6 +161,7 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	audit.RegisterSettings(st)
 	backup.RegisterSettings(st)
 	mqtt.RegisterSettings(st)
+	webpush.RegisterSettings(st)
 	box, err := secrets.LoadOrCreate(layout.SecretKey())
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +207,42 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	e := &env{t: t, db: db, mqtt: mq, widgets: ws, hardware: hw, ids: ids, settings: st, audit: al, rateClock: rl,
 		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
 		dispatched: disp, health: hs, healthClock: hc, layout: layout, backup: bk}
-	deps := Deps{Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
+	e.helpers = helpers.New(db, reg, bus)
+	autos := automations.New(db, automations.NewRegistryRefs(reg, e.helpers, ids))
+	e.automations = autos
+	reg.OnDeviceMerged(autos.HandleDeviceMerged)
+	e.notify = notify.New(notify.Config{DB: db, Users: ids, Access: reg, Bus: bus})
+	e.pushStatus.Store(http.StatusCreated)
+	e.pushSrv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(int(e.pushStatus.Load()))
+	}))
+	t.Cleanup(e.pushSrv.Close)
+	pool := x509.NewCertPool()
+	pool.AddCert(e.pushSrv.Certificate())
+	pg := &webpush.Guard{Allow: func(a netip.Addr) bool { return a.IsLoopback() }}
+	e.push, err = webpush.NewService(context.Background(), webpush.Config{DB: db, Box: box, Settings: st, Guard: pg,
+		Client: pg.Client(&tls.Config{RootCAs: pool}, 5*time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Telegram: a Bot API that knows no updates.
+	tgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/getUpdates") {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(50 * time.Millisecond):
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"username":"home_bot"}}`))
+	}))
+	t.Cleanup(tgSrv.Close)
+	e.telegram = telegram.New(telegram.Config{DB: db, Box: box, BaseURL: tgSrv.URL,
+		Wait: func(ctx context.Context, d time.Duration) error { return ctx.Err() }})
+	t.Cleanup(e.telegram.Close)
+	deps := Deps{Telegram: e.telegram, Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
 		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }}

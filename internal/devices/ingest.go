@@ -16,6 +16,11 @@ import (
 	"smarthome/internal/policy"
 )
 
+// HelpersPluginID is the source ID of the core's own virtual devices (modes,
+// presence). It is reserved: no plugin manifest may use it, and the plugin
+// host never touches its capabilities' availability.
+const HelpersPluginID = "helpers"
+
 // Identifier kinds. Strong kinds identify a physical device on their own and
 // lead to automatic merging across plugins; weak kinds only to suggestions.
 const (

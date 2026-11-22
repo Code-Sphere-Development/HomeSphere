@@ -1,0 +1,113 @@
+package automations
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"smarthome/internal/settings"
+)
+
+// Settings of the home's location (sun triggers and conditions, and the
+// time zone of time triggers, time windows and weekdays).
+const (
+	SettingLatitude  = "location.latitude"
+	SettingLongitude = "location.longitude"
+	SettingTimezone  = "location.timezone"
+)
+
+// Geo is where the home is. Set is false while no coordinates were
+// configured (both zero): sun triggers and conditions cannot be decided.
+type Geo struct {
+	Lat, Lon float64
+	Loc      *time.Location
+	Set      bool
+}
+
+// RegisterSettings declares the location settings. The time zone defaults
+// to empty: the system's (the TZ environment variable, else the host's).
+func RegisterSettings(s *settings.Service) {
+	s.Register(SettingLatitude, 0.0, rangeValidator(-90, 90))
+	s.Register(SettingLongitude, 0.0, rangeValidator(-180, 180))
+	s.Register(SettingTimezone, "", func(v any) error {
+		name, _ := v.(string)
+		if name == "" {
+			return nil
+		}
+		if name == "Local" {
+			return errors.New("must be an IANA time zone such as Europe/Berlin")
+		}
+		if _, err := time.LoadLocation(name); err != nil {
+			return errors.New("must be an IANA time zone such as Europe/Berlin or empty")
+		}
+		return nil
+	})
+}
+
+func rangeValidator(lo, hi float64) settings.Validator {
+	return func(v any) error {
+		if x, ok := v.(float64); !ok || x < lo || x > hi {
+			return fmt.Errorf("must be between %g and %g", lo, hi)
+		}
+		return nil
+	}
+}
+
+// SettingsGeo returns the location from the settings. The result is
+// cached (with the loaded time zone) until a location setting changes or
+// the settings are reloaded; unreadable or invalid values fall back to the
+// system zone and "not set".
+func SettingsGeo(s *settings.Service) func() Geo {
+	type entry struct {
+		ver uint64
+		geo Geo
+	}
+	var (
+		ver   atomic.Uint64
+		cache atomic.Pointer[entry]
+	)
+	s.OnChange(func(key string) {
+		if key == "" || strings.HasPrefix(key, "location.") {
+			ver.Add(1)
+		}
+	})
+	return func() Geo {
+		v := ver.Load()
+		if c := cache.Load(); c != nil && c.ver == v {
+			return c.geo
+		}
+		ctx := context.Background()
+		var g Geo
+		_ = s.GetJSON(ctx, SettingLatitude, &g.Lat)
+		_ = s.GetJSON(ctx, SettingLongitude, &g.Lon)
+		g.Set = g.Lat != 0 || g.Lon != 0
+		if name, err := s.GetString(ctx, SettingTimezone); err == nil && name != "" {
+			if loc, err := time.LoadLocation(name); err == nil {
+				g.Loc = loc
+			}
+		}
+		// Stamped with the version read before: a change meanwhile makes
+		// the entry stale at once.
+		cache.Store(&entry{ver: v, geo: g})
+		return g
+	}
+}
+
+// geo is the current location; the zone falls back to deps.Location.
+func (e *Engine) geo() Geo {
+	var g Geo
+	if e.deps.Geo != nil {
+		g = e.deps.Geo()
+	}
+	if g.Loc == nil {
+		g.Loc = e.deps.Location
+	}
+	return g
+}
+
+// Reschedule recomputes the next occurrence of every time and sun trigger,
+// after the location or time zone changed. Intervals keep their phase.
+func (e *Engine) Reschedule() { e.sched.reschedule() }

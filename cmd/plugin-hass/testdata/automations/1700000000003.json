@@ -1,0 +1,15 @@
+{
+  "id": "1700000000003",
+  "alias": "Taster Wohnzimmer: Doppelklick",
+  "description": "Doppelklick schaltet die Leselampe und wiederholt ein Blinken",
+  "mode": "queued",
+  "max": 5,
+  "triggers": [
+    {"trigger": "device", "domain": "mqtt", "device_id": "7f3a9c0b1d2e4f5a8b6c7d8e9f0a1b2c", "type": "action", "subtype": "double", "entity_id": "event.taster_wohnzimmer"}
+  ],
+  "conditions": [],
+  "actions": [
+    {"action": "light.toggle", "target": {"entity_id": "light.leselampe"}},
+    {"repeat": {"count": 3, "sequence": [{"action": "light.toggle", "target": {"entity_id": "light.flur"}}, {"delay": {"seconds": 1}}]}}
+  ]
+}
