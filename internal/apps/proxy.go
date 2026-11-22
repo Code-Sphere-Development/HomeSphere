@@ -110,6 +110,8 @@ func NewAppHandler(app App, auth *Auth, platformOrigin func(r *http.Request) str
 				pr.Out.Header.Set("X-Forwarded-Proto", "https")
 			}
 			stripPlatformCookies(pr.Out.Header)
+			info, _ := pr.In.Context().Value(reqInfoKey{}).(reqInfo)
+			rewriteOriginToUpstream(pr.Out.Header, info.self, up.Scheme+"://"+up.Host)
 		},
 		Transport:      newTransport(app, h.opts),
 		ModifyResponse: h.modifyResponse,
@@ -319,6 +321,26 @@ func hasSmarthomeSegment(r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+// rewriteOriginToUpstream makes same-origin requests look same-origin to
+// the upstream too: Host is the upstream host, so apps that compare Origin
+// with Host (e.g. Uptime Kuma's WebSocket check) would otherwise refuse.
+// An Origin equal to self and a Referer under self get the upstream origin
+// instead. It runs only after sameOriginOK, so a foreign Origin never
+// becomes the upstream's own. Missing headers stay missing.
+func rewriteOriginToUpstream(h http.Header, self, upstream string) {
+	if self == "" {
+		return
+	}
+	if o := h.Values("Origin"); len(o) == 1 && strings.EqualFold(o[0], self) {
+		h.Set("Origin", upstream)
+	}
+	if ref := h.Get("Referer"); len(ref) >= len(self) && strings.EqualFold(ref[:len(self)], self) {
+		if rest := ref[len(self):]; rest == "" || rest[0] == '/' || rest[0] == '?' || rest[0] == '#' {
+			h.Set("Referer", upstream+rest)
+		}
+	}
 }
 
 // stripPlatformCookies rebuilds the Cookie header without any cookie whose
