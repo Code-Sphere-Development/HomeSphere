@@ -424,7 +424,9 @@
     "push_failures": "{count} Fehlversuche in Folge",
     "push_remove": "Entfernen",
     "push_removed": "Abonnement entfernt.",
-    "push_unknown_client": "Unbekanntes Endgerät"
+    "push_unknown_client": "Unbekanntes Endgerät",
+    "push_contact_hint": "Für iPhone und Safari eine Kontakt-E-Mail hinterlegen (Einstellung „Kontakt für Push-Benachrichtigungen“, z. B. mailto:name@example.org). Ohne sie lehnt Apples Push-Dienst Nachrichten ab.",
+    "push_contact_link": "Einstellungen öffnen"
   },
   "admin": {
     "table": {
@@ -1042,6 +1044,9 @@
         "trusted_proxies": "Vertrauenswürdige Proxys",
         "allowed_origins": "Erlaubte Origins",
         "login_rate_per_minute": "Anmeldeversuche pro Minute",
+        "notify": {
+          "push_contact": "Kontakt für Push-Benachrichtigungen (mailto: oder https:, leer = keiner)"
+        },
         "session_lifetime": "Sitzungsdauer",
         "password_min_length": "Mindestlänge des Passworts",
         "lockout_threshold": "Fehlversuche bis zur Sperre",

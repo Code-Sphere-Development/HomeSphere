@@ -3,6 +3,7 @@
   import { ApiError, request } from '$lib/api';
   import { errorMessage } from '$lib/errors';
   import { formatDate, t } from '$lib/i18n';
+  import { session } from '$lib/stores/session';
   import { pushSupport, type PushSupport } from '$lib/push';
   import {
     NoWorkerError,
@@ -10,6 +11,7 @@
     listPushSubs,
     removePushSub,
     subscribePush,
+    vapidInfo,
     testPush,
     unsubscribePush,
     type PushSub
@@ -23,6 +25,7 @@
   let subs = $state<PushSub[]>([]);
   let endpoint = $state(''); // this browser's own subscription
   let clientNames = $state<Record<string, string>>({});
+  let contactMissing = $state(false);
   let busy = $state(false);
   let error = $state('');
   let notice = $state('');
@@ -53,6 +56,9 @@
       Notification: 'Notification' in window ? Notification : undefined
     });
     void load();
+    if (support !== 'unsupported') {
+      vapidInfo().then((v) => (contactMissing = !v.contact_configured)).catch(() => {});
+    }
   });
 
   async function act(fn: () => Promise<string>) {
@@ -112,6 +118,12 @@
   {:else}
     <p class="head"><strong>{t('settings.push_this_device')}</strong> <span class="tag">{mine ? t('settings.push_on') : t('settings.push_off')}</span></p>
     {#if support === 'denied' && !mine}<p class="error" role="status">{t('settings.push_denied')}</p>{/if}
+    {#if contactMissing}
+      <p class="meta" role="note">
+        {t('settings.push_contact_hint')}
+        {#if $session.state?.user?.is_admin}<a href="/admin/settings">{t('settings.push_contact_link')}</a>{/if}
+      </p>
+    {/if}
     <div class="actions">
       {#if mine}
         <button type="button" class="secondary" disabled={busy} onclick={test}>{t('settings.push_test')}</button>

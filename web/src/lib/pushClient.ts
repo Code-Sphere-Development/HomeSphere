@@ -1,4 +1,4 @@
-import { request } from './api';
+import { ApiError, request } from './api';
 import { keyToBytes } from './push';
 
 /** A subscription as the core lists it (internal/api push_handlers.go). */
@@ -42,26 +42,61 @@ export async function currentBrowserSubscription(): Promise<PushSubscription | n
   }
 }
 
+/** What GET /push/vapid-public-key says. */
+export interface VapidInfo {
+  public_key: string;
+  /** An administrator set the VAPID contact (Apple's push service refuses the default). */
+  contact_configured: boolean;
+}
+
+export const vapidInfo = () => request<VapidInfo>('GET', '/push/vapid-public-key');
+
 /**
  * Asks for the permission (call from a click), subscribes this browser with
  * the core's VAPID key and registers the subscription for the signed-in
- * client. Returns false if the permission was not granted.
+ * client. Returns false if the permission was not granted. If the core says
+ * the endpoint belongs to somebody else (409: this browser was subscribed
+ * for another user), the browser subscription is dropped and a new one
+ * (new endpoint) is made, once.
  */
 export async function subscribePush(): Promise<boolean> {
   if ((await Notification.requestPermission()) !== 'granted') return false;
   const reg = await registration();
-  const { public_key } = await request<{ public_key: string }>('GET', '/push/vapid-public-key');
-  // A subscription made for another key (the core's key was replaced) is useless.
-  const old = await reg.pushManager.getSubscription();
-  if (old) await old.unsubscribe();
-  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyToBytes(public_key) });
+  const { public_key } = await vapidInfo();
+  const attempt = async () => {
+    // A subscription made for another key (the core's key was replaced) is useless.
+    const old = await reg.pushManager.getSubscription();
+    if (old) await old.unsubscribe();
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyToBytes(public_key) });
+    try {
+      await request('POST', '/me/push-subscriptions', sub.toJSON());
+    } catch (e) {
+      await sub.unsubscribe(); // do not keep a browser subscription the core does not know
+      throw e;
+    }
+  };
   try {
-    await request('POST', '/me/push-subscriptions', sub.toJSON());
+    await attempt();
   } catch (e) {
-    await sub.unsubscribe(); // do not keep a browser subscription the core does not know
-    throw e;
+    if (!(e instanceof ApiError) || e.status !== 409) throw e;
+    await attempt();
   }
   return true;
+}
+
+/**
+ * Drops this browser's push subscription without asking the core (the core
+ * removes the client's rows at sign-out itself). Best effort and quick: at
+ * sign-out there may be no worker, and it must never block.
+ */
+export async function dropBrowserSubscription(): Promise<void> {
+  try {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const reg = await navigator.serviceWorker.getRegistration();
+    await (await reg?.pushManager?.getSubscription())?.unsubscribe();
+  } catch {
+    /* nothing to do */
+  }
 }
 
 /** Removes the core's subscription and this browser's. */

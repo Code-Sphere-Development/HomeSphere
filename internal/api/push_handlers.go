@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -16,9 +17,9 @@ import (
 // pushRoutes registers the endpoints below /me (sessions only).
 func (s *server) pushRoutes(r chi.Router) {
 	r.Get("/me/push-subscriptions", s.listMyPushSubscriptions)
-	r.Post("/me/push-subscriptions", s.createMyPushSubscription)
+	r.With(s.rateLimit).Post("/me/push-subscriptions", s.createMyPushSubscription)
 	r.Delete("/me/push-subscriptions/{id}", s.deleteMyPushSubscription)
-	r.Post("/me/push-subscriptions/{id}/test", s.testMyPushSubscription)
+	r.With(s.rateLimit).Post("/me/push-subscriptions/{id}/test", s.testMyPushSubscription)
 }
 
 // pushView is a subscription as the API shows it. The endpoint is the
@@ -40,7 +41,7 @@ func viewPush(s webpush.Subscription) pushView {
 // getVAPIDKey serves the application server key every signed-in actor needs
 // to subscribe.
 func (s *server) getVAPIDKey(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"public_key": s.deps.Push.PublicKey()})
+	writeJSON(w, http.StatusOK, map[string]any{"public_key": s.deps.Push.PublicKey(), "contact_configured": s.deps.Push.ContactConfigured()})
 }
 
 // listMyPushSubscriptions: oldest first.
@@ -74,7 +75,12 @@ func (s *server) createMyPushSubscription(w http.ResponseWriter, r *http.Request
 	sub, err := s.deps.Push.Subscribe(r.Context(), a.user.ID, a.session.ClientID, req.Endpoint, req.Keys.P256dh, req.Keys.Auth)
 	switch {
 	case errors.Is(err, webpush.ErrInvalid):
+		// The reason (unresolvable, blocked address, ...) stays in the log:
+		// the response must not let a user probe the core's network.
+		slog.Info("api: push subscription refused", "user", a.user.ID, "reason", err)
 		invalidInput(w, "invalid push subscription: https endpoint of a push service and valid keys required")
+	case errors.Is(err, webpush.ErrConflict):
+		writeError(w, http.StatusConflict, CodeConflict, "push endpoint already registered")
 	case errors.Is(err, webpush.ErrLimit):
 		writeError(w, http.StatusConflict, CodeConflict, "too many push subscriptions")
 	case err != nil:
@@ -113,5 +119,16 @@ func (s *server) testMyPushSubscription(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadGateway, CodePushFailed, "the push service did not accept the message")
 	default:
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// dropPush removes the push subscriptions of a client that signed out or
+// was revoked (best effort: the sign-out itself has succeeded).
+func (s *server) dropPush(r *http.Request, clientID string) {
+	if s.deps.Push == nil || clientID == "" {
+		return
+	}
+	if _, err := s.deps.Push.DeleteForClient(r.Context(), clientID); err != nil {
+		slog.Warn("api: delete push subscriptions of client", "err", err)
 	}
 }

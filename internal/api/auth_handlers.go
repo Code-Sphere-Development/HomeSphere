@@ -387,6 +387,9 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 		}
 		s.record(ctx, securityEntry(a.auditActor(), "auth.logout", "user", a.user.ID, a.user.DisplayName,
 			map[string]any{"ip": ClientIP(ctx), "client_id": a.session.ClientID}, audit.ResultOK))
+		// The device's push subscriptions would deliver this user's
+		// notifications to the next person on it.
+		s.dropPush(r, a.session.ClientID)
 	}
 	clearSessionCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)
