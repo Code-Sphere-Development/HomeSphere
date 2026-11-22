@@ -123,8 +123,9 @@ func validHostname(h string) error {
 	return nil
 }
 
-// hostOf returns the lower-cased host (without port) of platform, which is
-// the platform URL or a bare host; "" if it has none.
+// hostOf returns the lower-cased host (without port and trailing dot) of
+// platform, which is the platform URL or a bare host; "" if it has none.
+// App hostnames never end in a dot (validHostname), so both compare equal.
 func hostOf(platform string) string {
 	platform = strings.TrimSpace(platform)
 	if platform == "" {
@@ -137,7 +138,7 @@ func hostOf(platform string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.ToLower(u.Hostname())
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
 
 func validText(s string, max int) bool {
