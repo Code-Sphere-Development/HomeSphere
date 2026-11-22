@@ -346,3 +346,22 @@ func TestHostnameInUse(t *testing.T) {
 		}
 	}
 }
+
+// A trailing dot names the same host: it neither lets the platform take an
+// app's host nor an app the platform's.
+func TestTrailingDotHostsCompareEqual(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := f.st.Create(ctx, NewApp{Name: "g", UpstreamURL: "http://h", Hostname: "grafana.example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	if used, err := f.st.HostnameInUse(ctx, "https://grafana.example.org./"); err != nil || !used {
+		t.Fatalf("platform url with trailing dot: %v %v", used, err)
+	}
+	f.platform = "https://home.example.org./"
+	for _, h := range []string{"home.example.org", "home.example.org."} {
+		if _, err := f.st.Create(ctx, NewApp{Name: "x", UpstreamURL: "http://h", Hostname: h}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("app hostname %q next to a dotted platform url: %v", h, err)
+		}
+	}
+}
