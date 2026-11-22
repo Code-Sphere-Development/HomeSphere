@@ -306,3 +306,140 @@ func TestEventsDroppedProblem(t *testing.T) {
 		t.Fatal("problem after a quiet hour")
 	}
 }
+
+// The owner of a state rule is enabled again: the rule converges its target
+// without any change of its condition.
+func TestStateRuleResumesWhenOwnerEnabled(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	anna := f.user(t, "anna")
+	f.grant(t, anna, policy.TargetAll, "", policy.LevelControl)
+	u, err := f.ident.GetUser(ctx, anna.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Disabled = true
+	if err := f.ident.UpdateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	def := f.subst(`{"version":1,"condition":` + sensorOn + `,"target":` + lampOn + `,"else_target":null,"delay_seconds":0}`)
+	a, err := f.svc.Create(ctx, NewRule{Name: "Zustand", Kind: KindState, Enabled: true, OwnerUserID: anna.UserID,
+		Definition: json.RawMessage(def)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.eng.Reload(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.stateIdle(t, a.ID)
+	wantCalls(t, f.sim.taken())
+	if _, ok := problemOf(f.problems(t), KindAutomationOwnerMissing); !ok {
+		t.Fatal("no owner problem")
+	}
+	u.Disabled = false
+	if err := f.ident.UpdateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "target commanded", func() bool { return len(f.sim.taken()) > 0 })
+}
+
+func TestDefaultsFollowNewSensors(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	var changed []string
+	in := f.defaultsInput()
+	in.OnChange = func(_ context.Context, id string) { changed = append(changed, id) }
+	f.eng.deps.WaterSensors = func(context.Context) []string { return []string{f.caps["sensor"], f.caps["fan"]} }
+	if err := f.svc.EnsureDefaults(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	waterID, _, _, _ := f.svc.DefaultRule(ctx, DefaultWaterLeak)
+	triggers := func() []string {
+		a, err := f.svc.Get(ctx, waterID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d EventDefinition
+		_ = json.Unmarshal(a.Definition, &d)
+		var out []string
+		for _, tr := range d.Triggers {
+			out = append(out, tr.CapabilityID)
+		}
+		return out
+	}
+	if len(triggers()) != 1 {
+		t.Fatalf("triggers %v", triggers())
+	}
+
+	// A new sensor: the unmodified default grows, more than once.
+	in.Capabilities = append(in.Capabilities, DefaultCap{ID: f.caps["fan"], DisplayType: "water"})
+	for i := 0; i < 2; i++ {
+		if err := f.svc.EnsureDefaults(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := triggers(); len(got) != 2 || len(changed) != 1 || changed[0] != waterID {
+		t.Fatalf("extended: %v changed %v", got, changed)
+	}
+	if _, ok := problemOf(f.problems(t), KindAutomationSensorUncovered); ok {
+		t.Fatal("problem although the default covers every sensor")
+	}
+
+	// The user modifies the default: it is not touched any more and the
+	// uncovered sensor is reported.
+	if _, err := f.svc.SetEnabled(ctx, waterID, true); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := f.svc.Get(ctx, waterID)
+	name := "Mein Wasserleck"
+	if _, err := f.svc.Update(ctx, waterID, a.Revision, Patch{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+	in.Capabilities = append(in.Capabilities, DefaultCap{ID: f.caps["lamp"], DisplayType: "water"})
+	if err := f.svc.EnsureDefaults(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	if len(triggers()) != 2 {
+		t.Fatalf("a modified default was extended: %v", triggers())
+	}
+	f.eng.deps.WaterSensors = func(context.Context) []string {
+		return []string{f.caps["sensor"], f.caps["fan"], f.caps["lamp"]}
+	}
+	p, ok := problemOf(f.problems(t), KindAutomationSensorUncovered)
+	ids, _ := p.Detail["capability_ids"].([]string)
+	if !ok || p.IsDevice() || !slices.Equal(ids, []string{f.caps["lamp"]}) {
+		t.Fatalf("problem: %+v ok=%v", p, ok)
+	}
+	// Deleted default: still reported.
+	if err := f.svc.Delete(ctx, waterID); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := problemOf(f.problems(t), KindAutomationSensorUncovered); !ok || len(p.Detail["capability_ids"].([]string)) != 3 {
+		t.Fatalf("deleted default: %+v ok=%v", p, ok)
+	}
+}
+
+// The notify step of the default refers to the sensor that triggered.
+func TestTriggerCapabilityInNotify(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	if err := f.svc.EnsureDefaults(ctx, f.defaultsInput()); err != nil {
+		t.Fatal(err)
+	}
+	id, _, _, _ := f.svc.DefaultRule(ctx, DefaultWaterLeak)
+	if _, err := f.svc.SetEnabled(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.eng.Reload(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	f.report(t, "sensor", `{"on":false}`)
+	f.report(t, "sensor", `{"on":true}`)
+	waitFor(t, "notification", func() bool { return f.notes.count() == 1 })
+	f.notes.mu.Lock()
+	got := f.notes.sent[0]
+	f.notes.mu.Unlock()
+	if got.Level != LevelCritical || !got.Recipients.Admins || !slices.Equal(got.CapabilityIDs, []string{f.caps["sensor"]}) {
+		t.Fatalf("notification %+v", got)
+	}
+}

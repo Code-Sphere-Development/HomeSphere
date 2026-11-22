@@ -233,10 +233,11 @@ func TestNotifyFiltersByViewRight(t *testing.T) {
 	if len(f.list(t, guest)) != 1 {
 		t.Fatal("a message without capabilities reaches the whole role")
 	}
-	// An unknown capability fails closed.
-	res = f.send(t, Notification{Title: "x", CapabilityIDs: []string{"gone"}, Recipients: to(anna)})
-	if len(res.Delivered) != 0 || len(res.Omitted) != 1 {
-		t.Fatalf("unknown capability: %+v", res)
+	// A capability that no longer exists restricts nobody: the live one
+	// still decides (bob has no right on it).
+	res = f.send(t, Notification{Title: "x", CapabilityIDs: []string{"gone", f.cap}, Recipients: Recipients{UserIDs: []string{anna.ID, guest.ID}}})
+	if !slices.Equal(res.Delivered, []string{anna.ID}) || !slices.Equal(res.Omitted, []string{guest.ID}) {
+		t.Fatalf("deleted capability among live ones: %+v", res)
 	}
 }
 

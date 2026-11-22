@@ -258,6 +258,19 @@ func New(cfg Config) (*App, error) {
 		Helpers:  a.helpers,
 		Users:    policy.NewIdentityLookup(a.identity),
 		Geo:      automations.SettingsGeo(a.settings),
+		WaterSensors: func(ctx context.Context) []string {
+			caps, err := a.devices.HealthSnapshot(ctx)
+			var out []string
+			for _, c := range caps {
+				if c.DisplayType == "water" {
+					out = append(out, c.CapabilityID)
+				}
+			}
+			if err != nil {
+				return nil
+			}
+			return out
+		},
 	})
 	// Health only reads.
 	a.health = health.New(health.Config{
@@ -649,6 +662,11 @@ func (a *App) createDefaultRules(ctx context.Context) error {
 	}
 	for _, c := range caps {
 		in.Capabilities = append(in.Capabilities, automations.DefaultCap{ID: c.CapabilityID, DisplayType: c.DisplayType})
+	}
+	in.OnChange = func(ctx context.Context, id string) {
+		if err := a.autoEngine.Reload(ctx, id); err != nil {
+			slog.Error("app: reload default rule", "automation", id, "err", err)
+		}
 	}
 	return a.automations.EnsureDefaults(ctx, in)
 }

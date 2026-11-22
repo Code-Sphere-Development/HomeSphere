@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -94,6 +95,9 @@ type EngineDeps struct {
 	// and conditions cannot be decided.
 	Geo            func() Geo
 	TriggerSources []TriggerSource
+	// WaterSensors, if set, lists the water sensor capabilities; it feeds
+	// the automation_sensor_uncovered health problem.
+	WaterSensors func(ctx context.Context) []string
 }
 
 // Engine runs the enabled rules that are not paused: for event rules it
@@ -217,7 +221,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	e.baseCtx, e.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	// Subscribe before loading, so no change between the snapshot of the
 	// states and the first event is lost.
-	e.sub = e.deps.Bus.SubscribeWithStats(busBuffer, events.KindState, events.KindDeviceEvent, events.KindHealth)
+	e.sub = e.deps.Bus.SubscribeWithStats(busBuffer, events.KindState, events.KindDeviceEvent, events.KindHealth, events.KindPolicyChanged)
 	e.done = make(chan struct{})
 	e.mu.Unlock()
 	go e.loop()
@@ -658,6 +662,22 @@ func (e *Engine) handle(ctx context.Context, ev events.Event) {
 		e.mu.Unlock()
 		for _, rt := range rts {
 			rt.onDeviceEvent(p, at)
+		}
+	case string:
+		// An account changed ("user:<id>"): state rules it owns evaluate
+		// again, so one whose owner is valid again converges.
+		if id, ok := strings.CutPrefix(p, "user:"); ok {
+			e.mu.Lock()
+			var owned []*stateRT
+			for _, s := range e.states {
+				if s.a.OwnerUserID == id {
+					owned = append(owned, s)
+				}
+			}
+			e.mu.Unlock()
+			for _, s := range owned {
+				s.poke()
+			}
 		}
 	default:
 		if h, ok := healthOf(p); ok {

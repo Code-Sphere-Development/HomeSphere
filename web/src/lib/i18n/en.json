@@ -317,7 +317,8 @@
       "automation_events_dropped": "automations missed events",
       "automation_failing": "automation keeps failing",
       "automation_no_location": "sun trigger without a location",
-      "notify_telegram_token_invalid": "telegram bot token rejected"
+      "notify_telegram_token_invalid": "telegram bot token rejected",
+      "automation_sensor_uncovered": "water sensor without an automation"
     },
     "problem_count": "{count} reports",
     "checked_at": "checked {time}",

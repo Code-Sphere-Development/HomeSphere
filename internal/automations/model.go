@@ -141,11 +141,14 @@ type Node struct {
 
 	// notify (the shape is owned by the notification service; Key above
 	// is the deduplication key).
-	Level         string            `json:"level,omitempty"`
-	Title         string            `json:"title,omitempty"`
-	Body          string            `json:"body,omitempty"`
-	CapabilityIDs []string          `json:"capability_ids,omitempty"`
-	Recipients    *NotifyRecipients `json:"recipients,omitempty"`
+	Level         string   `json:"level,omitempty"`
+	Title         string   `json:"title,omitempty"`
+	Body          string   `json:"body,omitempty"`
+	CapabilityIDs []string `json:"capability_ids,omitempty"`
+	// TriggerCapability (notify): the capability that triggered the run is
+	// the one the message refers to (added to CapabilityIDs).
+	TriggerCapability bool              `json:"trigger_capability,omitempty"`
+	Recipients        *NotifyRecipients `json:"recipients,omitempty"`
 }
 
 // NotifyRecipients are the recipients of a notify action.

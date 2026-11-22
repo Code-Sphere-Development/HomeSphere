@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/identity"
 	"smarthome/internal/policy"
@@ -282,7 +283,8 @@ func (n *Notifier) Send(ctx context.Context, msg Notification, origin string) (S
 }
 
 // mayViewAll reports whether the user may view every capability. A
-// capability that cannot be checked (deleted) counts as not viewable.
+// capability that no longer exists is skipped; one that cannot be checked
+// (any other error) counts as not viewable.
 func (n *Notifier) mayViewAll(ctx context.Context, userID string, caps []string) (bool, error) {
 	a := policy.Actor{Kind: policy.ActorUser, UserID: userID}
 	for _, c := range caps {
@@ -292,8 +294,10 @@ func (n *Notifier) mayViewAll(ctx context.Context, userID string, caps []string)
 			if lv < policy.LevelView {
 				return false, nil
 			}
-		case errors.Is(err, identity.ErrNotFound):
-			return false, nil
+		case errors.Is(err, devices.ErrNotFound), errors.Is(err, identity.ErrNotFound):
+			// A capability that no longer exists (definitively not found)
+			// cannot be viewed by anyone and does not restrict the others.
+			continue
 		default:
 			// Unknown capability or a failure: fail closed.
 			slog.Warn("notify: capability not checkable, treated as not viewable", "capability", c, "err", err)
