@@ -33,6 +33,7 @@ import (
 	"sync"
 	"time"
 
+	"smarthome/internal/health"
 	"smarthome/internal/secrets"
 	"smarthome/internal/store"
 )
@@ -267,6 +268,19 @@ func (s *Service) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return Status{Configured: s.token != "", BotUsername: s.user, TokenInvalid: s.bad}
+}
+
+// KindTokenInvalid is the health problem raised while the Bot API rejects
+// the token; it clears when a valid token is set (or the token is removed).
+const KindTokenInvalid = "notify_telegram_token_invalid"
+
+// Problems implements health.ProblemSource. The problem is a platform
+// problem: administrators see it.
+func (s *Service) Problems(context.Context) []health.Problem {
+	if !s.Status().TokenInvalid {
+		return nil
+	}
+	return []health.Problem{{Kind: KindTokenInvalid, Severity: health.SeverityProblem}}
 }
 
 func (s *Service) currentToken() string {

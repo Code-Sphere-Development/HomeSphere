@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"smarthome/internal/devices"
-	"smarthome/internal/health"
 )
 
 // Flapping: rules commanding the same capability back and forth.
@@ -144,37 +143,4 @@ func (e *Engine) pauseFlapping(capID string, ids []string, self string) {
 		e.record(Trace{AutomationID: id, StartedAt: now, FinishedAt: &now, Trigger: mustJSON(TriggerInfo{Type: "flapping",
 			CapabilityID: capID, At: now}), Steps: mustJSON(steps), Result: ResultPaused, Error: ReasonFlapping})
 	}
-}
-
-// Problems implements health.ProblemSource: rules paused for flapping are
-// one problem automation_flapping naming them and the capabilities they
-// fought over; a manual command that could not be recorded is
-// automation_override_store_failed (until one is recorded again).
-func (e *Engine) Problems(ctx context.Context) []health.Problem {
-	var out []health.Problem
-	if f := e.storeFail.Load(); f != nil {
-		out = append(out, health.Problem{Kind: KindOverrideStoreFailed, Severity: health.SeverityProblem, Since: f.at,
-			Detail: map[string]any{"error": f.err}})
-	}
-	list, err := e.deps.Store.List(ctx)
-	if err != nil {
-		return out
-	}
-	var ids, caps []string
-	for _, a := range list {
-		if a.PausedReason != PausedFlapping {
-			continue
-		}
-		ids = append(ids, a.ID)
-		if c := a.PausedCapabilityID; c != "" && !slices.Contains(caps, c) {
-			caps = append(caps, c)
-		}
-	}
-	if len(ids) == 0 {
-		return out
-	}
-	slices.Sort(ids)
-	slices.Sort(caps)
-	return append(out, health.Problem{Kind: KindAutomationFlapping, Severity: health.SeverityProblem,
-		Detail: map[string]any{"automation_ids": ids, "capability_ids": caps}})
 }

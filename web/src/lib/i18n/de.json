@@ -309,7 +309,15 @@
       "secrets_unreadable": "Geheimnisse nicht lesbar",
       "mass_outage": "Massenausfall",
       "mqtt_broker_down": "MQTT-Broker ausgefallen",
-      "stream_proxy_crashing": "Kamera-Livebild stürzt wiederholt ab"
+      "stream_proxy_crashing": "Kamera-Livebild stürzt wiederholt ab",
+      "automation_broken_reference": "Automation verweist auf Gelöschtes",
+      "automation_flapping": "Automationen flattern (pausiert)",
+      "automation_override_store_failed": "Handbefehl nicht gespeichert",
+      "automation_owner_missing": "Automation ohne gültigen Besitzer",
+      "automation_events_dropped": "Automationen haben Ereignisse verpasst",
+      "automation_failing": "Automation schlägt wiederholt fehl",
+      "automation_no_location": "Sonnen-Auslöser ohne Standort",
+      "notify_telegram_token_invalid": "Telegram-Bot-Token abgelehnt"
     },
     "problem_count": "{count} Meldungen",
     "checked_at": "geprüft {time}",

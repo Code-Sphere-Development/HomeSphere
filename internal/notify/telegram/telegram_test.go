@@ -412,6 +412,18 @@ func TestTelegramBadTokenStopsPolling(t *testing.T) {
 	if !e.Status().Configured {
 		t.Fatal("token still configured")
 	}
+	// The health problem is raised while the token is rejected and clears
+	// with a new token.
+	if ps := e.Problems(context.Background()); len(ps) != 1 || ps[0].Kind != KindTokenInvalid || ps[0].IsDevice() {
+		t.Fatalf("problems: %+v", ps)
+	}
+	e.api.badTokenAll = false
+	if err := e.SetToken(context.Background(), testToken); err != nil {
+		t.Fatal(err)
+	}
+	if ps := e.Problems(context.Background()); len(ps) != 0 {
+		t.Fatalf("problem after a new token: %+v", ps)
+	}
 }
 
 func TestTelegramUnlinkOnBlockedNotOnTransport(t *testing.T) {

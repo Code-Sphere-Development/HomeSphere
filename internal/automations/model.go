@@ -153,6 +153,7 @@ type NotifyRecipients struct {
 	UserIDs  []string `json:"user_ids,omitempty"`
 	RoleIDs  []string `json:"role_ids,omitempty"`
 	AllUsers bool     `json:"all_users,omitempty"`
+	Admins   bool     `json:"admins,omitempty"`
 }
 
 // Option is one branch of a choose action.

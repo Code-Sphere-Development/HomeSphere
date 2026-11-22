@@ -268,7 +268,7 @@ func New(cfg Config) (*App, error) {
 		Admins:       a.identity,
 		Audit:        a.audit,
 		Backup:       a.backup,
-		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine},
+		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram},
 		DataDir:      l.Root,
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
@@ -540,6 +540,16 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.autoEngine.Close()
+	// The default rules (disabled) are created once an administrator and
+	// matching devices exist: right away, and later while some are still
+	// missing (first setup, devices added afterwards).
+	defaultsCtx, stopDefaults := context.WithCancel(context.Background())
+	var defaultsWG sync.WaitGroup
+	defaultsWG.Go(func() { a.ensureDefaultRules(defaultsCtx) })
+	defer func() {
+		stopDefaults()
+		defaultsWG.Wait()
+	}()
 	// go2rtc ends after the camera stream connections (closed with the
 	// other WebSockets below).
 	defer a.streams.Close()
@@ -596,4 +606,49 @@ func (a *App) Close() error {
 		a.closeErr = a.db.Close()
 	})
 	return a.closeErr
+}
+
+// defaultRulesEvery is how often missing default rules are looked for.
+const defaultRulesEvery = 10 * time.Minute
+
+// ensureDefaultRules creates the default automation rules, now and every
+// defaultRulesEvery until ctx ends. Each default is created only once.
+func (a *App) ensureDefaultRules(ctx context.Context) {
+	t := time.NewTicker(defaultRulesEvery)
+	defer t.Stop()
+	for {
+		if err := a.createDefaultRules(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("app: default automation rules", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (a *App) createDefaultRules(ctx context.Context) error {
+	users, err := a.identity.ListUsers(ctx)
+	if err != nil {
+		return err
+	}
+	var in automations.DefaultsInput
+	for _, u := range users {
+		if u.IsAdmin && !u.Disabled && u.Kind == identity.KindPerson {
+			in.OwnerUserID, in.Locale = u.ID, u.Locale
+			break
+		}
+	}
+	if in.OwnerUserID == "" {
+		return nil
+	}
+	caps, err := a.devices.HealthSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range caps {
+		in.Capabilities = append(in.Capabilities, automations.DefaultCap{ID: c.CapabilityID, DisplayType: c.DisplayType})
+	}
+	return a.automations.EnsureDefaults(ctx, in)
 }
