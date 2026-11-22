@@ -76,6 +76,7 @@
 <div class="row bar">
   <a class="btn" href="/admin/automations/new?kind=event">+ {t('automations.new_event')}</a>
   <a class="btn secondary" href="/admin/automations/new?kind=state">+ {t('automations.new_state')}</a>
+  <a class="btn secondary" href="/admin/ha-import">{t('automations.import_from_ha')}</a>
   <span class="grow"></span>
   <label class="field inline">
     <span>{t('automations.status.title')}</span>

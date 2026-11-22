@@ -98,7 +98,10 @@
     "too_many": "The automation has too many blocks.",
     "security_not_allowed": "The rule needs the permission for security-relevant devices.",
     "pin_protected": "Automations never control PIN-protected devices.",
-    "owner_not_admin": "Platform problems are only available to rules owned by an administrator."
+    "owner_not_admin": "Platform problems are only available to rules owned by an administrator.",
+    "ha_untranslatable": "This Home Assistant automation cannot be translated into a valid rule.",
+    "ha_already_imported": "This Home Assistant automation was already imported.",
+    "ha_unavailable": "Home Assistant is not reachable through the bridge right now."
   },
   "state": {
     "unknown": "unknown",
@@ -1181,6 +1184,9 @@
       "defaults": "Default rules",
       "defaults_hint": "Built-in rules for water leaks, devices gone quiet, low batteries, mass outages and open doors while away. They start switched off; one click turns them on.",
       "defaults_none": "No default rules created yet."
+    },
+    "haimport": {
+      "title": "HA import"
     }
   },
   "hardware": {
@@ -1839,6 +1845,75 @@
     "dry_run_first": "The first trigger",
     "dry_run_start": "Start dry run",
     "dry_run_invalid": "Fix the marked entries first.",
-    "dry_run_state_rule": "Dry runs exist for event rules. The engine evaluates a state rule continuously; its runs are in the run log."
+    "dry_run_state_rule": "Dry runs exist for event rules. The engine evaluates a state rule continuously; its runs are in the run log.",
+    "import_from_ha": "Import from Home Assistant"
+  },
+  "haimport": {
+    "title": "HA import",
+    "intro": "Imports automations from Home Assistant as disabled rules. The bridge only reads Home Assistant; nothing in Home Assistant is changed, switched off or reloaded. What cannot be translated is left out and listed below – please review every imported rule before enabling it.",
+    "back": "Back to automations",
+    "empty": {
+      "no_plugin": "No Home Assistant bridge is set up. Set up and enable the \"Home Assistant\" plugin under Plugins and the automations will show up here.",
+      "not_running": "The Home Assistant bridge is enabled but not running right now. Check its status under Plugins.",
+      "unreachable": "The Home Assistant bridge is ready, but Home Assistant did not deliver the automations. Check the connection in the bridge's configuration.",
+      "plugins": "Go to plugins",
+      "none": "Home Assistant has no automations."
+    },
+    "cols": {
+      "alias": "Automation",
+      "ha_state": "In Home Assistant",
+      "status": "Translation",
+      "gaps": "Gaps and notes"
+    },
+    "status": {
+      "translatable": "complete",
+      "partial": "partial",
+      "untranslatable": "not translatable"
+    },
+    "ha_active": "Still active – disable it in Home Assistant once the rule runs here",
+    "ha_inactive": "Off",
+    "ha_hint": "The platform switches nothing off in Home Assistant.",
+    "gap_count": "{n} gaps, {m} notes",
+    "gap_none": "none",
+    "show_gaps": "Details",
+    "path": "Node {path}",
+    "import": "Import as rule",
+    "importing": "Importing …",
+    "imported": "Imported",
+    "open_rule": "Open rule in the editor",
+    "done": "Rule \"{name}\" was created disabled. Review it in the editor, then enable it.",
+    "as_mode": "Create as a mode",
+    "as_mode_hint": "This automation has no actions and probably serves as a switch (e.g. presence). Create a mode for it under Helpers – this is not done automatically.",
+    "legend": "Complete: everything translated. Partial: a valid rule with something missing – the gaps are listed. Not translatable: no valid rule can be made.",
+    "gap": {
+      "invalid_config": "The configuration is unreadable or a blueprint ({detail}).",
+      "too_large": "The configuration is too large ({detail}).",
+      "too_deep": "Nested too deeply, left out.",
+      "too_many": "Too many nodes, the rest was left out ({detail}).",
+      "unsupported_trigger": "Trigger without equivalent, left out: {detail}",
+      "unsupported_condition": "Condition without equivalent, left out: {detail}",
+      "unsupported_action": "Action without equivalent, left out: {detail}",
+      "unsupported_option": "Option cannot be translated, node left out: {detail}",
+      "unsupported_service": "Service call cannot be translated, left out: {detail}",
+      "template": "Template – never executed, left out: {detail}",
+      "unknown_entity": "Entity not found (not imported through the bridge?): {detail}",
+      "security_relevant": "Security relevant (lock, alarm): never imported automatically. Add it by hand in the editor and allow it for the rule: {detail}",
+      "pin_protected": "PIN protected, rules never command it: {detail}",
+      "invalid_value": "Invalid value, left out: {detail}",
+      "ignored_data": "Service data without equivalent, not imported: {detail}",
+      "target_scope": "Area, device or label target is not imported: {detail}",
+      "no_trigger": "No trigger could be translated.",
+      "no_actions": "No action could be translated.",
+      "validation": "The platform's validation rejected the result ({detail}).",
+      "disabled_node": "Switched off in Home Assistant, not imported.",
+      "ha_start": "Home Assistant start has no equivalent; the rule does not run at start.",
+      "notify_target": "The notification goes to the administrators; the Home Assistant target ({detail}) has no equivalent.",
+      "event_name": "Event name taken from the Home Assistant device ({detail}); check it in the editor.",
+      "approximation": "Approximation: {detail}",
+      "source_no_id": "Defined in Home Assistant without an ID (YAML), the configuration cannot be read.",
+      "source_unavailable": "Home Assistant did not deliver a configuration.",
+      "source_too_large": "The configuration is too large.",
+      "source_over_budget": "Not loaded because of the total size."
+    }
   }
 }

@@ -98,7 +98,10 @@
     "too_many": "Die Automation hat zu viele Bausteine.",
     "security_not_allowed": "Die Regel braucht die Freigabe für sicherheitsrelevante Geräte.",
     "pin_protected": "PIN-geschützte Geräte steuern Automationen nie.",
-    "owner_not_admin": "Plattform-Probleme sind nur für Regeln von Administratoren verfügbar."
+    "owner_not_admin": "Plattform-Probleme sind nur für Regeln von Administratoren verfügbar.",
+    "ha_untranslatable": "Diese Home-Assistant-Automation lässt sich nicht in eine gültige Regel übersetzen.",
+    "ha_already_imported": "Diese Home-Assistant-Automation wurde bereits übernommen.",
+    "ha_unavailable": "Home Assistant ist über die Brücke gerade nicht erreichbar."
   },
   "state": {
     "unknown": "unbekannt",
@@ -1181,6 +1184,9 @@
       "defaults": "Standard-Regeln",
       "defaults_hint": "Mitgelieferte Regeln für Wasserleck, verstummte Geräte, schwache Batterien, Massenausfälle und offene Türen bei Abwesenheit. Sie starten ausgeschaltet; ein Klick schaltet sie ein.",
       "defaults_none": "Noch keine Standard-Regeln angelegt."
+    },
+    "haimport": {
+      "title": "HA-Import"
     }
   },
   "hardware": {
@@ -1839,6 +1845,75 @@
     "dry_run_first": "Der erste Auslöser",
     "dry_run_start": "Probelauf starten",
     "dry_run_invalid": "Behebe zuerst die markierten Angaben.",
-    "dry_run_state_rule": "Probeläufe gibt es für Ereignisregeln. Eine Zustandsregel wertet die Engine laufend aus; ihre Läufe stehen im Ablaufprotokoll."
+    "dry_run_state_rule": "Probeläufe gibt es für Ereignisregeln. Eine Zustandsregel wertet die Engine laufend aus; ihre Läufe stehen im Ablaufprotokoll.",
+    "import_from_ha": "Aus Home Assistant übernehmen"
+  },
+  "haimport": {
+    "title": "HA-Import",
+    "intro": "Übernimmt Automationen aus Home Assistant als deaktivierte Regeln. Die Brücke liest Home Assistant nur; in Home Assistant wird nichts geändert, abgeschaltet oder neu geladen. Nicht Übersetzbares wird weggelassen und unten aufgeführt – bitte jede übernommene Regel vor dem Einschalten prüfen.",
+    "back": "Zu den Automationen",
+    "empty": {
+      "no_plugin": "Es ist keine Home-Assistant-Brücke eingerichtet. Richte das Plugin „Home Assistant“ unter Plugins ein und aktiviere es, dann erscheinen hier die Automationen.",
+      "not_running": "Die Home-Assistant-Brücke ist aktiviert, läuft aber gerade nicht. Prüfe ihren Status unter Plugins.",
+      "unreachable": "Die Home-Assistant-Brücke ist bereit, Home Assistant hat die Automationen aber nicht geliefert. Prüfe die Verbindung in der Brücken-Konfiguration.",
+      "plugins": "Zu den Plugins",
+      "none": "Home Assistant hat keine Automationen."
+    },
+    "cols": {
+      "alias": "Automation",
+      "ha_state": "In Home Assistant",
+      "status": "Übersetzung",
+      "gaps": "Lücken und Hinweise"
+    },
+    "status": {
+      "translatable": "vollständig",
+      "partial": "teilweise",
+      "untranslatable": "nicht übersetzbar"
+    },
+    "ha_active": "Noch aktiv – in Home Assistant deaktivieren, sobald die Regel hier läuft",
+    "ha_inactive": "Aus",
+    "ha_hint": "Die Plattform schaltet in Home Assistant nichts ab.",
+    "gap_count": "{n} Lücken, {m} Hinweise",
+    "gap_none": "keine",
+    "show_gaps": "Details",
+    "path": "Knoten {path}",
+    "import": "Als Regel übernehmen",
+    "importing": "Wird übernommen …",
+    "imported": "Übernommen",
+    "open_rule": "Regel im Editor öffnen",
+    "done": "Regel „{name}“ wurde deaktiviert angelegt. Prüfe sie im Editor und schalte sie dann ein.",
+    "as_mode": "Als Modus anlegen",
+    "as_mode_hint": "Diese Automation hat keine Aktionen und dient vermutlich als Schalter (z. B. Anwesenheit). Lege dafür unter Helfer einen Modus an – das geschieht nicht automatisch.",
+    "legend": "Vollständig: alles übersetzt. Teilweise: eine gültige Regel, in der etwas fehlt – die Lücken stehen in der Liste. Nicht übersetzbar: es kann keine gültige Regel entstehen.",
+    "gap": {
+      "invalid_config": "Die Konfiguration ist nicht lesbar oder eine Blaupause ({detail}).",
+      "too_large": "Die Konfiguration ist zu groß ({detail}).",
+      "too_deep": "Zu tief verschachtelt, ausgelassen.",
+      "too_many": "Zu viele Bausteine, der Rest wurde ausgelassen ({detail}).",
+      "unsupported_trigger": "Auslöser ohne Entsprechung, ausgelassen: {detail}",
+      "unsupported_condition": "Bedingung ohne Entsprechung, ausgelassen: {detail}",
+      "unsupported_action": "Aktion ohne Entsprechung, ausgelassen: {detail}",
+      "unsupported_option": "Option nicht übersetzbar, Baustein ausgelassen: {detail}",
+      "unsupported_service": "Dienstaufruf nicht übersetzbar, ausgelassen: {detail}",
+      "template": "Vorlage (Template) – wird nie ausgeführt, ausgelassen: {detail}",
+      "unknown_entity": "Entität nicht gefunden (nicht über die Brücke importiert?): {detail}",
+      "security_relevant": "Sicherheitsrelevant (Schloss, Alarm): wird nie automatisch übernommen. Von Hand im Editor ergänzen und für die Regel erlauben: {detail}",
+      "pin_protected": "PIN-geschützt, Regeln steuern das nie: {detail}",
+      "invalid_value": "Ungültiger Wert, ausgelassen: {detail}",
+      "ignored_data": "Dienstdaten ohne Entsprechung, nicht übernommen: {detail}",
+      "target_scope": "Bereichs-, Geräte- oder Label-Ziel wird nicht übernommen: {detail}",
+      "no_trigger": "Kein Auslöser konnte übersetzt werden.",
+      "no_actions": "Keine Aktion konnte übersetzt werden.",
+      "validation": "Die Prüfung der Plattform hat das Ergebnis abgelehnt ({detail}).",
+      "disabled_node": "In Home Assistant abgeschaltet, nicht übernommen.",
+      "ha_start": "Start von Home Assistant hat keine Entsprechung; die Regel läuft nicht beim Start.",
+      "notify_target": "Mitteilung geht an die Administratoren; das Ziel in Home Assistant ({detail}) hat keine Entsprechung.",
+      "event_name": "Ereignisname aus dem Home-Assistant-Gerät übernommen ({detail}); im Editor prüfen.",
+      "approximation": "Näherung: {detail}",
+      "source_no_id": "In Home Assistant ohne ID definiert (YAML), die Konfiguration ist nicht lesbar.",
+      "source_unavailable": "Home Assistant hat keine Konfiguration geliefert.",
+      "source_too_large": "Die Konfiguration ist zu groß.",
+      "source_over_budget": "Wegen der Gesamtgröße nicht geladen."
+    }
   }
 }

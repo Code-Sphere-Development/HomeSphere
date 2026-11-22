@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -179,9 +180,12 @@ type Deps struct {
 }
 
 type server struct {
-	deps    Deps
-	limiter *rateLimiter
-	ws      *wsHub
+	deps Deps
+	// haImportMu serializes imports of Home Assistant automations, so one is
+	// not imported twice by concurrent requests.
+	haImportMu sync.Mutex
+	limiter    *rateLimiter
+	ws         *wsHub
 	// wsSlow: a WebSocket client that takes no message for this long is
 	// disconnected (wsSlowConsumer; shorter in tests).
 	wsSlow time.Duration
@@ -406,6 +410,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	}
 	if s.deps.Automations != nil {
 		s.automationRoutes(r)
+		if s.deps.Plugins != nil && s.deps.Devices != nil {
+			s.haImportRoutes(r)
+		}
 	}
 	if s.deps.Hardware != nil {
 		s.hardwareRoutes(r)

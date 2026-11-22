@@ -42,6 +42,11 @@ type fakeHA struct {
 	authTimes []time.Time       // of successful authentications
 	snapshot  http.HandlerFunc
 	requests  map[string]map[string]any // command type -> last message of the generic commands
+	cmdTypes  []string                  // every generic command type received, in order
+
+	autoConfigs  map[string]json.RawMessage // automation id -> configuration (config/automation/config)
+	autoEntities map[string]string          // automation entity -> id (automation/config)
+	autoByEntity bool                       // only automation/config (by entity) works; configs are wrapped
 }
 
 type serverConn struct {
@@ -229,6 +234,17 @@ func (f *fakeHA) serveWS(w http.ResponseWriter, r *http.Request) {
 				f.requests = map[string]map[string]any{}
 			}
 			f.requests[typ] = msg
+			f.cmdTypes = append(f.cmdTypes, typ)
+			if cfg, handled := f.automationConfig(typ, msg); handled {
+				f.mu.Unlock()
+				if cfg == nil {
+					f.write(c, map[string]any{"id": id, "type": "result", "success": false,
+						"error": map[string]any{"code": "unknown_command", "message": "Unknown command."}})
+				} else {
+					f.write(c, map[string]any{"id": id, "type": "result", "success": true, "result": cfg})
+				}
+				continue
+			}
 			f.mu.Unlock()
 			if failCode != "" {
 				f.write(c, map[string]any{"id": id, "type": "result", "success": false,
@@ -1183,4 +1199,29 @@ func TestHLSURL(t *testing.T) {
 			t.Errorf("hlsURL(%s) = %q, want an error", bad, got)
 		}
 	}
+}
+
+// automationConfig answers the two automation configuration commands from
+// autoConfigs (f.mu held). handled is false for other commands; a nil result
+// means "unknown command".
+func (f *fakeHA) automationConfig(typ string, msg map[string]any) (json.RawMessage, bool) {
+	switch typ {
+	case "config/automation/config":
+		if f.autoByEntity {
+			return nil, true
+		}
+		id, _ := msg["automation_id"].(string)
+		cfg, ok := f.autoConfigs[id]
+		if !ok {
+			return json.RawMessage(`null`), true // never reached for known ids
+		}
+		return cfg, true
+	case "automation/config":
+		ent, _ := msg["entity_id"].(string)
+		if cfg, ok := f.autoConfigs[f.autoEntities[ent]]; ok {
+			return json.RawMessage(`{"config":` + string(cfg) + `}`), true
+		}
+		return nil, true
+	}
+	return nil, false
 }
