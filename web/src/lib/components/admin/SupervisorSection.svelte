@@ -60,8 +60,19 @@
     loaded = true;
     // After a page reload a job may still run (updating): its id is not known,
     // so the installed list is refreshed every 2 s while any app is updating.
-    ticker = setInterval(() => {
-      if (installed.some((a) => a.updating) && Object.keys(jobs).length === 0) reload();
+    if (!alive()) return;
+    let pending = false;
+    ticker = setInterval(async () => {
+      const before = installed.filter((a) => a.updating).map((a) => a.catalog_id);
+      if (pending || before.length === 0 || Object.keys(jobs).length > 0) return;
+      pending = true;
+      try {
+        await reload();
+      } finally {
+        pending = false;
+      }
+      // An update that ended meanwhile also changes the parent's apps table.
+      if (alive() && before.some((id) => !installed.find((a) => a.catalog_id === id)?.updating)) await onchange?.();
     }, 2000);
   });
 
