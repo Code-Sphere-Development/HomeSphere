@@ -89,8 +89,11 @@ func TestManagerOpensAndClosesListeners(t *testing.T) {
 	}
 	// ... else the request's host with the main port.
 	e.platform = ""
-	if resp, err = getPort(e.port); err != nil || resp.Header.Get("Location") != "http://127.0.0.1:8080/apps/kuma?next=%2Fx" {
-		t.Fatalf("derived platform origin: %v %q", err, resp.Header.Get("Location"))
+	if resp, err = getPort(e.port); err != nil {
+		t.Fatalf("derived platform origin: %v", err)
+	}
+	if loc := resp.Header.Get("Location"); loc != "http://127.0.0.1:8080/apps/kuma?next=%2Fx" {
+		t.Fatalf("derived platform origin: %q", loc)
 	}
 	if e.m.PortBusy(a.ID) {
 		t.Fatal("open port marked busy")
@@ -258,5 +261,57 @@ func TestManagerAuditNamesApp(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("no audit")
+	}
+}
+
+// TestRemovedAppClosesIdleUpstreamConnections: a deleted app's transport
+// does not keep connections to its upstream open.
+func TestRemovedAppClosesIdleUpstreamConnections(t *testing.T) {
+	e := newManagerEnv(t)
+	ctx := context.Background()
+	closed := make(chan struct{}, 4)
+	up := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "up") }))
+	up.Config.ConnState = func(_ net.Conn, st http.ConnState) {
+		if st == http.StateClosed {
+			closed <- struct{}{}
+		}
+	}
+	up.Start()
+	t.Cleanup(up.Close)
+	auth := NewAuth(&fakeSessions{valid: true}, &fakeAccess{allow: true}, time.Now)
+	e.m = NewManager(e.st, auth, "127.0.0.1", ProxyOptions{})
+	t.Cleanup(e.m.Close)
+	a, err := e.st.Create(ctx, NewApp{Name: "Kuma", UpstreamURL: up.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sess, ok := auth.Redeem(a.ID, auth.IssueTicket(a.ID, "plat", "u1"), "")
+	if !ok {
+		t.Fatal("redeem failed")
+	}
+	req, _ := http.NewRequest("GET", "http://127.0.0.1:"+strconv.Itoa(e.port)+"/", nil)
+	req.Header.Set("Cookie", "sh_app_"+a.ID+"="+sess)
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(b) != "up" {
+		t.Fatalf("not proxied: %d %q", resp.StatusCode, b)
+	}
+	if err := e.st.Delete(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("idle upstream connection kept open")
 	}
 }

@@ -73,6 +73,7 @@ type appHandler struct {
 	opts           ProxyOptions
 	cookieName     string
 	upstream       *url.URL // nil when UpstreamURL does not parse
+	transport      *http.Transport
 	proxy          *httputil.ReverseProxy
 }
 
@@ -102,6 +103,7 @@ func NewAppHandler(app App, auth *Auth, platformOrigin func(r *http.Request) str
 		return h
 	}
 	h.upstream = up
+	h.transport = newTransport(app, h.opts)
 	h.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(up) // also sets Host to the upstream host
@@ -113,7 +115,7 @@ func NewAppHandler(app App, auth *Auth, platformOrigin func(r *http.Request) str
 			info, _ := pr.In.Context().Value(reqInfoKey{}).(reqInfo)
 			rewriteOriginToUpstream(pr.Out.Header, info.self, up.Scheme+"://"+up.Host)
 		},
-		Transport:      newTransport(app, h.opts),
+		Transport:      h.transport,
 		ModifyResponse: h.modifyResponse,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if !errors.Is(err, context.Canceled) {
@@ -140,6 +142,14 @@ func newTransport(app App, opts ProxyOptions) *http.Transport {
 		ExpectContinueTimeout: time.Second,
 		MaxIdleConns:          32,
 		IdleConnTimeout:       90 * time.Second,
+	}
+}
+
+// CloseIdleConnections closes the handler's idle upstream connections;
+// call it when the handler is replaced or no longer served.
+func (h *appHandler) CloseIdleConnections() {
+	if h.transport != nil {
+		h.transport.CloseIdleConnections()
 	}
 }
 

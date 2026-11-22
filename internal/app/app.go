@@ -84,6 +84,9 @@ type Config struct {
 	// MQTTLocalAddr overrides the broker's loopback address (default
 	// mqtt.DefaultLocalAddr, or the environment variable mqtt.EnvListen).
 	MQTTLocalAddr string
+	// AppListen, if set, opens the app ports instead of net.Listen
+	// (tests hand out listeners they already hold).
+	AppListen func(network, addr string) (net.Listener, error)
 	// Launcher starts plugin processes: the launcher client with
 	// isolation, plugins.ExecLauncher without (required).
 	Launcher plugins.Launcher
@@ -335,6 +338,7 @@ func New(cfg Config) (*App, error) {
 		Audit:   a.auditAppEvent,
 	})
 	a.appsMgr.MainPort = mainPort
+	a.appsMgr.Listen = cfg.AppListen
 	// The app ports trust X-Forwarded-* from the same proxies as the main
 	// listener; nothing else of the core's middleware applies there (the
 	// proxy sets its own framing and Origin rules).

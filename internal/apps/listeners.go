@@ -29,6 +29,9 @@ type Manager struct {
 	// X-Forwarded-Proto). Hostname apps are wrapped by the main
 	// listener. Set it before Start.
 	Middleware func(http.Handler) http.Handler
+	// Listen opens an app port (tests hand out listeners they hold); nil
+	// means net.Listen. Set it before Start.
+	Listen func(network, addr string) (net.Listener, error)
 
 	st         *Store
 	auth       *Auth
@@ -45,8 +48,27 @@ type Manager struct {
 // portServer is the listener of one port-mode app.
 type portServer struct {
 	key    handlerKey
+	ln     net.Listener
 	srv    *http.Server
+	route  *appRoute
 	cancel context.CancelFunc // ends upgraded (WebSocket) connections
+}
+
+// stop ends the port right away: listener, connections, WebSockets and
+// idle upstream connections. The listener is closed explicitly as well,
+// in case Serve has not taken it over yet.
+func (ps *portServer) stop() {
+	ps.cancel()
+	_ = ps.srv.Close()
+	_ = ps.ln.Close()
+	ps.route.closeIdle()
+}
+
+// appRoute is an app handler with a way to drop its idle upstream
+// connections once it is replaced or no longer served.
+type appRoute struct {
+	http.Handler
+	closeIdle func()
 }
 
 // handlerKey is what an app handler is built from: a change reopens the
@@ -64,11 +86,11 @@ func keyOf(a App) handlerKey {
 
 // routes is what request handling reads, replaced as a whole on Reload.
 type routes struct {
-	hosts     map[string]http.Handler // hostname apps by lower-case name
-	hostKeys  map[string]handlerKey   // what each of hosts was built from
-	hostnames []string                // sorted
-	ports     []int                   // ports of all port-mode apps, sorted
-	busy      map[string]bool         // app IDs whose port could not be bound
+	hosts     map[string]*appRoute  // hostname apps by lower-case name
+	hostKeys  map[string]handlerKey // what each of hosts was built from
+	hostnames []string              // sorted
+	ports     []int                 // ports of all port-mode apps, sorted
+	busy      map[string]bool       // app IDs whose port could not be bound
 }
 
 // NewManager creates a Manager for the apps in st. listenHost is the host
@@ -103,7 +125,7 @@ func (m *Manager) Reload(ctx context.Context) error {
 		return err
 	}
 	prev := m.snapshot()
-	next := &routes{hosts: map[string]http.Handler{}, hostKeys: map[string]handlerKey{}, busy: map[string]bool{}}
+	next := &routes{hosts: map[string]*appRoute{}, hostKeys: map[string]handlerKey{}, busy: map[string]bool{}}
 	want := map[string]App{}
 	var portApps []App
 	for _, a := range list {
@@ -128,12 +150,16 @@ func (m *Manager) Reload(ctx context.Context) error {
 	slices.Sort(next.ports)
 	slices.Sort(next.hostnames)
 	slices.SortFunc(portApps, func(a, b App) int { return a.Port - b.Port })
+	for h, route := range prev.hosts {
+		if next.hosts[h] != route {
+			route.closeIdle() // replaced or deleted
+		}
+	}
 
 	// Close first, so a port handed from one app to another is free again.
 	for id, ps := range m.servers {
 		if a, ok := want[id]; !ok || keyOf(a) != ps.key {
-			ps.cancel()
-			_ = ps.srv.Close()
+			ps.stop()
 			delete(m.servers, id)
 		}
 	}
@@ -155,11 +181,16 @@ func (m *Manager) Reload(ctx context.Context) error {
 
 // listen opens the port of app a and serves its handler there.
 func (m *Manager) listen(a App) (*portServer, error) {
-	ln, err := net.Listen("tcp", net.JoinHostPort(m.listenHost, strconv.Itoa(a.Port)))
+	listen := m.Listen
+	if listen == nil {
+		listen = net.Listen
+	}
+	ln, err := listen("tcp", net.JoinHostPort(m.listenHost, strconv.Itoa(a.Port)))
 	if err != nil {
 		return nil, err
 	}
-	var h http.Handler = m.handler(a)
+	route := m.handler(a)
+	var h http.Handler = route
 	if m.Middleware != nil {
 		h = m.Middleware(h)
 	}
@@ -178,7 +209,7 @@ func (m *Manager) listen(a App) (*portServer, error) {
 			slog.Error("apps: app port failed", "app", a.ID, "port", a.Port, "err", err)
 		}
 	}()
-	return &portServer{key: keyOf(a), srv: srv, cancel: cancel}, nil
+	return &portServer{key: keyOf(a), ln: ln, srv: srv, route: route, cancel: cancel}, nil
 }
 
 type (
@@ -197,7 +228,7 @@ func AuditAppID(r *http.Request) string {
 // per request; without a usable platform origin (invalid Host, hostname app
 // without apps.platform_url) the request is refused with 400 rather than
 // redirected somewhere the client chose.
-func (m *Manager) handler(a App) http.Handler {
+func (m *Manager) handler(a App) *appRoute {
 	opts := m.opts
 	if audit := opts.Audit; audit != nil {
 		opts.Audit = func(action string, r *http.Request) {
@@ -207,15 +238,15 @@ func (m *Manager) handler(a App) http.Handler {
 	inner := NewAppHandler(a, m.auth, func(r *http.Request) string {
 		p, _ := r.Context().Value(platformKey{}).(string)
 		return p
-	}, opts)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	}, opts).(*appHandler)
+	return &appRoute{closeIdle: inner.CloseIdleConnections, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := m.platformOriginFor(a, r)
 		if p == "" {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
 		}
 		inner.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), platformKey{}, p)))
-	})
+	})}
 }
 
 // PortBusy reports whether the app's port could not be bound at the last
@@ -231,11 +262,15 @@ func (m *Manager) HostHandler(host string) (http.Handler, bool) {
 		return nil, false
 	}
 	h, ok := m.snapshot().hosts[name]
-	return h, ok
+	if !ok {
+		return nil, false
+	}
+	return h, true
 }
 
 // Close shuts all app ports down (waiting at most closeTimeout for running
-// requests) and ends their WebSockets. Reload does nothing afterwards.
+// requests), ends their WebSockets and drops the idle upstream connections
+// of all apps. Reload does nothing afterwards.
 func (m *Manager) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -251,8 +286,11 @@ func (m *Manager) Close() {
 			}
 			// Shutdown does not track upgraded connections: ending the
 			// base context closes their upstream side, and with it them.
-			ps.cancel()
+			ps.stop()
 		})
 	}
 	wg.Wait()
+	for _, route := range m.snapshot().hosts {
+		route.closeIdle()
+	}
 }
