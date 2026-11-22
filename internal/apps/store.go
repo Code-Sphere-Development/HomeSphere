@@ -58,7 +58,8 @@ type App struct {
 // NewApp describes an app to create. Empty Kind, Icon and OpenMode default
 // to external, "app" and frame. With neither Port nor Hostname the lowest
 // free port of the range is assigned. CatalogID is required for (and only
-// allowed with) installed apps.
+// allowed with) installed apps. Position 0 appends the app at the end
+// (the highest position plus one).
 type NewApp struct {
 	Name, Icon, Kind, UpstreamURL, OpenMode, Hostname, CatalogID string
 	TLSSkipVerify                                                bool
@@ -86,11 +87,15 @@ type Store struct {
 // NewStore creates a Store. platformHost returns the platform's public
 // address from the apps.platform_url setting (a URL, or a bare host), "" if
 // it is not set; hostname mode needs it.
+//
+// A lone trailing "/" of the setting (which the validator accepts) is
+// dropped here, so every reader sees scheme://host[:port].
 func NewStore(db *store.DB, access *dashboards.Service, ports PortRange, platformHost func(context.Context) string) *Store {
-	if platformHost == nil {
-		platformHost = func(context.Context) string { return "" }
+	host := func(context.Context) string { return "" }
+	if platformHost != nil {
+		host = func(ctx context.Context) string { return strings.TrimSuffix(strings.TrimSpace(platformHost(ctx)), "/") }
 	}
-	return &Store{db: db, access: access, ports: ports, platformHost: platformHost, now: time.Now}
+	return &Store{db: db, access: access, ports: ports, platformHost: host, now: time.Now}
 }
 
 const appCols = `id, slug, name, icon, kind, upstream_url, tls_skip_verify, open_mode,
@@ -215,6 +220,30 @@ func uniqueSlug(ctx context.Context, tx *sql.Tx, base string) (string, error) {
 	}
 }
 
+// HostnameInUse reports whether an app uses the host of platformURL (an
+// apps.platform_url value) as its hostname: the platform must never be
+// reachable under an app's name.
+func (s *Store) HostnameInUse(ctx context.Context, platformURL string) (bool, error) {
+	h := hostOf(platformURL)
+	if h == "" {
+		return false, nil
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM apps WHERE hostname = ?`, h).Scan(&n)
+	return n > 0, err
+}
+
+// slugBase is the slug an app name starts from; a name without a usable
+// character gives "app".
+func slugBase(name string) string {
+	// Slugify falls back to "dashboard"; a probe prefix tells an empty
+	// result apart from a name that really is "Dashboard".
+	if dashboards.Slugify("x"+name) == "x" {
+		return "app"
+	}
+	return dashboards.Slugify(name)
+}
+
 // checkHostname validates h (lower-case) including the platform host rule.
 func (s *Store) checkHostname(ctx context.Context, h string) error {
 	if err := validHostname(h); err != nil {
@@ -323,9 +352,14 @@ func (s *Store) Create(ctx context.Context, n NewApp) (App, error) {
 	id := ids.New()
 	now := store.FormatTime(s.now())
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
-		slug, err := uniqueSlug(ctx, tx, dashboards.Slugify(n.Name))
+		slug, err := uniqueSlug(ctx, tx, slugBase(n.Name))
 		if err != nil {
 			return err
+		}
+		if n.Position == 0 {
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(position) + 1, 0) FROM apps`).Scan(&n.Position); err != nil {
+				return err
+			}
 		}
 		switch {
 		case n.Hostname != "":
@@ -365,6 +399,10 @@ func (s *Store) Create(ctx context.Context, n NewApp) (App, error) {
 // ErrConflict as for Create; the result must have exactly one of port and
 // hostname.
 func (s *Store) Update(ctx context.Context, id string, p Patch) (App, error) {
+	if p.Name != nil {
+		name := strings.TrimSpace(*p.Name)
+		p.Name = &name
+	}
 	switch {
 	case p.Name != nil && !validText(*p.Name, maxNameLen):
 		return App{}, invalid("name")
@@ -381,7 +419,7 @@ func (s *Store) Update(ctx context.Context, id string, p Patch) (App, error) {
 			return err
 		}
 		if p.Name != nil {
-			a.Name = strings.TrimSpace(*p.Name)
+			a.Name = *p.Name
 		}
 		if p.Icon != nil {
 			a.Icon = *p.Icon

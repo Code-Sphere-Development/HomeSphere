@@ -157,6 +157,10 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	if mainPort != 0 && appPorts.Contains(mainPort) {
+		return nil, fmt.Errorf("app: %s: range %d-%d contains the main listen port %d",
+			EnvAppPorts, appPorts.From, appPorts.To, mainPort)
+	}
 	l := cfg.Layout
 	if err := os.MkdirAll(l.Core(), 0o700); err != nil {
 		return nil, fmt.Errorf("app: core directory: %w", err)
@@ -362,7 +366,9 @@ func New(cfg Config) (*App, error) {
 	a.appsMgr.Middleware = api.RealIP(a.settings, a.health.RecordInsecureAccess)
 	a.appJobsCtx, a.stopAppJobs = context.WithCancel(context.Background())
 	a.appService = &api.AppService{Store: a.appStore, Auth: a.appAuth, Manager: a.appsMgr, Checker: a.appCheck,
-		Super: appSuper, BaseCtx: a.appJobsCtx}
+		Super: appSuper, BaseCtx: a.appJobsCtx, Bus: a.bus}
+	// A port taken by something else is tried again every check round.
+	a.appCheck.SetPortRetry(a.appsMgr.AnyPortBusy, a.appsMgr.Reload)
 	srv := api.NewServer(api.Deps{
 		Identity:         a.identity,
 		Settings:         a.settings,
@@ -671,8 +677,9 @@ func (a *App) Run(ctx context.Context) (err error) {
 	// loops, which use the store.
 	defer a.api.CloseWebSockets()
 	// The app ports proxy with the platform sessions (store): opened
-	// before the main listener, closed (deferred last, so run first) right
-	// after its shutdown. A busy port is logged, not fatal.
+	// before the main listener, closed right after its shutdown, once the
+	// availability checks and the job follow-ups deferred below have ended
+	// (defers run in reverse). A busy port is logged, not fatal.
 	if err := a.appsMgr.Start(context.Background()); err != nil {
 		return fmt.Errorf("app: app ports: %w", err)
 	}

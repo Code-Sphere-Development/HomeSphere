@@ -14,6 +14,7 @@ import (
 
 	"smarthome/internal/apps"
 	"smarthome/internal/dashboards"
+	"smarthome/internal/events"
 	"smarthome/internal/policy"
 )
 
@@ -31,6 +32,9 @@ type AppService struct {
 	// Super is the supervisor client; nil answers the supervisor endpoints
 	// like a missing socket (503).
 	Super SupervisorClient
+	// Bus, if set, gets events.KindAppsChanged after every change of the
+	// app list or of an app's access, so open pages reload their navigation.
+	Bus *events.Bus
 	// BaseCtx is the lifetime of the job follow-ups (the app's, not a
 	// request's); nil means context.Background(). PollInterval (default 1 s)
 	// and JobTimeout (default 15 min) tune them.
@@ -54,7 +58,12 @@ func (s *server) appsService(w http.ResponseWriter, r *http.Request) (*AppServic
 	return s.deps.AppService, true
 }
 
+// status is the app's availability; an app whose port could not be bound
+// is down, whatever its upstream answers.
 func (a *AppService) status(id string) string {
+	if a.Manager != nil && a.Manager.PortBusy(id) {
+		return apps.StatusDown
+	}
 	if a.Checker == nil {
 		return apps.StatusUnknown
 	}
@@ -82,11 +91,24 @@ func (s *server) appError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// reloadApps applies a change to the app listeners. A failure is logged;
-// the change itself succeeded.
-func (s *server) reloadApps(ctx context.Context, svc *AppService) {
-	if err := svc.Manager.Reload(ctx); err != nil {
+// reloadApps applies a change to the app listeners and announces it. A
+// failure is logged; the change itself succeeded.
+func (s *server) reloadApps(ctx context.Context, svc *AppService) { svc.reload(ctx) }
+
+// reload brings the listeners in line with the stored apps and announces
+// the change. The change is stored already, so a client hanging up must
+// not cancel it (context.WithoutCancel).
+func (a *AppService) reload(ctx context.Context) {
+	if err := a.Manager.Reload(context.WithoutCancel(ctx)); err != nil {
 		slog.Error("api: apps reload failed", "err", err)
+	}
+	a.announce()
+}
+
+// announce publishes events.KindAppsChanged (when a Bus is set).
+func (a *AppService) announce() {
+	if a.Bus != nil {
+		a.Bus.Publish(events.Event{Kind: events.KindAppsChanged})
 	}
 }
 
@@ -365,6 +387,7 @@ func (s *server) adminPutAppAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recordAdmin(r, "app.access", "app", id, "", map[string]any{"access": viewAccess(entries)})
+	svc.announce()
 	writeJSON(w, http.StatusOK, struct {
 		Access []accessEntryView `json:"access"`
 	}{viewAccess(entries)})

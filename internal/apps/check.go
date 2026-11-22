@@ -78,6 +78,9 @@ type Checker struct {
 	probe        func(context.Context) error
 	hasInstalled func(context.Context) bool
 	super        run
+
+	portBusy   func() bool
+	reloadPort func(context.Context) error
 }
 
 // NewChecker creates a Checker. A nil client makes it build one per app
@@ -98,6 +101,15 @@ func NewChecker(st *Store, client *http.Client, clock func() time.Time) *Checker
 func (c *Checker) SetSupervisorProbe(probe func(ctx context.Context) error, hasInstalled func(ctx context.Context) bool) {
 	c.mu.Lock()
 	c.probe, c.hasInstalled = probe, hasInstalled
+	c.mu.Unlock()
+}
+
+// SetPortRetry makes every check round call reload when busy reports an
+// app port that could not be bound (Manager.AnyPortBusy, Manager.Reload),
+// so a port freed later is taken without an admin action.
+func (c *Checker) SetPortRetry(busy func() bool, reload func(ctx context.Context) error) {
+	c.mu.Lock()
+	c.portBusy, c.reloadPort = busy, reload
 	c.mu.Unlock()
 }
 
@@ -158,9 +170,18 @@ func (c *Checker) check(ctx context.Context, cl *http.Client, app App) bool {
 	return true
 }
 
-// CheckOnce probes every app (a few at a time) and the supervisor, and
-// forgets the state of apps that no longer exist.
+// CheckOnce retries busy app ports (see SetPortRetry), probes every app (a
+// few at a time) and the supervisor, and forgets the state of apps that no
+// longer exist.
 func (c *Checker) CheckOnce(ctx context.Context) {
+	c.mu.Lock()
+	busy, reload := c.portBusy, c.reloadPort
+	c.mu.Unlock()
+	if busy != nil && reload != nil && busy() {
+		if err := reload(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("apps: retry of busy app ports failed", "err", err)
+		}
+	}
 	list, err := c.st.List(ctx)
 	if err != nil {
 		if ctx.Err() == nil {

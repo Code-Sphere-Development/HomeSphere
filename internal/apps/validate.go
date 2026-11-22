@@ -28,7 +28,8 @@ func RegisterSettings(s *settings.Service) {
 		if err != nil {
 			return err
 		}
-		if u.Path != "" || u.RawPath != "" {
+		// A lone trailing "/" is fine; NewStore drops it for the readers.
+		if (u.Path != "" && u.Path != "/") || (u.RawPath != "" && u.RawPath != "/") {
 			return errors.New("must not have a path")
 		}
 		return nil

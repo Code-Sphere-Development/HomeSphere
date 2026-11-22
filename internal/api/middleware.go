@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -427,8 +428,10 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 			// app can at worst sign the viewer out, never into another
 			// account.
 			s.clearConflictingSessionCookies(w, r)
-			s.record(ctx, securityEntry(anonymousActor(""), "auth.cookie_conflict", "session", "", "",
-				map[string]any{"ip": ClientIP(ctx)}, "signed_out"))
+			if s.conflicts.due(rateKey(ClientIP(ctx)), s.limiter.now()) {
+				s.record(ctx, securityEntry(anonymousActor(""), "auth.cookie_conflict", "session", "", "",
+					map[string]any{"ip": ClientIP(ctx)}, "signed_out"))
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -451,21 +454,67 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 	})
 }
 
-// maxConflictPaths bounds the Set-Cookie headers of a cookie conflict.
-const maxConflictPaths = 32
+// Bounds of the Set-Cookie headers of a cookie conflict: every path prefix
+// up to maxConflictPaths host-only, Domain= variants only for the first
+// maxConflictDomainPaths of them.
+const (
+	maxConflictPaths       = 16
+	maxConflictDomainPaths = 4
+)
+
+// conflictAuditEvery is how often a client's cookie conflicts are audited
+// at most (a planted cookie conflicts on every request).
+const conflictAuditEvery = time.Minute
+
+// conflictAudits remembers when each client's cookie conflict was last
+// audited.
+type conflictAudits struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+// due reports whether a conflict of client key at now is to be audited,
+// and if so remembers it. Entries older than conflictAuditEvery are
+// swept when the map grows large.
+func (c *conflictAudits) due(key string, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.last == nil {
+		c.last = map[string]time.Time{}
+	}
+	if t, ok := c.last[key]; ok && now.Sub(t) < conflictAuditEvery {
+		return false
+	}
+	if len(c.last) >= rateLimiterMaxEntries {
+		for k, t := range c.last {
+			if now.Sub(t) >= conflictAuditEvery {
+				delete(c.last, k)
+			}
+		}
+		if len(c.last) >= rateLimiterMaxEntries {
+			return false // flooded: the rows written so far tell the story
+		}
+	}
+	c.last[key] = now
+	return true
+}
 
 // clearConflictingSessionCookies expires sh_session in every variant the
 // browser may have sent it in: a cookie reaches a request only if its path
 // is a prefix of the request path, so every path prefix ("/", "/api",
-// "/api/", "/api/v1", …) is expired, host-only and, if apps.platform_url
-// names a host, with Domain= that host and its parent domain (a cookie a
-// sibling subdomain set for both). Expiring only Path=/ would leave a
-// planted Path=/api duplicate in place: every later sign-in would conflict
-// with it again.
+// "/api/", "/api/v1", …) is expired host-only and, if apps.platform_url
+// names a host, the shortest prefixes also with Domain= each dotted suffix
+// of that host (a cookie a sibling subdomain set for a parent domain).
+// Expiring only Path=/ would leave a planted Path=/api duplicate in place:
+// every later sign-in would conflict with it again.
 func (s *server) clearConflictingSessionCookies(w http.ResponseWriter, r *http.Request) {
 	domains := append([]string{""}, s.platformCookieDomains(r.Context())...)
+	paths := cookiePathPrefixes(r.URL.EscapedPath())
 	for _, d := range domains {
-		for _, p := range cookiePathPrefixes(r.URL.EscapedPath()) {
+		for i, p := range paths {
+			if d != "" && i >= maxConflictDomainPaths {
+				break
+			}
 			http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: p, Domain: d, MaxAge: -1,
 				HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r)})
 		}
@@ -502,9 +551,10 @@ func cookiePathPrefixes(p string) []string {
 	return out
 }
 
-// platformCookieDomains returns the host of apps.platform_url and its
-// parent domain (if that still has a dot), for Domain= cookies; none for
-// an IP address or when the setting is not set.
+// platformCookieDomains returns the host of apps.platform_url (without a
+// trailing dot) and every parent domain that still has a dot, for Domain=
+// cookies; none for an IP address, a single-label host or when the setting
+// is not set.
 func (s *server) platformCookieDomains(ctx context.Context) []string {
 	raw, err := s.deps.Settings.GetString(ctx, apps.SettingPlatformURL)
 	if err != nil || raw == "" {
@@ -514,16 +564,17 @@ func (s *server) platformCookieDomains(ctx context.Context) []string {
 	if err != nil {
 		return nil
 	}
-	host := strings.ToLower(u.Hostname())
-	if host == "" {
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if !strings.Contains(host, ".") {
 		return nil
 	}
 	if _, err := netip.ParseAddr(host); err == nil {
 		return nil
 	}
-	out := []string{host}
-	if _, parent, ok := strings.Cut(host, "."); ok && strings.Contains(parent, ".") {
-		out = append(out, parent)
+	var out []string
+	for d := host; strings.Contains(d, "."); {
+		out = append(out, d)
+		_, d, _ = strings.Cut(d, ".")
 	}
 	return out
 }

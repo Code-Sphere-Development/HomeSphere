@@ -241,3 +241,21 @@ func TestRunChecksUntilCancelled(t *testing.T) {
 		t.Fatal("Run never checked")
 	}
 }
+
+// A port that could not be bound is tried again once per check round.
+func TestCheckRetriesBusyPorts(t *testing.T) {
+	e := newCheckEnv(t)
+	busy := true
+	reloads := 0
+	e.ch.SetPortRetry(func() bool { return busy }, func(context.Context) error { reloads++; return nil })
+	e.ch.CheckOnce(context.Background())
+	e.ch.CheckOnce(context.Background())
+	if reloads != 2 {
+		t.Fatalf("reloads with a busy port = %d, want 2", reloads)
+	}
+	busy = false
+	e.ch.CheckOnce(context.Background())
+	if reloads != 2 {
+		t.Fatalf("reload without a busy port")
+	}
+}

@@ -189,7 +189,8 @@ type Deps struct {
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
-	// Now is the clock of the sign-in rate limit; nil means time.Now.
+	// Now is the clock of the sign-in rate limit and of the cookie conflict
+	// audit limit; nil means time.Now.
 	Now func() time.Time
 	// NewTimer creates the WebSocket timers that fire when a grant of the
 	// connection's user starts or ends (the delay is measured on Engine's
@@ -203,7 +204,9 @@ type server struct {
 	// not imported twice by concurrent requests.
 	haImportMu sync.Mutex
 	limiter    *rateLimiter
-	ws         *wsHub
+	// conflicts rate-limits the audit rows of session cookie conflicts.
+	conflicts conflictAudits
+	ws        *wsHub
 	// wsSlow: a WebSocket client that takes no message for this long is
 	// disconnected (wsSlowConsumer; shorter in tests).
 	wsSlow time.Duration

@@ -117,11 +117,17 @@ func (a *AppService) clearOrphan(ctx context.Context, catalogID string) bool {
 		}
 	}
 	if deleted {
-		if err := a.Manager.Reload(ctx); err != nil {
-			slog.Error("api: apps reload failed", "err", err)
-		}
+		a.reload(ctx)
 	}
 	return deleted
+}
+
+// clearOrphanDetached is clearOrphan for a request handler: the client
+// hanging up must not cut the deletion and reload short.
+func (a *AppService) clearOrphanDetached(ctx context.Context, catalogID string) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), syncTimeout)
+	defer cancel()
+	return a.clearOrphan(ctx, catalogID)
 }
 
 // Sync reconciles the app records with the supervisor's installed apps and
@@ -153,9 +159,12 @@ func (a *AppService) Sync(ctx context.Context, removedID string) error {
 			}
 		}
 	}
-	_, err = a.Store.Reconcile(ctx, installed, catalog)
+	changed, err := a.Store.Reconcile(ctx, installed, catalog)
 	if rerr := a.Manager.Reload(ctx); rerr != nil {
 		slog.Error("api: apps reload failed", "err", rerr)
+	}
+	if changed || removedID != "" {
+		a.announce()
 	}
 	return err
 }
@@ -405,7 +414,7 @@ func (s *server) adminSupervisorRemove(w http.ResponseWriter, r *http.Request) {
 		del = b
 	}
 	jobID, err := svc.Super.Remove(r.Context(), id, del)
-	if errors.Is(err, appsup.ErrNotInstalled) && svc.clearOrphan(r.Context(), id) {
+	if errors.Is(err, appsup.ErrNotInstalled) && svc.clearOrphanDetached(r.Context(), id) {
 		// Only the record was left: the container is gone.
 		s.recordAdmin(r, "app.remove", "app", id, "", map[string]any{"catalog_id": id, "orphan": true})
 		writeJSON(w, http.StatusOK, struct {

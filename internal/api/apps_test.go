@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"smarthome/internal/apps"
+	"smarthome/internal/events"
 )
 
 // fakeApps routes one app hostname and reports fixed frame origins.
@@ -187,23 +189,58 @@ func TestPlantedPathCookieCleared(t *testing.T) {
 }
 
 // TestConflictClearsPlatformDomains: with apps.platform_url set, the
-// duplicates are also expired as Domain cookies of its host and parent.
+// duplicates are also expired as Domain cookies of every dotted suffix of
+// its host (a trailing dot dropped), for the first four path prefixes.
 func TestConflictClearsPlatformDomains(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	apps.RegisterSettings(e.settings)
-	if err := e.settings.Set(context.Background(), apps.SettingPlatformURL, "https://home.example.org"); err != nil {
+	if err := e.settings.Set(context.Background(), apps.SettingPlatformURL, "https://a.home.example.org."); err != nil {
 		t.Fatal(err)
 	}
 	resp, _ := rawDo(t, e, "GET", "", "/api/v1/me", "Cookie", sessionCookie+"=a; "+sessionCookie+"=b")
-	domains := map[string]bool{}
+	domains := map[string]map[string]bool{}
 	for _, c := range resp.Cookies() {
-		if c.Name == sessionCookie && c.MaxAge < 0 && c.Path == "/api" {
-			domains[c.Domain] = true
+		if c.Name == sessionCookie && c.MaxAge < 0 {
+			if domains[c.Domain] == nil {
+				domains[c.Domain] = map[string]bool{}
+			}
+			domains[c.Domain][c.Path] = true
 		}
 	}
-	if !domains[""] || !domains["home.example.org"] || !domains["example.org"] || len(domains) != 3 {
-		t.Fatalf("domains %v: %v", domains, resp.Header.Values("Set-Cookie"))
+	for _, d := range []string{"", "a.home.example.org", "home.example.org", "example.org"} {
+		if !domains[d]["/api"] {
+			t.Fatalf("domain %q not cleared: %v", d, resp.Header.Values("Set-Cookie"))
+		}
+	}
+	if len(domains) != 4 || len(domains["example.org"]) != 4 || !domains[""]["/api/v1/me"] || domains["example.org"]["/api/v1/me"] {
+		t.Fatalf("domains %v", domains)
+	}
+}
+
+// TestCookieConflictAuditRateLimited: one audit row per client and minute.
+func TestCookieConflictAuditRateLimited(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	count := func() int {
+		n := 0
+		for _, en := range e.auditEntries() {
+			if en.Action == "auth.cookie_conflict" {
+				n++
+			}
+		}
+		return n
+	}
+	for range 3 {
+		rawDo(t, e, "GET", "", "/api/v1/me", "Cookie", sessionCookie+"=a; "+sessionCookie+"=b")
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("audit rows %d, want 1", n)
+	}
+	e.rateClock.add(61 * time.Second)
+	rawDo(t, e, "GET", "", "/api/v1/me", "Cookie", sessionCookie+"=a; "+sessionCookie+"=b")
+	if n := count(); n != 2 {
+		t.Fatalf("audit rows after a minute %d, want 2", n)
 	}
 }
 
@@ -580,5 +617,90 @@ func TestAccessPutAudited(t *testing.T) {
 		if en.Action == "app.access" && (en.TargetKind != "app" || en.TargetID != id) {
 			t.Fatalf("audit target: %+v", en)
 		}
+	}
+}
+
+// TestAppStatusDownWhenPortBusy: an app whose port could not be bound is
+// down for its users, whatever the upstream check says.
+func TestAppStatusDownWhenPortBusy(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	e.appSvc.Manager.Listen = func(string, string) (net.Listener, error) { return nil, errors.New("address in use") }
+	id := newApp(t, admin, "Alpha", nil)
+	for _, it := range listOf(admin.do("GET", appsPath, nil), "apps") {
+		if it["id"] == id && it["status"] != "down" {
+			t.Fatalf("status %v, want down", it["status"])
+		}
+	}
+}
+
+// TestReloadSurvivesCancelledRequest: the listeners follow a change even
+// when the client hung up right after it was stored.
+func TestReloadSurvivesCancelledRequest(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.appSvc.Store.Create(context.Background(), apps.NewApp{Name: "Alpha", UpstreamURL: "http://h"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.handler.s.reloadApps(ctx, e.appSvc)
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Host = "home.local"
+	if got := e.appSvc.Manager.FrameOrigins(r); len(got) != 1 {
+		t.Fatalf("frame origins after reload %v", got)
+	}
+}
+
+// TestAppChangesAnnounced: every change of the app list or its access is
+// put on the bus, and open WebSockets pass it on as apps_changed.
+func TestAppChangesAnnounced(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	sub := e.bus.SubscribeWithStats(16, events.KindAppsChanged)
+	defer sub.Cancel()
+	expect := func(what string) {
+		t.Helper()
+		select {
+		case <-sub.C:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: no apps_changed event", what)
+		}
+	}
+	ws := admin.ws()
+	ws.subscribe(1) // the ack proves the connection listens on the bus
+	a := newApp(t, admin, "Alpha", nil)
+	expect("create")
+	ws.expect("apps_changed")
+	if r := admin.do("PATCH", adminAppsPath+"/"+a, map[string]any{"name": "Beta"}); r.status != 200 {
+		t.Fatalf("patch: %d %s", r.status, r.raw)
+	}
+	expect("update")
+	allowApp(t, admin, a)
+	expect("access")
+	if r := admin.do("PUT", adminAppsPath+"/order", map[string]any{"ids": []string{a}}); r.status != 204 {
+		t.Fatalf("order: %d %s", r.status, r.raw)
+	}
+	expect("order")
+	if r := admin.do("DELETE", adminAppsPath+"/"+a, nil); r.status != 204 {
+		t.Fatalf("delete: %d %s", r.status, r.raw)
+	}
+	expect("delete")
+}
+
+// TestPlatformURLRefusedForAppHost: apps.platform_url must not name the
+// host of a hostname app.
+func TestPlatformURLRefusedForAppHost(t *testing.T) {
+	e := newEnv(t)
+	apps.RegisterSettings(e.settings)
+	admin, _ := e.signedIn("admin", true)
+	if r := admin.do("PATCH", "/api/v1/admin/settings", map[string]any{apps.SettingPlatformURL: "https://home.example.org/"}); r.status != 200 {
+		t.Fatalf("set platform url: %d %s", r.status, r.raw)
+	}
+	newApp(t, admin, "Grafana", map[string]any{"hostname": "grafana.example.org"})
+	if r := admin.do("PATCH", "/api/v1/admin/settings", map[string]any{apps.SettingPlatformURL: "https://Grafana.example.org"}); r.status != 400 {
+		t.Fatalf("platform url on an app host: %d %s", r.status, r.raw)
+	}
+	if v, _ := e.settings.GetString(context.Background(), apps.SettingPlatformURL); v != "https://home.example.org/" {
+		t.Fatalf("setting changed to %q", v)
 	}
 }

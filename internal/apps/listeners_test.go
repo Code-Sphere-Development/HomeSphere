@@ -83,17 +83,9 @@ func TestManagerOpensAndClosesListeners(t *testing.T) {
 		t.Fatalf("app port closed: %v", err)
 	}
 	// Without an app session the app origin sends the browser to the
-	// platform: platform_url when set ...
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "https://home.example.org/apps/kuma?next=%2Fx" {
+	// platform: the request's host with the main port.
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "http://127.0.0.1:8080/apps/kuma?next=%2Fx" {
 		t.Fatalf("app port: %d %q", resp.StatusCode, resp.Header.Get("Location"))
-	}
-	// ... else the request's host with the main port.
-	e.platform = ""
-	if resp, err = getPort(e.port); err != nil {
-		t.Fatalf("derived platform origin: %v", err)
-	}
-	if loc := resp.Header.Get("Location"); loc != "http://127.0.0.1:8080/apps/kuma?next=%2Fx" {
-		t.Fatalf("derived platform origin: %q", loc)
 	}
 	if e.m.PortBusy(a.ID) {
 		t.Fatal("open port marked busy")
@@ -120,14 +112,14 @@ func TestPortBusyMarked(t *testing.T) {
 	if err := e.m.Start(ctx); err != nil {
 		t.Fatalf("a busy port must not fail Start: %v", err)
 	}
-	if !e.m.PortBusy(a.ID) {
+	if !e.m.PortBusy(a.ID) || !e.m.AnyPortBusy() {
 		t.Fatal("busy port not marked")
 	}
 	blocker.Close()
 	if err := e.m.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if e.m.PortBusy(a.ID) {
+	if e.m.PortBusy(a.ID) || e.m.AnyPortBusy() {
 		t.Fatal("still marked busy after the port was freed")
 	}
 	if resp, err := getPort(e.port); err != nil || resp.StatusCode != http.StatusSeeOther {
@@ -313,5 +305,38 @@ func TestRemovedAppClosesIdleUpstreamConnections(t *testing.T) {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("idle upstream connection kept open")
+	}
+}
+
+// apps.platform_url is for hostname apps: a port app keeps the platform
+// origin derived from the request even when it is set (spec 4).
+func TestPortAppIgnoresPlatformURL(t *testing.T) {
+	e := newManagerEnv(t)
+	ctx := context.Background()
+	e.platform = "https://home.example.org"
+	a := e.createApp("Kuma")
+	if err := e.m.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := getPort(e.port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || loc != "http://127.0.0.1:8080/apps/kuma?next=%2Fx" {
+		t.Fatalf("no-cookie redirect: %d %q", resp.StatusCode, loc)
+	}
+	sess, ok := e.m.auth.Redeem(a.ID, e.m.auth.IssueTicket(a.ID, "plat", "u1"), "")
+	if !ok {
+		t.Fatal("redeem failed")
+	}
+	req, _ := http.NewRequest("GET", "http://127.0.0.1:"+strconv.Itoa(e.port)+"/x", nil)
+	req.AddCookie(&http.Cookie{Name: "sh_app_" + a.ID, Value: sess})
+	resp, err = (&http.Client{Timeout: 2 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if csp := resp.Header.Get("Content-Security-Policy"); resp.StatusCode != http.StatusOK || csp != "frame-ancestors http://127.0.0.1:8080" {
+		t.Fatalf("proxied: %d CSP %q", resp.StatusCode, csp)
 	}
 }
