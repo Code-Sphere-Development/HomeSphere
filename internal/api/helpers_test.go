@@ -257,7 +257,7 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	// App ports are opened on free ports of the machine, never the real ones.
 	appMgr.Listen = func(network, _ string) (net.Listener, error) { return net.Listen(network, "127.0.0.1:0") }
 	t.Cleanup(appMgr.Close)
-	e.appSvc = &AppService{Store: appStore, Auth: appAuth, Manager: appMgr, Checker: apps.NewChecker(appStore, nil, time.Now)}
+	e.appSvc = &AppService{Store: appStore, Auth: appAuth, Manager: appMgr, Checker: apps.NewChecker(appStore, nil, time.Now), Bus: bus}
 	deps := Deps{AppService: e.appSvc, Telegram: e.telegram, Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),

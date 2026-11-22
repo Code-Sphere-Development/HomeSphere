@@ -26,6 +26,9 @@ const (
 	// KindNotification carries notify.Event: an entry of a user's
 	// notification center was added or changed (delivered to that user only).
 	KindNotification = "notification"
+	// KindAppsChanged (no payload): an app was added, changed, removed or
+	// reordered, or its access list changed; navigations reload their apps.
+	KindAppsChanged = "apps_changed"
 )
 
 // Event is a single message on the bus.

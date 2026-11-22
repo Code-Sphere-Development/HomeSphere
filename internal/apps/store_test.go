@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"smarthome/internal/dashboards"
@@ -271,14 +272,77 @@ func TestPlatformURLSetting(t *testing.T) {
 	f := newFixture(t)
 	s := settings.New(f.db)
 	RegisterSettings(s)
-	for _, ok := range []string{`"https://home.example.org"`, `"http://192.168.1.2:8080"`, `""`} {
+	for _, ok := range []string{`"https://home.example.org"`, `"http://192.168.1.2:8080"`, `""`, `"https://home.example.org/"`} {
 		if err := s.Check(SettingPlatformURL, json.RawMessage(ok)); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{`"https://h/x"`, `"ftp://h"`, `"https://u:p@h"`, `"https://h?q=1"`, `"home.example.org"`, `5`, `null`} {
+	for _, bad := range []string{`"https://h/x"`, `"https://h//"`, `"https://h/x/"`, `"ftp://h"`, `"https://u:p@h"`, `"https://h?q=1"`, `"home.example.org"`, `5`, `null`} {
 		if err := s.Check(SettingPlatformURL, json.RawMessage(bad)); !errors.Is(err, settings.ErrInvalidValue) {
 			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
+// A lone trailing slash of apps.platform_url is accepted and normalized
+// away for every reader of the store.
+func TestPlatformURLTrailingSlashNormalized(t *testing.T) {
+	f := newFixture(t)
+	f.platform = "https://home.example.org/"
+	if got := f.st.platformHost(context.Background()); got != "https://home.example.org" {
+		t.Fatalf("platform host %q", got)
+	}
+	if _, err := f.st.Create(context.Background(), NewApp{Name: "x", UpstreamURL: "http://h", Hostname: "home.example.org"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("platform host as app hostname: %v", err)
+	}
+}
+
+func TestUpdateTrimsName(t *testing.T) {
+	f := newFixture(t)
+	a := f.create("One")
+	name := "  " + strings.Repeat("n", maxNameLen) + "  "
+	got, err := f.st.Update(context.Background(), a.ID, Patch{Name: &name})
+	if err != nil || got.Name != strings.Repeat("n", maxNameLen) {
+		t.Fatalf("%q %v", got.Name, err)
+	}
+}
+
+func TestSlugFallbackIsApp(t *testing.T) {
+	f := newFixture(t)
+	if a := f.create("!!!"); a.Slug != "app" {
+		t.Fatalf("slug %q", a.Slug)
+	}
+	if a := f.create("Dashboard"); a.Slug != "dashboard" {
+		t.Fatalf("slug %q", a.Slug)
+	}
+}
+
+func TestCreateAppendsAtEnd(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	a, b := f.create("Zed"), f.create("Yak")
+	if err := f.st.SetOrder(ctx, []string{a.ID, b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	c := f.create("Alpha")
+	list, _ := f.st.List(ctx)
+	if len(list) != 3 || list[2].ID != c.ID || c.Position != 2 {
+		t.Fatalf("new app not last: %+v", list)
+	}
+}
+
+func TestHostnameInUse(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := f.st.Create(ctx, NewApp{Name: "g", UpstreamURL: "http://h", Hostname: "grafana.example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	for raw, want := range map[string]bool{
+		"https://Grafana.Example.org": true, "http://grafana.example.org:8080/": true,
+		"https://home.example.org": false, "": false,
+	} {
+		if got, err := f.st.HostnameInUse(ctx, raw); err != nil || got != want {
+			t.Errorf("%q: %v %v", raw, got, err)
 		}
 	}
 }

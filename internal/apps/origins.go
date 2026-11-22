@@ -95,20 +95,19 @@ func (m *Manager) configuredPlatform(r *http.Request) string {
 	return formatOrigin(strings.ToLower(u.Scheme), host, port)
 }
 
-// PlatformOrigin is the platform origin app origins redirect to and allow
-// as frame ancestor: apps.platform_url if set, otherwise the request's
-// scheme (IsHTTPS) and host name with the main listener's port.
+// PlatformOrigin is the platform origin a port-mode app origin redirects
+// to and allows as frame ancestor (spec 4): the request's scheme (IsHTTPS)
+// and host name with the main listener's port. apps.platform_url does not
+// apply here: the browser reached the app port under this very host, so
+// the platform page that frames it runs under the same host too.
 //
-// The fallback takes the host name from the request's Host header, which
-// the client controls. That is acceptable because the redirect then goes
-// to the very host the browser already used, only on the platform's port;
-// the name is validated (DNS name or IP address, no user info, no path) so
-// it cannot smuggle another target or CSP syntax in. An invalid Host
-// yields "" (the app handler answers 400).
+// The host name comes from the request's Host header, which the client
+// controls. That is acceptable because the redirect then goes to the very
+// host the browser already used, only on the platform's port; the name is
+// validated (DNS name or IP address, no user info, no path) so it cannot
+// smuggle another target or CSP syntax in. An invalid Host yields "" (the
+// app handler answers 400).
 func (m *Manager) PlatformOrigin(r *http.Request) string {
-	if p := m.configuredPlatform(r); p != "" {
-		return p
-	}
 	host, ok := requestHostname(r.Host)
 	if !ok {
 		return ""
@@ -116,9 +115,10 @@ func (m *Manager) PlatformOrigin(r *http.Request) string {
 	return formatOrigin(schemeOf(m.opts.IsHTTPS(r)), host, m.MainPort)
 }
 
-// platformOriginFor is PlatformOrigin for a request to app a. A hostname
-// app is reached under its own name, so the request's Host never names the
-// platform: such an app needs apps.platform_url.
+// platformOriginFor is the platform origin for a request to app a. A
+// hostname app is reached under its own name, so the request's Host never
+// names the platform: such an app uses apps.platform_url. A port app always
+// uses the request-derived origin.
 func (m *Manager) platformOriginFor(a App, r *http.Request) string {
 	if a.Hostname != "" {
 		return m.configuredPlatform(r)

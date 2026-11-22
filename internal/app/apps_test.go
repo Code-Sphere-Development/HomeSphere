@@ -33,6 +33,16 @@ func TestParsePortRangeEnv(t *testing.T) {
 	}
 }
 
+// TestPortRangeMustNotHoldMainPort: an app range containing the main
+// listen port is refused at startup.
+func TestPortRangeMustNotHoldMainPort(t *testing.T) {
+	t.Setenv(EnvAppPorts, "8000-8100")
+	_, err := New(Config{Layout: paths.New(shortTempDir(t)), Listen: "127.0.0.1:8080", Launcher: plugins.ExecLauncher{}})
+	if err == nil || !strings.Contains(err.Error(), "main listen port") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 // TestAppPortServesApp: at boot the core opens a listener per port-mode
 // app on the main address's IP; it redirects to the platform on the main
 // port.

@@ -303,14 +303,18 @@ func (h *appHandler) origin(r *http.Request) string {
 // sameOriginOK guards against cross-site request forgery from other app
 // origins and the platform, which are same-site with this one, so the Lax
 // app cookie travels along. Unsafe methods and upgrades (WebSocket) that
-// carry an Origin must come from this very origin. Requests without Origin
-// (non-browser clients) pass.
+// carry an Origin must come from this very origin, and those a browser
+// marks with Sec-Fetch-Site must be same-origin (or user-initiated, "none").
+// Requests without either header (non-browser clients) pass.
 func (h *appHandler) sameOriginOK(r *http.Request) bool {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		if r.Header.Get("Upgrade") == "" {
 			return true
 		}
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		return false
 	}
 	origins := r.Header.Values("Origin")
 	if len(origins) == 0 {

@@ -253,6 +253,10 @@ func (m *Manager) handler(a App) *appRoute {
 // Start or Reload.
 func (m *Manager) PortBusy(appID string) bool { return m.snapshot().busy[appID] }
 
+// AnyPortBusy reports whether any app port could not be bound at the last
+// Start or Reload (a Reload tries those ports again).
+func (m *Manager) AnyPortBusy() bool { return len(m.snapshot().busy) > 0 }
+
 // HostHandler returns the handler of the hostname app reached as host (a
 // Host header value: compared case-insensitively, without port and
 // trailing dot).

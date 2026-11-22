@@ -16,10 +16,11 @@ func TestPlatformOrigin(t *testing.T) {
 		r.Host = host
 		return r
 	}
-	// platform_url wins, whatever Host says.
+	// Port mode always derives the origin from the request; platform_url is
+	// for hostname apps only.
 	e.platform = "https://Home.Example.org"
-	if got := e.m.PlatformOrigin(req("evil.example:8100")); got != "https://home.example.org" {
-		t.Fatalf("platform_url: %q", got)
+	if got := e.m.PlatformOrigin(req("home.local:8100")); got != "http://home.local:8080" {
+		t.Fatalf("platform_url set: %q", got)
 	}
 	e.platform = ""
 	for host, want := range map[string]string{

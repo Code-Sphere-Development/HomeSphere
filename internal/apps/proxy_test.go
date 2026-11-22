@@ -635,6 +635,29 @@ func TestCrossOriginPostRejected(t *testing.T) {
 	}
 }
 
+// Sec-Fetch-Site is a second signal: an unsafe request the browser marks
+// as cross-site or same-site is refused even when Origin is missing.
+func TestSecFetchSiteChecked(t *testing.T) {
+	e := newProxyEnv(t, nil, nil)
+	for _, site := range []string{"same-site", "cross-site"} {
+		if resp := e.do(http.MethodPost, "/api", "Cookie", "sh_app_app1="+e.session(), "Sec-Fetch-Site", site); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("POST %s: %d", site, resp.StatusCode)
+		}
+		// Safe methods stay allowed (navigation from the platform frame).
+		if resp := e.authed("/", "Sec-Fetch-Site", site); resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: %d", site, resp.StatusCode)
+		}
+	}
+	if resp := e.do(http.MethodGet, "/ws", "Cookie", "sh_app_app1="+e.session(), "Sec-Fetch-Site", "same-site", "Upgrade", "websocket", "Connection", "Upgrade"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("upgrade same-site: %d", resp.StatusCode)
+	}
+	for _, site := range []string{"same-origin", "none"} {
+		if resp := e.do(http.MethodPost, "/api", "Cookie", "sh_app_app1="+e.session(), "Origin", e.srv.URL, "Sec-Fetch-Site", site); resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST %s: %d", site, resp.StatusCode)
+		}
+	}
+}
+
 func TestCrossOriginUpgradeRejected(t *testing.T) {
 	e := newProxyEnv(t, wsEcho(nil), nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
