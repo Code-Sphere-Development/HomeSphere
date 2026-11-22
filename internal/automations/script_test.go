@@ -461,21 +461,29 @@ func TestScriptSourceValidation(t *testing.T) {
 const deepSrc = `var o={}; for (var i=0;i<100000;i++) o={a:o};\n`
 
 var loopVectors = map[string]string{
-	"toString arg":    `ctx.state({toString(){ while(true){} }})`,
-	"getter arg":      `ctx.command("c", "x", {get a(){ while(true){} }})`,
-	"getter notify":   `ctx.notify({get title(){ while(true){} }})`,
-	"toJSON arg":      `ctx.notify({toJSON(){ while(true){} }}); throw new Error("x")`,
-	"thrown toString": `throw {toString(){ while(true){} }}`,
-	"thrown getter":   `throw {get message(){ while(true){} }, toString(){ return this.message }}`,
-	"returned getter": `return {get x(){ while(true){} }}`,
-	"deep return":     deepSrc + `return o`,
-	"deep array":      `var o=[]; for (var i=0;i<100000;i++) o=[o]; return o`,
-	"deep notify":     deepSrc + `ctx.notify(o)`,
-	"deep command":    deepSrc + `ctx.command("c","x",o)`,
-	"wide return":     `var o={}; for (var i=0;i<100000;i++) o["k"+i]=i; return o`,
-	"huge string":     `return {s: "x".repeat(100000)}`,
-	"setMode valueOf": `ctx.setMode("m", {valueOf(){ while(true){} }})`,
-	"log toString":    `ctx.log({toString(){ while(true){} }})`,
+	"toString arg":         `ctx.state({toString(){ while(true){} }})`,
+	"getter arg":           `ctx.command("c", "x", {get a(){ while(true){} }})`,
+	"getter notify":        `ctx.notify({get title(){ while(true){} }})`,
+	"toJSON arg":           `ctx.notify({toJSON(){ while(true){} }}); throw new Error("x")`,
+	"thrown toString":      `throw {toString(){ while(true){} }}`,
+	"thrown getter":        `throw {get message(){ while(true){} }, toString(){ return this.message }}`,
+	"returned getter":      `return {get x(){ while(true){} }}`,
+	"deep return":          deepSrc + `return o`,
+	"deep array":           `var o=[]; for (var i=0;i<100000;i++) o=[o]; return o`,
+	"deep notify":          deepSrc + `ctx.notify(o)`,
+	"deep command":         deepSrc + `ctx.command("c","x",o)`,
+	"wide return":          `var o={}; for (var i=0;i<100000;i++) o["k"+i]=i; return o`,
+	"array toJSON hijack":  deepSrc + `Array.prototype.toJSON=function(){return o}; return {x:[1]}`,
+	"array setter hijack":  deepSrc + `Object.defineProperty(Array.prototype,"1",{set(v){ Object.defineProperty(this,"1",{value:o,enumerable:true,writable:true,configurable:true}) }, configurable:true}); return [0,1]`,
+	"array getter hijack":  deepSrc + `Object.defineProperty(Array.prototype,"0",{get(){return o}, set(v){}, configurable:true}); ctx.notify({title:"t", x:[1]})`,
+	"object toJSON hijack": deepSrc + `Object.prototype.toJSON=function(){return o}; return {x:{}}`,
+	"proto value accessor": deepSrc + `Object.defineProperty(Object.prototype,"value",{get(){ return o }, configurable:true}); return {get a(){ return 1 }}`,
+	"9999 big strings":     `var s="x".repeat(65536); var a=[]; for (var i=0;i<9999;i++) a.push(s); return a`,
+	"escape heavy":         `var s="\u0001".repeat(65536); var a=[]; for (var i=0;i<9999;i++) a.push(s); return a`,
+	"escape heavy arg":     `var s="\u0001".repeat(65536); var a={}; for (var i=0;i<9999;i++) a["k"+i]=s; ctx.command("c","x",a)`,
+	"huge string":          `return {s: "x".repeat(100000)}`,
+	"setMode valueOf":      `ctx.setMode("m", {valueOf(){ while(true){} }})`,
+	"log toString":         `ctx.log({toString(){ while(true){} }})`,
 }
 
 func TestScriptConversionsAreGuarded(t *testing.T) {
@@ -599,5 +607,24 @@ func TestScriptInterruptedConversionReportsTimeout(t *testing.T) {
 	_, err = RunScript(ctx, `throw {toString(){ while(true){} }}`, &plainAPI{}, time.Minute)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestScriptRoundTripValues(t *testing.T) {
+	v, err := RunScript(context.Background(),
+		`return {a:[1,"x\u0001\"y",null,{b:true,c:undefined,f(){}},[],{}], n:-0, i:1e21, nan:NaN, "k\n":"ü😀", e:{}}`,
+		&plainAPI{}, ScriptTimeLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"a":[1,"x\u0001\"y",null,{"b":true},[],{}],"e":{},"i":1e+21,"k\n":"ü😀","n":0,"nan":null}`
+	if got := toJSON(t, v); got != want {
+		t.Fatalf("%s\nwant %s", got, want)
+	}
+	// Holes become null; hijacked prototypes change nothing.
+	v, err = RunScript(context.Background(),
+		`Array.prototype.toJSON=function(){return 1}; Object.prototype.value=5; return [1,,[2]]`, &plainAPI{}, ScriptTimeLimit)
+	if err != nil || toJSON(t, v) != `[1,null,[2]]` {
+		t.Fatalf("%v %v", v, err)
 	}
 }

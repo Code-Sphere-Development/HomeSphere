@@ -158,7 +158,8 @@ type builtins struct {
 	stringify goja.Callable
 	str       goja.Callable
 	date      goja.Value
-	sanitize  goja.Callable
+	encode    goja.Callable
+	out       *strings.Builder
 }
 
 // Limits of a script value handed to the engine (arguments, return value).
@@ -166,80 +167,122 @@ const (
 	maxValueDepth  = 32
 	maxValueNodes  = 10000
 	maxValueString = 64 << 10
+	// maxValueJSON bounds the produced JSON text, escapes included.
+	maxValueJSON = 1 << 20
 )
 
-// sanitizeSrc is a JS function (built before any user code, with captured
-// built-ins) that copies a value iteratively into plain data: own enumerable
-// data properties only (an accessor is an error and is not invoked), bounded
-// depth, node count and string length. Native JSON.stringify is only applied
-// to the copy; on the original it does quadratic work per nesting level that
-// neither the interrupt nor cancellation can stop.
-const sanitizeSrc = `(function(keys, gopd, isArray, create, TypeError, MAXD, MAXN, MAXS){
+// encodeSrc is a JS function, built before any user code with captured
+// built-ins, that writes the JSON text of a value through emit(piece). No
+// native JSON.stringify ever runs on an object or array of the script (it
+// is quadratic in the nesting depth and honours toJSON and prototype
+// tricks); only single strings, numbers and booleans are encoded natively.
+// Work structures have no prototype. Only own enumerable data properties
+// are read (an accessor is an error and is not invoked); depth, node count,
+// string length and the total text size are bounded.
+const encodeSrc = `(function(keys, gopd, isArray, create, TypeError, stringify, emit, MAXD, MAXN, MAXS, MAXT){
   return function(root){
-    var nodes = 0;
+    var total = 0, nodes = 0;
+    function put(s){
+      total = total + s.length;
+      if (total > MAXT) throw new TypeError("value too large");
+      emit(s);
+    }
     function leaf(v){
       var t = typeof v;
-      if (v === null || t === "boolean" || t === "number") return v;
+      if (v === null || t === "boolean") return stringify(v);
+      if (t === "number") return stringify(v);
       if (t === "string") {
         if (v.length > MAXS) throw new TypeError("value too large");
-        return v;
+        return stringify(v);
       }
       return undefined;
     }
-    if (root === null || typeof root !== "object") return leaf(root);
-    var srcs = [], dsts = [], depths = [], sp = 0;
-    var top = isArray(root) ? [] : create(null);
-    srcs[0] = root; dsts[0] = top; depths[0] = 1; sp = 1;
-    while (sp > 0) {
-      sp = sp - 1;
-      var src = srcs[sp], dst = dsts[sp], d = depths[sp];
-      if (d > MAXD) throw new TypeError("value too deep");
-      var arr = isArray(src), ks, n, i;
-      if (arr) { n = src.length; if (n > MAXN) throw new TypeError("value too large"); }
-      else { ks = keys(src); n = ks.length; }
-      for (i = 0; i < n; i++) {
-        var k = arr ? i : ks[i];
-        if (!arr && k.length > MAXS) throw new TypeError("value too large");
-        nodes = nodes + 1;
-        if (nodes > MAXN) throw new TypeError("value too large");
-        var desc = gopd(src, k), v;
-        if (desc === undefined) v = null;
-        else if (!("value" in desc)) throw new TypeError("accessor properties are not allowed");
-        else v = desc.value;
-        if (v !== null && typeof v === "object") {
-          var child = isArray(v) ? [] : create(null);
-          dst[k] = child;
-          srcs[sp] = v; dsts[sp] = child; depths[sp] = d + 1; sp = sp + 1;
-        } else {
-          var x = leaf(v);
-          if (x !== undefined) dst[k] = x;
-          else if (arr) dst[k] = null;
-        }
-      }
+    function own(o, k){ return gopd(o, k) !== undefined; }
+    if (root === null || typeof root !== "object") {
+      var l0 = leaf(root);
+      if (l0 !== undefined) put(l0);
+      return;
     }
-    return top;
+    var SRC = create(null), ARR = create(null), KS = create(null), N = create(null), I = create(null), W = create(null);
+    var sp = 0;
+    function push(o){
+      var arr = isArray(o), n, ks;
+      if (arr) {
+        var ld = gopd(o, "length");
+        if (ld === undefined || !own(ld, "value") || typeof ld.value !== "number") throw new TypeError("not plain data");
+        n = ld.value;
+      } else { ks = keys(o); n = ks.length; }
+      if (n > MAXN) throw new TypeError("value too large");
+      if (sp >= MAXD) throw new TypeError("value too deep");
+      SRC[sp] = o; ARR[sp] = arr; KS[sp] = ks; N[sp] = n; I[sp] = 0; W[sp] = 0;
+      sp = sp + 1;
+      put(arr ? "[" : "{");
+    }
+    push(root);
+    while (sp > 0) {
+      var f = sp - 1, i = I[f];
+      if (i >= N[f]) { put(ARR[f] ? "]" : "}"); sp = f; continue; }
+      I[f] = i + 1;
+      var src = SRC[f], arr = ARR[f];
+      var key = arr ? i : KS[f][i];
+      if (!arr && key.length > MAXS) throw new TypeError("value too large");
+      nodes = nodes + 1;
+      if (nodes > MAXN) throw new TypeError("value too large");
+      var desc = gopd(src, key), v;
+      if (desc === undefined) v = null;
+      else if (!own(desc, "value")) throw new TypeError("accessor properties are not allowed");
+      else v = desc.value;
+      var isObj = v !== null && typeof v === "object";
+      var text;
+      if (!isObj) {
+        text = leaf(v);
+        if (text === undefined) { if (arr) text = "null"; else continue; }
+      }
+      if (W[f] > 0) put(",");
+      W[f] = W[f] + 1;
+      if (!arr) put(stringify(key) + ":");
+      if (isObj) push(v); else put(text);
+    }
   };
 })`
 
-func compileSanitize(vm *goja.Runtime) (goja.Callable, error) {
-	v, err := vm.RunString(sanitizeSrc)
+// encodeValue is the JSON text of a script value, bounded (see encodeSrc).
+func (b *builtins) encodeValue(v goja.Value) (string, error) {
+	b.out.Reset()
+	if _, err := b.encode(goja.Undefined(), v); err != nil {
+		return "", err
+	}
+	return b.out.String(), nil
+}
+
+func compileEncoder(vm *goja.Runtime, out *strings.Builder) (goja.Callable, error) {
+	v, err := vm.RunString(encodeSrc)
 	if err != nil {
 		return nil, err
 	}
 	mk, ok := goja.AssertFunction(v)
 	if !ok {
-		return nil, errors.New("sanitizer did not compile")
+		return nil, errors.New("encoder did not compile")
 	}
 	o := vm.Get("Object").ToObject(vm)
 	arr := vm.Get("Array").ToObject(vm)
+	emit := vm.ToValue(func(c goja.FunctionCall) goja.Value {
+		s := c.Argument(0).String()
+		if out.Len()+len(s) > 2*maxValueJSON {
+			panic(vm.NewTypeError("value too large"))
+		}
+		out.WriteString(s)
+		return goja.Undefined()
+	})
 	fn, err := mk(goja.Undefined(), o.Get("keys"), o.Get("getOwnPropertyDescriptor"), arr.Get("isArray"),
-		o.Get("create"), vm.Get("TypeError"), vm.ToValue(maxValueDepth), vm.ToValue(maxValueNodes), vm.ToValue(maxValueString))
+		o.Get("create"), vm.Get("TypeError"), vm.Get("JSON").ToObject(vm).Get("stringify"), emit,
+		vm.ToValue(maxValueDepth), vm.ToValue(maxValueNodes), vm.ToValue(maxValueString), vm.ToValue(maxValueJSON))
 	if err != nil {
 		return nil, err
 	}
 	f, ok := goja.AssertFunction(fn)
 	if !ok {
-		return nil, errors.New("sanitizer is not a function")
+		return nil, errors.New("encoder is not a function")
 	}
 	return f, nil
 }
@@ -251,18 +294,19 @@ func captureBuiltins(vm *goja.Runtime) (*builtins, error) {
 	if !ok1 || !ok2 {
 		return nil, errors.New("runtime lacks JSON or String")
 	}
-	san, err := compileSanitize(vm)
+	out := &strings.Builder{}
+	enc, err := compileEncoder(vm, out)
 	if err != nil {
 		return nil, err
 	}
-	return &builtins{json: j, stringify: sf, str: st, date: vm.Get("Date"), sanitize: san}, nil
+	return &builtins{json: j, stringify: sf, str: st, date: vm.Get("Date"), encode: enc, out: out}, nil
 }
 
 const maxErrText = 1024
 
 // plain converts a script value to JSON-like Go data (nil, bool, number,
-// string, map, slice). Objects are copied by the bounded sanitizer first
-// (no accessor or toJSON is invoked), then stringified.
+// string, map, slice). Objects are encoded to bounded JSON text by the
+// in-VM encoder (no accessor, toJSON or native stringify of script objects).
 func (b *builtins) plain(v goja.Value) (any, error) {
 	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 		return nil, nil
@@ -279,19 +323,15 @@ func (b *builtins) plain(v goja.Value) (any, error) {
 		}
 		return nil, errors.New("value is not plain data")
 	}
-	cp, err := b.sanitize(goja.Undefined(), v)
+	text, err := b.encodeValue(v)
 	if err != nil {
 		return nil, err
 	}
-	res, err := b.stringify(b.json, cp)
-	if err != nil {
-		return nil, err
-	}
-	if goja.IsUndefined(res) {
+	if text == "" {
 		return nil, nil
 	}
 	var out any
-	if err := json.Unmarshal([]byte(res.String()), &out); err != nil {
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
 		return nil, errors.New("value is not plain data")
 	}
 	return out, nil
