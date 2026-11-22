@@ -1,0 +1,159 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import '$lib/components/automations/editor.css';
+  import { request } from '$lib/api';
+  import { Act } from '$lib/admin/act.svelte';
+  import DataTable from '$lib/components/admin/DataTable.svelte';
+  import { listAutomations, setAutomationEnabled, type Automation } from '$lib/automations';
+  import { errorMessage } from '$lib/errors';
+  import { locale, t } from '$lib/i18n';
+  import { getTelegramAdmin, type TelegramAdminState } from '$lib/telegram';
+
+  const CONTACT = 'notify.push_contact';
+
+  let telegram = $state<TelegramAdminState | null>(null);
+  let telegramError = $state('');
+  let contact = $state('');
+  let contactSaved = $state('');
+  let contactError = $state('');
+  let defaults = $state<Automation[]>([]);
+  let loaded = $state(false);
+  let loadError = $state('');
+  const act = new Act();
+  const contactAct = new Act();
+
+  async function loadDefaults() {
+    try {
+      defaults = (await listAutomations()).filter((a) => a.default_id !== '');
+    } catch (e) {
+      loadError = errorMessage(e);
+    }
+  }
+
+  onMount(async () => {
+    await Promise.all([
+      loadDefaults(),
+      getTelegramAdmin().then(
+        (s) => (telegram = s),
+        (e) => (telegramError = errorMessage(e))
+      ),
+      request<{ settings: Record<string, unknown> }>('GET', '/admin/settings').then(
+        (r) => {
+          contact = typeof r.settings[CONTACT] === 'string' ? (r.settings[CONTACT] as string) : '';
+          contactSaved = contact;
+        },
+        (e) => (contactError = errorMessage(e))
+      )
+    ]);
+    loaded = true;
+  });
+
+  async function saveContact(e: Event) {
+    e.preventDefault();
+    const value = contact.trim();
+    if (await contactAct.run(() => request('PATCH', '/admin/settings', { [CONTACT]: value }))) {
+      contact = contactSaved = value;
+    }
+  }
+
+  const toggle = async (a: Automation) => {
+    if (await act.run(() => setAutomationEnabled(a.id, !a.enabled))) await loadDefaults();
+  };
+
+  // $locale: the labels follow a change of the language.
+  const columns = $derived.by(() => {
+    void $locale;
+    return [
+      { key: 'name', label: t('automations.fields.name'), sortable: true, value: (a: Automation) => a.name },
+      { key: 'status', label: t('automations.status.title'), sortable: true, value: (a: Automation) => (a.enabled ? t('automations.status.active') : t('automations.status.inactive')) },
+      { key: 'description', label: t('automations.fields.description'), value: (a: Automation) => a.description }
+    ];
+  });
+
+  const telegramState = $derived(!telegram ? '' : telegram.token_invalid ? t('admin.notifications.telegram_invalid') : telegram.configured ? t('admin.notifications.telegram_on', { bot: telegram.bot_username ? `@${telegram.bot_username}` : '' }) : t('admin.notifications.telegram_off'));
+</script>
+
+<svelte:head><title>{t('admin.notifications.title')}</title></svelte:head>
+
+<h1 class="page-title">{t('admin.notifications.title')}</h1>
+<p class="meta">{t('admin.notifications.intro')}</p>
+{#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
+
+<section class="card ae-section channels" aria-labelledby="h-ch">
+  <h2 id="h-ch">{t('admin.notifications.channels')}</h2>
+
+  <div class="channel">
+    <h3>{t('admin.notifications.center')} <span class="ae-badge ae-ok">{t('admin.notifications.always_on')}</span></h3>
+    <p class="meta">{t('admin.notifications.center_hint')}</p>
+  </div>
+
+  <div class="channel">
+    <h3>{t('settings.push')} <span class="ae-badge" class:ae-ok={contactSaved !== ''} class:ae-warn={contactSaved === ''}>{contactSaved ? t('admin.notifications.contact_set') : t('admin.notifications.contact_missing')}</span></h3>
+    <p class="meta">{t('admin.notifications.push_hint')}</p>
+    <form onsubmit={saveContact}>
+      <label class="field">
+        <span>{t('admin.settings.keys.notify.push_contact')}</span>
+        <input bind:value={contact} placeholder="mailto:name@example.org" autocomplete="off" inputmode="email" />
+      </label>
+      {#if contactError || contactAct.error}<p class="error" role="alert">{contactError || contactAct.error}</p>{/if}
+      <div class="actions"><button type="submit" disabled={contactAct.busy || contact.trim() === contactSaved}>{t('common.save')}</button></div>
+    </form>
+  </div>
+
+  <div class="channel">
+    <h3>
+      Telegram
+      {#if telegram}<span class="ae-badge" class:ae-ok={telegram.configured && !telegram.token_invalid} class:ae-problem={telegram.token_invalid}>{telegramState}</span>{/if}
+    </h3>
+    <p class="meta">{t('admin.notifications.telegram_hint')}</p>
+    {#if telegramError}<p class="error" role="alert">{telegramError}</p>{/if}
+    {#if telegram?.token_invalid}<p class="error" role="alert">{t('settings.telegram_token_invalid')}</p>{/if}
+    <p><a href="/settings">{t('admin.notifications.telegram_manage')}</a></p>
+  </div>
+</section>
+
+<section class="card ae-section" aria-labelledby="h-def">
+  <h2 id="h-def">{t('admin.notifications.defaults')}</h2>
+  <p class="meta">{t('admin.notifications.defaults_hint')}</p>
+  {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
+  {#if loaded}
+    <DataTable {columns} rows={defaults} rowKey={(a) => a.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.notifications.defaults')} empty={t('admin.notifications.defaults_none')}>
+      {#snippet cell(a, col, text)}
+        {#if col.key === 'name'}
+          <a href="/admin/automations/{a.id}">{a.name}</a> <span class="ae-badge">{t('automations.default_badge')}</span>
+        {:else if col.key === 'status'}
+          <span class="ae-badge" class:ae-ok={a.enabled}>{text}</span>
+        {:else}{text}{/if}
+      {/snippet}
+      {#snippet actions(a)}
+        <button type="button" class:secondary={a.enabled} disabled={act.busy} onclick={() => toggle(a)}>{a.enabled ? t('automations.disable') : t('automations.enable_default')}</button>
+      {/snippet}
+    </DataTable>
+  {:else}
+    <p class="meta">{t('common.loading')}</p>
+  {/if}
+</section>
+
+<style>
+  section.card {
+    margin-bottom: var(--space-4);
+    max-width: 52rem;
+  }
+  .channel {
+    display: grid;
+    gap: var(--space-2);
+    padding-block: var(--space-2);
+    border-top: 1px solid var(--color-border);
+  }
+  .channel:first-of-type {
+    border-top: 0;
+  }
+  h3 {
+    margin: 0;
+    font-size: var(--font-size-m);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+  }
+</style>

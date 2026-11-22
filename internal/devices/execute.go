@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -29,6 +30,10 @@ type Command struct {
 type ExecOptions struct {
 	Confirm bool
 	PIN     string
+	// ExcludeMembers are member capabilities of a group the command must
+	// not be sent to (an automation keeps off members a person commanded).
+	// Ignored for a capability that is not a group.
+	ExcludeMembers []string
 }
 
 // ExecResult is the outcome of Execute. Pending is true while a desired
@@ -36,11 +41,13 @@ type ExecOptions struct {
 // a group the command was not sent to (no control right, unavailable, or
 // the plugin refused it) – only those the actor may see. Members the actor
 // cannot see are only counted in SkippedHidden, so a group never reveals
-// their IDs.
+// their IDs. Excluded lists the members left out by
+// ExecOptions.ExcludeMembers (visible ones also appear in Skipped).
 type ExecResult struct {
 	Pending       bool
 	Skipped       []string
 	SkippedHidden int
+	Excluded      []string
 }
 
 // Dispatcher sends a command to the plugin that provides a capability.
@@ -130,6 +137,28 @@ func (c *CommandConfig) confirmTimeout(ctx context.Context) time.Duration {
 
 var errNotConfigured = errors.New("devices: command path not configured")
 
+// AutomationRef marks a command as sent by an automation: the audit entry
+// names the actor "Automation <Name> (für <owner>)" and carries the rule ID,
+// and later logic (manual override) can tell automation commands from
+// commands of people. The actor itself stays the rule's owner, so every
+// policy check is the owner's.
+type AutomationRef struct {
+	ID, Name string
+}
+
+type automationKey struct{}
+
+// WithAutomation returns ctx marked as carrying commands of rule ref.
+func WithAutomation(ctx context.Context, ref AutomationRef) context.Context {
+	return context.WithValue(ctx, automationKey{}, ref)
+}
+
+// AutomationFrom returns the automation marker of ctx, if any.
+func AutomationFrom(ctx context.Context) (AutomationRef, bool) {
+	ref, ok := ctx.Value(automationKey{}).(AutomationRef)
+	return ref, ok
+}
+
 // Execute runs a command on a capability for actor a. It is the only path
 // through which device commands flow:
 //
@@ -145,6 +174,10 @@ var errNotConfigured = errors.New("devices: command path not configured")
 //  6. For capabilities that confirm their state, a missing confirmation
 //     within command_confirm_timeout raises HealthCommandUnconfirmed; the
 //     desired state stays for display until the next report.
+//  7. A sent command is announced as events.KindCommand (CommandEvent with
+//     the actor and the automation marker); a person's command (user or
+//     token actor, no automation marker) is also handed to the
+//     OnManualCommand hooks, synchronously and before Execute returns.
 //
 // Every attempt on an existing capability is recorded in the audit log
 // (also rejections and failures), except ErrConfirmationRequired, which is
@@ -166,8 +199,16 @@ func (r *Registry) Execute(ctx context.Context, a policy.Actor, capabilityID str
 		return ExecResult{}, err
 	}
 	ec := &execCtx{r: r, cfg: cfg, actor: a, opt: opt, eval: eval, auditActor: audit.ActorOf(a, cfg.ActorName(ctx, a))}
+	if ref, ok := AutomationFrom(ctx); ok {
+		ec.auditActor.Name = fmt.Sprintf("Automation %s (für %s)", ref.Name, ec.auditActor.Name)
+		ec.auditExtra = map[string]any{"automation_id": ref.ID}
+	}
 	if t.dev.IsGroup {
-		return ec.executeGroup(ctx, t, cmd)
+		res, members, err := ec.executeGroup(ctx, t, cmd)
+		if err == nil {
+			ec.publishCommand(ctx, t.cap.ID, members, cmd.Name)
+		}
+		return res, err
 	}
 	p, result, err := ec.prepare(ctx, t, cmd)
 	if err != nil {
@@ -178,7 +219,96 @@ func (r *Registry) Execute(ctx context.Context, a policy.Actor, capabilityID str
 		return ExecResult{}, err
 	}
 	pending, err := ec.perform(ctx, p)
+	if err == nil {
+		ec.publishCommand(ctx, t.cap.ID, nil, cmd.Name)
+	}
 	return ExecResult{Pending: pending}, err
+}
+
+// publishCommand announces a sent command (events.KindCommand) with its
+// actor and automation marker, and runs the manual-command hooks for a
+// person's command.
+func (ec *execCtx) publishCommand(ctx context.Context, capID string, members []string, command string) {
+	ev := CommandEvent{CapabilityID: capID, Members: members, Command: command, ActorKind: ec.actor.Kind,
+		UserID: ec.actor.UserID, At: ec.cfg.Now()}
+	if ref, ok := AutomationFrom(ctx); ok {
+		ev.Automation = &ref
+	}
+	if ev.Automation == nil && (ev.ActorKind == policy.ActorUser || ev.ActorKind == policy.ActorToken) {
+		ec.r.runManualHooks(context.WithoutCancel(ctx), ManualCommand{CapabilityID: capID, Members: members,
+			Command: command, ActorKind: ev.ActorKind, UserID: ev.UserID, At: ev.At})
+	}
+	if ec.r.bus != nil {
+		ec.r.bus.Publish(events.Event{Kind: events.KindCommand, Payload: ev, At: ev.At})
+	}
+}
+
+// ManualCommand is a command a person (user or token actor, not an
+// automation) sent successfully: CapabilityID with, for a group, the
+// member capabilities it reached.
+type ManualCommand struct {
+	CapabilityID string
+	Members      []string
+	Command      string
+	ActorKind    policy.ActorKind
+	UserID       string
+	At           time.Time
+}
+
+// ManualCommandHook is told about every manual command.
+type ManualCommandHook func(ctx context.Context, c ManualCommand)
+
+// OnManualCommand registers fn to run after every successful command of a
+// person, synchronously within Execute (it must be quick). The automation
+// engine records manual overrides with it, so none can be lost.
+func (r *Registry) OnManualCommand(fn ManualCommandHook) {
+	r.hookMu.Lock()
+	defer r.hookMu.Unlock()
+	r.manualHooks = append(r.manualHooks, fn)
+}
+
+func (r *Registry) runManualHooks(ctx context.Context, c ManualCommand) {
+	r.hookMu.Lock()
+	hooks := append([]ManualCommandHook(nil), r.manualHooks...)
+	r.hookMu.Unlock()
+	for _, h := range hooks {
+		h(ctx, c)
+	}
+}
+
+// LeafCapabilities returns the capabilities a command on capID reaches:
+// capID itself for a capability, the member capabilities of a group
+// (nested groups resolved, sorted). ErrNotFound for an unknown capability.
+func (r *Registry) LeafCapabilities(ctx context.Context, capID string) ([]string, error) {
+	g, err := loadGroupGraph(ctx, r.db)
+	if err != nil {
+		return nil, err
+	}
+	if !g.isGroup[capID] {
+		if _, err := r.GetCapability(ctx, capID); err != nil {
+			return nil, err
+		}
+		return []string{capID}, nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	var walk func(id string)
+	walk = func(id string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		if !g.isGroup[id] {
+			out = append(out, id)
+			return
+		}
+		for _, m := range g.members[id] {
+			walk(m)
+		}
+	}
+	walk(capID)
+	sort.Strings(out)
+	return out, nil
 }
 
 // CapabilityLevel returns the actor's effective level on a capability. For
@@ -388,6 +518,7 @@ type execCtx struct {
 	opt        ExecOptions
 	eval       func(policy.CapRef) policy.Level
 	auditActor audit.Actor
+	auditExtra map[string]any // added to every entry (automation marker)
 
 	pinChecked bool
 	pinErr     error
@@ -485,6 +616,9 @@ func (ec *execCtx) record(ctx context.Context, t execTarget, cmd Command, result
 	e := audit.CommandEntry(ec.auditActor, t.cap.ID, t.name(), cmd.Name, cmd.Args, result, t.cap.SecurityRelevant)
 	e.TS = ec.cfg.Now()
 	if d, ok := e.Details.(map[string]any); ok {
+		for k, v := range ec.auditExtra {
+			d[k] = v
+		}
 		for k, v := range extra {
 			d[k] = v
 		}
@@ -561,19 +695,19 @@ func (r *Registry) confirmDeadline(capID, devID, desiredAt, command string) {
 // supporting them. Without any member to send to: ErrForbidden, or
 // ErrUnavailable if controllable members exist but are unavailable. Skipped
 // members the actor cannot see are only counted (ExecResult.SkippedHidden).
-func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command) (ExecResult, error) {
+func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command) (ExecResult, []string, error) {
 	leaves, best, err := ec.r.groupLeaves(ctx, ec.eval, gt.cap.ID)
 	if err != nil {
-		return ExecResult{}, err
+		return ExecResult{}, nil, err
 	}
 	if best == policy.LevelNone {
 		ec.record(ctx, gt, cmd, ResultForbidden, nil)
-		return ExecResult{}, ErrNotFound
+		return ExecResult{}, nil, ErrNotFound
 	}
 	norm, err := validateCommand(groupCommands(leaves), cmd)
 	if err != nil {
 		ec.record(ctx, gt, cmd, ResultInvalidCommand, nil)
-		return ExecResult{}, err
+		return ExecResult{}, nil, err
 	}
 	if norm.Name == "toggle" {
 		norm.Name = "turn_on"
@@ -595,9 +729,22 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 			res.SkippedHidden++
 		}
 	}
+	exclude := map[string]bool{}
+	for _, id := range ec.opt.ExcludeMembers {
+		exclude[id] = true
+	}
+	var auditExcluded []string
 	summary := gt // the group entry is security relevant if any targeted member is
 	for _, l := range leaves {
 		if groupExtraCommands[norm.Name] && !supports(l.t.cap.Type, norm.Name) {
+			continue
+		}
+		if exclude[l.t.cap.ID] {
+			skip(l)
+			auditExcluded = append(auditExcluded, l.t.cap.ID)
+			if l.lv >= policy.LevelView {
+				res.Excluded = append(res.Excluded, l.t.cap.ID)
+			}
 			continue
 		}
 		summary.cap.SecurityRelevant = summary.cap.SecurityRelevant || l.t.cap.SecurityRelevant
@@ -616,7 +763,7 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 				ec.record(ctx, l.t, norm, result, map[string]any{"group": gt.cap.ID})
 				ec.record(ctx, summary, norm, result, map[string]any{"member": l.t.cap.ID})
 			}
-			return ExecResult{}, err
+			return ExecResult{}, nil, err
 		}
 	}
 	if len(plans) == 0 {
@@ -624,11 +771,11 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 		if unavailable {
 			err, result = ErrUnavailable, ResultUnavailable
 		}
-		ec.record(ctx, summary, norm, result, map[string]any{"skipped": auditSkip})
-		return res, err
+		ec.record(ctx, summary, norm, result, groupAudit(auditSkip, auditExcluded))
+		return res, nil, err
 	}
 	var (
-		sent int
+		sent []string
 		errs []error
 	)
 	for _, p := range plans {
@@ -639,19 +786,28 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 			errs = append(errs, err)
 			continue
 		}
-		sent++
+		sent = append(sent, p.t.cap.ID)
 		res.Pending = res.Pending || pend
 	}
 	result := ResultOK
-	if sent == 0 {
+	if len(sent) == 0 {
 		result = ResultDispatchFailed
 	}
-	ec.record(ctx, summary, norm, result, map[string]any{"skipped": auditSkip})
-	if sent == 0 {
+	ec.record(ctx, summary, norm, result, groupAudit(auditSkip, auditExcluded))
+	if len(sent) == 0 {
 		res.Pending = false
-		return res, errors.Join(errs...)
+		return res, nil, errors.Join(errs...)
 	}
-	return res, nil
+	return res, sent, nil
+}
+
+// groupAudit is the detail of a group command's summary entry.
+func groupAudit(skipped, excluded []string) map[string]any {
+	d := map[string]any{"skipped": skipped}
+	if len(excluded) > 0 {
+		d["excluded"] = excluded
+	}
+	return d
 }
 
 func supports(t CapType, command string) bool {
@@ -763,6 +919,42 @@ var desiredKeys = map[string]struct{ key, arg string }{
 	"set_value":              {"value", "value"},
 	"select_option":          {"option", "option"},
 	"set_volume":             {"volume", "value"},
+}
+
+// ExpectedReported returns the reported keys a command leads to (as Execute
+// sets them as desired state and the device confirms them), given the
+// capability's current report (toggle depends on it); nil for commands
+// without a predictable state (stop, press, next, open, …).
+//
+// Unlike the desired state, open and close of a cover count as reaching
+// position 100 and 0 if the cover reports a position: a cover takes longer
+// to move than the confirmation deadline, so they set no desired state, but
+// their outcome is known. Without a reported position they are not
+// predictable.
+func ExpectedReported(cmd Command, reported json.RawMessage) map[string]any {
+	switch cmd.Name {
+	case "open", "close":
+		var cur map[string]any
+		if json.Unmarshal(reported, &cur) != nil {
+			return nil
+		}
+		if _, ok := cur["position"]; !ok {
+			return nil
+		}
+		if cmd.Name == "open" {
+			return map[string]any{"position": float64(100)}
+		}
+		return map[string]any{"position": float64(0)}
+	}
+	raw := desiredFor(execTarget{state: CapState{Reported: reported}}, cmd)
+	if raw == nil {
+		return nil
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	return m
 }
 
 // desiredFor returns the desired state a command leads to, or nil for

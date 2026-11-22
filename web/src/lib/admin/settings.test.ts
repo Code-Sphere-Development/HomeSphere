@@ -32,3 +32,14 @@ test('core validation messages map to translated texts', () => {
   expect(settingError(e('invalid value: must be an absolute path or empty'))).toContain('absolut');
   expect(settingError(new ApiError('forbidden', 403))).toBe('');
 });
+
+test('location settings: decimal numbers (comma allowed) and range/zone messages', () => {
+  const original = { 'location.latitude': 0, 'location.longitude': 0, 'location.timezone': '' };
+  const ok = changedSettings(SETTINGS, original, { 'location.latitude': '52,52', 'location.longitude': '13.405', 'location.timezone': ' Europe/Berlin ' });
+  expect(ok.body).toEqual({ 'location.latitude': 52.52, 'location.longitude': 13.405, 'location.timezone': 'Europe/Berlin' });
+  const bad = changedSettings(SETTINGS, original, { 'location.latitude': 'north', 'location.longitude': '', 'location.timezone': '' });
+  expect(Object.keys(bad.errors).sort()).toEqual(['location.latitude', 'location.longitude']);
+  const e = (m: string) => new ApiError('invalid_input', 400, m);
+  expect(settingError(e('invalid value: must be between -90 and 90'))).toContain('-90');
+  expect(settingError(e('invalid value: must be an IANA time zone such as Europe/Berlin or empty'))).toContain('Zeitzone');
+});

@@ -156,19 +156,64 @@ func (s *server) loginRatePerMinute(r *http.Request) int {
 
 // rateLimit rejects a client's attempts beyond login_rate_per_minute with
 // 429 rate_limited and Retry-After.
-func (s *server) rateLimit(next http.Handler) http.Handler {
+func (s *server) rateLimit(next http.Handler) http.Handler { return s.rateLimitIn("")(next) }
+
+// rateLimitIn is rateLimit with a bucket of its own (key suffix bucket), so
+// an endpoint that is not a sign-in attempt neither consumes nor is
+// starved by the sign-in budget of the client's address.
+func (s *server) rateLimitIn(bucket string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler { return s.limit(bucket, next) }
+}
+
+func (s *server) limit(bucket string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		ok, wait, audit := s.limiter.allow(rateKey(ClientIP(ctx)), s.loginRatePerMinute(r))
-		if !ok {
-			if audit {
-				s.record(ctx, securityEntry(anonymousActor(""), "auth.rate_limited", "client", "", "",
-					map[string]any{"ip": ClientIP(ctx), "route": routePattern(r)}, CodeRateLimited))
-			}
-			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
-			writeError(w, http.StatusTooManyRequests, CodeRateLimited, "too many attempts, try again later")
-			return
+		key := rateKey(ClientIP(ctx))
+		if bucket != "" {
+			key += "|" + bucket
 		}
-		next.ServeHTTP(w, r)
+		s.limitBy(w, r, key, next, func() {
+			s.record(ctx, securityEntry(anonymousActor(""), "auth.rate_limited", "client", "", "",
+				map[string]any{"ip": ClientIP(ctx), "route": routePattern(r)}, CodeRateLimited))
+		})
 	})
+}
+
+// rateLimitUser limits a signed-in user's requests in a bucket of their
+// own (key bucket:userID): users behind one address do not starve each
+// other, and neither touches the sign-in budget of the address. For
+// session-only routes; rejections are audited as notify.rate_limited.
+func (s *server) rateLimitUser(bucket string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := r.Context()
+			a := authFrom(ctx)
+			if a == nil || a.user.ID == "" {
+				// Not reachable behind requireSession; refuse rather than
+				// share a bucket.
+				writeError(w, http.StatusUnauthorized, CodeUnauthenticated, "authentication required")
+				return
+			}
+			s.limitBy(w, r, bucket+":"+a.user.ID, next, func() {
+				s.record(ctx, securityEntry(a.auditActor(), "notify.rate_limited", "user", a.user.ID, a.user.DisplayName,
+					map[string]any{"ip": ClientIP(ctx), "route": routePattern(r)}, CodeRateLimited))
+			})
+		})
+	}
+}
+
+// limitBy serves next unless the bucket key is used up: then it answers 429
+// rate_limited with Retry-After and calls audit (once per run of
+// rejections).
+func (s *server) limitBy(w http.ResponseWriter, r *http.Request, key string, next http.Handler, audit func()) {
+	ok, wait, doAudit := s.limiter.allow(key, s.loginRatePerMinute(r))
+	if !ok {
+		if doAudit {
+			audit()
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		writeError(w, http.StatusTooManyRequests, CodeRateLimited, "too many attempts, try again later")
+		return
+	}
+	next.ServeHTTP(w, r)
 }

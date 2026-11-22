@@ -1,0 +1,34 @@
+<script lang="ts">
+  // Test harness: one editor on a node held in state, with the node's JSON next to it.
+  import type { CapRef, Node } from '$lib/automations';
+  import ActionEditor from './ActionEditor.svelte';
+  import ConditionEditor from './ConditionEditor.svelte';
+  import TriggerEditor from './TriggerEditor.svelte';
+  import { EditorEnv, setEnv } from './env.svelte';
+
+  let {
+    kind,
+    initial,
+    caps = [],
+    ownerIsAdmin = true
+  }: { kind: 'trigger' | 'condition' | 'action'; initial: Node; caps?: CapRef[]; ownerIsAdmin?: boolean } = $props();
+
+  const env = new EditorEnv();
+  // svelte-ignore state_referenced_locally
+  env.caps = caps;
+  // svelte-ignore state_referenced_locally
+  env.ownerIsAdmin = ownerIsAdmin;
+  env.users = [{ id: 'u1', display_name: 'Anna', is_admin: false, disabled: false }];
+  setEnv(env);
+  // svelte-ignore state_referenced_locally
+  let node = $state<Node>(JSON.parse(JSON.stringify(initial)));
+</script>
+
+{#if kind === 'trigger'}
+  <TriggerEditor bind:node path="triggers[0]" />
+{:else if kind === 'condition'}
+  <ConditionEditor bind:node path="conditions[0]" />
+{:else}
+  <ActionEditor bind:node path="actions[0]" />
+{/if}
+<output data-testid="json">{JSON.stringify(node)}</output>

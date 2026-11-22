@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -98,6 +99,9 @@ type Service struct {
 	mu    sync.RWMutex
 	defs  map[string]def
 	cache map[string]json.RawMessage // JSON-encoded stored values
+
+	hookMu   sync.Mutex
+	onChange []func(key string)
 }
 
 // New creates a Service backed by db.
@@ -122,6 +126,25 @@ func (s *Service) Register(key string, defValue any, validators ...Validator) {
 	defer s.mu.Unlock()
 	s.defs[key] = def{raw: b, typ: reflect.TypeOf(defValue), validators: validators}
 	delete(s.cache, key)
+}
+
+// OnChange registers fn to be called after a value was written (key is
+// the changed key) and after Reload (key is empty: any value may have
+// changed). It runs on the writer's goroutine without the registry's lock
+// held, so it may read settings.
+func (s *Service) OnChange(fn func(key string)) {
+	s.hookMu.Lock()
+	defer s.hookMu.Unlock()
+	s.onChange = append(s.onChange, fn)
+}
+
+func (s *Service) notify(key string) {
+	s.hookMu.Lock()
+	hooks := slices.Clone(s.onChange)
+	s.hookMu.Unlock()
+	for _, fn := range hooks {
+		fn(key)
+	}
 }
 
 // Keys returns all registered keys, sorted.
@@ -242,8 +265,9 @@ func (s *Service) InputValue(key string, stored json.RawMessage) (json.RawMessag
 // database (after values were written there directly).
 func (s *Service) Reload() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	clear(s.cache)
+	s.mu.Unlock()
+	s.notify("")
 }
 
 // raw returns the stored value for key, falling back to the default.
@@ -327,6 +351,14 @@ func (s *Service) Set(ctx context.Context, key string, value any) error {
 
 // setRaw persists the JSON value b for a registered key.
 func (s *Service) setRaw(ctx context.Context, key string, b json.RawMessage) error {
+	if err := s.writeRaw(ctx, key, b); err != nil {
+		return err
+	}
+	s.notify(key)
+	return nil
+}
+
+func (s *Service) writeRaw(ctx context.Context, key string, b json.RawMessage) error {
 	// Hold the lock across DB write and cache update so DB and cache cannot
 	// diverge under concurrent Sets or a concurrent cache-miss load.
 	s.mu.Lock()

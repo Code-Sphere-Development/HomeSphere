@@ -1,0 +1,17 @@
+{
+  "id": "1700000000005",
+  "alias": "Wasserleck Küche",
+  "description": "Meldet ein Leck und schließt das Ventil",
+  "mode": "single",
+  "triggers": [
+    {"trigger": "state", "entity_id": "binary_sensor.wassersensor_kueche", "to": "on"}
+  ],
+  "conditions": [],
+  "actions": [
+    {"action": "notify.mobile_app_pixel", "data": {"title": "Wasser!", "message": "Leck in der Küche erkannt", "data": {"push": {"interruption-level": "critical"}}}},
+    {"action": "switch.turn_off", "target": {"entity_id": "switch.wasserventil"}},
+    {"action": "light.turn_on", "target": {"entity_id": "light.flur"}, "data": {"rgb_color": [255, 0, 0]}},
+    {"wait_template": "{{ is_state('binary_sensor.wassersensor_kueche', 'off') }}", "timeout": "01:00:00"},
+    {"action": "notify.mobile_app_pixel", "data": {"message": "Leck behoben"}}
+  ]
+}
