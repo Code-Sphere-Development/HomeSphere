@@ -20,6 +20,7 @@ const (
 	KindAutomationEventsDropped   = "automation_events_dropped"
 	KindAutomationFailing         = "automation_failing"
 	KindAutomationNoLocation      = "automation_no_location"
+	KindAutomationSensorUncovered = "automation_sensor_uncovered"
 )
 
 // Thresholds.
@@ -98,6 +99,9 @@ func (e *Engine) Problems(ctx context.Context) []health.Problem {
 	add(KindAutomationFlapping, health.SeverityProblem, flapIDs, map[string]any{"capability_ids": flapCaps})
 	add(KindAutomationOwnerMissing, health.SeverityProblem, ownerIDs, map[string]any{"owner_user_ids": ownerUsers})
 	add(KindAutomationNoLocation, health.SeverityWarning, locIDs, nil)
+	if p, ok := e.uncoveredSensors(ctx, list); ok {
+		out = append(out, p)
+	}
 	if ids, err := e.deps.Store.BrokenReferences(ctx); err == nil {
 		add(KindAutomationBrokenReference, health.SeverityProblem, ids, nil)
 	}
@@ -109,6 +113,49 @@ func (e *Engine) Problems(ctx context.Context) []health.Problem {
 		add(KindAutomationFailing, health.SeverityProblem, ids, map[string]any{"runs": failing, "window_seconds": int(FailingWindow.Seconds())})
 	}
 	return out
+}
+
+// uncoveredSensors reports the water sensors no enabled rule watches, once
+// the water leak default was deleted or modified (while it is intact it
+// grows with the sensors by itself). The problem carries capability IDs.
+func (e *Engine) uncoveredSensors(ctx context.Context, list []Automation) (health.Problem, bool) {
+	if e.deps.WaterSensors == nil {
+		return health.Problem{}, false
+	}
+	ruleID, rev, found, err := e.deps.Store.DefaultRule(ctx, DefaultWaterLeak)
+	if err != nil || !found {
+		return health.Problem{}, false
+	}
+	if i := slices.IndexFunc(list, func(a Automation) bool { return a.ID == ruleID }); i >= 0 && list[i].Revision == rev {
+		return health.Problem{}, false
+	}
+	watched := map[string]bool{}
+	for _, a := range list {
+		if !a.Enabled || a.PausedReason != "" || a.Kind != KindEvent {
+			continue
+		}
+		var d EventDefinition
+		if json.Unmarshal(a.Definition, &d) != nil {
+			continue
+		}
+		for _, t := range d.Triggers {
+			if t.CapabilityID != "" {
+				watched[t.CapabilityID] = true
+			}
+		}
+	}
+	var ids []string
+	for _, c := range e.deps.WaterSensors(ctx) {
+		if !watched[c] {
+			ids = append(ids, c)
+		}
+	}
+	if len(ids) == 0 {
+		return health.Problem{}, false
+	}
+	slices.Sort(ids)
+	return health.Problem{Kind: KindAutomationSensorUncovered, Severity: health.SeverityWarning,
+		Detail: map[string]any{"capability_ids": ids}}, true
 }
 
 // droppedProblem tracks the engine's bus drops: the problem stays open

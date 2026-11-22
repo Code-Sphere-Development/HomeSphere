@@ -317,7 +317,8 @@
       "automation_events_dropped": "Automationen haben Ereignisse verpasst",
       "automation_failing": "Automation schlägt wiederholt fehl",
       "automation_no_location": "Sonnen-Auslöser ohne Standort",
-      "notify_telegram_token_invalid": "Telegram-Bot-Token abgelehnt"
+      "notify_telegram_token_invalid": "Telegram-Bot-Token abgelehnt",
+      "automation_sensor_uncovered": "Wassermelder ohne Automation"
     },
     "problem_count": "{count} Meldungen",
     "checked_at": "geprüft {time}",

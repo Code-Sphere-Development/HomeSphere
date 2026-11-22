@@ -3,6 +3,7 @@ package automations
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -38,6 +39,9 @@ type DefaultsInput struct {
 	OwnerUserID  string
 	Locale       string
 	Capabilities []DefaultCap
+	// OnChange, if set, is called with the ID of a default rule that was
+	// extended (the engine reloads it).
+	OnChange func(ctx context.Context, ruleID string)
 }
 
 type defaultText struct{ name, desc, title, body string }
@@ -103,9 +107,9 @@ func deviceDefault(id, locale, owner string, caps []string, away bool, level str
 		return NewRule{}, false
 	}
 	def := EventDefinition{Version: DefinitionVersion, Actions: []Node{notifyNode(level, flagPrefix+id)}}
-	n := def.Actions[0]
-	n.CapabilityIDs = caps
-	def.Actions[0] = n
+	// The message refers to the sensor that triggered, so a deleted sensor
+	// among the others does not matter.
+	def.Actions[0].TriggerCapability = true
 	for _, c := range caps {
 		def.Triggers = append(def.Triggers, Node{Type: "state", CapabilityID: c, To: "on"})
 	}
@@ -156,32 +160,103 @@ func (s *Service) EnsureDefaults(ctx context.Context, in DefaultsInput) error {
 		}},
 	}
 	for _, b := range build {
-		done, err := s.flag(ctx, flagPrefix+b.id)
-		if err != nil {
-			return err
-		}
-		if done {
-			continue
-		}
 		n, ok := b.rule()
+		flag := flagPrefix + b.id
 		if !ok {
 			continue
 		}
-		if _, err := s.Create(ctx, n); err != nil {
+		// Claim first: only the one that inserts the flag creates the rule.
+		res, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO automation_flags(name) VALUES (?)`, flag)
+		if err != nil {
+			return err
+		}
+		if c, _ := res.RowsAffected(); c != 1 {
+			if b.id == DefaultWaterLeak || b.id == DefaultOpenAway {
+				caps := water
+				if b.id == DefaultOpenAway {
+					caps = openers
+				}
+				if err := s.extendDefault(ctx, flag, caps, in.OnChange); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		a, err := s.Create(ctx, n)
+		if err != nil {
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM automation_flags WHERE name = ?`, flag)
 			return fmt.Errorf("automations: default rule %s: %w", b.id, err)
 		}
-		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO automation_flags(name) VALUES (?)`, flagPrefix+b.id); err != nil {
+		if _, err := s.db.ExecContext(ctx, `UPDATE automation_flags SET rule_id = ?, revision = ? WHERE name = ?`,
+			a.ID, a.Revision, flag); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Service) flag(ctx context.Context, name string) (bool, error) {
-	var x int
-	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM automation_flags WHERE name = ?`, name).Scan(&x)
+// DefaultRule returns the rule ID and revision recorded for a default (see
+// the Default… constants); found is false if it was never created.
+func (s *Service) DefaultRule(ctx context.Context, id string) (ruleID string, revision int, found bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT rule_id, revision FROM automation_flags WHERE name = ?`, flagPrefix+id).
+		Scan(&ruleID, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return "", 0, false, nil
 	}
-	return err == nil, err
+	return ruleID, revision, err == nil, err
+}
+
+// extendDefault adds the capabilities no trigger of the default covers yet,
+// as long as the rule is unmodified (revision as recorded). A deleted or
+// modified default is left alone (see the automation_sensor_uncovered
+// problem).
+func (s *Service) extendDefault(ctx context.Context, flag string, caps []string, onChange func(context.Context, string)) error {
+	var ruleID string
+	var rev int
+	err := s.db.QueryRowContext(ctx, `SELECT rule_id, revision FROM automation_flags WHERE name = ?`, flag).Scan(&ruleID, &rev)
+	if err != nil || ruleID == "" {
+		return err
+	}
+	a, err := s.Get(ctx, ruleID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if a.Revision != rev {
+		return nil
+	}
+	var d EventDefinition
+	if err := json.Unmarshal(a.Definition, &d); err != nil {
+		return nil
+	}
+	covered := map[string]bool{}
+	for _, t := range d.Triggers {
+		covered[t.CapabilityID] = true
+	}
+	added := false
+	for _, c := range caps {
+		if !covered[c] {
+			d.Triggers = append(d.Triggers, Node{Type: "state", CapabilityID: c, To: "on"})
+			added = true
+		}
+	}
+	if !added {
+		return nil
+	}
+	updated, err := s.Update(ctx, a.ID, a.Revision, Patch{Definition: mustJSON(d)})
+	if errors.Is(err, ErrRevisionConflict) || errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE automation_flags SET revision = ? WHERE name = ?`, updated.Revision, flag); err != nil {
+		return err
+	}
+	if onChange != nil {
+		onChange(ctx, a.ID)
+	}
+	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"smarthome/internal/devices"
@@ -365,6 +366,9 @@ func (r *runner) setMode(ctx context.Context, n *Node, path string) bool {
 
 func (r *runner) notify(ctx context.Context, n *Node, path string) Step {
 	msg := Notification{Level: n.Level, Title: n.Title, Body: n.Body, Key: n.Key, CapabilityIDs: n.CapabilityIDs}
+	if n.TriggerCapability && r.trig.CapabilityID != "" && !slices.Contains(msg.CapabilityIDs, r.trig.CapabilityID) {
+		msg.CapabilityIDs = append(slices.Clone(msg.CapabilityIDs), r.trig.CapabilityID)
+	}
 	if msg.Level == "" {
 		msg.Level = LevelInfo
 	}
