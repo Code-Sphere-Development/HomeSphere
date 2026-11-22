@@ -56,6 +56,7 @@ type fakeDocker struct {
 	FailStart      map[string]bool // by container name
 	FailCreate     bool
 	FailStop       map[string]bool // by container name
+	FailRemove     map[string]bool // by container name
 	FailRenameTo   map[string]bool // by new name
 	BeforeCreate   func()          // runs while a create is pending, without the fake lock
 	FailStartOnce  map[string]bool // by container name; consumed by the first failing start
@@ -77,7 +78,7 @@ func newFakeDocker(t *testing.T) *fakeDocker {
 		containers: map[string]*fakeContainer{},
 		images:     map[string]string{},
 		volumes:    map[string]map[string]string{},
-		FailStart:  map[string]bool{}, FailStartOnce: map[string]bool{}, FailStop: map[string]bool{}, FailRenameTo: map[string]bool{},
+		FailStart:  map[string]bool{}, FailStartOnce: map[string]bool{}, FailStop: map[string]bool{}, FailRemove: map[string]bool{}, FailRenameTo: map[string]bool{},
 	}
 	ln, err := net.Listen("unix", f.Socket)
 	if err != nil {
@@ -409,6 +410,10 @@ func (f *fakeDocker) containerOp(w http.ResponseWriter, r *http.Request, p, newN
 		w.Header().Set("Content-Type", "application/vnd.docker.multiplexed-stream")
 		_, _ = w.Write(c.Logs)
 	case op == "" && r.Method == http.MethodDelete:
+		if f.FailRemove[c.Name] {
+			apiErr(w, 500, "cannot remove container "+c.Name)
+			return
+		}
 		delete(f.containers, c.ID)
 		w.WriteHeader(204)
 	default:

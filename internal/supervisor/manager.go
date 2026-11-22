@@ -19,6 +19,7 @@ const (
 
 	containerPrefix = "smarthome-app-"
 	oldSuffix       = "-old"
+	retiredSuffix   = "-retired"
 	portRangeStart  = 18100
 	portRangeEnd    = 18199
 	cleanupTimeout  = 2 * time.Minute
@@ -88,9 +89,9 @@ func (m *Manager) entry(id string) (CatalogEntry, error) {
 	return e, nil
 }
 
-// pick returns the primary and the -old container of a catalog entry from a
-// ListManaged result (nil when absent).
-func pick(list []Container, id string) (primary, old *Container) {
+// pick returns the primary, the -old and the -retired container of a catalog
+// entry from a ListManaged result (nil when absent).
+func pick(list []Container, id string) (primary, old, retired *Container) {
 	for i, c := range list {
 		if c.Labels[LabelCatalogID] != id {
 			continue
@@ -100,9 +101,11 @@ func pick(list []Container, id string) (primary, old *Container) {
 			primary = &list[i]
 		case containerName(id) + oldSuffix:
 			old = &list[i]
+		case containerName(id) + retiredSuffix:
+			retired = &list[i]
 		}
 	}
-	return primary, old
+	return primary, old, retired
 }
 
 // find returns the container of a catalog entry. While an update swaps the
@@ -112,7 +115,7 @@ func (m *Manager) find(ctx context.Context, id string) (Container, bool, error) 
 	if err != nil {
 		return Container{}, false, err
 	}
-	primary, old := pick(list, id)
+	primary, old, _ := pick(list, id)
 	switch {
 	case primary != nil:
 		return *primary, true, nil
@@ -173,7 +176,7 @@ func isRunning(state string) bool { return state == "running" || state == "resta
 
 // Reconcile repairs the leftovers of an interrupted update.
 //
-// A -old container only exists while an update has not completed: Update
+// A -retired container (see Update) is always removed first. A -old container only exists while an update has not completed: Update
 // removes it as its last step, and a rollback renames it back. So -old is the
 // last copy known to have worked. If the primary container runs, the swap
 // succeeded and -old is removed. If the primary is in any other state
@@ -189,7 +192,15 @@ func (m *Manager) Reconcile(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	primary, old := pick(list, id)
+	primary, old, retired := pick(list, id)
+	if retired != nil {
+		// A completed swap whose old container could not be removed: it is
+		// never the good copy, whatever state the primary is in.
+		reportStep(ctx, "reconcile")
+		if err := m.d.Remove(ctx, retired.ID); err != nil {
+			return fmt.Errorf("remove retired container %s: %w", retired.Name, err)
+		}
+	}
 	if old == nil {
 		return nil
 	}
@@ -253,7 +264,7 @@ func (m *Manager) Installed(ctx context.Context) ([]Installed, error) {
 		switch c.Name {
 		case containerName(id):
 		case containerName(id) + oldSuffix:
-			if primary, _ := pick(list, id); primary != nil {
+			if primary, _, _ := pick(list, id); primary != nil {
 				continue // the swap already created the new container
 			}
 		default:
@@ -544,12 +555,31 @@ func (m *Manager) Update(ctx context.Context, id string) (string, error) {
 		}
 	}
 	reportStep(ctx, "cleanup")
-	if err := m.d.Remove(ctx, old.ID); err != nil {
-		return "", fmt.Errorf("updated, but the old container %s could not be removed: %w", oldName, err)
+	if err := m.removeOrRetire(ctx, old.ID, id); err != nil {
+		return "", err
 	}
 	m.takePrior(id)
 	m.setSeen(id, false)
 	return "updated", nil
+}
+
+// removeOrRetire removes the old container after a completed swap. If that
+// fails twice it is renamed to -retired, so that Reconcile can never mistake
+// it for the good copy and revert the update. If even the rename fails, -old
+// stays and the job reports it; a later Reconcile may then revert the update.
+// That is the one remaining edge case.
+func (m *Manager) removeOrRetire(ctx context.Context, oldID, id string) error {
+	err := m.d.Remove(ctx, oldID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		if err = m.d.Remove(ctx, oldID); err != nil && !errors.Is(err, ErrNotFound) {
+			if rerr := m.d.Rename(ctx, oldID, containerName(id)+retiredSuffix); rerr != nil {
+				return fmt.Errorf("updated, but the old container %s could be neither removed (%v) nor retired: %w",
+					containerName(id)+oldSuffix, err, rerr)
+			}
+			slog.Warn("old container could not be removed; retired it", "catalog_id", id, "err", err)
+		}
+	}
+	return nil
 }
 
 // rollbackUpdate removes the new container (if any), restores the old name

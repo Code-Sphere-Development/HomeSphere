@@ -352,3 +352,65 @@ func TestSocketRefusesSharedDirs(t *testing.T) {
 		t.Error("socket created in /tmp")
 	}
 }
+
+const kumaRetiredName = kumaName + "-retired"
+
+func TestUpdateRetiresOldWhenRemoveFails(t *testing.T) {
+	m, f := newTestManager(t)
+	ctx := context.Background()
+	mustInstall(t, m, kuma)
+	oldID := f.Container(kumaName).ID
+	f.NewImageOnPull = true
+	f.FailRemove[kumaOldName] = true
+	if res, err := m.Update(ctx, kuma); err != nil || res != "updated" {
+		t.Fatalf("%q %v", res, err)
+	}
+	r := f.Container(kumaRetiredName)
+	if r == nil || r.ID != oldID || f.Container(kumaOldName) != nil {
+		t.Fatalf("old not retired: %+v", r)
+	}
+	if list, _ := m.Installed(ctx); len(list) != 1 || list[0].Name != "Uptime Kuma" {
+		t.Errorf("installed = %+v", list)
+	}
+	// Even with the primary stopped, Reconcile keeps it and drops -retired.
+	newID := f.Container(kumaName).ID
+	_ = m.d.Stop(ctx, kumaName)
+	if err := m.Reconcile(ctx, kuma); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.Container(kumaName); c == nil || c.ID != newID || f.Container(kumaRetiredName) != nil {
+		t.Errorf("container = %+v", c)
+	}
+}
+
+func TestUpdateRetireFailureIsReported(t *testing.T) {
+	m, f := newTestManager(t)
+	mustInstall(t, m, kuma)
+	f.NewImageOnPull = true
+	f.FailRemove[kumaOldName] = true
+	f.FailRenameTo[kumaRetiredName] = true
+	_, err := m.Update(context.Background(), kuma)
+	if err == nil || !strings.Contains(err.Error(), "neither removed") {
+		t.Fatalf("err = %v", err)
+	}
+	if f.Container(kumaOldName) == nil {
+		t.Error("-old must stay")
+	}
+}
+
+func TestRetiredCountsForPortAndIsRemovedByRemove(t *testing.T) {
+	m, f := newTestManager(t)
+	ctx := context.Background()
+	mustInstall(t, m, kuma)
+	f.NewImageOnPull = true
+	f.FailRemove[kumaOldName] = true
+	if _, err := m.Update(ctx, kuma); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := m.freePort(ctx); p != 18101 { // the retired container still counts
+		t.Errorf("free port = %d", p)
+	}
+	if _, err := m.Remove(ctx, kuma, false); err != nil || len(f.containers) != 0 {
+		t.Errorf("remove: %v, %d containers left", err, len(f.containers))
+	}
+}
