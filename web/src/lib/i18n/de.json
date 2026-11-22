@@ -1910,7 +1910,7 @@
       "validation": "Die Prüfung der Plattform hat das Ergebnis abgelehnt ({detail}).",
       "disabled_node": "In Home Assistant abgeschaltet, nicht übernommen.",
       "ha_start": "Start von Home Assistant hat keine Entsprechung; die Regel läuft nicht beim Start.",
-      "notify_target": "Mitteilung geht an die Administratoren; das Ziel in Home Assistant ({detail}) hat keine Entsprechung.",
+      "notify_target": "Mitteilung geht an alle Administratoren; das Ziel in Home Assistant ({detail}) hat keine Entsprechung.",
       "event_name": "Ereignisname aus dem Home-Assistant-Gerät übernommen ({detail}); im Editor prüfen.",
       "approximation": "Näherung: {detail}",
       "source_no_id": "In Home Assistant ohne ID definiert (YAML), die Konfiguration ist nicht lesbar.",
@@ -1920,7 +1920,8 @@
       "cut_after_gap": "Abgeschnitten, weil ein Baustein davor fehlt, von dem er abhängt (er liefe sonst zu früh oder ungeschützt).",
       "incomplete_condition": "Die Bedingung ist nur teilweise übersetzbar und würde die Regel lockerer machen: {detail}",
       "too_many_entities": "Zu viele Entitäten in einem Feld ({detail}).",
-      "too_many_gaps": "Weitere Lücken werden nicht einzeln aufgeführt."
+      "too_many_gaps": "Weitere Lücken werden nicht einzeln aufgeführt.",
+      "source_bad_id": "Die ID der Automation in Home Assistant enthält unzulässige Zeichen; ein Import ist nicht möglich."
     },
     "severity": {
       "omit": "ausgelassen",

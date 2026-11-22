@@ -80,7 +80,7 @@ func TestChooseKeepsOnlyOptionsBeforeTheFirstLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	jsonEqual(t, a.Definition, `{"version":1,"triggers":[{"type":"time","at":"07:00"}],"conditions":[],"actions":[
-	  {"type":"if","condition":{"type":"state","capability_id":"cap:light.flur","to":"on"},
+	  {"type":"if","condition":{"type":"state","capability_id":"cap:light.flur","key":"state","to":"on"},
 	   "then":[{"type":"command","capability_id":"cap:light.leselampe","name":"turn_on"}]}]}`)
 	for _, w := range [][2]string{{CodeUnsupportedAction, "actions[0].choose[1]"}, {CodeCutAfterGap, "actions[0].choose[2]"}, {CodeCutAfterGap, "actions[0].default"}} {
 		if !hasGap(gaps, w[0], w[1]) {
@@ -273,7 +273,7 @@ func TestWaitForTrigger(t *testing.T) {
 		t.Fatal(err)
 	}
 	jsonEqual(t, a.Definition, `{"version":1,"triggers":[{"type":"time","at":"07:00"}],"conditions":[],"actions":[
-	  {"type":"wait","until":{"type":"state","capability_id":"cap:light.flur","to":"off"},"timeout_seconds":60,"continue_on_timeout":false},
+	  {"type":"wait","until":{"type":"state","capability_id":"cap:light.flur","key":"state","to":"off"},"timeout_seconds":60,"continue_on_timeout":false},
 	  {"type":"delay","seconds":3660}]}`)
 	if Status(a, gaps) != StatusTranslatable {
 		t.Errorf("status %s %v", Status(a, gaps), codes(gaps))
@@ -297,14 +297,14 @@ func TestConditionsAndFlow(t *testing.T) {
 	}
 	jsonEqual(t, a.Definition, `{"version":1,"triggers":[{"type":"time","at":"07:00"}],
 	 "conditions":[
-	  {"type":"or","items":[{"type":"state","capability_id":"cap:light.flur","to":"on"},
-	     {"type":"and","items":[{"type":"state","capability_id":"cap:sensor.helligkeit_flur","op":"gt","value":1},{"type":"state","capability_id":"cap:sensor.helligkeit_flur","op":"lt","value":9}]}]},
-	  {"type":"not","items":[{"type":"or","items":[{"type":"state","capability_id":"cap:light.flur","to":"on"},{"type":"state","capability_id":"cap:light.flur","to":"off"}]}]},
+	  {"type":"or","items":[{"type":"state","capability_id":"cap:light.flur","key":"state","to":"on"},
+	     {"type":"and","items":[{"type":"state","capability_id":"cap:sensor.helligkeit_flur","key":"state","op":"gt","value":1},{"type":"state","capability_id":"cap:sensor.helligkeit_flur","key":"state","op":"lt","value":9}]}]},
+	  {"type":"not","items":[{"type":"or","items":[{"type":"state","capability_id":"cap:light.flur","key":"state","to":"on"},{"type":"state","capability_id":"cap:light.flur","key":"state","to":"off"}]}]},
 	  {"type":"time_window","from":"22:00","to":"06:00"},
 	  {"type":"time_window","from":"22:00","to":"23:59"},
 	  {"type":"and","items":[{"type":"sun","event":"sunset","when":"after","offset_minutes":-60},{"type":"sun","event":"sunrise","when":"before"}]}],
 	 "actions":[
-	  {"type":"if","condition":{"type":"state","capability_id":"cap:light.flur","to":"on"},"then":[{"type":"delay","seconds":2}],"else":[{"type":"delay","seconds":3}]},
+	  {"type":"if","condition":{"type":"state","capability_id":"cap:light.flur","key":"state","to":"on"},"then":[{"type":"delay","seconds":2}],"else":[{"type":"delay","seconds":3}]},
 	  {"type":"delay","seconds":4},
 	  {"type":"stop"}]}`)
 	if Status(a, gaps) != StatusPartial && Status(a, gaps) != StatusTranslatable {
@@ -416,5 +416,131 @@ func TestUnknownActionItemsCutTheRest(t *testing.T) {
 	a, _ := tr(t, `{"alias":"x",`+trig+`,"actions":[{"action":"light.turn_on","target":{"entity_id":"light.flur"},"continue_on_error":true,"alias":"a"}]}`)
 	if len(a.Definition) == 0 {
 		t.Error("continue_on_error blocked the action")
+	}
+}
+
+// actionOK is an action every test rule can use.
+const actionOK = `"actions":[{"action":"light.turn_on","target":{"entity_id":"light.flur"}}]`
+
+// H1a: a time pattern with hours 0 fires once a day in HA; it is no
+// interval. Only every hour ("*" or no hours) is translated.
+func TestTimePatternHoursZeroIsNoInterval(t *testing.T) {
+	for _, hours := range []string{`0`, `"0"`, `"/2"`, `5`} {
+		a, gaps := tr(t, `{"alias":"x","triggers":[{"trigger":"time_pattern","hours":`+hours+`,"minutes":"/5"}],`+actionOK+`}`)
+		if len(a.Definition) != 0 || !hasGap(gaps, CodeUnsupportedOption, "triggers[0].hours") {
+			t.Errorf("hours %s: definition %s gaps %v", hours, a.Definition, codes(gaps))
+		}
+	}
+	for _, extra := range []string{``, `"hours":"*",`, `"seconds":0,`, `"seconds":"0",`} {
+		a, gaps := tr(t, `{"alias":"x","triggers":[{"trigger":"time_pattern",`+extra+`"minutes":"/5"}],`+actionOK+`}`)
+		if !strings.Contains(string(a.Definition), `{"type":"interval","minutes":5}`) {
+			t.Errorf("%q: definition %s gaps %v", extra, a.Definition, codes(gaps))
+		}
+	}
+}
+
+// H1b: a time window that is empty or collapses after reading would be the
+// whole day on the platform: incomplete. Seconds never widen it.
+func TestTimeConditionNeverWidens(t *testing.T) {
+	cond := func(c string) (automations.Automation, []Gap) {
+		return tr(t, `{"alias":"x",`+trig+`,"conditions":[{"condition":"time",`+c+`}],`+actionOK+`}`)
+	}
+	for _, c := range []string{`"after":"23:59"`, `"before":"00:00"`, `"after":"07:00:00","before":"07:00:30"`,
+		`"after":"23:59:30"`, `"after":"08:00","before":"08:00"`} {
+		a, gaps := cond(c)
+		if len(a.Definition) != 0 || !hasGap(gaps, CodeIncompleteCond, "conditions[0]") || Status(a, gaps) != StatusUntranslatable {
+			t.Errorf("%s: definition %s gaps %v", c, a.Definition, codes(gaps))
+		}
+	}
+	for c, want := range map[string]string{
+		`"after":"07:00:30","before":"08:00:59"`: `{"type":"time_window","from":"07:01","to":"08:00"}`,
+		`"after":"06:59:01"`:                     `{"type":"time_window","from":"07:00","to":"23:59"}`,
+		`"after":"22:00","before":"06:00:30"`:    `{"type":"time_window","from":"22:00","to":"06:00"}`,
+	} {
+		a, gaps := cond(c)
+		if !strings.Contains(string(a.Definition), want) {
+			t.Errorf("%s: definition %s gaps %v, want %s", c, a.Definition, codes(gaps), want)
+		}
+	}
+}
+
+// H1b: sun condition offsets are rounded so the window never widens: after
+// up, before down.
+func TestSunConditionOffsetsNeverWiden(t *testing.T) {
+	for c, want := range map[string]string{
+		`"after":"sunset","after_offset":"00:00:30"`:    `"when":"after","offset_minutes":1`,
+		`"after":"sunset","after_offset":"-00:00:30"`:   `"when":"after"}`,
+		`"before":"sunrise","before_offset":"00:00:30"`: `"when":"before"}`,
+		`"before":"sunrise","before_offset":-90`:        `"when":"before","offset_minutes":-2`,
+	} {
+		a, gaps := tr(t, `{"alias":"x",`+trig+`,"conditions":[{"condition":"sun",`+c+`}],`+actionOK+`}`)
+		if !strings.Contains(string(a.Definition), want) {
+			t.Errorf("%s: definition %s gaps %v, want %s", c, a.Definition, codes(gaps), want)
+		}
+	}
+}
+
+// H1c: the bridge reports brightness 0-100 (HA 0-255), color temperatures
+// in kelvin and a media player's main value as on/off. Comparisons read
+// HA's raw state ("state"); an attribute is only taken when the bridge
+// reports it unchanged.
+func TestAttributesAndRawState(t *testing.T) {
+	// not + attribute: the condition is incomplete; at the top, no rule.
+	a, gaps := tr(t, `{"alias":"x",`+trig+`,"conditions":[{"condition":"not","conditions":[
+	  {"condition":"state","entity_id":"light.flur","attribute":"brightness","state":255}]}],`+actionOK+`}`)
+	if len(a.Definition) != 0 || !hasGap(gaps, CodeUnsupportedOption, "conditions[0].conditions[0].attribute") || Status(a, gaps) != StatusUntranslatable {
+		t.Errorf("not+attribute: definition %s gaps %v", a.Definition, codes(gaps))
+	}
+	// numeric trigger below + attribute: the trigger is left out.
+	a, gaps = tr(t, `{"alias":"x","triggers":[{"trigger":"numeric_state","entity_id":"light.flur","attribute":"brightness","below":50},
+	  {"trigger":"time","at":"07:00"}],`+actionOK+`}`)
+	if strings.Contains(string(a.Definition), "brightness") || !hasGap(gaps, CodeUnsupportedOption, "triggers[0].attribute") {
+		t.Errorf("numeric+attribute: definition %s gaps %v", a.Definition, codes(gaps))
+	}
+	// media player playing: compared with HA's raw state, not the on/off main value.
+	a, gaps = tr(t, `{"alias":"x","triggers":[{"trigger":"state","entity_id":"media_player.tv","to":"playing"}],
+	  "conditions":[{"condition":"not","conditions":[{"condition":"state","entity_id":"media_player.tv","state":"paused"}]}],`+actionOK+`}`)
+	if err := validate(t, a); err != nil {
+		t.Fatalf("%v: %v", err, codes(gaps))
+	}
+	jsonEqual(t, a.Definition, `{"version":1,
+	  "triggers":[{"type":"state","capability_id":"cap:media_player.tv","key":"state","to":"playing"}],
+	  "conditions":[{"type":"not","items":[{"type":"state","capability_id":"cap:media_player.tv","key":"state","to":"paused"}]}],
+	  "actions":[{"type":"command","capability_id":"cap:light.flur","name":"turn_on"}]}`)
+	// A whitelisted attribute with the same scale is taken, under the bridge's key.
+	a, gaps = tr(t, `{"alias":"x","triggers":[{"trigger":"numeric_state","entity_id":"climate.wohnzimmer","attribute":"temperature","above":21}],`+actionOK+`}`)
+	if !strings.Contains(string(a.Definition), `"key":"target_temperature","op":"gt","value":21`) {
+		t.Errorf("whitelisted attribute: definition %s gaps %v", a.Definition, codes(gaps))
+	}
+	// from or for without to: the main value is not HA's state for every type.
+	a, gaps = tr(t, `{"alias":"x","triggers":[{"trigger":"state","entity_id":"media_player.tv","from":"off"},
+	  {"trigger":"time","at":"07:00"}],`+actionOK+`}`)
+	if strings.Contains(string(a.Definition), "media_player") || !hasGap(gaps, CodeUnsupportedOption, "triggers[0]") {
+		t.Errorf("from without to: definition %s gaps %v", a.Definition, codes(gaps))
+	}
+}
+
+// H1d: an enabled that is no boolean (a template) is an unknown key: the
+// trigger is left out, the action left out with the rest of its sequence
+// cut, the condition incomplete.
+func TestNonBoolEnabledIsUnknown(t *testing.T) {
+	tmpl := `"enabled":"{{ is_state('input_boolean.x','on') }}"`
+	a, gaps := tr(t, `{"alias":"x","triggers":[{"trigger":"state","entity_id":"light.flur","to":"on",`+tmpl+`},
+	  {"trigger":"time","at":"07:00"}],`+actionOK+`}`)
+	if strings.Contains(string(a.Definition), `"to":"on"`) || !hasGap(gaps, CodeUnsupportedOption, "triggers[0].enabled") {
+		t.Errorf("trigger: definition %s gaps %v", a.Definition, codes(gaps))
+	}
+	a, gaps = tr(t, `{"alias":"x",`+trig+`,"actions":[
+	  {"action":"light.turn_on","target":{"entity_id":"light.flur"}},
+	  {"delay":5,`+tmpl+`},
+	  {"action":"light.turn_off","target":{"entity_id":"light.flur"}}]}`)
+	var d automations.EventDefinition
+	_ = json.Unmarshal(a.Definition, &d)
+	if len(d.Actions) != 1 || !hasGap(gaps, CodeUnsupportedOption, "actions[1].enabled") || !hasGap(gaps, CodeCutAfterGap, "actions[2]") {
+		t.Errorf("action: definition %s gaps %v", a.Definition, codes(gaps))
+	}
+	a, gaps = tr(t, `{"alias":"x",`+trig+`,"conditions":[{"condition":"state","entity_id":"light.flur","state":"on",`+tmpl+`}],`+actionOK+`}`)
+	if len(a.Definition) != 0 || Status(a, gaps) != StatusUntranslatable || !hasGap(gaps, CodeIncompleteCond, "conditions[0]") {
+		t.Errorf("condition: definition %s gaps %v", a.Definition, codes(gaps))
 	}
 }

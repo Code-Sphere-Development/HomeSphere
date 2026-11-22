@@ -263,3 +263,30 @@ func TestHAImportCreatesDisabledRule(t *testing.T) {
 		}
 	}
 }
+
+// An automation whose HA ID the import route would refuse is never offered
+// as importable (gap source_bad_id).
+func TestHAImportBadIDNotOffered(t *testing.T) {
+	e := haEnv(t)
+	cfg, err := os.ReadFile(filepath.Join("..", "..", "cmd", "plugin-hass", "testdata", "automations", "1700000000001.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := "bad id/../x"
+	out, _ := json.Marshal(map[string]any{"automations": []map[string]any{
+		{"id": bad, "entity_id": "automation.bad", "alias": "Böse", "enabled": true, "config": json.RawMessage(cfg)}}})
+	e.plugins.mu.Lock()
+	e.plugins.actionResult = out
+	e.plugins.mu.Unlock()
+	admin, _ := e.adminBrowser("admin")
+	r := admin.do("GET", haImportPath, nil)
+	list, _ := r.body["automations"].([]any)
+	if r.status != http.StatusOK || len(list) != 1 {
+		t.Fatalf("list: %d %s", r.status, r.raw)
+	}
+	it := list[0].(map[string]any)
+	gaps, _ := it["gaps"].([]any)
+	if it["status"] != "untranslatable" || len(gaps) != 1 || gaps[0].(map[string]any)["code"] != "source_bad_id" {
+		t.Fatalf("bad id offered: %s", r.raw)
+	}
+}
