@@ -1,5 +1,6 @@
 import { writable } from 'svelte/store';
 import { request } from '../api';
+import { listApps, type AppItem } from '../apps';
 import type { FormFactor, FormFactorOverride } from '../formfactor';
 import { loadNavigation, type Navigation } from '../nav';
 import { loadPluginUIs, type PluginUI } from '../plugins';
@@ -38,15 +39,17 @@ export interface AppData {
   me: Me | null;
   navigation: Navigation | null;
   plugins: PluginUI[];
+  /** The apps the user may open, in display order. */
+  apps: AppItem[];
 }
 
 /** The layout class in use (screen width, or the client's fixed setting). */
 export const formFactor = writable<FormFactor>('desktop');
 
-/** What the signed-in shell needs: user, client, navigation, plugin pages. */
-export const app = writable<AppData>({ me: null, navigation: null, plugins: [] });
+/** What the signed-in shell needs: user, client, navigation, plugin pages, apps. */
+export const app = writable<AppData>({ me: null, navigation: null, plugins: [], apps: [] });
 
-let current: AppData = { me: null, navigation: null, plugins: [] };
+let current: AppData = { me: null, navigation: null, plugins: [], apps: [] };
 app.subscribe((v) => (current = v));
 
 /** The id of this Endgerät ("" without a client, e.g. not yet known). */
@@ -56,17 +59,21 @@ export function currentClientId(): string {
 
 export async function loadApp(): Promise<void> {
   const me = await request<Me>('GET', '/me');
-  const [navigation, plugins] = await Promise.all([
+  const [navigation, plugins, apps] = await Promise.all([
     loadNavigation(me.client?.id ?? ''),
-    loadPluginUIs().catch(() => [] as PluginUI[]) // plugin pages are optional
+    loadPluginUIs().catch(() => [] as PluginUI[]), // plugin pages are optional
+    listApps().catch(() => [] as AppItem[]) // so are apps
   ]);
-  app.set({ me, navigation, plugins });
+  app.set({ me, navigation, plugins, apps });
 }
 
 /** Reloads the navigation of this client (after settings or access changed). */
 export async function reloadNavigation(): Promise<void> {
-  const navigation = await loadNavigation(currentClientId());
-  app.update((a) => ({ ...a, navigation }));
+  const [navigation, apps] = await Promise.all([
+    loadNavigation(currentClientId()),
+    listApps().catch(() => current.apps) // keep the old list if only this fails
+  ]);
+  app.update((a) => ({ ...a, navigation, apps }));
 }
 
 export async function reloadPlugins(): Promise<void> {
@@ -80,5 +87,5 @@ export async function reloadMe(): Promise<void> {
 }
 
 export function clearApp(): void {
-  app.set({ me: null, navigation: null, plugins: [] });
+  app.set({ me: null, navigation: null, plugins: [], apps: [] });
 }

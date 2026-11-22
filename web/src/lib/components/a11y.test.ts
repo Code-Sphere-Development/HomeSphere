@@ -40,6 +40,7 @@ test('compact sidebar: icons keep their names, the toggle unfolds and Escape fol
   const model = {
     main: [{ href: '/devices', label: 'Geräte', icon: '' }],
     plugins: [{ id: 'sim', name: 'Simulator', entries: [{ href: '/p/sim/c', label: 'Steuerpult', icon: '' }] }],
+    apps: [],
     tail: [{ href: '/settings', label: 'Einstellungen', icon: '' }]
   };
   render(Sidebar, { model, path: '/devices', compact: true });
@@ -58,6 +59,6 @@ test('compact sidebar: icons keep their names, the toggle unfolds and Escape fol
 
 test('full sidebar has no toggle', () => {
   locale.set('de');
-  render(Sidebar, { model: { main: [], plugins: [], tail: [] }, path: '/' });
+  render(Sidebar, { model: { main: [], plugins: [], apps: [], tail: [] }, path: '/' });
   expect(screen.queryByRole('button')).toBeNull();
 });

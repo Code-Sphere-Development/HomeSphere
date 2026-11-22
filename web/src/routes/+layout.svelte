@@ -110,7 +110,7 @@
     applyTheme(resolveTheme($app.me?.user_theme, $app.me?.client?.theme));
   });
 
-  const nav = $derived(buildNav($app.navigation, $app.plugins, !!$app.me?.is_admin, $locale));
+  const nav = $derived(buildNav($app.navigation, $app.plugins, !!$app.me?.is_admin, $locale, $app.apps));
   // Kiosk (per client): no navigation, idle return, wake lock, night dimming.
   const kiosk = $derived($app.me?.client?.kiosk === true);
   const kioskIdle = $derived($app.me?.client?.kiosk_idle_minutes ?? DEFAULT_IDLE_MINUTES);

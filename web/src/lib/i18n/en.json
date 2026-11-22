@@ -230,7 +230,8 @@
     "admin": "Administration",
     "more": "More",
     "expand": "Expand navigation",
-    "collapse": "Collapse navigation"
+    "collapse": "Collapse navigation",
+    "apps": "Apps"
   },
   "events": {
     "last": "Last: {event}, {time}",
@@ -1937,5 +1938,19 @@
       "loosened": "loosened – cannot be imported",
       "note": "note"
     }
+  },
+  "apps": {
+    "label_status": "Status",
+    "status_up": "Running",
+    "status_down": "Unreachable",
+    "status_unknown": "Unknown",
+    "not_found_title": "App not found",
+    "not_found": "This app does not exist or you may not open it.",
+    "open_new_tab": "Open in new tab",
+    "reload": "Reload",
+    "open": "Open app",
+    "opens_in_tab": "This app opens in its own tab.",
+    "popup_blocked": "The browser blocked the new window. Open the app with the button.",
+    "launch_failed": "The app could not be started."
   }
 }

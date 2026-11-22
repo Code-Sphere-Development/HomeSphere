@@ -54,18 +54,18 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  app.set({ me: null, navigation: null, plugins: [] });
+  app.set({ me: null, navigation: null, plugins: [], apps: [] });
 });
 
 test('a user who is not an admin sees no edit button', async () => {
-  app.set({ me: me(false), navigation: null, plugins: [] });
+  app.set({ me: me(false), navigation: null, plugins: [], apps: [] });
   render(Page);
   await screen.findByRole('heading', { name: 'Mein Dashboard' });
   expect(screen.queryByRole('button', { name: 'Bearbeiten' })).toBeNull();
 });
 
 test('an admin can switch the dashboard into edit mode', async () => {
-  app.set({ me: me(true), navigation: null, plugins: [] });
+  app.set({ me: me(true), navigation: null, plugins: [], apps: [] });
   render(Page);
   await fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }));
   expect(await screen.findByRole('toolbar', { name: 'Dashboard bearbeiten' })).toBeTruthy();

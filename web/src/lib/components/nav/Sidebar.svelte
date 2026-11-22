@@ -3,6 +3,7 @@
   import { appIcons } from '$lib/icons';
   import { isActive, type NavEntry, type NavModel } from '$lib/nav';
   import Icon from '../Icon.svelte';
+  import StatusDot from './StatusDot.svelte';
 
   /**
    * Tablet/desktop navigation: dashboards, device list, plugin pages,
@@ -42,6 +43,7 @@
     <a href={e.href} aria-current={isActive(e.href, path) ? 'page' : undefined} title={iconOnly ? e.label : undefined}>
       <Icon path={e.icon} size="1.25rem" />
       <span class="label">{e.label}</span>
+      {#if e.status}<span class="status"><StatusDot status={e.status} /></span>{/if}
     </a>
   </li>
 {/snippet}
@@ -72,6 +74,12 @@
   <ul>
     {#each model.main as e (e.href)}{@render entry(e)}{/each}
   </ul>
+  {#if model.apps.length > 0}
+    <p class="group"><span class="label">{t('nav.apps')}</span></p>
+    <ul>
+      {#each model.apps as e (e.href)}{@render entry(e)}{/each}
+    </ul>
+  {/if}
   {#each model.plugins as p (p.id)}
     <p class="group"><span class="label">{p.name}</span></p>
     <ul>
@@ -210,6 +218,17 @@
   }
   a[aria-current='page'] :global(svg) {
     color: var(--color-accent);
+  }
+  .status {
+    margin-left: auto;
+    display: flex;
+  }
+  /* Icon only: the dot sits on the icon's corner. */
+  .icon-only .status {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    margin: 0;
   }
   .label {
     overflow: hidden;
