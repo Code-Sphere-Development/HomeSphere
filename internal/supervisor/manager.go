@@ -169,10 +169,21 @@ func (m *Manager) prepare(ctx context.Context, id string, install, loose bool) e
 	return nil
 }
 
-// Reconcile repairs the leftovers of an interrupted update. A -old container
-// next to a primary one is removed. Without a primary the -old container gets
-// its name back and is started again, unless it is known to have been stopped
-// before the update.
+func isRunning(state string) bool { return state == "running" || state == "restarting" }
+
+// Reconcile repairs the leftovers of an interrupted update.
+//
+// A -old container only exists while an update has not completed: Update
+// removes it as its last step, and a rollback renames it back. So -old is the
+// last copy known to have worked. If the primary container runs, the swap
+// succeeded and -old is removed. If the primary is in any other state
+// (created after a failed start, exited, dead, paused), it is the half-made
+// copy: it is removed and -old takes its place, so a double fault or a crash
+// can never delete the only good copy. Without a primary, -old is renamed
+// back. The restored container is started unless it is known to have been
+// stopped before the update. A failed start is logged and recorded as job
+// step, but does not fail the caller: the app is back under its name, and
+// the caller (for example Remove) can go on.
 func (m *Manager) Reconcile(ctx context.Context, id string) error {
 	list, err := m.d.ListManaged(ctx)
 	if err != nil {
@@ -184,21 +195,27 @@ func (m *Manager) Reconcile(ctx context.Context, id string) error {
 	}
 	reportStep(ctx, "reconcile")
 	if primary != nil {
-		if err := m.d.Remove(ctx, old.ID); err != nil {
-			return fmt.Errorf("remove leftover container %s: %w", old.Name, err)
+		if isRunning(primary.State) {
+			if err := m.d.Remove(ctx, old.ID); err != nil {
+				return fmt.Errorf("remove leftover container %s: %w", old.Name, err)
+			}
+			m.takePrior(id)
+			return nil
 		}
-		m.takePrior(id)
-		return nil
+		if err := m.d.Remove(ctx, primary.ID); err != nil {
+			return fmt.Errorf("remove incomplete container %s: %w", primary.Name, err)
+		}
 	}
 	if err := m.d.Rename(ctx, old.ID, containerName(id)); err != nil {
 		return fmt.Errorf("restore container %s: %w", old.Name, err)
 	}
+	slog.Warn("restored the container of an interrupted update", "catalog_id", id)
 	if m.takePrior(id) {
 		if err := m.d.Start(ctx, old.ID); err != nil {
-			return fmt.Errorf("start restored container: %w", err)
+			slog.Warn("restored container did not start", "catalog_id", id, "err", err)
+			reportStep(ctx, "reconcile: restored container did not start: "+err.Error())
 		}
 	}
-	slog.Warn("restored the container of an interrupted update", "catalog_id", id)
 	return nil
 }
 
@@ -371,6 +388,9 @@ func (m *Manager) Install(ctx context.Context, id string) (string, error) {
 
 func (m *Manager) simple(ctx context.Context, id, step string, loose bool, op func(context.Context, string) error, result string) (string, error) {
 	defer m.track(id)()
+	if err := m.Reconcile(ctx, id); err != nil {
+		return "", err
+	}
 	if err := m.prepare(ctx, id, false, loose); err != nil {
 		return "", err
 	}
@@ -502,7 +522,7 @@ func (m *Manager) Update(ctx context.Context, id string) (string, error) {
 	m.setSeen(id, true)
 
 	reportStep(ctx, "replace")
-	wasRunning := old.State == "running"
+	wasRunning := isRunning(old.State)
 	m.setPrior(id, wasRunning) // lets Reconcile repair a swap cut short by a crash
 	oldName := containerName(id) + oldSuffix
 	rb := func(newID string, renamed bool, cause error) error {
