@@ -123,6 +123,7 @@ type App struct {
 	appStore    *apps.Store
 	appAuth     *apps.Auth
 	appsMgr     *apps.Manager
+	appCheck    *apps.Checker
 	api         *api.Server
 	handler     http.Handler
 
@@ -287,6 +288,10 @@ func New(cfg Config) (*App, error) {
 			return out
 		},
 	})
+	// The apps' store and availability checker exist before health, which
+	// reads the checker's problems.
+	a.appStore = apps.NewStore(db, a.dashboards, appPorts, a.platformURL)
+	a.appCheck = apps.NewChecker(a.appStore, nil, time.Now)
 	// Health only reads.
 	a.health = health.New(health.Config{
 		DB:           db,
@@ -296,7 +301,7 @@ func New(cfg Config) (*App, error) {
 		Admins:       a.identity,
 		Audit:        a.audit,
 		Backup:       a.backup,
-		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram},
+		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram, a.appCheck},
 		DataDir:      l.Root,
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
@@ -331,7 +336,6 @@ func New(cfg Config) (*App, error) {
 	// Apps: each on its own origin (a port of appPorts on the main
 	// address's IP, or a hostname routed by the main listener). App
 	// traffic is checked against the platform sessions and app rights.
-	a.appStore = apps.NewStore(db, a.dashboards, appPorts, a.platformURL)
 	a.appAuth = apps.NewAuth(api.NewAppSessions(a.identity, a.settings), a.dashboards, time.Now)
 	a.appsMgr = apps.NewManager(a.appStore, a.appAuth, listenHost, apps.ProxyOptions{
 		IsHTTPS: api.RequestIsHTTPS,
@@ -656,6 +660,14 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return fmt.Errorf("app: app ports: %w", err)
 	}
 	defer a.appsMgr.Close()
+	// Availability checks of the apps feed the health problems.
+	checkCtx, stopChecks := context.WithCancel(context.Background())
+	var checkWG sync.WaitGroup
+	checkWG.Go(func() { a.appCheck.Run(checkCtx) })
+	defer func() {
+		stopChecks()
+		checkWG.Wait()
+	}()
 
 	srv := &http.Server{Handler: a.handler, ReadHeaderTimeout: 10 * time.Second}
 	for _, fn := range a.shutdownHooks {
