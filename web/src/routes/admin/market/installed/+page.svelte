@@ -13,6 +13,8 @@
     removePackage,
     rollbackPackage,
     sortInstalled,
+    needsAttention,
+    rollbackLabel,
     updatePackage,
     type InstalledPackage
   } from '$lib/market';
@@ -89,8 +91,8 @@
       label: t('market.installed.status'),
       sortable: true,
       value: (p: InstalledPackage) => stateText(p.state),
-      // Updates (and plugins that keep crashing) first, then by name.
-      sortValue: (p: InstalledPackage) => [p.update_available || p.crashing ? 0 : 1, name(p).toLocaleLowerCase($locale)]
+      // As sortInstalled: needing attention first (needsAttention), then by name.
+      sortValue: (p: InstalledPackage) => [needsAttention(p) ? 0 : 1, name(p).toLocaleLowerCase($locale)]
     }
   ];
 </script>
@@ -133,7 +135,7 @@
       {/if}
       {#if canRollback(p)}
         <button type="button" class:secondary={!p.crashing} disabled={runner.busy} onclick={() => run(p, () => rollbackPackage(p.type, p.id))}
-          >{t('market.actions.rollback', { version: p.previous_version })}</button
+          >{rollbackLabel(p)}</button
         >
       {/if}
       <button type="button" class="danger" disabled={runner.busy} onclick={() => (removing = p)}>{t('market.actions.remove')}</button>

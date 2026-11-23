@@ -208,7 +208,7 @@ export async function removePackage(type: PackageType, id: string, purge: boolea
   return (await request<{ job_id: string }>('DELETE', `${BASE}/installed/${enc(type)}/${enc(id)}?purge=${purge}`)).job_id;
 }
 
-export const getMarketJob = (id: string) => request<MarketJob>('GET', `${BASE}/jobs/${enc(id)}`);
+export const getMarketJob = (id: string, signal?: AbortSignal) => request<MarketJob>('GET', `${BASE}/jobs/${enc(id)}`, undefined, { signal });
 
 /**
  * Polls a market job every `intervalMs` until it is done (step done or
@@ -219,11 +219,26 @@ export const getMarketJob = (id: string) => request<MarketJob>('GET', `${BASE}/j
 export async function followMarketJob(id: string, onUpdate?: (j: MarketJob) => void, intervalMs = 1000, signal?: AbortSignal): Promise<MarketJob | null> {
   for (;;) {
     if (signal?.aborted) return null;
-    const j = await getMarketJob(id);
+    let j: MarketJob;
+    try {
+      j = await getMarketJob(id, signal); // aborting cancels the pending request
+    } catch (e) {
+      if (signal?.aborted) return null;
+      throw e;
+    }
     if (signal?.aborted) return null;
     onUpdate?.(j);
     if (j.done) return j;
-    await new Promise((r) => setTimeout(r, intervalMs));
+    // The pause ends early when the follow is aborted (page left).
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(done, intervalMs);
+      function done() {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', done);
+        resolve();
+      }
+      signal?.addEventListener('abort', done, { once: true });
+    });
   }
 }
 
@@ -271,12 +286,19 @@ export function sortPackages(list: MarketPackage[], sort: PackageSort, lang: str
   });
 }
 
-/** Installed packages: those with an update first, then by name (the core's order). */
+/**
+ * Whether an installed package needs attention: an update is available or
+ * a plugin keeps crashing after its update (rollback offered). These come
+ * first in the list (sortInstalled and the table's default sort).
+ */
+export const needsAttention = (p: Pick<InstalledPackage, 'update_available' | 'crashing'>) => p.update_available || p.crashing;
+
+/** Installed packages: those needing attention (needsAttention) first, then by name. */
 export function sortInstalled(list: InstalledPackage[], lang: string): InstalledPackage[] {
   const coll = new Intl.Collator(lang, { sensitivity: 'base', numeric: true });
   return [...list].sort(
     (a, b) =>
-      Number(b.update_available) - Number(a.update_available) ||
+      Number(needsAttention(b)) - Number(needsAttention(a)) ||
       coll.compare(packageName(a, lang), packageName(b, lang)) ||
       a.type.localeCompare(b.type) ||
       a.id.localeCompare(b.id)
@@ -357,6 +379,44 @@ export function insecureURL(url: string): boolean {
 
 /** Rollback exists for everything but templates, and only with a previous version. */
 export const canRollback = (p: { type: PackageType; previous_version: string }) => p.type !== 'template' && p.previous_version !== '';
+
+/** SemVer order (major.minor.patch, a pre-release before its release); unparsable parts compare as text. */
+export function compareSemver(a: string, b: string): number {
+  const parse = (v: string) => {
+    const [core, pre = ''] = v.replace(/^v/, '').split('+')[0].split(/-(.*)/s);
+    return { nums: core.split('.').map((n) => Number.parseInt(n, 10) || 0), pre };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  for (let i = 0; i < Math.max(x.nums.length, y.nums.length, 3); i++) {
+    const d = (x.nums[i] ?? 0) - (y.nums[i] ?? 0);
+    if (d !== 0) return Math.sign(d);
+  }
+  if (x.pre === y.pre) return 0;
+  if (!x.pre) return 1;
+  if (!y.pre) return -1;
+  const xs = x.pre.split('.');
+  const ys = y.pre.split('.');
+  for (let i = 0; i < Math.max(xs.length, ys.length); i++) {
+    if (xs[i] === undefined) return -1;
+    if (ys[i] === undefined) return 1;
+    const xn = /^\d+$/.test(xs[i]);
+    const yn = /^\d+$/.test(ys[i]);
+    const d = xn && yn ? Number(xs[i]) - Number(ys[i]) : xn ? -1 : yn ? 1 : xs[i].localeCompare(ys[i]);
+    if (d !== 0) return Math.sign(d);
+  }
+  return 0;
+}
+
+/**
+ * The label of the rollback button. After a rollback the core swaps the
+ * versions, so the "previous" one can be the newer: then it reads
+ * "Wieder auf <version>" instead of "Zurück auf <version>".
+ */
+export function rollbackLabel(p: { version: string; previous_version: string }): string {
+  const key = compareSemver(p.previous_version, p.version) > 0 ? 'market.actions.roll_forward' : 'market.actions.rollback';
+  return t(key, { version: p.previous_version });
+}
 
 /** Removing may also delete data for plugins (data, configuration) and apps (volumes). */
 export const hasData = (type: PackageType) => type === 'plugin' || type === 'app';
@@ -450,4 +510,4 @@ export function slotAssignment(slots: TemplateSlot[], assigned: Record<string, s
 }
 
 /** The address of the template export of a dashboard (a file download). */
-export const templateExportHref = (dashboardId: string) => `/api/v1/dashboards/${enc(dashboardId)}/template`;
+export const templateExportHref = (dashboardId: string) => `${API_BASE}/dashboards/${enc(dashboardId)}/template`;

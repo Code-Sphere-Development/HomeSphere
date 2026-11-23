@@ -4,6 +4,7 @@ import { locale } from './i18n';
 import type { Device } from './devices';
 import {
   canRollback,
+  compareSemver,
   confirmationItems,
   followMarketJob,
   insecureURL,
@@ -14,10 +15,12 @@ import {
   safeHttpUrl,
   safeMediaUrl,
   packageStatus,
+  rollbackLabel,
   slotAssignment,
   slotOptions,
   sortInstalled,
   sortPackages,
+  templateExportHref,
   type InstalledPackage,
   type MarketPackage,
   type TemplateSlot
@@ -95,9 +98,23 @@ const inst = (id: string, name: string, update = false): InstalledPackage => ({
   updated_at: ''
 });
 
-test('installed list puts updates first, then by name', () => {
-  const list = [inst('a', 'Anton'), inst('z', 'Zeta', true), inst('b', 'Berta'), inst('c', 'Cäsar', true)];
-  expect(ids(sortInstalled(list, 'de'))).toEqual(['c', 'z', 'a', 'b']);
+test('installed list puts updates and crashing plugins first, then by name', () => {
+  const crashing = { ...inst('d', 'Dora'), crashing: true };
+  const list = [inst('a', 'Anton'), inst('z', 'Zeta', true), inst('b', 'Berta'), crashing, inst('c', 'Cäsar', true)];
+  expect(ids(sortInstalled(list, 'de'))).toEqual(['c', 'd', 'z', 'a', 'b']);
+});
+
+test('SemVer order and the rollback label after a rollback (versions swapped)', () => {
+  expect(compareSemver('1.10.0', '1.9.3')).toBe(1);
+  expect(compareSemver('2.0.0-rc.1', '2.0.0')).toBe(-1);
+  expect(compareSemver('2.0.0-rc.2', '2.0.0-rc.10')).toBe(-1);
+  expect(compareSemver('v1.2.3', '1.2.3')).toBe(0);
+  expect(rollbackLabel({ version: '1.2.0', previous_version: '1.1.0' })).toBe('Zurück auf 1.1.0');
+  expect(rollbackLabel({ version: '1.1.0', previous_version: '1.2.0' })).toBe('Wieder auf 1.2.0');
+});
+
+test('the template export link uses the API base', () => {
+  expect(templateExportHref('d 1')).toBe('/api/v1/dashboards/d%201/template');
 });
 
 test('confirmation lists actions with levels (missing level: admin), pages and widgets by title', () => {
@@ -214,6 +231,23 @@ test('followMarketJob polls until done; an abort stops it', async () => {
   const ctl = new AbortController();
   ctl.abort();
   expect(await followMarketJob('j', undefined, 1, ctl.signal)).toBeNull();
+});
+
+test('followMarketJob: an abort cancels the pending request and the pause', async () => {
+  const signals: (AbortSignal | undefined)[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      signals.push(init?.signal ?? undefined);
+      return json({ id: 'j', step: 'download', done: false, error: '' });
+    })
+  );
+  const ctl = new AbortController();
+  const started = Date.now();
+  const p = followMarketJob('j', () => setTimeout(() => ctl.abort(), 0), 60_000, ctl.signal);
+  expect(await p).toBeNull(); // not after the minute-long pause
+  expect(Date.now() - started).toBeLessThan(5_000);
+  expect(signals[0]).toBe(ctl.signal);
 });
 
 test('marketError names the core reason for fetch problems only', () => {

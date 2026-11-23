@@ -91,7 +91,8 @@ export interface AdminArea {
 /**
  * Plugins of the radio and home networks: listed under "Netzwerk", not
  * under "Integrationen" — they have another standing even though they are
- * plugins. Entries without an installed plugin are not shown.
+ * plugins — in this order, then the radio hardware. Entries without an
+ * installed plugin are not shown.
  */
 export const NETWORK_PLUGINS = ['matter', 'zigbee', 'wifi', 'bluetooth'];
 

@@ -829,7 +829,7 @@
     "widgets": {
       "title": "Widget-Pakete",
       "warning_title": "Achtung",
-      "warning": "Fremde Widgets haben die Rechte des angemeldeten Benutzers – nur vertrauenswürdige installieren. Bis zur Abschottung (Teilprojekt 6) laufen sie im Ursprung des Kerns, wie Plugin-Seiten.",
+      "warning": "Fremde Widgets laufen abgeschottet in einem eigenen Rahmen (Sandbox) und erhalten nur die Daten, die ihnen zustehen. Trotzdem nur vertrauenswürdige installieren.",
       "list": "Installierte Pakete",
       "empty": "Noch keine Widget-Pakete installiert.",
       "name": "Titel",
@@ -2289,7 +2289,8 @@
       "update": "Aktualisieren",
       "update_to": "Auf {version} aktualisieren",
       "rollback": "Zurück auf {version}",
-      "remove": "Entfernen"
+      "remove": "Entfernen",
+      "roll_forward": "Wieder auf {version}"
     },
     "job": {
       "running": "{step} …",

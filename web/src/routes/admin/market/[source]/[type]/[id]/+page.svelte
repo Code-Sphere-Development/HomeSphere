@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { page } from '$app/state';
   import { ApiError, request } from '$lib/api';
   import { formatDate, locale, t } from '$lib/i18n';
@@ -19,6 +19,7 @@
     safeHttpUrl,
     safeMediaUrl,
     rollbackPackage,
+    rollbackLabel,
     updatePackage,
     type MarketPackage,
     type PackageRef,
@@ -52,16 +53,23 @@
 
   const params = $derived({ source: page.params.source ?? '', type: page.params.type ?? '', id: page.params.id ?? '' });
 
+  // A dependency link leads to another package on this same route: the
+  // page loads again for the new route, and a late answer for the previous
+  // package is dropped (seq).
+  let seq = 0;
   async function load() {
+    const mine = ++seq;
+    const at = params;
+    const stale = () => ctl.signal.aborted || mine !== seq;
     try {
-      const p = await getPackage(params.source, params.type, params.id);
-      if (ctl.signal.aborted) return;
+      const p = await getPackage(at.source, at.type, at.id);
+      if (stale()) return;
       pkg = p;
       notFound = false;
       error = '';
-      if (p.requires.length > 0) await loadDeps();
+      if (p.requires.length > 0) await loadDeps(stale);
     } catch (e) {
-      if (ctl.signal.aborted) return;
+      if (stale()) return;
       if (e instanceof ApiError && e.status === 404) notFound = true;
       else error = marketError(e);
     }
@@ -69,20 +77,32 @@
   }
 
   // Dependencies: in a source (installed or not), or present on the platform (bundled plugin, uploaded widget).
-  async function loadDeps() {
+  async function loadDeps(stale: () => boolean) {
     const [list, plugins, widgets] = await Promise.all([
       listPackages().catch(() => [] as MarketPackage[]),
       request<{ plugins: { id: string }[] }>('GET', '/admin/plugins').then((r) => r.plugins).catch(() => []),
       request<{ widgets: { id: string }[] }>('GET', '/admin/widgets').then((r) => r.widgets).catch(() => [])
     ]);
-    if (ctl.signal.aborted) return;
+    if (stale()) return;
     catalog = list;
     localIds = { plugin: new Set(plugins.map((p) => p.id)), widget: new Set(widgets.map((w) => w.id)) };
   }
 
+  // Each package (route) starts from scratch.
+  $effect(() => {
+    void params.source, params.type, params.id;
+    pkg = null;
+    catalog = [];
+    loaded = false;
+    notFound = false;
+    error = '';
+    notice = '';
+    confirming = false;
+    removing = false;
+    untrack(() => void load());
+  });
   let off: (() => void) | undefined;
   onMount(() => {
-    void load();
     off = onMarketChanged(() => {
       if (!runner.busy) void load();
     });
@@ -182,7 +202,7 @@
           <button type="button" disabled={runner.busy} onclick={update}>{t('market.actions.update_to', { version: pkg.update_version })}</button>
         {/if}
         {#if canRollback({ type: pkg.type, previous_version: installed.previous_version })}
-          <button type="button" class="secondary" disabled={runner.busy} onclick={rollback}>{t('market.actions.rollback', { version: installed.previous_version })}</button>
+          <button type="button" class="secondary" disabled={runner.busy} onclick={rollback}>{rollbackLabel(installed)}</button>
         {/if}
         <button type="button" class="danger" disabled={runner.busy} onclick={() => (removing = true)}>{t('market.actions.remove')}</button>
       {:else}

@@ -86,6 +86,9 @@ function pluginNodes(plugins: PluginUI[], lang: string, base: string): HubNode[]
 }
 
 const isNetwork = (p: PluginUI) => NETWORK_PLUGINS.includes(p.plugin_id);
+/** The network plugins in the order of NETWORK_PLUGINS (not in the order they were loaded). */
+const networkPlugins = (plugins: PluginUI[]) =>
+  plugins.filter(isNetwork).sort((a, b) => NETWORK_PLUGINS.indexOf(a.plugin_id) - NETWORK_PLUGINS.indexOf(b.plugin_id));
 
 /** The tree of the Verwaltung for the plugins the user may use; an area shows the sum of its pages' counters. */
 export function buildAdminTree(plugins: PluginUI[], lang: string, badges: AdminBadges = {}): HubNode {
@@ -104,7 +107,7 @@ export function buildAdminTree(plugins: PluginUI[], lang: string, badges: AdminB
     ...withBadge(count(pg))
   });
   for (const a of ADMIN_AREAS) {
-    const pages: HubNode[] = [...(a.plugins ? pluginNodes(plugins.filter(isNetwork), lang, `${ADMIN_ROOT}/${a.slug}`) : []), ...a.pages.map(pageNode)];
+    const pages: HubNode[] = [...(a.plugins ? pluginNodes(networkPlugins(plugins), lang, `${ADMIN_ROOT}/${a.slug}`) : []), ...a.pages.map(pageNode)];
     if (pages.length === 0) continue;
     const label = t(a.label);
     const description = t(a.description);
