@@ -95,6 +95,29 @@ describe.each([
   });
 });
 
+const TILES = ['blue', 'green', 'violet', 'cyan', 'orange', 'pink', 'red', 'indigo', 'slate', 'teal', 'amber'];
+
+describe.each([
+  ['light', light],
+  ['dark', dark]
+])('%s theme: icon tiles', (_, theme) => {
+  // A graphic (the white symbol on its tile) needs 3:1 (WCAG 1.4.11).
+  test.each(TILES)('white symbol on --color-tile-%s meets 3:1', (tone) => {
+    expect(contrast(theme['--color-tile-icon'], theme[`--color-tile-${tone}`])).toBeGreaterThanOrEqual(3);
+  });
+});
+
+test('every tile tone named in the Verwaltung and settings lists exists', async () => {
+  const { ADMIN_AREAS } = await import('$lib/admin/sections');
+  const { SETTINGS_SECTIONS } = await import('$lib/components/settings/sections');
+  const tones = [...ADMIN_AREAS.flatMap((a) => [a.tone, ...a.pages.map((p) => p.tone)]), ...SETTINGS_SECTIONS.map((s) => s.tone)].filter(Boolean) as string[];
+  expect(tones.length).toBeGreaterThan(10);
+  for (const tone of tones) {
+    expect(light[tone], `${tone} (light)`).toBeTruthy();
+    expect(dark[tone], `${tone} (dark)`).toBeTruthy();
+  }
+});
+
 test('"auto" in a dark system uses exactly the dark colours', () => {
   expect(darkAuto).toEqual(dark);
   expect(Object.keys(dark).length).toBeGreaterThan(10);

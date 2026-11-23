@@ -1,4 +1,4 @@
-import { ADMIN_AREAS, NETWORK_PLUGINS, type AdminPage } from './admin/sections';
+import { ADMIN_AREAS, NETWORK_PLUGINS, type AdminPage, type TileTone } from './admin/sections';
 import { t } from './i18n';
 import { appIcons, namedIcon } from './icons';
 import { localized, type PluginUI } from './plugins';
@@ -29,6 +29,14 @@ export interface HubNode {
   related?: string[];
   /** A count shown with the entry (e.g. available updates) in words; absent: none. */
   badge?: string;
+  /** The colour token of its icon tile (white symbol); absent: the plain accent tile. */
+  tone?: TileTone;
+}
+
+/** Gives every node below (and the node itself) `tone` unless it has its own. */
+function withTone(n: HubNode, tone: TileTone): HubNode {
+  const own = n.tone ?? tone;
+  return { ...n, tone: own, ...(n.children ? { children: n.children.map((c) => withTone(c, own)) } : {}) };
 }
 
 /** The counters the entries can show (AdminPage.badge). */
@@ -90,6 +98,7 @@ export function buildAdminTree(plugins: PluginUI[], lang: string, badges: AdminB
     label: t(pg.label),
     description: t(pg.description),
     icon: pg.icon,
+    ...(pg.tone ? { tone: pg.tone } : {}),
     ...(pg.plugins ? { children: pluginNodes(plugins.filter((p) => !isNetwork(p)), lang, pg.href) } : {}),
     ...(pg.related ? { related: pg.related } : {}),
     ...withBadge(count(pg))
@@ -100,11 +109,13 @@ export function buildAdminTree(plugins: PluginUI[], lang: string, badges: AdminB
     const label = t(a.label);
     const description = t(a.description);
     const badge = withBadge(a.pages.reduce((n, pg) => n + count(pg), 0));
+    let node: HubNode;
     if (a.defaultTab) {
-      children.push({ id: a.id, href: a.defaultTab, label, description, icon: a.icon, children: pages, tabs: true, ...badge });
+      node = { id: a.id, href: a.defaultTab, label, description, icon: a.icon, children: pages, tabs: true, ...badge };
     } else if (a.slug && (pages.length > 1 || a.plugins)) {
-      children.push({ id: a.id, href: `${ADMIN_ROOT}/${a.slug}`, label, description, icon: a.icon, children: pages, ...badge });
-    } else children.push({ ...pages[0], id: a.id, label, description, icon: a.icon, ...badge });
+      node = { id: a.id, href: `${ADMIN_ROOT}/${a.slug}`, label, description, icon: a.icon, children: pages, ...badge };
+    } else node = { ...pages[0], id: a.id, label, description, icon: a.icon, ...badge };
+    children.push(withTone({ ...node, tone: a.tone }, a.tone));
   }
   return { id: 'admin', href: ADMIN_ROOT, label: t('nav.admin'), description: '', icon: appIcons.admin, children };
 }

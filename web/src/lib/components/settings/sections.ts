@@ -1,15 +1,16 @@
 import { mdiAccountCircleOutline, mdiBellOutline, mdiCompassOutline, mdiMonitorCellphone, mdiShieldLockOutline } from '@mdi/js';
 import type { HubNode } from '$lib/admin-nav';
+import type { TileTone } from '$lib/admin/sections';
 import { t } from '$lib/i18n';
 
 /** The pages of the settings (/settings/<id>), in this order. */
-export const SETTINGS_SECTIONS = [
-  { id: 'profil', key: 'profile', icon: mdiAccountCircleOutline },
-  { id: 'navigation', key: 'navigation', icon: mdiCompassOutline },
-  { id: 'mitteilungen', key: 'notify', icon: mdiBellOutline },
-  { id: 'endgeraete', key: 'clients', icon: mdiMonitorCellphone },
-  { id: 'sicherheit', key: 'security', icon: mdiShieldLockOutline }
-] as const;
+export const SETTINGS_SECTIONS: { id: string; key: string; icon: string; tone: TileTone }[] = [
+  { id: 'profil', key: 'profile', icon: mdiAccountCircleOutline, tone: '--color-tile-indigo' },
+  { id: 'navigation', key: 'navigation', icon: mdiCompassOutline, tone: '--color-tile-teal' },
+  { id: 'mitteilungen', key: 'notify', icon: mdiBellOutline, tone: '--color-tile-red' },
+  { id: 'endgeraete', key: 'clients', icon: mdiMonitorCellphone, tone: '--color-tile-amber' },
+  { id: 'sicherheit', key: 'security', icon: mdiShieldLockOutline, tone: '--color-tile-green' }
+];
 
 /** The settings as a list (/settings) of their pages (/settings/<id>, each with a back link to the list). */
 export function settingsRoot(): HubNode {
@@ -24,7 +25,8 @@ export function settingsRoot(): HubNode {
       href: `/settings/${s.id}`,
       label: t(`hub.items.${s.key}`),
       description: t(`hub.desc.${s.key}`),
-      icon: s.icon
+      icon: s.icon,
+      tone: s.tone
     }))
   };
 }
