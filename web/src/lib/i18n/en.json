@@ -565,7 +565,8 @@
     "telegram_token_save": "Save token",
     "telegram_token_remove": "Remove token",
     "telegram_token_invalid": "Telegram rejected the token. Polling stopped; set a valid token.",
-    "telegram_expired": "The code has expired. Request a new one."
+    "telegram_expired": "The code has expired. Request a new one.",
+    "quiet_title": "Quiet hours"
   },
   "admin": {
     "table": {

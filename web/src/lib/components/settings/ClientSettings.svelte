@@ -199,7 +199,7 @@
                 </div>
               </fieldset>
               {#if others(c).length > 0}
-                <div class="inline">
+                <div class="inline copy">
                   <label class="field">
                     <span>{t('settings.client_copy_to')}</span>
                     <select bind:value={copyTarget[c.id]}>
@@ -278,10 +278,19 @@
   summary .meta {
     margin-inline-start: auto;
   }
+  /* Details in columns on wide screens; long texts and the kiosk part span the row. */
   .body {
     display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+    align-items: end;
     gap: var(--space-3);
     padding: var(--space-1) var(--space-1) var(--space-4);
+  }
+  .body > .ua,
+  .body > .kiosk,
+  .body > .actions,
+  .body > .copy {
+    grid-column: 1 / -1;
   }
   .ua {
     margin: 0;
@@ -302,14 +311,18 @@
   }
   .kiosk {
     display: grid;
-    gap: var(--space-2);
+    grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+    align-items: end;
+    gap: var(--space-2) var(--space-3);
     border: 1px solid var(--color-border-subtle);
     border-radius: var(--radius-m);
     padding: var(--space-2) var(--space-3) var(--space-3);
     margin: 0;
   }
-  .kiosk .meta {
+  .kiosk .meta,
+  .kiosk .inline {
     margin: 0;
+    grid-column: 1 / -1;
   }
   .inline .field {
     flex: 1 1 12rem;

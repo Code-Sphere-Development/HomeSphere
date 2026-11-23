@@ -10,4 +10,4 @@
   <h1 class="page-title">{t('hub.items.profile')}</h1>
   <div class="actions"><button class="secondary" onclick={logout}>{t('common.logout')}</button></div>
 </div>
-<div class="settings-page"><ProfileSettings /></div>
+<div class="settings-page"><section class="wide"><ProfileSettings /></section></div>

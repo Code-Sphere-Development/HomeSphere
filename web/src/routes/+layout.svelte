@@ -428,15 +428,35 @@
   :global(.page-head > .actions) {
     margin-inline-start: auto;
   }
-  /* A settings page: its forms one below the other, parts divided by a hairline. */
+  /*
+   * A settings page uses the width: its sections are cards side by side on
+   * wide screens (at least ~360 px each), one below the other on narrow
+   * ones; .wide spans the whole row (lists such as the clients).
+   */
   :global(.settings-page) {
     display: grid;
-    gap: var(--space-5);
-    max-width: 44rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(22.5rem, 100%), 1fr));
+    align-items: start;
+    gap: var(--space-4);
+    max-width: 87.5rem;
   }
-  :global(.settings-page > * + *) {
-    padding-top: var(--space-5);
-    border-top: 1px solid var(--color-border);
+  :global(.settings-page > *) {
+    min-width: 0;
+    margin: 0;
+    padding: var(--space-4) var(--space-5);
+    border-radius: var(--radius-l);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-1);
+  }
+  :global(.settings-page > .wide) {
+    grid-column: 1 / -1;
+  }
+  /* Fields of a form side by side where there is room (2 or 3 columns). */
+  :global(.field-grid) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+    align-items: end;
+    gap: var(--space-3);
   }
   :global(.settings-page h2, .settings-page h3) {
     margin: 0 0 var(--space-3);
