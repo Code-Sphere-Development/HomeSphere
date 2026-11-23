@@ -15,40 +15,70 @@
   role="switch"
   class="switch"
   class:on
+  class:unknown={on === undefined}
   aria-checked={on === true}
   aria-label={label}
   {disabled}
   onclick={() => onchange(!on)}
 >
-  <span class="knob" aria-hidden="true"></span>
+  <span class="track" aria-hidden="true"><span class="knob"></span></span>
   <span class="text">{on === undefined ? t('state.unknown') : on ? t('state.on') : t('state.off')}</span>
 </button>
 
 <style>
+  /* A switch: the knob's side and the fill say it, the word says it too. */
   .switch {
     display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.35rem 0.75rem 0.35rem 0.35rem;
-    border-radius: 2rem;
-    background: var(--color-bg);
+    gap: var(--space-2);
+    min-height: 2.75rem;
+    padding: 0 var(--space-1);
+    margin-inline-start: calc(-1 * var(--space-1));
+    border-radius: var(--radius-m);
+    background: none;
     color: var(--color-text);
-    border: 1px solid var(--color-border);
-    min-height: 2.5rem;
+    font-weight: 600;
+  }
+  .switch:hover:not(:disabled) {
+    filter: none;
+  }
+  .track {
+    position: relative;
+    flex: none;
+    width: 2.75rem;
+    height: 1.625rem;
+    border-radius: 1rem;
+    background: color-mix(in srgb, var(--color-text) 22%, var(--color-surface-raised));
+    transition: background-color 0.15s;
   }
   .knob {
-    width: 1.6rem;
-    height: 1.6rem;
+    position: absolute;
+    top: 0.1875rem;
+    left: 0.1875rem;
+    width: 1.25rem;
+    height: 1.25rem;
     border-radius: 50%;
-    background: var(--color-text-muted);
+    background: var(--color-surface-raised);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
     transition: transform 0.15s;
   }
-  .on {
+  .on .track {
     background: var(--color-accent);
-    color: var(--color-accent-text);
-    border-color: var(--color-accent);
   }
   .on .knob {
-    background: var(--color-accent-text);
+    transform: translateX(1.125rem);
+  }
+  /* Unknown: the knob in the middle, the track dashed. */
+  .unknown .track {
+    background: transparent;
+    outline: 1px dashed var(--color-text-muted);
+    outline-offset: -1px;
+  }
+  .unknown .knob {
+    transform: translateX(0.5625rem);
+    background: var(--color-text-muted);
+  }
+  .switch:not(.on) .text {
+    color: var(--color-text-muted);
   }
 </style>
