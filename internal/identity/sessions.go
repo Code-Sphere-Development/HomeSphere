@@ -21,6 +21,10 @@ const (
 	SettingSessionLifetime = "session_lifetime"
 	// SettingPasswordMinLength is the minimum password length in characters.
 	SettingPasswordMinLength = "password_min_length"
+	// SettingRequireAdmin2FA forces administrators to set up two-factor
+	// authentication before using the app. It does not affect roles with
+	// require_2fa, nor the second factor of users who already enrolled.
+	SettingRequireAdmin2FA = "security.require_admin_2fa"
 )
 
 // Defaults of the identity settings.
@@ -33,6 +37,10 @@ const (
 func RegisterSettings(s *settings.Service) {
 	s.Register(SettingSessionLifetime, DefaultSessionLifetime, settings.MinDuration(time.Hour))
 	s.Register(SettingPasswordMinLength, DefaultPasswordMinLength, settings.MinInt(8))
+	// Off by default: the owner enables the enforcement for admins once the
+	// platform is reachable from outside; until then it only gets in the way
+	// of signing in.
+	s.Register(SettingRequireAdmin2FA, false)
 	s.Register(SettingLockoutThreshold, DefaultLockoutThreshold, settings.Positive)
 	s.Register(SettingLockoutWindow, DefaultLockoutWindow, settings.MinDuration(time.Minute))
 	s.Register(SettingLockoutDuration, DefaultLockoutDuration, settings.MinDuration(time.Minute))

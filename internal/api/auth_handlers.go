@@ -323,8 +323,14 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.record(ctx, securityEntry(userAuditActor(u), "auth.setup", "user", u.ID, u.DisplayName,
 		map[string]any{"ip": ClientIP(ctx), "client_id": client.ID}, audit.ResultOK))
-	// The first administrator must set up two-factor authentication next.
-	writeJSON(w, http.StatusCreated, viewSession(u, identity.MFAStatus{Required: true}, false))
+	// With security.require_admin_2fa on, the first administrator must set
+	// up two-factor authentication next.
+	mfa, err := s.deps.Identity.MFAStatus(ctx, u.ID)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, viewSession(u, mfa, false))
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {

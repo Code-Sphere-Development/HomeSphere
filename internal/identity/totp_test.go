@@ -13,6 +13,7 @@ import (
 	"github.com/pquerna/otp/totp"
 
 	"smarthome/internal/secrets"
+	"smarthome/internal/settings"
 )
 
 // newSecSvc is a service with a secret box and a fake clock.
@@ -161,8 +162,20 @@ func TestTOTPRequiredByAdminOrRole(t *testing.T) {
 	ctx := context.Background()
 	admin := mustUser(t, s, NewUser{Username: "admin", IsAdmin: true})
 	anna := mustUser(t, s, NewUser{Username: "anna"})
+	st := settings.New(s.db)
+	RegisterSettings(st)
+	s.UseSettings(st)
+	if st, _ := s.MFAStatus(ctx, admin.ID); st.Required {
+		t.Fatal("admin requires 2FA although security.require_admin_2fa is off")
+	}
+	if err := st.Set(ctx, SettingRequireAdmin2FA, true); err != nil {
+		t.Fatal(err)
+	}
 	if st, _ := s.MFAStatus(ctx, admin.ID); !st.Required {
 		t.Fatal("admin does not require 2FA")
+	}
+	if err := st.Set(ctx, SettingRequireAdmin2FA, false); err != nil {
+		t.Fatal(err)
 	}
 	r, err := s.CreateRole(ctx, "Sicherheit", true)
 	if err != nil {

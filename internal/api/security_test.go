@@ -97,6 +97,7 @@ func (e *env) failures(userID string) int {
 func TestAdminMustEnrollTOTP(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
+	e.requireAdmin2FA(true)
 	e.user("admin", pw, true)
 	b := e.browser()
 	r := b.login("admin", pw)
@@ -129,6 +130,62 @@ func TestAdminMustEnrollTOTP(t *testing.T) {
 	}
 	if !e.hasAudit("user.totp_enroll", "ok") {
 		t.Fatal("enrollment not audited")
+	}
+}
+
+// requireAdmin2FA switches security.require_admin_2fa (off by default).
+func (e *env) requireAdmin2FA(on bool) {
+	e.t.Helper()
+	if err := e.settings.Set(context.Background(), identity.SettingRequireAdmin2FA, on); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// TestAdminWithoutTOTPAllowedByDefault: with the setting off (default) an
+// admin is not forced to enroll; roles with require_2fa still force it, and
+// an enrolled user still has to pass the second factor at login.
+func TestAdminWithoutTOTPAllowedByDefault(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.user("admin", pw, true)
+	b := e.browser()
+	r := b.login("admin", pw)
+	if r.body["totp_enrollment_required"] != false || r.body["mfa_pending"] != false {
+		t.Fatalf("login body: %s", r.raw)
+	}
+	if r := b.do("GET", "/api/v1/admin/tokens", nil); r.status != 200 {
+		t.Fatalf("admin area without 2FA: %d %s", r.status, r.raw)
+	}
+
+	// Switching it on forces enrollment of the existing session at once.
+	e.requireAdmin2FA(true)
+	if r := b.do("GET", "/api/v1/admin/tokens", nil); r.status != http.StatusForbidden || r.errCode() != "totp_enrollment_required" {
+		t.Fatalf("setting on: %d %s", r.status, r.raw)
+	}
+	e.requireAdmin2FA(false)
+
+	// A role with require_2fa forces enrollment although the setting is off.
+	anna := e.user("anna", pw, false)
+	role, err := e.ids.CreateRole(context.Background(), "Sicherheit", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ids.SetUserRoles(context.Background(), anna.ID, []string{role.ID}); err != nil {
+		t.Fatal(err)
+	}
+	ab := e.browser()
+	if r := ab.login("anna", pw); r.body["totp_enrollment_required"] != true {
+		t.Fatalf("role login body: %s", r.raw)
+	}
+	if r := ab.do("GET", "/api/v1/devices", nil); r.status != http.StatusForbidden || r.errCode() != "totp_enrollment_required" {
+		t.Fatalf("role member: %d %s", r.status, r.raw)
+	}
+
+	// An enrolled admin still needs TOTP at login.
+	root := e.user("root", pw, true)
+	e.enrollDirect(root.ID, time.Now())
+	if r := e.browser().login("root", pw); r.body["mfa_pending"] != true {
+		t.Fatalf("enrolled admin login: %s", r.raw)
 	}
 }
 

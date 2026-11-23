@@ -57,26 +57,35 @@ type TOTPEnrollment struct {
 }
 
 // MFAStatus describes a user's two-factor state: Enrolled once a TOTP
-// secret is confirmed; Required for administrators and members of a role
-// with require_2fa.
+// secret is confirmed; Required for members of a role with require_2fa and,
+// if SettingRequireAdmin2FA is on, for administrators.
 type MFAStatus struct {
 	Enrolled, Required bool
 }
 
 // MFAStatus returns the user's two-factor state.
 func (s *Service) MFAStatus(ctx context.Context, userID string) (MFAStatus, error) {
-	var enrolled, required int
-	err := s.db.QueryRowContext(ctx, `SELECT u.totp_secret <> '', u.is_admin <> 0 OR EXISTS (
+	var enrolled, required, admin int
+	err := s.db.QueryRowContext(ctx, `SELECT u.totp_secret <> '', u.is_admin <> 0, EXISTS (
 			SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
 			WHERE ur.user_id = u.id AND r.require_2fa <> 0)
-		FROM users u WHERE u.id = ?`, userID).Scan(&enrolled, &required)
+		FROM users u WHERE u.id = ?`, userID).Scan(&enrolled, &admin, &required)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MFAStatus{}, ErrNotFound
 	}
 	if err != nil {
 		return MFAStatus{}, err
 	}
-	return MFAStatus{Enrolled: enrolled != 0, Required: required != 0}, nil
+	return MFAStatus{Enrolled: enrolled != 0, Required: required != 0 || (admin != 0 && s.adminMFARequired(ctx))}, nil
+}
+
+// adminMFARequired reads SettingRequireAdmin2FA (off without settings).
+func (s *Service) adminMFARequired(ctx context.Context) bool {
+	if s.settings == nil {
+		return false
+	}
+	on, err := s.settings.GetBool(ctx, SettingRequireAdmin2FA)
+	return err == nil && on
 }
 
 // AdminsWithoutMFA returns the active administrators (people, not

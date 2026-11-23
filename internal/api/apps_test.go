@@ -297,6 +297,7 @@ func TestAppSessions(t *testing.T) {
 		t.Fatal("MFA-pending session accepted")
 	}
 	// ... or two-factor authentication still to be set up (admins).
+	e.requireAdmin2FA(true)
 	e.user("root", pw, true)
 	enroll := cookie(e.browser().login("root", pw), sessionCookie).Value
 	if _, ok := checker.Subject(ctx, enroll); ok {
