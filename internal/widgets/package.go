@@ -286,3 +286,13 @@ func servable(name string) (contentType string, ok bool) {
 	}
 	return "", false
 }
+
+// CheckPackage runs the checks of Install on a zip without installing it
+// (publisher tooling) and returns the package's ID and version.
+func CheckPackage(data []byte) (id, version string, err error) {
+	_, m, err := readPackage(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return "", "", err
+	}
+	return m.ID, m.Version, nil
+}
