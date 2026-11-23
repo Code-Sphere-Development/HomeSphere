@@ -1,0 +1,79 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { locale } from '$lib/i18n';
+import Page from './+page.svelte';
+
+vi.mock('$app/state', () => ({ page: { url: new URL('http://x/admin/devices') } }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const cap = (id: string, display_type: string, availability: string) => ({ id, type: display_type, display_type, name: id, availability });
+const dev = (id: string, name: string, area_id: string | null, plugin: string, caps: ReturnType<typeof cap>[], availability: string) => ({
+  id,
+  name,
+  area_id,
+  manufacturer: '',
+  model: '',
+  category: '',
+  is_group: false,
+  capabilities: caps,
+  sources: [{ plugin_id: plugin, external_id: id, identifiers: [] }],
+  availability
+});
+
+beforeEach(() => {
+  locale.set('de');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url === '/api/v1/admin/devices')
+        return json({
+          devices: [
+            dev('d1', 'Stehlampe', 'k', 'hue', [cap('c1', 'light', 'available')], 'available'),
+            dev('d2', 'Abstellkammer-Sensor', null, 'zigbee', [cap('c2', 'temperature', 'unavailable')], 'unavailable'),
+            dev('d3', 'Markise', 'k', 'zigbee', [cap('c3', 'cover', 'available'), cap('c4', 'switch', 'unknown')], 'partial')
+          ]
+        });
+      if (url === '/api/v1/admin/areas') return json({ areas: [{ id: 'k', name: 'Küche', position: 0, floor_id: 'eg' }], floors: [{ id: 'eg', name: 'EG', level: 0, icon: '' }] });
+      if (url === '/api/v1/admin/merge-suggestions') return json({ suggestions: [] });
+      if (url === '/api/v1/admin/plugins') return json({ plugins: [{ id: 'hue', name: { de: 'Philips Hue' } }, { id: 'zigbee', name: { de: 'Zigbee' } }] });
+      return json({}, 404);
+    })
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const names = () => screen.getAllByRole('row').slice(1).map((r) => r.querySelector('td')!.textContent!.trim());
+
+test('devices first: name A–Z, properties, room with floor last; each name links to the device page', async () => {
+  render(Page);
+  await waitFor(() => expect(names()).toEqual(['Abstellkammer-Sensor', 'Markise', 'Stehlampe']));
+  const heads = screen.getAllByRole('columnheader').map((h) => h.textContent!.replace(/[▲▼]/g, '').trim());
+  expect(heads.slice(0, 6)).toEqual(['Gerät', 'Darstellungsart', 'Fähigkeiten', 'Integration', 'Verfügbarkeit', 'Raum']);
+  expect(screen.getByRole('link', { name: 'Stehlampe' }).getAttribute('href')).toBe('/admin/devices/d1');
+  expect(screen.getAllByText('Küche (EG)')).toHaveLength(2);
+  expect(screen.getByText('Nicht erreichbar')).toBeTruthy();
+  expect(screen.getByText('Philips Hue')).toBeTruthy();
+});
+
+test('filters hide behind "Filter"; active ones count, show as chips and reset', async () => {
+  render(Page);
+  await waitFor(() => expect(names()).toHaveLength(3));
+  expect(screen.queryByLabelText('Integration')).toBeNull();
+  const toggle = screen.getByRole('button', { name: 'Filter' });
+  await fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  // happy-dom lacks :checked on options, which Svelte's select binding reads.
+  const sel = screen.getByLabelText('Integration') as HTMLSelectElement;
+  const orig = sel.querySelector.bind(sel);
+  sel.querySelector = ((q: string) => (q === ':checked' ? [...sel.options].find((o) => o.value === 'zigbee') : orig(q))) as typeof sel.querySelector;
+  await fireEvent.change(sel, { target: { value: 'zigbee' } });
+  await fireEvent.click(screen.getByLabelText('Nur Probleme'));
+  await waitFor(() => expect(names()).toEqual(['Abstellkammer-Sensor', 'Markise']));
+  expect(screen.getByRole('button', { name: 'Filter (2)' })).toBeTruthy();
+  await fireEvent.click(screen.getByRole('button', { name: 'Filter „Nur Probleme“ entfernen' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Filter (1)' })).toBeTruthy());
+  await fireEvent.click(screen.getByRole('button', { name: 'Filter zurücksetzen' }));
+  await waitFor(() => expect(names()).toHaveLength(3));
+});

@@ -99,13 +99,14 @@ test('back link target: the list a page or list belongs to, from the same tree',
   const parent = (p: string) => parentOf(root, p)?.href ?? null;
   expect(parent('/admin/users')).toBe('/admin/benutzer');
   expect(parent('/admin/benutzer')).toBe('/admin');
-  // The tabs lead back to the Verwaltung; merging and the device list to the Geräte tab.
+  // The tabs lead back to the Verwaltung; merging to the Geräte tab; the
+  // device list with controls (/devices) is outside the Verwaltung.
   expect(parent('/admin/devices')).toBe('/admin');
   expect(parent('/admin/groups')).toBe('/admin');
   expect(parent('/admin/geraete-dienste/integrationen')).toBe('/admin');
   expect(parent('/admin/merge')).toBe('/admin/devices');
-  expect(parent('/devices')).toBe('/admin/devices');
-  expect(parentOf(root, '/devices')!.label).toBe('Geräte');
+  expect(parentOf(root, '/devices')).toBeNull();
+  expect(parent('/admin/areas/floors')).toBe('/admin/areas');
   expect(parent('/admin/areas')).toBe('/admin'); // a single-page area sits in the root list
   expect(parent('/p/simulator/control')).toBe('/admin/geraete-dienste/integrationen');
   expect(parent('/p/zigbee/pair')).toBe('/admin/netzwerk/zigbee');

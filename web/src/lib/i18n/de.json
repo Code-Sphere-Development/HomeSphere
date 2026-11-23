@@ -696,9 +696,7 @@
       "category": "Kategorie",
       "capabilities": "Fähigkeiten",
       "capability": "Fähigkeit",
-      "hint": "Hinweis",
       "has_suggestion": "Zusammenführungsvorschlag",
-      "filter_unassigned": "Nur Geräte ohne Raum",
       "filter_suggestion": "Nur mit Zusammenführungsvorschlag",
       "confirm_delete": "Das Gerät „{name}“ wird samt Verlauf und Freigaben gelöscht.",
       "display_as": "Darstellen als",
@@ -727,7 +725,17 @@
       "manage_in_zigbee": "In Zigbee verwalten",
       "confirm_merge": "„{from}“ wird in „{into}“ aufgenommen und verschwindet. Das kann nicht rückgängig gemacht werden.",
       "merge_action": "Geräte zusammenführen",
-      "all_action": "Alle Geräte ansehen"
+      "integration": "Integration",
+      "type": "Darstellungsart",
+      "availability_title": "Verfügbarkeit",
+      "availability": {
+        "available": "Erreichbar",
+        "unavailable": "Nicht erreichbar",
+        "partial": "Teilweise erreichbar",
+        "unknown": "Unbekannt"
+      },
+      "filter_problems": "Nur Probleme",
+      "all": "Alle"
     },
     "merge": {
       "title": "Zusammenführen",
@@ -891,7 +899,6 @@
       "from": "Von",
       "to": "Bis",
       "security_only": "Nur Sicherheitsereignisse",
-      "apply": "Filtern",
       "actions": {
         "area": {
           "create": "Raum angelegt",
@@ -1406,6 +1413,13 @@
       "intro": "Räume lassen sich einer Etage zuordnen; überall, wo Räume aufgelistet werden, stehen sie dann nach Etage gruppiert.",
       "confirm_delete": "Die Etage „{name}“ wird gelöscht. Ihre Räume bleiben erhalten und stehen dann unter „Ohne Etage“.",
       "empty": "Noch keine Etagen."
+    },
+    "filter": {
+      "button": "Filter",
+      "button_count": "Filter ({count})",
+      "active": "Aktive Filter:",
+      "remove": "Filter „{name}“ entfernen",
+      "reset": "Filter zurücksetzen"
     }
   },
   "hardware": {

@@ -27,9 +27,10 @@ test('navigation: visible dashboards with nav icon, then Verwaltung (admins only
   expect(flatEntries(buildNav(nav, true)).map((e) => e.href)).toEqual(['/d/a', '/d/c', '/admin', '/settings']);
 });
 
-test('"Verwaltung" is current on its whole hub: admin pages, device list, plugin pages', () => {
+test('"Verwaltung" is current on its whole hub: admin pages and plugin pages, not the device list', () => {
   const admin = buildNav(null, true).tail[0];
-  for (const p of ['/admin', '/admin/users', '/devices', '/p/zigbee/overview']) expect(entryActive(admin, p), p).toBe(true);
+  for (const p of ['/admin', '/admin/users', '/p/zigbee/overview']) expect(entryActive(admin, p), p).toBe(true);
+  expect(entryActive(admin, '/devices')).toBe(false);
   expect(entryActive(admin, '/settings')).toBe(false);
   const settings = buildNav(null, true).tail[1];
   expect(entryActive(settings, '/settings')).toBe(true);

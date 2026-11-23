@@ -71,6 +71,9 @@ type adminCapabilityView struct {
 	StaleAfterSeconds *int64          `json:"stale_after_seconds"`
 	Attributes        json.RawMessage `json:"attributes"`
 	Position          int             `json:"position"`
+	// Availability (available | unavailable | unknown) for the device
+	// list; groups derive theirs from members and report "unknown" here.
+	Availability string `json:"availability"`
 }
 
 func viewAdminCapability(c devices.Capability, category string) adminCapabilityView {
@@ -78,7 +81,7 @@ func viewAdminCapability(c devices.Capability, category string) adminCapabilityV
 		DisplayOverride: c.DisplayOverride, DisplayType: string(devices.EffectiveDisplayType(c, category)),
 		SecurityRelevant: c.SecurityRelevant, ConfirmsState: c.ConfirmsState, RequirePIN: c.RequirePIN,
 		ExpectedOffline: c.ExpectedOffline, OfflineWindows: c.OfflineWindows, Attributes: attributesOrEmpty(c.Attributes),
-		Position: c.Position}
+		Position: c.Position, Availability: string(devices.AvailUnknown)}
 	if len(v.OfflineWindows) == 0 {
 		v.OfflineWindows = json.RawMessage(`[]`)
 	}
@@ -101,6 +104,45 @@ type adminDeviceView struct {
 	CreatedAt      time.Time             `json:"created_at"`
 	Capabilities   []adminCapabilityView `json:"capabilities"`
 	Sources        []adminSourceView     `json:"sources"`
+	// Availability sums up the capabilities: available or unavailable if
+	// all are, partial if they differ, unknown without a known state.
+	Availability string `json:"availability"`
+}
+
+// withAvailability fills in the availability of v's capabilities from avail
+// (capability ID → availability) and sums it up for the device.
+func (v *adminDeviceView) withAvailability(avail map[string]devices.Availability) {
+	seen := map[string]bool{}
+	for i := range v.Capabilities {
+		c := &v.Capabilities[i]
+		if a, ok := avail[c.ID]; ok {
+			c.Availability = string(a)
+		}
+		seen[c.Availability] = true
+	}
+	switch {
+	case len(seen) == 1 && !seen[string(devices.AvailUnknown)]:
+		for a := range seen {
+			v.Availability = a
+		}
+	case seen[string(devices.AvailAvailable)] || seen[string(devices.AvailUnavailable)]:
+		v.Availability = "partial"
+	default:
+		v.Availability = string(devices.AvailUnknown)
+	}
+}
+
+// capAvailability maps every non-group capability to its availability.
+func (s *server) capAvailability(r *http.Request) (map[string]devices.Availability, error) {
+	snap, err := s.deps.Devices.HealthSnapshot(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]devices.Availability, len(snap))
+	for _, h := range snap {
+		out[h.CapabilityID] = h.Availability
+	}
+	return out, nil
 }
 
 // adminSourceView is a plugin device behind a core device; plugin pages use
@@ -131,7 +173,8 @@ func viewAdminSources(list []devices.DeviceSource) []adminSourceView {
 func viewAdminDevice(d devices.DeviceDetail) adminDeviceView {
 	v := adminDeviceView{ID: d.ID, Name: d.Name, AreaID: optString(d.AreaID), Manufacturer: d.Manufacturer, Model: d.Model,
 		Category: d.Category, IsGroup: d.IsGroup, AreaFromImport: d.AreaFromImport, CreatedAt: d.CreatedAt,
-		Capabilities: make([]adminCapabilityView, 0, len(d.Capabilities)), Sources: []adminSourceView{}}
+		Capabilities: make([]adminCapabilityView, 0, len(d.Capabilities)), Sources: []adminSourceView{},
+		Availability: string(devices.AvailUnknown)}
 	for _, c := range d.Capabilities {
 		v.Capabilities = append(v.Capabilities, viewAdminCapability(c, d.Category))
 	}
@@ -379,6 +422,11 @@ func (s *server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	avail, err := s.capAvailability(r)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	unassigned := r.URL.Query().Get("unassigned_only") == "true"
 	out := struct {
 		Devices []adminDeviceView `json:"devices"`
@@ -389,6 +437,7 @@ func (s *server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 		}
 		v := viewAdminDevice(d)
 		v.Sources = viewAdminSources(sources[d.ID])
+		v.withAvailability(avail)
 		out.Devices = append(out.Devices, v)
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -407,6 +456,12 @@ func (s *server) writeAdminDevice(w http.ResponseWriter, r *http.Request, status
 		return
 	}
 	v.Sources = viewAdminSources(sources[d.ID])
+	avail, err := s.capAvailability(r)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	v.withAvailability(avail)
 	writeJSON(w, status, v)
 }
 

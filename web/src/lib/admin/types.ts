@@ -78,6 +78,8 @@ export interface AdminCapability {
   offline_windows: OfflineWindow[];
   stale_after_seconds: number | null;
   position: number;
+  /** available | unavailable | unknown (groups: unknown). */
+  availability: string;
 }
 
 export interface AdminDevice {
@@ -93,6 +95,8 @@ export interface AdminDevice {
   capabilities: AdminCapability[];
   /** The plugin devices behind this device, with their identifiers. */
   sources: { plugin_id: string; external_id: string; identifiers: { kind: string; value: string }[] }[];
+  /** Over the capabilities: available | unavailable | partial | unknown. */
+  availability: string;
 }
 
 export interface Suggestion {

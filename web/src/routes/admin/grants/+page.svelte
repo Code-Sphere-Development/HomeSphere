@@ -7,7 +7,9 @@
   import { listAreasWithFloors, listDevices, listRoles, listUsers, type AdminArea, type AdminDevice, type AdminUser, type Grant, type Role } from '$lib/admin/types';
   import { formatDate, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
+  import type { FilterChip } from '$lib/admin/table';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
+  import FilterBar from '$lib/components/admin/FilterBar.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
@@ -72,6 +74,29 @@
     return g.valid_from || g.valid_until ? `${f(g.valid_from)} – ${f(g.valid_until)}` : t('admin.grants.always');
   };
   const subject = (g: Grant) => (g.role_id ? t('admin.effective.role', { name: g.subject_name }) : g.subject_name);
+
+  // The search filters what is loaded; user, role and target ask the core.
+  let query = $state('');
+  const shownGrants = $derived.by(() => {
+    const q = query.trim().toLocaleLowerCase();
+    return q ? grants.filter((g) => [subject(g), targetName(g)].some((x) => x.toLocaleLowerCase().includes(q))) : grants;
+  });
+  const targetLabel = (id: string) => {
+    const a = areas.find((x) => x.id === id);
+    return a ? `${t('admin.grants.targets.area')}: ${a.name}` : `${t('admin.grants.targets.device')}: ${devices.find((d) => d.id === id)?.name ?? id}`;
+  };
+  const chips = $derived.by((): FilterChip[] => {
+    const out: FilterChip[] = [];
+    const drop = (fn: () => void) => () => (fn(), void loadGrants());
+    if (fUser) out.push({ key: 'user', label: `${t('admin.grants.filter_user')}: ${users.find((u) => u.id === fUser)?.display_name ?? fUser}`, remove: drop(() => (fUser = '')) });
+    if (fRole) out.push({ key: 'role', label: `${t('admin.grants.filter_role')}: ${roles.find((r) => r.id === fRole)?.name ?? fRole}`, remove: drop(() => (fRole = '')) });
+    if (fTarget) out.push({ key: 'target', label: `${t('admin.grants.filter_target')}: ${targetLabel(fTarget)}`, remove: drop(() => (fTarget = '')) });
+    return out;
+  });
+  function resetFilters() {
+    fUser = fRole = fTarget = '';
+    void loadGrants();
+  }
 
   const columns = [
     {
@@ -152,11 +177,17 @@
 
 <svelte:head><title>{t('admin.grants.title')}</title></svelte:head>
 
-<h1 class="page-title">{t('admin.grants.title')}</h1>
+<div class="page-head">
+  <h1 class="page-title">{t('admin.grants.title')}</h1>
+  <div class="actions"><button type="button" onclick={openCreate}>{t('admin.grants.create')}</button></div>
+</div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
 
-<div class="row filters">
+<FilterBar {chips} onreset={resetFilters} id="grant-filters">
+  {#snippet search()}
+    <label class="field"><span>{t('common.search')}</span><input type="search" bind:value={query} /></label>
+  {/snippet}
   <label class="field">
     <span>{t('admin.grants.filter_user')}</span>
     <select bind:value={fUser} onchange={loadGrants}>
@@ -179,11 +210,10 @@
       {#each nonGroups as d (d.id)}<option value={d.id}>{t('admin.grants.targets.device')}: {d.name}</option>{/each}
     </select>
   </label>
-  <button type="button" onclick={openCreate}>{t('admin.grants.create')}</button>
-</div>
+</FilterBar>
 
 {#if loaded}
-  <DataTable {columns} rows={grants} rowKey={(g) => g.id} defaultSort={{ key: 'subject', dir: 'asc' }} caption={t('admin.grants.title')}>
+  <DataTable {columns} rows={shownGrants} rowKey={(g) => g.id} defaultSort={{ key: 'subject', dir: 'asc' }} caption={t('admin.grants.title')}>
     {#snippet actions(g)}
       <button type="button" class="secondary" onclick={() => openEdit(g)}>{t('admin.edit')}</button>
       <button type="button" class="danger" onclick={() => confirm.ask(t('admin.grants.confirm_delete', { subject: subject(g), target: targetName(g) }), () => remove(g), t('admin.delete'))}>
