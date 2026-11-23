@@ -69,6 +69,13 @@ func (l Layout) MarketStagingDir() string { return filepath.Join(l.Core(), "mark
 // (<id>.json).
 func (l Layout) MarketTemplatesDir() string { return filepath.Join(l.Core(), "market", "templates") }
 
+// MarketMediaDir caches the icons and screenshots of the marketplace
+// sources (<sha256>).
+func (l Layout) MarketMediaDir() string { return filepath.Join(l.Core(), "market", "media") }
+
+// MarketDownloadsDir holds market artifacts while they are installed.
+func (l Layout) MarketDownloadsDir() string { return filepath.Join(l.Core(), "market", "downloads") }
+
 // MarketPluginsDir is the plugin directory of installed market plugins
 // (root-owned with isolation).
 func (l Layout) MarketPluginsDir() string { return filepath.Join(l.Root, "market", "plugins") }

@@ -37,6 +37,8 @@ var (
 	ErrConflict = errors.New("market: Quelle existiert schon")
 	// ErrInUse: installed packages reference the source.
 	ErrInUse = errors.New("market: Quelle hat installierte Pakete")
+	// ErrFetch: Add could not load or verify the source's index.
+	ErrFetch = errors.New("market: Index der Quelle nicht nutzbar")
 	// ErrOfficial: the official source can be disabled but not removed.
 	ErrOfficial = errors.New("market: die offizielle Quelle lässt sich nicht löschen")
 )
@@ -225,7 +227,7 @@ func (s *Sources) Add(ctx context.Context, name, rawURL, key string) (Source, er
 	}
 	idx, data, sig, err := s.fetchIndex(ctx, u, pk)
 	if err != nil {
-		return Source{}, err
+		return Source{}, fmt.Errorf("%w: %w", ErrFetch, err)
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {

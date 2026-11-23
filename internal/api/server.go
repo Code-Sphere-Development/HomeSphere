@@ -186,6 +186,11 @@ type Deps struct {
 	// AppService serves the app endpoints: the list, launch and the admin
 	// management (404 without it).
 	AppService *AppService
+	// Market and MarketInstaller serve the marketplace endpoints below
+	// /admin/market (404 unless both are set); Market also names the
+	// source of market plugins and widgets in the admin lists.
+	Market          MarketSources
+	MarketInstaller MarketInstaller
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
@@ -469,6 +474,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	}
 	if s.deps.Widgets != nil {
 		s.widgetRoutes(r)
+	}
+	if s.deps.Market != nil && s.deps.MarketInstaller != nil {
+		s.marketRoutes(r)
 	}
 }
 

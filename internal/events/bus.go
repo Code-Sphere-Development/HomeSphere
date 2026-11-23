@@ -29,6 +29,9 @@ const (
 	// KindAppsChanged (no payload): an app was added, changed, removed or
 	// reordered, or its access list changed; navigations reload their apps.
 	KindAppsChanged = "apps_changed"
+	// KindMarketChanged (no payload): a marketplace source, its index or an
+	// installed package changed; marketplace pages reload.
+	KindMarketChanged = "market_changed"
 )
 
 // Event is a single message on the bus.

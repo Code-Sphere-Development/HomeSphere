@@ -27,6 +27,7 @@ func (i *Installer) Restore(ctx context.Context) error {
 		return err
 	}
 	defer i.release()
+	i.takeStaged().discard(i.d.StagingDir)
 	rows, err := i.d.Sources.ListInstalled(ctx)
 	if err != nil {
 		return err

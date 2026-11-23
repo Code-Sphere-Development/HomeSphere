@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"smarthome/internal/audit"
+	"smarthome/internal/market"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 )
@@ -257,19 +258,21 @@ func (s *server) pluginAsset(w http.ResponseWriter, r *http.Request) {
 // Handlers: plugin administration.
 
 type adminPluginView struct {
-	ID          string                `json:"id"`
-	Name        plugins.LocalizedText `json:"name"`
-	Version     string                `json:"version"`
-	Builtin     bool                  `json:"builtin"`
-	Origin      plugins.Origin        `json:"origin"`
-	Enabled     bool                  `json:"enabled"`
-	Status      string                `json:"status"`
-	LastError   string                `json:"last_error"`
-	Restarts24h int                   `json:"restarts_24h"`
-	UpdatedAt   *time.Time            `json:"updated_at"`
-	HasConfig   bool                  `json:"has_config"`
-	Pages       []adminPageView       `json:"pages"`
-	Actions     []pluginActionView    `json:"actions"`
+	ID      string                `json:"id"`
+	Name    plugins.LocalizedText `json:"name"`
+	Version string                `json:"version"`
+	Builtin bool                  `json:"builtin"`
+	Origin  plugins.Origin        `json:"origin"`
+	// MarketSource is the source a market plugin was installed from.
+	MarketSource string             `json:"market_source"`
+	Enabled      bool               `json:"enabled"`
+	Status       string             `json:"status"`
+	LastError    string             `json:"last_error"`
+	Restarts24h  int                `json:"restarts_24h"`
+	UpdatedAt    *time.Time         `json:"updated_at"`
+	HasConfig    bool               `json:"has_config"`
+	Pages        []adminPageView    `json:"pages"`
+	Actions      []pluginActionView `json:"actions"`
 }
 
 type adminPageView struct {
@@ -281,12 +284,17 @@ type adminPageView struct {
 func (s *server) adminListPlugins(w http.ResponseWriter, r *http.Request) {
 	ctx := plugins.WithLanguage(r.Context(), authFrom(r.Context()).user.Locale)
 	list := s.deps.Plugins.List(ctx) // name in the user's language, then ID
+	origins, err := s.marketOrigins(ctx, market.TypePlugin)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	out := struct {
 		Plugins []adminPluginView `json:"plugins"`
 	}{Plugins: make([]adminPluginView, 0, len(list))}
 	for _, p := range list {
 		v := adminPluginView{ID: p.ID, Name: p.Name, Version: p.Version, Builtin: p.Builtin, Origin: p.Origin,
-			Enabled: p.Enabled, Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h, HasConfig: p.Manifest.ConfigSchema != "",
+			MarketSource: pluginMarketSource(origins, p), Enabled: p.Enabled, Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h, HasConfig: p.Manifest.ConfigSchema != "",
 			Pages: []adminPageView{}, Actions: []pluginActionView{}}
 		if !p.UpdatedAt.IsZero() {
 			t := p.UpdatedAt

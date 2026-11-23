@@ -121,10 +121,11 @@ func (i *Installer) Job(id string) (Job, bool) {
 
 // Close refuses further jobs and restores (ErrClosed) and waits until
 // the holder of the slot – a job being validated or running, or Restore –
-// has given it back (shutdown).
+// has given it back (shutdown). A tree staged by a dry run is removed.
 func (i *Installer) Close() {
 	i.mu.Lock()
 	i.closed = true
 	i.mu.Unlock()
 	i.wg.Wait()
+	i.takeStaged().discard(i.d.StagingDir)
 }
