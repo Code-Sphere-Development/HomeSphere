@@ -80,3 +80,31 @@ test('template slot step requires required slots before the dashboard is created
   expect(posted).toMatchObject({ template: 'wohnzimmer-kompakt', slots: { light: 'c1' } });
   expect((posted as { slots: Record<string, string> }).slots).not.toHaveProperty('room');
 });
+
+test('a standard dashboard is converted here, after a confirmation', async () => {
+  let converted = '';
+  const list = [
+    { id: 'std', slug: 'beleuchtung', title: 'Beleuchtung', icon: '', nav_icon: null, show_in_sidebar: true, position: 1, template: 'lighting', created_at: '', access: [] },
+    { id: 'own', slug: 'mein', title: 'Mein', icon: '', nav_icon: null, show_in_sidebar: true, position: 2, template: null, created_at: '', access: [] }
+  ];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/convert') && init?.method === 'POST') {
+        converted = url;
+        return json({ ...list[0], template: null });
+      }
+      if (url.endsWith('/admin/dashboards')) return json({ dashboards: list });
+      if (url.endsWith('/dashboards/templates')) return json({ templates: [] });
+      if (url.endsWith('/admin/users')) return json({ users: [] });
+      if (url.endsWith('/admin/roles')) return json({ roles: [] });
+      return json({});
+    })
+  );
+  render(Page);
+  const buttons = await screen.findAllByRole('button', { name: 'In eigenes Dashboard umwandeln' });
+  expect(buttons).toHaveLength(1); // only the standard dashboard
+  await fireEvent.click(buttons[0]);
+  await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'In eigenes Dashboard umwandeln' }));
+  await waitFor(() => expect(converted).toBe('/api/v1/admin/dashboards/std/convert'));
+});

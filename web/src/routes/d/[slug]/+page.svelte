@@ -76,7 +76,8 @@
   {#if !kiosk}
     <div class="page-head">
       <h1 class="page-title">{dashboard.title}</h1>
-      {#if isAdmin && !editing}
+      <!-- Standard dashboards are converted under Verwaltung › Dashboards only. -->
+      {#if isAdmin && !editing && dashboard.template === null}
         <div class="actions">
           <button type="button" class="secondary" onclick={() => (editing = true)}>{t('editor.edit')}</button>
         </div>
@@ -84,7 +85,7 @@
     </div>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if editing && isAdmin}
+  {#if editing && isAdmin && dashboard.template === null}
     {#key `${dashboard.id}:${dashboard.template}`}
       <EditMode
         {dashboard}
@@ -93,10 +94,6 @@
         onclose={(saved) => {
           editing = false;
           if (saved) void load(slug, $formFactor);
-        }}
-        onconverted={(d) => {
-          dashboard = d;
-          void load(slug, $formFactor);
         }}
       />
     {/key}

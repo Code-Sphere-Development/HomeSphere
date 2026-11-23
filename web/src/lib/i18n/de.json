@@ -789,7 +789,10 @@
       "allowed": "erlaubt",
       "denied": "verboten",
       "decision": "Entscheidung",
-      "confirm_delete": "Das Dashboard „{name}“ wird gelöscht."
+      "confirm_delete": "Das Dashboard „{name}“ wird gelöscht.",
+      "convert": "In eigenes Dashboard umwandeln",
+      "convert_confirm": "„{name}“ in ein eigenes Dashboard umwandeln? Danach lässt es sich auf dem Dashboard frei bearbeiten und wird nicht mehr automatisch aus den Geräten erzeugt; die Vorlage wird wieder angeboten.",
+      "convert_short": "Umwandeln"
     },
     "plugins": {
       "title": "Plugins",
@@ -1505,9 +1508,7 @@
     "fit": "Einpassen (Kiosk)",
     "fit_overflow": "Im Einpass-/Kiosk-Modus passt der Inhalt nicht auf den Bildschirm. Verkleinere Kacheln oder entferne welche.",
     "inherited_readonly": "Dieses Layout ist von {from} geerbt. Lege ein eigenes Layout an, um es für {ff} zu ändern.",
-    "template": "Dies ist ein Standard-Dashboard: Es wird automatisch aus deinen Geräten erzeugt und lässt sich erst nach dem Umwandeln bearbeiten.",
-    "convert": "Umwandeln",
-    "convert_confirm": "Standard-Dashboard in ein eigenes Dashboard umwandeln? Danach lässt es sich frei bearbeiten; die Vorlage wird wieder angeboten.",
+    "template": "Dies ist ein Standard-Dashboard: Es wird automatisch aus deinen Geräten erzeugt. Umwandeln lässt es sich unter Verwaltung ›",
     "add_widget": "Widget hinzufügen",
     "add_section": "Abschnitt hinzufügen",
     "section_title": "Titel des Abschnitts",
