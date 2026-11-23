@@ -195,5 +195,8 @@ func (s *server) adminDeletePerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recordAdmin(r, "person.delete", "person", p.ID, p.Name, nil)
+	// Tasks and lists naming the person lose it (assignee, rotation, list
+	// person): their views change.
+	s.announceAllTasks(r.Context(), nil)
 	w.WriteHeader(http.StatusNoContent)
 }

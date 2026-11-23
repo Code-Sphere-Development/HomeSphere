@@ -35,7 +35,8 @@ func (f *fakeTasks) TaskListOf(_ context.Context, taskID string) (string, bool, 
 }
 
 // taskRefs is the fake RefChecker with task lists: u1 has view on "bad"
-// and edit on "kueche"; task "t1" lies on "bad", "t2" on "kueche".
+// and edit on "kueche", nothing on "keller"; task "t1" lies on "bad", "t2"
+// on "kueche", "t3" on "keller".
 type taskRefs struct {
 	*fakeRefs
 	*fakeTasks
@@ -44,7 +45,7 @@ type taskRefs struct {
 func newTaskRefs() taskRefs {
 	return taskRefs{newRefs(), &fakeTasks{
 		levels: map[string]map[string]string{"bad": {"u1": "view"}, "kueche": {"u1": "edit"}, "keller": {}},
-		tasks:  map[string]string{"t1": "bad", "t2": "kueche"},
+		tasks:  map[string]string{"t1": "bad", "t2": "kueche", "t3": "keller"},
 	}}
 }
 
@@ -99,6 +100,15 @@ func TestTaskRefsValidation(t *testing.T) {
 	a := rule(eventDef(`{"type":"task_due","list_id":"bad"}`, "", okAction))
 	a.OwnerUserID = "u2"
 	wantCode(t, Validate(a, refs), CodeOwnerNoRight)
+	// A task on a list the owner cannot view is unknown; the error does not
+	// name its list (with or without a list filter).
+	for _, trig := range []string{`{"type":"task_completed","task_id":"t3"}`, `{"type":"task_completed","list_id":"kueche","task_id":"t3"}`} {
+		err := Validate(rule(eventDef(trig, "", okAction)), refs)
+		var e *Error
+		if !errors.As(err, &e) || e.Code != CodeUnknownRef || e.Path != "triggers[0].task_id" || strings.Contains(err.Error(), "keller") {
+			t.Errorf("%s: %v", trig, err)
+		}
+	}
 }
 
 // fakeTaskActions records the task_create calls; err is the answer.

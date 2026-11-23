@@ -372,10 +372,13 @@ func (s *Store) PruneHistory(ctx context.Context) (int64, error) {
 // LastCompletions returns the newest non-skipped completion of each task
 // of a list that has one, by task id.
 func (s *Store) LastCompletions(ctx context.Context, listID string) (map[string]Completion, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.task_id, COALESCE(c.due_date,''), c.done_at,
-		COALESCE(c.done_by,''), COALESCE(c.person_id,''), c.skipped FROM task_completions c
-		JOIN tasks t ON t.id = c.task_id WHERE t.list_id = ? AND c.skipped = 0
-		ORDER BY c.done_at, c.id`, listID)
+	// Only the newest row per task leaves the database.
+	rows, err := s.db.QueryContext(ctx, `SELECT id, task_id, due_date, done_at, done_by, person_id, skipped FROM (
+		SELECT c.id, c.task_id, COALESCE(c.due_date,'') AS due_date, c.done_at, COALESCE(c.done_by,'') AS done_by,
+			COALESCE(c.person_id,'') AS person_id, c.skipped,
+			ROW_NUMBER() OVER (PARTITION BY c.task_id ORDER BY c.done_at DESC, c.id DESC) AS n
+		FROM task_completions c JOIN tasks t ON t.id = c.task_id WHERE t.list_id = ? AND c.skipped = 0)
+		WHERE n = 1`, listID)
 	if err != nil {
 		return nil, err
 	}
@@ -386,7 +389,17 @@ func (s *Store) LastCompletions(ctx context.Context, listID string) (map[string]
 		if err != nil {
 			return nil, err
 		}
-		out[c.TaskID] = c // ascending: the newest wins
+		out[c.TaskID] = c
 	}
 	return out, rows.Err()
+}
+
+// LastCompletion returns the newest non-skipped completion of a task;
+// ok is false without one.
+func (s *Store) LastCompletion(ctx context.Context, taskID string) (c Completion, ok bool, err error) {
+	c, _, err = lastCompletion(ctx, s.db, taskID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Completion{}, false, nil
+	}
+	return c, err == nil, err
 }

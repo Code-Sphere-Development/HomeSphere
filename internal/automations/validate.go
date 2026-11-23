@@ -19,7 +19,9 @@ const (
 	maxSourceLen = 20000
 	maxSeconds   = 7 * 24 * 3600
 
-	// Limits of task_create, as internal/tasks checks them.
+	// Limits of task_create, copies of tasks.MaxTitleLen and
+	// tasks.MaxNotesLen: internal/tasks imports this package, so it
+	// cannot be imported here (import cycle).
 	maxTaskTitleLen = 200
 	maxTaskNotesLen = 4000
 	maxDueInDays    = 365
@@ -572,7 +574,9 @@ func (v *validator) taskFilter(n *Node, path string) {
 }
 
 // taskRef checks a task filter: the task exists, lies on the list filter
-// (if any) and its list is visible to the owner.
+// (if any) and its list is visible to the owner. A task on a list the
+// owner cannot view is an unknown task, so the error names no list the
+// owner does not know.
 func (v *validator) taskRef(n *Node, path string) {
 	if v.err != nil {
 		return
@@ -588,10 +592,16 @@ func (v *validator) taskRef(n *Node, path string) {
 		v.err = err
 	case !ok:
 		v.refFail(path, "task", n.TaskID)
-	case n.ListID != "" && listID != n.ListID:
-		v.bad(CodeInvalidValue, path, "task %q is not on list %q", n.TaskID, n.ListID)
 	default:
-		v.taskList(listID, path, TaskLevelView)
+		exists, allowed, err := tc.TaskListAllows(v.ctx, v.a.OwnerUserID, listID, TaskLevelView)
+		switch {
+		case err != nil:
+			v.err = err
+		case !exists || !allowed:
+			v.refFail(path, "task", n.TaskID)
+		case n.ListID != "" && listID != n.ListID:
+			v.bad(CodeInvalidValue, path, "task %q is not on list %q", n.TaskID, n.ListID)
+		}
 	}
 }
 

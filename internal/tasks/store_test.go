@@ -354,3 +354,39 @@ func TestLevelDecision(t *testing.T) {
 		t.Fatal("AtLeast")
 	}
 }
+
+// The schema holds one entry per user or role and list, also against
+// writers that bypass SetAccess (NULLs never collide in a plain UNIQUE).
+func TestAccessUniqueInSchema(t *testing.T) {
+	f := newFixture(t)
+	f.user("u1")
+	f.role("r1")
+	l := f.list("Küche")
+	ins := `INSERT INTO task_list_access(list_id, user_id, role_id, level) VALUES (?,?,?,?)`
+	f.exec(ins, l.ID, "u1", nil, "view")
+	f.exec(ins, l.ID, nil, "r1", "view")
+	if _, err := f.db.ExecContext(context.Background(), ins, l.ID, "u1", nil, "edit"); err == nil {
+		t.Fatal("second user entry accepted")
+	}
+	if _, err := f.db.ExecContext(context.Background(), ins, l.ID, nil, "r1", "edit"); err == nil {
+		t.Fatal("second role entry accepted")
+	}
+	// The same user on another list is fine.
+	f.exec(ins, f.list("Bad").ID, "u1", nil, "view")
+}
+
+func TestUntilNextDay(t *testing.T) {
+	f := newFixture(t) // 2026-11-23 10:00 UTC
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Skip(err)
+	}
+	f.st.SetLocation(func() *time.Location { return berlin })
+	// 11:00 in Berlin: 13 hours to midnight.
+	if got := f.st.UntilNextDay(); got != 13*time.Hour {
+		t.Fatalf("until next day %v", got)
+	}
+	if got := f.st.NextDay(); !got.Equal(f.now.Add(13 * time.Hour)) {
+		t.Fatalf("next day %v", got)
+	}
+}
