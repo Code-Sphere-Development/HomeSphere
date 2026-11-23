@@ -91,8 +91,11 @@ type plugin struct {
 	restarts  restartLog
 	crashes   crashLog
 	sup       *supervisor
-	sess      *session
-	topics    []string // MQTT topic prefixes of the current session's account
+	// stopping is the done channel of a supervisor Stopped cancelled,
+	// until someone saw it closed; nil if there is none.
+	stopping <-chan struct{}
+	sess     *session
+	topics   []string // MQTT topic prefixes of the current session's account
 	// conflict: why the plugin must not run (set by Start or Rescan, then
 	// constant).
 	conflict error
@@ -330,19 +333,45 @@ func (h *Host) Stopped(ctx context.Context, id string) error {
 		return nil
 	}
 	h.mu.Lock()
-	s := p.sup
-	p.sup = nil
+	if s := p.sup; s != nil {
+		p.sup = nil
+		p.stopping = s.done // the next start or stop waits for it, should ctx end first
+		s.cancel()
+	}
+	done := p.stopping
 	h.mu.Unlock()
-	if s == nil {
+	if done == nil {
 		return nil
 	}
-	s.cancel()
 	select {
-	case <-s.done:
+	case <-done:
+		h.mu.Lock()
+		if p.stopping == done {
+			p.stopping = nil
+		}
+		h.mu.Unlock()
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// waitStopping waits until a supervisor of p that Stopped left exiting
+// has ended (bounded by shutdownGrace), so that no second one serves the
+// plugin's socket meanwhile.
+func (h *Host) waitStopping(p *plugin) {
+	h.mu.Lock()
+	ch := p.stopping
+	h.mu.Unlock()
+	if ch == nil {
+		return
+	}
+	<-ch
+	h.mu.Lock()
+	if p.stopping == ch {
+		p.stopping = nil
+	}
+	h.mu.Unlock()
 }
 
 // Origin returns where plugin id was found; false if it is not known.
@@ -485,6 +514,7 @@ func (h *Host) plugin(id string) *plugin {
 }
 
 func (h *Host) startSupervisor(p *plugin) {
+	h.waitStopping(p)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if p.sup != nil || p.conflict != nil || h.ctx == nil || h.ctx.Err() != nil {
@@ -507,6 +537,7 @@ func (h *Host) startSupervisor(p *plugin) {
 }
 
 func (h *Host) stopSupervisor(p *plugin) {
+	h.waitStopping(p)
 	h.mu.Lock()
 	s := p.sup
 	p.sup = nil

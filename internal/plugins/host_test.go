@@ -1006,3 +1006,95 @@ func TestRecentCrashes(t *testing.T) {
 		t.Fatalf("since: %d, want 2", n)
 	}
 }
+
+// slowExitLauncher is testLauncher whose processes report their exit
+// only after delay, and which records a start while an earlier process of
+// the same plugin is still running.
+type slowExitLauncher struct {
+	testLauncher
+	delay time.Duration
+
+	mu      sync.Mutex
+	running map[string]int
+	starts  int
+	overlap bool
+}
+
+func (l *slowExitLauncher) Start(ctx context.Context, spec LaunchSpec) (Process, error) {
+	proc, err := l.testLauncher.Start(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.running[spec.PluginID] > 0 {
+		l.overlap = true
+	}
+	l.running[spec.PluginID]++
+	l.starts++
+	return slowExitProcess{proc, l, spec.PluginID}, nil
+}
+
+type slowExitProcess struct {
+	Process
+	l  *slowExitLauncher
+	id string
+}
+
+func (p slowExitProcess) Wait() error {
+	err := p.Process.Wait()
+	time.Sleep(p.l.delay)
+	p.l.mu.Lock()
+	p.l.running[p.id]--
+	p.l.mu.Unlock()
+	return err
+}
+
+// TestStoppedTimeoutKeepsTracking: Stopped returning early (ctx ended)
+// must not let Enable or Rescan start a second supervisor while the
+// first process is still exiting.
+func TestStoppedTimeoutKeepsTracking(t *testing.T) {
+	sl := &slowExitLauncher{testLauncher: testLauncher{env: map[string][]string{}}, delay: 300 * time.Millisecond,
+		running: map[string]int{}}
+	e := newEnvWithLauncher(t, func(string) Launcher { return sl }, fakeSpec{id: "fake", builtin: true})
+	e.start(t)
+	e.waitReady(t, "fake")
+
+	for _, again := range []func(ctx context.Context) error{
+		func(ctx context.Context) error { return e.host.Enable(ctx, "fake") },
+		func(ctx context.Context) error { return e.host.Rescan(ctx, "fake") },
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := e.host.Stopped(ctx, "fake"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Stopped with ended ctx: %v", err)
+		}
+		if err := again(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		e.waitReady(t, "fake")
+	}
+
+	// A second Stopped still waits for the process that is exiting.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := e.host.Stopped(ctx, "fake"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Stopped with ended ctx: %v", err)
+	}
+	if err := e.host.Stopped(ctx, "fake"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("second Stopped while exiting: %v", err)
+	}
+	if err := e.host.Stopped(context.Background(), "fake"); err != nil {
+		t.Fatal(err)
+	}
+	sl.mu.Lock()
+	if n := sl.running["fake"]; n != 0 {
+		t.Fatalf("Stopped returned with %d processes running", n)
+	}
+	sl.mu.Unlock()
+	sl.mu.Lock()
+	defer sl.mu.Unlock()
+	if sl.overlap || sl.starts != 3 {
+		t.Fatalf("overlap %v, starts %d", sl.overlap, sl.starts)
+	}
+}
