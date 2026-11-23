@@ -96,8 +96,8 @@ type plugin struct {
 	stopping <-chan struct{}
 	sess     *session
 	topics   []string // MQTT topic prefixes of the current session's account
-	// conflict: why the plugin must not run (set by Start or Rescan, then
-	// constant).
+	// conflict: why the plugin must not run (set by Start and Rescan, also
+	// by a Rescan of another plugin; written only under Host.ctlMu).
 	conflict error
 	readyCh  chan struct{} // signalled when a session reports Ready
 	endedCh  chan struct{} // signalled when the current session ended
@@ -185,7 +185,6 @@ func (h *Host) Start(ctx context.Context) error {
 		return errors.New("plugins: host already started")
 	}
 	discovered := h.discover()
-	mans := make([]Manifest, 0, len(discovered))
 	type found struct {
 		m       Manifest
 		origin  Origin
@@ -197,7 +196,6 @@ func (h *Host) Start(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("plugins: register %s: %w", d.Manifest.ID, err)
 		}
-		mans = append(mans, d.Manifest)
 		all = append(all, found{d.Manifest, d.Origin, enabled})
 	}
 	// Availability stored by an earlier run says nothing about now: every
@@ -215,7 +213,7 @@ func (h *Host) Start(ctx context.Context) error {
 			return fmt.Errorf("plugins: reset availability of %s: %w", id, err)
 		}
 	}
-	conflicts := topicConflicts(mans)
+	conflicts := topicConflicts(discovered)
 	hctx, cancel := context.WithCancel(ctx)
 	h.mu.Lock()
 	h.ctx, h.cancel = hctx, cancel
@@ -294,6 +292,7 @@ func (h *Host) Rescan(ctx context.Context, id string) error {
 		h.mu.Unlock()
 		h.markUnavailable(old)
 		slog.Info("plugins: plugin removed", "plugin", id)
+		h.recheckConflicts(id)
 		return nil
 	}
 	enabled, err := h.ensureRow(ctx, found.Manifest)
@@ -304,21 +303,81 @@ func (h *Host) Rescan(ctx context.Context, id string) error {
 		return fmt.Errorf("plugins: register %s: %w", id, err)
 	}
 	h.mu.Lock()
-	mans := []Manifest{found.Manifest}
-	for oid, q := range h.plugins {
-		if oid != id {
-			mans = append(mans, q.man)
-		}
-	}
-	p := newPlugin(found.Manifest, found.Origin, enabled, topicConflicts(mans)[id])
+	p := newPlugin(found.Manifest, found.Origin, enabled, nil)
 	h.plugins[id] = p
+	p.conflict = topicConflicts(h.discoveredLocked())[id]
 	h.invalidateWidgetsLocked()
 	h.mu.Unlock()
 	if old != nil {
 		h.markUnavailable(old) // until the new version reports
 	}
 	slog.Info("plugins: plugin rescanned", "plugin", id, "version", found.Manifest.Version, "origin", found.Origin)
+	h.recheckConflicts(id) // before p runs: a plugin p now outranks stops first
 	h.run(p)
+	return nil
+}
+
+// discoveredLocked returns the manifests and origins of all known plugins
+// (h.mu held).
+func (h *Host) discoveredLocked() []Discovered {
+	out := make([]Discovered, 0, len(h.plugins))
+	for _, q := range h.plugins {
+		out = append(out, Discovered{Manifest: q.man, Origin: q.origin})
+	}
+	return out
+}
+
+// recheckConflicts recomputes the topic conflicts of the plugins other
+// than skip after skip was added, replaced or removed (caller holds
+// ctlMu): a plugin that conflicts now is stopped and failed, one whose
+// conflict is gone runs again if it is enabled.
+func (h *Host) recheckConflicts(skip string) {
+	type change struct {
+		p   *plugin
+		err error
+	}
+	var changes []change
+	h.mu.Lock()
+	conflicts := topicConflicts(h.discoveredLocked())
+	for id, q := range h.plugins {
+		if c := conflicts[id]; id != skip && (c == nil) != (q.conflict == nil) {
+			changes = append(changes, change{q, c})
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range changes {
+		h.mu.Lock()
+		c.p.conflict = c.err // set first: no supervisor starts it again
+		h.mu.Unlock()
+		if c.err == nil {
+			slog.Info("plugins: topic conflict resolved", "plugin", c.p.man.ID)
+			h.run(c.p)
+			continue
+		}
+		h.stopSupervisor(c.p)
+		h.markUnavailable(c.p)
+		h.run(c.p) // records the conflict
+	}
+}
+
+// TopicConflict reports why market plugin m must not be installed because
+// its mqtt_topics overlap those of another known plugin (nil if they do
+// not): a market plugin never runs beside an overlapping plugin.
+func (h *Host) TopicConflict(m Manifest) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, q := range h.plugins {
+		if id == m.ID {
+			continue
+		}
+		for _, ta := range m.MQTTTopics {
+			for _, tb := range q.man.MQTTTopics {
+				if topicsOverlap(ta, tb) {
+					return fmt.Errorf("mqtt_topics %q overlaps %q of plugin %q", ta, tb, id)
+				}
+			}
+		}
+	}
 	return nil
 }
 

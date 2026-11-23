@@ -119,6 +119,10 @@ func runLauncher(args []string) error {
 			return launcher.ResolveTarget(launcher.ManifestInfo{Dir: m.Dir, ManifestName: plugins.ManifestFile,
 				Executable: m.Executable, Runtime: m.Runtime, Node: *node, Builtin: m.Builtin, Devices: m.Devices})
 		},
+		Fixed: func(id string) bool {
+			_, ok := findManifest(pluginDirs, id)
+			return ok
+		},
 		LoadManifest: func(dir string) (launcher.ManifestInfo, error) {
 			m, err := plugins.LoadManifest(dir)
 			if err != nil {

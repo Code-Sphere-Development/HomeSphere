@@ -118,6 +118,7 @@
     "market_managed": "Dieses Paket stammt aus dem Marktplatz; entferne es dort.",
     "artifact_invalid": "Das Paket ist ungültig (Größe, Prüfsumme oder Inhalt).",
     "source_unreachable": "Die Quelle ist nicht erreichbar.",
+    "topic_conflict": "Die MQTT-Themen des Plugins überschneiden sich mit einem anderen Plugin.",
     "shutting_down": "Die Plattform wird gerade beendet.",
     "slot_missing": "Nicht alle nötigen Plätze sind zugeordnet.",
     "slot_unknown": "Die Zuordnung passt nicht zur Vorlage.",

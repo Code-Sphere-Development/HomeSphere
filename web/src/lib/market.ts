@@ -244,8 +244,8 @@ export async function followMarketJob(id: string, onUpdate?: (j: MarketJob) => v
 
 export const jobFailed = (j: MarketJob) => j.step === 'failed' || j.error !== '';
 
-/** Codes whose message names the reason (redacted address, HTTP status, signature, size). */
-const REASON_CODES = new Set(['source_check_failed', 'source_error', 'artifact_invalid', 'source_unreachable']);
+/** Codes whose message names the reason (redacted address, HTTP status, signature, size, overlapping topics). */
+const REASON_CODES = new Set(['source_check_failed', 'source_error', 'artifact_invalid', 'source_unreachable', 'topic_conflict']);
 
 /** The translated error of a marketplace call; for fetch and package problems with the core's reason. */
 export function marketError(e: unknown): string {

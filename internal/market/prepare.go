@@ -128,7 +128,7 @@ func (i *Installer) Prepare(ctx context.Context, _ audit.Actor, sourceID, typ, i
 		if err := i.extractPlugin(path, staging); err != nil {
 			return plugins.Manifest{}, err
 		}
-		return checkStagedManifest(staging, id, t.ver.Version)
+		return i.checkStaged(staging, id, t.ver.Version)
 	}()
 	if err != nil {
 		if rerr := os.RemoveAll(staging); rerr != nil {

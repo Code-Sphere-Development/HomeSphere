@@ -36,6 +36,7 @@ const (
 	CodeShuttingDown      = "shutting_down"
 	CodeArtifactInvalid   = "artifact_invalid"
 	CodeSourceUnreachable = "source_unreachable"
+	CodeTopicConflict     = "topic_conflict"
 )
 
 // marketMediaPrefix is where the cached icons and screenshots are served.
@@ -139,6 +140,9 @@ func (s *server) marketError(w http.ResponseWriter, r *http.Request, err error) 
 		writeError(w, http.StatusUnprocessableEntity, CodeArtifactInvalid, err.Error())
 	case errors.Is(err, market.ErrUnreachable):
 		writeError(w, http.StatusBadGateway, CodeSourceUnreachable, err.Error())
+	case errors.Is(err, market.ErrTopicConflict):
+		// The text names the overlapping topics and the other plugin.
+		writeError(w, http.StatusConflict, CodeTopicConflict, err.Error())
 	case errors.Is(err, market.ErrOfficial):
 		writeError(w, http.StatusConflict, CodeOfficialSource, "the official source can be disabled but not removed")
 	case errors.Is(err, market.ErrFetch):

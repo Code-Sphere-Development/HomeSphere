@@ -45,6 +45,9 @@ var (
 	// ErrUnreachable: the artifact could not be downloaded (network or
 	// HTTP error of the source's server).
 	ErrUnreachable = errors.New("market: Quelle nicht erreichbar")
+	// ErrTopicConflict: the plugin's mqtt_topics overlap those of another
+	// plugin; the error's text names the topics and the plugin.
+	ErrTopicConflict = errors.New("market: MQTT-Themen überschneiden sich mit einem anderen Plugin")
 )
 
 // kindError classifies err as kind (ErrArtifact, ErrUnreachable) and keeps
@@ -105,6 +108,9 @@ type PluginHost interface {
 	Origin(id string) (plugins.Origin, bool)
 	HasBundled(id string) bool
 	RecentCrashes(id string, window time.Duration) int
+	// TopicConflict reports an overlap of a market plugin's mqtt_topics
+	// with another plugin's (the market plugin would not run).
+	TopicConflict(m plugins.Manifest) error
 }
 
 // TemplateStore keeps installed dashboard templates (Task 8). Taken
@@ -622,7 +628,7 @@ func (i *Installer) putPlugin(ctx context.Context, step func(string), artifact, 
 			return err
 		}
 	}
-	if _, err := checkStagedManifest(staging, id, version); err != nil {
+	if _, err := i.checkStaged(staging, id, version); err != nil {
 		return err
 	}
 
@@ -671,6 +677,20 @@ func checkStagedManifest(staging, id, version string) (plugins.Manifest, error) 
 		return plugins.Manifest{}, artifactErr(fmt.Errorf("market: Manifest ist %s %s, erwartet %s %s", m.ID, m.Version, id, version))
 	case m.Builtin || len(m.Devices) > 0:
 		return plugins.Manifest{}, artifactErr(errors.New("market: Marktplatz-Plugins dürfen nicht builtin sein und keine Geräte nutzen"))
+	}
+	return m, nil
+}
+
+// checkStaged is checkStagedManifest plus the topic check: a plugin whose
+// mqtt_topics overlap another plugin's is refused (ErrTopicConflict), as
+// the host would not start it.
+func (i *Installer) checkStaged(staging, id, version string) (plugins.Manifest, error) {
+	m, err := checkStagedManifest(staging, id, version)
+	if err != nil {
+		return plugins.Manifest{}, err
+	}
+	if err := i.d.Plugins.TopicConflict(m); err != nil {
+		return plugins.Manifest{}, kindError{ErrTopicConflict, fmt.Errorf("market: %w", err)}
 	}
 	return m, nil
 }

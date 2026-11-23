@@ -140,7 +140,8 @@ func (c *LauncherClient) Uninstall(ctx context.Context, id string) error {
 	return c.operate(ctx, launcher.OpUninstall, id)
 }
 
-// Purge removes the data directory of plugin id and frees its UID.
+// Purge removes the data directory of removed market plugin id and
+// retires its UID.
 func (c *LauncherClient) Purge(ctx context.Context, id string) error {
 	return c.operate(ctx, launcher.OpPurge, id)
 }
