@@ -78,7 +78,9 @@ type Config struct {
 	Listen string
 	// Listener, if set, is served instead of listening on Listen.
 	Listener net.Listener
-	// PluginDirs are searched for plugins.
+	// PluginDirs are searched for plugins: the first holds the bundled
+	// plugins, further ones hand-placed plugins. The market plugins
+	// (Layout.MarketPluginsDir) come last.
 	PluginDirs []string
 	// Dev is development mode (plugin debug logs are passed on).
 	Dev bool
@@ -228,12 +230,14 @@ func New(cfg Config) (*App, error) {
 	a.history = history.NewWriter(db, a.bus, history.Config{Settings: a.settings})
 	a.audit.UseSettings(a.settings)
 	a.host = plugins.NewHost(plugins.HostConfig{
-		PluginDirs: cfg.PluginDirs,
-		RunDir:     l.PluginSockets(),
-		DataDir:    l.Plugins(),
-		Dev:        cfg.Dev,
-		DB:         db,
-		Settings:   a.settings,
+		BundledDirs: bundledDirs(cfg.PluginDirs),
+		ManualDirs:  manualDirs(cfg.PluginDirs),
+		MarketDir:   l.MarketPluginsDir(),
+		RunDir:      l.PluginSockets(),
+		DataDir:     l.Plugins(),
+		Dev:         cfg.Dev,
+		DB:          db,
+		Settings:    a.settings,
 	}, a.devices, box, a.bus, cfg.Launcher)
 	a.host.UseMQTT(a.mqtt)
 	// Camera live video: go2rtc is started on the first stream
@@ -412,6 +416,24 @@ const (
 // EnvAppPorts is the environment variable with the range app ports are
 // taken from ("from-to", default apps.DefaultPortRange).
 const EnvAppPorts = "SMARTHOME_APP_PORTS"
+
+// bundledDirs returns the directory of the bundled plugins: the first
+// plugin directory (/opt/smarthome/plugins in the image).
+func bundledDirs(dirs []string) []string {
+	if len(dirs) == 0 {
+		return nil
+	}
+	return dirs[:1]
+}
+
+// manualDirs returns the directories of hand-placed plugins: every plugin
+// directory after the first.
+func manualDirs(dirs []string) []string {
+	if len(dirs) <= 1 {
+		return nil
+	}
+	return dirs[1:]
+}
 
 // listenAddr returns the host and port of the main listener: those of
 // cfg.Listener if set, else of cfg.Listen. An empty Listen gives "" and 0.

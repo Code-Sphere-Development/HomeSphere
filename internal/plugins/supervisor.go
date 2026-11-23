@@ -53,6 +53,31 @@ func (r *restartLog) count(now time.Time) int {
 	return len(r.times)
 }
 
+// crashLogSize is how many failure times crashLog keeps.
+const crashLogSize = 16
+
+// crashLog keeps the times of a plugin's last failures (a ring).
+type crashLog struct {
+	times [crashLogSize]time.Time
+	next  int
+}
+
+func (c *crashLog) add(t time.Time) {
+	c.times[c.next] = t
+	c.next = (c.next + 1) % crashLogSize
+}
+
+// since counts the failures after t.
+func (c *crashLog) since(t time.Time) int {
+	n := 0
+	for _, x := range c.times {
+		if !x.IsZero() && x.After(t) {
+			n++
+		}
+	}
+	return n
+}
+
 // supervisor is the running supervision of one plugin.
 type supervisor struct {
 	cancel context.CancelFunc
@@ -78,6 +103,9 @@ func (h *Host) supervise(ctx context.Context, p *plugin) {
 			h.setStatus(p, StatusStopped)
 			return
 		}
+		h.mu.Lock()
+		p.crashes.add(h.now())
+		h.mu.Unlock()
 		h.markUnavailable(p) // the session cleanup did it if there was one; not if it never connected
 		delay := bo.next(readyFor)
 		slog.Warn("plugins: plugin failed, restarting", "plugin", p.man.ID, "err", err, "delay", delay)
