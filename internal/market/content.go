@@ -15,6 +15,13 @@ import (
 	"unicode/utf8"
 )
 
+// Timeouts of the content client's transport.
+const (
+	dialTimeout   = 10 * time.Second
+	tlsTimeout    = 10 * time.Second
+	headerTimeout = 30 * time.Second
+)
+
 // maxStoredError bounds last_error: error texts may carry server output.
 const maxStoredError = 500
 
@@ -110,15 +117,18 @@ func (s *Sources) ContentClient(src Source) (*http.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	dialer := &net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
+	dialer := &net.Dialer{Timeout: dialTimeout, Control: func(_, address string, _ syscall.RawConn) error {
 		if !local && s.blocked(address) {
 			return errors.New("Adresse im lokalen Netz, die Quelle liegt nicht dort")
 		}
 		return nil
 	}}
 	return &http.Client{
-		Transport: &http.Transport{DialContext: dialer.DialContext, TLSHandshakeTimeout: fetchTimeout,
-			IdleConnTimeout: 30 * time.Second},
+		// A server that accepts and then stalls must not hold a download
+		// (or Restore at start) forever: connect, TLS and the response head
+		// are bounded here, the body by the caller's context.
+		Transport: &http.Transport{DialContext: dialer.DialContext, TLSHandshakeTimeout: tlsTimeout,
+			ResponseHeaderTimeout: headerTimeout, IdleConnTimeout: 30 * time.Second},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxRedirects {
 				return fmt.Errorf("mehr als %d Weiterleitungen", maxRedirects)

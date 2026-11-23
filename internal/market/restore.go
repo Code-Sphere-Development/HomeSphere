@@ -22,18 +22,28 @@ var restoreActor = audit.Actor{Kind: "system", Name: "smarthome"}
 // incomplete removal among them) are left alone. Plugins keep their stored configuration and
 // enabled flag. Called once at start, after the sources and the plugin
 // host are up and before jobs are accepted (ErrBusy otherwise).
+//
+// Each reinstall gets restoreTimeout; one that runs out is failed like any
+// other failure. When ctx ends (or the installer closes) Restore stops and
+// leaves the packages it did not finish as they are, so the next start
+// tries them again.
 func (i *Installer) Restore(ctx context.Context) error {
 	if err := i.acquire(); err != nil {
 		return err
 	}
 	defer i.release()
 	i.takeStaged().discard(i.d.StagingDir)
+	ctx, unbind := i.bound(ctx)
+	defer unbind()
 	rows, err := i.d.Sources.ListInstalled(ctx)
 	if err != nil {
 		return err
 	}
 	changed := false
 	for _, in := range rows {
+		if ctx.Err() != nil {
+			break
+		}
 		if in.State != StateInstalled || !i.supports(in.Type) {
 			continue
 		}
@@ -46,7 +56,9 @@ func (i *Installer) Restore(ctx context.Context) error {
 			continue
 		}
 		changed = true
-		i.reinstall(ctx, in)
+		rctx, cancel := context.WithTimeout(ctx, i.restoreTimeout)
+		i.reinstall(rctx, ctx, in)
+		cancel()
 	}
 	if changed {
 		i.notify()
@@ -54,12 +66,17 @@ func (i *Installer) Restore(ctx context.Context) error {
 	return nil
 }
 
-// reinstall puts the stored version of a missing package back and
-// records the outcome.
-func (i *Installer) reinstall(ctx context.Context, in Installed) {
+// reinstall puts the stored version of a missing package back (within
+// ctx) and records the outcome. If parent ended (shutdown) the row is left
+// alone.
+func (i *Installer) reinstall(ctx, parent context.Context, in Installed) {
 	fail := func(msg string) {
+		if parent.Err() != nil {
+			slog.Warn("market: reinstall interrupted", "type", in.Type, "id", in.PackageID, "err", msg)
+			return
+		}
 		slog.Warn("market: reinstall failed", "type", in.Type, "id", in.PackageID, "version", in.Version, "err", msg)
-		i.logDB(i.setInstalledState(ctx, in.Type, in.PackageID, StateFailed, msg))
+		i.logDB(i.setInstalledState(context.WithoutCancel(ctx), in.Type, in.PackageID, StateFailed, msg))
 	}
 	src, err := i.d.Sources.Get(ctx, in.SourceID)
 	if err != nil {
@@ -94,7 +111,7 @@ func (i *Installer) reinstall(ctx context.Context, in Installed) {
 	}
 	// The previous version's files are gone as well.
 	in.PreviousVersion, in.SHA256, in.State, in.Error = "", sum, StateInstalled, ""
-	if err := i.saveInstalled(ctx, in); err != nil {
+	if err := i.saveInstalled(context.WithoutCancel(ctx), in); err != nil {
 		fail(err.Error())
 		return
 	}

@@ -102,6 +102,8 @@ func (i *Installer) Prepare(ctx context.Context, _ audit.Actor, sourceID, typ, i
 	i.takeStaged().discard(i.d.StagingDir)
 	ctx, cancel := context.WithTimeout(ctx, jobTimeout)
 	defer cancel()
+	ctx, unbind := i.bound(ctx) // shutdown cancels the download
+	defer unbind()
 	t, _, err := i.installTarget(ctx, sourceID, typ, id, version)
 	if err != nil {
 		return ManifestSummary{}, err
@@ -119,7 +121,7 @@ func (i *Installer) Prepare(ctx context.Context, _ audit.Actor, sourceID, typ, i
 	}
 	defer os.Remove(path)
 	if sum != art.SHA256 {
-		return ManifestSummary{}, fmt.Errorf("market: Prüfsumme des Artefakts stimmt nicht (%s statt %s)", sum, art.SHA256)
+		return ManifestSummary{}, artifactErr(fmt.Errorf("market: Prüfsumme des Artefakts stimmt nicht (%s statt %s)", sum, art.SHA256))
 	}
 	staging := filepath.Join(i.d.StagingDir, id)
 	m, err := func() (plugins.Manifest, error) {

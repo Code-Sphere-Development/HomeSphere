@@ -780,3 +780,56 @@ func TestIndexFetchRedirectIntoLANRefusedForPublicSource(t *testing.T) {
 		t.Fatalf("redirect of the index fetch into the LAN: %v", err)
 	}
 }
+
+func TestUpdateSourceKey(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	p := newPublisher(t)
+	p.publish(indexOf(2, pkg("shelly", "Shelly", "1.0.0")))
+	src := e.add(t, p, "")
+
+	// The publisher rotates its key and re-signs.
+	sk, pk, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	p.sk, p.pk = sk, pk
+	p.mu.Unlock()
+	p.publish(indexOf(3, pkg("shelly", "Shelly", "1.1.0")))
+
+	// A key the index does not verify with: nothing changes.
+	_, other, _ := GenerateKey()
+	key := other.String()
+	if err := e.src.Update(ctx, src.ID, Patch{PublicKey: &key}); !errors.Is(err, ErrFetch) {
+		t.Fatalf("wrong key: %v", err)
+	}
+	bad := "smarthome-market-v1:kaputt"
+	if err := e.src.Update(ctx, src.ID, Patch{PublicKey: &bad}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("malformed key: %v", err)
+	}
+	if got, _ := e.src.Get(ctx, src.ID); got.PublicKey != src.PublicKey || got.Serial != 2 {
+		t.Fatalf("changed after failures: %+v", got)
+	}
+
+	// The new key: stored with the index it verified.
+	key = pk.String()
+	name := "Neu"
+	if err := e.src.Update(ctx, src.ID, Patch{PublicKey: &key, Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := e.src.Get(ctx, src.ID); got.PublicKey != key || got.Serial != 3 || got.Name != "Neu" {
+		t.Fatalf("after rotation: %+v", got)
+	}
+
+	// The serial rule still applies to a key change.
+	p.publish(indexOf(1, pkg("shelly", "Shelly", "0.9.0")))
+	if err := e.src.Update(ctx, src.ID, Patch{PublicKey: &key}); !errors.Is(err, ErrFetch) {
+		t.Fatalf("older serial: %v", err)
+	}
+
+	// The official key is built in.
+	if err := e.src.Update(ctx, OfficialID, Patch{PublicKey: &key}); !errors.Is(err, ErrOfficialKey) {
+		t.Fatalf("official: %v", err)
+	}
+}

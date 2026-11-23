@@ -39,6 +39,8 @@ var (
 	ErrInUse = errors.New("market: Quelle hat installierte Pakete")
 	// ErrFetch: Add could not load or verify the source's index.
 	ErrFetch = errors.New("market: Index der Quelle nicht nutzbar")
+	// ErrOfficialKey: the official source's key is built in.
+	ErrOfficialKey = errors.New("market: der Schlüssel der offiziellen Quelle lässt sich nicht ändern")
 	// ErrOfficial: the official source can be disabled but not removed.
 	ErrOfficial = errors.New("market: die offizielle Quelle lässt sich nicht löschen")
 )
@@ -53,10 +55,12 @@ type Source struct {
 	Official                 bool
 }
 
-// Patch changes a source; nil fields stay.
+// Patch changes a source; nil fields stay. A new PublicKey is accepted
+// only if the source's index verifies with it (key rotation).
 type Patch struct {
 	Name                *string
 	Enabled, Prerelease *bool
+	PublicKey           *string
 }
 
 // Installed is a package installed from a source.
@@ -256,12 +260,71 @@ func (s *Sources) Add(ctx context.Context, name, rawURL, key string) (Source, er
 	return src, nil
 }
 
-// Update changes name, enabled and prerelease of a source.
+// Update changes name, enabled, prerelease and the public key of a source.
+// A new key is applied only if the index and signature fetched now verify
+// with it and pass the serial rule; key and index are then stored
+// together, under the refresh lock. Otherwise nothing changes (ErrInvalid
+// for a malformed key, ErrFetch for a failed fetch or check, ErrOfficialKey
+// for the official source).
 func (s *Sources) Update(ctx context.Context, id string, p Patch) error {
+	if p.PublicKey != nil {
+		return s.updateWithKey(ctx, id, p)
+	}
 	cur, err := s.Get(ctx, id)
 	if err != nil {
 		return err
 	}
+	if err := cur.apply(p); err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE market_sources SET name = ?, enabled = ?, prerelease = ? WHERE id = ?`,
+		cur.Name, b2i(cur.Enabled), b2i(cur.Prerelease), id)
+	return err
+}
+
+// updateWithKey is Update with a new public key.
+func (s *Sources) updateWithKey(ctx context.Context, id string, p Patch) error {
+	if id == OfficialID {
+		return ErrOfficialKey
+	}
+	pk, err := ParsePublicKey(strings.TrimSpace(*p.PublicKey))
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	src, idx, data, sig, err := func() (Source, Index, []byte, string, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		cur, err := s.Get(ctx, id)
+		if err != nil {
+			return Source{}, Index{}, nil, "", err
+		}
+		if err := cur.apply(p); err != nil {
+			return Source{}, Index{}, nil, "", err
+		}
+		cur.PublicKey = pk.String()
+		idx, data, sig, err := s.refresh(ctx, cur)
+		if err != nil {
+			return Source{}, Index{}, nil, "", fmt.Errorf("%w: %w", ErrFetch, err)
+		}
+		now := store.FormatTime(s.now())
+		if _, err := s.db.ExecContext(ctx, `UPDATE market_sources SET name = ?, enabled = ?, prerelease = ?,
+			public_key = ?, serial = ?, index_json = ?, index_sig = ?, fetched_at = ?, checked_at = ?, last_error = ''
+			WHERE id = ?`, cur.Name, b2i(cur.Enabled), b2i(cur.Prerelease), cur.PublicKey, idx.Serial, data, sig,
+			now, now, id); err != nil {
+			return Source{}, Index{}, nil, "", err
+		}
+		src, err := s.Get(ctx, id)
+		return src, idx, data, sig, err
+	}()
+	if err != nil {
+		return err
+	}
+	s.afterIndex(src, idx, data, sig)
+	return nil
+}
+
+// apply sets the name, enabled and prerelease fields of p.
+func (cur *Source) apply(p Patch) error {
 	if p.Name != nil {
 		cur.Name = strings.TrimSpace(*p.Name)
 		if cur.Name == "" {
@@ -274,9 +337,7 @@ func (s *Sources) Update(ctx context.Context, id string, p Patch) error {
 	if p.Prerelease != nil {
 		cur.Prerelease = *p.Prerelease
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE market_sources SET name = ?, enabled = ?, prerelease = ? WHERE id = ?`,
-		cur.Name, b2i(cur.Enabled), b2i(cur.Prerelease), id)
-	return err
+	return nil
 }
 
 // Remove deletes a source. It refuses the official source (ErrOfficial) and

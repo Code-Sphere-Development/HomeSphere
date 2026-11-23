@@ -75,7 +75,7 @@ func (i *Installer) start(typ, id, firstStep string, fn jobFunc) string {
 
 	go func() {
 		defer i.wg.Done() // the slot's count, taken in acquire
-		ctx, cancel := context.WithTimeout(context.Background(), jobTimeout)
+		ctx, cancel := context.WithTimeout(i.life, jobTimeout)
 		defer cancel()
 		err := fn(ctx, func(step string) {
 			i.mu.Lock()
@@ -119,13 +119,23 @@ func (i *Installer) Job(id string) (Job, bool) {
 	return *j, true
 }
 
-// Close refuses further jobs and restores (ErrClosed) and waits until
-// the holder of the slot – a job being validated or running, or Restore –
-// has given it back (shutdown). A tree staged by a dry run is removed.
+// Close refuses further jobs and restores (ErrClosed), cancels the
+// running one (it fails through its usual failure path: the row goes back
+// to its prior state, staging is emptied) and waits until the holder of
+// the slot – a job being validated or running, a dry run or Restore – has
+// given it back, at most closeWait (shutdown has a grace period). A tree
+// staged by a dry run is removed.
 func (i *Installer) Close() {
 	i.mu.Lock()
 	i.closed = true
 	i.mu.Unlock()
-	i.wg.Wait()
-	i.takeStaged().discard(i.d.StagingDir)
+	i.stop()
+	done := make(chan struct{})
+	go func() { i.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		i.takeStaged().discard(i.d.StagingDir)
+	case <-time.After(i.closeWait):
+		slog.Warn("market: shutdown does not wait longer for the running job", "waited", i.closeWait)
+	}
 }
