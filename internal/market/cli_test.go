@@ -234,19 +234,35 @@ func TestPackPluginRoundTripsThroughExtract(t *testing.T) {
 
 func TestPackTemplateAndOutInsidePlugin(t *testing.T) {
 	d := t.TempDir()
-	good, bad := filepath.Join(d, "good.json"), filepath.Join(d, "bad.json")
-	write(t, good, `{"format":1,"id":"wohnzimmer"}`, 0o644)
-	write(t, bad, `{"format":2,"id":"wohnzimmer"}`, 0o644)
+	good := filepath.Join(d, "good.json")
+	write(t, good, templateJSON("wohnzimmer", "x-weather"), 0o644)
 	if code, _, e := run(t, nil, "pack", good, "--type", "template", "--out", filepath.Join(d, "o.json")); code != 0 {
 		t.Fatal(e)
 	}
-	if code, _, _ := run(t, nil, "pack", bad, "--type", "template", "--out", filepath.Join(d, "o2.json")); code != 1 {
-		t.Errorf("bad template accepted")
+	for name, data := range map[string]string{
+		"format":       strings.Replace(templateJSON("wohnzimmer", "clock"), `"format": 1`, `"format": 2`, 1),
+		"real id":      strings.Replace(templateJSON("wohnzimmer", "clock"), `"slot": "licht"`, `"capability_id": "c1"`, 1),
+		"unknown type": templateJSON("wohnzimmer", "toaster"),
+	} {
+		bad := filepath.Join(d, "bad.json")
+		write(t, bad, data, 0o644)
+		if code, _, _ := run(t, nil, "pack", bad, "--type", "template", "--out", filepath.Join(d, "o2.json")); code != 1 {
+			t.Errorf("bad template accepted: %s", name)
+		}
 	}
 	pd := pluginDir(t, false)
 	if code, _, _ := run(t, nil, "pack", pd, "--type", "plugin", "--out", filepath.Join(pd, "o.tar.gz")); code != 1 {
 		t.Errorf("out inside plugin dir accepted")
 	}
+}
+
+// templateJSON is template id with a light slot and a widget of type extra.
+func templateJSON(id, extra string) string {
+	return `{"format": 1, "id": "` + id + `", "title": {"de": "Wohnzimmer", "en": "Living room"},
+  "slots": [{"id": "licht", "kind": "capability", "capability_type": "light", "label": {"de": "Licht", "en": "Light"}}],
+  "layout": {"version": 2, "sections": [{"id": "s1", "title": "", "widgets": [
+    {"id": "w1", "type": "light", "w": 2, "h": 1, "slot": "licht"},
+    {"id": "w2", "type": "` + extra + `", "w": 2, "h": 2}]}]}}`
 }
 
 func TestUsageErrors(t *testing.T) {

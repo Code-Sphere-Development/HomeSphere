@@ -65,6 +65,10 @@ func (l Layout) RestorePending() string { return filepath.Join(l.Core(), "restor
 // launcher's install operation, one directory per plugin ID.
 func (l Layout) MarketStagingDir() string { return filepath.Join(l.Core(), "market", "staging") }
 
+// MarketTemplatesDir holds installed marketplace dashboard templates
+// (<id>.json).
+func (l Layout) MarketTemplatesDir() string { return filepath.Join(l.Core(), "market", "templates") }
+
 // MarketPluginsDir is the plugin directory of installed market plugins
 // (root-owned with isolation).
 func (l Layout) MarketPluginsDir() string { return filepath.Join(l.Root, "market", "plugins") }

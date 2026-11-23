@@ -214,6 +214,7 @@ func New(cfg Config) (*App, error) {
 	a.engine = policy.NewEngine(a.grants, policy.NewIdentityLookup(a.identity), nil)
 	a.devices = devices.NewRegistry(db, a.bus, a.engine, a.grants)
 	a.dashboards = dashboards.New(db)
+	a.dashboards.SetMarketTemplates(dashboards.NewTemplateStore(l.MarketTemplatesDir()))
 	a.devices.OnDeviceMerged(a.dashboards.HandleDeviceMerged)
 	if err := a.dashboards.EnsureDefaults(context.Background()); err != nil {
 		db.Close()

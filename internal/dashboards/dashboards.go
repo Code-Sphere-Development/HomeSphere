@@ -76,6 +76,7 @@ type Service struct {
 	db      *store.DB
 	now     func() time.Time
 	catalog WidgetCatalog
+	market  *TemplateStore // installed marketplace templates; nil: none
 }
 
 // New returns a Service on db that knows the built-in widget types.
@@ -84,6 +85,10 @@ func New(db *store.DB) *Service { return &Service{db: db, now: time.Now, catalog
 // SetCatalog replaces the registered widget types (built-in ones plus those
 // of installed packages). Call before serving.
 func (s *Service) SetCatalog(c WidgetCatalog) { s.catalog = c }
+
+// SetMarketTemplates sets the store of installed marketplace templates.
+// Call before serving.
+func (s *Service) SetMarketTemplates(ts *TemplateStore) { s.market = ts }
 
 var umlauts = strings.NewReplacer("ä", "ae", "ö", "oe", "ü", "ue", "ß", "ss", "Ä", "ae", "Ö", "oe", "Ü", "ue")
 
@@ -171,10 +176,81 @@ func scanDashboard(r rowScanner) (Dashboard, error) {
 // unavailable templates and reserved or malformed slugs), ErrConflict if the
 // slug is taken or the template already has its dashboard.
 func (s *Service) Create(ctx context.Context, n NewDashboard) (Dashboard, error) {
-	return s.create(ctx, n)
+	return s.create(ctx, n, nil)
 }
 
-func (s *Service) create(ctx context.Context, n NewDashboard) (Dashboard, error) {
+// CreateFromTemplate adds an own dashboard from the installed marketplace
+// template n.Template with its slots filled from assign (Apply); empty
+// Title and Icon default to the template's. The layout must pass Validate
+// with refs and is stored for desktop (the other form factors inherit
+// it). ErrInvalid for an unknown template, ErrSlotMissing or
+// ErrSlotUnknown for a bad assignment, a *LayoutError for a refused
+// layout. The dashboard does not stay linked to the template.
+func (s *Service) CreateFromTemplate(ctx context.Context, n NewDashboard, assign map[string]string, refs RefChecker) (Dashboard, error) {
+	if s.market == nil {
+		return Dashboard{}, ErrInvalid
+	}
+	t, err := s.market.Get(n.Template)
+	if errors.Is(err, ErrNotFound) {
+		return Dashboard{}, ErrInvalid
+	}
+	if err != nil {
+		return Dashboard{}, err
+	}
+	l, err := Apply(t, assign)
+	if err != nil {
+		return Dashboard{}, err
+	}
+	if err := validate(ctx, l, Columns(FFDesktop), s.catalog, refs, nil); err != nil {
+		return Dashboard{}, err
+	}
+	n.Template = ""
+	if n.Title == "" {
+		n.Title = t.Title["de"]
+	}
+	if n.Icon == "" {
+		n.Icon = t.Icon
+	}
+	return s.create(ctx, n, &l)
+}
+
+// MarketTemplates returns the installed marketplace templates by German
+// title.
+func (s *Service) MarketTemplates() []MarketTemplate {
+	if s.market == nil {
+		return []MarketTemplate{}
+	}
+	return s.market.List()
+}
+
+// ExportTemplate turns the desktop layout of d (own or inherited; for a
+// standard dashboard the one generated from visible) into a template with
+// an id from the slug and the dashboard's title and icon. names and
+// capType describe the referenced objects (see Export).
+func (s *Service) ExportTemplate(ctx context.Context, d Dashboard, visible []devices.DeviceView,
+	names func(kind, id string) string, capType func(capID string) string) (MarketTemplate, error) {
+	l := LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}
+	if d.Template != "" {
+		l = Generate(d.Template, visible, FFDesktop)
+	} else if st, ok, err := s.StoredLayout(ctx, d.ID, FFDesktop); err != nil {
+		return MarketTemplate{}, err
+	} else if ok {
+		l = st.Layout
+	}
+	t, err := Export(l, names, capType)
+	if err != nil {
+		return MarketTemplate{}, err
+	}
+	title := truncateRunes(d.Title, maxLabelRunes)
+	t.ID, t.Title = templateIDFromSlug(d.Slug), map[string]string{"de": title, "en": title}
+	if templateIconPattern.MatchString(d.Icon) {
+		t.Icon = d.Icon
+	}
+	return t, nil
+}
+
+// create inserts the dashboard and, if given, its desktop layout.
+func (s *Service) create(ctx context.Context, n NewDashboard, layout *LayoutV2) (Dashboard, error) {
 	if n.Template != "" {
 		t, ok := LookupTemplate(n.Template)
 		if !ok || !t.Available {
@@ -218,6 +294,15 @@ func (s *Service) create(ctx context.Context, n NewDashboard) (Dashboard, error)
 		if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: dashboards.template") {
 			return ErrConflict
 		}
+		if err != nil || layout == nil {
+			return err
+		}
+		raw, err := json.Marshal(layout)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO dashboard_layouts(dashboard_id, form_factor, layout_json, revision) VALUES (?,?,?,1)`,
+			id, string(FFDesktop), string(raw))
 		return err
 	})
 	if err != nil {
@@ -360,7 +445,7 @@ func (s *Service) EnsureDefaults(ctx context.Context) error {
 		return nil
 	}
 	for _, id := range defaultTemplates {
-		if _, err := s.create(ctx, NewDashboard{Template: id, ShowInSidebar: true}); err != nil && !errors.Is(err, ErrConflict) {
+		if _, err := s.create(ctx, NewDashboard{Template: id, ShowInSidebar: true}, nil); err != nil && !errors.Is(err, ErrConflict) {
 			return err
 		}
 	}

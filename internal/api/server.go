@@ -353,6 +353,7 @@ func (s *server) apiRouter() http.Handler {
 		// Dashboards: sessions and tokens may read what they may open.
 		r.Get("/dashboards", s.listDashboards)
 		r.With(requireAdmin).Get("/dashboards/templates", s.listDashboardTemplates)
+		r.With(requireAdmin).Get("/dashboards/{id}/template", s.exportDashboardTemplate)
 		r.Get("/dashboards/{slug}", s.getDashboard)
 		// Apps: sessions and tokens may list what they may open; only
 		// sessions launch (the ticket is bound to the session).
