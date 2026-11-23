@@ -2,6 +2,7 @@ import { writable, type Readable } from 'svelte/store';
 import { ApiError, request } from './api';
 import type { Dashboard } from './dashboards';
 import { addDays, daysBetween, weekdayOffset, type Rule } from './recur';
+import { session } from './stores/session';
 import { onAccessChanged, onReconnected, onTasksChanged } from './ws';
 
 /** A level on a list, ascending (spec §6). */
@@ -48,6 +49,8 @@ export interface Task {
   recurring: boolean;
   last_done_at: string | null;
   last_done_by: string;
+  /** The version an edit sends back as expected_updated_at. */
+  updated_at: string;
 }
 
 /** What a task is created or changed with (PATCH sends only the given fields). */
@@ -92,6 +95,8 @@ export interface WeekView extends PlatformDay {
 export interface PlatformDay {
   today: string;
   next_day_at: string;
+  /** The ms until next_day_at by the core's clock (independent of the browser's clock). */
+  next_day_in_ms?: number;
 }
 
 /** A helper person (who can be assigned or take turns). */
@@ -121,9 +126,13 @@ export async function createTask(listId: string, input: TaskInput): Promise<Task
   return request<Task>('POST', `/tasks/lists/${enc(listId)}/tasks`, input);
 }
 
-/** PATCH /tasks/{id}: recurrence null removes the rule. */
-export async function updateTask(id: string, patch: Partial<TaskInput>): Promise<Task> {
-  return request<Task>('PATCH', `/tasks/${enc(id)}`, patch);
+/**
+ * PATCH /tasks/{id} with only the changed fields: recurrence null removes
+ * the rule. With expectedUpdatedAt (the updated_at of the task the edit
+ * is based on) a task changed meanwhile is 409 conflict.
+ */
+export async function updateTask(id: string, patch: Partial<TaskInput>, expectedUpdatedAt?: string): Promise<Task> {
+  return request<Task>('PATCH', `/tasks/${enc(id)}`, expectedUpdatedAt ? { ...patch, expected_updated_at: expectedUpdatedAt } : patch);
 }
 
 export async function deleteTask(id: string): Promise<void> {
@@ -196,23 +205,48 @@ export interface Feed<T> extends Readable<FeedState<T>> {
 export interface FeedDeps {
   /** Registers the reload trigger: list ids of tasks_changed, or null for access changes and reconnects. Returns its removal. */
   onChange: (reload: (listIds: string[] | null) => void) => () => void;
+  /** Registers the trigger for another signed-in user (the data of the former one must not show). Returns its removal. */
+  onSessionChange?: (reset: () => void) => () => void;
 }
 
 const feedDeps: FeedDeps = {
   onChange(reload) {
     const offs = [onTasksChanged((ids) => reload(ids)), onAccessChanged(() => reload(null)), onReconnected(() => reload(null))];
     return () => offs.forEach((off) => off());
+  },
+  onSessionChange(reset) {
+    let user: string | undefined | null = null; // null: not seen yet
+    return session.subscribe((s) => {
+      if (!s.loaded) return;
+      const id = s.state?.authenticated ? s.state.user?.id : undefined;
+      if (user !== null && id !== user) reset();
+      user = id;
+    });
   }
 };
 
 /** Longest wait for a day change (timers misbehave beyond ~24 days; a day is plenty). */
 const MAX_DAY_WAIT = 86400000;
 
-/** The ms until data's platform day ends (+1 s), or null when it carries none. */
+/** First and longest wait when a reload at the day change brought no new day. */
+const DAY_RETRY_MIN = 30000;
+const DAY_RETRY_MAX = 300000;
+
+function platformDay(data: unknown): Partial<PlatformDay> {
+  return data && typeof data === 'object' ? (data as Partial<PlatformDay>) : {};
+}
+
+/**
+ * The ms until data's platform day ends (+1 s), or null when it carries
+ * none: next_day_in_ms (the core's clock) when given, else next_day_at
+ * against the browser's clock.
+ */
 function untilNextDay(data: unknown): number | null {
-  const at = data && typeof data === 'object' ? (data as Partial<PlatformDay>).next_day_at : undefined;
-  if (typeof at !== 'string') return null;
-  const ms = Date.parse(at) - Date.now() + 1000;
+  const { next_day_at: at, next_day_in_ms: inMs } = platformDay(data);
+  let ms: number;
+  if (typeof inMs === 'number') ms = inMs + 1000;
+  else if (typeof at === 'string') ms = Date.parse(at) - Date.now() + 1000;
+  else return null;
   return Number.isFinite(ms) ? Math.min(MAX_DAY_WAIT, Math.max(1000, ms)) : null;
 }
 
@@ -221,18 +255,25 @@ function untilNextDay(data: unknown): number | null {
  * source: loaded while subscribed, reloaded when tasks_changed names a
  * list it concerns, when the viewer's rights change, after a reconnect
  * and when the platform's day ends (data carrying next_day_at), so
- * "heute"/"überfällig" follow the date. The core answers with the
- * viewer's own rights, so nothing foreign is revealed.
+ * "heute"/"überfällig" follow the date. A reload at the day change that
+ * brings the same day again (clocks apart, a failed load) waits longer
+ * each time (30 s doubling to 5 min) instead of reloading every second.
+ * The data is dropped when the last subscriber leaves and when another
+ * user signs in. The core answers with the viewer's own rights, so
+ * nothing foreign is revealed.
  */
 export function createFeed<T>(load: () => Promise<T>, concerns: (listIds: string[]) => boolean, deps: FeedDeps = feedDeps): Feed<T> {
   let seq = 0;
   let active = false;
-  let current: FeedState<T> = { status: 'loading', data: null };
+  const initial: FeedState<T> = { status: 'loading', data: null };
+  let current = initial;
   let runNow = () => {};
   const store = writable<FeedState<T>>(current, (set) => {
     active = true;
     let dayTimer: ReturnType<typeof setTimeout> | undefined;
-    const run = async () => {
+    let lastDay: string | undefined;
+    let retry = 0;
+    const run = async (atDayChange = false) => {
       const my = ++seq;
       let next: FeedState<T>;
       try {
@@ -245,19 +286,34 @@ export function createFeed<T>(load: () => Promise<T>, concerns: (listIds: string
       current = next;
       set(current);
       clearTimeout(dayTimer);
-      const wait = untilNextDay(current.data);
-      if (wait !== null) dayTimer = setTimeout(() => void run(), wait);
+      const day = platformDay(current.data).next_day_at;
+      let wait = untilNextDay(current.data);
+      if (atDayChange && wait !== null && day === lastDay) {
+        retry = retry ? Math.min(DAY_RETRY_MAX, retry * 2) : DAY_RETRY_MIN;
+        wait = retry;
+      } else if (day !== lastDay) retry = 0;
+      lastDay = day;
+      if (wait !== null) dayTimer = setTimeout(() => void run(true), wait);
     };
     runNow = () => void run();
     void run();
     const off = deps.onChange((ids) => {
       if (ids === null || concerns(ids)) void run();
     });
+    const offSession = deps.onSessionChange?.(() => {
+      current = initial;
+      set(current);
+      void run();
+    });
     return () => {
       active = false;
       seq++;
       clearTimeout(dayTimer);
       off();
+      offSession?.();
+      // The next subscriber (perhaps another user) starts from nothing.
+      current = initial;
+      set(current);
     };
   });
   return {

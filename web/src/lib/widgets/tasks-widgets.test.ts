@@ -62,6 +62,7 @@ function task(id: string, title: string, over: Partial<Task> = {}): Task {
     recurring: false,
     last_done_at: null,
     last_done_by: '',
+    updated_at: '2030-06-12T08:00:00.000000000Z',
     ...over
   };
 }
@@ -88,6 +89,9 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
+/** Waits until the hint bar (the widget's live region) says text. */
+const barSays = (text: string) => waitFor(() => expect(screen.getByRole('status').textContent).toContain(text));
+
 const posted = (path: string) => calls.filter((c) => c.method !== 'GET' && c.path === path);
 
 test('task list: due dates as text, tick off, then "Rückgängig" for 10 seconds', async () => {
@@ -108,12 +112,17 @@ test('task list: due dates as text, tick off, then "Rückgängig" for 10 seconds
   // complete, not edit: no new task field, titles are not buttons.
   expect(screen.queryByPlaceholderText('Neue Aufgabe')).toBeNull();
   expect(screen.queryByRole('button', { name: '„Spülen“ bearbeiten' })).toBeNull();
+  // The live region is there, empty, before anything is said.
+  expect(screen.getByRole('status').getAttribute('aria-live')).toBe('polite');
+  expect(screen.getByRole('status').textContent?.trim()).toBe('');
 
   await fireEvent.click(screen.getByRole('button', { name: '„Spülen“ abhaken' }));
   await waitFor(() => expect(posted('/tasks/t1/complete')).toHaveLength(1));
   expect(posted('/tasks/t1/complete')[0].body).toEqual({ expected_due: overdue.due_date });
-  const bar = await screen.findByRole('status');
-  expect(bar.textContent).toContain('„Spülen“ erledigt.');
+  await barSays('„Spülen“ erledigt.');
+  const bar = screen.getByRole('status');
+  // The live region was there before its text; "Rückgängig" takes the focus.
+  await waitFor(() => expect(document.activeElement).toBe(within(bar).getByRole('button', { name: 'Rückgängig' })));
   await fireEvent.click(within(bar).getByRole('button', { name: 'Rückgängig' }));
   await waitFor(() => expect(posted('/tasks/t1/undo')).toHaveLength(1));
 
@@ -121,7 +130,7 @@ test('task list: due dates as text, tick off, then "Rückgängig" for 10 seconds
   const tick = screen.getByRole('button', { name: '„Spülen“ abhaken' }) as HTMLButtonElement;
   await waitFor(() => expect(tick.disabled).toBe(false));
   await fireEvent.click(tick);
-  expect((await screen.findByRole('status')).textContent).toContain('erledigt');
+  await barSays('erledigt');
   vi.advanceTimersByTime(10001);
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Rückgängig' })).toBeNull());
 });
@@ -133,7 +142,7 @@ test('task list: a tick that lost the race says so', async () => {
   };
   render(TaskList, props({ list_id: 'l1' }));
   await fireEvent.click(await screen.findByRole('button', { name: '„Spülen“ abhaken' }));
-  expect((await screen.findByRole('status')).textContent).toContain('inzwischen schon erledigt');
+  await barSays('inzwischen schon erledigt');
   expect(screen.queryByRole('button', { name: 'Rückgängig' })).toBeNull();
   // The list is loaded again (it moved on meanwhile).
   await waitFor(() => expect(calls.filter((c) => c.method === 'GET' && c.path === '/tasks/lists/l1')).toHaveLength(2));
@@ -207,15 +216,45 @@ test('task list: edit adds tasks and saves rule and rotation from the modal', as
   await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
 
   await waitFor(() => expect(posted('/tasks/t1')).toHaveLength(1));
+  // Only the changed fields, with the version the edit is based on.
   expect(posted('/tasks/t1')[0].body).toEqual({
-    title: 'Bad putzen',
-    notes: '',
-    due_date: due,
-    due_time: '',
-    assignee_id: '',
     recurrence: { freq: 'weekly', interval: 1, weekdays: [wd], mode: 'fixed' },
-    rotation: ['p1', 'p2']
+    rotation: ['p1', 'p2'],
+    expected_updated_at: t1.updated_at
   });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+test('task dialog: a task ticked meanwhile is not rolled back; the dialog reloads it', async () => {
+  const rule = { freq: 'daily' as const, interval: 1, mode: 'fixed' as const };
+  const opened = task('t1', 'Bad', { due_date: today, recurring: true, recurrence: rule, rotation: ['p1', 'p2'], assignee_id: 'p1' });
+  const ticked = { ...opened, due_date: addDays(today, 1), assignee_id: 'p2', updated_at: '2030-06-12T09:00:00.000000000Z' };
+  let current = opened;
+  routes['GET /tasks/lists/l1'] = () => ({ list: list('edit'), tasks: [current] });
+  routes['GET /tasks/lists/l1?include=done'] = () => ({ list: list('edit'), tasks: [current] });
+  routes['PATCH /tasks/t1'] = (b) => {
+    const body = b as { expected_updated_at: string };
+    if (body.expected_updated_at !== current.updated_at) throw new ApiError('conflict', 409);
+    return { ...current, ...(b as object) };
+  };
+  render(TaskList, props({ list_id: 'l1' }));
+  await fireEvent.click(await screen.findByRole('button', { name: '„Bad“ bearbeiten' }));
+  const d = within(await screen.findByRole('dialog'));
+  current = ticked; // someone ticks it while the dialog is open
+  await fireEvent.input(d.getByLabelText('Titel'), { target: { value: 'Bad putzen' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  // Not the due date or person of the opened version: only the title.
+  await waitFor(() => expect(posted('/tasks/t1')).toHaveLength(1));
+  expect(posted('/tasks/t1')[0].body).toEqual({ title: 'Bad putzen', expected_updated_at: opened.updated_at });
+  expect((await d.findByRole('status')).textContent).toContain('inzwischen geändert');
+  // The current version is the base now; the own change is kept.
+  expect((d.getByLabelText('Fällig am') as HTMLInputElement).value).toBe(ticked.due_date);
+  expect((d.getByLabelText('Titel') as HTMLInputElement).value).toBe('Bad putzen');
+  const save = screen.getByRole('button', { name: 'Speichern' }) as HTMLButtonElement;
+  await waitFor(() => expect(save.disabled).toBe(false));
+  await fireEvent.click(save);
+  await waitFor(() => expect(posted('/tasks/t1')).toHaveLength(2));
+  expect(posted('/tasks/t1')[1].body).toEqual({ title: 'Bad putzen', expected_updated_at: ticked.updated_at });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
@@ -250,6 +289,22 @@ test('task dialog: a due date set later fills the rule; removed persons are mark
   // Monthly takes the day of the date.
   await fireEvent.change(d.getByLabelText('Abstand'), { target: { value: 'monthly' } });
   expect(d.getByText('Jeden Monat am 13.')).toBeTruthy();
+});
+
+test('rule editor: the weekday follows a changed due date until one is chosen', async () => {
+  routes['GET /tasks/lists/l1'] = () => ({ list: list('edit'), tasks: [task('t1', 'Lüften')] });
+  render(TaskList, props({ list_id: 'l1' }));
+  await fireEvent.click(await screen.findByRole('button', { name: '„Lüften“ bearbeiten' }));
+  const d = within(await screen.findByRole('dialog'));
+  await fireEvent.click(d.getByRole('checkbox', { name: 'Wiederholen' }));
+  await fireEvent.input(d.getByLabelText('Fällig am'), { target: { value: '2030-06-13' } }); // Thursday
+  await fireEvent.input(d.getByLabelText('Fällig am'), { target: { value: '2030-06-14' } }); // Friday
+  expect(d.getByText('Jede Woche Fr')).toBeTruthy();
+  expect((d.getByRole('checkbox', { name: 'Do' }) as HTMLInputElement).checked).toBe(false);
+  // Chosen by hand: a later date no longer changes the weekdays.
+  await fireEvent.click(d.getByRole('checkbox', { name: 'Mo' }));
+  await fireEvent.input(d.getByLabelText('Fällig am'), { target: { value: '2030-06-18' } }); // Tuesday
+  expect(d.getByText('Jede Woche Mo und Fr')).toBeTruthy();
 });
 
 // Putzplan.
@@ -301,7 +356,7 @@ test('chore plan: who is on duty and done per cell, ticking today, week paging',
   await fireEvent.click(await screen.findByRole('button', { name: '„Bad putzen“ für heute abhaken' }));
   await waitFor(() => expect(posted('/tasks/r1/complete')).toHaveLength(1));
   expect(posted('/tasks/r1/complete')[0].body).toEqual({ expected_due: today });
-  expect((await screen.findByRole('status')).textContent).toContain('„Bad putzen“ erledigt.');
+  await barSays('„Bad putzen“ erledigt.');
 
   await fireEvent.click(screen.getByRole('button', { name: 'Nächste Woche' }));
   expect(await screen.findByText('Keine wiederkehrenden Aufgaben in dieser Woche.')).toBeTruthy();
@@ -334,6 +389,20 @@ test('chore plan: on phones a list per day', async () => {
   expect(days.filter((h) => h.textContent?.includes('heute'))).toHaveLength(1);
   expect(screen.getAllByText('Nichts geplant')).toHaveLength(5);
   expect(screen.getByText('Anna Lisa')).toBeTruthy(); // full names on the list
+});
+
+test('chore plan: on phones an overdue task with a cell today says it is overdue', async () => {
+  choreRoutes();
+  const since = addDays(today, -3);
+  routes['GET /tasks/week?lists=l1'] = () => {
+    const w = weekOf(monday);
+    w.rows[0] = { ...w.rows[0], overdue: true, overdue_since: since };
+    return w;
+  };
+  render(ChoreWeek, props({ list_ids: ['l1'] }, { formFactor: 'phone' }));
+  await screen.findByText('Ben');
+  const todayItem = screen.getAllByRole('heading', { level: 4 }).find((h) => h.textContent?.includes('heute'))?.parentElement as HTMLElement;
+  expect(within(todayItem).getByText('überfällig seit 3 Tagen')).toBeTruthy();
 });
 
 test('chore plan: no tick below complete', async () => {

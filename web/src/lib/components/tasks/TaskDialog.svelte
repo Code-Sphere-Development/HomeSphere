@@ -1,9 +1,10 @@
 <script lang="ts">
   import { mdiArrowDown, mdiArrowUp, mdiClose, mdiDragVertical } from '@mdi/js';
+  import { ApiError } from '$lib/api';
   import { errorMessage } from '$lib/errors';
   import { t } from '$lib/i18n';
-  import type { Rule } from '$lib/recur';
-  import { createTask, deleteTask, taskPersons, updateTask, type Task, type TaskInput } from '$lib/tasks';
+  import { normalizeRule, type Rule } from '$lib/recur';
+  import { createTask, deleteTask, loadTaskList, taskPersons, updateTask, type Task, type TaskInput } from '$lib/tasks';
   import Dialog from '../Dialog.svelte';
   import Icon from '../Icon.svelte';
   import RuleEditor from './RuleEditor.svelte';
@@ -15,6 +16,12 @@
    * Saved only on "Speichern"; onsaved / ondeleted tell the widget to
    * reload. The persons to choose from come from GET /tasks/persons (all
    * of them for an editor).
+   *
+   * An edit sends only the fields changed against the task as opened,
+   * with its updated_at: if the task changed meanwhile (ticked, edited
+   * elsewhere) the core answers 409 conflict, nothing is overwritten, and
+   * the dialog takes the current task as its base, keeping the changes
+   * made here, and asks to check and save again.
    */
   let {
     listId,
@@ -33,18 +40,23 @@
 
   const uid = `task-${Math.random().toString(36).slice(2)}`;
   // svelte-ignore state_referenced_locally
-  const orig = task;
-  let title = $state(orig?.title ?? '');
-  let notes = $state(orig?.notes ?? '');
-  let dueDate = $state(orig?.due_date ?? '');
-  let dueTime = $state(orig?.due_time ?? '');
-  let assignee = $state(orig?.assignee_id ?? '');
-  let rotation = $state<string[]>([...(orig?.rotation ?? [])]);
-  let rule = $state<Rule | null>(orig?.recurrence ?? null);
+  const opened = task;
+  /** The version the edit is based on (the current one after a conflict). */
+  let orig = $state.raw(opened);
+  let title = $state(opened?.title ?? '');
+  let notes = $state(opened?.notes ?? '');
+  let dueDate = $state(opened?.due_date ?? '');
+  let dueTime = $state(opened?.due_time ?? '');
+  let assignee = $state(opened?.assignee_id ?? '');
+  let rotation = $state<string[]>([...(opened?.rotation ?? [])]);
+  let rule = $state<Rule | null>(opened?.recurrence ?? null);
   let ruleValid = $state(true);
   let toAdd = $state('');
   let busy = $state(false);
   let error = $state('');
+  /** Set after a conflict: the task was reloaded. */
+  let notice = $state('');
+  let ruleGen = $state(0);
   let confirmDelete = $state(false);
   let dragFrom = $state<number | null>(null);
 
@@ -81,7 +93,24 @@
       error = t('tasks.dialog.due_required');
       return;
     }
-    const input: TaskInput = {
+    const input = currentInput();
+    busy = true;
+    try {
+      if (!orig) onsaved(await createTask(listId, input));
+      else {
+        const patch = changedFields(orig, input);
+        onsaved(Object.keys(patch).length === 0 ? orig : await updateTask(orig.id, patch, orig.updated_at));
+      }
+    } catch (err) {
+      if (orig && err instanceof ApiError && err.code === 'conflict') await rebase(orig);
+      else error = `${t('tasks.dialog.save_failed')} ${errorMessage(err)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  function currentInput(): TaskInput {
+    return {
       title: title.trim(),
       notes,
       due_date: dueDate,
@@ -90,14 +119,53 @@
       recurrence: rule,
       rotation
     };
-    busy = true;
+  }
+
+  function ruleKey(r: Rule | null): string {
+    return JSON.stringify(r ? normalizeRule(r) : null);
+  }
+
+  /** The fields of input that differ from base (rule and rotation compared by value). */
+  function changedFields(base: Task, input: TaskInput): Partial<TaskInput> {
+    const patch: Partial<TaskInput> = {};
+    if (input.title !== base.title) patch.title = input.title;
+    if (input.notes !== base.notes) patch.notes = input.notes;
+    if (input.due_date !== base.due_date) patch.due_date = input.due_date;
+    if (input.due_time !== base.due_time) patch.due_time = input.due_time;
+    if (input.assignee_id !== base.assignee_id) patch.assignee_id = input.assignee_id;
+    if (ruleKey(input.recurrence) !== ruleKey(base.recurrence)) patch.recurrence = input.recurrence;
+    if (JSON.stringify(input.rotation) !== JSON.stringify(base.rotation)) patch.rotation = input.rotation;
+    return patch;
+  }
+
+  /**
+   * After a conflict: loads the current task and makes it the base; the
+   * fields not changed here take its values, the changed ones stay.
+   */
+  async function rebase(base: Task) {
+    let fresh: Task | undefined;
     try {
-      onsaved(orig ? await updateTask(orig.id, input) : await createTask(listId, input));
-    } catch (err) {
-      error = `${t('tasks.dialog.save_failed')} ${errorMessage(err)}`;
-    } finally {
-      busy = false;
+      fresh = (await loadTaskList(base.list_id, true)).tasks.find((x) => x.id === base.id);
+    } catch {
+      fresh = undefined;
     }
+    if (!fresh) {
+      error = t('tasks.dialog.conflict_gone');
+      return;
+    }
+    const changed = changedFields(base, currentInput());
+    if (!('title' in changed)) title = fresh.title;
+    if (!('notes' in changed)) notes = fresh.notes;
+    if (!('due_date' in changed)) dueDate = fresh.due_date;
+    if (!('due_time' in changed)) dueTime = fresh.due_time;
+    if (!('assignee_id' in changed)) assignee = fresh.assignee_id;
+    if (!('rotation' in changed)) rotation = [...fresh.rotation];
+    if (!('recurrence' in changed) && ruleKey(fresh.recurrence) !== ruleKey(rule)) {
+      rule = fresh.recurrence;
+      ruleGen++; // the editor starts again from the current rule
+    }
+    orig = fresh;
+    notice = t('tasks.dialog.conflict');
   }
 
   async function remove() {
@@ -148,14 +216,16 @@
       </label>
     </div>
 
-    <RuleEditor
-      value={rule}
-      due={dueDate}
-      onchange={(r, ok) => {
-        rule = r;
-        ruleValid = ok;
-      }}
-    />
+    {#key ruleGen}
+      <RuleEditor
+        value={rule}
+        due={dueDate}
+        onchange={(r, ok) => {
+          rule = r;
+          ruleValid = ok;
+        }}
+      />
+    {/key}
 
     <fieldset class="rotation">
       <legend>{t('tasks.dialog.rotation')}</legend>
@@ -210,6 +280,7 @@
       {/if}
     </fieldset>
 
+    {#if notice}<p class="notice" role="status">{notice}</p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </form>
 
@@ -256,6 +327,7 @@
     font-weight: 600;
   }
   .rotation p,
+  .notice,
   .error {
     margin: 0;
   }
