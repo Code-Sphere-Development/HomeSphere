@@ -18,10 +18,13 @@ type WeekView struct {
 }
 
 // WeekRow is one recurring task in a WeekView; Cells hold its
-// occurrences of the week by date.
+// occurrences of the week by date. Overdue is set while the current due
+// date (OverdueSince) lies before today, whichever week is shown.
 type WeekRow struct {
 	TaskID, Title, ListID string
 	Cells                 []WeekCell
+	Overdue               bool
+	OverdueSince          Date
 }
 
 // WeekCell is one occurrence: who is (or was) on duty, and whether it was
@@ -41,8 +44,9 @@ type WeekCell struct {
 //
 // Dates before a task's current due date come from its history: each
 // completion and each skipped date as recorded. The current due date and
-// the planned dates after it are computed; the person of each of them
-// follows the rotation from the current assignee on.
+// the planned dates after it are computed: up to today (an overdue task)
+// the current assignee, after that the rotation moves on once per date,
+// matching what completing the task now would do.
 func (s *Store) Week(ctx context.Context, sub policy.Subject, listIDs []string, start Date) (WeekView, error) {
 	end := start.AddDays(6)
 	view := WeekView{Rows: []WeekRow{}}
@@ -136,18 +140,41 @@ func (s *Store) Week(ctx context.Context, sub policy.Subject, listIDs []string, 
 		return WeekView{}, err
 	}
 
+	today := s.Today()
 	for _, t := range tasks {
-		row := WeekRow{TaskID: t.ID, Title: t.Title, ListID: t.ListID, Cells: history[t.ID]}
-		if due, err := ParseDate(t.DueDate); err == nil && !due.After(end) {
-			// Occurrences from the current due date on: the k-th one is the
-			// k-th person of the rotation after the current assignee.
+		row := WeekRow{TaskID: t.ID, Title: t.Title, ListID: t.ListID}
+		due, err := ParseDate(t.DueDate)
+		if err != nil {
+			row.Cells = history[t.ID]
+		} else {
+			// History covers the dates before the current due date only, so
+			// a date never gets a recorded and a computed cell.
+			for _, c := range history[t.ID] {
+				if c.Date.Before(due) {
+					row.Cells = append(row.Cells, c)
+				}
+			}
+			if due.Before(today) {
+				row.Overdue, row.OverdueSince = true, due
+			}
+		}
+		if err == nil && !due.After(end) {
+			// Occurrences from the current due date on. Completing now jumps
+			// to the first planned date after both the due date and today
+			// (Next) and hands over once: the dates up to there stay with the
+			// current assignee (done or skipped), each later one goes to the
+			// next person of the rotation.
+			jump := due
+			if today.After(jump) {
+				jump = today
+			}
 			person := t.AssigneeID
 			for _, d := range Occurrences(*t.Rule, due, due, end) {
+				if d.After(jump) && len(t.Rotation) > 0 {
+					person = nextAssignee(t.Rotation, person, alive)
+				}
 				if !d.Before(start) {
 					row.Cells = append(row.Cells, WeekCell{Date: d, PersonID: person})
-				}
-				if len(t.Rotation) > 0 {
-					person = nextAssignee(t.Rotation, person, alive)
 				}
 			}
 		}

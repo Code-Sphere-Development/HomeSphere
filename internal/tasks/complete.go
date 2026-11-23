@@ -216,8 +216,8 @@ func lastCompletion(ctx context.Context, q queryer, taskID string) (Completion, 
 // before (all of it is in the completion row: its due date and person
 // were the task's), and the completion with the dates it skipped is
 // deleted. It needs complete; the completion of another user (or of an
-// automation) needs edit. Without a completion in the window it is
-// ErrUndoExpired.
+// automation) needs edit. Without a completion in the window, or when the
+// task was edited after it, it is ErrUndoExpired.
 func (s *Store) Undo(ctx context.Context, sub policy.Subject, taskID string) (Task, error) {
 	_, lvl, err := s.requireLevel(ctx, sub, taskID, LevelComplete)
 	if err != nil {
@@ -236,7 +236,9 @@ func (s *Store) Undo(ctx context.Context, sub policy.Subject, taskID string) (Ta
 		if err != nil {
 			return err
 		}
-		if now.Sub(c.DoneAt) > UndoWindow || (t.Rule == nil && t.DoneAt == nil) {
+		// An edit after the completion (updated_at later than its done_at)
+		// would be overwritten by restoring: undo is no longer possible.
+		if now.Sub(c.DoneAt) > UndoWindow || t.UpdatedAt.After(c.DoneAt) || (t.Rule == nil && t.DoneAt == nil) {
 			return ErrUndoExpired
 		}
 		if (sub.UserID == "" || c.DoneBy != sub.UserID) && !lvl.AtLeast(LevelEdit) {

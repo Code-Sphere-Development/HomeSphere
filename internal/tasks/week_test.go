@@ -92,6 +92,64 @@ func TestWeekViewRotationAndDone(t *testing.T) {
 		"Müll": "2026-12-04 p1 open",
 	})
 
+	for _, r := range past.Rows {
+		if r.Overdue || !r.OverdueSince.IsZero() {
+			t.Fatalf("%s overdue: %+v", r.Title, r)
+		}
+	}
+
+	// Overdue: Mondays and Thursdays, due last Monday (p1), not done by
+	// today. The dates up to today stay with p1; the first one after today
+	// is p2's, exactly what completing it now hands over to.
+	flur := f.task(Task{ListID: l.ID, Title: "Flur", DueDate: "2026-11-16", Rule: weekly("mo", "th"),
+		Rotation: []string{"p1", "p2", "p3"}})
+	row := func(v WeekView, title string) WeekRow {
+		t.Helper()
+		for _, r := range v.Rows {
+			if r.Title == title {
+				return r
+			}
+		}
+		t.Fatalf("no row %s: %+v", title, v.Rows)
+		return WeekRow{}
+	}
+	cur := row(week("2026-11-23", l.ID), "Flur")
+	if got := cellsString(cur); got != "2026-11-23 p1 open, 2026-11-26 p2 open" {
+		t.Fatalf("overdue current week: %q", got)
+	}
+	if !cur.Overdue || cur.OverdueSince.String() != "2026-11-16" {
+		t.Fatalf("overdue flag: %+v", cur)
+	}
+	if got := cellsString(row(week("2026-11-16", l.ID), "Flur")); got != "2026-11-16 p1 open, 2026-11-19 p1 open" {
+		t.Fatalf("overdue past week: %q", got)
+	}
+	if got := cellsString(row(week("2026-11-30", l.ID), "Flur")); got != "2026-11-30 p3 open, 2026-12-03 p1 open" {
+		t.Fatalf("overdue next week: %q", got)
+	}
+	done, err := f.st.Complete(ctx, subA, flur.ID, "2026-11-16")
+	if err != nil || done.DueDate != "2026-11-26" || done.AssigneeID != "p2" {
+		t.Fatalf("complete overdue: %+v %v", done, err)
+	}
+	// After completing: the completion and the skipped date come from the
+	// history, one cell per date; no longer overdue. Today's planned date
+	// counts as the one just done (Next), so it is neither recorded nor
+	// open any more.
+	cur = row(week("2026-11-23", l.ID), "Flur")
+	if got := cellsString(cur); got != "2026-11-26 p2 open" || cur.Overdue {
+		t.Fatalf("after complete: %q %+v", got, cur)
+	}
+	if got := cellsString(row(week("2026-11-16", l.ID), "Flur")); got != "2026-11-16 p1 done:ua, 2026-11-19 p1 open" {
+		t.Fatalf("after complete, past week: %q", got)
+	}
+
+	// A history row on or after the current due date (the rule or due date
+	// was edited) does not duplicate the computed cell.
+	f.exec(`INSERT INTO task_completions(id, task_id, due_date, done_at, done_by, person_id, skipped)
+		VALUES ('stale', ?, '2026-11-26', ?, 'ub', 'p3', 0)`, flur.ID, "2026-11-23T09:00:00.000000000Z")
+	if got := cellsString(row(week("2026-11-23", l.ID), "Flur")); got != "2026-11-26 p2 open" {
+		t.Fatalf("duplicate guard: %q", got)
+	}
+
 	// Without access to any of the lists: nothing.
 	d, _ := ParseDate("2026-11-16")
 	if v, err := f.st.Week(ctx, subNone, []string{l.ID, foreign.ID}, d); err != nil || len(v.Rows) != 0 || len(v.Days) != 7 {
