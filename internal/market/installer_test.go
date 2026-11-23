@@ -649,7 +649,7 @@ func TestInstallTemplate(t *testing.T) {
 	p := newPublisher(t)
 	good := offer(p, TypeTemplate, "wohnzimmer", release{"1.1.0", []byte(templateJSON("wohnzimmer", "x-weather"))},
 		release{"1.0.0", []byte(templateJSON("wohnzimmer", "x-weather"))})
-	good.Requires = []Ref{{TypeWidget, "weather"}}
+	good.Requires = []Ref{{Type: TypeWidget, ID: "weather"}}
 	undeclared := offer(p, TypeTemplate, "flur", release{"1.0.0", []byte(templateJSON("flur", "x-weather"))})
 	mismatch := offer(p, TypeTemplate, "kueche", release{"1.0.0", []byte(templateJSON("bad", "clock"))})
 	builtin := offer(p, TypeTemplate, dashboards.TemplateLighting, release{"1.0.0", []byte(templateJSON(dashboards.TemplateLighting, "clock"))})

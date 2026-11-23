@@ -252,6 +252,9 @@ func (f *fakeDocker) pull(w http.ResponseWriter, repo, tag string) {
 		return
 	}
 	ref := repo + ":" + tag
+	if strings.HasPrefix(tag, "sha256:") {
+		ref = repo + "@" + tag // a pull by digest
+	}
 	if _, ok := f.images[ref]; !ok {
 		f.images[ref] = fakeImageID(ref)
 	} else if f.NewImageOnPull {

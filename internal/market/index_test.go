@@ -23,7 +23,7 @@ func goodIndex() Index {
 			{Type: "plugin", ID: "shelly", Name: map[string]string{"de": "Shelly"},
 				Icon:     &Media{URL: "https://x/i.png", SHA256: hex64, Size: 5},
 				Rating:   &Rating{Average: 4.5, Count: 3},
-				Requires: []Ref{{"widget", "shelly-card"}},
+				Requires: []Ref{{Type: "widget", ID: "shelly-card"}},
 				Versions: []Version{ver("1.2.0"), ver("1.1.0")}},
 			{Type: "app", ID: "demo", Name: map[string]string{"de": "Demo"},
 				Versions: []Version{{Version: "1.0.0", Released: "2026-11-20", App: json.RawMessage(`{"image":"x"}`)}}},
@@ -96,7 +96,7 @@ func TestParseIndexRejects(t *testing.T) {
 			a := i.Packages[0].Versions[0].Artifacts
 			i.Packages[0].Versions[0].Artifacts = append(a, a[0])
 		},
-		"bad requires":          func(i *Index) { i.Packages[0].Requires = []Ref{{"widget", "X"}} },
+		"bad requires":          func(i *Index) { i.Packages[0].Requires = []Ref{{Type: "widget", ID: "X"}} },
 		"no name":               func(i *Index) { i.Packages[0].Name = nil },
 		"relative artifact url": func(i *Index) { i.Packages[0].Versions[0].Artifacts[0].URL = "/a.tgz" },
 		"file artifact url":     func(i *Index) { i.Packages[0].Versions[0].Artifacts[0].URL = "file:///etc/passwd" },

@@ -43,6 +43,9 @@ var (
 type Installed struct {
 	CatalogID       string `json:"catalog_id"`
 	Name            string `json:"name"`
+	Icon            string `json:"icon,omitempty"`    // market apps (catalog apps: see the catalog)
+	Source          string `json:"source,omitempty"`  // market key ID; empty for catalog apps
+	Version         string `json:"version,omitempty"` // market version; empty for catalog apps
 	State           string `json:"state"`
 	Image           string `json:"image"`
 	HostPort        int    `json:"host_port"`
@@ -56,6 +59,7 @@ type Manager struct {
 	d       *Docker
 	catalog []CatalogEntry
 	byID    map[string]CatalogEntry
+	market  *Market // nil: no market apps
 
 	portMu sync.Mutex // serializes host port allocation and container creation
 
@@ -74,8 +78,22 @@ func NewManager(d *Docker, catalog []CatalogEntry) *Manager {
 	return m
 }
 
+// SetMarket enables market apps from the verified indexes of mk. Call it
+// before the server starts.
+func (m *Manager) SetMarket(mk *Market) { m.market = mk }
+
+// Market returns the market indexes (nil without market apps).
+func (m *Manager) Market() *Market { return m.market }
+
 // Catalog returns the catalog entries.
 func (m *Manager) Catalog() []CatalogEntry { return m.catalog }
+
+// app is a resolved installable app: a catalog entry, or the entry of a
+// version of a verified market index.
+type app struct {
+	CatalogEntry
+	Source, Version string // market key ID and version; empty for catalog apps
+}
 
 func containerName(id string) string { return containerPrefix + id }
 
@@ -87,6 +105,49 @@ func (m *Manager) entry(id string) (CatalogEntry, error) {
 		return CatalogEntry{}, ErrUnknownCatalog
 	}
 	return e, nil
+}
+
+// knows reports ErrUnknownCatalog unless id is a catalog entry or an app of
+// an imported market index.
+func (m *Manager) knows(id string) error {
+	if _, ok := m.byID[id]; ok {
+		return nil
+	}
+	if m.market != nil && m.market.Has(id) {
+		return nil
+	}
+	return ErrUnknownCatalog
+}
+
+// resolve returns the app to install: the catalog entry id (source empty,
+// then version must be empty too) or version ("" = newest release) of app id
+// in the market index of key source.
+func (m *Manager) resolve(id, source, version string) (app, error) {
+	if source == "" {
+		if version != "" {
+			return app{}, fmt.Errorf("%w: version needs a market source", ErrInvalidRequest)
+		}
+		e, err := m.entry(id)
+		return app{CatalogEntry: e}, err
+	}
+	if m.market == nil {
+		return app{}, ErrUnknownKey
+	}
+	if _, ok := m.market.trust[source]; !ok {
+		return app{}, ErrUnknownKey
+	}
+	e, v, err := m.market.Entry(source, id, version)
+	if err != nil {
+		return app{}, err
+	}
+	return app{CatalogEntry: e, Source: source, Version: v}, nil
+}
+
+// target returns what an update of the installed container c of app id
+// goes to: the catalog entry, or for a market app version ("" = newest
+// release) from the source recorded in its label, never another one.
+func (m *Manager) target(c Container, id, version string) (app, error) {
+	return m.resolve(id, c.Labels[LabelMarketSource], version)
 }
 
 // pick returns the primary, the -old and the -retired container of a catalog
@@ -153,7 +214,7 @@ func (m *Manager) PrepareLoose(ctx context.Context, id string) error {
 }
 
 func (m *Manager) prepare(ctx context.Context, id string, install, loose bool) error {
-	_, entryErr := m.entry(id)
+	entryErr := m.knows(id)
 	if entryErr != nil && !loose {
 		return entryErr
 	}
@@ -283,7 +344,15 @@ func (m *Manager) Installed(ctx context.Context) ([]Installed, error) {
 			img = c.Image
 		}
 		it := Installed{CatalogID: id, Name: id, State: c.State, Image: img, HostPort: c.HostPort, Updating: m.active[id] > 0}
-		if e, ok := m.byID[id]; ok {
+		if src := c.Labels[LabelMarketSource]; src != "" {
+			// The core decides about market updates (market_installed).
+			it.Source, it.Version = src, c.Labels[LabelMarketVersion]
+			if m.market != nil {
+				if e, _, err := m.market.Entry(src, id, it.Version); err == nil {
+					it.Name, it.Icon = e.Name, e.Icon
+				}
+			}
+		} else if e, ok := m.byID[id]; ok {
 			it.Name = e.Name
 			it.UpdateAvailable = c.Labels[LabelImage] != e.Image || m.seen[id]
 		}
@@ -299,7 +368,7 @@ func (m *Manager) Installed(ctx context.Context) ([]Installed, error) {
 	return out, nil
 }
 
-func (m *Manager) spec(e CatalogEntry, hostPort int) ContainerSpec {
+func (m *Manager) spec(e app, hostPort int) ContainerSpec {
 	vols := make(map[string]string, len(e.Volumes))
 	for _, v := range e.Volumes {
 		vols[volumeName(e.ID, v.Name)] = v.Path
@@ -313,12 +382,14 @@ func (m *Manager) spec(e CatalogEntry, hostPort int) ContainerSpec {
 	for _, k := range keys {
 		env = append(env, k+"="+e.Env[k])
 	}
+	labels := map[string]string{LabelManaged: "true", LabelCatalogID: e.ID, LabelImage: e.Image}
+	if e.Source != "" {
+		labels[LabelMarketSource], labels[LabelMarketVersion] = e.Source, e.Version
+	}
 	return ContainerSpec{
-		Image: e.Image,
-		Labels: map[string]string{
-			LabelManaged: "true", LabelCatalogID: e.ID, LabelImage: e.Image,
-		},
-		Env: env, WebPort: e.WebPort, HostPort: hostPort,
+		Image:  e.Image,
+		Labels: labels,
+		Env:    env, WebPort: e.WebPort, HostPort: hostPort,
 		Volumes: vols, CapAdd: e.CapAdd, MemoryMB: e.MemoryMB,
 	}
 }
@@ -344,7 +415,7 @@ func (m *Manager) freePort(ctx context.Context) (int, error) {
 
 // createContainer allocates a port (or reuses hostPort when > 0) and creates
 // the container under name.
-func (m *Manager) createContainer(ctx context.Context, name string, e CatalogEntry, hostPort int) (string, error) {
+func (m *Manager) createContainer(ctx context.Context, name string, e app, hostPort int) (string, error) {
 	m.portMu.Lock()
 	defer m.portMu.Unlock()
 	if hostPort == 0 {
@@ -363,11 +434,17 @@ func cleanupCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 }
 
-// Install pulls the image, creates the volumes and the container and starts
-// it. On failure the container created by this call is removed; the volumes
-// stay.
+// Install installs the catalog entry id, see InstallFrom.
 func (m *Manager) Install(ctx context.Context, id string) (string, error) {
-	e, err := m.entry(id)
+	return m.InstallFrom(ctx, id, "", "")
+}
+
+// InstallFrom pulls the image, creates the volumes and the container and
+// starts it. source and version select a market app (see resolve); both
+// empty mean the catalog entry. On failure the container created by this
+// call is removed; the volumes stay.
+func (m *Manager) InstallFrom(ctx context.Context, id, source, version string) (string, error) {
+	e, err := m.resolve(id, source, version)
 	if err != nil {
 		return "", err
 	}
@@ -504,13 +581,19 @@ func (m *Manager) setSeen(id string, v bool) {
 	}
 }
 
-// Update pulls the catalog image and, if it is new, replaces the container.
+// Update updates an installed app to its catalog entry or, for a market
+// app, to the newest release of its source; see UpdateTo.
+func (m *Manager) Update(ctx context.Context, id string) (string, error) {
+	return m.UpdateTo(ctx, id, "")
+}
+
+// UpdateTo pulls the target image (see target; version only for market
+// apps) and, if it is new, replaces the container.
 // The old container is kept (renamed to -old) until the new one runs, and is
 // restored if anything fails. The running or stopped state is preserved.
 // Volumes are never touched.
-func (m *Manager) Update(ctx context.Context, id string) (string, error) {
-	e, err := m.entry(id)
-	if err != nil {
+func (m *Manager) UpdateTo(ctx context.Context, id, version string) (string, error) {
+	if err := m.knows(id); err != nil {
 		return "", err
 	}
 	defer m.track(id)()
@@ -524,6 +607,10 @@ func (m *Manager) Update(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	e, err := m.target(old, id, version)
+	if err != nil {
+		return "", err
+	}
 
 	reportStep(ctx, "pull")
 	before, _ := m.d.ImageID(ctx, e.Image) // "" when not present locally
@@ -534,7 +621,8 @@ func (m *Manager) Update(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if before != "" && before == after && old.Labels[LabelImage] == e.Image {
+	if before != "" && before == after && old.Labels[LabelImage] == e.Image &&
+		old.Labels[LabelMarketVersion] == e.Version {
 		m.setSeen(id, false)
 		return ResultUpToDate, nil
 	}

@@ -2,6 +2,7 @@ package apps
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"smarthome/internal/dashboards"
@@ -82,5 +83,28 @@ func TestReconcileInstalledOutsideCatalog(t *testing.T) {
 	list, _ := f.st.List(ctx)
 	if len(list) != 1 || list[0].Name != "Old App" || list[0].Icon != "app" {
 		t.Fatalf("apps: %+v", list)
+	}
+}
+
+func TestReconcileMarketAppNameAndIcon(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	inst := []supervisor.Installed{
+		{CatalogID: "demo", Name: "Demo", Icon: "box", Source: "0011223344556677", Version: "1.0.0", HostPort: 18101},
+		{CatalogID: "long", Name: strings.Repeat("x", 100), Icon: strings.Repeat("y", 100), HostPort: 18102},
+	}
+	if changed, err := f.st.Reconcile(ctx, inst, nil); err != nil || !changed {
+		t.Fatalf("reconcile = %v, %v", changed, err)
+	}
+	list, _ := f.st.List(ctx)
+	got := map[string]App{}
+	for _, a := range list {
+		got[a.CatalogID] = a
+	}
+	if a := got["demo"]; a.Name != "Demo" || a.Icon != "box" {
+		t.Errorf("demo: %+v", a)
+	}
+	if a := got["long"]; a.Name != "long" || a.Icon != "app" {
+		t.Errorf("long: %+v", a)
 	}
 }

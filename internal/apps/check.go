@@ -78,6 +78,7 @@ type Checker struct {
 	probe        func(context.Context) error
 	hasInstalled func(context.Context) bool
 	super        run
+	superSync    func(context.Context)
 
 	portBusy   func() bool
 	reloadPort func(context.Context) error
@@ -101,6 +102,15 @@ func NewChecker(st *Store, client *http.Client, clock func() time.Time) *Checker
 func (c *Checker) SetSupervisorProbe(probe func(ctx context.Context) error, hasInstalled func(ctx context.Context) bool) {
 	c.mu.Lock()
 	c.probe, c.hasInstalled = probe, hasInstalled
+	c.mu.Unlock()
+}
+
+// SetSupervisorSync makes every check round call sync, whether or not an
+// installed app exists: the marketplace re-pushes its signed indexes to a
+// (re)started supervisor that lacks them (market.SupervisorApps.Sync).
+func (c *Checker) SetSupervisorSync(sync func(ctx context.Context)) {
+	c.mu.Lock()
+	c.superSync = sync
 	c.mu.Unlock()
 }
 
@@ -234,9 +244,12 @@ func (c *Checker) CheckOnce(ctx context.Context) {
 			delete(c.clients, id)
 		}
 	}
-	probe, hasInstalled := c.probe, c.hasInstalled
+	probe, hasInstalled, superSync := c.probe, c.hasInstalled, c.superSync
 	c.mu.Unlock()
 
+	if superSync != nil {
+		superSync(ctx)
+	}
 	if probe == nil || hasInstalled == nil {
 		return
 	}
