@@ -261,6 +261,7 @@ type adminPluginView struct {
 	Name        plugins.LocalizedText `json:"name"`
 	Version     string                `json:"version"`
 	Builtin     bool                  `json:"builtin"`
+	Origin      plugins.Origin        `json:"origin"`
 	Enabled     bool                  `json:"enabled"`
 	Status      string                `json:"status"`
 	LastError   string                `json:"last_error"`
@@ -284,8 +285,8 @@ func (s *server) adminListPlugins(w http.ResponseWriter, r *http.Request) {
 		Plugins []adminPluginView `json:"plugins"`
 	}{Plugins: make([]adminPluginView, 0, len(list))}
 	for _, p := range list {
-		v := adminPluginView{ID: p.ID, Name: p.Name, Version: p.Version, Builtin: p.Builtin, Enabled: p.Enabled,
-			Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h, HasConfig: p.Manifest.ConfigSchema != "",
+		v := adminPluginView{ID: p.ID, Name: p.Name, Version: p.Version, Builtin: p.Builtin, Origin: p.Origin,
+			Enabled: p.Enabled, Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h, HasConfig: p.Manifest.ConfigSchema != "",
 			Pages: []adminPageView{}, Actions: []pluginActionView{}}
 		if !p.UpdatedAt.IsZero() {
 			t := p.UpdatedAt

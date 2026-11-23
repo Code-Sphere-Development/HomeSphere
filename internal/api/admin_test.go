@@ -433,11 +433,12 @@ func TestPluginUIList(t *testing.T) {
 func TestAdminPluginsAndConfig(t *testing.T) {
 	e := newEnv(t)
 	e.plugins.addPlugin(plugins.PluginStatus{ID: "sim", Name: simManifest().Name, Manifest: simManifest(), Enabled: true,
-		Status: plugins.StatusReady})
+		Status: plugins.StatusReady, Origin: plugins.OriginMarket})
 	admin, _ := e.signedIn("admin", true)
 	r := admin.do("GET", "/api/v1/admin/plugins", nil)
 	ps := listOf(r, "plugins")
-	if r.status != 200 || len(ps) != 1 || ps[0]["id"] != "sim" || ps[0]["status"] != "ready" || ps[0]["enabled"] != true {
+	if r.status != 200 || len(ps) != 1 || ps[0]["id"] != "sim" || ps[0]["status"] != "ready" || ps[0]["enabled"] != true ||
+		ps[0]["origin"] != "market" {
 		t.Fatalf("plugins: %d %s", r.status, r.raw)
 	}
 	if r := admin.do("PUT", "/api/v1/admin/plugins/sim/config", []int{1}); r.status != 400 {

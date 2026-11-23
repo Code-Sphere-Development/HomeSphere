@@ -24,6 +24,17 @@ import (
 // ManifestFile is the name of the manifest in a plugin directory.
 const ManifestFile = "plugin.yaml"
 
+// Origin is where a plugin comes from, decided by the directory its
+// manifest was found in (never by the manifest itself).
+type Origin string
+
+// Plugin origins (HostConfig.BundledDirs, ManualDirs, MarketDir).
+const (
+	OriginBundled Origin = "bundled" // shipped with the core (first --plugin-dir)
+	OriginManual  Origin = "manual"  // placed by hand (further --plugin-dir values)
+	OriginMarket  Origin = "market"  // installed from the marketplace
+)
+
 // ProtocolVersion is the plugin protocol version the core speaks.
 const ProtocolVersion = 1
 

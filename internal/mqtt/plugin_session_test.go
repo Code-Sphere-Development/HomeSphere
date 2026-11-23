@@ -61,7 +61,7 @@ func TestPluginSessionWelcomeCarriesMQTT(t *testing.T) {
 	st := settings.New(db)
 	plugins.RegisterSettings(st)
 	devices.RegisterSettings(st)
-	host := plugins.NewHost(plugins.HostConfig{PluginDirs: []string{filepath.Join(root, "p")},
+	host := plugins.NewHost(plugins.HostConfig{BundledDirs: []string{filepath.Join(root, "p")},
 		RunDir: filepath.Join(root, "run"), DataDir: filepath.Join(root, "data"), DB: db, Settings: st},
 		reg, box, bus, plugins.ExecLauncher{})
 	host.UseMQTT(b)

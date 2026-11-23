@@ -119,11 +119,11 @@ func newHostEnv(t *testing.T) *hostEnv {
 		t.Fatal(err)
 	}
 	host := plugins.NewHost(plugins.HostConfig{
-		PluginDirs: []string{filepath.Join(root, "p")},
-		RunDir:     filepath.Join(root, "run"),
-		DataDir:    filepath.Join(root, "data"),
-		DB:         db,
-		Settings:   st,
+		BundledDirs: []string{filepath.Join(root, "p")},
+		RunDir:      filepath.Join(root, "run"),
+		DataDir:     filepath.Join(root, "data"),
+		DB:          db,
+		Settings:    st,
 	}, reg, box, bus, plugins.ExecLauncher{})
 	if err := host.Start(ctx); err != nil {
 		t.Fatal(err)
