@@ -16,7 +16,8 @@
   let roles = $state<Role[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
-  const act = new Act(credentialsErrorMessage); // the form has username and password
+  const act = new Act(); // the actions of the list
+  const formAct = new Act(credentialsErrorMessage); // the form has username and password
   const confirm = new Confirmer();
 
   async function load() {
@@ -68,11 +69,11 @@
   }>(null);
 
   const openCreate = () => {
-    act.error = '';
+    formAct.error = '';
     form = { id: '', username: '', display_name: '', kind: 'person', locale: 'de', password: '', is_admin: false, disabled: false, role_ids: [] };
   };
   const openEdit = (u: AdminUser) => {
-    act.error = '';
+    formAct.error = '';
     form = { id: u.id, username: u.username, display_name: u.display_name, kind: u.kind, locale: u.locale || 'de', password: '', is_admin: u.is_admin, disabled: u.disabled, role_ids: [...u.role_ids] };
   };
 
@@ -94,7 +95,7 @@
   }
 
   async function doSave(f: NonNullable<typeof form>) {
-    const ok = await act.run(async () => {
+    const ok = await formAct.run(async () => {
       const person = f.kind === 'person';
       if (f.id === '') {
         await request('POST', '/admin/users', {
@@ -195,10 +196,10 @@
         <select bind:value={form.locale}><option value="de">Deutsch</option><option value="en">English</option></select>
       </label>
       <RoleChoices {roles} bind:selected={form.role_ids} />
-      {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
+      {#if formAct.error}<p class="error" role="alert">{formAct.error}</p>{/if}
       <div class="actions">
         <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
-        <button type="submit" disabled={act.busy}>{t('common.save')}</button>
+        <button type="submit" disabled={formAct.busy}>{t('common.save')}</button>
       </div>
     </form>
   </Dialog>

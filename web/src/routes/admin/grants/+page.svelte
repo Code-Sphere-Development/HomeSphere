@@ -14,7 +14,7 @@
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import GrantDialog from '$lib/components/admin/GrantDialog.svelte';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
-  import type { Floor } from '$lib/floors';
+  import { areaWithFloor, type Floor } from '$lib/floors';
 
   let grants = $state<Grant[]>([]);
   let users = $state<AdminUser[]>([]);
@@ -69,7 +69,7 @@
   });
   const targetLabel = (id: string) => {
     const a = areas.find((x) => x.id === id);
-    return a ? `${t('admin.grants.targets.area')}: ${a.name}` : `${t('admin.grants.targets.device')}: ${devices.find((d) => d.id === id)?.name ?? id}`;
+    return a ? `${t('admin.grants.targets.area')}: ${areaWithFloor(a, floors)}` : `${t('admin.grants.targets.device')}: ${devices.find((d) => d.id === id)?.name ?? id}`;
   };
   const chips = $derived.by((): FilterChip[] => {
     const out: FilterChip[] = [];

@@ -33,7 +33,7 @@
 <div class="filters bar">
   <div class="top">
     {#if search}<div class="search">{@render search()}</div>{/if}
-    <button type="button" class="secondary toggle" aria-expanded={open} aria-controls={`${id}-panel`} onclick={() => (open = !open)}>
+    <button type="button" class="secondary toggle" aria-expanded={open} aria-controls={open ? `${id}-panel` : undefined} onclick={() => (open = !open)}>
       {count > 0 ? t('admin.filter.button_count', { count }) : t('admin.filter.button')}
     </button>
   </div>

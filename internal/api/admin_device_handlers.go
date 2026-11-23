@@ -104,8 +104,9 @@ type adminDeviceView struct {
 	CreatedAt      time.Time             `json:"created_at"`
 	Capabilities   []adminCapabilityView `json:"capabilities"`
 	Sources        []adminSourceView     `json:"sources"`
-	// Availability sums up the capabilities: available or unavailable if
-	// all are, partial if they differ, unknown without a known state.
+	// Availability sums up the capabilities with a known state: available
+	// or unavailable if all of them are, partial if both occur, unknown
+	// without a known state (unknown ones alone are no problem).
 	Availability string `json:"availability"`
 }
 
@@ -120,13 +121,14 @@ func (v *adminDeviceView) withAvailability(avail map[string]devices.Availability
 		}
 		seen[c.Availability] = true
 	}
+	up, down := seen[string(devices.AvailAvailable)], seen[string(devices.AvailUnavailable)]
 	switch {
-	case len(seen) == 1 && !seen[string(devices.AvailUnknown)]:
-		for a := range seen {
-			v.Availability = a
-		}
-	case seen[string(devices.AvailAvailable)] || seen[string(devices.AvailUnavailable)]:
+	case up && down:
 		v.Availability = "partial"
+	case up:
+		v.Availability = string(devices.AvailAvailable)
+	case down:
+		v.Availability = string(devices.AvailUnavailable)
 	default:
 		v.Availability = string(devices.AvailUnknown)
 	}
@@ -297,9 +299,9 @@ func (s *server) adminDeleteArea(w http.ResponseWriter, r *http.Request) {
 
 const maxFloorNameLen = 100
 
-// Floor levels: basement -1, ground floor 0, first floor 1 …; the bounds
-// only keep nonsense out.
-const minFloorLevel, maxFloorLevel = -20, 200
+// Floor levels: basement -1, ground floor 0, first floor 1 … (bounds:
+// devices.MinFloorLevel, MaxFloorLevel).
+const minFloorLevel, maxFloorLevel = devices.MinFloorLevel, devices.MaxFloorLevel
 
 func (s *server) adminListFloors(w http.ResponseWriter, r *http.Request) {
 	list, err := s.deps.Devices.ListFloors(r.Context())

@@ -3,11 +3,12 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
   import { Confirmer } from '$lib/admin/confirm.svelte';
-  import { listAreas } from '$lib/admin/types';
+  import { listAreasWithFloors } from '$lib/admin/types';
   import type { Dashboard } from '$lib/dashboards';
   import type { Area, Device } from '$lib/devices';
   import { errorMessage } from '$lib/errors';
   import type { FormFactor } from '$lib/formfactor';
+  import { sortAreas } from '$lib/floors';
   import { locale, t } from '$lib/i18n';
   import { columns, move, moveToSectionAt, place, resize, sectionCols, setSectionWidth, type LayoutV2, type WidgetV2 } from '$lib/layout';
   import { createCapabilityWatcher } from '$lib/live';
@@ -91,9 +92,10 @@
   onMount(() => {
     // svelte-ignore state_referenced_locally
     if (!template) void drafts.select(formFactor);
-    listAreas()
-      .then((a) => {
-        areas = [...a].sort((x, y) => x.name.localeCompare(y.name, $locale) || x.id.localeCompare(y.id));
+    // The rooms of the palette in the order of the core: by floor (level), then name.
+    listAreasWithFloors()
+      .then((r) => {
+        areas = sortAreas(r.areas, r.floors);
         areasKnown = true;
       })
       .catch(() => (areasKnown = false));
@@ -409,8 +411,6 @@
     if (drafts.anyDirty) confirmer.ask(t('editor.close_confirm'), done, t('editor.discard'));
     else done();
   }
-
-
 
   // Undo/redo shortcuts, not while typing into a field or a dialog is open.
   function onWindowKey(e: KeyboardEvent) {

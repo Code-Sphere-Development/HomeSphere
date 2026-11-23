@@ -96,9 +96,11 @@
 
   const reorderable = $derived(!!onreorder && sort.key === initial.key && sort.dir === 'asc' && !query.trim());
 
-  // A click on a control or link of the row keeps its own meaning.
+  // A click on a control or link of the row keeps its own meaning; so does
+  // a click with a modifier or another button (new tab, selection, …).
   function rowClick(e: MouseEvent, row: R) {
-    if (!rowHref || (e.target as Element).closest('a, button, input, select, textarea, label')) return;
+    if (!rowHref || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    if ((e.target as Element).closest('a, button, input, select, textarea, label')) return;
     void goto(rowHref(row));
   }
 

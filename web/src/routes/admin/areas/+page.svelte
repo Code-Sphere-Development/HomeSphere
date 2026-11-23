@@ -52,10 +52,13 @@
     e.preventDefault();
     const f = form;
     if (!f) return;
+    // The floor only when it changed: sending it marks the room's floor as
+    // decided by the administrator (no more suggestions of integrations).
     const floor_id = f.floor_id || null;
+    const before = areas.find((a) => a.id === f.id)?.floor_id ?? null;
     const ok = await act.run(() =>
       f.id
-        ? request('PATCH', `/admin/areas/${encodeURIComponent(f.id)}`, { name: f.name, floor_id })
+        ? request('PATCH', `/admin/areas/${encodeURIComponent(f.id)}`, floor_id === before ? { name: f.name } : { name: f.name, floor_id })
         : request('POST', '/admin/areas', { name: f.name, floor_id: f.floor_id })
     );
     if (ok) {

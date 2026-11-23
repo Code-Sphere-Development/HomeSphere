@@ -132,6 +132,19 @@ func TestSuggestedFloor(t *testing.T) {
 	if floorOf("Keller") != "" || f.count(t, `SELECT COUNT(*) FROM floors WHERE name = 'Untergeschoss'`) != 0 {
 		t.Fatal("deleted floor came back")
 	}
+	// Nor through another, still undecided area suggested on that floor.
+	report("w", "Waschküche", "untergeschoss", -1)
+	if floorOf("Waschküche") != "" || f.count(t, `SELECT COUNT(*) FROM floors WHERE name = 'Untergeschoss' COLLATE NOCASE`) != 0 {
+		t.Fatal("deleted floor came back for another area")
+	}
+	// Once the administrator creates a floor of that name again, it matches.
+	if _, err := f.reg.CreateFloor(ctx, "Untergeschoss", -1, ""); err != nil {
+		t.Fatal(err)
+	}
+	report("w", "Waschküche", "Untergeschoss", -1)
+	if floorOf("Waschküche") != "Untergeschoss" {
+		t.Fatal("suggestion did not match the floor created again")
+	}
 	// A device moved to another area: the suggestion is not about its area.
 	bad := f.reg.mustArea(t, ctx, "Bad")
 	if err := f.reg.UpdateArea(ctx, bad, AreaPatch{FloorID: &none}); err != nil {
@@ -145,6 +158,46 @@ func TestSuggestedFloor(t *testing.T) {
 	report("b", "Bad", "Erdgeschoss", 0)
 	if floorOf("Garten") != "" || floorOf("Bad") != "" {
 		t.Fatal("suggestion applied to another area")
+	}
+}
+
+// TestSuggestedFloorLevelBounds: a suggested level outside the bounds of
+// the floor levels is clamped to them.
+func TestSuggestedFloorLevelBounds(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	for _, d := range []PluginDevice{
+		{ExternalID: "a", Name: "a", SuggestedArea: "Turm", SuggestedFloor: "Turmspitze", SuggestedFloorLevel: 999},
+		{ExternalID: "b", Name: "b", SuggestedArea: "Bunker", SuggestedFloor: "Bunker", SuggestedFloorLevel: -1000},
+	} {
+		d.Capabilities = []PluginCapability{sw(d.ExternalID + ".1")}
+		f.upsert(t, "hass", d)
+	}
+	floors, err := f.reg.ListFloors(ctx)
+	if err != nil || len(floors) != 2 || floors[0].Level != MinFloorLevel || floors[1].Level != MaxFloorLevel {
+		t.Fatalf("floors %+v %v", floors, err)
+	}
+}
+
+// TestDeletedFloorNameForgottenOnRename: renaming a floor to a deleted
+// name lets suggestions match it again.
+func TestDeletedFloorNameForgottenOnRename(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	og, _ := f.reg.CreateFloor(ctx, "OG", 1, "")
+	if err := f.reg.DeleteFloor(ctx, og.ID); err != nil {
+		t.Fatal(err)
+	}
+	if f.count(t, `SELECT COUNT(*) FROM deleted_floor_names WHERE name = 'og'`) != 1 {
+		t.Fatal("deleted name not remembered")
+	}
+	other, _ := f.reg.CreateFloor(ctx, "Etage 1", 1, "")
+	name := "og"
+	if err := f.reg.UpdateFloor(ctx, other.ID, FloorPatch{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+	if f.count(t, `SELECT COUNT(*) FROM deleted_floor_names`) != 0 {
+		t.Fatal("name used again but still remembered as deleted")
 	}
 }
 

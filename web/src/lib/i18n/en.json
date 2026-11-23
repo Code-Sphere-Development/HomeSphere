@@ -644,7 +644,8 @@
       "add_right": "Add right",
       "no_rights": "No rights yet.",
       "members": "Members",
-      "no_members": "No users in this role."
+      "no_members": "No users in this role.",
+      "rights_unknown": "The number of rights per role is not available: {error}"
     },
     "effective": {
       "title": "What may the user do?",
