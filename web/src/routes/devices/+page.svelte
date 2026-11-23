@@ -64,24 +64,24 @@
       : matching
   );
 
-  // Areas by their position, then name; devices without area last; devices alphabetically.
+  // Areas in the order of the core (floor, then name; the device list comes
+  // that way); devices without area last; devices alphabetically.
+  const areaOrder = $derived(new Map([...new Set((devices ?? []).map((d) => d.area?.id ?? ''))].map((id, i) => [id, i])));
   const groups = $derived.by(() => {
-    const byArea = new Map<string, { key: string; name: string; position: number; devices: Device[] }>();
+    const byArea = new Map<string, { key: string; name: string; devices: Device[] }>();
     for (const d of shown) {
       const key = d.area?.id ?? '';
       let g = byArea.get(key);
       if (!g) {
-        g = { key, name: d.area?.name ?? t('devices.no_area'), position: d.area?.position ?? Infinity, devices: [] };
+        g = { key, name: d.area?.name ?? t('devices.no_area'), devices: [] };
         byArea.set(key, g);
       }
       g.devices.push(d);
     }
     const list = [...byArea.values()];
     for (const g of list) g.devices.sort((a, b) => collator.compare(a.name, b.name) || a.id.localeCompare(b.id));
-    return list.sort(
-      (a, b) =>
-        (a.key === '' ? 1 : 0) - (b.key === '' ? 1 : 0) || a.position - b.position || collator.compare(a.name, b.name)
-    );
+    const rank = (key: string) => (key === '' ? Infinity : (areaOrder.get(key) ?? Infinity));
+    return list.sort((a, b) => rank(a.key) - rank(b.key) || collator.compare(a.name, b.name));
   });
 
   const ids = $derived(matching.flatMap((d) => d.capabilities.map((c) => c.id)));

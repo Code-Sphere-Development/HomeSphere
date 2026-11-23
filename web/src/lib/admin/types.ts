@@ -1,4 +1,5 @@
 import { request } from '$lib/api';
+import type { Floor } from '$lib/floors';
 
 /** Views of internal/api/admin_*.go (field names as the core sends them). */
 export interface AdminUser {
@@ -51,7 +52,9 @@ export interface EffectiveEntry {
 export interface AdminArea {
   id: string;
   name: string;
+  /** Kept by the core but orders nothing any more (areas: floor, then name). */
   position: number;
+  floor_id: string | null;
 }
 
 export interface OfflineWindow {
@@ -120,6 +123,11 @@ export interface Group {
 export const listUsers = async () => (await request<{ users: AdminUser[] }>('GET', '/admin/users')).users;
 export const listRoles = async () => (await request<{ roles: Role[] }>('GET', '/admin/roles')).roles;
 export const listAreas = async () => (await request<{ areas: AdminArea[] }>('GET', '/admin/areas')).areas;
+/** All areas (floor, then name) with all floors (level, then name). */
+export const listAreasWithFloors = async () => {
+  const r = await request<{ areas: AdminArea[]; floors?: Floor[] }>('GET', '/admin/areas');
+  return { areas: r.areas, floors: r.floors ?? [] };
+};
 export const listDevices = async (unassignedOnly = false) =>
   (await request<{ devices: AdminDevice[] }>('GET', `/admin/devices${unassignedOnly ? '?unassigned_only=true' : ''}`)).devices;
 export const listSuggestions = async () =>

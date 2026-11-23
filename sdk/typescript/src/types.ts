@@ -84,6 +84,9 @@ export interface Device {
   manufacturer?: string;
   model?: string;
   suggestedArea?: string;
+  /** The floor of the suggested area and its level (basement -1, ground 0, first 1 …). */
+  suggestedFloor?: string;
+  suggestedFloorLevel?: number;
   identifiers?: Identifier[];
   capabilities: Capability[];
 }

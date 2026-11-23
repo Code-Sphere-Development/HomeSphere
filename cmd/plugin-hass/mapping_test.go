@@ -48,7 +48,7 @@ func mapFixtures(t testing.TB) map[string]pluginsdk.Device {
 	t.Helper()
 	f := loadFixtures(t)
 	out := map[string]pluginsdk.Device{}
-	for _, d := range MapRegistry(f.areas, f.devices, f.entities, f.states) {
+	for _, d := range MapRegistry(f.areas, nil, f.devices, f.entities, f.states) {
 		if _, dup := out[d.ExternalID]; dup {
 			t.Fatalf("duplicate device %s", d.ExternalID)
 		}
@@ -247,6 +247,34 @@ func mapsKeys(m map[string]pluginsdk.Device) func(func(string) bool) {
 	}
 }
 
+// TestSuggestedFloor: the floor of the suggested area goes along; without
+// a floor registry (older HA) or a floor of the area, none.
+func TestSuggestedFloor(t *testing.T) {
+	f := loadFixtures(t)
+	eg := 0
+	floors := []Floor{{FloorID: "erdgeschoss", Name: "Erdgeschoss", Level: &eg}, {FloorID: "og", Name: "Obergeschoss"}}
+	devs := map[string]pluginsdk.Device{}
+	for _, d := range MapRegistry(f.areas, floors, f.devices, f.entities, f.states) {
+		devs[d.ExternalID] = d
+	}
+	if d := devs[devHueLamp]; d.SuggestedArea != "Küche" || d.SuggestedFloor != "Erdgeschoss" || d.SuggestedFloorLevel != 0 {
+		t.Errorf("lamp: %q / %q %d", d.SuggestedArea, d.SuggestedFloor, d.SuggestedFloorLevel)
+	}
+	if d := devs[devZ2MSensor]; d.SuggestedFloor != "Erdgeschoss" {
+		t.Errorf("sensor (Wohnzimmer): floor %q", d.SuggestedFloor)
+	}
+	for id, d := range devs {
+		if (d.SuggestedArea == "" || d.SuggestedArea == "Flur" || d.SuggestedArea == "Büro") && d.SuggestedFloor != "" {
+			t.Errorf("%s in %q: floor %q", id, d.SuggestedArea, d.SuggestedFloor)
+		}
+	}
+	for _, d := range MapRegistry(f.areas, nil, f.devices, f.entities, f.states) {
+		if d.SuggestedFloor != "" {
+			t.Errorf("without floor registry: %s floor %q", d.ExternalID, d.SuggestedFloor)
+		}
+	}
+}
+
 func TestDeviceFields(t *testing.T) {
 	devs := mapFixtures(t)
 	lamp := devs[devHueLamp]
@@ -275,7 +303,7 @@ func TestDeviceFields(t *testing.T) {
 	}
 	// Devices and capabilities come sorted.
 	f := loadFixtures(t)
-	list := MapRegistry(f.areas, f.devices, f.entities, f.states)
+	list := MapRegistry(f.areas, nil, f.devices, f.entities, f.states)
 	if !slices.IsSortedFunc(list, func(a, b pluginsdk.Device) int { return cmpStr(a.ExternalID, b.ExternalID) }) {
 		t.Error("devices not sorted by external id")
 	}
@@ -344,7 +372,7 @@ func TestConfirmsState(t *testing.T) {
 		}
 	}
 	st := State{EntityID: "climate.x", State: "heat", Attributes: map[string]any{"hvac_action": "heating"}}
-	ds := MapRegistry(nil, nil, []Entity{{EntityID: "climate.x"}, {EntityID: "button.y"}, {EntityID: "script.z"}},
+	ds := MapRegistry(nil, nil, nil, []Entity{{EntityID: "climate.x"}, {EntityID: "button.y"}, {EntityID: "script.z"}},
 		[]State{st})
 	for _, d := range ds {
 		want := d.ExternalID == "entity:climate.x"
@@ -500,7 +528,7 @@ func syntheticRegistry(nDev, nEnt int) ([]Area, []HADevice, []Entity, []State) {
 func TestInitialImportPerformance(t *testing.T) {
 	areas, devs, ents, states := syntheticRegistry(220, 1900)
 	start := time.Now()
-	out := MapRegistry(areas, devs, ents, states)
+	out := MapRegistry(areas, nil, devs, ents, states)
 	for _, d := range out {
 		for _, c := range d.Capabilities {
 			MapState(domainOf(c.ExternalID), nil)

@@ -3,10 +3,12 @@
   import { localized } from '$lib/plugins';
   import type { Area, Device } from '$lib/devices';
   import { missingSlots, slotOptions, type TemplateSlot } from '$lib/market';
+  import type { Floor } from '$lib/floors';
+  import AreaOptions from '$lib/components/AreaOptions.svelte';
 
   /**
-   * The slot step of a marketplace template: one choice per slot (areas by
-   * name, devices and capabilities by area, then name). Optional slots can
+   * The slot step of a marketplace template: one choice per slot (areas
+   * grouped by floor, devices and capabilities by area, then name). Optional slots can
    * stay empty; the missing required ones are named below.
    */
   let {
@@ -14,8 +16,9 @@
     slots,
     assigned = $bindable(),
     devices,
-    areas
-  }: { name: string; slots: TemplateSlot[]; assigned: Record<string, string>; devices: Device[]; areas: Area[] } = $props();
+    areas,
+    floors = []
+  }: { name: string; slots: TemplateSlot[]; assigned: Record<string, string>; devices: Device[]; areas: Area[]; floors?: Floor[] } = $props();
 
   const missing = $derived(missingSlots(slots, assigned));
   const slotLabel = (s: TemplateSlot) => localized(s.label, $locale) || s.id;
@@ -31,7 +34,11 @@
     </span>
     <select bind:value={assigned[s.id]} required={!s.optional} disabled={options.length === 0}>
       <option value="">{s.optional ? t('market.template.leave_empty') : t('market.template.choose')}</option>
-      {#each options as o (o.id)}<option value={o.id}>{o.label}</option>{/each}
+      {#if s.kind === 'area'}
+        <AreaOptions {areas} {floors} />
+      {:else}
+        {#each options as o (o.id)}<option value={o.id}>{o.label}</option>{/each}
+      {/if}
     </select>
     {#if options.length === 0}<span class="meta">{t('market.template.none_options')}</span>{/if}
   </label>

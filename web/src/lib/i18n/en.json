@@ -264,7 +264,7 @@
       "grants": "Who may use which devices and dashboards",
       "invites": "Invitation links for new users",
       "tokens": "Access for scripts and other systems",
-      "areas": "Create and order rooms",
+      "areas": "Create areas and assign floors",
       "devices": "Name devices and assign rooms",
       "groups": "Switch several devices together",
       "dashboards": "Create and share dashboards",
@@ -300,7 +300,7 @@
     "areas_desc": {
       "users": "Users, roles, grants, invitations, API tokens",
       "devices": "Integrations, devices, groups",
-      "areas": "Create and order rooms",
+      "areas": "Rooms and floors",
       "dashboards": "Create and share dashboards",
       "automation": "Automations and helpers",
       "notifications": "Channels and rules for notifications",
@@ -683,11 +683,11 @@
       "create": "Create area",
       "edit": "Edit area",
       "name": "Name",
-      "position": "Position",
-      "drag_hint": "Change the order: drag a row or use the arrow buttons.",
-      "up": "Move {name} up",
-      "down": "Move {name} down",
-      "confirm_delete": "The area \"{name}\" will be deleted. Its devices remain without an area."
+      "confirm_delete": "The area \"{name}\" will be deleted. Its devices remain without an area.",
+      "floor": "Floor",
+      "manage_floors": "Manage floors",
+      "empty": "No areas yet.",
+      "floor_saved": "Floor of \"{name}\" saved."
     },
     "devices": {
       "title": "Devices",
@@ -1394,6 +1394,18 @@
           "missing": "missing"
         }
       }
+    },
+    "floors": {
+      "title": "Floors",
+      "create": "Create floor",
+      "edit": "Edit floor",
+      "name": "Name",
+      "level": "Level",
+      "level_hint": "Basement −1, ground floor 0, first floor 1 … Sets the order.",
+      "rooms": "Areas",
+      "intro": "Areas can belong to a floor; wherever areas are listed, they are then grouped by floor.",
+      "confirm_delete": "The floor \"{name}\" will be deleted. Its areas remain and are listed under \"No floor\".",
+      "empty": "No floors yet."
     }
   },
   "hardware": {
@@ -2363,5 +2375,8 @@
         "area": "Room"
       }
     }
+  },
+  "floors": {
+    "none": "No floor"
   }
 }

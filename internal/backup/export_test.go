@@ -66,7 +66,8 @@ func seed(t *testing.T, db *store.DB, box *secrets.Box) {
 		('backup_schedule', '"04:15"'), ('unregistered_leftover', '1')`)
 	exec(`INSERT INTO roles (id, name, require_2fa, created_at) VALUES (?, 'Gäste', 0, 'x'), (?, 'Familie', 1, 'x')`,
 		roleGuests, roleFamily)
-	exec(`INSERT INTO areas (id, name, position, created_at) VALUES (?, 'Wohnzimmer', 1, 'x'), (?, 'Küche', 0, 'x')`,
+	exec(`INSERT INTO floors (id, name, level, icon, created_at) VALUES ('01FLOORGROUND000000000000A', 'Erdgeschoss', 0, '', 'x')`)
+	exec(`INSERT INTO areas (id, name, position, floor_id, created_at) VALUES (?, 'Wohnzimmer', 1, '01FLOORGROUND000000000000A', 'x'), (?, 'Küche', 0, NULL, 'x')`,
 		areaLiving, areaKitch)
 	exec(`INSERT INTO devices (id, name, area_id, manufacturer, model, category, area_from_import, created_at)
 		VALUES (?, 'Haustür', ?, 'Nuki', 'Smart Lock 4', 'lock', 0, 'x'), (?, 'Stehlampe', ?, 'IKEA', 'TRADFRI', 'light', 1, 'x')`,
@@ -701,6 +702,13 @@ func TestImportRejectsUnknownReferences(t *testing.T) {
 			users[1].Roles = append(users[1].Roles, "01ROLEMISSING")
 			users[1].DisplayName = "changed"
 			b["users.yaml"] = mustYAML(t, users)
+		},
+		"area on unknown floor": func(b Bundle) {
+			var areas []Area
+			_ = yaml.Unmarshal(b["areas.yaml"], &areas)
+			missing := "01FLOORMISSING"
+			areas[0].FloorID = &missing
+			b["areas.yaml"] = mustYAML(t, areas)
 		},
 		"device in unknown area": func(b Bundle) {
 			var devs []Device

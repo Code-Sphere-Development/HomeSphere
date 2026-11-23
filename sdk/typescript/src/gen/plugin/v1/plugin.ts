@@ -275,6 +275,12 @@ export interface Device {
   suggestedArea: string;
   identifiers: Identifier[];
   capabilities: Capability[];
+  /**
+   * The floor of the suggested area (name, level: basement -1, ground 0,
+   * first 1 ...); empty without one.
+   */
+  suggestedFloor: string;
+  suggestedFloorLevel: number;
 }
 
 /**
@@ -2580,6 +2586,8 @@ function createBaseDevice(): Device {
     suggestedArea: "",
     identifiers: [],
     capabilities: [],
+    suggestedFloor: "",
+    suggestedFloorLevel: 0,
   };
 }
 
@@ -2605,6 +2613,12 @@ export const Device: MessageFns<Device> = {
     }
     for (const v of message.capabilities) {
       Capability.encode(v!, writer.uint32(58).fork()).join();
+    }
+    if (message.suggestedFloor !== "") {
+      writer.uint32(66).string(message.suggestedFloor);
+    }
+    if (message.suggestedFloorLevel !== 0) {
+      writer.uint32(72).int32(message.suggestedFloorLevel);
     }
     return writer;
   },
@@ -2678,6 +2692,22 @@ export const Device: MessageFns<Device> = {
             message.capabilities.push(Capability.decode(reader, reader.uint32()));
             continue;
           }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.suggestedFloor = reader.string();
+            continue;
+          }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.suggestedFloorLevel = reader.int32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2711,6 +2741,16 @@ export const Device: MessageFns<Device> = {
       capabilities: globalThis.Array.isArray(object?.capabilities)
         ? object.capabilities.map((e: any) => Capability.fromJSON(e))
         : [],
+      suggestedFloor: isSet(object.suggestedFloor)
+        ? globalThis.String(object.suggestedFloor)
+        : isSet(object.suggested_floor)
+        ? globalThis.String(object.suggested_floor)
+        : "",
+      suggestedFloorLevel: isSet(object.suggestedFloorLevel)
+        ? globalThis.Number(object.suggestedFloorLevel)
+        : isSet(object.suggested_floor_level)
+        ? globalThis.Number(object.suggested_floor_level)
+        : 0,
     };
   },
 
@@ -2737,6 +2777,12 @@ export const Device: MessageFns<Device> = {
     if (message.capabilities?.length) {
       obj.capabilities = message.capabilities.map((e) => Capability.toJSON(e));
     }
+    if (message.suggestedFloor !== "") {
+      obj.suggestedFloor = message.suggestedFloor;
+    }
+    if (message.suggestedFloorLevel !== 0) {
+      obj.suggestedFloorLevel = Math.round(message.suggestedFloorLevel);
+    }
     return obj;
   },
 
@@ -2752,6 +2798,8 @@ export const Device: MessageFns<Device> = {
     message.suggestedArea = object.suggestedArea ?? "";
     message.identifiers = object.identifiers?.map((e) => Identifier.fromPartial(e)) || [];
     message.capabilities = object.capabilities?.map((e) => Capability.fromPartial(e)) || [];
+    message.suggestedFloor = object.suggestedFloor ?? "";
+    message.suggestedFloorLevel = object.suggestedFloorLevel ?? 0;
     return message;
   },
 };

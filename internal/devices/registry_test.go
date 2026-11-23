@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -72,9 +73,16 @@ func TestListVisibleSortOrder(t *testing.T) {
 	adm := f.user(t, "adm", true)
 	k := f.area(t, "Küche")
 	w := f.area(t, "Wohnen")
-	// force positions: Wohnen before Küche
-	f.exec(t, `UPDATE areas SET position=0 WHERE id=?`, w.ID)
-	f.exec(t, `UPDATE areas SET position=1 WHERE id=?`, k.ID)
+	// Wohnen is on the ground floor, Küche on none: Wohnen first, although
+	// its name and its (ignored) position come later.
+	eg, err := f.reg.CreateFloor(ctx, "EG", 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.reg.UpdateArea(ctx, w.ID, AreaPatch{FloorID: &eg.ID}); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE areas SET position=9 WHERE id=?`, w.ID)
 	mk := func(name, area string) string {
 		d := f.device(t, name, area, "")
 		f.capability(t, d, "x", CapSwitch, "e-"+name)
@@ -96,19 +104,43 @@ func TestListVisibleSortOrder(t *testing.T) {
 			t.Fatalf("got %v want %v", names, want)
 		}
 	}
-	if got[0].Area == nil || got[0].Area.ID != w.ID || got[4].Area != nil {
+	if got[0].Area == nil || got[0].Area.ID != w.ID || got[0].Area.Floor == nil || got[0].Area.Floor.Name != "EG" || got[4].Area != nil {
 		t.Fatalf("areas: %+v / %+v", got[0].Area, got[4].Area)
 	}
 }
 
 func TestListAreasSorted(t *testing.T) {
 	f := newFixture(t)
-	f.area(t, "b")
-	f.area(t, "A")
-	f.exec(t, `UPDATE areas SET position=0`)
-	got, err := f.reg.ListAreas(context.Background())
-	if err != nil || len(got) != 2 || got[0].Name != "A" {
-		t.Fatalf("%+v %v", got, err)
+	ctx := context.Background()
+	og, _ := f.reg.CreateFloor(ctx, "Obergeschoss", 1, "")
+	kg, _ := f.reg.CreateFloor(ctx, "Keller", -1, "")
+	eg, _ := f.reg.CreateFloor(ctx, "Erdgeschoss", 0, "")
+	on := func(name, floor string) {
+		if _, err := f.reg.CreateAreaOnFloor(ctx, name, floor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	on("zimmer 10", og.ID)
+	on("Zimmer 2", og.ID)
+	on("Bad", og.ID)
+	on("Werkstatt", kg.ID)
+	on("Küche", eg.ID)
+	on("Garten", "")
+	on("Abstellraum", "")
+	got, err := f.reg.ListAreas(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, a := range got {
+		names = append(names, a.Name)
+	}
+	want := []string{"Werkstatt", "Küche", "Bad", "Zimmer 2", "zimmer 10", "Abstellraum", "Garten"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("got %v want %v", names, want)
+	}
+	if got[0].FloorID != kg.ID || got[0].Floor == nil || got[0].Floor.Level != -1 || got[5].Floor != nil {
+		t.Fatalf("floors: %+v / %+v", got[0], got[5])
 	}
 }
 

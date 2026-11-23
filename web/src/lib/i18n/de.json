@@ -264,7 +264,7 @@
       "grants": "Wer welche Geräte und Dashboards nutzen darf",
       "invites": "Einladungslinks für neue Benutzer",
       "tokens": "Zugänge für Skripte und andere Systeme",
-      "areas": "Räume anlegen und ordnen",
+      "areas": "Räume anlegen und Etagen zuordnen",
       "devices": "Geräte benennen und Räumen zuordnen",
       "groups": "Mehrere Geräte gemeinsam schalten",
       "dashboards": "Dashboards anlegen und freigeben",
@@ -300,7 +300,7 @@
     "areas_desc": {
       "users": "Benutzer, Rollen, Freigaben, Einladungen, API-Tokens",
       "devices": "Integrationen, Geräte, Gruppen",
-      "areas": "Räume anlegen und ordnen",
+      "areas": "Räume und Etagen",
       "dashboards": "Dashboards anlegen und freigeben",
       "automation": "Automationen und Helfer",
       "notifications": "Kanäle und Regeln für Mitteilungen",
@@ -683,11 +683,11 @@
       "create": "Raum anlegen",
       "edit": "Raum bearbeiten",
       "name": "Name",
-      "position": "Position",
-      "drag_hint": "Reihenfolge ändern: Zeile ziehen oder die Pfeiltasten benutzen.",
-      "up": "{name} nach oben",
-      "down": "{name} nach unten",
-      "confirm_delete": "Der Raum „{name}“ wird gelöscht. Seine Geräte bleiben ohne Raum erhalten."
+      "confirm_delete": "Der Raum „{name}“ wird gelöscht. Seine Geräte bleiben ohne Raum erhalten.",
+      "floor": "Etage",
+      "manage_floors": "Etagen verwalten",
+      "empty": "Noch keine Räume.",
+      "floor_saved": "Etage von „{name}“ gespeichert."
     },
     "devices": {
       "title": "Geräte",
@@ -1394,6 +1394,18 @@
           "missing": "fehlt"
         }
       }
+    },
+    "floors": {
+      "title": "Etagen",
+      "create": "Etage anlegen",
+      "edit": "Etage bearbeiten",
+      "name": "Name",
+      "level": "Ebene",
+      "level_hint": "Keller −1, Erdgeschoss 0, 1. Obergeschoss 1 … Bestimmt die Reihenfolge.",
+      "rooms": "Räume",
+      "intro": "Räume lassen sich einer Etage zuordnen; überall, wo Räume aufgelistet werden, stehen sie dann nach Etage gruppiert.",
+      "confirm_delete": "Die Etage „{name}“ wird gelöscht. Ihre Räume bleiben erhalten und stehen dann unter „Ohne Etage“.",
+      "empty": "Noch keine Etagen."
     }
   },
   "hardware": {
@@ -2363,5 +2375,8 @@
         "area": "Raum"
       }
     }
+  },
+  "floors": {
+    "none": "Ohne Etage"
   }
 }

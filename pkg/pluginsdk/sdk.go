@@ -103,9 +103,13 @@ type Capability struct {
 	Attributes            map[string]any
 }
 
-// Device is a device with all its capabilities.
+// Device is a device with all its capabilities. SuggestedFloor and
+// SuggestedFloorLevel (basement -1, ground 0, first 1 ...) name the floor of
+// SuggestedArea, if the source knows one.
 type Device struct {
 	ExternalID, Name, Manufacturer, Model, SuggestedArea string
+	SuggestedFloor                                       string
+	SuggestedFloorLevel                                  int
 	Identifiers                                          []Identifier
 	Capabilities                                         []Capability
 }
@@ -206,7 +210,7 @@ func (c *Client) MQTT() (url, username, password string, ok bool) {
 // UpsertDevice reports a device with all its capabilities.
 func (c *Client) UpsertDevice(d Device) error {
 	pd := &pluginpb.Device{ExternalId: d.ExternalID, Name: d.Name, Manufacturer: d.Manufacturer, Model: d.Model,
-		SuggestedArea: d.SuggestedArea}
+		SuggestedArea: d.SuggestedArea, SuggestedFloor: d.SuggestedFloor, SuggestedFloorLevel: int32(d.SuggestedFloorLevel)}
 	for _, id := range d.Identifiers {
 		pd.Identifiers = append(pd.Identifiers, &pluginpb.Identifier{Kind: id.Kind, Value: id.Value})
 	}

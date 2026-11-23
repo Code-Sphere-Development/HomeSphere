@@ -34,13 +34,29 @@ func parseLevel(s string) (policy.Level, bool) {
 
 // Views.
 
+// areaView: position is kept for older clients and orders nothing; areas
+// come in area order (floor, then name). floor_id is null without a floor.
 type areaView struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Position int    `json:"position"`
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Position int     `json:"position"`
+	FloorID  *string `json:"floor_id"`
 }
 
-func viewArea(a devices.Area) areaView { return areaView{ID: a.ID, Name: a.Name, Position: a.Position} }
+func viewArea(a devices.Area) areaView {
+	return areaView{ID: a.ID, Name: a.Name, Position: a.Position, FloorID: optString(a.FloorID)}
+}
+
+type floorView struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Level int    `json:"level"`
+	Icon  string `json:"icon"`
+}
+
+func viewFloor(f devices.Floor) floorView {
+	return floorView{ID: f.ID, Name: f.Name, Level: f.Level, Icon: f.Icon}
+}
 
 type stateView struct {
 	Availability       string          `json:"availability"`
@@ -208,20 +224,26 @@ func (s *server) getDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 // listAreas returns the areas that hold at least one device the actor can
-// see, in area order.
+// see, in area order, and the floors of these areas in floor order.
 func (s *server) listAreas(w http.ResponseWriter, r *http.Request) {
 	list, ok := s.visibleDevices(w, r)
 	if !ok {
 		return
 	}
 	out := struct {
-		Areas []areaView `json:"areas"`
-	}{Areas: []areaView{}}
+		Areas  []areaView  `json:"areas"`
+		Floors []floorView `json:"floors"`
+	}{Areas: []areaView{}, Floors: []floorView{}}
 	seen := map[string]bool{}
-	for _, d := range list { // sorted by area position, name
-		if d.Area != nil && !seen[d.Area.ID] {
-			seen[d.Area.ID] = true
-			out.Areas = append(out.Areas, viewArea(*d.Area))
+	for _, d := range list { // sorted by area: floor, name
+		if d.Area == nil || seen[d.Area.ID] {
+			continue
+		}
+		seen[d.Area.ID] = true
+		out.Areas = append(out.Areas, viewArea(*d.Area))
+		if f := d.Area.Floor; f != nil && !seen["floor:"+f.ID] {
+			seen["floor:"+f.ID] = true
+			out.Floors = append(out.Floors, viewFloor(*f)) // floors come in floor order, as their areas
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

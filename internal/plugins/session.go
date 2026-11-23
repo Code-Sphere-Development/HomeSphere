@@ -446,7 +446,8 @@ func (h *Host) applyState(ctx context.Context, pluginID string, u *pluginpb.Stat
 
 func toPluginDevice(d *pluginpb.Device) (devices.PluginDevice, error) {
 	out := devices.PluginDevice{ExternalID: d.GetExternalId(), Name: d.GetName(), Manufacturer: d.GetManufacturer(),
-		Model: d.GetModel(), SuggestedArea: d.GetSuggestedArea()}
+		Model: d.GetModel(), SuggestedArea: d.GetSuggestedArea(), SuggestedFloor: d.GetSuggestedFloor(),
+		SuggestedFloorLevel: int(d.GetSuggestedFloorLevel())}
 	for _, id := range d.GetIdentifiers() {
 		out.Identifiers = append(out.Identifiers, devices.Identifier{Kind: id.GetKind(), Value: id.GetValue()})
 	}
