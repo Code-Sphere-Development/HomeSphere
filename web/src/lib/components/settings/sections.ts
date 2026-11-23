@@ -27,8 +27,19 @@ export function settingsGroups(): HubGroup[] {
   ];
 }
 
-/** Old links (/settings#endgeraete, from when all sections were one page): the page they meant, else null. */
+/** The section anchors of the former single settings page and the page each part lives on now. */
+const LEGACY_ANCHORS: Record<string, string> = {
+  's-profile': 'profil',
+  's-nav': 'navigation',
+  's-notify': 'mitteilungen',
+  's-clients': 'endgeraete',
+  's-password': 'sicherheit',
+  's-pin': 'sicherheit',
+  's-totp': 'sicherheit'
+};
+
+/** Old links (/settings#s-clients, from when all sections were one page): the page they meant, else null. */
 export function legacySettingsPath(hash: string): string | null {
-  const id = hash.replace(/^#/, '');
-  return SETTINGS_SECTIONS.some((s) => s.id === id) ? `/settings/${id}` : null;
+  const anchor = hash.replace(/^#/, '');
+  return Object.hasOwn(LEGACY_ANCHORS, anchor) ? `/settings/${LEGACY_ANCHORS[anchor]}` : null;
 }

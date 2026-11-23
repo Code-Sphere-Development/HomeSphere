@@ -353,7 +353,7 @@
 
   // Undo/redo shortcuts, not while typing into a field or a dialog is open.
   function onWindowKey(e: KeyboardEvent) {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey || paletteOpen || confirmer.current) return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || paletteOpen || configOpen || confirmer.current) return;
     const el = e.target as HTMLElement | null;
     if (el?.closest('input, textarea, select, [contenteditable="true"]')) return;
     const k = e.key.toLowerCase();

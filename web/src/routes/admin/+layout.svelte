@@ -12,7 +12,7 @@
   });
 </script>
 
-<!-- The section navigation comes from the shell (AdminShell), as for the device list and plugin pages. -->
+<!-- The section navigation comes from the shell (SectionShell), as for the device list and plugin pages. -->
 {#if isAdmin}
   {@render children()}
 {/if}

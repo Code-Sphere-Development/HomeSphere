@@ -9,7 +9,12 @@ test('one page per section, in a fixed order; old fragment links lead to their p
     '/settings/endgeraete',
     '/settings/sicherheit'
   ]);
-  expect(legacySettingsPath('#endgeraete')).toBe('/settings/endgeraete');
+  expect(legacySettingsPath('#s-clients')).toBe('/settings/endgeraete');
+  expect(legacySettingsPath('#s-profile')).toBe('/settings/profil');
+  expect(legacySettingsPath('#s-nav')).toBe('/settings/navigation');
+  expect(legacySettingsPath('#s-notify')).toBe('/settings/mitteilungen');
+  for (const a of ['#s-password', '#s-pin', '#s-totp']) expect(legacySettingsPath(a)).toBe('/settings/sicherheit');
   expect(legacySettingsPath('')).toBeNull();
-  expect(legacySettingsPath('#unknown')).toBeNull();
+  expect(legacySettingsPath('#endgeraete')).toBeNull(); // never an anchor of the old page
+  expect(legacySettingsPath('#hasOwnProperty')).toBeNull();
 });

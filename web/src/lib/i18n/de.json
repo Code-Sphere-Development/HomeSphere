@@ -225,8 +225,6 @@
   },
   "hub": {
     "nav_label": "Einstellungsbereiche",
-    "overview": "Übersicht",
-    "current": "Bereich wählen",
     "groups": {
       "people": "Benutzer & Rechte",
       "home": "Geräte & Räume",
@@ -284,8 +282,7 @@
     "more": "Mehr",
     "expand": "Navigation aufklappen",
     "collapse": "Navigation einklappen",
-    "apps": "Apps",
-    "integrations": "Integrationen"
+    "apps": "Apps"
   },
   "events": {
     "last": "Zuletzt: {event}, {time}",

@@ -225,8 +225,6 @@
   },
   "hub": {
     "nav_label": "Settings sections",
-    "overview": "Overview",
-    "current": "Choose section",
     "groups": {
       "people": "Users & access",
       "home": "Devices & rooms",
@@ -284,8 +282,7 @@
     "more": "More",
     "expand": "Expand navigation",
     "collapse": "Collapse navigation",
-    "apps": "Apps",
-    "integrations": "Integrations"
+    "apps": "Apps"
   },
   "events": {
     "last": "Last: {event}, {time}",

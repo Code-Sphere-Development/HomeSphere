@@ -116,6 +116,9 @@ type pluginUIView struct {
 	// Sandboxed: the plugin's pages run in the sandbox frame (a market
 	// plugin, spec 10.1).
 	Sandboxed bool `json:"sandboxed"`
+	// TranslationsURL is where the plugin's translation files lie
+	// (<url>/<lang>.json, served with its UI assets); "" = none.
+	TranslationsURL string `json:"translations_url,omitempty"`
 }
 
 func (v pluginUIView) empty() bool { return len(v.Pages) == 0 && len(v.Actions) == 0 }
@@ -128,6 +131,9 @@ func pluginSandboxed(o plugins.Origin) bool { return o == plugins.OriginMarket }
 func viewPluginUI(man plugins.Manifest, origin plugins.Origin, rights pluginRights) pluginUIView {
 	out := pluginUIView{PluginID: man.ID, Name: man.Name, Pages: []pluginPageView{}, Actions: []pluginActionView{},
 		Widgets: []string{}, Sandboxed: pluginSandboxed(origin)}
+	if man.Translations != "" {
+		out.TranslationsURL = assetURL(man.ID, man.Translations)
+	}
 	for _, w := range man.UI.Widgets {
 		out.Widgets = append(out.Widgets, plugins.WidgetType(man.ID, w.Type))
 	}

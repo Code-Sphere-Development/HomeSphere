@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { page } from '$app/state';
   import SandboxFrame from '$lib/components/SandboxFrame.svelte';
   import { API_BASE } from '$lib/api';
   import { locale, t } from '$lib/i18n';
-  import { localized, markPluginPageLoaded, pageScript } from '$lib/plugins';
+  import { loadPluginTranslations, localized, markPluginPageLoaded, pageScript } from '$lib/plugins';
   import { SCRIPT_RE } from '$lib/sandbox/protocol';
   import { app } from '$lib/stores/app';
 
@@ -60,7 +61,11 @@
     // From here on the module stays loaded: leaving this page reloads the
     // app (see markPluginPageLoaded in $lib/plugins).
     markPluginPageLoaded(page.url.pathname);
-    import(/* @vite-ignore */ url)
+    // The plugin's texts first (its script may read them as it loads); untracked,
+    // so a reloaded plugin list does not rebuild the page.
+    const forPlugin = untrack(() => plugin);
+    (forPlugin ? loadPluginTranslations(forPlugin) : Promise.resolve())
+      .then(() => import(/* @vite-ignore */ url))
       .then(() =>
         Promise.race([
           customElements.whenDefined(name),

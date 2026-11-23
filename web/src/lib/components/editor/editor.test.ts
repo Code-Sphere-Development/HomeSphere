@@ -7,7 +7,7 @@ import { locale } from '$lib/i18n';
 import type { LayoutV2 } from '$lib/layout';
 import '$lib/widgets/builtin';
 import { foreignWidgetsState, loadForeignWidgets } from '$lib/widgets/loader';
-import { getWidget } from '$lib/widgets/registry';
+import { getWidget, registry } from '$lib/widgets/registry';
 import { get } from 'svelte/store';
 import { EditorDrafts } from './drafts.svelte';
 import EditMode from './EditMode.svelte';
@@ -542,4 +542,71 @@ test('edit mode: widget settings open as a modal; cancel drops, "Übernehmen" ap
   const put = calls.find((c) => c.method === 'PUT')!.body as { layout: LayoutV2 };
   expect(put.layout.sections[0].widgets).toEqual([]);
   expect(put.layout.sections[1].widgets[0]).toMatchObject({ id: 'w1', config: { text: 'Neu' } });
+});
+
+test('widget settings modal: a click beside it cancels (a drag out of it does not), focus returns to the tile', async () => {
+  serveDashboard({ phone: { layout: layoutOf([{ id: 'w1', type: 'text', x: 0, y: 0, w: 2, h: 1, config: { text: 'Hallo' } }]), revision: 1, inherited_from: null } });
+  const { container } = renderEditor([]);
+  const tile = await tileOf(container, 'w1');
+  await fireEvent.click(screen.getByRole('button', { name: /^Einstellungen von/ }));
+  const dialog = await screen.findByRole('dialog');
+  await fireEvent.input(within(dialog).getByLabelText('Text'), { target: { value: 'Geändert' } });
+  const backdrop = dialog.parentElement!;
+
+  // Pressed inside the dialog, released beside it: stays open.
+  await fireEvent.pointerDown(dialog);
+  await fireEvent.click(backdrop);
+  expect(screen.getByRole('dialog')).toBeTruthy();
+
+  // A click on the backdrop: cancelled, nothing applied, focus back on the tile.
+  await fireEvent.pointerDown(backdrop);
+  await fireEvent.click(backdrop);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByRole('button', { name: 'Speichern' }).hasAttribute('disabled')).toBe(true);
+  await waitFor(() => expect(document.activeElement).toBe(tile));
+});
+
+test('widget settings modal: a form with errors stays open and keeps what was entered', async () => {
+  const base = getWidget('text')!;
+  registry.registerBuiltin(
+    {
+      ...base.spec,
+      type: 'x-test-required',
+      configSchema: { type: 'object', required: ['city'], properties: { city: { type: 'string', title: 'Stadt' } } }
+    },
+    base.component
+  );
+  const layout: LayoutV2 = {
+    version: 2,
+    fit: false,
+    sections: [
+      { id: 's1', title: 'Wohnzimmer', area_id: '', collapsible: false, widgets: [{ id: 'w1', type: 'x-test-required', x: 0, y: 0, w: 2, h: 1, config: { city: 'Köln' } }] },
+      { id: 's2', title: 'Küche', area_id: '', collapsible: false, widgets: [] }
+    ]
+  };
+  serveDashboard({ phone: { layout, revision: 1, inherited_from: null } });
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ revision: 2 });
+  const { container } = renderEditor([]);
+  await tileOf(container, 'w1');
+  await fireEvent.click(screen.getByRole('button', { name: /^Einstellungen von/ }));
+  const dialog = await screen.findByRole('dialog');
+  const city = within(dialog).getByLabelText(/Stadt/) as HTMLInputElement;
+  const section = within(dialog).getByLabelText('Abschnitt') as HTMLSelectElement;
+  await fireEvent.change(section, { target: { value: 's2' } });
+  await fireEvent.input(city, { target: { value: '' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Übernehmen' }));
+
+  // Refused: the dialog stays, with the error and everything entered.
+  expect(await within(dialog).findByRole('alert')).toBeTruthy();
+  expect(screen.getByRole('dialog')).toBe(dialog);
+  expect(section.value).toBe('s2');
+  expect(city.value).toBe('');
+
+  await fireEvent.input(city, { target: { value: 'Bonn' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Übernehmen' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  const put = calls.find((c) => c.method === 'PUT')!.body as { layout: LayoutV2 };
+  expect(put.layout.sections[1].widgets[0]).toMatchObject({ id: 'w1', config: { city: 'Bonn' } });
 });
