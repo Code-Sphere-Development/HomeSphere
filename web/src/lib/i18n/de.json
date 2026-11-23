@@ -695,8 +695,7 @@
       "confirm_delete": "Der Raum „{name}“ wird gelöscht. Seine Geräte bleiben ohne Raum erhalten.",
       "floor": "Etage",
       "manage_floors": "Etagen verwalten",
-      "empty": "Noch keine Räume.",
-      "floor_saved": "Etage von „{name}“ gespeichert."
+      "empty": "Noch keine Räume."
     },
     "devices": {
       "title": "Geräte",

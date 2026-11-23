@@ -695,8 +695,7 @@
       "confirm_delete": "The area \"{name}\" will be deleted. Its devices remain without an area.",
       "floor": "Floor",
       "manage_floors": "Manage floors",
-      "empty": "No areas yet.",
-      "floor_saved": "Floor of \"{name}\" saved."
+      "empty": "No areas yet."
     },
     "devices": {
       "title": "Devices",
