@@ -78,6 +78,26 @@ type TriggerSource interface {
 	Arm(a Automation, idx int, n Node, fire func(TriggerInfo)) (stop func(), ok bool)
 }
 
+// NewTask is the task a task_create action adds; DueInDays nil is undated.
+type NewTask struct {
+	ListID, Title, Notes, AssigneeID string
+	DueInDays                        *int
+}
+
+// Errors of TaskActions.CreateTask.
+var (
+	ErrTaskListMissing = errors.New("automations: the task list does not exist")
+	ErrTaskNoRight     = errors.New("automations: the rule's owner lacks edit on the task list")
+)
+
+// TaskActions carries out the task_create action (internal/tasks).
+type TaskActions interface {
+	// CreateTask adds t as owner and returns the new task's ID; dry only
+	// checks. The owner needs edit on the list (else ErrTaskNoRight); a
+	// missing list is ErrTaskListMissing.
+	CreateTask(ctx context.Context, owner policy.Actor, t NewTask, dry bool) (string, error)
+}
+
 // EngineDeps wires the engine. Store, Devices, Bus, Helpers and Users are
 // required; Notifier defaults to a no-op, Clock to the wall clock and
 // Location (time windows, weekdays) to time.Local.
@@ -96,6 +116,9 @@ type EngineDeps struct {
 	// and conditions cannot be decided.
 	Geo            func() Geo
 	TriggerSources []TriggerSource
+	// Tasks, if set, carries out task_create actions (without it they
+	// fail as unsupported).
+	Tasks TaskActions
 	// WaterSensors, if set, lists the water sensor capabilities; it feeds
 	// the automation_sensor_uncovered health problem.
 	WaterSensors func(ctx context.Context) []string

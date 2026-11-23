@@ -20,7 +20,7 @@
   import Field from './Field.svelte';
   import ScriptField from './ScriptField.svelte';
   import { getEnv } from './env.svelte';
-  import { ACTION_TYPES } from '$lib/automations';
+  import { ACTION_TYPES, TASK_DUE_DAYS_MAX, TASK_NOTES_MAX, TASK_TITLE_MAX } from '$lib/automations';
 
   /**
    * One action. The type decides the fields; if/choose hold lists of actions of
@@ -105,6 +105,16 @@
   const addDefault = () => (node.default = [newNode('action', 'stop')]);
   const levelOf = (e: Event) => (node.level = (e.currentTarget as HTMLSelectElement).value);
   const awaitContinue = $derived(node.continue_on_timeout !== false);
+  // task_create: due "none" (no due_in_days), "today" (0) or "in" N days.
+  const dueChoice = $derived(typeof node.due_in_days !== 'number' ? 'none' : node.due_in_days === 0 ? 'today' : 'in');
+  function setDue(choice: string) {
+    if (choice === 'none') delete node.due_in_days;
+    else node.due_in_days = choice === 'today' ? 0 : 1;
+  }
+  function setOptional(k: string, v: string) {
+    if (v) node[k] = v;
+    else delete node[k];
+  }
 </script>
 
 <div class="ae-node" class:ae-bare={lockType} class:ae-bad={hasIssueIn(env.issues, path)} data-testid="action">
@@ -296,5 +306,43 @@
     <ScriptField bind:source={() => str(node, 'source'), (v) => (node.source = v)} label={t('automations.fields.source')} issues={at('source')} />
   {:else if node.type === 'stop'}
     <p class="meta">{t('automations.stop_hint')}</p>
+  {:else if node.type === 'task_create'}
+    <div class="ae-grid">
+      <Field label={t('automations.fields.list_id')} issues={at('list_id')}>
+        <select value={str(node, 'list_id')} onchange={(e) => (node.list_id = e.currentTarget.value)}>
+          <option value="">{t('automations.choose')}</option>
+          {#each env.taskLists as l (l.id)}<option value={l.id}>{l.name}</option>{/each}
+          {#each missingIds(str(node, 'list_id') ? [str(node, 'list_id')] : [], env.taskLists) as id (id)}<option value={id}>{t('automations.unknown_option', { id })}</option>{/each}
+        </select>
+      </Field>
+      <Field label={t('automations.fields.task_title')} issues={at('title')}>
+        <input value={str(node, 'title')} oninput={(e) => (node.title = e.currentTarget.value)} maxlength={TASK_TITLE_MAX} autocomplete="off" />
+      </Field>
+    </div>
+    <Field label={t('automations.fields.notes')} issues={at('notes')}>
+      <textarea rows="2" value={str(node, 'notes')} oninput={(e) => setOptional('notes', e.currentTarget.value)} maxlength={TASK_NOTES_MAX}></textarea>
+    </Field>
+    <div class="ae-grid">
+      <Field label={t('automations.fields.due_in_days')} issues={at('due_in_days')}>
+        <select value={dueChoice} onchange={(e) => setDue(e.currentTarget.value)}>
+          <option value="none">{t('automations.task_due_none')}</option>
+          <option value="today">{t('automations.task_due_today')}</option>
+          <option value="in">{t('automations.task_due_in')}</option>
+        </select>
+      </Field>
+      {#if dueChoice === 'in'}
+        <Field label={t('automations.fields.due_days')}>
+          <input type="number" min="1" max={TASK_DUE_DAYS_MAX} step="1" value={num(node, 'due_in_days')} oninput={(e) => (node.due_in_days = Math.trunc(Number(e.currentTarget.value)) || 0)} />
+        </Field>
+      {/if}
+      <Field label={t('automations.fields.assignee')} issues={at('person_id')}>
+        <select value={str(node, 'person_id')} onchange={(e) => setOptional('person_id', e.currentTarget.value)}>
+          <option value="">{t('automations.task_nobody')}</option>
+          {#each [...env.persons].sort((a, b) => a.name.localeCompare(b.name)) as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+          {#each missingIds(str(node, 'person_id') ? [str(node, 'person_id')] : [], env.persons) as id (id)}<option value={id}>{t('automations.unknown_option', { id })}</option>{/each}
+        </select>
+      </Field>
+    </div>
+    <p class="meta">{t('automations.task_create_hint')}</p>
   {/if}
 </div>

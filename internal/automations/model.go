@@ -149,6 +149,15 @@ type Node struct {
 	// the one the message refers to (added to CapabilityIDs).
 	TriggerCapability bool              `json:"trigger_capability,omitempty"`
 	Recipients        *NotifyRecipients `json:"recipients,omitempty"`
+
+	// Tasks: task_due and task_completed filter on ListID, TaskID and
+	// PersonID (the person on duty), all optional; task_create adds a task
+	// to ListID with Title, Notes, PersonID as assignee and a due date
+	// DueInDays days from the day of the run (nil: undated).
+	ListID    string `json:"list_id,omitempty"`
+	TaskID    string `json:"task_id,omitempty"`
+	Notes     string `json:"notes,omitempty"`
+	DueInDays *int   `json:"due_in_days,omitempty"`
 }
 
 // NotifyRecipients are the recipients of a notify action.
@@ -223,6 +232,9 @@ const (
 	// CodeOwnerNotAdmin: the rule reads administrator information (platform
 	// health) but its owner is no administrator.
 	CodeOwnerNotAdmin = "owner_not_admin"
+	// CodeOwnerNoRight: the rule's owner lacks the level a task trigger
+	// (view) or task action (edit) needs on the task list.
+	CodeOwnerNoRight = "owner_no_right"
 )
 
 // Limits of a definition.

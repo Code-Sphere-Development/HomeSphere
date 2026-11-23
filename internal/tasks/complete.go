@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"smarthome/internal/events"
 	"smarthome/internal/ids"
 	"smarthome/internal/policy"
 	"smarthome/internal/store"
@@ -134,6 +135,7 @@ func (s *Store) Complete(ctx context.Context, sub policy.Subject, taskID, expect
 	}
 	now := store.FormatTime(s.now())
 	today := s.Today()
+	var done Task // the task as it was due
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
 		t, err := getTaskTx(ctx, tx, taskID)
 		if err != nil {
@@ -142,6 +144,7 @@ func (s *Store) Complete(ctx context.Context, sub policy.Subject, taskID, expect
 		if t.DueDate != expectedDue || t.DoneAt != nil {
 			return ErrAlreadyDone
 		}
+		done = t
 		c := Completion{TaskID: t.ID, DueDate: t.DueDate, DoneBy: sub.UserID, PersonID: t.AssigneeID}
 		if t.Rule == nil {
 			res, err := tx.ExecContext(ctx, `UPDATE tasks SET done_at = ?, done_by = ?, updated_at = ?
@@ -191,6 +194,10 @@ func (s *Store) Complete(ctx context.Context, sub policy.Subject, taskID, expect
 	})
 	if err != nil {
 		return Task{}, err
+	}
+	if s.bus != nil {
+		s.bus.Publish(events.Event{Kind: events.KindTaskCompleted, Payload: CompletedEvent{ListID: done.ListID,
+			TaskID: done.ID, Title: done.Title, DueDate: done.DueDate, PersonID: done.AssigneeID, DoneBy: sub.UserID}})
 	}
 	return s.GetTask(ctx, taskID)
 }

@@ -132,6 +132,8 @@ type App struct {
 	appCheck    *apps.Checker
 	appService  *api.AppService
 	tasks       *tasks.Store
+	// taskAuto feeds the task triggers and runs task_create (spec §9).
+	taskAuto *tasks.Automations
 	// marketSources and marketInst are the marketplace: sources (index
 	// fetches, media cache) and the installer of its packages.
 	marketSources *market.Sources
@@ -269,10 +271,18 @@ func New(cfg Config) (*App, error) {
 	// The core's own helper devices (modes) are commanded by the helpers
 	// service, plugin devices by the plugin host.
 	a.helpers = helpers.New(db, a.devices, a.bus)
-	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity))
+	geo := automations.SettingsGeo(a.settings)
+	// Task lists: dates are local dates of the home's time zone.
+	// Completions are announced for the task triggers of automations.
+	a.tasks = tasks.NewStore(db, nil)
+	a.tasks.SetLocation(func() *time.Location { return geo().Loc })
+	a.tasks.UseSettings(a.settings)
+	a.tasks.SetBus(a.bus)
+	a.taskAuto = tasks.NewAutomations(a.tasks, policy.NewIdentityLookup(a.identity), a.bus, nil,
+		tasks.ReminderTimeSetting(a.settings))
+	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity, a.taskAuto))
 	// Notifications: the center of every user; Web Push and Telegram
 	// register as channels.
-	geo := automations.SettingsGeo(a.settings)
 	a.notifier = notify.New(notify.Config{DB: db, Users: a.identity, Access: a.devices, Bus: a.bus,
 		Location: func() *time.Location {
 			if loc := geo().Loc; loc != nil {
@@ -280,10 +290,6 @@ func New(cfg Config) (*App, error) {
 			}
 			return time.Local
 		}})
-	// Task lists: dates are local dates of the home's time zone.
-	a.tasks = tasks.NewStore(db, nil)
-	a.tasks.SetLocation(func() *time.Location { return geo().Loc })
-	a.tasks.UseSettings(a.settings)
 	// Web Push: the VAPID key pair lives in the database (private key
 	// sealed with the secret key).
 	a.push, err = webpush.NewService(context.Background(), webpush.Config{DB: db, Box: box, Settings: a.settings})
@@ -304,6 +310,9 @@ func New(cfg Config) (*App, error) {
 		Helpers:  a.helpers,
 		Users:    policy.NewIdentityLookup(a.identity),
 		Geo:      geo,
+		// Task triggers and the task_create action.
+		TriggerSources: []automations.TriggerSource{a.taskAuto},
+		Tasks:          a.taskAuto,
 		WaterSensors: func(ctx context.Context) []string {
 			caps, err := a.devices.HealthSnapshot(ctx)
 			var out []string
@@ -758,10 +767,12 @@ func (a *App) Run(ctx context.Context) (err error) {
 	}
 	defer a.autoEngine.Close()
 	// The task history older than tasks.history_days is pruned daily;
-	// task reminders run while the notifier is up (stopped before it).
+	// task reminders run while the notifier is up (stopped before it);
+	// the task triggers of automations fire while the engine runs.
 	tasksCtx, stopTasks := context.WithCancel(context.Background())
 	var tasksWG sync.WaitGroup
 	tasksWG.Go(func() { a.pruneTaskHistory(tasksCtx) })
+	tasksWG.Go(func() { a.taskAuto.Run(tasksCtx) })
 	reminder := tasks.NewReminder(a.tasks, a.notifier, nil, tasks.ReminderTimeSetting(a.settings), a.bus)
 	tasksWG.Go(func() { reminder.Run(tasksCtx) })
 	defer func() {

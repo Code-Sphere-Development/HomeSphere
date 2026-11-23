@@ -193,10 +193,7 @@ func (r *Reminder) check(ctx context.Context) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	defaultTime := r.reminderTime(ctx)
-	if !validHHMM(defaultTime) {
-		defaultTime = DefaultReminderTime
-	}
+	defaultTime := defaultDueTime(ctx, r.reminderTime)
 
 	// Due reminders: tasks due today, at their time or the default time.
 	// A day missed entirely (platform down) is left to the digest.
@@ -205,7 +202,7 @@ func (r *Reminder) check(ctx context.Context) (time.Time, error) {
 		if t.DueDate != today.String() || !l.NotifyDue || sent[t.ID+"\x00"+reminderDue] {
 			continue
 		}
-		if at := localTime(today, cmp.Or(t.DueTime, defaultTime), loc); at.After(now) {
+		if at, _ := dueInstant(t, defaultTime, loc); at.After(now) {
 			next = minTime(next, at)
 			continue
 		}
@@ -460,6 +457,26 @@ func (s *Store) recordReminders(ctx context.Context, taskIDs []string, date, kin
 		}
 	}
 	return tx.Commit()
+}
+
+// dueInstant is when task t becomes due (spec §8): on its due date at its
+// due time, without one at defaultTime; ok is false for an undated task.
+// Reminders and the task_due trigger both go by it.
+func dueInstant(t Task, defaultTime string, loc *time.Location) (at time.Time, ok bool) {
+	d, err := ParseDate(t.DueDate)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return localTime(d, cmp.Or(t.DueTime, defaultTime), loc), true
+}
+
+// defaultDueTime returns tasks.default_reminder_time (from setting),
+// DefaultReminderTime if it is invalid.
+func defaultDueTime(ctx context.Context, setting func(context.Context) string) string {
+	if v := setting(ctx); validHHMM(v) {
+		return v
+	}
+	return DefaultReminderTime
 }
 
 // localTime is the instant of hhmm (HH:MM) on day d in loc; a time the
