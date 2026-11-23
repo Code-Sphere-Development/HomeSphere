@@ -829,7 +829,7 @@
     "widgets": {
       "title": "Widget packages",
       "warning_title": "Caution",
-      "warning": "Foreign widgets have the rights of the signed-in user – install only trusted ones. Until they are sandboxed (Teilprojekt 6) they run in the core's origin, like plugin pages.",
+      "warning": "Foreign widgets run sandboxed in a frame of their own and only get the data meant for them. Still, install only trusted ones.",
       "list": "Installed packages",
       "empty": "No widget packages installed yet.",
       "name": "Title",
@@ -2289,7 +2289,8 @@
       "update": "Update",
       "update_to": "Update to {version}",
       "rollback": "Back to {version}",
-      "remove": "Remove"
+      "remove": "Remove",
+      "roll_forward": "Back to {version} again"
     },
     "job": {
       "running": "{step} …",

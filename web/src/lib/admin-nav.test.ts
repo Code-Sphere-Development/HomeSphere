@@ -65,11 +65,11 @@ test('integrations: a plugin with one page opens it, one with several its list; 
   expect(z.children![1].icon).toBe(mdiChip);
 });
 
-test('network: Matter and Zigbee (not WLAN/Bluetooth without a plugin) before the radio hardware', () => {
-  const root = buildAdminTree([zigbee, hue, sim, matter], 'de');
+test('network: the plugins in the order of NETWORK_PLUGINS (Matter, Zigbee; not WLAN/Bluetooth without a plugin), then the radio hardware', () => {
+  const root = buildAdminTree([zigbee, hue, sim, matter], 'de'); // loaded Zigbee first
   expect(findList(root, '/admin/netzwerk')!.children!.map((c) => [c.label, c.href])).toEqual([
-    ['Zigbee', '/admin/netzwerk/zigbee'],
     ['Matter', '/p/matter/matter'],
+    ['Zigbee', '/admin/netzwerk/zigbee'],
     ['Hardware', '/admin/hardware']
   ]);
   // Without network plugins the hardware stays in its own list.

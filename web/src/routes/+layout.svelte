@@ -14,7 +14,7 @@
   import { app, clearApp, formFactor, loadApp, reloadApps, reloadNavigation, reloadPlugins, startAppsRefresh } from '$lib/stores/app';
   import { refresh, routeFor, session } from '$lib/stores/session';
   import { applyTheme, resolveTheme } from '$lib/theme/theme';
-  import { connect, disconnect, onAccessChanged, onAppsChanged, onMarketChanged } from '$lib/ws';
+  import { connect, disconnect, onAccessChanged, onAppsChanged, onMarketChanged, onReconnected } from '$lib/ws';
   import { marketUpdates, reloadMarketUpdates } from '$lib/market';
   import LanguageSwitch from '$lib/components/LanguageSwitch.svelte';
   import KioskExit from '$lib/components/KioskExit.svelte';
@@ -58,11 +58,16 @@
     const offMarket = onMarketChanged(() => {
       if (isAdmin) void reloadMarketUpdates();
     });
+    // Changes missed while the connection was down.
+    const offReconnect = onReconnected(() => {
+      if (isAdmin) void reloadMarketUpdates();
+    });
     const stopApps = startAppsRefresh(reloadApps);
     return () => {
       off();
       offApps();
       offMarket();
+      offReconnect();
       stopApps();
       disconnect();
     };
