@@ -22,6 +22,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"smarthome/internal/dashboards"
 	"smarthome/internal/pluginpkg"
 	"smarthome/internal/plugins"
 	"smarthome/internal/widgets"
@@ -281,22 +282,17 @@ func packWidget(dir string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// packTemplate checks the template file and returns it unchanged. Until the
-// template format is validated in full it requires JSON, format 1 and an ID.
+// packTemplate checks the template file with the installer's rules and
+// returns it unchanged. Installed foreign widgets are unknown here: p-…
+// and x-… types pass and must be declared in the index requires.
 func packTemplate(path string) ([]byte, error) {
 	data, err := readLimited(path, maxTemplateSize)
 	if err != nil {
 		return nil, err
 	}
-	var t struct {
-		Format int    `json:"format"`
-		ID     string `json:"id"`
-	}
-	if err := json.Unmarshal(data, &t); err != nil {
-		return nil, fmt.Errorf("Vorlage ist kein gültiges JSON: %w", err)
-	}
-	if t.Format != 1 {
-		return nil, fmt.Errorf("Vorlagen-Format %d wird nicht unterstützt", t.Format)
+	t, err := dashboards.ParseTemplate(data, dashboards.PortableWidgetType, dashboards.IsCapabilityType)
+	if err != nil {
+		return nil, fmt.Errorf("Vorlage: %w", err)
 	}
 	if !validID(TypeTemplate, t.ID) {
 		return nil, fmt.Errorf("ungültige Vorlagen-ID %q", t.ID)

@@ -12,10 +12,12 @@ import (
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"smarthome/internal/audit"
+	"smarthome/internal/dashboards"
 	"smarthome/internal/pluginpkg"
 	"smarthome/internal/plugins"
 	"smarthome/internal/store"
@@ -394,7 +396,7 @@ func (i *Installer) deploy(ctx context.Context, step func(string), actor audit.A
 		return err
 	}
 	in := Installed{Type: t.typ, PackageID: id, SourceID: t.src.ID, Version: t.ver.Version, SHA256: sum, State: StateInstalled}
-	if had {
+	if had && t.typ != TypeTemplate { // a template keeps no previous file to roll back to
 		in.PreviousVersion = prior.Version
 	}
 	if err := i.saveInstalled(context.WithoutCancel(ctx), in); err != nil {
@@ -451,9 +453,36 @@ func (i *Installer) put(ctx context.Context, step func(string), t target, fresh 
 		if err != nil {
 			return "", err
 		}
+		tpl, err := dashboards.ParseTemplate(data, declaredWidget(t.pkg), dashboards.IsCapabilityType)
+		if err != nil {
+			return "", fmt.Errorf("market: Vorlage: %w", err)
+		}
+		if tpl.ID != id {
+			return "", fmt.Errorf("market: Vorlage ist %q, erwartet %q", tpl.ID, id)
+		}
 		return sum, i.d.Templates.Put(id, data)
 	}
 	return "", fmt.Errorf("%w: Pakettyp %q", ErrInvalid, t.typ)
+}
+
+// declaredWidget reports the widget types a template of package p may use
+// (spec §7.2): built-in ones and those of the widget packages (x-<id>) and
+// plugins (p-<plugin>-<type>) p declares in requires.
+func declaredWidget(p Package) func(string) bool {
+	return func(typ string) bool {
+		if _, ok := dashboards.BuiltinCatalog().Lookup(typ); ok {
+			return true
+		}
+		for _, r := range p.Requires {
+			switch {
+			case r.Type == TypeWidget && typ == widgets.TypePrefix+r.ID:
+				return true
+			case r.Type == TypePlugin && strings.HasPrefix(typ, plugins.WidgetType(r.ID, "")):
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // download fetches an artifact into DownloadDir through the source's
