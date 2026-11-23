@@ -20,6 +20,8 @@ export interface PluginUI {
   actions: { id: string; min: string }[];
   /** The plugin's dashboard widget types (p-<plugin>-<type>; loaded via GET /widgets). */
   widgets?: string[];
+  /** The plugin's pages run in the sandbox frame (a market plugin). */
+  sandboxed?: boolean;
 }
 
 /** The text in lang, falling back to German, English, then any (as the core does). */
