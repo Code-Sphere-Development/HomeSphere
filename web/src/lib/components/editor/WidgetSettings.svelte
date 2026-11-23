@@ -117,11 +117,11 @@
 
   {#snippet footer()}
     <button type="button" class="danger remove" onclick={onremove}>{t('editor.config.remove')}</button>
-    <button type="button" class="secondary" onclick={oncancel}>{t('common.cancel')}</button>
+    <button type="button" class="secondary act" onclick={oncancel}>{t('common.cancel')}</button>
     {#if hasForm}
-      <button type="submit" form={formId}>{t('editor.config.apply')}</button>
+      <button type="submit" class="act" form={formId}>{t('editor.config.apply')}</button>
     {:else}
-      <button type="button" onclick={() => onapply({ type, sectionId: section })}>{t('editor.config.apply')}</button>
+      <button type="button" class="act" onclick={() => onapply({ type, sectionId: section })}>{t('editor.config.apply')}</button>
     {/if}
   {/snippet}
 </Dialog>
@@ -136,5 +136,15 @@
   }
   .remove {
     margin-inline-end: auto;
+  }
+  /* Phone: removing on its own row, cancel and apply side by side below. */
+  @media (max-width: 600px) {
+    .remove {
+      flex: 1 0 100%;
+      margin: 0;
+    }
+    .act {
+      flex: 1 1 0;
+    }
   }
 </style>
