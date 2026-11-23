@@ -1456,6 +1456,7 @@
     "section_width": "Breite von Abschnitt „{title}“",
     "section_drag": "Abschnitt „{title}“ ziehen, um ihn zu verschieben",
     "width_full": "Volle Breite",
+    "width_col": "{part} ({n} Spalte)",
     "width_cols": "{part} ({n} Spalten)",
     "section_down": "Abschnitt „{title}“ nach unten",
     "section_delete": "Abschnitt „{title}“ löschen",

@@ -18,6 +18,7 @@
   import ConfirmHost from '../admin/ConfirmHost.svelte';
   import Icon from '../Icon.svelte';
   import WidgetSettings, { type WidgetSettingsChange } from './WidgetSettings.svelte';
+  import { createAutoScroll } from './autoscroll';
   import { EditorDrafts } from './drafts.svelte';
   import EditTile from './EditTile.svelte';
   import {
@@ -290,7 +291,9 @@
   // Width: whole columns of the form factor's grid; widgets that no longer fit are narrowed or moved.
   const widths = $derived(widthChoices(cols));
   const widthLabel = (w: number) =>
-    w === 0 ? t('editor.width_full') : t('editor.width_cols', { part: widths.find((c) => c.w === w)?.label ?? `${w}/${cols}`, n: w });
+    w === 0
+      ? t('editor.width_full')
+      : t(w === 1 ? 'editor.width_col' : 'editor.width_cols', { part: widths.find((c) => c.w === w)?.label ?? `${w}/${cols}`, n: w });
 
   function setWidth(id: string, w: number) {
     if (layout) apply(setSectionWidth(layout, id, w, cols));
@@ -298,7 +301,10 @@
 
   // Reordering sections by dragging the handle (Pointer Events, so touch works
   // too); the ↑/↓ buttons stay for the keyboard. The drop side is the half of
-  // the target the pointer is in, split along its diagonal: top/left = before.
+  // the target the pointer is in: for a section spanning the whole row its
+  // upper half; for sections side by side the half along the diagonal
+  // (top/left = before). Near the top/bottom edge the page scrolls.
+  const sectionScroll = createAutoScroll();
   let sectionDrag = $state<{ id: string; pointer: number; over: string | null; before: boolean } | null>(null);
 
   function sectionDragStart(e: PointerEvent, id: string) {
@@ -310,6 +316,7 @@
 
   function sectionDragMove(e: PointerEvent) {
     if (!sectionDrag || e.pointerId !== sectionDrag.pointer) return;
+    sectionScroll.update(e.clientY);
     const el = document.elementFromPoint?.(e.clientX, e.clientY)?.closest<HTMLElement>('[data-esection]');
     const id = el?.dataset.esection;
     if (!el || !id || id === sectionDrag.id) {
@@ -317,12 +324,15 @@
       return;
     }
     const r = el.getBoundingClientRect();
-    const before = (e.clientX - r.left) / (r.width || 1) + (e.clientY - r.top) / (r.height || 1) < 1;
+    const fx = (e.clientX - r.left) / (r.width || 1);
+    const fy = (e.clientY - r.top) / (r.height || 1);
+    const before = Number(el.dataset.span) >= cols ? fy < 0.5 : fx + fy < 1;
     sectionDrag = { ...sectionDrag, over: id, before };
   }
 
   function sectionDragEnd(e: PointerEvent) {
     if (!sectionDrag || e.pointerId !== sectionDrag.pointer) return;
+    sectionScroll.stop();
     const { id, over, before } = sectionDrag;
     sectionDrag = null;
     if (!layout || !over) return;
@@ -449,7 +459,7 @@
   let viewport = $state(typeof window === 'undefined' ? 0 : window.innerHeight);
   const overflow = $derived.by(() => {
     if (!layout?.fit || !probeRow || !probeGap || !probeHeading || viewport === 0) return false;
-    const h = contentHeight(layout, probeRow.offsetHeight, probeGap.offsetHeight, probeHeading.offsetHeight, probeHeading.offsetHeight, cols);
+    const h = contentHeight(layout, cols, probeRow.offsetHeight, probeGap.offsetHeight, probeHeading.offsetHeight, probeHeading.offsetHeight);
     return h > viewport;
   });
 </script>
@@ -521,18 +531,22 @@
           class:drop-after={sectionDrag?.over === section.id && !sectionDrag.before}
           aria-label={name}
           data-esection={section.id}
+          data-span={sc}
           style:grid-column="span {sc}"
         >
           <header>
             {#if editable}
               <span
-                class="handle"
+                class="section-handle"
                 title={t('editor.section_drag', { title: name })}
                 aria-hidden="true"
                 onpointerdown={(e) => sectionDragStart(e, section.id)}
                 onpointermove={sectionDragMove}
                 onpointerup={sectionDragEnd}
-                onpointercancel={() => (sectionDrag = null)}><Icon path={mdiDrag} size="1.2em" /></span
+                onpointercancel={() => {
+                  sectionDrag = null;
+                  sectionScroll.stop();
+                }}><Icon path={mdiDrag} size="1.2em" /></span
               >
               <input
                 class="title"
@@ -569,6 +583,7 @@
             class="grid"
             data-section-grid={section.id}
             data-cols={sc}
+            data-rows={rows}
             style:--cols={sc}
             style:grid-template-rows="repeat({rows + (editable ? 1 : 0)}, var(--tile-row))"
           >
@@ -688,12 +703,14 @@
     width: 100%;
   }
   /* Sections on the dashboard's columns: side by side by their width, wrapping into rows. */
+  /* In the editor a section fills its row's height, so the space below a
+     short section beside a tall one is still a drop target. */
   .sections {
     display: grid;
     grid-template-columns: repeat(var(--dash-cols), minmax(0, 1fr));
     column-gap: var(--tile-gap);
     row-gap: var(--space-4);
-    align-items: start;
+    align-items: stretch;
   }
   .esection {
     min-width: 0;
@@ -708,7 +725,7 @@
   .esection.drop-after {
     box-shadow: 3px 3px 0 0 var(--color-accent);
   }
-  .handle {
+  .section-handle {
     flex: none;
     display: inline-flex;
     align-items: center;
