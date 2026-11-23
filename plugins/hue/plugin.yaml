@@ -14,6 +14,11 @@ ui:
       element: hue-page
       script: ui/hue-page.js
       min: admin
+  add_device:   # the entry in the central "Gerät hinzufügen" dialog
+    page: hue
+    title: {de: Philips Hue Bridge verbinden, en: Connect a Philips Hue bridge}
+    description: {de: Bridge im Netzwerk suchen und koppeln – ihre Lampen erscheinen als Geräte, en: Find and pair the bridge on the network – its lamps appear as devices}
+    icon: "mdi:lightbulb-group"
   actions:   # all admin-only: they pair, unpair or reveal bridges on the network
     - {id: discover, min: admin}
     - {id: pair, min: admin}

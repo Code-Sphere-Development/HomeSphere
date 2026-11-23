@@ -79,6 +79,12 @@ func (p *platform) init(cfg Config) error {
 		return err
 	}
 	unix.Close(plugins)
+	market, err := p.openMarketPlugins()
+	if err != nil {
+		p.close()
+		return err
+	}
+	unix.Close(market)
 	return nil
 }
 

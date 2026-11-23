@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -407,12 +408,12 @@ type deviceIndex struct {
 
 func (i deviceIndex) get(id string) (DeviceView, bool) { v, ok := i.m[id]; return v, ok }
 
-// sortedDevices loads all devices with their area, ordered by area (position,
-// name; no area last), then name.
+// sortedDevices loads all devices with their area and floor, ordered by
+// area (CompareAreas: floor, name; no area last), then name.
 func (r *Registry) sortedDevices(ctx context.Context) (deviceIndex, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+deviceCols+`, a.id, a.name, a.position
-		FROM devices d LEFT JOIN areas a ON a.id = d.area_id
-		ORDER BY a.id IS NULL, a.position, a.name COLLATE NOCASE, a.id, d.name COLLATE NOCASE, d.id`)
+	rows, err := r.db.QueryContext(ctx, `SELECT `+deviceCols+`, a.id, a.name, a.position, `+floorCols+`
+		FROM devices d LEFT JOIN areas a ON a.id = d.area_id LEFT JOIN floors f ON f.id = a.floor_id
+		ORDER BY d.name COLLATE NOCASE, d.id`)
 	if err != nil {
 		return deviceIndex{}, err
 	}
@@ -422,24 +423,31 @@ func (r *Registry) sortedDevices(ctx context.Context) (deviceIndex, error) {
 		var (
 			aID, aName sql.NullString
 			aPos       sql.NullInt64
+			f          nullFloor
 		)
-		d, err := scanDevice(rows, &aID, &aName, &aPos)
+		d, err := scanDevice(rows, append([]any{&aID, &aName, &aPos}, f.dest()...)...)
 		if err != nil {
 			return deviceIndex{}, err
 		}
 		v := DeviceView{Device: d}
 		if aID.Valid {
 			v.Area = &Area{ID: aID.String, Name: aName.String, Position: int(aPos.Int64)}
+			f.apply(v.Area)
 		}
 		idx.m[d.ID] = v
 		idx.order = append(idx.order, d.ID)
 	}
-	return idx, rows.Err()
+	if err := rows.Err(); err != nil {
+		return deviceIndex{}, err
+	}
+	// Stable: within an area the name order of the query stays.
+	slices.SortStableFunc(idx.order, func(a, b string) int { return CompareAreas(idx.m[a].Area, idx.m[b].Area) })
+	return idx, nil
 }
 
 // ListDevices returns all devices with all their capabilities
 // (administrator view; no permission filtering), groups included, in the
-// order of ListVisible: by area (position, name; devices without area
+// order of ListVisible: by area (CompareAreas; devices without area
 // last), then device name, then capability position and name.
 func (r *Registry) ListDevices(ctx context.Context) ([]DeviceDetail, error) {
 	devs, err := r.sortedDevices(ctx)

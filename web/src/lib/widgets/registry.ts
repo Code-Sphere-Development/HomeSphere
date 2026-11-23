@@ -8,6 +8,17 @@ export interface RegisteredWidget {
   component: Component<WidgetProps>;
   /** Foreign widgets: the custom element rendered by CustomWidget (adapter.ts) in place of component. */
   element?: string;
+  /** Foreign widgets that run in the sandbox frame (spec 10.1): rendered by SandboxFrame. */
+  sandbox?: SandboxedWidget;
+}
+
+/** Where a sandboxed widget comes from: what its frame token is asked for. */
+export interface SandboxedWidget {
+  /** "plugin:<id>" or "package:<id>". */
+  origin: string;
+  /** Its module, relative to the origin's assets. */
+  script: string;
+  widgetType: string;
 }
 
 /** One entry of builtin-specs.json (shared with internal/dashboards/widgetspecs.go). */
@@ -48,11 +59,12 @@ export function createRegistry() {
     /**
      * Registers a foreign widget type rendered by a custom element (plugin
      * widgets, widget packages). It never replaces a built-in or an already
-     * registered type; returns whether it was registered.
+     * registered type; returns whether it was registered. sandbox: it runs
+     * in the sandbox frame.
      */
-    registerForeign(spec: WidgetSpec, element: string, component: Component<WidgetProps>): boolean {
+    registerForeign(spec: WidgetSpec, element: string, component: Component<WidgetProps>, sandbox?: SandboxedWidget): boolean {
       if (widgets.has(spec.type)) return false;
-      widgets.set(spec.type, { spec, component, element });
+      widgets.set(spec.type, { spec, component, element, ...(sandbox ? { sandbox } : {}) });
       revision.update((n) => n + 1);
       return true;
     },

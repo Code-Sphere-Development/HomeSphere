@@ -25,7 +25,11 @@ func deviceError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, devices.ErrNotFound):
 		notFound(w, r)
 	case errors.Is(err, devices.ErrGroupCycle):
-		invalidInput(w, "groups must not contain themselves")
+		writeError(w, http.StatusBadRequest, CodeGroupCycle, "groups must not contain themselves")
+	case errors.Is(err, devices.ErrGroupEmpty):
+		writeError(w, http.StatusBadRequest, CodeGroupEmpty, invalidMessage(err))
+	case errors.Is(err, devices.ErrGroupMember):
+		writeError(w, http.StatusBadRequest, CodeGroupMemberInvalid, invalidMessage(err))
 	case errors.Is(err, devices.ErrInvalid):
 		invalidInput(w, invalidMessage(err))
 	default:
@@ -38,6 +42,10 @@ func deviceError(w http.ResponseWriter, r *http.Request, err error) {
 // security relevant").
 func invalidMessage(err error) string {
 	msg := strings.TrimPrefix(err.Error(), devices.ErrInvalid.Error())
+	msg = strings.TrimLeft(msg, ": ")
+	for _, sub := range []error{devices.ErrGroupEmpty, devices.ErrGroupMember} {
+		msg = strings.TrimPrefix(msg, sub.Error())
+	}
 	msg = strings.Trim(strings.ReplaceAll(msg, "\n", ": "), ": ")
 	if msg == "" {
 		return "invalid input"
@@ -63,6 +71,9 @@ type adminCapabilityView struct {
 	StaleAfterSeconds *int64          `json:"stale_after_seconds"`
 	Attributes        json.RawMessage `json:"attributes"`
 	Position          int             `json:"position"`
+	// Availability (available | unavailable | unknown) for the device
+	// list; groups derive theirs from members and report "unknown" here.
+	Availability string `json:"availability"`
 }
 
 func viewAdminCapability(c devices.Capability, category string) adminCapabilityView {
@@ -70,7 +81,7 @@ func viewAdminCapability(c devices.Capability, category string) adminCapabilityV
 		DisplayOverride: c.DisplayOverride, DisplayType: string(devices.EffectiveDisplayType(c, category)),
 		SecurityRelevant: c.SecurityRelevant, ConfirmsState: c.ConfirmsState, RequirePIN: c.RequirePIN,
 		ExpectedOffline: c.ExpectedOffline, OfflineWindows: c.OfflineWindows, Attributes: attributesOrEmpty(c.Attributes),
-		Position: c.Position}
+		Position: c.Position, Availability: string(devices.AvailUnknown)}
 	if len(v.OfflineWindows) == 0 {
 		v.OfflineWindows = json.RawMessage(`[]`)
 	}
@@ -93,6 +104,47 @@ type adminDeviceView struct {
 	CreatedAt      time.Time             `json:"created_at"`
 	Capabilities   []adminCapabilityView `json:"capabilities"`
 	Sources        []adminSourceView     `json:"sources"`
+	// Availability sums up the capabilities with a known state: available
+	// or unavailable if all of them are, partial if both occur, unknown
+	// without a known state (unknown ones alone are no problem).
+	Availability string `json:"availability"`
+}
+
+// withAvailability fills in the availability of v's capabilities from avail
+// (capability ID → availability) and sums it up for the device.
+func (v *adminDeviceView) withAvailability(avail map[string]devices.Availability) {
+	seen := map[string]bool{}
+	for i := range v.Capabilities {
+		c := &v.Capabilities[i]
+		if a, ok := avail[c.ID]; ok {
+			c.Availability = string(a)
+		}
+		seen[c.Availability] = true
+	}
+	up, down := seen[string(devices.AvailAvailable)], seen[string(devices.AvailUnavailable)]
+	switch {
+	case up && down:
+		v.Availability = "partial"
+	case up:
+		v.Availability = string(devices.AvailAvailable)
+	case down:
+		v.Availability = string(devices.AvailUnavailable)
+	default:
+		v.Availability = string(devices.AvailUnknown)
+	}
+}
+
+// capAvailability maps every non-group capability to its availability.
+func (s *server) capAvailability(r *http.Request) (map[string]devices.Availability, error) {
+	snap, err := s.deps.Devices.HealthSnapshot(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]devices.Availability, len(snap))
+	for _, h := range snap {
+		out[h.CapabilityID] = h.Availability
+	}
+	return out, nil
 }
 
 // adminSourceView is a plugin device behind a core device; plugin pages use
@@ -123,7 +175,8 @@ func viewAdminSources(list []devices.DeviceSource) []adminSourceView {
 func viewAdminDevice(d devices.DeviceDetail) adminDeviceView {
 	v := adminDeviceView{ID: d.ID, Name: d.Name, AreaID: optString(d.AreaID), Manufacturer: d.Manufacturer, Model: d.Model,
 		Category: d.Category, IsGroup: d.IsGroup, AreaFromImport: d.AreaFromImport, CreatedAt: d.CreatedAt,
-		Capabilities: make([]adminCapabilityView, 0, len(d.Capabilities)), Sources: []adminSourceView{}}
+		Capabilities: make([]adminCapabilityView, 0, len(d.Capabilities)), Sources: []adminSourceView{},
+		Availability: string(devices.AvailUnknown)}
 	for _, c := range d.Capabilities {
 		v.Capabilities = append(v.Capabilities, viewAdminCapability(c, d.Category))
 	}
@@ -132,24 +185,36 @@ func viewAdminDevice(d devices.DeviceDetail) adminDeviceView {
 
 // Handlers: areas.
 
+// adminListAreas lists all areas (floor, then name) and all floors (level,
+// then name).
 func (s *server) adminListAreas(w http.ResponseWriter, r *http.Request) {
 	list, err := s.deps.Devices.ListAreas(r.Context())
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
+	floors, err := s.deps.Devices.ListFloors(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	out := struct {
-		Areas []areaView `json:"areas"`
-	}{Areas: make([]areaView, 0, len(list))}
-	for _, a := range list { // position, name (Registry)
+		Areas  []areaView  `json:"areas"`
+		Floors []floorView `json:"floors"`
+	}{Areas: make([]areaView, 0, len(list)), Floors: make([]floorView, 0, len(floors))}
+	for _, a := range list {
 		out.Areas = append(out.Areas, viewArea(a))
+	}
+	for _, f := range floors {
+		out.Floors = append(out.Floors, viewFloor(f))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) adminCreateArea(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name"`
+		Name    string `json:"name"`
+		FloorID string `json:"floor_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -159,20 +224,25 @@ func (s *server) adminCreateArea(w http.ResponseWriter, r *http.Request) {
 		invalidInput(w, "invalid name")
 		return
 	}
-	a, err := s.deps.Devices.CreateArea(r.Context(), name)
+	a, err := s.deps.Devices.CreateAreaOnFloor(r.Context(), name, req.FloorID)
 	if err != nil {
 		deviceError(w, r, err)
 		return
 	}
-	s.recordAdmin(r, "area.create", "area", a.ID, a.Name, nil)
+	var details map[string]any
+	if req.FloorID != "" {
+		details = map[string]any{"floor_id": req.FloorID}
+	}
+	s.recordAdmin(r, "area.create", "area", a.ID, a.Name, details)
 	writeJSON(w, http.StatusCreated, viewArea(a))
 }
 
 func (s *server) adminPatchArea(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var req struct {
-		Name     *string `json:"name"`
-		Position *int    `json:"position"`
+		Name     *string        `json:"name"`
+		Position *int           `json:"position"`
+		FloorID  nullableString `json:"floor_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -189,6 +259,9 @@ func (s *server) adminPatchArea(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Position != nil {
 		p.Position, changes["position"] = req.Position, *req.Position
+	}
+	if req.FloorID.Set {
+		p.FloorID, changes["floor_id"] = &req.FloorID.Val, req.FloorID.Val
 	}
 	id := chi.URLParam(r, "id")
 	if err := s.deps.Devices.UpdateArea(ctx, id, p); err != nil {
@@ -222,6 +295,119 @@ func (s *server) adminDeleteArea(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// Handlers: floors.
+
+const maxFloorNameLen = 100
+
+// Floor levels: basement -1, ground floor 0, first floor 1 … (bounds:
+// devices.MinFloorLevel, MaxFloorLevel).
+const minFloorLevel, maxFloorLevel = devices.MinFloorLevel, devices.MaxFloorLevel
+
+func (s *server) adminListFloors(w http.ResponseWriter, r *http.Request) {
+	list, err := s.deps.Devices.ListFloors(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	out := struct {
+		Floors []floorView `json:"floors"`
+	}{Floors: make([]floorView, 0, len(list))}
+	for _, f := range list {
+		out.Floors = append(out.Floors, viewFloor(f))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func validFloorLevel(l int) bool { return l >= minFloorLevel && l <= maxFloorLevel }
+
+func (s *server) adminCreateFloor(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name  string `json:"name"`
+		Level int    `json:"level"`
+		Icon  string `json:"icon"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	name, ok := checkName(req.Name, maxFloorNameLen)
+	if !ok || !validFloorLevel(req.Level) || len(req.Icon) > maxCategoryLen {
+		invalidInput(w, "invalid name, level or icon")
+		return
+	}
+	f, err := s.deps.Devices.CreateFloor(r.Context(), name, req.Level, req.Icon)
+	if err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "floor.create", "floor", f.ID, f.Name, map[string]any{"level": f.Level})
+	writeJSON(w, http.StatusCreated, viewFloor(f))
+}
+
+func (s *server) adminPatchFloor(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var req struct {
+		Name  *string `json:"name"`
+		Level *int    `json:"level"`
+		Icon  *string `json:"icon"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	var p devices.FloorPatch
+	changes := map[string]any{}
+	if req.Name != nil {
+		name, ok := checkName(*req.Name, maxFloorNameLen)
+		if !ok {
+			invalidInput(w, "invalid name")
+			return
+		}
+		p.Name, changes["name"] = &name, name
+	}
+	if req.Level != nil {
+		if !validFloorLevel(*req.Level) {
+			invalidInput(w, "invalid level")
+			return
+		}
+		p.Level, changes["level"] = req.Level, *req.Level
+	}
+	if req.Icon != nil {
+		if len(*req.Icon) > maxCategoryLen {
+			invalidInput(w, "invalid icon")
+			return
+		}
+		p.Icon, changes["icon"] = req.Icon, *req.Icon
+	}
+	id := chi.URLParam(r, "id")
+	if err := s.deps.Devices.UpdateFloor(ctx, id, p); err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	list, err := s.deps.Devices.ListFloors(ctx)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	for _, f := range list {
+		if f.ID == id {
+			s.recordAdmin(r, "floor.update", "floor", f.ID, f.Name, changes)
+			writeJSON(w, http.StatusOK, viewFloor(f))
+			return
+		}
+	}
+	notFound(w, r) // deleted meanwhile
+}
+
+// adminDeleteFloor deletes a floor; its areas stay, without a floor.
+func (s *server) adminDeleteFloor(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if err := s.deps.Devices.DeleteFloor(r.Context(), id); err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "floor.delete", "floor", id, "", nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // Handlers: devices and capabilities.
 
 // adminListDevices lists all devices with all capabilities (groups
@@ -238,6 +424,11 @@ func (s *server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	avail, err := s.capAvailability(r)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	unassigned := r.URL.Query().Get("unassigned_only") == "true"
 	out := struct {
 		Devices []adminDeviceView `json:"devices"`
@@ -248,6 +439,7 @@ func (s *server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 		}
 		v := viewAdminDevice(d)
 		v.Sources = viewAdminSources(sources[d.ID])
+		v.withAvailability(avail)
 		out.Devices = append(out.Devices, v)
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -266,6 +458,12 @@ func (s *server) writeAdminDevice(w http.ResponseWriter, r *http.Request, status
 		return
 	}
 	v.Sources = viewAdminSources(sources[d.ID])
+	avail, err := s.capAvailability(r)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	v.withAvailability(avail)
 	writeJSON(w, status, v)
 }
 

@@ -71,3 +71,29 @@ func TestParseUIDsRejectsTampering(t *testing.T) {
 		t.Fatalf("empty: %v %v", m, err)
 	}
 }
+
+func TestUIDMapRetire(t *testing.T) {
+	m := uidMap{"alpha": UIDBase, "beta": UIDBase + 1}
+	if uid, ok := m.retire("alpha"); !ok || uid != UIDBase {
+		t.Fatalf("retire = %d %v", uid, ok)
+	}
+	if _, ok := m.retire("alpha"); ok {
+		t.Fatal("retired twice")
+	}
+	if u, _, _ := m.assign("alpha", none); u != UIDBase+2 {
+		t.Fatalf("alpha again = %d, want %d (its old uid is retired)", u, UIDBase+2)
+	}
+	raw, err := m.marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := parseUIDs(raw)
+	if err != nil || got[retiredKey(UIDBase)] != UIDBase || len(got) != 3 {
+		t.Fatalf("round trip: %v %v", got, err)
+	}
+	for _, raw := range []string{`{"retired:20001":20000}`, `{"retired:x":20000}`, `{"retired:5":5}`} {
+		if _, err := parseUIDs([]byte(raw)); err == nil {
+			t.Errorf("parseUIDs(%s) accepted", raw)
+		}
+	}
+}

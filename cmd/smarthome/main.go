@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"smarthome/internal/app"
 	"smarthome/internal/backup"
+	"smarthome/internal/market"
 	"smarthome/internal/paths"
 )
 
@@ -55,6 +57,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "import failed:", err)
 			os.Exit(1)
 		}
+	case "market":
+		os.Exit(market.RunCLI(os.Args[2:], os.Stdout, os.Stderr, os.Getenv, http.DefaultClient))
 	case "launcher":
 		if err := runLauncher(os.Args[2:]); err != nil {
 			slog.Error("launcher failed", "err", err)
@@ -72,6 +76,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "       smarthome restore [--data-dir DIR] FILE (check a backup and restore it at the next start)")
 	fmt.Fprintln(os.Stderr, "       smarthome export [--data-dir DIR] [--plugin-dir DIR]... DIR (write the configuration as YAML, without secrets)")
 	fmt.Fprintln(os.Stderr, "       smarthome import [--data-dir DIR] [--plugin-dir DIR]... [--dry-run] DIR (apply exported YAML; stop the server first)")
+	fmt.Fprintln(os.Stderr, "       smarthome market keygen|pack|index|sign|verify (publisher tools of a marketplace source; see `smarthome market`)")
 	fmt.Fprintln(os.Stderr, "       smarthome launcher (started by serve; not for direct use)")
 }
 

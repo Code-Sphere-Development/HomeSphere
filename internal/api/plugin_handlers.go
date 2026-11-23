@@ -13,14 +13,15 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"smarthome/internal/audit"
+	"smarthome/internal/market"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 )
 
 // sandboxCSP is set on plugin files that are not scripts (Ruling 22) and on
 // camera snapshots: opened directly, they cannot run script in the core's
-// origin.
-const sandboxCSP = "sandbox; default-src 'none'"
+// origin, and they are never framed (noFraming).
+const sandboxCSP = "sandbox; default-src 'none'; " + noFraming
 
 // maxActionPayload bounds the payload of a plugin action.
 const maxActionPayload = 64 << 10
@@ -44,28 +45,30 @@ func (p pluginRights) allows(min string) bool {
 	}
 }
 
-// pluginFor returns the plugin's manifest and the request's rights on it;
-// on failure (unknown plugin: 404) it has written the response.
-func (s *server) pluginFor(w http.ResponseWriter, r *http.Request) (plugins.Manifest, pluginRights, bool) {
-	ctx := r.Context()
-	id := chi.URLParam(r, "id")
-	var man *plugins.Manifest
-	for _, p := range s.deps.Plugins.List(ctx) {
-		if p.ID == id {
-			man = &p.Manifest
-			break
-		}
-	}
-	if man == nil {
+// pluginFor returns plugin id and the request's rights on it; on failure
+// (unknown plugin: 404) it has written the response.
+func (s *server) pluginFor(w http.ResponseWriter, r *http.Request, id string) (plugins.PluginStatus, pluginRights, bool) {
+	p, found := s.pluginStatus(r.Context(), id)
+	if !found {
 		notFound(w, r)
-		return plugins.Manifest{}, pluginRights{}, false
+		return plugins.PluginStatus{}, pluginRights{}, false
 	}
 	rights, err := s.pluginRightsOf(r, id)
 	if err != nil {
 		internalError(w, r, err)
-		return plugins.Manifest{}, pluginRights{}, false
+		return plugins.PluginStatus{}, pluginRights{}, false
 	}
-	return *man, rights, true
+	return p, rights, true
+}
+
+// pluginStatus returns plugin id as the host lists it.
+func (s *server) pluginStatus(ctx context.Context, id string) (plugins.PluginStatus, bool) {
+	for _, p := range s.deps.Plugins.List(ctx) {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return plugins.PluginStatus{}, false
 }
 
 // pluginRightsOf returns the request's rights on plugin id.
@@ -110,13 +113,27 @@ type pluginUIView struct {
 	// Widgets are the plugin's dashboard widget types (p-<plugin>-<type>,
 	// see GET /widgets); they do not make a plugin listed on their own.
 	Widgets []string `json:"widgets"`
+	// Sandboxed: the plugin's pages run in the sandbox frame (a market
+	// plugin, spec 10.1).
+	Sandboxed bool `json:"sandboxed"`
+	// TranslationsURL is where the plugin's translation files lie
+	// (<url>/<lang>.json, served with its UI assets); "" = none.
+	TranslationsURL string `json:"translations_url,omitempty"`
 }
 
 func (v pluginUIView) empty() bool { return len(v.Pages) == 0 && len(v.Actions) == 0 }
 
-func viewPluginUI(man plugins.Manifest, rights pluginRights) pluginUIView {
+// pluginSandboxed reports whether the UI of a plugin of origin o runs in
+// the sandbox frame: market plugins do, bundled and hand-placed ones run
+// in the platform's origin (spec 10.1).
+func pluginSandboxed(o plugins.Origin) bool { return o == plugins.OriginMarket }
+
+func viewPluginUI(man plugins.Manifest, origin plugins.Origin, rights pluginRights) pluginUIView {
 	out := pluginUIView{PluginID: man.ID, Name: man.Name, Pages: []pluginPageView{}, Actions: []pluginActionView{},
-		Widgets: []string{}}
+		Widgets: []string{}, Sandboxed: pluginSandboxed(origin)}
+	if man.Translations != "" {
+		out.TranslationsURL = assetURL(man.ID, man.Translations)
+	}
 	for _, w := range man.UI.Widgets {
 		out.Widgets = append(out.Widgets, plugins.WidgetType(man.ID, w.Type))
 	}
@@ -137,11 +154,11 @@ func viewPluginUI(man plugins.Manifest, rights pluginRights) pluginUIView {
 // manifestUI lists the pages and actions of a plugin the user may use, in
 // manifest order. A plugin offering the user nothing is a 404.
 func (s *server) manifestUI(w http.ResponseWriter, r *http.Request) {
-	man, rights, ok := s.pluginFor(w, r)
+	p, rights, ok := s.pluginFor(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return
 	}
-	out := viewPluginUI(man, rights)
+	out := viewPluginUI(p.Manifest, p.Origin, rights)
 	if out.empty() {
 		notFound(w, r)
 		return
@@ -163,7 +180,7 @@ func (s *server) listPluginUIs(w http.ResponseWriter, r *http.Request) {
 			internalError(w, r, err)
 			return
 		}
-		if v := viewPluginUI(p.Manifest, rights); !v.empty() {
+		if v := viewPluginUI(p.Manifest, p.Origin, rights); !v.empty() {
 			out.Plugins = append(out.Plugins, v)
 		}
 	}
@@ -174,10 +191,11 @@ func (s *server) listPluginUIs(w http.ResponseWriter, r *http.Request) {
 // call is audited (without the payload, which may hold anything).
 func (s *server) pluginAction(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	man, rights, ok := s.pluginFor(w, r)
+	p, rights, ok := s.pluginFor(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return
 	}
+	man := p.Manifest
 	name := chi.URLParam(r, "action")
 	var action *plugins.Action
 	for i := range man.UI.Actions {
@@ -230,19 +248,24 @@ func (s *server) pluginAction(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]json.RawMessage{"result": res})
 }
 
-// pluginAsset serves a plugin UI file to users who may see at least one
-// of the plugin's pages, and the widget scripts of an enabled plugin to
-// everyone (a widget may sit on any dashboard). Files that are not scripts are
-// sandboxed.
+// pluginAsset serves a plugin UI file (see servePluginAsset).
 func (s *server) pluginAsset(w http.ResponseWriter, r *http.Request) {
-	man, rights, ok := s.pluginFor(w, r)
+	p, rights, ok := s.pluginFor(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return
 	}
-	file := chi.URLParam(r, "*")
-	visible := plugins.IsWidgetScript(man, file) && s.pluginEnabled(r.Context(), man.ID)
-	for _, p := range man.UI.Pages {
-		visible = visible || rights.allows(p.Min)
+	s.servePluginAsset(w, r, p, rights, chi.URLParam(r, "*"), "")
+}
+
+// servePluginAsset serves a UI file of plugin p to users who may see at
+// least one of its pages (rights), and the widget scripts of an enabled
+// plugin to everyone (a widget may sit on any dashboard); everything else
+// is a 404. Files that are not scripts are sandboxed; scripts get
+// scriptCSP ("" keeps the response's CSP).
+func (s *server) servePluginAsset(w http.ResponseWriter, r *http.Request, p plugins.PluginStatus, rights pluginRights, file, scriptCSP string) {
+	visible := plugins.IsWidgetScript(p.Manifest, file) && p.Enabled
+	for _, pg := range p.Manifest.UI.Pages {
+		visible = visible || rights.allows(pg.Min)
 	}
 	if !visible {
 		notFound(w, r)
@@ -250,25 +273,30 @@ func (s *server) pluginAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.ToLower(path.Ext(file)) != ".js" {
 		w.Header().Set("Content-Security-Policy", sandboxCSP)
+	} else if scriptCSP != "" {
+		w.Header().Set("Content-Security-Policy", scriptCSP)
 	}
-	s.deps.Plugins.ServeAsset(w, r, man.ID, file)
+	s.deps.Plugins.ServeAsset(w, r, p.ID, file)
 }
 
 // Handlers: plugin administration.
 
 type adminPluginView struct {
-	ID          string                `json:"id"`
-	Name        plugins.LocalizedText `json:"name"`
-	Version     string                `json:"version"`
-	Builtin     bool                  `json:"builtin"`
-	Enabled     bool                  `json:"enabled"`
-	Status      string                `json:"status"`
-	LastError   string                `json:"last_error"`
-	Restarts24h int                   `json:"restarts_24h"`
-	UpdatedAt   *time.Time            `json:"updated_at"`
-	HasConfig   bool                  `json:"has_config"`
-	Pages       []adminPageView       `json:"pages"`
-	Actions     []pluginActionView    `json:"actions"`
+	ID      string                `json:"id"`
+	Name    plugins.LocalizedText `json:"name"`
+	Version string                `json:"version"`
+	Builtin bool                  `json:"builtin"`
+	Origin  plugins.Origin        `json:"origin"`
+	// MarketSource is the source a market plugin was installed from.
+	MarketSource string             `json:"market_source"`
+	Enabled      bool               `json:"enabled"`
+	Status       string             `json:"status"`
+	LastError    string             `json:"last_error"`
+	Restarts24h  int                `json:"restarts_24h"`
+	UpdatedAt    *time.Time         `json:"updated_at"`
+	HasConfig    bool               `json:"has_config"`
+	Pages        []adminPageView    `json:"pages"`
+	Actions      []pluginActionView `json:"actions"`
 }
 
 type adminPageView struct {
@@ -280,12 +308,17 @@ type adminPageView struct {
 func (s *server) adminListPlugins(w http.ResponseWriter, r *http.Request) {
 	ctx := plugins.WithLanguage(r.Context(), authFrom(r.Context()).user.Locale)
 	list := s.deps.Plugins.List(ctx) // name in the user's language, then ID
+	origins, err := s.marketOrigins(ctx, market.TypePlugin)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	out := struct {
 		Plugins []adminPluginView `json:"plugins"`
 	}{Plugins: make([]adminPluginView, 0, len(list))}
 	for _, p := range list {
-		v := adminPluginView{ID: p.ID, Name: p.Name, Version: p.Version, Builtin: p.Builtin, Enabled: p.Enabled,
-			Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h, HasConfig: p.Manifest.ConfigSchema != "",
+		v := adminPluginView{ID: p.ID, Name: p.Name, Version: p.Version, Builtin: p.Builtin, Origin: p.Origin,
+			MarketSource: pluginMarketSource(origins, p), Enabled: p.Enabled, Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h, HasConfig: p.Manifest.ConfigSchema != "",
 			Pages: []adminPageView{}, Actions: []pluginActionView{}}
 		if !p.UpdatedAt.IsZero() {
 			t := p.UpdatedAt
@@ -392,14 +425,4 @@ func (s *server) adminPutPluginConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAdmin(r, "plugin.config", "plugin", id, "", nil)
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// pluginEnabled reports whether the plugin is enabled.
-func (s *server) pluginEnabled(ctx context.Context, id string) bool {
-	for _, p := range s.deps.Plugins.List(ctx) {
-		if p.ID == id {
-			return p.Enabled
-		}
-	}
-	return false
 }

@@ -14,12 +14,17 @@
   import { app, clearApp, formFactor, loadApp, reloadApps, reloadNavigation, reloadPlugins, startAppsRefresh } from '$lib/stores/app';
   import { refresh, routeFor, session } from '$lib/stores/session';
   import { applyTheme, resolveTheme } from '$lib/theme/theme';
-  import { connect, disconnect, onAccessChanged, onAppsChanged } from '$lib/ws';
+  import { connect, disconnect, onAccessChanged, onAppsChanged, onMarketChanged, onReconnected } from '$lib/ws';
+  import { marketUpdates, reloadMarketUpdates } from '$lib/market';
   import LanguageSwitch from '$lib/components/LanguageSwitch.svelte';
   import KioskExit from '$lib/components/KioskExit.svelte';
   import Sidebar from '$lib/components/nav/Sidebar.svelte';
   import BottomBar from '$lib/components/nav/BottomBar.svelte';
   import Bell from '$lib/components/notify/Bell.svelte';
+  import Icon from '$lib/components/Icon.svelte';
+  import { mdiChevronLeft } from '@mdi/js';
+  import { buildAdminTree, isAdminPath, parentOf, type HubNode } from '$lib/admin-nav';
+  import { settingsRoot, settingsTree } from '$lib/components/settings/sections';
 
   let { children }: { children: Snippet } = $props();
   let failed = $state(false);
@@ -49,10 +54,20 @@
     // App status and the app list: on every app change and once a minute
     // while the page is visible.
     const offApps = onAppsChanged(() => void reloadApps());
+    // The update counter of the marketplace (admins only).
+    const offMarket = onMarketChanged(() => {
+      if (isAdmin) void reloadMarketUpdates();
+    });
+    // Changes missed while the connection was down.
+    const offReconnect = onReconnected(() => {
+      if (isAdmin) void reloadMarketUpdates();
+    });
     const stopApps = startAppsRefresh(reloadApps);
     return () => {
       off();
       offApps();
+      offMarket();
+      offReconnect();
       stopApps();
       disconnect();
     };
@@ -107,6 +122,13 @@
     }
   });
 
+  // The marketplace's update counter (Verwaltung): loaded for admins.
+  const isAdmin = $derived(!!$app.me?.is_admin);
+  $effect(() => {
+    if (isAdmin) void reloadMarketUpdates();
+    else marketUpdates.set(0);
+  });
+
   $effect(() => {
     formFactor.set(detect(innerWidth, $app.me?.client?.form_factor_override));
   });
@@ -116,7 +138,23 @@
     applyTheme(resolveTheme($app.me?.user_theme, $app.me?.client?.theme));
   });
 
-  const nav = $derived(buildNav($app.navigation, $app.plugins, !!$app.me?.is_admin, $locale, $app.apps));
+  // The labels follow the language, the entries the data.
+  const nav = $derived.by(() => {
+    void $locale;
+    return buildNav($app.navigation, !!$app.me?.is_admin, $app.apps, $marketUpdates);
+  });
+  // Verwaltung and Einstellungen are drill-down pages: every page below their
+  // list gets a back link to its parent list (from the tree the lists render).
+  const back = $derived.by((): HubNode | null => {
+    const path = page.url.pathname;
+    if ($app.me?.client?.kiosk === true) return null;
+    if ($app.me?.is_admin && isAdminPath(path)) return parentOf(buildAdminTree($app.plugins, $locale), path, page.url.searchParams.get('from'));
+    void $locale;
+    if (path.startsWith('/settings/')) return parentOf(settingsRoot(), path);
+    // Others reach plugin pages from the settings' Integrationen section.
+    if (!$app.me?.is_admin && path.startsWith('/p/')) return parentOf(settingsTree($app.plugins, $locale), path);
+    return null;
+  });
   // Kiosk (per client): no navigation, idle return, wake lock, night dimming.
   const kiosk = $derived($app.me?.client?.kiosk === true);
   const kioskIdle = $derived($app.me?.client?.kiosk_idle_minutes ?? DEFAULT_IDLE_MINUTES);
@@ -159,12 +197,16 @@
   <div class="narrow"><p class="notice">{t('common.loading')}</p></div>
 {:else if shell}
   <div class="app" class:kiosk data-form-factor={$formFactor}>
-    {#if kiosk}<KioskExit />{:else}<Bell />{/if}
+    {#if kiosk}<KioskExit />{/if}
     {#if $formFactor !== 'phone' && !kiosk}
       <aside><Sidebar model={nav} path={page.url.pathname} compact={$formFactor === 'tablet'} /></aside>
     {/if}
     <main class="content">
+      {#if !kiosk}<div class="shell-actions"><Bell /></div>{/if}
       {#key $locale}
+        {#if back}
+          <a class="back" href={back.href}><Icon path={mdiChevronLeft} size="1.25rem" />{back.label}</a>
+        {/if}
         {@render children()}
       {/key}
     </main>
@@ -197,6 +239,10 @@
     line-height: 1.25;
     letter-spacing: -0.01em;
   }
+  :global(a) {
+    color: var(--color-accent);
+    text-underline-offset: 0.15em;
+  }
   :global(form) {
     display: grid;
     gap: var(--space-3);
@@ -222,14 +268,34 @@
     background: var(--color-surface-raised);
     color: var(--color-text);
   }
+  :global(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']), select) {
+    min-height: var(--control-height);
+    box-sizing: border-box;
+  }
+  :global(input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover:not(:disabled)) {
+    border-color: color-mix(in srgb, var(--color-text) 30%, var(--color-border));
+  }
   :global(input[type='range']) {
     padding: 0;
     accent-color: var(--color-accent);
   }
+  /* The swatch fills the field: the current colour, not a white box with a dot. */
   :global(input[type='color']) {
-    padding: 2px;
+    padding: 3px;
     width: 3rem;
     height: 2.25rem;
+    cursor: pointer;
+  }
+  :global(input[type='color']::-webkit-color-swatch-wrapper) {
+    padding: 0;
+  }
+  :global(input[type='color']::-webkit-color-swatch) {
+    border: 1px solid color-mix(in srgb, var(--color-text) 18%, transparent);
+    border-radius: calc(var(--radius-m) - 3px);
+  }
+  :global(input[type='color']::-moz-color-swatch) {
+    border: 1px solid color-mix(in srgb, var(--color-text) 18%, transparent);
+    border-radius: calc(var(--radius-m) - 3px);
   }
   :global(input[type='checkbox'], input[type='radio']) {
     accent-color: var(--color-accent);
@@ -246,10 +312,18 @@
     color: var(--color-accent-text);
     cursor: pointer;
   }
+  :global(button:hover:not(:disabled)) {
+    filter: brightness(1.06);
+  }
   :global(button.secondary) {
     background: var(--color-surface-raised);
     color: var(--color-text);
     border: 1px solid var(--color-border);
+    box-shadow: 0 1px 1px rgb(0 0 0 / 0.03);
+  }
+  :global(button.secondary:hover:not(:disabled)) {
+    filter: none;
+    border-color: color-mix(in srgb, var(--color-text) 30%, var(--color-border));
   }
   :global(button.danger) {
     background: var(--color-problem);
@@ -284,6 +358,10 @@
     align-items: center;
     gap: var(--space-2);
   }
+  /* A filter bar above a list or table: the same gap to it everywhere. */
+  :global(.filters) {
+    margin-block-end: var(--space-4);
+  }
   :global(.actions) {
     display: flex;
     justify-content: flex-end;
@@ -301,11 +379,12 @@
     font-size: var(--font-size-l);
     font-weight: 600;
   }
+  /* The card: raised surface, fine contour (in --shadow-1), soft shadow. */
   :global(.card) {
-    background: var(--color-surface);
-    border: 1px solid var(--color-border);
+    background: var(--color-surface-raised);
+    border: 0;
     border-radius: var(--radius-l);
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-4);
     box-shadow: var(--shadow-1);
   }
   :global(fieldset.choices) {
@@ -326,9 +405,79 @@
     align-items: center;
     gap: var(--space-1);
   }
+  /*
+   * The page head: title left, the page's actions right, in one row. The
+   * shell's own actions (the bell) sit in the top right corner of the
+   * content; --shell-actions keeps the row clear of them.
+   */
   :global(.page-title) {
+    display: flex;
+    align-items: center;
+    min-height: var(--control-height);
+    margin: 0 var(--shell-actions, 0) var(--space-4) 0;
     font-size: var(--font-size-xl);
-    margin: 0 0 var(--space-4);
+    font-weight: 650;
+    letter-spacing: -0.015em;
+  }
+  :global(.page-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    min-height: var(--control-height);
+    margin: 0 var(--shell-actions, 0) var(--space-4) 0;
+  }
+  :global(.page-head .page-title) {
+    margin: 0;
+    min-width: 0;
+  }
+  :global(.page-head > .actions) {
+    margin-inline-start: auto;
+  }
+  /*
+   * A settings page uses the width: its sections are cards side by side on
+   * wide screens (at least ~360 px each), one below the other on narrow
+   * ones; .wide spans the whole row (lists such as the clients).
+   */
+  :global(.settings-page) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(22.5rem, 100%), 1fr));
+    align-items: start;
+    gap: var(--space-4);
+    max-width: 87.5rem;
+  }
+  :global(.settings-page > *) {
+    min-width: 0;
+    margin: 0;
+    padding: var(--space-4) var(--space-5);
+    border-radius: var(--radius-l);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-1);
+  }
+  :global(.settings-page > .wide) {
+    grid-column: 1 / -1;
+  }
+  /* Fields of a form side by side where there is room (2 or 3 columns). */
+  :global(.field-grid) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+    align-items: end;
+    gap: var(--space-3);
+  }
+  :global(.settings-page h2, .settings-page h3) {
+    margin: 0 0 var(--space-3);
+    font-size: var(--font-size-m);
+    font-weight: 600;
+  }
+  /* A section label: small, uppercase, muted. */
+  :global(.section-label) {
+    margin: 0 0 var(--space-2);
+    font-size: var(--font-size-xs);
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
   }
   @media (prefers-reduced-motion: reduce) {
     :global(*, *::before, *::after) {
@@ -358,23 +507,52 @@
   .app[data-form-factor='phone'] {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* The column paints the full page height; the navigation in it stays put while scrolling. */
   aside {
-    position: sticky;
-    top: 0;
+    position: relative;
     z-index: 30;
-    height: 100dvh;
+    background: var(--color-surface);
+    border-right: 1px solid var(--color-border);
   }
   /* Tablet: the column stays narrow; the unfolded list lies over the content. */
   .app[data-form-factor='tablet'] aside {
     width: var(--sidebar-compact-width);
   }
   .content {
+    --shell-actions: calc(var(--control-height) + var(--space-3));
+    position: relative;
     min-width: 0;
-    padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-5) var(--space-6);
+    padding: max(var(--space-5), env(safe-area-inset-top)) var(--space-6) var(--space-6);
     box-sizing: border-box;
+  }
+  /* The back link of a drill-down page ("‹ Verwaltung"), above its title. */
+  .back {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 2.25rem;
+    margin: 0 0 var(--space-1) calc(-1 * var(--space-1));
+    padding-right: var(--space-2);
+    color: var(--color-accent);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .shell-actions {
+    position: absolute;
+    top: max(var(--space-5), env(safe-area-inset-top));
+    inset-inline-end: var(--space-6);
+    z-index: 25;
+    display: flex;
+    gap: var(--space-2);
+  }
+  .app.kiosk .content {
+    --shell-actions: 0px;
   }
   .app[data-form-factor='tablet'] .content {
     padding-inline: var(--space-4);
+  }
+  .app[data-form-factor='tablet'] .shell-actions {
+    inset-inline-end: var(--space-4);
   }
   .app.kiosk {
     grid-template-columns: minmax(0, 1fr);
@@ -382,7 +560,12 @@
   .app.kiosk .content {
     padding: var(--space-3);
   }
+  /* Phone: room below for the bottom bar (and the home indicator). */
   .app[data-form-factor='phone']:not(.kiosk) .content {
-    padding: max(var(--space-3), env(safe-area-inset-top)) var(--space-3) calc(5rem + env(safe-area-inset-bottom));
+    padding: max(var(--space-3), env(safe-area-inset-top)) var(--space-3) calc(var(--bottom-bar-height) + var(--space-4) + env(safe-area-inset-bottom));
+  }
+  .app[data-form-factor='phone'] .shell-actions {
+    top: max(var(--space-3), env(safe-area-inset-top));
+    inset-inline-end: var(--space-3);
   }
 </style>

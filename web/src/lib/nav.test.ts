@@ -1,7 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { mdiLightbulbGroup, mdiThermostat } from '@mdi/js';
-import { buildNav, flatEntries, loadNavigation, moveItem, resetNavigation, saveNavigation, splitBottomBar, startPath, type Navigation } from './nav';
-import type { PluginUI } from './plugins';
+import { buildNav, entryActive, flatEntries, loadNavigation, moveItem, resetNavigation, saveNavigation, splitBottomBar, startPath, type Navigation } from './nav';
 
 const item = (id: string, over: Partial<Navigation['items'][0]> = {}) => ({
   dashboard_id: id,
@@ -14,34 +13,37 @@ const item = (id: string, over: Partial<Navigation['items'][0]> = {}) => ({
   ...over
 });
 
-const sim: PluginUI = {
-  plugin_id: 'sim',
-  name: { de: 'Simulator' },
-  pages: [{ id: 'control', title: { de: 'Steuerpult', en: 'Control' }, icon: 'mdi:flask', element: 'sim-x', script_url: '' }],
-  actions: []
-};
-
-test('navigation: visible dashboards with nav icon, fixed entries, plugin pages, admin only for admins', () => {
+test('navigation: visible dashboards with nav icon, then Verwaltung (admins only) and Einstellungen', () => {
   const nav: Navigation = {
     items: [item('a', { nav_icon: 'mdi:lightbulb-group' }), item('b', { visible: false }), item('c')],
     start_dashboard_id: null
   };
-  const m = buildNav(nav, [sim, { ...sim, plugin_id: 'empty', pages: [] }], false, 'en');
-  expect(m.main.map((e) => e.href)).toEqual(['/d/a', '/d/c', '/devices']);
+  const m = buildNav(nav, false);
+  expect(m.main.map((e) => e.href)).toEqual(['/d/a', '/d/c']);
   expect(m.main[0].icon).toBe(mdiLightbulbGroup); // nav_icon wins
   expect(m.main[1].icon).toBe(mdiThermostat); // else the dashboard icon
-  expect(m.plugins).toEqual([{ id: 'sim', name: 'Simulator', entries: [expect.objectContaining({ href: '/p/sim/control', label: 'Control' })] }]);
   expect(m.tail.map((e) => e.href)).toEqual(['/settings']);
-  expect(buildNav(nav, [], true, 'de').tail.map((e) => e.href)).toEqual(['/admin', '/settings']);
+  expect(buildNav(nav, true).tail.map((e) => e.href)).toEqual(['/admin', '/settings']);
+  expect(flatEntries(buildNav(nav, true)).map((e) => e.href)).toEqual(['/d/a', '/d/c', '/admin', '/settings']);
+});
+
+test('"Verwaltung" is current on its whole hub: admin pages and plugin pages, not the device list', () => {
+  const admin = buildNav(null, true).tail[0];
+  for (const p of ['/admin', '/admin/users', '/p/zigbee/overview']) expect(entryActive(admin, p), p).toBe(true);
+  expect(entryActive(admin, '/devices')).toBe(false);
+  expect(entryActive(admin, '/settings')).toBe(false);
+  const settings = buildNav(null, true).tail[1];
+  expect(entryActive(settings, '/settings')).toBe(true);
+  expect(entryActive(settings, '/admin/settings')).toBe(false);
 });
 
 test('bottom bar shows at most 5 entries, the rest under "Mehr"', () => {
-  const nav: Navigation = { items: ['a', 'b', 'c', 'd', 'e'].map((id) => item(id)), start_dashboard_id: null };
-  const all = flatEntries(buildNav(nav, [], false, 'de'));
+  const nav: Navigation = { items: ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => item(id)), start_dashboard_id: null };
+  const all = flatEntries(buildNav(nav, false));
   expect(all.length).toBe(7);
   const { bar, more } = splitBottomBar(all);
   expect(bar.length).toBe(5);
-  expect(more.map((e) => e.href)).toEqual(['/devices', '/settings']);
+  expect(more.map((e) => e.href)).toEqual(['/d/f', '/settings']);
   expect(splitBottomBar(all.slice(0, 5)).more).toEqual([]);
 });
 
@@ -93,12 +95,12 @@ test('saveNavigation sends client_id explicitly and positions in list order', as
 
 test('apps: section only with apps, API order kept, status carried, last in the phone list', () => {
   const nav: Navigation = { items: [item('a')], start_dashboard_id: null };
-  expect(buildNav(nav, [], false, 'de').apps).toEqual([]);
+  expect(buildNav(nav, false).apps).toEqual([]);
   const apps = [
     { id: '2', slug: 'z-app', name: 'Zed', icon: 'mdi:home', open_mode: 'frame' as const, status: 'up' as const },
     { id: '1', slug: 'a app', name: 'Alpha', icon: '', open_mode: 'tab' as const, status: 'down' as const }
   ];
-  const m = buildNav(nav, [], false, 'de', apps);
+  const m = buildNav(nav, false, apps);
   expect(m.apps.map((e) => [e.href, e.label, e.status])).toEqual([
     ['/apps/z-app', 'Zed', 'up'],
     ['/apps/a%20app', 'Alpha', 'down']

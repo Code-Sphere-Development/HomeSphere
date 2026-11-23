@@ -13,6 +13,7 @@
   let {
     drafts,
     template,
+    exportHref = '',
     onselect,
     oncreateown,
     onremoveown,
@@ -24,6 +25,8 @@
   }: {
     drafts: EditorDrafts;
     template: boolean;
+    /** The template export of the saved desktop layout ("" = none). */
+    exportHref?: string;
     onselect: (ff: FormFactor) => void;
     oncreateown: () => void;
     onremoveown: () => void;
@@ -101,6 +104,9 @@
       <button type="button" class="secondary" disabled={!drafts.anyDirty || busy} onclick={ondiscard}>{t('editor.discard')}</button>
       <button type="button" disabled={!drafts.anyDirty || busy} onclick={onsave}>{t('editor.save')}</button>
     </div>
+    {#if exportHref}
+      <a class="export" href={exportHref} download title={t('market.template.export_hint')}>{t('market.template.export')}</a>
+    {/if}
   {/if}
   <button type="button" class="secondary done" onclick={onclose}>{t('editor.done')}</button>
 </div>
@@ -152,5 +158,9 @@
   }
   .done {
     margin-left: auto;
+  }
+  .export {
+    font-size: var(--font-size-s);
+    font-weight: 600;
   }
 </style>

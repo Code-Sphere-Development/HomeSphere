@@ -13,6 +13,7 @@ import (
 	"github.com/pquerna/otp/totp"
 
 	"smarthome/internal/secrets"
+	"smarthome/internal/settings"
 )
 
 // newSecSvc is a service with a secret box and a fake clock.
@@ -161,8 +162,20 @@ func TestTOTPRequiredByAdminOrRole(t *testing.T) {
 	ctx := context.Background()
 	admin := mustUser(t, s, NewUser{Username: "admin", IsAdmin: true})
 	anna := mustUser(t, s, NewUser{Username: "anna"})
+	st := settings.New(s.db)
+	RegisterSettings(st)
+	s.UseSettings(st)
+	if st, _ := s.MFAStatus(ctx, admin.ID); st.Required {
+		t.Fatal("admin requires 2FA although security.require_admin_2fa is off")
+	}
+	if err := st.Set(ctx, SettingRequireAdmin2FA, true); err != nil {
+		t.Fatal(err)
+	}
 	if st, _ := s.MFAStatus(ctx, admin.ID); !st.Required {
 		t.Fatal("admin does not require 2FA")
+	}
+	if err := st.Set(ctx, SettingRequireAdmin2FA, false); err != nil {
+		t.Fatal(err)
 	}
 	r, err := s.CreateRole(ctx, "Sicherheit", true)
 	if err != nil {
@@ -176,6 +189,41 @@ func TestTOTPRequiredByAdminOrRole(t *testing.T) {
 	}
 	if st, _ := s.MFAStatus(ctx, anna.ID); !st.Required {
 		t.Fatal("role require_2fa not applied")
+	}
+}
+
+// TestAdminMFAFailsClosed: when the admin 2FA setting cannot be read, an
+// administrator's status is an error, never "not required".
+func TestAdminMFAFailsClosed(t *testing.T) {
+	s, c := newSecSvc(t)
+	ctx := context.Background()
+	admin := mustUser(t, s, NewUser{Username: "admin", IsAdmin: true})
+	anna := mustUser(t, s, NewUser{Username: "anna"})
+	st := settings.New(s.db)
+	RegisterSettings(st)
+	s.UseSettings(st)
+	// A stored value that is no boolean: the read fails.
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?)`, SettingRequireAdmin2FA, `"kaputt"`); err != nil {
+		t.Fatal(err)
+	}
+	if mfa, err := s.MFAStatus(ctx, admin.ID); err == nil {
+		t.Fatalf("unreadable setting gave %+v without error", mfa)
+	}
+	// Users who are no administrators do not depend on the setting.
+	if _, err := s.MFAStatus(ctx, anna.ID); err != nil {
+		t.Fatalf("non-admin: %v", err)
+	}
+	// Enrolling and new recovery codes only need the enrollment, not the
+	// setting: the administrator can still set up a second factor.
+	if _, err := s.RegenerateRecoveryCodes(ctx, admin.ID); !errors.Is(err, ErrTOTPNotEnrolled) {
+		t.Fatalf("regenerate without enrollment: %v", err)
+	}
+	enroll(t, s, c, admin.ID) // BeginTOTP and ConfirmTOTP
+	if codes, err := s.RegenerateRecoveryCodes(ctx, admin.ID); err != nil || len(codes) == 0 {
+		t.Fatalf("regenerate: %d %v", len(codes), err)
+	}
+	if _, err := s.RegenerateRecoveryCodes(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("regenerate for an unknown user: %v", err)
 	}
 }
 

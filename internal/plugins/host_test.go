@@ -96,6 +96,48 @@ type fakeSpec struct {
 	env     []string
 	schema  string // config schema; empty: none
 	extra   string // further manifest lines (needs: …)
+	origin  Origin // directory the plugin is placed in (default bundled)
+	version string // default 1.0.0
+}
+
+// Plugin directories below a test's root, by origin.
+var originDirs = map[Origin]string{OriginBundled: "p", OriginManual: "m", OriginMarket: "market"}
+
+// writeFakePlugin creates the directory of plugin s below root (in the
+// directory of its origin) with the fake plugin as its executable.
+func writeFakePlugin(t *testing.T, root string, s fakeSpec) {
+	t.Helper()
+	origin := s.origin
+	if origin == "" {
+		origin = OriginBundled
+	}
+	dir := filepath.Join(root, originDirs[origin], s.id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(fakeBin, filepath.Join(dir, "fakeplugin")); err != nil && !errors.Is(err, os.ErrExist) {
+		t.Fatal(err)
+	}
+	name := s.name
+	if name == nil {
+		name = LocalizedText{"de": s.id, "en": s.id}
+	}
+	version := s.version
+	if version == "" {
+		version = "1.0.0"
+	}
+	m := fmt.Sprintf("id: %s\nname: {de: %q, en: %q}\nversion: %s\nprotocol: 1\nexecutable: fakeplugin\nbuiltin: %t\n"+
+		"ui:\n  actions: [{id: echo, min: control}]\n", s.id, name["de"], name["en"], version, s.builtin)
+	m += s.extra
+	if s.schema != "" {
+		m += "config_schema: schema.json\n"
+		if err := os.WriteFile(filepath.Join(dir, "schema.json"), []byte(s.schema), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte(m), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type env struct {
@@ -107,6 +149,7 @@ type env struct {
 	settings *settings.Service
 	host     *Host
 	admin    policy.Actor
+	root     string // the plugin directories (originDirs) are below it
 }
 
 func newEnv(t *testing.T, specs ...fakeSpec) *env {
@@ -147,32 +190,9 @@ func newEnvWithLauncher(t *testing.T, mk func(root string) Launcher, specs ...fa
 	audit.RegisterSettings(st)
 
 	root := shortTempDir(t)
-	pluginDir := filepath.Join(root, "p")
 	tl := &testLauncher{env: map[string][]string{}}
 	for _, s := range specs {
-		dir := filepath.Join(pluginDir, s.id)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(fakeBin, filepath.Join(dir, "fakeplugin")); err != nil {
-			t.Fatal(err)
-		}
-		name := s.name
-		if name == nil {
-			name = LocalizedText{"de": s.id, "en": s.id}
-		}
-		m := fmt.Sprintf("id: %s\nname: {de: %q, en: %q}\nversion: 1.0.0\nprotocol: 1\nexecutable: fakeplugin\nbuiltin: %t\n"+
-			"ui:\n  actions: [{id: echo, min: control}]\n", s.id, name["de"], name["en"], s.builtin)
-		m += s.extra
-		if s.schema != "" {
-			m += "config_schema: schema.json\n"
-			if err := os.WriteFile(filepath.Join(dir, "schema.json"), []byte(s.schema), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte(m), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeFakePlugin(t, root, s)
 		tl.env[s.id] = s.env
 	}
 	var launcher Launcher = tl
@@ -180,11 +200,13 @@ func newEnvWithLauncher(t *testing.T, mk func(root string) Launcher, specs ...fa
 		launcher = mk(root)
 	}
 	host := NewHost(HostConfig{
-		PluginDirs: []string{pluginDir},
-		RunDir:     filepath.Join(root, "run", "plugins"),
-		DataDir:    filepath.Join(root, "plugins"),
-		DB:         db,
-		Settings:   st,
+		BundledDirs: []string{filepath.Join(root, originDirs[OriginBundled])},
+		ManualDirs:  []string{filepath.Join(root, originDirs[OriginManual])},
+		MarketDir:   filepath.Join(root, originDirs[OriginMarket]),
+		RunDir:      filepath.Join(root, "run", "plugins"),
+		DataDir:     filepath.Join(root, "plugins"),
+		DB:          db,
+		Settings:    st,
 	}, reg, box, bus, launcher)
 
 	u, err := ident.CreateUser(ctx, identity.NewUser{Username: "admin", DisplayName: "Admin", Kind: identity.KindPerson, IsAdmin: true})
@@ -193,7 +215,7 @@ func newEnvWithLauncher(t *testing.T, mk func(root string) Launcher, specs ...fa
 	}
 	reg.ConfigureCommands(devices.CommandConfig{Dispatcher: host, Audit: audit.New(db), PINs: ident, Settings: st})
 	return &env{db: db, bus: bus, reg: reg, ident: ident, box: box, settings: st, host: host,
-		admin: policy.Actor{Kind: policy.ActorUser, UserID: u.ID}}
+		admin: policy.Actor{Kind: policy.ActorUser, UserID: u.ID}, root: root}
 }
 
 func (e *env) start(t *testing.T) {
@@ -659,7 +681,7 @@ func TestPrepareImportSealsAndKeepsSecrets(t *testing.T) {
 	e := newEnv(t, fakeSpec{id: "cfg", schema: secretSchema})
 	e.start(t)
 	ctx := context.Background()
-	codec := NewConfigCodec(Discover(e.host.cfg.PluginDirs), e.box)
+	codec := NewConfigCodec(Discover(e.host.cfg.BundledDirs), e.box)
 	if ptrs, ok := codec.SecretPointers("cfg"); !ok || fmt.Sprint(ptrs) != "[/auth/token]" {
 		t.Fatalf("SecretPointers = %v %v", ptrs, ok)
 	}
@@ -793,5 +815,286 @@ func TestValidateStreamSource(t *testing.T) {
 		if err := validateStreamSource(s); err == nil {
 			t.Errorf("%+v accepted", s)
 		}
+	}
+}
+
+// moveDir renames below root (tests place plugin versions with it).
+func moveDir(t *testing.T, root, from, to string) {
+	t.Helper()
+	if err := os.Rename(filepath.Join(root, from), filepath.Join(root, to)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDiscoverOrigins(t *testing.T) {
+	root := shortTempDir(t)
+	writeFakePlugin(t, root, fakeSpec{id: "aa"})
+	writeFakePlugin(t, root, fakeSpec{id: "bb", origin: OriginManual})
+	writeFakePlugin(t, root, fakeSpec{id: "aa", origin: OriginManual, version: "9.0.0"}) // bundled wins
+	writeFakePlugin(t, root, fakeSpec{id: "aa", origin: OriginMarket, version: "9.0.0"}) // bundled wins
+	// market: cc with a previous and a new version, dd only as <id>.new,
+	// ee in a directory named after another ID.
+	writeFakePlugin(t, root, fakeSpec{id: "cc", origin: OriginMarket, version: "1.0.0"})
+	moveDir(t, root, "market/cc", "market/cc.prev")
+	writeFakePlugin(t, root, fakeSpec{id: "cc", origin: OriginMarket, version: "3.0.0"})
+	moveDir(t, root, "market/cc", "market/cc.new")
+	writeFakePlugin(t, root, fakeSpec{id: "cc", origin: OriginMarket, version: "2.0.0"})
+	writeFakePlugin(t, root, fakeSpec{id: "dd", origin: OriginMarket})
+	moveDir(t, root, "market/dd", "market/dd.new")
+	writeFakePlugin(t, root, fakeSpec{id: "ee", origin: OriginMarket})
+	moveDir(t, root, "market/ee", "market/ff")
+
+	got := DiscoverOrigins([]string{filepath.Join(root, "p")}, []string{filepath.Join(root, "m")}, filepath.Join(root, "market"))
+	var list []string
+	for _, d := range got {
+		list = append(list, fmt.Sprintf("%s:%s:%s", d.Manifest.ID, d.Origin, d.Manifest.Version))
+	}
+	want := "aa:bundled:1.0.0 bb:manual:1.0.0 cc:market:2.0.0"
+	if s := strings.Join(list, " "); s != want {
+		t.Fatalf("discovered %q, want %q", s, want)
+	}
+	// A missing market directory is no error (created on first install).
+	if got := DiscoverOrigins([]string{filepath.Join(root, "p")}, nil, filepath.Join(root, "nope")); len(got) != 1 {
+		t.Fatalf("without market directory: %+v", got)
+	}
+}
+
+func TestDiscoverSkipsMarketBuiltin(t *testing.T) {
+	root := shortTempDir(t)
+	writeFakePlugin(t, root, fakeSpec{id: "bundled", builtin: true})
+	writeFakePlugin(t, root, fakeSpec{id: "manual", builtin: true, origin: OriginManual})
+	writeFakePlugin(t, root, fakeSpec{id: "market", builtin: true, origin: OriginMarket})
+	got := DiscoverOrigins([]string{filepath.Join(root, "p")}, []string{filepath.Join(root, "m")}, filepath.Join(root, "market"))
+	if len(got) != 2 || got[0].Manifest.ID != "bundled" || got[1].Manifest.ID != "manual" {
+		t.Fatalf("discovered %+v", got)
+	}
+}
+
+func TestRescanAddsPlugin(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "fake", builtin: true})
+	e.start(t)
+	ctx := context.Background()
+	e.waitReady(t, "fake")
+	if err := e.host.Rescan(ctx, "mk"); err != nil { // not installed: nothing to do
+		t.Fatal(err)
+	}
+	if _, ok := e.host.Origin("mk"); ok {
+		t.Fatal("mk known before it is installed")
+	}
+
+	writeFakePlugin(t, e.root, fakeSpec{id: "mk", origin: OriginMarket})
+	if err := e.host.Rescan(ctx, "mk"); err != nil {
+		t.Fatal(err)
+	}
+	// A new market plugin starts disabled; the other plugin keeps running.
+	if s := e.status(t, "mk"); s.Origin != OriginMarket || s.Enabled || s.Status != StatusDisabled {
+		t.Fatalf("after rescan: %+v", s)
+	}
+	if s := e.status(t, "fake"); s.Status != StatusReady || s.Origin != OriginBundled {
+		t.Fatalf("other plugin: %+v", s)
+	}
+	if o, ok := e.host.Origin("mk"); !ok || o != OriginMarket {
+		t.Fatalf("origin %q %v", o, ok)
+	}
+	if !e.host.HasBundled("fake") || e.host.HasBundled("mk") || e.host.HasBundled("nope") {
+		t.Fatal("HasBundled")
+	}
+	if err := e.host.Enable(ctx, "mk"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitReady(t, "mk")
+}
+
+func TestRescanReplacesKeepsConfig(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "mk", origin: OriginMarket, schema: `{"type":"object"}`})
+	e.start(t)
+	ctx := context.Background()
+	if err := e.host.SetConfig(ctx, "mk", json.RawMessage(`{"a":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.host.Enable(ctx, "mk"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitReady(t, "mk")
+
+	// Stopped keeps the enabled flag.
+	if err := e.host.Stopped(ctx, "mk"); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.status(t, "mk"); !s.Enabled || s.Status != StatusStopped {
+		t.Fatalf("after Stopped: %+v", s)
+	}
+	if err := e.host.Stopped(ctx, "mk"); err != nil { // not running: no-op
+		t.Fatal(err)
+	}
+
+	writeFakePlugin(t, e.root, fakeSpec{id: "mk", origin: OriginMarket, schema: `{"type":"object"}`, version: "2.0.0"})
+	if err := e.host.Rescan(ctx, "mk"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitReady(t, "mk")
+	if s := e.status(t, "mk"); s.Version != "2.0.0" || !s.Enabled || s.Origin != OriginMarket {
+		t.Fatalf("after rescan: %+v", s)
+	}
+	cfg, err := e.host.GetConfig(ctx, "mk")
+	if err != nil || string(cfg) != `{"a":1}` {
+		t.Fatalf("config %s, %v", cfg, err)
+	}
+	// Rescanning a running plugin restarts it.
+	if err := e.host.Rescan(ctx, "mk"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitReady(t, "mk")
+}
+
+func TestRescanRemovesMarksUnavailable(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "mk", origin: OriginMarket})
+	e.start(t)
+	ctx := context.Background()
+	if err := e.host.Enable(ctx, "mk"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitReady(t, "mk")
+	e.waitReported(t, "mk", "cap1", devices.AvailAvailable, `{"on":false}`)
+
+	if err := os.RemoveAll(filepath.Join(e.root, "market", "mk")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.host.Rescan(ctx, "mk"); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range e.host.List(ctx) {
+		if s.ID == "mk" {
+			t.Fatalf("removed plugin still listed: %+v", s)
+		}
+	}
+	if _, ok := e.host.Origin("mk"); ok {
+		t.Fatal("removed plugin has an origin")
+	}
+	// The device stays, unavailable, until an administrator deletes it.
+	e.waitReported(t, "mk", "cap1", devices.AvailUnavailable, `{"on":false}`)
+	var enabled bool
+	if err := e.db.QueryRow(`SELECT enabled FROM plugins WHERE id = 'mk'`).Scan(&enabled); err != nil || !enabled {
+		t.Fatalf("plugin row: enabled %v, %v", enabled, err)
+	}
+}
+
+func TestRecentCrashes(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "fake", builtin: true, env: []string{"FAKE_CRASH=once"}})
+	e.host.sleep = func(ctx context.Context, d time.Duration) error { return ctx.Err() }
+	e.start(t)
+	waitFor(t, "restart", func() bool {
+		s := e.status(t, "fake")
+		return s.Status == StatusReady && s.Restarts24h == 1
+	})
+	if n := e.host.RecentCrashes("fake", 2*time.Minute); n != 1 {
+		t.Fatalf("recent crashes %d, want 1", n)
+	}
+	if n := e.host.RecentCrashes("nope", 2*time.Minute); n != 0 {
+		t.Fatalf("crashes of unknown plugin %d", n)
+	}
+
+	var c crashLog
+	t0 := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
+	for i := range crashLogSize + 4 {
+		c.add(t0.Add(time.Duration(i) * time.Second))
+	}
+	if n := c.since(t0); n != crashLogSize {
+		t.Fatalf("ring keeps %d, want %d", n, crashLogSize)
+	}
+	if n := c.since(t0.Add(time.Duration(crashLogSize+1) * time.Second)); n != 2 {
+		t.Fatalf("since: %d, want 2", n)
+	}
+}
+
+// slowExitLauncher is testLauncher whose processes report their exit
+// only after delay, and which records a start while an earlier process of
+// the same plugin is still running.
+type slowExitLauncher struct {
+	testLauncher
+	delay time.Duration
+
+	mu      sync.Mutex
+	running map[string]int
+	starts  int
+	overlap bool
+}
+
+func (l *slowExitLauncher) Start(ctx context.Context, spec LaunchSpec) (Process, error) {
+	proc, err := l.testLauncher.Start(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.running[spec.PluginID] > 0 {
+		l.overlap = true
+	}
+	l.running[spec.PluginID]++
+	l.starts++
+	return slowExitProcess{proc, l, spec.PluginID}, nil
+}
+
+type slowExitProcess struct {
+	Process
+	l  *slowExitLauncher
+	id string
+}
+
+func (p slowExitProcess) Wait() error {
+	err := p.Process.Wait()
+	time.Sleep(p.l.delay)
+	p.l.mu.Lock()
+	p.l.running[p.id]--
+	p.l.mu.Unlock()
+	return err
+}
+
+// TestStoppedTimeoutKeepsTracking: Stopped returning early (ctx ended)
+// must not let Enable or Rescan start a second supervisor while the
+// first process is still exiting.
+func TestStoppedTimeoutKeepsTracking(t *testing.T) {
+	sl := &slowExitLauncher{testLauncher: testLauncher{env: map[string][]string{}}, delay: 300 * time.Millisecond,
+		running: map[string]int{}}
+	e := newEnvWithLauncher(t, func(string) Launcher { return sl }, fakeSpec{id: "fake", builtin: true})
+	e.start(t)
+	e.waitReady(t, "fake")
+
+	for _, again := range []func(ctx context.Context) error{
+		func(ctx context.Context) error { return e.host.Enable(ctx, "fake") },
+		func(ctx context.Context) error { return e.host.Rescan(ctx, "fake") },
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := e.host.Stopped(ctx, "fake"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Stopped with ended ctx: %v", err)
+		}
+		if err := again(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		e.waitReady(t, "fake")
+	}
+
+	// A second Stopped still waits for the process that is exiting.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := e.host.Stopped(ctx, "fake"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Stopped with ended ctx: %v", err)
+	}
+	if err := e.host.Stopped(ctx, "fake"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("second Stopped while exiting: %v", err)
+	}
+	if err := e.host.Stopped(context.Background(), "fake"); err != nil {
+		t.Fatal(err)
+	}
+	sl.mu.Lock()
+	if n := sl.running["fake"]; n != 0 {
+		t.Fatalf("Stopped returned with %d processes running", n)
+	}
+	sl.mu.Unlock()
+	sl.mu.Lock()
+	defer sl.mu.Unlock()
+	if sl.overlap || sl.starts != 3 {
+		t.Fatalf("overlap %v, starts %d", sl.overlap, sl.starts)
 	}
 }

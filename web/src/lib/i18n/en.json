@@ -72,7 +72,7 @@
     "host_not_allowed": "Setup is only possible via the server's IP address (e.g. http://192.168.1.10:8080/), not via a name.",
     "invite_invalid": "This invitation is invalid, expired or has already been used.",
     "conflict": "Not possible: the username is taken or the action was already done.",
-    "invalid_input": "The input is invalid. Please check username and password (minimum length).",
+    "invalid_input": "The input is invalid.",
     "forbidden": "You do not have permission for this.",
     "totp_required": "Two-factor sign-in is still pending.",
     "totp_enrollment_required": "Two-factor authentication must be set up first.",
@@ -103,7 +103,30 @@
     "ha_already_imported": "This Home Assistant automation was already imported.",
     "ha_unavailable": "Home Assistant is not reachable through the bridge right now.",
     "push_limit": "Too many push subscriptions. Remove an old device.",
-    "telegram_token_invalid": "Telegram rejected the bot token. Linking is possible again once an administrator sets a valid token."
+    "telegram_token_invalid": "Telegram rejected the bot token. Linking is possible again once an administrator sets a valid token.",
+    "busy": "An installation is already running.",
+    "already_installed": "The package is already installed.",
+    "id_taken": "The ID is already taken (bundled or uploaded by hand).",
+    "wrong_source": "The package comes from another source; updates only come from that one.",
+    "incompatible": "This version does not fit this platform.",
+    "no_previous": "There is no previous version.",
+    "up_to_date": "The package is up to date.",
+    "source_check_failed": "The source could not be checked.",
+    "source_error": "Fetching the source failed.",
+    "source_in_use": "Packages of this source are still installed. Remove them first.",
+    "official_source": "The official source can only be disabled; its key is built in.",
+    "market_managed": "This package comes from the marketplace; remove it there.",
+    "artifact_invalid": "The package is invalid (size, checksum or content).",
+    "source_unreachable": "The source cannot be reached.",
+    "topic_conflict": "The plugin's MQTT topics overlap those of another plugin.",
+    "shutting_down": "The platform is shutting down.",
+    "slot_missing": "Not all required slots are assigned.",
+    "slot_unknown": "The assignment does not fit the template.",
+    "invalid_template": "The template is invalid.",
+    "invalid_credentials_input": "The input is invalid. Please check username and password (minimum length).",
+    "group_empty": "A group needs at least one member.",
+    "group_member_invalid": "A chosen member does not exist (any more) or cannot be grouped.",
+    "group_cycle": "A group must not contain itself (not even through other groups)."
   },
   "state": {
     "unknown": "unknown",
@@ -222,6 +245,73 @@
       "on": "on",
       "off": "off"
     }
+  },
+  "hub": {
+    "items": {
+      "profile": "Profile",
+      "navigation": "Navigation & start",
+      "notify": "Notifications",
+      "clients": "Devices",
+      "security": "Security"
+    },
+    "desc": {
+      "profile": "Name, language and colour scheme",
+      "navigation": "Dashboards in the sidebar, start dashboard",
+      "notify": "Quiet hours, push and Telegram",
+      "clients": "Signed-in devices and kiosk mode",
+      "security": "Password, PIN and two-factor sign-in",
+      "users": "Create accounts and assign roles",
+      "roles": "Roles and their rights",
+      "grants": "Who may use which devices and dashboards",
+      "invites": "Invitation links for new users",
+      "tokens": "Access for scripts and other systems",
+      "areas": "Create areas and assign floors",
+      "devices": "Name devices and assign rooms",
+      "groups": "Switch several devices together",
+      "dashboards": "Create and share dashboards",
+      "hardware": "Radio sticks and attached hardware",
+      "automations": "Rules, sequences and schedules",
+      "helpers": "Toggles, counters, timers and persons",
+      "notifications": "Channels and rules for notifications",
+      "haimport": "Take over automations from Home Assistant",
+      "plugins": "Enable and configure integrations",
+      "widgets": "Additional widgets for dashboards",
+      "apps": "Embedded web apps",
+      "settings": "Sign-in, network and limits",
+      "health": "State of core, plugins and devices",
+      "audit": "Who changed what and when",
+      "backup": "Back up and restore",
+      "mqtt": "Built-in MQTT broker",
+      "plugin_page": "Integration {name}",
+      "plugin": "Page of the integration",
+      "market": "Plugins, widgets, templates and apps from sources"
+    },
+    "areas": {
+      "users": "Users",
+      "devices": "Devices & services",
+      "areas": "Rooms",
+      "dashboards": "Dashboards",
+      "automation": "Automations",
+      "notifications": "Notifications",
+      "integrations": "Integrations",
+      "extensions": "Extensions",
+      "system": "System",
+      "network": "Network"
+    },
+    "areas_desc": {
+      "users": "Users, roles, grants, invitations, API tokens",
+      "devices": "Integrations, devices, groups",
+      "areas": "Rooms and floors",
+      "dashboards": "Create and share dashboards",
+      "automation": "Automations and helpers",
+      "notifications": "Channels and rules for notifications",
+      "integrations": "Pages of the plugins",
+      "extensions": "Marketplace, plugins, widget packages, apps",
+      "system": "Settings, health, backup, log, MQTT, HA import",
+      "network": "Zigbee, Matter and radio hardware"
+    },
+    "not_found_title": "Page not found",
+    "no_integrations": "No integration with pages of its own is active. Enable plugins under Extensions › Plugins."
   },
   "nav": {
     "label": "Main navigation",
@@ -361,6 +451,7 @@
     "load_failed": "The plugin page could not be loaded."
   },
   "settings": {
+    "integrations": "Integrations",
     "profile": "Profile",
     "username": "Username",
     "navigation": "Navigation and start dashboard",
@@ -476,7 +567,8 @@
     "telegram_token_save": "Save token",
     "telegram_token_remove": "Remove token",
     "telegram_token_invalid": "Telegram rejected the token. Polling stopped; set a valid token.",
-    "telegram_expired": "The code has expired. Request a new one."
+    "telegram_expired": "The code has expired. Request a new one.",
+    "quiet_title": "Quiet hours"
   },
   "admin": {
     "table": {
@@ -549,14 +641,22 @@
       "name": "Name",
       "require_2fa": "Two-factor sign-in required",
       "none": "No roles yet.",
-      "confirm_delete": "The role \"{name}\" will be deleted. Its grants and assignments are removed."
+      "confirm_delete": "The role \"{name}\" will be deleted. Its grants and assignments are removed.",
+      "rights": "Rights",
+      "add_right": "Add right",
+      "no_rights": "No rights yet.",
+      "members": "Members",
+      "no_members": "No users in this role.",
+      "rights_unknown": "The number of rights per role is not available: {error}"
     },
     "effective": {
       "title": "What may the user do?",
       "via": "Granting rule",
       "role": "Role {name}",
       "admin": "Administrator",
-      "admin_note": "Administrators may do everything; the list shows what would hold without administrator rights."
+      "admin_note": "Administrators may do everything; the list shows what would hold without administrator rights.",
+      "direct": "Direct rights",
+      "all": "Effective rights per capability"
     },
     "grants": {
       "title": "Grants",
@@ -594,11 +694,10 @@
       "create": "Create area",
       "edit": "Edit area",
       "name": "Name",
-      "position": "Position",
-      "drag_hint": "Change the order: drag a row or use the arrow buttons.",
-      "up": "Move {name} up",
-      "down": "Move {name} down",
-      "confirm_delete": "The area \"{name}\" will be deleted. Its devices remain without an area."
+      "confirm_delete": "The area \"{name}\" will be deleted. Its devices remain without an area.",
+      "floor": "Floor",
+      "manage_floors": "Manage floors",
+      "empty": "No areas yet."
     },
     "devices": {
       "title": "Devices",
@@ -607,9 +706,7 @@
       "category": "Category",
       "capabilities": "Capabilities",
       "capability": "Capability",
-      "hint": "Note",
       "has_suggestion": "Merge suggestion",
-      "filter_unassigned": "Only devices without area",
       "filter_suggestion": "Only with merge suggestion",
       "confirm_delete": "The device \"{name}\" will be deleted with its history and grants.",
       "display_as": "Display as",
@@ -636,7 +733,19 @@
       "merge": "Merge",
       "merge_hint": "The chosen device is merged into this one and disappears. Device grants are kept as capability grants; anyone who ends up with less access is listed afterwards.",
       "manage_in_zigbee": "Manage in Zigbee",
-      "confirm_merge": "\"{from}\" will be merged into \"{into}\" and disappear. This cannot be undone."
+      "confirm_merge": "\"{from}\" will be merged into \"{into}\" and disappear. This cannot be undone.",
+      "merge_action": "Merge devices",
+      "integration": "Integration",
+      "type": "Display type",
+      "availability_title": "Availability",
+      "availability": {
+        "available": "Reachable",
+        "unavailable": "Unreachable",
+        "partial": "Partly reachable",
+        "unknown": "Unknown"
+      },
+      "filter_problems": "Problems only",
+      "all": "All"
     },
     "merge": {
       "title": "Merging",
@@ -666,7 +775,9 @@
       "name": "Name",
       "members": "Members",
       "display_auto": "Automatic",
-      "confirm_delete": "The group \"{name}\" will be deleted; its members remain."
+      "confirm_delete": "The group \"{name}\" will be deleted; its members remain.",
+      "members_required": "Choose at least one member.",
+      "no_choices": "No lights or switches available."
     },
     "dashboards": {
       "title": "Dashboards",
@@ -688,7 +799,10 @@
       "allowed": "allowed",
       "denied": "denied",
       "decision": "Decision",
-      "confirm_delete": "The dashboard \"{name}\" will be deleted."
+      "confirm_delete": "The dashboard \"{name}\" will be deleted.",
+      "convert": "Convert to own dashboard",
+      "convert_confirm": "Convert \"{name}\" to an own dashboard? Afterwards it can be edited freely on the dashboard and is no longer generated from the devices; the template is offered again.",
+      "convert_short": "Convert"
     },
     "plugins": {
       "title": "Plugins",
@@ -717,7 +831,7 @@
     "widgets": {
       "title": "Widget packages",
       "warning_title": "Caution",
-      "warning": "Foreign widgets have the rights of the signed-in user – install only trusted ones. Until they are sandboxed (Teilprojekt 6) they run in the core's origin, like plugin pages.",
+      "warning": "Foreign widgets run sandboxed in a frame of their own and only get the data meant for them. Still, install only trusted ones.",
       "list": "Installed packages",
       "empty": "No widget packages installed yet.",
       "name": "Title",
@@ -798,7 +912,6 @@
       "from": "From",
       "to": "To",
       "security_only": "Security events only",
-      "apply": "Filter",
       "actions": {
         "area": {
           "create": "Area created",
@@ -942,7 +1055,18 @@
       "day": "Day",
       "available": "Available",
       "problems": "Problems",
-      "detail": "Details"
+      "detail": "Details",
+      "device_count": "{count} devices",
+      "all_assigned": "All devices have an area.",
+      "no_devices": "No devices in this area.",
+      "assign_chosen": "Assign chosen ({count}) to",
+      "choose_room": "Choose area …",
+      "assign": "Assign",
+      "choose_device": "Choose {name}",
+      "room_of": "Area for {name}",
+      "assigned_one": "\"{device}\" is now in {area}.",
+      "assigned_many": "{count} devices are now in {area}.",
+      "device_count_one": "1 device"
     },
     "backup": {
       "title": "Backup",
@@ -1081,7 +1205,7 @@
       "done": "Done, I have noted it"
     },
     "settings": {
-      "title": "Settings",
+      "title": "System settings",
       "groups": {
         "access": "Access",
         "security": "Security and periods",
@@ -1097,6 +1221,9 @@
         "login_rate_per_minute": "Sign-in attempts per minute",
         "notify": {
           "push_contact": "Contact for push notifications (mailto: or https:, empty = none)"
+        },
+        "security": {
+          "require_admin_2fa": "Require two-factor sign-in for admins"
         },
         "session_lifetime": "Session lifetime",
         "password_min_length": "Minimum password length",
@@ -1121,6 +1248,11 @@
         },
         "apps": {
           "platform_url": "Public address of the platform"
+        }
+      },
+      "key_hints": {
+        "security": {
+          "require_admin_2fa": "Recommended as soon as the platform is reachable from outside."
         }
       },
       "hints": {
@@ -1293,6 +1425,46 @@
           "missing": "missing"
         }
       }
+    },
+    "floors": {
+      "title": "Floors",
+      "create": "Create floor",
+      "edit": "Edit floor",
+      "name": "Name",
+      "level": "Level",
+      "level_hint": "Basement −1, ground floor 0, first floor 1 … Sets the order.",
+      "rooms": "Areas",
+      "intro": "Areas can belong to a floor; wherever areas are listed, they are then grouped by floor.",
+      "confirm_delete": "The floor \"{name}\" will be deleted. Its areas remain and are listed under \"No floor\".",
+      "empty": "No floors yet."
+    },
+    "filter": {
+      "button": "Filter",
+      "button_count": "Filter ({count})",
+      "active": "Active filters:",
+      "remove": "Remove filter \"{name}\"",
+      "reset": "Reset filters"
+    },
+    "add_device": {
+      "button": "Add device",
+      "title": "Add device",
+      "intro": "Choose what the device connects through. The integration guides you through pairing; new devices then appear under Devices.",
+      "search": "Search integrations",
+      "search_placeholder": "Name or description",
+      "list": "Integrations to add from",
+      "groups": {
+        "network": "Radio & network",
+        "integrations": "Integrations",
+        "inactive": "Not active"
+      },
+      "status": {
+        "ready": "Ready",
+        "not_ready": "Not ready – {status}",
+        "disabled": "Integration not active – enable"
+      },
+      "empty": "No integration offers adding devices.",
+      "no_match": "No integration matches “{q}”.",
+      "market": "Get an integration from the marketplace"
     }
   },
   "hardware": {
@@ -1378,14 +1550,17 @@
     "fit": "Fit to screen (kiosk)",
     "fit_overflow": "In fit/kiosk mode the content does not fit on the screen. Make tiles smaller or remove some.",
     "inherited_readonly": "This layout is inherited from {from}. Create an own layout to change it for {ff}.",
-    "template": "This is a standard dashboard: it is generated from your devices and can only be edited after converting it.",
-    "convert": "Convert",
-    "convert_confirm": "Convert the standard dashboard into an own dashboard? It can then be edited freely; the template is offered again.",
+    "template": "This is a standard dashboard: it is generated from your devices automatically. Convert it under Administration ›",
     "add_widget": "Add widget",
     "add_section": "Add section",
     "section_title": "Section title",
     "section_untitled": "Untitled section",
     "section_up": "Move section “{title}” up",
+    "section_width": "Width of section “{title}”",
+    "section_drag": "Drag section “{title}” to move it",
+    "width_full": "Full width",
+    "width_col": "{part} ({n} column)",
+    "width_cols": "{part} ({n} columns)",
     "section_down": "Move section “{title}” down",
     "section_delete": "Delete section “{title}”",
     "section_delete_confirm": "Delete section “{title}” with {count} widget(s)?",
@@ -1398,6 +1573,8 @@
     "resize": "Resize “{title}”",
     "announce": {
       "moved": "{title} moved to column {x}, row {y}.",
+      "moved_section": "{title} moved to section {section}.",
+      "section_moved": "Section {title} moved to position {n}.",
       "resized": "{title}: size {w} × {h}.",
       "removed": "{title} removed.",
       "added": "{title} added.",
@@ -2053,5 +2230,211 @@
     "opens_in_tab": "This app opens in its own tab.",
     "popup_blocked": "The browser blocked the new window. Open the app with the button.",
     "launch_failed": "The app could not be started."
+  },
+  "market": {
+    "title": "Marketplace",
+    "reason": "{message} Reason: {reason}",
+    "updates": "{n} updates",
+    "update_one": "1 update",
+    "browse": {
+      "search": "Search",
+      "search_placeholder": "Name, description or author",
+      "type": "Type",
+      "all": "All",
+      "sort": "Sort",
+      "installed": "Installed",
+      "sources": "Sources",
+      "count": "{n} packages",
+      "count_one": "1 package",
+      "empty": "No packages found.",
+      "no_sources": "No active source yet. Add one under “Sources”.",
+      "list": "Packages"
+    },
+    "types": {
+      "plugin": "Plugins",
+      "widget": "Widgets",
+      "template": "Templates",
+      "app": "Apps"
+    },
+    "type": {
+      "plugin": "Plugin",
+      "widget": "Widget",
+      "template": "Template",
+      "app": "App"
+    },
+    "sorts": {
+      "name": "Name A–Z",
+      "rating": "Rating",
+      "updated": "Recently updated"
+    },
+    "status": {
+      "installed": "Installed",
+      "update": "Update",
+      "incompatible": "Not compatible",
+      "failed": "Failed"
+    },
+    "rating": "{avg} of 5 stars, {count} ratings",
+    "rating_none": "No rating yet",
+    "rating_by": "Rating by {source}",
+    "source": "Source: {name}",
+    "reasons": {
+      "min_platform": "Needs platform version {version} or newer",
+      "no_artifact": "No build for this platform"
+    },
+    "detail": {
+      "about": "Description",
+      "screenshots": "Screenshots",
+      "screenshot": "Screenshot {n}",
+      "versions": "Versions",
+      "released": "released {date}",
+      "details": "Details",
+      "author": "Author",
+      "license": "License",
+      "homepage": "Homepage",
+      "source": "Source",
+      "key_id": "Key ID",
+      "requires": "Dependencies",
+      "requires_none": "None",
+      "dep_installed": "Installed",
+      "dep_missing": "Missing",
+      "dep_unknown": "In no source",
+      "installed_version": "Installed: {version}",
+      "previous_version": "Previous version: {version}",
+      "not_found": "This package is not (or no longer) in the source.",
+      "insecure": "The source is fetched over HTTP. The index is signed, but anyone on the way sees what is loaded.",
+      "install_version": "Install this version",
+      "current": "Currently installed",
+      "app_hint": "Apps are installed by the supervisor. From a private source only if its key is in compose.yaml.",
+      "template_hint": "An installed template is offered when creating a dashboard under Administration › Dashboards."
+    },
+    "actions": {
+      "install": "Install",
+      "update": "Update",
+      "update_to": "Update to {version}",
+      "rollback": "Back to {version}",
+      "remove": "Remove",
+      "roll_forward": "Back to {version} again"
+    },
+    "job": {
+      "running": "{step} …",
+      "steps": {
+        "download": "Downloading",
+        "verify": "Verifying",
+        "extract": "Extracting",
+        "activate": "Activating",
+        "done": "Done",
+        "failed": "Failed"
+      },
+      "failed": "The operation failed: {error}",
+      "done": "Done.",
+      "plugin_disabled": "New plugins start disabled. Enable it under Administration › Extensions › Plugins."
+    },
+    "confirm": {
+      "title": "Install “{name}”?",
+      "preparing": "Downloading and checking the package …",
+      "intro": "This is what the plugin brings:",
+      "pages": "Pages",
+      "widgets": "Widgets",
+      "actions": "Actions",
+      "mqtt": "MQTT topics",
+      "runtime": "Runtime",
+      "needs": "Needs",
+      "none": "none",
+      "network": "Plugins have network access.",
+      "origin": "Origin: {source}, key {key}",
+      "level": "Level: {level}",
+      "install": "Install"
+    },
+    "levels": {
+      "view": "View",
+      "control": "Control",
+      "admin": "Administrator"
+    },
+    "remove": {
+      "title": "Remove “{name}”?",
+      "question": "The package will be removed.",
+      "purge": "Also delete data",
+      "purge_plugin": "Also deletes the plugin's configuration and data. Unchecked, they are kept for a later installation.",
+      "purge_app": "Also deletes the app's data. Unchecked, it is kept."
+    },
+    "installed": {
+      "title": "Installed",
+      "empty": "No packages from the marketplace installed yet.",
+      "name": "Name",
+      "type": "Type",
+      "version": "Version",
+      "source": "Source",
+      "status": "Status",
+      "one_by_one": "Updates are deliberately one at a time: there is no automatic backup before an update.",
+      "crashing": "Does not start",
+      "crashing_hint": "The plugin has not started since its update. The previous version can be restored with one click.",
+      "states": {
+        "installed": "Installed",
+        "installing": "Installing",
+        "failed": "Failed",
+        "removing": "Removing"
+      }
+    },
+    "sources": {
+      "title": "Sources",
+      "add": "Add source",
+      "refresh_all": "Fetch all",
+      "name": "Name",
+      "url": "Address",
+      "url_hint": "The address of the directory with index.json and index.json.sig.",
+      "key": "Public key",
+      "key_hint": "Starts with “smarthome-market-v1:”. The source is fetched and checked before it is added.",
+      "key_id": "Key ID",
+      "enabled": "Enabled",
+      "prerelease": "Pre-releases",
+      "status": "Last fetch",
+      "official": "Official",
+      "http": "HTTP",
+      "ok": "OK",
+      "error": "Error",
+      "never": "Never fetched",
+      "serial": "Serial {serial}",
+      "refresh": "Fetch now",
+      "change_key": "Change key",
+      "change_key_title": "Change the key of “{name}”",
+      "change_key_hint": "The new key applies from the next fetch; the index must be signed with it.",
+      "remove": "Remove",
+      "confirm_remove": "The source “{name}” will be removed.",
+      "insecure_hint": "This address uses HTTP: the index is signed and checked, but anyone on the way sees what is fetched. Use HTTPS where possible.",
+      "apps_hint": "The supervisor installs apps from private sources only if the source's key is in compose.yaml (SMARTHOME_SUPERVISOR_MARKET_KEYS).",
+      "conflict": "A source with this address already exists.",
+      "empty": "No source set up yet."
+    },
+    "origin": {
+      "column": "Origin",
+      "market": "Marketplace ({source})",
+      "bundled": "Bundled",
+      "manual": "Installed by hand",
+      "upload": "Uploaded",
+      "manage": "Manage in the marketplace"
+    },
+    "template": {
+      "step_title": "Assign slots",
+      "step_intro": "The template “{name}” needs devices, capabilities or rooms from your home.",
+      "optional": "optional",
+      "choose": "Please choose",
+      "leave_empty": "– leave empty –",
+      "none_options": "Nothing suitable available",
+      "missing": "Still to assign: {slots}",
+      "next": "Next",
+      "back": "Back",
+      "builtin": "Bundled",
+      "market": "From the marketplace",
+      "export": "Export as template",
+      "export_hint": "Downloads the saved desktop layout as a template file; devices, capabilities and rooms become slots.",
+      "kinds": {
+        "capability": "Capability",
+        "device": "Device",
+        "area": "Room"
+      }
+    }
+  },
+  "floors": {
+    "none": "No floor"
   }
 }

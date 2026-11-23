@@ -16,7 +16,10 @@ import (
 
 const (
 	maxBodyBytes = 4 << 10
-	minAPI       = "1.41"
+	// maxMarketBody: an index of at most 8 MiB, base64-encoded, plus the
+	// signature.
+	maxMarketBody = 12 << 20
+	minAPI        = "1.41"
 )
 
 // StatusResponse is the answer of GET /v1/status.
@@ -36,9 +39,31 @@ type AppsResponse struct {
 	Apps []Installed `json:"apps"`
 }
 
-// InstallRequest is the body of POST /v1/apps.
+// InstallRequest is the body of POST /v1/apps. Source (a market key ID)
+// and Version select a market app; without them CatalogID is a catalog entry.
 type InstallRequest struct {
 	CatalogID string `json:"catalog_id"`
+	Source    string `json:"source,omitempty"`
+	Version   string `json:"version,omitempty"`
+}
+
+// UpdateRequest is the optional body of POST /v1/apps/{id}/update; Version
+// is only valid for market apps.
+type UpdateRequest struct {
+	Version string `json:"version,omitempty"`
+}
+
+// MarketImportRequest is the body of PUT /v1/market/{keyid}: the exact
+// bytes of index.json (base64 in JSON) and its signature.
+type MarketImportRequest struct {
+	Index []byte `json:"index"`
+	Sig   string `json:"sig"`
+}
+
+// MarketResponse is the answer of GET /v1/market.
+type MarketResponse struct {
+	Trusted []string       `json:"trusted"` // key IDs of the trust root
+	Imports []MarketImport `json:"imports"`
 }
 
 // JobRef is the answer of every call that starts a job.
@@ -92,7 +117,9 @@ func NewServer(m *Manager, j *Jobs) http.Handler {
 	handle("POST /v1/apps/{id}/start", s.op(m.Start, false))
 	handle("POST /v1/apps/{id}/stop", s.op(m.Stop, true))
 	handle("POST /v1/apps/{id}/restart", s.op(m.Restart, false))
-	handle("POST /v1/apps/{id}/update", s.op(m.Update, false))
+	handle("POST /v1/apps/{id}/update", s.update)
+	handle("GET /v1/market", s.marketList)
+	handle("PUT /v1/market/{keyid}", s.marketImport)
 	handle("DELETE /v1/apps/{id}", s.remove)
 	handle("GET /v1/apps/{id}/logs", s.logs)
 	handle("GET /v1/jobs/{id}", s.job)
@@ -132,6 +159,18 @@ func fail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrUnknownCatalog):
 		respondError(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, ErrUnknownKey):
+		respondError(w, http.StatusForbidden, "unknown_key", err.Error())
+	case errors.Is(err, ErrBadSignature):
+		respondError(w, http.StatusForbidden, "bad_signature", err.Error())
+	case errors.Is(err, ErrInvalidIndex), errors.Is(err, ErrInvalidRequest):
+		respondError(w, http.StatusBadRequest, "invalid", err.Error())
+	case errors.Is(err, ErrSerialRollback):
+		respondError(w, http.StatusConflict, "serial_rollback", err.Error())
+	case errors.Is(err, ErrIDTaken):
+		respondError(w, http.StatusConflict, "id_taken", err.Error())
+	case errors.Is(err, ErrNameTaken):
+		respondError(w, http.StatusConflict, "name_taken", err.Error())
 	case errors.Is(err, ErrBusy):
 		respondError(w, http.StatusConflict, "busy", err.Error())
 	case errors.Is(err, ErrAlreadyInstalled):
@@ -230,7 +269,7 @@ func noQuery(w http.ResponseWriter, r *http.Request, allowed ...string) bool {
 // the catalog.
 func (s *server) startJob(w http.ResponseWriter, r *http.Request, id string, install, loose bool,
 	fn func(ctx context.Context) (string, error)) {
-	if _, err := s.m.entry(id); err != nil && !loose {
+	if err := s.m.knows(id); err != nil && !loose {
 		fail(w, err)
 		return
 	}
@@ -252,24 +291,95 @@ func (s *server) startJob(w http.ResponseWriter, r *http.Request, id string, ins
 	respondJSON(w, http.StatusAccepted, JobRef{JobID: jobID})
 }
 
+// decodeBody reads a single JSON object of at most limit bytes into v; an
+// empty body is accepted when optional is set.
+func decodeBody(w http.ResponseWriter, r *http.Request, limit int64, optional bool, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		if optional && errors.Is(err, io.EOF) {
+			return true
+		}
+		respondError(w, http.StatusBadRequest, "invalid", "invalid JSON body")
+		return false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		respondError(w, http.StatusBadRequest, "invalid", "the body must be a single JSON object")
+		return false
+	}
+	return true
+}
+
 func (s *server) install(w http.ResponseWriter, r *http.Request) {
 	if !noQuery(w, r) {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
 	var req InstallRequest
-	if err := dec.Decode(&req); err != nil {
-		respondError(w, http.StatusBadRequest, "invalid", "invalid JSON body")
+	if !decodeBody(w, r, maxBodyBytes, false, &req) {
 		return
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		respondError(w, http.StatusBadRequest, "invalid", "the body must be a single JSON object")
+	id, source, version := req.CatalogID, req.Source, req.Version
+	// A market app must resolve from a verified index before a job starts.
+	if _, err := s.m.resolve(r.Context(), id, source, version); err != nil {
+		fail(w, err)
 		return
 	}
-	id := req.CatalogID
-	s.startJob(w, r, id, true, false, func(ctx context.Context) (string, error) { return s.m.Install(ctx, id) })
+	s.startJob(w, r, id, true, false, func(ctx context.Context) (string, error) {
+		return s.m.InstallFrom(ctx, id, source, version)
+	})
+}
+
+func (s *server) update(w http.ResponseWriter, r *http.Request) {
+	if !noQuery(w, r) {
+		return
+	}
+	var req UpdateRequest
+	if !decodeBody(w, r, maxBodyBytes, true, &req) {
+		return
+	}
+	id, version := r.PathValue("id"), req.Version
+	if err := s.m.knows(id); err == nil {
+		// A bad or missing version fails here, not as a job.
+		if err := s.m.UpdateTarget(r.Context(), id, version); err != nil {
+			fail(w, err)
+			return
+		}
+	}
+	s.startJob(w, r, id, false, false, func(ctx context.Context) (string, error) { return s.m.UpdateTo(ctx, id, version) })
+}
+
+func (s *server) marketList(w http.ResponseWriter, _ *http.Request) {
+	resp := MarketResponse{Trusted: []string{}, Imports: []MarketImport{}}
+	if mk := s.m.Market(); mk != nil {
+		resp.Trusted, resp.Imports = mk.Trusted(), mk.Imports()
+	}
+	respondJSON(w, http.StatusOK, resp)
+}
+
+func (s *server) marketImport(w http.ResponseWriter, r *http.Request) {
+	if !noQuery(w, r) {
+		return
+	}
+	mk := s.m.Market()
+	if mk == nil {
+		fail(w, ErrUnknownKey)
+		return
+	}
+	keyID := r.PathValue("keyid")
+	if _, ok := mk.trust[keyID]; !ok {
+		fail(w, ErrUnknownKey) // before reading a body of up to 12 MiB
+		return
+	}
+	var req MarketImportRequest
+	if !decodeBody(w, r, maxMarketBody, false, &req) {
+		return
+	}
+	if err := mk.Import(keyID, req.Index, req.Sig); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) op(f func(context.Context, string) (string, error), loose bool) http.HandlerFunc {

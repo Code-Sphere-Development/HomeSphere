@@ -29,6 +29,7 @@ type rootEnv struct {
 	probe       string
 	extraGroups []uint32 // Target.ExtraGroups of every plugin
 	ids         []string
+	fixed       []string // IDs of the fixed plugin directories (Config.Fixed)
 	conn        net.Conn
 	sc          *bufio.Scanner
 	stop        func()
@@ -123,7 +124,8 @@ func (e *rootEnv) startServer(t *testing.T) {
 				return Target{Exe: e.probe, ExtraGroups: e.extraGroups}, nil
 			}
 			return Target{}, ErrUnknownPlugin
-		}, Stderr: os.Stderr})
+		}, Fixed: func(id string) bool { return slices.Contains(e.fixed, id) },
+		LoadManifest: loadTestManifest, Stderr: os.Stderr})
 	if err != nil {
 		t.Fatal(err)
 	}

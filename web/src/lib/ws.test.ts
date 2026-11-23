@@ -141,3 +141,20 @@ test('apps_changed notifies its listeners only', () => {
   s.recv({ type: 'apps_changed' });
   expect(apps).toHaveBeenCalledTimes(1);
 });
+
+test('market_changed notifies its listeners only', () => {
+  const { c } = setup();
+  c.connect();
+  const s = FakeSocket.instances[0];
+  s.open();
+  const market = vi.fn();
+  const apps = vi.fn();
+  const off = c.onMarketChanged(market);
+  c.onAppsChanged(apps);
+  s.recv({ type: 'market_changed' });
+  expect(market).toHaveBeenCalledTimes(1);
+  expect(apps).not.toHaveBeenCalled();
+  off();
+  s.recv({ type: 'market_changed' });
+  expect(market).toHaveBeenCalledTimes(1);
+});

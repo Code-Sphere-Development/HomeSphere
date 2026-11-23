@@ -7,7 +7,7 @@ import { locale } from '$lib/i18n';
 import type { LayoutV2 } from '$lib/layout';
 import '$lib/widgets/builtin';
 import { foreignWidgetsState, loadForeignWidgets } from '$lib/widgets/loader';
-import { getWidget } from '$lib/widgets/registry';
+import { getWidget, registry } from '$lib/widgets/registry';
 import { get } from 'svelte/store';
 import { EditorDrafts } from './drafts.svelte';
 import EditMode from './EditMode.svelte';
@@ -295,7 +295,19 @@ test('broken tiles: unknown type and references that no longer exist', () => {
 
 test('content height for the fit warning counts rows, gaps and headings', () => {
   const l = layoutOf([{ id: 'a', type: 'tile', x: 0, y: 0, w: 2, h: 3 }]);
-  expect(contentHeight(l, 100, 10, 30, 20)).toBe(3 * 100 + 2 * 10 + 30);
+  expect(contentHeight(l, 4, 100, 10, 30, 20)).toBe(3 * 100 + 2 * 10 + 30);
+  // Two half sections share a row: the taller one counts, no gap between them.
+  const side: LayoutV2 = {
+    version: 2,
+    fit: false,
+    sections: [
+      { id: 'a', title: 'A', area_id: '', collapsible: false, w: 6, widgets: [{ id: 'x', type: 'tile', x: 0, y: 0, w: 2, h: 2 }] },
+      { id: 'b', title: '', area_id: '', collapsible: false, w: 6, widgets: [{ id: 'y', type: 'tile', x: 0, y: 0, w: 2, h: 1 }] },
+      { id: 'c', title: '', area_id: '', collapsible: false, widgets: [{ id: 'z', type: 'tile', x: 0, y: 0, w: 2, h: 1 }] }
+    ]
+  };
+  expect(contentHeight(side, 12, 100, 10, 30, 20)).toBe(2 * 100 + 10 + 30 + 20 + 100);
+  expect(contentHeight(side, 4, 100, 10, 30, 20)).toBe(2 * 100 + 10 + 30 + 20 + 100 + 20 + 100); // phone: one per row
 });
 
 // --- palette -------------------------------------------------------------------
@@ -323,13 +335,20 @@ test('palette lists capabilities, groups, areas and widget types sorted by name 
   expect(searchPalette(entries, 'küche').map((e) => e.key)).toEqual(['a:a1']);
 });
 
+test('palette names sort naturally: "Zimmer 2" before "Zimmer 10"', () => {
+  const rooms = [
+    { id: 'z10', name: 'Zimmer 10', position: 0 },
+    { id: 'z2', name: 'Zimmer 2', position: 1 }
+  ];
+  expect(paletteEntries([], rooms).filter((e) => e.kind === 'area').map((e) => e.label)).toEqual(['Zimmer 2', 'Zimmer 10']);
+});
+
 // --- edit mode component -------------------------------------------------------
 
 function renderEditor(devices: Device[], over: Partial<Dashboard> = {}) {
   const onclose = vi.fn();
-  const onconverted = vi.fn();
-  const r = render(EditMode, { dashboard: { ...dashboard, ...over }, devices, formFactor: 'phone', onclose, onconverted });
-  return { ...r, onclose, onconverted };
+  const r = render(EditMode, { dashboard: { ...dashboard, ...over }, devices, formFactor: 'phone', onclose });
+  return { ...r, onclose };
 }
 
 async function tileOf(container: HTMLElement, id: string): Promise<HTMLElement> {
@@ -359,7 +378,9 @@ test('edit mode: keyboard moves and resizes the focused tile and announces it', 
   expect(screen.getByRole('button', { name: 'Speichern' }).hasAttribute('disabled')).toBe(false);
 
   await fireEvent.keyDown(container.querySelector('[data-edit-tile="w1"]')!, { key: 'Enter' });
-  expect(await screen.findByRole('complementary')).toBeTruthy(); // settings panel
+  const settings = await screen.findByRole('dialog'); // the settings modal
+  await fireEvent.keyDown(settings, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await fireEvent.keyDown(container.querySelector('[data-edit-tile="w1"]')!, { key: 'Delete' });
   await waitFor(() => expect(container.querySelector('[data-edit-tile="w1"]')).toBeNull());
 });
@@ -461,13 +482,10 @@ test('edit mode: adding a light from the palette uses the suggested light widget
   expect(tile.getAttribute('aria-label')).toContain('Licht: Wohnzimmerlampe: Decke');
 });
 
-test('edit mode: a standard dashboard offers only converting', async () => {
+test('edit mode: a standard dashboard is not editable and points to the Verwaltung', async () => {
   serveDashboard({});
-  routes['POST /admin/dashboards/dash1/convert'] = () => json({ ...dashboard, template: null });
-  const { onconverted } = renderEditor([], { template: 'lighting' });
-  await fireEvent.click(screen.getByRole('button', { name: 'Umwandeln' }));
-  await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Umwandeln' }));
-  await waitFor(() => expect(onconverted).toHaveBeenCalledWith(expect.objectContaining({ template: null })));
+  renderEditor([], { template: 'lighting' });
+  expect((await screen.findByRole('link', { name: 'Dashboards' })).getAttribute('href')).toBe('/admin/dashboards');
   expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull();
 });
 
@@ -503,4 +521,260 @@ test('edit mode: in-app navigation with unsaved changes is held and asked for', 
   const dialog = await screen.findByRole('dialog');
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Verlassen' }));
   await waitFor(() => expect(nav.goto).toHaveBeenCalledWith(link.to.url));
+});
+
+test('edit mode: widget settings open as a modal; cancel drops, "Übernehmen" applies as one edit', async () => {
+  const layout: LayoutV2 = {
+    version: 2,
+    fit: false,
+    sections: [
+      { id: 's1', title: 'Wohnzimmer', area_id: '', collapsible: false, widgets: [{ id: 'w1', type: 'text', x: 0, y: 0, w: 2, h: 1, config: { text: 'Hallo' } }] },
+      { id: 's2', title: 'Küche', area_id: '', collapsible: false, widgets: [] }
+    ]
+  };
+  serveDashboard({ phone: { layout, revision: 1, inherited_from: null } });
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ revision: 2 });
+  const { container } = renderEditor([]);
+  await tileOf(container, 'w1');
+  const open = () => fireEvent.click(screen.getAllByRole('button', { name: /^Einstellungen von/ })[0]);
+
+  // Cancel (Escape) with a typed change: nothing applied.
+  await open();
+  let dialog = await screen.findByRole('dialog');
+  await fireEvent.input(within(dialog).getByLabelText('Text'), { target: { value: 'Geändert' } });
+  await fireEvent.keyDown(dialog, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByRole('button', { name: 'Speichern' }).hasAttribute('disabled')).toBe(true);
+
+  // Apply: text and section in one step.
+  await open();
+  dialog = await screen.findByRole('dialog');
+  await fireEvent.input(within(dialog).getByLabelText('Text'), { target: { value: 'Neu' } });
+  await fireEvent.change(within(dialog).getByLabelText('Abschnitt'), { target: { value: 's2' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Übernehmen' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  const put = calls.find((c) => c.method === 'PUT')!.body as { layout: LayoutV2 };
+  expect(put.layout.sections[0].widgets).toEqual([]);
+  expect(put.layout.sections[1].widgets[0]).toMatchObject({ id: 'w1', config: { text: 'Neu' } });
+});
+
+test('widget settings modal: a click beside it cancels (a drag out of it does not), focus returns to the tile', async () => {
+  serveDashboard({ phone: { layout: layoutOf([{ id: 'w1', type: 'text', x: 0, y: 0, w: 2, h: 1, config: { text: 'Hallo' } }]), revision: 1, inherited_from: null } });
+  const { container } = renderEditor([]);
+  const tile = await tileOf(container, 'w1');
+  await fireEvent.click(screen.getByRole('button', { name: /^Einstellungen von/ }));
+  const dialog = await screen.findByRole('dialog');
+  await fireEvent.input(within(dialog).getByLabelText('Text'), { target: { value: 'Geändert' } });
+  const backdrop = dialog.parentElement!;
+
+  // Pressed inside the dialog, released beside it: stays open.
+  await fireEvent.pointerDown(dialog);
+  await fireEvent.click(backdrop);
+  expect(screen.getByRole('dialog')).toBeTruthy();
+
+  // A click on the backdrop: cancelled, nothing applied, focus back on the tile.
+  await fireEvent.pointerDown(backdrop);
+  await fireEvent.click(backdrop);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByRole('button', { name: 'Speichern' }).hasAttribute('disabled')).toBe(true);
+  await waitFor(() => expect(document.activeElement).toBe(tile));
+});
+
+test('widget settings modal: a form with errors stays open and keeps what was entered', async () => {
+  const base = getWidget('text')!;
+  registry.registerBuiltin(
+    {
+      ...base.spec,
+      type: 'x-test-required',
+      configSchema: { type: 'object', required: ['city'], properties: { city: { type: 'string', title: 'Stadt' } } }
+    },
+    base.component
+  );
+  const layout: LayoutV2 = {
+    version: 2,
+    fit: false,
+    sections: [
+      { id: 's1', title: 'Wohnzimmer', area_id: '', collapsible: false, widgets: [{ id: 'w1', type: 'x-test-required', x: 0, y: 0, w: 2, h: 1, config: { city: 'Köln' } }] },
+      { id: 's2', title: 'Küche', area_id: '', collapsible: false, widgets: [] }
+    ]
+  };
+  serveDashboard({ phone: { layout, revision: 1, inherited_from: null } });
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ revision: 2 });
+  const { container } = renderEditor([]);
+  await tileOf(container, 'w1');
+  await fireEvent.click(screen.getByRole('button', { name: /^Einstellungen von/ }));
+  const dialog = await screen.findByRole('dialog');
+  const city = within(dialog).getByLabelText(/Stadt/) as HTMLInputElement;
+  const section = within(dialog).getByLabelText('Abschnitt') as HTMLSelectElement;
+  await fireEvent.change(section, { target: { value: 's2' } });
+  await fireEvent.input(city, { target: { value: '' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Übernehmen' }));
+
+  // Refused: the dialog stays, with the error and everything entered.
+  expect(await within(dialog).findByRole('alert')).toBeTruthy();
+  expect(screen.getByRole('dialog')).toBe(dialog);
+  expect(section.value).toBe('s2');
+  expect(city.value).toBe('');
+
+  await fireEvent.input(city, { target: { value: 'Bonn' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Übernehmen' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  const put = calls.find((c) => c.method === 'PUT')!.body as { layout: LayoutV2 };
+  expect(put.layout.sections[1].widgets[0]).toMatchObject({ id: 'w1', config: { city: 'Bonn' } });
+});
+
+// --- sections side by side ---------------------------------------------------
+
+const twoSections = (w1: LayoutV2['sections'][number]['widgets'], s2w?: number): LayoutV2 => ({
+  version: 2,
+  fit: false,
+  sections: [
+    { id: 's1', title: 'Wohnzimmer', area_id: '', collapsible: false, widgets: w1 },
+    { id: 's2', title: 'Küche', area_id: '', collapsible: false, ...(s2w ? { w: s2w } : {}), widgets: [] }
+  ]
+});
+const undo = () => fireEvent.click(screen.getByRole('button', { name: 'Rückgängig' }));
+const sectionOf = (c: HTMLElement, wid: string) => c.querySelector(`[data-edit-tile="${wid}"]`)?.closest<HTMLElement>('[data-esection]')?.dataset.esection;
+
+test('edit mode: a section width narrows its grid and its wider widgets; undo restores', async () => {
+  serveDashboard({ phone: { layout: twoSections([{ id: 'w1', type: 'text', x: 0, y: 0, w: 4, h: 1 }]), revision: 1, inherited_from: null } });
+  const { container } = renderEditor([]);
+  await tileOf(container, 'w1');
+  const width = screen.getByLabelText('Breite von Abschnitt „Wohnzimmer“') as HTMLSelectElement;
+  expect([...width.options].map((o) => o.textContent)).toEqual(['Volle Breite', '2/3 (3 Spalten)', '1/2 (2 Spalten)', '1/3 (1 Spalte)']);
+  await fireEvent.change(width, { target: { value: '2' } });
+  await waitFor(() => expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('1 / 1 / span 1 / span 2'));
+  const s1 = container.querySelector<HTMLElement>('[data-esection="s1"]')!;
+  expect(s1.style.gridColumn.replace(/\s+/g, ' ')).toBe('span 2');
+  await undo();
+  await waitFor(() => expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('1 / 1 / span 1 / span 4'));
+});
+
+test('edit mode: a tile dropped on another section moves there, narrowed to it, as one undo step', async () => {
+  serveDashboard({ phone: { layout: twoSections([{ id: 'w1', type: 'text', x: 0, y: 0, w: 4, h: 1 }], 2), revision: 1, inherited_from: null } });
+  const { container } = renderEditor([]);
+  const tile = await tileOf(container, 'w1');
+  const target = container.querySelector<HTMLElement>('[data-section-grid="s2"]')!;
+  const doc = document as Document & { elementFromPoint?: (x: number, y: number) => Element | null };
+  const before = doc.elementFromPoint;
+  doc.elementFromPoint = () => target;
+  try {
+    await fireEvent.pointerDown(tile, { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    await fireEvent.pointerMove(tile, { pointerId: 1, clientX: 0, clientY: 0 });
+    expect(target.hasAttribute('data-drop-over')).toBe(true);
+    await fireEvent.pointerUp(tile, { pointerId: 1, clientX: 0, clientY: 0 });
+  } finally {
+    doc.elementFromPoint = before;
+  }
+  await waitFor(() => expect(sectionOf(container, 'w1')).toBe('s2'));
+  expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('1 / 1 / span 1 / span 2');
+  expect(target.hasAttribute('data-drop-over')).toBe(false);
+  await undo();
+  await waitFor(() => expect(sectionOf(container, 'w1')).toBe('s1'));
+  expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('1 / 1 / span 1 / span 4');
+});
+
+test('edit mode: sections reorder by dragging the handle', async () => {
+  serveDashboard({ phone: { layout: twoSections([{ id: 'w1', type: 'text', x: 0, y: 0, w: 2, h: 1 }]), revision: 1, inherited_from: null } });
+  const { container } = renderEditor([]);
+  await tileOf(container, 'w1');
+  const order = () => [...container.querySelectorAll<HTMLElement>('[data-esection]')].map((s) => s.dataset.esection);
+  expect(order()).toEqual(['s1', 's2']);
+  const handle = container.querySelector<HTMLElement>('[data-esection="s2"] .section-handle')!;
+  const onto = container.querySelector<HTMLElement>('[data-esection="s1"]')!;
+  const doc = document as Document & { elementFromPoint?: (x: number, y: number) => Element | null };
+  const before = doc.elementFromPoint;
+  doc.elementFromPoint = () => onto;
+  try {
+    await fireEvent.pointerDown(handle, { button: 0, pointerId: 2, clientX: 0, clientY: 0 });
+    await fireEvent.pointerMove(handle, { pointerId: 2, clientX: 0, clientY: 0 }); // top left half: before
+    await fireEvent.pointerUp(handle, { pointerId: 2 });
+  } finally {
+    doc.elementFromPoint = before;
+  }
+  await waitFor(() => expect(order()).toEqual(['s2', 's1']));
+  // A target spanning the whole row: its lower half means after (left edge or not).
+  doc.elementFromPoint = () => onto;
+  try {
+    await fireEvent.pointerDown(handle, { button: 0, pointerId: 5, clientX: 0, clientY: 0 });
+    await fireEvent.pointerMove(handle, { pointerId: 5, clientX: 0, clientY: 0.9 });
+    await fireEvent.pointerUp(handle, { pointerId: 5 });
+  } finally {
+    doc.elementFromPoint = before;
+  }
+  await waitFor(() => expect(order()).toEqual(['s1', 's2']));
+  await undo();
+  await waitFor(() => expect(order()).toEqual(['s2', 's1']));
+});
+
+test('edit mode: the settings dialog moves a widget into a narrower section and narrows it', async () => {
+  serveDashboard({ phone: { layout: twoSections([{ id: 'w1', type: 'text', x: 0, y: 0, w: 4, h: 1 }], 2), revision: 1, inherited_from: null } });
+  const { container } = renderEditor([]);
+  await tileOf(container, 'w1');
+  await fireEvent.click(screen.getByRole('button', { name: /^Einstellungen von/ }));
+  const dialog = await screen.findByRole('dialog');
+  await fireEvent.change(within(dialog).getByLabelText('Abschnitt'), { target: { value: 's2' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Übernehmen' }));
+  await waitFor(() => expect(sectionOf(container, 'w1')).toBe('s2'));
+  expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('1 / 1 / span 1 / span 2');
+});
+
+test('edit mode: the drop cell comes from the pointer, the grab offset and the target grid; rows below its content clamp', async () => {
+  const layout: LayoutV2 = {
+    version: 2,
+    fit: false,
+    sections: [
+      { id: 's1', title: 'Wohnzimmer', area_id: '', collapsible: false, widgets: [{ id: 'w1', type: 'text', x: 0, y: 0, w: 1, h: 1 }] },
+      { id: 's2', title: 'Küche', area_id: '', collapsible: false, w: 3, widgets: [{ id: 't', type: 'text', x: 0, y: 0, w: 1, h: 1 }] }
+    ]
+  };
+  serveDashboard({ phone: { layout, revision: 1, inherited_from: null } });
+  const { container } = renderEditor([]);
+  const tile = await tileOf(container, 'w1');
+  const target = container.querySelector<HTMLElement>('[data-section-grid="s2"]')!;
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+  tile.getBoundingClientRect = () => rect(10, 20, 100, 72);
+  Object.defineProperty(tile, 'offsetHeight', { value: 72, configurable: true });
+  target.getBoundingClientRect = () => rect(100, 200, 390, 144);
+  Object.defineProperty(target, 'clientWidth', { value: 390, configurable: true });
+  const doc = document as Document & { elementFromPoint?: (x: number, y: number) => Element | null };
+  const before = doc.elementFromPoint;
+  doc.elementFromPoint = () => target;
+  const drop = async (cx: number, cy: number) => {
+    await fireEvent.pointerDown(tile, { button: 0, pointerId: 3, clientX: 30, clientY: 40 }); // grabbed 20/20 from the corner
+    await fireEvent.pointerMove(tile, { pointerId: 3, clientX: cx, clientY: cy });
+    await fireEvent.pointerUp(tile, { pointerId: 3, clientX: cx, clientY: cy });
+  };
+  try {
+    // Corner at 100 + 260 (column 2 of 130 px) and 200 + 72 (row 1 of 72 px).
+    await drop(100 + 20 + 260, 200 + 20 + 72);
+  } finally {
+    doc.elementFromPoint = before;
+  }
+  await waitFor(() => expect(sectionOf(container, 'w1')).toBe('s2'));
+  expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('2 / 3 / span 1 / span 1');
+
+  // Far below the target's content: the first row after it (row 2 here = its content rows).
+  await undo();
+  await waitFor(() => expect(sectionOf(container, 'w1')).toBe('s1'));
+  const tile2 = container.querySelector<HTMLElement>('[data-edit-tile="w1"]')!;
+  tile2.getBoundingClientRect = () => rect(10, 20, 100, 72);
+  Object.defineProperty(tile2, 'offsetHeight', { value: 72, configurable: true });
+  const target2 = container.querySelector<HTMLElement>('[data-section-grid="s2"]')!;
+  target2.getBoundingClientRect = () => rect(100, 200, 390, 144);
+  Object.defineProperty(target2, 'clientWidth', { value: 390, configurable: true });
+  doc.elementFromPoint = () => target2;
+  try {
+    await fireEvent.pointerDown(tile2, { button: 0, pointerId: 4, clientX: 30, clientY: 40 });
+    await fireEvent.pointerUp(tile2, { pointerId: 4, clientX: 120, clientY: 200 + 20 + 72 * 9 });
+  } finally {
+    doc.elementFromPoint = before;
+  }
+  await waitFor(() => expect(sectionOf(container, 'w1')).toBe('s2'));
+  expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('2 / 1 / span 1 / span 1');
 });

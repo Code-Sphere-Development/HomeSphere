@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { mdiAlert, mdiClose, mdiCog, mdiResizeBottomRight } from '@mdi/js';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
@@ -7,17 +8,21 @@
   import type { RegisteredWidget } from '$lib/widgets/registry';
   import Icon from '../Icon.svelte';
   import TileFrame from '../dashboard/TileFrame.svelte';
+  import { createAutoScroll } from './autoscroll';
   import type { Broken } from './ops';
 
   /**
    * One tile in edit mode: a non-interactive preview of the widget (or the
    * reason it is broken) with handles. Dragging uses Pointer Events (mouse,
    * pen and touch) and shows a ghost snapped to the grid; the change is only
-   * reported when the pointer is released. Keyboard editing is handled by
-   * the editor through `onkey`.
+   * reported when the pointer is released. Dropped on the grid of another
+   * section (`[data-section-grid]`), it moves there (`onmovesection`, with
+   * the cell under the tile's top left corner). Keyboard editing is handled
+   * by the editor through `onkey`.
    */
   let {
     widget,
+    sectionId,
     cols,
     title,
     broken,
@@ -30,11 +35,15 @@
     onselect,
     onkey,
     onmove,
+    onmovesection,
     onresize,
     onconfig,
     onremove
   }: {
     widget: WidgetV2 & { x: number; y: number };
+    /** The section the tile is in. */
+    sectionId: string;
+    /** Columns of the section's grid. */
     cols: number;
     title: string;
     broken: Broken | null;
@@ -47,15 +56,53 @@
     onselect: () => void;
     onkey: (e: KeyboardEvent) => void;
     onmove: (x: number, y: number) => void;
+    /** Dropped on another section's grid at its cell x/y. */
+    onmovesection: (sectionId: string, x: number, y: number) => void;
     onresize: (w: number, h: number) => void;
     onconfig: () => void;
     onremove: () => void;
   } = $props();
 
-  type Drag = { mode: 'move' | 'resize'; id: number; sx: number; sy: number; colW: number; rowH: number };
+  type Drag = {
+    mode: 'move' | 'resize';
+    id: number;
+    sx: number;
+    sy: number;
+    colW: number;
+    rowH: number;
+    /** Where the pointer grabbed the tile, from its top left corner (px). */
+    ox: number;
+    oy: number;
+    /** The page's scroll position at the start (the page may scroll while dragging). */
+    scrollY: number;
+  };
   let el = $state<HTMLDivElement>();
   let drag: Drag | null = null;
   let ghost = $state<{ x: number; y: number; w: number; h: number } | null>(null);
+  /** The grid of another section the tile is held over (marked with data-drop-over). */
+  let over: HTMLElement | null = null;
+
+  function setOver(g: HTMLElement | null) {
+    if (g === over) return;
+    over?.removeAttribute('data-drop-over');
+    over = g;
+    over?.setAttribute('data-drop-over', '');
+  }
+
+  const autoScroll = createAutoScroll();
+  // A tile removed mid-drag must not leave the page scrolling.
+  onDestroy(() => autoScroll.stop());
+
+  /**
+   * The grid of another section under the pointer, if any: anywhere over
+   * that section counts (also the empty space below a short section beside
+   * a tall one).
+   */
+  function otherGrid(e: PointerEvent): HTMLElement | null {
+    const sec = document.elementFromPoint?.(e.clientX, e.clientY)?.closest<HTMLElement>('[data-esection]') ?? null;
+    if (!sec || sec.dataset.esection === sectionId) return null;
+    return sec.querySelector<HTMLElement>('[data-section-grid]');
+  }
 
   /** Size of one grid step (cell plus gap) of the section grid the tile is in. */
   function cell(): { colW: number; rowH: number } {
@@ -76,15 +123,27 @@
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     el?.focus();
     onselect();
-    drag = { mode, id: e.pointerId, sx: e.clientX, sy: e.clientY, ...cell() };
+    const r = el?.getBoundingClientRect();
+    drag = {
+      mode,
+      id: e.pointerId,
+      sx: e.clientX,
+      sy: e.clientY,
+      ox: e.clientX - (r?.left ?? 0),
+      oy: e.clientY - (r?.top ?? 0),
+      scrollY: window.scrollY,
+      ...cell()
+    };
   }
 
   function track(e: PointerEvent) {
     if (!drag || e.pointerId !== drag.id) return;
+    autoScroll.update(e.clientY);
     const dx = Math.round((e.clientX - drag.sx) / drag.colW);
-    const dy = Math.round((e.clientY - drag.sy) / drag.rowH);
+    const dy = Math.round((e.clientY + window.scrollY - drag.scrollY - drag.sy) / drag.rowH);
     if (drag.mode === 'move') {
-      ghost = { x: Math.min(Math.max(0, widget.x + dx), cols - widget.w), y: Math.max(0, widget.y + dy), w: widget.w, h: widget.h };
+      setOver(otherGrid(e));
+      ghost = over ? null : { x: Math.min(Math.max(0, widget.x + dx), cols - widget.w), y: Math.max(0, widget.y + dy), w: widget.w, h: widget.h };
     } else {
       ghost = { x: widget.x, y: widget.y, w: Math.min(Math.max(1, widget.w + dx), cols - widget.x), h: Math.max(1, widget.h + dy) };
     }
@@ -93,9 +152,27 @@
   function end(e: PointerEvent) {
     if (!drag || e.pointerId !== drag.id) return;
     const g = ghost;
+    const d = drag;
     const mode = drag.mode;
     drag = null;
     ghost = null;
+    autoScroll.stop();
+    const target = mode === 'move' ? otherGrid(e) : null;
+    setOver(null);
+    if (target) {
+      // The cell of the target grid under the tile's top left corner; a row
+      // below its content (dropped in the empty space under it) becomes the
+      // first free row.
+      const r = target.getBoundingClientRect();
+      const tcols = Number(target.dataset.cols) || 1;
+      const rows = Number(target.dataset.rows) || 0;
+      const colGap = parseFloat(getComputedStyle(target).columnGap) || 0;
+      const colW = (target.clientWidth + colGap) / tcols || 1;
+      const x = Math.round((e.clientX - d.ox - r.left) / colW);
+      const y = Math.round((e.clientY - d.oy - r.top) / d.rowH);
+      onmovesection(target.dataset.sectionGrid!, Number.isFinite(x) ? x : 0, Math.min(rows, Number.isFinite(y) ? y : 0));
+      return;
+    }
     if (!g) return;
     if (mode === 'move' && (g.x !== widget.x || g.y !== widget.y)) onmove(g.x, g.y);
     if (mode === 'resize' && (g.w !== widget.w || g.h !== widget.h)) onresize(g.w, g.h);
@@ -104,6 +181,8 @@
   function cancel() {
     drag = null;
     ghost = null;
+    setOver(null);
+    autoScroll.stop();
   }
 
   const label = $derived(t('editor.tile_label', { title, x: widget.x + 1, y: widget.y + 1, w: widget.w, h: widget.h }));

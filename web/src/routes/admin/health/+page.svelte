@@ -3,11 +3,13 @@
   import { request } from '$lib/api';
   import { formatBytes, label } from '$lib/admin/format';
   import { problemDetail, problemKey, problemSubject, type Problem } from '$lib/admin/health';
-  import { listAreas, listDevices, type AdminArea, type AdminDevice } from '$lib/admin/types';
+  import { listAreasWithFloors, listDevices, type AdminArea, type AdminDevice } from '$lib/admin/types';
+  import type { Floor } from '$lib/floors';
   import { formatDate, formatNumber, locale, t } from '$lib/i18n';
   import { localized, type LocalizedText } from '$lib/plugins';
   import { errorMessage } from '$lib/errors';
   import DataTable from '$lib/components/admin/DataTable.svelte';
+  import DevicesByRoom from '$lib/components/admin/DevicesByRoom.svelte';
 
   interface PluginHealth {
     id: string;
@@ -36,12 +38,22 @@
   let report = $state<Report | null>(null);
   let devices = $state<AdminDevice[]>([]);
   let areas = $state<AdminArea[]>([]);
+  let floors = $state<Floor[]>([]);
   let error = $state('');
 
   async function load() {
     try {
-      [report, devices, areas] = await Promise.all([request<Report>('GET', '/health'), listDevices(), listAreas()]);
+      let rooms;
+      [report, devices, rooms] = await Promise.all([request<Report>('GET', '/health'), listDevices(), listAreasWithFloors()]);
+      ({ areas, floors } = rooms);
       error = '';
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+  async function reloadDevices() {
+    try {
+      devices = await listDevices();
     } catch (e) {
       error = errorMessage(e);
     }
@@ -51,7 +63,6 @@
   const percent = (r: number) => formatNumber(r, { style: 'percent', maximumFractionDigits: 1 });
   const deviceName = (id?: string) => devices.find((d) => d.id === id)?.name ?? '';
   const pluginName = (id: string) => localized(report?.plugins?.find((p) => p.id === id)?.name, $locale) || id;
-  const areaName = (id: string) => (id ? (areas.find((a) => a.id === id)?.name ?? id) : t('devices.no_area'));
 
   const problemCols = [
     { key: 'severity', label: t('admin.health.severity'), sortable: true, value: (p: Problem) => label('health.severity', p.severity), sortValue: (p: Problem) => [p.severity === 'problem' ? 0 : 1, Date.parse(p.since)] },
@@ -71,10 +82,6 @@
     { key: 'day', label: t('admin.health.day'), sortable: true },
     { key: 'ratio', label: t('admin.health.available'), sortable: true, value: (d: { available_ratio: number }) => percent(d.available_ratio), sortValue: (d: { available_ratio: number }) => d.available_ratio },
     { key: 'problems', label: t('admin.health.problems'), sortable: true }
-  ];
-  const areaCols = [
-    { key: 'area', label: t('admin.devices.area'), sortable: true, value: (a: { area_id: string }) => areaName(a.area_id) },
-    { key: 'devices', label: t('admin.devices.title'), sortable: true }
   ];
   const pluginCountCols = [
     { key: 'plugin_id', label: t('admin.plugins.name'), sortable: true },
@@ -123,7 +130,7 @@
       {/each}
     </dl>
     <h3>{t('admin.health.by_area')}</h3>
-    <DataTable columns={areaCols} rows={report.figures.by_area} rowKey={(a) => a.area_id} defaultSort={{ key: 'devices', dir: 'desc' }} caption={t('admin.health.by_area')} />
+    <DevicesByRoom {devices} {areas} {floors} {pluginName} onchanged={reloadDevices} />
     <h3>{t('admin.health.by_plugin')}</h3>
     <DataTable columns={pluginCountCols} rows={report.figures.by_plugin} rowKey={(a) => a.plugin_id} defaultSort={{ key: 'devices', dir: 'desc' }} caption={t('admin.health.by_plugin')} />
     <h3>{t('admin.health.daily')}</h3>

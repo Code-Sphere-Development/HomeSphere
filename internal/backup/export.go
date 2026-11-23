@@ -23,7 +23,7 @@ import (
 
 // Files are the files of an export, one per area, in import order.
 var Files = []string{
-	"settings.yaml", "roles.yaml", "areas.yaml", "devices.yaml", "groups.yaml",
+	"settings.yaml", "roles.yaml", "floors.yaml", "deleted_floors.yaml", "areas.yaml", "devices.yaml", "groups.yaml",
 	"users.yaml", "grants.yaml", "dashboards.yaml", "plugins.yaml",
 }
 
@@ -40,11 +40,25 @@ type Bundle map[string][]byte
 // trust hashes; secret plugin fields are null. State history and audit
 // log are not exported.
 
-// Area is an entry of areas.yaml.
+// Floor is an entry of floors.yaml.
+type Floor struct {
+	ID    string `yaml:"id"`
+	Name  string `yaml:"name"`
+	Level int    `yaml:"level"`
+	Icon  string `yaml:"icon"`
+}
+
+// Area is an entry of areas.yaml; FloorID is null without a floor (and in
+// exports of versions before floors). FloorManual: the floor (or none) is
+// the administrator's decision, which integrations do not override;
+// absent in exports of versions before it (then a floor counts as
+// decided).
 type Area struct {
-	ID       string `yaml:"id"`
-	Name     string `yaml:"name"`
-	Position int    `yaml:"position"`
+	ID          string  `yaml:"id"`
+	Name        string  `yaml:"name"`
+	Position    int     `yaml:"position"`
+	FloorID     *string `yaml:"floor_id"`
+	FloorManual *bool   `yaml:"floor_manual,omitempty"`
 }
 
 // Role is an entry of roles.yaml.
@@ -167,15 +181,20 @@ type Plugin struct {
 
 // config is a whole exported configuration.
 type config struct {
-	Settings   map[string]any
-	Roles      []Role
-	Areas      []Area
-	Devices    []Device
-	Groups     []Device
-	Users      []User
-	Grants     []Grant
-	Dashboards []Dashboard
-	Plugins    []Plugin
+	Settings map[string]any
+	Roles    []Role
+	Floors   []Floor
+	// DeletedFloors (deleted_floors.yaml) are the names of floors the
+	// administrator deleted: a floor suggestion of an integration does not
+	// create them again.
+	DeletedFloors []string
+	Areas         []Area
+	Devices       []Device
+	Groups        []Device
+	Users         []User
+	Grants        []Grant
+	Dashboards    []Dashboard
+	Plugins       []Plugin
 }
 
 // querier is *store.DB or *sql.Tx.
@@ -201,7 +220,8 @@ func (s *Service) Export(ctx context.Context) (Bundle, error) {
 func (c *config) bundle() (Bundle, error) {
 	b := Bundle{}
 	for name, v := range map[string]any{
-		"settings.yaml": c.Settings, "roles.yaml": c.Roles, "areas.yaml": c.Areas, "devices.yaml": c.Devices,
+		"settings.yaml": c.Settings, "roles.yaml": c.Roles, "floors.yaml": c.Floors, "deleted_floors.yaml": c.DeletedFloors,
+		"areas.yaml": c.Areas, "devices.yaml": c.Devices,
 		"groups.yaml": c.Groups, "users.yaml": c.Users, "grants.yaml": c.Grants, "dashboards.yaml": c.Dashboards,
 		"plugins.yaml": c.Plugins,
 	} {
@@ -266,7 +286,7 @@ func load(ctx context.Context, q querier, st *settings.Service, pc PluginConfigs
 		fn   func(context.Context, querier, *config) error
 	}{
 		{"settings", func(ctx context.Context, q querier, c *config) error { return loadSettings(ctx, q, st, c) }},
-		{"roles", loadRoles}, {"areas", loadAreas}, {"devices", loadDevices}, {"users", loadUsers},
+		{"roles", loadRoles}, {"floors", loadFloors}, {"deleted floors", loadDeletedFloors}, {"areas", loadAreas}, {"devices", loadDevices}, {"users", loadUsers},
 		{"grants", loadGrants}, {"dashboards", loadDashboards},
 		{"plugins", func(ctx context.Context, q querier, c *config) error { return loadPlugins(ctx, q, pc, c) }},
 	}
@@ -316,16 +336,46 @@ func loadRoles(ctx context.Context, q querier, c *config) error {
 	}, `SELECT id, name, require_2fa FROM roles ORDER BY id`)
 }
 
+func loadFloors(ctx context.Context, q querier, c *config) error {
+	c.Floors = []Floor{}
+	return scanAll(ctx, q, func(r *sql.Rows) error {
+		var x Floor
+		if err := r.Scan(&x.ID, &x.Name, &x.Level, &x.Icon); err != nil {
+			return err
+		}
+		c.Floors = append(c.Floors, x)
+		return nil
+	}, `SELECT id, name, level, icon FROM floors ORDER BY id`)
+}
+
+func loadDeletedFloors(ctx context.Context, q querier, c *config) error {
+	c.DeletedFloors = []string{}
+	return scanAll(ctx, q, func(r *sql.Rows) error {
+		var name string
+		if err := r.Scan(&name); err != nil {
+			return err
+		}
+		c.DeletedFloors = append(c.DeletedFloors, name)
+		return nil
+	}, `SELECT name FROM deleted_floor_names ORDER BY name`)
+}
+
 func loadAreas(ctx context.Context, q querier, c *config) error {
 	c.Areas = []Area{}
 	return scanAll(ctx, q, func(r *sql.Rows) error {
 		var x Area
-		if err := r.Scan(&x.ID, &x.Name, &x.Position); err != nil {
+		var floor sql.NullString
+		var manual bool
+		if err := r.Scan(&x.ID, &x.Name, &x.Position, &floor, &manual); err != nil {
 			return err
 		}
+		if floor.Valid {
+			x.FloorID = &floor.String
+		}
+		x.FloorManual = &manual
 		c.Areas = append(c.Areas, x)
 		return nil
-	}, `SELECT id, name, position FROM areas ORDER BY id`)
+	}, `SELECT id, name, position, floor_id, floor_manual FROM areas ORDER BY id`)
 }
 
 func loadDevices(ctx context.Context, q querier, c *config) error {

@@ -5,7 +5,8 @@ import { assetScript } from '$lib/plugins';
 import { ELEMENT_RE } from './adapter';
 import type { Locale, Size, WidgetProps, WidgetSpec } from './contract';
 import CustomWidget from './CustomWidget.svelte';
-import { registry, specFromJSON, type Registry } from './registry';
+import { SCRIPT_RE } from '$lib/sandbox/protocol';
+import { registry, specFromJSON, type Registry, type SandboxedWidget } from './registry';
 
 /**
  * Foreign widgets (plugin widgets p-<plugin>-<type>, widget packages
@@ -14,9 +15,11 @@ import { registry, specFromJSON, type Registry } from './registry';
  * custom element within 10 s. Only then is the type registered, rendered by
  * CustomWidget (adapter.ts) with the same contract as built-in widgets.
  *
- * Foreign widget code runs in the app's origin with the signed-in user's
- * rights (until the sandbox of Teilprojekt 6); the core only installs what
- * an administrator uploaded or a plugin brings.
+ * Sandboxed widgets (every widget package, the widgets of market plugins;
+ * spec 10.1) are not imported here: they are registered at once and run in
+ * the sandbox frame (SandboxFrame), which loads their script itself. The
+ * other foreign widgets (bundled and hand-placed plugins) run in the app's
+ * origin with the signed-in user's rights.
  */
 
 /** One entry of GET /widgets (foreignWidgetView of internal/api/widget_handlers.go). */
@@ -33,6 +36,8 @@ export interface ForeignWidgetJSON {
   binding: string;
   display_types?: string[];
   config_schema?: object;
+  /** The widget runs in the sandbox frame. */
+  sandboxed?: boolean;
 }
 
 /** The script must define its element by then (as plugin pages). */
@@ -47,15 +52,28 @@ export const DEFINE_TIMEOUT = 10_000;
 export function widgetScript(w: ForeignWidgetJSON): string | null {
   if (!w || typeof w.origin !== 'string' || typeof w.type !== 'string' || typeof w.element !== 'string') return null;
   if (!ELEMENT_RE.test(w.element) || !/^[a-z][a-z0-9_-]*$/.test(w.origin)) return null;
-  let prefix: string;
-  if (w.source === 'plugin' && w.type.startsWith(`p-${w.origin}-`)) {
-    prefix = `${API_BASE}/plugins/${w.origin}/assets/`;
-  } else if (w.source === 'package' && w.type === `x-${w.origin}`) {
-    prefix = `${API_BASE}/widgets/${w.origin}/assets/`;
-  } else {
-    return null;
-  }
-  return assetScript(w.script_url, prefix);
+  const prefix = assetsPrefix(w);
+  return prefix === null ? null : assetScript(w.script_url, prefix);
+}
+
+/** The assets path of a foreign widget's plugin or package; null for a type not of its origin. */
+function assetsPrefix(w: ForeignWidgetJSON): string | null {
+  if (w.source === 'plugin' && w.type.startsWith(`p-${w.origin}-`)) return `${API_BASE}/plugins/${w.origin}/assets/`;
+  if (w.source === 'package' && w.type === `x-${w.origin}`) return `${API_BASE}/widgets/${w.origin}/assets/`;
+  return null;
+}
+
+/**
+ * Where a sandboxed widget comes from (as widgetScript checks it): its
+ * origin and its script relative to the origin's assets; null if refused.
+ */
+export function sandboxedWidget(w: ForeignWidgetJSON): SandboxedWidget | null {
+  const url = widgetScript(w);
+  const prefix = url === null ? null : assetsPrefix(w);
+  if (url === null || prefix === null) return null;
+  const script = url.slice(prefix.length);
+  if (!SCRIPT_RE.test(script)) return null;
+  return { origin: `${w.source}:${w.origin}`, script, widgetType: w.type };
 }
 
 /** The WidgetSpec of a listed foreign widget. */
@@ -84,9 +102,18 @@ const browserEnv: LoaderEnv = {
 /**
  * Loads one foreign widget and registers it. Rejects for a refused script
  * URL (nothing is imported), a failing script or an element not defined in
- * time. A type already registered is left alone.
+ * time. A type already registered is left alone. A sandboxed widget is
+ * registered without importing anything.
  */
 export async function loadForeignWidget(w: ForeignWidgetJSON, r: Registry = registry, env: LoaderEnv = browserEnv): Promise<void> {
+  if (w?.sandboxed) {
+    const sandbox = sandboxedWidget(w);
+    if (sandbox === null) throw new Error('widget_refused');
+    if (r.getWidget(w.type)) return;
+    // Nothing runs in the app's origin: the frame loads and checks the element.
+    r.registerForeign(foreignSpec(w), w.element, CustomWidget as unknown as Component<WidgetProps>, sandbox);
+    return;
+  }
   const url = widgetScript(w);
   if (url === null) throw new Error('widget_refused');
   if (r.getWidget(w.type)) return;

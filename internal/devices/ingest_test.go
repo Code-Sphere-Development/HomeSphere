@@ -230,8 +230,8 @@ func TestSuggestedAreaOnlyOnCreate(t *testing.T) {
 	// Unknown suggested area on create: new area at the end.
 	f.upsert(t, "hass", PluginDevice{ExternalID: "g", Name: "G", SuggestedArea: " Garage ", Capabilities: []PluginCapability{sw("g.1")}})
 	g, _ := f.reg.GetDevice(ctx, f.deviceOf(t, "hass", "g"))
-	areas, _ := f.reg.ListAreas(ctx)
-	if len(areas) != 3 || areas[2].Name != "Garage" || areas[2].ID != g.AreaID || areas[2].Position != 2 || !g.AreaFromImport {
+	areas, _ := f.reg.ListAreas(ctx) // by name: Garage, Küche, Wohnzimmer
+	if len(areas) != 3 || areas[0].Name != "Garage" || areas[0].ID != g.AreaID || areas[0].Position != 2 || !g.AreaFromImport {
 		t.Fatalf("areas %+v device %+v", areas, g.Device)
 	}
 }

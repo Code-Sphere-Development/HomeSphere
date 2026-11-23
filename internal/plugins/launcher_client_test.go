@@ -3,6 +3,7 @@ package plugins
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -207,5 +208,78 @@ func TestHostIsolationEnabled(t *testing.T) {
 	c, _ := newFakeLauncher(t, "/data")
 	if !NewHost(HostConfig{}, nil, nil, nil, c).IsolationEnabled() {
 		t.Fatal("LauncherClient not reported as isolating")
+	}
+}
+
+func operateAsync(f func(context.Context, string) error, ctx context.Context, id string) chan error {
+	ch := make(chan error, 1)
+	go func() { ch <- f(ctx, id) }()
+	return ch
+}
+
+// TestLauncherClientInstallWaitsForDone: the market operations send only
+// op and plugin ID and wait for the launcher's answer to that op; events
+// of a running plugin do not end the wait, and only one operation per
+// plugin can be outstanding.
+func TestLauncherClientInstallWaitsForDone(t *testing.T) {
+	c, f := newFakeLauncher(t, "/data")
+	res := operateAsync(c.Install, context.Background(), "demo")
+	f.expect(t, `{"op":"install","plugin_id":"demo"}`)
+	if err := c.Rollback(context.Background(), "demo"); err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Fatalf("concurrent Rollback = %v, want refusal", err)
+	}
+	// A start error (no op) and the answer to another op are not the answer.
+	f.reply(t, `{"event":"error","plugin_id":"demo","message":"start failed"}`)
+	f.reply(t, `{"event":"done","op":"purge","plugin_id":"demo"}`)
+	select {
+	case err := <-res:
+		t.Fatalf("Install returned %v before its answer", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	f.reply(t, `{"event":"done","op":"install","plugin_id":"demo"}`)
+	if err := recvErr(t, res); err != nil {
+		t.Fatalf("Install = %v", err)
+	}
+
+	for _, tc := range []struct {
+		op string
+		fn func(context.Context, string) error
+	}{{"rollback", c.Rollback}, {"uninstall", c.Uninstall}, {"purge", c.Purge}} {
+		res := operateAsync(tc.fn, context.Background(), "demo")
+		f.expect(t, fmt.Sprintf(`{"op":%q,"plugin_id":"demo"}`, tc.op))
+		f.reply(t, `{"event":"error","op":%q,"plugin_id":"demo","message":"plugin demo is running"}`, tc.op)
+		if err := recvErr(t, res); err == nil || !strings.Contains(err.Error(), "is running") {
+			t.Fatalf("%s = %v, want the launcher's error", tc.op, err)
+		}
+	}
+
+	// A cancelled operation stays outstanding until the launcher answers.
+	ctx, cancel := context.WithCancel(context.Background())
+	res = operateAsync(c.Install, ctx, "demo")
+	f.expect(t, `{"op":"install","plugin_id":"demo"}`)
+	cancel()
+	if err := recvErr(t, res); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled Install = %v", err)
+	}
+	if err := c.Uninstall(context.Background(), "demo"); err == nil {
+		t.Fatal("Uninstall accepted while the install is unanswered")
+	}
+	f.reply(t, `{"event":"done","op":"install","plugin_id":"demo"}`)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		c.mu.Lock()
+		n := len(c.ops)
+		c.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("late answer not taken")
+		}
+	}
+	res = operateAsync(c.Uninstall, context.Background(), "demo")
+	f.expect(t, `{"op":"uninstall","plugin_id":"demo"}`)
+	f.conn.Close()
+	if err := recvErr(t, res); !errors.Is(err, ErrLauncherGone) {
+		t.Fatalf("Uninstall after the launcher went away = %v", err)
 	}
 }

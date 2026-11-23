@@ -236,3 +236,43 @@ test('host.locale follows the language', () => {
   locale.set('en');
   expect(host.locale).toBe('en');
 });
+
+test('loader picks SandboxFrame for sandboxed widgets', async () => {
+  const api = await import('$lib/api');
+  const request = vi.spyOn(api, 'request').mockResolvedValue({
+    token: 'tok',
+    base_url: '/sandbox/tok/',
+    expires_at: new Date(Date.now() + 3_600_000).toISOString()
+  });
+  const r = createRegistry();
+  const e = env();
+  const w = pkg({ type: 'x-boxed', origin: 'boxed', script_url: '/api/v1/widgets/boxed/assets/ui/w.js', element: 'x-boxed-widget', sandboxed: true });
+  await loadForeignWidget(w, r, e);
+  // Nothing of it runs in the app's origin: registered without importing.
+  expect(e.importScript).not.toHaveBeenCalled();
+  const entry = r.getWidget('x-boxed');
+  expect(entry?.sandbox).toEqual({ origin: 'package:boxed', script: 'ui/w.js', widgetType: 'x-boxed' });
+  // Refused script URLs stay refused when sandboxed.
+  await expect(loadForeignWidget({ ...w, type: 'x-evil', origin: 'evil', script_url: 'https://evil.example/w.js' }, r, e)).rejects.toThrow('widget_refused');
+
+  // The widget renders as a sandbox frame (detached: the test DOM loads no frame page).
+  const c = cap('c1');
+  const target = document.createElement('div');
+  render(CustomWidget, {
+    target,
+    props: {
+      element: entry!.element!,
+      sandbox: entry!.sandbox,
+      config: {},
+      bound: [{ cap: c, device: dev(c) }],
+      size: { w: 2, h: 1 },
+      formFactor: 'desktop',
+      readOnly: false,
+      host: createHost([{ cap: c, device: dev(c) }], { states: writable(new Map()), state: () => c.state, run: async () => 'sent', openDetails: () => {} })
+    }
+  });
+  await waitFor(() => expect(target.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts'));
+  expect(target.querySelector('x-boxed-widget')).toBeNull();
+  expect(request).toHaveBeenCalledWith('POST', '/sandbox/tokens', { kind: 'widget', origin: 'package:boxed', widget_type: 'x-boxed', capability_ids: ['c1'] });
+  request.mockRestore();
+});

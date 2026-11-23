@@ -3,7 +3,7 @@
   import type { Device } from '$lib/devices';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
-  import { columns, compact, place, reflow, type LayoutV2, type WidgetV2 } from '$lib/layout';
+  import { columns, compact, place, reflow, sectionCols, sectionRows, type LayoutV2, type WidgetV2 } from '$lib/layout';
   import { createCapabilityWatcher } from '$lib/live';
   import '$lib/widgets/builtin';
   import type { BoundCapability } from '$lib/widgets/contract';
@@ -15,7 +15,8 @@
 
   /**
    * Renders a v2 layout as the tile grid of the form factor (4/8/12
-   * columns). An inherited layout is reflowed from the grid it was made
+   * columns). Sections flow left to right by their width and wrap into
+   * rows (top-aligned, each as high as its content). An inherited layout is reflowed from the grid it was made
    * for; in view mode the layout is compacted, so tiles the viewer may not
    * see leave no holes. Tiles are only rendered with what the viewer may see
    * (`devices`); live states are subscribed for exactly those capabilities.
@@ -68,7 +69,7 @@
       ...layout,
       sections: layout.sections.map((s) => ({
         ...s,
-        widgets: s.widgets.filter((w) => resolved.has(w.id)).map((w) => (from === cols ? { ...w, w: Math.min(w.w, cols) } : w))
+        widgets: s.widgets.filter((w) => resolved.has(w.id)).map((w) => (from === cols ? { ...w, w: Math.min(w.w, sectionCols(s, cols)) } : w))
       }))
     };
     l = from !== cols ? reflow(l, from, cols) : place(l, cols);
@@ -79,13 +80,18 @@
     return l;
   });
 
-  // fit: rows over all sections, so the row height can be (viewport - chrome) / rows.
+  // fit: tile rows over the rows of sections (sections side by side share
+  // a row; the tallest counts), so the row height can be (viewport - chrome) / rows.
+  const sectionRowList = $derived(sectionRows(shown.sections, cols));
   const rowCount = $derived(
-    shown.sections.reduce((n, s) => n + s.widgets.reduce((m, w) => Math.max(m, (w.y ?? 0) + w.h), 0), 0)
+    sectionRowList.reduce(
+      (n, row) => n + Math.max(0, ...row.map((s) => s.widgets.reduce((m, w) => Math.max(m, (w.y ?? 0) + w.h), 0))),
+      0
+    )
   );
   const fitRow = $derived.by(() => {
     if (!fit || rowCount === 0) return undefined;
-    const sections = shown.sections.length;
+    const sections = sectionRowList.length;
     // 2rem page padding, ~3rem per section for heading and spacing, the gaps between rows.
     return `max(2.5rem, calc((100dvh - 2rem - ${sections} * 3rem - ${rowCount - sections} * var(--tile-gap)) / ${rowCount}))`;
   });
@@ -139,13 +145,13 @@
 {#if shown.sections.length === 0}
   <p class="meta">{t('dashboard.empty')}</p>
 {/if}
-<div style:--tile-row={fitRow}>
+<div class="sections" style:--tile-row={fitRow} style:--dash-cols={cols}>
 {#each shown.sections as section (section.id)}
   {@const title = section.title || (section.area_id === '' && shown.sections.length > 1 ? t('dashboard.no_area') : '')}
   <Section
     id={section.id}
     {title}
-    {cols}
+    cols={sectionCols(section, cols)}
     collapsible={section.collapsible}
     collapsed={section.collapsible && !!title && collapsed.includes(section.id)}
     ontoggle={() => toggle(section.id)}
@@ -174,3 +180,14 @@
     onclose={() => (details = null)}
   />
 {/if}
+
+<style>
+  /* Sections on the dashboard's columns: side by side by their width, wrapping into rows. */
+  .sections {
+    display: grid;
+    grid-template-columns: repeat(var(--dash-cols), minmax(0, 1fr));
+    column-gap: var(--tile-gap);
+    row-gap: var(--space-4);
+    align-items: start;
+  }
+</style>

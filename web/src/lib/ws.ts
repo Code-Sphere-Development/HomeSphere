@@ -48,6 +48,7 @@ export function createWsClient(opts: WsOptions = {}) {
   const reconnectListeners = new Set<() => void>();
   const notificationListeners = new Set<(m: NotificationMessage) => void>();
   const appsListeners = new Set<() => void>();
+  const marketListeners = new Set<() => void>();
   // Subscriptions are counted: two views showing the same capability
   // (e.g. while one page replaces another) unsubscribe independently.
   const wanted = new Map<string, number>();
@@ -81,6 +82,9 @@ export function createWsClient(opts: WsOptions = {}) {
     } else if (m.type === 'apps_changed') {
       // An app was added, changed, removed or its access changed.
       appsListeners.forEach((cb) => cb());
+    } else if (m.type === 'market_changed') {
+      // A source, the catalog or an installed package changed.
+      marketListeners.forEach((cb) => cb());
     } else if (m.type === 'notification') {
       const n = m as unknown as NotificationMessage;
       notificationListeners.forEach((cb) => cb(n));
@@ -173,6 +177,10 @@ export function createWsClient(opts: WsOptions = {}) {
     onAppsChanged(cb: () => void): () => void {
       appsListeners.add(cb);
       return () => appsListeners.delete(cb);
+    },
+    onMarketChanged(cb: () => void): () => void {
+      marketListeners.add(cb);
+      return () => marketListeners.delete(cb);
     }
   };
 }
@@ -189,3 +197,4 @@ export const onDeviceChanged = client.onDeviceChanged;
 export const onNotification = client.onNotification;
 export const onReconnected = client.onReconnected;
 export const onAppsChanged = client.onAppsChanged;
+export const onMarketChanged = client.onMarketChanged;

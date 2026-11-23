@@ -28,9 +28,14 @@ import (
 
 // HostConfig configures a Host.
 type HostConfig struct {
-	// PluginDirs are searched for plugins: every subdirectory holding a
-	// plugin.yaml is one plugin. The first directory wins for duplicate IDs.
-	PluginDirs []string
+	// BundledDirs, ManualDirs and MarketDir are searched for plugins, in
+	// this order: every subdirectory holding a plugin.yaml is one plugin,
+	// and the first directory wins for duplicate IDs. The directory decides
+	// a plugin's Origin. In MarketDir only a subdirectory named like the
+	// plugin's ID counts (not <id>.prev, <id>.new), as for the launcher.
+	BundledDirs []string
+	ManualDirs  []string
+	MarketDir   string // "": none
 	// RunDir holds the sockets (<RunDir>/<id>.sock), usually <data>/run/plugins.
 	RunDir string
 	// DataDir holds the plugins' private data directories (<DataDir>/<id>).
@@ -59,6 +64,7 @@ type PluginStatus struct {
 	Name        LocalizedText
 	Version     string
 	Builtin     bool
+	Origin      Origin
 	Enabled     bool
 	Status      string
 	LastError   string
@@ -75,17 +81,23 @@ type StatusEvent struct {
 // plugin is the host's state of one discovered plugin. All fields but man
 // are guarded by Host.mu.
 type plugin struct {
-	man Manifest
+	man    Manifest
+	origin Origin
 
 	enabled   bool
 	status    string
 	lastError string
 	updatedAt time.Time
 	restarts  restartLog
+	crashes   crashLog
 	sup       *supervisor
-	sess      *session
-	topics    []string // MQTT topic prefixes of the current session's account
-	// conflict: why the plugin must not run (set by Start, then constant).
+	// stopping is the done channel of a supervisor Stopped cancelled,
+	// until someone saw it closed; nil if there is none.
+	stopping <-chan struct{}
+	sess     *session
+	topics   []string // MQTT topic prefixes of the current session's account
+	// conflict: why the plugin must not run (set by Start and Rescan, also
+	// by a Rescan of another plugin; written only under Host.ctlMu).
 	conflict error
 	readyCh  chan struct{} // signalled when a session reports Ready
 	endedCh  chan struct{} // signalled when the current session ended
@@ -172,18 +184,19 @@ func (h *Host) Start(ctx context.Context) error {
 	if h.ctx != nil {
 		return errors.New("plugins: host already started")
 	}
-	mans := Discover(h.cfg.PluginDirs)
+	discovered := h.discover()
 	type found struct {
 		m       Manifest
+		origin  Origin
 		enabled bool
 	}
 	var all []found
-	for _, m := range mans {
-		enabled, err := h.ensureRow(ctx, m)
+	for _, d := range discovered {
+		enabled, err := h.ensureRow(ctx, d.Manifest)
 		if err != nil {
-			return fmt.Errorf("plugins: register %s: %w", m.ID, err)
+			return fmt.Errorf("plugins: register %s: %w", d.Manifest.ID, err)
 		}
-		all = append(all, found{m, enabled})
+		all = append(all, found{d.Manifest, d.Origin, enabled})
 	}
 	// Availability stored by an earlier run says nothing about now: every
 	// plugin's capabilities are unknown until the plugin reports them,
@@ -200,29 +213,253 @@ func (h *Host) Start(ctx context.Context) error {
 			return fmt.Errorf("plugins: reset availability of %s: %w", id, err)
 		}
 	}
-	conflicts := topicConflicts(mans)
+	conflicts := topicConflicts(discovered)
 	hctx, cancel := context.WithCancel(ctx)
 	h.mu.Lock()
 	h.ctx, h.cancel = hctx, cancel
 	for _, f := range all {
-		p := &plugin{man: f.m, enabled: f.enabled, conflict: conflicts[f.m.ID],
-			readyCh: make(chan struct{}, 1), endedCh: make(chan struct{}, 1)}
-		h.plugins[f.m.ID] = p
+		h.plugins[f.m.ID] = newPlugin(f.m, f.origin, f.enabled, conflicts[f.m.ID])
 	}
 	h.invalidateWidgetsLocked()
 	h.mu.Unlock()
 	for _, f := range all {
-		p := h.plugin(f.m.ID)
-		if p.conflict != nil {
-			slog.Error("plugins: not starting plugin", "plugin", p.man.ID, "err", p.conflict)
-			h.fail(p, StatusFailed, p.conflict)
-		} else if f.enabled {
-			h.startSupervisor(p)
-		} else {
-			h.setStatus(p, StatusDisabled)
+		h.run(h.plugin(f.m.ID))
+	}
+	return nil
+}
+
+func newPlugin(m Manifest, origin Origin, enabled bool, conflict error) *plugin {
+	return &plugin{man: m, origin: origin, enabled: enabled, conflict: conflict,
+		readyCh: make(chan struct{}, 1), endedCh: make(chan struct{}, 1)}
+}
+
+// run starts a newly registered plugin's supervisor if it is enabled, or
+// records why it does not run.
+func (h *Host) run(p *plugin) {
+	h.mu.Lock()
+	enabled := p.enabled
+	h.mu.Unlock()
+	switch {
+	case p.conflict != nil:
+		slog.Error("plugins: not starting plugin", "plugin", p.man.ID, "err", p.conflict)
+		h.fail(p, StatusFailed, p.conflict)
+	case enabled:
+		h.startSupervisor(p)
+	default:
+		h.setStatus(p, StatusDisabled)
+	}
+}
+
+// discover loads the manifests of the configured plugin directories.
+func (h *Host) discover() []Discovered {
+	return DiscoverOrigins(h.cfg.BundledDirs, h.cfg.ManualDirs, h.cfg.MarketDir)
+}
+
+// Rescan reads the manifest of plugin id again from the plugin
+// directories (bundled, manual, market, the first wins) and adds, replaces
+// or removes the plugin without touching other plugins. A running plugin
+// is stopped first; the stored configuration and enabled flag are kept,
+// and the plugin is started again if it is enabled. A removed plugin's
+// capabilities become unavailable (as on Disable); its devices and its
+// database row stay.
+func (h *Host) Rescan(ctx context.Context, id string) error {
+	h.ctlMu.Lock()
+	defer h.ctlMu.Unlock()
+	h.mu.Lock()
+	started := h.ctx != nil
+	h.mu.Unlock()
+	if !started {
+		return errors.New("plugins: host not started")
+	}
+	var found *Discovered
+	for _, d := range h.discover() {
+		if d.Manifest.ID == id {
+			found = &d
+			break
+		}
+	}
+	old := h.plugin(id)
+	if old != nil {
+		h.stopSupervisor(old)
+	}
+	if found == nil {
+		if old == nil {
+			return nil
+		}
+		h.mu.Lock()
+		delete(h.plugins, id)
+		h.invalidateWidgetsLocked()
+		h.mu.Unlock()
+		h.markUnavailable(old)
+		slog.Info("plugins: plugin removed", "plugin", id)
+		h.recheckConflicts(id)
+		return nil
+	}
+	enabled, err := h.ensureRow(ctx, found.Manifest)
+	if err != nil {
+		if old != nil { // keep it as it was, not running
+			h.setStatus(old, StatusStopped)
+		}
+		return fmt.Errorf("plugins: register %s: %w", id, err)
+	}
+	h.mu.Lock()
+	p := newPlugin(found.Manifest, found.Origin, enabled, nil)
+	h.plugins[id] = p
+	p.conflict = topicConflicts(h.discoveredLocked())[id]
+	h.invalidateWidgetsLocked()
+	h.mu.Unlock()
+	if old != nil {
+		h.markUnavailable(old) // until the new version reports
+	}
+	slog.Info("plugins: plugin rescanned", "plugin", id, "version", found.Manifest.Version, "origin", found.Origin)
+	h.recheckConflicts(id) // before p runs: a plugin p now outranks stops first
+	h.run(p)
+	return nil
+}
+
+// discoveredLocked returns the manifests and origins of all known plugins
+// (h.mu held).
+func (h *Host) discoveredLocked() []Discovered {
+	out := make([]Discovered, 0, len(h.plugins))
+	for _, q := range h.plugins {
+		out = append(out, Discovered{Manifest: q.man, Origin: q.origin})
+	}
+	return out
+}
+
+// recheckConflicts recomputes the topic conflicts of the plugins other
+// than skip after skip was added, replaced or removed (caller holds
+// ctlMu): a plugin that conflicts now is stopped and failed, one whose
+// conflict is gone runs again if it is enabled.
+func (h *Host) recheckConflicts(skip string) {
+	type change struct {
+		p   *plugin
+		err error
+	}
+	var changes []change
+	h.mu.Lock()
+	conflicts := topicConflicts(h.discoveredLocked())
+	for id, q := range h.plugins {
+		if c := conflicts[id]; id != skip && (c == nil) != (q.conflict == nil) {
+			changes = append(changes, change{q, c})
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range changes {
+		h.mu.Lock()
+		c.p.conflict = c.err // set first: no supervisor starts it again
+		h.mu.Unlock()
+		if c.err == nil {
+			slog.Info("plugins: topic conflict resolved", "plugin", c.p.man.ID)
+			h.run(c.p)
+			continue
+		}
+		h.stopSupervisor(c.p)
+		h.markUnavailable(c.p)
+		h.run(c.p) // records the conflict
+	}
+}
+
+// TopicConflict reports why market plugin m must not be installed because
+// its mqtt_topics overlap those of another known plugin (nil if they do
+// not): a market plugin never runs beside an overlapping plugin.
+func (h *Host) TopicConflict(m Manifest) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, q := range h.plugins {
+		if id == m.ID {
+			continue
+		}
+		for _, ta := range m.MQTTTopics {
+			for _, tb := range q.man.MQTTTopics {
+				if topicsOverlap(ta, tb) {
+					return fmt.Errorf("mqtt_topics %q overlaps %q of plugin %q", ta, tb, id)
+				}
+			}
 		}
 	}
 	return nil
+}
+
+// Stopped stops plugin id if it runs and waits until its process exited
+// or ctx ended. Unlike Disable it keeps the enabled flag: the plugin runs
+// again after Rescan (or Enable). An unknown plugin is not running (nil).
+func (h *Host) Stopped(ctx context.Context, id string) error {
+	h.ctlMu.Lock()
+	defer h.ctlMu.Unlock()
+	p := h.plugin(id)
+	if p == nil {
+		return nil
+	}
+	h.mu.Lock()
+	if s := p.sup; s != nil {
+		p.sup = nil
+		p.stopping = s.done // the next start or stop waits for it, should ctx end first
+		s.cancel()
+	}
+	done := p.stopping
+	h.mu.Unlock()
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		h.mu.Lock()
+		if p.stopping == done {
+			p.stopping = nil
+		}
+		h.mu.Unlock()
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// waitStopping waits until a supervisor of p that Stopped left exiting
+// has ended (bounded by shutdownGrace), so that no second one serves the
+// plugin's socket meanwhile.
+func (h *Host) waitStopping(p *plugin) {
+	h.mu.Lock()
+	ch := p.stopping
+	h.mu.Unlock()
+	if ch == nil {
+		return
+	}
+	<-ch
+	h.mu.Lock()
+	if p.stopping == ch {
+		p.stopping = nil
+	}
+	h.mu.Unlock()
+}
+
+// Origin returns where plugin id was found; false if it is not known.
+func (h *Host) Origin(id string) (Origin, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p := h.plugins[id]
+	if p == nil {
+		return "", false
+	}
+	return p.origin, true
+}
+
+// HasBundled reports whether plugin id is a bundled plugin.
+func (h *Host) HasBundled(id string) bool {
+	o, ok := h.Origin(id)
+	return ok && o == OriginBundled
+}
+
+// RecentCrashes returns how often plugin id failed (its process exited,
+// lost its session or did not get ready) within window before now.
+func (h *Host) RecentCrashes(id string, window time.Duration) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p := h.plugins[id]
+	if p == nil {
+		return 0
+	}
+	return p.crashes.since(h.now().Add(-window))
 }
 
 // Stop stops all plugins and waits until their processes ended.
@@ -248,36 +485,84 @@ func (h *Host) IsolationEnabled() bool {
 // directory wins for duplicate IDs, and invalid manifests are logged and
 // skipped.
 func Discover(pluginDirs []string) []Manifest {
+	found := DiscoverOrigins(pluginDirs, nil, "")
+	out := make([]Manifest, len(found))
+	for i, d := range found {
+		out[i] = d.Manifest
+	}
+	return out
+}
+
+// Discovered is a manifest found by DiscoverOrigins and its origin.
+type Discovered struct {
+	Manifest Manifest
+	Origin   Origin
+}
+
+// DiscoverOrigins is Discover over the bundled, the manual and the market
+// plugin directories, in this order, sorted by ID. In the market
+// directory ("": none; missing is not logged, it is created on the first
+// installation) only a subdirectory named like its manifest's ID counts,
+// and builtin manifests are skipped: builtin is reserved for bundled and
+// hand-placed plugins.
+func DiscoverOrigins(bundled, manual []string, market string) []Discovered {
 	seen := map[string]bool{}
-	var out []Manifest
-	for _, root := range pluginDirs {
-		entries, err := os.ReadDir(root)
-		if err != nil {
-			slog.Warn("plugins: cannot read plugin directory", "dir", root, "err", err)
-			continue
-		}
-		for _, e := range entries {
-			dir := filepath.Join(root, e.Name())
-			if !e.IsDir() {
-				continue
-			}
-			if _, err := os.Stat(filepath.Join(dir, ManifestFile)); err != nil {
-				continue
-			}
-			m, err := LoadManifest(dir)
-			if err != nil {
-				slog.Error("plugins: skipping plugin", "dir", dir, "err", err)
-				continue
-			}
-			if seen[m.ID] {
-				slog.Error("plugins: duplicate plugin id, skipping", "id", m.ID, "dir", dir)
-				continue
-			}
-			seen[m.ID] = true
-			out = append(out, m)
+	var out []Discovered
+	for _, root := range bundled {
+		out = discoverDir(out, seen, root, OriginBundled)
+	}
+	for _, root := range manual {
+		out = discoverDir(out, seen, root, OriginManual)
+	}
+	if market != "" {
+		if _, err := os.Stat(market); err == nil {
+			out = discoverDir(out, seen, market, OriginMarket)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("plugins: cannot read plugin directory", "dir", market, "err", err)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool { return out[i].Manifest.ID < out[j].Manifest.ID })
+	return out
+}
+
+// discoverDir appends the plugins of directory root to out.
+func discoverDir(out []Discovered, seen map[string]bool, root string, origin Origin) []Discovered {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		slog.Warn("plugins: cannot read plugin directory", "dir", root, "err", err)
+		return out
+	}
+	for _, e := range entries {
+		dir := filepath.Join(root, e.Name())
+		if !e.IsDir() {
+			continue
+		}
+		if origin == OriginMarket && !pluginIDPattern.MatchString(e.Name()) {
+			continue // <id>.prev, <id>.new, <id>.swap: versions kept by the installer
+		}
+		if _, err := os.Stat(filepath.Join(dir, ManifestFile)); err != nil {
+			continue
+		}
+		m, err := LoadManifest(dir)
+		if err != nil {
+			slog.Error("plugins: skipping plugin", "dir", dir, "err", err)
+			continue
+		}
+		if origin == OriginMarket && m.ID != e.Name() {
+			slog.Error("plugins: market plugin directory does not match its id, skipping", "id", m.ID, "dir", dir)
+			continue
+		}
+		if origin == OriginMarket && m.Builtin {
+			slog.Error("plugins: market plugin must not be builtin, skipping", "id", m.ID, "dir", dir)
+			continue
+		}
+		if seen[m.ID] {
+			slog.Error("plugins: duplicate plugin id, skipping", "id", m.ID, "dir", dir)
+			continue
+		}
+		seen[m.ID] = true
+		out = append(out, Discovered{Manifest: m, Origin: origin})
+	}
 	return out
 }
 
@@ -288,6 +573,7 @@ func (h *Host) plugin(id string) *plugin {
 }
 
 func (h *Host) startSupervisor(p *plugin) {
+	h.waitStopping(p)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if p.sup != nil || p.conflict != nil || h.ctx == nil || h.ctx.Err() != nil {
@@ -310,6 +596,7 @@ func (h *Host) startSupervisor(p *plugin) {
 }
 
 func (h *Host) stopSupervisor(p *plugin) {
+	h.waitStopping(p)
 	h.mu.Lock()
 	s := p.sup
 	p.sup = nil
@@ -434,7 +721,7 @@ func (h *Host) List(ctx context.Context) []PluginStatus {
 	out := make([]PluginStatus, 0, len(h.plugins))
 	for _, p := range h.plugins {
 		out = append(out, PluginStatus{ID: p.man.ID, Name: p.man.Name, Version: p.man.Version, Builtin: p.man.Builtin,
-			Enabled: p.enabled, Status: p.status, LastError: p.lastError, Restarts24h: p.restarts.count(now),
+			Origin: p.origin, Enabled: p.enabled, Status: p.status, LastError: p.lastError, Restarts24h: p.restarts.count(now),
 			UpdatedAt: p.updatedAt, Manifest: p.man})
 	}
 	h.mu.Unlock()

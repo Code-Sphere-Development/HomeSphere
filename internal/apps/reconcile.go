@@ -49,11 +49,17 @@ func (s *Store) Reconcile(ctx context.Context, installed []supervisor.Installed,
 			changed = true
 			continue
 		}
-		n := NewApp{Name: in.Name, Kind: KindInstalled, CatalogID: in.CatalogID, UpstreamURL: upstream, OpenMode: OpenFrame}
+		// A market app brings its name and icon in installed itself.
+		n := NewApp{Name: in.Name, Icon: in.Icon, Kind: KindInstalled, CatalogID: in.CatalogID, UpstreamURL: upstream, OpenMode: OpenFrame}
 		if e, ok := entries[in.CatalogID]; ok {
 			n.Name, n.Icon = e.Name, e.Icon
 		}
-		if n.Name == "" {
+		// Whatever the supervisor reports must not keep the record from
+		// being created.
+		if !validText(n.Icon, maxIconLen) {
+			n.Icon = ""
+		}
+		if n.Name == "" || !validText(n.Name, maxNameLen) {
 			n.Name = in.CatalogID
 		}
 		if _, err := s.Create(ctx, n); err != nil {

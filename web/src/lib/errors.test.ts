@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from 'vitest';
 import { ApiError } from './api';
-import { errorMessage } from './errors';
+import { credentialsErrorMessage, errorMessage } from './errors';
 import { setLocale, t } from './i18n';
 
 beforeEach(() => setLocale('de'));
@@ -20,4 +20,11 @@ test('messages follow the language', () => {
   setLocale('en');
   expect(errorMessage(new ApiError('rate_limited', 429))).toBe(t('errors.rate_limited'));
   expect(t('errors.rate_limited')).toMatch(/Too many/);
+});
+
+test('invalid input is generic; credential forms name username and password', () => {
+  const e = new ApiError('invalid_input', 400);
+  expect(errorMessage(e)).toBe('Die Eingabe ist ungültig.');
+  expect(credentialsErrorMessage(e)).toMatch(/Benutzername und Passwort/);
+  expect(credentialsErrorMessage(new ApiError('rate_limited', 429))).toBe(t('errors.rate_limited'));
 });

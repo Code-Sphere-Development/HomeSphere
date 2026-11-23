@@ -28,6 +28,7 @@ const serialByIDDir = "/dev/serial/by-id"
 // the launcher starts. Dir is the plugin directory, Executable the
 // manifest's executable (the script for runtime node).
 type ManifestInfo struct {
+	ID           string
 	Dir          string
 	ManifestName string
 	Executable   string

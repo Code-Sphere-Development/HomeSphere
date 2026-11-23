@@ -46,9 +46,12 @@ type PluginCapability struct {
 	Attributes            map[string]any
 }
 
-// PluginDevice is a device as a plugin reports it.
+// PluginDevice is a device as a plugin reports it. SuggestedFloor and
+// SuggestedFloorLevel describe the floor of SuggestedArea (empty: none).
 type PluginDevice struct {
 	ExternalID, Name, Manufacturer, Model, SuggestedArea string
+	SuggestedFloor                                       string
+	SuggestedFloorLevel                                  int
 	Identifiers                                          []Identifier
 	Capabilities                                         []PluginCapability
 }
@@ -234,6 +237,9 @@ func (r *Registry) publish(e *effects) {
 //     created with merge suggestions to each of them.
 //  4. Else a new device is created; SuggestedArea selects an area by name
 //     (case-insensitive) or creates one, only on creation (area_from_import).
+//     SuggestedFloor fills in the floor of the device's area on any report
+//     while the area is the suggested one and its floor is still open
+//     (suggestFloorTx).
 //  5. Weak identifiers (name, ip) matching a device of another plugin create
 //     an open merge suggestion unless the pair was rejected.
 //  6. Capabilities the plugin no longer reports are removed; a device left
@@ -253,6 +259,9 @@ func (r *Registry) UpsertFromPlugin(ctx context.Context, pluginID string, d Plug
 	err = r.db.Tx(ctx, func(tx *sql.Tx) error {
 		devID, ambiguous, err := r.placePluginDevice(ctx, tx, pluginID, d, idents, eff)
 		if err != nil {
+			return err
+		}
+		if err := suggestFloorTx(ctx, tx, devID, d, eff); err != nil {
 			return err
 		}
 		if err := replaceIdentifiers(ctx, tx, pluginID, d.ExternalID, idents); err != nil {

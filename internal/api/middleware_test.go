@@ -133,15 +133,32 @@ func TestSecurityHeaders(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, got, want)
 		}
 	}
-	// Plugin UI files are not core pages: no frame options.
-	req := httptest.NewRequest("GET", "/api/v1/plugins/sim/assets/ui/control.js", nil)
-	rec := httptest.NewRecorder()
-	securityHeaders(nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(rec, req)
-	if rec.Header().Get("X-Frame-Options") != "" || strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors") {
-		t.Fatalf("plugin asset headers %v", rec.Header())
+	// Plugin UI files are no pages, but a sandbox frame could navigate
+	// itself there: they must not be framed either (spec 10.2).
+	headersOf := func(path string) http.Header {
+		req := httptest.NewRequest("GET", path, nil)
+		rec := httptest.NewRecorder()
+		securityHeaders(nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(rec, req)
+		return rec.Header()
 	}
-	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+	h := headersOf("/api/v1/plugins/sim/assets/ui/control.js")
+	if h.Get("X-Frame-Options") != "DENY" || cspDirective(h.Get("Content-Security-Policy"), "frame-ancestors") != "frame-ancestors 'none'" {
+		t.Fatalf("plugin asset headers %v", h)
+	}
+	if h.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatal("nosniff missing on plugin asset")
+	}
+	// Under /sandbox/ (and only there, by both spellings of the path) the
+	// platform may frame the response.
+	h = headersOf("/sandbox/tok/frame.html")
+	if h.Get("X-Frame-Options") != "" || h.Get("Content-Security-Policy") != sandboxFallbackCSP ||
+		h.Get("Access-Control-Allow-Origin") != "null" || h.Get("Referrer-Policy") != "no-referrer" || h.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("sandbox headers %v", h)
+	}
+	for _, p := range []string{"/sandbox%2Ftok/frame.html", "/sandboxx/", "/x/sandbox/tok"} {
+		if h := headersOf(p); h.Get("X-Frame-Options") != "DENY" {
+			t.Fatalf("%s: headers %v", p, h)
+		}
 	}
 }
 

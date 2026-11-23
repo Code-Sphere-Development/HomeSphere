@@ -72,7 +72,7 @@
     "host_not_allowed": "Die Einrichtung ist nur über die IP-Adresse des Servers möglich (z. B. http://192.168.1.10:8080/), nicht über einen Namen.",
     "invite_invalid": "Diese Einladung ist ungültig, abgelaufen oder wurde bereits verwendet.",
     "conflict": "Das ist nicht möglich: Der Benutzername ist vergeben oder die Aktion wurde bereits ausgeführt.",
-    "invalid_input": "Die Eingabe ist ungültig. Bitte prüfe Benutzername und Passwort (Mindestlänge).",
+    "invalid_input": "Die Eingabe ist ungültig.",
     "forbidden": "Dafür fehlt die Berechtigung.",
     "totp_required": "Die Zwei-Faktor-Anmeldung ist noch offen.",
     "totp_enrollment_required": "Die Zwei-Faktor-Anmeldung muss zuerst eingerichtet werden.",
@@ -103,7 +103,30 @@
     "ha_already_imported": "Diese Home-Assistant-Automation wurde bereits übernommen.",
     "ha_unavailable": "Home Assistant ist über die Brücke gerade nicht erreichbar.",
     "push_limit": "Zu viele Push-Abonnements. Entferne ein altes Gerät.",
-    "telegram_token_invalid": "Telegram hat das Bot-Token abgelehnt. Eine Verknüpfung ist erst wieder möglich, wenn ein Administrator ein gültiges Token hinterlegt."
+    "telegram_token_invalid": "Telegram hat das Bot-Token abgelehnt. Eine Verknüpfung ist erst wieder möglich, wenn ein Administrator ein gültiges Token hinterlegt.",
+    "busy": "Es läuft schon eine Installation.",
+    "already_installed": "Das Paket ist schon installiert.",
+    "id_taken": "Die ID ist schon belegt (mitgeliefert oder von Hand hochgeladen).",
+    "wrong_source": "Das Paket stammt aus einer anderen Quelle; Updates kommen nur aus dieser.",
+    "incompatible": "Diese Version passt nicht zu dieser Plattform.",
+    "no_previous": "Es gibt keine vorherige Version.",
+    "up_to_date": "Das Paket ist aktuell.",
+    "source_check_failed": "Die Quelle konnte nicht geprüft werden.",
+    "source_error": "Der Abruf der Quelle ist fehlgeschlagen.",
+    "source_in_use": "Aus dieser Quelle sind noch Pakete installiert. Entferne sie zuerst.",
+    "official_source": "Die offizielle Quelle lässt sich nur deaktivieren; ihr Schlüssel ist fest eingebaut.",
+    "market_managed": "Dieses Paket stammt aus dem Marktplatz; entferne es dort.",
+    "artifact_invalid": "Das Paket ist ungültig (Größe, Prüfsumme oder Inhalt).",
+    "source_unreachable": "Die Quelle ist nicht erreichbar.",
+    "topic_conflict": "Die MQTT-Themen des Plugins überschneiden sich mit einem anderen Plugin.",
+    "shutting_down": "Die Plattform wird gerade beendet.",
+    "slot_missing": "Nicht alle nötigen Plätze sind zugeordnet.",
+    "slot_unknown": "Die Zuordnung passt nicht zur Vorlage.",
+    "invalid_template": "Die Vorlage ist ungültig.",
+    "invalid_credentials_input": "Die Eingabe ist ungültig. Bitte prüfe Benutzername und Passwort (Mindestlänge).",
+    "group_empty": "Eine Gruppe braucht mindestens ein Mitglied.",
+    "group_member_invalid": "Ein gewähltes Mitglied gibt es nicht (mehr) oder es lässt sich nicht gruppieren.",
+    "group_cycle": "Eine Gruppe darf sich nicht (auch nicht über andere Gruppen) selbst enthalten."
   },
   "state": {
     "unknown": "unbekannt",
@@ -222,6 +245,73 @@
       "on": "an",
       "off": "aus"
     }
+  },
+  "hub": {
+    "items": {
+      "profile": "Profil",
+      "navigation": "Navigation & Start",
+      "notify": "Mitteilungen",
+      "clients": "Endgeräte",
+      "security": "Sicherheit"
+    },
+    "desc": {
+      "profile": "Name, Sprache und Farbschema",
+      "navigation": "Dashboards in der Seitenleiste, Start-Dashboard",
+      "notify": "Ruhezeit, Push und Telegram",
+      "clients": "Angemeldete Geräte und Kiosk-Modus",
+      "security": "Passwort, PIN und Zwei-Faktor-Anmeldung",
+      "users": "Konten anlegen und Rollen zuordnen",
+      "roles": "Rollen und ihre Rechte",
+      "grants": "Wer welche Geräte und Dashboards nutzen darf",
+      "invites": "Einladungslinks für neue Benutzer",
+      "tokens": "Zugänge für Skripte und andere Systeme",
+      "areas": "Räume anlegen und Etagen zuordnen",
+      "devices": "Geräte benennen und Räumen zuordnen",
+      "groups": "Mehrere Geräte gemeinsam schalten",
+      "dashboards": "Dashboards anlegen und freigeben",
+      "hardware": "Funk-Sticks und angeschlossene Hardware",
+      "automations": "Regeln, Abläufe und Zeitpläne",
+      "helpers": "Schalter, Zähler, Timer und Personen",
+      "notifications": "Kanäle und Regeln für Mitteilungen",
+      "haimport": "Automationen aus Home Assistant übernehmen",
+      "plugins": "Integrationen aktivieren und konfigurieren",
+      "widgets": "Zusätzliche Widgets für Dashboards",
+      "apps": "Eingebundene Web-Apps",
+      "settings": "Anmeldung, Netzwerk und Grenzwerte",
+      "health": "Zustand von Kern, Plugins und Geräten",
+      "audit": "Wer wann was geändert hat",
+      "backup": "Sichern und wiederherstellen",
+      "mqtt": "Eingebauter MQTT-Broker",
+      "plugin_page": "Integration {name}",
+      "plugin": "Seite der Integration",
+      "market": "Plugins, Widgets, Vorlagen und Apps aus Quellen"
+    },
+    "areas": {
+      "users": "Benutzer",
+      "devices": "Geräte & Dienste",
+      "areas": "Räume",
+      "dashboards": "Dashboards",
+      "automation": "Automationen",
+      "notifications": "Mitteilungen",
+      "integrations": "Integrationen",
+      "extensions": "Erweiterungen",
+      "system": "System",
+      "network": "Netzwerk"
+    },
+    "areas_desc": {
+      "users": "Benutzer, Rollen, Freigaben, Einladungen, API-Tokens",
+      "devices": "Integrationen, Geräte, Gruppen",
+      "areas": "Räume und Etagen",
+      "dashboards": "Dashboards anlegen und freigeben",
+      "automation": "Automationen und Helfer",
+      "notifications": "Kanäle und Regeln für Mitteilungen",
+      "integrations": "Seiten der Plugins",
+      "extensions": "Marktplatz, Plugins, Widget-Pakete, Apps",
+      "system": "Einstellungen, Zustand, Sicherung, Protokoll, MQTT, HA-Import",
+      "network": "Zigbee, Matter und Funk-Hardware"
+    },
+    "not_found_title": "Seite nicht gefunden",
+    "no_integrations": "Keine Integration mit eigenen Seiten aktiv. Plugins aktivierst du unter Erweiterungen › Plugins."
   },
   "nav": {
     "label": "Hauptnavigation",
@@ -361,6 +451,7 @@
     "load_failed": "Die Plugin-Seite konnte nicht geladen werden."
   },
   "settings": {
+    "integrations": "Integrationen",
     "profile": "Profil",
     "username": "Benutzername",
     "navigation": "Navigation und Start-Dashboard",
@@ -476,7 +567,8 @@
     "telegram_token_save": "Token speichern",
     "telegram_token_remove": "Token entfernen",
     "telegram_token_invalid": "Telegram hat das Token abgelehnt. Die Abfrage ist gestoppt, hinterlege ein gültiges Token.",
-    "telegram_expired": "Der Code ist abgelaufen. Fordere einen neuen an."
+    "telegram_expired": "Der Code ist abgelaufen. Fordere einen neuen an.",
+    "quiet_title": "Ruhezeiten"
   },
   "admin": {
     "table": {
@@ -549,14 +641,22 @@
       "name": "Name",
       "require_2fa": "Zwei-Faktor-Anmeldung erforderlich",
       "none": "Keine Rollen vorhanden.",
-      "confirm_delete": "Die Rolle „{name}“ wird gelöscht. Ihre Freigaben und Zuordnungen entfallen."
+      "confirm_delete": "Die Rolle „{name}“ wird gelöscht. Ihre Freigaben und Zuordnungen entfallen.",
+      "rights": "Rechte",
+      "add_right": "Recht hinzufügen",
+      "no_rights": "Noch keine Rechte.",
+      "members": "Mitglieder",
+      "no_members": "Keine Benutzer in dieser Rolle.",
+      "rights_unknown": "Die Zahl der Rechte je Rolle ist nicht verfügbar: {error}"
     },
     "effective": {
       "title": "Was darf der Benutzer?",
       "via": "Wirkende Freigabe",
       "role": "Rolle {name}",
       "admin": "Administrator",
-      "admin_note": "Administratoren dürfen alles; die Liste zeigt, was auch ohne Administratorrechte gälte."
+      "admin_note": "Administratoren dürfen alles; die Liste zeigt, was auch ohne Administratorrechte gälte.",
+      "direct": "Direkte Rechte",
+      "all": "Wirksame Rechte je Fähigkeit"
     },
     "grants": {
       "title": "Freigaben",
@@ -594,11 +694,10 @@
       "create": "Raum anlegen",
       "edit": "Raum bearbeiten",
       "name": "Name",
-      "position": "Position",
-      "drag_hint": "Reihenfolge ändern: Zeile ziehen oder die Pfeiltasten benutzen.",
-      "up": "{name} nach oben",
-      "down": "{name} nach unten",
-      "confirm_delete": "Der Raum „{name}“ wird gelöscht. Seine Geräte bleiben ohne Raum erhalten."
+      "confirm_delete": "Der Raum „{name}“ wird gelöscht. Seine Geräte bleiben ohne Raum erhalten.",
+      "floor": "Etage",
+      "manage_floors": "Etagen verwalten",
+      "empty": "Noch keine Räume."
     },
     "devices": {
       "title": "Geräte",
@@ -607,9 +706,7 @@
       "category": "Kategorie",
       "capabilities": "Fähigkeiten",
       "capability": "Fähigkeit",
-      "hint": "Hinweis",
       "has_suggestion": "Zusammenführungsvorschlag",
-      "filter_unassigned": "Nur Geräte ohne Raum",
       "filter_suggestion": "Nur mit Zusammenführungsvorschlag",
       "confirm_delete": "Das Gerät „{name}“ wird samt Verlauf und Freigaben gelöscht.",
       "display_as": "Darstellen als",
@@ -636,7 +733,19 @@
       "merge": "Zusammenführen",
       "merge_hint": "Das gewählte Gerät geht in dieses auf und verschwindet. Gerätefreigaben bleiben als Fähigkeitsfreigaben erhalten; wer dadurch weniger darf, wird danach angezeigt.",
       "manage_in_zigbee": "In Zigbee verwalten",
-      "confirm_merge": "„{from}“ wird in „{into}“ aufgenommen und verschwindet. Das kann nicht rückgängig gemacht werden."
+      "confirm_merge": "„{from}“ wird in „{into}“ aufgenommen und verschwindet. Das kann nicht rückgängig gemacht werden.",
+      "merge_action": "Geräte zusammenführen",
+      "integration": "Integration",
+      "type": "Darstellungsart",
+      "availability_title": "Verfügbarkeit",
+      "availability": {
+        "available": "Erreichbar",
+        "unavailable": "Nicht erreichbar",
+        "partial": "Teilweise erreichbar",
+        "unknown": "Unbekannt"
+      },
+      "filter_problems": "Nur Probleme",
+      "all": "Alle"
     },
     "merge": {
       "title": "Zusammenführen",
@@ -666,7 +775,9 @@
       "name": "Name",
       "members": "Mitglieder",
       "display_auto": "Automatisch",
-      "confirm_delete": "Die Gruppe „{name}“ wird gelöscht; ihre Mitglieder bleiben bestehen."
+      "confirm_delete": "Die Gruppe „{name}“ wird gelöscht; ihre Mitglieder bleiben bestehen.",
+      "members_required": "Mindestens ein Mitglied wählen.",
+      "no_choices": "Keine Lampen oder Schalter vorhanden."
     },
     "dashboards": {
       "title": "Dashboards",
@@ -688,7 +799,10 @@
       "allowed": "erlaubt",
       "denied": "verboten",
       "decision": "Entscheidung",
-      "confirm_delete": "Das Dashboard „{name}“ wird gelöscht."
+      "confirm_delete": "Das Dashboard „{name}“ wird gelöscht.",
+      "convert": "In eigenes Dashboard umwandeln",
+      "convert_confirm": "„{name}“ in ein eigenes Dashboard umwandeln? Danach lässt es sich auf dem Dashboard frei bearbeiten und wird nicht mehr automatisch aus den Geräten erzeugt; die Vorlage wird wieder angeboten.",
+      "convert_short": "Umwandeln"
     },
     "plugins": {
       "title": "Plugins",
@@ -717,7 +831,7 @@
     "widgets": {
       "title": "Widget-Pakete",
       "warning_title": "Achtung",
-      "warning": "Fremde Widgets haben die Rechte des angemeldeten Benutzers – nur vertrauenswürdige installieren. Bis zur Abschottung (Teilprojekt 6) laufen sie im Ursprung des Kerns, wie Plugin-Seiten.",
+      "warning": "Fremde Widgets laufen abgeschottet in einem eigenen Rahmen (Sandbox) und erhalten nur die Daten, die ihnen zustehen. Trotzdem nur vertrauenswürdige installieren.",
       "list": "Installierte Pakete",
       "empty": "Noch keine Widget-Pakete installiert.",
       "name": "Titel",
@@ -798,7 +912,6 @@
       "from": "Von",
       "to": "Bis",
       "security_only": "Nur Sicherheitsereignisse",
-      "apply": "Filtern",
       "actions": {
         "area": {
           "create": "Raum angelegt",
@@ -942,7 +1055,18 @@
       "day": "Tag",
       "available": "Erreichbar",
       "problems": "Meldungen",
-      "detail": "Details"
+      "detail": "Details",
+      "device_count": "{count} Geräte",
+      "all_assigned": "Alle Geräte haben einen Raum.",
+      "no_devices": "Keine Geräte in diesem Raum.",
+      "assign_chosen": "Ausgewählte ({count}) zuweisen an",
+      "choose_room": "Raum wählen …",
+      "assign": "Zuweisen",
+      "choose_device": "{name} auswählen",
+      "room_of": "Raum für {name}",
+      "assigned_one": "„{device}“ ist jetzt in {area}.",
+      "assigned_many": "{count} Geräte sind jetzt in {area}.",
+      "device_count_one": "1 Gerät"
     },
     "backup": {
       "title": "Sicherung",
@@ -1081,7 +1205,7 @@
       "done": "Fertig, ich habe es notiert"
     },
     "settings": {
-      "title": "Einstellungen",
+      "title": "Systemeinstellungen",
       "groups": {
         "access": "Zugang",
         "security": "Sicherheit und Fristen",
@@ -1097,6 +1221,9 @@
         "login_rate_per_minute": "Anmeldeversuche pro Minute",
         "notify": {
           "push_contact": "Kontakt für Push-Benachrichtigungen (mailto: oder https:, leer = keiner)"
+        },
+        "security": {
+          "require_admin_2fa": "Zwei-Faktor-Anmeldung für Admins erzwingen"
         },
         "session_lifetime": "Sitzungsdauer",
         "password_min_length": "Mindestlänge des Passworts",
@@ -1121,6 +1248,11 @@
         },
         "apps": {
           "platform_url": "Öffentliche Adresse der Plattform"
+        }
+      },
+      "key_hints": {
+        "security": {
+          "require_admin_2fa": "Empfohlen, sobald die Plattform von außen erreichbar ist."
         }
       },
       "hints": {
@@ -1293,6 +1425,46 @@
           "missing": "fehlt"
         }
       }
+    },
+    "floors": {
+      "title": "Etagen",
+      "create": "Etage anlegen",
+      "edit": "Etage bearbeiten",
+      "name": "Name",
+      "level": "Ebene",
+      "level_hint": "Keller −1, Erdgeschoss 0, 1. Obergeschoss 1 … Bestimmt die Reihenfolge.",
+      "rooms": "Räume",
+      "intro": "Räume lassen sich einer Etage zuordnen; überall, wo Räume aufgelistet werden, stehen sie dann nach Etage gruppiert.",
+      "confirm_delete": "Die Etage „{name}“ wird gelöscht. Ihre Räume bleiben erhalten und stehen dann unter „Ohne Etage“.",
+      "empty": "Noch keine Etagen."
+    },
+    "filter": {
+      "button": "Filter",
+      "button_count": "Filter ({count})",
+      "active": "Aktive Filter:",
+      "remove": "Filter „{name}“ entfernen",
+      "reset": "Filter zurücksetzen"
+    },
+    "add_device": {
+      "button": "Gerät hinzufügen",
+      "title": "Gerät hinzufügen",
+      "intro": "Wähle, womit das Gerät verbunden wird. Die Integration führt dich durch das Koppeln; neue Geräte erscheinen danach unter Geräte.",
+      "search": "Integration suchen",
+      "search_placeholder": "Name oder Beschreibung",
+      "list": "Integrationen zum Hinzufügen",
+      "groups": {
+        "network": "Funk & Netzwerk",
+        "integrations": "Integrationen",
+        "inactive": "Nicht aktiv"
+      },
+      "status": {
+        "ready": "Bereit",
+        "not_ready": "Nicht bereit – {status}",
+        "disabled": "Integration nicht aktiv – aktivieren"
+      },
+      "empty": "Keine Integration bietet das Hinzufügen von Geräten an.",
+      "no_match": "Keine Integration passt zu „{q}“.",
+      "market": "Integration aus dem Marktplatz holen"
     }
   },
   "hardware": {
@@ -1378,14 +1550,17 @@
     "fit": "Einpassen (Kiosk)",
     "fit_overflow": "Im Einpass-/Kiosk-Modus passt der Inhalt nicht auf den Bildschirm. Verkleinere Kacheln oder entferne welche.",
     "inherited_readonly": "Dieses Layout ist von {from} geerbt. Lege ein eigenes Layout an, um es für {ff} zu ändern.",
-    "template": "Dies ist ein Standard-Dashboard: Es wird automatisch aus deinen Geräten erzeugt und lässt sich erst nach dem Umwandeln bearbeiten.",
-    "convert": "Umwandeln",
-    "convert_confirm": "Standard-Dashboard in ein eigenes Dashboard umwandeln? Danach lässt es sich frei bearbeiten; die Vorlage wird wieder angeboten.",
+    "template": "Dies ist ein Standard-Dashboard: Es wird automatisch aus deinen Geräten erzeugt. Umwandeln lässt es sich unter Verwaltung ›",
     "add_widget": "Widget hinzufügen",
     "add_section": "Abschnitt hinzufügen",
     "section_title": "Titel des Abschnitts",
     "section_untitled": "Abschnitt ohne Titel",
     "section_up": "Abschnitt „{title}“ nach oben",
+    "section_width": "Breite von Abschnitt „{title}“",
+    "section_drag": "Abschnitt „{title}“ ziehen, um ihn zu verschieben",
+    "width_full": "Volle Breite",
+    "width_col": "{part} ({n} Spalte)",
+    "width_cols": "{part} ({n} Spalten)",
     "section_down": "Abschnitt „{title}“ nach unten",
     "section_delete": "Abschnitt „{title}“ löschen",
     "section_delete_confirm": "Abschnitt „{title}“ mit {count} Widget(s) löschen?",
@@ -1398,6 +1573,8 @@
     "resize": "Größe von „{title}“ ändern",
     "announce": {
       "moved": "{title} verschoben nach Spalte {x}, Zeile {y}.",
+      "moved_section": "{title} verschoben nach Abschnitt {section}.",
+      "section_moved": "Abschnitt {title} an Position {n} verschoben.",
       "resized": "{title}: Größe {w} × {h}.",
       "removed": "{title} entfernt.",
       "added": "{title} hinzugefügt.",
@@ -2053,5 +2230,211 @@
     "opens_in_tab": "Diese App öffnet in einem eigenen Tab.",
     "popup_blocked": "Der Browser hat das neue Fenster blockiert. Öffne die App mit dem Knopf.",
     "launch_failed": "Die App konnte nicht gestartet werden."
+  },
+  "market": {
+    "title": "Marktplatz",
+    "reason": "{message} Grund: {reason}",
+    "updates": "{n} Updates",
+    "update_one": "1 Update",
+    "browse": {
+      "search": "Suchen",
+      "search_placeholder": "Name, Beschreibung oder Autor",
+      "type": "Art",
+      "all": "Alle",
+      "sort": "Sortierung",
+      "installed": "Installiert",
+      "sources": "Quellen",
+      "count": "{n} Pakete",
+      "count_one": "1 Paket",
+      "empty": "Keine Pakete gefunden.",
+      "no_sources": "Noch keine aktive Quelle. Füge unter „Quellen“ eine hinzu.",
+      "list": "Pakete"
+    },
+    "types": {
+      "plugin": "Plugins",
+      "widget": "Widgets",
+      "template": "Vorlagen",
+      "app": "Apps"
+    },
+    "type": {
+      "plugin": "Plugin",
+      "widget": "Widget",
+      "template": "Vorlage",
+      "app": "App"
+    },
+    "sorts": {
+      "name": "Name A–Z",
+      "rating": "Bewertung",
+      "updated": "Zuletzt aktualisiert"
+    },
+    "status": {
+      "installed": "Installiert",
+      "update": "Update",
+      "incompatible": "Nicht kompatibel",
+      "failed": "Fehlgeschlagen"
+    },
+    "rating": "{avg} von 5 Sternen, {count} Bewertungen",
+    "rating_none": "Noch keine Bewertung",
+    "rating_by": "Bewertung von {source}",
+    "source": "Quelle: {name}",
+    "reasons": {
+      "min_platform": "Braucht Plattform-Version {version} oder neuer",
+      "no_artifact": "Keine Ausführung für diese Plattform"
+    },
+    "detail": {
+      "about": "Beschreibung",
+      "screenshots": "Bildschirmfotos",
+      "screenshot": "Bildschirmfoto {n}",
+      "versions": "Versionen",
+      "released": "veröffentlicht {date}",
+      "details": "Angaben",
+      "author": "Autor",
+      "license": "Lizenz",
+      "homepage": "Homepage",
+      "source": "Quelle",
+      "key_id": "Schlüssel-ID",
+      "requires": "Abhängigkeiten",
+      "requires_none": "Keine",
+      "dep_installed": "Installiert",
+      "dep_missing": "Fehlt",
+      "dep_unknown": "In keiner Quelle",
+      "installed_version": "Installiert: {version}",
+      "previous_version": "Vorherige Version: {version}",
+      "not_found": "Dieses Paket gibt es in der Quelle nicht (mehr).",
+      "insecure": "Die Quelle wird über HTTP abgerufen. Der Index ist signiert, aber jeder auf dem Weg sieht, was geladen wird.",
+      "install_version": "Diese Version installieren",
+      "current": "Aktuell installiert",
+      "app_hint": "Apps installiert der Supervisor. Aus einer privaten Quelle nur, wenn ihr Schlüssel in compose.yaml steht.",
+      "template_hint": "Eine installierte Vorlage erscheint beim Anlegen eines Dashboards unter Verwaltung › Dashboards."
+    },
+    "actions": {
+      "install": "Installieren",
+      "update": "Aktualisieren",
+      "update_to": "Auf {version} aktualisieren",
+      "rollback": "Zurück auf {version}",
+      "remove": "Entfernen",
+      "roll_forward": "Wieder auf {version}"
+    },
+    "job": {
+      "running": "{step} …",
+      "steps": {
+        "download": "Wird geladen",
+        "verify": "Wird geprüft",
+        "extract": "Wird entpackt",
+        "activate": "Wird aktiviert",
+        "done": "Fertig",
+        "failed": "Fehlgeschlagen"
+      },
+      "failed": "Der Vorgang ist fehlgeschlagen: {error}",
+      "done": "Erledigt.",
+      "plugin_disabled": "Neue Plugins sind zunächst deaktiviert. Aktiviere es unter Verwaltung › Erweiterungen › Plugins."
+    },
+    "confirm": {
+      "title": "„{name}“ installieren?",
+      "preparing": "Das Paket wird geladen und geprüft …",
+      "intro": "Das bringt das Plugin mit:",
+      "pages": "Seiten",
+      "widgets": "Widgets",
+      "actions": "Aktionen",
+      "mqtt": "MQTT-Bereiche",
+      "runtime": "Laufzeit",
+      "needs": "Benötigt",
+      "none": "keine",
+      "network": "Plugins haben Netzwerkzugriff.",
+      "origin": "Herkunft: {source}, Schlüssel {key}",
+      "level": "Stufe: {level}",
+      "install": "Installieren"
+    },
+    "levels": {
+      "view": "Ansehen",
+      "control": "Steuern",
+      "admin": "Administrator"
+    },
+    "remove": {
+      "title": "„{name}“ entfernen?",
+      "question": "Das Paket wird entfernt.",
+      "purge": "Daten auch löschen",
+      "purge_plugin": "Löscht auch Konfiguration und Daten des Plugins. Ohne Häkchen bleiben sie für eine spätere Installation erhalten.",
+      "purge_app": "Löscht auch die Daten der App. Ohne Häkchen bleiben sie erhalten."
+    },
+    "installed": {
+      "title": "Installiert",
+      "empty": "Noch keine Pakete aus dem Marktplatz installiert.",
+      "name": "Name",
+      "type": "Art",
+      "version": "Version",
+      "source": "Quelle",
+      "status": "Status",
+      "one_by_one": "Updates gibt es bewusst nur einzeln: Vor einem Update wird nicht automatisch gesichert.",
+      "crashing": "Startet nicht",
+      "crashing_hint": "Das Plugin startet seit dem Update nicht. Die vorherige Version lässt sich mit einem Klick wiederherstellen.",
+      "states": {
+        "installed": "Installiert",
+        "installing": "Wird installiert",
+        "failed": "Fehlgeschlagen",
+        "removing": "Wird entfernt"
+      }
+    },
+    "sources": {
+      "title": "Quellen",
+      "add": "Quelle hinzufügen",
+      "refresh_all": "Alle abrufen",
+      "name": "Name",
+      "url": "Adresse",
+      "url_hint": "Die Adresse des Verzeichnisses mit index.json und index.json.sig.",
+      "key": "Öffentlicher Schlüssel",
+      "key_hint": "Beginnt mit „smarthome-market-v1:“. Die Quelle wird vor dem Anlegen abgerufen und geprüft.",
+      "key_id": "Schlüssel-ID",
+      "enabled": "Aktiv",
+      "prerelease": "Vorabversionen",
+      "status": "Letzter Abruf",
+      "official": "Offiziell",
+      "http": "HTTP",
+      "ok": "OK",
+      "error": "Fehler",
+      "never": "Noch nie abgerufen",
+      "serial": "Stand {serial}",
+      "refresh": "Jetzt abrufen",
+      "change_key": "Schlüssel ändern",
+      "change_key_title": "Schlüssel von „{name}“ ändern",
+      "change_key_hint": "Der neue Schlüssel gilt ab dem nächsten Abruf; der Index muss mit ihm signiert sein.",
+      "remove": "Entfernen",
+      "confirm_remove": "Die Quelle „{name}“ wird entfernt.",
+      "insecure_hint": "Diese Adresse nutzt HTTP: Der Index ist signiert und wird geprüft, aber jeder auf dem Weg sieht, was abgerufen wird. Nutze HTTPS, wo es geht.",
+      "apps_hint": "Apps aus privaten Quellen installiert der Supervisor nur, wenn der Schlüssel der Quelle in compose.yaml steht (SMARTHOME_SUPERVISOR_MARKET_KEYS).",
+      "conflict": "Eine Quelle mit dieser Adresse gibt es schon.",
+      "empty": "Noch keine Quelle eingerichtet."
+    },
+    "origin": {
+      "column": "Herkunft",
+      "market": "Marktplatz ({source})",
+      "bundled": "Mitgeliefert",
+      "manual": "Von Hand installiert",
+      "upload": "Hochgeladen",
+      "manage": "Im Marktplatz verwalten"
+    },
+    "template": {
+      "step_title": "Plätze zuordnen",
+      "step_intro": "Die Vorlage „{name}“ braucht Geräte, Fähigkeiten oder Räume aus deinem Zuhause.",
+      "optional": "optional",
+      "choose": "Bitte wählen",
+      "leave_empty": "– leer lassen –",
+      "none_options": "Nichts Passendes vorhanden",
+      "missing": "Noch zuzuordnen: {slots}",
+      "next": "Weiter",
+      "back": "Zurück",
+      "builtin": "Mitgeliefert",
+      "market": "Aus dem Marktplatz",
+      "export": "Als Vorlage exportieren",
+      "export_hint": "Lädt das gespeicherte Desktop-Layout als Vorlagendatei herunter; Geräte, Fähigkeiten und Räume werden zu Plätzen.",
+      "kinds": {
+        "capability": "Fähigkeit",
+        "device": "Gerät",
+        "area": "Raum"
+      }
+    }
+  },
+  "floors": {
+    "none": "Ohne Etage"
   }
 }

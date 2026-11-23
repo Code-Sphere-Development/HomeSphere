@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"smarthome/internal/devices"
 	"smarthome/internal/plugins"
@@ -379,7 +381,7 @@ func TestPluginPagesAndAssets(t *testing.T) {
 		t.Fatalf("js asset: %d %v", r.status, r.header)
 	}
 	r = viewer.do("GET", "/api/v1/plugins/sim/assets/ui/icon.svg", nil)
-	if r.status != 200 || r.header.Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
+	if r.status != 200 || r.header.Get("Content-Security-Policy") != sandboxCSP {
 		t.Fatalf("svg asset: %d %v", r.status, r.header)
 	}
 	if r := nobody.do("GET", "/api/v1/plugins/sim/assets/ui/status.js", nil); r.status != 404 {
@@ -433,11 +435,12 @@ func TestPluginUIList(t *testing.T) {
 func TestAdminPluginsAndConfig(t *testing.T) {
 	e := newEnv(t)
 	e.plugins.addPlugin(plugins.PluginStatus{ID: "sim", Name: simManifest().Name, Manifest: simManifest(), Enabled: true,
-		Status: plugins.StatusReady})
+		Status: plugins.StatusReady, Origin: plugins.OriginMarket})
 	admin, _ := e.signedIn("admin", true)
 	r := admin.do("GET", "/api/v1/admin/plugins", nil)
 	ps := listOf(r, "plugins")
-	if r.status != 200 || len(ps) != 1 || ps[0]["id"] != "sim" || ps[0]["status"] != "ready" || ps[0]["enabled"] != true {
+	if r.status != 200 || len(ps) != 1 || ps[0]["id"] != "sim" || ps[0]["status"] != "ready" || ps[0]["enabled"] != true ||
+		ps[0]["origin"] != "market" {
 		t.Fatalf("plugins: %d %s", r.status, r.raw)
 	}
 	if r := admin.do("PUT", "/api/v1/admin/plugins/sim/config", []int{1}); r.status != 400 {
@@ -544,5 +547,119 @@ func TestGroupUpdateAtomic(t *testing.T) {
 	r = admin.do("PATCH", "/api/v1/admin/groups/"+g.ID, map[string]any{"name": "Neu", "display_type": "light"})
 	if r.status != 200 || r.body["name"] != "Neu" || r.body["display_override"] != "light" {
 		t.Fatalf("valid change: %d %s", r.status, r.raw)
+	}
+}
+
+// TestAdminDeviceAvailability: the device list carries the availability of
+// each capability and a summary per device over the known states: partial
+// only if available and unavailable both occur; unknown ones do not count.
+func TestAdminDeviceAvailability(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	admin, _ := e.signedIn("admin", true)
+	d, _ := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight), capOf("lamp.p", "power", devices.CapSwitch))
+	now := time.Now()
+	summary := func() string {
+		t.Helper()
+		r := admin.do("GET", "/api/v1/admin/devices", nil)
+		for _, x := range listOf(r, "devices") {
+			if x["id"] == d {
+				return x["availability"].(string)
+			}
+		}
+		t.Fatalf("no device: %s", r.raw)
+		return ""
+	}
+	for _, c := range []string{"lamp.l", "lamp.p"} {
+		if err := e.devices.ApplyStateFromPlugin(ctx, "sim", c, devices.AvailUnknown, "", nil, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := summary(); got != "unknown" {
+		t.Fatalf("no known state: %s", got)
+	}
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailAvailable, "", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := summary(); got != "available" {
+		t.Fatalf("available + unknown: %s", got)
+	}
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailUnavailable, "no_response", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := summary(); got != "unavailable" {
+		t.Fatalf("unavailable + unknown: %s", got)
+	}
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailAvailable, "", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.p", devices.AvailUnavailable, "no_response", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	r := admin.do("GET", "/api/v1/admin/devices", nil)
+	var dev map[string]any
+	for _, x := range listOf(r, "devices") {
+		if x["id"] == d {
+			dev = x
+		}
+	}
+	if dev == nil || dev["availability"] != "partial" {
+		t.Fatalf("device: %s", r.raw)
+	}
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.p", devices.AvailAvailable, "", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if r := admin.do("GET", "/api/v1/admin/devices", nil); listOf(r, "devices")[0]["availability"] != "available" {
+		t.Fatalf("all available: %s", r.raw)
+	}
+}
+
+// TestGroupErrorCodes: membership errors carry their own codes, so the
+// client can explain them without parsing the English message.
+func TestGroupErrorCodes(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	d, c := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight), capOf("lamp.t", "temp", devices.CapSensor))
+	cases := []struct {
+		name    string
+		members []string
+		code    string
+	}{
+		{"empty", []string{}, "group_empty"},
+		{"unknown", []string{"nope"}, "group_member_invalid"},
+		{"device id", []string{d}, "group_member_invalid"},
+		{"not switchable", []string{c["lamp.t"]}, "group_member_invalid"},
+		{"duplicate", []string{c["lamp.l"], c["lamp.l"]}, "group_member_invalid"},
+	}
+	for _, tc := range cases {
+		r := admin.do("POST", "/api/v1/admin/groups", map[string]any{"name": "G", "member_ids": tc.members})
+		if r.status != http.StatusBadRequest || r.errCode() != tc.code {
+			t.Errorf("%s: %d %s", tc.name, r.status, r.raw)
+		}
+		if strings.Contains(string(r.raw), "devices:") {
+			t.Errorf("%s: internal prefix in message: %s", tc.name, r.raw)
+		}
+	}
+	r := admin.do("POST", "/api/v1/admin/groups", map[string]any{"name": "G", "member_ids": []string{c["lamp.l"]}})
+	if r.status != http.StatusCreated {
+		t.Fatalf("create: %d %s", r.status, r.raw)
+	}
+	g := r.body
+	r = admin.do("PATCH", "/api/v1/admin/groups/"+g["id"].(string), map[string]any{"member_ids": []string{g["capability_id"].(string)}})
+	if r.status != http.StatusBadRequest || r.errCode() != "group_cycle" {
+		t.Fatalf("cycle: %d %s", r.status, r.raw)
+	}
+}
+
+// TestPluginUITranslationsURL: a plugin with translation files tells its
+// pages where they lie (served with its UI assets); one without says nothing.
+func TestPluginUITranslationsURL(t *testing.T) {
+	m := simManifest()
+	if v := viewPluginUI(m, plugins.OriginBundled, pluginRights{admin: true}); v.TranslationsURL != "" {
+		t.Fatalf("without translations: %q", v.TranslationsURL)
+	}
+	m.Translations = "i18n"
+	if v := viewPluginUI(m, plugins.OriginBundled, pluginRights{admin: true}); v.TranslationsURL != "/api/v1/plugins/sim/assets/i18n" {
+		t.Fatalf("translations_url: %q", v.TranslationsURL)
 	}
 }

@@ -75,3 +75,25 @@ func TestFrameOrigins(t *testing.T) {
 		t.Fatalf("bad host: %q", got)
 	}
 }
+
+func TestRequestOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		host  string
+		https bool
+		want  string
+	}{
+		{"home.example.org", true, "https://home.example.org"},
+		{"HOME.example.org:8080", false, "http://home.example.org:8080"},
+		{"192.168.1.5:80", false, "http://192.168.1.5"},
+		{"[::1]:8443", true, "https://[::1]:8443"},
+		{"home.example.org; script-src *", false, ""},
+		{"user@home.example.org", false, ""},
+		{"home.example.org:99999", false, ""},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Host = tc.host
+		if got := RequestOrigin(r, tc.https); got != tc.want {
+			t.Errorf("%q: %q, want %q", tc.host, got, tc.want)
+		}
+	}
+}

@@ -82,18 +82,17 @@
 </div>
 
 <style>
+  /* Placed by the shell (top right of the content, in line with the page head). */
   .bell {
-    position: fixed;
-    top: calc(var(--space-2) + env(safe-area-inset-top, 0px));
-    inset-inline-end: var(--space-2);
-    z-index: 40;
+    position: relative;
   }
   .toggle {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    padding: var(--space-2);
-    box-shadow: var(--shadow-1);
+    display: inline-grid;
+    place-items: center;
+    width: var(--control-height);
+    height: var(--control-height);
+    padding: 0;
   }
   .badge {
     position: absolute;

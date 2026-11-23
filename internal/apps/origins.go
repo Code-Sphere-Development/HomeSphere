@@ -115,6 +115,22 @@ func (m *Manager) PlatformOrigin(r *http.Request) string {
 	return formatOrigin(schemeOf(m.opts.IsHTTPS(r)), host, m.MainPort)
 }
 
+// RequestOrigin is the origin a request to the platform itself was made
+// to: the request's scheme (https) and its Host header, port included, in
+// the same validated form PlatformOrigin uses, so it can be written into a
+// CSP. "" for an invalid Host.
+func RequestOrigin(r *http.Request, https bool) string {
+	host, ok := requestHostname(r.Host)
+	if !ok {
+		return ""
+	}
+	port := 0
+	if _, p, err := net.SplitHostPort(r.Host); err == nil && p != "" {
+		port, _ = strconv.Atoi(p) // requestHostname checked it
+	}
+	return formatOrigin(schemeOf(https), host, port)
+}
+
 // platformOriginFor is the platform origin for a request to app a. A
 // hostname app is reached under its own name, so the request's Host never
 // names the platform: such an app uses apps.platform_url. A port app always

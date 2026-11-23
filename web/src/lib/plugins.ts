@@ -1,5 +1,6 @@
+import { get } from 'svelte/store';
 import { API_BASE, request } from './api';
-import { t } from './i18n';
+import { locale, t } from './i18n';
 
 export type LocalizedText = Record<string, string>;
 
@@ -20,6 +21,10 @@ export interface PluginUI {
   actions: { id: string; min: string }[];
   /** The plugin's dashboard widget types (p-<plugin>-<type>; loaded via GET /widgets). */
   widgets?: string[];
+  /** The plugin's pages run in the sandbox frame (a market plugin). */
+  sandboxed?: boolean;
+  /** Where its translation files lie (<url>/<lang>.json); absent = none. */
+  translations_url?: string;
 }
 
 /** The text in lang, falling back to German, English, then any (as the core does). */
@@ -75,6 +80,47 @@ export interface SmarthomeBridge {
   t(key: string): string;
 }
 
+/** The languages a plugin's translation files may come in (plugins.TranslationLanguages). */
+const PLUGIN_LANGUAGES = ['de', 'en'] as const;
+
+/** The catalog of the plugin whose page is open, by language (one plugin page at a time). */
+let pluginCatalog: Record<string, Record<string, string>> = {};
+
+/**
+ * Loads the translation files of the plugin whose page opens, before its
+ * script runs. A missing or broken file leaves that language out; the
+ * keys then fall back to the core's catalog.
+ */
+export async function loadPluginTranslations(plugin: PluginUI, fetcher: typeof fetch = fetch): Promise<void> {
+  const base = plugin.translations_url;
+  pluginCatalog = {};
+  if (!base || !base.startsWith(`${API_BASE}/plugins/${encodeURIComponent(plugin.plugin_id)}/assets/`)) return;
+  const loaded: Record<string, Record<string, string>> = {};
+  await Promise.all(
+    PLUGIN_LANGUAGES.map(async (lang) => {
+      try {
+        const res = await fetcher(`${base}/${lang}.json`, { credentials: 'same-origin' });
+        if (!res.ok) return;
+        const msgs: unknown = await res.json();
+        if (!msgs || typeof msgs !== 'object' || Array.isArray(msgs)) return;
+        loaded[lang] = Object.fromEntries(Object.entries(msgs).filter(([, v]) => typeof v === 'string')) as Record<string, string>;
+      } catch {
+        // no catalog for this language
+      }
+    })
+  );
+  pluginCatalog = loaded;
+}
+
+/** A key from the open plugin's catalog (current language, then German, English), else the core's. */
+export function pluginT(key: string): string {
+  for (const lang of [get(locale), 'de', 'en']) {
+    const msg = pluginCatalog[lang]?.[key];
+    if (msg !== undefined && Object.hasOwn(pluginCatalog[lang], key)) return msg;
+  }
+  return t(key);
+}
+
 export function createBridge(): SmarthomeBridge {
   return Object.freeze({
     async pluginAction(pluginId: string, action: string, payload?: unknown): Promise<unknown> {
@@ -85,10 +131,10 @@ export function createBridge(): SmarthomeBridge {
       );
       return res.result;
     },
-    // The core's catalog; keys it does not know come back unchanged, so a
-    // plugin page falls back to its own text.
+    // The open plugin's own catalog first, then the core's; keys neither
+    // knows come back unchanged, so a plugin page falls back to its own text.
     t(key: string): string {
-      return t(String(key));
+      return pluginT(String(key));
     }
   });
 }

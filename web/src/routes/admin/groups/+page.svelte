@@ -4,16 +4,21 @@
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { label } from '$lib/admin/format';
-  import { displayTypesFor, listAreas, listDevices, type AdminArea, type AdminDevice, type Group } from '$lib/admin/types';
+  import { groupMemberChoices } from '$lib/admin/groupmembers';
+  import { displayTypesFor, listAreasWithFloors, listDevices, type AdminArea, type AdminDevice, type Group } from '$lib/admin/types';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import AreaOptions from '$lib/components/AreaOptions.svelte';
+  import { areaRanker, type Floor } from '$lib/floors';
+  import AdminTabs from '$lib/components/hub/AdminTabs.svelte';
 
   let groups = $state<Group[]>([]);
   let devices = $state<AdminDevice[]>([]);
   let areas = $state<AdminArea[]>([]);
+  let floors = $state<Floor[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
   let form = $state<null | { id: string; name: string; area_id: string; display_type: string; member_ids: string[] }>(null);
@@ -22,9 +27,9 @@
 
   async function load() {
     try {
-      const [g, a] = await Promise.all([request<{ groups: Group[] }>('GET', '/admin/groups'), listAreas()]);
+      const [g, a] = await Promise.all([request<{ groups: Group[] }>('GET', '/admin/groups'), listAreasWithFloors()]);
       groups = g.groups;
-      areas = a;
+      ({ areas, floors } = a);
       devices = await listDevices();
       loadError = '';
     } catch (e) {
@@ -34,7 +39,11 @@
   }
   onMount(load);
 
-  const members = $derived(devices.filter((d) => !d.is_group).sort((a, b) => a.name.localeCompare(b.name)));
+  // Members are capabilities (lights, switches, other groups), not devices.
+  const editing = $derived(form?.id ? (groups.find((g) => g.id === form?.id) ?? null) : null);
+  const choices = $derived(
+    groupMemberChoices(devices, groups, editing, areaRanker(areas, floors)) // by room (floor), then name
+  );
   const groupTypes = displayTypesFor('switch');
   const areaName = (g: Group) => areas.find((a) => a.id === g.area_id)?.name ?? '';
 
@@ -61,7 +70,7 @@
   async function save(e: Event) {
     e.preventDefault();
     const f = form;
-    if (!f) return;
+    if (!f || f.member_ids.length === 0) return;
     const ok = await act.run(() =>
       f.id
         ? request('PATCH', `/admin/groups/${encodeURIComponent(f.id)}`, { name: f.name, area_id: f.area_id || null, display_type: f.display_type, member_ids: f.member_ids })
@@ -79,10 +88,13 @@
 
 <svelte:head><title>{t('admin.groups.title')}</title></svelte:head>
 
-<h1 class="page-title">{t('admin.groups.title')}</h1>
+<AdminTabs />
+<div class="page-head">
+  <h1 class="page-title">{t('admin.groups.title')}</h1>
+  <div class="actions"><button type="button" onclick={openCreate}>{t('admin.groups.create')}</button></div>
+</div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
-<div class="actions"><button type="button" onclick={openCreate}>{t('admin.groups.create')}</button></div>
 
 {#if loaded}
   <DataTable {columns} rows={groups} rowKey={(g) => g.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.groups.title')}>
@@ -103,7 +115,7 @@
         <span>{t('admin.devices.area')}</span>
         <select bind:value={form.area_id}>
           <option value="">{t('devices.no_area')}</option>
-          {#each areas as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+          <AreaOptions {areas} {floors} />
         </select>
       </label>
       <label class="field">
@@ -115,14 +127,25 @@
       </label>
       <fieldset class="choices members">
         <legend>{t('admin.groups.members')}</legend>
-        {#each members as d (d.id)}
-          <label><input type="checkbox" checked={form.member_ids.includes(d.id)} onchange={(e) => toggleMember(d.id, e.currentTarget.checked)} /> {d.name}</label>
+        {#each choices as d (d.id)}
+          {#if d.options.length === 1}
+            {@const c = d.options[0]}
+            <label><input type="checkbox" checked={form.member_ids.includes(c.id)} onchange={(e) => toggleMember(c.id, e.currentTarget.checked)} /> {d.name}</label>
+          {:else}
+            <span class="device">{d.name}</span>
+            {#each d.options as c (c.id)}
+              <label class="cap"><input type="checkbox" checked={form.member_ids.includes(c.id)} onchange={(e) => toggleMember(c.id, e.currentTarget.checked)} /> {c.name}</label>
+            {/each}
+          {/if}
+        {:else}
+          <span class="meta">{t('admin.groups.no_choices')}</span>
         {/each}
       </fieldset>
+      {#if form.member_ids.length === 0}<p class="meta" id="group-members-hint">{t('admin.groups.members_required')}</p>{/if}
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
       <div class="actions">
         <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
-        <button type="submit" disabled={act.busy}>{t('common.save')}</button>
+        <button type="submit" disabled={act.busy || form.member_ids.length === 0} aria-describedby={form.member_ids.length === 0 ? 'group-members-hint' : undefined}>{t('common.save')}</button>
       </div>
     </form>
   </Dialog>
@@ -132,8 +155,16 @@
 
 <style>
   .members {
-    max-height: 12rem;
+    max-height: 16rem;
     overflow-y: auto;
     flex-direction: column;
+  }
+  .device {
+    font-size: var(--font-size-s);
+    font-weight: 600;
+    margin-block-start: var(--space-1);
+  }
+  .cap {
+    padding-inline-start: var(--space-4);
   }
 </style>
