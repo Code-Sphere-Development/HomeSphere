@@ -126,7 +126,8 @@
     "invalid_credentials_input": "The input is invalid. Please check username and password (minimum length).",
     "group_empty": "A group needs at least one member.",
     "group_member_invalid": "A chosen member does not exist (any more) or cannot be grouped.",
-    "group_cycle": "A group must not contain itself (not even through other groups)."
+    "group_cycle": "A group must not contain itself (not even through other groups).",
+    "not_convertible": "The “Aufgaben” (tasks) dashboard adapts to each viewer’s rights and cannot be converted or exported as a template."
   },
   "state": {
     "unknown": "unknown",
@@ -284,7 +285,8 @@
       "mqtt": "Built-in MQTT broker",
       "plugin_page": "Integration {name}",
       "plugin": "Page of the integration",
-      "market": "Plugins, widgets, templates and apps from sources"
+      "market": "Plugins, widgets, templates and apps from sources",
+      "tasks": "Lists, reminders and rights"
     },
     "areas": {
       "users": "Users",
@@ -296,7 +298,8 @@
       "integrations": "Integrations",
       "extensions": "Extensions",
       "system": "System",
-      "network": "Network"
+      "network": "Network",
+      "tasks": "Tasks"
     },
     "areas_desc": {
       "users": "Users, roles, grants, invitations, API tokens",
@@ -308,7 +311,8 @@
       "integrations": "Pages of the plugins",
       "extensions": "Marketplace, plugins, widget packages, apps",
       "system": "Settings, health, backup, log, MQTT, HA import",
-      "network": "Zigbee, Matter and radio hardware"
+      "network": "Zigbee, Matter and radio hardware",
+      "tasks": "Lists, reminders and rights"
     },
     "not_found_title": "Page not found",
     "no_integrations": "No integration with pages of its own is active. Enable plugins under Extensions › Plugins."
@@ -802,7 +806,8 @@
       "confirm_delete": "The dashboard \"{name}\" will be deleted.",
       "convert": "Convert to own dashboard",
       "convert_confirm": "Convert \"{name}\" to an own dashboard? Afterwards it can be edited freely on the dashboard and is no longer generated from the devices; the template is offered again.",
-      "convert_short": "Convert"
+      "convert_short": "Convert",
+      "not_convertible": "Not convertible"
     },
     "plugins": {
       "title": "Plugins",
@@ -1213,7 +1218,8 @@
         "plugins": "Plugins",
         "backup": "Backup plan",
         "location": "Location and time",
-        "apps": "Apps"
+        "apps": "Apps",
+        "tasks": "Tasks"
       },
       "keys": {
         "trusted_proxies": "Trusted proxies",
@@ -1248,11 +1254,21 @@
         },
         "apps": {
           "platform_url": "Public address of the platform"
+        },
+        "tasks": {
+          "done_visible_days": "Completed one-off tasks visible (days)",
+          "history_days": "Keep completion history (days)",
+          "default_reminder_time": "Reminder time for tasks without a time"
         }
       },
       "key_hints": {
         "security": {
           "require_admin_2fa": "Recommended as soon as the platform is reachable from outside."
+        },
+        "tasks": {
+          "done_visible_days": "How long “Show completed” shows a ticked one-off task. 0 = not at all.",
+          "history_days": "The platform deletes older history entries daily.",
+          "default_reminder_time": "On the due day, in the platform’s time zone."
         }
       },
       "hints": {
@@ -1264,7 +1280,8 @@
         "json": "JSON object",
         "number": "Decimal number, e.g. 52.52",
         "timezone": "IANA time zone or empty",
-        "url": "Only needed for apps with their own hostname, e.g. https://home.example.org"
+        "url": "Only needed for apps with their own hostname, e.g. https://home.example.org",
+        "time": "Time of day HH:MM"
       },
       "err_duration": "Invalid duration. Examples: 90s, 15m, 72h, 1h30m.",
       "err_int": "Please enter a whole number.",
@@ -1278,7 +1295,8 @@
       "err_dir": "The directory is not writable.",
       "err_locale": "German or English only.",
       "err_unknown": "Unknown setting {key}.",
-      "err_invalid": "Invalid value: {detail}"
+      "err_invalid": "Invalid value: {detail}",
+      "err_time": "A time of day HH:MM, e.g. 08:00."
     },
     "hardware": {
       "title": "Hardware",
@@ -1465,6 +1483,55 @@
       "empty": "No integration offers adding devices.",
       "no_match": "No integration matches “{q}”.",
       "market": "Get an integration from the marketplace"
+    },
+    "tasks": {
+      "title": "Tasks",
+      "intro": "Lists for tasks and the cleaning plan: room, reminders and who may use them. The tasks themselves are kept on the Tasks dashboard.",
+      "create": "Create list",
+      "name": "Name",
+      "owner": "Room or person",
+      "open": "Open tasks",
+      "count_overdue": "{open}, {overdue} of them overdue",
+      "access": "Rights",
+      "none": "No lists yet.",
+      "confirm_delete": "The list “{name}” is deleted with all its tasks and their history.",
+      "admins_only": "Admins only",
+      "icon": "Icon",
+      "area": "Room",
+      "no_area": "No room",
+      "person": "Person",
+      "no_person": "No person",
+      "reminders": "Reminders",
+      "notify_due": "Remind when due",
+      "digest": "Daily summary of overdue tasks",
+      "digest_time": "Summary at",
+      "reminders_hint": "The assigned person is reminded, otherwise everyone with at least “Complete”. Tasks without a time are announced at the reminder time of the system settings.",
+      "subject": "User or role",
+      "level": "Level",
+      "levels": {
+        "view": "View",
+        "complete": "Complete",
+        "edit": "Edit"
+      },
+      "level_hints": {
+        "view": "Sees the list and its tasks.",
+        "complete": "Sees the list and completes tasks.",
+        "edit": "Completes, creates, changes and deletes tasks."
+      },
+      "add_access": "Add right",
+      "edit_access": "Edit right",
+      "access_hint": "Admins may always do everything. An entry for a user beats their roles, otherwise the highest level of their roles applies. Without an entry the list is invisible.",
+      "confirm_remove_access": "{subject} loses the right to this list.",
+      "tasks": "Open tasks",
+      "open_dashboard": "Open on the Tasks dashboard",
+      "tasks_hint": "For overview only. Tasks are completed and edited on the Tasks dashboard.",
+      "no_dashboard": "For overview only. There is no Tasks dashboard yet; create one from the template “Tasks” under",
+      "task": "Task",
+      "due": "Due",
+      "assignee": "Assigned",
+      "recurrence": "Repeats",
+      "once": "once",
+      "no_tasks": "No open tasks."
     }
   },
   "hardware": {
@@ -1613,7 +1680,9 @@
       "none": "This widget has no further settings.",
       "apply": "Apply",
       "remove": "Remove widget",
-      "text": "Text"
+      "text": "Text",
+      "list_id": "List",
+      "list_ids": "Lists (none: all with recurring tasks)"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",
@@ -1652,7 +1721,8 @@
     },
     "loading_failed": "Notifications could not be loaded.",
     "action_failed": "The change could not be saved. Please try again.",
-    "ack_failed": "Acknowledging failed – the critical message keeps repeating. Please acknowledge again."
+    "ack_failed": "Acknowledging failed – the critical message keeps repeating. Please acknowledge again.",
+    "open_tasks": "Go to tasks"
   },
   "automations": {
     "fields": {
@@ -1715,7 +1785,15 @@
       "options": "Cases",
       "default": "Default",
       "args": "Parameters",
-      "to": "Target value"
+      "to": "Target value",
+      "list_id": "List",
+      "task_id": "Task",
+      "notes": "Note",
+      "due_in_days": "Due",
+      "due_days": "Days",
+      "task_title": "Task title",
+      "person_on_duty": "Person on duty",
+      "assignee": "Assigned to"
     },
     "errors": {
       "unknown_type": "Unknown type.",
@@ -1726,7 +1804,8 @@
       "too_many": "Too many blocks (at most 100).",
       "security_not_allowed": "Security relevant: the rule needs the permission \"May control security-relevant devices\" (administrators only).",
       "pin_protected": "Protected by a PIN: automations never control it.",
-      "owner_not_admin": "Platform problems are only available to rules owned by an administrator. Choose an administrator as owner."
+      "owner_not_admin": "Platform problems are only available to rules owned by an administrator. Choose an administrator as owner.",
+      "owner_no_right": "The rule's owner lacks the required level on this task list (triggers: view, action: edit)."
     },
     "trigger_types": {
       "state": "Device state changes",
@@ -1737,7 +1816,9 @@
       "mode": "Mode changes",
       "presence": "Presence changes",
       "health": "Health problem",
-      "availability": "Device becomes (un)available"
+      "availability": "Device becomes (un)available",
+      "task_due": "Task due",
+      "task_completed": "Task completed"
     },
     "condition_types": {
       "state": "Device state",
@@ -1760,7 +1841,8 @@
       "if": "If / else",
       "choose": "Choose between cases",
       "script": "Script",
-      "stop": "Stop"
+      "stop": "Stop",
+      "task_create": "Create task"
     },
     "before": "before",
     "after": "after",
@@ -1879,7 +1961,22 @@
       "otherwise": "otherwise",
       "after": "after {duration}",
       "when": "When {triggers}",
-      "only_if": "and only if {conditions}"
+      "only_if": "and only if {conditions}",
+      "task_due": "a task becomes due",
+      "task_due_list": "a task in \"{list}\" becomes due",
+      "task_due_task": "\"{task}\" becomes due",
+      "task_completed": "a task is completed",
+      "task_completed_list": "a task in \"{list}\" is completed",
+      "task_completed_task": "\"{task}\" is completed",
+      "task_person": "{name} on duty",
+      "unknown_list": "(unknown list)",
+      "task_create": "create task \"{title}\" in \"{list}\" ({due})",
+      "task_due_today": "due today",
+      "task_due_in": "due in {days} days",
+      "task_due_in_one": "due tomorrow",
+      "task_undated": "no due date",
+      "task_due_some": "a specific task becomes due",
+      "task_completed_some": "a specific task is completed"
     },
     "trace": {
       "title": "Run log",
@@ -1979,7 +2076,10 @@
         "availability": "Availability",
         "health": "Health",
         "time": "Time of day",
-        "interval": "Interval"
+        "interval": "Interval",
+        "task_due": "Task due",
+        "task_completed": "Task completed",
+        "task_create": "Create task"
       }
     },
     "status": {
@@ -2137,7 +2237,17 @@
     "dry_run_invalid": "Fix the marked entries first.",
     "dry_run_state_rule": "Dry runs exist for event rules. The engine evaluates a state rule continuously; its runs are in the run log.",
     "import_from_ha": "Import from Home Assistant",
-    "unknown_option": "unknown ({id})"
+    "unknown_option": "unknown ({id})",
+    "task_any_list": "(any list)",
+    "task_any_task": "(any task)",
+    "task_any_person": "(any person)",
+    "task_nobody": "(nobody)",
+    "task_due_none": "no due date",
+    "task_due_today": "today",
+    "task_due_in": "in … days",
+    "task_due_hint": "Fires once per due date: at the task's time, without one at the default reminder time. Does not fire if the task was created, changed or completed late only after it became due. The rule's owner needs at least view on the list.",
+    "task_completed_hint": "Fires when a task is ticked off. The person is the one who was on duty. The rule's owner needs at least view on the list.",
+    "task_create_hint": "The rule's owner needs edit on the list. The due date counts from the day of the run."
   },
   "haimport": {
     "title": "HA import",
@@ -2436,5 +2546,144 @@
   },
   "floors": {
     "none": "No floor"
+  },
+  "tasks": {
+    "weekday_short": {
+      "mo": "Mon",
+      "tu": "Tue",
+      "we": "Wed",
+      "th": "Thu",
+      "fr": "Fri",
+      "sa": "Sat",
+      "su": "Sun"
+    },
+    "rule": {
+      "title": "Recurrence",
+      "repeat": "Repeat",
+      "every": "Every",
+      "interval": "Interval",
+      "unit": {
+        "daily": "day(s)",
+        "weekly": "week(s)",
+        "monthly": "month(s)",
+        "yearly": "year(s)"
+      },
+      "mode": "Count",
+      "mode_fixed": "On a fixed schedule",
+      "mode_after_done": "From the day of completion",
+      "weekdays": "On weekdays",
+      "monthday": "On day of month",
+      "month": "In month",
+      "preview": "Preview",
+      "next_dates": "The next dates",
+      "next_dates_after_done": "The next dates, each completed on its due day",
+      "needs_due": "Set a due date for recurrence and preview.",
+      "invalid": {
+        "interval": "The interval must be between 1 and 365.",
+        "weekdays": "Choose at least one weekday.",
+        "monthday": "This day does not exist in the chosen month.",
+        "month": "Choose a month.",
+        "freq": "Choose a recurrence.",
+        "mode": "Choose how to count."
+      },
+      "and": "and",
+      "daily_one": "Every day",
+      "daily_other": "Every {n} days",
+      "weekly_one": "Every week on {days}",
+      "weekly_other": "Every {n} weeks on {days}",
+      "monthly_one": "Every month on day {day}",
+      "monthly_other": "Every {n} months on day {day}",
+      "month_end": "(the last day in shorter months)",
+      "yearly_one": "Every year on {month} {day}",
+      "yearly_other": "Every {n} years on {month} {day}",
+      "daily_after_one": "One day after completion",
+      "daily_after_other": "Every {n} days after completion",
+      "weekly_after_one": "One week after completion",
+      "weekly_after_other": "Every {n} weeks after completion",
+      "monthly_after_one": "One month after completion",
+      "monthly_after_other": "Every {n} months after completion",
+      "yearly_after_one": "One year after completion",
+      "yearly_after_other": "Every {n} years after completion"
+    },
+    "due": {
+      "today": "today",
+      "tomorrow": "tomorrow",
+      "in_days": "in {n} days",
+      "on": "on {date}",
+      "overdue_one": "overdue for 1 day",
+      "overdue_other": "overdue for {n} days"
+    },
+    "list": {
+      "no_list": "No list chosen. Choose a list in the widget settings.",
+      "no_access": "No permission",
+      "failed": "The tasks could not be loaded.",
+      "counts": "{open} open",
+      "counts_overdue": "{open} open, {overdue} of them overdue",
+      "empty": "No open tasks.",
+      "new": "New task",
+      "add": "Add",
+      "show_done": "Show completed",
+      "hide_done": "Hide completed",
+      "complete": "Complete “{title}”",
+      "reopen": "Reopen",
+      "reopen_title": "Reopen “{title}”",
+      "done": "Done",
+      "recurring": "recurring",
+      "assignee": "Assigned: {name}",
+      "edit": "Edit “{title}”",
+      "completed": "“{title}” done.",
+      "undo": "Undo",
+      "already_done": "The task was completed or changed meanwhile.",
+      "undo_expired": "This can no longer be undone.",
+      "action_failed": "That did not work. Please try again."
+    },
+    "week": {
+      "title": "Chore plan",
+      "prev": "Previous week",
+      "next": "Next week",
+      "this_week": "This week",
+      "range": "{from} – {to}",
+      "task": "Task",
+      "today": "today",
+      "empty": "No recurring tasks this week.",
+      "nothing": "Nothing planned",
+      "done": "done",
+      "open": "open",
+      "skipped": "skipped",
+      "overdue": "overdue",
+      "nobody": "nobody",
+      "complete": "Complete “{title}” for today",
+      "tick": "Complete",
+      "failed": "The chore plan could not be loaded."
+    },
+    "dialog": {
+      "new_title": "New task",
+      "edit_title": "Edit task",
+      "title": "Title",
+      "notes": "Note",
+      "due_date": "Due on",
+      "due_time": "Time",
+      "assignee": "Assigned to",
+      "nobody": "Nobody",
+      "rotation": "Rotation",
+      "rotation_hint": "People taking turns when the task is completed, in order. Drag to sort or use the arrows.",
+      "rotation_empty": "No rotation.",
+      "rotation_add": "Add person",
+      "rotation_choose": "Choose person",
+      "move_up": "Move {name} up",
+      "move_down": "Move {name} down",
+      "remove": "Remove {name}",
+      "delete": "Delete",
+      "delete_confirm": "Really delete?",
+      "save": "Save",
+      "title_required": "Please enter a title.",
+      "due_required": "A recurring task needs a due date.",
+      "rule_invalid": "The recurrence is incomplete.",
+      "save_failed": "The task could not be saved.",
+      "conflict": "The task was changed meanwhile (ticked off, for instance). The current version is loaded and your changes are kept – please check and save again.",
+      "conflict_gone": "The task was changed or deleted meanwhile and could not be reloaded.",
+      "delete_failed": "The task could not be deleted.",
+      "removed_person": "(removed)"
+    }
   }
 }

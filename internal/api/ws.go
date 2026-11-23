@@ -18,6 +18,7 @@ import (
 	"smarthome/internal/identity"
 	"smarthome/internal/notify"
 	"smarthome/internal/policy"
+	"smarthome/internal/tasks"
 )
 
 // WebSocket limits and intervals.
@@ -281,7 +282,7 @@ func (c *wsConn) run() {
 	defer ioStop()
 	sub := c.s.deps.Bus.SubscribeWithStats(c.s.wsBuffer,
 		events.KindState, events.KindDeviceEvent, events.KindPolicyChanged, events.KindDeviceChanged, events.KindHealth,
-		events.KindNotification, events.KindAppsChanged, events.KindMarketChanged)
+		events.KindNotification, events.KindAppsChanged, events.KindMarketChanged, events.KindTasksChanged)
 	defer sub.Cancel()
 
 	var wg sync.WaitGroup
@@ -706,6 +707,16 @@ func (c *wsConn) handleEvent(ev events.Event) {
 		if admin, _ := c.isAdmin(); admin {
 			c.sendControl(encode(map[string]string{"type": "market_changed"}))
 		}
+	case events.KindTasksChanged:
+		// Only a signal with the ids of the lists this session may see (or
+		// could see until now); the client reloads them with its own level.
+		ce, ok := ev.Payload.(tasks.ChangedEvent)
+		if !ok {
+			return
+		}
+		if ids := c.visibleTaskLists(ce); len(ids) > 0 {
+			c.sendControl(encode(map[string]any{"type": "tasks_changed", "list_ids": ids}))
+		}
 	case events.KindNotification:
 		// Personal: only the connections of the recipient (a session, never
 		// an API token) get it.
@@ -842,6 +853,40 @@ func (c *wsConn) isAdmin() (admin, ok bool) {
 		return false, false
 	}
 	return u.IsAdmin && !u.Disabled, true
+}
+
+// visibleTaskLists returns the lists of a tasks_changed event the
+// connection's user has at least view on, now or (ce.Before) before the
+// change. Only sessions get it: the task endpoints are for sessions. The
+// user is read afresh, so roles and the disabled flag are current.
+func (c *wsConn) visibleTaskLists(ce tasks.ChangedEvent) []string {
+	st := c.s.deps.Tasks
+	if st == nil || c.actor.Kind != policy.ActorUser || c.cookie == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	u, err := c.s.deps.Identity.GetUser(ctx, c.actor.UserID)
+	if err != nil {
+		if !errors.Is(err, identity.ErrNotFound) {
+			slog.Error("api: websocket task lists: user lookup failed", "err", err)
+		}
+		return nil
+	}
+	sub := policy.Subject{UserID: u.ID, RoleIDs: u.RoleIDs, IsAdmin: u.IsAdmin, Disabled: u.Disabled}
+	var out []string
+	for _, id := range ce.ListIDs {
+		lvl, err := st.LevelFor(ctx, sub, id)
+		if err != nil && !errors.Is(err, tasks.ErrNotFound) {
+			slog.Error("api: websocket task lists: level lookup failed", "list", id, "err", err)
+			continue
+		}
+		// Decide grants admins edit on any list, a deleted one included.
+		if (err == nil && lvl.AtLeast(tasks.LevelView)) || tasks.Decide(ce.Before[id], sub).AtLeast(tasks.LevelView) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // queueState queues the state of a capability (see queue).

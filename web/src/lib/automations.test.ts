@@ -7,6 +7,8 @@ import {
   isDirty,
   clone,
   describeAction,
+  describeTraceTrigger,
+  describeTrigger,
   dayList,
   draftOf,
   formatDuration,
@@ -317,6 +319,88 @@ describe('validation mirrors the core', () => {
     for (let i = 0; i < 10; i++) cond = { type: 'not', items: [cond] };
     const d = draftWith([{ type: 'state', capability_id: 'c-water' }], [{ type: 'stop' }], [cond]);
     expect(validateDraft(d, { refs: lookup }).map((i) => i.code)).toContain('too_deep');
+  });
+});
+
+describe('task triggers and the task action', () => {
+  const rule = (triggers: unknown[], actions: unknown[] = [{ type: 'stop' }]): Draft => {
+    const d = newDraft('event', 'u1');
+    d.name = 'Aufgaben';
+    d.definition = { version: 1, triggers, conditions: [], actions };
+    return d;
+  };
+  const taskLookup = { ...lookup, taskListExists: (id: string) => id === 'l-bad' };
+  const codes = (d: Draft) => validateDraft(d, { refs: taskLookup }).map((i) => `${i.code}@${i.path}`);
+
+  test('valid task triggers and actions', () => {
+    expect(
+      codes(
+        rule(
+          [{ type: 'task_due' }, { type: 'task_due', list_id: 'l-bad', task_id: 't1' }, { type: 'task_completed', person_id: 'p-anna' }],
+          [newNode('action', 'task_create'), { type: 'task_create', list_id: 'l-bad', title: 'Müll', notes: 'blau', due_in_days: 365, person_id: 'p-anna' }].map((n, i) =>
+            i === 0 ? { ...n, list_id: 'l-bad', title: 'Bad putzen' } : n
+          )
+        )
+      )
+    ).toEqual([]);
+    // Undated: no due_in_days at all.
+    expect(codes(rule([{ type: 'task_due' }], [{ type: 'task_create', list_id: 'l-bad', title: 'x' }]))).toEqual([]);
+  });
+
+  test('missing and invalid fields, unknown references', () => {
+    expect(codes(rule([{ type: 'task_due', list_id: 'l-ghost' }, { type: 'task_completed', person_id: 'p-ghost' }], [newNode('action', 'task_create')]))).toEqual([
+      'unknown_ref@triggers[0].list_id',
+      'unknown_ref@triggers[1].person_id',
+      'missing_field@actions[0].list_id',
+      'missing_field@actions[0].title'
+    ]);
+    const long = 'x'.repeat(201);
+    expect(
+      codes(rule([{ type: 'task_due' }], [{ type: 'task_create', list_id: 'l-bad', title: long, notes: 'n'.repeat(4001), due_in_days: 366, person_id: 'p-ghost' }]))
+    ).toEqual(['invalid_value@actions[0].title', 'invalid_value@actions[0].notes', 'invalid_value@actions[0].due_in_days', 'unknown_ref@actions[0].person_id']);
+    expect(codes(rule([{ type: 'task_due' }], [{ type: 'task_create', list_id: 'l-bad', title: 'x', due_in_days: 1.5 }]))).toEqual(['invalid_value@actions[0].due_in_days']);
+    expect(codes(rule([{ type: 'task_due' }], [{ type: 'task_create', list_id: 'l-bad', title: 'x', due_in_days: -1 }]))).toEqual(['invalid_value@actions[0].due_in_days']);
+  });
+
+  test('a wait cannot await a task trigger', () => {
+    expect(codes(rule([{ type: 'task_due' }], [{ type: 'wait', until: { type: 'task_completed' }, timeout_seconds: 60 }]))).toEqual(['invalid_value@actions[0].until']);
+  });
+
+  test('task lists that could not be loaded do not make references look unknown', () => {
+    expect(validateDraft(rule([{ type: 'task_due', list_id: 'l-ghost' }]), { refs: lookup })).toEqual([]);
+  });
+
+  test('the owner lacking the level on the list comes back from the core as an issue', () => {
+    const e = new ApiError('owner_no_right', 400, "actions[0].list_id: the rule's owner needs edit on task list \"l1\"");
+    expect(serverIssue(e)).toEqual({ code: 'owner_no_right', path: 'actions[0].list_id', detail: undefined });
+  });
+
+  test('summaries', () => {
+    const r: SummaryRefs = { ...refs, taskList: (id) => (id === 'l-bad' ? 'Bad' : undefined), task: (id) => (id === 't1' ? 'Waschbecken' : undefined) };
+    const def = {
+      version: 1,
+      triggers: [{ type: 'task_due' }, { type: 'task_due', list_id: 'l-bad' }, { type: 'task_completed', list_id: 'l-bad', task_id: 't1', person_id: 'p-anna' }],
+      conditions: [],
+      actions: [
+        { type: 'task_create', list_id: 'l-bad', title: 'Spiegel', due_in_days: 0 },
+        { type: 'task_create', list_id: 'l-x', title: 'Fenster', due_in_days: 3 },
+        { type: 'task_create', list_id: 'l-bad', title: 'Notiz' }
+      ]
+    };
+    expect(summarizeRule(r, 'event', def)).toBe(
+      'Wenn eine Aufgabe fällig wird oder eine Aufgabe in „Bad“ fällig wird oder „Waschbecken“ erledigt wird (Anna ist dran) → ' +
+        'Aufgabe „Spiegel“ in „Bad“ anlegen (fällig heute); Aufgabe „Fenster“ in „(unbekannte Liste)“ anlegen (fällig in 3 Tagen); Aufgabe „Notiz“ in „Bad“ anlegen (ohne Fälligkeit)'
+    );
+    // Without names (tasks not loaded): no crash, a neutral word.
+    expect(describeTrigger(refs, { type: 'task_completed', task_id: 't1' })).toBe('eine bestimmte Aufgabe erledigt wird');
+    setLocale('en');
+    expect(describeTrigger(r, { type: 'task_due', list_id: 'l-bad' })).toBe('a task in "Bad" becomes due');
+    expect(describeAction(r, { type: 'task_create', list_id: 'l-bad', title: 'Mop', due_in_days: 1 })).toBe('create task "Mop" in "Bad" (due tomorrow)');
+  });
+
+  test('the trace names the task of the occurrence', () => {
+    expect(describeTraceTrigger(refs, { type: 'task_completed', index: 0, detail: { title: 'Waschbecken', task_id: 't1' } })).toBe('Aufgabe erledigt: Waschbecken');
+    expect(describeTraceTrigger(refs, { type: 'task_due', index: 0, simulated: true })).toBe('Aufgabe fällig (Probelauf)');
   });
 });
 

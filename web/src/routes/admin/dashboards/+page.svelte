@@ -193,7 +193,10 @@
   <DataTable {columns} {rows} rowKey={(d) => d.id} defaultSort={{ key: 'position', dir: 'asc' }} caption={t('admin.dashboards.title')}>
     {#snippet actions(d)}
       <button type="button" class="secondary" onclick={() => openEdit(d)}>{t('admin.edit')}</button>
-      {#if d.template}
+      {#if d.template === 'todo'}
+        <!-- The Aufgaben dashboard follows each viewer's task lists: it cannot be converted. -->
+        <span class="meta" title={t('errors.not_convertible')}>{t('admin.dashboards.not_convertible')}</span>
+      {:else if d.template}
         <button
           type="button"
           class="secondary"

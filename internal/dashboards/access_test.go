@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"smarthome/internal/policy"
 )
 
 func TestCanOpenUserBeatsRole(t *testing.T) {
@@ -76,5 +78,62 @@ func TestDeleteRoleAndUserRemovesAccessEntries(t *testing.T) {
 	list, err := f.svc.Access(ctx, KindDashboard, d.ID)
 	if err != nil || len(list) != 1 || list[0].UserID != u.ID {
 		t.Fatalf("access after role delete: %+v %v", list, err)
+	}
+}
+
+func TestTemplateAudience(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.svc.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	todo, err := f.svc.GetBySlug(ctx, "aufgaben")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, err := f.svc.GetBySlug(ctx, "medien")
+	if err != nil {
+		t.Fatal(err)
+	}
+	anna, bob := f.user("anna"), f.user("bob")
+	asked := 0
+	f.svc.SetTemplateAudience(TemplateTodo, func(_ context.Context, s policy.Subject) bool {
+		asked++
+		return s.UserID == anna.ID // anna sees a task list
+	})
+	// API tokens (no session mark) are not admitted through the audience.
+	if f.svc.CanOpen(ctx, KindDashboard, todo.ID, sub(anna)) {
+		t.Fatal("audience without a session")
+	}
+	ctx = WithSessionViewer(ctx)
+	if !f.svc.CanOpen(ctx, KindDashboard, todo.ID, sub(anna)) || f.svc.CanOpen(ctx, KindDashboard, todo.ID, sub(bob)) {
+		t.Fatal("audience decides the Aufgaben dashboard")
+	}
+	if f.svc.CanOpen(ctx, KindDashboard, media.ID, sub(anna)) {
+		t.Fatal("other templates stay admin-only")
+	}
+	disabled := sub(anna)
+	disabled.Disabled = true
+	if f.svc.CanOpen(ctx, KindDashboard, todo.ID, disabled) {
+		t.Fatal("disabled")
+	}
+	// The navigation lists it as well, asking the audience once.
+	asked = 0
+	n, err := f.svc.Navigation(ctx, sub(anna), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := navIDs(n); len(got) != 1 || got[0] != "aufgaben" || asked != 1 {
+		t.Fatalf("navigation %v (asked %d)", got, asked)
+	}
+	// An explicit user deny beats the audience.
+	if err := f.svc.SetAccess(ctx, KindDashboard, todo.ID, []AccessEntry{{UserID: anna.ID, Allowed: false}}); err != nil {
+		t.Fatal(err)
+	}
+	if f.svc.CanOpen(ctx, KindDashboard, todo.ID, sub(anna)) {
+		t.Fatal("deny must beat the audience")
+	}
+	if n, _ := f.svc.Navigation(ctx, sub(anna), ""); len(navIDs(n)) != 0 {
+		t.Fatalf("navigation after deny %v", navIDs(n))
 	}
 }

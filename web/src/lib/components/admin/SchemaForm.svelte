@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { analyze, build, draftOf, MASK, validate, type Draft, type Translations } from '$lib/admin/schema';
+  import { analyze, build, draftOf, MASK, validate, type Choices, type Draft, type Translations } from '$lib/admin/schema';
   import { t } from '$lib/i18n';
 
   /**
@@ -15,7 +15,8 @@
     submitLabel,
     busy = false,
     formId,
-    translations = {}
+    translations = {},
+    choices = {}
   }: {
     schema: unknown;
     value: unknown;
@@ -26,11 +27,13 @@
     formId?: string;
     /** The plugin's texts per language, for titles and enum options. */
     translations?: Translations;
+    /** Dynamic choice sets by format name (see $lib/admin/schema Choices). */
+    choices?: Choices;
   } = $props();
 
   const uid = `sf-${Math.random().toString(36).slice(2)}`;
   // svelte-ignore state_referenced_locally
-  const fields = analyze(schema, translations);
+  const fields = analyze(schema, translations, choices);
   // svelte-ignore state_referenced_locally
   let draft = $state<Draft>(fields ? draftOf(fields, value) : {});
   let submitted = $state(false);
@@ -92,6 +95,27 @@
             onbeforeinput={(e) => clearMask(f.name, e.currentTarget)}
             aria-invalid={errors[f.name] ? 'true' : undefined}
           />
+        {:else if f.kind === 'array' && f.options}
+          {@const ticked = String(draft[f.name] ?? '').split('\n').filter(Boolean)}
+          <fieldset class="ticks" {id}>
+            <legend>{f.title}</legend>
+            {#each f.options as o (o.value)}
+              <label class="inline">
+                <input
+                  type="checkbox"
+                  checked={ticked.includes(o.value)}
+                  onchange={(e) => {
+                    // In the order of the choices; values not among them (not the editor's to see) stay.
+                    const on = e.currentTarget.checked;
+                    const known = f.options!.map((c) => c.value);
+                    const next = known.filter((v) => (v === o.value ? on : ticked.includes(v)));
+                    draft[f.name] = [...next, ...ticked.filter((v) => !known.includes(v))].join('\n');
+                  }}
+                />
+                <span>{o.label}</span>
+              </label>
+            {/each}
+          </fieldset>
         {:else if f.kind === 'array'}
           <label for={id}>{f.title}</label>
           <textarea {id} rows="4" bind:value={draft[f.name] as string} aria-invalid={errors[f.name] ? 'true' : undefined}></textarea>
@@ -120,6 +144,17 @@
 {/if}
 
 <style>
+  .ticks {
+    display: grid;
+    gap: var(--space-1);
+    border: 0;
+    padding: 0;
+    margin: 0;
+  }
+  .ticks legend {
+    padding: 0;
+    margin-block-end: var(--space-1);
+  }
   .field {
     display: grid;
     gap: 0.25rem;

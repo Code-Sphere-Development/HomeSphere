@@ -538,9 +538,13 @@ unter „Ohne Etage“). Nach so einem Import die Etagen neu zuordnen oder vorhe
 
 ## Dashboards und Editor
 
-Beim ersten Start legt der Kern fünf Standard-Dashboards an (Beleuchtung, Medien, Sicherheit, Raumklima, Wartung/Health).
-Sie werden aus den Geräten erzeugt, die der jeweilige Betrachter sehen darf, und sind zunächst nur für Admins offen;
-wer sie noch sehen darf, legt die Verwaltung fest (Rollen und Freigaben). Dazu kommen eigene Dashboards.
+Beim ersten Start legt der Kern sechs Standard-Dashboards an (Beleuchtung, Aufgaben, Medien, Sicherheit, Raumklima,
+Wartung/Health). Sie werden aus den Geräten erzeugt, die der jeweilige Betrachter sehen darf, und sind zunächst nur für
+Admins offen; wer sie noch sehen darf, legt die Verwaltung fest (Rollen und Freigaben). Dazu kommen eigene Dashboards.
+Das Dashboard „Aufgaben“ entsteht aus den Aufgabenlisten des Betrachters und ist für alle offen, die mindestens eine
+Liste sehen (eine ausdrückliche Sperre für den Benutzer gilt trotzdem; API-Tokens nur über die Freigabe). Es lässt sich
+nicht in ein eigenes Dashboard umwandeln. Installationen, die vor den Aufgaben eingerichtet wurden, legen es unter
+Verwaltung › Dashboards aus der Vorlage an.
 
 - **Bearbeiten:** Admins sehen auf jedem Dashboard die Schaltfläche „Bearbeiten“. Der Editor arbeitet direkt auf dem
   Dashboard: Kacheln ziehen und am Griff unten rechts vergrößern, „Widget hinzufügen“ (Suche über Geräte, Fähigkeiten,
@@ -872,6 +876,117 @@ optional Web Push und Telegram. Stufen: `info`, `warning`, `critical`.
    Chat, der schon mit einem anderen Benutzer verknüpft ist, wird nie umgehängt (der Code verfällt, der Bot schweigt).
 
 Der Kern holt Nachrichten per Long Polling ab; es ist keine eingehende Verbindung und keine öffentliche Adresse nötig.
+
+## Aufgaben
+
+Aufgabenlisten und Putzplan. Listen und Rechte pflegen Administratoren unter Verwaltung → Aufgaben; abgehakt und
+bearbeitet wird nur auf Dashboards, mit den Widgets „Aufgabenliste“ (`task_list`) und „Putzplan“ (`chore_week`).
+
+- **Standard-Dashboard „Aufgaben“** (Vorlage `todo`): Neue Installationen bekommen es automatisch, bestehende legen es
+  unter Verwaltung → Dashboards aus der Vorlage an. Es zeigt jedem genau die Listen, die er sehen darf (oben der Putzplan
+  über die Listen mit wiederkehrenden Aufgaben), und ist für alle sichtbar, die mindestens eine Liste sehen. Ein
+  ausdrückliches Verbot in den Dashboard-Rechten geht vor. Es lässt sich nicht in ein freies Dashboard umwandeln.
+- **Datum und Uhrzeit** gelten immer in der Zeitzone der Plattform (Verwaltung → Einstellungen → Standort und Zeit),
+  nicht in der des Browsers. Fälligkeiten sind ein Tag (`YYYY-MM-DD`), optional mit Uhrzeit.
+- **Überfällig ist tagesgenau:** Eine Aufgabe ist überfällig, sobald ihr Fälligkeitstag vorbei ist. Die Uhrzeit zählt
+  dafür nicht – eine Aufgabe „heute, 09:00“ heißt bis Mitternacht „heute“ und erst am Folgetag „überfällig“. Die Uhrzeit
+  bestimmt nur den Zeitpunkt der Erinnerung und des Auslösers „Aufgabe fällig“.
+- **Personen** sind die Personen unter Verwaltung → Helfer. Zuständigkeit und Wechsel beziehen sich auf sie;
+  Erinnerungen erreichen eine Person nur über den mit ihr verknüpften Benutzer.
+
+### Listen und Rechte
+
+Jede Liste hat optional einen Raum oder eine Person (nur zur Anzeige) und eigene Einstellungen für Erinnerungen. Rechte
+werden je Liste an Benutzer oder Rollen vergeben, in drei Stufen:
+
+| Stufe        | darf                                                                  |
+|--------------|-----------------------------------------------------------------------|
+| Ansehen      | Liste, Aufgaben und Verlauf sehen                                     |
+| Abhaken      | zusätzlich abhaken, rückgängig machen, erledigte wieder öffnen        |
+| Bearbeiten   | zusätzlich Aufgaben anlegen, ändern (Wiederholung, Wechsel), löschen  |
+
+- Administratoren dürfen immer alles; deaktivierte Benutzer nichts.
+- Ein Eintrag für den Benutzer geht seinen Rollen vor (auch nach unten); sonst gilt die höchste Stufe seiner Rollen.
+- **Ohne Eintrag ist die Liste unsichtbar:** Die Schnittstelle antwortet für Liste, Aufgaben und Verlauf mit 404, das
+  Widget zeigt nur „Keine Berechtigung“ ohne Listennamen, `tasks_changed` über WebSocket und Erinnerungen kommen nicht an.
+- Listen anlegen, umbenennen, löschen und Rechte vergeben nur Administratoren. Löschen entfernt die Aufgaben und ihren
+  Verlauf mit. Änderungen stehen im Protokoll (`task_list.*`, `task.*`, nur mit IDs).
+
+### Wiederholung und Wechsel
+
+Eine Aufgabe ist einmalig oder wiederkehrend: täglich, wöchentlich (an gewählten Wochentagen), monatlich (an einem Tag
+des Monats; gibt es ihn nicht, am Monatsletzten) oder jährlich, jeweils alle 1–365 Einheiten. Eine wiederkehrende Aufgabe
+braucht eine erste Fälligkeit. Es gibt nie zwei offene Vorkommen und nie ein Zurücksetzen von Hand: Abhaken rückt die
+Aufgabe selbst weiter.
+
+- **Nach festem Plan:** Die neue Fälligkeit ist der erste Termin des Plans **nach heute**. Wird verspätet abgehakt (die
+  Aufgabe „Montags Bad“ erst am Donnerstag der übernächsten Woche), werden die dazwischen verpassten Termine im Verlauf
+  als **ausgelassen** vermerkt (höchstens 50) und nicht nachgeholt; der Plan bleibt beim Montag. Ein Termin von heute
+  zählt nicht als ausgelassen.
+- **Ab dem Tag der Erledigung:** Die neue Fälligkeit ist der Tag des Abhakens plus der Abstand („3 Tage nach
+  Erledigung“), egal wann sie fällig war.
+- **Wechsel:** Eine geordnete Liste von Personen, die sich abwechseln. Ohne eigene Angabe ist die erste zuständig. Beim
+  Abhaken wird die nächste nach der bisher zuständigen dran, zyklisch. Bei einem Termin, der beim verspäteten Abhaken
+  ausgelassen wird, rückt der Wechsel **nicht** weiter: Wer dran war und nicht erledigt hat, bleibt bis zum Abhaken
+  zuständig, danach folgt die nächste Person. Gelöschte Personen werden übersprungen; ist die bisher zuständige nicht
+  mehr im Wechsel, ist die erste dran.
+- **Rückgängig:** Bis 10 Minuten nach dem Abhaken (das Widget zeigt dafür 10 Sekunden lang „Rückgängig“; danach geht es
+  über die Schnittstelle). Fälligkeit und Zuständigkeit kommen zurück, der Verlaufseintrag samt ausgelassenen Terminen
+  verschwindet. Das Abhaken anderer (oder einer Automation) macht nur rückgängig, wer „Bearbeiten“ hat; nach einer
+  Änderung an der Aufgabe geht es nicht mehr.
+- **Gleichzeitig abhaken:** Haken zwei Personen dieselbe Fälligkeit zugleich ab, rückt die Aufgabe nur einmal weiter; die
+  zweite bekommt „Die Aufgabe wurde inzwischen schon erledigt oder geändert.“
+- **Bearbeiten während jemand abhakt:** Der Dialog speichert nur die geänderten Felder und nur, solange die Aufgabe
+  unverändert ist (`expected_updated_at`, sonst 409 `conflict`). Wurde sie inzwischen abgehakt oder anderswo geändert,
+  lädt der Dialog die aktuelle Fassung, behält die eigenen Änderungen und bittet, erneut zu speichern – ein Abhaken wird
+  so nie zurückgerollt.
+- **Einmalige Aufgaben** bleiben nach dem Abhaken 7 Tage als erledigt sichtbar (`tasks.done_visible_days`) und lassen sich
+  wieder öffnen. Den Verlauf hält die Plattform 365 Tage (`tasks.history_days`).
+- Der **Putzplan** zeigt je Woche, wer an welchem Tag dran ist, was erledigt, offen, überfällig oder ausgelassen ist; in
+  der Spalte von heute wird abgehakt.
+
+### Erinnerungen und Sammelmeldung
+
+Einstellbar je Liste (Verwaltung → Aufgaben → Liste):
+
+- **Bei Fälligkeit erinnern** (Standard an): am Fälligkeitstag zur Uhrzeit der Aufgabe, ohne Uhrzeit zur
+  Erinnerungszeit aus den Systemeinstellungen (`tasks.default_reminder_time`, Standard 08:00). Stufe `info`, Text
+  „Fällig: <Titel>“ mit der Liste. Ein Tag, an dem die Plattform durchgehend aus war, wird nicht nachgeholt; die Aufgabe
+  erscheint dann in der Sammelmeldung.
+- **Tägliche Sammelmeldung** zu überfälligen Aufgaben (Standard 18:00): einmal am Tag je Empfänger, etwa
+  „3 Aufgaben überfällig“ mit den Listen. Wird nach der Uhrzeit noch eine Aufgabe überfällig gesetzt, folgt eine
+  ergänzte Meldung, die wieder alle überfälligen Aufgaben des Tages enthält. **Abschalten:** in der Liste den Haken bei
+  „Tägliche Sammelmeldung zu überfälligen Aufgaben“ entfernen und speichern (über die Schnittstelle
+  `notify_overdue_time: ""` bei `PATCH /api/v1/admin/tasks/lists/{id}`); die Erinnerung bei Fälligkeit schaltet „Bei
+  Fälligkeit erinnern“ getrennt ab.
+- **Empfänger:** der mit der zuständigen Person verknüpfte Benutzer, sonst alle mit mindestens „Abhaken“ (also auch
+  Administratoren) – immer nur, wer die Liste sehen darf.
+- Jede Erinnerung wird einmal je Fälligkeit geschickt, auch über einen Neustart oder eine zurückgestellte Uhr hinweg
+  (vermerkt in `task_reminders`). Scheitert der Versand, versucht es der Kern minütlich erneut, längstens bis Mitternacht.
+
+### Automationen mit Aufgaben
+
+- **Auslöser „Aufgabe fällig“** (`task_due`): feuert einmal je Fälligkeit zu ihrer Uhrzeit bzw. zur Erinnerungszeit,
+  optional nur für eine Liste, eine Aufgabe oder die zuständige Person. Er feuert **nicht**
+  - für eine Fälligkeit, die verstrich, während der Kern aus war (kein Nachholen nach einem Neustart);
+  - für eine Aufgabe, die erst angelegt oder geändert wurde, als sie schon fällig war (verhindert, dass eine Regel
+    „fällig → Aufgabe anlegen, fällig heute“ sich selbst endlos auslöst); auch Rückgängig löst ihn nicht erneut aus;
+  - wenn der Besitzer der Regel die Liste nicht (mehr) sehen darf; das steht im Log.
+- **Auslöser „Aufgabe erledigt“** (`task_completed`): feuert beim Abhaken, optional gefiltert auf Liste, Aufgabe oder
+  die Person, die dran war. Rückgängig löst ihn nicht aus.
+- **Aktion „Aufgabe anlegen“** (`task_create`): legt in einer Liste eine Aufgabe an (Titel, optional Notiz,
+  Fälligkeit „heute“, „in N Tagen“ oder keine, zuständige Person).
+- Für die Auslöser braucht der Besitzer der Regel mindestens „Ansehen“, für die Aktion „Bearbeiten“; geprüft beim
+  Speichern und bei jeder Ausführung (sonst „abgelehnt“ im Ablaufprotokoll). Ein „Warten auf“ kann nicht auf einen
+  Aufgaben-Auslöser warten.
+
+### Datensicherung
+
+Der YAML-Export enthält `task_lists.yaml` (Listen, Erinnerungs-Einstellungen, Rechte) und `tasks.yaml` (offene und
+wiederkehrende Aufgaben); erledigte einmalige Aufgaben, Verlauf und Helfer-Personen fehlen. Beim Import bleiben
+Personenbezüge nur erhalten, wenn die Person im Ziel existiert. **Achtung:** Der Stand der Datei gilt – ein Import einer
+älteren Sicherung öffnet einmalige Aufgaben wieder, die seitdem erledigt wurden. Einzelheiten:
+[betrieb/datensicherung.md](betrieb/datensicherung.md#exportimport-der-konfiguration).
 
 ## Umzug aus Home Assistant
 

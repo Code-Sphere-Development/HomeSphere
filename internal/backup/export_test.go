@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"smarthome/internal/identity"
 	"smarthome/internal/secrets"
 	"smarthome/internal/store"
+	"smarthome/internal/tasks"
 )
 
 // IDs of the seeded configuration (inserted out of ID order on purpose).
@@ -1001,5 +1003,210 @@ func TestFloorDecisionsRoundTrip(t *testing.T) {
 	}
 	if living != 1 || kitchen != 0 {
 		t.Fatalf("old export: floor_manual %d %d", living, kitchen)
+	}
+}
+
+const (
+	listClean   = "01LISTCLEAN000000000000A"
+	listGarden  = "01LISTGARDEN00000000000B"
+	taskVacuum  = "01TASKVACUUM00000000000A"
+	taskBulbs   = "01TASKBULBS000000000000B"
+	taskDone    = "01TASKDONE0000000000000C"
+	personAnna  = "01PERSONANNA0000000000A"
+	personBen   = "01PERSONBEN00000000000B"
+	vacuumRule  = `{"freq":"weekly","interval":1,"weekdays":["mo","th"],"mode":"fixed"}`
+	taskSeedSQL = `INSERT INTO task_lists (id, name, icon, area_id, person_id, notify_due, notify_overdue_time, created_at, updated_at)
+		VALUES (?, 'Putzplan', 'mdi:broom', ?, ?, 1, '', 'x', 'x'), (?, 'Garten', 'mdi:flower', NULL, NULL, 0, '07:30', 'x', 'x')`
+)
+
+// seedTasks adds two lists (one with the overdue digest off), access entries
+// of a user and a role, a recurring task with rotation, an open and a done
+// one-off task. Helper persons are not exported, so the target of a round
+// trip must have them itself.
+func seedTasks(t *testing.T, db *store.DB) {
+	t.Helper()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	seedPersons(t, db)
+	exec(taskSeedSQL, listClean, areaKitch, personAnna, listGarden)
+	exec(`INSERT INTO task_list_access (list_id, user_id, role_id, level) VALUES (?, ?, NULL, 'edit'), (?, NULL, ?, 'view'), (?, NULL, ?, 'complete')`,
+		listClean, userAnna, listClean, roleFamily, listGarden, roleGuests)
+	exec(`INSERT INTO tasks (id, list_id, title, notes, due_date, due_time, assignee_id, recurrence, rotation, created_at, updated_at)
+		VALUES (?, ?, 'Staubsaugen', 'Erst Flur', '2026-11-26', '18:00', ?, ?, ?, 'x', 'x'),
+		(?, ?, 'Glühbirnen', '', NULL, NULL, NULL, '', '', 'x', 'x')`,
+		taskVacuum, listClean, personBen, vacuumRule, `["`+personBen+`","`+personAnna+`"]`, taskBulbs, listGarden)
+	exec(`INSERT INTO tasks (id, list_id, title, notes, due_date, recurrence, rotation, done_at, created_at, updated_at)
+		VALUES (?, ?, 'Fertig', '', '2026-11-01', '', '', '2026-11-02T10:00:00.000000000Z', 'x', 'x')`, taskDone, listClean)
+}
+
+func seedPersons(t *testing.T, db *store.DB) {
+	t.Helper()
+	if _, err := db.Exec(`INSERT INTO helper_persons (id, name, created_at) VALUES (?, 'Anna', 'x'), (?, 'Ben', 'x')`,
+		personAnna, personBen); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExportImportTasksRoundTrip(t *testing.T) {
+	f, _ := seededFixture(t)
+	seedTasks(t, f.db)
+	first := export(t, f)
+	if strings.Contains(string(first["tasks.yaml"]), "Fertig") {
+		t.Errorf("done one-off task exported:\n%s", first["tasks.yaml"])
+	}
+	if !strings.Contains(string(first["task_lists.yaml"]), `notify_overdue_time: ""`) {
+		t.Errorf("digest off not exported as empty string:\n%s", first["task_lists.yaml"])
+	}
+	g := newFixture(t)
+	seedPersons(t, g.db)
+	ctx := context.Background()
+	if _, err := g.svc.Import(ctx, first, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	second := export(t, g)
+	for _, name := range []string{"task_lists.yaml", "tasks.yaml"} {
+		if !bytes.Equal(first[name], second[name]) {
+			t.Errorf("%s differs:\n%s\n---\n%s", name, first[name], second[name])
+		}
+	}
+	var digest string
+	if err := g.db.QueryRow(`SELECT notify_overdue_time FROM task_lists WHERE id = ?`, listClean).Scan(&digest); err != nil || digest != "" {
+		t.Fatalf("digest time %q %v", digest, err)
+	}
+	// Importing the same again changes nothing.
+	changes, err := g.svc.Import(ctx, second, ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range changes {
+		if c.Action != ActionUnchanged {
+			t.Errorf("second import: %+v", c)
+		}
+	}
+	// An export of an older version has neither file.
+	old := Bundle{"roles.yaml": first["roles.yaml"]}
+	if _, err := newFixture(t).svc.Import(ctx, old, ImportOptions{}); err != nil {
+		t.Fatalf("old export: %v", err)
+	}
+}
+
+func TestImportTasksMissingPerson(t *testing.T) {
+	f, _ := seededFixture(t)
+	seedTasks(t, f.db)
+	b := export(t, f)
+	// The target knows Ben only; Anna is a missing person. The list also has
+	// an access entry of a user that does not exist there.
+	var lists []TaskList
+	if err := yaml.Unmarshal(b["task_lists.yaml"], &lists); err != nil {
+		t.Fatal(err)
+	}
+	for i := range lists {
+		if lists[i].ID == listClean {
+			lists[i].Access = append(lists[i].Access, TaskAccess{UserID: "01USERGONE0000000000000000", Level: "view"})
+		}
+	}
+	b["task_lists.yaml"] = mustYAML(t, lists)
+	g := newFixture(t)
+	if _, err := g.db.Exec(`INSERT INTO helper_persons (id, name, created_at) VALUES (?, 'Ben', 'x')`, personBen); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.svc.Import(context.Background(), b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var person sql.NullString
+	if err := g.db.QueryRow(`SELECT person_id FROM task_lists WHERE id = ?`, listClean).Scan(&person); err != nil || person.Valid {
+		t.Fatalf("list person %v %v", person, err)
+	}
+	var assignee, rotation string
+	if err := g.db.QueryRow(`SELECT COALESCE(assignee_id,''), rotation FROM tasks WHERE id = ?`, taskVacuum).Scan(&assignee, &rotation); err != nil {
+		t.Fatal(err)
+	}
+	if assignee != personBen || rotation != `["`+personBen+`"]` {
+		t.Fatalf("assignee %q rotation %q", assignee, rotation)
+	}
+	// Ben is kept; with no persons at all both go empty.
+	h := newFixture(t)
+	if _, err := h.svc.Import(context.Background(), b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.db.QueryRow(`SELECT COALESCE(assignee_id,''), rotation FROM tasks WHERE id = ?`, taskVacuum).Scan(&assignee, &rotation); err != nil {
+		t.Fatal(err)
+	}
+	if assignee != "" || rotation != "" {
+		t.Fatalf("assignee %q rotation %q", assignee, rotation)
+	}
+	// The entry of the missing user was skipped, the others stay.
+	var n int
+	if err := h.db.QueryRow(`SELECT COUNT(*) FROM task_list_access WHERE list_id = ?`, listClean).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("entries %d %v", n, err)
+	}
+	if err := h.db.QueryRow(`SELECT COUNT(*) FROM task_list_access WHERE list_id = ? AND role_id = ?`, listClean, roleFamily).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("role entries %d %v", n, err)
+	}
+}
+
+func TestImportTasksNormalizesAndRejects(t *testing.T) {
+	ctx := context.Background()
+	lists := []TaskList{{ID: listClean, Name: "  Putzplan ", Icon: "", NotifyDue: true, NotifyOverdueTime: "18:00"}}
+	g := newFixture(t)
+	if _, err := g.svc.Import(ctx, Bundle{"task_lists.yaml": mustYAML(t, lists)}, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var name, icon string
+	if err := g.db.QueryRow(`SELECT name, icon FROM task_lists WHERE id = ?`, listClean).Scan(&name, &icon); err != nil {
+		t.Fatal(err)
+	}
+	if name != "Putzplan" || icon != tasks.DefaultIcon {
+		t.Fatalf("name %q icon %q", name, icon)
+	}
+	lists[0].Icon = strings.Repeat("x", 101)
+	if _, err := newFixture(t).svc.Import(ctx, Bundle{"task_lists.yaml": mustYAML(t, lists)}, ImportOptions{}); !errors.Is(err, ErrInvalidImport) {
+		t.Fatalf("long icon: %v", err)
+	}
+	lists[0].Icon = ""
+	for name, bad := range map[string]Task{
+		"unknown list": {ID: taskBulbs, ListID: "nope", Title: "A"},
+		"bad rule":     {ID: taskBulbs, ListID: listClean, Title: "A", DueDate: "2026-11-26", Recurrence: &TaskRule{Freq: "weekly", Interval: 0, Mode: "fixed"}},
+	} {
+		h := newFixture(t)
+		b := Bundle{"task_lists.yaml": mustYAML(t, lists), "tasks.yaml": mustYAML(t, []Task{bad})}
+		_, err := h.svc.Import(ctx, b, ImportOptions{})
+		if !errors.Is(err, ErrInvalidImport) || !strings.Contains(err.Error(), `task "`+taskBulbs+`"`) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var n int
+		if err := h.db.QueryRow(`SELECT COUNT(*) FROM task_lists`).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s: lists applied: %d %v", name, n, err)
+		}
+	}
+}
+
+func TestImportTasksRejectsRepeatedAccessAndLongRotation(t *testing.T) {
+	ctx := context.Background()
+	for name, l := range map[string]TaskList{
+		"user twice": {ID: listClean, Name: "Putzplan", Access: []TaskAccess{{UserID: "u1", Level: "view"}, {UserID: "u1", Level: "edit"}}},
+		"role twice": {ID: listClean, Name: "Putzplan", Access: []TaskAccess{{RoleID: "r1", Level: "view"}, {RoleID: "r1", Level: "view"}}},
+	} {
+		g := newFixture(t)
+		_, err := g.svc.Import(ctx, Bundle{"task_lists.yaml": mustYAML(t, []TaskList{l})}, ImportOptions{})
+		if !errors.Is(err, ErrInvalidImport) || !strings.Contains(err.Error(), "repeated") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	rotation := make([]string, tasks.MaxRotation+1)
+	for i := range rotation {
+		rotation[i] = fmt.Sprintf("p%d", i)
+	}
+	b := Bundle{
+		"task_lists.yaml": mustYAML(t, []TaskList{{ID: listClean, Name: "Putzplan"}}),
+		"tasks.yaml": mustYAML(t, []Task{{ID: taskBulbs, ListID: listClean, Title: "A", DueDate: "2026-11-26",
+			Recurrence: &TaskRule{Freq: "daily", Interval: 1, Mode: "fixed"}, Rotation: rotation}}),
+	}
+	if _, err := newFixture(t).svc.Import(ctx, b, ImportOptions{}); !errors.Is(err, ErrInvalidImport) || !strings.Contains(err.Error(), "rotation") {
+		t.Fatalf("long rotation: %v", err)
 	}
 }

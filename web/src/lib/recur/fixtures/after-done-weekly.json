@@ -1,0 +1,27 @@
+{
+  "name": "every 2 weeks after completion",
+  "rule": {
+    "freq": "weekly",
+    "interval": 2,
+    "mode": "after_done"
+  },
+  "next": [
+    {
+      "due": "2026-11-01",
+      "done_on": "2026-11-20",
+      "today": "2026-11-20",
+      "next": "2026-12-04",
+      "skipped": []
+    }
+  ],
+  "occurrences": [
+    {
+      "first": "2026-11-20",
+      "from": "2026-11-01",
+      "to": "2026-12-31",
+      "dates": [
+        "2026-11-20"
+      ]
+    }
+  ]
+}

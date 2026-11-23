@@ -126,7 +126,8 @@
     "invalid_credentials_input": "Die Eingabe ist ungültig. Bitte prüfe Benutzername und Passwort (Mindestlänge).",
     "group_empty": "Eine Gruppe braucht mindestens ein Mitglied.",
     "group_member_invalid": "Ein gewähltes Mitglied gibt es nicht (mehr) oder es lässt sich nicht gruppieren.",
-    "group_cycle": "Eine Gruppe darf sich nicht (auch nicht über andere Gruppen) selbst enthalten."
+    "group_cycle": "Eine Gruppe darf sich nicht (auch nicht über andere Gruppen) selbst enthalten.",
+    "not_convertible": "Das Dashboard „Aufgaben“ passt sich an die Rechte jedes Betrachters an und kann weder umgewandelt noch als Vorlage exportiert werden."
   },
   "state": {
     "unknown": "unbekannt",
@@ -284,7 +285,8 @@
       "mqtt": "Eingebauter MQTT-Broker",
       "plugin_page": "Integration {name}",
       "plugin": "Seite der Integration",
-      "market": "Plugins, Widgets, Vorlagen und Apps aus Quellen"
+      "market": "Plugins, Widgets, Vorlagen und Apps aus Quellen",
+      "tasks": "Listen, Erinnerungen und Rechte"
     },
     "areas": {
       "users": "Benutzer",
@@ -296,7 +298,8 @@
       "integrations": "Integrationen",
       "extensions": "Erweiterungen",
       "system": "System",
-      "network": "Netzwerk"
+      "network": "Netzwerk",
+      "tasks": "Aufgaben"
     },
     "areas_desc": {
       "users": "Benutzer, Rollen, Freigaben, Einladungen, API-Tokens",
@@ -308,7 +311,8 @@
       "integrations": "Seiten der Plugins",
       "extensions": "Marktplatz, Plugins, Widget-Pakete, Apps",
       "system": "Einstellungen, Zustand, Sicherung, Protokoll, MQTT, HA-Import",
-      "network": "Zigbee, Matter und Funk-Hardware"
+      "network": "Zigbee, Matter und Funk-Hardware",
+      "tasks": "Listen, Erinnerungen und Rechte"
     },
     "not_found_title": "Seite nicht gefunden",
     "no_integrations": "Keine Integration mit eigenen Seiten aktiv. Plugins aktivierst du unter Erweiterungen › Plugins."
@@ -802,7 +806,8 @@
       "confirm_delete": "Das Dashboard „{name}“ wird gelöscht.",
       "convert": "In eigenes Dashboard umwandeln",
       "convert_confirm": "„{name}“ in ein eigenes Dashboard umwandeln? Danach lässt es sich auf dem Dashboard frei bearbeiten und wird nicht mehr automatisch aus den Geräten erzeugt; die Vorlage wird wieder angeboten.",
-      "convert_short": "Umwandeln"
+      "convert_short": "Umwandeln",
+      "not_convertible": "Nicht umwandelbar"
     },
     "plugins": {
       "title": "Plugins",
@@ -1213,7 +1218,8 @@
         "plugins": "Plugins",
         "backup": "Sicherungsplan",
         "location": "Standort und Zeit",
-        "apps": "Apps"
+        "apps": "Apps",
+        "tasks": "Aufgaben"
       },
       "keys": {
         "trusted_proxies": "Vertrauenswürdige Proxys",
@@ -1248,11 +1254,21 @@
         },
         "apps": {
           "platform_url": "Öffentliche Adresse der Plattform"
+        },
+        "tasks": {
+          "done_visible_days": "Erledigte einmalige Aufgaben sichtbar (Tage)",
+          "history_days": "Erledigungsverlauf aufbewahren (Tage)",
+          "default_reminder_time": "Erinnerungszeit für Aufgaben ohne Uhrzeit"
         }
       },
       "key_hints": {
         "security": {
           "require_admin_2fa": "Empfohlen, sobald die Plattform von außen erreichbar ist."
+        },
+        "tasks": {
+          "done_visible_days": "So lange zeigt „Erledigte anzeigen“ eine abgehakte einmalige Aufgabe. 0 = gar nicht.",
+          "history_days": "Ältere Einträge des Verlaufs löscht die Plattform täglich.",
+          "default_reminder_time": "Am Fälligkeitstag, in der Zeitzone der Plattform."
         }
       },
       "hints": {
@@ -1264,7 +1280,8 @@
         "json": "JSON-Objekt",
         "number": "Dezimalzahl, z. B. 52.52",
         "timezone": "IANA-Zeitzone oder leer",
-        "url": "Nur für Apps mit eigenem Hostnamen nötig, z. B. https://home.example.org"
+        "url": "Nur für Apps mit eigenem Hostnamen nötig, z. B. https://home.example.org",
+        "time": "Uhrzeit im Format HH:MM"
       },
       "err_duration": "Ungültige Dauer. Beispiele: 90s, 15m, 72h, 1h30m.",
       "err_int": "Bitte eine ganze Zahl eingeben.",
@@ -1278,7 +1295,8 @@
       "err_dir": "Das Verzeichnis ist nicht beschreibbar.",
       "err_locale": "Nur Deutsch oder Englisch.",
       "err_unknown": "Unbekannte Einstellung {key}.",
-      "err_invalid": "Ungültiger Wert: {detail}"
+      "err_invalid": "Ungültiger Wert: {detail}",
+      "err_time": "Uhrzeit im Format HH:MM, z. B. 08:00."
     },
     "hardware": {
       "title": "Hardware",
@@ -1465,6 +1483,55 @@
       "empty": "Keine Integration bietet das Hinzufügen von Geräten an.",
       "no_match": "Keine Integration passt zu „{q}“.",
       "market": "Integration aus dem Marktplatz holen"
+    },
+    "tasks": {
+      "title": "Aufgaben",
+      "intro": "Listen für Aufgaben und Putzplan: Raum, Erinnerungen und wer sie nutzen darf. Die Aufgaben selbst werden im Aufgaben-Dashboard gepflegt.",
+      "create": "Liste anlegen",
+      "name": "Name",
+      "owner": "Raum oder Person",
+      "open": "Offene Aufgaben",
+      "count_overdue": "{open}, davon {overdue} überfällig",
+      "access": "Rechte",
+      "none": "Noch keine Listen.",
+      "confirm_delete": "Die Liste „{name}“ wird mit allen Aufgaben und ihrem Verlauf gelöscht.",
+      "admins_only": "Nur Admins",
+      "icon": "Symbol",
+      "area": "Raum",
+      "no_area": "Kein Raum",
+      "person": "Person",
+      "no_person": "Keine Person",
+      "reminders": "Erinnerungen",
+      "notify_due": "Bei Fälligkeit erinnern",
+      "digest": "Tägliche Sammelmeldung zu überfälligen Aufgaben",
+      "digest_time": "Sammelmeldung um",
+      "reminders_hint": "Erinnert wird die zuständige Person, sonst alle mit mindestens „Abhaken“. Aufgaben ohne Uhrzeit meldet die Plattform zur Erinnerungszeit aus den Systemeinstellungen.",
+      "subject": "Benutzer oder Rolle",
+      "level": "Stufe",
+      "levels": {
+        "view": "Ansehen",
+        "complete": "Abhaken",
+        "edit": "Bearbeiten"
+      },
+      "level_hints": {
+        "view": "Sieht die Liste und ihre Aufgaben.",
+        "complete": "Sieht die Liste und hakt Aufgaben ab.",
+        "edit": "Hakt ab und legt Aufgaben an, ändert und löscht sie."
+      },
+      "add_access": "Recht hinzufügen",
+      "edit_access": "Recht bearbeiten",
+      "access_hint": "Admins dürfen immer alles. Ein Eintrag für einen Benutzer geht seinen Rollen vor, sonst gilt die höchste Stufe seiner Rollen. Ohne Eintrag ist die Liste unsichtbar.",
+      "confirm_remove_access": "{subject} verliert das Recht auf diese Liste.",
+      "tasks": "Offene Aufgaben",
+      "open_dashboard": "Im Aufgaben-Dashboard öffnen",
+      "tasks_hint": "Nur zur Übersicht. Abgehakt und bearbeitet wird im Aufgaben-Dashboard.",
+      "no_dashboard": "Nur zur Übersicht. Es gibt noch kein Aufgaben-Dashboard; anlegen lässt es sich aus der Vorlage „Aufgaben“ unter",
+      "task": "Aufgabe",
+      "due": "Fällig",
+      "assignee": "Zuständig",
+      "recurrence": "Wiederholung",
+      "once": "einmalig",
+      "no_tasks": "Keine offenen Aufgaben."
     }
   },
   "hardware": {
@@ -1613,7 +1680,9 @@
       "none": "Dieses Widget hat keine weiteren Einstellungen.",
       "apply": "Übernehmen",
       "remove": "Widget entfernen",
-      "text": "Text"
+      "text": "Text",
+      "list_id": "Liste",
+      "list_ids": "Listen (keine: alle mit wiederkehrenden Aufgaben)"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
@@ -1652,7 +1721,8 @@
     },
     "loading_failed": "Die Mitteilungen konnten nicht geladen werden.",
     "action_failed": "Die Änderung konnte nicht gespeichert werden. Bitte versuche es erneut.",
-    "ack_failed": "Die Bestätigung ist fehlgeschlagen – die kritische Meldung wird weiter wiederholt. Bitte erneut bestätigen."
+    "ack_failed": "Die Bestätigung ist fehlgeschlagen – die kritische Meldung wird weiter wiederholt. Bitte erneut bestätigen.",
+    "open_tasks": "Zu den Aufgaben"
   },
   "automations": {
     "fields": {
@@ -1715,7 +1785,15 @@
       "options": "Fälle",
       "default": "Standard",
       "args": "Parameter",
-      "to": "Zielwert"
+      "to": "Zielwert",
+      "list_id": "Liste",
+      "task_id": "Aufgabe",
+      "notes": "Notiz",
+      "due_in_days": "Fällig",
+      "due_days": "Tage",
+      "task_title": "Titel der Aufgabe",
+      "person_on_duty": "Zuständige Person",
+      "assignee": "Zuständig"
     },
     "errors": {
       "unknown_type": "Unbekannte Art.",
@@ -1726,7 +1804,8 @@
       "too_many": "Zu viele Bausteine (höchstens 100).",
       "security_not_allowed": "Sicherheitsrelevant: Die Regel braucht dafür die Freigabe „Darf sicherheitsrelevante Geräte steuern“ (nur Administratoren).",
       "pin_protected": "Durch eine PIN geschützt: Automationen steuern das nie.",
-      "owner_not_admin": "Plattform-Probleme sind nur für Regeln von Administratoren verfügbar. Wähle einen Administrator als Besitzer."
+      "owner_not_admin": "Plattform-Probleme sind nur für Regeln von Administratoren verfügbar. Wähle einen Administrator als Besitzer.",
+      "owner_no_right": "Der Besitzer der Regel hat auf diese Aufgabenliste nicht das nötige Recht (Auslöser: Ansehen, Aktion: Bearbeiten)."
     },
     "trigger_types": {
       "state": "Gerätezustand ändert sich",
@@ -1737,7 +1816,9 @@
       "mode": "Modus wechselt",
       "presence": "Anwesenheit ändert sich",
       "health": "Gesundheitsproblem",
-      "availability": "Gerät wird (nicht) erreichbar"
+      "availability": "Gerät wird (nicht) erreichbar",
+      "task_due": "Aufgabe fällig",
+      "task_completed": "Aufgabe erledigt"
     },
     "condition_types": {
       "state": "Gerätezustand",
@@ -1760,7 +1841,8 @@
       "if": "Wenn / sonst",
       "choose": "Fallunterscheidung",
       "script": "Skript",
-      "stop": "Beenden"
+      "stop": "Beenden",
+      "task_create": "Aufgabe anlegen"
     },
     "before": "davor",
     "after": "danach",
@@ -1879,7 +1961,22 @@
       "otherwise": "sonst",
       "after": "nach {duration}",
       "when": "Wenn {triggers}",
-      "only_if": "und nur wenn {conditions}"
+      "only_if": "und nur wenn {conditions}",
+      "task_due": "eine Aufgabe fällig wird",
+      "task_due_list": "eine Aufgabe in „{list}“ fällig wird",
+      "task_due_task": "„{task}“ fällig wird",
+      "task_completed": "eine Aufgabe erledigt wird",
+      "task_completed_list": "eine Aufgabe in „{list}“ erledigt wird",
+      "task_completed_task": "„{task}“ erledigt wird",
+      "task_person": "{name} ist dran",
+      "unknown_list": "(unbekannte Liste)",
+      "task_create": "Aufgabe „{title}“ in „{list}“ anlegen ({due})",
+      "task_due_today": "fällig heute",
+      "task_due_in": "fällig in {days} Tagen",
+      "task_due_in_one": "fällig morgen",
+      "task_undated": "ohne Fälligkeit",
+      "task_due_some": "eine bestimmte Aufgabe fällig wird",
+      "task_completed_some": "eine bestimmte Aufgabe erledigt wird"
     },
     "trace": {
       "title": "Ablaufprotokoll",
@@ -1979,7 +2076,10 @@
         "availability": "Erreichbarkeit",
         "health": "Gesundheit",
         "time": "Uhrzeit",
-        "interval": "Intervall"
+        "interval": "Intervall",
+        "task_due": "Aufgabe fällig",
+        "task_completed": "Aufgabe erledigt",
+        "task_create": "Aufgabe anlegen"
       }
     },
     "status": {
@@ -2137,7 +2237,17 @@
     "dry_run_invalid": "Behebe zuerst die markierten Angaben.",
     "dry_run_state_rule": "Probeläufe gibt es für Ereignisregeln. Eine Zustandsregel wertet die Engine laufend aus; ihre Läufe stehen im Ablaufprotokoll.",
     "import_from_ha": "Aus Home Assistant übernehmen",
-    "unknown_option": "unbekannt ({id})"
+    "unknown_option": "unbekannt ({id})",
+    "task_any_list": "(jede Liste)",
+    "task_any_task": "(jede Aufgabe)",
+    "task_any_person": "(jede Person)",
+    "task_nobody": "(niemand)",
+    "task_due_none": "ohne Fälligkeit",
+    "task_due_today": "heute",
+    "task_due_in": "in … Tagen",
+    "task_due_hint": "Feuert einmal je Fälligkeit: zur Uhrzeit der Aufgabe, ohne Uhrzeit zur Standard-Erinnerungszeit. Löst nicht aus, wenn die Aufgabe erst nach ihrer Fälligkeit angelegt, geändert oder verspätet erledigt wurde. Der Besitzer der Regel braucht auf der Liste mindestens das Recht Ansehen.",
+    "task_completed_hint": "Feuert beim Abhaken. Die Person ist die, die gerade dran war. Der Besitzer der Regel braucht auf der Liste mindestens das Recht Ansehen.",
+    "task_create_hint": "Der Besitzer der Regel braucht auf der Liste das Recht Bearbeiten. Die Fälligkeit zählt ab dem Tag des Laufs."
   },
   "haimport": {
     "title": "HA-Import",
@@ -2436,5 +2546,144 @@
   },
   "floors": {
     "none": "Ohne Etage"
+  },
+  "tasks": {
+    "weekday_short": {
+      "mo": "Mo",
+      "tu": "Di",
+      "we": "Mi",
+      "th": "Do",
+      "fr": "Fr",
+      "sa": "Sa",
+      "su": "So"
+    },
+    "rule": {
+      "title": "Wiederholung",
+      "repeat": "Wiederholen",
+      "every": "Alle",
+      "interval": "Abstand",
+      "unit": {
+        "daily": "Tag(e)",
+        "weekly": "Woche(n)",
+        "monthly": "Monat(e)",
+        "yearly": "Jahr(e)"
+      },
+      "mode": "Berechnung",
+      "mode_fixed": "Nach festem Plan",
+      "mode_after_done": "Ab dem Tag der Erledigung",
+      "weekdays": "An Wochentagen",
+      "monthday": "Am Tag des Monats",
+      "month": "Im Monat",
+      "preview": "Vorschau",
+      "next_dates": "Die nächsten Termine",
+      "next_dates_after_done": "Die nächsten Termine, wenn jeweils am Fälligkeitstag erledigt",
+      "needs_due": "Für Wiederholung und Vorschau eine Fälligkeit angeben.",
+      "invalid": {
+        "interval": "Der Abstand muss zwischen 1 und 365 liegen.",
+        "weekdays": "Mindestens einen Wochentag wählen.",
+        "monthday": "Diesen Tag gibt es im gewählten Monat nicht.",
+        "month": "Einen Monat wählen.",
+        "freq": "Eine Wiederholung wählen.",
+        "mode": "Eine Berechnung wählen."
+      },
+      "and": "und",
+      "daily_one": "Jeden Tag",
+      "daily_other": "Alle {n} Tage",
+      "weekly_one": "Jede Woche {days}",
+      "weekly_other": "Alle {n} Wochen {days}",
+      "monthly_one": "Jeden Monat am {day}.",
+      "monthly_other": "Alle {n} Monate am {day}.",
+      "month_end": "(in kürzeren Monaten am Monatsletzten)",
+      "yearly_one": "Jedes Jahr am {day}. {month}",
+      "yearly_other": "Alle {n} Jahre am {day}. {month}",
+      "daily_after_one": "Einen Tag nach Erledigung",
+      "daily_after_other": "Alle {n} Tage nach Erledigung",
+      "weekly_after_one": "Eine Woche nach Erledigung",
+      "weekly_after_other": "Alle {n} Wochen nach Erledigung",
+      "monthly_after_one": "Einen Monat nach Erledigung",
+      "monthly_after_other": "Alle {n} Monate nach Erledigung",
+      "yearly_after_one": "Ein Jahr nach Erledigung",
+      "yearly_after_other": "Alle {n} Jahre nach Erledigung"
+    },
+    "due": {
+      "today": "heute",
+      "tomorrow": "morgen",
+      "in_days": "in {n} Tagen",
+      "on": "am {date}",
+      "overdue_one": "überfällig seit 1 Tag",
+      "overdue_other": "überfällig seit {n} Tagen"
+    },
+    "list": {
+      "no_list": "Keine Liste gewählt. In den Widget-Einstellungen eine Liste auswählen.",
+      "no_access": "Keine Berechtigung",
+      "failed": "Die Aufgaben konnten nicht geladen werden.",
+      "counts": "{open} offen",
+      "counts_overdue": "{open} offen, davon {overdue} überfällig",
+      "empty": "Keine offenen Aufgaben.",
+      "new": "Neue Aufgabe",
+      "add": "Hinzufügen",
+      "show_done": "Erledigte anzeigen",
+      "hide_done": "Erledigte ausblenden",
+      "complete": "„{title}“ abhaken",
+      "reopen": "Wieder öffnen",
+      "reopen_title": "„{title}“ wieder öffnen",
+      "done": "Erledigt",
+      "recurring": "wiederkehrend",
+      "assignee": "Zuständig: {name}",
+      "edit": "„{title}“ bearbeiten",
+      "completed": "„{title}“ erledigt.",
+      "undo": "Rückgängig",
+      "already_done": "Die Aufgabe wurde inzwischen schon erledigt oder geändert.",
+      "undo_expired": "Das lässt sich nicht mehr rückgängig machen.",
+      "action_failed": "Das hat nicht geklappt. Bitte erneut versuchen."
+    },
+    "week": {
+      "title": "Putzplan",
+      "prev": "Vorherige Woche",
+      "next": "Nächste Woche",
+      "this_week": "Diese Woche",
+      "range": "{from} – {to}",
+      "task": "Aufgabe",
+      "today": "heute",
+      "empty": "Keine wiederkehrenden Aufgaben in dieser Woche.",
+      "nothing": "Nichts geplant",
+      "done": "erledigt",
+      "open": "offen",
+      "skipped": "ausgelassen",
+      "overdue": "überfällig",
+      "nobody": "niemand",
+      "complete": "„{title}“ für heute abhaken",
+      "tick": "Abhaken",
+      "failed": "Der Putzplan konnte nicht geladen werden."
+    },
+    "dialog": {
+      "new_title": "Neue Aufgabe",
+      "edit_title": "Aufgabe bearbeiten",
+      "title": "Titel",
+      "notes": "Notiz",
+      "due_date": "Fällig am",
+      "due_time": "Uhrzeit",
+      "assignee": "Zuständig",
+      "nobody": "Niemand",
+      "rotation": "Wechsel",
+      "rotation_hint": "Personen, die sich beim Abhaken abwechseln, in Reihenfolge. Zum Sortieren ziehen oder die Pfeile nutzen.",
+      "rotation_empty": "Kein Wechsel.",
+      "rotation_add": "Person hinzufügen",
+      "rotation_choose": "Person wählen",
+      "move_up": "{name} nach oben",
+      "move_down": "{name} nach unten",
+      "remove": "{name} entfernen",
+      "delete": "Löschen",
+      "delete_confirm": "Wirklich löschen?",
+      "save": "Speichern",
+      "title_required": "Bitte einen Titel angeben.",
+      "due_required": "Eine wiederkehrende Aufgabe braucht eine Fälligkeit.",
+      "rule_invalid": "Die Wiederholung ist unvollständig.",
+      "save_failed": "Die Aufgabe konnte nicht gespeichert werden.",
+      "conflict": "Die Aufgabe wurde inzwischen geändert (etwa abgehakt). Die aktuelle Fassung ist geladen, deine Änderungen sind erhalten – bitte prüfen und erneut speichern.",
+      "conflict_gone": "Die Aufgabe wurde inzwischen geändert oder gelöscht und konnte nicht neu geladen werden.",
+      "delete_failed": "Die Aufgabe konnte nicht gelöscht werden.",
+      "removed_person": "(entfernt)"
+    }
   }
 }

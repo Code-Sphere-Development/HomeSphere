@@ -276,7 +276,9 @@ func TestBuiltinSpecsMatchWebCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"tile", "light", "climate", "cover", "lock", "media", "value", "graph", "group", "area",
-		"health_summary", "health_list", "camera", "clock", "text", "spacer"}
+		"health_summary", "health_list", "task_list", "chore_week", "camera", "clock", "text", "spacer"}
+	// Configs for types whose schema requires a field.
+	configs := map[string]json.RawMessage{"task_list": json.RawMessage(`{"list_id":"l1"}`)}
 	var got []string
 	for _, b := range list {
 		got = append(got, b.Type)
@@ -286,7 +288,7 @@ func TestBuiltinSpecsMatchWebCopy(t *testing.T) {
 		}
 		for ff, cols := range map[string]int{"phone": 4, "tablet": 8, "desktop": 12} {
 			d, ok := b.Sizes.Default[ff]
-			l := oneSection(WidgetV2{ID: "a", Type: b.Type, W: d.W, H: d.H, CapabilityID: "c", DeviceID: "d", AreaID: "a"})
+			l := oneSection(WidgetV2{ID: "a", Type: b.Type, W: d.W, H: d.H, CapabilityID: "c", DeviceID: "d", AreaID: "a", Config: configs[b.Type]})
 			if !ok || Validate(l, cols, BuiltinCatalog(), noRefs{}) != nil {
 				t.Errorf("%s: default size for %s missing or invalid", b.Type, ff)
 			}
@@ -373,14 +375,14 @@ func TestDeleteLayoutInherits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	v, err := f.svc.LayoutFor(ctx, d, nil, FFTablet)
+	v, err := f.svc.LayoutFor(ctx, d, nil, nil, FFTablet)
 	if err != nil || v.InheritedFrom != "" || v.Revision != 1 {
 		t.Fatalf("%+v %v", v, err)
 	}
 	if err := f.svc.DeleteLayout(ctx, d.ID, FFTablet); err != nil {
 		t.Fatal(err)
 	}
-	v, err = f.svc.LayoutFor(ctx, d, nil, FFTablet)
+	v, err = f.svc.LayoutFor(ctx, d, nil, nil, FFTablet)
 	if err != nil || v.InheritedFrom != FFDesktop || v.Revision != 0 || v.Layout.Sections[0].Widgets[0].ID != "desktop" {
 		t.Fatalf("inherits the desktop layout: %+v %v", v, err)
 	}
@@ -400,7 +402,7 @@ func TestConvertTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	vis := []devices.DeviceView{devView("d1", "Lampe", nil, capView("c1", "Licht", devices.CapLight, "light", policy.LevelControl))}
-	d, err := f.svc.Convert(ctx, tpl.ID, vis)
+	d, err := f.svc.Convert(ctx, tpl.ID, vis, nil)
 	if err != nil || d.Template != "" || d.ID != tpl.ID {
 		t.Fatalf("%+v %v", d, err)
 	}
@@ -420,10 +422,10 @@ func TestConvertTemplate(t *testing.T) {
 			t.Fatal("template should be offered again")
 		}
 	}
-	if _, err := f.svc.Convert(ctx, d.ID, vis); !errors.Is(err, ErrInvalid) {
+	if _, err := f.svc.Convert(ctx, d.ID, vis, nil); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("convert own dashboard: %v", err)
 	}
-	if _, err := f.svc.Convert(ctx, "missing", vis); !errors.Is(err, ErrNotFound) {
+	if _, err := f.svc.Convert(ctx, "missing", vis, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing: %v", err)
 	}
 	// The template can be created again next to the converted dashboard.

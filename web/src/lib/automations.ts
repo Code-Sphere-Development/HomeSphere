@@ -102,9 +102,15 @@ export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as con
 export const COMPARE_OPS = ['eq', 'ne', 'gt', 'lt', 'ge', 'le'] as const;
 export const OP_SYMBOL: Record<string, string> = { eq: '=', ne: '≠', gt: '>', lt: '<', ge: '≥', le: '≤' };
 
-export const TRIGGER_TYPES = ['state', 'event', 'time', 'sun', 'interval', 'mode', 'presence', 'health', 'availability'] as const;
+export const TRIGGER_TYPES = ['state', 'event', 'time', 'sun', 'interval', 'mode', 'presence', 'health', 'availability', 'task_due', 'task_completed'] as const;
 export const CONDITION_TYPES = ['state', 'mode', 'presence', 'time_window', 'weekday', 'sun', 'and', 'or', 'not', 'script'] as const;
-export const ACTION_TYPES = ['command', 'set_mode', 'notify', 'delay', 'wait', 'if', 'choose', 'script', 'stop'] as const;
+export const ACTION_TYPES = ['command', 'set_mode', 'notify', 'delay', 'wait', 'if', 'choose', 'script', 'stop', 'task_create'] as const;
+/** Task triggers: driven by the task lists, never awaited by a wait action. */
+export const TASK_TRIGGER_TYPES = ['task_due', 'task_completed'] as const;
+/** Limits of task_create, as the core checks them. */
+export const TASK_TITLE_MAX = 200;
+export const TASK_NOTES_MAX = 4000;
+export const TASK_DUE_DAYS_MAX = 365;
 /** Triggers a wait action can await besides the conditions. */
 export const AWAIT_TRIGGER_TYPES = ['event', 'availability', 'health'] as const;
 
@@ -197,6 +203,8 @@ export function newNode(role: 'trigger' | 'condition' | 'action', type: string):
       return { type, condition: { type: 'state' }, then: [{ type: 'stop' }] };
     case 'choose':
       return { type, options: [{ condition: { type: 'state' }, actions: [{ type: 'stop' }] }] };
+    case 'task_create':
+      return { type, list_id: '', title: '', due_in_days: 0 };
     default:
       return { type };
   }
@@ -431,7 +439,8 @@ export type IssueCode =
   | 'too_many'
   | 'security_not_allowed'
   | 'pin_protected'
-  | 'owner_not_admin';
+  | 'owner_not_admin'
+  | 'owner_no_right';
 
 export const ISSUE_CODES: IssueCode[] = [
   'unknown_type',
@@ -442,7 +451,8 @@ export const ISSUE_CODES: IssueCode[] = [
   'too_many',
   'security_not_allowed',
   'pin_protected',
-  'owner_not_admin'
+  'owner_not_admin',
+  'owner_no_right'
 ];
 
 /** A validation finding: the core's code, the path of the node ("actions[2].then[0].name") and an optional detail (the core's own text). */
@@ -458,6 +468,8 @@ export interface RefLookup {
   capability?: (id: string) => { security_relevant: boolean; require_pin: boolean } | undefined;
   modeExists?: (id: string) => boolean;
   personExists?: (id: string) => boolean;
+  /** Whether a task list exists (the owner's level on it is the core's to judge). */
+  taskListExists?: (id: string) => boolean;
 }
 
 export interface ValidateOpts {
@@ -616,7 +628,32 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
       case 'script':
         script(n, path);
         break;
+      case 'task_due':
+      case 'task_completed':
+        if (str(n, 'list_id')) taskListRef(str(n, 'list_id'), `${path}.list_id`);
+        personRef(str(n, 'person_id'), `${path}.person_id`);
+        break;
     }
+  }
+
+  function taskListRef(id: string, path: string) {
+    if (!id) return bad('missing_field', path);
+    if (refs.taskListExists && !refs.taskListExists(id)) bad('unknown_ref', path);
+  }
+
+  function personRef(id: string, path: string) {
+    if (id && refs.personExists && !refs.personExists(id)) bad('unknown_ref', path);
+  }
+
+  function taskCreate(n: Node, path: string) {
+    taskListRef(str(n, 'list_id'), `${path}.list_id`);
+    const title = str(n, 'title').trim();
+    if (!title) bad('missing_field', `${path}.title`);
+    else if ([...title].length > TASK_TITLE_MAX) bad('invalid_value', `${path}.title`);
+    if ([...str(n, 'notes')].length > TASK_NOTES_MAX) bad('invalid_value', `${path}.notes`);
+    const days = n.due_in_days;
+    if (!missing(days) && (typeof days !== 'number' || !Number.isInteger(days) || days < 0 || days > TASK_DUE_DAYS_MAX)) bad('invalid_value', `${path}.due_in_days`);
+    personRef(str(n, 'person_id'), `${path}.person_id`);
   }
 
   function script(n: Node, path: string) {
@@ -695,6 +732,7 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
         const isCondition = (CONDITION_TYPES as readonly string[]).includes(n.until.type);
         if (to === 0 && isCondition && !readsCapability(n.until)) bad('invalid_value', `${path}.timeout_seconds`);
         if (isCondition) condition(n.until, `${path}.until`, depth + 1);
+        else if ((TASK_TRIGGER_TYPES as readonly string[]).includes(n.until.type)) bad('invalid_value', `${path}.until`);
         else trigger(n.until, `${path}.until`, depth + 1);
         break;
       }
@@ -720,6 +758,9 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
       }
       case 'script':
         script(n, path);
+        break;
+      case 'task_create':
+        taskCreate(n, path);
         break;
     }
   }
@@ -799,6 +840,9 @@ export interface SummaryRefs {
   person(id: string): string | undefined;
   user(id: string): string | undefined;
   role(id: string): string | undefined;
+  /** Names of task lists and tasks, where known. */
+  taskList?(id: string): string | undefined;
+  task?(id: string): string | undefined;
 }
 
 const capText = (r: SummaryRefs, id: unknown): string => {
@@ -858,8 +902,35 @@ export function describeTrigger(r: SummaryRefs, n: Node): string {
       return t('automations.sum.health', { kind: healthKindLabel(str(n, 'kind')) }) + (typeof n.capability_id === 'string' && n.capability_id ? ` (${capText(r, n.capability_id)})` : '');
     case 'availability':
       return t(str(n, 'to') === 'available' ? 'automations.sum.available' : 'automations.sum.unavailable', { cap: capText(r, n.capability_id) });
+    case 'task_due':
+    case 'task_completed':
+      return taskTriggerText(r, n);
   }
   return n.type;
+}
+
+const listName = (r: SummaryRefs, id: string): string => r.taskList?.(id) ?? t('automations.sum.unknown_list');
+
+/** "eine Aufgabe in „Bad“ fällig wird (Anna ist dran)". */
+function taskTriggerText(r: SummaryRefs, n: Node): string {
+  const kind = n.type === 'task_due' ? 'due' : 'completed';
+  const task = str(n, 'task_id');
+  const list = str(n, 'list_id');
+  let s: string;
+  const taskName = task ? r.task?.(task) : undefined;
+  if (taskName) s = t(`automations.sum.task_${kind}_task`, { task: taskName });
+  else if (task) s = t(`automations.sum.task_${kind}_some`);
+  else if (list) s = t(`automations.sum.task_${kind}_list`, { list: listName(r, list) });
+  else s = t(`automations.sum.task_${kind}`);
+  const person = str(n, 'person_id');
+  return person ? `${s} (${t('automations.sum.task_person', { name: r.person(person) ?? t('automations.sum.unknown_person') })})` : s;
+}
+
+/** When a created task is due ("fällig heute", "fällig in 3 Tagen", "ohne Fälligkeit"). */
+export function dueInDaysText(days: unknown): string {
+  if (typeof days !== 'number') return t('automations.sum.task_undated');
+  if (days === 0) return t('automations.sum.task_due_today');
+  return t(days === 1 ? 'automations.sum.task_due_in_one' : 'automations.sum.task_due_in', { days });
 }
 
 const modeValue = (v: unknown): string => (v === true ? t('state.on') : v === false ? t('state.off') : String(v ?? ''));
@@ -952,6 +1023,8 @@ export function describeAction(r: SummaryRefs, n: Node): string {
       return t('automations.sum.script');
     case 'stop':
       return t('automations.sum.stop');
+    case 'task_create':
+      return t('automations.sum.task_create', { title: str(n, 'title') || '…', list: listName(r, str(n, 'list_id')), due: dueInDaysText(n.due_in_days) });
   }
   return n.type;
 }
@@ -1119,6 +1192,12 @@ export function describeTraceTrigger(r: SummaryRefs, tr: TriggerInfo | null): st
     case 'availability':
       s = `${name}: ${String(tr.from ?? '')} → ${String(tr.to ?? '')}`;
       break;
+    case 'task_due':
+    case 'task_completed': {
+      const title = typeof tr.detail?.title === 'string' ? tr.detail.title : '';
+      s = stepTypeLabel(tr.type) + (title ? `: ${title}` : '');
+      break;
+    }
     default:
       s = stepTypeLabel(tr.type) + (name ? `: ${name}` : '');
   }

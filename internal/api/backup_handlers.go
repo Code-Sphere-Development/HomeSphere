@@ -15,6 +15,7 @@ import (
 
 	"smarthome/internal/backup"
 	"smarthome/internal/store"
+	"smarthome/internal/tasks"
 )
 
 // BackupService is what the API uses of the backup package
@@ -203,6 +204,15 @@ func (s *server) adminImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := authFrom(r.Context())
+	// Task lists and their access lists may change: who could see a list
+	// before is told as well as who sees it now.
+	var tasksBefore map[string][]tasks.AccessEntry
+	if !dryRun {
+		if tasksBefore, err = s.taskAccessSnapshot(r.Context()); err != nil {
+			internalError(w, r, err)
+			return
+		}
+	}
 	changes, err := s.deps.Backup.Import(r.Context(), b, backup.ImportOptions{DryRun: dryRun, ActorUserID: a.user.ID})
 	if err != nil {
 		backupError(w, r, err)
@@ -211,6 +221,7 @@ func (s *server) adminImport(w http.ResponseWriter, r *http.Request) {
 	summary := backup.Summarize(changes)
 	if !dryRun {
 		s.recordAdmin(r, "config.import", "config", "", "", map[string]any{"changes": summary})
+		s.announceAllTasks(r.Context(), tasksBefore)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"dry_run": dryRun, "changes": changes, "summary": summary})
 }

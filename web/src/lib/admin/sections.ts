@@ -9,6 +9,7 @@ import {
   mdiDevices,
   mdiEmailPlusOutline,
   mdiFloorPlan,
+  mdiFormatListChecks,
   mdiHeartPulse,
   mdiHomeImportOutline,
   mdiKeyVariant,
@@ -42,7 +43,8 @@ export type TileTone =
   | '--color-tile-indigo'
   | '--color-tile-slate'
   | '--color-tile-teal'
-  | '--color-tile-amber';
+  | '--color-tile-amber'
+  | '--color-tile-yellow';
 
 /** A page of an administration area: an existing route; `label` (and `description`) are i18n keys. */
 export interface AdminPage {
@@ -169,6 +171,17 @@ export const ADMIN_AREAS: AdminArea[] = [
     description: 'hub.areas_desc.automation',
     icon: mdiRobot,
     pages: [page('automations', 'admin.automations.title', 'automations', mdiRobot), page('helpers', 'admin.helpers.title', 'helpers', mdiTuneVariant)]
+  },
+  {
+    // Lists, their reminders and rights; the tasks themselves are kept on
+    // the Aufgaben dashboard (the Verwaltung manages, it does not tick).
+    id: 'tasks',
+    tone: '--color-tile-yellow',
+    slug: '',
+    label: 'hub.areas.tasks',
+    description: 'hub.areas_desc.tasks',
+    icon: mdiFormatListChecks,
+    pages: [page('tasks', 'admin.tasks.title', 'tasks', mdiFormatListChecks)]
   },
   {
     id: 'extensions',

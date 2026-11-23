@@ -28,7 +28,8 @@
     devices,
     dashboardId,
     editing = false,
-    fit = false
+    fit = false,
+    labelNoArea = true
   }: {
     layout: Layout;
     formFactor: FormFactor;
@@ -38,6 +39,8 @@
     editing?: boolean;
     /** Fill the viewport height: the row height is derived from the number of rows (kiosk, layout.fit). */
     fit?: boolean;
+    /** Untitled sections without an area are labelled "Ohne Raum" (false: dashboards not made of rooms, e.g. Aufgaben). */
+    labelNoArea?: boolean;
   } = $props();
 
   type Resolved = { entry: RegisteredWidget; bound: BoundCapability[] };
@@ -147,7 +150,7 @@
 {/if}
 <div class="sections" style:--tile-row={fitRow} style:--dash-cols={cols}>
 {#each shown.sections as section (section.id)}
-  {@const title = section.title || (section.area_id === '' && shown.sections.length > 1 ? t('dashboard.no_area') : '')}
+  {@const title = section.title || (labelNoArea && section.area_id === '' && shown.sections.length > 1 ? t('dashboard.no_area') : '')}
   <Section
     id={section.id}
     {title}

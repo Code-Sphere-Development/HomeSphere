@@ -4,14 +4,25 @@
   import ActionEditor from './ActionEditor.svelte';
   import ConditionEditor from './ConditionEditor.svelte';
   import TriggerEditor from './TriggerEditor.svelte';
-  import { EditorEnv, setEnv } from './env.svelte';
+  import { byName, EditorEnv, setEnv, type PersonRef, type TaskListRef, type TaskRef } from './env.svelte';
 
   let {
     kind,
     initial,
     caps = [],
-    ownerIsAdmin = true
-  }: { kind: 'trigger' | 'condition' | 'action'; initial: Node; caps?: CapRef[]; ownerIsAdmin?: boolean } = $props();
+    ownerIsAdmin = true,
+    persons = [],
+    taskLists = [],
+    tasks = {}
+  }: {
+    kind: 'trigger' | 'condition' | 'action';
+    initial: Node;
+    caps?: CapRef[];
+    ownerIsAdmin?: boolean;
+    persons?: PersonRef[];
+    taskLists?: TaskListRef[];
+    tasks?: Record<string, TaskRef[]>;
+  } = $props();
 
   const env = new EditorEnv();
   // svelte-ignore state_referenced_locally
@@ -19,6 +30,12 @@
   // svelte-ignore state_referenced_locally
   env.ownerIsAdmin = ownerIsAdmin;
   env.users = [{ id: 'u1', display_name: 'Anna', is_admin: false, disabled: false }];
+  // svelte-ignore state_referenced_locally
+  env.persons = byName(persons, (p) => p.name);
+  // svelte-ignore state_referenced_locally
+  env.taskLists = taskLists;
+  // svelte-ignore state_referenced_locally
+  env.tasks = tasks;
   setEnv(env);
   // svelte-ignore state_referenced_locally
   let node = $state<Node>(JSON.parse(JSON.stringify(initial)));

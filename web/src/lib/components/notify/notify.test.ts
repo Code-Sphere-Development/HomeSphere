@@ -8,6 +8,8 @@ import Bell from './Bell.svelte';
 import Center from './Center.svelte';
 
 const api = vi.hoisted(() => ({ request: vi.fn() }));
+const nav = vi.hoisted(() => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => nav);
 vi.mock('$lib/api', async (orig) => ({ ...(await orig<typeof import('$lib/api')>()), request: api.request }));
 vi.mock('$lib/ws', () => ({
   onNotification: vi.fn(() => () => {}),
@@ -121,4 +123,20 @@ test('read, acknowledge and read-all go through the API and update the list', as
 test('an empty center says so', async () => {
   render(Center);
   expect(await screen.findByText('Keine Mitteilungen.')).toBeTruthy();
+});
+
+test('a task reminder leads to the Aufgaben dashboard', async () => {
+  server = [entry({ id: 't', key: 'task:x:2026-11-23' }), entry({ id: 'o', key: 'other', last_at: '2026-11-20T10:00:00Z' })];
+  const get = api.request.getMockImplementation()!;
+  api.request.mockImplementation(async (method: string, path: string) =>
+    path === '/dashboards' ? { dashboards: [{ slug: 'licht', template: 'lighting' }, { slug: 'aufgaben', template: 'todo' }] } : get(method, path)
+  );
+  nav.goto.mockReset();
+  const onclose = vi.fn();
+  render(Center, { onclose });
+  const buttons = await screen.findAllByRole('button', { name: 'Zu den Aufgaben' });
+  expect(buttons).toHaveLength(1); // only the task entry
+  await fireEvent.click(buttons[0]);
+  await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/d/aufgaben'));
+  expect(onclose).toHaveBeenCalled();
 });
