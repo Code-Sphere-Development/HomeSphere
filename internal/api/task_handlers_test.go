@@ -255,6 +255,13 @@ func TestAdminListsAndAccess(t *testing.T) {
 		t.Fatalf("create without due reminders: %d %s", r.status, r.raw)
 	}
 	z9 := r.body["id"].(string)
+	r = admin.do("POST", adminTaskPath+"/lists", map[string]any{"name": "Zimmer 8", "notify_overdue_time": ""})
+	if r.status != 201 || r.body["notify_overdue_time"] != "" {
+		t.Fatalf("create without overdue digest: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("DELETE", adminTaskPath+"/lists/"+r.body["id"].(string), nil); r.status != 204 {
+		t.Fatalf("delete: %d %s", r.status, r.raw)
+	}
 	if r := admin.do("POST", adminTaskPath+"/lists", map[string]any{"name": " "}); r.status != 400 || !strings.Contains(string(r.raw), "invalid: name") {
 		t.Fatalf("invalid name: %d %s", r.status, r.raw)
 	}

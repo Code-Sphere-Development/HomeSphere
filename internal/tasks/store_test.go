@@ -89,8 +89,8 @@ func TestListCRUDCascade(t *testing.T) {
 	f.person("p1")
 	f.exec(`INSERT INTO areas(id, name, created_at) VALUES ('a1','Bad',?)`, store.FormatTime(f.now))
 	l := f.list("  Putzplan  ")
-	if l.Name != "Putzplan" || l.Icon != DefaultIcon || l.NotifyOverdueTime != "18:00" || !l.NotifyDue {
-		t.Fatalf("defaults: %+v", l)
+	if l.Name != "Putzplan" || l.Icon != DefaultIcon || l.NotifyOverdueTime != "" || !l.NotifyDue {
+		t.Fatalf("defaults (empty overdue time = no digest): %+v", l)
 	}
 	f.list("Liste 10")
 	f.list("liste 2")
