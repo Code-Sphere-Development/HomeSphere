@@ -1,6 +1,6 @@
 <script lang="ts">
   import { request } from '$lib/api';
-  import { errorMessage } from '$lib/errors';
+  import { credentialsErrorMessage } from '$lib/errors';
   import { t } from '$lib/i18n';
 
   let current = $state('');
@@ -24,7 +24,7 @@
       current = next = repeat = '';
       saved = true;
     } catch (err) {
-      error = errorMessage(err);
+      error = credentialsErrorMessage(err);
     } finally {
       busy = false;
     }

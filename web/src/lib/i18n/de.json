@@ -72,7 +72,7 @@
     "host_not_allowed": "Die Einrichtung ist nur über die IP-Adresse des Servers möglich (z. B. http://192.168.1.10:8080/), nicht über einen Namen.",
     "invite_invalid": "Diese Einladung ist ungültig, abgelaufen oder wurde bereits verwendet.",
     "conflict": "Das ist nicht möglich: Der Benutzername ist vergeben oder die Aktion wurde bereits ausgeführt.",
-    "invalid_input": "Die Eingabe ist ungültig. Bitte prüfe Benutzername und Passwort (Mindestlänge).",
+    "invalid_input": "Die Eingabe ist ungültig.",
     "forbidden": "Dafür fehlt die Berechtigung.",
     "totp_required": "Die Zwei-Faktor-Anmeldung ist noch offen.",
     "totp_enrollment_required": "Die Zwei-Faktor-Anmeldung muss zuerst eingerichtet werden.",
@@ -121,7 +121,11 @@
     "shutting_down": "Die Plattform wird gerade beendet.",
     "slot_missing": "Nicht alle nötigen Plätze sind zugeordnet.",
     "slot_unknown": "Die Zuordnung passt nicht zur Vorlage.",
-    "invalid_template": "Die Vorlage ist ungültig."
+    "invalid_template": "Die Vorlage ist ungültig.",
+    "invalid_credentials_input": "Die Eingabe ist ungültig. Bitte prüfe Benutzername und Passwort (Mindestlänge).",
+    "group_empty": "Eine Gruppe braucht mindestens ein Mitglied.",
+    "group_member_invalid": "Ein gewähltes Mitglied gibt es nicht (mehr) oder es lässt sich nicht gruppieren.",
+    "group_cycle": "Eine Gruppe darf sich nicht (auch nicht über andere Gruppen) selbst enthalten."
   },
   "state": {
     "unknown": "unbekannt",
@@ -753,7 +757,9 @@
       "name": "Name",
       "members": "Mitglieder",
       "display_auto": "Automatisch",
-      "confirm_delete": "Die Gruppe „{name}“ wird gelöscht; ihre Mitglieder bleiben bestehen."
+      "confirm_delete": "Die Gruppe „{name}“ wird gelöscht; ihre Mitglieder bleiben bestehen.",
+      "members_required": "Mindestens ein Mitglied wählen.",
+      "no_choices": "Keine Lampen oder Schalter vorhanden."
     },
     "dashboards": {
       "title": "Dashboards",

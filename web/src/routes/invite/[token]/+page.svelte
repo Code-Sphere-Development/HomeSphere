@@ -3,7 +3,7 @@
   import { page } from '$app/state';
   import AuthCard from '$lib/components/AuthCard.svelte';
   import { request } from '$lib/api';
-  import { errorMessage } from '$lib/errors';
+  import { credentialsErrorMessage } from '$lib/errors';
   import { t } from '$lib/i18n';
   import { refresh } from '$lib/stores/session';
 
@@ -23,7 +23,7 @@
       require2fa = r.require_2fa;
     } catch (err) {
       status = 'valid'; // the form shows the real error on submit
-      error = errorMessage(err);
+      error = credentialsErrorMessage(err);
     }
   });
 
@@ -36,7 +36,7 @@
       password = '';
       await refresh();
     } catch (err) {
-      error = errorMessage(err);
+      error = credentialsErrorMessage(err);
     } finally {
       busy = false;
     }

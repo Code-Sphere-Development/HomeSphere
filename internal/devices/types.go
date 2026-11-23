@@ -21,6 +21,11 @@ var (
 	ErrPINInvalid           = errors.New("devices: PIN invalid")
 	ErrUnavailable          = errors.New("devices: unavailable")
 	ErrGroupCycle           = errors.New("devices: group cycle")
+	// ErrGroupEmpty and ErrGroupMember come wrapped together with
+	// ErrInvalid: a group without members, a member that is unknown,
+	// duplicate or no light, switch or group capability.
+	ErrGroupEmpty  = errors.New("devices: group without members")
+	ErrGroupMember = errors.New("devices: invalid group member")
 )
 
 // Availability says whether a capability can currently be reached. It is

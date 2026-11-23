@@ -47,6 +47,11 @@ const (
 	// CodeStreamUnavailable: camera live video cannot be served (go2rtc
 	// missing or not running); the client shows snapshots instead.
 	CodeStreamUnavailable = "stream_unavailable"
+	// Group membership errors (400): no member, a member that cannot be in
+	// a group (unknown, duplicate, not switchable), a cycle.
+	CodeGroupEmpty         = "group_empty"
+	CodeGroupMemberInvalid = "group_member_invalid"
+	CodeGroupCycle         = "group_cycle"
 )
 
 // maxBodyBytes bounds JSON request bodies.

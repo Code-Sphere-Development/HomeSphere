@@ -72,7 +72,7 @@
     "host_not_allowed": "Setup is only possible via the server's IP address (e.g. http://192.168.1.10:8080/), not via a name.",
     "invite_invalid": "This invitation is invalid, expired or has already been used.",
     "conflict": "Not possible: the username is taken or the action was already done.",
-    "invalid_input": "The input is invalid. Please check username and password (minimum length).",
+    "invalid_input": "The input is invalid.",
     "forbidden": "You do not have permission for this.",
     "totp_required": "Two-factor sign-in is still pending.",
     "totp_enrollment_required": "Two-factor authentication must be set up first.",
@@ -121,7 +121,11 @@
     "shutting_down": "The platform is shutting down.",
     "slot_missing": "Not all required slots are assigned.",
     "slot_unknown": "The assignment does not fit the template.",
-    "invalid_template": "The template is invalid."
+    "invalid_template": "The template is invalid.",
+    "invalid_credentials_input": "The input is invalid. Please check username and password (minimum length).",
+    "group_empty": "A group needs at least one member.",
+    "group_member_invalid": "A chosen member does not exist (any more) or cannot be grouped.",
+    "group_cycle": "A group must not contain itself (not even through other groups)."
   },
   "state": {
     "unknown": "unknown",
@@ -753,7 +757,9 @@
       "name": "Name",
       "members": "Members",
       "display_auto": "Automatic",
-      "confirm_delete": "The group \"{name}\" will be deleted; its members remain."
+      "confirm_delete": "The group \"{name}\" will be deleted; its members remain.",
+      "members_required": "Choose at least one member.",
+      "no_choices": "No lights or switches available."
     },
     "dashboards": {
       "title": "Dashboards",
