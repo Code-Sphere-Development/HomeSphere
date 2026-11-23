@@ -119,9 +119,9 @@ func (r Rule) Validate() error {
 
 // Next returns the due date after completing a recurring task due on due.
 // A fixed rule jumps to its first planned date after today (and after due,
-// for a task completed early); the planned dates passed over (after due, up
-// to and including today) are returned as skipped, the latest maxSkipped
-// of them. An after_done rule returns doneOn plus the interval and skips
+// for a task completed early); the planned dates passed over (after due and
+// before today; a date on today is the one just done) are returned as
+// skipped, the latest maxSkipped of them. An after_done rule returns doneOn plus the interval and skips
 // nothing.
 func Next(r Rule, due, doneOn, today Date) (next Date, skipped []Date) {
 	if r.Mode == ModeAfterDone {
@@ -135,6 +135,10 @@ func Next(r Rule, due, doneOn, today Date) (next Date, skipped []Date) {
 		if d.After(after) {
 			next = d
 			return false
+		}
+		// A planned date on today itself is the one just done, not skipped.
+		if !d.Before(today) {
+			return true
 		}
 		if len(skipped) == maxSkipped {
 			skipped = skipped[1:]
