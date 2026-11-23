@@ -76,6 +76,24 @@ test('network: Matter and Zigbee (not WLAN/Bluetooth without a plugin) before th
   expect(findList(buildAdminTree([hue], 'de'), '/admin/netzwerk')!.children!.map((c) => c.href)).toEqual(['/admin/hardware']);
 });
 
+test('the marketplace is the first extension and counts its updates, the Erweiterungen entry too', () => {
+  const plain = buildAdminTree([], 'de');
+  const ext = findList(plain, '/admin/erweiterungen')!;
+  expect(ext.children!.map((c) => c.href)).toEqual(['/admin/market', '/admin/plugins', '/admin/widgets', '/admin/apps']);
+  expect(ext.badge).toBeUndefined();
+  expect(ext.children![0].badge).toBeUndefined();
+  const root = buildAdminTree([], 'de', { market_updates: 3 });
+  const counted = findList(root, '/admin/erweiterungen')!;
+  expect(counted.badge).toBe('3 Updates');
+  expect(counted.children![0].badge).toBe('3 Updates');
+  expect(counted.children![1].badge).toBeUndefined();
+  expect(findList(buildAdminTree([], 'de', { market_updates: 1 }), '/admin/erweiterungen')!.badge).toBe('1 Update');
+  // Package pages lead back to the marketplace, its sub-pages too.
+  expect(parentOf(root, '/admin/market/src/widget/clock')!.href).toBe('/admin/market');
+  expect(parentOf(root, '/admin/market/installed')!.href).toBe('/admin/market');
+  expect(parentOf(root, '/admin/market')!.href).toBe('/admin/erweiterungen');
+});
+
 test('back link target: the list a page or list belongs to, from the same tree', () => {
   const root = buildAdminTree([zigbee, hue, sim, matter], 'de');
   const parent = (p: string) => parentOf(root, p)?.href ?? null;

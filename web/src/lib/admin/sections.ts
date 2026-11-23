@@ -18,6 +18,7 @@ import {
   mdiRobot,
   mdiServerOutline,
   mdiShieldKeyOutline,
+  mdiStorefrontOutline,
   mdiTextBoxSearchOutline,
   mdiTuneVariant,
   mdiTuneVertical,
@@ -36,6 +37,8 @@ export interface AdminPage {
   plugins?: 'others';
   /** Pages that are not listed but lead back here (an action of the page links to them). */
   related?: string[];
+  /** A counter shown with the entry (and summed up in its area), by name: see buildAdminTree. */
+  badge?: 'market_updates';
 }
 
 /**
@@ -79,10 +82,11 @@ const page = (path: string, label: string, desc: string, icon: string): AdminPag
 });
 
 /**
- * The pages of "Erweiterungen" in their order. The place for further
- * extension sources: a marketplace entry is added here.
+ * The pages of "Erweiterungen" in their order: the marketplace first (with
+ * the number of available updates), then what is installed.
  */
 export const EXTENSION_PAGES: AdminPage[] = [
+  { ...page('market', 'market.title', 'market', mdiStorefrontOutline), badge: 'market_updates' },
   page('plugins', 'admin.plugins.title', 'plugins', mdiPuzzleOutline),
   page('widgets', 'admin.widgets.title', 'widgets', mdiWidgetsOutline),
   page('apps', 'admin.apps.title', 'apps', mdiApps)

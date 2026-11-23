@@ -3,6 +3,7 @@
   import { buildAdminTree, findList } from '$lib/admin-nav';
   import { locale, t } from '$lib/i18n';
   import { app } from '$lib/stores/app';
+  import { marketUpdates } from '$lib/market';
   import HubList from '$lib/components/hub/HubList.svelte';
 
   /**
@@ -10,7 +11,7 @@
    * plugin under /admin/integrationen/<plugin> or /admin/netzwerk/<plugin>); the pages themselves keep
    * their own routes, which win over this one.
    */
-  const node = $derived(findList(buildAdminTree($app.plugins, $locale), page.url.pathname));
+  const node = $derived(findList(buildAdminTree($app.plugins, $locale, { market_updates: $marketUpdates }), page.url.pathname));
 </script>
 
 <svelte:head><title>{node?.label ?? t('nav.admin')}</title></svelte:head>

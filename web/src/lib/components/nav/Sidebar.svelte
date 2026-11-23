@@ -45,6 +45,10 @@
       <Icon path={e.icon} size="1.25rem" />
       <span class="label">{e.label}</span>
       {#if e.status}<span class="status"><StatusDot status={e.status} /></span>{/if}
+      {#if e.updates}
+        {@const words = e.updates === 1 ? t('market.update_one') : t('market.updates', { n: e.updates })}
+        <span class="count" role="img" aria-label={words} title={words}>{e.updates}</span>
+      {/if}
     </a>
   </li>
 {/snippet}
@@ -225,6 +229,26 @@
     position: absolute;
     top: 0.5rem;
     right: 0.5rem;
+    margin: 0;
+  }
+  /* The number of available updates on Verwaltung (a number, not just a dot). */
+  .count {
+    margin-left: auto;
+    min-width: 1.25rem;
+    padding: 0 var(--space-1);
+    box-sizing: border-box;
+    border-radius: 999px;
+    background: var(--color-accent);
+    color: var(--color-accent-text);
+    font-size: var(--font-size-xs);
+    font-weight: 700;
+    line-height: 1.25rem;
+    text-align: center;
+  }
+  .icon-only .count {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
     margin: 0;
   }
   .label {

@@ -42,6 +42,7 @@
   } from './ops';
   import Palette from './Palette.svelte';
   import Toolbar from './Toolbar.svelte';
+  import { templateExportHref } from '$lib/market';
   import { paletteEntries, type PaletteEntry } from './palette';
 
   /**
@@ -471,6 +472,7 @@
 <Toolbar
   {drafts}
   {template}
+  exportHref={templateExportHref(dashboard.id)}
   onselect={(ff) => void selectFF(ff)}
   oncreateown={() => drafts.createOwn()}
   onremoveown={removeOwn}

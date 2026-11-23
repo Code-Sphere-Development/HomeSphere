@@ -14,7 +14,8 @@
   import { app, clearApp, formFactor, loadApp, reloadApps, reloadNavigation, reloadPlugins, startAppsRefresh } from '$lib/stores/app';
   import { refresh, routeFor, session } from '$lib/stores/session';
   import { applyTheme, resolveTheme } from '$lib/theme/theme';
-  import { connect, disconnect, onAccessChanged, onAppsChanged } from '$lib/ws';
+  import { connect, disconnect, onAccessChanged, onAppsChanged, onMarketChanged } from '$lib/ws';
+  import { marketUpdates, reloadMarketUpdates } from '$lib/market';
   import LanguageSwitch from '$lib/components/LanguageSwitch.svelte';
   import KioskExit from '$lib/components/KioskExit.svelte';
   import Sidebar from '$lib/components/nav/Sidebar.svelte';
@@ -53,10 +54,15 @@
     // App status and the app list: on every app change and once a minute
     // while the page is visible.
     const offApps = onAppsChanged(() => void reloadApps());
+    // The update counter of the marketplace (admins only).
+    const offMarket = onMarketChanged(() => {
+      if (isAdmin) void reloadMarketUpdates();
+    });
     const stopApps = startAppsRefresh(reloadApps);
     return () => {
       off();
       offApps();
+      offMarket();
       stopApps();
       disconnect();
     };
@@ -111,6 +117,13 @@
     }
   });
 
+  // The marketplace's update counter (Verwaltung): loaded for admins.
+  const isAdmin = $derived(!!$app.me?.is_admin);
+  $effect(() => {
+    if (isAdmin) void reloadMarketUpdates();
+    else marketUpdates.set(0);
+  });
+
   $effect(() => {
     formFactor.set(detect(innerWidth, $app.me?.client?.form_factor_override));
   });
@@ -123,7 +136,7 @@
   // The labels follow the language, the entries the data.
   const nav = $derived.by(() => {
     void $locale;
-    return buildNav($app.navigation, !!$app.me?.is_admin, $app.apps);
+    return buildNav($app.navigation, !!$app.me?.is_admin, $app.apps, $marketUpdates);
   });
   // Verwaltung and Einstellungen are drill-down pages: every page below their
   // list gets a back link to its parent list (from the tree the lists render).

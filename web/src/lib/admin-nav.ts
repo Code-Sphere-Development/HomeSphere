@@ -27,7 +27,15 @@ export interface HubNode {
   tabs?: boolean;
   /** Paths that are not listed but lead back to this page (AdminPage.related). */
   related?: string[];
+  /** A count shown with the entry (e.g. available updates) in words; absent: none. */
+  badge?: string;
 }
+
+/** The counters the entries can show (AdminPage.badge). */
+export type AdminBadges = Partial<Record<NonNullable<AdminPage['badge']>, number>>;
+
+/** The words of a counter (AdminPage.badge). */
+const badgeText = (n: number) => (n === 1 ? t('market.update_one') : t('market.updates', { n }));
 
 export const ADMIN_ROOT = '/admin';
 
@@ -71,8 +79,10 @@ function pluginNodes(plugins: PluginUI[], lang: string, base: string): HubNode[]
 
 const isNetwork = (p: PluginUI) => NETWORK_PLUGINS.includes(p.plugin_id);
 
-/** The tree of the Verwaltung for the plugins the user may use. */
-export function buildAdminTree(plugins: PluginUI[], lang: string): HubNode {
+/** The tree of the Verwaltung for the plugins the user may use; an area shows the sum of its pages' counters. */
+export function buildAdminTree(plugins: PluginUI[], lang: string, badges: AdminBadges = {}): HubNode {
+  const count = (pg: AdminPage) => (pg.badge ? (badges[pg.badge] ?? 0) : 0);
+  const withBadge = (n: number) => (n > 0 ? { badge: badgeText(n) } : {});
   const children: HubNode[] = [];
   const pageNode = (pg: AdminPage): HubNode => ({
     id: pg.href,
@@ -81,18 +91,20 @@ export function buildAdminTree(plugins: PluginUI[], lang: string): HubNode {
     description: t(pg.description),
     icon: pg.icon,
     ...(pg.plugins ? { children: pluginNodes(plugins.filter((p) => !isNetwork(p)), lang, pg.href) } : {}),
-    ...(pg.related ? { related: pg.related } : {})
+    ...(pg.related ? { related: pg.related } : {}),
+    ...withBadge(count(pg))
   });
   for (const a of ADMIN_AREAS) {
     const pages: HubNode[] = [...(a.plugins ? pluginNodes(plugins.filter(isNetwork), lang, `${ADMIN_ROOT}/${a.slug}`) : []), ...a.pages.map(pageNode)];
     if (pages.length === 0) continue;
     const label = t(a.label);
     const description = t(a.description);
+    const badge = withBadge(a.pages.reduce((n, pg) => n + count(pg), 0));
     if (a.defaultTab) {
-      children.push({ id: a.id, href: a.defaultTab, label, description, icon: a.icon, children: pages, tabs: true });
+      children.push({ id: a.id, href: a.defaultTab, label, description, icon: a.icon, children: pages, tabs: true, ...badge });
     } else if (a.slug && (pages.length > 1 || a.plugins)) {
-      children.push({ id: a.id, href: `${ADMIN_ROOT}/${a.slug}`, label, description, icon: a.icon, children: pages });
-    } else children.push({ ...pages[0], id: a.id, label, description, icon: a.icon });
+      children.push({ id: a.id, href: `${ADMIN_ROOT}/${a.slug}`, label, description, icon: a.icon, children: pages, ...badge });
+    } else children.push({ ...pages[0], id: a.id, label, description, icon: a.icon, ...badge });
   }
   return { id: 'admin', href: ADMIN_ROOT, label: t('nav.admin'), description: '', icon: appIcons.admin, children };
 }

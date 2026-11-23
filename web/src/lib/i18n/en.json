@@ -103,7 +103,25 @@
     "ha_already_imported": "This Home Assistant automation was already imported.",
     "ha_unavailable": "Home Assistant is not reachable through the bridge right now.",
     "push_limit": "Too many push subscriptions. Remove an old device.",
-    "telegram_token_invalid": "Telegram rejected the bot token. Linking is possible again once an administrator sets a valid token."
+    "telegram_token_invalid": "Telegram rejected the bot token. Linking is possible again once an administrator sets a valid token.",
+    "busy": "An installation is already running.",
+    "already_installed": "The package is already installed.",
+    "id_taken": "The ID is already taken (bundled or uploaded by hand).",
+    "wrong_source": "The package comes from another source; updates only come from that one.",
+    "incompatible": "This version does not fit this platform.",
+    "no_previous": "There is no previous version.",
+    "up_to_date": "The package is up to date.",
+    "source_check_failed": "The source could not be checked.",
+    "source_error": "Fetching the source failed.",
+    "source_in_use": "Packages of this source are still installed. Remove them first.",
+    "official_source": "The official source can only be disabled; its key is built in.",
+    "market_managed": "This package comes from the marketplace; remove it there.",
+    "artifact_invalid": "The package is invalid (size, checksum or content).",
+    "source_unreachable": "The source cannot be reached.",
+    "shutting_down": "The platform is shutting down.",
+    "slot_missing": "Not all required slots are assigned.",
+    "slot_unknown": "The assignment does not fit the template.",
+    "invalid_template": "The template is invalid."
   },
   "state": {
     "unknown": "unknown",
@@ -260,7 +278,8 @@
       "backup": "Back up and restore",
       "mqtt": "Built-in MQTT broker",
       "plugin_page": "Integration {name}",
-      "plugin": "Page of the integration"
+      "plugin": "Page of the integration",
+      "market": "Plugins, widgets, templates and apps from sources"
     },
     "areas": {
       "users": "Users",
@@ -282,7 +301,7 @@
       "automation": "Automations and helpers",
       "notifications": "Channels and rules for notifications",
       "integrations": "Pages of the plugins",
-      "extensions": "Plugins, widget packages, apps",
+      "extensions": "Marketplace, plugins, widget packages, apps",
       "system": "Settings, health, backup, log, MQTT, HA import",
       "network": "Zigbee, Matter and radio hardware"
     },
@@ -2128,5 +2147,207 @@
     "opens_in_tab": "This app opens in its own tab.",
     "popup_blocked": "The browser blocked the new window. Open the app with the button.",
     "launch_failed": "The app could not be started."
+  },
+  "market": {
+    "title": "Marketplace",
+    "reason": "{message} Reason: {reason}",
+    "updates": "{n} updates",
+    "update_one": "1 update",
+    "browse": {
+      "search": "Search",
+      "search_placeholder": "Name, description or author",
+      "type": "Type",
+      "all": "All",
+      "sort": "Sort",
+      "installed": "Installed",
+      "sources": "Sources",
+      "count": "{n} packages",
+      "count_one": "1 package",
+      "empty": "No packages found.",
+      "no_sources": "No active source yet. Add one under “Sources”.",
+      "list": "Packages"
+    },
+    "types": {
+      "plugin": "Plugins",
+      "widget": "Widgets",
+      "template": "Templates",
+      "app": "Apps"
+    },
+    "type": {
+      "plugin": "Plugin",
+      "widget": "Widget",
+      "template": "Template",
+      "app": "App"
+    },
+    "sorts": {
+      "name": "Name A–Z",
+      "rating": "Rating",
+      "updated": "Recently updated"
+    },
+    "status": {
+      "installed": "Installed",
+      "update": "Update",
+      "incompatible": "Not compatible",
+      "failed": "Failed"
+    },
+    "rating": "{avg} of 5 stars, {count} ratings",
+    "rating_none": "No rating yet",
+    "rating_by": "Rating by {source}",
+    "source": "Source: {name}",
+    "reasons": {
+      "min_platform": "Needs platform version {version} or newer",
+      "no_artifact": "No build for this platform"
+    },
+    "detail": {
+      "about": "Description",
+      "screenshots": "Screenshots",
+      "screenshot": "Screenshot {n}",
+      "versions": "Versions",
+      "released": "released {date}",
+      "details": "Details",
+      "author": "Author",
+      "license": "License",
+      "homepage": "Homepage",
+      "source": "Source",
+      "key_id": "Key ID",
+      "requires": "Dependencies",
+      "requires_none": "None",
+      "dep_installed": "Installed",
+      "dep_missing": "Missing",
+      "dep_unknown": "In no source",
+      "installed_version": "Installed: {version}",
+      "previous_version": "Previous version: {version}",
+      "not_found": "This package is not (or no longer) in the source.",
+      "insecure": "The source is fetched over HTTP. The index is signed, but anyone on the way sees what is loaded.",
+      "install_version": "Install this version",
+      "current": "Currently installed",
+      "app_hint": "Apps are installed by the supervisor. From a private source only if its key is in compose.yaml.",
+      "template_hint": "An installed template is offered when creating a dashboard under Administration › Dashboards."
+    },
+    "actions": {
+      "install": "Install",
+      "update": "Update",
+      "update_to": "Update to {version}",
+      "rollback": "Back to {version}",
+      "remove": "Remove"
+    },
+    "job": {
+      "running": "{step} …",
+      "steps": {
+        "download": "Downloading",
+        "verify": "Verifying",
+        "extract": "Extracting",
+        "activate": "Activating",
+        "done": "Done",
+        "failed": "Failed"
+      },
+      "failed": "The operation failed: {error}",
+      "done": "Done.",
+      "plugin_disabled": "New plugins start disabled. Enable it under Administration › Extensions › Plugins."
+    },
+    "confirm": {
+      "title": "Install “{name}”?",
+      "preparing": "Downloading and checking the package …",
+      "intro": "This is what the plugin brings:",
+      "pages": "Pages",
+      "widgets": "Widgets",
+      "actions": "Actions",
+      "mqtt": "MQTT topics",
+      "runtime": "Runtime",
+      "needs": "Needs",
+      "none": "none",
+      "network": "Plugins have network access.",
+      "origin": "Origin: {source}, key {key}",
+      "level": "Level: {level}",
+      "install": "Install"
+    },
+    "levels": {
+      "view": "View",
+      "control": "Control",
+      "admin": "Administrator"
+    },
+    "remove": {
+      "title": "Remove “{name}”?",
+      "question": "The package will be removed.",
+      "purge": "Also delete data",
+      "purge_plugin": "Also deletes the plugin's configuration and data. Unchecked, they are kept for a later installation.",
+      "purge_app": "Also deletes the app's data. Unchecked, it is kept."
+    },
+    "installed": {
+      "title": "Installed",
+      "empty": "No packages from the marketplace installed yet.",
+      "name": "Name",
+      "type": "Type",
+      "version": "Version",
+      "source": "Source",
+      "status": "Status",
+      "one_by_one": "Updates are deliberately one at a time: there is no automatic backup before an update.",
+      "crashing": "Does not start",
+      "crashing_hint": "The plugin has not started since its update. The previous version can be restored with one click.",
+      "states": {
+        "installed": "Installed",
+        "installing": "Installing",
+        "failed": "Failed",
+        "removing": "Removing"
+      }
+    },
+    "sources": {
+      "title": "Sources",
+      "add": "Add source",
+      "refresh_all": "Fetch all",
+      "name": "Name",
+      "url": "Address",
+      "url_hint": "The address of the directory with index.json and index.json.sig.",
+      "key": "Public key",
+      "key_hint": "Starts with “smarthome-market-v1:”. The source is fetched and checked before it is added.",
+      "key_id": "Key ID",
+      "enabled": "Enabled",
+      "prerelease": "Pre-releases",
+      "status": "Last fetch",
+      "official": "Official",
+      "http": "HTTP",
+      "ok": "OK",
+      "error": "Error",
+      "never": "Never fetched",
+      "serial": "Serial {serial}",
+      "refresh": "Fetch now",
+      "change_key": "Change key",
+      "change_key_title": "Change the key of “{name}”",
+      "change_key_hint": "The new key applies from the next fetch; the index must be signed with it.",
+      "remove": "Remove",
+      "confirm_remove": "The source “{name}” will be removed.",
+      "insecure_hint": "This address uses HTTP: the index is signed and checked, but anyone on the way sees what is fetched. Use HTTPS where possible.",
+      "apps_hint": "The supervisor installs apps from private sources only if the source's key is in compose.yaml (SMARTHOME_SUPERVISOR_MARKET_KEYS).",
+      "conflict": "A source with this address already exists.",
+      "empty": "No source set up yet."
+    },
+    "origin": {
+      "column": "Origin",
+      "market": "Marketplace ({source})",
+      "bundled": "Bundled",
+      "manual": "Installed by hand",
+      "upload": "Uploaded",
+      "manage": "Manage in the marketplace"
+    },
+    "template": {
+      "step_title": "Assign slots",
+      "step_intro": "The template “{name}” needs devices, capabilities or rooms from your home.",
+      "optional": "optional",
+      "choose": "Please choose",
+      "leave_empty": "– leave empty –",
+      "none_options": "Nothing suitable available",
+      "missing": "Still to assign: {slots}",
+      "next": "Next",
+      "back": "Back",
+      "builtin": "Bundled",
+      "market": "From the marketplace",
+      "export": "Export as template",
+      "export_hint": "Downloads the saved desktop layout as a template file; devices, capabilities and rooms become slots.",
+      "kinds": {
+        "capability": "Capability",
+        "device": "Device",
+        "area": "Room"
+      }
+    }
   }
 }
