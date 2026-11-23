@@ -1045,7 +1045,18 @@
       "day": "Tag",
       "available": "Erreichbar",
       "problems": "Meldungen",
-      "detail": "Details"
+      "detail": "Details",
+      "device_count": "{count} Geräte",
+      "all_assigned": "Alle Geräte haben einen Raum.",
+      "no_devices": "Keine Geräte in diesem Raum.",
+      "assign_chosen": "Ausgewählte ({count}) zuweisen an",
+      "choose_room": "Raum wählen …",
+      "assign": "Zuweisen",
+      "choose_device": "{name} auswählen",
+      "room_of": "Raum für {name}",
+      "assigned_one": "„{device}“ ist jetzt in {area}.",
+      "assigned_many": "{count} Geräte sind jetzt in {area}.",
+      "device_count_one": "1 Gerät"
     },
     "backup": {
       "title": "Sicherung",
