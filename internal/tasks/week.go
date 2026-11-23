@@ -1,0 +1,170 @@
+package tasks
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"strings"
+
+	"smarthome/internal/devices"
+	"smarthome/internal/policy"
+)
+
+// WeekView is the cleaning plan of seven days (spec §7): the recurring
+// tasks of the selected lists, one row each.
+type WeekView struct {
+	Days []Date
+	Rows []WeekRow
+}
+
+// WeekRow is one recurring task in a WeekView; Cells hold its
+// occurrences of the week by date.
+type WeekRow struct {
+	TaskID, Title, ListID string
+	Cells                 []WeekCell
+}
+
+// WeekCell is one occurrence: who is (or was) on duty, and whether it was
+// done and by whom (user id). An open cell before today is overdue or was
+// skipped.
+type WeekCell struct {
+	Date     Date
+	PersonID string
+	Done     bool
+	DoneBy   string
+}
+
+// Week returns the WeekView of the seven days from start over the lists
+// listIDs the subject can view (no ids: all lists it can view; others are
+// left out silently, so a foreign list shows nothing). Rows follow the
+// list order (by name), then the task title.
+//
+// Dates before a task's current due date come from its history: each
+// completion and each skipped date as recorded. The current due date and
+// the planned dates after it are computed; the person of each of them
+// follows the rotation from the current assignee on.
+func (s *Store) Week(ctx context.Context, sub policy.Subject, listIDs []string, start Date) (WeekView, error) {
+	end := start.AddDays(6)
+	view := WeekView{Rows: []WeekRow{}}
+	for i := range 7 {
+		view.Days = append(view.Days, start.AddDays(i))
+	}
+	visible, err := s.VisibleLists(ctx, sub)
+	if err != nil {
+		return WeekView{}, err
+	}
+	want := map[string]bool{}
+	for _, id := range listIDs {
+		want[id] = true
+	}
+	listOrder := map[string]int{}
+	args := []any{}
+	for _, l := range visible {
+		if len(listIDs) == 0 || want[l.ID] {
+			listOrder[l.ID] = len(listOrder)
+			args = append(args, l.ID)
+		}
+	}
+	if len(args) == 0 {
+		return view, nil
+	}
+	in := `(?` + strings.Repeat(",?", len(args)-1) + `)`
+
+	rows, err := s.db.QueryContext(ctx, `SELECT `+taskCols+` FROM tasks
+		WHERE recurrence != '' AND list_id IN `+in, args...)
+	if err != nil {
+		return WeekView{}, err
+	}
+	var tasks []Task
+	persons := map[string]bool{}
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			rows.Close()
+			return WeekView{}, err
+		}
+		tasks = append(tasks, t)
+		for _, p := range t.Rotation {
+			persons[p] = true
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return WeekView{}, err
+	}
+	slices.SortFunc(tasks, func(a, b Task) int {
+		if c := cmp.Compare(listOrder[a.ListID], listOrder[b.ListID]); c != 0 {
+			return c
+		}
+		if c := devices.NaturalCompare(a.Title, b.Title); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	alive, err := existingPersons(ctx, s.db, mapKeys(persons))
+	if err != nil {
+		return WeekView{}, err
+	}
+
+	history := map[string][]WeekCell{}
+	crows, err := s.db.QueryContext(ctx, `SELECT c.id, c.task_id, COALESCE(c.due_date,''), c.done_at,
+		COALESCE(c.done_by,''), COALESCE(c.person_id,''), c.skipped
+		FROM task_completions c JOIN tasks t ON t.id = c.task_id
+		WHERE t.recurrence != '' AND t.list_id IN `+in+` AND c.due_date >= ? AND c.due_date <= ?`,
+		append(args, start.String(), end.String())...)
+	if err != nil {
+		return WeekView{}, err
+	}
+	for crows.Next() {
+		c, err := scanCompletion(crows)
+		if err != nil {
+			crows.Close()
+			return WeekView{}, err
+		}
+		d, err := ParseDate(c.DueDate)
+		if err != nil {
+			continue
+		}
+		cell := WeekCell{Date: d, PersonID: c.PersonID, Done: !c.Skipped}
+		if cell.Done {
+			cell.DoneBy = c.DoneBy
+		}
+		history[c.TaskID] = append(history[c.TaskID], cell)
+	}
+	crows.Close()
+	if err := crows.Err(); err != nil {
+		return WeekView{}, err
+	}
+
+	for _, t := range tasks {
+		row := WeekRow{TaskID: t.ID, Title: t.Title, ListID: t.ListID, Cells: history[t.ID]}
+		if due, err := ParseDate(t.DueDate); err == nil && !due.After(end) {
+			// Occurrences from the current due date on: the k-th one is the
+			// k-th person of the rotation after the current assignee.
+			person := t.AssigneeID
+			for _, d := range Occurrences(*t.Rule, due, due, end) {
+				if !d.Before(start) {
+					row.Cells = append(row.Cells, WeekCell{Date: d, PersonID: person})
+				}
+				if len(t.Rotation) > 0 {
+					person = nextAssignee(t.Rotation, person, alive)
+				}
+			}
+		}
+		slices.SortFunc(row.Cells, func(a, b WeekCell) int { return a.Date.Compare(b.Date) })
+		if row.Cells == nil {
+			row.Cells = []WeekCell{}
+		}
+		view.Rows = append(view.Rows, row)
+	}
+	return view, nil
+}
+
+func mapKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}

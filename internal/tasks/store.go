@@ -21,6 +21,7 @@ const (
 	DefaultIcon              = "mdi:format-list-checks"
 	DefaultNotifyOverdueTime = "18:00"
 	DefaultDoneVisibleDays   = 7
+	DefaultHistoryDays       = 365
 
 	maxNameLen  = 100
 	maxIconLen  = 100
@@ -35,12 +36,14 @@ type Store struct {
 	now             func() time.Time
 	loc             func() *time.Location
 	doneVisibleDays func(context.Context) int
+	historyDays     func(context.Context) int
 }
 
 // NewStore creates a Store. clock is the time source (nil: time.Now). The
 // platform time zone defaults to the system zone and the visibility of
-// completed one-off tasks to DefaultDoneVisibleDays; SetLocation and
-// SetDoneVisibleDays wire the settings.
+// completed one-off tasks to DefaultDoneVisibleDays, the history to
+// DefaultHistoryDays; SetLocation, SetDoneVisibleDays and SetHistoryDays
+// wire the settings.
 func NewStore(db *store.DB, clock func() time.Time) *Store {
 	if clock == nil {
 		clock = time.Now
@@ -50,6 +53,7 @@ func NewStore(db *store.DB, clock func() time.Time) *Store {
 		now:             clock,
 		loc:             func() *time.Location { return time.Local },
 		doneVisibleDays: func(context.Context) int { return DefaultDoneVisibleDays },
+		historyDays:     func(context.Context) int { return DefaultHistoryDays },
 	}
 }
 
@@ -65,6 +69,9 @@ func (s *Store) SetLocation(loc func() *time.Location) {
 
 // SetDoneVisibleDays sets the source of tasks.done_visible_days.
 func (s *Store) SetDoneVisibleDays(days func(context.Context) int) { s.doneVisibleDays = days }
+
+// SetHistoryDays sets the source of tasks.history_days.
+func (s *Store) SetHistoryDays(days func(context.Context) int) { s.historyDays = days }
 
 // Today returns the current date in the platform time zone.
 func (s *Store) Today() Date { return DateOf(s.now(), s.loc()) }

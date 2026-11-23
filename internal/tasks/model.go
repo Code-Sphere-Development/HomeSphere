@@ -13,6 +13,14 @@ import (
 var (
 	ErrNotFound = errors.New("tasks: not found")
 	ErrInvalid  = errors.New("tasks: invalid")
+	// ErrForbidden: the subject sees the list but lacks the level the
+	// operation needs (without view, callers get ErrNotFound instead).
+	ErrForbidden = errors.New("tasks: forbidden")
+	// ErrAlreadyDone: the task is no longer due on the expected date (it
+	// was completed or changed meanwhile), or a one-off task is done.
+	ErrAlreadyDone = errors.New("tasks: already done")
+	// ErrUndoExpired: there is no completion within the undo window.
+	ErrUndoExpired = errors.New("tasks: undo expired")
 )
 
 // invalid is ErrInvalid naming the offending request field; the API shows
