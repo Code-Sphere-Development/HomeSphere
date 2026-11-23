@@ -229,9 +229,7 @@
       "navigation": "Navigation & start",
       "notify": "Notifications",
       "clients": "Devices",
-      "security": "Security",
-      "all_devices": "All devices",
-      "manage_devices": "Manage devices"
+      "security": "Security"
     },
     "desc": {
       "profile": "Name, language and colour scheme",
@@ -247,7 +245,6 @@
       "areas": "Create and order rooms",
       "devices": "Name devices and assign rooms",
       "groups": "Switch several devices together",
-      "merge": "Merge duplicate devices",
       "dashboards": "Create and share dashboards",
       "hardware": "Radio sticks and attached hardware",
       "automations": "Rules, sequences and schedules",
@@ -262,13 +259,12 @@
       "audit": "Who changed what and when",
       "backup": "Back up and restore",
       "mqtt": "Built-in MQTT broker",
-      "all_devices": "Every device by room, with controls",
       "plugin_page": "Integration {name}",
       "plugin": "Page of the integration"
     },
     "areas": {
       "users": "Users",
-      "devices": "Devices",
+      "devices": "Devices & services",
       "areas": "Rooms",
       "dashboards": "Dashboards",
       "automation": "Automations",
@@ -280,7 +276,7 @@
     },
     "areas_desc": {
       "users": "Users, roles, grants, invitations, API tokens",
-      "devices": "All devices, manage, groups, merge",
+      "devices": "Integrations, devices, groups",
       "areas": "Create and order rooms",
       "dashboards": "Create and share dashboards",
       "automation": "Automations and helpers",
@@ -290,7 +286,8 @@
       "system": "Settings, health, backup, log, MQTT, HA import",
       "network": "Zigbee, Matter and radio hardware"
     },
-    "not_found_title": "Page not found"
+    "not_found_title": "Page not found",
+    "no_integrations": "No integration with pages of its own is active. Enable plugins under Extensions › Plugins."
   },
   "nav": {
     "label": "Main navigation",
@@ -705,7 +702,9 @@
       "merge": "Merge",
       "merge_hint": "The chosen device is merged into this one and disappears. Device grants are kept as capability grants; anyone who ends up with less access is listed afterwards.",
       "manage_in_zigbee": "Manage in Zigbee",
-      "confirm_merge": "\"{from}\" will be merged into \"{into}\" and disappear. This cannot be undone."
+      "confirm_merge": "\"{from}\" will be merged into \"{into}\" and disappear. This cannot be undone.",
+      "merge_action": "Merge devices",
+      "all_action": "View all devices"
     },
     "merge": {
       "title": "Merging",

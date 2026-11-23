@@ -14,7 +14,6 @@ import {
   mdiKeyVariant,
   mdiLan,
   mdiLightbulbGroupOutline,
-  mdiMerge,
   mdiPuzzleOutline,
   mdiRobot,
   mdiServerOutline,
@@ -33,6 +32,10 @@ export interface AdminPage {
   label: string;
   description: string;
   icon: string;
+  /** A tab whose content is the list of the other plugins (Geräte & Dienste › Integrationen). */
+  plugins?: 'others';
+  /** Pages that are not listed but lead back here (an action of the page links to them). */
+  related?: string[];
 }
 
 /**
@@ -51,9 +54,14 @@ export interface AdminArea {
   pages: AdminPage[];
   /**
    * Plugin pages listed before `pages` (admin-nav.ts): "network" for the
-   * plugins in NETWORK_PLUGINS, "others" for all the rest.
+   * plugins in NETWORK_PLUGINS (all others are under the Integrationen tab).
    */
-  plugins?: 'network' | 'others';
+  plugins?: 'network';
+  /**
+   * The one exception to "no tabs": the pages are tabs of one page; the
+   * area opens this tab, and the tabs lead back to the Verwaltung.
+   */
+  defaultTab?: string;
 }
 
 /**
@@ -84,15 +92,16 @@ export const EXTENSION_PAGES: AdminPage[] = [
 export const ADMIN_AREAS: AdminArea[] = [
   {
     id: 'devices',
-    slug: 'geraete',
+    slug: 'geraete-dienste',
     label: 'hub.areas.devices',
     description: 'hub.areas_desc.devices',
     icon: mdiDevices,
+    defaultTab: '/admin/devices',
     pages: [
-      { href: '/devices', label: 'hub.items.all_devices', description: 'hub.desc.all_devices', icon: mdiDevices },
-      page('devices', 'hub.items.manage_devices', 'devices', mdiTuneVertical),
-      page('groups', 'admin.groups.title', 'groups', mdiLightbulbGroupOutline),
-      page('merge', 'admin.merge.title', 'merge', mdiMerge)
+      { href: '/admin/geraete-dienste/integrationen', label: 'hub.areas.integrations', description: 'hub.areas_desc.integrations', icon: mdiPuzzleOutline, plugins: 'others' },
+      // Merging and the device list with controls are actions of the Geräte tab.
+      { ...page('devices', 'admin.devices.title', 'devices', mdiTuneVertical), related: ['/admin/merge', '/devices'] },
+      page('groups', 'admin.groups.title', 'groups', mdiLightbulbGroupOutline)
     ]
   },
   { id: 'areas', slug: '', label: 'hub.areas.areas', description: 'hub.areas_desc.areas', icon: mdiFloorPlan, pages: [page('areas', 'admin.areas.title', 'areas', mdiFloorPlan)] },
@@ -122,7 +131,6 @@ export const ADMIN_AREAS: AdminArea[] = [
     icon: mdiRobot,
     pages: [page('automations', 'admin.automations.title', 'automations', mdiRobot), page('helpers', 'admin.helpers.title', 'helpers', mdiTuneVariant)]
   },
-  { id: 'integrations', slug: 'integrationen', label: 'hub.areas.integrations', description: 'hub.areas_desc.integrations', icon: mdiPuzzleOutline, plugins: 'others', pages: [] },
   { id: 'extensions', slug: 'erweiterungen', label: 'hub.areas.extensions', description: 'hub.areas_desc.extensions', icon: mdiWidgetsOutline, pages: EXTENSION_PAGES },
   {
     id: 'notifications',
