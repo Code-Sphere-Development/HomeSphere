@@ -54,12 +54,14 @@
 
 <svelte:head><title>{t('admin.roles.title')}</title></svelte:head>
 
-<h1 class="page-title">{t('admin.roles.title')}</h1>
+<div class="page-head">
+  <h1 class="page-title">{t('admin.roles.title')}</h1>
+  <div class="actions">
+    <button type="button" onclick={() => ((act.error = ''), (form = { id: '', name: '', require_2fa: false }))}>{t('admin.roles.create')}</button>
+  </div>
+</div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
-<div class="actions">
-  <button type="button" onclick={() => ((act.error = ''), (form = { id: '', name: '', require_2fa: false }))}>{t('admin.roles.create')}</button>
-</div>
 
 {#if loaded}
   <DataTable {columns} rows={roles} rowKey={(r) => r.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.roles.title')}>

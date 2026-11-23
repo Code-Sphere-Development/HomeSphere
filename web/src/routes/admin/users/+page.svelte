@@ -130,10 +130,12 @@
 
 <svelte:head><title>{t('admin.users.title')}</title></svelte:head>
 
-<h1 class="page-title">{t('admin.users.title')}</h1>
+<div class="page-head">
+  <h1 class="page-title">{t('admin.users.title')}</h1>
+  <div class="actions"><button type="button" onclick={openCreate}>{t('admin.users.create')}</button></div>
+</div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
-<div class="actions"><button type="button" onclick={openCreate}>{t('admin.users.create')}</button></div>
 
 {#if loaded}
   <DataTable

@@ -1,13 +1,13 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
   import { appIcons } from '$lib/icons';
-  import { isActive, type NavEntry, type NavModel } from '$lib/nav';
+  import { entryActive, type NavEntry, type NavModel } from '$lib/nav';
   import Icon from '../Icon.svelte';
   import StatusDot from './StatusDot.svelte';
 
   /**
-   * Tablet/desktop navigation: dashboards, device list, plugin pages,
-   * settings. compact (tablet): only icons, a toggle unfolds the full list
+   * Tablet/desktop navigation: dashboards, device list, apps, and at the
+   * bottom the settings (the hub for everything else). compact (tablet): only icons, a toggle unfolds the full list
    * over the content; navigating, Escape or a click outside folds it again.
    */
   let { model, path, compact = false }: { model: NavModel; path: string; compact?: boolean } = $props();
@@ -40,7 +40,7 @@
 
 {#snippet entry(e: NavEntry)}
   <li>
-    <a href={e.href} aria-current={isActive(e.href, path) ? 'page' : undefined} title={iconOnly ? e.label : undefined}>
+    <a href={e.href} aria-current={entryActive(e, path) ? 'page' : undefined} title={iconOnly ? e.label : undefined}>
       <Icon path={e.icon} size="1.25rem" />
       <span class="label">{e.label}</span>
       {#if e.status}<span class="status"><StatusDot status={e.status} /></span>{/if}
@@ -80,36 +80,32 @@
       {#each model.apps as e (e.href)}{@render entry(e)}{/each}
     </ul>
   {/if}
-  {#each model.plugins as p (p.id)}
-    <p class="group"><span class="label">{p.name}</span></p>
-    <ul>
-      {#each p.entries as e (e.href)}{@render entry(e)}{/each}
-    </ul>
-  {/each}
   <ul class="tail">
     {#each model.tail as e (e.href)}{@render entry(e)}{/each}
   </ul>
 </nav>
 
 <style>
+  /* Sticky in its column (the column paints the background down the whole page). */
   .sidebar {
+    position: sticky;
+    top: 0;
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
     width: var(--sidebar-width);
-    height: 100%;
+    height: 100dvh;
     overflow-y: auto;
-    padding: max(var(--space-3), env(safe-area-inset-top)) var(--space-2) var(--space-3);
+    padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-3) var(--space-3);
     background: var(--color-surface);
-    border-right: 1px solid var(--color-border);
     box-sizing: border-box;
   }
   .sidebar.icon-only {
     width: var(--sidebar-compact-width);
   }
   .sidebar.overlay {
-    position: relative;
     z-index: 30;
+    border-right: 1px solid var(--color-border);
     box-shadow: var(--shadow-2);
   }
   @media (prefers-reduced-motion: no-preference) {
@@ -122,7 +118,7 @@
     align-items: center;
     gap: var(--space-2);
     min-height: 2.5rem;
-    padding: 0 var(--space-1) var(--space-2);
+    padding: 0 var(--space-1) var(--space-3);
   }
   .mark {
     flex: none;
@@ -155,9 +151,9 @@
     background: var(--color-bg);
   }
   .group {
-    margin: var(--space-3) var(--space-3) var(--space-1);
-    font-size: var(--font-size-s);
-    font-weight: 600;
+    margin: var(--space-4) var(--space-3) var(--space-1);
+    font-size: var(--font-size-xs);
+    font-weight: 650;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--color-text-muted);
@@ -203,7 +199,7 @@
   }
   /* The current page: tint, a bar on the leading edge and bold text. */
   a[aria-current='page'] {
-    background: color-mix(in srgb, var(--color-accent) 13%, var(--color-surface));
+    background: var(--color-accent-soft);
     font-weight: 600;
   }
   a[aria-current='page']::before {

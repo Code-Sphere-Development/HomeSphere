@@ -79,10 +79,12 @@
 
 <svelte:head><title>{t('admin.groups.title')}</title></svelte:head>
 
-<h1 class="page-title">{t('admin.groups.title')}</h1>
+<div class="page-head">
+  <h1 class="page-title">{t('admin.groups.title')}</h1>
+  <div class="actions"><button type="button" onclick={openCreate}>{t('admin.groups.create')}</button></div>
+</div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
-<div class="actions"><button type="button" onclick={openCreate}>{t('admin.groups.create')}</button></div>
 
 {#if loaded}
   <DataTable {columns} rows={groups} rowKey={(g) => g.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.groups.title')}>

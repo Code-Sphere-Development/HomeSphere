@@ -223,6 +223,59 @@
       "off": "off"
     }
   },
+  "hub": {
+    "nav_label": "Settings sections",
+    "overview": "Overview",
+    "current": "Choose section",
+    "groups": {
+      "people": "Users & access",
+      "home": "Devices & rooms",
+      "automation": "Automations & notifications",
+      "extensions": "Extensions",
+      "system": "System",
+      "integrations": "Integrations"
+    },
+    "items": {
+      "profile": "Profile",
+      "navigation": "Navigation & start",
+      "notify": "Notifications",
+      "clients": "Devices",
+      "security": "Security",
+      "all_devices": "All devices"
+    },
+    "desc": {
+      "profile": "Name, language and colour scheme",
+      "navigation": "Dashboards in the sidebar, start dashboard",
+      "notify": "Quiet hours, push and Telegram",
+      "clients": "Signed-in devices and kiosk mode",
+      "security": "Password, PIN and two-factor sign-in",
+      "users": "Create accounts and assign roles",
+      "roles": "Roles and their rights",
+      "grants": "Who may use which devices and dashboards",
+      "invites": "Invitation links for new users",
+      "tokens": "Access for scripts and other systems",
+      "areas": "Create and order rooms",
+      "devices": "Name devices and assign rooms",
+      "groups": "Switch several devices together",
+      "merge": "Merge duplicate devices",
+      "dashboards": "Create and share dashboards",
+      "hardware": "Radio sticks and attached hardware",
+      "automations": "Rules, sequences and schedules",
+      "helpers": "Toggles, counters, timers and persons",
+      "notifications": "Channels and rules for notifications",
+      "haimport": "Take over automations from Home Assistant",
+      "plugins": "Enable and configure integrations",
+      "widgets": "Additional widgets for dashboards",
+      "apps": "Embedded web apps",
+      "settings": "Sign-in, network and limits",
+      "health": "State of core, plugins and devices",
+      "audit": "Who changed what and when",
+      "backup": "Back up and restore",
+      "mqtt": "Built-in MQTT broker",
+      "all_devices": "Every device by room, with controls",
+      "plugin_page": "Integration {name}"
+    }
+  },
   "nav": {
     "label": "Main navigation",
     "devices": "Devices",
@@ -231,7 +284,8 @@
     "more": "More",
     "expand": "Expand navigation",
     "collapse": "Collapse navigation",
-    "apps": "Apps"
+    "apps": "Apps",
+    "integrations": "Integrations"
   },
   "events": {
     "last": "Last: {event}, {time}",
@@ -1081,7 +1135,7 @@
       "done": "Done, I have noted it"
     },
     "settings": {
-      "title": "Settings",
+      "title": "System settings",
       "groups": {
         "access": "Access",
         "security": "Security and periods",

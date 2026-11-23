@@ -122,10 +122,12 @@
 
 <svelte:head><title>{t('admin.dashboards.title')}</title></svelte:head>
 
-<h1 class="page-title">{t('admin.dashboards.title')}</h1>
+<div class="page-head">
+  <h1 class="page-title">{t('admin.dashboards.title')}</h1>
+  <div class="actions"><button type="button" onclick={openCreate}>{t('admin.dashboards.create')}</button></div>
+</div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error && !form && !accessForm}<p class="error" role="alert">{act.error}</p>{/if}
-<div class="actions"><button type="button" onclick={openCreate}>{t('admin.dashboards.create')}</button></div>
 
 {#if loaded}
   <DataTable {columns} {rows} rowKey={(d) => d.id} defaultSort={{ key: 'position', dir: 'asc' }} caption={t('admin.dashboards.title')}>

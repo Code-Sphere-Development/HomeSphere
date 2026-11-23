@@ -12,6 +12,7 @@ import {
   mdiCctv,
   mdiChartLine,
   mdiCheckboxBlankCircleOutline,
+  mdiChip,
   mdiClockOutline,
   mdiCog,
   mdiDesk,
@@ -29,9 +30,11 @@ import {
   mdiGarage,
   mdiGarageOpen,
   mdiGestureTapButton,
+  mdiGraph,
   mdiHeartPulse,
   mdiHelpCircleOutline,
   mdiHome,
+  mdiHomeAutomation,
   mdiLeaf,
   mdiLightbulb,
   mdiLightbulbGroup,
@@ -44,6 +47,7 @@ import {
   mdiMotionSensor,
   mdiNumeric,
   mdiPencilOff,
+  mdiPlusNetwork,
   mdiPower,
   mdiPowerSocketEu,
   mdiPuzzle,
@@ -71,7 +75,8 @@ import {
   mdiWeatherNight,
   mdiWeatherSunny,
   mdiWindowClosedVariant,
-  mdiWindowShutter
+  mdiWindowShutter,
+  mdiZigbee
 } from '@mdi/js';
 
 /**
@@ -92,6 +97,7 @@ const named: Record<string, string> = {
   cctv: mdiCctv,
   'chart-line': mdiChartLine,
   'checkbox-blank-circle-outline': mdiCheckboxBlankCircleOutline,
+  chip: mdiChip,
   'clock-outline': mdiClockOutline,
   cog: mdiCog,
   desk: mdiDesk,
@@ -109,9 +115,11 @@ const named: Record<string, string> = {
   garage: mdiGarage,
   'garage-open': mdiGarageOpen,
   'gesture-tap-button': mdiGestureTapButton,
+  graph: mdiGraph,
   'heart-pulse': mdiHeartPulse,
   'help-circle-outline': mdiHelpCircleOutline,
   home: mdiHome,
+  'home-automation': mdiHomeAutomation,
   leaf: mdiLeaf,
   lightbulb: mdiLightbulb,
   'lightbulb-group': mdiLightbulbGroup,
@@ -122,6 +130,7 @@ const named: Record<string, string> = {
   'motion-sensor': mdiMotionSensor,
   numeric: mdiNumeric,
   'pencil-off': mdiPencilOff,
+  'plus-network': mdiPlusNetwork,
   power: mdiPower,
   'power-socket-eu': mdiPowerSocketEu,
   puzzle: mdiPuzzle,
@@ -149,7 +158,8 @@ const named: Record<string, string> = {
   'weather-night': mdiWeatherNight,
   'weather-sunny': mdiWeatherSunny,
   'window-closed-variant': mdiWindowClosedVariant,
-  'window-shutter': mdiWindowShutter
+  'window-shutter': mdiWindowShutter,
+  zigbee: mdiZigbee
 };
 
 /** The icon of each display type (internal/devices displayCompat). */
@@ -185,13 +195,19 @@ const byDisplayType: Record<string, string> = {
 
 const fallback = mdiHelpCircleOutline;
 
+/** The SVG path for a known icon name ("mdi:lightbulb"), else undefined. */
+export function namedIcon(icon?: string | null): string | undefined {
+  const name = icon?.startsWith('mdi:') ? icon.slice(4) : '';
+  return name && Object.hasOwn(named, name) ? named[name] : undefined;
+}
+
 /**
  * The SVG path for an icon name ("mdi:lightbulb"); an empty or unknown name
  * falls back to the default icon of the display type, then to a neutral one.
  */
 export function iconPath(icon?: string | null, displayType?: string | null): string {
-  const name = icon?.startsWith('mdi:') ? icon.slice(4) : '';
-  if (name && Object.hasOwn(named, name)) return named[name];
+  const known = namedIcon(icon);
+  if (known) return known;
   if (displayType && Object.hasOwn(byDisplayType, displayType)) return byDisplayType[displayType];
   return fallback;
 }
