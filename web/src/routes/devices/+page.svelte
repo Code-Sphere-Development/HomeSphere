@@ -119,7 +119,7 @@
 {:else}
   {#each groups as g (g.key)}
     <section>
-      <h2>{g.name}</h2>
+      <h2 class="section-label">{g.name}</h2>
       <div class="grid">
         {#each g.devices as d (d.id)}<DeviceCard device={d} />{/each}
       </div>
@@ -137,6 +137,7 @@
   }
   .filters .field {
     flex: 1 1 12rem;
+    max-width: 24rem;
   }
   .check {
     display: inline-flex;
@@ -147,13 +148,9 @@
   section + section {
     margin-top: var(--space-5);
   }
-  h2 {
-    font-size: var(--font-size-l);
-    margin: 0 0 var(--space-2);
-  }
   .grid {
     display: grid;
-    gap: var(--tile-gap);
-    grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+    gap: var(--space-3);
+    grid-template-columns: repeat(auto-fill, minmax(16.5rem, 1fr));
   }
 </style>
