@@ -127,7 +127,7 @@
     "group_empty": "Eine Gruppe braucht mindestens ein Mitglied.",
     "group_member_invalid": "Ein gewähltes Mitglied gibt es nicht (mehr) oder es lässt sich nicht gruppieren.",
     "group_cycle": "Eine Gruppe darf sich nicht (auch nicht über andere Gruppen) selbst enthalten.",
-    "not_convertible": "Das Dashboard „Aufgaben“ passt sich an die Rechte jedes Betrachters an und kann nicht umgewandelt werden."
+    "not_convertible": "Das Dashboard „Aufgaben“ passt sich an die Rechte jedes Betrachters an und kann weder umgewandelt noch als Vorlage exportiert werden."
   },
   "state": {
     "unknown": "unbekannt",
@@ -2680,6 +2680,8 @@
       "due_required": "Eine wiederkehrende Aufgabe braucht eine Fälligkeit.",
       "rule_invalid": "Die Wiederholung ist unvollständig.",
       "save_failed": "Die Aufgabe konnte nicht gespeichert werden.",
+      "conflict": "Die Aufgabe wurde inzwischen geändert (etwa abgehakt). Die aktuelle Fassung ist geladen, deine Änderungen sind erhalten – bitte prüfen und erneut speichern.",
+      "conflict_gone": "Die Aufgabe wurde inzwischen geändert oder gelöscht und konnte nicht neu geladen werden.",
       "delete_failed": "Die Aufgabe konnte nicht gelöscht werden.",
       "removed_person": "(entfernt)"
     }

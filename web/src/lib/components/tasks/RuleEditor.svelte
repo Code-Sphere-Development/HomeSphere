@@ -38,15 +38,16 @@
   let monthday = $state<number>(start?.monthday ?? (anchor ? Number(anchor.slice(8, 10)) : 1));
   let month = $state<number>(start?.month ?? (anchor ? Number(anchor.slice(5, 7)) : 1));
 
-  // A due date set or changed later fills what the rule has no value for
-  // yet: the weekday (weekly with none chosen) and, unless chosen by hand
-  // or stored, day and month of a monthly or yearly plan.
+  // A due date set or changed later sets, unless chosen by hand or
+  // stored, the weekday of a weekly plan and day and month of a monthly or
+  // yearly plan.
+  let weekdayChosen = (start?.weekdays?.length ?? 0) > 0;
   let dayChosen = start?.monthday !== undefined;
   $effect(() => {
     const d = due;
     if (!isDate(d)) return;
     untrack(() => {
-      if (weekdays.length === 0) weekdays = [WEEKDAYS[weekdayOffset(d)]];
+      if (!weekdayChosen || weekdays.length === 0) weekdays = [WEEKDAYS[weekdayOffset(d)]];
       if (!dayChosen) {
         monthday = Number(d.slice(8, 10));
         month = Number(d.slice(5, 7));
@@ -64,6 +65,7 @@
   });
 
   function toggleDay(w: Weekday, on: boolean) {
+    weekdayChosen = true;
     weekdays = on ? [...weekdays.filter((x) => x !== w), w] : weekdays.filter((x) => x !== w);
   }
 

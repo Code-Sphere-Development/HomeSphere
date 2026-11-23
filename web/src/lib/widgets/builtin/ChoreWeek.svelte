@@ -181,6 +181,8 @@
               {#each items as { row, cell } (row.task_id)}
                 <li>
                   <span class="title">{row.title}</span>
+                  <!-- As the row head of the grid: overdue in words, on the day it is ticked and on its due day. -->
+                  {#if row.overdue && (day === today || day === row.overdue_since)}<span class="overdue">{overdueText(row)}</span>{/if}
                   {@render cellContent(row, cell, false)}
                 </li>
               {/each}
@@ -225,10 +227,8 @@
     </div>
   {/if}
 
-  {#if bar}
-    {@const undoId = bar.undoId}
-    <UndoBar text={bar.text} {busy} onundo={undoId ? () => undo(undoId) : undefined} />
-  {/if}
+  <!-- Always there: the live region announces what is put in. -->
+  <UndoBar text={bar?.text ?? ''} {busy} onundo={bar?.undoId ? () => undo(bar?.undoId ?? '') : undefined} />
 </div>
 
 <style>

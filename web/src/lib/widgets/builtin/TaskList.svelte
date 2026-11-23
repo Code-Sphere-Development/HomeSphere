@@ -194,10 +194,8 @@
       </button>
     </div>
 
-    {#if bar}
-      {@const undoId = bar.undoId}
-      <UndoBar text={bar.text} {busy} onundo={undoId ? () => undo(undoId) : undefined} />
-    {/if}
+    <!-- Always there: the live region announces what is put in. -->
+    <UndoBar text={bar?.text ?? ''} {busy} onundo={bar?.undoId ? () => undo(bar?.undoId ?? '') : undefined} />
   {:else}
     <p class="meta" role="status">{host.t('common.loading')}</p>
   {/if}

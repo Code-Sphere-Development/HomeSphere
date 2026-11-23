@@ -143,3 +143,76 @@ test('feed: reloads when the platform day ends (next_day_at)', async () => {
     vi.useRealTimers();
   }
 });
+
+test('feed: schedules the day change by the core clock when the browser clock is ahead', async () => {
+  vi.useFakeTimers();
+  try {
+    const core = Date.now();
+    vi.setSystemTime(core + 3600000); // the browser runs an hour ahead
+    let n = 0;
+    // The core's day ends in 60 s; by the browser's clock that instant has passed.
+    const load = vi.fn(async () => ({ n: ++n, next_day_at: new Date(core + 60000 * n).toISOString(), next_day_in_ms: 60000 }));
+    const feed = createFeed(load, () => false, trigger());
+    const off = feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(59000);
+    expect(load).toHaveBeenCalledTimes(1); // no reload loop
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(load).toHaveBeenCalledTimes(2);
+    off();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('feed: backs off when a reload at the day change brings the same day', async () => {
+  vi.useFakeTimers();
+  try {
+    const core = Date.now();
+    vi.setSystemTime(core + 3600000);
+    // An older core without next_day_in_ms: next_day_at has passed for the browser.
+    const load = vi.fn(async () => ({ next_day_at: new Date(core + 60000).toISOString() }));
+    const feed = createFeed(load, () => false, trigger());
+    const off = feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(load).toHaveBeenCalledTimes(2); // the first retry after 1 s
+    await vi.advanceTimersByTimeAsync(29000);
+    expect(load).toHaveBeenCalledTimes(2); // then 30 s
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(load).toHaveBeenCalledTimes(3);
+    // 60 s, 120 s, 240 s, then at most every 5 minutes.
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(load.mock.calls.length).toBeLessThanOrEqual(7);
+    off();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('feed: drops its data when the last subscriber leaves and when another user signs in', async () => {
+  let reset = () => {};
+  const deps: FeedDeps = {
+    ...trigger(),
+    onSessionChange(cb) {
+      reset = cb;
+      return () => (reset = () => {});
+    }
+  };
+  let answer = 'anna';
+  const feed = createFeed(async () => answer, () => false, deps);
+  const seen: unknown[] = [];
+  const off = feed.subscribe((s) => seen.push(s));
+  await flush();
+  expect(get(feed)).toEqual({ status: 'ready', data: 'anna' });
+  answer = 'bob';
+  reset();
+  expect(seen.at(-1)).toEqual({ status: 'loading', data: null }); // nothing of anna meanwhile
+  await flush();
+  expect(get(feed)).toEqual({ status: 'ready', data: 'bob' });
+  off();
+  const first: unknown[] = [];
+  const off2 = feed.subscribe((s) => first.push(s));
+  expect(first[0]).toEqual({ status: 'loading', data: null });
+  off2();
+});

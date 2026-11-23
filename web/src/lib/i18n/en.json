@@ -127,7 +127,7 @@
     "group_empty": "A group needs at least one member.",
     "group_member_invalid": "A chosen member does not exist (any more) or cannot be grouped.",
     "group_cycle": "A group must not contain itself (not even through other groups).",
-    "not_convertible": "The “Aufgaben” (tasks) dashboard adapts to each viewer’s rights and cannot be converted."
+    "not_convertible": "The “Aufgaben” (tasks) dashboard adapts to each viewer’s rights and cannot be converted or exported as a template."
   },
   "state": {
     "unknown": "unknown",
@@ -2680,6 +2680,8 @@
       "due_required": "A recurring task needs a due date.",
       "rule_invalid": "The recurrence is incomplete.",
       "save_failed": "The task could not be saved.",
+      "conflict": "The task was changed meanwhile (ticked off, for instance). The current version is loaded and your changes are kept – please check and save again.",
+      "conflict_gone": "The task was changed or deleted meanwhile and could not be reloaded.",
       "delete_failed": "The task could not be deleted.",
       "removed_person": "(removed)"
     }
