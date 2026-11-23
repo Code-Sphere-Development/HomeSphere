@@ -224,22 +224,14 @@
     }
   },
   "hub": {
-    "nav_label": "Settings sections",
-    "groups": {
-      "people": "Users & access",
-      "home": "Devices & rooms",
-      "automation": "Automations & notifications",
-      "extensions": "Extensions",
-      "system": "System",
-      "integrations": "Integrations"
-    },
     "items": {
       "profile": "Profile",
       "navigation": "Navigation & start",
       "notify": "Notifications",
       "clients": "Devices",
       "security": "Security",
-      "all_devices": "All devices"
+      "all_devices": "All devices",
+      "manage_devices": "Manage devices"
     },
     "desc": {
       "profile": "Name, language and colour scheme",
@@ -271,8 +263,32 @@
       "backup": "Back up and restore",
       "mqtt": "Built-in MQTT broker",
       "all_devices": "Every device by room, with controls",
-      "plugin_page": "Integration {name}"
-    }
+      "plugin_page": "Integration {name}",
+      "plugin": "Page of the integration"
+    },
+    "areas": {
+      "users": "Users",
+      "devices": "Devices",
+      "areas": "Rooms",
+      "dashboards": "Dashboards",
+      "automation": "Automations",
+      "notifications": "Notifications",
+      "integrations": "Integrations",
+      "extensions": "Extensions",
+      "system": "System"
+    },
+    "areas_desc": {
+      "users": "Users, roles, grants, invitations, API tokens",
+      "devices": "All devices, manage, groups, merge, hardware",
+      "areas": "Create and order rooms",
+      "dashboards": "Create and share dashboards",
+      "automation": "Automations and helpers",
+      "notifications": "Channels and rules for notifications",
+      "integrations": "Pages of the plugins",
+      "extensions": "Plugins, widget packages, apps",
+      "system": "Settings, health, backup, log, MQTT, HA import"
+    },
+    "not_found_title": "Page not found"
   },
   "nav": {
     "label": "Main navigation",

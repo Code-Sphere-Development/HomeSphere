@@ -1,5 +1,5 @@
 import { mdiAccountCircleOutline, mdiBellOutline, mdiCompassOutline, mdiMonitorCellphone, mdiShieldLockOutline } from '@mdi/js';
-import type { HubGroup } from '$lib/admin-nav';
+import type { HubNode } from '$lib/admin-nav';
 import { t } from '$lib/i18n';
 
 /** The pages of the settings (/settings/<id>), in this order. */
@@ -11,20 +11,22 @@ export const SETTINGS_SECTIONS = [
   { id: 'sicherheit', key: 'security', icon: mdiShieldLockOutline }
 ] as const;
 
-/** The settings as the one (unheaded) group of their section navigation. */
-export function settingsGroups(): HubGroup[] {
-  return [
-    {
-      id: 'settings',
-      label: '',
-      items: SETTINGS_SECTIONS.map((s) => ({
-        href: `/settings/${s.id}`,
-        label: t(`hub.items.${s.key}`),
-        description: t(`hub.desc.${s.key}`),
-        icon: s.icon
-      }))
-    }
-  ];
+/** The settings as a list (/settings) of their pages (/settings/<id>, each with a back link to the list). */
+export function settingsRoot(): HubNode {
+  return {
+    id: 'settings',
+    href: '/settings',
+    label: t('nav.settings'),
+    description: '',
+    icon: '',
+    children: SETTINGS_SECTIONS.map((s) => ({
+      id: s.id,
+      href: `/settings/${s.id}`,
+      label: t(`hub.items.${s.key}`),
+      description: t(`hub.desc.${s.key}`),
+      icon: s.icon
+    }))
+  };
 }
 
 /** The section anchors of the former single settings page and the page each part lives on now. */

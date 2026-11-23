@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
-import { legacySettingsPath, settingsGroups } from './sections';
+import { legacySettingsPath, settingsRoot } from './sections';
 
 test('one page per section, in a fixed order; old fragment links lead to their page', () => {
-  expect(settingsGroups()[0].items.map((i) => i.href)).toEqual([
+  expect(settingsRoot().children!.map((i) => i.href)).toEqual([
     '/settings/profil',
     '/settings/navigation',
     '/settings/mitteilungen',

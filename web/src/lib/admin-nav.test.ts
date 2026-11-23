@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { mdiChip, mdiPuzzle } from '@mdi/js';
-import { buildAdminNav, currentHubItem, integrationItems, isAdminPath } from './admin-nav';
+import { buildAdminTree, findList, isAdminPath, parentOf } from './admin-nav';
+import { locale } from './i18n';
 import type { PluginUI } from './plugins';
 
 const page = (id: string, title: string, icon = '') => ({ id, title: { de: title }, icon, element: `x-${id}`, script_url: '' });
@@ -14,31 +15,57 @@ const zigbee: PluginUI = {
 const hue: PluginUI = { plugin_id: 'hue', name: { de: 'Philips Hue' }, pages: [page('hue', 'Philips Hue')], actions: [] };
 const sim: PluginUI = { plugin_id: 'simulator', name: { de: 'Simulator' }, pages: [page('control', 'Steuerpult')], actions: [] };
 
-test('integrations: plugin pages without detail pages, unknown icons become the plugin symbol', () => {
-  const items = integrationItems([zigbee, hue, sim], 'de');
-  expect(items.map((i) => [i.href, i.label, i.parent])).toEqual([
-    ['/p/zigbee/overview', 'Zigbee-Geräte', 'Zigbee'],
-    ['/p/zigbee/pair', 'Gerät koppeln', 'Zigbee'],
-    ['/p/hue/hue', 'Philips Hue', undefined], // one page named like its plugin: no heading
-    ['/p/simulator/control', 'Steuerpult', 'Simulator']
+locale.set('de');
+
+test('nine areas in a fixed order; areas with one page open it, the others their list', () => {
+  const root = buildAdminTree([zigbee, hue, sim], 'de');
+  expect(root.children!.map((c) => [c.label, c.href])).toEqual([
+    ['Benutzer', '/admin/benutzer'],
+    ['Geräte', '/admin/geraete'],
+    ['Räume', '/admin/areas'],
+    ['Dashboards', '/admin/dashboards'],
+    ['Automationen', '/admin/automationen'],
+    ['Mitteilungen', '/admin/notifications'],
+    ['Integrationen', '/admin/integrationen'],
+    ['Erweiterungen', '/admin/erweiterungen'],
+    ['System', '/admin/system']
   ]);
-  expect(items[0].icon).toBe(mdiPuzzle);
-  expect(items[1].icon).toBe(mdiChip);
+  expect(findList(root, '/admin/geraete')!.children!.map((c) => c.href)).toEqual([
+    '/devices', '/admin/devices', '/admin/groups', '/admin/merge', '/admin/hardware'
+  ]);
+  expect(findList(root, '/admin/system')!.children!.map((c) => c.href)).toEqual([
+    '/admin/settings', '/admin/health', '/admin/backup', '/admin/audit', '/admin/mqtt', '/admin/ha-import'
+  ]);
+  // Without plugin pages there is no "Integrationen".
+  expect(buildAdminTree([], 'de').children!.map((c) => c.id)).not.toContain('integrations');
 });
 
-test('hub groups in fixed order, the device list under "Geräte & Räume", integrations last', () => {
-  const groups = buildAdminNav([sim], 'de');
-  expect(groups.map((g) => g.id)).toEqual(['people', 'home', 'automation', 'extensions', 'system', 'integrations']);
-  expect(groups[1].items[0].href).toBe('/devices');
-  expect(buildAdminNav([], 'de').map((g) => g.id)).not.toContain('integrations');
+test('integrations: a plugin with one page opens it, one with several its list; detail pages not listed', () => {
+  const root = buildAdminTree([zigbee, hue, sim], 'de');
+  const integ = findList(root, '/admin/integrationen')!;
+  expect(integ.children!.map((c) => [c.label, c.href])).toEqual([
+    ['Zigbee', '/admin/integrationen/zigbee'],
+    ['Philips Hue', '/p/hue/hue'],
+    ['Simulator', '/p/simulator/control']
+  ]);
+  const z = findList(root, '/admin/integrationen/zigbee')!;
+  expect(z.children!.map((c) => c.href)).toEqual(['/p/zigbee/overview', '/p/zigbee/pair']);
+  expect(z.children![0].icon).toBe(mdiPuzzle); // unknown icon: the plugin symbol
+  expect(z.children![1].icon).toBe(mdiChip);
 });
 
-test('current entry: exact or below; a detail page belongs to its plugin; the hub itself has none', () => {
-  const groups = buildAdminNav([zigbee], 'de');
-  expect(currentHubItem(groups, '/admin/users')?.href).toBe('/admin/users');
-  expect(currentHubItem(groups, '/devices')?.href).toBe('/devices');
-  expect(currentHubItem(groups, '/p/zigbee/device')?.href).toBe('/p/zigbee/overview');
-  expect(currentHubItem(groups, '/admin')).toBeNull();
+test('back link target: the list a page or list belongs to, from the same tree', () => {
+  const root = buildAdminTree([zigbee, hue, sim], 'de');
+  const parent = (p: string) => parentOf(root, p)?.href ?? null;
+  expect(parent('/admin/users')).toBe('/admin/benutzer');
+  expect(parent('/admin/benutzer')).toBe('/admin');
+  expect(parent('/devices')).toBe('/admin/geraete');
+  expect(parent('/admin/areas')).toBe('/admin'); // a single-page area sits in the root list
+  expect(parent('/p/simulator/control')).toBe('/admin/integrationen');
+  expect(parent('/p/zigbee/pair')).toBe('/admin/integrationen/zigbee');
+  expect(parent('/p/zigbee/device')).toBe('/admin/integrationen/zigbee'); // detail page: its plugin's list
+  expect(parent('/admin/integrationen/zigbee')).toBe('/admin/integrationen');
+  expect(parent('/admin')).toBeNull();
   expect(isAdminPath('/admin')).toBe(true);
   expect(isAdminPath('/administrator')).toBe(false);
   expect(isAdminPath('/settings')).toBe(false);
