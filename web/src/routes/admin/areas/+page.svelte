@@ -17,7 +17,6 @@
   let floors = $state<Floor[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
-  let saved = $state('');
   let form = $state<null | { id: string; name: string; floor_id: string }>(null);
   const act = new Act();
   const confirm = new Confirmer();
@@ -38,15 +37,6 @@
     { key: 'name', label: t('admin.areas.name'), sortable: true },
     { key: 'floor', label: t('admin.areas.floor'), value: (a: AdminArea) => floors.find((f) => f.id === a.floor_id)?.name ?? '' }
   ];
-
-  /** Moves a room to another floor right from the list. */
-  async function setFloor(a: AdminArea, floorId: string) {
-    saved = '';
-    if (await act.run(() => request('PATCH', `/admin/areas/${encodeURIComponent(a.id)}`, { floor_id: floorId || null }))) {
-      saved = t('admin.areas.floor_saved', { name: a.name });
-      await load();
-    }
-  }
 
   async function save(e: Event) {
     e.preventDefault();
@@ -82,7 +72,6 @@
 </div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
-<p class="meta" role="status">{saved}</p>
 
 {#if !loaded}
   <p class="meta">{t('common.loading')}</p>
@@ -93,16 +82,6 @@
     <section class="floor" aria-labelledby={`floor-${g.floor?.id ?? 'none'}`}>
       <h2 class="floor-title" id={`floor-${g.floor?.id ?? 'none'}`}>{floorLabel(g.floor)}</h2>
       <DataTable {columns} rows={g.areas} rowKey={(a) => a.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={floorLabel(g.floor)}>
-        {#snippet cell(a, col, text)}
-          {#if col.key === 'floor'}
-            <select aria-label={t('admin.areas.floor') + ': ' + a.name} value={a.floor_id ?? ''} disabled={act.busy} onchange={(e) => setFloor(a, e.currentTarget.value)}>
-              <option value="">{t('floors.none')}</option>
-              {#each floors as f (f.id)}<option value={f.id}>{f.name}</option>{/each}
-            </select>
-          {:else}
-            {text}
-          {/if}
-        {/snippet}
         {#snippet actions(a)}
           <button type="button" class="secondary" onclick={() => ((act.error = ''), (form = { id: a.id, name: a.name, floor_id: a.floor_id ?? '' }))}>{t('admin.edit')}</button>
           <button type="button" class="danger" onclick={() => confirm.ask(t('admin.areas.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete'))}>{t('admin.delete')}</button>
