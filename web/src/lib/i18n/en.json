@@ -1185,6 +1185,9 @@
         "notify": {
           "push_contact": "Contact for push notifications (mailto: or https:, empty = none)"
         },
+        "security": {
+          "require_admin_2fa": "Require two-factor sign-in for admins"
+        },
         "session_lifetime": "Session lifetime",
         "password_min_length": "Minimum password length",
         "lockout_threshold": "Failed attempts before lockout",
@@ -1208,6 +1211,11 @@
         },
         "apps": {
           "platform_url": "Public address of the platform"
+        }
+      },
+      "key_hints": {
+        "security": {
+          "require_admin_2fa": "Recommended as soon as the platform is reachable from outside."
         }
       },
       "hints": {

@@ -1185,6 +1185,9 @@
         "notify": {
           "push_contact": "Kontakt für Push-Benachrichtigungen (mailto: oder https:, leer = keiner)"
         },
+        "security": {
+          "require_admin_2fa": "Zwei-Faktor-Anmeldung für Admins erzwingen"
+        },
         "session_lifetime": "Sitzungsdauer",
         "password_min_length": "Mindestlänge des Passworts",
         "lockout_threshold": "Fehlversuche bis zur Sperre",
@@ -1208,6 +1211,11 @@
         },
         "apps": {
           "platform_url": "Öffentliche Adresse der Plattform"
+        }
+      },
+      "key_hints": {
+        "security": {
+          "require_admin_2fa": "Empfohlen, sobald die Plattform von außen erreichbar ist."
         }
       },
       "hints": {

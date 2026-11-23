@@ -51,3 +51,12 @@ test('apps.platform_url is a trimmed text setting of its own group', () => {
   expect(errors).toEqual({});
   expect(body).toEqual({ 'apps.platform_url': 'https://home.example.org' });
 });
+
+test('security.require_admin_2fa is a boolean checkbox setting, sent as true/false', () => {
+  const def = SETTINGS.find((d) => d.key === 'security.require_admin_2fa');
+  expect(def).toMatchObject({ kind: 'bool', group: 'security' });
+  const on = changedSettings(SETTINGS, { 'security.require_admin_2fa': false }, { 'security.require_admin_2fa': 'true' });
+  expect(on.body).toEqual({ 'security.require_admin_2fa': true });
+  const same = changedSettings(SETTINGS, { 'security.require_admin_2fa': true }, { 'security.require_admin_2fa': 'true' });
+  expect(same.body).toEqual({});
+});
