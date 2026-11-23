@@ -170,7 +170,8 @@ func (s *Store) GetList(ctx context.Context, id string) (List, error) {
 }
 
 // normalizeList trims and checks the editable fields of l, filling the
-// defaults of an empty icon and overdue time.
+// default of an empty icon. An empty overdue time turns the overdue digest
+// off.
 func (s *Store) normalizeList(ctx context.Context, l *List) error {
 	l.Name = strings.TrimSpace(l.Name)
 	if n := utf8.RuneCountInString(l.Name); n < 1 || n > maxNameLen {
@@ -183,10 +184,7 @@ func (s *Store) normalizeList(ctx context.Context, l *List) error {
 	if len(l.Icon) > maxIconLen {
 		return invalid("icon")
 	}
-	if l.NotifyOverdueTime == "" {
-		l.NotifyOverdueTime = DefaultNotifyOverdueTime
-	}
-	if !validHHMM(l.NotifyOverdueTime) {
+	if l.NotifyOverdueTime != "" && !validHHMM(l.NotifyOverdueTime) {
 		return invalid("notify_overdue_time")
 	}
 	if l.AreaID != "" {
@@ -207,8 +205,8 @@ func (s *Store) normalizeList(ctx context.Context, l *List) error {
 }
 
 // CreateList creates a list from the name, icon, area, person and
-// notification fields of l (an empty icon or overdue time takes the
-// default).
+// notification fields of l (an empty icon takes the default, an empty
+// overdue time is no digest).
 func (s *Store) CreateList(ctx context.Context, l List) (List, error) {
 	if err := s.normalizeList(ctx, &l); err != nil {
 		return List{}, err

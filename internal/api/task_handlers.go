@@ -566,23 +566,26 @@ func (s *server) adminListTaskLists(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"lists": out})
 }
 
-// adminCreateTaskList creates a list; notify_due defaults to true.
+// adminCreateTaskList creates a list; notify_due defaults to true,
+// notify_overdue_time to 18:00 ("" = no overdue digest).
 func (s *server) adminCreateTaskList(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name              string `json:"name"`
-		Icon              string `json:"icon"`
-		AreaID            string `json:"area_id"`
-		PersonID          string `json:"person_id"`
-		NotifyDue         *bool  `json:"notify_due"`
-		NotifyOverdueTime string `json:"notify_overdue_time"`
+		Name              string  `json:"name"`
+		Icon              string  `json:"icon"`
+		AreaID            string  `json:"area_id"`
+		PersonID          string  `json:"person_id"`
+		NotifyDue         *bool   `json:"notify_due"`
+		NotifyOverdueTime *string `json:"notify_overdue_time"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	notifyDue := true
+	// Omitted: the defaults; an empty overdue time turns the digest off.
+	notifyDue, overdueTime := true, tasks.DefaultNotifyOverdueTime
 	setIf(&notifyDue, req.NotifyDue)
+	setIf(&overdueTime, req.NotifyOverdueTime)
 	l, err := s.deps.Tasks.CreateList(r.Context(), tasks.List{Name: req.Name, Icon: req.Icon, AreaID: req.AreaID,
-		PersonID: req.PersonID, NotifyDue: notifyDue, NotifyOverdueTime: req.NotifyOverdueTime})
+		PersonID: req.PersonID, NotifyDue: notifyDue, NotifyOverdueTime: overdueTime})
 	if err != nil {
 		s.taskError(w, r, err)
 		return

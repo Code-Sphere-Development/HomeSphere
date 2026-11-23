@@ -50,3 +50,14 @@ func (s *Store) UseSettings(st *settings.Service) {
 		return DefaultHistoryDays
 	})
 }
+
+// ReminderTimeSetting returns the source of tasks.default_reminder_time
+// for NewReminder; a value that cannot be read is DefaultReminderTime.
+func ReminderTimeSetting(st *settings.Service) func(context.Context) string {
+	return func(ctx context.Context) string {
+		if v, err := st.GetString(ctx, SettingDefaultReminderTime); err == nil && validHHMM(v) {
+			return v
+		}
+		return DefaultReminderTime
+	}
+}

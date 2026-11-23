@@ -757,13 +757,16 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.autoEngine.Close()
-	// The task history older than tasks.history_days is pruned daily.
-	pruneCtx, stopPrune := context.WithCancel(context.Background())
-	var pruneWG sync.WaitGroup
-	pruneWG.Go(func() { a.pruneTaskHistory(pruneCtx) })
+	// The task history older than tasks.history_days is pruned daily;
+	// task reminders run while the notifier is up (stopped before it).
+	tasksCtx, stopTasks := context.WithCancel(context.Background())
+	var tasksWG sync.WaitGroup
+	tasksWG.Go(func() { a.pruneTaskHistory(tasksCtx) })
+	reminder := tasks.NewReminder(a.tasks, a.notifier, nil, tasks.ReminderTimeSetting(a.settings), a.bus)
+	tasksWG.Go(func() { reminder.Run(tasksCtx) })
 	defer func() {
-		stopPrune()
-		pruneWG.Wait()
+		stopTasks()
+		tasksWG.Wait()
 	}()
 	// The default rules (disabled) are created once an administrator and
 	// matching devices exist: right away, and later while some are still
