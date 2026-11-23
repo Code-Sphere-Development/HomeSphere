@@ -62,7 +62,6 @@
 
 <svelte:head><title>{t('admin.plugins.config_title')}</title></svelte:head>
 
-<p><a href="/admin/plugins">← {t('admin.plugins.title')}</a></p>
 <h1 class="page-title">{t('admin.plugins.config_title')}: {pluginName || id}</h1>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if loaded && !loadError}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { mdiAlert, mdiClose, mdiCog, mdiResizeBottomRight } from '@mdi/js';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
@@ -89,6 +90,8 @@
   }
 
   const autoScroll = createAutoScroll();
+  // A tile removed mid-drag must not leave the page scrolling.
+  onDestroy(() => autoScroll.stop());
 
   /**
    * The grid of another section under the pointer, if any: anywhere over

@@ -65,6 +65,13 @@ test('back link target: the list a page or list belongs to, from the same tree',
   expect(parent('/p/zigbee/pair')).toBe('/admin/integrationen/zigbee');
   expect(parent('/p/zigbee/device')).toBe('/admin/integrationen/zigbee'); // detail page: its plugin's list
   expect(parent('/admin/integrationen/zigbee')).toBe('/admin/integrationen');
+  // A route below a page leads back to that page, the page itself to its list.
+  expect(parent('/admin/automations/42')).toBe('/admin/automations');
+  expect(parentOf(root, '/admin/automations/42')!.label).toBe('Automationen');
+  expect(parent('/admin/automations')).toBe('/admin/automationen');
+  expect(parent('/admin/devices/dev-1')).toBe('/admin/devices');
+  expect(parent('/admin/plugins/zigbee')).toBe('/admin/plugins');
+  expect(parent('/admin/users/u1/effective')).toBe('/admin/users');
   expect(parent('/admin')).toBeNull();
   expect(isAdminPath('/admin')).toBe(true);
   expect(isAdminPath('/administrator')).toBe(false);

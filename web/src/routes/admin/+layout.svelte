@@ -12,7 +12,7 @@
   });
 </script>
 
-<!-- The section navigation comes from the shell (SectionShell), as for the device list and plugin pages. -->
+<!-- The back link to the parent list comes from the shell (+layout, admin-nav.ts), as for the device list and plugin pages. -->
 {#if isAdmin}
   {@render children()}
 {/if}

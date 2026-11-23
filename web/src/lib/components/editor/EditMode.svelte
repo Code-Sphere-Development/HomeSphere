@@ -1,6 +1,6 @@
 <script lang="ts">
   import { mdiArrowDown, mdiArrowUp, mdiDelete, mdiDrag, mdiPlus } from '@mdi/js';
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { listAreas } from '$lib/admin/types';
@@ -305,6 +305,8 @@
   // upper half; for sections side by side the half along the diagonal
   // (top/left = before). Near the top/bottom edge the page scrolls.
   const sectionScroll = createAutoScroll();
+  // Leaving edit mode mid-drag must not leave the page scrolling.
+  onDestroy(() => sectionScroll.stop());
   let sectionDrag = $state<{ id: string; pointer: number; over: string | null; before: boolean } | null>(null);
 
   function sectionDragStart(e: PointerEvent, id: string) {
