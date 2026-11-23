@@ -49,6 +49,7 @@ func (s *Sources) prefetchMedia(ctx context.Context, src Source, idx Index) {
 		slog.Warn("market: images skipped", "source", src.ID, "err", err)
 		return
 	}
+	defer client.CloseIdleConnections()
 	for _, m := range mediaOf(idx) {
 		path := filepath.Join(s.mediaDir, m.SHA256)
 		if _, err := os.Stat(path); err == nil {

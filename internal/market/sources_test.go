@@ -579,12 +579,18 @@ func TestContentClientRefusesPrivateForPublicSource(t *testing.T) {
 
 func TestPrivateIPClassifier(t *testing.T) {
 	for _, s := range []string{"127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.0.1", "169.254.1.1", "0.0.0.0",
-		"::1", "fe80::1", "fc00::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::", "100.64.0.1"} {
+		"::1", "fe80::1", "fc00::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::", "100.64.0.1",
+		"2002:7f00:1::1", "2002:0a00:0001::", "2002:c0a8:0101::5", // 6to4 of 127.0.0.1, 10.0.0.1, 192.168.1.1
+		"2001:0:4136:e378:8000:63bf:80ff:fffe",                   // Teredo client 127.0.0.1
+		"2001:0:4136:e378:8000:63bf:f5ff:fffe",                   // Teredo client 10.0.0.1
+		"64:ff9b::7f00:1", "64:ff9b::a00:1", "64:ff9b::c0a8:101", // NAT64
+		"2001:db8::1"} {
 		if !privateIP(net.ParseIP(s)) {
 			t.Errorf("%s not private", s)
 		}
 	}
-	for _, s := range []string{"8.8.8.8", "1.1.1.1", "2606:4700::1111", "::ffff:8.8.8.8"} {
+	for _, s := range []string{"8.8.8.8", "1.1.1.1", "2606:4700::1111", "::ffff:8.8.8.8",
+		"2002:0808:0808::1", "64:ff9b::808:808", "2001:0:4136:e378:8000:63bf:f7f7:f7f7"} {
 		if privateIP(net.ParseIP(s)) {
 			t.Errorf("%s private", s)
 		}
@@ -673,5 +679,104 @@ func TestOrphanedMediaRemoved(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(e.dir, sumHex(icon))); err != nil {
 		t.Fatalf("referenced image removed: %v", err)
+	}
+}
+
+func TestMixedResolutionIsPublic(t *testing.T) {
+	e := newEnv(t)
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("hi")) }))
+	t.Cleanup(local.Close)
+	e.src.resolve = func(context.Context, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("203.0.113.7"), net.ParseIP("10.0.0.1")}, nil
+	}
+	c, err := e.src.ContentClient(Source{URL: "http://evil.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Get(local.URL); err == nil {
+		t.Fatal("mixed A records unlocked the LAN")
+	}
+	e.src.resolve = func(context.Context, string) ([]net.IP, error) { return nil, nil }
+	if local, _ := e.src.sourceIsLocal(context.Background(), "http://x.example.org"); local {
+		t.Fatal("no address classified local")
+	}
+}
+
+func TestRedirectIntoLANRefusedForPublicSource(t *testing.T) {
+	e := newEnv(t)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("secret")) }))
+	t.Cleanup(target.Close)
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redir" {
+			http.Redirect(w, r, target.URL, http.StatusFound)
+			return
+		}
+		w.Write([]byte("ok"))
+	}))
+	t.Cleanup(first.Close)
+	// Simulate: the first server is a "public" host, only the target is LAN.
+	firstAddr := strings.TrimPrefix(first.URL, "http://")
+	e.src.blocked = func(address string) bool { return address != firstAddr }
+	e.src.resolve = publicResolver
+	c, err := e.src.ContentClient(Source{URL: "http://market.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Get(first.URL)
+	if err != nil {
+		t.Fatalf("allowed first hop refused: %v", err)
+	}
+	resp.Body.Close()
+	if _, err := c.Get(first.URL + "/redir"); err == nil {
+		t.Fatal("redirect into the LAN followed")
+	}
+}
+
+func TestCleanupWaitsForPrefetch(t *testing.T) {
+	e := newEnv(t)
+	p := newPublisher(t)
+	p.publish(indexOf(1, pkg("shelly", "Shelly", "1.0.0")))
+	s := e.add(t, p, "q")
+	e.src.Wait()
+	img := pngBytes(t, 4)
+	file := filepath.Join(e.dir, sumHex(img))
+	e.src.mediaMu.RLock() // a prefetch run in progress
+	os.WriteFile(file, img, 0o644)
+	done := make(chan struct{})
+	go func() { e.src.cleanupMedia(context.Background()); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("cleanup ran during a prefetch")
+	case <-time.After(150 * time.Millisecond):
+	}
+	// The prefetch run finishes; its index references the file.
+	pk := pkg("shelly", "Shelly", "1.0.0")
+	pk.Icon = &Media{URL: "https://x/i.png", SHA256: sumHex(img), Size: int64(len(img))}
+	data := marshal(t, indexOf(2, pk))
+	if _, err := e.db.Exec(`UPDATE market_sources SET index_json = ?, serial = 2 WHERE id = ?`, data, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.src.mediaMu.RUnlock()
+	<-done
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("file of the finished prefetch deleted: %v", err)
+	}
+}
+
+func TestIndexFetchRedirectIntoLANRefusedForPublicSource(t *testing.T) {
+	e := newEnv(t)
+	p := newPublisher(t)
+	p.publish(indexOf(1, pkg("shelly", "Shelly", "1.0.0")))
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, p.srv.URL+r.URL.Path, http.StatusFound)
+	}))
+	t.Cleanup(redir.Close)
+	redirAddr := strings.TrimPrefix(redir.URL, "http://")
+	// The source looks public and may be dialed; its redirect target is LAN.
+	e.src.resolve = publicResolver
+	e.src.blocked = func(address string) bool { return address != redirAddr }
+	_, err := e.src.Add(context.Background(), "x", "http://localhost:"+strings.Split(redirAddr, ":")[1], p.key())
+	if err == nil || !strings.Contains(err.Error(), "lokalen Netz") {
+		t.Fatalf("redirect of the index fetch into the LAN: %v", err)
 	}
 }

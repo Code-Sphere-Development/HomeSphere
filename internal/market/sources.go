@@ -81,28 +81,27 @@ type Sources struct {
 	pmu         sync.Mutex
 	prefetching map[string]bool
 
+	// mediaMu: a prefetch run holds the read lock, cleanup the write lock.
+	mediaMu sync.RWMutex
+
+	// blocked tells whether a non-local source may not dial "ip:port"; tests replace it.
+	blocked func(address string) bool
+
 	// resolve looks up a source host; tests replace it.
 	resolve func(ctx context.Context, host string) ([]net.IP, error)
 }
 
-// NewSources creates the store. A nil httpc gets a client that follows at
-// most 5 redirects; every request has a 30 s limit either way.
+// NewSources creates the store. httpc is kept for callers' signature only:
+// every fetch uses ContentClient (address-checked, 30 s per request, at most
+// 5 redirects).
 func NewSources(db *store.DB, httpc *http.Client, mediaDir string, clock func() time.Time) *Sources {
-	if httpc == nil {
-		httpc = &http.Client{CheckRedirect: func(_ *http.Request, via []*http.Request) error {
-			if len(via) >= maxRedirects {
-				return fmt.Errorf("mehr als %d Weiterleitungen", maxRedirects)
-			}
-			return nil
-		}}
-	}
 	if clock == nil {
 		clock = time.Now
 	}
 	root, stop := context.WithCancel(context.Background())
 	return &Sources{db: db, httpc: httpc, mediaDir: mediaDir, now: clock,
 		FirstDelay: time.Minute, Interval: 6 * time.Hour,
-		root: root, stop: stop, prefetching: map[string]bool{}, resolve: defaultResolve}
+		root: root, stop: stop, prefetching: map[string]bool{}, resolve: defaultResolve, blocked: blockedAddr}
 }
 
 // Close stops the background media prefetch and waits for it.

@@ -21,12 +21,8 @@ const (
 	maxSigSize      = 4 << 10
 )
 
-// get downloads url with a 30 s limit and at most limit bytes.
-func (s *Sources) get(ctx context.Context, url string, limit int64) ([]byte, error) {
-	return s.getWith(ctx, s.httpc, url, limit)
-}
-
-// getWith is get with an explicit client. Errors name the redacted URL.
+// getWith downloads rawURL with a 30 s limit and at most limit bytes. Errors
+// name the redacted URL.
 func (s *Sources) getWith(ctx context.Context, client *http.Client, rawURL string, limit int64) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
@@ -58,11 +54,18 @@ func (s *Sources) getWith(ctx context.Context, client *http.Client, rawURL strin
 
 // fetchIndex loads signature and index of a source and verifies them.
 func (s *Sources) fetchIndex(ctx context.Context, baseURL string, pk PublicKey) (Index, []byte, string, error) {
-	sigBytes, err := s.get(ctx, baseURL+"/"+sigFile, maxSigSize)
+	// The same address-checked client as for content: a public source cannot
+	// redirect its index fetch into the LAN, a LAN source is unaffected.
+	client, err := s.ContentClient(Source{URL: baseURL})
 	if err != nil {
 		return Index{}, nil, "", err
 	}
-	data, err := s.get(ctx, baseURL+"/"+indexFile, MaxIndexSize)
+	defer client.CloseIdleConnections()
+	sigBytes, err := s.getWith(ctx, client, baseURL+"/"+sigFile, maxSigSize)
+	if err != nil {
+		return Index{}, nil, "", err
+	}
+	data, err := s.getWith(ctx, client, baseURL+"/"+indexFile, MaxIndexSize)
 	if err != nil {
 		return Index{}, nil, "", err
 	}
@@ -169,7 +172,9 @@ func (s *Sources) startPrefetch(src Source, idx Index) {
 		}()
 		ctx, cancel := context.WithTimeout(s.root, prefetchTimeout)
 		defer cancel()
+		s.mediaMu.RLock()
 		s.prefetchMedia(ctx, src, idx)
+		s.mediaMu.RUnlock()
 		if s.root.Err() == nil {
 			s.cleanupMedia(s.root)
 		}
