@@ -18,7 +18,7 @@ const sim: PluginUI = { plugin_id: 'simulator', name: { de: 'Simulator' }, pages
 
 locale.set('de');
 
-test('nine areas in a fixed order (by use); areas with one page open it, the others their list', () => {
+test('ten areas in a fixed order (by use); areas with one page open it, the others their list', () => {
   const root = buildAdminTree([zigbee, hue, sim], 'de');
   expect(root.children!.map((c) => [c.label, c.href])).toEqual([
     ['Geräte & Dienste', '/admin/devices'],
@@ -26,6 +26,7 @@ test('nine areas in a fixed order (by use); areas with one page open it, the oth
     ['Dashboards', '/admin/dashboards'],
     ['Netzwerk', '/admin/netzwerk'],
     ['Automationen', '/admin/automationen'],
+    ['Aufgaben', '/admin/tasks'],
     ['Erweiterungen', '/admin/erweiterungen'],
     ['Mitteilungen', '/admin/notifications'],
     ['Benutzer', '/admin/benutzer'],
@@ -153,4 +154,15 @@ test('every area has its own tile colour; its pages and plugins inherit it', () 
   expect(network.children!.every((c) => c.tone === network.tone)).toBe(true);
   const users = root.children!.find((c) => c.id === 'users')!;
   expect(users.children!.map((c) => c.tone)).toEqual(users.children!.map(() => '--color-tile-indigo'));
+});
+
+test('Aufgaben: one page after Automationen in yellow; a list leads back to it, it to the Verwaltung', () => {
+  locale.set('de');
+  const root = buildAdminTree([], 'de');
+  const tasks = root.children!.find((c) => c.id === 'tasks')!;
+  expect(tasks).toMatchObject({ href: '/admin/tasks', label: 'Aufgaben', tone: '--color-tile-yellow' });
+  expect(tasks.children).toBeUndefined();
+  expect(parentOf(root, '/admin/tasks')!.href).toBe('/admin');
+  const back = parentOf(root, '/admin/tasks/01HLIST')!;
+  expect([back.href, back.label]).toEqual(['/admin/tasks', 'Aufgaben']);
 });

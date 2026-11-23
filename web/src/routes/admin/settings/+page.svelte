@@ -15,7 +15,7 @@
   let serverError = $state('');
   const act = new Act();
 
-  const groups = ['access', 'security', 'retention', 'plugins', 'backup', 'location', 'apps'] as const;
+  const groups = ['access', 'security', 'retention', 'plugins', 'backup', 'location', 'tasks', 'apps'] as const;
   const defs = SETTINGS;
 
   function adopt(settings: Record<string, unknown>) {
@@ -93,6 +93,7 @@
               <input bind:value={texts[d.key]} inputmode={d.kind === 'int' ? 'numeric' : d.kind === 'number' ? 'decimal' : 'text'} autocomplete="off" aria-invalid={fieldErrors[d.key] ? 'true' : undefined} />
             {/if}
             <span class="meta">{t(`admin.settings.hints.${d.kind}`)}</span>
+            {#if d.hint}<span class="meta">{t(`admin.settings.key_hints.${d.key}`)}</span>{/if}
             {#if fieldErrors[d.key]}<span class="error" role="alert">{fieldErrors[d.key]}</span>{/if}
           </label>
           {/if}

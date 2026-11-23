@@ -285,7 +285,8 @@
       "mqtt": "Eingebauter MQTT-Broker",
       "plugin_page": "Integration {name}",
       "plugin": "Seite der Integration",
-      "market": "Plugins, Widgets, Vorlagen und Apps aus Quellen"
+      "market": "Plugins, Widgets, Vorlagen und Apps aus Quellen",
+      "tasks": "Listen, Erinnerungen und Rechte"
     },
     "areas": {
       "users": "Benutzer",
@@ -297,7 +298,8 @@
       "integrations": "Integrationen",
       "extensions": "Erweiterungen",
       "system": "System",
-      "network": "Netzwerk"
+      "network": "Netzwerk",
+      "tasks": "Aufgaben"
     },
     "areas_desc": {
       "users": "Benutzer, Rollen, Freigaben, Einladungen, API-Tokens",
@@ -309,7 +311,8 @@
       "integrations": "Seiten der Plugins",
       "extensions": "Marktplatz, Plugins, Widget-Pakete, Apps",
       "system": "Einstellungen, Zustand, Sicherung, Protokoll, MQTT, HA-Import",
-      "network": "Zigbee, Matter und Funk-Hardware"
+      "network": "Zigbee, Matter und Funk-Hardware",
+      "tasks": "Listen, Erinnerungen und Rechte"
     },
     "not_found_title": "Seite nicht gefunden",
     "no_integrations": "Keine Integration mit eigenen Seiten aktiv. Plugins aktivierst du unter Erweiterungen › Plugins."
@@ -1215,7 +1218,8 @@
         "plugins": "Plugins",
         "backup": "Sicherungsplan",
         "location": "Standort und Zeit",
-        "apps": "Apps"
+        "apps": "Apps",
+        "tasks": "Aufgaben"
       },
       "keys": {
         "trusted_proxies": "Vertrauenswürdige Proxys",
@@ -1250,11 +1254,21 @@
         },
         "apps": {
           "platform_url": "Öffentliche Adresse der Plattform"
+        },
+        "tasks": {
+          "done_visible_days": "Erledigte einmalige Aufgaben sichtbar (Tage)",
+          "history_days": "Erledigungsverlauf aufbewahren (Tage)",
+          "default_reminder_time": "Erinnerungszeit für Aufgaben ohne Uhrzeit"
         }
       },
       "key_hints": {
         "security": {
           "require_admin_2fa": "Empfohlen, sobald die Plattform von außen erreichbar ist."
+        },
+        "tasks": {
+          "done_visible_days": "So lange zeigt „Erledigte anzeigen“ eine abgehakte einmalige Aufgabe. 0 = gar nicht.",
+          "history_days": "Ältere Einträge des Verlaufs löscht die Plattform täglich.",
+          "default_reminder_time": "Am Fälligkeitstag, in der Zeitzone der Plattform."
         }
       },
       "hints": {
@@ -1266,7 +1280,8 @@
         "json": "JSON-Objekt",
         "number": "Dezimalzahl, z. B. 52.52",
         "timezone": "IANA-Zeitzone oder leer",
-        "url": "Nur für Apps mit eigenem Hostnamen nötig, z. B. https://home.example.org"
+        "url": "Nur für Apps mit eigenem Hostnamen nötig, z. B. https://home.example.org",
+        "time": "Uhrzeit im Format HH:MM"
       },
       "err_duration": "Ungültige Dauer. Beispiele: 90s, 15m, 72h, 1h30m.",
       "err_int": "Bitte eine ganze Zahl eingeben.",
@@ -1280,7 +1295,8 @@
       "err_dir": "Das Verzeichnis ist nicht beschreibbar.",
       "err_locale": "Nur Deutsch oder Englisch.",
       "err_unknown": "Unbekannte Einstellung {key}.",
-      "err_invalid": "Ungültiger Wert: {detail}"
+      "err_invalid": "Ungültiger Wert: {detail}",
+      "err_time": "Uhrzeit im Format HH:MM, z. B. 08:00."
     },
     "hardware": {
       "title": "Hardware",
@@ -1467,6 +1483,55 @@
       "empty": "Keine Integration bietet das Hinzufügen von Geräten an.",
       "no_match": "Keine Integration passt zu „{q}“.",
       "market": "Integration aus dem Marktplatz holen"
+    },
+    "tasks": {
+      "title": "Aufgaben",
+      "intro": "Listen für Aufgaben und Putzplan: Raum, Erinnerungen und wer sie nutzen darf. Die Aufgaben selbst werden im Aufgaben-Dashboard gepflegt.",
+      "create": "Liste anlegen",
+      "name": "Name",
+      "owner": "Raum oder Person",
+      "open": "Offene Aufgaben",
+      "count_overdue": "{open}, davon {overdue} überfällig",
+      "access": "Rechte",
+      "none": "Noch keine Listen.",
+      "confirm_delete": "Die Liste „{name}“ wird mit allen Aufgaben und ihrem Verlauf gelöscht.",
+      "admins_only": "Nur Admins",
+      "icon": "Symbol",
+      "area": "Raum",
+      "no_area": "Kein Raum",
+      "person": "Person",
+      "no_person": "Keine Person",
+      "reminders": "Erinnerungen",
+      "notify_due": "Bei Fälligkeit erinnern",
+      "digest": "Tägliche Sammelmeldung zu überfälligen Aufgaben",
+      "digest_time": "Sammelmeldung um",
+      "reminders_hint": "Erinnert wird die zuständige Person, sonst alle mit mindestens „Abhaken“. Aufgaben ohne Uhrzeit meldet die Plattform zur Erinnerungszeit aus den Systemeinstellungen.",
+      "subject": "Benutzer oder Rolle",
+      "level": "Stufe",
+      "levels": {
+        "view": "Ansehen",
+        "complete": "Abhaken",
+        "edit": "Bearbeiten"
+      },
+      "level_hints": {
+        "view": "Sieht die Liste und ihre Aufgaben.",
+        "complete": "Sieht die Liste und hakt Aufgaben ab.",
+        "edit": "Hakt ab und legt Aufgaben an, ändert und löscht sie."
+      },
+      "add_access": "Recht hinzufügen",
+      "edit_access": "Recht bearbeiten",
+      "access_hint": "Admins dürfen immer alles. Ein Eintrag für einen Benutzer geht seinen Rollen vor, sonst gilt die höchste Stufe seiner Rollen. Ohne Eintrag ist die Liste unsichtbar.",
+      "confirm_remove_access": "{subject} verliert das Recht auf diese Liste.",
+      "tasks": "Offene Aufgaben",
+      "open_dashboard": "Im Aufgaben-Dashboard öffnen",
+      "tasks_hint": "Nur zur Übersicht. Abgehakt und bearbeitet wird im Aufgaben-Dashboard.",
+      "no_dashboard": "Nur zur Übersicht. Es gibt noch kein Aufgaben-Dashboard; anlegen lässt es sich aus der Vorlage „Aufgaben“ unter",
+      "task": "Aufgabe",
+      "due": "Fällig",
+      "assignee": "Zuständig",
+      "recurrence": "Wiederholung",
+      "once": "einmalig",
+      "no_tasks": "Keine offenen Aufgaben."
     }
   },
   "hardware": {
