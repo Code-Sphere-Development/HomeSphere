@@ -22,6 +22,15 @@ test('dialog keeps focus inside (Tab cycles) and Escape cancels', async () => {
   expect(oncancel).toHaveBeenCalledTimes(1);
 });
 
+test('a dialog without footer still wraps its content in the padded body', () => {
+  locale.set('de');
+  render(ConfirmDialog, { message: 'Sicher?', onconfirm: () => {}, oncancel: () => {} });
+  const body = screen.getByRole('dialog').querySelector(':scope > .body');
+  expect(body).not.toBeNull();
+  expect(body!.textContent).toContain('Sicher?');
+  expect(body!.querySelector('button')).not.toBeNull();
+});
+
 test('"Mehr" sheet (four entries in the bar): focus moves in, Escape closes it and returns focus', async () => {
   locale.set('de');
   const entries = Array.from({ length: 7 }, (_, i) => ({ href: `/d/${i}`, label: `D${i}`, icon: '' }));

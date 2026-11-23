@@ -351,6 +351,10 @@
     align-items: center;
     gap: var(--space-2);
   }
+  /* A filter bar above a list or table: the same gap to it everywhere. */
+  :global(.filters) {
+    margin-block-end: var(--space-4);
+  }
   :global(.actions) {
     display: flex;
     justify-content: flex-end;

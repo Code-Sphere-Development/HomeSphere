@@ -125,7 +125,6 @@
   .filters {
     grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
     align-items: end;
-    margin-bottom: 1rem;
   }
   pre {
     margin: 0.3rem 0 0;

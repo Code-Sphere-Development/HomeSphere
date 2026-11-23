@@ -133,7 +133,6 @@
     flex-wrap: wrap;
     align-items: end;
     gap: var(--space-3);
-    margin-bottom: var(--space-5);
   }
   .filters .field {
     flex: 1 1 12rem;

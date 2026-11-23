@@ -208,7 +208,7 @@
   }
   .search {
     max-width: 20rem;
-    margin-bottom: var(--space-3);
+    margin-bottom: var(--space-4); /* as a filter bar (.filters) */
   }
   .sr {
     position: absolute;
