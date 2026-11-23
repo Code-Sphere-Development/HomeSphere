@@ -644,7 +644,8 @@
       "add_right": "Recht hinzufügen",
       "no_rights": "Noch keine Rechte.",
       "members": "Mitglieder",
-      "no_members": "Keine Benutzer in dieser Rolle."
+      "no_members": "Keine Benutzer in dieser Rolle.",
+      "rights_unknown": "Die Zahl der Rechte je Rolle ist nicht verfügbar: {error}"
     },
     "effective": {
       "title": "Was darf der Benutzer?",

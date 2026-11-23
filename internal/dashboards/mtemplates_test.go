@@ -216,6 +216,36 @@ func TestApplyChecksRefs(t *testing.T) {
 	if _, err := f.svc.CreateFromTemplate(ctx, NewDashboard{Template: "nope"}, nil, refs); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("unknown template: %v", err)
 	}
+	// Made from a marketplace template, it is an own dashboard: nothing to
+	// convert, and its layout stays.
+	if _, err := f.svc.Convert(ctx, d.ID, nil); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("convert market dashboard: %v", err)
+	}
+	if st, ok, err := f.svc.StoredLayout(ctx, d.ID, FFDesktop); err != nil || !ok || st.Revision != 1 ||
+		st.Layout.Sections[0].Widgets[0].CapabilityID != "c1" {
+		t.Fatalf("layout after convert: %+v %v %v", st, ok, err)
+	}
+}
+
+// TestConvertUnknownTemplate: a standard dashboard of a template this
+// version does not know (a backup of a newer one) is not converted into an
+// empty layout.
+func TestConvertUnknownTemplate(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d, err := f.svc.Create(ctx, NewDashboard{Template: TemplateLighting})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`UPDATE dashboards SET template = 'from-the-future' WHERE id = ?`, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Convert(ctx, d.ID, nil); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("convert unknown template: %v", err)
+	}
+	if got, err := f.svc.Get(ctx, d.ID); err != nil || got.Template != "from-the-future" {
+		t.Fatalf("dashboard changed: %+v %v", got, err)
+	}
 }
 
 func TestExportRoundTrip(t *testing.T) {

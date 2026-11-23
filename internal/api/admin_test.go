@@ -551,13 +551,45 @@ func TestGroupUpdateAtomic(t *testing.T) {
 }
 
 // TestAdminDeviceAvailability: the device list carries the availability of
-// each capability and a summary per device.
+// each capability and a summary per device over the known states: partial
+// only if available and unavailable both occur; unknown ones do not count.
 func TestAdminDeviceAvailability(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	admin, _ := e.signedIn("admin", true)
 	d, _ := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight), capOf("lamp.p", "power", devices.CapSwitch))
 	now := time.Now()
+	summary := func() string {
+		t.Helper()
+		r := admin.do("GET", "/api/v1/admin/devices", nil)
+		for _, x := range listOf(r, "devices") {
+			if x["id"] == d {
+				return x["availability"].(string)
+			}
+		}
+		t.Fatalf("no device: %s", r.raw)
+		return ""
+	}
+	for _, c := range []string{"lamp.l", "lamp.p"} {
+		if err := e.devices.ApplyStateFromPlugin(ctx, "sim", c, devices.AvailUnknown, "", nil, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := summary(); got != "unknown" {
+		t.Fatalf("no known state: %s", got)
+	}
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailAvailable, "", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := summary(); got != "available" {
+		t.Fatalf("available + unknown: %s", got)
+	}
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailUnavailable, "no_response", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := summary(); got != "unavailable" {
+		t.Fatalf("unavailable + unknown: %s", got)
+	}
 	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailAvailable, "", nil, now); err != nil {
 		t.Fatal(err)
 	}

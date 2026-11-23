@@ -335,6 +335,14 @@ test('palette lists capabilities, groups, areas and widget types sorted by name 
   expect(searchPalette(entries, 'küche').map((e) => e.key)).toEqual(['a:a1']);
 });
 
+test('palette names sort naturally: "Zimmer 2" before "Zimmer 10"', () => {
+  const rooms = [
+    { id: 'z10', name: 'Zimmer 10', position: 0 },
+    { id: 'z2', name: 'Zimmer 2', position: 1 }
+  ];
+  expect(paletteEntries([], rooms).filter((e) => e.kind === 'area').map((e) => e.label)).toEqual(['Zimmer 2', 'Zimmer 10']);
+});
+
 // --- edit mode component -------------------------------------------------------
 
 function renderEditor(devices: Device[], over: Partial<Dashboard> = {}) {

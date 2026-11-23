@@ -103,6 +103,17 @@ func CompareAreas(a, b *Area) int {
 	return strings.Compare(a.ID, b.ID)
 }
 
+// The bounds of a floor level (basement -1, ground floor 0, first floor 1
+// …); they only keep nonsense out.
+const MinFloorLevel, MaxFloorLevel = -20, 200
+
+// forgetDeletedFloor drops the tombstone of a floor name: the administrator
+// uses the name again, so suggestions may match it.
+func forgetDeletedFloor(ctx context.Context, tx *sql.Tx, name string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM deleted_floor_names WHERE name = ?`, name)
+	return err
+}
+
 // floorName validates a floor name.
 func floorName(name string) (string, error) {
 	name = strings.TrimSpace(name)
@@ -119,8 +130,14 @@ func (r *Registry) CreateFloor(ctx context.Context, name string, level int, icon
 		return Floor{}, err
 	}
 	f := Floor{ID: ids.New(), Name: name, Level: level, Icon: strings.TrimSpace(icon)}
-	if _, err := r.db.ExecContext(ctx, `INSERT INTO floors (id, name, level, icon, created_at) VALUES (?,?,?,?,?)`,
-		f.ID, f.Name, f.Level, f.Icon, ts(time.Now())); err != nil {
+	err = r.db.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO floors (id, name, level, icon, created_at) VALUES (?,?,?,?,?)`,
+			f.ID, f.Name, f.Level, f.Icon, ts(time.Now())); err != nil {
+			return err
+		}
+		return forgetDeletedFloor(ctx, tx, f.Name)
+	})
+	if err != nil {
 		return Floor{}, err
 	}
 	r.changed("floor:" + f.ID)
@@ -140,6 +157,9 @@ func (r *Registry) UpdateFloor(ctx context.Context, id string, p FloorPatch) err
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE floors SET name=? WHERE id=?`, name, id); err != nil {
+				return err
+			}
+			if err := forgetDeletedFloor(ctx, tx, name); err != nil {
 				return err
 			}
 		}
@@ -163,14 +183,19 @@ func (r *Registry) UpdateFloor(ctx context.Context, id string, p FloorPatch) err
 }
 
 // DeleteFloor removes a floor; its areas stay, without a floor. Their floor
-// counts as decided by the administrator from now on, so a suggestion of
-// an integration does not bring the floor back.
+// counts as decided by the administrator from now on, and the floor's name
+// is remembered (deleted_floor_names), so a suggestion of an integration
+// brings the floor back neither for them nor for other areas.
 func (r *Registry) DeleteFloor(ctx context.Context, id string) error {
 	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
 		if err := floorFound(ctx, tx, id); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE areas SET floor_manual = 1 WHERE floor_id = ?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO deleted_floor_names (name, deleted_at) SELECT name, ? FROM floors WHERE id = ?
+			ON CONFLICT(name) DO UPDATE SET deleted_at = excluded.deleted_at`, ts(time.Now()), id); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM floors WHERE id = ?`, id) // areas.floor_id: ON DELETE SET NULL
@@ -235,7 +260,8 @@ func floorFound(ctx context.Context, tx *sql.Tx, id string) error {
 // device's area: only while the area has no floor and no administrator has
 // decided its floor (floor_manual), and only if the report suggests this
 // very area (by name). The floor is found by name (case-insensitive) or
-// created with the suggested level.
+// created with the suggested level (clamped to the level bounds) — unless
+// the administrator deleted a floor of that name: then nothing happens.
 func suggestFloorTx(ctx context.Context, tx *sql.Tx, devID string, d PluginDevice, eff *effects) error {
 	floor, area := strings.TrimSpace(d.SuggestedFloor), strings.TrimSpace(d.SuggestedArea)
 	if floor == "" || area == "" {
@@ -253,9 +279,17 @@ func suggestFloorTx(ctx context.Context, tx *sql.Tx, devID string, d PluginDevic
 	var floorID string
 	err = tx.QueryRowContext(ctx, `SELECT id FROM floors WHERE name = ? COLLATE NOCASE ORDER BY level, id LIMIT 1`, floor).Scan(&floorID)
 	if errors.Is(err, sql.ErrNoRows) {
+		var deleted int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM deleted_floor_names WHERE name = ?`, floor).Scan(&deleted); err != nil {
+			return err
+		}
+		if deleted > 0 {
+			return nil
+		}
 		floorID = ids.New()
+		level := min(max(d.SuggestedFloorLevel, MinFloorLevel), MaxFloorLevel)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO floors (id, name, level, icon, created_at) VALUES (?,?,?,'',?)`,
-			floorID, floor, d.SuggestedFloorLevel, ts(time.Now())); err != nil {
+			floorID, floor, level, ts(time.Now())); err != nil {
 			return err
 		}
 		eff.touched["floor:"+floorID] = true

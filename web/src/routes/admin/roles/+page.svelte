@@ -11,7 +11,8 @@
   import Dialog from '$lib/components/Dialog.svelte';
 
   let roles = $state<Role[]>([]);
-  let rights = $state<Record<string, number>>({}); // role ID → number of its grants
+  let rights = $state<Record<string, number> | null>(null); // role ID → number of its grants; null: unknown
+  let rightsError = $state('');
   let loaded = $state(false);
   let loadError = $state('');
   let form = $state<null | { id: string; name: string; require_2fa: boolean }>(null);
@@ -21,14 +22,19 @@
   async function load() {
     try {
       roles = await listRoles();
-      // One request per role: the core lists grants by subject.
-      const counts = await Promise.all(
-        roles.map((r) => request<{ grants: Grant[] }>('GET', `/admin/grants?role_id=${encodeURIComponent(r.id)}`).then((x) => x.grants.length))
-      );
-      rights = Object.fromEntries(roles.map((r, i) => [r.id, counts[i]]));
       loadError = '';
     } catch (e) {
       loadError = errorMessage(e);
+    }
+    // The counts from one list of all grants; without it the roles still show.
+    try {
+      const counts: Record<string, number> = {};
+      for (const g of (await request<{ grants: Grant[] }>('GET', '/admin/grants')).grants) if (g.role_id) counts[g.role_id] = (counts[g.role_id] ?? 0) + 1;
+      rights = counts;
+      rightsError = '';
+    } catch (e) {
+      rights = null;
+      rightsError = t('admin.roles.rights_unknown', { error: errorMessage(e) });
     }
     loaded = true;
   }
@@ -37,7 +43,7 @@
   const columns = [
     { key: 'name', label: t('admin.roles.name'), sortable: true },
     { key: 'require_2fa', label: t('admin.roles.require_2fa'), sortable: true, value: (r: Role) => (r.require_2fa ? t('admin.yes') : t('admin.no')) },
-    { key: 'rights', label: t('admin.roles.rights'), sortable: true, value: (r: Role) => rights[r.id] ?? 0 }
+    { key: 'rights', label: t('admin.roles.rights'), sortable: true, value: (r: Role) => (rights ? (rights[r.id] ?? 0) : '–') }
   ];
   const href = (r: Role) => `/admin/roles/${encodeURIComponent(r.id)}`;
 
@@ -69,6 +75,7 @@
   </div>
 </div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
+{#if rightsError && !loadError}<p class="error" role="alert">{rightsError}</p>{/if}
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
 
 {#if loaded}

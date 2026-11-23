@@ -64,3 +64,38 @@ test('a room chosen for a device is saved at once; several devices at a time, to
   await waitFor(() => expect(patches.map((p) => p.url)).toEqual(['/api/v1/admin/devices/d2', '/api/v1/admin/devices/d3']));
   expect(await screen.findByText('2 Geräte sind jetzt in Küche.')).toBeTruthy();
 });
+
+test('a failed single choice resets its select and shows the error; the list is reloaded', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ error: { code: 'internal', message: 'kaputt' } }, 500)));
+  const onchanged = vi.fn();
+  render(DevicesByRoom, { devices, areas, floors, pluginName: (id: string) => id, onchanged });
+  const select = screen.getByLabelText('Raum für Sensor') as HTMLSelectElement;
+  await fireEvent.change(select, { target: { value: 'b' } });
+  await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+  expect(select.value).toBe('');
+  expect(onchanged).toHaveBeenCalled();
+  expect(screen.getByRole('status').textContent).toBe('');
+});
+
+test('a partly failed bulk assignment reports what was saved, keeps only the rest chosen and reloads', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => (url.endsWith('/d3') ? json({ error: { code: 'internal', message: 'kaputt' } }, 500) : json({})))
+  );
+  const onchanged = vi.fn();
+  render(DevicesByRoom, { devices, areas, floors, pluginName: (id: string) => id, onchanged });
+  await fireEvent.click(screen.getByLabelText('Sensor auswählen'));
+  await fireEvent.click(screen.getByLabelText('Aktor auswählen'));
+  const bulk = screen.getByLabelText('Ausgewählte (2) zuweisen an') as HTMLSelectElement;
+  const orig = bulk.querySelector.bind(bulk);
+  bulk.querySelector = ((q: string) => (q === ':checked' ? [...bulk.options].find((o) => o.value === 'k') : orig(q))) as typeof bulk.querySelector;
+  await fireEvent.change(bulk, { target: { value: 'k' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Zuweisen' }));
+  expect(await screen.findByText('„Sensor“ ist jetzt in Küche.')).toBeTruthy();
+  expect(screen.getByRole('alert')).toBeTruthy();
+  expect(onchanged).toHaveBeenCalled();
+  // The saved device left the choice, the failed one stays chosen.
+  expect((screen.getByLabelText('Sensor auswählen') as HTMLInputElement).checked).toBe(false);
+  expect((screen.getByLabelText('Aktor auswählen') as HTMLInputElement).checked).toBe(true);
+  expect(screen.getByLabelText('Ausgewählte (1) zuweisen an')).toBeTruthy();
+});

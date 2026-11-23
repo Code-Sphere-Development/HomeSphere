@@ -42,19 +42,30 @@
   const areaName = (id: string) => areas.find((a) => a.id === id)?.name ?? '';
   const countText = (n: number) => (n === 1 ? t('admin.health.device_count_one') : t('admin.health.device_count', { count: n }));
 
-  async function assign(ids: string[], areaId: string) {
+  /**
+   * Saves the room of the devices one after the other, up to the first
+   * failure (shown as the error). What was saved is reported and leaves the
+   * choice; the caller reloads in any case. A failed single choice resets
+   * its select (`select`), which must not show a room that was not saved.
+   */
+  async function assign(ids: string[], areaId: string, select?: HTMLSelectElement) {
     if (!areaId || ids.length === 0) return;
     status = '';
-    const names = ids.map((id) => listed.find((d) => d.id === id)?.name ?? id);
+    const saved: string[] = [];
     const ok = await act.run(async () => {
-      for (const id of ids) await request('PATCH', `/admin/devices/${encodeURIComponent(id)}`, { area_id: areaId });
+      for (const id of ids) {
+        await request('PATCH', `/admin/devices/${encodeURIComponent(id)}`, { area_id: areaId });
+        saved.push(id);
+      }
     });
-    if (ok) {
+    if (saved.length > 0) {
+      const names = saved.map((id) => listed.find((d) => d.id === id)?.name ?? id);
       status = names.length === 1 ? t('admin.health.assigned_one', { device: names[0], area: areaName(areaId) }) : t('admin.health.assigned_many', { count: names.length, area: areaName(areaId) });
-      chosen = [];
-      bulkArea = '';
-      await onchanged();
+      chosen = chosen.filter((id) => !saved.includes(id));
     }
+    if (ok) bulkArea = '';
+    else if (select) select.value = '';
+    await onchanged();
   }
   const toggle = (id: string, on: boolean) => (chosen = on ? [...chosen, id] : chosen.filter((x) => x !== id));
 </script>
@@ -82,7 +93,7 @@
         <li>
           <input type="checkbox" aria-label={t('admin.health.choose_device', { name: d.name })} checked={chosen.includes(d.id)} onchange={(e) => toggle(d.id, e.currentTarget.checked)} />
           <span class="info"><a href={href(d)}>{d.name}</a> <span class="meta">{plugins(d)} · {availText(d)}</span></span>
-          <select aria-label={t('admin.health.room_of', { name: d.name })} value="" disabled={act.busy} onchange={(e) => assign([d.id], e.currentTarget.value)}>
+          <select aria-label={t('admin.health.room_of', { name: d.name })} value="" disabled={act.busy} onchange={(e) => assign([d.id], e.currentTarget.value, e.currentTarget)}>
             <option value="">{t('admin.health.choose_room')}</option>
             <AreaOptions {areas} {floors} />
           </select>

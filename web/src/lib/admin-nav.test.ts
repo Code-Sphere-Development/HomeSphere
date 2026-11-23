@@ -121,6 +121,9 @@ test('back link target: the list a page or list belongs to, from the same tree',
   expect(parent('/admin/devices/dev-1')).toBe('/admin/devices');
   expect(parent('/admin/plugins/zigbee')).toBe('/admin/plugins');
   expect(parent('/admin/users/u1/effective')).toBe('/admin/users');
+  // The page of a role leads back to the roles.
+  expect(parent('/admin/roles/r1')).toBe('/admin/roles');
+  expect(parentOf(root, '/admin/roles/r1')!.label).toBe('Rollen');
   expect(parent('/admin')).toBeNull();
   expect(isAdminPath('/admin')).toBe(true);
   expect(isAdminPath('/administrator')).toBe(false);

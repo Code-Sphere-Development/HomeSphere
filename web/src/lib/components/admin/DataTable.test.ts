@@ -5,6 +5,9 @@ import { locale } from '$lib/i18n';
 import type { Component } from 'svelte';
 import DataTableGeneric from './DataTable.svelte';
 
+const nav = vi.hoisted(() => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => nav);
+
 // The component is generic in its row type; the tests use plain objects.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const DataTable = DataTableGeneric as unknown as Component<any>;
@@ -77,4 +80,14 @@ test('tuple sort keys compare element-wise: "Bad" stays before "Badezimmer" what
   });
   const ids = screen.getAllByRole('row').slice(1).map((r) => r.querySelectorAll('td')[1].textContent);
   expect(ids).toEqual(['b', 'z', 'a']);
+});
+
+test('a plain left click on a row opens its page; with a modifier or another button it does not', async () => {
+  nav.goto.mockClear();
+  render(DataTable, { ...base, defaultSort: { key: 'name', dir: 'asc' }, rowHref: (r: Row) => `/x/${r.id}` });
+  const cell = screen.getByText('Bad');
+  for (const init of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) await fireEvent.click(cell, init);
+  expect(nav.goto).not.toHaveBeenCalled();
+  await fireEvent.click(cell);
+  expect(nav.goto).toHaveBeenCalledWith('/x/b');
 });

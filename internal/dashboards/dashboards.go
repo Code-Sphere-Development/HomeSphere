@@ -651,7 +651,10 @@ func (s *Service) Convert(ctx context.Context, dashboardID string, visible []dev
 	if err != nil {
 		return Dashboard{}, err
 	}
-	if d.Template == "" {
+	// Only a standard dashboard of a template this version generates: an
+	// unknown one (from a newer version's backup) would come out empty.
+	// Dashboards made from marketplace templates are own ones (no template).
+	if t, ok := LookupTemplate(d.Template); !ok || !t.Available {
 		return Dashboard{}, ErrInvalid
 	}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {

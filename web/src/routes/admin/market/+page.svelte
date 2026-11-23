@@ -132,8 +132,7 @@
     grid-template-columns: minmax(12rem, 1fr) auto auto;
     gap: var(--space-3);
     align-items: end;
-    max-width: 52rem;
-    margin-bottom: var(--space-3);
+    max-width: 52rem; /* the gap below: the shared one of .filters (layout) */
   }
   @media (max-width: 600px) {
     .filters {

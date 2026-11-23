@@ -1,5 +1,6 @@
 import type { Area, Device } from '$lib/devices';
 import { get } from 'svelte/store';
+import { compareNames } from '$lib/floors';
 import { locale, t } from '$lib/i18n';
 import { listWidgets as registryList, type RegisteredWidget } from '$lib/widgets/registry';
 
@@ -115,7 +116,8 @@ export function paletteEntries(devices: Device[], areas: Area[], list: List = re
     });
   }
   for (const e of out) e.haystack = `${e.label} ${e.detail} ${e.haystack}`.toLocaleLowerCase(l);
-  return out.sort((a, b) => a.label.localeCompare(b.label, l) || a.key.localeCompare(b.key));
+  // Names naturally ("Zimmer 2" before "Zimmer 10"), as everywhere rooms are listed.
+  return out.sort((a, b) => compareNames(a.label, b.label) || a.key.localeCompare(b.key));
 }
 
 /** The entries containing every word of the query (case-insensitive); order kept. */
