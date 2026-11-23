@@ -141,3 +141,35 @@ func TestLauncherIgnoresPathsFromCore(t *testing.T) {
 		t.Fatal("request with paths reached the manifest lookup")
 	}
 }
+
+// TestDecodeNewOps: the market plugin operations carry only the plugin
+// ID, like every request; their answers name the op, start errors do not.
+func TestDecodeNewOps(t *testing.T) {
+	for _, op := range []string{OpInstall, OpRollback, OpUninstall, OpPurge} {
+		line := `{"op":"` + op + `","plugin_id":"demo"}`
+		got, err := DecodeRequest([]byte(line))
+		if err != nil || got != (Request{Op: op, PluginID: "demo"}) {
+			t.Errorf("DecodeRequest(%s) = %+v, %v", line, got, err)
+		}
+		for _, bad := range []string{
+			`{"op":"` + op + `","plugin_id":"demo","dir":"/tmp/x"}`,
+			`{"op":"` + op + `","plugin_id":"demo","staging":"/etc"}`,
+			`{"op":"` + op + `","plugin_id":"../demo"}`,
+			`{"op":"` + op + `"}`,
+		} {
+			if _, err := DecodeRequest([]byte(bad)); err == nil {
+				t.Errorf("DecodeRequest(%s) accepted", bad)
+			}
+		}
+	}
+	for ev, want := range map[*Event]string{
+		{Event: EventError, PluginID: "demo", Message: "x"}:                    `{"event":"error","plugin_id":"demo","code":0,"message":"x"}`,
+		{Event: EventDone, Op: OpInstall, PluginID: "demo"}:                    `{"event":"done","op":"install","plugin_id":"demo","code":0}`,
+		{Event: EventError, Op: OpPurge, PluginID: "demo", Message: "running"}: `{"event":"error","op":"purge","plugin_id":"demo","code":0,"message":"running"}`,
+	} {
+		b, err := json.Marshal(ev)
+		if err != nil || string(b) != want {
+			t.Errorf("Marshal(%+v) = %s, %v; want %s", *ev, b, err, want)
+		}
+	}
+}

@@ -7,9 +7,25 @@
 //	core → launcher  {"op":"start","plugin_id":"…"}   start the plugin
 //	                 {"op":"stop","plugin_id":"…"}    SIGTERM, SIGKILL after 5 s
 //	                 {"op":"kill","plugin_id":"…"}    SIGKILL at once
+//	                 {"op":"install","plugin_id":"…"}   take over a market plugin (below)
+//	                 {"op":"rollback","plugin_id":"…"}  swap it with its previous version
+//	                 {"op":"uninstall","plugin_id":"…"} remove it (all versions)
+//	                 {"op":"purge","plugin_id":"…"}     remove its data and free its UID
 //	launcher → core  {"event":"started","plugin_id":"…"}
 //	                 {"event":"error","plugin_id":"…","message":"…"}  start failed
 //	                 {"event":"exit","plugin_id":"…","code":n}       (-1: killed by a signal)
+//	                 {"event":"done","op":"…","plugin_id":"…"}       install … purge succeeded
+//	                 {"event":"error","op":"…","plugin_id":"…","message":"…"}  … failed
+//
+// Market plugins: the core downloads, verifies and unpacks a plugin into
+// <data>/core/market/staging/<id>/, which it owns. install copies that
+// tree into the root-owned <data>/market/plugins/<id> (the previous
+// version moves to <id>.prev), checking it again on the way: the launcher
+// trusts neither the content nor the core, which can change the staging
+// directory while it is being read. rollback swaps <id> and <id>.prev,
+// uninstall removes both, purge removes the plugin's data directory
+// <data>/plugins/<id> and its UID assignment. All four are refused while
+// the plugin runs and answer with done or an error carrying the op.
 //
 // The launcher accepts nothing but a plugin ID from the core: it finds the
 // executable in the manifests of the fixed plugin directories it was given
@@ -43,6 +59,11 @@ const (
 	OpStart = "start"
 	OpStop  = "stop"
 	OpKill  = "kill"
+
+	OpInstall   = "install"
+	OpRollback  = "rollback"
+	OpUninstall = "uninstall"
+	OpPurge     = "purge"
 )
 
 // Events (Event.Event).
@@ -50,6 +71,7 @@ const (
 	EventStarted = "started"
 	EventError   = "error"
 	EventExit    = "exit"
+	EventDone    = "done"
 )
 
 // MaxLine is the longest protocol line in bytes.
@@ -64,9 +86,12 @@ type Request struct {
 
 // Event is a line from the launcher. Code is the exit code of an exit
 // event (-1 when the process was killed by a signal); Message is the
-// reason of an error event.
+// reason of an error event. Op is the operation a done event (or the
+// error event of install, rollback, uninstall or purge) answers; it is
+// empty for start errors.
 type Event struct {
 	Event    string `json:"event"`
+	Op       string `json:"op,omitempty"`
 	PluginID string `json:"plugin_id"`
 	Code     int    `json:"code"`
 	Message  string `json:"message,omitempty"`
@@ -92,7 +117,7 @@ func DecodeRequest(line []byte) (Request, error) {
 		return Request{}, errors.New("launcher: invalid request: trailing data")
 	}
 	switch r.Op {
-	case OpStart, OpStop, OpKill:
+	case OpStart, OpStop, OpKill, OpInstall, OpRollback, OpUninstall, OpPurge:
 	default:
 		return Request{}, fmt.Errorf("launcher: unknown op %q", r.Op)
 	}

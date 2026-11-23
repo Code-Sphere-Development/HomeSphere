@@ -64,6 +64,10 @@ type Config struct {
 	// manifests in the fixed plugin directories (ErrUnknownPlugin if none).
 	// Nothing in the Target may come from the core's request.
 	Resolve func(id string) (Target, error)
+	// LoadManifest parses and validates the manifest of the plugin
+	// directory dir (plugins.LoadManifest); install uses it on the copy it
+	// made, never on the core's staging directory.
+	LoadManifest func(dir string) (ManifestInfo, error)
 	// Stderr receives the plugins' stdout and stderr; nil discards them.
 	Stderr io.Writer
 }
@@ -142,6 +146,33 @@ func (s *Server) handle(line []byte) {
 		if p := s.proc(req.PluginID); p != nil {
 			_ = signalGroup(p, syscall.SIGKILL)
 		}
+	case OpInstall, OpRollback, OpUninstall, OpPurge:
+		if err := s.manage(req.Op, req.PluginID); err != nil {
+			slog.Warn("launcher: operation failed", "op", req.Op, "plugin", req.PluginID, "err", err)
+			s.emit(Event{Event: EventError, Op: req.Op, PluginID: req.PluginID, Message: err.Error()})
+			return
+		}
+		slog.Info("launcher: operation done", "op", req.Op, "plugin", req.PluginID)
+		s.emit(Event{Event: EventDone, Op: req.Op, PluginID: req.PluginID})
+	}
+}
+
+// manage runs a market plugin operation. Like every request it runs in
+// the request loop, so no start of the same plugin can interleave; it is
+// refused while the plugin runs.
+func (s *Server) manage(op, id string) error {
+	if s.proc(id) != nil {
+		return fmt.Errorf("launcher: plugin %s is running; stop it first", id)
+	}
+	switch op {
+	case OpInstall:
+		return s.plat.install(s.cfg, id)
+	case OpRollback:
+		return s.plat.rollback(id)
+	case OpUninstall:
+		return s.plat.uninstall(id)
+	default:
+		return s.plat.purge(id)
 	}
 }
 

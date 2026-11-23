@@ -123,7 +123,7 @@ func (e *rootEnv) startServer(t *testing.T) {
 				return Target{Exe: e.probe, ExtraGroups: e.extraGroups}, nil
 			}
 			return Target{}, ErrUnknownPlugin
-		}, Stderr: os.Stderr})
+		}, LoadManifest: loadTestManifest, Stderr: os.Stderr})
 	if err != nil {
 		t.Fatal(err)
 	}
