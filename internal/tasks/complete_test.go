@@ -293,6 +293,25 @@ func TestUndoExpired(t *testing.T) {
 	if got, _ := f.st.GetTask(ctx, task.ID); got.DueDate != "2026-11-30" {
 		t.Fatalf("task changed: %+v", got)
 	}
+
+	// An edit after completing blocks the undo even inside the window, so
+	// restoring never overwrites it.
+	got, err := f.st.Complete(ctx, subA, task.ID, "2026-11-30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Minute)
+	got.Title = "Bad und WC"
+	if _, err := f.st.UpdateTask(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Minute)
+	if _, err := f.st.Undo(ctx, subA, task.ID); !errors.Is(err, ErrUndoExpired) {
+		t.Fatalf("undo after edit: %v", err)
+	}
+	if got, _ := f.st.GetTask(ctx, task.ID); got.DueDate != "2026-12-07" || got.Title != "Bad und WC" {
+		t.Fatalf("edit overwritten: %+v", got)
+	}
 }
 
 func TestUndoOtherUserNeedsEdit(t *testing.T) {
