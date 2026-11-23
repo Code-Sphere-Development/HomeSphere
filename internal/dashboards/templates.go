@@ -40,7 +40,7 @@ func set(d ...devices.DisplayType) map[devices.DisplayType]bool {
 var templates = []Template{
 	{ID: TemplateLighting, Title: "Beleuchtung", Icon: "mdi:lightbulb-group", Available: true, shows: set("light")},
 	{ID: TemplateEnergy, Title: "Energie", Icon: "mdi:lightning-bolt"},
-	{ID: TemplateTodo, Title: "Todo-Liste", Icon: "mdi:format-list-checks"},
+	{ID: TemplateTodo, Title: "Aufgaben", Icon: "mdi:checkbox-marked-outline", Available: true},
 	{ID: TemplateCalendar, Title: "Kalender", Icon: "mdi:calendar"},
 	{ID: TemplateMedia, Title: "Medien", Icon: "mdi:television-play", Available: true, shows: set("media_player")},
 	{ID: TemplateSecurity, Title: "Sicherheit", Icon: "mdi:shield-home", Available: true,
@@ -50,8 +50,10 @@ var templates = []Template{
 	{ID: TemplateHealth, Title: "Wartung/Health", Icon: "mdi:heart-pulse", Available: true},
 }
 
-// defaultTemplates are created on the first start.
-var defaultTemplates = []string{TemplateLighting, TemplateMedia, TemplateSecurity, TemplateClimate, TemplateHealth}
+// defaultTemplates are created on the first start. Installations that
+// started before a template was added (Aufgaben) get it from the template
+// picker, not automatically.
+var defaultTemplates = []string{TemplateLighting, TemplateTodo, TemplateMedia, TemplateSecurity, TemplateClimate, TemplateHealth}
 
 // Templates returns all templates in specification order.
 func Templates() []Template { return append([]Template(nil), templates...) }

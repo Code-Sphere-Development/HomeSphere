@@ -232,7 +232,7 @@ test('registry lists widgets sorted by title and filters by display type', () =>
 test('built-ins take sizes and bindings from builtin-specs.json', () => {
   const r = createRegistry();
   registerBuiltins(r);
-  for (const type of ['tile', 'light', 'climate', 'cover', 'lock', 'media', 'value', 'group', 'text', 'clock', 'spacer']) {
+  for (const type of ['tile', 'light', 'climate', 'cover', 'lock', 'media', 'value', 'group', 'text', 'clock', 'spacer', 'task_list', 'chore_week']) {
     const j = specs.find((x) => x.type === type)!;
     const w = r.getWidget(type);
     expect(w, type).toBeDefined();

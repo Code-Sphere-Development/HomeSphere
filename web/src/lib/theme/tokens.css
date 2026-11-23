@@ -56,6 +56,7 @@
   --color-tile-slate: #5a6472;
   --color-tile-teal: #0f766e;
   --color-tile-amber: #a3640a;
+  --color-tile-yellow: #9a7b00;
   --color-tile-icon: #ffffff;
 
   /* 4-px grid (at the default 16 px root size) */
@@ -123,6 +124,7 @@
   --color-tile-slate: #66707e;
   --color-tile-teal: #12807a;
   --color-tile-amber: #ad6c0c;
+  --color-tile-yellow: #a68400;
   --color-tile-icon: #ffffff;
 
   --shadow-1: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.35), 0 4px 14px rgb(0 0 0 / 0.18);
@@ -163,6 +165,7 @@
     --color-tile-slate: #66707e;
     --color-tile-teal: #12807a;
     --color-tile-amber: #ad6c0c;
+    --color-tile-yellow: #a68400;
     --color-tile-icon: #ffffff;
 
     --shadow-1: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.35), 0 4px 14px rgb(0 0 0 / 0.18);

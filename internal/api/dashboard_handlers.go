@@ -73,6 +73,8 @@ func (s *server) dashboardError(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusBadRequest, "slot_unknown", err.Error())
 	case errors.Is(err, dashboards.ErrInvalidTemplate):
 		writeError(w, http.StatusBadRequest, "invalid_template", err.Error())
+	case errors.Is(err, dashboards.ErrNotConvertible):
+		writeError(w, http.StatusBadRequest, "not_convertible", "the Aufgaben dashboard adapts to each viewer's rights and cannot be converted or exported")
 	case errors.Is(err, dashboards.ErrInvalid):
 		invalidInput(w, "invalid dashboard data")
 	case errors.Is(err, dashboards.ErrLayoutConflict):
@@ -204,7 +206,12 @@ func (s *server) getDashboard(w http.ResponseWriter, r *http.Request) {
 			allAreas = append(allAreas, a.ID)
 		}
 	}
-	view, err := s.deps.Dashboards.LayoutFor(ctx, d, visible, ff, allAreas...)
+	lists, err := s.dashboardTaskLists(ctx, d)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	view, err := s.deps.Dashboards.LayoutFor(ctx, d, visible, lists, ff, allAreas...)
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -431,7 +438,12 @@ func (s *server) exportDashboardTemplate(w http.ResponseWriter, r *http.Request)
 		c, _ := capability(id)
 		return string(c.Type)
 	}
-	t, err := s.deps.Dashboards.ExportTemplate(ctx, d, visible, names, capType)
+	lists, err := s.dashboardTaskLists(ctx, d)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	t, err := s.deps.Dashboards.ExportTemplate(ctx, d, visible, lists, names, capType)
 	if err == nil {
 		err = lookupErr
 	}
@@ -656,7 +668,12 @@ func (s *server) adminConvertDashboard(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	d, err := s.deps.Dashboards.Convert(r.Context(), before.ID, visible)
+	lists, err := s.dashboardTaskLists(r.Context(), before)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	d, err := s.deps.Dashboards.Convert(r.Context(), before.ID, visible, lists)
 	if err != nil {
 		s.dashboardError(w, r, err)
 		return

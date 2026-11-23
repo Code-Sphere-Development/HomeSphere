@@ -2,6 +2,8 @@ package dashboards
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"sort"
@@ -35,7 +37,7 @@ func TestGenerateLightingIncludesOutletDisplayedAsLight(t *testing.T) {
 	grp.IsGroup = true
 	vis = append(vis, grp)
 
-	l := Generate("lighting", vis, FFDesktop)
+	l := Generate("lighting", vis, nil, FFDesktop)
 	want := [][]string{{"c-light", "c-plug-light"}, {"c-group"}}
 	if got := widgetIDs(l); !reflect.DeepEqual(got, want) {
 		t.Fatalf("lighting: got %v want %v", got, want)
@@ -43,7 +45,7 @@ func TestGenerateLightingIncludesOutletDisplayedAsLight(t *testing.T) {
 	if l.Sections[1].Widgets[0].Type != "group" || l.Sections[0].Widgets[0].Type != "light" {
 		t.Errorf("widget kinds: %+v", l)
 	}
-	if got := widgetIDs(Generate("media", vis, FFDesktop)); !reflect.DeepEqual(got, [][]string{{"c-media"}}) {
+	if got := widgetIDs(Generate("media", vis, nil, FFDesktop)); !reflect.DeepEqual(got, [][]string{{"c-media"}}) {
 		t.Errorf("media: %v", got)
 	}
 }
@@ -72,7 +74,7 @@ func TestGenerateTemplateMapping(t *testing.T) {
 	vis := []devices.DeviceView{devView("d", "Dev", nil, caps...)}
 	flat := func(tpl string) []string {
 		var out []string
-		for _, ids := range widgetIDs(Generate(tpl, vis, FFTablet)) {
+		for _, ids := range widgetIDs(Generate(tpl, vis, nil, FFTablet)) {
 			out = append(out, ids...)
 		}
 		sort.Strings(out) // within one device: capability order, not under test
@@ -87,7 +89,7 @@ func TestGenerateTemplateMapping(t *testing.T) {
 	if got := flat("energy"); len(got) != 0 {
 		t.Errorf("energy %v", got)
 	}
-	h := Generate("health", vis, FFTablet)
+	h := Generate("health", vis, nil, FFTablet)
 	if len(h.Sections) != 1 || len(h.Sections[0].Widgets) != 2 ||
 		h.Sections[0].Widgets[0].Type != "health_summary" || h.Sections[0].Widgets[1].Type != "health_list" {
 		t.Errorf("health %+v", h)
@@ -102,7 +104,7 @@ func TestGenerateHidesInvisibleAndMarksReadOnly(t *testing.T) {
 			capView("ro", "ro", devices.CapLight, "light", policy.LevelView),
 			capView("rw", "rw", devices.CapLight, "light", policy.LevelControl)),
 	}
-	l := Generate("lighting", vis, FFPhone)
+	l := Generate("lighting", vis, nil, FFPhone)
 	if got := widgetIDs(l); !reflect.DeepEqual(got, [][]string{{"ro", "rw"}}) {
 		t.Fatalf("%v", got)
 	}
@@ -110,7 +112,7 @@ func TestGenerateHidesInvisibleAndMarksReadOnly(t *testing.T) {
 		t.Errorf("read only flags: %+v", l.Sections[0].Widgets)
 	}
 	// Nothing visible: no sections (an empty array, not null).
-	if l := Generate("lighting", nil, FFDesktop); l.Sections == nil || len(l.Sections) != 0 {
+	if l := Generate("lighting", nil, nil, FFDesktop); l.Sections == nil || len(l.Sections) != 0 {
 		t.Errorf("empty: %#v", l.Sections)
 	}
 }
@@ -132,7 +134,7 @@ func TestGenerateSectionOrder(t *testing.T) {
 		devView("d3", "Stehlampe", living, light("c-stand")),
 		devView("d4", "Spiegel", bath, light("c-mirror")),
 	}
-	l := Generate("lighting", vis, FFDesktop)
+	l := Generate("lighting", vis, nil, FFDesktop)
 	var areas []string
 	for _, s := range l.Sections {
 		areas = append(areas, s.AreaID)
@@ -206,7 +208,7 @@ func TestLayoutForCustomDashboard(t *testing.T) {
 	d := f.dash("Eigenes")
 	vis := []devices.DeviceView{devView("d1", "A", nil, capView("c1", "c1", devices.CapLight, "light", policy.LevelView))}
 	// No stored layout: empty.
-	v, err := f.svc.LayoutFor(ctx, d, vis, FFDesktop)
+	v, err := f.svc.LayoutFor(ctx, d, vis, nil, FFDesktop)
 	if err != nil || v.Layout.Version != 2 || len(v.Layout.Sections) != 0 || v.Revision != 0 || v.InheritedFrom != "" {
 		t.Fatalf("%+v %v", v, err)
 	}
@@ -218,7 +220,7 @@ func TestLayoutForCustomDashboard(t *testing.T) {
 	if _, err := f.svc.SetLayout(ctx, d.ID, FFDesktop, 0, stored, noRefs{}); err != nil {
 		t.Fatal(err)
 	}
-	v, err = f.svc.LayoutFor(ctx, d, vis, FFDesktop)
+	v, err = f.svc.LayoutFor(ctx, d, vis, nil, FFDesktop)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,13 +229,13 @@ func TestLayoutForCustomDashboard(t *testing.T) {
 		t.Fatalf("%+v rev %d", w, v.Revision)
 	}
 	// Phone reads the desktop layout? No: phone falls back phone -> tablet -> desktop.
-	v, err = f.svc.LayoutFor(ctx, d, vis, FFPhone)
+	v, err = f.svc.LayoutFor(ctx, d, vis, nil, FFPhone)
 	if err != nil || v.InheritedFrom != FFDesktop || v.Revision != 0 {
 		t.Fatalf("inherited %+v %v", v, err)
 	}
 	// A template dashboard is generated, never read from storage.
 	tpl := Dashboard{ID: d.ID, Template: "lighting"}
-	v, err = f.svc.LayoutFor(ctx, tpl, vis, FFDesktop)
+	v, err = f.svc.LayoutFor(ctx, tpl, vis, nil, FFDesktop)
 	if err != nil || len(v.Layout.Sections) != 1 || v.Layout.Sections[0].Widgets[0].CapabilityID != "c1" ||
 		v.Layout.Sections[0].Widgets[0].X == nil {
 		t.Fatalf("%+v %v", v, err)
@@ -309,7 +311,7 @@ func TestGenerateValidAndFitsEveryTemplateAndFormFactor(t *testing.T) {
 	vis := genAllCaps()
 	for _, tpl := range []string{"lighting", "media", "security", "climate", "health"} {
 		for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
-			l := Generate(tpl, vis, ff)
+			l := Generate(tpl, vis, nil, ff)
 			if len(l.Sections) == 0 {
 				t.Fatalf("%s/%s: empty", tpl, ff)
 			}
@@ -330,7 +332,7 @@ func TestGenerateValidAndFitsEveryTemplateAndFormFactor(t *testing.T) {
 func TestGenerateSizesPerFormFactor(t *testing.T) {
 	vis := genAllCaps()
 	size := func(tpl string, ff FormFactor, typ string) [2]int {
-		for _, s := range Generate(tpl, vis, ff).Sections {
+		for _, s := range Generate(tpl, vis, nil, ff).Sections {
 			for _, w := range s.Widgets {
 				if w.Type == typ {
 					return [2]int{w.W, w.H}
@@ -375,7 +377,7 @@ func TestGenerateClimateGroupsByArea(t *testing.T) {
 			capView("c-hum", "h", devices.CapSensor, "humidity", lvl)),
 		devView("d4", "Flur", nil, capView("c-air", "a", devices.CapSensor, "air_quality", lvl)),
 	}
-	l := Generate("climate", vis, FFDesktop)
+	l := Generate("climate", vis, nil, FFDesktop)
 	if got, want := widgetIDs(l), [][]string{{"c-hum", "c-temp", "c-liv"}, {"c-bed"}, {"c-air"}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
@@ -404,7 +406,7 @@ func TestGenerateLightsPackDensely(t *testing.T) {
 		ff   FormFactor
 		rows int
 	}{{FFDesktop, 5}, {FFTablet, 5}, {FFPhone, 10}} {
-		l := Generate("lighting", vis, c.ff)
+		l := Generate("lighting", vis, nil, c.ff)
 		cols, bottom, cells := Columns(c.ff), 0, 0
 		perRow := map[int]int{}
 		for _, w := range l.Sections[0].Widgets {
@@ -433,7 +435,7 @@ func TestConvertStoresPerFormFactorLayouts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Convert(ctx, tpl.ID, genAllCaps()); err != nil {
+	if _, err := f.svc.Convert(ctx, tpl.ID, genAllCaps(), nil); err != nil {
 		t.Fatal(err)
 	}
 	for ff, wantW := range map[FormFactor]int{FFPhone: 4, FFTablet: 4, FFDesktop: 6} {
@@ -450,5 +452,79 @@ func TestConvertStoresPerFormFactorLayouts(t *testing.T) {
 		if !found {
 			t.Errorf("%s: camera not %d wide", ff, wantW)
 		}
+	}
+}
+
+func TestGenerateTodo(t *testing.T) {
+	lists := []TaskList{{ID: "l-bad", Recurring: true}, {ID: "l-ein"}, {ID: "l-kue", Recurring: true}}
+	cfg := func(w WidgetV2) map[string]any {
+		var m map[string]any
+		if err := json.Unmarshal(w.Config, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
+		l := Generate(TemplateTodo, nil, lists, ff)
+		if err := Validate(l, Columns(ff), BuiltinCatalog(), noRefs{}); err != nil {
+			t.Fatalf("%s: %v", ff, err)
+		}
+		if len(l.Sections) != 4 {
+			t.Fatalf("%s: %d sections", ff, len(l.Sections))
+		}
+		// On top the cleaning plan over the lists with recurring tasks.
+		if l.Sections[0].Title != "" {
+			t.Fatalf("%s: chore section title %q", ff, l.Sections[0].Title)
+		}
+		chore := l.Sections[0].Widgets[0]
+		if chore.Type != "chore_week" || chore.W != Columns(ff) || !reflect.DeepEqual(cfg(chore)["list_ids"], []any{"l-bad", "l-kue"}) {
+			t.Fatalf("%s: chore %+v %s", ff, chore, chore.Config)
+		}
+		// Then one untitled section per list, in the given order.
+		for i, want := range lists {
+			s := l.Sections[i+1]
+			w := s.Widgets[0]
+			if s.Title != "" || len(s.Widgets) != 1 || w.Type != "task_list" || cfg(w)["list_id"] != want.ID || s.W != w.W {
+				t.Fatalf("%s: section %d %+v", ff, i+1, s)
+			}
+			if w.X == nil || w.Y == nil {
+				t.Fatalf("%s: unplaced %+v", ff, w)
+			}
+		}
+	}
+	// Desktop: two lists side by side.
+	if w := Generate(TemplateTodo, nil, lists, FFDesktop).Sections[1].W; w != 6 {
+		t.Fatalf("desktop section width %d", w)
+	}
+	// Without recurring tasks there is no cleaning plan; without lists nothing.
+	l := Generate(TemplateTodo, nil, lists[1:2], FFTablet)
+	if len(l.Sections) != 1 || l.Sections[0].Widgets[0].Type != "task_list" {
+		t.Fatalf("no recurring: %+v", l)
+	}
+	if l := Generate(TemplateTodo, nil, nil, FFTablet); l.Sections == nil || len(l.Sections) != 0 {
+		t.Fatalf("no lists: %+v", l)
+	}
+}
+
+func TestConvertRefusesTodo(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.svc.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d, err := f.svc.GetBySlug(ctx, "aufgaben")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Convert(ctx, d.ID, nil, []TaskList{{ID: "l1"}}); !errors.Is(err, ErrNotConvertible) {
+		t.Fatalf("convert todo: %v", err)
+	}
+	if d2, _ := f.svc.Get(ctx, d.ID); d2.Template != TemplateTodo {
+		t.Fatalf("still a standard dashboard: %+v", d2)
+	}
+	// Nor is it exported as a template (it would carry the admin's lists).
+	if _, err := f.svc.ExportTemplate(ctx, d, nil, []TaskList{{ID: "l1"}}, func(string, string) string { return "" },
+		func(string) string { return "" }); !errors.Is(err, ErrNotConvertible) {
+		t.Fatalf("export todo: %v", err)
 	}
 }

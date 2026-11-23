@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 	"modernc.org/sqlite"
@@ -26,6 +27,7 @@ import (
 	"smarthome/internal/policy"
 	"smarthome/internal/settings"
 	"smarthome/internal/store"
+	"smarthome/internal/tasks"
 )
 
 // ErrInvalidImport wraps every error caused by the imported files
@@ -170,6 +172,8 @@ type input struct {
 	Grants        []Grant
 	Dashboards    []Dashboard
 	Plugins       []Plugin
+	TaskLists     []TaskList
+	Tasks         []Task
 }
 
 func parseBundle(b Bundle) (*input, error) {
@@ -178,7 +182,7 @@ func parseBundle(b Bundle) (*input, error) {
 		"settings.yaml": &in.Settings, "roles.yaml": &in.Roles, "floors.yaml": &in.Floors, "deleted_floors.yaml": &in.DeletedFloors,
 		"areas.yaml": &in.Areas, "devices.yaml": &in.Devices,
 		"groups.yaml": &in.Groups, "users.yaml": &in.Users, "grants.yaml": &in.Grants, "dashboards.yaml": &in.Dashboards,
-		"plugins.yaml": &in.Plugins,
+		"plugins.yaml": &in.Plugins, "task_lists.yaml": &in.TaskLists, "tasks.yaml": &in.Tasks,
 	}
 	known := 0
 	for name, raw := range b {
@@ -332,6 +336,7 @@ func encodeJSON(kind, id, field string, v any, def string) (string, error) {
 func (im *importer) apply(in *input) error {
 	steps := []func(*input) error{
 		im.settings, im.roles, im.floors, im.deletedFloors, im.areas, im.devices, im.users, im.grants, im.dashboards, im.plugins,
+		im.taskLists, im.tasks,
 	}
 	for _, step := range steps {
 		if err := step(in); err != nil {
@@ -1039,6 +1044,12 @@ func entities(c *config) (map[string]map[string][]byte, error) {
 	for _, x := range c.Plugins {
 		errs = append(errs, add("plugin", x.ID, x))
 	}
+	for _, x := range c.TaskLists {
+		errs = append(errs, add("task_list", x.ID, x))
+	}
+	for _, x := range c.Tasks {
+		errs = append(errs, add("task", x.ID, x))
+	}
 	return out, errors.Join(errs...)
 }
 
@@ -1089,8 +1100,204 @@ func diff(in *input, before, after *config, skipped map[string]string) ([]Change
 	addAll("grant", idsOf(len(in.Grants), func(i int) string { return in.Grants[i].ID }))
 	addAll("dashboard", idsOf(len(in.Dashboards), func(i int) string { return in.Dashboards[i].ID }))
 	addAll("plugin", idsOf(len(in.Plugins), func(i int) string { return in.Plugins[i].ID }))
+	addAll("task_list", idsOf(len(in.TaskLists), func(i int) string { return in.TaskLists[i].ID }))
+	addAll("task", idsOf(len(in.Tasks), func(i int) string { return in.Tasks[i].ID }))
 	if out == nil {
 		out = []Change{}
 	}
 	return out, nil
+}
+
+// existingOrEmpty returns id if the row exists in table, otherwise "": a
+// reference to something this installation does not have (helper persons
+// are not exported) is dropped instead of failing the import.
+func (im *importer) existingOrEmpty(table, id string) (string, error) {
+	if id == "" {
+		return "", nil
+	}
+	ok, err := im.exists(table, id)
+	if !ok || err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// validClock reports whether v is a time of day HH:MM.
+func validClock(v string) bool {
+	_, err := time.Parse("15:04", v)
+	return err == nil && len(v) == 5
+}
+
+// taskLists imports task_lists.yaml (absent in older exports). A list's
+// person is dropped if it does not exist here; its access list is replaced
+// by the file's, leaving out entries of users or roles that do not exist.
+func (im *importer) taskLists(in *input) error {
+	if err := uniqueIDs("task list", in.TaskLists, func(l TaskList) string { return l.ID }); err != nil {
+		return err
+	}
+	for _, l := range in.TaskLists {
+		// Same limits as tasks.Store.
+		l.Name, l.Icon = strings.TrimSpace(l.Name), strings.TrimSpace(l.Icon)
+		if n := utf8.RuneCountInString(l.Name); n < 1 || n > tasks.MaxNameLen {
+			return invalid("task list", l.ID, "name must have 1 to %d characters", tasks.MaxNameLen)
+		}
+		if l.Icon == "" {
+			l.Icon = tasks.DefaultIcon
+		}
+		if len(l.Icon) > tasks.MaxIconLen {
+			return invalid("task list", l.ID, "icon longer than %d characters", tasks.MaxIconLen)
+		}
+		if l.NotifyOverdueTime != "" && !validClock(l.NotifyOverdueTime) {
+			return invalid("task list", l.ID, "notify_overdue_time %q is not HH:MM", l.NotifyOverdueTime)
+		}
+		if l.AreaID != nil {
+			if err := im.mustExist("task list", l.ID, "area", "areas", *l.AreaID); err != nil {
+				return err
+			}
+		}
+		var person string
+		if l.PersonID != nil {
+			var err error
+			if person, err = im.existingOrEmpty("helper_persons", *l.PersonID); err != nil {
+				return err
+			}
+		}
+		var area any
+		if l.AreaID != nil {
+			area = *l.AreaID
+		}
+		if err := im.exec("task list", l.ID, `INSERT INTO task_lists
+			(id, name, icon, area_id, person_id, notify_due, notify_overdue_time, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET name = excluded.name, icon = excluded.icon, area_id = excluded.area_id,
+				person_id = excluded.person_id, notify_due = excluded.notify_due,
+				notify_overdue_time = excluded.notify_overdue_time, updated_at = excluded.updated_at`,
+			l.ID, l.Name, l.Icon, area, nullable(person), b2i(l.NotifyDue), l.NotifyOverdueTime, im.now, im.now); err != nil {
+			return err
+		}
+		if err := im.taskAccess(l); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func (im *importer) taskAccess(l TaskList) error {
+	if err := im.exec("task list", l.ID, `DELETE FROM task_list_access WHERE list_id = ?`, l.ID); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, a := range l.Access {
+		if (a.UserID == "") == (a.RoleID == "") {
+			return invalid("task list", l.ID, "access entry needs exactly one of user_id and role_id")
+		}
+		// One entry per user or role, as tasks.Store.SetAccess requires.
+		key := "user:" + a.UserID
+		if a.RoleID != "" {
+			key = "role:" + a.RoleID
+		}
+		if seen[key] {
+			return invalid("task list", l.ID, "access entry for %s repeated", key)
+		}
+		seen[key] = true
+		if a.Level != "view" && a.Level != "complete" && a.Level != "edit" {
+			return invalid("task list", l.ID, "unknown access level %q", a.Level)
+		}
+		table, ref := "users", a.UserID
+		if a.RoleID != "" {
+			table, ref = "roles", a.RoleID
+		}
+		if ok, err := im.exists(table, ref); err != nil {
+			return err
+		} else if !ok {
+			continue // not part of this installation
+		}
+		if err := im.exec("task list", l.ID, `INSERT INTO task_list_access (list_id, user_id, role_id, level) VALUES (?, ?, ?, ?)
+			ON CONFLICT DO NOTHING`, l.ID, nullable(a.UserID), nullable(a.RoleID), a.Level); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tasks imports tasks.yaml (absent in older exports) after the lists.
+// Person references (assignee, rotation) that do not exist here are
+// dropped; a task in the file is open afterwards, even if it was done here.
+func (im *importer) tasks(in *input) error {
+	if err := uniqueIDs("task", in.Tasks, func(t Task) string { return t.ID }); err != nil {
+		return err
+	}
+	for _, t := range in.Tasks {
+		t.Title = strings.TrimSpace(t.Title)
+		if n := utf8.RuneCountInString(t.Title); n < 1 || n > tasks.MaxTitleLen {
+			return invalid("task", t.ID, "title must have 1 to %d characters", tasks.MaxTitleLen)
+		}
+		if utf8.RuneCountInString(t.Notes) > tasks.MaxNotesLen {
+			return invalid("task", t.ID, "notes longer than %d characters", tasks.MaxNotesLen)
+		}
+		if err := im.mustExist("task", t.ID, "list", "task_lists", t.ListID); err != nil {
+			return err
+		}
+		if t.DueDate != "" {
+			if _, err := tasks.ParseDate(t.DueDate); err != nil {
+				return invalid("task", t.ID, "due_date %q is not YYYY-MM-DD", t.DueDate)
+			}
+		}
+		if t.DueTime != "" && (t.DueDate == "" || !validClock(t.DueTime)) {
+			return invalid("task", t.ID, "due_time %q needs a due_date and HH:MM", t.DueTime)
+		}
+		rule := ""
+		if t.Recurrence != nil {
+			r := tasks.Rule(*t.Recurrence)
+			if err := r.Validate(); err != nil {
+				return invalid("task", t.ID, "%v", err)
+			}
+			if t.DueDate == "" {
+				return invalid("task", t.ID, "recurring task needs a due_date")
+			}
+			rule = r.JSON()
+		}
+		if len(t.Rotation) > 0 && t.Recurrence == nil {
+			return invalid("task", t.ID, "rotation needs a recurrence")
+		}
+		if len(t.Rotation) > tasks.MaxRotation {
+			return invalid("task", t.ID, "rotation has more than %d persons", tasks.MaxRotation)
+		}
+		var rotation []string
+		for _, p := range t.Rotation {
+			if p, err := im.existingOrEmpty("helper_persons", p); err != nil {
+				return err
+			} else if p != "" && !slices.Contains(rotation, p) {
+				rotation = append(rotation, p)
+			}
+		}
+		rotationJSON := ""
+		if len(rotation) > 0 {
+			raw, _ := json.Marshal(rotation)
+			rotationJSON = string(raw)
+		}
+		assignee, err := im.existingOrEmpty("helper_persons", t.AssigneeID)
+		if err != nil {
+			return err
+		}
+		if err := im.exec("task", t.ID, `INSERT INTO tasks
+			(id, list_id, title, notes, due_date, due_time, assignee_id, recurrence, rotation, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET list_id = excluded.list_id, title = excluded.title, notes = excluded.notes,
+				due_date = excluded.due_date, due_time = excluded.due_time, assignee_id = excluded.assignee_id,
+				recurrence = excluded.recurrence, rotation = excluded.rotation, done_at = NULL, done_by = NULL,
+				updated_at = excluded.updated_at`,
+			t.ID, t.ListID, t.Title, t.Notes, nullable(t.DueDate), nullable(t.DueTime), nullable(assignee),
+			rule, rotationJSON, im.now, im.now); err != nil {
+			return err
+		}
+	}
+	return nil
 }

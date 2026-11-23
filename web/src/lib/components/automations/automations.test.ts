@@ -77,6 +77,101 @@ describe('typed editors build the definition JSON', () => {
   });
 });
 
+describe('task triggers and the task action', () => {
+  const LISTS = [
+    { id: 'l-bad', name: 'Bad' },
+    { id: 'l-kueche', name: 'Küche' }
+  ];
+  const TASKS = { 'l-bad': [{ id: 't-spiegel', title: 'Spiegel' }, { id: 't-wb', title: 'Waschbecken' }] };
+  const PERSONS = [
+    { id: 'p-ben', name: 'Ben' },
+    { id: 'p-anna', name: 'Anna' }
+  ];
+  const props = { taskLists: LISTS, tasks: TASKS, persons: PERSONS };
+
+  test('a task trigger filters by list, task of the list and person on duty', async () => {
+    render(Harness, { kind: 'trigger', initial: { type: 'state' }, ...props });
+    await fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'task_completed' } });
+    expect(json()).toEqual({ type: 'task_completed' });
+    expect(screen.queryByLabelText('Aufgabe')).toBeNull();
+    const list = screen.getByLabelText('Liste') as HTMLSelectElement;
+    expect(opts(list).map((o) => o.textContent)).toEqual(['(jede Liste)', 'Bad', 'Küche']);
+    await fireEvent.change(list, { target: { value: 'l-bad' } });
+    const task = screen.getByLabelText('Aufgabe') as HTMLSelectElement;
+    expect(opts(task).map((o) => o.textContent)).toEqual(['(jede Aufgabe)', 'Spiegel', 'Waschbecken']);
+    await fireEvent.change(task, { target: { value: 't-wb' } });
+    const person = screen.getByLabelText('Zuständige Person') as HTMLSelectElement;
+    // Persons by name.
+    expect(opts(person).map((o) => o.textContent)).toEqual(['(jede Person)', 'Anna', 'Ben']);
+    await fireEvent.change(person, { target: { value: 'p-anna' } });
+    expect(json()).toEqual({ type: 'task_completed', list_id: 'l-bad', task_id: 't-wb', person_id: 'p-anna' });
+    // Another list drops the task filter; "any" removes a filter.
+    await fireEvent.change(list, { target: { value: 'l-kueche' } });
+    await fireEvent.change(person, { target: { value: '' } });
+    expect(json()).toEqual({ type: 'task_completed', list_id: 'l-kueche' });
+    expect(screen.getByText(/mindestens das Recht Ansehen/)).toBeTruthy();
+  });
+
+  test('a stored filter on a list that no longer exists is shown, not dropped', () => {
+    render(Harness, { kind: 'trigger', initial: { type: 'task_due', list_id: 'l-weg' }, ...props });
+    const list = screen.getByLabelText('Liste') as HTMLSelectElement;
+    expect(list.value).toBe('l-weg');
+    expect(opts(list).at(-1)!.textContent).toContain('l-weg');
+  });
+
+  test('the task action: list, title, notes, due date and assignee', async () => {
+    render(Harness, { kind: 'action', initial: { type: 'stop' }, ...props });
+    await fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'task_create' } });
+    expect(json()).toEqual({ type: 'task_create', list_id: '', title: '', due_in_days: 0 });
+    const list = screen.getByLabelText('Liste') as HTMLSelectElement;
+    expect(opts(list).map((o) => o.textContent)).toEqual(['– wählen –', 'Bad', 'Küche']);
+    await fireEvent.change(list, { target: { value: 'l-kueche' } });
+    await fireEvent.input(screen.getByLabelText('Titel der Aufgabe'), { target: { value: 'Müll rausbringen' } });
+    await fireEvent.input(screen.getByLabelText('Notiz'), { target: { value: 'blaue Tonne' } });
+    const due = screen.getByLabelText('Fällig') as HTMLSelectElement;
+    expect(due.value).toBe('today');
+    await fireEvent.change(due, { target: { value: 'in' } });
+    await fireEvent.input(screen.getByLabelText('Tage'), { target: { value: '3' } });
+    await fireEvent.change(screen.getByLabelText('Zuständig'), { target: { value: 'p-ben' } });
+    expect(json()).toEqual({ type: 'task_create', list_id: 'l-kueche', title: 'Müll rausbringen', notes: 'blaue Tonne', due_in_days: 3, person_id: 'p-ben' });
+    await fireEvent.change(due, { target: { value: 'none' } });
+    await fireEvent.change(screen.getByLabelText('Zuständig'), { target: { value: '' } });
+    await fireEvent.input(screen.getByLabelText('Notiz'), { target: { value: '' } });
+    expect(json()).toEqual({ type: 'task_create', list_id: 'l-kueche', title: 'Müll rausbringen' });
+    expect(screen.queryByLabelText('Tage')).toBeNull();
+    expect(screen.getByText(/das Recht Bearbeiten/)).toBeTruthy();
+  });
+
+  test('clearing and retyping the day count keeps "in N days" (at least 1)', async () => {
+    render(Harness, { kind: 'action', initial: { type: 'task_create', list_id: 'l-bad', title: 'x', due_in_days: 0 }, ...props });
+    const due = screen.getByLabelText('Fällig') as HTMLSelectElement;
+    await fireEvent.change(due, { target: { value: 'in' } });
+    expect(json().due_in_days).toBe(1);
+    const days = screen.getByLabelText('Tage') as HTMLInputElement;
+    await fireEvent.input(days, { target: { value: '' } });
+    expect(due.value).toBe('in');
+    expect(screen.getByLabelText('Tage')).toBe(days);
+    expect(json().due_in_days).toBe(1);
+    await fireEvent.input(days, { target: { value: '12' } });
+    expect(json().due_in_days).toBe(12);
+    await fireEvent.input(days, { target: { value: '0' } });
+    expect(json().due_in_days).toBe(1);
+    expect(due.value).toBe('in');
+    await fireEvent.input(days, { target: { value: '999' } });
+    expect(json().due_in_days).toBe(365);
+    await fireEvent.change(due, { target: { value: 'today' } });
+    expect(json().due_in_days).toBe(0);
+    expect(screen.queryByLabelText('Tage')).toBeNull();
+  });
+
+  test('a wait does not offer task triggers', () => {
+    render(Harness, { kind: 'action', initial: { type: 'wait', until: { type: 'event', events: [] }, timeout_seconds: 60 }, ...props });
+    const types = screen.getAllByLabelText('Art').map((s) => opts(s).map((o) => o.value)).flat();
+    expect(types).not.toContain('task_due');
+    expect(types).not.toContain('task_completed');
+  });
+});
+
 describe('round trip through the editors (CARRY 1)', () => {
   const notify = {
     type: 'notify',

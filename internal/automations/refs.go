@@ -15,17 +15,53 @@ type UserLookup interface {
 	GetUser(ctx context.Context, id string) (identity.User, error)
 }
 
+// Levels a task node needs on its task list (see TaskChecker).
+const (
+	TaskLevelView = "view"
+	TaskLevelEdit = "edit"
+)
+
+// TaskChecker is implemented by a RefChecker that knows the task lists
+// (internal/tasks). A RefChecker without it treats every task list as
+// unknown (fail closed).
+type TaskChecker interface {
+	// TaskListAllows reports whether the task list exists and whether the
+	// user has at least level (TaskLevelView, TaskLevelEdit) on it.
+	TaskListAllows(ctx context.Context, userID, listID, level string) (exists, allowed bool, err error)
+	// TaskListOf returns the list of a task; ok is false if there is no
+	// such task.
+	TaskListOf(ctx context.Context, taskID string) (listID string, ok bool, err error)
+}
+
 type registryRefs struct {
 	reg   *devices.Registry
 	h     *helpers.Service
 	users UserLookup
+	tasks TaskChecker
 }
 
 // NewRegistryRefs checks references against the device registry (capabilities,
-// devices), the helpers service (modes, persons) and the identity service
-// (whether an owner is an administrator).
-func NewRegistryRefs(reg *devices.Registry, h *helpers.Service, users UserLookup) RefChecker {
-	return registryRefs{reg, h, users}
+// devices), the helpers service (modes, persons), the identity service
+// (whether an owner is an administrator) and tasks (task lists and the
+// owner's level on them; nil: no task list exists).
+func NewRegistryRefs(reg *devices.Registry, h *helpers.Service, users UserLookup, tasks TaskChecker) RefChecker {
+	return registryRefs{reg, h, users, tasks}
+}
+
+// TaskListAllows implements TaskChecker.
+func (r registryRefs) TaskListAllows(ctx context.Context, userID, listID, level string) (bool, bool, error) {
+	if r.tasks == nil {
+		return false, false, nil
+	}
+	return r.tasks.TaskListAllows(ctx, userID, listID, level)
+}
+
+// TaskListOf implements TaskChecker.
+func (r registryRefs) TaskListOf(ctx context.Context, taskID string) (string, bool, error) {
+	if r.tasks == nil {
+		return "", false, nil
+	}
+	return r.tasks.TaskListOf(ctx, taskID)
 }
 
 // OwnerIsAdmin implements OwnerChecker; an unknown owner is no administrator.

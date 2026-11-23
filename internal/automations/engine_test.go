@@ -231,7 +231,7 @@ func newEngineFixture(t *testing.T) *engineFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.help.Close)
-	f.svc = New(db, NewRegistryRefs(reg, f.help, ident))
+	f.svc = New(db, NewRegistryRefs(reg, f.help, ident, nil))
 	// Manual commands go to the current engine (startEngine replaces it).
 	reg.OnManualCommand(func(ctx context.Context, c devices.ManualCommand) {
 		f.mu.Lock()

@@ -83,9 +83,12 @@ Ohne passenden Schlüssel startet der Kern trotzdem und meldet das Problem `secr
 ## Export/Import der Konfiguration
 
 - Export als YAML, eine Datei je Bereich: `settings.yaml`, `roles.yaml`, `floors.yaml`, `deleted_floors.yaml`, `areas.yaml`,
-  `devices.yaml`, `groups.yaml`, `users.yaml`, `grants.yaml`, `dashboards.yaml`, `plugins.yaml`. Sortiert nach ID, damit Git-Diffs klein bleiben.
+  `devices.yaml`, `groups.yaml`, `users.yaml`, `grants.yaml`, `dashboards.yaml`, `plugins.yaml`, `task_lists.yaml`, `tasks.yaml`. Sortiert nach ID, damit Git-Diffs klein bleiben.
   Ohne Geheimnisse (keine Passwort-/PIN-/TOTP-Daten, keine Token-, Einladungs- oder Vertrauens-Hashes; geheime Plugin-Felder
   als `null`), ohne Historie und Audit-Log.
+  Aufgaben: erledigte einmalige Aufgaben fehlen; Personen (Helfer) werden nicht exportiert, der Import behält Personenbezüge nur,
+  wenn die Person im Ziel existiert (sonst leer, auch in der Rotation); Zugriffseinträge unbekannter Nutzer/Rollen entfallen.
+  Der Stand der Datei gilt: Ein Import älterer Sicherungen öffnet einmalige Aufgaben wieder, die seitdem erledigt wurden.
 - `GET /api/v1/admin/export` liefert ein ZIP; `smarthome export [--data-dir DIR] [--plugin-dir DIR]… VERZEICHNIS` schreibt
   die Dateien.
 - Import: `POST /api/v1/admin/import[?dry_run=true]` mit dem ZIP als Body; `smarthome import [--data-dir DIR]

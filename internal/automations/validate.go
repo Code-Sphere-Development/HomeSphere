@@ -18,6 +18,13 @@ const (
 	maxDescLen   = 2000
 	maxSourceLen = 20000
 	maxSeconds   = 7 * 24 * 3600
+
+	// Limits of task_create, copies of tasks.MaxTitleLen and
+	// tasks.MaxNotesLen: internal/tasks imports this package, so it
+	// cannot be imported here (import cycle).
+	maxTaskTitleLen = 200
+	maxTaskNotesLen = 4000
+	maxDueInDays    = 365
 )
 
 // CapInfo is what validation needs to know about a capability.
@@ -64,11 +71,12 @@ var weekdays = map[string]bool{"mon": true, "tue": true, "wed": true, "thu": tru
 
 var (
 	triggerTypes = map[string]bool{"state": true, "event": true, "time": true, "sun": true, "interval": true,
-		"mode": true, "presence": true, "health": true, "availability": true}
+		"mode": true, "presence": true, "health": true, "availability": true,
+		"task_due": true, "task_completed": true}
 	conditionTypes = map[string]bool{"state": true, "mode": true, "presence": true, "time_window": true,
 		"weekday": true, "sun": true, "and": true, "or": true, "not": true, "script": true}
 	actionTypes = map[string]bool{"command": true, "set_mode": true, "notify": true, "delay": true, "wait": true,
-		"if": true, "choose": true, "script": true, "stop": true}
+		"if": true, "choose": true, "script": true, "stop": true, "task_create": true}
 	compareOps = map[string]bool{"eq": true, "ne": true, "gt": true, "lt": true, "ge": true, "le": true}
 )
 
@@ -396,6 +404,8 @@ func (v *validator) leaf(n *Node, path string, trigger bool) {
 		if to, _ := n.To.(string); to != "available" && to != "unavailable" {
 			v.bad(CodeInvalidValue, path+".to", "to must be available or unavailable")
 		}
+	case "task_due", "task_completed":
+		v.taskFilter(n, path)
 	case "time_window":
 		from, _ := n.From.(string)
 		to, _ := n.To.(string)
@@ -545,7 +555,102 @@ func (v *validator) action(n *Node, path string, depth int) {
 		v.actions(n.Default, path+".default", depth+1)
 	case "script":
 		v.script(n, path)
+	case "task_create":
+		v.taskCreate(n, path)
 	case "stop":
+	}
+}
+
+// taskFilter checks the optional filters of a task trigger: the rule's
+// owner needs view on the list (of the task).
+func (v *validator) taskFilter(n *Node, path string) {
+	if n.ListID != "" {
+		v.taskList(n.ListID, path+".list_id", TaskLevelView)
+	}
+	if n.TaskID != "" {
+		v.taskRef(n, path+".task_id")
+	}
+	v.optionalPerson(n.PersonID, path+".person_id")
+}
+
+// taskRef checks a task filter: the task exists, lies on the list filter
+// (if any) and its list is visible to the owner. A task on a list the
+// owner cannot view is an unknown task, so the error names no list the
+// owner does not know.
+func (v *validator) taskRef(n *Node, path string) {
+	if v.err != nil {
+		return
+	}
+	tc, ok := v.refs.(TaskChecker)
+	if !ok {
+		v.refFail(path, "task", n.TaskID)
+		return
+	}
+	listID, ok, err := tc.TaskListOf(v.ctx, n.TaskID)
+	switch {
+	case err != nil:
+		v.err = err
+	case !ok:
+		v.refFail(path, "task", n.TaskID)
+	default:
+		exists, allowed, err := tc.TaskListAllows(v.ctx, v.a.OwnerUserID, listID, TaskLevelView)
+		switch {
+		case err != nil:
+			v.err = err
+		case !exists || !allowed:
+			v.refFail(path, "task", n.TaskID)
+		case n.ListID != "" && listID != n.ListID:
+			v.bad(CodeInvalidValue, path, "task %q is not on list %q", n.TaskID, n.ListID)
+		}
+	}
+}
+
+// taskCreate checks a task_create action: the owner needs edit on the list.
+func (v *validator) taskCreate(n *Node, path string) {
+	if n.ListID == "" {
+		v.bad(CodeMissingField, path+".list_id", "list_id is required")
+	} else {
+		v.taskList(n.ListID, path+".list_id", TaskLevelEdit)
+	}
+	if title := strings.TrimSpace(n.Title); title == "" {
+		v.bad(CodeMissingField, path+".title", "title is required")
+	} else if utf8.RuneCountInString(title) > maxTaskTitleLen {
+		v.bad(CodeInvalidValue, path+".title", "title is longer than %d characters", maxTaskTitleLen)
+	}
+	if utf8.RuneCountInString(n.Notes) > maxTaskNotesLen {
+		v.bad(CodeInvalidValue, path+".notes", "notes are longer than %d characters", maxTaskNotesLen)
+	}
+	if n.DueInDays != nil && (*n.DueInDays < 0 || *n.DueInDays > maxDueInDays) {
+		v.bad(CodeInvalidValue, path+".due_in_days", "due_in_days must be between 0 and %d", maxDueInDays)
+	}
+	v.optionalPerson(n.PersonID, path+".person_id")
+}
+
+// taskList checks that the task list exists and the rule's owner has at
+// least level on it.
+func (v *validator) taskList(listID, path, level string) {
+	if v.err != nil {
+		return
+	}
+	tc, ok := v.refs.(TaskChecker)
+	if !ok {
+		v.refFail(path, "task list", listID)
+		return
+	}
+	exists, allowed, err := tc.TaskListAllows(v.ctx, v.a.OwnerUserID, listID, level)
+	switch {
+	case err != nil:
+		v.err = err
+	case !exists:
+		v.refFail(path, "task list", listID)
+	case !allowed:
+		v.bad(CodeOwnerNoRight, path, "the rule's owner needs %s on task list %q", level, listID)
+	}
+}
+
+func (v *validator) optionalPerson(id, path string) {
+	if id != "" && !v.exist("person", id, v.refs.PersonExists) {
+		v.refFail(path, "person", id)
 	}
 }
 
@@ -554,6 +659,11 @@ func (v *validator) action(n *Node, path string, depth int) {
 func (v *validator) until(n *Node, path string, depth int) {
 	if conditionTypes[n.Type] {
 		v.condition(n, path, depth)
+		return
+	}
+	if n.Type == "task_due" || n.Type == "task_completed" {
+		// Waits follow the device events only.
+		v.bad(CodeInvalidValue, path, "a wait cannot await %s", n.Type)
 		return
 	}
 	v.trigger(n, path, depth)

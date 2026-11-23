@@ -32,6 +32,13 @@ const (
 	// KindMarketChanged (no payload): a marketplace source, its index or an
 	// installed package changed; marketplace pages reload.
 	KindMarketChanged = "market_changed"
+	// KindTasksChanged carries tasks.ChangedEvent: task lists or their
+	// tasks changed (the ids of the lists); only sessions that may see one
+	// of them are told.
+	KindTasksChanged = "tasks_changed"
+	// KindTaskCompleted carries tasks.CompletedEvent: a task was completed
+	// (automation triggers; not forwarded to sessions).
+	KindTaskCompleted = "task_completed"
 )
 
 // Event is a single message on the bus.

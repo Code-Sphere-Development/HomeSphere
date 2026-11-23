@@ -44,6 +44,7 @@ import (
 	"smarthome/internal/store"
 	"smarthome/internal/stream"
 	"smarthome/internal/supervisor"
+	"smarthome/internal/tasks"
 	"smarthome/internal/widgets"
 )
 
@@ -60,7 +61,7 @@ var settingsRegistrars = []func(*settings.Service){
 	api.RegisterSettings, identity.RegisterSettings, audit.RegisterSettings,
 	devices.RegisterSettings, plugins.RegisterSettings, history.RegisterSettings,
 	backup.RegisterSettings, mqtt.RegisterSettings, automations.RegisterSettings,
-	webpush.RegisterSettings, apps.RegisterSettings,
+	webpush.RegisterSettings, apps.RegisterSettings, tasks.RegisterSettings,
 }
 
 // newSettings returns the settings registry of db with all keys declared.
@@ -130,6 +131,9 @@ type App struct {
 	appsMgr     *apps.Manager
 	appCheck    *apps.Checker
 	appService  *api.AppService
+	tasks       *tasks.Store
+	// taskAuto feeds the task triggers and runs task_create (spec §9).
+	taskAuto *tasks.Automations
 	// marketSources and marketInst are the marketplace: sources (index
 	// fetches, media cache) and the installer of its packages.
 	marketSources *market.Sources
@@ -267,10 +271,28 @@ func New(cfg Config) (*App, error) {
 	// The core's own helper devices (modes) are commanded by the helpers
 	// service, plugin devices by the plugin host.
 	a.helpers = helpers.New(db, a.devices, a.bus)
-	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity))
+	geo := automations.SettingsGeo(a.settings)
+	// Task lists: dates are local dates of the home's time zone.
+	// Completions are announced for the task triggers of automations.
+	a.tasks = tasks.NewStore(db, nil)
+	a.tasks.SetLocation(func() *time.Location { return geo().Loc })
+	a.tasks.UseSettings(a.settings)
+	a.tasks.SetBus(a.bus)
+	// The Aufgaben dashboard is open to everyone who sees a task list
+	// (spec §10); its widgets filter by the lists' rights themselves.
+	a.dashboards.SetTemplateAudience(dashboards.TemplateTodo, func(ctx context.Context, sub policy.Subject) bool {
+		lists, err := a.tasks.VisibleLists(ctx, sub)
+		if err != nil {
+			slog.Error("app: task lists for the Aufgaben dashboard", "err", err)
+			return false
+		}
+		return len(lists) > 0
+	})
+	a.taskAuto = tasks.NewAutomations(a.tasks, policy.NewIdentityLookup(a.identity), a.bus, nil,
+		tasks.ReminderTimeSetting(a.settings))
+	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity, a.taskAuto))
 	// Notifications: the center of every user; Web Push and Telegram
 	// register as channels.
-	geo := automations.SettingsGeo(a.settings)
 	a.notifier = notify.New(notify.Config{DB: db, Users: a.identity, Access: a.devices, Bus: a.bus,
 		Location: func() *time.Location {
 			if loc := geo().Loc; loc != nil {
@@ -298,6 +320,9 @@ func New(cfg Config) (*App, error) {
 		Helpers:  a.helpers,
 		Users:    policy.NewIdentityLookup(a.identity),
 		Geo:      geo,
+		// Task triggers and the task_create action.
+		TriggerSources: []automations.TriggerSource{a.taskAuto},
+		Tasks:          a.taskAuto,
 		WaterSensors: func(ctx context.Context) []string {
 			caps, err := a.devices.HealthSnapshot(ctx)
 			var out []string
@@ -417,6 +442,7 @@ func New(cfg Config) (*App, error) {
 		AppService:       a.appService,
 		Market:           a.marketSources,
 		MarketInstaller:  a.marketInst,
+		Tasks:            a.tasks,
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
@@ -750,6 +776,19 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.autoEngine.Close()
+	// The task history older than tasks.history_days is pruned daily;
+	// task reminders run while the notifier is up (stopped before it);
+	// the task triggers of automations fire while the engine runs.
+	tasksCtx, stopTasks := context.WithCancel(context.Background())
+	var tasksWG sync.WaitGroup
+	tasksWG.Go(func() { a.pruneTaskHistory(tasksCtx) })
+	tasksWG.Go(func() { a.taskAuto.Run(tasksCtx) })
+	reminder := tasks.NewReminder(a.tasks, a.notifier, nil, tasks.ReminderTimeSetting(a.settings), a.bus)
+	tasksWG.Go(func() { reminder.Run(tasksCtx) })
+	defer func() {
+		stopTasks()
+		tasksWG.Wait()
+	}()
 	// The default rules (disabled) are created once an administrator and
 	// matching devices exist: right away, and later while some are still
 	// missing (first setup, devices added afterwards).
@@ -864,6 +903,28 @@ func (a *App) Close() error {
 		a.closeErr = a.db.Close()
 	})
 	return a.closeErr
+}
+
+// taskPruneEvery is how often the task history is pruned.
+const taskPruneEvery = 24 * time.Hour
+
+// pruneTaskHistory deletes the task history older than
+// tasks.history_days, now and every taskPruneEvery until ctx ends.
+func (a *App) pruneTaskHistory(ctx context.Context) {
+	t := time.NewTicker(taskPruneEvery)
+	defer t.Stop()
+	for {
+		if n, err := a.tasks.PruneHistory(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("app: prune task history", "err", err)
+		} else if n > 0 {
+			slog.Info("app: task history pruned", "entries", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // defaultRulesEvery is how often missing default rules are looked for.

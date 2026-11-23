@@ -49,6 +49,7 @@ export function createWsClient(opts: WsOptions = {}) {
   const notificationListeners = new Set<(m: NotificationMessage) => void>();
   const appsListeners = new Set<() => void>();
   const marketListeners = new Set<() => void>();
+  const tasksListeners = new Set<(listIds: string[]) => void>();
   // Subscriptions are counted: two views showing the same capability
   // (e.g. while one page replaces another) unsubscribe independently.
   const wanted = new Map<string, number>();
@@ -66,7 +67,7 @@ export function createWsClient(opts: WsOptions = {}) {
   }
 
   function onMessage(raw: string) {
-    let m: { type?: string; device_id?: unknown } & Partial<CapState>;
+    let m: { type?: string; device_id?: unknown; list_ids?: unknown } & Partial<CapState>;
     try {
       m = JSON.parse(raw);
     } catch {
@@ -88,6 +89,11 @@ export function createWsClient(opts: WsOptions = {}) {
     } else if (m.type === 'notification') {
       const n = m as unknown as NotificationMessage;
       notificationListeners.forEach((cb) => cb(n));
+    } else if (m.type === 'tasks_changed') {
+      // Lists or their tasks changed (only lists this session may see):
+      // views reload with their own rights.
+      const ids = Array.isArray(m.list_ids) ? m.list_ids.filter((x): x is string => typeof x === 'string') : [];
+      tasksListeners.forEach((cb) => cb(ids));
     } else if (m.type === 'device_changed' && typeof m.device_id === 'string') {
       const id = m.device_id;
       deviceListeners.forEach((cb) => cb(id));
@@ -181,6 +187,10 @@ export function createWsClient(opts: WsOptions = {}) {
     onMarketChanged(cb: () => void): () => void {
       marketListeners.add(cb);
       return () => marketListeners.delete(cb);
+    },
+    onTasksChanged(cb: (listIds: string[]) => void): () => void {
+      tasksListeners.add(cb);
+      return () => tasksListeners.delete(cb);
     }
   };
 }
@@ -198,3 +208,4 @@ export const onNotification = client.onNotification;
 export const onReconnected = client.onReconnected;
 export const onAppsChanged = client.onAppsChanged;
 export const onMarketChanged = client.onMarketChanged;
+export const onTasksChanged = client.onTasksChanged;

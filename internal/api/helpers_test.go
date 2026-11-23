@@ -42,6 +42,7 @@ import (
 	"smarthome/internal/secrets"
 	"smarthome/internal/settings"
 	"smarthome/internal/store"
+	"smarthome/internal/tasks"
 	"smarthome/internal/widgets"
 )
 
@@ -106,6 +107,8 @@ type env struct {
 	widgets *widgets.Store
 	// appSvc is the apps store and manager behind Deps.AppService.
 	appSvc *AppService
+	// tasks is the task store behind Deps.Tasks.
+	tasks *tasks.Store
 }
 
 // hostWidgetCatalog is the widget catalog of the fake host's enabled
@@ -213,7 +216,7 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
 		dispatched: disp, health: hs, healthClock: hc, layout: layout, backup: bk}
 	e.helpers = helpers.New(db, reg, bus)
-	autos := automations.New(db, automations.NewRegistryRefs(reg, e.helpers, ids))
+	autos := automations.New(db, automations.NewRegistryRefs(reg, e.helpers, ids, nil))
 	e.automations = autos
 	reg.OnDeviceMerged(autos.HandleDeviceMerged)
 	e.notify = notify.New(notify.Config{DB: db, Users: ids, Access: reg, Bus: bus})
@@ -257,8 +260,11 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	// App ports are opened on free ports of the machine, never the real ones.
 	appMgr.Listen = func(network, _ string) (net.Listener, error) { return net.Listen(network, "127.0.0.1:0") }
 	t.Cleanup(appMgr.Close)
+	tasks.RegisterSettings(st)
+	e.tasks = tasks.NewStore(db, nil)
+	e.tasks.UseSettings(st)
 	e.appSvc = &AppService{Store: appStore, Auth: appAuth, Manager: appMgr, Checker: apps.NewChecker(appStore, nil, time.Now), Bus: bus}
-	deps := Deps{AppService: e.appSvc, Telegram: e.telegram, Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
+	deps := Deps{Tasks: e.tasks, AppService: e.appSvc, Telegram: e.telegram, Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
 		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }}
