@@ -93,16 +93,54 @@ func runLauncher(args []string) error {
 	if err != nil {
 		return err
 	}
+	if !filepath.IsAbs(*dataDir) {
+		return fmt.Errorf("launcher: data directory %q is not absolute", *dataDir)
+	}
+	// The launcher creates <data>/market/plugins (root, 0755) when it
+	// starts, so it is checked at each lookup rather than here. It comes
+	// after the image's directories, which win on duplicate IDs, and only
+	// <id> itself counts there, never <id>.prev or <id>.new.
+	marketDir := paths.New(*dataDir).MarketPluginsDir()
 	return launcher.Run(launcher.Config{DataDir: *dataDir, CoreUID: *uid, CoreGID: *gid, Stderr: os.Stderr,
 		Resolve: func(id string) (launcher.Target, error) {
-			for _, m := range plugins.Discover(pluginDirs) {
-				if m.ID == id {
-					return launcher.ResolveTarget(launcher.ManifestInfo{Dir: m.Dir, ManifestName: plugins.ManifestFile,
-						Executable: m.Executable, Runtime: m.Runtime, Node: *node, Builtin: m.Builtin, Devices: m.Devices})
+			m, ok := findManifest(pluginDirs, id)
+			if !ok {
+				market, err := trustedPluginDirs([]string{marketDir})
+				if err != nil {
+					return launcher.Target{}, err
+				}
+				if m, ok = findManifest(market, id); ok && filepath.Base(m.Dir) != id {
+					ok = false
 				}
 			}
-			return launcher.Target{}, launcher.ErrUnknownPlugin
+			if !ok {
+				return launcher.Target{}, launcher.ErrUnknownPlugin
+			}
+			return launcher.ResolveTarget(launcher.ManifestInfo{Dir: m.Dir, ManifestName: plugins.ManifestFile,
+				Executable: m.Executable, Runtime: m.Runtime, Node: *node, Builtin: m.Builtin, Devices: m.Devices})
+		},
+		Fixed: func(id string) bool {
+			_, ok := findManifest(pluginDirs, id)
+			return ok
+		},
+		LoadManifest: func(dir string) (launcher.ManifestInfo, error) {
+			m, err := plugins.LoadManifest(dir)
+			if err != nil {
+				return launcher.ManifestInfo{}, err
+			}
+			return launcher.ManifestInfo{ID: m.ID, Dir: m.Dir, ManifestName: plugins.ManifestFile,
+				Executable: m.Executable, Runtime: m.Runtime, Builtin: m.Builtin, Devices: m.Devices}, nil
 		}})
+}
+
+// findManifest returns the manifest of plugin id in dirs.
+func findManifest(dirs []string, id string) (plugins.Manifest, bool) {
+	for _, m := range plugins.Discover(dirs) {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	return plugins.Manifest{}, false
 }
 
 // trustedPluginDirs keeps the plugin directories the core cannot change:

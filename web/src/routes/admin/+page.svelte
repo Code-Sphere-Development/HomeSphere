@@ -1,29 +1,15 @@
 <script lang="ts">
-  import { t } from '$lib/i18n';
-  import { ADMIN_SECTIONS } from '$lib/admin/sections';
+  import { buildAdminTree } from '$lib/admin-nav';
+  import { locale, t } from '$lib/i18n';
+  import { app } from '$lib/stores/app';
+  import { marketUpdates } from '$lib/market';
+  import HubList from '$lib/components/hub/HubList.svelte';
+
+  /** The Verwaltung: its areas as a list; each opens its page or its own list. */
+  const root = $derived(buildAdminTree($app.plugins, $locale, { market_updates: $marketUpdates }));
 </script>
 
 <svelte:head><title>{t('nav.admin')}</title></svelte:head>
 
-<h1 class="page-title">{t('nav.admin')}</h1>
-<ul class="cards">
-  {#each ADMIN_SECTIONS as s (s.href)}
-    <li class="card"><a href={s.href}>{t(s.label)}</a></li>
-  {/each}
-</ul>
-
-<style>
-  .cards {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
-    gap: 0.75rem;
-  }
-  a {
-    color: var(--color-text);
-    font-weight: 600;
-    text-decoration: none;
-  }
-</style>
+<h1 class="page-title">{root.label}</h1>
+<HubList items={root.children ?? []} label={root.label} />

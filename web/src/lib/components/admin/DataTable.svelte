@@ -1,5 +1,6 @@
 <script lang="ts" generics="R">
   import type { Snippet } from 'svelte';
+  import { goto } from '$app/navigation';
   import { locale, t } from '$lib/i18n';
 
   import type { Column, Sort } from '$lib/admin/table';
@@ -16,6 +17,7 @@
     hasMore = false,
     onmore,
     onreorder,
+    rowHref,
     empty
   }: {
     columns: Column<R>[];
@@ -33,6 +35,11 @@
     onmore?: () => void;
     /** Rows can be dragged while the default order is shown. */
     onreorder?: (fromKey: string, toKey: string) => void;
+    /**
+     * The whole row opens this page on a click (pointer users); keyboard
+     * users take the real link a cell renders to the same page.
+     */
+    rowHref?: (row: R) => string;
     empty?: string;
   } = $props();
 
@@ -89,6 +96,14 @@
 
   const reorderable = $derived(!!onreorder && sort.key === initial.key && sort.dir === 'asc' && !query.trim());
 
+  // A click on a control or link of the row keeps its own meaning; so does
+  // a click with a modifier or another button (new tab, selection, …).
+  function rowClick(e: MouseEvent, row: R) {
+    if (!rowHref || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    if ((e.target as Element).closest('a, button, input, select, textarea, label')) return;
+    void goto(rowHref(row));
+  }
+
   function drop(toKey: string) {
     if (dragFrom && dragFrom !== toKey) onreorder?.(dragFrom, toKey);
     dragFrom = null;
@@ -123,9 +138,12 @@
     </thead>
     <tbody>
       {#each shown as row (rowKey(row))}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the row's link is the keyboard way) -->
         <tr
           draggable={reorderable}
           class:draggable={reorderable}
+          class:linked={!!rowHref}
+          onclick={(e) => rowClick(e, row)}
           ondragstart={() => (dragFrom = rowKey(row))}
           ondragover={(e) => reorderable && e.preventDefault()}
           ondrop={(e) => {
@@ -152,41 +170,69 @@
 {/if}
 
 <style>
+  /* A table on a card: muted header, hairlines between rows, actions right. */
   .wrap {
+    /* also the frame of the hidden column label, so it cannot widen the page */
+    position: relative;
     overflow-x: auto;
+    border-radius: var(--radius-l);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-1);
   }
   table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 0.92rem;
+    font-size: var(--font-size-m);
   }
   th,
   td {
     text-align: left;
-    padding: 0.45rem 0.6rem;
-    border-bottom: 1px solid var(--color-border);
-    vertical-align: top;
+    padding: var(--space-2) var(--space-3);
+    vertical-align: middle;
+  }
+  td {
+    border-top: 1px solid var(--color-border-subtle);
+  }
+  tbody tr:hover {
+    background: color-mix(in srgb, var(--color-text) 2.5%, transparent);
   }
   th {
-    font-weight: 600;
+    font-size: var(--font-size-xs);
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
     white-space: nowrap;
+    padding-block: var(--space-3) var(--space-2);
   }
   .head {
-    color: var(--color-text);
+    color: inherit;
     text-decoration: none;
     padding: 0;
-    font-weight: 600;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
   }
   .acts {
     white-space: nowrap;
     text-align: right;
   }
+  .acts :global(button) {
+    padding: var(--space-1) var(--space-3);
+    font-size: var(--font-size-s);
+  }
   .draggable {
     cursor: grab;
   }
+  .linked {
+    cursor: pointer;
+  }
+  .linked:hover td {
+    background: color-mix(in srgb, var(--color-text) 4%, transparent);
+  }
   .search {
     max-width: 20rem;
-    margin-bottom: 0.6rem;
+    margin-bottom: var(--space-4); /* as a filter bar (.filters) */
   }
   .sr {
     position: absolute;

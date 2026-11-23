@@ -3,7 +3,9 @@
   import { page } from '$app/state';
   import { request } from '$lib/api';
   import { label } from '$lib/admin/format';
-  import { listAreas, listDevices, listRoles, listUsers, type AdminArea, type AdminDevice, type AdminUser, type EffectiveEntry, type Role } from '$lib/admin/types';
+  import { listAreasWithFloors, listDevices, listRoles, listUsers, type AdminArea, type AdminDevice, type AdminUser, type EffectiveEntry, type Role } from '$lib/admin/types';
+  import type { Floor } from '$lib/floors';
+  import SubjectGrants from '$lib/components/admin/SubjectGrants.svelte';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import DataTable from '$lib/components/admin/DataTable.svelte';
@@ -14,24 +16,29 @@
   let entries = $state<EffectiveEntry[]>([]);
   let devices = $state<AdminDevice[]>([]);
   let areas = $state<AdminArea[]>([]);
+  let floors = $state<Floor[]>([]);
   let users = $state<AdminUser[]>([]);
   let roles = $state<Role[]>([]);
   let loaded = $state(false);
   let error = $state('');
 
+  async function loadEffective() {
+    const eff = await request<{ is_admin: boolean; capabilities: EffectiveEntry[] }>('GET', `/admin/users/${encodeURIComponent(id)}/effective`);
+    entries = eff.capabilities;
+    isAdmin = eff.is_admin;
+  }
+  async function reloadEffective() {
+    try {
+      await loadEffective();
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
   onMount(async () => {
     try {
-      const [eff, d, a, u, r] = await Promise.all([
-        request<{ is_admin: boolean; capabilities: EffectiveEntry[] }>('GET', `/admin/users/${encodeURIComponent(id)}/effective`),
-        listDevices(),
-        listAreas(),
-        listUsers(),
-        listRoles()
-      ]);
-      entries = eff.capabilities;
-      isAdmin = eff.is_admin;
+      const [, d, a, u, r] = await Promise.all([loadEffective(), listDevices(), listAreasWithFloors(), listUsers(), listRoles()]);
       devices = d;
-      areas = a;
+      ({ areas, floors } = a);
       users = u;
       roles = r;
       user = u.find((x) => x.id === id) ?? null;
@@ -71,12 +78,22 @@
 
 <svelte:head><title>{t('admin.effective.title')}</title></svelte:head>
 
-<p><a href="/admin/users">← {t('admin.users.title')}</a></p>
 <h1 class="page-title">{t('admin.effective.title')}{user ? `: ${user.display_name}` : ''}</h1>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if isAdmin}<p class="meta">{t('admin.effective.admin_note')}</p>{/if}
+{#if loaded && user}
+  <SubjectGrants subject={{ kind: 'user', id }} name={user.display_name} {users} {roles} {areas} {floors} {devices} onchanged={reloadEffective} />
+  <h2 class="title">{t('admin.effective.all')}</h2>
+{/if}
 {#if loaded}
   <DataTable {columns} rows={entries} rowKey={(e) => e.capability_id} defaultSort={{ key: 'device', dir: 'asc' }} caption={t('admin.effective.title')} searchable />
 {:else}
   <p class="meta">{t('common.loading')}</p>
 {/if}
+
+<style>
+  .title {
+    font-size: var(--font-size-l);
+    margin: var(--space-5) 0 var(--space-3);
+  }
+</style>

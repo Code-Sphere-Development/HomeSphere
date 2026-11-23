@@ -24,6 +24,17 @@ import (
 // ManifestFile is the name of the manifest in a plugin directory.
 const ManifestFile = "plugin.yaml"
 
+// Origin is where a plugin comes from, decided by the directory its
+// manifest was found in (never by the manifest itself).
+type Origin string
+
+// Plugin origins (HostConfig.BundledDirs, ManualDirs, MarketDir).
+const (
+	OriginBundled Origin = "bundled" // shipped with the core (first --plugin-dir)
+	OriginManual  Origin = "manual"  // placed by hand (further --plugin-dir values)
+	OriginMarket  Origin = "market"  // installed from the marketplace
+)
+
 // ProtocolVersion is the plugin protocol version the core speaks.
 const ProtocolVersion = 1
 
@@ -83,11 +94,24 @@ type Widget struct {
 	dashboards.WidgetDecl `yaml:",inline"`
 }
 
+// AddDevice is the plugin's entry in the central "Gerät hinzufügen" dialog:
+// one of its own pages that shows how a device of the plugin is added
+// (pairing, connecting a bridge, …). OnlyEnabled hides the entry while the
+// plugin is disabled (a developer tool), instead of offering to enable it.
+type AddDevice struct {
+	Page        string        `yaml:"page"`
+	Title       LocalizedText `yaml:"title"`
+	Description LocalizedText `yaml:"description"`
+	Icon        string        `yaml:"icon"`
+	OnlyEnabled bool          `yaml:"only_enabled"`
+}
+
 // UI lists what a plugin contributes to the user interface.
 type UI struct {
-	Pages   []Page   `yaml:"pages"`
-	Actions []Action `yaml:"actions"`
-	Widgets []Widget `yaml:"widgets"`
+	Pages     []Page     `yaml:"pages"`
+	Actions   []Action   `yaml:"actions"`
+	Widgets   []Widget   `yaml:"widgets"`
+	AddDevice *AddDevice `yaml:"add_device"`
 }
 
 // Manifest is a parsed and validated plugin.yaml. Paths are relative to Dir.
@@ -231,6 +255,9 @@ func (m *Manifest) validate() error {
 	if err := m.validateWidgets(); err != nil {
 		return err
 	}
+	if err := m.validateAddDevice(); err != nil {
+		return err
+	}
 	seen = map[string]bool{}
 	for i, a := range m.UI.Actions {
 		if !itemIDPattern.MatchString(a.ID) || seen[a.ID] {
@@ -242,6 +269,22 @@ func (m *Manifest) validate() error {
 		}
 	}
 	return nil
+}
+
+// validateAddDevice requires ui.add_device (if given) to name one of the
+// plugin's pages and to have a German and an English title and description.
+func (m *Manifest) validateAddDevice() error {
+	a := m.UI.AddDevice
+	if a == nil {
+		return nil
+	}
+	if !slices.ContainsFunc(m.UI.Pages, func(p Page) bool { return p.ID == a.Page }) {
+		return fmt.Errorf("ui.add_device: page %q is not one of ui.pages", a.Page)
+	}
+	if err := checkText("ui.add_device.title", a.Title); err != nil {
+		return err
+	}
+	return checkText("ui.add_device.description", a.Description)
 }
 
 // WidgetType is the dashboard widget type of a plugin widget.
@@ -317,25 +360,41 @@ func topicsOverlap(a, b string) bool {
 	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
-// topicConflicts finds the manifests whose mqtt_topics overlap another
-// manifest's: the broker isolates plugins by these prefixes, so two
-// plugins sharing one could read and write each other's messages. All
-// plugins of an overlap are affected (which one is legitimate cannot be
-// told). Returns an error per affected plugin ID.
-func topicConflicts(mans []Manifest) map[string]error {
+// originRank orders the origins by precedence on a topic overlap: bundled
+// before manual before market (lower wins).
+func originRank(o Origin) int {
+	switch o {
+	case OriginBundled:
+		return 0
+	case OriginManual:
+		return 1
+	}
+	return 2
+}
+
+// topicConflicts finds the plugins whose mqtt_topics overlap another
+// plugin's: the broker isolates plugins by these prefixes, so two plugins
+// sharing one could read and write each other's messages. Of an overlap
+// between origins only the plugin of the lower origin is affected (bundled
+// before manual before market): a market plugin must not take a bundled
+// plugin's topics away, whether or not it is enabled. Within one origin
+// both are (which one is legitimate cannot be told). Returns an error per
+// affected plugin ID.
+func topicConflicts(ps []Discovered) map[string]error {
 	out := map[string]error{}
-	for i, a := range mans {
-		for _, b := range mans[i+1:] {
-			for _, ta := range a.MQTTTopics {
-				for _, tb := range b.MQTTTopics {
+	for i, a := range ps {
+		for _, b := range ps[i+1:] {
+			for _, ta := range a.Manifest.MQTTTopics {
+				for _, tb := range b.Manifest.MQTTTopics {
 					if !topicsOverlap(ta, tb) {
 						continue
 					}
-					if out[a.ID] == nil {
-						out[a.ID] = fmt.Errorf("mqtt_topics %q overlaps %q of plugin %q", ta, tb, b.ID)
+					ra, rb := originRank(a.Origin), originRank(b.Origin)
+					if out[a.Manifest.ID] == nil && ra >= rb {
+						out[a.Manifest.ID] = fmt.Errorf("mqtt_topics %q overlaps %q of plugin %q", ta, tb, b.Manifest.ID)
 					}
-					if out[b.ID] == nil {
-						out[b.ID] = fmt.Errorf("mqtt_topics %q overlaps %q of plugin %q", tb, ta, a.ID)
+					if out[b.Manifest.ID] == nil && rb >= ra {
+						out[b.Manifest.ID] = fmt.Errorf("mqtt_topics %q overlaps %q of plugin %q", tb, ta, a.Manifest.ID)
 					}
 				}
 			}

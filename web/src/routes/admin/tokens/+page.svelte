@@ -4,12 +4,14 @@
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { fromLocalInput, label } from '$lib/admin/format';
-  import { listAreas, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser } from '$lib/admin/types';
+  import { listAreasWithFloors, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser } from '$lib/admin/types';
   import { formatDate, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import AreaOptions from '$lib/components/AreaOptions.svelte';
+  import type { Floor } from '$lib/floors';
   import OneTimeSecret from '$lib/components/admin/OneTimeSecret.svelte';
 
   interface Target {
@@ -30,6 +32,7 @@
   let tokens = $state<TokenRow[]>([]);
   let users = $state<AdminUser[]>([]);
   let areas = $state<AdminArea[]>([]);
+  let floors = $state<Floor[]>([]);
   let devices = $state<AdminDevice[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
@@ -41,10 +44,10 @@
 
   async function load() {
     try {
-      const [tk, u, a, d] = await Promise.all([request<{ tokens: TokenRow[] }>('GET', '/admin/tokens'), listUsers(), listAreas(), listDevices()]);
+      const [tk, u, a, d] = await Promise.all([request<{ tokens: TokenRow[] }>('GET', '/admin/tokens'), listUsers(), listAreasWithFloors(), listDevices()]);
       tokens = tk.tokens;
       users = u;
-      areas = a;
+      ({ areas, floors } = a);
       devices = d;
       loadError = '';
     } catch (e) {
@@ -116,12 +119,14 @@
 
 <svelte:head><title>{t('admin.tokens.title')}</title></svelte:head>
 
-<h1 class="page-title">{t('admin.tokens.title')}</h1>
+<div class="page-head">
+  <h1 class="page-title">{t('admin.tokens.title')}</h1>
+  <div class="actions">
+    <button type="button" onclick={() => ((act.error = ''), (form = { name: '', user_id: '', read_only: true, metrics: false, targets: [], add: '', expires: '' }))}>{t('admin.tokens.create')}</button>
+  </div>
+</div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
-<div class="actions">
-  <button type="button" onclick={() => ((act.error = ''), (form = { name: '', user_id: '', read_only: true, metrics: false, targets: [], add: '', expires: '' }))}>{t('admin.tokens.create')}</button>
-</div>
 
 {#if loaded}
   <DataTable {columns} rows={tokens} rowKey={(x) => x.id} defaultSort={{ key: 'created', dir: 'desc' }} caption={t('admin.tokens.title')}>
@@ -159,7 +164,7 @@
         <div class="row">
           <select bind:value={form.add} aria-label={t('admin.tokens.add_target')}>
             <option value=""></option>
-            {#each areas as a (a.id)}<option value={`area:${a.id}`}>{t('admin.grants.targets.area')}: {a.name}</option>{/each}
+            <AreaOptions {areas} {floors} prefix="area:" label={t('admin.grants.targets.area') + ': '} />
             {#each devices.filter((d) => !d.is_group) as d (d.id)}<option value={`device:${d.id}`}>{t('admin.grants.targets.device')}: {d.name}</option>{/each}
             {#each caps as c (c.id)}<option value={`capability:${c.id}`}>{t('admin.grants.targets.capability')}: {c.text}</option>{/each}
           </select>

@@ -1,5 +1,6 @@
 // Command smarthome-supervisor owns docker.sock and offers a small local API
-// to install and manage catalog apps. It listens on a Unix socket only.
+// to install and manage catalog apps and market apps from indexes it verified
+// itself. It listens on a Unix socket only.
 package main
 
 import (
@@ -10,10 +11,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"syscall"
 	"time"
 
+	"smarthome/internal/marketindex"
 	"smarthome/internal/supervisor"
 )
 
@@ -48,7 +52,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// The trust root: the built-in official key plus the operator's keys
+	// from the environment, never anything from the socket.
+	trust, err := supervisor.LoadTrustRoot(marketindex.OfficialKey, os.Getenv(supervisor.MarketKeysEnv))
+	if err != nil {
+		return err
+	}
+	market, err := supervisor.OpenMarket(filepath.Join(filepath.Dir(*socket), "market"), trust, catalog)
+	if err != nil {
+		return err
+	}
 	m := supervisor.NewManager(supervisor.NewDocker(*dockerSock), catalog)
+	m.SetMarket(market)
 	reconcileAll(m, catalog)
 	ln, err := supervisor.ListenSocket(*socket, gid)
 	if err != nil {
@@ -81,13 +96,30 @@ func run() error {
 	return err
 }
 
-// reconcileAll repairs the leftovers of an update that was cut short.
+// reconcileAll repairs the leftovers of an update that was cut short: of
+// every catalog entry and of every other installed (market) app.
 func reconcileAll(m *supervisor.Manager, catalog []supervisor.CatalogEntry) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	ids := map[string]bool{}
 	for _, e := range catalog {
-		if err := m.Reconcile(ctx, e.ID); err != nil {
-			slog.Warn("startup reconcile failed", "catalog_id", e.ID, "err", err)
+		ids[e.ID] = true
+	}
+	if installed, err := m.Installed(ctx); err != nil {
+		slog.Warn("startup reconcile: listing the installed apps failed", "err", err)
+	} else {
+		for _, in := range installed {
+			ids[in.CatalogID] = true
+		}
+	}
+	sorted := make([]string, 0, len(ids))
+	for id := range ids {
+		sorted = append(sorted, id)
+	}
+	sort.Strings(sorted)
+	for _, id := range sorted {
+		if err := m.Reconcile(ctx, id); err != nil {
+			slog.Warn("startup reconcile failed", "catalog_id", id, "err", err)
 		}
 	}
 }

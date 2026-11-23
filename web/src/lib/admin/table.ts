@@ -17,3 +17,10 @@ export interface Sort {
   key: string;
   dir: 'asc' | 'desc';
 }
+
+/** An active filter of a FilterBar, shown as a removable chip. */
+export interface FilterChip {
+  key: string;
+  label: string;
+  remove: () => void;
+}

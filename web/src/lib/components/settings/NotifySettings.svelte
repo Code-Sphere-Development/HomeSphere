@@ -54,7 +54,7 @@
 
 <form onsubmit={save}>
   <p class="meta">{t('settings.notify_intro')}</p>
-  <div class="row">
+  <div class="field-grid">
     <label class="field">
       <span>{t('settings.quiet_from')}</span>
       <input type="time" bind:value={from} />

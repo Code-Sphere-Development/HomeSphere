@@ -70,6 +70,19 @@
       <fieldset class="card group">
         <legend>{t(`admin.settings.groups.${g}`)}</legend>
         {#each defs.filter((d) => d.group === g && d.key in texts) as d (d.key)}
+          {#if d.kind === 'bool'}
+            <label class="field check">
+              <span class="row">
+                <input
+                  type="checkbox"
+                  checked={texts[d.key] === 'true'}
+                  onchange={(e) => (texts[d.key] = e.currentTarget.checked ? 'true' : 'false')}
+                />
+                {t(`admin.settings.keys.${d.key}`)}
+              </span>
+              <span class="meta">{t(`admin.settings.key_hints.${d.key}`)}</span>
+            </label>
+          {:else}
           <label class="field">
             <span>{t(`admin.settings.keys.${d.key}`)}</span>
             {#if d.kind === 'lines' || d.kind === 'json'}
@@ -82,6 +95,7 @@
             <span class="meta">{t(`admin.settings.hints.${d.kind}`)}</span>
             {#if fieldErrors[d.key]}<span class="error" role="alert">{fieldErrors[d.key]}</span>{/if}
           </label>
+          {/if}
         {/each}
       </fieldset>
     {/each}

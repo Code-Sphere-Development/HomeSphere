@@ -66,8 +66,11 @@ func seed(t *testing.T, db *store.DB, box *secrets.Box) {
 		('backup_schedule', '"04:15"'), ('unregistered_leftover', '1')`)
 	exec(`INSERT INTO roles (id, name, require_2fa, created_at) VALUES (?, 'Gäste', 0, 'x'), (?, 'Familie', 1, 'x')`,
 		roleGuests, roleFamily)
-	exec(`INSERT INTO areas (id, name, position, created_at) VALUES (?, 'Wohnzimmer', 1, 'x'), (?, 'Küche', 0, 'x')`,
+	exec(`INSERT INTO floors (id, name, level, icon, created_at) VALUES ('01FLOORGROUND000000000000A', 'Erdgeschoss', 0, '', 'x')`)
+	// Küche: "no floor" is the administrator's decision; Keller was deleted.
+	exec(`INSERT INTO areas (id, name, position, floor_id, floor_manual, created_at) VALUES (?, 'Wohnzimmer', 1, '01FLOORGROUND000000000000A', 0, 'x'), (?, 'Küche', 0, NULL, 1, 'x')`,
 		areaLiving, areaKitch)
+	exec(`INSERT INTO deleted_floor_names (name, deleted_at) VALUES ('Keller', 'x')`)
 	exec(`INSERT INTO devices (id, name, area_id, manufacturer, model, category, area_from_import, created_at)
 		VALUES (?, 'Haustür', ?, 'Nuki', 'Smart Lock 4', 'lock', 0, 'x'), (?, 'Stehlampe', ?, 'IKEA', 'TRADFRI', 'light', 1, 'x')`,
 		devLock, areaLiving, devLamp, areaKitch)
@@ -702,6 +705,13 @@ func TestImportRejectsUnknownReferences(t *testing.T) {
 			users[1].DisplayName = "changed"
 			b["users.yaml"] = mustYAML(t, users)
 		},
+		"area on unknown floor": func(b Bundle) {
+			var areas []Area
+			_ = yaml.Unmarshal(b["areas.yaml"], &areas)
+			missing := "01FLOORMISSING"
+			areas[0].FloorID = &missing
+			b["areas.yaml"] = mustYAML(t, areas)
+		},
 		"device in unknown area": func(b Bundle) {
 			var devs []Device
 			_ = yaml.Unmarshal(b["devices.yaml"], &devs)
@@ -941,5 +951,55 @@ func TestImportRaisesLayoutRevisions(t *testing.T) {
 		if _, err := svc.SetLayout(ctx, dashHome, ff, stale, l, nil); !errors.Is(err, dashboards.ErrLayoutConflict) {
 			t.Errorf("%s with stale revision %d: %v", ff, stale, err)
 		}
+	}
+}
+
+// TestFloorDecisionsRoundTrip: floor_manual and the deleted floor names
+// survive export and import; an export of an older version (without
+// either) still imports, a floor in it counting as decided.
+func TestFloorDecisionsRoundTrip(t *testing.T) {
+	f, _ := seededFixture(t)
+	b := export(t, f)
+	g, _ := importInto(t, b, ImportOptions{})
+	var manual []string
+	rows, err := g.db.Query(`SELECT name FROM areas WHERE floor_manual = 1 ORDER BY name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		manual = append(manual, n)
+	}
+	rows.Close()
+	if fmt.Sprint(manual) != "[Küche]" {
+		t.Fatalf("floor_manual after import: %v", manual)
+	}
+	var deleted string
+	if err := g.db.QueryRow(`SELECT group_concat(name) FROM deleted_floor_names`).Scan(&deleted); err != nil || deleted != "Keller" {
+		t.Fatalf("deleted floor names: %q %v", deleted, err)
+	}
+
+	old := Bundle{"floors.yaml": b["floors.yaml"], "areas.yaml": []byte(`- id: ` + areaLiving + `
+  name: Wohnzimmer
+  position: 1
+  floor_id: 01FLOORGROUND000000000000A
+- id: ` + areaKitch + `
+  name: Küche
+  position: 0
+  floor_id: null
+`)}
+	h, _ := importInto(t, old, ImportOptions{})
+	var living, kitchen int
+	if err := h.db.QueryRow(`SELECT floor_manual FROM areas WHERE id = ?`, areaLiving).Scan(&living); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.db.QueryRow(`SELECT floor_manual FROM areas WHERE id = ?`, areaKitch).Scan(&kitchen); err != nil {
+		t.Fatal(err)
+	}
+	if living != 1 || kitchen != 0 {
+		t.Fatalf("old export: floor_manual %d %d", living, kitchen)
 	}
 }

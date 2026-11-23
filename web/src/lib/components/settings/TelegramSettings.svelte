@@ -144,9 +144,6 @@
 </section>
 
 <style>
-  .telegram {
-    margin-block-start: var(--space-4);
-  }
   .head {
     display: flex;
     flex-wrap: wrap;

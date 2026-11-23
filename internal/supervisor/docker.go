@@ -210,8 +210,13 @@ func (d *Docker) Version(ctx context.Context) (DockerVersion, error) {
 	return v, err
 }
 
-// splitImageRef splits repo[:tag] for /images/create.
+// splitImageRef splits repo[:tag] or repo[:tag]@digest for /images/create;
+// a digest takes the place of the tag.
 func splitImageRef(image string) (repo, tag string) {
+	if name, digest, ok := strings.Cut(image, "@"); ok {
+		repo, _ = splitImage(name)
+		return repo, digest
+	}
 	repo, tag = splitImage(image)
 	if tag == "" {
 		tag = "latest"
@@ -228,10 +233,10 @@ func escapeImagePath(image string) string {
 	return strings.Join(parts, "/")
 }
 
-// Pull pulls repo:tag and consumes the progress stream. Any stream object
-// with a non-empty error or errorDetail fails the pull.
+// Pull pulls repo:tag (or repo@digest) and consumes the progress stream.
+// Any stream object with a non-empty error or errorDetail fails the pull.
 func (d *Docker) Pull(ctx context.Context, image string) error {
-	if err := validateImage(image); err != nil {
+	if err := validateAnyImage(image); err != nil {
 		return fmt.Errorf("docker: %w", err)
 	}
 	repo, tag := splitImageRef(image)
@@ -267,15 +272,15 @@ func (d *Docker) Pull(ctx context.Context, image string) error {
 	}
 }
 
-// ImageID returns the local image ID of image (repo:tag).
+// ImageID returns the local image ID of image (repo:tag or repo@digest).
 func (d *Docker) ImageID(ctx context.Context, image string) (string, error) {
-	if err := validateImage(image); err != nil {
+	if err := validateAnyImage(image); err != nil {
 		return "", fmt.Errorf("docker: %w", err)
 	}
 	var out struct {
 		ID string `json:"Id"`
 	}
-	if err := d.call(ctx, http.MethodGet, "/images/"+escapeImagePath(image)+"/json", nil, nil, &out); err != nil {
+	if err := d.call(ctx, http.MethodGet, "/images/"+escapeImagePath(pullRef(image))+"/json", nil, nil, &out); err != nil {
 		return "", err
 	}
 	return out.ID, nil
@@ -303,6 +308,23 @@ func (d *Docker) CreateVolume(ctx context.Context, name string, labels map[strin
 			Name   string
 			Labels map[string]string
 		}{name, l}, nil)
+}
+
+// VolumeLabels returns the labels of a supervisor-named volume; ok is false
+// when it does not exist.
+func (d *Docker) VolumeLabels(ctx context.Context, name string) (labels map[string]string, ok bool, err error) {
+	if err := checkVolumeName(name); err != nil {
+		return nil, false, err
+	}
+	var v struct{ Labels map[string]string }
+	err = d.call(ctx, http.MethodGet, "/volumes/"+url.PathEscape(name), nil, nil, &v)
+	if errors.Is(err, ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return v.Labels, true, nil
 }
 
 // RemoveVolume removes a named volume. Only supervisor-named volumes that
@@ -512,7 +534,7 @@ type createMount struct {
 }
 
 func buildCreateBody(spec ContainerSpec) (createBody, error) {
-	if err := validateImage(spec.Image); err != nil {
+	if err := validateAnyImage(spec.Image); err != nil {
 		return createBody{}, fmt.Errorf("docker: %w", err)
 	}
 	if spec.WebPort < 1 || spec.WebPort > 65535 || spec.HostPort < 1 || spec.HostPort > 65535 {
@@ -534,7 +556,7 @@ func buildCreateBody(spec ContainerSpec) (createBody, error) {
 
 	key := strconv.Itoa(spec.WebPort) + "/tcp"
 	b := createBody{
-		Image:        spec.Image,
+		Image:        pullRef(spec.Image),
 		Labels:       labels,
 		Env:          spec.Env,
 		ExposedPorts: map[string]struct{}{key: {}},

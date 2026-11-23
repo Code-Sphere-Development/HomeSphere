@@ -1521,8 +1521,12 @@ type Device struct {
 	SuggestedArea string                 `protobuf:"bytes,5,opt,name=suggested_area,json=suggestedArea,proto3" json:"suggested_area,omitempty"`
 	Identifiers   []*Identifier          `protobuf:"bytes,6,rep,name=identifiers,proto3" json:"identifiers,omitempty"`
 	Capabilities  []*Capability          `protobuf:"bytes,7,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The floor of the suggested area (name, level: basement -1, ground 0,
+	// first 1 ...); empty without one.
+	SuggestedFloor      string `protobuf:"bytes,8,opt,name=suggested_floor,json=suggestedFloor,proto3" json:"suggested_floor,omitempty"`
+	SuggestedFloorLevel int32  `protobuf:"varint,9,opt,name=suggested_floor_level,json=suggestedFloorLevel,proto3" json:"suggested_floor_level,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Device) Reset() {
@@ -1602,6 +1606,20 @@ func (x *Device) GetCapabilities() []*Capability {
 		return x.Capabilities
 	}
 	return nil
+}
+
+func (x *Device) GetSuggestedFloor() string {
+	if x != nil {
+		return x.SuggestedFloor
+	}
+	return ""
+}
+
+func (x *Device) GetSuggestedFloorLevel() int32 {
+	if x != nil {
+		return x.SuggestedFloorLevel
+	}
+	return 0
 }
 
 // Identifier is one identifying property of a device (kind: mac, ieee,
@@ -1859,7 +1877,7 @@ const file_plugin_v1_plugin_proto_rawDesc = "" +
 	"\vconfig_json\x18\x01 \x01(\tR\n" +
 	"configJson\"\n" +
 	"\n" +
-	"\bShutdown\"\xa6\x02\n" +
+	"\bShutdown\"\x83\x03\n" +
 	"\x06Device\x12\x1f\n" +
 	"\vexternal_id\x18\x01 \x01(\tR\n" +
 	"externalId\x12\x12\n" +
@@ -1868,7 +1886,9 @@ const file_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x05model\x18\x04 \x01(\tR\x05model\x12%\n" +
 	"\x0esuggested_area\x18\x05 \x01(\tR\rsuggestedArea\x12A\n" +
 	"\videntifiers\x18\x06 \x03(\v2\x1f.smarthome.plugin.v1.IdentifierR\videntifiers\x12C\n" +
-	"\fcapabilities\x18\a \x03(\v2\x1f.smarthome.plugin.v1.CapabilityR\fcapabilities\"6\n" +
+	"\fcapabilities\x18\a \x03(\v2\x1f.smarthome.plugin.v1.CapabilityR\fcapabilities\x12'\n" +
+	"\x0fsuggested_floor\x18\b \x01(\tR\x0esuggestedFloor\x122\n" +
+	"\x15suggested_floor_level\x18\t \x01(\x05R\x13suggestedFloorLevel\"6\n" +
 	"\n" +
 	"Identifier\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +

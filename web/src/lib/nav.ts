@@ -1,8 +1,8 @@
 import { request } from './api';
-import { appIcons, iconPath } from './icons';
+import { appIcons, iconPath, namedIcon } from './icons';
 import type { AppItem, AppStatus } from './apps';
 import { t } from './i18n';
-import { localized, type PluginUI } from './plugins';
+import { isAdminPath } from './admin-nav';
 
 /** navItemView of internal/api/dashboard_handlers.go. */
 export interface NavItem {
@@ -35,20 +35,27 @@ export interface NavEntry {
   icon: string;
   /** Apps only: the health dot. */
   status?: AppStatus;
+  /** Verwaltung only: available marketplace updates (0 or absent: none). */
+  updates?: number;
 }
 
+/**
+ * The main navigation is for the dashboards (and the apps the user may
+ * open). Everything that sets the home up — the device list, the
+ * administration, the plugin pages — is under "Verwaltung" (admin-nav.ts);
+ * the user's own settings under "Einstellungen".
+ */
 export interface NavModel {
-  /** Visible dashboards in navigation order, then the device list. */
+  /** Visible dashboards in navigation order. */
   main: NavEntry[];
-  /** Plugin pages, under their plugin (only what the user may use). */
-  plugins: { id: string; name: string; entries: NavEntry[] }[];
   /** Apps in API order, after the dashboards; empty = no section. */
   apps: NavEntry[];
   /** Administration (admins only) and settings. */
   tail: NavEntry[];
 }
 
-export function buildNav(nav: Navigation | null, plugins: PluginUI[], isAdmin: boolean, lang: string, apps: AppItem[] = []): NavModel {
+/** updates: available marketplace updates, counted on Verwaltung. */
+export function buildNav(nav: Navigation | null, isAdmin: boolean, apps: AppItem[] = [], updates = 0): NavModel {
   const main: NavEntry[] = (nav?.items ?? [])
     .filter((it) => it.visible)
     .map((it) => ({
@@ -56,28 +63,16 @@ export function buildNav(nav: Navigation | null, plugins: PluginUI[], isAdmin: b
       label: it.title,
       icon: iconPath(it.nav_icon || it.icon, null) // nav icon, else the dashboard icon
     }));
-  main.push({ href: '/devices', label: t('nav.devices'), icon: appIcons.devices });
-  const pluginGroups = plugins
-    .filter((p) => p.pages.length > 0)
-    .map((p) => ({
-      id: p.plugin_id,
-      name: localized(p.name, lang) || p.plugin_id,
-      entries: p.pages.map((pg) => ({
-        href: `/p/${encodeURIComponent(p.plugin_id)}/${encodeURIComponent(pg.id)}`,
-        label: localized(pg.title, lang) || pg.id,
-        icon: pg.icon ? iconPath(pg.icon, null) : appIcons.plugin
-      }))
-    }));
   const tail: NavEntry[] = [];
-  if (isAdmin) tail.push({ href: '/admin', label: t('nav.admin'), icon: appIcons.admin });
+  if (isAdmin) tail.push({ href: '/admin', label: t('nav.admin'), icon: appIcons.admin, ...(updates > 0 ? { updates } : {}) });
   tail.push({ href: '/settings', label: t('nav.settings'), icon: appIcons.settings });
   const appEntries: NavEntry[] = apps.map((a) => ({
     href: `/apps/${encodeURIComponent(a.slug)}`,
     label: a.name,
-    icon: a.icon ? iconPath(a.icon, null) : appIcons.app,
+    icon: namedIcon(a.icon) ?? appIcons.app,
     status: a.status
   }));
-  return { main, plugins: pluginGroups, apps: appEntries, tail };
+  return { main, apps: appEntries, tail };
 }
 
 /**
@@ -85,7 +80,7 @@ export function buildNav(nav: Navigation | null, plugins: PluginUI[], isAdmin: b
  * push dashboards or settings out of the bar; they land under "Mehr".
  */
 export function flatEntries(m: NavModel): NavEntry[] {
-  return [...m.main, ...m.plugins.flatMap((p) => p.entries), ...m.tail, ...m.apps];
+  return [...m.main, ...m.tail, ...m.apps];
 }
 
 /**
@@ -107,6 +102,11 @@ export function startPath(nav: Navigation | null): string {
 /** Whether href is the current page (or a page below it). */
 export function isActive(href: string, path: string): boolean {
   return path === href || path.startsWith(href + '/');
+}
+
+/** Whether a navigation entry is current: "Verwaltung" covers its whole hub (device list and plugin pages, too). */
+export function entryActive(e: NavEntry, path: string): boolean {
+  return e.href === '/admin' ? isAdminPath(path) : isActive(e.href, path);
 }
 
 /** list with the element at from moved to index to (a new array). */

@@ -104,7 +104,7 @@ func TestHostWidgetCatalogIsLive(t *testing.T) {
       sizes: {min: {w: 1, h: 1}, max: {w: 2, h: 2}}
       binding: none
 `})
-	if err := os.WriteFile(filepath.Join(e.host.cfg.PluginDirs[0], "wid", "scene.js"), []byte("//"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(e.host.cfg.BundledDirs[0], "wid", "scene.js"), []byte("//"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cat := e.host.WidgetCatalog()

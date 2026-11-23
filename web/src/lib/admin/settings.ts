@@ -2,7 +2,7 @@ import { ApiError } from '$lib/api';
 import { t } from '$lib/i18n';
 import { isGoDuration } from './duration';
 
-export type SettingKind = 'duration' | 'int' | 'lines' | 'text' | 'locale' | 'json' | 'number' | 'timezone' | 'url';
+export type SettingKind = 'duration' | 'int' | 'lines' | 'text' | 'locale' | 'json' | 'number' | 'timezone' | 'url' | 'bool';
 
 export interface SettingDef {
   key: string;
@@ -16,6 +16,7 @@ export const SETTINGS: SettingDef[] = [
   { key: 'allowed_origins', kind: 'lines', group: 'access' },
   { key: 'login_rate_per_minute', kind: 'int', group: 'access' },
   { key: 'notify.push_contact', kind: 'text', group: 'access' },
+  { key: 'security.require_admin_2fa', kind: 'bool', group: 'security' },
   { key: 'session_lifetime', kind: 'duration', group: 'security' },
   { key: 'password_min_length', kind: 'int', group: 'security' },
   { key: 'lockout_threshold', kind: 'int', group: 'security' },
@@ -59,6 +60,8 @@ export function fromText(def: SettingDef, text: string): { ok: true; value: unkn
       const n = Number(s);
       return s !== '' && Number.isFinite(n) ? { ok: true, value: n } : { ok: false, error: t('admin.settings.err_number') };
     }
+    case 'bool':
+      return { ok: true, value: text === 'true' };
     case 'lines':
       return { ok: true, value: text.split('\n').map((l) => l.trim()).filter(Boolean) };
     case 'json':

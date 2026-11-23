@@ -75,7 +75,8 @@ func TestAssetPathTraversalRejected(t *testing.T) {
 
 func TestAssetOnlyFromUIDir(t *testing.T) {
 	h, _ := assetHost(t, map[string]string{"secret.js": "x", "i18n/de.css": "x", "ui/notes.txt": "x", "ui/run.sh": "x"})
-	for _, p := range []string{"plugin.yaml", "schema.json", "plugin-simulator", "secret.js", "i18n/de.json", "i18n/de.css"} {
+	// (The translation files themselves are served: TestAssetTranslationFiles.)
+	for _, p := range []string{"plugin.yaml", "schema.json", "plugin-simulator", "secret.js", "i18n/de.css"} {
 		if rec := serve(h, "simulator", p); rec.Code != 404 {
 			t.Errorf("%s: status %d, want 404", p, rec.Code)
 		}
@@ -167,5 +168,19 @@ func TestAssetUIDirSymlinkRejected(t *testing.T) {
 	}
 	if rec := serve(h, "simulator", "ui/o.js"); rec.Code != 404 {
 		t.Errorf("status %d, want 404", rec.Code)
+	}
+}
+
+func TestAssetTranslationFiles(t *testing.T) {
+	h, _ := assetHost(t, map[string]string{"i18n/de.json": `{"sim.title":"Simulator"}`, "i18n/fr.json": "{}", "i18n/other.json": "{}"})
+	rec := serve(h, "simulator", "i18n/de.json")
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != `{"sim.title":"Simulator"}` {
+		t.Fatalf("de.json: %d %q %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
+	}
+	// Only the languages the core offers, nothing else from the directory.
+	for _, p := range []string{"i18n/fr.json", "i18n/other.json", "plugin.yaml"} {
+		if rec := serve(h, "simulator", p); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: %d", p, rec.Code)
+		}
 	}
 }

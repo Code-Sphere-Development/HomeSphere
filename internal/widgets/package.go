@@ -57,6 +57,8 @@ var (
 	ErrTooLarge = errors.New("widgets: package too large")
 	// ErrNotFound: no installed package with this ID or file.
 	ErrNotFound = errors.New("widgets: not found")
+	// ErrNoPrevious: the package has no previous version to roll back to.
+	ErrNoPrevious = errors.New("widgets: no previous version")
 
 	idPattern      = regexp.MustCompile(`^[a-z][a-z0-9-]{1,32}$`)
 	versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$`)
@@ -285,4 +287,14 @@ func servable(name string) (contentType string, ok bool) {
 		return "application/json", true
 	}
 	return "", false
+}
+
+// CheckPackage runs the checks of Install on a zip without installing it
+// (publisher tooling) and returns the package's ID and version.
+func CheckPackage(data []byte) (id, version string, err error) {
+	_, m, err := readPackage(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return "", "", err
+	}
+	return m.ID, m.Version, nil
 }

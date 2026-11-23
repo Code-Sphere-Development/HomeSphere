@@ -1,13 +1,16 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"smarthome/internal/dashboards"
+	"smarthome/internal/devices"
 	"smarthome/internal/identity"
 )
 
@@ -64,6 +67,12 @@ func (s *server) dashboardError(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, status, le.Code, le.Message)
 	case errors.Is(err, dashboards.ErrNotFound):
 		notFound(w, r)
+	case errors.Is(err, dashboards.ErrSlotMissing):
+		writeError(w, http.StatusBadRequest, "slot_missing", err.Error())
+	case errors.Is(err, dashboards.ErrSlotUnknown):
+		writeError(w, http.StatusBadRequest, "slot_unknown", err.Error())
+	case errors.Is(err, dashboards.ErrInvalidTemplate):
+		writeError(w, http.StatusBadRequest, "invalid_template", err.Error())
 	case errors.Is(err, dashboards.ErrInvalid):
 		invalidInput(w, "invalid dashboard data")
 	case errors.Is(err, dashboards.ErrLayoutConflict):
@@ -307,29 +316,140 @@ func (s *server) putStart(w http.ResponseWriter, r *http.Request) {
 
 // Admin.
 
+// Template sources.
+const (
+	templateSourceBuiltin = "builtin"
+	templateSourceMarket  = "market"
+)
+
+// templateView is a template. Built-in ones are translated by ID in the
+// web UI; market ones bring their titles (de, en) and slots.
 type templateView struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Icon      string `json:"icon"`
-	Available bool   `json:"available"`
-	Exists    bool   `json:"exists"`
+	ID        string            `json:"id"`
+	Title     string            `json:"title"`
+	Titles    map[string]string `json:"titles,omitempty"`
+	Icon      string            `json:"icon"`
+	Available bool              `json:"available"`
+	Exists    bool              `json:"exists"`
+	Source    string            `json:"source"`
+	Slots     []dashboards.Slot `json:"slots,omitempty"`
 }
 
-// listDashboardTemplates offers every template in specification order,
-// deleted ones included.
+// listDashboardTemplates offers every built-in template in specification
+// order, deleted ones included, then the installed marketplace templates
+// by German title. A market template can be applied any number of times
+// (exists is always false).
 func (s *server) listDashboardTemplates(w http.ResponseWriter, r *http.Request) {
 	list, err := s.deps.Dashboards.Templates(r.Context())
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
+	market := s.deps.Dashboards.MarketTemplates()
 	out := struct {
 		Templates []templateView `json:"templates"`
-	}{Templates: make([]templateView, 0, len(list))}
+	}{Templates: make([]templateView, 0, len(list)+len(market))}
 	for _, t := range list {
-		out.Templates = append(out.Templates, templateView{ID: t.ID, Title: t.Title, Icon: t.Icon, Available: t.Available, Exists: t.Exists})
+		out.Templates = append(out.Templates, templateView{ID: t.ID, Title: t.Title, Icon: t.Icon, Available: t.Available,
+			Exists: t.Exists, Source: templateSourceBuiltin})
+	}
+	for _, t := range market {
+		title := t.Title["de"]
+		icon := t.Icon
+		if icon == "" {
+			icon = "mdi:view-dashboard"
+		}
+		out.Templates = append(out.Templates, templateView{ID: t.ID, Title: title, Titles: t.Title, Icon: icon, Available: true,
+			Source: templateSourceMarket, Slots: t.Slots})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// exportDashboardTemplate returns the desktop layout of a dashboard as a
+// marketplace template file to download: every capability, device and
+// area becomes a slot labelled with its current name.
+func (s *server) exportDashboardTemplate(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	d, err := s.deps.Dashboards.Get(ctx, chi.URLParam(r, "id"))
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	visible, ok := s.visibleDevices(w, r)
+	if !ok {
+		return
+	}
+	var lookupErr error
+	note := func(err error) {
+		if err != nil && !errors.Is(err, devices.ErrNotFound) && lookupErr == nil {
+			lookupErr = err
+		}
+	}
+	caps := map[string]devices.Capability{}
+	capability := func(id string) (devices.Capability, bool) {
+		if c, ok := caps[id]; ok {
+			return c, c.ID != ""
+		}
+		c, err := s.deps.Devices.GetCapability(ctx, id)
+		note(err)
+		if err != nil {
+			c = devices.Capability{}
+		}
+		caps[id] = c
+		return c, c.ID != ""
+	}
+	var areas map[string]string
+	names := func(kind, id string) string {
+		switch kind {
+		case dashboards.SlotCapability:
+			if c, ok := capability(id); ok {
+				if c.Name != "" {
+					return c.Name
+				}
+				return c.Key
+			}
+		case dashboards.SlotDevice:
+			dev, err := s.deps.Devices.GetDevice(ctx, id)
+			note(err)
+			if err == nil {
+				return dev.Name
+			}
+		case dashboards.SlotArea:
+			if areas == nil {
+				areas = map[string]string{}
+				list, err := s.deps.Devices.ListAreas(ctx)
+				note(err)
+				for _, a := range list {
+					areas[a.ID] = a.Name
+				}
+			}
+			return areas[id]
+		}
+		return ""
+	}
+	capType := func(id string) string {
+		c, _ := capability(id)
+		return string(c.Type)
+	}
+	t, err := s.deps.Dashboards.ExportTemplate(ctx, d, visible, names, capType)
+	if err == nil {
+		err = lookupErr
+	}
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	raw, err := json.MarshalIndent(t, "", "  ")
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Disposition", `attachment; filename="`+d.Slug+`.json"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(append(raw, '\n'))
 }
 
 func (s *server) adminListDashboards(w http.ResponseWriter, r *http.Request) {
@@ -359,13 +479,14 @@ func (s *server) adminListDashboards(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) adminCreateDashboard(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Title         string `json:"title"`
-		Icon          string `json:"icon"`
-		NavIcon       string `json:"nav_icon"`
-		ShowInSidebar *bool  `json:"show_in_sidebar"`
-		Position      int    `json:"position"`
-		Slug          string `json:"slug"`
-		Template      string `json:"template"`
+		Title         string            `json:"title"`
+		Icon          string            `json:"icon"`
+		NavIcon       string            `json:"nav_icon"`
+		ShowInSidebar *bool             `json:"show_in_sidebar"`
+		Position      int               `json:"position"`
+		Slug          string            `json:"slug"`
+		Template      string            `json:"template"`
+		Slots         map[string]string `json:"slots"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -374,13 +495,27 @@ func (s *server) adminCreateDashboard(w http.ResponseWriter, r *http.Request) {
 	if req.ShowInSidebar != nil {
 		show = *req.ShowInSidebar
 	}
-	d, err := s.deps.Dashboards.Create(r.Context(), dashboards.NewDashboard{Title: req.Title, Icon: req.Icon, NavIcon: req.NavIcon,
-		ShowInSidebar: show, Position: req.Position, Slug: req.Slug, Template: req.Template})
+	n := dashboards.NewDashboard{Title: req.Title, Icon: req.Icon, NavIcon: req.NavIcon,
+		ShowInSidebar: show, Position: req.Position, Slug: req.Slug, Template: req.Template}
+	var d dashboards.Dashboard
+	var err error
+	if _, builtin := dashboards.LookupTemplate(req.Template); req.Template != "" && !builtin {
+		// A marketplace template: an own dashboard with the slots filled.
+		d, err = s.deps.Dashboards.CreateFromTemplate(r.Context(), n, req.Slots, dashboards.NewRegistryRefs(s.deps.Devices))
+	} else if len(req.Slots) > 0 {
+		err = fmt.Errorf("%w: only marketplace templates have slots", dashboards.ErrSlotUnknown)
+	} else {
+		d, err = s.deps.Dashboards.Create(r.Context(), n)
+	}
 	if err != nil {
 		s.dashboardError(w, r, err)
 		return
 	}
-	s.recordAdmin(r, "dashboard.create", "dashboard", d.ID, d.Title, map[string]any{"slug": d.Slug, "template": d.Template})
+	details := map[string]any{"slug": d.Slug, "template": d.Template}
+	if d.Template == "" && req.Template != "" {
+		details["market_template"] = req.Template
+	}
+	s.recordAdmin(r, "dashboard.create", "dashboard", d.ID, d.Title, details)
 	writeJSON(w, http.StatusCreated, viewDashboard(d))
 }
 

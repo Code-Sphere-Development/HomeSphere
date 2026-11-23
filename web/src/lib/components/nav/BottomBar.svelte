@@ -1,15 +1,24 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
   import { appIcons } from '$lib/icons';
-  import { isActive, splitBottomBar, type NavEntry } from '$lib/nav';
+  import { entryActive, splitBottomBar, type NavEntry } from '$lib/nav';
   import Icon from '../Icon.svelte';
   import StatusDot from './StatusDot.svelte';
 
-  /** Phone navigation: up to five entries at the bottom, the rest under "Mehr". */
+  /**
+   * Phone navigation: four entries at the bottom, the rest under "Mehr" —
+   * five slots leave each label room for two short lines instead of an
+   * ellipsis.
+   */
   let { entries, path }: { entries: NavEntry[]; path: string } = $props();
 
-  const split = $derived(splitBottomBar(entries));
-  const moreActive = $derived(split.more.some((e) => isActive(e.href, path)));
+  const split = $derived(splitBottomBar(entries, entries.length === 5 ? 5 : 4));
+  // Break opportunities after "/" and "-" ("Wartung/Health" wraps as two lines).
+  const parts = (label: string) => label.split(/(?<=[/-])/);
+  const moreActive = $derived(split.more.some((e) => entryActive(e, path)));
+  // Updates behind "Mehr" are counted on its button.
+  const moreUpdates = $derived(split.more.reduce((n, e) => n + (e.updates ?? 0), 0));
+  const updateWords = (n: number) => (n === 1 ? t('market.update_one') : t('market.updates', { n }));
   let open = $state(false);
   let moreButton = $state<HTMLButtonElement>();
   let sheet = $state<HTMLDivElement>();
@@ -45,7 +54,14 @@
     <ul>
       {#each split.more as e (e.href)}
         <li>
-          <a href={e.href} aria-current={isActive(e.href, path) ? 'page' : undefined}><Icon path={e.icon} />{e.label}{#if e.status}<span class="status"><StatusDot status={e.status} /></span>{/if}</a>
+          <a href={e.href} aria-current={entryActive(e, path) ? 'page' : undefined}
+            ><Icon path={e.icon} />{e.label}{#if e.status}<span class="status"><StatusDot status={e.status} /></span>{/if}{#if e.updates}<span
+                class="count"
+                role="img"
+                aria-label={updateWords(e.updates)}
+                title={updateWords(e.updates)}>{e.updates}</span
+              >{/if}</a
+          >
         </li>
       {/each}
     </ul>
@@ -53,9 +69,11 @@
 {/if}
 <nav class="bar" aria-label={t('nav.label')}>
   {#each split.bar as e (e.href)}
-    <a href={e.href} aria-current={isActive(e.href, path) ? 'page' : undefined}>
-      <Icon path={e.icon} />
-      <span>{e.label}</span>
+    <a href={e.href} aria-current={entryActive(e, path) ? 'page' : undefined}>
+      <span class="icon"
+        ><Icon path={e.icon} />{#if e.updates}<span class="count" role="img" aria-label={updateWords(e.updates)} title={updateWords(e.updates)}>{e.updates}</span>{/if}</span
+      >
+      <span class="label">{#each parts(e.label) as part, i (i)}{#if i > 0}<wbr />{/if}{part}{/each}</span>
     </a>
   {/each}
   {#if split.more.length > 0}
@@ -67,8 +85,12 @@
       aria-controls="nav-more"
       onclick={() => (open = !open)}
     >
-      <Icon path={appIcons.more} />
-      <span>{t('nav.more')}</span>
+      <span class="icon"
+        ><Icon path={appIcons.more} />{#if moreUpdates > 0}<span class="count" role="img" aria-label={updateWords(moreUpdates)} title={updateWords(moreUpdates)}
+            >{moreUpdates}</span
+          >{/if}</span
+      >
+      <span class="label">{t('nav.more')}</span>
     </button>
   {/if}
 </nav>
@@ -78,11 +100,15 @@
     position: fixed;
     inset: auto 0 0 0;
     z-index: 20;
+    box-sizing: content-box;
+    height: var(--bottom-bar-height);
     display: flex;
     justify-content: space-around;
-    background: var(--color-surface);
+    background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     border-top: 1px solid var(--color-border);
-    padding: var(--space-1) var(--space-1) max(var(--space-1), env(safe-area-inset-bottom));
+    padding: 0 var(--space-1) env(safe-area-inset-bottom);
   }
   .bar a,
   .bar button {
@@ -91,13 +117,19 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: flex-start;
     gap: 2px;
-    padding: var(--space-1) 2px;
+    padding: var(--space-2) 2px var(--space-1);
     font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1.15;
     color: var(--color-text-muted);
     text-decoration: none;
     background: none;
     border-radius: var(--radius-m);
+  }
+  .bar button:hover {
+    filter: none;
   }
   /* The icon sits in a pill that fills for the current page. */
   .bar :global(svg) {
@@ -105,11 +137,20 @@
     padding: 2px var(--space-3);
     border-radius: 999px;
   }
-  .bar span {
+  .bar .icon {
+    position: relative;
+    display: flex;
+  }
+  /* At most two lines; only a single word wider than the slot is cut. */
+  .bar .label {
     max-width: 100%;
+    text-align: center;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow-wrap: normal;
   }
   .bar [aria-current='page'],
   .bar .active {
@@ -118,12 +159,12 @@
   }
   .bar [aria-current='page'] :global(svg),
   .bar .active :global(svg) {
-    background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface));
+    background: var(--color-accent-soft);
     color: var(--color-accent);
   }
   .sheet {
     position: fixed;
-    inset: auto 0 calc(3.75rem + env(safe-area-inset-bottom)) 0;
+    inset: auto 0 calc(var(--bottom-bar-height) + 1px + env(safe-area-inset-bottom)) 0;
     z-index: 21;
     background: var(--color-surface-raised);
     border-top: 1px solid var(--color-border);
@@ -151,8 +192,29 @@
     margin-left: auto;
     display: flex;
   }
+  /* The number of available updates (as in the sidebar). */
+  .count {
+    min-width: 1.25rem;
+    padding: 0 var(--space-1);
+    box-sizing: border-box;
+    border-radius: 999px;
+    background: var(--color-accent);
+    color: var(--color-accent-text);
+    font-size: var(--font-size-xs);
+    font-weight: 700;
+    line-height: 1.25rem;
+    text-align: center;
+  }
+  .bar .count {
+    position: absolute;
+    top: -0.25rem;
+    right: 0;
+  }
+  .sheet .count {
+    margin-left: auto;
+  }
   .sheet a[aria-current='page'] {
-    background: color-mix(in srgb, var(--color-accent) 13%, var(--color-surface-raised));
+    background: var(--color-accent-soft);
     font-weight: 600;
   }
 </style>

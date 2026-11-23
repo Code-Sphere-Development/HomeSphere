@@ -73,14 +73,19 @@
   <p>{t('dashboard.not_found')}</p>
   <p><a href="/devices">{t('nav.devices')}</a></p>
 {:else if layout && dashboard}
-  <div class="head">
-    {#if !kiosk}<h1 class="page-title">{dashboard.title}</h1>{/if}
-    {#if isAdmin && !editing}
-      <button type="button" class="secondary" onclick={() => (editing = true)}>{t('editor.edit')}</button>
-    {/if}
-  </div>
+  {#if !kiosk}
+    <div class="page-head">
+      <h1 class="page-title">{dashboard.title}</h1>
+      <!-- Standard dashboards are converted under Verwaltung › Dashboards only. -->
+      {#if isAdmin && !editing && dashboard.template === null}
+        <div class="actions">
+          <button type="button" class="secondary" onclick={() => (editing = true)}>{t('editor.edit')}</button>
+        </div>
+      {/if}
+    </div>
+  {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if editing && isAdmin}
+  {#if editing && isAdmin && dashboard.template === null}
     {#key `${dashboard.id}:${dashboard.template}`}
       <EditMode
         {dashboard}
@@ -89,10 +94,6 @@
         onclose={(saved) => {
           editing = false;
           if (saved) void load(slug, $formFactor);
-        }}
-        onconverted={(d) => {
-          dashboard = d;
-          void load(slug, $formFactor);
         }}
       />
     {/key}
@@ -106,13 +107,3 @@
 {:else}
   <p class="meta">{t('common.loading')}</p>
 {/if}
-
-<style>
-  .head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--space-2);
-  }
-</style>

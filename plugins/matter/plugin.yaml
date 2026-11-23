@@ -15,6 +15,11 @@ ui:
       element: matter-page
       script: ui/matter-page.js
       min: admin
+  add_device:   # the entry in the central "Gerät hinzufügen" dialog
+    page: matter
+    title: {de: Matter-Gerät hinzufügen, en: Add a Matter device}
+    description: {de: Neues Gerät per Kopplungscode koppeln oder ein vorhandenes per Multi-Admin übernehmen, en: Pair a new device with its setup code or take over an existing one via multi-admin}
+    icon: "mdi:home-automation"
   actions:   # all admin-only: they pair, share and remove devices or reveal them
     - {id: commission, min: admin}
     - {id: commission_status, min: admin}

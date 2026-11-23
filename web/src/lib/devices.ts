@@ -35,7 +35,9 @@ export interface Capability {
 export interface Area {
   id: string;
   name: string;
+  /** Kept by the core but orders nothing any more (areas: floor, then name). */
   position: number;
+  floor_id?: string | null;
 }
 
 /** deviceView of internal/api/device_handlers.go. */
@@ -50,7 +52,7 @@ export interface Device {
   capabilities: Capability[];
 }
 
-/** GET /devices: sorted by area position, device name, capability order. */
+/** GET /devices: sorted by area (floor, then name), device name, capability order. */
 export async function loadDevices(): Promise<Device[]> {
   return (await request<{ devices: Device[] }>('GET', '/devices')).devices;
 }

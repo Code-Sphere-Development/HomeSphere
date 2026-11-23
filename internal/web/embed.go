@@ -13,6 +13,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,18 +29,47 @@ const (
 	indexFile       = "index.html"
 	immutablePrefix = "_app/immutable/"
 	cspHeader       = "Content-Security-Policy"
+	// sandboxRuntimeFile is the runtime script of the sandbox frame in the
+	// build (a second Vite build writes it to build/_sandbox/).
+	sandboxRuntimeFile = "_sandbox/runtime.js"
 )
 
-// Handler serves the embedded frontend: static files (hashed assets with
-// a long cache), index.html for every other path without a file extension
-// (SPA routes), and a placeholder page when the frontend was not built.
-func Handler() http.Handler {
+// SandboxFrame is the document of the sandbox frame for foreign UI code:
+// it loads the runtime script next to it and nothing else (no inline
+// script).
+const SandboxFrame = `<!doctype html><meta charset=utf-8><script type=module src="runtime.js"></script>`
+
+// distRoot is the embedded dist/ directory.
+func distRoot() fs.FS {
 	root, err := fs.Sub(dist, "dist")
 	if err != nil {
 		panic(err) // the embed pattern guarantees dist/
 	}
-	return newHandler(root)
+	return root
 }
+
+// sandboxRuntime is read once: the embedded files never change.
+var sandboxRuntime = sync.OnceValues(func() ([]byte, bool) { return readSandboxRuntime(distRoot()) })
+
+// SandboxRuntime returns the runtime script of the sandbox frame from the
+// embedded build; false when the frontend was built without it (or not at
+// all).
+func SandboxRuntime() ([]byte, bool) { return sandboxRuntime() }
+
+// readSandboxRuntime reads the runtime script of the build in root.
+func readSandboxRuntime(root fs.FS) ([]byte, bool) {
+	name := path.Join(appDir, sandboxRuntimeFile)
+	if st, err := fs.Stat(root, name); err != nil || !st.Mode().IsRegular() {
+		return nil, false
+	}
+	data, err := fs.ReadFile(root, name)
+	return data, err == nil
+}
+
+// Handler serves the embedded frontend: static files (hashed assets with
+// a long cache), index.html for every other path without a file extension
+// (SPA routes), and a placeholder page when the frontend was not built.
+func Handler() http.Handler { return newHandler(distRoot()) }
 
 type handler struct {
 	files fs.FS

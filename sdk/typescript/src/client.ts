@@ -51,6 +51,8 @@ export class Client {
           manufacturer: d.manufacturer ?? "",
           model: d.model ?? "",
           suggestedArea: d.suggestedArea ?? "",
+          suggestedFloor: d.suggestedFloor ?? "",
+          suggestedFloorLevel: d.suggestedFloorLevel ?? 0,
           identifiers: (d.identifiers ?? []).map((i) => ({ kind: i.kind, value: i.value })),
           capabilities: d.capabilities.map((c) => ({
             externalId: c.externalId,

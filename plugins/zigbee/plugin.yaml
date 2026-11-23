@@ -35,6 +35,11 @@ ui:
       element: zigbee-map-page
       script: ui/zigbee-map.js
       min: admin
+  add_device:   # the entry in the central "Gerät hinzufügen" dialog
+    page: pair
+    title: {de: Zigbee-Gerät koppeln, en: Pair a Zigbee device}
+    description: {de: Kopplung öffnen und das Gerät in den Kopplungsmodus versetzen, en: Open pairing and put the device into pairing mode}
+    icon: "mdi:zigbee"
   actions:   # all admin-only; all but the read-only ones also need the plugin level manage
     - {id: list_devices, min: admin}
     - {id: coordinator, min: admin}

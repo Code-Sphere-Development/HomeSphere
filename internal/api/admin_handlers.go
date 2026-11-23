@@ -352,6 +352,7 @@ func (s *server) adminPatchUser(w http.ResponseWriter, r *http.Request) {
 			internalError(w, r, err)
 			return
 		}
+		s.sandbox.DropUserSessions(u.ID, "")
 	}
 	s.recordAdmin(r, "user.update", "user", u.ID, u.DisplayName, changes)
 	s.writeAdminUser(w, r, http.StatusOK, u.ID)

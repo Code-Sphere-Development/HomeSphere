@@ -254,7 +254,6 @@
 
 <svelte:head><title>{draft?.name || t('automations.new_title')}</title></svelte:head>
 
-<p class="meta"><a href="/admin/automations">← {t('admin.automations.title')}</a></p>
 
 {#if loadError}
   <p class="error" role="alert">{loadError}</p>

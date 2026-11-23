@@ -7,6 +7,12 @@
  * reads like a lit lamp. Colour never carries a state alone; the tile shows
  * the state as text and fill as well.
  *
+ * Surfaces: page (bg) < panel (surface: sidebar, inner wells) < card
+ * (surface-raised: a fine contour plus a very soft shadow, --shadow-1).
+ * Radii: cards --radius-l (14 px), controls --radius-m (10 px).
+ * Type: page title --font-size-xl/650, section labels --font-size-xs
+ * uppercase muted, card titles --font-size-m/600, values --font-size-value.
+ *
  * Theme: <html data-theme="light|dark|auto"> (theme.ts). "auto" and no
  * attribute (before the app knows the user) follow prefers-color-scheme.
  * The dark colours appear twice (explicit and system); a test keeps both
@@ -31,7 +37,26 @@
   --color-ok: #1f7a3d;
   --color-problem: #b3261e;
   --color-border: #d6d3cc;
+  /* hairlines inside cards and between list rows */
+  --color-border-subtle: #e6e3dd;
+  /* tints behind text: current navigation entry, "on" tile */
+  --color-accent-soft: #dcebe8;
+  --color-on-soft: #fbefd0;
   --color-focus: #1d5fd6;
+  /* icon tiles of the Verwaltung and settings lists: a colour per area, a
+     white symbol on it (>= 3:1); design only, they carry no state */
+  --color-tile-blue: #2563d0;
+  --color-tile-green: #2b8a3e;
+  --color-tile-violet: #7c4dcc;
+  --color-tile-cyan: #0b7b8c;
+  --color-tile-orange: #c2570c;
+  --color-tile-pink: #c0347a;
+  --color-tile-red: #c62f2f;
+  --color-tile-indigo: #4c51bf;
+  --color-tile-slate: #5a6472;
+  --color-tile-teal: #0f766e;
+  --color-tile-amber: #a3640a;
+  --color-tile-icon: #ffffff;
 
   /* 4-px grid (at the default 16 px root size) */
   --space-1: 0.25rem;
@@ -41,17 +66,21 @@
   --space-5: 1.5rem;
   --space-6: 2rem;
 
-  --radius-s: 0.25rem;
-  --radius-m: 0.5rem;
-  --radius-l: 0.75rem;
+  --radius-s: 0.375rem;
+  --radius-m: 0.625rem;
+  --radius-l: 0.875rem;
 
-  --shadow-1: 0 1px 2px rgb(40 34 24 / 0.08), 0 0 0 1px rgb(40 34 24 / 0.04);
-  --shadow-2: 0 6px 20px rgb(40 34 24 / 0.14), 0 1px 3px rgb(40 34 24 / 0.08);
+  /* a contour ring, a close shadow and a wide, very faint one */
+  --shadow-1: 0 0 0 1px rgb(40 34 24 / 0.07), 0 1px 2px rgb(40 34 24 / 0.05), 0 4px 14px rgb(40 34 24 / 0.04);
+  --shadow-2: 0 0 0 1px rgb(40 34 24 / 0.06), 0 10px 30px rgb(40 34 24 / 0.16), 0 2px 6px rgb(40 34 24 / 0.08);
 
+  --font-size-xs: 0.75rem;
   --font-size-s: 0.8125rem;
   --font-size-m: 0.9375rem;
   --font-size-l: 1.125rem;
+  --font-size-value: 1.25rem;
   --font-size-xl: 1.5rem;
+  --control-height: 2.5rem;
 
   --tile-row: 4.5rem;
   --tile-gap: var(--space-2);
@@ -59,6 +88,7 @@
   --font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   --sidebar-width: 14rem;
   --sidebar-compact-width: 3.75rem;
+  --bottom-bar-height: 4rem;
 }
 
 :root[data-theme='dark'] {
@@ -78,10 +108,25 @@
   --color-ok: #6fd08c;
   --color-problem: #ff8b82;
   --color-border: #343a41;
+  --color-border-subtle: #2a2f35;
+  --color-accent-soft: #1b3533;
+  --color-on-soft: #3a2e14;
   --color-focus: #8cb6ff;
+  --color-tile-blue: #3b74e0;
+  --color-tile-green: #2f9446;
+  --color-tile-violet: #8659d8;
+  --color-tile-cyan: #0f8597;
+  --color-tile-orange: #cc5f12;
+  --color-tile-pink: #c93d84;
+  --color-tile-red: #d03a3a;
+  --color-tile-indigo: #5a5fd0;
+  --color-tile-slate: #66707e;
+  --color-tile-teal: #12807a;
+  --color-tile-amber: #ad6c0c;
+  --color-tile-icon: #ffffff;
 
-  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4), 0 0 0 1px rgb(255 255 255 / 0.03);
-  --shadow-2: 0 8px 24px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+  --shadow-1: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.35), 0 4px 14px rgb(0 0 0 / 0.18);
+  --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.4);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -103,9 +148,24 @@
     --color-ok: #6fd08c;
     --color-problem: #ff8b82;
     --color-border: #343a41;
+    --color-border-subtle: #2a2f35;
+    --color-accent-soft: #1b3533;
+    --color-on-soft: #3a2e14;
     --color-focus: #8cb6ff;
+    --color-tile-blue: #3b74e0;
+    --color-tile-green: #2f9446;
+    --color-tile-violet: #8659d8;
+    --color-tile-cyan: #0f8597;
+    --color-tile-orange: #cc5f12;
+    --color-tile-pink: #c93d84;
+    --color-tile-red: #d03a3a;
+    --color-tile-indigo: #5a5fd0;
+    --color-tile-slate: #66707e;
+    --color-tile-teal: #12807a;
+    --color-tile-amber: #ad6c0c;
+    --color-tile-icon: #ffffff;
 
-    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4), 0 0 0 1px rgb(255 255 255 / 0.03);
-    --shadow-2: 0 8px 24px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+    --shadow-1: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.35), 0 4px 14px rgb(0 0 0 / 0.18);
+    --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.4);
   }
 }

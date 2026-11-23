@@ -30,6 +30,8 @@ var (
 	repoPartRe = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*$`)
 	repoHostRe = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]{1,5})?$`)
 	imageTagRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	// digestImageRe: a market app image, pinned by digest (spec §8).
+	digestImageRe = regexp.MustCompile(`^[a-z0-9./_:-]+@sha256:[a-f0-9]{64}$`)
 )
 
 // CatalogText is a localized string.
@@ -96,6 +98,24 @@ func parseCatalog(data []byte) ([]CatalogEntry, error) {
 
 // ValidateEntry checks a single entry against the catalog schema rules.
 func ValidateEntry(e CatalogEntry) error {
+	if err := validateImage(e.Image); err != nil {
+		return err
+	}
+	return validateFields(e)
+}
+
+// ValidateMarketEntry checks the app entry of a market index version: the
+// catalog schema rules, except that the image must be pinned by digest
+// (spec §8).
+func ValidateMarketEntry(e CatalogEntry) error {
+	if err := validateDigestImage(e.Image); err != nil {
+		return err
+	}
+	return validateFields(e)
+}
+
+// validateFields checks everything of an entry but the image.
+func validateFields(e CatalogEntry) error {
 	if !idRe.MatchString(e.ID) {
 		return errors.New("invalid id")
 	}
@@ -104,9 +124,6 @@ func ValidateEntry(e CatalogEntry) error {
 	}
 	if strings.TrimSpace(e.Description.De) == "" || strings.TrimSpace(e.Description.En) == "" {
 		return errors.New("description (de and en) is empty")
-	}
-	if err := validateImage(e.Image); err != nil {
-		return err
 	}
 	if e.WebPort < 1 || e.WebPort > 65535 {
 		return errors.New("web_port out of range")
@@ -161,6 +178,43 @@ func validateImage(image string) error {
 	if tag == "latest" || !imageTagRe.MatchString(tag) {
 		return errors.New("invalid image tag")
 	}
+	return validateRepo(repo)
+}
+
+// validateDigestImage checks name[:tag]@sha256:<64 hex>.
+func validateDigestImage(image string) error {
+	if !digestImageRe.MatchString(image) {
+		return errors.New("image must be pinned by digest (name@sha256:<64 hex>)")
+	}
+	name, _, _ := strings.Cut(image, "@")
+	repo, tag := splitImage(name)
+	if tag != "" && !imageTagRe.MatchString(tag) {
+		return errors.New("invalid image tag")
+	}
+	return validateRepo(repo)
+}
+
+// validateAnyImage accepts a catalog image (repo:tag) or a market image
+// pinned by digest.
+func validateAnyImage(image string) error {
+	if strings.Contains(image, "@") {
+		return validateDigestImage(image)
+	}
+	return validateImage(image)
+}
+
+// pullRef returns what to pull and inspect: repo:tag, or repo@sha256:… for
+// a digest-pinned image (a tag before the digest is only informative).
+func pullRef(image string) string {
+	name, digest, ok := strings.Cut(image, "@")
+	if !ok {
+		return image
+	}
+	repo, _ := splitImage(name)
+	return repo + "@" + digest
+}
+
+func validateRepo(repo string) error {
 	parts := strings.Split(repo, "/")
 	for i, p := range parts {
 		re := repoPartRe

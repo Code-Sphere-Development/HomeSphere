@@ -116,9 +116,12 @@ func TestGenerateHidesInvisibleAndMarksReadOnly(t *testing.T) {
 }
 
 func TestGenerateSectionOrder(t *testing.T) {
-	kitchen := &devices.Area{ID: "k", Name: "Küche", Position: 2}
-	living := &devices.Area{ID: "w", Name: "Wohnzimmer", Position: 1}
-	bath := &devices.Area{ID: "b", Name: "Bad", Position: 1} // same position: by name
+	// Rooms by floor (level), then name; the old position orders nothing.
+	ground := &devices.Floor{ID: "eg", Name: "Erdgeschoss", Level: 0}
+	upper := &devices.Floor{ID: "og", Name: "Obergeschoss", Level: 1}
+	kitchen := &devices.Area{ID: "k", Name: "Küche", Position: 0, Floor: ground}
+	living := &devices.Area{ID: "w", Name: "Wohnzimmer", Position: 9, Floor: ground}
+	bath := &devices.Area{ID: "b", Name: "Bad", Position: 1, Floor: upper}
 	light := func(id string) devices.CapabilityView {
 		return capView(id, id, devices.CapLight, "light", policy.LevelControl)
 	}
@@ -134,13 +137,13 @@ func TestGenerateSectionOrder(t *testing.T) {
 	for _, s := range l.Sections {
 		areas = append(areas, s.AreaID)
 	}
-	if !reflect.DeepEqual(areas, []string{"b", "w", "k", ""}) {
+	if !reflect.DeepEqual(areas, []string{"k", "w", "b", ""}) {
 		t.Fatalf("section order %v", areas)
 	}
-	if l.Sections[0].Title != "Bad" || l.Sections[3].Title != "" {
+	if l.Sections[0].Title != "Küche" || l.Sections[3].Title != "" {
 		t.Errorf("titles %+v", l.Sections)
 	}
-	if got := widgetIDs(l)[2]; !reflect.DeepEqual(got, []string{"c-alpha", "c-zeta"}) {
+	if got := widgetIDs(l)[0]; !reflect.DeepEqual(got, []string{"c-alpha", "c-zeta"}) {
 		t.Errorf("widgets by device name: %v", got)
 	}
 }
@@ -361,8 +364,9 @@ func TestGenerateSizesPerFormFactor(t *testing.T) {
 }
 
 func TestGenerateClimateGroupsByArea(t *testing.T) {
-	living := &devices.Area{ID: "w", Name: "Wohnzimmer", Position: 1}
-	bed := &devices.Area{ID: "b", Name: "Schlafzimmer", Position: 2}
+	ground := &devices.Floor{ID: "eg", Name: "EG"}
+	living := &devices.Area{ID: "w", Name: "Wohnzimmer", Floor: ground}
+	bed := &devices.Area{ID: "b", Name: "Schlafzimmer"} // without floor: after the floors
 	lvl := policy.LevelControl
 	vis := []devices.DeviceView{
 		devView("d1", "Thermostat Bett", bed, capView("c-bed", "t", devices.CapClimate, "climate", lvl)),

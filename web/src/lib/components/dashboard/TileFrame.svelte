@@ -116,7 +116,7 @@
 >
   <svelte:boundary>
     {#if entry.element}
-      <CustomWidget element={entry.element} {config} {bound} {size} {formFactor} {readOnly} {host} />
+      <CustomWidget element={entry.element} sandbox={entry.sandbox} {config} {bound} {size} {formFactor} {readOnly} {host} />
     {:else}
       <entry.component {config} {bound} {size} {formFactor} {readOnly} {host} />
     {/if}

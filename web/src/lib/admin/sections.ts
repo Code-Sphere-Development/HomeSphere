@@ -1,26 +1,222 @@
-/** The administration areas, in the order of the sub-navigation. */
-export const ADMIN_SECTIONS = [
-  { href: '/admin/users', label: 'admin.users.title' },
-  { href: '/admin/roles', label: 'admin.roles.title' },
-  { href: '/admin/grants', label: 'admin.grants.title' },
-  { href: '/admin/areas', label: 'admin.areas.title' },
-  { href: '/admin/devices', label: 'admin.devices.title' },
-  { href: '/admin/merge', label: 'admin.merge.title' },
-  { href: '/admin/groups', label: 'admin.groups.title' },
-  { href: '/admin/dashboards', label: 'admin.dashboards.title' },
-  { href: '/admin/apps', label: 'admin.apps.title' },
-  { href: '/admin/automations', label: 'admin.automations.title' },
-  { href: '/admin/ha-import', label: 'admin.haimport.title' },
-  { href: '/admin/helpers', label: 'admin.helpers.title' },
-  { href: '/admin/notifications', label: 'admin.notifications.title' },
-  { href: '/admin/plugins', label: 'admin.plugins.title' },
-  { href: '/admin/widgets', label: 'admin.widgets.title' },
-  { href: '/admin/mqtt', label: 'admin.mqtt.title' },
-  { href: '/admin/hardware', label: 'admin.hardware.title' },
-  { href: '/admin/tokens', label: 'admin.tokens.title' },
-  { href: '/admin/invites', label: 'admin.invites.title' },
-  { href: '/admin/audit', label: 'admin.audit.title' },
-  { href: '/admin/health', label: 'admin.health.title' },
-  { href: '/admin/backup', label: 'admin.backup.title' },
-  { href: '/admin/settings', label: 'admin.settings.title' }
-] as const;
+import {
+  mdiAccessPointNetwork,
+  mdiAccountMultiple,
+  mdiApps,
+  mdiBackupRestore,
+  mdiBadgeAccountHorizontal,
+  mdiBellOutline,
+  mdiCogOutline,
+  mdiDevices,
+  mdiEmailPlusOutline,
+  mdiFloorPlan,
+  mdiHeartPulse,
+  mdiHomeImportOutline,
+  mdiKeyVariant,
+  mdiLan,
+  mdiLightbulbGroupOutline,
+  mdiPuzzleOutline,
+  mdiRobot,
+  mdiServerOutline,
+  mdiShieldKeyOutline,
+  mdiStorefrontOutline,
+  mdiTextBoxSearchOutline,
+  mdiTuneVariant,
+  mdiTuneVertical,
+  mdiUsb,
+  mdiViewDashboardOutline,
+  mdiWidgetsOutline
+} from '@mdi/js';
+
+/**
+ * The colour of an icon tile in the lists (a white symbol on it): a token
+ * of tokens.css, never a hex value. Design only, it carries no state.
+ */
+export type TileTone =
+  | '--color-tile-blue'
+  | '--color-tile-green'
+  | '--color-tile-violet'
+  | '--color-tile-cyan'
+  | '--color-tile-orange'
+  | '--color-tile-pink'
+  | '--color-tile-red'
+  | '--color-tile-indigo'
+  | '--color-tile-slate'
+  | '--color-tile-teal'
+  | '--color-tile-amber';
+
+/** A page of an administration area: an existing route; `label` (and `description`) are i18n keys. */
+export interface AdminPage {
+  href: string;
+  label: string;
+  description: string;
+  icon: string;
+  /** A tab whose content is the list of the other plugins (Geräte & Dienste › Integrationen). */
+  plugins?: 'others';
+  /** Pages that are not listed but lead back here (an action of the page links to them). */
+  related?: string[];
+  /** A counter shown with the entry (and summed up in its area), by name: see buildAdminTree. */
+  badge?: 'market_updates';
+  /** Its own tile colour; without one the page takes its area's. */
+  tone?: TileTone;
+}
+
+/**
+ * An area of the Verwaltung: an entry of its list. With one page it opens
+ * that page; with more it opens its own list (/admin/<slug>) of the pages.
+ * `label`/`description` are i18n keys. The pages of "Integrationen" come
+ * from the plugins (admin-nav.ts).
+ */
+export interface AdminArea {
+  id: string;
+  /** The URL of the area's list (/admin/<slug>), for areas with more than one page or with plugin pages. */
+  slug: string;
+  label: string;
+  description: string;
+  icon: string;
+  /** The tile colour of the area; its pages (and plugins) inherit it. */
+  tone: TileTone;
+  pages: AdminPage[];
+  /**
+   * Plugin pages listed before `pages` (admin-nav.ts): "network" for the
+   * plugins in NETWORK_PLUGINS (all others are under the Integrationen tab).
+   */
+  plugins?: 'network';
+  /**
+   * The one exception to "no tabs": the pages are tabs of one page; the
+   * area opens this tab, and the tabs lead back to the Verwaltung.
+   */
+  defaultTab?: string;
+}
+
+/**
+ * Plugins of the radio and home networks: listed under "Netzwerk", not
+ * under "Integrationen" — they have another standing even though they are
+ * plugins — in this order, then the radio hardware. Entries without an
+ * installed plugin are not shown.
+ */
+export const NETWORK_PLUGINS = ['matter', 'zigbee', 'wifi', 'bluetooth'];
+
+const page = (path: string, label: string, desc: string, icon: string): AdminPage => ({
+  href: `/admin/${path}`,
+  label,
+  description: `hub.desc.${desc}`,
+  icon
+});
+
+/**
+ * The pages of "Erweiterungen" in their order: the marketplace first (with
+ * the number of available updates), then what is installed.
+ */
+export const EXTENSION_PAGES: AdminPage[] = [
+  { ...page('market', 'market.title', 'market', mdiStorefrontOutline), badge: 'market_updates' },
+  page('plugins', 'admin.plugins.title', 'plugins', mdiPuzzleOutline),
+  page('widgets', 'admin.widgets.title', 'widgets', mdiWidgetsOutline),
+  page('apps', 'admin.apps.title', 'apps', mdiApps)
+];
+
+/** The areas of the Verwaltung, in a fixed order (by how often an admin uses them); their pages in a fixed order, too. */
+export const ADMIN_AREAS: AdminArea[] = [
+  {
+    id: 'devices',
+    tone: '--color-tile-blue',
+    slug: 'geraete-dienste',
+    label: 'hub.areas.devices',
+    description: 'hub.areas_desc.devices',
+    icon: mdiDevices,
+    defaultTab: '/admin/devices',
+    pages: [
+      { href: '/admin/geraete-dienste/integrationen', label: 'hub.areas.integrations', description: 'hub.areas_desc.integrations', icon: mdiPuzzleOutline, plugins: 'others' },
+      // Merging is an action of the Geräte tab. The device list with
+      // controls (/devices) is in no navigation: the Verwaltung manages.
+      { ...page('devices', 'admin.devices.title', 'devices', mdiTuneVertical), related: ['/admin/merge'] },
+      page('groups', 'admin.groups.title', 'groups', mdiLightbulbGroupOutline)
+    ]
+  },
+  {
+    id: 'areas',
+    tone: '--color-tile-green',
+    slug: '',
+    label: 'hub.areas.areas',
+    description: 'hub.areas_desc.areas',
+    icon: mdiFloorPlan,
+    pages: [page('areas', 'admin.areas.title', 'areas', mdiFloorPlan)]
+  },
+  {
+    id: 'dashboards',
+    tone: '--color-tile-violet',
+    slug: '',
+    label: 'hub.areas.dashboards',
+    description: 'hub.areas_desc.dashboards',
+    icon: mdiViewDashboardOutline,
+    pages: [page('dashboards', 'admin.dashboards.title', 'dashboards', mdiViewDashboardOutline)]
+  },
+  {
+    id: 'network',
+    tone: '--color-tile-cyan',
+    slug: 'netzwerk',
+    label: 'hub.areas.network',
+    description: 'hub.areas_desc.network',
+    icon: mdiLan,
+    plugins: 'network',
+    // The radio sticks belong to the radio networks.
+    pages: [page('hardware', 'admin.hardware.title', 'hardware', mdiUsb)]
+  },
+  {
+    id: 'automation',
+    tone: '--color-tile-orange',
+    slug: 'automationen',
+    label: 'hub.areas.automation',
+    description: 'hub.areas_desc.automation',
+    icon: mdiRobot,
+    pages: [page('automations', 'admin.automations.title', 'automations', mdiRobot), page('helpers', 'admin.helpers.title', 'helpers', mdiTuneVariant)]
+  },
+  {
+    id: 'extensions',
+    tone: '--color-tile-pink',
+    slug: 'erweiterungen',
+    label: 'hub.areas.extensions',
+    description: 'hub.areas_desc.extensions',
+    icon: mdiWidgetsOutline,
+    pages: EXTENSION_PAGES
+  },
+  {
+    id: 'notifications',
+    tone: '--color-tile-red',
+    slug: '',
+    label: 'hub.areas.notifications',
+    description: 'hub.areas_desc.notifications',
+    icon: mdiBellOutline,
+    pages: [page('notifications', 'admin.notifications.title', 'notifications', mdiBellOutline)]
+  },
+  {
+    id: 'users',
+    tone: '--color-tile-indigo',
+    slug: 'benutzer',
+    label: 'hub.areas.users',
+    description: 'hub.areas_desc.users',
+    icon: mdiAccountMultiple,
+    pages: [
+      page('users', 'admin.users.title', 'users', mdiAccountMultiple),
+      page('roles', 'admin.roles.title', 'roles', mdiBadgeAccountHorizontal),
+      page('grants', 'admin.grants.title', 'grants', mdiShieldKeyOutline),
+      page('invites', 'admin.invites.title', 'invites', mdiEmailPlusOutline),
+      page('tokens', 'admin.tokens.title', 'tokens', mdiKeyVariant)
+    ]
+  },
+  {
+    id: 'system',
+    tone: '--color-tile-slate',
+    slug: 'system',
+    label: 'hub.areas.system',
+    description: 'hub.areas_desc.system',
+    icon: mdiServerOutline,
+    pages: [
+      page('settings', 'admin.settings.title', 'settings', mdiCogOutline),
+      page('health', 'admin.health.title', 'health', mdiHeartPulse),
+      page('backup', 'admin.backup.title', 'backup', mdiBackupRestore),
+      page('audit', 'admin.audit.title', 'audit', mdiTextBoxSearchOutline),
+      page('mqtt', 'admin.mqtt.title', 'mqtt', mdiAccessPointNetwork),
+      page('ha-import', 'admin.haimport.title', 'haimport', mdiHomeImportOutline)
+    ]
+  }
+];

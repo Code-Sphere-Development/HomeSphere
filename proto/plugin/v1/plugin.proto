@@ -200,6 +200,10 @@ message Device {
   string suggested_area = 5;
   repeated Identifier identifiers = 6;
   repeated Capability capabilities = 7;
+  // The floor of the suggested area (name, level: basement -1, ground 0,
+  // first 1 ...); empty without one.
+  string suggested_floor = 8;
+  int32 suggested_floor_level = 9;
 }
 
 // Identifier is one identifying property of a device (kind: mac, ieee,

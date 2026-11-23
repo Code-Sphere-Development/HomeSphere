@@ -216,26 +216,53 @@ func lastToken(values []string) string {
 	return strings.TrimSpace(parts[len(parts)-1])
 }
 
-// pluginAssetPrefix is where plugin UI files are served (Task 14); they are
-// not core pages and get no frame options.
+// pluginAssetPrefix is where plugin UI files are served (Task 14).
 const pluginAssetPrefix = "/api/v1/plugins/"
 
 const baseCSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; " +
 	"object-src 'none'; base-uri 'self'; form-action 'self'"
 
-// securityHeaders sets the security headers of every response; core pages
-// must not be framed. They may frame themselves and the app origins apps
-// reports for the request (frame-src); apps may be nil.
+// noFraming ends the CSP of every response outside /sandbox/ (with
+// X-Frame-Options: DENY): a sandbox frame may navigate itself to any
+// platform address, and the browser then sends the session cookie (the
+// parent page is same-site). Such a document must not render in the
+// frame. Scripts and images are not affected (frame-ancestors applies to
+// documents only).
+const noFraming = "frame-ancestors 'none'"
+
+// scriptAssetCSP is set on foreign script files outside /sandbox/.
+const scriptAssetCSP = baseCSP + "; " + noFraming
+
+// sandboxFallbackCSP is the CSP of a response under /sandbox/ whose
+// handler sets none (errors): inert, in an opaque origin.
+const sandboxFallbackCSP = "sandbox; default-src 'none'; frame-ancestors 'self'"
+
+// isSandboxPath reports whether r is a request under /sandbox/, by the
+// decoded and the escaped path alike (chi routes by the escaped one): a
+// path only one of them puts under /sandbox/ gets the platform's headers.
+func isSandboxPath(r *http.Request) bool {
+	return strings.HasPrefix(r.URL.Path, sandboxPrefix) && strings.HasPrefix(r.URL.EscapedPath(), sandboxPrefix)
+}
+
+// securityHeaders sets the security headers of every response. Core
+// responses must not be framed (noFraming); core pages may frame
+// themselves and the app origins apps reports for the request (frame-src);
+// apps may be nil. Responses under /sandbox/ are the exception: the
+// platform frames them, they carry Access-Control-Allow-Origin: null (the
+// frame's origin is opaque) and no referrer (the token is in the path);
+// their handlers set the frame CSP.
 func securityHeaders(apps AppsRouter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h := w.Header()
 			h.Set("X-Content-Type-Options", "nosniff")
-			h.Set("Referrer-Policy", "same-origin")
-			if strings.HasPrefix(r.URL.Path, pluginAssetPrefix) {
-				h.Set("Content-Security-Policy", baseCSP)
+			if isSandboxPath(r) {
+				h.Set("Referrer-Policy", "no-referrer")
+				h.Set("Access-Control-Allow-Origin", "null")
+				h.Set("Content-Security-Policy", sandboxFallbackCSP)
 			} else {
-				h.Set("Content-Security-Policy", baseCSP+"; "+frameSrc(apps, r)+"; frame-ancestors 'none'")
+				h.Set("Referrer-Policy", "same-origin")
+				h.Set("Content-Security-Policy", baseCSP+"; "+frameSrc(apps, r)+"; "+noFraming)
 				h.Set("X-Frame-Options", "DENY")
 			}
 			next.ServeHTTP(w, r)

@@ -186,6 +186,11 @@ type Deps struct {
 	// AppService serves the app endpoints: the list, launch and the admin
 	// management (404 without it).
 	AppService *AppService
+	// Market and MarketInstaller serve the marketplace endpoints below
+	// /admin/market (404 unless both are set); Market also names the
+	// source of market plugins and widgets in the admin lists.
+	Market          MarketSources
+	MarketInstaller MarketInstaller
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
@@ -219,6 +224,11 @@ type server struct {
 	// wsEventHook, if set (tests only), runs in a connection's run loop
 	// before each bus event is handled.
 	wsEventHook func(events.Event)
+	// sandbox holds the tokens of the sandbox frame.
+	sandbox *SandboxTokens
+	// sandboxRuntime returns the frame's runtime script (web.SandboxRuntime;
+	// a stub in tests).
+	sandboxRuntime func() ([]byte, bool)
 }
 
 // Server is the HTTP handler of the core.
@@ -245,7 +255,8 @@ func NewServer(deps Deps) *Server {
 		deps.NewTimer = func(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }
 	}
 	s := &server{deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub(), wsSlow: wsSlowConsumer, wsBuffer: wsEventBuffer,
-		streamRecheck: wsRecheck}
+		streamRecheck: wsRecheck, sandbox: NewSandboxTokens(deps.Now), sandboxRuntime: web.SandboxRuntime}
+	s.sandbox.check = sandboxSessionCheck(deps.Identity, deps.Settings)
 	root := chi.NewRouter()
 	var insecure func(string)
 	if deps.Health != nil {
@@ -253,6 +264,8 @@ func NewServer(deps Deps) *Server {
 	}
 	root.Use(securityHeaders(deps.Apps), originCheck(deps.Settings))
 	root.Mount("/api/v1", s.apiRouter())
+	// The sandbox frame: no session, no cookies, the token decides.
+	root.Mount(strings.TrimSuffix(sandboxPrefix, "/"), s.sandboxRouter())
 	root.With(s.authenticate).Get("/metrics", s.metrics)
 	// Everything else is the web UI (static, public: it holds no data),
 	// except unknown /api/ paths, which stay plain 404s.
@@ -346,6 +359,7 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/plugins/{id}/assets/*", s.pluginAsset)
 		r.Head("/plugins/{id}/assets/*", s.pluginAsset)
 		r.Get("/widgets", s.listForeignWidgets)
+		r.With(requireSession).Post("/sandbox/tokens", s.createSandboxToken)
 		r.With(requireSession).Get("/widgets/{id}/assets/*", s.widgetAsset)
 		r.With(requireSession).Head("/widgets/{id}/assets/*", s.widgetAsset)
 		r.Get("/ws", s.serveWS)
@@ -353,6 +367,7 @@ func (s *server) apiRouter() http.Handler {
 		// Dashboards: sessions and tokens may read what they may open.
 		r.Get("/dashboards", s.listDashboards)
 		r.With(requireAdmin).Get("/dashboards/templates", s.listDashboardTemplates)
+		r.With(requireAdmin).Get("/dashboards/{id}/template", s.exportDashboardTemplate)
 		r.Get("/dashboards/{slug}", s.getDashboard)
 		// Apps: sessions and tokens may list what they may open; only
 		// sessions launch (the ticket is bound to the session).
@@ -399,6 +414,10 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Post("/areas", s.adminCreateArea)
 	r.Patch("/areas/{id}", s.adminPatchArea)
 	r.Delete("/areas/{id}", s.adminDeleteArea)
+	r.Get("/floors", s.adminListFloors)
+	r.Post("/floors", s.adminCreateFloor)
+	r.Patch("/floors/{id}", s.adminPatchFloor)
+	r.Delete("/floors/{id}", s.adminDeleteFloor)
 	r.Get("/devices", s.adminListDevices)
 	r.Patch("/devices/{id}", s.adminPatchDevice)
 	r.Delete("/devices/{id}", s.adminDeleteDevice)
@@ -443,6 +462,7 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Get("/settings", s.adminGetSettings)
 	r.Patch("/settings", s.adminPatchSettings)
 	r.Get("/plugins", s.adminListPlugins)
+	r.Get("/add-device-options", s.adminAddDeviceOptions)
 	r.Get("/plugins/{id}/config-schema", s.adminGetPluginConfigSchema)
 	r.Post("/plugins/{id}/enable", s.adminEnablePlugin)
 	r.Post("/plugins/{id}/disable", s.adminDisablePlugin)
@@ -468,6 +488,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	}
 	if s.deps.Widgets != nil {
 		s.widgetRoutes(r)
+	}
+	if s.deps.Market != nil && s.deps.MarketInstaller != nil {
+		s.marketRoutes(r)
 	}
 }
 

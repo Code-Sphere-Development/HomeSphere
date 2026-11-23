@@ -50,9 +50,19 @@ als root unter `tini`; der Kern senkt danach selbst die Rechte (siehe [Plugin-Is
 Weitere Argumente hinter dem Image-Namen gehen an `smarthome serve` (z. B. `--listen :8081`).
 
 **Erste Einrichtung:** `http://<IP-Adresse>:8080` öffnen, erstes Administratorkonto anlegen, Zwei-Faktor-Anmeldung
-einrichten (für Admins Pflicht) und die Wiederherstellungscodes sichern. Die Einrichtung geht nur über die IP-Adresse,
+einrichten (empfohlen; Einstellungen → Sicherheit) und die Wiederherstellungscodes sichern. Die Einrichtung geht nur über die IP-Adresse,
 `localhost` oder einen `.local`-Namen (oder einen in `allowed_origins` eingetragenen Origin) – so kann eine fremde Webseite
 per DNS-Rebinding das Admin-Konto nicht vorher anlegen.
+
+**Zwei-Faktor-Pflicht für Admins:** Die Einstellung `security.require_admin_2fa` (Verwaltung → System → Systemeinstellungen,
+Gruppe „Sicherheit und Fristen“: „Zwei-Faktor-Anmeldung für Admins erzwingen“) ist **standardmäßig aus**. Eingeschaltet muss jeder Admin
+die Zwei-Faktor-Anmeldung einrichten, bevor er weiterarbeiten kann, und meldet sich danach mit Passwort und Code an. Für
+eine Installation, die über einen Reverse Proxy von außen erreichbar ist, einschalten.
+
+**Demo-Instanz:** Eine Instanz zum Vorführen oder Ausprobieren (Demo-Konto mit bekanntem Passwort, Zwei-Faktor-Pflicht
+aus) nur im LAN bzw. auf `127.0.0.1` betreiben, nie über den Proxy veröffentlichen, und ohne echte Geräte, Plugin-Zugangsdaten
+oder Home-Assistant-Token. Sie bekommt ein eigenes Datenverzeichnis und einen eigenen Port; Sicherungen einer Demo-Instanz
+nicht in die echte Installation zurückspielen.
 
 ## Update
 
@@ -65,6 +75,23 @@ docker compose up -d
 Vorher eine Sicherung anlegen (Verwaltung → Datensicherung oder `POST /api/v1/admin/backups`). Migrationen laufen beim
 Start automatisch. Ein selbst gebautes Image: `make docker` und dann `docker compose up -d` (der Tag in `compose.yaml`
 muss passen).
+
+### Hinweise zum Update auf die Version mit Marktplatz
+
+- **Zwei-Faktor-Pflicht für Admins ist nach dem Update aus.** Bisher galt sie immer; jetzt ist sie die Einstellung
+  `security.require_admin_2fa` (standardmäßig aus, siehe oben). Wer sie behalten will, schaltet sie unter Verwaltung →
+  System → Systemeinstellungen wieder ein; eingerichtete zweite Faktoren bleiben und werden bei der Anmeldung weiter
+  abgefragt.
+- **Die Reihenfolge der Räume von Hand gibt es nicht mehr.** Räume stehen nach Etage (Ebene, dann Name) und darin nach
+  Name (siehe [Räume und Etagen](#räume-und-etagen)); eine vorher gezogene Reihenfolge geht verloren.
+- **Import eines alten YAML-Exports nimmt Räumen die Etage.** Ein `areas.yaml` aus der Zeit vor den Etagen hat kein
+  `floor_id`; nach seinem Import stehen die darin genannten Räume unter „Ohne Etage“ (Details unter
+  [Räume und Etagen](#räume-und-etagen)).
+- **Datenbank-Wiederherstellung auf einen Stand vor einer Marktplatz-Installation** lässt die Dateien des danach
+  installierten Plugins liegen (`<Datenverzeichnis>/market/plugins/<id>`, ggf. Daten unter `plugins/<id>`): Die
+  zurückgespielte Liste kennt das Paket nicht, der Marktplatz bietet es daher nicht zum Entfernen an, das Plugin erscheint
+  aber weiter unter Verwaltung → Erweiterungen → Plugins (deaktiviert, seine Konfiguration ist mit zurückgespielt). Entweder über den
+  Marktplatz erneut installieren und dann entfernen, oder die Verzeichnisse bei gestopptem Dienst von Hand löschen.
 
 ## Ohne Docker (systemd)
 
@@ -144,6 +171,11 @@ Ohne Eintrag
 - hält der Kern die Verbindung für `http`, während der Browser `https://…` als Origin sendet – **ändernde Anfragen aus dem
   Browser (Anmelden, Schalten, Speichern) werden dann mit 403 abgelehnt**; Cookies bekommen kein `Secure`.
 
+**Abgeschottete Rahmen (Marktplatz-Plugins, Widget-Pakete)** brauchen beides ebenfalls: Ihre Sicherheitsrichtlinie (CSP)
+nennt die Adresse, unter der der Browser die Plattform aufruft, gebildet aus dem `Host`-Header und – nur von eingetragenen
+Proxys – `X-Forwarded-Proto`. Schreibt der Proxy den `Host` um (z. B. auf die interne IP) oder fehlt `trusted_proxies`,
+lädt der Rahmen seine Skripte nicht (Plugin-Seite bzw. Widget bleibt mit Fehler leer).
+
 Weitere Origins (z. B. ein zweiter Name) erlaubt `allowed_origins`. Die Ersteinrichtung geht nicht über den Proxy-Namen,
 sondern nur über IP-Adresse, `localhost` oder `.local` (siehe oben). Ein Zugriff von außen über `http` (ohne TLS) erscheint
 in der Gesundheit als `insecure_external_access`.
@@ -219,6 +251,12 @@ Plugins → Plugin wählen, konfigurieren, aktivieren. Alle Verwaltungsseiten br
 
 Die Einrichtungsschritte in diesem Abschnitt gelten für die Web-Oberfläche; die Seite **Verwaltung → Hardware** zeigt
 vorab, was der Rechner bietet (siehe [Hardware-Seite](#hardware-seite)).
+
+**Gerät hinzufügen:** Zentraler Einstieg ist der Knopf „Gerät hinzufügen“ unter Verwaltung → Geräte & Dienste →
+Integrationen. Der Dialog listet jede Integration, die Geräte hinzufügen kann (Funk & Netzwerk zuerst), mit ihrem Zustand
+und führt auf deren Kopplungsseite; nicht aktive Integrationen führen zur Plugin-Liste. Ein Plugin meldet sich dafür im
+Manifest mit `ui.add_device` an (`page` – eine seiner Seiten –, `title` und `description` auf Deutsch und Englisch,
+`icon`, optional `only_enabled: true`, um den Eintrag bei deaktiviertem Plugin auszublenden).
 
 
 ### MQTT-Broker
@@ -484,6 +522,20 @@ Daten in den Volumes). Eine installierte App lässt sich in der Tabelle nicht l�
   wird, sieht die App dann unter der Identität des Angreifers; Zugriff auf Daten des Opfers entsteht dadurch nicht. Startlinks
   nicht weitergeben und nicht in Protokollen ablegen (Reverse-Proxy-Zugriffsprotokolle enthalten die URL).
 
+## Räume und Etagen
+
+Räume lassen sich Etagen zuordnen (Verwaltung → Räume → „Etagen verwalten“; eine Etage hat Name, Ebene und Symbol). Die
+Raumliste ist nach Etagen gruppiert (Ebene, dann Name) und darin nach Name sortiert; eine Reihenfolge von Hand gibt es
+nicht. Die Etage eines Raums wird im Dialog „Raum bearbeiten“ bzw. beim Anlegen gewählt. Kommt sie als Vorschlag aus Home
+Assistant, gilt der Vorschlag nur, solange niemand die Etage des Raums selbst gesetzt hat.
+
+Etagen stehen im YAML-Export in `floors.yaml`, die Zuordnung in `areas.yaml` (`floor_id`, dazu `floor_manual`: die Etage
+– oder keine – hat ein Administrator festgelegt, Vorschläge ändern sie nicht mehr); die Namen gelöschter Etagen, die ein
+Vorschlag nicht wieder anlegt, in `deleted_floors.yaml`. Ein Export ohne `floor_manual` (ältere Version) zählt eine
+eingetragene Etage als festgelegt. **Achtung:** Ein `areas.yaml`
+aus der Zeit vor den Etagen hat kein `floor_id`; sein Import nimmt allen darin genannten Räumen die Etage (sie stehen danach
+unter „Ohne Etage“). Nach so einem Import die Etagen neu zuordnen oder vorher den Export der aktuellen Version nehmen.
+
 ## Dashboards und Editor
 
 Beim ersten Start legt der Kern fünf Standard-Dashboards an (Beleuchtung, Medien, Sicherheit, Raumklima, Wartung/Health).
@@ -539,9 +591,153 @@ Bestätigung und PIN. Ändern sich die gebundenen Fähigkeiten oder die Rechte d
   display_types: [temperature]
   ```
 
-- **Sicherheitshinweis:** Fremde Widgets laufen im Ursprung des Kerns, mit den Rechten des angemeldeten Benutzers –
-  nur Pakete aus vertrauenswürdiger Quelle installieren. Sie erreichen nur über die ihnen übergebene Schnittstelle
-  Fähigkeiten (und nur gebundene), das ersetzt aber keine Abschottung; die kommt mit dem Marktplatz (Teilprojekt 6).
+- **Abschottung:** Widget-Pakete (hochgeladen oder aus dem Marktplatz) laufen in einem abgeschotteten Rahmen, siehe
+  [Marktplatz › Abschottung](#abschottung-fremder-widgets-und-plugin-seiten). Sie erreichen nur über die ihnen übergebene
+  Schnittstelle die gebundenen Fähigkeiten, sehen keine Cookies und können die API nicht mit der Sitzung aufrufen.
+
+## Marktplatz
+
+Verwaltung → Erweiterungen → Marktplatz: Plugins, Widgets, Dashboard-Vorlagen und Apps aus **Quellen** suchen,
+installieren, aktualisieren, zurückdrehen (außer Vorlagen) und entfernen. Eine Quelle ist ein Verzeichnis im Web (oder im
+LAN) mit `index.json` und `index.json.sig`; der Index ist mit einem Ed25519-Schlüssel signiert, die Plattform kennt nur den
+öffentlichen Teil.
+
+### Quellen und Schlüssel
+
+- **Hinzufügen:** Marktplatz → Quellen → „Quelle hinzufügen“ mit Name, Adresse (das Verzeichnis, z. B.
+  `https://markt.example.org/`) und öffentlichem Schlüssel (`smarthome-market-v1:<base64>`). Die Quelle wird sofort
+  abgerufen und nur mit gültiger Signatur angelegt. Die Liste zeigt Schlüssel-ID, Stand (`serial`) und den letzten Abruf.
+- **Abruf:** alle 6 Stunden (der erste 1 Minute nach dem Start) und auf Knopfdruck („Jetzt abrufen“, „Alle abrufen“).
+  Zeitlimit 30 s, höchstens 5 Weiterleitungen. Die Signatur wird vor dem Parsen geprüft. Ein Index mit falscher Signatur,
+  kleinerem `serial` oder gleichem `serial` mit anderem Inhalt wird abgelehnt: Die Quelle zeigt „Fehler“ mit Grund, der
+  zuletzt gültige Stand bleibt (auch ohne Internet) sichtbar und installierbar.
+- **HTTP** ist erlaubt (private Quellen im LAN). Der Inhalt ist durch die Signatur geschützt, aber wer mitliest, sieht, was
+  installiert wird. Bilder und Pakete einer Quelle im Internet dürfen nicht auf Adressen im LAN zeigen; nur eine Quelle,
+  deren eigene Adresse im LAN liegt, darf auf das LAN verweisen.
+- **Ein Paket gehört seiner Quelle:** Updates kommen nur aus der Quelle, aus der es installiert wurde. Bieten zwei Quellen
+  dieselbe ID an, ist nur eine installierbar; wechseln heißt entfernen und neu installieren. IDs der mitgelieferten
+  Plugins, eingebauten Widgets und Vorlagen, eingebetteter Apps und von Hand hochgeladener Widget-Pakete sind belegt.
+- Eine Quelle lässt sich deaktivieren (ihre Pakete bleiben installiert, bekommen aber keine Updates) und entfernen, wenn
+  nichts mehr aus ihr installiert ist. „Vorabversionen“ zeigt je Quelle auch Versionen wie `1.2.0-rc.1`.
+
+### Offizielle Quelle einrichten
+
+Die Plattform bringt die offizielle Quelle als festen Eintrag mit, sobald Adresse und Schlüssel im Code stehen
+(`internal/market.OfficialURL`, `internal/marketindex.OfficialKey`; der Supervisor vertraut demselben Schlüssel). Solange
+beide leer sind, erscheint sie nicht. Einmalig:
+
+1. Schlüsselpaar erzeugen und den privaten Teil direkt in 1Password ablegen (er wird nie in eine Datei geschrieben):
+   `smarthome market keygen` gibt den privaten Schlüssel (`smarthome-market-secret-v1:…`) auf stdout und den öffentlichen
+   samt Schlüssel-ID auf stderr aus. Die stdout-Zeile als Feld eines 1Password-Eintrags speichern (z. B. Eintrag
+   „Smarthome Marktplatz“, Feld `credential`), nicht in eine Datei umleiten.
+2. Öffentlichen Schlüssel und Adresse in die beiden Konstanten eintragen und eine neue Version bauen.
+3. Veröffentlichen:
+
+   ```sh
+   smarthome market pack ./mein-plugin --type plugin --out out/mein-plugin-1.0.0.tar.gz   # gibt SHA-256 und Größe aus
+   smarthome market index packages.yaml --out out/          # baut index.json, serial + 1
+   op run --env-file market.env -- smarthome market sign out/ # SMARTHOME_MARKET_KEY aus 1Password
+   smarthome market verify out/ --key "smarthome-market-v1:…" # prüft wie die Plattform
+   ```
+
+   `market.env` enthält nur den Verweis, kein Geheimnis: `SMARTHOME_MARKET_KEY=op://<Tresor>/Smarthome Marktplatz/credential`.
+   `sign` verweigert die Arbeit ohne die Variable. Danach `out/` auf den Webserver kopieren (Artefakte und Bilder unter den
+   Adressen aus `packages.yaml`).
+
+`packages.yaml` hat die Form des Index: `name`, `packages` mit `type` (`plugin|widget|template|app`), `id`, `name`,
+`summary`, `description` (je `de`/`en`), `author`, `license`, `homepage`, `icon`/`screenshots` (`url`, optional `file`),
+`rating`, `requires` und `versions` (`version`, `released`, `min_platform`, `changelog`, `artifacts` mit `platform`
+`linux/amd64|linux/arm64|any`, `url` und optional `file`: eine lokale Datei wird statt eines Downloads gehasht). Apps
+tragen statt Artefakten einen Katalog-Eintrag `app` mit Image samt Digest (`…@sha256:…`).
+
+### Private Quellen
+
+Eine eigene Quelle braucht ein eigenes Schlüsselpaar (`smarthome market keygen`), einen Webserver (im LAN genügt HTTP)
+und dieselben Schritte wie oben; in der Plattform wird sie mit ihrem öffentlichen Schlüssel unter Quellen hinzugefügt.
+Den Schlüssel einer Quelle ändern: „Schlüssel ändern“; der Index muss ab dem nächsten Abruf mit dem neuen signiert sein.
+
+**Apps aus privaten Quellen** installiert der Supervisor nur, wenn er dem Schlüssel selbst vertraut – er nimmt nie
+Schlüssel vom Kern an. Die öffentlichen Schlüssel kommagetrennt in `compose.yaml` beim Dienst `supervisor` eintragen und
+neu starten:
+
+```yaml
+    environment:
+      SMARTHOME_SUPERVISOR_MARKET_KEYS: "smarthome-market-v1:<base64>,smarthome-market-v1:<base64>"
+```
+
+Ohne Eintrag meldet die Installation „der App-Supervisor vertraut dem Schlüssel dieser Quelle nicht“. Der offizielle
+Schlüssel ist eingebaut. Marktplatz-Apps brauchen ein Image mit Digest; ein reiner Tag wird abgelehnt.
+
+### Installieren, Updates, Zurück
+
+- Nur eine Installation gleichzeitig („Es läuft schon eine Installation“). Fortschritt: laden, prüfen (Hash aus dem
+  Index), entpacken, aktivieren.
+- **Plugins:** Vor der Installation zeigt eine Bestätigung, was das Plugin mitbringt (Seiten, Widgets, Aktionen mit Stufe,
+  MQTT-Bereiche, Laufzeit; Plugins haben Netzwerkzugriff). Marktplatz-Plugins liegen root-eigen unter
+  `<Datenverzeichnis>/market/plugins/<id>` (die vorige Version in `<id>.prev`) und laufen wie alle Plugins unter eigener
+  UID; im Container legt sie der Launcher ab, der das Archiv selbst noch einmal prüft. Nach der ersten Installation ist
+  ein Plugin **deaktiviert**: unter Verwaltung → Erweiterungen → Plugins aktivieren und konfigurieren. Manifest mit
+  `builtin: true` (und damit serielle Geräte) ist Marktplatz-Plugins verwehrt.
+- **MQTT-Bereiche** (`mqtt_topics`) dürfen sich mit keinem anderen Plugin überschneiden: Installation und Bestätigung
+  lehnen ein solches Plugin ab („MQTT-Themen überschneiden sich“). Treffen sich Bereiche trotzdem (z. B. ein mitgeliefertes
+  Plugin bekommt in einer neuen Version den Bereich eines Marktplatz-Plugins), gilt der Vorrang mitgeliefert vor von Hand
+  abgelegt vor Marktplatz: nur das nachrangige Plugin startet nicht (Status „Fehlgeschlagen“ mit Grund); unter
+  Plugins gleicher Herkunft starten beide nicht.
+- **Updates** einzeln je Paket (bewusst kein „Alle aktualisieren“: vor einem Update wird nicht automatisch gesichert).
+  Konfiguration und Daten eines Plugins bleiben. Startet ein Plugin nach dem Update nicht mehr, zeigt der Marktplatz das
+  am Paket; „Zurück auf <Version>“ stellt die vorige Version mit einem Klick wieder her (Plugins und Widgets; Vorlagen
+  haben kein Zurück).
+- **Entfernen:** Die Plugin-Daten (`<Datenverzeichnis>/plugins/<id>`) bleiben, außer „Daten auch löschen“ ist gewählt.
+  Gelöscht werden nur Daten eines entfernten Marktplatz-Plugins (nie die eines mitgelieferten oder von Hand abgelegten);
+  seine UID vergibt der Launcher danach nie wieder.
+- **Fehlermeldungen** eines Auftrags nennen Gründe aus Paket, Quelle oder MQTT-Prüfung; andere Fehler (Dateisystem,
+  Datenbank, Launcher) erscheinen als „interner Fehler (Details im Protokoll)“, die Einzelheiten stehen im Protokoll des
+  Kerns.
+- **Vorlagen** erscheinen nach der Installation unter Verwaltung → Dashboards → „Dashboard anlegen“; vor dem Anlegen werden
+  ihre Plätze (Fähigkeiten, Geräte, Räume) zugeordnet. Eigene Dashboards lassen sich dort „Als Vorlage exportieren“.
+- Die Plattform-Version (`min_platform` im Index) setzt der Build (`make docker VERSION=…`, Standard `0.6.0-dev`).
+
+### Abschottung fremder Widgets und Plugin-Seiten
+
+Seiten und Widgets von Marktplatz-Plugins sowie alle Widget-Pakete laufen in einem Rahmen
+(`<iframe sandbox="allow-scripts">`, eigener undurchsichtiger Ursprung, CSP ohne Netzwerkzugriff). Mitgelieferte und von
+Hand unter `--plugin-dir` abgelegte Plugins laufen weiter im Ursprung des Kerns. Im Rahmen gilt:
+
+- keine Cookies, kein `fetch` (auch nicht auf die Plattform), keine Formulare, Popups oder Navigation der Hauptseite;
+- Widgets erreichen über die Brücke nur ihre gebundenen Fähigkeiten (Zustand, Befehle, Verlauf, Schnappschüsse),
+  Plugin-Seiten nur die Aktionen des eigenen Plugins – mit den Rechten des angemeldeten Benutzers;
+- **kein Kamera-Livebild:** `stream()` liefert im Rahmen `null`, fremde Kamera-Widgets zeigen nur Schnappschüsse;
+- höchstens 64 KiB je Nachricht und 50 Nachrichten pro Sekunde (bei Dauerüberlast wird der Rahmen neu geladen);
+  Plugin-Seiten höchstens 20 000 px hoch;
+- die Dateien laufen über einen Token-Pfad (`/sandbox/<token>/…`), der an Sitzung, Benutzer und Herkunft gebunden ist,
+  höchstens 12 Stunden gilt und mit dem Abmelden endet.
+
+Widgets, die direkt `/api/v1/…` aufrufen, funktionieren im Rahmen nicht mehr; sie müssen die `host`-Schnittstelle
+benutzen.
+
+### Datensicherung und Wiederherstellung
+
+Die Sicherung enthält die Datenbank mit Quellen, letztem gültigem Index und der Liste der installierten Pakete, nicht die
+Paketdateien. Beim Start (also auch nach einer Wiederherstellung auf leerer Platte) gleicht die Plattform die Liste mit der
+Platte ab und installiert fehlende Pakete aus ihrer Quelle **in der gespeicherten Version** neu; Plugins behalten
+Konfiguration und Aktiviert-Schalter. Gibt es die Version in der Quelle nicht mehr, bleibt das Paket „Fehlgeschlagen“ mit
+dem Hinweis, es zu aktualisieren; ebenso bei deaktivierter Quelle oder wenn die Quelle andere Bytes für dieselbe Version
+liefert (dann wird nichts installiert). Ein Plugin, dessen ID inzwischen ein mitgeliefertes oder von Hand abgelegtes
+Plugin trägt, bleibt „Fehlgeschlagen“ (`id_taken`) statt bei jedem Start neu installiert zu werden. Eine Installation oder
+Entfernung, die ein Absturz unterbrochen hat, steht nach dem Start auf „Fehlgeschlagen“ (`interrupted`) und lässt sich
+erneut anstoßen. Ein Zurückdrehen merkt sich die Prüfsumme der vorigen Version, so dass die Wiederherstellung auch dann
+keine anderen Bytes annimmt, wenn die Quelle die Version zwischendurch nicht mehr angeboten hat. Plugin-Daten
+(`<Datenverzeichnis>/plugins/<id>`) und App-Daten deckt das nicht ab (wie bisher: das Datenverzeichnis mitsichern). Zur
+Wiederherstellung auf einen Stand vor einer Installation siehe [Hinweise zum Update](#hinweise-zum-update-auf-die-version-mit-marktplatz).
+
+### Restrisiken
+
+- **DNS zwischen Prüfung und Abruf:** Ob eine Quelle „im LAN“ liegt (und ihre Bilder und Pakete dann auf LAN-Adressen
+  zeigen dürfen), entscheidet eine eigene Namensauflösung ihres Hosts vor dem Abruf. Ein feindlicher DNS-Server kann dabei
+  anders antworten als beim Abruf selbst. Eine öffentliche Quelle erreicht trotzdem keine LAN-Adressen (geprüft wird die
+  tatsächlich gewählte Adresse); als „im LAN“ gelten kann nur ein Host, den ein Administrator als Quelle eingetragen hat.
+- **Supervisor und Index:** Der Index einer Quelle mit Apps geht nach jedem Abruf im Hintergrund an den Supervisor; ist er
+  nicht erreichbar, holt die regelmäßige Prüfung der Apps das nach.
 
 ## Kiosk-Modus
 
@@ -700,8 +896,8 @@ nichts verändert, und HA-Automationen laufen dort weiter.
 
 ## Bekannte Grenzen
 
-- Plugin-Seiten laufen im Origin des Kerns (mit dessen Sitzung). Für die eingebauten Plugins vertretbar; bevor fremde
-  Plugins installiert werden können (Marktplatz), müssen ihre Seiten in eine Sandbox.
+- Seiten mitgelieferter und von Hand abgelegter Plugins laufen im Origin des Kerns (mit dessen Sitzung); nur
+  Marktplatz-Plugins und Widget-Pakete sind abgeschottet (siehe [Marktplatz](#abschottung-fremder-widgets-und-plugin-seiten)).
 - Die Web-App baut mit Node 20 / SvelteKit 2; das Update auf Node 22 / SvelteKit 3 steht aus.
 - Noch keine Image-Registry und keine Installer-URL.
 - HTTPS nur über einen Reverse Proxy; Web Push braucht ihn (siehe [Benachrichtigungen](#benachrichtigungen)).

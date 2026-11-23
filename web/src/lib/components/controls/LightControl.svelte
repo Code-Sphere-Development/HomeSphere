@@ -51,8 +51,17 @@
   </label>
 {/if}
 {#if commands.includes('set_color') && color !== undefined}
-  <label class="field inline">
+  <label class="field inline color">
     <span>{t('controls.color')}</span>
     <input type="color" value={color} {disabled} onchange={(e) => run('set_color', { rgb: e.currentTarget.value })} />
+    <span class="hex">{color.toUpperCase()}</span>
   </label>
 {/if}
+
+<style>
+  .color .hex {
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-muted);
+    font-weight: 400;
+  }
+</style>

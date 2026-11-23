@@ -221,6 +221,7 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, u identity
 		if err := s.deps.Identity.DeleteSession(ctx, old.Value); err != nil {
 			return identity.Client{}, err
 		}
+		s.sandbox.DropSession(identity.HashSessionToken(old.Value))
 	}
 	client, err := s.deps.Identity.ClientForLogin(ctx, u.ID, cookieClientID(r), r.UserAgent(), u.Locale)
 	if err != nil {
@@ -322,8 +323,14 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.record(ctx, securityEntry(userAuditActor(u), "auth.setup", "user", u.ID, u.DisplayName,
 		map[string]any{"ip": ClientIP(ctx), "client_id": client.ID}, audit.ResultOK))
-	// The first administrator must set up two-factor authentication next.
-	writeJSON(w, http.StatusCreated, viewSession(u, identity.MFAStatus{Required: true}, false))
+	// With security.require_admin_2fa on, the first administrator must set
+	// up two-factor authentication next.
+	mfa, err := s.deps.Identity.MFAStatus(ctx, u.ID)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, viewSession(u, mfa, false))
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
@@ -392,6 +399,7 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 			internalError(w, r, err)
 			return
 		}
+		s.sandbox.DropSession(a.session.IDHash)
 		s.record(ctx, securityEntry(a.auditActor(), "auth.logout", "user", a.user.ID, a.user.DisplayName,
 			map[string]any{"ip": ClientIP(ctx), "client_id": a.session.ClientID}, audit.ResultOK))
 		// The device's push subscriptions would deliver this user's

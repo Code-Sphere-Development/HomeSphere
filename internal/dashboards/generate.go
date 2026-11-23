@@ -165,18 +165,8 @@ func Generate(template string, visible []devices.DeviceView, ff FormFactor) Layo
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		a, b := entries[i], entries[j]
-		if (a.dev.Area == nil) != (b.dev.Area == nil) {
-			return a.dev.Area != nil
-		}
-		if a.dev.Area != nil && b.dev.Area != nil && a.dev.Area.ID != b.dev.Area.ID {
-			pa, pb := a.dev.Area, b.dev.Area
-			if pa.Position != pb.Position {
-				return pa.Position < pb.Position
-			}
-			if an, bn := strings.ToLower(pa.Name), strings.ToLower(pb.Name); an != bn {
-				return an < bn
-			}
-			return pa.ID < pb.ID
+		if c := devices.CompareAreas(a.dev.Area, b.dev.Area); c != 0 {
+			return c < 0 // floor, then room name; no room last
 		}
 		if a.name != b.name {
 			return a.name < b.name

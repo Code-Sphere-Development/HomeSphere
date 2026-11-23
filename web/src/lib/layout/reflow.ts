@@ -1,37 +1,55 @@
 import { intersects } from './overlap';
 import { place } from './place';
-import { MAX_WIDGET_H, MAX_Y, type LayoutV2, type SectionV2, type SizeLimits, type WidgetV2 } from './types';
+import { MAX_WIDGET_H, MAX_Y, sectionCols, type LayoutV2, type SectionV2, type SizeLimits, type WidgetV2 } from './types';
 
 const finiteOr1 = (n: number) => (Number.isFinite(n) ? n : 1);
 const reading = (a: WidgetV2, b: WidgetV2) => a.y! - b.y! || a.x! - b.x!;
 
+/** A reflowed section narrower than this many columns takes the full width (two 2-column halves on a phone help nobody). */
+export const MIN_SECTION_COLS = 4;
+
+/** A section's width on another grid: scaled, full width when that leaves fewer than MIN_SECTION_COLS columns. */
+function scaledSectionW(s: SectionV2, fromCols: number, toCols: number): number {
+  const from = sectionCols(s, fromCols);
+  if (from >= fromCols) return 0;
+  const w = Math.round((from * toCols) / fromCols);
+  return w < MIN_SECTION_COLS || w >= toCols ? 0 : w;
+}
+
 /**
- * Moves a layout to another grid width: x and w scale by toCols/fromCols, w is
- * clamped to [1, toCols], then every widget is placed again in reading order
- * (top to bottom, left to right; unpositioned ones keep their list order at
- * the end) with a cursor, so the reading order is kept. The result fits the
- * grid and has no overlap. Also used for an
- * inherited layout (`inherited_from`): fromCols = columns of the source form
- * factor, toCols = columns of the current one.
+ * Moves a layout to another grid width. Section widths scale by
+ * toCols/fromCols (full width below MIN_SECTION_COLS); within a section, x
+ * and w scale with the section's grid, w is clamped to [1, section columns],
+ * then every widget is placed again in reading order (top to bottom, left to
+ * right; unpositioned ones keep their list order at the end) with a cursor,
+ * so the reading order is kept. The result fits the grid and has no overlap.
+ * Also used for an inherited layout (`inherited_from`): fromCols = columns
+ * of the source form factor, toCols = columns of the current one.
  */
 export function reflow(l: LayoutV2, fromCols: number, toCols: number): LayoutV2 {
-  const ratio = toCols / fromCols;
   const sections = l.sections.map((s): SectionV2 => {
+    const fromSC = sectionCols(s, fromCols);
+    const w = scaledSectionW(s, fromCols, toCols);
+    const toSC = sectionCols({ w }, toCols);
+    const ratio = toSC / fromSC;
     const positioned = s.widgets.filter((w) => w.x !== undefined && w.y !== undefined).sort(reading);
     const rest = s.widgets.filter((w) => w.x === undefined || w.y === undefined);
     const widgets = [...positioned, ...rest].map((w) => {
       const c: WidgetV2 = {
         ...w,
-        w: Math.min(toCols, Math.max(1, finiteOr1(Math.round(w.w * ratio)))),
+        w: Math.min(toSC, Math.max(1, finiteOr1(Math.round(w.w * ratio)))),
         h: Math.min(MAX_WIDGET_H, Math.max(1, finiteOr1(w.h)))
       };
       delete c.x;
       delete c.y;
       return c;
     });
-    return { ...s, widgets };
+    const out: SectionV2 = { ...s, widgets };
+    if (w > 0) out.w = w;
+    else delete out.w;
+    return out;
   });
-  return { ...l, sections: sections.map((s) => flowSection(s, toCols)) };
+  return { ...l, sections: sections.map((s) => flowSection(s, sectionCols(s, toCols))) };
 }
 
 /**
@@ -80,44 +98,104 @@ export function compact(l: LayoutV2, cols: number): LayoutV2 {
 }
 
 /**
- * Puts `widgetId` at x/y (clamped into the grid); tiles it collides with are
- * pushed down below it, cascading. Unknown id: layout unchanged.
+ * Puts `widgetId` at x/y (clamped into its section's grid); tiles it
+ * collides with are pushed down below it, cascading. Unknown id: layout
+ * unchanged. `cols`: the dashboard's columns.
  */
 export function move(l: LayoutV2, widgetId: string, x: number, y: number, cols: number): LayoutV2 {
-  return change(l, widgetId, cols, (w) => {
+  return change(l, widgetId, cols, (w, cols) => {
     const nx = Math.min(Math.max(0, Math.round(x)), cols - w.w);
     return { ...w, x: nx, y: Math.min(Math.max(0, Math.round(y)), MAX_Y - w.h) };
   });
 }
 
 /**
- * Resizes `widgetId`, clamped to the widget type's limits and the grid
- * (the minimum width is capped by the grid, as on the server); tiles in the
- * way are pushed down. Unknown id: layout unchanged.
+ * Resizes `widgetId`, clamped to the widget type's limits and its section's
+ * grid (the minimum width is capped by the grid, as on the server); tiles
+ * in the way are pushed down. Unknown id: layout unchanged.
  */
 export function resize(
   l: LayoutV2, widgetId: string, w: number, h: number, cols: number, spec: SizeLimits
 ): LayoutV2 {
-  const maxW = Math.min(cols, spec.max?.w || cols);
-  const maxH = Math.min(MAX_WIDGET_H, spec.max?.h || MAX_WIDGET_H);
-  const nw = Math.min(maxW, Math.max(Math.min(spec.min.w, cols), 1, Math.round(w)));
-  const nh = Math.min(maxH, Math.max(spec.min.h, 1, Math.round(h)));
-  return change(l, widgetId, cols, (cur) => ({
-    ...cur,
-    w: nw,
-    h: nh,
-    x: Math.min(cur.x!, cols - nw)
-  }));
+  return change(l, widgetId, cols, (cur, cols) => {
+    const maxW = Math.min(cols, spec.max?.w || cols);
+    const maxH = Math.min(MAX_WIDGET_H, spec.max?.h || MAX_WIDGET_H);
+    const nw = Math.min(maxW, Math.max(Math.min(spec.min.w, cols), 1, Math.round(w)));
+    const nh = Math.min(maxH, Math.max(spec.min.h, 1, Math.round(h)));
+    return { ...cur, w: nw, h: nh, x: Math.min(cur.x!, cols - nw) };
+  });
 }
 
-function change(l: LayoutV2, widgetId: string, cols: number, fn: (w: WidgetV2) => WidgetV2): LayoutV2 {
+/**
+ * Moves `widgetId` into section `sectionId` at x/y of that section's grid
+ * (clamped). A widget wider than the target section becomes as wide as the
+ * section; tiles in the way are pushed down. Unknown widget or section, or
+ * the widget is already there: layout unchanged (use move).
+ */
+export function moveToSectionAt(
+  l: LayoutV2, widgetId: string, sectionId: string, x: number, y: number, cols: number
+): LayoutV2 {
+  const placed = place(l, cols);
+  const from = placed.sections.find((s) => s.widgets.some((w) => w.id === widgetId));
+  const to = placed.sections.find((s) => s.id === sectionId);
+  if (!from || !to || from === to) return l;
+  const widget = from.widgets.find((w) => w.id === widgetId)!;
+  const sc = sectionCols(to, cols);
+  const w = Math.min(widget.w, sc);
+  const moved: WidgetV2 = {
+    ...widget,
+    w,
+    x: Math.min(Math.max(0, Math.round(x)), sc - w),
+    y: Math.min(Math.max(0, Math.round(y)), MAX_Y - widget.h)
+  };
+  return {
+    ...placed,
+    sections: placed.sections.map((s) =>
+      s === from
+        ? { ...s, widgets: s.widgets.filter((x) => x.id !== widgetId) }
+        : s === to
+          ? { ...s, widgets: settle([...s.widgets, moved], moved) }
+          : s
+    )
+  };
+}
+
+/**
+ * Sets the width of a section (0: full). Widgets wider than the new grid
+ * become as wide as it; widgets that no longer fit where they are get a new
+ * spot (first free one), the others keep theirs.
+ */
+export function setSectionWidth(l: LayoutV2, sectionId: string, w: number, cols: number): LayoutV2 {
+  const next: LayoutV2 = {
+    ...l,
+    sections: place(l, cols).sections.map((s) => {
+      if (s.id !== sectionId) return s;
+      const out: SectionV2 = { ...s };
+      if (w > 0 && w < cols) out.w = Math.round(w);
+      else delete out.w;
+      const sc = sectionCols(out, cols);
+      out.widgets = s.widgets.map((wd) => {
+        const c = { ...wd, w: Math.min(wd.w, sc) };
+        if (c.x === undefined || c.x + c.w > sc) {
+          delete c.x;
+          delete c.y;
+        }
+        return c;
+      });
+      return out;
+    })
+  };
+  return place(next, cols);
+}
+
+function change(l: LayoutV2, widgetId: string, cols: number, fn: (w: WidgetV2, sectionCols: number) => WidgetV2): LayoutV2 {
   const placed = place(l, cols);
   return {
     ...placed,
     sections: placed.sections.map((s) => {
       const target = s.widgets.find((w) => w.id === widgetId);
       if (!target || target.x === undefined) return s;
-      return { ...s, widgets: settle(s.widgets, fn(target)) };
+      return { ...s, widgets: settle(s.widgets, fn(target, sectionCols(s, cols))) };
     })
   };
 }

@@ -6,6 +6,8 @@
   import { formatDate, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import DataTable from '$lib/components/admin/DataTable.svelte';
+  import FilterBar from '$lib/components/admin/FilterBar.svelte';
+  import type { FilterChip } from '$lib/admin/table';
 
   interface Entry {
     id: string;
@@ -68,6 +70,22 @@
     await load();
   });
 
+  // Filters apply on change; the target ID is the visible search field.
+  const fmtLocal = (v: string) => (v ? formatDate(new Date(v)) : '');
+  const chips = $derived.by((): FilterChip[] => {
+    const out: FilterChip[] = [];
+    const drop = (fn: () => void) => () => (fn(), void load());
+    if (actor) out.push({ key: 'actor', label: `${t('admin.audit.actor')}: ${users.find((u) => u.id === actor)?.display_name ?? actor}`, remove: drop(() => (actor = '')) });
+    if (from) out.push({ key: 'from', label: `${t('admin.audit.from')}: ${fmtLocal(from)}`, remove: drop(() => (from = '')) });
+    if (to) out.push({ key: 'to', label: `${t('admin.audit.to')}: ${fmtLocal(to)}`, remove: drop(() => (to = '')) });
+    if (securityOnly) out.push({ key: 'security', label: t('admin.audit.security_only'), remove: drop(() => (securityOnly = false)) });
+    return out;
+  });
+  function resetFilters() {
+    actor = from = to = '';
+    securityOnly = false;
+    void load();
+  }
   const details = (e: Entry) => (e.details === null || e.details === undefined ? '' : JSON.stringify(e.details, null, 2));
 
   const columns = [
@@ -86,20 +104,21 @@
 <h1 class="page-title">{t('admin.audit.title')}</h1>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-<form class="filters" onsubmit={(e) => (e.preventDefault(), load())}>
+<FilterBar {chips} onreset={resetFilters} id="audit-filters">
+  {#snippet search()}
+    <label class="field"><span>{t('admin.audit.target_id')}</span><input type="search" bind:value={target} autocomplete="off" onchange={() => load()} /></label>
+  {/snippet}
   <label class="field">
     <span>{t('admin.audit.actor')}</span>
-    <select bind:value={actor}>
+    <select bind:value={actor} onchange={() => load()}>
       <option value="">{t('admin.all')}</option>
       {#each users as u (u.id)}<option value={u.id}>{u.display_name}</option>{/each}
     </select>
   </label>
-  <label class="field"><span>{t('admin.audit.target_id')}</span><input bind:value={target} autocomplete="off" /></label>
-  <label class="field"><span>{t('admin.audit.from')}</span><input type="datetime-local" bind:value={from} /></label>
-  <label class="field"><span>{t('admin.audit.to')}</span><input type="datetime-local" bind:value={to} /></label>
-  <label class="field inline"><input type="checkbox" bind:checked={securityOnly} /> {t('admin.audit.security_only')}</label>
-  <div class="actions"><button type="submit">{t('admin.audit.apply')}</button></div>
-</form>
+  <label class="field"><span>{t('admin.audit.from')}</span><input type="datetime-local" bind:value={from} onchange={() => load()} /></label>
+  <label class="field"><span>{t('admin.audit.to')}</span><input type="datetime-local" bind:value={to} onchange={() => load()} /></label>
+  <label class="field inline"><input type="checkbox" bind:checked={securityOnly} onchange={() => load()} /> {t('admin.audit.security_only')}</label>
+</FilterBar>
 
 {#if loaded}
   <DataTable
@@ -122,11 +141,6 @@
 {/if}
 
 <style>
-  .filters {
-    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-    align-items: end;
-    margin-bottom: 1rem;
-  }
   pre {
     margin: 0.3rem 0 0;
     max-width: 28rem;

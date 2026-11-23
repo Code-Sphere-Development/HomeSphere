@@ -11,6 +11,7 @@ vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn(), goto: vi.fn() }));
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
+let template: string | null = null;
 const dashboard = {
   id: 'dash1',
   slug: 'mein',
@@ -43,7 +44,7 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (url: string) => {
       if (url.includes('/dashboards/mein')) {
-        return json({ dashboard, layout: { version: 2, fit: false, sections: [] }, revision: 1, inherited_from: null });
+        return json({ dashboard: { ...dashboard, template }, layout: { version: 2, fit: false, sections: [] }, revision: 1, inherited_from: null });
       }
       if (url.endsWith('/devices')) return json({ devices: [] });
       if (url.endsWith('/admin/areas')) return json({ areas: [] });
@@ -53,6 +54,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  template = null;
   vi.unstubAllGlobals();
   app.set({ me: null, navigation: null, plugins: [], apps: [] });
 });
@@ -72,4 +74,12 @@ test('an admin can switch the dashboard into edit mode', async () => {
   expect(screen.queryByRole('button', { name: 'Bearbeiten' })).toBeNull();
   await fireEvent.click(screen.getByRole('button', { name: 'Fertig' }));
   expect(await screen.findByRole('button', { name: 'Bearbeiten' })).toBeTruthy();
+});
+
+test('a standard dashboard has no edit button, not even for an admin (converted under Verwaltung only)', async () => {
+  template = 'lighting';
+  app.set({ me: me(true), navigation: null, plugins: [], apps: [] });
+  render(Page);
+  await screen.findByRole('heading', { name: 'Mein Dashboard' });
+  expect(screen.queryByRole('button', { name: 'Bearbeiten' })).toBeNull();
 });
