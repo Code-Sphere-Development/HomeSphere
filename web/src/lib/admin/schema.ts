@@ -25,7 +25,22 @@ export interface Field {
   minLength?: number;
   maxLength?: number;
   def?: string | number | boolean;
+  /** For an array of strings whose items name a choice set (format): the values to tick, with labels. */
+  options?: Choice[];
 }
+
+/** A value of a dynamic choice set with its display text. */
+export interface Choice {
+  value: string;
+  label: string;
+}
+
+/**
+ * Dynamic choice sets by format name: a string property with "format":
+ * name becomes a choice among them, an array whose items have that format
+ * a set of ticks (e.g. "task-list": the task lists the viewer sees).
+ */
+export type Choices = Record<string, Choice[]>;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -53,7 +68,7 @@ function titleOf(name: string, p: Obj, tr: Translations): string {
   return /^[\w-]+(\.[\w-]+)+$/.test(raw) ? name : raw;
 }
 
-function fieldOf(name: string, p: unknown, required: boolean, tr: Translations): Field {
+function fieldOf(name: string, p: unknown, required: boolean, tr: Translations, choices: Choices): Field {
   const base: Field = { name, title: name, description: '', kind: 'unsupported', required, enumValues: [], enumLabels: [] };
   if (!isObj(p)) return base;
   base.title = titleOf(name, p, tr);
@@ -72,8 +87,11 @@ function fieldOf(name: string, p: unknown, required: boolean, tr: Translations):
     }
     return base;
   }
+  const choiceSet = (node: Obj) => (typeof node.format === 'string' && Object.hasOwn(choices, node.format) ? choices[node.format] : undefined);
   switch (p.type) {
     case 'string': {
+      const set = choiceSet(p);
+      if (set) return { ...base, kind: 'enum', enumValues: set.map((c) => c.value), enumLabels: set.map((c) => c.label) };
       const kind: FieldKind = p.format === 'password' ? 'password' : p.format === 'uri' ? 'uri' : 'string';
       return { ...base, kind, minLength: num('minLength'), maxLength: num('maxLength') };
     }
@@ -87,7 +105,17 @@ function fieldOf(name: string, p: unknown, required: boolean, tr: Translations):
       if (!isObj(it) || COMPLEX.some((k) => k in it) || 'enum' in it) return base;
       if (it.type !== 'string' && it.type !== 'number' && it.type !== 'integer') return base;
       const def = Array.isArray(p.default) ? p.default.map(String).join('\n') : undefined;
-      return { ...base, def, kind: 'array', itemKind: it.type, uniqueItems: p.uniqueItems === true, minItems: num('minItems'), maxItems: num('maxItems') };
+      const options = it.type === 'string' ? choiceSet(it) : undefined;
+      return {
+        ...base,
+        def,
+        kind: 'array',
+        itemKind: it.type,
+        uniqueItems: p.uniqueItems === true,
+        minItems: num('minItems'),
+        maxItems: num('maxItems'),
+        ...(options ? { options } : {})
+      };
     }
     default:
       return base;
@@ -95,11 +123,11 @@ function fieldOf(name: string, p: unknown, required: boolean, tr: Translations):
 }
 
 /** The editable form of a schema, or null if it is not an object with properties we understand. */
-export function analyze(schema: unknown, tr: Translations = {}): Field[] | null {
+export function analyze(schema: unknown, tr: Translations = {}, choices: Choices = {}): Field[] | null {
   if (!isObj(schema) || schema.type !== 'object' || !isObj(schema.properties)) return null;
   if (COMPLEX.some((k) => k in schema)) return null;
   const required = new Set(Array.isArray(schema.required) ? (schema.required as string[]) : []);
-  return Object.entries(schema.properties).map(([name, p]) => fieldOf(name, p, required.has(name), tr));
+  return Object.entries(schema.properties).map(([name, p]) => fieldOf(name, p, required.has(name), tr, choices));
 }
 
 export type Draft = Record<string, string | boolean>;

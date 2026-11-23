@@ -1,0 +1,123 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { get } from 'svelte/store';
+import { ApiError } from './api';
+import { locale, t } from './i18n';
+import { atLeast, createFeed, dueText, isTaskNotification, mondayOf, shortName, taskDashboardPath, type FeedDeps } from './tasks';
+
+const api = vi.hoisted(() => ({ request: vi.fn() }));
+vi.mock('./api', async (orig) => ({ ...(await orig<typeof import('./api')>()), request: api.request }));
+
+beforeEach(() => locale.set('de'));
+afterEach(() => api.request.mockReset());
+
+/** A trigger source the test fires by hand. */
+function trigger(): FeedDeps & { fire: (ids: string[] | null) => void; count: () => number } {
+  const subs = new Set<(ids: string[] | null) => void>();
+  return {
+    onChange(reload) {
+      subs.add(reload);
+      return () => subs.delete(reload);
+    },
+    fire: (ids) => subs.forEach((cb) => cb(ids)),
+    count: () => subs.size
+  };
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+test('feed: loads while subscribed, reloads for its lists, access and reconnect only', async () => {
+  const deps = trigger();
+  let n = 0;
+  const load = vi.fn(async () => ++n);
+  const feed = createFeed(load, (ids) => ids.includes('l1'), deps);
+  const seen: unknown[] = [];
+  const off = feed.subscribe((s) => seen.push(s));
+  await flush();
+  expect(seen.at(-1)).toEqual({ status: 'ready', data: 1 });
+  deps.fire(['l2']); // another list
+  await flush();
+  expect(load).toHaveBeenCalledTimes(1);
+  deps.fire(['l2', 'l1']);
+  await flush();
+  deps.fire(null); // access changed or reconnected
+  await flush();
+  expect(seen.at(-1)).toEqual({ status: 'ready', data: 3 });
+  feed.reload();
+  await flush();
+  expect(load).toHaveBeenCalledTimes(4);
+  off();
+  expect(deps.count()).toBe(0);
+  feed.reload(); // not subscribed: nothing
+  expect(load).toHaveBeenCalledTimes(4);
+});
+
+test('feed: 404 is denied, a failed reload keeps the data', async () => {
+  const deps = trigger();
+  let answer: () => Promise<number> = async () => {
+    throw new ApiError('not_found', 404);
+  };
+  const feed = createFeed(() => answer(), () => true, deps);
+  const off = feed.subscribe(() => {});
+  await flush();
+  expect(get(feed)).toEqual({ status: 'denied', data: null });
+  answer = async () => 7;
+  deps.fire(null);
+  await flush();
+  expect(get(feed)).toEqual({ status: 'ready', data: 7 });
+  answer = async () => {
+    throw new ApiError('internal', 500);
+  };
+  deps.fire(null);
+  await flush();
+  expect(get(feed)).toEqual({ status: 'ready', data: 7 });
+  off();
+});
+
+test('feed: a failed first load is failed', async () => {
+  const feed = createFeed(async () => Promise.reject(new Error('down')), () => true, trigger());
+  const off = feed.subscribe(() => {});
+  await flush();
+  expect(get(feed).status).toBe('failed');
+  off();
+});
+
+test('due text is written out, never only colour', () => {
+  const day = (d: string) => `D${d}`;
+  const today = '2026-11-23';
+  expect(dueText(t, '2026-11-23', '', today, false, day)).toBe('heute');
+  expect(dueText(t, '2026-11-24', '18:00', today, false, day)).toBe('morgen, 18:00');
+  expect(dueText(t, '2026-11-26', '', today, false, day)).toBe('in 3 Tagen');
+  expect(dueText(t, '2026-12-04', '', today, false, day)).toBe('am D2026-12-04');
+  expect(dueText(t, '2026-11-20', '', today, true, day)).toBe('überfällig seit 3 Tagen');
+  expect(dueText(t, '2026-11-22', '', today, true, day)).toBe('überfällig seit 1 Tag');
+  // The core says overdue while the browser's day is still the due day (time zones): at least 1 day.
+  expect(dueText(t, '2026-11-23', '', today, true, day)).toBe('überfällig seit 1 Tag');
+  expect(dueText(t, '', '', today, false, day)).toBe('');
+  locale.set('en');
+  expect(dueText(t, '2026-11-20', '', today, true, day)).toBe('overdue for 3 days');
+});
+
+test('levels, names, weeks and notification keys', () => {
+  expect([atLeast('edit', 'complete'), atLeast('complete', 'complete'), atLeast('view', 'complete'), atLeast(undefined, 'view')]).toEqual([
+    true,
+    true,
+    false,
+    false
+  ]);
+  expect(shortName('Anna Lisa Müller')).toBe('Anna');
+  expect(shortName('Maximiliane')).toBe('Maximilia…');
+  expect(mondayOf('2026-11-29')).toBe('2026-11-23');
+  expect(mondayOf('2026-11-23')).toBe('2026-11-23');
+  expect(isTaskNotification('task:t1:2026-11-23')).toBe(true);
+  expect(isTaskNotification('tasks-overdue:u1:2026-11-23')).toBe(true);
+  expect(isTaskNotification('health:x')).toBe(false);
+});
+
+test('the Aufgaben dashboard path, else the start page', async () => {
+  api.request.mockResolvedValueOnce({ dashboards: [{ slug: 'aufgaben-2', template: 'todo' }] });
+  expect(await taskDashboardPath()).toBe('/d/aufgaben-2');
+  api.request.mockResolvedValueOnce({ dashboards: [{ slug: 'licht', template: 'lighting' }] });
+  expect(await taskDashboardPath()).toBe('/');
+  api.request.mockRejectedValueOnce(new Error('down'));
+  expect(await taskDashboardPath()).toBe('/');
+});

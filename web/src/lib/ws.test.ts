@@ -158,3 +158,20 @@ test('market_changed notifies its listeners only', () => {
   s.recv({ type: 'market_changed' });
   expect(market).toHaveBeenCalledTimes(1);
 });
+
+test('tasks_changed hands its list ids to its listeners only', () => {
+  const { c } = setup();
+  c.connect();
+  const s = FakeSocket.instances[0];
+  s.open();
+  const tasks = vi.fn();
+  const access = vi.fn();
+  const off = c.onTasksChanged(tasks);
+  c.onAccessChanged(access);
+  s.recv({ type: 'tasks_changed', list_ids: ['l1', 'l2', 3] });
+  expect(tasks).toHaveBeenCalledWith(['l1', 'l2']);
+  expect(access).not.toHaveBeenCalled();
+  off();
+  s.recv({ type: 'tasks_changed', list_ids: ['l1'] });
+  expect(tasks).toHaveBeenCalledTimes(1);
+});

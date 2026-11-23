@@ -1,6 +1,7 @@
 package dashboards
 
 import (
+	"encoding/json"
 	"sort"
 	"strconv"
 	"strings"
@@ -130,21 +131,32 @@ func generatedFor(template string, d devices.DeviceView, c devices.CapabilityVie
 	return genTile // alarm, door, window, motion, water, fan, heating
 }
 
+// TaskList is a task list the viewer may see, for the Aufgaben dashboard
+// (template todo); Recurring when it holds recurring tasks.
+type TaskList struct {
+	ID, Name  string
+	Recurring bool
+}
+
 // Generate builds the layout of a template dashboard for ff from the
 // devices the viewer may see (devices.Registry.ListVisible): it can show
 // nothing else. Sections follow the area order (without area last), widgets
 // the device name; ReadOnly is set below control level. Every widget has its
 // size for ff and is placed (Place), so the result fits the grid of ff
 // without gaps beyond what the sizes force. Templates without device content
-// (and unknown ones) yield no sections.
-func Generate(template string, visible []devices.DeviceView, ff FormFactor) LayoutV2 {
+// (and unknown ones) yield no sections. The Aufgaben dashboard is made from
+// lists, the task lists the viewer may see (in their order), instead.
+func Generate(template string, visible []devices.DeviceView, lists []TaskList, ff FormFactor) LayoutV2 {
 	cols := Columns(ff)
 	out := LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}
-	if template == TemplateHealth {
+	switch template {
+	case TemplateHealth:
 		out.Sections = append(out.Sections, SectionV2{ID: "s1", Widgets: []WidgetV2{
 			{ID: "w1", Type: "health_summary", W: cols, H: 1},
 			{ID: "w2", Type: "health_list", W: cols, H: 4}}})
 		return Place(out, cols)
+	case TemplateTodo:
+		return generateTodo(lists, ff)
 	}
 	tpl, ok := LookupTemplate(template)
 	if !ok || !tpl.Available {
@@ -197,6 +209,46 @@ func Generate(template string, visible []devices.DeviceView, ff FormFactor) Layo
 		s := &out.Sections[len(out.Sections)-1]
 		s.Widgets = append(s.Widgets, WidgetV2{ID: "w" + strconv.Itoa(n), Type: g.typ, W: min(sz.W, cols), H: sz.H,
 			CapabilityID: e.cap.ID, ReadOnly: e.cap.Level < policy.LevelControl})
+	}
+	return Place(out, cols)
+}
+
+// Sizes of the Aufgaben dashboard: the cleaning plan over the full width
+// (a day list on phones, so taller), each list in a section of its own,
+// side by side where the grid is wide enough.
+var (
+	genChoreWeek = generated{"chore_week", tileSize{Size{4, 6}, Size{8, 4}, Size{12, 4}}}
+	genTaskList  = generated{"task_list", tileSize{Size{4, 4}, Size{4, 4}, Size{6, 4}}}
+)
+
+// generateTodo builds the Aufgaben dashboard: on top the cleaning plan over
+// the lists having recurring tasks (if any), then one section per list,
+// titled with its name, holding its task list widget.
+func generateTodo(lists []TaskList, ff FormFactor) LayoutV2 {
+	cols := Columns(ff)
+	out := LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}
+	var recurring []string
+	for _, l := range lists {
+		if l.Recurring {
+			recurring = append(recurring, l.ID)
+		}
+	}
+	n := 0
+	widget := func(g generated, cfg any) WidgetV2 {
+		n++
+		sz := g.size.of(ff)
+		raw, _ := json.Marshal(cfg)
+		return WidgetV2{ID: "w" + strconv.Itoa(n), Type: g.typ, W: min(sz.W, cols), H: sz.H, Config: raw}
+	}
+	if len(recurring) > 0 {
+		out.Sections = append(out.Sections, SectionV2{ID: "s1", Title: "Putzplan",
+			Widgets: []WidgetV2{widget(genChoreWeek, map[string]any{"list_ids": recurring})}})
+	}
+	for _, l := range lists {
+		w := widget(genTaskList, map[string]any{"list_id": l.ID})
+		// The section is as wide as its widget: lists sit side by side.
+		out.Sections = append(out.Sections, SectionV2{ID: "s" + strconv.Itoa(len(out.Sections)+1), Title: l.Name, W: w.W,
+			Widgets: []WidgetV2{w}})
 	}
 	return Place(out, cols)
 }

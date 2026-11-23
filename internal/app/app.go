@@ -278,6 +278,16 @@ func New(cfg Config) (*App, error) {
 	a.tasks.SetLocation(func() *time.Location { return geo().Loc })
 	a.tasks.UseSettings(a.settings)
 	a.tasks.SetBus(a.bus)
+	// The Aufgaben dashboard is open to everyone who sees a task list
+	// (spec §10); its widgets filter by the lists' rights themselves.
+	a.dashboards.SetTemplateAudience(dashboards.TemplateTodo, func(ctx context.Context, sub policy.Subject) bool {
+		lists, err := a.tasks.VisibleLists(ctx, sub)
+		if err != nil {
+			slog.Error("app: task lists for the Aufgaben dashboard", "err", err)
+			return false
+		}
+		return len(lists) > 0
+	})
 	a.taskAuto = tasks.NewAutomations(a.tasks, policy.NewIdentityLookup(a.identity), a.bus, nil,
 		tasks.ReminderTimeSetting(a.settings))
 	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity, a.taskAuto))

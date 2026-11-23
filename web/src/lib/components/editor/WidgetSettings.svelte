@@ -8,7 +8,8 @@
 </script>
 
 <script lang="ts">
-  import { analyze } from '$lib/admin/schema';
+  import { analyze, type Choice, type Choices } from '$lib/admin/schema';
+  import { taskLists } from '$lib/tasks';
   import { locale, t } from '$lib/i18n';
   import type { WidgetV2 } from '$lib/layout';
   import type { WidgetSpec } from '$lib/widgets/contract';
@@ -59,7 +60,19 @@
 
   // The form follows the chosen type; a new type starts with its own (empty) settings.
   const currentSpec = $derived(type === widget.type ? spec : typeChoices.find((c) => c.spec.type === type)?.spec);
-  const fields = $derived(currentSpec?.configSchema ? analyze(currentSpec.configSchema) : null);
+  // A schema naming the task lists ("format": "task-list") offers those
+  // the viewer sees; the form waits for them.
+  const needsTaskLists = $derived(JSON.stringify(currentSpec?.configSchema ?? {}).includes('"format":"task-list"'));
+  let taskListChoices = $state<Choice[] | null>(null);
+  $effect(() => {
+    if (!needsTaskLists) return;
+    return taskLists.subscribe((s) => {
+      if (s.data) taskListChoices = s.data.map((l) => ({ value: l.id, label: l.name }));
+      else if (s.status !== 'loading') taskListChoices = [];
+    });
+  });
+  const choices = $derived<Choices>(taskListChoices ? { 'task-list': taskListChoices } : {});
+  const fields = $derived(currentSpec?.configSchema ? analyze(currentSpec.configSchema, {}, choices) : null);
   const hasForm = $derived(!!currentSpec && !!fields && fields.length > 0);
   const formId = `wset-${Math.random().toString(36).slice(2)}`;
 </script>
@@ -101,11 +114,14 @@
       </label>
     {/if}
 
-    {#if hasForm && currentSpec}
+    {#if hasForm && currentSpec && needsTaskLists && taskListChoices === null}
+      <p class="meta" role="status">{t('common.loading')}</p>
+    {:else if hasForm && currentSpec}
       {#key type}
         <SchemaForm
           schema={currentSpec.configSchema}
           value={type === widget.type ? (widget.config ?? {}) : {}}
+          {choices}
           {formId}
           onsubmit={(v) => onapply({ type, sectionId: section, config: (v ?? {}) as Record<string, unknown> })}
         />

@@ -1,0 +1,40 @@
+{
+  "name": "every 3 days after completion",
+  "rule": {
+    "freq": "daily",
+    "interval": 3,
+    "mode": "after_done"
+  },
+  "next": [
+    {
+      "due": "2026-11-01",
+      "done_on": "2026-11-20",
+      "today": "2026-11-20",
+      "next": "2026-11-23",
+      "skipped": []
+    },
+    {
+      "due": "2026-11-25",
+      "done_on": "2026-11-23",
+      "today": "2026-11-23",
+      "next": "2026-11-26",
+      "skipped": []
+    }
+  ],
+  "occurrences": [
+    {
+      "first": "2026-11-24",
+      "from": "2026-11-23",
+      "to": "2026-11-29",
+      "dates": [
+        "2026-11-24"
+      ]
+    },
+    {
+      "first": "2026-12-24",
+      "from": "2026-11-23",
+      "to": "2026-11-29",
+      "dates": []
+    }
+  ]
+}

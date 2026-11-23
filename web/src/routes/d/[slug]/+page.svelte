@@ -7,7 +7,7 @@
   import { t } from '$lib/i18n';
   import { app, formFactor } from '$lib/stores/app';
   import type { FormFactor } from '$lib/formfactor';
-  import { onAccessChanged, onDeviceChanged, onReconnected } from '$lib/ws';
+  import { onAccessChanged, onDeviceChanged, onReconnected, onTasksChanged } from '$lib/ws';
   import Grid from '$lib/components/dashboard/Grid.svelte';
   import EditMode from '$lib/components/editor/EditMode.svelte';
 
@@ -34,7 +34,8 @@
       const [d, devs] = await Promise.all([loadDashboard(s, ff), loadDevices()]);
       if (my !== seq) return; // a newer load is under way
       dashboard = d.dashboard;
-      layout = d.layout;
+      // An unchanged layout is kept: its widgets (and what they show) stay.
+      if (JSON.stringify(d.layout) !== JSON.stringify(layout)) layout = d.layout;
       inheritedFrom = d.inherited_from;
       layoutFor = ff;
       devices = devs;
@@ -63,6 +64,13 @@
     const reload = () => void load(slug, $formFactor);
     const offs = [onAccessChanged(reload), onReconnected(reload), onDeviceChanged(reload)];
     return () => offs.forEach((off) => off());
+  });
+
+  // The Aufgaben dashboard is made of the viewer's task lists: a list
+  // added, renamed or given recurring tasks changes it.
+  $effect(() => {
+    if (dashboard?.template !== 'todo') return;
+    return onTasksChanged(() => void load(slug, $formFactor));
   });
 </script>
 

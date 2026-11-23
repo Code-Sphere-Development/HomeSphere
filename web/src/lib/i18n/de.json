@@ -1613,7 +1613,9 @@
       "none": "Dieses Widget hat keine weiteren Einstellungen.",
       "apply": "Übernehmen",
       "remove": "Widget entfernen",
-      "text": "Text"
+      "text": "Text",
+      "list_id": "Liste",
+      "list_ids": "Listen (keine: alle mit wiederkehrenden Aufgaben)"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
@@ -1652,7 +1654,8 @@
     },
     "loading_failed": "Die Mitteilungen konnten nicht geladen werden.",
     "action_failed": "Die Änderung konnte nicht gespeichert werden. Bitte versuche es erneut.",
-    "ack_failed": "Die Bestätigung ist fehlgeschlagen – die kritische Meldung wird weiter wiederholt. Bitte erneut bestätigen."
+    "ack_failed": "Die Bestätigung ist fehlgeschlagen – die kritische Meldung wird weiter wiederholt. Bitte erneut bestätigen.",
+    "open_tasks": "Zu den Aufgaben"
   },
   "automations": {
     "fields": {
@@ -2476,5 +2479,141 @@
   },
   "floors": {
     "none": "Ohne Etage"
+  },
+  "tasks": {
+    "weekday_short": {
+      "mo": "Mo",
+      "tu": "Di",
+      "we": "Mi",
+      "th": "Do",
+      "fr": "Fr",
+      "sa": "Sa",
+      "su": "So"
+    },
+    "rule": {
+      "title": "Wiederholung",
+      "repeat": "Wiederholen",
+      "every": "Alle",
+      "interval": "Abstand",
+      "unit": {
+        "daily": "Tag(e)",
+        "weekly": "Woche(n)",
+        "monthly": "Monat(e)",
+        "yearly": "Jahr(e)"
+      },
+      "mode": "Berechnung",
+      "mode_fixed": "Nach festem Plan",
+      "mode_after_done": "Ab dem Tag der Erledigung",
+      "weekdays": "An Wochentagen",
+      "monthday": "Am Tag des Monats",
+      "month": "Im Monat",
+      "preview": "Vorschau",
+      "next_dates": "Die nächsten Termine",
+      "next_dates_after_done": "Die nächsten Termine, wenn jeweils am Fälligkeitstag erledigt",
+      "needs_due": "Für Wiederholung und Vorschau eine Fälligkeit angeben.",
+      "invalid": {
+        "interval": "Der Abstand muss zwischen 1 und 365 liegen.",
+        "weekdays": "Mindestens einen Wochentag wählen.",
+        "monthday": "Diesen Tag gibt es im gewählten Monat nicht.",
+        "month": "Einen Monat wählen.",
+        "freq": "Eine Wiederholung wählen.",
+        "mode": "Eine Berechnung wählen."
+      },
+      "and": "und",
+      "daily_one": "Jeden Tag",
+      "daily_other": "Alle {n} Tage",
+      "weekly_one": "Jede Woche {days}",
+      "weekly_other": "Alle {n} Wochen {days}",
+      "monthly_one": "Jeden Monat am {day}.",
+      "monthly_other": "Alle {n} Monate am {day}.",
+      "month_end": "(in kürzeren Monaten am Monatsletzten)",
+      "yearly_one": "Jedes Jahr am {day}. {month}",
+      "yearly_other": "Alle {n} Jahre am {day}. {month}",
+      "daily_after_one": "Einen Tag nach Erledigung",
+      "daily_after_other": "Alle {n} Tage nach Erledigung",
+      "weekly_after_one": "Eine Woche nach Erledigung",
+      "weekly_after_other": "Alle {n} Wochen nach Erledigung",
+      "monthly_after_one": "Einen Monat nach Erledigung",
+      "monthly_after_other": "Alle {n} Monate nach Erledigung",
+      "yearly_after_one": "Ein Jahr nach Erledigung",
+      "yearly_after_other": "Alle {n} Jahre nach Erledigung"
+    },
+    "due": {
+      "today": "heute",
+      "tomorrow": "morgen",
+      "in_days": "in {n} Tagen",
+      "on": "am {date}",
+      "overdue_one": "überfällig seit 1 Tag",
+      "overdue_other": "überfällig seit {n} Tagen"
+    },
+    "list": {
+      "no_list": "Keine Liste gewählt. In den Widget-Einstellungen eine Liste auswählen.",
+      "no_access": "Keine Berechtigung",
+      "failed": "Die Aufgaben konnten nicht geladen werden.",
+      "counts": "{open} offen",
+      "counts_overdue": "{open} offen, davon {overdue} überfällig",
+      "empty": "Keine offenen Aufgaben.",
+      "new": "Neue Aufgabe",
+      "add": "Hinzufügen",
+      "show_done": "Erledigte anzeigen",
+      "hide_done": "Erledigte ausblenden",
+      "complete": "„{title}“ abhaken",
+      "reopen": "Wieder öffnen",
+      "reopen_title": "„{title}“ wieder öffnen",
+      "done": "Erledigt",
+      "recurring": "wiederkehrend",
+      "assignee": "Zuständig: {name}",
+      "edit": "„{title}“ bearbeiten",
+      "completed": "„{title}“ erledigt.",
+      "undo": "Rückgängig",
+      "already_done": "Die Aufgabe wurde inzwischen schon erledigt oder geändert.",
+      "undo_expired": "Das lässt sich nicht mehr rückgängig machen.",
+      "action_failed": "Das hat nicht geklappt. Bitte erneut versuchen."
+    },
+    "week": {
+      "title": "Putzplan",
+      "prev": "Vorherige Woche",
+      "next": "Nächste Woche",
+      "this_week": "Diese Woche",
+      "range": "{from} – {to}",
+      "task": "Aufgabe",
+      "today": "heute",
+      "empty": "Keine wiederkehrenden Aufgaben in dieser Woche.",
+      "nothing": "Nichts geplant",
+      "done": "erledigt",
+      "open": "offen",
+      "skipped": "ausgelassen",
+      "overdue": "überfällig",
+      "nobody": "niemand",
+      "complete": "„{title}“ für heute abhaken",
+      "tick": "Abhaken",
+      "failed": "Der Putzplan konnte nicht geladen werden."
+    },
+    "dialog": {
+      "new_title": "Neue Aufgabe",
+      "edit_title": "Aufgabe bearbeiten",
+      "title": "Titel",
+      "notes": "Notiz",
+      "due_date": "Fällig am",
+      "due_time": "Uhrzeit",
+      "assignee": "Zuständig",
+      "nobody": "Niemand",
+      "rotation": "Wechsel",
+      "rotation_hint": "Personen, die sich beim Abhaken abwechseln, in Reihenfolge. Zum Sortieren ziehen oder die Pfeile nutzen.",
+      "rotation_empty": "Kein Wechsel.",
+      "rotation_add": "Person hinzufügen",
+      "rotation_choose": "Person wählen",
+      "move_up": "{name} nach oben",
+      "move_down": "{name} nach unten",
+      "remove": "{name} entfernen",
+      "delete": "Löschen",
+      "delete_confirm": "Wirklich löschen?",
+      "save": "Speichern",
+      "title_required": "Bitte einen Titel angeben.",
+      "due_required": "Eine wiederkehrende Aufgabe braucht eine Fälligkeit.",
+      "rule_invalid": "Die Wiederholung ist unvollständig.",
+      "save_failed": "Die Aufgabe konnte nicht gespeichert werden.",
+      "delete_failed": "Die Aufgabe konnte nicht gelöscht werden."
+    }
   }
 }

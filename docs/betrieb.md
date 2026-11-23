@@ -538,9 +538,12 @@ unter „Ohne Etage“). Nach so einem Import die Etagen neu zuordnen oder vorhe
 
 ## Dashboards und Editor
 
-Beim ersten Start legt der Kern fünf Standard-Dashboards an (Beleuchtung, Medien, Sicherheit, Raumklima, Wartung/Health).
-Sie werden aus den Geräten erzeugt, die der jeweilige Betrachter sehen darf, und sind zunächst nur für Admins offen;
-wer sie noch sehen darf, legt die Verwaltung fest (Rollen und Freigaben). Dazu kommen eigene Dashboards.
+Beim ersten Start legt der Kern sechs Standard-Dashboards an (Beleuchtung, Aufgaben, Medien, Sicherheit, Raumklima,
+Wartung/Health). Sie werden aus den Geräten erzeugt, die der jeweilige Betrachter sehen darf, und sind zunächst nur für
+Admins offen; wer sie noch sehen darf, legt die Verwaltung fest (Rollen und Freigaben). Dazu kommen eigene Dashboards.
+Das Dashboard „Aufgaben“ entsteht aus den Aufgabenlisten des Betrachters und ist für alle offen, die mindestens eine
+Liste sehen. Installationen, die vor den Aufgaben eingerichtet wurden, legen es unter Verwaltung › Dashboards aus der
+Vorlage an.
 
 - **Bearbeiten:** Admins sehen auf jedem Dashboard die Schaltfläche „Bearbeiten“. Der Editor arbeitet direkt auf dem
   Dashboard: Kacheln ziehen und am Griff unten rechts vergrößern, „Widget hinzufügen“ (Suche über Geräte, Fähigkeiten,
