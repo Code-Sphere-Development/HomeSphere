@@ -1456,6 +1456,7 @@
     "section_width": "Width of section “{title}”",
     "section_drag": "Drag section “{title}” to move it",
     "width_full": "Full width",
+    "width_col": "{part} ({n} column)",
     "width_cols": "{part} ({n} columns)",
     "section_down": "Move section “{title}” down",
     "section_delete": "Delete section “{title}”",

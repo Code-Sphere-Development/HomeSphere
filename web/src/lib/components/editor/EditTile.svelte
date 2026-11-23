@@ -7,6 +7,7 @@
   import type { RegisteredWidget } from '$lib/widgets/registry';
   import Icon from '../Icon.svelte';
   import TileFrame from '../dashboard/TileFrame.svelte';
+  import { createAutoScroll } from './autoscroll';
   import type { Broken } from './ops';
 
   /**
@@ -71,6 +72,8 @@
     /** Where the pointer grabbed the tile, from its top left corner (px). */
     ox: number;
     oy: number;
+    /** The page's scroll position at the start (the page may scroll while dragging). */
+    scrollY: number;
   };
   let el = $state<HTMLDivElement>();
   let drag: Drag | null = null;
@@ -85,10 +88,17 @@
     over?.setAttribute('data-drop-over', '');
   }
 
-  /** The grid of another section under the pointer, if any. */
+  const autoScroll = createAutoScroll();
+
+  /**
+   * The grid of another section under the pointer, if any: anywhere over
+   * that section counts (also the empty space below a short section beside
+   * a tall one).
+   */
   function otherGrid(e: PointerEvent): HTMLElement | null {
-    const g = document.elementFromPoint?.(e.clientX, e.clientY)?.closest<HTMLElement>('[data-section-grid]') ?? null;
-    return g && g.dataset.sectionGrid !== sectionId ? g : null;
+    const sec = document.elementFromPoint?.(e.clientX, e.clientY)?.closest<HTMLElement>('[data-esection]') ?? null;
+    if (!sec || sec.dataset.esection === sectionId) return null;
+    return sec.querySelector<HTMLElement>('[data-section-grid]');
   }
 
   /** Size of one grid step (cell plus gap) of the section grid the tile is in. */
@@ -111,13 +121,23 @@
     el?.focus();
     onselect();
     const r = el?.getBoundingClientRect();
-    drag = { mode, id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: e.clientX - (r?.left ?? 0), oy: e.clientY - (r?.top ?? 0), ...cell() };
+    drag = {
+      mode,
+      id: e.pointerId,
+      sx: e.clientX,
+      sy: e.clientY,
+      ox: e.clientX - (r?.left ?? 0),
+      oy: e.clientY - (r?.top ?? 0),
+      scrollY: window.scrollY,
+      ...cell()
+    };
   }
 
   function track(e: PointerEvent) {
     if (!drag || e.pointerId !== drag.id) return;
+    autoScroll.update(e.clientY);
     const dx = Math.round((e.clientX - drag.sx) / drag.colW);
-    const dy = Math.round((e.clientY - drag.sy) / drag.rowH);
+    const dy = Math.round((e.clientY + window.scrollY - drag.scrollY - drag.sy) / drag.rowH);
     if (drag.mode === 'move') {
       setOver(otherGrid(e));
       ghost = over ? null : { x: Math.min(Math.max(0, widget.x + dx), cols - widget.w), y: Math.max(0, widget.y + dy), w: widget.w, h: widget.h };
@@ -133,17 +153,21 @@
     const mode = drag.mode;
     drag = null;
     ghost = null;
+    autoScroll.stop();
     const target = mode === 'move' ? otherGrid(e) : null;
     setOver(null);
     if (target) {
-      // The cell of the target grid under the tile's top left corner.
+      // The cell of the target grid under the tile's top left corner; a row
+      // below its content (dropped in the empty space under it) becomes the
+      // first free row.
       const r = target.getBoundingClientRect();
       const tcols = Number(target.dataset.cols) || 1;
+      const rows = Number(target.dataset.rows) || 0;
       const colGap = parseFloat(getComputedStyle(target).columnGap) || 0;
       const colW = (target.clientWidth + colGap) / tcols || 1;
       const x = Math.round((e.clientX - d.ox - r.left) / colW);
       const y = Math.round((e.clientY - d.oy - r.top) / d.rowH);
-      onmovesection(target.dataset.sectionGrid!, Number.isFinite(x) ? x : 0, Number.isFinite(y) ? y : 0);
+      onmovesection(target.dataset.sectionGrid!, Number.isFinite(x) ? x : 0, Math.min(rows, Number.isFinite(y) ? y : 0));
       return;
     }
     if (!g) return;
@@ -155,6 +179,7 @@
     drag = null;
     ghost = null;
     setOver(null);
+    autoScroll.stop();
   }
 
   const label = $derived(t('editor.tile_label', { title, x: widget.x + 1, y: widget.y + 1, w: widget.w, h: widget.h }));

@@ -190,7 +190,7 @@ export function brokenReason(
  * `sectionGapPx` between rows. Used for the fit/kiosk overflow warning.
  */
 export function contentHeight(
-  l: LayoutV2, rowPx: number, gapPx: number, headingPx: number, sectionGapPx: number, cols = 12
+  l: LayoutV2, cols: number, rowPx: number, gapPx: number, headingPx: number, sectionGapPx: number
 ): number {
   let total = 0;
   let shown = 0;

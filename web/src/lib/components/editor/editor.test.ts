@@ -295,7 +295,7 @@ test('broken tiles: unknown type and references that no longer exist', () => {
 
 test('content height for the fit warning counts rows, gaps and headings', () => {
   const l = layoutOf([{ id: 'a', type: 'tile', x: 0, y: 0, w: 2, h: 3 }]);
-  expect(contentHeight(l, 100, 10, 30, 20)).toBe(3 * 100 + 2 * 10 + 30);
+  expect(contentHeight(l, 4, 100, 10, 30, 20)).toBe(3 * 100 + 2 * 10 + 30);
   // Two half sections share a row: the taller one counts, no gap between them.
   const side: LayoutV2 = {
     version: 2,
@@ -306,8 +306,8 @@ test('content height for the fit warning counts rows, gaps and headings', () => 
       { id: 'c', title: '', area_id: '', collapsible: false, widgets: [{ id: 'z', type: 'tile', x: 0, y: 0, w: 2, h: 1 }] }
     ]
   };
-  expect(contentHeight(side, 100, 10, 30, 20, 12)).toBe(2 * 100 + 10 + 30 + 20 + 100);
-  expect(contentHeight(side, 100, 10, 30, 20, 4)).toBe(2 * 100 + 10 + 30 + 20 + 100 + 20 + 100); // phone: one per row
+  expect(contentHeight(side, 12, 100, 10, 30, 20)).toBe(2 * 100 + 10 + 30 + 20 + 100);
+  expect(contentHeight(side, 4, 100, 10, 30, 20)).toBe(2 * 100 + 10 + 30 + 20 + 100 + 20 + 100); // phone: one per row
 });
 
 // --- palette -------------------------------------------------------------------
@@ -641,7 +641,7 @@ test('edit mode: a section width narrows its grid and its wider widgets; undo re
   const { container } = renderEditor([]);
   await tileOf(container, 'w1');
   const width = screen.getByLabelText('Breite von Abschnitt „Wohnzimmer“') as HTMLSelectElement;
-  expect([...width.options].map((o) => o.textContent)).toEqual(['Volle Breite', '2/3 (3 Spalten)', '1/2 (2 Spalten)', '1/3 (1 Spalten)']);
+  expect([...width.options].map((o) => o.textContent)).toEqual(['Volle Breite', '2/3 (3 Spalten)', '1/2 (2 Spalten)', '1/3 (1 Spalte)']);
   await fireEvent.change(width, { target: { value: '2' } });
   await waitFor(() => expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('1 / 1 / span 1 / span 2'));
   const s1 = container.querySelector<HTMLElement>('[data-esection="s1"]')!;
@@ -680,7 +680,7 @@ test('edit mode: sections reorder by dragging the handle', async () => {
   await tileOf(container, 'w1');
   const order = () => [...container.querySelectorAll<HTMLElement>('[data-esection]')].map((s) => s.dataset.esection);
   expect(order()).toEqual(['s1', 's2']);
-  const handle = container.querySelector<HTMLElement>('[data-esection="s2"] .handle')!;
+  const handle = container.querySelector<HTMLElement>('[data-esection="s2"] .section-handle')!;
   const onto = container.querySelector<HTMLElement>('[data-esection="s1"]')!;
   const doc = document as Document & { elementFromPoint?: (x: number, y: number) => Element | null };
   const before = doc.elementFromPoint;
@@ -693,8 +693,18 @@ test('edit mode: sections reorder by dragging the handle', async () => {
     doc.elementFromPoint = before;
   }
   await waitFor(() => expect(order()).toEqual(['s2', 's1']));
-  await undo();
+  // A target spanning the whole row: its lower half means after (left edge or not).
+  doc.elementFromPoint = () => onto;
+  try {
+    await fireEvent.pointerDown(handle, { button: 0, pointerId: 5, clientX: 0, clientY: 0 });
+    await fireEvent.pointerMove(handle, { pointerId: 5, clientX: 0, clientY: 0.9 });
+    await fireEvent.pointerUp(handle, { pointerId: 5 });
+  } finally {
+    doc.elementFromPoint = before;
+  }
   await waitFor(() => expect(order()).toEqual(['s1', 's2']));
+  await undo();
+  await waitFor(() => expect(order()).toEqual(['s2', 's1']));
 });
 
 test('edit mode: the settings dialog moves a widget into a narrower section and narrows it', async () => {
@@ -707,4 +717,60 @@ test('edit mode: the settings dialog moves a widget into a narrower section and 
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Übernehmen' }));
   await waitFor(() => expect(sectionOf(container, 'w1')).toBe('s2'));
   expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('1 / 1 / span 1 / span 2');
+});
+
+test('edit mode: the drop cell comes from the pointer, the grab offset and the target grid; rows below its content clamp', async () => {
+  const layout: LayoutV2 = {
+    version: 2,
+    fit: false,
+    sections: [
+      { id: 's1', title: 'Wohnzimmer', area_id: '', collapsible: false, widgets: [{ id: 'w1', type: 'text', x: 0, y: 0, w: 1, h: 1 }] },
+      { id: 's2', title: 'Küche', area_id: '', collapsible: false, w: 3, widgets: [{ id: 't', type: 'text', x: 0, y: 0, w: 1, h: 1 }] }
+    ]
+  };
+  serveDashboard({ phone: { layout, revision: 1, inherited_from: null } });
+  const { container } = renderEditor([]);
+  const tile = await tileOf(container, 'w1');
+  const target = container.querySelector<HTMLElement>('[data-section-grid="s2"]')!;
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+  tile.getBoundingClientRect = () => rect(10, 20, 100, 72);
+  Object.defineProperty(tile, 'offsetHeight', { value: 72, configurable: true });
+  target.getBoundingClientRect = () => rect(100, 200, 390, 144);
+  Object.defineProperty(target, 'clientWidth', { value: 390, configurable: true });
+  const doc = document as Document & { elementFromPoint?: (x: number, y: number) => Element | null };
+  const before = doc.elementFromPoint;
+  doc.elementFromPoint = () => target;
+  const drop = async (cx: number, cy: number) => {
+    await fireEvent.pointerDown(tile, { button: 0, pointerId: 3, clientX: 30, clientY: 40 }); // grabbed 20/20 from the corner
+    await fireEvent.pointerMove(tile, { pointerId: 3, clientX: cx, clientY: cy });
+    await fireEvent.pointerUp(tile, { pointerId: 3, clientX: cx, clientY: cy });
+  };
+  try {
+    // Corner at 100 + 260 (column 2 of 130 px) and 200 + 72 (row 1 of 72 px).
+    await drop(100 + 20 + 260, 200 + 20 + 72);
+  } finally {
+    doc.elementFromPoint = before;
+  }
+  await waitFor(() => expect(sectionOf(container, 'w1')).toBe('s2'));
+  expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('2 / 3 / span 1 / span 1');
+
+  // Far below the target's content: the first row after it (row 2 here = its content rows).
+  await undo();
+  await waitFor(() => expect(sectionOf(container, 'w1')).toBe('s1'));
+  const tile2 = container.querySelector<HTMLElement>('[data-edit-tile="w1"]')!;
+  tile2.getBoundingClientRect = () => rect(10, 20, 100, 72);
+  Object.defineProperty(tile2, 'offsetHeight', { value: 72, configurable: true });
+  const target2 = container.querySelector<HTMLElement>('[data-section-grid="s2"]')!;
+  target2.getBoundingClientRect = () => rect(100, 200, 390, 144);
+  Object.defineProperty(target2, 'clientWidth', { value: 390, configurable: true });
+  doc.elementFromPoint = () => target2;
+  try {
+    await fireEvent.pointerDown(tile2, { button: 0, pointerId: 4, clientX: 30, clientY: 40 });
+    await fireEvent.pointerUp(tile2, { pointerId: 4, clientX: 120, clientY: 200 + 20 + 72 * 9 });
+  } finally {
+    doc.elementFromPoint = before;
+  }
+  await waitFor(() => expect(sectionOf(container, 'w1')).toBe('s2'));
+  expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('2 / 1 / span 1 / span 1');
 });
