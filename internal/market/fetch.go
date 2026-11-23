@@ -1,0 +1,178 @@
+package market
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"smarthome/internal/store"
+)
+
+const (
+	maxRedirects = 5
+	maxSigSize   = 4 << 10
+)
+
+// get downloads url with a 30 s limit and at most limit bytes.
+func (s *Sources) get(ctx context.Context, url string, limit int64) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.httpc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s: HTTP %d", url, resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s: Antwort größer als %d Byte", url, limit)
+	}
+	return data, nil
+}
+
+// fetchIndex loads signature and index of a source and verifies them.
+func (s *Sources) fetchIndex(ctx context.Context, baseURL string, pk PublicKey) (Index, []byte, string, error) {
+	sigBytes, err := s.get(ctx, baseURL+"/"+sigFile, maxSigSize)
+	if err != nil {
+		return Index{}, nil, "", err
+	}
+	data, err := s.get(ctx, baseURL+"/"+indexFile, MaxIndexSize)
+	if err != nil {
+		return Index{}, nil, "", err
+	}
+	sig := string(bytes.TrimSpace(sigBytes))
+	idx, err := VerifyIndex(pk, data, sig)
+	if err != nil {
+		return Index{}, nil, "", err
+	}
+	return idx, data, sig, nil
+}
+
+// Refresh fetches one source. On failure the attempt and the reason are
+// stored with the source and the old index stays; the error is returned too.
+func (s *Sources) Refresh(ctx context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	src, err := s.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	idx, data, sig, err := s.refresh(ctx, src)
+	if err != nil {
+		_, uerr := s.db.ExecContext(ctx, `UPDATE market_sources SET checked_at = ?, last_error = ? WHERE id = ?`,
+			store.FormatTime(s.now()), err.Error(), id)
+		return errors.Join(err, uerr)
+	}
+	now := store.FormatTime(s.now())
+	if _, err := s.db.ExecContext(ctx, `UPDATE market_sources SET serial = ?, index_json = ?, index_sig = ?,
+		fetched_at = ?, checked_at = ?, last_error = '' WHERE id = ?`, idx.Serial, data, sig, now, now, id); err != nil {
+		return err
+	}
+	if src, err = s.Get(ctx, id); err != nil {
+		return err
+	}
+	s.afterIndex(ctx, src, idx, data, sig)
+	return nil
+}
+
+// refresh fetches, verifies and applies the serial rule (spec §4.3).
+func (s *Sources) refresh(ctx context.Context, src Source) (Index, []byte, string, error) {
+	pk, err := ParsePublicKey(src.PublicKey)
+	if err != nil {
+		return Index{}, nil, "", err
+	}
+	idx, data, sig, err := s.fetchIndex(ctx, src.URL, pk)
+	if err != nil {
+		return Index{}, nil, "", err
+	}
+	if idx.Serial < src.Serial {
+		return Index{}, nil, "", fmt.Errorf("Quelle liefert einen älteren Stand (serial %d, bekannt %d)", idx.Serial, src.Serial)
+	}
+	if idx.Serial == src.Serial {
+		var old []byte
+		if err := s.db.QueryRowContext(ctx, `SELECT index_json FROM market_sources WHERE id = ?`, src.ID).Scan(&old); err != nil {
+			return Index{}, nil, "", err
+		}
+		if len(old) > 0 && !bytes.Equal(old, data) {
+			return Index{}, nil, "", fmt.Errorf("Quelle liefert für serial %d einen anderen Inhalt", idx.Serial)
+		}
+	}
+	return idx, data, sig, nil
+}
+
+func (s *Sources) afterIndex(ctx context.Context, src Source, idx Index, data []byte, sig string) {
+	if s.OnIndex != nil {
+		s.OnIndex(src, data, sig)
+	}
+	s.prefetchMedia(ctx, idx)
+}
+
+// RefreshAll fetches every enabled source; errors are kept with the sources.
+func (s *Sources) RefreshAll(ctx context.Context) {
+	list, err := s.List(ctx)
+	if err != nil {
+		slog.Warn("market: sources not listable", "err", err)
+		return
+	}
+	for _, src := range list {
+		if !src.Enabled {
+			continue
+		}
+		if err := s.Refresh(ctx, src.ID); err != nil {
+			slog.Warn("market: refresh failed", "source", src.ID, "err", err)
+		}
+	}
+}
+
+// Run fetches all sources FirstDelay after the start and then every
+// Interval until ctx ends.
+func (s *Sources) Run(ctx context.Context) {
+	timer := time.NewTimer(s.FirstDelay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		s.RefreshAll(ctx)
+		timer.Reset(s.Interval)
+	}
+}
+
+// Index returns the stored verified index of a source with its exact bytes
+// and signature. ErrNotFound if the source has none yet.
+func (s *Sources) Index(ctx context.Context, sourceID string) (Index, []byte, string, error) {
+	var data []byte
+	var sig *string
+	err := s.db.QueryRowContext(ctx, `SELECT index_json, index_sig FROM market_sources WHERE id = ?`, sourceID).Scan(&data, &sig)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(data) == 0) {
+		return Index{}, nil, "", ErrNotFound
+	}
+	if err != nil {
+		return Index{}, nil, "", err
+	}
+	idx, err := ParseIndex(data)
+	if err != nil {
+		return Index{}, nil, "", err
+	}
+	if sig == nil {
+		return Index{}, nil, "", ErrNotFound
+	}
+	return idx, data, *sig, nil
+}
