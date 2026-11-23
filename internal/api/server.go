@@ -462,6 +462,7 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Get("/settings", s.adminGetSettings)
 	r.Patch("/settings", s.adminPatchSettings)
 	r.Get("/plugins", s.adminListPlugins)
+	r.Get("/add-device-options", s.adminAddDeviceOptions)
 	r.Get("/plugins/{id}/config-schema", s.adminGetPluginConfigSchema)
 	r.Post("/plugins/{id}/enable", s.adminEnablePlugin)
 	r.Post("/plugins/{id}/disable", s.adminDisablePlugin)

@@ -94,11 +94,24 @@ type Widget struct {
 	dashboards.WidgetDecl `yaml:",inline"`
 }
 
+// AddDevice is the plugin's entry in the central "Gerät hinzufügen" dialog:
+// one of its own pages that shows how a device of the plugin is added
+// (pairing, connecting a bridge, …). OnlyEnabled hides the entry while the
+// plugin is disabled (a developer tool), instead of offering to enable it.
+type AddDevice struct {
+	Page        string        `yaml:"page"`
+	Title       LocalizedText `yaml:"title"`
+	Description LocalizedText `yaml:"description"`
+	Icon        string        `yaml:"icon"`
+	OnlyEnabled bool          `yaml:"only_enabled"`
+}
+
 // UI lists what a plugin contributes to the user interface.
 type UI struct {
-	Pages   []Page   `yaml:"pages"`
-	Actions []Action `yaml:"actions"`
-	Widgets []Widget `yaml:"widgets"`
+	Pages     []Page     `yaml:"pages"`
+	Actions   []Action   `yaml:"actions"`
+	Widgets   []Widget   `yaml:"widgets"`
+	AddDevice *AddDevice `yaml:"add_device"`
 }
 
 // Manifest is a parsed and validated plugin.yaml. Paths are relative to Dir.
@@ -242,6 +255,9 @@ func (m *Manifest) validate() error {
 	if err := m.validateWidgets(); err != nil {
 		return err
 	}
+	if err := m.validateAddDevice(); err != nil {
+		return err
+	}
 	seen = map[string]bool{}
 	for i, a := range m.UI.Actions {
 		if !itemIDPattern.MatchString(a.ID) || seen[a.ID] {
@@ -253,6 +269,22 @@ func (m *Manifest) validate() error {
 		}
 	}
 	return nil
+}
+
+// validateAddDevice requires ui.add_device (if given) to name one of the
+// plugin's pages and to have a German and an English title and description.
+func (m *Manifest) validateAddDevice() error {
+	a := m.UI.AddDevice
+	if a == nil {
+		return nil
+	}
+	if !slices.ContainsFunc(m.UI.Pages, func(p Page) bool { return p.ID == a.Page }) {
+		return fmt.Errorf("ui.add_device: page %q is not one of ui.pages", a.Page)
+	}
+	if err := checkText("ui.add_device.title", a.Title); err != nil {
+		return err
+	}
+	return checkText("ui.add_device.description", a.Description)
 }
 
 // WidgetType is the dashboard widget type of a plugin widget.

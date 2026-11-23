@@ -47,6 +47,9 @@ const badgeText = (n: number) => (n === 1 ? t('market.update_one') : t('market.u
 
 export const ADMIN_ROOT = '/admin';
 
+/** The Integrationen tab of "Geräte & Dienste" (the page listing the other plugins). */
+const INTEGRATIONS_TAB = ADMIN_AREAS.flatMap((a) => a.pages).find((pg) => pg.plugins === 'others')!.href;
+
 /**
  * Plugin pages that only work as the target of a link (they need a query
  * parameter, e.g. zigbee/device?ieee=…) and so are not listed; their parent
@@ -144,14 +147,35 @@ export function findList(root: HubNode, path: string): HubNode | null {
 }
 
 /**
+ * The `from` query of a page opened from the "Gerät hinzufügen" dialog of
+ * the Integrationen tab (?from=add): its back link leads to that tab.
+ */
+export const ADD_DEVICE_FROM = 'add';
+
+/** The node at `href` anywhere in the tree, or null. */
+function findNode(n: HubNode, href: string): HubNode | null {
+  if (n.href === href) return n;
+  for (const c of n.children ?? []) {
+    const found = findNode(c, href);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
  * The target of a page's back link: for a listed page (or a list) the list
  * it stands in; for a route below a page (/admin/automations/42) that
  * page; a tab leads past its tab row (to /admin); a related page
  * (/admin/merge) to the page that links to it; a plugin page that is not
- * listed (a detail page) belongs to its plugin's list. null for the root
- * and unknown paths.
+ * listed (a detail page) belongs to its plugin's list. A page opened from
+ * the "Gerät hinzufügen" dialog (`from` = ADD_DEVICE_FROM) leads back to
+ * the Integrationen tab. null for the root and unknown paths.
  */
-export function parentOf(root: HubNode, path: string): HubNode | null {
+export function parentOf(root: HubNode, path: string, from?: string | null): HubNode | null {
+  if (from === ADD_DEVICE_FROM && path !== INTEGRATIONS_TAB) {
+    const tab = findNode(root, INTEGRATIONS_TAB);
+    if (tab) return tab;
+  }
   const under = (base: string) => path === base || path.startsWith(base + '/');
   const exact = (n: HubNode, up: HubNode | null): HubNode | null => {
     for (const c of n.children ?? []) {

@@ -1442,6 +1442,27 @@
       "active": "Active filters:",
       "remove": "Remove filter \"{name}\"",
       "reset": "Reset filters"
+    },
+    "add_device": {
+      "button": "Add device",
+      "title": "Add device",
+      "intro": "Choose what the device connects through. The integration guides you through pairing; new devices then appear under Devices.",
+      "search": "Search integrations",
+      "search_placeholder": "Name or description",
+      "list": "Integrations to add from",
+      "groups": {
+        "network": "Radio & network",
+        "integrations": "Integrations",
+        "inactive": "Not active"
+      },
+      "status": {
+        "ready": "Ready",
+        "not_ready": "Not ready – {status}",
+        "disabled": "Integration not active – enable"
+      },
+      "empty": "No integration offers adding devices.",
+      "no_match": "No integration matches “{q}”.",
+      "market": "Get an integration from the marketplace"
     }
   },
   "hardware": {

@@ -13,6 +13,12 @@ ui:
       element: sim-control-page
       script: ui/control.js
       min: admin
+  add_device:   # the entry in the central "Gerät hinzufügen" dialog (only while enabled: a developer tool)
+    page: control
+    title: {de: Simulator-Gerät, en: Simulator device}
+    description: {de: Simulierte Geräte zum Ausprobieren und Testen, en: Simulated devices for trying out and testing}
+    icon: "mdi:flask"
+    only_enabled: true
   actions:
     - {id: trigger_event, min: admin}
     - {id: set_failure_mode, min: admin}

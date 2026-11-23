@@ -1442,6 +1442,27 @@
       "active": "Aktive Filter:",
       "remove": "Filter „{name}“ entfernen",
       "reset": "Filter zurücksetzen"
+    },
+    "add_device": {
+      "button": "Gerät hinzufügen",
+      "title": "Gerät hinzufügen",
+      "intro": "Wähle, womit das Gerät verbunden wird. Die Integration führt dich durch das Koppeln; neue Geräte erscheinen danach unter Geräte.",
+      "search": "Integration suchen",
+      "search_placeholder": "Name oder Beschreibung",
+      "list": "Integrationen zum Hinzufügen",
+      "groups": {
+        "network": "Funk & Netzwerk",
+        "integrations": "Integrationen",
+        "inactive": "Nicht aktiv"
+      },
+      "status": {
+        "ready": "Bereit",
+        "not_ready": "Nicht bereit – {status}",
+        "disabled": "Integration nicht aktiv – aktivieren"
+      },
+      "empty": "Keine Integration bietet das Hinzufügen von Geräten an.",
+      "no_match": "Keine Integration passt zu „{q}“.",
+      "market": "Integration aus dem Marktplatz holen"
     }
   },
   "hardware": {

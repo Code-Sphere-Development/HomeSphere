@@ -7,6 +7,7 @@
 
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { page } from '$app/state';
   import { locale, t } from '$lib/i18n';
   import { onMarketChanged } from '$lib/ws';
   import { listPackages, listSourcesOrNone, marketError, marketUpdates, PACKAGE_TYPES, sortPackages, type MarketPackage } from '$lib/market';
@@ -20,7 +21,9 @@
    * installed packages and the sources are pages of their own (head
    * actions); a package opens its page.
    */
-  let type = $state<PackageType | ''>(last.type);
+  // A link may ask for one type (?type=plugin, from "Gerät hinzufügen").
+  const asked = page.url.searchParams.get('type');
+  let type = $state<PackageType | ''>(PACKAGE_TYPES.includes(asked as PackageType) ? (asked as PackageType) : last.type);
   let q = $state(last.q);
   let sort = $state<PackageSort>(last.sort);
   let packages = $state<MarketPackage[]>([]);

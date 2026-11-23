@@ -172,6 +172,51 @@ func TestPageMin(t *testing.T) {
 	}
 }
 
+// TestManifestAddDevice: ui.add_device names one of the plugin's pages and
+// has German and English texts; without it a manifest has no entry.
+func TestManifestAddDevice(t *testing.T) {
+	const entry = "  add_device: {page: control, title: {de: Simulator-Gerät, en: Simulator device}, " +
+		"description: {de: Gerät anlegen, en: Create a device}, icon: \"mdi:flask\", only_enabled: true}\n"
+	withEntry := func(e string) string {
+		return strings.Replace(exampleManifest, "translations: i18n", strings.TrimSuffix(e, "\n")+"\ntranslations: i18n", 1)
+	}
+	m, err := LoadManifest(writePluginDir(t, exampleManifest))
+	if err != nil || m.UI.AddDevice != nil {
+		t.Fatalf("without add_device: %v %+v", err, m.UI.AddDevice)
+	}
+	// add_device belongs to ui: insert it after the actions line.
+	valid := strings.Replace(exampleManifest, "# min: admin | control | view\n", "# min: admin | control | view\n"+entry, 1)
+	m, err = LoadManifest(writePluginDir(t, valid))
+	if err != nil {
+		t.Fatalf("valid add_device: %v", err)
+	}
+	a := m.UI.AddDevice
+	if a == nil || a.Page != "control" || a.Title["en"] != "Simulator device" || a.Description["de"] != "Gerät anlegen" ||
+		a.Icon != "mdi:flask" || !a.OnlyEnabled {
+		t.Fatalf("add_device %+v", a)
+	}
+	bad := map[string]string{
+		"unknown page":      strings.Replace(entry, "page: control", "page: nope", 1),
+		"missing page":      strings.Replace(entry, "page: control, ", "", 1),
+		"title without en":  strings.Replace(entry, ", en: Simulator device}", "}", 1),
+		"no description":    strings.Replace(entry, "description: {de: Gerät anlegen, en: Create a device}, ", "", 1),
+		"description no de": strings.Replace(entry, "{de: Gerät anlegen, en: Create a device}", "{en: Create a device}", 1),
+		"unknown field":     strings.Replace(entry, "only_enabled: true", "colour: blue", 1),
+	}
+	for name, e := range bad {
+		t.Run(name, func(t *testing.T) {
+			man := strings.Replace(exampleManifest, "# min: admin | control | view\n", "# min: admin | control | view\n"+e, 1)
+			if _, err := LoadManifest(writePluginDir(t, man)); err == nil {
+				t.Fatal("want error")
+			}
+		})
+	}
+	// Outside ui it is an unknown top-level field.
+	if _, err := LoadManifest(writePluginDir(t, withEntry(strings.TrimPrefix(entry, "  ")))); err == nil {
+		t.Fatal("top-level add_device accepted")
+	}
+}
+
 func TestLoadTranslations(t *testing.T) {
 	dir := writePluginDir(t, exampleManifest)
 	if err := os.WriteFile(filepath.Join(dir, "i18n", "de.json"), []byte(`{"a.b": "Eins"}`), 0o644); err != nil {
