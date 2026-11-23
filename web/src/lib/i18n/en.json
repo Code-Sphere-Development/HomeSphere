@@ -118,6 +118,7 @@
     "market_managed": "This package comes from the marketplace; remove it there.",
     "artifact_invalid": "The package is invalid (size, checksum or content).",
     "source_unreachable": "The source cannot be reached.",
+    "topic_conflict": "The plugin's MQTT topics overlap those of another plugin.",
     "shutting_down": "The platform is shutting down.",
     "slot_missing": "Not all required slots are assigned.",
     "slot_unknown": "The assignment does not fit the template.",

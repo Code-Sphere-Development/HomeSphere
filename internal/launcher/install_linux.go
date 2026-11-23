@@ -245,10 +245,35 @@ func (p *platform) uninstall(id string) error {
 	return syncDir(mp)
 }
 
-// purge removes the data directory <data>/plugins/<id> and then the
-// plugin's UID assignment. The plugin owns its directory and may have
-// left symlinks there; removeAllAt never follows them.
-func (p *platform) purge(id string) error {
+// purge removes the data directory <data>/plugins/<id> and then retires
+// the plugin's UID (never assigned again). The plugin owns its directory
+// and may have left symlinks there; removeAllAt never follows them.
+//
+// Only a removed market plugin is purged: an ID of the fixed plugin
+// directories (cfg.Fixed) is refused, and so is one with any version left
+// in <data>/market/plugins (uninstall first). A compromised core must not
+// wipe the data of a bundled plugin or free its UID.
+func (p *platform) purge(cfg Config, id string) error {
+	if cfg.Fixed != nil && cfg.Fixed(id) {
+		return fmt.Errorf("launcher: %s is not a market plugin; its data is not purged", id)
+	}
+	mp, err := p.openMarketPlugins()
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{id, id + suffixPrev, id + suffixNew, id + suffixSwap} {
+		var st unix.Stat_t
+		err := unix.Fstatat(mp, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+		if err == nil {
+			unix.Close(mp)
+			return fmt.Errorf("launcher: market plugin %s is still installed (%s); uninstall it first", id, name)
+		}
+		if !errors.Is(err, unix.ENOENT) {
+			unix.Close(mp)
+			return fmt.Errorf("launcher: check %s: %w", name, err)
+		}
+	}
+	unix.Close(mp)
 	plugins, err := p.openDir(p.dataFD, "plugins", true, []int{0}, 0, 0, 0o711)
 	if err != nil {
 		return err
@@ -260,12 +285,12 @@ func (p *platform) purge(id string) error {
 	if err := syncDir(plugins); err != nil {
 		return err
 	}
-	uid, ok := p.uids[id]
+	uid, ok := p.uids.retire(id)
 	if !ok {
 		return nil
 	}
-	delete(p.uids, id)
 	if err := p.saveUIDs(); err != nil {
+		delete(p.uids, retiredKey(uid))
 		p.uids[id] = uid
 		return err
 	}

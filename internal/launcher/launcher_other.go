@@ -26,7 +26,7 @@ func (p *platform) spawn(Config, string, Target) (*exec.Cmd, error) { return nil
 func (p *platform) install(Config, string) error { return errUnsupported }
 func (p *platform) rollback(string) error        { return errUnsupported }
 func (p *platform) uninstall(string) error       { return errUnsupported }
-func (p *platform) purge(string) error           { return errUnsupported }
+func (p *platform) purge(Config, string) error   { return errUnsupported }
 
 // ForkConfig describes the launcher process serve starts.
 type ForkConfig struct {

@@ -225,3 +225,69 @@ func TestBaseTopicMustNotOverlapOtherPlugin(t *testing.T) {
 		}
 	}
 }
+
+// TestTopicConflictPrecedence: of an overlap between origins only the
+// lower origin's plugin is refused (bundled before manual before market),
+// in Start and in Rescan; a Rescan recomputes the conflicts of the other
+// plugins.
+func TestTopicConflictPrecedence(t *testing.T) {
+	z2m := "needs: [mqtt]\nmqtt_topics: [zigbee2mqtt]\n"
+	e := newEnv(t,
+		fakeSpec{id: "z2m", builtin: true, extra: z2m},
+		fakeSpec{id: "copycat", origin: OriginMarket, extra: "needs: [mqtt]\nmqtt_topics: [zigbee2mqtt/door]\n"},
+		fakeSpec{id: "manual", builtin: true, origin: OriginManual, extra: "needs: [mqtt]\nmqtt_topics: [hand]\n"},
+	)
+	e.host.UseMQTT(&fakeBroker{listening: true})
+	ctx := context.Background()
+	e.start(t)
+	e.waitReady(t, "z2m") // the disabled market plugin does not take its topics away
+	e.waitReady(t, "manual")
+	if st := e.status(t, "copycat"); st.Status != StatusFailed || !strings.Contains(st.LastError, "overlaps") {
+		t.Fatalf("copycat: %+v", st)
+	}
+	if err := e.host.TopicConflict(Manifest{ID: "other", MQTTTopics: []string{"hand/x"}}); err == nil {
+		t.Fatal("TopicConflict: overlap with the manual plugin not reported")
+	}
+	if err := e.host.TopicConflict(Manifest{ID: "copycat", MQTTTopics: []string{"elsewhere"}}); err != nil {
+		t.Fatalf("TopicConflict without overlap: %v", err)
+	}
+
+	// A market plugin installed later over the manual plugin's topics:
+	// Rescan refuses it, the manual plugin keeps running.
+	writeFakePlugin(t, e.root, fakeSpec{id: "late", origin: OriginMarket, extra: "needs: [mqtt]\nmqtt_topics: [hand]\n"})
+	if err := e.host.Rescan(ctx, "late"); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.status(t, "late"); st.Status != StatusFailed {
+		t.Fatalf("late: %+v", st)
+	}
+	if st := e.status(t, "manual"); st.Status != StatusReady {
+		t.Fatalf("manual after rescan of late: %+v", st)
+	}
+
+	// The copycat changes its topics: its conflict is gone, it may run.
+	writeFakePlugin(t, e.root, fakeSpec{id: "copycat", origin: OriginMarket, version: "1.1.0", extra: "needs: [mqtt]\nmqtt_topics: [copycat]\n"})
+	if err := e.host.Rescan(ctx, "copycat"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.host.Enable(ctx, "copycat"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitReady(t, "copycat")
+	// A new bundled version now overlaps the running market plugin: the
+	// market plugin is stopped and failed, the bundled one runs.
+	writeFakePlugin(t, e.root, fakeSpec{id: "z2m", builtin: true, version: "1.1.0", extra: "needs: [mqtt]\nmqtt_topics: [zigbee2mqtt, copycat]\n"})
+	if err := e.host.Rescan(ctx, "z2m"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitReady(t, "z2m")
+	if st := e.status(t, "copycat"); st.Status != StatusFailed || !strings.Contains(st.LastError, "overlaps") {
+		t.Fatalf("copycat after rescan of z2m: %+v", st)
+	}
+	// The bundled plugin gives the topic up again: copycat runs again.
+	writeFakePlugin(t, e.root, fakeSpec{id: "z2m", builtin: true, version: "1.2.0", extra: z2m})
+	if err := e.host.Rescan(ctx, "z2m"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitReady(t, "copycat")
+}

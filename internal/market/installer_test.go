@@ -28,6 +28,19 @@ type fakeHost struct {
 	gate    chan struct{} // if set, Stopped waits for it
 	entered chan struct{} // if set, Stopped signals it before waiting
 	crashes int
+	// topics are the MQTT topic prefixes of other plugins (prefix → ID).
+	topics map[string]string
+}
+
+func (h *fakeHost) TopicConflict(m plugins.Manifest) error {
+	for _, t := range m.MQTTTopics {
+		for prefix, id := range h.topics {
+			if id != m.ID && (t == prefix || strings.HasPrefix(t, prefix+"/") || strings.HasPrefix(prefix, t+"/")) {
+				return errors.New("mqtt_topics " + t + " overlaps " + prefix + " of plugin " + id)
+			}
+		}
+	}
+	return nil
 }
 
 func (h *fakeHost) record(c string) {
@@ -140,8 +153,14 @@ func (e *instEnv) newInstaller(t *testing.T) {
 // pluginArtifact packs plugin "id" in version v; note varies the bytes.
 func pluginArtifact(t *testing.T, id, v string, note ...string) []byte {
 	t.Helper()
+	return pluginArtifactWith(t, id, v, "", note...)
+}
+
+// pluginArtifactWith is pluginArtifact with further manifest lines.
+func pluginArtifactWith(t *testing.T, id, v, extra string, note ...string) []byte {
+	t.Helper()
 	dir := filepath.Join(t.TempDir(), id)
-	write(t, filepath.Join(dir, "plugin.yaml"), "id: "+id+"\nname: {de: Demo, en: Demo}\nversion: "+v+"\nprotocol: 1\nexecutable: run.sh\n", 0o644)
+	write(t, filepath.Join(dir, "plugin.yaml"), "id: "+id+"\nname: {de: Demo, en: Demo}\nversion: "+v+"\nprotocol: 1\nexecutable: run.sh\n"+extra, 0o644)
 	write(t, filepath.Join(dir, "run.sh"), "#!/bin/sh\n# "+v+" "+strings.Join(note, " ")+"\n", 0o755)
 	data, err := packPlugin(dir, filepath.Join(t.TempDir(), "out.tgz"))
 	if err != nil {

@@ -424,10 +424,51 @@ func TestUninstallKeepsDataPurgeRemoves(t *testing.T) {
 	if _, err := os.Stat(victimFile); err != nil {
 		t.Fatalf("symlink target removed: %v", err)
 	}
-	if _, ok := readUIDs(t, e.data)["alpha"]; ok {
+	uids := readUIDs(t, e.data)
+	if _, ok := uids["alpha"]; ok {
 		t.Fatal("uid still assigned after purge")
 	}
+	if len(uids) != 1 || uids[retiredKey(UIDBase)] != UIDBase {
+		t.Fatalf("uid of alpha not retired: %v", uids)
+	}
 	e.mustOp(t, OpPurge, "alpha")
+}
+
+// TestPurgeOnlyRemovedMarketPlugins: purge refuses an ID of the fixed
+// plugin directories and a market plugin that is still installed; their
+// data and UIDs stay. A purged plugin's UID is never assigned again, not
+// even to the same ID.
+func TestPurgeOnlyRemovedMarketPlugins(t *testing.T) {
+	e := newRootEnv(t, "bundled", "alpha", "beta")
+	e.fixed = []string{"bundled"}
+	e.run(t, "bundled")
+	e.refused(t, OpPurge, "bundled", "not a market plugin")
+	if _, err := os.Stat(filepath.Join(e.data, "plugins", "bundled")); err != nil {
+		t.Fatalf("data of the bundled plugin: %v", err)
+	}
+	bundledUID, ok := readUIDs(t, e.data)["bundled"]
+	if !ok {
+		t.Fatal("uid of the bundled plugin dropped")
+	}
+
+	e.run(t, "alpha")
+	e.stage(t, "alpha", plugin("alpha", "v1"))
+	e.mustOp(t, OpInstall, "alpha")
+	e.refused(t, OpPurge, "alpha", "uninstall it first")
+	if _, err := os.Stat(filepath.Join(e.data, "plugins", "alpha")); err != nil {
+		t.Fatalf("data of the installed plugin: %v", err)
+	}
+	alphaUID := readUIDs(t, e.data)["alpha"]
+	e.mustOp(t, OpUninstall, "alpha")
+	e.mustOp(t, OpPurge, "alpha")
+
+	e.run(t, "beta")
+	chownCore(t, filepath.Join(e.data, "run", "plugins", "alpha.sock")) // as the core recreates it
+	e.run(t, "alpha")
+	uids := readUIDs(t, e.data)
+	if uids["bundled"] != bundledUID || uids["beta"] == alphaUID || uids["alpha"] == alphaUID {
+		t.Fatalf("retired uid %d assigned again: %v", alphaUID, uids)
+	}
 }
 
 // TestCopyRefusesSwappedEntries: an entry the core swaps between the

@@ -508,6 +508,7 @@ func TestDryRunArtifactErrors(t *testing.T) {
 	}{
 		{fmt.Errorf("%w: Prüfsumme stimmt nicht", market.ErrArtifact), 422, CodeArtifactInvalid},
 		{fmt.Errorf("%w: http://127.0.0.1/a.tgz: HTTP 404", market.ErrUnreachable), 502, CodeSourceUnreachable},
+		{fmt.Errorf("%w: mqtt_topics \"a\" overlaps \"a\" of plugin \"b\"", market.ErrTopicConflict), 409, CodeTopicConflict},
 	} {
 		m.inst.mu.Lock()
 		m.inst.prepErr = c.err

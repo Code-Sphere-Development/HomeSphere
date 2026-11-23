@@ -64,6 +64,9 @@ type Config struct {
 	// manifests in the fixed plugin directories (ErrUnknownPlugin if none).
 	// Nothing in the Target may come from the core's request.
 	Resolve func(id string) (Target, error)
+	// Fixed reports whether id is a plugin of the fixed plugin directories
+	// (bundled or placed by hand); purge refuses those. nil: none.
+	Fixed func(id string) bool
 	// LoadManifest parses and validates the manifest of the plugin
 	// directory dir (plugins.LoadManifest); install uses it on the copy it
 	// made, never on the core's staging directory.
@@ -172,7 +175,7 @@ func (s *Server) manage(op, id string) error {
 	case OpUninstall:
 		return s.plat.uninstall(id)
 	default:
-		return s.plat.purge(id)
+		return s.plat.purge(s.cfg, id)
 	}
 }
 

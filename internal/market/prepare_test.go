@@ -259,3 +259,30 @@ func TestPrepareClassifiesArtifactErrors(t *testing.T) {
 	}
 	emptyDir(t, e.staging)
 }
+
+// TestTopicConflictRefused: a plugin whose mqtt_topics overlap another
+// plugin's is refused by the dry run (ErrTopicConflict) and fails the
+// install job; nothing is installed.
+func TestTopicConflictRefused(t *testing.T) {
+	e := newInstEnv(t)
+	e.host.topics = map[string]string{"zigbee2mqtt": "zigbee"}
+	ctx := context.Background()
+	p := newPublisher(t)
+	art := pluginArtifactWith(t, "demo", "1.0.0", "needs: [mqtt]\nmqtt_topics: [zigbee2mqtt/demo]\n")
+	p.publish(indexOf(1, offer(p, TypePlugin, "demo", release{"1.0.0", art})))
+	src := e.add(t, p, "")
+
+	_, err := e.inst.Prepare(ctx, admin, src.ID, TypePlugin, "demo", "")
+	if !errors.Is(err, ErrTopicConflict) || !strings.Contains(err.Error(), `plugin zigbee`) {
+		t.Fatalf("prepare: %v", err)
+	}
+	emptyDir(t, e.staging)
+	jobID, err := e.inst.Install(ctx, admin, src.ID, TypePlugin, "demo", "")
+	if j := e.wait(t, jobID, err); j.Step != StepFailed || !strings.Contains(j.Error, "overlaps") {
+		t.Fatalf("install job %+v", j)
+	}
+	emptyDir(t, e.market)
+	if n := count(t, e.db, `SELECT COUNT(*) FROM market_installed`); n != 0 {
+		t.Fatalf("rows %d", n)
+	}
+}

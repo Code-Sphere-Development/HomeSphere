@@ -10,7 +10,7 @@
 //	                 {"op":"install","plugin_id":"…"}   take over a market plugin (below)
 //	                 {"op":"rollback","plugin_id":"…"}  swap it with its previous version
 //	                 {"op":"uninstall","plugin_id":"…"} remove it (all versions)
-//	                 {"op":"purge","plugin_id":"…"}     remove its data and free its UID
+//	                 {"op":"purge","plugin_id":"…"}     remove its data and retire its UID
 //	launcher → core  {"event":"started","plugin_id":"…"}
 //	                 {"event":"error","plugin_id":"…","message":"…"}  start failed
 //	                 {"event":"exit","plugin_id":"…","code":n}       (-1: killed by a signal)
@@ -24,8 +24,10 @@
 // trusts neither the content nor the core, which can change the staging
 // directory while it is being read. rollback swaps <id> and <id>.prev,
 // uninstall removes both, purge removes the plugin's data directory
-// <data>/plugins/<id> and its UID assignment. All four are refused while
-// the plugin runs and answer with done or an error carrying the op.
+// <data>/plugins/<id> and retires its UID (never assigned again); purge
+// is refused for plugins of the fixed directories and for market plugins
+// not yet uninstalled. All four are refused while the plugin runs and
+// answer with done or an error carrying the op.
 //
 // The launcher accepts nothing but a plugin ID from the core: it finds the
 // executable in the manifests of the fixed plugin directories it was given

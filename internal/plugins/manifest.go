@@ -360,25 +360,41 @@ func topicsOverlap(a, b string) bool {
 	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
-// topicConflicts finds the manifests whose mqtt_topics overlap another
-// manifest's: the broker isolates plugins by these prefixes, so two
-// plugins sharing one could read and write each other's messages. All
-// plugins of an overlap are affected (which one is legitimate cannot be
-// told). Returns an error per affected plugin ID.
-func topicConflicts(mans []Manifest) map[string]error {
+// originRank orders the origins by precedence on a topic overlap: bundled
+// before manual before market (lower wins).
+func originRank(o Origin) int {
+	switch o {
+	case OriginBundled:
+		return 0
+	case OriginManual:
+		return 1
+	}
+	return 2
+}
+
+// topicConflicts finds the plugins whose mqtt_topics overlap another
+// plugin's: the broker isolates plugins by these prefixes, so two plugins
+// sharing one could read and write each other's messages. Of an overlap
+// between origins only the plugin of the lower origin is affected (bundled
+// before manual before market): a market plugin must not take a bundled
+// plugin's topics away, whether or not it is enabled. Within one origin
+// both are (which one is legitimate cannot be told). Returns an error per
+// affected plugin ID.
+func topicConflicts(ps []Discovered) map[string]error {
 	out := map[string]error{}
-	for i, a := range mans {
-		for _, b := range mans[i+1:] {
-			for _, ta := range a.MQTTTopics {
-				for _, tb := range b.MQTTTopics {
+	for i, a := range ps {
+		for _, b := range ps[i+1:] {
+			for _, ta := range a.Manifest.MQTTTopics {
+				for _, tb := range b.Manifest.MQTTTopics {
 					if !topicsOverlap(ta, tb) {
 						continue
 					}
-					if out[a.ID] == nil {
-						out[a.ID] = fmt.Errorf("mqtt_topics %q overlaps %q of plugin %q", ta, tb, b.ID)
+					ra, rb := originRank(a.Origin), originRank(b.Origin)
+					if out[a.Manifest.ID] == nil && ra >= rb {
+						out[a.Manifest.ID] = fmt.Errorf("mqtt_topics %q overlaps %q of plugin %q", ta, tb, b.Manifest.ID)
 					}
-					if out[b.ID] == nil {
-						out[b.ID] = fmt.Errorf("mqtt_topics %q overlaps %q of plugin %q", tb, ta, a.ID)
+					if out[b.Manifest.ID] == nil && rb >= ra {
+						out[b.Manifest.ID] = fmt.Errorf("mqtt_topics %q overlaps %q of plugin %q", tb, ta, a.Manifest.ID)
 					}
 				}
 			}
