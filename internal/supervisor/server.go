@@ -169,6 +169,8 @@ func fail(w http.ResponseWriter, err error) {
 		respondError(w, http.StatusConflict, "serial_rollback", err.Error())
 	case errors.Is(err, ErrIDTaken):
 		respondError(w, http.StatusConflict, "id_taken", err.Error())
+	case errors.Is(err, ErrNameTaken):
+		respondError(w, http.StatusConflict, "name_taken", err.Error())
 	case errors.Is(err, ErrBusy):
 		respondError(w, http.StatusConflict, "busy", err.Error())
 	case errors.Is(err, ErrAlreadyInstalled):
@@ -337,6 +339,13 @@ func (s *server) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, version := r.PathValue("id"), req.Version
+	if err := s.m.knows(id); err == nil {
+		// A bad or missing version fails here, not as a job.
+		if err := s.m.UpdateTarget(r.Context(), id, version); err != nil {
+			fail(w, err)
+			return
+		}
+	}
 	s.startJob(w, r, id, false, false, func(ctx context.Context) (string, error) { return s.m.UpdateTo(ctx, id, version) })
 }
 

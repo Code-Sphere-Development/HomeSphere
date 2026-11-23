@@ -310,6 +310,23 @@ func (d *Docker) CreateVolume(ctx context.Context, name string, labels map[strin
 		}{name, l}, nil)
 }
 
+// VolumeLabels returns the labels of a supervisor-named volume; ok is false
+// when it does not exist.
+func (d *Docker) VolumeLabels(ctx context.Context, name string) (labels map[string]string, ok bool, err error) {
+	if err := checkVolumeName(name); err != nil {
+		return nil, false, err
+	}
+	var v struct{ Labels map[string]string }
+	err = d.call(ctx, http.MethodGet, "/volumes/"+url.PathEscape(name), nil, nil, &v)
+	if errors.Is(err, ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return v.Labels, true, nil
+}
+
 // RemoveVolume removes a named volume. Only supervisor-named volumes that
 // carry the managed label are removed.
 func (d *Docker) RemoveVolume(ctx context.Context, name string) error {

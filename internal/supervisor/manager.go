@@ -140,14 +140,96 @@ func (m *Manager) resolve(id, source, version string) (app, error) {
 	if err != nil {
 		return app{}, err
 	}
+	if err := m.checkNames(e); err != nil {
+		return app{}, err
+	}
 	return app{CatalogEntry: e, Source: source, Version: v}, nil
 }
 
+// checkNames refuses a market app whose container or volume names could be
+// those of another app: the names join id and volume with "-", and the
+// publisher controls both. An id may not end in a swap suffix nor be
+// another app's id plus one, and no volume name may equal one of another
+// catalog or imported app. (Installed volumes are checked by their label
+// in ensureVolumes.)
+func (m *Manager) checkNames(e CatalogEntry) error {
+	for _, suf := range []string{oldSuffix, retiredSuffix} {
+		if strings.HasSuffix(e.ID, suf) {
+			return fmt.Errorf("%w: id %q ends in %s", ErrNameTaken, e.ID, suf)
+		}
+		if _, ok := m.byID[e.ID+suf]; ok || m.market.Has(e.ID+suf) {
+			return fmt.Errorf("%w: %s", ErrNameTaken, containerName(e.ID+suf))
+		}
+	}
+	owners := map[string]map[string]bool{} // volume name -> app ids
+	add := func(id, vol string) {
+		n := volumeName(id, vol)
+		if owners[n] == nil {
+			owners[n] = map[string]bool{}
+		}
+		owners[n][id] = true
+	}
+	for _, c := range m.catalog {
+		for _, v := range c.Volumes {
+			add(c.ID, v.Name)
+		}
+	}
+	m.market.volumeOwners(add)
+	for _, v := range e.Volumes {
+		n := volumeName(e.ID, v.Name)
+		for o := range owners[n] {
+			if o != e.ID {
+				return fmt.Errorf("%w: volume %s is also %s's", ErrNameTaken, n, o)
+			}
+		}
+	}
+	return nil
+}
+
+// ensureVolumes creates the missing volumes of e, labeled with its id. An
+// existing volume of the same name that belongs to another app (or to none)
+// is refused, never mounted.
+func (m *Manager) ensureVolumes(ctx context.Context, e app) error {
+	for _, v := range e.Volumes {
+		n := volumeName(e.ID, v.Name)
+		labels, ok, err := m.d.VolumeLabels(ctx, n)
+		if err != nil {
+			return err
+		}
+		if ok {
+			if labels[LabelManaged] != "true" || labels[LabelCatalogID] != e.ID {
+				return fmt.Errorf("%w: volume %s", ErrNameTaken, n)
+			}
+			continue
+		}
+		if err := m.d.CreateVolume(ctx, n, map[string]string{LabelCatalogID: e.ID}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // target returns what an update of the installed container c of app id
-// goes to: the catalog entry, or for a market app version ("" = newest
-// release) from the source recorded in its label, never another one.
+// goes to: the catalog entry, or for a market app the given version from
+// the source recorded in its label, never another one. A market app needs
+// an explicit version: the core records it in market_installed.
 func (m *Manager) target(c Container, id, version string) (app, error) {
-	return m.resolve(id, c.Labels[LabelMarketSource], version)
+	source := c.Labels[LabelMarketSource]
+	if source != "" && version == "" {
+		return app{}, fmt.Errorf("%w: a market app is updated to an explicit version", ErrInvalidRequest)
+	}
+	return m.resolve(id, source, version)
+}
+
+// UpdateTarget checks synchronously what UpdateTo would go to; an app that
+// is not installed is left to Prepare.
+func (m *Manager) UpdateTarget(ctx context.Context, id, version string) error {
+	c, ok, err := m.find(ctx, id)
+	if err != nil || !ok {
+		return err
+	}
+	_, err = m.target(c, id, version)
+	return err
 }
 
 // pick returns the primary, the -old and the -retired container of a catalog
@@ -460,10 +542,8 @@ func (m *Manager) InstallFrom(ctx context.Context, id, source, version string) (
 		return "", err
 	}
 	reportStep(ctx, "volumes")
-	for _, v := range e.Volumes {
-		if err := m.d.CreateVolume(ctx, volumeName(id, v.Name), map[string]string{LabelCatalogID: id}); err != nil {
-			return "", err
-		}
+	if err := m.ensureVolumes(ctx, e); err != nil {
+		return "", err
 	}
 	reportStep(ctx, "create")
 	cid, err := m.createContainer(ctx, containerName(id), e, 0)
@@ -521,9 +601,9 @@ func (m *Manager) Logs(ctx context.Context, id string, tail int) ([]string, erro
 	return m.d.Logs(ctx, containerName(id), tail)
 }
 
-// Remove stops and removes the container. The volumes (the catalog's and
-// every managed volume labeled with the catalog id) are removed only with
-// deleteData. It also works for apps that are no longer in the catalog.
+// Remove stops and removes the container. The volumes (every managed
+// volume labeled with the catalog id) are removed only with deleteData. It
+// also works for apps that are no longer in the catalog.
 func (m *Manager) Remove(ctx context.Context, id string, deleteData bool) (string, error) {
 	defer m.track(id)()
 	if err := m.Reconcile(ctx, id); err != nil {
@@ -545,12 +625,9 @@ func (m *Manager) Remove(ctx context.Context, id string, deleteData bool) (strin
 		return "removed", nil
 	}
 	reportStep(ctx, "delete_data")
+	// Only volumes labeled with this id (every volume the supervisor creates
+	// is): a same-named volume of another app is never deleted.
 	names := map[string]bool{}
-	if e, ok := m.byID[id]; ok {
-		for _, v := range e.Volumes {
-			names[volumeName(id, v.Name)] = true
-		}
-	}
 	labeled, err := m.d.ListManagedVolumes(ctx, LabelCatalogID, id)
 	if err != nil {
 		return "", fmt.Errorf("container removed, but the volumes could not be listed: %w", err)
@@ -628,6 +705,11 @@ func (m *Manager) UpdateTo(ctx context.Context, id, version string) (string, err
 	}
 	m.setSeen(id, true)
 
+	// A new version may bring new volumes; a volume name must still be this
+	// app's own.
+	if err := m.ensureVolumes(ctx, e); err != nil {
+		return "", err
+	}
 	reportStep(ctx, "replace")
 	wasRunning := isRunning(old.State)
 	m.setPrior(id, wasRunning) // lets Reconcile repair a swap cut short by a crash

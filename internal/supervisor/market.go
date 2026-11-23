@@ -38,6 +38,9 @@ var (
 	ErrSerialRollback = errors.New("market index is older than the imported one")
 	// ErrIDTaken: a market app ID belongs to the embedded catalog.
 	ErrIDTaken = errors.New("the app id belongs to the embedded catalog")
+	// ErrNameTaken: a container or volume name of the app is (or could be)
+	// another app's.
+	ErrNameTaken = errors.New("a container or volume name of the app belongs to another app")
 	// ErrInvalidRequest: the request combines fields that do not fit.
 	ErrInvalidRequest = errors.New("invalid request")
 )
@@ -295,6 +298,22 @@ func (mk *Market) Entry(keyID, id, version string) (CatalogEntry, string, error)
 		}
 	}
 	return CatalogEntry{}, "", fmt.Errorf("%w: market app %s %s", ErrUnknownCatalog, id, version)
+}
+
+// volumeOwners calls add with the id and volume name of every volume of
+// every imported app version.
+func (mk *Market) volumeOwners(add func(id, vol string)) {
+	mk.mu.RLock()
+	defer mk.mu.RUnlock()
+	for _, im := range mk.idx {
+		for id, versions := range im.apps {
+			for _, a := range versions {
+				for _, v := range a.entry.Volumes {
+					add(id, v.Name)
+				}
+			}
+		}
+	}
 }
 
 // Has reports whether any imported index offers app id (outside the
