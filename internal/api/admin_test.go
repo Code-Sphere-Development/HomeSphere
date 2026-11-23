@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"smarthome/internal/devices"
 	"smarthome/internal/plugins"
@@ -546,6 +547,38 @@ func TestGroupUpdateAtomic(t *testing.T) {
 	r = admin.do("PATCH", "/api/v1/admin/groups/"+g.ID, map[string]any{"name": "Neu", "display_type": "light"})
 	if r.status != 200 || r.body["name"] != "Neu" || r.body["display_override"] != "light" {
 		t.Fatalf("valid change: %d %s", r.status, r.raw)
+	}
+}
+
+// TestAdminDeviceAvailability: the device list carries the availability of
+// each capability and a summary per device.
+func TestAdminDeviceAvailability(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	admin, _ := e.signedIn("admin", true)
+	d, _ := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight), capOf("lamp.p", "power", devices.CapSwitch))
+	now := time.Now()
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.l", devices.AvailAvailable, "", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.p", devices.AvailUnavailable, "no_response", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	r := admin.do("GET", "/api/v1/admin/devices", nil)
+	var dev map[string]any
+	for _, x := range listOf(r, "devices") {
+		if x["id"] == d {
+			dev = x
+		}
+	}
+	if dev == nil || dev["availability"] != "partial" {
+		t.Fatalf("device: %s", r.raw)
+	}
+	if err := e.devices.ApplyStateFromPlugin(ctx, "sim", "lamp.p", devices.AvailAvailable, "", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if r := admin.do("GET", "/api/v1/admin/devices", nil); listOf(r, "devices")[0]["availability"] != "available" {
+		t.Fatalf("all available: %s", r.raw)
 	}
 }
 

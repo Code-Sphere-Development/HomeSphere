@@ -103,8 +103,9 @@ export const ADMIN_AREAS: AdminArea[] = [
     defaultTab: '/admin/devices',
     pages: [
       { href: '/admin/geraete-dienste/integrationen', label: 'hub.areas.integrations', description: 'hub.areas_desc.integrations', icon: mdiPuzzleOutline, plugins: 'others' },
-      // Merging and the device list with controls are actions of the Geräte tab.
-      { ...page('devices', 'admin.devices.title', 'devices', mdiTuneVertical), related: ['/admin/merge', '/devices'] },
+      // Merging is an action of the Geräte tab. The device list with
+      // controls (/devices) is in no navigation: the Verwaltung manages.
+      { ...page('devices', 'admin.devices.title', 'devices', mdiTuneVertical), related: ['/admin/merge'] },
       page('groups', 'admin.groups.title', 'groups', mdiLightbulbGroupOutline)
     ]
   },

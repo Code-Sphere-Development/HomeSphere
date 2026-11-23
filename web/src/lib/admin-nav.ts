@@ -109,9 +109,13 @@ export function buildAdminTree(plugins: PluginUI[], lang: string, badges: AdminB
   return { id: 'admin', href: ADMIN_ROOT, label: t('nav.admin'), description: '', icon: appIcons.admin, children };
 }
 
-/** Whether a path belongs to the Verwaltung (for admins: its back link). */
+/**
+ * Whether a path belongs to the Verwaltung (for admins: its back link).
+ * /devices (the device list with controls) does not: it is in no
+ * navigation, reachable by direct link only.
+ */
 export function isAdminPath(path: string): boolean {
-  return path === ADMIN_ROOT || path.startsWith(ADMIN_ROOT + '/') || path.startsWith('/p/') || path === '/devices';
+  return path === ADMIN_ROOT || path.startsWith(ADMIN_ROOT + '/') || path.startsWith('/p/');
 }
 
 /** The list at `path` (the root or a list below it), or null. */

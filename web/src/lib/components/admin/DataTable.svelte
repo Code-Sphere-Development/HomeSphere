@@ -1,5 +1,6 @@
 <script lang="ts" generics="R">
   import type { Snippet } from 'svelte';
+  import { goto } from '$app/navigation';
   import { locale, t } from '$lib/i18n';
 
   import type { Column, Sort } from '$lib/admin/table';
@@ -16,6 +17,7 @@
     hasMore = false,
     onmore,
     onreorder,
+    rowHref,
     empty
   }: {
     columns: Column<R>[];
@@ -33,6 +35,11 @@
     onmore?: () => void;
     /** Rows can be dragged while the default order is shown. */
     onreorder?: (fromKey: string, toKey: string) => void;
+    /**
+     * The whole row opens this page on a click (pointer users); keyboard
+     * users take the real link a cell renders to the same page.
+     */
+    rowHref?: (row: R) => string;
     empty?: string;
   } = $props();
 
@@ -89,6 +96,12 @@
 
   const reorderable = $derived(!!onreorder && sort.key === initial.key && sort.dir === 'asc' && !query.trim());
 
+  // A click on a control or link of the row keeps its own meaning.
+  function rowClick(e: MouseEvent, row: R) {
+    if (!rowHref || (e.target as Element).closest('a, button, input, select, textarea, label')) return;
+    void goto(rowHref(row));
+  }
+
   function drop(toKey: string) {
     if (dragFrom && dragFrom !== toKey) onreorder?.(dragFrom, toKey);
     dragFrom = null;
@@ -123,9 +136,12 @@
     </thead>
     <tbody>
       {#each shown as row (rowKey(row))}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the row's link is the keyboard way) -->
         <tr
           draggable={reorderable}
           class:draggable={reorderable}
+          class:linked={!!rowHref}
+          onclick={(e) => rowClick(e, row)}
           ondragstart={() => (dragFrom = rowKey(row))}
           ondragover={(e) => reorderable && e.preventDefault()}
           ondrop={(e) => {
@@ -205,6 +221,12 @@
   }
   .draggable {
     cursor: grab;
+  }
+  .linked {
+    cursor: pointer;
+  }
+  .linked:hover td {
+    background: color-mix(in srgb, var(--color-text) 4%, transparent);
   }
   .search {
     max-width: 20rem;

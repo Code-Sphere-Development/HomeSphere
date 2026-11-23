@@ -696,9 +696,7 @@
       "category": "Category",
       "capabilities": "Capabilities",
       "capability": "Capability",
-      "hint": "Note",
       "has_suggestion": "Merge suggestion",
-      "filter_unassigned": "Only devices without area",
       "filter_suggestion": "Only with merge suggestion",
       "confirm_delete": "The device \"{name}\" will be deleted with its history and grants.",
       "display_as": "Display as",
@@ -727,7 +725,17 @@
       "manage_in_zigbee": "Manage in Zigbee",
       "confirm_merge": "\"{from}\" will be merged into \"{into}\" and disappear. This cannot be undone.",
       "merge_action": "Merge devices",
-      "all_action": "View all devices"
+      "integration": "Integration",
+      "type": "Display type",
+      "availability_title": "Availability",
+      "availability": {
+        "available": "Reachable",
+        "unavailable": "Unreachable",
+        "partial": "Partly reachable",
+        "unknown": "Unknown"
+      },
+      "filter_problems": "Problems only",
+      "all": "All"
     },
     "merge": {
       "title": "Merging",
@@ -891,7 +899,6 @@
       "from": "From",
       "to": "To",
       "security_only": "Security events only",
-      "apply": "Filter",
       "actions": {
         "area": {
           "create": "Area created",
@@ -1406,6 +1413,13 @@
       "intro": "Areas can belong to a floor; wherever areas are listed, they are then grouped by floor.",
       "confirm_delete": "The floor \"{name}\" will be deleted. Its areas remain and are listed under \"No floor\".",
       "empty": "No floors yet."
+    },
+    "filter": {
+      "button": "Filter",
+      "button_count": "Filter ({count})",
+      "active": "Active filters:",
+      "remove": "Remove filter \"{name}\"",
+      "reset": "Reset filters"
     }
   },
   "hardware": {
