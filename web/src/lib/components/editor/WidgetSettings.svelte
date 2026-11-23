@@ -8,7 +8,7 @@
 </script>
 
 <script lang="ts">
-  import { analyze, type Choice, type Choices } from '$lib/admin/schema';
+  import { analyze, usesFormat, type Choice, type Choices } from '$lib/admin/schema';
   import { taskLists } from '$lib/tasks';
   import { locale, t } from '$lib/i18n';
   import type { WidgetV2 } from '$lib/layout';
@@ -62,7 +62,7 @@
   const currentSpec = $derived(type === widget.type ? spec : typeChoices.find((c) => c.spec.type === type)?.spec);
   // A schema naming the task lists ("format": "task-list") offers those
   // the viewer sees; the form waits for them.
-  const needsTaskLists = $derived(JSON.stringify(currentSpec?.configSchema ?? {}).includes('"format":"task-list"'));
+  const needsTaskLists = $derived(usesFormat(currentSpec?.configSchema, 'task-list'));
   let taskListChoices = $state<Choice[] | null>(null);
   $effect(() => {
     if (!needsTaskLists) return;

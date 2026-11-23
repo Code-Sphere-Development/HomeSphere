@@ -38,6 +38,22 @@
   let monthday = $state<number>(start?.monthday ?? (anchor ? Number(anchor.slice(8, 10)) : 1));
   let month = $state<number>(start?.month ?? (anchor ? Number(anchor.slice(5, 7)) : 1));
 
+  // A due date set or changed later fills what the rule has no value for
+  // yet: the weekday (weekly with none chosen) and, unless chosen by hand
+  // or stored, day and month of a monthly or yearly plan.
+  let dayChosen = start?.monthday !== undefined;
+  $effect(() => {
+    const d = due;
+    if (!isDate(d)) return;
+    untrack(() => {
+      if (weekdays.length === 0) weekdays = [WEEKDAYS[weekdayOffset(d)]];
+      if (!dayChosen) {
+        monthday = Number(d.slice(8, 10));
+        month = Number(d.slice(5, 7));
+      }
+    });
+  });
+
   const rule = $derived<Rule>(normalizeRule({ freq, interval: Number(interval), mode, weekdays, monthday: Number(monthday), month: Number(month) }));
   const invalid = $derived(enabled ? invalidField(rule) : '');
 
@@ -99,12 +115,15 @@
       <div class="row">
         <label class="field" for="{uid}-monthday">
           <span>{t('tasks.rule.monthday')}</span>
-          <input id="{uid}-monthday" type="number" min="1" max="31" step="1" bind:value={monthday} aria-invalid={invalid === 'recurrence.monthday' ? 'true' : undefined} />
+          <input id="{uid}-monthday" type="number" min="1" max="31" step="1" bind:value={monthday} oninput={() => (dayChosen = true)} aria-invalid={invalid === 'recurrence.monthday' ? 'true' : undefined} />
         </label>
         {#if freq === 'yearly'}
           <label class="field" for="{uid}-month">
             <span>{t('tasks.rule.month')}</span>
-            <select id="{uid}-month" value={String(month)} onchange={(e) => (month = Number(e.currentTarget.value))}>
+            <select id="{uid}-month" value={String(month)} onchange={(e) => {
+                month = Number(e.currentTarget.value);
+                dayChosen = true;
+              }}>
               {#each Array.from({ length: 12 }, (_, i) => i + 1) as m (m)}<option value={String(m)}>{monthName(m, $locale)}</option>{/each}
             </select>
           </label>

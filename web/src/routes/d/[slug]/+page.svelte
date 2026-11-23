@@ -107,7 +107,15 @@
     {/key}
   {:else}
     <!-- Grid subscribes the live states of exactly the capabilities it shows. -->
-    <Grid {layout} fit={kiosk || layout.fit} formFactor={layoutFor} {inheritedFrom} {devices} dashboardId={dashboard.id} />
+    <Grid
+      {layout}
+      fit={kiosk || layout.fit}
+      formFactor={layoutFor}
+      {inheritedFrom}
+      {devices}
+      dashboardId={dashboard.id}
+      labelNoArea={dashboard.template !== 'todo'}
+    />
   {/if}
 {:else if error}
   <p class="error" role="alert">{error}</p>

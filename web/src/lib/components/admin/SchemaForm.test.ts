@@ -171,3 +171,11 @@ test('SchemaForm offers dynamic choice sets for a format (select and ticks)', as
   // In the order of the choices; a value not among them stays.
   expect(onsubmit.mock.calls[0][0]).toEqual({ list_id: 'l2', list_ids: ['l1', 'l2', 'hidden'] });
 });
+
+test('usesFormat finds a format on properties and array items only', async () => {
+  const { usesFormat } = await import('$lib/admin/schema');
+  expect(usesFormat({ type: 'object', properties: { a: { type: 'string', format: 'task-list' } } }, 'task-list')).toBe(true);
+  expect(usesFormat({ type: 'object', properties: { a: { type: 'array', items: { type: 'string', format: 'task-list' } } } }, 'task-list')).toBe(true);
+  expect(usesFormat({ type: 'object', properties: { a: { type: 'string', description: '"format":"task-list"' } } }, 'task-list')).toBe(false);
+  expect(usesFormat({}, 'task-list')).toBe(false);
+});

@@ -73,6 +73,8 @@ func (s *server) dashboardError(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusBadRequest, "slot_unknown", err.Error())
 	case errors.Is(err, dashboards.ErrInvalidTemplate):
 		writeError(w, http.StatusBadRequest, "invalid_template", err.Error())
+	case errors.Is(err, dashboards.ErrNotConvertible):
+		writeError(w, http.StatusBadRequest, "not_convertible", "the Aufgaben dashboard adapts to each viewer's rights and cannot be converted")
 	case errors.Is(err, dashboards.ErrInvalid):
 		invalidInput(w, "invalid dashboard data")
 	case errors.Is(err, dashboards.ErrLayoutConflict):

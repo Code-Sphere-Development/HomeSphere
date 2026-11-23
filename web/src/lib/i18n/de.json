@@ -126,7 +126,8 @@
     "invalid_credentials_input": "Die Eingabe ist ungültig. Bitte prüfe Benutzername und Passwort (Mindestlänge).",
     "group_empty": "Eine Gruppe braucht mindestens ein Mitglied.",
     "group_member_invalid": "Ein gewähltes Mitglied gibt es nicht (mehr) oder es lässt sich nicht gruppieren.",
-    "group_cycle": "Eine Gruppe darf sich nicht (auch nicht über andere Gruppen) selbst enthalten."
+    "group_cycle": "Eine Gruppe darf sich nicht (auch nicht über andere Gruppen) selbst enthalten.",
+    "not_convertible": "Das Dashboard „Aufgaben“ passt sich an die Rechte jedes Betrachters an und kann nicht umgewandelt werden."
   },
   "state": {
     "unknown": "unbekannt",
@@ -802,7 +803,8 @@
       "confirm_delete": "Das Dashboard „{name}“ wird gelöscht.",
       "convert": "In eigenes Dashboard umwandeln",
       "convert_confirm": "„{name}“ in ein eigenes Dashboard umwandeln? Danach lässt es sich auf dem Dashboard frei bearbeiten und wird nicht mehr automatisch aus den Geräten erzeugt; die Vorlage wird wieder angeboten.",
-      "convert_short": "Umwandeln"
+      "convert_short": "Umwandeln",
+      "not_convertible": "Nicht umwandelbar"
     },
     "plugins": {
       "title": "Plugins",
@@ -2613,7 +2615,8 @@
       "due_required": "Eine wiederkehrende Aufgabe braucht eine Fälligkeit.",
       "rule_invalid": "Die Wiederholung ist unvollständig.",
       "save_failed": "Die Aufgabe konnte nicht gespeichert werden.",
-      "delete_failed": "Die Aufgabe konnte nicht gelöscht werden."
+      "delete_failed": "Die Aufgabe konnte nicht gelöscht werden.",
+      "removed_person": "(entfernt)"
     }
   }
 }

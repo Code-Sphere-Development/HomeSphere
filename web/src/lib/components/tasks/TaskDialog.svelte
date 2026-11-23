@@ -3,7 +3,7 @@
   import { errorMessage } from '$lib/errors';
   import { t } from '$lib/i18n';
   import type { Rule } from '$lib/recur';
-  import { createTask, deleteTask, updateTask, type Person, type Task, type TaskInput } from '$lib/tasks';
+  import { createTask, deleteTask, taskPersons, updateTask, type Task, type TaskInput } from '$lib/tasks';
   import Dialog from '../Dialog.svelte';
   import Icon from '../Icon.svelte';
   import RuleEditor from './RuleEditor.svelte';
@@ -13,12 +13,12 @@
    * time, assignee, recurrence (RuleEditor with preview) and rotation
    * (persons in order, sortable by dragging or with the arrow buttons).
    * Saved only on "Speichern"; onsaved / ondeleted tell the widget to
-   * reload.
+   * reload. The persons to choose from come from GET /tasks/persons (all
+   * of them for an editor).
    */
   let {
     listId,
     task,
-    persons,
     onclose,
     onsaved,
     ondeleted
@@ -26,7 +26,6 @@
     listId: string;
     /** null: a new task. */
     task: Task | null;
-    persons: Person[];
     onclose: () => void;
     onsaved: (task: Task) => void;
     ondeleted?: (id: string) => void;
@@ -49,7 +48,9 @@
   let confirmDelete = $state(false);
   let dragFrom = $state<number | null>(null);
 
-  const nameOf = (id: string) => persons.find((p) => p.id === id)?.name ?? id;
+  const persons = $derived($taskPersons.data ?? []);
+  /** A person no longer known (deleted) is marked as removed, never shown by id. */
+  const nameOf = (id: string) => persons.find((p) => p.id === id)?.name ?? ($taskPersons.status === 'loading' ? '…' : t('tasks.dialog.removed_person'));
   const addable = $derived(persons.filter((p) => !rotation.includes(p.id)));
 
   function move(from: number, to: number) {
@@ -141,6 +142,7 @@
         <span>{t('tasks.dialog.assignee')}</span>
         <select id="{uid}-assignee" value={assignee} onchange={(e) => (assignee = e.currentTarget.value)}>
           <option value="">{t('tasks.dialog.nobody')}</option>
+          {#if assignee && !persons.some((p) => p.id === assignee)}<option value={assignee}>{nameOf(assignee)}</option>{/if}
           {#each persons as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
         </select>
       </label>

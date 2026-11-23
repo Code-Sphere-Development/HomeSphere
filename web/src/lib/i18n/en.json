@@ -126,7 +126,8 @@
     "invalid_credentials_input": "The input is invalid. Please check username and password (minimum length).",
     "group_empty": "A group needs at least one member.",
     "group_member_invalid": "A chosen member does not exist (any more) or cannot be grouped.",
-    "group_cycle": "A group must not contain itself (not even through other groups)."
+    "group_cycle": "A group must not contain itself (not even through other groups).",
+    "not_convertible": "The “Aufgaben” (tasks) dashboard adapts to each viewer’s rights and cannot be converted."
   },
   "state": {
     "unknown": "unknown",
@@ -802,7 +803,8 @@
       "confirm_delete": "The dashboard \"{name}\" will be deleted.",
       "convert": "Convert to own dashboard",
       "convert_confirm": "Convert \"{name}\" to an own dashboard? Afterwards it can be edited freely on the dashboard and is no longer generated from the devices; the template is offered again.",
-      "convert_short": "Convert"
+      "convert_short": "Convert",
+      "not_convertible": "Not convertible"
     },
     "plugins": {
       "title": "Plugins",
@@ -2613,7 +2615,8 @@
       "due_required": "A recurring task needs a due date.",
       "rule_invalid": "The recurrence is incomplete.",
       "save_failed": "The task could not be saved.",
-      "delete_failed": "The task could not be deleted."
+      "delete_failed": "The task could not be deleted.",
+      "removed_person": "(removed)"
     }
   }
 }

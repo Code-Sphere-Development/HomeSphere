@@ -134,7 +134,7 @@ func generatedFor(template string, d devices.DeviceView, c devices.CapabilityVie
 // TaskList is a task list the viewer may see, for the Aufgaben dashboard
 // (template todo); Recurring when it holds recurring tasks.
 type TaskList struct {
-	ID, Name  string
+	ID        string
 	Recurring bool
 }
 
@@ -222,8 +222,9 @@ var (
 )
 
 // generateTodo builds the Aufgaben dashboard: on top the cleaning plan over
-// the lists having recurring tasks (if any), then one section per list,
-// titled with its name, holding its task list widget.
+// the lists having recurring tasks (if any), then one untitled section per
+// list holding its task list widget (the widgets show their own, translated
+// headers).
 func generateTodo(lists []TaskList, ff FormFactor) LayoutV2 {
 	cols := Columns(ff)
 	out := LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}
@@ -241,13 +242,15 @@ func generateTodo(lists []TaskList, ff FormFactor) LayoutV2 {
 		return WidgetV2{ID: "w" + strconv.Itoa(n), Type: g.typ, W: min(sz.W, cols), H: sz.H, Config: raw}
 	}
 	if len(recurring) > 0 {
-		out.Sections = append(out.Sections, SectionV2{ID: "s1", Title: "Putzplan",
+		out.Sections = append(out.Sections, SectionV2{ID: "s1",
 			Widgets: []WidgetV2{widget(genChoreWeek, map[string]any{"list_ids": recurring})}})
 	}
 	for _, l := range lists {
 		w := widget(genTaskList, map[string]any{"list_id": l.ID})
-		// The section is as wide as its widget: lists sit side by side.
-		out.Sections = append(out.Sections, SectionV2{ID: "s" + strconv.Itoa(len(out.Sections)+1), Title: l.Name, W: w.W,
+		// The section is as wide as its widget: lists sit side by side. No
+		// title: the widget shows the list's name itself (and none without
+		// view, should the list's rights change).
+		out.Sections = append(out.Sections, SectionV2{ID: "s" + strconv.Itoa(len(out.Sections)+1), W: w.W,
 			Widgets: []WidgetV2{w}})
 	}
 	return Place(out, cols)

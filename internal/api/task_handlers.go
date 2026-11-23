@@ -149,17 +149,20 @@ func newTaskListView(l tasks.List, lvl tasks.Level, c tasks.ListCount) taskListV
 }
 
 type taskView struct {
-	ID         string      `json:"id"`
-	ListID     string      `json:"list_id"`
-	Title      string      `json:"title"`
-	Notes      string      `json:"notes"`
-	DueDate    string      `json:"due_date"`
-	DueTime    string      `json:"due_time"`
-	AssigneeID string      `json:"assignee_id"`
-	Recurrence *tasks.Rule `json:"recurrence"`
-	Rotation   []string    `json:"rotation"`
-	DoneAt     *time.Time  `json:"done_at"`
-	DoneBy     string      `json:"done_by"`
+	ID         string `json:"id"`
+	ListID     string `json:"list_id"`
+	Title      string `json:"title"`
+	Notes      string `json:"notes"`
+	DueDate    string `json:"due_date"`
+	DueTime    string `json:"due_time"`
+	AssigneeID string `json:"assignee_id"`
+	// AssigneeName is the person's name ("" without one), so a widget
+	// needs no person list to show it.
+	AssigneeName string      `json:"assignee_name"`
+	Recurrence   *tasks.Rule `json:"recurrence"`
+	Rotation     []string    `json:"rotation"`
+	DoneAt       *time.Time  `json:"done_at"`
+	DoneBy       string      `json:"done_by"`
 	// Overdue: open and due before today; Recurring: has a rule.
 	Overdue   bool `json:"overdue"`
 	Recurring bool `json:"recurring"`
@@ -168,9 +171,9 @@ type taskView struct {
 	LastDoneBy string     `json:"last_done_by"`
 }
 
-func newTaskView(t tasks.Task, today tasks.Date, last tasks.Completion, hasLast bool) taskView {
+func newTaskView(t tasks.Task, today tasks.Date, last tasks.Completion, hasLast bool, names map[string]string) taskView {
 	v := taskView{ID: t.ID, ListID: t.ListID, Title: t.Title, Notes: t.Notes, DueDate: t.DueDate, DueTime: t.DueTime,
-		AssigneeID: t.AssigneeID, Recurrence: t.Rule, Rotation: t.Rotation, DoneAt: t.DoneAt, DoneBy: t.DoneBy,
+		AssigneeID: t.AssigneeID, AssigneeName: names[t.AssigneeID], Recurrence: t.Rule, Rotation: t.Rotation, DoneAt: t.DoneAt, DoneBy: t.DoneBy,
 		Overdue:   t.DoneAt == nil && t.DueDate != "" && t.DueDate < today.String(),
 		Recurring: t.Rule != nil}
 	if v.Rotation == nil {
@@ -189,8 +192,12 @@ func (s *server) viewTask(ctx context.Context, t tasks.Task) (taskView, error) {
 	if err != nil {
 		return taskView{}, err
 	}
+	names, err := s.personNames(ctx)
+	if err != nil {
+		return taskView{}, err
+	}
 	c, ok := last[t.ID]
-	return newTaskView(t, s.deps.Tasks.Today(), c, ok), nil
+	return newTaskView(t, s.deps.Tasks.Today(), c, ok, names), nil
 }
 
 // writeTask answers a task (status) with its view.
@@ -250,11 +257,16 @@ func (s *server) getTaskList(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	names, err := s.personNames(ctx)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	var count tasks.ListCount
 	out := make([]taskView, 0, len(list))
 	for _, t := range list {
 		c, ok := last[t.ID]
-		v := newTaskView(t, today, c, ok)
+		v := newTaskView(t, today, c, ok, names)
 		if t.DoneAt == nil {
 			count.Open++
 			if v.Overdue {
@@ -263,7 +275,8 @@ func (s *server) getTaskList(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, v)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"list": newTaskListView(l, lvl, count), "tasks": out})
+	writeJSON(w, http.StatusOK, map[string]any{"list": newTaskListView(l, lvl, count), "tasks": out,
+		"today": today.String(), "next_day_at": s.deps.Tasks.NextDay()})
 }
 
 // parseRecurrence reads the recurrence of a request: absent or null is
@@ -459,10 +472,11 @@ func (s *server) taskHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 type weekCellView struct {
-	Date     string `json:"date"`
-	PersonID string `json:"person_id"`
-	Done     bool   `json:"done"`
-	DoneBy   string `json:"done_by"`
+	Date       string `json:"date"`
+	PersonID   string `json:"person_id"`
+	PersonName string `json:"person_name"`
+	Done       bool   `json:"done"`
+	DoneBy     string `json:"done_by"`
 }
 
 type weekRowView struct {
@@ -506,6 +520,11 @@ func (s *server) taskWeek(w http.ResponseWriter, r *http.Request) {
 		s.taskError(w, r, err)
 		return
 	}
+	names, err := s.personNames(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	days := make([]string, 0, len(view.Days))
 	for _, d := range view.Days {
 		days = append(days, d.String())
@@ -514,17 +533,37 @@ func (s *server) taskWeek(w http.ResponseWriter, r *http.Request) {
 	for _, row := range view.Rows {
 		cells := make([]weekCellView, 0, len(row.Cells))
 		for _, c := range row.Cells {
-			cells = append(cells, weekCellView{Date: c.Date.String(), PersonID: c.PersonID, Done: c.Done, DoneBy: c.DoneBy})
+			cells = append(cells, weekCellView{Date: c.Date.String(), PersonID: c.PersonID, PersonName: names[c.PersonID],
+				Done: c.Done, DoneBy: c.DoneBy})
 		}
 		rows = append(rows, weekRowView{TaskID: row.TaskID, Title: row.Title, ListID: row.ListID, Overdue: row.Overdue,
 			OverdueSince: row.OverdueSince.String(), Cells: cells})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"days": days, "rows": rows})
+	writeJSON(w, http.StatusOK, map[string]any{"days": days, "rows": rows,
+		"today": s.deps.Tasks.Today().String(), "next_day_at": s.deps.Tasks.NextDay()})
 }
 
-// taskPersons answers the helper persons (id and name, by name) for
-// showing and choosing assignees and rotations: to callers who see at
-// least one list, else none.
+// personNames maps helper person ids to names (views carry the names of
+// the persons they name, so widgets need no person list to show them).
+func (s *server) personNames(ctx context.Context) (map[string]string, error) {
+	out := map[string]string{}
+	if s.deps.Helpers == nil {
+		return out, nil
+	}
+	persons, err := s.deps.Helpers.Persons(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range persons {
+		out[p.ID] = p.Name
+	}
+	return out, nil
+}
+
+// taskPersons answers helper persons (id and name, by name) for choosing
+// assignees and rotations, least privilege: a caller with edit on at least
+// one list gets all persons (anyone may be assigned), others only those
+// the tasks of their lists name (assignee, rotation).
 func (s *server) taskPersons(w http.ResponseWriter, r *http.Request) {
 	type personView struct {
 		ID   string `json:"id"`
@@ -537,13 +576,39 @@ func (s *server) taskPersons(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
-	if len(lists) > 0 && s.deps.Helpers != nil {
-		persons, err := s.deps.Helpers.Persons(ctx) // by name
-		if err != nil {
-			internalError(w, r, err)
-			return
+	if len(lists) == 0 || s.deps.Helpers == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"persons": out})
+		return
+	}
+	var named map[string]bool // nil: all
+	editor := false
+	for _, l := range lists {
+		editor = editor || l.Level.AtLeast(tasks.LevelEdit)
+	}
+	if !editor {
+		named = map[string]bool{}
+		today := s.deps.Tasks.Today()
+		for _, l := range lists {
+			ts, err := s.deps.Tasks.ListTasks(ctx, l.ID, true, today)
+			if err != nil {
+				internalError(w, r, err)
+				return
+			}
+			for _, t := range ts {
+				named[t.AssigneeID] = true
+				for _, p := range t.Rotation {
+					named[p] = true
+				}
+			}
 		}
-		for _, p := range persons {
+	}
+	persons, err := s.deps.Helpers.Persons(ctx) // by name
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	for _, p := range persons {
+		if named == nil || named[p.ID] {
 			out = append(out, personView{ID: p.ID, Name: p.Name})
 		}
 	}
@@ -568,7 +633,7 @@ func (s *server) dashboardTaskLists(ctx context.Context, d dashboards.Dashboard)
 	}
 	out := make([]dashboards.TaskList, 0, len(lists))
 	for _, l := range lists { // by name
-		out = append(out, dashboards.TaskList{ID: l.ID, Name: l.Name, Recurring: recurring[l.ID]})
+		out = append(out, dashboards.TaskList{ID: l.ID, Recurring: recurring[l.ID]})
 	}
 	return out, nil
 }

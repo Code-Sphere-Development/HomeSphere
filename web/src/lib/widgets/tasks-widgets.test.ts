@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { ApiError } from '$lib/api';
 import { locale, t } from '$lib/i18n';
-import { addDays, localDate, WEEKDAYS, weekdayOffset } from '$lib/recur';
+import { addDays, WEEKDAYS, weekdayOffset } from '$lib/recur';
 import { mondayOf, type Task, type TaskList as List, type WeekView } from '$lib/tasks';
 import ChoreWeek from './builtin/ChoreWeek.svelte';
 import TaskList from './builtin/TaskList.svelte';
@@ -32,7 +32,9 @@ const props = (config: Record<string, unknown>, p: Partial<WidgetProps> = {}): W
   ...p
 });
 
-const today = localDate();
+// The platform's date, deliberately not the browser's: widgets must use the one the core answers.
+const today = '2030-06-12'; // a Wednesday
+const day = { today, next_day_at: '2099-01-01T00:00:00Z' };
 const persons = [
   { id: 'p1', name: 'Anna Lisa' },
   { id: 'p2', name: 'Ben' }
@@ -51,6 +53,7 @@ function task(id: string, title: string, over: Partial<Task> = {}): Task {
     due_date: '',
     due_time: '',
     assignee_id: '',
+    assignee_name: '',
     recurrence: null,
     rotation: [],
     done_at: null,
@@ -77,7 +80,10 @@ beforeEach(() => {
     calls.push({ method, path, body });
     const r = routes[`${method} ${path}`];
     if (!r) throw new ApiError('not_found', 404);
-    return r(body);
+    const out = r(body);
+    // List and week views carry the platform's day.
+    if (method === 'GET' && /^\/tasks\/(lists\/|week)/.test(path) && out && typeof out === 'object' && !('today' in out)) return { ...out, ...day };
+    return out;
   });
 });
 afterEach(() => vi.useRealTimers());
@@ -86,7 +92,7 @@ const posted = (path: string) => calls.filter((c) => c.method !== 'GET' && c.pat
 
 test('task list: due dates as text, tick off, then "Rückgängig" for 10 seconds', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  const overdue = task('t1', 'Spülen', { due_date: addDays(today, -2), overdue: true, recurring: true, assignee_id: 'p2', recurrence: { freq: 'daily', interval: 1, mode: 'fixed' } });
+  const overdue = task('t1', 'Spülen', { due_date: addDays(today, -2), overdue: true, recurring: true, assignee_id: 'p2', assignee_name: 'Ben', recurrence: { freq: 'daily', interval: 1, mode: 'fixed' } });
   const tasks = [overdue, task('t2', 'Müll', { due_date: today })];
   routes['GET /tasks/lists/l1'] = () => ({ list: list('complete'), tasks });
   routes['POST /tasks/t1/complete'] = () => overdue;
@@ -129,6 +135,8 @@ test('task list: a tick that lost the race says so', async () => {
   await fireEvent.click(await screen.findByRole('button', { name: '„Spülen“ abhaken' }));
   expect((await screen.findByRole('status')).textContent).toContain('inzwischen schon erledigt');
   expect(screen.queryByRole('button', { name: 'Rückgängig' })).toBeNull();
+  // The list is loaded again (it moved on meanwhile).
+  await waitFor(() => expect(calls.filter((c) => c.method === 'GET' && c.path === '/tasks/lists/l1')).toHaveLength(2));
 });
 
 test('task list: without access only "Keine Berechtigung", no list name', async () => {
@@ -228,6 +236,22 @@ test('task dialog: a recurring task needs a due date and a complete rule', async
   expect(posted('/tasks/t1')).toHaveLength(0);
 });
 
+test('task dialog: a due date set later fills the rule; removed persons are marked', async () => {
+  routes['GET /tasks/lists/l1'] = () => ({ list: list('edit'), tasks: [task('t1', 'Lüften', { rotation: ['p2', 'gone'] })] });
+  render(TaskList, props({ list_id: 'l1' }));
+  await fireEvent.click(await screen.findByRole('button', { name: '„Lüften“ bearbeiten' }));
+  const d = within(await screen.findByRole('dialog'));
+  expect(await d.findByText('2. (entfernt)')).toBeTruthy(); // a deleted person, never its id
+  expect(d.queryByText(/gone/)).toBeNull();
+  await fireEvent.click(d.getByRole('checkbox', { name: 'Wiederholen' }));
+  await fireEvent.input(d.getByLabelText('Fällig am'), { target: { value: '2030-06-13' } }); // a Thursday
+  expect(d.getByText('Jede Woche Do')).toBeTruthy();
+  expect((d.getByRole('checkbox', { name: 'Do' }) as HTMLInputElement).checked).toBe(true);
+  // Monthly takes the day of the date.
+  await fireEvent.change(d.getByLabelText('Abstand'), { target: { value: 'monthly' } });
+  expect(d.getByText('Jeden Monat am 13.')).toBeTruthy();
+});
+
 // Putzplan.
 
 const monday = mondayOf(today);
@@ -235,6 +259,7 @@ const other = today === monday ? addDays(today, 1) : monday;
 
 function weekOf(start: string): WeekView {
   return {
+    ...day,
     days: Array.from({ length: 7 }, (_, i) => addDays(start, i)),
     rows:
       start === monday
@@ -246,8 +271,8 @@ function weekOf(start: string): WeekView {
               overdue: false,
               overdue_since: '',
               cells: [
-                { date: other, person_id: 'p1', done: other < today, done_by: other < today ? 'u1' : '' },
-                { date: today, person_id: 'p2', done: false, done_by: '' }
+                { date: other, person_id: 'p1', person_name: 'Anna Lisa', done: other < today, done_by: other < today ? 'u1' : '' },
+                { date: today, person_id: 'p2', person_name: 'Ben', done: false, done_by: '' }
               ].sort((a, b) => a.date.localeCompare(b.date))
             }
           ]
@@ -257,6 +282,7 @@ function weekOf(start: string): WeekView {
 
 function choreRoutes() {
   routes['GET /tasks/lists'] = () => ({ lists: [list('complete')] });
+  routes['GET /tasks/week?lists=l1'] = () => weekOf(monday); // this week on the platform
   routes[`GET /tasks/week?lists=l1&start=${monday}`] = () => weekOf(monday);
   routes[`GET /tasks/week?lists=l1&start=${addDays(monday, 7)}`] = () => weekOf(addDays(monday, 7));
   routes['POST /tasks/r1/complete'] = () => task('r1', 'Bad putzen');
@@ -287,7 +313,7 @@ test('chore plan: who is on duty and done per cell, ticking today, week paging',
 test('chore plan: an overdue task ticks with its overdue due date', async () => {
   choreRoutes();
   const since = addDays(today, -3);
-  routes[`GET /tasks/week?lists=l1&start=${monday}`] = () => {
+  routes['GET /tasks/week?lists=l1'] = () => {
     const w = weekOf(monday);
     w.rows[0] = { ...w.rows[0], overdue: true, overdue_since: since };
     return w;
@@ -316,7 +342,9 @@ test('chore plan: no tick below complete', async () => {
   render(ChoreWeek, props({ list_ids: ['l1'] }));
   await screen.findByRole('table');
   await screen.findByText('Ben');
-  expect(screen.queryByRole('button', { name: /abhaken/ })).toBeNull();
+  // Once the viewer's levels are loaded (the shared list source may still hold an earlier answer).
+  await waitFor(() => expect(calls.some((c) => c.path === '/tasks/lists')).toBe(true));
+  await waitFor(() => expect(screen.queryByRole('button', { name: /abhaken/ })).toBeNull());
 });
 
 test('chore plan: an overdue task without a cell today ticks at its row (grid and day list)', async () => {
@@ -325,7 +353,7 @@ test('chore plan: an overdue task without a cell today ticks at its row (grid an
     calls = [];
     choreRoutes();
     const since = addDays(today, -3);
-    routes[`GET /tasks/week?lists=l1&start=${monday}`] = () => {
+    routes['GET /tasks/week?lists=l1'] = () => {
       const w = weekOf(monday);
       w.rows[0] = { ...w.rows[0], overdue: true, overdue_since: since, cells: w.rows[0].cells.filter((c) => c.date !== today) };
       return w;
