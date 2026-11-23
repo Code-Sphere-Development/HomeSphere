@@ -435,9 +435,9 @@ func (a *App) newMarket(appSuper *appsup.Client, templates *dashboards.TemplateS
 	a.marketSources = market.NewSources(a.db, nil, l.MarketMediaDir(), nil)
 	marketApps := &market.SupervisorApps{Client: appSuper, Sources: a.marketSources, Catalog: catalog,
 		AfterChange: a.appService.Sync}
-	a.marketSources.OnIndex = func(src market.Source, data []byte, sig string) {
-		marketApps.OnIndex(src, data, sig)
-		a.announceMarket()
+	a.marketSources.OnIndex = func(ctx context.Context, src market.Source, data []byte, sig string) {
+		a.announceMarket() // before the push, which may wait for the supervisor
+		marketApps.OnIndex(ctx, src, data, sig)
 	}
 	// The supervisor gets the indexes again after it lost them (restart).
 	a.appCheck.SetSupervisorSync(marketApps.Sync)

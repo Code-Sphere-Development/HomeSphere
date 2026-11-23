@@ -43,6 +43,9 @@ var (
 	ErrOfficialKey = errors.New("market: der Schlüssel der offiziellen Quelle lässt sich nicht ändern")
 	// ErrOfficial: the official source can be disabled but not removed.
 	ErrOfficial = errors.New("market: die offizielle Quelle lässt sich nicht löschen")
+	// ErrStoredIndex: the stored index of a source no longer parses (rules
+	// tightened since it was fetched); the next refresh replaces it.
+	ErrStoredIndex = errors.New("market: gespeicherter Index unlesbar")
 )
 
 // Source is a package source with the state of its last fetches.
@@ -66,7 +69,10 @@ type Patch struct {
 // Installed is a package installed from a source.
 type Installed struct {
 	Type, PackageID, SourceID, Version, PreviousVersion, SHA256, State, Error string
-	InstalledAt, UpdatedAt                                                    time.Time
+	// PreviousSHA256 is the artifact hash of PreviousVersion (Rollback
+	// records it as SHA256, which Restore pins).
+	PreviousSHA256         string
+	InstalledAt, UpdatedAt time.Time
 }
 
 // Sources stores the sources, fetches their indexes and caches their media.
@@ -76,9 +82,10 @@ type Sources struct {
 	mediaDir string
 	now      func() time.Time
 
-	// OnIndex, if set, runs after a source's index was fetched, verified and
-	// stored (Task 9 hands it to the supervisor).
-	OnIndex func(src Source, data []byte, sig string)
+	// OnIndex, if set, runs in the background after a source's index was
+	// fetched, verified and stored (Task 9 hands it to the supervisor);
+	// ctx ends with Close.
+	OnIndex func(ctx context.Context, src Source, data []byte, sig string)
 
 	// FirstDelay and Interval drive Run (spec §4.3); tests shorten them.
 	FirstDelay, Interval time.Duration
@@ -115,13 +122,15 @@ func NewSources(db *store.DB, httpc *http.Client, mediaDir string, clock func() 
 		root: root, stop: stop, prefetching: map[string]bool{}, resolve: defaultResolve, blocked: blockedAddr}
 }
 
-// Close stops the background media prefetch and waits for it.
+// Close stops the background media prefetch and OnIndex hooks and waits
+// for them.
 func (s *Sources) Close() {
 	s.stop()
 	s.wg.Wait()
 }
 
-// Wait blocks until running media prefetches are done (for tests).
+// Wait blocks until running media prefetches and OnIndex hooks are done
+// (for tests).
 func (s *Sources) Wait() { s.wg.Wait() }
 
 const sourceCols = `id, name, url, public_key, enabled, prerelease, serial, fetched_at, checked_at, last_error`
@@ -372,13 +381,13 @@ func b2i(b bool) int {
 	return 0
 }
 
-const installedCols = `type, package_id, source_id, version, previous_version, sha256, state, error, installed_at, updated_at`
+const installedCols = `type, package_id, source_id, version, previous_version, sha256, previous_sha256, state, error, installed_at, updated_at`
 
 func scanInstalled(r rowScanner) (Installed, error) {
 	var in Installed
 	var created, updated string
 	if err := r.Scan(&in.Type, &in.PackageID, &in.SourceID, &in.Version, &in.PreviousVersion,
-		&in.SHA256, &in.State, &in.Error, &created, &updated); err != nil {
+		&in.SHA256, &in.PreviousSHA256, &in.State, &in.Error, &created, &updated); err != nil {
 		return Installed{}, err
 	}
 	in.InstalledAt, _ = store.ParseTime(created)

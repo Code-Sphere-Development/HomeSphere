@@ -2,6 +2,8 @@ package market
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"runtime"
 	"sort"
 	"strings"
@@ -97,6 +99,13 @@ func (s *Sources) Catalog(ctx context.Context, filter Filter, lang string) ([]Pa
 		if err == ErrNotFound {
 			continue
 		}
+		if errors.Is(err, ErrStoredIndex) {
+			// One unreadable index (e.g. stricter rules after an upgrade)
+			// must not hide the other sources; the next refresh replaces it.
+			slog.Warn("market: stored index skipped", "source", src.ID, "err", err)
+			s.markIndexError(ctx, src, err)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -126,6 +135,18 @@ func (s *Sources) Catalog(ctx context.Context, filter Filter, lang string) ([]Pa
 	}
 	sortViews(out, filter.Sort, lang)
 	return out, nil
+}
+
+// markIndexError records an unreadable stored index as the source's
+// error unless one is recorded already (best effort: Catalog only reads).
+func (s *Sources) markIndexError(ctx context.Context, src Source, err error) {
+	if src.LastError != "" {
+		return
+	}
+	if _, uerr := s.db.ExecContext(ctx, `UPDATE market_sources SET last_error = ? WHERE id = ?`,
+		truncateUTF8(err.Error(), maxStoredError), src.ID); uerr != nil {
+		slog.Warn("market: record index error", "source", src.ID, "err", uerr)
+	}
 }
 
 // localized picks lang, then "de", then "en"; fallback if all are empty.

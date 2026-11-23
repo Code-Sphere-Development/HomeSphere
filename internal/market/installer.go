@@ -48,7 +48,33 @@ var (
 	// ErrTopicConflict: the plugin's mqtt_topics overlap those of another
 	// plugin; the error's text names the topics and the plugin.
 	ErrTopicConflict = errors.New("market: MQTT-Themen überschneiden sich mit einem anderen Plugin")
+	// ErrApp: the app supervisor refused or failed a job; the error's text
+	// is the supervisor's reason, meant for administrators.
+	ErrApp = errors.New("market: App-Supervisor meldet einen Fehler")
 )
+
+// internalErrorText is what a job or a market_installed row shows for an
+// unclassified error (database, file system, launcher): its details can
+// name internal paths and go to the log only.
+const internalErrorText = "market: interner Fehler (Details im Protokoll)"
+
+// publicError is the text of a failure for the job and the
+// market_installed row: the reason of a classified error, the fixed
+// internalErrorText otherwise.
+func publicError(err error) string {
+	for _, kind := range []error{ErrArtifact, ErrUnreachable, ErrTopicConflict, ErrApp, ErrIncompatible,
+		ErrNoPrevious, ErrNotFound, ErrInvalid, ErrClosed} {
+		if errors.Is(err, kind) {
+			return err.Error()
+		}
+	}
+	for _, kind := range []error{context.DeadlineExceeded, context.Canceled} {
+		if errors.Is(err, kind) {
+			return kind.Error() // without the wrapping text
+		}
+	}
+	return internalErrorText
+}
 
 // kindError classifies err as kind (ErrArtifact, ErrUnreachable) and keeps
 // its text.
@@ -81,6 +107,13 @@ const (
 	// ErrorRemoveIncomplete: a removal failed after the files were gone;
 	// Restore leaves the package alone, Remove can be retried.
 	ErrorRemoveIncomplete = "remove_incomplete"
+	// ErrorInterrupted: an install or removal was interrupted (crash, power
+	// loss); found by Restore at the next start. Install or Remove can be
+	// retried.
+	ErrorInterrupted = "interrupted"
+	// ErrorIDTaken: the ID of an installed market plugin now belongs to a
+	// bundled or hand-placed plugin, which wins (Restore).
+	ErrorIDTaken = "id_taken"
 )
 
 // Audit actions (Global Constraints).
@@ -290,11 +323,7 @@ func (i *Installer) resolve(ctx context.Context, src Source, typ, id, version st
 func (i *Installer) taken(typ, id string) bool {
 	switch typ {
 	case TypePlugin:
-		if i.d.Plugins.HasBundled(id) {
-			return true
-		}
-		o, ok := i.d.Plugins.Origin(id)
-		return ok && o != plugins.OriginMarket // a hand-placed plugin would shadow it
+		return i.shadowed(id) // a bundled or hand-placed plugin would shadow it
 	case TypeWidget:
 		if i.d.BuiltinWidget != nil && i.d.BuiltinWidget(id) {
 			return true
@@ -461,13 +490,13 @@ func (i *Installer) deploy(ctx context.Context, step func(string), actor audit.A
 		if prior == nil {
 			i.logDB(i.deleteInstalled(context.WithoutCancel(ctx), t.typ, id))
 		} else {
-			i.logDB(i.setInstalledState(context.WithoutCancel(ctx), t.typ, id, prior.State, err.Error()))
+			i.logDB(i.setInstalledState(context.WithoutCancel(ctx), t.typ, id, prior.State, publicError(err)))
 		}
 		return err
 	}
 	in := Installed{Type: t.typ, PackageID: id, SourceID: t.src.ID, Version: t.ver.Version, SHA256: sum, State: StateInstalled}
 	if had && t.typ != TypeTemplate { // a template keeps no previous file to roll back to
-		in.PreviousVersion = prior.Version
+		in.PreviousVersion, in.PreviousSHA256 = prior.Version, prior.SHA256
 	}
 	if err := i.saveInstalled(context.WithoutCancel(ctx), in); err != nil {
 		return err
@@ -519,6 +548,9 @@ func (i *Installer) put(ctx context.Context, step func(string), t target, fresh 
 			return "", err
 		}
 		_, err = i.d.Widgets.InstallBytes(data, id, t.ver.Version)
+		if errors.Is(err, widgets.ErrInvalidPackage) || errors.Is(err, widgets.ErrTooLarge) {
+			err = artifactErr(err)
+		}
 		return sum, err
 	case TypeTemplate:
 		step(StepActivate)
@@ -528,10 +560,10 @@ func (i *Installer) put(ctx context.Context, step func(string), t target, fresh 
 		}
 		tpl, err := dashboards.ParseTemplate(data, declaredWidget(t.pkg), dashboards.IsCapabilityType)
 		if err != nil {
-			return "", fmt.Errorf("market: Vorlage: %w", err)
+			return "", artifactErr(fmt.Errorf("market: Vorlage: %w", err))
 		}
 		if tpl.ID != id {
-			return "", fmt.Errorf("market: Vorlage ist %q, erwartet %q", tpl.ID, id)
+			return "", artifactErr(fmt.Errorf("market: Vorlage ist %q, erwartet %q", tpl.ID, id))
 		}
 		return sum, i.d.Templates.Put(id, data)
 	}
@@ -670,7 +702,7 @@ func (i *Installer) extractPlugin(artifact, staging string) error {
 func checkStagedManifest(staging, id, version string) (plugins.Manifest, error) {
 	m, err := plugins.LoadManifest(staging)
 	if err != nil {
-		return plugins.Manifest{}, artifactErr(fmt.Errorf("market: %w", err))
+		return plugins.Manifest{}, artifactErr(fmt.Errorf("market: Manifest ungültig: %s", manifestReason(err, staging)))
 	}
 	switch {
 	case m.ID != id || m.Version != version:
@@ -679,6 +711,23 @@ func checkStagedManifest(staging, id, version string) (plugins.Manifest, error) 
 		return plugins.Manifest{}, artifactErr(errors.New("market: Marktplatz-Plugins dürfen nicht builtin sein und keine Geräte nutzen"))
 	}
 	return m, nil
+}
+
+// manifestReason is the text of a manifest error without the staging
+// directory: the reason reaches the administrator (422, job, row), the
+// core's paths must not.
+func manifestReason(err error, staging string) string {
+	msg := err.Error()
+	dirs := []string{staging}
+	if abs, aerr := filepath.Abs(staging); aerr == nil {
+		dirs = append([]string{abs}, dirs...)
+	}
+	for _, d := range dirs {
+		msg = strings.ReplaceAll(msg, d+string(filepath.Separator), "")
+		msg = strings.ReplaceAll(msg, d, "")
+	}
+	msg = strings.TrimPrefix(msg, plugins.ErrInvalidManifest.Error()+": ")
+	return strings.TrimPrefix(msg, ": ")
 }
 
 // checkStaged is checkStagedManifest plus the topic check: a plugin whose
@@ -740,12 +789,18 @@ func (i *Installer) Rollback(ctx context.Context, actor audit.Actor, typ, id str
 				err = i.d.Apps.Update(ctx, id, prior.PreviousVersion)
 			}
 			if err != nil {
-				i.logDB(i.setInstalledState(context.WithoutCancel(ctx), typ, id, prior.State, err.Error()))
+				i.logDB(i.setInstalledState(context.WithoutCancel(ctx), typ, id, prior.State, publicError(err)))
 				return err
 			}
 			in := prior
 			in.Version, in.PreviousVersion, in.State = prior.PreviousVersion, prior.Version, StateInstalled
-			in.SHA256 = i.artifactSum(ctx, prior.SourceID, typ, id, in.Version)
+			// The hash recorded when the previous version was installed pins
+			// it for Restore, even if the source has dropped that version
+			// since; rows from before it was recorded fall back to the index.
+			in.SHA256, in.PreviousSHA256 = prior.PreviousSHA256, prior.SHA256
+			if in.SHA256 == "" && typ != TypeApp {
+				in.SHA256 = i.artifactSum(ctx, prior.SourceID, typ, id, in.Version)
+			}
 			if err := i.saveInstalled(context.WithoutCancel(ctx), in); err != nil {
 				return err
 			}
@@ -789,7 +844,7 @@ func (i *Installer) Remove(ctx context.Context, actor audit.Actor, typ, id strin
 				return err
 			}
 			if gone, err := i.removeFiles(ctx, actor, typ, id, purge); err != nil {
-				state, msg := prior.State, err.Error()
+				state, msg := prior.State, publicError(err)
 				if gone { // not to be reinstalled by Restore
 					state, msg = StateFailed, ErrorRemoveIncomplete
 				}
@@ -863,12 +918,13 @@ func (i *Installer) IsMarketWidget(id string) bool {
 func (i *Installer) saveInstalled(ctx context.Context, in Installed) error {
 	now := store.FormatTime(i.now())
 	_, err := i.d.DB.ExecContext(ctx, `INSERT INTO market_installed
-		(type, package_id, source_id, version, previous_version, sha256, state, error, installed_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		(type, package_id, source_id, version, previous_version, sha256, previous_sha256, state, error, installed_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (type, package_id) DO UPDATE SET source_id = excluded.source_id, version = excluded.version,
-			previous_version = excluded.previous_version, sha256 = excluded.sha256, state = excluded.state,
+			previous_version = excluded.previous_version, sha256 = excluded.sha256,
+			previous_sha256 = excluded.previous_sha256, state = excluded.state,
 			error = excluded.error, updated_at = excluded.updated_at`,
-		in.Type, in.PackageID, in.SourceID, in.Version, in.PreviousVersion, in.SHA256, in.State,
+		in.Type, in.PackageID, in.SourceID, in.Version, in.PreviousVersion, in.SHA256, in.PreviousSHA256, in.State,
 		truncateUTF8(in.Error, maxStoredError), now, now)
 	return err
 }

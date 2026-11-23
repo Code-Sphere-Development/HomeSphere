@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	appsup "smarthome/internal/apps/supervisor"
 	"smarthome/internal/supervisor"
@@ -143,6 +144,51 @@ func appPkg(id string, versions ...string) Package {
 	return p
 }
 
+// hangingSupervisor never answers an index push until its context ends.
+type hangingSupervisor struct {
+	*fakeSupervisor
+	entered chan struct{}
+}
+
+func (h hangingSupervisor) ImportMarket(ctx context.Context, _ string, _ []byte, _ string) error {
+	h.entered <- struct{}{}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// TestHungSupervisorBlocksNoRefresh: the push runs in the background, so
+// a supervisor that never answers blocks neither Add nor Refresh, and
+// Close cancels the push.
+func TestHungSupervisorBlocksNoRefresh(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	p := newPublisher(t)
+	p.publish(indexOf(1, appPkg("demo", "1.0.0")))
+	sup := hangingSupervisor{newFakeSupervisor(p.pk.ID()), make(chan struct{}, 4)}
+	apps := &SupervisorApps{Client: sup, Sources: e.src}
+	e.src.OnIndex = apps.OnIndex
+	src := e.add(t, p, "")
+	<-sup.entered // the push hangs; Add has returned
+	p.publish(indexOf(2, appPkg("demo", "1.1.0", "1.0.0")))
+	done := make(chan error, 1)
+	go func() { done <- e.src.Refresh(ctx, src.ID) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("refresh blocked by the supervisor")
+	}
+	closed := make(chan struct{})
+	go func() { e.src.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close blocked by the supervisor")
+	}
+}
+
 func TestIndexPushedOnRefresh(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -157,6 +203,7 @@ func TestIndexPushedOnRefresh(t *testing.T) {
 	src := e.add(t, withApps, "")
 	e.add(t, pluginsOnly, "")
 	e.add(t, untrusted, "")
+	e.src.Wait() // the hook runs in the background
 	if pushes, _ := sup.state(); !slices.Equal(pushes, []string{withApps.pk.ID()}) {
 		t.Fatalf("pushes after add = %v", pushes)
 	}
@@ -165,6 +212,7 @@ func TestIndexPushedOnRefresh(t *testing.T) {
 	if err := e.src.Refresh(ctx, src.ID); err != nil {
 		t.Fatal(err)
 	}
+	e.src.Wait()
 	if pushes, _ := sup.state(); len(pushes) != 2 || sup.imports[withApps.pk.ID()] != 4 {
 		t.Fatalf("pushes after refresh = %v %v", pushes, sup.imports)
 	}

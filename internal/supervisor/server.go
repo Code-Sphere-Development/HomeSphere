@@ -321,7 +321,7 @@ func (s *server) install(w http.ResponseWriter, r *http.Request) {
 	}
 	id, source, version := req.CatalogID, req.Source, req.Version
 	// A market app must resolve from a verified index before a job starts.
-	if _, err := s.m.resolve(id, source, version); err != nil {
+	if _, err := s.m.resolve(r.Context(), id, source, version); err != nil {
 		fail(w, err)
 		return
 	}
