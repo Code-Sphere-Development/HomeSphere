@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -79,6 +80,9 @@ type Sources struct {
 	wg          sync.WaitGroup
 	pmu         sync.Mutex
 	prefetching map[string]bool
+
+	// resolve looks up a source host; tests replace it.
+	resolve func(ctx context.Context, host string) ([]net.IP, error)
 }
 
 // NewSources creates the store. A nil httpc gets a client that follows at
@@ -98,7 +102,7 @@ func NewSources(db *store.DB, httpc *http.Client, mediaDir string, clock func() 
 	root, stop := context.WithCancel(context.Background())
 	return &Sources{db: db, httpc: httpc, mediaDir: mediaDir, now: clock,
 		FirstDelay: time.Minute, Interval: 6 * time.Hour,
-		root: root, stop: stop, prefetching: map[string]bool{}}
+		root: root, stop: stop, prefetching: map[string]bool{}, resolve: defaultResolve}
 }
 
 // Close stops the background media prefetch and waits for it.
@@ -201,8 +205,8 @@ func (s *Sources) Get(ctx context.Context, id string) (Source, error) {
 // only on success. An empty name falls back to the index's name.
 func (s *Sources) Add(ctx context.Context, name, rawURL, key string) (Source, error) {
 	u := normalizeURL(rawURL)
-	if pu, err := url.Parse(u); err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || pu.Host == "" {
-		return Source{}, fmt.Errorf("%w: Adresse muss eine absolute http(s)-Adresse sein", ErrInvalid)
+	if pu, err := url.Parse(u); err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || pu.Host == "" || pu.User != nil {
+		return Source{}, fmt.Errorf("%w: Adresse muss eine absolute http(s)-Adresse ohne Zugangsdaten sein", ErrInvalid)
 	}
 	pk, err := ParsePublicKey(key)
 	if err != nil {

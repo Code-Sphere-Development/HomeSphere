@@ -102,7 +102,15 @@ func TestParseIndexRejects(t *testing.T) {
 		"file artifact url":     func(i *Index) { i.Packages[0].Versions[0].Artifacts[0].URL = "file:///etc/passwd" },
 		"relative media url":    func(i *Index) { i.Packages[0].Icon.URL = "icon.png" },
 		"ftp media url":         func(i *Index) { i.Packages[0].Icon.URL = "ftp://x/i.png" },
-		"relative rating url":   func(i *Index) { i.Packages[0].Rating.URL = "//x/r" },
+		"userinfo media url":    func(i *Index) { i.Packages[0].Icon.URL = "https://u:p@x/i.png" },
+		"1001 packages": func(i *Index) {
+			for n := 0; n < 1001; n++ {
+				p := i.Packages[0]
+				p.ID = "p" + strconv.Itoa(n) + "x"
+				i.Packages = append(i.Packages, p)
+			}
+		},
+		"relative rating url": func(i *Index) { i.Packages[0].Rating.URL = "//x/r" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

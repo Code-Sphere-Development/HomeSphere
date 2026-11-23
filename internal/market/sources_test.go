@@ -8,12 +8,16 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"smarthome/internal/store"
 )
@@ -534,5 +538,140 @@ func TestAddDoesNotWaitForImages(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close did not stop the prefetch")
+	}
+}
+
+func publicResolver(context.Context, string) ([]net.IP, error) {
+	return []net.IP{net.ParseIP("8.8.8.8")}, nil
+}
+
+func TestContentClientRefusesPrivateForPublicSource(t *testing.T) {
+	e := newEnv(t)
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("hi")) }))
+	t.Cleanup(local.Close)
+
+	e.src.resolve = publicResolver
+	c, err := e.src.ContentClient(Source{URL: "http://market.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Get(local.URL); err == nil {
+		t.Fatal("public source reached 127.0.0.1")
+	}
+	// The dialed address is checked, not the URL, so redirects and DNS
+	// rebinding into the LAN fail the same way.
+	// A LAN source may reach private addresses.
+	c, err = e.src.ContentClient(Source{URL: local.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Get(local.URL)
+	if err != nil {
+		t.Fatalf("LAN source refused: %v", err)
+	}
+	resp.Body.Close()
+	// A hostname resolving to a private address counts as a LAN source.
+	e.src.resolve = func(context.Context, string) ([]net.IP, error) { return []net.IP{net.ParseIP("192.168.1.5")}, nil }
+	if _, err := e.src.ContentClient(Source{URL: "http://nas.lan"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrivateIPClassifier(t *testing.T) {
+	for _, s := range []string{"127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.0.1", "169.254.1.1", "0.0.0.0",
+		"::1", "fe80::1", "fc00::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::", "100.64.0.1"} {
+		if !privateIP(net.ParseIP(s)) {
+			t.Errorf("%s not private", s)
+		}
+	}
+	for _, s := range []string{"8.8.8.8", "1.1.1.1", "2606:4700::1111", "::ffff:8.8.8.8"} {
+		if privateIP(net.ParseIP(s)) {
+			t.Errorf("%s private", s)
+		}
+	}
+}
+
+func TestPrefetchSkipsPrivateMediaOfPublicSource(t *testing.T) {
+	e := newEnv(t)
+	p := newPublisher(t)
+	icon := pngBytes(t, 1)
+	p.serve("/icon.png", icon)
+	pk := pkg("shelly", "Shelly", "1.0.0")
+	pk.Icon = &Media{URL: p.srv.URL + "/icon.png", SHA256: sumHex(icon), Size: int64(len(icon))}
+	p.publish(indexOf(1, pk))
+	s := e.add(t, p, "q")
+	e.src.Wait()
+	if _, _, err := e.src.Media(s.ID, sumHex(icon)); err != nil {
+		t.Fatalf("LAN source image missing: %v", err)
+	}
+	// Same index from a source whose host resolves to a public address.
+	e.src.resolve = publicResolver
+	e.src.prefetching = map[string]bool{}
+	os.RemoveAll(e.dir)
+	e.src.startPrefetch(Source{ID: s.ID, URL: "http://public.example.org"}, Index{Packages: []Package{pk}})
+	e.src.Wait()
+	if _, _, err := e.src.Media(s.ID, sumHex(icon)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("private image fetched for public source: %v", err)
+	}
+}
+
+func TestAddRejectsUserinfoAndErrorsAreRedacted(t *testing.T) {
+	e := newEnv(t)
+	_, pk, _ := GenerateKey()
+	if _, err := e.src.Add(context.Background(), "x", "http://user:secret@example.org", pk.String()); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("userinfo accepted: %v", err)
+	}
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	_, err := e.src.Add(context.Background(), "x", srv.URL+"?token=geheim", pk.String())
+	if err == nil || strings.Contains(err.Error(), "geheim") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLastErrorTruncated(t *testing.T) {
+	if got := truncateUTF8(strings.Repeat("ä", 400), 500); len(got) != 500 || !utf8.ValidString(got) {
+		t.Fatalf("len %d valid %v", len(got), utf8.ValidString(got))
+	}
+	if got := truncateUTF8(strings.Repeat("ä", 400)+"x", 499); !utf8.ValidString(got) || len(got) != 498 {
+		t.Fatalf("len %d", len(got))
+	}
+	e := newEnv(t)
+	p := newPublisher(t)
+	p.publish(indexOf(1, pkg("shelly", "Shelly", "1.0.0")))
+	s := e.add(t, p, "q")
+	p.mu.Lock()
+	p.files["/x"] = nil
+	p.index = []byte(strings.Repeat("ä", 1000))
+	p.mu.Unlock()
+	if err := e.src.Refresh(context.Background(), s.ID); err == nil {
+		t.Fatal("garbage accepted")
+	}
+	got, _ := e.src.Get(context.Background(), s.ID)
+	if len(got.LastError) > 500 || got.LastError == "" {
+		t.Fatalf("last_error len %d", len(got.LastError))
+	}
+}
+
+func TestOrphanedMediaRemoved(t *testing.T) {
+	e := newEnv(t)
+	p := newPublisher(t)
+	icon, old := pngBytes(t, 1), pngBytes(t, 2)
+	p.serve("/icon.png", icon)
+	pk := pkg("shelly", "Shelly", "1.0.0")
+	pk.Icon = &Media{URL: p.srv.URL + "/icon.png", SHA256: sumHex(icon), Size: int64(len(icon))}
+	p.publish(indexOf(1, pk))
+	if err := os.MkdirAll(e.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orphan := filepath.Join(e.dir, sumHex(old))
+	os.WriteFile(orphan, old, 0o644)
+	e.add(t, p, "q")
+	e.src.Wait()
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Fatalf("orphan kept: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, sumHex(icon))); err != nil {
+		t.Fatalf("referenced image removed: %v", err)
 	}
 }
