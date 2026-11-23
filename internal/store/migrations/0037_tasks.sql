@@ -19,9 +19,12 @@ CREATE TABLE task_list_access (
   user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
   role_id TEXT REFERENCES roles(id) ON DELETE CASCADE,
   level   TEXT NOT NULL CHECK (level IN ('view','complete','edit')),
-  CHECK ((user_id IS NULL) <> (role_id IS NULL)),
-  UNIQUE (list_id, user_id, role_id)
+  CHECK ((user_id IS NULL) <> (role_id IS NULL))
 );
+-- One entry per user or role and list (a UNIQUE over the three columns
+-- would not hold: NULLs never collide).
+CREATE UNIQUE INDEX task_list_access_user ON task_list_access(list_id, user_id) WHERE user_id IS NOT NULL;
+CREATE UNIQUE INDEX task_list_access_role ON task_list_access(list_id, role_id) WHERE role_id IS NOT NULL;
 
 CREATE TABLE tasks (
   id            TEXT PRIMARY KEY,

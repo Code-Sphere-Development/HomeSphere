@@ -24,11 +24,13 @@ const (
 	DefaultDoneVisibleDays   = 7
 	DefaultHistoryDays       = 365
 
-	maxNameLen  = 100
-	maxIconLen  = 100
-	maxTitleLen = 200
-	maxNotesLen = 4000
-	maxRotation = 50
+	// Length limits (runes; the icon in bytes) and the most persons of a
+	// rotation; the backup import checks the same.
+	MaxNameLen  = 100
+	MaxIconLen  = 100
+	MaxTitleLen = 200
+	MaxNotesLen = 4000
+	MaxRotation = 50
 )
 
 // Store keeps task lists, their access lists and tasks.
@@ -84,6 +86,13 @@ func (s *Store) Today() Date { return DateOf(s.now(), s.loc()) }
 // NextDay returns the instant today ends in the platform time zone (when
 // "today" of views and widgets changes).
 func (s *Store) NextDay() time.Time { return s.Today().AddDays(1).In(s.loc()) }
+
+// UntilNextDay returns how long until NextDay by the server's clock, so a
+// client whose clock differs can still wait the right time.
+func (s *Store) UntilNextDay() time.Duration {
+	now := s.now()
+	return DateOf(now, s.loc()).AddDays(1).In(s.loc()).Sub(now)
+}
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -183,14 +192,14 @@ func (s *Store) GetList(ctx context.Context, id string) (List, error) {
 // off.
 func (s *Store) normalizeList(ctx context.Context, l *List) error {
 	l.Name = strings.TrimSpace(l.Name)
-	if n := utf8.RuneCountInString(l.Name); n < 1 || n > maxNameLen {
+	if n := utf8.RuneCountInString(l.Name); n < 1 || n > MaxNameLen {
 		return invalid("name")
 	}
 	l.Icon = strings.TrimSpace(l.Icon)
 	if l.Icon == "" {
 		l.Icon = DefaultIcon
 	}
-	if len(l.Icon) > maxIconLen {
+	if len(l.Icon) > MaxIconLen {
 		return invalid("icon")
 	}
 	if l.NotifyOverdueTime != "" && !validHHMM(l.NotifyOverdueTime) {
@@ -308,6 +317,27 @@ func (s *Store) Access(ctx context.Context, listID string) ([]AccessEntry, error
 		return []AccessEntry{}, nil
 	}
 	return m[listID], nil
+}
+
+// AllAccess returns the access list of every list by list id; a list
+// without entries maps to an empty slice.
+func (s *Store) AllAccess(ctx context.Context) (map[string][]AccessEntry, error) {
+	lists, err := s.ListLists(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m, err := loadAccess(ctx, s.db, "")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]AccessEntry, len(lists))
+	for _, l := range lists {
+		out[l.ID] = m[l.ID]
+		if out[l.ID] == nil {
+			out[l.ID] = []AccessEntry{}
+		}
+	}
+	return out, nil
 }
 
 // SetAccess replaces the access list of a list. Each entry names exactly
@@ -468,10 +498,10 @@ func (s *Store) GetTask(ctx context.Context, id string) (Task, error) {
 // without assignee starts with its first person.
 func (s *Store) normalizeTask(ctx context.Context, t *Task) error {
 	t.Title = strings.TrimSpace(t.Title)
-	if n := utf8.RuneCountInString(t.Title); n < 1 || n > maxTitleLen {
+	if n := utf8.RuneCountInString(t.Title); n < 1 || n > MaxTitleLen {
 		return invalid("title")
 	}
-	if utf8.RuneCountInString(t.Notes) > maxNotesLen {
+	if utf8.RuneCountInString(t.Notes) > MaxNotesLen {
 		return invalid("notes")
 	}
 	if t.DueDate != "" {
@@ -493,7 +523,7 @@ func (s *Store) normalizeTask(ctx context.Context, t *Task) error {
 	if len(t.Rotation) > 0 && t.Rule == nil {
 		return invalid("rotation")
 	}
-	if len(t.Rotation) > maxRotation {
+	if len(t.Rotation) > MaxRotation {
 		return invalid("rotation")
 	}
 	seen := map[string]bool{}
@@ -565,20 +595,42 @@ func (s *Store) CreateTask(ctx context.Context, t Task) (Task, error) {
 // completion of a done one-off task: a recurring task is never "done", it
 // advances instead.
 func (s *Store) UpdateTask(ctx context.Context, t Task) (Task, error) {
+	return s.UpdateTaskIfUnchanged(ctx, t, time.Time{})
+}
+
+// UpdateTaskIfUnchanged is UpdateTask that only writes while the task's
+// updated_at is still expected (zero: no check); otherwise it is
+// ErrConflict and nothing changes. An edit based on an older version so
+// cannot roll back a completion (due date, person on duty) or another
+// edit made meanwhile.
+func (s *Store) UpdateTaskIfUnchanged(ctx context.Context, t Task, expected time.Time) (Task, error) {
 	if err := s.normalizeTask(ctx, &t); err != nil {
 		return Task{}, err
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE tasks SET title = ?, notes = ?, due_date = ?, due_time = ?,
+	query := `UPDATE tasks SET title = ?, notes = ?, due_date = ?, due_time = ?,
 		assignee_id = ?, recurrence = ?, rotation = ?, updated_at = ?,
 		done_at = CASE WHEN ? THEN NULL ELSE done_at END, done_by = CASE WHEN ? THEN NULL ELSE done_by END
-		WHERE id = ?`,
-		t.Title, t.Notes, nullStr(t.DueDate), nullStr(t.DueTime), nullStr(t.AssigneeID),
-		ruleJSON(t.Rule), rotationJSON(t.Rotation), store.FormatTime(s.now()), b2i(t.Rule != nil), b2i(t.Rule != nil), t.ID)
+		WHERE id = ?`
+	args := []any{t.Title, t.Notes, nullStr(t.DueDate), nullStr(t.DueTime), nullStr(t.AssigneeID),
+		ruleJSON(t.Rule), rotationJSON(t.Rotation), store.FormatTime(s.now()), b2i(t.Rule != nil), b2i(t.Rule != nil), t.ID}
+	if !expected.IsZero() {
+		query += ` AND updated_at = ?`
+		args = append(args, store.FormatTime(expected))
+	}
+	res, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return Task{}, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return Task{}, ErrNotFound
+		if expected.IsZero() {
+			return Task{}, ErrNotFound
+		}
+		if ok, err := exists(ctx, s.db, "tasks", t.ID); err != nil {
+			return Task{}, err
+		} else if !ok {
+			return Task{}, ErrNotFound
+		}
+		return Task{}, ErrConflict
 	}
 	return s.GetTask(ctx, t.ID)
 }

@@ -1184,3 +1184,29 @@ func TestImportTasksNormalizesAndRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestImportTasksRejectsRepeatedAccessAndLongRotation(t *testing.T) {
+	ctx := context.Background()
+	for name, l := range map[string]TaskList{
+		"user twice": {ID: listClean, Name: "Putzplan", Access: []TaskAccess{{UserID: "u1", Level: "view"}, {UserID: "u1", Level: "edit"}}},
+		"role twice": {ID: listClean, Name: "Putzplan", Access: []TaskAccess{{RoleID: "r1", Level: "view"}, {RoleID: "r1", Level: "view"}}},
+	} {
+		g := newFixture(t)
+		_, err := g.svc.Import(ctx, Bundle{"task_lists.yaml": mustYAML(t, []TaskList{l})}, ImportOptions{})
+		if !errors.Is(err, ErrInvalidImport) || !strings.Contains(err.Error(), "repeated") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	rotation := make([]string, tasks.MaxRotation+1)
+	for i := range rotation {
+		rotation[i] = fmt.Sprintf("p%d", i)
+	}
+	b := Bundle{
+		"task_lists.yaml": mustYAML(t, []TaskList{{ID: listClean, Name: "Putzplan"}}),
+		"tasks.yaml": mustYAML(t, []Task{{ID: taskBulbs, ListID: listClean, Title: "A", DueDate: "2026-11-26",
+			Recurrence: &TaskRule{Freq: "daily", Interval: 1, Mode: "fixed"}, Rotation: rotation}}),
+	}
+	if _, err := newFixture(t).svc.Import(ctx, b, ImportOptions{}); !errors.Is(err, ErrInvalidImport) || !strings.Contains(err.Error(), "rotation") {
+		t.Fatalf("long rotation: %v", err)
+	}
+}

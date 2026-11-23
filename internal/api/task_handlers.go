@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,6 +76,8 @@ func (s *server) taskError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, CodeAlreadyDone, "the task is no longer due on this date")
 	case errors.Is(err, tasks.ErrUndoExpired):
 		writeError(w, http.StatusConflict, CodeUndoExpired, "the completion can no longer be undone")
+	case errors.Is(err, tasks.ErrConflict):
+		writeError(w, http.StatusConflict, CodeConflict, "the task was changed meanwhile")
 	case errors.Is(err, tasks.ErrInvalid):
 		// The store names the field after "tasks: invalid: ".
 		msg := "invalid"
@@ -93,6 +97,43 @@ func (s *server) announceTasks(listIDs []string, before map[string][]tasks.Acces
 	if s.deps.Bus != nil {
 		s.deps.Bus.Publish(events.Event{Kind: events.KindTasksChanged,
 			Payload: tasks.ChangedEvent{ListIDs: listIDs, Before: before}})
+	}
+}
+
+// taskAccessSnapshot returns the access lists of all task lists (nil
+// without the tasks store), for announceAllTasks after a change that may
+// touch any list.
+func (s *server) taskAccessSnapshot(ctx context.Context) (map[string][]tasks.AccessEntry, error) {
+	if s.deps.Tasks == nil {
+		return nil, nil
+	}
+	return s.deps.Tasks.AllAccess(ctx)
+}
+
+// announceAllTasks publishes tasks_changed for every list that exists now
+// or existed in before (a taskAccessSnapshot taken before the change), so
+// sessions that could see a list before are told as well. Errors are only
+// logged: the change itself has happened.
+func (s *server) announceAllTasks(ctx context.Context, before map[string][]tasks.AccessEntry) {
+	if s.deps.Tasks == nil {
+		return
+	}
+	lists, err := s.deps.Tasks.ListLists(ctx)
+	if err != nil {
+		slog.Error("api: tasks_changed: listing task lists failed", "err", err)
+		return
+	}
+	ids := make([]string, 0, len(lists))
+	for _, l := range lists {
+		ids = append(ids, l.ID)
+	}
+	for id := range before {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) > 0 {
+		s.announceTasks(ids, before)
 	}
 }
 
@@ -169,13 +210,15 @@ type taskView struct {
 	// LastDoneAt and LastDoneBy are of the newest completion (history).
 	LastDoneAt *time.Time `json:"last_done_at"`
 	LastDoneBy string     `json:"last_done_by"`
+	// UpdatedAt is the version an edit sends back as expected_updated_at.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func newTaskView(t tasks.Task, today tasks.Date, last tasks.Completion, hasLast bool, names map[string]string) taskView {
 	v := taskView{ID: t.ID, ListID: t.ListID, Title: t.Title, Notes: t.Notes, DueDate: t.DueDate, DueTime: t.DueTime,
 		AssigneeID: t.AssigneeID, AssigneeName: names[t.AssigneeID], Recurrence: t.Rule, Rotation: t.Rotation, DoneAt: t.DoneAt, DoneBy: t.DoneBy,
 		Overdue:   t.DoneAt == nil && t.DueDate != "" && t.DueDate < today.String(),
-		Recurring: t.Rule != nil}
+		Recurring: t.Rule != nil, UpdatedAt: t.UpdatedAt}
 	if v.Rotation == nil {
 		v.Rotation = []string{}
 	}
@@ -188,7 +231,7 @@ func newTaskView(t tasks.Task, today tasks.Date, last tasks.Completion, hasLast 
 
 // viewTask is the view of one task with its newest completion.
 func (s *server) viewTask(ctx context.Context, t tasks.Task) (taskView, error) {
-	last, err := s.deps.Tasks.LastCompletions(ctx, t.ListID)
+	c, ok, err := s.deps.Tasks.LastCompletion(ctx, t.ID)
 	if err != nil {
 		return taskView{}, err
 	}
@@ -196,7 +239,6 @@ func (s *server) viewTask(ctx context.Context, t tasks.Task) (taskView, error) {
 	if err != nil {
 		return taskView{}, err
 	}
-	c, ok := last[t.ID]
 	return newTaskView(t, s.deps.Tasks.Today(), c, ok, names), nil
 }
 
@@ -276,7 +318,8 @@ func (s *server) getTaskList(w http.ResponseWriter, r *http.Request) {
 		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"list": newTaskListView(l, lvl, count), "tasks": out,
-		"today": today.String(), "next_day_at": s.deps.Tasks.NextDay()})
+		"today": today.String(), "next_day_at": s.deps.Tasks.NextDay(),
+		"next_day_in_ms": s.deps.Tasks.UntilNextDay().Milliseconds()})
 }
 
 // parseRecurrence reads the recurrence of a request: absent or null is
@@ -326,16 +369,19 @@ func (s *server) createTask(w http.ResponseWriter, r *http.Request) {
 }
 
 // patchTask changes the given fields of a task (recurrence null removes
-// the rule).
+// the rule). With expected_updated_at (the updated_at of the task the
+// edit is based on) it is 409 conflict when the task changed meanwhile,
+// so an edit cannot roll back a concurrent completion.
 func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Title      *string         `json:"title"`
-		Notes      *string         `json:"notes"`
-		DueDate    *string         `json:"due_date"`
-		DueTime    *string         `json:"due_time"`
-		AssigneeID *string         `json:"assignee_id"`
-		Recurrence json.RawMessage `json:"recurrence"`
-		Rotation   *[]string       `json:"rotation"`
+		ExpectedUpdatedAt *time.Time      `json:"expected_updated_at"`
+		Title             *string         `json:"title"`
+		Notes             *string         `json:"notes"`
+		DueDate           *string         `json:"due_date"`
+		DueTime           *string         `json:"due_time"`
+		AssigneeID        *string         `json:"assignee_id"`
+		Recurrence        json.RawMessage `json:"recurrence"`
+		Rotation          *[]string       `json:"rotation"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -360,7 +406,9 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 	if req.Rotation != nil {
 		t.Rotation = *req.Rotation
 	}
-	if t, err = s.deps.Tasks.UpdateTask(ctx, t); err != nil {
+	var expected time.Time
+	setIf(&expected, req.ExpectedUpdatedAt)
+	if t, err = s.deps.Tasks.UpdateTaskIfUnchanged(ctx, t, expected); err != nil {
 		s.taskError(w, r, err)
 		return
 	}
@@ -540,7 +588,8 @@ func (s *server) taskWeek(w http.ResponseWriter, r *http.Request) {
 			OverdueSince: row.OverdueSince.String(), Cells: cells})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"days": days, "rows": rows,
-		"today": s.deps.Tasks.Today().String(), "next_day_at": s.deps.Tasks.NextDay()})
+		"today": s.deps.Tasks.Today().String(), "next_day_at": s.deps.Tasks.NextDay(),
+		"next_day_in_ms": s.deps.Tasks.UntilNextDay().Milliseconds()})
 }
 
 // personNames maps helper person ids to names (views carry the names of

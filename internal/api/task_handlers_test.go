@@ -600,3 +600,97 @@ func TestTaskPersons(t *testing.T) {
 		t.Fatalf("week view %s", r.raw)
 	}
 }
+
+// A PATCH based on the version before a completion is 409 conflict and
+// leaves the advanced due date alone.
+func TestPatchTaskExpectedUpdatedAt(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	list := newTaskList(t, admin, "Putzplan")
+	today := e.tasks.Today()
+	task := newTask(t, admin, list, map[string]any{"title": "Flur", "due_date": today.String(), "recurrence": weeklyRule(time.Now())})
+	id, stale := task["id"].(string), task["updated_at"]
+	if stale == nil || stale == "" {
+		t.Fatalf("no updated_at: %v", task)
+	}
+	r := admin.do("POST", taskPath+"/"+id+"/complete", map[string]any{"expected_due": today.String()})
+	if r.status != 200 {
+		t.Fatalf("complete: %d %s", r.status, r.raw)
+	}
+	fresh := r.body["updated_at"]
+	r = admin.do("PATCH", taskPath+"/"+id, map[string]any{"expected_updated_at": stale, "title": "Flur wischen"})
+	if r.status != 409 || r.errCode() != CodeConflict {
+		t.Fatalf("stale patch: %d %s", r.status, r.raw)
+	}
+	r = admin.do("GET", taskPath+"/lists/"+list, nil)
+	if got := listOf(r, "tasks"); len(got) != 1 || got[0]["due_date"] != today.AddDays(7).String() || got[0]["title"] != "Flur" {
+		t.Fatalf("after stale patch: %v", got)
+	}
+	r = admin.do("PATCH", taskPath+"/"+id, map[string]any{"expected_updated_at": fresh, "title": "Flur wischen"})
+	if r.status != 200 || r.body["title"] != "Flur wischen" || r.body["due_date"] != today.AddDays(7).String() {
+		t.Fatalf("current patch: %d %s", r.status, r.raw)
+	}
+	// Without expected_updated_at the edit is applied as before.
+	if r := admin.do("PATCH", taskPath+"/"+id, map[string]any{"notes": "x"}); r.status != 200 {
+		t.Fatalf("unchecked patch: %d %s", r.status, r.raw)
+	}
+}
+
+func TestTaskWeekStartBounded(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	if r := admin.do("GET", taskPath+"/week?start=9999-01-01", nil); r.status != 400 || r.errCode() != CodeInvalidInput ||
+		!strings.Contains(string(r.raw), "invalid: start") {
+		t.Fatalf("far start: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("GET", taskPath+"/week?start="+e.tasks.Today().AddDays(7).String(), nil); r.status != 200 {
+		t.Fatalf("next week: %d %s", r.status, r.raw)
+	}
+}
+
+// An import and the deletion of a helper person change task views of any
+// list: tasks_changed reaches who can see the lists, nobody else.
+func TestImportAndPersonDeleteAnnounceTasks(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	anna, annaID := e.signedIn("anna", false)
+	bob, _ := e.signedIn("bob", false)
+	list := newTaskList(t, admin, "Küche")
+	setTaskAccess(t, admin, list, userLevel(annaID, "view"))
+	r := admin.do("POST", "/api/v1/admin/persons", map[string]any{"name": "Zoe"})
+	if r.status != 201 {
+		t.Fatalf("person: %d %s", r.status, r.raw)
+	}
+	zoe := r.body["id"].(string)
+	newTask(t, admin, list, map[string]any{"title": "Spülen", "assignee_id": zoe})
+
+	dry := anna.ws()
+	dry.subscribe(1)
+	r = admin.do("GET", "/api/v1/admin/export", nil)
+	if r.status != 200 {
+		t.Fatalf("export: %d", r.status)
+	}
+	export := r.raw
+	if r = admin.doRaw("POST", "/api/v1/admin/import?dry_run=true", "application/zip", export); r.status != 200 {
+		t.Fatalf("dry run: %d %s", r.status, r.raw)
+	}
+	// (Reading with a timeout ends the connection: fresh ones below.)
+	noTasksChanged(t, "anna after a dry run", dry)
+
+	uws, bws := anna.ws(), bob.ws()
+	uws.subscribe(2)
+	bws.subscribe(3)
+	if r = admin.doRaw("POST", "/api/v1/admin/import", "application/zip", export); r.status != 200 {
+		t.Fatalf("import: %d %s", r.status, r.raw)
+	}
+	if ids := expectTasksChanged(t, uws); !slices.Equal(ids, []string{list}) {
+		t.Fatalf("anna ids after import %v", ids)
+	}
+	if r := admin.do("DELETE", "/api/v1/admin/persons/"+zoe, nil); r.status != 204 {
+		t.Fatalf("delete person: %d %s", r.status, r.raw)
+	}
+	if ids := expectTasksChanged(t, uws); !slices.Equal(ids, []string{list}) {
+		t.Fatalf("anna ids after person delete %v", ids)
+	}
+	noTasksChanged(t, "bob", bws)
+}

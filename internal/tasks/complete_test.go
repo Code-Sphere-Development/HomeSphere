@@ -405,3 +405,67 @@ func TestPruneHistory(t *testing.T) {
 		t.Fatalf("default: %d %v", n, err)
 	}
 }
+
+// An edit based on the version before a completion must not roll the
+// advanced due date back (lost update).
+func TestUpdateTaskIfUnchangedConflictsAfterComplete(t *testing.T) {
+	f, l := completeFixture(t)
+	ctx := context.Background()
+	task := f.task(Task{ListID: l.ID, Title: "Bad", DueDate: "2026-11-23", Rule: weekly("mo"),
+		Rotation: []string{"p1", "p2"}})
+	snapshot := task // the dialog opened here
+	f.now = f.now.Add(time.Second)
+	done, err := f.st.Complete(ctx, subA, task.ID, task.DueDate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Second)
+	stale := snapshot
+	stale.Title = "Bad putzen"
+	if _, err := f.st.UpdateTaskIfUnchanged(ctx, stale, snapshot.UpdatedAt); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale edit: %v", err)
+	}
+	got, err := f.st.GetTask(ctx, task.ID)
+	if err != nil || got.DueDate != "2026-11-30" || got.AssigneeID != "p2" || got.Title != "Bad" {
+		t.Fatalf("after stale edit: %+v %v", got, err)
+	}
+	fresh := done
+	fresh.Title = "Bad putzen"
+	if got, err = f.st.UpdateTaskIfUnchanged(ctx, fresh, done.UpdatedAt); err != nil || got.Title != "Bad putzen" ||
+		got.DueDate != "2026-11-30" {
+		t.Fatalf("current edit: %+v %v", got, err)
+	}
+	if _, err := f.st.UpdateTaskIfUnchanged(ctx, Task{ID: "nope", Title: "x"}, done.UpdatedAt); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+}
+
+func TestLastCompletionNewestPerTask(t *testing.T) {
+	f, l := completeFixture(t)
+	ctx := context.Background()
+	a := f.task(Task{ListID: l.ID, Title: "A", DueDate: "2026-11-23", Rule: weekly("mo")})
+	b := f.task(Task{ListID: l.ID, Title: "B"})
+	none := f.task(Task{ListID: l.ID, Title: "C"})
+	due := a.DueDate
+	for i := range 3 {
+		f.now = f.now.Add(time.Minute)
+		got, err := f.st.Complete(ctx, subA, a.ID, due)
+		if err != nil {
+			t.Fatal(i, err)
+		}
+		due = got.DueDate
+	}
+	if _, err := f.st.Complete(ctx, subB, b.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	last, err := f.st.LastCompletions(ctx, l.ID)
+	if err != nil || len(last) != 2 || last[a.ID].DueDate != "2026-12-07" || last[b.ID].DoneBy != "ub" {
+		t.Fatalf("last completions: %+v %v", last, err)
+	}
+	if c, ok, err := f.st.LastCompletion(ctx, a.ID); err != nil || !ok || c != last[a.ID] {
+		t.Fatalf("last completion: %+v %v %v", c, ok, err)
+	}
+	if _, ok, err := f.st.LastCompletion(ctx, none.ID); err != nil || ok {
+		t.Fatalf("without completion: %v %v", ok, err)
+	}
+}

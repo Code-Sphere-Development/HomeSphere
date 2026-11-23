@@ -11,6 +11,10 @@ import (
 	"smarthome/internal/store"
 )
 
+// MaxWeekOffsetDays bounds how far the first day of a WeekView may lie
+// from today, either way (two years).
+const MaxWeekOffsetDays = 2 * 366
+
 // WeekView is the cleaning plan of seven days (spec §7): the recurring
 // tasks of the selected lists, one row each.
 type WeekView struct {
@@ -48,8 +52,13 @@ type WeekCell struct {
 // late completion was done on. The current due date and
 // the planned dates after it are computed: up to today (an overdue task)
 // the current assignee, after that the rotation moves on once per date,
-// matching what completing the task now would do.
+// matching what completing the task now would do. A start further than
+// MaxWeekOffsetDays from today is ErrInvalid ("start").
 func (s *Store) Week(ctx context.Context, sub policy.Subject, listIDs []string, start Date) (WeekView, error) {
+	today := s.Today()
+	if start.Before(today.AddDays(-MaxWeekOffsetDays)) || start.After(today.AddDays(MaxWeekOffsetDays)) {
+		return WeekView{}, invalid("start")
+	}
 	end := start.AddDays(6)
 	view := WeekView{Rows: []WeekRow{}}
 	for i := range 7 {
@@ -163,7 +172,6 @@ func (s *Store) Week(ctx context.Context, sub policy.Subject, listIDs []string, 
 		return WeekView{}, err
 	}
 
-	today := s.Today()
 	for _, t := range tasks {
 		row := WeekRow{TaskID: t.ID, Title: t.Title, ListID: t.ListID}
 		due, err := ParseDate(t.DueDate)
@@ -193,8 +201,13 @@ func (s *Store) Week(ctx context.Context, sub policy.Subject, listIDs []string, 
 			if today.After(jump) {
 				jump = today
 			}
+			// Dates before both start and jump neither show nor hand over.
+			from := start
+			if jump.Before(from) {
+				from = jump
+			}
 			person := t.AssigneeID
-			for _, d := range Occurrences(*t.Rule, due, due, end) {
+			for _, d := range Occurrences(*t.Rule, due, from, end) {
 				if d.After(jump) && len(t.Rotation) > 0 {
 					person = nextAssignee(t.Rotation, person, alive)
 				}

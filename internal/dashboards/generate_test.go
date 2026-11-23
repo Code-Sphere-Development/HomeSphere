@@ -522,4 +522,9 @@ func TestConvertRefusesTodo(t *testing.T) {
 	if d2, _ := f.svc.Get(ctx, d.ID); d2.Template != TemplateTodo {
 		t.Fatalf("still a standard dashboard: %+v", d2)
 	}
+	// Nor is it exported as a template (it would carry the admin's lists).
+	if _, err := f.svc.ExportTemplate(ctx, d, nil, []TaskList{{ID: "l1"}}, func(string, string) string { return "" },
+		func(string) string { return "" }); !errors.Is(err, ErrNotConvertible) {
+		t.Fatalf("export todo: %v", err)
+	}
 }

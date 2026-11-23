@@ -24,7 +24,7 @@ var (
 	ErrInvalid  = errors.New("dashboards: invalid")
 	ErrConflict = errors.New("dashboards: conflict")
 	// ErrNotConvertible: the standard dashboard follows each viewer's rights
-	// (Aufgaben) and cannot be turned into a stored layout.
+	// (Aufgaben) and cannot be turned into a stored layout or a template.
 	ErrNotConvertible = errors.New("dashboards: this standard dashboard cannot be converted")
 	// ErrLayoutConflict: the layout was changed since the caller read it.
 	ErrLayoutConflict = errors.New("dashboards: layout revision is stale")
@@ -233,9 +233,15 @@ func (s *Service) MarketTemplates() []MarketTemplate {
 // ExportTemplate turns the desktop layout of d (own or inherited; for a
 // standard dashboard the one generated from visible and lists) into a
 // template with an id from the slug and the dashboard's title and icon.
-// names and capType describe the referenced objects (see Export).
+// names and capType describe the referenced objects (see Export). The
+// Aufgaben dashboard is ErrNotConvertible.
 func (s *Service) ExportTemplate(ctx context.Context, d Dashboard, visible []devices.DeviceView, lists []TaskList,
 	names func(kind, id string) string, capType func(capID string) string) (MarketTemplate, error) {
+	// Like Convert: a template of the Aufgaben dashboard would carry the
+	// exporting admin's task lists.
+	if d.Template == TemplateTodo {
+		return MarketTemplate{}, ErrNotConvertible
+	}
 	l := LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}
 	if d.Template != "" {
 		l = Generate(d.Template, visible, lists, FFDesktop)

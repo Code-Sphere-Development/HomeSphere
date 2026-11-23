@@ -1122,14 +1122,6 @@ func (im *importer) existingOrEmpty(table, id string) (string, error) {
 	return id, nil
 }
 
-// Limits of task list and task texts (those of tasks.Store).
-const (
-	maxTaskNameLen  = 100
-	maxTaskIconLen  = 100
-	maxTaskTitleLen = 200
-	maxTaskNotesLen = 4000
-)
-
 // validClock reports whether v is a time of day HH:MM.
 func validClock(v string) bool {
 	_, err := time.Parse("15:04", v)
@@ -1146,14 +1138,14 @@ func (im *importer) taskLists(in *input) error {
 	for _, l := range in.TaskLists {
 		// Same limits as tasks.Store.
 		l.Name, l.Icon = strings.TrimSpace(l.Name), strings.TrimSpace(l.Icon)
-		if n := utf8.RuneCountInString(l.Name); n < 1 || n > maxTaskNameLen {
-			return invalid("task list", l.ID, "name must have 1 to %d characters", maxTaskNameLen)
+		if n := utf8.RuneCountInString(l.Name); n < 1 || n > tasks.MaxNameLen {
+			return invalid("task list", l.ID, "name must have 1 to %d characters", tasks.MaxNameLen)
 		}
 		if l.Icon == "" {
 			l.Icon = tasks.DefaultIcon
 		}
-		if len(l.Icon) > maxTaskIconLen {
-			return invalid("task list", l.ID, "icon longer than %d characters", maxTaskIconLen)
+		if len(l.Icon) > tasks.MaxIconLen {
+			return invalid("task list", l.ID, "icon longer than %d characters", tasks.MaxIconLen)
 		}
 		if l.NotifyOverdueTime != "" && !validClock(l.NotifyOverdueTime) {
 			return invalid("task list", l.ID, "notify_overdue_time %q is not HH:MM", l.NotifyOverdueTime)
@@ -1201,10 +1193,20 @@ func (im *importer) taskAccess(l TaskList) error {
 	if err := im.exec("task list", l.ID, `DELETE FROM task_list_access WHERE list_id = ?`, l.ID); err != nil {
 		return err
 	}
+	seen := map[string]bool{}
 	for _, a := range l.Access {
 		if (a.UserID == "") == (a.RoleID == "") {
 			return invalid("task list", l.ID, "access entry needs exactly one of user_id and role_id")
 		}
+		// One entry per user or role, as tasks.Store.SetAccess requires.
+		key := "user:" + a.UserID
+		if a.RoleID != "" {
+			key = "role:" + a.RoleID
+		}
+		if seen[key] {
+			return invalid("task list", l.ID, "access entry for %s repeated", key)
+		}
+		seen[key] = true
 		if a.Level != "view" && a.Level != "complete" && a.Level != "edit" {
 			return invalid("task list", l.ID, "unknown access level %q", a.Level)
 		}
@@ -1234,11 +1236,11 @@ func (im *importer) tasks(in *input) error {
 	}
 	for _, t := range in.Tasks {
 		t.Title = strings.TrimSpace(t.Title)
-		if n := utf8.RuneCountInString(t.Title); n < 1 || n > maxTaskTitleLen {
-			return invalid("task", t.ID, "title must have 1 to %d characters", maxTaskTitleLen)
+		if n := utf8.RuneCountInString(t.Title); n < 1 || n > tasks.MaxTitleLen {
+			return invalid("task", t.ID, "title must have 1 to %d characters", tasks.MaxTitleLen)
 		}
-		if utf8.RuneCountInString(t.Notes) > maxTaskNotesLen {
-			return invalid("task", t.ID, "notes longer than %d characters", maxTaskNotesLen)
+		if utf8.RuneCountInString(t.Notes) > tasks.MaxNotesLen {
+			return invalid("task", t.ID, "notes longer than %d characters", tasks.MaxNotesLen)
 		}
 		if err := im.mustExist("task", t.ID, "list", "task_lists", t.ListID); err != nil {
 			return err
@@ -1264,6 +1266,9 @@ func (im *importer) tasks(in *input) error {
 		}
 		if len(t.Rotation) > 0 && t.Recurrence == nil {
 			return invalid("task", t.ID, "rotation needs a recurrence")
+		}
+		if len(t.Rotation) > tasks.MaxRotation {
+			return invalid("task", t.ID, "rotation has more than %d persons", tasks.MaxRotation)
 		}
 		var rotation []string
 		for _, p := range t.Rotation {

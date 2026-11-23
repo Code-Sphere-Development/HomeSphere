@@ -21,6 +21,9 @@ var (
 	ErrAlreadyDone = errors.New("tasks: already done")
 	// ErrUndoExpired: there is no completion within the undo window.
 	ErrUndoExpired = errors.New("tasks: undo expired")
+	// ErrConflict: the task changed since the version an edit was based
+	// on (its updated_at differs from the expected one).
+	ErrConflict = errors.New("tasks: conflict")
 )
 
 // invalid is ErrInvalid naming the offending request field; the API shows

@@ -155,3 +155,29 @@ func TestWeekViewRotationAndDone(t *testing.T) {
 		t.Fatalf("no access: %+v %v", v, err)
 	}
 }
+
+func TestWeekStartBounded(t *testing.T) {
+	f, l := completeFixture(t)
+	ctx := context.Background()
+	// Overdue since long ago, daily, two persons: the walk starts near the
+	// week, the rotation still counts from today.
+	f.task(Task{ListID: l.ID, Title: "Lüften", DueDate: "2020-01-01", Rule: &Rule{Freq: FreqDaily, Interval: 1, Mode: ModeFixed},
+		Rotation: []string{"p1", "p2"}})
+	today := f.st.Today() // 2026-11-23
+	for _, start := range []Date{today.AddDays(-MaxWeekOffsetDays - 1), today.AddDays(MaxWeekOffsetDays + 1), NewDate(9999, 1, 1)} {
+		if _, err := f.st.Week(ctx, subEdit, nil, start); err == nil || err.Error() != "tasks: invalid: start" {
+			t.Fatalf("start %s: %v", start, err)
+		}
+	}
+	// 364 days after today: 364 hand-overs from p1, so p1 again.
+	v, err := f.st.Week(ctx, subEdit, nil, today.AddDays(364))
+	if err != nil || len(v.Rows) != 1 {
+		t.Fatalf("week: %+v %v", v, err)
+	}
+	if got := cellsString(v.Rows[0]); !strings.HasPrefix(got, "2027-11-22 p1 open, 2027-11-23 p2 open") || len(v.Rows[0].Cells) != 7 {
+		t.Fatalf("cells: %s", got)
+	}
+	if _, err := f.st.Week(ctx, subEdit, nil, today.AddDays(-MaxWeekOffsetDays)); err != nil {
+		t.Fatalf("lower bound: %v", err)
+	}
+}
