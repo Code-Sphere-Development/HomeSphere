@@ -11,7 +11,7 @@
   {#each items as it (it.id)}
     <li>
       <a href={it.href}>
-        <span class="sym"><Icon path={it.icon} size="1.2rem" /></span>
+        <span class="sym" class:tile={!!it.tone} style:--tile={it.tone ? `var(${it.tone})` : undefined}><Icon path={it.icon} size="1.2rem" /></span>
         <span class="text">
           <span class="name">{it.label}</span>
           {#if it.description}<span class="desc">{it.description}</span>{/if}
@@ -64,6 +64,14 @@
     border-radius: var(--radius-m);
     background: var(--color-accent-soft);
     color: var(--color-accent);
+  }
+  /* A coloured tile per area (design only; states stay text and symbol). */
+  .sym.tile {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 0.5rem;
+    background: var(--tile);
+    color: var(--color-tile-icon);
   }
   .text {
     min-width: 0;

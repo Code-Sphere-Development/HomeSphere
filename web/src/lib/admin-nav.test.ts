@@ -126,3 +126,15 @@ test('back link target: the list a page or list belongs to, from the same tree',
   expect(isAdminPath('/administrator')).toBe(false);
   expect(isAdminPath('/settings')).toBe(false);
 });
+
+test('every area has its own tile colour; its pages and plugins inherit it', () => {
+  locale.set('de');
+  const root = buildAdminTree([zigbee, hue], 'de');
+  const tones = root.children!.map((c) => c.tone);
+  expect(tones.every(Boolean)).toBe(true);
+  expect(new Set(tones).size).toBe(tones.length);
+  const network = root.children!.find((c) => c.id === 'network')!;
+  expect(network.children!.every((c) => c.tone === network.tone)).toBe(true);
+  const users = root.children!.find((c) => c.id === 'users')!;
+  expect(users.children!.map((c) => c.tone)).toEqual(users.children!.map(() => '--color-tile-indigo'));
+});

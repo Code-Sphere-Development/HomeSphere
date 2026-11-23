@@ -27,6 +27,23 @@ import {
   mdiWidgetsOutline
 } from '@mdi/js';
 
+/**
+ * The colour of an icon tile in the lists (a white symbol on it): a token
+ * of tokens.css, never a hex value. Design only, it carries no state.
+ */
+export type TileTone =
+  | '--color-tile-blue'
+  | '--color-tile-green'
+  | '--color-tile-violet'
+  | '--color-tile-cyan'
+  | '--color-tile-orange'
+  | '--color-tile-pink'
+  | '--color-tile-red'
+  | '--color-tile-indigo'
+  | '--color-tile-slate'
+  | '--color-tile-teal'
+  | '--color-tile-amber';
+
 /** A page of an administration area: an existing route; `label` (and `description`) are i18n keys. */
 export interface AdminPage {
   href: string;
@@ -39,6 +56,8 @@ export interface AdminPage {
   related?: string[];
   /** A counter shown with the entry (and summed up in its area), by name: see buildAdminTree. */
   badge?: 'market_updates';
+  /** Its own tile colour; without one the page takes its area's. */
+  tone?: TileTone;
 }
 
 /**
@@ -54,6 +73,8 @@ export interface AdminArea {
   label: string;
   description: string;
   icon: string;
+  /** The tile colour of the area; its pages (and plugins) inherit it. */
+  tone: TileTone;
   pages: AdminPage[];
   /**
    * Plugin pages listed before `pages` (admin-nav.ts): "network" for the
@@ -96,6 +117,7 @@ export const EXTENSION_PAGES: AdminPage[] = [
 export const ADMIN_AREAS: AdminArea[] = [
   {
     id: 'devices',
+    tone: '--color-tile-blue',
     slug: 'geraete-dienste',
     label: 'hub.areas.devices',
     description: 'hub.areas_desc.devices',
@@ -109,9 +131,18 @@ export const ADMIN_AREAS: AdminArea[] = [
       page('groups', 'admin.groups.title', 'groups', mdiLightbulbGroupOutline)
     ]
   },
-  { id: 'areas', slug: '', label: 'hub.areas.areas', description: 'hub.areas_desc.areas', icon: mdiFloorPlan, pages: [page('areas', 'admin.areas.title', 'areas', mdiFloorPlan)] },
+  {
+    id: 'areas',
+    tone: '--color-tile-green',
+    slug: '',
+    label: 'hub.areas.areas',
+    description: 'hub.areas_desc.areas',
+    icon: mdiFloorPlan,
+    pages: [page('areas', 'admin.areas.title', 'areas', mdiFloorPlan)]
+  },
   {
     id: 'dashboards',
+    tone: '--color-tile-violet',
     slug: '',
     label: 'hub.areas.dashboards',
     description: 'hub.areas_desc.dashboards',
@@ -120,6 +151,7 @@ export const ADMIN_AREAS: AdminArea[] = [
   },
   {
     id: 'network',
+    tone: '--color-tile-cyan',
     slug: 'netzwerk',
     label: 'hub.areas.network',
     description: 'hub.areas_desc.network',
@@ -130,15 +162,25 @@ export const ADMIN_AREAS: AdminArea[] = [
   },
   {
     id: 'automation',
+    tone: '--color-tile-orange',
     slug: 'automationen',
     label: 'hub.areas.automation',
     description: 'hub.areas_desc.automation',
     icon: mdiRobot,
     pages: [page('automations', 'admin.automations.title', 'automations', mdiRobot), page('helpers', 'admin.helpers.title', 'helpers', mdiTuneVariant)]
   },
-  { id: 'extensions', slug: 'erweiterungen', label: 'hub.areas.extensions', description: 'hub.areas_desc.extensions', icon: mdiWidgetsOutline, pages: EXTENSION_PAGES },
+  {
+    id: 'extensions',
+    tone: '--color-tile-pink',
+    slug: 'erweiterungen',
+    label: 'hub.areas.extensions',
+    description: 'hub.areas_desc.extensions',
+    icon: mdiWidgetsOutline,
+    pages: EXTENSION_PAGES
+  },
   {
     id: 'notifications',
+    tone: '--color-tile-red',
     slug: '',
     label: 'hub.areas.notifications',
     description: 'hub.areas_desc.notifications',
@@ -147,6 +189,7 @@ export const ADMIN_AREAS: AdminArea[] = [
   },
   {
     id: 'users',
+    tone: '--color-tile-indigo',
     slug: 'benutzer',
     label: 'hub.areas.users',
     description: 'hub.areas_desc.users',
@@ -161,6 +204,7 @@ export const ADMIN_AREAS: AdminArea[] = [
   },
   {
     id: 'system',
+    tone: '--color-tile-slate',
     slug: 'system',
     label: 'hub.areas.system',
     description: 'hub.areas_desc.system',

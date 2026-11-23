@@ -43,6 +43,20 @@
   --color-accent-soft: #dcebe8;
   --color-on-soft: #fbefd0;
   --color-focus: #1d5fd6;
+  /* icon tiles of the Verwaltung and settings lists: a colour per area, a
+     white symbol on it (>= 3:1); design only, they carry no state */
+  --color-tile-blue: #2563d0;
+  --color-tile-green: #2b8a3e;
+  --color-tile-violet: #7c4dcc;
+  --color-tile-cyan: #0b7b8c;
+  --color-tile-orange: #c2570c;
+  --color-tile-pink: #c0347a;
+  --color-tile-red: #c62f2f;
+  --color-tile-indigo: #4c51bf;
+  --color-tile-slate: #5a6472;
+  --color-tile-teal: #0f766e;
+  --color-tile-amber: #a3640a;
+  --color-tile-icon: #ffffff;
 
   /* 4-px grid (at the default 16 px root size) */
   --space-1: 0.25rem;
@@ -98,6 +112,18 @@
   --color-accent-soft: #1b3533;
   --color-on-soft: #3a2e14;
   --color-focus: #8cb6ff;
+  --color-tile-blue: #3b74e0;
+  --color-tile-green: #2f9446;
+  --color-tile-violet: #8659d8;
+  --color-tile-cyan: #0f8597;
+  --color-tile-orange: #cc5f12;
+  --color-tile-pink: #c93d84;
+  --color-tile-red: #d03a3a;
+  --color-tile-indigo: #5a5fd0;
+  --color-tile-slate: #66707e;
+  --color-tile-teal: #12807a;
+  --color-tile-amber: #ad6c0c;
+  --color-tile-icon: #ffffff;
 
   --shadow-1: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.35), 0 4px 14px rgb(0 0 0 / 0.18);
   --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.4);
@@ -126,6 +152,18 @@
     --color-accent-soft: #1b3533;
     --color-on-soft: #3a2e14;
     --color-focus: #8cb6ff;
+    --color-tile-blue: #3b74e0;
+    --color-tile-green: #2f9446;
+    --color-tile-violet: #8659d8;
+    --color-tile-cyan: #0f8597;
+    --color-tile-orange: #cc5f12;
+    --color-tile-pink: #c93d84;
+    --color-tile-red: #d03a3a;
+    --color-tile-indigo: #5a5fd0;
+    --color-tile-slate: #66707e;
+    --color-tile-teal: #12807a;
+    --color-tile-amber: #ad6c0c;
+    --color-tile-icon: #ffffff;
 
     --shadow-1: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.35), 0 4px 14px rgb(0 0 0 / 0.18);
     --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.4);
