@@ -189,10 +189,15 @@ func (p Package) validate() error {
 	if len(p.Screenshots) > MaxScreenshots {
 		return fmt.Errorf("%d Screenshots, höchstens %d", len(p.Screenshots), MaxScreenshots)
 	}
+	shots := map[string]bool{}
 	for i, m := range p.Screenshots {
 		if err := m.validate(); err != nil {
 			return fmt.Errorf("screenshots[%d]: %w", i, err)
 		}
+		if shots[m.SHA256] { // the UI and the media cache key them by hash
+			return fmt.Errorf("screenshots[%d]: sha256 doppelt", i)
+		}
+		shots[m.SHA256] = true
 	}
 	if r := p.Rating; r != nil {
 		if r.Average < 0 || r.Average > 5 {
@@ -205,10 +210,15 @@ func (p Package) validate() error {
 			return errors.New("rating.url muss eine absolute http(s)-Adresse sein")
 		}
 	}
+	reqs := map[Ref]bool{}
 	for _, r := range p.Requires {
 		if !ValidID(r.Type, r.ID) {
 			return fmt.Errorf("requires %s/%s ungültig", r.Type, r.ID)
 		}
+		if reqs[r] {
+			return fmt.Errorf("requires %s/%s doppelt", r.Type, r.ID)
+		}
+		reqs[r] = true
 	}
 	if len(p.Versions) > MaxVersions {
 		return fmt.Errorf("%d Versionen, höchstens %d", len(p.Versions), MaxVersions)

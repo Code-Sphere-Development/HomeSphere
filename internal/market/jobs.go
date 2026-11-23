@@ -85,7 +85,7 @@ func (i *Installer) start(typ, id, firstStep string, fn jobFunc) string {
 		i.mu.Lock()
 		j.Done, j.finishedAt, j.Step = true, i.now(), StepDone
 		if err != nil {
-			j.Step, j.Error = StepFailed, err.Error()
+			j.Step, j.Error = StepFailed, publicError(err) // the details are logged below
 		}
 		i.busy = false
 		i.mu.Unlock()

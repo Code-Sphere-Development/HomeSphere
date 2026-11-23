@@ -96,7 +96,12 @@ func TestParseIndexRejects(t *testing.T) {
 			a := i.Packages[0].Versions[0].Artifacts
 			i.Packages[0].Versions[0].Artifacts = append(a, a[0])
 		},
-		"bad requires":          func(i *Index) { i.Packages[0].Requires = []Ref{{Type: "widget", ID: "X"}} },
+		"bad requires": func(i *Index) { i.Packages[0].Requires = []Ref{{Type: "widget", ID: "X"}} },
+		"dup requires": func(i *Index) { i.Packages[0].Requires = append(i.Packages[0].Requires, i.Packages[0].Requires[0]) },
+		"dup screenshot sha": func(i *Index) {
+			i.Packages[0].Screenshots = []Media{*i.Packages[0].Icon, *i.Packages[0].Icon}
+			i.Packages[0].Screenshots[1].URL = "https://x/other.png"
+		},
 		"no name":               func(i *Index) { i.Packages[0].Name = nil },
 		"relative artifact url": func(i *Index) { i.Packages[0].Versions[0].Artifacts[0].URL = "/a.tgz" },
 		"file artifact url":     func(i *Index) { i.Packages[0].Versions[0].Artifacts[0].URL = "file:///etc/passwd" },

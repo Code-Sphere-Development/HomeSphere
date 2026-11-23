@@ -702,8 +702,10 @@ func (c *wsConn) handleEvent(ev events.Event) {
 		c.sendControl(encode(map[string]string{"type": "apps_changed"}))
 	case events.KindMarketChanged:
 		// Only a signal, like apps_changed: what changed is read through
-		// the (admin) marketplace endpoints.
-		c.sendControl(encode(map[string]string{"type": "market_changed"}))
+		// the marketplace endpoints, which only administrators may use.
+		if admin, _ := c.isAdmin(); admin {
+			c.sendControl(encode(map[string]string{"type": "market_changed"}))
+		}
 	case events.KindNotification:
 		// Personal: only the connections of the recipient (a session, never
 		// an API token) get it.
@@ -813,20 +815,33 @@ func (c *wsConn) healthMessage() ([]byte, bool) {
 		return nil, false
 	}
 	v := health.Viewer{Visible: func(id string) bool { _, ok := c.visible[id]; return ok }}
-	if c.actor.Kind == policy.ActorUser {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		u, err := c.s.deps.Identity.GetUser(ctx, c.actor.UserID)
-		if err != nil {
-			if !errors.Is(err, identity.ErrNotFound) {
-				slog.Error("api: websocket health viewer failed", "err", err)
-			}
-			return nil, false
-		}
-		v.Admin = u.IsAdmin && !u.Disabled
+	admin, ok := c.isAdmin()
+	if !ok {
+		return nil, false
 	}
+	v.Admin = admin
 	status, n := c.s.deps.Health.Summary(v)
 	return encode(map[string]any{"type": "health", "status": status, "problems": n}), true
+}
+
+// isAdmin reports whether the connection's actor is an enabled
+// administrator, read fresh so a demotion takes effect at once; ok is
+// false if the user could not be read. Tokens are never administrators
+// here.
+func (c *wsConn) isAdmin() (admin, ok bool) {
+	if c.actor.Kind != policy.ActorUser {
+		return false, true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	u, err := c.s.deps.Identity.GetUser(ctx, c.actor.UserID)
+	if err != nil {
+		if !errors.Is(err, identity.ErrNotFound) {
+			slog.Error("api: websocket admin lookup failed", "err", err)
+		}
+		return false, false
+	}
+	return u.IsAdmin && !u.Disabled, true
 }
 
 // queueState queues the state of a capability (see queue).

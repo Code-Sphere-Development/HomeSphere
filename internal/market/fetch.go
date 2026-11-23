@@ -140,10 +140,16 @@ func (s *Sources) refresh(ctx context.Context, src Source) (Index, []byte, strin
 }
 
 // afterIndex runs the hook and starts the media prefetch in the background:
-// a slow image host must not block Add, refreshes or the Run loop.
+// a slow image host or a hung supervisor must not block Add, refreshes,
+// the Run loop or shutdown. The hook gets the store's lifetime context
+// (Close cancels it and waits for the hook).
 func (s *Sources) afterIndex(src Source, idx Index, data []byte, sig string) {
-	if s.OnIndex != nil {
-		s.OnIndex(src, data, sig)
+	if hook := s.OnIndex; hook != nil && s.root.Err() == nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			hook(s.root, src, data, sig)
+		}()
 	}
 	s.startPrefetch(src, idx)
 }
@@ -228,7 +234,7 @@ func (s *Sources) Index(ctx context.Context, sourceID string) (Index, []byte, st
 	}
 	idx, err := ParseIndex(data)
 	if err != nil {
-		return Index{}, nil, "", err
+		return Index{}, nil, "", fmt.Errorf("%w: %w", ErrStoredIndex, err)
 	}
 	if sig == nil {
 		return Index{}, nil, "", ErrNotFound

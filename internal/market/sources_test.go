@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -184,10 +185,10 @@ func TestAddStoresAndRejectsDuplicateURL(t *testing.T) {
 	e := newEnv(t)
 	p := newPublisher(t)
 	p.publish(indexOf(7, pkg("shelly", "Shelly", "1.0.0")))
-	var hooked int
-	e.src.OnIndex = func(s Source, data []byte, sig string) {
-		if s.Serial == 7 && len(data) > 0 && sig != "" {
-			hooked++
+	var hooked atomic.Int32
+	e.src.OnIndex = func(ctx context.Context, s Source, data []byte, sig string) {
+		if s.Serial == 7 && len(data) > 0 && sig != "" && ctx.Err() == nil {
+			hooked.Add(1)
 		}
 	}
 	s, err := e.src.Add(context.Background(), "", p.srv.URL+"/", p.key())
@@ -197,8 +198,9 @@ func TestAddStoresAndRejectsDuplicateURL(t *testing.T) {
 	if s.Name != "Quelle" || s.Serial != 7 || !s.Enabled || s.Official || s.URL != p.srv.URL || s.FetchedAt == nil {
 		t.Fatalf("source = %+v", s)
 	}
-	if hooked != 1 {
-		t.Fatalf("OnIndex called %d times", hooked)
+	e.src.Wait()
+	if n := hooked.Load(); n != 1 {
+		t.Fatalf("OnIndex called %d times", n)
 	}
 	if _, err := e.src.Add(context.Background(), "again", p.srv.URL, p.key()); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate: %v", err)

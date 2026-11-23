@@ -217,9 +217,10 @@ func hasApps(idx Index) bool {
 }
 
 // OnIndex is the Sources.OnIndex hook: an index with app packages goes to
-// the supervisor right after a refresh. An absent supervisor or an
-// untrusted key is not an error of the refresh; Sync catches up later.
-func (a *SupervisorApps) OnIndex(src Source, data []byte, sig string) {
+// the supervisor right after a refresh (in the background, within ctx and
+// pushTimeout). An absent supervisor or an untrusted key is not an error
+// of the refresh; Sync catches up later.
+func (a *SupervisorApps) OnIndex(ctx context.Context, src Source, data []byte, sig string) {
 	idx, err := ParseIndex(data)
 	if err != nil || !hasApps(idx) {
 		return
@@ -228,7 +229,7 @@ func (a *SupervisorApps) OnIndex(src Source, data []byte, sig string) {
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
+	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
 	a.push(ctx, src.ID, kid, data, sig)
 }

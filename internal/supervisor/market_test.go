@@ -490,3 +490,37 @@ func TestImportPersistsAndReloads(t *testing.T) {
 		t.Errorf("untrusted index loaded: %+v", got)
 	}
 }
+
+// TestNameCollisionWithInstalledApp: an app the index no longer offers
+// still owns its container and volume names while it is installed.
+func TestNameCollisionWithInstalledApp(t *testing.T) {
+	p := newTestPublisher(t)
+	m, f := newTestManager(t)
+	m.SetMarket(newTestMarket(t, t.TempDir(), p))
+	kid := p.pk.ID()
+	x := appEntry("xx", "acme/xx@"+testDigest)
+	x["volumes"] = []map[string]string{{"name": "y-data", "path": "/data"}}
+	data, sig := p.signedIndex(t, 1, map[string][]appRelease{"xx": {{"1.0.0", x}}})
+	if err := m.Market().Import(kid, data, sig); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.InstallFrom(context.Background(), "xx", kid, "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	// The next index drops xx and offers xx-y, whose volume "data" would be
+	// xx's smarthome-app-xx-y-data.
+	xy := appEntry("xx-y", "acme/xy@"+testDigest)
+	xy["volumes"] = []map[string]string{{"name": "data", "path": "/data"}}
+	data, sig = p.signedIndex(t, 2, map[string][]appRelease{"xx-y": {{"1.0.0", xy}}})
+	if err := m.Market().Import(kid, data, sig); err != nil {
+		t.Fatal(err)
+	}
+	a := newTestAPI(t, m, NewJobs())
+	status, body := a.do(t, "POST", "/v1/apps", `{"catalog_id":"xx-y","source":"`+kid+`","version":"1.0.0"}`)
+	if status != http.StatusConflict || !strings.Contains(body, `"name_taken"`) {
+		t.Fatalf("xx-y: status %d body %s", status, body)
+	}
+	if f.Container("smarthome-app-xx-y") != nil {
+		t.Error("xx-y was installed")
+	}
+}

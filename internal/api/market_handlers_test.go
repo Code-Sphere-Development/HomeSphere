@@ -366,12 +366,15 @@ func TestMediaHeaders(t *testing.T) {
 func TestMarketChangedEvent(t *testing.T) {
 	m := newMarketEnv(t)
 	admin, _ := m.signedIn("admin", true)
+	user, _ := m.signedIn("user", false)
 	f := newFakeSource(t)
 	f.publish(marketPkg("plugin", "demo", map[string]string{"de": "Demo"}, "1.0.0"))
 	sub := m.bus.SubscribeWithStats(16, events.KindMarketChanged)
 	defer sub.Cancel()
 	ws := admin.ws()
 	ws.subscribe(1)
+	uws := user.ws()
+	uws.subscribe(1)
 
 	r := admin.do("POST", marketPath+"/sources", map[string]any{"url": f.srv.URL, "public_key": f.pk.String()})
 	if r.status != 201 {
@@ -391,6 +394,12 @@ func TestMarketChangedEvent(t *testing.T) {
 		t.Fatalf("patch: %d %s", r.status, r.raw)
 	}
 	ws.expect("market_changed")
+	// Only administrators get the signal.
+	for _, msg := range uws.collect(300 * time.Millisecond) {
+		if msg["type"] == "market_changed" {
+			t.Fatalf("non-admin got %v", msg)
+		}
+	}
 }
 
 func TestPackagesDefaultSort(t *testing.T) {

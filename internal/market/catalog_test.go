@@ -167,3 +167,26 @@ func TestCatalogMarksUpdateAvailable(t *testing.T) {
 		t.Fatalf("GetInstalled missing: %v", err)
 	}
 }
+
+// TestCatalogSkipsUnreadableIndex: a stored index that no longer parses
+// hides only its own source, which records the error.
+func TestCatalogSkipsUnreadableIndex(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	good, bad := newPublisher(t), newPublisher(t)
+	good.publish(indexOf(1, pkg("p-good", "Gut", "1.0.0")))
+	bad.publish(indexOf(1, pkg("p-bad", "Schlecht", "1.0.0")))
+	e.add(t, good, "")
+	broken := e.add(t, bad, "")
+	if _, err := e.db.Exec(`UPDATE market_sources SET index_json = '{"serial":1}' WHERE id = ?`, broken.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.src.Catalog(ctx, Filter{}, "de")
+	if err != nil || !eq(names(got), []string{"p-good"}) {
+		t.Fatalf("catalog %v %v", names(got), err)
+	}
+	src, err := e.src.Get(ctx, broken.ID)
+	if err != nil || src.LastError == "" {
+		t.Fatalf("source error not recorded: %+v %v", src, err)
+	}
+}

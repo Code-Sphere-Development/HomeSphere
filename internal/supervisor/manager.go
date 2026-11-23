@@ -122,7 +122,7 @@ func (m *Manager) knows(id string) error {
 // resolve returns the app to install: the catalog entry id (source empty,
 // then version must be empty too) or version ("" = newest release) of app id
 // in the market index of key source.
-func (m *Manager) resolve(id, source, version string) (app, error) {
+func (m *Manager) resolve(ctx context.Context, id, source, version string) (app, error) {
 	if source == "" {
 		if version != "" {
 			return app{}, fmt.Errorf("%w: version needs a market source", ErrInvalidRequest)
@@ -140,7 +140,7 @@ func (m *Manager) resolve(id, source, version string) (app, error) {
 	if err != nil {
 		return app{}, err
 	}
-	if err := m.checkNames(e); err != nil {
+	if err := m.checkNames(ctx, e); err != nil {
 		return app{}, err
 	}
 	return app{CatalogEntry: e, Source: source, Version: v}, nil
@@ -150,9 +150,10 @@ func (m *Manager) resolve(id, source, version string) (app, error) {
 // those of another app: the names join id and volume with "-", and the
 // publisher controls both. An id may not end in a swap suffix nor be
 // another app's id plus one, and no volume name may equal one of another
-// catalog or imported app. (Installed volumes are checked by their label
-// in ensureVolumes.)
-func (m *Manager) checkNames(e CatalogEntry) error {
+// catalog, imported or installed app; installed apps are found by the
+// labels of their containers and volumes, as an index may have dropped
+// them. (ensureVolumes checks a volume's label again before mounting it.)
+func (m *Manager) checkNames(ctx context.Context, e CatalogEntry) error {
 	for _, suf := range []string{oldSuffix, retiredSuffix} {
 		if strings.HasSuffix(e.ID, suf) {
 			return fmt.Errorf("%w: id %q ends in %s", ErrNameTaken, e.ID, suf)
@@ -175,6 +176,37 @@ func (m *Manager) checkNames(e CatalogEntry) error {
 		}
 	}
 	m.market.volumeOwners(add)
+	// Installed apps count as well: an index can drop an app (or be
+	// replaced) while its container and volumes stay.
+	list, err := m.d.ListManaged(ctx)
+	if err != nil {
+		return err
+	}
+	installed := map[string]bool{}
+	for _, c := range list {
+		owner := c.Labels[LabelCatalogID]
+		if owner == "" || owner == e.ID {
+			continue
+		}
+		for _, suf := range []string{"", oldSuffix, retiredSuffix} {
+			if c.Name == containerName(e.ID)+suf {
+				return fmt.Errorf("%w: %s belongs to %s", ErrNameTaken, c.Name, owner)
+			}
+		}
+		installed[owner] = true
+	}
+	for owner := range installed {
+		vols, err := m.d.ListManagedVolumes(ctx, LabelCatalogID, owner)
+		if err != nil {
+			return err
+		}
+		for _, n := range vols {
+			if owners[n] == nil {
+				owners[n] = map[string]bool{}
+			}
+			owners[n][owner] = true
+		}
+	}
 	for _, v := range e.Volumes {
 		n := volumeName(e.ID, v.Name)
 		for o := range owners[n] {
@@ -213,12 +245,12 @@ func (m *Manager) ensureVolumes(ctx context.Context, e app) error {
 // goes to: the catalog entry, or for a market app the given version from
 // the source recorded in its label, never another one. A market app needs
 // an explicit version: the core records it in market_installed.
-func (m *Manager) target(c Container, id, version string) (app, error) {
+func (m *Manager) target(ctx context.Context, c Container, id, version string) (app, error) {
 	source := c.Labels[LabelMarketSource]
 	if source != "" && version == "" {
 		return app{}, fmt.Errorf("%w: a market app is updated to an explicit version", ErrInvalidRequest)
 	}
-	return m.resolve(id, source, version)
+	return m.resolve(ctx, id, source, version)
 }
 
 // UpdateTarget checks synchronously what UpdateTo would go to; an app that
@@ -228,7 +260,7 @@ func (m *Manager) UpdateTarget(ctx context.Context, id, version string) error {
 	if err != nil || !ok {
 		return err
 	}
-	_, err = m.target(c, id, version)
+	_, err = m.target(ctx, c, id, version)
 	return err
 }
 
@@ -526,7 +558,7 @@ func (m *Manager) Install(ctx context.Context, id string) (string, error) {
 // empty mean the catalog entry. On failure the container created by this
 // call is removed; the volumes stay.
 func (m *Manager) InstallFrom(ctx context.Context, id, source, version string) (string, error) {
-	e, err := m.resolve(id, source, version)
+	e, err := m.resolve(ctx, id, source, version)
 	if err != nil {
 		return "", err
 	}
@@ -684,7 +716,7 @@ func (m *Manager) UpdateTo(ctx context.Context, id, version string) (string, err
 	if err != nil {
 		return "", err
 	}
-	e, err := m.target(old, id, version)
+	e, err := m.target(ctx, old, id, version)
 	if err != nil {
 		return "", err
 	}
