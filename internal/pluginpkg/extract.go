@@ -28,6 +28,9 @@ type Limits struct {
 // PluginLimits sind die Grenzen für Plugin-Artefakte.
 var PluginLimits = Limits{MaxPacked: 100 << 20, MaxUnpacked: 300 << 20, MaxEntries: 5000, MaxName: 255}
 
+// maxPath begrenzt die Gesamtlänge eines Archivpfads.
+const maxPath = 4096
+
 func unsafef(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrUnsafe, fmt.Sprintf(format, args...))
 }
@@ -106,19 +109,43 @@ func ExtractTarGz(r io.Reader, dst string, l Limits) error {
 		if _, dup := seen[name]; dup {
 			return unsafef("duplicate entry %q", name)
 		}
-		seen[name] = struct{}{}
+		// Jedes tatsächlich angelegte Verzeichnis zählt als Eintrag und ist
+		// damit bekannt (Duplikate, MaxEntries) – auch implizite Elternpfade.
+		track := func(created []string) error {
+			for _, c := range created {
+				if _, ok := seen[c]; !ok {
+					seen[c] = struct{}{}
+					if c != name {
+						count++
+					}
+				}
+			}
+			if count > l.MaxEntries {
+				return unsafef("more than %d entries", l.MaxEntries)
+			}
+			return nil
+		}
 
 		if hdr.Typeflag == tar.TypeDir {
-			if err := mkdirAll(root, name); err != nil {
+			created, err := mkdirAll(root, name)
+			if err != nil {
+				return err
+			}
+			if err := track(created); err != nil {
 				return err
 			}
 			continue
 		}
+		seen[name] = struct{}{}
 		if hdr.Size < 0 || hdr.Size > l.MaxUnpacked-total {
 			return unsafef("unpacked size exceeds %d bytes", l.MaxUnpacked)
 		}
 		if i := strings.LastIndexByte(name, '/'); i >= 0 {
-			if err := mkdirAll(root, name[:i]); err != nil {
+			created, err := mkdirAll(root, name[:i])
+			if err != nil {
+				return err
+			}
+			if err := track(created); err != nil {
 				return err
 			}
 		}
@@ -151,6 +178,9 @@ func cleanName(name string, maxName int) (string, error) {
 	if strings.HasPrefix(name, "/") {
 		return "", unsafef("absolute entry name %q", name)
 	}
+	if len(name) > maxPath {
+		return "", unsafef("entry name longer than %d bytes", maxPath)
+	}
 	var segs []string
 	for i, s := range strings.Split(name, "/") {
 		switch {
@@ -170,8 +200,10 @@ func cleanName(name string, maxName int) (string, error) {
 	return strings.Join(segs, "/"), nil
 }
 
-// mkdirAll legt dir (relativ, bereinigt) samt Eltern mit Modus 0755 an.
-func mkdirAll(root *os.Root, dir string) error {
+// mkdirAll legt dir (relativ, bereinigt) samt Eltern mit Modus 0755 an und
+// liefert die dabei neu angelegten Verzeichnisse.
+func mkdirAll(root *os.Root, dir string) ([]string, error) {
+	var created []string
 	cur := ""
 	for _, s := range strings.Split(dir, "/") {
 		if cur != "" {
@@ -183,13 +215,14 @@ func mkdirAll(root *os.Root, dir string) error {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("create directory %q: %w", cur, err)
+			return created, fmt.Errorf("create directory %q: %w", cur, err)
 		}
+		created = append(created, cur)
 		if err := root.Chmod(cur, 0o755); err != nil {
-			return fmt.Errorf("chmod directory %q: %w", cur, err)
+			return created, fmt.Errorf("chmod directory %q: %w", cur, err)
 		}
 	}
-	return nil
+	return created, nil
 }
 
 // writeFile schreibt höchstens limit Bytes und meldet, wie viele geschrieben
