@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -274,7 +275,8 @@ func TestInstallerAppInstallUpdate(t *testing.T) {
 	sup.failNext = "start new container: kaputt"
 	sup.mu.Unlock()
 	jobID, err = e.inst.Update(ctx, admin, TypeApp, "demo", "1.1.0")
-	if j := e.wait(t, jobID, err); j.Error == "" {
+	// The supervisor's reason reaches the job (ErrApp), not the generic text.
+	if j := e.wait(t, jobID, err); !strings.Contains(j.Error, "start new container: kaputt") {
 		t.Fatalf("failed update reported %+v", j)
 	}
 	if in := e.installedRow(t, TypeApp, "demo"); in.Version != "1.0.0" || in.State != StateInstalled {
