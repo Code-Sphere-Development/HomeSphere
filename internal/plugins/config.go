@@ -93,6 +93,24 @@ func (h *Host) ensureRow(ctx context.Context, m Manifest) (bool, error) {
 	return enabled, err
 }
 
+// StoreDisabled records plugin id as disabled in the plugins table,
+// creating its row if missing and keeping a stored configuration: a market
+// plugin starts disabled after its first install and after a removal that
+// kept its data. Host.Rescan applies it.
+func StoreDisabled(ctx context.Context, db *store.DB, id string, now time.Time) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO plugins (id, enabled, status, updated_at) VALUES (?, 0, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET enabled = 0, updated_at = excluded.updated_at`,
+		id, StatusStopped, store.FormatTime(now))
+	return err
+}
+
+// DeleteStored removes the plugins row of id, configuration included
+// (removal of a market plugin with its data).
+func DeleteStored(ctx context.Context, db *store.DB, id string) error {
+	_, err := db.ExecContext(ctx, `DELETE FROM plugins WHERE id = ?`, id)
+	return err
+}
+
 func b2i(b bool) int {
 	if b {
 		return 1

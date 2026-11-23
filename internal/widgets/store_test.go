@@ -334,7 +334,9 @@ func TestWidgetPackageInstallUpdateRemove(t *testing.T) {
 	if p2.Version != "1.1.0" || p2.Previous != "1.0.0" {
 		t.Fatalf("update %+v", p2)
 	}
-	if got := tree(t, dir); strings.Join(got, ",") != ".,weather,weather/install.json,weather/widget.js,weather/widget.yaml" {
+	if got := tree(t, dir); strings.Join(got, ",") != ".,weather,weather.prev,weather.prev/i18n,weather.prev/i18n/de.json,"+
+		"weather.prev/install.json,weather.prev/lib,weather.prev/lib/util.js,weather.prev/widget.js,weather.prev/widget.yaml,"+
+		"weather/install.json,weather/widget.js,weather/widget.yaml" {
 		t.Fatalf("tree after update %v", got)
 	}
 
@@ -461,5 +463,80 @@ func TestWidgetStoreInterruptedRemoveStaysRemoved(t *testing.T) {
 	}
 	if got := tree(t, dir); strings.Join(got, ",") != "." {
 		t.Fatalf("tree %v", got)
+	}
+}
+
+func TestWidgetStoreInstallBytesChecksIDAndVersion(t *testing.T) {
+	s, base := newStore(t)
+	z := goodZip(t)
+	for _, c := range [][2]string{{"other", "1.0.0"}, {"weather", "1.0.1"}} {
+		if _, err := s.InstallBytes(z, c[0], c[1]); !errors.Is(err, ErrInvalidPackage) {
+			t.Fatalf("%v: %v", c, err)
+		}
+	}
+	if got := tree(t, filepath.Join(base, "data", "widgets")); strings.Join(got, ",") != "." {
+		t.Fatalf("written: %v", got)
+	}
+	p, err := s.InstallBytes(z, "weather", "1.0.0")
+	if err != nil || p.InstalledBy != MarketActor {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+func TestWidgetStoreRollback(t *testing.T) {
+	s, base := newStore(t)
+	dir := filepath.Join(base, "data", "widgets")
+	if _, err := s.Rollback("weather"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
+	}
+	if _, err := install(s, goodZip(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Rollback("weather"); !errors.Is(err, ErrNoPrevious) {
+		t.Fatalf("no previous: %v", err)
+	}
+	v2 := makeZip(t, entry{name: ManifestFile, body: strings.Replace(goodManifest, "version: 1.0.0", "version: 1.1.0", 1)},
+		entry{name: "widget.js", body: "// v2"})
+	if _, err := install(s, v2); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Rollback("weather")
+	if err != nil || p.Version != "1.0.0" || p.Previous != "1.1.0" {
+		t.Fatalf("rollback %+v %v", p, err)
+	}
+	if r, _, err := s.Asset("weather", "i18n/de.json"); err != nil || r == nil {
+		t.Fatalf("old files not served: %v", err)
+	}
+	// Rolling back again returns to 1.1.0; a reloaded store agrees.
+	if p, err := s.Rollback("weather"); err != nil || p.Version != "1.1.0" {
+		t.Fatalf("second rollback %+v %v", p, err)
+	}
+	s2, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec, ok := s2.Lookup("x-weather"); !ok {
+		t.Fatalf("reloaded %+v %v", spec, ok)
+	}
+	if l, _ := s2.List(context.Background()); len(l) != 1 || l[0].Version != "1.1.0" {
+		t.Fatalf("reloaded list %+v", l)
+	}
+	// Remove drops the previous version as well; a new install has none.
+	if _, err := s.Remove(context.Background(), "weather", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tree(t, dir); strings.Join(got, ",") != "." {
+		t.Fatalf("tree after remove %v", got)
+	}
+}
+
+func TestWidgetStoreUploadRefusesMarketPackage(t *testing.T) {
+	s, _ := newStore(t)
+	s.IsMarket = func(id string) bool { return id == "weather" }
+	if _, err := install(s, goodZip(t)); !errors.Is(err, ErrInvalidPackage) {
+		t.Fatalf("upload over market package: %v", err)
+	}
+	if _, err := s.InstallBytes(goodZip(t), "weather", "1.0.0"); err != nil {
+		t.Fatalf("market install: %v", err)
 	}
 }

@@ -1,0 +1,648 @@
+package market
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"smarthome/internal/audit"
+	"smarthome/internal/plugins"
+	"smarthome/internal/widgets"
+)
+
+// fakeHost is the plugin host: origins come from the disk like the real
+// host's (market plugins from <market>/<id>/plugin.yaml).
+type fakeHost struct {
+	market  string
+	bundled map[string]bool
+
+	mu      sync.Mutex
+	calls   []string
+	gate    chan struct{} // if set, Stopped waits for it
+	crashes int
+}
+
+func (h *fakeHost) record(c string) {
+	h.mu.Lock()
+	h.calls = append(h.calls, c)
+	h.mu.Unlock()
+}
+
+func (h *fakeHost) callList() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return strings.Join(h.calls, ",")
+}
+
+func (h *fakeHost) Rescan(_ context.Context, id string) error { h.record("rescan:" + id); return nil }
+
+func (h *fakeHost) Stopped(ctx context.Context, id string) error {
+	h.mu.Lock()
+	gate := h.gate
+	h.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	h.record("stopped:" + id)
+	return nil
+}
+
+func (h *fakeHost) Origin(id string) (plugins.Origin, bool) {
+	if h.bundled[id] {
+		return plugins.OriginBundled, true
+	}
+	if _, err := os.Stat(filepath.Join(h.market, id, plugins.ManifestFile)); err == nil {
+		return plugins.OriginMarket, true
+	}
+	return "", false
+}
+
+func (h *fakeHost) HasBundled(id string) bool { return h.bundled[id] }
+
+func (h *fakeHost) RecentCrashes(string, time.Duration) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.crashes
+}
+
+type instEnv struct {
+	*env
+	host     *fakeHost
+	inst     *Installer
+	widgets  *widgets.Store
+	market   string // <data>/market/plugins
+	dataDir  string // <data>/plugins
+	staging  string
+	notified int
+	nmu      sync.Mutex
+}
+
+var admin = audit.Actor{Kind: "user", ID: "u1", Name: "admin"}
+
+func newInstEnv(t *testing.T) *instEnv {
+	t.Helper()
+	e := &instEnv{env: newEnv(t)}
+	base := t.TempDir()
+	e.market = filepath.Join(base, "market", "plugins")
+	e.dataDir = filepath.Join(base, "plugins")
+	e.staging = filepath.Join(base, "core", "market", "staging")
+	e.host = &fakeHost{market: e.market, bundled: map[string]bool{}}
+	e.newWidgetStore(t, filepath.Join(base, "widgets"))
+	e.newInstaller(t)
+	return e
+}
+
+func (e *instEnv) newWidgetStore(t *testing.T, dir string) {
+	t.Helper()
+	ws, err := widgets.NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.widgets = ws
+}
+
+func (e *instEnv) newInstaller(t *testing.T) {
+	e.inst = NewInstaller(InstallerDeps{
+		DB: e.db, Sources: e.src, Plugins: e.host,
+		PluginOps:     plugins.ExecInstaller{MarketDir: e.market, StagingDir: e.staging, DataDir: e.dataDir},
+		Widgets:       e.widgets,
+		BuiltinWidget: func(typ string) bool { return typ == "switch" },
+		StagingDir:    e.staging, DownloadDir: filepath.Join(filepath.Dir(e.staging), "downloads"),
+		Audit: audit.New(e.db),
+		Notify: func() {
+			e.nmu.Lock()
+			e.notified++
+			e.nmu.Unlock()
+		},
+	})
+	e.widgets.IsMarket = e.inst.IsMarketWidget
+	t.Cleanup(e.inst.Close)
+}
+
+// pluginArtifact packs plugin "id" in version v.
+func pluginArtifact(t *testing.T, id, v string) []byte {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), id)
+	write(t, filepath.Join(dir, "plugin.yaml"), "id: "+id+"\nname: {de: Demo, en: Demo}\nversion: "+v+"\nprotocol: 1\nexecutable: run.sh\n", 0o644)
+	write(t, filepath.Join(dir, "run.sh"), "#!/bin/sh\n# "+v+"\n", 0o755)
+	data, err := packPlugin(dir, filepath.Join(t.TempDir(), "out.tgz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// widgetArtifact packs widget "weather" in version v.
+func widgetArtifact(t *testing.T, v string) []byte {
+	t.Helper()
+	dir := widgetDir(t)
+	raw, err := os.ReadFile(filepath.Join(dir, "widget.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "widget.yaml"), strings.Replace(string(raw), "version: 1.0.0", "version: "+v, 1), 0o644)
+	data, err := packWidget(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// release is one version of a package with its artifact bytes.
+type release struct {
+	version string
+	data    []byte
+}
+
+// offer builds the index package typ/id with the releases (descending),
+// serving each artifact from p.
+func offer(p *publisher, typ, id string, rels ...release) Package {
+	pk := Package{Type: typ, ID: id, Name: map[string]string{"de": id}}
+	for _, r := range rels {
+		path := "/" + typ + "/" + id + "-" + r.version
+		p.serve(path, r.data)
+		pk.Versions = append(pk.Versions, Version{Version: r.version, Released: "2026-11-20",
+			Artifacts: []Artifact{{Platform: "any", URL: p.srv.URL + path, SHA256: sumHex(r.data), Size: int64(len(r.data))}}})
+	}
+	return pk
+}
+
+// wait runs a job to its end and returns it.
+func (e *instEnv) wait(t *testing.T, jobID string, err error) Job {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.inst.Close()
+	j, ok := e.inst.Job(jobID)
+	if !ok || !j.Done {
+		t.Fatalf("job %+v %v", j, ok)
+	}
+	return j
+}
+
+func (e *instEnv) mustSucceed(t *testing.T, jobID string, err error) {
+	t.Helper()
+	if j := e.wait(t, jobID, err); j.Step != StepDone || j.Error != "" {
+		t.Fatalf("job failed: %+v", j)
+	}
+}
+
+func (e *instEnv) installedRow(t *testing.T, typ, id string) Installed {
+	t.Helper()
+	in, err := e.src.GetInstalled(context.Background(), typ, id)
+	if err != nil {
+		t.Fatalf("installed %s/%s: %v", typ, id, err)
+	}
+	return in
+}
+
+func manifestVersion(t *testing.T, dir string) string {
+	t.Helper()
+	m, err := plugins.LoadManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.Version
+}
+
+func emptyDir(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("%s not empty: %v", dir, entries)
+	}
+}
+
+func TestInstallPluginEndToEnd(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	p := newPublisher(t)
+	art := pluginArtifact(t, "demo", "1.0.0")
+	p.publish(indexOf(1, offer(p, TypePlugin, "demo", release{"1.0.0", art})))
+	src := e.add(t, p, "")
+
+	jobID, err := e.inst.Install(ctx, admin, src.ID, TypePlugin, "demo", "")
+	e.mustSucceed(t, jobID, err)
+
+	if v := manifestVersion(t, filepath.Join(e.market, "demo")); v != "1.0.0" {
+		t.Fatalf("installed version %s", v)
+	}
+	emptyDir(t, e.staging)
+	emptyDir(t, e.inst.d.DownloadDir)
+	if got := e.host.callList(); got != "stopped:demo,rescan:demo" {
+		t.Fatalf("host calls %s", got)
+	}
+	// A first install leaves the plugin disabled.
+	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo' AND enabled = 0`); n != 1 {
+		t.Fatalf("plugins row disabled: %d", n)
+	}
+	in := e.installedRow(t, TypePlugin, "demo")
+	if in.State != StateInstalled || in.Version != "1.0.0" || in.PreviousVersion != "" || in.SHA256 != sumHex(art) || in.SourceID != src.ID {
+		t.Fatalf("row %+v", in)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM audit_log WHERE action = 'market.install' AND target_id = 'demo'`); n != 1 {
+		t.Fatalf("audit entries %d", n)
+	}
+	if e.notified == 0 {
+		t.Fatal("not notified")
+	}
+	if _, err := e.inst.Install(ctx, admin, src.ID, TypePlugin, "demo", ""); !errors.Is(err, ErrInstalled) {
+		t.Fatalf("second install: %v", err)
+	}
+}
+
+func TestInstallRejectsHashMismatch(t *testing.T) {
+	e := newInstEnv(t)
+	p := newPublisher(t)
+	art := pluginArtifact(t, "demo", "1.0.0")
+	pk := offer(p, TypePlugin, "demo", release{"1.0.0", art})
+	tampered := append([]byte{}, art...)
+	tampered[len(tampered)-1] ^= 0xff
+	p.serve("/plugin/demo-1.0.0", tampered) // same size, other bytes
+	p.publish(indexOf(1, pk))
+	src := e.add(t, p, "")
+
+	jobID, err := e.inst.Install(context.Background(), admin, src.ID, TypePlugin, "demo", "1.0.0")
+	j := e.wait(t, jobID, err)
+	if j.Step != StepFailed || !strings.Contains(j.Error, "Prüfsumme") {
+		t.Fatalf("job %+v", j)
+	}
+	emptyDir(t, e.market)
+	emptyDir(t, e.staging)
+	emptyDir(t, e.inst.d.DownloadDir)
+	if n := count(t, e.db, `SELECT COUNT(*) FROM market_installed`); n != 0 {
+		t.Fatalf("rows %d", n)
+	}
+	if e.host.callList() != "" {
+		t.Fatalf("host touched: %s", e.host.callList())
+	}
+}
+
+func TestInstallRefusesBundledID(t *testing.T) {
+	e := newInstEnv(t)
+	e.host.bundled["demo"] = true
+	p := newPublisher(t)
+	p.publish(indexOf(1, offer(p, TypePlugin, "demo", release{"1.0.0", pluginArtifact(t, "demo", "1.0.0")})))
+	src := e.add(t, p, "")
+	if _, err := e.inst.Install(context.Background(), admin, src.ID, TypePlugin, "demo", ""); !errors.Is(err, ErrIDTaken) {
+		t.Fatalf("got %v", err)
+	}
+	// The slot is free again.
+	if _, err := e.inst.Install(context.Background(), admin, src.ID, TypePlugin, "nope", ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestInstallRefusesUploadedWidgetID(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	up := widgetArtifact(t, "0.9.0")
+	if _, err := e.widgets.Install(ctx, bytes.NewReader(up), int64(len(up)), "admin"); err != nil {
+		t.Fatal(err)
+	}
+	p := newPublisher(t)
+	p.publish(indexOf(1, offer(p, TypeWidget, "weather", release{"1.0.0", widgetArtifact(t, "1.0.0")}),
+		offer(p, TypeWidget, "switch", release{"1.0.0", widgetArtifact(t, "1.0.0")})))
+	src := e.add(t, p, "")
+	if _, err := e.inst.Install(ctx, admin, src.ID, TypeWidget, "weather", ""); !errors.Is(err, ErrIDTaken) {
+		t.Fatalf("uploaded id: %v", err)
+	}
+	if _, err := e.inst.Install(ctx, admin, src.ID, TypeWidget, "switch", ""); !errors.Is(err, ErrIDTaken) {
+		t.Fatalf("built-in id: %v", err)
+	}
+}
+
+func TestUpdateOnlyFromOwningSource(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	a := newPublisher(t)
+	a.publish(indexOf(1, offer(a, TypePlugin, "demo", release{"1.0.0", pluginArtifact(t, "demo", "1.0.0")})))
+	srcA := e.add(t, a, "A")
+	b := newPublisher(t)
+	b.publish(indexOf(1, offer(b, TypePlugin, "demo", release{"2.0.0", pluginArtifact(t, "demo", "2.0.0")})))
+	srcB := e.add(t, b, "B")
+
+	jobID, err := e.inst.Install(ctx, admin, srcA.ID, TypePlugin, "demo", "")
+	e.mustSucceed(t, jobID, err)
+	if _, err := e.inst.Install(ctx, admin, srcB.ID, TypePlugin, "demo", ""); !errors.Is(err, ErrWrongSource) {
+		t.Fatalf("install from other source: %v", err)
+	}
+	if _, err := e.inst.Update(ctx, admin, TypePlugin, "demo", ""); !errors.Is(err, ErrUpToDate) {
+		t.Fatalf("update without newer version in own source: %v", err)
+	}
+	if _, err := e.inst.Update(ctx, admin, TypePlugin, "demo", "2.0.0"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("update to other source's version: %v", err)
+	}
+	if v := manifestVersion(t, filepath.Join(e.market, "demo")); v != "1.0.0" {
+		t.Fatalf("version changed to %s", v)
+	}
+
+	// The owning source publishes 1.1.0 and an incompatible 1.2.0.
+	pk := offer(a, TypePlugin, "demo", release{"1.1.0", pluginArtifact(t, "demo", "1.1.0")}, release{"1.0.0", pluginArtifact(t, "demo", "1.0.0")})
+	pk.Versions = append([]Version{{Version: "1.2.0", Released: "2026-11-21", MinPlatform: "99.0.0",
+		Artifacts: pk.Versions[0].Artifacts}}, pk.Versions...)
+	a.publish(indexOf(2, pk))
+	if err := e.src.Refresh(ctx, srcA.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.inst.Update(ctx, admin, TypePlugin, "demo", "1.2.0"); !errors.Is(err, ErrIncompatible) {
+		t.Fatalf("incompatible: %v", err)
+	}
+	jobID, err = e.inst.Update(ctx, admin, TypePlugin, "demo", "")
+	e.mustSucceed(t, jobID, err)
+	in := e.installedRow(t, TypePlugin, "demo")
+	if in.Version != "1.1.0" || in.PreviousVersion != "1.0.0" || in.SourceID != srcA.ID {
+		t.Fatalf("row %+v", in)
+	}
+	if v := manifestVersion(t, filepath.Join(e.market, "demo")); v != "1.1.0" {
+		t.Fatalf("version %s", v)
+	}
+}
+
+func TestRollbackRestoresPrevious(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	p := newPublisher(t)
+	p.publish(indexOf(1, offer(p, TypePlugin, "demo", release{"1.1.0", pluginArtifact(t, "demo", "1.1.0")},
+		release{"1.0.0", pluginArtifact(t, "demo", "1.0.0")})))
+	src := e.add(t, p, "")
+	jobID, err := e.inst.Install(ctx, admin, src.ID, TypePlugin, "demo", "1.0.0")
+	e.mustSucceed(t, jobID, err)
+	if _, err := e.inst.Rollback(ctx, admin, TypePlugin, "demo"); !errors.Is(err, ErrNoPrevious) {
+		t.Fatalf("rollback without previous: %v", err)
+	}
+	// The admin enables and configures it.
+	if _, err := e.db.Exec(`UPDATE plugins SET enabled = 1, config_json = '{"host":"a"}', secret_fields = '{"/pw":"sealed"}' WHERE id = 'demo'`); err != nil {
+		t.Fatal(err)
+	}
+	jobID, err = e.inst.Update(ctx, admin, TypePlugin, "demo", "")
+	e.mustSucceed(t, jobID, err)
+	jobID, err = e.inst.Rollback(ctx, admin, TypePlugin, "demo")
+	e.mustSucceed(t, jobID, err)
+
+	if v := manifestVersion(t, filepath.Join(e.market, "demo")); v != "1.0.0" {
+		t.Fatalf("version after rollback %s", v)
+	}
+	in := e.installedRow(t, TypePlugin, "demo")
+	if in.Version != "1.0.0" || in.PreviousVersion != "1.1.0" || in.SHA256 != sumHex(pluginArtifact(t, "demo", "1.0.0")) {
+		t.Fatalf("row %+v", in)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo' AND enabled = 1
+		AND config_json = '{"host":"a"}' AND secret_fields = '{"/pw":"sealed"}'`); n != 1 {
+		t.Fatal("config or enabled flag changed")
+	}
+	if got := e.host.callList(); got != strings.Repeat("stopped:demo,rescan:demo,", 2)+"stopped:demo,rescan:demo" {
+		t.Fatalf("host calls %s", got)
+	}
+	// Once more: back to 1.1.0.
+	jobID, err = e.inst.Rollback(ctx, admin, TypePlugin, "demo")
+	e.mustSucceed(t, jobID, err)
+	if v := manifestVersion(t, filepath.Join(e.market, "demo")); v != "1.1.0" {
+		t.Fatalf("version after second rollback %s", v)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM audit_log WHERE action = 'market.rollback'`); n != 2 {
+		t.Fatalf("audit %d", n)
+	}
+}
+
+func TestRemoveKeepsDataUnlessPurge(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	p := newPublisher(t)
+	p.publish(indexOf(1, offer(p, TypePlugin, "demo", release{"1.0.0", pluginArtifact(t, "demo", "1.0.0")})))
+	src := e.add(t, p, "")
+	install := func() {
+		t.Helper()
+		jobID, err := e.inst.Install(ctx, admin, src.ID, TypePlugin, "demo", "")
+		e.mustSucceed(t, jobID, err)
+	}
+	install()
+	if _, err := e.db.Exec(`UPDATE plugins SET enabled = 1, config_json = '{"host":"a"}' WHERE id = 'demo'`); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(e.dataDir, "demo", "state.json"), "{}", 0o600)
+
+	jobID, err := e.inst.Remove(ctx, admin, TypePlugin, "demo", false)
+	e.mustSucceed(t, jobID, err)
+	emptyDir(t, e.market)
+	if _, err := os.Stat(filepath.Join(e.dataDir, "demo", "state.json")); err != nil {
+		t.Fatalf("data removed: %v", err)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo' AND enabled = 0 AND config_json = '{"host":"a"}'`); n != 1 {
+		t.Fatal("config not kept disabled")
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM market_installed`); n != 0 {
+		t.Fatalf("rows %d", n)
+	}
+	if _, err := e.inst.Remove(ctx, admin, TypePlugin, "demo", false); !errors.Is(err, ErrNotInstalled) {
+		t.Fatalf("second remove: %v", err)
+	}
+
+	// Reinstalled it starts disabled with the kept configuration.
+	install()
+	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo' AND enabled = 0 AND config_json = '{"host":"a"}'`); n != 1 {
+		t.Fatal("reinstall not disabled")
+	}
+	jobID, err = e.inst.Remove(ctx, admin, TypePlugin, "demo", true)
+	e.mustSucceed(t, jobID, err)
+	if _, err := os.Stat(filepath.Join(e.dataDir, "demo")); !os.IsNotExist(err) {
+		t.Fatalf("data kept: %v", err)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo'`); n != 0 {
+		t.Fatal("plugins row kept")
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM audit_log WHERE action = 'market.remove'`); n != 2 {
+		t.Fatalf("audit %d", n)
+	}
+}
+
+func TestOneJobAtATime(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	p := newPublisher(t)
+	p.publish(indexOf(1, offer(p, TypePlugin, "demo", release{"1.0.0", pluginArtifact(t, "demo", "1.0.0")}),
+		offer(p, TypeWidget, "weather", release{"1.0.0", widgetArtifact(t, "1.0.0")})))
+	src := e.add(t, p, "")
+	gate := make(chan struct{})
+	e.host.gate = gate
+
+	jobID, err := e.inst.Install(ctx, admin, src.ID, TypePlugin, "demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j, ok := e.inst.Job(jobID); !ok || j.Done || j.Type != TypePlugin || j.PackageID != "demo" {
+		t.Fatalf("running job %+v %v", j, ok)
+	}
+	if _, err := e.inst.Install(ctx, admin, src.ID, TypeWidget, "weather", ""); !errors.Is(err, ErrBusy) {
+		t.Fatalf("second job: %v", err)
+	}
+	if err := e.inst.Restore(ctx); !errors.Is(err, ErrBusy) {
+		t.Fatalf("restore while busy: %v", err)
+	}
+	close(gate)
+	e.mustSucceed(t, jobID, nil)
+	jobID, err = e.inst.Install(ctx, admin, src.ID, TypeWidget, "weather", "")
+	e.mustSucceed(t, jobID, err)
+	if _, ok := e.inst.Job("unknown"); ok {
+		t.Fatal("unknown job found")
+	}
+
+	// Finished jobs are dropped after an hour.
+	e.inst.now = func() time.Time { return time.Now().Add(jobRetention + time.Minute) }
+	if _, ok := e.inst.Job(jobID); ok {
+		t.Fatal("old job kept")
+	}
+}
+
+func TestRestoreReinstallsMissing(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	p := newPublisher(t)
+	p.publish(indexOf(1, offer(p, TypePlugin, "demo", release{"1.1.0", pluginArtifact(t, "demo", "1.1.0")},
+		release{"1.0.0", pluginArtifact(t, "demo", "1.0.0")}),
+		offer(p, TypeWidget, "weather", release{"1.0.0", widgetArtifact(t, "1.0.0")})))
+	src := e.add(t, p, "")
+	for _, c := range [][3]string{{TypePlugin, "demo", "1.0.0"}, {TypePlugin, "demo", "1.1.0"}, {TypeWidget, "weather", "1.0.0"}} {
+		var jobID string
+		var err error
+		if c[1] == "demo" && c[2] == "1.1.0" {
+			jobID, err = e.inst.Update(ctx, admin, c[0], c[1], c[2])
+		} else {
+			jobID, err = e.inst.Install(ctx, admin, src.ID, c[0], c[1], c[2])
+		}
+		e.mustSucceed(t, jobID, err)
+	}
+	if _, err := e.db.Exec(`UPDATE plugins SET enabled = 1, config_json = '{"host":"a"}' WHERE id = 'demo'`); err != nil {
+		t.Fatal(err)
+	}
+	// Restore with nothing missing changes nothing.
+	if err := e.inst.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM audit_log WHERE action = 'market.reinstall'`); n != 0 {
+		t.Fatalf("reinstalled present packages: %d", n)
+	}
+
+	// The database comes back from a backup on an empty disk.
+	if err := os.RemoveAll(e.market); err != nil {
+		t.Fatal(err)
+	}
+	e.newWidgetStore(t, filepath.Join(t.TempDir(), "widgets"))
+	e.newInstaller(t)
+	if err := e.inst.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v := manifestVersion(t, filepath.Join(e.market, "demo")); v != "1.1.0" {
+		t.Fatalf("plugin version %s", v)
+	}
+	if _, ok := e.widgets.Lookup("x-weather"); !ok {
+		t.Fatal("widget not reinstalled")
+	}
+	plugin := e.installedRow(t, TypePlugin, "demo")
+	if plugin.State != StateInstalled || plugin.Version != "1.1.0" || plugin.PreviousVersion != "" {
+		t.Fatalf("plugin row %+v", plugin)
+	}
+	// The restored configuration stays, enabled.
+	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo' AND enabled = 1 AND config_json = '{"host":"a"}'`); n != 1 {
+		t.Fatal("restored plugin config changed")
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM audit_log WHERE action = 'market.reinstall' AND actor_kind = 'system'`); n != 2 {
+		t.Fatalf("audit %d", n)
+	}
+	emptyDir(t, e.staging)
+}
+
+func TestRestoreVersionGone(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	p := newPublisher(t)
+	p.publish(indexOf(1, offer(p, TypePlugin, "demo", release{"1.0.0", pluginArtifact(t, "demo", "1.0.0")})))
+	src := e.add(t, p, "")
+	jobID, err := e.inst.Install(ctx, admin, src.ID, TypePlugin, "demo", "")
+	e.mustSucceed(t, jobID, err)
+
+	p.publish(indexOf(2, offer(p, TypePlugin, "demo", release{"2.0.0", pluginArtifact(t, "demo", "2.0.0")})))
+	if err := e.src.Refresh(ctx, src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(e.market); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.inst.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	in := e.installedRow(t, TypePlugin, "demo")
+	if in.State != StateFailed || in.Error != ErrorVersionGone || in.Version != "1.0.0" {
+		t.Fatalf("row %+v", in)
+	}
+	if _, err := os.Stat(filepath.Join(e.market, "demo")); !os.IsNotExist(err) {
+		t.Fatalf("installed anyway: %v", err)
+	}
+	// Updating repairs it, keeping the restored configuration's flag.
+	jobID, err = e.inst.Update(ctx, admin, TypePlugin, "demo", "")
+	e.mustSucceed(t, jobID, err)
+	if in := e.installedRow(t, TypePlugin, "demo"); in.State != StateInstalled || in.Version != "2.0.0" || in.Error != "" || in.PreviousVersion != "" {
+		t.Fatalf("row after update %+v", in)
+	}
+}
+
+func TestWidgetInstallAndRollback(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	p := newPublisher(t)
+	p.publish(indexOf(1, offer(p, TypeWidget, "weather", release{"1.1.0", widgetArtifact(t, "1.1.0")},
+		release{"1.0.0", widgetArtifact(t, "1.0.0")})))
+	src := e.add(t, p, "")
+	jobID, err := e.inst.Install(ctx, admin, src.ID, TypeWidget, "weather", "1.0.0")
+	e.mustSucceed(t, jobID, err)
+	// An upload cannot replace a market widget.
+	up := widgetArtifact(t, "1.0.5")
+	if _, err := e.widgets.Install(ctx, bytes.NewReader(up), int64(len(up)), "admin"); !errors.Is(err, widgets.ErrInvalidPackage) {
+		t.Fatalf("upload over market widget: %v", err)
+	}
+	jobID, err = e.inst.Update(ctx, admin, TypeWidget, "weather", "")
+	e.mustSucceed(t, jobID, err)
+	if l, _ := e.widgets.List(ctx); len(l) != 1 || l[0].Version != "1.1.0" {
+		t.Fatalf("after update %+v", l)
+	}
+	jobID, err = e.inst.Rollback(ctx, admin, TypeWidget, "weather")
+	e.mustSucceed(t, jobID, err)
+	if l, _ := e.widgets.List(ctx); len(l) != 1 || l[0].Version != "1.0.0" {
+		t.Fatalf("after rollback %+v", l)
+	}
+	in := e.installedRow(t, TypeWidget, "weather")
+	if in.Version != "1.0.0" || in.PreviousVersion != "1.1.0" {
+		t.Fatalf("row %+v", in)
+	}
+	jobID, err = e.inst.Remove(ctx, admin, TypeWidget, "weather", false)
+	e.mustSucceed(t, jobID, err)
+	if _, ok := e.widgets.Lookup("x-weather"); ok {
+		t.Fatal("widget not removed")
+	}
+}
+
+func TestCrashingAfterUpdate(t *testing.T) {
+	e := newInstEnv(t)
+	e.host.crashes = 2
+	if e.inst.Crashing("demo") {
+		t.Fatal("2 crashes reported")
+	}
+	e.host.crashes = 3
+	if !e.inst.Crashing("demo") {
+		t.Fatal("3 crashes not reported")
+	}
+}
