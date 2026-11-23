@@ -195,10 +195,15 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
   let el: (HTMLElement & Record<string, unknown>) | null = null;
   let host: WidgetHost | null = null;
 
+  // A setter that throws is a crash of the widget: the platform shows its error tile.
   const setProps = () => {
     if (!el || !props || !host) return;
-    for (const k of PROP_KEYS) el[k] = props[k];
-    if (el.host !== host) el.host = host;
+    try {
+      for (const k of PROP_KEYS) el[k] = props[k];
+      if (el.host !== host) el.host = host;
+    } catch (e) {
+      fail(e instanceof Error && e.message ? e.message : 'widget error');
+    }
   };
 
   const client = portClient(port, (push, data) => {
@@ -225,7 +230,18 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
     }
   });
 
-  const fail = (message: string) => client.send('error', { message: message.slice(0, 1000) });
+  // The first failure is reported (the platform then drops the frame).
+  let failed = false;
+  const fail = (message: string) => {
+    if (failed) return;
+    failed = true;
+    client.send('error', { message: String(message).slice(0, 1000) });
+  };
+  // Uncaught errors of the frame's code count as a crash.
+  win.addEventListener('error', (ev: ErrorEvent) => fail(ev.message || 'error'));
+  win.addEventListener('unhandledrejection', (ev: PromiseRejectionEvent) =>
+    fail(ev.reason instanceof Error && ev.reason.message ? ev.reason.message : 'unhandled rejection')
+  );
 
   applyTheme(doc, init.theme, lang);
   const root = doc.documentElement;

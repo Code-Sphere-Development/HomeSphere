@@ -104,9 +104,10 @@ function isLocalPath(v: unknown): boolean {
 /** Accepts exactly the keys of shape (each check must pass; optional keys may be absent). */
 function shape(fields: Record<string, (v: unknown) => boolean>, optional: string[] = []) {
   return (args: Args): boolean => {
-    for (const k of Object.keys(args)) if (!(k in fields)) return false;
+    // Own keys only: inherited names (toString, __proto__) are not fields.
+    for (const k of Object.keys(args)) if (!Object.hasOwn(fields, k)) return false;
     for (const [k, ok] of Object.entries(fields)) {
-      if (!(k in args)) {
+      if (!Object.hasOwn(args, k)) {
         if (optional.includes(k)) continue;
         return false;
       }

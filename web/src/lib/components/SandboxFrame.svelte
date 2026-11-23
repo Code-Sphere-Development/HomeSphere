@@ -54,6 +54,12 @@
   const READY_TIMEOUT_MS = 20_000;
   /** A new token is fetched this long before the current one expires. */
   const REFRESH_BEFORE_MS = 60_000;
+  /**
+   * Reloads after an overload before the frame counts as failed: every
+   * reload costs a token, and the core keeps a bounded number per session
+   * (a flooding frame must not push out the tokens of the other frames).
+   */
+  const MAX_OVERLOAD_RELOADS = 3;
 
   interface TokenResponse {
     token: string;
@@ -91,6 +97,7 @@
     let readyTimer: ReturnType<typeof setTimeout> | undefined;
     let unsubscribe: (() => void) | null = null;
     let failed = false;
+    let overloadReloads = 0;
 
     const currentHost = (): WidgetHost => {
       if (!host) throw new Error('not_allowed');
@@ -185,6 +192,11 @@
       }
     };
 
+    function onOverload() {
+      if (++overloadReloads > MAX_OVERLOAD_RELOADS) fail('overload');
+      else void open();
+    }
+
     async function open() {
       teardown();
       let tok: TokenResponse;
@@ -214,7 +226,7 @@
         const win = f.contentWindow;
         if (!win) return;
         const channel = new MessageChannel();
-        bridge = createBridge(channel.port1, handlers, { onOverload: () => void open() });
+        bridge = createBridge(channel.port1, handlers, { onOverload });
         win.postMessage(
           { type: INIT_TYPE, kind, script, element, lang: $locale, theme: currentTheme() },
           '*',
