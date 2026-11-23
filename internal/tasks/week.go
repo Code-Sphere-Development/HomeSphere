@@ -8,6 +8,7 @@ import (
 
 	"smarthome/internal/devices"
 	"smarthome/internal/policy"
+	"smarthome/internal/store"
 )
 
 // WeekView is the cleaning plan of seven days (spec §7): the recurring
@@ -43,7 +44,8 @@ type WeekCell struct {
 // list order (by name), then the task title.
 //
 // Dates before a task's current due date come from its history: each
-// completion and each skipped date as recorded. The current due date and
+// completion and each skipped date as recorded, plus the planned date a
+// late completion was done on. The current due date and
 // the planned dates after it are computed: up to today (an overdue task)
 // the current assignee, after that the rotation moves on once per date,
 // matching what completing the task now would do.
@@ -110,12 +112,22 @@ func (s *Store) Week(ctx context.Context, sub policy.Subject, listIDs []string, 
 		return WeekView{}, err
 	}
 
+	byID := make(map[string]Task, len(tasks))
+	for _, t := range tasks {
+		byID[t.ID] = t
+	}
+	loc := s.loc()
+	inWeek := func(d Date) bool { return !d.Before(start) && !d.After(end) }
 	history := map[string][]WeekCell{}
+	// Completions recorded for a date of the week, and those done during
+	// the week (they may cover the planned date of their day, below).
 	crows, err := s.db.QueryContext(ctx, `SELECT c.id, c.task_id, COALESCE(c.due_date,''), c.done_at,
 		COALESCE(c.done_by,''), COALESCE(c.person_id,''), c.skipped
 		FROM task_completions c JOIN tasks t ON t.id = c.task_id
-		WHERE t.recurrence != '' AND t.list_id IN `+in+` AND c.due_date >= ? AND c.due_date <= ?`,
-		append(args, start.String(), end.String())...)
+		WHERE t.recurrence != '' AND t.list_id IN `+in+`
+		AND ((c.due_date >= ? AND c.due_date <= ?) OR (c.skipped = 0 AND c.done_at >= ? AND c.done_at < ?))`,
+		append(args, start.String(), end.String(),
+			store.FormatTime(start.In(loc)), store.FormatTime(end.AddDays(1).In(loc)))...)
 	if err != nil {
 		return WeekView{}, err
 	}
@@ -129,11 +141,22 @@ func (s *Store) Week(ctx context.Context, sub policy.Subject, listIDs []string, 
 		if err != nil {
 			continue
 		}
-		cell := WeekCell{Date: d, PersonID: c.PersonID, Done: !c.Skipped}
-		if cell.Done {
-			cell.DoneBy = c.DoneBy
+		if inWeek(d) {
+			cell := WeekCell{Date: d, PersonID: c.PersonID, Done: !c.Skipped}
+			if cell.Done {
+				cell.DoneBy = c.DoneBy
+			}
+			history[c.TaskID] = append(history[c.TaskID], cell)
 		}
-		history[c.TaskID] = append(history[c.TaskID], cell)
+		// Completing late on a planned date does that date too (Next
+		// counts it as the one just done and neither skips nor keeps it):
+		// it shows as done by the same completion.
+		doneOn := DateOf(c.DoneAt, loc)
+		if t, ok := byID[c.TaskID]; ok && !c.Skipped && inWeek(doneOn) && doneOn.After(d) &&
+			len(Occurrences(*t.Rule, d, doneOn, doneOn)) > 0 {
+			history[c.TaskID] = append(history[c.TaskID],
+				WeekCell{Date: doneOn, PersonID: c.PersonID, Done: true, DoneBy: c.DoneBy})
+		}
 	}
 	crows.Close()
 	if err := crows.Err(); err != nil {
@@ -149,8 +172,10 @@ func (s *Store) Week(ctx context.Context, sub policy.Subject, listIDs []string, 
 		} else {
 			// History covers the dates before the current due date only, so
 			// a date never gets a recorded and a computed cell.
+			seen := map[Date]bool{}
 			for _, c := range history[t.ID] {
-				if c.Date.Before(due) {
+				if c.Date.Before(due) && !seen[c.Date] {
+					seen[c.Date] = true
 					row.Cells = append(row.Cells, c)
 				}
 			}
