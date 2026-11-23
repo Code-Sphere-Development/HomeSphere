@@ -342,10 +342,10 @@ test('Gruppe: zwei Lampen und ein Stecker als Licht; wer nur zwei steuern darf, 
 // --- 6. plugin page ----------------------------------------------------------------
 
 test('Plugin-Seite „Steuerpult“ des Simulators nur für Admins', async () => {
-  // Administrator: under Verwaltung › Integrationen, the page loads the plugin's element.
+  // Administrator: Verwaltung › Integrationen › Simulator, the page loads the plugin's element.
   await adminPage.goto('/admin');
-  const adminNav = adminPage.getByRole('navigation', { name: 'Verwaltung' });
-  await adminNav.getByRole('link', { name: 'Steuerpult' }).click();
+  await adminPage.getByRole('main').getByRole('link', { name: /^Integrationen/ }).click();
+  await adminPage.getByRole('main').getByRole('link', { name: /^Simulator/ }).click();
   await expect(adminPage).toHaveURL(/\/p\/simulator\/control$/);
   // The plugin's script renders the page (devices listed by its action list_devices).
   await expect(adminPage.locator('sim-control-page').getByRole('heading', { name: 'Simulator Lamp 2' })).toBeVisible();

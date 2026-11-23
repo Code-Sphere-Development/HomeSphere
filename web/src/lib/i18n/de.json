@@ -224,22 +224,14 @@
     }
   },
   "hub": {
-    "nav_label": "Einstellungsbereiche",
-    "groups": {
-      "people": "Benutzer & Rechte",
-      "home": "Geräte & Räume",
-      "automation": "Automationen & Mitteilungen",
-      "extensions": "Erweiterungen",
-      "system": "System",
-      "integrations": "Integrationen"
-    },
     "items": {
       "profile": "Profil",
       "navigation": "Navigation & Start",
       "notify": "Mitteilungen",
       "clients": "Endgeräte",
       "security": "Sicherheit",
-      "all_devices": "Alle Geräte"
+      "all_devices": "Alle Geräte",
+      "manage_devices": "Geräte verwalten"
     },
     "desc": {
       "profile": "Name, Sprache und Farbschema",
@@ -271,8 +263,32 @@
       "backup": "Sichern und wiederherstellen",
       "mqtt": "Eingebauter MQTT-Broker",
       "all_devices": "Alle Geräte nach Raum, mit Steuerung",
-      "plugin_page": "Integration {name}"
-    }
+      "plugin_page": "Integration {name}",
+      "plugin": "Seite der Integration"
+    },
+    "areas": {
+      "users": "Benutzer",
+      "devices": "Geräte",
+      "areas": "Räume",
+      "dashboards": "Dashboards",
+      "automation": "Automationen",
+      "notifications": "Mitteilungen",
+      "integrations": "Integrationen",
+      "extensions": "Erweiterungen",
+      "system": "System"
+    },
+    "areas_desc": {
+      "users": "Benutzer, Rollen, Freigaben, Einladungen, API-Tokens",
+      "devices": "Alle Geräte, verwalten, Gruppen, Zusammenführen, Hardware",
+      "areas": "Räume anlegen und ordnen",
+      "dashboards": "Dashboards anlegen und freigeben",
+      "automation": "Automationen und Helfer",
+      "notifications": "Kanäle und Regeln für Mitteilungen",
+      "integrations": "Seiten der Plugins",
+      "extensions": "Plugins, Widget-Pakete, Apps",
+      "system": "Einstellungen, Zustand, Sicherung, Protokoll, MQTT, HA-Import"
+    },
+    "not_found_title": "Seite nicht gefunden"
   },
   "nav": {
     "label": "Hauptnavigation",

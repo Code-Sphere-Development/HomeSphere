@@ -1,29 +1,29 @@
-import { ADMIN_GROUPS } from './admin/sections';
+import { ADMIN_AREAS } from './admin/sections';
 import { t } from './i18n';
 import { appIcons, namedIcon } from './icons';
 import { localized, type PluginUI } from './plugins';
 
 /**
- * The Verwaltung hub (admins only): the administration areas by group, the
- * device list, and the plugin pages ("Integrationen"). The main navigation
- * stays for dashboards; everything that sets the home up is found here.
+ * The Verwaltung as drill-down pages (no navigation of its own): /admin
+ * lists a few areas; an area with several pages opens its own list
+ * (/admin/<slug>), "Integrationen" lists the plugins and a plugin with
+ * several pages lists those. Every page below shows a back link to its
+ * parent list, found in this one tree (the same data the lists render
+ * from). The main navigation stays for dashboards. The settings use the
+ * same shapes (one list, its pages).
  */
 
-export interface HubItem {
+/** An entry of a list: a page (`children` absent) or a list of its own at `href`. */
+export interface HubNode {
+  id: string;
   href: string;
   label: string;
   description: string;
   icon: string;
-  /** Integrations: the plugin, when it has several pages (shown as a sub-heading). */
-  parent?: string;
+  children?: HubNode[];
 }
 
-export interface HubGroup {
-  id: string;
-  /** '' = no heading (a hub with a single group) */
-  label: string;
-  items: HubItem[];
-}
+export const ADMIN_ROOT = '/admin';
 
 /**
  * Plugin pages that only work as the target of a link (they need a query
@@ -33,51 +33,100 @@ export interface HubGroup {
  */
 const DETAIL_PAGES = new Set(['zigbee/device']);
 
-/** The plugin pages the user may open (GET /plugins lists only those), in API order. */
-export function integrationItems(plugins: PluginUI[], lang: string): HubItem[] {
-  return plugins.flatMap((p) => {
+/** The entries of "Integrationen": a plugin with one page opens it, one with several its own list. */
+function integrationNodes(plugins: PluginUI[], lang: string): HubNode[] {
+  const out: HubNode[] = [];
+  for (const p of plugins) {
     const name = localized(p.name, lang) || p.plugin_id;
-    const pages = p.pages.filter((pg) => !DETAIL_PAGES.has(`${p.plugin_id}/${pg.id}`));
-    return pages.map((pg) => {
-      const label = localized(pg.title, lang) || pg.id;
-      return {
+    const pages: HubNode[] = p.pages
+      .filter((pg) => !DETAIL_PAGES.has(`${p.plugin_id}/${pg.id}`))
+      .map((pg) => ({
+        id: `${p.plugin_id}/${pg.id}`,
         href: `/p/${encodeURIComponent(p.plugin_id)}/${encodeURIComponent(pg.id)}`,
-        label,
+        label: localized(pg.title, lang) || pg.id,
         description: t('hub.desc.plugin_page', { name }),
         // an icon the app does not bundle: the neutral plugin symbol, not a question mark
-        icon: namedIcon(pg.icon) ?? appIcons.plugin,
-        // a single page named like its plugin needs no heading
-        parent: pages.length === 1 && label === name ? undefined : name
-      };
-    });
-  });
+        icon: namedIcon(pg.icon) ?? appIcons.plugin
+      }));
+    if (pages.length === 0) continue;
+    if (pages.length === 1) out.push({ ...pages[0], id: p.plugin_id, label: name, description: pages[0].label === name ? t('hub.desc.plugin') : pages[0].label });
+    else
+      out.push({
+        id: p.plugin_id,
+        href: `${ADMIN_ROOT}/integrationen/${encodeURIComponent(p.plugin_id)}`,
+        label: name,
+        description: pages.map((x) => x.label).join(', '),
+        icon: pages[0].icon,
+        children: pages
+      });
+  }
+  return out;
 }
 
-export function buildAdminNav(plugins: PluginUI[], lang: string): HubGroup[] {
-  const groups: HubGroup[] = ADMIN_GROUPS.map((g) => ({
-    id: g.id,
-    label: t(g.label),
-    items: g.sections.map((s) => ({ href: s.href, label: t(s.label), description: t(s.description), icon: s.icon }))
-  }));
-  const integrations = integrationItems(plugins, lang);
-  if (integrations.length > 0) groups.push({ id: 'integrations', label: t('hub.groups.integrations'), items: integrations });
-  return groups;
+/** The tree of the Verwaltung for the plugins the user may use. */
+export function buildAdminTree(plugins: PluginUI[], lang: string): HubNode {
+  const children: HubNode[] = [];
+  for (const a of ADMIN_AREAS) {
+    const pages: HubNode[] =
+      a.id === 'integrations'
+        ? integrationNodes(plugins, lang)
+        : a.pages.map((pg) => ({ id: pg.href, href: pg.href, label: t(pg.label), description: t(pg.description), icon: pg.icon }));
+    if (pages.length === 0) continue; // Integrationen without plugin pages
+    const label = t(a.label);
+    const description = t(a.description);
+    if (a.slug && (pages.length > 1 || a.id === 'integrations')) {
+      children.push({ id: a.id, href: `${ADMIN_ROOT}/${a.slug}`, label, description, icon: a.icon, children: pages });
+    } else children.push({ ...pages[0], id: a.id, label, description, icon: a.icon });
+  }
+  return { id: 'admin', href: ADMIN_ROOT, label: t('nav.admin'), description: '', icon: appIcons.admin, children };
 }
 
-/** Whether a path belongs to the Verwaltung hub (for admins it shows the hub's section navigation). */
+/** Whether a path belongs to the Verwaltung (for admins: its back link). */
 export function isAdminPath(path: string): boolean {
-  return path === '/admin' || path.startsWith('/admin/') || path.startsWith('/p/') || path === '/devices';
+  return path === ADMIN_ROOT || path.startsWith(ADMIN_ROOT + '/') || path.startsWith('/p/') || path === '/devices';
+}
+
+/** The list at `path` (the root or a list below it), or null. */
+export function findList(root: HubNode, path: string): HubNode | null {
+  if (root.href === path) return root;
+  for (const c of root.children ?? []) {
+    if (!c.children) continue;
+    const found = findList(c, path);
+    if (found) return found;
+  }
+  return null;
 }
 
 /**
- * The entry of the current page (Verwaltung or Einstellungen), or null on
- * the hub page itself. A plugin page that is not listed (a detail page)
- * belongs to its plugin's first page.
+ * The list a page belongs to (the target of its back link): the list
+ * whose entry is the page (its route, or a page below it), a list's
+ * parent for a list; a plugin page that is not listed (a detail page)
+ * belongs to its plugin's list. null for the root and unknown paths.
  */
-export function currentHubItem(groups: HubGroup[], path: string): HubItem | null {
-  const items = groups.flatMap((g) => g.items);
-  const exact = items.find((i) => path === i.href || path.startsWith(i.href + '/'));
-  if (exact) return exact;
+export function parentOf(root: HubNode, path: string): HubNode | null {
+  const exact = (n: HubNode): HubNode | null => {
+    for (const c of n.children ?? []) {
+      if (c.href === path || (!c.children && path.startsWith(c.href + '/'))) return n;
+      if (c.children) {
+        const deeper = exact(c);
+        if (deeper) return deeper;
+      }
+    }
+    return null;
+  };
+  const found = exact(root);
+  if (found) return found;
   const plugin = /^\/p\/[^/]+\//.exec(path)?.[0];
-  return plugin ? (items.find((i) => i.href.startsWith(plugin)) ?? null) : null;
+  if (!plugin) return null;
+  const owner = (n: HubNode): HubNode | null => {
+    for (const c of n.children ?? []) {
+      if (!c.children && c.href.startsWith(plugin)) return n;
+      if (c.children) {
+        const deeper = owner(c);
+        if (deeper) return deeper;
+      }
+    }
+    return null;
+  };
+  return owner(root);
 }

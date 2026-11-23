@@ -20,9 +20,10 @@
   import Sidebar from '$lib/components/nav/Sidebar.svelte';
   import BottomBar from '$lib/components/nav/BottomBar.svelte';
   import Bell from '$lib/components/notify/Bell.svelte';
-  import SectionShell from '$lib/components/hub/SectionShell.svelte';
-  import { buildAdminNav, isAdminPath, type HubGroup } from '$lib/admin-nav';
-  import { settingsGroups } from '$lib/components/settings/sections';
+  import Icon from '$lib/components/Icon.svelte';
+  import { mdiChevronLeft } from '@mdi/js';
+  import { buildAdminTree, isAdminPath, parentOf, type HubNode } from '$lib/admin-nav';
+  import { settingsRoot } from '$lib/components/settings/sections';
 
   let { children }: { children: Snippet } = $props();
   let failed = $state(false);
@@ -124,18 +125,14 @@
     void $locale;
     return buildNav($app.navigation, !!$app.me?.is_admin, $app.apps);
   });
-  // The hubs made of pages get their section navigation: Verwaltung (admins:
-  // its pages, the device list, the plugin pages) and Einstellungen.
-  const frame = $derived.by((): { title: string; root: string; label: string; groups: HubGroup[] } | null => {
+  // Verwaltung and Einstellungen are drill-down pages: every page below their
+  // list gets a back link to its parent list (from the tree the lists render).
+  const back = $derived.by((): HubNode | null => {
     const path = page.url.pathname;
     if ($app.me?.client?.kiosk === true) return null;
-    if ($app.me?.is_admin && isAdminPath(path)) {
-      return { title: t('nav.admin'), root: '/admin', label: t('admin.nav_label'), groups: buildAdminNav($app.plugins, $locale) };
-    }
-    if (path === '/settings' || path.startsWith('/settings/')) {
-      void $locale;
-      return { title: t('nav.settings'), root: '/settings', label: t('hub.nav_label'), groups: settingsGroups() };
-    }
+    if ($app.me?.is_admin && isAdminPath(path)) return parentOf(buildAdminTree($app.plugins, $locale), path);
+    void $locale;
+    if (path.startsWith('/settings/')) return parentOf(settingsRoot(), path);
     return null;
   });
   // Kiosk (per client): no navigation, idle return, wake lock, night dimming.
@@ -187,18 +184,10 @@
     <main class="content">
       {#if !kiosk}<div class="shell-actions"><Bell /></div>{/if}
       {#key $locale}
-        {#if frame}
-          <SectionShell
-            title={frame.title}
-            rootHref={frame.root}
-            navLabel={frame.label}
-            groups={frame.groups}
-            path={page.url.pathname}
-            formFactor={$formFactor}>{@render children()}</SectionShell
-          >
-        {:else}
-          {@render children()}
+        {#if back}
+          <a class="back" href={back.href}><Icon path={mdiChevronLeft} size="1.25rem" />{back.label}</a>
         {/if}
+        {@render children()}
       {/key}
     </main>
     {#if $formFactor === 'phone' && !kiosk}
@@ -491,6 +480,18 @@
     min-width: 0;
     padding: max(var(--space-5), env(safe-area-inset-top)) var(--space-6) var(--space-6);
     box-sizing: border-box;
+  }
+  /* The back link of a drill-down page ("‹ Verwaltung"), above its title. */
+  .back {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 2.25rem;
+    margin: 0 0 var(--space-1) calc(-1 * var(--space-1));
+    padding-right: var(--space-2);
+    color: var(--color-accent);
+    font-weight: 600;
+    text-decoration: none;
   }
   .shell-actions {
     position: absolute;
