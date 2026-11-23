@@ -1,0 +1,11 @@
+# Marketplace widget of e2e/market.spec.ts (the test sets the version and
+# packs it with `smarthome market pack`).
+id: e2e-schalter
+version: 0.0.0
+title: {de: E2E Schalter, en: E2E switch}
+icon: "mdi:toggle-switch"
+element: x-e2e-schalter
+module: widget.js
+sizes: {min: {w: 2, h: 1}, max: {w: 4, h: 2}, default: {desktop: {w: 2, h: 1}}}
+binding: capability
+display_types: [light]

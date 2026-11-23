@@ -30,7 +30,11 @@ export default defineConfig({
     { name: 'automations', testMatch: 'automations.spec.ts', dependencies: ['acceptance'], use },
     // Teilprojekt 5 (Apps): needs the installation; the upstream is
     // cmd/fake-app on 127.0.0.1:18200 (started by run.sh).
-    { name: 'apps', testMatch: 'apps.spec.ts', dependencies: ['acceptance'], use }
+    { name: 'apps', testMatch: 'apps.spec.ts', dependencies: ['acceptance'], use },
+    // Teilprojekt 6 (Marktplatz): needs the simulator devices and, for the
+    // check that bundled plugin pages stay in-origin, the configured Zigbee
+    // plugin; the source is cmd/fake-market on 127.0.0.1:18300 (run.sh).
+    { name: 'market', testMatch: 'market.spec.ts', dependencies: ['zigbee'], use }
   ],
   fullyParallel: false,
   workers: 1,

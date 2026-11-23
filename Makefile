@@ -91,14 +91,16 @@ shellcheck:
 # Container image (deploy/Dockerfile) for the local architecture, loaded as
 # $(IMAGE). docker-multiarch builds both target platforms (to the build
 # cache; add --push once a registry exists).
+# VERSION is the platform version built in (internal/version).
 IMAGE ?= smarthome:dev
+VERSION ?= 0.6.0-dev
 PLATFORMS := linux/amd64,linux/arm64
 
 docker:
-	docker buildx build -f deploy/Dockerfile --load -t $(IMAGE) .
+	docker buildx build -f deploy/Dockerfile --build-arg VERSION=$(VERSION) --load -t $(IMAGE) .
 
 docker-multiarch:
-	docker buildx build -f deploy/Dockerfile --platform $(PLATFORMS) -t $(IMAGE) .
+	docker buildx build -f deploy/Dockerfile --build-arg VERSION=$(VERSION) --platform $(PLATFORMS) -t $(IMAGE) .
 
 # Acceptance tests (spec 7.11, 7.12) against the image: Playwright
 # (e2e-ui) and a fresh installation with install.sh (e2e-install: in

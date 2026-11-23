@@ -9,7 +9,11 @@
 # sysfs tree with USB IDs 10c4:ea60), mounted read-only into the core
 # container and found through SMARTHOME_HARDWARE_SERIAL_DIR/_SYSFS.
 # cmd/fake-app (an upstream web app on 127.0.0.1:18200 for apps.spec.ts) is
-# started in the Playwright container the same way.
+# started in the Playwright container the same way, and so is
+# cmd/fake-market (a marketplace source on 127.0.0.1:18300 serving
+# /tmp/market for market.spec.ts, which builds and signs the source there
+# with the smarthome binary built here and packs cmd/fake-market-plugin as
+# the plugin for MARKET_PLATFORM).
 # Playwright runs in its official image inside the container's network
 # namespace, so the tests reach the core at 127.0.0.1:8080 (setup is only
 # allowed via an IP address or localhost).
@@ -39,6 +43,9 @@ mkdir -p "$WORK/bin"
 GOARCH="$(docker version --format '{{.Server.Arch}}')"
 (cd "$REPO_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$WORK/bin/fake-z2m" ./cmd/fake-z2m)
 (cd "$REPO_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$WORK/bin/fake-app" ./cmd/fake-app)
+for cmd in fake-market fake-market-plugin smarthome; do
+    (cd "$REPO_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$WORK/bin/$cmd" "./cmd/$cmd")
+done
 
 # The fake stick: usb-Sonoff…-port0 -> ../../ttyUSB0 (readlink only), and
 # class/tty/ttyUSB0/device -> the USB device directory with the IDs.
@@ -74,8 +81,10 @@ docker run --rm --network "container:$NAME" \
     -v "$E2E_DIR:/e2e" -v smarthome-e2e-node-modules:/e2e/node_modules -w /e2e \
     -v "$WORK/bin:/fake:ro" -v "$REPO_DIR/cmd/plugin-zigbee/testdata:/fixtures:ro" \
     -e FAKE_Z2M_BIN=/fake/fake-z2m -e FAKE_Z2M_FIXTURES=/fixtures \
+    -e SMARTHOME_BIN=/fake/smarthome -e MARKET_PLUGIN_BIN=/fake/fake-market-plugin -e MARKET_DIR=/tmp/market \
+    -e MARKET_URL=http://127.0.0.1:18300 -e MARKET_PLATFORM="linux/$GOARCH" \
     -e PW_ARGS="${PW_ARGS:-}" -e CI=1 -e BASE_URL=http://127.0.0.1:8080 -e HOST_IDS="$(id -u):$(id -g)" \
     "$PLAYWRIGHT_IMAGE" \
-    sh -c '/fake/fake-app & npm ci --no-audit --no-fund --loglevel=error && npx playwright test $PW_ARGS; status=$?
+    sh -c '/fake/fake-app & mkdir -p /tmp/market && /fake/fake-market -dir /tmp/market -listen 127.0.0.1:18300 & npm ci --no-audit --no-fund --loglevel=error && npx playwright test $PW_ARGS; status=$?
         chown -R "$HOST_IDS" test-results 2>/dev/null || true # results belong to the caller, not root
         exit $status'
