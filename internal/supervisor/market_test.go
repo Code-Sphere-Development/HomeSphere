@@ -339,10 +339,108 @@ func TestInstallMarketAppLabels(t *testing.T) {
 	}
 	// A catalog app takes no version.
 	mustInstall(t, m, kuma)
-	if status, body := a.do(t, "POST", "/v1/apps/uptime-kuma/update", `{"version":"1.0.0"}`); status != http.StatusAccepted {
-		t.Fatalf("status %d body %s", status, body)
-	} else if j := a.waitJob(t, body); j.State != JobFailed {
-		t.Errorf("catalog update with version = %+v", j)
+	if status, body := a.do(t, "POST", "/v1/apps/uptime-kuma/update", `{"version":"1.0.0"}`); status != http.StatusBadRequest {
+		t.Errorf("catalog update with version: status %d body %s", status, body)
+	}
+}
+
+func TestMarketUpdateNeedsVersion(t *testing.T) {
+	p := newTestPublisher(t)
+	m, f := newTestManager(t)
+	m.SetMarket(newTestMarket(t, t.TempDir(), p))
+	data, sig := demoIndex(t, p, 1)
+	if err := m.Market().Import(p.pk.ID(), data, sig); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.InstallFrom(context.Background(), "demo", p.pk.ID(), "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.Mutating())
+	a := newTestAPI(t, m, NewJobs())
+	// Without a version the update would bypass the core's market_installed;
+	// a version the index lacks fails before a job starts.
+	for body, want := range map[string]int{"": http.StatusBadRequest, `{}`: http.StatusBadRequest,
+		`{"version":"7.0.0"}`: http.StatusNotFound} {
+		if status, resp := a.do(t, "POST", "/v1/apps/demo/update", body); status != want {
+			t.Errorf("%q: status %d body %s", body, status, resp)
+		}
+	}
+	if _, err := m.Update(context.Background(), "demo"); !errors.Is(err, ErrInvalidRequest) {
+		t.Errorf("Update without version: %v", err)
+	}
+	if n := len(f.Mutating()); n != before {
+		t.Errorf("docker changed: %+v", f.Mutating()[before:])
+	}
+	if c := f.Container("smarthome-app-demo"); c.Labels[LabelMarketVersion] != "1.0.0" {
+		t.Errorf("container = %+v", c)
+	}
+}
+
+func TestMarketAppNameCollision(t *testing.T) {
+	p := newTestPublisher(t)
+	m, f := newTestManager(t)
+	m.SetMarket(newTestMarket(t, t.TempDir(), p))
+	mustInstall(t, m, "node-red") // volume smarthome-app-node-red-data
+	f.mu.Lock()
+	f.volumes["smarthome-app-node-red-data"]["probe"] = "kept"
+	f.mu.Unlock()
+	nodeEntry := appEntry("node", "acme/node@"+testDigest)
+	nodeEntry["volumes"] = []map[string]string{{"name": "red-data", "path": "/data"}}
+	data, sig := p.signedIndex(t, 1, map[string][]appRelease{
+		"node":     {{"1.0.0", nodeEntry}},
+		"demo-old": {{"1.0.0", appEntry("demo-old", "acme/demo@"+testDigest)}},
+		"demo":     {{"1.0.0", appEntry("demo", "acme/demo@"+testDigest)}},
+	})
+	if err := m.Market().Import(p.pk.ID(), data, sig); err != nil {
+		t.Fatal(err)
+	}
+	a := newTestAPI(t, m, NewJobs())
+	for _, id := range []string{"node", "demo-old", "demo"} {
+		status, body := a.do(t, "POST", "/v1/apps", `{"catalog_id":"`+id+`","source":"`+p.pk.ID()+`","version":"1.0.0"}`)
+		if status != http.StatusConflict || !strings.Contains(body, `"name_taken"`) {
+			t.Errorf("%s: status %d body %s", id, status, body)
+		}
+	}
+	if f.Container("smarthome-app-node") != nil {
+		t.Error("node was installed")
+	}
+	// A same-named volume of another app is neither mounted nor deleted,
+	// even when the static check cannot see its owner.
+	f.mu.Lock()
+	f.volumes["smarthome-app-solo-data"] = map[string]string{LabelManaged: "true", LabelCatalogID: "someone-else"}
+	f.mu.Unlock()
+	solo := appEntry("solo", "acme/solo@"+testDigest)
+	d2, s2 := p.signedIndex(t, 2, map[string][]appRelease{"solo": {{"1.0.0", solo}}})
+	if err := m.Market().Import(p.pk.ID(), d2, s2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.InstallFrom(context.Background(), "solo", p.pk.ID(), "1.0.0"); !errors.Is(err, ErrNameTaken) {
+		t.Errorf("solo: %v", err)
+	}
+	if f.Container("smarthome-app-solo") != nil {
+		t.Error("solo was created")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.volumes["smarthome-app-node-red-data"]["probe"] != "kept" || f.volumes["smarthome-app-solo-data"][LabelCatalogID] != "someone-else" {
+		t.Errorf("volumes changed: %v", f.volumes)
+	}
+}
+
+func TestRemoveDeletesOnlyOwnVolumes(t *testing.T) {
+	m, f := newTestManager(t)
+	mustInstall(t, m, "node-red")
+	// The catalog's volume name now holds another app's volume.
+	f.mu.Lock()
+	f.volumes["smarthome-app-node-red-data"] = map[string]string{LabelManaged: "true", LabelCatalogID: "node"}
+	f.mu.Unlock()
+	if _, err := m.Remove(context.Background(), "node-red", true); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.volumes["smarthome-app-node-red-data"]; !ok {
+		t.Error("another app's volume was deleted")
 	}
 }
 
