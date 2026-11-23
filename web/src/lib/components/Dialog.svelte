@@ -7,6 +7,7 @@
    * A modal dialog: Escape cancels, focus moves into it and back afterwards.
    * wide: room for full controls (details overlay); closable: a close button
    * in the header. A dialog opened inside another one handles its keys alone.
+   * The content always sits in a padded body whose fields fill its width.
    * footer: buttons in a bar that stays visible while the body scrolls; such
    * a dialog fills a phone screen as a sheet. backdropCancel: a click beside
    * the dialog cancels, too.
@@ -90,12 +91,8 @@
         </button>
       {/if}
     </div>
-    {#if footer}
-      <div class="body">{@render children()}</div>
-      <div class="foot">{@render footer()}</div>
-    {:else}
-      {@render children()}
-    {/if}
+    <div class="body">{@render children()}</div>
+    {#if footer}<div class="foot">{@render footer()}</div>{/if}
   </div>
 </div>
 
@@ -111,7 +108,7 @@
     background: rgb(0 0 0 / 0.45);
   }
   .dialog {
-    width: min(24rem, 100%);
+    width: min(32rem, 100%);
     background: var(--color-surface-raised);
     color: var(--color-text);
     border-radius: var(--radius-l);
@@ -167,6 +164,17 @@
   }
   .dialog.wide {
     width: min(36rem, 100%);
+  }
+  /* Form fields fill the body and may shrink: a long option text never makes
+     the content wider than the dialog (no sideways scrolling). Controls
+     outside a .field or fieldset (details overlay) keep their own sizing. */
+  .body :global(:is(.field, fieldset) :is(input:not([type='checkbox'], [type='radio'], [type='color']), select, textarea)) {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+  .body :global(:is(fieldset, .field, form > *)) {
+    min-width: 0;
   }
   .head {
     display: flex;

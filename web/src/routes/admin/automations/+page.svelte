@@ -110,7 +110,7 @@
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
 
-<div class="row bar">
+<div class="row bar filters">
   <a class="btn" href="/admin/automations/new?kind=event">+ {t('automations.new_event')}</a>
   <a class="btn secondary" href="/admin/automations/new?kind=state">+ {t('automations.new_state')}</a>
   <a class="btn secondary" href="/admin/ha-import">{t('automations.import_from_ha')}</a>
@@ -175,7 +175,7 @@
 
 <style>
   .bar {
-    margin: var(--space-3) 0;
+    margin-block-start: var(--space-3);
   }
   .grow {
     flex: 1 1 auto;
