@@ -283,9 +283,8 @@ func TestInstallRefusedWhileRunning(t *testing.T) {
 
 // TestInstallRejectsTamperedStaging: whatever the core puts into (or
 // swaps into) its staging directory, install refuses it and leaves the
-// installed version alone. Each case runs with the early tree check and
-// without it, as if the core had swapped the entry after that check: the
-// copy must refuse on its own.
+// installed version alone. Nothing checks the staging tree before the
+// copy, so the copy must refuse on its own.
 func TestInstallRejectsTamperedStaging(t *testing.T) {
 	e := newRootEnv(t)
 	base := filepath.Dir(e.data)
@@ -307,19 +306,19 @@ func TestInstallRejectsTamperedStaging(t *testing.T) {
 				t.Fatal(err)
 			}
 			chownCore(t, p)
-		}, ""},
+		}, "not a regular file or directory"},
 		{"symlink to a directory", func(t *testing.T, dir string) {
 			p := filepath.Join(dir, "etc")
 			if err := os.Symlink("/etc", p); err != nil {
 				t.Fatal(err)
 			}
 			chownCore(t, p)
-		}, ""},
+		}, "not a regular file or directory"},
 		{"hardlink to a root file", func(t *testing.T, dir string) {
 			if err := os.Link(secret, filepath.Join(dir, "ui", "secret")); err != nil {
 				t.Fatal(err)
 			}
-		}, ""},
+		}, "hardlink"},
 		{"hardlink inside staging", func(t *testing.T, dir string) {
 			if err := os.Link(filepath.Join(dir, "version.txt"), filepath.Join(dir, "ui", "again")); err != nil {
 				t.Fatal(err)
@@ -331,7 +330,7 @@ func TestInstallRejectsTamperedStaging(t *testing.T) {
 				t.Fatal(err)
 			}
 			chownCore(t, p)
-		}, ""},
+		}, "not a regular file or directory"},
 		{"file not owned by the core", func(t *testing.T, dir string) {
 			if err := os.WriteFile(filepath.Join(dir, "rootfile"), []byte("x"), 0o644); err != nil {
 				t.Fatal(err)
@@ -346,7 +345,7 @@ func TestInstallRejectsTamperedStaging(t *testing.T) {
 				t.Fatal(err)
 			}
 			chownCore(t, dir)
-		}, ""},
+		}, "open staging directory"},
 		{"too many entries", func(t *testing.T, dir string) {
 			for i := range pluginpkg.PluginLimits.MaxEntries {
 				p := filepath.Join(dir, "ui", fmt.Sprintf("f%d", i))
@@ -369,29 +368,16 @@ func TestInstallRejectsTamperedStaging(t *testing.T) {
 			}
 		}, "builtin"},
 	}
-	for _, precheck := range []bool{true, false} {
-		name := "with tree check"
-		if !precheck {
-			name = "copy only"
-		}
-		t.Run(name, func(t *testing.T) {
-			if !precheck {
-				checkStaging = func(string, pluginpkg.Limits) error { return nil }
-				t.Cleanup(func() { checkStaging = pluginpkg.CheckTree })
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e.stage(t, "demo", plugin("demo", "bad"))
+			tc.tamper(t, e.staging("demo"))
+			e.refused(t, OpInstall, "demo", tc.want)
+			if v := readVersion(t, e.market("demo")); v != "good" {
+				t.Fatalf("installed version changed to %q", v)
 			}
-			for _, tc := range cases {
-				t.Run(tc.name, func(t *testing.T) {
-					e.stage(t, "demo", plugin("demo", "bad"))
-					// stage leaves the files writable for the test (root).
-					tc.tamper(t, e.staging("demo"))
-					e.refused(t, OpInstall, "demo", tc.want)
-					if v := readVersion(t, e.market("demo")); v != "good" {
-						t.Fatalf("installed version changed to %q", v)
-					}
-					assertMissing(t, e.market("demo"+suffixNew), e.market("demo"+suffixPrev))
-					_ = os.RemoveAll(filepath.Join(filepath.Dir(e.staging("demo")), "elsewhere"))
-				})
-			}
+			assertMissing(t, e.market("demo"+suffixNew), e.market("demo"+suffixPrev))
+			_ = os.RemoveAll(filepath.Join(filepath.Dir(e.staging("demo")), "elsewhere"))
 		})
 	}
 	if raw, err := os.ReadFile(secret); err != nil || string(raw) != "root only" {
@@ -506,4 +492,65 @@ func TestCopyRefusesSwappedEntries(t *testing.T) {
 			t.Errorf("%s: created in the copy", tc.name)
 		}
 	}
+}
+
+// TestInstallDoesNotWalkSymlinkedStaging: the core can replace a component
+// of the staging path with a symlink to a directory only root may read.
+// Install must not look inside it, nor tell the core what is there.
+func TestInstallDoesNotWalkSymlinkedStaging(t *testing.T) {
+	e := newRootEnv(t)
+	hidden := filepath.Join(filepath.Dir(e.data), "rootonly")
+	mkdir(t, filepath.Join(hidden, "demo"))
+	const name = "distinctive-root-only-name"
+	if err := unix.Mkfifo(filepath.Join(hidden, "demo", name), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Dir(e.staging("demo"))
+	mkdir(t, filepath.Dir(staging))
+	chownCore(t, filepath.Dir(staging))
+	if err := os.Symlink(hidden, staging); err != nil {
+		t.Fatal(err)
+	}
+	chownCore(t, staging)
+	ev := e.op(t, OpInstall, "demo")
+	if ev.Event != EventError || strings.Contains(ev.Message, name) || strings.Contains(ev.Message, hidden) {
+		t.Fatalf("answer %+v", ev)
+	}
+	assertMissing(t, e.market("demo"), e.market("demo"+suffixNew))
+}
+
+// TestRemoveIsBounded: a directory that keeps filling up while it is
+// removed (a leftover plugin process) ends removal with an error instead
+// of blocking the request loop.
+func TestRemoveIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	mkdir(t, filepath.Join(dir, "data", "sub"))
+	parent, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(parent)
+	n := 0
+	removeBatchHook = func(fd int) {
+		n++
+		f, err := unix.Openat(fd, fmt.Sprintf("refill%d", n), unix.O_CREAT|unix.O_WRONLY|unix.O_CLOEXEC, 0o600)
+		if err == nil {
+			unix.Close(f)
+		}
+	}
+	t.Cleanup(func() { removeBatchHook = nil })
+	err = removeAllAt(parent, "data")
+	if err == nil || !strings.Contains(err.Error(), "keeps filling up") {
+		t.Fatalf("removeAllAt = %v, want keeps filling up", err)
+	}
+	if n != maxRemovePasses {
+		t.Fatalf("%d passes, want %d", n, maxRemovePasses)
+	}
+
+	// Without refills the same tree goes.
+	removeBatchHook = nil
+	if err := removeAllAt(parent, "data"); err != nil {
+		t.Fatal(err)
+	}
+	assertMissing(t, filepath.Join(dir, "data"))
 }

@@ -28,10 +28,6 @@ const (
 // the descriptors the copy holds open.
 const maxRelPath = 4096
 
-// checkStaging is the early check of the staging tree; tests turn it off
-// to show that the copy alone refuses what it must.
-var checkStaging = pluginpkg.CheckTree
-
 // openMarketPlugins opens <data>/market/plugins, creating it and
 // <data>/market if missing (root, 0755). Neither may be a symlink.
 func (p *platform) openMarketPlugins() (int, error) {
@@ -48,21 +44,18 @@ func (p *platform) openMarketPlugins() (int, error) {
 // the current version as <id>.prev.
 //
 // The staging directory belongs to the core, which can change it while it
-// is read (swap a file for a symlink, a hard link or a FIFO). The check of
-// the staging tree is therefore only a first, early answer; the copy
-// itself opens every entry relative to its parent's descriptor without
-// following symlinks, checks the opened descriptor and counts the limits
-// on what it actually copied. The root-owned copy is checked again before
-// anything uses it: its manifest is parsed there, not in staging.
+// is read (swap a file for a symlink, a hard link or a FIFO, or a path
+// component for a symlink to a directory only root may read). So nothing
+// walks it by path: the copy opens every entry relative to its parent's
+// descriptor without following symlinks, checks the opened descriptor and
+// counts the limits on what it actually copied. The root-owned copy is
+// checked again (pluginpkg.CheckTree) before anything uses it: its
+// manifest is parsed there, not in staging.
 func (p *platform) install(cfg Config, id string) error {
 	if cfg.LoadManifest == nil {
 		return errors.New("launcher: install: no manifest loader configured")
 	}
 	layout := paths.New(cfg.DataDir)
-	staging := filepath.Join(layout.MarketStagingDir(), id)
-	if err := checkStaging(staging, pluginpkg.PluginLimits); err != nil {
-		return fmt.Errorf("launcher: staging directory of %s: %w", id, err)
-	}
 	src, err := p.openStaging(layout, id)
 	if err != nil {
 		return err
@@ -440,11 +433,35 @@ func readNames(fd int, buf []byte) ([]string, error) {
 	}
 }
 
+// Bounds of removeAllAt: a leftover process of a plugin (one that left
+// the plugin's process group) can keep filling its data directory, and
+// the request loop must not wait for it forever.
+const (
+	maxRemovePasses  = 4       // full reads of one directory
+	maxRemoveEntries = 1 << 20 // entries removed by one removeAllAt
+)
+
+// removeBatchHook, if set, runs after each removal pass over a directory
+// (tests refill the directory with it).
+var removeBatchHook func(dir int)
+
 // removeAllAt removes parent/name and, if it is a directory, everything
 // in it. Nothing is followed through a symlink: a symlink is removed
 // itself, and directories are opened relative to their parent with
-// O_NOFOLLOW. A missing entry is no error.
+// O_NOFOLLOW. A missing entry is no error. A directory that is still not
+// empty after maxRemovePasses reads, or more than maxRemoveEntries
+// entries, is an error.
 func removeAllAt(parent int, name string) error {
+	r := remover{left: maxRemoveEntries}
+	return r.all(parent, name)
+}
+
+type remover struct{ left int }
+
+func (r *remover) all(parent int, name string) error {
+	if r.left--; r.left < 0 {
+		return fmt.Errorf("more than %d entries to remove", maxRemoveEntries)
+	}
 	var st unix.Stat_t
 	if err := unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return ignoreNotExist(err)
@@ -460,7 +477,7 @@ func removeAllAt(parent int, name string) error {
 	if err != nil {
 		return ignoreNotExist(err)
 	}
-	err = removeChildren(fd)
+	err = r.children(fd)
 	unix.Close(fd)
 	if err != nil {
 		return err
@@ -468,28 +485,41 @@ func removeAllAt(parent int, name string) error {
 	return ignoreNotExist(unix.Unlinkat(parent, name, unix.AT_REMOVEDIR))
 }
 
-// removeChildren empties directory fd. It reads from the start again
-// after each batch, so entries are not skipped while the directory
-// shrinks.
-func removeChildren(fd int) error {
+// children empties directory fd. Each pass reads the names present from
+// the start, then removes them; entries created meanwhile are left to the
+// next pass. A pass that finds nothing ends it, at most maxRemovePasses.
+func (r *remover) children(fd int) error {
 	buf := make([]byte, 8192)
-	for {
+	for range maxRemovePasses {
 		if _, err := unix.Seek(fd, 0, io.SeekStart); err != nil {
 			return err
 		}
-		names, err := readNames(fd, buf)
-		if err != nil {
-			return err
+		var pass []string
+		for {
+			names, err := readNames(fd, buf)
+			if err != nil {
+				return err
+			}
+			if names == nil {
+				break
+			}
+			if pass = append(pass, names...); len(pass) > r.left {
+				return fmt.Errorf("more than %d entries to remove", maxRemoveEntries)
+			}
 		}
-		if names == nil {
+		if len(pass) == 0 {
 			return nil
 		}
-		for _, name := range names {
-			if err := removeAllAt(fd, name); err != nil {
+		for _, name := range pass {
+			if err := r.all(fd, name); err != nil {
 				return err
 			}
 		}
+		if removeBatchHook != nil {
+			removeBatchHook(fd)
+		}
 	}
+	return errors.New("directory keeps filling up while it is removed")
 }
 
 func isDirAt(parent int, name string) bool {
