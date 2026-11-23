@@ -156,3 +156,35 @@ test('runtime takes only the parent window init with a port', () => {
   expect(remove).not.toHaveBeenCalled();
   remove.mockRestore();
 });
+
+/** A widget whose config setter throws once told to. */
+class BrokenProbe extends HTMLElement {
+  static breakNext = false;
+  set config(_v: unknown) {
+    if (BrokenProbe.breakNext) throw new Error('config rejected');
+  }
+}
+customElements.define('x-broken-probe', BrokenProbe);
+
+test('runtime reports a widget that throws on a later props push', async () => {
+  const { push, requests } = start(init({ element: 'x-broken-probe' }));
+  push('props', props());
+  await vi.waitFor(() => expect(requests.map((r) => r.op)).toContain('ready'));
+  BrokenProbe.breakNext = true;
+  push('props', props({ config: { a: 2 } }));
+  await vi.waitFor(() => expect(requests.find((r) => r.op === 'error')?.args).toEqual({ message: 'config rejected' }));
+  BrokenProbe.breakNext = false;
+});
+
+test('runtime reports uncaught errors of the frame once', async () => {
+  const { push, requests } = start(init());
+  push('props', props());
+  await vi.waitFor(() => expect(requests.map((r) => r.op)).toContain('ready'));
+  window.dispatchEvent(new ErrorEvent('error', { message: 'boom' }));
+  const rejection = new Event('unhandledrejection') as Event & { reason?: unknown };
+  rejection.reason = new Error('later');
+  window.dispatchEvent(rejection);
+  await vi.waitFor(() => expect(requests.filter((r) => r.op === 'error')).toHaveLength(1));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(requests.filter((r) => r.op === 'error')).toEqual([expect.objectContaining({ args: { message: 'boom' } })]);
+});

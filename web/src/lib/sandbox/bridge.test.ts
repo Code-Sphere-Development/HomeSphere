@@ -153,3 +153,15 @@ test('navigate stays below the own plugin', () => {
   expect(navigateTarget('/p/x/settings?tab=2#a', 'x', origin)).toBe('/p/x/settings?tab=2#a');
   expect(navigateTarget('/p/x/sub/../other', 'x', origin)).toBe('/p/x/other');
 });
+
+test('parseRequest accepts own argument names only, no inherited ones', () => {
+  for (const name of ['toString', 'constructor', 'hasOwnProperty', '__proto__']) {
+    // JSON.parse makes "__proto__" an own key, as a structured clone would.
+    const args = JSON.parse(`{"capId":"a","${name}":1}`);
+    expect(parseRequest({ id: 1, op: 'state', args }), name).toEqual({ id: 1, error: 'invalid_args' });
+  }
+  expect(parseRequest({ id: 1, op: 'ready', args: JSON.parse('{"toString":"x"}') })).toEqual({ id: 1, error: 'invalid_args' });
+  // A required field only inherited from the prototype is missing.
+  const inherited = Object.create({ capId: 'a' });
+  expect(parseRequest({ id: 1, op: 'state', args: inherited })).toEqual({ id: 1, error: 'invalid_args' });
+});
