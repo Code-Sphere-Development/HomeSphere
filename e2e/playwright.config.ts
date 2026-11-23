@@ -34,7 +34,10 @@ export default defineConfig({
     // Teilprojekt 6 (Marktplatz): needs the simulator devices and, for the
     // check that bundled plugin pages stay in-origin, the configured Zigbee
     // plugin; the source is cmd/fake-market on 127.0.0.1:18300 (run.sh).
-    { name: 'market', testMatch: 'market.spec.ts', dependencies: ['zigbee'], use }
+    { name: 'market', testMatch: 'market.spec.ts', dependencies: ['zigbee'], use },
+    // Teilprojekt 7a (Aufgaben): needs the installation only; the standard
+    // dashboard "Aufgaben" comes with every new installation.
+    { name: 'tasks', testMatch: 'tasks.spec.ts', dependencies: ['acceptance'], use }
   ],
   fullyParallel: false,
   workers: 1,
