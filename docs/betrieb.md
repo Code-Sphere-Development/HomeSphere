@@ -220,6 +220,12 @@ Plugins → Plugin wählen, konfigurieren, aktivieren. Alle Verwaltungsseiten br
 Die Einrichtungsschritte in diesem Abschnitt gelten für die Web-Oberfläche; die Seite **Verwaltung → Hardware** zeigt
 vorab, was der Rechner bietet (siehe [Hardware-Seite](#hardware-seite)).
 
+**Gerät hinzufügen:** Zentraler Einstieg ist der Knopf „Gerät hinzufügen“ unter Verwaltung → Geräte & Dienste →
+Integrationen. Der Dialog listet jede Integration, die Geräte hinzufügen kann (Funk & Netzwerk zuerst), mit ihrem Zustand
+und führt auf deren Kopplungsseite; nicht aktive Integrationen führen zur Plugin-Liste. Ein Plugin meldet sich dafür im
+Manifest mit `ui.add_device` an (`page` – eine seiner Seiten –, `title` und `description` auf Deutsch und Englisch,
+`icon`, optional `only_enabled: true`, um den Eintrag bei deaktiviertem Plugin auszublenden).
+
 
 ### MQTT-Broker
 

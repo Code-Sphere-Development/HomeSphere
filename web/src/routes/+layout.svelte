@@ -148,7 +148,7 @@
   const back = $derived.by((): HubNode | null => {
     const path = page.url.pathname;
     if ($app.me?.client?.kiosk === true) return null;
-    if ($app.me?.is_admin && isAdminPath(path)) return parentOf(buildAdminTree($app.plugins, $locale), path);
+    if ($app.me?.is_admin && isAdminPath(path)) return parentOf(buildAdminTree($app.plugins, $locale), path, page.url.searchParams.get('from'));
     void $locale;
     if (path.startsWith('/settings/')) return parentOf(settingsRoot(), path);
     return null;

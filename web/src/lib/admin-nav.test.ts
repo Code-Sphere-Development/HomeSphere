@@ -127,6 +127,19 @@ test('back link target: the list a page or list belongs to, from the same tree',
   expect(isAdminPath('/settings')).toBe(false);
 });
 
+test('a page opened from "Gerät hinzufügen" (?from=add) leads back to the Integrationen tab', () => {
+  const root = buildAdminTree([zigbee, hue, sim, matter], 'de');
+  const tab = parentOf(root, '/p/zigbee/pair', 'add')!;
+  expect([tab.href, tab.label]).toEqual(['/admin/geraete-dienste/integrationen', 'Integrationen']);
+  expect(parentOf(root, '/p/matter/matter', 'add')!.href).toBe('/admin/geraete-dienste/integrationen');
+  expect(parentOf(root, '/admin/ha-import', 'add')!.href).toBe('/admin/geraete-dienste/integrationen');
+  // Without it (or with another origin) the tree decides; the tab itself still leads to the Verwaltung.
+  expect(parentOf(root, '/p/zigbee/pair', null)!.href).toBe('/admin/netzwerk/zigbee');
+  expect(parentOf(root, '/p/zigbee/pair', 'other')!.href).toBe('/admin/netzwerk/zigbee');
+  expect(parentOf(root, '/admin/ha-import')!.href).toBe('/admin/system');
+  expect(parentOf(root, '/admin/geraete-dienste/integrationen', 'add')!.href).toBe('/admin');
+});
+
 test('every area has its own tile colour; its pages and plugins inherit it', () => {
   locale.set('de');
   const root = buildAdminTree([zigbee, hue], 'de');
