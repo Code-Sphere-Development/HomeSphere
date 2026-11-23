@@ -17,17 +17,17 @@ const sim: PluginUI = { plugin_id: 'simulator', name: { de: 'Simulator' }, pages
 
 locale.set('de');
 
-test('nine areas in a fixed order; areas with one page open it, the others their list', () => {
+test('nine areas in a fixed order (by use); areas with one page open it, the others their list', () => {
   const root = buildAdminTree([zigbee, hue, sim], 'de');
   expect(root.children!.map((c) => [c.label, c.href])).toEqual([
-    ['Benutzer', '/admin/benutzer'],
     ['Geräte', '/admin/geraete'],
     ['Räume', '/admin/areas'],
     ['Dashboards', '/admin/dashboards'],
     ['Automationen', '/admin/automationen'],
-    ['Mitteilungen', '/admin/notifications'],
     ['Integrationen', '/admin/integrationen'],
     ['Erweiterungen', '/admin/erweiterungen'],
+    ['Mitteilungen', '/admin/notifications'],
+    ['Benutzer', '/admin/benutzer'],
     ['System', '/admin/system']
   ]);
   expect(findList(root, '/admin/geraete')!.children!.map((c) => c.href)).toEqual([

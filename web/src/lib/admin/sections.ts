@@ -67,22 +67,8 @@ export const EXTENSION_PAGES: AdminPage[] = [
   page('apps', 'admin.apps.title', 'apps', mdiApps)
 ];
 
-/** The areas of the Verwaltung, in a fixed order; their pages in a fixed order, too. */
+/** The areas of the Verwaltung, in a fixed order (by how often an admin uses them); their pages in a fixed order, too. */
 export const ADMIN_AREAS: AdminArea[] = [
-  {
-    id: 'users',
-    slug: 'benutzer',
-    label: 'hub.areas.users',
-    description: 'hub.areas_desc.users',
-    icon: mdiAccountMultiple,
-    pages: [
-      page('users', 'admin.users.title', 'users', mdiAccountMultiple),
-      page('roles', 'admin.roles.title', 'roles', mdiBadgeAccountHorizontal),
-      page('grants', 'admin.grants.title', 'grants', mdiShieldKeyOutline),
-      page('invites', 'admin.invites.title', 'invites', mdiEmailPlusOutline),
-      page('tokens', 'admin.tokens.title', 'tokens', mdiKeyVariant)
-    ]
-  },
   {
     id: 'devices',
     slug: 'geraete',
@@ -114,6 +100,8 @@ export const ADMIN_AREAS: AdminArea[] = [
     icon: mdiRobot,
     pages: [page('automations', 'admin.automations.title', 'automations', mdiRobot), page('helpers', 'admin.helpers.title', 'helpers', mdiTuneVariant)]
   },
+  { id: 'integrations', slug: 'integrationen', label: 'hub.areas.integrations', description: 'hub.areas_desc.integrations', icon: mdiPuzzleOutline, pages: [] },
+  { id: 'extensions', slug: 'erweiterungen', label: 'hub.areas.extensions', description: 'hub.areas_desc.extensions', icon: mdiWidgetsOutline, pages: EXTENSION_PAGES },
   {
     id: 'notifications',
     slug: '',
@@ -122,8 +110,20 @@ export const ADMIN_AREAS: AdminArea[] = [
     icon: mdiBellOutline,
     pages: [page('notifications', 'admin.notifications.title', 'notifications', mdiBellOutline)]
   },
-  { id: 'integrations', slug: 'integrationen', label: 'hub.areas.integrations', description: 'hub.areas_desc.integrations', icon: mdiPuzzleOutline, pages: [] },
-  { id: 'extensions', slug: 'erweiterungen', label: 'hub.areas.extensions', description: 'hub.areas_desc.extensions', icon: mdiWidgetsOutline, pages: EXTENSION_PAGES },
+  {
+    id: 'users',
+    slug: 'benutzer',
+    label: 'hub.areas.users',
+    description: 'hub.areas_desc.users',
+    icon: mdiAccountMultiple,
+    pages: [
+      page('users', 'admin.users.title', 'users', mdiAccountMultiple),
+      page('roles', 'admin.roles.title', 'roles', mdiBadgeAccountHorizontal),
+      page('grants', 'admin.grants.title', 'grants', mdiShieldKeyOutline),
+      page('invites', 'admin.invites.title', 'invites', mdiEmailPlusOutline),
+      page('tokens', 'admin.tokens.title', 'tokens', mdiKeyVariant)
+    ]
+  },
   {
     id: 'system',
     slug: 'system',
