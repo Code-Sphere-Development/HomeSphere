@@ -7,7 +7,7 @@
   import { label } from '$lib/admin/format';
   import type { FilterChip } from '$lib/admin/table';
   import { listAreasWithFloors, listDevices, listSuggestions, type AdminArea, type AdminDevice, type Suggestion } from '$lib/admin/types';
-  import { areaWithFloor, type Floor } from '$lib/floors';
+  import { areaRanker, areaWithFloor, type Floor } from '$lib/floors';
   import { iconPath } from '$lib/icons';
   import { localized, type LocalizedText } from '$lib/plugins';
   import { locale, t } from '$lib/i18n';
@@ -69,6 +69,8 @@
   const typesOf = (d: AdminDevice) => [...new Set(d.capabilities.map((c) => c.display_type))];
   const typeLabel = (dt: string) => label('display_types', dt);
   const roomOf = (d: AdminDevice) => areaWithFloor(areas.find((a) => a.id === d.area_id), floors);
+  // Rooms in the core's order (floor level, then name); devices without one last.
+  const rankArea = $derived(areaRanker(areas, floors));
   const problem = (d: AdminDevice) => d.availability !== 'available';
 
   const AVAIL_ICON: Record<string, string> = {
@@ -125,7 +127,7 @@
       // Problems first when sorting up: unavailable, partial, unknown, available.
       sortValue: (d: AdminDevice) => ['unavailable', 'partial', 'unknown', 'available'].indexOf(d.availability)
     },
-    { key: 'area', label: t('admin.devices.area'), sortable: true, value: (d: AdminDevice) => roomOf(d) || t('devices.no_area'), sortValue: (d: AdminDevice) => [d.area_id ? 0 : 1, roomOf(d)] }
+    { key: 'area', label: t('admin.devices.area'), sortable: true, value: (d: AdminDevice) => roomOf(d) || t('devices.no_area'), sortValue: (d: AdminDevice) => Math.min(rankArea(d.area_id), Number.MAX_SAFE_INTEGER) }
   ];
 
   const href = (d: AdminDevice) => `/admin/devices/${encodeURIComponent(d.id)}`;

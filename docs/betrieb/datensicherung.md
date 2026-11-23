@@ -82,8 +82,8 @@ Ohne passenden Schlüssel startet der Kern trotzdem und meldet das Problem `secr
 
 ## Export/Import der Konfiguration
 
-- Export als YAML, eine Datei je Bereich: `settings.yaml`, `roles.yaml`, `floors.yaml`, `areas.yaml`, `devices.yaml`, `groups.yaml`,
-  `users.yaml`, `grants.yaml`, `dashboards.yaml`, `plugins.yaml`. Sortiert nach ID, damit Git-Diffs klein bleiben.
+- Export als YAML, eine Datei je Bereich: `settings.yaml`, `roles.yaml`, `floors.yaml`, `deleted_floors.yaml`, `areas.yaml`,
+  `devices.yaml`, `groups.yaml`, `users.yaml`, `grants.yaml`, `dashboards.yaml`, `plugins.yaml`. Sortiert nach ID, damit Git-Diffs klein bleiben.
   Ohne Geheimnisse (keine Passwort-/PIN-/TOTP-Daten, keine Token-, Einladungs- oder Vertrauens-Hashes; geheime Plugin-Felder
   als `null`), ohne Historie und Audit-Log.
 - `GET /api/v1/admin/export` liefert ein ZIP; `smarthome export [--data-dir DIR] [--plugin-dir DIR]… VERZEICHNIS` schreibt

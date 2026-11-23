@@ -275,7 +275,9 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
     client.send('ready');
   }
 
-  function mountPage() {
+  // A page's script may use window.smarthome while its module is evaluated
+  // (top-level code), so the bridge is in place before the import.
+  function definePageBridge() {
     const bridge = Object.freeze({
       // Same signature as outside the frame; the platform uses its own plugin ID.
       pluginAction(pluginId: string, action: string, payload?: unknown): Promise<unknown> {
@@ -291,6 +293,9 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
       }
     });
     Object.defineProperty(win, 'smarthome', { value: bridge, writable: false, configurable: false, enumerable: false });
+  }
+
+  function mountPage() {
     // Margins of the content stay inside the body, so its height is the page's.
     body.style.display = 'flow-root';
     body.replaceChildren(doc.createElement(element as string));
@@ -311,6 +316,7 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
     client.send('ready');
   }
 
+  if (kind === 'page') definePageBridge();
   let timer: ReturnType<typeof setTimeout> | undefined;
   env
     .importModule(new URL(`assets/${script}`, base).href)

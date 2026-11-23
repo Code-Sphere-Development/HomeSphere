@@ -507,7 +507,10 @@ Raumliste ist nach Etagen gruppiert (Ebene, dann Name) und darin nach Name sorti
 nicht. Die Etage eines Raums wird im Dialog „Raum bearbeiten“ bzw. beim Anlegen gewählt. Kommt sie als Vorschlag aus Home
 Assistant, gilt der Vorschlag nur, solange niemand die Etage des Raums selbst gesetzt hat.
 
-Etagen stehen im YAML-Export in `floors.yaml`, die Zuordnung in `areas.yaml` (`floor_id`). **Achtung:** Ein `areas.yaml`
+Etagen stehen im YAML-Export in `floors.yaml`, die Zuordnung in `areas.yaml` (`floor_id`, dazu `floor_manual`: die Etage
+– oder keine – hat ein Administrator festgelegt, Vorschläge ändern sie nicht mehr); die Namen gelöschter Etagen, die ein
+Vorschlag nicht wieder anlegt, in `deleted_floors.yaml`. Ein Export ohne `floor_manual` (ältere Version) zählt eine
+eingetragene Etage als festgelegt. **Achtung:** Ein `areas.yaml`
 aus der Zeit vor den Etagen hat kein `floor_id`; sein Import nimmt allen darin genannten Räumen die Etage (sie stehen danach
 unter „Ohne Etage“). Nach so einem Import die Etagen neu zuordnen oder vorher den Export der aktuellen Version nehmen.
 

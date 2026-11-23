@@ -451,6 +451,7 @@
     "load_failed": "The plugin page could not be loaded."
   },
   "settings": {
+    "integrations": "Integrations",
     "profile": "Profile",
     "username": "Username",
     "navigation": "Navigation and start dashboard",

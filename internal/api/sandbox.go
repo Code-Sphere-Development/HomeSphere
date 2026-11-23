@@ -275,8 +275,10 @@ func (s *server) createSandboxToken(w http.ResponseWriter, r *http.Request) {
 	caps := slices.Compact(slices.Sorted(slices.Values(req.CapabilityIDs)))
 	token := s.sandbox.Issue(TokenSpec{SessionID: a.session.IDHash, UserID: a.user.ID, Kind: req.Kind,
 		Origin: kind + ":" + id, CapIDs: caps, sessionToken: a.token})
+	// expires_in lets the client schedule the refresh without trusting its
+	// own clock.
 	writeJSON(w, http.StatusOK, map[string]any{"token": token, "base_url": sandboxPrefix + token + "/",
-		"expires_at": s.sandbox.now().Add(sandboxTokenTTL).UTC()})
+		"expires_at": s.sandbox.now().Add(sandboxTokenTTL).UTC(), "expires_in": int(sandboxTokenTTL / time.Second)})
 }
 
 // mayOpenPage reports whether the request's user may see page of plugin
