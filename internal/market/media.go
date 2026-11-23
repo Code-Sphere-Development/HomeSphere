@@ -49,6 +49,9 @@ func (s *Sources) prefetchMedia(ctx context.Context, idx Index) {
 		if _, err := os.Stat(path); err == nil {
 			continue
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		if err := s.fetchMedia(ctx, m, path); err != nil {
 			slog.Warn("market: image skipped", "url", m.URL, "err", err)
 		}

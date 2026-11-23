@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	maxRedirects = 5
-	maxSigSize   = 4 << 10
+	maxRedirects    = 5
+	prefetchTimeout = 2 * time.Minute
+	maxSigSize      = 4 << 10
 )
 
 // get downloads url with a 30 s limit and at most limit bytes.
@@ -66,28 +67,38 @@ func (s *Sources) fetchIndex(ctx context.Context, baseURL string, pk PublicKey) 
 // Refresh fetches one source. On failure the attempt and the reason are
 // stored with the source and the old index stays; the error is returned too.
 func (s *Sources) Refresh(ctx context.Context, id string) error {
+	src, idx, data, sig, err := s.refreshLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	s.afterIndex(src, idx, data, sig)
+	return nil
+}
+
+// refreshLocked fetches and stores under the refresh lock; media and hooks
+// run after the caller released it.
+func (s *Sources) refreshLocked(ctx context.Context, id string) (Source, Index, []byte, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	src, err := s.Get(ctx, id)
 	if err != nil {
-		return err
+		return Source{}, Index{}, nil, "", err
 	}
 	idx, data, sig, err := s.refresh(ctx, src)
 	if err != nil {
 		_, uerr := s.db.ExecContext(ctx, `UPDATE market_sources SET checked_at = ?, last_error = ? WHERE id = ?`,
 			store.FormatTime(s.now()), err.Error(), id)
-		return errors.Join(err, uerr)
+		return Source{}, Index{}, nil, "", errors.Join(err, uerr)
 	}
 	now := store.FormatTime(s.now())
 	if _, err := s.db.ExecContext(ctx, `UPDATE market_sources SET serial = ?, index_json = ?, index_sig = ?,
 		fetched_at = ?, checked_at = ?, last_error = '' WHERE id = ?`, idx.Serial, data, sig, now, now, id); err != nil {
-		return err
+		return Source{}, Index{}, nil, "", err
 	}
 	if src, err = s.Get(ctx, id); err != nil {
-		return err
+		return Source{}, Index{}, nil, "", err
 	}
-	s.afterIndex(ctx, src, idx, data, sig)
-	return nil
+	return src, idx, data, sig, nil
 }
 
 // refresh fetches, verifies and applies the serial rule (spec §4.3).
@@ -115,11 +126,40 @@ func (s *Sources) refresh(ctx context.Context, src Source) (Index, []byte, strin
 	return idx, data, sig, nil
 }
 
-func (s *Sources) afterIndex(ctx context.Context, src Source, idx Index, data []byte, sig string) {
+// afterIndex runs the hook and starts the media prefetch in the background:
+// a slow image host must not block Add, refreshes or the Run loop.
+func (s *Sources) afterIndex(src Source, idx Index, data []byte, sig string) {
 	if s.OnIndex != nil {
 		s.OnIndex(src, data, sig)
 	}
-	s.prefetchMedia(ctx, idx)
+	s.startPrefetch(src.ID, idx)
+}
+
+// startPrefetch downloads the images of idx in the background, within
+// prefetchTimeout. A prefetch already running for the source is not doubled.
+func (s *Sources) startPrefetch(sourceID string, idx Index) {
+	if s.mediaDir == "" || s.root.Err() != nil {
+		return
+	}
+	s.pmu.Lock()
+	if s.prefetching[sourceID] {
+		s.pmu.Unlock()
+		return
+	}
+	s.prefetching[sourceID] = true
+	s.wg.Add(1)
+	s.pmu.Unlock()
+	go func() {
+		defer s.wg.Done()
+		defer func() {
+			s.pmu.Lock()
+			delete(s.prefetching, sourceID)
+			s.pmu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(s.root, prefetchTimeout)
+		defer cancel()
+		s.prefetchMedia(ctx, idx)
+	}()
 }
 
 // RefreshAll fetches every enabled source; errors are kept with the sources.
