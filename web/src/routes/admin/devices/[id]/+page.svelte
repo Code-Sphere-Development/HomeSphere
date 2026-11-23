@@ -71,7 +71,6 @@
 
 <svelte:head><title>{device?.name ?? t('admin.devices.title')}</title></svelte:head>
 
-<p><a href="/admin/devices">← {t('admin.devices.title')}</a></p>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if !loaded}
   <p class="meta">{t('common.loading')}</p>

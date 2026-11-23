@@ -71,7 +71,6 @@
 
 <svelte:head><title>{t('admin.effective.title')}</title></svelte:head>
 
-<p><a href="/admin/users">← {t('admin.users.title')}</a></p>
 <h1 class="page-title">{t('admin.effective.title')}{user ? `: ${user.display_name}` : ''}</h1>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if isAdmin}<p class="meta">{t('admin.effective.admin_note')}</p>{/if}

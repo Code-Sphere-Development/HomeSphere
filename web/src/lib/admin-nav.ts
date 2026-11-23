@@ -98,15 +98,16 @@ export function findList(root: HubNode, path: string): HubNode | null {
 }
 
 /**
- * The list a page belongs to (the target of its back link): the list
- * whose entry is the page (its route, or a page below it), a list's
- * parent for a list; a plugin page that is not listed (a detail page)
- * belongs to its plugin's list. null for the root and unknown paths.
+ * The target of a page's back link: for a listed page (or a list) the list
+ * it stands in; for a route below a page (/admin/automations/42) that
+ * page; a plugin page that is not listed (a detail page) belongs to its
+ * plugin's list. null for the root and unknown paths.
  */
 export function parentOf(root: HubNode, path: string): HubNode | null {
   const exact = (n: HubNode): HubNode | null => {
     for (const c of n.children ?? []) {
-      if (c.href === path || (!c.children && path.startsWith(c.href + '/'))) return n;
+      if (c.href === path) return n;
+      if (!c.children && path.startsWith(c.href + '/')) return c;
       if (c.children) {
         const deeper = exact(c);
         if (deeper) return deeper;
