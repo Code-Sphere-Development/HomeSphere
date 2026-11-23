@@ -31,6 +31,7 @@ import (
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 	"smarthome/internal/settings"
+	"smarthome/internal/tasks"
 	"smarthome/internal/web"
 )
 
@@ -191,6 +192,9 @@ type Deps struct {
 	// source of market plugins and widgets in the admin lists.
 	Market          MarketSources
 	MarketInstaller MarketInstaller
+	// Tasks serves the task endpoints below /tasks and /admin/tasks and
+	// decides who gets tasks_changed (404 without it).
+	Tasks *tasks.Store
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
@@ -339,6 +343,10 @@ func (s *server) apiRouter() http.Handler {
 			}
 			if s.deps.Telegram != nil {
 				s.telegramRoutes(r)
+			}
+			// Tasks are ticked and edited by people: sessions only.
+			if s.deps.Tasks != nil {
+				s.taskRoutes(r)
 			}
 		})
 		// Devices, plugin UI and the WebSocket: sessions and tokens, every
@@ -492,6 +500,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	if s.deps.Market != nil && s.deps.MarketInstaller != nil {
 		s.marketRoutes(r)
 	}
+	if s.deps.Tasks != nil {
+		s.taskAdminRoutes(r)
+	}
 }
 
 // recordAdmin audits an administrative change by the request's
@@ -499,6 +510,16 @@ func (s *server) adminRoutes(r chi.Router) {
 func (s *server) recordAdmin(r *http.Request, action, targetKind, targetID, targetName string, details any) {
 	a := authFrom(r.Context())
 	s.record(r.Context(), audit.AdminEntry(a.auditActor(), action, targetKind, targetID, targetName, details))
+}
+
+// recordUser audits an everyday change by the request's user (ticking or
+// editing tasks): not security relevant, kept like ordinary entries;
+// details must not contain secrets.
+func (s *server) recordUser(r *http.Request, action, targetKind, targetID string, details any) {
+	a := authFrom(r.Context())
+	e := audit.AdminEntry(a.auditActor(), action, targetKind, targetID, "", details)
+	e.SecurityRelevant = false
+	s.record(r.Context(), e)
 }
 
 // recordPartial audits a multi-step administrative change that failed

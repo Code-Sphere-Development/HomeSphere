@@ -587,3 +587,30 @@ func (s *Store) DeleteTask(ctx context.Context, id string) error {
 	}
 	return nil
 }
+
+// ListCount is the number of open tasks of a list and how many of them
+// are overdue (due before today).
+type ListCount struct {
+	Open, Overdue int
+}
+
+// ListCounts returns the ListCount of every list having open tasks.
+func (s *Store) ListCounts(ctx context.Context, today Date) (map[string]ListCount, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT list_id, COUNT(*),
+		COALESCE(SUM(due_date IS NOT NULL AND due_date < ?), 0) FROM tasks WHERE done_at IS NULL GROUP BY list_id`,
+		today.String())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]ListCount{}
+	for rows.Next() {
+		var id string
+		var c ListCount
+		if err := rows.Scan(&id, &c.Open, &c.Overdue); err != nil {
+			return nil, err
+		}
+		out[id] = c
+	}
+	return out, rows.Err()
+}

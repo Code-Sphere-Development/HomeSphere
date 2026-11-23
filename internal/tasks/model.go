@@ -170,3 +170,12 @@ func clampedDate(y int, m time.Month, d int) Date {
 	}
 	return Date{y, m, d}
 }
+
+// ChangedEvent is the payload of events.KindTasksChanged: lists or their
+// tasks changed. Before holds the access entries a list had before the
+// change, for lists deleted or whose access list was replaced, so the ones
+// who could see it until now are told as well.
+type ChangedEvent struct {
+	ListIDs []string
+	Before  map[string][]AccessEntry
+}

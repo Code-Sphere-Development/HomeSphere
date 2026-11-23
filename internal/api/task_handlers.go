@@ -1,0 +1,691 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"smarthome/internal/events"
+	"smarthome/internal/policy"
+	"smarthome/internal/tasks"
+)
+
+// Error codes of the task endpoints.
+const (
+	// CodeAlreadyDone: the task is no longer due on the expected date (it
+	// was completed or changed meanwhile), or a one-off task is done.
+	CodeAlreadyDone = "already_done"
+	// CodeUndoExpired: there is no completion within the undo window, or
+	// the task was edited after it.
+	CodeUndoExpired = "undo_expired"
+)
+
+// maxWeekLists bounds the list ids of GET /tasks/week.
+const maxWeekLists = 100
+
+// taskRoutes registers /tasks (signed-in sessions; every answer filtered
+// by the user's level on the list, spec §7).
+func (s *server) taskRoutes(r chi.Router) {
+	r.Route("/tasks", func(r chi.Router) {
+		r.Get("/lists", s.listTaskLists)
+		r.Get("/lists/{id}", s.getTaskList)
+		r.Post("/lists/{id}/tasks", s.createTask)
+		r.Get("/week", s.taskWeek)
+		r.Patch("/{taskId}", s.patchTask)
+		r.Delete("/{taskId}", s.deleteTask)
+		r.Post("/{taskId}/complete", s.completeTask)
+		r.Post("/{taskId}/undo", s.undoTask)
+		r.Post("/{taskId}/reopen", s.reopenTask)
+		r.Get("/{taskId}/history", s.taskHistory)
+	})
+}
+
+// taskAdminRoutes registers /admin/tasks (requireAdmin is applied by the
+// caller).
+func (s *server) taskAdminRoutes(r chi.Router) {
+	r.Route("/tasks", func(r chi.Router) {
+		r.Get("/lists", s.adminListTaskLists)
+		r.Post("/lists", s.adminCreateTaskList)
+		r.Patch("/lists/{id}", s.adminPatchTaskList)
+		r.Delete("/lists/{id}", s.adminDeleteTaskList)
+		r.Get("/lists/{id}/access", s.adminGetTaskListAccess)
+		r.Put("/lists/{id}/access", s.adminPutTaskListAccess)
+	})
+}
+
+// taskError maps an error of the tasks store: no view is 404 (the list
+// does not exist for the caller), view without the needed level 403.
+func (s *server) taskError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, tasks.ErrNotFound):
+		notFound(w, r)
+	case errors.Is(err, tasks.ErrForbidden):
+		writeError(w, http.StatusForbidden, CodeForbidden, "your level on this list does not allow this")
+	case errors.Is(err, tasks.ErrAlreadyDone):
+		writeError(w, http.StatusConflict, CodeAlreadyDone, "the task is no longer due on this date")
+	case errors.Is(err, tasks.ErrUndoExpired):
+		writeError(w, http.StatusConflict, CodeUndoExpired, "the completion can no longer be undone")
+	case errors.Is(err, tasks.ErrInvalid):
+		// The store names the field after "tasks: invalid: ".
+		msg := "invalid"
+		if f := strings.TrimPrefix(err.Error(), tasks.ErrInvalid.Error()+": "); f != err.Error() {
+			msg += ": " + f
+		}
+		invalidInput(w, msg)
+	default:
+		internalError(w, r, err)
+	}
+}
+
+// announceTasks publishes tasks_changed (WebSocket) for the lists; before
+// carries the former access entries of deleted lists and replaced access
+// lists.
+func (s *server) announceTasks(listIDs []string, before map[string][]tasks.AccessEntry) {
+	if s.deps.Bus != nil {
+		s.deps.Bus.Publish(events.Event{Kind: events.KindTasksChanged,
+			Payload: tasks.ChangedEvent{ListIDs: listIDs, Before: before}})
+	}
+}
+
+func taskSubject(r *http.Request) policy.Subject { return authFrom(r.Context()).actor.Subject }
+
+// listLevel returns the caller's level on a list: a missing list or one
+// without view is ErrNotFound, a level below need ErrForbidden.
+func (s *server) listLevel(ctx context.Context, sub policy.Subject, listID string, need tasks.Level) (tasks.Level, error) {
+	lvl, err := s.deps.Tasks.LevelFor(ctx, sub, listID)
+	if err != nil {
+		return tasks.LevelNone, err
+	}
+	if !lvl.AtLeast(tasks.LevelView) {
+		return tasks.LevelNone, tasks.ErrNotFound
+	}
+	if !lvl.AtLeast(need) {
+		return lvl, tasks.ErrForbidden
+	}
+	return lvl, nil
+}
+
+// taskWithLevel returns a task the caller has at least need on (errors
+// as listLevel).
+func (s *server) taskWithLevel(ctx context.Context, sub policy.Subject, taskID string, need tasks.Level) (tasks.Task, error) {
+	t, err := s.deps.Tasks.GetTask(ctx, taskID)
+	if err != nil {
+		return tasks.Task{}, err
+	}
+	if _, err := s.listLevel(ctx, sub, t.ListID, need); err != nil {
+		return tasks.Task{}, err
+	}
+	return t, nil
+}
+
+// Views.
+
+type taskListView struct {
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	Icon              string `json:"icon"`
+	AreaID            string `json:"area_id"`
+	PersonID          string `json:"person_id"`
+	NotifyDue         bool   `json:"notify_due"`
+	NotifyOverdueTime string `json:"notify_overdue_time"`
+	Level             string `json:"level"`
+	OpenCount         int    `json:"open_count"`
+	OverdueCount      int    `json:"overdue_count"`
+}
+
+func newTaskListView(l tasks.List, lvl tasks.Level, c tasks.ListCount) taskListView {
+	return taskListView{ID: l.ID, Name: l.Name, Icon: l.Icon, AreaID: l.AreaID, PersonID: l.PersonID,
+		NotifyDue: l.NotifyDue, NotifyOverdueTime: l.NotifyOverdueTime, Level: string(lvl),
+		OpenCount: c.Open, OverdueCount: c.Overdue}
+}
+
+type taskView struct {
+	ID         string      `json:"id"`
+	ListID     string      `json:"list_id"`
+	Title      string      `json:"title"`
+	Notes      string      `json:"notes"`
+	DueDate    string      `json:"due_date"`
+	DueTime    string      `json:"due_time"`
+	AssigneeID string      `json:"assignee_id"`
+	Recurrence *tasks.Rule `json:"recurrence"`
+	Rotation   []string    `json:"rotation"`
+	DoneAt     *time.Time  `json:"done_at"`
+	DoneBy     string      `json:"done_by"`
+	// Overdue: open and due before today; Recurring: has a rule.
+	Overdue   bool `json:"overdue"`
+	Recurring bool `json:"recurring"`
+	// LastDoneAt and LastDoneBy are of the newest completion (history).
+	LastDoneAt *time.Time `json:"last_done_at"`
+	LastDoneBy string     `json:"last_done_by"`
+}
+
+func newTaskView(t tasks.Task, today tasks.Date, last tasks.Completion, hasLast bool) taskView {
+	v := taskView{ID: t.ID, ListID: t.ListID, Title: t.Title, Notes: t.Notes, DueDate: t.DueDate, DueTime: t.DueTime,
+		AssigneeID: t.AssigneeID, Recurrence: t.Rule, Rotation: t.Rotation, DoneAt: t.DoneAt, DoneBy: t.DoneBy,
+		Overdue:   t.DoneAt == nil && t.DueDate != "" && t.DueDate < today.String(),
+		Recurring: t.Rule != nil}
+	if v.Rotation == nil {
+		v.Rotation = []string{}
+	}
+	if hasLast {
+		at := last.DoneAt
+		v.LastDoneAt, v.LastDoneBy = &at, last.DoneBy
+	}
+	return v
+}
+
+// viewTask is the view of one task with its newest completion.
+func (s *server) viewTask(ctx context.Context, t tasks.Task) (taskView, error) {
+	last, err := s.deps.Tasks.LastCompletions(ctx, t.ListID)
+	if err != nil {
+		return taskView{}, err
+	}
+	c, ok := last[t.ID]
+	return newTaskView(t, s.deps.Tasks.Today(), c, ok), nil
+}
+
+// writeTask answers a task (status) with its view.
+func (s *server) writeTask(w http.ResponseWriter, r *http.Request, status int, t tasks.Task) {
+	v, err := s.viewTask(r.Context(), t)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, status, v)
+}
+
+// Users.
+
+func (s *server) listTaskLists(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	lists, err := s.deps.Tasks.VisibleLists(ctx, taskSubject(r))
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	counts, err := s.deps.Tasks.ListCounts(ctx, s.deps.Tasks.Today())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	out := make([]taskListView, 0, len(lists))
+	for _, l := range lists { // by name
+		out = append(out, newTaskListView(l.List, l.Level, counts[l.ID]))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lists": out})
+}
+
+// getTaskList answers a list with its open tasks (with ?include=done also
+// the recently completed one-off tasks) in the standard order.
+func (s *server) getTaskList(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id := chi.URLParam(r, "id")
+	lvl, err := s.listLevel(ctx, taskSubject(r), id, tasks.LevelView)
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	l, err := s.deps.Tasks.GetList(ctx, id)
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	today := s.deps.Tasks.Today()
+	list, err := s.deps.Tasks.ListTasks(ctx, id, r.URL.Query().Get("include") == "done", today)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	last, err := s.deps.Tasks.LastCompletions(ctx, id)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	var count tasks.ListCount
+	out := make([]taskView, 0, len(list))
+	for _, t := range list {
+		c, ok := last[t.ID]
+		v := newTaskView(t, today, c, ok)
+		if t.DoneAt == nil {
+			count.Open++
+			if v.Overdue {
+				count.Overdue++
+			}
+		}
+		out = append(out, v)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"list": newTaskListView(l, lvl, count), "tasks": out})
+}
+
+// parseRecurrence reads the recurrence of a request: absent or null is
+// no rule.
+func parseRecurrence(raw json.RawMessage) (*tasks.Rule, error) {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil, nil
+	}
+	return tasks.ParseRule(string(raw))
+}
+
+func (s *server) createTask(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Title      string          `json:"title"`
+		Notes      string          `json:"notes"`
+		DueDate    string          `json:"due_date"`
+		DueTime    string          `json:"due_time"`
+		AssigneeID string          `json:"assignee_id"`
+		Recurrence json.RawMessage `json:"recurrence"`
+		Rotation   []string        `json:"rotation"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	ctx := r.Context()
+	sub := taskSubject(r)
+	listID := chi.URLParam(r, "id")
+	if _, err := s.listLevel(ctx, sub, listID, tasks.LevelEdit); err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	rule, err := parseRecurrence(req.Recurrence)
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	t, err := s.deps.Tasks.CreateTask(ctx, tasks.Task{ListID: listID, Title: req.Title, Notes: req.Notes,
+		DueDate: req.DueDate, DueTime: req.DueTime, AssigneeID: req.AssigneeID, Rule: rule, Rotation: req.Rotation,
+		CreatedBy: sub.UserID})
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	s.recordUser(r, "task.create", "task", t.ID, map[string]any{"list_id": t.ListID})
+	s.announceTasks([]string{t.ListID}, nil)
+	s.writeTask(w, r, http.StatusCreated, t)
+}
+
+// patchTask changes the given fields of a task (recurrence null removes
+// the rule).
+func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Title      *string         `json:"title"`
+		Notes      *string         `json:"notes"`
+		DueDate    *string         `json:"due_date"`
+		DueTime    *string         `json:"due_time"`
+		AssigneeID *string         `json:"assignee_id"`
+		Recurrence json.RawMessage `json:"recurrence"`
+		Rotation   *[]string       `json:"rotation"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	ctx := r.Context()
+	t, err := s.taskWithLevel(ctx, taskSubject(r), chi.URLParam(r, "taskId"), tasks.LevelEdit)
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	setIf(&t.Title, req.Title)
+	setIf(&t.Notes, req.Notes)
+	setIf(&t.DueDate, req.DueDate)
+	setIf(&t.DueTime, req.DueTime)
+	setIf(&t.AssigneeID, req.AssigneeID)
+	if req.Recurrence != nil {
+		if t.Rule, err = parseRecurrence(req.Recurrence); err != nil {
+			s.taskError(w, r, err)
+			return
+		}
+	}
+	if req.Rotation != nil {
+		t.Rotation = *req.Rotation
+	}
+	if t, err = s.deps.Tasks.UpdateTask(ctx, t); err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	s.recordUser(r, "task.update", "task", t.ID, map[string]any{"list_id": t.ListID})
+	s.announceTasks([]string{t.ListID}, nil)
+	s.writeTask(w, r, http.StatusOK, t)
+}
+
+func setIf[T any](dst *T, v *T) {
+	if v != nil {
+		*dst = *v
+	}
+}
+
+func (s *server) deleteTask(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	t, err := s.taskWithLevel(ctx, taskSubject(r), chi.URLParam(r, "taskId"), tasks.LevelEdit)
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	if err := s.deps.Tasks.DeleteTask(ctx, t.ID); err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	s.recordUser(r, "task.delete", "task", t.ID, map[string]any{"list_id": t.ListID})
+	s.announceTasks([]string{t.ListID}, nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// completeTask completes the task due on expected_due (required; "" for
+// an undated one-off task): a task that moved on meanwhile is 409
+// already_done, so concurrent ticks advance it once.
+func (s *server) completeTask(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ExpectedDue *string `json:"expected_due"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.ExpectedDue == nil {
+		invalidInput(w, "invalid: expected_due")
+		return
+	}
+	t, err := s.deps.Tasks.Complete(r.Context(), taskSubject(r), chi.URLParam(r, "taskId"), *req.ExpectedDue)
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	s.recordUser(r, "task.complete", "task", t.ID, map[string]any{"list_id": t.ListID})
+	s.announceTasks([]string{t.ListID}, nil)
+	s.writeTask(w, r, http.StatusOK, t)
+}
+
+func (s *server) undoTask(w http.ResponseWriter, r *http.Request) {
+	t, err := s.deps.Tasks.Undo(r.Context(), taskSubject(r), chi.URLParam(r, "taskId"))
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	s.recordUser(r, "task.undo", "task", t.ID, map[string]any{"list_id": t.ListID})
+	s.announceTasks([]string{t.ListID}, nil)
+	s.writeTask(w, r, http.StatusOK, t)
+}
+
+func (s *server) reopenTask(w http.ResponseWriter, r *http.Request) {
+	t, err := s.deps.Tasks.Reopen(r.Context(), taskSubject(r), chi.URLParam(r, "taskId"))
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	s.announceTasks([]string{t.ListID}, nil)
+	s.writeTask(w, r, http.StatusOK, t)
+}
+
+type completionView struct {
+	ID       string    `json:"id"`
+	TaskID   string    `json:"task_id"`
+	DueDate  string    `json:"due_date"`
+	DoneAt   time.Time `json:"done_at"`
+	DoneBy   string    `json:"done_by"`
+	PersonID string    `json:"person_id"`
+	Skipped  bool      `json:"skipped"`
+}
+
+// taskHistory answers the history of a task, newest first (?limit=,
+// default 50, at most 500).
+func (s *server) taskHistory(w http.ResponseWriter, r *http.Request) {
+	limit := 0
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			invalidInput(w, "invalid: limit")
+			return
+		}
+		limit = n
+	}
+	list, err := s.deps.Tasks.History(r.Context(), taskSubject(r), chi.URLParam(r, "taskId"), limit)
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	out := make([]completionView, 0, len(list))
+	for _, c := range list {
+		out = append(out, completionView{ID: c.ID, TaskID: c.TaskID, DueDate: c.DueDate, DoneAt: c.DoneAt,
+			DoneBy: c.DoneBy, PersonID: c.PersonID, Skipped: c.Skipped})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"history": out})
+}
+
+type weekCellView struct {
+	Date     string `json:"date"`
+	PersonID string `json:"person_id"`
+	Done     bool   `json:"done"`
+	DoneBy   string `json:"done_by"`
+}
+
+type weekRowView struct {
+	TaskID       string         `json:"task_id"`
+	Title        string         `json:"title"`
+	ListID       string         `json:"list_id"`
+	Overdue      bool           `json:"overdue"`
+	OverdueSince string         `json:"overdue_since"`
+	Cells        []weekCellView `json:"cells"`
+}
+
+// taskWeek answers the cleaning plan of seven days from start (default:
+// this week's Monday) over the lists (comma separated; none: all visible
+// ones). Lists the caller cannot view are left out.
+func (s *server) taskWeek(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var listIDs []string
+	for _, id := range strings.Split(q.Get("lists"), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			listIDs = append(listIDs, id)
+		}
+	}
+	if len(listIDs) > maxWeekLists {
+		invalidInput(w, "invalid: lists")
+		return
+	}
+	var start tasks.Date
+	if v := q.Get("start"); v != "" {
+		d, err := tasks.ParseDate(v)
+		if err != nil {
+			invalidInput(w, "invalid: start")
+			return
+		}
+		start = d
+	} else {
+		today := s.deps.Tasks.Today()
+		start = today.AddDays(-((int(today.Weekday()) + 6) % 7))
+	}
+	view, err := s.deps.Tasks.Week(r.Context(), taskSubject(r), listIDs, start)
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	days := make([]string, 0, len(view.Days))
+	for _, d := range view.Days {
+		days = append(days, d.String())
+	}
+	rows := make([]weekRowView, 0, len(view.Rows))
+	for _, row := range view.Rows {
+		cells := make([]weekCellView, 0, len(row.Cells))
+		for _, c := range row.Cells {
+			cells = append(cells, weekCellView{Date: c.Date.String(), PersonID: c.PersonID, Done: c.Done, DoneBy: c.DoneBy})
+		}
+		rows = append(rows, weekRowView{TaskID: row.TaskID, Title: row.Title, ListID: row.ListID, Overdue: row.Overdue,
+			OverdueSince: row.OverdueSince.String(), Cells: cells})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"days": days, "rows": rows})
+}
+
+// Admins.
+
+type taskAccessView struct {
+	UserID string `json:"user_id,omitempty"`
+	RoleID string `json:"role_id,omitempty"`
+	Level  string `json:"level"`
+}
+
+func viewTaskAccess(entries []tasks.AccessEntry) []taskAccessView {
+	out := make([]taskAccessView, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, taskAccessView{UserID: e.UserID, RoleID: e.RoleID, Level: string(e.Level)})
+	}
+	return out
+}
+
+// adminListTaskLists lists all lists by name with their counts and access
+// lists.
+func (s *server) adminListTaskLists(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	lists, err := s.deps.Tasks.ListLists(ctx)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	counts, err := s.deps.Tasks.ListCounts(ctx, s.deps.Tasks.Today())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	type item struct {
+		taskListView
+		Access []taskAccessView `json:"access"`
+	}
+	out := make([]item, 0, len(lists))
+	for _, l := range lists { // by name
+		access, err := s.deps.Tasks.Access(ctx, l.ID)
+		if err != nil {
+			s.taskError(w, r, err)
+			return
+		}
+		out = append(out, item{newTaskListView(l, tasks.LevelEdit, counts[l.ID]), viewTaskAccess(access)})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lists": out})
+}
+
+// adminCreateTaskList creates a list; notify_due defaults to true.
+func (s *server) adminCreateTaskList(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name              string `json:"name"`
+		Icon              string `json:"icon"`
+		AreaID            string `json:"area_id"`
+		PersonID          string `json:"person_id"`
+		NotifyDue         *bool  `json:"notify_due"`
+		NotifyOverdueTime string `json:"notify_overdue_time"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	notifyDue := true
+	setIf(&notifyDue, req.NotifyDue)
+	l, err := s.deps.Tasks.CreateList(r.Context(), tasks.List{Name: req.Name, Icon: req.Icon, AreaID: req.AreaID,
+		PersonID: req.PersonID, NotifyDue: notifyDue, NotifyOverdueTime: req.NotifyOverdueTime})
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "task_list.create", "task_list", l.ID, "", nil)
+	s.announceTasks([]string{l.ID}, nil)
+	writeJSON(w, http.StatusCreated, newTaskListView(l, tasks.LevelEdit, tasks.ListCount{}))
+}
+
+func (s *server) adminPatchTaskList(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name              *string `json:"name"`
+		Icon              *string `json:"icon"`
+		AreaID            *string `json:"area_id"`
+		PersonID          *string `json:"person_id"`
+		NotifyDue         *bool   `json:"notify_due"`
+		NotifyOverdueTime *string `json:"notify_overdue_time"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	ctx := r.Context()
+	l, err := s.deps.Tasks.GetList(ctx, chi.URLParam(r, "id"))
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	setIf(&l.Name, req.Name)
+	setIf(&l.Icon, req.Icon)
+	setIf(&l.AreaID, req.AreaID)
+	setIf(&l.PersonID, req.PersonID)
+	setIf(&l.NotifyDue, req.NotifyDue)
+	setIf(&l.NotifyOverdueTime, req.NotifyOverdueTime)
+	if l, err = s.deps.Tasks.UpdateList(ctx, l); err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	counts, err := s.deps.Tasks.ListCounts(ctx, s.deps.Tasks.Today())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "task_list.update", "task_list", l.ID, "", nil)
+	s.announceTasks([]string{l.ID}, nil)
+	writeJSON(w, http.StatusOK, newTaskListView(l, tasks.LevelEdit, counts[l.ID]))
+}
+
+func (s *server) adminDeleteTaskList(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id := chi.URLParam(r, "id")
+	// Who could see the list until now is told it is gone.
+	before, err := s.deps.Tasks.Access(ctx, id)
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	if err := s.deps.Tasks.DeleteList(ctx, id); err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "task_list.delete", "task_list", id, "", nil)
+	s.announceTasks([]string{id}, map[string][]tasks.AccessEntry{id: before})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) adminGetTaskListAccess(w http.ResponseWriter, r *http.Request) {
+	access, err := s.deps.Tasks.Access(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"access": viewTaskAccess(access)})
+}
+
+// adminPutTaskListAccess replaces the access list of a list (body: the
+// entries).
+func (s *server) adminPutTaskListAccess(w http.ResponseWriter, r *http.Request) {
+	var req []taskAccessView
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	ctx := r.Context()
+	id := chi.URLParam(r, "id")
+	before, err := s.deps.Tasks.Access(ctx, id)
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	entries := make([]tasks.AccessEntry, 0, len(req))
+	for _, e := range req {
+		entries = append(entries, tasks.AccessEntry{UserID: e.UserID, RoleID: e.RoleID, Level: tasks.Level(e.Level)})
+	}
+	if err := s.deps.Tasks.SetAccess(ctx, id, entries); err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	after, err := s.deps.Tasks.Access(ctx, id)
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "task_list.access", "task_list", id, "", map[string]any{"access": viewTaskAccess(after)})
+	// Those who lost the list are told as well as those who got it.
+	s.announceTasks([]string{id}, map[string][]tasks.AccessEntry{id: before})
+	writeJSON(w, http.StatusOK, map[string]any{"access": viewTaskAccess(after)})
+}
