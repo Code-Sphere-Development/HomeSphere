@@ -275,18 +275,20 @@
       "notifications": "Notifications",
       "integrations": "Integrations",
       "extensions": "Extensions",
-      "system": "System"
+      "system": "System",
+      "network": "Network"
     },
     "areas_desc": {
       "users": "Users, roles, grants, invitations, API tokens",
-      "devices": "All devices, manage, groups, merge, hardware",
+      "devices": "All devices, manage, groups, merge",
       "areas": "Create and order rooms",
       "dashboards": "Create and share dashboards",
       "automation": "Automations and helpers",
       "notifications": "Channels and rules for notifications",
       "integrations": "Pages of the plugins",
       "extensions": "Plugins, widget packages, apps",
-      "system": "Settings, health, backup, log, MQTT, HA import"
+      "system": "Settings, health, backup, log, MQTT, HA import",
+      "network": "Zigbee, Matter and radio hardware"
     },
     "not_found_title": "Page not found"
   },
