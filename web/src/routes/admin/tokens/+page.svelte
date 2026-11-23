@@ -116,12 +116,14 @@
 
 <svelte:head><title>{t('admin.tokens.title')}</title></svelte:head>
 
-<h1 class="page-title">{t('admin.tokens.title')}</h1>
+<div class="page-head">
+  <h1 class="page-title">{t('admin.tokens.title')}</h1>
+  <div class="actions">
+    <button type="button" onclick={() => ((act.error = ''), (form = { name: '', user_id: '', read_only: true, metrics: false, targets: [], add: '', expires: '' }))}>{t('admin.tokens.create')}</button>
+  </div>
+</div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
-<div class="actions">
-  <button type="button" onclick={() => ((act.error = ''), (form = { name: '', user_id: '', read_only: true, metrics: false, targets: [], add: '', expires: '' }))}>{t('admin.tokens.create')}</button>
-</div>
 
 {#if loaded}
   <DataTable {columns} rows={tokens} rowKey={(x) => x.id} defaultSort={{ key: 'created', dir: 'desc' }} caption={t('admin.tokens.title')}>

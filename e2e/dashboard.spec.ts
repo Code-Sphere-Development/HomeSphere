@@ -278,7 +278,7 @@ test('Kamera-Kachel zeigt das Livebild des Simulators', async () => {
 // --- colour scheme and kiosk -------------------------------------------------------
 
 test('Dunkel-Modus lässt sich umschalten', async () => {
-  await page.goto('/settings');
+  await page.goto('/settings/endgeraete');
   const select = thisClient(page).getByLabel('Farbschema');
   await select.selectOption('dark');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -296,7 +296,7 @@ test('Kiosk: keine Navigation, Rückkehr zum Start-Dashboard nach der Leerlaufze
   expect(me).toBeTruthy();
   const nav = page.getByRole('navigation', { name: 'Hauptnavigation' });
   try {
-    await page.goto('/settings');
+    await page.goto('/settings/endgeraete');
     await expect(nav).toBeVisible();
     const idle = thisClient(page).getByLabel('Zurück zum Start-Dashboard nach (Minuten)');
     await idle.fill('1');

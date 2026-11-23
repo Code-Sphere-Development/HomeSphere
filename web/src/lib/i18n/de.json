@@ -223,6 +223,59 @@
       "off": "aus"
     }
   },
+  "hub": {
+    "nav_label": "Einstellungsbereiche",
+    "overview": "Übersicht",
+    "current": "Bereich wählen",
+    "groups": {
+      "people": "Benutzer & Rechte",
+      "home": "Geräte & Räume",
+      "automation": "Automationen & Mitteilungen",
+      "extensions": "Erweiterungen",
+      "system": "System",
+      "integrations": "Integrationen"
+    },
+    "items": {
+      "profile": "Profil",
+      "navigation": "Navigation & Start",
+      "notify": "Mitteilungen",
+      "clients": "Endgeräte",
+      "security": "Sicherheit",
+      "all_devices": "Alle Geräte"
+    },
+    "desc": {
+      "profile": "Name, Sprache und Farbschema",
+      "navigation": "Dashboards in der Seitenleiste, Start-Dashboard",
+      "notify": "Ruhezeit, Push und Telegram",
+      "clients": "Angemeldete Geräte und Kiosk-Modus",
+      "security": "Passwort, PIN und Zwei-Faktor-Anmeldung",
+      "users": "Konten anlegen und Rollen zuordnen",
+      "roles": "Rollen und ihre Rechte",
+      "grants": "Wer welche Geräte und Dashboards nutzen darf",
+      "invites": "Einladungslinks für neue Benutzer",
+      "tokens": "Zugänge für Skripte und andere Systeme",
+      "areas": "Räume anlegen und ordnen",
+      "devices": "Geräte benennen und Räumen zuordnen",
+      "groups": "Mehrere Geräte gemeinsam schalten",
+      "merge": "Doppelte Geräte zusammenlegen",
+      "dashboards": "Dashboards anlegen und freigeben",
+      "hardware": "Funk-Sticks und angeschlossene Hardware",
+      "automations": "Regeln, Abläufe und Zeitpläne",
+      "helpers": "Schalter, Zähler, Timer und Personen",
+      "notifications": "Kanäle und Regeln für Mitteilungen",
+      "haimport": "Automationen aus Home Assistant übernehmen",
+      "plugins": "Integrationen aktivieren und konfigurieren",
+      "widgets": "Zusätzliche Widgets für Dashboards",
+      "apps": "Eingebundene Web-Apps",
+      "settings": "Anmeldung, Netzwerk und Grenzwerte",
+      "health": "Zustand von Kern, Plugins und Geräten",
+      "audit": "Wer wann was geändert hat",
+      "backup": "Sichern und wiederherstellen",
+      "mqtt": "Eingebauter MQTT-Broker",
+      "all_devices": "Alle Geräte nach Raum, mit Steuerung",
+      "plugin_page": "Integration {name}"
+    }
+  },
   "nav": {
     "label": "Hauptnavigation",
     "devices": "Geräte",
@@ -231,7 +284,8 @@
     "more": "Mehr",
     "expand": "Navigation aufklappen",
     "collapse": "Navigation einklappen",
-    "apps": "Apps"
+    "apps": "Apps",
+    "integrations": "Integrationen"
   },
   "events": {
     "last": "Zuletzt: {event}, {time}",
@@ -1081,7 +1135,7 @@
       "done": "Fertig, ich habe es notiert"
     },
     "settings": {
-      "title": "Einstellungen",
+      "title": "Systemeinstellungen",
       "groups": {
         "access": "Zugang",
         "security": "Sicherheit und Fristen",

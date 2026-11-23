@@ -1,26 +1,111 @@
-/** The administration areas, in the order of the sub-navigation. */
-export const ADMIN_SECTIONS = [
-  { href: '/admin/users', label: 'admin.users.title' },
-  { href: '/admin/roles', label: 'admin.roles.title' },
-  { href: '/admin/grants', label: 'admin.grants.title' },
-  { href: '/admin/areas', label: 'admin.areas.title' },
-  { href: '/admin/devices', label: 'admin.devices.title' },
-  { href: '/admin/merge', label: 'admin.merge.title' },
-  { href: '/admin/groups', label: 'admin.groups.title' },
-  { href: '/admin/dashboards', label: 'admin.dashboards.title' },
-  { href: '/admin/apps', label: 'admin.apps.title' },
-  { href: '/admin/automations', label: 'admin.automations.title' },
-  { href: '/admin/ha-import', label: 'admin.haimport.title' },
-  { href: '/admin/helpers', label: 'admin.helpers.title' },
-  { href: '/admin/notifications', label: 'admin.notifications.title' },
-  { href: '/admin/plugins', label: 'admin.plugins.title' },
-  { href: '/admin/widgets', label: 'admin.widgets.title' },
-  { href: '/admin/mqtt', label: 'admin.mqtt.title' },
-  { href: '/admin/hardware', label: 'admin.hardware.title' },
-  { href: '/admin/tokens', label: 'admin.tokens.title' },
-  { href: '/admin/invites', label: 'admin.invites.title' },
-  { href: '/admin/audit', label: 'admin.audit.title' },
-  { href: '/admin/health', label: 'admin.health.title' },
-  { href: '/admin/backup', label: 'admin.backup.title' },
-  { href: '/admin/settings', label: 'admin.settings.title' }
-] as const;
+import {
+  mdiAccessPointNetwork,
+  mdiAccountMultiple,
+  mdiApps,
+  mdiBackupRestore,
+  mdiBadgeAccountHorizontal,
+  mdiBellOutline,
+  mdiCogOutline,
+  mdiDevices,
+  mdiEmailPlusOutline,
+  mdiFloorPlan,
+  mdiHeartPulse,
+  mdiHomeImportOutline,
+  mdiKeyVariant,
+  mdiLightbulbGroupOutline,
+  mdiMerge,
+  mdiPuzzleOutline,
+  mdiRobot,
+  mdiShieldKeyOutline,
+  mdiTextBoxSearchOutline,
+  mdiTuneVariant,
+  mdiTuneVertical,
+  mdiUsb,
+  mdiViewDashboardOutline,
+  mdiWidgetsOutline
+} from '@mdi/js';
+
+export interface AdminSection {
+  href: string;
+  /** i18n key of the name (the page's own title) */
+  label: string;
+  /** i18n key of the one-line description */
+  description: string;
+  icon: string;
+}
+
+export interface AdminGroup {
+  id: string;
+  /** i18n key of the group name */
+  label: string;
+  sections: AdminSection[];
+}
+
+const s = (path: string, label: string, desc: string, icon: string): AdminSection => ({
+  href: `/admin/${path}`,
+  label: `admin.${label}.title`,
+  description: `hub.desc.${desc}`,
+  icon
+});
+
+/**
+ * The administration areas by group, in a fixed order (the Verwaltung hub
+ * and its section navigation). "Alle Geräte" is the device list (/devices),
+ * which lives outside /admin but is set up here.
+ */
+export const ADMIN_GROUPS: AdminGroup[] = [
+  {
+    id: 'people',
+    label: 'hub.groups.people',
+    sections: [
+      s('users', 'users', 'users', mdiAccountMultiple),
+      s('roles', 'roles', 'roles', mdiBadgeAccountHorizontal),
+      s('grants', 'grants', 'grants', mdiShieldKeyOutline),
+      s('invites', 'invites', 'invites', mdiEmailPlusOutline),
+      s('tokens', 'tokens', 'tokens', mdiKeyVariant)
+    ]
+  },
+  {
+    id: 'home',
+    label: 'hub.groups.home',
+    sections: [
+      { href: '/devices', label: 'hub.items.all_devices', description: 'hub.desc.all_devices', icon: mdiDevices },
+      s('areas', 'areas', 'areas', mdiFloorPlan),
+      s('devices', 'devices', 'devices', mdiTuneVertical),
+      s('groups', 'groups', 'groups', mdiLightbulbGroupOutline),
+      s('merge', 'merge', 'merge', mdiMerge),
+      s('dashboards', 'dashboards', 'dashboards', mdiViewDashboardOutline),
+      s('hardware', 'hardware', 'hardware', mdiUsb)
+    ]
+  },
+  {
+    id: 'automation',
+    label: 'hub.groups.automation',
+    sections: [
+      s('automations', 'automations', 'automations', mdiRobot),
+      s('helpers', 'helpers', 'helpers', mdiTuneVariant),
+      s('notifications', 'notifications', 'notifications', mdiBellOutline),
+      s('ha-import', 'haimport', 'haimport', mdiHomeImportOutline)
+    ]
+  },
+  {
+    id: 'extensions',
+    label: 'hub.groups.extensions',
+    sections: [
+      s('plugins', 'plugins', 'plugins', mdiPuzzleOutline),
+      s('widgets', 'widgets', 'widgets', mdiWidgetsOutline),
+      s('apps', 'apps', 'apps', mdiApps)
+    ]
+  },
+  {
+    id: 'system',
+    label: 'hub.groups.system',
+    sections: [
+      s('settings', 'settings', 'settings', mdiCogOutline),
+      s('health', 'health', 'health', mdiHeartPulse),
+      s('audit', 'audit', 'audit', mdiTextBoxSearchOutline),
+      s('backup', 'backup', 'backup', mdiBackupRestore),
+      s('mqtt', 'mqtt', 'mqtt', mdiAccessPointNetwork)
+    ]
+  }
+];

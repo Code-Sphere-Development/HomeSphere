@@ -342,9 +342,9 @@ test('Gruppe: zwei Lampen und ein Stecker als Licht; wer nur zwei steuern darf, 
 // --- 6. plugin page ----------------------------------------------------------------
 
 test('Plugin-Seite „Steuerpult“ des Simulators nur für Admins', async () => {
-  // Administrator: in the navigation, the page loads the plugin's element.
-  await adminPage.goto('/devices');
-  const adminNav = adminPage.getByRole('navigation', { name: 'Hauptnavigation' });
+  // Administrator: under Verwaltung › Integrationen, the page loads the plugin's element.
+  await adminPage.goto('/admin');
+  const adminNav = adminPage.getByRole('navigation', { name: 'Verwaltung' });
   await adminNav.getByRole('link', { name: 'Steuerpult' }).click();
   await expect(adminPage).toHaveURL(/\/p\/simulator\/control$/);
   // The plugin's script renders the page (devices listed by its action list_devices).
@@ -352,11 +352,12 @@ test('Plugin-Seite „Steuerpult“ des Simulators nur für Admins', async () =>
   const ui = await ok(admin.request, 'GET', '/plugins/simulator/manifest-ui');
   expect(JSON.stringify(ui)).toContain('control');
 
-  // Guest: not in the navigation, not reachable.
+  // Guest: no Verwaltung, the page in no navigation, not reachable.
   await guestPage.goto('/devices');
   const guestNav = guestPage.getByRole('navigation', { name: 'Hauptnavigation' });
-  await expect(guestNav.getByRole('link', { name: 'Geräte' }).first()).toBeVisible();
-  await expect(guestNav.getByRole('link', { name: 'Steuerpult' })).toHaveCount(0);
+  await expect(guestNav.getByRole('link', { name: 'Einstellungen' })).toBeVisible();
+  await expect(guestNav.getByRole('link', { name: 'Verwaltung' })).toHaveCount(0);
+  await expect(guestPage.getByRole('link', { name: 'Steuerpult' })).toHaveCount(0);
   const plugins = (await ok(guest.request, 'GET', '/plugins')) as Json;
   expect(JSON.stringify(plugins)).not.toContain('"control"');
   for (const path of ['/plugins/simulator/manifest-ui', '/plugins/simulator/assets/ui/control.js']) {
