@@ -72,6 +72,13 @@ type Sources struct {
 	FirstDelay, Interval time.Duration
 
 	mu sync.Mutex // serializes refreshes: the serial rule is read-then-write
+
+	// Media prefetch runs in the background, one run per source at a time.
+	root        context.Context
+	stop        context.CancelFunc
+	wg          sync.WaitGroup
+	pmu         sync.Mutex
+	prefetching map[string]bool
 }
 
 // NewSources creates the store. A nil httpc gets a client that follows at
@@ -88,9 +95,20 @@ func NewSources(db *store.DB, httpc *http.Client, mediaDir string, clock func() 
 	if clock == nil {
 		clock = time.Now
 	}
+	root, stop := context.WithCancel(context.Background())
 	return &Sources{db: db, httpc: httpc, mediaDir: mediaDir, now: clock,
-		FirstDelay: time.Minute, Interval: 6 * time.Hour}
+		FirstDelay: time.Minute, Interval: 6 * time.Hour,
+		root: root, stop: stop, prefetching: map[string]bool{}}
 }
+
+// Close stops the background media prefetch and waits for it.
+func (s *Sources) Close() {
+	s.stop()
+	s.wg.Wait()
+}
+
+// Wait blocks until running media prefetches are done (for tests).
+func (s *Sources) Wait() { s.wg.Wait() }
 
 const sourceCols = `id, name, url, public_key, enabled, prerelease, serial, fetched_at, checked_at, last_error`
 
@@ -224,7 +242,7 @@ func (s *Sources) Add(ctx context.Context, name, rawURL, key string) (Source, er
 	if err != nil {
 		return Source{}, err
 	}
-	s.afterIndex(ctx, src, idx, data, sig)
+	s.afterIndex(src, idx, data, sig)
 	return src, nil
 }
 

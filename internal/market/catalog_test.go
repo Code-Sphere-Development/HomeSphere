@@ -97,7 +97,9 @@ func TestCatalogIncompatibleMinPlatform(t *testing.T) {
 	ok := pkg("fine", "Fine", "1.0.0")
 	app := Package{Type: "app", ID: "demo", Name: map[string]string{"de": "Demo"}, Versions: []Version{
 		{Version: "1.0.0", Released: "2026-11-20", MinPlatform: "0.6.0", App: []byte(`{"image":"x"}`)}}}
-	p.publish(indexOf(1, future, arm, ok, app))
+	futureApp := Package{Type: "app", ID: "future-app", Name: map[string]string{"de": "FA"}, Versions: []Version{
+		{Version: "1.0.0", Released: "2026-11-20", MinPlatform: "99.0.0", App: []byte(`{"image":"x"}`)}}}
+	p.publish(indexOf(1, future, arm, ok, app, futureApp))
 	e.add(t, p, "q")
 
 	got, err := e.src.Catalog(context.Background(), Filter{}, "de")
@@ -106,9 +108,9 @@ func TestCatalogIncompatibleMinPlatform(t *testing.T) {
 	}
 	want := map[string][2]any{
 		"future": {false, ReasonMinPlatform}, "armonly": {false, ReasonNoArtifact},
-		"fine": {true, ""}, "demo": {true, ""},
+		"fine": {true, ""}, "demo": {true, ""}, "future-app": {false, ReasonMinPlatform},
 	}
-	if len(got) != 4 {
+	if len(got) != 5 {
 		t.Fatalf("got %v", names(got))
 	}
 	for _, v := range got {

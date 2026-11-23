@@ -128,6 +128,7 @@ func newEnv(t *testing.T) *env {
 	}
 	e := &env{db: db, now: time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC), dir: filepath.Join(t.TempDir(), "media")}
 	e.src = NewSources(db, nil, e.dir, func() time.Time { return e.now })
+	t.Cleanup(e.src.Close)
 	return e
 }
 
@@ -462,6 +463,7 @@ func TestMediaOnlyKnownHashes(t *testing.T) {
 	pk.Screenshots = []Media{{URL: p.srv.URL + "/shot.png", SHA256: sumHex(shot), Size: int64(len(shot))}}
 	p.publish(indexOf(1, pk))
 	s := e.add(t, p, "q")
+	e.src.Wait()
 
 	path, ct, err := e.src.Media(s.ID, sumHex(icon))
 	if err != nil || ct != "image/png" || filepath.Base(path) != sumHex(icon) {
@@ -492,9 +494,45 @@ func TestMediaRejectsSVG(t *testing.T) {
 	pk.Screenshots = []Media{{URL: p.srv.URL + "/h.png", SHA256: hex64, Size: int64(len(bad))}}
 	p.publish(indexOf(1, pk))
 	s := e.add(t, p, "q") // the source is added; only the images are skipped
+	e.src.Wait()
 	for _, sha := range []string{sumHex(svg), hex64} {
 		if _, _, err := e.src.Media(s.ID, sha); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("Media(%s) = %v", sha, err)
 		}
+	}
+}
+
+func TestAddDoesNotWaitForImages(t *testing.T) {
+	e := newEnv(t)
+	p := newPublisher(t)
+	release := make(chan struct{})
+	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	t.Cleanup(hang.Close)
+	t.Cleanup(func() { close(release) })
+	pk := pkg("shelly", "Shelly", "1.0.0")
+	pk.Icon = &Media{URL: hang.URL + "/i.png", SHA256: hex64, Size: 10}
+	p.publish(indexOf(1, pk))
+	start := time.Now()
+	s := e.add(t, p, "q")
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("Add took %v", d)
+	}
+	// A refresh does not block either, and a second prefetch is skipped.
+	if err := e.src.Refresh(context.Background(), s.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.src.pmu.Lock()
+	running := e.src.prefetching[s.ID]
+	e.src.pmu.Unlock()
+	if !running {
+		t.Fatal("prefetch not running in the background")
+	}
+	// Close cancels the hanging download.
+	done := make(chan struct{})
+	go func() { e.src.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not stop the prefetch")
 	}
 }

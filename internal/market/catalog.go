@@ -34,15 +34,15 @@ type PackageView struct {
 }
 
 // compatible checks a version against this platform. Apps carry no
-// artifacts and are always compatible.
+// artifacts, so only min_platform applies to them.
 func compatible(typ string, v Version) (bool, string) {
-	if typ == TypeApp {
-		return true, ""
-	}
 	if v.MinPlatform != "" {
 		if c, err := version.Compare(v.MinPlatform, version.Version); err != nil || c > 0 {
 			return false, ReasonMinPlatform
 		}
+	}
+	if typ == TypeApp {
+		return true, ""
 	}
 	if _, ok := v.ArtifactFor(platform); !ok {
 		return false, ReasonNoArtifact
