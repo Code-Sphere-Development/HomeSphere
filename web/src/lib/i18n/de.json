@@ -638,14 +638,21 @@
       "name": "Name",
       "require_2fa": "Zwei-Faktor-Anmeldung erforderlich",
       "none": "Keine Rollen vorhanden.",
-      "confirm_delete": "Die Rolle „{name}“ wird gelöscht. Ihre Freigaben und Zuordnungen entfallen."
+      "confirm_delete": "Die Rolle „{name}“ wird gelöscht. Ihre Freigaben und Zuordnungen entfallen.",
+      "rights": "Rechte",
+      "add_right": "Recht hinzufügen",
+      "no_rights": "Noch keine Rechte.",
+      "members": "Mitglieder",
+      "no_members": "Keine Benutzer in dieser Rolle."
     },
     "effective": {
       "title": "Was darf der Benutzer?",
       "via": "Wirkende Freigabe",
       "role": "Rolle {name}",
       "admin": "Administrator",
-      "admin_note": "Administratoren dürfen alles; die Liste zeigt, was auch ohne Administratorrechte gälte."
+      "admin_note": "Administratoren dürfen alles; die Liste zeigt, was auch ohne Administratorrechte gälte.",
+      "direct": "Direkte Rechte",
+      "all": "Wirksame Rechte je Fähigkeit"
     },
     "grants": {
       "title": "Freigaben",

@@ -638,14 +638,21 @@
       "name": "Name",
       "require_2fa": "Two-factor sign-in required",
       "none": "No roles yet.",
-      "confirm_delete": "The role \"{name}\" will be deleted. Its grants and assignments are removed."
+      "confirm_delete": "The role \"{name}\" will be deleted. Its grants and assignments are removed.",
+      "rights": "Rights",
+      "add_right": "Add right",
+      "no_rights": "No rights yet.",
+      "members": "Members",
+      "no_members": "No users in this role."
     },
     "effective": {
       "title": "What may the user do?",
       "via": "Granting rule",
       "role": "Role {name}",
       "admin": "Administrator",
-      "admin_note": "Administrators may do everything; the list shows what would hold without administrator rights."
+      "admin_note": "Administrators may do everything; the list shows what would hold without administrator rights.",
+      "direct": "Direct rights",
+      "all": "Effective rights per capability"
     },
     "grants": {
       "title": "Grants",

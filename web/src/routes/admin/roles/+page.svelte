@@ -3,7 +3,7 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
-  import { listRoles, type Role } from '$lib/admin/types';
+  import { listRoles, type Grant, type Role } from '$lib/admin/types';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
@@ -11,6 +11,7 @@
   import Dialog from '$lib/components/Dialog.svelte';
 
   let roles = $state<Role[]>([]);
+  let rights = $state<Record<string, number>>({}); // role ID → number of its grants
   let loaded = $state(false);
   let loadError = $state('');
   let form = $state<null | { id: string; name: string; require_2fa: boolean }>(null);
@@ -20,6 +21,11 @@
   async function load() {
     try {
       roles = await listRoles();
+      // One request per role: the core lists grants by subject.
+      const counts = await Promise.all(
+        roles.map((r) => request<{ grants: Grant[] }>('GET', `/admin/grants?role_id=${encodeURIComponent(r.id)}`).then((x) => x.grants.length))
+      );
+      rights = Object.fromEntries(roles.map((r, i) => [r.id, counts[i]]));
       loadError = '';
     } catch (e) {
       loadError = errorMessage(e);
@@ -30,8 +36,10 @@
 
   const columns = [
     { key: 'name', label: t('admin.roles.name'), sortable: true },
-    { key: 'require_2fa', label: t('admin.roles.require_2fa'), sortable: true, value: (r: Role) => (r.require_2fa ? t('admin.yes') : t('admin.no')) }
+    { key: 'require_2fa', label: t('admin.roles.require_2fa'), sortable: true, value: (r: Role) => (r.require_2fa ? t('admin.yes') : t('admin.no')) },
+    { key: 'rights', label: t('admin.roles.rights'), sortable: true, value: (r: Role) => rights[r.id] ?? 0 }
   ];
+  const href = (r: Role) => `/admin/roles/${encodeURIComponent(r.id)}`;
 
   async function save(e: Event) {
     e.preventDefault();
@@ -64,7 +72,10 @@
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
 
 {#if loaded}
-  <DataTable {columns} rows={roles} rowKey={(r) => r.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.roles.title')}>
+  <DataTable {columns} rows={roles} rowKey={(r) => r.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.roles.title')} rowHref={href}>
+    {#snippet cell(r, col, text)}
+      {#if col.key === 'name'}<a href={href(r)}>{text}</a>{:else}{text}{/if}
+    {/snippet}
     {#snippet actions(r)}
       <button type="button" class="secondary" onclick={() => ((act.error = ''), (form = { id: r.id, name: r.name, require_2fa: r.require_2fa }))}>{t('admin.edit')}</button>
       <button type="button" class="danger" onclick={() => confirm.ask(t('admin.roles.confirm_delete', { name: r.name }), () => remove(r), t('admin.delete'))}>{t('admin.delete')}</button>
