@@ -142,6 +142,28 @@ describe('task triggers and the task action', () => {
     expect(screen.getByText(/das Recht Bearbeiten/)).toBeTruthy();
   });
 
+  test('clearing and retyping the day count keeps "in N days" (at least 1)', async () => {
+    render(Harness, { kind: 'action', initial: { type: 'task_create', list_id: 'l-bad', title: 'x', due_in_days: 0 }, ...props });
+    const due = screen.getByLabelText('Fällig') as HTMLSelectElement;
+    await fireEvent.change(due, { target: { value: 'in' } });
+    expect(json().due_in_days).toBe(1);
+    const days = screen.getByLabelText('Tage') as HTMLInputElement;
+    await fireEvent.input(days, { target: { value: '' } });
+    expect(due.value).toBe('in');
+    expect(screen.getByLabelText('Tage')).toBe(days);
+    expect(json().due_in_days).toBe(1);
+    await fireEvent.input(days, { target: { value: '12' } });
+    expect(json().due_in_days).toBe(12);
+    await fireEvent.input(days, { target: { value: '0' } });
+    expect(json().due_in_days).toBe(1);
+    expect(due.value).toBe('in');
+    await fireEvent.input(days, { target: { value: '999' } });
+    expect(json().due_in_days).toBe(365);
+    await fireEvent.change(due, { target: { value: 'today' } });
+    expect(json().due_in_days).toBe(0);
+    expect(screen.queryByLabelText('Tage')).toBeNull();
+  });
+
   test('a wait does not offer task triggers', () => {
     render(Harness, { kind: 'action', initial: { type: 'wait', until: { type: 'event', events: [] }, timeout_seconds: 60 }, ...props });
     const types = screen.getAllByLabelText('Art').map((s) => opts(s).map((o) => o.value)).flat();

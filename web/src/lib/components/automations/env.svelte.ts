@@ -24,7 +24,7 @@ export interface TaskRef {
 }
 
 /** Sorted by name, as people read it ("Liste 2" before "Liste 10"). */
-const byName = <T>(list: T[], name: (x: T) => string): T[] =>
+export const byName = <T>(list: T[], name: (x: T) => string): T[] =>
   [...list].sort((a, b) => name(a).localeCompare(name(b), undefined, { numeric: true, sensitivity: 'base' }));
 
 export interface UserRef {
@@ -71,7 +71,7 @@ export class EditorEnv {
     ]);
     if (devices.status === 'fulfilled') this.caps = capRefs(devices.value);
     if (modes.status === 'fulfilled') this.modes = modes.value.modes;
-    if (persons.status === 'fulfilled') this.persons = persons.value.persons;
+    if (persons.status === 'fulfilled') this.persons = byName(persons.value.persons, (p) => p.name);
     if (users.status === 'fulfilled') this.users = users.value;
     if (roles.status === 'fulfilled') this.roles = roles.value;
     if (taskLists.status === 'fulfilled') this.taskLists = byName(taskLists.value.lists.map(({ id, name }) => ({ id, name })), (l) => l.name);

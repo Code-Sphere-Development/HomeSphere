@@ -21,8 +21,9 @@ const (
 	triggerTaskCompleted = "task_completed"
 )
 
-// automationBuffer is the bus buffer of Automations.Run.
-const automationBuffer = 64
+// automationBuffer is the bus buffer of Automations.Run: a completion
+// lost to a full buffer cannot be replayed (logged).
+const automationBuffer = 256
 
 // Automations connects the task lists to the automation engine (spec §9):
 // it is the TriggerSource of task_due and task_completed, carries out
@@ -97,11 +98,13 @@ func (a *Automations) Run(ctx context.Context) {
 	a.since = a.clock.Now()
 	a.mu.Unlock()
 	var bus <-chan events.Event
+	var sub *events.Subscription
 	if a.bus != nil {
-		ch, cancel := a.bus.Subscribe(automationBuffer, events.KindTasksChanged, events.KindTaskCompleted)
-		defer cancel()
-		bus = ch
+		sub = a.bus.SubscribeWithStats(automationBuffer, events.KindTasksChanged, events.KindTaskCompleted)
+		defer sub.Cancel()
+		bus = sub.C
 	}
+	var dropped uint64
 	wake := make(chan struct{}, 1)
 	var timer automations.Timer
 	defer func() {
@@ -137,6 +140,13 @@ func (a *Automations) Run(ctx context.Context) {
 		case <-wake:
 			recheck = true
 		case ev := <-bus:
+			if n := sub.Dropped(); n > dropped {
+				// Lost completions do not fire task_completed; lost
+				// changes are caught up by the recheck below.
+				slog.Warn("tasks: automation trigger events dropped", "count", n-dropped)
+				dropped = n
+				recheck = true
+			}
 			switch ev.Kind {
 			case events.KindTaskCompleted:
 				if ce, ok := ev.Payload.(CompletedEvent); ok {

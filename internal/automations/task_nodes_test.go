@@ -177,7 +177,7 @@ func TestTaskCreateActionNeedsEdit(t *testing.T) {
 	t.Cleanup(eng.Close)
 
 	def := eventDef(`{"type":"task_completed","list_id":"kueche"}`, "",
-		`{"type":"task_create","list_id":"kueche","title":"Spülmaschine ausräumen","notes":"n","due_in_days":2},`+
+		`{"type":"task_create","list_id":"kueche","title":"  Spülmaschine ausräumen ","notes":"n","due_in_days":2},`+
 			`{"type":"notify","title":"angelegt","recipients":{"admins":true}}`)
 	a, err := svc.Create(ctx, NewRule{Name: "Regel", Kind: KindEvent, Enabled: true, OwnerUserID: f.owner.UserID,
 		RunMode: RunQueued, Definition: json.RawMessage(def)})

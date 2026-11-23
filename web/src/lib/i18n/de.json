@@ -2175,7 +2175,7 @@
     "task_due_none": "ohne Fälligkeit",
     "task_due_today": "heute",
     "task_due_in": "in … Tagen",
-    "task_due_hint": "Feuert einmal je Fälligkeit: zur Uhrzeit der Aufgabe, ohne Uhrzeit zur Standard-Erinnerungszeit. Der Besitzer der Regel braucht auf der Liste mindestens das Recht Ansehen.",
+    "task_due_hint": "Feuert einmal je Fälligkeit: zur Uhrzeit der Aufgabe, ohne Uhrzeit zur Standard-Erinnerungszeit. Löst nicht aus, wenn die Aufgabe erst nach ihrer Fälligkeit angelegt, geändert oder verspätet erledigt wurde. Der Besitzer der Regel braucht auf der Liste mindestens das Recht Ansehen.",
     "task_completed_hint": "Feuert beim Abhaken. Die Person ist die, die gerade dran war. Der Besitzer der Regel braucht auf der Liste mindestens das Recht Ansehen.",
     "task_create_hint": "Der Besitzer der Regel braucht auf der Liste das Recht Bearbeiten. Die Fälligkeit zählt ab dem Tag des Laufs."
   },

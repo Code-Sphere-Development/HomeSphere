@@ -113,7 +113,7 @@
       <Field label={t('automations.fields.person_id')} issues={at('person_id')}>
         <select value={node.person_id} onchange={(e) => (node.person_id = e.currentTarget.value)}>
           <option value="anyone">{t('automations.anyone')}</option>
-          {#each [...env.persons].sort((a, b) => a.name.localeCompare(b.name)) as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+          {#each env.persons as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
         </select>
       </Field>
       <Field label={t('automations.fields.to_presence')} issues={at('to')}>

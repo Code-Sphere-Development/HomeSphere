@@ -60,7 +60,10 @@
       !(recipients.admins === true || recipients.all_users === true || strings(recipients, 'user_ids').length || strings(recipients, 'role_ids').length)
   );
 
-  const setType = (e: Event) => (node = newNode('action', (e.currentTarget as HTMLSelectElement).value));
+  const setType = (e: Event) => {
+    dueMode = null;
+    node = newNode('action', (e.currentTarget as HTMLSelectElement).value);
+  };
 
   function setCommand(e: Event) {
     node.name = (e.currentTarget as HTMLSelectElement).value;
@@ -105,11 +108,20 @@
   const addDefault = () => (node.default = [newNode('action', 'stop')]);
   const levelOf = (e: Event) => (node.level = (e.currentTarget as HTMLSelectElement).value);
   const awaitContinue = $derived(node.continue_on_timeout !== false);
-  // task_create: due "none" (no due_in_days), "today" (0) or "in" N days.
-  const dueChoice = $derived(typeof node.due_in_days !== 'number' ? 'none' : node.due_in_days === 0 ? 'today' : 'in');
+  // task_create: due "none" (no due_in_days), "today" (0) or "in" N days. The
+  // choice is kept locally once made, so editing the day count never flips it.
+  let dueMode = $state<'none' | 'today' | 'in' | null>(null);
+  const dueChoice = $derived(dueMode ?? (typeof node.due_in_days !== 'number' ? 'none' : node.due_in_days === 0 ? 'today' : 'in'));
   function setDue(choice: string) {
+    dueMode = choice as 'none' | 'today' | 'in';
     if (choice === 'none') delete node.due_in_days;
-    else node.due_in_days = choice === 'today' ? 0 : 1;
+    else node.due_in_days = choice === 'today' ? 0 : Math.max(1, num(node, 'due_in_days'));
+  }
+  /** The day count of "in N days": an empty or unreadable field writes nothing; at least 1, at most the maximum. */
+  function setDueDays(raw: string) {
+    const n = Math.trunc(Number(raw));
+    if (raw.trim() === '' || !Number.isFinite(n)) return;
+    node.due_in_days = Math.min(TASK_DUE_DAYS_MAX, Math.max(1, n));
   }
   function setOptional(k: string, v: string) {
     if (v) node[k] = v;
@@ -332,13 +344,13 @@
       </Field>
       {#if dueChoice === 'in'}
         <Field label={t('automations.fields.due_days')}>
-          <input type="number" min="1" max={TASK_DUE_DAYS_MAX} step="1" value={num(node, 'due_in_days')} oninput={(e) => (node.due_in_days = Math.trunc(Number(e.currentTarget.value)) || 0)} />
+          <input type="number" min="1" max={TASK_DUE_DAYS_MAX} step="1" value={num(node, 'due_in_days')} oninput={(e) => setDueDays(e.currentTarget.value)} />
         </Field>
       {/if}
       <Field label={t('automations.fields.assignee')} issues={at('person_id')}>
         <select value={str(node, 'person_id')} onchange={(e) => setOptional('person_id', e.currentTarget.value)}>
           <option value="">{t('automations.task_nobody')}</option>
-          {#each [...env.persons].sort((a, b) => a.name.localeCompare(b.name)) as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+          {#each env.persons as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
           {#each missingIds(str(node, 'person_id') ? [str(node, 'person_id')] : [], env.persons) as id (id)}<option value={id}>{t('automations.unknown_option', { id })}</option>{/each}
         </select>
       </Field>
