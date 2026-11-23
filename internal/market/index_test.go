@@ -96,8 +96,13 @@ func TestParseIndexRejects(t *testing.T) {
 			a := i.Packages[0].Versions[0].Artifacts
 			i.Packages[0].Versions[0].Artifacts = append(a, a[0])
 		},
-		"bad requires": func(i *Index) { i.Packages[0].Requires = []Ref{{"widget", "X"}} },
-		"no name":      func(i *Index) { i.Packages[0].Name = nil },
+		"bad requires":          func(i *Index) { i.Packages[0].Requires = []Ref{{"widget", "X"}} },
+		"no name":               func(i *Index) { i.Packages[0].Name = nil },
+		"relative artifact url": func(i *Index) { i.Packages[0].Versions[0].Artifacts[0].URL = "/a.tgz" },
+		"file artifact url":     func(i *Index) { i.Packages[0].Versions[0].Artifacts[0].URL = "file:///etc/passwd" },
+		"relative media url":    func(i *Index) { i.Packages[0].Icon.URL = "icon.png" },
+		"ftp media url":         func(i *Index) { i.Packages[0].Icon.URL = "ftp://x/i.png" },
+		"relative rating url":   func(i *Index) { i.Packages[0].Rating.URL = "//x/r" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

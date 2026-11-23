@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"time"
 
@@ -194,6 +195,9 @@ func (p Package) validate() error {
 		if r.Count < 0 {
 			return errors.New("rating.count negativ")
 		}
+		if r.URL != "" && !validHTTPURL(r.URL) {
+			return errors.New("rating.url muss eine absolute http(s)-Adresse sein")
+		}
 	}
 	for _, r := range p.Requires {
 		if !validID(r.Type, r.ID) {
@@ -217,9 +221,18 @@ func (p Package) validate() error {
 	return nil
 }
 
+// validHTTPURL reports whether s is an absolute http(s) URL with a host.
+func validHTTPURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
 func (m Media) validate() error {
 	if m.URL == "" {
 		return errors.New("url fehlt")
+	}
+	if !validHTTPURL(m.URL) {
+		return errors.New("url muss eine absolute http(s)-Adresse sein")
 	}
 	if !sha256Pattern.MatchString(m.SHA256) {
 		return errors.New("sha256 muss 64 Zeichen Kleinbuchstaben-Hex sein")
@@ -276,6 +289,9 @@ func (a Artifact) validate(typ string) error {
 	}
 	if a.URL == "" {
 		return errors.New("url fehlt")
+	}
+	if !validHTTPURL(a.URL) {
+		return errors.New("url muss eine absolute http(s)-Adresse sein")
 	}
 	if !sha256Pattern.MatchString(a.SHA256) {
 		return errors.New("sha256 muss 64 Zeichen Kleinbuchstaben-Hex sein")
