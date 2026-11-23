@@ -141,6 +141,12 @@ type Installer struct {
 	closed bool
 	jobs   map[string]*Job
 	wg     sync.WaitGroup // counts the held slot (acquire)
+	// staged is the plugin tree a dry run (Prepare) left in staging; the
+	// next job takes it (prepare.go).
+	staged *stagedPlugin
+	// held is the staged tree taken by the current slot holder between
+	// acquire and the start of its job; only the holder touches it.
+	held *stagedPlugin
 
 	afterAcquire func() // test hook: runs between acquire and prepare
 }
@@ -156,6 +162,9 @@ type target struct {
 	typ string
 	pkg Package
 	ver Version
+	// staged: a dry run left this version's verified plugin tree in
+	// staging; it is installed without downloading again.
+	staged bool
 }
 
 func (i *Installer) supports(typ string) bool {
@@ -274,7 +283,8 @@ func (i *Installer) present(ctx context.Context, typ, id string) (bool, error) {
 }
 
 // runJob takes the job slot, runs prepare synchronously (validation; its
-// error is returned and nothing runs) and then the job it returns.
+// error is returned and nothing runs) and then the job it returns. A tree
+// staged by a dry run is dropped unless prepare claimed it.
 func (i *Installer) runJob(typ, id, firstStep string, prepare func() (jobFunc, error)) (string, error) {
 	if err := i.acquire(); err != nil {
 		return "", err
@@ -282,7 +292,10 @@ func (i *Installer) runJob(typ, id, firstStep string, prepare func() (jobFunc, e
 	if i.afterAcquire != nil {
 		i.afterAcquire()
 	}
+	i.held = i.takeStaged()
 	fn, err := prepare()
+	i.held.discard(i.d.StagingDir)
+	i.held = nil
 	if err != nil {
 		i.release()
 		return "", err
@@ -295,38 +308,50 @@ func (i *Installer) runJob(typ, id, firstStep string, prepare func() (jobFunc, e
 // leaves it disabled.
 func (i *Installer) Install(ctx context.Context, actor audit.Actor, sourceID, typ, id, version string) (string, error) {
 	return i.runJob(typ, id, StepDownload, func() (jobFunc, error) {
-		if err := i.checkType(typ); err != nil {
-			return nil, err
-		}
-		prior, err := i.d.Sources.GetInstalled(ctx, typ, id)
-		switch {
-		case errors.Is(err, ErrNotFound):
-		case err != nil:
-			return nil, err
-		case prior.SourceID != sourceID:
-			return nil, ErrWrongSource
-		case prior.State == StateInstalled:
-			return nil, ErrInstalled
-		}
-		var priorPtr *Installed
-		if err == nil {
-			priorPtr = &prior // a failed install or restore of this source: try again
-		}
-		src, err := i.enabledSource(ctx, sourceID)
+		t, prior, err := i.installTarget(ctx, sourceID, typ, id, version)
 		if err != nil {
 			return nil, err
 		}
-		t, err := i.resolve(ctx, src, typ, id, version)
-		if err != nil {
-			return nil, err
-		}
-		if priorPtr == nil && i.taken(typ, id) {
-			return nil, ErrIDTaken
-		}
+		t.staged = i.claimStaged(t)
 		return func(ctx context.Context, step func(string)) error {
-			return i.deploy(ctx, step, actor, ActionInstall, t, priorPtr)
+			return i.deploy(ctx, step, actor, ActionInstall, t, prior)
 		}, nil
 	})
+}
+
+// installTarget validates an install (also of a dry run) and resolves its
+// version. prior is the row of a failed install or restore from the same
+// source, nil for a first install.
+func (i *Installer) installTarget(ctx context.Context, sourceID, typ, id, version string) (target, *Installed, error) {
+	if err := i.checkType(typ); err != nil {
+		return target{}, nil, err
+	}
+	prior, err := i.d.Sources.GetInstalled(ctx, typ, id)
+	switch {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
+		return target{}, nil, err
+	case prior.SourceID != sourceID:
+		return target{}, nil, ErrWrongSource
+	case prior.State == StateInstalled:
+		return target{}, nil, ErrInstalled
+	}
+	var priorPtr *Installed
+	if err == nil {
+		priorPtr = &prior // a failed install or restore of this source: try again
+	}
+	src, err := i.enabledSource(ctx, sourceID)
+	if err != nil {
+		return target{}, nil, err
+	}
+	t, err := i.resolve(ctx, src, typ, id, version)
+	if err != nil {
+		return target{}, nil, err
+	}
+	if priorPtr == nil && i.taken(typ, id) {
+		return target{}, nil, ErrIDTaken
+	}
+	return t, priorPtr, nil
 }
 
 // Update installs version ("" = newest compatible) of an installed
@@ -425,6 +450,9 @@ func (i *Installer) put(ctx context.Context, step func(string), t target, fresh 
 	art, ok := t.ver.ArtifactFor(platform)
 	if !ok {
 		return "", ErrIncompatible
+	}
+	if t.staged { // downloaded, verified and extracted by the dry run
+		return art.SHA256, i.putPlugin(ctx, step, "", id, t.ver.Version, fresh)
 	}
 	step(StepDownload)
 	path, sum, err := i.download(ctx, t.src, art)
@@ -535,45 +563,25 @@ func (i *Installer) download(ctx context.Context, src Source, a Artifact) (path,
 	return f.Name(), hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// putPlugin extracts the artifact into the emptied staging directory,
-// checks the manifest and has PluginOps install it while the plugin is
-// stopped. Rescan restarts it if it is enabled; a first install is
-// recorded disabled before.
+// putPlugin extracts the artifact into the emptied staging directory
+// (artifact "": a dry run extracted it already), checks the manifest and
+// has PluginOps install it while the plugin is stopped. Rescan restarts it
+// if it is enabled; a first install is recorded disabled before.
 func (i *Installer) putPlugin(ctx context.Context, step func(string), artifact, id, version string, fresh bool) error {
-	step(StepExtract)
 	staging := filepath.Join(i.d.StagingDir, id)
-	if err := os.MkdirAll(i.d.StagingDir, 0o700); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(staging); err != nil {
-		return err
-	}
-	if err := os.Mkdir(staging, 0o700); err != nil {
-		return err
-	}
 	defer func() {
 		if err := os.RemoveAll(staging); err != nil {
 			slog.Error("market: empty staging", "plugin", id, "err", err)
 		}
 	}()
-	f, err := os.Open(artifact)
-	if err != nil {
+	if artifact != "" {
+		step(StepExtract)
+		if err := i.extractPlugin(artifact, staging); err != nil {
+			return err
+		}
+	}
+	if _, err := checkStagedManifest(staging, id, version); err != nil {
 		return err
-	}
-	err = pluginpkg.ExtractTarGz(f, staging, pluginpkg.PluginLimits)
-	f.Close()
-	if err != nil {
-		return fmt.Errorf("market: Paket entpacken: %w", err)
-	}
-	m, err := plugins.LoadManifest(staging)
-	if err != nil {
-		return fmt.Errorf("market: %w", err)
-	}
-	switch {
-	case m.ID != id || m.Version != version:
-		return fmt.Errorf("market: Manifest ist %s %s, erwartet %s %s", m.ID, m.Version, id, version)
-	case m.Builtin || len(m.Devices) > 0:
-		return fmt.Errorf("market: Marktplatz-Plugins dürfen nicht builtin sein und keine Geräte nutzen")
 	}
 
 	step(StepActivate)
@@ -583,6 +591,46 @@ func (i *Installer) putPlugin(ctx context.Context, step func(string), artifact, 
 		}
 	}
 	return i.withPluginStopped(ctx, id, func() error { return i.d.PluginOps.Install(ctx, id) })
+}
+
+// extractPlugin unpacks a plugin artifact into the emptied staging
+// directory.
+func (i *Installer) extractPlugin(artifact, staging string) error {
+	if err := os.MkdirAll(i.d.StagingDir, 0o700); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(staging); err != nil {
+		return err
+	}
+	if err := os.Mkdir(staging, 0o700); err != nil {
+		return err
+	}
+	f, err := os.Open(artifact)
+	if err != nil {
+		return err
+	}
+	err = pluginpkg.ExtractTarGz(f, staging, pluginpkg.PluginLimits)
+	f.Close()
+	if err != nil {
+		return fmt.Errorf("market: Paket entpacken: %w", err)
+	}
+	return nil
+}
+
+// checkStagedManifest loads the staged manifest and checks that it is the
+// index's id and version and neither builtin nor using devices.
+func checkStagedManifest(staging, id, version string) (plugins.Manifest, error) {
+	m, err := plugins.LoadManifest(staging)
+	if err != nil {
+		return plugins.Manifest{}, fmt.Errorf("market: %w", err)
+	}
+	switch {
+	case m.ID != id || m.Version != version:
+		return plugins.Manifest{}, fmt.Errorf("market: Manifest ist %s %s, erwartet %s %s", m.ID, m.Version, id, version)
+	case m.Builtin || len(m.Devices) > 0:
+		return plugins.Manifest{}, fmt.Errorf("market: Marktplatz-Plugins dürfen nicht builtin sein und keine Geräte nutzen")
+	}
+	return m, nil
 }
 
 // withPluginStopped runs op while plugin id is stopped, then rescans it

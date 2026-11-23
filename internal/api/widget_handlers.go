@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"smarthome/internal/dashboards"
+	"smarthome/internal/market"
 	"smarthome/internal/plugins"
 	"smarthome/internal/widgets"
 )
@@ -100,6 +101,15 @@ func (s *server) widgetAsset(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", time.Time{}, body)
 }
 
+// adminWidgetView is an installed widget package with where it came from.
+type adminWidgetView struct {
+	widgets.Package
+	// Origin is "market" (installed from a source, MarketSource) or
+	// "upload" (uploaded by hand).
+	Origin       string `json:"origin"`
+	MarketSource string `json:"market_source"`
+}
+
 // adminListWidgets lists the installed widget packages (sorted by title).
 func (s *server) adminListWidgets(w http.ResponseWriter, r *http.Request) {
 	pkgs, err := s.deps.Widgets.List(r.Context())
@@ -107,7 +117,20 @@ func (s *server) adminListWidgets(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"widgets": pkgs})
+	origins, err := s.marketOrigins(r.Context(), market.TypeWidget)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	out := make([]adminWidgetView, 0, len(pkgs))
+	for _, p := range pkgs {
+		v := adminWidgetView{Package: p, Origin: "upload"}
+		if src, ok := origins[p.ID]; ok {
+			v.Origin, v.MarketSource = "market", src
+		}
+		out = append(out, v)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"widgets": out})
 }
 
 // adminInstallWidget installs or updates (same id) a widget package from
@@ -185,10 +208,24 @@ func (s *server) uploadError(w http.ResponseWriter, err error) {
 // adminRemoveWidget removes a widget package (audited as widget.remove).
 // Layouts keep widgets of the removed type: viewers see an error tile in
 // their place (the code is gone), and a layout save keeps them as long
-// as they are unchanged (see dashboards.Service.SetLayout).
+// as they are unchanged (see dashboards.Service.SetLayout). A package
+// installed from the marketplace is removed there (409 market_managed),
+// so its record does not go stale.
 func (s *server) adminRemoveWidget(w http.ResponseWriter, r *http.Request) {
 	a := authFrom(r.Context())
-	p, err := s.deps.Widgets.Remove(r.Context(), chi.URLParam(r, "id"), a.user.Username)
+	id := chi.URLParam(r, "id")
+	if s.deps.Market != nil {
+		_, err := s.deps.Market.GetInstalled(r.Context(), market.TypeWidget, id)
+		switch {
+		case err == nil:
+			writeError(w, http.StatusConflict, CodeMarketManaged, "the package was installed from the marketplace; remove it there")
+			return
+		case !errors.Is(err, market.ErrNotFound):
+			internalError(w, r, err)
+			return
+		}
+	}
+	p, err := s.deps.Widgets.Remove(r.Context(), id, a.user.Username)
 	if errors.Is(err, widgets.ErrNotFound) {
 		notFound(w, r)
 		return

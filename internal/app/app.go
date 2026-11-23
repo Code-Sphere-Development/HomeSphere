@@ -31,6 +31,7 @@ import (
 	"smarthome/internal/helpers"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
+	"smarthome/internal/market"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/notify"
 	"smarthome/internal/notify/telegram"
@@ -42,6 +43,7 @@ import (
 	"smarthome/internal/settings"
 	"smarthome/internal/store"
 	"smarthome/internal/stream"
+	"smarthome/internal/supervisor"
 	"smarthome/internal/widgets"
 )
 
@@ -128,6 +130,10 @@ type App struct {
 	appsMgr     *apps.Manager
 	appCheck    *apps.Checker
 	appService  *api.AppService
+	// marketSources and marketInst are the marketplace: sources (index
+	// fetches, media cache) and the installer of its packages.
+	marketSources *market.Sources
+	marketInst    *market.Installer
 	// appJobsCtx is the lifetime of the supervisor job follow-ups; Run
 	// cancels it (stopAppJobs) at shutdown.
 	appJobsCtx  context.Context
@@ -214,7 +220,10 @@ func New(cfg Config) (*App, error) {
 	a.engine = policy.NewEngine(a.grants, policy.NewIdentityLookup(a.identity), nil)
 	a.devices = devices.NewRegistry(db, a.bus, a.engine, a.grants)
 	a.dashboards = dashboards.New(db)
-	a.dashboards.SetMarketTemplates(dashboards.NewTemplateStore(l.MarketTemplatesDir()))
+	// Installed market templates: the dashboards read them, the market
+	// installer writes them (same store).
+	marketTemplates := dashboards.NewTemplateStore(l.MarketTemplatesDir())
+	a.dashboards.SetMarketTemplates(marketTemplates)
 	a.devices.OnDeviceMerged(a.dashboards.HandleDeviceMerged)
 	if err := a.dashboards.EnsureDefaults(context.Background()); err != nil {
 		db.Close()
@@ -374,6 +383,10 @@ func New(cfg Config) (*App, error) {
 		Super: appSuper, BaseCtx: a.appJobsCtx, Bus: a.bus}
 	// A port taken by something else is tried again every check round.
 	a.appCheck.SetPortRetry(a.appsMgr.AnyPortBusy, a.appsMgr.Reload)
+	if err := a.newMarket(appSuper, marketTemplates, cfg.Launcher); err != nil {
+		db.Close()
+		return nil, err
+	}
 	srv := api.NewServer(api.Deps{
 		Identity:         a.identity,
 		Settings:         a.settings,
@@ -402,10 +415,61 @@ func New(cfg Config) (*App, error) {
 		Restart:          a.requestRestart,
 		Apps:             a.appsMgr,
 		AppService:       a.appService,
+		Market:           a.marketSources,
+		MarketInstaller:  a.marketInst,
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
 }
+
+// newMarket wires the marketplace (spec §4–§8): the sources, the
+// supervisor-backed app installer and the package installer. With
+// isolation the launcher installs market plugins (root-owned copies),
+// without it the core does (plugins.ExecInstaller).
+func (a *App) newMarket(appSuper *appsup.Client, templates *dashboards.TemplateStore, launcher plugins.Launcher) error {
+	l := a.cfg.Layout
+	catalog, err := supervisor.LoadCatalog()
+	if err != nil {
+		return fmt.Errorf("app: app catalog: %w", err)
+	}
+	a.marketSources = market.NewSources(a.db, nil, l.MarketMediaDir(), nil)
+	marketApps := &market.SupervisorApps{Client: appSuper, Sources: a.marketSources, Catalog: catalog,
+		AfterChange: a.appService.Sync}
+	a.marketSources.OnIndex = func(src market.Source, data []byte, sig string) {
+		marketApps.OnIndex(src, data, sig)
+		a.announceMarket()
+	}
+	// The supervisor gets the indexes again after it lost them (restart).
+	a.appCheck.SetSupervisorSync(marketApps.Sync)
+	var ops plugins.PluginInstaller = plugins.ExecInstaller{MarketDir: l.MarketPluginsDir(),
+		StagingDir: l.MarketStagingDir(), DataDir: l.Plugins()}
+	if li, ok := launcher.(plugins.PluginInstaller); ok && a.host.IsolationEnabled() {
+		ops = li
+	}
+	a.marketInst = market.NewInstaller(market.InstallerDeps{
+		DB:        a.db,
+		Sources:   a.marketSources,
+		Plugins:   a.host,
+		PluginOps: ops,
+		Widgets:   a.widgets,
+		BuiltinWidget: func(typ string) bool {
+			_, ok := dashboards.BuiltinCatalog().Lookup(typ)
+			return ok
+		},
+		Templates:   templates,
+		Apps:        marketApps,
+		StagingDir:  l.MarketStagingDir(),
+		DownloadDir: l.MarketDownloadsDir(),
+		Audit:       a.audit,
+		Notify:      a.announceMarket,
+	})
+	// A widget package from the marketplace is not replaced by an upload.
+	a.widgets.IsMarket = a.marketInst.IsMarketWidget
+	return nil
+}
+
+// announceMarket tells the WebSocket clients that the marketplace changed.
+func (a *App) announceMarket() { a.bus.Publish(events.Event{Kind: events.KindMarketChanged}) }
 
 // Environment variables that point the hardware detection at other
 // directories (end-to-end tests fake a stick with them).
@@ -651,6 +715,11 @@ func (a *App) Run(ctx context.Context) (err error) {
 	}
 	defer a.mqtt.Close()
 
+	// The official source exists before anything reads the sources. A bad
+	// built-in key is logged; the platform runs without that source.
+	if err := a.marketSources.Seed(context.Background()); err != nil {
+		slog.Error("app: market: official source not seeded", "err", err)
+	}
 	// The host's lifetime is ended by Stop below, not by ctx: plugins must
 	// outlive the HTTP server during shutdown.
 	if err := a.host.Start(context.Background()); err != nil {
@@ -722,6 +791,26 @@ func (a *App) Run(ctx context.Context) (err error) {
 	defer func() {
 		stopChecks()
 		checkWG.Wait()
+	}()
+
+	// Market packages missing on disk (after a restore) are reinstalled
+	// before the API serves, one after the other; failures are recorded
+	// with the packages and never stop the start. The installer closes
+	// first at shutdown (waiting for a running job), before the app
+	// follow-ups, the app ports and the plugin host it uses.
+	if err := a.marketInst.Restore(context.Background()); err != nil {
+		slog.Error("app: market: restore installed packages", "err", err)
+	}
+	defer a.marketInst.Close()
+	// Sources are fetched in the background (first after a minute, then
+	// every 6 h); the loop and the media prefetch end before the store.
+	marketCtx, stopMarket := context.WithCancel(context.Background())
+	var marketWG sync.WaitGroup
+	marketWG.Go(func() { a.marketSources.Run(marketCtx) })
+	defer func() {
+		stopMarket()
+		marketWG.Wait()
+		a.marketSources.Close()
 	}()
 
 	srv := &http.Server{Handler: a.handler, ReadHeaderTimeout: 10 * time.Second}

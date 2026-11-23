@@ -31,7 +31,13 @@ type PackageView struct {
 	Incompatible         string // reason key if !Compatible
 	Installed            *Installed
 	UpdateAvailable      bool
+	// UpdateVersion is the newest compatible version if UpdateAvailable.
+	UpdateVersion string
 }
+
+// Compatible checks a version of a package of type typ against this
+// platform and returns the reason key if it does not fit.
+func Compatible(typ string, v Version) (bool, string) { return compatible(typ, v) }
 
 // compatible checks a version against this platform. Apps carry no
 // artifacts, so only min_platform applies to them.
@@ -111,7 +117,7 @@ func (s *Sources) Catalog(ctx context.Context, filter Filter, lang string) ([]Pa
 				v.Installed = in
 				if lc, ok := latestCompatible(p, src.Prerelease); ok {
 					if c, err := version.Compare(in.Version, lc.Version); err == nil && c < 0 {
-						v.UpdateAvailable = true
+						v.UpdateAvailable, v.UpdateVersion = true, lc.Version
 					}
 				}
 			}
