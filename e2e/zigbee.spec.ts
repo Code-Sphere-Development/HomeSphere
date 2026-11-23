@@ -102,6 +102,18 @@ test.afterAll(async () => {
   await admin?.close();
 });
 
+test('zigbee: "Gerät hinzufügen" on the Integrationen tab leads to the pairing page', async () => {
+  await page.goto('/admin/geraete-dienste/integrationen');
+  await page.getByRole('button', { name: 'Gerät hinzufügen' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Gerät hinzufügen' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('link', { name: /Zigbee-Gerät koppeln/ }).click();
+  await expect(page).toHaveURL(/\/p\/zigbee\/pair\?from=add$/);
+  await expect(page.locator('zigbee-pairing-page').getByText('Schritt 1 von 3')).toBeVisible();
+  // Opened from the dialog, the page leads back to the Integrationen tab.
+  await expect(page.getByRole('main').getByRole('link', { name: 'Integrationen' })).toHaveAttribute('href', '/admin/geraete-dienste/integrationen');
+});
+
 test('zigbee: pair, name, area, settings, rejoin restores', async () => {
   const area = await ok(admin.request, 'POST', '/admin/areas', { name: 'Flur' });
 

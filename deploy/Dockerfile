@@ -43,6 +43,9 @@ RUN cd plugins-src/matter && npm run build
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS build
 ARG TARGETOS
 ARG TARGETARCH
+# Platform version (internal/version; compared with min_platform of
+# marketplace packages): make docker passes VERSION.
+ARG VERSION=0.6.0-dev
 WORKDIR /src
 # go.mod replaces mochi-mqtt with the patched copy in third_party/.
 COPY go.mod go.sum ./
@@ -55,7 +58,7 @@ COPY --from=matter /src/plugins/matter/dist ./plugins/matter/dist
 # launcher (internal/launcher).
 ENV CGO_ENABLED=0
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/smarthome ./cmd/smarthome && \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X smarthome/internal/version.Version=${VERSION}" -o /out/smarthome ./cmd/smarthome && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-simulator ./cmd/plugin-simulator && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-hass ./cmd/plugin-hass && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-zigbee ./cmd/plugin-zigbee && \

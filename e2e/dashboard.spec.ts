@@ -364,7 +364,10 @@ binding: none
     await expect(tile(page, 'E2E Gruß')).toBeVisible();
     await save(page);
     await page.getByRole('button', { name: 'Fertig' }).click();
-    await expect(page.getByText('Hallo vom Paket')).toBeVisible();
+    // Widget packages run in the sandbox frame (Teilprojekt 6).
+    const frame = page.locator('iframe[title="x-e2e-gruss"]');
+    await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+    await expect(page.frameLocator('iframe[title="x-e2e-gruss"]').getByText('Hallo vom Paket')).toBeVisible();
   } finally {
     // Cleanup, also after a failure, so a re-run starts clean: tiles of a removed package type stay in
     // layouts (shown as an error tile), so the test's tile is taken out first, then the package.

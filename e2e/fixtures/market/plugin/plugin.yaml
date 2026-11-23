@@ -1,0 +1,18 @@
+# Marketplace plugin of e2e/market.spec.ts. The test copies this directory,
+# sets the version, adds the program (cmd/fake-market-plugin, built by
+# e2e/run.sh) and packs it with `smarthome market pack`.
+id: e2e-markt
+name: {de: E2E Marktplugin, en: E2E market plugin}
+version: 0.0.0
+protocol: 1
+executable: fake-market-plugin
+ui:
+  pages:
+    - id: main
+      title: {de: Marktseite, en: Market page}
+      icon: "mdi:store"
+      element: e2e-market-page
+      script: ui/page.js
+      min: admin
+  actions:
+    - {id: hello, min: admin}

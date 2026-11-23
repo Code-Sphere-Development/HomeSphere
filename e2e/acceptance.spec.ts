@@ -90,7 +90,7 @@ async function grant(g: Record<string, string>) {
 
 // --- 1. setup -----------------------------------------------------------------
 
-test('Einrichtung: erstes Admin-Konto, Zwei-Faktor-Anmeldung ist Pflicht', async () => {
+test('Einrichtung: erstes Admin-Konto; eingeschaltete Zwei-Faktor-Pflicht verlangt die Einrichtung', async () => {
   const state = await ok(admin.request, 'GET', '/auth/state');
   expect(state.setup_required).toBe(true);
 
@@ -101,7 +101,15 @@ test('Einrichtung: erstes Admin-Konto, Zwei-Faktor-Anmeldung ist Pflicht', async
   await adminPage.getByLabel('Passwort').fill(PASSWORD);
   await adminPage.getByRole('button', { name: 'Konto anlegen' }).click();
 
-  // The first administrator must set up 2FA before anything else.
+  // The 2FA duty for admins is off by default: setup ends in the app.
+  await expect(adminPage.getByRole('navigation', { name: 'Hauptnavigation' })).toBeVisible();
+  await expect(adminPage).not.toHaveURL(/\/enroll$/);
+  expect((await ok(admin.request, 'GET', '/auth/state')).totp_enrollment_required).toBe(false);
+
+  // Switched on, the administrator must set up 2FA before anything else
+  // (the later cases sign in with password and second factor).
+  await ok(admin.request, 'PATCH', '/admin/settings', { 'security.require_admin_2fa': true });
+  await adminPage.goto('/');
   await expect(adminPage).toHaveURL(/\/enroll$/);
   const secret = adminPage.locator('p', { hasText: 'Oder gib diesen Schlüssel manuell ein:' }).locator('code');
   await expect(secret).toHaveText(/^[A-Z2-7]+=*$/);
@@ -339,6 +347,23 @@ test('Gruppe: zwei Lampen und ein Stecker als Licht; wer nur zwei steuern darf, 
   }
 });
 
+test('Gruppe über das Formular anlegen: Mitglieder sind Fähigkeiten, nicht Geräte', async () => {
+  await adminPage.goto('/admin/groups');
+  await adminPage.getByRole('button', { name: 'Gruppe anlegen' }).click();
+  const dialog = adminPage.getByRole('dialog', { name: 'Gruppe anlegen' });
+  await dialog.getByLabel('Name').fill('Formulargruppe');
+  await dialog.getByRole('checkbox', { name: 'Simulator Lamp', exact: true }).check();
+  await dialog.getByRole('checkbox', { name: 'Simulator Plug', exact: true }).check();
+  await dialog.getByRole('button', { name: 'Speichern' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(adminPage.getByRole('row').filter({ hasText: 'Formulargruppe' })).toBeVisible();
+
+  const groups = (await ok(admin.request, 'GET', '/admin/groups')).groups as Json[];
+  const g = groups.find((x) => x.name === 'Formulargruppe');
+  expect([...g.member_ids].sort()).toEqual([sim['Simulator Lamp'].caps.light, sim['Simulator Plug'].caps.switch].sort());
+  await ok(admin.request, 'DELETE', `/admin/groups/${g.id}`);
+});
+
 // --- 6. plugin page ----------------------------------------------------------------
 
 test('Plugin-Seite „Steuerpult“ des Simulators nur für Admins', async () => {
@@ -347,6 +372,7 @@ test('Plugin-Seite „Steuerpult“ des Simulators nur für Admins', async () =>
   await adminPage.getByRole('main').getByRole('link', { name: /^Geräte & Dienste/ }).click();
   await expect(adminPage).toHaveURL(/\/admin\/devices$/);
   await adminPage.getByRole('navigation', { name: 'Geräte & Dienste' }).getByRole('link', { name: 'Integrationen' }).click();
+  await expect(adminPage).toHaveURL(/\/admin\/geraete-dienste\/integrationen$/);
   await adminPage.getByRole('main').getByRole('link', { name: /^Simulator/ }).click();
   await expect(adminPage).toHaveURL(/\/p\/simulator\/control$/);
   // The plugin's script renders the page (devices listed by its action list_devices).
