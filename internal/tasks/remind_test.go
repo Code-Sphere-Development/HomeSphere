@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -73,6 +74,8 @@ type fakeNotifier struct {
 	mu   sync.Mutex
 	sent []notify.Notification
 	ch   chan notify.Notification
+	// result, if set, decides the outcome of a send.
+	result func(notify.Notification) (notify.SendResult, error)
 }
 
 func (n *fakeNotifier) Send(_ context.Context, msg notify.Notification, origin string) (notify.SendResult, error) {
@@ -84,6 +87,9 @@ func (n *fakeNotifier) Send(_ context.Context, msg notify.Notification, origin s
 	}
 	if n.ch != nil {
 		n.ch <- msg
+	}
+	if n.result != nil {
+		return n.result(msg)
 	}
 	return notify.SendResult{Delivered: msg.Recipients.UserIDs}, nil
 }
@@ -151,7 +157,7 @@ func TestRemindersOncePerDue(t *testing.T) {
 	// 10:00: the untimed task (default 08:00) is due, the timed one next.
 	next := f.check("10:00")
 	got := f.n.take()
-	if len(got) != 1 || got[0].Title != "Fällig: Bad" || got[0].Body != "Putzplan" || got[0].Level != notify.LevelInfo ||
+	if len(got) != 1 || got[0].Title != "Fällig: Bad (Putzplan)" || got[0].Level != notify.LevelInfo ||
 		got[0].Key != "task:"+untimed.ID+":2026-11-23" || !slices.Equal(recipients(got[0]), []string{"u1"}) {
 		t.Fatalf("first check: %+v", got)
 	}
@@ -280,11 +286,135 @@ func TestOverdueDigest(t *testing.T) {
 	if got := f.n.take(); len(got) != 0 {
 		t.Fatalf("digest resent: %+v", got)
 	}
-	// A task overdue since then gets into a digest of its own.
+	// A task overdue since then brings a new digest, cumulative, to its
+	// recipients only.
 	f.task(Task{ListID: b.ID, Title: "Brot", DueDate: "2026-11-22"})
 	f.check("19:30")
-	if got := f.n.take(); len(got) != 1 || got[0].Title != "1 Aufgabe überfällig" || got[0].Body != "Einkauf (1)" {
+	if got := f.n.take(); len(got) != 1 || got[0].Title != "4 Aufgaben überfällig" ||
+		got[0].Body != "Einkauf (2), Putzplan (2)" || !slices.Equal(recipients(got[0]), []string{"u1"}) {
 		t.Fatalf("later digest %+v", got)
+	}
+}
+
+// Two lists with digest times 5 minutes apart: the notifier merges the
+// second digest into the first (same key), so the second must carry the
+// full set.
+func TestOverdueDigestCumulativeAcrossLists(t *testing.T) {
+	f := newRemindFixture(t)
+	f.user("u1")
+	a := f.list("Putzplan")
+	a.NotifyOverdueTime = "18:00"
+	b := f.list("Einkauf")
+	b.NotifyOverdueTime = "18:05"
+	for _, l := range []List{a, b} {
+		if _, err := f.st.UpdateList(context.Background(), l); err != nil {
+			t.Fatal(err)
+		}
+		f.access(l, AccessEntry{UserID: "u1", Level: LevelComplete})
+	}
+	f.task(Task{ListID: a.ID, Title: "Bad", DueDate: "2026-11-22"})
+	f.task(Task{ListID: b.ID, Title: "Milch", DueDate: "2026-11-21"})
+	f.task(Task{ListID: b.ID, Title: "Brot", DueDate: "2026-11-21"})
+
+	if next := f.check("18:00"); !next.Equal(time.Date(2026, 11, 23, 18, 5, 0, 0, time.UTC)) {
+		t.Fatalf("next %v, want 18:05", next)
+	}
+	if got := f.n.take(); len(got) != 1 || got[0].Title != "1 Aufgabe überfällig" || got[0].Body != "Putzplan (1)" {
+		t.Fatalf("18:00 %+v", got)
+	}
+	f.check("18:05")
+	got := f.n.take()
+	if len(got) != 1 || got[0].Title != "3 Aufgaben überfällig" || got[0].Body != "Einkauf (2), Putzplan (1)" ||
+		got[0].Key != "tasks-overdue:u1:2026-11-23" {
+		t.Fatalf("18:05 %+v", got)
+	}
+	f.check("18:10")
+	if got := f.n.take(); len(got) != 0 {
+		t.Fatalf("resent %+v", got)
+	}
+}
+
+func TestDueReminderSendFailures(t *testing.T) {
+	f := newRemindFixture(t)
+	f.user("u1")
+	f.user("u2")
+	l := f.list("Putzplan")
+	f.access(l, AccessEntry{UserID: "u1", Level: LevelComplete}, AccessEntry{UserID: "u2", Level: LevelComplete})
+	f.task(Task{ListID: l.ID, Title: "Bad", DueDate: "2026-11-23", DueTime: "09:00"})
+
+	// Nobody got it: the record is withdrawn, retried after a minute.
+	f.n.result = func(notify.Notification) (notify.SendResult, error) {
+		return notify.SendResult{}, errors.New("db down")
+	}
+	if next := f.check("10:00"); !next.Equal(time.Date(2026, 11, 23, 10, 1, 0, 0, time.UTC)) {
+		t.Fatalf("next %v, want retry at 10:01", next)
+	}
+	if n := f.count("task_reminders"); n != 0 || len(f.n.take()) != 1 {
+		t.Fatalf("failed send recorded: %d", n)
+	}
+	// Partly delivered before an error: final, no resend.
+	f.n.result = func(notify.Notification) (notify.SendResult, error) {
+		return notify.SendResult{Delivered: []string{"u1"}}, errors.New("channel failed")
+	}
+	if next := f.check("10:01"); !next.Equal(time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("next %v, want midnight", next)
+	}
+	f.n.result = nil
+	f.check("10:02")
+	if got := f.n.take(); len(got) != 1 {
+		t.Fatalf("partial delivery resent: %+v", got)
+	}
+
+	// No recipients left (notifier view): final as well.
+	f.task(Task{ListID: l.ID, Title: "Küche", DueDate: "2026-11-23", DueTime: "09:00"})
+	f.n.result = func(notify.Notification) (notify.SendResult, error) {
+		return notify.SendResult{}, notify.ErrNoRecipients
+	}
+	if next := f.check("10:03"); !next.Equal(time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("next %v, want midnight", next)
+	}
+	f.check("10:04")
+	if got := f.n.take(); len(got) != 1 || f.count("task_reminders") != 2 {
+		t.Fatalf("no-recipients retried: %+v", got)
+	}
+}
+
+// A due_time on the day the clocks go forward in a non-UTC zone.
+func TestDueReminderDSTDay(t *testing.T) {
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Skip(err)
+	}
+	f := newRemindFixture(t)
+	f.st.SetLocation(func() *time.Location { return berlin })
+	f.user("u1")
+	l := f.list("Putzplan")
+	f.access(l, AccessEntry{UserID: "u1", Level: LevelComplete})
+	tk := f.task(Task{ListID: l.ID, Title: "Uhren", DueDate: "2026-03-29", DueTime: "10:00"})
+	r := f.reminder()
+
+	// 01:30 CET (00:30 UTC), before the switch at 02:00 CET.
+	f.clock.Set(time.Date(2026, 3, 29, 0, 30, 0, 0, time.UTC))
+	next, err := r.check(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 10:00 CEST is 08:00 UTC.
+	if want := time.Date(2026, 3, 29, 8, 0, 0, 0, time.UTC); !next.Equal(want) {
+		t.Fatalf("next %v, want %v", next.UTC(), want)
+	}
+	f.clock.Set(time.Date(2026, 3, 29, 7, 59, 0, 0, time.UTC))
+	if _, err := r.check(context.Background()); err != nil || len(f.n.take()) != 0 {
+		t.Fatalf("sent early (%v)", err)
+	}
+	f.clock.Set(time.Date(2026, 3, 29, 8, 0, 0, 0, time.UTC))
+	next, err = r.check(context.Background())
+	if got := f.n.take(); err != nil || len(got) != 1 || got[0].Key != "task:"+tk.ID+":2026-03-29" {
+		t.Fatalf("at 10:00 CEST: %+v (%v)", got, err)
+	}
+	// Midnight of March 30 in Berlin is 22:00 UTC.
+	if want := time.Date(2026, 3, 29, 22, 0, 0, 0, time.UTC); !next.Equal(want) {
+		t.Fatalf("next %v, want local midnight %v", next.UTC(), want)
 	}
 }
 

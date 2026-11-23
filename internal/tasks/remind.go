@@ -117,6 +117,14 @@ func (r *Reminder) Run(ctx context.Context) {
 			return
 		case <-wake:
 		case <-changed:
+			// One recheck for a burst of changes.
+			for drained := false; !drained; {
+				select {
+				case <-changed:
+				default:
+					drained = true
+				}
+			}
 		}
 	}
 }
@@ -201,18 +209,26 @@ func (r *Reminder) check(ctx context.Context) (time.Time, error) {
 			next = minTime(next, at)
 			continue
 		}
-		if err := r.sendDue(ctx, plan, l, t); err != nil {
+		retry, err := r.sendDue(ctx, plan, l, t)
+		if err != nil {
 			return time.Time{}, err
+		}
+		if retry {
+			next = minTime(next, now.Add(reminderRetry))
 		}
 	}
 
-	// Overdue digest: per recipient, the overdue tasks of the lists whose
-	// digest time has come today and that no digest of today included.
-	batch := map[string][]Task{}
+	// Overdue digest: a recipient gets one when an overdue task of a list
+	// whose digest time has come today is in no digest of today yet. The
+	// digest is cumulative (all of the day's overdue tasks of the
+	// recipient, on all lists whose time has come), so a later one merged
+	// into an earlier entry by the notifier (same key) stays complete.
+	all := map[string][]Task{}
+	fresh := map[string]bool{}
 	var include []string
 	for _, t := range tasks {
 		l := plan.lists[t.ListID]
-		if t.DueDate >= today.String() || l.NotifyOverdueTime == "" || sent[t.ID+"\x00"+reminderOverdue] {
+		if t.DueDate >= today.String() || l.NotifyOverdueTime == "" {
 			continue
 		}
 		if at := localTime(today, l.NotifyOverdueTime, loc); at.After(now) {
@@ -223,9 +239,13 @@ func (r *Reminder) check(ctx context.Context) (time.Time, error) {
 		if len(rs) == 0 {
 			continue
 		}
-		include = append(include, t.ID)
+		isNew := !sent[t.ID+"\x00"+reminderOverdue]
+		if isNew {
+			include = append(include, t.ID)
+		}
 		for _, u := range rs {
-			batch[u.sub.UserID] = append(batch[u.sub.UserID], t)
+			all[u.sub.UserID] = append(all[u.sub.UserID], t)
+			fresh[u.sub.UserID] = fresh[u.sub.UserID] || isNew
 		}
 	}
 	if len(include) > 0 {
@@ -233,8 +253,8 @@ func (r *Reminder) check(ctx context.Context) (time.Time, error) {
 			return time.Time{}, err
 		}
 		for _, u := range plan.users {
-			if ts := batch[u.sub.UserID]; len(ts) > 0 {
-				r.sendDigest(ctx, plan, u, ts, today)
+			if fresh[u.sub.UserID] {
+				r.sendDigest(ctx, plan, u, all[u.sub.UserID], today)
 			}
 		}
 	}
@@ -242,15 +262,16 @@ func (r *Reminder) check(ctx context.Context) (time.Time, error) {
 }
 
 // sendDue records and sends the due reminder of t, one notification per
-// language. If no delivery succeeds, the record is withdrawn, so the next
-// check tries again.
-func (r *Reminder) sendDue(ctx context.Context, plan *reminderPlan, l List, t Task) error {
+// language. If every send fails (other than for lack of recipients) and
+// nobody got it, the record is withdrawn and retry asks the caller to
+// check again after reminderRetry.
+func (r *Reminder) sendDue(ctx context.Context, plan *reminderPlan, l List, t Task) (retry bool, err error) {
 	rs := plan.recipients(t)
 	if len(rs) == 0 {
-		return nil
+		return false, nil
 	}
 	if err := r.st.recordReminders(ctx, []string{t.ID}, t.DueDate, reminderDue, r.clock.Now()); err != nil {
-		return err
+		return false, err
 	}
 	var de, en []string
 	for _, u := range rs {
@@ -261,30 +282,32 @@ func (r *Reminder) sendDue(ctx context.Context, plan *reminderPlan, l List, t Ta
 		}
 	}
 	key := "task:" + t.ID + ":" + t.DueDate
-	delivered := false
+	// done: some send counts as final (delivered, even partly; nobody
+	// left to receive it; silenced by the notifier's flap guard).
+	done := false
 	for _, g := range []struct {
 		ids   []string
 		title string
-	}{{de, "Fällig: " + t.Title}, {en, "Due: " + t.Title}} {
+	}{{de, "Fällig: " + t.Title + " (" + l.Name + ")"}, {en, "Due: " + t.Title + " (" + l.Name + ")"}} {
 		if len(g.ids) == 0 {
 			continue
 		}
-		_, err := r.n.Send(ctx, notify.Notification{Level: notify.LevelInfo, Title: g.title, Body: l.Name, Key: key,
+		res, err := r.n.Send(ctx, notify.Notification{Level: notify.LevelInfo, Title: g.title, Key: key,
 			Recipients: notify.Recipients{UserIDs: g.ids}}, reminderOrigin)
 		switch {
-		case err == nil:
-			delivered = true
-		case errors.Is(err, notify.ErrNoRecipients):
-		default:
+		case err == nil, len(res.Delivered) > 0, errors.Is(err, notify.ErrNoRecipients):
+			done = true
+		}
+		if err != nil && !errors.Is(err, notify.ErrNoRecipients) {
 			slog.Error("tasks: due reminder", "task", t.ID, "err", err)
 		}
 	}
-	if !delivered {
+	if !done {
 		_, err := r.st.db.ExecContext(ctx, `DELETE FROM task_reminders WHERE task_id = ? AND due_date = ? AND kind = ?`,
 			t.ID, t.DueDate, reminderDue)
-		return err
+		return err == nil, err
 	}
-	return nil
+	return false, nil
 }
 
 // sendDigest sends one recipient the digest of the overdue tasks ts: the
