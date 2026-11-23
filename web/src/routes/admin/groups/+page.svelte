@@ -10,6 +10,7 @@
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import AdminTabs from '$lib/components/hub/AdminTabs.svelte';
 
   let groups = $state<Group[]>([]);
   let devices = $state<AdminDevice[]>([]);
@@ -79,6 +80,7 @@
 
 <svelte:head><title>{t('admin.groups.title')}</title></svelte:head>
 
+<AdminTabs />
 <div class="page-head">
   <h1 class="page-title">{t('admin.groups.title')}</h1>
   <div class="actions"><button type="button" onclick={openCreate}>{t('admin.groups.create')}</button></div>

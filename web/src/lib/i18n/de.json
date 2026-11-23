@@ -229,9 +229,7 @@
       "navigation": "Navigation & Start",
       "notify": "Mitteilungen",
       "clients": "Endgeräte",
-      "security": "Sicherheit",
-      "all_devices": "Alle Geräte",
-      "manage_devices": "Geräte verwalten"
+      "security": "Sicherheit"
     },
     "desc": {
       "profile": "Name, Sprache und Farbschema",
@@ -247,7 +245,6 @@
       "areas": "Räume anlegen und ordnen",
       "devices": "Geräte benennen und Räumen zuordnen",
       "groups": "Mehrere Geräte gemeinsam schalten",
-      "merge": "Doppelte Geräte zusammenlegen",
       "dashboards": "Dashboards anlegen und freigeben",
       "hardware": "Funk-Sticks und angeschlossene Hardware",
       "automations": "Regeln, Abläufe und Zeitpläne",
@@ -262,13 +259,12 @@
       "audit": "Wer wann was geändert hat",
       "backup": "Sichern und wiederherstellen",
       "mqtt": "Eingebauter MQTT-Broker",
-      "all_devices": "Alle Geräte nach Raum, mit Steuerung",
       "plugin_page": "Integration {name}",
       "plugin": "Seite der Integration"
     },
     "areas": {
       "users": "Benutzer",
-      "devices": "Geräte",
+      "devices": "Geräte & Dienste",
       "areas": "Räume",
       "dashboards": "Dashboards",
       "automation": "Automationen",
@@ -280,7 +276,7 @@
     },
     "areas_desc": {
       "users": "Benutzer, Rollen, Freigaben, Einladungen, API-Tokens",
-      "devices": "Alle Geräte, verwalten, Gruppen, Zusammenführen",
+      "devices": "Integrationen, Geräte, Gruppen",
       "areas": "Räume anlegen und ordnen",
       "dashboards": "Dashboards anlegen und freigeben",
       "automation": "Automationen und Helfer",
@@ -290,7 +286,8 @@
       "system": "Einstellungen, Zustand, Sicherung, Protokoll, MQTT, HA-Import",
       "network": "Zigbee, Matter und Funk-Hardware"
     },
-    "not_found_title": "Seite nicht gefunden"
+    "not_found_title": "Seite nicht gefunden",
+    "no_integrations": "Keine Integration mit eigenen Seiten aktiv. Plugins aktivierst du unter Erweiterungen › Plugins."
   },
   "nav": {
     "label": "Hauptnavigation",
@@ -705,7 +702,9 @@
       "merge": "Zusammenführen",
       "merge_hint": "Das gewählte Gerät geht in dieses auf und verschwindet. Gerätefreigaben bleiben als Fähigkeitsfreigaben erhalten; wer dadurch weniger darf, wird danach angezeigt.",
       "manage_in_zigbee": "In Zigbee verwalten",
-      "confirm_merge": "„{from}“ wird in „{into}“ aufgenommen und verschwindet. Das kann nicht rückgängig gemacht werden."
+      "confirm_merge": "„{from}“ wird in „{into}“ aufgenommen und verschwindet. Das kann nicht rückgängig gemacht werden.",
+      "merge_action": "Geräte zusammenführen",
+      "all_action": "Alle Geräte ansehen"
     },
     "merge": {
       "title": "Zusammenführen",

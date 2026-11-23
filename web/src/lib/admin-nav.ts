@@ -1,4 +1,4 @@
-import { ADMIN_AREAS, NETWORK_PLUGINS, type AdminArea } from './admin/sections';
+import { ADMIN_AREAS, NETWORK_PLUGINS, type AdminPage } from './admin/sections';
 import { t } from './i18n';
 import { appIcons, namedIcon } from './icons';
 import { localized, type PluginUI } from './plugins';
@@ -7,8 +7,9 @@ import { localized, type PluginUI } from './plugins';
  * The Verwaltung as drill-down pages (no navigation of its own): /admin
  * lists a few areas; an area with several pages opens its own list
  * (/admin/<slug>), "Netzwerk" lists the network plugins (and the radio
- * hardware), "Integrationen" the other plugins, and a plugin with several
- * pages lists those. Every page below shows a back link to its
+ * hardware), and a plugin with several pages lists those. The one
+ * exception is "Geräte & Dienste": its pages are tabs (Integrationen —
+ * the other plugins —, Geräte, Gruppen) and lead back to /admin. Every page below shows a back link to its
  * parent list, found in this one tree (the same data the lists render
  * from). The main navigation stays for dashboards. The settings use the
  * same shapes (one list, its pages).
@@ -22,6 +23,10 @@ export interface HubNode {
   description: string;
   icon: string;
   children?: HubNode[];
+  /** The children are tabs of one page (Geräte & Dienste): they lead back past this node. */
+  tabs?: boolean;
+  /** Paths that are not listed but lead back to this page (AdminPage.related). */
+  related?: string[];
 }
 
 export const ADMIN_ROOT = '/admin';
@@ -64,21 +69,28 @@ function pluginNodes(plugins: PluginUI[], lang: string, base: string): HubNode[]
   return out;
 }
 
-/** Whether a plugin is listed in an area with plugin pages: the network plugins under Netzwerk, the rest under Integrationen. */
-const inArea = (a: AdminArea, p: PluginUI) => (a.plugins === 'network') === NETWORK_PLUGINS.includes(p.plugin_id);
+const isNetwork = (p: PluginUI) => NETWORK_PLUGINS.includes(p.plugin_id);
 
 /** The tree of the Verwaltung for the plugins the user may use. */
 export function buildAdminTree(plugins: PluginUI[], lang: string): HubNode {
   const children: HubNode[] = [];
+  const pageNode = (pg: AdminPage): HubNode => ({
+    id: pg.href,
+    href: pg.href,
+    label: t(pg.label),
+    description: t(pg.description),
+    icon: pg.icon,
+    ...(pg.plugins ? { children: pluginNodes(plugins.filter((p) => !isNetwork(p)), lang, pg.href) } : {}),
+    ...(pg.related ? { related: pg.related } : {})
+  });
   for (const a of ADMIN_AREAS) {
-    const pages: HubNode[] = [
-      ...(a.plugins ? pluginNodes(plugins.filter((p) => inArea(a, p)), lang, `${ADMIN_ROOT}/${a.slug}`) : []),
-      ...a.pages.map((pg) => ({ id: pg.href, href: pg.href, label: t(pg.label), description: t(pg.description), icon: pg.icon }))
-    ];
-    if (pages.length === 0) continue; // Integrationen without plugin pages
+    const pages: HubNode[] = [...(a.plugins ? pluginNodes(plugins.filter(isNetwork), lang, `${ADMIN_ROOT}/${a.slug}`) : []), ...a.pages.map(pageNode)];
+    if (pages.length === 0) continue;
     const label = t(a.label);
     const description = t(a.description);
-    if (a.slug && (pages.length > 1 || a.plugins)) {
+    if (a.defaultTab) {
+      children.push({ id: a.id, href: a.defaultTab, label, description, icon: a.icon, children: pages, tabs: true });
+    } else if (a.slug && (pages.length > 1 || a.plugins)) {
       children.push({ id: a.id, href: `${ADMIN_ROOT}/${a.slug}`, label, description, icon: a.icon, children: pages });
     } else children.push({ ...pages[0], id: a.id, label, description, icon: a.icon });
   }
@@ -104,22 +116,27 @@ export function findList(root: HubNode, path: string): HubNode | null {
 /**
  * The target of a page's back link: for a listed page (or a list) the list
  * it stands in; for a route below a page (/admin/automations/42) that
- * page; a plugin page that is not listed (a detail page) belongs to its
- * plugin's list. null for the root and unknown paths.
+ * page; a tab leads past its tab row (to /admin); a related page
+ * (/admin/merge) to the page that links to it; a plugin page that is not
+ * listed (a detail page) belongs to its plugin's list. null for the root
+ * and unknown paths.
  */
 export function parentOf(root: HubNode, path: string): HubNode | null {
-  const exact = (n: HubNode): HubNode | null => {
+  const under = (base: string) => path === base || path.startsWith(base + '/');
+  const exact = (n: HubNode, up: HubNode | null): HubNode | null => {
     for (const c of n.children ?? []) {
-      if (c.href === path) return n;
+      // A tab's back target is the page above its tab row.
+      if (c.href === path) return n.tabs ? up : n;
+      if (c.related?.some(under)) return c;
       if (!c.children && path.startsWith(c.href + '/')) return c;
       if (c.children) {
-        const deeper = exact(c);
+        const deeper = exact(c, n);
         if (deeper) return deeper;
       }
     }
     return null;
   };
-  const found = exact(root);
+  const found = exact(root, null);
   if (found) return found;
   const plugin = /^\/p\/[^/]+\//.exec(path)?.[0];
   if (!plugin) return null;

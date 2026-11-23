@@ -8,6 +8,8 @@
   import { errorMessage } from '$lib/errors';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
+  import AdminTabs from '$lib/components/hub/AdminTabs.svelte';
+  import LinkButton from '$lib/components/LinkButton.svelte';
 
   let devices = $state<AdminDevice[]>([]);
   let areas = $state<AdminArea[]>([]);
@@ -58,7 +60,14 @@
 
 <svelte:head><title>{t('admin.devices.title')}</title></svelte:head>
 
-<h1 class="page-title">{t('admin.devices.title')}</h1>
+<AdminTabs />
+<div class="page-head">
+  <h1 class="page-title">{t('admin.devices.title')}</h1>
+  <div class="actions">
+    <LinkButton href="/devices">{t('admin.devices.all_action')}</LinkButton>
+    <LinkButton href="/admin/merge">{t('admin.devices.merge_action')}</LinkButton>
+  </div>
+</div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
 
