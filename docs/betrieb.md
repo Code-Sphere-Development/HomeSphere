@@ -76,6 +76,23 @@ Vorher eine Sicherung anlegen (Verwaltung → Datensicherung oder `POST /api/v1/
 Start automatisch. Ein selbst gebautes Image: `make docker` und dann `docker compose up -d` (der Tag in `compose.yaml`
 muss passen).
 
+### Hinweise zum Update auf die Version mit Marktplatz
+
+- **Zwei-Faktor-Pflicht für Admins ist nach dem Update aus.** Bisher galt sie immer; jetzt ist sie die Einstellung
+  `security.require_admin_2fa` (standardmäßig aus, siehe oben). Wer sie behalten will, schaltet sie unter Verwaltung →
+  System → Systemeinstellungen wieder ein; eingerichtete zweite Faktoren bleiben und werden bei der Anmeldung weiter
+  abgefragt.
+- **Die Reihenfolge der Räume von Hand gibt es nicht mehr.** Räume stehen nach Etage (Ebene, dann Name) und darin nach
+  Name (siehe [Räume und Etagen](#räume-und-etagen)); eine vorher gezogene Reihenfolge geht verloren.
+- **Import eines alten YAML-Exports nimmt Räumen die Etage.** Ein `areas.yaml` aus der Zeit vor den Etagen hat kein
+  `floor_id`; nach seinem Import stehen die darin genannten Räume unter „Ohne Etage“ (Details unter
+  [Räume und Etagen](#räume-und-etagen)).
+- **Datenbank-Wiederherstellung auf einen Stand vor einer Marktplatz-Installation** lässt die Dateien des danach
+  installierten Plugins liegen (`<Datenverzeichnis>/market/plugins/<id>`, ggf. Daten unter `plugins/<id>`): Die
+  zurückgespielte Liste kennt das Paket nicht, der Marktplatz bietet es daher nicht zum Entfernen an, das Plugin erscheint
+  aber weiter unter Verwaltung → Erweiterungen → Plugins (deaktiviert, seine Konfiguration ist mit zurückgespielt). Entweder über den
+  Marktplatz erneut installieren und dann entfernen, oder die Verzeichnisse bei gestopptem Dienst von Hand löschen.
+
 ## Ohne Docker (systemd)
 
 Für das spätere Proxmox-LXC-Skript und Installationen ohne Docker. Bauen: `make web build` (oder die Binaries aus einem
@@ -153,6 +170,11 @@ Ohne Eintrag
 - stehen im Protokoll die Adresse des Proxys statt der echten Client-IPs, und die Anmelde-Drosselung trifft alle zugleich;
 - hält der Kern die Verbindung für `http`, während der Browser `https://…` als Origin sendet – **ändernde Anfragen aus dem
   Browser (Anmelden, Schalten, Speichern) werden dann mit 403 abgelehnt**; Cookies bekommen kein `Secure`.
+
+**Abgeschottete Rahmen (Marktplatz-Plugins, Widget-Pakete)** brauchen beides ebenfalls: Ihre Sicherheitsrichtlinie (CSP)
+nennt die Adresse, unter der der Browser die Plattform aufruft, gebildet aus dem `Host`-Header und – nur von eingetragenen
+Proxys – `X-Forwarded-Proto`. Schreibt der Proxy den `Host` um (z. B. auf die interne IP) oder fehlt `trusted_proxies`,
+lädt der Rahmen seine Skripte nicht (Plugin-Seite bzw. Widget bleibt mit Fehler leer).
 
 Weitere Origins (z. B. ein zweiter Name) erlaubt `allowed_origins`. Die Ersteinrichtung geht nicht über den Proxy-Namen,
 sondern nur über IP-Adresse, `localhost` oder `.local` (siehe oben). Ein Zugriff von außen über `http` (ohne TLS) erscheint
@@ -656,11 +678,21 @@ Schlüssel ist eingebaut. Marktplatz-Apps brauchen ein Image mit Digest; ein rei
   UID; im Container legt sie der Launcher ab, der das Archiv selbst noch einmal prüft. Nach der ersten Installation ist
   ein Plugin **deaktiviert**: unter Verwaltung → Erweiterungen → Plugins aktivieren und konfigurieren. Manifest mit
   `builtin: true` (und damit serielle Geräte) ist Marktplatz-Plugins verwehrt.
+- **MQTT-Bereiche** (`mqtt_topics`) dürfen sich mit keinem anderen Plugin überschneiden: Installation und Bestätigung
+  lehnen ein solches Plugin ab („MQTT-Themen überschneiden sich“). Treffen sich Bereiche trotzdem (z. B. ein mitgeliefertes
+  Plugin bekommt in einer neuen Version den Bereich eines Marktplatz-Plugins), gilt der Vorrang mitgeliefert vor von Hand
+  abgelegt vor Marktplatz: nur das nachrangige Plugin startet nicht (Status „Fehlgeschlagen“ mit Grund); unter
+  Plugins gleicher Herkunft starten beide nicht.
 - **Updates** einzeln je Paket (bewusst kein „Alle aktualisieren“: vor einem Update wird nicht automatisch gesichert).
   Konfiguration und Daten eines Plugins bleiben. Startet ein Plugin nach dem Update nicht mehr, zeigt der Marktplatz das
   am Paket; „Zurück auf <Version>“ stellt die vorige Version mit einem Klick wieder her (Plugins und Widgets; Vorlagen
   haben kein Zurück).
 - **Entfernen:** Die Plugin-Daten (`<Datenverzeichnis>/plugins/<id>`) bleiben, außer „Daten auch löschen“ ist gewählt.
+  Gelöscht werden nur Daten eines entfernten Marktplatz-Plugins (nie die eines mitgelieferten oder von Hand abgelegten);
+  seine UID vergibt der Launcher danach nie wieder.
+- **Fehlermeldungen** eines Auftrags nennen Gründe aus Paket, Quelle oder MQTT-Prüfung; andere Fehler (Dateisystem,
+  Datenbank, Launcher) erscheinen als „interner Fehler (Details im Protokoll)“, die Einzelheiten stehen im Protokoll des
+  Kerns.
 - **Vorlagen** erscheinen nach der Installation unter Verwaltung → Dashboards → „Dashboard anlegen“; vor dem Anlegen werden
   ihre Plätze (Fähigkeiten, Geräte, Räume) zugeordnet. Eigene Dashboards lassen sich dort „Als Vorlage exportieren“.
 - Die Plattform-Version (`min_platform` im Index) setzt der Build (`make docker VERSION=…`, Standard `0.6.0-dev`).
@@ -690,8 +722,22 @@ Paketdateien. Beim Start (also auch nach einer Wiederherstellung auf leerer Plat
 Platte ab und installiert fehlende Pakete aus ihrer Quelle **in der gespeicherten Version** neu; Plugins behalten
 Konfiguration und Aktiviert-Schalter. Gibt es die Version in der Quelle nicht mehr, bleibt das Paket „Fehlgeschlagen“ mit
 dem Hinweis, es zu aktualisieren; ebenso bei deaktivierter Quelle oder wenn die Quelle andere Bytes für dieselbe Version
-liefert (dann wird nichts installiert). Plugin-Daten (`<Datenverzeichnis>/plugins/<id>`) und App-Daten deckt das nicht ab
-(wie bisher: das Datenverzeichnis mitsichern).
+liefert (dann wird nichts installiert). Ein Plugin, dessen ID inzwischen ein mitgeliefertes oder von Hand abgelegtes
+Plugin trägt, bleibt „Fehlgeschlagen“ (`id_taken`) statt bei jedem Start neu installiert zu werden. Eine Installation oder
+Entfernung, die ein Absturz unterbrochen hat, steht nach dem Start auf „Fehlgeschlagen“ (`interrupted`) und lässt sich
+erneut anstoßen. Ein Zurückdrehen merkt sich die Prüfsumme der vorigen Version, so dass die Wiederherstellung auch dann
+keine anderen Bytes annimmt, wenn die Quelle die Version zwischendurch nicht mehr angeboten hat. Plugin-Daten
+(`<Datenverzeichnis>/plugins/<id>`) und App-Daten deckt das nicht ab (wie bisher: das Datenverzeichnis mitsichern). Zur
+Wiederherstellung auf einen Stand vor einer Installation siehe [Hinweise zum Update](#hinweise-zum-update-auf-die-version-mit-marktplatz).
+
+### Restrisiken
+
+- **DNS zwischen Prüfung und Abruf:** Ob eine Quelle „im LAN“ liegt (und ihre Bilder und Pakete dann auf LAN-Adressen
+  zeigen dürfen), entscheidet eine eigene Namensauflösung ihres Hosts vor dem Abruf. Ein feindlicher DNS-Server kann dabei
+  anders antworten als beim Abruf selbst. Eine öffentliche Quelle erreicht trotzdem keine LAN-Adressen (geprüft wird die
+  tatsächlich gewählte Adresse); als „im LAN“ gelten kann nur ein Host, den ein Administrator als Quelle eingetragen hat.
+- **Supervisor und Index:** Der Index einer Quelle mit Apps geht nach jedem Abruf im Hintergrund an den Supervisor; ist er
+  nicht erreichbar, holt die regelmäßige Prüfung der Apps das nach.
 
 ## Kiosk-Modus
 
