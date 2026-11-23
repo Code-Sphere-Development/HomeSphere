@@ -547,3 +547,16 @@ func TestGroupUpdateAtomic(t *testing.T) {
 		t.Fatalf("valid change: %d %s", r.status, r.raw)
 	}
 }
+
+// TestPluginUITranslationsURL: a plugin with translation files tells its
+// pages where they lie (served with its UI assets); one without says nothing.
+func TestPluginUITranslationsURL(t *testing.T) {
+	m := simManifest()
+	if v := viewPluginUI(m, plugins.OriginBundled, pluginRights{admin: true}); v.TranslationsURL != "" {
+		t.Fatalf("without translations: %q", v.TranslationsURL)
+	}
+	m.Translations = "i18n"
+	if v := viewPluginUI(m, plugins.OriginBundled, pluginRights{admin: true}); v.TranslationsURL != "/api/v1/plugins/sim/assets/i18n" {
+		t.Fatalf("translations_url: %q", v.TranslationsURL)
+	}
+}

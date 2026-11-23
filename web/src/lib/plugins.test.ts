@@ -66,3 +66,29 @@ test('leaving a plugin page needs a full reload', () => {
   expect(needsReloadAfterPlugin('/devices')).toBe(true);
   expect(needsReloadAfterPlugin('/p/other/page')).toBe(true);
 });
+
+test('the bridge resolves the open plugin\'s own keys first, then the core\'s', async () => {
+  const { loadPluginTranslations, createBridge } = await import('./plugins');
+  const { locale } = await import('./i18n');
+  locale.set('de');
+  const files: Record<string, unknown> = {
+    '/api/v1/plugins/sim/assets/i18n/de.json': { 'sim.control.title': 'Simulator-Steuerpult', 'sim.only_de': 'Nur deutsch' },
+    '/api/v1/plugins/sim/assets/i18n/en.json': { 'sim.control.title': 'Simulator control', 'sim.only_en': 'English only' }
+  };
+  const fetcher = (async (url: string) =>
+    files[url] ? new Response(JSON.stringify(files[url]), { status: 200 }) : new Response('', { status: 404 })) as unknown as typeof fetch;
+  const plugin = { plugin_id: 'sim', name: { de: 'Simulator' }, pages: [], actions: [], translations_url: '/api/v1/plugins/sim/assets/i18n' };
+  await loadPluginTranslations(plugin, fetcher);
+  const bridge = createBridge();
+  expect(bridge.t('sim.control.title')).toBe('Simulator-Steuerpult');
+  expect(bridge.t('sim.only_en')).toBe('English only'); // falls back to another language of the plugin
+  expect(bridge.t('common.cancel')).toBe('Abbrechen'); // then the core
+  expect(bridge.t('sim.unknown')).toBe('sim.unknown');
+  locale.set('en');
+  expect(bridge.t('sim.control.title')).toBe('Simulator control');
+  locale.set('de');
+
+  // A URL outside the plugin's own assets is not fetched; the catalog is empty again.
+  await loadPluginTranslations({ ...plugin, translations_url: '/api/v1/plugins/other/assets/i18n' }, fetcher);
+  expect(bridge.t('sim.control.title')).toBe('sim.control.title');
+});

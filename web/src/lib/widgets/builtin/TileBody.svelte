@@ -71,19 +71,21 @@
     aria-haspopup={acts ? undefined : 'dialog'}
     onclick={tap}
   >
-    <span class="sym"><Icon path={icon} size="1.25rem" /></span>
-    <span class="body">
-      <span class="head">
-        <span class="name">{name}</span>
-        {#if readOnly}<span class="flag"><Icon path={appIcons.readOnly} size="0.95rem" label={host.t('tile.read_only')} /></span>{/if}
-      </span>
-      <span class="state" data-testid="tile-state" title={stateText}>
-        {#if unavailable}
-          <Icon path={appIcons.unavailable} size="1.05em" />
-        {:else if pending}
-          <span class="spin"><Icon path={appIcons.pending} size="1.05em" label={host.t('tile.pending')} /></span>
-        {/if}
-        <span class="text">{stateText}</span>
+    <span class="inner">
+      <span class="sym"><Icon path={icon} size="1.25rem" /></span>
+      <span class="body">
+        <span class="head">
+          <span class="name">{name}</span>
+          {#if readOnly}<span class="flag"><Icon path={appIcons.readOnly} size="0.95rem" label={host.t('tile.read_only')} /></span>{/if}
+        </span>
+        <span class="state" data-testid="tile-state" title={stateText}>
+          {#if unavailable}
+            <Icon path={appIcons.unavailable} size="1.05em" />
+          {:else if pending}
+            <span class="spin"><Icon path={appIcons.pending} size="1.05em" label={host.t('tile.pending')} /></span>
+          {/if}
+          <span class="text">{stateText}</span>
+        </span>
       </span>
     </span>
   </button>
@@ -102,8 +104,9 @@
 <style>
   /*
    * One row high: symbol left, name above the state. Taller (≥ 8rem): the
-   * symbol on top, name and state at the bottom. The tile is its own
-   * container, so the layout follows the space the grid gives it.
+   * symbol on top, name and state at the bottom. The face (the space left
+   * beside a widget's extra controls) is the size container, so the layout
+   * follows the room the face really has.
    */
   .tile {
     position: relative;
@@ -113,7 +116,6 @@
     border-radius: inherit;
     background: var(--color-surface-raised);
     color: var(--color-text);
-    container-type: size;
     transition:
       background-color 0.15s,
       box-shadow 0.15s;
@@ -124,15 +126,21 @@
     flex: 1 1 auto;
     min-height: 2.75rem;
     min-width: 0;
+    display: block;
+    container-type: size;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .inner {
+    box-sizing: border-box;
+    height: 100%;
     display: flex;
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-3);
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
   }
   @container (min-height: 8rem) {
-    .face {
+    .inner {
       flex-direction: column;
       align-items: stretch;
       justify-content: space-between;

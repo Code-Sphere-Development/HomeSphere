@@ -25,7 +25,8 @@ const uiDir = "ui"
 
 // ServeAsset serves a UI file of a plugin. assetPath is relative to the
 // plugin directory ("ui/control.js") and must lie in the plugin's ui/
-// directory or be the script of a page or widget in the manifest.
+// directory, be the script of a page or widget in the manifest, or one of
+// its translation files (<translations>/<lang>.json, read by its pages).
 // Everything else is a 404: unknown plugins, paths with ".." segments,
 // unknown file types, directories and symlinks that lead out of the
 // directory the file is served from (ui/, resp. the plugin directory for a
@@ -89,7 +90,7 @@ func openAsset(m Manifest, assetPath string) (*os.File, error) {
 		if fi, err := os.Lstat(base); err != nil || !fi.IsDir() {
 			return nil, os.ErrNotExist
 		}
-	} else if !isPageScript(m, assetPath) && !IsWidgetScript(m, assetPath) {
+	} else if !isPageScript(m, assetPath) && !IsWidgetScript(m, assetPath) && !IsTranslationFile(m, assetPath) {
 		return nil, os.ErrNotExist
 	}
 	root, err := os.OpenRoot(base)
@@ -103,6 +104,21 @@ func openAsset(m Manifest, assetPath string) (*os.File, error) {
 func isPageScript(m Manifest, p string) bool {
 	for _, pg := range m.UI.Pages {
 		if path.Clean(filepath.ToSlash(pg.Script)) == p {
+			return true
+		}
+	}
+	return false
+}
+
+// IsTranslationFile reports whether p (relative to the plugin directory)
+// is the manifest's translation file of a language the core offers.
+func IsTranslationFile(m Manifest, p string) bool {
+	if m.Translations == "" {
+		return false
+	}
+	dir := path.Clean(filepath.ToSlash(m.Translations))
+	for _, lang := range TranslationLanguages {
+		if p == dir+"/"+lang+".json" {
 			return true
 		}
 	}

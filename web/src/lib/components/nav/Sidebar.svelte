@@ -6,9 +6,10 @@
   import StatusDot from './StatusDot.svelte';
 
   /**
-   * Tablet/desktop navigation: dashboards, device list, apps, and at the
-   * bottom the settings (the hub for everything else). compact (tablet): only icons, a toggle unfolds the full list
-   * over the content; navigating, Escape or a click outside folds it again.
+   * Tablet/desktop navigation: the dashboards, the apps, and at the bottom
+   * Verwaltung (admins) and Einstellungen. compact (tablet): only icons, a
+   * toggle unfolds the full list over the content; navigating, Escape or a
+   * click outside folds it again.
    */
   let { model, path, compact = false }: { model: NavModel; path: string; compact?: boolean } = $props();
 

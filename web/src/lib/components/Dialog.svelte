@@ -30,6 +30,9 @@
   } = $props();
 
   const id = `dlg-${Math.random().toString(36).slice(2)}`;
+  // A click cancels only when it also started on the backdrop: a drag from
+  // inside the dialog (selecting text) that ends beside it keeps the edits.
+  let downOnBackdrop = false;
   let box = $state<HTMLDivElement>();
 
   onMount(() => {
@@ -72,8 +75,10 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (Escape is the keyboard way) -->
 <div
   class="backdrop"
+  onpointerdown={(e) => (downOnBackdrop = e.target === e.currentTarget)}
   onclick={(e) => {
-    if (backdropCancel && e.target === e.currentTarget) oncancel();
+    if (backdropCancel && downOnBackdrop && e.target === e.currentTarget) oncancel();
+    downOnBackdrop = false;
   }}
 >
   <div class="dialog" class:wide class:framed={!!footer} role="dialog" aria-modal="true" aria-labelledby={id} bind:this={box} {onkeydown} tabindex="-1">
