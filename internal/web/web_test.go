@@ -147,3 +147,20 @@ func TestEmbeddedHandlerServesSomething(t *testing.T) {
 		t.Fatalf("embedded: %d", rec.Code)
 	}
 }
+
+func TestSandboxRuntime(t *testing.T) {
+	if _, ok := readSandboxRuntime(builtFS()); ok {
+		t.Fatal("runtime found in a build without it")
+	}
+	if _, ok := readSandboxRuntime(fstest.MapFS{"placeholder.html": {Data: []byte("p")}}); ok {
+		t.Fatal("runtime found without a build")
+	}
+	fsys := builtFS()
+	fsys["app/_sandbox/runtime.js"] = &fstest.MapFile{Data: []byte("runtime")}
+	if data, ok := readSandboxRuntime(fsys); !ok || string(data) != "runtime" {
+		t.Fatalf("runtime %q %v", data, ok)
+	}
+	if !strings.Contains(SandboxFrame, `src="runtime.js"`) || strings.Contains(SandboxFrame, "</script><script>") {
+		t.Fatalf("frame %q", SandboxFrame)
+	}
+}

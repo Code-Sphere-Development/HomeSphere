@@ -379,7 +379,7 @@ func TestPluginPagesAndAssets(t *testing.T) {
 		t.Fatalf("js asset: %d %v", r.status, r.header)
 	}
 	r = viewer.do("GET", "/api/v1/plugins/sim/assets/ui/icon.svg", nil)
-	if r.status != 200 || r.header.Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
+	if r.status != 200 || r.header.Get("Content-Security-Policy") != sandboxCSP {
 		t.Fatalf("svg asset: %d %v", r.status, r.header)
 	}
 	if r := nobody.do("GET", "/api/v1/plugins/sim/assets/ui/status.js", nil); r.status != 404 {

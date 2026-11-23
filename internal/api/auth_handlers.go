@@ -221,6 +221,7 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, u identity
 		if err := s.deps.Identity.DeleteSession(ctx, old.Value); err != nil {
 			return identity.Client{}, err
 		}
+		s.sandbox.DropSession(identity.HashSessionToken(old.Value))
 	}
 	client, err := s.deps.Identity.ClientForLogin(ctx, u.ID, cookieClientID(r), r.UserAgent(), u.Locale)
 	if err != nil {
@@ -392,6 +393,7 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 			internalError(w, r, err)
 			return
 		}
+		s.sandbox.DropSession(a.session.IDHash)
 		s.record(ctx, securityEntry(a.auditActor(), "auth.logout", "user", a.user.ID, a.user.DisplayName,
 			map[string]any{"ip": ClientIP(ctx), "client_id": a.session.ClientID}, audit.ResultOK))
 		// The device's push subscriptions would deliver this user's
