@@ -195,7 +195,7 @@ func TestTOTPRequiredByAdminOrRole(t *testing.T) {
 // TestAdminMFAFailsClosed: when the admin 2FA setting cannot be read, an
 // administrator's status is an error, never "not required".
 func TestAdminMFAFailsClosed(t *testing.T) {
-	s, _ := newSecSvc(t)
+	s, c := newSecSvc(t)
 	ctx := context.Background()
 	admin := mustUser(t, s, NewUser{Username: "admin", IsAdmin: true})
 	anna := mustUser(t, s, NewUser{Username: "anna"})
@@ -212,6 +212,18 @@ func TestAdminMFAFailsClosed(t *testing.T) {
 	// Users who are no administrators do not depend on the setting.
 	if _, err := s.MFAStatus(ctx, anna.ID); err != nil {
 		t.Fatalf("non-admin: %v", err)
+	}
+	// Enrolling and new recovery codes only need the enrollment, not the
+	// setting: the administrator can still set up a second factor.
+	if _, err := s.RegenerateRecoveryCodes(ctx, admin.ID); !errors.Is(err, ErrTOTPNotEnrolled) {
+		t.Fatalf("regenerate without enrollment: %v", err)
+	}
+	enroll(t, s, c, admin.ID) // BeginTOTP and ConfirmTOTP
+	if codes, err := s.RegenerateRecoveryCodes(ctx, admin.ID); err != nil || len(codes) == 0 {
+		t.Fatalf("regenerate: %d %v", len(codes), err)
+	}
+	if _, err := s.RegenerateRecoveryCodes(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("regenerate for an unknown user: %v", err)
 	}
 }
 
