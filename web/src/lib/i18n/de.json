@@ -275,18 +275,20 @@
       "notifications": "Mitteilungen",
       "integrations": "Integrationen",
       "extensions": "Erweiterungen",
-      "system": "System"
+      "system": "System",
+      "network": "Netzwerk"
     },
     "areas_desc": {
       "users": "Benutzer, Rollen, Freigaben, Einladungen, API-Tokens",
-      "devices": "Alle Geräte, verwalten, Gruppen, Zusammenführen, Hardware",
+      "devices": "Alle Geräte, verwalten, Gruppen, Zusammenführen",
       "areas": "Räume anlegen und ordnen",
       "dashboards": "Dashboards anlegen und freigeben",
       "automation": "Automationen und Helfer",
       "notifications": "Kanäle und Regeln für Mitteilungen",
       "integrations": "Seiten der Plugins",
       "extensions": "Plugins, Widget-Pakete, Apps",
-      "system": "Einstellungen, Zustand, Sicherung, Protokoll, MQTT, HA-Import"
+      "system": "Einstellungen, Zustand, Sicherung, Protokoll, MQTT, HA-Import",
+      "network": "Zigbee, Matter und Funk-Hardware"
     },
     "not_found_title": "Seite nicht gefunden"
   },

@@ -1,4 +1,4 @@
-import { ADMIN_AREAS } from './admin/sections';
+import { ADMIN_AREAS, NETWORK_PLUGINS, type AdminArea } from './admin/sections';
 import { t } from './i18n';
 import { appIcons, namedIcon } from './icons';
 import { localized, type PluginUI } from './plugins';
@@ -6,8 +6,9 @@ import { localized, type PluginUI } from './plugins';
 /**
  * The Verwaltung as drill-down pages (no navigation of its own): /admin
  * lists a few areas; an area with several pages opens its own list
- * (/admin/<slug>), "Integrationen" lists the plugins and a plugin with
- * several pages lists those. Every page below shows a back link to its
+ * (/admin/<slug>), "Netzwerk" lists the network plugins (and the radio
+ * hardware), "Integrationen" the other plugins, and a plugin with several
+ * pages lists those. Every page below shows a back link to its
  * parent list, found in this one tree (the same data the lists render
  * from). The main navigation stays for dashboards. The settings use the
  * same shapes (one list, its pages).
@@ -33,8 +34,8 @@ export const ADMIN_ROOT = '/admin';
  */
 const DETAIL_PAGES = new Set(['zigbee/device']);
 
-/** The entries of "Integrationen": a plugin with one page opens it, one with several its own list. */
-function integrationNodes(plugins: PluginUI[], lang: string): HubNode[] {
+/** The plugin entries of an area (list at `base`): a plugin with one page opens it, one with several its own list below `base`. */
+function pluginNodes(plugins: PluginUI[], lang: string, base: string): HubNode[] {
   const out: HubNode[] = [];
   for (const p of plugins) {
     const name = localized(p.name, lang) || p.plugin_id;
@@ -53,7 +54,7 @@ function integrationNodes(plugins: PluginUI[], lang: string): HubNode[] {
     else
       out.push({
         id: p.plugin_id,
-        href: `${ADMIN_ROOT}/integrationen/${encodeURIComponent(p.plugin_id)}`,
+        href: `${base}/${encodeURIComponent(p.plugin_id)}`,
         label: name,
         description: pages.map((x) => x.label).join(', '),
         icon: pages[0].icon,
@@ -63,18 +64,21 @@ function integrationNodes(plugins: PluginUI[], lang: string): HubNode[] {
   return out;
 }
 
+/** Whether a plugin is listed in an area with plugin pages: the network plugins under Netzwerk, the rest under Integrationen. */
+const inArea = (a: AdminArea, p: PluginUI) => (a.plugins === 'network') === NETWORK_PLUGINS.includes(p.plugin_id);
+
 /** The tree of the Verwaltung for the plugins the user may use. */
 export function buildAdminTree(plugins: PluginUI[], lang: string): HubNode {
   const children: HubNode[] = [];
   for (const a of ADMIN_AREAS) {
-    const pages: HubNode[] =
-      a.id === 'integrations'
-        ? integrationNodes(plugins, lang)
-        : a.pages.map((pg) => ({ id: pg.href, href: pg.href, label: t(pg.label), description: t(pg.description), icon: pg.icon }));
+    const pages: HubNode[] = [
+      ...(a.plugins ? pluginNodes(plugins.filter((p) => inArea(a, p)), lang, `${ADMIN_ROOT}/${a.slug}`) : []),
+      ...a.pages.map((pg) => ({ id: pg.href, href: pg.href, label: t(pg.label), description: t(pg.description), icon: pg.icon }))
+    ];
     if (pages.length === 0) continue; // Integrationen without plugin pages
     const label = t(a.label);
     const description = t(a.description);
-    if (a.slug && (pages.length > 1 || a.id === 'integrations')) {
+    if (a.slug && (pages.length > 1 || a.plugins)) {
       children.push({ id: a.id, href: `${ADMIN_ROOT}/${a.slug}`, label, description, icon: a.icon, children: pages });
     } else children.push({ ...pages[0], id: a.id, label, description, icon: a.icon });
   }

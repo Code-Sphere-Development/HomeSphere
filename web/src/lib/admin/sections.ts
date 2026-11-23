@@ -12,6 +12,7 @@ import {
   mdiHeartPulse,
   mdiHomeImportOutline,
   mdiKeyVariant,
+  mdiLan,
   mdiLightbulbGroupOutline,
   mdiMerge,
   mdiPuzzleOutline,
@@ -42,13 +43,25 @@ export interface AdminPage {
  */
 export interface AdminArea {
   id: string;
-  /** The URL of the area's list (/admin/<slug>), for areas with more than one page. */
+  /** The URL of the area's list (/admin/<slug>), for areas with more than one page or with plugin pages. */
   slug: string;
   label: string;
   description: string;
   icon: string;
   pages: AdminPage[];
+  /**
+   * Plugin pages listed before `pages` (admin-nav.ts): "network" for the
+   * plugins in NETWORK_PLUGINS, "others" for all the rest.
+   */
+  plugins?: 'network' | 'others';
 }
+
+/**
+ * Plugins of the radio and home networks: listed under "Netzwerk", not
+ * under "Integrationen" — they have another standing even though they are
+ * plugins. Entries without an installed plugin are not shown.
+ */
+export const NETWORK_PLUGINS = ['matter', 'zigbee', 'wifi', 'bluetooth'];
 
 const page = (path: string, label: string, desc: string, icon: string): AdminPage => ({
   href: `/admin/${path}`,
@@ -79,8 +92,7 @@ export const ADMIN_AREAS: AdminArea[] = [
       { href: '/devices', label: 'hub.items.all_devices', description: 'hub.desc.all_devices', icon: mdiDevices },
       page('devices', 'hub.items.manage_devices', 'devices', mdiTuneVertical),
       page('groups', 'admin.groups.title', 'groups', mdiLightbulbGroupOutline),
-      page('merge', 'admin.merge.title', 'merge', mdiMerge),
-      page('hardware', 'admin.hardware.title', 'hardware', mdiUsb)
+      page('merge', 'admin.merge.title', 'merge', mdiMerge)
     ]
   },
   { id: 'areas', slug: '', label: 'hub.areas.areas', description: 'hub.areas_desc.areas', icon: mdiFloorPlan, pages: [page('areas', 'admin.areas.title', 'areas', mdiFloorPlan)] },
@@ -93,6 +105,16 @@ export const ADMIN_AREAS: AdminArea[] = [
     pages: [page('dashboards', 'admin.dashboards.title', 'dashboards', mdiViewDashboardOutline)]
   },
   {
+    id: 'network',
+    slug: 'netzwerk',
+    label: 'hub.areas.network',
+    description: 'hub.areas_desc.network',
+    icon: mdiLan,
+    plugins: 'network',
+    // The radio sticks belong to the radio networks.
+    pages: [page('hardware', 'admin.hardware.title', 'hardware', mdiUsb)]
+  },
+  {
     id: 'automation',
     slug: 'automationen',
     label: 'hub.areas.automation',
@@ -100,7 +122,7 @@ export const ADMIN_AREAS: AdminArea[] = [
     icon: mdiRobot,
     pages: [page('automations', 'admin.automations.title', 'automations', mdiRobot), page('helpers', 'admin.helpers.title', 'helpers', mdiTuneVariant)]
   },
-  { id: 'integrations', slug: 'integrationen', label: 'hub.areas.integrations', description: 'hub.areas_desc.integrations', icon: mdiPuzzleOutline, pages: [] },
+  { id: 'integrations', slug: 'integrationen', label: 'hub.areas.integrations', description: 'hub.areas_desc.integrations', icon: mdiPuzzleOutline, plugins: 'others', pages: [] },
   { id: 'extensions', slug: 'erweiterungen', label: 'hub.areas.extensions', description: 'hub.areas_desc.extensions', icon: mdiWidgetsOutline, pages: EXTENSION_PAGES },
   {
     id: 'notifications',

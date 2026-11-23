@@ -7,7 +7,7 @@
 
   /**
    * A list below the Verwaltung (an area such as /admin/benutzer, or a
-   * plugin under /admin/integrationen/<plugin>); the pages themselves keep
+   * plugin under /admin/integrationen/<plugin> or /admin/netzwerk/<plugin>); the pages themselves keep
    * their own routes, which win over this one.
    */
   const node = $derived(findList(buildAdminTree($app.plugins, $locale), page.url.pathname));

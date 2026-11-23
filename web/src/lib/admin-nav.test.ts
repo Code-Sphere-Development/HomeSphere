@@ -13,16 +13,18 @@ const zigbee: PluginUI = {
   actions: []
 };
 const hue: PluginUI = { plugin_id: 'hue', name: { de: 'Philips Hue' }, pages: [page('hue', 'Philips Hue')], actions: [] };
+const matter: PluginUI = { plugin_id: 'matter', name: { de: 'Matter' }, pages: [page('matter', 'Matter')], actions: [] };
 const sim: PluginUI = { plugin_id: 'simulator', name: { de: 'Simulator' }, pages: [page('control', 'Steuerpult')], actions: [] };
 
 locale.set('de');
 
-test('nine areas in a fixed order (by use); areas with one page open it, the others their list', () => {
+test('ten areas in a fixed order (by use); areas with one page open it, the others their list', () => {
   const root = buildAdminTree([zigbee, hue, sim], 'de');
   expect(root.children!.map((c) => [c.label, c.href])).toEqual([
     ['Geräte', '/admin/geraete'],
     ['Räume', '/admin/areas'],
     ['Dashboards', '/admin/dashboards'],
+    ['Netzwerk', '/admin/netzwerk'],
     ['Automationen', '/admin/automationen'],
     ['Integrationen', '/admin/integrationen'],
     ['Erweiterungen', '/admin/erweiterungen'],
@@ -31,7 +33,7 @@ test('nine areas in a fixed order (by use); areas with one page open it, the oth
     ['System', '/admin/system']
   ]);
   expect(findList(root, '/admin/geraete')!.children!.map((c) => c.href)).toEqual([
-    '/devices', '/admin/devices', '/admin/groups', '/admin/merge', '/admin/hardware'
+    '/devices', '/admin/devices', '/admin/groups', '/admin/merge'
   ]);
   expect(findList(root, '/admin/system')!.children!.map((c) => c.href)).toEqual([
     '/admin/settings', '/admin/health', '/admin/backup', '/admin/audit', '/admin/mqtt', '/admin/ha-import'
@@ -41,30 +43,44 @@ test('nine areas in a fixed order (by use); areas with one page open it, the oth
 });
 
 test('integrations: a plugin with one page opens it, one with several its list; detail pages not listed', () => {
-  const root = buildAdminTree([zigbee, hue, sim], 'de');
+  const root = buildAdminTree([zigbee, hue, sim, matter], 'de');
   const integ = findList(root, '/admin/integrationen')!;
   expect(integ.children!.map((c) => [c.label, c.href])).toEqual([
-    ['Zigbee', '/admin/integrationen/zigbee'],
     ['Philips Hue', '/p/hue/hue'],
     ['Simulator', '/p/simulator/control']
   ]);
-  const z = findList(root, '/admin/integrationen/zigbee')!;
+  const z = findList(root, '/admin/netzwerk/zigbee')!;
   expect(z.children!.map((c) => c.href)).toEqual(['/p/zigbee/overview', '/p/zigbee/pair']);
   expect(z.children![0].icon).toBe(mdiPuzzle); // unknown icon: the plugin symbol
   expect(z.children![1].icon).toBe(mdiChip);
 });
 
+test('network: Matter and Zigbee (not WLAN/Bluetooth without a plugin) before the radio hardware', () => {
+  const root = buildAdminTree([zigbee, hue, sim, matter], 'de');
+  expect(findList(root, '/admin/netzwerk')!.children!.map((c) => [c.label, c.href])).toEqual([
+    ['Zigbee', '/admin/netzwerk/zigbee'],
+    ['Matter', '/p/matter/matter'],
+    ['Hardware', '/admin/hardware']
+  ]);
+  // Without network plugins the hardware stays in its own list.
+  expect(findList(buildAdminTree([hue], 'de'), '/admin/netzwerk')!.children!.map((c) => c.href)).toEqual(['/admin/hardware']);
+  // Only network plugins: no "Integrationen".
+  expect(buildAdminTree([zigbee], 'de').children!.map((c) => c.id)).not.toContain('integrations');
+});
+
 test('back link target: the list a page or list belongs to, from the same tree', () => {
-  const root = buildAdminTree([zigbee, hue, sim], 'de');
+  const root = buildAdminTree([zigbee, hue, sim, matter], 'de');
   const parent = (p: string) => parentOf(root, p)?.href ?? null;
   expect(parent('/admin/users')).toBe('/admin/benutzer');
   expect(parent('/admin/benutzer')).toBe('/admin');
   expect(parent('/devices')).toBe('/admin/geraete');
   expect(parent('/admin/areas')).toBe('/admin'); // a single-page area sits in the root list
   expect(parent('/p/simulator/control')).toBe('/admin/integrationen');
-  expect(parent('/p/zigbee/pair')).toBe('/admin/integrationen/zigbee');
-  expect(parent('/p/zigbee/device')).toBe('/admin/integrationen/zigbee'); // detail page: its plugin's list
-  expect(parent('/admin/integrationen/zigbee')).toBe('/admin/integrationen');
+  expect(parent('/p/zigbee/pair')).toBe('/admin/netzwerk/zigbee');
+  expect(parent('/p/zigbee/device')).toBe('/admin/netzwerk/zigbee'); // detail page: its plugin's list
+  expect(parent('/admin/netzwerk/zigbee')).toBe('/admin/netzwerk');
+  expect(parent('/p/matter/matter')).toBe('/admin/netzwerk');
+  expect(parent('/admin/hardware')).toBe('/admin/netzwerk');
   // A route below a page leads back to that page, the page itself to its list.
   expect(parent('/admin/automations/42')).toBe('/admin/automations');
   expect(parentOf(root, '/admin/automations/42')!.label).toBe('Automationen');
