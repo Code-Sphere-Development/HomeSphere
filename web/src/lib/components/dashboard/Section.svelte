@@ -4,7 +4,8 @@
 
   /**
    * A section of the grid: a slim heading (a button when it can be folded)
-   * and the tiles on a grid of `cols` columns with fixed row height.
+   * and the tiles on a grid of `cols` columns (its width on the dashboard)
+   * with fixed row height.
    */
   let {
     id,
@@ -27,7 +28,7 @@
   const bodyId = $derived(`section-${id}`);
 </script>
 
-<section class="section">
+<section class="section" style:grid-column="span {cols}">
   {#if collapsible && title}
     <h2>
       <button
@@ -53,8 +54,8 @@
 </section>
 
 <style>
-  .section + :global(.section) {
-    margin-top: var(--space-4);
+  .section {
+    min-width: 0;
   }
   h2 {
     margin: 0 0 var(--space-2);

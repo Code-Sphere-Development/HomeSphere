@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { columns, compact, findOverlaps, move, place, reflow, resize } from './index';
+import { columns, compact, findOverlaps, move, moveToSectionAt, place, reflow, resize, sectionCols, sectionRows, setSectionWidth } from './index';
 import type { LayoutV2, SizeLimits, WidgetV2 } from './index';
 
 const dir = join(__dirname, 'fixtures');
@@ -150,5 +150,68 @@ describe('findOverlaps', () => {
   });
   it('reports real overlaps', () => {
     expect(findOverlaps(lay(wd('a', 2, 2, 0, 0), wd('b', 2, 2, 1, 1)), 4)).toEqual([['a', 'b']]);
+  });
+});
+
+const sec = (id: string, w: number | undefined, ...widgets: WidgetV2[]) => ({
+  id, title: '', area_id: '', collapsible: false, ...(w !== undefined ? { w } : {}), widgets
+});
+const two = (...sections: ReturnType<typeof sec>[]): LayoutV2 => ({ version: 2, fit: false, sections });
+
+describe('sections side by side', () => {
+  it('sectionCols: own width, at most the columns; 0, absent or wider = full', () => {
+    expect(sectionCols({ w: 6 }, 12)).toBe(6);
+    expect(sectionCols({}, 12)).toBe(12);
+    expect(sectionCols({ w: 0 }, 12)).toBe(12);
+    expect(sectionCols({ w: 6 }, 4)).toBe(4);
+  });
+  it('sectionRows: flow left to right, wrap when the next does not fit', () => {
+    const rows = (ws: (number | undefined)[], cols: number) =>
+      sectionRows(ws.map((w, i) => ({ id: String(i), w })), cols).map((r) => r.map((s) => s.id).join(''));
+    expect(rows([6, 6, undefined], 12)).toEqual(['01', '2']);
+    expect(rows([4, 8, 6, 4, 4], 12)).toEqual(['01', '23', '4']);
+    expect(rows([undefined, 3, 3, 3, 3, 3], 12)).toEqual(['0', '1234', '5']);
+    expect(rows([6, 6], 4)).toEqual(['0', '1']); // phone: each a row
+    expect(rows([], 12)).toEqual([]);
+  });
+  it('place uses the section grid', () => {
+    const p = place(two(sec('a', 4, wd('x', 2, 1), wd('y', 2, 1), wd('z', 2, 1))), 12);
+    expect(p.sections[0].widgets.map((w) => [w.x, w.y])).toEqual([[0, 0], [2, 0], [0, 1]]);
+  });
+  it('move and resize stay inside the section grid', () => {
+    const l = two(sec('a', 6, wd('x', 2, 1, 0, 0)));
+    expect(move(l, 'x', 10, 0, 12).sections[0].widgets[0].x).toBe(4);
+    expect(resize(l, 'x', 12, 1, 12, { min: { w: 1, h: 1 } }).sections[0].widgets[0].w).toBe(6);
+  });
+  it('moveToSectionAt: drop position, width clamped to the target, collisions pushed down, nothing else changed', () => {
+    const l = two(sec('a', undefined, wd('big', 8, 1, 0, 0), wd('k', 2, 1, 8, 0)), sec('b', 4, wd('t', 2, 1, 0, 0)));
+    const r = moveToSectionAt(l, 'big', 'b', 1, 0, 12);
+    expect(r.sections[0].widgets.map((w) => w.id)).toEqual(['k']);
+    const moved = r.sections[1].widgets.find((w) => w.id === 'big')!;
+    expect([moved.x, moved.y, moved.w, moved.h]).toEqual([0, 0, 4, 1]); // 8 → 4 wide, x clamped
+    expect(r.sections[1].widgets.find((w) => w.id === 't')!.y).toBe(1); // pushed below
+    expect(findOverlaps(r, 12)).toEqual([]);
+    expect(moveToSectionAt(l, 'big', 'a', 0, 0, 12)).toBe(l); // same section: unchanged
+    expect(moveToSectionAt(l, 'nope', 'b', 0, 0, 12)).toBe(l);
+  });
+  it('setSectionWidth: narrower grid clamps wide widgets and re-places those that do not fit', () => {
+    const l = two(sec('a', undefined, wd('a1', 8, 1, 0, 0), wd('a2', 2, 1, 8, 0), wd('a3', 2, 1, 0, 1)));
+    const r = setSectionWidth(l, 'a', 4, 12);
+    expect(r.sections[0].w).toBe(4);
+    const by = (id: string) => r.sections[0].widgets.find((w) => w.id === id)!;
+    expect(by('a1').w).toBe(4);
+    expect([by('a3').x, by('a3').y]).toEqual([0, 1]); // fits: stays
+    expect(by('a2').x! + by('a2').w).toBeLessThanOrEqual(4);
+    expect(findOverlaps(r, 12)).toEqual([]);
+    expect(setSectionWidth(r, 'a', 12, 12).sections[0].w).toBeUndefined(); // full width is stored as absent
+  });
+  it('reflow scales section widths; below 4 columns a section is full width', () => {
+    const l = two(sec('a', 6, wd('x', 6, 1, 0, 0)), sec('b', 6, wd('y', 3, 1, 0, 0)), sec('c', 4));
+    const tablet = reflow(l, 12, 8);
+    expect(tablet.sections.map((s) => s.w)).toEqual([4, 4, undefined]); // 4 of 12 → 2.67: full
+    expect(tablet.sections[0].widgets[0].w).toBe(4);
+    const phone = reflow(l, 12, 4);
+    expect(phone.sections.map((s) => s.w)).toEqual([undefined, undefined, undefined]);
+    expect(phone.sections[1].widgets[0].w).toBe(2); // half of its 6 wide section → half of the 4 columns
   });
 });
