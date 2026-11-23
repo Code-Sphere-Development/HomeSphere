@@ -19,6 +19,10 @@ services:
     #   SMARTHOME_APP_PORTS: "8100-8199"
     # Needed for restores: the core exits with code 75 and is started again.
     restart: unless-stopped
+    # Shutdown: HTTP requests get 10 s, then a running marketplace job is
+    # cancelled and cleaned up; the default 10 s would cut it off (also in
+    # install.sh and e2e/run.sh).
+    stop_grace_period: 30s
     # Least privilege: only what the core needs to lay out /data and the
     # launcher needs to start every plugin as its own user (determined by
     # starting with cap_drop ALL and adding until it ran; e2e/run.sh starts

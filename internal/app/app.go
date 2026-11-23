@@ -794,14 +794,13 @@ func (a *App) Run(ctx context.Context) (err error) {
 	}()
 
 	// Market packages missing on disk (after a restore) are reinstalled
-	// before the API serves, one after the other; failures are recorded
-	// with the packages and never stop the start. The installer closes
-	// first at shutdown (waiting for a running job), before the app
-	// follow-ups, the app ports and the plugin host it uses.
-	if err := a.marketInst.Restore(context.Background()); err != nil {
+	// before the API serves, one after the other, each within its own
+	// deadline; failures are recorded with the packages and never stop the
+	// start. A signal (ctx) interrupts Restore; the packages it did not
+	// finish are tried at the next start.
+	if err := a.marketInst.Restore(ctx); err != nil {
 		slog.Error("app: market: restore installed packages", "err", err)
 	}
-	defer a.marketInst.Close()
 	// Sources are fetched in the background (first after a minute, then
 	// every 6 h); the loop and the media prefetch end before the store.
 	marketCtx, stopMarket := context.WithCancel(context.Background())
@@ -812,6 +811,11 @@ func (a *App) Run(ctx context.Context) (err error) {
 		marketWG.Wait()
 		a.marketSources.Close()
 	}()
+	// Deferred after the sources, so it runs before them: the installer
+	// cancels a running job and waits (bounded) for it while the sources,
+	// the app follow-ups, the app ports and the plugin host it uses are
+	// still there.
+	defer a.marketInst.Close()
 
 	srv := &http.Server{Handler: a.handler, ReadHeaderTimeout: 10 * time.Second}
 	for _, fn := range a.shutdownHooks {

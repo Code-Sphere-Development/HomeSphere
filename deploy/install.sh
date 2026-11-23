@@ -227,6 +227,8 @@ else
         say "    #   SMARTHOME_APP_PORTS: \"8100-8199\""
         say "    # Nötig für die Wiederherstellung: der Kern endet mit Exit-Code 75 und wird neu gestartet."
         say "    restart: unless-stopped"
+        say "    # Beenden: 10 s für HTTP-Anfragen, danach wird ein laufender Marktplatz-Auftrag abgebrochen und aufgeräumt."
+        say "    stop_grace_period: 30s"
         say "    # Nur die Rechte, die der Kern zum Anlegen des Datenverzeichnisses und der Launcher"
         say "    # zum Starten der Plugins unter eigenen Benutzern braucht."
         say "    security_opt:"

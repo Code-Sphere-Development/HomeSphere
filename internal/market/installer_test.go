@@ -759,24 +759,25 @@ func TestCloseRefusesNewJobs(t *testing.T) {
 	p := newPublisher(t)
 	p.publish(indexOf(1, offer(p, TypePlugin, "demo", release{"1.0.0", pluginArtifact(t, "demo", "1.0.0")})))
 	src := e.add(t, p, "")
-	gate := make(chan struct{})
-	e.host.gate = gate
+	gate, entered := make(chan struct{}), make(chan struct{}, 1)
+	e.host.gate, e.host.entered = gate, entered
+	defer close(gate)
 	jobID, err := e.inst.Install(ctx, admin, src.ID, TypePlugin, "demo", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	closed := make(chan struct{})
-	go func() { e.inst.Close(); close(closed) }()
-	select {
-	case <-closed:
-		t.Fatal("Close did not wait for the running job")
-	case <-time.After(50 * time.Millisecond):
-	}
-	close(gate)
-	<-closed
-	if j, _ := e.inst.Job(jobID); !j.Done || j.Error != "" {
+	<-entered // the job waits for the plugin to stop
+	// Close cancels the running job and waits for it to end.
+	e.inst.Close()
+	if j, _ := e.inst.Job(jobID); !j.Done || j.Step != StepFailed || !strings.Contains(j.Error, "context canceled") {
 		t.Fatalf("job %+v", j)
 	}
+	// A failed first install leaves nothing behind.
+	if n := count(t, e.db, `SELECT COUNT(*) FROM market_installed`); n != 0 {
+		t.Fatalf("rows %d", n)
+	}
+	emptyDir(t, e.market)
+	emptyDir(t, e.staging)
 	if _, err := e.inst.Remove(ctx, admin, TypePlugin, "demo", false); !errors.Is(err, ErrClosed) {
 		t.Fatalf("job after Close: %v", err)
 	}
@@ -920,12 +921,28 @@ func TestCloseWaitsForJobBeingValidated(t *testing.T) {
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
-	// Close returned only after the job had finished.
-	if j, ok := e.inst.Job(r.id); !ok || !j.Done || j.Error != "" {
+	// Close returned only after the job, started already cancelled, had
+	// failed and cleaned up.
+	if j, ok := e.inst.Job(r.id); !ok || !j.Done || j.Step != StepFailed {
 		t.Fatalf("job %+v %v", j, ok)
 	}
-	if v := manifestVersion(t, filepath.Join(e.market, "demo")); v != "1.0.0" {
-		t.Fatalf("version %s", v)
+	if n := count(t, e.db, `SELECT COUNT(*) FROM market_installed`); n != 0 {
+		t.Fatalf("rows %d", n)
+	}
+	emptyDir(t, e.market)
+}
+
+func TestCloseWaitIsBounded(t *testing.T) {
+	e := newInstEnv(t)
+	e.inst.closeWait = 50 * time.Millisecond
+	if err := e.inst.acquire(); err != nil { // a holder that ignores cancellation
+		t.Fatal(err)
+	}
+	defer e.inst.release()
+	start := time.Now()
+	e.inst.Close()
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("Close waited %v", d)
 	}
 }
 
@@ -947,14 +964,14 @@ func TestCloseWaitsForRestore(t *testing.T) {
 	restored := make(chan error, 1)
 	go func() { restored <- e.inst.Restore(ctx) }()
 	<-entered // Restore is reinstalling
-	done := closeReturns(e)
-	assertBlocked(t, done)
-	close(gate)
-	<-done
+	defer close(gate)
+	// Close interrupts Restore and waits for it to give the slot back.
+	e.inst.Close()
 	if err := <-restored; err != nil {
 		t.Fatal(err)
 	}
-	if in := e.installedRow(t, TypePlugin, "demo"); in.State != StateInstalled {
+	// Interrupted, not failed: the next start tries again.
+	if in := e.installedRow(t, TypePlugin, "demo"); in.State != StateInstalled || in.Error != "" {
 		t.Fatalf("row %+v", in)
 	}
 }

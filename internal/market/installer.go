@@ -39,7 +39,23 @@ var (
 	ErrUpToDate = errors.New("market: Paket ist aktuell")
 	// ErrClosed: the installer was closed (shutdown).
 	ErrClosed = errors.New("market: Installation wird beendet")
+	// ErrArtifact: the artifact is unusable (size, hash, archive or
+	// manifest); the error's text says why.
+	ErrArtifact = errors.New("market: Artefakt unbrauchbar")
+	// ErrUnreachable: the artifact could not be downloaded (network or
+	// HTTP error of the source's server).
+	ErrUnreachable = errors.New("market: Quelle nicht erreichbar")
 )
+
+// kindError classifies err as kind (ErrArtifact, ErrUnreachable) and keeps
+// its text.
+type kindError struct{ kind, err error }
+
+func (e kindError) Error() string   { return e.err.Error() }
+func (e kindError) Unwrap() []error { return []error{e.kind, e.err} }
+
+func artifactErr(err error) error    { return kindError{ErrArtifact, err} }
+func unreachableErr(err error) error { return kindError{ErrUnreachable, err} }
 
 // States of a market_installed row.
 const (
@@ -136,6 +152,14 @@ type Installer struct {
 	d   InstallerDeps
 	now func() time.Time
 
+	// life ends with Close: jobs, dry runs and Restore derive their
+	// contexts from it, so shutdown cancels a running download.
+	life context.Context
+	stop context.CancelFunc
+	// closeWait bounds how long Close waits for the cancelled holder of
+	// the slot; restoreTimeout bounds one reinstall of Restore.
+	closeWait, restoreTimeout time.Duration
+
 	mu     sync.Mutex
 	busy   bool
 	closed bool
@@ -153,7 +177,22 @@ type Installer struct {
 
 // NewInstaller creates an installer.
 func NewInstaller(deps InstallerDeps) *Installer {
-	return &Installer{d: deps, now: time.Now, jobs: map[string]*Job{}}
+	life, stop := context.WithCancel(context.Background())
+	return &Installer{d: deps, now: time.Now, jobs: map[string]*Job{}, life: life, stop: stop,
+		closeWait: defaultCloseWait, restoreTimeout: defaultRestoreTimeout}
+}
+
+// Defaults of Installer.closeWait and restoreTimeout.
+const (
+	defaultCloseWait      = 15 * time.Second
+	defaultRestoreTimeout = 5 * time.Minute
+)
+
+// bound returns ctx, additionally cancelled when the installer closes.
+func (i *Installer) bound(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	stopAfter := context.AfterFunc(i.life, cancel)
+	return ctx, func() { stopAfter(); cancel() }
 }
 
 // target is a resolved version of a package of a source.
@@ -462,7 +501,7 @@ func (i *Installer) put(ctx context.Context, step func(string), t target, fresh 
 	defer os.Remove(path)
 	step(StepVerify)
 	if sum != art.SHA256 {
-		return "", fmt.Errorf("market: Prüfsumme des Artefakts stimmt nicht (%s statt %s)", sum, art.SHA256)
+		return "", artifactErr(fmt.Errorf("market: Prüfsumme des Artefakts stimmt nicht (%s statt %s)", sum, art.SHA256))
 	}
 	switch t.typ {
 	case TypePlugin:
@@ -528,18 +567,21 @@ func (i *Installer) download(ctx context.Context, src Source, a Artifact) (path,
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
 		var ue *neturl.Error
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return "", "", fmt.Errorf("market: %s: %w", redactURL(a.URL), err)
+		return "", "", unreachableErr(fmt.Errorf("market: %s: %w", redactURL(a.URL), err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("market: %s: HTTP %d", redactURL(a.URL), resp.StatusCode)
+		return "", "", unreachableErr(fmt.Errorf("market: %s: HTTP %d", redactURL(a.URL), resp.StatusCode))
 	}
 	if resp.ContentLength > a.Size {
-		return "", "", fmt.Errorf("market: Artefakt größer als %d Byte", a.Size)
+		return "", "", artifactErr(fmt.Errorf("market: Artefakt größer als %d Byte", a.Size))
 	}
 	if err := os.MkdirAll(i.d.DownloadDir, 0o700); err != nil {
 		return "", "", err
@@ -554,7 +596,7 @@ func (i *Installer) download(ctx context.Context, src Source, a Artifact) (path,
 		err = cerr
 	}
 	if err == nil && n != a.Size {
-		err = fmt.Errorf("market: Artefakt hat %d Byte statt %d", n, a.Size)
+		err = artifactErr(fmt.Errorf("market: Artefakt hat %d Byte statt %d", n, a.Size))
 	}
 	if err != nil {
 		_ = os.Remove(f.Name())
@@ -590,7 +632,7 @@ func (i *Installer) putPlugin(ctx context.Context, step func(string), artifact, 
 			return err
 		}
 	}
-	return i.withPluginStopped(ctx, id, func() error { return i.d.PluginOps.Install(ctx, id) })
+	return i.withPluginStopped(ctx, id, func(ctx context.Context) error { return i.d.PluginOps.Install(ctx, id) })
 }
 
 // extractPlugin unpacks a plugin artifact into the emptied staging
@@ -612,7 +654,7 @@ func (i *Installer) extractPlugin(artifact, staging string) error {
 	err = pluginpkg.ExtractTarGz(f, staging, pluginpkg.PluginLimits)
 	f.Close()
 	if err != nil {
-		return fmt.Errorf("market: Paket entpacken: %w", err)
+		return artifactErr(fmt.Errorf("market: Paket entpacken: %w", err))
 	}
 	return nil
 }
@@ -622,25 +664,27 @@ func (i *Installer) extractPlugin(artifact, staging string) error {
 func checkStagedManifest(staging, id, version string) (plugins.Manifest, error) {
 	m, err := plugins.LoadManifest(staging)
 	if err != nil {
-		return plugins.Manifest{}, fmt.Errorf("market: %w", err)
+		return plugins.Manifest{}, artifactErr(fmt.Errorf("market: %w", err))
 	}
 	switch {
 	case m.ID != id || m.Version != version:
-		return plugins.Manifest{}, fmt.Errorf("market: Manifest ist %s %s, erwartet %s %s", m.ID, m.Version, id, version)
+		return plugins.Manifest{}, artifactErr(fmt.Errorf("market: Manifest ist %s %s, erwartet %s %s", m.ID, m.Version, id, version))
 	case m.Builtin || len(m.Devices) > 0:
-		return plugins.Manifest{}, fmt.Errorf("market: Marktplatz-Plugins dürfen nicht builtin sein und keine Geräte nutzen")
+		return plugins.Manifest{}, artifactErr(errors.New("market: Marktplatz-Plugins dürfen nicht builtin sein und keine Geräte nutzen"))
 	}
 	return m, nil
 }
 
 // withPluginStopped runs op while plugin id is stopped, then rescans it
 // (which starts it again if it is enabled), also after a failed op so the
-// version still in place runs.
-func (i *Installer) withPluginStopped(ctx context.Context, id string, op func() error) error {
+// version still in place runs. Once the plugin is stopped, op runs to its
+// end even if ctx is cancelled (shutdown): the files and the recorded
+// state must not drift apart; the launcher bounds each operation itself.
+func (i *Installer) withPluginStopped(ctx context.Context, id string, op func(ctx context.Context) error) error {
 	if err := i.d.Plugins.Stopped(ctx, id); err != nil {
 		return fmt.Errorf("market: Plugin %s anhalten: %w", id, err)
 	}
-	opErr := op()
+	opErr := op(context.WithoutCancel(ctx))
 	if err := i.d.Plugins.Rescan(context.WithoutCancel(ctx), id); err != nil {
 		// The files are in place; the next start picks them up.
 		slog.Error("market: rescan plugin", "plugin", id, "err", err)
@@ -667,7 +711,7 @@ func (i *Installer) Rollback(ctx context.Context, actor audit.Actor, typ, id str
 			var err error
 			switch typ {
 			case TypePlugin:
-				err = i.withPluginStopped(ctx, id, func() error { return i.d.PluginOps.Rollback(ctx, id) })
+				err = i.withPluginStopped(ctx, id, func(ctx context.Context) error { return i.d.PluginOps.Rollback(ctx, id) })
 			case TypeWidget:
 				if _, err = i.d.Widgets.Rollback(id); errors.Is(err, widgets.ErrNoPrevious) {
 					err = ErrNoPrevious
@@ -746,7 +790,7 @@ func (i *Installer) Remove(ctx context.Context, actor audit.Actor, typ, id strin
 func (i *Installer) removeFiles(ctx context.Context, actor audit.Actor, typ, id string, purge bool) (gone bool, err error) {
 	switch typ {
 	case TypePlugin:
-		err := i.withPluginStopped(ctx, id, func() error {
+		err := i.withPluginStopped(ctx, id, func(ctx context.Context) error {
 			if err := i.d.PluginOps.Uninstall(ctx, id); err != nil {
 				return err
 			}

@@ -55,7 +55,7 @@ chmod -R a+rX "$WORK"
 docker run -d --name "$NAME" -e SMARTHOME_TEST_HOOKS=1 \
     -e SMARTHOME_HARDWARE_SERIAL_DIR=/dev/serial-e2e/by-id -e SMARTHOME_HARDWARE_SYSFS=/e2e-sys \
     -v "$WORK/serial:/dev/serial-e2e:ro" -v "$WORK/sys:/e2e-sys:ro" \
-    --security-opt no-new-privileges:true --cap-drop ALL \
+    --stop-timeout 30 --security-opt no-new-privileges:true --cap-drop ALL \
     --cap-add CHOWN --cap-add DAC_READ_SEARCH --cap-add FOWNER --cap-add KILL --cap-add SETGID --cap-add SETUID \
     "$IMAGE" >/dev/null
 

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http"
@@ -102,6 +103,7 @@ type fakeInstaller struct {
 	busy    bool
 	calls   []string
 	summary market.ManifestSummary
+	prepErr error // returned by Prepare
 }
 
 func (f *fakeInstaller) call(c string) (string, error) {
@@ -118,7 +120,9 @@ func (f *fakeInstaller) Prepare(_ context.Context, _ audit.Actor, src, typ, id, 
 	if _, err := f.call("prepare:" + src + "/" + typ + "/" + id + "@" + v); err != nil {
 		return market.ManifestSummary{}, err
 	}
-	return f.summary, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.summary, f.prepErr
 }
 
 func (f *fakeInstaller) Install(_ context.Context, _ audit.Actor, src, typ, id, v string) (string, error) {
@@ -490,4 +494,64 @@ func (m *marketEnv) addSourceFor(typ, id string) string {
 	f := newFakeSource(m.t)
 	f.publish(marketPkg(typ, id, map[string]string{"de": id}, "1.0.0"))
 	return m.addSource(f)
+}
+
+func TestDryRunArtifactErrors(t *testing.T) {
+	m := newMarketEnv(t)
+	admin, _ := m.signedIn("admin", true)
+	body := map[string]any{"source": "s1", "type": "plugin", "id": "demo", "dry_run": true}
+	for _, c := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{fmt.Errorf("%w: Prüfsumme stimmt nicht", market.ErrArtifact), 422, CodeArtifactInvalid},
+		{fmt.Errorf("%w: http://127.0.0.1/a.tgz: HTTP 404", market.ErrUnreachable), 502, CodeSourceUnreachable},
+	} {
+		m.inst.mu.Lock()
+		m.inst.prepErr = c.err
+		m.inst.mu.Unlock()
+		r := admin.do("POST", marketPath+"/installed", body)
+		if msg, _ := r.body["error"].(map[string]any); r.status != c.status || r.errCode() != c.code || msg["message"] != c.err.Error() {
+			t.Errorf("%v: %d %s", c.err, r.status, r.raw)
+		}
+	}
+}
+
+func TestPatchSourceKey(t *testing.T) {
+	m := newMarketEnv(t)
+	admin, _ := m.signedIn("admin", true)
+	f := newFakeSource(t)
+	f.publish(marketPkg("plugin", "demo", map[string]string{"de": "Demo"}, "1.0.0"))
+	id := m.addSource(f)
+	oldKey := f.pk.String()
+
+	// The publisher rotates its key and re-signs the same index.
+	sk, pk, err := market.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.sk, f.pk = sk, pk
+	f.mu.Unlock()
+	f.publish(marketPkg("plugin", "demo", map[string]string{"de": "Demo"}, "1.0.0"))
+
+	_, other, _ := market.GenerateKey()
+	if r := admin.do("PATCH", marketPath+"/sources/"+id, map[string]any{"public_key": other.String()}); r.status != 400 || r.errCode() != CodeSourceCheckFailed {
+		t.Fatalf("wrong key: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PATCH", marketPath+"/sources/"+id, map[string]any{"public_key": "kaputt"}); r.status != 400 || r.errCode() != CodeInvalidInput {
+		t.Fatalf("malformed key: %d %s", r.status, r.raw)
+	}
+	if src, _ := m.sources.Get(context.Background(), id); src.PublicKey != oldKey {
+		t.Fatalf("key changed after failures: %s", src.PublicKey)
+	}
+	r := admin.do("PATCH", marketPath+"/sources/"+id, map[string]any{"public_key": pk.String()})
+	if r.status != 200 || r.body["public_key"] != pk.String() || r.body["key_id"] != pk.ID() {
+		t.Fatalf("rotate: %d %s", r.status, r.raw)
+	}
+	// The official source keeps its built-in key.
+	if r := admin.do("PATCH", marketPath+"/sources/official", map[string]any{"public_key": pk.String()}); r.status != 409 || r.errCode() != CodeOfficialSource {
+		t.Fatalf("official: %d %s", r.status, r.raw)
+	}
 }

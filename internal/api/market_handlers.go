@@ -34,6 +34,8 @@ const (
 	CodeOfficialSource    = "official_source"
 	CodeMarketManaged     = "market_managed"
 	CodeShuttingDown      = "shutting_down"
+	CodeArtifactInvalid   = "artifact_invalid"
+	CodeSourceUnreachable = "source_unreachable"
 )
 
 // marketMediaPrefix is where the cached icons and screenshots are served.
@@ -129,6 +131,14 @@ func (s *server) marketError(w http.ResponseWriter, r *http.Request, err error) 
 		writeError(w, http.StatusConflict, CodeConflict, "a source with this address exists already")
 	case errors.Is(err, market.ErrInUse):
 		writeError(w, http.StatusConflict, CodeSourceInUse, "packages of this source are installed")
+	case errors.Is(err, market.ErrOfficialKey):
+		writeError(w, http.StatusConflict, CodeOfficialSource, "the key of the official source is built in")
+	case errors.Is(err, market.ErrArtifact):
+		// The texts name size, hash, archive or manifest problems and
+		// redacted URLs only.
+		writeError(w, http.StatusUnprocessableEntity, CodeArtifactInvalid, err.Error())
+	case errors.Is(err, market.ErrUnreachable):
+		writeError(w, http.StatusBadGateway, CodeSourceUnreachable, err.Error())
 	case errors.Is(err, market.ErrOfficial):
 		writeError(w, http.StatusConflict, CodeOfficialSource, "the official source can be disabled but not removed")
 	case errors.Is(err, market.ErrFetch):
@@ -218,12 +228,14 @@ func (s *server) marketPatchSource(w http.ResponseWriter, r *http.Request) {
 		Name       *string `json:"name"`
 		Enabled    *bool   `json:"enabled"`
 		Prerelease *bool   `json:"prerelease"`
+		PublicKey  *string `json:"public_key"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	if err := s.deps.Market.Update(r.Context(), id, market.Patch{Name: req.Name, Enabled: req.Enabled, Prerelease: req.Prerelease}); err != nil {
+	if err := s.deps.Market.Update(r.Context(), id, market.Patch{Name: req.Name, Enabled: req.Enabled,
+		Prerelease: req.Prerelease, PublicKey: req.PublicKey}); err != nil {
 		s.marketError(w, r, err)
 		return
 	}
@@ -236,6 +248,9 @@ func (s *server) marketPatchSource(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Prerelease != nil {
 		details["prerelease"] = *req.Prerelease
+	}
+	if req.PublicKey != nil {
+		details["key_id"] = keyID(strings.TrimSpace(*req.PublicKey))
 	}
 	s.recordAdmin(r, "market.source_update", "market_source", id, "", details)
 	s.announceMarket()
