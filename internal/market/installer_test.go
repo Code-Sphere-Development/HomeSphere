@@ -25,6 +25,7 @@ type fakeHost struct {
 	mu      sync.Mutex
 	calls   []string
 	gate    chan struct{} // if set, Stopped waits for it
+	entered chan struct{} // if set, Stopped signals it before waiting
 	crashes int
 }
 
@@ -44,8 +45,11 @@ func (h *fakeHost) Rescan(_ context.Context, id string) error { h.record("rescan
 
 func (h *fakeHost) Stopped(ctx context.Context, id string) error {
 	h.mu.Lock()
-	gate := h.gate
+	gate, entered := h.gate, h.entered
 	h.mu.Unlock()
+	if entered != nil {
+		entered <- struct{}{}
+	}
 	if gate != nil {
 		select {
 		case <-gate:
@@ -801,5 +805,86 @@ func TestRestoreRefusesChangedArtifact(t *testing.T) {
 	emptyDir(t, e.market)
 	if n := count(t, e.db, `SELECT COUNT(*) FROM audit_log WHERE action = 'market.reinstall'`); n != 0 {
 		t.Fatalf("audit %d", n)
+	}
+}
+
+// closeReturns runs Close and reports on the channel when it returned.
+func closeReturns(e *instEnv) <-chan struct{} {
+	done := make(chan struct{})
+	go func() { e.inst.Close(); close(done) }()
+	return done
+}
+
+func assertBlocked(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+		t.Fatal("Close returned while the slot was held")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestCloseWaitsForJobBeingValidated(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	p := newPublisher(t)
+	p.publish(indexOf(1, offer(p, TypePlugin, "demo", release{"1.0.0", pluginArtifact(t, "demo", "1.0.0")})))
+	src := e.add(t, p, "")
+	reached, proceed := make(chan struct{}), make(chan struct{})
+	e.inst.afterAcquire = func() { close(reached); <-proceed }
+	type result struct {
+		id  string
+		err error
+	}
+	res := make(chan result, 1)
+	go func() {
+		id, err := e.inst.Install(ctx, admin, src.ID, TypePlugin, "demo", "")
+		res <- result{id, err}
+	}()
+	<-reached
+	done := closeReturns(e)
+	assertBlocked(t, done)
+	close(proceed)
+	<-done
+	r := <-res
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	// Close returned only after the job had finished.
+	if j, ok := e.inst.Job(r.id); !ok || !j.Done || j.Error != "" {
+		t.Fatalf("job %+v %v", j, ok)
+	}
+	if v := manifestVersion(t, filepath.Join(e.market, "demo")); v != "1.0.0" {
+		t.Fatalf("version %s", v)
+	}
+}
+
+func TestCloseWaitsForRestore(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	p := newPublisher(t)
+	p.publish(indexOf(1, offer(p, TypePlugin, "demo", release{"1.0.0", pluginArtifact(t, "demo", "1.0.0")})))
+	src := e.add(t, p, "")
+	jobID, err := e.inst.Install(ctx, admin, src.ID, TypePlugin, "demo", "")
+	e.mustSucceed(t, jobID, err)
+	if err := os.RemoveAll(e.market); err != nil {
+		t.Fatal(err)
+	}
+	gate, entered := make(chan struct{}), make(chan struct{})
+	e.host.mu.Lock()
+	e.host.gate, e.host.entered = gate, entered
+	e.host.mu.Unlock()
+	restored := make(chan error, 1)
+	go func() { restored <- e.inst.Restore(ctx) }()
+	<-entered // Restore is reinstalling
+	done := closeReturns(e)
+	assertBlocked(t, done)
+	close(gate)
+	<-done
+	if err := <-restored; err != nil {
+		t.Fatal(err)
+	}
+	if in := e.installedRow(t, TypePlugin, "demo"); in.State != StateInstalled {
+		t.Fatalf("row %+v", in)
 	}
 }

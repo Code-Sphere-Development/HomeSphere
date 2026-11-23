@@ -37,7 +37,10 @@ type Job struct {
 // jobFunc does the work of a job; step reports progress.
 type jobFunc func(ctx context.Context, step func(string)) error
 
-// acquire takes the single job slot (ErrBusy if it is taken).
+// acquire takes the single job slot (ErrBusy if it is taken, ErrClosed
+// after Close). The slot counts in i.wg from here on, so Close waits for
+// it whatever the holder does next; release or the end of the started
+// job gives it back.
 func (i *Installer) acquire() error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -48,17 +51,21 @@ func (i *Installer) acquire() error {
 		return ErrBusy
 	}
 	i.busy = true
+	i.wg.Add(1)
 	return nil
 }
 
+// release gives the slot back without a job (failed validation, end of
+// Restore).
 func (i *Installer) release() {
 	i.mu.Lock()
 	i.busy = false
 	i.mu.Unlock()
+	i.wg.Done()
 }
 
 // start runs fn as a job in the background; the caller holds the slot,
-// which is released when fn returned.
+// which the job gives back when fn returned.
 func (i *Installer) start(typ, id, firstStep string, fn jobFunc) string {
 	j := &Job{ID: ids.New(), Type: typ, PackageID: id, Step: firstStep, StartedAt: i.now()}
 	i.mu.Lock()
@@ -66,9 +73,8 @@ func (i *Installer) start(typ, id, firstStep string, fn jobFunc) string {
 	i.jobs[j.ID] = j
 	i.mu.Unlock()
 
-	i.wg.Add(1)
 	go func() {
-		defer i.wg.Done()
+		defer i.wg.Done() // the slot's count, taken in acquire
 		ctx, cancel := context.WithTimeout(context.Background(), jobTimeout)
 		defer cancel()
 		err := fn(ctx, func(step string) {
@@ -113,9 +119,9 @@ func (i *Installer) Job(id string) (Job, bool) {
 	return *j, true
 }
 
-// Close refuses further jobs (ErrClosed) and waits until a running job
-// has finished (shutdown). Jobs start only while the slot is held, so no
-// job can start after Close took the lock.
+// Close refuses further jobs and restores (ErrClosed) and waits until
+// the holder of the slot – a job being validated or running, or Restore –
+// has given it back (shutdown).
 func (i *Installer) Close() {
 	i.mu.Lock()
 	i.closed = true

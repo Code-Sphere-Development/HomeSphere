@@ -138,7 +138,9 @@ type Installer struct {
 	busy   bool
 	closed bool
 	jobs   map[string]*Job
-	wg     sync.WaitGroup
+	wg     sync.WaitGroup // counts the held slot (acquire)
+
+	afterAcquire func() // test hook: runs between acquire and prepare
 }
 
 // NewInstaller creates an installer.
@@ -274,6 +276,9 @@ func (i *Installer) present(ctx context.Context, typ, id string) (bool, error) {
 func (i *Installer) runJob(typ, id, firstStep string, prepare func() (jobFunc, error)) (string, error) {
 	if err := i.acquire(); err != nil {
 		return "", err
+	}
+	if i.afterAcquire != nil {
+		i.afterAcquire()
 	}
 	fn, err := prepare()
 	if err != nil {
