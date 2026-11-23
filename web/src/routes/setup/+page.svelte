@@ -1,7 +1,7 @@
 <script lang="ts">
   import AuthCard from '$lib/components/AuthCard.svelte';
   import { request } from '$lib/api';
-  import { errorMessage } from '$lib/errors';
+  import { credentialsErrorMessage } from '$lib/errors';
   import { locale, t } from '$lib/i18n';
   import { refresh } from '$lib/stores/session';
 
@@ -25,7 +25,7 @@
       password = '';
       await refresh();
     } catch (err) {
-      error = errorMessage(err);
+      error = credentialsErrorMessage(err);
     } finally {
       busy = false;
     }

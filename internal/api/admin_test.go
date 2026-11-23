@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -545,6 +546,43 @@ func TestGroupUpdateAtomic(t *testing.T) {
 	r = admin.do("PATCH", "/api/v1/admin/groups/"+g.ID, map[string]any{"name": "Neu", "display_type": "light"})
 	if r.status != 200 || r.body["name"] != "Neu" || r.body["display_override"] != "light" {
 		t.Fatalf("valid change: %d %s", r.status, r.raw)
+	}
+}
+
+// TestGroupErrorCodes: membership errors carry their own codes, so the
+// client can explain them without parsing the English message.
+func TestGroupErrorCodes(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	d, c := e.simDevice("lamp", capOf("lamp.l", "light", devices.CapLight), capOf("lamp.t", "temp", devices.CapSensor))
+	cases := []struct {
+		name    string
+		members []string
+		code    string
+	}{
+		{"empty", []string{}, "group_empty"},
+		{"unknown", []string{"nope"}, "group_member_invalid"},
+		{"device id", []string{d}, "group_member_invalid"},
+		{"not switchable", []string{c["lamp.t"]}, "group_member_invalid"},
+		{"duplicate", []string{c["lamp.l"], c["lamp.l"]}, "group_member_invalid"},
+	}
+	for _, tc := range cases {
+		r := admin.do("POST", "/api/v1/admin/groups", map[string]any{"name": "G", "member_ids": tc.members})
+		if r.status != http.StatusBadRequest || r.errCode() != tc.code {
+			t.Errorf("%s: %d %s", tc.name, r.status, r.raw)
+		}
+		if strings.Contains(string(r.raw), "devices:") {
+			t.Errorf("%s: internal prefix in message: %s", tc.name, r.raw)
+		}
+	}
+	r := admin.do("POST", "/api/v1/admin/groups", map[string]any{"name": "G", "member_ids": []string{c["lamp.l"]}})
+	if r.status != http.StatusCreated {
+		t.Fatalf("create: %d %s", r.status, r.raw)
+	}
+	g := r.body
+	r = admin.do("PATCH", "/api/v1/admin/groups/"+g["id"].(string), map[string]any{"member_ids": []string{g["capability_id"].(string)}})
+	if r.status != http.StatusBadRequest || r.errCode() != "group_cycle" {
+		t.Fatalf("cycle: %d %s", r.status, r.raw)
 	}
 }
 

@@ -5,7 +5,7 @@
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { listRoles, listUsers, type AdminUser, type Role } from '$lib/admin/types';
   import { formatDate, t } from '$lib/i18n';
-  import { errorMessage } from '$lib/errors';
+  import { credentialsErrorMessage, errorMessage } from '$lib/errors';
   import { app } from '$lib/stores/app';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
@@ -16,7 +16,7 @@
   let roles = $state<Role[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
-  const act = new Act();
+  const act = new Act(credentialsErrorMessage); // the form has username and password
   const confirm = new Confirmer();
 
   async function load() {

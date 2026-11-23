@@ -25,7 +25,11 @@ func deviceError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, devices.ErrNotFound):
 		notFound(w, r)
 	case errors.Is(err, devices.ErrGroupCycle):
-		invalidInput(w, "groups must not contain themselves")
+		writeError(w, http.StatusBadRequest, CodeGroupCycle, "groups must not contain themselves")
+	case errors.Is(err, devices.ErrGroupEmpty):
+		writeError(w, http.StatusBadRequest, CodeGroupEmpty, invalidMessage(err))
+	case errors.Is(err, devices.ErrGroupMember):
+		writeError(w, http.StatusBadRequest, CodeGroupMemberInvalid, invalidMessage(err))
 	case errors.Is(err, devices.ErrInvalid):
 		invalidInput(w, invalidMessage(err))
 	default:
@@ -38,6 +42,10 @@ func deviceError(w http.ResponseWriter, r *http.Request, err error) {
 // security relevant").
 func invalidMessage(err error) string {
 	msg := strings.TrimPrefix(err.Error(), devices.ErrInvalid.Error())
+	msg = strings.TrimLeft(msg, ": ")
+	for _, sub := range []error{devices.ErrGroupEmpty, devices.ErrGroupMember} {
+		msg = strings.TrimPrefix(msg, sub.Error())
+	}
 	msg = strings.Trim(strings.ReplaceAll(msg, "\n", ": "), ": ")
 	if msg == "" {
 		return "invalid input"

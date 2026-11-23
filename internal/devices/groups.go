@@ -305,7 +305,7 @@ func (r *Registry) GroupMembers(ctx context.Context, groupID string) ([]string, 
 // no cycles (ErrGroupCycle).
 func setGroupMembersTx(ctx context.Context, tx *sql.Tx, groupCapID string, memberIDs []string) error {
 	if len(memberIDs) == 0 {
-		return fmt.Errorf("%w: a group needs at least one member", ErrInvalid)
+		return fmt.Errorf("%w: %w: a group needs at least one member", ErrInvalid, ErrGroupEmpty)
 	}
 	g, err := loadGroupGraph(ctx, tx)
 	if err != nil {
@@ -314,7 +314,7 @@ func setGroupMembersTx(ctx context.Context, tx *sql.Tx, groupCapID string, membe
 	seen := map[string]bool{}
 	for _, m := range memberIDs {
 		if seen[m] {
-			return fmt.Errorf("%w: duplicate member %s", ErrInvalid, m)
+			return fmt.Errorf("%w: %w: duplicate member %s", ErrInvalid, ErrGroupMember, m)
 		}
 		seen[m] = true
 		if g.reaches(m, groupCapID) {
@@ -323,13 +323,13 @@ func setGroupMembersTx(ctx context.Context, tx *sql.Tx, groupCapID string, membe
 		var typ string
 		err := tx.QueryRowContext(ctx, `SELECT type FROM capabilities WHERE id = ?`, m).Scan(&typ)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: unknown member %s", ErrInvalid, m)
+			return fmt.Errorf("%w: %w: unknown member %s", ErrInvalid, ErrGroupMember, m)
 		}
 		if err != nil {
 			return err
 		}
 		if !g.isGroup[m] && !groupMemberType(CapType(typ)) {
-			return fmt.Errorf("%w: %s capabilities cannot be group members", ErrInvalid, typ)
+			return fmt.Errorf("%w: %w: %s capabilities cannot be group members", ErrInvalid, ErrGroupMember, typ)
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM group_members WHERE group_capability_id = ?`, groupCapID); err != nil {

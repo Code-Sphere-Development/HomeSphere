@@ -5,6 +5,13 @@ export class Act {
   busy = $state(false);
   error = $state('');
 
+  private readonly message: (e: unknown) => string;
+
+  /** message: how an error reads (default errorMessage). */
+  constructor(message: (e: unknown) => string = errorMessage) {
+    this.message = message;
+  }
+
   async run(fn: () => Promise<unknown>): Promise<boolean> {
     this.busy = true;
     this.error = '';
@@ -12,7 +19,7 @@ export class Act {
       await fn();
       return true;
     } catch (e) {
-      this.error = errorMessage(e);
+      this.error = this.message(e);
       return false;
     } finally {
       this.busy = false;
