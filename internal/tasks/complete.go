@@ -361,3 +361,25 @@ func (s *Store) PruneHistory(ctx context.Context) (int64, error) {
 	}
 	return res.RowsAffected()
 }
+
+// LastCompletions returns the newest non-skipped completion of each task
+// of a list that has one, by task id.
+func (s *Store) LastCompletions(ctx context.Context, listID string) (map[string]Completion, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.task_id, COALESCE(c.due_date,''), c.done_at,
+		COALESCE(c.done_by,''), COALESCE(c.person_id,''), c.skipped FROM task_completions c
+		JOIN tasks t ON t.id = c.task_id WHERE t.list_id = ? AND c.skipped = 0
+		ORDER BY c.done_at, c.id`, listID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]Completion{}
+	for rows.Next() {
+		c, err := scanCompletion(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[c.TaskID] = c // ascending: the newest wins
+	}
+	return out, rows.Err()
+}
