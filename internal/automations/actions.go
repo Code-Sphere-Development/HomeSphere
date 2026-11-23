@@ -213,6 +213,8 @@ func (r *runner) action(ctx context.Context, n *Node, path string) bool {
 		return true
 	case "script":
 		return !r.script(ctx, n, path) && !n.ContinueOnError
+	case "task_create":
+		return !r.taskCreate(ctx, n, path)
 	default:
 		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonUnsupported})
 	}
@@ -410,6 +412,34 @@ func (r *runner) notify(ctx context.Context, n *Node, path string) Step {
 	}
 	r.add(s)
 	return s
+}
+
+// taskCreate adds a task as the rule's owner; false (the run ends) if the
+// list is gone, the owner lacks edit on it or the task cannot be created.
+func (r *runner) taskCreate(ctx context.Context, n *Node, path string) bool {
+	s := Step{Path: path, Type: n.Type, Value: n.ListID}
+	tk := r.e.deps.Tasks
+	if tk == nil {
+		s.Result, s.Reason = StepError, ReasonUnsupported
+		r.add(s)
+		return false
+	}
+	_, err := tk.CreateTask(ctx, r.actor, NewTask{ListID: n.ListID, Title: n.Title, Notes: n.Notes,
+		AssigneeID: n.PersonID, DueInDays: n.DueInDays}, r.dry)
+	switch {
+	case errors.Is(err, ErrTaskNoRight):
+		s.Result, s.Reason, s.Error = StepRefused, ReasonNoRight, err.Error()
+	case errors.Is(err, ErrTaskListMissing):
+		s.Result, s.Reason, s.Error = StepError, ReasonMissing, err.Error()
+	case err != nil:
+		s.Result, s.Reason, s.Error = StepError, ReasonError, err.Error()
+	case r.dry:
+		s.Result = StepWouldRun
+	default:
+		s.Result = StepOK
+	}
+	r.add(s)
+	return s.Result == StepOK || s.Result == StepWouldRun
 }
 
 // sleep waits d on the engine clock; false if ctx ended first.

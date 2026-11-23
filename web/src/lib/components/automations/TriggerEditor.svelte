@@ -12,6 +12,7 @@
     TRIGGER_TYPES,
     WEEKDAYS,
     hasIssueIn,
+    missingIds,
     type Node
   } from '$lib/automations';
   import CapabilityPicker from './CapabilityPicker.svelte';
@@ -44,6 +45,23 @@
   const kind = $derived(str(node, 'kind'));
   const events = $derived(strings(node, 'events').join(', '));
   const knownEvents = ['press', 'double_press', 'triple_press', 'long_press', 'long_release'];
+
+  const isTask = $derived(node.type === 'task_due' || node.type === 'task_completed');
+  const taskList = $derived(str(node, 'list_id'));
+  const taskChoices = $derived(env.tasks[taskList] ?? []);
+  // The task filter offers the open tasks of the chosen list.
+  $effect(() => {
+    if (isTask && taskList) void env.loadTasks(taskList);
+  });
+  /** Sets an optional filter field ('' removes it). */
+  function setFilter(k: string, v: string) {
+    if (v) node[k] = v;
+    else delete node[k];
+  }
+  function setTaskList(v: string) {
+    setFilter('list_id', v);
+    delete node.task_id;
+  }
 
   const setType = (e: Event) => (node = newNode('trigger', (e.currentTarget as HTMLSelectElement).value));
   function toggleDay(d: string, on: boolean) {
@@ -181,5 +199,32 @@
         {/if}
       </div>
     </details>
+  {:else if isTask}
+    <div class="ae-grid">
+      <Field label={t('automations.fields.list_id')} issues={at('list_id')}>
+        <select value={taskList} onchange={(e) => setTaskList(e.currentTarget.value)}>
+          <option value="">{t('automations.task_any_list')}</option>
+          {#each env.taskLists as l (l.id)}<option value={l.id}>{l.name}</option>{/each}
+          {#each missingIds(taskList ? [taskList] : [], env.taskLists) as id (id)}<option value={id}>{t('automations.unknown_option', { id })}</option>{/each}
+        </select>
+      </Field>
+      {#if taskList || str(node, 'task_id')}
+        <Field label={t('automations.fields.task_id')} issues={at('task_id')}>
+          <select value={str(node, 'task_id')} onchange={(e) => setFilter('task_id', e.currentTarget.value)}>
+            <option value="">{t('automations.task_any_task')}</option>
+            {#each taskChoices as x (x.id)}<option value={x.id}>{x.title}</option>{/each}
+            {#each missingIds(str(node, 'task_id') ? [str(node, 'task_id')] : [], taskChoices) as id (id)}<option value={id}>{t('automations.unknown_option', { id })}</option>{/each}
+          </select>
+        </Field>
+      {/if}
+      <Field label={t('automations.fields.person_on_duty')} issues={at('person_id')}>
+        <select value={str(node, 'person_id')} onchange={(e) => setFilter('person_id', e.currentTarget.value)}>
+          <option value="">{t('automations.task_any_person')}</option>
+          {#each [...env.persons].sort((a, b) => a.name.localeCompare(b.name)) as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+          {#each missingIds(str(node, 'person_id') ? [str(node, 'person_id')] : [], env.persons) as id (id)}<option value={id}>{t('automations.unknown_option', { id })}</option>{/each}
+        </select>
+      </Field>
+    </div>
+    <p class="meta">{t(node.type === 'task_due' ? 'automations.task_due_hint' : 'automations.task_completed_hint')}</p>
   {/if}
 </div>

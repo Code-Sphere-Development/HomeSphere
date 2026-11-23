@@ -1715,7 +1715,15 @@
       "options": "Fälle",
       "default": "Standard",
       "args": "Parameter",
-      "to": "Zielwert"
+      "to": "Zielwert",
+      "list_id": "Liste",
+      "task_id": "Aufgabe",
+      "notes": "Notiz",
+      "due_in_days": "Fällig",
+      "due_days": "Tage",
+      "task_title": "Titel der Aufgabe",
+      "person_on_duty": "Zuständige Person",
+      "assignee": "Zuständig"
     },
     "errors": {
       "unknown_type": "Unbekannte Art.",
@@ -1726,7 +1734,8 @@
       "too_many": "Zu viele Bausteine (höchstens 100).",
       "security_not_allowed": "Sicherheitsrelevant: Die Regel braucht dafür die Freigabe „Darf sicherheitsrelevante Geräte steuern“ (nur Administratoren).",
       "pin_protected": "Durch eine PIN geschützt: Automationen steuern das nie.",
-      "owner_not_admin": "Plattform-Probleme sind nur für Regeln von Administratoren verfügbar. Wähle einen Administrator als Besitzer."
+      "owner_not_admin": "Plattform-Probleme sind nur für Regeln von Administratoren verfügbar. Wähle einen Administrator als Besitzer.",
+      "owner_no_right": "Der Besitzer der Regel hat auf diese Aufgabenliste nicht das nötige Recht (Auslöser: Ansehen, Aktion: Bearbeiten)."
     },
     "trigger_types": {
       "state": "Gerätezustand ändert sich",
@@ -1737,7 +1746,9 @@
       "mode": "Modus wechselt",
       "presence": "Anwesenheit ändert sich",
       "health": "Gesundheitsproblem",
-      "availability": "Gerät wird (nicht) erreichbar"
+      "availability": "Gerät wird (nicht) erreichbar",
+      "task_due": "Aufgabe fällig",
+      "task_completed": "Aufgabe erledigt"
     },
     "condition_types": {
       "state": "Gerätezustand",
@@ -1760,7 +1771,8 @@
       "if": "Wenn / sonst",
       "choose": "Fallunterscheidung",
       "script": "Skript",
-      "stop": "Beenden"
+      "stop": "Beenden",
+      "task_create": "Aufgabe anlegen"
     },
     "before": "davor",
     "after": "danach",
@@ -1879,7 +1891,22 @@
       "otherwise": "sonst",
       "after": "nach {duration}",
       "when": "Wenn {triggers}",
-      "only_if": "und nur wenn {conditions}"
+      "only_if": "und nur wenn {conditions}",
+      "task_due": "eine Aufgabe fällig wird",
+      "task_due_list": "eine Aufgabe in „{list}“ fällig wird",
+      "task_due_task": "„{task}“ fällig wird",
+      "task_completed": "eine Aufgabe erledigt wird",
+      "task_completed_list": "eine Aufgabe in „{list}“ erledigt wird",
+      "task_completed_task": "„{task}“ erledigt wird",
+      "task_person": "{name} ist dran",
+      "unknown_list": "(unbekannte Liste)",
+      "task_create": "Aufgabe „{title}“ in „{list}“ anlegen ({due})",
+      "task_due_today": "fällig heute",
+      "task_due_in": "fällig in {days} Tagen",
+      "task_due_in_one": "fällig morgen",
+      "task_undated": "ohne Fälligkeit",
+      "task_due_some": "eine bestimmte Aufgabe fällig wird",
+      "task_completed_some": "eine bestimmte Aufgabe erledigt wird"
     },
     "trace": {
       "title": "Ablaufprotokoll",
@@ -1979,7 +2006,10 @@
         "availability": "Erreichbarkeit",
         "health": "Gesundheit",
         "time": "Uhrzeit",
-        "interval": "Intervall"
+        "interval": "Intervall",
+        "task_due": "Aufgabe fällig",
+        "task_completed": "Aufgabe erledigt",
+        "task_create": "Aufgabe anlegen"
       }
     },
     "status": {
@@ -2137,7 +2167,17 @@
     "dry_run_invalid": "Behebe zuerst die markierten Angaben.",
     "dry_run_state_rule": "Probeläufe gibt es für Ereignisregeln. Eine Zustandsregel wertet die Engine laufend aus; ihre Läufe stehen im Ablaufprotokoll.",
     "import_from_ha": "Aus Home Assistant übernehmen",
-    "unknown_option": "unbekannt ({id})"
+    "unknown_option": "unbekannt ({id})",
+    "task_any_list": "(jede Liste)",
+    "task_any_task": "(jede Aufgabe)",
+    "task_any_person": "(jede Person)",
+    "task_nobody": "(niemand)",
+    "task_due_none": "ohne Fälligkeit",
+    "task_due_today": "heute",
+    "task_due_in": "in … Tagen",
+    "task_due_hint": "Feuert einmal je Fälligkeit: zur Uhrzeit der Aufgabe, ohne Uhrzeit zur Standard-Erinnerungszeit. Der Besitzer der Regel braucht auf der Liste mindestens das Recht Ansehen.",
+    "task_completed_hint": "Feuert beim Abhaken. Die Person ist die, die gerade dran war. Der Besitzer der Regel braucht auf der Liste mindestens das Recht Ansehen.",
+    "task_create_hint": "Der Besitzer der Regel braucht auf der Liste das Recht Bearbeiten. Die Fälligkeit zählt ab dem Tag des Laufs."
   },
   "haimport": {
     "title": "HA-Import",

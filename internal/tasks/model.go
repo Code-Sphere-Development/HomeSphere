@@ -179,3 +179,10 @@ type ChangedEvent struct {
 	ListIDs []string
 	Before  map[string][]AccessEntry
 }
+
+// CompletedEvent is the payload of events.KindTaskCompleted: the task as
+// it was due (DueDate "" for an undated one-off task), PersonID the person
+// on duty and DoneBy the user who completed it.
+type CompletedEvent struct {
+	ListID, TaskID, Title, DueDate, PersonID, DoneBy string
+}

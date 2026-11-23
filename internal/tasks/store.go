@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"smarthome/internal/devices"
+	"smarthome/internal/events"
 	"smarthome/internal/ids"
 	"smarthome/internal/store"
 )
@@ -37,6 +38,7 @@ type Store struct {
 	loc             func() *time.Location
 	doneVisibleDays func(context.Context) int
 	historyDays     func(context.Context) int
+	bus             *events.Bus
 }
 
 // NewStore creates a Store. clock is the time source (nil: time.Now). The
@@ -66,6 +68,9 @@ func (s *Store) SetLocation(loc func() *time.Location) {
 		return time.Local
 	}
 }
+
+// SetBus sets the bus completions are announced on (KindTaskCompleted).
+func (s *Store) SetBus(b *events.Bus) { s.bus = b }
 
 // SetDoneVisibleDays sets the source of tasks.done_visible_days.
 func (s *Store) SetDoneVisibleDays(days func(context.Context) int) { s.doneVisibleDays = days }

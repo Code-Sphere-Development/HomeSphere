@@ -1715,7 +1715,15 @@
       "options": "Cases",
       "default": "Default",
       "args": "Parameters",
-      "to": "Target value"
+      "to": "Target value",
+      "list_id": "List",
+      "task_id": "Task",
+      "notes": "Note",
+      "due_in_days": "Due",
+      "due_days": "Days",
+      "task_title": "Task title",
+      "person_on_duty": "Person on duty",
+      "assignee": "Assigned to"
     },
     "errors": {
       "unknown_type": "Unknown type.",
@@ -1726,7 +1734,8 @@
       "too_many": "Too many blocks (at most 100).",
       "security_not_allowed": "Security relevant: the rule needs the permission \"May control security-relevant devices\" (administrators only).",
       "pin_protected": "Protected by a PIN: automations never control it.",
-      "owner_not_admin": "Platform problems are only available to rules owned by an administrator. Choose an administrator as owner."
+      "owner_not_admin": "Platform problems are only available to rules owned by an administrator. Choose an administrator as owner.",
+      "owner_no_right": "The rule's owner lacks the required level on this task list (triggers: view, action: edit)."
     },
     "trigger_types": {
       "state": "Device state changes",
@@ -1737,7 +1746,9 @@
       "mode": "Mode changes",
       "presence": "Presence changes",
       "health": "Health problem",
-      "availability": "Device becomes (un)available"
+      "availability": "Device becomes (un)available",
+      "task_due": "Task due",
+      "task_completed": "Task completed"
     },
     "condition_types": {
       "state": "Device state",
@@ -1760,7 +1771,8 @@
       "if": "If / else",
       "choose": "Choose between cases",
       "script": "Script",
-      "stop": "Stop"
+      "stop": "Stop",
+      "task_create": "Create task"
     },
     "before": "before",
     "after": "after",
@@ -1879,7 +1891,22 @@
       "otherwise": "otherwise",
       "after": "after {duration}",
       "when": "When {triggers}",
-      "only_if": "and only if {conditions}"
+      "only_if": "and only if {conditions}",
+      "task_due": "a task becomes due",
+      "task_due_list": "a task in \"{list}\" becomes due",
+      "task_due_task": "\"{task}\" becomes due",
+      "task_completed": "a task is completed",
+      "task_completed_list": "a task in \"{list}\" is completed",
+      "task_completed_task": "\"{task}\" is completed",
+      "task_person": "{name} on duty",
+      "unknown_list": "(unknown list)",
+      "task_create": "create task \"{title}\" in \"{list}\" ({due})",
+      "task_due_today": "due today",
+      "task_due_in": "due in {days} days",
+      "task_due_in_one": "due tomorrow",
+      "task_undated": "no due date",
+      "task_due_some": "a specific task becomes due",
+      "task_completed_some": "a specific task is completed"
     },
     "trace": {
       "title": "Run log",
@@ -1979,7 +2006,10 @@
         "availability": "Availability",
         "health": "Health",
         "time": "Time of day",
-        "interval": "Interval"
+        "interval": "Interval",
+        "task_due": "Task due",
+        "task_completed": "Task completed",
+        "task_create": "Create task"
       }
     },
     "status": {
@@ -2137,7 +2167,17 @@
     "dry_run_invalid": "Fix the marked entries first.",
     "dry_run_state_rule": "Dry runs exist for event rules. The engine evaluates a state rule continuously; its runs are in the run log.",
     "import_from_ha": "Import from Home Assistant",
-    "unknown_option": "unknown ({id})"
+    "unknown_option": "unknown ({id})",
+    "task_any_list": "(any list)",
+    "task_any_task": "(any task)",
+    "task_any_person": "(any person)",
+    "task_nobody": "(nobody)",
+    "task_due_none": "no due date",
+    "task_due_today": "today",
+    "task_due_in": "in … days",
+    "task_due_hint": "Fires once per due date: at the task's time, without one at the default reminder time. The rule's owner needs at least view on the list.",
+    "task_completed_hint": "Fires when a task is ticked off. The person is the one who was on duty. The rule's owner needs at least view on the list.",
+    "task_create_hint": "The rule's owner needs edit on the list. The due date counts from the day of the run."
   },
   "haimport": {
     "title": "HA import",

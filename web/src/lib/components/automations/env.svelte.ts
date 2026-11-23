@@ -14,6 +14,19 @@ export interface PersonRef {
   id: string;
   name: string;
 }
+export interface TaskListRef {
+  id: string;
+  name: string;
+}
+export interface TaskRef {
+  id: string;
+  title: string;
+}
+
+/** Sorted by name, as people read it ("Liste 2" before "Liste 10"). */
+const byName = <T>(list: T[], name: (x: T) => string): T[] =>
+  [...list].sort((a, b) => name(a).localeCompare(name(b), undefined, { numeric: true, sensitivity: 'base' }));
+
 export interface UserRef {
   id: string;
   display_name: string;
@@ -28,6 +41,9 @@ export class EditorEnv {
   persons = $state<PersonRef[]>([]);
   users = $state<UserRef[]>([]);
   roles = $state<Role[]>([]);
+  /** Task lists by name; the open tasks per list, loaded on demand (loadTasks), by title. */
+  taskLists = $state<TaskListRef[]>([]);
+  tasks = $state<Record<string, TaskRef[]>>({});
   issues = $state<Issue[]>([]);
   /** The person editing is an administrator (allow_security, platform health kinds). */
   isAdmin = $state(false);
@@ -38,33 +54,36 @@ export class EditorEnv {
 
   /** Loads what rules refer to (devices, modes, persons, users, roles); throws on a failed request. */
   /** Which reference lists could be loaded; a list that failed is not used to judge references or owners. */
-  loaded = $state({ caps: false, modes: false, persons: false, users: false, roles: false });
+  loaded = $state({ caps: false, modes: false, persons: false, users: false, roles: false, taskLists: false });
 
   /**
-   * Loads what rules refer to (devices, modes, persons, users, roles). One failed
-   * request does not discard the others; the first error is thrown afterwards.
+   * Loads what rules refer to (devices, modes, persons, users, roles, task lists).
+   * One failed request does not discard the others; the first error is thrown afterwards.
    */
   async load(): Promise<void> {
-    const [devices, modes, persons, users, roles] = await Promise.allSettled([
+    const [devices, modes, persons, users, roles, taskLists] = await Promise.allSettled([
       loadDevices(),
       request<{ modes: ModeRef[] }>('GET', '/admin/modes'),
       request<{ persons: PersonRef[] }>('GET', '/admin/persons'),
       listUsers(),
-      listRoles()
+      listRoles(),
+      request<{ lists: TaskListRef[] }>('GET', '/admin/tasks/lists')
     ]);
     if (devices.status === 'fulfilled') this.caps = capRefs(devices.value);
     if (modes.status === 'fulfilled') this.modes = modes.value.modes;
     if (persons.status === 'fulfilled') this.persons = persons.value.persons;
     if (users.status === 'fulfilled') this.users = users.value;
     if (roles.status === 'fulfilled') this.roles = roles.value;
+    if (taskLists.status === 'fulfilled') this.taskLists = byName(taskLists.value.lists.map(({ id, name }) => ({ id, name })), (l) => l.name);
     this.loaded = {
       caps: devices.status === 'fulfilled',
       modes: modes.status === 'fulfilled',
       persons: persons.status === 'fulfilled',
       users: users.status === 'fulfilled',
-      roles: roles.status === 'fulfilled'
+      roles: roles.status === 'fulfilled',
+      taskLists: taskLists.status === 'fulfilled'
     };
-    const failed = [devices, modes, persons, users, roles].find((r) => r.status === 'rejected');
+    const failed = [devices, modes, persons, users, roles, taskLists].find((r) => r.status === 'rejected');
     if (failed) throw (failed as PromiseRejectedResult).reason;
   }
 
@@ -78,6 +97,17 @@ export class EditorEnv {
     return !!u && u.is_admin && !u.disabled;
   }
 
+  /** Loads the open tasks of a list once (for the task filter); a failure leaves the list without tasks. */
+  async loadTasks(listId: string): Promise<void> {
+    if (!listId || this.tasks[listId]) return;
+    try {
+      const res = await request<{ tasks: TaskRef[] }>('GET', `/tasks/lists/${encodeURIComponent(listId)}`);
+      this.tasks[listId] = byName(res.tasks.map(({ id, title }) => ({ id, title })), (x) => x.title);
+    } catch {
+      this.tasks[listId] = [];
+    }
+  }
+
   cap = (id: unknown): CapRef | undefined => (typeof id === 'string' ? this.caps.find((c) => c.id === id) : undefined);
 
   get refs(): SummaryRefs {
@@ -86,7 +116,9 @@ export class EditorEnv {
       mode: (id) => this.modes.find((m) => m.id === id)?.name,
       person: (id) => this.persons.find((p) => p.id === id)?.name,
       user: (id) => this.users.find((u) => u.id === id)?.display_name,
-      role: (id) => this.roles.find((r) => r.id === id)?.name
+      role: (id) => this.roles.find((r) => r.id === id)?.name,
+      taskList: (id) => this.taskLists.find((l) => l.id === id)?.name,
+      task: (id) => Object.values(this.tasks).flat().find((x) => x.id === id)?.title
     };
   }
 }
