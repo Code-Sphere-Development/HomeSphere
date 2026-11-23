@@ -41,6 +41,9 @@ type jobFunc func(ctx context.Context, step func(string)) error
 func (i *Installer) acquire() error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if i.closed {
+		return ErrClosed
+	}
 	if i.busy {
 		return ErrBusy
 	}
@@ -110,5 +113,12 @@ func (i *Installer) Job(id string) (Job, bool) {
 	return *j, true
 }
 
-// Close waits until a running job has finished (shutdown, tests).
-func (i *Installer) Close() { i.wg.Wait() }
+// Close refuses further jobs (ErrClosed) and waits until a running job
+// has finished (shutdown). Jobs start only while the slot is held, so no
+// job can start after Close took the lock.
+func (i *Installer) Close() {
+	i.mu.Lock()
+	i.closed = true
+	i.mu.Unlock()
+	i.wg.Wait()
+}

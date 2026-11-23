@@ -15,8 +15,11 @@ var restoreActor = audit.Actor{Kind: "system", Name: "smarthome"}
 // installed package whose files (or app container) are missing – after a
 // database restore – is reinstalled in its stored version from its
 // source, one after the other. A version the source no longer offers
-// leaves the package failed with ErrorVersionGone; other failures leave it
-// failed with their message. Plugins keep their stored configuration and
+// leaves the package failed with ErrorVersionGone, a disabled source with
+// ErrorSourceDisabled, and an artifact whose hash differs from the
+// recorded one with ErrorArtifactChanged (nothing is installed then);
+// other failures leave it failed with their message. Failed rows (an
+// incomplete removal among them) are left alone. Plugins keep their stored configuration and
 // enabled flag. Called once at start, after the sources and the plugin
 // host are up and before jobs are accepted (ErrBusy otherwise).
 func (i *Installer) Restore(ctx context.Context) error {
@@ -62,6 +65,10 @@ func (i *Installer) reinstall(ctx context.Context, in Installed) {
 		fail(err.Error())
 		return
 	}
+	if !src.Enabled {
+		fail(ErrorSourceDisabled)
+		return
+	}
 	t, err := i.resolve(ctx, src, in.Type, in.PackageID, in.Version)
 	switch {
 	case errors.Is(err, ErrNotFound), errors.Is(err, ErrIncompatible): // version, package or index gone
@@ -70,6 +77,14 @@ func (i *Installer) reinstall(ctx context.Context, in Installed) {
 	case err != nil:
 		fail(err.Error())
 		return
+	}
+	// The recorded hash pins the bytes: a source must not swap what an
+	// installed version is (apps have no artifact and record none).
+	if in.SHA256 != "" && in.Type != TypeApp {
+		if a, ok := t.ver.ArtifactFor(platform); !ok || a.SHA256 != in.SHA256 {
+			fail(ErrorArtifactChanged)
+			return
+		}
 	}
 	sum, err := i.put(ctx, func(string) {}, t, false)
 	if err != nil {

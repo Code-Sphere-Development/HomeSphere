@@ -19,6 +19,7 @@ import (
 	"smarthome/internal/pluginpkg"
 	"smarthome/internal/plugins"
 	"smarthome/internal/store"
+	semver "smarthome/internal/version"
 	"smarthome/internal/widgets"
 )
 
@@ -34,6 +35,8 @@ var (
 	ErrInstalled = errors.New("market: Paket ist schon installiert")
 	// ErrUpToDate: Update without version found nothing newer.
 	ErrUpToDate = errors.New("market: Paket ist aktuell")
+	// ErrClosed: the installer was closed (shutdown).
+	ErrClosed = errors.New("market: Installation wird beendet")
 )
 
 // States of a market_installed row.
@@ -44,9 +47,20 @@ const (
 	StateRemoving   = "removing"
 )
 
-// ErrorVersionGone is the error of a package whose installed version its
-// source no longer offers (Restore).
-const ErrorVersionGone = "version_gone"
+// Errors of a failed market_installed row (Error) for the UI.
+const (
+	// ErrorVersionGone: the source no longer offers the installed version
+	// (Restore).
+	ErrorVersionGone = "version_gone"
+	// ErrorSourceDisabled: the package's source is disabled (Restore).
+	ErrorSourceDisabled = "source_disabled"
+	// ErrorArtifactChanged: the source offers other bytes for the installed
+	// version than were installed (Restore refuses them).
+	ErrorArtifactChanged = "artifact_changed"
+	// ErrorRemoveIncomplete: a removal failed after the files were gone;
+	// Restore leaves the package alone, Remove can be retried.
+	ErrorRemoveIncomplete = "remove_incomplete"
+)
 
 // Audit actions (Global Constraints).
 const (
@@ -120,10 +134,11 @@ type Installer struct {
 	d   InstallerDeps
 	now func() time.Time
 
-	mu   sync.Mutex
-	busy bool
-	jobs map[string]*Job
-	wg   sync.WaitGroup
+	mu     sync.Mutex
+	busy   bool
+	closed bool
+	jobs   map[string]*Job
+	wg     sync.WaitGroup
 }
 
 // NewInstaller creates an installer.
@@ -326,8 +341,14 @@ func (i *Installer) Update(ctx context.Context, actor audit.Actor, typ, id, vers
 		if err != nil {
 			return nil, err
 		}
-		if version == "" && t.ver.Version == prior.Version && prior.State == StateInstalled {
-			return nil, ErrUpToDate
+		// Without a version Update never goes back: the newest compatible
+		// version may be older than the installed one (dropped by the
+		// source, a pre-release, no longer compatible). An explicit older
+		// version is the admin's choice.
+		if version == "" && prior.State == StateInstalled {
+			if c, err := semver.Compare(prior.Version, t.ver.Version); err != nil || c >= 0 {
+				return nil, ErrUpToDate
+			}
 		}
 		return func(ctx context.Context, step func(string)) error {
 			return i.deploy(ctx, step, actor, ActionUpdate, t, &prior)
@@ -621,8 +642,12 @@ func (i *Installer) Remove(ctx context.Context, actor audit.Actor, typ, id strin
 			if err := i.setInstalledState(ctx, typ, id, StateRemoving, ""); err != nil {
 				return err
 			}
-			if err := i.removeFiles(ctx, actor, typ, id, purge); err != nil {
-				i.logDB(i.setInstalledState(context.WithoutCancel(ctx), typ, id, prior.State, err.Error()))
+			if gone, err := i.removeFiles(ctx, actor, typ, id, purge); err != nil {
+				state, msg := prior.State, err.Error()
+				if gone { // not to be reinstalled by Restore
+					state, msg = StateFailed, ErrorRemoveIncomplete
+				}
+				i.logDB(i.setInstalledState(context.WithoutCancel(ctx), typ, id, state, msg))
 				return err
 			}
 			if err := i.deleteInstalled(context.WithoutCancel(ctx), typ, id); err != nil {
@@ -634,36 +659,39 @@ func (i *Installer) Remove(ctx context.Context, actor audit.Actor, typ, id strin
 	})
 }
 
-func (i *Installer) removeFiles(ctx context.Context, actor audit.Actor, typ, id string, purge bool) error {
+// removeFiles removes the package; gone reports whether its files were
+// removed even though a later step failed.
+func (i *Installer) removeFiles(ctx context.Context, actor audit.Actor, typ, id string, purge bool) (gone bool, err error) {
 	switch typ {
 	case TypePlugin:
 		err := i.withPluginStopped(ctx, id, func() error {
 			if err := i.d.PluginOps.Uninstall(ctx, id); err != nil {
 				return err
 			}
+			gone = true
 			if purge {
 				return i.d.PluginOps.Purge(ctx, id)
 			}
 			return nil
 		})
 		if err != nil {
-			return err
+			return gone, err
 		}
 		if purge {
-			return plugins.DeleteStored(ctx, i.d.DB, id)
+			return true, plugins.DeleteStored(ctx, i.d.DB, id)
 		}
-		return plugins.StoreDisabled(ctx, i.d.DB, id, i.now())
+		return true, plugins.StoreDisabled(ctx, i.d.DB, id, i.now())
 	case TypeWidget:
 		if _, err := i.d.Widgets.Remove(ctx, id, actorName(actor)); err != nil && !errors.Is(err, widgets.ErrNotFound) {
-			return err
+			return false, err
 		}
-		return nil
+		return true, nil
 	case TypeTemplate:
-		return i.d.Templates.Remove(id)
+		return false, i.d.Templates.Remove(id)
 	case TypeApp:
-		return i.d.Apps.Remove(ctx, id)
+		return false, i.d.Apps.Remove(ctx, id)
 	}
-	return nil
+	return false, nil
 }
 
 func actorName(a audit.Actor) string {
