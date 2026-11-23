@@ -345,3 +345,39 @@ func TestTemplateIDFromSlug(t *testing.T) {
 		}
 	}
 }
+
+// TestTemplateSectionWidth: a template keeps section widths through export,
+// parse and apply; a width beyond the dashboard is refused.
+func TestTemplateSectionWidth(t *testing.T) {
+	l := LayoutV2{Version: LayoutVersion, Sections: []SectionV2{
+		{ID: "a", W: 6, Widgets: []WidgetV2{{ID: "w1", Type: "text", W: 2, H: 1}}},
+		{ID: "b", W: 6, Widgets: []WidgetV2{}},
+		{ID: "c", Widgets: []WidgetV2{}},
+	}}
+	tpl, err := Export(l, func(string, string) string { return "" }, func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl.ID, tpl.Title = "halb", map[string]string{"de": "Halb", "en": "Half"}
+	raw, err := json.Marshal(tpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseTemplate(raw, PortableWidgetType, IsCapabilityType)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	back, err := Apply(parsed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Sections[0].W != 6 || back.Sections[1].W != 6 || back.Sections[2].W != 0 {
+		t.Fatalf("widths after round trip: %d %d %d", back.Sections[0].W, back.Sections[1].W, back.Sections[2].W)
+	}
+	_, err = parseSample(t, func(m map[string]any) {
+		m["layout"].(map[string]any)["sections"].([]any)[0].(map[string]any)["w"] = 13
+	})
+	if !errors.Is(err, ErrInvalidTemplate) {
+		t.Fatalf("13 wide section: %v", err)
+	}
+}

@@ -529,3 +529,61 @@ func TestSetLayoutKeepsUnchangedUnknownForeignWidgets(t *testing.T) {
 		t.Fatalf("unknown plain type: %v", err)
 	}
 }
+
+// TestSectionWidth: a section is 0 (full) to cols columns wide, its widgets
+// live on a grid as wide as the section, and a width beyond the form
+// factor's columns counts as full width when placing.
+func TestSectionWidth(t *testing.T) {
+	cat := BuiltinCatalog()
+	half := func(w int, ws ...WidgetV2) LayoutV2 {
+		return LayoutV2{Version: 2, Sections: []SectionV2{{ID: "a", W: w, Widgets: ws}, {ID: "b", W: w}, {ID: "c"}}}
+	}
+	if err := Validate(half(6, tile("w1", 6, 1)), 12, cat, noRefs{}); err != nil {
+		t.Fatalf("two half sections: %v", err)
+	}
+	if err := Validate(half(0, tile("w1", 12, 1)), 12, cat, noRefs{}); err != nil {
+		t.Fatalf("w 0 = full width: %v", err)
+	}
+	wantCode(t, Validate(half(13), 12, cat, noRefs{}), CodeOutOfGrid)                  // wider than the dashboard
+	wantCode(t, Validate(half(-1), 12, cat, noRefs{}), CodeOutOfGrid)                  // negative
+	wantCode(t, Validate(half(6), 4, cat, noRefs{}), CodeOutOfGrid)                    // a phone layout has 4 columns
+	wantCode(t, Validate(half(6, tile("w1", 7, 1)), 12, cat, noRefs{}), CodeOutOfGrid) // widget wider than its section
+	fixed := WidgetV2{ID: "w1", Type: "text", W: 2, H: 1, X: ptrInt(5), Y: ptrInt(0)}
+	wantCode(t, Validate(half(6, fixed), 12, cat, noRefs{}), CodeOutOfGrid) // past the section's right edge
+
+	// Auto-placement wraps at the section's width, not the dashboard's.
+	p := Place(half(4, tile("w1", 2, 1), tile("w2", 2, 1), tile("w3", 2, 1)), 12)
+	got := [][2]int{}
+	for _, w := range p.Sections[0].Widgets {
+		got = append(got, [2]int{*w.X, *w.Y})
+	}
+	if !reflect.DeepEqual(got, [][2]int{{0, 0}, {2, 0}, {0, 1}}) {
+		t.Fatalf("placed %v", got)
+	}
+	// Read for fewer columns (inherited by the phone): the width is limited to the columns.
+	if c := (SectionV2{W: 6}).Cols(4); c != 4 {
+		t.Fatalf("Cols(4) of a 6 wide section = %d", c)
+	}
+	p = Place(half(6, tile("w1", 2, 1), tile("w2", 2, 1), tile("w3", 2, 1)), 4)
+	if w := p.Sections[0].Widgets[2]; *w.X != 0 || *w.Y != 1 {
+		t.Fatalf("on 4 columns w3 at %d,%d", *w.X, *w.Y)
+	}
+}
+
+func TestSectionWidthJSON(t *testing.T) {
+	l := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "a", W: 6, Widgets: []WidgetV2{}}, {ID: "b", Widgets: []WidgetV2{}}}}
+	raw, err := json.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"w":6`) || strings.Count(string(raw), `"w":`) != 1 {
+		t.Fatalf("full width must be left out: %s", raw)
+	}
+	back, err := ParseLayout(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Sections[0].W != 6 || back.Sections[1].W != 0 {
+		t.Fatalf("round trip: %+v", back.Sections)
+	}
+}

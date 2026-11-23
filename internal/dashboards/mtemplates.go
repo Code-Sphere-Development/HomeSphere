@@ -94,6 +94,7 @@ type tmplSection struct {
 	AreaID      string       `json:"area_id,omitempty"`
 	Slot        string       `json:"slot,omitempty"`
 	Collapsible bool         `json:"collapsible"`
+	W           int          `json:"w,omitempty"`
 	Widgets     []tmplWidget `json:"widgets"`
 }
 
@@ -208,6 +209,9 @@ func (t MarketTemplate) check(knownWidget func(string) bool, capTypes func(strin
 		if sec.AreaID != "" {
 			return fmt.Errorf("%w: section %s", ErrRealID, sec.ID)
 		}
+		if sec.W < 0 || sec.W > Columns(FFDesktop) {
+			return invalidTemplate("section %s: width %d outside 0 (full) to %d", sec.ID, sec.W, Columns(FFDesktop))
+		}
 		if sec.Slot != "" {
 			s, err := use(sec.Slot, "section "+sec.ID)
 			if err != nil {
@@ -286,7 +290,7 @@ func Apply(t MarketTemplate, assign map[string]string) (LayoutV2, error) {
 	idOf := func(slot string) string { return strings.TrimSpace(assign[slot]) }
 	out := LayoutV2{Version: LayoutVersion, Fit: l.Fit, Sections: make([]SectionV2, 0, len(l.Sections))}
 	for _, sec := range l.Sections {
-		ns := SectionV2{ID: sec.ID, Title: sec.Title, Collapsible: sec.Collapsible, Widgets: make([]WidgetV2, 0, len(sec.Widgets))}
+		ns := SectionV2{ID: sec.ID, Title: sec.Title, Collapsible: sec.Collapsible, W: sec.W, Widgets: make([]WidgetV2, 0, len(sec.Widgets))}
 		if sec.Slot != "" {
 			ns.AreaID = idOf(sec.Slot)
 		}
@@ -346,7 +350,7 @@ func Export(l LayoutV2, names func(kind, id string) string, capType func(capID s
 	}
 	out := tmplLayout{Version: LayoutVersion, Fit: l.Fit, Sections: make([]tmplSection, 0, len(l.Sections))}
 	for _, sec := range l.Sections {
-		ns := tmplSection{ID: sec.ID, Title: sec.Title, Collapsible: sec.Collapsible, Widgets: make([]tmplWidget, 0, len(sec.Widgets))}
+		ns := tmplSection{ID: sec.ID, Title: sec.Title, Collapsible: sec.Collapsible, W: sec.W, Widgets: make([]tmplWidget, 0, len(sec.Widgets))}
 		if sec.AreaID != "" {
 			ns.Slot = slot(SlotArea, sec.AreaID)
 		}
