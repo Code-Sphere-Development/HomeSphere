@@ -93,9 +93,10 @@ func TestNextFixedLateSkips(t *testing.T) {
 	if next.String() != "2026-11-23" || !slices.Equal(ds(skipped), []string{"2026-11-09", "2026-11-16"}) {
 		t.Fatalf("next %s skipped %v", next, ds(skipped))
 	}
-	// A planned date on today itself is passed over too (next is after today).
+	// A planned date on today itself is the one just done: not skipped,
+	// and next is after today.
 	next, skipped = Next(r, d("2026-11-02"), d("2026-11-16"), d("2026-11-16"))
-	if next.String() != "2026-11-23" || !slices.Equal(ds(skipped), []string{"2026-11-09", "2026-11-16"}) {
+	if next.String() != "2026-11-23" || !slices.Equal(ds(skipped), []string{"2026-11-09"}) {
 		t.Fatalf("on planned day: next %s skipped %v", next, ds(skipped))
 	}
 	// Daily, 200 days late: at most 50 skipped, the latest ones.
@@ -104,7 +105,7 @@ func TestNextFixedLateSkips(t *testing.T) {
 	if next.String() != "2026-07-21" || len(skipped) != maxSkipped {
 		t.Fatalf("daily: next %s, %d skipped", next, len(skipped))
 	}
-	if skipped[0].String() != "2026-06-01" || skipped[49].String() != "2026-07-20" {
+	if skipped[0].String() != "2026-05-31" || skipped[49].String() != "2026-07-19" {
 		t.Fatalf("daily skipped range %s..%s", skipped[0], skipped[49])
 	}
 }

@@ -204,6 +204,17 @@ func TestTaskValidation(t *testing.T) {
 	if err != nil || upd.Title != "Fenster putzen" || upd.Rule != nil || upd.Rotation != nil || upd.AssigneeID != "p1" || upd.CreatedBy != "u1" {
 		t.Fatalf("update: %+v %v", upd, err)
 	}
+	// Editing a done one-off keeps it done; giving it a rule reopens it.
+	f.exec(`UPDATE tasks SET done_at = ?, done_by = 'u1' WHERE id = ?`, store.FormatTime(f.now), upd.ID)
+	upd.Notes = "außen"
+	if upd, err = f.st.UpdateTask(ctx, upd); err != nil || upd.DoneAt == nil || upd.DoneBy != "u1" {
+		t.Fatalf("edit done one-off: %+v %v", upd, err)
+	}
+	upd.Rule = weekly
+	if upd, err = f.st.UpdateTask(ctx, upd); err != nil || upd.DoneAt != nil || upd.DoneBy != "" || upd.Rule == nil {
+		t.Fatalf("rule on done one-off: %+v %v", upd, err)
+	}
+	upd.Rule = nil
 	if _, err := f.st.UpdateTask(ctx, Task{ID: "nope", Title: "x"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("update missing: %v", err)
 	}

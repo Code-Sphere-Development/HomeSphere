@@ -547,15 +547,19 @@ func (s *Store) CreateTask(ctx context.Context, t Task) (Task, error) {
 
 // UpdateTask replaces the editable fields of the task t.ID: title, notes,
 // due date and time, assignee, rule and rotation. The list, the completion
-// state and the creator stay.
+// state (except below) and the creator stay. Setting a rule clears the
+// completion of a done one-off task: a recurring task is never "done", it
+// advances instead.
 func (s *Store) UpdateTask(ctx context.Context, t Task) (Task, error) {
 	if err := s.normalizeTask(ctx, &t); err != nil {
 		return Task{}, err
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE tasks SET title = ?, notes = ?, due_date = ?, due_time = ?,
-		assignee_id = ?, recurrence = ?, rotation = ?, updated_at = ? WHERE id = ?`,
+		assignee_id = ?, recurrence = ?, rotation = ?, updated_at = ?,
+		done_at = CASE WHEN ? THEN NULL ELSE done_at END, done_by = CASE WHEN ? THEN NULL ELSE done_by END
+		WHERE id = ?`,
 		t.Title, t.Notes, nullStr(t.DueDate), nullStr(t.DueTime), nullStr(t.AssigneeID),
-		ruleJSON(t.Rule), rotationJSON(t.Rotation), store.FormatTime(s.now()), t.ID)
+		ruleJSON(t.Rule), rotationJSON(t.Rotation), store.FormatTime(s.now()), b2i(t.Rule != nil), b2i(t.Rule != nil), t.ID)
 	if err != nil {
 		return Task{}, err
 	}
