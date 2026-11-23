@@ -155,9 +155,9 @@ func (a *SupervisorApps) wait(ctx context.Context, jobID string) error {
 		case err == nil && j.State == supervisor.JobDone:
 			return nil
 		case err == nil && j.State == supervisor.JobFailed:
-			return fmt.Errorf("market: App-Supervisor: %s", j.Error)
+			return kindError{ErrApp, fmt.Errorf("market: App-Supervisor: %s", j.Error)}
 		case errors.Is(err, appsup.ErrNotFound):
-			return errors.New("market: der App-Supervisor kennt den Auftrag nicht mehr")
+			return kindError{ErrApp, errors.New("market: der App-Supervisor kennt den Auftrag nicht mehr")}
 		case err != nil:
 			slog.Debug("market: supervisor job poll failed", "job", jobID, "err", err)
 		}
@@ -199,7 +199,7 @@ func (a *SupervisorApps) ensureIndex(ctx context.Context, sourceID string) (stri
 			return kid, nil
 		}
 		if errors.As(err, &se) && se.Code == "unknown_key" {
-			return "", fmt.Errorf("market: der App-Supervisor vertraut dem Schlüssel dieser Quelle nicht (%s in SMARTHOME_SUPERVISOR_MARKET_KEYS eintragen)", src.PublicKey)
+			return "", kindError{ErrApp, fmt.Errorf("market: der App-Supervisor vertraut dem Schlüssel dieser Quelle nicht (%s in SMARTHOME_SUPERVISOR_MARKET_KEYS eintragen)", src.PublicKey)}
 		}
 		return "", err
 	}
