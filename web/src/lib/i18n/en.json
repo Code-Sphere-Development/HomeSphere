@@ -1045,7 +1045,18 @@
       "day": "Day",
       "available": "Available",
       "problems": "Problems",
-      "detail": "Details"
+      "detail": "Details",
+      "device_count": "{count} devices",
+      "all_assigned": "All devices have an area.",
+      "no_devices": "No devices in this area.",
+      "assign_chosen": "Assign chosen ({count}) to",
+      "choose_room": "Choose area …",
+      "assign": "Assign",
+      "choose_device": "Choose {name}",
+      "room_of": "Area for {name}",
+      "assigned_one": "\"{device}\" is now in {area}.",
+      "assigned_many": "{count} devices are now in {area}.",
+      "device_count_one": "1 device"
     },
     "backup": {
       "title": "Backup",
