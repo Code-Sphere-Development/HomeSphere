@@ -308,6 +308,8 @@ Verzeichnis `<data>/market/plugins`.
   (hinzufügen, ersetzen, entfernen), ohne andere Plugins anzufassen. Reihenfolge der Verzeichnisse
   bleibt: mitgelieferte zuerst, `<data>/market/plugins` zuletzt; doppelte IDs gewinnt das
   mitgelieferte (und die Installation lehnt sie ohnehin ab, §4.5).
+- Welche Verzeichnisse als „mitgeliefert" gelten, bestimmt der Start: das erste `--plugin-dir`
+  (im Image `/opt/smarthome/plugins`) ist mitgeliefert, weitere sind „von Hand". **[Vorschlag]**
 - Der Host kennt pro Plugin die Herkunft `bundled` | `manual` | `market` (aus dem Verzeichnis,
   nicht aus dem Manifest). Sie entscheidet über die Abschottung der Oberflächen-Teile (§10).
 - Beim Entfernen werden Geräte des Plugins wie beim Deaktivieren als „nicht verfügbar" markiert
@@ -526,6 +528,10 @@ Alle unter `/api/v1/admin/market` (nur Admin, Audit für jede Änderung) **[Vors
 - `POST /installed` (`source`, `type`, `id`, `version`) → Auftrag; `POST /installed/{type}/{id}/update`
   (`version`, Standard: neueste kompatible), `POST /installed/{type}/{id}/rollback`,
   `DELETE /installed/{type}/{id}?purge=true|false`.
+- Bestätigung vor der Plugin-Installation: `POST /installed` mit `"dry_run": true` lädt, prüft und
+  entpackt in die Bereitstellung und liefert die Zusammenfassung des Manifests (Seiten, Widgets,
+  Aktionen mit Stufe, MQTT-Bereiche, Laufzeit), ohne zu aktivieren. Die echte Installation
+  verwendet die bereitgestellten Dateien, wenn der Hash passt. **[Vorschlag]**
 - `GET /installed` – installierte Pakete mit verfügbarer Version; Standard-Sortierung: zuerst
   „Update verfügbar", dann Name.
 - `GET /jobs/{id}` – Fortschritt (`download`, `verify`, `extract`, `activate`, `done`, `failed`),
