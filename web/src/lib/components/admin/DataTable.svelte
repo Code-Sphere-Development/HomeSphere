@@ -152,41 +152,63 @@
 {/if}
 
 <style>
+  /* A table on a card: muted header, hairlines between rows, actions right. */
   .wrap {
+    /* also the frame of the hidden column label, so it cannot widen the page */
+    position: relative;
     overflow-x: auto;
+    border-radius: var(--radius-l);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-1);
   }
   table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 0.92rem;
+    font-size: var(--font-size-m);
   }
   th,
   td {
     text-align: left;
-    padding: 0.45rem 0.6rem;
-    border-bottom: 1px solid var(--color-border);
-    vertical-align: top;
+    padding: var(--space-2) var(--space-3);
+    vertical-align: middle;
+  }
+  td {
+    border-top: 1px solid var(--color-border-subtle);
+  }
+  tbody tr:hover {
+    background: color-mix(in srgb, var(--color-text) 2.5%, transparent);
   }
   th {
-    font-weight: 600;
+    font-size: var(--font-size-xs);
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
     white-space: nowrap;
+    padding-block: var(--space-3) var(--space-2);
   }
   .head {
-    color: var(--color-text);
+    color: inherit;
     text-decoration: none;
     padding: 0;
-    font-weight: 600;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
   }
   .acts {
     white-space: nowrap;
     text-align: right;
+  }
+  .acts :global(button) {
+    padding: var(--space-1) var(--space-3);
+    font-size: var(--font-size-s);
   }
   .draggable {
     cursor: grab;
   }
   .search {
     max-width: 20rem;
-    margin-bottom: 0.6rem;
+    margin-bottom: var(--space-3);
   }
   .sr {
     position: absolute;

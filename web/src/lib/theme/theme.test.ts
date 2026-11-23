@@ -75,7 +75,11 @@ const pairs: [string, string][] = [
   ['--color-text', '--color-surface-sunken'],
   ['--color-text-muted', '--color-surface-sunken'],
   ['--color-on-text', '--color-on'],
-  ['--color-accent-text', '--color-accent']
+  ['--color-accent-text', '--color-accent'],
+  ['--color-text', '--color-accent-soft'],
+  ['--color-text-muted', '--color-accent-soft'],
+  ['--color-text', '--color-on-soft'],
+  ['--color-text-muted', '--color-on-soft']
 ];
 
 describe.each([
