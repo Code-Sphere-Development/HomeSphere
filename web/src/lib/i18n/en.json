@@ -2175,7 +2175,7 @@
     "task_due_none": "no due date",
     "task_due_today": "today",
     "task_due_in": "in … days",
-    "task_due_hint": "Fires once per due date: at the task's time, without one at the default reminder time. The rule's owner needs at least view on the list.",
+    "task_due_hint": "Fires once per due date: at the task's time, without one at the default reminder time. Does not fire if the task was created, changed or completed late only after it became due. The rule's owner needs at least view on the list.",
     "task_completed_hint": "Fires when a task is ticked off. The person is the one who was on duty. The rule's owner needs at least view on the list.",
     "task_create_hint": "The rule's owner needs edit on the list. The due date counts from the day of the run."
   },

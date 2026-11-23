@@ -4,7 +4,7 @@
   import ActionEditor from './ActionEditor.svelte';
   import ConditionEditor from './ConditionEditor.svelte';
   import TriggerEditor from './TriggerEditor.svelte';
-  import { EditorEnv, setEnv, type PersonRef, type TaskListRef, type TaskRef } from './env.svelte';
+  import { byName, EditorEnv, setEnv, type PersonRef, type TaskListRef, type TaskRef } from './env.svelte';
 
   let {
     kind,
@@ -31,7 +31,7 @@
   env.ownerIsAdmin = ownerIsAdmin;
   env.users = [{ id: 'u1', display_name: 'Anna', is_admin: false, disabled: false }];
   // svelte-ignore state_referenced_locally
-  env.persons = persons;
+  env.persons = byName(persons, (p) => p.name);
   // svelte-ignore state_referenced_locally
   env.taskLists = taskLists;
   // svelte-ignore state_referenced_locally

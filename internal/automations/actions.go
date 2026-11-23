@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"smarthome/internal/devices"
@@ -424,7 +425,7 @@ func (r *runner) taskCreate(ctx context.Context, n *Node, path string) bool {
 		r.add(s)
 		return false
 	}
-	_, err := tk.CreateTask(ctx, r.actor, NewTask{ListID: n.ListID, Title: n.Title, Notes: n.Notes,
+	_, err := tk.CreateTask(ctx, r.actor, NewTask{ListID: n.ListID, Title: strings.TrimSpace(n.Title), Notes: n.Notes,
 		AssigneeID: n.PersonID, DueInDays: n.DueInDays}, r.dry)
 	switch {
 	case errors.Is(err, ErrTaskNoRight):

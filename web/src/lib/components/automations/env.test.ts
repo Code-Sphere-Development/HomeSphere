@@ -22,7 +22,7 @@ describe('task lists and tasks of the editor', () => {
         case '/admin/modes':
           return { modes: [] };
         case '/admin/persons':
-          return { persons: [] };
+          return { persons: [{ id: 'p2', name: 'ben' }, { id: 'p1', name: 'Anna' }] };
         case '/admin/tasks/lists':
           return { lists: [{ id: 'l10', name: 'Liste 10', level: 'edit' }, { id: 'l2', name: 'liste 2' }, { id: 'lb', name: 'Bad' }] };
         case '/tasks/lists/l2':
@@ -33,6 +33,7 @@ describe('task lists and tasks of the editor', () => {
     const env = new EditorEnv();
     await env.load();
     expect(env.loaded.taskLists).toBe(true);
+    expect(env.persons.map((p) => p.name)).toEqual(['Anna', 'ben']);
     expect(env.taskLists).toEqual([
       { id: 'lb', name: 'Bad' },
       { id: 'l2', name: 'liste 2' },
