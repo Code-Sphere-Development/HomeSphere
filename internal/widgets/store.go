@@ -33,6 +33,10 @@ const (
 	delPrefix = ".del-" // a removed package (always deleted)
 )
 
+// prevSuffix names the previous version of package <id> (<id>.prev),
+// kept for Rollback.
+const prevSuffix = ".prev"
+
 type installInfo struct {
 	InstalledBy string    `json:"installed_by"`
 	InstalledAt time.Time `json:"installed_at"`
@@ -45,6 +49,11 @@ type installInfo struct {
 type Store struct {
 	dir string
 	now func() time.Time
+
+	// IsMarket, if set, tells whether package id was installed from the
+	// marketplace; Install then refuses to replace it with an upload. Set
+	// it before the store is used.
+	IsMarket func(id string) bool
 
 	mu   sync.RWMutex
 	pkgs map[string]Package
@@ -182,17 +191,45 @@ func newPackage(m manifest, info installInfo) Package {
 
 // Install checks the zip (size bytes, read through r) and installs it as
 // <dir>/<id>/, replacing an installed package with the same ID (then
-// Package.Previous is its version). Nothing is written for a rejected
-// package (ErrTooLarge, or an error wrapping ErrInvalidPackage). actor is
-// recorded as the installer.
+// Package.Previous is its version, and its files are kept as <id>.prev for
+// Rollback). Nothing is written for a rejected package (ErrTooLarge, or an
+// error wrapping ErrInvalidPackage). A package installed from the
+// marketplace (IsMarket) is not replaced by an upload. actor is recorded
+// as the installer.
 func (s *Store) Install(ctx context.Context, r io.ReaderAt, size int64, actor string) (Package, error) {
 	files, m, err := readPackage(r, size)
 	if err != nil {
 		return Package{}, err
 	}
+	if s.IsMarket != nil && s.IsMarket(m.ID) {
+		return Package{}, invalid("%s ist aus dem Marktplatz installiert; Updates kommen von dort", m.ID)
+	}
 	if err := ctx.Err(); err != nil {
 		return Package{}, err
 	}
+	return s.install(files, m, actor)
+}
+
+// InstallBytes installs the zip data like Install, for the marketplace:
+// the package must declare the ID wantID and the version wantVersion
+// (else an error wrapping ErrInvalidPackage), and IsMarket is not asked.
+func (s *Store) InstallBytes(data []byte, wantID, wantVersion string) (Package, error) {
+	files, m, err := readPackage(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return Package{}, err
+	}
+	if m.ID != wantID || m.Version != wantVersion {
+		return Package{}, invalid("Paket ist %s %s, erwartet %s %s", m.ID, m.Version, wantID, wantVersion)
+	}
+	return s.install(files, m, MarketActor)
+}
+
+// MarketActor is recorded as the installer of marketplace packages.
+const MarketActor = "market"
+
+// install writes a checked package as <dir>/<id>/; a replaced package
+// becomes <id>.prev (an older <id>.prev is dropped).
+func (s *Store) install(files map[string][]byte, m manifest, actor string) (Package, error) {
 	names, n := sortedNames(files)
 	info := installInfo{InstalledBy: actor, InstalledAt: s.now().UTC().Truncate(time.Second), Files: names, Bytes: n}
 
@@ -223,9 +260,9 @@ func (s *Store) Install(ctx context.Context, r io.ReaderAt, size int64, actor st
 		return Package{}, fmt.Errorf("widgets: %w", err)
 	}
 	if old != "" {
-		if err := os.RemoveAll(old); err != nil {
-			slog.Error("widgets: remove replaced package", "id", m.ID, "err", err) // removed at the next start
-		}
+		s.keepPrevious(m.ID, old)
+	} else if err := os.RemoveAll(final + prevSuffix); err != nil { // left over from a removed package
+		slog.Error("widgets: remove stale previous version", "id", m.ID, "err", err)
 	}
 	p := newPackage(m, info)
 	if prev, ok := s.pkgs[m.ID]; ok {
@@ -233,6 +270,65 @@ func (s *Store) Install(ctx context.Context, r io.ReaderAt, size int64, actor st
 	}
 	s.pkgs[m.ID] = p
 	slog.Info("widgets: package installed", "id", p.ID, "version", p.Version, "previous", p.Previous, "actor", actor)
+	return p, nil
+}
+
+// keepPrevious makes the replaced package directory old <id>.prev; if
+// that fails it is removed (then there is no previous version).
+func (s *Store) keepPrevious(id, old string) {
+	prev := filepath.Join(s.dir, id+prevSuffix)
+	err := os.RemoveAll(prev)
+	if err == nil {
+		err = os.Rename(old, prev)
+	}
+	if err != nil {
+		slog.Error("widgets: keep previous version", "id", id, "err", err)
+		if err := os.RemoveAll(old); err != nil {
+			slog.Error("widgets: remove replaced package", "id", id, "err", err) // removed at the next start
+		}
+	}
+}
+
+// Rollback swaps the installed package id with its previous version
+// (<id>.prev) and returns the package now installed, its Previous being
+// the version it replaced. ErrNotFound if id is not installed,
+// ErrNoPrevious if there is no previous version.
+func (s *Store) Rollback(id string) (Package, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.pkgs[id]
+	if !ok {
+		return Package{}, ErrNotFound
+	}
+	final := filepath.Join(s.dir, id)
+	prev := final + prevSuffix
+	if fi, err := os.Lstat(prev); err != nil || !fi.IsDir() {
+		return Package{}, ErrNoPrevious
+	}
+	// The current version goes aside as .old- first: after a crash before
+	// the second rename recover puts it back.
+	old := filepath.Join(s.dir, oldPrefix+id+"."+randomSuffix())
+	if err := os.Rename(final, old); err != nil {
+		return Package{}, fmt.Errorf("widgets: %w", err)
+	}
+	if err := os.Rename(prev, final); err != nil {
+		_ = os.Rename(old, final)
+		return Package{}, fmt.Errorf("widgets: %w", err)
+	}
+	p, err := s.loadPackage(id)
+	if err != nil {
+		// The previous version does not load: put everything back.
+		_ = os.Rename(final, prev)
+		_ = os.Rename(old, final)
+		return Package{}, fmt.Errorf("widgets: previous version of %s: %w", id, err)
+	}
+	if err := os.Rename(old, prev); err != nil {
+		slog.Error("widgets: keep replaced version", "id", id, "err", err)
+		_ = os.RemoveAll(old)
+	}
+	p.Previous = cur.Version
+	s.pkgs[id] = p
+	slog.Info("widgets: package rolled back", "id", id, "version", p.Version, "previous", p.Previous)
 	return p, nil
 }
 
@@ -299,8 +395,8 @@ func (s *Store) List(_ context.Context) ([]Package, error) {
 	return out, nil
 }
 
-// Remove deletes an installed package (ErrNotFound if there is none) and
-// returns what it was.
+// Remove deletes an installed package with its previous version
+// (ErrNotFound if there is none) and returns what it was.
 func (s *Store) Remove(_ context.Context, id, actor string) (Package, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -317,6 +413,9 @@ func (s *Store) Remove(_ context.Context, id, actor string) (Package, error) {
 	delete(s.pkgs, id)
 	if err := os.RemoveAll(old); err != nil {
 		slog.Error("widgets: remove package files", "id", id, "err", err) // removed at the next start
+	}
+	if err := os.RemoveAll(filepath.Join(s.dir, id+prevSuffix)); err != nil {
+		slog.Error("widgets: remove previous version", "id", id, "err", err)
 	}
 	slog.Info("widgets: package removed", "id", id, "actor", actor)
 	return p, nil

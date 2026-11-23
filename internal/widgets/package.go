@@ -57,6 +57,8 @@ var (
 	ErrTooLarge = errors.New("widgets: package too large")
 	// ErrNotFound: no installed package with this ID or file.
 	ErrNotFound = errors.New("widgets: not found")
+	// ErrNoPrevious: the package has no previous version to roll back to.
+	ErrNoPrevious = errors.New("widgets: no previous version")
 
 	idPattern      = regexp.MustCompile(`^[a-z][a-z0-9-]{1,32}$`)
 	versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$`)
