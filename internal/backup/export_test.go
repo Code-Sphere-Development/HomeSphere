@@ -18,6 +18,7 @@ import (
 	"smarthome/internal/identity"
 	"smarthome/internal/secrets"
 	"smarthome/internal/store"
+	"smarthome/internal/tasks"
 )
 
 // IDs of the seeded configuration (inserted out of ID order on purpose).
@@ -1145,5 +1146,41 @@ func TestImportTasksMissingPerson(t *testing.T) {
 	}
 	if err := h.db.QueryRow(`SELECT COUNT(*) FROM task_list_access WHERE list_id = ? AND role_id = ?`, listClean, roleFamily).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("role entries %d %v", n, err)
+	}
+}
+
+func TestImportTasksNormalizesAndRejects(t *testing.T) {
+	ctx := context.Background()
+	lists := []TaskList{{ID: listClean, Name: "  Putzplan ", Icon: "", NotifyDue: true, NotifyOverdueTime: "18:00"}}
+	g := newFixture(t)
+	if _, err := g.svc.Import(ctx, Bundle{"task_lists.yaml": mustYAML(t, lists)}, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var name, icon string
+	if err := g.db.QueryRow(`SELECT name, icon FROM task_lists WHERE id = ?`, listClean).Scan(&name, &icon); err != nil {
+		t.Fatal(err)
+	}
+	if name != "Putzplan" || icon != tasks.DefaultIcon {
+		t.Fatalf("name %q icon %q", name, icon)
+	}
+	lists[0].Icon = strings.Repeat("x", 101)
+	if _, err := newFixture(t).svc.Import(ctx, Bundle{"task_lists.yaml": mustYAML(t, lists)}, ImportOptions{}); !errors.Is(err, ErrInvalidImport) {
+		t.Fatalf("long icon: %v", err)
+	}
+	lists[0].Icon = ""
+	for name, bad := range map[string]Task{
+		"unknown list": {ID: taskBulbs, ListID: "nope", Title: "A"},
+		"bad rule":     {ID: taskBulbs, ListID: listClean, Title: "A", DueDate: "2026-11-26", Recurrence: &TaskRule{Freq: "weekly", Interval: 0, Mode: "fixed"}},
+	} {
+		h := newFixture(t)
+		b := Bundle{"task_lists.yaml": mustYAML(t, lists), "tasks.yaml": mustYAML(t, []Task{bad})}
+		_, err := h.svc.Import(ctx, b, ImportOptions{})
+		if !errors.Is(err, ErrInvalidImport) || !strings.Contains(err.Error(), `task "`+taskBulbs+`"`) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var n int
+		if err := h.db.QueryRow(`SELECT COUNT(*) FROM task_lists`).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s: lists applied: %d %v", name, n, err)
+		}
 	}
 }

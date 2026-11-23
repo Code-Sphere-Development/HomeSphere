@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 	"modernc.org/sqlite"
@@ -1121,6 +1122,14 @@ func (im *importer) existingOrEmpty(table, id string) (string, error) {
 	return id, nil
 }
 
+// Limits of task list and task texts (those of tasks.Store).
+const (
+	maxTaskNameLen  = 100
+	maxTaskIconLen  = 100
+	maxTaskTitleLen = 200
+	maxTaskNotesLen = 4000
+)
+
 // validClock reports whether v is a time of day HH:MM.
 func validClock(v string) bool {
 	_, err := time.Parse("15:04", v)
@@ -1135,8 +1144,16 @@ func (im *importer) taskLists(in *input) error {
 		return err
 	}
 	for _, l := range in.TaskLists {
-		if strings.TrimSpace(l.Name) == "" {
-			return invalid("task list", l.ID, "name required")
+		// Same limits as tasks.Store.
+		l.Name, l.Icon = strings.TrimSpace(l.Name), strings.TrimSpace(l.Icon)
+		if n := utf8.RuneCountInString(l.Name); n < 1 || n > maxTaskNameLen {
+			return invalid("task list", l.ID, "name must have 1 to %d characters", maxTaskNameLen)
+		}
+		if l.Icon == "" {
+			l.Icon = tasks.DefaultIcon
+		}
+		if len(l.Icon) > maxTaskIconLen {
+			return invalid("task list", l.ID, "icon longer than %d characters", maxTaskIconLen)
 		}
 		if l.NotifyOverdueTime != "" && !validClock(l.NotifyOverdueTime) {
 			return invalid("task list", l.ID, "notify_overdue_time %q is not HH:MM", l.NotifyOverdueTime)
@@ -1216,8 +1233,12 @@ func (im *importer) tasks(in *input) error {
 		return err
 	}
 	for _, t := range in.Tasks {
-		if strings.TrimSpace(t.Title) == "" {
-			return invalid("task", t.ID, "title required")
+		t.Title = strings.TrimSpace(t.Title)
+		if n := utf8.RuneCountInString(t.Title); n < 1 || n > maxTaskTitleLen {
+			return invalid("task", t.ID, "title must have 1 to %d characters", maxTaskTitleLen)
+		}
+		if utf8.RuneCountInString(t.Notes) > maxTaskNotesLen {
+			return invalid("task", t.ID, "notes longer than %d characters", maxTaskNotesLen)
 		}
 		if err := im.mustExist("task", t.ID, "list", "task_lists", t.ListID); err != nil {
 			return err

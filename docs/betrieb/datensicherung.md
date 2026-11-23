@@ -88,6 +88,7 @@ Ohne passenden Schlüssel startet der Kern trotzdem und meldet das Problem `secr
   als `null`), ohne Historie und Audit-Log.
   Aufgaben: erledigte einmalige Aufgaben fehlen; Personen (Helfer) werden nicht exportiert, der Import behält Personenbezüge nur,
   wenn die Person im Ziel existiert (sonst leer, auch in der Rotation); Zugriffseinträge unbekannter Nutzer/Rollen entfallen.
+  Der Stand der Datei gilt: Ein Import älterer Sicherungen öffnet einmalige Aufgaben wieder, die seitdem erledigt wurden.
 - `GET /api/v1/admin/export` liefert ein ZIP; `smarthome export [--data-dir DIR] [--plugin-dir DIR]… VERZEICHNIS` schreibt
   die Dateien.
 - Import: `POST /api/v1/admin/import[?dry_run=true]` mit dem ZIP als Body; `smarthome import [--data-dir DIR]
