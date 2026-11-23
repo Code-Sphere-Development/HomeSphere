@@ -17,7 +17,7 @@
   import { getWidget, listWidgets, widgetRevision } from '$lib/widgets/registry';
   import ConfirmHost from '../admin/ConfirmHost.svelte';
   import Icon from '../Icon.svelte';
-  import ConfigPanel from './ConfigPanel.svelte';
+  import WidgetSettings, { type WidgetSettingsChange } from './WidgetSettings.svelte';
   import { EditorDrafts } from './drafts.svelte';
   import EditTile from './EditTile.svelte';
   import {
@@ -223,7 +223,7 @@
     if (rest.length > 0) focusTile(rest[0].id);
   }
 
-  // --- config panel ------------------------------------------------------
+  // --- widget settings (modal) ---------------------------------------------
 
   function typeChoicesFor(w: WidgetV2) {
     const spec = getWidget(w.type)?.spec;
@@ -232,22 +232,29 @@
     return dt ? listWidgets({ displayType: dt }) : [getWidget(w.type)!];
   }
 
-  function changeType(w: WidgetV2, type: string) {
-    const entry = getWidget(type);
-    if (!layout || !entry) return;
-    // A new type starts with its own settings and is clamped to its sizes.
-    let next = updateWidget(layout, w.id, (cur) => {
-      const c = { ...cur, type };
-      delete c.config;
-      return c;
-    });
-    next = resize(next, w.id, w.w, w.h, cols, entry.spec.sizes);
-    apply(next);
+  /** The settings dialog's changes as one edit (one undo step): type, settings, section. */
+  function applySettings(w: WidgetV2, fromSection: string, change: WidgetSettingsChange) {
+    if (!layout) return;
+    let next = layout;
+    const entry = getWidget(change.type);
+    if (change.type !== w.type && entry) {
+      // A new type starts with its own settings and is clamped to its sizes.
+      next = updateWidget(next, w.id, (cur) => {
+        const c = { ...cur, type: change.type };
+        delete c.config;
+        return c;
+      });
+      next = resize(next, w.id, w.w, w.h, cols, entry.spec.sizes);
+    }
+    if (change.config) next = updateWidget(next, w.id, (cur) => ({ ...cur, config: change.config }));
+    if (change.sectionId !== fromSection) next = moveToSection(next, w.id, change.sectionId, cols);
+    if (next !== layout) apply(next);
+    closeSettings(w.id);
   }
 
-  function setConfig(w: WidgetV2, config: Record<string, unknown>) {
-    if (!layout) return;
-    apply(updateWidget(layout, w.id, (cur) => ({ ...cur, config })));
+  function closeSettings(id: string) {
+    configOpen = false;
+    focusTile(id);
   }
 
   // --- sections ------------------------------------------------------------
@@ -509,10 +516,14 @@
       {/if}
     </div>
 
-    {#if configOpen && selected && editable}
-      {@const w = selected.widget}
-      {@const info = infos.get(w.id)}
-      <ConfigPanel
+  </div>
+
+  {#if configOpen && selected && editable}
+    {@const w = selected.widget}
+    {@const info = infos.get(w.id)}
+    {@const fromSection = selected.section.id}
+    {#key w.id}
+      <WidgetSettings
         widget={w}
         spec={info?.entry?.spec}
         title={info?.title ?? w.type}
@@ -520,18 +531,13 @@
         broken={info?.broken ?? null}
         typeChoices={typeChoicesFor(w)}
         sections={sectionChoices}
-        sectionId={selected.section.id}
-        onchangetype={(type) => changeType(w, type)}
-        onsection={(sid) => layout && apply(moveToSection(layout, w.id, sid, cols))}
-        onconfig={(c) => setConfig(w, c)}
+        sectionId={fromSection}
+        onapply={(change) => applySettings(w, fromSection, change)}
         onremove={() => remove(w.id)}
-        onclose={() => {
-          configOpen = false;
-          focusTile(w.id);
-        }}
+        oncancel={() => closeSettings(w.id)}
       />
-    {/if}
-  </div>
+    {/key}
+  {/if}
 
   {#if paletteOpen}
     <Palette {entries} sections={sectionChoices} sectionId={paletteSection} onadd={add} oncancel={() => (paletteOpen = false)} />
@@ -584,11 +590,6 @@
     flex: 1 1 20rem;
     min-width: 0;
     width: 100%;
-  }
-  .workspace > :global(.panel) {
-    flex: 0 1 22rem;
-    position: sticky;
-    top: var(--space-4);
   }
   .esection + .esection {
     margin-top: var(--space-4);

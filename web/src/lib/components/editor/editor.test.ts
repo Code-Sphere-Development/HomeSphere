@@ -359,7 +359,9 @@ test('edit mode: keyboard moves and resizes the focused tile and announces it', 
   expect(screen.getByRole('button', { name: 'Speichern' }).hasAttribute('disabled')).toBe(false);
 
   await fireEvent.keyDown(container.querySelector('[data-edit-tile="w1"]')!, { key: 'Enter' });
-  expect(await screen.findByRole('complementary')).toBeTruthy(); // settings panel
+  const settings = await screen.findByRole('dialog'); // the settings modal
+  await fireEvent.keyDown(settings, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await fireEvent.keyDown(container.querySelector('[data-edit-tile="w1"]')!, { key: 'Delete' });
   await waitFor(() => expect(container.querySelector('[data-edit-tile="w1"]')).toBeNull());
 });
@@ -503,4 +505,41 @@ test('edit mode: in-app navigation with unsaved changes is held and asked for', 
   const dialog = await screen.findByRole('dialog');
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Verlassen' }));
   await waitFor(() => expect(nav.goto).toHaveBeenCalledWith(link.to.url));
+});
+
+test('edit mode: widget settings open as a modal; cancel drops, "Übernehmen" applies as one edit', async () => {
+  const layout: LayoutV2 = {
+    version: 2,
+    fit: false,
+    sections: [
+      { id: 's1', title: 'Wohnzimmer', area_id: '', collapsible: false, widgets: [{ id: 'w1', type: 'text', x: 0, y: 0, w: 2, h: 1, config: { text: 'Hallo' } }] },
+      { id: 's2', title: 'Küche', area_id: '', collapsible: false, widgets: [] }
+    ]
+  };
+  serveDashboard({ phone: { layout, revision: 1, inherited_from: null } });
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ revision: 2 });
+  const { container } = renderEditor([]);
+  await tileOf(container, 'w1');
+  const open = () => fireEvent.click(screen.getAllByRole('button', { name: /^Einstellungen von/ })[0]);
+
+  // Cancel (Escape) with a typed change: nothing applied.
+  await open();
+  let dialog = await screen.findByRole('dialog');
+  await fireEvent.input(within(dialog).getByLabelText('Text'), { target: { value: 'Geändert' } });
+  await fireEvent.keyDown(dialog, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByRole('button', { name: 'Speichern' }).hasAttribute('disabled')).toBe(true);
+
+  // Apply: text and section in one step.
+  await open();
+  dialog = await screen.findByRole('dialog');
+  await fireEvent.input(within(dialog).getByLabelText('Text'), { target: { value: 'Neu' } });
+  await fireEvent.change(within(dialog).getByLabelText('Abschnitt'), { target: { value: 's2' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Übernehmen' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  const put = calls.find((c) => c.method === 'PUT')!.body as { layout: LayoutV2 };
+  expect(put.layout.sections[0].widgets).toEqual([]);
+  expect(put.layout.sections[1].widgets[0]).toMatchObject({ id: 'w1', config: { text: 'Neu' } });
 });

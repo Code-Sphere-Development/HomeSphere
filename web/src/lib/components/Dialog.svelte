@@ -7,14 +7,27 @@
    * A modal dialog: Escape cancels, focus moves into it and back afterwards.
    * wide: room for full controls (details overlay); closable: a close button
    * in the header. A dialog opened inside another one handles its keys alone.
+   * footer: buttons in a bar that stays visible while the body scrolls; such
+   * a dialog fills a phone screen as a sheet. backdropCancel: a click beside
+   * the dialog cancels, too.
    */
   let {
     title,
     oncancel,
     children,
+    footer,
     wide = false,
-    closable = false
-  }: { title: string; oncancel: () => void; children: Snippet; wide?: boolean; closable?: boolean } = $props();
+    closable = false,
+    backdropCancel = false
+  }: {
+    title: string;
+    oncancel: () => void;
+    children: Snippet;
+    footer?: Snippet;
+    wide?: boolean;
+    closable?: boolean;
+    backdropCancel?: boolean;
+  } = $props();
 
   const id = `dlg-${Math.random().toString(36).slice(2)}`;
   let box = $state<HTMLDivElement>();
@@ -56,8 +69,14 @@
   }
 </script>
 
-<div class="backdrop">
-  <div class="dialog" class:wide role="dialog" aria-modal="true" aria-labelledby={id} bind:this={box} {onkeydown} tabindex="-1">
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (Escape is the keyboard way) -->
+<div
+  class="backdrop"
+  onclick={(e) => {
+    if (backdropCancel && e.target === e.currentTarget) oncancel();
+  }}
+>
+  <div class="dialog" class:wide class:framed={!!footer} role="dialog" aria-modal="true" aria-labelledby={id} bind:this={box} {onkeydown} tabindex="-1">
     <div class="head">
       <h2 {id}>{title}</h2>
       {#if closable}
@@ -66,7 +85,12 @@
         </button>
       {/if}
     </div>
-    {@render children()}
+    {#if footer}
+      <div class="body">{@render children()}</div>
+      <div class="foot">{@render footer()}</div>
+    {:else}
+      {@render children()}
+    {/if}
   </div>
 </div>
 
@@ -83,14 +107,58 @@
   }
   .dialog {
     width: min(24rem, 100%);
-    background: var(--color-surface);
+    background: var(--color-surface-raised);
     color: var(--color-text);
-    border-radius: 1rem;
+    border-radius: var(--radius-l);
     padding: 1.25rem;
     max-height: calc(100dvh - 2rem);
     overflow-y: auto;
     box-sizing: border-box;
-    box-shadow: 0 8px 32px rgb(0 0 0 / 0.3);
+    box-shadow: var(--shadow-2);
+  }
+  /* With a footer: head and footer stay, the body between them scrolls. */
+  .dialog.framed {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+  }
+  .framed .head {
+    margin: 0;
+    padding: var(--space-4) var(--space-5) var(--space-3);
+    border-bottom: 1px solid var(--color-border-subtle);
+  }
+  .framed .body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-4) var(--space-5);
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-5) max(var(--space-3), env(safe-area-inset-bottom));
+    border-top: 1px solid var(--color-border-subtle);
+    background: var(--color-surface);
+  }
+  /* Phone: a full-screen sheet. */
+  @media (max-width: 600px) {
+    .backdrop:has(.framed) {
+      padding: 0;
+    }
+    .dialog.framed {
+      width: 100%;
+      height: 100dvh;
+      max-height: none;
+      border-radius: 0;
+    }
+    .framed .head {
+      padding-top: max(var(--space-4), env(safe-area-inset-top));
+    }
   }
   .dialog.wide {
     width: min(36rem, 100%);

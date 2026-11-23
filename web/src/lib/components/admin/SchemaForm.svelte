@@ -14,6 +14,7 @@
     onsubmit,
     submitLabel,
     busy = false,
+    formId,
     translations = {}
   }: {
     schema: unknown;
@@ -21,6 +22,8 @@
     onsubmit: (value: unknown) => void;
     submitLabel?: string;
     busy?: boolean;
+    /** Submitted from outside (a dialog's footer button with form={formId}): no button of its own. */
+    formId?: string;
     /** The plugin's texts per language, for titles and enum options. */
     translations?: Translations;
   } = $props();
@@ -56,7 +59,7 @@
   <p class="warn" role="note">{t('admin.schema.unsupported')}</p>
   <textarea readonly rows="8" aria-label={t('admin.schema.json')}>{json(value)}</textarea>
 {:else}
-  <form onsubmit={submit} novalidate>
+  <form id={formId} onsubmit={submit} novalidate>
     {#each fields as f (f.name)}
       {@const id = `${uid}-${f.name}`}
       <div class="field" class:req={f.required}>
@@ -108,9 +111,11 @@
         {#if errors[f.name]}<span class="error" role="alert">{errors[f.name]}</span>{/if}
       </div>
     {/each}
-    <div class="actions">
-      <button type="submit" disabled={busy}>{submitLabel ?? t('common.save')}</button>
-    </div>
+    {#if !formId}
+      <div class="actions">
+        <button type="submit" disabled={busy}>{submitLabel ?? t('common.save')}</button>
+      </div>
+    {/if}
   </form>
 {/if}
 
