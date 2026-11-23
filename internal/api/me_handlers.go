@@ -175,6 +175,7 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	s.sandbox.DropUserSessions(a.user.ID, a.session.IDHash)
 	s.record(ctx, securityEntry(a.auditActor(), "user.password_change", "user", a.user.ID, a.user.DisplayName,
 		map[string]any{"ip": ClientIP(ctx)}, audit.ResultOK))
 	w.WriteHeader(http.StatusNoContent)

@@ -327,11 +327,17 @@ func snapshotContentType(ct string) (string, bool) {
 	return mt, true
 }
 
-// snapshot returns a camera still image (Level ≥ View) fetched from the
-// plugin. It is never cached and cannot run as a document.
+// snapshot returns a camera still image (see serveSnapshot).
 func (s *server) snapshot(w http.ResponseWriter, r *http.Request) {
+	s.serveSnapshot(w, r, chi.URLParam(r, "id"))
+}
+
+// serveSnapshot returns a still image of camera capID (the request's actor
+// needs Level ≥ View) fetched from the plugin. It is never cached and
+// cannot run as a document.
+func (s *server) serveSnapshot(w http.ResponseWriter, r *http.Request, capID string) {
 	ctx := r.Context()
-	pluginID, extCapID, err := s.deps.Devices.SnapshotSource(ctx, ActorFrom(ctx), chi.URLParam(r, "id"))
+	pluginID, extCapID, err := s.deps.Devices.SnapshotSource(ctx, ActorFrom(ctx), capID)
 	switch {
 	case errors.Is(err, devices.ErrNotFound):
 		notFound(w, r)

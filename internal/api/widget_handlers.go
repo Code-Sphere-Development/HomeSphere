@@ -41,6 +41,9 @@ type foreignWidgetView struct {
 	// Origin is the plugin ID or the package ID.
 	Origin    string `json:"origin"`
 	ScriptURL string `json:"script_url"`
+	// Sandboxed: the widget runs in the sandbox frame (widgets of market
+	// plugins and every package, spec 10.1).
+	Sandboxed bool `json:"sandboxed"`
 	dashboards.WidgetDecl
 }
 
@@ -52,14 +55,17 @@ func (s *server) listForeignWidgets(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	out := []foreignWidgetView{}
 	var enabled []plugins.Manifest
+	origins := map[string]plugins.Origin{}
 	for _, p := range s.deps.Plugins.List(ctx) {
 		if p.Enabled {
 			enabled = append(enabled, p.Manifest)
+			origins[p.ID] = p.Origin
 		}
 	}
 	for _, pw := range plugins.PluginWidgets(enabled) {
 		out = append(out, foreignWidgetView{Type: pw.Type, Source: "plugin", Origin: pw.PluginID,
-			ScriptURL: assetURL(pw.PluginID, pw.Widget.Script), WidgetDecl: pw.Widget.WidgetDecl})
+			ScriptURL: assetURL(pw.PluginID, pw.Widget.Script), Sandboxed: pluginSandboxed(origins[pw.PluginID]),
+			WidgetDecl: pw.Widget.WidgetDecl})
 	}
 	if s.deps.Widgets != nil {
 		pkgs, err := s.deps.Widgets.List(ctx)
@@ -69,7 +75,7 @@ func (s *server) listForeignWidgets(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, p := range pkgs {
 			out = append(out, foreignWidgetView{Type: p.Type, Source: "package", Origin: p.ID,
-				ScriptURL: widgetAssetPrefix + p.ID + "/assets/" + p.Module, WidgetDecl: p.WidgetDecl})
+				ScriptURL: widgetAssetPrefix + p.ID + "/assets/" + p.Module, Sandboxed: true, WidgetDecl: p.WidgetDecl})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Type < out[j].Type })
@@ -77,21 +83,26 @@ func (s *server) listForeignWidgets(w http.ResponseWriter, r *http.Request) {
 }
 
 // widgetAsset serves a script or translation of an installed widget
-// package (signed-in sessions only, like the plugin UI it mirrors: scripts
-// get the base CSP, translations are sandboxed).
+// package (signed-in sessions only, like the plugin UI it mirrors).
 func (s *server) widgetAsset(w http.ResponseWriter, r *http.Request) {
+	s.serveWidgetAsset(w, r, chi.URLParam(r, "id"), chi.URLParam(r, "*"), scriptAssetCSP)
+}
+
+// serveWidgetAsset serves file name of widget package id: scripts get
+// scriptCSP, translations are sandboxed; anything else is a 404.
+func (s *server) serveWidgetAsset(w http.ResponseWriter, r *http.Request, id, name, scriptCSP string) {
 	if s.deps.Widgets == nil {
 		notFound(w, r)
 		return
 	}
-	body, ctype, err := s.deps.Widgets.Asset(chi.URLParam(r, "id"), chi.URLParam(r, "*"))
+	body, ctype, err := s.deps.Widgets.Asset(id, name)
 	if err != nil {
 		notFound(w, r)
 		return
 	}
 	h := w.Header()
 	if ctype == "text/javascript" {
-		h.Set("Content-Security-Policy", baseCSP)
+		h.Set("Content-Security-Policy", scriptCSP)
 	} else {
 		h.Set("Content-Security-Policy", sandboxCSP)
 	}

@@ -154,7 +154,7 @@ func TestWidgetPackageLifecycle(t *testing.T) {
 	}
 	a := user.do("GET", "/api/v1/widgets/weather/assets/widget.js", nil)
 	if a.status != 200 || a.header.Get("Content-Type") != "text/javascript" || a.header.Get("X-Content-Type-Options") != "nosniff" ||
-		a.header.Get("Content-Security-Policy") != baseCSP || !strings.Contains(string(a.raw), "x-weather-card") {
+		a.header.Get("Content-Security-Policy") != scriptAssetCSP || !strings.Contains(string(a.raw), "x-weather-card") {
 		t.Fatalf("asset: %d %v %s", a.status, a.header, a.raw)
 	}
 	for _, p := range []string{"widget.yaml", "install.json", "../weather/widget.js", "%2e%2e/widget.js", "missing.js"} {
@@ -229,7 +229,7 @@ func TestPluginWidgetsInCatalog(t *testing.T) {
 		t.Fatalf("other plugin file: %d", r.status)
 	}
 	// GET /plugins names the widget types of the plugins it lists.
-	if v := viewPluginUI(man, pluginRights{admin: true}); strings.Join(v.Widgets, ",") != "p-sim-scene" || !v.empty() {
+	if v := viewPluginUI(man, plugins.OriginBundled, pluginRights{admin: true}); strings.Join(v.Widgets, ",") != "p-sim-scene" || !v.empty() {
 		t.Fatalf("plugin UI view %+v", v)
 	}
 

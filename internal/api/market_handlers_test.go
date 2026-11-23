@@ -353,7 +353,8 @@ func TestMediaHeaders(t *testing.T) {
 	}
 	h := r.header
 	if h.Get("Content-Type") != "image/png" || h.Get("Cache-Control") != "private, max-age=86400" ||
-		h.Get("Content-Security-Policy") != "sandbox; default-src 'none'" || h.Get("X-Content-Type-Options") != "nosniff" {
+		h.Get("Content-Security-Policy") != "sandbox; default-src 'none'; frame-ancestors 'none'" || h.Get("X-Frame-Options") != "DENY" ||
+		h.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("headers %v", h)
 	}
 	// Only hashes the source's index lists.
