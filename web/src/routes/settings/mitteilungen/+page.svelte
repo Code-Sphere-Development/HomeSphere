@@ -9,7 +9,10 @@
 
 <h1 class="page-title">{t('hub.items.notify')}</h1>
 <div class="settings-page">
-  <NotifySettings />
+  <section aria-labelledby="s-quiet">
+    <h3 id="s-quiet">{t('settings.quiet_title')}</h3>
+    <NotifySettings />
+  </section>
   <PushSettings />
   <TelegramSettings />
 </div>

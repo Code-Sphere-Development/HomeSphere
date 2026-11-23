@@ -6,4 +6,4 @@
 <svelte:head><title>{t('hub.items.clients')}</title></svelte:head>
 
 <h1 class="page-title">{t('hub.items.clients')}</h1>
-<div class="settings-page"><ClientSettings /></div>
+<div class="settings-page"><section class="wide"><ClientSettings /></section></div>

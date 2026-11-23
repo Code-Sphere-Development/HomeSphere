@@ -565,7 +565,8 @@
     "telegram_token_save": "Token speichern",
     "telegram_token_remove": "Token entfernen",
     "telegram_token_invalid": "Telegram hat das Token abgelehnt. Die Abfrage ist gestoppt, hinterlege ein gültiges Token.",
-    "telegram_expired": "Der Code ist abgelaufen. Fordere einen neuen an."
+    "telegram_expired": "Der Code ist abgelaufen. Fordere einen neuen an.",
+    "quiet_title": "Ruhezeiten"
   },
   "admin": {
     "table": {

@@ -6,4 +6,4 @@
 <svelte:head><title>{t('hub.items.navigation')}</title></svelte:head>
 
 <h1 class="page-title">{t('hub.items.navigation')}</h1>
-<div class="settings-page"><NavigationSettings /></div>
+<div class="settings-page"><section class="wide"><NavigationSettings /></section></div>
