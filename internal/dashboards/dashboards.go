@@ -23,6 +23,9 @@ var (
 	ErrNotFound = errors.New("dashboards: not found")
 	ErrInvalid  = errors.New("dashboards: invalid")
 	ErrConflict = errors.New("dashboards: conflict")
+	// ErrNotConvertible: the standard dashboard follows each viewer's rights
+	// (Aufgaben) and cannot be turned into a stored layout.
+	ErrNotConvertible = errors.New("dashboards: this standard dashboard cannot be converted")
 	// ErrLayoutConflict: the layout was changed since the caller read it.
 	ErrLayoutConflict = errors.New("dashboards: layout revision is stale")
 )
@@ -662,6 +665,12 @@ func (s *Service) Convert(ctx context.Context, dashboardID string, visible []dev
 	// Dashboards made from marketplace templates are own ones (no template).
 	if t, ok := LookupTemplate(d.Template); !ok || !t.Available {
 		return Dashboard{}, ErrInvalid
+	}
+	// The Aufgaben dashboard is made of the viewer's task lists and open to
+	// whoever sees one: a stored copy would carry the converting admin's
+	// lists to everyone and lose that rule.
+	if d.Template == TemplateTodo {
+		return Dashboard{}, ErrNotConvertible
 	}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE dashboards SET template = NULL WHERE id = ? AND template IS NOT NULL`, dashboardID)

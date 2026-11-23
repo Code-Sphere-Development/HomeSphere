@@ -6,8 +6,7 @@
   import TaskDialog from '$lib/components/tasks/TaskDialog.svelte';
   import UndoBar from '$lib/components/tasks/UndoBar.svelte';
   import { iconPath } from '$lib/icons';
-  import { localDate } from '$lib/recur';
-  import { atLeast, completeTask, createFeed, createTask, dueText, loadTaskList, reopenTask, taskPersons, undoTask, type ListWithTasks, type Task } from '$lib/tasks';
+  import { atLeast, completeTask, createFeed, createTask, dueText, loadTaskList, reopenTask, undoTask, type ListWithTasks, type Task } from '$lib/tasks';
   import type { WidgetProps } from '../contract';
 
   /**
@@ -43,7 +42,6 @@
   const level = $derived(data?.list.level);
   const canComplete = $derived(atLeast(level, 'complete'));
   const canEdit = $derived(atLeast(level, 'edit'));
-  const persons = $derived($taskPersons.data ?? []);
   const open = $derived(data?.tasks.filter((x) => !x.done_at) ?? []);
   const done = $derived(data?.tasks.filter((x) => x.done_at) ?? []);
 
@@ -61,10 +59,10 @@
   }
   onDestroy(() => clearTimeout(barTimer));
 
-  const today = localDate();
+  // The platform's date (its time zone), from the answer.
+  const today = $derived(data?.today ?? '');
   const dayFormat = $derived(new Intl.DateTimeFormat(host.locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }));
   const formatDay = (d: string) => dayFormat.format(new Date(`${d}T00:00:00Z`));
-  const personName = (id: string) => persons.find((p) => p.id === id)?.name ?? '';
 
   function failure(e: unknown): string {
     if (e instanceof ApiError && e.code === 'already_done') return host.t('tasks.list.already_done');
@@ -156,9 +154,9 @@
               {/if}
               <span class="info">
                 {#if task.due_date}<span class="due">{due(task)}</span>{/if}
-                {#if task.assignee_id && personName(task.assignee_id)}
-                  <span class="who" title={host.t('tasks.list.assignee', { name: personName(task.assignee_id) })}>
-                    <Icon path={mdiAccount} size="0.95rem" />{personName(task.assignee_id)}
+                {#if task.assignee_name}
+                  <span class="who" title={host.t('tasks.list.assignee', { name: task.assignee_name })}>
+                    <Icon path={mdiAccount} size="0.95rem" />{task.assignee_name}
                   </span>
                 {/if}
                 {#if task.recurring}
@@ -209,7 +207,6 @@
   <TaskDialog
     {listId}
     task={editing.task}
-    {persons}
     onclose={() => (editing = null)}
     onsaved={() => {
       editing = null;

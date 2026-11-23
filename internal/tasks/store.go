@@ -81,6 +81,10 @@ func (s *Store) SetHistoryDays(days func(context.Context) int) { s.historyDays =
 // Today returns the current date in the platform time zone.
 func (s *Store) Today() Date { return DateOf(s.now(), s.loc()) }
 
+// NextDay returns the instant today ends in the platform time zone (when
+// "today" of views and widgets changes).
+func (s *Store) NextDay() time.Time { return s.Today().AddDays(1).In(s.loc()) }
+
 type rowScanner interface{ Scan(dest ...any) error }
 
 type queryer interface {

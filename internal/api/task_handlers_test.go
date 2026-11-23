@@ -533,7 +533,7 @@ func TestTodoDashboardShowsOnlyOwnLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := out.Layout.Sections
-	if len(s) != 2 || s[0].Widgets[0].Type != "chore_week" || s[1].Title != "Küche" || s[1].Widgets[0].Config["list_id"] != mine {
+	if len(s) != 2 || s[0].Widgets[0].Type != "chore_week" || s[1].Title != "" || s[1].Widgets[0].Config["list_id"] != mine {
 		t.Fatalf("layout %s", r.raw)
 	}
 	// The admin sees both lists.
@@ -541,30 +541,62 @@ func TestTodoDashboardShowsOnlyOwnLists(t *testing.T) {
 	if !strings.Contains(string(r.raw), foreign) {
 		t.Fatalf("admin layout %s", r.raw)
 	}
+	// It cannot be converted: a stored copy would carry the admin's lists to everyone.
+	if r := admin.do("POST", "/api/v1/admin/dashboards/"+id+"/convert", nil); r.status != 400 || r.errCode() != "not_convertible" {
+		t.Fatalf("convert: %d %s", r.status, r.raw)
+	}
 }
 
-// TestTaskPersons: names for assignees and rotations go to those who see
-// a list, by name; others get none.
+// TestTaskPersons: least privilege. An editor of a list gets all persons
+// (anyone may be assigned); a view-only user only those the tasks of their
+// lists name; a user without lists none. Views carry the names they need.
 func TestTaskPersons(t *testing.T) {
 	e := newEnv(t)
 	admin, _ := e.signedIn("admin", true)
 	anna, annaID := e.signedIn("anna", false)
+	vera, veraID := e.signedIn("vera", false)
 	bob, _ := e.signedIn("bob", false)
-	for _, n := range []string{"Zoe", "Ben"} {
-		if r := admin.do("POST", "/api/v1/admin/persons", map[string]any{"name": n}); r.status != 201 {
+	ids := map[string]string{}
+	for _, n := range []string{"Zoe", "Ben", "Carl"} {
+		r := admin.do("POST", "/api/v1/admin/persons", map[string]any{"name": n})
+		if r.status != 201 {
 			t.Fatalf("person: %d %s", r.status, r.raw)
 		}
+		ids[n] = r.body["id"].(string)
 	}
 	l := newTaskList(t, admin, "Küche")
-	setTaskAccess(t, admin, l, userLevel(annaID, "view"))
-	got := listOf(anna.do("GET", taskPath+"/persons", nil), "persons")
-	if len(got) != 2 || got[0]["name"] != "Ben" || got[1]["name"] != "Zoe" || got[0]["id"] == "" {
-		t.Fatalf("anna: %v", got)
+	setTaskAccess(t, admin, l, userLevel(annaID, "edit"), userLevel(veraID, "view"))
+	today := e.tasks.Today().String()
+	newTask(t, admin, l, map[string]any{"title": "Spülen", "due_date": today, "assignee_id": ids["Zoe"],
+		"recurrence": weeklyRule(time.Now()), "rotation": []string{ids["Zoe"], ids["Ben"]}})
+
+	names := func(b *browser) []string {
+		var out []string
+		for _, p := range listOf(b.do("GET", taskPath+"/persons", nil), "persons") {
+			if _, ok := p["user_id"]; ok {
+				t.Fatalf("only id and name: %v", p)
+			}
+			out = append(out, p["name"].(string))
+		}
+		return out
 	}
-	if _, ok := got[0]["user_id"]; ok {
-		t.Fatalf("only id and name: %v", got[0])
+	if got := names(anna); !slices.Equal(got, []string{"Ben", "Carl", "Zoe"}) {
+		t.Fatalf("editor: %v", got)
 	}
-	if got := listOf(bob.do("GET", taskPath+"/persons", nil), "persons"); len(got) != 0 {
-		t.Fatalf("bob: %v", got)
+	if got := names(vera); !slices.Equal(got, []string{"Ben", "Zoe"}) { // Carl is named nowhere
+		t.Fatalf("view-only: %v", got)
+	}
+	if got := names(bob); len(got) != 0 {
+		t.Fatalf("no lists: %v", got)
+	}
+	// The list and week views carry the names (and the platform's today).
+	r := vera.do("GET", taskPath+"/lists/"+l, nil)
+	ts := listOf(r, "tasks")
+	if len(ts) != 1 || ts[0]["assignee_name"] != "Zoe" || r.body["today"] != today || r.body["next_day_at"] == nil {
+		t.Fatalf("list view %s", r.raw)
+	}
+	r = vera.do("GET", taskPath+"/week?lists="+l, nil)
+	if r.status != 200 || r.body["today"] != today || !strings.Contains(string(r.raw), `"person_name":"Zoe"`) {
+		t.Fatalf("week view %s", r.raw)
 	}
 }

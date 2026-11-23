@@ -38,6 +38,8 @@ export interface Task {
   due_date: string;
   due_time: string;
   assignee_id: string;
+  /** The assignee's name ("" without one). */
+  assignee_name: string;
   recurrence: Rule | null;
   rotation: string[];
   done_at: string | null;
@@ -62,6 +64,7 @@ export interface TaskInput {
 export interface WeekCell {
   date: string;
   person_id: string;
+  person_name: string;
   done: boolean;
   done_by: string;
 }
@@ -77,9 +80,18 @@ export interface WeekRow {
 }
 
 /** The cleaning plan of seven days: rows by list name, then title. */
-export interface WeekView {
+export interface WeekView extends PlatformDay {
   days: string[];
   rows: WeekRow[];
+}
+
+/**
+ * The platform's date (its time zone, not the browser's) with the instant
+ * it ends: views compare due dates with it, sources reload then.
+ */
+export interface PlatformDay {
+  today: string;
+  next_day_at: string;
 }
 
 /** A helper person (who can be assigned or take turns). */
@@ -88,7 +100,7 @@ export interface Person {
   name: string;
 }
 
-export interface ListWithTasks {
+export interface ListWithTasks extends PlatformDay {
   list: TaskList;
   tasks: Task[];
 }
@@ -132,7 +144,7 @@ export async function reopenTask(id: string): Promise<Task> {
   return request<Task>('POST', `/tasks/${enc(id)}/reopen`, {});
 }
 
-/** GET /tasks/week: the cleaning plan from start (a Monday) over listIds (none: all visible lists). */
+/** GET /tasks/week: the cleaning plan from start (a Monday; "": this week on the platform) over listIds (none: all visible lists). */
 export async function loadWeek(listIds: string[], start: string): Promise<WeekView> {
   const q = new URLSearchParams();
   if (listIds.length > 0) q.set('lists', listIds.join(','));
@@ -140,7 +152,7 @@ export async function loadWeek(listIds: string[], start: string): Promise<WeekVi
   return request<WeekView>('GET', `/tasks/week?${q}`);
 }
 
-/** GET /tasks/persons: the helper persons by name (empty for a viewer without any list). */
+/** GET /tasks/persons: helper persons by name to choose from (all for editors of a list, else those the viewer's tasks name). */
 export async function loadTaskPersons(): Promise<Person[]> {
   return (await request<{ persons: Person[] }>('GET', '/tasks/persons')).persons;
 }
@@ -193,12 +205,24 @@ const feedDeps: FeedDeps = {
   }
 };
 
+/** Longest wait for a day change (timers misbehave beyond ~24 days; a day is plenty). */
+const MAX_DAY_WAIT = 86400000;
+
+/** The ms until data's platform day ends (+1 s), or null when it carries none. */
+function untilNextDay(data: unknown): number | null {
+  const at = data && typeof data === 'object' ? (data as Partial<PlatformDay>).next_day_at : undefined;
+  if (typeof at !== 'string') return null;
+  const ms = Date.parse(at) - Date.now() + 1000;
+  return Number.isFinite(ms) ? Math.min(MAX_DAY_WAIT, Math.max(1000, ms)) : null;
+}
+
 /**
  * A data source of the task widgets, after the pattern of the health
  * source: loaded while subscribed, reloaded when tasks_changed names a
- * list it concerns, when the viewer's rights change and after a
- * reconnect. The core answers with the viewer's own rights, so nothing
- * foreign is revealed.
+ * list it concerns, when the viewer's rights change, after a reconnect
+ * and when the platform's day ends (data carrying next_day_at), so
+ * "heute"/"überfällig" follow the date. The core answers with the
+ * viewer's own rights, so nothing foreign is revealed.
  */
 export function createFeed<T>(load: () => Promise<T>, concerns: (listIds: string[]) => boolean, deps: FeedDeps = feedDeps): Feed<T> {
   let seq = 0;
@@ -207,6 +231,7 @@ export function createFeed<T>(load: () => Promise<T>, concerns: (listIds: string
   let runNow = () => {};
   const store = writable<FeedState<T>>(current, (set) => {
     active = true;
+    let dayTimer: ReturnType<typeof setTimeout> | undefined;
     const run = async () => {
       const my = ++seq;
       let next: FeedState<T>;
@@ -219,6 +244,9 @@ export function createFeed<T>(load: () => Promise<T>, concerns: (listIds: string
       if (my !== seq) return;
       current = next;
       set(current);
+      clearTimeout(dayTimer);
+      const wait = untilNextDay(current.data);
+      if (wait !== null) dayTimer = setTimeout(() => void run(), wait);
     };
     runNow = () => void run();
     void run();
@@ -228,6 +256,7 @@ export function createFeed<T>(load: () => Promise<T>, concerns: (listIds: string
     return () => {
       active = false;
       seq++;
+      clearTimeout(dayTimer);
       off();
     };
   });

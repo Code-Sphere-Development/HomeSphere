@@ -122,6 +122,12 @@ function fieldOf(name: string, p: unknown, required: boolean, tr: Translations, 
   }
 }
 
+/** Whether a property of the object schema (or the items of an array property) has this format. */
+export function usesFormat(schema: unknown, format: string): boolean {
+  if (!isObj(schema) || !isObj(schema.properties)) return false;
+  return Object.values(schema.properties).some((p) => isObj(p) && (p.format === format || (isObj(p.items) && p.items.format === format)));
+}
+
 /** The editable form of a schema, or null if it is not an object with properties we understand. */
 export function analyze(schema: unknown, tr: Translations = {}, choices: Choices = {}): Field[] | null {
   if (!isObj(schema) || schema.type !== 'object' || !isObj(schema.properties)) return null;

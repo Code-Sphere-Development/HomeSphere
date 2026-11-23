@@ -85,7 +85,8 @@ test('a standard dashboard is converted here, after a confirmation', async () =>
   let converted = '';
   const list = [
     { id: 'std', slug: 'beleuchtung', title: 'Beleuchtung', icon: '', nav_icon: null, show_in_sidebar: true, position: 1, template: 'lighting', created_at: '', access: [] },
-    { id: 'own', slug: 'mein', title: 'Mein', icon: '', nav_icon: null, show_in_sidebar: true, position: 2, template: null, created_at: '', access: [] }
+    { id: 'own', slug: 'mein', title: 'Mein', icon: '', nav_icon: null, show_in_sidebar: true, position: 2, template: null, created_at: '', access: [] },
+    { id: 'todo', slug: 'aufgaben', title: 'Aufgaben', icon: '', nav_icon: null, show_in_sidebar: true, position: 3, template: 'todo', created_at: '', access: [] }
   ];
   vi.stubGlobal(
     'fetch',
@@ -103,7 +104,8 @@ test('a standard dashboard is converted here, after a confirmation', async () =>
   );
   render(Page);
   const buttons = await screen.findAllByRole('button', { name: 'In eigenes Dashboard umwandeln' });
-  expect(buttons).toHaveLength(1); // only the standard dashboard
+  expect(buttons).toHaveLength(1); // only the standard dashboard; Aufgaben follows each viewer's rights
+  expect(screen.getByText('Nicht umwandelbar')).toBeTruthy();
   await fireEvent.click(buttons[0]);
   await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'In eigenes Dashboard umwandeln' }));
   await waitFor(() => expect(converted).toBe('/api/v1/admin/dashboards/std/convert'));

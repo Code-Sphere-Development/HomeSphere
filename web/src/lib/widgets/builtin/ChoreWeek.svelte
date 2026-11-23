@@ -4,8 +4,8 @@
   import { ApiError } from '$lib/api';
   import Icon from '$lib/components/Icon.svelte';
   import UndoBar from '$lib/components/tasks/UndoBar.svelte';
-  import { addDays, daysBetween, localDate } from '$lib/recur';
-  import { atLeast, completeTask, createFeed, loadWeek, mondayOf, shortName, taskLists, taskPersons, undoTask, type WeekCell, type WeekRow } from '$lib/tasks';
+  import { addDays, daysBetween } from '$lib/recur';
+  import { atLeast, completeTask, createFeed, loadWeek, mondayOf, shortName, taskLists, undoTask, type WeekCell, type WeekRow } from '$lib/tasks';
   import type { WidgetProps } from '../contract';
 
   /**
@@ -21,9 +21,8 @@
   const UNDO_MS = 10000;
 
   const listIds = $derived(Array.isArray(config.list_ids) ? config.list_ids.filter((x): x is string => typeof x === 'string') : []);
-  const today = localDate();
-  const thisWeek = mondayOf(today);
-  let start = $state(thisWeek);
+  /** The week shown: its Monday, or "" for the platform's current week. */
+  let start = $state('');
   const feed = $derived.by(() => {
     const ids = listIds;
     const from = start;
@@ -33,7 +32,10 @@
     );
   });
   const week = $derived($feed.data);
-  const persons = $derived($taskPersons.data ?? []);
+  // The platform's date (its time zone), from the answer.
+  const today = $derived(week?.today ?? '');
+  const thisWeek = $derived(today ? mondayOf(today) : '');
+  const shownMonday = $derived(week?.days[0] ?? start);
   const levels = $derived(new Map(($taskLists.data ?? []).map((l) => [l.id, l.level])));
 
   let busy = $state(false);
@@ -51,7 +53,6 @@
   const rangeFormat = $derived(new Intl.DateTimeFormat(host.locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }));
   const fmt = (f: Intl.DateTimeFormat, d: string) => f.format(new Date(`${d}T00:00:00Z`));
 
-  const personName = (id: string) => persons.find((p) => p.id === id)?.name ?? '';
   const cellOf = (row: WeekRow, day: string) => row.cells.find((c) => c.date === day);
   const canTick = (row: WeekRow, cell: WeekCell) => cell.date === today && !cell.done && atLeast(levels.get(row.list_id), 'complete');
 
@@ -106,7 +107,7 @@
 </script>
 
 {#snippet cellContent(row: WeekRow, cell: WeekCell, short: boolean)}
-  {@const name = personName(cell.person_id)}
+  {@const name = cell.person_name}
   <span class="who">{name ? (short ? shortName(name) : name) : host.t('tasks.week.nobody')}</span>
   <span class="state" class:done={cell.done}>
     {#if cell.done}<Icon path={mdiCheck} size="1rem" />{/if}{stateText(row, cell)}
@@ -131,15 +132,17 @@
   <header>
     <h3>{host.t('tasks.week.title')}</h3>
     <div class="paging">
-      <button type="button" class="secondary icon" aria-label={host.t('tasks.week.prev')} onclick={() => (start = addDays(start, -7))}>
+      <button type="button" class="secondary icon" aria-label={host.t('tasks.week.prev')} disabled={!shownMonday} onclick={() => (start = addDays(shownMonday, -7))}>
         <Icon path={mdiChevronLeft} size="1.2rem" />
       </button>
-      <span class="range" aria-live="polite">{host.t('tasks.week.range', { from: fmt(rangeFormat, start), to: fmt(rangeFormat, addDays(start, 6)) })}</span>
-      <button type="button" class="secondary icon" aria-label={host.t('tasks.week.next')} onclick={() => (start = addDays(start, 7))}>
+      {#if shownMonday}
+        <span class="range" aria-live="polite">{host.t('tasks.week.range', { from: fmt(rangeFormat, shownMonday), to: fmt(rangeFormat, addDays(shownMonday, 6)) })}</span>
+      {/if}
+      <button type="button" class="secondary icon" aria-label={host.t('tasks.week.next')} disabled={!shownMonday} onclick={() => (start = addDays(shownMonday, 7))}>
         <Icon path={mdiChevronRight} size="1.2rem" />
       </button>
-      {#if start !== thisWeek}
-        <button type="button" class="link" onclick={() => (start = thisWeek)}>{host.t('tasks.week.this_week')}</button>
+      {#if start !== '' && shownMonday !== thisWeek}
+        <button type="button" class="link" onclick={() => (start = '')}>{host.t('tasks.week.this_week')}</button>
       {/if}
     </div>
   </header>

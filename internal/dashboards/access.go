@@ -94,7 +94,7 @@ func (s *Service) CanOpen(ctx context.Context, kind, id string, sub policy.Subje
 	if decide(list, sub) {
 		return true
 	}
-	if kind != KindDashboard || len(s.audience) == 0 {
+	if kind != KindDashboard || len(s.audience) == 0 || !sessionViewer(ctx) || deniesUser(list, sub) {
 		return false
 	}
 	d, err := s.Get(ctx, id)
@@ -105,10 +105,34 @@ func (s *Service) CanOpen(ctx context.Context, kind, id string, sub policy.Subje
 	return fn != nil && fn(ctx, sub)
 }
 
+type sessionViewerKey struct{}
+
+// WithSessionViewer marks ctx as a request of a signed-in person (a
+// browser session). Only those are admitted through a template audience:
+// API tokens open template dashboards through access lists alone.
+func WithSessionViewer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sessionViewerKey{}, true)
+}
+
+func sessionViewer(ctx context.Context) bool { v, _ := ctx.Value(sessionViewerKey{}).(bool); return v }
+
+// deniesUser reports whether the access list denies the user explicitly
+// (a user entry not allowing): that beats a template audience.
+func deniesUser(entries []AccessEntry, sub policy.Subject) bool {
+	for _, e := range entries {
+		if e.UserID != "" && e.UserID == sub.UserID {
+			return !e.Allowed
+		}
+	}
+	return false
+}
+
 // SetTemplateAudience lets whoever fn admits open the dashboards of a
 // template, besides those their access list allows (the Aufgaben
 // dashboard: everyone who sees a task list; its widgets filter by the
-// lists' own rights). Call before serving.
+// lists' own rights). An explicit user deny in the access list still wins,
+// and only session requests (WithSessionViewer) are admitted this way.
+// Call before serving.
 func (s *Service) SetTemplateAudience(template string, fn func(ctx context.Context, sub policy.Subject) bool) {
 	if s.audience == nil {
 		s.audience = map[string]func(context.Context, policy.Subject) bool{}
@@ -137,7 +161,7 @@ func (s *Service) openable(ctx context.Context, kind string, candidates []Dashbo
 			continue
 		}
 		fn := s.audience[d.Template]
-		if kind != KindDashboard || fn == nil {
+		if kind != KindDashboard || fn == nil || !sessionViewer(ctx) || deniesUser(entries[d.ID], sub) {
 			continue
 		}
 		ok, asked := admitted[d.Template]

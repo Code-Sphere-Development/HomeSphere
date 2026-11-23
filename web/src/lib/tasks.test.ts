@@ -121,3 +121,25 @@ test('the Aufgaben dashboard path, else the start page', async () => {
   api.request.mockRejectedValueOnce(new Error('down'));
   expect(await taskDashboardPath()).toBe('/');
 });
+
+test('feed: reloads when the platform day ends (next_day_at)', async () => {
+  vi.useFakeTimers();
+  try {
+    let n = 0;
+    const load = vi.fn(async () => ({ n: ++n, next_day_at: new Date(Date.now() + 60000).toISOString() }));
+    const feed = createFeed(load, () => false, trigger());
+    const off = feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(59000);
+    expect(load).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000); // past midnight on the platform
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(get(feed).data).toMatchObject({ n: 2 });
+    off();
+    await vi.advanceTimersByTimeAsync(120000); // unsubscribed: no more reloads
+    expect(load).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

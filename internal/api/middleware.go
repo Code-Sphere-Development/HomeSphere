@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"smarthome/internal/apps"
+	"smarthome/internal/dashboards"
 	"smarthome/internal/identity"
 	"smarthome/internal/policy"
 	"smarthome/internal/settings"
@@ -475,6 +476,9 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 					setSessionCookie(w, r, c.Value, lifetime)
 				}
 				ctx = context.WithValue(ctx, ctxAuth, info)
+				// Template audiences (the Aufgaben dashboard) admit people
+				// signed in, not API tokens.
+				ctx = dashboards.WithSessionViewer(ctx)
 			}
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))

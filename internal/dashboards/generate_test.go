@@ -3,6 +3,7 @@ package dashboards
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"sort"
@@ -455,7 +456,7 @@ func TestConvertStoresPerFormFactorLayouts(t *testing.T) {
 }
 
 func TestGenerateTodo(t *testing.T) {
-	lists := []TaskList{{ID: "l-bad", Name: "Bad", Recurring: true}, {ID: "l-ein", Name: "Einkauf"}, {ID: "l-kue", Name: "Küche", Recurring: true}}
+	lists := []TaskList{{ID: "l-bad", Recurring: true}, {ID: "l-ein"}, {ID: "l-kue", Recurring: true}}
 	cfg := func(w WidgetV2) map[string]any {
 		var m map[string]any
 		if err := json.Unmarshal(w.Config, &m); err != nil {
@@ -472,15 +473,18 @@ func TestGenerateTodo(t *testing.T) {
 			t.Fatalf("%s: %d sections", ff, len(l.Sections))
 		}
 		// On top the cleaning plan over the lists with recurring tasks.
+		if l.Sections[0].Title != "" {
+			t.Fatalf("%s: chore section title %q", ff, l.Sections[0].Title)
+		}
 		chore := l.Sections[0].Widgets[0]
 		if chore.Type != "chore_week" || chore.W != Columns(ff) || !reflect.DeepEqual(cfg(chore)["list_ids"], []any{"l-bad", "l-kue"}) {
 			t.Fatalf("%s: chore %+v %s", ff, chore, chore.Config)
 		}
-		// Then one titled section per list, in the given order.
+		// Then one untitled section per list, in the given order.
 		for i, want := range lists {
 			s := l.Sections[i+1]
 			w := s.Widgets[0]
-			if s.Title != want.Name || len(s.Widgets) != 1 || w.Type != "task_list" || cfg(w)["list_id"] != want.ID || s.W != w.W {
+			if s.Title != "" || len(s.Widgets) != 1 || w.Type != "task_list" || cfg(w)["list_id"] != want.ID || s.W != w.W {
 				t.Fatalf("%s: section %d %+v", ff, i+1, s)
 			}
 			if w.X == nil || w.Y == nil {
@@ -499,5 +503,23 @@ func TestGenerateTodo(t *testing.T) {
 	}
 	if l := Generate(TemplateTodo, nil, nil, FFTablet); l.Sections == nil || len(l.Sections) != 0 {
 		t.Fatalf("no lists: %+v", l)
+	}
+}
+
+func TestConvertRefusesTodo(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.svc.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d, err := f.svc.GetBySlug(ctx, "aufgaben")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Convert(ctx, d.ID, nil, []TaskList{{ID: "l1"}}); !errors.Is(err, ErrNotConvertible) {
+		t.Fatalf("convert todo: %v", err)
+	}
+	if d2, _ := f.svc.Get(ctx, d.ID); d2.Template != TemplateTodo {
+		t.Fatalf("still a standard dashboard: %+v", d2)
 	}
 }

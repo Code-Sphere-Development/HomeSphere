@@ -542,8 +542,9 @@ Beim ersten Start legt der Kern sechs Standard-Dashboards an (Beleuchtung, Aufga
 Wartung/Health). Sie werden aus den Geräten erzeugt, die der jeweilige Betrachter sehen darf, und sind zunächst nur für
 Admins offen; wer sie noch sehen darf, legt die Verwaltung fest (Rollen und Freigaben). Dazu kommen eigene Dashboards.
 Das Dashboard „Aufgaben“ entsteht aus den Aufgabenlisten des Betrachters und ist für alle offen, die mindestens eine
-Liste sehen. Installationen, die vor den Aufgaben eingerichtet wurden, legen es unter Verwaltung › Dashboards aus der
-Vorlage an.
+Liste sehen (eine ausdrückliche Sperre für den Benutzer gilt trotzdem; API-Tokens nur über die Freigabe). Es lässt sich
+nicht in ein eigenes Dashboard umwandeln. Installationen, die vor den Aufgaben eingerichtet wurden, legen es unter
+Verwaltung › Dashboards aus der Vorlage an.
 
 - **Bearbeiten:** Admins sehen auf jedem Dashboard die Schaltfläche „Bearbeiten“. Der Editor arbeitet direkt auf dem
   Dashboard: Kacheln ziehen und am Griff unten rechts vergrößern, „Widget hinzufügen“ (Suche über Geräte, Fähigkeiten,
