@@ -24,7 +24,7 @@ import (
 // Files are the files of an export, one per area, in import order.
 var Files = []string{
 	"settings.yaml", "roles.yaml", "floors.yaml", "deleted_floors.yaml", "areas.yaml", "devices.yaml", "groups.yaml",
-	"users.yaml", "grants.yaml", "dashboards.yaml", "plugins.yaml",
+	"users.yaml", "grants.yaml", "dashboards.yaml", "plugins.yaml", "task_lists.yaml", "tasks.yaml",
 }
 
 // maxFileBytes bounds one file of an import.
@@ -179,6 +179,55 @@ type Plugin struct {
 	Config  any    `yaml:"config"`
 }
 
+// TaskList is an entry of task_lists.yaml. AreaID and PersonID are null
+// without one. NotifyOverdueTime "" is the overdue digest turned off. Access
+// is sorted by user, then role; the users and roles are those of users.yaml
+// and roles.yaml.
+type TaskList struct {
+	ID                string       `yaml:"id"`
+	Name              string       `yaml:"name"`
+	Icon              string       `yaml:"icon"`
+	AreaID            *string      `yaml:"area_id"`
+	PersonID          *string      `yaml:"person_id"`
+	NotifyDue         bool         `yaml:"notify_due"`
+	NotifyOverdueTime string       `yaml:"notify_overdue_time"`
+	Access            []TaskAccess `yaml:"access"`
+}
+
+// TaskAccess is an access entry of a task list: exactly one of UserID and
+// RoleID is set.
+type TaskAccess struct {
+	UserID string `yaml:"user_id,omitempty"`
+	RoleID string `yaml:"role_id,omitempty"`
+	Level  string `yaml:"level"`
+}
+
+// TaskRule is the recurrence of a task (spec §5).
+type TaskRule struct {
+	Freq     string   `yaml:"freq" json:"freq"`
+	Interval int      `yaml:"interval" json:"interval"`
+	Weekdays []string `yaml:"weekdays,omitempty" json:"weekdays,omitempty"`
+	Monthday int      `yaml:"monthday,omitempty" json:"monthday,omitempty"`
+	Month    int      `yaml:"month,omitempty" json:"month,omitempty"`
+	Mode     string   `yaml:"mode" json:"mode"`
+}
+
+// Task is an entry of tasks.yaml: an open one-off or a recurring task
+// (completed one-off tasks are history and not exported). Persons are
+// helper persons, which are not exported: the import keeps the references
+// to persons that exist and drops the others.
+type Task struct {
+	ID         string    `yaml:"id"`
+	ListID     string    `yaml:"list_id"`
+	Title      string    `yaml:"title"`
+	Notes      string    `yaml:"notes"`
+	DueDate    string    `yaml:"due_date,omitempty"`
+	DueTime    string    `yaml:"due_time,omitempty"`
+	AssigneeID string    `yaml:"assignee_id,omitempty"`
+	Recurrence *TaskRule `yaml:"recurrence,omitempty"`
+	Rotation   []string  `yaml:"rotation,omitempty"`
+}
+
 // config is a whole exported configuration.
 type config struct {
 	Settings map[string]any
@@ -195,6 +244,8 @@ type config struct {
 	Grants        []Grant
 	Dashboards    []Dashboard
 	Plugins       []Plugin
+	TaskLists     []TaskList
+	Tasks         []Task
 }
 
 // querier is *store.DB or *sql.Tx.
@@ -223,7 +274,7 @@ func (c *config) bundle() (Bundle, error) {
 		"settings.yaml": c.Settings, "roles.yaml": c.Roles, "floors.yaml": c.Floors, "deleted_floors.yaml": c.DeletedFloors,
 		"areas.yaml": c.Areas, "devices.yaml": c.Devices,
 		"groups.yaml": c.Groups, "users.yaml": c.Users, "grants.yaml": c.Grants, "dashboards.yaml": c.Dashboards,
-		"plugins.yaml": c.Plugins,
+		"plugins.yaml": c.Plugins, "task_lists.yaml": c.TaskLists, "tasks.yaml": c.Tasks,
 	} {
 		raw, err := encodeYAML(v)
 		if err != nil {
@@ -289,6 +340,7 @@ func load(ctx context.Context, q querier, st *settings.Service, pc PluginConfigs
 		{"roles", loadRoles}, {"floors", loadFloors}, {"deleted floors", loadDeletedFloors}, {"areas", loadAreas}, {"devices", loadDevices}, {"users", loadUsers},
 		{"grants", loadGrants}, {"dashboards", loadDashboards},
 		{"plugins", func(ctx context.Context, q querier, c *config) error { return loadPlugins(ctx, q, pc, c) }},
+		{"task lists", loadTaskLists}, {"tasks", loadTasks},
 	}
 	for _, step := range steps {
 		if err := step.fn(ctx, q, c); err != nil {
@@ -811,4 +863,68 @@ func readLimited(r io.Reader, name string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s is too large", ErrInvalidImport, name)
 	}
 	return raw, nil
+}
+
+func loadTaskLists(ctx context.Context, q querier, c *config) error {
+	c.TaskLists = []TaskList{}
+	byID := map[string]*TaskList{}
+	err := scanAll(ctx, q, func(r *sql.Rows) error {
+		var x TaskList
+		var area, person sql.NullString
+		if err := r.Scan(&x.ID, &x.Name, &x.Icon, &area, &person, &x.NotifyDue, &x.NotifyOverdueTime); err != nil {
+			return err
+		}
+		if area.Valid {
+			x.AreaID = &area.String
+		}
+		if person.Valid {
+			x.PersonID = &person.String
+		}
+		x.Access = []TaskAccess{}
+		c.TaskLists = append(c.TaskLists, x)
+		return nil
+	}, `SELECT id, name, icon, area_id, person_id, notify_due, notify_overdue_time FROM task_lists ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	for i := range c.TaskLists {
+		byID[c.TaskLists[i].ID] = &c.TaskLists[i]
+	}
+	return scanAll(ctx, q, func(r *sql.Rows) error {
+		var listID, user, role sql.NullString
+		var level string
+		if err := r.Scan(&listID, &user, &role, &level); err != nil {
+			return err
+		}
+		if l := byID[listID.String]; l != nil {
+			l.Access = append(l.Access, TaskAccess{UserID: user.String, RoleID: role.String, Level: level})
+		}
+		return nil
+	}, `SELECT list_id, user_id, role_id, level FROM task_list_access
+		ORDER BY list_id, COALESCE(user_id, ''), COALESCE(role_id, '')`)
+}
+
+func loadTasks(ctx context.Context, q querier, c *config) error {
+	c.Tasks = []Task{}
+	return scanAll(ctx, q, func(r *sql.Rows) error {
+		var x Task
+		var rule, rotation string
+		if err := r.Scan(&x.ID, &x.ListID, &x.Title, &x.Notes, &x.DueDate, &x.DueTime, &x.AssigneeID, &rule, &rotation); err != nil {
+			return err
+		}
+		if rule != "" {
+			x.Recurrence = &TaskRule{}
+			if err := json.Unmarshal([]byte(rule), x.Recurrence); err != nil {
+				return fmt.Errorf("task %s recurrence: %w", x.ID, err)
+			}
+		}
+		if rotation != "" {
+			if err := json.Unmarshal([]byte(rotation), &x.Rotation); err != nil {
+				return fmt.Errorf("task %s rotation: %w", x.ID, err)
+			}
+		}
+		c.Tasks = append(c.Tasks, x)
+		return nil
+	}, `SELECT id, list_id, title, notes, COALESCE(due_date,''), COALESCE(due_time,''), COALESCE(assignee_id,''),
+		recurrence, rotation FROM tasks WHERE done_at IS NULL ORDER BY id`)
 }
