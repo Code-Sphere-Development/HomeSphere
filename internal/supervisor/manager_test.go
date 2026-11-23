@@ -247,7 +247,7 @@ func TestPortOfCreatedContainerIsNotReused(t *testing.T) {
 	m, f := newTestManager(t)
 	ctx := context.Background()
 	e, _ := m.entry("node-red")
-	if _, err := m.createContainer(ctx, containerName("node-red"), e, 0); err != nil {
+	if _, err := m.createContainer(ctx, containerName("node-red"), app{CatalogEntry: e}, 0); err != nil {
 		t.Fatal(err)
 	}
 	mustInstall(t, m, kuma)

@@ -1,5 +1,8 @@
-// Package market implements the signed package index of the marketplace.
-package market
+// Package marketindex holds the signed package index format of the marketplace:
+// keys, signatures and index validation. It is a leaf package (standard
+// library plus internal/launcher and internal/version) so that the app
+// supervisor can verify indexes without pulling in the core.
+package marketindex
 
 import (
 	"crypto/ed25519"
@@ -119,3 +122,7 @@ func Verify(pk PublicKey, data []byte, sig string) error {
 	}
 	return nil
 }
+
+// OfficialKey is the public key of the official source (spec §4.4), shared by
+// the core and the app supervisor's trust root. Empty while there is none.
+var OfficialKey string

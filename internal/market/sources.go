@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"smarthome/internal/ids"
+	"smarthome/internal/marketindex"
 	"smarthome/internal/store"
 )
 
@@ -21,8 +22,12 @@ import (
 const OfficialID = "official"
 
 // OfficialURL and OfficialKey are the address and public key of the official
-// source (spec §4.4). While either is empty the source is not seeded.
-var OfficialURL, OfficialKey string
+// source (spec §4.4). While either is empty the source is not seeded. The key
+// comes from marketindex.OfficialKey, which the app supervisor trusts too.
+var (
+	OfficialURL string
+	OfficialKey = marketindex.OfficialKey
+)
 
 // Errors returned by Sources.
 var (

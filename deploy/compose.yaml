@@ -72,6 +72,11 @@ services:
       - ALL
     cap_add:
       - CHOWN
+    # Apps from private market sources: the supervisor installs market apps
+    # only from indexes signed with the official key or with a key listed
+    # here (comma-separated public keys); it never takes keys from the core.
+    # environment:
+    #   SMARTHOME_SUPERVISOR_MARKET_KEYS: "smarthome-market-v1:<base64>,smarthome-market-v1:<base64>"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./data/supervisor:/run/smarthome-supervisor

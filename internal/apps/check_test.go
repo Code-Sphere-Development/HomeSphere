@@ -259,3 +259,16 @@ func TestCheckRetriesBusyPorts(t *testing.T) {
 		t.Fatalf("reload without a busy port")
 	}
 }
+
+func TestSupervisorSyncRunsEachRound(t *testing.T) {
+	e := newCheckEnv(t)
+	var rounds atomic.Int32
+	e.ch.SetSupervisorSync(func(context.Context) { rounds.Add(1) })
+	// No installed app and no probe: the sync runs anyway.
+	for i := 0; i < 3; i++ {
+		e.ch.CheckOnce(context.Background())
+	}
+	if n := rounds.Load(); n != 3 {
+		t.Errorf("sync ran %d times", n)
+	}
+}

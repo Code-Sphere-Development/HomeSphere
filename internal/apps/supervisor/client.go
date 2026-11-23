@@ -46,16 +46,19 @@ func (e *Error) Error() string {
 }
 
 const (
-	callTimeout  = 10 * time.Second
-	maxBody      = 1 << 20
-	maxLogsBody  = 5 << 20
-	maxErrorBody = 64 << 10
+	callTimeout = 10 * time.Second
+	// importTimeout: PUT /v1/market carries an index of up to 8 MiB.
+	importTimeout = 60 * time.Second
+	maxBody       = 1 << 20
+	maxLogsBody   = 5 << 20
+	maxErrorBody  = 64 << 10
 )
 
 // Client talks to the supervisor.
 type Client struct {
 	socket string
 	http   *http.Client
+	slow   *http.Client // like http, with importTimeout
 }
 
 // NewClient returns a client for the supervisor socket at socketPath.
@@ -68,12 +71,15 @@ func NewClient(socketPath string) *Client {
 		MaxIdleConns:    2,
 		IdleConnTimeout: 30 * time.Second,
 	}
-	return &Client{socket: socketPath, http: &http.Client{
-		Transport: tr,
-		Timeout:   callTimeout,
-		// A redirect could turn one API route into another.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	newHTTP := func(timeout time.Duration) *http.Client {
+		return &http.Client{
+			Transport: tr,
+			Timeout:   timeout,
+			// A redirect could turn one API route into another.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	}
+	return &Client{socket: socketPath, http: newHTTP(callTimeout), slow: newHTTP(importTimeout)}
 }
 
 // Available reports whether the socket exists and /v1/status answers.
@@ -87,6 +93,10 @@ func (c *Client) Available(ctx context.Context) bool {
 
 // do sends one request and decodes a 2xx answer into out (if not nil).
 func (c *Client) do(ctx context.Context, method, path string, body any, out any, limit int64) error {
+	return c.doWith(ctx, c.http, method, path, body, out, limit)
+}
+
+func (c *Client) doWith(ctx context.Context, hc *http.Client, method, path string, body any, out any, limit int64) error {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -102,7 +112,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any,
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.http.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		var op *net.OpError
 		if errors.As(err, &op) && op.Op == "dial" || errors.Is(err, os.ErrNotExist) {
@@ -164,6 +174,31 @@ func (c *Client) Installed(ctx context.Context) ([]sv.Installed, error) {
 // Install starts the install job of a catalog entry and returns its ID.
 func (c *Client) Install(ctx context.Context, catalogID string) (string, error) {
 	return c.job(ctx, http.MethodPost, "/v1/apps", sv.InstallRequest{CatalogID: catalogID})
+}
+
+// InstallMarket starts the install job of version ("" = newest release) of
+// market app id from the index the supervisor imported for key source.
+func (c *Client) InstallMarket(ctx context.Context, id, source, version string) (string, error) {
+	return c.job(ctx, http.MethodPost, "/v1/apps", sv.InstallRequest{CatalogID: id, Source: source, Version: version})
+}
+
+// UpdateTo starts the update job of an installed app to version (market
+// apps only; "" = the newest release of the app's source).
+func (c *Client) UpdateTo(ctx context.Context, id, version string) (string, error) {
+	return c.job(ctx, http.MethodPost, "/v1/apps/"+url.PathEscape(id)+"/update", sv.UpdateRequest{Version: version})
+}
+
+// Market returns the supervisor's trusted key IDs and imported indexes.
+func (c *Client) Market(ctx context.Context) (sv.MarketResponse, error) {
+	var out sv.MarketResponse
+	err := c.do(ctx, http.MethodGet, "/v1/market", nil, &out, maxBody)
+	return out, err
+}
+
+// ImportMarket hands the signed index of the source with key keyID to the
+// supervisor, which verifies it against its own trust root.
+func (c *Client) ImportMarket(ctx context.Context, keyID string, index []byte, sig string) error {
+	return c.doWith(ctx, c.slow, http.MethodPut, "/v1/market/"+url.PathEscape(keyID), sv.MarketImportRequest{Index: index, Sig: sig}, nil, maxBody)
 }
 
 // Start, Stop, Restart and Update start the job of that name.
