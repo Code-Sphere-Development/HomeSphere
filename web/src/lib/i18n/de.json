@@ -103,7 +103,25 @@
     "ha_already_imported": "Diese Home-Assistant-Automation wurde bereits übernommen.",
     "ha_unavailable": "Home Assistant ist über die Brücke gerade nicht erreichbar.",
     "push_limit": "Zu viele Push-Abonnements. Entferne ein altes Gerät.",
-    "telegram_token_invalid": "Telegram hat das Bot-Token abgelehnt. Eine Verknüpfung ist erst wieder möglich, wenn ein Administrator ein gültiges Token hinterlegt."
+    "telegram_token_invalid": "Telegram hat das Bot-Token abgelehnt. Eine Verknüpfung ist erst wieder möglich, wenn ein Administrator ein gültiges Token hinterlegt.",
+    "busy": "Es läuft schon eine Installation.",
+    "already_installed": "Das Paket ist schon installiert.",
+    "id_taken": "Die ID ist schon belegt (mitgeliefert oder von Hand hochgeladen).",
+    "wrong_source": "Das Paket stammt aus einer anderen Quelle; Updates kommen nur aus dieser.",
+    "incompatible": "Diese Version passt nicht zu dieser Plattform.",
+    "no_previous": "Es gibt keine vorherige Version.",
+    "up_to_date": "Das Paket ist aktuell.",
+    "source_check_failed": "Die Quelle konnte nicht geprüft werden.",
+    "source_error": "Der Abruf der Quelle ist fehlgeschlagen.",
+    "source_in_use": "Aus dieser Quelle sind noch Pakete installiert. Entferne sie zuerst.",
+    "official_source": "Die offizielle Quelle lässt sich nur deaktivieren; ihr Schlüssel ist fest eingebaut.",
+    "market_managed": "Dieses Paket stammt aus dem Marktplatz; entferne es dort.",
+    "artifact_invalid": "Das Paket ist ungültig (Größe, Prüfsumme oder Inhalt).",
+    "source_unreachable": "Die Quelle ist nicht erreichbar.",
+    "shutting_down": "Die Plattform wird gerade beendet.",
+    "slot_missing": "Nicht alle nötigen Plätze sind zugeordnet.",
+    "slot_unknown": "Die Zuordnung passt nicht zur Vorlage.",
+    "invalid_template": "Die Vorlage ist ungültig."
   },
   "state": {
     "unknown": "unbekannt",
@@ -260,7 +278,8 @@
       "backup": "Sichern und wiederherstellen",
       "mqtt": "Eingebauter MQTT-Broker",
       "plugin_page": "Integration {name}",
-      "plugin": "Seite der Integration"
+      "plugin": "Seite der Integration",
+      "market": "Plugins, Widgets, Vorlagen und Apps aus Quellen"
     },
     "areas": {
       "users": "Benutzer",
@@ -282,7 +301,7 @@
       "automation": "Automationen und Helfer",
       "notifications": "Kanäle und Regeln für Mitteilungen",
       "integrations": "Seiten der Plugins",
-      "extensions": "Plugins, Widget-Pakete, Apps",
+      "extensions": "Marktplatz, Plugins, Widget-Pakete, Apps",
       "system": "Einstellungen, Zustand, Sicherung, Protokoll, MQTT, HA-Import",
       "network": "Zigbee, Matter und Funk-Hardware"
     },
@@ -2128,5 +2147,207 @@
     "opens_in_tab": "Diese App öffnet in einem eigenen Tab.",
     "popup_blocked": "Der Browser hat das neue Fenster blockiert. Öffne die App mit dem Knopf.",
     "launch_failed": "Die App konnte nicht gestartet werden."
+  },
+  "market": {
+    "title": "Marktplatz",
+    "reason": "{message} Grund: {reason}",
+    "updates": "{n} Updates",
+    "update_one": "1 Update",
+    "browse": {
+      "search": "Suchen",
+      "search_placeholder": "Name, Beschreibung oder Autor",
+      "type": "Art",
+      "all": "Alle",
+      "sort": "Sortierung",
+      "installed": "Installiert",
+      "sources": "Quellen",
+      "count": "{n} Pakete",
+      "count_one": "1 Paket",
+      "empty": "Keine Pakete gefunden.",
+      "no_sources": "Noch keine aktive Quelle. Füge unter „Quellen“ eine hinzu.",
+      "list": "Pakete"
+    },
+    "types": {
+      "plugin": "Plugins",
+      "widget": "Widgets",
+      "template": "Vorlagen",
+      "app": "Apps"
+    },
+    "type": {
+      "plugin": "Plugin",
+      "widget": "Widget",
+      "template": "Vorlage",
+      "app": "App"
+    },
+    "sorts": {
+      "name": "Name A–Z",
+      "rating": "Bewertung",
+      "updated": "Zuletzt aktualisiert"
+    },
+    "status": {
+      "installed": "Installiert",
+      "update": "Update",
+      "incompatible": "Nicht kompatibel",
+      "failed": "Fehlgeschlagen"
+    },
+    "rating": "{avg} von 5 Sternen, {count} Bewertungen",
+    "rating_none": "Noch keine Bewertung",
+    "rating_by": "Bewertung von {source}",
+    "source": "Quelle: {name}",
+    "reasons": {
+      "min_platform": "Braucht Plattform-Version {version} oder neuer",
+      "no_artifact": "Keine Ausführung für diese Plattform"
+    },
+    "detail": {
+      "about": "Beschreibung",
+      "screenshots": "Bildschirmfotos",
+      "screenshot": "Bildschirmfoto {n}",
+      "versions": "Versionen",
+      "released": "veröffentlicht {date}",
+      "details": "Angaben",
+      "author": "Autor",
+      "license": "Lizenz",
+      "homepage": "Homepage",
+      "source": "Quelle",
+      "key_id": "Schlüssel-ID",
+      "requires": "Abhängigkeiten",
+      "requires_none": "Keine",
+      "dep_installed": "Installiert",
+      "dep_missing": "Fehlt",
+      "dep_unknown": "In keiner Quelle",
+      "installed_version": "Installiert: {version}",
+      "previous_version": "Vorherige Version: {version}",
+      "not_found": "Dieses Paket gibt es in der Quelle nicht (mehr).",
+      "insecure": "Die Quelle wird über HTTP abgerufen. Der Index ist signiert, aber jeder auf dem Weg sieht, was geladen wird.",
+      "install_version": "Diese Version installieren",
+      "current": "Aktuell installiert",
+      "app_hint": "Apps installiert der Supervisor. Aus einer privaten Quelle nur, wenn ihr Schlüssel in compose.yaml steht.",
+      "template_hint": "Eine installierte Vorlage erscheint beim Anlegen eines Dashboards unter Verwaltung › Dashboards."
+    },
+    "actions": {
+      "install": "Installieren",
+      "update": "Aktualisieren",
+      "update_to": "Auf {version} aktualisieren",
+      "rollback": "Zurück auf {version}",
+      "remove": "Entfernen"
+    },
+    "job": {
+      "running": "{step} …",
+      "steps": {
+        "download": "Wird geladen",
+        "verify": "Wird geprüft",
+        "extract": "Wird entpackt",
+        "activate": "Wird aktiviert",
+        "done": "Fertig",
+        "failed": "Fehlgeschlagen"
+      },
+      "failed": "Der Vorgang ist fehlgeschlagen: {error}",
+      "done": "Erledigt.",
+      "plugin_disabled": "Neue Plugins sind zunächst deaktiviert. Aktiviere es unter Verwaltung › Erweiterungen › Plugins."
+    },
+    "confirm": {
+      "title": "„{name}“ installieren?",
+      "preparing": "Das Paket wird geladen und geprüft …",
+      "intro": "Das bringt das Plugin mit:",
+      "pages": "Seiten",
+      "widgets": "Widgets",
+      "actions": "Aktionen",
+      "mqtt": "MQTT-Bereiche",
+      "runtime": "Laufzeit",
+      "needs": "Benötigt",
+      "none": "keine",
+      "network": "Plugins haben Netzwerkzugriff.",
+      "origin": "Herkunft: {source}, Schlüssel {key}",
+      "level": "Stufe: {level}",
+      "install": "Installieren"
+    },
+    "levels": {
+      "view": "Ansehen",
+      "control": "Steuern",
+      "admin": "Administrator"
+    },
+    "remove": {
+      "title": "„{name}“ entfernen?",
+      "question": "Das Paket wird entfernt.",
+      "purge": "Daten auch löschen",
+      "purge_plugin": "Löscht auch Konfiguration und Daten des Plugins. Ohne Häkchen bleiben sie für eine spätere Installation erhalten.",
+      "purge_app": "Löscht auch die Daten der App. Ohne Häkchen bleiben sie erhalten."
+    },
+    "installed": {
+      "title": "Installiert",
+      "empty": "Noch keine Pakete aus dem Marktplatz installiert.",
+      "name": "Name",
+      "type": "Art",
+      "version": "Version",
+      "source": "Quelle",
+      "status": "Status",
+      "one_by_one": "Updates gibt es bewusst nur einzeln: Vor einem Update wird nicht automatisch gesichert.",
+      "crashing": "Startet nicht",
+      "crashing_hint": "Das Plugin startet seit dem Update nicht. Die vorherige Version lässt sich mit einem Klick wiederherstellen.",
+      "states": {
+        "installed": "Installiert",
+        "installing": "Wird installiert",
+        "failed": "Fehlgeschlagen",
+        "removing": "Wird entfernt"
+      }
+    },
+    "sources": {
+      "title": "Quellen",
+      "add": "Quelle hinzufügen",
+      "refresh_all": "Alle abrufen",
+      "name": "Name",
+      "url": "Adresse",
+      "url_hint": "Die Adresse des Verzeichnisses mit index.json und index.json.sig.",
+      "key": "Öffentlicher Schlüssel",
+      "key_hint": "Beginnt mit „smarthome-market-v1:“. Die Quelle wird vor dem Anlegen abgerufen und geprüft.",
+      "key_id": "Schlüssel-ID",
+      "enabled": "Aktiv",
+      "prerelease": "Vorabversionen",
+      "status": "Letzter Abruf",
+      "official": "Offiziell",
+      "http": "HTTP",
+      "ok": "OK",
+      "error": "Fehler",
+      "never": "Noch nie abgerufen",
+      "serial": "Stand {serial}",
+      "refresh": "Jetzt abrufen",
+      "change_key": "Schlüssel ändern",
+      "change_key_title": "Schlüssel von „{name}“ ändern",
+      "change_key_hint": "Der neue Schlüssel gilt ab dem nächsten Abruf; der Index muss mit ihm signiert sein.",
+      "remove": "Entfernen",
+      "confirm_remove": "Die Quelle „{name}“ wird entfernt.",
+      "insecure_hint": "Diese Adresse nutzt HTTP: Der Index ist signiert und wird geprüft, aber jeder auf dem Weg sieht, was abgerufen wird. Nutze HTTPS, wo es geht.",
+      "apps_hint": "Apps aus privaten Quellen installiert der Supervisor nur, wenn der Schlüssel der Quelle in compose.yaml steht (SMARTHOME_SUPERVISOR_MARKET_KEYS).",
+      "conflict": "Eine Quelle mit dieser Adresse gibt es schon.",
+      "empty": "Noch keine Quelle eingerichtet."
+    },
+    "origin": {
+      "column": "Herkunft",
+      "market": "Marktplatz ({source})",
+      "bundled": "Mitgeliefert",
+      "manual": "Von Hand installiert",
+      "upload": "Hochgeladen",
+      "manage": "Im Marktplatz verwalten"
+    },
+    "template": {
+      "step_title": "Plätze zuordnen",
+      "step_intro": "Die Vorlage „{name}“ braucht Geräte, Fähigkeiten oder Räume aus deinem Zuhause.",
+      "optional": "optional",
+      "choose": "Bitte wählen",
+      "leave_empty": "– leer lassen –",
+      "none_options": "Nichts Passendes vorhanden",
+      "missing": "Noch zuzuordnen: {slots}",
+      "next": "Weiter",
+      "back": "Zurück",
+      "builtin": "Mitgeliefert",
+      "market": "Aus dem Marktplatz",
+      "export": "Als Vorlage exportieren",
+      "export_hint": "Lädt das gespeicherte Desktop-Layout als Vorlagendatei herunter; Geräte, Fähigkeiten und Räume werden zu Plätzen.",
+      "kinds": {
+        "capability": "Fähigkeit",
+        "device": "Gerät",
+        "area": "Raum"
+      }
+    }
   }
 }

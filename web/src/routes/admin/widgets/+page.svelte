@@ -6,6 +6,7 @@
   import { formatBytes, label } from '$lib/admin/format';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
+  import { listSourcesOrNone, originLabel, type MarketSource } from '$lib/market';
   import { errorMessage } from '$lib/errors';
   import { formatDate, locale, t } from '$lib/i18n';
   import { localized, type LocalizedText } from '$lib/plugins';
@@ -26,11 +27,15 @@
     bytes: number;
     installed_by: string;
     installed_at: string;
+    /** "market" (installed from a source) or "upload". */
+    origin: string;
+    market_source: string;
   }
 
   const MAX_UPLOAD = 2 << 20;
 
   let packages = $state<WidgetPackage[]>([]);
+  let sources = $state<MarketSource[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
   let file = $state<File | null>(null);
@@ -43,7 +48,12 @@
 
   async function load() {
     try {
-      packages = (await request<{ widgets: WidgetPackage[] }>('GET', '/admin/widgets')).widgets;
+      const [list, srcs] = await Promise.all([
+        request<{ widgets: WidgetPackage[] }>('GET', '/admin/widgets'),
+        listSourcesOrNone().catch(() => [] as MarketSource[]) // only for the source names
+      ]);
+      packages = list.widgets;
+      sources = srcs;
       loadError = '';
     } catch (e) {
       loadError = errorMessage(e);
@@ -57,6 +67,7 @@
     { key: 'name', label: t('admin.widgets.name'), sortable: true, value: pname },
     { key: 'type', label: t('admin.widgets.type'), sortable: true, value: (p: WidgetPackage) => p.type },
     { key: 'version', label: t('admin.widgets.version'), value: (p: WidgetPackage) => p.version },
+    { key: 'origin', label: t('market.origin.column'), sortable: true, value: (p: WidgetPackage) => originLabel(p.origin, p.market_source, sources) },
     { key: 'binding', label: t('admin.widgets.binding'), sortable: true, value: (p: WidgetPackage) => label('admin.widgets.bindings', p.binding) },
     { key: 'size', label: t('admin.widgets.size'), value: (p: WidgetPackage) => formatBytes(p.bytes) },
     { key: 'by', label: t('admin.widgets.installed_by'), sortable: true, value: (p: WidgetPackage) => p.installed_by },
@@ -152,13 +163,17 @@
       empty={t('admin.widgets.empty')}
     >
       {#snippet actions(p)}
-        <button
-          type="button"
-          class="danger"
-          disabled={act.busy}
-          onclick={() => confirm.ask(t('admin.widgets.confirm_remove', { name: pname(p) }), () => remove(p), t('admin.widgets.remove'))}
-          >{t('admin.widgets.remove')}</button
-        >
+        {#if p.origin === 'market'}
+          <a href="/admin/market/installed">{t('market.origin.manage')}</a>
+        {:else}
+          <button
+            type="button"
+            class="danger"
+            disabled={act.busy}
+            onclick={() => confirm.ask(t('admin.widgets.confirm_remove', { name: pname(p) }), () => remove(p), t('admin.widgets.remove'))}
+            >{t('admin.widgets.remove')}</button
+          >
+        {/if}
       {/snippet}
     </DataTable>
   {:else}

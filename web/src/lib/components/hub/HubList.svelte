@@ -3,7 +3,7 @@
   import type { HubNode } from '$lib/admin-nav';
   import Icon from '../Icon.svelte';
 
-  /** The entries of a hub list in their fixed order: symbol, name, one line of description, a chevron; each opens its page or list. */
+  /** The entries of a hub list in their fixed order: symbol, name, one line of description, a counter in words (if any), a chevron; each opens its page or list. */
   let { items, label }: { items: HubNode[]; label: string } = $props();
 </script>
 
@@ -16,6 +16,7 @@
           <span class="name">{it.label}</span>
           {#if it.description}<span class="desc">{it.description}</span>{/if}
         </span>
+        {#if it.badge}<span class="badge">{it.badge}</span>{/if}
         <Icon path={mdiChevronRight} size="1.2rem" />
       </a>
     </li>
@@ -74,6 +75,21 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* A counter ("3 Updates"): words, not just a coloured dot. */
+  .badge {
+    flex: none;
+    margin-inline-start: auto;
+    padding: 2px var(--space-2);
+    border-radius: 999px;
+    background: var(--color-accent);
+    color: var(--color-accent-text);
+    font-size: var(--font-size-xs);
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .badge + :global(svg) {
+    margin-inline-start: 0;
   }
   .desc {
     font-size: var(--font-size-s);

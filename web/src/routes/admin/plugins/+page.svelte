@@ -10,12 +10,15 @@
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
+  import { listSourcesOrNone, originLabel, type MarketSource } from '$lib/market';
 
   interface AdminPlugin {
     id: string;
     name: LocalizedText;
     version: string;
     builtin: boolean;
+    origin: string;
+    market_source: string;
     enabled: boolean;
     status: string;
     last_error: string;
@@ -25,6 +28,7 @@
   }
 
   let plugins = $state<AdminPlugin[]>([]);
+  let sources = $state<MarketSource[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
   const act = new Act();
@@ -32,7 +36,12 @@
 
   async function load() {
     try {
-      plugins = (await request<{ plugins: AdminPlugin[] }>('GET', '/admin/plugins')).plugins;
+      const [list, srcs] = await Promise.all([
+        request<{ plugins: AdminPlugin[] }>('GET', '/admin/plugins'),
+        listSourcesOrNone().catch(() => [] as MarketSource[]) // only for the source names
+      ]);
+      plugins = list.plugins;
+      sources = srcs;
       loadError = '';
     } catch (e) {
       loadError = errorMessage(e);
@@ -45,6 +54,7 @@
   const columns = [
     { key: 'name', label: t('admin.plugins.name'), sortable: true, value: pname },
     { key: 'version', label: t('admin.plugins.version'), sortable: true },
+    { key: 'origin', label: t('market.origin.column'), sortable: true, value: (p: AdminPlugin) => originLabel(p.origin, p.market_source, sources) },
     { key: 'enabled', label: t('admin.plugins.enabled'), sortable: true, value: (p: AdminPlugin) => (p.enabled ? t('admin.yes') : t('admin.no')) },
     { key: 'status', label: t('admin.plugins.status'), sortable: true, value: (p: AdminPlugin) => label('admin.plugins.statuses', p.status) },
     { key: 'restarts', label: t('admin.plugins.restarts'), sortable: true, value: (p: AdminPlugin) => p.restarts_24h },

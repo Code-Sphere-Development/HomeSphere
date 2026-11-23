@@ -35,6 +35,8 @@ export interface NavEntry {
   icon: string;
   /** Apps only: the health dot. */
   status?: AppStatus;
+  /** Verwaltung only: available marketplace updates (0 or absent: none). */
+  updates?: number;
 }
 
 /**
@@ -52,7 +54,8 @@ export interface NavModel {
   tail: NavEntry[];
 }
 
-export function buildNav(nav: Navigation | null, isAdmin: boolean, apps: AppItem[] = []): NavModel {
+/** updates: available marketplace updates, counted on Verwaltung. */
+export function buildNav(nav: Navigation | null, isAdmin: boolean, apps: AppItem[] = [], updates = 0): NavModel {
   const main: NavEntry[] = (nav?.items ?? [])
     .filter((it) => it.visible)
     .map((it) => ({
@@ -61,7 +64,7 @@ export function buildNav(nav: Navigation | null, isAdmin: boolean, apps: AppItem
       icon: iconPath(it.nav_icon || it.icon, null) // nav icon, else the dashboard icon
     }));
   const tail: NavEntry[] = [];
-  if (isAdmin) tail.push({ href: '/admin', label: t('nav.admin'), icon: appIcons.admin });
+  if (isAdmin) tail.push({ href: '/admin', label: t('nav.admin'), icon: appIcons.admin, ...(updates > 0 ? { updates } : {}) });
   tail.push({ href: '/settings', label: t('nav.settings'), icon: appIcons.settings });
   const appEntries: NavEntry[] = apps.map((a) => ({
     href: `/apps/${encodeURIComponent(a.slug)}`,
