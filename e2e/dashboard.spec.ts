@@ -1,6 +1,6 @@
 /**
  * Oberfläche (Teilprojekt 3, Design §12): dashboard editor with layouts per
- * form factor, converting a standard dashboard, guest view, camera live
+ * form factor, converting a standard dashboard (Verwaltung), guest view, camera live
  * image, colour scheme, kiosk mode and widget packages. Runs after
  * acceptance.spec.ts (installation, simulator devices, the role "Gast" with
  * the user "gast") and independently of the Zigbee cases.
@@ -195,19 +195,25 @@ test('Handy hat ein eigenes Layout, das Tablet erbt vom Desktop', async () => {
   await page.setViewportSize({ width: 1280, height: 720 });
 });
 
-test('Standard-Dashboard „Beleuchtung“ umwandeln und bearbeiten', async () => {
+test('Standard-Dashboard „Beleuchtung“ unter Verwaltung umwandeln und bearbeiten', async () => {
   const list = (await ok(admin.request, 'GET', '/admin/dashboards')).dashboards as Json[];
   const lighting = list.find((x) => x.template === 'lighting');
   expect(lighting).toBeTruthy();
 
+  // A standard dashboard has no edit button on the dashboard itself.
+  await page.goto(`/d/${lighting.slug}`);
+  await expect(page.getByRole('heading', { name: lighting.title })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Bearbeiten' })).toHaveCount(0);
+
+  // Converting happens under Verwaltung › Dashboards.
+  await page.goto('/admin/dashboards');
+  await page.getByRole('row', { name: new RegExp(lighting.title) }).getByRole('button', { name: 'In eigenes Dashboard umwandeln' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'In eigenes Dashboard umwandeln' }).click();
+  await expect(page.getByRole('row', { name: new RegExp(lighting.title) }).getByRole('button', { name: 'In eigenes Dashboard umwandeln' })).toHaveCount(0);
+
+  // Now it is editable on the dashboard: remove one tile and save.
   await page.goto(`/d/${lighting.slug}`);
   await page.getByRole('button', { name: 'Bearbeiten' }).click();
-  await expect(page.getByText('Dies ist ein Standard-Dashboard')).toBeVisible();
-  await page.getByRole('main').getByRole('button', { name: 'Umwandeln' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Umwandeln' }).click();
-
-  // Now it is editable: remove one tile and save.
-  await expect(page.getByText('Dies ist ein Standard-Dashboard')).toHaveCount(0);
   await expect(page.locator('[data-edit-tile]').first()).toBeVisible();
   const count = await page.locator('[data-edit-tile]').count();
   expect(count).toBeGreaterThan(1);

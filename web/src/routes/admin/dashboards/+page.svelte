@@ -7,7 +7,7 @@
   import { listRoles, listUsers, type AdminUser, type Role } from '$lib/admin/types';
   import { locale, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
-  import type { Dashboard } from '$lib/dashboards';
+  import { convertDashboard, type Dashboard } from '$lib/dashboards';
   import { loadDevices, type Area, type Device } from '$lib/devices';
   import { listAreasWithFloors } from '$lib/admin/types';
   import { missingSlots, slotAssignment, templateExportHref, type DashboardTemplate } from '$lib/market';
@@ -57,7 +57,15 @@
     { key: 'position', label: t('admin.dashboards.position'), sortable: true },
     { key: 'title', label: t('admin.dashboards.name'), sortable: true },
     { key: 'slug', label: t('admin.dashboards.slug'), sortable: true },
-    { key: 'template', label: t('admin.dashboards.template'), sortable: true, value: (d: Row) => d.template ?? '' },
+    {
+      key: 'template',
+      label: t('admin.dashboards.template'),
+      sortable: true,
+      value: (d: Row) => {
+        const tpl = d.template ? templates.find((x) => x.id === d.template) : undefined;
+        return tpl ? tplTitle(tpl) : (d.template ?? '');
+      }
+    },
     { key: 'sidebar', label: t('admin.dashboards.sidebar'), value: (d: Row) => (d.show_in_sidebar ? t('admin.yes') : t('admin.no')) },
     { key: 'access', label: t('admin.dashboards.access'), value: accessText }
   ];
@@ -142,6 +150,11 @@
       await load();
     }
   }
+  // A standard dashboard becomes an own one here (only here): afterwards
+  // its edit button appears on the dashboard.
+  async function convert(d: Row) {
+    if (await act.run(() => convertDashboard(d.id))) await load();
+  }
   async function remove(d: Row) {
     if (await act.run(() => request('DELETE', `/admin/dashboards/${encodeURIComponent(d.id)}`))) await load();
   }
@@ -180,7 +193,19 @@
   <DataTable {columns} {rows} rowKey={(d) => d.id} defaultSort={{ key: 'position', dir: 'asc' }} caption={t('admin.dashboards.title')}>
     {#snippet actions(d)}
       <button type="button" class="secondary" onclick={() => openEdit(d)}>{t('admin.edit')}</button>
-      {#if !d.template}<a class="export" href={templateExportHref(d.id)} download title={t('market.template.export_hint')}>{t('market.template.export')}</a>{/if}
+      {#if d.template}
+        <button
+          type="button"
+          class="secondary"
+          aria-label={t('admin.dashboards.convert')}
+          title={t('admin.dashboards.convert')}
+          onclick={() => confirm.ask(t('admin.dashboards.convert_confirm', { name: d.title }), () => convert(d), t('admin.dashboards.convert'))}
+        >
+          {t('admin.dashboards.convert_short')}
+        </button>
+      {:else}
+        <a class="export" href={templateExportHref(d.id)} download title={t('market.template.export_hint')}>{t('market.template.export')}</a>
+      {/if}
       <button type="button" class="secondary" onclick={() => ((act.error = ''), (accessForm = { id: d.id, title: d.title, entries: d.access.map((e) => ({ ...e })) }))}>{t('admin.dashboards.edit_access')}</button>
       <button type="button" class="danger" onclick={() => confirm.ask(t('admin.dashboards.confirm_delete', { name: d.title }), () => remove(d), t('admin.delete'))}>{t('admin.delete')}</button>
     {/snippet}

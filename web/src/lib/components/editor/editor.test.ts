@@ -339,9 +339,8 @@ test('palette lists capabilities, groups, areas and widget types sorted by name 
 
 function renderEditor(devices: Device[], over: Partial<Dashboard> = {}) {
   const onclose = vi.fn();
-  const onconverted = vi.fn();
-  const r = render(EditMode, { dashboard: { ...dashboard, ...over }, devices, formFactor: 'phone', onclose, onconverted });
-  return { ...r, onclose, onconverted };
+  const r = render(EditMode, { dashboard: { ...dashboard, ...over }, devices, formFactor: 'phone', onclose });
+  return { ...r, onclose };
 }
 
 async function tileOf(container: HTMLElement, id: string): Promise<HTMLElement> {
@@ -475,13 +474,10 @@ test('edit mode: adding a light from the palette uses the suggested light widget
   expect(tile.getAttribute('aria-label')).toContain('Licht: Wohnzimmerlampe: Decke');
 });
 
-test('edit mode: a standard dashboard offers only converting', async () => {
+test('edit mode: a standard dashboard is not editable and points to the Verwaltung', async () => {
   serveDashboard({});
-  routes['POST /admin/dashboards/dash1/convert'] = () => json({ ...dashboard, template: null });
-  const { onconverted } = renderEditor([], { template: 'lighting' });
-  await fireEvent.click(screen.getByRole('button', { name: 'Umwandeln' }));
-  await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Umwandeln' }));
-  await waitFor(() => expect(onconverted).toHaveBeenCalledWith(expect.objectContaining({ template: null })));
+  renderEditor([], { template: 'lighting' });
+  expect((await screen.findByRole('link', { name: 'Dashboards' })).getAttribute('href')).toBe('/admin/dashboards');
   expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull();
 });
 

@@ -4,7 +4,7 @@
   import { beforeNavigate, goto } from '$app/navigation';
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { listAreas } from '$lib/admin/types';
-  import { convertDashboard, type Dashboard } from '$lib/dashboards';
+  import type { Dashboard } from '$lib/dashboards';
   import type { Area, Device } from '$lib/devices';
   import { errorMessage } from '$lib/errors';
   import type { FormFactor } from '$lib/formfactor';
@@ -56,8 +56,7 @@
     dashboard,
     devices,
     formFactor,
-    onclose,
-    onconverted
+    onclose
   }: {
     dashboard: Dashboard;
     devices: Device[];
@@ -65,7 +64,6 @@
     formFactor: FormFactor;
     /** Edit mode ends; `saved`: something was stored (the view reloads). */
     onclose: (saved: boolean) => void;
-    onconverted: (d: Dashboard) => void;
   } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -412,16 +410,7 @@
     else done();
   }
 
-  function convert() {
-    confirmer.ask(t('editor.convert_confirm'), async () => {
-      error = '';
-      try {
-        onconverted(await convertDashboard(dashboard.id));
-      } catch (e) {
-        error = errorMessage(e);
-      }
-    }, t('editor.convert'));
-  }
+
 
   // Undo/redo shortcuts, not while typing into a field or a dialog is open.
   function onWindowKey(e: KeyboardEvent) {
@@ -494,9 +483,9 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 {#if template}
+  <!-- Not reached from the dashboard (no edit button on standard dashboards); a fallback. -->
   <div class="card notice-box">
-    <p>{t('editor.template')}</p>
-    <div class="actions"><button type="button" onclick={convert}>{t('editor.convert')}</button></div>
+    <p>{t('editor.template')} <a href="/admin/dashboards">{t('admin.dashboards.title')}</a></p>
   </div>
 {:else if !layout}
   {#if drafts.loadError}
