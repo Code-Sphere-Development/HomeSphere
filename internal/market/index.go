@@ -18,6 +18,7 @@ const (
 	IndexFormat       = 1
 	MaxIndexSize      = 8 << 20
 	MaxVersions       = 20
+	MaxPackages       = 1000
 	MaxScreenshots    = 6
 	MaxMediaSize      = 1 << 20
 	maxPluginArtifact = 100 << 20
@@ -137,6 +138,9 @@ func (idx Index) validate() error {
 	if idx.Generated.IsZero() {
 		return errors.New("generated fehlt oder ist kein RFC-3339-Zeitpunkt")
 	}
+	if len(idx.Packages) > MaxPackages {
+		return fmt.Errorf("%d Pakete, höchstens %d", len(idx.Packages), MaxPackages)
+	}
 	seen := map[Ref]bool{}
 	for i, p := range idx.Packages {
 		ref := Ref{p.Type, p.ID}
@@ -224,7 +228,7 @@ func (p Package) validate() error {
 // validHTTPURL reports whether s is an absolute http(s) URL with a host.
 func validHTTPURL(s string) bool {
 	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil
 }
 
 func (m Media) validate() error {

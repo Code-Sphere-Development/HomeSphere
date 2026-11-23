@@ -36,12 +36,17 @@ func mediaOf(idx Index) []Media {
 
 // prefetchMedia downloads the images of idx into mediaDir/<sha256>. A
 // failing image is logged and skipped.
-func (s *Sources) prefetchMedia(ctx context.Context, idx Index) {
+func (s *Sources) prefetchMedia(ctx context.Context, src Source, idx Index) {
 	if s.mediaDir == "" {
 		return
 	}
 	if err := os.MkdirAll(s.mediaDir, 0o755); err != nil {
 		slog.Warn("market: media dir", "err", err)
+		return
+	}
+	client, err := s.ContentClient(src)
+	if err != nil {
+		slog.Warn("market: images skipped", "source", src.ID, "err", err)
 		return
 	}
 	for _, m := range mediaOf(idx) {
@@ -52,16 +57,16 @@ func (s *Sources) prefetchMedia(ctx context.Context, idx Index) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := s.fetchMedia(ctx, m, path); err != nil {
-			slog.Warn("market: image skipped", "url", m.URL, "err", err)
+		if err := s.fetchMedia(ctx, client, m, path); err != nil {
+			slog.Warn("market: image skipped", "url", redactURL(m.URL), "err", err)
 		}
 	}
 }
 
 // fetchMedia downloads one image, checks size, hash and sniffed type, and
 // stores it atomically.
-func (s *Sources) fetchMedia(ctx context.Context, m Media, path string) error {
-	data, err := s.get(ctx, m.URL, MaxMediaSize)
+func (s *Sources) fetchMedia(ctx context.Context, client *http.Client, m Media, path string) error {
+	data, err := s.getWith(ctx, client, m.URL, MaxMediaSize)
 	if err != nil {
 		return err
 	}

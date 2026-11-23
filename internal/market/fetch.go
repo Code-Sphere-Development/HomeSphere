@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	neturl "net/url"
 	"time"
 
 	"smarthome/internal/store"
@@ -22,26 +23,35 @@ const (
 
 // get downloads url with a 30 s limit and at most limit bytes.
 func (s *Sources) get(ctx context.Context, url string, limit int64) ([]byte, error) {
+	return s.getWith(ctx, s.httpc, url, limit)
+}
+
+// getWith is get with an explicit client. Errors name the redacted URL.
+func (s *Sources) getWith(ctx context.Context, client *http.Client, rawURL string, limit int64) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := s.httpc.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		var ue *neturl.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return nil, fmt.Errorf("%s: %w", redactURL(rawURL), err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: HTTP %d", url, resp.StatusCode)
+		return nil, fmt.Errorf("%s: HTTP %d", redactURL(rawURL), resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s: Antwort größer als %d Byte", url, limit)
+		return nil, fmt.Errorf("%s: Antwort größer als %d Byte", redactURL(rawURL), limit)
 	}
 	return data, nil
 }
@@ -87,7 +97,7 @@ func (s *Sources) refreshLocked(ctx context.Context, id string) (Source, Index, 
 	idx, data, sig, err := s.refresh(ctx, src)
 	if err != nil {
 		_, uerr := s.db.ExecContext(ctx, `UPDATE market_sources SET checked_at = ?, last_error = ? WHERE id = ?`,
-			store.FormatTime(s.now()), err.Error(), id)
+			store.FormatTime(s.now()), truncateUTF8(err.Error(), maxStoredError), id)
 		return Source{}, Index{}, nil, "", errors.Join(err, uerr)
 	}
 	now := store.FormatTime(s.now())
@@ -132,12 +142,13 @@ func (s *Sources) afterIndex(src Source, idx Index, data []byte, sig string) {
 	if s.OnIndex != nil {
 		s.OnIndex(src, data, sig)
 	}
-	s.startPrefetch(src.ID, idx)
+	s.startPrefetch(src, idx)
 }
 
 // startPrefetch downloads the images of idx in the background, within
 // prefetchTimeout. A prefetch already running for the source is not doubled.
-func (s *Sources) startPrefetch(sourceID string, idx Index) {
+func (s *Sources) startPrefetch(src Source, idx Index) {
+	sourceID := src.ID
 	if s.mediaDir == "" || s.root.Err() != nil {
 		return
 	}
@@ -158,7 +169,10 @@ func (s *Sources) startPrefetch(sourceID string, idx Index) {
 		}()
 		ctx, cancel := context.WithTimeout(s.root, prefetchTimeout)
 		defer cancel()
-		s.prefetchMedia(ctx, idx)
+		s.prefetchMedia(ctx, src, idx)
+		if s.root.Err() == nil {
+			s.cleanupMedia(s.root)
+		}
 	}()
 }
 
