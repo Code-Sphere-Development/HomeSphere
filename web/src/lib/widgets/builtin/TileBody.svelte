@@ -6,8 +6,8 @@
 
   /**
    * The face shared by the capability tiles: symbol, name, state text, and
-   * the state markers that never rely on colour alone — active: filled tile
-   * + inverted symbol + state word (+ aria-pressed for toggles); pending:
+   * the state markers that never rely on colour alone — active: tinted tile
+   * + filled symbol + state word (+ aria-pressed for toggles); pending:
    * spinning symbol + label; unavailable: warning symbol + "Nicht verfügbar"
    * + reason + dashed border. Tap: `onprimary`, or the details when there is
    * no simple action (or it is unavailable / read-only). "…" always opens
@@ -71,18 +71,20 @@
     aria-haspopup={acts ? undefined : 'dialog'}
     onclick={tap}
   >
-    <span class="head">
-      <span class="sym"><Icon path={icon} size="1.25rem" /></span>
-      <span class="name">{name}</span>
-      {#if readOnly}<span class="flag"><Icon path={appIcons.readOnly} size="0.95rem" label={host.t('tile.read_only')} /></span>{/if}
-    </span>
-    <span class="state" data-testid="tile-state" title={stateText}>
-      {#if unavailable}
-        <Icon path={appIcons.unavailable} size="1.05em" />
-      {:else if pending}
-        <span class="spin"><Icon path={appIcons.pending} size="1.05em" label={host.t('tile.pending')} /></span>
-      {/if}
-      <span class="text">{stateText}</span>
+    <span class="sym"><Icon path={icon} size="1.25rem" /></span>
+    <span class="body">
+      <span class="head">
+        <span class="name">{name}</span>
+        {#if readOnly}<span class="flag"><Icon path={appIcons.readOnly} size="0.95rem" label={host.t('tile.read_only')} /></span>{/if}
+      </span>
+      <span class="state" data-testid="tile-state" title={stateText}>
+        {#if unavailable}
+          <Icon path={appIcons.unavailable} size="1.05em" />
+        {:else if pending}
+          <span class="spin"><Icon path={appIcons.pending} size="1.05em" label={host.t('tile.pending')} /></span>
+        {/if}
+        <span class="text">{stateText}</span>
+      </span>
     </span>
   </button>
   <button
@@ -98,6 +100,11 @@
 </div>
 
 <style>
+  /*
+   * One row high: symbol left, name above the state. Taller (≥ 8rem): the
+   * symbol on top, name and state at the bottom. The tile is its own
+   * container, so the layout follows the space the grid gives it.
+   */
   .tile {
     position: relative;
     height: 100%;
@@ -106,23 +113,31 @@
     border-radius: inherit;
     background: var(--color-surface-raised);
     color: var(--color-text);
-    transition: background-color 0.15s;
+    container-type: size;
+    transition:
+      background-color 0.15s,
+      box-shadow 0.15s;
   }
   .face {
     all: unset;
     box-sizing: border-box;
     flex: 1 1 auto;
     min-height: 2.75rem;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: var(--space-1);
-    padding: var(--space-3);
-    /* room for the frame's "…" button */
-    padding-right: calc(var(--space-3) + 2rem);
-    cursor: pointer;
     min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    cursor: pointer;
     -webkit-tap-highlight-color: transparent;
+  }
+  @container (min-height: 8rem) {
+    .face {
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: space-between;
+      padding: var(--space-4);
+    }
   }
   .more {
     position: absolute;
@@ -136,11 +151,12 @@
     border-radius: 0 var(--radius-l) 0 var(--radius-m);
     background: none;
     color: inherit;
-    opacity: 0.7;
+    opacity: 0.55;
   }
   .more:hover,
   .more:focus-visible {
     opacity: 1;
+    filter: none;
   }
   .more:focus-visible {
     outline-offset: -3px;
@@ -150,28 +166,42 @@
     outline-offset: -3px;
     border-radius: var(--radius-l);
   }
-  .face:active {
-    background: color-mix(in srgb, currentColor 6%, transparent);
+  .face:hover {
+    background: color-mix(in srgb, currentColor 3%, transparent);
   }
-  .head {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
+  .face:active {
+    background: color-mix(in srgb, currentColor 7%, transparent);
   }
   .sym {
     flex: none;
     display: inline-grid;
     place-items: center;
-    width: 2rem;
-    height: 2rem;
+    width: 2.25rem;
+    height: 2.25rem;
     border-radius: 50%;
     background: color-mix(in srgb, var(--color-text) 7%, transparent);
     color: var(--color-text-muted);
+    transition:
+      background-color 0.15s,
+      color 0.15s;
+  }
+  .body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  /* the name keeps clear of the "…" button; the state below may use the full width */
+  .head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+    padding-right: 1.5rem;
   }
   .name {
     min-width: 0;
-    font-size: var(--font-size-s);
+    font-size: 0.875rem;
     font-weight: 600;
     line-height: 1.25;
     overflow: hidden;
@@ -189,16 +219,26 @@
     gap: var(--space-1);
     min-width: 0;
     font-size: var(--font-size-m);
-    font-weight: 600;
+    font-weight: 500;
+    line-height: 1.25;
+    color: var(--color-text-muted);
     font-variant-numeric: tabular-nums;
   }
   [data-scale='l'] .state {
     font-size: var(--font-size-l);
+    font-weight: 600;
+    color: var(--color-text);
   }
   [data-scale='xl'] .state {
-    font-size: var(--font-size-xl);
-    font-weight: 650;
+    font-size: var(--font-size-value);
+    font-weight: 600;
     letter-spacing: -0.01em;
+    color: var(--color-text);
+  }
+  @container (min-height: 8rem) {
+    [data-scale='xl'] .state {
+      font-size: var(--font-size-xl);
+    }
   }
   .text {
     overflow: hidden;
@@ -219,17 +259,18 @@
       animation: none;
     }
   }
-  /* Active: filled like a lit lamp, symbol inverted, the word says it too. */
+  /* Active: a warm tint like a lit lamp, the symbol filled, the word says it too. */
   .active {
+    background: var(--color-on-soft);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on) 55%, transparent);
+  }
+  .active .sym {
     background: var(--color-on);
     color: var(--color-on-text);
   }
-  .active .sym {
-    background: var(--color-on-text);
-    color: var(--color-on);
-  }
-  .active .flag {
-    color: inherit;
+  .active .state {
+    color: var(--color-text);
+    font-weight: 600;
   }
   .unavailable {
     background: var(--color-surface);
