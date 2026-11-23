@@ -60,3 +60,18 @@ test('security.require_admin_2fa is a boolean checkbox setting, sent as true/fal
   const same = changedSettings(SETTINGS, { 'security.require_admin_2fa': true }, { 'security.require_admin_2fa': 'true' });
   expect(same.body).toEqual({});
 });
+
+test('the task settings: days as whole numbers, the reminder time as HH:MM', () => {
+  const tasks = SETTINGS.filter((d) => d.group === 'tasks').map((d) => [d.key, d.kind]);
+  expect(tasks).toEqual([
+    ['tasks.done_visible_days', 'int'],
+    ['tasks.history_days', 'int'],
+    ['tasks.default_reminder_time', 'time']
+  ]);
+  const original = { 'tasks.done_visible_days': 7, 'tasks.history_days': 365, 'tasks.default_reminder_time': '08:00' };
+  const ok = changedSettings(SETTINGS, original, { 'tasks.done_visible_days': '0', 'tasks.history_days': '365', 'tasks.default_reminder_time': ' 07:30 ' });
+  expect(ok).toEqual({ body: { 'tasks.done_visible_days': 0, 'tasks.default_reminder_time': '07:30' }, errors: {} });
+  const bad = changedSettings(SETTINGS, original, { 'tasks.default_reminder_time': '7:30' });
+  expect(bad.errors['tasks.default_reminder_time']).toContain('HH:MM');
+  expect(settingError(new ApiError('invalid_input', 400, 'invalid value: must be a time of day HH:MM'))).not.toContain('leer');
+});

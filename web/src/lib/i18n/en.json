@@ -285,7 +285,8 @@
       "mqtt": "Built-in MQTT broker",
       "plugin_page": "Integration {name}",
       "plugin": "Page of the integration",
-      "market": "Plugins, widgets, templates and apps from sources"
+      "market": "Plugins, widgets, templates and apps from sources",
+      "tasks": "Lists, reminders and rights"
     },
     "areas": {
       "users": "Users",
@@ -297,7 +298,8 @@
       "integrations": "Integrations",
       "extensions": "Extensions",
       "system": "System",
-      "network": "Network"
+      "network": "Network",
+      "tasks": "Tasks"
     },
     "areas_desc": {
       "users": "Users, roles, grants, invitations, API tokens",
@@ -309,7 +311,8 @@
       "integrations": "Pages of the plugins",
       "extensions": "Marketplace, plugins, widget packages, apps",
       "system": "Settings, health, backup, log, MQTT, HA import",
-      "network": "Zigbee, Matter and radio hardware"
+      "network": "Zigbee, Matter and radio hardware",
+      "tasks": "Lists, reminders and rights"
     },
     "not_found_title": "Page not found",
     "no_integrations": "No integration with pages of its own is active. Enable plugins under Extensions › Plugins."
@@ -1215,7 +1218,8 @@
         "plugins": "Plugins",
         "backup": "Backup plan",
         "location": "Location and time",
-        "apps": "Apps"
+        "apps": "Apps",
+        "tasks": "Tasks"
       },
       "keys": {
         "trusted_proxies": "Trusted proxies",
@@ -1250,11 +1254,21 @@
         },
         "apps": {
           "platform_url": "Public address of the platform"
+        },
+        "tasks": {
+          "done_visible_days": "Completed one-off tasks visible (days)",
+          "history_days": "Keep completion history (days)",
+          "default_reminder_time": "Reminder time for tasks without a time"
         }
       },
       "key_hints": {
         "security": {
           "require_admin_2fa": "Recommended as soon as the platform is reachable from outside."
+        },
+        "tasks": {
+          "done_visible_days": "How long “Show completed” shows a ticked one-off task. 0 = not at all.",
+          "history_days": "The platform deletes older history entries daily.",
+          "default_reminder_time": "On the due day, in the platform’s time zone."
         }
       },
       "hints": {
@@ -1266,7 +1280,8 @@
         "json": "JSON object",
         "number": "Decimal number, e.g. 52.52",
         "timezone": "IANA time zone or empty",
-        "url": "Only needed for apps with their own hostname, e.g. https://home.example.org"
+        "url": "Only needed for apps with their own hostname, e.g. https://home.example.org",
+        "time": "Time of day HH:MM"
       },
       "err_duration": "Invalid duration. Examples: 90s, 15m, 72h, 1h30m.",
       "err_int": "Please enter a whole number.",
@@ -1280,7 +1295,8 @@
       "err_dir": "The directory is not writable.",
       "err_locale": "German or English only.",
       "err_unknown": "Unknown setting {key}.",
-      "err_invalid": "Invalid value: {detail}"
+      "err_invalid": "Invalid value: {detail}",
+      "err_time": "A time of day HH:MM, e.g. 08:00."
     },
     "hardware": {
       "title": "Hardware",
@@ -1467,6 +1483,55 @@
       "empty": "No integration offers adding devices.",
       "no_match": "No integration matches “{q}”.",
       "market": "Get an integration from the marketplace"
+    },
+    "tasks": {
+      "title": "Tasks",
+      "intro": "Lists for tasks and the cleaning plan: room, reminders and who may use them. The tasks themselves are kept on the Tasks dashboard.",
+      "create": "Create list",
+      "name": "Name",
+      "owner": "Room or person",
+      "open": "Open tasks",
+      "count_overdue": "{open}, {overdue} of them overdue",
+      "access": "Rights",
+      "none": "No lists yet.",
+      "confirm_delete": "The list “{name}” is deleted with all its tasks and their history.",
+      "admins_only": "Admins only",
+      "icon": "Icon",
+      "area": "Room",
+      "no_area": "No room",
+      "person": "Person",
+      "no_person": "No person",
+      "reminders": "Reminders",
+      "notify_due": "Remind when due",
+      "digest": "Daily summary of overdue tasks",
+      "digest_time": "Summary at",
+      "reminders_hint": "The assigned person is reminded, otherwise everyone with at least “Complete”. Tasks without a time are announced at the reminder time of the system settings.",
+      "subject": "User or role",
+      "level": "Level",
+      "levels": {
+        "view": "View",
+        "complete": "Complete",
+        "edit": "Edit"
+      },
+      "level_hints": {
+        "view": "Sees the list and its tasks.",
+        "complete": "Sees the list and completes tasks.",
+        "edit": "Completes, creates, changes and deletes tasks."
+      },
+      "add_access": "Add right",
+      "edit_access": "Edit right",
+      "access_hint": "Admins may always do everything. An entry for a user beats their roles, otherwise the highest level of their roles applies. Without an entry the list is invisible.",
+      "confirm_remove_access": "{subject} loses the right to this list.",
+      "tasks": "Open tasks",
+      "open_dashboard": "Open on the Tasks dashboard",
+      "tasks_hint": "For overview only. Tasks are completed and edited on the Tasks dashboard.",
+      "no_dashboard": "For overview only. There is no Tasks dashboard yet; create one from the template “Tasks” under",
+      "task": "Task",
+      "due": "Due",
+      "assignee": "Assigned",
+      "recurrence": "Repeats",
+      "once": "once",
+      "no_tasks": "No open tasks."
     }
   },
   "hardware": {

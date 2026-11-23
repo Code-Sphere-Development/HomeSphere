@@ -95,7 +95,7 @@ describe.each([
   });
 });
 
-const TILES = ['blue', 'green', 'violet', 'cyan', 'orange', 'pink', 'red', 'indigo', 'slate', 'teal', 'amber'];
+const TILES = ['blue', 'green', 'violet', 'cyan', 'orange', 'pink', 'red', 'indigo', 'slate', 'teal', 'amber', 'yellow'];
 
 describe.each([
   ['light', light],
