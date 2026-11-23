@@ -34,6 +34,8 @@ export interface Section {
   title: string;
   area_id: string; // "" = without area
   collapsible: boolean;
+  /** Width in dashboard columns; absent or 0: the full width (layout/SectionV2). */
+  w?: number;
   widgets: Widget[];
 }
 
