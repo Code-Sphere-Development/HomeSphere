@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mdiArrowDown, mdiArrowUp, mdiDelete, mdiPlus } from '@mdi/js';
+  import { mdiArrowDown, mdiArrowUp, mdiDelete, mdiDrag, mdiPlus } from '@mdi/js';
   import { onMount, tick } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
   import { Confirmer } from '$lib/admin/confirm.svelte';
@@ -9,7 +9,7 @@
   import { errorMessage } from '$lib/errors';
   import type { FormFactor } from '$lib/formfactor';
   import { locale, t } from '$lib/i18n';
-  import { columns, move, place, resize, type LayoutV2, type WidgetV2 } from '$lib/layout';
+  import { columns, move, moveToSectionAt, place, resize, sectionCols, setSectionWidth, type LayoutV2, type WidgetV2 } from '$lib/layout';
   import { createCapabilityWatcher } from '$lib/live';
   import '$lib/widgets/builtin';
   import { boundCapabilities } from '$lib/widgets/host';
@@ -35,7 +35,9 @@
     removeSection,
     removeWidget,
     renameSection,
-    updateWidget
+    reorderSection,
+    updateWidget,
+    widthChoices
   } from './ops';
   import Palette from './Palette.svelte';
   import Toolbar from './Toolbar.svelte';
@@ -201,6 +203,17 @@
     if (n) say(t('editor.announce.moved', { title: infos.get(w.id)?.title ?? w.type, x: (n.x ?? 0) + 1, y: (n.y ?? 0) + 1 }));
   }
 
+  /** Dropped on another section's grid: one edit (one undo step), narrowed to the section if needed. */
+  function moveAcross(w: WidgetV2, sectionId: string, x: number, y: number) {
+    if (!layout) return;
+    const next = moveToSectionAt(layout, w.id, sectionId, x, y, cols);
+    if (next === layout) return;
+    apply(next);
+    const target = next.sections.find((s) => s.id === sectionId);
+    say(t('editor.announce.moved_section', { title: infos.get(w.id)?.title ?? w.type, section: target?.title || t('editor.section_untitled') }));
+    focusTile(w.id);
+  }
+
   function resizeTo(w: WidgetV2, nw: number, nh: number) {
     if (!layout) return;
     const next = resize(layout, w.id, nw, nh, cols, limitsOf(infos.get(w.id)?.entry?.spec));
@@ -272,6 +285,52 @@
     };
     if (count === 0) run();
     else confirmer.ask(t('editor.section_delete_confirm', { title: title || t('editor.section_untitled'), count }), run, t('editor.section_delete', { title: title || t('editor.section_untitled') }));
+  }
+
+  // Width: whole columns of the form factor's grid; widgets that no longer fit are narrowed or moved.
+  const widths = $derived(widthChoices(cols));
+  const widthLabel = (w: number) =>
+    w === 0 ? t('editor.width_full') : t('editor.width_cols', { part: widths.find((c) => c.w === w)?.label ?? `${w}/${cols}`, n: w });
+
+  function setWidth(id: string, w: number) {
+    if (layout) apply(setSectionWidth(layout, id, w, cols));
+  }
+
+  // Reordering sections by dragging the handle (Pointer Events, so touch works
+  // too); the ↑/↓ buttons stay for the keyboard. The drop side is the half of
+  // the target the pointer is in, split along its diagonal: top/left = before.
+  let sectionDrag = $state<{ id: string; pointer: number; over: string | null; before: boolean } | null>(null);
+
+  function sectionDragStart(e: PointerEvent, id: string) {
+    if (!editable || e.button !== 0) return;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    sectionDrag = { id, pointer: e.pointerId, over: null, before: true };
+  }
+
+  function sectionDragMove(e: PointerEvent) {
+    if (!sectionDrag || e.pointerId !== sectionDrag.pointer) return;
+    const el = document.elementFromPoint?.(e.clientX, e.clientY)?.closest<HTMLElement>('[data-esection]');
+    const id = el?.dataset.esection;
+    if (!el || !id || id === sectionDrag.id) {
+      sectionDrag = { ...sectionDrag, over: null };
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    const before = (e.clientX - r.left) / (r.width || 1) + (e.clientY - r.top) / (r.height || 1) < 1;
+    sectionDrag = { ...sectionDrag, over: id, before };
+  }
+
+  function sectionDragEnd(e: PointerEvent) {
+    if (!sectionDrag || e.pointerId !== sectionDrag.pointer) return;
+    const { id, over, before } = sectionDrag;
+    sectionDrag = null;
+    if (!layout || !over) return;
+    const next = reorderSection(layout, id, over, before);
+    if (next === layout) return;
+    apply(next);
+    const s = next.sections.find((x) => x.id === id);
+    say(t('editor.announce.section_moved', { title: s?.title || t('editor.section_untitled'), n: next.sections.indexOf(s!) + 1 }));
   }
 
   // --- palette -------------------------------------------------------------
@@ -390,7 +449,7 @@
   let viewport = $state(typeof window === 'undefined' ? 0 : window.innerHeight);
   const overflow = $derived.by(() => {
     if (!layout?.fit || !probeRow || !probeGap || !probeHeading || viewport === 0) return false;
-    const h = contentHeight(layout, probeRow.offsetHeight, probeGap.offsetHeight, probeHeading.offsetHeight, probeHeading.offsetHeight);
+    const h = contentHeight(layout, probeRow.offsetHeight, probeGap.offsetHeight, probeHeading.offsetHeight, probeHeading.offsetHeight, cols);
     return h > viewport;
   });
 </script>
@@ -450,12 +509,31 @@
 
   <div class="workspace">
     <div class="canvas" bind:this={canvas} style:max-width={WIDTH[drafts.ff]} data-form-factor={drafts.ff}>
+      <div class="sections" style:--dash-cols={cols}>
       {#each layout.sections as section, i (section.id)}
         {@const name = section.title || t('editor.section_untitled')}
         {@const rows = section.widgets.reduce((m, w) => Math.max(m, (w.y ?? 0) + w.h), 0)}
-        <section class="esection" aria-label={name}>
+        {@const sc = sectionCols(section, cols)}
+        <section
+          class="esection"
+          class:dragging={sectionDrag?.id === section.id}
+          class:drop-before={sectionDrag?.over === section.id && sectionDrag.before}
+          class:drop-after={sectionDrag?.over === section.id && !sectionDrag.before}
+          aria-label={name}
+          data-esection={section.id}
+          style:grid-column="span {sc}"
+        >
           <header>
             {#if editable}
+              <span
+                class="handle"
+                title={t('editor.section_drag', { title: name })}
+                aria-hidden="true"
+                onpointerdown={(e) => sectionDragStart(e, section.id)}
+                onpointermove={sectionDragMove}
+                onpointerup={sectionDragEnd}
+                onpointercancel={() => (sectionDrag = null)}><Icon path={mdiDrag} size="1.2em" /></span
+              >
               <input
                 class="title"
                 type="text"
@@ -465,6 +543,15 @@
                 data-section-title={section.id}
                 onchange={(e) => apply(renameSection(layout, section.id, e.currentTarget.value.trim()))}
               />
+              <select
+                class="width"
+                aria-label={t('editor.section_width', { title: name })}
+                value={String(sc >= cols ? 0 : sc)}
+                onchange={(e) => setWidth(section.id, Number(e.currentTarget.value))}
+              >
+                {#each widths as c (c.w)}<option value={String(c.w)}>{widthLabel(c.w)}</option>{/each}
+                {#if sc < cols && !widths.some((c) => c.w === sc)}<option value={String(sc)}>{widthLabel(sc)}</option>{/if}
+              </select>
               <button type="button" class="secondary icon" disabled={i === 0} aria-label={t('editor.section_up', { title: name })}
                 onclick={() => apply(moveSection(layout, section.id, -1))}><Icon path={mdiArrowUp} size="1.1em" /></button>
               <button type="button" class="secondary icon" disabled={i === layout.sections.length - 1} aria-label={t('editor.section_down', { title: name })}
@@ -478,13 +565,20 @@
           {#if section.widgets.length === 0}
             <p class="meta empty">{t('editor.section_empty')}</p>
           {/if}
-          <div class="grid" style:--cols={cols} style:grid-template-rows="repeat({rows + (editable ? 1 : 0)}, var(--tile-row))">
+          <div
+            class="grid"
+            data-section-grid={section.id}
+            data-cols={sc}
+            style:--cols={sc}
+            style:grid-template-rows="repeat({rows + (editable ? 1 : 0)}, var(--tile-row))"
+          >
             {#each section.widgets as w (w.id)}
               {@const info = infos.get(w.id)}
               {#if info && w.x !== undefined && w.y !== undefined}
                 <EditTile
                   widget={w as WidgetV2 & { x: number; y: number }}
-                  {cols}
+                  sectionId={section.id}
+                  cols={sc}
                   title={info.title}
                   broken={info.broken}
                   entry={info.entry}
@@ -496,6 +590,7 @@
                   onselect={() => (selectedId = w.id)}
                   onkey={(e) => onTileKey(e, w)}
                   onmove={(x, y) => moveTo(w, x, y)}
+                  onmovesection={(sid, x, y) => moveAcross(w, sid, x, y)}
                   onresize={(nw, nh) => resizeTo(w, nw, nh)}
                   onconfig={() => {
                     selectedId = w.id;
@@ -508,6 +603,7 @@
           </div>
         </section>
       {/each}
+      </div>
       {#if editable}
         <div class="row add">
           <button type="button" class="secondary" onclick={newSection}><Icon path={mdiPlus} size="1.1em" /> {t('editor.add_section')}</button>
@@ -591,11 +687,49 @@
     min-width: 0;
     width: 100%;
   }
-  .esection + .esection {
-    margin-top: var(--space-4);
+  /* Sections on the dashboard's columns: side by side by their width, wrapping into rows. */
+  .sections {
+    display: grid;
+    grid-template-columns: repeat(var(--dash-cols), minmax(0, 1fr));
+    column-gap: var(--tile-gap);
+    row-gap: var(--space-4);
+    align-items: start;
+  }
+  .esection {
+    min-width: 0;
+    border-radius: var(--radius-l);
+  }
+  .esection.dragging {
+    opacity: 0.55;
+  }
+  .esection.drop-before {
+    box-shadow: -3px -3px 0 0 var(--color-accent);
+  }
+  .esection.drop-after {
+    box-shadow: 3px 3px 0 0 var(--color-accent);
+  }
+  .handle {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    padding: var(--space-2) 2px;
+    color: var(--color-text-muted);
+    cursor: grab;
+    touch-action: none;
+  }
+  .width {
+    flex: none;
+    width: auto;
+    padding-inline: var(--space-2);
+  }
+  /* The grid of another section a tile is held over. */
+  .grid:global([data-drop-over]) {
+    outline: 2px dashed var(--color-accent);
+    outline-offset: 2px;
   }
   header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1);
     margin-bottom: var(--space-2);
@@ -609,7 +743,7 @@
     color: var(--color-text-muted);
   }
   .title {
-    flex: 1;
+    flex: 1 1 6rem;
     min-width: 0;
   }
   .icon {

@@ -1,6 +1,6 @@
 import type { Device } from '$lib/devices';
 import type { FormFactor } from '$lib/formfactor';
-import { move, place, resize, type LayoutV2, type SectionV2, type SizeLimits, type WidgetV2 } from '$lib/layout';
+import { move, place, resize, sectionCols, sectionRows, type LayoutV2, type SectionV2, type SizeLimits, type WidgetV2 } from '$lib/layout';
 import type { WidgetSpec } from '$lib/widgets/contract';
 
 /**
@@ -61,16 +61,22 @@ export function removeWidget(l: LayoutV2, id: string): LayoutV2 {
   return { ...l, sections: l.sections.map((s) => ({ ...s, widgets: s.widgets.filter((w) => w.id !== id) })) };
 }
 
-/** Adds a widget (without x/y) to a section; it gets the first free spot. */
+/**
+ * Adds a widget (without x/y) to a section; it gets the first free spot,
+ * and is at most as wide as the section.
+ */
 export function addWidget(l: LayoutV2, sectionId: string, w: WidgetV2, cols: number): LayoutV2 {
   const c = { ...w };
   delete c.x;
   delete c.y;
-  const next = { ...l, sections: l.sections.map((s) => (s.id === sectionId ? { ...s, widgets: [...s.widgets, c] } : s)) };
+  const next = {
+    ...l,
+    sections: l.sections.map((s) => (s.id === sectionId ? { ...s, widgets: [...s.widgets, { ...c, w: Math.min(c.w, sectionCols(s, cols)) }] } : s))
+  };
   return place(next, cols);
 }
 
-/** Moves a widget into another section, where it gets the first free spot. */
+/** Moves a widget into another section, where it gets the first free spot (narrowed to the section if needed). */
 export function moveToSection(l: LayoutV2, id: string, sectionId: string, cols: number): LayoutV2 {
   const found = findWidget(l, id);
   if (!found || found.section.id === sectionId || !l.sections.some((s) => s.id === sectionId)) return l;
@@ -103,6 +109,33 @@ export function moveSection(l: LayoutV2, id: string, delta: number): LayoutV2 {
   const sections = [...l.sections];
   [sections[i], sections[j]] = [sections[j], sections[i]];
   return { ...l, sections };
+}
+
+/**
+ * Moves section `id` before or after section `targetId` (dragging in the
+ * editor). Unknown ids or no change: the layout as it is.
+ */
+export function reorderSection(l: LayoutV2, id: string, targetId: string, before: boolean): LayoutV2 {
+  const moving = l.sections.find((s) => s.id === id);
+  if (!moving || id === targetId || !l.sections.some((s) => s.id === targetId)) return l;
+  const rest = l.sections.filter((s) => s.id !== id);
+  const at = rest.findIndex((s) => s.id === targetId) + (before ? 0 : 1);
+  const sections = [...rest.slice(0, at), moving, ...rest.slice(at)];
+  return sections.every((s, i) => s === l.sections[i]) ? l : { ...l, sections };
+}
+
+/**
+ * The widths a section can be given on a grid of `cols` columns: full (0),
+ * then 2/3, 1/2 and 1/3, rounded to whole columns (duplicates and the full
+ * width left out).
+ */
+export function widthChoices(cols: number): { w: number; label: string }[] {
+  const out = [{ w: 0, label: 'full' }];
+  for (const [num, den, label] of [[2, 3, '2/3'], [1, 2, '1/2'], [1, 3, '1/3']] as const) {
+    const w = Math.round((cols * num) / den);
+    if (w >= 1 && w < cols && !out.some((c) => c.w === w)) out.push({ w, label });
+  }
+  return out;
 }
 
 export function removeSection(l: LayoutV2, id: string): LayoutV2 {
@@ -151,17 +184,26 @@ export function brokenReason(
 }
 
 /**
- * Estimated height in px of the shown content: the rows of each section
- * (with gaps) plus `headingPx` for each titled section and `sectionGapPx`
- * between sections. Used for the fit/kiosk overflow warning.
+ * Estimated height in px of the shown content: per row of sections (on a
+ * grid of `cols` columns, sections side by side share a row) the tallest
+ * section, i.e. its tile rows (with gaps) plus `headingPx` when titled, and
+ * `sectionGapPx` between rows. Used for the fit/kiosk overflow warning.
  */
-export function contentHeight(l: LayoutV2, rowPx: number, gapPx: number, headingPx: number, sectionGapPx: number): number {
+export function contentHeight(
+  l: LayoutV2, rowPx: number, gapPx: number, headingPx: number, sectionGapPx: number, cols = 12
+): number {
   let total = 0;
   let shown = 0;
-  for (const s of l.sections) {
-    const rows = s.widgets.reduce((m, w) => Math.max(m, (w.y ?? 0) + w.h), 0);
-    if (rows === 0) continue;
-    total += rows * rowPx + (rows - 1) * gapPx + (s.title ? headingPx : 0) + (shown > 0 ? sectionGapPx : 0);
+  for (const row of sectionRows(l.sections, cols)) {
+    const h = Math.max(
+      0,
+      ...row.map((s) => {
+        const rows = s.widgets.reduce((m, w) => Math.max(m, (w.y ?? 0) + w.h), 0);
+        return rows === 0 ? 0 : rows * rowPx + (rows - 1) * gapPx + (s.title ? headingPx : 0);
+      })
+    );
+    if (h === 0) continue;
+    total += h + (shown > 0 ? sectionGapPx : 0);
     shown++;
   }
   return total;
