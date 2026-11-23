@@ -43,14 +43,26 @@ type LayoutV2 struct {
 	Sections []SectionV2 `json:"sections"`
 }
 
-// SectionV2 groups widgets; its grid starts at row 0 and sections are shown
-// one below the other.
+// SectionV2 groups widgets; its grid starts at row 0. W is its width in
+// dashboard columns (0 = the full width): sections flow left to right in
+// their order and wrap when a row is full, so narrow ones stand side by
+// side. Its widget grid has as many columns as the section is wide.
 type SectionV2 struct {
 	ID          string     `json:"id"`
 	Title       string     `json:"title"`
 	AreaID      string     `json:"area_id"`
 	Collapsible bool       `json:"collapsible"`
+	W           int        `json:"w,omitempty"`
 	Widgets     []WidgetV2 `json:"widgets"`
+}
+
+// Cols is the width of the section's widget grid on a dashboard of cols
+// columns: its own width, at most cols (0 or wider: the full width).
+func (s SectionV2) Cols(cols int) int {
+	if s.W <= 0 || s.W >= cols {
+		return cols
+	}
+	return s.W
 }
 
 // WidgetV2 is one widget. X and Y are optional (missing: placed
@@ -199,18 +211,20 @@ func convertLayout(v1 Layout) LayoutV2 {
 func ptrInt(v int) *int { return &v }
 
 // Place gives every widget without x/y (or with only one of them) the first
-// free spot in its section, scanning row by row, left to right, around the
-// widgets that have positions. Widgets that cannot fit the grid (w or h
-// below 1, w above cols) stay unplaced; Validate refuses them. The input is
-// not changed.
-func Place(l LayoutV2, cols int) LayoutV2 {
-	inBounds := func(w WidgetV2) bool {
-		return w.W >= 1 && w.W <= cols && w.H >= 1 && w.H <= maxWidgetH &&
-			w.X != nil && w.Y != nil && *w.X >= 0 && *w.X < cols && *w.Y >= 0 && *w.Y < MaxWidgets*maxWidgetH
-	}
+// free spot in its section's grid (SectionV2.Cols of cols columns),
+// scanning row by row, left to right, around the widgets that have
+// positions. Widgets that cannot fit the grid (w or h below 1, w above the
+// section's columns) stay unplaced; Validate refuses them. The input is not
+// changed.
+func Place(l LayoutV2, dashCols int) LayoutV2 {
 	out := l
 	out.Sections = make([]SectionV2, len(l.Sections))
 	for i, s := range l.Sections {
+		cols := s.Cols(dashCols)
+		inBounds := func(w WidgetV2) bool {
+			return w.W >= 1 && w.W <= cols && w.H >= 1 && w.H <= maxWidgetH &&
+				w.X != nil && w.Y != nil && *w.X >= 0 && *w.X < cols && *w.Y >= 0 && *w.Y < MaxWidgets*maxWidgetH
+		}
 		ns := s
 		ns.Widgets = append([]WidgetV2(nil), s.Widgets...)
 		occ := map[[2]int]bool{}
@@ -285,8 +299,9 @@ func (m *memoRefs) check(kind, id string, fn func(context.Context, string) (bool
 }
 
 // Validate checks l for a grid of cols columns: the version, at most 500
-// widgets and 256 KB of JSON, unique non-empty ids, registered types, sizes
-// within the type's limits and the grid, no overlap after auto-placement,
+// widgets and 256 KB of JSON, unique non-empty ids, section widths from 0
+// (full) to cols, registered types, sizes within the type's limits and the
+// section's grid, no overlap after auto-placement,
 // existing references (and the one the type is bound to) and a config that
 // matches the type's schema. It returns a *LayoutError for a refused layout
 // and any other error for a failed lookup.
@@ -334,20 +349,25 @@ func validate(ctx context.Context, l LayoutV2, cols int, known WidgetCatalog, re
 			return layoutErr(CodeInvalidConfig, "section id %q empty or duplicate", s.ID)
 		}
 		sectionIDs[s.ID] = true
+		if s.W < 0 || s.W > cols {
+			return layoutErr(CodeOutOfGrid, "section %s: width %d outside 0 (full) to %d columns", s.ID, s.W, cols)
+		}
 		if err := ref("area", s.AreaID, refs.AreaExists, "section "+s.ID); err != nil {
 			return err
 		}
 	}
 	// Bounds first: Place and the overlap check walk every cell.
 	for _, s := range l.Sections {
+		sc := s.Cols(cols)
 		for _, w := range s.Widgets {
-			if w.W < 1 || w.W > cols || w.H < 1 || w.H > maxWidgetH ||
-				(w.X != nil && (*w.X < 0 || *w.X >= cols)) || (w.Y != nil && (*w.Y < 0 || *w.Y >= MaxWidgets*maxWidgetH)) {
-				return layoutErr(CodeOutOfGrid, "widget %s: size or position outside the %d columns", w.ID, cols)
+			if w.W < 1 || w.W > sc || w.H < 1 || w.H > maxWidgetH ||
+				(w.X != nil && (*w.X < 0 || *w.X >= sc)) || (w.Y != nil && (*w.Y < 0 || *w.Y >= MaxWidgets*maxWidgetH)) {
+				return layoutErr(CodeOutOfGrid, "widget %s: size or position outside the %d columns of section %s", w.ID, sc, s.ID)
 			}
 		}
 	}
 	for _, s := range Place(l, cols).Sections {
+		sc := s.Cols(cols)
 		occ := map[[2]int]string{}
 		for _, w := range s.Widgets {
 			if w.ID == "" || widgetIDs[w.ID] {
@@ -359,12 +379,12 @@ func validate(ctx context.Context, l LayoutV2, cols int, known WidgetCatalog, re
 				return layoutErr(CodeUnknownType, "widget %s: unknown type %q", w.ID, w.Type)
 			}
 			if ok {
-				if err := checkSize(w, spec, cols); err != nil {
+				if err := checkSize(w, spec, sc); err != nil {
 					return err
 				}
 			}
-			if w.X == nil || w.Y == nil || *w.X < 0 || *w.Y < 0 || *w.X+w.W > cols {
-				return layoutErr(CodeOutOfGrid, "widget %s does not fit the %d columns", w.ID, cols)
+			if w.X == nil || w.Y == nil || *w.X < 0 || *w.Y < 0 || *w.X+w.W > sc {
+				return layoutErr(CodeOutOfGrid, "widget %s does not fit the %d columns of section %s", w.ID, sc, s.ID)
 			}
 			for dy := 0; dy < w.H; dy++ {
 				for dx := 0; dx < w.W; dx++ {
