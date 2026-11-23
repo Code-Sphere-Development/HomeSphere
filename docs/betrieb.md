@@ -888,6 +888,9 @@ bearbeitet wird nur auf Dashboards, mit den Widgets „Aufgabenliste“ (`task_l
   ausdrückliches Verbot in den Dashboard-Rechten geht vor. Es lässt sich nicht in ein freies Dashboard umwandeln.
 - **Datum und Uhrzeit** gelten immer in der Zeitzone der Plattform (Verwaltung → Einstellungen → Standort und Zeit),
   nicht in der des Browsers. Fälligkeiten sind ein Tag (`YYYY-MM-DD`), optional mit Uhrzeit.
+- **Überfällig ist tagesgenau:** Eine Aufgabe ist überfällig, sobald ihr Fälligkeitstag vorbei ist. Die Uhrzeit zählt
+  dafür nicht – eine Aufgabe „heute, 09:00“ heißt bis Mitternacht „heute“ und erst am Folgetag „überfällig“. Die Uhrzeit
+  bestimmt nur den Zeitpunkt der Erinnerung und des Auslösers „Aufgabe fällig“.
 - **Personen** sind die Personen unter Verwaltung → Helfer. Zuständigkeit und Wechsel beziehen sich auf sie;
   Erinnerungen erreichen eine Person nur über den mit ihr verknüpften Benutzer.
 
@@ -933,6 +936,10 @@ Aufgabe selbst weiter.
   Änderung an der Aufgabe geht es nicht mehr.
 - **Gleichzeitig abhaken:** Haken zwei Personen dieselbe Fälligkeit zugleich ab, rückt die Aufgabe nur einmal weiter; die
   zweite bekommt „Die Aufgabe wurde inzwischen schon erledigt oder geändert.“
+- **Bearbeiten während jemand abhakt:** Der Dialog speichert nur die geänderten Felder und nur, solange die Aufgabe
+  unverändert ist (`expected_updated_at`, sonst 409 `conflict`). Wurde sie inzwischen abgehakt oder anderswo geändert,
+  lädt der Dialog die aktuelle Fassung, behält die eigenen Änderungen und bittet, erneut zu speichern – ein Abhaken wird
+  so nie zurückgerollt.
 - **Einmalige Aufgaben** bleiben nach dem Abhaken 7 Tage als erledigt sichtbar (`tasks.done_visible_days`) und lassen sich
   wieder öffnen. Den Verlauf hält die Plattform 365 Tage (`tasks.history_days`).
 - Der **Putzplan** zeigt je Woche, wer an welchem Tag dran ist, was erledigt, offen, überfällig oder ausgelassen ist; in
@@ -946,9 +953,12 @@ Einstellbar je Liste (Verwaltung → Aufgaben → Liste):
   Erinnerungszeit aus den Systemeinstellungen (`tasks.default_reminder_time`, Standard 08:00). Stufe `info`, Text
   „Fällig: <Titel>“ mit der Liste. Ein Tag, an dem die Plattform durchgehend aus war, wird nicht nachgeholt; die Aufgabe
   erscheint dann in der Sammelmeldung.
-- **Tägliche Sammelmeldung** zu überfälligen Aufgaben (Standard 18:00, abschaltbar): einmal am Tag je Empfänger, etwa
+- **Tägliche Sammelmeldung** zu überfälligen Aufgaben (Standard 18:00): einmal am Tag je Empfänger, etwa
   „3 Aufgaben überfällig“ mit den Listen. Wird nach der Uhrzeit noch eine Aufgabe überfällig gesetzt, folgt eine
-  ergänzte Meldung, die wieder alle überfälligen Aufgaben des Tages enthält.
+  ergänzte Meldung, die wieder alle überfälligen Aufgaben des Tages enthält. **Abschalten:** in der Liste den Haken bei
+  „Tägliche Sammelmeldung zu überfälligen Aufgaben“ entfernen und speichern (über die Schnittstelle
+  `notify_overdue_time: ""` bei `PATCH /api/v1/admin/tasks/lists/{id}`); die Erinnerung bei Fälligkeit schaltet „Bei
+  Fälligkeit erinnern“ getrennt ab.
 - **Empfänger:** der mit der zuständigen Person verknüpfte Benutzer, sonst alle mit mindestens „Abhaken“ (also auch
   Administratoren) – immer nur, wer die Liste sehen darf.
 - Jede Erinnerung wird einmal je Fälligkeit geschickt, auch über einen Neustart oder eine zurückgestellte Uhr hinweg
@@ -974,8 +984,9 @@ Einstellbar je Liste (Verwaltung → Aufgaben → Liste):
 
 Der YAML-Export enthält `task_lists.yaml` (Listen, Erinnerungs-Einstellungen, Rechte) und `tasks.yaml` (offene und
 wiederkehrende Aufgaben); erledigte einmalige Aufgaben, Verlauf und Helfer-Personen fehlen. Beim Import bleiben
-Personenbezüge nur erhalten, wenn die Person im Ziel existiert. Einzelheiten:
-[betrieb/datensicherung.md](betrieb/datensicherung.md).
+Personenbezüge nur erhalten, wenn die Person im Ziel existiert. **Achtung:** Der Stand der Datei gilt – ein Import einer
+älteren Sicherung öffnet einmalige Aufgaben wieder, die seitdem erledigt wurden. Einzelheiten:
+[betrieb/datensicherung.md](betrieb/datensicherung.md#exportimport-der-konfiguration).
 
 ## Umzug aus Home Assistant
 

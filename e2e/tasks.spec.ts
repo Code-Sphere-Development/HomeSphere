@@ -200,12 +200,16 @@ test('Benutzer mit „Abhaken“ hakt ab: nächste Person, Fälligkeit springt, 
 
 test('Benutzer ohne Eintrag sieht die Liste nicht: Widget „Keine Berechtigung“, API 404', async () => {
   outsider = await userContext('tom');
-  const taskId = (await theTask(admin)).id;
+  const before = await theTask(admin);
+  const taskId = before.id;
 
   expect(((await ok(outsider.request, 'GET', '/tasks/lists')).lists as Json[]).map((l) => l.id)).not.toContain(listId);
   expect((await api(outsider.request, 'GET', `/tasks/lists/${listId}`)).status).toBe(404);
   expect((await api(outsider.request, 'GET', `/tasks/${taskId}/history`)).status).toBe(404);
-  expect((await api(outsider.request, 'POST', `/tasks/${taskId}/complete`, { expected_due: addDays((await listAs(admin)).today, 7) })).status).toBe(404);
+  expect((await api(outsider.request, 'POST', `/tasks/${taskId}/complete`, { expected_due: before.due_date })).status).toBe(404);
+  // The refused tick changed nothing.
+  const after = await theTask(admin);
+  expect([after.due_date, after.assignee_id, after.last_done_at, after.updated_at]).toEqual([before.due_date, before.assignee_id, before.last_done_at, before.updated_at]);
   // The standard dashboard is only for those who see at least one list.
   expect((await api(outsider.request, 'GET', `/dashboards/${taskSlug}?form_factor=desktop`)).status).toBe(404);
 
