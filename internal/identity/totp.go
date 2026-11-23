@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -76,16 +77,26 @@ func (s *Service) MFAStatus(ctx context.Context, userID string) (MFAStatus, erro
 	if err != nil {
 		return MFAStatus{}, err
 	}
-	return MFAStatus{Enrolled: enrolled != 0, Required: required != 0 || (admin != 0 && s.adminMFARequired(ctx))}, nil
+	st := MFAStatus{Enrolled: enrolled != 0, Required: required != 0}
+	if admin != 0 && !st.Required {
+		if st.Required, err = s.adminMFARequired(ctx); err != nil {
+			return MFAStatus{}, err
+		}
+	}
+	return st, nil
 }
 
-// adminMFARequired reads SettingRequireAdmin2FA (off without settings).
-func (s *Service) adminMFARequired(ctx context.Context) bool {
+// adminMFARequired reads SettingRequireAdmin2FA (off without settings). A
+// read error is returned, never taken as "off": the caller fails closed.
+func (s *Service) adminMFARequired(ctx context.Context) (bool, error) {
 	if s.settings == nil {
-		return false
+		return false, nil
 	}
 	on, err := s.settings.GetBool(ctx, SettingRequireAdmin2FA)
-	return err == nil && on
+	if err != nil {
+		return false, fmt.Errorf("identity: read %s: %w", SettingRequireAdmin2FA, err)
+	}
+	return on, nil
 }
 
 // AdminsWithoutMFA returns the active administrators (people, not

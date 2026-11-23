@@ -192,6 +192,29 @@ func TestTOTPRequiredByAdminOrRole(t *testing.T) {
 	}
 }
 
+// TestAdminMFAFailsClosed: when the admin 2FA setting cannot be read, an
+// administrator's status is an error, never "not required".
+func TestAdminMFAFailsClosed(t *testing.T) {
+	s, _ := newSecSvc(t)
+	ctx := context.Background()
+	admin := mustUser(t, s, NewUser{Username: "admin", IsAdmin: true})
+	anna := mustUser(t, s, NewUser{Username: "anna"})
+	st := settings.New(s.db)
+	RegisterSettings(st)
+	s.UseSettings(st)
+	// A stored value that is no boolean: the read fails.
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?)`, SettingRequireAdmin2FA, `"kaputt"`); err != nil {
+		t.Fatal(err)
+	}
+	if mfa, err := s.MFAStatus(ctx, admin.ID); err == nil {
+		t.Fatalf("unreadable setting gave %+v without error", mfa)
+	}
+	// Users who are no administrators do not depend on the setting.
+	if _, err := s.MFAStatus(ctx, anna.ID); err != nil {
+		t.Fatalf("non-admin: %v", err)
+	}
+}
+
 func TestResetTOTP(t *testing.T) {
 	s, c := newSecSvc(t)
 	ctx := context.Background()
