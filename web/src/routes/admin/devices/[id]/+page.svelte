@@ -4,7 +4,9 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
-  import { listAreas, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser, type ReducedAccess } from '$lib/admin/types';
+  import { listAreasWithFloors, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser, type ReducedAccess } from '$lib/admin/types';
+  import AreaOptions from '$lib/components/AreaOptions.svelte';
+  import type { Floor } from '$lib/floors';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import CapabilityEditor from '$lib/components/admin/CapabilityEditor.svelte';
@@ -14,6 +16,7 @@
   const id = $derived(page.params.id ?? '');
   let devices = $state<AdminDevice[]>([]);
   let areas = $state<AdminArea[]>([]);
+  let floors = $state<Floor[]>([]);
   let users = $state<AdminUser[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
@@ -34,7 +37,9 @@
 
   async function load(resetForm = true) {
     try {
-      [devices, areas, users] = await Promise.all([listDevices(), listAreas(), listUsers()]);
+      let rooms;
+      [devices, rooms, users] = await Promise.all([listDevices(), listAreasWithFloors(), listUsers()]);
+      ({ areas, floors } = rooms);
       const d = devices.find((x) => x.id === id);
       if (d && resetForm) form = { name: d.name, area_id: d.area_id ?? '', category: d.category };
       loadError = '';
@@ -99,7 +104,7 @@
         <span>{t('admin.devices.area')}</span>
         <select bind:value={form.area_id}>
           <option value="">{t('devices.no_area')}</option>
-          {#each areas as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+          <AreaOptions {areas} {floors} />
         </select>
       </label>
       <label class="field"><span>{t('admin.devices.category')}</span><input bind:value={form.category} /></label>

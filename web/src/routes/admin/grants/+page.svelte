@@ -4,17 +4,20 @@
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { fromLocalInput, label, toLocalInput } from '$lib/admin/format';
-  import { listAreas, listDevices, listRoles, listUsers, type AdminArea, type AdminDevice, type AdminUser, type Grant, type Role } from '$lib/admin/types';
+  import { listAreasWithFloors, listDevices, listRoles, listUsers, type AdminArea, type AdminDevice, type AdminUser, type Grant, type Role } from '$lib/admin/types';
   import { formatDate, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import AreaOptions from '$lib/components/AreaOptions.svelte';
+  import type { Floor } from '$lib/floors';
 
   let grants = $state<Grant[]>([]);
   let users = $state<AdminUser[]>([]);
   let roles = $state<Role[]>([]);
   let areas = $state<AdminArea[]>([]);
+  let floors = $state<Floor[]>([]);
   let devices = $state<AdminDevice[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
@@ -39,7 +42,9 @@
   }
   onMount(async () => {
     try {
-      [users, roles, areas, devices] = await Promise.all([listUsers(), listRoles(), listAreas(), listDevices()]);
+      let rooms;
+      [users, roles, rooms, devices] = await Promise.all([listUsers(), listRoles(), listAreasWithFloors(), listDevices()]);
+      ({ areas, floors } = rooms);
     } catch (e) {
       loadError = errorMessage(e);
     }
@@ -170,7 +175,7 @@
     <span>{t('admin.grants.filter_target')}</span>
     <select bind:value={fTarget} onchange={loadGrants}>
       <option value="">{t('admin.all')}</option>
-      {#each areas as a (a.id)}<option value={a.id}>{t('admin.grants.targets.area')}: {a.name}</option>{/each}
+      <AreaOptions {areas} {floors} label={t('admin.grants.targets.area') + ': '} />
       {#each nonGroups as d (d.id)}<option value={d.id}>{t('admin.grants.targets.device')}: {d.name}</option>{/each}
     </select>
   </label>
@@ -222,7 +227,7 @@
             <select bind:value={form.targetId} required>
               <option value="" disabled></option>
               {#if form.targetKind === 'area'}
-                {#each areas as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+                <AreaOptions {areas} {floors} />
               {:else if form.targetKind === 'device'}
                 {#each nonGroups as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
               {:else}

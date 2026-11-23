@@ -5,17 +5,20 @@
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { label } from '$lib/admin/format';
   import { groupMemberChoices } from '$lib/admin/groupmembers';
-  import { displayTypesFor, listAreas, listDevices, type AdminArea, type AdminDevice, type Group } from '$lib/admin/types';
+  import { displayTypesFor, listAreasWithFloors, listDevices, type AdminArea, type AdminDevice, type Group } from '$lib/admin/types';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import AreaOptions from '$lib/components/AreaOptions.svelte';
+  import { areaRanker, type Floor } from '$lib/floors';
   import AdminTabs from '$lib/components/hub/AdminTabs.svelte';
 
   let groups = $state<Group[]>([]);
   let devices = $state<AdminDevice[]>([]);
   let areas = $state<AdminArea[]>([]);
+  let floors = $state<Floor[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
   let form = $state<null | { id: string; name: string; area_id: string; display_type: string; member_ids: string[] }>(null);
@@ -24,9 +27,9 @@
 
   async function load() {
     try {
-      const [g, a] = await Promise.all([request<{ groups: Group[] }>('GET', '/admin/groups'), listAreas()]);
+      const [g, a] = await Promise.all([request<{ groups: Group[] }>('GET', '/admin/groups'), listAreasWithFloors()]);
       groups = g.groups;
-      areas = a;
+      ({ areas, floors } = a);
       devices = await listDevices();
       loadError = '';
     } catch (e) {
@@ -39,10 +42,7 @@
   // Members are capabilities (lights, switches, other groups), not devices.
   const editing = $derived(form?.id ? (groups.find((g) => g.id === form?.id) ?? null) : null);
   const choices = $derived(
-    groupMemberChoices(devices, groups, editing, (id) => {
-      const i = areas.findIndex((a) => a.id === id);
-      return i < 0 ? Infinity : i;
-    })
+    groupMemberChoices(devices, groups, editing, areaRanker(areas, floors)) // by room (floor), then name
   );
   const groupTypes = displayTypesFor('switch');
   const areaName = (g: Group) => areas.find((a) => a.id === g.area_id)?.name ?? '';
@@ -115,7 +115,7 @@
         <span>{t('admin.devices.area')}</span>
         <select bind:value={form.area_id}>
           <option value="">{t('devices.no_area')}</option>
-          {#each areas as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+          <AreaOptions {areas} {floors} />
         </select>
       </label>
       <label class="field">

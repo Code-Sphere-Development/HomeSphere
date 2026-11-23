@@ -844,6 +844,22 @@ func TestReadsLargeMessages(t *testing.T) {
 	waitFor(t, "large import", func() bool { return isAvailable(sink, ents[len(ents)-1].EntityID) })
 }
 
+// TestImportReadsFloors: with a floor registry the import reports the
+// floor of each suggested area (the fake HA of the other tests has none and
+// answers unknown_command, as an HA before 2024.4).
+func TestImportReadsFloors(t *testing.T) {
+	f := newFakeHA(t)
+	f.setResult("config/floor_registry/list", []map[string]any{{"floor_id": "erdgeschoss", "name": "Erdgeschoss", "level": 0, "icon": nil, "aliases": []string{}}})
+	sink := newFakeSink()
+	b := fastBridge(sink)
+	runBridge(t, b, cfgJSON(f.url(), f.token, modeReadOnly))
+	waitFor(t, "lamp reported", func() bool {
+		sink.mu.Lock()
+		defer sink.mu.Unlock()
+		return sink.devices[devHueLamp].SuggestedFloor == "Erdgeschoss"
+	})
+}
+
 func TestHandlerHasNoActions(t *testing.T) {
 	h := &handler{newBridge: fastBridge}
 	if _, err := h.Action(context.Background(), "x", nil); errCode(err) != "unknown_action" {

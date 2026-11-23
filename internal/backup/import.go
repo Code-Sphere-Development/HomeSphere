@@ -161,6 +161,7 @@ func (s *Service) Import(ctx context.Context, b Bundle, opts ImportOptions) ([]C
 type input struct {
 	Settings   map[string]any
 	Roles      []Role
+	Floors     []Floor
 	Areas      []Area
 	Devices    []Device
 	Groups     []Device
@@ -173,7 +174,7 @@ type input struct {
 func parseBundle(b Bundle) (*input, error) {
 	in := &input{}
 	targets := map[string]any{
-		"settings.yaml": &in.Settings, "roles.yaml": &in.Roles, "areas.yaml": &in.Areas, "devices.yaml": &in.Devices,
+		"settings.yaml": &in.Settings, "roles.yaml": &in.Roles, "floors.yaml": &in.Floors, "areas.yaml": &in.Areas, "devices.yaml": &in.Devices,
 		"groups.yaml": &in.Groups, "users.yaml": &in.Users, "grants.yaml": &in.Grants, "dashboards.yaml": &in.Dashboards,
 		"plugins.yaml": &in.Plugins,
 	}
@@ -328,7 +329,7 @@ func encodeJSON(kind, id, field string, v any, def string) (string, error) {
 
 func (im *importer) apply(in *input) error {
 	steps := []func(*input) error{
-		im.settings, im.roles, im.areas, im.devices, im.users, im.grants, im.dashboards, im.plugins,
+		im.settings, im.roles, im.floors, im.areas, im.devices, im.users, im.grants, im.dashboards, im.plugins,
 	}
 	for _, step := range steps {
 		if err := step(in); err != nil {
@@ -398,6 +399,25 @@ func (im *importer) roles(in *input) error {
 	return nil
 }
 
+func (im *importer) floors(in *input) error {
+	if err := uniqueIDs("floor", in.Floors, func(f Floor) string { return f.ID }); err != nil {
+		return err
+	}
+	for _, f := range in.Floors {
+		if strings.TrimSpace(f.Name) == "" {
+			return invalid("floor", f.ID, "name required")
+		}
+		if err := im.exec("floor", f.ID, `INSERT INTO floors (id, name, level, icon, created_at) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET name = excluded.name, level = excluded.level, icon = excluded.icon`,
+			f.ID, f.Name, f.Level, f.Icon, im.now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// areas imports areas.yaml. A floor in the file is the configuration's
+// decision (floor_manual): integrations do not override it afterwards.
 func (im *importer) areas(in *input) error {
 	if err := uniqueIDs("area", in.Areas, func(a Area) string { return a.ID }); err != nil {
 		return err
@@ -406,9 +426,15 @@ func (im *importer) areas(in *input) error {
 		if strings.TrimSpace(a.Name) == "" {
 			return invalid("area", a.ID, "name required")
 		}
-		if err := im.exec("area", a.ID, `INSERT INTO areas (id, name, position, created_at) VALUES (?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position`,
-			a.ID, a.Name, a.Position, im.now); err != nil {
+		if a.FloorID != nil {
+			if err := im.mustExist("area", a.ID, "floor", "floors", *a.FloorID); err != nil {
+				return err
+			}
+		}
+		if err := im.exec("area", a.ID, `INSERT INTO areas (id, name, position, floor_id, floor_manual, created_at) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position, floor_id = excluded.floor_id,
+				floor_manual = MAX(floor_manual, excluded.floor_manual)`,
+			a.ID, a.Name, a.Position, a.FloorID, b2i(a.FloorID != nil), im.now); err != nil {
 			return err
 		}
 	}
@@ -958,6 +984,9 @@ func entities(c *config) (map[string]map[string][]byte, error) {
 	for _, x := range c.Roles {
 		errs = append(errs, add("role", x.ID, x))
 	}
+	for _, x := range c.Floors {
+		errs = append(errs, add("floor", x.ID, x))
+	}
 	for _, x := range c.Areas {
 		errs = append(errs, add("area", x.ID, x))
 	}
@@ -1021,6 +1050,7 @@ func diff(in *input, before, after *config, skipped map[string]string) ([]Change
 	}
 	addAll("setting", slices.Collect(maps.Keys(in.Settings)))
 	addAll("role", idsOf(len(in.Roles), func(i int) string { return in.Roles[i].ID }))
+	addAll("floor", idsOf(len(in.Floors), func(i int) string { return in.Floors[i].ID }))
 	addAll("area", idsOf(len(in.Areas), func(i int) string { return in.Areas[i].ID }))
 	addAll("device", idsOf(len(in.Devices), func(i int) string { return in.Devices[i].ID }))
 	addAll("group", idsOf(len(in.Groups), func(i int) string { return in.Groups[i].ID }))

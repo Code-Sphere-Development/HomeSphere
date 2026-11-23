@@ -102,17 +102,40 @@ type HealthEvent struct {
 	Command      string
 }
 
-// Area groups devices (a room).
+// Area groups devices (a room). Areas are ordered by floor, then name
+// (CompareAreas); Position is kept but no longer orders anything. FloorID
+// is empty without a floor; Floor is filled where areas are listed.
 type Area struct {
 	ID       string
 	Name     string
 	Position int
+	FloorID  string
+	Floor    *Floor
 }
 
-// AreaPatch changes an area; nil fields stay as they are.
+// AreaPatch changes an area; nil fields stay as they are. FloorID "" takes
+// the area off its floor; setting it (either way) is an administrator's
+// decision that a floor suggestion of an integration never overrides.
 type AreaPatch struct {
 	Name     *string
 	Position *int
+	FloorID  *string
+}
+
+// Floor is a storey that areas belong to. Level orders the floors
+// (basement -1, ground floor 0, first floor 1 ...), then the name.
+type Floor struct {
+	ID    string
+	Name  string
+	Level int
+	Icon  string
+}
+
+// FloorPatch changes a floor; nil fields stay as they are.
+type FloorPatch struct {
+	Name  *string
+	Level *int
+	Icon  *string
 }
 
 // Device is a physical or virtual device. AreaID is empty without an area.

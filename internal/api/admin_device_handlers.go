@@ -140,24 +140,36 @@ func viewAdminDevice(d devices.DeviceDetail) adminDeviceView {
 
 // Handlers: areas.
 
+// adminListAreas lists all areas (floor, then name) and all floors (level,
+// then name).
 func (s *server) adminListAreas(w http.ResponseWriter, r *http.Request) {
 	list, err := s.deps.Devices.ListAreas(r.Context())
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
+	floors, err := s.deps.Devices.ListFloors(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	out := struct {
-		Areas []areaView `json:"areas"`
-	}{Areas: make([]areaView, 0, len(list))}
-	for _, a := range list { // position, name (Registry)
+		Areas  []areaView  `json:"areas"`
+		Floors []floorView `json:"floors"`
+	}{Areas: make([]areaView, 0, len(list)), Floors: make([]floorView, 0, len(floors))}
+	for _, a := range list {
 		out.Areas = append(out.Areas, viewArea(a))
+	}
+	for _, f := range floors {
+		out.Floors = append(out.Floors, viewFloor(f))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) adminCreateArea(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name"`
+		Name    string `json:"name"`
+		FloorID string `json:"floor_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -167,20 +179,25 @@ func (s *server) adminCreateArea(w http.ResponseWriter, r *http.Request) {
 		invalidInput(w, "invalid name")
 		return
 	}
-	a, err := s.deps.Devices.CreateArea(r.Context(), name)
+	a, err := s.deps.Devices.CreateAreaOnFloor(r.Context(), name, req.FloorID)
 	if err != nil {
 		deviceError(w, r, err)
 		return
 	}
-	s.recordAdmin(r, "area.create", "area", a.ID, a.Name, nil)
+	var details map[string]any
+	if req.FloorID != "" {
+		details = map[string]any{"floor_id": req.FloorID}
+	}
+	s.recordAdmin(r, "area.create", "area", a.ID, a.Name, details)
 	writeJSON(w, http.StatusCreated, viewArea(a))
 }
 
 func (s *server) adminPatchArea(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var req struct {
-		Name     *string `json:"name"`
-		Position *int    `json:"position"`
+		Name     *string        `json:"name"`
+		Position *int           `json:"position"`
+		FloorID  nullableString `json:"floor_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -197,6 +214,9 @@ func (s *server) adminPatchArea(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Position != nil {
 		p.Position, changes["position"] = req.Position, *req.Position
+	}
+	if req.FloorID.Set {
+		p.FloorID, changes["floor_id"] = &req.FloorID.Val, req.FloorID.Val
 	}
 	id := chi.URLParam(r, "id")
 	if err := s.deps.Devices.UpdateArea(ctx, id, p); err != nil {
@@ -227,6 +247,119 @@ func (s *server) adminDeleteArea(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recordAdmin(r, "area.delete", "area", id, "", nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Handlers: floors.
+
+const maxFloorNameLen = 100
+
+// Floor levels: basement -1, ground floor 0, first floor 1 …; the bounds
+// only keep nonsense out.
+const minFloorLevel, maxFloorLevel = -20, 200
+
+func (s *server) adminListFloors(w http.ResponseWriter, r *http.Request) {
+	list, err := s.deps.Devices.ListFloors(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	out := struct {
+		Floors []floorView `json:"floors"`
+	}{Floors: make([]floorView, 0, len(list))}
+	for _, f := range list {
+		out.Floors = append(out.Floors, viewFloor(f))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func validFloorLevel(l int) bool { return l >= minFloorLevel && l <= maxFloorLevel }
+
+func (s *server) adminCreateFloor(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name  string `json:"name"`
+		Level int    `json:"level"`
+		Icon  string `json:"icon"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	name, ok := checkName(req.Name, maxFloorNameLen)
+	if !ok || !validFloorLevel(req.Level) || len(req.Icon) > maxCategoryLen {
+		invalidInput(w, "invalid name, level or icon")
+		return
+	}
+	f, err := s.deps.Devices.CreateFloor(r.Context(), name, req.Level, req.Icon)
+	if err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "floor.create", "floor", f.ID, f.Name, map[string]any{"level": f.Level})
+	writeJSON(w, http.StatusCreated, viewFloor(f))
+}
+
+func (s *server) adminPatchFloor(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var req struct {
+		Name  *string `json:"name"`
+		Level *int    `json:"level"`
+		Icon  *string `json:"icon"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	var p devices.FloorPatch
+	changes := map[string]any{}
+	if req.Name != nil {
+		name, ok := checkName(*req.Name, maxFloorNameLen)
+		if !ok {
+			invalidInput(w, "invalid name")
+			return
+		}
+		p.Name, changes["name"] = &name, name
+	}
+	if req.Level != nil {
+		if !validFloorLevel(*req.Level) {
+			invalidInput(w, "invalid level")
+			return
+		}
+		p.Level, changes["level"] = req.Level, *req.Level
+	}
+	if req.Icon != nil {
+		if len(*req.Icon) > maxCategoryLen {
+			invalidInput(w, "invalid icon")
+			return
+		}
+		p.Icon, changes["icon"] = req.Icon, *req.Icon
+	}
+	id := chi.URLParam(r, "id")
+	if err := s.deps.Devices.UpdateFloor(ctx, id, p); err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	list, err := s.deps.Devices.ListFloors(ctx)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	for _, f := range list {
+		if f.ID == id {
+			s.recordAdmin(r, "floor.update", "floor", f.ID, f.Name, changes)
+			writeJSON(w, http.StatusOK, viewFloor(f))
+			return
+		}
+	}
+	notFound(w, r) // deleted meanwhile
+}
+
+// adminDeleteFloor deletes a floor; its areas stay, without a floor.
+func (s *server) adminDeleteFloor(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if err := s.deps.Devices.DeleteFloor(r.Context(), id); err != nil {
+		deviceError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "floor.delete", "floor", id, "", nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 

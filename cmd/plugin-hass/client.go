@@ -35,7 +35,7 @@ const (
 )
 
 // eventTypes are the HA events the bridge subscribes to.
-var eventTypes = []string{"state_changed", "device_registry_updated", "entity_registry_updated", "area_registry_updated"}
+var eventTypes = []string{"state_changed", "device_registry_updated", "entity_registry_updated", "area_registry_updated", "floor_registry_updated"}
 
 // errAuthInvalid says HA rejected the token.
 var errAuthInvalid = errors.New("authentication rejected by Home Assistant (auth_invalid)")
@@ -510,7 +510,7 @@ func (b *bridge) handleEvent(raw json.RawMessage, reimport *time.Timer) {
 		b.pending[ev.Data.EntityID] = ev.Data.NewState
 		b.mu.Unlock()
 		notify(b.flushSig)
-	case "device_registry_updated", "entity_registry_updated", "area_registry_updated":
+	case "device_registry_updated", "entity_registry_updated", "area_registry_updated", "floor_registry_updated":
 		reimport.Reset(b.debounce)
 	}
 }
@@ -614,6 +614,16 @@ func (b *bridge) importAll(ctx context.Context, c *haConn, exclude map[string]bo
 			return err
 		}
 	}
+	// Floors exist since HA 2024.4; an older HA answers with an error
+	// result: then there are simply no floors.
+	var floors []Floor
+	if err := c.callInto(ctx, "config/floor_registry/list", &floors); err != nil {
+		var he *haError
+		if !errors.As(err, &he) {
+			return err
+		}
+		floors = nil
+	}
 	if len(exclude) > 0 {
 		kept := entities[:0]
 		for _, e := range entities {
@@ -623,7 +633,7 @@ func (b *bridge) importAll(ctx context.Context, c *haConn, exclude map[string]bo
 		}
 		entities = kept
 	}
-	mapped := MapRegistry(areas, devices, entities, states)
+	mapped := MapRegistry(areas, floors, devices, entities, states)
 	stateByID := make(map[string]*State, len(states))
 	for i := range states {
 		stateByID[states[i].EntityID] = &states[i]

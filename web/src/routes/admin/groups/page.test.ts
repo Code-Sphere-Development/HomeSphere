@@ -27,7 +27,7 @@ beforeEach(() => {
       if (url === '/api/v1/admin/groups' && method === 'GET') return json({ groups: [{ id: 'g1', name: 'Wohnzimmer', area_id: null, capability_id: 'gc1', display_override: '', member_ids: ['c-lamp', 'c-s2'] }] });
       if (url === '/api/v1/admin/groups' && method === 'POST') return json({}, 201);
       if (url.startsWith('/api/v1/admin/groups/') && method === 'PATCH') return json({});
-      if (url === '/api/v1/admin/areas') return json({ areas: [] });
+      if (url === '/api/v1/admin/areas') return json({ areas: [], floors: [] });
       if (url === '/api/v1/admin/devices') return json({ devices });
       return json({}, 404);
     })

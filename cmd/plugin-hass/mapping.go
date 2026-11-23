@@ -12,14 +12,24 @@ import (
 )
 
 // Home Assistant registry and state shapes, as returned by
-// config/area_registry/list, config/device_registry/list,
+// config/area_registry/list, config/floor_registry/list (HA 2024.4 and
+// later), config/device_registry/list,
 // config/entity_registry/list and get_states. Only the fields the bridge
 // uses are decoded; null decodes as "".
 
-// Area is an entry of the area registry.
+// Area is an entry of the area registry; FloorID is empty without a floor
+// (or before HA knew floors).
 type Area struct {
-	AreaID string `json:"area_id"`
-	Name   string `json:"name"`
+	AreaID  string `json:"area_id"`
+	Name    string `json:"name"`
+	FloorID string `json:"floor_id"`
+}
+
+// Floor is an entry of the floor registry. Level is null if not set in HA.
+type Floor struct {
+	FloorID string `json:"floor_id"`
+	Name    string `json:"name"`
+	Level   *int   `json:"level"`
 }
 
 // HADevice is an entry of the device registry.
@@ -142,11 +152,22 @@ func displayHint(domain, class string) string { return displayHints[hintKey{doma
 // of their own (ExternalID = "entity:" + entity id). Disabled entities are
 // skipped, hidden ones kept (attribute hidden). Entities that only appear in
 // states (no registry entry) are not imported. Devices and capabilities are
-// sorted by external ID.
-func MapRegistry(areas []Area, devices []HADevice, entities []Entity, states []State) []pluginsdk.Device {
+// sorted by external ID. The floor of the suggested area goes along as
+// SuggestedFloor (HA without floors: none).
+func MapRegistry(areas []Area, floors []Floor, devices []HADevice, entities []Entity, states []State) []pluginsdk.Device {
 	areaNames := make(map[string]string, len(areas))
+	floorByID := make(map[string]Floor, len(floors))
+	for _, f := range floors {
+		floorByID[f.FloorID] = f
+	}
+	floorOfArea := make(map[string]Floor, len(areas)) // by area name, the first area of that name
 	for _, a := range areas {
 		areaNames[a.AreaID] = a.Name
+		if f, ok := floorByID[a.FloorID]; ok && strings.TrimSpace(f.Name) != "" {
+			if _, dup := floorOfArea[a.Name]; !dup {
+				floorOfArea[a.Name] = f
+			}
+		}
 	}
 	stateByID := make(map[string]*State, len(states))
 	for i := range states {
@@ -195,6 +216,14 @@ func MapRegistry(areas []Area, devices []HADevice, entities []Entity, states []S
 	// device's area; with several, the first entity by ID.
 	for id, area := range entityArea {
 		out[index[id]].SuggestedArea = area
+	}
+	for i := range out {
+		if f, ok := floorOfArea[out[i].SuggestedArea]; ok && out[i].SuggestedArea != "" {
+			out[i].SuggestedFloor = strings.TrimSpace(f.Name)
+			if f.Level != nil {
+				out[i].SuggestedFloorLevel = *f.Level
+			}
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ExternalID < out[j].ExternalID })
 	return out

@@ -9,8 +9,9 @@
   import { errorMessage } from '$lib/errors';
   import type { Dashboard } from '$lib/dashboards';
   import { loadDevices, type Area, type Device } from '$lib/devices';
-  import { listAreas } from '$lib/admin/types';
+  import { listAreasWithFloors } from '$lib/admin/types';
   import { missingSlots, slotAssignment, templateExportHref, type DashboardTemplate } from '$lib/market';
+  import type { Floor } from '$lib/floors';
   import TemplateSlots from '$lib/components/market/TemplateSlots.svelte';
   import AccessEditor from '$lib/components/admin/AccessEditor.svelte';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
@@ -76,6 +77,7 @@
   }>(null);
   let slotDevices = $state<Device[]>([]);
   let slotAreas = $state<Area[]>([]);
+  let slotFloors = $state<Floor[]>([]);
   let accessForm = $state<null | { id: string; title: string; entries: AccessEntry[] }>(null);
 
   const openCreate = () => {
@@ -107,9 +109,9 @@
     if (!f.id && tpl?.slots?.length && f.step === 1) {
       // A marketplace template: assign its slots first.
       const ok = await act.run(async () => {
-        const [devices, areas] = await Promise.all([loadDevices(), listAreas()]);
+        const [devices, rooms] = await Promise.all([loadDevices(), listAreasWithFloors()]);
         slotDevices = devices;
-        slotAreas = areas;
+        ({ areas: slotAreas, floors: slotFloors } = rooms);
       });
       if (ok && form) form.step = 2;
       return;
@@ -192,7 +194,7 @@
     <form onsubmit={save}>
       {#if form.step === 2 && chosen?.slots}
         <h3 class="section-label">{t('market.template.step_title')}</h3>
-        <TemplateSlots name={tplTitle(chosen)} slots={chosen.slots} bind:assigned={form.slots} devices={slotDevices} areas={slotAreas} />
+        <TemplateSlots name={tplTitle(chosen)} slots={chosen.slots} bind:assigned={form.slots} devices={slotDevices} areas={slotAreas} floors={slotFloors} />
         {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
         <div class="actions">
           <button type="button" class="secondary" onclick={() => form && (form.step = 1)}>{t('market.template.back')}</button>

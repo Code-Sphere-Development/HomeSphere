@@ -3,26 +3,28 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
-  import { listAreas, type AdminArea } from '$lib/admin/types';
+  import { listAreasWithFloors, type AdminArea } from '$lib/admin/types';
+  import { floorLabel, groupByFloor, type Floor } from '$lib/floors';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import LinkButton from '$lib/components/LinkButton.svelte';
 
+  // Rooms are not ordered by hand: by floor (level, name), then name.
   let areas = $state<AdminArea[]>([]);
+  let floors = $state<Floor[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
-  let form = $state<null | { id: string; name: string }>(null);
+  let saved = $state('');
+  let form = $state<null | { id: string; name: string; floor_id: string }>(null);
   const act = new Act();
   const confirm = new Confirmer();
 
-  // Position, then name: what the core lists; the table keeps this order.
-  const ordered = $derived([...areas].sort((a, b) => a.position - b.position || a.name.localeCompare(b.name)));
-
   async function load() {
     try {
-      areas = await listAreas();
+      ({ areas, floors } = await listAreasWithFloors());
       loadError = '';
     } catch (e) {
       loadError = errorMessage(e);
@@ -31,38 +33,30 @@
   }
   onMount(load);
 
+  const groups = $derived(groupByFloor(areas, floors));
   const columns = [
-    { key: 'position', label: t('admin.areas.position'), sortable: true },
-    { key: 'name', label: t('admin.areas.name'), sortable: true }
+    { key: 'name', label: t('admin.areas.name'), sortable: true },
+    { key: 'floor', label: t('admin.areas.floor'), value: (a: AdminArea) => floors.find((f) => f.id === a.floor_id)?.name ?? '' }
   ];
 
-  /** Moves the area fromId to the place of toId and stores the new positions. */
-  async function move(fromId: string, toId: string) {
-    const list = ordered.map((a) => a.id);
-    const from = list.indexOf(fromId);
-    const to = list.indexOf(toId);
-    if (from < 0 || to < 0 || from === to) return;
-    list.splice(to, 0, ...list.splice(from, 1));
-    await act.run(async () => {
-      for (const [i, id] of list.entries()) {
-        const cur = areas.find((a) => a.id === id);
-        if (cur && cur.position !== i + 1) await request('PATCH', `/admin/areas/${encodeURIComponent(id)}`, { position: i + 1 });
-      }
-    });
-    await load();
+  /** Moves a room to another floor right from the list. */
+  async function setFloor(a: AdminArea, floorId: string) {
+    saved = '';
+    if (await act.run(() => request('PATCH', `/admin/areas/${encodeURIComponent(a.id)}`, { floor_id: floorId || null }))) {
+      saved = t('admin.areas.floor_saved', { name: a.name });
+      await load();
+    }
   }
-  const step = (a: AdminArea, d: -1 | 1) => {
-    const i = ordered.findIndex((x) => x.id === a.id);
-    const other = ordered[i + d];
-    if (other) void move(a.id, other.id);
-  };
 
   async function save(e: Event) {
     e.preventDefault();
     const f = form;
     if (!f) return;
+    const floor_id = f.floor_id || null;
     const ok = await act.run(() =>
-      f.id ? request('PATCH', `/admin/areas/${encodeURIComponent(f.id)}`, { name: f.name }) : request('POST', '/admin/areas', { name: f.name })
+      f.id
+        ? request('PATCH', `/admin/areas/${encodeURIComponent(f.id)}`, { name: f.name, floor_id })
+        : request('POST', '/admin/areas', { name: f.name, floor_id: f.floor_id })
     );
     if (ok) {
       form = null;
@@ -76,29 +70,56 @@
 
 <svelte:head><title>{t('admin.areas.title')}</title></svelte:head>
 
-<h1 class="page-title">{t('admin.areas.title')}</h1>
+<div class="page-head">
+  <h1 class="page-title">{t('admin.areas.title')}</h1>
+  <div class="actions">
+    <LinkButton href="/admin/areas/floors">{t('admin.areas.manage_floors')}</LinkButton>
+    <button type="button" onclick={() => ((act.error = ''), (form = { id: '', name: '', floor_id: '' }))}>{t('admin.areas.create')}</button>
+  </div>
+</div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
-<p class="meta">{t('admin.areas.drag_hint')}</p>
-<div class="actions"><button type="button" onclick={() => ((act.error = ''), (form = { id: '', name: '' }))}>{t('admin.areas.create')}</button></div>
+<p class="meta" role="status">{saved}</p>
 
-{#if loaded}
-  <DataTable {columns} rows={ordered} rowKey={(a) => a.id} defaultSort={{ key: 'position', dir: 'asc' }} caption={t('admin.areas.title')} onreorder={move}>
-    {#snippet actions(a)}
-      <button type="button" class="secondary" aria-label={t('admin.areas.up', { name: a.name })} onclick={() => step(a, -1)}>↑</button>
-      <button type="button" class="secondary" aria-label={t('admin.areas.down', { name: a.name })} onclick={() => step(a, 1)}>↓</button>
-      <button type="button" class="secondary" onclick={() => ((act.error = ''), (form = { id: a.id, name: a.name }))}>{t('admin.edit')}</button>
-      <button type="button" class="danger" onclick={() => confirm.ask(t('admin.areas.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete'))}>{t('admin.delete')}</button>
-    {/snippet}
-  </DataTable>
-{:else}
+{#if !loaded}
   <p class="meta">{t('common.loading')}</p>
+{:else if areas.length === 0}
+  <p class="meta">{t('admin.areas.empty')}</p>
+{:else}
+  {#each groups as g (g.floor?.id ?? '')}
+    <section class="floor" aria-labelledby={`floor-${g.floor?.id ?? 'none'}`}>
+      <h2 class="floor-title" id={`floor-${g.floor?.id ?? 'none'}`}>{floorLabel(g.floor)}</h2>
+      <DataTable {columns} rows={g.areas} rowKey={(a) => a.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={floorLabel(g.floor)}>
+        {#snippet cell(a, col, text)}
+          {#if col.key === 'floor'}
+            <select aria-label={t('admin.areas.floor') + ': ' + a.name} value={a.floor_id ?? ''} disabled={act.busy} onchange={(e) => setFloor(a, e.currentTarget.value)}>
+              <option value="">{t('floors.none')}</option>
+              {#each floors as f (f.id)}<option value={f.id}>{f.name}</option>{/each}
+            </select>
+          {:else}
+            {text}
+          {/if}
+        {/snippet}
+        {#snippet actions(a)}
+          <button type="button" class="secondary" onclick={() => ((act.error = ''), (form = { id: a.id, name: a.name, floor_id: a.floor_id ?? '' }))}>{t('admin.edit')}</button>
+          <button type="button" class="danger" onclick={() => confirm.ask(t('admin.areas.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete'))}>{t('admin.delete')}</button>
+        {/snippet}
+      </DataTable>
+    </section>
+  {/each}
 {/if}
 
 {#if form}
   <Dialog title={form.id ? t('admin.areas.edit') : t('admin.areas.create')} oncancel={() => (form = null)}>
     <form onsubmit={save}>
       <label class="field"><span>{t('admin.areas.name')}</span><input bind:value={form.name} required /></label>
+      <label class="field">
+        <span>{t('admin.areas.floor')}</span>
+        <select bind:value={form.floor_id}>
+          <option value="">{t('floors.none')}</option>
+          {#each floors as f (f.id)}<option value={f.id}>{f.name}</option>{/each}
+        </select>
+      </label>
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
       <div class="actions">
         <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
@@ -109,3 +130,13 @@
 {/if}
 
 <ConfirmHost c={confirm} />
+
+<style>
+  .floor + .floor {
+    margin-block-start: var(--space-6);
+  }
+  .floor-title {
+    font-size: var(--font-size-l);
+    margin: 0 0 var(--space-3);
+  }
+</style>
