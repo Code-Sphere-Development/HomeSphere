@@ -86,6 +86,18 @@ func (s *Service) MFAStatus(ctx context.Context, userID string) (MFAStatus, erro
 	return st, nil
 }
 
+// mfaEnrolled reports whether the user has a confirmed second factor. Unlike
+// MFAStatus it does not read SettingRequireAdmin2FA, so an unreadable
+// setting does not keep an administrator from (re)enrolling.
+func (s *Service) mfaEnrolled(ctx context.Context, userID string) (bool, error) {
+	var enrolled bool
+	err := s.db.QueryRowContext(ctx, `SELECT totp_secret <> '' FROM users WHERE id = ?`, userID).Scan(&enrolled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	return enrolled, err
+}
+
 // adminMFARequired reads SettingRequireAdmin2FA (off without settings). A
 // read error is returned, never taken as "off": the caller fails closed.
 func (s *Service) adminMFARequired(ctx context.Context) (bool, error) {
@@ -135,11 +147,11 @@ func (s *Service) BeginTOTP(ctx context.Context, userID, code, recoveryCode stri
 	if err != nil {
 		return TOTPEnrollment{}, err
 	}
-	st, err := s.MFAStatus(ctx, userID)
+	enrolled, err := s.mfaEnrolled(ctx, userID)
 	if err != nil {
 		return TOTPEnrollment{}, err
 	}
-	if st.Enrolled {
+	if enrolled {
 		if code == "" && recoveryCode == "" {
 			return TOTPEnrollment{}, ErrTOTPAlreadyEnrolled
 		}
@@ -314,11 +326,11 @@ func matchTOTP(secret, code string, now time.Time, lastStep int64) (int64, bool)
 // RegenerateRecoveryCodes replaces the user's recovery codes with a new
 // set and returns it. The user must be enrolled.
 func (s *Service) RegenerateRecoveryCodes(ctx context.Context, userID string) ([]string, error) {
-	st, err := s.MFAStatus(ctx, userID)
+	enrolled, err := s.mfaEnrolled(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	if !st.Enrolled {
+	if !enrolled {
 		return nil, ErrTOTPNotEnrolled
 	}
 	codes, hashes, err := newRecoveryCodes()
