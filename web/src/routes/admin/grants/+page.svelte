@@ -3,15 +3,16 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
-  import { fromLocalInput, label, toLocalInput } from '$lib/admin/format';
+  import { label } from '$lib/admin/format';
+  import { grantTargetName, grantValidity } from '$lib/admin/grants';
   import { listAreasWithFloors, listDevices, listRoles, listUsers, type AdminArea, type AdminDevice, type AdminUser, type Grant, type Role } from '$lib/admin/types';
-  import { formatDate, t } from '$lib/i18n';
+  import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import type { FilterChip } from '$lib/admin/table';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import FilterBar from '$lib/components/admin/FilterBar.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
-  import Dialog from '$lib/components/Dialog.svelte';
+  import GrantDialog from '$lib/components/admin/GrantDialog.svelte';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
   import type { Floor } from '$lib/floors';
 
@@ -55,24 +56,9 @@
   });
 
   const nonGroups = $derived(devices.filter((d) => !d.is_group));
-  const caps = $derived(nonGroups.flatMap((d) => d.capabilities.map((c) => ({ id: c.id, text: `${d.name} / ${c.name}` }))));
 
-  function targetName(g: Grant): string {
-    switch (g.target_kind) {
-      case 'all':
-        return t('admin.grants.targets.all');
-      case 'area':
-        return areas.find((a) => a.id === g.target_id)?.name ?? g.target_id;
-      case 'device':
-        return devices.find((d) => d.id === g.target_id)?.name ?? g.target_id;
-      default:
-        return caps.find((c) => c.id === g.target_id)?.text ?? g.target_id;
-    }
-  }
-  const validity = (g: Grant) => {
-    const f = (s: string | null) => (s ? formatDate(new Date(s)) : '…');
-    return g.valid_from || g.valid_until ? `${f(g.valid_from)} – ${f(g.valid_until)}` : t('admin.grants.always');
-  };
+  const targetName = (g: Grant) => grantTargetName(g, { areas, floors, devices });
+  const validity = grantValidity;
   const subject = (g: Grant) => (g.role_id ? t('admin.effective.role', { name: g.subject_name }) : g.subject_name);
 
   // The search filters what is loaded; user, role and target ask the core.
@@ -113,62 +99,10 @@
     { key: 'valid', label: t('admin.grants.validity'), value: validity }
   ];
 
-  let form = $state<null | {
-    id: string;
-    subjectKind: 'user' | 'role';
-    subjectId: string;
-    targetKind: Grant['target_kind'];
-    targetId: string;
-    level: Grant['level'];
-    from: string;
-    until: string;
-  }>(null);
-
-  function openCreate() {
-    act.error = '';
-    form = { id: '', subjectKind: 'user', subjectId: '', targetKind: 'all', targetId: '', level: 'view', from: '', until: '' };
-  }
-  function openEdit(g: Grant) {
-    act.error = '';
-    form = {
-      id: g.id,
-      subjectKind: g.role_id ? 'role' : 'user',
-      subjectId: g.role_id ?? g.user_id ?? '',
-      targetKind: g.target_kind,
-      targetId: g.target_id,
-      level: g.level,
-      from: toLocalInput(g.valid_from),
-      until: toLocalInput(g.valid_until)
-    };
-  }
-
-  async function save(e: Event) {
-    e.preventDefault();
-    const f = form;
-    if (!f) return;
-    const from = fromLocalInput(f.from);
-    const until = fromLocalInput(f.until);
-    if (from && until && new Date(until) <= new Date(from)) {
-      act.error = t('admin.grants.bad_period');
-      return;
-    }
-    const ok = await act.run(() =>
-      f.id
-        ? request('PATCH', `/admin/grants/${encodeURIComponent(f.id)}`, { level: f.level, valid_from: from, valid_until: until })
-        : request('POST', '/admin/grants', {
-            ...(f.subjectKind === 'user' ? { user_id: f.subjectId } : { role_id: f.subjectId }),
-            target_kind: f.targetKind,
-            target_id: f.targetKind === 'all' ? '' : f.targetId,
-            level: f.level,
-            valid_from: from,
-            valid_until: until
-          })
-    );
-    if (ok) {
-      form = null;
-      await loadGrants();
-    }
-  }
+  // The dialog (shared with the role and user pages): undefined = closed, null = new grant.
+  let editing = $state<Grant | null | undefined>(undefined);
+  const openCreate = () => (editing = null);
+  const openEdit = (g: Grant) => (editing = g);
 
   async function remove(g: Grant) {
     if (await act.run(() => request('DELETE', `/admin/grants/${encodeURIComponent(g.id)}`))) await loadGrants();
@@ -182,7 +116,7 @@
   <div class="actions"><button type="button" onclick={openCreate}>{t('admin.grants.create')}</button></div>
 </div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
-{#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
+{#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
 
 <FilterBar {chips} onreset={resetFilters} id="grant-filters">
   {#snippet search()}
@@ -225,63 +159,20 @@
   <p class="meta">{t('common.loading')}</p>
 {/if}
 
-{#if form}
-  <Dialog title={form.id ? t('admin.grants.edit') : t('admin.grants.create')} oncancel={() => (form = null)}>
-    <form onsubmit={save}>
-      {#if form.id === ''}
-        <fieldset class="choices">
-          <legend>{t('admin.grants.subject')}</legend>
-          <label><input type="radio" bind:group={form.subjectKind} value="user" onchange={() => form && (form.subjectId = '')} /> {t('admin.grants.subject_user')}</label>
-          <label><input type="radio" bind:group={form.subjectKind} value="role" onchange={() => form && (form.subjectId = '')} /> {t('admin.grants.subject_role')}</label>
-        </fieldset>
-        <label class="field">
-          <span>{form.subjectKind === 'user' ? t('admin.grants.subject_user') : t('admin.grants.subject_role')}</span>
-          <select bind:value={form.subjectId} required>
-            <option value="" disabled></option>
-            {#if form.subjectKind === 'user'}
-              {#each users as u (u.id)}<option value={u.id}>{u.display_name}</option>{/each}
-            {:else}
-              {#each roles as r (r.id)}<option value={r.id}>{r.name}</option>{/each}
-            {/if}
-          </select>
-        </label>
-        <label class="field">
-          <span>{t('admin.grants.target_kind')}</span>
-          <select bind:value={form.targetKind} onchange={() => form && (form.targetId = '')}>
-            {#each ['all', 'area', 'device', 'capability'] as k (k)}<option value={k}>{label('admin.grants.targets', k)}</option>{/each}
-          </select>
-        </label>
-        {#if form.targetKind !== 'all'}
-          <label class="field">
-            <span>{t('admin.grants.target')}</span>
-            <select bind:value={form.targetId} required>
-              <option value="" disabled></option>
-              {#if form.targetKind === 'area'}
-                <AreaOptions {areas} {floors} />
-              {:else if form.targetKind === 'device'}
-                {#each nonGroups as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
-              {:else}
-                {#each caps as c (c.id)}<option value={c.id}>{c.text}</option>{/each}
-              {/if}
-            </select>
-          </label>
-        {/if}
-      {/if}
-      <label class="field">
-        <span>{t('admin.grants.level')}</span>
-        <select bind:value={form.level}>
-          {#each ['none', 'view', 'control'] as l (l)}<option value={l}>{label('admin.grants.levels', l)}</option>{/each}
-        </select>
-      </label>
-      <label class="field"><span>{t('admin.grants.valid_from')}</span><input type="datetime-local" bind:value={form.from} /></label>
-      <label class="field"><span>{t('admin.grants.valid_until')}</span><input type="datetime-local" bind:value={form.until} /></label>
-      {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
-      <div class="actions">
-        <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
-        <button type="submit" disabled={act.busy}>{t('common.save')}</button>
-      </div>
-    </form>
-  </Dialog>
+{#if editing !== undefined}
+  <GrantDialog
+    grant={editing}
+    {users}
+    {roles}
+    {areas}
+    {floors}
+    {devices}
+    oncancel={() => (editing = undefined)}
+    onsaved={async () => {
+      editing = undefined;
+      await loadGrants();
+    }}
+  />
 {/if}
 
 <ConfirmHost c={confirm} />
