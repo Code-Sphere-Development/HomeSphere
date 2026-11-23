@@ -132,10 +132,9 @@ func TestWeekViewRotationAndDone(t *testing.T) {
 	}
 	// After completing: the completion and the skipped date come from the
 	// history, one cell per date; no longer overdue. Today's planned date
-	// counts as the one just done (Next), so it is neither recorded nor
-	// open any more.
+	// counts as the one just done (Next): done by the same completion.
 	cur = row(week("2026-11-23", l.ID), "Flur")
-	if got := cellsString(cur); got != "2026-11-26 p2 open" || cur.Overdue {
+	if got := cellsString(cur); got != "2026-11-23 p1 done:ua, 2026-11-26 p2 open" || cur.Overdue {
 		t.Fatalf("after complete: %q %+v", got, cur)
 	}
 	if got := cellsString(row(week("2026-11-16", l.ID), "Flur")); got != "2026-11-16 p1 done:ua, 2026-11-19 p1 open" {
@@ -146,7 +145,7 @@ func TestWeekViewRotationAndDone(t *testing.T) {
 	// was edited) does not duplicate the computed cell.
 	f.exec(`INSERT INTO task_completions(id, task_id, due_date, done_at, done_by, person_id, skipped)
 		VALUES ('stale', ?, '2026-11-26', ?, 'ub', 'p3', 0)`, flur.ID, "2026-11-23T09:00:00.000000000Z")
-	if got := cellsString(row(week("2026-11-23", l.ID), "Flur")); got != "2026-11-26 p2 open" {
+	if got := cellsString(row(week("2026-11-23", l.ID), "Flur")); got != "2026-11-23 p1 done:ua, 2026-11-26 p2 open" {
 		t.Fatalf("duplicate guard: %q", got)
 	}
 
