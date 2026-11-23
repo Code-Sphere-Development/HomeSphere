@@ -198,3 +198,33 @@ func TestCheckTreeLimits(t *testing.T) {
 		wantUnsafe(t, CheckTree(ln, PluginLimits))
 	}
 }
+
+func TestCheckTreeRejectsHardlink(t *testing.T) {
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "a"), []byte("x"), 0o644)
+	if err := os.Link(filepath.Join(d, "a"), filepath.Join(d, "b")); err != nil {
+		t.Skip(err)
+	}
+	wantUnsafe(t, CheckTree(d, PluginLimits))
+}
+
+func TestExtractCountsImplicitDirs(t *testing.T) {
+	l := PluginLimits
+	l.MaxEntries = 2
+	_, err := extract(t, l, file("a/b/c", "x"))
+	wantUnsafe(t, err)
+	l.MaxEntries = 3
+	if _, err := extract(t, l, file("a/b/c", "x")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExtractRejectsImplicitThenExplicitDir(t *testing.T) {
+	_, err := extract(t, PluginLimits, file("a/f", "x"), dir("a/"))
+	wantUnsafe(t, err)
+}
+
+func TestExtractRejectsLongPath(t *testing.T) {
+	_, err := extract(t, PluginLimits, file(strings.Repeat("a/", 2100)+"f", "x"))
+	wantUnsafe(t, err)
+}
