@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
   import { formatDate, t } from '$lib/i18n';
   import { ack, levelIcons, loadMoreNotifications, loadNotifications, markAllRead, markRead, notifications } from '$lib/notify';
+  import { isTaskNotification, taskDashboardPath } from '$lib/tasks';
   import Icon from '../Icon.svelte';
 
   /**
@@ -17,6 +19,13 @@
   onMount(() => {
     if (!$notifications.loaded) void loadNotifications();
   });
+
+  /** A task reminder or the overdue digest leads to the Aufgaben dashboard (else the start page). */
+  async function openTasks() {
+    const path = await taskDashboardPath();
+    onclose?.();
+    await goto(path);
+  }
 
   /** Runs a read/acknowledge; a failure is shown (an unacknowledged critical entry must not look handled). */
   async function run(fn: () => Promise<void>, failure = 'notify.action_failed') {
@@ -62,6 +71,9 @@
           <p class="title">{n.title}</p>
           {#if n.body}<p class="body">{n.body}</p>{/if}
           <div class="row">
+            {#if isTaskNotification(n.key)}
+              <button type="button" onclick={openTasks}>{t('notify.open_tasks')}</button>
+            {/if}
             {#if n.level === 'critical' && !n.acked_at}
               <span class="needs-ack">{t('notify.needs_ack')}</span>
               <button type="button" disabled={busy} onclick={() => run(() => ack(n.id), 'notify.ack_failed')}>{t('notify.ack')}</button>

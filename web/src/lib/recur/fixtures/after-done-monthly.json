@@ -1,0 +1,25 @@
+{
+  "name": "monthly after completion (month end)",
+  "rule": {
+    "freq": "monthly",
+    "interval": 1,
+    "mode": "after_done"
+  },
+  "next": [
+    {
+      "due": "2026-01-10",
+      "done_on": "2026-01-31",
+      "today": "2026-01-31",
+      "next": "2026-02-28",
+      "skipped": []
+    },
+    {
+      "due": "2026-12-31",
+      "done_on": "2026-12-31",
+      "today": "2026-12-31",
+      "next": "2027-01-31",
+      "skipped": []
+    }
+  ],
+  "occurrences": []
+}

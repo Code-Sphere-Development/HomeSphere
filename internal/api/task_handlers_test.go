@@ -496,3 +496,75 @@ func TestTaskAudit(t *testing.T) {
 		t.Fatalf("actions %v, want %v", got, want)
 	}
 }
+
+// TestTodoDashboardShowsOnlyOwnLists: the Aufgaben dashboard is generated
+// from the viewer's lists; a foreign list (its id and name) never appears.
+func TestTodoDashboardShowsOnlyOwnLists(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	anna, annaID := e.signedIn("anna", false)
+	mine := newTaskList(t, admin, "Küche")
+	foreign := newTaskList(t, admin, "Geheim")
+	setTaskAccess(t, admin, mine, userLevel(annaID, "complete"))
+	newTask(t, admin, mine, map[string]any{"title": "Spülen", "due_date": e.tasks.Today().String(), "recurrence": weeklyRule(time.Now())})
+	newTask(t, admin, foreign, map[string]any{"title": "x", "due_date": e.tasks.Today().String(), "recurrence": weeklyRule(time.Now())})
+	id, slug := newDash(t, admin, "", map[string]any{"template": "todo"})
+	allow(t, admin, id, annaID)
+
+	r := anna.do("GET", "/api/v1/dashboards/"+slug+"?form_factor=desktop", nil)
+	if r.status != 200 {
+		t.Fatalf("dashboard: %d %s", r.status, r.raw)
+	}
+	if strings.Contains(string(r.raw), foreign) || strings.Contains(string(r.raw), "Geheim") {
+		t.Fatalf("foreign list leaked: %s", r.raw)
+	}
+	var out struct {
+		Layout struct {
+			Sections []struct {
+				Title   string `json:"title"`
+				Widgets []struct {
+					Type   string         `json:"type"`
+					Config map[string]any `json:"config"`
+				} `json:"widgets"`
+			} `json:"sections"`
+		} `json:"layout"`
+	}
+	if err := json.Unmarshal(r.raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	s := out.Layout.Sections
+	if len(s) != 2 || s[0].Widgets[0].Type != "chore_week" || s[1].Title != "Küche" || s[1].Widgets[0].Config["list_id"] != mine {
+		t.Fatalf("layout %s", r.raw)
+	}
+	// The admin sees both lists.
+	r = admin.do("GET", "/api/v1/dashboards/"+slug+"?form_factor=desktop", nil)
+	if !strings.Contains(string(r.raw), foreign) {
+		t.Fatalf("admin layout %s", r.raw)
+	}
+}
+
+// TestTaskPersons: names for assignees and rotations go to those who see
+// a list, by name; others get none.
+func TestTaskPersons(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	anna, annaID := e.signedIn("anna", false)
+	bob, _ := e.signedIn("bob", false)
+	for _, n := range []string{"Zoe", "Ben"} {
+		if r := admin.do("POST", "/api/v1/admin/persons", map[string]any{"name": n}); r.status != 201 {
+			t.Fatalf("person: %d %s", r.status, r.raw)
+		}
+	}
+	l := newTaskList(t, admin, "Küche")
+	setTaskAccess(t, admin, l, userLevel(annaID, "view"))
+	got := listOf(anna.do("GET", taskPath+"/persons", nil), "persons")
+	if len(got) != 2 || got[0]["name"] != "Ben" || got[1]["name"] != "Zoe" || got[0]["id"] == "" {
+		t.Fatalf("anna: %v", got)
+	}
+	if _, ok := got[0]["user_id"]; ok {
+		t.Fatalf("only id and name: %v", got[0])
+	}
+	if got := listOf(bob.do("GET", taskPath+"/persons", nil), "persons"); len(got) != 0 {
+		t.Fatalf("bob: %v", got)
+	}
+}

@@ -149,3 +149,25 @@ test('the first keystroke into a masked secret clears the mask', async () => {
   await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   expect(onsubmit.mock.calls[0][0]).toMatchObject({ token: 'neu' });
 });
+
+test('SchemaForm offers dynamic choice sets for a format (select and ticks)', async () => {
+  const onsubmit = vi.fn();
+  const s = {
+    type: 'object',
+    required: ['list_id'],
+    properties: {
+      list_id: { type: 'string', format: 'task-list', title: 'Liste' },
+      list_ids: { type: 'array', items: { type: 'string', format: 'task-list' }, title: 'Listen' }
+    }
+  };
+  const choices = { 'task-list': [{ value: 'l1', label: 'Bad' }, { value: 'l2', label: 'Küche' }] };
+  render(SchemaForm, { schema: s, value: { list_id: 'l2', list_ids: ['hidden'] }, choices, onsubmit });
+  const select = screen.getByLabelText(/Liste/) as HTMLSelectElement;
+  expect([...select.options].map((o) => o.textContent)).toEqual(['Bad', 'Küche']);
+  expect(select.value).toBe('l2');
+  await fireEvent.click(screen.getByRole('checkbox', { name: 'Küche' }));
+  await fireEvent.click(screen.getByRole('checkbox', { name: 'Bad' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  // In the order of the choices; a value not among them stays.
+  expect(onsubmit.mock.calls[0][0]).toEqual({ list_id: 'l2', list_ids: ['l1', 'l2', 'hidden'] });
+});

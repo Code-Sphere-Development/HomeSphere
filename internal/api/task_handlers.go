@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"smarthome/internal/dashboards"
 	"smarthome/internal/events"
 	"smarthome/internal/policy"
 	"smarthome/internal/tasks"
@@ -38,6 +39,7 @@ func (s *server) taskRoutes(r chi.Router) {
 		r.Get("/lists/{id}", s.getTaskList)
 		r.Post("/lists/{id}/tasks", s.createTask)
 		r.Get("/week", s.taskWeek)
+		r.Get("/persons", s.taskPersons)
 		r.Patch("/{taskId}", s.patchTask)
 		r.Delete("/{taskId}", s.deleteTask)
 		r.Post("/{taskId}/complete", s.completeTask)
@@ -518,6 +520,57 @@ func (s *server) taskWeek(w http.ResponseWriter, r *http.Request) {
 			OverdueSince: row.OverdueSince.String(), Cells: cells})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"days": days, "rows": rows})
+}
+
+// taskPersons answers the helper persons (id and name, by name) for
+// showing and choosing assignees and rotations: to callers who see at
+// least one list, else none.
+func (s *server) taskPersons(w http.ResponseWriter, r *http.Request) {
+	type personView struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	out := []personView{}
+	ctx := r.Context()
+	lists, err := s.deps.Tasks.VisibleLists(ctx, taskSubject(r))
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	if len(lists) > 0 && s.deps.Helpers != nil {
+		persons, err := s.deps.Helpers.Persons(ctx) // by name
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		for _, p := range persons {
+			out = append(out, personView{ID: p.ID, Name: p.Name})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"persons": out})
+}
+
+// dashboardTaskLists returns the task lists the caller sees, for a
+// standard dashboard made of them (Aufgaben), else nil. Task lists are for
+// signed-in sessions only (like /tasks): an API token gets none.
+func (s *server) dashboardTaskLists(ctx context.Context, d dashboards.Dashboard) ([]dashboards.TaskList, error) {
+	a := authFrom(ctx)
+	if d.Template != dashboards.TemplateTodo || s.deps.Tasks == nil || a == nil || a.session == nil {
+		return nil, nil
+	}
+	lists, err := s.deps.Tasks.VisibleLists(ctx, a.actor.Subject)
+	if err != nil {
+		return nil, err
+	}
+	recurring, err := s.deps.Tasks.RecurringLists(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]dashboards.TaskList, 0, len(lists))
+	for _, l := range lists { // by name
+		out = append(out, dashboards.TaskList{ID: l.ID, Name: l.Name, Recurring: recurring[l.ID]})
+	}
+	return out, nil
 }
 
 // Admins.

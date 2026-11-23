@@ -14,6 +14,7 @@ import (
 
 	"smarthome/internal/devices"
 	"smarthome/internal/ids"
+	"smarthome/internal/policy"
 	"smarthome/internal/store"
 )
 
@@ -77,6 +78,9 @@ type Service struct {
 	now     func() time.Time
 	catalog WidgetCatalog
 	market  *TemplateStore // installed marketplace templates; nil: none
+	// audience admits viewers to the dashboards of a template besides
+	// their access lists (SetTemplateAudience).
+	audience map[string]func(context.Context, policy.Subject) bool
 }
 
 // New returns a Service on db that knows the built-in widget types.
@@ -224,14 +228,14 @@ func (s *Service) MarketTemplates() []MarketTemplate {
 }
 
 // ExportTemplate turns the desktop layout of d (own or inherited; for a
-// standard dashboard the one generated from visible) into a template with
-// an id from the slug and the dashboard's title and icon. names and
-// capType describe the referenced objects (see Export).
-func (s *Service) ExportTemplate(ctx context.Context, d Dashboard, visible []devices.DeviceView,
+// standard dashboard the one generated from visible and lists) into a
+// template with an id from the slug and the dashboard's title and icon.
+// names and capType describe the referenced objects (see Export).
+func (s *Service) ExportTemplate(ctx context.Context, d Dashboard, visible []devices.DeviceView, lists []TaskList,
 	names func(kind, id string) string, capType func(capID string) string) (MarketTemplate, error) {
 	l := LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}
 	if d.Template != "" {
-		l = Generate(d.Template, visible, FFDesktop)
+		l = Generate(d.Template, visible, lists, FFDesktop)
 	} else if st, ok, err := s.StoredLayout(ctx, d.ID, FFDesktop); err != nil {
 		return MarketTemplate{}, err
 	} else if ok {
@@ -432,10 +436,11 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	})
 }
 
-// EnsureDefaults creates the standard dashboards (Beleuchtung, Medien,
-// Sicherheit, Raumklima, Wartung/Health) on the very first start. They are
-// open to admins only until access is granted. A default that was deleted
-// later is not created again.
+// EnsureDefaults creates the standard dashboards (Beleuchtung, Aufgaben,
+// Medien, Sicherheit, Raumklima, Wartung/Health) on the very first start.
+// They are open to admins only until access is granted (Aufgaben also to
+// whoever sees a task list, see SetTemplateAudience). A default that was
+// deleted later is not created again.
 func (s *Service) EnsureDefaults(ctx context.Context) error {
 	var done int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dashboard_flags WHERE name = ?`, flagDefaultsRun).Scan(&done); err != nil {
@@ -643,10 +648,11 @@ func (s *Service) DeleteLayout(ctx context.Context, dashboardID string, ff FormF
 }
 
 // Convert turns a standard dashboard into an own one: the layouts generated
-// from visible (the devices of the converting admin) for all three form
-// factors are stored and the template link is cleared, so the template is
-// offered again. ErrInvalid for a dashboard that is not a template one.
-func (s *Service) Convert(ctx context.Context, dashboardID string, visible []devices.DeviceView) (Dashboard, error) {
+// from visible and lists (the devices and task lists of the converting
+// admin) for all three form factors are stored and the template link is
+// cleared, so the template is offered again. ErrInvalid for a dashboard
+// that is not a template one.
+func (s *Service) Convert(ctx context.Context, dashboardID string, visible []devices.DeviceView, lists []TaskList) (Dashboard, error) {
 	d, err := s.Get(ctx, dashboardID)
 	if err != nil {
 		return Dashboard{}, err
@@ -666,7 +672,7 @@ func (s *Service) Convert(ctx context.Context, dashboardID string, visible []dev
 			return ErrConflict // converted meanwhile
 		}
 		for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
-			l := Generate(d.Template, visible, ff)
+			l := Generate(d.Template, visible, lists, ff)
 			raw, err := json.Marshal(l)
 			if err != nil {
 				return err
@@ -686,13 +692,14 @@ func (s *Service) Convert(ctx context.Context, dashboardID string, visible []dev
 }
 
 // LayoutFor returns what the viewer sees on the dashboard for ff. Template
-// dashboards are generated from visible; own dashboards use their stored
+// dashboards are generated from visible and lists (the viewer's task
+// lists, used by the Aufgaben dashboard); own dashboards use their stored
 // layout (own or inherited, restricted to what the viewer may see) or,
 // without one, an empty layout. extraAreas are area ids treated as visible
 // besides those of visible devices (administrators pass all areas).
-func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.DeviceView, ff FormFactor, extraAreas ...string) (LayoutView, error) {
+func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.DeviceView, lists []TaskList, ff FormFactor, extraAreas ...string) (LayoutView, error) {
 	if d.Template != "" {
-		l := Generate(d.Template, visible, ff)
+		l := Generate(d.Template, visible, lists, ff)
 		return LayoutView{Layout: l}, nil
 	}
 	st, ok, err := s.StoredLayout(ctx, d.ID, ff)

@@ -617,3 +617,22 @@ func (s *Store) ListCounts(ctx context.Context, today Date) (map[string]ListCoun
 	}
 	return out, rows.Err()
 }
+
+// RecurringLists returns the ids of the lists that hold recurring tasks
+// (the cleaning plan of the Aufgaben dashboard shows those).
+func (s *Store) RecurringLists(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT list_id FROM tasks WHERE recurrence <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}

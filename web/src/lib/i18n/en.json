@@ -1613,7 +1613,9 @@
       "none": "This widget has no further settings.",
       "apply": "Apply",
       "remove": "Remove widget",
-      "text": "Text"
+      "text": "Text",
+      "list_id": "List",
+      "list_ids": "Lists (none: all with recurring tasks)"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",
@@ -1652,7 +1654,8 @@
     },
     "loading_failed": "Notifications could not be loaded.",
     "action_failed": "The change could not be saved. Please try again.",
-    "ack_failed": "Acknowledging failed – the critical message keeps repeating. Please acknowledge again."
+    "ack_failed": "Acknowledging failed – the critical message keeps repeating. Please acknowledge again.",
+    "open_tasks": "Go to tasks"
   },
   "automations": {
     "fields": {
@@ -2476,5 +2479,141 @@
   },
   "floors": {
     "none": "No floor"
+  },
+  "tasks": {
+    "weekday_short": {
+      "mo": "Mon",
+      "tu": "Tue",
+      "we": "Wed",
+      "th": "Thu",
+      "fr": "Fri",
+      "sa": "Sat",
+      "su": "Sun"
+    },
+    "rule": {
+      "title": "Recurrence",
+      "repeat": "Repeat",
+      "every": "Every",
+      "interval": "Interval",
+      "unit": {
+        "daily": "day(s)",
+        "weekly": "week(s)",
+        "monthly": "month(s)",
+        "yearly": "year(s)"
+      },
+      "mode": "Count",
+      "mode_fixed": "On a fixed schedule",
+      "mode_after_done": "From the day of completion",
+      "weekdays": "On weekdays",
+      "monthday": "On day of month",
+      "month": "In month",
+      "preview": "Preview",
+      "next_dates": "The next dates",
+      "next_dates_after_done": "The next dates, each completed on its due day",
+      "needs_due": "Set a due date for recurrence and preview.",
+      "invalid": {
+        "interval": "The interval must be between 1 and 365.",
+        "weekdays": "Choose at least one weekday.",
+        "monthday": "This day does not exist in the chosen month.",
+        "month": "Choose a month.",
+        "freq": "Choose a recurrence.",
+        "mode": "Choose how to count."
+      },
+      "and": "and",
+      "daily_one": "Every day",
+      "daily_other": "Every {n} days",
+      "weekly_one": "Every week on {days}",
+      "weekly_other": "Every {n} weeks on {days}",
+      "monthly_one": "Every month on day {day}",
+      "monthly_other": "Every {n} months on day {day}",
+      "month_end": "(the last day in shorter months)",
+      "yearly_one": "Every year on {month} {day}",
+      "yearly_other": "Every {n} years on {month} {day}",
+      "daily_after_one": "One day after completion",
+      "daily_after_other": "Every {n} days after completion",
+      "weekly_after_one": "One week after completion",
+      "weekly_after_other": "Every {n} weeks after completion",
+      "monthly_after_one": "One month after completion",
+      "monthly_after_other": "Every {n} months after completion",
+      "yearly_after_one": "One year after completion",
+      "yearly_after_other": "Every {n} years after completion"
+    },
+    "due": {
+      "today": "today",
+      "tomorrow": "tomorrow",
+      "in_days": "in {n} days",
+      "on": "on {date}",
+      "overdue_one": "overdue for 1 day",
+      "overdue_other": "overdue for {n} days"
+    },
+    "list": {
+      "no_list": "No list chosen. Choose a list in the widget settings.",
+      "no_access": "No permission",
+      "failed": "The tasks could not be loaded.",
+      "counts": "{open} open",
+      "counts_overdue": "{open} open, {overdue} of them overdue",
+      "empty": "No open tasks.",
+      "new": "New task",
+      "add": "Add",
+      "show_done": "Show completed",
+      "hide_done": "Hide completed",
+      "complete": "Complete “{title}”",
+      "reopen": "Reopen",
+      "reopen_title": "Reopen “{title}”",
+      "done": "Done",
+      "recurring": "recurring",
+      "assignee": "Assigned: {name}",
+      "edit": "Edit “{title}”",
+      "completed": "“{title}” done.",
+      "undo": "Undo",
+      "already_done": "The task was completed or changed meanwhile.",
+      "undo_expired": "This can no longer be undone.",
+      "action_failed": "That did not work. Please try again."
+    },
+    "week": {
+      "title": "Chore plan",
+      "prev": "Previous week",
+      "next": "Next week",
+      "this_week": "This week",
+      "range": "{from} – {to}",
+      "task": "Task",
+      "today": "today",
+      "empty": "No recurring tasks this week.",
+      "nothing": "Nothing planned",
+      "done": "done",
+      "open": "open",
+      "skipped": "skipped",
+      "overdue": "overdue",
+      "nobody": "nobody",
+      "complete": "Complete “{title}” for today",
+      "tick": "Complete",
+      "failed": "The chore plan could not be loaded."
+    },
+    "dialog": {
+      "new_title": "New task",
+      "edit_title": "Edit task",
+      "title": "Title",
+      "notes": "Note",
+      "due_date": "Due on",
+      "due_time": "Time",
+      "assignee": "Assigned to",
+      "nobody": "Nobody",
+      "rotation": "Rotation",
+      "rotation_hint": "People taking turns when the task is completed, in order. Drag to sort or use the arrows.",
+      "rotation_empty": "No rotation.",
+      "rotation_add": "Add person",
+      "rotation_choose": "Choose person",
+      "move_up": "Move {name} up",
+      "move_down": "Move {name} down",
+      "remove": "Remove {name}",
+      "delete": "Delete",
+      "delete_confirm": "Really delete?",
+      "save": "Save",
+      "title_required": "Please enter a title.",
+      "due_required": "A recurring task needs a due date.",
+      "rule_invalid": "The recurrence is incomplete.",
+      "save_failed": "The task could not be saved.",
+      "delete_failed": "The task could not be deleted."
+    }
   }
 }

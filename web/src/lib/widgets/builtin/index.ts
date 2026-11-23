@@ -4,6 +4,7 @@ import type { Locale, WidgetProps } from '../contract';
 import { registry, specFromJSON, type BuiltinSpecJSON, type Registry } from '../registry';
 import Area from './Area.svelte';
 import Camera from './Camera.svelte';
+import ChoreWeek from './ChoreWeek.svelte';
 import Climate from './Climate.svelte';
 import Clock from './Clock.svelte';
 import Cover from './Cover.svelte';
@@ -15,6 +16,7 @@ import Light from './Light.svelte';
 import Lock from './Lock.svelte';
 import Media from './Media.svelte';
 import Spacer from './Spacer.svelte';
+import TaskList from './TaskList.svelte';
 import Text from './Text.svelte';
 import Tile from './Tile.svelte';
 import Value from './Value.svelte';
@@ -44,6 +46,8 @@ const builtins: Record<string, Meta> = {
     component: HealthSummary
   },
   health_list: { title: { de: 'Gesundheit (Liste)', en: 'Health (list)' }, icon: 'mdi:heart-pulse', component: HealthList },
+  task_list: { title: { de: 'Aufgabenliste', en: 'Task list' }, icon: 'mdi:format-list-checks', component: TaskList },
+  chore_week: { title: { de: 'Putzplan', en: 'Chore plan' }, icon: 'mdi:calendar', component: ChoreWeek },
   clock: { title: { de: 'Uhr', en: 'Clock' }, icon: 'mdi:clock-outline', component: Clock },
   text: { title: { de: 'Text', en: 'Text' }, icon: 'mdi:format-text', component: Text },
   spacer: { title: { de: 'Abstand', en: 'Spacer' }, icon: 'mdi:arrow-expand-horizontal', component: Spacer }
