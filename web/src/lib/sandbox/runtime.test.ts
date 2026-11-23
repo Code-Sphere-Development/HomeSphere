@@ -188,3 +188,18 @@ test('runtime reports uncaught errors of the frame once', async () => {
   await new Promise((r) => setTimeout(r, 20));
   expect(requests.filter((r) => r.op === 'error')).toEqual([expect.objectContaining({ args: { message: 'boom' } })]);
 });
+
+test('runtime defines window.smarthome before a page module is evaluated', async () => {
+  // The only page test of this file: the bridge cannot be redefined once set.
+  const w = window as Window & { smarthome?: { pluginAction?: unknown } };
+  let seenAtImport: unknown = 'not imported';
+  const e = env({
+    importModule: vi.fn(async () => {
+      seenAtImport = w.smarthome?.pluginAction;
+      customElements.define('x-page-probe', class extends HTMLElement {});
+    })
+  });
+  const { requests } = start(init({ kind: 'page', script: 'page.js', element: 'x-page-probe' }), e);
+  await vi.waitFor(() => expect(requests.map((r) => r.op)).toContain('ready'));
+  expect(typeof seenAtImport).toBe('function');
+});

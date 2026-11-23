@@ -77,3 +77,40 @@ test('filters hide behind "Filter"; active ones count, show as chips and reset',
   await fireEvent.click(screen.getByRole('button', { name: 'Filter zurücksetzen' }));
   await waitFor(() => expect(names()).toHaveLength(3));
 });
+
+test('the room column sorts by floor level, then room name, not by the label', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url === '/api/v1/admin/devices')
+        return json({
+          devices: [
+            dev('d1', 'Lampe Bad', 'bad', 'hue', [cap('c1', 'light', 'available')], 'available'),
+            dev('d2', 'Sensor', null, 'hue', [cap('c2', 'temperature', 'available')], 'available'),
+            dev('d3', 'Lampe Küche', 'kueche', 'hue', [cap('c3', 'light', 'available')], 'available'),
+            dev('d4', 'Lampe Arbeit', 'arbeit', 'hue', [cap('c4', 'light', 'available')], 'available')
+          ]
+        });
+      if (url === '/api/v1/admin/areas')
+        return json({
+          areas: [
+            { id: 'bad', name: 'Bad', position: 0, floor_id: 'og' },
+            { id: 'kueche', name: 'Küche', position: 1, floor_id: 'eg' },
+            { id: 'arbeit', name: 'Arbeitszimmer', position: 2, floor_id: 'og' }
+          ],
+          floors: [
+            { id: 'og', name: 'OG', level: 1, icon: '' },
+            { id: 'eg', name: 'EG', level: 0, icon: '' }
+          ]
+        });
+      if (url === '/api/v1/admin/merge-suggestions') return json({ suggestions: [] });
+      if (url === '/api/v1/admin/plugins') return json({ plugins: [{ id: 'hue', name: { de: 'Philips Hue' } }] });
+      return json({}, 404);
+    })
+  );
+  render(Page);
+  await waitFor(() => expect(names()).toHaveLength(4));
+  await fireEvent.click(screen.getByRole('button', { name: /^Raum/ }));
+  // "Küche (EG)" before "Arbeitszimmer (OG)" and "Bad (OG)"; without a room last.
+  await waitFor(() => expect(names()).toEqual(['Lampe Küche', 'Lampe Arbeit', 'Lampe Bad', 'Sensor']));
+});

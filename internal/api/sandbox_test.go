@@ -70,6 +70,9 @@ func mustToken(t *testing.T, b *browser, body map[string]any) string {
 	if r.body["base_url"] != "/sandbox/"+tok+"/" {
 		t.Fatalf("base_url %v", r.body["base_url"])
 	}
+	if r.body["expires_in"] != float64(sandboxTokenTTL/time.Second) {
+		t.Fatalf("expires_in %v", r.body["expires_in"])
+	}
 	return tok
 }
 

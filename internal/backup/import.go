@@ -159,22 +159,24 @@ func (s *Service) Import(ctx context.Context, b Bundle, opts ImportOptions) ([]C
 
 // input is the parsed files; a nil field means the file was not there.
 type input struct {
-	Settings   map[string]any
-	Roles      []Role
-	Floors     []Floor
-	Areas      []Area
-	Devices    []Device
-	Groups     []Device
-	Users      []User
-	Grants     []Grant
-	Dashboards []Dashboard
-	Plugins    []Plugin
+	Settings      map[string]any
+	Roles         []Role
+	Floors        []Floor
+	DeletedFloors []string
+	Areas         []Area
+	Devices       []Device
+	Groups        []Device
+	Users         []User
+	Grants        []Grant
+	Dashboards    []Dashboard
+	Plugins       []Plugin
 }
 
 func parseBundle(b Bundle) (*input, error) {
 	in := &input{}
 	targets := map[string]any{
-		"settings.yaml": &in.Settings, "roles.yaml": &in.Roles, "floors.yaml": &in.Floors, "areas.yaml": &in.Areas, "devices.yaml": &in.Devices,
+		"settings.yaml": &in.Settings, "roles.yaml": &in.Roles, "floors.yaml": &in.Floors, "deleted_floors.yaml": &in.DeletedFloors,
+		"areas.yaml": &in.Areas, "devices.yaml": &in.Devices,
 		"groups.yaml": &in.Groups, "users.yaml": &in.Users, "grants.yaml": &in.Grants, "dashboards.yaml": &in.Dashboards,
 		"plugins.yaml": &in.Plugins,
 	}
@@ -329,7 +331,7 @@ func encodeJSON(kind, id, field string, v any, def string) (string, error) {
 
 func (im *importer) apply(in *input) error {
 	steps := []func(*input) error{
-		im.settings, im.roles, im.floors, im.areas, im.devices, im.users, im.grants, im.dashboards, im.plugins,
+		im.settings, im.roles, im.floors, im.deletedFloors, im.areas, im.devices, im.users, im.grants, im.dashboards, im.plugins,
 	}
 	for _, step := range steps {
 		if err := step(in); err != nil {
@@ -416,8 +418,29 @@ func (im *importer) floors(in *input) error {
 	return nil
 }
 
-// areas imports areas.yaml. A floor in the file is the configuration's
-// decision (floor_manual): integrations do not override it afterwards.
+// deletedFloors imports deleted_floors.yaml (absent in older exports):
+// names of floors that exist (after floors.yaml) are not remembered as
+// deleted, as when an administrator creates a floor of that name.
+func (im *importer) deletedFloors(in *input) error {
+	for _, name := range in.DeletedFloors {
+		if strings.TrimSpace(name) == "" {
+			return invalid("deleted floor", name, "name required")
+		}
+		if err := im.exec("deleted floor", name, `INSERT INTO deleted_floor_names (name, deleted_at) VALUES (?, ?)
+			ON CONFLICT(name) DO NOTHING`, name, im.now); err != nil {
+			return err
+		}
+	}
+	if len(in.DeletedFloors) == 0 {
+		return nil
+	}
+	_, err := im.tx.ExecContext(im.ctx, `DELETE FROM deleted_floor_names WHERE name IN (SELECT name FROM floors)`)
+	return err
+}
+
+// areas imports areas.yaml. The area's floor_manual is taken as exported;
+// an export without it (older versions) counts a floor in the file as the
+// configuration's decision: integrations do not override it afterwards.
 func (im *importer) areas(in *input) error {
 	if err := uniqueIDs("area", in.Areas, func(a Area) string { return a.ID }); err != nil {
 		return err
@@ -434,11 +457,19 @@ func (im *importer) areas(in *input) error {
 		if err := im.exec("area", a.ID, `INSERT INTO areas (id, name, position, floor_id, floor_manual, created_at) VALUES (?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position, floor_id = excluded.floor_id,
 				floor_manual = MAX(floor_manual, excluded.floor_manual)`,
-			a.ID, a.Name, a.Position, a.FloorID, b2i(a.FloorID != nil), im.now); err != nil {
+			a.ID, a.Name, a.Position, a.FloorID, b2i(floorManual(a)), im.now); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// floorManual is the floor_manual of an imported area (see areas).
+func floorManual(a Area) bool {
+	if a.FloorManual != nil {
+		return *a.FloorManual
+	}
+	return a.FloorID != nil
 }
 
 // devices imports devices.yaml and groups.yaml with the registry's rules

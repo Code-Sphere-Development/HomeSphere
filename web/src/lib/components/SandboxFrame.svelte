@@ -6,6 +6,7 @@
   import { createBridge as createPluginBridge } from '$lib/plugins';
   import { createBridge, type Bridge, type BridgeHandlers } from '$lib/sandbox/bridge';
   import { INIT_TYPE, MAX_PAGE_HEIGHT, navigateTarget } from '$lib/sandbox/protocol';
+  import { refreshDelay, type TokenLifetime } from '$lib/sandbox/refresh';
   import { currentTheme } from '$lib/sandbox/theme';
   import type { HistoryRange, WidgetHost, WidgetProps } from '$lib/widgets/contract';
 
@@ -52,8 +53,6 @@
 
   /** The frame must report ready by then (the runtime itself waits 10 s for the element). */
   const READY_TIMEOUT_MS = 20_000;
-  /** A new token is fetched this long before the current one expires. */
-  const REFRESH_BEFORE_MS = 60_000;
   /**
    * Reloads after an overload before the frame counts as failed: every
    * reload costs a token, and the core keeps a bounded number per session
@@ -61,10 +60,9 @@
    */
   const MAX_OVERLOAD_RELOADS = 3;
 
-  interface TokenResponse {
+  interface TokenResponse extends TokenLifetime {
     token: string;
     base_url: string;
-    expires_at: string;
   }
 
   let container = $state<HTMLDivElement>();
@@ -240,10 +238,7 @@
       f.src = `${tok.base_url}frame.html`;
       frame = f;
       target.replaceChildren(f);
-      const expires = Date.parse(tok.expires_at);
-      if (Number.isFinite(expires)) {
-        refreshTimer = setTimeout(() => void open(), Math.max(0, expires - Date.now() - REFRESH_BEFORE_MS));
-      }
+      refreshTimer = setTimeout(() => void open(), refreshDelay(tok));
     }
 
     void open();

@@ -58,13 +58,16 @@ const INTEGRATIONS_TAB = ADMIN_AREAS.flatMap((a) => a.pages).find((pg) => pg.plu
  */
 const DETAIL_PAGES = new Set(['zigbee/device']);
 
+/** Whether a plugin page is only a link target (DETAIL_PAGES), not listed. */
+export const isDetailPage = (pluginId: string, pageId: string) => DETAIL_PAGES.has(`${pluginId}/${pageId}`);
+
 /** The plugin entries of an area (list at `base`): a plugin with one page opens it, one with several its own list below `base`. */
 function pluginNodes(plugins: PluginUI[], lang: string, base: string): HubNode[] {
   const out: HubNode[] = [];
   for (const p of plugins) {
     const name = localized(p.name, lang) || p.plugin_id;
     const pages: HubNode[] = p.pages
-      .filter((pg) => !DETAIL_PAGES.has(`${p.plugin_id}/${pg.id}`))
+      .filter((pg) => !isDetailPage(p.plugin_id, pg.id))
       .map((pg) => ({
         id: `${p.plugin_id}/${pg.id}`,
         href: `/p/${encodeURIComponent(p.plugin_id)}/${encodeURIComponent(pg.id)}`,

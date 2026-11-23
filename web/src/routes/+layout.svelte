@@ -24,7 +24,7 @@
   import Icon from '$lib/components/Icon.svelte';
   import { mdiChevronLeft } from '@mdi/js';
   import { buildAdminTree, isAdminPath, parentOf, type HubNode } from '$lib/admin-nav';
-  import { settingsRoot } from '$lib/components/settings/sections';
+  import { settingsRoot, settingsTree } from '$lib/components/settings/sections';
 
   let { children }: { children: Snippet } = $props();
   let failed = $state(false);
@@ -151,6 +151,8 @@
     if ($app.me?.is_admin && isAdminPath(path)) return parentOf(buildAdminTree($app.plugins, $locale), path, page.url.searchParams.get('from'));
     void $locale;
     if (path.startsWith('/settings/')) return parentOf(settingsRoot(), path);
+    // Others reach plugin pages from the settings' Integrationen section.
+    if (!$app.me?.is_admin && path.startsWith('/p/')) return parentOf(settingsTree($app.plugins, $locale), path);
     return null;
   });
   // Kiosk (per client): no navigation, idle return, wake lock, night dimming.
