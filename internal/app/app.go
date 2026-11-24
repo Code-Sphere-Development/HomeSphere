@@ -23,6 +23,7 @@ import (
 	"smarthome/internal/audit"
 	"smarthome/internal/automations"
 	"smarthome/internal/backup"
+	"smarthome/internal/calendar"
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
@@ -132,6 +133,9 @@ type App struct {
 	appCheck    *apps.Checker
 	appService  *api.AppService
 	tasks       *tasks.Store
+	// calendars and calendarSvc keep the calendar sources and sync them.
+	calendars   *calendar.Store
+	calendarSvc *calendar.Service
 	// taskAuto feeds the task triggers and runs task_create (spec §9).
 	taskAuto *tasks.Automations
 	// marketSources and marketInst are the marketplace: sources (index
@@ -292,6 +296,12 @@ func New(cfg Config) (*App, error) {
 	a.taskAuto = tasks.NewAutomations(a.tasks, policy.NewIdentityLookup(a.identity), a.bus, nil,
 		tasks.ReminderTimeSetting(a.settings))
 	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity, a.taskAuto))
+	// Calendars: CalDAV accounts and ICS subscriptions; the sync runs in
+	// Run, times are read in the home's time zone. Passwords are sealed
+	// with the secret box.
+	a.calendars = calendar.NewStore(db, box, time.Now)
+	a.calendarSvc = calendar.NewService(a.calendars, a.bus, realClock{},
+		func() *time.Location { return geo().Loc }, calendar.DefaultClientFactory)
 	// Notifications: the center of every user; Web Push and Telegram
 	// register as channels.
 	a.notifier = notify.New(notify.Config{DB: db, Users: a.identity, Access: a.devices, Bus: a.bus,
@@ -358,7 +368,7 @@ func New(cfg Config) (*App, error) {
 		Admins:       a.identity,
 		Audit:        a.audit,
 		Backup:       a.backup,
-		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram, a.appCheck},
+		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram, a.appCheck, a.calendarSvc},
 		DataDir:      l.Root,
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
@@ -444,6 +454,9 @@ func New(cfg Config) (*App, error) {
 		Market:           a.marketSources,
 		MarketInstaller:  a.marketInst,
 		Tasks:            a.tasks,
+		Calendars:        a.calendars,
+		CalendarService:  a.calendarSvc,
+		CalendarLocation: func() *time.Location { return geo().Loc },
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
@@ -790,6 +803,14 @@ func (a *App) Run(ctx context.Context) (err error) {
 		stopTasks()
 		tasksWG.Wait()
 	}()
+	// Calendars are synced while the core runs.
+	calendarCtx, stopCalendars := context.WithCancel(context.Background())
+	var calendarWG sync.WaitGroup
+	calendarWG.Go(func() { a.calendarSvc.Run(calendarCtx) })
+	defer func() {
+		stopCalendars()
+		calendarWG.Wait()
+	}()
 	// The default rules (disabled) are created once an administrator and
 	// matching devices exist: right away, and later while some are still
 	// missing (first setup, devices added afterwards).
@@ -976,4 +997,12 @@ func (a *App) createDefaultRules(ctx context.Context) error {
 		}
 	}
 	return a.automations.EnsureDefaults(ctx, in)
+}
+
+// realClock is the wall clock of the calendar service.
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+func (realClock) AfterFunc(d time.Duration, f func()) automations.Timer {
+	return time.AfterFunc(d, f)
 }
