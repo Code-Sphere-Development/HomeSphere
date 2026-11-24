@@ -1618,6 +1618,31 @@
     }
   },
   "editor": {
+    "settings": {
+      "title": "Dashboard-Einstellungen",
+      "background": "Hintergrund",
+      "none": "Kein Hintergrund",
+      "image": "Eigenes Bild",
+      "upload": "Bild hochladen",
+      "replace": "Bild ersetzen",
+      "remove": "Bild entfernen",
+      "dim": "Abdunkeln",
+      "dim_value": "{value} %",
+      "too_large": "Das Bild ist zu groß (höchstens 5 MB).",
+      "bad_type": "Nur JPEG, PNG oder WebP.",
+      "preset": {
+        "sand": "Sand",
+        "mist": "Nebel",
+        "sage": "Salbei",
+        "dusk": "Abend",
+        "ocean": "Ozean",
+        "ember": "Glut",
+        "forest": "Wald",
+        "night": "Nacht"
+      },
+      "unknown_icon": "Unbekanntes Symbol. Möglich sind Namen wie „home“ oder „sofa“ (Vorschläge beim Tippen).",
+      "title_required": "Bitte einen Namen angeben."
+    },
     "edit": "Bearbeiten",
     "done": "Fertig",
     "toolbar": "Dashboard bearbeiten",

@@ -1,4 +1,4 @@
-import { request } from './api';
+import { request, requestRaw } from './api';
 import type { FormFactor } from './formfactor';
 
 /** dashboardView of internal/api/dashboard_handlers.go. */
@@ -12,6 +12,68 @@ export interface Dashboard {
   position: number;
   template: string | null;
   created_at: string;
+  /** Absent in answers of older cores: no background. */
+  background?: DashboardBackground;
+}
+
+/** The fixed background presets (CSS tokens --dash-bg-<id>, light and dark). */
+export const BACKGROUND_PRESETS = ['sand', 'mist', 'sage', 'dusk', 'ocean', 'ember', 'forest', 'night'] as const;
+export type BackgroundPreset = (typeof BACKGROUND_PRESETS)[number];
+
+/**
+ * The background of a dashboard (internal/dashboards Background): none, a
+ * preset or the own image darkened by dim percent (0..80 in steps of 10).
+ * The answers for a single dashboard add `has_image` and `url` (with
+ * ?v=<hash>) whenever an image is stored, also one kept behind a preset or
+ * none; lists leave both out.
+ */
+export type DashboardBackground = (
+  | { kind: 'none' }
+  | { kind: 'preset'; preset: BackgroundPreset }
+  | { kind: 'image'; dim: number }
+) & { has_image?: boolean; url?: string };
+
+export const DEFAULT_BACKGROUND_DIM = 40;
+/** Largest background image the core accepts (5 MiB). */
+export const MAX_BACKGROUND_BYTES = 5 * 1024 * 1024;
+const BACKGROUND_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+/**
+ * Checks a file before uploading it as a background: the i18n key of the
+ * reason it is refused, or null. The core checks the content again.
+ */
+export function backgroundFileProblem(file: File): string | null {
+  if (!BACKGROUND_TYPES.includes(file.type)) return 'editor.settings.bad_type';
+  if (file.size > MAX_BACKGROUND_BYTES) return 'editor.settings.too_large';
+  return null;
+}
+
+/** The fields the dashboard settings change (PATCH sends only the given ones). */
+export interface DashboardPatch {
+  title?: string;
+  icon?: string;
+  nav_icon?: string;
+  show_in_sidebar?: boolean;
+  background?: { kind: 'none' } | { kind: 'preset'; preset: BackgroundPreset } | { kind: 'image'; dim: number };
+}
+
+/** PATCH /admin/dashboards/{id}. */
+export async function patchDashboard(id: string, fields: DashboardPatch): Promise<void> {
+  await request('PATCH', `/admin/dashboards/${encodeURIComponent(id)}`, fields);
+}
+
+/**
+ * PUT /admin/dashboards/{id}/background-image: stores the file as the
+ * background image (the core shows it at once). 413 too_large, 415
+ * unsupported_media_type. Returns the dashboard with the new image url.
+ */
+export async function uploadBackground(id: string, file: File): Promise<Dashboard> {
+  return requestRaw('PUT', `/admin/dashboards/${encodeURIComponent(id)}/background-image`, file, file.type || 'application/octet-stream');
+}
+
+/** DELETE /admin/dashboards/{id}/background-image: the image is gone, an image background becomes none. */
+export async function deleteBackground(id: string): Promise<void> {
+  await request('DELETE', `/admin/dashboards/${encodeURIComponent(id)}/background-image`);
 }
 
 /** internal/dashboards WidgetV2 (a grid widget of a section; types: tile, group, health_summary, health_list, text, ...). */

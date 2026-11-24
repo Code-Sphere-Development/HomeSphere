@@ -6,6 +6,7 @@
  * the user "gast") and independently of the Zigbee cases.
  */
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { adminContext, api, ok, PASSWORD, type Json } from './helpers';
 
@@ -303,6 +304,64 @@ test('Zweiter Tab „Obergeschoss“ mit Info-Chip: ein Benutzer sieht unter /d/
     await expect(up.locator('ul.subheader')).toHaveCount(0);
   } finally {
     await user.close();
+  }
+});
+
+// --- dashboard settings and background -------------------------------------------
+
+test('Dashboard-Einstellungen: Titel und Hintergrund „Ozean“, dann eigenes Bild, das ein Benutzer mit Zugriff lädt', async ({ browser }) => {
+  const d = await ok(admin.request, 'POST', '/admin/dashboards', { title: 'E2E Hintergrund', position: 96 });
+  const roles = (await ok(admin.request, 'GET', '/admin/roles')).roles as Json[];
+  const guestRole = roles.find((r) => r.name === 'Gast');
+  expect(guestRole).toBeTruthy();
+  await ok(admin.request, 'PUT', `/admin/dashboards/${d.id}/access`, [{ role_id: guestRole.id, allowed: true }]);
+
+  // The admin opens the own dashboard, Bearbeiten, then the pencil next to the title.
+  await page.goto(`/d/${d.slug}`);
+  await page.getByRole('button', { name: 'Bearbeiten' }).click();
+  await page.getByRole('button', { name: 'Dashboard-Einstellungen' }).click();
+  let dialog = page.getByRole('dialog', { name: 'Dashboard-Einstellungen' });
+  await dialog.getByLabel('Name').fill('E2E Meer');
+  await dialog.locator('label.swatch').filter({ hasText: 'Ozean' }).click();
+  await expect(dialog.getByRole('radio', { name: 'Ozean' })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Speichern' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'E2E Meer' })).toBeVisible();
+  await expect(page.locator('.dash-bg')).toHaveAttribute('style', /var\(--dash-bg-ocean\)/);
+  let view = await ok(admin.request, 'GET', `/dashboards/${d.slug}`);
+  expect(view.dashboard.title).toBe('E2E Meer');
+  expect(view.dashboard.background).toEqual({ kind: 'preset', preset: 'ocean' });
+
+  // Then an own image: stored at once, shown as the background after saving.
+  await page.getByRole('button', { name: 'Dashboard-Einstellungen' }).click();
+  dialog = page.getByRole('dialog', { name: 'Dashboard-Einstellungen' });
+  await dialog.locator('input[type=file]').setInputFiles(join(__dirname, 'fixtures', 'dashboard-background.png'));
+  await expect(dialog.getByRole('radio', { name: 'Eigenes Bild' })).toBeChecked();
+  await expect(dialog.getByRole('slider', { name: 'Abdunkeln' })).toHaveValue('40');
+  await dialog.getByRole('button', { name: 'Speichern' }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Fertig' }).click();
+  await expect(page.locator('.dash-bg img')).toBeVisible();
+  view = await ok(admin.request, 'GET', `/dashboards/${d.slug}`);
+  expect(view.dashboard.background).toMatchObject({ kind: 'image', dim: 40, has_image: true });
+  expect(view.dashboard.background.url).toMatch(new RegExp(`^/api/v1/dashboards/${d.id}/background-image\\?v=`));
+
+  // A user with access (role "Gast") loads the image.
+  const guest = await browser.newContext();
+  try {
+    await ok(guest.request, 'POST', '/auth/login', { username: 'gast', password: PASSWORD });
+    const gp = await guest.newPage();
+    const image = gp.waitForResponse((r) => r.url().includes(`/dashboards/${d.id}/background-image`));
+    await gp.goto(`/d/${d.slug}`);
+    const res = await image;
+    expect(res.status()).toBe(200);
+    expect(res.headers()['content-type']).toBe('image/png');
+    const img = gp.locator('.dash-bg img');
+    await expect(img).toBeVisible();
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+    await expect(gp.getByRole('heading', { name: 'E2E Meer' })).toBeVisible();
+  } finally {
+    await guest.close();
   }
 });
 

@@ -211,7 +211,8 @@ Nicht in der Datenbanksicherung (und nicht im YAML-Export) sind die **Widget-Pak
 `<Datenverzeichnis>/core/widgets/`. Die Layouts, die sie verwenden, sind gesichert. Für eine vollständige Sicherung das
 ganze Datenverzeichnis mitsichern (z. B. `/opt/smarthome/data` auf das NAS) oder die Pakete nach einer Wiederherstellung
 bzw. einem Umzug erneut hochladen; bis dahin zeigen ihre Kacheln einen Fehlerhinweis, bleiben im Layout und stören das
-Speichern nicht, solange sie unverändert bleiben.
+Speichern nicht, solange sie unverändert bleiben. Ebenso nur als Dateien liegen die **Hintergrundbilder** der Dashboards
+unter `<Datenverzeichnis>/core/dashboards/backgrounds/`; ohne sie zeigt ein Dashboard keinen Hintergrund.
 
 Der **Kiosk-Modus** ist eine Einstellung des Endgeräts und steckt in der Datenbanksicherung. Achtung beim Übernehmen
 von Einstellungen (Einstellungen → Meine Endgeräte → „Einstellungen kopieren nach“): Kiosk-Modus, Leerlaufzeit und
@@ -610,6 +611,13 @@ Verwaltung › Dashboards aus der Vorlage an.
   Spaltenzahl umgerechnet. Die Umschaltung steht in der Leiste des Editors, „Eigenes Layout anlegen“ löst einen Typ von
   der Vererbung, „Eigenes Layout entfernen“ stellt sie wieder her. Welcher Typ gilt, richtet sich nach der Bildschirmbreite
   (unter 600 px Handy, unter 1024 px Tablet) oder nach dem festen Typ unter Einstellungen → Meine Endgeräte.
+- **Dashboard-Einstellungen:** Im Editor eines eigenen Dashboards öffnet der Stift neben dem Titel Name, Symbol,
+  Navigationssymbol, „In der Seitenleiste“ und den Hintergrund: kein Hintergrund, eine von acht abgestimmten Farben und
+  Verläufen oder ein eigenes Bild (JPEG, PNG oder WebP, höchstens 5 MB, Abdunkelung 0–80 %). Symbole sind Namen wie
+  `home` oder `sofa` (gespeichert als `mdi:home`). Die Bilder liegen unter `<data>/core/dashboards/backgrounds` (eine
+  Datei je Dashboard, Name ist die Dashboard-ID) und gehören **nicht** zur YAML-Sicherung: `dashboards.yaml` enthält nur
+  die Einstellung (auch die Datenbanksicherung enthält die Bilder nicht). Wer die Bilder behalten will, sichert das
+  Verzeichnis mit; fehlt ein Bild nach einem Import, zeigt das Dashboard keinen Hintergrund.
 - **Standard-Dashboards umwandeln:** Ein Standard-Dashboard lässt sich erst bearbeiten, nachdem es mit „Umwandeln“ in ein
   eigenes Dashboard überführt wurde (die erzeugten Layouts werden übernommen). Die Vorlage wird danach wieder angeboten.
 - **Gleichzeitiges Bearbeiten:** Speichert jemand anderes zwischendurch, meldet der Editor einen Konflikt, statt dessen
