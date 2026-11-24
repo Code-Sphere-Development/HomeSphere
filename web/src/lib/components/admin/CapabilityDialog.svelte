@@ -4,18 +4,31 @@
   import type { Confirmer } from '$lib/admin/confirm.svelte';
   import { label } from '$lib/admin/format';
   import { displayTypesFor, type AdminCapability, type AdminDevice, type OfflineWindow } from '$lib/admin/types';
+  import Dialog from '$lib/components/Dialog.svelte';
   import { t } from '$lib/i18n';
 
-  /** One capability of a device: presentation, safety flags, offline expectations, moving. */
+  /**
+   * The „Einstellungen“ of one capability: what the application keeps about
+   * it (name, presentation, safety flags, offline expectations) and moving it
+   * to another device. What the device itself offers is operated on the page.
+   * Closes after a successful save, move or split.
+   */
   let {
     cap,
     device,
     devices,
     confirm,
-    onchanged
-  }: { cap: AdminCapability; device: AdminDevice; devices: AdminDevice[]; confirm: Confirmer; onchanged: () => void | Promise<void> } = $props();
+    onchanged,
+    onclose
+  }: {
+    cap: AdminCapability;
+    device: AdminDevice;
+    devices: AdminDevice[];
+    confirm: Confirmer;
+    onchanged: () => void | Promise<void>;
+    onclose: () => void;
+  } = $props();
 
-  const uid = `cap-${Math.random().toString(36).slice(2)}`;
   const act = new Act();
   /* svelte-ignore state_referenced_locally */
   let f = $state({
@@ -28,7 +41,6 @@
     stale_minutes: cap.stale_after_seconds ? String(Math.round(cap.stale_after_seconds / 60)) : ''
   });
   let target = $state('');
-  let saved = $state(false);
 
   const displayChoices = $derived(displayTypesFor(cap.type));
   const others = $derived(devices.filter((d) => d.id !== device.id && !d.is_group));
@@ -37,9 +49,13 @@
     w.days = on ? [...w.days, day].sort() : w.days.filter((d) => d !== day);
   }
 
+  async function done() {
+    await onchanged();
+    onclose();
+  }
+
   async function save(e: Event) {
     e.preventDefault();
-    saved = false;
     const minutes = f.stale_minutes.trim() === '' ? 0 : Number(f.stale_minutes);
     if (!Number.isFinite(minutes) || minutes < 0) {
       act.error = t('admin.devices.bad_stale');
@@ -60,23 +76,20 @@
         stale_after_seconds: Math.round(minutes * 60)
       })
     );
-    if (ok) {
-      saved = true;
-      await onchanged();
-    }
+    if (ok) await done();
   }
 
   async function assign() {
-    if (await act.run(() => request('POST', `/admin/capabilities/${encodeURIComponent(cap.id)}/assign`, { device_id: target }))) await onchanged();
+    if (await act.run(() => request('POST', `/admin/capabilities/${encodeURIComponent(cap.id)}/assign`, { device_id: target }))) await done();
   }
   async function split() {
-    if (await act.run(() => request('POST', `/admin/capabilities/${encodeURIComponent(cap.id)}/split`))) await onchanged();
+    if (await act.run(() => request('POST', `/admin/capabilities/${encodeURIComponent(cap.id)}/split`))) await done();
   }
   const dayName = (d: number) => t(`admin.days.${d}`);
 </script>
 
-<section class="card" aria-labelledby={`${uid}-h`}>
-  <h3 id={`${uid}-h`}>{cap.name} <span class="meta">({cap.type}, {cap.key})</span></h3>
+<Dialog title={t('admin.devices.cap_settings_title', { name: cap.name })} oncancel={onclose} closable>
+  <p class="meta">{cap.type} · {cap.key}</p>
   <form onsubmit={save}>
     <label class="field"><span>{t('common.display_name')}</span><input bind:value={f.name} required /></label>
     <label class="field">
@@ -116,8 +129,10 @@
     </label>
 
     {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
-    {#if saved}<p class="meta" role="status">{t('common.saved')}</p>{/if}
-    <div class="actions"><button type="submit" disabled={act.busy}>{t('common.save')}</button></div>
+    <div class="actions">
+      <button type="button" class="secondary" onclick={onclose}>{t('common.cancel')}</button>
+      <button type="submit" disabled={act.busy}>{t('common.save')}</button>
+    </div>
   </form>
 
   <div class="row move">
@@ -142,12 +157,11 @@
       </button>
     {/if}
   </div>
-</section>
+</Dialog>
 
 <style>
-  h3 {
+  .meta {
     margin: 0 0 0.6rem;
-    font-size: 1rem;
   }
   .window {
     display: grid;
@@ -156,7 +170,9 @@
     margin-bottom: 0.5rem;
   }
   .move {
-    margin-top: 0.8rem;
+    margin-top: 1rem;
+    padding-top: 0.8rem;
+    border-top: 1px solid var(--color-border-subtle);
     align-items: end;
   }
 </style>
