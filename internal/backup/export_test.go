@@ -407,6 +407,35 @@ func TestDashboardTabsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestImportDropsOrphanTabContent(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	b := export(t, f)
+	var ds []Dashboard
+	if err := yaml.Unmarshal(b["dashboards.yaml"], &ds); err != nil {
+		t.Fatal(err)
+	}
+	for i := range ds {
+		if ds[i].ID == dashHome {
+			ds[i].Layouts["desktop"] = map[string]any{"version": 3, "fit": false, "tabs": []any{
+				map[string]any{"id": "main", "subheader": []any{}, "sections": []any{}},
+				map[string]any{"id": "gone", "subheader": []any{}, "sections": []any{}}}}
+		}
+	}
+	g := freshInstall(t)
+	b["dashboards.yaml"] = mustYAML(t, ds)
+	if _, err := g.svc.Import(ctx, b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := g.db.QueryRow(`SELECT layout_json FROM dashboard_layouts WHERE dashboard_id = ? AND form_factor = 'desktop'`, dashHome).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(raw, "gone") || !strings.Contains(raw, `"main"`) {
+		t.Fatalf("layout: %s", raw)
+	}
+}
+
 func TestImportAdoptsDefaultDashboard(t *testing.T) {
 	f, _ := seededFixture(t)
 	ctx := context.Background()

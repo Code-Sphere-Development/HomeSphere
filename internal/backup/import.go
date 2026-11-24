@@ -926,12 +926,13 @@ func (im *importer) dashboard(d Dashboard) error {
 	}
 	seenTabs := map[string]bool{}
 	for i, t := range d.Tabs {
-		if !tabIDRe.MatchString(t.ID) || seenTabs[t.ID] || strings.TrimSpace(t.Title) == "" {
+		d.Tabs[i].Title = strings.TrimSpace(t.Title)
+		if !tabIDRe.MatchString(t.ID) || seenTabs[t.ID] || d.Tabs[i].Title == "" || len([]rune(d.Tabs[i].Title)) > 40 || len([]rune(t.Icon)) > 64 {
 			return invalid("dashboard", d.ID, "invalid or duplicate tab %q", t.ID)
 		}
 		seenTabs[t.ID] = true
 		if err := im.exec("dashboard", d.ID, `INSERT INTO dashboard_tabs (dashboard_id, id, title, icon, position) VALUES (?, ?, ?, ?, ?)`,
-			d.ID, t.ID, t.Title, t.Icon, i); err != nil {
+			d.ID, t.ID, d.Tabs[i].Title, t.Icon, i); err != nil {
 			return err
 		}
 	}
@@ -941,6 +942,20 @@ func (im *importer) dashboard(d Dashboard) error {
 		}
 		if _, ok := d.Layouts[ff].(map[string]any); !ok {
 			return invalid("dashboard", d.ID, "layout %s must be an object", ff)
+		}
+		// Content of tabs the dashboard does not have is dropped (no orphans).
+		if lm, ok := d.Layouts[ff].(map[string]any); ok {
+			if list, ok := lm["tabs"].([]any); ok {
+				kept := make([]any, 0, len(list))
+				for _, e := range list {
+					if em, ok := e.(map[string]any); ok {
+						if id, _ := em["id"].(string); (len(d.Tabs) == 0 && id == "main") || seenTabs[id] {
+							kept = append(kept, e)
+						}
+					}
+				}
+				lm["tabs"] = kept
+			}
 		}
 		raw, err := encodeJSON("dashboard", d.ID, "layout "+ff, d.Layouts[ff], "{}")
 		if err != nil {
