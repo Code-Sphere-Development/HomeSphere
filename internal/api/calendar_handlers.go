@@ -353,7 +353,8 @@ func (s *server) createCalendarEvent(w http.ResponseWriter, r *http.Request) {
 
 // patchCalendarEvent changes the given fields of a one-off event (level
 // edit). An empty location or description removes it; changing all_day
-// needs start and end.
+// needs start and end; without all_day the form of start and end must match
+// the stored event (dates for all-day, date-times for timed).
 func (s *server) patchCalendarEvent(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Title       *string `json:"title"`
@@ -367,6 +368,17 @@ func (s *server) patchCalendarEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	loc := s.platformLocation()
+	calID, uid := chi.URLParam(r, "id"), chi.URLParam(r, "uid")
+	// Without all_day the times must have the form of the stored event.
+	formAllDay := req.AllDay
+	if formAllDay == nil && (req.Start != nil || req.End != nil) {
+		cur, err := s.deps.CalendarService.EventAllDay(r.Context(), calendarSubject(r), calID, uid)
+		if err != nil {
+			s.calendarError(w, r, err)
+			return
+		}
+		formAllDay = &cur
+	}
 	p := ical.EventPatch{Title: req.Title, Location: req.Location, Description: req.Description, AllDay: req.AllDay}
 	for _, f := range []struct {
 		name string
@@ -376,13 +388,12 @@ func (s *server) patchCalendarEvent(w http.ResponseWriter, r *http.Request) {
 		if f.in == nil {
 			continue
 		}
-		t, ok := eventTime(w, f.name, *f.in, req.AllDay, loc)
+		t, ok := eventTime(w, f.name, *f.in, formAllDay, loc)
 		if !ok {
 			return
 		}
 		*f.out = &t
 	}
-	calID, uid := chi.URLParam(r, "id"), chi.URLParam(r, "uid")
 	if err := s.deps.CalendarService.UpdateEvent(r.Context(), calendarSubject(r), calID, uid, p); err != nil {
 		s.calendarError(w, r, err)
 		return
@@ -517,6 +528,8 @@ func (s *server) adminCreateCalendarSource(w http.ResponseWriter, r *http.Reques
 	}
 	s.recordAdmin(r, "calendar_source.create", "calendar_source", src.ID, "", nil)
 	s.announceSource(r.Context(), src.ID, nil)
+	// The scheduler (service lifetime, not this request) syncs it at once.
+	s.deps.CalendarService.SyncSoon()
 	s.writeSource(w, r, http.StatusCreated, src)
 }
 
@@ -549,6 +562,13 @@ func (s *server) adminDiscoverCalendars(w http.ResponseWriter, r *http.Request) 
 		src, err := s.deps.Calendars.GetSource(ctx, req.SourceID)
 		if err != nil {
 			s.calendarError(w, r, err)
+			return
+		}
+		// The stored password only goes to the stored target: another
+		// kind, address or account needs the password in the request.
+		if req.Password == nil && ((req.Kind != "" && req.Kind != src.Kind) || (req.URL != "" && req.URL != src.URL) ||
+			(req.Username != nil && *req.Username != src.Username)) {
+			invalidInput(w, "invalid: password required for another kind, url or username")
 			return
 		}
 		if req.Kind == "" {
@@ -628,6 +648,10 @@ func (s *server) adminDeleteCalendarSource(w http.ResponseWriter, r *http.Reques
 func (s *server) adminSyncCalendarSource(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if err := s.deps.CalendarService.SyncNow(r.Context(), id); err != nil {
+		var remote *calendar.RemoteError
+		if errors.As(err, &remote) {
+			s.recordAdmin(r, "calendar_source.sync", "calendar_source", id, "", map[string]any{"class": remote.Class})
+		}
 		s.calendarError(w, r, err)
 		return
 	}

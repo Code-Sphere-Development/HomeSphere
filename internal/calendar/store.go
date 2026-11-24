@@ -285,7 +285,8 @@ func (s *Store) CreateSource(ctx context.Context, src Source, password *string, 
 	return s.GetSource(ctx, id)
 }
 
-// UpdateSource applies a patch. Password nil keeps the stored one, ""
+// UpdateSource applies a patch. Password nil keeps the stored one (unless
+// URL or username change: then it is dropped), ""
 // clears it.
 func (s *Store) UpdateSource(ctx context.Context, id string, p SourcePatch) (Source, error) {
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
@@ -302,6 +303,10 @@ func (s *Store) UpdateSource(ctx context.Context, id string, p SourcePatch) (Sou
 				return invalid("name")
 			}
 		}
+		// A changed URL or username without a new password drops the stored
+		// one: the write-only password must not be sent to another address
+		// or account (the source shows secret_missing until re-entered).
+		dropSecret := (p.URL != nil && *p.URL != cur.URL) || (p.Username != nil && *p.Username != cur.Username)
 		if p.URL != nil {
 			cur.URL = *p.URL
 			if !validSourceURL(cur.Kind, cur.URL) {
@@ -329,6 +334,11 @@ func (s *Store) UpdateSource(ctx context.Context, id string, p SourcePatch) (Sou
 		if _, err := tx.ExecContext(ctx, `UPDATE calendar_sources SET name=?, url=?, username=?, interval_min=?, updated_at=?
 			WHERE id = ?`, cur.Name, cur.URL, cur.Username, cur.IntervalMin, store.FormatTime(s.now()), id); err != nil {
 			return err
+		}
+		if p.Password == nil && dropSecret {
+			if _, err := tx.ExecContext(ctx, `UPDATE calendar_sources SET secret = '' WHERE id = ?`, id); err != nil {
+				return err
+			}
 		}
 		if p.Password != nil {
 			sealed, err := s.seal(*p.Password)
