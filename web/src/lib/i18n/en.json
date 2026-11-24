@@ -708,6 +708,7 @@
       "area": "Area",
       "device": "Device",
       "category": "Category",
+      "edit": "Edit device",
       "capabilities": "Capabilities",
       "capability": "Capability",
       "has_suggestion": "Merge suggestion",

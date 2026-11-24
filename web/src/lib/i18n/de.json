@@ -708,6 +708,7 @@
       "area": "Raum",
       "device": "Gerät",
       "category": "Kategorie",
+      "edit": "Gerät bearbeiten",
       "capabilities": "Fähigkeiten",
       "capability": "Fähigkeit",
       "has_suggestion": "Zusammenführungsvorschlag",
