@@ -175,3 +175,20 @@ test('tasks_changed hands its list ids to its listeners only', () => {
   s.recv({ type: 'tasks_changed', list_ids: ['l1'] });
   expect(tasks).toHaveBeenCalledTimes(1);
 });
+
+test('calendars_changed hands its calendar ids to its listeners only', () => {
+  const { c } = setup();
+  c.connect();
+  const s = FakeSocket.instances[0];
+  s.open();
+  const cals = vi.fn();
+  const tasks = vi.fn();
+  const off = c.onCalendarsChanged(cals);
+  c.onTasksChanged(tasks);
+  s.recv({ type: 'calendars_changed', calendar_ids: ['c1', 2, 'c2'] });
+  expect(cals).toHaveBeenCalledWith(['c1', 'c2']);
+  expect(tasks).not.toHaveBeenCalled();
+  off();
+  s.recv({ type: 'calendars_changed', calendar_ids: ['c1'] });
+  expect(cals).toHaveBeenCalledTimes(1);
+});

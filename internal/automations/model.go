@@ -158,6 +158,16 @@ type Node struct {
 	TaskID    string `json:"task_id,omitempty"`
 	Notes     string `json:"notes,omitempty"`
 	DueInDays *int   `json:"due_in_days,omitempty"`
+
+	// Calendars: calendar_event fires at the start or end (Edge) of an
+	// occurrence, shifted by OffsetMin minutes (negative: before);
+	// calendar_event and calendar_active filter on CalendarIDs (empty: all
+	// calendars the owner can view) and Match (case-insensitive substring
+	// of the title).
+	Edge        string   `json:"edge,omitempty"`
+	OffsetMin   int      `json:"offset_min,omitempty"`
+	CalendarIDs []string `json:"calendar_ids,omitempty"`
+	Match       string   `json:"match,omitempty"`
 }
 
 // NotifyRecipients are the recipients of a notify action.

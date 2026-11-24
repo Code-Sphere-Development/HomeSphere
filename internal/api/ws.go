@@ -12,6 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"smarthome/internal/calendar"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/health"
@@ -282,7 +283,8 @@ func (c *wsConn) run() {
 	defer ioStop()
 	sub := c.s.deps.Bus.SubscribeWithStats(c.s.wsBuffer,
 		events.KindState, events.KindDeviceEvent, events.KindPolicyChanged, events.KindDeviceChanged, events.KindHealth,
-		events.KindNotification, events.KindAppsChanged, events.KindMarketChanged, events.KindTasksChanged)
+		events.KindNotification, events.KindAppsChanged, events.KindMarketChanged, events.KindTasksChanged,
+		events.KindCalendarsChanged)
 	defer sub.Cancel()
 
 	var wg sync.WaitGroup
@@ -717,6 +719,16 @@ func (c *wsConn) handleEvent(ev events.Event) {
 		if ids := c.visibleTaskLists(ce); len(ids) > 0 {
 			c.sendControl(encode(map[string]any{"type": "tasks_changed", "list_ids": ids}))
 		}
+	case events.KindCalendarsChanged:
+		// Like tasks_changed: a signal with the ids of the calendars this
+		// session may see (or could see until now).
+		ce, ok := ev.Payload.(calendar.ChangedEvent)
+		if !ok {
+			return
+		}
+		if ids := c.visibleCalendars(ce); len(ids) > 0 {
+			c.sendControl(encode(map[string]any{"type": "calendars_changed", "calendar_ids": ids}))
+		}
 	case events.KindNotification:
 		// Personal: only the connections of the recipient (a session, never
 		// an API token) get it.
@@ -861,19 +873,15 @@ func (c *wsConn) isAdmin() (admin, ok bool) {
 // user is read afresh, so roles and the disabled flag are current.
 func (c *wsConn) visibleTaskLists(ce tasks.ChangedEvent) []string {
 	st := c.s.deps.Tasks
-	if st == nil || c.actor.Kind != policy.ActorUser || c.cookie == "" {
+	if st == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	u, err := c.s.deps.Identity.GetUser(ctx, c.actor.UserID)
-	if err != nil {
-		if !errors.Is(err, identity.ErrNotFound) {
-			slog.Error("api: websocket task lists: user lookup failed", "err", err)
-		}
+	sub, ok := c.sessionSubject(ctx, "task lists")
+	if !ok {
 		return nil
 	}
-	sub := policy.Subject{UserID: u.ID, RoleIDs: u.RoleIDs, IsAdmin: u.IsAdmin, Disabled: u.Disabled}
 	var out []string
 	for _, id := range ce.ListIDs {
 		lvl, err := st.LevelFor(ctx, sub, id)
@@ -887,6 +895,50 @@ func (c *wsConn) visibleTaskLists(ce tasks.ChangedEvent) []string {
 		}
 	}
 	return out
+}
+
+// visibleCalendars is visibleTaskLists for calendars_changed.
+func (c *wsConn) visibleCalendars(ce calendar.ChangedEvent) []string {
+	st := c.s.deps.Calendars
+	if st == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	sub, ok := c.sessionSubject(ctx, "calendars")
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, id := range ce.CalendarIDs {
+		lvl, err := st.LevelFor(ctx, sub, id)
+		if err != nil && !errors.Is(err, calendar.ErrNotFound) {
+			slog.Error("api: websocket calendars: level lookup failed", "calendar", id, "err", err)
+			continue
+		}
+		if (err == nil && lvl.AtLeast(calendar.LevelView)) || calendar.Decide(ce.Before[id], sub).AtLeast(calendar.LevelView) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// sessionSubject returns the connection's user, read afresh so roles and
+// the disabled flag are current; ok is false for anything but a session
+// (the endpoints behind these events are for sessions) or an unknown
+// user. what names the caller in the log.
+func (c *wsConn) sessionSubject(ctx context.Context, what string) (policy.Subject, bool) {
+	if c.actor.Kind != policy.ActorUser || c.cookie == "" {
+		return policy.Subject{}, false
+	}
+	u, err := c.s.deps.Identity.GetUser(ctx, c.actor.UserID)
+	if err != nil {
+		if !errors.Is(err, identity.ErrNotFound) {
+			slog.Error("api: websocket "+what+": user lookup failed", "err", err)
+		}
+		return policy.Subject{}, false
+	}
+	return policy.Subject{UserID: u.ID, RoleIDs: u.RoleIDs, IsAdmin: u.IsAdmin, Disabled: u.Disabled}, true
 }
 
 // queueState queues the state of a capability (see queue).

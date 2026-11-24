@@ -79,7 +79,7 @@ func TestImportIntoServeInitialisedDataDir(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM dashboards WHERE template IS NOT NULL`).Scan(&defaults); err != nil {
 		t.Fatal(err)
 	}
-	if areas != 1 || users != 2 || defaults != 6 {
+	if areas != 1 || users != 2 || defaults != 7 {
 		t.Fatalf("areas %d users %d template dashboards %d", areas, users, defaults)
 	}
 }

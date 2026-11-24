@@ -5,6 +5,7 @@ import {
   mdiBackupRestore,
   mdiBadgeAccountHorizontal,
   mdiBellOutline,
+  mdiCalendarMonthOutline,
   mdiCogOutline,
   mdiDevices,
   mdiEmailPlusOutline,
@@ -182,6 +183,17 @@ export const ADMIN_AREAS: AdminArea[] = [
     description: 'hub.areas_desc.tasks',
     icon: mdiFormatListChecks,
     pages: [page('tasks', 'admin.tasks.title', 'tasks', mdiFormatListChecks)]
+  },
+  {
+    // Sources (CalDAV, iCloud, ICS), their calendars and rights; the events
+    // themselves are kept on the Kalender dashboard.
+    id: 'calendars',
+    tone: '--color-tile-teal',
+    slug: '',
+    label: 'hub.areas.calendars',
+    description: 'hub.areas_desc.calendars',
+    icon: mdiCalendarMonthOutline,
+    pages: [page('calendars', 'admin.calendars.title', 'calendars', mdiCalendarMonthOutline)]
   },
   {
     id: 'extensions',

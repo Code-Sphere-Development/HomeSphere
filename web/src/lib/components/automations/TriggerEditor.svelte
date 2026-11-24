@@ -12,9 +12,12 @@
     TRIGGER_TYPES,
     WEEKDAYS,
     hasIssueIn,
+    calendarEventPreview,
     missingIds,
+    CALENDAR_OFFSET_MAX,
     type Node
   } from '$lib/automations';
+  import CalendarFilter from './CalendarFilter.svelte';
   import CapabilityPicker from './CapabilityPicker.svelte';
   import Field from './Field.svelte';
   import StateFields from './StateFields.svelte';
@@ -226,5 +229,20 @@
       </Field>
     </div>
     <p class="meta">{t(node.type === 'task_due' ? 'automations.task_due_hint' : 'automations.task_completed_hint')}</p>
+  {:else if node.type === 'calendar_event'}
+    <div class="ae-grid">
+      <Field label={t('automations.fields.edge')} issues={at('edge')}>
+        <select value={str(node, 'edge') || 'start'} onchange={(e) => (node.edge = e.currentTarget.value)}>
+          <option value="start">{t('automations.calendar_edge.start')}</option>
+          <option value="end">{t('automations.calendar_edge.end')}</option>
+        </select>
+      </Field>
+      <Field label={t('automations.fields.offset_min')} hint={t('automations.calendar_offset_hint')} issues={at('offset_min')}>
+        <input type="number" min={-CALENDAR_OFFSET_MAX} max={CALENDAR_OFFSET_MAX} step="1" value={num(node, 'offset_min')} oninput={(e) => (node.offset_min = Math.trunc(Number(e.currentTarget.value)) || 0)} />
+      </Field>
+    </div>
+    <CalendarFilter bind:node {path} />
+    <p class="meta" data-testid="calendar-preview">{calendarEventPreview(env.refs, node)}</p>
+    <p class="meta">{t('automations.calendar_event_hint')}</p>
   {/if}
 </div>

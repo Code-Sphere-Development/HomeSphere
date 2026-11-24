@@ -50,6 +50,7 @@ export function createWsClient(opts: WsOptions = {}) {
   const appsListeners = new Set<() => void>();
   const marketListeners = new Set<() => void>();
   const tasksListeners = new Set<(listIds: string[]) => void>();
+  const calendarsListeners = new Set<(calendarIds: string[]) => void>();
   // Subscriptions are counted: two views showing the same capability
   // (e.g. while one page replaces another) unsubscribe independently.
   const wanted = new Map<string, number>();
@@ -67,7 +68,7 @@ export function createWsClient(opts: WsOptions = {}) {
   }
 
   function onMessage(raw: string) {
-    let m: { type?: string; device_id?: unknown; list_ids?: unknown } & Partial<CapState>;
+    let m: { type?: string; device_id?: unknown; list_ids?: unknown; calendar_ids?: unknown } & Partial<CapState>;
     try {
       m = JSON.parse(raw);
     } catch {
@@ -94,6 +95,11 @@ export function createWsClient(opts: WsOptions = {}) {
       // views reload with their own rights.
       const ids = Array.isArray(m.list_ids) ? m.list_ids.filter((x): x is string => typeof x === 'string') : [];
       tasksListeners.forEach((cb) => cb(ids));
+    } else if (m.type === 'calendars_changed') {
+      // Calendars, their events or their access changed (only calendars
+      // this session may see): views reload with their own rights.
+      const ids = Array.isArray(m.calendar_ids) ? m.calendar_ids.filter((x): x is string => typeof x === 'string') : [];
+      calendarsListeners.forEach((cb) => cb(ids));
     } else if (m.type === 'device_changed' && typeof m.device_id === 'string') {
       const id = m.device_id;
       deviceListeners.forEach((cb) => cb(id));
@@ -191,6 +197,10 @@ export function createWsClient(opts: WsOptions = {}) {
     onTasksChanged(cb: (listIds: string[]) => void): () => void {
       tasksListeners.add(cb);
       return () => tasksListeners.delete(cb);
+    },
+    onCalendarsChanged(cb: (calendarIds: string[]) => void): () => void {
+      calendarsListeners.add(cb);
+      return () => calendarsListeners.delete(cb);
     }
   };
 }
@@ -209,3 +219,4 @@ export const onReconnected = client.onReconnected;
 export const onAppsChanged = client.onAppsChanged;
 export const onMarketChanged = client.onMarketChanged;
 export const onTasksChanged = client.onTasksChanged;
+export const onCalendarsChanged = client.onCalendarsChanged;

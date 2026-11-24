@@ -7,6 +7,7 @@ import {
   isDirty,
   clone,
   describeAction,
+  describeCondition,
   describeTraceTrigger,
   describeTrigger,
   dayList,
@@ -319,6 +320,41 @@ describe('validation mirrors the core', () => {
     for (let i = 0; i < 10; i++) cond = { type: 'not', items: [cond] };
     const d = draftWith([{ type: 'state', capability_id: 'c-water' }], [{ type: 'stop' }], [cond]);
     expect(validateDraft(d, { refs: lookup }).map((i) => i.code)).toContain('too_deep');
+  });
+});
+
+describe('calendar trigger and condition', () => {
+  const rule = (triggers: unknown[], conditions: unknown[] = []): Draft => {
+    const d = newDraft('event', 'u1');
+    d.name = 'Kalender';
+    d.definition = { version: 1, triggers, conditions, actions: [{ type: 'stop' }] };
+    return d;
+  };
+  const cal = { ...lookup, calendarExists: (id: string) => id === 'c-familie' };
+  const codes = (d: Draft) => validateDraft(d, { refs: cal }).map((i) => `${i.code}@${i.path}`);
+
+  test('valid and invalid fields', () => {
+    expect(codes(rule([newNode('trigger', 'calendar_event'), { type: 'calendar_event', edge: 'end', offset_min: -1440, calendar_ids: ['c-familie'], match: 'Urlaub' }], [{ type: 'calendar_active' }]))).toEqual([]);
+    expect(codes(rule([{ type: 'calendar_event', edge: 'middle', offset_min: 1441, calendar_ids: ['c-ghost'] }], [{ type: 'calendar_active', match: 'x'.repeat(201) }]))).toEqual([
+      'invalid_value@triggers[0].edge',
+      'invalid_value@triggers[0].offset_min',
+      'unknown_ref@triggers[0].calendar_ids[0]',
+      'invalid_value@conditions[0].match'
+    ]);
+    expect(codes(rule([{ type: 'calendar_event', edge: 'start', offset_min: 1.5 }]))).toEqual(['invalid_value@triggers[0].offset_min']);
+  });
+
+  test('a wait cannot await it', () => {
+    const d = rule([{ type: 'interval', minutes: 5 }]);
+    d.definition = { ...d.definition, actions: [{ type: 'wait', until: { type: 'calendar_event', edge: 'start' }, timeout_seconds: 60 }] };
+    expect(codes(d)).toEqual(['invalid_value@actions[0].until']);
+  });
+
+  test('summaries read as sentences with the offset', () => {
+    const r: SummaryRefs = { ...refs, calendar: (id) => (id === 'c-familie' ? 'Familie' : undefined) };
+    expect(describeTrigger(r, { type: 'calendar_event', edge: 'start', offset_min: -30, calendar_ids: ['c-familie'], match: 'Urlaub' })).toBe('ein Termin mit „Urlaub“ in Familie beginnt, 30 Minuten vorher');
+    expect(describeTrigger(r, { type: 'calendar_event', edge: 'end', offset_min: 120 })).toBe('ein Termin in allen Kalendern endet, 2 Stunden nachher');
+    expect(describeCondition(r, { type: 'calendar_active', calendar_ids: ['c-ghost'] })).toBe('ein Termin in (unbekannter Kalender) läuft');
   });
 });
 

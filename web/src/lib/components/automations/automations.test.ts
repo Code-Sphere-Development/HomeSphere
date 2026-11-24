@@ -172,6 +172,53 @@ describe('task triggers and the task action', () => {
   });
 });
 
+describe('calendar trigger and condition', () => {
+  const calendars = [
+    { id: 'c-arbeit', name: 'Arbeit' },
+    { id: 'c-familie', name: 'Familie' }
+  ];
+
+  test('trigger editor preview', async () => {
+    render(Harness, { kind: 'trigger', initial: { type: 'stop' }, calendars });
+    await fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'calendar_event' } });
+    expect(json()).toEqual({ type: 'calendar_event', edge: 'start', offset_min: 0 });
+    expect(screen.getByTestId('calendar-preview').textContent).toBe('Beginn von Terminen in allen Kalendern');
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Familie' }));
+    await fireEvent.input(screen.getByLabelText(/^Titel enthält/), { target: { value: 'Urlaub' } });
+    await fireEvent.input(screen.getByLabelText(/^Versatz/), { target: { value: '-30' } });
+    expect(json()).toEqual({ type: 'calendar_event', edge: 'start', offset_min: -30, calendar_ids: ['c-familie'], match: 'Urlaub' });
+    expect(screen.getByTestId('calendar-preview').textContent).toBe('Beginn von Terminen mit ‚Urlaub‘ in Familie, 30 Minuten vorher');
+    await fireEvent.change(screen.getByLabelText('Zeitpunkt'), { target: { value: 'end' } });
+    await fireEvent.input(screen.getByLabelText(/^Versatz/), { target: { value: '60' } });
+    expect(screen.getByTestId('calendar-preview').textContent).toBe('Ende von Terminen mit ‚Urlaub‘ in Familie, 1 Stunde nachher');
+    // Unchecking the last calendar and clearing the text removes both filters.
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Familie' }));
+    await fireEvent.input(screen.getByLabelText(/^Titel enthält/), { target: { value: '' } });
+    expect(json()).toEqual({ type: 'calendar_event', edge: 'end', offset_min: 60 });
+  });
+
+  test('calendars are listed by name; a stored calendar that no longer exists is shown', () => {
+    render(Harness, { kind: 'trigger', initial: { type: 'calendar_event', edge: 'start', offset_min: 0, calendar_ids: ['c-weg'] }, calendars: [...calendars].reverse() });
+    const boxes = screen.getAllByRole('checkbox').map((b) => b.closest('label')!.textContent!.trim());
+    expect(boxes).toEqual(['Arbeit', 'Familie', 'unbekannt (c-weg)']);
+  });
+
+  test('the condition has the same filters', async () => {
+    render(Harness, { kind: 'condition', initial: { type: 'state' }, calendars });
+    await fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'calendar_active' } });
+    expect(json()).toEqual({ type: 'calendar_active' });
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Arbeit' }));
+    await fireEvent.input(screen.getByLabelText(/^Titel enthält/), { target: { value: 'Schicht' } });
+    expect(json()).toEqual({ type: 'calendar_active', calendar_ids: ['c-arbeit'], match: 'Schicht' });
+  });
+
+  test('a wait does not offer the calendar trigger', () => {
+    render(Harness, { kind: 'action', initial: { type: 'wait', until: { type: 'event', events: [] }, timeout_seconds: 60 }, calendars });
+    const types = screen.getAllByLabelText('Art').map((s) => opts(s).map((o) => o.value)).flat();
+    expect(types).not.toContain('calendar_event');
+  });
+});
+
 describe('round trip through the editors (CARRY 1)', () => {
   const notify = {
     type: 'notify',

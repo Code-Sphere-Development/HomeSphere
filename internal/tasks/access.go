@@ -12,26 +12,8 @@ import (
 // own entry if there is one, else the highest level of the user's roles,
 // else none.
 func Decide(entries []AccessEntry, sub policy.Subject) Level {
-	if sub.Disabled {
-		return LevelNone
-	}
-	if sub.IsAdmin {
-		return LevelEdit
-	}
-	roles := make(map[string]bool, len(sub.RoleIDs))
-	for _, r := range sub.RoleIDs {
-		roles[r] = true
-	}
-	best := LevelNone
-	for _, e := range entries {
-		if e.UserID != "" && e.UserID == sub.UserID {
-			return e.Level
-		}
-		if e.RoleID != "" && roles[e.RoleID] && e.Level.rank() > best.rank() {
-			best = e.Level
-		}
-	}
-	return best
+	return policy.DecideLevel(sub, entries, LevelNone, LevelEdit, Level.rank,
+		func(e AccessEntry) (string, string, Level) { return e.UserID, e.RoleID, e.Level })
 }
 
 // LevelFor returns the subject's level on a list; a missing list is

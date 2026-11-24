@@ -25,6 +25,13 @@ const (
 	maxTaskTitleLen = 200
 	maxTaskNotesLen = 4000
 	maxDueInDays    = 365
+
+	// Limits of the calendar nodes: the offset is at most a day either
+	// way, the calendar list at most calendar.MaxCalendars long (a copy,
+	// internal/calendar imports this package).
+	maxCalendarOffset = 1440
+	maxCalendarIDs    = 50
+	maxCalendarMatch  = 200
 )
 
 // CapInfo is what validation needs to know about a capability.
@@ -72,9 +79,9 @@ var weekdays = map[string]bool{"mon": true, "tue": true, "wed": true, "thu": tru
 var (
 	triggerTypes = map[string]bool{"state": true, "event": true, "time": true, "sun": true, "interval": true,
 		"mode": true, "presence": true, "health": true, "availability": true,
-		"task_due": true, "task_completed": true}
+		"task_due": true, "task_completed": true, "calendar_event": true}
 	conditionTypes = map[string]bool{"state": true, "mode": true, "presence": true, "time_window": true,
-		"weekday": true, "sun": true, "and": true, "or": true, "not": true, "script": true}
+		"weekday": true, "sun": true, "and": true, "or": true, "not": true, "script": true, "calendar_active": true}
 	actionTypes = map[string]bool{"command": true, "set_mode": true, "notify": true, "delay": true, "wait": true,
 		"if": true, "choose": true, "script": true, "stop": true, "task_create": true}
 	compareOps = map[string]bool{"eq": true, "ne": true, "gt": true, "lt": true, "ge": true, "le": true}
@@ -406,6 +413,16 @@ func (v *validator) leaf(n *Node, path string, trigger bool) {
 		}
 	case "task_due", "task_completed":
 		v.taskFilter(n, path)
+	case "calendar_event":
+		if n.Edge != "start" && n.Edge != "end" {
+			v.bad(CodeInvalidValue, path+".edge", "edge must be start or end")
+		}
+		if n.OffsetMin < -maxCalendarOffset || n.OffsetMin > maxCalendarOffset {
+			v.bad(CodeInvalidValue, path+".offset_min", "offset_min must be between %d and %d", -maxCalendarOffset, maxCalendarOffset)
+		}
+		v.calendarFilter(n, path)
+	case "calendar_active":
+		v.calendarFilter(n, path)
 	case "time_window":
 		from, _ := n.From.(string)
 		to, _ := n.To.(string)
@@ -648,6 +665,47 @@ func (v *validator) taskList(listID, path, level string) {
 	}
 }
 
+// calendarFilter checks the filters of a calendar trigger or condition:
+// the rule's owner needs view on every listed calendar.
+func (v *validator) calendarFilter(n *Node, path string) {
+	if utf8.RuneCountInString(n.Match) > maxCalendarMatch {
+		v.bad(CodeInvalidValue, path+".match", "match is longer than %d characters", maxCalendarMatch)
+	}
+	if len(n.CalendarIDs) > maxCalendarIDs {
+		v.bad(CodeInvalidValue, path+".calendar_ids", "at most %d calendars", maxCalendarIDs)
+		return
+	}
+	for i, id := range n.CalendarIDs {
+		v.calendarRef(id, fmt.Sprintf("%s.calendar_ids[%d]", path, i))
+	}
+}
+
+// calendarRef checks that the calendar exists and the rule's owner can
+// view it.
+func (v *validator) calendarRef(id, path string) {
+	if v.err != nil {
+		return
+	}
+	if id == "" {
+		v.bad(CodeInvalidValue, path, "calendar id is empty")
+		return
+	}
+	cc, ok := v.refs.(CalendarChecker)
+	if !ok {
+		v.refFail(path, "calendar", id)
+		return
+	}
+	exists, allowed, err := cc.CalendarAllows(v.ctx, v.a.OwnerUserID, id)
+	switch {
+	case err != nil:
+		v.err = err
+	case !exists:
+		v.refFail(path, "calendar", id)
+	case !allowed:
+		v.bad(CodeOwnerNoRight, path, "the rule's owner needs view on calendar %q", id)
+	}
+}
+
 func (v *validator) optionalPerson(id, path string) {
 	if id != "" && !v.exist("person", id, v.refs.PersonExists) {
 		v.refFail(path, "person", id)
@@ -661,7 +719,7 @@ func (v *validator) until(n *Node, path string, depth int) {
 		v.condition(n, path, depth)
 		return
 	}
-	if n.Type == "task_due" || n.Type == "task_completed" {
+	if n.Type == "task_due" || n.Type == "task_completed" || n.Type == "calendar_event" {
 		// Waits follow the device events only.
 		v.bad(CodeInvalidValue, path, "a wait cannot await %s", n.Type)
 		return

@@ -3,6 +3,8 @@ import specs from '../builtin-specs.json';
 import type { Locale, WidgetProps } from '../contract';
 import { registry, specFromJSON, type BuiltinSpecJSON, type Registry } from '../registry';
 import Area from './Area.svelte';
+import CalendarAgenda from './CalendarAgenda.svelte';
+import CalendarMonth from './CalendarMonth.svelte';
 import Camera from './Camera.svelte';
 import ChoreWeek from './ChoreWeek.svelte';
 import Climate from './Climate.svelte';
@@ -13,6 +15,7 @@ import Group from './Group.svelte';
 import HealthList from './HealthList.svelte';
 import HealthSummary from './HealthSummary.svelte';
 import InfoAverage from './InfoAverage.svelte';
+import InfoCalendar from './InfoCalendar.svelte';
 import InfoCount from './InfoCount.svelte';
 import InfoHealth from './InfoHealth.svelte';
 import InfoTasks from './InfoTasks.svelte';
@@ -53,6 +56,8 @@ const builtins: Record<string, Meta> = {
   health_list: { title: { de: 'Gesundheit (Liste)', en: 'Health (list)' }, icon: 'mdi:heart-pulse', component: HealthList },
   task_list: { title: { de: 'Aufgabenliste', en: 'Task list' }, icon: 'mdi:format-list-checks', component: TaskList },
   chore_week: { title: { de: 'Putzplan', en: 'Chore plan' }, icon: 'mdi:calendar', component: ChoreWeek },
+  calendar_agenda: { title: { de: 'Termine', en: 'Agenda' }, icon: 'mdi:calendar-text', component: CalendarAgenda },
+  calendar_month: { title: { de: 'Monat', en: 'Month' }, icon: 'mdi:calendar-month', component: CalendarMonth },
   clock: { title: { de: 'Uhr', en: 'Clock' }, icon: 'mdi:clock-outline', component: Clock },
   text: { title: { de: 'Text', en: 'Text' }, icon: 'mdi:format-text', component: Text },
   spacer: { title: { de: 'Abstand', en: 'Spacer' }, icon: 'mdi:arrow-expand-horizontal', component: Spacer },
@@ -61,7 +66,8 @@ const builtins: Record<string, Meta> = {
   info_count: { title: { de: 'Info: Anzahl', en: 'Info: count' }, icon: 'mdi:numeric', component: InfoCount },
   info_average: { title: { de: 'Info: Mittelwert', en: 'Info: average' }, icon: 'mdi:thermometer', component: InfoAverage },
   info_tasks: { title: { de: 'Info: Aufgaben', en: 'Info: tasks' }, icon: 'mdi:format-list-checks', component: InfoTasks },
-  info_health: { title: { de: 'Info: Probleme', en: 'Info: problems' }, icon: 'mdi:heart-pulse', component: InfoHealth }
+  info_health: { title: { de: 'Info: Probleme', en: 'Info: problems' }, icon: 'mdi:heart-pulse', component: InfoHealth },
+  info_calendar: { title: { de: 'Info: Nächster Termin', en: 'Info: next event' }, icon: 'mdi:calendar', component: InfoCalendar }
 };
 
 /** Registers every built-in that has a component (idempotent). */

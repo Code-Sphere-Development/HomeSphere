@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"smarthome/internal/audit"
 	"smarthome/internal/automations"
 	"smarthome/internal/backup"
+	"smarthome/internal/calendar"
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
@@ -132,6 +134,11 @@ type App struct {
 	appCheck    *apps.Checker
 	appService  *api.AppService
 	tasks       *tasks.Store
+	// calendars and calendarSvc keep the calendar sources and sync them.
+	calendars   *calendar.Store
+	calendarSvc *calendar.Service
+	// calendarAuto feeds the calendar triggers and decides calendar_active.
+	calendarAuto *calendar.Automations
 	// taskAuto feeds the task triggers and runs task_create (spec §9).
 	taskAuto *tasks.Automations
 	// marketSources and marketInst are the marketplace: sources (index
@@ -200,7 +207,8 @@ func New(cfg Config) (*App, error) {
 	a := &App{cfg: cfg, db: db, bus: events.New(), restart: make(chan struct{}, 1)}
 	a.settings = newSettings(db)
 	// Plugins is set once the host exists (below).
-	a.backup = backup.New(backup.Config{DB: db, Layout: l, Settings: a.settings, OnImported: a.afterImport})
+	a.backup = backup.New(backup.Config{DB: db, Layout: l, Settings: a.settings, OnImported: a.afterImport,
+		BeforeImport: a.beforeImport})
 	// A database restored from another installation without its key:
 	// the core runs, the sealed secrets are reported (not fatal).
 	if n, err := backup.CheckSecrets(context.Background(), db, box); err != nil {
@@ -291,7 +299,26 @@ func New(cfg Config) (*App, error) {
 	})
 	a.taskAuto = tasks.NewAutomations(a.tasks, policy.NewIdentityLookup(a.identity), a.bus, nil,
 		tasks.ReminderTimeSetting(a.settings))
-	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity, a.taskAuto))
+	// Calendars: CalDAV accounts and ICS subscriptions; the sync runs in
+	// Run, times are read in the home's time zone. Passwords are sealed
+	// with the secret box. calendarAuto feeds the calendar triggers and
+	// decides calendar_active (spec §10).
+	a.calendars = calendar.NewStore(db, box, time.Now)
+	a.calendarSvc = calendar.NewService(a.calendars, a.bus, realClock{},
+		func() *time.Location { return geo().Loc }, calendar.DefaultClientFactory)
+	a.calendarAuto = calendar.NewAutomations(a.calendars, policy.NewIdentityLookup(a.identity), a.bus, realClock{},
+		func() *time.Location { return geo().Loc })
+	// The Kalender dashboard is open to everyone who sees a calendar
+	// (spec §11); its widgets ask with the viewer's own rights.
+	a.dashboards.SetTemplateAudience(dashboards.TemplateCalendar, func(ctx context.Context, sub policy.Subject) bool {
+		cals, err := a.calendars.VisibleCalendars(ctx, sub)
+		if err != nil {
+			slog.Error("app: calendars for the Kalender dashboard", "err", err)
+			return false
+		}
+		return len(cals) > 0
+	})
+	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity, a.taskAuto, a.calendarAuto))
 	// Notifications: the center of every user; Web Push and Telegram
 	// register as channels.
 	a.notifier = notify.New(notify.Config{DB: db, Users: a.identity, Access: a.devices, Bus: a.bus,
@@ -321,9 +348,11 @@ func New(cfg Config) (*App, error) {
 		Helpers:  a.helpers,
 		Users:    policy.NewIdentityLookup(a.identity),
 		Geo:      geo,
-		// Task triggers and the task_create action.
-		TriggerSources: []automations.TriggerSource{a.taskAuto},
+		// Task and calendar triggers, the task_create action and the
+		// calendar_active condition.
+		TriggerSources: []automations.TriggerSource{a.taskAuto, a.calendarAuto},
 		Tasks:          a.taskAuto,
+		Calendar:       a.calendarAuto,
 		WaterSensors: func(ctx context.Context) []string {
 			caps, err := a.devices.HealthSnapshot(ctx)
 			var out []string
@@ -358,7 +387,7 @@ func New(cfg Config) (*App, error) {
 		Admins:       a.identity,
 		Audit:        a.audit,
 		Backup:       a.backup,
-		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram, a.appCheck},
+		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram, a.appCheck, a.calendarSvc},
 		DataDir:      l.Root,
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
@@ -370,6 +399,8 @@ func New(cfg Config) (*App, error) {
 	a.settings.OnChange(func(key string) {
 		if key == "" || strings.HasPrefix(key, "location.") {
 			a.autoEngine.Reschedule()
+			// All-day and floating events move with the time zone.
+			a.calendarSvc.ZoneChanged()
 		}
 	})
 	// A merge rewrites device references in stored rules; the engine then
@@ -444,6 +475,9 @@ func New(cfg Config) (*App, error) {
 		Market:           a.marketSources,
 		MarketInstaller:  a.marketInst,
 		Tasks:            a.tasks,
+		Calendars:        a.calendars,
+		CalendarService:  a.calendarSvc,
+		CalendarLocation: func() *time.Location { return geo().Loc },
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
@@ -646,6 +680,47 @@ func (a *App) afterImport(ctx context.Context, changes []backup.Change) {
 	}
 }
 
+// beforeImport remembers who could see which calendar before an import,
+// so the imported calendars are also announced to those who lose access.
+func (a *App) beforeImport(ctx context.Context) func(context.Context, []backup.Change) {
+	access, err := a.calendars.AllAccess(ctx)
+	if err != nil {
+		slog.Error("app: calendar access before import", "err", err)
+	}
+	return func(_ context.Context, changes []backup.Change) { a.afterCalendarImport(changes, access) }
+}
+
+// afterCalendarImport publishes calendars_changed for the imported
+// calendars that changed (before: their former access entries) and has
+// the changed sources synced at once.
+func (a *App) afterCalendarImport(changes []backup.Change, before map[string][]calendar.AccessEntry) {
+	var ids []string
+	for _, c := range changes {
+		if c.Action != backup.ActionCreate && c.Action != backup.ActionUpdate {
+			continue
+		}
+		switch c.Kind {
+		case "calendar":
+			ids = append(ids, c.ID)
+		case "calendar_source":
+			a.calendarSvc.ResyncSoon(c.ID)
+		}
+	}
+	a.calendarSvc.SyncSoon()
+	if len(ids) == 0 {
+		return
+	}
+	slices.Sort(ids)
+	prev := map[string][]calendar.AccessEntry{}
+	for _, id := range ids {
+		if e, ok := before[id]; ok {
+			prev[id] = e
+		}
+	}
+	a.bus.Publish(events.Event{Kind: events.KindCalendarsChanged,
+		Payload: calendar.ChangedEvent{CalendarIDs: ids, Before: prev}, At: time.Now()})
+}
+
 // requestRestart ends Run with ErrRestart (after a restore was staged).
 func (a *App) requestRestart() {
 	select {
@@ -789,6 +864,16 @@ func (a *App) Run(ctx context.Context) (err error) {
 	defer func() {
 		stopTasks()
 		tasksWG.Wait()
+	}()
+	// Calendars are synced while the core runs; the calendar triggers of
+	// automations fire while the engine runs.
+	calendarCtx, stopCalendars := context.WithCancel(context.Background())
+	var calendarWG sync.WaitGroup
+	calendarWG.Go(func() { a.calendarSvc.Run(calendarCtx) })
+	calendarWG.Go(func() { a.calendarAuto.Run(calendarCtx) })
+	defer func() {
+		stopCalendars()
+		calendarWG.Wait()
 	}()
 	// The default rules (disabled) are created once an administrator and
 	// matching devices exist: right away, and later while some are still
@@ -976,4 +1061,12 @@ func (a *App) createDefaultRules(ctx context.Context) error {
 		}
 	}
 	return a.automations.EnsureDefaults(ctx, in)
+}
+
+// realClock is the wall clock of the calendar service.
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+func (realClock) AfterFunc(d time.Duration, f func()) automations.Timer {
+	return time.AfterFunc(d, f)
 }
