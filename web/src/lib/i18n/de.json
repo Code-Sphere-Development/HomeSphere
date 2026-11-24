@@ -127,7 +127,7 @@
     "group_empty": "Eine Gruppe braucht mindestens ein Mitglied.",
     "group_member_invalid": "Ein gewähltes Mitglied gibt es nicht (mehr) oder es lässt sich nicht gruppieren.",
     "group_cycle": "Eine Gruppe darf sich nicht (auch nicht über andere Gruppen) selbst enthalten.",
-    "not_convertible": "Das Dashboard „Aufgaben“ passt sich an die Rechte jedes Betrachters an und kann weder umgewandelt noch als Vorlage exportiert werden."
+    "not_convertible": "Die Dashboards „Aufgaben“ und „Kalender“ passen sich an die Rechte jedes Betrachters an und können weder umgewandelt noch als Vorlage exportiert werden."
   },
   "state": {
     "unknown": "unbekannt",
@@ -1742,7 +1742,10 @@
       "list_ids": "Listen (keine: alle mit wiederkehrenden Aufgaben)",
       "area": "Raum",
       "area_all": "Alle Räume",
-      "display_type": "Anzeigeart"
+      "display_type": "Anzeigeart",
+      "calendar_ids": "Kalender (keine: alle sichtbaren)",
+      "days": "Tage",
+      "max_items": "Höchstens so viele Termine"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
@@ -2747,5 +2750,72 @@
     },
     "empty_admin": "Es gibt noch keine Aufgabenlisten.",
     "empty": "Es gibt noch keine Aufgaben für dich."
+  },
+  "calendar": {
+    "private": "Privater Termin",
+    "untitled": "(ohne Titel)",
+    "all_day": "Ganztägig",
+    "until": "bis {time}",
+    "from": "ab {time}",
+    "today": "Heute",
+    "tomorrow": "Morgen",
+    "now": "jetzt",
+    "no_calendars": "Es gibt noch keine Kalender für dich.",
+    "failed": "Die Termine konnten nicht geladen werden.",
+    "open": "{title}, {time}: Details",
+    "agenda": {
+      "empty": "Keine Termine in den nächsten {n} Tagen.",
+      "empty_one": "Heute keine Termine.",
+      "add": "+ Termin",
+      "add_label": "Termin anlegen"
+    },
+    "month": {
+      "prev": "Vorheriger Monat",
+      "next": "Nächster Monat",
+      "today": "Heute",
+      "more": "+{n} weitere",
+      "day": "{date}: {n} Termine",
+      "day_one": "{date}: 1 Termin",
+      "day_none": "{date}: keine Termine",
+      "list": "Termine am {date}",
+      "empty_day": "Keine Termine."
+    },
+    "chip": {
+      "free": "Heute frei",
+      "next": "Nächster Termin",
+      "today": "Heute"
+    },
+    "dialog": {
+      "new_title": "Neuer Termin",
+      "edit_title": "Termin bearbeiten",
+      "view_title": "Termin",
+      "title": "Titel",
+      "all_day": "Ganztägig",
+      "start": "Beginn",
+      "end": "Ende",
+      "location": "Ort",
+      "description": "Notiz",
+      "calendar": "Kalender",
+      "when": "Wann",
+      "recurring": "Wiederkehrender Termin",
+      "edit_in_app": "In der Kalender-App bearbeiten",
+      "read_only_recurring": "Wiederkehrende Termine lassen sich hier nicht ändern.",
+      "read_only_calendar": "Dieser Kalender lässt sich hier nicht ändern (Abo oder schreibgeschützt).",
+      "save": "Speichern",
+      "delete": "Löschen",
+      "delete_confirm": "Wirklich löschen?",
+      "title_required": "Bitte einen Titel angeben.",
+      "start_required": "Bitte Beginn und Ende angeben.",
+      "end_before_start": "Das Ende muss nach dem Beginn liegen.",
+      "no_calendar": "Es gibt keinen Kalender, in den du schreiben darfst.",
+      "conflict": "Der Termin wurde inzwischen in der Kalender-App geändert. Bitte den Dialog schließen und erneut öffnen.",
+      "ambiguous": "Mehrere Termine tragen dieselbe Kennung. Bitte in der Kalender-App bearbeiten.",
+      "read_only": "Dieser Kalender oder Termin lässt sich hier nicht ändern.",
+      "recurring_error": "Wiederkehrende Termine lassen sich hier nicht ändern.",
+      "remote": "Der Kalenderserver ist gerade nicht erreichbar. Bitte später erneut versuchen.",
+      "invalid": "Die Eingaben sind ungültig. Bitte prüfen.",
+      "save_failed": "Der Termin konnte nicht gespeichert werden.",
+      "delete_failed": "Der Termin konnte nicht gelöscht werden."
+    }
   }
 }

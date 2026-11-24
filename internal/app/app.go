@@ -306,6 +306,16 @@ func New(cfg Config) (*App, error) {
 		func() *time.Location { return geo().Loc }, calendar.DefaultClientFactory)
 	a.calendarAuto = calendar.NewAutomations(a.calendars, policy.NewIdentityLookup(a.identity), a.bus, realClock{},
 		func() *time.Location { return geo().Loc })
+	// The Kalender dashboard is open to everyone who sees a calendar
+	// (spec §11); its widgets ask with the viewer's own rights.
+	a.dashboards.SetTemplateAudience(dashboards.TemplateCalendar, func(ctx context.Context, sub policy.Subject) bool {
+		cals, err := a.calendars.VisibleCalendars(ctx, sub)
+		if err != nil {
+			slog.Error("app: calendars for the Kalender dashboard", "err", err)
+			return false
+		}
+		return len(cals) > 0
+	})
 	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity, a.taskAuto, a.calendarAuto))
 	// Notifications: the center of every user; Web Push and Telegram
 	// register as channels.

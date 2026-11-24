@@ -255,12 +255,12 @@ func (s *Service) MarketTemplates() []MarketTemplate {
 // standard dashboard the one generated from visible and lists) into a
 // template with an id from the slug and the dashboard's title and icon.
 // names and capType describe the referenced objects (see Export). The
-// Aufgaben dashboard is ErrNotConvertible.
+// Aufgaben and Kalender dashboards are ErrNotConvertible.
 func (s *Service) ExportTemplate(ctx context.Context, d Dashboard, visible []devices.DeviceView, lists []TaskList,
 	names func(kind, id string) string, capType func(capID string) string) (MarketTemplate, error) {
 	// Like Convert: a template of the Aufgaben dashboard would carry the
-	// exporting admin's task lists.
-	if d.Template == TemplateTodo {
+	// exporting admin's task lists; neither keeps its audience.
+	if followsViewer(d.Template) {
 		return MarketTemplate{}, ErrNotConvertible
 	}
 	l, tabs := EmptyLayout(), implicitTabs()
@@ -496,9 +496,10 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 }
 
 // EnsureDefaults creates the standard dashboards (Beleuchtung, Aufgaben,
-// Medien, Sicherheit, Raumklima, Wartung/Health) on the very first start.
-// They are open to admins only until access is granted (Aufgaben also to
-// whoever sees a task list, see SetTemplateAudience). A default that was
+// Kalender, Medien, Sicherheit, Raumklima, Wartung/Health) on the very first
+// start. They are open to admins only until access is granted (Aufgaben also
+// to whoever sees a task list, Kalender to whoever sees a calendar, see
+// SetTemplateAudience). A default that was
 // deleted later is not created again.
 func (s *Service) EnsureDefaults(ctx context.Context) error {
 	var done int
@@ -764,8 +765,9 @@ func (s *Service) Convert(ctx context.Context, dashboardID string, visible []dev
 	}
 	// The Aufgaben dashboard is made of the viewer's task lists and open to
 	// whoever sees one: a stored copy would carry the converting admin's
-	// lists to everyone and lose that rule.
-	if d.Template == TemplateTodo {
+	// lists to everyone and lose that rule. The Kalender dashboard would
+	// lose its audience (whoever sees a calendar) the same way.
+	if followsViewer(d.Template) {
 		return Dashboard{}, ErrNotConvertible
 	}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {

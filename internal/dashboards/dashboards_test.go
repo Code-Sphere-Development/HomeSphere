@@ -26,7 +26,7 @@ func TestDefaultDashboardsCreatedOnce(t *testing.T) {
 			t.Errorf("%s not in sidebar", d.Title)
 		}
 	}
-	want := []string{"lighting/Beleuchtung/beleuchtung", "todo/Aufgaben/aufgaben", "media/Medien/medien",
+	want := []string{"lighting/Beleuchtung/beleuchtung", "todo/Aufgaben/aufgaben", "calendar/Kalender/kalender", "media/Medien/medien",
 		"security/Sicherheit/sicherheit", "climate/Raumklima/raumklima", "health/Wartung/Health/wartung-health"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)
@@ -47,7 +47,7 @@ func TestDefaultDashboardsCreatedOnce(t *testing.T) {
 	if err := f.svc.EnsureDefaults(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ = f.svc.List(ctx); len(list) != 5 {
+	if list, _ = f.svc.List(ctx); len(list) != 6 {
 		t.Fatalf("deleted default came back: %d", len(list))
 	}
 }
@@ -87,10 +87,12 @@ func TestDeletedTemplateStillOffered(t *testing.T) {
 	if byID["media"].Exists || !byID["lighting"].Exists {
 		t.Errorf("exists flags wrong: %+v", byID)
 	}
-	if !byID["todo"].Available {
-		t.Error("todo must be available")
+	for _, id := range []string{"todo", "calendar"} {
+		if !byID[id].Available {
+			t.Errorf("%s must be available", id)
+		}
 	}
-	for _, id := range []string{"energy", "calendar"} {
+	for _, id := range []string{"energy"} {
 		if byID[id].Available {
 			t.Errorf("%s must be unavailable", id)
 		}
