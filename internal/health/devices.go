@@ -71,6 +71,9 @@ func (p Problem) key() string {
 	if a, ok := p.Detail["app_id"].(string); ok {
 		k += "|" + a
 	}
+	if s, ok := p.Detail["source_id"].(string); ok {
+		k += "|" + s
+	}
 	return k
 }
 

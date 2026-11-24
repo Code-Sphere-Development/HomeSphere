@@ -168,3 +168,12 @@ type Occurrence struct {
 	Color        string    `json:"color"`
 	Href         string    `json:"-"`
 }
+
+// ChangedEvent is the payload of events.KindCalendarsChanged: calendars or
+// their occurrences changed. Before holds the access entries a calendar had
+// before the change, for calendars deleted or whose access list was
+// replaced, so the ones who could see it until now are told as well.
+type ChangedEvent struct {
+	CalendarIDs []string
+	Before      map[string][]AccessEntry
+}
