@@ -48,14 +48,14 @@ function stub(list: ReturnType<typeof dash>[], patched: { url: string; body: unk
 }
 
 test('no export link, no position column or field; the list follows the dashboard order', async () => {
-  stub([dash('c', 'Cäsar', 3), dash('a', 'Anton', 1), dash('b', 'Berta', 2, 'lighting')]);
+  stub([dash('c', 'Alpha', 3), dash('a', 'Zeta', 1), dash('b', 'Mitte', 2, 'lighting')]);
   render(Page);
-  await screen.findByText('Anton');
+  await screen.findByText('Zeta');
   expect(screen.queryByText('Als Vorlage exportieren')).toBeNull();
   expect(document.querySelector('a[download]')).toBeNull();
   expect(screen.queryByRole('columnheader', { name: 'Position' })).toBeNull();
   const names = screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[0].textContent?.trim());
-  expect(names).toEqual(['Anton', 'Berta', 'Cäsar']);
+  expect(names).toEqual(['Zeta', 'Mitte', 'Alpha']); // position order, not alphabetical
   await fireEvent.click(screen.getByRole('button', { name: 'Dashboard anlegen' }));
   expect(screen.queryByLabelText('Position')).toBeNull();
   expect(screen.queryByText('Aus dem Marktplatz')).toBeNull();
