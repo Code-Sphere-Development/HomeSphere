@@ -384,3 +384,23 @@ func TestRemoteCalendarURLValidation(t *testing.T) {
 		t.Errorf("userinfo source url: %v", err)
 	}
 }
+
+func TestCalendarProblemsDistinctSorted(t *testing.T) {
+	f := newFixture(t)
+	bad := f.calendar("Problem")
+	f.objects(bad,
+		Object{Href: "h1.ics", UID: "h1", ICS: vevent("h1", "A", "DTSTART:20261201T080000Z", "DTEND:20261201T083000Z", "RRULE:FREQ=HOURLY")},
+		Object{Href: "h2.ics", UID: "h2", ICS: vevent("h2", "B", "DTSTART:20261202T080000Z", "DTEND:20261202T083000Z", "RRULE:FREQ=HOURLY")},
+		Object{Href: "tz.ics", UID: "tz", ICS: vevent("tz", "Z", "DTSTART;TZID=Mars/Olympus:20261202T080000", "DTEND;TZID=Mars/Olympus:20261202T090000")},
+	)
+	ok := f.calendar("Fein")
+	f.objects(ok, Object{Href: "in.ics", UID: "in", ICS: vevent("in", "Drin", "DTSTART:20261201T100000Z", "DTEND:20261201T110000Z")})
+	got, err := f.st.CalendarProblems(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{ProblemRRuleUnsupported, ProblemTZUnknown}
+	if len(got) != 1 || !slices.Equal(got[bad.ID], want) {
+		t.Fatalf("problems = %v, want only %s: %v", got, bad.ID, want)
+	}
+}

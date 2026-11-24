@@ -4,7 +4,7 @@
   import ActionEditor from './ActionEditor.svelte';
   import ConditionEditor from './ConditionEditor.svelte';
   import TriggerEditor from './TriggerEditor.svelte';
-  import { byName, EditorEnv, setEnv, type PersonRef, type TaskListRef, type TaskRef } from './env.svelte';
+  import { byName, EditorEnv, setEnv, type CalendarRef, type PersonRef, type TaskListRef, type TaskRef } from './env.svelte';
 
   let {
     kind,
@@ -13,7 +13,8 @@
     ownerIsAdmin = true,
     persons = [],
     taskLists = [],
-    tasks = {}
+    tasks = {},
+    calendars = []
   }: {
     kind: 'trigger' | 'condition' | 'action';
     initial: Node;
@@ -22,6 +23,7 @@
     persons?: PersonRef[];
     taskLists?: TaskListRef[];
     tasks?: Record<string, TaskRef[]>;
+    calendars?: CalendarRef[];
   } = $props();
 
   const env = new EditorEnv();
@@ -36,6 +38,8 @@
   env.taskLists = taskLists;
   // svelte-ignore state_referenced_locally
   env.tasks = tasks;
+  // svelte-ignore state_referenced_locally
+  env.calendars = byName(calendars, (c) => c.name);
   setEnv(env);
   // svelte-ignore state_referenced_locally
   let node = $state<Node>(JSON.parse(JSON.stringify(initial)));
