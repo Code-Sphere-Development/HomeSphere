@@ -1411,7 +1411,7 @@ func (im *importer) calendars(in *input) error {
 			return err
 		}
 		for _, c := range s.Calendars {
-			if err := im.calendar(s.ID, s.Kind, c); err != nil {
+			if err := im.calendar(s, c); err != nil {
 				return err
 			}
 		}
@@ -1470,7 +1470,12 @@ func (im *importer) calendarSource(s CalendarSource) error {
 		interval_min = ?, updated_at = ? WHERE id = ?`, s.Kind, s.Name, s.URL, s.Username, s.IntervalMin, im.now, s.ID)
 }
 
-func (im *importer) calendar(sourceID, kind string, c Calendar) error {
+// calendar imports one calendar of src. A new or changed remote_url of a
+// CalDAV calendar on another host than the source URL clears the source's
+// password (secret_missing): the file must not be able to direct the
+// stored password to a foreign host (the sync checks this as well).
+func (im *importer) calendar(src CalendarSource, c Calendar) error {
+	sourceID, kind := src.ID, src.Kind
 	c.Name, c.RemoteURL = strings.TrimSpace(c.Name), strings.TrimSpace(c.RemoteURL)
 	if n := utf8.RuneCountInString(c.Name); n < 1 || n > calendar.MaxCalNameLen {
 		return invalid("calendar", c.ID, "name must have 1 to %d characters", calendar.MaxCalNameLen)
@@ -1478,16 +1483,27 @@ func (im *importer) calendar(sourceID, kind string, c Calendar) error {
 	if !calendar.ValidSourceURL(kind, c.RemoteURL) {
 		return invalid("calendar", c.ID, "remote_url %q is not a valid URL", c.RemoteURL)
 	}
+	if kind == "ics" && c.RemoteURL != strings.TrimSpace(src.URL) {
+		return invalid("calendar", c.ID, "remote_url of an ics calendar must be the source url")
+	}
 	if c.Color != "" && !calendar.ValidColor(c.Color) {
 		return invalid("calendar", c.ID, "color %q is not #rrggbb", c.Color)
 	}
-	var oldSource string
-	switch err := im.tx.QueryRowContext(im.ctx, `SELECT source_id FROM calendars WHERE id = ?`, c.ID).Scan(&oldSource); {
+	var oldSource, oldURL string
+	isNew := false
+	switch err := im.tx.QueryRowContext(im.ctx, `SELECT source_id, remote_url FROM calendars WHERE id = ?`, c.ID).Scan(&oldSource, &oldURL); {
 	case errors.Is(err, sql.ErrNoRows):
+		isNew = true
 	case err != nil:
 		return fmt.Errorf("backup: import calendar %s: %w", c.ID, err)
 	case oldSource != sourceID:
 		return invalid("calendar", c.ID, "already belongs to source %q", oldSource)
+	}
+	if kind == "caldav" && (isNew || oldURL != c.RemoteURL) && !calendar.SameOrigin(c.RemoteURL, strings.TrimSpace(src.URL)) {
+		if err := im.exec("calendar source", sourceID, `UPDATE calendar_sources SET secret = '', last_error = 'secret_missing'
+			WHERE id = ?`, sourceID); err != nil {
+			return err
+		}
 	}
 	if err := im.exec("calendar", c.ID, `INSERT INTO calendars
 		(id, source_id, remote_url, name, color, writable, ctag, created_at, updated_at)

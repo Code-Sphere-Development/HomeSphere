@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -769,5 +770,80 @@ func TestCalendarSyncFailureAudited(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("failed sync not audited with its class")
+	}
+}
+
+// PATCH /sources/{id}/calendars takes only calendars a discovery with the
+// source's credentials returns: a URL on a foreign host is refused before
+// any request goes there.
+func TestCalendarPatchCalendarsOnlyDiscovered(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	d := newDAV(t, caldavtest.Calendar{Slug: "work", Name: "Work"}, caldavtest.Calendar{Slug: "home", Name: "Home", ReadOnly: true})
+	evil := newDAV(t, caldavtest.Calendar{Slug: "loot", Name: "Loot"})
+	srcID, _ := newCalSource(t, admin, d, "work")
+	path := adminCalPath + "/sources/" + srcID + "/calendars"
+	work := map[string]any{"url": d.calURL("work"), "name": "Work", "writable": true}
+	for name, cal := range map[string]map[string]any{
+		"foreign host":  {"url": evil.calURL("loot"), "name": "Loot", "writable": true},
+		"unknown path":  {"url": d.srv.URL + "/calendars/user/nope/", "name": "Nope"},
+		"principal url": {"url": d.srv.URL + "/principals/user/", "name": "P"},
+	} {
+		r := admin.do("PATCH", path, map[string]any{"calendars": []map[string]any{work, cal}})
+		if r.status != 400 || r.errCode() != CodeInvalidInput {
+			t.Errorf("%s: %d %s", name, r.status, r.raw)
+		}
+	}
+	if n := len(evil.fake.Requests()); n != 0 {
+		t.Fatalf("foreign host got %d requests", n)
+	}
+	// A wrong password in the request: the discovery fails, nothing changes.
+	r := admin.do("PATCH", path, map[string]any{"password": "falsch", "calendars": []map[string]any{work}})
+	if r.status != 502 || r.errCode() != CodeCalendarRemote {
+		t.Fatalf("wrong password: %d %s", r.status, r.raw)
+	}
+	// A discovered calendar is taken with the server's writable flag.
+	r = admin.do("PATCH", path, map[string]any{"calendars": []map[string]any{work,
+		{"url": d.calURL("home"), "name": "Home", "writable": true}}})
+	if r.status != 200 {
+		t.Fatalf("set calendars: %d %s", r.status, r.raw)
+	}
+	for _, c := range r.body["calendars"].([]any) {
+		if m := c.(map[string]any); m["name"] == "Home" && m["writable"] != false {
+			t.Fatalf("home calendar writable from the request: %v", m)
+		}
+	}
+	// Removing everything needs no discovery.
+	if r := admin.do("PATCH", path, map[string]any{"calendars": []map[string]any{}}); r.status != 200 {
+		t.Fatalf("remove all: %d %s", r.status, r.raw)
+	}
+}
+
+// Event routes decode a UID that reaches them percent-encoded (chi routes
+// on the escaped path when it contains an encoded "/").
+func TestCalendarEventUIDEncoded(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	d := newDAV(t, caldavtest.Calendar{Slug: "work", Name: "Work"})
+	for name, uid := range map[string]string{"a.ics": "Kalender Termin/1@example.org", "b.ics": "zwei Termin@example.org",
+		"c.ics": "100%sicher@example.org"} {
+		d.fake.PutObject("work", name, timedEvent(uid, "Alt"))
+	}
+	_, ids := newCalSource(t, admin, d, "work")
+	work := ids["work"]
+	for _, uid := range []string{"Kalender Termin/1@example.org", "zwei Termin@example.org", "100%sicher@example.org"} {
+		p := calPath + "/" + work + "/events/" + url.PathEscape(uid)
+		start := tomorrow().Add(2 * time.Hour)
+		r := admin.do("PATCH", p, map[string]any{"title": "Neu", "start": start.Format(time.RFC3339),
+			"end": start.Add(time.Hour).Format(time.RFC3339)})
+		if r.status != 200 || r.body["uid"] != uid {
+			t.Fatalf("patch %q: %d %s", uid, r.status, r.raw)
+		}
+		if r := admin.do("DELETE", p, nil); r.status != 204 {
+			t.Fatalf("delete %q: %d %s", uid, r.status, r.raw)
+		}
+	}
+	if n := len(listOf(eventsIn(t, admin, ""), "events")); n != 0 {
+		t.Fatalf("%d events left", n)
 	}
 }

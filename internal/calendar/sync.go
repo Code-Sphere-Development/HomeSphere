@@ -69,6 +69,7 @@ type Service struct {
 	locks       map[string]chan struct{} // per source
 	lastAttempt map[string]time.Time     // per source, start of the last sync
 	running     map[string]bool          // syncs started by Run
+	discovered  map[string]discovery     // per source, see trustCalendars
 }
 
 // NewService creates a Service. loc returns the platform time zone (nil
@@ -83,7 +84,8 @@ func NewService(st *Store, bus *events.Bus, clock automations.Clock, loc func() 
 	return &Service{st: st, bus: bus, clock: clock, loc: loc, newClient: newClient,
 		sem:   make(chan struct{}, MaxConcurrentSyncs),
 		wake:  make(chan struct{}, 1),
-		locks: map[string]chan struct{}{}, lastAttempt: map[string]time.Time{}, running: map[string]bool{}}
+		locks: map[string]chan struct{}{}, lastAttempt: map[string]time.Time{}, running: map[string]bool{},
+		discovered: map[string]discovery{}}
 }
 
 func (s *Service) location() *time.Location {
@@ -203,6 +205,11 @@ func (s *Service) startDue(ctx context.Context, now time.Time, wg *sync.WaitGrou
 	for id := range s.lastAttempt {
 		if !known[id] {
 			delete(s.lastAttempt, id)
+		}
+	}
+	for id := range s.discovered {
+		if !known[id] {
+			delete(s.discovered, id)
 		}
 	}
 	return next
@@ -384,11 +391,17 @@ func (s *Service) fetchSource(ctx context.Context, src Source, cals []Calendar, 
 	if len(cals) == 0 {
 		return "", nil
 	}
-	client, password, class, err := s.client(ctx, src, cals)
+	client, password, skip, class, err := s.client(ctx, src, cals)
 	if class != "" || err != nil {
 		return class, err
 	}
 	for _, c := range cals {
+		if cl, ok := skip[c.ID]; ok {
+			if class == "" {
+				class = cl
+			}
+			continue
+		}
 		var cl string
 		var ch bool
 		var err error
@@ -414,32 +427,43 @@ func (s *Service) fetchSource(ctx context.Context, src Source, cals []Calendar, 
 }
 
 // client builds the client of a source with its password and trusts the
-// stored calendar URLs. A missing or unreadable password is class
-// secret_missing.
-func (s *Service) client(ctx context.Context, src Source, cals []Calendar) (*caldav.Client, string, string, error) {
-	password, err := s.st.SourceSecret(ctx, src.ID)
+// calendar URLs it may send the credentials to (trustCalendars); skip maps
+// the other calendars to the class to record. A missing or unreadable
+// password is class secret_missing.
+func (s *Service) client(ctx context.Context, src Source, cals []Calendar) (client *caldav.Client, password string,
+	skip map[string]string, class string, err error) {
+	password, err = s.st.SourceSecret(ctx, src.ID)
 	if errors.Is(err, ErrSecretUnreadable) || (err == nil && src.Username != "" && password == "") {
-		return nil, "", ClassSecretMissing, nil
+		return nil, "", nil, ClassSecretMissing, nil
 	}
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", nil, "", err
 	}
 	user, pass := src.Username, password
 	if src.Kind == KindICS {
 		user, pass = "", "" // FetchICS takes the credentials per call
 	}
-	client, err := s.newClient(src.URL, user, pass)
+	client, err = s.newClient(src.URL, user, pass)
 	if err != nil {
-		return nil, "", caldav.ClassBadResponse, nil
+		return nil, "", nil, caldav.ClassBadResponse, nil
 	}
-	for _, c := range cals {
-		if src.Kind == KindCalDAV {
-			if err := client.Trust(c.RemoteURL); err != nil {
-				return nil, "", caldav.ClassBadResponse, nil
+	if src.Kind == KindICS {
+		// FetchICS sends the credentials to the calendar URL: only to the
+		// source's own origin (an ICS calendar's URL is the source URL).
+		skip = map[string]string{}
+		for _, c := range cals {
+			if !SameOrigin(c.RemoteURL, src.URL) {
+				skip[c.ID] = caldav.ClassBadResponse
 			}
 		}
 	}
-	return client, password, "", nil
+	if src.Kind == KindCalDAV {
+		skip = s.trustCalendars(ctx, client, src, cals)
+		if ctx.Err() != nil {
+			return nil, "", nil, "", ctx.Err()
+		}
+	}
+	return client, password, skip, "", nil
 }
 
 // fetchCalDAV syncs one CalDAV calendar: unchanged ctag → nothing, else

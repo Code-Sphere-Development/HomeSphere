@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -368,7 +369,11 @@ func (s *server) patchCalendarEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	loc := s.platformLocation()
-	calID, uid := chi.URLParam(r, "id"), chi.URLParam(r, "uid")
+	calID := chi.URLParam(r, "id")
+	uid, ok := eventUID(w, r)
+	if !ok {
+		return
+	}
 	// Without all_day the times must have the form of the stored event.
 	formAllDay := req.AllDay
 	if formAllDay == nil && (req.Start != nil || req.End != nil) {
@@ -402,9 +407,30 @@ func (s *server) patchCalendarEvent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"calendar_id": calID, "uid": uid})
 }
 
+// eventUID is the {uid} of an event route. chi routes on the escaped path
+// when the request has one (RawPath, e.g. for an encoded "/"), and then
+// hands the parameter over still percent-encoded; only then it is decoded,
+// so a literal "%" in an already decoded path is not decoded twice.
+func eventUID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	uid := chi.URLParam(r, "uid")
+	if r.URL.RawPath == "" {
+		return uid, true
+	}
+	dec, err := url.PathUnescape(uid)
+	if err != nil {
+		invalidInput(w, "invalid: uid")
+		return "", false
+	}
+	return dec, true
+}
+
 // deleteCalendarEvent deletes a one-off event (level edit).
 func (s *server) deleteCalendarEvent(w http.ResponseWriter, r *http.Request) {
-	calID, uid := chi.URLParam(r, "id"), chi.URLParam(r, "uid")
+	calID := chi.URLParam(r, "id")
+	uid, ok := eventUID(w, r)
+	if !ok {
+		return
+	}
 	if err := s.deps.CalendarService.DeleteEvent(r.Context(), calendarSubject(r), calID, uid); err != nil {
 		s.calendarError(w, r, err)
 		return
@@ -666,10 +692,14 @@ func (s *server) adminSyncCalendarSource(w http.ResponseWriter, r *http.Request)
 
 // adminPatchSourceCalendars makes the calendars of a source match the
 // given list (added after a discovery, others removed with their copy and
-// access).
+// access). Every URL must be one a discovery with the source's credentials
+// (the stored password, or password in the request) returns; others are
+// 400 invalid_input, so no foreign host can be planted to receive the
+// password. The writable flag comes from the server.
 func (s *server) adminPatchSourceCalendars(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Calendars []remoteCalendarView `json:"calendars"`
+		Password  *string              `json:"password"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -686,7 +716,12 @@ func (s *server) adminPatchSourceCalendars(w http.ResponseWriter, r *http.Reques
 		internalError(w, r, err)
 		return
 	}
-	if err := s.deps.Calendars.SetCalendars(ctx, id, remoteCalendars(req.Calendars)); err != nil {
+	want, err := s.deps.CalendarService.DiscoveredCalendars(ctx, src, req.Password, remoteCalendars(req.Calendars))
+	if err != nil {
+		s.calendarError(w, r, err)
+		return
+	}
+	if err := s.deps.Calendars.SetCalendars(ctx, id, want); err != nil {
 		s.calendarError(w, r, err)
 		return
 	}

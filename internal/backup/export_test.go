@@ -1552,6 +1552,97 @@ func TestImportChangedURLDropsSecret(t *testing.T) {
 	}
 }
 
+// A calendar URL moved to (or added on) another host than the source URL
+// clears the stored password: the file must not steer it to a foreign host.
+func TestImportForeignCalendarHostDropsSecret(t *testing.T) {
+	f, _ := seededFixture(t)
+	sealed := seedCalendars(t, f)
+	ctx := context.Background()
+	b := export(t, f)
+	var srcs []CalendarSource
+	if err := yaml.Unmarshal(b["calendars.yaml"], &srcs); err != nil {
+		t.Fatal(err)
+	}
+	secret := func() (string, string) {
+		t.Helper()
+		var s, e string
+		if err := f.db.QueryRow(`SELECT secret, last_error FROM calendar_sources WHERE id = ?`, calSrcCaldav).Scan(&s, &e); err != nil {
+			t.Fatal(err)
+		}
+		return s, e
+	}
+	set := func(mod func(*CalendarSource)) {
+		t.Helper()
+		for i := range srcs {
+			if srcs[i].ID == calSrcCaldav {
+				mod(&srcs[i])
+			}
+		}
+		if _, err := f.svc.Import(ctx, Bundle{"calendars.yaml": mustYAML(t, srcs)}, ImportOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Another path on the same host (case and default port differ) keeps it.
+	set(func(s *CalendarSource) {
+		for i := range s.Calendars {
+			if s.Calendars[i].ID == calFamily {
+				s.Calendars[i].RemoteURL = "https://Cloud.Example:443/dav/familie/"
+			}
+		}
+	})
+	if s, e := secret(); s != sealed || e != "" {
+		t.Fatalf("same host: %q %q", s, e)
+	}
+	// Moved to a foreign host: gone.
+	set(func(s *CalendarSource) {
+		for i := range s.Calendars {
+			if s.Calendars[i].ID == calFamily {
+				s.Calendars[i].RemoteURL = "https://evil.example/loot/"
+			}
+		}
+	})
+	if s, e := secret(); s != "" || e != "secret_missing" {
+		t.Fatalf("moved to a foreign host: %q %q", s, e)
+	}
+	// A new calendar on a foreign host does the same.
+	if _, err := f.db.Exec(`UPDATE calendar_sources SET secret = ?, last_error = '' WHERE id = ?`, sealed, calSrcCaldav); err != nil {
+		t.Fatal(err)
+	}
+	set(func(s *CalendarSource) {
+		s.Calendars = append(s.Calendars, Calendar{ID: "01NEWCALENDAR0000000000000", RemoteURL: "http://evil.example:8080/x/", Name: "Neu"})
+	})
+	if s, e := secret(); s != "" || e != "secret_missing" {
+		t.Fatalf("new foreign calendar: %q %q", s, e)
+	}
+}
+
+// An ICS calendar's remote_url is its source URL: a file pointing an
+// existing ICS source's calendar elsewhere (where FetchICS would send the
+// source's password) is refused and changes nothing.
+func TestImportICSCalendarMustUseSourceURL(t *testing.T) {
+	f, _ := seededFixture(t)
+	seedCalendars(t, f)
+	if _, err := f.db.Exec(`UPDATE calendar_sources SET username = 'u', secret = 'sealed' WHERE id = ?`, calSrcICS); err != nil {
+		t.Fatal(err)
+	}
+	for name, remote := range map[string]string{"foreign host": "https://evil.example/x.ics",
+		"other path": "https://example.org/other.ics"} {
+		src := calSrc(calSrcICS, "ics", "https://example.org/feiertage.ics", calOf(calHolidays, remote))
+		_, err := f.svc.Import(context.Background(), Bundle{"calendars.yaml": mustYAML(t, []CalendarSource{src})}, ImportOptions{})
+		if !errors.Is(err, ErrInvalidImport) {
+			t.Errorf("%s: err %v, want ErrInvalidImport", name, err)
+		}
+	}
+	var remote, secret string
+	if err := f.db.QueryRow(`SELECT c.remote_url, s.secret FROM calendars c JOIN calendar_sources s ON s.id = c.source_id
+		WHERE c.id = ?`, calHolidays).Scan(&remote, &secret); err != nil {
+		t.Fatal(err)
+	}
+	if remote != "https://example.org/feiertage.ics" || secret != "sealed" {
+		t.Fatalf("after refused imports: %q %q", remote, secret)
+	}
+}
+
 func calSrc(id, kind, url string, cals ...Calendar) CalendarSource {
 	return CalendarSource{ID: id, Kind: kind, Name: "Quelle", URL: url, IntervalMin: 15, Calendars: cals}
 }
@@ -1648,7 +1739,9 @@ func TestImportChangedKindDropsSecretAndNoReparent(t *testing.T) {
 	}
 	for i := range srcs {
 		if srcs[i].ID == calSrcCaldav {
+			// An ICS calendar's remote_url must be the source URL.
 			srcs[i].Kind = "ics"
+			srcs[i].Calendars = []Calendar{{ID: calFamily, RemoteURL: srcs[i].URL, Name: "Familie"}}
 		}
 	}
 	if _, err := f.svc.Import(ctx, Bundle{"calendars.yaml": mustYAML(t, srcs)}, ImportOptions{}); err != nil {
