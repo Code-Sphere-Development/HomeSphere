@@ -63,7 +63,7 @@ const internalErrorText = "market: interner Fehler (Details im Protokoll)"
 // internalErrorText otherwise.
 func publicError(err error) string {
 	for _, kind := range []error{ErrArtifact, ErrUnreachable, ErrTopicConflict, ErrApp, ErrIncompatible,
-		ErrNoPrevious, ErrNotFound, ErrInvalid, ErrClosed} {
+		ErrNoPrevious, ErrNotFound, ErrInvalid, ErrTypeNotSupported, ErrClosed} {
 		if errors.Is(err, kind) {
 			return err.Error()
 		}
@@ -251,15 +251,18 @@ func (i *Installer) supports(typ string) bool {
 		return i.d.Plugins != nil && i.d.PluginOps != nil
 	case TypeWidget:
 		return i.d.Widgets != nil
-	case TypeTemplate:
-		return i.d.Templates != nil
 	case TypeApp:
 		return i.d.Apps != nil
 	}
-	return false
+	return false // TypeTemplate: dashboards never come from outside
 }
 
 func (i *Installer) checkType(typ string) error {
+	if typ == TypeTemplate {
+		// Integrations and the marketplace bring widgets, not dashboards.
+		// The template code below stays dormant for a later export.
+		return fmt.Errorf("%w: Pakettyp %q", ErrTypeNotSupported, typ)
+	}
 	if !i.supports(typ) {
 		return fmt.Errorf("%w: Pakettyp %q wird nicht unterstützt", ErrInvalid, typ)
 	}

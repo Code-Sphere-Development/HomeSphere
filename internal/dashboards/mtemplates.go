@@ -23,6 +23,10 @@ import (
 // areas. Applying a template fills the slots with the admin's choice and
 // gives a normal layout; exporting a dashboard turns every reference into
 // a slot. A dashboard made from a template is not linked to it afterwards.
+//
+// UNUSED ON PURPOSE: since Task 8 dashboards never come from outside (no
+// export, no marketplace templates, no API route reaches this code). It
+// stays with its unit tests for a possible later export.
 
 // Limits and format of a marketplace template.
 const (
