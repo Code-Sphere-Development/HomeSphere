@@ -28,12 +28,17 @@ func invalid(field string) error { return fmt.Errorf("%w: %s", ErrInvalid, field
 const (
 	MaxSources     = 20
 	MaxCalendars   = 50
-	MaxObjects     = 5000 // calendar objects per calendar
-	MaxNameLen     = 100  // source name
-	MaxCalNameLen  = 80   // calendar name
-	MaxURLLen      = 2000
-	MaxUserLen     = 200
-	MaxPasswordLen = 500
+	MaxObjects     = 5000    // calendar objects per calendar
+	MaxObjectBytes = 1 << 20 // stored ICS data of one object
+
+	// MaxOccurrencesPerCalendar is the total occurrence budget of a calendar
+	// within the window (on top of 1000 per event).
+	MaxOccurrencesPerCalendar = 50000
+	MaxNameLen                = 100 // source name
+	MaxCalNameLen             = 80  // calendar name
+	MaxURLLen                 = 2000
+	MaxUserLen                = 200
+	MaxPasswordLen            = 500
 
 	DefaultIntervalMin = 15
 	MinIntervalMin     = 5

@@ -134,7 +134,7 @@ func validSourceURL(kind, raw string) bool {
 		return false
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Host == "" || u.User != nil {
 		return false
 	}
 	switch strings.ToLower(u.Scheme) {
@@ -168,7 +168,7 @@ func (s *Store) seal(password string) (string, error) {
 // is shortened to the limit (empty: the fallback), an invalid color is
 // dropped. ICS calendars are never writable.
 func normalizeRemote(rc RemoteCalendar, kind, fallbackName string) (RemoteCalendar, error) {
-	if rc.RemoteURL == "" || len(rc.RemoteURL) > MaxURLLen {
+	if !validSourceURL(kind, rc.RemoteURL) {
 		return rc, invalid("calendars")
 	}
 	rc.Name = strings.TrimSpace(rc.Name)
