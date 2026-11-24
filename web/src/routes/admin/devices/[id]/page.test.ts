@@ -73,7 +73,9 @@ beforeEach(() => {
             capabilities: [
               adminCap('bat', 'Batterie', 'sensor', 'battery'),
               adminCap('sw', 'Steckdose', 'switch', 'outlet'),
-              adminCap('sec', 'Tor', 'switch', 'switch', { security_relevant: true, require_pin: true })
+              adminCap('sec', 'Tor', 'switch', 'switch', { security_relevant: true, require_pin: true }),
+              adminCap('pin', 'Safe', 'switch', 'switch', { require_pin: true }),
+              adminCap('ro', 'Relais', 'switch', 'switch')
             ],
             sources: [],
             availability: 'available'
@@ -92,7 +94,10 @@ beforeEach(() => {
         capabilities: [
           viewCap('bat', 'Batterie', 'sensor', 'battery', { value: 100, unit: '%' }, []),
           viewCap('sw', 'Steckdose', 'switch', 'outlet', { on: false }, SWITCH),
-          viewCap('sec', 'Tor', 'switch', 'switch', { on: false }, SWITCH, { security_relevant: true })
+          viewCap('sec', 'Tor', 'switch', 'switch', { on: false }, SWITCH, { security_relevant: true }),
+          viewCap('pin', 'Safe', 'switch', 'switch', { on: false }, SWITCH, { require_pin: true }),
+          // Reported only, no commands: no toggle, so the value line says it.
+          viewCap('ro', 'Relais', 'switch', 'switch', { on: true }, [])
         ]
       });
     if (url === '/api/v1/admin/areas') return json({ areas: [], floors: [] });
@@ -111,7 +116,12 @@ test('each capability shows its formatted live value; exactly the device capabil
   render(Page);
   const bat = await card('Batterie');
   expect(bat.getByText('100 %')).toBeTruthy();
-  await waitFor(() => expect(vi.mocked(subscribe)).toHaveBeenCalledWith(['bat', 'sw', 'sec']));
+  await waitFor(() => expect(vi.mocked(subscribe)).toHaveBeenCalledWith(['bat', 'sw', 'sec', 'pin', 'ro']));
+  // A switch with a toggle has no extra value line; one without shows its state.
+  expect((await card('Steckdose')).queryByText('Aus')).toBeNull();
+  const ro = await card('Relais');
+  expect(ro.getByText('An')).toBeTruthy();
+  expect(ro.queryByRole('switch')).toBeNull();
 });
 
 test('a switch capability shows a toggle that sends the command', async () => {
@@ -131,6 +141,18 @@ test('a security relevant switch asks for confirmation first', async () => {
   await fireEvent.click(screen.getByRole('button', { name: 'Ausführen' }));
   await waitFor(() => expect(calls('POST', '/api/v1/capabilities/sec/command')).toHaveLength(1));
   expect(body(calls('POST', '/api/v1/capabilities/sec/command')[0])).toEqual({ name: 'turn_on', args: {}, confirm: true });
+});
+
+test('a PIN protected switch asks for the PIN before sending', async () => {
+  render(Page);
+  const pin = await card('Safe');
+  await fireEvent.click(pin.getByRole('switch', { name: 'Safe' }));
+  const dlg = within(await screen.findByRole('dialog'));
+  expect(calls('POST', '/api/v1/capabilities/pin/command')).toHaveLength(0);
+  await fireEvent.input(dlg.getByLabelText('PIN'), { target: { value: '1234' } });
+  await fireEvent.click(dlg.getByRole('button', { name: 'Bestätigen' }));
+  await waitFor(() => expect(calls('POST', '/api/v1/capabilities/pin/command')).toHaveLength(1));
+  expect(body(calls('POST', '/api/v1/capabilities/pin/command')[0])).toEqual({ name: 'turn_on', args: {}, confirm: false, pin: '1234' });
 });
 
 test('our settings live in the capability\'s „Einstellungen“ dialog; saving there PATCHes as before', async () => {

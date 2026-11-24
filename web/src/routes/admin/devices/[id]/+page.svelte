@@ -123,22 +123,24 @@
 {:else if !device}
   <p class="meta">{t('common.not_found')}</p>
 {:else}
-  <header class="top">
-    <div class="title">
-      <h1 class="page-title">{device.name}</h1>
-      <p class="meta">{[device.manufacturer, device.model].filter(Boolean).join(' · ')}</p>
-      <dl class="facts">
-        <div><dt>{t('admin.devices.area')}</dt><dd>{areaName}</dd></div>
-        <div><dt>{t('admin.devices.category')}</dt><dd>{device.category || '–'}</dd></div>
-      </dl>
-    </div>
-    <div class="top-actions">
+  <div class="page-head">
+    <h1 class="page-title">{device.name}</h1>
+    <div class="actions">
       {#if zigbeeIeee}
         <a href={`/p/zigbee/device?ieee=${encodeURIComponent(zigbeeIeee)}`}>{t('admin.devices.manage_in_zigbee')}</a>
       {/if}
       <button type="button" class="secondary" onclick={edit}>{t('admin.edit')}</button>
     </div>
-  </header>
+  </div>
+  <div class="about">
+    {#if device.manufacturer || device.model}
+      <p class="meta">{[device.manufacturer, device.model].filter(Boolean).join(' · ')}</p>
+    {/if}
+    <dl class="facts">
+      <div><dt>{t('admin.devices.area')}</dt><dd>{areaName}</dd></div>
+      <div><dt>{t('admin.devices.category')}</dt><dd>{device.category || '–'}</dd></div>
+    </dl>
+  </div>
 
   {#if reduced}
     {#if reduced.length === 0}
@@ -210,21 +212,12 @@
 <ConfirmHost c={confirm} />
 
 <style>
-  .top {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--space-2) var(--space-4);
+  /* Below the page head: manufacturer/model, room and category. */
+  .about {
+    margin-top: calc(-1 * var(--space-2));
   }
-  .title .meta {
+  .about .meta {
     margin: 0;
-  }
-  .top-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3);
   }
   .block {
     margin: 1rem 0;
