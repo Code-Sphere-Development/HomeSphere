@@ -1618,6 +1618,29 @@
     }
   },
   "editor": {
+    "settings": {
+      "title": "Dashboard-Einstellungen",
+      "background": "Hintergrund",
+      "none": "Kein Hintergrund",
+      "image": "Eigenes Bild",
+      "upload": "Bild hochladen",
+      "replace": "Bild ersetzen",
+      "remove": "Bild entfernen",
+      "dim": "Abdunkeln",
+      "dim_value": "{value} %",
+      "too_large": "Das Bild ist zu groß (höchstens 5 MB).",
+      "bad_type": "Nur JPEG, PNG oder WebP.",
+      "preset": {
+        "sand": "Sand",
+        "mist": "Nebel",
+        "sage": "Salbei",
+        "dusk": "Abend",
+        "ocean": "Ozean",
+        "ember": "Glut",
+        "forest": "Wald",
+        "night": "Nacht"
+      }
+    },
     "edit": "Bearbeiten",
     "done": "Fertig",
     "toolbar": "Dashboard bearbeiten",

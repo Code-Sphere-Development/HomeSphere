@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mdiPencil } from '@mdi/js';
   import type { Snippet } from 'svelte';
   import type { Tab } from '$lib/dashboards';
   import { t } from '$lib/i18n';
@@ -10,14 +11,16 @@
    * mode), the actions on the right (today "Bearbeiten") and, with more
    * than one tab, the tab bar. Each tab is a link to /d/<slug>/<tab-id>; the
    * current one is marked with aria-current. On a phone the bar scrolls
-   * sideways.
+   * sideways. onsettings: a pencil next to the title opens the dashboard
+   * settings (the editor passes it for own dashboards only).
    */
   let {
     title,
     slug,
     tabs,
     current,
-    actions
+    actions,
+    onsettings
   }: {
     title: string | null;
     slug: string;
@@ -25,6 +28,7 @@
     /** The id of the tab shown. */
     current: string;
     actions?: Snippet;
+    onsettings?: () => void;
   } = $props();
 
   const href = (id: string) => `/d/${encodeURIComponent(slug)}/${encodeURIComponent(id)}`;
@@ -32,7 +36,14 @@
 
 {#if title !== null || actions}
   <div class="page-head">
-    {#if title !== null}<h1 class="page-title">{title}</h1>{/if}
+    {#if title !== null && onsettings}
+      <div class="title">
+        <h1 class="page-title">{title}</h1>
+        <button type="button" class="secondary settings" aria-label={t('editor.settings.title')} title={t('editor.settings.title')} onclick={onsettings}>
+          <Icon path={mdiPencil} size="1.1em" />
+        </button>
+      </div>
+    {:else if title !== null}<h1 class="page-title">{title}</h1>{/if}
     {#if actions}<div class="actions">{@render actions()}</div>{/if}
   </div>
 {/if}
@@ -48,6 +59,18 @@
 {/if}
 
 <style>
+  .title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .settings {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    padding: var(--space-2);
+  }
   .tabs {
     display: flex;
     gap: var(--space-1);
