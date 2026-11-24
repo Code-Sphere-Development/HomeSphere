@@ -340,14 +340,19 @@ func TestClientWriteStaysOnTrustedHosts(t *testing.T) {
 
 	for _, href := range []string{"//" + otherHost + "/calendars/user/work/x.ics", other.URL + "/calendars/user/work/x.ics"} {
 		_, err := e.client.Put(ctx, cal, href, sampleICS, "", true)
-		if !errors.Is(err, ErrUntrustedHost) {
-			t.Errorf("Put(%s) err = %v, want ErrUntrustedHost", href, err)
+		if !errors.Is(err, ErrOutsideCalendar) {
+			t.Errorf("Put(%s) err = %v, want ErrOutsideCalendar", href, err)
 		}
 		wantClass(t, err, ClassBadResponse)
 	}
-	err := e.client.Delete(ctx, other.URL+"/calendars/user/work/x.ics", "")
-	if !errors.Is(err, ErrUntrustedHost) {
+	err := e.client.Delete(ctx, cal, other.URL+"/calendars/user/work/x.ics", "")
+	if !errors.Is(err, ErrOutsideCalendar) {
 		t.Errorf("Delete err = %v", err)
+	}
+	// The collection itself must be on a trusted host.
+	_, err = e.client.Put(ctx, other.URL+"/calendars/user/work/", "x.ics", sampleICS, "", true)
+	if !errors.Is(err, ErrUntrustedHost) {
+		t.Errorf("Put on untrusted collection err = %v", err)
 	}
 
 	// PUT/DELETE redirected to another host are refused (no body re-sent).
@@ -358,10 +363,127 @@ func TestClientWriteStaysOnTrustedHosts(t *testing.T) {
 	if !errors.Is(err, ErrRedirect) {
 		t.Errorf("Put redirect err = %v", err)
 	}
-	err = e.client.Delete(ctx, cal+"r.ics", "")
+	err = e.client.Delete(ctx, cal, cal+"r.ics", "")
 	wantClass(t, err, ClassUnreachable)
 	if n := len(otherFake.Requests()); n != 0 {
 		t.Fatalf("other host received %d requests", n)
+	}
+}
+
+func TestClientWriteRefusesTraversal(t *testing.T) {
+	e := newEnv(t, caldavtest.Config{})
+	e.fake.AddCalendar(caldavtest.Calendar{Slug: "work", Name: "Arbeit"})
+	e.fake.AddCalendar(caldavtest.Calendar{Slug: "other", Name: "Anderer"})
+	e.fake.PutObject("other", "x.ics", sampleICS)
+	ctx := context.Background()
+	cal := e.srv.URL + e.fake.CalendarPath("work")
+	e.fake.ResetRequests()
+
+	segments := []string{"", " ", ".", "..", "a/b.ics", "../other/x.ics", `..\other\x.ics`, "x.ics?q=1", "x.ics#f", "a\x00b.ics"}
+	absolute := []string{
+		cal + "../other/x.ics",
+		cal + "%2e%2e/other/x.ics",
+		cal + "./x.ics",
+		cal + "a//x.ics",
+		cal + "x.ics?q=1",
+		cal,
+		e.srv.URL + e.fake.CalendarPath("other") + "x.ics",
+		e.srv.URL + "/x.ics",
+		strings.Replace(cal, "https://", "http://", 1) + "x.ics",
+		"/calendars/user/work/x.ics",
+	}
+	for _, href := range append(segments, absolute...) {
+		_, err := e.client.Put(ctx, cal, href, sampleICS, "", true)
+		if !errors.Is(err, ErrOutsideCalendar) {
+			t.Errorf("Put(%q) err = %v, want ErrOutsideCalendar", href, err)
+		}
+	}
+	for _, href := range absolute {
+		err := e.client.Delete(ctx, cal, href, "")
+		if !errors.Is(err, ErrOutsideCalendar) {
+			t.Errorf("Delete(%q) err = %v, want ErrOutsideCalendar", href, err)
+		}
+		wantClass(t, err, ClassBadResponse)
+	}
+	if n := len(e.fake.Requests()); n != 0 {
+		t.Fatalf("server received %d requests", n)
+	}
+	if _, _, ok := e.fake.Object("other", "x.ics"); !ok {
+		t.Fatal("object of another calendar touched")
+	}
+
+	// A segment with characters that need escaping stays one member.
+	if _, err := e.client.Put(ctx, cal, "a b:c%.ics", sampleICS, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := e.fake.Object("work", "a b:c%.ics"); !ok {
+		t.Fatalf("escaped segment not stored: %+v", e.fake.Requests())
+	}
+	// Absolute member hrefs (stored from FetchEvents) are accepted.
+	objs, err := e.client.FetchEvents(ctx, cal, time.Now(), time.Now().Add(time.Hour))
+	if err != nil || len(objs) != 1 {
+		t.Fatalf("FetchEvents = %+v, %v", objs, err)
+	}
+	if _, err := e.client.Put(ctx, cal, objs[0].Href, sampleICS, objs[0].ETag, false); err != nil {
+		t.Fatalf("Put on stored href: %v", err)
+	}
+	if err := e.client.Delete(ctx, strings.TrimSuffix(cal, "/"), objs[0].Href, ""); err != nil {
+		t.Fatalf("Delete on stored href: %v", err)
+	}
+}
+
+func TestClientDestinationPolicy(t *testing.T) {
+	resolve := func(_ context.Context, host string) ([]net.IP, error) {
+		m := map[string]string{
+			"meta.example.test":   "169.254.169.254",
+			"mapped.example.test": "::ffff:169.254.169.254",
+			"ll6.example.test":    "fe80::1",
+			"zero.example.test":   "0.0.0.1",
+			"unspec.example.test": "::",
+			"mcast.example.test":  "224.0.0.251",
+			"mcast6.example.test": "ff02::1",
+		}
+		if ip, ok := m[host]; ok {
+			return []net.IP{net.ParseIP(ip)}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	noDial := &http.Transport{DialContext: func(_ context.Context, _, addr string) (net.Conn, error) {
+		t.Errorf("unexpected dial to %s", addr)
+		return nil, errors.New("no network")
+	}}
+	hosts := []string{"meta.example.test", "mapped.example.test", "ll6.example.test", "zero.example.test",
+		"unspec.example.test", "mcast.example.test", "mcast6.example.test",
+		"169.254.169.254", "[fe80::1]", "0.0.0.0", "[::]", "[::ffff:169.254.169.254]", "239.1.2.3"}
+	for _, host := range hosts {
+		for _, scheme := range []string{"https", "http"} {
+			base := scheme + "://" + host + "/"
+			c, err := New(base, "", "", Options{HTTP: &http.Client{Transport: noDial}, Resolve: resolve})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = c.Discover(context.Background())
+			wantClass(t, err, ClassUnreachable)
+			if !errors.Is(err, ErrForbiddenDestination) {
+				t.Errorf("%s: err = %v, want ErrForbiddenDestination", base, err)
+			}
+			_, _, _, _, err = c.FetchICS(context.Background(), base+"f.ics", "", "", "", "")
+			if !errors.Is(err, ErrForbiddenDestination) {
+				t.Errorf("%s: FetchICS err = %v", base, err)
+			}
+		}
+	}
+
+	// Every hop is checked: a redirect to the metadata address is refused.
+	e := newEnv(t, caldavtest.Config{})
+	c, err := New(e.srv.URL, testUser, testPass, Options{HTTP: e.srv.Client(), Resolve: resolve})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.fake.SetFailure("/cal/", caldavtest.Failure{Status: http.StatusTemporaryRedirect, Location: "https://meta.example.test/latest/"})
+	_, err = c.CTag(context.Background(), e.srv.URL+"/cal/")
+	if !errors.Is(err, ErrForbiddenDestination) {
+		t.Fatalf("redirect hop err = %v", err)
 	}
 }
 
@@ -430,13 +552,14 @@ func TestClientRefusesPlainBasicAuthPublic(t *testing.T) {
 		}
 	}
 
-	// A RoundTripper the client cannot wrap gets no plain-HTTP credentials.
+	// A RoundTripper the client cannot wrap cannot enforce the destination
+	// policy: every request is refused.
 	c, err := New("http://192.168.1.5/dav/", testUser, testPass, Options{HTTP: &http.Client{Transport: failTransport{t}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Discover(context.Background()); !errors.Is(err, ErrInsecureAuth) {
-		t.Errorf("custom transport: err = %v, want ErrInsecureAuth", err)
+	if _, err := c.Discover(context.Background()); !errors.Is(err, ErrForbiddenDestination) {
+		t.Errorf("custom transport: err = %v, want ErrForbiddenDestination", err)
 	}
 
 	// Local hosts over plain HTTP are allowed (Nextcloud in the home network).
@@ -471,7 +594,7 @@ func TestClientRefusesPlainBasicAuthPublic(t *testing.T) {
 func TestLocalIP(t *testing.T) {
 	for host, want := range map[string]bool{
 		"127.0.0.1": true, "::1": true, "10.1.2.3": true, "172.16.0.1": true, "192.168.0.10": true,
-		"fd00::1": true, "169.254.1.1": true, "fe80::1": true, "8.8.8.8": false, "2001:db8::1": false,
+		"fd00::1": true, "169.254.1.1": false, "fe80::1": false, "8.8.8.8": false, "2001:db8::1": false,
 		"172.32.0.1": false,
 	} {
 		if got := localIP(net.ParseIP(host)); got != want {
@@ -506,16 +629,16 @@ func TestClientPutCreateAndConflict(t *testing.T) {
 		t.Fatalf("stale update err = %v", err)
 	}
 	href := e.srv.URL + e.fake.CalendarPath("work") + "new.ics"
-	if err := e.client.Delete(ctx, href, etag1); !errors.Is(err, ErrPreconditionFailed) {
+	if err := e.client.Delete(ctx, cal, href, etag1); !errors.Is(err, ErrPreconditionFailed) {
 		t.Fatalf("stale delete err = %v", err)
 	}
-	if err := e.client.Delete(ctx, href, etag2); err != nil {
+	if err := e.client.Delete(ctx, cal, href, etag2); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if _, _, ok := e.fake.Object("work", "new.ics"); ok {
 		t.Fatal("object still there")
 	}
-	wantClass(t, e.client.Delete(ctx, href, ""), ClassNotFound)
+	wantClass(t, e.client.Delete(ctx, cal, href, ""), ClassNotFound)
 
 	_, err = e.client.Put(ctx, e.srv.URL+e.fake.CalendarPath("ro"), "x.ics", sampleICS, "", true)
 	wantClass(t, err, ClassAuth)

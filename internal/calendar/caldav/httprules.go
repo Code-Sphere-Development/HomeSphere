@@ -60,6 +60,15 @@ var ErrPreconditionFailed = errors.New("caldav: precondition failed")
 // outside the local network. Its class is unreachable.
 var ErrInsecureAuth = errors.New("caldav: basic auth over plain http to a non-local host refused")
 
+// ErrForbiddenDestination means a request would reach an address outside the
+// destination policy (link-local/metadata, 0.0.0.0/8, unspecified,
+// multicast) or the transport cannot enforce it. Its class is unreachable.
+var ErrForbiddenDestination = errors.New("caldav: destination address not allowed")
+
+// ErrOutsideCalendar means an object href does not lie inside the calendar
+// collection it is written to or deleted from. Its class is bad_response.
+var ErrOutsideCalendar = errors.New("caldav: href outside the calendar collection")
+
 // ErrUntrustedHost means a URL points to a host outside the credential
 // allow-list where the client requires a trusted one (CalDAV requests on
 // caller URLs, discovery hrefs from untrusted responses). Its class is
@@ -93,10 +102,10 @@ func classifyTransport(err error) string {
 	if errors.As(err, &ne) && ne.Timeout() {
 		return ClassTimeout
 	}
-	if errors.Is(err, ErrInsecureAuth) || errors.Is(err, ErrRedirect) {
+	if errors.Is(err, ErrInsecureAuth) || errors.Is(err, ErrRedirect) || errors.Is(err, ErrForbiddenDestination) {
 		return ClassUnreachable
 	}
-	if errors.Is(err, ErrUntrustedHost) {
+	if errors.Is(err, ErrUntrustedHost) || errors.Is(err, ErrOutsideCalendar) {
 		return ClassBadResponse
 	}
 	var ue *url.Error
@@ -188,20 +197,35 @@ func (c *creds) authorize(req *http.Request) bool {
 	return true
 }
 
-// localIP reports whether ip is loopback, private (RFC 1918, fc00::/7) or
-// link-local.
+// localIP reports whether ip is loopback or private (RFC 1918, fc00::/7);
+// only such peers receive Basic auth over plain HTTP.
 func localIP(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+	return ip.IsLoopback() || ip.IsPrivate()
 }
 
-// localDialer wraps a dial function so that it connects only to local
-// addresses: the host is resolved with resolve (IP literals as they are),
-// every address must be local, and exactly those addresses are dialled.
-// It backs the transport for plain-HTTP requests that carry credentials, so
-// the check applies to the peer actually connected to (no DNS rebinding
-// between check and dial, no pooled connection to a public address).
-// localhost and *.local names pass because they resolve to local addresses.
-func localDialer(resolve Resolver, dial func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
+// forbiddenIP reports addresses no request may reach, whatever the URL:
+// link-local (169.254.0.0/16 incl. cloud metadata, fe80::/10), 0.0.0.0/8,
+// unspecified and multicast. IPv4-mapped IPv6 forms are covered because the
+// net.IP predicates look at the IPv4 form. Private and loopback addresses
+// stay allowed (spec §7: admin-entered URL, Nextcloud in the LAN).
+func forbiddenIP(ip net.IP) bool {
+	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 0 {
+		return true
+	}
+	return ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsMulticast()
+}
+
+type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// guardedDialer wraps a dial function with the destination policy: the host
+// is resolved with resolve (IP literals as they are), every address is
+// checked and exactly those addresses are dialled, so the check applies to
+// the peer actually connected to (no DNS rebinding between check and dial).
+// Forbidden addresses fail with ErrForbiddenDestination; with requireLocal
+// (plain-HTTP requests carrying credentials) every address must also be
+// local, else ErrInsecureAuth. localhost and *.local names pass that check
+// because they resolve to local addresses.
+func guardedDialer(resolve Resolver, dial dialFunc, requireLocal bool) dialFunc {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
@@ -214,10 +238,13 @@ func localDialer(resolve Resolver, dial func(ctx context.Context, network, addr 
 			return nil, err
 		}
 		if len(ips) == 0 {
-			return nil, ErrInsecureAuth
+			return nil, &net.DNSError{Err: "no addresses", Name: host, IsNotFound: true}
 		}
 		for _, ip := range ips {
-			if !localIP(ip) {
+			if forbiddenIP(ip) {
+				return nil, ErrForbiddenDestination
+			}
+			if requireLocal && !localIP(ip) {
 				return nil, ErrInsecureAuth
 			}
 		}
@@ -247,45 +274,57 @@ func hostKey(u *url.URL) string {
 
 // httpDoer sends single requests; redirects are handled by do.
 type httpDoer struct {
-	hc *http.Client
-	// hcLocal is used for plain-HTTP requests that carry credentials; its
-	// transport dials local addresses only (nil when the configured
-	// RoundTripper is not an *http.Transport, then such requests are refused).
-	hcLocal   *http.Client
-	userAgent string
+	// hc and hcLocal use clones of the configured *http.Transport whose
+	// dialer enforces the destination policy; hcLocal additionally dials
+	// local addresses only and serves plain-HTTP requests with credentials
+	// (separate connection pools). Both are nil when the configured
+	// RoundTripper is not an *http.Transport: the policy cannot be enforced
+	// then and every request is refused.
+	hc, hcLocal *http.Client
+	userAgent   string
 }
 
 func newDoer(base *http.Client, userAgent string, resolve Resolver) *httpDoer {
-	hc := &http.Client{}
+	d := &httpDoer{userAgent: userAgent}
+	var proto *http.Transport
+	var timeout time.Duration
+	var jar http.CookieJar
 	if base != nil {
-		cp := *base
-		hc = &cp
+		timeout, jar = base.Timeout, base.Jar
 	}
-	if hc.Timeout == 0 || hc.Timeout > RequestTimeout {
-		hc.Timeout = RequestTimeout
-	}
-	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	d := &httpDoer{hc: hc, userAgent: userAgent}
-
-	var tr *http.Transport
-	switch t := hc.Transport.(type) {
+	switch t := transportOf(base).(type) {
 	case nil:
-		tr = http.DefaultTransport.(*http.Transport).Clone()
+		proto = http.DefaultTransport.(*http.Transport)
 	case *http.Transport:
-		tr = t.Clone()
+		proto = t
+	default:
+		return d
 	}
-	if tr != nil {
-		dial := tr.DialContext
+	if timeout == 0 || timeout > RequestTimeout {
+		timeout = RequestTimeout
+	}
+	build := func(requireLocal bool) *http.Client {
+		tr := proto.Clone()
+		dial := dialFunc(tr.DialContext)
 		if dial == nil {
 			dial = (&net.Dialer{Timeout: RequestTimeout}).DialContext
 		}
-		tr.DialContext = localDialer(resolve, dial)
-		tr.Proxy = nil // a proxy would hide the peer address
-		local := *hc
-		local.Transport = tr
-		d.hcLocal = &local
+		tr.DialContext = guardedDialer(resolve, dial, requireLocal)
+		// Custom TLS dialers would bypass DialContext; a proxy would hide
+		// the peer address.
+		tr.DialTLSContext, tr.DialTLS, tr.Dial, tr.Proxy = nil, nil, nil, nil
+		return &http.Client{Transport: tr, Timeout: timeout, Jar: jar,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
+	d.hc, d.hcLocal = build(false), build(true)
 	return d
+}
+
+func transportOf(c *http.Client) http.RoundTripper {
+	if c == nil {
+		return nil
+	}
+	return c.Transport
 }
 
 // do sends a request and follows at most MaxRedirects redirects itself,
@@ -317,11 +356,11 @@ func (d *httpDoer) do(ctx context.Context, op, method string, u *url.URL, body [
 			req.Header[k] = v
 		}
 		req.Header.Set("User-Agent", d.userAgent)
+		if d.hc == nil {
+			return fail(ClassUnreachable, 0, ErrForbiddenDestination)
+		}
 		hc := d.hc
 		if cr.authorize(req) && cur.Scheme != "https" {
-			if d.hcLocal == nil {
-				return fail(ClassUnreachable, 0, ErrInsecureAuth)
-			}
 			hc = d.hcLocal
 		}
 		resp, err := hc.Do(req)

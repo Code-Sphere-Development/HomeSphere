@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -163,7 +162,7 @@ func (s *Service) CreateEvent(ctx context.Context, sub policy.Subject, calID str
 	}
 	e.UID = ids.New() + "@homesphere"
 	ics := ical.BuildEvent(e, loc, s.clock.Now())
-	href := strings.TrimSuffix(t.cal.RemoteURL, "/") + "/" + url.PathEscape(e.UID) + ".ics"
+	href := e.UID + ".ics" // one segment; the client escapes it and keeps it inside the collection
 	client, err := s.writeClient(ctx, t)
 	if err != nil {
 		return "", err
@@ -294,7 +293,7 @@ func (s *Service) DeleteEvent(ctx context.Context, sub policy.Subject, calID, ui
 	if err != nil {
 		return err
 	}
-	if err := client.Delete(ctx, o.Href, o.ETag); err != nil {
+	if err := client.Delete(ctx, t.cal.RemoteURL, o.Href, o.ETag); err != nil {
 		if caldav.ErrorClass(err) == caldav.ClassNotFound {
 			err = caldav.ErrPreconditionFailed
 		}
