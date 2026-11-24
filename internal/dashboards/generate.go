@@ -144,7 +144,7 @@ type TaskList struct {
 // the device name; ReadOnly is set below control level. Every widget has its
 // size for ff and is placed (Place), so the result fits the grid of ff
 // without gaps beyond what the sizes force. The layout has one tab, main,
-// with an empty subheader. Templates without device content (and unknown
+// with the subheader chips of subheaderFor. Templates without device content (and unknown
 // ones) yield no sections. The Aufgaben dashboard is made from
 // lists, the task lists the viewer may see (in their order), instead.
 func Generate(template string, visible []devices.DeviceView, lists []TaskList, ff FormFactor) LayoutV2 {
@@ -155,9 +155,9 @@ func Generate(template string, visible []devices.DeviceView, lists []TaskList, f
 		secs = append(secs, SectionV2{ID: "s1", Widgets: []WidgetV2{
 			{ID: "w1", Type: "health_summary", W: cols, H: 1},
 			{ID: "w2", Type: "health_list", W: cols, H: 4}}})
-		return Place(singleTab(false, secs), cols)
+		return withSubheader(Place(singleTab(false, secs), cols), subheaderFor(template, visible, lists))
 	case TemplateTodo:
-		return generateTodo(lists, ff)
+		return withSubheader(generateTodo(lists, ff), subheaderFor(template, visible, lists))
 	}
 	tpl, ok := LookupTemplate(template)
 	if !ok || !tpl.Available {
@@ -211,7 +211,81 @@ func Generate(template string, visible []devices.DeviceView, lists []TaskList, f
 		s.Widgets = append(s.Widgets, WidgetV2{ID: "w" + strconv.Itoa(n), Type: g.typ, W: min(sz.W, cols), H: sz.H,
 			CapabilityID: e.cap.ID, ReadOnly: e.cap.Level < policy.LevelControl})
 	}
-	return Place(singleTab(false, secs), cols)
+	return withSubheader(Place(singleTab(false, secs), cols), subheaderFor(template, visible, lists))
+}
+
+// withSubheader sets the subheader of the (only) tab of l.
+func withSubheader(l LayoutV2, sub []SubWidget) LayoutV2 {
+	l.Tabs[0].Subheader = sub
+	return l
+}
+
+// subheaderFor builds the subheader chips of a template dashboard from what
+// the viewer sees: a chip appears only when a capability of its display type
+// is visible (level view or higher) or, for tasks, a list is. Ids are i1, i2, ….
+func subheaderFor(template string, visible []devices.DeviceView, lists []TaskList) []SubWidget {
+	has := map[devices.DisplayType]bool{}
+	type alarm struct {
+		name, dev, capID string
+		ro               bool
+	}
+	var alarms []alarm
+	for _, d := range visible {
+		for _, c := range d.Capabilities {
+			if c.Level < policy.LevelView {
+				continue
+			}
+			has[c.DisplayType] = true
+			if c.DisplayType == "alarm" {
+				alarms = append(alarms, alarm{strings.ToLower(d.Name), d.ID, c.ID, c.Level < policy.LevelControl})
+			}
+		}
+	}
+	sub := []SubWidget{}
+	add := func(typ string, w SubWidget, cfg map[string]string) {
+		w.ID, w.Type = "i"+strconv.Itoa(len(sub)+1), typ
+		if cfg != nil {
+			w.Config, _ = json.Marshal(cfg)
+		}
+		sub = append(sub, w)
+	}
+	chip := func(typ string, dt devices.DisplayType) {
+		if has[dt] {
+			add(typ, SubWidget{}, map[string]string{"display_type": string(dt)})
+		}
+	}
+	switch template {
+	case TemplateClimate:
+		chip("info_average", "temperature")
+		chip("info_average", "humidity")
+	case TemplateSecurity:
+		chip("info_count", "window")
+		chip("info_count", "door")
+		if len(alarms) > 0 {
+			sort.Slice(alarms, func(i, j int) bool {
+				a, b := alarms[i], alarms[j]
+				if a.name != b.name {
+					return a.name < b.name
+				}
+				if a.dev != b.dev {
+					return a.dev < b.dev
+				}
+				return a.capID < b.capID
+			})
+			add("info_value", SubWidget{CapabilityID: alarms[0].capID, ReadOnly: alarms[0].ro}, nil)
+		}
+	case TemplateLighting:
+		chip("info_count", "light")
+	case TemplateMedia:
+		chip("info_count", "media_player")
+	case TemplateTodo:
+		if len(lists) > 0 {
+			add("info_tasks", SubWidget{}, nil)
+		}
+	case TemplateHealth:
+		add("info_health", SubWidget{}, nil)
+	}
+	return sub
 }
 
 // Sizes of the Aufgaben dashboard: the cleaning plan over the full width

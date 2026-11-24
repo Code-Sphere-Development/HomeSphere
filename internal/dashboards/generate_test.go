@@ -556,8 +556,70 @@ func TestRestrictSubheader(t *testing.T) {
 func TestGenerateSingleTab(t *testing.T) {
 	for _, tpl := range []string{TemplateLighting, TemplateHealth, TemplateTodo, "unknown"} {
 		l := Generate(tpl, genAllCaps(), nil, FFDesktop)
-		if l.Version != 3 || len(l.Tabs) != 1 || l.Tabs[0].ID != MainTab || l.Tabs[0].Subheader == nil || len(l.Tabs[0].Subheader) != 0 || l.Tabs[0].Sections == nil {
+		if l.Version != 3 || len(l.Tabs) != 1 || l.Tabs[0].ID != MainTab || l.Tabs[0].Subheader == nil || l.Tabs[0].Sections == nil {
 			t.Errorf("%s: %+v", tpl, l)
+		}
+	}
+}
+
+func subSummary(l LayoutV2) []string {
+	out := []string{}
+	for _, s := range l.Tabs[0].Subheader {
+		out = append(out, s.ID+":"+s.Type+":"+s.CapabilityID+":"+string(s.Config))
+	}
+	return out
+}
+
+func TestGenerateSubheaders(t *testing.T) {
+	room := &devices.Area{ID: "a1", Name: "Flur"}
+	vis := []devices.DeviceView{
+		devView("d1", "Zeta Alarm", room, capView("c-al-z", "A", devices.CapAlarm, "alarm", policy.LevelControl)),
+		devView("d2", "alpha Alarm", room, capView("c-al-a", "A", devices.CapAlarm, "alarm", policy.LevelView),
+			capView("c-win", "W", devices.CapSensor, "window", policy.LevelView),
+			capView("c-t", "T", devices.CapSensor, "temperature", policy.LevelView)),
+		devView("d3", "Lampe", room, capView("c-l", "L", devices.CapLight, "light", policy.LevelControl),
+			capView("c-hid", "H", devices.CapSensor, "humidity", policy.LevelNone)),
+	}
+	cfg := func(k string) string { return `{"display_type":"` + k + `"}` }
+	cases := []struct {
+		tpl   string
+		lists []TaskList
+		want  []string
+	}{
+		{"climate", nil, []string{"i1:info_average::" + cfg("temperature")}},
+		{"security", nil, []string{"i1:info_count::" + cfg("window"), "i2:info_value:c-al-a:"}},
+		{"lighting", nil, []string{"i1:info_count::" + cfg("light")}},
+		{"media", nil, []string{}},
+		{"todo", nil, []string{}},
+		{"todo", []TaskList{{ID: "l1"}}, []string{"i1:info_tasks::"}},
+		{"health", nil, []string{"i1:info_health::"}},
+	}
+	for _, c := range cases {
+		for _, ff := range []FormFactor{FFPhone, FFDesktop} {
+			l := Generate(c.tpl, vis, c.lists, ff)
+			if got := subSummary(l); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("%s/%s: got %v want %v", c.tpl, ff, got, c.want)
+			}
+		}
+	}
+	l := Generate("security", vis, nil, FFDesktop)
+	if !l.Tabs[0].Subheader[1].ReadOnly {
+		t.Error("view-level alarm must be read-only")
+	}
+}
+
+func TestGenerateSubheadersValidate(t *testing.T) {
+	vis := genAllCaps()
+	lists := []TaskList{{ID: "l1", Recurring: true}}
+	for _, tpl := range []string{"lighting", "media", "security", "climate", "health", "todo"} {
+		for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
+			l := Generate(tpl, vis, lists, ff)
+			if len(l.Tabs[0].Subheader) == 0 {
+				t.Errorf("%s/%s: no subheader", tpl, ff)
+			}
+			if err := Validate(l, Columns(ff), BuiltinCatalog(), noRefs{}); err != nil {
+				t.Errorf("%s/%s: %v", tpl, ff, err)
+			}
 		}
 	}
 }
