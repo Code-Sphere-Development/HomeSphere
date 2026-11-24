@@ -1,7 +1,0 @@
-{"errors":[],"data":[
- {"id":"r-living","type":"room","metadata":{"name":"Wohnzimmer","archetype":"living_room"},
-  "children":[{"rid":"d-lamp","rtype":"device"},{"rid":"d-plug","rtype":"device"}],
-  "services":[{"rid":"g-living","rtype":"grouped_light"}]},
- {"id":"r-hall","type":"room","metadata":{"name":"Flur","archetype":"hallway"},
-  "children":[{"rid":"d-motion","rtype":"device"}],"services":[{"rid":"g-hall","rtype":"grouped_light"}]}
-]}

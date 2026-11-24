@@ -1,6 +1,6 @@
 {
   "common": {
-    "app_name": "Smarthome",
+    "app_name": "HomeSphere",
     "language": "Language",
     "loading": "Loading …",
     "username": "Username",
@@ -552,7 +552,7 @@
     "push_contact_hint": "For iPhone and Safari, set a contact email (setting \"Contact for push notifications\", e.g. mailto:name@example.org). Without it Apple's push service rejects messages.",
     "push_contact_link": "Open settings",
     "telegram": "Telegram",
-    "telegram_intro": "Receive notifications in a private Telegram chat with this smart home's bot.",
+    "telegram_intro": "Receive notifications in a private Telegram chat with this HomeSphere installation's bot.",
     "telegram_no_token": "Telegram is not set up yet. Ask an administrator to set up the bot.",
     "telegram_no_token_admin": "Telegram is not set up yet: enter the bot's token (from @BotFather) below.",
     "telegram_linked": "Linked to Telegram",
@@ -708,6 +708,7 @@
       "area": "Area",
       "device": "Device",
       "category": "Category",
+      "edit": "Edit device",
       "capabilities": "Capabilities",
       "capability": "Capability",
       "has_suggestion": "Merge suggestion",
@@ -2254,10 +2255,11 @@
     "intro": "Imports automations from Home Assistant as disabled rules. The bridge only reads Home Assistant; nothing in Home Assistant is changed, switched off or reloaded. What cannot be translated is left out and listed below – please review every imported rule before enabling it.",
     "back": "Back to automations",
     "empty": {
-      "no_plugin": "No Home Assistant bridge is set up. Set up and enable the \"Home Assistant\" plugin under Plugins and the automations will show up here.",
+      "no_plugin": "The “Home Assistant” plugin (repo HSP-HA-Import) is not installed. Install it from Extensions › Marketplace or place it in a plugin directory by hand.",
       "not_running": "The Home Assistant bridge is enabled but not running right now. Check its status under Plugins.",
       "unreachable": "The Home Assistant bridge is ready, but Home Assistant did not deliver the automations. Check the connection in the bridge's configuration.",
       "plugins": "Go to plugins",
+      "market": "Go to the marketplace",
       "none": "Home Assistant has no automations."
     },
     "cols": {

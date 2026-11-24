@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // OTA states shown per device (design §7.6).

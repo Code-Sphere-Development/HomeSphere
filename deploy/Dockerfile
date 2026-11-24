@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
 #
-# Smarthome image: core (smarthome) with the built-in plugins (simulator,
-# Home Assistant bridge, Zigbee with Zigbee2MQTT, Matter, Hue), go2rtc for
-# camera live video and the embedded web UI.
+# HomeSphere image: core (smarthome) with the built-in plugins (Zigbee with
+# Zigbee2MQTT, Matter), go2rtc for camera live video and the embedded web
+# UI. Simulator, Hue and HA-Import are not built in: they live in their own
+# repositories and are installed through the marketplace.
 #
 #   docker buildx build -f deploy/Dockerfile --platform linux/amd64,linux/arm64 .
 #
@@ -47,9 +48,11 @@ ARG TARGETARCH
 # marketplace packages): make docker passes VERSION.
 ARG VERSION=0.6.0-dev
 WORKDIR /src
-# go.mod replaces mochi-mqtt with the patched copy in third_party/.
+# go.mod replaces mochi-mqtt with the patched copy in third_party/ and the
+# Go plugin SDK with sdk/go/.
 COPY go.mod go.sum ./
 COPY third_party/ ./third_party/
+COPY sdk/go/ ./sdk/go/
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 COPY --from=web /src/web/build ./internal/web/dist/app
@@ -59,16 +62,13 @@ COPY --from=matter /src/plugins/matter/dist ./plugins/matter/dist
 ENV CGO_ENABLED=0
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X smarthome/internal/version.Version=${VERSION}" -o /out/smarthome ./cmd/smarthome && \
-    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-simulator ./cmd/plugin-simulator && \
-    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-hass ./cmd/plugin-hass && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-zigbee ./cmd/plugin-zigbee && \
-    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-hue ./cmd/plugin-hue && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/smarthome-supervisor ./cmd/smarthome-supervisor
 # Plugin tree: the launcher runs a plugin only if its directory, manifest
 # and executable belong to root and are writable by nobody else (COPY in
 # the runtime stage makes root the owner; the modes are set here).
 RUN set -eu; \
-    for id in simulator hass zigbee hue; do \
+    for id in zigbee; do \
         mkdir -p /out/plugins/$id; \
         cp -R plugins/$id/. /out/plugins/$id/; \
         rm -f /out/plugins/$id/plugin-$id; \
@@ -79,7 +79,7 @@ RUN set -eu; \
     test -f /out/plugins/matter/dist/main.js; \
     find /out/plugins -type d -exec chmod 0755 {} +; \
     find /out/plugins -type f -exec chmod 0644 {} +; \
-    chmod 0755 /out/plugins/simulator/plugin-simulator /out/plugins/hass/plugin-hass /out/plugins/zigbee/plugin-zigbee /out/plugins/hue/plugin-hue
+    chmod 0755 /out/plugins/zigbee/plugin-zigbee
 
 # --- go2rtc (camera live video, downloaded for the target architecture) ----
 # The upstream release binary (static, MIT), verified by SHA-256 per

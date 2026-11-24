@@ -6,6 +6,7 @@
 //	FAKE_HANG_START=1    Start blocks until shutdown; never Ready
 //	FAKE_HANG_COMMAND=1  Command blocks until shutdown
 //	FAKE_CAMERA=1        also reports a camera "cam1" (device "dev2")
+//	FAKE_LOCK=1          also reports a lock "lock1" (device "dev3"), commands "lock"/"unlock"
 //	FAKE_STREAM=<kind>:<url>  answers stream requests with that source (needs FAKE_CAMERA;
 //	                     without it the plugin has no Stream method)
 //	FAKE_CRASH=once      exit(3) shortly after Ready, on the first run only
@@ -22,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 type handler struct {
@@ -63,6 +64,18 @@ func (h *handler) Start(ctx context.Context, c *pluginsdk.Client, config json.Ra
 			return err
 		}
 	}
+	if os.Getenv("FAKE_LOCK") == "1" {
+		if err := c.UpsertDevice(pluginsdk.Device{
+			ExternalID:   "dev3",
+			Name:         "Fake Lock",
+			Capabilities: []pluginsdk.Capability{{ExternalID: "lock1", Key: "lock", Name: "Lock", Type: pluginsdk.TypeLock, ConfirmsState: true}},
+		}); err != nil {
+			return err
+		}
+		if err := c.State("lock1", pluginsdk.Available, map[string]any{"locked": true}); err != nil {
+			return err
+		}
+	}
 	if err := c.State("cap1", pluginsdk.Available, map[string]any{"on": false}); err != nil {
 		return err
 	}
@@ -93,6 +106,9 @@ func (h *handler) Command(ctx context.Context, extCapID, name string, args map[s
 	if os.Getenv("FAKE_HANG_COMMAND") == "1" {
 		<-ctx.Done()
 		return ctx.Err()
+	}
+	if extCapID == "lock1" && (name == "lock" || name == "unlock") {
+		return h.c.State("lock1", pluginsdk.Available, map[string]any{"locked": name == "lock"})
 	}
 	if extCapID != "cap1" {
 		return pluginsdk.Errorf("unknown_capability", "no capability %q", extCapID)

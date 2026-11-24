@@ -374,7 +374,7 @@ func (t *translator) badEnabled(m map[string]any, path string) {
 
 // attrKeys maps, per capability type, the HA attributes the bridge reports
 // unchanged (same values and scale, maybe renamed) to their reported key
-// (cmd/plugin-hass MapState). Others (brightness 0-255 vs 0-100, color
+// (MapState of the HA bridge plugin, repo HSP-HA-Import). Others (brightness 0-255 vs 0-100, color
 // temperatures, volume) differ and are not translated.
 var attrKeys = map[string]map[string]string{
 	"climate": {"current_temperature": "current_temperature", "temperature": "target_temperature", "hvac_action": "hvac_action"},

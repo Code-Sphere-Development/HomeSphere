@@ -2,6 +2,7 @@
 
 test:
 	go test ./...
+	cd sdk/go && go test ./...
 
 # Everything that runs without Docker: Go, web, TypeScript SDK and Matter
 # plugin unit tests (test stays Go-only; test-matter needs Docker).
@@ -15,21 +16,20 @@ GO_IMAGE := golang:1.27-bookworm
 
 test-linux:
 	docker run --rm -v "$(CURDIR)":/src -w /src -v smarthome-gomod:/go/pkg/mod -v smarthome-gocache:/root/.cache/go-build \
-		$(GO_IMAGE) go test -tags linux -race -timeout 20m ./...
+		$(GO_IMAGE) sh -c 'go test -tags linux -race -timeout 20m ./... && cd sdk/go && go test -race -timeout 20m ./...'
 
 # The plugin binaries are the manifests' executables, so the Host finds them in dev mode
 # (--plugin-dir plugins); they are git-ignored. build is Go only (no Node.js
 # needed); the Matter plugin (TypeScript, with the SDK) needs `make matter`,
-# build-all builds both.
+# build-all builds both. Simulator, Hue and HA-Import live in their own
+# repositories (HSP-Simulator, HSP-Philips-Hue, HSP-HA-Import) and come in through
+# the marketplace or a second --plugin-dir.
 build-all: build matter
 
 build:
 	CGO_ENABLED=0 go build -o bin/smarthome ./cmd/smarthome
 	CGO_ENABLED=0 go build -o bin/smarthome-supervisor ./cmd/smarthome-supervisor
-	CGO_ENABLED=0 go build -o plugins/simulator/plugin-simulator ./cmd/plugin-simulator
-	CGO_ENABLED=0 go build -o plugins/hass/plugin-hass ./cmd/plugin-hass
 	CGO_ENABLED=0 go build -o plugins/zigbee/plugin-zigbee ./cmd/plugin-zigbee
-	CGO_ENABLED=0 go build -o plugins/hue/plugin-hue ./cmd/plugin-hue
 	CGO_ENABLED=0 go build -o bin/fake-z2m ./cmd/fake-z2m
 
 BUF_VERSION := v1.75.0

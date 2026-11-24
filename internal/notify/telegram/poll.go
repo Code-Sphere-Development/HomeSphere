@@ -134,7 +134,7 @@ func (s *Service) handle(ctx context.Context, token string, u update) {
 	slog.Info("telegram: chat linked", "user", userID)
 	cctx, cancel := context.WithTimeout(ctx, SendTimeout)
 	defer cancel()
-	if err := s.send(cctx, token, m.Chat.ID, "Smarthome: Benachrichtigungen sind jetzt mit diesem Chat verknüpft. / Notifications are now linked to this chat.", false); err != nil {
+	if err := s.send(cctx, token, m.Chat.ID, "HomeSphere: Benachrichtigungen sind jetzt mit diesem Chat verknüpft. / Notifications are now linked to this chat.", false); err != nil {
 		slog.Warn("telegram: confirmation not sent", "err", err)
 	}
 }

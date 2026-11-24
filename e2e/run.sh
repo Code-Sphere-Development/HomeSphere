@@ -1,6 +1,13 @@
 #!/bin/sh
 # Runs the Playwright acceptance tests against a fresh container of IMAGE
 # (default smarthome:dev, built by make docker) with the test hooks on.
+# The simulator plugin is not built in: it is built here from its own
+# repository against the SDK in sdk/go of this checkout, and added to IMAGE
+# in a derived image (e2e/Dockerfile.simulator, removed afterwards). Source:
+# SIMULATOR_SRC if set, else the checkout ../HSP-Simulator next to this one
+# if it exists (both used as they are), else a fresh clone of SIMULATOR_URL
+# at SIMULATOR_REF (default main) in the work directory, removed afterwards.
+# SIMULATOR_REF applies only to that clone.
 # Zigbee and hardware cases need two things the image does not carry, both
 # made here: cmd/fake-z2m (a Zigbee2MQTT stand-in, built for Linux with the
 # Docker server's architecture and started by the tests inside the
@@ -26,6 +33,10 @@ E2E_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(dirname "$E2E_DIR")"
 # Below the repository (not /tmp): Docker Desktop shares it with the VM.
 WORK="$E2E_DIR/.work.$$"
+SIMULATOR_SRC="${SIMULATOR_SRC:-}"
+SIMULATOR_REF="${SIMULATOR_REF:-main}"
+SIMULATOR_URL="${SIMULATOR_URL:-git@github.com:Code-Sphere-Development/HSP-Simulator.git}"
+E2E_IMAGE="smarthome-e2e:$$"
 
 cleanup() {
     status=$?
@@ -34,6 +45,7 @@ cleanup() {
         docker logs "$NAME" 2>&1 | tail -n 100 >&2 || true
     fi
     docker rm -f -v "$NAME" >/dev/null 2>&1 || true
+    docker rmi -f "$E2E_IMAGE" >/dev/null 2>&1 || true
     rm -rf "$WORK"
     exit "$status"
 }
@@ -41,6 +53,44 @@ trap cleanup EXIT INT TERM
 
 mkdir -p "$WORK/bin"
 GOARCH="$(docker version --format '{{.Server.Arch}}')"
+
+# The simulator from its repository, built against this checkout's SDK: the
+# repository's go.mod requires the SDK at a placeholder version, which the
+# workspace replaces (a plain use is not enough).
+if [ -z "$SIMULATOR_SRC" ]; then
+    if [ -d "$REPO_DIR/../HSP-Simulator" ]; then
+        SIMULATOR_SRC="$REPO_DIR/../HSP-Simulator"
+    else
+        SIMULATOR_SRC="$WORK/simulator-src"
+        echo "cloning the simulator ($SIMULATOR_URL, $SIMULATOR_REF) into $SIMULATOR_SRC …"
+        if ! git clone --depth 1 --branch "$SIMULATOR_REF" "$SIMULATOR_URL" "$SIMULATOR_SRC"; then
+            echo "no simulator source: set SIMULATOR_SRC to an HSP-Simulator checkout, or SIMULATOR_URL and SIMULATOR_REF (a branch or tag) for the clone (SIMULATOR_URL=$SIMULATOR_URL, SIMULATOR_REF=$SIMULATOR_REF)" >&2
+            exit 1
+        fi
+    fi
+fi
+if [ ! -f "$SIMULATOR_SRC/plugin/plugin.yaml" ] || [ ! -f "$SIMULATOR_SRC/go.mod" ]; then
+    echo "SIMULATOR_SRC=$SIMULATOR_SRC is no simulator checkout (plugin/plugin.yaml or go.mod missing): set SIMULATOR_SRC to an HSP-Simulator checkout" >&2
+    exit 1
+fi
+SIM="$(cd "$SIMULATOR_SRC" && pwd)"
+cat >"$WORK/go.work" <<EOF
+go 1.27
+
+use "$SIM"
+use "$REPO_DIR/sdk/go"
+
+replace github.com/Code-Sphere-Development/HomeSphere/sdk/go v0.0.0-00010101000000-000000000000 => "$REPO_DIR/sdk/go"
+EOF
+# The image build context holds only the plugin (not a clone below $WORK).
+CTX="$WORK/image"
+mkdir -p "$CTX/simulator"
+(cd "$SIM" && GOWORK="$WORK/go.work" CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$CTX/simulator/plugin-simulator" .)
+for f in plugin.yaml schema.json i18n ui; do
+    cp -R "$SIM/plugin/$f" "$CTX/simulator/"
+done
+docker build -q -f "$E2E_DIR/Dockerfile.simulator" --build-arg IMAGE="$IMAGE" -t "$E2E_IMAGE" "$CTX" >/dev/null
+
 (cd "$REPO_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$WORK/bin/fake-z2m" ./cmd/fake-z2m)
 (cd "$REPO_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$WORK/bin/fake-app" ./cmd/fake-app)
 for cmd in fake-market fake-market-plugin smarthome; do
@@ -64,7 +114,7 @@ docker run -d --name "$NAME" -e SMARTHOME_TEST_HOOKS=1 \
     -v "$WORK/serial:/dev/serial-e2e:ro" -v "$WORK/sys:/e2e-sys:ro" \
     --stop-timeout 30 --security-opt no-new-privileges:true --cap-drop ALL \
     --cap-add CHOWN --cap-add DAC_READ_SEARCH --cap-add FOWNER --cap-add KILL --cap-add SETGID --cap-add SETUID \
-    "$IMAGE" >/dev/null
+    "$E2E_IMAGE" >/dev/null
 
 echo "waiting for $NAME to become healthy …"
 i=0

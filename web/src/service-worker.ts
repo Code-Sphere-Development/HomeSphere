@@ -19,7 +19,7 @@ sw.addEventListener('push', (e) => {
   const m = parsePush(data);
   // A browser requires a visible notification for every push; an unreadable
   // one gets a neutral text instead of none.
-  const n = m ? notificationFor(m, sw.location.origin) : { title: 'Smarthome', options: { icon: '/icons/icon-192.png' } };
+  const n = m ? notificationFor(m, sw.location.origin) : { title: 'HomeSphere', options: { icon: '/icons/icon-192.png' } };
   e.waitUntil(sw.registration.showNotification(n.title, n.options));
 });
 
