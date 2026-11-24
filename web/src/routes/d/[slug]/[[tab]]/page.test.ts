@@ -16,6 +16,8 @@ const json = (body: unknown, status = 200) =>
 
 let template: string | null = null;
 let kiosk = false;
+let background: unknown = { kind: 'none' };
+const calls: { method: string; url: string; body?: unknown }[] = [];
 const section = (id: string, title: string, capId: string) => ({
   id,
   title,
@@ -87,6 +89,10 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ method: init?.method ?? 'GET', url, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined });
+      if (url.endsWith('/admin/dashboards/dash1') && init?.method === 'PATCH') return json({ ...dashboard, template });
+      if (url.includes('/me/navigation')) return json({ items: [], start_dashboard_id: null });
+      if (url.endsWith('/apps')) return json({ apps: [] });
       if (url.endsWith('/admin/dashboards/dash1/tabs') && init?.method === 'PUT') {
         // Saved tabs: the core prunes the removed tabs from the layouts.
         const body = JSON.parse(String(init.body)) as { tabs: { id: string }[] };
@@ -95,7 +101,7 @@ beforeEach(() => {
         return json(body);
       }
       if (url.includes('/dashboards/mein')) {
-        return json({ dashboard: { ...dashboard, template }, ...served, revision: 1, inherited_from: null });
+        return json({ dashboard: { ...dashboard, template, background }, ...served, revision: 1, inherited_from: null });
       }
       if (url.endsWith('/devices')) return json({ devices });
       if (url.endsWith('/admin/areas')) return json({ areas: [] });
@@ -106,6 +112,8 @@ beforeEach(() => {
 
 afterEach(() => {
   template = null;
+  background = { kind: 'none' };
+  calls.length = 0;
   kiosk = false;
   served = oneTab;
   params.tab = undefined;
@@ -250,4 +258,75 @@ test('closing the editor shows the tab that was edited last', async () => {
   vi.mocked(goto).mockClear();
   await fireEvent.click(screen.getByRole('button', { name: 'Fertig' }));
   await waitFor(() => expect(goto).toHaveBeenCalledWith('/d/mein/og', { replaceState: true }));
+});
+
+// --- dashboard settings and background --------------------------------------
+
+test('the settings pencil sits next to the title in edit mode only', async () => {
+  app.set({ me: me(true), navigation: null, plugins: [], apps: [] });
+  render(Page);
+  await screen.findByRole('heading', { name: 'Mein Dashboard' });
+  expect(screen.queryByRole('button', { name: 'Dashboard-Einstellungen' })).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
+  const pencil = await screen.findByRole('button', { name: 'Dashboard-Einstellungen' });
+  // Next to the title: in the same title row as the heading.
+  expect(pencil.parentElement?.querySelector('h1')?.textContent).toBe('Mein Dashboard');
+});
+
+test('a standard dashboard never shows the settings pencil', async () => {
+  template = 'lighting';
+  app.set({ me: me(true), navigation: null, plugins: [], apps: [] });
+  render(Page);
+  await screen.findByRole('heading', { name: 'Mein Dashboard' });
+  expect(screen.queryByRole('button', { name: 'Dashboard-Einstellungen' })).toBeNull();
+});
+
+test('saving the settings patches title, icon and background, then reloads the dashboard and the navigation', async () => {
+  app.set({ me: me(true), navigation: null, plugins: [], apps: [] });
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Dashboard-Einstellungen' }));
+  const dlg = await screen.findByRole('dialog', { name: 'Dashboard-Einstellungen' });
+  await fireEvent.input(within(dlg).getByLabelText('Name'), { target: { value: 'Wohnung' } });
+  await fireEvent.input(within(dlg).getByLabelText('Symbol'), { target: { value: 'home' } });
+  await fireEvent.click(within(dlg).getByRole('radio', { name: 'Ozean' }));
+  calls.length = 0;
+  await fireEvent.click(within(dlg).getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Dashboard-Einstellungen' })).toBeNull());
+  const patch = calls.find((c) => c.method === 'PATCH');
+  expect(patch?.url).toBe('/api/v1/admin/dashboards/dash1');
+  expect(patch?.body).toEqual({ title: 'Wohnung', icon: 'home', nav_icon: '', show_in_sidebar: true, background: { kind: 'preset', preset: 'ocean' } });
+  await waitFor(() => expect(calls.some((c) => c.url.includes('/me/navigation'))).toBe(true));
+  expect(calls.some((c) => c.url.includes('/dashboards/mein'))).toBe(true);
+  // Still in edit mode.
+  expect(screen.getByRole('toolbar', { name: 'Dashboard bearbeiten' })).toBeTruthy();
+});
+
+test('a preset background is drawn from its theme token behind the content', async () => {
+  background = { kind: 'preset', preset: 'ocean' };
+  app.set({ me: me(false), navigation: null, plugins: [], apps: [] });
+  const { container } = render(Page);
+  await screen.findByRole('heading', { name: 'Mein Dashboard' });
+  const bg = container.querySelector<HTMLElement>('.dash-bg');
+  expect(bg?.getAttribute('aria-hidden')).toBe('true');
+  expect(bg?.getAttribute('style')).toContain('var(--dash-bg-ocean)');
+  expect(bg?.querySelector('img')).toBeNull();
+});
+
+test('an image background shows the image under a dim layer', async () => {
+  background = { kind: 'image', dim: 40, url: '/api/v1/dashboards/dash1/background-image?v=abc' };
+  app.set({ me: me(false), navigation: null, plugins: [], apps: [] });
+  const { container } = render(Page);
+  await screen.findByRole('heading', { name: 'Mein Dashboard' });
+  const bg = container.querySelector<HTMLElement>('.dash-bg');
+  expect(bg?.querySelector('img')?.getAttribute('src')).toBe('/api/v1/dashboards/dash1/background-image?v=abc');
+  expect(bg?.querySelector('img')?.getAttribute('alt')).toBe('');
+  expect(bg?.querySelector<HTMLElement>('.dim')?.style.opacity).toBe('0.4');
+});
+
+test('no background: no background layer', async () => {
+  app.set({ me: me(false), navigation: null, plugins: [], apps: [] });
+  const { container } = render(Page);
+  await screen.findByRole('heading', { name: 'Mein Dashboard' });
+  expect(container.querySelector('.dash-bg')).toBeNull();
 });

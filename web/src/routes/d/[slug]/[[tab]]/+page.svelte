@@ -12,6 +12,7 @@
   import DashboardHeader from '$lib/components/dashboard/DashboardHeader.svelte';
   import Grid from '$lib/components/dashboard/Grid.svelte';
   import Subheader from '$lib/components/dashboard/Subheader.svelte';
+  import DashboardSettings from '$lib/components/editor/DashboardSettings.svelte';
   import EditMode from '$lib/components/editor/EditMode.svelte';
   import LinkButton from '$lib/components/LinkButton.svelte';
 
@@ -43,6 +44,14 @@
   const kiosk = $derived($app.me?.client?.kiosk === true);
   const isAdmin = $derived($app.me?.is_admin === true && !kiosk); // no edit button in kiosk mode
   let editing = $state(false);
+  let settingsOpen = $state(false);
+  // The background of the dashboard (an image only with its url).
+  const background = $derived.by(() => {
+    const b = dashboard?.background;
+    if (b?.kind === 'preset') return b;
+    if (b?.kind === 'image' && b.url) return b;
+    return null;
+  });
 
   async function load(s: string, ff: typeof $formFactor) {
     const my = ++seq;
@@ -77,6 +86,7 @@
   $effect(() => {
     void slug;
     editing = false;
+    settingsOpen = false;
   });
 
   $effect(() => {
@@ -100,6 +110,16 @@
   <p>{t('dashboard.not_found')}</p>
   <p><a href="/devices">{t('nav.devices')}</a></p>
 {:else if layout && dashboard && activeTab && content}
+  <!-- The background sits behind the whole content area, out of the flow (the
+       grid's fit measures its real top, which this layer must not move). -->
+  {#if background?.kind === 'preset'}
+    <div class="dash-bg" aria-hidden="true" style="background: var(--dash-bg-{background.preset})"></div>
+  {:else if background?.kind === 'image'}
+    <div class="dash-bg image" aria-hidden="true">
+      <img src={background.url} alt="" />
+      <div class="dim" style:opacity={background.dim / 100}></div>
+    </div>
+  {/if}
   <!-- Kiosk: no title (and no edit button), but the tab bar stays: a wall tablet must switch tabs.
        While editing, the editor shows its own tab bar (the links would leave edit mode). -->
   <DashboardHeader
@@ -108,7 +128,17 @@
     tabs={editing ? [] : tabs}
     current={activeTab.id}
     actions={isAdmin && !editing && dashboard.template === null ? editAction : undefined}
+    onsettings={isAdmin && editing && dashboard.template === null ? () => (settingsOpen = true) : undefined}
   />
+  {#if settingsOpen && isAdmin && dashboard.template === null}
+    <DashboardSettings
+      {dashboard}
+      onclose={(changed) => {
+        settingsOpen = false;
+        if (changed) void load(slug, $formFactor);
+      }}
+    />
+  {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if editing && isAdmin && dashboard.template === null}
     {#key `${dashboard.id}:${dashboard.template}`}
@@ -160,3 +190,38 @@
     <p class="meta">{t('tasks.empty')}</p>
   {/if}
 {/snippet}
+
+<style>
+  /* The content area is the positioning box; isolated, the layer below
+     (z-index -1) stays above the page colour and below the content. */
+  :global(main.content:has(> .dash-bg)) {
+    isolation: isolate;
+  }
+  .dash-bg {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .dash-bg img {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    object-fit: cover;
+    display: block;
+  }
+  .dim {
+    position: absolute;
+    inset: 0;
+    background: #000;
+  }
+  /* Text standing on a photo (title, tabs, section labels) gets a light
+     colour with a shadow; tiles and chips keep their own surfaces. */
+  :global(main.content:has(> .dash-bg.image) > .page-head .page-title),
+  :global(main.content:has(> .dash-bg.image) > .tabs a),
+  :global(main.content:has(> .dash-bg.image) section.section > h2) {
+    color: #fff;
+    text-shadow: 0 1px 3px rgb(0 0 0 / 0.65);
+  }
+</style>
