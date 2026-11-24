@@ -83,3 +83,20 @@ test('a standard dashboard has no edit button, not even for an admin (converted 
   await screen.findByRole('heading', { name: 'Mein Dashboard' });
   expect(screen.queryByRole('button', { name: 'Bearbeiten' })).toBeNull();
 });
+
+test('an empty Aufgaben dashboard says that no lists exist yet (admins get a link to create one), not that nothing may be seen', async () => {
+  template = 'todo';
+  app.set({ me: me(true), navigation: null, plugins: [], apps: [] });
+  render(Page);
+  expect(await screen.findByText('Es gibt noch keine Aufgabenlisten.')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Liste anlegen' }).getAttribute('href')).toBe('/admin/tasks');
+  expect(screen.queryByText('Hier gibt es (noch) nichts, was du sehen darfst.')).toBeNull();
+});
+
+test('for a user who is not an admin an empty Aufgaben dashboard says there are no tasks yet', async () => {
+  template = 'todo';
+  app.set({ me: me(false), navigation: null, plugins: [], apps: [] });
+  render(Page);
+  expect(await screen.findByText('Es gibt noch keine Aufgaben für dich.')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Liste anlegen' })).toBeNull();
+});
