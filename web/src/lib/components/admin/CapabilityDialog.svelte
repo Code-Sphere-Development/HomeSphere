@@ -89,7 +89,7 @@
 </script>
 
 <Dialog title={t('admin.devices.cap_settings_title', { name: cap.name })} oncancel={onclose} closable>
-  <p class="meta">{cap.type} · {cap.key}</p>
+  <p class="meta ident">{cap.type} · {cap.key}</p>
   <form onsubmit={save}>
     <label class="field"><span>{t('common.display_name')}</span><input bind:value={f.name} required /></label>
     <label class="field">
@@ -160,7 +160,7 @@
 </Dialog>
 
 <style>
-  .meta {
+  .ident {
     margin: 0 0 0.6rem;
   }
   .window {

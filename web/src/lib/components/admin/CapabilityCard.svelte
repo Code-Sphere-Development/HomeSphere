@@ -24,11 +24,14 @@
 
   const uid = `cap-${Math.random().toString(36).slice(2)}`;
   const current = $derived(view ? currentState(view, $states.get(view.id)) : undefined);
-  // A button has no value, and a switch's control already says on/off.
-  const value = $derived(
-    view && current && view.type !== 'button' && view.type !== 'switch' && !isGroup ? describe(view, current, t).text : ''
-  );
   const hasControl = $derived((view?.commands ?? []).length > 0);
+  // The on/off toggle (with its sliders) already says what the value line
+  // would ("Aus", "An · 60 %"); without a control the value is shown.
+  // A button has no value at all.
+  const toggleSays = $derived(hasControl && (isGroup || ['switch', 'light', 'fan'].includes(cap.type)));
+  const value = $derived(
+    view && current && view.type !== 'button' && !toggleSays ? describe(view, current, t, isGroup).text : ''
+  );
   const unavailable = $derived((current?.availability ?? cap.availability) === 'unavailable');
 </script>
 
