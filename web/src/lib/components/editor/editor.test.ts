@@ -1056,3 +1056,109 @@ test('edit mode: chips reorder with the move buttons and open their settings in 
   const put = calls.find((c) => c.method === 'PUT')!.body as { layout: { tabs: V3Tab[] } };
   expect(put.layout.tabs[0].subheader.map((s) => s.id)).toEqual(['i2', 'i1']);
 });
+
+// --- review fixes ----------------------------------------------------------------
+
+/** Tabs main and og; after the tabs PUT the core serves `after(ff)` (the pruned layouts). */
+function servePruning(before: Record<string, { tabs: V3Tab[]; revision: number }>, after: (ff: string) => { tabs: V3Tab[]; revision: number }) {
+  let pruned = false;
+  serveTabs(before);
+  const served = routes['GET /dashboards/mein'];
+  routes['GET /dashboards/mein'] = (c) => {
+    if (!pruned) return served(c);
+    const ff = new URL(c.url, 'http://x').searchParams.get('form_factor') ?? 'desktop';
+    const v = after(ff);
+    return json({ dashboard, tabs: [{ id: 'main', title: 'EG', icon: '' }], layout: { version: 3, fit: false, tabs: v.tabs }, revision: v.revision, inherited_from: null });
+  };
+  routes['PUT /admin/dashboards/dash1/tabs'] = (c) => {
+    pruned = true;
+    return json(c.body);
+  };
+}
+
+test('drafts: a failed revision read after a tab removal is read again on the next save', async () => {
+  servePruning({ desktop: { tabs: [egTab(), ogTab()], revision: 2 } }, () => ({ tabs: [egTab()], revision: 3 }));
+  const pruned = routes['GET /dashboards/mein'];
+  let fail = true;
+  routes['GET /dashboards/mein'] = (c) => {
+    if (calls.some((x) => x.url.endsWith('/tabs')) && fail) {
+      fail = false;
+      return json({ error: { code: 'internal', message: 'boom' } }, 500);
+    }
+    return pruned(c);
+  };
+  routes['PUT /admin/dashboards/dash1/layouts/desktop'] = (c) =>
+    (c.body as { revision: number }).revision === 3 ? json({ revision: 4 }) : json({ error: { code: 'layout_conflict' } }, 409);
+  const d = new EditorDrafts('dash1', 'mein');
+  await d.select('desktop');
+  d.removeTab('og');
+  d.apply(addSection(d.layout!, 'Neu').layout);
+  expect(await d.save()).toBe('error');
+  expect(d.tabsDirty).toBe(false); // the tabs are stored
+  expect(await d.save()).toBe('saved');
+  expect(d.draft()!.revision).toBe(4);
+  expect(d.anyDirty).toBe(false);
+});
+
+test('drafts: someone else changing a form factor not edited here does not stop saving the edited one', async () => {
+  servePruning(
+    { desktop: { tabs: [egTab(), ogTab()], revision: 2 }, phone: { tabs: [egTab(), ogTab()], revision: 5 } },
+    (ff) => (ff === 'phone' ? { tabs: [egTab([{ id: 'x1', type: 'info_tasks' }])], revision: 7 } : { tabs: [egTab()], revision: 3 })
+  );
+  routes['PUT /admin/dashboards/dash1/layouts/desktop'] = () => json({ revision: 4 });
+  const d = new EditorDrafts('dash1', 'mein');
+  await d.select('phone');
+  await d.select('desktop');
+  d.removeTab('og');
+  d.apply(addSection(d.layout!, 'Neu').layout);
+  expect(await d.save()).toBe('saved');
+  expect(calls.some((c) => c.url.includes('/layouts/phone'))).toBe(false);
+  expect(calls.filter((c) => c.url.includes('form_factor=phone'))).toHaveLength(1); // loaded once, never re-read
+  expect(d.draft('phone')!.conflict).toBe(false);
+});
+
+test('drafts: undo of a step on another tab shows that tab', async () => {
+  serveTabs({ desktop: { tabs: [egTab(), ogTab()], revision: 1 } });
+  const d = new EditorDrafts('dash1', 'mein');
+  await d.select('desktop');
+  d.selectTab('og');
+  d.apply(addSection(d.layout!, 'Neu').layout);
+  d.selectTab('main');
+  d.undo();
+  expect(d.tabId).toBe('og');
+  d.selectTab('main');
+  d.redo();
+  expect(d.tabId).toBe('og');
+});
+
+test('new ids are unique in the whole layout: two tabs each get a chip', async () => {
+  serveTabs({ phone: { tabs: [egTab([{ id: 'i-9', type: 'info_health' }]), ogTab()], revision: 1 } });
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ revision: 2 });
+  renderEditor([]);
+  await fireEvent.click(await screen.findByRole('button', { name: 'OG' }));
+  // Random numbers alternate: 0.25 gives "i-9", the id of the chip on tab EG; 0.5 gives "i-i".
+  let n = 0;
+  const spy = vi.spyOn(Math, 'random').mockImplementation(() => (n++ % 2 === 0 ? 0.5 : 0.25));
+  try {
+    await fireEvent.click(screen.getByRole('button', { name: 'Info hinzufügen' }));
+    await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Info: Aufgaben hinzufügen' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  } finally {
+    spy.mockRestore();
+  }
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  const put = calls.find((c) => c.method === 'PUT')!.body as { layout: { tabs: V3Tab[] } };
+  const ids = put.layout.tabs.flatMap((x) => [...x.subheader.map((s) => s.id), ...x.sections.flatMap((s) => [s.id, ...s.widgets.map((w) => w.id)])]);
+  expect(put.layout.tabs[1].subheader).toHaveLength(2);
+  expect(new Set(ids).size).toBe(ids.length);
+});
+
+test('edit mode: a chip moved to the end keeps the keyboard focus on its other move button', async () => {
+  serveTabs({ phone: { tabs: [egTab([{ id: 'i1', type: 'info_health' }, { id: 'i2', type: 'info_tasks' }]), ogTab()], revision: 1 } });
+  renderEditor([]);
+  const right = await screen.findByRole('button', { name: '„Info: Probleme“ nach rechts' });
+  right.focus();
+  await fireEvent.click(right);
+  await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('„Info: Probleme“ nach links'));
+});

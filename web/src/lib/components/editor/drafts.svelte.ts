@@ -15,6 +15,12 @@ export interface Draft {
   base: LayoutV3;
   /** Revision of the own layout on the server (0: none). */
   revision: number;
+  /**
+   * Saved tabs removed tabs, so the core pruned the stored layout with a new
+   * revision: read it again right before this layout is saved next (kept
+   * until that succeeded, so a retry reads it again).
+   */
+  needsRevision: boolean;
   /** The form factor the shown layout is inherited from (null: own or none at all). */
   inheritedFrom: FormFactor | null;
   /** Whether this form factor is edited as its own layout. */
@@ -171,6 +177,12 @@ export class EditorDrafts {
     return l ? tabLayout(l.fit, tabOf(l, this.tabId).sections) : undefined;
   }
 
+  /** Every section, widget and chip id of the layout (all tabs): new ids must differ from them. */
+  get usedIds(): string[] {
+    const l = this.draft()?.history.current;
+    return l ? l.tabs.flatMap((x) => [...x.subheader.map((c) => c.id), ...x.sections.flatMap((s) => [s.id, ...s.widgets.map((w) => w.id)])]) : [];
+  }
+
   /** The chips of the edited tab. */
   get subheader(): SubWidgetV3[] {
     const l = this.draft()?.history.current;
@@ -250,6 +262,7 @@ export class EditorDrafts {
         history: createHistory(full),
         base: full,
         revision: d.revision,
+        needsRevision: false,
         inheritedFrom: from,
         own: !from,
         saved: from ? null : contentKey(full),
@@ -291,15 +304,25 @@ export class EditorDrafts {
   undo(): void {
     const d = this.draft();
     if (!d?.own) return;
-    d.history.undo();
+    const before = d.history.current;
+    this.#follow(before, d.history.undo());
     this.#changed();
   }
 
   redo(): void {
     const d = this.draft();
     if (!d?.own) return;
-    d.history.redo();
+    const before = d.history.current;
+    this.#follow(before, d.history.redo());
     this.#changed();
+  }
+
+  /** A step undone or redone on another tab than the edited one: that tab is shown (no hidden changes). */
+  #follow(before: LayoutV3, after: LayoutV3): void {
+    const key = (l: LayoutV3, id: string) => json(l.tabs.find((x) => x.id === id) ?? null);
+    if (key(before, this.tabId) !== key(after, this.tabId)) return;
+    const changed = this.tabs.find((x) => key(before, x.id) !== key(after, x.id));
+    if (changed) this.tabId = changed.id;
   }
 
   // --- tabs (shared by every form factor) ----------------------------------
@@ -418,6 +441,10 @@ export class EditorDrafts {
       }
       for (const ff of todo) {
         const d = this.#drafts.get(ff)!;
+        if (d.needsRevision) {
+          const r = await this.#refreshRevision(ff, d);
+          if (r) return r;
+        }
         const current = d.history.current;
         try {
           d.revision = await putLayout(this.dashboardId, ff, d.revision, forSave(current, this.tabs) as Layout);
@@ -445,9 +472,8 @@ export class EditorDrafts {
 
   /**
    * Stores the tabs. When tabs were removed, the core took their content
-   * out of its stored layouts with a new revision each: an own layout is
-   * then saved with that revision, unless it holds more than this pruning
-   * (someone else saved in between: a conflict). null: go on.
+   * out of its stored layouts with a new revision each: every own stored
+   * layout reads its revision again before it is saved next. null: go on.
    */
   async #saveTabs(): Promise<SaveResult | null> {
     const before: Tab[] = JSON.parse(this.#savedTabs);
@@ -462,28 +488,37 @@ export class EditorDrafts {
       return 'error';
     }
     const kept = new Set(this.tabs.map((x) => x.id));
-    if (before.every((x) => kept.has(x.id))) return null;
-    for (const ff of ORDER) {
-      const d = this.#drafts.get(ff);
-      if (!d?.own || d.revision === 0) continue;
-      try {
-        const r = await loadDashboard(this.slug, ff);
-        const now = r.inherited_from && r.inherited_from !== ff ? null : placeTabs(r.layout, columns(ff), null);
-        if (!now || contentKey(now) !== contentKey(d.base)) {
-          d.conflict = true;
-          this.ff = ff;
-          return 'conflict';
-        }
-        d.revision = r.revision;
-      } catch (e) {
-        d.error = errorMessage(e);
-        this.ff = ff;
-        return 'error';
-      } finally {
-        this.#changed();
-      }
+    if (before.some((x) => !kept.has(x.id))) {
+      for (const d of this.#drafts.values()) if (d.own && d.revision > 0) d.needsRevision = true;
     }
     return null;
+  }
+
+  /**
+   * Reads the revision the pruning gave the stored layout of ff. It is
+   * taken when the stored content is what this draft started from (minus
+   * the removed tabs); anything more was saved by someone else meanwhile:
+   * a conflict, nothing is overwritten. null: go on.
+   */
+  async #refreshRevision(ff: FormFactor, d: Draft): Promise<SaveResult | null> {
+    try {
+      const r = await loadDashboard(this.slug, ff);
+      const now = r.inherited_from && r.inherited_from !== ff ? null : placeTabs(r.layout, columns(ff), null);
+      if (!now || contentKey(now) !== contentKey(d.base)) {
+        d.conflict = true;
+        this.ff = ff;
+        return 'conflict';
+      }
+      d.revision = r.revision;
+      d.needsRevision = false;
+      return null;
+    } catch (e) {
+      d.error = errorMessage(e);
+      this.ff = ff;
+      return 'error';
+    } finally {
+      this.#changed();
+    }
   }
 
   /** Inherited previews may be stale once another form factor changed; they load again when shown. */

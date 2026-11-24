@@ -83,17 +83,20 @@ export function moveToSection(l: LayoutV2, id: string, sectionId: string, cols: 
   return addWidget(removeWidget(l, id), sectionId, found.widget, cols);
 }
 
-/** A new id not used by any section or widget of the layout. */
-export function newId(l: LayoutV2, prefix: string): string {
-  const used = new Set(l.sections.flatMap((s) => [s.id, ...s.widgets.map((w) => w.id)]));
+/**
+ * A new id not used by any section or widget of the layout, nor in `more`
+ * (the ids of the other tabs: the core wants them unique in the whole layout).
+ */
+export function newId(l: LayoutV2, prefix: string, more: Iterable<string> = []): string {
+  const used = new Set([...l.sections.flatMap((s) => [s.id, ...s.widgets.map((w) => w.id)]), ...more]);
   for (;;) {
     const id = `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
     if (!used.has(id)) return id;
   }
 }
 
-export function addSection(l: LayoutV2, title: string): { layout: LayoutV2; id: string } {
-  const id = newId(l, 's');
+export function addSection(l: LayoutV2, title: string, more: Iterable<string> = []): { layout: LayoutV2; id: string } {
+  const id = newId(l, 's', more);
   return { id, layout: { ...l, sections: [...l.sections, { id, title, area_id: '', collapsible: false, widgets: [] }] } };
 }
 
@@ -258,13 +261,9 @@ export function moveChip<T extends { id: string }>(subs: T[], id: string, delta:
   return out;
 }
 
-/** A new chip id, used by no section, widget or chip of the tab. */
-export function newChipId(l: LayoutV2, subheader: SubWidgetV3[]): string {
-  const used = new Set(subheader.map((s) => s.id));
-  for (;;) {
-    const id = newId(l, 'i');
-    if (!used.has(id)) return id;
-  }
+/** A new chip id, used by no section, widget or chip of the tab, nor in `more` (the other tabs). */
+export function newChipId(l: LayoutV2, subheader: SubWidgetV3[], more: Iterable<string> = []): string {
+  return newId(l, 'i', [...subheader.map((s) => s.id), ...more]);
 }
 
 /**

@@ -295,7 +295,7 @@
 
   function newSection() {
     if (!layout) return;
-    const r = addSection(layout, '');
+    const r = addSection(layout, '', drafts.usedIds);
     apply(r.layout);
     void tick().then(() => canvas?.querySelector<HTMLInputElement>(`[data-section-title="${CSS.escape(r.id)}"]`)?.focus());
   }
@@ -386,11 +386,11 @@
     let l: LayoutV2 = layout;
     let sid = l.sections.some((s) => s.id === sectionId) ? sectionId : '';
     if (!sid) {
-      const r = addSection(l, '');
+      const r = addSection(l, '', drafts.usedIds);
       l = r.layout;
       sid = r.id;
     }
-    const id = newId(l, 'w');
+    const id = newId(l, 'w', drafts.usedIds);
     const w: WidgetV2 = { id, type, ...defaultSize(reg.spec, drafts.ff, cols), ...entry.ref };
     apply(addWidget(l, sid, w, cols));
     paletteOpen = false;
@@ -429,7 +429,7 @@
   function addChip(entry: PaletteEntry, type: string) {
     const reg = getWidget(type);
     if (!layout || !reg || chips.length >= MAX_CHIPS) return;
-    const id = newChipId(layout, chips);
+    const id = newChipId(layout, chips, drafts.usedIds);
     const config = initialConfig(reg.spec.configSchema);
     drafts.applySubheader([...chips, { id, type, ...entry.ref, ...(config ? { config } : {}) }]);
     notice = '';
@@ -439,12 +439,38 @@
     if (config) chipConfigId = id;
   }
 
+  /**
+   * After a move the pressed button keeps the focus; at either end it is
+   * disabled, so the focus goes to the other direction's button (keyboard
+   * users are not dropped to the page).
+   */
+  function refocusMove(scope: string, dir: number) {
+    void tick().then(() => {
+      const at = (d: number) => document.querySelector<HTMLButtonElement>(`${scope} [data-move="${d}"]`);
+      const el = at(dir);
+      (el && !el.disabled ? el : at(-dir))?.focus();
+    });
+  }
+
   function moveChipBy(c: SubWidgetV3, delta: number) {
     const next = moveChip(chips, c.id, delta);
     if (next === chips) return;
     drafts.applySubheader(next);
     notice = '';
     say(t('editor.announce.chip_moved', { title: chipTitle(c), n: next.indexOf(c) + 1 }));
+    refocusMove(`[data-chip="${CSS.escape(c.id)}"]`, delta);
+  }
+
+  /** What an info_value chip is bound to, as text ("" : nothing). */
+  function chipTarget(c: SubWidgetV3): string {
+    if (!c.capability_id) return '';
+    const b = boundCapabilities(c as WidgetV2, devices).find((x) => x.cap.id === c.capability_id);
+    return b ? (b.cap.name ? `${b.device.name}: ${b.cap.name}` : b.device.name) : '';
+  }
+
+  function moveTabBy(id: string, delta: number) {
+    drafts.moveTab(id, delta);
+    refocusMove('.tab-actions', delta);
   }
 
   function applyChip(c: SubWidgetV3, change: WidgetSettingsChange) {
@@ -501,6 +527,7 @@
       chipConfigId = null;
       drafts.removeTab(id);
       notice = '';
+      void tick().then(() => document.querySelector<HTMLElement>('.tabbar [aria-pressed="true"]')?.focus());
     }, t('editor.tabs.delete'));
   }
 
@@ -652,9 +679,9 @@
           <button type="button" class="secondary icon" aria-label={t('editor.tabs.rename')} title={t('editor.tabs.rename')}
             onclick={() => (tabDialog = { id: x.id, title: x.title })}><Icon path={mdiPencil} size="1.1em" /></button>
           <button type="button" class="secondary icon" disabled={i === 0} aria-label={t('editor.tabs.left')} title={t('editor.tabs.left')}
-            onclick={() => drafts.moveTab(x.id, -1)}><Icon path={mdiArrowLeft} size="1.1em" /></button>
+            data-move="-1" onclick={() => moveTabBy(x.id, -1)}><Icon path={mdiArrowLeft} size="1.1em" /></button>
           <button type="button" class="secondary icon" disabled={i === drafts.tabs.length - 1} aria-label={t('editor.tabs.right')} title={t('editor.tabs.right')}
-            onclick={() => drafts.moveTab(x.id, 1)}><Icon path={mdiArrowRight} size="1.1em" /></button>
+            data-move="1" onclick={() => moveTabBy(x.id, 1)}><Icon path={mdiArrowRight} size="1.1em" /></button>
           {#if drafts.tabs.length > 1}
             <button type="button" class="secondary icon" aria-label={t('editor.tabs.delete')} title={t('editor.tabs.delete')}
               onclick={() => deleteTab(x.id)}><Icon path={mdiDelete} size="1.1em" /></button>
@@ -675,12 +702,12 @@
           <ul class="chips">
             {#each chips as c, i (c.id)}
               {@const title = chipTitle(c)}
-              <li class="chip" class:broken={chipBroken(c) !== null}>
+              <li class="chip" class:broken={chipBroken(c) !== null} data-chip={c.id}>
                 <span class="chip-title">{title}</span>
                 {#if editable}
-                  <button type="button" class="secondary icon" disabled={i === 0} aria-label={t('editor.subheader.left', { title })}
+                  <button type="button" class="secondary icon" disabled={i === 0} aria-label={t('editor.subheader.left', { title })} data-move="-1"
                     onclick={() => moveChipBy(c, -1)}><Icon path={mdiArrowLeft} size="1em" /></button>
-                  <button type="button" class="secondary icon" disabled={i === chips.length - 1} aria-label={t('editor.subheader.right', { title })}
+                  <button type="button" class="secondary icon" disabled={i === chips.length - 1} aria-label={t('editor.subheader.right', { title })} data-move="1"
                     onclick={() => moveChipBy(c, 1)}><Icon path={mdiArrowRight} size="1em" /></button>
                   <button type="button" class="secondary icon" aria-label={t('editor.settings_of', { title })}
                     onclick={() => (chipConfigId = c.id)}><Icon path={mdiCog} size="1em" /></button>
@@ -837,7 +864,7 @@
           widget={c}
           spec={entry?.spec}
           title={chipTitle(c)}
-          target=""
+          target={chipTarget(c)}
           broken={chipBroken(c)}
           typeChoices={entry ? [entry] : []}
           sections={[]}
