@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/contract"
 	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
-	"smarthome/internal/devices"
 )
 
 // fixtures are anonymized Home Assistant registry dumps (testdata/*.json).
@@ -351,7 +351,7 @@ func TestDisplayHints(t *testing.T) {
 	}
 	// Every hint the bridge can produce must be compatible with the type.
 	for key, hint := range displayHints {
-		if !devices.DisplayCompatible(devices.DisplayType(hint), devices.CapType(capTypeOf(key.domain))) {
+		if !contract.DisplayCompatible(hint, capTypeOf(key.domain)) {
 			t.Errorf("%s/%s: hint %q incompatible with %s", key.domain, key.class, hint, capTypeOf(key.domain))
 		}
 	}
@@ -599,7 +599,7 @@ func TestServiceCallMapping(t *testing.T) {
 }
 
 // TestServiceTableCoversAllCommands: every command the core offers for a
-// capability type (devices.Commands) maps to a service call for every HA
+// capability type (contract.Commands) maps to a service call for every HA
 // domain that becomes that type.
 func TestServiceTableCoversAllCommands(t *testing.T) {
 	domainsByType := map[string][]string{}
@@ -611,16 +611,16 @@ func TestServiceTableCoversAllCommands(t *testing.T) {
 	}
 	n := 0
 	for _, typ := range allCapTypes {
-		for _, spec := range devices.Commands(devices.CapType(typ)) {
+		for _, spec := range contract.Commands(typ) {
 			args := map[string]any{}
 			for _, p := range spec.Params {
 				switch p.Kind {
-				case devices.ParamNumber:
+				case contract.ParamNumber:
 					args[p.Name] = 50.0
 					if p.Min != nil && *p.Min > 50 {
 						args[p.Name] = *p.Min
 					}
-				case devices.ParamColor:
+				case contract.ParamColor:
 					args[p.Name] = "#102030"
 				default:
 					args[p.Name] = "heat"

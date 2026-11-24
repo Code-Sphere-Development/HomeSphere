@@ -1,0 +1,302 @@
+{
+  "capability_types": {
+    "alarm": [
+      {
+        "name": "arm_home"
+      },
+      {
+        "name": "arm_away"
+      },
+      {
+        "name": "arm_night"
+      },
+      {
+        "name": "disarm"
+      }
+    ],
+    "binary_sensor": [],
+    "button": [
+      {
+        "name": "press"
+      }
+    ],
+    "camera": [],
+    "climate": [
+      {
+        "name": "set_mode",
+        "params": [
+          {
+            "name": "mode",
+            "kind": "string"
+          }
+        ]
+      },
+      {
+        "name": "set_target_temperature",
+        "params": [
+          {
+            "name": "value",
+            "kind": "number"
+          }
+        ]
+      }
+    ],
+    "cover": [
+      {
+        "name": "open"
+      },
+      {
+        "name": "close"
+      },
+      {
+        "name": "stop"
+      },
+      {
+        "name": "set_position",
+        "params": [
+          {
+            "name": "value",
+            "kind": "number",
+            "min": 0,
+            "max": 100
+          }
+        ]
+      }
+    ],
+    "event": [],
+    "fan": [
+      {
+        "name": "turn_on"
+      },
+      {
+        "name": "turn_off"
+      },
+      {
+        "name": "set_percentage",
+        "params": [
+          {
+            "name": "value",
+            "kind": "number",
+            "min": 0,
+            "max": 100
+          }
+        ]
+      }
+    ],
+    "generic": [],
+    "light": [
+      {
+        "name": "turn_on"
+      },
+      {
+        "name": "turn_off"
+      },
+      {
+        "name": "toggle"
+      },
+      {
+        "name": "set_brightness",
+        "params": [
+          {
+            "name": "value",
+            "kind": "number",
+            "min": 0,
+            "max": 100
+          }
+        ]
+      },
+      {
+        "name": "set_color_temp",
+        "params": [
+          {
+            "name": "kelvin",
+            "kind": "number",
+            "min": 1500,
+            "max": 9000
+          }
+        ]
+      },
+      {
+        "name": "set_color",
+        "params": [
+          {
+            "name": "rgb",
+            "kind": "color"
+          }
+        ]
+      }
+    ],
+    "lock": [
+      {
+        "name": "lock"
+      },
+      {
+        "name": "unlock"
+      }
+    ],
+    "media_player": [
+      {
+        "name": "turn_on"
+      },
+      {
+        "name": "turn_off"
+      },
+      {
+        "name": "play"
+      },
+      {
+        "name": "pause"
+      },
+      {
+        "name": "next"
+      },
+      {
+        "name": "previous"
+      },
+      {
+        "name": "set_volume",
+        "params": [
+          {
+            "name": "value",
+            "kind": "number",
+            "min": 0,
+            "max": 100
+          }
+        ]
+      }
+    ],
+    "number": [
+      {
+        "name": "set_value",
+        "params": [
+          {
+            "name": "value",
+            "kind": "number"
+          }
+        ]
+      }
+    ],
+    "select": [
+      {
+        "name": "select_option",
+        "params": [
+          {
+            "name": "option",
+            "kind": "string"
+          }
+        ]
+      }
+    ],
+    "sensor": [],
+    "switch": [
+      {
+        "name": "turn_on"
+      },
+      {
+        "name": "turn_off"
+      },
+      {
+        "name": "toggle"
+      }
+    ],
+    "vacuum": [
+      {
+        "name": "start"
+      },
+      {
+        "name": "stop"
+      },
+      {
+        "name": "pause"
+      },
+      {
+        "name": "return_home"
+      }
+    ]
+  },
+  "display_types": {
+    "air_quality": [
+      "sensor"
+    ],
+    "alarm": [
+      "alarm"
+    ],
+    "battery": [
+      "sensor"
+    ],
+    "binary_sensor": [
+      "binary_sensor"
+    ],
+    "button": [
+      "button"
+    ],
+    "camera": [
+      "camera"
+    ],
+    "climate": [
+      "climate"
+    ],
+    "cover": [
+      "cover"
+    ],
+    "door": [
+      "binary_sensor"
+    ],
+    "event": [
+      "event"
+    ],
+    "fan": [
+      "fan"
+    ],
+    "generic": [
+      "generic"
+    ],
+    "heating": [
+      "climate",
+      "switch"
+    ],
+    "humidity": [
+      "sensor"
+    ],
+    "light": [
+      "light",
+      "switch"
+    ],
+    "lock": [
+      "lock"
+    ],
+    "media_player": [
+      "media_player"
+    ],
+    "motion": [
+      "binary_sensor"
+    ],
+    "number": [
+      "number"
+    ],
+    "outlet": [
+      "switch"
+    ],
+    "select": [
+      "select"
+    ],
+    "sensor": [
+      "sensor"
+    ],
+    "switch": [
+      "switch"
+    ],
+    "temperature": [
+      "sensor"
+    ],
+    "vacuum": [
+      "vacuum"
+    ],
+    "water": [
+      "binary_sensor"
+    ],
+    "window": [
+      "binary_sensor"
+    ]
+  }
+}
