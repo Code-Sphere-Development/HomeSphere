@@ -289,6 +289,36 @@ func TestUpdateICSSourceURLMovesCalendar(t *testing.T) {
 	}
 }
 
+// The old feed's validators must not be sent to a new ICS URL (it could
+// answer 304 forever); an unchanged URL keeps them.
+func TestUpdateICSSourceURLResetsFeedTag(t *testing.T) {
+	f := newFixture(t)
+	src := f.source(KindICS, "Muell")
+	f.exec(`UPDATE calendars SET ctag = 'etag-1|lm-1' WHERE source_id = ?`, src.ID)
+	ctag := func() string {
+		t.Helper()
+		cs, err := f.st.ListCalendars(f.ctx, src.ID)
+		if err != nil || len(cs) != 1 {
+			t.Fatalf("calendars: %v %v", cs, err)
+		}
+		return cs[0].CTag
+	}
+	same := src.URL
+	if _, err := f.st.UpdateSource(f.ctx, src.ID, SourcePatch{URL: &same}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ctag(); got != "etag-1|lm-1" {
+		t.Fatalf("same url: ctag = %q", got)
+	}
+	u := "https://example.org/neu.ics"
+	if _, err := f.st.UpdateSource(f.ctx, src.ID, SourcePatch{URL: &u}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ctag(); got != "" {
+		t.Fatalf("new url: ctag = %q, want empty", got)
+	}
+}
+
 func TestUpdateSourceDropsSecretOnNewTarget(t *testing.T) {
 	f := newFixture(t)
 	pw := "geheim"

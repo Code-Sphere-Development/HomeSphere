@@ -16,7 +16,7 @@
     timeText,
     writableCalendars
   } from '$lib/calendar/format';
-  import { configIds, createCalendarFeed, now, type CalendarData } from '$lib/calendar/store.svelte';
+  import { configIds, createCalendarFeed, now, widgetCalendars, type CalendarData } from '$lib/calendar/store.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import EventDialog from '$lib/components/calendar/EventDialog.svelte';
   import EventRow from '$lib/components/calendar/EventRow.svelte';
@@ -57,7 +57,9 @@
   const current = $derived(month || (today ? monthOf(today) : ''));
   const weeks = $derived(current ? monthGrid(current) : []);
   const events = $derived(data?.events ?? []);
-  const canAdd = $derived(!!data && writableCalendars(data.calendars).length > 0);
+  /** The widget's own calendars: "+ Termin" and the dialog offer only these. */
+  const own = $derived(data ? widgetCalendars(data.calendars, ids) : []);
+  const canAdd = $derived(writableCalendars(own).length > 0);
 
   /** The chosen day (narrow list, day dialog); "" : today or the 1st of the month shown. */
   let picked = $state('');
@@ -208,7 +210,7 @@
 {/if}
 
 {#if dialog && data}
-  <EventDialog event={dialog.event} calendars={data.calendars} day={dialog.day} onclose={() => (dialog = null)} onsaved={done} ondeleted={done} />
+  <EventDialog event={dialog.event} calendars={own} day={dialog.day} onclose={() => (dialog = null)} onsaved={done} ondeleted={done} />
 {/if}
 
 <style>

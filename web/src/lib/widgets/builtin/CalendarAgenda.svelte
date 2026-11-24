@@ -2,7 +2,7 @@
   import { addDays } from '$lib/recur';
   import type { CalendarEvent } from '$lib/calendar/api';
   import { agendaGroups, clockFormatter, dayFormatter, dayHeading, timeText, writableCalendars } from '$lib/calendar/format';
-  import { configIds, createCalendarFeed, now } from '$lib/calendar/store.svelte';
+  import { configIds, createCalendarFeed, now, widgetCalendars } from '$lib/calendar/store.svelte';
   import EventDialog from '$lib/components/calendar/EventDialog.svelte';
   import EventRow from '$lib/components/calendar/EventRow.svelte';
   import type { WidgetProps } from '../contract';
@@ -27,7 +27,9 @@
   });
   const data = $derived($feed.data);
   const groups = $derived(data ? agendaGroups(data.events, data.today, days, max) : []);
-  const canAdd = $derived(!!data && writableCalendars(data.calendars).length > 0);
+  /** The widget's own calendars: "+ Termin" and the dialog offer only these. */
+  const own = $derived(data ? widgetCalendars(data.calendars, ids) : []);
+  const canAdd = $derived(writableCalendars(own).length > 0);
 
   const formatDay = $derived(dayFormatter(host.locale, { weekday: 'short', day: 'numeric', month: 'short' }));
   const formatClock = $derived(clockFormatter(host.locale));
@@ -73,7 +75,7 @@
 </div>
 
 {#if dialog && data}
-  <EventDialog event={dialog.event} calendars={data.calendars} onclose={() => (dialog = null)} onsaved={done} ondeleted={done} />
+  <EventDialog event={dialog.event} calendars={own} onclose={() => (dialog = null)} onsaved={done} ondeleted={done} />
 {/if}
 
 <style>

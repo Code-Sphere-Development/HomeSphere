@@ -128,6 +128,10 @@ func (s *Service) Import(ctx context.Context, b Bundle, opts ImportOptions) ([]C
 	if in.Settings != nil && s.cfg.Settings == nil {
 		return nil, errors.New("backup: importing settings needs the settings registry")
 	}
+	var afterImport func(ctx context.Context, changes []Change)
+	if s.cfg.BeforeImport != nil && !opts.DryRun {
+		afterImport = s.cfg.BeforeImport(ctx)
+	}
 	tx, err := s.cfg.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -158,6 +162,9 @@ func (s *Service) Import(ctx context.Context, b Bundle, opts ImportOptions) ([]C
 	}
 	if s.cfg.OnImported != nil {
 		s.cfg.OnImported(ctx, changes)
+	}
+	if afterImport != nil {
+		afterImport(ctx, changes)
 	}
 	return changes, nil
 }
@@ -1509,6 +1516,7 @@ func (im *importer) calendar(src CalendarSource, c Calendar) error {
 		(id, source_id, remote_url, name, color, writable, ctag, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, '', ?, ?)
 		ON CONFLICT(id) DO UPDATE SET source_id = excluded.source_id, remote_url = excluded.remote_url,
+			ctag = CASE WHEN calendars.remote_url = excluded.remote_url THEN calendars.ctag ELSE '' END,
 			name = excluded.name, color = excluded.color, writable = excluded.writable, updated_at = excluded.updated_at`,
 		c.ID, sourceID, c.RemoteURL, c.Name, c.Color, b2i(c.Writable), im.now, im.now); err != nil {
 		return err

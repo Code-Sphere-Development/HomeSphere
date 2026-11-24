@@ -993,10 +993,35 @@ func TestImportPluginConfigKeepsSecrets(t *testing.T) {
 	if n, err := CheckSecrets(ctx, f.db, box); err != nil || n != 0 || !strings.Contains(sec, "/token") {
 		t.Fatalf("secret lost: %s %d %v", sec, n, err)
 	}
-	// A dry run does not call OnImported.
+	// A dry run does not call OnImported (nor BeforeImport).
 	reloaded = nil
+	f.svc.cfg.BeforeImport = func(context.Context) func(context.Context, []Change) {
+		t.Error("BeforeImport called for a dry run")
+		return nil
+	}
 	if _, err := f.svc.Import(ctx, b, ImportOptions{DryRun: true}); err != nil || reloaded != nil {
 		t.Fatalf("dry run: %v %v", err, reloaded)
+	}
+	// BeforeImport runs before the import; its func after it, with the changes.
+	plugins[0].Enabled = true
+	b["plugins.yaml"] = mustYAML(t, plugins)
+	var order []string
+	f.svc.cfg.OnImported = func(context.Context, []Change) { order = append(order, "imported") }
+	f.svc.cfg.BeforeImport = func(context.Context) func(context.Context, []Change) {
+		var enabled bool
+		if err := f.db.QueryRow(`SELECT enabled FROM plugins WHERE id = 'hass'`).Scan(&enabled); err != nil || enabled {
+			t.Errorf("BeforeImport saw enabled=%v %v, want the state before", enabled, err)
+		}
+		order = append(order, "before")
+		return func(_ context.Context, cs []Change) {
+			order = append(order, "after "+fmt.Sprint(changed(cs)))
+		}
+	}
+	if _, err := f.svc.Import(ctx, b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(order); got != "[before imported after [plugin/hass/update]]" {
+		t.Fatalf("hook order %s", got)
 	}
 }
 
@@ -1549,6 +1574,42 @@ func TestImportChangedURLDropsSecret(t *testing.T) {
 	}
 	if secret, lastErr, ctag := read(); secret != "" || lastErr != "secret_missing" || ctag != "" {
 		t.Fatalf("changed url: %q %q %q", secret, lastErr, ctag)
+	}
+}
+
+// A calendar whose remote_url changes (same source, same host) loses its
+// stored change tag: it belongs to the old collection.
+func TestImportChangedCalendarURLResetsCTag(t *testing.T) {
+	f, _ := seededFixture(t)
+	seedCalendars(t, f)
+	b := export(t, f)
+	var srcs []CalendarSource
+	if err := yaml.Unmarshal(b["calendars.yaml"], &srcs); err != nil {
+		t.Fatal(err)
+	}
+	for i := range srcs {
+		for j := range srcs[i].Calendars {
+			if srcs[i].Calendars[j].ID == calFamily {
+				srcs[i].Calendars[j].RemoteURL = "https://cloud.example/dav/familie-neu/"
+			}
+		}
+	}
+	if _, err := f.svc.Import(context.Background(), Bundle{"calendars.yaml": mustYAML(t, srcs)}, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ctag := func(id string) string {
+		t.Helper()
+		var c string
+		if err := f.db.QueryRow(`SELECT ctag FROM calendars WHERE id = ?`, id).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if got := ctag(calFamily); got != "" {
+		t.Errorf("moved calendar ctag = %q, want empty", got)
+	}
+	if got := ctag(calWork); got != "ctag-2" {
+		t.Errorf("unchanged calendar ctag = %q, want ctag-2", got)
 	}
 }
 

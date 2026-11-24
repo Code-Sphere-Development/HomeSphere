@@ -60,8 +60,8 @@ const enc = encodeURIComponent;
  * A path segment escaped exactly as Go escapes paths: $&+,:;=@ stay as
  * they are (as in "<ulid>@homesphere"), !'()* are escaped. The core's
  * router hands a segment escaped any other way to the handler still
- * escaped (and the event would not be found). A "/" in a UID cannot
- * be sent at all (it would split the path).
+ * escaped (and the event would not be found). A "/" in a UID goes as
+ * %2F (the core decodes the segment itself).
  */
 export function encSegment(s: string): string {
   return encodeURIComponent(s)

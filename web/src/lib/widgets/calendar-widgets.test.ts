@@ -112,6 +112,9 @@ test('agenda groups and sorts', async () => {
   // The calendar by name beside its colour dot.
   expect(within(items[0]).getByText('Arbeit')).toBeTruthy();
   expect(within(items[2]).getByText('Familie')).toBeTruthy();
+  // The accessible name is the whole content: "jetzt", location and calendar are not lost.
+  expect(within(today).getByRole('button', { name: /jetzt\s*Frühstück\s*Familie/ })).toBe(items[1]);
+  expect(within(today).getByRole('button', { name: /14:00 – 15:00\s*Zahnarzt\s*Praxis Weber\s*Familie/ })).toBe(items[2]);
   // Familie takes edits: "+ Termin".
   expect(screen.getByRole('button', { name: 'Termin anlegen' })).toBeTruthy();
 });
@@ -128,6 +131,29 @@ test('agenda shows private label', async () => {
   const dlg = await screen.findByRole('dialog');
   expect(within(dlg).getByText('Privater Termin')).toBeTruthy();
   expect(within(dlg).queryByRole('textbox')).toBeNull();
+});
+
+test('"+ Termin" and the dialog keep to the widget\'s calendars', async () => {
+  calendars = [arbeit, familie, zuhause];
+  // Only Arbeit (view) chosen: no "+ Termin", though Familie takes edits.
+  render(CalendarAgenda, props({ calendar_ids: ['c2'] }));
+  await screen.findByText(/Keine Termine/);
+  expect(screen.queryByRole('button', { name: 'Termin anlegen' })).toBeNull();
+  cleanup();
+  const { container } = render(CalendarMonth, props({ calendar_ids: ['c2'] }));
+  await screen.findByText('November 2026');
+  await waitFor(() => expect(container.querySelector('[data-day="2026-11-24"]')).toBeTruthy());
+  expect(screen.queryByRole('button', { name: 'Termin anlegen' })).toBeNull();
+  cleanup();
+  // Arbeit and Zuhause: the dialog offers Zuhause only, not Familie.
+  render(CalendarMonth, props({ calendar_ids: ['c2', 'c4'] }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Termin anlegen' }));
+  const select = (await screen.findByLabelText('Kalender')) as HTMLSelectElement;
+  expect([...select.options].map((o) => o.textContent)).toEqual(['Zuhause']);
+  cleanup();
+  render(CalendarAgenda, props({ calendar_ids: ['c2', 'c4'] }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Termin anlegen' }));
+  expect([...((await screen.findByLabelText('Kalender')) as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(['Zuhause']);
 });
 
 test('month grid spans month borders and multi-day events', async () => {
@@ -262,6 +288,26 @@ test('dialog sends only the edited fields, as local times, and shows conflict an
   await fireEvent.click(screen.getByLabelText('Ganztägig'));
   await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(calls.at(-1)?.body).toEqual({ all_day: true, start: '2026-11-24', end: '2026-11-24' }));
+});
+
+test('dialog names the calendar server failure by its class', async () => {
+  const e = ev('x', 'Zahnarzt');
+  render(EventDialog, { event: e, calendars: [familie], onclose: () => {}, onsaved: () => {} });
+  await fireEvent.input(screen.getByLabelText('Titel'), { target: { value: 'Zahnarzt neu' } });
+  for (const [cls, text] of [
+    ['auth', 'Die Anmeldung beim Kalenderserver ist fehlgeschlagen'],
+    ['secret_missing', 'Die Anmeldung beim Kalenderserver ist fehlgeschlagen'],
+    ['timeout', 'gerade nicht erreichbar'],
+    ['unreachable', 'gerade nicht erreichbar'],
+    ['bad_response', 'hat einen Fehler gemeldet'],
+    ['', 'hat einen Fehler gemeldet']
+  ]) {
+    api.request.mockImplementationOnce(async () => {
+      throw new ApiError('calendar_remote', 502, 'the calendar server failed', cls);
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(text));
+  }
 });
 
 test('dialog offers only writable calendars', async () => {

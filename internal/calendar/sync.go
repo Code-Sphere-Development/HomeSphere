@@ -69,6 +69,8 @@ type Service struct {
 	locks       map[string]chan struct{} // per source
 	lastAttempt map[string]time.Time     // per source, start of the last sync
 	running     map[string]bool          // syncs started by Run
+	forced      map[string]bool          // per source, sync at the next wake regardless of the interval
+	rezone      bool                     // ZoneChanged was called since Run last looked
 	discovered  map[string]discovery     // per source, see trustCalendars
 }
 
@@ -85,7 +87,7 @@ func NewService(st *Store, bus *events.Bus, clock automations.Clock, loc func() 
 		sem:   make(chan struct{}, MaxConcurrentSyncs),
 		wake:  make(chan struct{}, 1),
 		locks: map[string]chan struct{}{}, lastAttempt: map[string]time.Time{}, running: map[string]bool{},
-		discovered: map[string]discovery{}}
+		forced: map[string]bool{}, discovered: map[string]discovery{}}
 }
 
 func (s *Service) location() *time.Location {
@@ -124,6 +126,26 @@ func (s *Service) signal() {
 // a running Run the next start picks them up.
 func (s *Service) SyncSoon() { s.signal() }
 
+// ResyncSoon makes the scheduler (Run) sync one source at once, even when
+// its interval has not passed (changed calendars, a re-entered password).
+// A sync of it that is running already is followed by another one.
+func (s *Service) ResyncSoon(sourceID string) {
+	s.mu.Lock()
+	s.forced[sourceID] = true
+	s.mu.Unlock()
+	s.signal()
+}
+
+// ZoneChanged tells the scheduler (Run) that the platform time zone may
+// have changed. When it did, Run re-expands every calendar (all-day and
+// floating events move with the zone) and re-plans the daily run.
+func (s *Service) ZoneChanged() {
+	s.mu.Lock()
+	s.rezone = true
+	s.mu.Unlock()
+	s.signal()
+}
+
 // Run schedules the syncs (each source every interval_min minutes, the
 // first one right away when the last success is older than that), the
 // daily re-expansion at 03:30 platform time and the daily trigger log
@@ -133,8 +155,22 @@ func (s *Service) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	nextDaily := nextDailyAt(s.clock.Now(), s.location())
+	zone := s.location().String()
 	for {
 		now := s.clock.Now()
+		s.mu.Lock()
+		rezone := s.rezone
+		s.rezone = false
+		s.mu.Unlock()
+		if z := s.location().String(); rezone && z != zone {
+			zone = z
+			wg.Go(func() {
+				if err := s.Rematerialize(ctx); err != nil && ctx.Err() == nil {
+					slog.Error("calendar: re-expansion after a time zone change", "err", err)
+				}
+			})
+			nextDaily = nextDailyAt(now, s.location())
+		}
 		if !now.Before(nextDaily) {
 			wg.Add(1)
 			go func() {
@@ -180,7 +216,9 @@ func (s *Service) startDue(ctx context.Context, now time.Time, wg *sync.WaitGrou
 		}
 		interval := time.Duration(src.IntervalMin) * time.Minute
 		due := now
-		if at, ok := s.lastAttempt[src.ID]; ok {
+		if s.forced[src.ID] {
+			delete(s.forced, src.ID)
+		} else if at, ok := s.lastAttempt[src.ID]; ok {
 			due = at.Add(interval)
 		} else if src.LastSyncAt != nil {
 			due = src.LastSyncAt.Add(interval)
@@ -210,6 +248,11 @@ func (s *Service) startDue(ctx context.Context, now time.Time, wg *sync.WaitGrou
 	for id := range s.discovered {
 		if !known[id] {
 			delete(s.discovered, id)
+		}
+	}
+	for id := range s.forced {
+		if !known[id] {
+			delete(s.forced, id)
 		}
 	}
 	return next

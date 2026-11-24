@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -206,7 +207,8 @@ func New(cfg Config) (*App, error) {
 	a := &App{cfg: cfg, db: db, bus: events.New(), restart: make(chan struct{}, 1)}
 	a.settings = newSettings(db)
 	// Plugins is set once the host exists (below).
-	a.backup = backup.New(backup.Config{DB: db, Layout: l, Settings: a.settings, OnImported: a.afterImport})
+	a.backup = backup.New(backup.Config{DB: db, Layout: l, Settings: a.settings, OnImported: a.afterImport,
+		BeforeImport: a.beforeImport})
 	// A database restored from another installation without its key:
 	// the core runs, the sealed secrets are reported (not fatal).
 	if n, err := backup.CheckSecrets(context.Background(), db, box); err != nil {
@@ -397,6 +399,8 @@ func New(cfg Config) (*App, error) {
 	a.settings.OnChange(func(key string) {
 		if key == "" || strings.HasPrefix(key, "location.") {
 			a.autoEngine.Reschedule()
+			// All-day and floating events move with the time zone.
+			a.calendarSvc.ZoneChanged()
 		}
 	})
 	// A merge rewrites device references in stored rules; the engine then
@@ -674,6 +678,47 @@ func (a *App) afterImport(ctx context.Context, changes []backup.Change) {
 			slog.Error("app: apply imported plugin configuration", "plugin", c.ID, "err", err)
 		}
 	}
+}
+
+// beforeImport remembers who could see which calendar before an import,
+// so the imported calendars are also announced to those who lose access.
+func (a *App) beforeImport(ctx context.Context) func(context.Context, []backup.Change) {
+	access, err := a.calendars.AllAccess(ctx)
+	if err != nil {
+		slog.Error("app: calendar access before import", "err", err)
+	}
+	return func(_ context.Context, changes []backup.Change) { a.afterCalendarImport(changes, access) }
+}
+
+// afterCalendarImport publishes calendars_changed for the imported
+// calendars that changed (before: their former access entries) and has
+// the changed sources synced at once.
+func (a *App) afterCalendarImport(changes []backup.Change, before map[string][]calendar.AccessEntry) {
+	var ids []string
+	for _, c := range changes {
+		if c.Action != backup.ActionCreate && c.Action != backup.ActionUpdate {
+			continue
+		}
+		switch c.Kind {
+		case "calendar":
+			ids = append(ids, c.ID)
+		case "calendar_source":
+			a.calendarSvc.ResyncSoon(c.ID)
+		}
+	}
+	a.calendarSvc.SyncSoon()
+	if len(ids) == 0 {
+		return
+	}
+	slices.Sort(ids)
+	prev := map[string][]calendar.AccessEntry{}
+	for _, id := range ids {
+		if e, ok := before[id]; ok {
+			prev[id] = e
+		}
+	}
+	a.bus.Publish(events.Event{Kind: events.KindCalendarsChanged,
+		Payload: calendar.ChangedEvent{CalendarIDs: ids, Before: prev}, At: time.Now()})
 }
 
 // requestRestart ends Run with ErrRestart (after a restore was staged).

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -788,4 +789,73 @@ func TestSyncICSForeignCalendarSkipped(t *testing.T) {
 	if rows := e.occurrenceRows(cals[0]); rows["o"] == "" || rows["x"] != "" {
 		t.Fatalf("copy changed: %v", rows)
 	}
+}
+
+func TestResyncSoonIgnoresInterval(t *testing.T) {
+	e := newSvcEnv(t, nil)
+	src, _ := e.davSource("Konto", pw(davPass), "work")
+	if err := e.st.SetSyncResult(e.ctx, src.ID, e.now, ""); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(e.ctx)
+	done := make(chan struct{})
+	go func() { e.svc.Run(ctx); close(done) }()
+	defer func() { stop(); <-done }()
+
+	// Synced just now: not due before its interval.
+	e.clock.step(t, e.now.Add(time.Minute))
+	if c := e.fake.Count("PROPFIND"); c != 0 {
+		t.Fatalf("synced %d times before the interval", c)
+	}
+	e.svc.ResyncSoon(src.ID)
+	eventually(t, "forced sync", func() bool { return e.fake.Count("PROPFIND") > 0 })
+}
+
+func TestZoneChangeRematerializes(t *testing.T) {
+	e := newSvcEnv(t, nil)
+	var loc atomic.Pointer[time.Location]
+	loc.Store(time.UTC)
+	svc := NewService(e.st, e.bus, e.clock, func() *time.Location { return loc.Load() }, e.svc.newClient)
+	src, cals := e.davSource("Konto", pw(davPass), "work")
+	if err := e.st.SetSyncResult(e.ctx, src.ID, e.now, ""); err != nil {
+		t.Fatal(err)
+	}
+	work := cals["work"]
+	// A floating event (no zone) happens at 10:00 platform time.
+	if err := e.st.ReplaceObjects(e.ctx, work.ID, []Object{{Href: "f", UID: "f",
+		ICS: vevent("f", "Frei", "DTSTART:20261201T100000", "DTEND:20261201T110000")}}, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.Materialize(e.ctx, work.ID, time.UTC); err != nil {
+		t.Fatal(err)
+	}
+	before := e.occurrenceRows(work)
+	if len(before) != 1 {
+		t.Fatalf("occurrences before = %v", before)
+	}
+	ctx, stop := context.WithCancel(e.ctx)
+	done := make(chan struct{})
+	go func() { svc.Run(ctx); close(done) }()
+	defer func() { stop(); <-done }()
+	// Run is waiting (it armed its timer) before the zone changes.
+	e.clock.step(t, e.now.Add(time.Minute))
+	if rows := e.occurrenceRows(work); fmt.Sprint(rows) != fmt.Sprint(before) {
+		t.Fatalf("re-expanded without a zone change: %v", rows)
+	}
+
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Skip("no tzdata:", err)
+	}
+	loc.Store(berlin)
+	svc.ZoneChanged()
+	eventually(t, "re-expansion in the new zone", func() bool {
+		rows := e.occurrenceRows(work)
+		for k, v := range rows {
+			if v != before[k] {
+				return true
+			}
+		}
+		return false
+	})
 }

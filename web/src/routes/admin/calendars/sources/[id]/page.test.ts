@@ -81,6 +81,19 @@ test('without a stored password the page says so', async () => {
   expect(screen.getByText(/Passwort: keins/)).toBeTruthy();
 });
 
+test('the stored password state is the description of the field; the interval starts at 5', async () => {
+  render(Page);
+  await screen.findByRole('heading', { name: 'Nextcloud', level: 1 });
+  const field = screen.getByLabelText('Neues Passwort');
+  const described = (field.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .map((id) => document.getElementById(id)?.textContent ?? '')
+    .join(' ');
+  expect(described).toContain('Passwort: gesetzt');
+  expect(described).toContain('Leer lassen');
+  expect(screen.getByRole('spinbutton', { name: /Abgleich alle/ }).getAttribute('min')).toBe('5');
+});
+
 test('error class shown as text', async () => {
   src.last_error = 'secret_missing';
   render(Page);

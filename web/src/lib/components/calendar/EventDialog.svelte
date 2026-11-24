@@ -96,6 +96,20 @@
     return '';
   }
 
+  /** The calendar server failed: by its error class (an admin must fix the login; waiting helps when it is unreachable). */
+  function remoteText(cls: string): string {
+    switch (cls) {
+      case 'auth':
+      case 'secret_missing':
+        return t('calendar.dialog.remote_auth');
+      case 'timeout':
+      case 'unreachable':
+        return t('calendar.dialog.remote');
+      default:
+        return t('calendar.dialog.remote_failed');
+    }
+  }
+
   function failure(err: unknown): string {
     if (err instanceof ApiError) {
       switch (err.code) {
@@ -108,7 +122,7 @@
         case 'calendar_recurring':
           return t('calendar.dialog.recurring_error');
         case 'calendar_remote':
-          return t('calendar.dialog.remote');
+          return remoteText(err.errorClass);
         case 'invalid_input':
           return t('calendar.dialog.invalid');
       }

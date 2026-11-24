@@ -2905,7 +2905,6 @@
     "now": "now",
     "no_calendars": "There are no calendars for you yet.",
     "failed": "The events could not be loaded.",
-    "open": "{title}, {time}: details",
     "agenda": {
       "empty": "No events in the next {n} days.",
       "empty_one": "No events today.",
@@ -2956,6 +2955,8 @@
       "read_only": "This calendar or event cannot be changed here.",
       "recurring_error": "Recurring events cannot be changed here.",
       "remote": "The calendar server cannot be reached right now. Please try again later.",
+      "remote_auth": "Signing in to the calendar server failed – please tell an admin.",
+      "remote_failed": "The calendar server reported an error. Please try again later or tell an admin.",
       "invalid": "The input is invalid. Please check it.",
       "save_failed": "The event could not be saved.",
       "delete_failed": "The event could not be deleted."

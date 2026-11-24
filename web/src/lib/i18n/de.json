@@ -2905,7 +2905,6 @@
     "now": "jetzt",
     "no_calendars": "Es gibt noch keine Kalender für dich.",
     "failed": "Die Termine konnten nicht geladen werden.",
-    "open": "{title}, {time}: Details",
     "agenda": {
       "empty": "Keine Termine in den nächsten {n} Tagen.",
       "empty_one": "Heute keine Termine.",
@@ -2956,6 +2955,8 @@
       "read_only": "Dieser Kalender oder Termin lässt sich hier nicht ändern.",
       "recurring_error": "Wiederkehrende Termine lassen sich hier nicht ändern.",
       "remote": "Der Kalenderserver ist gerade nicht erreichbar. Bitte später erneut versuchen.",
+      "remote_auth": "Die Anmeldung beim Kalenderserver ist fehlgeschlagen – bitte einen Admin informieren.",
+      "remote_failed": "Der Kalenderserver hat einen Fehler gemeldet. Bitte später erneut versuchen oder einen Admin informieren.",
       "invalid": "Die Eingaben sind ungültig. Bitte prüfen.",
       "save_failed": "Der Termin konnte nicht gespeichert werden.",
       "delete_failed": "Der Termin konnte nicht gelöscht werden."
