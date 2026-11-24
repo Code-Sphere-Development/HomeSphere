@@ -1,0 +1,19 @@
+# The e2e image: IMAGE (deploy/Dockerfile) plus the simulator plugin, which
+# is no longer built in (it lives in the HomeSphere-Simulator repository).
+# Built by e2e/run.sh with its work directory as the context; simulator/
+# there holds the plugin files and plugin-simulator built for Linux.
+ARG IMAGE=smarthome:dev
+FROM $IMAGE
+
+# The launcher runs a plugin only if its directory, manifest and executable
+# belong to root and are writable by nobody else (same modes as the plugin
+# tree in deploy/Dockerfile).
+USER root
+COPY --chown=root:root simulator/ /opt/smarthome/plugins/simulator/
+RUN set -eu; \
+    find /opt/smarthome/plugins/simulator -type d -exec chmod 0755 {} +; \
+    find /opt/smarthome/plugins/simulator -type f -exec chmod 0644 {} +; \
+    chmod 0755 /opt/smarthome/plugins/simulator/plugin-simulator
+# The base image's user: deploy/Dockerfile sets none, the entrypoint starts
+# as root and the core drops privileges itself.
+USER root

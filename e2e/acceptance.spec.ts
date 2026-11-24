@@ -131,7 +131,10 @@ test('Einrichtung: erstes Admin-Konto; eingeschaltete Zwei-Faktor-Pflicht verlan
   // Many sign-ins from one address follow; the default is 10 per minute.
   await ok(admin.request, 'PATCH', '/admin/settings', { login_rate_per_minute: 1000 });
 
-  // The simulator's devices arrive through the isolated plugin.
+  // The simulator's devices arrive through the isolated plugin. It is not
+  // built in (run.sh adds it from its repository), so like every other
+  // plugin it starts disabled.
+  await ok(admin.request, 'POST', '/admin/plugins/simulator/enable');
   await expect
     .poll(
       async () => {

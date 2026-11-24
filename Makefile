@@ -21,16 +21,15 @@ test-linux:
 # The plugin binaries are the manifests' executables, so the Host finds them in dev mode
 # (--plugin-dir plugins); they are git-ignored. build is Go only (no Node.js
 # needed); the Matter plugin (TypeScript, with the SDK) needs `make matter`,
-# build-all builds both.
+# build-all builds both. Simulator, Hue and HA-Import live in their own
+# repositories (HomeSphere-Simulator, -Hue, -HA-Import) and come in through
+# the marketplace or a second --plugin-dir.
 build-all: build matter
 
 build:
 	CGO_ENABLED=0 go build -o bin/smarthome ./cmd/smarthome
 	CGO_ENABLED=0 go build -o bin/smarthome-supervisor ./cmd/smarthome-supervisor
-	CGO_ENABLED=0 go build -o plugins/simulator/plugin-simulator ./cmd/plugin-simulator
-	CGO_ENABLED=0 go build -o plugins/hass/plugin-hass ./cmd/plugin-hass
 	CGO_ENABLED=0 go build -o plugins/zigbee/plugin-zigbee ./cmd/plugin-zigbee
-	CGO_ENABLED=0 go build -o plugins/hue/plugin-hue ./cmd/plugin-hue
 	CGO_ENABLED=0 go build -o bin/fake-z2m ./cmd/fake-z2m
 
 BUF_VERSION := v1.75.0
