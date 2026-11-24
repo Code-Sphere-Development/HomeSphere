@@ -138,9 +138,12 @@ export function isAdminPath(path: string): boolean {
   return path === ADMIN_ROOT || path.startsWith(ADMIN_ROOT + '/') || path.startsWith('/p/');
 }
 
-/** The list at `path` (the root or a list below it), or null. */
+/**
+ * The list at `path` (the root or a list below it), or null. An area with
+ * tabs shares its address with its default tab: the tab is meant.
+ */
 export function findList(root: HubNode, path: string): HubNode | null {
-  if (root.href === path) return root;
+  if (root.href === path && !root.tabs) return root;
   for (const c of root.children ?? []) {
     if (!c.children) continue;
     const found = findList(c, path);
@@ -155,9 +158,9 @@ export function findList(root: HubNode, path: string): HubNode | null {
  */
 export const ADD_DEVICE_FROM = 'add';
 
-/** The node at `href` anywhere in the tree, or null. */
+/** The node at `href` anywhere in the tree (for an area with tabs: its tab), or null. */
 function findNode(n: HubNode, href: string): HubNode | null {
-  if (n.href === href) return n;
+  if (n.href === href && !n.tabs) return n;
   for (const c of n.children ?? []) {
     const found = findNode(c, href);
     if (found) return found;

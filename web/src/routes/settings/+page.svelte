@@ -22,14 +22,16 @@
 
 <svelte:head><title>{t('nav.settings')}</title></svelte:head>
 
-{#if !legacySettingsPath(page.url.hash)}
-  <h1 class="page-title">{root.label}</h1>
-  <HubList items={root.children ?? []} label={root.label} />
-  {#if integrations.length > 0}
-    <h2 class="section-title">{t('settings.integrations')}</h2>
-    <HubList items={integrations} label={t('settings.integrations')} />
+<div class="hub-page">
+  {#if !legacySettingsPath(page.url.hash)}
+    <h1 class="page-title">{root.label}</h1>
+    <HubList items={root.children ?? []} label={root.label} />
+    {#if integrations.length > 0}
+      <h2 class="section-title">{t('settings.integrations')}</h2>
+      <HubList items={integrations} label={t('settings.integrations')} />
+    {/if}
   {/if}
-{/if}
+</div>
 
 <style>
   .section-title {

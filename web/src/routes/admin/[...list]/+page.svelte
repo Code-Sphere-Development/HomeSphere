@@ -16,10 +16,12 @@
 
 <svelte:head><title>{node?.label ?? t('nav.admin')}</title></svelte:head>
 
-{#if node}
-  <h1 class="page-title">{node.label}</h1>
-  <HubList items={node.children ?? []} label={node.label} />
-{:else}
-  <h1 class="page-title">{t('hub.not_found_title')}</h1>
-  <p><a href="/admin">{t('nav.admin')}</a></p>
-{/if}
+<div class="hub-page">
+  {#if node}
+    <h1 class="page-title">{node.label}</h1>
+    <HubList items={node.children ?? []} label={node.label} />
+  {:else}
+    <h1 class="page-title">{t('hub.not_found_title')}</h1>
+    <p><a href="/admin">{t('nav.admin')}</a></p>
+  {/if}
+</div>

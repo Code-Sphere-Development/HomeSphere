@@ -82,33 +82,35 @@
 <section class="card ae-section channels" aria-labelledby="h-ch">
   <h2 id="h-ch">{t('admin.notifications.channels')}</h2>
 
-  <div class="channel">
-    <h3>{t('admin.notifications.center')} <span class="ae-badge ae-ok">{t('admin.notifications.always_on')}</span></h3>
-    <p class="meta">{t('admin.notifications.center_hint')}</p>
-  </div>
+  <div class="channel-grid">
+    <div class="channel">
+      <h3>{t('admin.notifications.center')} <span class="ae-badge ae-ok">{t('admin.notifications.always_on')}</span></h3>
+      <p class="meta">{t('admin.notifications.center_hint')}</p>
+    </div>
 
-  <div class="channel">
-    <h3>{t('settings.push')} <span class="ae-badge" class:ae-ok={contactSaved !== ''} class:ae-warn={contactSaved === ''}>{contactSaved ? t('admin.notifications.contact_set') : t('admin.notifications.contact_missing')}</span></h3>
-    <p class="meta">{t('admin.notifications.push_hint')}</p>
-    <form onsubmit={saveContact}>
-      <label class="field">
-        <span>{t('admin.settings.keys.notify.push_contact')}</span>
-        <input bind:value={contact} placeholder="mailto:name@example.org" autocomplete="off" inputmode="email" />
-      </label>
-      {#if contactError || contactAct.error}<p class="error" role="alert">{contactError || contactAct.error}</p>{/if}
-      <div class="actions"><button type="submit" disabled={contactAct.busy || contact.trim() === contactSaved}>{t('common.save')}</button></div>
-    </form>
-  </div>
+    <div class="channel">
+      <h3>{t('settings.push')} <span class="ae-badge" class:ae-ok={contactSaved !== ''} class:ae-warn={contactSaved === ''}>{contactSaved ? t('admin.notifications.contact_set') : t('admin.notifications.contact_missing')}</span></h3>
+      <p class="meta">{t('admin.notifications.push_hint')}</p>
+      <form onsubmit={saveContact}>
+        <label class="field">
+          <span>{t('admin.settings.keys.notify.push_contact')}</span>
+          <input bind:value={contact} placeholder="mailto:name@example.org" autocomplete="off" inputmode="email" />
+        </label>
+        {#if contactError || contactAct.error}<p class="error" role="alert">{contactError || contactAct.error}</p>{/if}
+        <div class="actions"><button type="submit" disabled={contactAct.busy || contact.trim() === contactSaved}>{t('common.save')}</button></div>
+      </form>
+    </div>
 
-  <div class="channel">
-    <h3>
-      Telegram
-      {#if telegram}<span class="ae-badge" class:ae-ok={telegram.configured && !telegram.token_invalid} class:ae-problem={telegram.token_invalid}>{telegramState}</span>{/if}
-    </h3>
-    <p class="meta">{t('admin.notifications.telegram_hint')}</p>
-    {#if telegramError}<p class="error" role="alert">{telegramError}</p>{/if}
-    {#if telegram?.token_invalid}<p class="error" role="alert">{t('settings.telegram_token_invalid')}</p>{/if}
-    <p><a href="/settings">{t('admin.notifications.telegram_manage')}</a></p>
+    <div class="channel">
+      <h3>
+        Telegram
+        {#if telegram}<span class="ae-badge" class:ae-ok={telegram.configured && !telegram.token_invalid} class:ae-problem={telegram.token_invalid}>{telegramState}</span>{/if}
+      </h3>
+      <p class="meta">{t('admin.notifications.telegram_hint')}</p>
+      {#if telegramError}<p class="error" role="alert">{telegramError}</p>{/if}
+      {#if telegram?.token_invalid}<p class="error" role="alert">{t('settings.telegram_token_invalid')}</p>{/if}
+      <p><a href="/settings">{t('admin.notifications.telegram_manage')}</a></p>
+    </div>
   </div>
 </section>
 
@@ -137,16 +139,18 @@
 <style>
   section.card {
     margin-bottom: var(--space-4);
-    max-width: 52rem;
+  }
+  /* The channels side by side on wide screens, one below the other on narrow ones. */
+  .channel-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+    gap: var(--space-5);
   }
   .channel {
     display: grid;
+    align-content: start;
     gap: var(--space-2);
     padding-block: var(--space-2);
-    border-top: 1px solid var(--color-border);
-  }
-  .channel:first-of-type {
-    border-top: 0;
   }
   h3 {
     margin: 0;

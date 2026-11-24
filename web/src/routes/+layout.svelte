@@ -525,6 +525,11 @@
     padding: max(var(--space-5), env(safe-area-inset-top)) var(--space-6) var(--space-6);
     box-sizing: border-box;
   }
+  /* A navigation page (a hub list): title and list as one centred column; the back link stays at the left. */
+  :global(.hub-page) {
+    max-width: 44rem;
+    margin-inline: auto;
+  }
   /* The back link of a drill-down page ("‹ Verwaltung"), above its title. */
   .back {
     display: inline-flex;
