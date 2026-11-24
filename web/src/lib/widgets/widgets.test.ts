@@ -8,6 +8,7 @@ import type { CapState as WsCapState } from '$lib/ws';
 import specs from './builtin-specs.json';
 import { registerBuiltins } from './builtin';
 import { describe as describeState, primaryAction } from './builtin/describe';
+import Clock from './builtin/Clock.svelte';
 import Light from './builtin/Light.svelte';
 import Tile from './builtin/Tile.svelte';
 import type { BoundCapability, WidgetProps } from './contract';
@@ -317,4 +318,22 @@ test('Tile: pending shows a labelled spinner, the state text stays', () => {
   render(Tile, tileProps(c, { host: createHost([{ cap: c, device: device('d1', [c]) }], deps({ state: () => ({ ...c.state, pending: true }) })) }));
   expect(screen.getByRole('img', { name: 'Wird geschaltet …' })).toBeTruthy();
   expect(screen.getByTestId('tile-state').textContent).toContain('An');
+});
+
+test('Clock renders the time and moves on at the full minute without an update loop', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date(2026, 10, 24, 9, 41, 30));
+    const host = createHost([], deps());
+    const { container, unmount } = render(Clock, { config: {}, bound: [], size: { w: 2, h: 1 }, formFactor: 'phone', readOnly: false, host });
+    const time = container.querySelector('time');
+    expect(time).toBeTruthy();
+    const first = time!.getAttribute('datetime');
+    expect(first).toBe(new Date(2026, 10, 24, 9, 41, 30).toISOString());
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(new Date(time!.getAttribute('datetime')!).getMinutes()).toBe(42);
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });
