@@ -13,7 +13,7 @@ import (
 
 // fixtureDir holds the synthetic HA automation configurations of the HA
 // bridge plugin (see its README: not recorded from a real installation).
-var fixtureDir = filepath.Join("..", "..", "..", "cmd", "plugin-hass", "testdata", "automations")
+var fixtureDir = filepath.Join("testdata", "automations")
 
 func fixture(t *testing.T, id string) json.RawMessage {
 	t.Helper()

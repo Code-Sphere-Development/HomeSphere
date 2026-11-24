@@ -11,12 +11,12 @@ import (
 	"smarthome/internal/policy"
 )
 
-// hueManifest loads the real plugins/hue/plugin.yaml (with a stand-in for
-// the binary that make build creates).
+// hueManifest loads the Hue manifest from testdata/hue (a frozen copy of the
+// Hue plugin repo's plugin/ directory, with a stand-in for the binary).
 func hueManifest(t *testing.T) plugins.Manifest {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "plugins", "hue"))); err != nil {
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", "hue"))); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "plugin-hue"), []byte("#!/bin/sh\n"), 0o755); err != nil {
