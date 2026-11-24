@@ -1618,6 +1618,31 @@
     }
   },
   "editor": {
+    "settings": {
+      "title": "Dashboard settings",
+      "background": "Background",
+      "none": "No background",
+      "image": "Own image",
+      "upload": "Upload image",
+      "replace": "Replace image",
+      "remove": "Remove image",
+      "dim": "Darken",
+      "dim_value": "{value} %",
+      "too_large": "The image is too large (at most 5 MB).",
+      "bad_type": "Only JPEG, PNG or WebP.",
+      "preset": {
+        "sand": "Sand",
+        "mist": "Mist",
+        "sage": "Sage",
+        "dusk": "Dusk",
+        "ocean": "Ocean",
+        "ember": "Ember",
+        "forest": "Forest",
+        "night": "Night"
+      },
+      "unknown_icon": "Unknown icon. Use a name like “home” or “sofa” (suggestions appear as you type).",
+      "title_required": "Please enter a name."
+    },
     "edit": "Edit",
     "done": "Done",
     "toolbar": "Edit dashboard",

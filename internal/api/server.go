@@ -376,6 +376,7 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/dashboards", s.listDashboards)
 		r.With(requireAdmin).Get("/dashboards/templates", s.listDashboardTemplates)
 		r.Get("/dashboards/{slug}", s.getDashboard)
+		r.Get("/dashboards/{id}/background-image", s.getBackgroundImage)
 		// Apps: sessions and tokens may list what they may open; only
 		// sessions launch (the ticket is bound to the session).
 		r.Get("/apps", s.listApps)
@@ -446,6 +447,8 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Put("/dashboards/{id}/access", s.adminPutDashboardAccess)
 	r.Put("/dashboards/{id}/layouts/{form_factor}", s.adminPutDashboardLayout)
 	r.Put("/dashboards/{id}/tabs", s.adminPutDashboardTabs)
+	r.Put("/dashboards/{id}/background-image", s.adminPutBackgroundImage)
+	r.Delete("/dashboards/{id}/background-image", s.adminDeleteBackgroundImage)
 	r.Delete("/dashboards/{id}/layouts/{form_factor}", s.adminDeleteDashboardLayout)
 	r.Post("/dashboards/{id}/convert", s.adminConvertDashboard)
 	r.Get("/apps", s.adminListApps)

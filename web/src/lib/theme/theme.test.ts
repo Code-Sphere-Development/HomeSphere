@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
+import { BACKGROUND_PRESETS } from '$lib/dashboards';
 import { applyTheme, isTheme, resolveTheme } from './theme';
 
 describe('resolveTheme', () => {
@@ -104,6 +105,20 @@ describe.each([
   // A graphic (the white symbol on its tile) needs 3:1 (WCAG 1.4.11).
   test.each(TILES)('white symbol on --color-tile-%s meets 3:1', (tone) => {
     expect(contrast(theme['--color-tile-icon'], theme[`--color-tile-${tone}`])).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe.each([
+  ['light', light],
+  ['dark', dark]
+])('%s theme: dashboard backgrounds', (_, theme) => {
+  // Section labels and the title stand on the background itself: muted text stays readable on every stop.
+  test.each([...BACKGROUND_PRESETS])('--dash-bg-%s is a gradient that keeps muted text at AA', (id) => {
+    const value = theme[`--dash-bg-${id}`];
+    expect(value, id).toMatch(/gradient\(/);
+    const stops = value.match(/#[0-9a-f]{6}/gi) ?? [];
+    expect(stops.length).toBeGreaterThanOrEqual(2);
+    for (const c of stops) expect(contrast(theme['--color-text-muted'], c), c).toBeGreaterThanOrEqual(4.5);
   });
 });
 

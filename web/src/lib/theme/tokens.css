@@ -83,6 +83,16 @@
   --font-size-xl: 1.5rem;
   --control-height: 2.5rem;
 
+  /* Dashboard backgrounds (preset ids of internal/dashboards): soft gradients behind the content. */
+  --dash-bg-sand: linear-gradient(160deg, #f4e8d2 0%, #ead7b8 100%);
+  --dash-bg-mist: linear-gradient(160deg, #eef1f4 0%, #d6dee6 100%);
+  --dash-bg-sage: linear-gradient(160deg, #e9efe2 0%, #cddcc6 100%);
+  --dash-bg-dusk: linear-gradient(160deg, #f3e2e4 0%, #d9d1ea 100%);
+  --dash-bg-ocean: linear-gradient(160deg, #dff0f3 0%, #bfd9ea 100%);
+  --dash-bg-ember: linear-gradient(160deg, #fbe6d6 0%, #f2c9b8 100%);
+  --dash-bg-forest: linear-gradient(160deg, #dcebdf 0%, #b9d4c0 100%);
+  --dash-bg-night: linear-gradient(160deg, #e3e5f0 0%, #c8cce2 100%);
+
   --tile-row: 4.5rem;
   --tile-gap: var(--space-2);
 
@@ -129,6 +139,15 @@
 
   --shadow-1: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.35), 0 4px 14px rgb(0 0 0 / 0.18);
   --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.4);
+  /* Dashboard backgrounds: the same presets, deep. */
+  --dash-bg-sand: linear-gradient(160deg, #2c251b 0%, #1a1712 100%);
+  --dash-bg-mist: linear-gradient(160deg, #262c33 0%, #16191d 100%);
+  --dash-bg-sage: linear-gradient(160deg, #222b22 0%, #151a15 100%);
+  --dash-bg-dusk: linear-gradient(160deg, #2e2130 0%, #191624 100%);
+  --dash-bg-ocean: linear-gradient(160deg, #13303a 0%, #0e1a24 100%);
+  --dash-bg-ember: linear-gradient(160deg, #36211a 0%, #1e1411 100%);
+  --dash-bg-forest: linear-gradient(160deg, #143020 0%, #0d1a12 100%);
+  --dash-bg-night: linear-gradient(160deg, #1b2038 0%, #0c0f1d 100%);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -170,5 +189,14 @@
 
     --shadow-1: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.35), 0 4px 14px rgb(0 0 0 / 0.18);
     --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.4);
+    /* Dashboard backgrounds: the same presets, deep. */
+    --dash-bg-sand: linear-gradient(160deg, #2c251b 0%, #1a1712 100%);
+    --dash-bg-mist: linear-gradient(160deg, #262c33 0%, #16191d 100%);
+    --dash-bg-sage: linear-gradient(160deg, #222b22 0%, #151a15 100%);
+    --dash-bg-dusk: linear-gradient(160deg, #2e2130 0%, #191624 100%);
+    --dash-bg-ocean: linear-gradient(160deg, #13303a 0%, #0e1a24 100%);
+    --dash-bg-ember: linear-gradient(160deg, #36211a 0%, #1e1411 100%);
+    --dash-bg-forest: linear-gradient(160deg, #143020 0%, #0d1a12 100%);
+    --dash-bg-night: linear-gradient(160deg, #1b2038 0%, #0c0f1d 100%);
   }
 }

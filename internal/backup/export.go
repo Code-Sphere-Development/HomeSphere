@@ -18,6 +18,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"smarthome/internal/dashboards"
 	"smarthome/internal/settings"
 )
 
@@ -162,8 +163,17 @@ type Dashboard struct {
 	Position      int            `yaml:"position"`
 	Template      *string        `yaml:"template"`
 	Tabs          []Tab          `yaml:"tabs"`
+	Background    Background     `yaml:"background"`
 	Layouts       map[string]any `yaml:"layouts"`
 	Access        []Access       `yaml:"access"`
+}
+
+// Background is the background setting of a dashboard (kind none, preset or
+// image). The image file itself is not part of the backup.
+type Background struct {
+	Kind   string `yaml:"kind"`
+	Preset string `yaml:"preset,omitempty"`
+	Dim    int    `yaml:"dim,omitempty"`
 }
 
 // Tab is a tab of a dashboard (none: one implicit tab "main").
@@ -623,6 +633,11 @@ func loadGrants(ctx context.Context, q querier, c *config) error {
 	}, `SELECT id, user_id, role_id, target_kind, target_id, level, valid_from, valid_until FROM grants ORDER BY id`)
 }
 
+func exportBackground(raw string) Background {
+	b := dashboards.ParseBackground(raw)
+	return Background{Kind: b.Kind, Preset: b.Preset, Dim: b.Dim}
+}
+
 func loadDashboards(ctx context.Context, q querier, c *config) error {
 	c.Dashboards = []Dashboard{}
 	index := map[string]int{}
@@ -630,10 +645,12 @@ func loadDashboards(ctx context.Context, q querier, c *config) error {
 		var (
 			d             Dashboard
 			nav, template sql.NullString
+			bg            string
 		)
-		if err := r.Scan(&d.ID, &d.Slug, &d.Title, &d.Icon, &nav, &d.ShowInSidebar, &d.Position, &template); err != nil {
+		if err := r.Scan(&d.ID, &d.Slug, &d.Title, &d.Icon, &nav, &d.ShowInSidebar, &d.Position, &template, &bg); err != nil {
 			return err
 		}
+		d.Background = exportBackground(bg)
 		if nav.Valid {
 			d.NavIcon = &nav.String
 		}
@@ -644,7 +661,7 @@ func loadDashboards(ctx context.Context, q querier, c *config) error {
 		index[d.ID] = len(c.Dashboards)
 		c.Dashboards = append(c.Dashboards, d)
 		return nil
-	}, `SELECT id, slug, title, icon, nav_icon, show_in_sidebar, position, template FROM dashboards ORDER BY id`)
+	}, `SELECT id, slug, title, icon, nav_icon, show_in_sidebar, position, template, background FROM dashboards ORDER BY id`)
 	if err != nil {
 		return err
 	}

@@ -61,6 +61,12 @@ func (l Layout) ServeLock() string { return filepath.Join(l.Core(), "serve.lock"
 // with it at its next start (internal/backup).
 func (l Layout) RestorePending() string { return filepath.Join(l.Core(), "restore-pending.db") }
 
+// DashboardBackgrounds holds the background images of dashboards, one file
+// per dashboard ID (internal/dashboards).
+func (l Layout) DashboardBackgrounds() string {
+	return filepath.Join(l.Core(), "dashboards", "backgrounds")
+}
+
 // MarketStagingDir holds market plugins the core unpacked for the
 // launcher's install operation, one directory per plugin ID.
 func (l Layout) MarketStagingDir() string { return filepath.Join(l.Core(), "market", "staging") }

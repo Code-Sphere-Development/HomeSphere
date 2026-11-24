@@ -210,6 +210,7 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 		t.Fatal(err)
 	}
 	dash := dashboards.New(db)
+	dash.SetBackgroundDir(layout.DashboardBackgrounds())
 	apps.RegisterSettings(st)
 	dash.SetCatalog(dashboards.Catalogs{dashboards.BuiltinCatalog(), hostWidgetCatalog{host}, ws})
 	e := &env{t: t, db: db, mqtt: mq, widgets: ws, hardware: hw, ids: ids, settings: st, audit: al, rateClock: rl,

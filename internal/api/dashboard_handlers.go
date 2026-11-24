@@ -1,10 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -18,20 +21,45 @@ import (
 // navigation and start dashboard (sessions only, never tokens).
 
 type dashboardView struct {
-	ID            string    `json:"id"`
-	Slug          string    `json:"slug"`
-	Title         string    `json:"title"`
-	Icon          string    `json:"icon"`
-	NavIcon       *string   `json:"nav_icon"`
-	ShowInSidebar bool      `json:"show_in_sidebar"`
-	Position      int       `json:"position"`
-	Template      *string   `json:"template"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID            string         `json:"id"`
+	Slug          string         `json:"slug"`
+	Title         string         `json:"title"`
+	Icon          string         `json:"icon"`
+	NavIcon       *string        `json:"nav_icon"`
+	ShowInSidebar bool           `json:"show_in_sidebar"`
+	Position      int            `json:"position"`
+	Template      *string        `json:"template"`
+	CreatedAt     time.Time      `json:"created_at"`
+	Background    backgroundView `json:"background"`
+}
+
+// backgroundView is the background of a dashboard. HasImage and URL are set
+// when an image is stored, also behind a preset or none (the dialog can
+// switch back to it); they come only with the single-dashboard answers
+// (viewDashboardWithImage), lists leave them out.
+type backgroundView struct {
+	Kind     string `json:"kind"`
+	Preset   string `json:"preset,omitempty"`
+	Dim      *int   `json:"dim,omitempty"`
+	HasImage bool   `json:"has_image,omitempty"`
+	URL      string `json:"url,omitempty"`
+}
+
+func viewBackground(b dashboards.Background) backgroundView {
+	v := backgroundView{Kind: b.Kind}
+	switch b.Kind {
+	case dashboards.BackgroundPreset:
+		v.Preset = b.Preset
+	case dashboards.BackgroundImage:
+		dim := b.Dim
+		v.Dim = &dim
+	}
+	return v
 }
 
 func viewDashboard(d dashboards.Dashboard) dashboardView {
 	v := dashboardView{ID: d.ID, Slug: d.Slug, Title: d.Title, Icon: d.Icon, ShowInSidebar: d.ShowInSidebar,
-		Position: d.Position, CreatedAt: d.CreatedAt}
+		Position: d.Position, CreatedAt: d.CreatedAt, Background: viewBackground(d.Background)}
 	if d.NavIcon != "" {
 		v.NavIcon = &d.NavIcon
 	}
@@ -74,6 +102,10 @@ func (s *server) dashboardError(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusBadRequest, "invalid_template", err.Error())
 	case errors.Is(err, dashboards.ErrNotConvertible):
 		writeError(w, http.StatusBadRequest, "not_convertible", "the Aufgaben dashboard adapts to each viewer's rights and cannot be converted or exported")
+	case errors.Is(err, dashboards.ErrImageTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, CodeTooLarge, "background image larger than 5 MB")
+	case errors.Is(err, dashboards.ErrImageType):
+		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "background image must be JPEG, PNG or WebP")
 	case errors.Is(err, dashboards.ErrInvalid):
 		invalidInput(w, "invalid dashboard data")
 	case errors.Is(err, dashboards.ErrLayoutConflict):
@@ -225,13 +257,14 @@ func (s *server) getDashboard(w http.ResponseWriter, r *http.Request) {
 		f := string(view.InheritedFrom)
 		from = &f
 	}
+	dv := s.viewDashboardWithImage(ctx, d)
 	writeJSON(w, http.StatusOK, struct {
 		Dashboard     dashboardView       `json:"dashboard"`
 		Tabs          []dashboards.Tab    `json:"tabs"`
 		Layout        dashboards.LayoutV2 `json:"layout"`
 		Revision      int                 `json:"revision"`
 		InheritedFrom *string             `json:"inherited_from"`
-	}{viewDashboard(d), tabs, view.Layout, view.Revision, from})
+	}{dv, tabs, view.Layout, view.Revision, from})
 }
 
 // ownClient checks a client_id of a request: "" is allowed (the user's own
@@ -427,9 +460,21 @@ func (s *server) adminPatchDashboard(w http.ResponseWriter, r *http.Request) {
 		ShowInSidebar *bool   `json:"show_in_sidebar"`
 		Position      *int    `json:"position"`
 		Slug          *string `json:"slug"`
+		Background    *struct {
+			Kind   string `json:"kind"`
+			Preset string `json:"preset"`
+			Dim    *int   `json:"dim"`
+		} `json:"background"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
+	}
+	var bg *dashboards.Background
+	if req.Background != nil {
+		bg = &dashboards.Background{Kind: req.Background.Kind, Preset: req.Background.Preset, Dim: dashboards.DefaultDim}
+		if req.Background.Dim != nil {
+			bg.Dim = *req.Background.Dim
+		}
 	}
 	id := chi.URLParam(r, "id")
 	before, err := s.deps.Dashboards.Get(r.Context(), id)
@@ -438,14 +483,14 @@ func (s *server) adminPatchDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := s.deps.Dashboards.Update(r.Context(), id, dashboards.Patch{Title: req.Title, Icon: req.Icon, NavIcon: req.NavIcon,
-		ShowInSidebar: req.ShowInSidebar, Position: req.Position, Slug: req.Slug})
+		ShowInSidebar: req.ShowInSidebar, Position: req.Position, Slug: req.Slug, Background: bg})
 	if err != nil {
 		s.dashboardError(w, r, err)
 		return
 	}
 	s.recordAdmin(r, "dashboard.update", "dashboard", d.ID, d.Title,
 		map[string]any{"before": viewDashboard(before), "after": viewDashboard(d)})
-	writeJSON(w, http.StatusOK, viewDashboard(d))
+	writeJSON(w, http.StatusOK, s.viewDashboardWithImage(r.Context(), d))
 }
 
 func (s *server) adminDeleteDashboard(w http.ResponseWriter, r *http.Request) {
@@ -611,4 +656,99 @@ func (s *server) adminConvertDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAdmin(r, "dashboard.convert", "dashboard", d.ID, d.Title, map[string]any{"template": before.Template})
 	writeJSON(w, http.StatusOK, viewDashboard(d))
+}
+
+// maxBackgroundBody is the image limit plus a margin; a larger body is
+// refused while reading (413).
+const maxBackgroundBody = dashboards.MaxBackgroundBytes + 4096
+
+// adminPutBackgroundImage stores the raw request body as the background
+// image of a dashboard (type checked by content, not by name).
+func (s *server) adminPutBackgroundImage(w http.ResponseWriter, r *http.Request) {
+	d, err := s.deps.Dashboards.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBackgroundBody))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			s.dashboardError(w, r, dashboards.ErrImageTooLarge)
+		} else {
+			invalidInput(w, "invalid request body")
+		}
+		return
+	}
+	d, err = s.deps.Dashboards.SetBackgroundImage(r.Context(), d.ID, data)
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "dashboard.background.put", "dashboard", d.ID, d.Title,
+		map[string]any{"bytes": len(data), "type": dashboards.ImageType(data)})
+	writeJSON(w, http.StatusOK, s.viewDashboardWithImage(r.Context(), d))
+}
+
+func (s *server) adminDeleteBackgroundImage(w http.ResponseWriter, r *http.Request) {
+	d, err := s.deps.Dashboards.DeleteBackgroundImage(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "dashboard.background.delete", "dashboard", d.ID, d.Title, map[string]any{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// getBackgroundImage serves the image to whoever may open the dashboard
+// (like getDashboard, a dashboard they may not open does not exist).
+func (s *server) getBackgroundImage(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	d, err := s.deps.Dashboards.Get(ctx, chi.URLParam(r, "id"))
+	if err != nil && !errors.Is(err, dashboards.ErrNotFound) {
+		internalError(w, r, err)
+		return
+	}
+	if err != nil || !s.deps.Dashboards.CanOpen(ctx, dashboards.KindDashboard, d.ID, ActorFrom(ctx).Subject) {
+		notFound(w, r)
+		return
+	}
+	// A matching ETag answers without reading the file (hash is cached).
+	if h := s.deps.Dashboards.BackgroundImageHash(ctx, d.ID); h != "" && r.Header.Get("If-None-Match") == `"`+h+`"` {
+		w.Header().Set("ETag", `"`+h+`"`)
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	img, err := s.deps.Dashboards.BackgroundImage(ctx, d.ID)
+	if errors.Is(err, dashboards.ErrNotFound) {
+		notFound(w, r)
+		return
+	}
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	etag := `"` + img.Hash + `"`
+	h := w.Header()
+	h.Set("Content-Type", img.ContentType)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "private, max-age=300")
+	h.Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Content-Length", strconv.Itoa(len(img.Data)))
+	_, _ = w.Write(img.Data)
+}
+
+// viewDashboardWithImage is viewDashboard with the image URL set.
+func (s *server) viewDashboardWithImage(ctx context.Context, d dashboards.Dashboard) dashboardView {
+	v := viewDashboard(d)
+	if h := s.deps.Dashboards.BackgroundImageHash(ctx, d.ID); h != "" {
+		v.Background.HasImage = true
+		v.Background.URL = "/api/v1/dashboards/" + d.ID + "/background-image?v=" + h
+	}
+	return v
 }
