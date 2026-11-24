@@ -20,7 +20,8 @@
 # cmd/fake-market (a marketplace source on 127.0.0.1:18300 serving
 # /tmp/market for market.spec.ts, which builds and signs the source there
 # with the smarthome binary built here and packs cmd/fake-market-plugin as
-# the plugin for MARKET_PLATFORM).
+# the plugin for MARKET_PLATFORM), and cmd/fake-caldav (a CalDAV/ICS server on
+# 127.0.0.1:18400 for calendar.spec.ts).
 # Playwright runs in its official image inside the container's network
 # namespace, so the tests reach the core at 127.0.0.1:8080 (setup is only
 # allowed via an IP address or localhost).
@@ -93,7 +94,7 @@ docker build -q -f "$E2E_DIR/Dockerfile.simulator" --build-arg IMAGE="$IMAGE" -t
 
 (cd "$REPO_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$WORK/bin/fake-z2m" ./cmd/fake-z2m)
 (cd "$REPO_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$WORK/bin/fake-app" ./cmd/fake-app)
-for cmd in fake-market fake-market-plugin smarthome; do
+for cmd in fake-market fake-market-plugin fake-caldav smarthome; do
     (cd "$REPO_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$WORK/bin/$cmd" "./cmd/$cmd")
 done
 
@@ -135,6 +136,6 @@ docker run --rm --network "container:$NAME" \
     -e MARKET_URL=http://127.0.0.1:18300 -e MARKET_PLATFORM="linux/$GOARCH" \
     -e PW_ARGS="${PW_ARGS:-}" -e CI=1 -e BASE_URL=http://127.0.0.1:8080 -e HOST_IDS="$(id -u):$(id -g)" \
     "$PLAYWRIGHT_IMAGE" \
-    sh -c '/fake/fake-app & mkdir -p /tmp/market && /fake/fake-market -dir /tmp/market -listen 127.0.0.1:18300 & npm ci --no-audit --no-fund --loglevel=error && npx playwright test $PW_ARGS; status=$?
+    sh -c '/fake/fake-app & /fake/fake-caldav 127.0.0.1:18400 & mkdir -p /tmp/market && /fake/fake-market -dir /tmp/market -listen 127.0.0.1:18300 & npm ci --no-audit --no-fund --loglevel=error && npx playwright test $PW_ARGS; status=$?
         chown -R "$HOST_IDS" test-results 2>/dev/null || true # results belong to the caller, not root
         exit $status'

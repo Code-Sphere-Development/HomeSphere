@@ -1071,6 +1071,17 @@ nichts verändert, und HA-Automationen laufen dort weiter.
 - Ein HA-„Helfer“ ohne Aktionen (ein Schalter, den andere Automationen setzen) lässt sich besser als Modus anlegen
   (Verwaltung → Helfer).
 
+## Kalender
+
+Quellen und Rechte: Verwaltung → Kalender (CalDAV, iCloud, ICS-Abo). Termine zeigt und bearbeitet das Dashboard „Kalender“.
+
+- **iCloud** braucht ein app-spezifisches Passwort (unter appleid.apple.com erzeugen), nicht das Apple-Passwort.
+- **ICS-Abos** werden nur gelesen; Termine daraus lassen sich nicht ändern.
+- **Passwörter** der Quellen werden verschlüsselt abgelegt und stehen nicht im YAML-Export. Nach einem Import das Passwort
+  der Quelle neu eintragen (Verwaltung → Kalender → Quelle → „Neues Passwort“).
+- **Netz:** Kalenderanfragen ignorieren `HTTP_PROXY` & Co. und gehen nie an Link-Local- oder Metadaten-Adressen
+  (z. B. 169.254.169.254). Adressen im privaten LAN sind erlaubt.
+
 ## Bekannte Grenzen
 
 - Seiten mitgelieferter und von Hand abgelegter Plugins laufen im Origin des Kerns (mit dessen Sitzung); nur
