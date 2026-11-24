@@ -375,7 +375,8 @@
     "not_found": "Dieses Dashboard gibt es nicht oder du darfst es nicht öffnen.",
     "collapse": "Abschnitt „{title}“ einklappen",
     "expand": "Abschnitt „{title}“ ausklappen",
-    "widget_error": "Dieses Widget konnte nicht angezeigt werden."
+    "widget_error": "Dieses Widget konnte nicht angezeigt werden.",
+    "tabs": "Ansichten"
   },
   "devices": {
     "search": "Suche",
@@ -1585,6 +1586,30 @@
     },
     "health": {
       "unavailable": "Der Gesundheitsstatus konnte nicht geladen werden."
+    },
+    "info": {
+      "count": {
+        "light": "Lichter an",
+        "switch": "Schalter an",
+        "door": "Türen offen",
+        "window": "Fenster offen",
+        "motion": "Bewegung erkannt",
+        "water": "Wasser erkannt",
+        "lock": "Schlösser entriegelt",
+        "media_player": "Medien aktiv"
+      },
+      "average": {
+        "temperature": "Ø Temperatur",
+        "humidity": "Ø Luftfeuchte",
+        "air_quality": "Ø Luftqualität"
+      },
+      "tasks": {
+        "due_today": "heute fällig",
+        "overdue": "überfällig"
+      },
+      "health": {
+        "problems": "Probleme"
+      }
     }
   },
   "editor": {

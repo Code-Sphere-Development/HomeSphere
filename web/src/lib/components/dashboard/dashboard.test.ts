@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import type { Layout, Widget } from '$lib/dashboards';
+import type { LayoutTab, Widget } from '$lib/dashboards';
 import type { Capability, Device } from '$lib/devices';
 import { locale } from '$lib/i18n';
 import DetailsOverlay from './DetailsOverlay.svelte';
@@ -31,8 +31,8 @@ function dev(c: Capability, name = `Gerät ${c.id}`): Device {
   return { id: c.device_id, name, area: null, manufacturer: '', model: '', category: '', is_group: false, capabilities: [c] };
 }
 
-function layoutOf(widgets: Widget[], over: Partial<Layout['sections'][number]> = {}): Layout {
-  return { version: 2, fit: false, sections: [{ id: 's1', title: 'Wohnzimmer', area_id: 'a1', collapsible: true, widgets, ...over }] };
+function layoutOf(widgets: Widget[], over: Partial<LayoutTab['sections'][number]> = {}): LayoutTab {
+  return { id: 'main', subheader: [], sections: [{ id: 's1', title: 'Wohnzimmer', area_id: 'a1', collapsible: true, widgets, ...over }] };
 }
 
 const area = (el: Element | null) => (el as HTMLElement | null)?.style.gridArea.replace(/\s+/g, ' ');
@@ -54,7 +54,7 @@ test('Grid places tiles at x/y/w/h via CSS grid-area', () => {
   const a = cap('a');
   const b = cap('b');
   const { container } = render(Grid, {
-    layout: layoutOf([
+    tab: layoutOf([
       { id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' },
       { id: 'w2', type: 'tile', x: 2, y: 0, w: 2, h: 2, capability_id: 'b' }
     ]),
@@ -70,7 +70,7 @@ test('Grid places tiles at x/y/w/h via CSS grid-area', () => {
 test('Grid: tiles the viewer may not see leave no hole (view mode compacts)', () => {
   const b = cap('b');
   const { container } = render(Grid, {
-    layout: layoutOf([
+    tab: layoutOf([
       { id: 'w1', type: 'tile', x: 0, y: 0, w: 4, h: 1, capability_id: 'hidden' },
       { id: 'w2', type: 'tile', x: 0, y: 1, w: 2, h: 1, capability_id: 'b' }
     ]),
@@ -85,7 +85,7 @@ test('Grid: tiles the viewer may not see leave no hole (view mode compacts)', ()
 test('Grid: an inherited desktop layout is reflowed onto the phone grid', () => {
   const caps = ['a', 'b', 'c'].map((id) => cap(id));
   const { container } = render(Grid, {
-    layout: layoutOf([
+    tab: layoutOf([
       { id: 'w1', type: 'tile', x: 0, y: 0, w: 6, h: 1, capability_id: 'a' },
       { id: 'w2', type: 'tile', x: 6, y: 0, w: 6, h: 1, capability_id: 'b' },
       { id: 'w3', type: 'tile', x: 0, y: 1, w: 12, h: 1, capability_id: 'c' }
@@ -103,7 +103,7 @@ test('Grid: an inherited desktop layout is reflowed onto the phone grid', () => 
 test('Grid folds a section and remembers it on this device', async () => {
   const a = cap('a');
   const props = {
-    layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]),
+    tab: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]),
     formFactor: 'phone' as const,
     devices: [dev(a)],
     dashboardId: 'dash'
@@ -125,7 +125,7 @@ test('Grid folds a section and remembers it on this device', async () => {
 test('Lock widget asks for confirmation before anything is sent', async () => {
   const l = cap('l', { type: 'lock', display_type: 'lock', reported: { locked: true }, commands: ['lock', 'unlock'] });
   render(Grid, {
-    layout: layoutOf([{ id: 'w1', type: 'lock', x: 0, y: 0, w: 2, h: 1, capability_id: 'l' }]),
+    tab: layoutOf([{ id: 'w1', type: 'lock', x: 0, y: 0, w: 2, h: 1, capability_id: 'l' }]),
     formFactor: 'phone',
     devices: [dev(l, 'Haustür')],
     dashboardId: 'dash'
@@ -150,7 +150,7 @@ test('Lock widget asks for confirmation before anything is sent', async () => {
 test('"…" opens the details overlay above the dashboard', async () => {
   const a = cap('a');
   render(Grid, {
-    layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]),
+    tab: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]),
     formFactor: 'phone',
     devices: [dev(a, 'Stehlampe')],
     dashboardId: 'dash'
@@ -210,7 +210,7 @@ test('reloaded devices (new objects, same capabilities) neither reopen the camer
     dev(cap('temp', { type: 'sensor', display_type: 'temperature', level: 'view', commands: [], reported: { value: 21 } }))
   ];
   const props = {
-    layout: layoutOf([
+    tab: layoutOf([
       { id: 'c', type: 'camera', x: 0, y: 0, w: 4, h: 2, capability_id: 'cam' },
       { id: 'g', type: 'graph', x: 0, y: 2, w: 4, h: 2, capability_id: 'temp' }
     ]),
@@ -236,9 +236,9 @@ test('reloaded devices (new objects, same capabilities) neither reopen the camer
 
 test('Grid: sections stand side by side by their width on the desktop, one per row on the phone', () => {
   const caps = ['a', 'b', 'c'].map((id) => cap(id));
-  const layout: Layout = {
-    version: 2,
-    fit: false,
+  const tab: LayoutTab = {
+    id: 'main',
+    subheader: [],
     sections: [
       { id: 's1', title: 'Links', area_id: '', collapsible: false, w: 6, widgets: [{ id: 'w1', type: 'tile', x: 0, y: 0, w: 6, h: 1, capability_id: 'a' }] },
       { id: 's2', title: 'Rechts', area_id: '', collapsible: false, w: 6, widgets: [{ id: 'w2', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'b' }] },
@@ -247,12 +247,12 @@ test('Grid: sections stand side by side by their width on the desktop, one per r
   };
   const spans = (c: HTMLElement) =>
     [...c.querySelectorAll<HTMLElement>('section.section')].map((s) => [s.style.gridColumn.replace(/\s+/g, ' '), (s.querySelector('.grid') as HTMLElement).style.getPropertyValue('--cols')]);
-  const desk = render(Grid, { layout, formFactor: 'desktop', devices: caps.map((c) => dev(c)), dashboardId: 'dash' });
+  const desk = render(Grid, { tab, formFactor: 'desktop', devices: caps.map((c) => dev(c)), dashboardId: 'dash' });
   expect((desk.container.querySelector('.sections') as HTMLElement).style.getPropertyValue('--dash-cols')).toBe('12');
   expect(spans(desk.container)).toEqual([['span 6', '6'], ['span 6', '6'], ['span 12', '12']]);
   desk.unmount();
   // The same layout inherited by the phone: every section full width, widgets narrowed to its grid.
-  const phone = render(Grid, { layout, formFactor: 'phone', inheritedFrom: 'desktop', devices: caps.map((c) => dev(c)), dashboardId: 'dash' });
+  const phone = render(Grid, { tab, formFactor: 'phone', inheritedFrom: 'desktop', devices: caps.map((c) => dev(c)), dashboardId: 'dash' });
   expect(spans(phone.container)).toEqual([['span 4', '4'], ['span 4', '4'], ['span 4', '4']]);
   expect(area(phone.container.querySelector('[data-widget="w1"]'))).toBe('1 / 1 / span 1 / span 4');
 });

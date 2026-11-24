@@ -1,0 +1,20 @@
+<script lang="ts">
+  import { iconPath } from '$lib/icons';
+  import type { WidgetProps } from '../contract';
+  import ChipBody from './ChipBody.svelte';
+  import { describe, tileName } from './describe';
+
+  /** `info_value`: the state of one capability with its name ("Alarmanlage · Scharf"); a click opens its details. */
+  let { bound, host }: WidgetProps = $props();
+
+  const b = $derived(bound[0]);
+  const s = $derived(b ? host.state(b.cap.id) : undefined);
+  const text = $derived.by(() => {
+    if (!b || !s) return '–';
+    return s.availability === 'unavailable' ? host.t('tile.unavailable') : describe(b.cap, s, host.t, b.device.is_group).text;
+  });
+</script>
+
+{#if b}
+  <ChipBody icon={iconPath(null, b.cap.display_type)} pairs={[{ value: text, label: tileName(b) }]} onclick={() => host.openDetails(b.cap.id)} />
+{/if}

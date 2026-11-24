@@ -12,6 +12,11 @@ import Graph from './Graph.svelte';
 import Group from './Group.svelte';
 import HealthList from './HealthList.svelte';
 import HealthSummary from './HealthSummary.svelte';
+import InfoAverage from './InfoAverage.svelte';
+import InfoCount from './InfoCount.svelte';
+import InfoHealth from './InfoHealth.svelte';
+import InfoTasks from './InfoTasks.svelte';
+import InfoValue from './InfoValue.svelte';
 import Light from './Light.svelte';
 import Lock from './Lock.svelte';
 import Media from './Media.svelte';
@@ -50,7 +55,13 @@ const builtins: Record<string, Meta> = {
   chore_week: { title: { de: 'Putzplan', en: 'Chore plan' }, icon: 'mdi:calendar', component: ChoreWeek },
   clock: { title: { de: 'Uhr', en: 'Clock' }, icon: 'mdi:clock-outline', component: Clock },
   text: { title: { de: 'Text', en: 'Text' }, icon: 'mdi:format-text', component: Text },
-  spacer: { title: { de: 'Abstand', en: 'Spacer' }, icon: 'mdi:arrow-expand-horizontal', component: Spacer }
+  spacer: { title: { de: 'Abstand', en: 'Spacer' }, icon: 'mdi:arrow-expand-horizontal', component: Spacer },
+  // Info chips (zone "subheader" in builtin-specs.json): only in a tab's subheader, never offered for the grid.
+  info_value: { title: { de: 'Info: Wert', en: 'Info: value' }, icon: 'mdi:numeric', component: InfoValue },
+  info_count: { title: { de: 'Info: Anzahl', en: 'Info: count' }, icon: 'mdi:numeric', component: InfoCount },
+  info_average: { title: { de: 'Info: Mittelwert', en: 'Info: average' }, icon: 'mdi:thermometer', component: InfoAverage },
+  info_tasks: { title: { de: 'Info: Aufgaben', en: 'Info: tasks' }, icon: 'mdi:format-list-checks', component: InfoTasks },
+  info_health: { title: { de: 'Info: Probleme', en: 'Info: problems' }, icon: 'mdi:heart-pulse', component: InfoHealth }
 };
 
 /** Registers every built-in that has a component (idempotent). */
