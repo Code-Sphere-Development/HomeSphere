@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { locale } from '$lib/i18n';
 import { app, type Me } from '$lib/stores/app';
 import Page from './+page.svelte';
@@ -85,7 +85,14 @@ beforeEach(() => {
   locale.set('de');
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string) => {
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/admin/dashboards/dash1/tabs') && init?.method === 'PUT') {
+        // Saved tabs: the core prunes the removed tabs from the layouts.
+        const body = JSON.parse(String(init.body)) as { tabs: { id: string }[] };
+        const keep = new Set(body.tabs.map((x) => x.id));
+        served = { tabs: twoTabs.tabs.filter((x) => keep.has(x.id)), layout: { ...twoTabs.layout, tabs: twoTabs.layout.tabs.filter((x) => keep.has(x.id)) } };
+        return json(body);
+      }
       if (url.includes('/dashboards/mein')) {
         return json({ dashboard: { ...dashboard, template }, ...served, revision: 1, inherited_from: null });
       }
@@ -203,4 +210,23 @@ test('kiosk mode hides the title but keeps the tab bar', async () => {
   expect(await screen.findByRole('navigation', { name: 'Ansichten' })).toBeTruthy();
   expect(screen.queryByRole('heading', { name: 'Mein Dashboard' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Bearbeiten' })).toBeNull();
+});
+
+test('saving with the shown tab deleted: the page at /d/<slug>/<deleted-id> shows the first tab', async () => {
+  served = twoTabs;
+  params.tab = 'og';
+  app.set({ me: me(true), navigation: null, plugins: [], apps: [] });
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Obergeschoss' }).getAttribute('aria-pressed')).toBe('true'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Tab löschen' }));
+  await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Tab löschen' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await screen.findByText('Gespeichert.');
+  await fireEvent.click(screen.getByRole('button', { name: 'Fertig' }));
+  expect(await screen.findByText('Wohnzimmer')).toBeTruthy();
+  expect(screen.queryByText('Schlafzimmer')).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  // One tab left: no tab bar.
+  expect(screen.queryByRole('navigation', { name: 'Ansichten' })).toBeNull();
 });
