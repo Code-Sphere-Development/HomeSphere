@@ -615,11 +615,12 @@ func (s *server) layoutTarget(w http.ResponseWriter, r *http.Request) (dashboard
 }
 
 // adminPutDashboardLayout stores the layout of one form factor if the
-// caller's revision is current (409 layout_conflict otherwise).
+// caller's revision is current (409 layout_conflict otherwise). It takes
+// layout version 3 and, from older clients, version 2.
 func (s *server) adminPutDashboardLayout(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Revision int                 `json:"revision"`
-		Layout   dashboards.LayoutV2 `json:"layout"`
+		Revision int             `json:"revision"`
+		Layout   json.RawMessage `json:"layout"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -628,17 +629,26 @@ func (s *server) adminPutDashboardLayout(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	rev, err := s.deps.Dashboards.SetLayout(r.Context(), d.ID, ff, req.Revision, req.Layout, dashboards.NewRegistryRefs(s.deps.Devices))
+	l, err := dashboards.DecodeLayout(req.Layout)
 	if err != nil {
 		s.dashboardError(w, r, err)
 		return
 	}
-	widgets := 0
-	for _, sec := range req.Layout.Sections {
-		widgets += len(sec.Widgets)
+	rev, err := s.deps.Dashboards.SetLayout(r.Context(), d.ID, ff, req.Revision, l, dashboards.NewRegistryRefs(s.deps.Devices))
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	sections, widgets := 0, 0
+	for _, t := range l.Tabs {
+		sections += len(t.Sections)
+		widgets += len(t.Subheader)
+		for _, sec := range t.Sections {
+			widgets += len(sec.Widgets)
+		}
 	}
 	s.recordAdmin(r, "dashboard.layout.put", "dashboard", d.ID, d.Title,
-		map[string]any{"form_factor": ff, "revision": rev, "sections": len(req.Layout.Sections), "widgets": widgets})
+		map[string]any{"form_factor": ff, "revision": rev, "sections": sections, "widgets": widgets})
 	writeJSON(w, http.StatusOK, struct {
 		Revision int `json:"revision"`
 	}{rev})

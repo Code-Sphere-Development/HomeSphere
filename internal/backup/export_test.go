@@ -948,7 +948,7 @@ func TestImportRaisesLayoutRevisions(t *testing.T) {
 		t.Fatalf("revisions %v", revs)
 	}
 	svc := dashboards.New(f.db)
-	l := dashboards.LayoutV2{Version: 2, Sections: []dashboards.SectionV2{}}
+	l := dashboards.EmptyLayout()
 	for ff, stale := range map[dashboards.FormFactor]int{dashboards.FFDesktop: 5, dashboards.FFPhone: 0} {
 		if _, err := svc.SetLayout(ctx, dashHome, ff, stale, l, nil); !errors.Is(err, dashboards.ErrLayoutConflict) {
 			t.Errorf("%s with stale revision %d: %v", ff, stale, err)

@@ -86,7 +86,7 @@ func TestCreateDashboardFromMarketTemplate(t *testing.T) {
 	}
 	id, slug := r.body["id"].(string), r.body["slug"].(string)
 	g := admin.do("GET", dashPath+"/"+slug+"?form_factor=desktop", nil)
-	sec := g.body["layout"].(map[string]any)["sections"].([]any)[0].(map[string]any)
+	sec := mainSections(g.body["layout"])[0].(map[string]any)
 	ws := sec["widgets"].([]any)
 	if g.status != 200 || sec["area_id"] != area.ID || len(ws) != 1 || ws[0].(map[string]any)["capability_id"] != caps["lamp.l"] {
 		t.Fatalf("layout: %d %s", g.status, g.raw)

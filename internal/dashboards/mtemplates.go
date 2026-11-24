@@ -30,6 +30,9 @@ const (
 	MaxTemplateBytes = 1 << 20
 	maxSlots         = 1000
 	maxLabelRunes    = 100
+	// templateLayoutVersion is the layout version of format 1: one grid
+	// of sections (layout version 2), applied as the tab main.
+	templateLayoutVersion = 2
 )
 
 // Slot kinds.
@@ -251,8 +254,8 @@ func (t MarketTemplate) layout() (tmplLayout, error) {
 	if err := json.Unmarshal(t.Layout, &l); err != nil {
 		return l, invalidTemplate("layout: %v", err)
 	}
-	if l.Version != LayoutVersion {
-		return l, invalidTemplate("layout version must be %d", LayoutVersion)
+	if l.Version != templateLayoutVersion {
+		return l, invalidTemplate("layout version must be %d", templateLayoutVersion)
 	}
 	return l, nil
 }
@@ -261,7 +264,8 @@ func (t MarketTemplate) layout() (tmplLayout, error) {
 // id → capability, device or area id) and returns the layout. A required
 // slot without an id is ErrSlotMissing, an assignment of an undeclared
 // slot ErrSlotUnknown. A widget whose optional slot stays empty is
-// dropped; a section keeps no area then. The caller validates the result
+// dropped; a section keeps no area then. The sections make up the tab
+// main. The caller validates the result
 // (Validate with the RefChecker).
 func Apply(t MarketTemplate, assign map[string]string) (LayoutV2, error) {
 	l, err := t.layout()
@@ -288,7 +292,7 @@ func Apply(t MarketTemplate, assign map[string]string) (LayoutV2, error) {
 		}
 	}
 	idOf := func(slot string) string { return strings.TrimSpace(assign[slot]) }
-	out := LayoutV2{Version: LayoutVersion, Fit: l.Fit, Sections: make([]SectionV2, 0, len(l.Sections))}
+	secs := make([]SectionV2, 0, len(l.Sections))
 	for _, sec := range l.Sections {
 		ns := SectionV2{ID: sec.ID, Title: sec.Title, Collapsible: sec.Collapsible, W: sec.W, Widgets: make([]WidgetV2, 0, len(sec.Widgets))}
 		if sec.Slot != "" {
@@ -313,9 +317,9 @@ func Apply(t MarketTemplate, assign map[string]string) (LayoutV2, error) {
 			}
 			ns.Widgets = append(ns.Widgets, w)
 		}
-		out.Sections = append(out.Sections, ns)
+		secs = append(secs, ns)
 	}
-	return out, nil
+	return singleTab(l.Fit, secs), nil
 }
 
 // Export turns a layout into a template (Format, Slots and Layout; the
@@ -325,6 +329,8 @@ func Apply(t MarketTemplate, assign map[string]string) (LayoutV2, error) {
 // capability slot gets capType(id). A reference names does not know (""),
 // or a capability without a type, is gone: its widget is dropped, a
 // section keeps no area. A widget with more than one reference is refused.
+// Format 1 has a single grid: the sections of all tabs follow each other
+// (ids are unique across tabs), subheaders are left out.
 func Export(l LayoutV2, names func(kind, id string) string, capType func(capID string) string) (MarketTemplate, error) {
 	type ref struct{ kind, id string }
 	slotOf := map[ref]string{}
@@ -348,8 +354,12 @@ func Export(l LayoutV2, names func(kind, id string) string, capType func(capID s
 		slotOf[k] = s.ID
 		return s.ID
 	}
-	out := tmplLayout{Version: LayoutVersion, Fit: l.Fit, Sections: make([]tmplSection, 0, len(l.Sections))}
-	for _, sec := range l.Sections {
+	var sections []SectionV2
+	for _, t := range l.Tabs {
+		sections = append(sections, t.Sections...)
+	}
+	out := tmplLayout{Version: templateLayoutVersion, Fit: l.Fit, Sections: make([]tmplSection, 0, len(sections))}
+	for _, sec := range sections {
 		ns := tmplSection{ID: sec.ID, Title: sec.Title, Collapsible: sec.Collapsible, W: sec.W, Widgets: make([]tmplWidget, 0, len(sec.Widgets))}
 		if sec.AreaID != "" {
 			ns.Slot = slot(SlotArea, sec.AreaID)

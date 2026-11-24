@@ -1,0 +1,153 @@
+{
+  "name": "tabs-are-independent",
+  "description": "Every tab is placed on its own; its subheader has no positions and is left as it is.",
+  "cols": 4,
+  "input": {
+    "version": 3,
+    "fit": false,
+    "tabs": [
+      {
+        "id": "main",
+        "subheader": [
+          {
+            "id": "i1",
+            "type": "info_average",
+            "config": {
+              "display_type": "temperature"
+            }
+          },
+          {
+            "id": "i2",
+            "type": "info_health"
+          }
+        ],
+        "sections": [
+          {
+            "id": "s1",
+            "title": "",
+            "area_id": "",
+            "collapsible": false,
+            "widgets": [
+              {
+                "id": "a",
+                "type": "tile",
+                "w": 2,
+                "h": 1
+              },
+              {
+                "id": "b",
+                "type": "tile",
+                "w": 2,
+                "h": 1
+              },
+              {
+                "id": "c",
+                "type": "tile",
+                "w": 2,
+                "h": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "keller",
+        "subheader": [],
+        "sections": [
+          {
+            "id": "s2",
+            "title": "",
+            "area_id": "",
+            "collapsible": false,
+            "widgets": [
+              {
+                "id": "d",
+                "type": "tile",
+                "w": 2,
+                "h": 1
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "version": 3,
+    "fit": false,
+    "tabs": [
+      {
+        "id": "main",
+        "subheader": [
+          {
+            "id": "i1",
+            "type": "info_average",
+            "config": {
+              "display_type": "temperature"
+            }
+          },
+          {
+            "id": "i2",
+            "type": "info_health"
+          }
+        ],
+        "sections": [
+          {
+            "id": "s1",
+            "title": "",
+            "area_id": "",
+            "collapsible": false,
+            "widgets": [
+              {
+                "id": "a",
+                "type": "tile",
+                "w": 2,
+                "h": 1,
+                "x": 0,
+                "y": 0
+              },
+              {
+                "id": "b",
+                "type": "tile",
+                "w": 2,
+                "h": 1,
+                "x": 2,
+                "y": 0
+              },
+              {
+                "id": "c",
+                "type": "tile",
+                "w": 2,
+                "h": 1,
+                "x": 0,
+                "y": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "keller",
+        "subheader": [],
+        "sections": [
+          {
+            "id": "s2",
+            "title": "",
+            "area_id": "",
+            "collapsible": false,
+            "widgets": [
+              {
+                "id": "d",
+                "type": "tile",
+                "w": 2,
+                "h": 1,
+                "x": 0,
+                "y": 0
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

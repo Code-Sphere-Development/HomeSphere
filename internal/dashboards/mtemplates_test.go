@@ -154,7 +154,7 @@ func TestApplyRequiredMissing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := l.Sections[0]
+	s := l.Tabs[0].Sections[0]
 	if s.AreaID != "a1" || len(s.Widgets) != 3 || s.Widgets[0].CapabilityID != "c1" || s.Widgets[1].CapabilityID != "c2" ||
 		s.Widgets[2].CapabilityID != "" {
 		t.Fatalf("applied %+v", l)
@@ -170,7 +170,7 @@ func TestApplyOptionalDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ids []string
-	for _, w := range l.Sections[0].Widgets {
+	for _, w := range l.Tabs[0].Sections[0].Widgets {
 		ids = append(ids, w.ID)
 	}
 	if !reflect.DeepEqual(ids, []string{"w1", "w3"}) {
@@ -210,7 +210,7 @@ func TestApplyChecksRefs(t *testing.T) {
 		t.Fatalf("dashboard %+v", d)
 	}
 	st, ok, err := f.svc.StoredLayout(ctx, d.ID, FFPhone) // inherited from desktop
-	if err != nil || !ok || st.From != FFDesktop || st.Layout.Sections[0].Widgets[0].CapabilityID != "c1" {
+	if err != nil || !ok || st.From != FFDesktop || st.Layout.Tabs[0].Sections[0].Widgets[0].CapabilityID != "c1" {
 		t.Fatalf("stored %+v %v %v", st, ok, err)
 	}
 	if _, err := f.svc.CreateFromTemplate(ctx, NewDashboard{Template: "nope"}, nil, refs); !errors.Is(err, ErrInvalid) {
@@ -222,7 +222,7 @@ func TestApplyChecksRefs(t *testing.T) {
 		t.Fatalf("convert market dashboard: %v", err)
 	}
 	if st, ok, err := f.svc.StoredLayout(ctx, d.ID, FFDesktop); err != nil || !ok || st.Revision != 1 ||
-		st.Layout.Sections[0].Widgets[0].CapabilityID != "c1" {
+		st.Layout.Tabs[0].Sections[0].Widgets[0].CapabilityID != "c1" {
 		t.Fatalf("layout after convert: %+v %v %v", st, ok, err)
 	}
 }
@@ -249,7 +249,7 @@ func TestConvertUnknownTemplate(t *testing.T) {
 }
 
 func TestExportRoundTrip(t *testing.T) {
-	l := LayoutV2{Version: LayoutVersion, Fit: true, Sections: []SectionV2{
+	l := singleTab(true, []SectionV2{
 		{ID: "a", Title: "Küche", AreaID: "area-k", Widgets: []WidgetV2{
 			{ID: "w1", Type: "light", W: 2, H: 1, CapabilityID: "cap-1"},
 			{ID: "w2", Type: "group", W: 2, H: 1, DeviceID: "dev-1"},
@@ -261,7 +261,7 @@ func TestExportRoundTrip(t *testing.T) {
 			{ID: "w6", Type: "value", W: 2, H: 1, CapabilityID: "cap-2"},
 			{ID: "w7", Type: "value", W: 2, H: 1, CapabilityID: "cap-gone"},
 		}},
-	}}
+	})
 	names := map[string]string{"area:area-k": "Küche", "capability:cap-1": "Deckenlicht", "device:dev-1": "Alle Lampen",
 		"capability:cap-2": "Temperatur", "capability:cap-gone": "Alt"}
 	capTypes := map[string]string{"cap-1": "light", "cap-2": "sensor"}
@@ -297,18 +297,18 @@ func TestExportRoundTrip(t *testing.T) {
 	}
 	// The widget of the vanished capability is gone, the rest is unchanged.
 	want2 := l
-	want2.Sections = append([]SectionV2(nil), l.Sections...)
-	want2.Sections[0].Widgets = append([]WidgetV2(nil), l.Sections[0].Widgets...)
-	want2.Sections[0].Widgets[2].ReadOnly = false
-	want2.Sections[1].Widgets = l.Sections[1].Widgets[:2]
+	want2.Tabs[0].Sections = append([]SectionV2(nil), l.Tabs[0].Sections...)
+	want2.Tabs[0].Sections[0].Widgets = append([]WidgetV2(nil), l.Tabs[0].Sections[0].Widgets...)
+	want2.Tabs[0].Sections[0].Widgets[2].ReadOnly = false
+	want2.Tabs[0].Sections[1].Widgets = l.Tabs[0].Sections[1].Widgets[:2]
 	if !reflect.DeepEqual(refsOf(back), refsOf(want2)) {
 		t.Fatalf("round trip\n got %v\nwant %v", refsOf(back), refsOf(want2))
 	}
-	if string(back.Sections[0].Widgets[3].Config) != `{"text":"hi"}` {
-		t.Fatalf("config lost: %s", back.Sections[0].Widgets[3].Config)
+	if string(back.Tabs[0].Sections[0].Widgets[3].Config) != `{"text":"hi"}` {
+		t.Fatalf("config lost: %s", back.Tabs[0].Sections[0].Widgets[3].Config)
 	}
 	// A widget with two references cannot become one slot.
-	l.Sections[0].Widgets[1].CapabilityID = "cap-1"
+	l.Tabs[0].Sections[0].Widgets[1].CapabilityID = "cap-1"
 	if _, err := Export(l, func(kind, id string) string { return names[kind+":"+id] }, func(id string) string { return capTypes[id] }); err == nil {
 		t.Fatal("two references exported")
 	}
@@ -317,7 +317,7 @@ func TestExportRoundTrip(t *testing.T) {
 // refsOf lists section/widget ids with their references.
 func refsOf(l LayoutV2) []string {
 	var out []string
-	for _, s := range l.Sections {
+	for _, s := range l.Tabs[0].Sections {
 		out = append(out, s.ID+":"+s.AreaID)
 		for _, w := range s.Widgets {
 			out = append(out, s.ID+"/"+w.ID+":"+w.Type+":"+w.CapabilityID+":"+w.DeviceID+":"+w.AreaID)
@@ -379,11 +379,11 @@ func TestTemplateIDFromSlug(t *testing.T) {
 // TestTemplateSectionWidth: a template keeps section widths through export,
 // parse and apply; a width beyond the dashboard is refused.
 func TestTemplateSectionWidth(t *testing.T) {
-	l := LayoutV2{Version: LayoutVersion, Sections: []SectionV2{
+	l := singleTab(false, []SectionV2{
 		{ID: "a", W: 6, Widgets: []WidgetV2{{ID: "w1", Type: "text", W: 2, H: 1}}},
 		{ID: "b", W: 6, Widgets: []WidgetV2{}},
 		{ID: "c", Widgets: []WidgetV2{}},
-	}}
+	})
 	tpl, err := Export(l, func(string, string) string { return "" }, func(string) string { return "" })
 	if err != nil {
 		t.Fatal(err)
@@ -401,8 +401,8 @@ func TestTemplateSectionWidth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back.Sections[0].W != 6 || back.Sections[1].W != 6 || back.Sections[2].W != 0 {
-		t.Fatalf("widths after round trip: %d %d %d", back.Sections[0].W, back.Sections[1].W, back.Sections[2].W)
+	if back.Tabs[0].Sections[0].W != 6 || back.Tabs[0].Sections[1].W != 6 || back.Tabs[0].Sections[2].W != 0 {
+		t.Fatalf("widths after round trip: %d %d %d", back.Tabs[0].Sections[0].W, back.Tabs[0].Sections[1].W, back.Tabs[0].Sections[2].W)
 	}
 	_, err = parseSample(t, func(m map[string]any) {
 		m["layout"].(map[string]any)["sections"].([]any)[0].(map[string]any)["w"] = 13

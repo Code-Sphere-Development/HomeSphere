@@ -15,7 +15,7 @@ import (
 
 func widgetIDs(l LayoutV2) [][]string {
 	out := [][]string{}
-	for _, s := range l.Sections {
+	for _, s := range l.Tabs[0].Sections {
 		ids := []string{}
 		for _, w := range s.Widgets {
 			ids = append(ids, w.CapabilityID)
@@ -42,7 +42,7 @@ func TestGenerateLightingIncludesOutletDisplayedAsLight(t *testing.T) {
 	if got := widgetIDs(l); !reflect.DeepEqual(got, want) {
 		t.Fatalf("lighting: got %v want %v", got, want)
 	}
-	if l.Sections[1].Widgets[0].Type != "group" || l.Sections[0].Widgets[0].Type != "light" {
+	if l.Tabs[0].Sections[1].Widgets[0].Type != "group" || l.Tabs[0].Sections[0].Widgets[0].Type != "light" {
 		t.Errorf("widget kinds: %+v", l)
 	}
 	if got := widgetIDs(Generate("media", vis, nil, FFDesktop)); !reflect.DeepEqual(got, [][]string{{"c-media"}}) {
@@ -90,8 +90,8 @@ func TestGenerateTemplateMapping(t *testing.T) {
 		t.Errorf("energy %v", got)
 	}
 	h := Generate("health", vis, nil, FFTablet)
-	if len(h.Sections) != 1 || len(h.Sections[0].Widgets) != 2 ||
-		h.Sections[0].Widgets[0].Type != "health_summary" || h.Sections[0].Widgets[1].Type != "health_list" {
+	if len(h.Tabs[0].Sections) != 1 || len(h.Tabs[0].Sections[0].Widgets) != 2 ||
+		h.Tabs[0].Sections[0].Widgets[0].Type != "health_summary" || h.Tabs[0].Sections[0].Widgets[1].Type != "health_list" {
 		t.Errorf("health %+v", h)
 	}
 }
@@ -108,12 +108,12 @@ func TestGenerateHidesInvisibleAndMarksReadOnly(t *testing.T) {
 	if got := widgetIDs(l); !reflect.DeepEqual(got, [][]string{{"ro", "rw"}}) {
 		t.Fatalf("%v", got)
 	}
-	if !l.Sections[0].Widgets[0].ReadOnly || l.Sections[0].Widgets[1].ReadOnly {
-		t.Errorf("read only flags: %+v", l.Sections[0].Widgets)
+	if !l.Tabs[0].Sections[0].Widgets[0].ReadOnly || l.Tabs[0].Sections[0].Widgets[1].ReadOnly {
+		t.Errorf("read only flags: %+v", l.Tabs[0].Sections[0].Widgets)
 	}
 	// Nothing visible: no sections (an empty array, not null).
-	if l := Generate("lighting", nil, nil, FFDesktop); l.Sections == nil || len(l.Sections) != 0 {
-		t.Errorf("empty: %#v", l.Sections)
+	if l := Generate("lighting", nil, nil, FFDesktop); l.Tabs[0].Sections == nil || len(l.Tabs[0].Sections) != 0 {
+		t.Errorf("empty: %#v", l.Tabs[0].Sections)
 	}
 }
 
@@ -136,14 +136,14 @@ func TestGenerateSectionOrder(t *testing.T) {
 	}
 	l := Generate("lighting", vis, nil, FFDesktop)
 	var areas []string
-	for _, s := range l.Sections {
+	for _, s := range l.Tabs[0].Sections {
 		areas = append(areas, s.AreaID)
 	}
 	if !reflect.DeepEqual(areas, []string{"k", "w", "b", ""}) {
 		t.Fatalf("section order %v", areas)
 	}
-	if l.Sections[0].Title != "Küche" || l.Sections[3].Title != "" {
-		t.Errorf("titles %+v", l.Sections)
+	if l.Tabs[0].Sections[0].Title != "Küche" || l.Tabs[0].Sections[3].Title != "" {
+		t.Errorf("titles %+v", l.Tabs[0].Sections)
 	}
 	if got := widgetIDs(l)[0]; !reflect.DeepEqual(got, []string{"c-alpha", "c-zeta"}) {
 		t.Errorf("widgets by device name: %v", got)
@@ -160,14 +160,14 @@ func TestLayoutFallbackOrder(t *testing.T) {
 	ctx := context.Background()
 	d := f.dash("Eigenes")
 	mk := func(title string) LayoutV2 {
-		return LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", Title: title, Widgets: []WidgetV2{}}}}
+		return singleTab(false, []SectionV2{{ID: "s1", Title: title, Widgets: []WidgetV2{}}})
 	}
 	title := func(ff FormFactor) string {
 		l, ok, err := f.svc.StoredLayout(ctx, d.ID, ff)
 		if err != nil || !ok {
 			t.Fatalf("%s: %v %v", ff, ok, err)
 		}
-		return l.Layout.Sections[0].Title
+		return l.Layout.Tabs[0].Sections[0].Title
 	}
 	set := func(ff FormFactor, title string) {
 		t.Helper()
@@ -209,14 +209,14 @@ func TestLayoutForCustomDashboard(t *testing.T) {
 	vis := []devices.DeviceView{devView("d1", "A", nil, capView("c1", "c1", devices.CapLight, "light", policy.LevelView))}
 	// No stored layout: empty.
 	v, err := f.svc.LayoutFor(ctx, d, vis, nil, FFDesktop)
-	if err != nil || v.Layout.Version != 2 || len(v.Layout.Sections) != 0 || v.Revision != 0 || v.InheritedFrom != "" {
+	if err != nil || v.Layout.Version != 3 || len(v.Layout.Tabs[0].Sections) != 0 || v.Revision != 0 || v.InheritedFrom != "" {
 		t.Fatalf("%+v %v", v, err)
 	}
 	// Stored widgets pointing at capabilities the viewer cannot see are dropped; read-only follows the level.
-	stored := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", Widgets: []WidgetV2{
+	stored := singleTab(false, []SectionV2{{ID: "s1", Widgets: []WidgetV2{
 		{ID: "w1", Type: "tile", W: 2, H: 1, CapabilityID: "c1"},
 		{ID: "w2", Type: "tile", W: 2, H: 1, CapabilityID: "hidden"},
-		{ID: "w3", Type: "text", W: 2, H: 1}}}}}
+		{ID: "w3", Type: "text", W: 2, H: 1}}}})
 	if _, err := f.svc.SetLayout(ctx, d.ID, FFDesktop, 0, stored, noRefs{}); err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestLayoutForCustomDashboard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := v.Layout.Sections[0].Widgets
+	w := v.Layout.Tabs[0].Sections[0].Widgets
 	if len(w) != 2 || w[0].CapabilityID != "c1" || !w[0].ReadOnly || w[1].Type != "text" || w[1].X == nil || v.Revision != 1 {
 		t.Fatalf("%+v rev %d", w, v.Revision)
 	}
@@ -236,8 +236,8 @@ func TestLayoutForCustomDashboard(t *testing.T) {
 	// A template dashboard is generated, never read from storage.
 	tpl := Dashboard{ID: d.ID, Template: "lighting"}
 	v, err = f.svc.LayoutFor(ctx, tpl, vis, nil, FFDesktop)
-	if err != nil || len(v.Layout.Sections) != 1 || v.Layout.Sections[0].Widgets[0].CapabilityID != "c1" ||
-		v.Layout.Sections[0].Widgets[0].X == nil {
+	if err != nil || len(v.Layout.Tabs[0].Sections) != 1 || v.Layout.Tabs[0].Sections[0].Widgets[0].CapabilityID != "c1" ||
+		v.Layout.Tabs[0].Sections[0].Widgets[0].X == nil {
 		t.Fatalf("%+v %v", v, err)
 	}
 }
@@ -250,16 +250,16 @@ func TestLayoutForCustomDashboard(t *testing.T) {
 func TestRestrictToVisibleDeviceOnlyWidget(t *testing.T) {
 	room := &devices.Area{ID: "a1", Name: "Raum"}
 	vis := []devices.DeviceView{devView("d1", "A", room, capView("c1", "c1", devices.CapLight, "light", policy.LevelControl))}
-	stored := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s", Widgets: []WidgetV2{
+	stored := singleTab(false, []SectionV2{{ID: "s", Widgets: []WidgetV2{
 		{ID: "1", Type: "group", DeviceID: "d1"},
 		{ID: "2", Type: "group", DeviceID: "hidden"},
 		{ID: "3", Type: "tile", CapabilityID: "c1", DeviceID: "hidden"},
 		{ID: "4", Type: "tile", DeviceID: "d1"},
 		{ID: "5", Type: "area", AreaID: "a1"},
 		{ID: "6", Type: "area", AreaID: "elsewhere"},
-		{ID: "7", Type: "text"}}}}}
+		{ID: "7", Type: "text"}}}})
 	var got []string
-	for _, w := range restrictToVisible(stored, vis, BuiltinCatalog()).Sections[0].Widgets {
+	for _, w := range restrictToVisible(stored, vis, BuiltinCatalog()).Tabs[0].Sections[0].Widgets {
 		got = append(got, w.ID)
 	}
 	if !reflect.DeepEqual(got, []string{"1", "5", "7"}) {
@@ -272,12 +272,12 @@ func TestRestrictToVisibleDeviceOnlyWidget(t *testing.T) {
 func TestRestrictClearsInvisibleAreas(t *testing.T) {
 	room := &devices.Area{ID: "a1", Name: "Sichtbar"}
 	vis := []devices.DeviceView{devView("d1", "A", room, capView("c1", "c1", devices.CapLight, "light", policy.LevelControl))}
-	stored := LayoutV2{Version: 2, Sections: []SectionV2{
+	stored := singleTab(false, []SectionV2{
 		{ID: "s1", Title: "Sichtbar", AreaID: "a1", Widgets: []WidgetV2{{ID: "1", Type: "tile", CapabilityID: "c1", AreaID: "secret"}}},
 		{ID: "s2", Title: "Geheimraum", AreaID: "secret", Widgets: []WidgetV2{{ID: "2", Type: "text"}}},
 		{ID: "s3", Title: "Geheim leer", AreaID: "secret", Widgets: []WidgetV2{{ID: "3", Type: "tile", CapabilityID: "hidden"}}},
-	}}
-	got := restrictToVisible(stored, vis, BuiltinCatalog()).Sections
+	})
+	got := restrictToVisible(stored, vis, BuiltinCatalog()).Tabs[0].Sections
 	if len(got) != 2 || got[0].Title != "Sichtbar" || got[0].AreaID != "a1" || got[0].Widgets[0].AreaID != "" ||
 		got[1].ID != "s2" || got[1].Title != "" || got[1].AreaID != "" {
 		t.Fatalf("%+v", got)
@@ -285,9 +285,9 @@ func TestRestrictClearsInvisibleAreas(t *testing.T) {
 }
 
 func TestRestrictKeepsExtraAreas(t *testing.T) {
-	stored := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", Title: "Leer", AreaID: "empty", Widgets: []WidgetV2{{ID: "1", Type: "text", AreaID: "empty"}}},
-		{ID: "s2", Title: "Noch leerer", AreaID: "empty"}}}
-	got := restrictToVisible(stored, nil, BuiltinCatalog(), "empty").Sections
+	stored := singleTab(false, []SectionV2{{ID: "s1", Title: "Leer", AreaID: "empty", Widgets: []WidgetV2{{ID: "1", Type: "text", AreaID: "empty"}}},
+		{ID: "s2", Title: "Noch leerer", AreaID: "empty"}})
+	got := restrictToVisible(stored, nil, BuiltinCatalog(), "empty").Tabs[0].Sections
 	if len(got) != 2 || got[0].Title != "Leer" || got[0].AreaID != "empty" || got[0].Widgets[0].AreaID != "empty" || got[1].Title != "Noch leerer" {
 		t.Fatalf("%+v", got)
 	}
@@ -312,13 +312,13 @@ func TestGenerateValidAndFitsEveryTemplateAndFormFactor(t *testing.T) {
 	for _, tpl := range []string{"lighting", "media", "security", "climate", "health"} {
 		for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
 			l := Generate(tpl, vis, nil, ff)
-			if len(l.Sections) == 0 {
+			if len(l.Tabs[0].Sections) == 0 {
 				t.Fatalf("%s/%s: empty", tpl, ff)
 			}
 			if err := Validate(l, Columns(ff), BuiltinCatalog(), noRefs{}); err != nil {
 				t.Errorf("%s/%s: %v", tpl, ff, err)
 			}
-			for _, s := range l.Sections {
+			for _, s := range l.Tabs[0].Sections {
 				for _, w := range s.Widgets {
 					if w.X == nil || w.Y == nil || *w.X+w.W > Columns(ff) {
 						t.Errorf("%s/%s: %s outside grid: %+v", tpl, ff, w.ID, w)
@@ -332,7 +332,7 @@ func TestGenerateValidAndFitsEveryTemplateAndFormFactor(t *testing.T) {
 func TestGenerateSizesPerFormFactor(t *testing.T) {
 	vis := genAllCaps()
 	size := func(tpl string, ff FormFactor, typ string) [2]int {
-		for _, s := range Generate(tpl, vis, nil, ff).Sections {
+		for _, s := range Generate(tpl, vis, nil, ff).Tabs[0].Sections {
 			for _, w := range s.Widgets {
 				if w.Type == typ {
 					return [2]int{w.W, w.H}
@@ -381,10 +381,10 @@ func TestGenerateClimateGroupsByArea(t *testing.T) {
 	if got, want := widgetIDs(l), [][]string{{"c-hum", "c-temp", "c-liv"}, {"c-bed"}, {"c-air"}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
-	if l.Sections[0].AreaID != "w" || l.Sections[1].AreaID != "b" || l.Sections[2].AreaID != "" {
-		t.Errorf("areas %+v", l.Sections)
+	if l.Tabs[0].Sections[0].AreaID != "w" || l.Tabs[0].Sections[1].AreaID != "b" || l.Tabs[0].Sections[2].AreaID != "" {
+		t.Errorf("areas %+v", l.Tabs[0].Sections)
 	}
-	for _, s := range l.Sections {
+	for _, s := range l.Tabs[0].Sections {
 		for _, w := range s.Widgets {
 			if w.Type == "area" {
 				t.Errorf("no area widget expected: %+v", w)
@@ -409,7 +409,7 @@ func TestGenerateLightsPackDensely(t *testing.T) {
 		l := Generate("lighting", vis, nil, c.ff)
 		cols, bottom, cells := Columns(c.ff), 0, 0
 		perRow := map[int]int{}
-		for _, w := range l.Sections[0].Widgets {
+		for _, w := range l.Tabs[0].Sections[0].Widgets {
 			bottom = max(bottom, *w.Y+w.H)
 			cells += w.W * w.H
 			perRow[*w.Y] += w.W
@@ -444,7 +444,7 @@ func TestConvertStoresPerFormFactorLayouts(t *testing.T) {
 			t.Fatalf("%s: %v %v", ff, ok, err)
 		}
 		found := false
-		for _, w := range st.Layout.Sections[0].Widgets {
+		for _, w := range st.Layout.Tabs[0].Sections[0].Widgets {
 			if w.Type == "camera" {
 				found = w.W == wantW
 			}
@@ -469,20 +469,20 @@ func TestGenerateTodo(t *testing.T) {
 		if err := Validate(l, Columns(ff), BuiltinCatalog(), noRefs{}); err != nil {
 			t.Fatalf("%s: %v", ff, err)
 		}
-		if len(l.Sections) != 4 {
-			t.Fatalf("%s: %d sections", ff, len(l.Sections))
+		if len(l.Tabs[0].Sections) != 4 {
+			t.Fatalf("%s: %d sections", ff, len(l.Tabs[0].Sections))
 		}
 		// On top the cleaning plan over the lists with recurring tasks.
-		if l.Sections[0].Title != "" {
-			t.Fatalf("%s: chore section title %q", ff, l.Sections[0].Title)
+		if l.Tabs[0].Sections[0].Title != "" {
+			t.Fatalf("%s: chore section title %q", ff, l.Tabs[0].Sections[0].Title)
 		}
-		chore := l.Sections[0].Widgets[0]
+		chore := l.Tabs[0].Sections[0].Widgets[0]
 		if chore.Type != "chore_week" || chore.W != Columns(ff) || !reflect.DeepEqual(cfg(chore)["list_ids"], []any{"l-bad", "l-kue"}) {
 			t.Fatalf("%s: chore %+v %s", ff, chore, chore.Config)
 		}
 		// Then one untitled section per list, in the given order.
 		for i, want := range lists {
-			s := l.Sections[i+1]
+			s := l.Tabs[0].Sections[i+1]
 			w := s.Widgets[0]
 			if s.Title != "" || len(s.Widgets) != 1 || w.Type != "task_list" || cfg(w)["list_id"] != want.ID || s.W != w.W {
 				t.Fatalf("%s: section %d %+v", ff, i+1, s)
@@ -493,15 +493,15 @@ func TestGenerateTodo(t *testing.T) {
 		}
 	}
 	// Desktop: two lists side by side.
-	if w := Generate(TemplateTodo, nil, lists, FFDesktop).Sections[1].W; w != 6 {
+	if w := Generate(TemplateTodo, nil, lists, FFDesktop).Tabs[0].Sections[1].W; w != 6 {
 		t.Fatalf("desktop section width %d", w)
 	}
 	// Without recurring tasks there is no cleaning plan; without lists nothing.
 	l := Generate(TemplateTodo, nil, lists[1:2], FFTablet)
-	if len(l.Sections) != 1 || l.Sections[0].Widgets[0].Type != "task_list" {
+	if len(l.Tabs[0].Sections) != 1 || l.Tabs[0].Sections[0].Widgets[0].Type != "task_list" {
 		t.Fatalf("no recurring: %+v", l)
 	}
-	if l := Generate(TemplateTodo, nil, nil, FFTablet); l.Sections == nil || len(l.Sections) != 0 {
+	if l := Generate(TemplateTodo, nil, nil, FFTablet); l.Tabs[0].Sections == nil || len(l.Tabs[0].Sections) != 0 {
 		t.Fatalf("no lists: %+v", l)
 	}
 }
@@ -526,5 +526,38 @@ func TestConvertRefusesTodo(t *testing.T) {
 	if _, err := f.svc.ExportTemplate(ctx, d, nil, []TaskList{{ID: "l1"}}, func(string, string) string { return "" },
 		func(string) string { return "" }); !errors.Is(err, ErrNotConvertible) {
 		t.Fatalf("export todo: %v", err)
+	}
+}
+
+// TestRestrictSubheader: a sub widget whose capability or area the viewer
+// cannot see is dropped; ReadOnly follows the level.
+func TestRestrictSubheader(t *testing.T) {
+	room := &devices.Area{ID: "a1", Name: "Raum"}
+	vis := []devices.DeviceView{devView("d1", "A", room, capView("c1", "c1", devices.CapSensor, "temperature", policy.LevelView))}
+	stored := LayoutV2{Version: LayoutVersion, Tabs: []TabV3{{ID: "main", Sections: []SectionV2{}, Subheader: []SubWidget{
+		{ID: "1", Type: "info_value", CapabilityID: "c1"},
+		{ID: "2", Type: "info_value", CapabilityID: "hidden"},
+		{ID: "3", Type: "info_count", AreaID: "a1", Config: json.RawMessage(`{"display_type":"window"}`)},
+		{ID: "4", Type: "info_count", AreaID: "secret", Config: json.RawMessage(`{"display_type":"window"}`)},
+		{ID: "5", Type: "info_value"},
+		{ID: "6", Type: "info_health"}}}}}
+	got := restrictToVisible(stored, vis, BuiltinCatalog()).Tabs[0].Subheader
+	var ids []string
+	for _, w := range got {
+		ids = append(ids, w.ID)
+	}
+	if !reflect.DeepEqual(ids, []string{"1", "3", "6"}) || !got[0].ReadOnly {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// TestGenerateSingleTab: every template yields one tab main with an empty
+// subheader (filled by later work).
+func TestGenerateSingleTab(t *testing.T) {
+	for _, tpl := range []string{TemplateLighting, TemplateHealth, TemplateTodo, "unknown"} {
+		l := Generate(tpl, genAllCaps(), nil, FFDesktop)
+		if l.Version != 3 || len(l.Tabs) != 1 || l.Tabs[0].ID != MainTab || l.Tabs[0].Subheader == nil || len(l.Tabs[0].Subheader) != 0 || l.Tabs[0].Sections == nil {
+			t.Errorf("%s: %+v", tpl, l)
+		}
 	}
 }
