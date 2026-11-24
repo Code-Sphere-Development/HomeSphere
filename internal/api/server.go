@@ -19,6 +19,7 @@ import (
 
 	"smarthome/internal/audit"
 	"smarthome/internal/automations"
+	"smarthome/internal/calendar"
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
@@ -195,6 +196,13 @@ type Deps struct {
 	// Tasks serves the task endpoints below /tasks and /admin/tasks and
 	// decides who gets tasks_changed (404 without it).
 	Tasks *tasks.Store
+	// Calendars and CalendarService serve the calendar endpoints below
+	// /calendars and /admin/calendars and decide who gets calendars_changed
+	// (404 unless both are set). CalendarLocation is the platform time zone
+	// (nil: UTC).
+	Calendars        *calendar.Store
+	CalendarService  *calendar.Service
+	CalendarLocation func() *time.Location
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
@@ -347,6 +355,9 @@ func (s *server) apiRouter() http.Handler {
 			// Tasks are ticked and edited by people: sessions only.
 			if s.deps.Tasks != nil {
 				s.taskRoutes(r)
+			}
+			if s.calendarEnabled() {
+				s.calendarRoutes(r)
 			}
 		})
 		// Devices, plugin UI and the WebSocket: sessions and tokens, every
@@ -505,6 +516,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	}
 	if s.deps.Tasks != nil {
 		s.taskAdminRoutes(r)
+	}
+	if s.calendarEnabled() {
+		s.calendarAdminRoutes(r)
 	}
 }
 

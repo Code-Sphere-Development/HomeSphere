@@ -18,6 +18,10 @@ export interface TaskListRef {
   id: string;
   name: string;
 }
+export interface CalendarRef {
+  id: string;
+  name: string;
+}
 export interface TaskRef {
   id: string;
   title: string;
@@ -44,6 +48,8 @@ export class EditorEnv {
   /** Task lists by name; the open tasks per list, loaded on demand (loadTasks), by title. */
   taskLists = $state<TaskListRef[]>([]);
   tasks = $state<Record<string, TaskRef[]>>({});
+  /** Calendars by name (all sources). */
+  calendars = $state<CalendarRef[]>([]);
   issues = $state<Issue[]>([]);
   /** The person editing is an administrator (allow_security, platform health kinds). */
   isAdmin = $state(false);
@@ -54,20 +60,21 @@ export class EditorEnv {
 
   /** Loads what rules refer to (devices, modes, persons, users, roles); throws on a failed request. */
   /** Which reference lists could be loaded; a list that failed is not used to judge references or owners. */
-  loaded = $state({ caps: false, modes: false, persons: false, users: false, roles: false, taskLists: false });
+  loaded = $state({ caps: false, modes: false, persons: false, users: false, roles: false, taskLists: false, calendars: false });
 
   /**
    * Loads what rules refer to (devices, modes, persons, users, roles, task lists).
    * One failed request does not discard the others; the first error is thrown afterwards.
    */
   async load(): Promise<void> {
-    const [devices, modes, persons, users, roles, taskLists] = await Promise.allSettled([
+    const [devices, modes, persons, users, roles, taskLists, calendars] = await Promise.allSettled([
       loadDevices(),
       request<{ modes: ModeRef[] }>('GET', '/admin/modes'),
       request<{ persons: PersonRef[] }>('GET', '/admin/persons'),
       listUsers(),
       listRoles(),
-      request<{ lists: TaskListRef[] }>('GET', '/admin/tasks/lists')
+      request<{ lists: TaskListRef[] }>('GET', '/admin/tasks/lists'),
+      request<{ sources: { calendars: CalendarRef[] }[] }>('GET', '/admin/calendars/sources')
     ]);
     if (devices.status === 'fulfilled') this.caps = capRefs(devices.value);
     if (modes.status === 'fulfilled') this.modes = modes.value.modes;
@@ -75,15 +82,17 @@ export class EditorEnv {
     if (users.status === 'fulfilled') this.users = users.value;
     if (roles.status === 'fulfilled') this.roles = roles.value;
     if (taskLists.status === 'fulfilled') this.taskLists = byName(taskLists.value.lists.map(({ id, name }) => ({ id, name })), (l) => l.name);
+    if (calendars.status === 'fulfilled') this.calendars = byName(calendars.value.sources.flatMap((x) => x.calendars.map(({ id, name }) => ({ id, name }))), (c) => c.name);
     this.loaded = {
       caps: devices.status === 'fulfilled',
       modes: modes.status === 'fulfilled',
       persons: persons.status === 'fulfilled',
       users: users.status === 'fulfilled',
       roles: roles.status === 'fulfilled',
-      taskLists: taskLists.status === 'fulfilled'
+      taskLists: taskLists.status === 'fulfilled',
+      calendars: calendars.status === 'fulfilled'
     };
-    const failed = [devices, modes, persons, users, roles, taskLists].find((r) => r.status === 'rejected');
+    const failed = [devices, modes, persons, users, roles, taskLists, calendars].find((r) => r.status === 'rejected');
     if (failed) throw (failed as PromiseRejectedResult).reason;
   }
 
@@ -118,6 +127,7 @@ export class EditorEnv {
       user: (id) => this.users.find((u) => u.id === id)?.display_name,
       role: (id) => this.roles.find((r) => r.id === id)?.name,
       taskList: (id) => this.taskLists.find((l) => l.id === id)?.name,
+      calendar: (id) => this.calendars.find((c) => c.id === id)?.name,
       task: (id) => Object.values(this.tasks).flat().find((x) => x.id === id)?.title
     };
   }

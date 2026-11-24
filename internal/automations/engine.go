@@ -98,6 +98,24 @@ type TaskActions interface {
 	CreateTask(ctx context.Context, owner policy.Actor, t NewTask, dry bool) (string, error)
 }
 
+// Errors of CalendarConditions.CalendarActive.
+var (
+	ErrCalendarMissing = errors.New("automations: the calendar does not exist")
+	ErrCalendarNoRight = errors.New("automations: the rule's owner lacks view on the calendar")
+)
+
+// CalendarConditions decides the calendar_active condition
+// (internal/calendar).
+type CalendarConditions interface {
+	// CalendarActive reports whether an occurrence of the calendars calIDs
+	// (empty: all the owner can view) whose title contains match
+	// (case-insensitive; "" matches all) runs at now. A private event
+	// matches only an empty match unless the owner has edit on its
+	// calendar. The owner needs view on every listed calendar (else
+	// ErrCalendarNoRight); a missing one is ErrCalendarMissing.
+	CalendarActive(ctx context.Context, owner policy.Actor, calIDs []string, match string, now time.Time) (bool, error)
+}
+
 // EngineDeps wires the engine. Store, Devices, Bus, Helpers and Users are
 // required; Notifier defaults to a no-op, Clock to the wall clock and
 // Location (time windows, weekdays) to time.Local.
@@ -119,6 +137,9 @@ type EngineDeps struct {
 	// Tasks, if set, carries out task_create actions (without it they
 	// fail as unsupported).
 	Tasks TaskActions
+	// Calendar, if set, decides calendar_active conditions (without it
+	// they are undetermined as unsupported).
+	Calendar CalendarConditions
 	// WaterSensors, if set, lists the water sensor capabilities; it feeds
 	// the automation_sensor_uncovered health problem.
 	WaterSensors func(ctx context.Context) []string

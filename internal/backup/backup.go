@@ -169,6 +169,12 @@ type Config struct {
 	// with its changes: the caller reloads what caches the imported data
 	// (policy engine, settings, plugins).
 	OnImported func(ctx context.Context, changes []Change)
+	// BeforeImport, when set, is called before an import (not a dry run)
+	// begins; the func it returns (nil: none) is called after the import
+	// committed, right after OnImported, with the same changes. It lets
+	// the caller compare with the state before the import (who could see
+	// what).
+	BeforeImport func(ctx context.Context) func(ctx context.Context, changes []Change)
 	// Now is the clock (default time.Now), Location the time zone of the
 	// schedule (default time.Local).
 	Now      func() time.Time

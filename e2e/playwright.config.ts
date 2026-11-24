@@ -37,7 +37,10 @@ export default defineConfig({
     { name: 'market', testMatch: 'market.spec.ts', dependencies: ['zigbee'], use },
     // Teilprojekt 7a (Aufgaben): needs the installation only; the standard
     // dashboard "Aufgaben" comes with every new installation.
-    { name: 'tasks', testMatch: 'tasks.spec.ts', dependencies: ['acceptance'], use }
+    { name: 'tasks', testMatch: 'tasks.spec.ts', dependencies: ['acceptance'], use },
+    // Teilprojekt 7b (Kalender): needs the installation only; the CalDAV
+    // server is cmd/fake-caldav on 127.0.0.1:18400 (started by run.sh).
+    { name: 'calendar', testMatch: 'calendar.spec.ts', dependencies: ['acceptance'], use }
   ],
   fullyParallel: false,
   workers: 1,

@@ -41,7 +41,7 @@ var templates = []Template{
 	{ID: TemplateLighting, Title: "Beleuchtung", Icon: "mdi:lightbulb-group", Available: true, shows: set("light")},
 	{ID: TemplateEnergy, Title: "Energie", Icon: "mdi:lightning-bolt"},
 	{ID: TemplateTodo, Title: "Aufgaben", Icon: "mdi:checkbox-marked-outline", Available: true},
-	{ID: TemplateCalendar, Title: "Kalender", Icon: "mdi:calendar"},
+	{ID: TemplateCalendar, Title: "Kalender", Icon: "mdi:calendar", Available: true},
 	{ID: TemplateMedia, Title: "Medien", Icon: "mdi:television-play", Available: true, shows: set("media_player")},
 	{ID: TemplateSecurity, Title: "Sicherheit", Icon: "mdi:shield-home", Available: true,
 		shows: set("lock", "alarm", "camera", "door", "window", "motion", "water")},
@@ -51,9 +51,15 @@ var templates = []Template{
 }
 
 // defaultTemplates are created on the first start. Installations that
-// started before a template was added (Aufgaben) get it from the template
-// picker, not automatically.
-var defaultTemplates = []string{TemplateLighting, TemplateTodo, TemplateMedia, TemplateSecurity, TemplateClimate, TemplateHealth}
+// started before a template was added (Aufgaben, Kalender) get it from the
+// template picker, not automatically.
+var defaultTemplates = []string{TemplateLighting, TemplateTodo, TemplateCalendar, TemplateMedia, TemplateSecurity, TemplateClimate, TemplateHealth}
+
+// followsViewer tells the templates whose dashboards follow each viewer's
+// rights on something besides devices (task lists, calendars) and are open
+// to whoever sees one (SetTemplateAudience): they are neither converted
+// nor exported as templates, which would lose that rule.
+func followsViewer(id string) bool { return id == TemplateTodo || id == TemplateCalendar }
 
 // Templates returns all templates in specification order.
 func Templates() []Template { return append([]Template(nil), templates...) }

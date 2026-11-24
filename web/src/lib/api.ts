@@ -3,7 +3,9 @@ export class ApiError extends Error {
   constructor(
     public readonly code: string,
     public readonly status: number,
-    message?: string
+    message?: string,
+    /** The error class of a failing calendar server (calendar_remote), else ''. */
+    public readonly errorClass = ''
   ) {
     super(message ?? code);
     this.name = 'ApiError';
@@ -43,14 +45,16 @@ async function send<T>(method: string, path: string, body?: BodyInit, contentTyp
   if (!res.ok) {
     let code = 'unknown';
     let message: string | undefined;
+    let errorClass = '';
     try {
       const e = (await res.json())?.error;
       if (typeof e?.code === 'string') code = e.code;
       if (typeof e?.message === 'string') message = e.message;
+      if (typeof e?.class === 'string') errorClass = e.class;
     } catch {
       // not a JSON error body (e.g. from a proxy)
     }
-    throw new ApiError(code, res.status, message);
+    throw new ApiError(code, res.status, message, errorClass);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;

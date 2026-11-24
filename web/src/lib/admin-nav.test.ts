@@ -18,7 +18,7 @@ const sim: PluginUI = { plugin_id: 'simulator', name: { de: 'Simulator' }, pages
 
 locale.set('de');
 
-test('ten areas in a fixed order (by use); areas with one page open it, the others their list', () => {
+test('eleven areas in a fixed order (by use); areas with one page open it, the others their list', () => {
   const root = buildAdminTree([zigbee, hue, sim], 'de');
   expect(root.children!.map((c) => [c.label, c.href])).toEqual([
     ['Geräte & Dienste', '/admin/geraete-dienste/integrationen'],
@@ -27,6 +27,7 @@ test('ten areas in a fixed order (by use); areas with one page open it, the othe
     ['Netzwerk', '/admin/netzwerk'],
     ['Automationen', '/admin/automationen'],
     ['Aufgaben', '/admin/tasks'],
+    ['Kalender', '/admin/calendars'],
     ['Erweiterungen', '/admin/erweiterungen'],
     ['Mitteilungen', '/admin/notifications'],
     ['Benutzer', '/admin/benutzer'],
@@ -165,4 +166,12 @@ test('Aufgaben: one page after Automationen in yellow; a list leads back to it, 
   expect(parentOf(root, '/admin/tasks')!.href).toBe('/admin');
   const back = parentOf(root, '/admin/tasks/01HLIST')!;
   expect([back.href, back.label]).toEqual(['/admin/tasks', 'Aufgaben']);
+});
+
+test('Kalender: a page of its own; its sources and calendars lead back to it', () => {
+  const root = buildAdminTree([], 'de');
+  expect(findList(root, '/admin/calendars')).toBeNull();
+  expect(parentOf(root, '/admin/calendars')!.href).toBe('/admin');
+  expect(parentOf(root, '/admin/calendars/sources/s1')!.href).toBe('/admin/calendars');
+  expect(parentOf(root, '/admin/calendars/c1')!.href).toBe('/admin/calendars');
 });

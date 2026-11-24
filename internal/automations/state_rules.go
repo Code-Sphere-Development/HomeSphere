@@ -107,10 +107,11 @@ func (e *Engine) compileState(ctx context.Context, a Automation) (*stateRT, erro
 	return s, nil
 }
 
-// timeDependent reports whether a condition changes with the time of day.
+// timeDependent reports whether a condition changes with the time of day
+// (calendar_active: with the occurrences starting and ending).
 func timeDependent(n *Node) bool {
 	switch n.Type {
-	case "time_window", "weekday", "sun":
+	case "time_window", "weekday", "sun", "calendar_active":
 		return true
 	}
 	for i := range n.Items {

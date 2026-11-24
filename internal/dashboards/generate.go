@@ -146,7 +146,9 @@ type TaskList struct {
 // without gaps beyond what the sizes force. The layout has one tab, main,
 // with the subheader chips of subheaderFor. Templates without device content (and unknown
 // ones) yield no sections. The Aufgaben dashboard is made from
-// lists, the task lists the viewer may see (in their order), instead.
+// lists, the task lists the viewer may see (in their order), instead; the
+// Kalender dashboard is the same for everyone (its widgets show the
+// calendars each viewer may see).
 func Generate(template string, visible []devices.DeviceView, lists []TaskList, ff FormFactor) LayoutV2 {
 	cols := Columns(ff)
 	secs := []SectionV2{}
@@ -158,6 +160,8 @@ func Generate(template string, visible []devices.DeviceView, lists []TaskList, f
 		return withSubheader(Place(singleTab(false, secs), cols), subheaderFor(template, visible, lists))
 	case TemplateTodo:
 		return withSubheader(generateTodo(lists, ff), subheaderFor(template, visible, lists))
+	case TemplateCalendar:
+		return withSubheader(generateCalendar(ff), subheaderFor(template, visible, lists))
 	}
 	tpl, ok := LookupTemplate(template)
 	if !ok || !tpl.Available {
@@ -284,6 +288,8 @@ func subheaderFor(template string, visible []devices.DeviceView, lists []TaskLis
 		}
 	case TemplateHealth:
 		add("info_health", SubWidget{}, nil)
+	case TemplateCalendar:
+		add("info_calendar", SubWidget{}, nil)
 	}
 	return sub
 }
@@ -328,6 +334,30 @@ func generateTodo(lists []TaskList, ff FormFactor) LayoutV2 {
 		secs = append(secs, SectionV2{ID: "s" + strconv.Itoa(len(secs)+1), W: w.W,
 			Widgets: []WidgetV2{w}})
 	}
+	return Place(singleTab(false, secs), cols)
+}
+
+// Sizes of the Kalender dashboard: the agenda beside the month where the
+// grid is wide enough, above it on tablets and phones.
+var (
+	genAgenda = generated{"calendar_agenda", tileSize{Size{4, 5}, Size{8, 4}, Size{4, 7}}}
+	genMonth  = generated{"calendar_month", tileSize{Size{4, 7}, Size{8, 7}, Size{8, 7}}}
+)
+
+// generateCalendar builds the Kalender dashboard: one untitled section with
+// the agenda over 14 days and the month, both over every calendar the
+// viewer may see (no calendar_ids: the widgets ask with the viewer's
+// rights, so nothing in the layout depends on who reads it).
+func generateCalendar(ff FormFactor) LayoutV2 {
+	cols := Columns(ff)
+	widget := func(id string, g generated, cfg any) WidgetV2 {
+		sz := g.size.of(ff)
+		raw, _ := json.Marshal(cfg)
+		return WidgetV2{ID: id, Type: g.typ, W: min(sz.W, cols), H: sz.H, Config: raw}
+	}
+	secs := []SectionV2{{ID: "s1", Widgets: []WidgetV2{
+		widget("w1", genAgenda, map[string]any{"days": 14}),
+		widget("w2", genMonth, map[string]any{})}}}
 	return Place(singleTab(false, secs), cols)
 }
 

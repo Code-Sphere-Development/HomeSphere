@@ -506,6 +506,69 @@ func TestGenerateTodo(t *testing.T) {
 	}
 }
 
+func TestGenerateCalendarDashboard(t *testing.T) {
+	type tile struct {
+		typ        string
+		x, y, w, h int
+		cfg        string
+	}
+	want := map[FormFactor][]tile{
+		// Side by side on the desktop, one above the other on tablets and phones.
+		FFDesktop: {{"calendar_agenda", 0, 0, 4, 7, `{"days":14}`}, {"calendar_month", 4, 0, 8, 7, `{}`}},
+		FFTablet:  {{"calendar_agenda", 0, 0, 8, 4, `{"days":14}`}, {"calendar_month", 0, 4, 8, 7, `{}`}},
+		FFPhone:   {{"calendar_agenda", 0, 0, 4, 5, `{"days":14}`}, {"calendar_month", 0, 5, 4, 7, `{}`}},
+	}
+	for ff, tiles := range want {
+		// Devices and task lists change nothing: the widgets show the viewer's calendars themselves.
+		l := Generate(TemplateCalendar, genAllCaps(), []TaskList{{ID: "l1"}}, ff)
+		if len(l.Tabs) != 1 || len(l.Tabs[0].Sections) != 1 {
+			t.Fatalf("%s: %+v", ff, l)
+		}
+		sec := l.Tabs[0].Sections[0]
+		if sec.Title != "" || sec.AreaID != "" || len(sec.Widgets) != len(tiles) {
+			t.Fatalf("%s: section %+v", ff, sec)
+		}
+		for i, w := range sec.Widgets {
+			if w.X == nil || w.Y == nil {
+				t.Fatalf("%s: widget %d not placed", ff, i)
+			}
+			got := tile{w.Type, *w.X, *w.Y, w.W, w.H, string(w.Config)}
+			if got != tiles[i] || w.CapabilityID != "" || w.DeviceID != "" {
+				t.Errorf("%s: widget %d = %+v, want %+v", ff, i, got, tiles[i])
+			}
+		}
+		if got := subSummary(l); !reflect.DeepEqual(got, []string{"i1:info_calendar::"}) {
+			t.Errorf("%s: subheader %v", ff, got)
+		}
+		if err := Validate(l, Columns(ff), BuiltinCatalog(), noRefs{}); err != nil {
+			t.Errorf("%s: %v", ff, err)
+		}
+	}
+	if tpl, ok := LookupTemplate(TemplateCalendar); !ok || !tpl.Available || tpl.Title != "Kalender" {
+		t.Fatalf("template %+v", tpl)
+	}
+}
+
+func TestConvertRefusesCalendar(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.svc.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d, err := f.svc.GetBySlug(ctx, "kalender")
+	if err != nil || d.Template != TemplateCalendar {
+		t.Fatalf("default Kalender dashboard: %+v %v", d, err)
+	}
+	// A stored copy would lose the audience (whoever sees a calendar).
+	if _, err := f.svc.Convert(ctx, d.ID, nil, nil); !errors.Is(err, ErrNotConvertible) {
+		t.Fatalf("convert calendar: %v", err)
+	}
+	if _, err := f.svc.ExportTemplate(ctx, d, nil, nil, func(string, string) string { return "" },
+		func(string) string { return "" }); !errors.Is(err, ErrNotConvertible) {
+		t.Fatalf("export calendar: %v", err)
+	}
+}
+
 func TestConvertRefusesTodo(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -593,6 +656,7 @@ func TestGenerateSubheaders(t *testing.T) {
 		{"todo", nil, []string{}},
 		{"todo", []TaskList{{ID: "l1"}}, []string{"i1:info_tasks::"}},
 		{"health", nil, []string{"i1:info_health::"}},
+		{"calendar", nil, []string{"i1:info_calendar::"}},
 	}
 	for _, c := range cases {
 		for _, ff := range []FormFactor{FFPhone, FFDesktop} {
@@ -623,7 +687,7 @@ func TestGenerateSubheaders(t *testing.T) {
 func TestGenerateSubheadersValidate(t *testing.T) {
 	vis := genAllCaps()
 	lists := []TaskList{{ID: "l1", Recurring: true}}
-	for _, tpl := range []string{"lighting", "media", "security", "climate", "health", "todo"} {
+	for _, tpl := range []string{"lighting", "media", "security", "climate", "health", "todo", "calendar"} {
 		for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
 			l := Generate(tpl, vis, lists, ff)
 			if len(l.Tabs[0].Subheader) == 0 {

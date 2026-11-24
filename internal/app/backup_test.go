@@ -12,10 +12,14 @@ import (
 
 	"smarthome/internal/audit"
 	"smarthome/internal/backup"
+	"smarthome/internal/calendar"
+	"smarthome/internal/events"
 	"smarthome/internal/health"
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
 	"smarthome/internal/secrets"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // TestRestoreRestartsAndAppliesAtStart: a staged restore ends Run with
@@ -193,5 +197,69 @@ func TestStageRestoreOffline(t *testing.T) {
 	}
 	if _, err := os.Stat(layout.RestorePending()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestImportAnnouncesCalendars: an import that changes a calendar
+// publishes calendars_changed with the access entries it had before.
+func TestImportAnnouncesCalendars(t *testing.T) {
+	layout := paths.New(shortTempDir(t))
+	ctx := context.Background()
+	a, err := New(Config{Layout: layout, Launcher: plugins.ExecLauncher{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	role, err := a.identity.CreateRole(ctx, "Familie", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := a.calendars.CreateSource(ctx, calendar.Source{Kind: calendar.KindICS, Name: "Abo",
+		URL: "https://example.org/abo.ics"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cals, err := a.calendars.ListCalendars(ctx, src.ID)
+	if err != nil || len(cals) != 1 {
+		t.Fatalf("calendars %v %v", cals, err)
+	}
+	calID := cals[0].ID
+	if err := a.calendars.SetAccess(ctx, calID, []calendar.AccessEntry{{RoleID: role.ID, Level: calendar.LevelView}}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := a.backup.Export(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The file renames the calendar and drops its access list.
+	var srcs []backup.CalendarSource
+	if err := yaml.Unmarshal(b["calendars.yaml"], &srcs); err != nil || len(srcs) != 1 || len(srcs[0].Calendars) != 1 {
+		t.Fatalf("calendars.yaml %v %s", err, b["calendars.yaml"])
+	}
+	srcs[0].Calendars[0].Name = "Abo neu"
+	srcs[0].Calendars[0].Access = nil
+	raw, err := yaml.Marshal(srcs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, cancel := a.bus.Subscribe(4, events.KindCalendarsChanged)
+	defer cancel()
+	if _, err := a.backup.Import(ctx, backup.Bundle{"calendars.yaml": raw}, backup.ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if acc, _ := a.calendars.AllAccess(ctx); len(acc[calID]) != 0 {
+		t.Fatalf("access after import %v", acc[calID])
+	}
+	select {
+	case ev := <-ch:
+		p := ev.Payload.(calendar.ChangedEvent)
+		if len(p.CalendarIDs) != 1 || p.CalendarIDs[0] != calID {
+			t.Fatalf("announced %v", p.CalendarIDs)
+		}
+		if b := p.Before[calID]; len(b) != 1 || b[0].RoleID != role.ID {
+			t.Fatalf("before %v", p.Before)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no calendars_changed after the import")
 	}
 }

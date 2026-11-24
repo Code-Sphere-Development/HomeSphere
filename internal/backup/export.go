@@ -26,6 +26,7 @@ import (
 var Files = []string{
 	"settings.yaml", "roles.yaml", "floors.yaml", "deleted_floors.yaml", "areas.yaml", "devices.yaml", "groups.yaml",
 	"users.yaml", "grants.yaml", "dashboards.yaml", "plugins.yaml", "task_lists.yaml", "tasks.yaml",
+	"calendars.yaml",
 }
 
 // maxFileBytes bounds one file of an import.
@@ -246,6 +247,38 @@ type Task struct {
 	Rotation   []string  `yaml:"rotation,omitempty"`
 }
 
+// CalendarSource is an entry of calendars.yaml: a CalDAV account or ICS
+// subscription with its adopted calendars. The password (secret), the sync
+// state and the ctags are not exported; the calendar objects are refetched.
+type CalendarSource struct {
+	ID          string     `yaml:"id"`
+	Kind        string     `yaml:"kind"`
+	Name        string     `yaml:"name"`
+	URL         string     `yaml:"url"`
+	Username    string     `yaml:"username"`
+	IntervalMin int        `yaml:"interval_min"`
+	Calendars   []Calendar `yaml:"calendars"`
+}
+
+// Calendar is an adopted calendar of a source. Access is sorted by user,
+// then role; the users and roles are those of users.yaml and roles.yaml.
+type Calendar struct {
+	ID        string           `yaml:"id"`
+	RemoteURL string           `yaml:"remote_url"`
+	Name      string           `yaml:"name"`
+	Color     string           `yaml:"color"`
+	Writable  bool             `yaml:"writable"`
+	Access    []CalendarAccess `yaml:"access"`
+}
+
+// CalendarAccess is an access entry of a calendar: exactly one of UserID and
+// RoleID is set, Level is view or edit.
+type CalendarAccess struct {
+	UserID string `yaml:"user_id,omitempty"`
+	RoleID string `yaml:"role_id,omitempty"`
+	Level  string `yaml:"level"`
+}
+
 // config is a whole exported configuration.
 type config struct {
 	Settings map[string]any
@@ -264,6 +297,7 @@ type config struct {
 	Plugins       []Plugin
 	TaskLists     []TaskList
 	Tasks         []Task
+	Calendars     []CalendarSource
 }
 
 // querier is *store.DB or *sql.Tx.
@@ -293,6 +327,7 @@ func (c *config) bundle() (Bundle, error) {
 		"areas.yaml": c.Areas, "devices.yaml": c.Devices,
 		"groups.yaml": c.Groups, "users.yaml": c.Users, "grants.yaml": c.Grants, "dashboards.yaml": c.Dashboards,
 		"plugins.yaml": c.Plugins, "task_lists.yaml": c.TaskLists, "tasks.yaml": c.Tasks,
+		"calendars.yaml": c.Calendars,
 	} {
 		raw, err := encodeYAML(v)
 		if err != nil {
@@ -358,7 +393,7 @@ func load(ctx context.Context, q querier, st *settings.Service, pc PluginConfigs
 		{"roles", loadRoles}, {"floors", loadFloors}, {"deleted floors", loadDeletedFloors}, {"areas", loadAreas}, {"devices", loadDevices}, {"users", loadUsers},
 		{"grants", loadGrants}, {"dashboards", loadDashboards},
 		{"plugins", func(ctx context.Context, q querier, c *config) error { return loadPlugins(ctx, q, pc, c) }},
-		{"task lists", loadTaskLists}, {"tasks", loadTasks},
+		{"task lists", loadTaskLists}, {"tasks", loadTasks}, {"calendars", loadCalendars},
 	}
 	for _, step := range steps {
 		if err := step.fn(ctx, q, c); err != nil {
@@ -941,6 +976,65 @@ func loadTaskLists(ctx context.Context, q querier, c *config) error {
 		return nil
 	}, `SELECT list_id, user_id, role_id, level FROM task_list_access
 		ORDER BY list_id, COALESCE(user_id, ''), COALESCE(role_id, '')`)
+}
+
+func loadCalendars(ctx context.Context, q querier, c *config) error {
+	c.Calendars = []CalendarSource{}
+	srcByID := map[string]*CalendarSource{}
+	err := scanAll(ctx, q, func(r *sql.Rows) error {
+		var x CalendarSource
+		if err := r.Scan(&x.ID, &x.Kind, &x.Name, &x.URL, &x.Username, &x.IntervalMin); err != nil {
+			return err
+		}
+		x.Calendars = []Calendar{}
+		c.Calendars = append(c.Calendars, x)
+		return nil
+	}, `SELECT id, kind, name, url, username, interval_min FROM calendar_sources ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	for i := range c.Calendars {
+		srcByID[c.Calendars[i].ID] = &c.Calendars[i]
+	}
+	type ref struct{ src, id string }
+	var order []ref
+	err = scanAll(ctx, q, func(r *sql.Rows) error {
+		var x Calendar
+		var src string
+		if err := r.Scan(&x.ID, &src, &x.RemoteURL, &x.Name, &x.Color, &x.Writable); err != nil {
+			return err
+		}
+		x.Access = []CalendarAccess{}
+		if s := srcByID[src]; s != nil {
+			s.Calendars = append(s.Calendars, x)
+			order = append(order, ref{src, x.ID})
+		}
+		return nil
+	}, `SELECT id, source_id, remote_url, name, color, writable FROM calendars ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	calByID := map[string]*Calendar{}
+	for _, o := range order {
+		s := srcByID[o.src]
+		for i := range s.Calendars {
+			if s.Calendars[i].ID == o.id {
+				calByID[o.id] = &s.Calendars[i]
+			}
+		}
+	}
+	return scanAll(ctx, q, func(r *sql.Rows) error {
+		var calID, user, role sql.NullString
+		var level string
+		if err := r.Scan(&calID, &user, &role, &level); err != nil {
+			return err
+		}
+		if cal := calByID[calID.String]; cal != nil {
+			cal.Access = append(cal.Access, CalendarAccess{UserID: user.String, RoleID: role.String, Level: level})
+		}
+		return nil
+	}, `SELECT calendar_id, user_id, role_id, level FROM calendar_access
+		ORDER BY calendar_id, COALESCE(user_id, ''), COALESCE(role_id, '')`)
 }
 
 func loadTasks(ctx context.Context, q querier, c *config) error {

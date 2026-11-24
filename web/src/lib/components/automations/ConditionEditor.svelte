@@ -14,6 +14,7 @@
     WEEKDAYS,
     type Node
   } from '$lib/automations';
+  import CalendarFilter from './CalendarFilter.svelte';
   import Field from './Field.svelte';
   import ScriptField from './ScriptField.svelte';
   import StateFields from './StateFields.svelte';
@@ -157,6 +158,9 @@
     </div>
   {:else if node.type === 'script'}
     <ScriptField bind:source={() => str(node, 'source'), (v) => (node.source = v)} label={t('automations.fields.source_condition')} issues={at('source')} />
+  {:else if node.type === 'calendar_active'}
+    <CalendarFilter bind:node {path} />
+    <p class="meta">{t('automations.calendar_active_hint')}</p>
   {:else if compound}
     <p class="meta">{t(`automations.compound_hint.${node.type}`)}</p>
     <div class="ae-list">
