@@ -1,12 +1,15 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -239,18 +242,21 @@ func TestCalendarSecretNeverReturned(t *testing.T) {
 	steps := []struct {
 		method, path string
 		body         any
+		status       int
 	}{
-		{"GET", adminCalPath + "/sources", nil},
-		{"POST", adminCalPath + "/sources/" + id + "/sync", nil},
-		{"PATCH", adminCalPath + "/sources/" + id, map[string]any{"name": "Konto 2", "password": davPass}},
-		{"POST", adminCalPath + "/sources/discover", map[string]any{"source_id": id}},
-		{"POST", adminCalPath + "/sources/discover", map[string]any{"kind": "caldav", "url": d.srv.URL, "username": davUser, "password": davPass + "x"}},
-		{"PATCH", adminCalPath + "/sources/" + id + "/calendars", map[string]any{"calendars": []map[string]any{{"url": d.calURL("work"), "name": "Work", "writable": true}}}},
-		{"PATCH", adminCalPath + "/" + calID, map[string]any{"name": "Arbeit"}},
-		{"GET", calPath, nil},
+		{"GET", adminCalPath + "/sources", nil, 200},
+		{"POST", adminCalPath + "/sources/" + id + "/sync", nil, 200},
+		{"PATCH", adminCalPath + "/sources/" + id, map[string]any{"name": "Konto 2", "password": davPass}, 200},
+		{"POST", adminCalPath + "/sources/discover", map[string]any{"source_id": id}, 200},
+		{"POST", adminCalPath + "/sources/discover", map[string]any{"kind": "caldav", "url": d.srv.URL, "username": davUser, "password": davPass + "x"}, 502},
+		{"PATCH", adminCalPath + "/sources/" + id + "/calendars", map[string]any{"calendars": []map[string]any{{"url": d.calURL("work"), "name": "Work", "writable": true}}}, 200},
+		{"PATCH", adminCalPath + "/" + calID, map[string]any{"name": "Arbeit"}, 200},
+		{"GET", calPath, nil, 200},
 	}
 	for _, s := range steps {
-		keep(admin.do(s.method, s.path, s.body))
+		if r := keep(admin.do(s.method, s.path, s.body)); r.status != s.status {
+			t.Fatalf("%s %s: %d %s, want %d", s.method, s.path, r.status, r.raw, s.status)
+		}
 	}
 	// The wrong password of the failed discovery must not show either.
 	if r := admin.do("POST", adminCalPath+"/sources/discover", map[string]any{"kind": "caldav", "url": d.srv.URL,
@@ -601,6 +607,16 @@ func TestCalendarEventCRUD(t *testing.T) {
 	if ev := find(admin, uid); ev["end"] != day.Add(2*time.Hour).Format(time.RFC3339) {
 		t.Fatalf("local times %v", ev)
 	}
+	// Without all_day the form of the times must match the stored event.
+	if r := admin.do("PATCH", calPath+"/"+work+"/events/"+uid, map[string]any{"start": day.Format("2006-01-02")}); r.status != 400 || r.errCode() != CodeInvalidInput {
+		t.Fatalf("date for timed event: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PATCH", calPath+"/"+work+"/events/"+uid2, map[string]any{"end": day.Format(time.RFC3339)}); r.status != 400 || r.errCode() != CodeInvalidInput {
+		t.Fatalf("date-time for all-day event: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PATCH", calPath+"/"+work+"/events/"+uid2, map[string]any{"end": day.AddDate(0, 0, 2).Format("2006-01-02")}); r.status != 200 {
+		t.Fatalf("date for all-day event: %d %s", r.status, r.raw)
+	}
 	// Unknown uid.
 	if r := admin.do("PATCH", calPath+"/"+work+"/events/nope", map[string]any{"title": "x"}); r.status != 404 {
 		t.Fatalf("unknown uid: %d %s", r.status, r.raw)
@@ -644,7 +660,7 @@ func TestCalendarEventCRUD(t *testing.T) {
 			}
 		}
 	}
-	want := []string{"calendar_event.create", "calendar_event.update", "calendar_event.create", "calendar_event.update", "calendar_event.delete"}
+	want := []string{"calendar_event.create", "calendar_event.update", "calendar_event.create", "calendar_event.update", "calendar_event.update", "calendar_event.delete"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("audit actions %v, want %v", got, want)
 	}
@@ -662,4 +678,96 @@ func sourceOf(t *testing.T, admin *browser, calID string) string {
 	}
 	t.Fatalf("no source for %s", calID)
 	return ""
+}
+
+func TestCalendarDiscoverStoredPasswordOnlyForStoredTarget(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	d := newDAV(t, caldavtest.Calendar{Slug: "work", Name: "Work"})
+	srcID, _ := newCalSource(t, admin, d, "work")
+	var authSeen atomic.Bool
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			authSeen.Store(true)
+		}
+		w.WriteHeader(401)
+	}))
+	t.Cleanup(evil.Close)
+	for name, body := range map[string]map[string]any{
+		"url":      {"source_id": srcID, "url": evil.URL},
+		"username": {"source_id": srcID, "username": "other"},
+		"kind":     {"source_id": srcID, "kind": "ics"},
+	} {
+		if r := admin.do("POST", adminCalPath+"/sources/discover", body); r.status != 400 || r.errCode() != CodeInvalidInput {
+			t.Errorf("%s: %d %s", name, r.status, r.raw)
+		}
+	}
+	if authSeen.Load() {
+		t.Fatal("stored credentials sent to another target")
+	}
+	// With a password of its own another target is fine; the stored target
+	// may be repeated.
+	if r := admin.do("POST", adminCalPath+"/sources/discover", map[string]any{"source_id": srcID, "url": d.srv.URL,
+		"username": davUser}); r.status != 200 {
+		t.Fatalf("same target: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("POST", adminCalPath+"/sources/discover", map[string]any{"source_id": srcID, "url": evil.URL,
+		"password": "x"}); r.status != 502 {
+		t.Fatalf("own password: %d %s", r.status, r.raw)
+	}
+}
+
+func TestCalendarCreatedSourceSyncsByItself(t *testing.T) {
+	e := newEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.calendarSvc.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	admin, _ := e.signedIn("admin", true)
+	d := newDAV(t, caldavtest.Calendar{Slug: "work", Name: "Work"})
+	d.fake.PutObject("work", "a.ics", timedEvent("a@x", "Morgen"))
+	r := admin.do("POST", adminCalPath+"/sources", map[string]any{"kind": "caldav", "name": "Konto", "url": d.srv.URL,
+		"username": davUser, "password": davPass,
+		"calendars": []map[string]any{{"url": d.calURL("work"), "name": "work", "writable": true}}})
+	if r.status != 201 {
+		t.Fatalf("create: %d %s", r.status, r.raw)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		src := listOf(admin.do("GET", adminCalPath+"/sources", nil), "sources")[0]
+		if src["last_sync_at"] != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("source not synced without the sync endpoint")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if evs := listOf(eventsIn(t, admin, ""), "events"); len(evs) != 1 {
+		t.Fatalf("events %v", evs)
+	}
+}
+
+func TestCalendarSyncFailureAudited(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	d := newDAV(t, caldavtest.Calendar{Slug: "work", Name: "Work"})
+	srcID, _ := newCalSource(t, admin, d, "work")
+	if r := admin.do("PATCH", adminCalPath+"/sources/"+srcID, map[string]any{"password": "falsch"}); r.status != 200 {
+		t.Fatalf("patch: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("POST", adminCalPath+"/sources/"+srcID+"/sync", nil); r.status != 502 {
+		t.Fatalf("sync: %d %s", r.status, r.raw)
+	}
+	found := false
+	for _, a := range e.auditEntries() {
+		if a.Action == "calendar_source.sync" {
+			if raw, _ := json.Marshal(a.Details); strings.Contains(string(raw), `"class":"auth"`) {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("failed sync not audited with its class")
+	}
 }

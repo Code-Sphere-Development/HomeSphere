@@ -62,6 +62,8 @@ type Service struct {
 	newClient ClientFactory
 
 	sem chan struct{}
+	// wake makes Run look for due syncs now (SyncSoon, finished syncs).
+	wake chan struct{}
 
 	mu          sync.Mutex
 	locks       map[string]chan struct{} // per source
@@ -80,6 +82,7 @@ func NewService(st *Store, bus *events.Bus, clock automations.Clock, loc func() 
 	}
 	return &Service{st: st, bus: bus, clock: clock, loc: loc, newClient: newClient,
 		sem:   make(chan struct{}, MaxConcurrentSyncs),
+		wake:  make(chan struct{}, 1),
 		locks: map[string]chan struct{}{}, lastAttempt: map[string]time.Time{}, running: map[string]bool{}}
 }
 
@@ -107,18 +110,24 @@ func (s *Service) lockSource(ctx context.Context, id string) (func(), error) {
 	}
 }
 
+func (s *Service) signal() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// SyncSoon wakes the scheduler (Run), which syncs sources that were never
+// synced right away, with the lifetime of Run rather than a request. Without
+// a running Run the next start picks them up.
+func (s *Service) SyncSoon() { s.signal() }
+
 // Run schedules the syncs (each source every interval_min minutes, the
 // first one right away when the last success is older than that), the
 // daily re-expansion at 03:30 platform time and the daily trigger log
 // cleanup. It returns when ctx ends, after the running work finished.
 func (s *Service) Run(ctx context.Context) {
-	wake := make(chan struct{}, 1)
-	signal := func() {
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
-	}
+	wake, signal := s.wake, s.signal
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	nextDaily := nextDailyAt(s.clock.Now(), s.location())

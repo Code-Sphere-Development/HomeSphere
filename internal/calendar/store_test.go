@@ -288,3 +288,35 @@ func TestUpdateICSSourceURLMovesCalendar(t *testing.T) {
 		t.Fatalf("calendars = %+v", cs)
 	}
 }
+
+func TestUpdateSourceDropsSecretOnNewTarget(t *testing.T) {
+	f := newFixture(t)
+	pw := "geheim"
+	mk := func() Source {
+		s, err := f.st.CreateSource(f.ctx, Source{Kind: KindCalDAV, Name: "S" + ulid(), URL: "https://a.example.org", Username: "me"}, &pw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	newURL, newUser, sameURL, sameUser, newPW := "https://evil.example.org", "other", "https://a.example.org", "me", "neu"
+	for name, c := range map[string]struct {
+		patch SourcePatch
+		keep  bool
+	}{
+		"new url":             {SourcePatch{URL: &newURL}, false},
+		"new username":        {SourcePatch{Username: &newUser}, false},
+		"new url with new pw": {SourcePatch{URL: &newURL, Password: &newPW}, true},
+		"same url and user":   {SourcePatch{URL: &sameURL, Username: &sameUser}, true},
+	} {
+		s := mk()
+		got, err := f.st.UpdateSource(f.ctx, s.ID, c.patch)
+		if err != nil || got.HasSecret != c.keep {
+			t.Errorf("%s: HasSecret = %v, %v; want %v", name, got.HasSecret, err, c.keep)
+		}
+	}
+}
+
+var sourceSeq int
+
+func ulid() string { sourceSeq++; return fmt.Sprint(sourceSeq) }

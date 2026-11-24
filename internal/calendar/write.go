@@ -225,6 +225,18 @@ func (s *Service) oneOff(ctx context.Context, calID, uid string) (Object, ical.E
 	return o, evs[0], nil
 }
 
+// EventAllDay reports whether a one-off event is an all-day event, for
+// callers that must match the form of new times to it (level edit needed,
+// errors as UpdateEvent's lookups: ErrNotFound, ErrForbidden, ErrReadOnly,
+// ErrRecurring, ErrAmbiguous).
+func (s *Service) EventAllDay(ctx context.Context, sub policy.Subject, calID, uid string) (bool, error) {
+	if _, err := s.target(ctx, sub, calID); err != nil {
+		return false, err
+	}
+	_, ev, err := s.oneOff(ctx, calID, uid)
+	return ev.AllDay, err
+}
+
 // UpdateEvent changes a one-off event (level edit, writable CalDAV
 // calendar): only the properties set in p, every other line stays,
 // SEQUENCE is bumped, PUT with If-Match. Then the calendar is synced. The
