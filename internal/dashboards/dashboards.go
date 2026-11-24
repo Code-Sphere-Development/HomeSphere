@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"smarthome/internal/devices"
@@ -51,6 +52,7 @@ type Dashboard struct {
 	Position                       int
 	Template                       string
 	CreatedAt                      time.Time
+	Background                     Background
 }
 
 // NewDashboard describes a dashboard to create. With Template, empty Title
@@ -67,6 +69,8 @@ type Patch struct {
 	Title, Icon, NavIcon, Slug *string
 	ShowInSidebar              *bool
 	Position                   *int
+	// Background: kind "image" needs a stored image (SetBackgroundImage).
+	Background *Background
 }
 
 // TemplateInfo is a template and whether a dashboard of it exists now.
@@ -81,6 +85,8 @@ type Service struct {
 	now     func() time.Time
 	catalog WidgetCatalog
 	market  *TemplateStore // installed marketplace templates; nil: none
+	bgDir   string         // background images (SetBackgroundDir); "": none
+	bgMu    sync.Mutex     // serializes writes of background images
 	// audience admits viewers to the dashboards of a template besides
 	// their access lists (SetTemplateAudience).
 	audience map[string]func(context.Context, policy.Subject) bool
@@ -163,17 +169,18 @@ func validText(s string, max int) bool {
 	return strings.TrimSpace(s) != "" && len([]rune(s)) <= max
 }
 
-const dashCols = `id, slug, title, icon, COALESCE(nav_icon,''), show_in_sidebar, position, COALESCE(template,''), created_at`
+const dashCols = `id, slug, title, icon, COALESCE(nav_icon,''), show_in_sidebar, position, COALESCE(template,''), created_at, background`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanDashboard(r rowScanner) (Dashboard, error) {
 	var d Dashboard
 	var show int
-	var created string
-	if err := r.Scan(&d.ID, &d.Slug, &d.Title, &d.Icon, &d.NavIcon, &show, &d.Position, &d.Template, &created); err != nil {
+	var created, bg string
+	if err := r.Scan(&d.ID, &d.Slug, &d.Title, &d.Icon, &d.NavIcon, &show, &d.Position, &d.Template, &created, &bg); err != nil {
 		return Dashboard{}, err
 	}
+	d.Background = parseBackground(bg)
 	d.ShowInSidebar = show != 0
 	d.CreatedAt, _ = store.ParseTime(created)
 	return d, nil
@@ -412,6 +419,9 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (Dashboard, er
 		(p.NavIcon != nil && len([]rune(*p.NavIcon)) > maxIconLen) || (p.Slug != nil && !validSlug(*p.Slug)) {
 		return Dashboard{}, ErrInvalid
 	}
+	if p.Background != nil && ValidateBackground(*p.Background, s.hasBackgroundImage(id)) != nil {
+		return Dashboard{}, ErrInvalid
+	}
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
 		d, err := scanDashboard(tx.QueryRowContext(ctx, `SELECT `+dashCols+` FROM dashboards WHERE id = ?`, id))
 		if errors.Is(err, sql.ErrNoRows) {
@@ -435,6 +445,9 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (Dashboard, er
 		if p.Position != nil {
 			d.Position = *p.Position
 		}
+		if p.Background != nil {
+			d.Background = *p.Background
+		}
 		if p.Slug != nil {
 			taken, err := slugTaken(ctx, tx, *p.Slug, id)
 			if err != nil {
@@ -445,8 +458,8 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (Dashboard, er
 			}
 			d.Slug = *p.Slug
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE dashboards SET slug=?, title=?, icon=?, nav_icon=NULLIF(?,''), show_in_sidebar=?, position=? WHERE id=?`,
-			d.Slug, d.Title, d.Icon, d.NavIcon, b2i(d.ShowInSidebar), d.Position, id)
+		_, err = tx.ExecContext(ctx, `UPDATE dashboards SET slug=?, title=?, icon=?, nav_icon=NULLIF(?,''), show_in_sidebar=?, position=?, background=? WHERE id=?`,
+			d.Slug, d.Title, d.Icon, d.NavIcon, b2i(d.ShowInSidebar), d.Position, d.Background.JSON(), id)
 		return err
 	})
 	if err != nil {
@@ -456,9 +469,9 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (Dashboard, er
 }
 
 // Delete removes a dashboard with its access entries, layouts and the
-// navigation and start settings that point at it.
+// navigation and start settings that point at it, and its background image.
 func (s *Service) Delete(ctx context.Context, id string) error {
-	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `DELETE FROM dashboards WHERE id = ?`, id) // cascades layouts and prefs
 		if err != nil {
 			return err
@@ -469,6 +482,10 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 		_, err = tx.ExecContext(ctx, `DELETE FROM access_entries WHERE resource_kind = ? AND resource_id = ?`, KindDashboard, id)
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	return s.removeBackgroundFile(id)
 }
 
 // EnsureDefaults creates the standard dashboards (Beleuchtung, Aufgaben,

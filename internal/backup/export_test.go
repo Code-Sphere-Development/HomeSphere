@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1339,5 +1340,87 @@ func TestImportTasksRejectsRepeatedAccessAndLongRotation(t *testing.T) {
 	}
 	if _, err := newFixture(t).svc.Import(ctx, b, ImportOptions{}); !errors.Is(err, ErrInvalidImport) || !strings.Contains(err.Error(), "rotation") {
 		t.Fatalf("long rotation: %v", err)
+	}
+}
+
+// TestDashboardBackgroundRoundTrip: the background setting travels in
+// dashboards.yaml; the image does not, so an imported "image" without a
+// file on the target becomes "none" (with a file it stays).
+func TestDashboardBackgroundRoundTrip(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	set := func(bg string) {
+		if _, err := f.db.Exec(`UPDATE dashboards SET background = ? WHERE id = ?`, bg, dashHome); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(g *fixture) string {
+		var bg string
+		if err := g.db.QueryRow(`SELECT background FROM dashboards WHERE id = ?`, dashHome).Scan(&bg); err != nil {
+			t.Fatal(err)
+		}
+		return bg
+	}
+
+	set(`{"kind":"preset","preset":"forest"}`)
+	b := export(t, f)
+	if !bytes.Contains(b["dashboards.yaml"], []byte("forest")) {
+		t.Fatalf("background missing:\n%s", b["dashboards.yaml"])
+	}
+	g := freshInstall(t)
+	if _, err := g.svc.Import(ctx, b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(g); got != `{"kind":"preset","preset":"forest"}` {
+		t.Fatalf("preset: %s", got)
+	}
+
+	set(`{"kind":"image","dim":60}`)
+	b = export(t, f)
+	g = freshInstall(t)
+	if _, err := g.svc.Import(ctx, b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(g); got != `{"kind":"none"}` {
+		t.Fatalf("image without file: %s", got)
+	}
+	g = freshInstall(t)
+	dir := g.layout.DashboardBackgrounds()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, dashHome), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.svc.Import(ctx, b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(g); got != `{"kind":"image","dim":60}` {
+		t.Fatalf("image with file: %s", got)
+	}
+
+	// Older backups have no background; an unknown preset is refused.
+	var ds []Dashboard
+	if err := yaml.Unmarshal(b["dashboards.yaml"], &ds); err != nil {
+		t.Fatal(err)
+	}
+	for i := range ds {
+		ds[i].Background = Background{}
+	}
+	g = freshInstall(t)
+	if _, err := g.svc.Import(ctx, b, ImportOptions{}); err != nil { // users and roles for the access lists
+		t.Fatal(err)
+	}
+	if _, err := g.svc.Import(ctx, Bundle{"dashboards.yaml": mustYAML(t, ds)}, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(g); got != `{"kind":"none"}` {
+		t.Fatalf("no entry: %s", got)
+	}
+	for i := range ds {
+		ds[i].Background = Background{Kind: "preset", Preset: "neon"}
+	}
+	if _, err := g.svc.Import(ctx, Bundle{"dashboards.yaml": mustYAML(t, ds)}, ImportOptions{}); !errors.Is(err, ErrInvalidImport) {
+		t.Fatalf("bad preset: %v", err)
 	}
 }

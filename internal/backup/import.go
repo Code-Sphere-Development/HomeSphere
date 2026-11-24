@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -136,7 +137,8 @@ func (s *Service) Import(ctx context.Context, b Bundle, opts ImportOptions) ([]C
 	if err != nil {
 		return nil, err
 	}
-	im := &importer{ctx: ctx, tx: tx, st: s.cfg.Settings, pc: s.cfg.Plugins, now: store.FormatTime(s.cfg.Now()), opts: opts}
+	im := &importer{ctx: ctx, tx: tx, st: s.cfg.Settings, pc: s.cfg.Plugins, now: store.FormatTime(s.cfg.Now()), opts: opts,
+		bgDir: s.cfg.Layout.DashboardBackgrounds()}
 	if err := im.apply(in); err != nil {
 		return nil, err
 	}
@@ -228,6 +230,8 @@ type importer struct {
 	pc   PluginConfigs
 	now  string
 	opts ImportOptions
+	// bgDir holds the background images of dashboards ("" none).
+	bgDir string
 	// skipped: "kind/id" → reason of entities not applied as given.
 	skipped map[string]string
 }
@@ -886,6 +890,31 @@ func (im *importer) adoptDefault(d Dashboard) error {
 	return im.exec("dashboard", d.ID, `DELETE FROM dashboards WHERE id = ?`, old)
 }
 
+// background checks the background of d. The image file is not part of a
+// backup: an "image" without a file on this installation becomes "none".
+// A missing entry (older backup) is "none".
+func (im *importer) background(d Dashboard) (dashboards.Background, error) {
+	b := dashboards.Background{Kind: d.Background.Kind, Preset: d.Background.Preset, Dim: d.Background.Dim}
+	if b.Kind == "" {
+		b.Kind = dashboards.BackgroundNone
+	}
+	hasImage := false
+	if b.Kind == dashboards.BackgroundImage {
+		hasImage = im.bgDir != "" && !strings.ContainsAny(d.ID, `/\.`)
+		if hasImage {
+			fi, err := os.Stat(filepath.Join(im.bgDir, d.ID))
+			hasImage = err == nil && fi.Mode().IsRegular()
+		}
+		if !hasImage {
+			return dashboards.Background{Kind: dashboards.BackgroundNone}, nil
+		}
+	}
+	if err := dashboards.ValidateBackground(b, hasImage); err != nil {
+		return b, invalid("dashboard", d.ID, "invalid background")
+	}
+	return b, nil
+}
+
 func (im *importer) dashboard(d Dashboard) error {
 	if strings.TrimSpace(d.Slug) == "" || strings.TrimSpace(d.Title) == "" {
 		return invalid("dashboard", d.ID, "slug and title required")
@@ -898,11 +927,16 @@ func (im *importer) dashboard(d Dashboard) error {
 	} else if other != "" {
 		return invalid("dashboard", d.ID, "slug %q is used by dashboard %s", d.Slug, other)
 	}
-	if err := im.exec("dashboard", d.ID, `INSERT INTO dashboards (id, slug, title, icon, nav_icon, show_in_sidebar, position, template, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	bg, err := im.background(d)
+	if err != nil {
+		return err
+	}
+	if err := im.exec("dashboard", d.ID, `INSERT INTO dashboards (id, slug, title, icon, nav_icon, show_in_sidebar, position, template, created_at, background)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET slug = excluded.slug, title = excluded.title, icon = excluded.icon, nav_icon = excluded.nav_icon,
-		show_in_sidebar = excluded.show_in_sidebar, position = excluded.position, template = excluded.template`,
-		d.ID, d.Slug, d.Title, d.Icon, d.NavIcon, b2i(d.ShowInSidebar), d.Position, d.Template, im.now); err != nil {
+		show_in_sidebar = excluded.show_in_sidebar, position = excluded.position, template = excluded.template,
+		background = excluded.background`,
+		d.ID, d.Slug, d.Title, d.Icon, d.NavIcon, b2i(d.ShowInSidebar), d.Position, d.Template, im.now, bg.JSON()); err != nil {
 		return err
 	}
 	// Imported layouts get a revision above every earlier one, so an editor
