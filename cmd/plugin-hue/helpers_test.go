@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // The fixtures in testdata are hand-authored from knowledge of the CLIP v2

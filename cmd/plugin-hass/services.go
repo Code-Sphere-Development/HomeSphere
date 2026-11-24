@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strconv"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // serviceCall is an HA call_service request (without id and type).

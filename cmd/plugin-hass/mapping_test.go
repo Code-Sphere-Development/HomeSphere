@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 	"smarthome/internal/devices"
-	"smarthome/pkg/pluginsdk"
 )
 
 // fixtures are anonymized Home Assistant registry dumps (testdata/*.json).

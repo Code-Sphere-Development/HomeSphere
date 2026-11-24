@@ -2,7 +2,7 @@
 
 TypeScript SDK for smarthome plugins (Node >= 20, ESM). It speaks the same
 protocol (`proto/plugin/v1/plugin.proto`) with the same semantics as the Go
-SDK in `pkg/pluginsdk`; see its package documentation for the state keys,
+SDK in `sdk/go/pluginsdk`; see its package documentation for the state keys,
 actions and limits.
 
 ```ts

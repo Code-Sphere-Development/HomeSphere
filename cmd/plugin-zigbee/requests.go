@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // defaultRequestTimeout bounds a bridge/request/* whose answer is quick; it

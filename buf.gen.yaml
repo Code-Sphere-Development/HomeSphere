@@ -2,8 +2,8 @@ version: v2
 clean: true
 plugins:
   - local: ["go", "tool", "protoc-gen-go"]
-    out: internal/pluginpb
-    opt: module=smarthome/internal/pluginpb
+    out: sdk/go/pluginpb
+    opt: module=github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb
   - local: ["go", "tool", "protoc-gen-go-grpc"]
-    out: internal/pluginpb
-    opt: module=smarthome/internal/pluginpb
+    out: sdk/go/pluginpb
+    opt: module=github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb

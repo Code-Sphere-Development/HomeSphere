@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // knownDevicesFile in the plugin's data directory holds the devices last

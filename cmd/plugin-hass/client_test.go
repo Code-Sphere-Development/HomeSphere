@@ -18,7 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // ---- fake Home Assistant ---------------------------------------------------

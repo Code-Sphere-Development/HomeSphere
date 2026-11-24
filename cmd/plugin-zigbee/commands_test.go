@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"testing"
 
-	"smarthome/internal/pluginutil"
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginutil"
 )
 
 func inlineDevice(t *testing.T, exposes string) z2mDevice {

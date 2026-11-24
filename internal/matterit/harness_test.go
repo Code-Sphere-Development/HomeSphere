@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"smarthome/internal/pluginpb"
-	"smarthome/internal/testkit/fakecore"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/fakecore"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb"
 )
 
 // repoRoot is the repository root, relative to this package.

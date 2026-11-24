@@ -2,6 +2,7 @@
 
 test:
 	go test ./...
+	cd sdk/go && go test ./...
 
 # Everything that runs without Docker: Go, web, TypeScript SDK and Matter
 # plugin unit tests (test stays Go-only; test-matter needs Docker).

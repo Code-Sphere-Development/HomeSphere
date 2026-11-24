@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb"
 	"smarthome/internal/launcher"
-	"smarthome/internal/pluginpb"
 )
 
 // Restart backoff: 1 s, doubling up to 5 min; reset after a plugin stayed

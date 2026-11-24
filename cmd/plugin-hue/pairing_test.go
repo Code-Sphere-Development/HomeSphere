@@ -13,7 +13,7 @@ import (
 
 	"github.com/hashicorp/mdns"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 func pairStatus(h *handler) map[string]any { return h.status()["pairing"].(map[string]any) }
