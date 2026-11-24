@@ -228,6 +228,7 @@ func New(cfg Config) (*App, error) {
 	// installer writes them (same store).
 	marketTemplates := dashboards.NewTemplateStore(l.MarketTemplatesDir())
 	a.dashboards.SetMarketTemplates(marketTemplates)
+	a.dashboards.SetBackgroundDir(l.DashboardBackgrounds())
 	a.devices.OnDeviceMerged(a.dashboards.HandleDeviceMerged)
 	if err := a.dashboards.EnsureDefaults(context.Background()); err != nil {
 		db.Close()
