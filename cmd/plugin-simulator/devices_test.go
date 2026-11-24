@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/contract"
 	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
-	"smarthome/internal/devices"
 )
 
 type stateCall struct {
@@ -99,10 +99,10 @@ func TestSimulatorDeviceSet(t *testing.T) {
 				t.Errorf("duplicate capability id %s", c.ExternalID)
 			}
 			seen[c.ExternalID] = true
-			if !c.ConfirmsState && len(devices.Commands(devices.CapType(c.Type))) > 0 {
+			if !c.ConfirmsState && len(contract.Commands(c.Type)) > 0 {
 				t.Errorf("%s: controllable capability must confirm state", c.ExternalID)
 			}
-			if c.DisplayHint != "" && !devices.DisplayCompatible(devices.DisplayType(c.DisplayHint), devices.CapType(c.Type)) {
+			if c.DisplayHint != "" && !contract.DisplayCompatible(c.DisplayHint, c.Type) {
 				t.Errorf("%s: display hint %q incompatible with %s", c.ExternalID, c.DisplayHint, c.Type)
 			}
 		}
@@ -238,14 +238,14 @@ var desiredKeys = map[string]struct{ key, arg string }{
 
 // argVariants returns argument sets for a command: the range boundaries and
 // the middle of each numeric parameter.
-func argVariants(spec devices.CommandSpec) []map[string]any {
+func argVariants(spec contract.Command) []map[string]any {
 	if len(spec.Params) == 0 {
 		return []map[string]any{nil}
 	}
 	p := spec.Params[0] // every command has at most one parameter
 	var vals []any
 	switch p.Kind {
-	case devices.ParamNumber:
+	case contract.ParamNumber:
 		lo, hi := 0.0, 30.0
 		if p.Min != nil {
 			lo = *p.Min
@@ -254,9 +254,9 @@ func argVariants(spec devices.CommandSpec) []map[string]any {
 			hi = *p.Max
 		}
 		vals = []any{lo, (lo + hi) / 2, hi}
-	case devices.ParamColor:
+	case contract.ParamColor:
 		vals = []any{"#112233", "#ffffff"}
-	case devices.ParamString:
+	case contract.ParamString:
 		vals = []any{"heat", "cool", "off", "auto"}
 	}
 	var out []map[string]any
@@ -276,7 +276,7 @@ func equalValue(a, b any) bool {
 }
 
 // TestSimulatorCommandsSatisfyContract: for every simulated capability every
-// command the core offers (devices.Commands) is accepted and yields a reported
+// command the core offers (contract.Commands) is accepted and yields a reported
 // state that contains the desired keys the core derives from the command.
 func TestSimulatorCommandsSatisfyContract(t *testing.T) {
 	s, sink := started(t)
@@ -288,7 +288,7 @@ func TestSimulatorCommandsSatisfyContract(t *testing.T) {
 	commandsSeen := 0
 	for _, d := range s.devices() {
 		for _, c := range d.Capabilities {
-			for _, spec := range devices.Commands(devices.CapType(c.Type)) {
+			for _, spec := range contract.Commands(c.Type) {
 				for _, args := range argVariants(spec) {
 					commandsSeen++
 					sink.reset()
