@@ -11,5 +11,7 @@
 
 <svelte:head><title>{t('nav.admin')}</title></svelte:head>
 
-<h1 class="page-title">{root.label}</h1>
-<HubList items={root.children ?? []} label={root.label} />
+<div class="hub-page">
+  <h1 class="page-title">{root.label}</h1>
+  <HubList items={root.children ?? []} label={root.label} />
+</div>

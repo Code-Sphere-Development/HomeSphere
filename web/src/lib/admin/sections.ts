@@ -125,7 +125,7 @@ export const ADMIN_AREAS: AdminArea[] = [
     label: 'hub.areas.devices',
     description: 'hub.areas_desc.devices',
     icon: mdiDevices,
-    defaultTab: '/admin/devices',
+    defaultTab: '/admin/geraete-dienste/integrationen',
     pages: [
       { href: '/admin/geraete-dienste/integrationen', label: 'hub.areas.integrations', description: 'hub.areas_desc.integrations', icon: mdiPuzzleOutline, plugins: 'others' },
       // Merging is an action of the Geräte tab. The device list with

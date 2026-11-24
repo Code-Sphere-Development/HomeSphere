@@ -21,7 +21,7 @@ locale.set('de');
 test('ten areas in a fixed order (by use); areas with one page open it, the others their list', () => {
   const root = buildAdminTree([zigbee, hue, sim], 'de');
   expect(root.children!.map((c) => [c.label, c.href])).toEqual([
-    ['Geräte & Dienste', '/admin/devices'],
+    ['Geräte & Dienste', '/admin/geraete-dienste/integrationen'],
     ['Räume', '/admin/areas'],
     ['Dashboards', '/admin/dashboards'],
     ['Netzwerk', '/admin/netzwerk'],
@@ -32,7 +32,7 @@ test('ten areas in a fixed order (by use); areas with one page open it, the othe
     ['Benutzer', '/admin/benutzer'],
     ['System', '/admin/system']
   ]);
-  // Geräte & Dienste: tabs, opened on Geräte.
+  // Geräte & Dienste: tabs, opened on Integrationen.
   const devices = root.children![0];
   expect(devices.tabs).toBe(true);
   expect(devices.children!.map((c) => [c.label, c.href])).toEqual([
