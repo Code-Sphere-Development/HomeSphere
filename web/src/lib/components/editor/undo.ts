@@ -11,6 +11,8 @@ export interface History<T> {
   canRedo(): boolean;
   /** Starts over with `v` and no steps (after loading or saving). */
   reset(v: T): void;
+  /** Changes every state (to undo, current and to redo) alike, keeping the steps. */
+  map(fn: (v: T) => T): void;
 }
 
 /** A history keeping at most `limit` steps to undo; older ones are forgotten. */
@@ -50,6 +52,11 @@ export function createHistory<T>(initial: T, limit = 100): History<T> {
       past = [];
       future = [];
       current = v;
+    },
+    map(fn) {
+      past = past.map(fn);
+      future = future.map(fn);
+      current = fn(current);
     }
   };
 }

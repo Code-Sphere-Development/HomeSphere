@@ -11,7 +11,7 @@ import { getWidget, registry } from '$lib/widgets/registry';
 import { get } from 'svelte/store';
 import { EditorDrafts } from './drafts.svelte';
 import EditMode from './EditMode.svelte';
-import { brokenReason, contentHeight, keyEdit, limitsOf, moveSection, addSection } from './ops';
+import { brokenReason, contentHeight, keyEdit, limitsOf, moveSection, addSection, moveChip, tabIdFor } from './ops';
 import { paletteEntries, searchPalette, suggestWidgetType } from './palette';
 
 vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn(), goto: vi.fn() }));
@@ -822,4 +822,237 @@ test('edit mode: the drop cell comes from the pointer, the grab offset and the t
   }
   await waitFor(() => expect(sectionOf(container, 'w1')).toBe('s2'));
   expect(gridArea(container.querySelector('[data-edit-tile="w1"]'))).toBe('2 / 1 / span 1 / span 1');
+});
+
+// --- tabs and subheader --------------------------------------------------------
+
+type V3Tab = { id: string; subheader: { id: string; type: string; capability_id?: string; config?: Record<string, unknown> }[]; sections: LayoutV2['sections'] };
+
+/** A dashboard with tabs EG (main) and OG; every form factor answers `layoutFor(ff)` (own unless given). */
+function serveTabs(content: Record<string, { tabs: V3Tab[]; revision: number; inherited_from?: string | null }>) {
+  routes['GET /dashboards/mein'] = (c) => {
+    const ff = new URL(c.url, 'http://x').searchParams.get('form_factor') ?? 'desktop';
+    const v = content[ff] ?? { tabs: [], revision: 0, inherited_from: 'desktop' };
+    return json({
+      dashboard,
+      tabs: [{ id: 'main', title: 'EG', icon: '' }, { id: 'og', title: 'OG', icon: '' }],
+      layout: { version: 3, fit: false, tabs: v.tabs },
+      revision: v.revision,
+      inherited_from: v.inherited_from ?? null
+    });
+  };
+  routes['GET /admin/areas'] = () => json({ areas: [] });
+}
+
+const ogTab = (): V3Tab => ({
+  id: 'og',
+  subheader: [{ id: 'i9', type: 'info_health' }],
+  sections: [{ id: 's9', title: 'Bad', area_id: '', collapsible: false, widgets: [{ id: 'w9', type: 'text', x: 0, y: 0, w: 1, h: 1 }] }]
+});
+const egTab = (subheader: V3Tab['subheader'] = []): V3Tab => ({ id: 'main', subheader, sections: layoutOf([]).sections });
+
+test('tab ids come from the title: slug, unique, else tab-N', () => {
+  expect(tabIdFor('Obergeschoss', [])).toBe('obergeschoss');
+  expect(tabIdFor('Küche & Bad', [])).toBe('kueche-bad');
+  expect(tabIdFor('OG', ['og'])).toBe('og-2');
+  expect(tabIdFor('OG', ['og', 'og-2'])).toBe('og-3');
+  expect(tabIdFor('!!!', ['main'])).toBe('tab-2');
+  expect(tabIdFor('x'.repeat(50), [])).toHaveLength(32);
+});
+
+test('chips move by one place; unchanged at either end', () => {
+  const subs = [{ id: 'a', type: 'info_health' }, { id: 'b', type: 'info_tasks' }];
+  expect(moveChip(subs, 'a', 1).map((s) => s.id)).toEqual(['b', 'a']);
+  expect(moveChip(subs, 'a', -1)).toBe(subs);
+  expect(moveChip(subs, 'b', 1)).toBe(subs);
+});
+
+test('edit mode: a new tab with a chip is saved tabs first, then the layout with the chip in that tab', async () => {
+  serveDashboard({ phone: { layout: layoutOf([]), revision: 4, inherited_from: null } });
+  routes['PUT /admin/dashboards/dash1/tabs'] = (c) => json(c.body);
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ revision: 5 });
+  renderEditor([]);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Tab hinzufügen' }));
+  const dialog = await screen.findByRole('dialog');
+  await fireEvent.input(within(dialog).getByLabelText('Titel des Tabs'), { target: { value: 'Obergeschoss' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Hinzufügen' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Obergeschoss' }).getAttribute('aria-pressed')).toBe('true'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Info hinzufügen' }));
+  await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Info: Probleme hinzufügen' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.filter((c) => c.method === 'PUT').length).toBe(2));
+  const puts = calls.filter((c) => c.method === 'PUT');
+  expect(puts.map((c) => c.url.replace(/^\/api\/v1/, ''))).toEqual(['/admin/dashboards/dash1/tabs', '/admin/dashboards/dash1/layouts/phone']);
+  // The implicit tab gets a title: a dashboard with two tabs shows both in its tab bar.
+  expect(puts[0].body).toEqual({ tabs: [{ id: 'main', title: 'Übersicht', icon: '' }, { id: 'obergeschoss', title: 'Obergeschoss', icon: '' }] });
+  const layout = (puts[1].body as { revision: number; layout: { tabs: V3Tab[] } });
+  expect(layout.revision).toBe(4);
+  expect(layout.layout.tabs.map((x) => x.id)).toEqual(['main', 'obergeschoss']);
+  expect(layout.layout.tabs[1].subheader).toEqual([expect.objectContaining({ type: 'info_health' })]);
+  expect(layout.layout.tabs[0].subheader).toEqual([]);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Speichern' }).hasAttribute('disabled')).toBe(true));
+});
+
+test('drafts: removing a tab drops it from the draft of every form factor', async () => {
+  serveTabs({
+    desktop: { tabs: [egTab(), ogTab()], revision: 2 },
+    tablet: { tabs: [egTab(), ogTab()], revision: 0, inherited_from: 'desktop' },
+    phone: { tabs: [egTab(), ogTab()], revision: 7 }
+  });
+  const d = new EditorDrafts('dash1', 'mein');
+  await d.select('phone');
+  await d.select('tablet'); // inherited from desktop
+  await d.select('desktop');
+  expect(d.tabs.map((x) => x.id)).toEqual(['main', 'og']);
+  d.selectTab('og');
+  d.removeTab('og');
+  expect(d.tabs.map((x) => x.id)).toEqual(['main']);
+  expect(d.tabId).toBe('main');
+  for (const ff of ['desktop', 'tablet', 'phone'] as const) {
+    expect(d.draft(ff)!.history.current.tabs.map((x) => x.id)).toEqual(['main']);
+  }
+  // Only the tabs changed: the layouts on the server lose the tab with the tabs request.
+  expect(d.dirty('desktop')).toBe(false);
+  expect(d.anyDirty).toBe(true);
+  // A new tab never takes the id of one removed but not saved yet (stored layouts still hold its content).
+  expect(d.addTab('OG', 'Übersicht')).toBe('og-2');
+});
+
+test('drafts: after a tab was removed, layouts are saved with the revision the pruning gave them', async () => {
+  let pruned = false;
+  serveTabs({ desktop: { tabs: [egTab(), ogTab()], revision: 2 } });
+  const served = routes['GET /dashboards/mein'];
+  routes['GET /dashboards/mein'] = (c) => {
+    if (!pruned) return served(c);
+    return json({ dashboard, tabs: [{ id: 'main', title: 'EG', icon: '' }], layout: { version: 3, fit: false, tabs: [egTab()] }, revision: 3, inherited_from: null });
+  };
+  routes['PUT /admin/dashboards/dash1/tabs'] = (c) => {
+    pruned = true;
+    return json(c.body);
+  };
+  routes['PUT /admin/dashboards/dash1/layouts/desktop'] = () => json({ revision: 4 });
+  const d = new EditorDrafts('dash1', 'mein');
+  await d.select('desktop');
+  d.removeTab('og');
+  d.apply(addSection(d.layout!, 'Neu').layout);
+  expect(await d.save()).toBe('saved');
+  const order = calls.map((c) => `${c.method} ${c.url.replace(/^\/api\/v1/, '').split('?')[0]}`);
+  // Tabs first, then the revision after the pruning is read, then the layout.
+  expect(order.slice(order.indexOf('PUT /admin/dashboards/dash1/tabs'))).toEqual([
+    'PUT /admin/dashboards/dash1/tabs',
+    'GET /dashboards/mein',
+    'PUT /admin/dashboards/dash1/layouts/desktop'
+  ]);
+  const put = calls.find((c) => c.url.includes('/layouts/desktop'))!.body as { revision: number; layout: { tabs: V3Tab[] } };
+  expect(put.revision).toBe(3);
+  expect(put.layout.tabs.map((x) => x.id)).toEqual(['main']);
+  expect(d.anyDirty).toBe(false);
+});
+
+test('drafts: a layout changed by someone else while a tab was removed is a conflict, not overwritten', async () => {
+  let pruned = false;
+  serveTabs({ desktop: { tabs: [egTab(), ogTab()], revision: 2 } });
+  const served = routes['GET /dashboards/mein'];
+  routes['GET /dashboards/mein'] = (c) => {
+    if (!pruned) return served(c);
+    const other = egTab([{ id: 'x1', type: 'info_tasks' }]);
+    return json({ dashboard, tabs: [{ id: 'main', title: 'EG', icon: '' }], layout: { version: 3, fit: false, tabs: [other] }, revision: 5, inherited_from: null });
+  };
+  routes['PUT /admin/dashboards/dash1/tabs'] = (c) => {
+    pruned = true;
+    return json(c.body);
+  };
+  const d = new EditorDrafts('dash1', 'mein');
+  await d.select('desktop');
+  d.removeTab('og');
+  d.apply(addSection(d.layout!, 'Neu').layout);
+  expect(await d.save()).toBe('conflict');
+  expect(calls.some((c) => c.url.includes('/layouts/'))).toBe(false);
+  expect(d.conflict).toBe(true);
+});
+
+test('edit mode: deleting a tab asks first and then removes it', async () => {
+  serveTabs({ phone: { tabs: [egTab(), ogTab()], revision: 1 } });
+  routes['PUT /admin/dashboards/dash1/tabs'] = (c) => json(c.body);
+  renderEditor([]);
+  await fireEvent.click(await screen.findByRole('button', { name: 'OG' }));
+  await waitFor(() => expect(screen.getByDisplayValue('Bad')).toBeTruthy());
+  await fireEvent.click(screen.getByRole('button', { name: 'Tab löschen' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog.textContent).toContain('Der Tab „OG“ wird mit seinem Inhalt in allen Gerätetypen gelöscht.');
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Tab löschen' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'OG' })).toBeNull());
+  expect(screen.getByRole('button', { name: 'EG' }).getAttribute('aria-pressed')).toBe('true');
+  // The last tab cannot be deleted.
+  expect(screen.queryByRole('button', { name: 'Tab löschen' })).toBeNull();
+});
+
+test('edit mode: tabs can be renamed and moved', async () => {
+  serveTabs({ phone: { tabs: [egTab(), ogTab()], revision: 1 } });
+  routes['PUT /admin/dashboards/dash1/tabs'] = (c) => json(c.body);
+  renderEditor([]);
+  await fireEvent.click(await screen.findByRole('button', { name: 'OG' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Tab nach links' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Tab umbenennen' }));
+  const dialog = await screen.findByRole('dialog');
+  await fireEvent.input(within(dialog).getByLabelText('Titel des Tabs'), { target: { value: 'Oben' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Übernehmen' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ tabs: [{ id: 'og', title: 'Oben', icon: '' }, { id: 'main', title: 'EG', icon: '' }] });
+  // Tab order alone changes no layout.
+  expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1);
+});
+
+test('edit mode: the subheader palette lists only info types, the section palette none', async () => {
+  const temp = cap('t', 'temperature', { type: 'sensor', name: 'Temperatur' });
+  serveDashboard({ phone: { layout: layoutOf([]), revision: 1, inherited_from: null } });
+  renderEditor([dev(temp, 'Garten')]);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Info hinzufügen' }));
+  let dialog = await screen.findByRole('dialog');
+  const names = within(dialog).getAllByRole('button', { name: / hinzufügen$/ }).map((b) => b.getAttribute('aria-label'));
+  expect(names.sort()).toEqual(
+    ['Garten: Temperatur hinzufügen', 'Info: Anzahl hinzufügen', 'Info: Aufgaben hinzufügen', 'Info: Mittelwert hinzufügen', 'Info: Probleme hinzufügen'].sort()
+  );
+  expect(dialog.textContent).toContain('Info: Wert'); // the capability becomes an info_value chip
+  expect(within(dialog).queryByLabelText('In Abschnitt')).toBeNull();
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Schließen' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  await fireEvent.click(screen.getAllByRole('button', { name: 'Widget hinzufügen' })[0]);
+  dialog = await screen.findByRole('dialog');
+  expect(dialog.textContent).not.toContain('Info:');
+});
+
+test('edit mode: chips reorder with the move buttons and open their settings in the modal', async () => {
+  serveDashboard({});
+  routes['GET /dashboards/mein'] = () =>
+    json({
+      dashboard,
+      tabs: [{ id: 'main', title: '', icon: '' }],
+      layout: { version: 3, fit: false, tabs: [egTab([{ id: 'i1', type: 'info_health' }, { id: 'i2', type: 'info_count', config: { display_type: 'light' } }])] },
+      revision: 1,
+      inherited_from: null
+    });
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ revision: 2 });
+  renderEditor([]);
+  const left = await screen.findByRole('button', { name: '„Info: Probleme“ nach links' });
+  expect(left.hasAttribute('disabled')).toBe(true);
+  await fireEvent.click(screen.getByRole('button', { name: '„Info: Probleme“ nach rechts' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '„Info: Anzahl: Lichter an“ nach links' }).hasAttribute('disabled')).toBe(true));
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Einstellungen von „Info: Anzahl: Lichter an“' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).queryByLabelText('Abschnitt')).toBeNull();
+  // The schema form names the display types in the viewer's language; counts can be limited to a room.
+  const kind = within(dialog).getByLabelText(/^Anzeigeart/) as HTMLSelectElement;
+  expect(kind.selectedOptions[0].textContent).toBe('Licht');
+  expect(within(dialog).getByLabelText('Raum')).toBeTruthy();
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Abbrechen' }));
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  const put = calls.find((c) => c.method === 'PUT')!.body as { layout: { tabs: V3Tab[] } };
+  expect(put.layout.tabs[0].subheader.map((s) => s.id)).toEqual(['i2', 'i1']);
 });

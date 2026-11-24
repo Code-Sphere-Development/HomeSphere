@@ -82,7 +82,9 @@ function fieldOf(name: string, p: unknown, required: boolean, tr: Translations, 
     const vals = p.enum;
     if (vals.length > 0 && vals.every((v) => typeof v === 'string' || typeof v === 'number')) {
       const enumValues = vals as (string | number)[];
-      const enumLabels = enumValues.map((v) => (titleKey && lookup(`${titleKey}.${v}`, tr)) || String(v));
+      // Labels: "<x-enum-titles>.<value>" (a key prefix of its own), else "<title key>.<value>".
+      const labelKey = typeof p['x-enum-titles'] === 'string' ? p['x-enum-titles'] : titleKey;
+      const enumLabels = enumValues.map((v) => (labelKey && lookup(`${labelKey}.${v}`, tr)) || String(v));
       return { ...base, kind: 'enum', enumValues, enumLabels };
     }
     return base;

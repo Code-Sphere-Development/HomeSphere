@@ -1668,6 +1668,7 @@
       "moved": "{title} moved to column {x}, row {y}.",
       "moved_section": "{title} moved to section {section}.",
       "section_moved": "Section {title} moved to position {n}.",
+      "chip_moved": "{title} moved to position {n}.",
       "resized": "{title}: size {w} × {h}.",
       "removed": "{title} removed.",
       "added": "{title} added.",
@@ -1708,7 +1709,10 @@
       "remove": "Remove widget",
       "text": "Text",
       "list_id": "List",
-      "list_ids": "Lists (none: all with recurring tasks)"
+      "list_ids": "Lists (none: all with recurring tasks)",
+      "area": "Room",
+      "area_all": "All rooms",
+      "display_type": "Display type"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",
@@ -1718,7 +1722,27 @@
       "unknown_type": "A widget type is unknown. Remove the marked tiles.",
       "unknown_ref": "A tile refers to a device, capability or area that no longer exists. Remove the marked tiles.",
       "invalid_config": "The settings of a widget are invalid.",
-      "template_dashboard": "A standard dashboard has to be converted first."
+      "template_dashboard": "A standard dashboard has to be converted first.",
+      "wrong_zone": "A widget is in the wrong place: info widgets belong in the subheader, all others in the sections."
+    },
+    "tabs": {
+      "label": "Tabs",
+      "add": "Add tab",
+      "rename": "Rename tab",
+      "delete": "Delete tab",
+      "delete_confirm": "The tab “{title}” and its content will be deleted on all device types.",
+      "left": "Move tab left",
+      "right": "Move tab right",
+      "title": "Tab title",
+      "default_title": "Overview"
+    },
+    "subheader": {
+      "label": "Subheader",
+      "add": "Add info",
+      "empty": "No info in this tab yet.",
+      "left": "Move “{title}” left",
+      "right": "Move “{title}” right",
+      "search_hint": "Capabilities or info types"
     }
   },
   "kiosk": {

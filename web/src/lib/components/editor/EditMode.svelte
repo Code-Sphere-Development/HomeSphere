@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mdiArrowDown, mdiArrowUp, mdiDelete, mdiDrag, mdiPlus } from '@mdi/js';
+  import { mdiArrowDown, mdiArrowLeft, mdiArrowRight, mdiArrowUp, mdiCog, mdiDelete, mdiDrag, mdiPencil, mdiPlus } from '@mdi/js';
   import { onDestroy, onMount, tick } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
   import { Confirmer } from '$lib/admin/confirm.svelte';
@@ -10,13 +10,14 @@
   import type { FormFactor } from '$lib/formfactor';
   import { sortAreas } from '$lib/floors';
   import { locale, t } from '$lib/i18n';
-  import { columns, move, moveToSectionAt, place, resize, sectionCols, setSectionWidth, type LayoutV2, type WidgetV2 } from '$lib/layout';
+  import { columns, move, moveToSectionAt, place, resize, sectionCols, setSectionWidth, type LayoutV2, type SubWidgetV3, type WidgetV2 } from '$lib/layout';
   import { createCapabilityWatcher } from '$lib/live';
   import '$lib/widgets/builtin';
   import { boundCapabilities } from '$lib/widgets/host';
   import { foreignWidgetsState } from '$lib/widgets/loader';
   import { getWidget, listWidgets, widgetRevision } from '$lib/widgets/registry';
   import ConfirmHost from '../admin/ConfirmHost.svelte';
+  import Dialog from '../Dialog.svelte';
   import Icon from '../Icon.svelte';
   import WidgetSettings, { type WidgetSettingsChange } from './WidgetSettings.svelte';
   import { createAutoScroll } from './autoscroll';
@@ -29,10 +30,16 @@
     contentHeight,
     defaultSize,
     findWidget,
+    initialConfig,
     keyEdit,
     limitsOf,
+    MAX_CHIPS,
+    MAX_TAB_TITLE,
+    MAX_TABS,
+    moveChip,
     moveSection,
     moveToSection,
+    newChipId,
     newId,
     removeSection,
     removeWidget,
@@ -52,23 +59,30 @@
    * together; the preview shows the grid of the chosen form factor in its
    * width with the true positions (never compacted). Leaving with unsaved
    * changes asks first (in-app navigation and closing the tab).
+   *
+   * One tab is edited at a time: its subheader (info chips, reordered with
+   * buttons, settings in the modal) and its sections. The tab bar adds,
+   * renames, moves and deletes tabs for every form factor at once.
    */
   let {
     dashboard,
     devices,
     formFactor,
+    tab = '',
     onclose
   }: {
     dashboard: Dashboard;
     devices: Device[];
     /** The form factor to start with (the one of this screen). */
     formFactor: FormFactor;
+    /** The tab to start with (the one shown; "" or unknown: the first). */
+    tab?: string;
     /** Edit mode ends; `saved`: something was stored (the view reloads). */
     onclose: (saved: boolean) => void;
   } = $props();
 
   // svelte-ignore state_referenced_locally
-  const drafts = new EditorDrafts(dashboard.id, dashboard.slug);
+  const drafts = new EditorDrafts(dashboard.id, dashboard.slug, tab);
   const confirmer = new Confirmer();
   const template = $derived(dashboard.template !== null);
   const helpId = `edit-help-${Math.random().toString(36).slice(2)}`;
@@ -80,6 +94,11 @@
   let selectedId = $state<string | null>(null);
   let configOpen = $state(false);
   let paletteOpen = $state(false);
+  /** What the palette adds to: a section (widgets) or the subheader (info chips). */
+  let paletteZone = $state<'grid' | 'subheader'>('grid');
+  let chipConfigId = $state<string | null>(null);
+  /** The tab title dialog: a new tab, or renaming tab `id`. */
+  let tabDialog = $state<{ id: string | null; title: string } | null>(null);
   let announce = $state('');
   let notice = $state('');
   let error = $state('');
@@ -348,10 +367,17 @@
 
   // --- palette -------------------------------------------------------------
 
+  const subheaderTypes = (f: { displayType?: string } = {}) => listWidgets({ ...f, zone: 'subheader' });
   const entries = $derived.by(() => {
     void $widgetRevision; // foreign widgets arrive later
-    return paletteOpen ? paletteEntries(devices, areas) : [];
+    if (!paletteOpen) return [];
+    return paletteZone === 'subheader' ? paletteEntries(devices, areas, subheaderTypes) : paletteEntries(devices, areas);
   });
+
+  function openPalette(zone: 'grid' | 'subheader') {
+    paletteZone = zone;
+    paletteOpen = true;
+  }
   const paletteSection = $derived(selected?.section.id ?? layout?.sections.at(-1)?.id ?? '');
 
   function add(entry: PaletteEntry, type: string, sectionId: string) {
@@ -373,11 +399,117 @@
     focusTile(id);
   }
 
+  // --- subheader (info chips) ----------------------------------------------
+
+  const chips = $derived(drafts.subheader);
+  /** Chip types that count or average over the devices of a room (optional). */
+  const ROOM_TYPES = new Set(['info_count', 'info_average']);
+
+  function chipTitle(c: SubWidgetV3): string {
+    const typeTitle = getWidget(c.type)?.spec.title[$locale] ?? c.type;
+    const parts: string[] = [];
+    if (c.capability_id) {
+      const b = boundCapabilities(c as WidgetV2, devices).find((x) => x.cap.id === c.capability_id);
+      if (b) parts.push(b.cap.name ? `${b.device.name}: ${b.cap.name}` : b.device.name);
+    }
+    const dt = (c.config as { display_type?: unknown } | undefined)?.display_type;
+    if (typeof dt === 'string') {
+      const key = `widgets.info.${c.type === 'info_average' ? 'average' : 'count'}.${dt}`;
+      const label = t(key);
+      parts.push(label === key ? dt : label);
+    }
+    const room = c.area_id ? areas.find((a) => a.id === c.area_id)?.name : '';
+    const what = parts.length > 0 ? `${typeTitle}: ${parts.join(' ')}` : typeTitle;
+    return room ? `${what} (${room})` : what;
+  }
+
+  const chipBroken = (c: SubWidgetV3) =>
+    brokenReason(c as WidgetV2, getWidget(c.type)?.spec, devices, areaIds, $foreignWidgetsState === 'loading');
+
+  function addChip(entry: PaletteEntry, type: string) {
+    const reg = getWidget(type);
+    if (!layout || !reg || chips.length >= MAX_CHIPS) return;
+    const id = newChipId(layout, chips);
+    const config = initialConfig(reg.spec.configSchema);
+    drafts.applySubheader([...chips, { id, type, ...entry.ref, ...(config ? { config } : {}) }]);
+    notice = '';
+    paletteOpen = false;
+    say(t('editor.announce.added', { title: entry.label }));
+    // A count or average starts with the first display type: the settings show which.
+    if (config) chipConfigId = id;
+  }
+
+  function moveChipBy(c: SubWidgetV3, delta: number) {
+    const next = moveChip(chips, c.id, delta);
+    if (next === chips) return;
+    drafts.applySubheader(next);
+    notice = '';
+    say(t('editor.announce.chip_moved', { title: chipTitle(c), n: next.indexOf(c) + 1 }));
+  }
+
+  function applyChip(c: SubWidgetV3, change: WidgetSettingsChange) {
+    const next: SubWidgetV3 = { ...c };
+    if (change.config) next.config = change.config;
+    if (change.areaId !== undefined) {
+      if (change.areaId) next.area_id = change.areaId;
+      else delete next.area_id;
+    }
+    drafts.applySubheader(chips.map((x) => (x.id === c.id ? next : x)));
+    notice = '';
+    chipConfigId = null;
+  }
+
+  function removeChip(c: SubWidgetV3) {
+    drafts.applySubheader(chips.filter((x) => x.id !== c.id));
+    notice = '';
+    chipConfigId = null;
+    say(t('editor.announce.removed', { title: chipTitle(c) }));
+  }
+
+  // --- tabs ------------------------------------------------------------------
+
+  const tabName = (x: { title: string }) => x.title || t('editor.tabs.default_title');
+  const tabFormId = `tabform-${Math.random().toString(36).slice(2)}`;
+
+  function selectTab(id: string) {
+    selectedId = null;
+    configOpen = false;
+    chipConfigId = null;
+    drafts.selectTab(id);
+  }
+
+  function submitTab(e?: Event) {
+    e?.preventDefault();
+    if (!tabDialog || !tabDialog.title.trim()) return;
+    const { id, title } = tabDialog;
+    tabDialog = null;
+    if (id) drafts.renameTab(id, title);
+    else {
+      selectedId = null;
+      configOpen = false;
+      drafts.addTab(title, t('editor.tabs.default_title'));
+    }
+    notice = '';
+  }
+
+  function deleteTab(id: string) {
+    const x = drafts.tabs.find((tb) => tb.id === id);
+    if (!x) return;
+    confirmer.ask(t('editor.tabs.delete_confirm', { title: tabName(x) }), () => {
+      selectedId = null;
+      configOpen = false;
+      chipConfigId = null;
+      drafts.removeTab(id);
+      notice = '';
+    }, t('editor.tabs.delete'));
+  }
+
   // --- toolbar -------------------------------------------------------------
 
   async function selectFF(ff: FormFactor) {
     selectedId = null;
     configOpen = false;
+    chipConfigId = null;
     await drafts.select(ff);
   }
 
@@ -392,6 +524,7 @@
     confirmer.ask(t('editor.discard_confirm'), async () => {
       selectedId = null;
       configOpen = false;
+      chipConfigId = null;
       await drafts.discard();
     }, t('editor.discard'));
   }
@@ -414,7 +547,7 @@
 
   // Undo/redo shortcuts, not while typing into a field or a dialog is open.
   function onWindowKey(e: KeyboardEvent) {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey || paletteOpen || configOpen || confirmer.current) return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || paletteOpen || configOpen || chipConfigId || tabDialog || confirmer.current) return;
     const el = e.target as HTMLElement | null;
     if (el?.closest('input, textarea, select, [contenteditable="true"]')) return;
     const k = e.key.toLowerCase();
@@ -465,7 +598,7 @@
   onselect={(ff) => void selectFF(ff)}
   oncreateown={() => drafts.createOwn()}
   onremoveown={removeOwn}
-  onadd={() => (paletteOpen = true)}
+  onadd={() => openPalette('grid')}
   onfit={(fit) => layout && apply({ ...layout, fit })}
   ondiscard={discard}
   onsave={() => void save()}
@@ -510,8 +643,60 @@
   {/if}
   {#if overflow}<p class="warn" role="status">{t('editor.fit_overflow')}</p>{/if}
 
+  <!-- The tabs belong to the dashboard: changes apply to every form factor. -->
+  <div class="tabbar" role="group" aria-label={t('editor.tabs.label')}>
+    {#each drafts.tabs as x, i (x.id)}
+      <button type="button" class="tab" aria-pressed={drafts.tabId === x.id} onclick={() => selectTab(x.id)}>{tabName(x)}</button>
+      {#if drafts.tabId === x.id}
+        <span class="tab-actions">
+          <button type="button" class="secondary icon" aria-label={t('editor.tabs.rename')} title={t('editor.tabs.rename')}
+            onclick={() => (tabDialog = { id: x.id, title: x.title })}><Icon path={mdiPencil} size="1.1em" /></button>
+          <button type="button" class="secondary icon" disabled={i === 0} aria-label={t('editor.tabs.left')} title={t('editor.tabs.left')}
+            onclick={() => drafts.moveTab(x.id, -1)}><Icon path={mdiArrowLeft} size="1.1em" /></button>
+          <button type="button" class="secondary icon" disabled={i === drafts.tabs.length - 1} aria-label={t('editor.tabs.right')} title={t('editor.tabs.right')}
+            onclick={() => drafts.moveTab(x.id, 1)}><Icon path={mdiArrowRight} size="1.1em" /></button>
+          {#if drafts.tabs.length > 1}
+            <button type="button" class="secondary icon" aria-label={t('editor.tabs.delete')} title={t('editor.tabs.delete')}
+              onclick={() => deleteTab(x.id)}><Icon path={mdiDelete} size="1.1em" /></button>
+          {/if}
+        </span>
+      {/if}
+    {/each}
+    <button type="button" class="secondary add-tab" disabled={drafts.tabs.length >= MAX_TABS} onclick={() => (tabDialog = { id: null, title: '' })}
+      ><Icon path={mdiPlus} size="1.1em" /> {t('editor.tabs.add')}</button
+    >
+  </div>
+
   <div class="workspace">
     <div class="canvas" bind:this={canvas} style:max-width={WIDTH[drafts.ff]} data-form-factor={drafts.ff}>
+      {#if editable || chips.length > 0}
+        <section class="esub" aria-label={t('editor.subheader.label')}>
+          {#if chips.length === 0}<p class="meta empty">{t('editor.subheader.empty')}</p>{/if}
+          <ul class="chips">
+            {#each chips as c, i (c.id)}
+              {@const title = chipTitle(c)}
+              <li class="chip" class:broken={chipBroken(c) !== null}>
+                <span class="chip-title">{title}</span>
+                {#if editable}
+                  <button type="button" class="secondary icon" disabled={i === 0} aria-label={t('editor.subheader.left', { title })}
+                    onclick={() => moveChipBy(c, -1)}><Icon path={mdiArrowLeft} size="1em" /></button>
+                  <button type="button" class="secondary icon" disabled={i === chips.length - 1} aria-label={t('editor.subheader.right', { title })}
+                    onclick={() => moveChipBy(c, 1)}><Icon path={mdiArrowRight} size="1em" /></button>
+                  <button type="button" class="secondary icon" aria-label={t('editor.settings_of', { title })}
+                    onclick={() => (chipConfigId = c.id)}><Icon path={mdiCog} size="1em" /></button>
+                {/if}
+              </li>
+            {/each}
+            {#if editable}
+              <li>
+                <button type="button" class="secondary" disabled={chips.length >= MAX_CHIPS} onclick={() => openPalette('subheader')}
+                  ><Icon path={mdiPlus} size="1.1em" /> {t('editor.subheader.add')}</button
+                >
+              </li>
+            {/if}
+          </ul>
+        </section>
+      {/if}
       <div class="sections" style:--dash-cols={cols}>
       {#each layout.sections as section, i (section.id)}
         {@const name = section.title || t('editor.section_untitled')}
@@ -615,7 +800,7 @@
       {#if editable}
         <div class="row add">
           <button type="button" class="secondary" onclick={newSection}><Icon path={mdiPlus} size="1.1em" /> {t('editor.add_section')}</button>
-          <button type="button" class="secondary" onclick={() => (paletteOpen = true)}><Icon path={mdiPlus} size="1.1em" /> {t('editor.add_widget')}</button>
+          <button type="button" class="secondary" onclick={() => openPalette('grid')}><Icon path={mdiPlus} size="1.1em" /> {t('editor.add_widget')}</button>
         </div>
       {/if}
     </div>
@@ -643,9 +828,57 @@
     {/key}
   {/if}
 
-  {#if paletteOpen}
+  {#if chipConfigId && editable}
+    {@const c = chips.find((x) => x.id === chipConfigId)}
+    {#if c}
+      {@const entry = getWidget(c.type)}
+      {#key c.id}
+        <WidgetSettings
+          widget={c}
+          spec={entry?.spec}
+          title={chipTitle(c)}
+          target=""
+          broken={chipBroken(c)}
+          typeChoices={entry ? [entry] : []}
+          sections={[]}
+          sectionId=""
+          areas={ROOM_TYPES.has(c.type) ? areas : undefined}
+          onapply={(change) => applyChip(c, change)}
+          onremove={() => removeChip(c)}
+          oncancel={() => (chipConfigId = null)}
+        />
+      {/key}
+    {/if}
+  {/if}
+
+  {#if paletteOpen && paletteZone === 'subheader'}
+    <Palette
+      {entries}
+      title={t('editor.subheader.add')}
+      searchHint={t('editor.subheader.search_hint')}
+      onadd={(entry, type) => addChip(entry, type)}
+      oncancel={() => (paletteOpen = false)}
+    />
+  {:else if paletteOpen}
     <Palette {entries} sections={sectionChoices} sectionId={paletteSection} onadd={add} oncancel={() => (paletteOpen = false)} />
   {/if}
+{/if}
+
+{#if tabDialog}
+  <Dialog title={tabDialog.id ? t('editor.tabs.rename') : t('editor.tabs.add')} oncancel={() => (tabDialog = null)}>
+    <form id={tabFormId} onsubmit={submitTab}>
+      <label class="field">
+        <span>{t('editor.tabs.title')}</span>
+        <input type="text" bind:value={tabDialog.title} maxlength={MAX_TAB_TITLE} required autocomplete="off" />
+      </label>
+    </form>
+    {#snippet footer()}
+      <button type="button" class="secondary" onclick={() => (tabDialog = null)}>{t('common.cancel')}</button>
+      <button type="button" disabled={!tabDialog?.title.trim()} onclick={() => submitTab()}
+        >{tabDialog?.id ? t('editor.config.apply') : t('editor.palette.add')}</button
+      >
+    {/snippet}
+  </Dialog>
 {/if}
 
 <ConfirmHost c={confirmer} />
@@ -776,5 +1009,75 @@
   }
   .add {
     margin-top: var(--space-4);
+  }
+  /* Tab bar: the tabs as toggle buttons, the edited one with its actions. */
+  .tabbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    margin-bottom: var(--space-3);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--color-border);
+  }
+  .tab {
+    background: transparent;
+    color: var(--color-text-muted);
+    border: 1px solid transparent;
+    border-radius: var(--radius-m);
+  }
+  .tab[aria-pressed='true'] {
+    color: var(--color-text);
+    border-color: var(--color-accent);
+    font-weight: 600;
+  }
+  .tab-actions {
+    display: inline-flex;
+    gap: 2px;
+    margin-inline-end: var(--space-2);
+  }
+  .add-tab {
+    margin-inline-start: auto;
+  }
+  /* Subheader: the chips of the tab in their order, wrapping. */
+  .esub {
+    margin-bottom: var(--space-4);
+    padding: var(--space-2);
+    border: 1px dashed var(--color-border);
+    border-radius: var(--radius-l);
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 2px 2px var(--space-3);
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    background: var(--color-surface);
+    font-size: var(--font-size-s);
+  }
+  .chip.broken {
+    border-color: var(--color-problem);
+  }
+  .chip-title {
+    margin-inline-end: var(--space-1);
+  }
+  .chip .icon {
+    padding: var(--space-1);
+    border-radius: 999px;
+  }
+  .field {
+    display: grid;
+    gap: var(--space-1);
+    font-size: var(--font-size-s);
   }
 </style>
