@@ -553,3 +553,12 @@ func (s *Store) SetCalendars(ctx context.Context, sourceID string, want []Remote
 		return s.addCalendars(ctx, tx, sourceID, add)
 	})
 }
+
+// ---- Trigger log ----
+
+// PruneTriggerLog removes the trigger log entries planned before the
+// given time (the daily cleanup keeps 3 days).
+func (s *Store) PruneTriggerLog(ctx context.Context, before time.Time) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM calendar_trigger_log WHERE fire_at < ?`, store.FormatTime(before))
+	return err
+}
