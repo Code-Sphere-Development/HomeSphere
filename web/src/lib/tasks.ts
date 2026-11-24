@@ -214,16 +214,19 @@ const feedDeps: FeedDeps = {
     const offs = [onTasksChanged((ids) => reload(ids)), onAccessChanged(() => reload(null)), onReconnected(() => reload(null))];
     return () => offs.forEach((off) => off());
   },
-  onSessionChange(reset) {
-    let user: string | undefined | null = null; // null: not seen yet
-    return session.subscribe((s) => {
-      if (!s.loaded) return;
-      const id = s.state?.authenticated ? s.state.user?.id : undefined;
-      if (user !== null && id !== user) reset();
-      user = id;
-    });
-  }
+  onSessionChange: onUserChange
 };
+
+/** Calls reset when another user signs in (or the user signs out) after the first known session; returns its removal. */
+export function onUserChange(reset: () => void): () => void {
+  let user: string | undefined | null = null; // null: not seen yet
+  return session.subscribe((s) => {
+    if (!s.loaded) return;
+    const id = s.state?.authenticated ? s.state.user?.id : undefined;
+    if (user !== null && id !== user) reset();
+    user = id;
+  });
+}
 
 /** Longest wait for a day change (timers misbehave beyond ~24 days; a day is plenty). */
 const MAX_DAY_WAIT = 86400000;

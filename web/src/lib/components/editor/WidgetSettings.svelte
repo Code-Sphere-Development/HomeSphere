@@ -12,6 +12,8 @@
 <script lang="ts">
   import { analyze, usesFormat, type Choice, type Choices } from '$lib/admin/schema';
   import { taskLists } from '$lib/tasks';
+  import { byName } from '$lib/calendar/format';
+  import { calendarList } from '$lib/calendar/store.svelte';
   import { locale, t } from '$lib/i18n';
   import type { WidgetSpec } from '$lib/widgets/contract';
   import type { RegisteredWidget } from '$lib/widgets/registry';
@@ -80,7 +82,21 @@
       else if (s.status !== 'loading') taskListChoices = [];
     });
   });
-  const choices = $derived<Choices>(taskListChoices ? { 'task-list': taskListChoices } : {});
+  // Calendars ("format": "calendar") likewise: those the viewer sees, by name.
+  const needsCalendars = $derived(usesFormat(currentSpec?.configSchema, 'calendar'));
+  let calendarChoices = $state<Choice[] | null>(null);
+  $effect(() => {
+    if (!needsCalendars) return;
+    return calendarList.subscribe((s) => {
+      if (s.data) calendarChoices = byName(s.data).map((c) => ({ value: c.id, label: c.name }));
+      else if (s.status !== 'loading') calendarChoices = [];
+    });
+  });
+  const choices = $derived<Choices>({
+    ...(taskListChoices ? { 'task-list': taskListChoices } : {}),
+    ...(calendarChoices ? { calendar: calendarChoices } : {})
+  });
+  const waiting = $derived((needsTaskLists && taskListChoices === null) || (needsCalendars && calendarChoices === null));
   const fields = $derived(currentSpec?.configSchema ? analyze(currentSpec.configSchema, {}, choices) : null);
   const hasForm = $derived(!!currentSpec && !!fields && fields.length > 0);
   const formId = `wset-${Math.random().toString(36).slice(2)}`;
@@ -135,7 +151,7 @@
       </label>
     {/if}
 
-    {#if hasForm && currentSpec && needsTaskLists && taskListChoices === null}
+    {#if hasForm && currentSpec && waiting}
       <p class="meta" role="status">{t('common.loading')}</p>
     {:else if hasForm && currentSpec}
       {#key type}

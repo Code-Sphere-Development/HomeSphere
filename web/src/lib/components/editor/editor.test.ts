@@ -381,6 +381,7 @@ test('the grid palette never offers info chips (zone subheader); they are regist
   expect(registry.listWidgets({ displayType: 'temperature' }).some((w) => w.spec.type === 'info_value')).toBe(false);
   expect(registry.listWidgets({ zone: 'subheader' }).map((w) => w.spec.type).sort()).toEqual([
     'info_average',
+    'info_calendar',
     'info_count',
     'info_health',
     'info_tasks',
@@ -1031,7 +1032,14 @@ test('edit mode: the subheader palette lists only info types, the section palett
   let dialog = await screen.findByRole('dialog');
   const names = within(dialog).getAllByRole('button', { name: / hinzufügen$/ }).map((b) => b.getAttribute('aria-label'));
   expect(names.sort()).toEqual(
-    ['Garten: Temperatur hinzufügen', 'Info: Anzahl hinzufügen', 'Info: Aufgaben hinzufügen', 'Info: Mittelwert hinzufügen', 'Info: Probleme hinzufügen'].sort()
+    [
+      'Garten: Temperatur hinzufügen',
+      'Info: Anzahl hinzufügen',
+      'Info: Aufgaben hinzufügen',
+      'Info: Mittelwert hinzufügen',
+      'Info: Nächster Termin hinzufügen',
+      'Info: Probleme hinzufügen'
+    ].sort()
   );
   expect(dialog.textContent).toContain('Info: Wert'); // the capability becomes an info_value chip
   expect(within(dialog).queryByLabelText('In Abschnitt')).toBeNull();

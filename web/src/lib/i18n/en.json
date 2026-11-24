@@ -127,7 +127,7 @@
     "group_empty": "A group needs at least one member.",
     "group_member_invalid": "A chosen member does not exist (any more) or cannot be grouped.",
     "group_cycle": "A group must not contain itself (not even through other groups).",
-    "not_convertible": "The “Aufgaben” (tasks) dashboard adapts to each viewer’s rights and cannot be converted or exported as a template."
+    "not_convertible": "The “Aufgaben” (tasks) and “Kalender” (calendar) dashboards adapt to each viewer’s rights and cannot be converted or exported as a template."
   },
   "state": {
     "unknown": "unknown",
@@ -1742,7 +1742,10 @@
       "list_ids": "Lists (none: all with recurring tasks)",
       "area": "Room",
       "area_all": "All rooms",
-      "display_type": "Display type"
+      "display_type": "Display type",
+      "calendar_ids": "Calendars (none: all visible)",
+      "days": "Days",
+      "max_items": "At most this many events"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",
@@ -2747,5 +2750,72 @@
     },
     "empty_admin": "There are no task lists yet.",
     "empty": "There are no tasks for you yet."
+  },
+  "calendar": {
+    "private": "Private event",
+    "untitled": "(no title)",
+    "all_day": "All day",
+    "until": "until {time}",
+    "from": "from {time}",
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "now": "now",
+    "no_calendars": "There are no calendars for you yet.",
+    "failed": "The events could not be loaded.",
+    "open": "{title}, {time}: details",
+    "agenda": {
+      "empty": "No events in the next {n} days.",
+      "empty_one": "No events today.",
+      "add": "+ Event",
+      "add_label": "Add event"
+    },
+    "month": {
+      "prev": "Previous month",
+      "next": "Next month",
+      "today": "Today",
+      "more": "+{n} more",
+      "day": "{date}: {n} events",
+      "day_one": "{date}: 1 event",
+      "day_none": "{date}: no events",
+      "list": "Events on {date}",
+      "empty_day": "No events."
+    },
+    "chip": {
+      "free": "Free today",
+      "next": "Next event",
+      "today": "Today"
+    },
+    "dialog": {
+      "new_title": "New event",
+      "edit_title": "Edit event",
+      "view_title": "Event",
+      "title": "Title",
+      "all_day": "All day",
+      "start": "Start",
+      "end": "End",
+      "location": "Location",
+      "description": "Note",
+      "calendar": "Calendar",
+      "when": "When",
+      "recurring": "Recurring event",
+      "edit_in_app": "Edit in the calendar app",
+      "read_only_recurring": "Recurring events cannot be changed here.",
+      "read_only_calendar": "This calendar cannot be changed here (subscription or read-only).",
+      "save": "Save",
+      "delete": "Delete",
+      "delete_confirm": "Really delete?",
+      "title_required": "Please enter a title.",
+      "start_required": "Please enter start and end.",
+      "end_before_start": "The end must be after the start.",
+      "no_calendar": "There is no calendar you may write to.",
+      "conflict": "The event was changed in the calendar app meanwhile. Please close the dialog and open it again.",
+      "ambiguous": "Several events carry the same identifier. Please edit it in the calendar app.",
+      "read_only": "This calendar or event cannot be changed here.",
+      "recurring_error": "Recurring events cannot be changed here.",
+      "remote": "The calendar server cannot be reached right now. Please try again later.",
+      "invalid": "The input is invalid. Please check it.",
+      "save_failed": "The event could not be saved.",
+      "delete_failed": "The event could not be deleted."
+    }
   }
 }

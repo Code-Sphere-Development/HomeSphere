@@ -278,8 +278,8 @@ func TestBuiltinSpecsMatchWebCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"tile", "light", "climate", "cover", "lock", "media", "value", "graph", "group", "area",
-		"health_summary", "health_list", "task_list", "chore_week", "camera", "clock", "text", "spacer",
-		"info_value", "info_count", "info_average", "info_tasks", "info_health"}
+		"health_summary", "health_list", "task_list", "chore_week", "calendar_agenda", "calendar_month", "camera", "clock", "text", "spacer",
+		"info_value", "info_count", "info_average", "info_tasks", "info_health", "info_calendar"}
 	// Configs for types whose schema requires a field.
 	configs := map[string]json.RawMessage{"task_list": json.RawMessage(`{"list_id":"l1"}`),
 		"info_count": json.RawMessage(`{"display_type":"window"}`), "info_average": json.RawMessage(`{"display_type":"temperature"}`)}
@@ -662,6 +662,31 @@ func TestValidateZones(t *testing.T) {
 	wantCode(t, Validate(badCfg, 12, cat, noRefs{}), CodeInvalidConfig)
 	unknown := v3(TabV3{ID: "main", Subheader: []SubWidget{{ID: "i1", Type: "info_nope"}}})
 	wantCode(t, Validate(unknown, 12, cat, noRefs{}), CodeUnknownType)
+}
+
+func TestCalendarWidgetZones(t *testing.T) {
+	cat := BuiltinCatalog()
+	// The agenda and the month stand in sections only, the chip in the subheader only.
+	grid := oneSection(WidgetV2{ID: "w1", Type: "calendar_agenda", X: ptr(0), Y: ptr(0), W: 4, H: 5, Config: json.RawMessage(`{"calendar_ids":["c1"],"days":14,"max_items":20}`)},
+		WidgetV2{ID: "w2", Type: "calendar_month", X: ptr(4), Y: ptr(0), W: 8, H: 6, Config: json.RawMessage(`{"calendar_ids":[]}`)})
+	if err := Validate(grid, 12, cat, noRefs{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, typ := range []string{"calendar_agenda", "calendar_month"} {
+		inSub := v3(TabV3{ID: "main", Subheader: []SubWidget{{ID: "i1", Type: typ}}})
+		wantCode(t, Validate(inSub, 12, cat, noRefs{}), CodeZone)
+	}
+	chip := v3(TabV3{ID: "main", Subheader: []SubWidget{{ID: "i1", Type: "info_calendar", Config: json.RawMessage(`{"calendar_ids":["c1","c2"]}`)}}})
+	if err := Validate(chip, 12, cat, noRefs{}); err != nil {
+		t.Fatal(err)
+	}
+	inSection := oneSection(WidgetV2{ID: "w1", Type: "info_calendar", W: 1, H: 1})
+	wantCode(t, Validate(inSection, 12, cat, noRefs{}), CodeZone)
+	// days is 1–30; calendar_ids holds strings.
+	for _, cfg := range []string{`{"days":0}`, `{"days":31}`, `{"calendar_ids":[1]}`, `{"max_items":0}`} {
+		bad := oneSection(WidgetV2{ID: "w1", Type: "calendar_agenda", W: 4, H: 5, Config: json.RawMessage(cfg)})
+		wantCode(t, Validate(bad, 12, cat, noRefs{}), CodeInvalidConfig)
+	}
 }
 
 func TestValidateSubheaderLimit(t *testing.T) {
