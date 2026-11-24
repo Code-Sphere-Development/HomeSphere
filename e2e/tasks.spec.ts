@@ -218,8 +218,15 @@ test('Benutzer ohne Eintrag sieht die Liste nicht: Widget â€žKeine Berechtigungâ
   await ok(admin.request, 'PUT', `/admin/dashboards/${d.id}/access`, [{ user_id: outsiderId, allowed: true }]);
   const view = await ok(admin.request, 'GET', `/dashboards/${d.slug}?form_factor=desktop`);
   const layout = {
-    ...view.layout,
-    sections: [{ id: 's1', title: '', area_id: '', collapsible: false, widgets: [{ id: 'w1', type: 'task_list', x: 0, y: 0, w: 4, h: 4, config: { list_id: listId } }] }]
+    version: 3,
+    fit: view.layout.fit,
+    tabs: [
+      {
+        id: view.layout.tabs[0].id,
+        subheader: [],
+        sections: [{ id: 's1', title: '', area_id: '', collapsible: false, widgets: [{ id: 'w1', type: 'task_list', x: 0, y: 0, w: 4, h: 4, config: { list_id: listId } }] }]
+      }
+    ]
   };
   await ok(admin.request, 'PUT', `/admin/dashboards/${d.id}/layouts/desktop`, { revision: view.revision, layout });
 

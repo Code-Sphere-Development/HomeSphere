@@ -183,8 +183,15 @@ test('Widget installieren, auf ein Dashboard legen: es läuft im Rahmen und scha
   dashSlug = d.slug;
   const view = await ok(admin.request, 'GET', `/dashboards/${d.slug}?form_factor=desktop`);
   const layout = {
-    ...view.layout,
-    sections: [{ id: 's1', title: 'Markt', area_id: '', collapsible: false, widgets: [{ id: 'w1', type: 'x-e2e-schalter', w: 2, h: 1, capability_id: lampCap }] }]
+    version: 3,
+    fit: view.layout.fit,
+    tabs: [
+      {
+        id: view.layout.tabs[0].id,
+        subheader: [],
+        sections: [{ id: 's1', title: 'Markt', area_id: '', collapsible: false, widgets: [{ id: 'w1', type: 'x-e2e-schalter', w: 2, h: 1, capability_id: lampCap }] }]
+      }
+    ]
   };
   await ok(admin.request, 'PUT', `/admin/dashboards/${d.id}/layouts/desktop`, { revision: view.revision, layout });
 
@@ -268,7 +275,9 @@ test('Vorlage aus dem Marktplatz anwenden: Plätze zuordnen, Dashboard entsteht'
   const d = list.find((x) => x.title === 'E2E aus Vorlage');
   expect(d).toBeTruthy();
   const view = await ok(admin.request, 'GET', `/dashboards/${d.slug}?form_factor=desktop`);
-  const widgets = (view.layout.sections as Json[]).flatMap((s) => s.widgets as Json[]);
+  // The template's layout is version 2; it is stored as version 3.
+  expect(view.layout.version).toBe(3);
+  const widgets = (view.layout.tabs as Json[]).flatMap((t) => (t.sections as Json[]).flatMap((s) => s.widgets as Json[]));
   expect(widgets).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'light', capability_id: lampCap })]));
 });
 
