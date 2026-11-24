@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -900,12 +899,7 @@ func (im *importer) background(d Dashboard) (dashboards.Background, error) {
 	}
 	hasImage := false
 	if b.Kind == dashboards.BackgroundImage {
-		hasImage = im.bgDir != "" && !strings.ContainsAny(d.ID, `/\.`)
-		if hasImage {
-			fi, err := os.Stat(filepath.Join(im.bgDir, d.ID))
-			hasImage = err == nil && fi.Mode().IsRegular()
-		}
-		if !hasImage {
+		if hasImage = dashboards.BackgroundFileExists(im.bgDir, d.ID); !hasImage {
 			return dashboards.Background{Kind: dashboards.BackgroundNone}, nil
 		}
 	}

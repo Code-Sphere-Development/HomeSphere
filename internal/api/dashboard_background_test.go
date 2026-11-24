@@ -2,6 +2,8 @@ package api
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -125,6 +127,23 @@ func TestBackgroundImageVisibility(t *testing.T) {
 	allow(t, admin, id, annaID)
 	if r := anna.raw("GET", bgURL(id), nil); r.status != 200 {
 		t.Fatalf("with access: %d", r.status)
+	}
+	// An API token has the rights of its user: no access, 404; access, 200.
+	tok, _, err := e.ids.CreateToken(context.Background(), annaID, "bg", json.RawMessage(`{}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := admin.do("GET", bgURL(id), nil, "Authorization", "Bearer "+tok); r.status != 200 {
+		t.Fatalf("token (admin cookie wins or token ok): %d", r.status)
+	}
+	other := e.browser()
+	if r := other.do("GET", bgURL(id), nil, "Authorization", "Bearer "+tok); r.status != 200 {
+		t.Fatalf("token with access: %d", r.status)
+	}
+	id3, _ := newDash(t, admin, "Privat", nil)
+	admin.raw("PUT", bgAdmin(id3), testPNG)
+	if r := other.do("GET", bgURL(id3), nil, "Authorization", "Bearer "+tok); r.status != 404 {
+		t.Fatalf("token without access: %d", r.status)
 	}
 	// Unknown dashboard and a dashboard without image look the same: 404.
 	id2, _ := newDash(t, admin, "Leer", nil)

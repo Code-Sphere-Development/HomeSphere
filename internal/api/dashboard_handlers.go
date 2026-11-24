@@ -709,6 +709,13 @@ func (s *server) getBackgroundImage(w http.ResponseWriter, r *http.Request) {
 		notFound(w, r)
 		return
 	}
+	// A matching ETag answers without reading the file (hash is cached).
+	if h := s.deps.Dashboards.BackgroundImageHash(ctx, d.ID); h != "" && r.Header.Get("If-None-Match") == `"`+h+`"` {
+		w.Header().Set("ETag", `"`+h+`"`)
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	img, err := s.deps.Dashboards.BackgroundImage(ctx, d.ID)
 	if errors.Is(err, dashboards.ErrNotFound) {
 		notFound(w, r)
