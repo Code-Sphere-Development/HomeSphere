@@ -11,6 +11,7 @@ import (
 	"maps"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -885,6 +886,8 @@ func (im *importer) adoptDefault(d Dashboard) error {
 	return im.exec("dashboard", d.ID, `DELETE FROM dashboards WHERE id = ?`, old)
 }
 
+var tabIDRe = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+
 func (im *importer) dashboard(d Dashboard) error {
 	if strings.TrimSpace(d.Slug) == "" || strings.TrimSpace(d.Title) == "" {
 		return invalid("dashboard", d.ID, "slug and title required")
@@ -914,6 +917,23 @@ func (im *importer) dashboard(d Dashboard) error {
 	}
 	if err := im.exec("dashboard", d.ID, `DELETE FROM dashboard_layouts WHERE dashboard_id = ?`, d.ID); err != nil {
 		return err
+	}
+	if err := im.exec("dashboard", d.ID, `DELETE FROM dashboard_tabs WHERE dashboard_id = ?`, d.ID); err != nil {
+		return err
+	}
+	if len(d.Tabs) > 12 {
+		return invalid("dashboard", d.ID, "at most 12 tabs")
+	}
+	seenTabs := map[string]bool{}
+	for i, t := range d.Tabs {
+		if !tabIDRe.MatchString(t.ID) || seenTabs[t.ID] || strings.TrimSpace(t.Title) == "" {
+			return invalid("dashboard", d.ID, "invalid or duplicate tab %q", t.ID)
+		}
+		seenTabs[t.ID] = true
+		if err := im.exec("dashboard", d.ID, `INSERT INTO dashboard_tabs (dashboard_id, id, title, icon, position) VALUES (?, ?, ?, ?, ?)`,
+			d.ID, t.ID, t.Title, t.Icon, i); err != nil {
+			return err
+		}
 	}
 	for _, ff := range slices.Sorted(maps.Keys(d.Layouts)) {
 		if !formFactors[ff] {

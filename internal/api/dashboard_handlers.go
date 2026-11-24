@@ -216,6 +216,11 @@ func (s *server) getDashboard(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	tabs, err := s.deps.Dashboards.Tabs(ctx, d.ID)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	var from *string
 	if view.InheritedFrom != "" {
 		f := string(view.InheritedFrom)
@@ -223,10 +228,11 @@ func (s *server) getDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Dashboard     dashboardView       `json:"dashboard"`
+		Tabs          []dashboards.Tab    `json:"tabs"`
 		Layout        dashboards.LayoutV2 `json:"layout"`
 		Revision      int                 `json:"revision"`
 		InheritedFrom *string             `json:"inherited_from"`
-	}{viewDashboard(d), view.Layout, view.Revision, from})
+	}{viewDashboard(d), tabs, view.Layout, view.Revision, from})
 }
 
 // ownClient checks a client_id of a request: "" is allowed (the user's own
@@ -652,6 +658,39 @@ func (s *server) adminPutDashboardLayout(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, struct {
 		Revision int `json:"revision"`
 	}{rev})
+}
+
+// adminPutDashboardTabs replaces the tabs of an own dashboard; content of
+// removed tabs is pruned from the stored layouts (their revisions grow).
+func (s *server) adminPutDashboardTabs(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Tabs []dashboards.Tab `json:"tabs"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	d, err := s.deps.Dashboards.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	if err := s.deps.Dashboards.SetTabs(r.Context(), d.ID, req.Tabs); err != nil {
+		s.dashboardError(w, r, err)
+		return
+	}
+	tabs, err := s.deps.Dashboards.Tabs(r.Context(), d.ID)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	ids := make([]string, len(req.Tabs))
+	for i, t := range req.Tabs {
+		ids[i] = t.ID
+	}
+	s.recordAdmin(r, "dashboard.tabs.put", "dashboard", d.ID, d.Title, map[string]any{"tabs": ids})
+	writeJSON(w, http.StatusOK, struct {
+		Tabs []dashboards.Tab `json:"tabs"`
+	}{tabs})
 }
 
 func (s *server) adminDeleteDashboardLayout(w http.ResponseWriter, r *http.Request) {

@@ -539,7 +539,11 @@ func (s *Service) StoredLayout(ctx context.Context, dashboardID string, ff FormF
 		if err != nil {
 			return StoredLayout{}, false, fmt.Errorf("dashboards: layout %s/%s: %w", dashboardID, f, err)
 		}
-		out := StoredLayout{Layout: Place(l, Columns(f)), From: f}
+		tabs, err := tabsOf(ctx, s.db, dashboardID)
+		if err != nil {
+			return StoredLayout{}, false, err
+		}
+		out := StoredLayout{Layout: Place(normalizeTabs(l, tabs), Columns(f)), From: f}
 		if f == ff {
 			out.Revision = rev
 		}
@@ -741,7 +745,11 @@ func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.
 		return LayoutView{}, err
 	}
 	if !ok {
-		return LayoutView{Layout: EmptyLayout()}, nil
+		tabs, err := tabsOf(ctx, s.db, d.ID)
+		if err != nil {
+			return LayoutView{}, err
+		}
+		return LayoutView{Layout: normalizeTabs(EmptyLayout(), tabs)}, nil
 	}
 	v := LayoutView{Layout: restrictToVisible(st.Layout, visible, s.catalog, extraAreas...), Revision: st.Revision}
 	if st.From != ff {

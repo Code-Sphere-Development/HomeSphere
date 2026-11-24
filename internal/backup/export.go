@@ -161,8 +161,16 @@ type Dashboard struct {
 	ShowInSidebar bool           `yaml:"show_in_sidebar"`
 	Position      int            `yaml:"position"`
 	Template      *string        `yaml:"template"`
+	Tabs          []Tab          `yaml:"tabs"`
 	Layouts       map[string]any `yaml:"layouts"`
 	Access        []Access       `yaml:"access"`
+}
+
+// Tab is a tab of a dashboard (none: one implicit tab "main").
+type Tab struct {
+	ID    string `yaml:"id"`
+	Title string `yaml:"title"`
+	Icon  string `yaml:"icon"`
 }
 
 // Access is an entry of an access list (exactly one of UserID and RoleID).
@@ -632,11 +640,25 @@ func loadDashboards(ctx context.Context, q querier, c *config) error {
 		if template.Valid {
 			d.Template = &template.String
 		}
-		d.Layouts, d.Access = map[string]any{}, []Access{}
+		d.Layouts, d.Access, d.Tabs = map[string]any{}, []Access{}, []Tab{}
 		index[d.ID] = len(c.Dashboards)
 		c.Dashboards = append(c.Dashboards, d)
 		return nil
 	}, `SELECT id, slug, title, icon, nav_icon, show_in_sidebar, position, template FROM dashboards ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	err = scanAll(ctx, q, func(r *sql.Rows) error {
+		var id string
+		var t Tab
+		if err := r.Scan(&id, &t.ID, &t.Title, &t.Icon); err != nil {
+			return err
+		}
+		if i, ok := index[id]; ok {
+			c.Dashboards[i].Tabs = append(c.Dashboards[i].Tabs, t)
+		}
+		return nil
+	}, `SELECT dashboard_id, id, title, icon FROM dashboard_tabs ORDER BY dashboard_id, position, id`)
 	if err != nil {
 		return err
 	}
