@@ -534,6 +534,16 @@ test('edit mode: a standard dashboard is not editable and points to the Verwaltu
   expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull();
 });
 
+test('edit mode: the toolbar has no template export', async () => {
+  serveDashboard({
+    phone: { layout: layoutOf([]), revision: 1, inherited_from: null }
+  });
+  const { container } = renderEditor([]);
+  await screen.findByRole('button', { name: 'Speichern' });
+  expect(screen.queryByText('Als Vorlage exportieren')).toBeNull();
+  expect(container.querySelector('a[download]')).toBeNull();
+});
+
 test('edit mode: in-app navigation with unsaved changes is held and asked for', async () => {
   const nav = await import('$app/navigation');
   const a = cap('a');

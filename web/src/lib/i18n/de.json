@@ -793,7 +793,6 @@
       "slug": "Adresskürzel",
       "icon": "Symbol",
       "nav_icon": "Navigationssymbol",
-      "position": "Position",
       "sidebar": "In der Seitenleiste",
       "template": "Vorlage",
       "blank": "Leer",
@@ -809,7 +808,9 @@
       "convert": "In eigenes Dashboard umwandeln",
       "convert_confirm": "„{name}“ in ein eigenes Dashboard umwandeln? Danach lässt es sich auf dem Dashboard frei bearbeiten und wird nicht mehr automatisch aus den Geräten erzeugt; die Vorlage wird wieder angeboten.",
       "convert_short": "Umwandeln",
-      "not_convertible": "Nicht umwandelbar"
+      "not_convertible": "Nicht umwandelbar",
+      "move_up": "{title} nach oben",
+      "move_down": "{title} nach unten"
     },
     "plugins": {
       "title": "Plugins",
@@ -2465,8 +2466,7 @@
       "insecure": "Die Quelle wird über HTTP abgerufen. Der Index ist signiert, aber jeder auf dem Weg sieht, was geladen wird.",
       "install_version": "Diese Version installieren",
       "current": "Aktuell installiert",
-      "app_hint": "Apps installiert der Supervisor. Aus einer privaten Quelle nur, wenn ihr Schlüssel in compose.yaml steht.",
-      "template_hint": "Eine installierte Vorlage erscheint beim Anlegen eines Dashboards unter Verwaltung › Dashboards."
+      "app_hint": "Apps installiert der Supervisor. Aus einer privaten Quelle nur, wenn ihr Schlüssel in compose.yaml steht."
     },
     "actions": {
       "install": "Installieren",
@@ -2573,26 +2573,6 @@
       "manual": "Von Hand installiert",
       "upload": "Hochgeladen",
       "manage": "Im Marktplatz verwalten"
-    },
-    "template": {
-      "step_title": "Plätze zuordnen",
-      "step_intro": "Die Vorlage „{name}“ braucht Geräte, Fähigkeiten oder Räume aus deinem Zuhause.",
-      "optional": "optional",
-      "choose": "Bitte wählen",
-      "leave_empty": "– leer lassen –",
-      "none_options": "Nichts Passendes vorhanden",
-      "missing": "Noch zuzuordnen: {slots}",
-      "next": "Weiter",
-      "back": "Zurück",
-      "builtin": "Mitgeliefert",
-      "market": "Aus dem Marktplatz",
-      "export": "Als Vorlage exportieren",
-      "export_hint": "Lädt das gespeicherte Desktop-Layout als Vorlagendatei herunter; Geräte, Fähigkeiten und Räume werden zu Plätzen.",
-      "kinds": {
-        "capability": "Fähigkeit",
-        "device": "Gerät",
-        "area": "Raum"
-      }
     }
   },
   "floors": {

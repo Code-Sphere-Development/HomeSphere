@@ -1,6 +1,5 @@
 import { writable } from 'svelte/store';
 import { API_BASE, ApiError, request } from './api';
-import type { Area, Device } from './devices';
 import { errorMessage } from './errors';
 import { t } from './i18n';
 import { localized, type LocalizedText } from './plugins';
@@ -8,11 +7,12 @@ import { localized, type LocalizedText } from './plugins';
 /**
  * The marketplace (internal/api/market_handlers.go, all under
  * /admin/market): sources, the merged package list, installed packages
- * and install jobs; plus the slot step of marketplace dashboard templates.
+ * and install jobs.
  */
 
 export type PackageType = 'plugin' | 'widget' | 'template' | 'app';
-export const PACKAGE_TYPES: PackageType[] = ['plugin', 'widget', 'template', 'app'];
+/** The types the marketplace lists. Templates are never offered; 'template' stays in PackageType for old installed rows. */
+export const PACKAGE_TYPES: PackageType[] = ['plugin', 'widget', 'app'];
 export type PackageSort = 'name' | 'rating' | 'updated';
 
 /** sourceView. */
@@ -434,80 +434,13 @@ export async function reloadMarketUpdates(): Promise<void> {
   }
 }
 
-// --- Template slots (POST /admin/dashboards with template + slots) ---
-
-/** dashboards.Slot of a marketplace template. */
-export interface TemplateSlot {
-  id: string;
-  kind: 'capability' | 'device' | 'area';
-  capability_type?: string;
-  label: LocalizedText;
-  optional: boolean;
-}
+// --- Dashboard templates (GET /dashboards/templates): built-in ones only ---
 
 /** templateView of GET /dashboards/templates. */
 export interface DashboardTemplate {
   id: string;
   title: string;
-  titles?: LocalizedText;
   icon: string;
   available: boolean;
   exists: boolean;
-  source: 'builtin' | 'market';
-  slots?: TemplateSlot[];
 }
-
-export interface SlotOption {
-  id: string;
-  label: string;
-}
-
-/**
- * What can fill a slot: areas by name; devices by area name, then device
- * name; capabilities (of the slot's type, if it names one) by area,
- * device and capability name. Groups are devices, too.
- */
-export function slotOptions(slot: TemplateSlot, devices: Device[], areas: Area[], lang: string): SlotOption[] {
-  const coll = new Intl.Collator(lang, { sensitivity: 'base', numeric: true });
-  const cmp = (a: string[], b: string[]) => {
-    for (let i = 0; i < a.length; i++) {
-      const c = coll.compare(a[i] ?? '', b[i] ?? '');
-      if (c !== 0) return c;
-    }
-    return 0;
-  };
-  const sortBy = <T>(list: T[], key: (x: T) => string[], label: (x: T) => string, id: (x: T) => string): SlotOption[] =>
-    list
-      .map((x) => ({ k: key(x), o: { id: id(x), label: label(x) } }))
-      .sort((a, b) => cmp(a.k, b.k) || a.o.id.localeCompare(b.o.id))
-      .map((x) => x.o);
-  const join = (parts: string[]) => parts.filter(Boolean).join(' · ');
-  if (slot.kind === 'area') return sortBy(areas, (a) => [a.name], (a) => a.name, (a) => a.id);
-  if (slot.kind === 'device')
-    return sortBy(devices, (d) => [d.area?.name ?? '', d.name], (d) => join([d.area?.name ?? '', d.name]), (d) => d.id);
-  const caps = devices.flatMap((d) =>
-    d.capabilities.filter((c) => !slot.capability_type || c.type === slot.capability_type).map((c) => ({ d, c }))
-  );
-  const capName = (x: { c: Device['capabilities'][number] }) => x.c.name || x.c.key;
-  return sortBy(
-    caps,
-    (x) => [x.d.area?.name ?? '', x.d.name, capName(x)],
-    (x) => join([x.d.area?.name ?? '', x.d.name, capName(x)]),
-    (x) => x.c.id
-  );
-}
-
-/** The required slots that have no assignment yet (the slot step may not finish before). */
-export function missingSlots(slots: TemplateSlot[], assigned: Record<string, string>): TemplateSlot[] {
-  return slots.filter((s) => !s.optional && !assigned[s.id]);
-}
-
-/** The assignment to send: empty (skipped optional) slots left out. */
-export function slotAssignment(slots: TemplateSlot[], assigned: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const s of slots) if (assigned[s.id]) out[s.id] = assigned[s.id];
-  return out;
-}
-
-/** The address of the template export of a dashboard (a file download). */
-export const templateExportHref = (dashboardId: string) => `${API_BASE}/dashboards/${enc(dashboardId)}/template`;

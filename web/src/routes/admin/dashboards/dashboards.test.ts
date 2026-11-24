@@ -7,78 +7,86 @@ import Page from './+page.svelte';
 beforeEach(() => locale.set('de'));
 afterEach(() => vi.unstubAllGlobals());
 
-// happy-dom resolves the chosen option through :checked (as in AccessEditor.test.ts).
-const choose = async (select: HTMLSelectElement, value: string) => {
-  const orig = select.querySelector.bind(select);
-  select.querySelector = ((q: string) => (q === ':checked' ? [...select.options].find((o) => o.value === value) : orig(q))) as typeof select.querySelector;
-  await fireEvent.change(select, { target: { value } });
-};
-
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 const templates = [
-  { id: 'energy', title: 'Energie', icon: 'mdi:flash', available: true, exists: false, source: 'builtin' },
-  {
-    id: 'wohnzimmer-kompakt',
-    title: 'Wohnzimmer kompakt',
-    titles: { de: 'Wohnzimmer kompakt', en: 'Living room' },
-    icon: 'mdi:sofa',
-    available: true,
-    exists: false,
-    source: 'market',
-    slots: [
-      { id: 'light', kind: 'capability', capability_type: 'switch', label: { de: 'Licht' }, optional: false },
-      { id: 'room', kind: 'area', label: { de: 'Raum' }, optional: true }
-    ]
-  }
-];
-const devices = [
-  {
-    id: 'd1',
-    name: 'Stehlampe',
-    area: { id: 'w', name: 'Wohnzimmer', position: 0 },
-    is_group: false,
-    capabilities: [{ id: 'c1', key: 'on', name: 'Schalter', type: 'switch', device_id: 'd1' }]
-  }
+  { id: 'energy', title: 'Energie', icon: 'mdi:flash', available: true, exists: false }
 ];
 
-test('template slot step requires required slots before the dashboard is created', async () => {
-  let posted: unknown = null;
+const dash = (id: string, title: string, position: number, template: string | null = null) => ({
+  id,
+  slug: id,
+  title,
+  icon: '',
+  nav_icon: null,
+  show_in_sidebar: true,
+  position,
+  template,
+  created_at: '',
+  access: []
+});
+
+function stub(list: ReturnType<typeof dash>[], patched: { url: string; body: unknown }[] = [], posted: unknown[] = []) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith('/admin/dashboards') && init?.method === 'POST') {
-        posted = JSON.parse(String(init.body));
-        return json({ id: 'n', slug: 'n', title: 'x', icon: '', nav_icon: null, show_in_sidebar: true, position: 1, template: null, created_at: '' }, 201);
+      if (init?.method === 'PATCH') {
+        patched.push({ url, body: JSON.parse(String(init.body)) });
+        return json({});
       }
-      if (url.endsWith('/admin/dashboards')) return json({ dashboards: [] });
+      if (url.endsWith('/admin/dashboards') && init?.method === 'POST') {
+        posted.push(JSON.parse(String(init.body)));
+        return json(dash('n', 'x', 9), 201);
+      }
+      if (url.endsWith('/admin/dashboards')) return json({ dashboards: list });
       if (url.endsWith('/dashboards/templates')) return json({ templates });
       if (url.endsWith('/admin/users')) return json({ users: [] });
       if (url.endsWith('/admin/roles')) return json({ roles: [] });
-      if (url.endsWith('/devices')) return json({ devices });
-      if (url.endsWith('/admin/areas')) return json({ areas: [{ id: 'w', name: 'Wohnzimmer', position: 0 }] });
       return json({});
     })
   );
+}
+
+test('no export link, no position column or field; the list follows the dashboard order', async () => {
+  stub([dash('c', 'Cäsar', 3), dash('a', 'Anton', 1), dash('b', 'Berta', 2, 'lighting')]);
   render(Page);
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Dashboard anlegen' })).toBeTruthy());
+  await screen.findByText('Anton');
+  expect(screen.queryByText('Als Vorlage exportieren')).toBeNull();
+  expect(document.querySelector('a[download]')).toBeNull();
+  expect(screen.queryByRole('columnheader', { name: 'Position' })).toBeNull();
+  const names = screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[0].textContent?.trim());
+  expect(names).toEqual(['Anton', 'Berta', 'Cäsar']);
   await fireEvent.click(screen.getByRole('button', { name: 'Dashboard anlegen' }));
-  const select = screen.getByLabelText('Vorlage') as HTMLSelectElement;
-  await choose(select, 'wohnzimmer-kompakt');
-  expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Wohnzimmer kompakt');
-  await fireEvent.click(screen.getByRole('button', { name: 'Weiter' }));
-  await waitFor(() => expect(screen.getByText('Plätze zuordnen')).toBeTruthy());
-  const create = within(screen.getByRole('dialog')).getByRole('button', { name: 'Dashboard anlegen' });
-  expect(create.hasAttribute('disabled')).toBe(true);
-  expect(screen.getByText('Noch zuzuordnen: Licht')).toBeTruthy();
-  const light = screen.getByLabelText(/Licht/) as HTMLSelectElement;
-  expect([...light.options].map((o) => o.textContent)).toEqual(['Bitte wählen', 'Wohnzimmer · Stehlampe · Schalter']);
-  await choose(light, 'c1');
-  expect(create.hasAttribute('disabled')).toBe(false);
-  await fireEvent.click(create);
-  await waitFor(() => expect(posted).not.toBeNull());
-  expect(posted).toMatchObject({ template: 'wohnzimmer-kompakt', slots: { light: 'c1' } });
-  expect((posted as { slots: Record<string, string> }).slots).not.toHaveProperty('room');
+  expect(screen.queryByLabelText('Position')).toBeNull();
+  expect(screen.queryByText('Aus dem Marktplatz')).toBeNull();
+});
+
+test('the arrows swap two positions with PATCH and are disabled at the ends', async () => {
+  const patched: { url: string; body: unknown }[] = [];
+  stub([dash('a', 'Anton', 1), dash('b', 'Berta', 2), dash('c', 'Cäsar', 3)], patched);
+  render(Page);
+  await screen.findByText('Anton');
+  expect(screen.getByRole('button', { name: 'Anton nach oben' }).hasAttribute('disabled')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Cäsar nach unten' }).hasAttribute('disabled')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Anton nach unten' }).hasAttribute('disabled')).toBe(false);
+  await fireEvent.click(screen.getByRole('button', { name: 'Berta nach oben' }));
+  await waitFor(() => expect(patched).toHaveLength(2));
+  expect(patched).toEqual([
+    { url: '/api/v1/admin/dashboards/b', body: { position: 1 } },
+    { url: '/api/v1/admin/dashboards/a', body: { position: 2 } }
+  ]);
+});
+
+test('a new dashboard goes to the last place without showing a position', async () => {
+  const posted: unknown[] = [];
+  stub([dash('a', 'Anton', 1), dash('b', 'Berta', 4)], [], posted);
+  render(Page);
+  await screen.findByText('Anton');
+  await fireEvent.click(screen.getByRole('button', { name: 'Dashboard anlegen' }));
+  await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'Neu' } });
+  await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0]).toMatchObject({ title: 'Neu', position: 5, template: '' });
 });
 
 test('a standard dashboard is converted here, after a confirmation', async () => {

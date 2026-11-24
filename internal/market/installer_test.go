@@ -662,69 +662,27 @@ func TestWidgetInstallAndRollback(t *testing.T) {
 	}
 }
 
-func TestInstallTemplate(t *testing.T) {
+// Marketplace dashboard templates are not offered (Task 8): the installer
+// refuses the type with ErrTypeNotSupported and stores nothing.
+func TestInstallTemplateRefused(t *testing.T) {
 	e := newInstEnv(t)
 	ctx := context.Background()
 	p := newPublisher(t)
-	good := offer(p, TypeTemplate, "wohnzimmer", release{"1.1.0", []byte(templateJSON("wohnzimmer", "x-weather"))},
-		release{"1.0.0", []byte(templateJSON("wohnzimmer", "x-weather"))})
-	good.Requires = []Ref{{Type: TypeWidget, ID: "weather"}}
-	undeclared := offer(p, TypeTemplate, "flur", release{"1.0.0", []byte(templateJSON("flur", "x-weather"))})
-	mismatch := offer(p, TypeTemplate, "kueche", release{"1.0.0", []byte(templateJSON("bad", "clock"))})
-	builtin := offer(p, TypeTemplate, dashboards.TemplateLighting, release{"1.0.0", []byte(templateJSON(dashboards.TemplateLighting, "clock"))})
-	p.publish(indexOf(1, good, undeclared, mismatch, builtin))
+	good := offer(p, TypeTemplate, "wohnzimmer", release{"1.0.0", []byte(templateJSON("wohnzimmer", "x-weather"))})
+	p.publish(indexOf(1, good))
 	src := e.add(t, p, "")
 
-	jobID, err := e.inst.Install(ctx, admin, src.ID, TypeTemplate, "wohnzimmer", "1.0.0")
-	e.mustSucceed(t, jobID, err)
-	if !e.tmpl.Has("wohnzimmer") {
-		t.Fatal("template file missing")
+	if _, err := e.inst.Install(ctx, admin, src.ID, TypeTemplate, "wohnzimmer", ""); !errors.Is(err, ErrTypeNotSupported) {
+		t.Fatalf("install: %v", err)
 	}
-	if in := e.installedRow(t, TypeTemplate, "wohnzimmer"); in.State != StateInstalled || in.SHA256 != good.Versions[1].Artifacts[0].SHA256 {
-		t.Fatalf("row %+v", in)
+	if _, err := e.inst.Update(ctx, admin, TypeTemplate, "wohnzimmer", ""); !errors.Is(err, ErrTypeNotSupported) {
+		t.Fatalf("update: %v", err)
 	}
-	// An undeclared foreign widget type and a wrong template id fail; nothing stays.
-	for _, id := range []string{"flur", "kueche"} {
-		jobID, err := e.inst.Install(ctx, admin, src.ID, TypeTemplate, id, "")
-		if j := e.wait(t, jobID, err); j.Step != StepFailed || !strings.Contains(j.Error, "Vorlage") {
-			t.Fatalf("%s: %+v", id, j)
-		}
-		if e.tmpl.Has(id) {
-			t.Fatalf("%s stored", id)
-		}
-		if _, err := e.src.GetInstalled(ctx, TypeTemplate, id); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("%s row: %v", id, err)
-		}
-	}
-	if _, err := e.inst.Install(ctx, admin, src.ID, TypeTemplate, dashboards.TemplateLighting, ""); !errors.Is(err, ErrIDTaken) {
-		t.Fatalf("built-in id: %v", err)
-	}
-	// Update keeps no previous version: there is no rollback for templates.
-	jobID, err = e.inst.Update(ctx, admin, TypeTemplate, "wohnzimmer", "")
-	e.mustSucceed(t, jobID, err)
-	if in := e.installedRow(t, TypeTemplate, "wohnzimmer"); in.Version != "1.1.0" || in.PreviousVersion != "" {
-		t.Fatalf("after update %+v", in)
-	}
-	if _, err := e.inst.Rollback(ctx, admin, TypeTemplate, "wohnzimmer"); !errors.Is(err, ErrNoPrevious) {
-		t.Fatalf("rollback: %v", err)
-	}
-	// A missing file is reinstalled by Restore.
-	if err := os.Remove(filepath.Join(e.tmpl.Dir, "wohnzimmer.json")); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.inst.Restore(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if !e.tmpl.Has("wohnzimmer") {
-		t.Fatal("template not restored")
-	}
-	jobID, err = e.inst.Remove(ctx, admin, TypeTemplate, "wohnzimmer", false)
-	e.mustSucceed(t, jobID, err)
 	if e.tmpl.Has("wohnzimmer") {
-		t.Fatal("template file not removed")
+		t.Fatal("template stored")
 	}
 	if _, err := e.src.GetInstalled(ctx, TypeTemplate, "wohnzimmer"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("row after remove: %v", err)
+		t.Fatalf("row: %v", err)
 	}
 }
 
