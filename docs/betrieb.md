@@ -108,6 +108,17 @@ muss passen).
   aber weiter unter Verwaltung → Erweiterungen → Plugins (deaktiviert, seine Konfiguration ist mit zurückgespielt). Entweder über den
   Marktplatz erneut installieren und dann entfernen, oder die Verzeichnisse bei gestopptem Dienst von Hand löschen.
 
+### Hinweise zum Update auf die Version mit Dashboard-Zonen
+
+- **Dashboards haben jetzt Kopf, Subheader und Tabs** (siehe [Dashboards und Editor](#dashboards-und-editor)). Die
+  Layouts werden dafür im Format Version 3 gespeichert. Ein bestehendes Layout (Version 2) liest der Kern als einen Tab
+  ohne Titel und ohne Subheader; es sieht aus wie vorher und wird beim nächsten Speichern als Version 3 abgelegt.
+- **Alte Sicherungen und Vorlagen lassen sich weiter einspielen:** Layouts der Version 2 aus älteren Sicherungen,
+  Marktplatz-Vorlagen oder Aufrufen von `PUT …/layouts/{form_factor}` werden ebenso als ein Tab gelesen bzw. beim
+  Speichern umgewandelt.
+- **Neue Sicherungen lassen sich nicht in ältere Versionen einspielen:** Eine ältere Version kennt das Layout-Format 3
+  nicht. Vor dem Update eine Sicherung anlegen, wenn ein Zurück auf die vorige Version möglich bleiben soll.
+
 ## Ohne Docker (systemd)
 
 Für das spätere Proxmox-LXC-Skript und Installationen ohne Docker. Bauen: `make web build-all` (Kern und Matter-Plugin; oder die Binaries aus einem
@@ -597,6 +608,14 @@ Verwaltung › Dashboards aus der Vorlage an.
   Gruppen, Räume und Widget-Typen), Einstellungen je Kachel, Abschnitte, Rückgängig/Wiederholen. Ohne Maus: Kachel
   fokussieren, Pfeiltasten verschieben, Umschalt+Pfeiltasten ändern die Größe, Entf entfernt, die Eingabetaste öffnet
   die Einstellungen. „Speichern“ legt alles auf einmal ab; wer mit ungespeicherten Änderungen geht, wird gefragt.
+- **Kopf, Tabs und Subheader:** Oben steht der Titel des Dashboards, darunter bei mehr als einem Tab die Tab-Leiste.
+  `/d/<slug>` öffnet den ersten Tab, `/d/<slug>/<tab-id>` einen bestimmten (eine unbekannte ID zeigt den ersten). Im
+  Editor: „Tab hinzufügen“, umbenennen, verschieben und löschen (höchstens 12 Tabs, Titel 1–40 Zeichen; der Inhalt eines
+  gelöschten Tabs verschwindet aus allen Layouts). Tabs gelten für alle Endgeräte-Typen. Jeder Tab hat einen Subheader
+  mit bis zu 12 Info-Chips („Info hinzufügen“): Wert einer Fähigkeit, Anzahl aktiver Geräte einer Art (etwa „Lichter
+  an“, optional nur in einem Raum), Mittelwert (Temperatur, Luftfeuchte, Luftqualität), fällige Aufgaben und Probleme
+  (Health). Chips zählen nur, was der Betrachter sehen darf, und ohne Gruppen. Standard-Dashboards bekommen passende
+  Chips von selbst. Im Kiosk-Modus fehlt der Titel, die Tab-Leiste bleibt.
 - **Layouts je Endgeräte-Typ:** Handy (4 Spalten), Tablet (8) und Desktop (12) haben je ein eigenes Layout. Wo noch
   keins angelegt ist, erbt das Handy vom Tablet und das Tablet vom Desktop; die geerbte Anordnung wird auf die schmalere
   Spaltenzahl umgerechnet. Die Umschaltung steht in der Leiste des Editors, „Eigenes Layout anlegen“ löst einen Typ von
