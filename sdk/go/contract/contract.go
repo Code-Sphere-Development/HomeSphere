@@ -77,6 +77,10 @@ func Commands(t string) []Command {
 	out := make([]Command, len(src))
 	for i, c := range src {
 		out[i] = Command{Name: c.Name, Params: append([]Param(nil), c.Params...)}
+		for j, p := range out[i].Params {
+			p.Min, p.Max = copyFloat(p.Min), copyFloat(p.Max)
+			out[i].Params[j] = p
+		}
 	}
 	return out
 }
@@ -90,4 +94,12 @@ func DisplayCompatible(d, t string) bool {
 		}
 	}
 	return false
+}
+
+func copyFloat(f *float64) *float64 {
+	if f == nil {
+		return nil
+	}
+	v := *f
+	return &v
 }

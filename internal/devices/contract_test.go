@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"sort"
+	"strconv"
 	"testing"
 
 	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/contract"
@@ -15,40 +19,71 @@ var updateContract = flag.Bool("update", false, "rewrite sdk/go/contract/command
 
 const contractFile = "../../sdk/go/contract/commands.json"
 
+// allCapTypes returns every CapType constant declared in captypes.go. The core
+// has no list of its own (KnownCapType is derived from displayCompat), so the
+// source is the authority; this way a new type cannot silently drop out.
+func allCapTypes(t *testing.T) []CapType {
+	f, err := parser.ParseFile(token.NewFileSet(), "captypes.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []CapType
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			vs := sp.(*ast.ValueSpec)
+			if id, ok := vs.Type.(*ast.Ident); !ok || id.Name != "CapType" {
+				continue
+			}
+			for _, v := range vs.Values {
+				val, err := strconv.Unquote(v.(*ast.BasicLit).Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, CapType(val))
+			}
+		}
+	}
+	return out
+}
+
 // coreCatalog builds the command catalog from the core tables.
-func coreCatalog() contract.Catalog {
+func coreCatalog(t *testing.T) contract.Catalog {
 	cat := contract.Catalog{
 		CapabilityTypes: map[string][]contract.Command{},
 		DisplayTypes:    map[string][]string{},
 	}
 	for d, types := range displayCompat {
 		list := make([]string, len(types))
-		for i, t := range types {
-			list[i] = string(t)
+		for i, ct := range types {
+			list[i] = string(ct)
 		}
 		sort.Strings(list)
 		cat.DisplayTypes[string(d)] = list
-		if KnownCapType(CapType(d)) {
-			var cmds []contract.Command
-			for _, c := range Commands(CapType(d)) {
-				cc := contract.Command{Name: c.Name}
-				for _, p := range c.Params {
-					cc.Params = append(cc.Params, contract.Param{Name: p.Name, Kind: string(p.Kind), Min: p.Min, Max: p.Max})
-				}
-				cmds = append(cmds, cc)
-			}
-			if cmds == nil {
-				cmds = []contract.Command{}
-			}
-			cat.CapabilityTypes[string(d)] = cmds
+	}
+	for _, ct := range allCapTypes(t) {
+		if !KnownCapType(ct) {
+			t.Errorf("capability type %q has no display type of its own", ct)
 		}
+		cmds := []contract.Command{}
+		for _, c := range Commands(ct) {
+			cc := contract.Command{Name: c.Name}
+			for _, p := range c.Params {
+				cc.Params = append(cc.Params, contract.Param{Name: p.Name, Kind: string(p.Kind), Min: p.Min, Max: p.Max})
+			}
+			cmds = append(cmds, cc)
+		}
+		cat.CapabilityTypes[string(ct)] = cmds
 	}
 	return cat
 }
 
 // TestContract keeps the SDK's embedded command catalog in sync with the core.
 func TestContract(t *testing.T) {
-	got, err := json.MarshalIndent(coreCatalog(), "", "  ") // map keys are sorted
+	got, err := json.MarshalIndent(coreCatalog(t), "", "  ") // map keys are sorted
 	if err != nil {
 		t.Fatal(err)
 	}
