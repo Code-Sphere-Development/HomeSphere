@@ -220,3 +220,67 @@
 - [ ] **Step 2: Verify.**
   - Run: `go test ./... && (cd web && npm run check && npx vitest run) && make build && make docker && make e2e-ui`. Expected: all pass. Report the counts.
 - [ ] **Step 3: Commit.** Message: `e2e und Doku: Dashboard-Zonen`.
+
+### Task 8: No dashboard templates from outside; dashboard order with arrows (added 2026-11-24 at Collin's request)
+
+Collin's decisions:
+- Dashboards can't be exported as a template.
+- The only templates are the built-in standard dashboards.
+- Integrations, plugins and the marketplace never bring dashboards, only widgets. Export may come back later.
+- In the Verwaltung dashboard list, the position column and the position field are replaced by ↑/↓ arrow buttons.
+
+**Files:**
+- Web:
+  - `web/src/routes/admin/dashboards/+page.svelte`:
+    - Remove the export link and the marketplace template choice and slot step in the create dialog. Only built-in templates are offered.
+    - Remove the position column and field. Add per-row ↑/↓ buttons with `aria-label` „{title} nach oben/unten“. Disable them at the ends.
+    - The list is always sorted by position (no user sort on position).
+    - A click PATCHes the two swapped positions and reloads.
+    - A new dashboard gets max+1 on the server side, or keeps it on the client without showing it.
+  - `EditMode.svelte`/`Toolbar.svelte`: remove „Als Vorlage exportieren“.
+  - `web/src/lib/market.ts`: drop `templateExportHref` and the template UI helpers that become unused.
+  - Market UI: packages of type `template` are not listed.
+  - i18n: remove the unused keys.
+- Core:
+  - Remove the route `GET /dashboards/{id}/template` (`exportDashboardTemplate`).
+  - `GET /dashboards/templates` returns only built-in templates.
+  - `POST /admin/dashboards` refuses a marketplace template id with 400.
+  - The market catalog hides type `template`. The installer refuses installing type `template` with a clear error code `type_not_supported`.
+  - Keep the parsing code (`mtemplates.go`, `ParseTemplate`/`Apply`/`Export`) dormant with its unit tests, for later. A comment says it is unused on purpose.
+  - Already installed template files stay on disk but are never offered.
+- e2e: remove the marketplace template case from `e2e/market.spec.ts` (and its fixture use), keep the rest. Adapt `dashboard.spec.ts` if it uses export or position.
+
+- [ ] Step 1: Write the tests first.
+  - Go: templates list without market entries; create with a market id → 400; installer refuses `template`; the catalog hides it; the export route → 404.
+  - Vitest: the admin dashboards page has no export link, no position column or field, and the ↑/↓ buttons swap and PATCH; the editor toolbar has no export.
+- [ ] Step 2: Implement. Run `go vet ./... && go test ./...` and `cd web && npx vitest run && npm run check`.
+- [ ] Step 3: Run `make build && make docker && make e2e-ui` and report the count.
+- [ ] Step 4: Commit with the message `Dashboards: keine Vorlagen von außen, Reihenfolge per Pfeilen`.
+
+### Task 9: Device detail page – information first, settings in dialogs (added 2026-11-24 at Collin's request)
+
+Collin's decisions:
+- The device detail page uses the full width.
+- It shows the device's information first: each capability with its live value, e.g. „100 % Batterie“, „20 °C Temperatur“, a plug's on/off.
+- On/off capabilities can be toggled there.
+- Capability settings move into an edit dialog per capability: display name, „Darstellen als“, „Sicherheitsrelevant“, „PIN nötig“, „Erwartet offline“, offline windows, „Verstummt nach“ and „Zu anderem Gerät verschieben“.
+- The device's own name, room and category dialog stays as it is.
+
+**Files:**
+- `web/src/routes/admin/devices/[id]/+page.svelte`
+- `web/src/lib/components/admin/CapabilityEditor.svelte`, split into a read-only capability row/card plus a `CapabilityDialog`.
+- Reuse the dashboard's state formatting (`web/src/lib/widgets/builtin/describe.ts`) and the existing command path for toggles. That includes security-relevant confirmation and the PIN prompt; a toggle on such a capability must ask exactly as on a dashboard.
+- Live states: subscribe exactly the device's capabilities (`createCapabilityWatcher`).
+- Layout:
+  - Header with name, manufacturer/model and actions („Bearbeiten“, Zigbee link).
+  - A responsive grid of capability cards over the full width.
+  - Merge section at the end.
+- i18n de/en for new labels.
+
+- [ ] Step 1: Write the vitest first.
+  - The page shows a capability's formatted value, e.g. battery 100 → „100 %“.
+  - A switch capability shows a toggle that sends the command.
+  - A security-relevant switch asks for confirmation first.
+  - „PIN nötig“ and „Sicherheitsrelevant“ are not visible until the capability's „Bearbeiten“ dialog is opened, and saving there PATCHes as before.
+- [ ] Step 2: Implement. Run `cd web && npx vitest run && npm run check`. Do a visual check on your own dev server (port 8799, scratch data dir, Playwright screenshot of a simulator device at 1400 px and 390 px).
+- [ ] Step 3: Commit with the message `Geräte-Detailseite: Infos zuerst, Einstellungen im Dialog`.
