@@ -1668,6 +1668,7 @@
       "moved": "{title} verschoben nach Spalte {x}, Zeile {y}.",
       "moved_section": "{title} verschoben nach Abschnitt {section}.",
       "section_moved": "Abschnitt {title} an Position {n} verschoben.",
+      "chip_moved": "{title} an Position {n} verschoben.",
       "resized": "{title}: Größe {w} × {h}.",
       "removed": "{title} entfernt.",
       "added": "{title} hinzugefügt.",
@@ -1708,7 +1709,10 @@
       "remove": "Widget entfernen",
       "text": "Text",
       "list_id": "Liste",
-      "list_ids": "Listen (keine: alle mit wiederkehrenden Aufgaben)"
+      "list_ids": "Listen (keine: alle mit wiederkehrenden Aufgaben)",
+      "area": "Raum",
+      "area_all": "Alle Räume",
+      "display_type": "Anzeigeart"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
@@ -1718,7 +1722,27 @@
       "unknown_type": "Ein Widget-Typ ist unbekannt. Entferne die markierten Kacheln.",
       "unknown_ref": "Eine Kachel verweist auf ein Gerät, eine Fähigkeit oder einen Raum, die es nicht mehr gibt. Entferne die markierten Kacheln.",
       "invalid_config": "Die Einstellungen eines Widgets sind ungültig.",
-      "template_dashboard": "Ein Standard-Dashboard muss erst umgewandelt werden."
+      "template_dashboard": "Ein Standard-Dashboard muss erst umgewandelt werden.",
+      "wrong_zone": "Ein Widget steht an der falschen Stelle: Info-Widgets gehören in den Subheader, alle anderen in die Abschnitte."
+    },
+    "tabs": {
+      "label": "Tabs",
+      "add": "Tab hinzufügen",
+      "rename": "Tab umbenennen",
+      "delete": "Tab löschen",
+      "delete_confirm": "Der Tab „{title}“ wird mit seinem Inhalt in allen Gerätetypen gelöscht.",
+      "left": "Tab nach links",
+      "right": "Tab nach rechts",
+      "title": "Titel des Tabs",
+      "default_title": "Übersicht"
+    },
+    "subheader": {
+      "label": "Subheader",
+      "add": "Info hinzufügen",
+      "empty": "Noch keine Infos in diesem Tab.",
+      "left": "„{title}“ nach links",
+      "right": "„{title}“ nach rechts",
+      "search_hint": "Fähigkeiten oder Info-Typen"
     }
   },
   "kiosk": {

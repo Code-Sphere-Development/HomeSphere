@@ -95,7 +95,8 @@
   <p>{t('dashboard.not_found')}</p>
   <p><a href="/devices">{t('nav.devices')}</a></p>
 {:else if layout && dashboard && activeTab && content}
-  <!-- Kiosk: no title (and no edit button), but the tab bar stays: a wall tablet must switch tabs. -->
+  <!-- Kiosk: no title (and no edit button), but the tab bar stays: a wall tablet must switch tabs.
+       While editing, the editor shows its own tab bar (the links would leave edit mode). -->
   <DashboardHeader
     title={kiosk ? null : dashboard.title}
     {slug}
@@ -110,6 +111,7 @@
         {dashboard}
         {devices}
         formFactor={layoutFor}
+        tab={activeTab.id}
         onclose={(saved) => {
           editing = false;
           if (saved) void load(slug, $formFactor);
