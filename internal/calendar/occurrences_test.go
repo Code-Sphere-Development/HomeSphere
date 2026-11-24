@@ -303,3 +303,84 @@ func TestOccurrencesSortOrder(t *testing.T) {
 		t.Errorf("order = %v, want %v", got, want)
 	}
 }
+
+func TestMaterializeOccurrenceBudget(t *testing.T) {
+	f := newFixture(t)
+	cal := f.calendar("Viel")
+	var objs []Object
+	for i := 0; i < 140; i++ {
+		uid := fmt.Sprintf("d%03d", i)
+		objs = append(objs, Object{Href: uid + ".ics", UID: uid,
+			ICS: vevent(uid, "T", "DTSTART:20261201T080000Z", "DTEND:20261201T090000Z", "RRULE:FREQ=DAILY;COUNT=1000")})
+	}
+	f.objects(cal, objs...)
+	var n int
+	if err := f.db.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM calendar_occurrences WHERE calendar_id = ?`, cal.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != MaxOccurrencesPerCalendar {
+		t.Fatalf("occurrences = %d, want %d", n, MaxOccurrencesPerCalendar)
+	}
+	pr := f.problems(cal)
+	flagged := 0
+	for _, p := range pr {
+		if p == ProblemTruncated {
+			flagged++
+		}
+	}
+	if flagged == 0 {
+		t.Errorf("no object flagged truncated: %v", pr)
+	}
+}
+
+func TestReplaceObjectsOversizedObject(t *testing.T) {
+	f := newFixture(t)
+	cal := f.calendar("Gross")
+	big := vevent("big", "Gross", "DTSTART:20261201T100000Z", "DTEND:20261201T110000Z", "DESCRIPTION:"+strings.Repeat("x", MaxObjectBytes))
+	f.objects(cal,
+		Object{Href: "big.ics", UID: "big", ICS: big},
+		Object{Href: "ok.ics", UID: "ok", ICS: vevent("ok", "Klein", "DTSTART:20261201T100000Z", "DTEND:20261201T110000Z")},
+	)
+	objs, _ := f.st.Objects(f.ctx, cal.ID)
+	if len(objs) != 2 || objs[0].ICS != "" || objs[0].Problem != ProblemTruncated || objs[1].Problem != "" {
+		t.Fatalf("objects = %+v", objs)
+	}
+	if rows := f.occurrenceRows(cal); len(rows) != 1 {
+		t.Errorf("rows = %v", rows)
+	}
+}
+
+func TestMaterializeObjectsIsolated(t *testing.T) {
+	f := newFixture(t)
+	cal := f.calendar("Iso")
+	f.objects(cal,
+		Object{Href: "a.ics", UID: "u", ICS: vevent("u", "Serie", "DTSTART:20261201T080000Z", "DTEND:20261201T090000Z", "RRULE:FREQ=DAILY;COUNT=3")},
+		Object{Href: "b.ics", UID: "u", ICS: vevent("u", "Weg", "RECURRENCE-ID:20261202T080000Z", "DTSTART:20261202T080000Z", "DTEND:20261202T090000Z", "STATUS:CANCELLED")},
+	)
+	rows := f.occurrenceRows(cal)
+	if len(rows) != 3 {
+		t.Fatalf("rows = %v", rows)
+	}
+	var href string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT href FROM calendar_occurrences WHERE calendar_id = ? AND occ_key LIKE '%20261202%'`, cal.ID).Scan(&href); err != nil || href != "a.ics" {
+		t.Fatalf("href = %q, %v", href, err)
+	}
+}
+
+func TestRemoteCalendarURLValidation(t *testing.T) {
+	f := newFixture(t)
+	for _, u := range []string{"javascript:alert(1)", "file:///etc/passwd", "ftp://x/c", "https://u:p@host/c/", "/relative/", "webcal://host/c.ics"} {
+		_, err := f.st.CreateSource(f.ctx, Source{Kind: KindCalDAV, Name: "x", URL: "https://example.org/"}, nil,
+			[]RemoteCalendar{{RemoteURL: u, Name: "c"}})
+		if !errors.Is(err, ErrInvalid) {
+			t.Errorf("caldav calendar %q: %v", u, err)
+		}
+	}
+	if _, err := f.st.CreateSource(f.ctx, Source{Kind: KindCalDAV, Name: "lan", URL: "http://192.168.1.5/dav/"}, nil,
+		[]RemoteCalendar{{RemoteURL: "http://192.168.1.5/dav/c/", Name: "c"}}); err != nil {
+		t.Errorf("LAN url rejected: %v", err)
+	}
+	if _, err := f.st.CreateSource(f.ctx, Source{Kind: KindICS, Name: "u", URL: "https://u:p@host/a.ics"}, nil, nil); !errors.Is(err, ErrInvalid) {
+		t.Errorf("userinfo source url: %v", err)
+	}
+}

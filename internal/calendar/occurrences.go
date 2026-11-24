@@ -41,7 +41,8 @@ func worse(a, b string) string {
 // the calendar's change tag in one transaction. At most MaxObjects (5000)
 // objects are kept, the first ones by href; when objects were cut, the last
 // kept one gets problem "truncated" (Materialize keeps it). All other
-// problems are reset; Materialize computes them. Occurrences stay until the
+// problems are reset; an object larger than MaxObjectBytes is stored with
+// empty data and problem "truncated"; Materialize computes them. Occurrences stay until the
 // next Materialize.
 func (s *Store) ReplaceObjects(ctx context.Context, calID string, objs []Object, ctag string) error {
 	sorted := slices.Clone(objs)
@@ -64,6 +65,11 @@ func (s *Store) ReplaceObjects(ctx context.Context, calID string, objs []Object,
 			problem := ""
 			if cut && i == len(sorted)-1 {
 				problem = ProblemTruncated
+			}
+			if len(o.ICS) > MaxObjectBytes {
+				// Too big to keep: stored without data so the object stays
+				// listed with the hint.
+				o.ICS, problem = "", ProblemTruncated
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO calendar_objects(calendar_id, href, uid, etag, ics, problem)
 				VALUES (?,?,?,?,?,?)`, calID, o.Href, o.UID, o.ETag, o.ICS, problem); err != nil {
@@ -102,8 +108,11 @@ func loadObjects(ctx context.Context, q queryer, calID string) ([]Object, error)
 // Materialize re-parses the objects of a calendar, expands them into the
 // window around now (see Window; all-day events and floating times in loc)
 // and replaces the calendar's occurrences in one transaction. It also
-// stores one problem per object (the worst of its events). Objects that do
-// not parse are skipped.
+// stores one problem per object (the worst of its events). Each object is
+// expanded on its own; a repeated occ_key keeps the first object by href.
+// At most MaxOccurrencesPerCalendar occurrences are kept (the earliest by
+// start); the objects of dropped ones are flagged truncated. Objects that
+// do not parse are skipped.
 func (s *Store) Materialize(ctx context.Context, calID string, loc *time.Location) error {
 	if loc == nil {
 		loc = time.Local
@@ -118,10 +127,36 @@ func (s *Store) Materialize(ctx context.Context, calID string, loc *time.Locatio
 	if err != nil {
 		return err
 	}
-	var events []ical.Event
-	var hrefs []string // parallel to events
-	objUIDs := make([][]string, len(objs))
+	// Every object is expanded on its own: RFC 4791 keeps all components of
+	// a UID in one resource, so an override or cancellation in one object
+	// must not touch another's occurrences.
+	type row struct {
+		ical.Occurrence
+		obj int
+	}
 	objProblem := make([]string, len(objs))
+	var rows []row
+	seen := map[string]bool{}
+	sortRows := func() {
+		slices.SortStableFunc(rows, func(a, b row) int {
+			if c := a.Start.Compare(b.Start); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(a.Key, b.Key); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.obj, b.obj)
+		})
+	}
+	// cut keeps the earliest MaxOccurrencesPerCalendar rows and flags the
+	// objects the dropped ones belonged to.
+	cut := func() {
+		sortRows()
+		for _, r := range rows[MaxOccurrencesPerCalendar:] {
+			objProblem[r.obj] = worse(objProblem[r.obj], ProblemTruncated)
+		}
+		rows = rows[:MaxOccurrencesPerCalendar]
+	}
 	for i, o := range objs {
 		if o.Problem == ProblemTruncated {
 			objProblem[i] = ProblemTruncated
@@ -130,23 +165,29 @@ func (s *Store) Materialize(ctx context.Context, calID string, loc *time.Locatio
 		if err != nil {
 			continue
 		}
-		for _, e := range ical.Events(comp, loc) {
-			events = append(events, e)
-			hrefs = append(hrefs, o.Href)
-			objUIDs[i] = append(objUIDs[i], e.UID)
+		events := ical.Events(comp, loc)
+		for _, e := range events {
 			objProblem[i] = worse(objProblem[i], e.Problem)
 		}
-	}
-	occs, problems := ical.Expand(events, from, to)
-	hrefOf := make(map[*ical.Event]string, len(events))
-	for i := range events {
-		hrefOf[&events[i]] = hrefs[i]
-	}
-	for i := range objs {
-		for _, uid := range objUIDs[i] {
-			objProblem[i] = worse(objProblem[i], problems[uid])
+		occs, problems := ical.Expand(events, from, to)
+		for _, p := range problems {
+			objProblem[i] = worse(objProblem[i], p)
+		}
+		for _, oc := range occs {
+			if seen[oc.Key] {
+				continue // same occ_key in an earlier object (by href): first wins
+			}
+			seen[oc.Key] = true
+			rows = append(rows, row{oc, i})
+		}
+		if len(rows) > 2*MaxOccurrencesPerCalendar {
+			cut()
 		}
 	}
+	if len(rows) > MaxOccurrencesPerCalendar {
+		cut()
+	}
+	sortRows()
 
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM calendar_occurrences WHERE calendar_id = ?`, calID); err != nil {
@@ -159,9 +200,9 @@ func (s *Store) Materialize(ctx context.Context, calID string, loc *time.Locatio
 			return err
 		}
 		defer stmt.Close()
-		for _, o := range occs {
+		for _, o := range rows {
 			e := o.Event
-			if _, err := stmt.ExecContext(ctx, calID, hrefOf[e], e.UID, o.Key, store.FormatTime(o.Start),
+			if _, err := stmt.ExecContext(ctx, calID, objs[o.obj].Href, e.UID, o.Key, store.FormatTime(o.Start),
 				store.FormatTime(o.End), b2i(o.AllDay), e.Summary, e.Location, e.Description,
 				b2i(e.Private), b2i(o.Recurring)); err != nil {
 				return err
