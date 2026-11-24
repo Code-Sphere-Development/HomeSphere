@@ -1,0 +1,162 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { locale } from '$lib/i18n';
+import { subscribe } from '$lib/ws';
+import Page from './+page.svelte';
+
+vi.mock('$app/state', () => ({ page: { params: { id: 'd1' }, url: new URL('http://x/admin/devices/d1') } }));
+vi.mock('$lib/ws', async (orig) => ({ ...(await orig<typeof import('$lib/ws')>()), subscribe: vi.fn(), unsubscribe: vi.fn() }));
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+// The admin view of a capability (our settings) and the viewer view (state, commands).
+const adminCap = (id: string, name: string, type: string, display_type: string, over: Record<string, unknown> = {}) => ({
+  id,
+  device_id: 'd1',
+  key: id,
+  name,
+  type,
+  display_override: '',
+  display_type,
+  security_relevant: false,
+  confirms_state: true,
+  require_pin: false,
+  expected_offline: false,
+  offline_windows: [],
+  stale_after_seconds: null,
+  position: 0,
+  availability: 'available',
+  ...over
+});
+const viewCap = (id: string, name: string, type: string, display_type: string, reported: unknown, commands: string[], over: Record<string, unknown> = {}) => ({
+  id,
+  device_id: 'd1',
+  key: id,
+  name,
+  type,
+  display_type,
+  security_relevant: false,
+  require_pin: false,
+  confirms_state: true,
+  attributes: {},
+  level: 'control',
+  state: { availability: 'available', reported, reported_at: null, desired: null, desired_at: null, pending: false, unconfirmed: false },
+  commands,
+  ...over
+});
+const SWITCH = ['turn_on', 'turn_off', 'toggle'];
+
+let fetchMock: ReturnType<typeof vi.fn>;
+const calls = (method: string, url: string) =>
+  fetchMock.mock.calls.filter(([u, init]) => u === url && ((init as RequestInit | undefined)?.method ?? 'GET') === method);
+const body = (call: unknown[]) => JSON.parse((call[1] as RequestInit).body as string);
+
+beforeEach(() => {
+  locale.set('de');
+  vi.mocked(subscribe).mockClear();
+  fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    if (url === '/api/v1/admin/devices')
+      return json({
+        devices: [
+          {
+            id: 'd1',
+            name: 'Steckdose Flur',
+            area_id: null,
+            manufacturer: 'Acme',
+            model: 'Plug 2',
+            category: '',
+            is_group: false,
+            area_from_import: false,
+            created_at: '',
+            capabilities: [
+              adminCap('bat', 'Batterie', 'sensor', 'battery'),
+              adminCap('sw', 'Steckdose', 'switch', 'outlet'),
+              adminCap('sec', 'Tor', 'switch', 'switch', { security_relevant: true, require_pin: true })
+            ],
+            sources: [],
+            availability: 'available'
+          }
+        ]
+      });
+    if (url === '/api/v1/devices/d1')
+      return json({
+        id: 'd1',
+        name: 'Steckdose Flur',
+        area: null,
+        manufacturer: 'Acme',
+        model: 'Plug 2',
+        category: '',
+        is_group: false,
+        capabilities: [
+          viewCap('bat', 'Batterie', 'sensor', 'battery', { value: 100, unit: '%' }, []),
+          viewCap('sw', 'Steckdose', 'switch', 'outlet', { on: false }, SWITCH),
+          viewCap('sec', 'Tor', 'switch', 'switch', { on: false }, SWITCH, { security_relevant: true })
+        ]
+      });
+    if (url === '/api/v1/admin/areas') return json({ areas: [], floors: [] });
+    if (url === '/api/v1/admin/users') return json({ users: [] });
+    if (method === 'POST' && url.endsWith('/command')) return json({ pending: false, skipped: [] });
+    if (method === 'PATCH' && url.startsWith('/api/v1/admin/capabilities/')) return json({});
+    return json({}, 404);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const card = async (name: string) => within(await screen.findByRole('region', { name }));
+
+test('each capability shows its formatted live value; exactly the device capabilities are watched', async () => {
+  render(Page);
+  const bat = await card('Batterie');
+  expect(bat.getByText('100 %')).toBeTruthy();
+  await waitFor(() => expect(vi.mocked(subscribe)).toHaveBeenCalledWith(['bat', 'sw', 'sec']));
+});
+
+test('a switch capability shows a toggle that sends the command', async () => {
+  render(Page);
+  const sw = await card('Steckdose');
+  await fireEvent.click(sw.getByRole('switch', { name: 'Steckdose' }));
+  await waitFor(() => expect(calls('POST', '/api/v1/capabilities/sw/command')).toHaveLength(1));
+  expect(body(calls('POST', '/api/v1/capabilities/sw/command')[0])).toEqual({ name: 'turn_on', args: {}, confirm: false });
+});
+
+test('a security relevant switch asks for confirmation first', async () => {
+  render(Page);
+  const sec = await card('Tor');
+  await fireEvent.click(sec.getByRole('switch', { name: 'Tor' }));
+  await screen.findByRole('dialog');
+  expect(calls('POST', '/api/v1/capabilities/sec/command')).toHaveLength(0);
+  await fireEvent.click(screen.getByRole('button', { name: 'Ausführen' }));
+  await waitFor(() => expect(calls('POST', '/api/v1/capabilities/sec/command')).toHaveLength(1));
+  expect(body(calls('POST', '/api/v1/capabilities/sec/command')[0])).toEqual({ name: 'turn_on', args: {}, confirm: true });
+});
+
+test('our settings live in the capability\'s „Einstellungen“ dialog; saving there PATCHes as before', async () => {
+  render(Page);
+  const sec = await card('Tor');
+  expect(screen.queryByText('PIN nötig')).toBeNull();
+  expect(screen.queryByText(/Sicherheitsrelevant/)).toBeNull();
+  expect(screen.queryByText('Zu anderem Gerät verschieben')).toBeNull();
+
+  await fireEvent.click(sec.getByRole('button', { name: /^Einstellungen/ }));
+  const dlg = within(await screen.findByRole('dialog'));
+  expect((dlg.getByLabelText('PIN nötig') as HTMLInputElement).checked).toBe(true);
+  expect((dlg.getByLabelText(/Sicherheitsrelevant/) as HTMLInputElement).checked).toBe(true);
+  expect(dlg.getByText('Zu anderem Gerät verschieben')).toBeTruthy();
+  await fireEvent.click(dlg.getByLabelText('PIN nötig'));
+  await fireEvent.click(dlg.getByRole('button', { name: 'Speichern' }));
+
+  await waitFor(() => expect(calls('PATCH', '/api/v1/admin/capabilities/sec')).toHaveLength(1));
+  expect(body(calls('PATCH', '/api/v1/admin/capabilities/sec')[0])).toEqual({
+    name: 'Tor',
+    display_override: '',
+    security_relevant: true,
+    require_pin: false,
+    expected_offline: false,
+    offline_windows: [],
+    stale_after_seconds: 0
+  });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});

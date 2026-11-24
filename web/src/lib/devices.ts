@@ -57,6 +57,11 @@ export async function loadDevices(): Promise<Device[]> {
   return (await request<{ devices: Device[] }>('GET', '/devices')).devices;
 }
 
+/** GET /devices/{id}: one visible device with states and commands. */
+export async function loadDevice(id: string): Promise<Device> {
+  return request<Device>('GET', `/devices/${encodeURIComponent(id)}`);
+}
+
 export interface CommandOptions {
   confirm?: boolean;
   pin?: string;
