@@ -173,8 +173,9 @@ func (s *Service) BackgroundImage(_ context.Context, id string) (BackgroundImage
 	if err != nil {
 		return BackgroundImageData{}, err
 	}
-	// Stat before reading: a replacement in between leaves an entry keyed
-	// to the old file, which the next lookup does not match.
+	// Generation before stat: a write in between bumps it and cacheHash
+	// then refuses the (stale) entry.
+	gen := s.bgGeneration(id)
 	fi, statErr := os.Stat(p)
 	data, err := os.ReadFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -190,7 +191,7 @@ func (s *Service) BackgroundImage(_ context.Context, id string) (BackgroundImage
 	sum := sha256.Sum256(data)
 	h := hex.EncodeToString(sum[:8])
 	if statErr == nil {
-		s.cacheHash(id, fi, h)
+		s.cacheHash(id, gen, fi, h)
 	}
 	return BackgroundImageData{Data: data, ContentType: t, Hash: h}, nil
 }
@@ -201,9 +202,20 @@ type hashEntry struct {
 	hash string
 }
 
-func (s *Service) cacheHash(id string, fi os.FileInfo, hash string) {
+func (s *Service) bgGeneration(id string) uint64 {
 	s.bgMu.Lock()
 	defer s.bgMu.Unlock()
+	return s.bgGen[id]
+}
+
+// cacheHash stores the hash unless the image was written or removed since
+// generation gen was read.
+func (s *Service) cacheHash(id string, gen uint64, fi os.FileInfo, hash string) {
+	s.bgMu.Lock()
+	defer s.bgMu.Unlock()
+	if s.bgGen[id] != gen {
+		return
+	}
 	if s.bgHash == nil {
 		s.bgHash = map[string]hashEntry{}
 	}
@@ -255,7 +267,7 @@ func (s *Service) SetBackgroundImage(ctx context.Context, id string, data []byte
 	err = writeFileAtomic(p, data)
 	// The cache key (size, mtime) cannot tell a replacement of the same
 	// size within the mtime granularity apart: drop the entry.
-	delete(s.bgHash, id)
+	s.invalidateHash(id)
 	s.bgMu.Unlock()
 	if err != nil {
 		return Dashboard{}, err
@@ -290,7 +302,7 @@ func (s *Service) removeBackgroundFile(id string) error {
 	}
 	s.bgMu.Lock()
 	defer s.bgMu.Unlock()
-	delete(s.bgHash, id)
+	s.invalidateHash(id)
 	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -322,4 +334,13 @@ func writeFileAtomic(path string, data []byte) error {
 		_ = os.Remove(f.Name())
 	}
 	return err
+}
+
+// invalidateHash drops the cached hash and bumps the generation; bgMu held.
+func (s *Service) invalidateHash(id string) {
+	delete(s.bgHash, id)
+	if s.bgGen == nil {
+		s.bgGen = map[string]uint64{}
+	}
+	s.bgGen[id]++
 }

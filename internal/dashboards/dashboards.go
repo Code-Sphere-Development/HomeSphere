@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"sort"
 	"strconv"
@@ -88,6 +89,7 @@ type Service struct {
 	bgDir   string         // background images (SetBackgroundDir); "": none
 	bgMu    sync.Mutex     // serializes writes of background images; guards bgHash
 	bgHash  map[string]hashEntry
+	bgGen   map[string]uint64 // bumped on every write/removal; guards bgHash against stale fills
 	// audience admits viewers to the dashboards of a template besides
 	// their access lists (SetTemplateAudience).
 	audience map[string]func(context.Context, policy.Subject) bool
@@ -486,7 +488,11 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return s.removeBackgroundFile(id)
+	// The row is gone; a stale file is harmless (IDs are not reused).
+	if err := s.removeBackgroundFile(id); err != nil {
+		slog.Warn("dashboards: remove background image", "id", id, "err", err)
+	}
+	return nil
 }
 
 // EnsureDefaults creates the standard dashboards (Beleuchtung, Aufgaben,

@@ -103,7 +103,11 @@ test('picking an image uploads it and shows the preview with the darken slider',
   const put = calls.find((c) => c.method === 'PUT')!;
   expect(put.url).toBe('/api/v1/admin/dashboards/dash1/background-image');
   expect(put.body).toBe(img);
-  const preview = await screen.findByRole('img', { name: 'Eigenes Bild' });
+  const preview = await waitFor(() => {
+    const el = document.querySelector<HTMLImageElement>('img.image-preview');
+    if (!el) throw new Error('no preview');
+    return el;
+  });
   expect(preview.getAttribute('src')).toBe(IMAGE_URL);
   expect((screen.getByRole('radio', { name: 'Eigenes Bild' }) as HTMLInputElement).checked).toBe(true);
   expect((screen.getByRole('slider', { name: 'Abdunkeln' }) as HTMLInputElement).value).toBe('40');
@@ -142,7 +146,7 @@ test('an image background saves its dim; removing the image deletes it and falls
   await fireEvent.click(screen.getByRole('button', { name: 'Bild entfernen' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true));
   expect((screen.getByRole('radio', { name: 'Kein Hintergrund' }) as HTMLInputElement).checked).toBe(true);
-  expect(screen.queryByRole('img', { name: 'Eigenes Bild' })).toBeNull();
+  expect(document.querySelector('img.image-preview')).toBeNull();
   expect(screen.getByRole('button', { name: 'Bild hochladen' })).toBeTruthy();
 });
 
@@ -173,7 +177,7 @@ test('an image kept behind a preset can be chosen again without a new upload', a
     onclose
   });
   expect((screen.getByRole('radio', { name: 'Ozean' }) as HTMLInputElement).checked).toBe(true);
-  expect(screen.getByRole('img', { name: 'Eigenes Bild' }).getAttribute('src')).toBe(IMAGE_URL);
+  expect(document.querySelector('img.image-preview')?.getAttribute('src')).toBe(IMAGE_URL);
   const click = vi.spyOn(fileInput(), 'click');
   await fireEvent.click(screen.getByRole('radio', { name: 'Eigenes Bild' }));
   expect(click).not.toHaveBeenCalled();

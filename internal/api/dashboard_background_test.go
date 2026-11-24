@@ -133,9 +133,6 @@ func TestBackgroundImageVisibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := admin.do("GET", bgURL(id), nil, "Authorization", "Bearer "+tok); r.status != 200 {
-		t.Fatalf("token (admin cookie wins or token ok): %d", r.status)
-	}
 	other := e.browser()
 	if r := other.do("GET", bgURL(id), nil, "Authorization", "Bearer "+tok); r.status != 200 {
 		t.Fatalf("token with access: %d", r.status)

@@ -196,11 +196,9 @@
 {/snippet}
 
 <style>
-  /* The content area is the positioning box; isolated, the layer below
-     (z-index -1) stays above the page colour and below the content. */
-  :global(main.content:has(> .dash-bg)) {
-    isolation: isolate;
-  }
+  /* No stacking context on main (it would trap dialogs below the sidebar and
+     bottom bar): z-index -1 keeps the layer above the canvas colour and
+     below the content. */
   .dash-bg {
     position: absolute;
     inset: 0;

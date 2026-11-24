@@ -108,8 +108,8 @@
     }
     busy = true;
     try {
+      changed = true; // before the request: cancelling mid-upload must still reload
       const d = await uploadBackground(start.id, file);
-      changed = true;
       const b = d.background;
       imageUrl = b?.url ?? null;
       if (imageUrl) {
@@ -128,8 +128,8 @@
     error = '';
     busy = true;
     try {
-      await deleteBackground(start.id);
       changed = true;
+      await deleteBackground(start.id);
       imageUrl = null;
       if (choice === 'image') choice = 'none';
     } catch (err) {
@@ -221,7 +221,7 @@
       </div>
 
       <div class="image-row">
-        {#if imageUrl}<img class="image-preview" src={imageUrl} alt={t('editor.settings.image')} />{/if}
+        {#if imageUrl}<img class="image-preview" src={imageUrl} alt="" />{/if}
         <div class="image-actions">
           <button type="button" class="secondary" disabled={busy} onclick={() => fileInput?.click()}>
             {imageUrl ? t('editor.settings.replace') : t('editor.settings.upload')}
