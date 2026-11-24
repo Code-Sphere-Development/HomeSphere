@@ -79,6 +79,7 @@
   .chip {
     display: flex;
     min-width: 0;
+    max-width: 100%;
     border-radius: var(--radius-l);
     background: var(--color-surface-raised);
     box-shadow: var(--shadow-1);

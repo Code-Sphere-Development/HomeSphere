@@ -122,7 +122,8 @@
     <thead>
       <tr>
         {#each columns as col (col.key)}
-          <th scope="col" aria-sort={sort.key === col.key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+          <!-- aria-sort only where the user can sort: a fixed order (e.g. the dashboard order) is not "sorted by" the column it is attached to. -->
+          <th scope="col" aria-sort={col.sortable && sort.key === col.key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
             {#if col.sortable}
               <button type="button" class="link head" onclick={() => toggle(col)}>
                 {col.label}

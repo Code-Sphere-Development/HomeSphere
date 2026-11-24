@@ -219,7 +219,7 @@ func (s *Service) CreateFromTemplate(ctx context.Context, n NewDashboard, assign
 		}
 		tabs = append(tabs, Tab{ID: tt.ID, Title: title})
 	}
-	if err := validateTabs(tabs); err != nil {
+	if tabs, err = ValidateTabs(tabs); err != nil {
 		return Dashboard{}, err
 	}
 	n.Template = ""
@@ -754,7 +754,7 @@ func (s *Service) Convert(ctx context.Context, dashboardID string, visible []dev
 		}
 		for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
 			l := Generate(d.Template, visible, lists, ff)
-			raw, err := json.Marshal(l)
+			raw, err := json.Marshal(storable(l))
 			if err != nil {
 				return err
 			}
@@ -827,7 +827,8 @@ func (s *Service) HandleDeviceMerged(ctx context.Context, fromID, intoID string)
 				continue
 			}
 			changed := false
-			for _, t := range l.Tabs {
+			for ti := range l.Tabs {
+				t := &l.Tabs[ti]
 				for i := range t.Subheader {
 					if w := &t.Subheader[i]; w.DeviceID == fromID {
 						w.DeviceID, changed = intoID, true

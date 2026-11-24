@@ -4,7 +4,18 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { locale } from '$lib/i18n';
 import Page from './+page.svelte';
 
-beforeEach(() => locale.set('de'));
+const nav = vi.hoisted(() => ({ reloads: 0 }));
+vi.mock('$lib/stores/app', async (orig) => ({
+  ...(await orig<typeof import('$lib/stores/app')>()),
+  reloadNavigation: async () => {
+    nav.reloads++;
+  }
+}));
+
+beforeEach(() => {
+  locale.set('de');
+  nav.reloads = 0;
+});
 afterEach(() => vi.unstubAllGlobals());
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -75,6 +86,8 @@ test('the arrows swap two positions with PATCH and are disabled at the ends', as
     { url: '/api/v1/admin/dashboards/b', body: { position: 1 } },
     { url: '/api/v1/admin/dashboards/a', body: { position: 2 } }
   ]);
+  // The sidebar follows the new order without a page reload.
+  await waitFor(() => expect(nav.reloads).toBeGreaterThan(0));
 });
 
 test('a new dashboard goes to the last place without showing a position', async () => {

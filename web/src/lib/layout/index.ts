@@ -3,3 +3,4 @@ export type { LayoutV2, LayoutV3, SectionV2, SubWidgetV3, TabV3, WidgetV2, SizeL
 export { place } from './place';
 export { reflow, compact, move, resize, moveToSectionAt, setSectionWidth, MIN_SECTION_COLS } from './reflow';
 export { findOverlaps } from './overlap';
+export { fitRowHeight, measureChrome, type PageChrome } from './fit';

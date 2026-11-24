@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // CodeInvalidTabs is the code of a refused tab list (API: 400).
@@ -80,25 +82,35 @@ func normalizeTabs(l LayoutV2, tabs []Tab) LayoutV2 {
 	return l
 }
 
-func validateTabs(tabs []Tab) error {
+// ValidateTabs checks a tab list (ids [a-z0-9-]{1,32} and unique, titles
+// 1 to 40 characters after trimming and without control characters, icons
+// at most 64 characters, at most MaxTabs tabs) and returns it with trimmed
+// titles; tabs itself is not changed. A bad list is a *LayoutError with
+// code invalid_input. The backup import uses it too, so the rules live here.
+func ValidateTabs(tabs []Tab) ([]Tab, error) {
 	if len(tabs) > MaxTabs {
-		return layoutErr(CodeInvalidTabs, "tabs: at most %d tabs", MaxTabs)
+		return nil, layoutErr(CodeInvalidTabs, "tabs: at most %d tabs", MaxTabs)
 	}
+	out := make([]Tab, len(tabs))
 	seen := map[string]bool{}
 	for i, t := range tabs {
+		t.Title = strings.TrimSpace(t.Title)
 		switch {
 		case !tabIDPattern.MatchString(t.ID):
-			return layoutErr(CodeInvalidTabs, "tabs[%d].id: must match [a-z0-9-]{1,32}", i)
+			return nil, layoutErr(CodeInvalidTabs, "tabs[%d].id: must match [a-z0-9-]{1,32}", i)
 		case seen[t.ID]:
-			return layoutErr(CodeInvalidTabs, "tabs[%d].id: %q is used twice", i, t.ID)
-		case strings.TrimSpace(t.Title) == "" || len([]rune(t.Title)) > maxTabTitleLen:
-			return layoutErr(CodeInvalidTabs, "tabs[%d].title: 1 to %d characters", i, maxTabTitleLen)
-		case len([]rune(t.Icon)) > maxIconLen:
-			return layoutErr(CodeInvalidTabs, "tabs[%d].icon: at most %d characters", i, maxIconLen)
+			return nil, layoutErr(CodeInvalidTabs, "tabs[%d].id: %q is used twice", i, t.ID)
+		case t.Title == "" || utf8.RuneCountInString(t.Title) > maxTabTitleLen:
+			return nil, layoutErr(CodeInvalidTabs, "tabs[%d].title: 1 to %d characters", i, maxTabTitleLen)
+		case strings.IndexFunc(t.Title, unicode.IsControl) >= 0:
+			return nil, layoutErr(CodeInvalidTabs, "tabs[%d].title: no control characters", i)
+		case utf8.RuneCountInString(t.Icon) > maxIconLen:
+			return nil, layoutErr(CodeInvalidTabs, "tabs[%d].icon: at most %d characters", i, maxIconLen)
 		}
 		seen[t.ID] = true
+		out[i] = t
 	}
-	return nil
+	return out, nil
 }
 
 // SetTabs replaces the tabs of an own dashboard; the order is the
@@ -116,7 +128,8 @@ func (s *Service) SetTabs(ctx context.Context, dashboardID string, tabs []Tab) e
 	if d.Template != "" {
 		return layoutErr(CodeTemplateReadOnly, "a standard dashboard has no own tabs; convert it first")
 	}
-	if err := validateTabs(tabs); err != nil {
+	tabs, err = ValidateTabs(tabs)
+	if err != nil {
 		return err
 	}
 	keepTabs := tabs
@@ -133,7 +146,7 @@ func (s *Service) SetTabs(ctx context.Context, dashboardID string, tabs []Tab) e
 		}
 		for i, t := range tabs {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO dashboard_tabs(dashboard_id, id, title, icon, position) VALUES (?,?,?,?,?)`,
-				dashboardID, t.ID, strings.TrimSpace(t.Title), t.Icon, i); err != nil {
+				dashboardID, t.ID, t.Title, t.Icon, i); err != nil {
 				return err
 			}
 		}

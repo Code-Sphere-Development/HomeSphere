@@ -212,6 +212,19 @@ export function contentHeight(
   return total;
 }
 
+/**
+ * Height in px the dashboard page takes above and below the grid in view
+ * mode, for the fit/kiosk overflow warning: `page` is measured in the editor
+ * (the title and page padding above it, the padding below), plus the tab bar
+ * when the dashboard has more than one tab and the subheader (one row) when
+ * the edited tab has chips; the editor shows its own bars instead of these.
+ */
+export function viewChrome(
+  page: { top: number; bottom: number }, tabBarPx: number, subheaderPx: number, tabs: number, chips: number
+): number {
+  return page.top + page.bottom + (tabs > 1 ? tabBarPx : 0) + (chips > 0 ? subheaderPx : 0);
+}
+
 // --- tabs and subheader ------------------------------------------------------
 
 /** Limits shared with the Go side (internal/dashboards): tabs per dashboard, title length, chips per tab. */

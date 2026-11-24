@@ -6,6 +6,7 @@
   import { accessSubjectName, type AccessEntry } from '$lib/admin/access';
   import { listRoles, listUsers, type AdminUser, type Role } from '$lib/admin/types';
   import { locale, t } from '$lib/i18n';
+  import { reloadNavigation } from '$lib/stores/app';
   import { errorMessage } from '$lib/errors';
   import { convertDashboard, type Dashboard } from '$lib/dashboards';
   import type { DashboardTemplate } from '$lib/market';
@@ -44,6 +45,14 @@
     loaded = true;
   }
   onMount(load);
+
+  // Order, titles, icons and sidebar visibility are the sidebar's, too: a
+  // dashboard change emits no access_changed, so the navigation is reloaded
+  // here (a failure only leaves the sidebar stale until the next reload).
+  async function reload() {
+    await load();
+    await reloadNavigation().catch(() => {});
+  }
 
   const subjectName = (e: AccessEntry) => accessSubjectName(e, users, roles);
   const accessText = (d: Row) =>
@@ -122,16 +131,16 @@
     );
     if (ok) {
       form = null;
-      await load();
+      await reload();
     }
   }
   // A standard dashboard becomes an own one here (only here): afterwards
   // its edit button appears on the dashboard.
   async function convert(d: Row) {
-    if (await act.run(() => convertDashboard(d.id))) await load();
+    if (await act.run(() => convertDashboard(d.id))) await reload();
   }
   async function remove(d: Row) {
-    if (await act.run(() => request('DELETE', `/admin/dashboards/${encodeURIComponent(d.id)}`))) await load();
+    if (await act.run(() => request('DELETE', `/admin/dashboards/${encodeURIComponent(d.id)}`))) await reload();
   }
 
   async function saveAccess(entries: AccessEntry[]) {
@@ -172,7 +181,7 @@
     const ok = await act.run(async () => {
       for (const c of changes) await request('PATCH', `/admin/dashboards/${encodeURIComponent(c.id)}`, { position: c.position });
     });
-    if (ok) await load();
+    if (ok) await reload();
   }
 </script>
 

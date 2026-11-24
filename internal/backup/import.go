@@ -11,7 +11,6 @@ import (
 	"maps"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
+	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/identity"
 	"smarthome/internal/ids"
@@ -886,8 +886,6 @@ func (im *importer) adoptDefault(d Dashboard) error {
 	return im.exec("dashboard", d.ID, `DELETE FROM dashboards WHERE id = ?`, old)
 }
 
-var tabIDRe = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
-
 func (im *importer) dashboard(d Dashboard) error {
 	if strings.TrimSpace(d.Slug) == "" || strings.TrimSpace(d.Title) == "" {
 		return invalid("dashboard", d.ID, "slug and title required")
@@ -921,18 +919,26 @@ func (im *importer) dashboard(d Dashboard) error {
 	if err := im.exec("dashboard", d.ID, `DELETE FROM dashboard_tabs WHERE dashboard_id = ?`, d.ID); err != nil {
 		return err
 	}
-	if len(d.Tabs) > 12 {
-		return invalid("dashboard", d.ID, "at most 12 tabs")
+	// A standard dashboard has only its generated tab main (dashboards.SetTabs
+	// refuses own tabs there as well).
+	if d.Template != nil && len(d.Tabs) > 0 {
+		return invalid("dashboard", d.ID, "a standard dashboard has no own tabs")
+	}
+	in := make([]dashboards.Tab, len(d.Tabs))
+	for i, t := range d.Tabs {
+		in[i] = dashboards.Tab{ID: t.ID, Title: t.Title, Icon: t.Icon}
+	}
+	tabs, err := dashboards.ValidateTabs(in)
+	if le := (*dashboards.LayoutError)(nil); errors.As(err, &le) {
+		return invalid("dashboard", d.ID, "%s", le.Message)
+	} else if err != nil {
+		return err
 	}
 	seenTabs := map[string]bool{}
-	for i, t := range d.Tabs {
-		d.Tabs[i].Title = strings.TrimSpace(t.Title)
-		if !tabIDRe.MatchString(t.ID) || seenTabs[t.ID] || d.Tabs[i].Title == "" || len([]rune(d.Tabs[i].Title)) > 40 || len([]rune(t.Icon)) > 64 {
-			return invalid("dashboard", d.ID, "invalid or duplicate tab %q", t.ID)
-		}
+	for i, t := range tabs {
 		seenTabs[t.ID] = true
 		if err := im.exec("dashboard", d.ID, `INSERT INTO dashboard_tabs (dashboard_id, id, title, icon, position) VALUES (?, ?, ?, ?, ?)`,
-			d.ID, t.ID, d.Tabs[i].Title, t.Icon, i); err != nil {
+			d.ID, t.ID, t.Title, t.Icon, i); err != nil {
 			return err
 		}
 	}

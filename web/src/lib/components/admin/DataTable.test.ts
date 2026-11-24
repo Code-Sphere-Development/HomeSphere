@@ -91,3 +91,9 @@ test('a plain left click on a row opens its page; with a modifier or another but
   await fireEvent.click(cell);
   expect(nav.goto).toHaveBeenCalledWith('/x/b');
 });
+
+test('a column the user cannot sort announces no sort order, even when it carries the default order', () => {
+  render(DataTable, { ...base, columns: [{ key: 'name', label: 'Name', sortValue: (r: Row) => r.pos }], defaultSort: { key: 'name', dir: 'asc' } });
+  expect(names()).toEqual(['Flur', 'Küche', 'Bad']);
+  expect(screen.getByRole('columnheader', { name: 'Name' }).hasAttribute('aria-sort')).toBe(false);
+});

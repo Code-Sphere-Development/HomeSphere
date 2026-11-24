@@ -203,6 +203,7 @@ func TestDeviceMergedRewritesLayouts(t *testing.T) {
 	lay := singleTab(false, []SectionV2{{ID: "s1", Widgets: []WidgetV2{
 		{ID: "w1", Type: "tile", W: 2, H: 1, CapabilityID: "c1", DeviceID: "from"},
 		{ID: "w2", Type: "tile", W: 2, H: 1, CapabilityID: "c2", DeviceID: "other"}}}})
+	lay.Tabs[0].Subheader = []SubWidget{{ID: "i1", Type: "info_value", CapabilityID: "c1", DeviceID: "from"}}
 	if _, err := f.svc.SetLayout(ctx, d.ID, FFDesktop, 0, lay, noRefs{}); err != nil {
 		t.Fatal(err)
 	}
@@ -216,6 +217,9 @@ func TestDeviceMergedRewritesLayouts(t *testing.T) {
 	w := got.Layout.Tabs[0].Sections[0].Widgets
 	if w[0].DeviceID != "into" || w[1].DeviceID != "other" || got.Revision != 2 {
 		t.Fatalf("%+v rev %d", w, got.Revision)
+	}
+	if sub := got.Layout.Tabs[0].Subheader; len(sub) != 1 || sub[0].DeviceID != "into" {
+		t.Fatalf("subheader not rewritten: %+v", sub)
 	}
 }
 

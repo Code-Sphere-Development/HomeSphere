@@ -2,6 +2,7 @@
   import type { SubWidget } from '$lib/dashboards';
   import type { Device } from '$lib/devices';
   import type { FormFactor } from '$lib/formfactor';
+  import { t } from '$lib/i18n';
   import { createCapabilityWatcher } from '$lib/live';
   import '$lib/widgets/builtin';
   import { aggregated } from '$lib/widgets/aggregate';
@@ -58,7 +59,7 @@
 </script>
 
 {#if chips.length > 0}
-  <ul class="subheader">
+  <ul class="subheader" aria-label={t('dashboard.subheader')}>
     {#each chips as c (c.widget.id)}
       <ChipFrame
         widget={c.widget}

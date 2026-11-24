@@ -11,7 +11,10 @@ import { localized, type LocalizedText } from './plugins';
  */
 
 export type PackageType = 'plugin' | 'widget' | 'template' | 'app';
-/** The types the marketplace lists. Templates are never offered; 'template' stays in PackageType for old installed rows. */
+/**
+ * The types the marketplace lists. Dashboard templates are never offered or installed; 'template' stays in
+ * PackageType only as long as the core keeps its dormant template package code (see the Dashboard-Zonen follow-ups).
+ */
 export const PACKAGE_TYPES: PackageType[] = ['plugin', 'widget', 'app'];
 export type PackageSort = 'name' | 'rating' | 'updated';
 

@@ -33,6 +33,10 @@ describe('isActive: the fixed "active" table', () => {
     });
   }
 
+  test('a media player that is off is not active, even with a stale playing flag (as its tile shows "Aus")', () => {
+    expect(isActive('media_player', st({ on: false, playing: true }))).toBe(false);
+  });
+
   test('a display type outside the table is never active', () => {
     expect(isActive('temperature', st({ on: true, value: 21 }))).toBe(false);
     expect(isActive('cover', st({ position: 100 }))).toBe(false);

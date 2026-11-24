@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -29,6 +30,17 @@ func TestPutTabsAndGet(t *testing.T) {
 		map[string]any{"id": "og", "title": "Obergeschoss", "icon": "mdi:stairs"}}}
 	if r := admin.do("PUT", tabsPath(id), body); r.status != 200 || tabIDsOf(r.body) != "main,og" {
 		t.Fatalf("put: %d %s", r.status, r.raw)
+	}
+	// The change is audited with the new tab ids.
+	found := false
+	for _, a := range e.auditEntries() {
+		if a.Action == "dashboard.tabs.put" && a.TargetID == id && strings.Contains(fmt.Sprint(a.Details), "og") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("audit dashboard.tabs.put missing")
 	}
 	g = admin.do("GET", dashPath+"/"+slug+"?form_factor=desktop", nil)
 	lay := g.body["layout"].(map[string]any)
@@ -68,6 +80,11 @@ func TestPutTabsAndGet(t *testing.T) {
 	}
 	if r := bad([]any{}); r.status != 200 || tabIDsOf(r.body) != "main" {
 		t.Fatalf("empty: %d %s", r.status, r.raw)
+	}
+	// A standard dashboard has no own tabs.
+	stdID, _ := newDash(t, admin, "Licht", map[string]any{"template": "lighting"})
+	if r := admin.do("PUT", tabsPath(stdID), body); r.status != 400 || r.errCode() != "template_dashboard" {
+		t.Fatalf("standard: %d %s", r.status, r.raw)
 	}
 	if r := admin.do("PUT", tabsPath("missing"), body); r.status != 404 {
 		t.Fatalf("unknown: %d", r.status)

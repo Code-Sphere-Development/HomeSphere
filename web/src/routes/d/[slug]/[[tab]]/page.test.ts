@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { locale } from '$lib/i18n';
 import { app, type Me } from '$lib/stores/app';
+import { goto } from '$app/navigation';
 import Page from './+page.svelte';
 
 // The route params (mutable per test: /d/mein or /d/mein/<tab>).
@@ -160,14 +161,14 @@ test('a dashboard with one tab shows no tab bar', async () => {
   app.set({ me: me(false), navigation: null, plugins: [], apps: [] });
   render(Page);
   await screen.findByRole('heading', { name: 'Mein Dashboard' });
-  expect(screen.queryByRole('navigation', { name: 'Ansichten' })).toBeNull();
+  expect(screen.queryByRole('navigation', { name: 'Tabs' })).toBeNull();
 });
 
 test('two tabs: a tab bar of links, the first tab is shown at /d/<slug>', async () => {
   served = twoTabs;
   app.set({ me: me(false), navigation: null, plugins: [], apps: [] });
   render(Page);
-  const bar = await screen.findByRole('navigation', { name: 'Ansichten' });
+  const bar = await screen.findByRole('navigation', { name: 'Tabs' });
   const links = within(bar).getAllByRole('link');
   expect(links.map((a) => [a.textContent?.trim(), a.getAttribute('href')])).toEqual([
     ['Erdgeschoss', '/d/mein/eg'],
@@ -187,7 +188,7 @@ test('/d/<slug>/og shows the content and the subheader of that tab', async () =>
   expect(await screen.findByText('Schlafzimmer')).toBeTruthy();
   expect(screen.queryByText('Wohnzimmer')).toBeNull();
   expect(screen.getByText('Lichter an')).toBeTruthy();
-  const bar = screen.getByRole('navigation', { name: 'Ansichten' });
+  const bar = screen.getByRole('navigation', { name: 'Tabs' });
   expect(within(bar).getByRole('link', { name: 'Obergeschoss' }).getAttribute('aria-current')).toBe('page');
 });
 
@@ -198,8 +199,16 @@ test('an unknown tab shows the first tab (no error)', async () => {
   render(Page);
   expect(await screen.findByText('Wohnzimmer')).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();
-  const bar = screen.getByRole('navigation', { name: 'Ansichten' });
+  const bar = screen.getByRole('navigation', { name: 'Tabs' });
   expect(within(bar).getByRole('link', { name: 'Erdgeschoss' }).getAttribute('aria-current')).toBe('page');
+});
+
+test('an empty tab list shows the first tab of the layout instead of loading forever', async () => {
+  served = { ...twoTabs, tabs: [] } as unknown as typeof twoTabs;
+  app.set({ me: me(false), navigation: null, plugins: [], apps: [] });
+  render(Page);
+  expect(await screen.findByText('Wohnzimmer')).toBeTruthy();
+  expect(screen.queryByText('Wird geladen …')).toBeNull();
 });
 
 test('kiosk mode hides the title but keeps the tab bar', async () => {
@@ -207,7 +216,7 @@ test('kiosk mode hides the title but keeps the tab bar', async () => {
   kiosk = true;
   app.set({ me: me(true), navigation: null, plugins: [], apps: [] });
   render(Page);
-  expect(await screen.findByRole('navigation', { name: 'Ansichten' })).toBeTruthy();
+  expect(await screen.findByRole('navigation', { name: 'Tabs' })).toBeTruthy();
   expect(screen.queryByRole('heading', { name: 'Mein Dashboard' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Bearbeiten' })).toBeNull();
 });
@@ -228,5 +237,17 @@ test('saving with the shown tab deleted: the page at /d/<slug>/<deleted-id> show
   expect(screen.queryByText('Schlafzimmer')).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();
   // One tab left: no tab bar.
-  expect(screen.queryByRole('navigation', { name: 'Ansichten' })).toBeNull();
+  expect(screen.queryByRole('navigation', { name: 'Tabs' })).toBeNull();
+});
+
+test('closing the editor shows the tab that was edited last', async () => {
+  served = twoTabs;
+  app.set({ me: me(true), navigation: null, plugins: [], apps: [] });
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Obergeschoss' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Obergeschoss' }).getAttribute('aria-pressed')).toBe('true'));
+  vi.mocked(goto).mockClear();
+  await fireEvent.click(screen.getByRole('button', { name: 'Fertig' }));
+  await waitFor(() => expect(goto).toHaveBeenCalledWith('/d/mein/og', { replaceState: true }));
 });

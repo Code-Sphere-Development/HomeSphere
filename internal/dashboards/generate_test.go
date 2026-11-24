@@ -551,8 +551,8 @@ func TestRestrictSubheader(t *testing.T) {
 	}
 }
 
-// TestGenerateSingleTab: every template yields one tab main with an empty
-// subheader (filled by later work).
+// TestGenerateSingleTab: every template yields one tab main with a non-nil
+// subheader and section list.
 func TestGenerateSingleTab(t *testing.T) {
 	for _, tpl := range []string{TemplateLighting, TemplateHealth, TemplateTodo, "unknown"} {
 		l := Generate(tpl, genAllCaps(), nil, FFDesktop)
@@ -605,6 +605,18 @@ func TestGenerateSubheaders(t *testing.T) {
 	l := Generate("security", vis, nil, FFDesktop)
 	if !l.Tabs[0].Subheader[1].ReadOnly {
 		t.Error("view-level alarm must be read-only")
+	}
+	// Door and media player chips appear once such capabilities are visible.
+	more := append(append([]devices.DeviceView{}, vis...),
+		devView("d4", "Haustür", room, capView("c-door", "D", devices.CapBinarySensor, "door", policy.LevelView)),
+		devView("d5", "Radio", room, capView("c-mp", "M", devices.CapMediaPlayer, "media_player", policy.LevelControl)))
+	for tpl, want := range map[string][]string{
+		"security": {"i1:info_count::" + cfg("window"), "i2:info_count::" + cfg("door"), "i3:info_value:c-al-a:"},
+		"media":    {"i1:info_count::" + cfg("media_player")},
+	} {
+		if got := subSummary(Generate(tpl, more, nil, FFDesktop)); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s with door/media: got %v want %v", tpl, got, want)
+		}
 	}
 }
 
