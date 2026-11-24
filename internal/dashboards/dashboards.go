@@ -615,12 +615,29 @@ func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFact
 	if err := validate(ctx, l, Columns(ff), s.catalog, refs, stored); err != nil {
 		return 0, err
 	}
-	raw, err := json.Marshal(l)
-	if err != nil {
-		return 0, err
-	}
 	next := revision + 1
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		// Content of tabs the dashboard does not have (a stale editor
+		// after SetTabs) is dropped, so no orphans come back later.
+		tabs, err := tabsOf(ctx, tx, dashboardID)
+		if err != nil {
+			return err
+		}
+		keep := map[string]bool{}
+		for _, t := range tabs {
+			keep[t.ID] = true
+		}
+		kept := make([]TabV3, 0, len(l.Tabs))
+		for _, t := range l.Tabs {
+			if keep[t.ID] {
+				kept = append(kept, t)
+			}
+		}
+		l.Tabs = kept
+		raw, err := json.Marshal(l)
+		if err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE dashboard_layouts SET layout_json = ?, revision = ? WHERE dashboard_id = ? AND form_factor = ? AND revision = ?`,
 			string(raw), next, dashboardID, string(ff), revision)
 		if err != nil {

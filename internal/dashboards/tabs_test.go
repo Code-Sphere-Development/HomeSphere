@@ -171,3 +171,39 @@ func TestLayoutNormalizedToTabs(t *testing.T) {
 		t.Fatalf("no layout: %s", tabIDs(v.Layout))
 	}
 }
+
+func TestSetLayoutDropsOrphanTabs(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.dash("X")
+	if err := f.svc.SetTabs(ctx, d.ID, []Tab{{ID: "main", Title: "M"}, {ID: "og", Title: "OG"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Stored layout never contained og; then og is removed.
+	only := LayoutV2{Version: LayoutVersion, Tabs: twoTabLayout().Tabs[:1]}
+	rev, err := f.svc.SetLayout(ctx, d.ID, FFDesktop, 0, only, noRefs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.SetTabs(ctx, d.ID, []Tab{{ID: "main", Title: "M"}}); err != nil {
+		t.Fatal(err)
+	}
+	// A stale editor saves og content.
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFDesktop, rev, twoTabLayout(), noRefs{}); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := f.db.QueryRow(`SELECT layout_json FROM dashboard_layouts WHERE dashboard_id = ?`, d.ID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(raw, "s-og") {
+		t.Fatalf("orphan stored: %s", raw)
+	}
+	if err := f.svc.SetTabs(ctx, d.ID, []Tab{{ID: "main", Title: "M"}, {ID: "og", Title: "OG"}}); err != nil {
+		t.Fatal(err)
+	}
+	st, _, _ := f.svc.StoredLayout(ctx, d.ID, FFDesktop)
+	if tabIDs(st.Layout) != "main,og" || len(st.Layout.Tabs[1].Sections) != 0 {
+		t.Fatalf("og not empty: %+v", st.Layout)
+	}
+}
