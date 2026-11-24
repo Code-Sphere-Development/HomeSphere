@@ -9,19 +9,25 @@
    * "Add widget": one search over devices, capabilities, groups, areas and
    * widget types (entries sorted by name). Each capability comes with the
    * widget type suggested for its display type; other fitting types can be
-   * chosen instead.
+   * chosen instead. "Info hinzufügen" (the subheader) uses it with the
+   * info entries and without a target section.
    */
   let {
     entries,
     sections,
-    sectionId,
+    sectionId = '',
+    title = t('editor.palette.title'),
+    searchHint = t('editor.palette.search_hint'),
     onadd,
     oncancel
   }: {
     entries: PaletteEntry[];
-    sections: { id: string; title: string }[];
+    /** The sections to add to; absent: no choice of section (the subheader). */
+    sections?: { id: string; title: string }[];
     /** Preselected target section ("" : a new section is created). */
-    sectionId: string;
+    sectionId?: string;
+    title?: string;
+    searchHint?: string;
     onadd: (entry: PaletteEntry, type: string, sectionId: string) => void;
     oncancel: () => void;
   } = $props();
@@ -37,21 +43,23 @@
   const typeTitle = (type: string) => getWidget(type)?.spec.title[$locale] ?? type;
 </script>
 
-<Dialog title={t('editor.palette.title')} {oncancel} wide closable>
+<Dialog {title} {oncancel} wide closable>
   <div class="controls">
     <label class="field">
       <span>{t('editor.palette.search')}</span>
-      <input type="search" bind:value={query} placeholder={t('editor.palette.search_hint')} autocomplete="off" />
+      <input type="search" bind:value={query} placeholder={searchHint} autocomplete="off" />
     </label>
-    <label class="field">
-      <span>{t('editor.palette.section')}</span>
-      <select bind:value={target}>
-        {#each sections as s (s.id)}
-          <option value={s.id}>{s.title || t('editor.section_untitled')}</option>
-        {/each}
-        {#if sections.length === 0}<option value="">{t('editor.palette.new_section')}</option>{/if}
-      </select>
-    </label>
+    {#if sections}
+      <label class="field">
+        <span>{t('editor.palette.section')}</span>
+        <select bind:value={target}>
+          {#each sections as s (s.id)}
+            <option value={s.id}>{s.title || t('editor.section_untitled')}</option>
+          {/each}
+          {#if sections.length === 0}<option value="">{t('editor.palette.new_section')}</option>{/if}
+        </select>
+      </label>
+    {/if}
   </div>
 
   {#if shown.length === 0}

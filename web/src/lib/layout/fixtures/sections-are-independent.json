@@ -3,100 +3,112 @@
   "description": "Every section starts at row 0 of its own grid.",
   "cols": 4,
   "input": {
-    "version": 2,
+    "version": 3,
     "fit": false,
-    "sections": [
+    "tabs": [
       {
-        "id": "s1",
-        "title": "",
-        "area_id": "",
-        "collapsible": false,
-        "widgets": [
+        "id": "main",
+        "subheader": [],
+        "sections": [
           {
-            "id": "a",
-            "type": "tile",
-            "w": 4,
-            "h": 1
+            "id": "s1",
+            "title": "",
+            "area_id": "",
+            "collapsible": false,
+            "widgets": [
+              {
+                "id": "a",
+                "type": "tile",
+                "w": 4,
+                "h": 1
+              },
+              {
+                "id": "b",
+                "type": "tile",
+                "w": 2,
+                "h": 1
+              }
+            ]
           },
           {
-            "id": "b",
-            "type": "tile",
-            "w": 2,
-            "h": 1
-          }
-        ]
-      },
-      {
-        "id": "s2",
-        "title": "",
-        "area_id": "",
-        "collapsible": false,
-        "widgets": [
-          {
-            "id": "c",
-            "type": "tile",
-            "w": 2,
-            "h": 1
-          },
-          {
-            "id": "d",
-            "type": "tile",
-            "w": 2,
-            "h": 1
+            "id": "s2",
+            "title": "",
+            "area_id": "",
+            "collapsible": false,
+            "widgets": [
+              {
+                "id": "c",
+                "type": "tile",
+                "w": 2,
+                "h": 1
+              },
+              {
+                "id": "d",
+                "type": "tile",
+                "w": 2,
+                "h": 1
+              }
+            ]
           }
         ]
       }
     ]
   },
   "expected": {
-    "version": 2,
+    "version": 3,
     "fit": false,
-    "sections": [
+    "tabs": [
       {
-        "id": "s1",
-        "title": "",
-        "area_id": "",
-        "collapsible": false,
-        "widgets": [
+        "id": "main",
+        "subheader": [],
+        "sections": [
           {
-            "id": "a",
-            "type": "tile",
-            "w": 4,
-            "h": 1,
-            "x": 0,
-            "y": 0
+            "id": "s1",
+            "title": "",
+            "area_id": "",
+            "collapsible": false,
+            "widgets": [
+              {
+                "id": "a",
+                "type": "tile",
+                "w": 4,
+                "h": 1,
+                "x": 0,
+                "y": 0
+              },
+              {
+                "id": "b",
+                "type": "tile",
+                "w": 2,
+                "h": 1,
+                "x": 0,
+                "y": 1
+              }
+            ]
           },
           {
-            "id": "b",
-            "type": "tile",
-            "w": 2,
-            "h": 1,
-            "x": 0,
-            "y": 1
-          }
-        ]
-      },
-      {
-        "id": "s2",
-        "title": "",
-        "area_id": "",
-        "collapsible": false,
-        "widgets": [
-          {
-            "id": "c",
-            "type": "tile",
-            "w": 2,
-            "h": 1,
-            "x": 0,
-            "y": 0
-          },
-          {
-            "id": "d",
-            "type": "tile",
-            "w": 2,
-            "h": 1,
-            "x": 2,
-            "y": 0
+            "id": "s2",
+            "title": "",
+            "area_id": "",
+            "collapsible": false,
+            "widgets": [
+              {
+                "id": "c",
+                "type": "tile",
+                "w": 2,
+                "h": 1,
+                "x": 0,
+                "y": 0
+              },
+              {
+                "id": "d",
+                "type": "tile",
+                "w": 2,
+                "h": 1,
+                "x": 2,
+                "y": 0
+              }
+            ]
           }
         ]
       }

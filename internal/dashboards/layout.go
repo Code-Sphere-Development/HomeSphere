@@ -1,12 +1,14 @@
 package dashboards
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -20,8 +22,17 @@ const (
 	// maxWidgetH bounds the height of a widget (and with MaxWidgets the rows
 	// of a section), so placement and checks stay cheap on hostile input.
 	maxWidgetH    = 64
-	LayoutVersion = 2
+	LayoutVersion = 3
+	// MaxSubWidgets bounds the subheader of one tab, MaxTabs the tabs.
+	MaxSubWidgets = 12
+	MaxTabs       = 12
+	// MainTab is the tab of a dashboard without own tabs (and of every
+	// layout read from version 0 to 2).
+	MainTab = "main"
 )
+
+// tabIDPattern is the shape of a tab id.
+var tabIDPattern = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 
 // Validation error codes (LayoutError.Code).
 const (
@@ -33,15 +44,62 @@ const (
 	CodeUnknownRef       = "unknown_ref"
 	CodeInvalidConfig    = "invalid_config"
 	CodeTemplateReadOnly = "template_dashboard"
+	// CodeZone: an info type outside a subheader or another type in one.
+	CodeZone = "wrong_zone"
 )
 
-// LayoutV2 is a dashboard layout of version 2. Columns follow the form
-// factor (Columns). Fit asks to scale the dashboard to the screen height.
+// LayoutV2 is a dashboard layout (version 3, the type keeps its name).
+// Columns follow the form factor (Columns). Fit asks to scale the
+// dashboard to the screen height.
 type LayoutV2 struct {
+	Version int     `json:"version"`
+	Fit     bool    `json:"fit"`
+	Tabs    []TabV3 `json:"tabs"`
+}
+
+// TabV3 is one tab of a layout: a subheader of info widgets (their order
+// is their position) above the grid of sections.
+type TabV3 struct {
+	ID        string      `json:"id"`
+	Subheader []SubWidget `json:"subheader"`
+	Sections  []SectionV2 `json:"sections"`
+}
+
+// SubWidget is a widget of a subheader (an info type, zone "subheader"):
+// no position and no size. ReadOnly is set like WidgetV2.ReadOnly.
+type SubWidget struct {
+	ID           string          `json:"id"`
+	Type         string          `json:"type"`
+	CapabilityID string          `json:"capability_id,omitempty"`
+	DeviceID     string          `json:"device_id,omitempty"`
+	AreaID       string          `json:"area_id,omitempty"`
+	Config       json.RawMessage `json:"config,omitempty"`
+	ReadOnly     bool            `json:"read_only,omitempty"`
+}
+
+// asWidget is s as a grid widget without size, for the checks both share.
+func (s SubWidget) asWidget() WidgetV2 {
+	return WidgetV2{ID: s.ID, Type: s.Type, CapabilityID: s.CapabilityID, DeviceID: s.DeviceID, AreaID: s.AreaID, Config: s.Config, ReadOnly: s.ReadOnly}
+}
+
+// layoutV2 is the stored shape of version 2: one grid of sections.
+type layoutV2 struct {
 	Version  int         `json:"version"`
 	Fit      bool        `json:"fit"`
 	Sections []SectionV2 `json:"sections"`
 }
+
+// singleTab is a layout with sections in its only tab, main, and an empty
+// subheader.
+func singleTab(fit bool, sections []SectionV2) LayoutV2 {
+	if sections == nil {
+		sections = []SectionV2{}
+	}
+	return LayoutV2{Version: LayoutVersion, Fit: fit, Tabs: []TabV3{{ID: MainTab, Subheader: []SubWidget{}, Sections: sections}}}
+}
+
+// EmptyLayout is the layout of a dashboard without one: an empty tab main.
+func EmptyLayout() LayoutV2 { return singleTab(false, nil) }
 
 // SectionV2 groups widgets; its grid starts at row 0. W is its width in
 // dashboard columns (0 = the full width): sections flow left to right in
@@ -150,39 +208,90 @@ func Columns(ff FormFactor) int {
 	return 12
 }
 
-// ConvertV1 reads a stored layout of version 1 (or, unchanged, version 2)
-// and returns it as version 2: capability widgets become 2×1 tiles, groups
-// 2×1 groups, health summary 4×1, health list 4×3, the placeholder a text
-// widget. Order is kept; positions are left to Place.
-func ConvertV1(raw json.RawMessage) (LayoutV2, error) {
+// ConvertLayout reads a layout of version 0 to 3 and returns it as version
+// 3. Versions 0 to 2 become one tab main with an empty subheader. In
+// version 0/1 capability widgets become 2×1 tiles, groups 2×1 groups,
+// health summary 4×1, health list 4×3, the placeholder a text widget;
+// order is kept, positions are left to Place. Missing lists read as empty
+// ones.
+func ConvertLayout(raw []byte) (LayoutV2, error) {
 	var head struct {
 		Version int `json:"version"`
 	}
 	if err := json.Unmarshal(raw, &head); err != nil {
 		return LayoutV2{}, err
 	}
-	if head.Version == LayoutVersion {
+	switch head.Version {
+	case LayoutVersion:
 		var l LayoutV2
 		if err := json.Unmarshal(raw, &l); err != nil {
 			return LayoutV2{}, err
 		}
-		if l.Sections == nil {
-			l.Sections = []SectionV2{}
+		if l.Tabs == nil {
+			l.Tabs = []TabV3{}
+		}
+		for i := range l.Tabs {
+			if l.Tabs[i].Subheader == nil {
+				l.Tabs[i].Subheader = []SubWidget{}
+			}
+			if l.Tabs[i].Sections == nil {
+				l.Tabs[i].Sections = []SectionV2{}
+			}
 		}
 		return l, nil
+	case 2:
+		var l layoutV2
+		if err := json.Unmarshal(raw, &l); err != nil {
+			return LayoutV2{}, err
+		}
+		return singleTab(l.Fit, l.Sections), nil
+	case 0, 1:
+		var v1 Layout
+		if err := json.Unmarshal(raw, &v1); err != nil {
+			return LayoutV2{}, err
+		}
+		return singleTab(false, convertSections(v1)), nil
 	}
-	if head.Version != 0 && head.Version != 1 {
-		return LayoutV2{}, fmt.Errorf("dashboards: unknown layout version %d", head.Version)
-	}
-	var v1 Layout
-	if err := json.Unmarshal(raw, &v1); err != nil {
-		return LayoutV2{}, err
-	}
-	return convertLayout(v1), nil
+	return LayoutV2{}, fmt.Errorf("dashboards: unknown layout version %d", head.Version)
 }
 
-func convertLayout(v1 Layout) LayoutV2 {
-	out := LayoutV2{Version: LayoutVersion, Sections: make([]SectionV2, 0, len(v1.Sections))}
+// DecodeLayout reads a layout sent by a client: version 3, or version 2
+// (an older client) as one tab main. Other versions, unknown fields and
+// malformed JSON are a *LayoutError (code invalid_config).
+func DecodeLayout(raw []byte) (LayoutV2, error) {
+	var head struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
+		return LayoutV2{}, layoutErr(CodeInvalidConfig, "layout is not a JSON object")
+	}
+	strict := func(dst any) error {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(dst); err != nil {
+			return layoutErr(CodeInvalidConfig, "layout: %v", err)
+		}
+		return nil
+	}
+	switch head.Version {
+	case LayoutVersion:
+		var l LayoutV2
+		if err := strict(&l); err != nil {
+			return LayoutV2{}, err
+		}
+		return l, nil
+	case 2:
+		var l layoutV2
+		if err := strict(&l); err != nil {
+			return LayoutV2{}, err
+		}
+		return singleTab(l.Fit, l.Sections), nil
+	}
+	return LayoutV2{}, layoutErr(CodeInvalidConfig, "version must be %d (or 2)", LayoutVersion)
+}
+
+func convertSections(v1 Layout) []SectionV2 {
+	out := make([]SectionV2, 0, len(v1.Sections))
 	n := 0
 	for i, s := range v1.Sections {
 		ns := SectionV2{ID: "s" + strconv.Itoa(i+1), Title: s.Title, AreaID: s.AreaID, Widgets: make([]WidgetV2, 0, len(s.Widgets))}
@@ -203,7 +312,7 @@ func convertLayout(v1 Layout) LayoutV2 {
 			}
 			ns.Widgets = append(ns.Widgets, nw)
 		}
-		out.Sections = append(out.Sections, ns)
+		out = append(out, ns)
 	}
 	return out
 }
@@ -214,12 +323,22 @@ func ptrInt(v int) *int { return &v }
 // free spot in its section's grid (SectionV2.Cols of cols columns),
 // scanning row by row, left to right, around the widgets that have
 // positions. Widgets that cannot fit the grid (w or h below 1, w above the
-// section's columns) stay unplaced; Validate refuses them. The input is not
+// section's columns) stay unplaced; Validate refuses them. Every tab is
+// placed on its own; subheaders are left as they are. The input is not
 // changed.
 func Place(l LayoutV2, dashCols int) LayoutV2 {
 	out := l
-	out.Sections = make([]SectionV2, len(l.Sections))
-	for i, s := range l.Sections {
+	out.Tabs = make([]TabV3, len(l.Tabs))
+	for i, t := range l.Tabs {
+		out.Tabs[i] = t
+		out.Tabs[i].Sections = placeSections(t.Sections, dashCols)
+	}
+	return out
+}
+
+func placeSections(sections []SectionV2, dashCols int) []SectionV2 {
+	out := make([]SectionV2, len(sections))
+	for i, s := range sections {
 		cols := s.Cols(dashCols)
 		inBounds := func(w WidgetV2) bool {
 			return w.W >= 1 && w.W <= cols && w.H >= 1 && w.H <= maxWidgetH &&
@@ -254,7 +373,7 @@ func Place(l LayoutV2, dashCols int) LayoutV2 {
 			w.X, w.Y = ptrInt(x), ptrInt(y)
 			mark(x, y, w.W, w.H)
 		}
-		out.Sections[i] = ns
+		out[i] = ns
 	}
 	return out
 }
@@ -298,28 +417,40 @@ func (m *memoRefs) check(kind, id string, fn func(context.Context, string) (bool
 	return ok, nil
 }
 
-// Validate checks l for a grid of cols columns: the version, at most 500
-// widgets and 256 KB of JSON, unique non-empty ids, section widths from 0
-// (full) to cols, registered types, sizes within the type's limits and the
-// section's grid, no overlap after auto-placement,
-// existing references (and the one the type is bound to) and a config that
-// matches the type's schema. It returns a *LayoutError for a refused layout
-// and any other error for a failed lookup.
+// Validate checks l for a grid of cols columns: the version, at most 12
+// tabs with unique ids of the tab id shape, at most 500 widgets (grid and
+// subheader together) and 256 KB of JSON, at most 12 widgets per
+// subheader, ids of sections and widgets non-empty and unique across all
+// tabs, section widths from 0 (full) to cols, registered types in their
+// zone (info types only in a subheader, all others only in sections),
+// sizes within the type's limits and the section's grid, no overlap after
+// auto-placement, existing references (and the one the type is bound to)
+// and a config that matches the type's schema. It returns a *LayoutError
+// for a refused layout and any other error for a failed lookup.
 func Validate(l LayoutV2, cols int, known WidgetCatalog, refs RefChecker) error {
 	return validate(context.Background(), l, cols, known, refs, nil)
 }
 
 // validate is Validate; stored holds the widgets of the layout stored so
-// far (by id): a widget of an unknown foreign type (package removed,
+// far (by id): a grid widget of an unknown foreign type (package removed,
 // plugin disabled) that is unchanged from it is kept without the checks
 // its type would need.
 func validate(ctx context.Context, l LayoutV2, cols int, known WidgetCatalog, refs RefChecker, stored map[string]WidgetV2) error {
 	if l.Version != LayoutVersion {
 		return layoutErr(CodeInvalidConfig, "version must be %d", LayoutVersion)
 	}
+	if len(l.Tabs) > MaxTabs {
+		return layoutErr(CodeInvalidConfig, "%d tabs, at most %d", len(l.Tabs), MaxTabs)
+	}
 	count := 0
-	for _, s := range l.Sections {
-		count += len(s.Widgets)
+	for _, t := range l.Tabs {
+		if len(t.Subheader) > MaxSubWidgets {
+			return layoutErr(CodeTooManyWidgets, "tab %s: %d subheader widgets, at most %d", t.ID, len(t.Subheader), MaxSubWidgets)
+		}
+		count += len(t.Subheader)
+		for _, s := range t.Sections {
+			count += len(s.Widgets)
+		}
 	}
 	if count > MaxWidgets {
 		return layoutErr(CodeTooManyWidgets, "%d widgets, at most %d", count, MaxWidgets)
@@ -343,76 +474,116 @@ func validate(ctx context.Context, l LayoutV2, cols int, known WidgetCatalog, re
 		}
 		return nil
 	}
-	sectionIDs, widgetIDs := map[string]bool{}, map[string]bool{}
-	for _, s := range l.Sections {
-		if s.ID == "" || sectionIDs[s.ID] {
-			return layoutErr(CodeInvalidConfig, "section id %q empty or duplicate", s.ID)
-		}
-		sectionIDs[s.ID] = true
-		if s.W < 0 || s.W > cols {
-			return layoutErr(CodeOutOfGrid, "section %s: width %d outside 0 (full) to %d columns", s.ID, s.W, cols)
-		}
-		if err := ref("area", s.AreaID, refs.AreaExists, "section "+s.ID); err != nil {
+	// refsOf checks the references of a widget (or sub widget).
+	refsOf := func(w WidgetV2) error {
+		where := "widget " + w.ID
+		if err := ref("capability", w.CapabilityID, refs.CapabilityExists, where); err != nil {
 			return err
 		}
+		if err := ref("device", w.DeviceID, refs.DeviceExists, where); err != nil {
+			return err
+		}
+		return ref("area", w.AreaID, refs.AreaExists, where)
 	}
-	// Bounds first: Place and the overlap check walk every cell.
-	for _, s := range l.Sections {
-		sc := s.Cols(cols)
-		for _, w := range s.Widgets {
-			if w.W < 1 || w.W > sc || w.H < 1 || w.H > maxWidgetH ||
-				(w.X != nil && (*w.X < 0 || *w.X >= sc)) || (w.Y != nil && (*w.Y < 0 || *w.Y >= MaxWidgets*maxWidgetH)) {
-				return layoutErr(CodeOutOfGrid, "widget %s: size or position outside the %d columns of section %s", w.ID, sc, s.ID)
+	tabIDs, sectionIDs, widgetIDs := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, t := range l.Tabs {
+		if !tabIDPattern.MatchString(t.ID) || tabIDs[t.ID] {
+			return layoutErr(CodeInvalidConfig, "tab id %q invalid or duplicate", t.ID)
+		}
+		tabIDs[t.ID] = true
+		for _, s := range t.Sections {
+			if s.ID == "" || sectionIDs[s.ID] {
+				return layoutErr(CodeInvalidConfig, "section id %q empty or duplicate", s.ID)
+			}
+			sectionIDs[s.ID] = true
+			if s.W < 0 || s.W > cols {
+				return layoutErr(CodeOutOfGrid, "section %s: width %d outside 0 (full) to %d columns", s.ID, s.W, cols)
+			}
+			if err := ref("area", s.AreaID, refs.AreaExists, "section "+s.ID); err != nil {
+				return err
 			}
 		}
 	}
-	for _, s := range Place(l, cols).Sections {
-		sc := s.Cols(cols)
-		occ := map[[2]int]string{}
-		for _, w := range s.Widgets {
+	// Bounds first: Place and the overlap check walk every cell.
+	for _, t := range l.Tabs {
+		for _, s := range t.Sections {
+			sc := s.Cols(cols)
+			for _, w := range s.Widgets {
+				if w.W < 1 || w.W > sc || w.H < 1 || w.H > maxWidgetH ||
+					(w.X != nil && (*w.X < 0 || *w.X >= sc)) || (w.Y != nil && (*w.Y < 0 || *w.Y >= MaxWidgets*maxWidgetH)) {
+					return layoutErr(CodeOutOfGrid, "widget %s: size or position outside the %d columns of section %s", w.ID, sc, s.ID)
+				}
+			}
+		}
+	}
+	for _, t := range Place(l, cols).Tabs {
+		for _, sw := range t.Subheader {
+			w := sw.asWidget()
 			if w.ID == "" || widgetIDs[w.ID] {
 				return layoutErr(CodeInvalidConfig, "widget id %q empty or duplicate", w.ID)
 			}
 			widgetIDs[w.ID] = true
 			spec, ok := known.Lookup(w.Type)
-			if !ok && !unchangedForeign(w, stored) {
+			if !ok {
 				return layoutErr(CodeUnknownType, "widget %s: unknown type %q", w.ID, w.Type)
 			}
-			if ok {
-				if err := checkSize(w, spec, sc); err != nil {
-					return err
+			if spec.Zone != ZoneSubheader {
+				return layoutErr(CodeZone, "widget %s: type %s is not allowed in a subheader", w.ID, w.Type)
+			}
+			if err := checkBinding(w, spec); err != nil {
+				return err
+			}
+			if err := refsOf(w); err != nil {
+				return err
+			}
+			if err := checkConfig(w, spec); err != nil {
+				return err
+			}
+		}
+		for _, s := range t.Sections {
+			sc := s.Cols(cols)
+			occ := map[[2]int]string{}
+			for _, w := range s.Widgets {
+				if w.ID == "" || widgetIDs[w.ID] {
+					return layoutErr(CodeInvalidConfig, "widget id %q empty or duplicate", w.ID)
 				}
-			}
-			if w.X == nil || w.Y == nil || *w.X < 0 || *w.Y < 0 || *w.X+w.W > sc {
-				return layoutErr(CodeOutOfGrid, "widget %s does not fit the %d columns of section %s", w.ID, sc, s.ID)
-			}
-			for dy := 0; dy < w.H; dy++ {
-				for dx := 0; dx < w.W; dx++ {
-					c := [2]int{*w.X + dx, *w.Y + dy}
-					if other, taken := occ[c]; taken {
-						return layoutErr(CodeOverlap, "widgets %s and %s overlap", other, w.ID)
+				widgetIDs[w.ID] = true
+				spec, ok := known.Lookup(w.Type)
+				if !ok && !unchangedForeign(w, stored) {
+					return layoutErr(CodeUnknownType, "widget %s: unknown type %q", w.ID, w.Type)
+				}
+				if ok && spec.Zone == ZoneSubheader {
+					return layoutErr(CodeZone, "widget %s: type %s is only allowed in a subheader", w.ID, w.Type)
+				}
+				if ok {
+					if err := checkSize(w, spec, sc); err != nil {
+						return err
 					}
-					occ[c] = w.ID
 				}
-			}
-			if ok {
-				if err := checkBinding(w, spec); err != nil {
+				if w.X == nil || w.Y == nil || *w.X < 0 || *w.Y < 0 || *w.X+w.W > sc {
+					return layoutErr(CodeOutOfGrid, "widget %s does not fit the %d columns of section %s", w.ID, sc, s.ID)
+				}
+				for dy := 0; dy < w.H; dy++ {
+					for dx := 0; dx < w.W; dx++ {
+						c := [2]int{*w.X + dx, *w.Y + dy}
+						if other, taken := occ[c]; taken {
+							return layoutErr(CodeOverlap, "widgets %s and %s overlap", other, w.ID)
+						}
+						occ[c] = w.ID
+					}
+				}
+				if ok {
+					if err := checkBinding(w, spec); err != nil {
+						return err
+					}
+				}
+				if err := refsOf(w); err != nil {
 					return err
 				}
-			}
-			where := "widget " + w.ID
-			if err := ref("capability", w.CapabilityID, refs.CapabilityExists, where); err != nil {
-				return err
-			}
-			if err := ref("device", w.DeviceID, refs.DeviceExists, where); err != nil {
-				return err
-			}
-			if err := ref("area", w.AreaID, refs.AreaExists, where); err != nil {
-				return err
-			}
-			if ok {
-				if err := checkConfig(w, spec); err != nil {
-					return err
+				if ok {
+					if err := checkConfig(w, spec); err != nil {
+						return err
+					}
 				}
 			}
 		}

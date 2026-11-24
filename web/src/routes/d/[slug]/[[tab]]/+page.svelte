@@ -1,19 +1,23 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { ApiError } from '$lib/api';
-  import { loadDashboard, type Dashboard, type Layout } from '$lib/dashboards';
+  import { loadDashboard, type Dashboard, type Layout, type LayoutTab, type Tab } from '$lib/dashboards';
   import { loadDevices, type Device } from '$lib/devices';
   import { errorMessage } from '$lib/errors';
   import { t } from '$lib/i18n';
   import { app, formFactor } from '$lib/stores/app';
   import type { FormFactor } from '$lib/formfactor';
   import { onAccessChanged, onDeviceChanged, onReconnected, onTasksChanged } from '$lib/ws';
+  import DashboardHeader from '$lib/components/dashboard/DashboardHeader.svelte';
   import Grid from '$lib/components/dashboard/Grid.svelte';
+  import Subheader from '$lib/components/dashboard/Subheader.svelte';
   import EditMode from '$lib/components/editor/EditMode.svelte';
   import LinkButton from '$lib/components/LinkButton.svelte';
 
   let dashboard = $state<Dashboard | null>(null);
   let layout = $state<Layout | null>(null);
+  let tabs = $state<Tab[]>([]);
   let inheritedFrom = $state<FormFactor | null>(null);
   // The form factor the layout was loaded for (the grid follows it, not a newer one still loading).
   let layoutFor = $state<FormFactor>('desktop');
@@ -23,6 +27,18 @@
   let seq = 0;
 
   const slug = $derived(page.params.slug ?? '');
+  // /d/<slug> opens the first tab; an unknown tab id shows the first tab, too (no error).
+  const tabParam = $derived(page.params.tab ?? '');
+  // No tab list at all (should not happen: the core always sends at least main) falls back to the
+  // layout's first tab, or main, instead of "loading" forever.
+  const activeTab = $derived(
+    tabs.find((x) => x.id === tabParam) ?? tabs[0] ?? (layout ? { id: layout.tabs[0]?.id ?? 'main', title: '', icon: '' } : undefined)
+  );
+  // The content of the shown tab (a tab the layout has no content for is empty).
+  const content = $derived.by((): LayoutTab | undefined => {
+    if (!layout || !activeTab) return undefined;
+    return layout.tabs.find((x) => x.id === activeTab.id) ?? { id: activeTab.id, subheader: [], sections: [] };
+  });
   // Editing is for admins only (the core refuses the layout routes to anyone else, too).
   const kiosk = $derived($app.me?.client?.kiosk === true);
   const isAdmin = $derived($app.me?.is_admin === true && !kiosk); // no edit button in kiosk mode
@@ -37,6 +53,7 @@
       dashboard = d.dashboard;
       // An unchanged layout is kept: its widgets (and what they show) stay.
       if (JSON.stringify(d.layout) !== JSON.stringify(layout)) layout = d.layout;
+      if (JSON.stringify(d.tabs) !== JSON.stringify(tabs)) tabs = d.tabs;
       inheritedFrom = d.inherited_from;
       layoutFor = ff;
       devices = devs;
@@ -47,6 +64,7 @@
       if (notFound) {
         dashboard = null;
         layout = null;
+        tabs = [];
       } else error = errorMessage(e);
     }
   }
@@ -81,18 +99,16 @@
   <h1 class="page-title">{t('dashboard.not_found_title')}</h1>
   <p>{t('dashboard.not_found')}</p>
   <p><a href="/devices">{t('nav.devices')}</a></p>
-{:else if layout && dashboard}
-  {#if !kiosk}
-    <div class="page-head">
-      <h1 class="page-title">{dashboard.title}</h1>
-      <!-- Standard dashboards are converted under Verwaltung › Dashboards only. -->
-      {#if isAdmin && !editing && dashboard.template === null}
-        <div class="actions">
-          <button type="button" class="secondary" onclick={() => (editing = true)}>{t('editor.edit')}</button>
-        </div>
-      {/if}
-    </div>
-  {/if}
+{:else if layout && dashboard && activeTab && content}
+  <!-- Kiosk: no title (and no edit button), but the tab bar stays: a wall tablet must switch tabs.
+       While editing, the editor shows its own tab bar (the links would leave edit mode). -->
+  <DashboardHeader
+    title={kiosk ? null : dashboard.title}
+    {slug}
+    tabs={editing ? [] : tabs}
+    current={activeTab.id}
+    actions={isAdmin && !editing && dashboard.template === null ? editAction : undefined}
+  />
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if editing && isAdmin && dashboard.template === null}
     {#key `${dashboard.id}:${dashboard.template}`}
@@ -100,16 +116,20 @@
         {dashboard}
         {devices}
         formFactor={layoutFor}
-        onclose={(saved) => {
+        tab={activeTab.id}
+        onclose={(saved, tabId) => {
           editing = false;
           if (saved) void load(slug, $formFactor);
+          // Back on the tab that was edited (it may have been added or moved meanwhile).
+          if (tabId && tabId !== activeTab.id) void goto(`/d/${encodeURIComponent(slug)}/${encodeURIComponent(tabId)}`, { replaceState: true });
         }}
       />
     {/key}
   {:else}
+    <Subheader subheader={content.subheader} {devices} formFactor={layoutFor} />
     <!-- Grid subscribes the live states of exactly the capabilities it shows. -->
     <Grid
-      {layout}
+      tab={content}
       fit={kiosk || layout.fit}
       formFactor={layoutFor}
       {inheritedFrom}
@@ -125,6 +145,11 @@
 {:else}
   <p class="meta">{t('common.loading')}</p>
 {/if}
+
+<!-- Standard dashboards are converted under Verwaltung › Dashboards only. -->
+{#snippet editAction()}
+  <button type="button" class="secondary" onclick={() => (editing = true)}>{t('editor.edit')}</button>
+{/snippet}
 
 <!-- The Aufgaben dashboard without lists: nothing exists yet (an administrator sees every list). -->
 {#snippet todoEmpty()}

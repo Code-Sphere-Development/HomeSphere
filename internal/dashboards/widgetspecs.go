@@ -15,13 +15,21 @@ const (
 	BindNone       = "none"
 )
 
+// Widget zones: where a widget type may stand.
+const (
+	ZoneGrid      = "grid"      // a section of a tab (the default)
+	ZoneSubheader = "subheader" // the subheader of a tab (info types)
+)
+
 // WidgetSpec describes a widget type: size limits in grid cells, what it is
 // bound to and a JSON Schema (subset: type, enum, properties, required,
 // additionalProperties, items, minimum, maximum, minLength, maxLength) for
-// its config. Empty ConfigSchema accepts any config object.
+// its config. Empty ConfigSchema accepts any config object. Zone is
+// ZoneSubheader for info types; any other value (also "") means ZoneGrid.
 type WidgetSpec struct {
 	MinW, MinH, MaxW, MaxH int
 	Binding                string
+	Zone                   string
 	ConfigSchema           json.RawMessage
 }
 
@@ -42,6 +50,7 @@ type BuiltinSpec struct {
 	Type         string          `json:"type"`
 	Binding      string          `json:"binding"`
 	DisplayTypes []string        `json:"display_types,omitempty"`
+	Zone         string          `json:"zone,omitempty"`
 	Sizes        WidgetSizes     `json:"sizes"`
 	ConfigSchema json.RawMessage `json:"config_schema"`
 }
@@ -74,7 +83,7 @@ func mustBuiltin() builtinCatalog {
 	out := make(builtinCatalog, len(list))
 	for _, b := range list {
 		out[b.Type] = WidgetSpec{MinW: b.Sizes.Min.W, MinH: b.Sizes.Min.H, MaxW: b.Sizes.Max.W, MaxH: b.Sizes.Max.H,
-			Binding: b.Binding, ConfigSchema: b.ConfigSchema}
+			Binding: b.Binding, Zone: b.Zone, ConfigSchema: b.ConfigSchema}
 	}
 	return out
 }

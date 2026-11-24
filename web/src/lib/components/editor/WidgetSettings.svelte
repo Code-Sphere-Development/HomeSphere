@@ -4,6 +4,8 @@
     sectionId: string;
     /** Only when the form was submitted (a type without settings has none). */
     config?: Record<string, unknown>;
+    /** Only when a room could be chosen ("" : none). */
+    areaId?: string;
   }
 </script>
 
@@ -11,7 +13,6 @@
   import { analyze, usesFormat, type Choice, type Choices } from '$lib/admin/schema';
   import { taskLists } from '$lib/tasks';
   import { locale, t } from '$lib/i18n';
-  import type { WidgetV2 } from '$lib/layout';
   import type { WidgetSpec } from '$lib/widgets/contract';
   import type { RegisteredWidget } from '$lib/widgets/registry';
   import Dialog from '../Dialog.svelte';
@@ -24,7 +25,8 @@
    * form built from the type's config schema (the admin SchemaForm). The
    * changes stay in the dialog until "Übernehmen" hands them over as one
    * edit; "Abbrechen", Escape or a click beside the dialog drop them. A
-   * form with errors keeps what was typed.
+   * form with errors keeps what was typed. Info chips of the subheader use
+   * it too: no section, and for counts and averages an optional room.
    */
   let {
     widget,
@@ -35,11 +37,13 @@
     typeChoices,
     sections,
     sectionId,
+    areas,
     onapply,
     onremove,
     oncancel
   }: {
-    widget: WidgetV2;
+    /** A tile of a section or a chip of the subheader. */
+    widget: { type: string; config?: unknown; area_id?: string };
     spec: WidgetSpec | undefined;
     title: string;
     /** What the widget is bound to, as text ("" : nothing). */
@@ -48,6 +52,8 @@
     typeChoices: RegisteredWidget[];
     sections: { id: string; title: string }[];
     sectionId: string;
+    /** Rooms to limit the widget to (absent: no choice of room). */
+    areas?: { id: string; name: string }[];
     onapply: (change: WidgetSettingsChange) => void;
     onremove: () => void;
     oncancel: () => void;
@@ -57,6 +63,9 @@
   let type = $state(widget.type);
   // svelte-ignore state_referenced_locally
   let section = $state(sectionId);
+  // svelte-ignore state_referenced_locally
+  let area = $state(widget.area_id ?? '');
+  const extra = $derived(areas ? { areaId: area } : {});
 
   // The form follows the chosen type; a new type starts with its own (empty) settings.
   const currentSpec = $derived(type === widget.type ? spec : typeChoices.find((c) => c.spec.type === type)?.spec);
@@ -114,6 +123,18 @@
       </label>
     {/if}
 
+    {#if areas}
+      <label class="field">
+        <span>{t('editor.config.area')}</span>
+        <select value={area} onchange={(e) => (area = e.currentTarget.value)}>
+          <option value="">{t('editor.config.area_all')}</option>
+          {#each areas as a (a.id)}
+            <option value={a.id}>{a.name}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
+
     {#if hasForm && currentSpec && needsTaskLists && taskListChoices === null}
       <p class="meta" role="status">{t('common.loading')}</p>
     {:else if hasForm && currentSpec}
@@ -123,7 +144,7 @@
           value={type === widget.type ? (widget.config ?? {}) : {}}
           {choices}
           {formId}
-          onsubmit={(v) => onapply({ type, sectionId: section, config: (v ?? {}) as Record<string, unknown> })}
+          onsubmit={(v) => onapply({ type, sectionId: section, config: (v ?? {}) as Record<string, unknown>, ...extra })}
         />
       {/key}
     {:else if currentSpec}
@@ -137,7 +158,7 @@
     {#if hasForm}
       <button type="submit" class="act" form={formId}>{t('editor.config.apply')}</button>
     {:else}
-      <button type="button" class="act" onclick={() => onapply({ type, sectionId: section })}>{t('editor.config.apply')}</button>
+      <button type="button" class="act" onclick={() => onapply({ type, sectionId: section, ...extra })}>{t('editor.config.apply')}</button>
     {/if}
   {/snippet}
 </Dialog>

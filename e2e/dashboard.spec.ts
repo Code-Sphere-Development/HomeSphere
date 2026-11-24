@@ -62,8 +62,10 @@ async function layoutOf(ctx: BrowserContext, slugOrId: string, ff: string): Prom
   return ok(ctx.request, 'GET', `/dashboards/${slugOrId}?form_factor=${ff}`);
 }
 
+/** The grid widgets of all tabs (layout version 3). */
 function widgetsOf(view: Json): Json[] {
-  return (view.layout.sections as Json[]).flatMap((s) => s.widgets as Json[]);
+  expect(view.layout.version).toBe(3);
+  return (view.layout.tabs as Json[]).flatMap((t) => (t.sections as Json[]).flatMap((s) => s.widgets as Json[]));
 }
 
 /** A zip with stored (uncompressed) entries: enough for a widget package. */
@@ -250,6 +252,60 @@ test('Gast sieht auf dem freigegebenen Dashboard nur Kacheln seiner Geräte', as
   }
 });
 
+// --- tabs and subheader ------------------------------------------------------------
+
+test('Zweiter Tab „Obergeschoss“ mit Info-Chip: ein Benutzer sieht unter /d/<slug>/obergeschoss die Anzahl', async ({ browser }) => {
+  const d = await ok(admin.request, 'POST', '/admin/dashboards', { title: 'E2E Zonen', position: 97 });
+  const devices = (await ok(admin.request, 'GET', '/devices')).devices as Json[];
+  const lamp = devices.find((x) => x.name === 'Simulator Lamp');
+  expect(lamp).toBeTruthy();
+  const userId = (await ok(admin.request, 'POST', '/admin/users', { username: 'zoe', display_name: 'Zoe', password: PASSWORD, role_ids: [] })).id;
+  await ok(admin.request, 'POST', '/admin/grants', { user_id: userId, target_kind: 'device', target_id: lamp.id, level: 'view' });
+  await ok(admin.request, 'PUT', `/admin/dashboards/${d.id}/access`, [{ user_id: userId, allowed: true }]);
+
+  // The administrator adds the tab and a light count chip in the editor.
+  await page.goto(`/d/${d.slug}`);
+  await page.getByRole('button', { name: 'Bearbeiten' }).click();
+  await page.getByRole('button', { name: 'Tab hinzufügen' }).click();
+  const titleDialog = page.getByRole('dialog');
+  await titleDialog.getByLabel('Titel des Tabs').fill('Obergeschoss');
+  await titleDialog.getByRole('button', { name: 'Hinzufügen' }).click();
+  await expect(page.getByRole('button', { name: 'Obergeschoss', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Info hinzufügen' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Info: Anzahl hinzufügen' }).click();
+  // The required display type starts with the first value (light); the settings open at once.
+  const settings = page.getByRole('dialog');
+  await expect(settings.getByLabel(/^Anzeigeart/)).toHaveValue('light');
+  await settings.getByRole('button', { name: 'Übernehmen' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Einstellungen von „Info: Anzahl: Lichter an“' })).toBeVisible();
+  await save(page);
+  await page.getByRole('button', { name: 'Fertig' }).click();
+
+  const view = await ok(admin.request, 'GET', `/dashboards/${d.slug}?form_factor=desktop`);
+  expect((view.tabs as Json[]).map((t) => t.id)).toEqual(['main', 'obergeschoss']);
+  const og = (view.layout.tabs as Json[]).find((t) => t.id === 'obergeschoss');
+  expect(og.subheader).toEqual([expect.objectContaining({ type: 'info_count', config: { display_type: 'light' } })]);
+
+  // The user opens the tab directly and sees the chip with a number.
+  const user = await browser.newContext();
+  try {
+    await ok(user.request, 'POST', '/auth/login', { username: 'zoe', password: PASSWORD });
+    const up = await user.newPage();
+    await up.goto(`/d/${d.slug}/obergeschoss`);
+    await expect(up.getByRole('navigation', { name: 'Tabs' }).getByRole('link', { name: 'Obergeschoss' })).toHaveAttribute('aria-current', 'page');
+    const chip = up.locator('ul.subheader li').filter({ hasText: 'Lichter an' });
+    await expect(chip).toHaveCount(1);
+    await expect(chip).toHaveText(/^\s*\d+\s+Lichter an\s*$/);
+    // The first tab has no chip.
+    await up.goto(`/d/${d.slug}`);
+    await expect(up.getByRole('navigation', { name: 'Tabs' }).getByRole('link', { name: 'Übersicht' })).toHaveAttribute('aria-current', 'page');
+    await expect(up.locator('ul.subheader')).toHaveCount(0);
+  } finally {
+    await user.close();
+  }
+});
+
 // --- camera ---------------------------------------------------------------------
 
 test('Kamera-Kachel zeigt das Livebild des Simulators', async () => {
@@ -376,9 +432,12 @@ binding: none
       if (view.inherited_from || !widgetsOf(view).some((w) => w.type === 'x-e2e-gruss')) continue;
       const layout = {
         ...view.layout,
-        sections: (view.layout.sections as Json[]).map((s) => ({
-          ...s,
-          widgets: (s.widgets as Json[]).filter((w) => w.type !== 'x-e2e-gruss')
+        tabs: (view.layout.tabs as Json[]).map((t) => ({
+          ...t,
+          sections: (t.sections as Json[]).map((s) => ({
+            ...s,
+            widgets: (s.widgets as Json[]).filter((w) => w.type !== 'x-e2e-gruss')
+          }))
         }))
       };
       await ok(admin.request, 'PUT', `/admin/dashboards/${dashboardId}/layouts/${ff}`, { revision: view.revision, layout });

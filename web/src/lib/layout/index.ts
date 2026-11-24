@@ -1,5 +1,6 @@
-export { columns, sectionCols, sectionRows } from './types';
-export type { LayoutV2, SectionV2, WidgetV2, SizeLimits } from './types';
+export { columns, sectionCols, sectionRows, tabLayout } from './types';
+export type { LayoutV2, LayoutV3, SectionV2, SubWidgetV3, TabV3, WidgetV2, SizeLimits } from './types';
 export { place } from './place';
 export { reflow, compact, move, resize, moveToSectionAt, setSectionWidth, MIN_SECTION_COLS } from './reflow';
 export { findOverlaps } from './overlap';
+export { fitRowHeight, measureChrome, type PageChrome } from './fit';

@@ -1,0 +1,91 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import { currentState } from '$lib/devices';
+  import type { SubWidget } from '$lib/dashboards';
+  import type { FormFactor } from '$lib/formfactor';
+  import { t } from '$lib/i18n';
+  import type { BoundCapability } from '$lib/widgets/contract';
+  import { createHost } from '$lib/widgets/host';
+  import type { RegisteredWidget } from '$lib/widgets/registry';
+  import { states, type CapState as WsCapState } from '$lib/ws';
+
+  /**
+   * One info chip of the subheader: the chip surface and the widget
+   * component with its own host. The host reaches exactly the capabilities
+   * the chip shows or aggregates (`bound`), with their live states; chips
+   * send no commands. A chip that fails to render shows "–" instead of
+   * breaking the subheader.
+   */
+  let {
+    widget,
+    entry,
+    bound,
+    formFactor,
+    onDetails
+  }: {
+    widget: SubWidget;
+    entry: RegisteredWidget;
+    bound: BoundCapability[];
+    formFactor: FormFactor;
+    onDetails: (capId: string, readOnly: boolean) => void;
+  } = $props();
+
+  const readOnly = $derived(widget.read_only ?? false);
+  const byId = $derived(new Map(bound.map((b) => [b.cap.id, b])));
+  // The live states of this chip's capabilities only (the same object while none of them changed).
+  let lastLive = new Map<string, WsCapState | undefined>();
+  const live = $derived.by(() => {
+    const next = new Map(bound.map((b) => [b.cap.id, $states.get(b.cap.id)]));
+    const same = next.size === lastLive.size && [...next].every(([id, v]) => lastLive.get(id) === v && lastLive.has(id));
+    if (!same) lastLive = next;
+    return lastLive;
+  });
+
+  const deps = {
+    states,
+    state(id: string) {
+      const b = byId.get(id);
+      return b ? currentState(b.cap, live.get(id)) : undefined;
+    },
+    run: async () => 'refused' as const,
+    openDetails: (id: string) => onDetails(id, readOnly)
+  };
+  // A new host only when the guarded capabilities change (not on every device reload).
+  const hostKey = $derived(bound.map((b) => `${b.cap.id}:${b.cap.level}`).join('|'));
+  const host = $derived.by(() => {
+    void hostKey;
+    return untrack(() => createHost(bound, deps));
+  });
+  $effect(() => {
+    const h = host;
+    return () => h.dispose();
+  });
+
+  const config = $derived(
+    widget.config && typeof widget.config === 'object' && !Array.isArray(widget.config) ? widget.config : {}
+  );
+</script>
+
+<li class="chip" data-widget={widget.id} data-type={widget.type}>
+  <svelte:boundary>
+    <entry.component {config} {bound} size={{ w: 1, h: 1 }} {formFactor} {readOnly} {host} />
+    {#snippet failed()}
+      <span class="broken" title={t('dashboard.widget_error')}>–</span>
+    {/snippet}
+  </svelte:boundary>
+</li>
+
+<style>
+  .chip {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    border-radius: var(--radius-l);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-1);
+  }
+  .broken {
+    padding: var(--space-2) var(--space-3);
+    color: var(--color-text-muted);
+  }
+</style>

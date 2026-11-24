@@ -227,7 +227,7 @@ func TestLayoutKeepsEmptyAreaForAdminOnly(t *testing.T) {
 	}
 	sec := func(b *browser) map[string]any {
 		r := b.do("GET", dashPath+"/"+slug+"?form_factor=desktop", nil)
-		return r.body["layout"].(map[string]any)["sections"].([]any)[0].(map[string]any)
+		return mainSections(r.body["layout"])[0].(map[string]any)
 	}
 	if s := sec(admin); s["title"] != "Leerer Raum" || s["area_id"] != area.ID {
 		t.Errorf("admin: %v", s)
@@ -249,7 +249,34 @@ func TestLayoutKeepsEmptyAreaForAdminOnly(t *testing.T) {
 	if r.status != 200 {
 		t.Fatalf("scoped token: %d %s", r.status, r.raw)
 	}
-	if s := r.body["layout"].(map[string]any)["sections"].([]any)[0].(map[string]any); s["title"] != "" || s["area_id"] != "" {
+	if s := mainSections(r.body["layout"])[0].(map[string]any); s["title"] != "" || s["area_id"] != "" {
 		t.Errorf("scoped admin token learned the area: %v", s)
+	}
+}
+
+// TestPutLayoutV3: version 3 with a subheader is stored as sent, an info
+// type in a section is wrong_zone, a version other than 3 or 2 refused.
+func TestPutLayoutV3(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	id, slug := newDash(t, admin, "Eigenes", nil)
+	layout := map[string]any{"version": 3, "fit": false, "tabs": []any{map[string]any{"id": "main",
+		"subheader": []any{map[string]any{"id": "i1", "type": "info_health"}},
+		"sections":  []any{map[string]any{"id": "s1", "title": "", "area_id": "", "collapsible": false, "widgets": []any{}}}}}}
+	if r := admin.do("PUT", layoutPath(id, "desktop"), map[string]any{"revision": 0, "layout": layout}); r.status != 200 {
+		t.Fatalf("v3: %d %s", r.status, r.raw)
+	}
+	g := admin.do("GET", dashPath+"/"+slug+"?form_factor=desktop", nil)
+	tab := g.body["layout"].(map[string]any)["tabs"].([]any)[0].(map[string]any)
+	if sub := tab["subheader"].([]any); len(sub) != 1 || sub[0].(map[string]any)["type"] != "info_health" {
+		t.Fatalf("read back: %s", g.raw)
+	}
+	wrong := map[string]any{"version": 3, "fit": false, "tabs": []any{map[string]any{"id": "main", "subheader": []any{},
+		"sections": []any{map[string]any{"id": "s1", "widgets": []any{map[string]any{"id": "w1", "type": "info_health", "w": 1, "h": 1}}}}}}}
+	if r := admin.do("PUT", layoutPath(id, "desktop"), map[string]any{"revision": 1, "layout": wrong}); r.status != 400 || r.errCode() != "wrong_zone" {
+		t.Fatalf("info type in a section: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PUT", layoutPath(id, "desktop"), map[string]any{"revision": 1, "layout": map[string]any{"version": 1, "sections": []any{}}}); r.status != 400 || r.errCode() != "invalid_config" {
+		t.Fatalf("version 1: %d %s", r.status, r.raw)
 	}
 }

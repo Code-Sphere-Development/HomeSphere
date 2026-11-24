@@ -190,3 +190,23 @@ func TestCatalogSkipsUnreadableIndex(t *testing.T) {
 		t.Fatalf("source error not recorded: %+v %v", src, err)
 	}
 }
+
+func TestCatalogHidesTemplates(t *testing.T) {
+	e := newEnv(t)
+	p := newPublisher(t)
+	tpl := pkg("t-one", "Vorlage", "1.0.0")
+	tpl.Type = TypeTemplate
+	p.publish(indexOf(1, pkg("p-one", "Plugin", "1.0.0"), tpl))
+	e.add(t, p, "q")
+	for _, f := range []Filter{{}, {Type: TypeTemplate}} {
+		got, err := e.src.Catalog(context.Background(), f, "de")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range got {
+			if v.Package.Type == TypeTemplate {
+				t.Fatalf("template listed for %+v: %v", f, names(got))
+			}
+		}
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
+	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/identity"
 	"smarthome/internal/ids"
@@ -915,12 +916,52 @@ func (im *importer) dashboard(d Dashboard) error {
 	if err := im.exec("dashboard", d.ID, `DELETE FROM dashboard_layouts WHERE dashboard_id = ?`, d.ID); err != nil {
 		return err
 	}
+	if err := im.exec("dashboard", d.ID, `DELETE FROM dashboard_tabs WHERE dashboard_id = ?`, d.ID); err != nil {
+		return err
+	}
+	// A standard dashboard has only its generated tab main (dashboards.SetTabs
+	// refuses own tabs there as well).
+	if d.Template != nil && len(d.Tabs) > 0 {
+		return invalid("dashboard", d.ID, "a standard dashboard has no own tabs")
+	}
+	in := make([]dashboards.Tab, len(d.Tabs))
+	for i, t := range d.Tabs {
+		in[i] = dashboards.Tab{ID: t.ID, Title: t.Title, Icon: t.Icon}
+	}
+	tabs, err := dashboards.ValidateTabs(in)
+	if le := (*dashboards.LayoutError)(nil); errors.As(err, &le) {
+		return invalid("dashboard", d.ID, "%s", le.Message)
+	} else if err != nil {
+		return err
+	}
+	seenTabs := map[string]bool{}
+	for i, t := range tabs {
+		seenTabs[t.ID] = true
+		if err := im.exec("dashboard", d.ID, `INSERT INTO dashboard_tabs (dashboard_id, id, title, icon, position) VALUES (?, ?, ?, ?, ?)`,
+			d.ID, t.ID, t.Title, t.Icon, i); err != nil {
+			return err
+		}
+	}
 	for _, ff := range slices.Sorted(maps.Keys(d.Layouts)) {
 		if !formFactors[ff] {
 			return invalid("dashboard", d.ID, "unknown form factor %q", ff)
 		}
 		if _, ok := d.Layouts[ff].(map[string]any); !ok {
 			return invalid("dashboard", d.ID, "layout %s must be an object", ff)
+		}
+		// Content of tabs the dashboard does not have is dropped (no orphans).
+		if lm, ok := d.Layouts[ff].(map[string]any); ok {
+			if list, ok := lm["tabs"].([]any); ok {
+				kept := make([]any, 0, len(list))
+				for _, e := range list {
+					if em, ok := e.(map[string]any); ok {
+						if id, _ := em["id"].(string); (len(d.Tabs) == 0 && id == "main") || seenTabs[id] {
+							kept = append(kept, e)
+						}
+					}
+				}
+				lm["tabs"] = kept
+			}
 		}
 		raw, err := encodeJSON("dashboard", d.ID, "layout "+ff, d.Layouts[ff], "{}")
 		if err != nil {

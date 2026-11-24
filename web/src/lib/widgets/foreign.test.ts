@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { writable } from 'svelte/store';
-import type { Layout, Widget } from '$lib/dashboards';
+import type { LayoutTab, Widget } from '$lib/dashboards';
 import type { Capability, Device } from '$lib/devices';
 import { locale } from '$lib/i18n';
 import type { CapState as WsCapState } from '$lib/ws';
@@ -38,8 +38,8 @@ function dev(c: Capability): Device {
   return { id: c.device_id, name: `Gerät ${c.id}`, area: null, manufacturer: '', model: '', category: '', is_group: false, capabilities: [c] };
 }
 
-function layoutOf(widgets: Widget[]): Layout {
-  return { version: 2, fit: false, sections: [{ id: 's1', title: '', area_id: '', collapsible: false, widgets }] };
+function layoutOf(widgets: Widget[]): LayoutTab {
+  return { id: 'main', subheader: [], sections: [{ id: 's1', title: '', area_id: '', collapsible: false, widgets }] };
 }
 
 function pkg(over: Partial<ForeignWidgetJSON> = {}): ForeignWidgetJSON {
@@ -102,7 +102,7 @@ test('custom element widget gets the props and reaches only its bound capability
   const mine = cap('mine');
   const other = cap('other');
   render(Grid, {
-    layout: layoutOf([{ id: 'w1', type: 'x-probe', x: 0, y: 0, w: 2, h: 1, capability_id: 'mine', config: { label: 'Hallo' } }]),
+    tab: layoutOf([{ id: 'w1', type: 'x-probe', x: 0, y: 0, w: 2, h: 1, capability_id: 'mine', config: { label: 'Hallo' } }]),
     formFactor: 'phone',
     // The viewer may see both capabilities, but only "mine" is bound to the widget.
     devices: [dev(mine), dev(other)],

@@ -219,7 +219,6 @@
   {#if !pkg.compatible}<p class="hint warn">{reasonText(pkg.latest, pkg.incompatible)}</p>{/if}
   {#if pkg.insecure_http}<p class="hint">{t('market.detail.insecure')}</p>{/if}
   {#if pkg.type === 'app'}<p class="hint">{t('market.detail.app_hint')}</p>{/if}
-  {#if pkg.type === 'template' && installed}<p class="hint">{t('market.detail.template_hint')}</p>{/if}
 
   <div class="layout">
     <div class="main">
