@@ -1639,7 +1639,9 @@
         "ember": "Ember",
         "forest": "Forest",
         "night": "Night"
-      }
+      },
+      "unknown_icon": "Unknown icon. Use a name like “home” or “sofa” (suggestions appear as you type).",
+      "title_required": "Please enter a name."
     },
     "edit": "Edit",
     "done": "Done",

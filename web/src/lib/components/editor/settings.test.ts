@@ -165,3 +165,73 @@ test('choosing the own image without one opens the file picker', async () => {
   // Not chosen until an image is there.
   expect((screen.getByRole('radio', { name: 'Kein Hintergrund' }) as HTMLInputElement).checked).toBe(true);
 });
+
+test('an image kept behind a preset can be chosen again without a new upload', async () => {
+  const onclose = vi.fn();
+  render(DashboardSettings, {
+    dashboard: { ...base, background: { kind: 'preset', preset: 'ocean', has_image: true, url: IMAGE_URL } },
+    onclose
+  });
+  expect((screen.getByRole('radio', { name: 'Ozean' }) as HTMLInputElement).checked).toBe(true);
+  expect(screen.getByRole('img', { name: 'Eigenes Bild' }).getAttribute('src')).toBe(IMAGE_URL);
+  const click = vi.spyOn(fileInput(), 'click');
+  await fireEvent.click(screen.getByRole('radio', { name: 'Eigenes Bild' }));
+  expect(click).not.toHaveBeenCalled();
+  expect((screen.getByRole('radio', { name: 'Eigenes Bild' }) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole('slider', { name: 'Abdunkeln' }) as HTMLInputElement).value).toBe('40');
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(onclose).toHaveBeenCalledWith(true));
+  const patch = calls.find((c) => c.method === 'PATCH')!;
+  expect(JSON.parse(String(patch.body)).background).toEqual({ kind: 'image', dim: 40 });
+  expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+});
+
+test('icon names are normalised; an unknown icon is refused inline without saving', async () => {
+  const onclose = vi.fn();
+  render(DashboardSettings, { dashboard: base, onclose });
+  const iconField = screen.getByLabelText('Symbol') as HTMLInputElement;
+  const navField = screen.getByLabelText('Navigationssymbol') as HTMLInputElement;
+  await fireEvent.input(navField, { target: { value: 'haus' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(navField.getAttribute('aria-invalid')).toBe('true');
+  expect(document.getElementById(navField.getAttribute('aria-describedby')!)?.textContent).toContain('Unbekanntes Symbol');
+  expect(iconField.getAttribute('aria-invalid')).toBeNull();
+  expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+  expect(onclose).not.toHaveBeenCalled();
+
+  await fireEvent.input(navField, { target: { value: 'Sofa' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(onclose).toHaveBeenCalledWith(true));
+  const body = JSON.parse(String(calls.find((c) => c.method === 'PATCH')!.body));
+  expect(body.icon).toBe('mdi:home'); // the stored "home" is fixed on the way
+  expect(body.nav_icon).toBe('mdi:sofa');
+  // Suggestions for the fields come from the known names.
+  expect(iconField.list?.querySelector('option[value="home"]')).not.toBeNull();
+});
+
+test('an unknown icon the dashboard already had is kept while unchanged', async () => {
+  const onclose = vi.fn();
+  render(DashboardSettings, { dashboard: { ...base, icon: 'mdi:alt-und-unbekannt' }, onclose });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(onclose).toHaveBeenCalledWith(true));
+  expect(JSON.parse(String(calls.find((c) => c.method === 'PATCH')!.body)).icon).toBe('mdi:alt-und-unbekannt');
+});
+
+test('a whitespace-only name is refused inline without saving', async () => {
+  const onclose = vi.fn();
+  render(DashboardSettings, { dashboard: base, onclose });
+  const nameField = screen.getByLabelText('Name') as HTMLInputElement;
+  await fireEvent.input(nameField, { target: { value: '   ' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(nameField.getAttribute('aria-invalid')).toBe('true');
+  expect(document.getElementById(nameField.getAttribute('aria-describedby')!)?.textContent).toBe('Bitte einen Namen angeben.');
+  expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+  expect(onclose).not.toHaveBeenCalled();
+});
+
+test('save and cancel sit in the dialog footer', () => {
+  render(DashboardSettings, { dashboard: base, onclose: vi.fn() });
+  const foot = document.querySelector('.dialog .foot')!;
+  expect(within(foot as HTMLElement).getByRole('button', { name: 'Speichern' }).getAttribute('type')).toBe('submit');
+  expect(within(foot as HTMLElement).getByRole('button', { name: 'Abbrechen' })).toBeTruthy();
+});

@@ -1639,7 +1639,9 @@
         "ember": "Glut",
         "forest": "Wald",
         "night": "Nacht"
-      }
+      },
+      "unknown_icon": "Unbekanntes Symbol. Möglich sind Namen wie „home“ oder „sofa“ (Vorschläge beim Tippen).",
+      "title_required": "Bitte einen Namen angeben."
     },
     "edit": "Bearbeiten",
     "done": "Fertig",

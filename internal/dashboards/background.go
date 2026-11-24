@@ -173,6 +173,9 @@ func (s *Service) BackgroundImage(_ context.Context, id string) (BackgroundImage
 	if err != nil {
 		return BackgroundImageData{}, err
 	}
+	// Stat before reading: a replacement in between leaves an entry keyed
+	// to the old file, which the next lookup does not match.
+	fi, statErr := os.Stat(p)
 	data, err := os.ReadFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
 		return BackgroundImageData{}, ErrNotFound
@@ -186,7 +189,7 @@ func (s *Service) BackgroundImage(_ context.Context, id string) (BackgroundImage
 	}
 	sum := sha256.Sum256(data)
 	h := hex.EncodeToString(sum[:8])
-	if fi, err := os.Stat(p); err == nil {
+	if statErr == nil {
 		s.cacheHash(id, fi, h)
 	}
 	return BackgroundImageData{Data: data, ContentType: t, Hash: h}, nil
@@ -250,6 +253,9 @@ func (s *Service) SetBackgroundImage(ctx context.Context, id string, data []byte
 	}
 	s.bgMu.Lock()
 	err = writeFileAtomic(p, data)
+	// The cache key (size, mtime) cannot tell a replacement of the same
+	// size within the mtime granularity apart: drop the entry.
+	delete(s.bgHash, id)
 	s.bgMu.Unlock()
 	if err != nil {
 		return Dashboard{}, err
@@ -284,6 +290,7 @@ func (s *Service) removeBackgroundFile(id string) error {
 	}
 	s.bgMu.Lock()
 	defer s.bgMu.Unlock()
+	delete(s.bgHash, id)
 	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

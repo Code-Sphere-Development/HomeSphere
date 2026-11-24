@@ -23,12 +23,15 @@ export type BackgroundPreset = (typeof BACKGROUND_PRESETS)[number];
 /**
  * The background of a dashboard (internal/dashboards Background): none, a
  * preset or the own image darkened by dim percent (0..80 in steps of 10).
- * `url` (with ?v=<hash>) comes with an image in answers only.
+ * The answers for a single dashboard add `has_image` and `url` (with
+ * ?v=<hash>) whenever an image is stored, also one kept behind a preset or
+ * none; lists leave both out.
  */
-export type DashboardBackground =
+export type DashboardBackground = (
   | { kind: 'none' }
   | { kind: 'preset'; preset: BackgroundPreset }
-  | { kind: 'image'; dim: number; url?: string };
+  | { kind: 'image'; dim: number }
+) & { has_image?: boolean; url?: string };
 
 export const DEFAULT_BACKGROUND_DIM = 40;
 /** Largest background image the core accepts (5 MiB). */

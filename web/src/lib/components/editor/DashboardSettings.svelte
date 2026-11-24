@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { tick } from 'svelte';
   import { ApiError } from '$lib/api';
   import {
     BACKGROUND_PRESETS,
@@ -14,6 +13,7 @@
   } from '$lib/dashboards';
   import { errorMessage } from '$lib/errors';
   import { t } from '$lib/i18n';
+  import { ICON_NAMES, normalizeIcon } from '$lib/icons';
   import { reloadNavigation } from '$lib/stores/app';
   import Dialog from '../Dialog.svelte';
 
@@ -26,6 +26,11 @@
    * The image is stored at once when it is picked or removed (the core keeps
    * one file per dashboard and switches the background to it), so onclose
    * reports a change after an upload or removal even when cancelled.
+   *
+   * Icons are names of the bundled set: "home" is saved as "mdi:home", an
+   * unknown name is refused inline (it would show the fallback icon). An
+   * unknown icon the dashboard already had is kept as long as it is not
+   * changed, so other settings can still be saved.
    */
   let { dashboard, onclose }: { dashboard: Dashboard; onclose: (changed: boolean) => void } = $props();
 
@@ -38,29 +43,50 @@
   let navIcon = $state(start.nav_icon ?? '');
   let sidebar = $state(start.show_in_sidebar);
   const bg = start.background;
-  let choice = $state<Choice>(bg?.kind === 'preset' ? `preset:${bg.preset}` : bg?.kind === 'image' && bg.url ? 'image' : 'none');
+  // The url of the stored image, also one kept behind a preset (has_image);
+  // older cores announce it only while it is shown.
+  const startImage = bg && (bg.has_image || bg.kind === 'image') && bg.url ? bg.url : null;
+  let imageUrl = $state<string | null>(startImage);
+  let choice = $state<Choice>(bg?.kind === 'preset' ? `preset:${bg.preset}` : bg?.kind === 'image' && startImage ? 'image' : 'none');
   let dim = $state(bg?.kind === 'image' ? bg.dim : DEFAULT_BACKGROUND_DIM);
-  // The url of the stored image, if known (an image kept behind a preset is not announced by the core).
-  let imageUrl = $state<string | null>(bg?.kind === 'image' && bg.url ? bg.url : null);
   let changed = false;
   let busy = $state(false);
   let error = $state('');
+  let titleError = $state('');
+  let iconError = $state('');
+  let navIconError = $state('');
   let fileInput = $state<HTMLInputElement>();
 
-  const name = `bg-${Math.random().toString(36).slice(2)}`;
+  const uid = Math.random().toString(36).slice(2);
+  const name = `bg-${uid}`;
 
-  async function choose(next: Choice) {
+  function choose(next: Choice, e: Event) {
     error = '';
     if (next === 'image' && !imageUrl) {
-      // No image yet: the radio stays where it was until one is uploaded.
-      const prev = choice;
-      choice = next;
-      await tick();
-      choice = prev;
+      // No image yet: the group goes back to the current choice (set on the
+      // DOM, as the state does not change) and the file picker opens.
+      const input = e.currentTarget as HTMLInputElement;
+      const current = input.form?.querySelector<HTMLInputElement>(`input[name="${name}"][value="${choice}"]`);
+      input.checked = false;
+      if (current) current.checked = true;
       fileInput?.click();
       return;
     }
     choice = next;
+  }
+
+  /**
+   * The icon to save for a field (the normalised name), or null with the
+   * field's error set. empty: what an empty field saves.
+   */
+  function iconValue(raw: string, before: string, empty: string, setError: (m: string) => void): string | null {
+    setError('');
+    const n = normalizeIcon(raw);
+    if (n === '') return empty;
+    if (n !== null) return n;
+    if (raw.trim() === before.trim()) return before; // unchanged: kept as it was
+    setError(t('editor.settings.unknown_icon'));
+    return null;
   }
 
   function uploadError(e: unknown): string {
@@ -85,7 +111,7 @@
       const d = await uploadBackground(start.id, file);
       changed = true;
       const b = d.background;
-      imageUrl = b?.kind === 'image' && b.url ? b.url : null;
+      imageUrl = b?.url ?? null;
       if (imageUrl) {
         choice = 'image';
         if (b?.kind === 'image') dim = b.dim;
@@ -122,12 +148,17 @@
   async function save(e: Event) {
     e.preventDefault();
     error = '';
+    titleError = title.trim() === '' ? t('editor.settings.title_required') : '';
+    // An empty dashboard icon is the default one (the core requires an icon).
+    const iconOut = iconValue(icon, start.icon, 'mdi:view-dashboard', (m) => (iconError = m));
+    const navOut = iconValue(navIcon, start.nav_icon ?? '', '', (m) => (navIconError = m));
+    if (titleError || iconOut === null || navOut === null) return;
     busy = true;
     try {
       await patchDashboard(start.id, {
         title: title.trim(),
-        icon: icon.trim(),
-        nav_icon: navIcon.trim(),
+        icon: iconOut,
+        nav_icon: navOut,
         show_in_sidebar: sidebar,
         background: backgroundField()
       });
@@ -146,29 +177,44 @@
 </script>
 
 <Dialog title={t('editor.settings.title')} oncancel={cancel} wide>
-  <form onsubmit={save}>
-    <label class="field"><span>{t('admin.dashboards.name')}</span><input bind:value={title} required maxlength="200" /></label>
-    <label class="field"><span>{t('admin.dashboards.icon')}</span><input bind:value={icon} autocomplete="off" /></label>
-    <label class="field"><span>{t('admin.dashboards.nav_icon')}</span><input bind:value={navIcon} autocomplete="off" /></label>
+  <form id="{uid}-form" onsubmit={save} novalidate>
+    <label class="field">
+      <span>{t('admin.dashboards.name')}</span>
+      <input bind:value={title} required maxlength="200" aria-invalid={titleError ? 'true' : undefined} aria-describedby={titleError ? `${uid}-title-err` : undefined} />
+      {#if titleError}<span class="error" id="{uid}-title-err">{titleError}</span>{/if}
+    </label>
+    <label class="field">
+      <span>{t('admin.dashboards.icon')}</span>
+      <input bind:value={icon} list="{uid}-icons" autocomplete="off" autocapitalize="off" spellcheck="false" aria-invalid={iconError ? 'true' : undefined} aria-describedby={iconError ? `${uid}-icon-err` : undefined} />
+      {#if iconError}<span class="error" id="{uid}-icon-err">{iconError}</span>{/if}
+    </label>
+    <label class="field">
+      <span>{t('admin.dashboards.nav_icon')}</span>
+      <input bind:value={navIcon} list="{uid}-icons" autocomplete="off" autocapitalize="off" spellcheck="false" aria-invalid={navIconError ? 'true' : undefined} aria-describedby={navIconError ? `${uid}-nav-err` : undefined} />
+      {#if navIconError}<span class="error" id="{uid}-nav-err">{navIconError}</span>{/if}
+    </label>
+    <datalist id="{uid}-icons">
+      {#each ICON_NAMES as n (n)}<option value={n}></option>{/each}
+    </datalist>
     <label class="field inline"><input type="checkbox" bind:checked={sidebar} /> {t('admin.dashboards.sidebar')}</label>
 
     <fieldset class="backgrounds">
       <legend>{t('editor.settings.background')}</legend>
       <div class="swatches">
         <label class="swatch">
-          <input type="radio" {name} value="none" checked={choice === 'none'} onchange={() => choose('none')} />
+          <input type="radio" {name} value="none" checked={choice === 'none'} onchange={(e) => choose('none', e)} />
           <span class="preview none" aria-hidden="true"></span>
           <span class="label">{t('editor.settings.none')}</span>
         </label>
         {#each BACKGROUND_PRESETS as p (p)}
           <label class="swatch">
-            <input type="radio" {name} value="preset:{p}" checked={choice === `preset:${p}`} onchange={() => choose(`preset:${p}`)} />
+            <input type="radio" {name} value="preset:{p}" checked={choice === `preset:${p}`} onchange={(e) => choose(`preset:${p}`, e)} />
             <span class="preview" style="background: var(--dash-bg-{p})" aria-hidden="true"></span>
             <span class="label">{t(`editor.settings.preset.${p}`)}</span>
           </label>
         {/each}
         <label class="swatch">
-          <input type="radio" {name} value="image" checked={choice === 'image'} onchange={() => choose('image')} />
+          <input type="radio" {name} value="image" checked={choice === 'image'} onchange={(e) => choose('image', e)} />
           <span class="preview image" class:empty={!imageUrl} style:background-image={imageUrl ? `url("${imageUrl}")` : undefined} aria-hidden="true"></span>
           <span class="label">{t('editor.settings.image')}</span>
         </label>
@@ -196,11 +242,13 @@
     </fieldset>
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <div class="actions">
-      <button type="button" class="secondary" onclick={cancel}>{t('common.cancel')}</button>
-      <button type="submit" disabled={busy}>{t('common.save')}</button>
-    </div>
   </form>
+
+  <!-- In the footer, Save and Cancel stay visible on a phone while the fields scroll. -->
+  {#snippet footer()}
+    <button type="button" class="secondary" onclick={cancel}>{t('common.cancel')}</button>
+    <button type="submit" form="{uid}-form" disabled={busy}>{t('common.save')}</button>
+  {/snippet}
 </Dialog>
 
 <style>

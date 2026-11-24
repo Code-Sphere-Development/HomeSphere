@@ -45,11 +45,15 @@
   const isAdmin = $derived($app.me?.is_admin === true && !kiosk); // no edit button in kiosk mode
   let editing = $state(false);
   let settingsOpen = $state(false);
+  // The url of an image that failed to load: the page then shows no
+  // background (a dim layer and light text over the plain page colour would
+  // be unreadable). A new url (?v=) tries again.
+  let failedImage = $state<string | null>(null);
   // The background of the dashboard (an image only with its url).
   const background = $derived.by(() => {
     const b = dashboard?.background;
     if (b?.kind === 'preset') return b;
-    if (b?.kind === 'image' && b.url) return b;
+    if (b?.kind === 'image' && b.url && b.url !== failedImage) return b;
     return null;
   });
 
@@ -116,7 +120,7 @@
     <div class="dash-bg" aria-hidden="true" style="background: var(--dash-bg-{background.preset})"></div>
   {:else if background?.kind === 'image'}
     <div class="dash-bg image" aria-hidden="true">
-      <img src={background.url} alt="" />
+      <img src={background.url} alt="" onerror={() => (failedImage = background.url ?? null)} />
       <div class="dim" style:opacity={background.dim / 100}></div>
     </div>
   {/if}
@@ -219,9 +223,21 @@
   /* Text standing on a photo (title, tabs, section labels) gets a light
      colour with a shadow; tiles and chips keep their own surfaces. */
   :global(main.content:has(> .dash-bg.image) > .page-head .page-title),
-  :global(main.content:has(> .dash-bg.image) > .tabs a),
+  :global(main.content:has(> .dash-bg.image) > .tabs a[aria-current='page']),
   :global(main.content:has(> .dash-bg.image) section.section > h2) {
     color: #fff;
     text-shadow: 0 1px 3px rgb(0 0 0 / 0.65);
+  }
+  /* The other tabs stay dimmer and the current one keeps a white underline,
+     so it stands out on any photo (not by colour alone). */
+  :global(main.content:has(> .dash-bg.image) > .tabs a:not([aria-current='page'])) {
+    color: rgb(255 255 255 / 0.72);
+    text-shadow: 0 1px 3px rgb(0 0 0 / 0.65);
+  }
+  :global(main.content:has(> .dash-bg.image) > .tabs a[aria-current='page']) {
+    border-bottom-color: #fff;
+  }
+  :global(main.content:has(> .dash-bg.image) > .tabs a:not([aria-current='page']):hover) {
+    color: #fff;
   }
 </style>
