@@ -176,7 +176,7 @@ func TestTaskCreateActionNeedsEdit(t *testing.T) {
 	f := newEngineFixture(t)
 	ctx := context.Background()
 	lists := &fakeTasks{levels: map[string]map[string]string{"kueche": {f.owner.UserID: "edit"}}}
-	svc := New(f.db, NewRegistryRefs(f.reg, f.help, f.ident, lists))
+	svc := New(f.db, NewRegistryRefs(f.reg, f.help, f.ident, lists, nil))
 	src := &fakeTaskSource{fires: map[string]func(TriggerInfo){}}
 	acts := &fakeTaskActions{}
 	eng := NewEngine(EngineDeps{Store: svc, Devices: f.reg, Bus: f.bus, Helpers: f.help, Users: policy.NewIdentityLookup(f.ident),

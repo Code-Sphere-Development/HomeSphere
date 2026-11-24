@@ -222,7 +222,7 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 		bus: bus, grants: grants, engine: eng, devices: reg, policyClock: pc, timers: timers, plugins: host,
 		dispatched: disp, health: hs, healthClock: hc, layout: layout, backup: bk}
 	e.helpers = helpers.New(db, reg, bus)
-	autos := automations.New(db, automations.NewRegistryRefs(reg, e.helpers, ids, nil))
+	autos := automations.New(db, automations.NewRegistryRefs(reg, e.helpers, ids, nil, nil))
 	e.automations = autos
 	reg.OnDeviceMerged(autos.HandleDeviceMerged)
 	e.notify = notify.New(notify.Config{DB: db, Users: ids, Access: reg, Bus: bus})

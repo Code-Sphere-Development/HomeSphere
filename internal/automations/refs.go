@@ -33,19 +33,38 @@ type TaskChecker interface {
 	TaskListOf(ctx context.Context, taskID string) (listID string, ok bool, err error)
 }
 
+// CalendarChecker is implemented by a RefChecker that knows the calendars
+// (internal/calendar). A RefChecker without it treats every calendar as
+// unknown (fail closed).
+type CalendarChecker interface {
+	// CalendarAllows reports whether the calendar exists and whether the
+	// user has at least view on it.
+	CalendarAllows(ctx context.Context, userID, calendarID string) (exists, allowed bool, err error)
+}
+
 type registryRefs struct {
-	reg   *devices.Registry
-	h     *helpers.Service
-	users UserLookup
-	tasks TaskChecker
+	reg       *devices.Registry
+	h         *helpers.Service
+	users     UserLookup
+	tasks     TaskChecker
+	calendars CalendarChecker
 }
 
 // NewRegistryRefs checks references against the device registry (capabilities,
 // devices), the helpers service (modes, persons), the identity service
-// (whether an owner is an administrator) and tasks (task lists and the
-// owner's level on them; nil: no task list exists).
-func NewRegistryRefs(reg *devices.Registry, h *helpers.Service, users UserLookup, tasks TaskChecker) RefChecker {
-	return registryRefs{reg, h, users, tasks}
+// (whether an owner is an administrator), tasks (task lists and the
+// owner's level on them; nil: no task list exists) and calendars (the
+// owner's view on them; nil: no calendar exists).
+func NewRegistryRefs(reg *devices.Registry, h *helpers.Service, users UserLookup, tasks TaskChecker, calendars CalendarChecker) RefChecker {
+	return registryRefs{reg, h, users, tasks, calendars}
+}
+
+// CalendarAllows implements CalendarChecker.
+func (r registryRefs) CalendarAllows(ctx context.Context, userID, calendarID string) (bool, bool, error) {
+	if r.calendars == nil {
+		return false, false, nil
+	}
+	return r.calendars.CalendarAllows(ctx, userID, calendarID)
 }
 
 // TaskListAllows implements TaskChecker.

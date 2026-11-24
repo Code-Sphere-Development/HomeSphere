@@ -136,6 +136,8 @@ type App struct {
 	// calendars and calendarSvc keep the calendar sources and sync them.
 	calendars   *calendar.Store
 	calendarSvc *calendar.Service
+	// calendarAuto feeds the calendar triggers and decides calendar_active.
+	calendarAuto *calendar.Automations
 	// taskAuto feeds the task triggers and runs task_create (spec §9).
 	taskAuto *tasks.Automations
 	// marketSources and marketInst are the marketplace: sources (index
@@ -295,13 +297,16 @@ func New(cfg Config) (*App, error) {
 	})
 	a.taskAuto = tasks.NewAutomations(a.tasks, policy.NewIdentityLookup(a.identity), a.bus, nil,
 		tasks.ReminderTimeSetting(a.settings))
-	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity, a.taskAuto))
 	// Calendars: CalDAV accounts and ICS subscriptions; the sync runs in
 	// Run, times are read in the home's time zone. Passwords are sealed
-	// with the secret box.
+	// with the secret box. calendarAuto feeds the calendar triggers and
+	// decides calendar_active (spec §10).
 	a.calendars = calendar.NewStore(db, box, time.Now)
 	a.calendarSvc = calendar.NewService(a.calendars, a.bus, realClock{},
 		func() *time.Location { return geo().Loc }, calendar.DefaultClientFactory)
+	a.calendarAuto = calendar.NewAutomations(a.calendars, policy.NewIdentityLookup(a.identity), a.bus, realClock{},
+		func() *time.Location { return geo().Loc })
+	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity, a.taskAuto, a.calendarAuto))
 	// Notifications: the center of every user; Web Push and Telegram
 	// register as channels.
 	a.notifier = notify.New(notify.Config{DB: db, Users: a.identity, Access: a.devices, Bus: a.bus,
@@ -331,9 +336,11 @@ func New(cfg Config) (*App, error) {
 		Helpers:  a.helpers,
 		Users:    policy.NewIdentityLookup(a.identity),
 		Geo:      geo,
-		// Task triggers and the task_create action.
-		TriggerSources: []automations.TriggerSource{a.taskAuto},
+		// Task and calendar triggers, the task_create action and the
+		// calendar_active condition.
+		TriggerSources: []automations.TriggerSource{a.taskAuto, a.calendarAuto},
 		Tasks:          a.taskAuto,
+		Calendar:       a.calendarAuto,
 		WaterSensors: func(ctx context.Context) []string {
 			caps, err := a.devices.HealthSnapshot(ctx)
 			var out []string
@@ -803,10 +810,12 @@ func (a *App) Run(ctx context.Context) (err error) {
 		stopTasks()
 		tasksWG.Wait()
 	}()
-	// Calendars are synced while the core runs.
+	// Calendars are synced while the core runs; the calendar triggers of
+	// automations fire while the engine runs.
 	calendarCtx, stopCalendars := context.WithCancel(context.Background())
 	var calendarWG sync.WaitGroup
 	calendarWG.Go(func() { a.calendarSvc.Run(calendarCtx) })
+	calendarWG.Go(func() { a.calendarAuto.Run(calendarCtx) })
 	defer func() {
 		stopCalendars()
 		calendarWG.Wait()
