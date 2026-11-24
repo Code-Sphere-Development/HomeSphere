@@ -27,13 +27,14 @@ const (
 // Options configures a Client.
 type Options struct {
 	// HTTP is the underlying client (tests pass the httptest TLS client).
-	// Its Timeout is capped at RequestTimeout; redirects are always handled
-	// by the caldav client itself.
+	// Only its Timeout (capped at RequestTimeout), Jar and Transport are
+	// used; the Transport must be an *http.Transport (or nil), which is
+	// cloned with a dialer enforcing the destination policy, without proxy.
+	// Redirects are always handled by the caldav client itself.
 	HTTP *http.Client
 	// UserAgent defaults to "HomeSphere/<version>".
 	UserAgent string
-	// Resolve replaces DNS resolution of the local-only dialer used for
-	// plain-HTTP requests with credentials (tests).
+	// Resolve replaces DNS resolution in the policy dialer (tests).
 	Resolve Resolver
 }
 

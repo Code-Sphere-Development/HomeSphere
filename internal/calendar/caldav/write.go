@@ -4,33 +4,22 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
-// Put writes a calendar object (spec §6). href is resolved against calURL
-// (a bare name such as "<uid>.ics" lands inside the collection). create sends
-// If-None-Match: *, otherwise ifMatch (when set) goes into If-Match. It
-// returns the new ETag, which may be empty when the server sends none.
-// calURL and the resolved href must be on allowed hosts (ErrUntrustedHost).
+// Put writes a calendar object (spec §6) into the collection calURL. href is
+// either a single path segment such as "<uid>.ics" (appended path-escaped;
+// "/", "\", "?", "#", ".", ".." and empty are refused) or the absolute
+// href of an existing object (from FetchEvents), which must lie inside the
+// collection (see memberURL). Violations yield ErrOutsideCalendar before any
+// request. create sends If-None-Match: *, otherwise ifMatch (when set) goes
+// into If-Match. It returns the new ETag, which may be empty when the server
+// sends none. calURL must be on an allowed host (ErrUntrustedHost).
 // 412 yields ErrPreconditionFailed; 403 maps to class auth.
 func (c *Client) Put(ctx context.Context, calURL, href, ics, ifMatch string, create bool) (string, error) {
 	const op = "PUT"
-	if strings.TrimSpace(href) == "" {
-		return "", &Error{Class: ClassBadResponse, Op: op}
-	}
-	cu, err := c.trustedURL(op, calURL)
-	if err != nil {
-		return "", err
-	}
-	if !strings.HasSuffix(cu.Path, "/") {
-		cu.Path += "/"
-		cu.RawPath = ""
-	}
-	ref, err := cu.Parse(strings.TrimSpace(href))
-	if err != nil {
-		return "", &Error{Class: ClassBadResponse, Op: op}
-	}
-	u, err := c.trustedURL(op, ref.String())
+	u, err := c.memberURL(op, calURL, href)
 	if err != nil {
 		return "", err
 	}
@@ -56,11 +45,13 @@ func (c *Client) Put(ctx context.Context, calURL, href, ics, ifMatch string, cre
 	return resp.Header.Get("ETag"), nil
 }
 
-// Delete removes a calendar object by its absolute href (from FetchEvents),
-// with If-Match when ifMatch is set; its host must be allowed. 412 yields ErrPreconditionFailed.
-func (c *Client) Delete(ctx context.Context, href, ifMatch string) error {
+// Delete removes the object href (absolute, from FetchEvents) of the
+// collection calURL, with If-Match when ifMatch is set. href must lie inside
+// the collection (ErrOutsideCalendar) and calURL on an allowed host.
+// 412 yields ErrPreconditionFailed.
+func (c *Client) Delete(ctx context.Context, calURL, href, ifMatch string) error {
 	const op = "DELETE"
-	u, err := c.trustedURL(op, href)
+	u, err := c.memberURL(op, calURL, href)
 	if err != nil {
 		return err
 	}
@@ -81,4 +72,58 @@ func (c *Client) Delete(ctx context.Context, href, ifMatch string) error {
 		return statusError(op, resp.StatusCode)
 	}
 	return nil
+}
+
+// memberURL resolves href inside the collection calURL (trusted host). A
+// single safe segment is appended path-escaped; anything else must be an
+// absolute URL with the collection's scheme and host, no user info or query,
+// and a path strictly below the collection path without empty, "." or ".."
+// segments (also when percent-encoded) or backslashes.
+func (c *Client) memberURL(op, calURL, href string) (*url.URL, error) {
+	col, err := c.trustedURL(op, calURL)
+	if err != nil {
+		return nil, err
+	}
+	col.RawQuery = ""
+	if !strings.HasSuffix(col.Path, "/") {
+		col.Path += "/"
+		col.RawPath = ""
+	}
+	outside := &Error{Class: ClassBadResponse, Op: op, Err: ErrOutsideCalendar}
+	href = strings.TrimSpace(href)
+	if safeSegment(href) {
+		u := *col
+		u.RawPath = col.EscapedPath() + url.PathEscape(href)
+		u.Path = col.Path + href
+		return &u, nil
+	}
+	u, err := url.Parse(href)
+	if err != nil || u.Scheme != col.Scheme || u.Host == "" || hostKey(u) != hostKey(col) ||
+		u.User != nil || u.RawQuery != "" || u.Opaque != "" {
+		return nil, outside
+	}
+	rest, ok := strings.CutPrefix(u.Path, col.Path)
+	if !ok || rest == "" || strings.Contains(u.Path, "\\") {
+		return nil, outside
+	}
+	for _, seg := range strings.Split(rest, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return nil, outside
+		}
+	}
+	u.Fragment = ""
+	return u, nil
+}
+
+// safeSegment reports whether s can be used as one path segment.
+func safeSegment(s string) bool {
+	if s == "" || s == "." || s == ".." || strings.ContainsAny(s, "/\\?#") {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }

@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -348,7 +349,7 @@ func (f *Fake) serveCalendarPath(w http.ResponseWriter, r *http.Request, rest st
 			resps := make([]string, 0, len(names))
 			for _, n := range names {
 				o := c.objects[n]
-				resps = append(resps, response(f.CalendarPath(slug)+n,
+				resps = append(resps, response((&url.URL{Path: f.CalendarPath(slug) + n}).EscapedPath(),
 					`<d:getetag>`+esc(o.etag)+`</d:getetag><c:calendar-data>`+esc(o.ics)+`</c:calendar-data>`))
 			}
 			writeMultistatus(w, resps...)
