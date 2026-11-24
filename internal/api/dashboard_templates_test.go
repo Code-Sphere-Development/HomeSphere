@@ -117,3 +117,58 @@ func TestCreateDashboardFromMarketTemplate(t *testing.T) {
 		t.Fatalf("export unknown: %d", r.status)
 	}
 }
+
+const marketTemplateTabs = `{
+  "format": 1,
+  "id": "zwei-tabs",
+  "title": {"de": "Zwei Tabs", "en": "Two tabs"},
+  "slots": [
+    {"id": "temp", "kind": "capability", "capability_type": "sensor", "label": {"de": "Temperatur", "en": "Temperature"}},
+    {"id": "licht", "kind": "capability", "capability_type": "light", "label": {"de": "Licht", "en": "Light"}}
+  ],
+  "tabs": [
+    {"id": "klima", "title": {"de": "Klima", "en": "Climate"}},
+    {"id": "licht", "title": {"de": "Licht", "en": "Lights"}}
+  ],
+  "layout": {"version": 3, "fit": false, "tabs": [
+    {"id": "klima", "subheader": [{"id": "i1", "type": "info_value", "slot": "temp"}], "sections": []},
+    {"id": "licht", "sections": [
+      {"id": "s2", "title": "Licht", "widgets": [{"id": "w2", "type": "light", "w": 2, "h": 1, "slot": "licht"}]}
+    ]}
+  ]}
+}`
+
+func TestCreateDashboardFromMarketTemplateTabs(t *testing.T) {
+	ts := dashboards.NewTemplateStore(filepath.Join(t.TempDir(), "templates"))
+	if err := ts.Put("zwei-tabs", []byte(marketTemplateTabs)); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, func(d *Deps) { d.Dashboards.SetMarketTemplates(ts) })
+	admin, _ := e.signedIn("admin", true)
+	_, caps := e.simDevice("Sensor", capOf("s.t", "temp", devices.CapSensor), capOf("s.l", "light", devices.CapLight))
+
+	r := admin.do("POST", "/api/v1/admin/dashboards", map[string]any{"template": "zwei-tabs",
+		"slots": map[string]any{"temp": caps["s.t"], "licht": caps["s.l"]}})
+	if r.status != 201 {
+		t.Fatalf("create: %d %s", r.status, r.raw)
+	}
+	id, slug := r.body["id"].(string), r.body["slug"].(string)
+	g := admin.do("GET", dashPath+"/"+slug+"?form_factor=desktop", nil)
+	tabs, _ := g.body["tabs"].([]any)
+	if g.status != 200 || len(tabs) != 2 || tabs[0].(map[string]any)["title"] != "Klima" || tabs[1].(map[string]any)["id"] != "licht" {
+		t.Fatalf("tabs: %d %s", g.status, g.raw)
+	}
+	lt := g.body["layout"].(map[string]any)["tabs"].([]any)
+	if sub := lt[0].(map[string]any)["subheader"].([]any); len(sub) != 1 || sub[0].(map[string]any)["capability_id"] != caps["s.t"] {
+		t.Fatalf("subheader: %s", g.raw)
+	}
+
+	x := admin.do("GET", dashPath+"/"+id+"/template", nil)
+	if x.status != 200 || strings.Contains(string(x.raw), caps["s.t"]) {
+		t.Fatalf("export: %d %s", x.status, x.raw)
+	}
+	tpl, err := dashboards.ParseTemplate(x.raw, dashboards.PortableWidgetType, dashboards.IsCapabilityType)
+	if err != nil || len(tpl.Tabs) != 2 || tpl.Tabs[0].Title["de"] != "Klima" || len(tpl.Slots) != 2 {
+		t.Fatalf("exported template: %v %s", err, x.raw)
+	}
+}

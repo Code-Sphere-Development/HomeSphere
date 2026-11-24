@@ -183,7 +183,7 @@ func scanDashboard(r rowScanner) (Dashboard, error) {
 // unavailable templates and reserved or malformed slugs), ErrConflict if the
 // slug is taken or the template already has its dashboard.
 func (s *Service) Create(ctx context.Context, n NewDashboard) (Dashboard, error) {
-	return s.create(ctx, n, nil)
+	return s.create(ctx, n, nil, nil)
 }
 
 // CreateFromTemplate adds an own dashboard from the installed marketplace
@@ -193,7 +193,7 @@ func (s *Service) Create(ctx context.Context, n NewDashboard) (Dashboard, error)
 // it). ErrInvalid for an unknown template, ErrSlotMissing or
 // ErrSlotUnknown for a bad assignment, a *LayoutError for a refused
 // layout. The dashboard does not stay linked to the template.
-func (s *Service) CreateFromTemplate(ctx context.Context, n NewDashboard, assign map[string]string, refs RefChecker) (Dashboard, error) {
+func (s *Service) CreateFromTemplate(ctx context.Context, n NewDashboard, assign map[string]string, refs RefChecker, lang string) (Dashboard, error) {
 	if s.market == nil {
 		return Dashboard{}, ErrInvalid
 	}
@@ -211,6 +211,17 @@ func (s *Service) CreateFromTemplate(ctx context.Context, n NewDashboard, assign
 	if err := validate(ctx, l, Columns(FFDesktop), s.catalog, refs, nil); err != nil {
 		return Dashboard{}, err
 	}
+	var tabs []Tab
+	for _, tt := range t.Tabs {
+		title := strings.TrimSpace(tt.Title[lang])
+		if title == "" {
+			title = strings.TrimSpace(tt.Title["de"])
+		}
+		tabs = append(tabs, Tab{ID: tt.ID, Title: title})
+	}
+	if err := validateTabs(tabs); err != nil {
+		return Dashboard{}, err
+	}
 	n.Template = ""
 	if n.Title == "" {
 		n.Title = t.Title["de"]
@@ -218,7 +229,7 @@ func (s *Service) CreateFromTemplate(ctx context.Context, n NewDashboard, assign
 	if n.Icon == "" {
 		n.Icon = t.Icon
 	}
-	return s.create(ctx, n, &l)
+	return s.create(ctx, n, &l, tabs)
 }
 
 // MarketTemplates returns the installed marketplace templates by German
@@ -242,15 +253,21 @@ func (s *Service) ExportTemplate(ctx context.Context, d Dashboard, visible []dev
 	if d.Template == TemplateTodo {
 		return MarketTemplate{}, ErrNotConvertible
 	}
-	l := EmptyLayout()
+	l, tabs := EmptyLayout(), implicitTabs()
 	if d.Template != "" {
 		l = Generate(d.Template, visible, lists, FFDesktop)
-	} else if st, ok, err := s.StoredLayout(ctx, d.ID, FFDesktop); err != nil {
-		return MarketTemplate{}, err
-	} else if ok {
-		l = st.Layout
+	} else {
+		var err error
+		if tabs, err = s.Tabs(ctx, d.ID); err != nil {
+			return MarketTemplate{}, err
+		}
+		if st, ok, err := s.StoredLayout(ctx, d.ID, FFDesktop); err != nil {
+			return MarketTemplate{}, err
+		} else if ok {
+			l = st.Layout
+		}
 	}
-	t, err := Export(l, names, capType)
+	t, err := Export(l, tabs, names, capType)
 	if err != nil {
 		return MarketTemplate{}, err
 	}
@@ -263,7 +280,7 @@ func (s *Service) ExportTemplate(ctx context.Context, d Dashboard, visible []dev
 }
 
 // create inserts the dashboard and, if given, its desktop layout.
-func (s *Service) create(ctx context.Context, n NewDashboard, layout *LayoutV2) (Dashboard, error) {
+func (s *Service) create(ctx context.Context, n NewDashboard, layout *LayoutV2, tabs []Tab) (Dashboard, error) {
 	if n.Template != "" {
 		t, ok := LookupTemplate(n.Template)
 		if !ok || !t.Available {
@@ -316,7 +333,16 @@ func (s *Service) create(ctx context.Context, n NewDashboard, layout *LayoutV2) 
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO dashboard_layouts(dashboard_id, form_factor, layout_json, revision) VALUES (?,?,?,1)`,
 			id, string(FFDesktop), string(raw))
-		return err
+		if err != nil {
+			return err
+		}
+		for i, t := range tabs {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO dashboard_tabs(dashboard_id, id, title, icon, position) VALUES (?,?,?,?,?)`,
+				id, t.ID, t.Title, t.Icon, i); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return Dashboard{}, err
@@ -459,7 +485,7 @@ func (s *Service) EnsureDefaults(ctx context.Context) error {
 		return nil
 	}
 	for _, id := range defaultTemplates {
-		if _, err := s.create(ctx, NewDashboard{Template: id, ShowInSidebar: true}, nil); err != nil && !errors.Is(err, ErrConflict) {
+		if _, err := s.create(ctx, NewDashboard{Template: id, ShowInSidebar: true}, nil, nil); err != nil && !errors.Is(err, ErrConflict) {
 			return err
 		}
 	}

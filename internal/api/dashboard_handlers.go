@@ -519,7 +519,7 @@ func (s *server) adminCreateDashboard(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if _, builtin := dashboards.LookupTemplate(req.Template); req.Template != "" && !builtin {
 		// A marketplace template: an own dashboard with the slots filled.
-		d, err = s.deps.Dashboards.CreateFromTemplate(r.Context(), n, req.Slots, dashboards.NewRegistryRefs(s.deps.Devices))
+		d, err = s.deps.Dashboards.CreateFromTemplate(r.Context(), n, req.Slots, dashboards.NewRegistryRefs(s.deps.Devices), authFrom(r.Context()).user.Locale)
 	} else if len(req.Slots) > 0 {
 		err = fmt.Errorf("%w: only marketplace templates have slots", dashboards.ErrSlotUnknown)
 	} else {
