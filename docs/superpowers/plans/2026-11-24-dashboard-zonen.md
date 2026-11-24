@@ -262,8 +262,8 @@ Collin's decisions:
 Collin's decisions:
 - The device detail page uses the full width.
 - It shows the device's information first: each capability with its live value, e.g. „100 % Batterie“, „20 °C Temperatur“, a plug's on/off.
-- On/off capabilities can be toggled there.
-- Capability settings move into an edit dialog per capability: display name, „Darstellen als“, „Sicherheitsrelevant“, „PIN nötig“, „Erwartet offline“, offline windows, „Verstummt nach“ and „Zu anderem Gerät verschieben“.
+- Collin's rule: what comes from the device/entity itself is shown and operated on the page: switch on/off, select (choose option), number (set value), button (press), and the same for other native controls the dashboard tiles already support. What is our application setting goes into the entity's „Einstellungen“ dialog.
+- Our application settings move into an „Einstellungen“ dialog per capability (entity): display name, „Darstellen als“, „Sicherheitsrelevant“, „PIN nötig“, „Erwartet offline“, offline windows, „Verstummt nach“ and „Zu anderem Gerät verschieben“.
 - The device's own name, room and category dialog stays as it is.
 
 **Files:**
