@@ -129,6 +129,13 @@ func (s *Store) GetSource(ctx context.Context, id string) (Source, error) {
 	return src, err
 }
 
+// ValidSourceURL reports whether raw is an acceptable source or calendar URL
+// for a source of the given kind (the check the store applies).
+func ValidSourceURL(kind, raw string) bool { return validSourceURL(kind, raw) }
+
+// ValidColor reports whether v is a #rrggbb colour.
+func ValidColor(v string) bool { return colorRe.MatchString(v) }
+
 func validSourceURL(kind, raw string) bool {
 	if raw == "" || len(raw) > MaxURLLen {
 		return false

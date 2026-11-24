@@ -20,6 +20,7 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
+	"smarthome/internal/calendar"
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/identity"
@@ -176,6 +177,7 @@ type input struct {
 	Plugins       []Plugin
 	TaskLists     []TaskList
 	Tasks         []Task
+	Calendars     []CalendarSource
 }
 
 func parseBundle(b Bundle) (*input, error) {
@@ -184,7 +186,7 @@ func parseBundle(b Bundle) (*input, error) {
 		"settings.yaml": &in.Settings, "roles.yaml": &in.Roles, "floors.yaml": &in.Floors, "deleted_floors.yaml": &in.DeletedFloors,
 		"areas.yaml": &in.Areas, "devices.yaml": &in.Devices,
 		"groups.yaml": &in.Groups, "users.yaml": &in.Users, "grants.yaml": &in.Grants, "dashboards.yaml": &in.Dashboards,
-		"plugins.yaml": &in.Plugins, "task_lists.yaml": &in.TaskLists, "tasks.yaml": &in.Tasks,
+		"plugins.yaml": &in.Plugins, "task_lists.yaml": &in.TaskLists, "tasks.yaml": &in.Tasks, "calendars.yaml": &in.Calendars,
 	}
 	known := 0
 	for name, raw := range b {
@@ -340,7 +342,7 @@ func encodeJSON(kind, id, field string, v any, def string) (string, error) {
 func (im *importer) apply(in *input) error {
 	steps := []func(*input) error{
 		im.settings, im.roles, im.floors, im.deletedFloors, im.areas, im.devices, im.users, im.grants, im.dashboards, im.plugins,
-		im.taskLists, im.tasks,
+		im.taskLists, im.tasks, im.calendars,
 	}
 	for _, step := range steps {
 		if err := step(in); err != nil {
@@ -1119,6 +1121,12 @@ func entities(c *config) (map[string]map[string][]byte, error) {
 	for _, x := range c.Tasks {
 		errs = append(errs, add("task", x.ID, x))
 	}
+	for _, x := range c.Calendars {
+		errs = append(errs, add("calendar_source", x.ID, x))
+		for _, cal := range x.Calendars {
+			errs = append(errs, add("calendar", cal.ID, cal))
+		}
+	}
 	return out, errors.Join(errs...)
 }
 
@@ -1171,6 +1179,14 @@ func diff(in *input, before, after *config, skipped map[string]string) ([]Change
 	addAll("plugin", idsOf(len(in.Plugins), func(i int) string { return in.Plugins[i].ID }))
 	addAll("task_list", idsOf(len(in.TaskLists), func(i int) string { return in.TaskLists[i].ID }))
 	addAll("task", idsOf(len(in.Tasks), func(i int) string { return in.Tasks[i].ID }))
+	addAll("calendar_source", idsOf(len(in.Calendars), func(i int) string { return in.Calendars[i].ID }))
+	var calIDs []string
+	for _, x := range in.Calendars {
+		for _, cal := range x.Calendars {
+			calIDs = append(calIDs, cal.ID)
+		}
+	}
+	addAll("calendar", calIDs)
 	if out == nil {
 		out = []Change{}
 	}
@@ -1365,6 +1381,152 @@ func (im *importer) tasks(in *input) error {
 				updated_at = excluded.updated_at`,
 			t.ID, t.ListID, t.Title, t.Notes, nullable(t.DueDate), nullable(t.DueTime), nullable(assignee),
 			rule, rotationJSON, im.now, im.now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// calendars imports calendars.yaml (absent in older exports). The export has
+// no passwords: a new source gets last_error secret_missing and an empty
+// secret; an existing one whose url or username changed loses its secret
+// (it belonged to the old account), gets secret_missing and its calendars'
+// ctags are reset so the next sync fetches everything. Access lists are
+// replaced by the file's, leaving out users or roles that do not exist here.
+func (im *importer) calendars(in *input) error {
+	if err := uniqueIDs("calendar source", in.Calendars, func(s CalendarSource) string { return s.ID }); err != nil {
+		return err
+	}
+	var calIDs []string
+	for _, s := range in.Calendars {
+		for _, c := range s.Calendars {
+			calIDs = append(calIDs, c.ID)
+		}
+	}
+	if err := uniqueIDs("calendar", calIDs, func(id string) string { return id }); err != nil {
+		return err
+	}
+	for _, s := range in.Calendars {
+		if err := im.calendarSource(s); err != nil {
+			return err
+		}
+		for _, c := range s.Calendars {
+			if err := im.calendar(s.ID, s.Kind, c); err != nil {
+				return err
+			}
+		}
+	}
+	for table, limit := range map[string]int{"calendar_sources": calendar.MaxSources, "calendars": calendar.MaxCalendars} {
+		var n int
+		if err := im.tx.QueryRowContext(im.ctx, `SELECT COUNT(*) FROM `+table).Scan(&n); err != nil {
+			return fmt.Errorf("backup: import %s: %w", table, err)
+		}
+		if n > limit {
+			return invalid("calendar", "", "%s: %d rows exceed the limit of %d", table, n, limit)
+		}
+	}
+	return nil
+}
+
+func (im *importer) calendarSource(s CalendarSource) error {
+	// Same limits as calendar.Store.
+	s.Name, s.URL, s.Username = strings.TrimSpace(s.Name), strings.TrimSpace(s.URL), strings.TrimSpace(s.Username)
+	if s.Kind != "caldav" && s.Kind != "ics" {
+		return invalid("calendar source", s.ID, "unknown kind %q", s.Kind)
+	}
+	if n := utf8.RuneCountInString(s.Name); n < 1 || n > calendar.MaxNameLen {
+		return invalid("calendar source", s.ID, "name must have 1 to %d characters", calendar.MaxNameLen)
+	}
+	if !calendar.ValidSourceURL(s.Kind, s.URL) {
+		return invalid("calendar source", s.ID, "url %q is not a valid http(s) URL (webcal only for ics, no credentials)", s.URL)
+	}
+	if utf8.RuneCountInString(s.Username) > calendar.MaxUserLen {
+		return invalid("calendar source", s.ID, "username longer than %d characters", calendar.MaxUserLen)
+	}
+	if s.IntervalMin < calendar.MinIntervalMin || s.IntervalMin > calendar.MaxIntervalMin {
+		return invalid("calendar source", s.ID, "interval_min must be %d to %d", calendar.MinIntervalMin, calendar.MaxIntervalMin)
+	}
+	var oldKind, oldURL, oldUser string
+	err := im.tx.QueryRowContext(im.ctx, `SELECT kind, url, username FROM calendar_sources WHERE id = ?`, s.ID).Scan(&oldKind, &oldURL, &oldUser)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return im.exec("calendar source", s.ID, `INSERT INTO calendar_sources
+			(id, kind, name, url, username, secret, interval_min, last_error, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, '', ?, 'secret_missing', ?, ?)`,
+			s.ID, s.Kind, s.Name, s.URL, s.Username, s.IntervalMin, im.now, im.now)
+	case err != nil:
+		return fmt.Errorf("backup: import calendar source %s: %w", s.ID, err)
+	}
+	if oldKind != s.Kind || oldURL != s.URL || oldUser != s.Username {
+		if err := im.exec("calendar source", s.ID, `UPDATE calendar_sources SET secret = '', last_error = 'secret_missing'
+			WHERE id = ?`, s.ID); err != nil {
+			return err
+		}
+		if err := im.exec("calendar source", s.ID, `UPDATE calendars SET ctag = '' WHERE source_id = ?`, s.ID); err != nil {
+			return err
+		}
+	}
+	return im.exec("calendar source", s.ID, `UPDATE calendar_sources SET kind = ?, name = ?, url = ?, username = ?,
+		interval_min = ?, updated_at = ? WHERE id = ?`, s.Kind, s.Name, s.URL, s.Username, s.IntervalMin, im.now, s.ID)
+}
+
+func (im *importer) calendar(sourceID, kind string, c Calendar) error {
+	c.Name, c.RemoteURL = strings.TrimSpace(c.Name), strings.TrimSpace(c.RemoteURL)
+	if n := utf8.RuneCountInString(c.Name); n < 1 || n > calendar.MaxCalNameLen {
+		return invalid("calendar", c.ID, "name must have 1 to %d characters", calendar.MaxCalNameLen)
+	}
+	if !calendar.ValidSourceURL(kind, c.RemoteURL) {
+		return invalid("calendar", c.ID, "remote_url %q is not a valid URL", c.RemoteURL)
+	}
+	if c.Color != "" && !calendar.ValidColor(c.Color) {
+		return invalid("calendar", c.ID, "color %q is not #rrggbb", c.Color)
+	}
+	var oldSource string
+	switch err := im.tx.QueryRowContext(im.ctx, `SELECT source_id FROM calendars WHERE id = ?`, c.ID).Scan(&oldSource); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return fmt.Errorf("backup: import calendar %s: %w", c.ID, err)
+	case oldSource != sourceID:
+		return invalid("calendar", c.ID, "already belongs to source %q", oldSource)
+	}
+	if err := im.exec("calendar", c.ID, `INSERT INTO calendars
+		(id, source_id, remote_url, name, color, writable, ctag, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, '', ?, ?)
+		ON CONFLICT(id) DO UPDATE SET source_id = excluded.source_id, remote_url = excluded.remote_url,
+			name = excluded.name, color = excluded.color, writable = excluded.writable, updated_at = excluded.updated_at`,
+		c.ID, sourceID, c.RemoteURL, c.Name, c.Color, b2i(c.Writable), im.now, im.now); err != nil {
+		return err
+	}
+	if err := im.exec("calendar", c.ID, `DELETE FROM calendar_access WHERE calendar_id = ?`, c.ID); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, a := range c.Access {
+		if (a.UserID == "") == (a.RoleID == "") {
+			return invalid("calendar", c.ID, "access entry needs exactly one of user_id and role_id")
+		}
+		key := "user:" + a.UserID
+		if a.RoleID != "" {
+			key = "role:" + a.RoleID
+		}
+		if seen[key] {
+			return invalid("calendar", c.ID, "access entry for %s repeated", key)
+		}
+		seen[key] = true
+		if a.Level != "view" && a.Level != "edit" {
+			return invalid("calendar", c.ID, "unknown access level %q", a.Level)
+		}
+		table, ref := "users", a.UserID
+		if a.RoleID != "" {
+			table, ref = "roles", a.RoleID
+		}
+		if ok, err := im.exists(table, ref); err != nil {
+			return err
+		} else if !ok {
+			continue // not part of this installation
+		}
+		if err := im.exec("calendar", c.ID, `INSERT INTO calendar_access (calendar_id, user_id, role_id, level) VALUES (?, ?, ?, ?)`,
+			c.ID, nullable(a.UserID), nullable(a.RoleID), a.Level); err != nil {
 			return err
 		}
 	}
