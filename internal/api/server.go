@@ -446,6 +446,7 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Delete("/dashboards/{id}", s.adminDeleteDashboard)
 	r.Put("/dashboards/{id}/access", s.adminPutDashboardAccess)
 	r.Put("/dashboards/{id}/layouts/{form_factor}", s.adminPutDashboardLayout)
+	r.Put("/dashboards/{id}/tabs", s.adminPutDashboardTabs)
 	r.Delete("/dashboards/{id}/layouts/{form_factor}", s.adminDeleteDashboardLayout)
 	r.Post("/dashboards/{id}/convert", s.adminConvertDashboard)
 	r.Get("/apps", s.adminListApps)
