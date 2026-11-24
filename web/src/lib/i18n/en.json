@@ -376,7 +376,8 @@
     "collapse": "Collapse section “{title}”",
     "expand": "Expand section “{title}”",
     "widget_error": "This widget could not be shown.",
-    "tabs": "Views"
+    "tabs": "Tabs",
+    "subheader": "Info bar"
   },
   "devices": {
     "search": "Search",
@@ -1727,7 +1728,7 @@
       "unknown_ref": "A tile refers to a device, capability or area that no longer exists. Remove the marked tiles.",
       "invalid_config": "The settings of a widget are invalid.",
       "template_dashboard": "A standard dashboard has to be converted first.",
-      "wrong_zone": "A widget is in the wrong place: info widgets belong in the subheader, all others in the sections."
+      "wrong_zone": "A widget is in the wrong place: info widgets belong in the info bar, all others in the sections."
     },
     "tabs": {
       "label": "Tabs",
@@ -1741,7 +1742,7 @@
       "default_title": "Overview"
     },
     "subheader": {
-      "label": "Subheader",
+      "label": "Info bar",
       "add": "Add info",
       "empty": "No info in this tab yet.",
       "left": "Move “{title}” left",

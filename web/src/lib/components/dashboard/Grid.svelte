@@ -4,7 +4,7 @@
   import type { Device } from '$lib/devices';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
-  import { columns, compact, place, reflow, sectionCols, sectionRows, tabLayout, type LayoutV2, type WidgetV2 } from '$lib/layout';
+  import { columns, compact, fitRowHeight, measureChrome, place, reflow, sectionCols, sectionRows, tabLayout, type LayoutV2, type PageChrome, type WidgetV2 } from '$lib/layout';
   import { createCapabilityWatcher } from '$lib/live';
   import '$lib/widgets/builtin';
   import type { BoundCapability } from '$lib/widgets/contract';
@@ -98,12 +98,32 @@
       0
     )
   );
-  const fitRow = $derived.by(() => {
-    if (!fit || rowCount === 0) return undefined;
-    const sections = sectionRowList.length;
-    // 2rem page padding, ~3rem per section for heading and spacing, the gaps between rows.
-    return `max(2.5rem, calc((100dvh - 2rem - ${sections} * 3rem - ${rowCount - sections} * var(--tile-gap)) / ${rowCount}))`;
+  // The real chrome around the grid (title, tab bar, subheader, page padding:
+  // whatever stands above it), measured, not assumed. Re-measured when the
+  // window or the page content changes size (chips wrapping onto a second
+  // row, a tab bar appearing); the grid's own height does not move its top.
+  let sectionsEl = $state<HTMLElement>();
+  let chrome = $state<PageChrome>({ top: 0, bottom: 0 });
+  $effect(() => {
+    if (!fit || !sectionsEl) return;
+    const el = sectionsEl;
+    let last = { top: -1, bottom: -1 };
+    const measure = () => {
+      const next = measureChrome(el);
+      if (next.top === last.top && next.bottom === last.bottom) return;
+      last = next;
+      chrome = next;
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    if (el.parentElement) ro?.observe(el.parentElement);
+    return () => {
+      window.removeEventListener('resize', measure);
+      ro?.disconnect();
+    };
   });
+  const fitRow = $derived(fit ? fitRowHeight(rowCount, sectionRowList.length, chrome) : undefined);
 
   const placed = (w: WidgetV2): w is WidgetV2 & { x: number; y: number } => w.x !== undefined && w.y !== undefined;
 
@@ -154,7 +174,7 @@
 {#if shown.sections.length === 0}
   {#if empty}{@render empty()}{:else}<p class="meta">{t('dashboard.empty')}</p>{/if}
 {/if}
-<div class="sections" style:--tile-row={fitRow} style:--dash-cols={cols}>
+<div class="sections" bind:this={sectionsEl} style:--tile-row={fitRow} style:--dash-cols={cols}>
 {#each shown.sections as section (section.id)}
   {@const title = section.title || (labelNoArea && section.area_id === '' && shown.sections.length > 1 ? t('dashboard.no_area') : '')}
   <Section

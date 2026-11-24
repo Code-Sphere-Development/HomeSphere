@@ -293,13 +293,13 @@ test('Zweiter Tab „Obergeschoss“ mit Info-Chip: ein Benutzer sieht unter /d/
     await ok(user.request, 'POST', '/auth/login', { username: 'zoe', password: PASSWORD });
     const up = await user.newPage();
     await up.goto(`/d/${d.slug}/obergeschoss`);
-    await expect(up.getByRole('navigation', { name: 'Ansichten' }).getByRole('link', { name: 'Obergeschoss' })).toHaveAttribute('aria-current', 'page');
+    await expect(up.getByRole('navigation', { name: 'Tabs' }).getByRole('link', { name: 'Obergeschoss' })).toHaveAttribute('aria-current', 'page');
     const chip = up.locator('ul.subheader li').filter({ hasText: 'Lichter an' });
     await expect(chip).toHaveCount(1);
     await expect(chip).toHaveText(/^\s*\d+\s+Lichter an\s*$/);
     // The first tab has no chip.
     await up.goto(`/d/${d.slug}`);
-    await expect(up.getByRole('navigation', { name: 'Ansichten' }).getByRole('link', { name: 'Übersicht' })).toHaveAttribute('aria-current', 'page');
+    await expect(up.getByRole('navigation', { name: 'Tabs' }).getByRole('link', { name: 'Übersicht' })).toHaveAttribute('aria-current', 'page');
     await expect(up.locator('ul.subheader')).toHaveCount(0);
   } finally {
     await user.close();

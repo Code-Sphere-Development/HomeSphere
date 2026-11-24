@@ -148,3 +148,12 @@ test('an empty subheader renders no element', () => {
   const other = render(Subheader, { subheader: [{ id: 'i1', type: 'info_value', capability_id: 'hidden' }], devices: [] });
   expect(other.container.querySelector('.subheader')).toBeNull();
 });
+
+test('the chip list has an accessible name, and leaving the page ends the live subscription', () => {
+  const subheader: SubWidget[] = [{ id: 'i1', type: 'info_count', config: { display_type: 'light' } }];
+  const { unmount } = render(Subheader, { subheader, devices: [dev(cap('l1', 'light', { on: true }))] });
+  expect(screen.getByRole('list', { name: 'Infozeile' })).toBeTruthy();
+  expect(watched.ids).toEqual(['l1']);
+  unmount();
+  expect(watched.ids).toEqual([]);
+});

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { ApiError } from '$lib/api';
   import { loadDashboard, type Dashboard, type Layout, type LayoutTab, type Tab } from '$lib/dashboards';
@@ -28,7 +29,11 @@
   const slug = $derived(page.params.slug ?? '');
   // /d/<slug> opens the first tab; an unknown tab id shows the first tab, too (no error).
   const tabParam = $derived(page.params.tab ?? '');
-  const activeTab = $derived(tabs.find((x) => x.id === tabParam) ?? tabs[0]);
+  // No tab list at all (should not happen: the core always sends at least main) falls back to the
+  // layout's first tab, or main, instead of "loading" forever.
+  const activeTab = $derived(
+    tabs.find((x) => x.id === tabParam) ?? tabs[0] ?? (layout ? { id: layout.tabs[0]?.id ?? 'main', title: '', icon: '' } : undefined)
+  );
   // The content of the shown tab (a tab the layout has no content for is empty).
   const content = $derived.by((): LayoutTab | undefined => {
     if (!layout || !activeTab) return undefined;
@@ -112,9 +117,11 @@
         {devices}
         formFactor={layoutFor}
         tab={activeTab.id}
-        onclose={(saved) => {
+        onclose={(saved, tabId) => {
           editing = false;
           if (saved) void load(slug, $formFactor);
+          // Back on the tab that was edited (it may have been added or moved meanwhile).
+          if (tabId && tabId !== activeTab.id) void goto(`/d/${encodeURIComponent(slug)}/${encodeURIComponent(tabId)}`, { replaceState: true });
         }}
       />
     {/key}

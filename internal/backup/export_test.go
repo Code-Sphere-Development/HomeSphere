@@ -407,6 +407,61 @@ func TestDashboardTabsRoundTrip(t *testing.T) {
 	}
 }
 
+// TestImportRefusesBadTabs: the import uses the dashboard tab rules
+// (dashboards.ValidateTabs) and refuses own tabs on a standard dashboard.
+func TestImportRefusesBadTabs(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	b := export(t, f)
+	tpl := "lighting"
+	with := func(ds []Dashboard) Bundle {
+		out := Bundle{}
+		for k, v := range b {
+			out[k] = v
+		}
+		out["dashboards.yaml"] = mustYAML(t, ds)
+		return out
+	}
+	for name, edit := range map[string]func(d *Dashboard){
+		"control char": func(d *Dashboard) { d.Tabs = []Tab{{ID: "og", Title: "O\tG"}} },
+		"long title":   func(d *Dashboard) { d.Tabs = []Tab{{ID: "og", Title: strings.Repeat("x", 41)}} },
+		"bad id":       func(d *Dashboard) { d.Tabs = []Tab{{ID: "O G", Title: "OG"}} },
+		"standard":     func(d *Dashboard) { d.Template = &tpl },
+	} {
+		var ds []Dashboard
+		if err := yaml.Unmarshal(b["dashboards.yaml"], &ds); err != nil {
+			t.Fatal(err)
+		}
+		for i := range ds {
+			if ds[i].ID == dashHome {
+				edit(&ds[i])
+			}
+		}
+		g := freshInstall(t)
+		if _, err := g.svc.Import(ctx, with(ds), ImportOptions{}); !errors.Is(err, ErrInvalidImport) || !strings.Contains(err.Error(), "tab") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// A padded title is trimmed before its length is checked.
+	var ds []Dashboard
+	if err := yaml.Unmarshal(b["dashboards.yaml"], &ds); err != nil {
+		t.Fatal(err)
+	}
+	for i := range ds {
+		if ds[i].ID == dashHome {
+			ds[i].Tabs = []Tab{{ID: "og", Title: " " + strings.Repeat("x", 40) + " "}}
+		}
+	}
+	g := freshInstall(t)
+	if _, err := g.svc.Import(ctx, with(ds), ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var title string
+	if err := g.db.QueryRow(`SELECT title FROM dashboard_tabs WHERE dashboard_id = ?`, dashHome).Scan(&title); err != nil || title != strings.Repeat("x", 40) {
+		t.Fatalf("title %q %v", title, err)
+	}
+}
+
 func TestImportDropsOrphanTabContent(t *testing.T) {
 	f, _ := seededFixture(t)
 	ctx := context.Background()

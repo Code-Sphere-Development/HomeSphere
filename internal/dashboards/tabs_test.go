@@ -64,6 +64,7 @@ func TestSetTabsValidation(t *testing.T) {
 		"duplicate": {{ID: "a", Title: "A"}, {ID: "a", Title: "B"}},
 		"no title":  {{ID: "a", Title: "  "}},
 		"long":      {{ID: "a", Title: strings.Repeat("x", 41)}},
+		"control":   {{ID: "a", Title: "O\nG"}},
 		"13 tabs":   many,
 	} {
 		err := f.svc.SetTabs(ctx, d.ID, tabs)
@@ -74,6 +75,17 @@ func TestSetTabsValidation(t *testing.T) {
 	}
 	if err := f.svc.SetTabs(ctx, d.ID, many[:12]); err != nil {
 		t.Fatalf("12 tabs: %v", err)
+	}
+	// The length counts the trimmed title, and the trimmed title is stored.
+	padded := []Tab{{ID: "a", Title: "  " + strings.Repeat("x", 40) + "  "}}
+	if err := f.svc.SetTabs(ctx, d.ID, padded); err != nil {
+		t.Fatalf("40 characters plus spaces: %v", err)
+	}
+	if padded[0].Title[0] != ' ' {
+		t.Fatal("SetTabs changed the caller's slice")
+	}
+	if got, err := f.svc.Tabs(ctx, d.ID); err != nil || len(got) != 1 || got[0].Title != strings.Repeat("x", 40) {
+		t.Fatalf("stored %+v %v", got, err)
 	}
 	tpl, err := f.svc.Create(ctx, NewDashboard{Template: TemplateTodo})
 	if err != nil {

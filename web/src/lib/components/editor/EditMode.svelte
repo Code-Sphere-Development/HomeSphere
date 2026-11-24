@@ -10,7 +10,7 @@
   import type { FormFactor } from '$lib/formfactor';
   import { sortAreas } from '$lib/floors';
   import { locale, t } from '$lib/i18n';
-  import { columns, move, moveToSectionAt, place, resize, sectionCols, setSectionWidth, type LayoutV2, type SubWidgetV3, type WidgetV2 } from '$lib/layout';
+  import { columns, measureChrome, move, moveToSectionAt, place, resize, sectionCols, setSectionWidth, type LayoutV2, type SubWidgetV3, type WidgetV2 } from '$lib/layout';
   import { createCapabilityWatcher } from '$lib/live';
   import '$lib/widgets/builtin';
   import { boundCapabilities } from '$lib/widgets/host';
@@ -46,6 +46,7 @@
     renameSection,
     reorderSection,
     updateWidget,
+    viewChrome,
     widthChoices
   } from './ops';
   import Palette from './Palette.svelte';
@@ -77,7 +78,8 @@
     /** The tab to start with (the one shown; "" or unknown: the first). */
     tab?: string;
     /** Edit mode ends; `saved`: something was stored (the view reloads). */
-    onclose: (saved: boolean) => void;
+    /** `tabId`: the tab being edited, when it is stored (not when unsaved changes were discarded). */
+    onclose: (saved: boolean, tabId?: string) => void;
   } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -106,6 +108,10 @@
   let probeRow = $state<HTMLDivElement>();
   let probeGap = $state<HTMLDivElement>();
   let probeHeading = $state<HTMLDivElement>();
+  let probeTabBar = $state<HTMLDivElement>();
+  let probeSubheader = $state<HTMLDivElement>();
+  // Marks the editor's top: what stands above it (title, page padding) also stands above the grid in view mode.
+  let topMark = $state<HTMLDivElement>();
 
   onMount(() => {
     // svelte-ignore state_referenced_locally
@@ -562,12 +568,14 @@
   }
 
   function close() {
+    const dirty = drafts.anyDirty;
     const done = () => {
       leaving = true;
       // Also after a save that stopped part-way: what was stored must be shown.
-      onclose(drafts.storedAny);
+      // The page then shows the tab edited last (a discarded new tab does not exist).
+      onclose(drafts.storedAny, dirty ? undefined : drafts.tabId);
     };
-    if (drafts.anyDirty) confirmer.ask(t('editor.close_confirm'), done, t('editor.discard'));
+    if (dirty) confirmer.ask(t('editor.close_confirm'), done, t('editor.discard'));
     else done();
   }
 
@@ -609,14 +617,16 @@
   // Fit/kiosk: warn when the content is taller than the screen.
   let viewport = $state(typeof window === 'undefined' ? 0 : window.innerHeight);
   const overflow = $derived.by(() => {
-    if (!layout?.fit || !probeRow || !probeGap || !probeHeading || viewport === 0) return false;
+    if (!layout?.fit || !probeRow || !probeGap || !probeHeading || !probeTabBar || !probeSubheader || !topMark || viewport === 0) return false;
     const h = contentHeight(layout, cols, probeRow.offsetHeight, probeGap.offsetHeight, probeHeading.offsetHeight, probeHeading.offsetHeight);
-    return h > viewport;
+    const chrome = viewChrome(measureChrome(topMark), probeTabBar.offsetHeight, probeSubheader.offsetHeight, drafts.tabs.length, chips.length);
+    return h + chrome > viewport;
   });
 </script>
 
 <svelte:window onkeydown={onWindowKey} onresize={() => (viewport = window.innerHeight)} />
 
+<div class="top-mark" bind:this={topMark}></div>
 <Toolbar
   {drafts}
   {template}
@@ -636,6 +646,9 @@
   <div bind:this={probeRow} style:height="var(--tile-row)"></div>
   <div bind:this={probeGap} style:height="var(--tile-gap)"></div>
   <div bind:this={probeHeading} style:height="calc(var(--font-size-s) * 1.5 + var(--space-2) * 2 + var(--space-4))"></div>
+  <!-- The view's tab bar (tab height, border, margin) and one row of chips (chip height, margin). -->
+  <div bind:this={probeTabBar} style:height="calc(2.75rem + 1px + var(--space-4))"></div>
+  <div bind:this={probeSubheader} style:height="calc(2.75rem + var(--space-4))"></div>
 </div>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}

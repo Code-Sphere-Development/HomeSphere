@@ -256,3 +256,47 @@ test('Grid: sections stand side by side by their width on the desktop, one per r
   expect(spans(phone.container)).toEqual([['span 4', '4'], ['span 4', '4'], ['span 4', '4']]);
   expect(area(phone.container.querySelector('[data-widget="w1"]'))).toBe('1 / 1 / span 1 / span 4');
 });
+
+test('Grid in fit mode takes the measured chrome above it (title, tab bar, subheader) and the padding below off the row height', async () => {
+  const a = cap('a');
+  let top = 150;
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return { top: this.classList.contains('sections') ? top : 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+  });
+  const target = document.createElement('main');
+  target.style.paddingBottom = '12px';
+  document.body.appendChild(target);
+  try {
+    const { container } = render(Grid, {
+      target,
+      props: {
+        tab: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 2, capability_id: 'a' }]),
+        formFactor: 'phone',
+        devices: [dev(a)],
+        dashboardId: 'dash',
+        fit: true
+      }
+    });
+    const row = () => (container.querySelector('.sections') as HTMLElement).style.getPropertyValue('--tile-row');
+    // 150 px above the grid plus 12 px below it; one row of sections, two tile rows.
+    await waitFor(() => expect(row()).toBe('max(2.5rem, calc((100dvh - 162px - 1 * 3rem - 1 * var(--tile-gap)) / 2))'));
+    // A taller header (say chips wrapping onto a second row) is measured again.
+    top = 200;
+    window.dispatchEvent(new Event('resize'));
+    await waitFor(() => expect(row()).toContain('100dvh - 212px'));
+  } finally {
+    rect.mockRestore();
+    target.remove();
+  }
+});
+
+test('Grid without fit leaves the row height to the theme', () => {
+  const a = cap('a');
+  const { container } = render(Grid, {
+    tab: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]),
+    formFactor: 'phone',
+    devices: [dev(a)],
+    dashboardId: 'dash'
+  });
+  expect((container.querySelector('.sections') as HTMLElement).style.getPropertyValue('--tile-row')).toBe('');
+});

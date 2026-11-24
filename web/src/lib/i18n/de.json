@@ -376,7 +376,8 @@
     "collapse": "Abschnitt „{title}“ einklappen",
     "expand": "Abschnitt „{title}“ ausklappen",
     "widget_error": "Dieses Widget konnte nicht angezeigt werden.",
-    "tabs": "Ansichten"
+    "tabs": "Tabs",
+    "subheader": "Infozeile"
   },
   "devices": {
     "search": "Suche",
@@ -1727,7 +1728,7 @@
       "unknown_ref": "Eine Kachel verweist auf ein Gerät, eine Fähigkeit oder einen Raum, die es nicht mehr gibt. Entferne die markierten Kacheln.",
       "invalid_config": "Die Einstellungen eines Widgets sind ungültig.",
       "template_dashboard": "Ein Standard-Dashboard muss erst umgewandelt werden.",
-      "wrong_zone": "Ein Widget steht an der falschen Stelle: Info-Widgets gehören in den Subheader, alle anderen in die Abschnitte."
+      "wrong_zone": "Ein Widget steht an der falschen Stelle: Info-Widgets gehören in die Infozeile, alle anderen in die Abschnitte."
     },
     "tabs": {
       "label": "Tabs",
@@ -1741,7 +1742,7 @@
       "default_title": "Übersicht"
     },
     "subheader": {
-      "label": "Subheader",
+      "label": "Infozeile",
       "add": "Info hinzufügen",
       "empty": "Noch keine Infos in diesem Tab.",
       "left": "„{title}“ nach links",

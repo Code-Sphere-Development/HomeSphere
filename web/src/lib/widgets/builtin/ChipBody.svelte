@@ -35,6 +35,8 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
+    min-width: 0;
+    max-width: 100%;
     min-height: 2.75rem;
     padding: var(--space-1) var(--space-3);
     box-sizing: border-box;
@@ -75,6 +77,9 @@
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    /* A long text (an info_value with a long state) must not burst the chip on a narrow phone. */
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .label {
     font-size: var(--font-size-s);

@@ -11,7 +11,7 @@ import { getWidget, registry } from '$lib/widgets/registry';
 import { get } from 'svelte/store';
 import { EditorDrafts } from './drafts.svelte';
 import EditMode from './EditMode.svelte';
-import { brokenReason, contentHeight, keyEdit, limitsOf, moveSection, addSection, moveChip, tabIdFor } from './ops';
+import { brokenReason, contentHeight, keyEdit, limitsOf, moveSection, addSection, moveChip, tabIdFor, viewChrome } from './ops';
 import { paletteEntries, searchPalette, suggestWidgetType } from './palette';
 
 vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn(), goto: vi.fn() }));
@@ -246,7 +246,7 @@ test('edit mode: closing after a partial save tells the view to reload', async (
   await waitFor(() => expect(calls.filter((c) => c.method === 'PUT').length).toBe(2));
   await fireEvent.click(screen.getByRole('button', { name: 'Fertig' }));
   await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Verwerfen' }));
-  await waitFor(() => expect(onclose).toHaveBeenCalledWith(true));
+  await waitFor(() => expect(onclose).toHaveBeenCalledWith(true, undefined)); // discarded: no tab to return to
 });
 
 test('removing an own layout deletes it on the server and inherits again', async () => {
@@ -337,6 +337,14 @@ test('content height for the fit warning counts rows, gaps and headings', () => 
   };
   expect(contentHeight(side, 12, 100, 10, 30, 20)).toBe(2 * 100 + 10 + 30 + 20 + 100);
   expect(contentHeight(side, 4, 100, 10, 30, 20)).toBe(2 * 100 + 10 + 30 + 20 + 100 + 20 + 100); // phone: one per row
+});
+
+test('the fit warning adds the view chrome: page around the grid, tab bar with several tabs, subheader with chips', () => {
+  const page = { top: 80, bottom: 16 };
+  expect(viewChrome(page, 60, 50, 1, 0)).toBe(96);
+  expect(viewChrome(page, 60, 50, 2, 0)).toBe(156);
+  expect(viewChrome(page, 60, 50, 1, 3)).toBe(146);
+  expect(viewChrome(page, 60, 50, 3, 1)).toBe(206);
 });
 
 // --- palette -------------------------------------------------------------------

@@ -108,17 +108,6 @@ muss passen).
   aber weiter unter Verwaltung → Erweiterungen → Plugins (deaktiviert, seine Konfiguration ist mit zurückgespielt). Entweder über den
   Marktplatz erneut installieren und dann entfernen, oder die Verzeichnisse bei gestopptem Dienst von Hand löschen.
 
-### Hinweise zum Update auf die Version mit Dashboard-Zonen
-
-- **Dashboards haben jetzt Kopf, Subheader und Tabs** (siehe [Dashboards und Editor](#dashboards-und-editor)). Die
-  Layouts werden dafür im Format Version 3 gespeichert. Ein bestehendes Layout (Version 2) liest der Kern als einen Tab
-  ohne Titel und ohne Subheader; es sieht aus wie vorher und wird beim nächsten Speichern als Version 3 abgelegt.
-- **Alte Sicherungen und Vorlagen lassen sich weiter einspielen:** Layouts der Version 2 aus älteren Sicherungen,
-  Marktplatz-Vorlagen oder Aufrufen von `PUT …/layouts/{form_factor}` werden ebenso als ein Tab gelesen bzw. beim
-  Speichern umgewandelt.
-- **Neue Sicherungen lassen sich nicht in ältere Versionen einspielen:** Eine ältere Version kennt das Layout-Format 3
-  nicht. Vor dem Update eine Sicherung anlegen, wenn ein Zurück auf die vorige Version möglich bleiben soll.
-
 ## Ohne Docker (systemd)
 
 Für das spätere Proxmox-LXC-Skript und Installationen ohne Docker. Bauen: `make web build-all` (Kern und Matter-Plugin; oder die Binaries aus einem
@@ -608,10 +597,10 @@ Verwaltung › Dashboards aus der Vorlage an.
   Gruppen, Räume und Widget-Typen), Einstellungen je Kachel, Abschnitte, Rückgängig/Wiederholen. Ohne Maus: Kachel
   fokussieren, Pfeiltasten verschieben, Umschalt+Pfeiltasten ändern die Größe, Entf entfernt, die Eingabetaste öffnet
   die Einstellungen. „Speichern“ legt alles auf einmal ab; wer mit ungespeicherten Änderungen geht, wird gefragt.
-- **Kopf, Tabs und Subheader:** Oben steht der Titel des Dashboards, darunter bei mehr als einem Tab die Tab-Leiste.
+- **Kopf, Tabs und Infozeile:** Oben steht der Titel des Dashboards, darunter bei mehr als einem Tab die Tab-Leiste.
   `/d/<slug>` öffnet den ersten Tab, `/d/<slug>/<tab-id>` einen bestimmten (eine unbekannte ID zeigt den ersten). Im
   Editor: „Tab hinzufügen“, umbenennen, verschieben und löschen (höchstens 12 Tabs, Titel 1–40 Zeichen; der Inhalt eines
-  gelöschten Tabs verschwindet aus allen Layouts). Tabs gelten für alle Endgeräte-Typen. Jeder Tab hat einen Subheader
+  gelöschten Tabs verschwindet aus allen Layouts). Tabs gelten für alle Endgeräte-Typen. Jeder Tab hat eine Infozeile
   mit bis zu 12 Info-Chips („Info hinzufügen“): Wert einer Fähigkeit, Anzahl aktiver Geräte einer Art (etwa „Lichter
   an“, optional nur in einem Raum), Mittelwert (Temperatur, Luftfeuchte, Luftqualität), fällige Aufgaben und Probleme
   (Health). Chips zählen nur, was der Betrachter sehen darf, und ohne Gruppen. Standard-Dashboards bekommen passende
@@ -626,6 +615,8 @@ Verwaltung › Dashboards aus der Vorlage an.
 - **Gleichzeitiges Bearbeiten:** Speichert jemand anderes zwischendurch, meldet der Editor einen Konflikt, statt dessen
   Stand still zu überschreiben; „Neu laden“ holt ihn. Kacheln, die auf gelöschte oder zusammengeführte Geräte zeigen,
   markiert der Editor; gespeichert wird erst ohne sie.
+- **Reihenfolge:** Verwaltung › Dashboards listet die Dashboards in der Reihenfolge der Seitenleiste; die Pfeile ↑/↓
+  je Zeile verschieben ein Dashboard um eine Stelle.
 - **Grenzen:** höchstens 500 Widgets und 256 KB je Layout. Gäste und andere Betrachter sehen nur Kacheln zu Geräten,
   die sie sehen dürfen; der Rest fehlt einfach.
 - **Farbschema:** Hell, Dunkel oder Automatisch (wie das System), je Benutzer und je Endgerät einstellbar (Einstellungen →
@@ -666,8 +657,9 @@ Bestätigung und PIN. Ändern sich die gebundenen Fähigkeiten oder die Rechte d
 
 ## Marktplatz
 
-Verwaltung → Erweiterungen → Marktplatz: Plugins, Widgets, Dashboard-Vorlagen und Apps aus **Quellen** suchen,
-installieren, aktualisieren, zurückdrehen (außer Vorlagen) und entfernen. Eine Quelle ist ein Verzeichnis im Web (oder im
+Verwaltung → Erweiterungen → Marktplatz: Plugins, Widgets und Apps aus **Quellen** suchen,
+installieren, aktualisieren, zurückdrehen und entfernen. Dashboards kommen nie aus dem Marktplatz: Pakete vom Typ
+`template` bietet die Plattform nicht an und installiert sie nicht. Eine Quelle ist ein Verzeichnis im Web (oder im
 LAN) mit `index.json` und `index.json.sig`; der Index ist mit einem Ed25519-Schlüssel signiert, die Plattform kennt nur den
 öffentlichen Teil.
 
@@ -685,7 +677,7 @@ LAN) mit `index.json` und `index.json.sig`; der Index ist mit einem Ed25519-Schl
   deren eigene Adresse im LAN liegt, darf auf das LAN verweisen.
 - **Ein Paket gehört seiner Quelle:** Updates kommen nur aus der Quelle, aus der es installiert wurde. Bieten zwei Quellen
   dieselbe ID an, ist nur eine installierbar; wechseln heißt entfernen und neu installieren. IDs der mitgelieferten
-  Plugins, eingebauten Widgets und Vorlagen, eingebetteter Apps und von Hand hochgeladener Widget-Pakete sind belegt.
+  Plugins, eingebauten Widgets, eingebetteter Apps und von Hand hochgeladener Widget-Pakete sind belegt.
 - Eine Quelle lässt sich deaktivieren (ihre Pakete bleiben installiert, bekommen aber keine Updates) und entfernen, wenn
   nichts mehr aus ihr installiert ist. „Vorabversionen“ zeigt je Quelle auch Versionen wie `1.2.0-rc.1`.
 
@@ -713,7 +705,7 @@ beide leer sind, erscheint sie nicht. Einmalig:
    `sign` verweigert die Arbeit ohne die Variable. Danach `out/` auf den Webserver kopieren (Artefakte und Bilder unter den
    Adressen aus `packages.yaml`).
 
-`packages.yaml` hat die Form des Index: `name`, `packages` mit `type` (`plugin|widget|template|app`), `id`, `name`,
+`packages.yaml` hat die Form des Index: `name`, `packages` mit `type` (`plugin|widget|app`), `id`, `name`,
 `summary`, `description` (je `de`/`en`), `author`, `license`, `homepage`, `icon`/`screenshots` (`url`, optional `file`),
 `rating`, `requires` und `versions` (`version`, `released`, `min_platform`, `changelog`, `artifacts` mit `platform`
 `linux/amd64|linux/arm64|any`, `url` und optional `file`: eine lokale Datei wird statt eines Downloads gehasht). Apps
@@ -754,16 +746,13 @@ Schlüssel ist eingebaut. Marktplatz-Apps brauchen ein Image mit Digest; ein rei
   Plugins gleicher Herkunft starten beide nicht.
 - **Updates** einzeln je Paket (bewusst kein „Alle aktualisieren“: vor einem Update wird nicht automatisch gesichert).
   Konfiguration und Daten eines Plugins bleiben. Startet ein Plugin nach dem Update nicht mehr, zeigt der Marktplatz das
-  am Paket; „Zurück auf <Version>“ stellt die vorige Version mit einem Klick wieder her (Plugins und Widgets; Vorlagen
-  haben kein Zurück).
+  am Paket; „Zurück auf <Version>“ stellt die vorige Version mit einem Klick wieder her (Plugins und Widgets).
 - **Entfernen:** Die Plugin-Daten (`<Datenverzeichnis>/plugins/<id>`) bleiben, außer „Daten auch löschen“ ist gewählt.
   Gelöscht werden nur Daten eines entfernten Marktplatz-Plugins (nie die eines mitgelieferten oder von Hand abgelegten);
   seine UID vergibt der Launcher danach nie wieder.
 - **Fehlermeldungen** eines Auftrags nennen Gründe aus Paket, Quelle oder MQTT-Prüfung; andere Fehler (Dateisystem,
   Datenbank, Launcher) erscheinen als „interner Fehler (Details im Protokoll)“, die Einzelheiten stehen im Protokoll des
   Kerns.
-- **Vorlagen** erscheinen nach der Installation unter Verwaltung → Dashboards → „Dashboard anlegen“; vor dem Anlegen werden
-  ihre Plätze (Fähigkeiten, Geräte, Räume) zugeordnet. Eigene Dashboards lassen sich dort „Als Vorlage exportieren“.
 - Die Plattform-Version (`min_platform` im Index) setzt der Build (`make docker VERSION=…`, Standard `0.6.0-dev`).
 
 ### Abschottung fremder Widgets und Plugin-Seiten

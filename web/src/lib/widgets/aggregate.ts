@@ -16,7 +16,8 @@ const ACTIVE: Record<string, (s: CapabilityState) => boolean> = {
   motion: (s) => bool(s.reported, 'on') === true,
   water: (s) => bool(s.reported, 'on') === true,
   lock: (s) => bool(s.reported, 'locked') === false,
-  media_player: (s) => bool(s.reported, 'playing') === true
+  // As its tile shows it (describe.ts): "playing" only while the player is on; a stale playing flag of a switched-off player does not count.
+  media_player: (s) => bool(s.reported, 'on') === true && bool(s.reported, 'playing') === true
 };
 
 /**
