@@ -633,27 +633,9 @@ func loadGrants(ctx context.Context, q querier, c *config) error {
 	}, `SELECT id, user_id, role_id, target_kind, target_id, level, valid_from, valid_until FROM grants ORDER BY id`)
 }
 
-// exportBackground reads the stored column (JSON, "{}" means none).
 func exportBackground(raw string) Background {
-	var j struct {
-		Kind   string `json:"kind"`
-		Preset string `json:"preset"`
-		Dim    *int   `json:"dim"`
-	}
-	if json.Unmarshal([]byte(raw), &j) != nil {
-		return Background{Kind: dashboards.BackgroundNone}
-	}
-	switch j.Kind {
-	case dashboards.BackgroundPreset:
-		return Background{Kind: j.Kind, Preset: j.Preset}
-	case dashboards.BackgroundImage:
-		b := Background{Kind: j.Kind, Dim: dashboards.DefaultDim}
-		if j.Dim != nil {
-			b.Dim = *j.Dim
-		}
-		return b
-	}
-	return Background{Kind: dashboards.BackgroundNone}
+	b := dashboards.ParseBackground(raw)
+	return Background{Kind: b.Kind, Preset: b.Preset, Dim: b.Dim}
 }
 
 func loadDashboards(ctx context.Context, q querier, c *config) error {

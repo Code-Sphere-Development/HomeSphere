@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 )
 
 // Background kinds.
@@ -67,8 +68,9 @@ func (b Background) JSON() string {
 	return string(raw)
 }
 
-// parseBackground reads the stored column; anything unreadable is "none".
-func parseBackground(raw string) Background {
+// ParseBackground reads the stored form of a background (JSON, "{}" is
+// none); anything unreadable is "none".
+func ParseBackground(raw string) Background {
 	var j backgroundJSON
 	if json.Unmarshal([]byte(raw), &j) != nil {
 		return Background{Kind: BackgroundNone}
@@ -113,20 +115,32 @@ func (s *Service) SetBackgroundDir(dir string) { s.bgDir = dir }
 var bgIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func (s *Service) bgPath(id string) (string, error) {
-	if s.bgDir == "" || !bgIDRe.MatchString(id) {
+	p, ok := bgFile(s.bgDir, id)
+	if !ok {
 		return "", ErrNotFound
 	}
-	return filepath.Join(s.bgDir, id), nil
+	return p, nil
 }
 
-func (s *Service) hasBackgroundImage(id string) bool {
-	p, err := s.bgPath(id)
-	if err != nil {
+func bgFile(dir, id string) (string, bool) {
+	if dir == "" || !bgIDRe.MatchString(id) {
+		return "", false
+	}
+	return filepath.Join(dir, id), true
+}
+
+// BackgroundFileExists reports whether dir holds an image file for
+// dashboard id (the same id rule as the Service).
+func BackgroundFileExists(dir, id string) bool {
+	p, ok := bgFile(dir, id)
+	if !ok {
 		return false
 	}
 	fi, err := os.Stat(p)
 	return err == nil && fi.Mode().IsRegular()
 }
+
+func (s *Service) hasBackgroundImage(id string) bool { return BackgroundFileExists(s.bgDir, id) }
 
 // HasBackgroundImage reports whether dashboard id has a stored image.
 func (s *Service) HasBackgroundImage(id string) bool { return s.hasBackgroundImage(id) }
@@ -166,17 +180,48 @@ func (s *Service) BackgroundImage(_ context.Context, id string) (BackgroundImage
 	if err != nil {
 		return BackgroundImageData{}, err
 	}
-	sum := sha256.Sum256(data)
 	t := ImageType(data)
 	if t == "" {
 		return BackgroundImageData{}, ErrNotFound
 	}
-	return BackgroundImageData{Data: data, ContentType: t, Hash: hex.EncodeToString(sum[:8])}, nil
+	sum := sha256.Sum256(data)
+	h := hex.EncodeToString(sum[:8])
+	if fi, err := os.Stat(p); err == nil {
+		s.cacheHash(id, fi, h)
+	}
+	return BackgroundImageData{Data: data, ContentType: t, Hash: h}, nil
+}
+
+type hashEntry struct {
+	size int64
+	mod  time.Time
+	hash string
+}
+
+func (s *Service) cacheHash(id string, fi os.FileInfo, hash string) {
+	s.bgMu.Lock()
+	defer s.bgMu.Unlock()
+	if s.bgHash == nil {
+		s.bgHash = map[string]hashEntry{}
+	}
+	s.bgHash[id] = hashEntry{fi.Size(), fi.ModTime(), hash}
 }
 
 // BackgroundImageHash returns the hash of the image of dashboard id ("" if
 // there is none).
 func (s *Service) BackgroundImageHash(ctx context.Context, id string) string {
+	// The hash is cached by file size and modification time, so a page
+	// load does not read and hash the image again.
+	if p, err := s.bgPath(id); err == nil {
+		if fi, err := os.Stat(p); err == nil {
+			s.bgMu.Lock()
+			e, ok := s.bgHash[id]
+			s.bgMu.Unlock()
+			if ok && e.size == fi.Size() && e.mod.Equal(fi.ModTime()) {
+				return e.hash
+			}
+		}
+	}
 	img, err := s.BackgroundImage(ctx, id)
 	if err != nil {
 		return ""

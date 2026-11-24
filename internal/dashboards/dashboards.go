@@ -86,7 +86,8 @@ type Service struct {
 	catalog WidgetCatalog
 	market  *TemplateStore // installed marketplace templates; nil: none
 	bgDir   string         // background images (SetBackgroundDir); "": none
-	bgMu    sync.Mutex     // serializes writes of background images
+	bgMu    sync.Mutex     // serializes writes of background images; guards bgHash
+	bgHash  map[string]hashEntry
 	// audience admits viewers to the dashboards of a template besides
 	// their access lists (SetTemplateAudience).
 	audience map[string]func(context.Context, policy.Subject) bool
@@ -180,7 +181,7 @@ func scanDashboard(r rowScanner) (Dashboard, error) {
 	if err := r.Scan(&d.ID, &d.Slug, &d.Title, &d.Icon, &d.NavIcon, &show, &d.Position, &d.Template, &created, &bg); err != nil {
 		return Dashboard{}, err
 	}
-	d.Background = parseBackground(bg)
+	d.Background = ParseBackground(bg)
 	d.ShowInSidebar = show != 0
 	d.CreatedAt, _ = store.ParseTime(created)
 	return d, nil
