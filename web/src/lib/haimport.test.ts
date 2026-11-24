@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import de from './i18n/de.json';
 import en from './i18n/en.json';
 import { setLocale } from './i18n';
-import { GAP_CODES, canImport, gapText, importHAAutomation, listHAAutomations, sortItems, splitGaps, type HAItem } from './haimport';
+import { GAP_CODES, canImport, gapText, importHAAutomation, listHAAutomations, sortItems, splitGaps, unavailableInfo, type HAItem } from './haimport';
 
 beforeEach(() => setLocale('de'));
 
@@ -73,4 +73,16 @@ test('requests go to the admin routes; the HA id is encoded', async () => {
     { method: 'GET', url: '/api/v1/admin/ha-import/automations' },
     { method: 'POST', url: '/api/v1/admin/ha-import/automations/a%2Fb%20c' }
   ]);
+});
+
+test('unavailableInfo: no_plugin points to the marketplace, the other reasons to the plugins', () => {
+  expect(unavailableInfo('no_plugin')).toEqual({
+    text: 'Das Plugin „Home Assistant“ (Repo HSP-HA-Import) ist nicht installiert. Installiere es über Erweiterungen › Marktplatz oder lege es von Hand in ein Plugin-Verzeichnis.',
+    href: '/admin/market',
+    link: de.haimport.empty.market
+  });
+  expect(unavailableInfo('not_running')).toEqual({ text: de.haimport.empty.not_running, href: '/admin/plugins', link: de.haimport.empty.plugins });
+  expect(unavailableInfo('').text).toBe(de.haimport.empty.unreachable);
+  setLocale('en');
+  expect(unavailableInfo('no_plugin').text).toBe('The “Home Assistant” plugin (repo HSP-HA-Import) is not installed. Install it from Extensions › Marketplace or place it in a plugin directory by hand.');
 });

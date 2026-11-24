@@ -16,10 +16,10 @@ import (
 const haImportPath = "/api/v1/admin/ha-import/automations"
 
 // haFixtures loads the HA bridge plugin's synthetic automation fixtures as
-// list_automations returns them (see cmd/plugin-hass/testdata/automations/README.md).
+// list_automations returns them (see internal/automations/haimport/testdata/automations/README.md).
 func haFixtures(t *testing.T) json.RawMessage {
 	t.Helper()
-	dir := filepath.Join("..", "..", "cmd", "plugin-hass", "testdata")
+	dir := filepath.Join("..", "automations", "haimport", "testdata")
 	var states []struct {
 		EntityID   string         `json:"entity_id"`
 		State      string         `json:"state"`
@@ -268,7 +268,7 @@ func TestHAImportCreatesDisabledRule(t *testing.T) {
 // as importable (gap source_bad_id).
 func TestHAImportBadIDNotOffered(t *testing.T) {
 	e := haEnv(t)
-	cfg, err := os.ReadFile(filepath.Join("..", "..", "cmd", "plugin-hass", "testdata", "automations", "1700000000001.json"))
+	cfg, err := os.ReadFile(filepath.Join("..", "automations", "haimport", "testdata", "automations", "1700000000001.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

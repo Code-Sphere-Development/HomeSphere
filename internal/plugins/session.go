@@ -22,10 +22,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb"
 	"smarthome/internal/devices"
 	"smarthome/internal/ids"
 	"smarthome/internal/launcher"
-	"smarthome/internal/pluginpb"
 )
 
 // Protocol limits.

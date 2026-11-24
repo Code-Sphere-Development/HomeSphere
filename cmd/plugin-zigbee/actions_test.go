@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 	"smarthome/internal/testkit/fakez2m"
-	"smarthome/pkg/pluginsdk"
 )
 
 const (

@@ -37,6 +37,17 @@ export interface HAItem {
 /** Why there is nothing to show: no bridge, not running, or HA did not answer. */
 export type Unavailable = 'no_plugin' | 'not_running' | 'unreachable';
 
+/**
+ * The empty state for a reason: its text and where to fix it. The bridge
+ * (plugin hass) is not built in; without it the way is the marketplace.
+ */
+export function unavailableInfo(reason: '' | Unavailable): { text: string; href: string; link: string } {
+  const r = reason || 'unreachable';
+  return r === 'no_plugin'
+    ? { text: t('haimport.empty.no_plugin'), href: '/admin/market', link: t('haimport.empty.market') }
+    : { text: t(`haimport.empty.${r}`), href: '/admin/plugins', link: t('haimport.empty.plugins') };
+}
+
 export interface HAList {
   available: boolean;
   reason: '' | Unavailable;

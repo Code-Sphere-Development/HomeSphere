@@ -18,7 +18,7 @@ package smarthome.plugin.v1;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "smarthome/internal/pluginpb;pluginpb";
+option go_package = "github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb;pluginpb";
 
 // Core is served by the core; the plugin is the client.
 service Core {
@@ -85,7 +85,7 @@ enum Availability {
 message StateUpdate {
   string external_capability_id = 1;
   Availability availability = 2;
-  string reported_json = 3; // JSON object, see pkg/pluginsdk for the keys
+  string reported_json = 3; // JSON object, see sdk/go/pluginsdk for the keys
   google.protobuf.Timestamp at = 4; // unset: time of receipt
   // Why the capability is unavailable (no_response, left_network,
   // battery_empty, coordinator_offline, bridge_offline, interview_failed or

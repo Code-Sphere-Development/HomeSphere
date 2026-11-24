@@ -2,10 +2,7 @@
 /web/build/
 /web/node_modules/
 /bin/
-/plugins/simulator/plugin-simulator
-/plugins/hass/plugin-hass
 /plugins/zigbee/plugin-zigbee
-/plugins/hue/plugin-hue
 /internal/web/dist/app/
 /plugins/matter/dist/
 /plugins-src/matter/node_modules/

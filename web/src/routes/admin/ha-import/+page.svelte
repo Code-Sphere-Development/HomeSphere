@@ -3,7 +3,7 @@
   import '$lib/components/automations/editor.css';
   import { Act } from '$lib/admin/act.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
-  import { canImport, gapText, importHAAutomation, listHAAutomations, sortItems, splitGaps, type HAItem, type HAList } from '$lib/haimport';
+  import { canImport, gapText, importHAAutomation, listHAAutomations, sortItems, splitGaps, unavailableInfo, type HAItem, type HAList } from '$lib/haimport';
   import { errorMessage } from '$lib/errors';
   import { locale, t } from '$lib/i18n';
 
@@ -65,9 +65,10 @@
 {#if data === null}
   {#if !loadError}<p class="meta">{t('common.loading')}</p>{/if}
 {:else if !data.available}
+  {@const info = unavailableInfo(data.reason)}
   <section class="empty" aria-live="polite">
-    <p>{t(`haimport.empty.${data.reason || 'unreachable'}`)}</p>
-    <a class="btn secondary" href="/admin/plugins">{t('haimport.empty.plugins')}</a>
+    <p>{info.text}</p>
+    <a class="btn secondary" href={info.href}>{info.link}</a>
   </section>
 {:else}
   <p class="meta">{t('haimport.legend')}</p>

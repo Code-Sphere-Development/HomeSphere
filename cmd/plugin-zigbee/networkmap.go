@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // networkMapTimeout is how long Zigbee2MQTT may take for the map (it asks

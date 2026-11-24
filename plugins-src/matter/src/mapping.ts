@@ -3,7 +3,7 @@
 //
 // One capability per endpoint and kind, external ID <nodeId>/<endpoint>/<kind>;
 // the device's external ID is the node ID. Cluster state is converted to the
-// state keys of pkg/pluginsdk (on, brightness 0-100, color_temp in Kelvin,
+// state keys of sdk/go/pluginsdk (on, brightness 0-100, color_temp in Kelvin,
 // color "#rrggbb", locked, position, mode, target_temperature, percentage,
 // value; event capabilities only {event, seq}).
 import {

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"smarthome/internal/pluginpb"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb"
 )
 
 func capTypes(d *pluginpb.Device) map[string]string {

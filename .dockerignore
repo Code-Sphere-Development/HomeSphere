@@ -10,8 +10,7 @@ web/node_modules
 web/build
 web/.svelte-kit
 internal/web/dist/app
-plugins/simulator/plugin-simulator
-plugins/hass/plugin-hass
+plugins/zigbee/plugin-zigbee
 **/.DS_Store
 sdk/typescript/node_modules
 sdk/typescript/dist

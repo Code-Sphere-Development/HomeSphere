@@ -21,11 +21,11 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb"
 	"smarthome/internal/audit"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/identity"
-	"smarthome/internal/pluginpb"
 	"smarthome/internal/policy"
 	"smarthome/internal/secrets"
 	"smarthome/internal/settings"

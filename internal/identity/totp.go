@@ -20,7 +20,7 @@ import (
 // TOTP parameters: RFC 6238 with SHA-1, 6 digits, 30 s steps; a code of
 // the previous or next step is accepted too.
 const (
-	TOTPIssuer    = "Smarthome"
+	TOTPIssuer    = "HomeSphere"
 	totpPeriod    = 30
 	totpSkew      = 1
 	totpDigits    = otp.DigitsSix

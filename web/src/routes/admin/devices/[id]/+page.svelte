@@ -6,6 +6,7 @@
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { listAreasWithFloors, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser, type ReducedAccess } from '$lib/admin/types';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
+  import Dialog from '$lib/components/Dialog.svelte';
   import type { Floor } from '$lib/floors';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
@@ -20,8 +21,8 @@
   let users = $state<AdminUser[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
-  let form = $state({ name: '', area_id: '', category: '' });
-  let saved = $state(false);
+  // The edit dialog's fields while it is open (name, room, category are not edited inline).
+  let form = $state<{ name: string; area_id: string; category: string } | null>(null);
   let mergeFrom = $state('');
   let before = $state<AdminDevice[]>([]);
   let reduced = $state<ReducedAccess[] | null>(null);
@@ -34,14 +35,13 @@
     device?.sources?.find((s) => s.plugin_id === 'zigbee')?.identifiers.find((i) => i.kind === 'ieee')?.value
   );
   const others = $derived(devices.filter((d) => d.id !== id && !d.is_group));
+  const areaName = $derived(areas.find((a) => a.id === device?.area_id)?.name ?? t('devices.no_area'));
 
-  async function load(resetForm = true) {
+  async function load() {
     try {
       let rooms;
       [devices, rooms, users] = await Promise.all([listDevices(), listAreasWithFloors(), listUsers()]);
       ({ areas, floors } = rooms);
-      const d = devices.find((x) => x.id === id);
-      if (d && resetForm) form = { name: d.name, area_id: d.area_id ?? '', category: d.category };
       loadError = '';
     } catch (e) {
       loadError = errorMessage(e);
@@ -50,12 +50,19 @@
   }
   onMount(() => load());
 
+  function edit() {
+    if (!device) return;
+    act.error = '';
+    form = { name: device.name, area_id: device.area_id ?? '', category: device.category };
+  }
+
   async function save(e: Event) {
     e.preventDefault();
-    saved = false;
-    if (await act.run(() => request('PATCH', `/admin/devices/${encodeURIComponent(id)}`, { name: form.name, area_id: form.area_id || null, category: form.category }))) {
-      saved = true;
-      await load(false);
+    if (!form) return;
+    const f = form;
+    if (await act.run(() => request('PATCH', `/admin/devices/${encodeURIComponent(id)}`, { name: f.name, area_id: f.area_id || null, category: f.category }))) {
+      form = null;
+      await load();
     }
   }
 
@@ -97,33 +104,31 @@
   {/if}
 
   <section class="card block" aria-labelledby="dev-h">
-    <h2 id="dev-h">{t('admin.devices.device')}</h2>
-    <form onsubmit={save}>
-      <label class="field"><span>{t('common.display_name')}</span><input bind:value={form.name} required /></label>
-      <label class="field">
-        <span>{t('admin.devices.area')}</span>
-        <select bind:value={form.area_id}>
-          <option value="">{t('devices.no_area')}</option>
-          <AreaOptions {areas} {floors} />
-        </select>
-      </label>
-      <label class="field"><span>{t('admin.devices.category')}</span><input bind:value={form.category} /></label>
-      {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
-      {#if saved}<p class="meta" role="status">{t('common.saved')}</p>{/if}
-      <div class="actions"><button type="submit" disabled={act.busy}>{t('common.save')}</button></div>
-    </form>
+    <div class="head">
+      <h2 id="dev-h">{t('admin.devices.device')}</h2>
+      <button type="button" class="secondary" onclick={edit}>{t('admin.edit')}</button>
+    </div>
+    <dl class="facts">
+      <dt>{t('common.display_name')}</dt>
+      <dd>{device.name}</dd>
+      <dt>{t('admin.devices.area')}</dt>
+      <dd>{areaName}</dd>
+      <dt>{t('admin.devices.category')}</dt>
+      <dd>{device.category || '–'}</dd>
+    </dl>
   </section>
 
   <h2>{t('admin.devices.capabilities')}</h2>
   <div class="caps">
     {#each device.capabilities as cap (cap.id)}
-      <CapabilityEditor {cap} {device} {devices} {confirm} onchanged={() => load(false)} />
+      <CapabilityEditor {cap} {device} {devices} {confirm} onchanged={() => load()} />
     {/each}
   </div>
 
   <section class="card block" aria-labelledby="merge-h">
     <h2 id="merge-h">{t('admin.devices.merge_with')}</h2>
     <p class="meta">{t('admin.devices.merge_hint')}</p>
+    {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
     <div class="row">
       <label class="field">
         <span>{t('admin.devices.merge_from')}</span>
@@ -144,6 +149,27 @@
   </section>
 {/if}
 
+{#if form}
+  <Dialog title={t('admin.devices.edit')} oncancel={() => (form = null)}>
+    <form onsubmit={save}>
+      <label class="field"><span>{t('common.display_name')}</span><input bind:value={form.name} required /></label>
+      <label class="field">
+        <span>{t('admin.devices.area')}</span>
+        <select bind:value={form.area_id}>
+          <option value="">{t('devices.no_area')}</option>
+          <AreaOptions {areas} {floors} />
+        </select>
+      </label>
+      <label class="field"><span>{t('admin.devices.category')}</span><input bind:value={form.category} /></label>
+      {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
+      <div class="actions">
+        <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
+        <button type="submit" disabled={act.busy}>{t('common.save')}</button>
+      </div>
+    </form>
+  </Dialog>
+{/if}
+
 <ConfirmHost c={confirm} />
 
 <style>
@@ -154,6 +180,24 @@
   h2 {
     font-size: 1.1rem;
     margin: 0 0 0.6rem;
+  }
+  .head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.2rem 1rem;
+    margin: 0;
+  }
+  dt {
+    color: var(--color-text-muted);
+  }
+  dd {
+    margin: 0;
   }
   .caps {
     display: grid;

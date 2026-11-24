@@ -1,4 +1,4 @@
-# Smarthome with Docker Compose. install.sh writes this file to
+# HomeSphere with Docker Compose. install.sh writes this file to
 # /opt/smarthome/compose.yaml; start with: docker compose up -d
 services:
   smarthome:

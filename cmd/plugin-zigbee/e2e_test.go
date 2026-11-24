@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/store"
 	"smarthome/internal/testkit/fakez2m"
-	"smarthome/pkg/pluginsdk"
 )
 
 // testBroker is the core's embedded MQTT broker on a fixed loopback port,

@@ -10,10 +10,10 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/identity"
-	"smarthome/internal/pluginpb"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 	"smarthome/internal/secrets"

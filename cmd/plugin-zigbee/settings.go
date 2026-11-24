@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // settingField is a device setting (an expose with category config that can

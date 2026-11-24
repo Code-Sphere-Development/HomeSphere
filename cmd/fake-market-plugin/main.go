@@ -8,7 +8,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 type handler struct{}
