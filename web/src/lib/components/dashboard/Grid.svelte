@@ -1,21 +1,21 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import type { Layout } from '$lib/dashboards';
+  import type { LayoutTab } from '$lib/dashboards';
   import type { Device } from '$lib/devices';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
-  import { columns, compact, place, reflow, sectionCols, sectionRows, type LayoutV2, type WidgetV2 } from '$lib/layout';
+  import { columns, compact, fitRowHeight, measureChrome, place, reflow, sectionCols, sectionRows, tabLayout, type LayoutV2, type PageChrome, type WidgetV2 } from '$lib/layout';
   import { createCapabilityWatcher } from '$lib/live';
   import '$lib/widgets/builtin';
   import type { BoundCapability } from '$lib/widgets/contract';
   import { boundCapabilities } from '$lib/widgets/host';
-  import { getWidget, widgetRevision, type RegisteredWidget } from '$lib/widgets/registry';
+  import { getWidget, widgetRevision, zoneOf, type RegisteredWidget } from '$lib/widgets/registry';
   import DetailsOverlay from './DetailsOverlay.svelte';
   import Section from './Section.svelte';
   import TileFrame from './TileFrame.svelte';
 
   /**
-   * Renders a v2 layout as the tile grid of the form factor (4/8/12
+   * Renders the sections of one tab as the tile grid of the form factor (4/8/12
    * columns). Sections flow left to right by their width and wrap into
    * rows (top-aligned, each as high as its content). An inherited layout is reflowed from the grid it was made
    * for; in view mode the layout is compacted, so tiles the viewer may not
@@ -23,7 +23,7 @@
    * (`devices`); live states are subscribed for exactly those capabilities.
    */
   let {
-    layout,
+    tab,
     formFactor,
     inheritedFrom = null,
     devices,
@@ -33,7 +33,8 @@
     labelNoArea = true,
     empty
   }: {
-    layout: Layout;
+    /** The tab whose sections are shown (its subheader is the Subheader's). */
+    tab: LayoutTab;
     formFactor: FormFactor;
     inheritedFrom?: FormFactor | null;
     devices: Device[];
@@ -43,7 +44,7 @@
     fit?: boolean;
     /** Untitled sections without an area are labelled "Ohne Raum" (false: dashboards not made of rooms, e.g. Aufgaben). */
     labelNoArea?: boolean;
-    /** Shown instead of the generic empty message when the layout has no sections. */
+    /** Shown instead of the generic empty message when the tab has no sections. */
     empty?: Snippet;
   } = $props();
 
@@ -53,17 +54,18 @@
 
   /**
    * The widgets that can be shown: a registered type (a widget of a type not
-   * known here that names a capability falls back to the plain tile) and,
-   * unless bound to nothing, at least one capability the viewer may see.
+   * known here that names a capability falls back to the plain tile; info
+   * types belong to the subheader, never the grid) and, unless bound to
+   * nothing, at least one capability the viewer may see.
    */
   const resolved = $derived.by(() => {
     void $widgetRevision; // foreign widgets register once their scripts are loaded (loader.ts)
     const m = new Map<string, Resolved>();
-    for (const s of layout.sections) {
+    for (const s of tab.sections) {
       for (const w of s.widgets) {
         const bound = boundCapabilities(w, devices);
         const entry = getWidget(w.type) ?? (w.capability_id && bound.length > 0 ? getWidget('tile') : undefined);
-        if (!entry || (entry.spec.binding !== 'none' && bound.length === 0)) continue;
+        if (!entry || zoneOf(entry.spec) !== 'grid' || (entry.spec.binding !== 'none' && bound.length === 0)) continue;
         m.set(w.id, { entry, bound });
       }
     }
@@ -72,13 +74,13 @@
 
   const shown = $derived.by((): LayoutV2 => {
     const from = inheritedFrom && inheritedFrom !== formFactor ? columns(inheritedFrom) : cols;
-    let l: LayoutV2 = {
-      ...layout,
-      sections: layout.sections.map((s) => ({
+    let l: LayoutV2 = tabLayout(
+      fit,
+      tab.sections.map((s) => ({
         ...s,
         widgets: s.widgets.filter((w) => resolved.has(w.id)).map((w) => (from === cols ? { ...w, w: Math.min(w.w, sectionCols(s, cols)) } : w))
       }))
-    };
+    );
     l = from !== cols ? reflow(l, from, cols) : place(l, cols);
     if (!editing) {
       l = compact(l, cols);
@@ -96,12 +98,32 @@
       0
     )
   );
-  const fitRow = $derived.by(() => {
-    if (!fit || rowCount === 0) return undefined;
-    const sections = sectionRowList.length;
-    // 2rem page padding, ~3rem per section for heading and spacing, the gaps between rows.
-    return `max(2.5rem, calc((100dvh - 2rem - ${sections} * 3rem - ${rowCount - sections} * var(--tile-gap)) / ${rowCount}))`;
+  // The real chrome around the grid (title, tab bar, subheader, page padding:
+  // whatever stands above it), measured, not assumed. Re-measured when the
+  // window or the page content changes size (chips wrapping onto a second
+  // row, a tab bar appearing); the grid's own height does not move its top.
+  let sectionsEl = $state<HTMLElement>();
+  let chrome = $state<PageChrome>({ top: 0, bottom: 0 });
+  $effect(() => {
+    if (!fit || !sectionsEl) return;
+    const el = sectionsEl;
+    let last = { top: -1, bottom: -1 };
+    const measure = () => {
+      const next = measureChrome(el);
+      if (next.top === last.top && next.bottom === last.bottom) return;
+      last = next;
+      chrome = next;
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    if (el.parentElement) ro?.observe(el.parentElement);
+    return () => {
+      window.removeEventListener('resize', measure);
+      ro?.disconnect();
+    };
   });
+  const fitRow = $derived(fit ? fitRowHeight(rowCount, sectionRowList.length, chrome) : undefined);
 
   const placed = (w: WidgetV2): w is WidgetV2 & { x: number; y: number } => w.x !== undefined && w.y !== undefined;
 
@@ -152,7 +174,7 @@
 {#if shown.sections.length === 0}
   {#if empty}{@render empty()}{:else}<p class="meta">{t('dashboard.empty')}</p>{/if}
 {/if}
-<div class="sections" style:--tile-row={fitRow} style:--dash-cols={cols}>
+<div class="sections" bind:this={sectionsEl} style:--tile-row={fitRow} style:--dash-cols={cols}>
 {#each shown.sections as section (section.id)}
   {@const title = section.title || (labelNoArea && section.area_id === '' && shown.sections.length > 1 ? t('dashboard.no_area') : '')}
   <Section

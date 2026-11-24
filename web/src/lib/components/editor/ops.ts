@@ -1,6 +1,6 @@
 import type { Device } from '$lib/devices';
 import type { FormFactor } from '$lib/formfactor';
-import { move, place, resize, sectionCols, sectionRows, type LayoutV2, type SectionV2, type SizeLimits, type WidgetV2 } from '$lib/layout';
+import { move, place, resize, sectionCols, sectionRows, type LayoutV2, type SectionV2, type SizeLimits, type SubWidgetV3, type WidgetV2 } from '$lib/layout';
 import type { WidgetSpec } from '$lib/widgets/contract';
 
 /**
@@ -83,17 +83,20 @@ export function moveToSection(l: LayoutV2, id: string, sectionId: string, cols: 
   return addWidget(removeWidget(l, id), sectionId, found.widget, cols);
 }
 
-/** A new id not used by any section or widget of the layout. */
-export function newId(l: LayoutV2, prefix: string): string {
-  const used = new Set(l.sections.flatMap((s) => [s.id, ...s.widgets.map((w) => w.id)]));
+/**
+ * A new id not used by any section or widget of the layout, nor in `more`
+ * (the ids of the other tabs: the core wants them unique in the whole layout).
+ */
+export function newId(l: LayoutV2, prefix: string, more: Iterable<string> = []): string {
+  const used = new Set([...l.sections.flatMap((s) => [s.id, ...s.widgets.map((w) => w.id)]), ...more]);
   for (;;) {
     const id = `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
     if (!used.has(id)) return id;
   }
 }
 
-export function addSection(l: LayoutV2, title: string): { layout: LayoutV2; id: string } {
-  const id = newId(l, 's');
+export function addSection(l: LayoutV2, title: string, more: Iterable<string> = []): { layout: LayoutV2; id: string } {
+  const id = newId(l, 's', more);
   return { id, layout: { ...l, sections: [...l.sections, { id, title, area_id: '', collapsible: false, widgets: [] }] } };
 }
 
@@ -207,4 +210,87 @@ export function contentHeight(
     shown++;
   }
   return total;
+}
+
+/**
+ * Height in px the dashboard page takes above and below the grid in view
+ * mode, for the fit/kiosk overflow warning: `page` is measured in the editor
+ * (the title and page padding above it, the padding below), plus the tab bar
+ * when the dashboard has more than one tab and the subheader (one row) when
+ * the edited tab has chips; the editor shows its own bars instead of these.
+ */
+export function viewChrome(
+  page: { top: number; bottom: number }, tabBarPx: number, subheaderPx: number, tabs: number, chips: number
+): number {
+  return page.top + page.bottom + (tabs > 1 ? tabBarPx : 0) + (chips > 0 ? subheaderPx : 0);
+}
+
+// --- tabs and subheader ------------------------------------------------------
+
+/** Limits shared with the Go side (internal/dashboards): tabs per dashboard, title length, chips per tab. */
+export const MAX_TABS = 12;
+export const MAX_TAB_TITLE = 40;
+export const MAX_CHIPS = 12;
+
+const MAX_TAB_ID = 32;
+
+/**
+ * The id of a new tab titled `title`: the title as a slug of [a-z0-9-]
+ * (umlauts spelled out), at most 32 characters, made unique among `used`
+ * with -2, -3 …; a title with nothing left gives tab-N.
+ */
+export function tabIdFor(title: string, used: string[]): string {
+  const taken = new Set(used);
+  const slug = title
+    .toLowerCase()
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, MAX_TAB_ID)
+    .replace(/-+$/, '');
+  if (!slug) {
+    for (let n = used.length + 1; ; n++) if (!taken.has(`tab-${n}`)) return `tab-${n}`;
+  }
+  if (!taken.has(slug)) return slug;
+  for (let n = 2; ; n++) {
+    const suffix = `-${n}`;
+    const id = `${slug.slice(0, MAX_TAB_ID - suffix.length).replace(/-+$/, '')}${suffix}`;
+    if (!taken.has(id)) return id;
+  }
+}
+
+/** Moves a chip one place left (delta -1) or right (+1); the same list at either end or for an unknown id. */
+export function moveChip<T extends { id: string }>(subs: T[], id: string, delta: number): T[] {
+  const i = subs.findIndex((s) => s.id === id);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= subs.length) return subs;
+  const out = [...subs];
+  [out[i], out[j]] = [out[j], out[i]];
+  return out;
+}
+
+/** A new chip id, used by no section, widget or chip of the tab, nor in `more` (the other tabs). */
+export function newChipId(l: LayoutV2, subheader: SubWidgetV3[], more: Iterable<string> = []): string {
+  return newId(l, 'i', [...subheader.map((s) => s.id), ...more]);
+}
+
+/**
+ * Settings to start a widget type with: each required property of its
+ * config schema that lists allowed values gets the first one (an info
+ * count needs a display type before it can be saved). undefined: none.
+ */
+export function initialConfig(schema: unknown): Record<string, unknown> | undefined {
+  const s = schema as { properties?: Record<string, { enum?: unknown[] }>; required?: string[] } | null;
+  if (!s?.properties || !s.required) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const key of s.required) {
+    const values = s.properties[key]?.enum;
+    if (values && values.length > 0) out[key] = values[0];
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }

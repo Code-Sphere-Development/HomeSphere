@@ -3,98 +3,110 @@
   "description": "A tall widget occupies its cells in the following rows; later widgets go around it.",
   "cols": 4,
   "input": {
-    "version": 2,
+    "version": 3,
     "fit": false,
-    "sections": [
+    "tabs": [
       {
-        "id": "s1",
-        "title": "",
-        "area_id": "",
-        "collapsible": false,
-        "widgets": [
+        "id": "main",
+        "subheader": [],
+        "sections": [
           {
-            "id": "tall",
-            "type": "graph",
-            "w": 2,
-            "h": 3
-          },
-          {
-            "id": "a",
-            "type": "tile",
-            "w": 2,
-            "h": 1
-          },
-          {
-            "id": "b",
-            "type": "tile",
-            "w": 2,
-            "h": 1
-          },
-          {
-            "id": "c",
-            "type": "tile",
-            "w": 2,
-            "h": 1
-          },
-          {
-            "id": "d",
-            "type": "tile",
-            "w": 4,
-            "h": 1
+            "id": "s1",
+            "title": "",
+            "area_id": "",
+            "collapsible": false,
+            "widgets": [
+              {
+                "id": "tall",
+                "type": "graph",
+                "w": 2,
+                "h": 3
+              },
+              {
+                "id": "a",
+                "type": "tile",
+                "w": 2,
+                "h": 1
+              },
+              {
+                "id": "b",
+                "type": "tile",
+                "w": 2,
+                "h": 1
+              },
+              {
+                "id": "c",
+                "type": "tile",
+                "w": 2,
+                "h": 1
+              },
+              {
+                "id": "d",
+                "type": "tile",
+                "w": 4,
+                "h": 1
+              }
+            ]
           }
         ]
       }
     ]
   },
   "expected": {
-    "version": 2,
+    "version": 3,
     "fit": false,
-    "sections": [
+    "tabs": [
       {
-        "id": "s1",
-        "title": "",
-        "area_id": "",
-        "collapsible": false,
-        "widgets": [
+        "id": "main",
+        "subheader": [],
+        "sections": [
           {
-            "id": "tall",
-            "type": "graph",
-            "w": 2,
-            "h": 3,
-            "x": 0,
-            "y": 0
-          },
-          {
-            "id": "a",
-            "type": "tile",
-            "w": 2,
-            "h": 1,
-            "x": 2,
-            "y": 0
-          },
-          {
-            "id": "b",
-            "type": "tile",
-            "w": 2,
-            "h": 1,
-            "x": 2,
-            "y": 1
-          },
-          {
-            "id": "c",
-            "type": "tile",
-            "w": 2,
-            "h": 1,
-            "x": 2,
-            "y": 2
-          },
-          {
-            "id": "d",
-            "type": "tile",
-            "w": 4,
-            "h": 1,
-            "x": 0,
-            "y": 3
+            "id": "s1",
+            "title": "",
+            "area_id": "",
+            "collapsible": false,
+            "widgets": [
+              {
+                "id": "tall",
+                "type": "graph",
+                "w": 2,
+                "h": 3,
+                "x": 0,
+                "y": 0
+              },
+              {
+                "id": "a",
+                "type": "tile",
+                "w": 2,
+                "h": 1,
+                "x": 2,
+                "y": 0
+              },
+              {
+                "id": "b",
+                "type": "tile",
+                "w": 2,
+                "h": 1,
+                "x": 2,
+                "y": 1
+              },
+              {
+                "id": "c",
+                "type": "tile",
+                "w": 2,
+                "h": 1,
+                "x": 2,
+                "y": 2
+              },
+              {
+                "id": "d",
+                "type": "tile",
+                "w": 4,
+                "h": 1,
+                "x": 0,
+                "y": 3
+              }
+            ]
           }
         ]
       }

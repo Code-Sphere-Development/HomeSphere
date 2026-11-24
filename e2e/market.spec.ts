@@ -2,9 +2,8 @@
  * Marktplatz (Teilprojekt 6, design §16): a test source built and signed
  * here with `smarthome market keygen/pack/index/sign` (key made in the
  * test), served by cmd/fake-market on 127.0.0.1:18300 from MARKET_DIR (both
- * started by run.sh). It offers a widget (e2e/fixtures/market/widget), a
- * plugin (e2e/fixtures/market/plugin with the program cmd/fake-market-plugin)
- * and a dashboard template (e2e/fixtures/market/template.json).
+ * started by run.sh). It offers a widget (e2e/fixtures/market/widget) and a
+ * plugin (e2e/fixtures/market/plugin with the program cmd/fake-market-plugin).
  *
  * The cases build on each other and run after acceptance.spec.ts (simulator
  * devices) and zigbee.spec.ts (the bundled Zigbee plugin is configured).
@@ -62,7 +61,7 @@ const text = (s: string) => ({ de: s, en: s });
 
 /**
  * Builds the source: the widget in `widgetVersions` (newest first), the
- * plugin 1.0.0 and the template 1.0.0; index (serial + 1) and signature.
+ * plugin 1.0.0; index (serial + 1) and signature.
  */
 function publish(widgetVersions: string[]) {
   const widget = widgetVersions.map((v) => {
@@ -73,7 +72,6 @@ function publish(widgetVersions: string[]) {
   copyFileSync(PLUGIN_BIN, join(pluginDir, 'fake-market-plugin'));
   chmodSync(join(pluginDir, 'fake-market-plugin'), 0o755);
   const plugin = pack(pluginDir, 'plugin', 'e2e-markt-1.0.0.tar.gz');
-  const template = pack(join(FIXTURES, 'template.json'), 'template', 'e2e-vorlage-1.0.0.json');
   const pkg = (type: string, id: string, name: string, versions: Json[]) => ({
     type,
     id,
@@ -87,8 +85,7 @@ function publish(widgetVersions: string[]) {
     name: 'E2E Quelle',
     packages: [
       pkg('widget', 'e2e-schalter', 'E2E Schalter', widget),
-      pkg('plugin', 'e2e-markt', 'E2E Marktplugin', [{ version: '1.0.0', released: RELEASED, artifacts: [{ platform: PLATFORM, ...plugin }] }]),
-      pkg('template', 'e2e-vorlage', 'E2E Vorlage', [{ version: '1.0.0', released: RELEASED, artifacts: [{ platform: 'any', ...template }] }])
+      pkg('plugin', 'e2e-markt', 'E2E Marktplugin', [{ version: '1.0.0', released: RELEASED, artifacts: [{ platform: PLATFORM, ...plugin }] }])
     ]
   };
   // JSON is YAML: packages.yaml in its simplest form.
@@ -167,7 +164,7 @@ test('Quelle hinzufügen: signierter Index, die Pakete erscheinen', async () => 
   sourceId = src.id;
 
   await page.goto('/admin/market');
-  for (const name of ['E2E Marktplugin', 'E2E Schalter', 'E2E Vorlage']) {
+  for (const name of ['E2E Marktplugin', 'E2E Schalter']) {
     await expect(page.getByRole('link', { name: new RegExp(name) })).toBeVisible();
   }
 });
@@ -183,8 +180,15 @@ test('Widget installieren, auf ein Dashboard legen: es läuft im Rahmen und scha
   dashSlug = d.slug;
   const view = await ok(admin.request, 'GET', `/dashboards/${d.slug}?form_factor=desktop`);
   const layout = {
-    ...view.layout,
-    sections: [{ id: 's1', title: 'Markt', area_id: '', collapsible: false, widgets: [{ id: 'w1', type: 'x-e2e-schalter', w: 2, h: 1, capability_id: lampCap }] }]
+    version: 3,
+    fit: view.layout.fit,
+    tabs: [
+      {
+        id: view.layout.tabs[0].id,
+        subheader: [],
+        sections: [{ id: 's1', title: 'Markt', area_id: '', collapsible: false, widgets: [{ id: 'w1', type: 'x-e2e-schalter', w: 2, h: 1, capability_id: lampCap }] }]
+      }
+    ]
   };
   await ok(admin.request, 'PUT', `/admin/dashboards/${d.id}/layouts/desktop`, { revision: view.revision, layout });
 
@@ -244,32 +248,6 @@ test('Plugin installieren und aktivieren: Seite im Rahmen ohne Sitzung, Aktion f
   await expect(frame.locator('#probe-api')).toHaveText(/^api=(failed|status 401)$/);
   await frame.getByRole('button', { name: 'Aktion ausführen' }).click();
   await expect(frame.locator('#result')).toHaveText('Hallo E2E vom Marktplatz-Plugin');
-});
-
-test('Vorlage aus dem Marktplatz anwenden: Plätze zuordnen, Dashboard entsteht', async () => {
-  await openDetail('template', 'e2e-vorlage');
-  await page.getByRole('button', { name: 'Installieren' }).click();
-  await expectDone();
-
-  await page.goto('/admin/dashboards');
-  await page.getByRole('button', { name: 'Dashboard anlegen' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Dashboard anlegen' });
-  await dialog.getByLabel('Vorlage').selectOption({ label: 'E2E Vorlage' });
-  await dialog.getByLabel('Name', { exact: true }).fill('E2E aus Vorlage');
-  await dialog.getByRole('button', { name: 'Weiter' }).click();
-  await expect(dialog.getByText('Plätze zuordnen')).toBeVisible();
-  // The required slot must be assigned first.
-  await expect(dialog.getByRole('button', { name: 'Dashboard anlegen' })).toBeDisabled();
-  await dialog.getByLabel(/^Deckenlicht/).selectOption(lampCap);
-  await dialog.getByRole('button', { name: 'Dashboard anlegen' }).click();
-  await expect(dialog).toBeHidden();
-
-  const list = (await ok(admin.request, 'GET', '/admin/dashboards')).dashboards as Json[];
-  const d = list.find((x) => x.title === 'E2E aus Vorlage');
-  expect(d).toBeTruthy();
-  const view = await ok(admin.request, 'GET', `/dashboards/${d.slug}?form_factor=desktop`);
-  const widgets = (view.layout.sections as Json[]).flatMap((s) => s.widgets as Json[]);
-  expect(widgets).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'light', capability_id: lampCap })]));
 });
 
 test('Manipulierter Index: die Quelle zeigt den Fehler, der Paketstand bleibt', async () => {

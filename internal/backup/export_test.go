@@ -112,6 +112,7 @@ func seed(t *testing.T, db *store.DB, box *secrets.Box) {
 		VALUES (?, 'zuhause', 'Zuhause', 'home', NULL, 1, 0, NULL, 'x')`, dashHome)
 	exec(`INSERT INTO dashboard_layouts(dashboard_id, form_factor, layout_json) VALUES (?, 'phone', '{"widgets":[{"type":"tile","capability_id":"`+capLamp+`","w":2}],"columns":4}'),
 		(?, 'desktop', '{"columns":12,"widgets":[]}')`, dashHome, dashHome)
+	exec(`INSERT INTO dashboard_tabs(dashboard_id, id, title, icon, position) VALUES (?, 'og', 'Obergeschoss', 'mdi:stairs', 1), (?, 'main', 'Übersicht', '', 0)`, dashHome, dashHome)
 	exec(`INSERT INTO access_entries (id, resource_kind, resource_id, user_id, role_id, allowed)
 		VALUES ('a2', 'dashboard', ?, ?, NULL, 0), ('a1', 'dashboard', ?, NULL, ?, 1)`, dashHome, userAnna, dashHome, roleFamily)
 	exec(`INSERT INTO plugins (id, enabled, config_json, secret_fields, updated_at) VALUES ('simulator', 1, '{}', '{}', 'x'),
@@ -357,6 +358,136 @@ func TestExportImportRoundTrip(t *testing.T) {
 	if err := g.db.QueryRow(`SELECT COUNT(*) FROM capabilities c LEFT JOIN capability_state s ON s.capability_id = c.id
 		WHERE s.capability_id IS NULL`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("capabilities without state: %d %v", n, err)
+	}
+}
+
+// TestDashboardTabsRoundTrip: tabs are exported in order and imported
+// again; a backup without tabs imports as no rows.
+func TestDashboardTabsRoundTrip(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	first := export(t, f)
+	if !bytes.Contains(first["dashboards.yaml"], []byte("Obergeschoss")) {
+		t.Fatalf("tabs missing:\n%s", first["dashboards.yaml"])
+	}
+	g := freshInstall(t)
+	if _, err := g.svc.Import(ctx, first, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := g.db.Query(`SELECT id, title, icon FROM dashboard_tabs WHERE dashboard_id = ? ORDER BY position`, dashHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var a, b, c string
+		if err := rows.Scan(&a, &b, &c); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, a+"|"+b+"|"+c)
+	}
+	if fmt.Sprint(got) != "[main|Übersicht| og|Obergeschoss|mdi:stairs]" {
+		t.Fatalf("tabs: %v", got)
+	}
+	// An older backup without a tabs key leaves no rows.
+	var ds []Dashboard
+	if err := yaml.Unmarshal(first["dashboards.yaml"], &ds); err != nil {
+		t.Fatal(err)
+	}
+	for i := range ds {
+		ds[i].Tabs = nil
+	}
+	if _, err := g.svc.Import(ctx, Bundle{"dashboards.yaml": mustYAML(t, ds)}, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := g.db.QueryRow(`SELECT COUNT(*) FROM dashboard_tabs`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("rows left: %d %v", n, err)
+	}
+}
+
+// TestImportRefusesBadTabs: the import uses the dashboard tab rules
+// (dashboards.ValidateTabs) and refuses own tabs on a standard dashboard.
+func TestImportRefusesBadTabs(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	b := export(t, f)
+	tpl := "lighting"
+	with := func(ds []Dashboard) Bundle {
+		out := Bundle{}
+		for k, v := range b {
+			out[k] = v
+		}
+		out["dashboards.yaml"] = mustYAML(t, ds)
+		return out
+	}
+	for name, edit := range map[string]func(d *Dashboard){
+		"control char": func(d *Dashboard) { d.Tabs = []Tab{{ID: "og", Title: "O\tG"}} },
+		"long title":   func(d *Dashboard) { d.Tabs = []Tab{{ID: "og", Title: strings.Repeat("x", 41)}} },
+		"bad id":       func(d *Dashboard) { d.Tabs = []Tab{{ID: "O G", Title: "OG"}} },
+		"standard":     func(d *Dashboard) { d.Template = &tpl },
+	} {
+		var ds []Dashboard
+		if err := yaml.Unmarshal(b["dashboards.yaml"], &ds); err != nil {
+			t.Fatal(err)
+		}
+		for i := range ds {
+			if ds[i].ID == dashHome {
+				edit(&ds[i])
+			}
+		}
+		g := freshInstall(t)
+		if _, err := g.svc.Import(ctx, with(ds), ImportOptions{}); !errors.Is(err, ErrInvalidImport) || !strings.Contains(err.Error(), "tab") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// A padded title is trimmed before its length is checked.
+	var ds []Dashboard
+	if err := yaml.Unmarshal(b["dashboards.yaml"], &ds); err != nil {
+		t.Fatal(err)
+	}
+	for i := range ds {
+		if ds[i].ID == dashHome {
+			ds[i].Tabs = []Tab{{ID: "og", Title: " " + strings.Repeat("x", 40) + " "}}
+		}
+	}
+	g := freshInstall(t)
+	if _, err := g.svc.Import(ctx, with(ds), ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var title string
+	if err := g.db.QueryRow(`SELECT title FROM dashboard_tabs WHERE dashboard_id = ?`, dashHome).Scan(&title); err != nil || title != strings.Repeat("x", 40) {
+		t.Fatalf("title %q %v", title, err)
+	}
+}
+
+func TestImportDropsOrphanTabContent(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	b := export(t, f)
+	var ds []Dashboard
+	if err := yaml.Unmarshal(b["dashboards.yaml"], &ds); err != nil {
+		t.Fatal(err)
+	}
+	for i := range ds {
+		if ds[i].ID == dashHome {
+			ds[i].Layouts["desktop"] = map[string]any{"version": 3, "fit": false, "tabs": []any{
+				map[string]any{"id": "main", "subheader": []any{}, "sections": []any{}},
+				map[string]any{"id": "gone", "subheader": []any{}, "sections": []any{}}}}
+		}
+	}
+	g := freshInstall(t)
+	b["dashboards.yaml"] = mustYAML(t, ds)
+	if _, err := g.svc.Import(ctx, b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := g.db.QueryRow(`SELECT layout_json FROM dashboard_layouts WHERE dashboard_id = ? AND form_factor = 'desktop'`, dashHome).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(raw, "gone") || !strings.Contains(raw, `"main"`) {
+		t.Fatalf("layout: %s", raw)
 	}
 }
 
@@ -948,7 +1079,7 @@ func TestImportRaisesLayoutRevisions(t *testing.T) {
 		t.Fatalf("revisions %v", revs)
 	}
 	svc := dashboards.New(f.db)
-	l := dashboards.LayoutV2{Version: 2, Sections: []dashboards.SectionV2{}}
+	l := dashboards.EmptyLayout()
 	for ff, stale := range map[dashboards.FormFactor]int{dashboards.FFDesktop: 5, dashboards.FFPhone: 0} {
 		if _, err := svc.SetLayout(ctx, dashHome, ff, stale, l, nil); !errors.Is(err, dashboards.ErrLayoutConflict) {
 			t.Errorf("%s with stale revision %d: %v", ff, stale, err)

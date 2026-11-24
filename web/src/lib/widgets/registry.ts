@@ -26,6 +26,8 @@ export interface BuiltinSpecJSON {
   type: string;
   binding: string;
   display_types?: string[];
+  /** "subheader" for info types (only allowed in a tab's subheader); absent: the grid. */
+  zone?: string;
   sizes: { min: Size; max: Size; default: Record<string, Size> };
   config_schema?: object;
 }
@@ -40,8 +42,17 @@ export function specFromJSON(j: BuiltinSpecJSON, title: Record<Locale, string>, 
     binding: j.binding as Binding,
     sizes: { min: j.sizes.min, max: j.sizes.max, default: { phone: d.phone, tablet: d.tablet, desktop: d.desktop } },
     ...(j.display_types ? { displayTypes: j.display_types } : {}),
+    ...(j.zone === 'subheader' ? { zone: 'subheader' as const } : {}),
     ...(j.config_schema ? { configSchema: j.config_schema } : {})
   };
+}
+
+/** Where a widget type may stand: the grid of a section or a tab's subheader. */
+export type WidgetZone = 'grid' | 'subheader';
+
+/** The zone of a widget type (absent in the spec: the grid). */
+export function zoneOf(spec: WidgetSpec): WidgetZone {
+  return spec.zone === 'subheader' ? 'subheader' : 'grid';
 }
 
 export function createRegistry() {
@@ -72,14 +83,17 @@ export function createRegistry() {
       return widgets.get(type);
     },
     /**
-     * The registered widgets sorted by title in the current language (then
-     * type). displayType: only those that suit a capability of that display
-     * type (capability widgets listing it, or listing none).
+     * The registered widgets of a zone (default: the grid; info types are
+     * only listed for zone "subheader") sorted by title in the current
+     * language (then type). displayType: only those that suit a capability
+     * of that display type (capability widgets listing it, or listing none).
      */
-    listWidgets(filter: { displayType?: string } = {}): RegisteredWidget[] {
+    listWidgets(filter: { displayType?: string; zone?: WidgetZone } = {}): RegisteredWidget[] {
       const l = get(locale);
       const dt = filter.displayType;
+      const zone = filter.zone ?? 'grid';
       return [...widgets.values()]
+        .filter(({ spec }) => zoneOf(spec) === zone)
         .filter(
           ({ spec }) =>
             dt === undefined || (spec.binding === 'capability' && (!spec.displayTypes || spec.displayTypes.includes(dt)))

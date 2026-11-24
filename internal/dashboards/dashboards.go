@@ -183,7 +183,7 @@ func scanDashboard(r rowScanner) (Dashboard, error) {
 // unavailable templates and reserved or malformed slugs), ErrConflict if the
 // slug is taken or the template already has its dashboard.
 func (s *Service) Create(ctx context.Context, n NewDashboard) (Dashboard, error) {
-	return s.create(ctx, n, nil)
+	return s.create(ctx, n, nil, nil)
 }
 
 // CreateFromTemplate adds an own dashboard from the installed marketplace
@@ -193,7 +193,7 @@ func (s *Service) Create(ctx context.Context, n NewDashboard) (Dashboard, error)
 // it). ErrInvalid for an unknown template, ErrSlotMissing or
 // ErrSlotUnknown for a bad assignment, a *LayoutError for a refused
 // layout. The dashboard does not stay linked to the template.
-func (s *Service) CreateFromTemplate(ctx context.Context, n NewDashboard, assign map[string]string, refs RefChecker) (Dashboard, error) {
+func (s *Service) CreateFromTemplate(ctx context.Context, n NewDashboard, assign map[string]string, refs RefChecker, lang string) (Dashboard, error) {
 	if s.market == nil {
 		return Dashboard{}, ErrInvalid
 	}
@@ -211,6 +211,17 @@ func (s *Service) CreateFromTemplate(ctx context.Context, n NewDashboard, assign
 	if err := validate(ctx, l, Columns(FFDesktop), s.catalog, refs, nil); err != nil {
 		return Dashboard{}, err
 	}
+	var tabs []Tab
+	for _, tt := range t.Tabs {
+		title := strings.TrimSpace(tt.Title[lang])
+		if title == "" {
+			title = strings.TrimSpace(tt.Title["de"])
+		}
+		tabs = append(tabs, Tab{ID: tt.ID, Title: title})
+	}
+	if tabs, err = ValidateTabs(tabs); err != nil {
+		return Dashboard{}, err
+	}
 	n.Template = ""
 	if n.Title == "" {
 		n.Title = t.Title["de"]
@@ -218,7 +229,7 @@ func (s *Service) CreateFromTemplate(ctx context.Context, n NewDashboard, assign
 	if n.Icon == "" {
 		n.Icon = t.Icon
 	}
-	return s.create(ctx, n, &l)
+	return s.create(ctx, n, &l, tabs)
 }
 
 // MarketTemplates returns the installed marketplace templates by German
@@ -242,15 +253,21 @@ func (s *Service) ExportTemplate(ctx context.Context, d Dashboard, visible []dev
 	if d.Template == TemplateTodo {
 		return MarketTemplate{}, ErrNotConvertible
 	}
-	l := LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}
+	l, tabs := EmptyLayout(), implicitTabs()
 	if d.Template != "" {
 		l = Generate(d.Template, visible, lists, FFDesktop)
-	} else if st, ok, err := s.StoredLayout(ctx, d.ID, FFDesktop); err != nil {
-		return MarketTemplate{}, err
-	} else if ok {
-		l = st.Layout
+	} else {
+		var err error
+		if tabs, err = s.Tabs(ctx, d.ID); err != nil {
+			return MarketTemplate{}, err
+		}
+		if st, ok, err := s.StoredLayout(ctx, d.ID, FFDesktop); err != nil {
+			return MarketTemplate{}, err
+		} else if ok {
+			l = st.Layout
+		}
 	}
-	t, err := Export(l, names, capType)
+	t, err := Export(l, tabs, names, capType)
 	if err != nil {
 		return MarketTemplate{}, err
 	}
@@ -263,7 +280,7 @@ func (s *Service) ExportTemplate(ctx context.Context, d Dashboard, visible []dev
 }
 
 // create inserts the dashboard and, if given, its desktop layout.
-func (s *Service) create(ctx context.Context, n NewDashboard, layout *LayoutV2) (Dashboard, error) {
+func (s *Service) create(ctx context.Context, n NewDashboard, layout *LayoutV2, tabs []Tab) (Dashboard, error) {
 	if n.Template != "" {
 		t, ok := LookupTemplate(n.Template)
 		if !ok || !t.Available {
@@ -316,7 +333,16 @@ func (s *Service) create(ctx context.Context, n NewDashboard, layout *LayoutV2) 
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO dashboard_layouts(dashboard_id, form_factor, layout_json, revision) VALUES (?,?,?,1)`,
 			id, string(FFDesktop), string(raw))
-		return err
+		if err != nil {
+			return err
+		}
+		for i, t := range tabs {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO dashboard_tabs(dashboard_id, id, title, icon, position) VALUES (?,?,?,?,?)`,
+				id, t.ID, t.Title, t.Icon, i); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return Dashboard{}, err
@@ -459,7 +485,7 @@ func (s *Service) EnsureDefaults(ctx context.Context) error {
 		return nil
 	}
 	for _, id := range defaultTemplates {
-		if _, err := s.create(ctx, NewDashboard{Template: id, ShowInSidebar: true}, nil); err != nil && !errors.Is(err, ErrConflict) {
+		if _, err := s.create(ctx, NewDashboard{Template: id, ShowInSidebar: true}, nil, nil); err != nil && !errors.Is(err, ErrConflict) {
 			return err
 		}
 	}
@@ -515,11 +541,12 @@ type LayoutView struct {
 	InheritedFrom FormFactor
 }
 
-// ParseLayout reads a stored layout of version 1 or 2 as version 2.
-func ParseLayout(raw string) (LayoutV2, error) { return ConvertV1(json.RawMessage(raw)) }
+// ParseLayout reads a stored layout of version 0 to 3 as version 3
+// (ConvertLayout).
+func ParseLayout(raw string) (LayoutV2, error) { return ConvertLayout([]byte(raw)) }
 
 // StoredLayout returns the stored layout for ff, falling back along
-// FallbackOrder, as version 2 with all widgets placed on the grid of the
+// FallbackOrder, as version 3 with all widgets placed on the grid of the
 // form factor it is stored for; ok is false if the dashboard has none for
 // any form factor.
 func (s *Service) StoredLayout(ctx context.Context, dashboardID string, ff FormFactor) (StoredLayout, bool, error) {
@@ -538,13 +565,43 @@ func (s *Service) StoredLayout(ctx context.Context, dashboardID string, ff FormF
 		if err != nil {
 			return StoredLayout{}, false, fmt.Errorf("dashboards: layout %s/%s: %w", dashboardID, f, err)
 		}
-		out := StoredLayout{Layout: Place(l, Columns(f)), From: f}
+		tabs, err := tabsOf(ctx, s.db, dashboardID)
+		if err != nil {
+			return StoredLayout{}, false, err
+		}
+		out := StoredLayout{Layout: Place(normalizeTabs(l, tabs), Columns(f)), From: f}
 		if f == ff {
 			out.Revision = rev
 		}
 		return out, true, nil
 	}
 	return StoredLayout{}, false, nil
+}
+
+// storable is l as it is stored: version 3, empty lists instead of
+// missing ones, no ReadOnly flags. The slices of l are not changed.
+func storable(l LayoutV2) LayoutV2 {
+	l.Version = LayoutVersion
+	tabs := make([]TabV3, len(l.Tabs))
+	for i, t := range l.Tabs {
+		subs := make([]SubWidget, len(t.Subheader))
+		for j, w := range t.Subheader {
+			w.ReadOnly = false
+			subs[j] = w
+		}
+		secs := make([]SectionV2, len(t.Sections))
+		for j, sec := range t.Sections {
+			ws := append([]WidgetV2{}, sec.Widgets...)
+			for k := range ws {
+				ws[k].ReadOnly = false
+			}
+			sec.Widgets = ws
+			secs[j] = sec
+		}
+		tabs[i] = TabV3{ID: t.ID, Subheader: subs, Sections: secs}
+	}
+	l.Tabs = tabs
+	return l
 }
 
 // SetLayout stores the layout of an own dashboard for one form factor if
@@ -565,17 +622,7 @@ func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFact
 	if d.Template != "" {
 		return 0, layoutErr(CodeTemplateReadOnly, "a standard dashboard has no own layout; convert it first")
 	}
-	l.Version = LayoutVersion
-	if l.Sections == nil {
-		l.Sections = []SectionV2{}
-	}
-	for i := range l.Sections {
-		ws := append([]WidgetV2(nil), l.Sections[i].Widgets...)
-		for j := range ws {
-			ws[j].ReadOnly = false
-		}
-		l.Sections[i].Widgets = ws
-	}
+	l = storable(l)
 	// Widgets of a foreign type that is gone meanwhile may stay as they
 	// are (they are compared with the layout the editor started from).
 	var stored map[string]WidgetV2
@@ -583,21 +630,40 @@ func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFact
 		return 0, err
 	} else if ok {
 		stored = map[string]WidgetV2{}
-		for _, sec := range st.Layout.Sections {
-			for _, w := range sec.Widgets {
-				stored[w.ID] = w
+		for _, t := range st.Layout.Tabs {
+			for _, sec := range t.Sections {
+				for _, w := range sec.Widgets {
+					stored[w.ID] = w
+				}
 			}
 		}
 	}
 	if err := validate(ctx, l, Columns(ff), s.catalog, refs, stored); err != nil {
 		return 0, err
 	}
-	raw, err := json.Marshal(l)
-	if err != nil {
-		return 0, err
-	}
 	next := revision + 1
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		// Content of tabs the dashboard does not have (a stale editor
+		// after SetTabs) is dropped, so no orphans come back later.
+		tabs, err := tabsOf(ctx, tx, dashboardID)
+		if err != nil {
+			return err
+		}
+		keep := map[string]bool{}
+		for _, t := range tabs {
+			keep[t.ID] = true
+		}
+		kept := make([]TabV3, 0, len(l.Tabs))
+		for _, t := range l.Tabs {
+			if keep[t.ID] {
+				kept = append(kept, t)
+			}
+		}
+		l.Tabs = kept
+		raw, err := json.Marshal(l)
+		if err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE dashboard_layouts SET layout_json = ?, revision = ? WHERE dashboard_id = ? AND form_factor = ? AND revision = ?`,
 			string(raw), next, dashboardID, string(ff), revision)
 		if err != nil {
@@ -688,7 +754,7 @@ func (s *Service) Convert(ctx context.Context, dashboardID string, visible []dev
 		}
 		for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
 			l := Generate(d.Template, visible, lists, ff)
-			raw, err := json.Marshal(l)
+			raw, err := json.Marshal(storable(l))
 			if err != nil {
 				return err
 			}
@@ -722,7 +788,11 @@ func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.
 		return LayoutView{}, err
 	}
 	if !ok {
-		return LayoutView{Layout: LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}}, nil
+		tabs, err := tabsOf(ctx, s.db, d.ID)
+		if err != nil {
+			return LayoutView{}, err
+		}
+		return LayoutView{Layout: normalizeTabs(EmptyLayout(), tabs)}, nil
 	}
 	v := LayoutView{Layout: restrictToVisible(st.Layout, visible, s.catalog, extraAreas...), Revision: st.Revision}
 	if st.From != ff {
@@ -735,7 +805,7 @@ func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.
 // surviving device (register with devices.Registry.OnDeviceMerged). A stored
 // layout that cannot be read is left alone and reported in the returned
 // error; the others are still updated. Rewritten layouts get a new revision
-// so open editors see a conflict, and are stored as version 2.
+// so open editors see a conflict, and are stored as version 3.
 func (s *Service) HandleDeviceMerged(ctx context.Context, fromID, intoID string) error {
 	var bad []error
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
@@ -757,10 +827,18 @@ func (s *Service) HandleDeviceMerged(ctx context.Context, fromID, intoID string)
 				continue
 			}
 			changed := false
-			for i := range l.Sections {
-				for j := range l.Sections[i].Widgets {
-					if w := &l.Sections[i].Widgets[j]; w.DeviceID == fromID {
+			for ti := range l.Tabs {
+				t := &l.Tabs[ti]
+				for i := range t.Subheader {
+					if w := &t.Subheader[i]; w.DeviceID == fromID {
 						w.DeviceID, changed = intoID, true
+					}
+				}
+				for i := range t.Sections {
+					for j := range t.Sections[i].Widgets {
+						if w := &t.Sections[i].Widgets[j]; w.DeviceID == fromID {
+							w.DeviceID, changed = intoID, true
+						}
 					}
 				}
 			}

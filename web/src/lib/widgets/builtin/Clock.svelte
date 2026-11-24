@@ -9,9 +9,12 @@
 
   $effect(() => {
     let timer: ReturnType<typeof setTimeout>;
+    // Read the time from a local value, never from `now`: reading the state
+    // inside the effect would make the effect depend on what it writes.
     const tick = () => {
-      now = new Date();
-      timer = setTimeout(tick, 60_000 - (now.getTime() % 60_000) + 50);
+      const t = new Date();
+      now = t;
+      timer = setTimeout(tick, 60_000 - (t.getTime() % 60_000) + 50);
     };
     tick();
     return () => clearTimeout(timer);

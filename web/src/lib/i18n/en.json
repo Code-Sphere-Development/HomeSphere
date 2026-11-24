@@ -375,7 +375,9 @@
     "not_found": "This dashboard does not exist or you may not open it.",
     "collapse": "Collapse section “{title}”",
     "expand": "Expand section “{title}”",
-    "widget_error": "This widget could not be shown."
+    "widget_error": "This widget could not be shown.",
+    "tabs": "Tabs",
+    "subheader": "Info bar"
   },
   "devices": {
     "search": "Search",
@@ -714,6 +716,9 @@
       "has_suggestion": "Merge suggestion",
       "filter_suggestion": "Only with merge suggestion",
       "confirm_delete": "The device \"{name}\" will be deleted with its history and grants.",
+      "cap_settings": "Settings",
+      "cap_settings_for": "Settings for “{name}”",
+      "cap_settings_title": "Settings: {name}",
       "display_as": "Display as",
       "display_auto": "Automatic ({type})",
       "security_relevant": "Security relevant (confirmation when operating)",
@@ -792,7 +797,6 @@
       "slug": "Slug",
       "icon": "Icon",
       "nav_icon": "Navigation icon",
-      "position": "Position",
       "sidebar": "In the sidebar",
       "template": "Template",
       "blank": "Blank",
@@ -808,7 +812,9 @@
       "convert": "Convert to own dashboard",
       "convert_confirm": "Convert \"{name}\" to an own dashboard? Afterwards it can be edited freely on the dashboard and is no longer generated from the devices; the template is offered again.",
       "convert_short": "Convert",
-      "not_convertible": "Not convertible"
+      "not_convertible": "Not convertible",
+      "move_up": "Move {title} up",
+      "move_down": "Move {title} down"
     },
     "plugins": {
       "title": "Plugins",
@@ -1585,6 +1591,30 @@
     },
     "health": {
       "unavailable": "The health status could not be loaded."
+    },
+    "info": {
+      "count": {
+        "light": "Lights on",
+        "switch": "Switches on",
+        "door": "Doors open",
+        "window": "Windows open",
+        "motion": "Motion detected",
+        "water": "Water detected",
+        "lock": "Locks unlocked",
+        "media_player": "Media active"
+      },
+      "average": {
+        "temperature": "Avg. temperature",
+        "humidity": "Avg. humidity",
+        "air_quality": "Avg. air quality"
+      },
+      "tasks": {
+        "due_today": "due today",
+        "overdue": "overdue"
+      },
+      "health": {
+        "problems": "Problems"
+      }
     }
   },
   "editor": {
@@ -1643,6 +1673,7 @@
       "moved": "{title} moved to column {x}, row {y}.",
       "moved_section": "{title} moved to section {section}.",
       "section_moved": "Section {title} moved to position {n}.",
+      "chip_moved": "{title} moved to position {n}.",
       "resized": "{title}: size {w} × {h}.",
       "removed": "{title} removed.",
       "added": "{title} added.",
@@ -1683,7 +1714,10 @@
       "remove": "Remove widget",
       "text": "Text",
       "list_id": "List",
-      "list_ids": "Lists (none: all with recurring tasks)"
+      "list_ids": "Lists (none: all with recurring tasks)",
+      "area": "Room",
+      "area_all": "All rooms",
+      "display_type": "Display type"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",
@@ -1693,7 +1727,27 @@
       "unknown_type": "A widget type is unknown. Remove the marked tiles.",
       "unknown_ref": "A tile refers to a device, capability or area that no longer exists. Remove the marked tiles.",
       "invalid_config": "The settings of a widget are invalid.",
-      "template_dashboard": "A standard dashboard has to be converted first."
+      "template_dashboard": "A standard dashboard has to be converted first.",
+      "wrong_zone": "A widget is in the wrong place: info widgets belong in the info bar, all others in the sections."
+    },
+    "tabs": {
+      "label": "Tabs",
+      "add": "Add tab",
+      "rename": "Rename tab",
+      "delete": "Delete tab",
+      "delete_confirm": "The tab “{title}” and its content will be deleted on all device types.",
+      "left": "Move tab left",
+      "right": "Move tab right",
+      "title": "Tab title",
+      "default_title": "Overview"
+    },
+    "subheader": {
+      "label": "Info bar",
+      "add": "Add info",
+      "empty": "No info in this tab yet.",
+      "left": "Move “{title}” left",
+      "right": "Move “{title}” right",
+      "search_hint": "Capabilities or info types"
     }
   },
   "kiosk": {
@@ -2416,8 +2470,7 @@
       "insecure": "The source is fetched over HTTP. The index is signed, but anyone on the way sees what is loaded.",
       "install_version": "Install this version",
       "current": "Currently installed",
-      "app_hint": "Apps are installed by the supervisor. From a private source only if its key is in compose.yaml.",
-      "template_hint": "An installed template is offered when creating a dashboard under Administration › Dashboards."
+      "app_hint": "Apps are installed by the supervisor. From a private source only if its key is in compose.yaml."
     },
     "actions": {
       "install": "Install",
@@ -2524,26 +2577,6 @@
       "manual": "Installed by hand",
       "upload": "Uploaded",
       "manage": "Manage in the marketplace"
-    },
-    "template": {
-      "step_title": "Assign slots",
-      "step_intro": "The template “{name}” needs devices, capabilities or rooms from your home.",
-      "optional": "optional",
-      "choose": "Please choose",
-      "leave_empty": "– leave empty –",
-      "none_options": "Nothing suitable available",
-      "missing": "Still to assign: {slots}",
-      "next": "Next",
-      "back": "Back",
-      "builtin": "Bundled",
-      "market": "From the marketplace",
-      "export": "Export as template",
-      "export_hint": "Downloads the saved desktop layout as a template file; devices, capabilities and rooms become slots.",
-      "kinds": {
-        "capability": "Capability",
-        "device": "Device",
-        "area": "Room"
-      }
     }
   },
   "floors": {

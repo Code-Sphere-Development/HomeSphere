@@ -33,6 +33,8 @@ var (
 var (
 	ErrNotFound = errors.New("market: nicht gefunden")
 	ErrInvalid  = errors.New("market: ungültig")
+	// ErrTypeNotSupported: the package type is not offered (templates).
+	ErrTypeNotSupported = errors.New("market: Pakettyp wird nicht unterstützt")
 	// ErrConflict: a source with this URL exists already.
 	ErrConflict = errors.New("market: Quelle existiert schon")
 	// ErrInUse: installed packages reference the source.

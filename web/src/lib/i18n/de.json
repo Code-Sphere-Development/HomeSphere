@@ -375,7 +375,9 @@
     "not_found": "Dieses Dashboard gibt es nicht oder du darfst es nicht öffnen.",
     "collapse": "Abschnitt „{title}“ einklappen",
     "expand": "Abschnitt „{title}“ ausklappen",
-    "widget_error": "Dieses Widget konnte nicht angezeigt werden."
+    "widget_error": "Dieses Widget konnte nicht angezeigt werden.",
+    "tabs": "Tabs",
+    "subheader": "Infozeile"
   },
   "devices": {
     "search": "Suche",
@@ -714,6 +716,9 @@
       "has_suggestion": "Zusammenführungsvorschlag",
       "filter_suggestion": "Nur mit Zusammenführungsvorschlag",
       "confirm_delete": "Das Gerät „{name}“ wird samt Verlauf und Freigaben gelöscht.",
+      "cap_settings": "Einstellungen",
+      "cap_settings_for": "Einstellungen für „{name}“",
+      "cap_settings_title": "Einstellungen: {name}",
       "display_as": "Darstellen als",
       "display_auto": "Automatisch ({type})",
       "security_relevant": "Sicherheitsrelevant (Bestätigung beim Schalten)",
@@ -792,7 +797,6 @@
       "slug": "Adresskürzel",
       "icon": "Symbol",
       "nav_icon": "Navigationssymbol",
-      "position": "Position",
       "sidebar": "In der Seitenleiste",
       "template": "Vorlage",
       "blank": "Leer",
@@ -808,7 +812,9 @@
       "convert": "In eigenes Dashboard umwandeln",
       "convert_confirm": "„{name}“ in ein eigenes Dashboard umwandeln? Danach lässt es sich auf dem Dashboard frei bearbeiten und wird nicht mehr automatisch aus den Geräten erzeugt; die Vorlage wird wieder angeboten.",
       "convert_short": "Umwandeln",
-      "not_convertible": "Nicht umwandelbar"
+      "not_convertible": "Nicht umwandelbar",
+      "move_up": "{title} nach oben",
+      "move_down": "{title} nach unten"
     },
     "plugins": {
       "title": "Plugins",
@@ -1585,6 +1591,30 @@
     },
     "health": {
       "unavailable": "Der Gesundheitsstatus konnte nicht geladen werden."
+    },
+    "info": {
+      "count": {
+        "light": "Lichter an",
+        "switch": "Schalter an",
+        "door": "Türen offen",
+        "window": "Fenster offen",
+        "motion": "Bewegung erkannt",
+        "water": "Wasser erkannt",
+        "lock": "Schlösser entriegelt",
+        "media_player": "Medien aktiv"
+      },
+      "average": {
+        "temperature": "Ø Temperatur",
+        "humidity": "Ø Luftfeuchte",
+        "air_quality": "Ø Luftqualität"
+      },
+      "tasks": {
+        "due_today": "heute fällig",
+        "overdue": "überfällig"
+      },
+      "health": {
+        "problems": "Probleme"
+      }
     }
   },
   "editor": {
@@ -1643,6 +1673,7 @@
       "moved": "{title} verschoben nach Spalte {x}, Zeile {y}.",
       "moved_section": "{title} verschoben nach Abschnitt {section}.",
       "section_moved": "Abschnitt {title} an Position {n} verschoben.",
+      "chip_moved": "{title} an Position {n} verschoben.",
       "resized": "{title}: Größe {w} × {h}.",
       "removed": "{title} entfernt.",
       "added": "{title} hinzugefügt.",
@@ -1683,7 +1714,10 @@
       "remove": "Widget entfernen",
       "text": "Text",
       "list_id": "Liste",
-      "list_ids": "Listen (keine: alle mit wiederkehrenden Aufgaben)"
+      "list_ids": "Listen (keine: alle mit wiederkehrenden Aufgaben)",
+      "area": "Raum",
+      "area_all": "Alle Räume",
+      "display_type": "Anzeigeart"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
@@ -1693,7 +1727,27 @@
       "unknown_type": "Ein Widget-Typ ist unbekannt. Entferne die markierten Kacheln.",
       "unknown_ref": "Eine Kachel verweist auf ein Gerät, eine Fähigkeit oder einen Raum, die es nicht mehr gibt. Entferne die markierten Kacheln.",
       "invalid_config": "Die Einstellungen eines Widgets sind ungültig.",
-      "template_dashboard": "Ein Standard-Dashboard muss erst umgewandelt werden."
+      "template_dashboard": "Ein Standard-Dashboard muss erst umgewandelt werden.",
+      "wrong_zone": "Ein Widget steht an der falschen Stelle: Info-Widgets gehören in die Infozeile, alle anderen in die Abschnitte."
+    },
+    "tabs": {
+      "label": "Tabs",
+      "add": "Tab hinzufügen",
+      "rename": "Tab umbenennen",
+      "delete": "Tab löschen",
+      "delete_confirm": "Der Tab „{title}“ wird mit seinem Inhalt in allen Gerätetypen gelöscht.",
+      "left": "Tab nach links",
+      "right": "Tab nach rechts",
+      "title": "Titel des Tabs",
+      "default_title": "Übersicht"
+    },
+    "subheader": {
+      "label": "Infozeile",
+      "add": "Info hinzufügen",
+      "empty": "Noch keine Infos in diesem Tab.",
+      "left": "„{title}“ nach links",
+      "right": "„{title}“ nach rechts",
+      "search_hint": "Fähigkeiten oder Info-Typen"
     }
   },
   "kiosk": {
@@ -2416,8 +2470,7 @@
       "insecure": "Die Quelle wird über HTTP abgerufen. Der Index ist signiert, aber jeder auf dem Weg sieht, was geladen wird.",
       "install_version": "Diese Version installieren",
       "current": "Aktuell installiert",
-      "app_hint": "Apps installiert der Supervisor. Aus einer privaten Quelle nur, wenn ihr Schlüssel in compose.yaml steht.",
-      "template_hint": "Eine installierte Vorlage erscheint beim Anlegen eines Dashboards unter Verwaltung › Dashboards."
+      "app_hint": "Apps installiert der Supervisor. Aus einer privaten Quelle nur, wenn ihr Schlüssel in compose.yaml steht."
     },
     "actions": {
       "install": "Installieren",
@@ -2524,26 +2577,6 @@
       "manual": "Von Hand installiert",
       "upload": "Hochgeladen",
       "manage": "Im Marktplatz verwalten"
-    },
-    "template": {
-      "step_title": "Plätze zuordnen",
-      "step_intro": "Die Vorlage „{name}“ braucht Geräte, Fähigkeiten oder Räume aus deinem Zuhause.",
-      "optional": "optional",
-      "choose": "Bitte wählen",
-      "leave_empty": "– leer lassen –",
-      "none_options": "Nichts Passendes vorhanden",
-      "missing": "Noch zuzuordnen: {slots}",
-      "next": "Weiter",
-      "back": "Zurück",
-      "builtin": "Mitgeliefert",
-      "market": "Aus dem Marktplatz",
-      "export": "Als Vorlage exportieren",
-      "export_hint": "Lädt das gespeicherte Desktop-Layout als Vorlagendatei herunter; Geräte, Fähigkeiten und Räume werden zu Plätzen.",
-      "kinds": {
-        "capability": "Fähigkeit",
-        "device": "Gerät",
-        "area": "Raum"
-      }
     }
   },
   "floors": {

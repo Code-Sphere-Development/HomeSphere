@@ -1,11 +1,20 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { columns, compact, findOverlaps, move, moveToSectionAt, place, reflow, resize, sectionCols, sectionRows, setSectionWidth } from './index';
+import { columns, compact, findOverlaps, fitRowHeight, move, moveToSectionAt, place, reflow, resize, sectionCols, sectionRows, setSectionWidth } from './index';
 import type { LayoutV2, SizeLimits, WidgetV2 } from './index';
 
 const dir = join(__dirname, 'fixtures');
 const fixtures = readdirSync(dir).filter((f) => f.endsWith('.json')).sort();
+
+/** A layout of version 3 (the shape of the fixtures): tabs, each with a subheader and sections. */
+type FixtureLayout = { version: number; fit: boolean; tabs: { id: string; subheader: unknown[]; sections: LayoutV2['sections'] }[] };
+
+/** dashboards.Place: every tab's sections placed on their own, subheaders untouched. */
+const placeTabs = (l: FixtureLayout, cols: number): FixtureLayout => ({
+  ...l,
+  tabs: l.tabs.map((t) => ({ ...t, sections: place({ version: l.version, fit: l.fit, sections: t.sections }, cols).sections }))
+});
 
 describe('place: parity with the Go fixtures', () => {
   it('finds fixtures', () => expect(fixtures.length).toBeGreaterThan(0));
@@ -13,7 +22,7 @@ describe('place: parity with the Go fixtures', () => {
     it(f, () => {
       const c = JSON.parse(readFileSync(join(dir, f), 'utf8'));
       const before = JSON.stringify(c.input);
-      expect(place(c.input, c.cols)).toEqual(c.expected);
+      expect(placeTabs(c.input, c.cols)).toEqual(c.expected);
       expect(JSON.stringify(c.input)).toBe(before); // input untouched
     });
   }
@@ -213,5 +222,12 @@ describe('sections side by side', () => {
     const phone = reflow(l, 12, 4);
     expect(phone.sections.map((s) => s.w)).toEqual([undefined, undefined, undefined]);
     expect(phone.sections[1].widgets[0].w).toBe(2); // half of its 6 wide section → half of the 4 columns
+  });
+});
+
+describe('fit row height', () => {
+  it('takes the measured chrome, the section headings and the gaps off the viewport', () => {
+    expect(fitRowHeight(0, 0, { top: 100, bottom: 10 })).toBeUndefined();
+    expect(fitRowHeight(5, 2, { top: 100, bottom: 10 })).toBe('max(2.5rem, calc((100dvh - 110px - 2 * 3rem - 3 * var(--tile-gap)) / 5))');
   });
 });

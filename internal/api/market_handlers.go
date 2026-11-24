@@ -26,6 +26,7 @@ const (
 	CodeIDTaken           = "id_taken"
 	CodeWrongSource       = "wrong_source"
 	CodeIncompatible      = "incompatible"
+	CodeTypeNotSupported  = "type_not_supported"
 	CodeNoPrevious        = "no_previous"
 	CodeUpToDate          = "up_to_date"
 	CodeSourceCheckFailed = "source_check_failed"
@@ -126,6 +127,8 @@ func (s *server) marketError(w http.ResponseWriter, r *http.Request, err error) 
 		writeError(w, http.StatusConflict, CodeNoPrevious, "there is no previous version")
 	case errors.Is(err, market.ErrIncompatible):
 		writeError(w, http.StatusUnprocessableEntity, CodeIncompatible, "the version does not fit this platform")
+	case errors.Is(err, market.ErrTypeNotSupported):
+		writeError(w, http.StatusUnprocessableEntity, CodeTypeNotSupported, "this package type is not supported")
 	case errors.Is(err, market.ErrNotFound), errors.Is(err, market.ErrNotInstalled):
 		notFound(w, r)
 	case errors.Is(err, market.ErrConflict):

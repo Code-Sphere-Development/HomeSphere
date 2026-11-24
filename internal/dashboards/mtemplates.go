@@ -23,6 +23,10 @@ import (
 // areas. Applying a template fills the slots with the admin's choice and
 // gives a normal layout; exporting a dashboard turns every reference into
 // a slot. A dashboard made from a template is not linked to it afterwards.
+//
+// UNUSED ON PURPOSE: since Task 8 dashboards never come from outside (no
+// export, no marketplace templates, no API route reaches this code). It
+// stays with its unit tests for a possible later export.
 
 // Limits and format of a marketplace template.
 const (
@@ -30,6 +34,10 @@ const (
 	MaxTemplateBytes = 1 << 20
 	maxSlots         = 1000
 	maxLabelRunes    = 100
+	// templateLayoutV2 is the older layout of format 1: one grid of
+	// sections, applied as the tab main. Templates written now use
+	// version 3 (tabs with subheader and sections).
+	templateLayoutV2 = 2
 )
 
 // Slot kinds.
@@ -59,15 +67,25 @@ var (
 	templateIconPattern = regexp.MustCompile(`^mdi:[a-z0-9-]{1,60}$`)
 )
 
-// MarketTemplate is a template file. Layout is a LayoutV2 whose widgets and
-// sections carry "slot" instead of capability_id, device_id and area_id.
+// MarketTemplate is a template file. Layout is a LayoutV2 (version 2 or 3)
+// whose widgets, subheader widgets and sections carry "slot" instead of
+// capability_id, device_id and area_id. Tabs gives the titles of the tabs
+// of a version 3 layout (same ids, same order); without it the layout has
+// the one tab main.
 type MarketTemplate struct {
 	Format int               `json:"format"`
 	ID     string            `json:"id"`
 	Title  map[string]string `json:"title"`
 	Icon   string            `json:"icon,omitempty"`
 	Slots  []Slot            `json:"slots"`
+	Tabs   []TemplateTab     `json:"tabs,omitempty"`
 	Layout json.RawMessage   `json:"layout"`
+}
+
+// TemplateTab is a tab of a template with its title in de and en.
+type TemplateTab struct {
+	ID    string            `json:"id"`
+	Title map[string]string `json:"title"`
 }
 
 // Slot is a place the admin fills when applying a template: a capability
@@ -81,11 +99,24 @@ type Slot struct {
 	Optional       bool              `json:"optional"`
 }
 
-// tmplLayout is the layout of a template.
+// tmplLayout is the layout of a template: version 2 has Sections, version
+// 3 has Tabs. layout() always returns Tabs (version 2 as the tab main).
 type tmplLayout struct {
 	Version  int           `json:"version"`
 	Fit      bool          `json:"fit"`
-	Sections []tmplSection `json:"sections"`
+	Sections []tmplSection `json:"sections,omitempty"`
+	Tabs     []tmplTab     `json:"tabs,omitempty"`
+}
+
+type tmplTab struct {
+	ID        string        `json:"id"`
+	Subheader []tmplSub     `json:"subheader,omitempty"`
+	Sections  []tmplSection `json:"sections"`
+}
+
+type tmplSub struct {
+	SubWidget
+	Slot string `json:"slot,omitempty"`
 }
 
 type tmplSection struct {
@@ -124,7 +155,7 @@ func IsCapabilityType(t string) bool { return devices.KnownCapType(devices.CapTy
 // ParseTemplate decodes and checks a template file: format 1, the id, de
 // and en titles, slots (unique ids, kind capability with a known
 // capability type, device or area, de and en labels), and a layout of
-// version 2 with known widget types, slots instead of real ids
+// version 2 or 3 with known widget types, slots instead of real ids
 // (ErrRealID), only declared slots, area slots on sections and every slot
 // used. Sizes and positions are checked when the template is applied.
 func ParseTemplate(data []byte, knownWidget func(string) bool, capTypes func(string) bool) (MarketTemplate, error) {
@@ -196,6 +227,9 @@ func (t MarketTemplate) check(knownWidget func(string) bool, capTypes func(strin
 	if err != nil {
 		return err
 	}
+	if err := t.checkTabs(l); err != nil {
+		return err
+	}
 	used := map[string]bool{}
 	use := func(id, where string) (Slot, error) {
 		s, ok := slots[id]
@@ -205,23 +239,8 @@ func (t MarketTemplate) check(knownWidget func(string) bool, capTypes func(strin
 		used[id] = true
 		return s, nil
 	}
-	for _, sec := range l.Sections {
-		if sec.AreaID != "" {
-			return fmt.Errorf("%w: section %s", ErrRealID, sec.ID)
-		}
-		if sec.W < 0 || sec.W > Columns(FFDesktop) {
-			return invalidTemplate("section %s: width %d outside 0 (full) to %d", sec.ID, sec.W, Columns(FFDesktop))
-		}
-		if sec.Slot != "" {
-			s, err := use(sec.Slot, "section "+sec.ID)
-			if err != nil {
-				return err
-			}
-			if s.Kind != SlotArea {
-				return invalidTemplate("section %s: slot %s must be of kind area", sec.ID, s.ID)
-			}
-		}
-		for _, w := range sec.Widgets {
+	for _, tab := range l.Tabs {
+		for _, w := range tab.Subheader {
 			if w.CapabilityID != "" || w.DeviceID != "" || w.AreaID != "" {
 				return fmt.Errorf("%w: widget %s", ErrRealID, w.ID)
 			}
@@ -234,10 +253,87 @@ func (t MarketTemplate) check(knownWidget func(string) bool, capTypes func(strin
 				}
 			}
 		}
+		for _, sec := range tab.Sections {
+			if err := checkSection(sec, use, knownWidget); err != nil {
+				return err
+			}
+		}
 	}
 	for _, s := range t.Slots {
 		if !used[s.ID] {
 			return invalidTemplate("slot %s is not used", s.ID)
+		}
+	}
+	return nil
+}
+
+func checkSection(sec tmplSection, use func(id, where string) (Slot, error), knownWidget func(string) bool) error {
+	if sec.AreaID != "" {
+		return fmt.Errorf("%w: section %s", ErrRealID, sec.ID)
+	}
+	if sec.W < 0 || sec.W > Columns(FFDesktop) {
+		return invalidTemplate("section %s: width %d outside 0 (full) to %d", sec.ID, sec.W, Columns(FFDesktop))
+	}
+	if sec.Slot != "" {
+		s, err := use(sec.Slot, "section "+sec.ID)
+		if err != nil {
+			return err
+		}
+		if s.Kind != SlotArea {
+			return invalidTemplate("section %s: slot %s must be of kind area", sec.ID, s.ID)
+		}
+	}
+	for _, w := range sec.Widgets {
+		if w.CapabilityID != "" || w.DeviceID != "" || w.AreaID != "" {
+			return fmt.Errorf("%w: widget %s", ErrRealID, w.ID)
+		}
+		if !knownWidget(w.Type) {
+			return invalidTemplate("widget %s: unknown type %q", w.ID, w.Type)
+		}
+		if w.Slot != "" {
+			if _, err := use(w.Slot, "widget "+w.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkTabs checks the tabs of the layout against the template's tab list.
+func (t MarketTemplate) checkTabs(l tmplLayout) error {
+	if len(l.Tabs) == 0 || len(l.Tabs) > MaxTabs {
+		return invalidTemplate("layout: %d tabs, 1 to %d", len(l.Tabs), MaxTabs)
+	}
+	seen := map[string]bool{}
+	for _, tab := range l.Tabs {
+		if !tabIDPattern.MatchString(tab.ID) || seen[tab.ID] {
+			return invalidTemplate("tab id %q invalid or twice", tab.ID)
+		}
+		seen[tab.ID] = true
+	}
+	if l.Version == templateLayoutV2 {
+		if len(t.Tabs) > 0 {
+			return invalidTemplate("tabs need a layout of version %d", LayoutVersion)
+		}
+		return nil
+	}
+	if len(t.Tabs) == 0 {
+		if len(l.Tabs) != 1 || l.Tabs[0].ID != MainTab {
+			return invalidTemplate("tabs missing: the layout has other tabs than %s", MainTab)
+		}
+		return nil
+	}
+	if len(t.Tabs) != len(l.Tabs) {
+		return invalidTemplate("tabs: %d titles for %d layout tabs", len(t.Tabs), len(l.Tabs))
+	}
+	for i, tt := range t.Tabs {
+		if tt.ID != l.Tabs[i].ID {
+			return invalidTemplate("tabs[%d]: id %q, the layout has %q", i, tt.ID, l.Tabs[i].ID)
+		}
+		for _, lang := range []string{"de", "en"} {
+			if n := len([]rune(strings.TrimSpace(tt.Title[lang]))); n == 0 || n > maxTabTitleLen {
+				return invalidTemplate("tab %s: title needs de and en (1 to %d characters)", tt.ID, maxTabTitleLen)
+			}
 		}
 	}
 	return nil
@@ -251,8 +347,22 @@ func (t MarketTemplate) layout() (tmplLayout, error) {
 	if err := json.Unmarshal(t.Layout, &l); err != nil {
 		return l, invalidTemplate("layout: %v", err)
 	}
-	if l.Version != LayoutVersion {
-		return l, invalidTemplate("layout version must be %d", LayoutVersion)
+	switch l.Version {
+	case templateLayoutV2:
+		if l.Tabs != nil {
+			return l, invalidTemplate("layout version %d has sections, not tabs", l.Version)
+		}
+		secs := l.Sections
+		if secs == nil {
+			secs = []tmplSection{}
+		}
+		l.Tabs, l.Sections = []tmplTab{{ID: MainTab, Sections: secs}}, nil
+	case LayoutVersion:
+		if l.Sections != nil {
+			return l, invalidTemplate("layout version %d has tabs, not sections", l.Version)
+		}
+	default:
+		return l, invalidTemplate("layout version must be %d or %d", templateLayoutV2, LayoutVersion)
 	}
 	return l, nil
 }
@@ -261,7 +371,8 @@ func (t MarketTemplate) layout() (tmplLayout, error) {
 // id → capability, device or area id) and returns the layout. A required
 // slot without an id is ErrSlotMissing, an assignment of an undeclared
 // slot ErrSlotUnknown. A widget whose optional slot stays empty is
-// dropped; a section keeps no area then. The caller validates the result
+// dropped, and so is a subheader widget; a section keeps no area then. A
+// version 2 layout is the one tab main. The caller validates the result
 // (Validate with the RefChecker).
 func Apply(t MarketTemplate, assign map[string]string) (LayoutV2, error) {
 	l, err := t.layout()
@@ -288,44 +399,65 @@ func Apply(t MarketTemplate, assign map[string]string) (LayoutV2, error) {
 		}
 	}
 	idOf := func(slot string) string { return strings.TrimSpace(assign[slot]) }
-	out := LayoutV2{Version: LayoutVersion, Fit: l.Fit, Sections: make([]SectionV2, 0, len(l.Sections))}
-	for _, sec := range l.Sections {
-		ns := SectionV2{ID: sec.ID, Title: sec.Title, Collapsible: sec.Collapsible, W: sec.W, Widgets: make([]WidgetV2, 0, len(sec.Widgets))}
-		if sec.Slot != "" {
-			ns.AreaID = idOf(sec.Slot)
+	// fill sets the reference of slot on w; false: optional and empty.
+	fill := func(slot string, capID, devID, areaID *string) bool {
+		if slot == "" {
+			return true
 		}
-		for _, tw := range sec.Widgets {
-			w := tw.WidgetV2
+		id := idOf(slot)
+		if id == "" {
+			return false
+		}
+		switch kinds[slot] {
+		case SlotCapability:
+			*capID = id
+		case SlotDevice:
+			*devID = id
+		case SlotArea:
+			*areaID = id
+		}
+		return true
+	}
+	out := LayoutV2{Version: LayoutVersion, Fit: l.Fit, Tabs: make([]TabV3, 0, len(l.Tabs))}
+	for _, tab := range l.Tabs {
+		nt := TabV3{ID: tab.ID, Subheader: make([]SubWidget, 0, len(tab.Subheader)), Sections: make([]SectionV2, 0, len(tab.Sections))}
+		for _, ts := range tab.Subheader {
+			w := ts.SubWidget
 			w.CapabilityID, w.DeviceID, w.AreaID, w.ReadOnly = "", "", "", false
-			if tw.Slot != "" {
-				id := idOf(tw.Slot)
-				if id == "" {
-					continue // optional and left empty
-				}
-				switch kinds[tw.Slot] {
-				case SlotCapability:
-					w.CapabilityID = id
-				case SlotDevice:
-					w.DeviceID = id
-				case SlotArea:
-					w.AreaID = id
+			if fill(ts.Slot, &w.CapabilityID, &w.DeviceID, &w.AreaID) {
+				nt.Subheader = append(nt.Subheader, w)
+			}
+		}
+		for _, sec := range tab.Sections {
+			ns := SectionV2{ID: sec.ID, Title: sec.Title, Collapsible: sec.Collapsible, W: sec.W, Widgets: make([]WidgetV2, 0, len(sec.Widgets))}
+			if sec.Slot != "" {
+				ns.AreaID = idOf(sec.Slot)
+			}
+			for _, tw := range sec.Widgets {
+				w := tw.WidgetV2
+				w.CapabilityID, w.DeviceID, w.AreaID, w.ReadOnly = "", "", "", false
+				if fill(tw.Slot, &w.CapabilityID, &w.DeviceID, &w.AreaID) {
+					ns.Widgets = append(ns.Widgets, w)
 				}
 			}
-			ns.Widgets = append(ns.Widgets, w)
+			nt.Sections = append(nt.Sections, ns)
 		}
-		out.Sections = append(out.Sections, ns)
+		out.Tabs = append(out.Tabs, nt)
 	}
 	return out, nil
 }
 
 // Export turns a layout into a template (Format, Slots and Layout; the
-// caller sets ID, Title and Icon). Every distinct reference becomes a
+// caller sets ID, Title and Icon). tabs gives the titles of the tabs of l
+// (by id); the template lists them unless l is the single implicit tab
+// main. Every distinct reference becomes a
 // required slot s1, s2, … in the order of first use (a section before its
 // widgets, top to bottom), labelled with names(kind, id) in de and en; a
 // capability slot gets capType(id). A reference names does not know (""),
 // or a capability without a type, is gone: its widget is dropped, a
-// section keeps no area. A widget with more than one reference is refused.
-func Export(l LayoutV2, names func(kind, id string) string, capType func(capID string) string) (MarketTemplate, error) {
+// section keeps no area; a subheader widget is dropped. A widget with more
+// than one reference is refused. The layout is written as version 3.
+func Export(l LayoutV2, tabs []Tab, names func(kind, id string) string, capType func(capID string) string) (MarketTemplate, error) {
 	type ref struct{ kind, id string }
 	slotOf := map[ref]string{}
 	var slots []Slot
@@ -348,34 +480,67 @@ func Export(l LayoutV2, names func(kind, id string) string, capType func(capID s
 		slotOf[k] = s.ID
 		return s.ID
 	}
-	out := tmplLayout{Version: LayoutVersion, Fit: l.Fit, Sections: make([]tmplSection, 0, len(l.Sections))}
-	for _, sec := range l.Sections {
-		ns := tmplSection{ID: sec.ID, Title: sec.Title, Collapsible: sec.Collapsible, W: sec.W, Widgets: make([]tmplWidget, 0, len(sec.Widgets))}
-		if sec.AreaID != "" {
-			ns.Slot = slot(SlotArea, sec.AreaID)
-		}
-		for _, w := range sec.Widgets {
-			var kind, id string
-			n := 0
-			for _, r := range []ref{{SlotCapability, w.CapabilityID}, {SlotDevice, w.DeviceID}, {SlotArea, w.AreaID}} {
-				if r.id != "" {
-					kind, id = r.kind, r.id
-					n++
-				}
+	// ref returns the single reference of a widget (n counts them).
+	refOf := func(capID, devID, areaID string) (kind, id string, n int) {
+		for _, r := range []ref{{SlotCapability, capID}, {SlotDevice, devID}, {SlotArea, areaID}} {
+			if r.id != "" {
+				kind, id = r.kind, r.id
+				n++
 			}
+		}
+		return
+	}
+	out := tmplLayout{Version: LayoutVersion, Fit: l.Fit, Tabs: make([]tmplTab, 0, len(l.Tabs))}
+	var tplTabs []TemplateTab
+	for _, tab := range l.Tabs {
+		nt := tmplTab{ID: tab.ID, Subheader: make([]tmplSub, 0, len(tab.Subheader)), Sections: make([]tmplSection, 0, len(tab.Sections))}
+		for _, w := range tab.Subheader {
+			kind, id, n := refOf(w.CapabilityID, w.DeviceID, w.AreaID)
 			if n > 1 {
 				return MarketTemplate{}, layoutErr(CodeInvalidConfig, "widget %s has more than one reference", w.ID)
 			}
-			tw := tmplWidget{WidgetV2: w}
-			tw.CapabilityID, tw.DeviceID, tw.AreaID, tw.ReadOnly = "", "", "", false
+			ts := tmplSub{SubWidget: w}
+			ts.CapabilityID, ts.DeviceID, ts.AreaID, ts.ReadOnly = "", "", "", false
 			if n == 1 {
-				if tw.Slot = slot(kind, id); tw.Slot == "" {
+				if ts.Slot = slot(kind, id); ts.Slot == "" {
 					continue // the referenced object is gone
 				}
 			}
-			ns.Widgets = append(ns.Widgets, tw)
+			nt.Subheader = append(nt.Subheader, ts)
 		}
-		out.Sections = append(out.Sections, ns)
+		for _, sec := range tab.Sections {
+			ns := tmplSection{ID: sec.ID, Title: sec.Title, Collapsible: sec.Collapsible, W: sec.W, Widgets: make([]tmplWidget, 0, len(sec.Widgets))}
+			if sec.AreaID != "" {
+				ns.Slot = slot(SlotArea, sec.AreaID)
+			}
+			for _, w := range sec.Widgets {
+				kind, id, n := refOf(w.CapabilityID, w.DeviceID, w.AreaID)
+				if n > 1 {
+					return MarketTemplate{}, layoutErr(CodeInvalidConfig, "widget %s has more than one reference", w.ID)
+				}
+				tw := tmplWidget{WidgetV2: w}
+				tw.CapabilityID, tw.DeviceID, tw.AreaID, tw.ReadOnly = "", "", "", false
+				if n == 1 {
+					if tw.Slot = slot(kind, id); tw.Slot == "" {
+						continue // the referenced object is gone
+					}
+				}
+				ns.Widgets = append(ns.Widgets, tw)
+			}
+			nt.Sections = append(nt.Sections, ns)
+		}
+		out.Tabs = append(out.Tabs, nt)
+		title := tab.ID
+		for _, t := range tabs {
+			if t.ID == tab.ID && strings.TrimSpace(t.Title) != "" {
+				title = t.Title
+			}
+		}
+		title = truncateRunes(strings.TrimSpace(title), maxTabTitleLen)
+		tplTabs = append(tplTabs, TemplateTab{ID: tab.ID, Title: map[string]string{"de": title, "en": title}})
+	}
+	if len(tplTabs) == 1 && tplTabs[0].ID == MainTab {
+		tplTabs = nil // the implicit tab needs no list
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {
@@ -384,7 +549,7 @@ func Export(l LayoutV2, names func(kind, id string) string, capType func(capID s
 	if slots == nil {
 		slots = []Slot{}
 	}
-	return MarketTemplate{Format: TemplateFormat, Slots: slots, Layout: raw}, nil
+	return MarketTemplate{Format: TemplateFormat, Slots: slots, Tabs: tplTabs, Layout: raw}, nil
 }
 
 func truncateRunes(s string, n int) string {

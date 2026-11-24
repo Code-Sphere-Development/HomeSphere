@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -17,7 +18,7 @@ import (
 func tile(id string, w, h int) WidgetV2 { return WidgetV2{ID: id, Type: "text", W: w, H: h} }
 
 func oneSection(ws ...WidgetV2) LayoutV2 {
-	return LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", Widgets: ws}}}
+	return singleTab(false, []SectionV2{{ID: "s1", Widgets: ws}})
 }
 
 func TestColumns(t *testing.T) {
@@ -26,14 +27,14 @@ func TestColumns(t *testing.T) {
 	}
 }
 
-func TestConvertV1(t *testing.T) {
+func TestConvertLayoutV1(t *testing.T) {
 	raw := `{"sections":[
 	  {"title":"Wohnzimmer","area_id":"a1","compact":true,"widgets":[
 	    {"kind":"capability","capability_id":"c1","read_only":true},
 	    {"kind":"group","capability_id":"c2","read_only":false}]},
 	  {"title":"","area_id":"","compact":false,"widgets":[
 	    {"kind":"health_summary","read_only":false},{"kind":"health_list","read_only":false},{"kind":"placeholder","read_only":true}]}]}`
-	l, err := ConvertV1(json.RawMessage(raw))
+	l, err := ConvertLayout([]byte(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestConvertV1(t *testing.T) {
 		Cap  string
 	}
 	var got [][]sw
-	for _, s := range l.Sections {
+	for _, s := range l.Tabs[0].Sections {
 		var row []sw
 		for _, w := range s.Widgets {
 			if w.X != nil || w.Y != nil || w.ID == "" {
@@ -54,21 +55,22 @@ func TestConvertV1(t *testing.T) {
 		got = append(got, row)
 	}
 	want := [][]sw{{{"tile", 2, 1, "c1"}, {"group", 2, 1, "c2"}}, {{"health_summary", 4, 1, ""}, {"health_list", 4, 3, ""}, {"text", 4, 1, ""}}}
-	if l.Version != 2 || !reflect.DeepEqual(got, want) || l.Sections[0].Title != "Wohnzimmer" || l.Sections[0].AreaID != "a1" {
+	if l.Version != 3 || len(l.Tabs) != 1 || l.Tabs[0].ID != MainTab || len(l.Tabs[0].Subheader) != 0 ||
+		!reflect.DeepEqual(got, want) || l.Tabs[0].Sections[0].Title != "Wohnzimmer" || l.Tabs[0].Sections[0].AreaID != "a1" {
 		t.Fatalf("%+v", l)
 	}
 	if err := Validate(Place(l, 12), 12, BuiltinCatalog(), noRefs{}); err != nil {
 		t.Fatalf("converted layout must validate: %v", err)
 	}
-	// v2 passes through, unknown versions are refused.
-	again, err := ConvertV1(mustJSON(t, l))
+	// v3 passes through, unknown versions are refused.
+	again, err := ConvertLayout(mustJSON(t, l))
 	if err != nil || !reflect.DeepEqual(again, l) {
-		t.Fatalf("v2 passthrough: %v", err)
+		t.Fatalf("v3 passthrough: %v", err)
 	}
-	if _, err := ConvertV1(json.RawMessage(`{"version":3,"sections":[]}`)); err == nil {
-		t.Fatal("version 3 accepted")
+	if _, err := ConvertLayout([]byte(`{"version":7,"sections":[]}`)); err == nil {
+		t.Fatal("version 7 accepted")
 	}
-	if _, err := ConvertV1(json.RawMessage(`{"sections": oops}`)); err == nil {
+	if _, err := ConvertLayout([]byte(`{"sections": oops}`)); err == nil {
 		t.Fatal("garbage accepted")
 	}
 }
@@ -87,11 +89,11 @@ func TestPlaceFillsGaps(t *testing.T) {
 		WidgetV2{ID: "fixed", Type: "text", W: 2, H: 1, X: ptrInt(0), Y: ptrInt(0)},
 		tile("a", 2, 1), tile("b", 2, 1), tile("c", 2, 1))
 	p := Place(l, 4)
-	pos := func(i int) [2]int { w := p.Sections[0].Widgets[i]; return [2]int{*w.X, *w.Y} }
+	pos := func(i int) [2]int { w := p.Tabs[0].Sections[0].Widgets[i]; return [2]int{*w.X, *w.Y} }
 	if pos(0) != [2]int{0, 0} || pos(1) != [2]int{2, 0} || pos(2) != [2]int{0, 1} || pos(3) != [2]int{2, 1} {
 		t.Fatalf("%v %v %v %v", pos(0), pos(1), pos(2), pos(3))
 	}
-	if l.Sections[0].Widgets[1].X != nil {
+	if l.Tabs[0].Sections[0].Widgets[1].X != nil {
 		t.Fatal("input changed")
 	}
 }
@@ -146,9 +148,9 @@ func wantCode(t *testing.T, err error, code string) {
 }
 
 func TestValidateOK(t *testing.T) {
-	l := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", AreaID: "a1", Widgets: []WidgetV2{
+	l := singleTab(false, []SectionV2{{ID: "s1", AreaID: "a1", Widgets: []WidgetV2{
 		{ID: "w1", Type: "tile", W: 2, H: 1, CapabilityID: "c1", Config: json.RawMessage(`{"x":1}`)},
-		{ID: "w2", Type: "text", W: 4, H: 1}}}}}
+		{ID: "w2", Type: "text", W: 4, H: 1}}}})
 	refs := setRefs{caps: map[string]bool{"c1": true}, areas: map[string]bool{"a1": true}}
 	if err := Validate(l, 4, BuiltinCatalog(), refs); err != nil {
 		t.Fatal(err)
@@ -219,7 +221,7 @@ func TestValidateUnknownRef(t *testing.T) {
 		"capability": oneSection(WidgetV2{ID: "a", Type: "tile", W: 2, H: 1, CapabilityID: "gone"}),
 		"device":     oneSection(WidgetV2{ID: "a", Type: "tile", W: 2, H: 1, CapabilityID: "c1", DeviceID: "merged"}),
 		"area":       oneSection(WidgetV2{ID: "a", Type: "area", W: 2, H: 2, AreaID: "gone"}),
-		"section":    {Version: 2, Sections: []SectionV2{{ID: "s", AreaID: "gone"}}},
+		"section":    singleTab(false, []SectionV2{{ID: "s", AreaID: "gone"}}),
 		"unbound":    oneSection(WidgetV2{ID: "a", Type: "tile", W: 2, H: 1}),
 		"group":      oneSection(WidgetV2{ID: "a", Type: "group", W: 2, H: 1}),
 	} {
@@ -276,15 +278,27 @@ func TestBuiltinSpecsMatchWebCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"tile", "light", "climate", "cover", "lock", "media", "value", "graph", "group", "area",
-		"health_summary", "health_list", "task_list", "chore_week", "camera", "clock", "text", "spacer"}
+		"health_summary", "health_list", "task_list", "chore_week", "camera", "clock", "text", "spacer",
+		"info_value", "info_count", "info_average", "info_tasks", "info_health"}
 	// Configs for types whose schema requires a field.
-	configs := map[string]json.RawMessage{"task_list": json.RawMessage(`{"list_id":"l1"}`)}
+	configs := map[string]json.RawMessage{"task_list": json.RawMessage(`{"list_id":"l1"}`),
+		"info_count": json.RawMessage(`{"display_type":"window"}`), "info_average": json.RawMessage(`{"display_type":"temperature"}`)}
 	var got []string
 	for _, b := range list {
 		got = append(got, b.Type)
 		s, ok := BuiltinCatalog().Lookup(b.Type)
 		if !ok || s.Binding == "" {
 			t.Errorf("%s not in catalog", b.Type)
+		}
+		if b.Zone == ZoneSubheader {
+			sw := SubWidget{ID: "a", Type: b.Type, CapabilityID: "c", Config: configs[b.Type]}
+			if s.Zone != ZoneSubheader || Validate(v3(TabV3{ID: MainTab, Subheader: []SubWidget{sw}}), 12, BuiltinCatalog(), noRefs{}) != nil {
+				t.Errorf("%s: invalid in a subheader", b.Type)
+			}
+			continue
+		}
+		if b.Zone != "" {
+			t.Errorf("%s: zone %q", b.Type, b.Zone)
 		}
 		for ff, cols := range map[string]int{"phone": 4, "tablet": 8, "desktop": 12} {
 			d, ok := b.Sizes.Default[ff]
@@ -344,8 +358,8 @@ func TestSetLayoutRevisions(t *testing.T) {
 	if _, err := f.db.Exec(`UPDATE dashboard_layouts SET layout_json='{"sections":[]}', revision=0 WHERE form_factor='desktop'`); err != nil {
 		t.Fatal(err)
 	}
-	if st, ok, err := f.svc.StoredLayout(ctx, d.ID, FFDesktop); err != nil || !ok || st.Layout.Version != 2 || st.Revision != 0 {
-		t.Fatalf("v1 read as v2: %+v %v %v", st, ok, err)
+	if st, ok, err := f.svc.StoredLayout(ctx, d.ID, FFDesktop); err != nil || !ok || st.Layout.Version != 3 || st.Revision != 0 {
+		t.Fatalf("v1 read as v3: %+v %v %v", st, ok, err)
 	}
 	if _, err := f.svc.SetLayout(ctx, d.ID, FFDesktop, 0, l, noRefs{}); err != nil {
 		t.Fatalf("replace legacy row: %v", err)
@@ -383,7 +397,7 @@ func TestDeleteLayoutInherits(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, err = f.svc.LayoutFor(ctx, d, nil, nil, FFTablet)
-	if err != nil || v.InheritedFrom != FFDesktop || v.Revision != 0 || v.Layout.Sections[0].Widgets[0].ID != "desktop" {
+	if err != nil || v.InheritedFrom != FFDesktop || v.Revision != 0 || v.Layout.Tabs[0].Sections[0].Widgets[0].ID != "desktop" {
 		t.Fatalf("inherits the desktop layout: %+v %v", v, err)
 	}
 	if err := f.svc.DeleteLayout(ctx, d.ID, FFTablet); err != nil {
@@ -408,8 +422,8 @@ func TestConvertTemplate(t *testing.T) {
 	}
 	for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
 		st, ok, err := f.svc.StoredLayout(ctx, d.ID, ff)
-		if err != nil || !ok || st.From != ff || st.Revision != 1 || len(st.Layout.Sections) != 1 ||
-			st.Layout.Sections[0].Widgets[0].CapabilityID != "c1" || st.Layout.Sections[0].Widgets[0].X == nil {
+		if err != nil || !ok || st.From != ff || st.Revision != 1 || len(st.Layout.Tabs[0].Sections) != 1 ||
+			st.Layout.Tabs[0].Sections[0].Widgets[0].CapabilityID != "c1" || st.Layout.Tabs[0].Sections[0].Widgets[0].X == nil {
 			t.Fatalf("%s: %+v %v %v", ff, st, ok, err)
 		}
 	}
@@ -538,7 +552,7 @@ func TestSetLayoutKeepsUnchangedUnknownForeignWidgets(t *testing.T) {
 func TestSectionWidth(t *testing.T) {
 	cat := BuiltinCatalog()
 	half := func(w int, ws ...WidgetV2) LayoutV2 {
-		return LayoutV2{Version: 2, Sections: []SectionV2{{ID: "a", W: w, Widgets: ws}, {ID: "b", W: w}, {ID: "c"}}}
+		return singleTab(false, []SectionV2{{ID: "a", W: w, Widgets: ws}, {ID: "b", W: w}, {ID: "c"}})
 	}
 	if err := Validate(half(6, tile("w1", 6, 1)), 12, cat, noRefs{}); err != nil {
 		t.Fatalf("two half sections: %v", err)
@@ -556,7 +570,7 @@ func TestSectionWidth(t *testing.T) {
 	// Auto-placement wraps at the section's width, not the dashboard's.
 	p := Place(half(4, tile("w1", 2, 1), tile("w2", 2, 1), tile("w3", 2, 1)), 12)
 	got := [][2]int{}
-	for _, w := range p.Sections[0].Widgets {
+	for _, w := range p.Tabs[0].Sections[0].Widgets {
 		got = append(got, [2]int{*w.X, *w.Y})
 	}
 	if !reflect.DeepEqual(got, [][2]int{{0, 0}, {2, 0}, {0, 1}}) {
@@ -567,13 +581,13 @@ func TestSectionWidth(t *testing.T) {
 		t.Fatalf("Cols(4) of a 6 wide section = %d", c)
 	}
 	p = Place(half(6, tile("w1", 2, 1), tile("w2", 2, 1), tile("w3", 2, 1)), 4)
-	if w := p.Sections[0].Widgets[2]; *w.X != 0 || *w.Y != 1 {
+	if w := p.Tabs[0].Sections[0].Widgets[2]; *w.X != 0 || *w.Y != 1 {
 		t.Fatalf("on 4 columns w3 at %d,%d", *w.X, *w.Y)
 	}
 }
 
 func TestSectionWidthJSON(t *testing.T) {
-	l := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "a", W: 6, Widgets: []WidgetV2{}}, {ID: "b", Widgets: []WidgetV2{}}}}
+	l := singleTab(false, []SectionV2{{ID: "a", W: 6, Widgets: []WidgetV2{}}, {ID: "b", Widgets: []WidgetV2{}}})
 	raw, err := json.Marshal(l)
 	if err != nil {
 		t.Fatal(err)
@@ -585,7 +599,133 @@ func TestSectionWidthJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back.Sections[0].W != 6 || back.Sections[1].W != 0 {
-		t.Fatalf("round trip: %+v", back.Sections)
+	if back.Tabs[0].Sections[0].W != 6 || back.Tabs[0].Sections[1].W != 0 {
+		t.Fatalf("round trip: %+v", back.Tabs[0].Sections)
+	}
+}
+
+func v3(tabs ...TabV3) LayoutV2 { return LayoutV2{Version: LayoutVersion, Tabs: tabs} }
+
+// TestConvertLayoutV2ToV3: a version 2 layout becomes one tab main with
+// the same sections and an empty subheader; version 3 passes through.
+func TestConvertLayoutV2ToV3(t *testing.T) {
+	raw := `{"version":2,"fit":true,"sections":[{"id":"s1","title":"A","area_id":"","collapsible":false,"w":6,"widgets":[{"id":"w1","type":"text","w":2,"h":1,"x":0,"y":0}]}]}`
+	l, err := ConvertLayout([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Version != 3 || !l.Fit || len(l.Tabs) != 1 || l.Tabs[0].ID != "main" || l.Tabs[0].Subheader == nil || len(l.Tabs[0].Subheader) != 0 {
+		t.Fatalf("%+v", l)
+	}
+	s := l.Tabs[0].Sections
+	if len(s) != 1 || s[0].ID != "s1" || s[0].Title != "A" || s[0].W != 6 || len(s[0].Widgets) != 1 || s[0].Widgets[0].ID != "w1" || *s[0].Widgets[0].X != 0 {
+		t.Fatalf("sections %+v", s)
+	}
+	again, err := ConvertLayout(mustJSON(t, l))
+	if err != nil || !reflect.DeepEqual(again, l) {
+		t.Fatalf("v3 passthrough: %v %+v", err, again)
+	}
+	// Missing lists read as empty ones.
+	empty, err := ConvertLayout([]byte(`{"version":3,"tabs":[{"id":"main"}]}`))
+	if err != nil || empty.Tabs[0].Subheader == nil || empty.Tabs[0].Sections == nil {
+		t.Fatalf("%+v %v", empty, err)
+	}
+	if _, err := ConvertLayout([]byte(`{"version":4,"tabs":[]}`)); err == nil {
+		t.Fatal("version 4 accepted")
+	}
+}
+
+func TestValidateZones(t *testing.T) {
+	cat := BuiltinCatalog()
+	inSection := v3(TabV3{ID: "main", Subheader: []SubWidget{}, Sections: []SectionV2{{ID: "s1", Widgets: []WidgetV2{
+		{ID: "w1", Type: "info_count", W: 1, H: 1, Config: json.RawMessage(`{"display_type":"window"}`)}}}}})
+	wantCode(t, Validate(inSection, 12, cat, noRefs{}), CodeZone)
+	inSub := v3(TabV3{ID: "main", Subheader: []SubWidget{{ID: "i1", Type: "tile", CapabilityID: "c1"}}})
+	wantCode(t, Validate(inSub, 12, cat, noRefs{}), CodeZone)
+	if CodeZone != "wrong_zone" {
+		t.Fatal(CodeZone)
+	}
+	ok := v3(TabV3{ID: "main", Subheader: []SubWidget{
+		{ID: "i1", Type: "info_value", CapabilityID: "c1"},
+		{ID: "i2", Type: "info_count", AreaID: "a1", Config: json.RawMessage(`{"display_type":"window"}`)},
+		{ID: "i3", Type: "info_average", Config: json.RawMessage(`{"display_type":"humidity"}`)},
+		{ID: "i4", Type: "info_tasks"}, {ID: "i5", Type: "info_health"}}})
+	if err := Validate(ok, 12, cat, noRefs{}); err != nil {
+		t.Fatal(err)
+	}
+	// Bindings, references and configs of sub widgets are checked.
+	unbound := v3(TabV3{ID: "main", Subheader: []SubWidget{{ID: "i1", Type: "info_value"}}})
+	wantCode(t, Validate(unbound, 12, cat, noRefs{}), CodeUnknownRef)
+	gone := v3(TabV3{ID: "main", Subheader: []SubWidget{{ID: "i1", Type: "info_value", CapabilityID: "gone"}}})
+	wantCode(t, Validate(gone, 12, cat, setRefs{}), CodeUnknownRef)
+	badCfg := v3(TabV3{ID: "main", Subheader: []SubWidget{{ID: "i1", Type: "info_average", Config: json.RawMessage(`{"display_type":"light"}`)}}})
+	wantCode(t, Validate(badCfg, 12, cat, noRefs{}), CodeInvalidConfig)
+	unknown := v3(TabV3{ID: "main", Subheader: []SubWidget{{ID: "i1", Type: "info_nope"}}})
+	wantCode(t, Validate(unknown, 12, cat, noRefs{}), CodeUnknownType)
+}
+
+func TestValidateSubheaderLimit(t *testing.T) {
+	subs := make([]SubWidget, MaxSubWidgets+1)
+	for i := range subs {
+		subs[i] = SubWidget{ID: "i" + strconv.Itoa(i), Type: "info_health"}
+	}
+	wantCode(t, Validate(v3(TabV3{ID: "main", Subheader: subs}), 12, BuiltinCatalog(), noRefs{}), CodeTooManyWidgets)
+	if err := Validate(v3(TabV3{ID: "main", Subheader: subs[:MaxSubWidgets]}), 12, BuiltinCatalog(), noRefs{}); err != nil {
+		t.Fatalf("exactly %d: %v", MaxSubWidgets, err)
+	}
+	if MaxSubWidgets != 12 {
+		t.Fatal(MaxSubWidgets)
+	}
+}
+
+func TestValidateIDsAcrossTabs(t *testing.T) {
+	cat := BuiltinCatalog()
+	a := TabV3{ID: "a", Sections: []SectionV2{{ID: "s1", Widgets: []WidgetV2{tile("w1", 1, 1)}}}}
+	for name, b := range map[string]TabV3{
+		"widget":         {ID: "b", Sections: []SectionV2{{ID: "s2", Widgets: []WidgetV2{tile("w1", 1, 1)}}}},
+		"section":        {ID: "b", Sections: []SectionV2{{ID: "s1"}}},
+		"sub widget":     {ID: "b", Subheader: []SubWidget{{ID: "w1", Type: "info_health"}}},
+		"tab":            {ID: "a"},
+		"tab id invalid": {ID: "Not ok"},
+	} {
+		t.Run(name, func(t *testing.T) { wantCode(t, Validate(v3(a, b), 12, cat, noRefs{}), CodeInvalidConfig) })
+	}
+	if err := Validate(v3(a, TabV3{ID: "b", Sections: []SectionV2{{ID: "s2", Widgets: []WidgetV2{tile("w2", 1, 1)}}}}), 12, cat, noRefs{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPlacePerTab: every tab's sections are placed on their own; the
+// subheader is left as it is.
+func TestPlacePerTab(t *testing.T) {
+	sub := []SubWidget{{ID: "i1", Type: "info_health"}}
+	l := v3(TabV3{ID: "a", Subheader: sub, Sections: []SectionV2{{ID: "s1", Widgets: []WidgetV2{tile("x", 2, 1), tile("y", 2, 1)}}}},
+		TabV3{ID: "b", Sections: []SectionV2{{ID: "s2", Widgets: []WidgetV2{tile("z", 2, 1)}}}})
+	p := Place(l, 2)
+	pos := func(w WidgetV2) [2]int { return [2]int{*w.X, *w.Y} }
+	if pos(p.Tabs[0].Sections[0].Widgets[1]) != [2]int{0, 1} || pos(p.Tabs[1].Sections[0].Widgets[0]) != [2]int{0, 0} ||
+		!reflect.DeepEqual(p.Tabs[0].Subheader, sub) {
+		t.Fatalf("%s", mustJSON(t, p))
+	}
+	if l.Tabs[0].Sections[0].Widgets[0].X != nil {
+		t.Fatal("input changed")
+	}
+}
+
+// TestDecodeLayout: a client sends version 3 or (older clients) version
+// 2; everything else is refused like an invalid layout.
+func TestDecodeLayout(t *testing.T) {
+	l, err := DecodeLayout([]byte(`{"version":2,"fit":true,"sections":[{"id":"s1","title":"","area_id":"","collapsible":false,"widgets":[]}]}`))
+	if err != nil || l.Version != 3 || !l.Fit || len(l.Tabs) != 1 || l.Tabs[0].ID != MainTab || l.Tabs[0].Sections[0].ID != "s1" {
+		t.Fatalf("v2: %+v %v", l, err)
+	}
+	l, err = DecodeLayout([]byte(`{"version":3,"fit":false,"tabs":[{"id":"a","subheader":[{"id":"i1","type":"info_health"}],"sections":[]}]}`))
+	if err != nil || l.Tabs[0].ID != "a" || l.Tabs[0].Subheader[0].Type != "info_health" {
+		t.Fatalf("v3: %+v %v", l, err)
+	}
+	for _, bad := range []string{`{}`, `{"version":1,"sections":[]}`, `{"version":3,"tabs":[],"extra":1}`,
+		`{"version":2,"sections":[{"id":"s","widgets":[{"id":"w","oops":1}]}]}`, `[1]`, ``} {
+		_, err := DecodeLayout([]byte(bad))
+		wantCode(t, err, CodeInvalidConfig)
 	}
 }

@@ -14,7 +14,7 @@ export interface Dashboard {
   created_at: string;
 }
 
-/** internal/dashboards WidgetV2 (layout version 2; types: tile, group, health_summary, health_list, text, ...). */
+/** internal/dashboards WidgetV2 (a grid widget of a section; types: tile, group, health_summary, health_list, text, ...). */
 export interface Widget {
   id: string;
   type: string;
@@ -39,17 +39,43 @@ export interface Section {
   widgets: Widget[];
 }
 
-export interface Layout {
-  version: 2;
-  fit: boolean;
+/** internal/dashboards SubWidget: an info chip of a tab's subheader (no position or size; the order is the position). */
+export interface SubWidget {
+  id: string;
+  type: string;
+  capability_id?: string;
+  device_id?: string;
+  area_id?: string;
+  config?: Record<string, unknown>;
+  read_only?: boolean; // only set for the viewer's level when reading
+}
+
+/** One tab of a layout: its subheader and its sections. */
+export interface LayoutTab {
+  id: string;
+  subheader: SubWidget[];
   sections: Section[];
 }
 
-/** GET /dashboards/{slug}?form_factor= (404 if the user may not open it). `revision` is the one of the own layout for this form factor (0: none), `inherited_from` the form factor an inherited layout comes from. */
+/** Layout version 3: the content of every tab of the dashboard, in the dashboard's tab order. */
+export interface Layout {
+  version: 3;
+  fit: boolean;
+  tabs: LayoutTab[];
+}
+
+/** internal/dashboards Tab: id, title and icon of a tab (the implicit tab "main" has no title). */
+export interface Tab {
+  id: string;
+  title: string;
+  icon: string;
+}
+
+/** GET /dashboards/{slug}?form_factor= (404 if the user may not open it). `tabs` in their order (at least one), `revision` is the one of the own layout for this form factor (0: none), `inherited_from` the form factor an inherited layout comes from. */
 export async function loadDashboard(
   slug: string,
   ff: FormFactor
-): Promise<{ dashboard: Dashboard; layout: Layout; revision: number; inherited_from: FormFactor | null }> {
+): Promise<{ dashboard: Dashboard; tabs: Tab[]; layout: Layout; revision: number; inherited_from: FormFactor | null }> {
   return request('GET', `/dashboards/${encodeURIComponent(slug)}?form_factor=${ff}`);
 }
 
@@ -65,6 +91,16 @@ export async function putLayout(id: string, ff: FormFactor, revision: number, la
     { revision, layout }
   );
   return res.revision;
+}
+
+/**
+ * PUT /admin/dashboards/{id}/tabs: replaces the tabs (the order is the
+ * position; empty: the single implicit tab "main"). The content of a removed
+ * tab is pruned from every stored layout. Returns the tabs as stored.
+ */
+export async function putTabs(id: string, tabs: Tab[]): Promise<Tab[]> {
+  const res = await request<{ tabs: Tab[] }>('PUT', `/admin/dashboards/${encodeURIComponent(id)}/tabs`, { tabs });
+  return res.tabs;
 }
 
 /** DELETE /admin/dashboards/{id}/layouts/{ff}: the form factor inherits again. */

@@ -30,6 +30,8 @@ export interface WidgetSpec {
   displayTypes?: string[];
   /** JSON Schema subset of the config (absent or {}: any object). */
   configSchema?: object;
+  /** "subheader": an info chip, only allowed in a tab's subheader (absent: a grid widget). */
+  zone?: 'subheader';
 }
 
 /** A capability bound to a widget instance, with its device (both as the viewer may see them). */

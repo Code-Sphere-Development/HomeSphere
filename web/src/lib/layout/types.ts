@@ -36,13 +36,43 @@ export interface LayoutV2 {
   sections: SectionV2[];
 }
 
+/** An info chip of a tab's subheader (internal/dashboards SubWidget): no position, no size. */
+export interface SubWidgetV3 {
+  id: string;
+  type: string;
+  capability_id?: string;
+  device_id?: string;
+  area_id?: string;
+  config?: unknown;
+  read_only?: boolean;
+}
+
+/** One tab of a version 3 layout: its subheader and its sections. */
+export interface TabV3 {
+  id: string;
+  subheader: SubWidgetV3[];
+  sections: SectionV2[];
+}
+
+/** Layout version 3 (internal/dashboards Layout): the content of every tab. */
+export interface LayoutV3 {
+  version: number;
+  fit: boolean;
+  tabs: TabV3[];
+}
+
+/** The sections of one tab as a v2 layout: what the grid engine (place, reflow, compact) works on. */
+export function tabLayout(fit: boolean, sections: SectionV2[]): LayoutV2 {
+  return { version: 2, fit, sections };
+}
+
 /** Size limits of a widget type (shape of `sizes` in builtin-specs.json). `max` may be absent: unbounded. */
 export interface SizeLimits {
   min: { w: number; h: number };
   max?: { w: number; h: number };
 }
 
-/** Limits shared with the Go side (internal/dashboards/layoutv2.go). */
+/** Limits shared with the Go side (internal/dashboards/layout.go). */
 export const MAX_WIDGETS = 500;
 export const MAX_WIDGET_H = 64;
 export const MAX_Y = MAX_WIDGETS * MAX_WIDGET_H;

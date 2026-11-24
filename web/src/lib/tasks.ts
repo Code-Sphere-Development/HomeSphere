@@ -327,6 +327,36 @@ export function createFeed<T>(load: () => Promise<T>, concerns: (listIds: string
 /** The lists the viewer may see (with level and counts), reloaded on every change of any list. */
 export const taskLists = createFeed(loadTaskLists, () => true);
 
+/** What the info chip `info_tasks` shows: open tasks due today and overdue over the visible lists. */
+export interface DueCounts extends PlatformDay {
+  /** The number of lists the viewer may see. */
+  lists: number;
+  due_today: number;
+  overdue: number;
+}
+
+/**
+ * The due counts over every list the viewer may see: overdue from the list
+ * counts of the core, due today from the open tasks of each list (whose
+ * answers also carry the platform's date).
+ */
+export async function loadDueCounts(): Promise<DueCounts> {
+  const lists = await loadTaskLists();
+  const details = await Promise.all(lists.map((l) => loadTaskList(l.id)));
+  const day: PlatformDay = details[0] ?? { today: '', next_day_at: '' };
+  return {
+    today: day.today,
+    next_day_at: day.next_day_at,
+    ...(day.next_day_in_ms !== undefined ? { next_day_in_ms: day.next_day_in_ms } : {}),
+    lists: lists.length,
+    due_today: details.reduce((n, d) => n + d.tasks.filter((x) => !x.done_at && x.due_date === d.today).length, 0),
+    overdue: lists.reduce((n, l) => n + l.overdue_count, 0)
+  };
+}
+
+/** The due counts of info_tasks, reloaded on every change of any list and at the platform's day change. */
+export const taskDue = createFeed(loadDueCounts, () => true);
+
 /** The helper persons (names of assignees and rotations). */
 export const taskPersons = createFeed(loadTaskPersons, () => false);
 

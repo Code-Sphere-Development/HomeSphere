@@ -10,7 +10,11 @@
   import type { Floor } from '$lib/floors';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
-  import CapabilityEditor from '$lib/components/admin/CapabilityEditor.svelte';
+  import CapabilityCard from '$lib/components/admin/CapabilityCard.svelte';
+  import CapabilityDialog from '$lib/components/admin/CapabilityDialog.svelte';
+  import { loadDevice, type Device } from '$lib/devices';
+  import { createCapabilityWatcher } from '$lib/live';
+  import { onAccessChanged, onDeviceChanged, onReconnected } from '$lib/ws';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import ReducedAccessView from '$lib/components/admin/ReducedAccess.svelte';
 
@@ -26,6 +30,11 @@
   let mergeFrom = $state('');
   let before = $state<AdminDevice[]>([]);
   let reduced = $state<ReducedAccess[] | null>(null);
+  // The viewer's form of the device: live states and the commands it offers.
+  let view = $state<Device | null>(null);
+  let viewError = $state('');
+  // The capability whose „Einstellungen“ dialog is open.
+  let settingsId = $state<string | null>(null);
   const act = new Act();
   const confirm = new Confirmer();
 
@@ -36,6 +45,8 @@
   );
   const others = $derived(devices.filter((d) => d.id !== id && !d.is_group));
   const areaName = $derived(areas.find((a) => a.id === device?.area_id)?.name ?? t('devices.no_area'));
+  const viewCaps = $derived(new Map((view?.capabilities ?? []).map((c) => [c.id, c])));
+  const settingsCap = $derived(device?.capabilities.find((c) => c.id === settingsId));
 
   async function load() {
     try {
@@ -48,7 +59,30 @@
     }
     loaded = true;
   }
-  onMount(() => load());
+  async function loadView() {
+    try {
+      view = await loadDevice(id);
+      viewError = '';
+    } catch (e) {
+      view = null;
+      viewError = errorMessage(e);
+    }
+  }
+  async function reload() {
+    await Promise.all([load(), loadView()]);
+  }
+  onMount(() => {
+    void reload();
+    const offs = [onAccessChanged(loadView), onReconnected(loadView), onDeviceChanged((d) => {
+        if (d === id) void reload();
+      })];
+    return () => offs.forEach((off) => off());
+  });
+
+  // Live states for exactly this device's capabilities.
+  const watcher = createCapabilityWatcher();
+  $effect(() => watcher.set((view?.capabilities ?? []).map((c) => c.id)));
+  $effect(() => () => watcher.stop());
 
   function edit() {
     if (!device) return;
@@ -62,7 +96,7 @@
     const f = form;
     if (await act.run(() => request('PATCH', `/admin/devices/${encodeURIComponent(id)}`, { name: f.name, area_id: f.area_id || null, category: f.category }))) {
       form = null;
-      await load();
+      await reload();
     }
   }
 
@@ -76,7 +110,7 @@
       before = snapshot;
       reduced = res?.reduced_access ?? [];
       mergeFrom = '';
-      await load();
+      await reload();
     }
   }
 </script>
@@ -89,11 +123,24 @@
 {:else if !device}
   <p class="meta">{t('common.not_found')}</p>
 {:else}
-  <h1 class="page-title">{device.name}</h1>
-  <p class="meta">{[device.manufacturer, device.model].filter(Boolean).join(' · ')}</p>
-  {#if zigbeeIeee}
-    <p><a href={`/p/zigbee/device?ieee=${encodeURIComponent(zigbeeIeee)}`}>{t('admin.devices.manage_in_zigbee')}</a></p>
-  {/if}
+  <div class="page-head">
+    <h1 class="page-title">{device.name}</h1>
+    <div class="actions">
+      {#if zigbeeIeee}
+        <a href={`/p/zigbee/device?ieee=${encodeURIComponent(zigbeeIeee)}`}>{t('admin.devices.manage_in_zigbee')}</a>
+      {/if}
+      <button type="button" class="secondary" onclick={edit}>{t('admin.edit')}</button>
+    </div>
+  </div>
+  <div class="about">
+    {#if device.manufacturer || device.model}
+      <p class="meta">{[device.manufacturer, device.model].filter(Boolean).join(' · ')}</p>
+    {/if}
+    <dl class="facts">
+      <div><dt>{t('admin.devices.area')}</dt><dd>{areaName}</dd></div>
+      <div><dt>{t('admin.devices.category')}</dt><dd>{device.category || '–'}</dd></div>
+    </dl>
+  </div>
 
   {#if reduced}
     {#if reduced.length === 0}
@@ -103,25 +150,11 @@
     {/if}
   {/if}
 
-  <section class="card block" aria-labelledby="dev-h">
-    <div class="head">
-      <h2 id="dev-h">{t('admin.devices.device')}</h2>
-      <button type="button" class="secondary" onclick={edit}>{t('admin.edit')}</button>
-    </div>
-    <dl class="facts">
-      <dt>{t('common.display_name')}</dt>
-      <dd>{device.name}</dd>
-      <dt>{t('admin.devices.area')}</dt>
-      <dd>{areaName}</dd>
-      <dt>{t('admin.devices.category')}</dt>
-      <dd>{device.category || '–'}</dd>
-    </dl>
-  </section>
-
-  <h2>{t('admin.devices.capabilities')}</h2>
+  <h2 class="caps-h">{t('admin.devices.capabilities')}</h2>
+  {#if viewError}<p class="error" role="alert">{viewError}</p>{/if}
   <div class="caps">
     {#each device.capabilities as cap (cap.id)}
-      <CapabilityEditor {cap} {device} {devices} {confirm} onchanged={() => load()} />
+      <CapabilityCard {cap} view={viewCaps.get(cap.id)} isGroup={device.is_group} onsettings={() => (settingsId = cap.id)} />
     {/each}
   </div>
 
@@ -149,6 +182,12 @@
   </section>
 {/if}
 
+{#if device && settingsCap}
+  {#key settingsCap.id}
+    <CapabilityDialog cap={settingsCap} {device} {devices} {confirm} onchanged={reload} onclose={() => (settingsId = null)} />
+  {/key}
+{/if}
+
 {#if form}
   <Dialog title={t('admin.devices.edit')} oncancel={() => (form = null)}>
     <form onsubmit={save}>
@@ -173,25 +212,29 @@
 <ConfirmHost c={confirm} />
 
 <style>
+  /* Below the page head: manufacturer/model, room and category. */
+  .about {
+    margin-top: calc(-1 * var(--space-2));
+  }
+  .about .meta {
+    margin: 0;
+  }
   .block {
     margin: 1rem 0;
-    max-width: 36rem;
   }
   h2 {
     font-size: 1.1rem;
     margin: 0 0 0.6rem;
   }
-  .head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--space-3);
-  }
   .facts {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 0.2rem 1rem;
-    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 1.5rem;
+    margin: 0.4rem 0 0;
+  }
+  .facts div {
+    display: flex;
+    gap: 0.4rem;
   }
   dt {
     color: var(--color-text-muted);
@@ -199,9 +242,13 @@
   dd {
     margin: 0;
   }
+  .caps-h {
+    margin-top: 1.5rem;
+  }
   .caps {
     display: grid;
-    gap: 0.8rem;
-    max-width: 36rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+    gap: var(--space-3);
+    margin-bottom: 1rem;
   }
 </style>

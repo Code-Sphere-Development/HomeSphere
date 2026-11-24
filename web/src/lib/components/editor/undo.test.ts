@@ -70,3 +70,15 @@ test('the editor default keeps 100 steps to undo', () => {
   }
   expect(steps).toBe(100);
 });
+
+test('map changes every state alike and keeps the steps', () => {
+  const h = createHistory(1);
+  h.push(2);
+  h.push(3);
+  h.undo();
+  h.map((v) => v * 10);
+  expect(h.current).toBe(20);
+  expect(h.undo()).toBe(10);
+  expect(h.redo()).toBe(20);
+  expect(h.redo()).toBe(30);
+});

@@ -520,19 +520,24 @@ func TestTodoDashboardShowsOnlyOwnLists(t *testing.T) {
 	}
 	var out struct {
 		Layout struct {
-			Sections []struct {
-				Title   string `json:"title"`
-				Widgets []struct {
-					Type   string         `json:"type"`
-					Config map[string]any `json:"config"`
-				} `json:"widgets"`
-			} `json:"sections"`
+			Tabs []struct {
+				Sections []struct {
+					Title   string `json:"title"`
+					Widgets []struct {
+						Type   string         `json:"type"`
+						Config map[string]any `json:"config"`
+					} `json:"widgets"`
+				} `json:"sections"`
+			} `json:"tabs"`
 		} `json:"layout"`
 	}
 	if err := json.Unmarshal(r.raw, &out); err != nil {
 		t.Fatal(err)
 	}
-	s := out.Layout.Sections
+	if len(out.Layout.Tabs) != 1 {
+		t.Fatalf("layout %s", r.raw)
+	}
+	s := out.Layout.Tabs[0].Sections
 	if len(s) != 2 || s[0].Widgets[0].Type != "chore_week" || s[1].Title != "" || s[1].Widgets[0].Config["list_id"] != mine {
 		t.Fatalf("layout %s", r.raw)
 	}

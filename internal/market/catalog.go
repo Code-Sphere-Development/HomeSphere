@@ -110,6 +110,9 @@ func (s *Sources) Catalog(ctx context.Context, filter Filter, lang string) ([]Pa
 			return nil, err
 		}
 		for _, p := range idx.Packages {
+			if p.Type == TypeTemplate { // dashboards never come from outside
+				continue
+			}
 			if filter.Type != "" && p.Type != filter.Type {
 				continue
 			}

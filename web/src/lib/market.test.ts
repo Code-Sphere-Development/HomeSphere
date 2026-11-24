@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ApiError } from './api';
 import { locale } from './i18n';
-import type { Device } from './devices';
 import {
   canRollback,
   compareSemver,
@@ -10,20 +9,16 @@ import {
   insecureURL,
   listPackages,
   marketError,
-  missingSlots,
   originLabel,
+  PACKAGE_TYPES,
   safeHttpUrl,
   safeMediaUrl,
   packageStatus,
   rollbackLabel,
-  slotAssignment,
-  slotOptions,
   sortInstalled,
   sortPackages,
-  templateExportHref,
   type InstalledPackage,
-  type MarketPackage,
-  type TemplateSlot
+  type MarketPackage
 } from './market';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -113,10 +108,6 @@ test('SemVer order and the rollback label after a rollback (versions swapped)', 
   expect(rollbackLabel({ version: '1.1.0', previous_version: '1.2.0' })).toBe('Wieder auf 1.2.0');
 });
 
-test('the template export link uses the API base', () => {
-  expect(templateExportHref('d 1')).toBe('/api/v1/dashboards/d%201/template');
-});
-
 test('confirmation lists actions with levels (missing level: admin), pages and widgets by title', () => {
   const c = confirmationItems(
     {
@@ -164,50 +155,6 @@ test('rollback: never for templates, only with a previous version', () => {
   expect(canRollback({ type: 'plugin', previous_version: '1.0.0' })).toBe(true);
   expect(canRollback({ type: 'plugin', previous_version: '' })).toBe(false);
   expect(canRollback({ type: 'template', previous_version: '1.0.0' })).toBe(false);
-});
-
-const dev = (id: string, name: string, area: string | null, caps: { id: string; name: string; type: string }[]): Device =>
-  ({
-    id,
-    name,
-    area: area ? { id: `a-${area}`, name: area, position: 0 } : null,
-    manufacturer: '',
-    model: '',
-    category: '',
-    is_group: false,
-    capabilities: caps.map((c) => ({ ...c, key: c.id, device_id: id }))
-  }) as unknown as Device;
-
-const slots: TemplateSlot[] = [
-  { id: 'light', kind: 'capability', capability_type: 'switch', label: { de: 'Licht' }, optional: false },
-  { id: 'room', kind: 'area', label: { de: 'Raum' }, optional: false },
-  { id: 'extra', kind: 'device', label: { de: 'Extra' }, optional: true }
-];
-
-test('template slot step requires required slots; optional ones may stay empty and are not sent', () => {
-  expect(missingSlots(slots, {}).map((s) => s.id)).toEqual(['light', 'room']);
-  expect(missingSlots(slots, { light: 'c1' }).map((s) => s.id)).toEqual(['room']);
-  expect(missingSlots(slots, { light: 'c1', room: 'a1', extra: '' })).toEqual([]);
-  expect(slotAssignment(slots, { light: 'c1', room: 'a1', extra: '' })).toEqual({ light: 'c1', room: 'a1' });
-});
-
-test('slot options: by area name, then device and capability name; capability type filtered', () => {
-  const devices = [
-    dev('d1', 'Stehlampe', 'Wohnzimmer', [{ id: 'c1', name: 'Schalter', type: 'switch' }, { id: 'c2', name: 'Helligkeit', type: 'brightness' }]),
-    dev('d2', 'Deckenlampe', 'Bad', [{ id: 'c3', name: 'Schalter', type: 'switch' }]),
-    dev('d3', 'Ampel', 'Wohnzimmer', [{ id: 'c4', name: 'An', type: 'switch' }])
-  ];
-  const areas = [
-    { id: 'w', name: 'Wohnzimmer', position: 0 },
-    { id: 'b', name: 'Bad', position: 1 }
-  ];
-  expect(slotOptions(slots[0], devices, areas, 'de').map((o) => [o.id, o.label])).toEqual([
-    ['c3', 'Bad · Deckenlampe · Schalter'],
-    ['c4', 'Wohnzimmer · Ampel · An'],
-    ['c1', 'Wohnzimmer · Stehlampe · Schalter']
-  ]);
-  expect(slotOptions(slots[1], devices, areas, 'de').map((o) => o.id)).toEqual(['b', 'w']);
-  expect(slotOptions(slots[2], devices, areas, 'de').map((o) => o.id)).toEqual(['d2', 'd3', 'd1']);
 });
 
 test('listPackages sends type and search, leaves the default sort out', async () => {
@@ -284,4 +231,8 @@ test('safeMediaUrl: only the core media route of the same origin', () => {
   expect(safeMediaUrl('/api/v1/admin/market/media/../../me')).toBeUndefined();
   expect(safeMediaUrl('/api/v1/admin/users')).toBeUndefined();
   expect(safeMediaUrl('')).toBeUndefined();
+});
+
+test('the marketplace lists no templates: dashboards never come from outside', () => {
+  expect(PACKAGE_TYPES).not.toContain('template');
 });
