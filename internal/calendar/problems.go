@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"smarthome/internal/health"
@@ -21,6 +22,7 @@ const SyncFailedIntervals = 3
 func (s *Service) Problems(ctx context.Context) []health.Problem {
 	srcs, err := s.st.ListSources(ctx)
 	if err != nil {
+		slog.Error("calendar: health problems: list sources", "err", err)
 		return nil
 	}
 	now := s.clock.Now()

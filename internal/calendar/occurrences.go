@@ -40,8 +40,9 @@ func worse(a, b string) string {
 // ReplaceObjects replaces the raw copy of a calendar with objs and stores
 // the calendar's change tag in one transaction. At most MaxObjects (5000)
 // objects are kept, the first ones by href; when objects were cut, the last
-// kept one gets problem "truncated" (Materialize keeps it). All other
-// problems are reset; an object larger than MaxObjectBytes is stored with
+// kept one gets problem "truncated" (Materialize keeps it); an object
+// handed in with problem "truncated" (the caller cut its input) keeps it.
+// All other problems are reset; an object larger than MaxObjectBytes is stored with
 // empty data and problem "truncated"; Materialize computes them. Occurrences stay until the
 // next Materialize.
 func (s *Store) ReplaceObjects(ctx context.Context, calID string, objs []Object, ctag string) error {
@@ -63,7 +64,7 @@ func (s *Store) ReplaceObjects(ctx context.Context, calID string, objs []Object,
 		}
 		for i, o := range sorted {
 			problem := ""
-			if cut && i == len(sorted)-1 {
+			if o.Problem == ProblemTruncated || (cut && i == len(sorted)-1) {
 				problem = ProblemTruncated
 			}
 			if len(o.ICS) > MaxObjectBytes {
