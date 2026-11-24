@@ -2686,6 +2686,8 @@
       "conflict_gone": "Die Aufgabe wurde inzwischen geändert oder gelöscht und konnte nicht neu geladen werden.",
       "delete_failed": "Die Aufgabe konnte nicht gelöscht werden.",
       "removed_person": "(entfernt)"
-    }
+    },
+    "empty_admin": "Es gibt noch keine Aufgabenlisten.",
+    "empty": "Es gibt noch keine Aufgaben für dich."
   }
 }

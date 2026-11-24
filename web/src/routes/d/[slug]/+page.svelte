@@ -10,6 +10,7 @@
   import { onAccessChanged, onDeviceChanged, onReconnected, onTasksChanged } from '$lib/ws';
   import Grid from '$lib/components/dashboard/Grid.svelte';
   import EditMode from '$lib/components/editor/EditMode.svelte';
+  import LinkButton from '$lib/components/LinkButton.svelte';
 
   let dashboard = $state<Dashboard | null>(null);
   let layout = $state<Layout | null>(null);
@@ -115,6 +116,7 @@
       {devices}
       dashboardId={dashboard.id}
       labelNoArea={dashboard.template !== 'todo'}
+      empty={dashboard.template === 'todo' ? todoEmpty : undefined}
     />
   {/if}
 {:else if error}
@@ -123,3 +125,13 @@
 {:else}
   <p class="meta">{t('common.loading')}</p>
 {/if}
+
+<!-- The Aufgaben dashboard without lists: nothing exists yet (an administrator sees every list). -->
+{#snippet todoEmpty()}
+  {#if $app.me?.is_admin}
+    <p class="meta">{t('tasks.empty_admin')}</p>
+    {#if !kiosk}<LinkButton href="/admin/tasks">{t('admin.tasks.create')}</LinkButton>{/if}
+  {:else}
+    <p class="meta">{t('tasks.empty')}</p>
+  {/if}
+{/snippet}

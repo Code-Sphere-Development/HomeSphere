@@ -65,7 +65,7 @@ test('the list shows the floor read-only; it is chosen in the edit dialog', asyn
   expect(within(screen.getByRole('table', { name: 'Erdgeschoss' })).getByText('Erdgeschoss')).toBeTruthy();
 
   // Rows in floor order: Küche (EG), Bad (OG), Garten (without floor).
-  await fireEvent.click(screen.getAllByRole('button', { name: 'Bearbeiten' })[2]);
+  await fireEvent.click(screen.getAllByRole('button', { name: /^Bearbeiten: / })[2]);
   await choose(screen.getByLabelText('Etage') as HTMLSelectElement, 'og');
   await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(patches().at(-1)).toMatchObject({ url: '/api/v1/admin/areas/g', body: { name: 'Garten', floor_id: 'og' } }));
@@ -78,7 +78,7 @@ test('renaming a room sends its floor only when it changed (sending it fixes the
     [0, 'k', 'Wohnküche'],
     [2, 'g', 'Garten hinten']
   ] as const) {
-    await fireEvent.click(screen.getAllByRole('button', { name: 'Bearbeiten' })[row]);
+    await fireEvent.click(screen.getAllByRole('button', { name: /^Bearbeiten: / })[row]);
     await fireEvent.input(screen.getByLabelText('Name'), { target: { value: name } });
     await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
     await waitFor(() => expect(patches().at(-1)).toMatchObject({ url: `/api/v1/admin/areas/${id}`, body: { name } }));

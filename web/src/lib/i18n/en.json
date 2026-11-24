@@ -2686,6 +2686,8 @@
       "conflict_gone": "The task was changed or deleted meanwhile and could not be reloaded.",
       "delete_failed": "The task could not be deleted.",
       "removed_person": "(removed)"
-    }
+    },
+    "empty_admin": "There are no task lists yet.",
+    "empty": "There are no tasks for you yet."
   }
 }

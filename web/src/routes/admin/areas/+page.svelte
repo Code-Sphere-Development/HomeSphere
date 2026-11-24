@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mdiDelete, mdiPencil } from '@mdi/js';
   import { onMount } from 'svelte';
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
@@ -10,6 +11,7 @@
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import Icon from '$lib/components/Icon.svelte';
   import LinkButton from '$lib/components/LinkButton.svelte';
 
   // Rooms are not ordered by hand: by floor (level, name), then name.
@@ -83,8 +85,8 @@
       <h2 class="floor-title" id={`floor-${g.floor?.id ?? 'none'}`}>{floorLabel(g.floor)}</h2>
       <DataTable {columns} rows={g.areas} rowKey={(a) => a.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={floorLabel(g.floor)}>
         {#snippet actions(a)}
-          <button type="button" class="secondary" onclick={() => ((act.error = ''), (form = { id: a.id, name: a.name, floor_id: a.floor_id ?? '' }))}>{t('admin.edit')}</button>
-          <button type="button" class="danger" onclick={() => confirm.ask(t('admin.areas.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete'))}>{t('admin.delete')}</button>
+          <button type="button" class="icon" aria-label={`${t('admin.edit')}: ${a.name}`} title={t('admin.edit')} onclick={() => ((act.error = ''), (form = { id: a.id, name: a.name, floor_id: a.floor_id ?? '' }))}><Icon path={mdiPencil} size="1.1em" /></button>
+          <button type="button" class="danger icon" aria-label={`${t('admin.delete')}: ${a.name}`} title={t('admin.delete')} onclick={() => confirm.ask(t('admin.areas.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete'))}><Icon path={mdiDelete} size="1.1em" /></button>
         {/snippet}
       </DataTable>
     </section>
@@ -116,6 +118,14 @@
 <style>
   .floor + .floor {
     margin-block-start: var(--space-6);
+  }
+  /* Edit and delete as filled icon buttons (white icon); the label is in aria-label and the tooltip. */
+  .icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.25rem;
+    min-height: 2.25rem;
   }
   .floor-title {
     font-size: var(--font-size-l);

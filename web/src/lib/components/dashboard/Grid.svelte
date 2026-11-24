@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import type { Layout } from '$lib/dashboards';
   import type { Device } from '$lib/devices';
   import type { FormFactor } from '$lib/formfactor';
@@ -29,7 +30,8 @@
     dashboardId,
     editing = false,
     fit = false,
-    labelNoArea = true
+    labelNoArea = true,
+    empty
   }: {
     layout: Layout;
     formFactor: FormFactor;
@@ -41,6 +43,8 @@
     fit?: boolean;
     /** Untitled sections without an area are labelled "Ohne Raum" (false: dashboards not made of rooms, e.g. Aufgaben). */
     labelNoArea?: boolean;
+    /** Shown instead of the generic empty message when the layout has no sections. */
+    empty?: Snippet;
   } = $props();
 
   type Resolved = { entry: RegisteredWidget; bound: BoundCapability[] };
@@ -146,7 +150,7 @@
 </script>
 
 {#if shown.sections.length === 0}
-  <p class="meta">{t('dashboard.empty')}</p>
+  {#if empty}{@render empty()}{:else}<p class="meta">{t('dashboard.empty')}</p>{/if}
 {/if}
 <div class="sections" style:--tile-row={fitRow} style:--dash-cols={cols}>
 {#each shown.sections as section (section.id)}
