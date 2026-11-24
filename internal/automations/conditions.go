@@ -206,9 +206,29 @@ func (r *runner) evalLeaf(ctx context.Context, n *Node) condResult {
 		return condResult{t: triOf(now.Before(ev) == (n.When == "before")), value: ev.Format("15:04")}
 	case "script":
 		return r.scriptCondition(ctx, n)
+	case "calendar_active":
+		return r.calendarActive(ctx, n, now)
 	default:
 		return condResult{t: triUndetermined, reason: ReasonUnsupported}
 	}
+}
+
+// calendarActive decides calendar_active as the rule's owner.
+func (r *runner) calendarActive(ctx context.Context, n *Node, now time.Time) condResult {
+	cal := r.e.deps.Calendar
+	if cal == nil {
+		return condResult{t: triUndetermined, reason: ReasonUnsupported}
+	}
+	ok, err := cal.CalendarActive(ctx, r.actor, n.CalendarIDs, n.Match, now)
+	switch {
+	case errors.Is(err, ErrCalendarNoRight):
+		return condResult{t: triUndetermined, reason: ReasonNoRight}
+	case errors.Is(err, ErrCalendarMissing):
+		return condResult{t: triUndetermined, reason: ReasonMissing}
+	case err != nil:
+		return condResult{t: triUndetermined, reason: ReasonError}
+	}
+	return condResult{t: triOf(ok), value: ok}
 }
 
 func minutesOf(s string) (int, bool) {
