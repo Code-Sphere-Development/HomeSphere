@@ -235,8 +235,8 @@ func dedupeRemote(rcs []RemoteCalendar, kind, fallback string) ([]RemoteCalendar
 
 // CreateSource stores a source with its sealed password (nil or "": none)
 // and the chosen calendars in one transaction. Kind, Name and URL are
-// required; IntervalMin 0 means the default 15. An ICS source gets one
-// calendar (its URL, named like the source) when none is given. More than
+// required; IntervalMin 0 means the default 15. An ICS source always gets
+// exactly one calendar (its URL, named like the source). More than
 // 20 sources or 50 calendars is ErrLimit.
 func (s *Store) CreateSource(ctx context.Context, src Source, password *string, calendars []RemoteCalendar) (Source, error) {
 	src.Name = strings.TrimSpace(src.Name)
@@ -256,7 +256,8 @@ func (s *Store) CreateSource(ctx context.Context, src Source, password *string, 
 	if src.IntervalMin < MinIntervalMin || src.IntervalMin > MaxIntervalMin {
 		return Source{}, invalid("interval_min")
 	}
-	if src.Kind == KindICS && len(calendars) == 0 {
+	if src.Kind == KindICS {
+		// A subscription is exactly its feed: the given list is ignored.
 		calendars = []RemoteCalendar{{RemoteURL: src.URL, Name: src.Name}}
 	}
 	rcs, err := dedupeRemote(calendars, src.Kind, src.Name)
@@ -315,13 +316,16 @@ func (s *Store) UpdateSource(ctx context.Context, id string, p SourcePatch) (Sou
 		// or account (the source shows secret_missing until re-entered).
 		dropSecret := (p.URL != nil && *p.URL != cur.URL) || (p.Username != nil && *p.Username != cur.Username)
 		if p.URL != nil {
+			urlChanged := *p.URL != cur.URL
 			cur.URL = *p.URL
 			if !validSourceURL(cur.Kind, cur.URL) {
 				return invalid("url")
 			}
-			if cur.Kind == KindICS {
-				// An ICS calendar's remote_url is the source URL.
-				if _, err := tx.ExecContext(ctx, `UPDATE calendars SET remote_url = ? WHERE source_id = ?`, cur.URL, id); err != nil {
+			if cur.Kind == KindICS && urlChanged {
+				// An ICS calendar's remote_url is the source URL. The stored
+				// "etag|last-modified" belongs to the old feed: clear it, or
+				// the new feed could answer 304 to a foreign validator.
+				if _, err := tx.ExecContext(ctx, `UPDATE calendars SET remote_url = ?, ctag = '' WHERE source_id = ?`, cur.URL, id); err != nil {
 					return err
 				}
 			}

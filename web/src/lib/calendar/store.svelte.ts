@@ -68,6 +68,11 @@ export const now = readable(Date.now(), (set) => {
   return () => clearInterval(h);
 });
 
+/** The calendars of a widget among the visible ones: those of ids (none: all), e.g. for "+ Termin" and the dialog's choice. */
+export function widgetCalendars(calendars: Calendar[], ids: string[]): Calendar[] {
+  return ids.length === 0 ? calendars : calendars.filter((c) => ids.includes(c.id));
+}
+
 /** The calendar ids of a widget config (calendar_ids; none: all visible ones). */
 export function configIds(config: Record<string, unknown>): string[] {
   return Array.isArray(config.calendar_ids) ? config.calendar_ids.filter((x): x is string => typeof x === 'string' && x !== '') : [];

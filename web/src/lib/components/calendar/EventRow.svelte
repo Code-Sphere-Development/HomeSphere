@@ -6,7 +6,7 @@
    * One event of the agenda or a day list, as a button: its time (or
    * "Ganztägig"), "jetzt" while it runs (as text), title ("Privater
    * Termin" for a masked one), location and calendar (colour dot plus
-   * name, never colour alone).
+   * name, never colour alone); all of it is the button's accessible name.
    */
   let {
     event,
@@ -27,7 +27,8 @@
   const title = $derived(eventTitle(event, t));
 </script>
 
-<button type="button" class="item" aria-label={t('calendar.open', { title, time })} {onclick}>
+<!-- No aria-label: the content (time, "jetzt", title, location, calendar) is the name. -->
+<button type="button" class="item" {onclick}>
   <span class="time">
     {time}
     {#if isRunning(event, now)}<span class="now">{t('calendar.now')}</span>{/if}

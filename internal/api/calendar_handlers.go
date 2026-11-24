@@ -542,9 +542,11 @@ func (s *server) adminListCalendarSources(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"sources": out})
 }
 
-// adminCreateCalendarSource creates a source with the chosen calendars
-// (from a discovery; an ICS source needs none). The first sync follows
-// with the schedule.
+// adminCreateCalendarSource creates a source with the chosen calendars.
+// A CalDAV calendar must be one a discovery with the given credentials
+// returns (others are 400 invalid_input; the writable flag comes from the
+// server); an ICS source always has exactly its feed as calendar. The
+// first sync follows with the schedule.
 func (s *server) adminCreateCalendarSource(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Kind        string               `json:"kind"`
@@ -558,8 +560,24 @@ func (s *server) adminCreateCalendarSource(w http.ResponseWriter, r *http.Reques
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	want := remoteCalendars(req.Calendars)
+	if req.Kind == calendar.KindCalDAV && calendar.ValidSourceURL(req.Kind, req.URL) {
+		// No URL the server did not offer can be planted to receive the
+		// password. (An invalid kind or URL is refused by the store.)
+		pass := ""
+		if req.Password != nil {
+			pass = *req.Password
+		}
+		var err error
+		want, err = s.deps.CalendarService.DiscoveredCalendars(r.Context(),
+			calendar.Source{Kind: req.Kind, URL: req.URL, Username: req.Username}, &pass, want)
+		if err != nil {
+			s.calendarError(w, r, err)
+			return
+		}
+	}
 	src, err := s.deps.Calendars.CreateSource(r.Context(), calendar.Source{Kind: req.Kind, Name: req.Name, URL: req.URL,
-		Username: req.Username, IntervalMin: req.IntervalMin}, req.Password, remoteCalendars(req.Calendars))
+		Username: req.Username, IntervalMin: req.IntervalMin}, req.Password, want)
 	if err != nil {
 		s.calendarError(w, r, err)
 		return
@@ -659,6 +677,11 @@ func (s *server) adminPatchCalendarSource(w http.ResponseWriter, r *http.Request
 	}
 	s.recordAdmin(r, "calendar_source.update", "calendar_source", id, "", nil)
 	s.announceSource(r.Context(), id, nil)
+	if req.Password != nil {
+		// A re-entered password shows its effect at once, not only after
+		// the interval.
+		s.deps.CalendarService.ResyncSoon(id)
+	}
 	s.writeSource(w, r, http.StatusOK, src)
 }
 
@@ -739,6 +762,8 @@ func (s *server) adminPatchSourceCalendars(w http.ResponseWriter, r *http.Reques
 	}
 	s.recordAdmin(r, "calendar_source.update", "calendar_source", id, "", map[string]any{"calendars": true})
 	s.announceSource(ctx, id, &snap)
+	// Added calendars get their events at once, not only after the interval.
+	s.deps.CalendarService.ResyncSoon(id)
 	s.writeSource(w, r, http.StatusOK, src)
 }
 

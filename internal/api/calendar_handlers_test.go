@@ -847,3 +847,96 @@ func TestCalendarEventUIDEncoded(t *testing.T) {
 		t.Fatalf("%d events left", n)
 	}
 }
+
+// POST /sources takes only CalDAV calendars a discovery with the given
+// credentials returns (writable from the server); an ICS source is always
+// exactly its feed.
+func TestCalendarCreateSourceOnlyDiscovered(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	d := newDAV(t, caldavtest.Calendar{Slug: "work", Name: "Work"}, caldavtest.Calendar{Slug: "home", Name: "Home", ReadOnly: true})
+	evil := newDAV(t, caldavtest.Calendar{Slug: "loot", Name: "Loot"})
+	create := func(cals ...map[string]any) result {
+		return admin.do("POST", adminCalPath+"/sources", map[string]any{"kind": "caldav", "name": "Konto",
+			"url": d.srv.URL, "username": davUser, "password": davPass, "calendars": cals})
+	}
+	work := map[string]any{"url": d.calURL("work"), "name": "Work", "writable": true}
+	for name, cal := range map[string]map[string]any{
+		"foreign host": {"url": evil.calURL("loot"), "name": "Loot", "writable": true},
+		"unknown path": {"url": d.srv.URL + "/calendars/user/nope/", "name": "Nope"},
+	} {
+		if r := create(work, cal); r.status != 400 || r.errCode() != CodeInvalidInput {
+			t.Errorf("%s: %d %s", name, r.status, r.raw)
+		}
+	}
+	if n := len(evil.fake.Requests()); n != 0 {
+		t.Fatalf("foreign host got %d requests", n)
+	}
+	if srcs := listOf(admin.do("GET", adminCalPath+"/sources", nil), "sources"); len(srcs) != 0 {
+		t.Fatalf("refused creates stored %v", srcs)
+	}
+	r := create(work, map[string]any{"url": d.calURL("home"), "name": "Home", "writable": true})
+	if r.status != 201 {
+		t.Fatalf("create: %d %s", r.status, r.raw)
+	}
+	for _, c := range r.body["calendars"].([]any) {
+		if m := c.(map[string]any); m["name"] == "Home" && m["writable"] != false {
+			t.Fatalf("home calendar writable from the request: %v", m)
+		}
+	}
+	// ICS: the client's list is replaced by the feed itself.
+	feed := "http://127.0.0.1:1/abo.ics"
+	r = admin.do("POST", adminCalPath+"/sources", map[string]any{"kind": "ics", "name": "Abo", "url": feed,
+		"calendars": []map[string]any{{"url": evil.calURL("loot"), "name": "Loot"}, {"url": feed, "name": "Zwei"}}})
+	if r.status != 201 {
+		t.Fatalf("create ics: %d %s", r.status, r.raw)
+	}
+	cals := r.body["calendars"].([]any)
+	if len(cals) != 1 || cals[0].(map[string]any)["url"] != feed {
+		t.Fatalf("ics calendars %v", cals)
+	}
+}
+
+// Changed calendars and a re-entered password are synced at once by the
+// scheduler, not only after the interval.
+func TestCalendarSourceChangesResyncAtOnce(t *testing.T) {
+	e := newEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.calendarSvc.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	admin, _ := e.signedIn("admin", true)
+	d := newDAV(t, caldavtest.Calendar{Slug: "work", Name: "Work"}, caldavtest.Calendar{Slug: "home", Name: "Home"})
+	d.fake.PutObject("home", "h.ics", timedEvent("h@x", "Daheim"))
+	srcID, _ := newCalSource(t, admin, d, "work")
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for !cond() {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if evs := listOf(eventsIn(t, admin, ""), "events"); len(evs) != 0 {
+		t.Fatalf("events before %v", evs)
+	}
+	r := admin.do("PATCH", adminCalPath+"/sources/"+srcID+"/calendars", map[string]any{"calendars": []map[string]any{
+		{"url": d.calURL("work"), "name": "work"}, {"url": d.calURL("home"), "name": "home"}}})
+	if r.status != 200 {
+		t.Fatalf("set calendars: %d %s", r.status, r.raw)
+	}
+	waitFor("added calendar not synced at once", func() bool { return len(listOf(eventsIn(t, admin, ""), "events")) == 1 })
+	if r := admin.do("PATCH", adminCalPath+"/sources/"+srcID, map[string]any{"password": "falsch"}); r.status != 200 {
+		t.Fatalf("patch: %d %s", r.status, r.raw)
+	}
+	waitFor("new password not tried at once", func() bool {
+		for _, s := range listOf(admin.do("GET", adminCalPath+"/sources", nil), "sources") {
+			if s["id"] == srcID && s["last_error"] == "auth" {
+				return true
+			}
+		}
+		return false
+	})
+}

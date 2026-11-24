@@ -196,9 +196,17 @@
     <label class="field"><span>{t('admin.calendars.url')}</span><input type="url" bind:value={form.url} required autocomplete="off" /></label>
     <label class="field"><span>{t('admin.calendars.username')}</span><input bind:value={form.username} autocomplete="off" /></label>
     <label class="field">
-      <span>{t('admin.calendars.password')}: {source.has_secret ? t('admin.calendars.password_set') : t('admin.calendars.password_none')}</span>
-      <input type="password" bind:value={form.password} placeholder={t('admin.calendars.password_new')} aria-label={t('admin.calendars.password_new')} autocomplete="new-password" />
-      <span class="meta" data-testid="password-hint">{needsPassword ? t('admin.calendars.password_required') : t('admin.calendars.password_keep')}</span>
+      <span id="password-state">{t('admin.calendars.password')}: {source.has_secret ? t('admin.calendars.password_set') : t('admin.calendars.password_none')}</span>
+      <!-- The label names the input; the stored state and the hint stay audible as its description. -->
+      <input
+        type="password"
+        bind:value={form.password}
+        placeholder={t('admin.calendars.password_new')}
+        aria-label={t('admin.calendars.password_new')}
+        aria-describedby="password-state password-hint"
+        autocomplete="new-password"
+      />
+      <span class="meta" id="password-hint" data-testid="password-hint">{needsPassword ? t('admin.calendars.password_required') : t('admin.calendars.password_keep')}</span>
     </label>
     {#if source.has_secret}
       <label class="field inline"><input type="checkbox" bind:checked={form.removePassword} disabled={!!form.password} /> {t('admin.calendars.password_remove')}</label>
@@ -206,7 +214,7 @@
     {#if source.kind === 'caldav' && isICloud(form.url)}<p class="meta">{t('admin.calendars.icloud_hint')}</p>{/if}
     <label class="field">
       <span>{t('admin.calendars.interval')}</span>
-      <input type="number" min="1" max="1440" step="1" bind:value={form.interval_min} required />
+      <input type="number" min="5" max="1440" step="1" bind:value={form.interval_min} required />
     </label>
     {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
     <div class="row">

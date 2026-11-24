@@ -1081,6 +1081,10 @@ Quellen und Rechte: Verwaltung → Kalender (CalDAV, iCloud, ICS-Abo). Termine z
   der Quelle neu eintragen (Verwaltung → Kalender → Quelle → „Neues Passwort“).
 - **Netz:** Kalenderanfragen ignorieren `HTTP_PROXY` & Co. und gehen nie an Link-Local- oder Metadaten-Adressen
   (z. B. 169.254.169.254). Adressen im privaten LAN sind erlaubt.
+- **Passwort über `http://`:** Anmeldedaten gehen über unverschlüsseltes HTTP nur an lokale Adressen (Loopback und privates
+  LAN, z. B. 192.168.x.x, 10.x.x.x). Tailscale/CGNAT-Adressen (100.64.0.0/10) zählen nicht als lokal – dort HTTPS
+  verwenden. Löst ein Name in mehrere Adressen auf, werden sie nacheinander probiert (kein „Happy Eyeballs“); eine
+  nicht erreichbare erste Adresse verzögert den Abgleich daher bis zu ihrem Timeout.
 
 ## Bekannte Grenzen
 

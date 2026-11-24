@@ -26,7 +26,7 @@ export interface AdminCalendar {
   /** "#rrggbb" or "" (the palette colour). */
   color: string;
   writable: boolean;
-  /** Problems found while reading its events (rrule_unsupported, tz_unknown, truncated); the API does not send them yet. */
+  /** Problems found while reading its events (rrule_unsupported, tz_unknown, truncated); left out when there are none. */
   problems?: string[];
 }
 
