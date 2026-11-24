@@ -545,29 +545,60 @@ func TestSyncICSByUID(t *testing.T) {
 	}
 }
 
-// A calendar home on another host (like iCloud) works because the stored
-// calendar URLs are trusted explicitly.
-func TestSyncCrossHostCalendar(t *testing.T) {
-	e := newSvcEnv(t, nil)
-	homeFake := caldavtest.New(caldavtest.Config{Username: davUser, Password: davPass})
-	homeSrv := httptest.NewTLSServer(homeFake)
-	t.Cleanup(homeSrv.Close)
+// crossHost is an iCloud-like account: the source URL is the front host,
+// whose principal names a calendar home on a second host; evil is a third
+// host nothing legitimate points to. One HTTP client trusts all three.
+type crossHost struct {
+	front, home, evil          *caldavtest.Fake
+	frontSrv, homeSrv, evilSrv *httptest.Server
+}
+
+func newCrossHost(t *testing.T, e *svcEnv) *crossHost {
+	t.Helper()
+	newSrv := func(f *caldavtest.Fake) *httptest.Server {
+		srv := httptest.NewTLSServer(f)
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	c := &crossHost{home: caldavtest.New(caldavtest.Config{Username: davUser, Password: davPass}),
+		evil: caldavtest.New(caldavtest.Config{})}
+	c.homeSrv, c.evilSrv = newSrv(c.home), newSrv(c.evil)
+	c.front = caldavtest.New(caldavtest.Config{Username: davUser, Password: davPass, HomeURL: c.homeSrv.URL + c.home.HomePath()})
+	c.frontSrv = newSrv(c.front)
 	pool := x509.NewCertPool()
-	pool.AddCert(e.srv.Certificate())
-	pool.AddCert(homeSrv.Certificate())
+	for _, srv := range []*httptest.Server{c.frontSrv, c.homeSrv, c.evilSrv} {
+		pool.AddCert(srv.Certificate())
+	}
 	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
 	e.svc.newClient = func(base, user, pass string) (*caldav.Client, error) {
 		return caldav.New(base, user, pass, caldav.Options{HTTP: hc})
 	}
-	homeFake.AddCalendar(caldavtest.Calendar{Slug: "home", Name: "Zuhause"})
-	homeFake.PutObject("home", "a.ics", timed("a", "Termin", "20261125T100000Z", "20261125T110000Z"))
-	src, err := e.st.CreateSource(e.ctx, Source{Kind: KindCalDAV, Name: "iCloud", URL: e.srv.URL, Username: davUser},
-		pw(davPass), []RemoteCalendar{{RemoteURL: homeSrv.URL + homeFake.CalendarPath("home"), Name: "Zuhause", Writable: true}})
+	c.home.AddCalendar(caldavtest.Calendar{Slug: "home", Name: "Zuhause"})
+	c.home.PutObject("home", "a.ics", timed("a", "Termin", "20261125T100000Z", "20261125T110000Z"))
+	c.evil.AddCalendar(caldavtest.Calendar{Slug: "loot", Name: "Loot"})
+	return c
+}
+
+// A calendar home on another host (like iCloud) works: the sync trusts the
+// calendar URLs a discovery with the stored credentials returned.
+func TestSyncCrossHostCalendar(t *testing.T) {
+	e := newSvcEnv(t, nil)
+	c := newCrossHost(t, e)
+	src, err := e.st.CreateSource(e.ctx, Source{Kind: KindCalDAV, Name: "iCloud", URL: c.frontSrv.URL, Username: davUser},
+		pw(davPass), []RemoteCalendar{{RemoteURL: c.homeSrv.URL + c.home.CalendarPath("home"), Name: "Zuhause", Writable: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := e.sync(src.ID); err != nil {
 		t.Fatal(err)
+	}
+	// The discovery is cached: the next sync asks the front host nothing.
+	c.front.ResetRequests()
+	if err := e.sync(src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(c.front.Requests()); n != 0 {
+		t.Fatalf("front host asked %d times on the second sync", n)
 	}
 	cals, _ := e.st.ListCalendars(e.ctx, src.ID)
 	if rows := e.occurrenceRows(cals[0]); rows["a"] == "" {
@@ -578,7 +609,7 @@ func TestSyncCrossHostCalendar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, ok := homeFake.Object("home", uid+".ics"); !ok {
+	if _, _, ok := c.home.Object("home", uid+".ics"); !ok {
 		t.Fatal("event not written to the home host")
 	}
 }
@@ -654,5 +685,107 @@ func TestAfterWriteSurvivesCancelledRequest(t *testing.T) {
 	e.svc.afterWrite(ctx, src.ID)
 	if s := e.getSource(src.ID); s.LastSyncAt == nil {
 		t.Fatal("sync after write skipped for a cancelled request")
+	}
+}
+
+// A calendar URL planted on a foreign host (import, admin PATCH) never
+// receives a request, let alone the password; the source records
+// bad_response and its legitimate calendars still sync.
+func TestSyncSkipsPlantedForeignCalendar(t *testing.T) {
+	e := newSvcEnv(t, nil)
+	c := newCrossHost(t, e)
+	home := RemoteCalendar{RemoteURL: c.homeSrv.URL + c.home.CalendarPath("home"), Name: "Zuhause", Writable: true}
+	src, err := e.st.CreateSource(e.ctx, Source{Kind: KindCalDAV, Name: "iCloud", URL: c.frontSrv.URL, Username: davUser},
+		pw(davPass), []RemoteCalendar{home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sync(src.ID); err != nil {
+		t.Fatal(err)
+	}
+	planted := RemoteCalendar{RemoteURL: c.evilSrv.URL + c.evil.CalendarPath("loot"), Name: "Loot", Writable: true}
+	if err := e.st.SetCalendars(e.ctx, src.ID, []RemoteCalendar{home, planted}); err != nil {
+		t.Fatal(err)
+	}
+	c.home.PutObject("home", "b.ics", timed("b", "Neu", "20261126T100000Z", "20261126T110000Z"))
+	wantRemote(t, e.sync(src.ID), caldav.ClassBadResponse)
+	if reqs := c.evil.Requests(); len(reqs) != 0 {
+		t.Fatalf("foreign host got %d requests: %+v", len(reqs), reqs)
+	}
+	if s := e.getSource(src.ID); s.LastError != caldav.ClassBadResponse {
+		t.Fatalf("last_error = %q", s.LastError)
+	}
+	cals, _ := e.st.ListCalendars(e.ctx, src.ID)
+	for _, cal := range cals {
+		if cal.Name == "Zuhause" {
+			if rows := e.occurrenceRows(cal); rows["b"] == "" {
+				t.Fatalf("legitimate calendar not synced: %v", rows)
+			}
+			continue
+		}
+		start := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+		if _, err := e.svc.CreateEvent(e.ctx, admin, cal.ID, ical.NewEvent{Title: "x", Start: start,
+			End: start.Add(time.Hour)}); err == nil {
+			t.Fatal("write to the planted calendar succeeded")
+		}
+	}
+	if reqs := c.evil.Requests(); len(reqs) != 0 {
+		t.Fatalf("foreign host got %d requests after a write: %+v", len(reqs), reqs)
+	}
+
+	// A planted calendar on the source's own host is still synced (same
+	// origin as the address the admin entered).
+	c.front.AddCalendar(caldavtest.Calendar{Slug: "same", Name: "Same"})
+	same := RemoteCalendar{RemoteURL: c.frontSrv.URL + c.front.CalendarPath("same"), Name: "Same"}
+	if err := e.st.SetCalendars(e.ctx, src.ID, []RemoteCalendar{home, same}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sync(src.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSameOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"https://Cal.Example.org/dav/", "https://cal.example.org:443/x", true},
+		{"http://h/", "http://h:80/", true},
+		{"https://h/", "http://h/", false},
+		{"https://h:8443/", "https://h/", false},
+		{"https://h/", "https://h.evil/", false},
+		{"https://h/", "not a url", false},
+	} {
+		if got := SameOrigin(tc.a, tc.b); got != tc.want {
+			t.Errorf("SameOrigin(%q, %q) = %v", tc.a, tc.b, got)
+		}
+	}
+}
+
+// An ICS calendar whose URL left the source's origin (planted by an
+// import or a database edit) is skipped: FetchICS would send the source's
+// password there.
+func TestSyncICSForeignCalendarSkipped(t *testing.T) {
+	e := newSvcEnv(t, nil)
+	c := newCrossHost(t, e)
+	c.front.SetICS("/feed.ics", timed("o", "Feed", "20261125T100000Z", "20261125T110000Z"), e.now)
+	c.evil.SetICS("/x.ics", timed("x", "Evil", "20261125T100000Z", "20261125T110000Z"), e.now)
+	src, err := e.st.CreateSource(e.ctx, Source{Kind: KindICS, Name: "Abo", URL: c.frontSrv.URL + "/feed.ics",
+		Username: davUser}, pw(davPass), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sync(src.ID); err != nil {
+		t.Fatal(err)
+	}
+	cals, _ := e.st.ListCalendars(e.ctx, src.ID)
+	e.exec(`UPDATE calendars SET remote_url = ?, ctag = '' WHERE id = ?`, c.evilSrv.URL+"/x.ics", cals[0].ID)
+	wantRemote(t, e.sync(src.ID), caldav.ClassBadResponse)
+	if reqs := c.evil.Requests(); len(reqs) != 0 {
+		t.Fatalf("foreign host got %d requests: %+v", len(reqs), reqs)
+	}
+	if rows := e.occurrenceRows(cals[0]); rows["o"] == "" || rows["x"] != "" {
+		t.Fatalf("copy changed: %v", rows)
 	}
 }

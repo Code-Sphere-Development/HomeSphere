@@ -80,9 +80,12 @@ func (s *Service) writeClient(ctx context.Context, t writeTarget) (*caldav.Clien
 	if err != nil {
 		return nil, err
 	}
-	client, _, class, err := s.client(ctx, t.src, cals)
+	client, _, skip, class, err := s.client(ctx, t.src, cals)
 	if err != nil {
 		return nil, err
+	}
+	if class == "" {
+		class = skip[t.cal.ID] // a calendar we may not send the credentials to
 	}
 	if class != "" {
 		return nil, &RemoteError{Class: class}
