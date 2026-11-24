@@ -32,6 +32,9 @@ var (
 	ErrAmbiguous = errors.New("calendar: ambiguous uid")
 )
 
+// afterWriteTimeout bounds the sync after a write.
+const afterWriteTimeout = 60 * time.Second
+
 // Event field limits (spec §6).
 const (
 	MaxTitleLen       = 200
@@ -88,8 +91,12 @@ func (s *Service) writeClient(ctx context.Context, t writeTarget) (*caldav.Clien
 }
 
 // afterWrite syncs the source of a written calendar right away; its
-// failure is recorded on the source but does not fail the write.
+// failure is recorded on the source but does not fail the write. The sync
+// outlives a cancelled request (bounded by afterWriteTimeout), so the copy
+// never misses a change made on the server.
 func (s *Service) afterWrite(ctx context.Context, sourceID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), afterWriteTimeout)
+	defer cancel()
 	if err := s.SyncNow(ctx, sourceID); err != nil {
 		slog.Warn("calendar: sync after write", "source", sourceID, "err", err)
 	}
@@ -108,23 +115,31 @@ func (s *Service) writeError(ctx context.Context, sourceID string, err error) er
 	return &RemoteError{Class: caldav.ErrorClass(err)}
 }
 
-func checkText(title, location, description *string) error {
+// checkText validates title, location and description (nil: not set) and
+// returns trimmed copies; the caller's strings are never changed.
+func checkText(title, location, description *string) (t, l, d *string, err error) {
 	if title != nil {
-		*title = strings.TrimSpace(*title)
-		if n := utf8.RuneCountInString(*title); n < 1 || n > MaxTitleLen {
-			return invalid("title")
+		v := strings.TrimSpace(*title)
+		if n := utf8.RuneCountInString(v); n < 1 || n > MaxTitleLen {
+			return nil, nil, nil, invalid("title")
 		}
+		t = &v
 	}
 	if location != nil {
-		*location = strings.TrimSpace(*location)
-		if utf8.RuneCountInString(*location) > MaxLocationLen {
-			return invalid("location")
+		v := strings.TrimSpace(*location)
+		if utf8.RuneCountInString(v) > MaxLocationLen {
+			return nil, nil, nil, invalid("location")
 		}
+		l = &v
 	}
-	if description != nil && utf8.RuneCountInString(*description) > MaxDescriptionLen {
-		return invalid("description")
+	if description != nil {
+		v := *description
+		if utf8.RuneCountInString(v) > MaxDescriptionLen {
+			return nil, nil, nil, invalid("description")
+		}
+		d = &v
 	}
-	return nil
+	return t, l, d, nil
 }
 
 // dayStart is local midnight in loc of the calendar date t carries (in its
@@ -147,9 +162,11 @@ func (s *Service) CreateEvent(ctx context.Context, sub policy.Subject, calID str
 	if err != nil {
 		return "", err
 	}
-	if err := checkText(&e.Title, &e.Location, &e.Description); err != nil {
+	title, location, description, err := checkText(&e.Title, &e.Location, &e.Description)
+	if err != nil {
 		return "", err
 	}
+	e.Title, e.Location, e.Description = *title, *location, *description
 	loc := s.location()
 	if e.AllDay {
 		start, end := dayStart(e.Start, loc), dayStart(e.End, loc)
@@ -224,7 +241,8 @@ func (s *Service) UpdateEvent(ctx context.Context, sub policy.Subject, calID, ui
 	if err != nil {
 		return err
 	}
-	if err := checkText(p.Title, p.Location, p.Description); err != nil {
+	// p is a copy; the trimmed strings go into it, not into the caller's.
+	if p.Title, p.Location, p.Description, err = checkText(p.Title, p.Location, p.Description); err != nil {
 		return err
 	}
 	if p.AllDay != nil && *p.AllDay == ev.AllDay {
@@ -271,6 +289,9 @@ func (s *Service) UpdateEvent(ctx context.Context, sub policy.Subject, calID, ui
 		return err
 	}
 	if _, err := client.Put(ctx, t.cal.RemoteURL, o.Href, ics, o.ETag, false); err != nil {
+		if caldav.ErrorClass(err) == caldav.ClassNotFound {
+			err = caldav.ErrPreconditionFailed // gone on the server: like a changed ETag
+		}
 		return s.writeError(ctx, t.src.ID, err)
 	}
 	s.afterWrite(ctx, t.src.ID)

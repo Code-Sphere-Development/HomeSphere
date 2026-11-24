@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -432,6 +433,10 @@ func TestDailyRematerialize(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no calendars_changed after re-expansion")
 	}
+	// The CalDAV ctag was cleared: the next sync fetches the full window.
+	if c, _ := e.st.GetCalendar(e.ctx, work.ID); c.CTag != "" {
+		t.Fatalf("ctag after daily run = %q, want empty", c.CTag)
+	}
 	eventually(t, "trigger log prune", func() bool {
 		var n int
 		_ = e.db.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM calendar_trigger_log WHERE automation_id = 'old'`).Scan(&n)
@@ -443,6 +448,12 @@ func TestDailyRematerialize(t *testing.T) {
 	}
 	if c := e.fake.Count("PROPFIND"); c != 0 {
 		t.Fatalf("source synced %d times before its interval", c)
+	}
+	if err := e.svc.SyncNow(e.ctx, src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if c := e.fake.Count("REPORT"); c != 1 {
+		t.Fatalf("REPORT after daily run = %d, want 1", c)
 	}
 }
 
@@ -569,5 +580,79 @@ func TestSyncCrossHostCalendar(t *testing.T) {
 	}
 	if _, _, ok := homeFake.Object("home", uid+".ics"); !ok {
 		t.Fatal("event not written to the home host")
+	}
+}
+
+func TestSyncMaterializeFailureResetsCTag(t *testing.T) {
+	e := newSvcEnv(t, nil)
+	src, cals := e.davSource("Konto", pw(davPass), "work")
+	e.fake.PutObject("work", "a.ics", timed("a", "Termin", "20261125T100000Z", "20261125T110000Z"))
+	e.exec(`CREATE TRIGGER fail_occ BEFORE INSERT ON calendar_occurrences BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+	if err := e.sync(src.ID); err == nil {
+		t.Fatal("sync succeeded despite failing expansion")
+	}
+	if c, _ := e.st.GetCalendar(e.ctx, cals["work"].ID); c.CTag != "" {
+		t.Fatalf("ctag = %q after failed expansion, want empty", c.CTag)
+	}
+	e.exec(`DROP TRIGGER fail_occ`)
+	e.fake.ResetRequests()
+	if err := e.sync(src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.fake.Count("REPORT"); n != 1 {
+		t.Fatalf("REPORT = %d, want a full fetch", n)
+	}
+	if rows := e.occurrenceRows(cals["work"]); rows["a"] == "" {
+		t.Fatalf("occurrences = %v", rows)
+	}
+}
+
+func TestSplitFeedLimits(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n")
+	for i := range 150 {
+		fmt.Fprintf(&b, "BEGIN:VTIMEZONE\r\nTZID:Zone/%03d\r\nEND:VTIMEZONE\r\n", i)
+	}
+	b.WriteString("BEGIN:VTIMEZONE\r\nTZID:Berlin\r\nEND:VTIMEZONE\r\n")
+	// Names zone 1 in a quoted TZID parameter, zone 120 (beyond the zone
+	// cap), and "Berlin" only as part of another TZID and in its text.
+	b.WriteString("BEGIN:VEVENT\r\nUID:first\r\nSUMMARY:Berlin Zone/002\r\n" +
+		"DTSTART;TZID=\"Zone/001\":20261125T100000\r\nDTEND;TZID=Zone/120:20261125T110000\r\n" +
+		"EXDATE;TZID=Europe/Berlin:20261126T100000\r\nEND:VEVENT\r\n")
+	for i := range MaxObjects + 5 {
+		fmt.Fprintf(&b, "BEGIN:VEVENT\r\nUID:u%05d\r\nDTSTART:20261125T100000Z\r\nEND:VEVENT\r\n", i)
+	}
+	b.WriteString("END:VCALENDAR\r\n")
+	objs, truncated := splitFeed(b.String())
+	if !truncated || len(objs) != MaxObjects || objs[len(objs)-1].Problem != ProblemTruncated {
+		t.Fatalf("got %d objects, truncated %v, last problem %q", len(objs), truncated, objs[len(objs)-1].Problem)
+	}
+	first := objs[0].ICS
+	if objs[0].UID != "first" || strings.Count(first, "BEGIN:VTIMEZONE") != 1 || !strings.Contains(first, "TZID:Zone/001") {
+		t.Fatalf("first object = %q", first)
+	}
+	if strings.Contains(objs[1].ICS, "VTIMEZONE") {
+		t.Fatalf("zone attached to an event without TZID: %q", objs[1].ICS)
+	}
+
+	// The truncated mark survives ReplaceObjects.
+	f := newFixture(t)
+	cal := f.calendar("feed")
+	if err := f.st.ReplaceObjects(f.ctx, cal.ID, objs[len(objs)-2:], ""); err != nil {
+		t.Fatal(err)
+	}
+	if p := f.problems(cal); p[objs[len(objs)-1].Href] != ProblemTruncated || p[objs[len(objs)-2].Href] != "" {
+		t.Fatalf("problems = %v", p)
+	}
+}
+
+func TestAfterWriteSurvivesCancelledRequest(t *testing.T) {
+	e := newSvcEnv(t, nil)
+	src, _ := e.davSource("Konto", pw(davPass), "work")
+	ctx, cancel := context.WithCancel(e.ctx)
+	cancel()
+	e.svc.afterWrite(ctx, src.ID)
+	if s := e.getSource(src.ID); s.LastSyncAt == nil {
+		t.Fatal("sync after write skipped for a cancelled request")
 	}
 }

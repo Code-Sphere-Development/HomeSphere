@@ -2,10 +2,12 @@ package calendar
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"smarthome/internal/calendar/caldavtest"
 	"smarthome/internal/calendar/ical"
 	"smarthome/internal/events"
 	"smarthome/internal/policy"
@@ -218,5 +220,32 @@ func TestWriteNeedsEdit(t *testing.T) {
 	icsCals, _ := e.st.ListCalendars(e.ctx, ics.ID)
 	if _, err := e.svc.CreateEvent(e.ctx, admin, icsCals[0].ID, ne); !errors.Is(err, ErrReadOnly) {
 		t.Fatalf("ics calendar: %v", err)
+	}
+}
+
+func TestUpdateGoneOnServerConflicts(t *testing.T) {
+	e, _, work := oneOffEnv(t)
+	objPath := e.fake.CalendarPath("work") + "x.ics"
+	e.fake.SetFailure(objPath, caldavtest.Failure{Status: http.StatusNotFound})
+	e.fake.DeleteObject("work", "x.ics")
+	if err := e.svc.UpdateEvent(e.ctx, admin, work.ID, "x", ical.EventPatch{Title: strp("y")}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("err = %v, want ErrConflict", err)
+	}
+	if rows := e.occurrenceRows(work); len(rows) != 0 {
+		t.Fatalf("not synced after conflict: %v", rows)
+	}
+}
+
+func TestUpdateDoesNotChangeCallerStrings(t *testing.T) {
+	e, _, work := oneOffEnv(t)
+	title, loc := "  Neu  ", " Ort "
+	if err := e.svc.UpdateEvent(e.ctx, admin, work.ID, "x", ical.EventPatch{Title: &title, Location: &loc}); err != nil {
+		t.Fatal(err)
+	}
+	if title != "  Neu  " || loc != " Ort " {
+		t.Fatalf("caller strings changed: %q %q", title, loc)
+	}
+	if ics, _, _ := e.fake.Object("work", "x.ics"); !strings.Contains(ics, "SUMMARY:Neu\r\n") {
+		t.Fatalf("server object = %q", ics)
 	}
 }

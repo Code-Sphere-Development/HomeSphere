@@ -222,7 +222,10 @@ func (s *Service) daily(ctx context.Context) {
 
 // Rematerialize runs Materialize for every calendar, each under its
 // source's lock, and announces the calendars whose occurrences changed.
-// A failing calendar does not stop the others; the errors are joined.
+// It also clears the ctags of CalDAV calendars, so the next sync fetches
+// the whole window again and picks up events that moved into it (the
+// server's ctag does not change for them). A failing calendar does not
+// stop the others; the errors are joined.
 func (s *Service) Rematerialize(ctx context.Context) error {
 	srcs, err := s.st.ListSources(ctx)
 	if err != nil {
@@ -240,6 +243,11 @@ func (s *Service) Rematerialize(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 		for _, c := range cals {
+			if src.Kind == KindCalDAV {
+				if err := s.st.ResetCTag(ctx, c.ID); err != nil {
+					errs = append(errs, err)
+				}
+			}
 			ch, err := s.materialize(ctx, c.ID)
 			if err != nil {
 				errs = append(errs, err)
@@ -461,15 +469,23 @@ func (s *Service) fetchICS(ctx context.Context, client *caldav.Client, src Sourc
 	if _, err := ical.Parse(strings.NewReader(body)); err != nil {
 		return caldav.ClassBadResponse, false, nil
 	}
-	return s.replace(ctx, c.ID, splitFeed(body), joinFeedTag(etag, lm))
+	objs, _ := splitFeed(body)
+	return s.replace(ctx, c.ID, objs, joinFeedTag(etag, lm))
 }
 
-// replace stores the new copy of a calendar and re-expands it.
+// replace stores the new copy of a calendar and re-expands it. When the
+// expansion fails, the stored ctag is cleared (even if ctx ended) so the
+// next sync fetches again instead of skipping an unexpanded copy.
 func (s *Service) replace(ctx context.Context, calID string, objs []Object, ctag string) (string, bool, error) {
 	if err := s.st.ReplaceObjects(ctx, calID, objs, ctag); err != nil {
 		return "", false, err
 	}
 	ch, err := s.materialize(ctx, calID)
+	if err != nil {
+		if rerr := s.st.ResetCTag(context.WithoutCancel(ctx), calID); rerr != nil {
+			slog.Error("calendar: reset ctag", "calendar", calID, "err", rerr)
+		}
+	}
 	return "", ch, err
 }
 
@@ -480,181 +496,6 @@ func remoteClass(ctx context.Context, err error) (string, bool, error) {
 		return "", false, ctx.Err()
 	}
 	return caldav.ErrorClass(err), false, nil
-}
-
-func splitFeedTag(tag string) (etag, lastModified string) {
-	// Last-Modified (an HTTP date) never contains "|".
-	i := strings.LastIndex(tag, "|")
-	if i < 0 {
-		return "", ""
-	}
-	return tag[:i], tag[i+1:]
-}
-
-func joinFeedTag(etag, lastModified string) string {
-	if etag == "" && lastModified == "" {
-		return ""
-	}
-	return etag + "|" + lastModified
-}
-
-// objectUID is the UID of the first VEVENT of a calendar object ("" when
-// it has none or does not parse).
-func objectUID(ics string) string {
-	c, err := ical.Parse(strings.NewReader(ics))
-	if err != nil {
-		return ""
-	}
-	var find func(*ical.Component) string
-	find = func(c *ical.Component) string {
-		if c.Name == "VEVENT" {
-			if p, ok := c.Prop("UID"); ok {
-				return strings.TrimSpace(p.Value)
-			}
-			return ""
-		}
-		for _, ch := range c.Children {
-			if uid := find(ch); uid != "" {
-				return uid
-			}
-		}
-		return ""
-	}
-	return find(c)
-}
-
-// splitFeed cuts an ICS feed into one object per UID (href = UID): a
-// VCALENDAR with the feed's VERSION, PRODID and CALSCALE, the VTIMEZONEs
-// its events name and every VEVENT of that UID, line for line as in the
-// feed. VEVENTs without UID are dropped. Objects keep the order of their
-// UIDs' first appearance.
-func splitFeed(body string) []Object {
-	body = strings.TrimPrefix(body, "\ufeff")
-	type block struct {
-		kind, key string // key: UID of a VEVENT, TZID of a VTIMEZONE
-		raw, flat strings.Builder
-	}
-	var header strings.Builder
-	seenHeader := map[string]bool{}
-	var zones []*block
-	events := map[string][]*block{}
-	var order []string
-	var stack []string
-	var cur *block
-
-	handle := func(raw, flat string) {
-		name, value, _ := strings.Cut(flat, ":")
-		if i := strings.IndexByte(name, ';'); i >= 0 {
-			name = name[:i]
-		}
-		name = strings.ToUpper(strings.TrimSpace(name))
-		value = strings.TrimSpace(value)
-		inCal := len(stack) >= 1 && stack[0] == "VCALENDAR"
-		switch name {
-		case "BEGIN":
-			comp := strings.ToUpper(value)
-			if cur == nil && inCal && len(stack) == 1 && (comp == "VEVENT" || comp == "VTIMEZONE") {
-				cur = &block{kind: comp}
-			}
-			stack = append(stack, comp)
-		case "END":
-			if len(stack) > 0 {
-				stack = stack[:len(stack)-1]
-			}
-		default:
-			if cur != nil && len(stack) == 2 {
-				if (cur.kind == "VEVENT" && name == "UID") || (cur.kind == "VTIMEZONE" && name == "TZID") {
-					if cur.key == "" {
-						cur.key = value
-					}
-				}
-			}
-			if cur == nil && inCal && len(stack) == 1 && !seenHeader[name] &&
-				(name == "VERSION" || name == "PRODID" || name == "CALSCALE") {
-				seenHeader[name] = true
-				header.WriteString(raw)
-			}
-		}
-		if cur != nil {
-			cur.raw.WriteString(raw)
-			cur.flat.WriteString(flat)
-			cur.flat.WriteByte('\n')
-			if len(stack) == 1 { // the block's END
-				switch {
-				case cur.key == "":
-				case cur.kind == "VTIMEZONE":
-					zones = append(zones, cur)
-				default:
-					if events[cur.key] == nil {
-						order = append(order, cur.key)
-					}
-					events[cur.key] = append(events[cur.key], cur)
-				}
-				cur = nil
-			}
-		}
-	}
-
-	var raw, flat strings.Builder
-	flush := func() {
-		if raw.Len() > 0 {
-			handle(raw.String(), flat.String())
-		}
-		raw.Reset()
-		flat.Reset()
-	}
-	for len(body) > 0 {
-		line := body
-		if i := strings.IndexByte(body, '\n'); i >= 0 {
-			line, body = body[:i+1], body[i+1:]
-		} else {
-			body = ""
-		}
-		content := strings.TrimRight(line, "\r\n")
-		if !strings.HasSuffix(line, "\n") {
-			line += "\r\n"
-		}
-		if content != "" && (content[0] == ' ' || content[0] == '\t') && raw.Len() > 0 {
-			raw.WriteString(line)
-			flat.WriteString(content[1:])
-			continue
-		}
-		flush()
-		if content == "" {
-			continue
-		}
-		raw.WriteString(line)
-		flat.WriteString(content)
-	}
-	flush()
-
-	hdr := header.String()
-	if !seenHeader["VERSION"] {
-		hdr = "VERSION:2.0\r\n" + hdr
-	}
-	out := make([]Object, 0, len(order))
-	for _, uid := range order {
-		var b strings.Builder
-		b.WriteString("BEGIN:VCALENDAR\r\n")
-		b.WriteString(hdr)
-		var evs strings.Builder
-		for _, e := range events[uid] {
-			evs.WriteString(e.raw.String())
-		}
-		var flatEvs strings.Builder
-		for _, e := range events[uid] {
-			flatEvs.WriteString(e.flat.String())
-		}
-		for _, z := range zones {
-			if strings.Contains(flatEvs.String(), z.key) {
-				b.WriteString(z.raw.String())
-			}
-		}
-		b.WriteString(evs.String())
-		b.WriteString("END:VCALENDAR\r\n")
-		out = append(out, Object{Href: uid, UID: uid, ICS: b.String()})
-	}
-	return out
 }
 
 // Discover checks a connection without storing anything. CalDAV: the
@@ -697,7 +538,8 @@ func (s *Service) Discover(ctx context.Context, kind, url, username, password st
 		if p, ok := comp.Prop("X-WR-CALNAME"); ok {
 			name = strings.TrimSpace(p.Value)
 		}
-		return []caldav.RemoteCalendar{{URL: url, Name: name}}, len(splitFeed(body)), nil
+		objs, _ := splitFeed(body)
+		return []caldav.RemoteCalendar{{URL: url, Name: name}}, len(objs), nil
 	}
 	return nil, 0, invalid("kind")
 }

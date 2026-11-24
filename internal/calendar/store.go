@@ -466,6 +466,13 @@ func (s *Store) GetCalendar(ctx context.Context, id string) (Calendar, error) {
 	return c, err
 }
 
+// ResetCTag clears the stored change tag of a calendar, so the next sync
+// fetches it in full. A missing calendar is no error.
+func (s *Store) ResetCTag(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE calendars SET ctag = '' WHERE id = ?`, id)
+	return err
+}
+
 // UpdateCalendar changes name (1-80) and color (#rrggbb or empty).
 func (s *Store) UpdateCalendar(ctx context.Context, id string, p CalendarPatch) (Calendar, error) {
 	cur, err := s.GetCalendar(ctx, id)
