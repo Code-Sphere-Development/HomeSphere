@@ -2,10 +2,12 @@
 # Runs the Playwright acceptance tests against a fresh container of IMAGE
 # (default smarthome:dev, built by make docker) with the test hooks on.
 # The simulator plugin is not built in: it is built here from its own
-# repository (SIMULATOR_SRC, default ../HSP-Simulator next to this
-# checkout; if missing, cloned there from SIMULATOR_URL at SIMULATOR_REF,
-# default main) against the SDK in sdk/go of this checkout, and added to
-# IMAGE in a derived image (e2e/Dockerfile.simulator, removed afterwards).
+# repository against the SDK in sdk/go of this checkout, and added to IMAGE
+# in a derived image (e2e/Dockerfile.simulator, removed afterwards). Source:
+# SIMULATOR_SRC if set, else the checkout ../HSP-Simulator next to this one
+# if it exists (both used as they are), else a fresh clone of SIMULATOR_URL
+# at SIMULATOR_REF (default main) in the work directory, removed afterwards.
+# SIMULATOR_REF applies only to that clone.
 # Zigbee and hardware cases need two things the image does not carry, both
 # made here: cmd/fake-z2m (a Zigbee2MQTT stand-in, built for Linux with the
 # Docker server's architecture and started by the tests inside the
@@ -31,7 +33,7 @@ E2E_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(dirname "$E2E_DIR")"
 # Below the repository (not /tmp): Docker Desktop shares it with the VM.
 WORK="$E2E_DIR/.work.$$"
-SIMULATOR_SRC="${SIMULATOR_SRC:-$REPO_DIR/../HSP-Simulator}"
+SIMULATOR_SRC="${SIMULATOR_SRC:-}"
 SIMULATOR_REF="${SIMULATOR_REF:-main}"
 SIMULATOR_URL="${SIMULATOR_URL:-git@github.com:Code-Sphere-Development/HSP-Simulator.git}"
 E2E_IMAGE="smarthome-e2e:$$"
@@ -55,11 +57,16 @@ GOARCH="$(docker version --format '{{.Server.Arch}}')"
 # The simulator from its repository, built against this checkout's SDK: the
 # repository's go.mod requires the SDK at a placeholder version, which the
 # workspace replaces (a plain use is not enough).
-if [ ! -d "$SIMULATOR_SRC" ]; then
-    echo "cloning the simulator ($SIMULATOR_URL, $SIMULATOR_REF) into $SIMULATOR_SRC …"
-    if ! git clone --depth 1 --branch "$SIMULATOR_REF" "$SIMULATOR_URL" "$SIMULATOR_SRC"; then
-        echo "simulator source missing and clone failed: set SIMULATOR_SRC to an HSP-Simulator checkout or SIMULATOR_REF to a branch or tag to clone (SIMULATOR_SRC=$SIMULATOR_SRC, SIMULATOR_REF=$SIMULATOR_REF)" >&2
-        exit 1
+if [ -z "$SIMULATOR_SRC" ]; then
+    if [ -d "$REPO_DIR/../HSP-Simulator" ]; then
+        SIMULATOR_SRC="$REPO_DIR/../HSP-Simulator"
+    else
+        SIMULATOR_SRC="$WORK/simulator-src"
+        echo "cloning the simulator ($SIMULATOR_URL, $SIMULATOR_REF) into $SIMULATOR_SRC …"
+        if ! git clone --depth 1 --branch "$SIMULATOR_REF" "$SIMULATOR_URL" "$SIMULATOR_SRC"; then
+            echo "no simulator source: set SIMULATOR_SRC to an HSP-Simulator checkout, or SIMULATOR_URL and SIMULATOR_REF (a branch or tag) for the clone (SIMULATOR_URL=$SIMULATOR_URL, SIMULATOR_REF=$SIMULATOR_REF)" >&2
+            exit 1
+        fi
     fi
 fi
 if [ ! -f "$SIMULATOR_SRC/plugin/plugin.yaml" ] || [ ! -f "$SIMULATOR_SRC/go.mod" ]; then
@@ -70,18 +77,19 @@ SIM="$(cd "$SIMULATOR_SRC" && pwd)"
 cat >"$WORK/go.work" <<EOF
 go 1.27
 
-use $SIM
-use $REPO_DIR/sdk/go
+use "$SIM"
+use "$REPO_DIR/sdk/go"
 
-replace github.com/Code-Sphere-Development/HomeSphere/sdk/go v0.0.0-00010101000000-000000000000 => $REPO_DIR/sdk/go
+replace github.com/Code-Sphere-Development/HomeSphere/sdk/go v0.0.0-00010101000000-000000000000 => "$REPO_DIR/sdk/go"
 EOF
-mkdir -p "$WORK/simulator"
-(cd "$SIM" && GOWORK="$WORK/go.work" CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$WORK/simulator/plugin-simulator" .)
+# The image build context holds only the plugin (not a clone below $WORK).
+CTX="$WORK/image"
+mkdir -p "$CTX/simulator"
+(cd "$SIM" && GOWORK="$WORK/go.work" CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$CTX/simulator/plugin-simulator" .)
 for f in plugin.yaml schema.json i18n ui; do
-    cp -R "$SIM/plugin/$f" "$WORK/simulator/"
+    cp -R "$SIM/plugin/$f" "$CTX/simulator/"
 done
-# Built now, while the work directory (the build context) holds little else.
-docker build -q -f "$E2E_DIR/Dockerfile.simulator" --build-arg IMAGE="$IMAGE" -t "$E2E_IMAGE" "$WORK" >/dev/null
+docker build -q -f "$E2E_DIR/Dockerfile.simulator" --build-arg IMAGE="$IMAGE" -t "$E2E_IMAGE" "$CTX" >/dev/null
 
 (cd "$REPO_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$WORK/bin/fake-z2m" ./cmd/fake-z2m)
 (cd "$REPO_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -o "$WORK/bin/fake-app" ./cmd/fake-app)

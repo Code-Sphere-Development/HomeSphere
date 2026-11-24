@@ -16,7 +16,7 @@ GO_IMAGE := golang:1.27-bookworm
 
 test-linux:
 	docker run --rm -v "$(CURDIR)":/src -w /src -v smarthome-gomod:/go/pkg/mod -v smarthome-gocache:/root/.cache/go-build \
-		$(GO_IMAGE) go test -tags linux -race -timeout 20m ./...
+		$(GO_IMAGE) sh -c 'go test -tags linux -race -timeout 20m ./... && cd sdk/go && go test -race -timeout 20m ./...'
 
 # The plugin binaries are the manifests' executables, so the Host finds them in dev mode
 # (--plugin-dir plugins); they are git-ignored. build is Go only (no Node.js

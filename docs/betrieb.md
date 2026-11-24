@@ -82,8 +82,14 @@ muss passen).
   nicht mehr im Image, sondern eigene Pakete (siehe [Plugins](#plugins)). Ihre Daten unter `<Datenverzeichnis>/plugins/<id>` (`hue`, `hass`, `simulator`) und ihre Konfiguration
   bleiben erhalten; nach der Installation (gleiche Plugin-ID) übernimmt das Plugin sie wieder.
 - **Neu installiert startet ein Plugin nicht immer sofort:** Kommt es über den Marktplatz zurück, ist es zunächst
-  **deaktiviert**; unter Verwaltung → Plugins aktivieren. Dann gilt wieder die alte Konfiguration. Wird es von Hand
-  (`--plugin-dir`) wieder eingebunden, startet es sofort mit seiner alten Konfiguration.
+  **deaktiviert**; unter Verwaltung → Erweiterungen → Plugins aktivieren. Dann gilt wieder die alte Konfiguration. Wird
+  es von Hand (`--plugin-dir`) wieder eingebunden, übernimmt es Aktivierungszustand und Konfiguration, wie sie
+  gespeichert waren; war es aktiv, läuft es sofort wieder.
+- **Geräte ohne Plugin bleiben als nicht erreichbare Geräte stehen**, auch auf Dashboards. Wer ein Plugin nicht wieder
+  installiert, löscht dessen Geräte unter Verwaltung → Geräte.
+- **Ohne Docker (systemd):** die alten Verzeichnisse `/opt/smarthome/plugins/simulator` und
+  `/opt/smarthome/plugins/hass` (ggf. `hue`) löschen (nicht `<Datenverzeichnis>/plugins/<id>`), sonst laufen die alten
+  Fassungen als eingebaute Plugins weiter und der Marktplatz lehnt die Installation ab.
 
 ### Hinweise zum Update auf die Version mit Marktplatz
 
@@ -104,7 +110,7 @@ muss passen).
 
 ## Ohne Docker (systemd)
 
-Für das spätere Proxmox-LXC-Skript und Installationen ohne Docker. Bauen: `make web build` (oder die Binaries aus einem
+Für das spätere Proxmox-LXC-Skript und Installationen ohne Docker. Bauen: `make web build-all` (Kern und Matter-Plugin; oder die Binaries aus einem
 Image kopieren). Der Kern startet als **root**, damit er den Launcher für die Plugin-Isolation abspalten kann; er selbst
 wechselt danach auf UID/GID 10000.
 
@@ -112,7 +118,7 @@ wechselt danach auf UID/GID 10000.
 groupadd --gid 10000 smarthome
 useradd --uid 10000 --gid 10000 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin smarthome
 install -o root -g root -m 0755 bin/smarthome /usr/local/bin/smarthome
-for id in zigbee; do
+for id in zigbee matter; do
   install -d -o root -g root -m 0755 /opt/smarthome/plugins/$id
   cp -R plugins/$id/. /opt/smarthome/plugins/$id/
 done
@@ -152,8 +158,8 @@ gehen dann nicht an HA. An HA wird nichts verändert außer dem eigenen Benutzer
    (Geräte, Entitäten, Bereiche), die die Brücke liest, sind in HA nur für Admins freigegeben. Ohne Admin-Recht meldet die
    Brücke „HA-Benutzer braucht Admin-Rechte“ und versucht es mit Backoff erneut.
 2. Mit diesem Benutzer in HA anmelden → Profil → Sicherheit → „Langlebiges Zugriffstoken“ erstellen.
-3. In HomeSphere das Plugin `hass` (HA-Import) installieren (siehe [Plugins](#plugins)), dann Verwaltung → Plugins →
-   Home Assistant: URL (z. B. `http://192.168.178.44:8123`) und Token eintragen,
+3. In HomeSphere das Plugin `hass` (HA-Import) installieren (siehe [Plugins](#plugins)), dann Verwaltung → Erweiterungen →
+   Plugins → Home Assistant: URL (z. B. `http://192.168.178.44:8123`) und Token eintragen,
    Modus „nur lesen“ lassen, Plugin aktivieren. Das Token wird verschlüsselt gespeichert und nie wieder angezeigt.
 4. Erst wenn alles passt, kann der Modus auf „steuern“ gestellt werden.
 
@@ -260,8 +266,8 @@ Eingebaut (im Image und mit `make build-all` unter `plugins/`) sind **Zigbee** u
     Vorher auf dem Host `sudo chown -R root:root plugins-extra && sudo chmod -R go-w plugins-extra`.
   - **systemd:** `--plugin-dir /pfad/zum/verzeichnis` zusätzlich in `ExecStart` eintragen.
 
-Ob ein neues Plugin sofort läuft, hängt vom Weg ab: eingebaute Plugins (Zigbee, Matter) starten aktiviert, alle anderen
-sind zunächst deaktiviert: unter Verwaltung → Erweiterungen → Plugins konfigurieren und aktivieren.
+Ob ein neues Plugin sofort läuft, hängt vom Weg ab: eingebaute Plugins (Zigbee, Matter) starten bei der ersten Installation aktiviert, alle
+anderen sind zunächst deaktiviert: unter Verwaltung → Erweiterungen → Plugins konfigurieren und aktivieren.
 
 ## Plugin-Isolation
 
@@ -287,7 +293,7 @@ und prüft das selbst an – das Datenverzeichnis nie rekursiv `chown`en.
 
 Drei Plugins binden Funk- und Herstellersysteme an: **Zigbee** (über Zigbee2MQTT), **Matter** und **Philips Hue**
 (direkt an der Bridge). Zigbee und Matter sind im Image enthalten, Hue wird erst installiert (siehe [Plugins](#plugins)).
-Die eingebauten Plugins Zigbee und Matter starten beim ersten Start bereits aktiviert; Hue wird nach der Installation zunächst deaktiviert angelegt: Verwaltung → Plugins → Plugin wählen, konfigurieren, aktivieren. Alle Verwaltungsseiten brauchen die Rolle Administrator.
+Die eingebauten Plugins Zigbee und Matter starten beim ersten Start bereits aktiviert; Hue wird nach der ersten Installation zunächst deaktiviert angelegt: Verwaltung → Erweiterungen → Plugins → Plugin wählen, konfigurieren, aktivieren. Alle Verwaltungsseiten brauchen die Rolle Administrator.
 
 Die Einrichtungsschritte in diesem Abschnitt gelten für die Web-Oberfläche; die Seite **Verwaltung → Hardware** zeigt
 vorab, was der Rechner bietet (siehe [Hardware-Seite](#hardware-seite)).
