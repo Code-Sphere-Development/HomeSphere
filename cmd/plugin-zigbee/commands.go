@@ -5,8 +5,8 @@ import (
 	"math"
 	"strings"
 
-	"smarthome/internal/pluginutil"
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginutil"
 )
 
 // numArg returns the number argument name.

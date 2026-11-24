@@ -47,9 +47,11 @@ ARG TARGETARCH
 # marketplace packages): make docker passes VERSION.
 ARG VERSION=0.6.0-dev
 WORKDIR /src
-# go.mod replaces mochi-mqtt with the patched copy in third_party/.
+# go.mod replaces mochi-mqtt with the patched copy in third_party/ and the
+# Go plugin SDK with sdk/go/.
 COPY go.mod go.sum ./
 COPY third_party/ ./third_party/
+COPY sdk/go/ ./sdk/go/
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 COPY --from=web /src/web/build ./internal/web/dist/app

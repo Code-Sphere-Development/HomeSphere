@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"smarthome/internal/pluginutil"
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginutil"
 )
 
 // resources is the bridge's data as the CLIP v2 API delivers it:

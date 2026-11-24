@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 func (h *handler) Action(ctx context.Context, action string, payload json.RawMessage) (json.RawMessage, error) {

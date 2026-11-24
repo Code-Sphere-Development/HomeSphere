@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // streamLifetime is how long the bridge reports an HA stream address as

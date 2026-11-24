@@ -11,7 +11,7 @@ import (
 
 	"google.golang.org/grpc"
 
-	"smarthome/internal/pluginpb"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb"
 )
 
 // Core implements pluginpb.CoreServer. In receives the plugin's messages,

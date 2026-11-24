@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // Defaults and limits of the management actions.

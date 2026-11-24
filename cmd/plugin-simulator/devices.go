@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // Failure modes (configuration "failure_mode", action set_failure_mode).

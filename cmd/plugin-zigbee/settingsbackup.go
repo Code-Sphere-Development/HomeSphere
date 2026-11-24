@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // Settings backup (design §7.5): the values of a device's config exposes

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 const h2Switch = "54ef4410004e5f6a/state"

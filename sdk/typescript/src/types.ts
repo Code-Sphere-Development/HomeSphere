@@ -1,5 +1,5 @@
 // Types and constants of the plugin SDK. The string values are the same as
-// in the Go SDK (pkg/pluginsdk).
+// in the Go SDK (sdk/go/pluginsdk).
 import type { Client } from "./client.js";
 
 /** Protocol constants. */

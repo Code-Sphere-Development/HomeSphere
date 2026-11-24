@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // Home Assistant registry and state shapes, as returned by

@@ -3,7 +3,7 @@ package main
 import (
 	"strings"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // actionVerbs maps the action words of Zigbee2MQTT to the unified event

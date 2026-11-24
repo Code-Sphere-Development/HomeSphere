@@ -3,6 +3,7 @@ module smarthome
 go 1.27
 
 require (
+	github.com/Code-Sphere-Development/HomeSphere/sdk/go v0.0.0
 	github.com/coder/websocket v1.8.15
 	github.com/dop251/goja v0.0.0-20261105070705-82afb2b4e77a
 	github.com/eclipse/paho.mqtt.golang v1.5.1
@@ -58,5 +59,7 @@ tool (
 	google.golang.org/grpc/cmd/protoc-gen-go-grpc
 	google.golang.org/protobuf/cmd/protoc-gen-go
 )
+
+replace github.com/Code-Sphere-Development/HomeSphere/sdk/go => ./sdk/go
 
 replace github.com/mochi-mqtt/server/v2 => ./third_party/mochi-mqtt

@@ -615,7 +615,7 @@ type StateUpdate struct {
 	state                protoimpl.MessageState `protogen:"open.v1"`
 	ExternalCapabilityId string                 `protobuf:"bytes,1,opt,name=external_capability_id,json=externalCapabilityId,proto3" json:"external_capability_id,omitempty"`
 	Availability         Availability           `protobuf:"varint,2,opt,name=availability,proto3,enum=smarthome.plugin.v1.Availability" json:"availability,omitempty"`
-	ReportedJson         string                 `protobuf:"bytes,3,opt,name=reported_json,json=reportedJson,proto3" json:"reported_json,omitempty"` // JSON object, see pkg/pluginsdk for the keys
+	ReportedJson         string                 `protobuf:"bytes,3,opt,name=reported_json,json=reportedJson,proto3" json:"reported_json,omitempty"` // JSON object, see sdk/go/pluginsdk for the keys
 	At                   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=at,proto3" json:"at,omitempty"`                                         // unset: time of receipt
 	// Why the capability is unavailable (no_response, left_network,
 	// battery_empty, coordinator_offline, bridge_offline, interview_failed or
@@ -1909,7 +1909,7 @@ const file_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x18AVAILABILITY_UNAVAILABLE\x10\x02\x12\x18\n" +
 	"\x14AVAILABILITY_UNKNOWN\x10\x032[\n" +
 	"\x04Core\x12S\n" +
-	"\aSession\x12\".smarthome.plugin.v1.PluginMessage\x1a .smarthome.plugin.v1.CoreMessage(\x010\x01B&Z$smarthome/internal/pluginpb;pluginpbb\x06proto3"
+	"\aSession\x12\".smarthome.plugin.v1.PluginMessage\x1a .smarthome.plugin.v1.CoreMessage(\x010\x01BHZFgithub.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb;pluginpbb\x06proto3"
 
 var (
 	file_plugin_v1_plugin_proto_rawDescOnce sync.Once

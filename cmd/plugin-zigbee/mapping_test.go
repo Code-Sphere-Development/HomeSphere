@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 func TestMapH1DoubleRocker(t *testing.T) {

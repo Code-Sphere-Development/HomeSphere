@@ -143,7 +143,7 @@ export interface RemoveDevice {
 export interface StateUpdate {
   externalCapabilityId: string;
   availability: Availability;
-  /** JSON object, see pkg/pluginsdk for the keys */
+  /** JSON object, see sdk/go/pluginsdk for the keys */
   reportedJson: string;
   /** unset: time of receipt */
   at:

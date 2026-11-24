@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 func TestMapLightColor(t *testing.T) {

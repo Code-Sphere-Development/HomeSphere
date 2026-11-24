@@ -5,8 +5,8 @@ import (
 	"math"
 	"strings"
 
-	"smarthome/internal/pluginutil"
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginutil"
 )
 
 // toFloat returns v as a number if it is a JSON number.

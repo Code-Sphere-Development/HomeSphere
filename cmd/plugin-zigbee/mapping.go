@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // Zigbee2MQTT 2.x shapes of <base>/bridge/devices. Only the fields the

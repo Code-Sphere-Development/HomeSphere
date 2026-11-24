@@ -18,7 +18,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"smarthome/internal/pluginpb"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb"
 )
 
 // Protocol constants.

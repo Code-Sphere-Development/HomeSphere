@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"smarthome/pkg/pluginsdk"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // The migration assistant's read side (Spec TP4 §8): the action
