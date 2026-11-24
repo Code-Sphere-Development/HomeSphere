@@ -26,7 +26,7 @@ import (
 	"smarthome/internal/plugins"
 )
 
-// pluginDir holds the simulator plugin (manifest, UI, translations and the
+// pluginDir holds the fake plugin as plugin "simulator" (manifest and the
 // binary built in TestMain).
 var pluginDir string
 
@@ -40,8 +40,8 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	code := 1
-	if err := prepareSimulator(dir); err != nil {
-		fmt.Fprintln(os.Stderr, "prepare simulator:", err)
+	if err := prepareFakePlugin(dir); err != nil {
+		fmt.Fprintln(os.Stderr, "prepare fake plugin:", err)
 	} else {
 		pluginDir = dir
 		code = m.Run()
@@ -50,40 +50,39 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// prepareSimulator copies plugins/simulator (without a stale binary) to
-// <dir>/simulator and builds cmd/plugin-simulator into it.
-func prepareSimulator(dir string) error {
-	src := filepath.Join("..", "..", "plugins", "simulator")
+// fakePluginManifest is the manifest of the fake plugin under the ID
+// "simulator" (the tests below look the plugin up by it).
+const fakePluginManifest = `id: simulator
+name: {de: Simulator, en: Simulator}
+version: 0.1.0
+protocol: 1
+executable: plugin-simulator
+builtin: true
+`
+
+// prepareFakePlugin builds the plugin host tests' fake plugin
+// (internal/plugins/testdata/fakeplugin) into <dir>/simulator and writes
+// its manifest.
+func prepareFakePlugin(dir string) error {
 	dst := filepath.Join(dir, "simulator")
-	for _, rel := range []string{"plugin.yaml", "schema.json", "ui", "i18n"} {
-		if err := copyTree(filepath.Join(src, rel), filepath.Join(dst, rel)); err != nil {
-			return err
-		}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
 	}
-	cmd := exec.Command("go", "build", "-o", filepath.Join(dst, "plugin-simulator"), "../../cmd/plugin-simulator")
+	if err := os.WriteFile(filepath.Join(dst, "plugin.yaml"), []byte(fakePluginManifest), 0o644); err != nil {
+		return err
+	}
+	cmd := exec.Command("go", "build", "-o", filepath.Join(dst, "plugin-simulator"), "../plugins/testdata/fakeplugin")
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	return cmd.Run()
 }
 
-func copyTree(src, dst string) error {
-	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(src, p)
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(target, raw, 0o644)
-	})
+// fakeLauncher starts plugins with ExecLauncher and switches the fake
+// plugin's lock and camera on.
+type fakeLauncher struct{ plugins.ExecLauncher }
+
+func (l fakeLauncher) Start(ctx context.Context, spec plugins.LaunchSpec) (plugins.Process, error) {
+	spec.Env = append(append([]string(nil), spec.Env...), "FAKE_LOCK=1", "FAKE_CAMERA=1")
+	return l.ExecLauncher.Start(ctx, spec)
 }
 
 // shortTempDir is a temporary directory short enough for the plugin
@@ -137,7 +136,7 @@ func newClient(t *testing.T, base string) *httpClient {
 	return &httpClient{t: t, base: base, c: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
 }
 
-// startApp runs an app with the simulator plugin on a free port until the
+// startApp runs an app with the fake plugin (as "simulator") on a free port until the
 // test ends and returns it with its base URL.
 func startApp(t *testing.T) (*App, string) {
 	t.Helper()
@@ -151,7 +150,7 @@ func startApp(t *testing.T) (*App, string) {
 		Listener:   ln,
 		PluginDirs: []string{pluginDir},
 		Dev:        true,
-		Launcher:   plugins.ExecLauncher{},
+		Launcher:   fakeLauncher{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +197,7 @@ func TestAppServesSetupLoginAndMe(t *testing.T) {
 		t.Fatalf("me: %d %v", st, me)
 	}
 
-	// The simulator plugin was started by the host and reports ready.
+	// The fake plugin was started by the host and reports ready.
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		if s, lastErr := a.pluginStatus("simulator"); s == plugins.StatusReady {
@@ -377,7 +376,7 @@ func TestShutdownFlushesHistory(t *testing.T) {
 	}
 }
 
-// TestHealthRuns: the health checks run with the app (the simulator's
+// TestHealthRuns: the health checks run with the app (the fake plugin's
 // capabilities are counted, plugins without isolation are reported) and
 // /metrics is served, to API tokens only.
 func TestHealthRuns(t *testing.T) {

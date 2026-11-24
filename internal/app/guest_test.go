@@ -14,7 +14,6 @@ import (
 	"github.com/pquerna/otp/totp"
 
 	"smarthome/internal/paths"
-	"smarthome/internal/plugins"
 )
 
 const guestPassword = "korrekt-pferd-batterie"
@@ -51,7 +50,7 @@ func signInAdmin(t *testing.T, base string) *httpClient {
 	return admin
 }
 
-// simDevices waits until the simulator's devices are imported and returns
+// simDevices waits until the fake plugin's devices are imported and returns
 // device and first capability ID by device name.
 func simDevices(t *testing.T, admin *httpClient, names ...string) (map[string]string, map[string]string) {
 	t.Helper()
@@ -76,22 +75,22 @@ func simDevices(t *testing.T, admin *httpClient, names ...string) (map[string]st
 			return devs, caps
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("simulator devices %v not imported: %v", names, body)
+			t.Fatalf("fake plugin devices %v not imported: %v", names, body)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 }
 
 // TestGuestScenarioAPI (Abnahme 7.11) through the real app with the
-// simulator: the role Gast may control sim-lock and see nothing of
-// sim-camera; the guest's device list lacks the camera, its snapshot is a
+// fake plugin: the role Gast may control the lock and see nothing of
+// the camera; the guest's device list lacks the camera, its snapshot is a
 // 404, unlocking needs a confirmation and is audited.
 func TestGuestScenarioAPI(t *testing.T) {
 	_, base := startApp(t)
 	admin := signInAdmin(t, base)
-	devs, caps := simDevices(t, admin, "Simulator Lock", "Simulator Camera")
-	lockDev, lockCap := devs["Simulator Lock"], caps["Simulator Lock"]
-	camDev, camCap := devs["Simulator Camera"], caps["Simulator Camera"]
+	devs, caps := simDevices(t, admin, "Fake Lock", "Fake Camera")
+	lockDev, lockCap := devs["Fake Lock"], caps["Fake Lock"]
+	camDev, camCap := devs["Fake Camera"], caps["Fake Camera"]
 
 	role := admin.mustStatus(201, "POST", "/api/v1/admin/roles", map[string]any{"name": "Gast"})
 	roleID := role["id"].(string)
@@ -145,8 +144,8 @@ func TestGuestScenarioAPI(t *testing.T) {
 func TestPINLockoutThroughCommandAPI(t *testing.T) {
 	_, base := startApp(t)
 	admin := signInAdmin(t, base)
-	devs, caps := simDevices(t, admin, "Simulator Lock")
-	lockDev, lockCap := devs["Simulator Lock"], caps["Simulator Lock"]
+	devs, caps := simDevices(t, admin, "Fake Lock")
+	lockDev, lockCap := devs["Fake Lock"], caps["Fake Lock"]
 	guestUser := admin.mustStatus(201, "POST", "/api/v1/admin/users", map[string]any{"username": "gast", "password": guestPassword})
 	admin.mustStatus(201, "POST", "/api/v1/admin/grants", map[string]any{"user_id": guestUser["id"], "target_kind": "device",
 		"target_id": lockDev, "level": "control"})
@@ -176,7 +175,7 @@ func TestShutdownClosesWebSockets(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := New(Config{Layout: paths.New(shortTempDir(t)), Listener: ln, PluginDirs: []string{pluginDir},
-		Launcher: plugins.ExecLauncher{}})
+		Launcher: fakeLauncher{}})
 	if err != nil {
 		t.Fatal(err)
 	}
