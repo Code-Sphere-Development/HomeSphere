@@ -173,7 +173,7 @@ func TestDeleteDashboardRemovesDependents(t *testing.T) {
 	if err := f.svc.SetAccess(ctx, KindDashboard, d.ID, []AccessEntry{{UserID: u.ID, Allowed: true}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.SetLayout(ctx, d.ID, FFPhone, 0, LayoutV2{Version: 2}, noRefs{}); err != nil {
+	if _, err := f.svc.SetLayout(ctx, d.ID, FFPhone, 0, EmptyLayout(), noRefs{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.svc.SetNavPrefs(ctx, sub(u), "", []NavPref{{DashboardID: d.ID, Visible: ptr(false)}}); err != nil {
@@ -200,9 +200,9 @@ func TestDeviceMergedRewritesLayouts(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	d := f.dash("X")
-	lay := LayoutV2{Version: 2, Sections: []SectionV2{{ID: "s1", Widgets: []WidgetV2{
+	lay := singleTab(false, []SectionV2{{ID: "s1", Widgets: []WidgetV2{
 		{ID: "w1", Type: "tile", W: 2, H: 1, CapabilityID: "c1", DeviceID: "from"},
-		{ID: "w2", Type: "tile", W: 2, H: 1, CapabilityID: "c2", DeviceID: "other"}}}}}
+		{ID: "w2", Type: "tile", W: 2, H: 1, CapabilityID: "c2", DeviceID: "other"}}}})
 	if _, err := f.svc.SetLayout(ctx, d.ID, FFDesktop, 0, lay, noRefs{}); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestDeviceMergedRewritesLayouts(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	w := got.Layout.Sections[0].Widgets
+	w := got.Layout.Tabs[0].Sections[0].Widgets
 	if w[0].DeviceID != "into" || w[1].DeviceID != "other" || got.Revision != 2 {
 		t.Fatalf("%+v rev %d", w, got.Revision)
 	}
@@ -236,7 +236,7 @@ func TestDeviceMergedReportsUnreadableLayout(t *testing.T) {
 		t.Fatalf("error %v should name the broken layout", err)
 	}
 	got, ok, serr := f.svc.StoredLayout(ctx, good.ID, FFDesktop)
-	if serr != nil || !ok || got.Layout.Sections[0].Widgets[0].DeviceID != "into" || got.Layout.Version != 2 {
+	if serr != nil || !ok || got.Layout.Tabs[0].Sections[0].Widgets[0].DeviceID != "into" || got.Layout.Version != 3 {
 		t.Fatalf("good layout not rewritten: %+v %v %v", got, ok, serr)
 	}
 }

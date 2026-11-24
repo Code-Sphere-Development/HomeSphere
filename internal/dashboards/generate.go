@@ -143,24 +143,25 @@ type TaskList struct {
 // nothing else. Sections follow the area order (without area last), widgets
 // the device name; ReadOnly is set below control level. Every widget has its
 // size for ff and is placed (Place), so the result fits the grid of ff
-// without gaps beyond what the sizes force. Templates without device content
-// (and unknown ones) yield no sections. The Aufgaben dashboard is made from
+// without gaps beyond what the sizes force. The layout has one tab, main,
+// with an empty subheader. Templates without device content (and unknown
+// ones) yield no sections. The Aufgaben dashboard is made from
 // lists, the task lists the viewer may see (in their order), instead.
 func Generate(template string, visible []devices.DeviceView, lists []TaskList, ff FormFactor) LayoutV2 {
 	cols := Columns(ff)
-	out := LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}
+	secs := []SectionV2{}
 	switch template {
 	case TemplateHealth:
-		out.Sections = append(out.Sections, SectionV2{ID: "s1", Widgets: []WidgetV2{
+		secs = append(secs, SectionV2{ID: "s1", Widgets: []WidgetV2{
 			{ID: "w1", Type: "health_summary", W: cols, H: 1},
 			{ID: "w2", Type: "health_list", W: cols, H: 4}}})
-		return Place(out, cols)
+		return Place(singleTab(false, secs), cols)
 	case TemplateTodo:
 		return generateTodo(lists, ff)
 	}
 	tpl, ok := LookupTemplate(template)
 	if !ok || !tpl.Available {
-		return out
+		return singleTab(false, secs)
 	}
 	type entry struct {
 		dev  devices.DeviceView
@@ -200,17 +201,17 @@ func Generate(template string, visible []devices.DeviceView, lists []TaskList, f
 		if e.dev.Area != nil {
 			areaID, title = e.dev.Area.ID, e.dev.Area.Name
 		}
-		if k := len(out.Sections); k == 0 || out.Sections[k-1].AreaID != areaID {
-			out.Sections = append(out.Sections, SectionV2{ID: "s" + strconv.Itoa(k+1), Title: title, AreaID: areaID, Widgets: []WidgetV2{}})
+		if k := len(secs); k == 0 || secs[k-1].AreaID != areaID {
+			secs = append(secs, SectionV2{ID: "s" + strconv.Itoa(k+1), Title: title, AreaID: areaID, Widgets: []WidgetV2{}})
 		}
 		g := generatedFor(template, e.dev, e.cap)
 		sz := g.size.of(ff)
 		n++
-		s := &out.Sections[len(out.Sections)-1]
+		s := &secs[len(secs)-1]
 		s.Widgets = append(s.Widgets, WidgetV2{ID: "w" + strconv.Itoa(n), Type: g.typ, W: min(sz.W, cols), H: sz.H,
 			CapabilityID: e.cap.ID, ReadOnly: e.cap.Level < policy.LevelControl})
 	}
-	return Place(out, cols)
+	return Place(singleTab(false, secs), cols)
 }
 
 // Sizes of the Aufgaben dashboard: the cleaning plan over the full width
@@ -227,7 +228,7 @@ var (
 // headers).
 func generateTodo(lists []TaskList, ff FormFactor) LayoutV2 {
 	cols := Columns(ff)
-	out := LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}
+	secs := []SectionV2{}
 	var recurring []string
 	for _, l := range lists {
 		if l.Recurring {
@@ -242,7 +243,7 @@ func generateTodo(lists []TaskList, ff FormFactor) LayoutV2 {
 		return WidgetV2{ID: "w" + strconv.Itoa(n), Type: g.typ, W: min(sz.W, cols), H: sz.H, Config: raw}
 	}
 	if len(recurring) > 0 {
-		out.Sections = append(out.Sections, SectionV2{ID: "s1",
+		secs = append(secs, SectionV2{ID: "s1",
 			Widgets: []WidgetV2{widget(genChoreWeek, map[string]any{"list_ids": recurring})}})
 	}
 	for _, l := range lists {
@@ -250,10 +251,10 @@ func generateTodo(lists []TaskList, ff FormFactor) LayoutV2 {
 		// The section is as wide as its widget: lists sit side by side. No
 		// title: the widget shows the list's name itself (and none without
 		// view, should the list's rights change).
-		out.Sections = append(out.Sections, SectionV2{ID: "s" + strconv.Itoa(len(out.Sections)+1), W: w.W,
+		secs = append(secs, SectionV2{ID: "s" + strconv.Itoa(len(secs)+1), W: w.W,
 			Widgets: []WidgetV2{w}})
 	}
-	return Place(out, cols)
+	return Place(singleTab(false, secs), cols)
 }
 
 // restrictToVisible returns a stored layout as the viewer may see it:
@@ -262,7 +263,9 @@ func generateTodo(lists []TaskList, ff FormFactor) LayoutV2 {
 // cannot see are cleared from sections (with their title) and widgets,
 // sections left empty by this are dropped, so are widgets
 // missing the reference their type is bound to, and ReadOnly follows the
-// viewer's level on the capability. Areas are visible when they hold a
+// viewer's level on the capability. Subheader widgets follow the same
+// rules, except that one naming an area the viewer cannot see is dropped
+// (it is about that area). Areas are visible when they hold a
 // visible device or are listed in extraAreas (administrators: every area,
 // so that what they read and save back loses nothing). Widgets of types bound to nothing stay.
 func restrictToVisible(l LayoutV2, visible []devices.DeviceView, cat WidgetCatalog, extraAreas ...string) LayoutV2 {
@@ -283,45 +286,66 @@ func restrictToVisible(l LayoutV2, visible []devices.DeviceView, cat WidgetCatal
 	for _, a := range extraAreas {
 		areas[a] = true
 	}
+	// restrict returns w as the viewer sees it, or false to drop it.
+	restrict := func(w WidgetV2) (WidgetV2, bool) {
+		w.ReadOnly = false
+		binding := BindNone
+		if spec, ok := cat.Lookup(w.Type); ok {
+			binding = spec.Binding
+		}
+		if !bindingSatisfied(w, binding) {
+			return w, false
+		}
+		if w.DeviceID != "" && !devs[w.DeviceID] {
+			return w, false
+		}
+		if w.CapabilityID != "" {
+			lvl, ok := levels[w.CapabilityID]
+			if !ok {
+				return w, false
+			}
+			w.ReadOnly = lvl < policy.LevelControl
+		}
+		if binding == BindArea && !areas[w.AreaID] {
+			return w, false
+		}
+		if w.AreaID != "" && !areas[w.AreaID] {
+			w.AreaID = ""
+		}
+		return w, true
+	}
 	out := l
-	out.Sections = make([]SectionV2, 0, len(l.Sections))
-	for _, s := range l.Sections {
-		ns := s
-		if ns.AreaID != "" && !areas[ns.AreaID] {
-			ns.AreaID, ns.Title = "", "" // the area (and its name) is not the viewer's to know
+	out.Tabs = make([]TabV3, 0, len(l.Tabs))
+	for _, t := range l.Tabs {
+		nt := TabV3{ID: t.ID, Subheader: make([]SubWidget, 0, len(t.Subheader)), Sections: make([]SectionV2, 0, len(t.Sections))}
+		for _, sw := range t.Subheader {
+			if sw.AreaID != "" && !areas[sw.AreaID] {
+				continue
+			}
+			w, ok := restrict(sw.asWidget())
+			if !ok {
+				continue
+			}
+			sw.ReadOnly = w.ReadOnly
+			nt.Subheader = append(nt.Subheader, sw)
 		}
-		ns.Widgets = make([]WidgetV2, 0, len(s.Widgets))
-		for _, w := range s.Widgets {
-			w.ReadOnly = false
-			binding := BindNone
-			if spec, ok := cat.Lookup(w.Type); ok {
-				binding = spec.Binding
+		for _, s := range t.Sections {
+			ns := s
+			if ns.AreaID != "" && !areas[ns.AreaID] {
+				ns.AreaID, ns.Title = "", "" // the area (and its name) is not the viewer's to know
 			}
-			if !bindingSatisfied(w, binding) {
-				continue
-			}
-			if w.DeviceID != "" && !devs[w.DeviceID] {
-				continue
-			}
-			if w.CapabilityID != "" {
-				lvl, ok := levels[w.CapabilityID]
-				if !ok {
-					continue
+			ns.Widgets = make([]WidgetV2, 0, len(s.Widgets))
+			for _, w := range s.Widgets {
+				if w, ok := restrict(w); ok {
+					ns.Widgets = append(ns.Widgets, w)
 				}
-				w.ReadOnly = lvl < policy.LevelControl
 			}
-			if binding == BindArea && !areas[w.AreaID] {
-				continue
+			if len(ns.Widgets) == 0 && len(s.Widgets) > 0 {
+				continue // everything in it is hidden from the viewer
 			}
-			if w.AreaID != "" && !areas[w.AreaID] {
-				w.AreaID = ""
-			}
-			ns.Widgets = append(ns.Widgets, w)
+			nt.Sections = append(nt.Sections, ns)
 		}
-		if len(ns.Widgets) == 0 && len(s.Widgets) > 0 {
-			continue // everything in it is hidden from the viewer
-		}
-		out.Sections = append(out.Sections, ns)
+		out.Tabs = append(out.Tabs, nt)
 	}
 	return out
 }

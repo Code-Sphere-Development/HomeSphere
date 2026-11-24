@@ -242,7 +242,7 @@ func (s *Service) ExportTemplate(ctx context.Context, d Dashboard, visible []dev
 	if d.Template == TemplateTodo {
 		return MarketTemplate{}, ErrNotConvertible
 	}
-	l := LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}
+	l := EmptyLayout()
 	if d.Template != "" {
 		l = Generate(d.Template, visible, lists, FFDesktop)
 	} else if st, ok, err := s.StoredLayout(ctx, d.ID, FFDesktop); err != nil {
@@ -515,11 +515,12 @@ type LayoutView struct {
 	InheritedFrom FormFactor
 }
 
-// ParseLayout reads a stored layout of version 1 or 2 as version 2.
-func ParseLayout(raw string) (LayoutV2, error) { return ConvertV1(json.RawMessage(raw)) }
+// ParseLayout reads a stored layout of version 0 to 3 as version 3
+// (ConvertLayout).
+func ParseLayout(raw string) (LayoutV2, error) { return ConvertLayout([]byte(raw)) }
 
 // StoredLayout returns the stored layout for ff, falling back along
-// FallbackOrder, as version 2 with all widgets placed on the grid of the
+// FallbackOrder, as version 3 with all widgets placed on the grid of the
 // form factor it is stored for; ok is false if the dashboard has none for
 // any form factor.
 func (s *Service) StoredLayout(ctx context.Context, dashboardID string, ff FormFactor) (StoredLayout, bool, error) {
@@ -547,6 +548,32 @@ func (s *Service) StoredLayout(ctx context.Context, dashboardID string, ff FormF
 	return StoredLayout{}, false, nil
 }
 
+// storable is l as it is stored: version 3, empty lists instead of
+// missing ones, no ReadOnly flags. The slices of l are not changed.
+func storable(l LayoutV2) LayoutV2 {
+	l.Version = LayoutVersion
+	tabs := make([]TabV3, len(l.Tabs))
+	for i, t := range l.Tabs {
+		subs := make([]SubWidget, len(t.Subheader))
+		for j, w := range t.Subheader {
+			w.ReadOnly = false
+			subs[j] = w
+		}
+		secs := make([]SectionV2, len(t.Sections))
+		for j, sec := range t.Sections {
+			ws := append([]WidgetV2{}, sec.Widgets...)
+			for k := range ws {
+				ws[k].ReadOnly = false
+			}
+			sec.Widgets = ws
+			secs[j] = sec
+		}
+		tabs[i] = TabV3{ID: t.ID, Subheader: subs, Sections: secs}
+	}
+	l.Tabs = tabs
+	return l
+}
+
 // SetLayout stores the layout of an own dashboard for one form factor if
 // revision is the current revision of that layout (0 if there is none) and
 // returns the new revision. A stale revision gives ErrLayoutConflict, a
@@ -565,17 +592,7 @@ func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFact
 	if d.Template != "" {
 		return 0, layoutErr(CodeTemplateReadOnly, "a standard dashboard has no own layout; convert it first")
 	}
-	l.Version = LayoutVersion
-	if l.Sections == nil {
-		l.Sections = []SectionV2{}
-	}
-	for i := range l.Sections {
-		ws := append([]WidgetV2(nil), l.Sections[i].Widgets...)
-		for j := range ws {
-			ws[j].ReadOnly = false
-		}
-		l.Sections[i].Widgets = ws
-	}
+	l = storable(l)
 	// Widgets of a foreign type that is gone meanwhile may stay as they
 	// are (they are compared with the layout the editor started from).
 	var stored map[string]WidgetV2
@@ -583,9 +600,11 @@ func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFact
 		return 0, err
 	} else if ok {
 		stored = map[string]WidgetV2{}
-		for _, sec := range st.Layout.Sections {
-			for _, w := range sec.Widgets {
-				stored[w.ID] = w
+		for _, t := range st.Layout.Tabs {
+			for _, sec := range t.Sections {
+				for _, w := range sec.Widgets {
+					stored[w.ID] = w
+				}
 			}
 		}
 	}
@@ -722,7 +741,7 @@ func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.
 		return LayoutView{}, err
 	}
 	if !ok {
-		return LayoutView{Layout: LayoutV2{Version: LayoutVersion, Sections: []SectionV2{}}}, nil
+		return LayoutView{Layout: EmptyLayout()}, nil
 	}
 	v := LayoutView{Layout: restrictToVisible(st.Layout, visible, s.catalog, extraAreas...), Revision: st.Revision}
 	if st.From != ff {
@@ -735,7 +754,7 @@ func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.
 // surviving device (register with devices.Registry.OnDeviceMerged). A stored
 // layout that cannot be read is left alone and reported in the returned
 // error; the others are still updated. Rewritten layouts get a new revision
-// so open editors see a conflict, and are stored as version 2.
+// so open editors see a conflict, and are stored as version 3.
 func (s *Service) HandleDeviceMerged(ctx context.Context, fromID, intoID string) error {
 	var bad []error
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
@@ -757,10 +776,17 @@ func (s *Service) HandleDeviceMerged(ctx context.Context, fromID, intoID string)
 				continue
 			}
 			changed := false
-			for i := range l.Sections {
-				for j := range l.Sections[i].Widgets {
-					if w := &l.Sections[i].Widgets[j]; w.DeviceID == fromID {
+			for _, t := range l.Tabs {
+				for i := range t.Subheader {
+					if w := &t.Subheader[i]; w.DeviceID == fromID {
 						w.DeviceID, changed = intoID, true
+					}
+				}
+				for i := range t.Sections {
+					for j := range t.Sections[i].Widgets {
+						if w := &t.Sections[i].Widgets[j]; w.DeviceID == fromID {
+							w.DeviceID, changed = intoID, true
+						}
 					}
 				}
 			}

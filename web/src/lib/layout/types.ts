@@ -42,7 +42,7 @@ export interface SizeLimits {
   max?: { w: number; h: number };
 }
 
-/** Limits shared with the Go side (internal/dashboards/layoutv2.go). */
+/** Limits shared with the Go side (internal/dashboards/layout.go). */
 export const MAX_WIDGETS = 500;
 export const MAX_WIDGET_H = 64;
 export const MAX_Y = MAX_WIDGETS * MAX_WIDGET_H;

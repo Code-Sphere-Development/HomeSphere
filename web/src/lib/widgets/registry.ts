@@ -26,6 +26,8 @@ export interface BuiltinSpecJSON {
   type: string;
   binding: string;
   display_types?: string[];
+  /** "subheader" for info types (no component yet, so not registered); absent: the grid. */
+  zone?: string;
   sizes: { min: Size; max: Size; default: Record<string, Size> };
   config_schema?: object;
 }

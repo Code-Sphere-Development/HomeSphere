@@ -167,10 +167,17 @@ func TestDashboardTemplatesEndpointOffersDeleted(t *testing.T) {
 	}
 }
 
+// mainSections returns the sections of the first tab of a layout read
+// back.
+func mainSections(layout any) []any {
+	tabs := layout.(map[string]any)["tabs"].([]any)
+	return tabs[0].(map[string]any)["sections"].([]any)
+}
+
 func layoutWidgetIDs(r result) []string {
 	var out []string
 	lay := r.body["layout"].(map[string]any)
-	for _, s := range lay["sections"].([]any) {
+	for _, s := range mainSections(lay) {
 		for _, w := range s.(map[string]any)["widgets"].([]any) {
 			out = append(out, w.(map[string]any)["capability_id"].(string))
 		}
@@ -200,7 +207,7 @@ func TestTemplateDashboardShowsOnlyWhatUserMaySee(t *testing.T) {
 		t.Fatalf("anna: %d %s", r.status, r.raw)
 	}
 	ro := map[string]bool{}
-	for _, s := range r.body["layout"].(map[string]any)["sections"].([]any) {
+	for _, s := range mainSections(r.body["layout"]) {
 		for _, w := range s.(map[string]any)["widgets"].([]any) {
 			wm := w.(map[string]any)
 			ro[wm["capability_id"].(string)], _ = wm["read_only"].(bool) // absent: false
@@ -212,11 +219,11 @@ func TestTemplateDashboardShowsOnlyWhatUserMaySee(t *testing.T) {
 	if rr := admin.do("GET", dashPath+"/"+slug, nil); len(layoutWidgetIDs(rr)) != 3 {
 		t.Errorf("admin sees all three: %s", rr.raw)
 	}
-	// The layout is version 2 with placed tiles; a token reads within its scope.
+	// The layout is version 3 with placed tiles; a token reads within its scope.
 	rr := anna.do("GET", dashPath+"/"+slug+"?form_factor=phone", nil)
 	lay := rr.body["layout"].(map[string]any)
-	w0 := lay["sections"].([]any)[0].(map[string]any)["widgets"].([]any)[0].(map[string]any)
-	if lay["version"] != float64(2) || w0["type"] != "light" || w0["w"] != float64(2) || w0["x"] != float64(0) ||
+	w0 := mainSections(lay)[0].(map[string]any)["widgets"].([]any)[0].(map[string]any)
+	if lay["version"] != float64(3) || w0["type"] != "light" || w0["w"] != float64(2) || w0["x"] != float64(0) ||
 		rr.body["revision"] != float64(0) || rr.body["inherited_from"] != nil {
 		t.Errorf("phone layout: %s", rr.raw)
 	}
