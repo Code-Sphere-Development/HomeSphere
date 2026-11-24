@@ -77,12 +77,12 @@ test('requests go to the admin routes; the HA id is encoded', async () => {
 
 test('unavailableInfo: no_plugin points to the marketplace, the other reasons to the plugins', () => {
   expect(unavailableInfo('no_plugin')).toEqual({
-    text: 'Das Plugin „HA-Import“ ist nicht installiert. Installiere es über Erweiterungen › Marktplatz oder lege es von Hand in ein Plugin-Verzeichnis.',
+    text: 'Das Plugin „Home Assistant“ (Repo HSP-HA-Import) ist nicht installiert. Installiere es über Erweiterungen › Marktplatz oder lege es von Hand in ein Plugin-Verzeichnis.',
     href: '/admin/market',
     link: de.haimport.empty.market
   });
   expect(unavailableInfo('not_running')).toEqual({ text: de.haimport.empty.not_running, href: '/admin/plugins', link: de.haimport.empty.plugins });
   expect(unavailableInfo('').text).toBe(de.haimport.empty.unreachable);
   setLocale('en');
-  expect(unavailableInfo('no_plugin').text).toBe('The “HA import” plugin is not installed. Install it from Extensions › Marketplace or place it in a plugin directory by hand.');
+  expect(unavailableInfo('no_plugin').text).toBe('The “Home Assistant” plugin (repo HSP-HA-Import) is not installed. Install it from Extensions › Marketplace or place it in a plugin directory by hand.');
 });

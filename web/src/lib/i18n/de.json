@@ -1,6 +1,6 @@
 {
   "common": {
-    "app_name": "Smarthome",
+    "app_name": "HomeSphere",
     "language": "Sprache",
     "loading": "Wird geladen …",
     "username": "Benutzername",
@@ -552,7 +552,7 @@
     "push_contact_hint": "Für iPhone und Safari eine Kontakt-E-Mail hinterlegen (Einstellung „Kontakt für Push-Benachrichtigungen“, z. B. mailto:name@example.org). Ohne sie lehnt Apples Push-Dienst Nachrichten ab.",
     "push_contact_link": "Einstellungen öffnen",
     "telegram": "Telegram",
-    "telegram_intro": "Erhalte Benachrichtigungen in einem privaten Telegram-Chat mit dem Bot dieses Smarthomes.",
+    "telegram_intro": "Erhalte Benachrichtigungen in einem privaten Telegram-Chat mit dem Bot dieser HomeSphere-Installation.",
     "telegram_no_token": "Telegram ist noch nicht eingerichtet. Bitte eine Administratorin oder einen Administrator, den Bot einzurichten.",
     "telegram_no_token_admin": "Telegram ist noch nicht eingerichtet: Hinterlege unten das Token des Bots (von @BotFather).",
     "telegram_linked": "Mit Telegram verknüpft",
@@ -2255,7 +2255,7 @@
     "intro": "Übernimmt Automationen aus Home Assistant als deaktivierte Regeln. Die Brücke liest Home Assistant nur; in Home Assistant wird nichts geändert, abgeschaltet oder neu geladen. Nicht Übersetzbares wird weggelassen und unten aufgeführt – bitte jede übernommene Regel vor dem Einschalten prüfen.",
     "back": "Zu den Automationen",
     "empty": {
-      "no_plugin": "Das Plugin „HA-Import“ ist nicht installiert. Installiere es über Erweiterungen › Marktplatz oder lege es von Hand in ein Plugin-Verzeichnis.",
+      "no_plugin": "Das Plugin „Home Assistant“ (Repo HSP-HA-Import) ist nicht installiert. Installiere es über Erweiterungen › Marktplatz oder lege es von Hand in ein Plugin-Verzeichnis.",
       "not_running": "Die Home-Assistant-Brücke ist aktiviert, läuft aber gerade nicht. Prüfe ihren Status unter Plugins.",
       "unreachable": "Die Home-Assistant-Brücke ist bereit, Home Assistant hat die Automationen aber nicht geliefert. Prüfe die Verbindung in der Brücken-Konfiguration.",
       "plugins": "Zu den Plugins",

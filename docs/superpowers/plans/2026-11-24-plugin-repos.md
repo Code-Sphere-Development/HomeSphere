@@ -20,8 +20,8 @@
 - **SDK:** module path `github.com/Code-Sphere-Development/HomeSphere/sdk/go`, directory `sdk/go`. Packages: `pluginsdk`, `pluginpb`, `pluginutil`, `fakecore`, `contract`.
 - **Core module:** keeps the name `smarthome`. Its `go.mod` has `require github.com/Code-Sphere-Development/HomeSphere/sdk/go v0.0.0` and `replace github.com/Code-Sphere-Development/HomeSphere/sdk/go => ./sdk/go`.
 - **Plugin repos:**
-  - Local sibling directories of the core checkout: `../HomeSphere-Simulator`, `../HomeSphere-Hue` and `../HomeSphere-HA-Import`.
-  - Module paths: `github.com/Code-Sphere-Development/HomeSphere-Simulator`, `github.com/Code-Sphere-Development/HomeSphere-Hue` and `github.com/Code-Sphere-Development/HomeSphere-HA-Import`.
+  - Local sibling directories of the core checkout: `../HSP-Simulator`, `../HSP-Philips-Hue` and `../HSP-HA-Import`.
+  - Module paths: `github.com/Code-Sphere-Development/HSP-Simulator`, `github.com/Code-Sphere-Development/HSP-Philips-Hue` and `github.com/Code-Sphere-Development/HSP-HA-Import`.
   - Plugin IDs stay `simulator`, `hue` and `hass`. Manifest versions stay as they are.
 - **Plugin repo layout:**
   - Go `package main` at the repo root.
@@ -47,7 +47,7 @@
    - Risk: `make docker` fails because `sdk/go` is not in the build context before `go mod download`.
    - Expectation: the image builds, and Zigbee and Matter still run.
 2. **e2e without a sibling checkout:**
-   - Risk: `e2e/run.sh` with no `../HomeSphere-Simulator` must clone, or fail with a clear message, not a cryptic Go error.
+   - Risk: `e2e/run.sh` with no `../HSP-Simulator` must clone, or fail with a clear message, not a cryptic Go error.
    - Expectation: a clear message naming `SIMULATOR_SRC`/`SIMULATOR_REF`.
 3. **Simulator ownership in the e2e image:**
    - Risk: the launcher refuses plugin trees that are not root-owned or that are group/other-writable.
@@ -156,9 +156,9 @@
 - [ ] **Step 4: Commit.**
   - Message: `Tests: Kern-Tests ohne Plugin-Verzeichnisse`.
 
-### Task 4: Repo HomeSphere-Simulator
+### Task 4: Repo HSP-Simulator
 
-**Files (in `../HomeSphere-Simulator`, new repo):**
+**Files (in `../HSP-Simulator`, new repo):**
 - From history:
   - `main.go`, `devices.go`, `stream.go` and the rest of `cmd/plugin-simulator`, at the root.
   - `plugin/` (from `plugins/simulator`).
@@ -170,7 +170,7 @@
 - [ ] **Step 1: Import the history.**
   1. `git clone --no-local <core> /tmp-dir-in-scratchpad`.
   2. In the clone: `git filter-branch --index-filter 'git rm -r --cached --ignore-unmatch -q -- . && git reset -q $GIT_COMMIT -- cmd/plugin-simulator plugins/simulator' --prune-empty -- --all`.
-  3. Clone the result to `../HomeSphere-Simulator` on branch `main`, with no remote.
+  3. Clone the result to `../HSP-Simulator` on branch `main`, with no remote.
 - [ ] **Step 2: Restructure with `git mv` into the layout above.**
   - Add `go.mod` (module path and SDK require from the Global Constraints) and `go.work` (`use . <core>/sdk/go`).
   - Run `go mod tidy`.
@@ -194,9 +194,9 @@
 - [ ] **Step 6: Commit in the plugin repo.**
   - Message: `Eigenes Repo: Aufbau, Go-Modul, Makefile, README`.
 
-### Task 5: Repo HomeSphere-Hue
+### Task 5: Repo HSP-Philips-Hue
 
-Same procedure as Task 4 for `cmd/plugin-hue` and `plugins/hue`, in `../HomeSphere-Hue`.
+Same procedure as Task 4 for `cmd/plugin-hue` and `plugins/hue`, in `../HSP-Philips-Hue`.
 
 - **Files:** go code at the root, `plugin/` (with `ui/hue-page.js`), `go.mod`, `Makefile`, `README.md` and `.gitignore` (`/plugin/plugin-hue`).
 - **Imports:** `pluginutil` (`SeqGen`, `NewSeqGen`, `HexToXY`, `XYToHex`) now comes from the SDK.
@@ -210,9 +210,9 @@ Same procedure as Task 4 for `cmd/plugin-hue` and `plugins/hue`, in `../HomeSphe
 - [ ] **Step 5:** Verify with the same four commands as Task 4 Step 5. Expected: same results.
 - [ ] **Step 6:** Commit with the message `Eigenes Repo: Aufbau, Go-Modul, Makefile, README`.
 
-### Task 6: Repo HomeSphere-HA-Import
+### Task 6: Repo HSP-HA-Import
 
-Same procedure as Task 4 for `cmd/plugin-hass` and `plugins/hass`, in `../HomeSphere-HA-Import`.
+Same procedure as Task 4 for `cmd/plugin-hass` and `plugins/hass`, in `../HSP-HA-Import`.
 
 - **Files:** go code at the root, `testdata/` with the fixtures, `plugin/`, `go.mod`, `Makefile`, `README.md` and `.gitignore` (`/plugin/plugin-hass`).
 - **`host_test.go`** (full in-process core) is rewritten against `fakecore`:
@@ -251,7 +251,7 @@ Same procedure as Task 4 for `cmd/plugin-hass` and `plugins/hass`, in `../HomeSp
 **Interfaces:**
 - Consumes the simulator repo from Task 4.
 - `e2e/run.sh` env:
-  - `SIMULATOR_SRC` (default `$REPO_DIR/../HomeSphere-Simulator`)
+  - `SIMULATOR_SRC` (default `$REPO_DIR/../HSP-Simulator`)
   - `SIMULATOR_REF` (default `main`, used only when cloning)
   - `IMAGE` (unchanged)
 - `e2e/Dockerfile.simulator`:
@@ -285,6 +285,46 @@ Same procedure as Task 4 for `cmd/plugin-hass` and `plugins/hass`, in `../HomeSp
   - Run: `make build && make docker && make e2e-ui`. Expected: all Playwright tests pass. Report the count.
 - [ ] **Step 6: Commit.**
   - Message: `Kern: Hue, HA-Import und Simulator ausgelagert; e2e baut den Simulator aus seinem Repo`.
+
+### Task 8: Repo names HSP-…, branding HomeSphere (added 2026-11-24 at Collin's request)
+
+Collin's decisions:
+- The product name is "HomeSphere". The abbreviation is "HSP".
+- The plugin repos are named `HSP-Philips-Hue`, `HSP-HA-Import` and `HSP-Simulator`.
+
+Controller rulings (ledger):
+- Only user-visible names change.
+- These stay as they are: binary `smarthome`, env `SMARTHOME_*`, Go module `smarthome`, data paths, the Docker image tag, and the plugin UI bridge `window.smarthome` (plugin API).
+
+**Files:**
+- **Plugin repos (move the directories with `mv`; history stays):**
+  - Renames: `../HomeSphere-Simulator` → `../HSP-Simulator`, `../HomeSphere-Hue` → `../HSP-Philips-Hue`, `../HomeSphere-HA-Import` → `../HSP-HA-Import`.
+  - In each repo:
+    - Module path `github.com/Code-Sphere-Development/<new name>` in `go.mod` and in any self-import.
+    - README title and text.
+    - Refresh the gitignored `go.work` (core path unchanged).
+    - Commit `Repo-Name HSP-…`.
+- **Core:**
+  - **`e2e/run.sh`:** defaults `SIMULATOR_SRC=$REPO_DIR/../HSP-Simulator` and `SIMULATOR_URL=git@github.com:Code-Sphere-Development/HSP-Simulator.git`. Update the comments.
+  - **Repo names in prose:** `docs/betrieb.md`, the spec `docs/superpowers/specs/2026-11-24-plugin-repos-design.md` and this plan's Global Constraints.
+  - **HA-import hint (de/en):** name the plugin as the marketplace shows it. De: „Das Plugin „Home Assistant“ (Repo HSP-HA-Import) ist nicht installiert. …“; en accordingly.
+  - **Branding "Smarthome" → "HomeSphere" wherever a user sees it:**
+    - `web/src/app.html` `<title>`
+    - `web/static/manifest.webmanifest` `name` and `short_name` (both "HomeSphere")
+    - i18n `app_name` (de/en), and other i18n texts naming the product (e.g. `telegram_intro`: „… mit dem Bot dieser HomeSphere-Installation“)
+    - the service-worker fallback title
+    - `internal/api/push_handlers.go` test-push title
+    - `internal/identity/totp.go` `TOTPIssuer`
+    - `internal/notify/telegram/poll.go` link confirmation text
+    - `README.md` title and prose
+    - `docs/betrieb.md` prose, including the 1Password item name „HomeSphere Marktplatz“ in the examples. Keep the systemd unit `Description=HomeSphere`, the unit file name and the binary unchanged.
+  - Update the tests that assert the old strings.
+  - Commit `docs/integrationen-roadmap.md` (already written by the controller) in this task's commit.
+
+- [ ] **Step 1: Rename the plugin repos and commit in each.** Run `grep -rn 'HomeSphere-\(Simulator\|Hue\|HA-Import\)' .` in each repo. Expected: no output. Run `go test ./...` in each. Expected: PASS.
+- [ ] **Step 2: Make the core changes above.** Run `grep -rIn 'HomeSphere-\(Simulator\|Hue\|HA-Import\)' --exclude-dir=node_modules --exclude-dir=.superpowers .`. Expected: no output, apart from the history in the spec/plan that names the old names on purpose (none expected). Run `grep -rIn 'Smarthome' web/src web/static internal cmd README.md docs/betrieb.md --exclude-dir=dist | grep -v 'SmarthomeBridge\|window.smarthome'`. Expected: no user-visible occurrence left.
+- [ ] **Step 3: Verify.** Run `go vet ./... && go test ./... && (cd sdk/go && go test ./...)`, `cd web && npm run check && npx vitest run`, and `make build && make docker && make e2e-ui`. Expected: all pass. Report the counts.
+- [ ] **Step 4: Commit in the core.** Message: `Branding HomeSphere; Plugin-Repos heißen HSP-…`.
 
 ---
 

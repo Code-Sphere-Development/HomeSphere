@@ -1,4 +1,4 @@
-# Smarthome
+# HomeSphere
 
 Eine selbst gehostete Smart-Home-Plattform als Alternative zu Home Assistant – mit feingranularen
 Rechten (Rollen, Gast-Zugänge, Freigaben bis auf einzelne Fähigkeiten), Plugins in eigenen,
@@ -6,15 +6,16 @@ isolierten Prozessen und einer Web-App (PWA) für Telefon, Tablet und Desktop. E
 Go-Binary mit eingebetteter SQLite-Datenbank; kein externer Dienst nötig.
 
 Dieses Repository enthält das **Fundament** (Teilprojekt 1): Kern, Rechte, Geräte und Gruppen,
-Dashboards, Gesundheitsseite, Datensicherung, Plugin-Schnittstelle mit Simulator und einer
-Home-Assistant-Brücke (standardmäßig „nur lesen“), Container und Installer.
+Dashboards, Gesundheitsseite, Datensicherung, Plugin-Schnittstelle, Container und Installer. Simulator,
+Philips Hue und die Home-Assistant-Brücke (standardmäßig „nur lesen“) liegen in eigenen Repositories
+(`HSP-Simulator`, `HSP-Philips-Hue`, `HSP-HA-Import`) und werden über den Marktplatz installiert.
 
 Dazu kommt Teilprojekt 2, die **Funkanbindung**:
 
 - **Zigbee** über Zigbee2MQTT: mitgeliefert (Stick am Server, Koppeln in der Oberfläche) oder als Anbindung an ein
   vorhandenes Zigbee2MQTT (z. B. in Home Assistant), in den Stufen nur lesen, steuern, verwalten
 - **Matter**: Geräte per Kopplungscode übernehmen, auch aus Home Assistant, Apple Home oder der Aqara-App („Gerät teilen“)
-- **Philips Hue** direkt an der Bridge, ohne Cloud
+- **Philips Hue** direkt an der Bridge, ohne Cloud (Plugin im Repository `HSP-Philips-Hue`, Installation über den Marktplatz)
 - Tasten als Ereignisse (Einfach-, Doppel-, Dreifach-, Langdruck), Grund der Nichtverfügbarkeit, Meldung bei Massenausfall
 - eingebauter MQTT-Broker (immer mit Anmeldung, optional im Heimnetz)
 - Seite **Hardware**: erkennt Zigbee-Sticks und prüft die Matter-Voraussetzungen; der Installer reicht Sticks auf Wunsch durch
@@ -104,7 +105,7 @@ Für die Arbeit an der Oberfläche: Kern wie oben starten, dann `cd web && npm r
 | `make test` | Go-Tests (macOS und Linux, ohne root) |
 | `make test-all` | alles ohne Docker: Go, Web-App, TypeScript-SDK und Matter-Plugin |
 | `make test-linux` | alle Go-Tests mit Race-Detector als root im Container `golang:1.27-bookworm` (zusätzlich Plugin-Isolation, Launcher, Rechte im Datenverzeichnis) |
-| `make build` | Binary, Plugin-Binaries (Zigbee, Hue, …) und `fake-z2m` (`CGO_ENABLED=0`) |
+| `make build` | Binary, Plugin-Binaries (Zigbee, …) und `fake-z2m` (`CGO_ENABLED=0`) |
 | `make web` | Web-App bauen (`npm ci`, `vite build`) und einbetten |
 | `make web-test` | Komponententests (Vitest) und `svelte-check` |
 | `make matter` | Matter-Plugin (`plugins-src/matter`, matter.js) bauen: ein Bündel `plugins/matter/dist/main.js` |

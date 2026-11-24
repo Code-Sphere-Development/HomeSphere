@@ -35,8 +35,8 @@ schafft deshalb zuerst ein Go-SDK als eigenes Modul. Danach zieht es die drei Pl
    Der Kern bindet das Modul über `replace => ./sdk/go` ein. Kern und SDK ändern sich also gemeinsam in
    einem Commit, und `proto/` bleibt die einzige Quelle des Protokolls.
 2. **Drei Plugin-Repos:**
-   - Lokal liegen sie als Geschwister-Verzeichnisse des Kerns: `../HomeSphere-Hue`, `../HomeSphere-HA-Import`
-     und `../HomeSphere-Simulator`.
+   - Lokal liegen sie als Geschwister-Verzeichnisse des Kerns: `../HSP-Philips-Hue`, `../HSP-HA-Import`
+     und `../HSP-Simulator`.
    - Jedes ist ein eigenes Go-Modul `github.com/Code-Sphere-Development/<Repo>`.
    - Jedes hängt nur am SDK-Modul und an Fremdbibliotheken.
    - Die Historie der jeweiligen Pfade wird übernommen.
@@ -134,8 +134,8 @@ schafft deshalb zuerst ein Go-SDK als eigenes Modul. Danach zieht es die drei Pl
     `internal/automations/haimport/testdata/`. Das Plugin-Repo behält die Kopie, die seine eigenen
     Tests brauchen.
 - **Ende-zu-Ende (`e2e/run.sh`):**
-  1. Den Simulator aus `SIMULATOR_SRC` holen. Standard ist `$REPO_DIR/../HomeSphere-Simulator`. Fehlt
-     es, wird `git@github.com:Code-Sphere-Development/HomeSphere-Simulator.git` mit `SIMULATOR_REF`
+  1. Den Simulator aus `SIMULATOR_SRC` holen. Standard ist `$REPO_DIR/../HSP-Simulator`. Fehlt
+     es, wird `git@github.com:Code-Sphere-Development/HSP-Simulator.git` mit `SIMULATOR_REF`
      (Standard `main`) in das Arbeitsverzeichnis geklont.
   2. Ihn mit einer temporären `go.work` (Simulator + `sdk/go` des Kerns) für Linux bauen.
   3. Ein abgeleitetes Image `FROM $IMAGE` bauen, das ihn root-eigen nach

@@ -1,6 +1,6 @@
 # Third-party software
 
-This file lists software shipped with or vendored into the Smarthome image
+This file lists software shipped with or vendored into the HomeSphere image
 that is not covered by the project's own license. The image carries this
 file and the license texts under `/usr/share/doc/smarthome/`. Go and npm dependencies of
 the core and the web UI are listed in `go.mod` and `web/package-lock.json`.
@@ -22,7 +22,7 @@ the core and the web UI are listed in `go.mod` and `web/package-lock.json`.
   built unmodified from the tagged source with its own lockfile
   (`pnpm-lock.yaml`) and installed in the image under `/opt/zigbee2mqtt`.
   Its license applies to Zigbee2MQTT and its dependencies, not to the
-  Smarthome code, which does not link against it.
+  HomeSphere code, which does not link against it.
 
 ## Node.js
 

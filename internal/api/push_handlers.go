@@ -109,7 +109,7 @@ func (s *server) deleteMyPushSubscription(w http.ResponseWriter, r *http.Request
 // other refusal is 502 push_failed.
 func (s *server) testMyPushSubscription(w http.ResponseWriter, r *http.Request) {
 	a := authFrom(r.Context())
-	title, body := "Smarthome", "Push-Benachrichtigungen funktionieren."
+	title, body := "HomeSphere", "Push-Benachrichtigungen funktionieren."
 	if a.user.Locale == "en" {
 		body = "Push notifications work."
 	}
