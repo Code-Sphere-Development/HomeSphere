@@ -2255,10 +2255,11 @@
     "intro": "Übernimmt Automationen aus Home Assistant als deaktivierte Regeln. Die Brücke liest Home Assistant nur; in Home Assistant wird nichts geändert, abgeschaltet oder neu geladen. Nicht Übersetzbares wird weggelassen und unten aufgeführt – bitte jede übernommene Regel vor dem Einschalten prüfen.",
     "back": "Zu den Automationen",
     "empty": {
-      "no_plugin": "Es ist keine Home-Assistant-Brücke eingerichtet. Richte das Plugin „Home Assistant“ unter Plugins ein und aktiviere es, dann erscheinen hier die Automationen.",
+      "no_plugin": "Das Plugin „HA-Import“ ist nicht installiert. Installiere es über Erweiterungen › Marktplatz oder lege es von Hand in ein Plugin-Verzeichnis.",
       "not_running": "Die Home-Assistant-Brücke ist aktiviert, läuft aber gerade nicht. Prüfe ihren Status unter Plugins.",
       "unreachable": "Die Home-Assistant-Brücke ist bereit, Home Assistant hat die Automationen aber nicht geliefert. Prüfe die Verbindung in der Brücken-Konfiguration.",
       "plugins": "Zu den Plugins",
+      "market": "Zum Marktplatz",
       "none": "Home Assistant hat keine Automationen."
     },
     "cols": {

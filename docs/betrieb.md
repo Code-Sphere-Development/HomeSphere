@@ -43,8 +43,8 @@ Der Container ([`deploy/compose.yaml`](../deploy/compose.yaml)):
   Benutzer), `KILL` (Plugins unter fremden UIDs beenden). Ermittelt durch Start mit `cap_drop: ALL` und schrittweises
   Hinzufügen; `no-new-privileges` stört den Benutzerwechsel nicht (er läuft über `setuid()`, nicht über setuid-Programme).
 
-Das Image enthält den Kern, die Web-App und die eingebauten Plugins (Simulator, Home-Assistant-Brücke) unter
-`/opt/smarthome/plugins/<id>/`. Der Einstiegspunkt ([`deploy/entrypoint.sh`](../deploy/entrypoint.sh)) legt den
+Das Image enthält den Kern, die Web-App und die eingebauten Plugins (Zigbee, Matter) unter
+`/opt/smarthome/plugins/<id>/`; alle anderen kommen über den Marktplatz (siehe [Plugins](#plugins)). Der Einstiegspunkt ([`deploy/entrypoint.sh`](../deploy/entrypoint.sh)) legt den
 Benutzer `smarthome` (UID/GID 10000) an und startet `smarthome serve --data-dir /data --plugin-dir /opt/smarthome/plugins`
 als root unter `tini`; der Kern senkt danach selbst die Rechte (siehe [Plugin-Isolation](#plugin-isolation)).
 Weitere Argumente hinter dem Image-Namen gehen an `smarthome serve` (z. B. `--listen :8081`).
@@ -76,6 +76,12 @@ Vorher eine Sicherung anlegen (Verwaltung → Datensicherung oder `POST /api/v1/
 Start automatisch. Ein selbst gebautes Image: `make docker` und dann `docker compose up -d` (der Tag in `compose.yaml`
 muss passen).
 
+### Hinweise zum Update auf die Version ohne Hue, HA-Import und Simulator im Image
+
+- **Hue, HA-Import (Home-Assistant-Brücke) und Simulator fehlen nach dem Update**, bis sie installiert sind: Sie sind
+  nicht mehr im Image, sondern eigene Pakete (siehe [Plugins](#plugins)). Ihre Daten unter `<Datenverzeichnis>/plugins/<id>` (`hue`, `hass`, `simulator`) und ihre Konfiguration
+  bleiben erhalten; nach der Installation (gleiche Plugin-ID) übernimmt das Plugin sie wieder.
+
 ### Hinweise zum Update auf die Version mit Marktplatz
 
 - **Zwei-Faktor-Pflicht für Admins ist nach dem Update aus.** Bisher galt sie immer; jetzt ist sie die Einstellung
@@ -103,7 +109,7 @@ wechselt danach auf UID/GID 10000.
 groupadd --gid 10000 smarthome
 useradd --uid 10000 --gid 10000 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin smarthome
 install -o root -g root -m 0755 bin/smarthome /usr/local/bin/smarthome
-for id in simulator hass; do
+for id in zigbee; do
   install -d -o root -g root -m 0755 /opt/smarthome/plugins/$id
   cp -R plugins/$id/. /opt/smarthome/plugins/$id/
 done
@@ -143,7 +149,8 @@ gehen dann nicht an HA. An HA wird nichts verändert außer dem eigenen Benutzer
    (Geräte, Entitäten, Bereiche), die die Brücke liest, sind in HA nur für Admins freigegeben. Ohne Admin-Recht meldet die
    Brücke „HA-Benutzer braucht Admin-Rechte“ und versucht es mit Backoff erneut.
 2. Mit diesem Benutzer in HA anmelden → Profil → Sicherheit → „Langlebiges Zugriffstoken“ erstellen.
-3. In Smarthome: Verwaltung → Plugins → Home Assistant: URL (z. B. `http://192.168.178.44:8123`) und Token eintragen,
+3. In Smarthome das Plugin `hass` (HA-Import) installieren (siehe [Plugins](#plugins)), dann Verwaltung → Plugins →
+   Home Assistant: URL (z. B. `http://192.168.178.44:8123`) und Token eintragen,
    Modus „nur lesen“ lassen, Plugin aktivieren. Das Token wird verschlüsselt gespeichert und nie wieder angezeigt.
 4. Erst wenn alles passt, kann der Modus auf „steuern“ gestellt werden.
 
@@ -223,6 +230,21 @@ Nach 5 Fehlversuchen (Passwort, 2FA-Code, PIN) in 15 Minuten ist ein Konto 15 Mi
    Besitzer der Datenbank (UID 10000) laufen – als root würde er Dateien anlegen, die der Kern nicht mehr öffnen kann; er
    lehnt das deshalb ab. Er funktioniert auch bei laufendem Server und wird protokolliert.
 
+## Plugins
+
+Eingebaut (im Image und mit `make build-all` unter `plugins/`) sind **Zigbee** und **Matter**. **Hue**, **HA-Import**
+(Plugin `hass`, die Home-Assistant-Brücke) und der **Simulator** liegen in eigenen Repositories (`HomeSphere-Hue`,
+`HomeSphere-HA-Import`, `HomeSphere-Simulator`). Dort baut `make package` die Pakete je Plattform
+(`dist/<id>-<version>-<os>-<arch>.tar.gz`); auf zwei Wegen kommen sie in eine Installation:
+
+- **Eigene Marktplatz-Quelle:** die Pakete in einer eigenen Quelle veröffentlichen (siehe [Private Quellen](#private-quellen))
+  und unter Verwaltung → Erweiterungen → Marktplatz installieren.
+- **Von Hand:** das Plugin-Verzeichnis (`plugin/` des Repositorys mit dem gebauten Programm) in ein eigenes
+  Verzeichnis legen und dem Kern mit einem weiteren `--plugin-dir` geben (die Option darf mehrfach stehen). Das
+  Verzeichnis muss wie die eingebauten root gehören (siehe [Plugin-Isolation](#plugin-isolation)).
+
+Neue Plugins sind zunächst deaktiviert: unter Verwaltung → Erweiterungen → Plugins konfigurieren und aktivieren.
+
 ## Plugin-Isolation
 
 Jedes Plugin läuft als eigener Prozess unter eigener UID (ab 20000), ohne Zugriff auf Datenbank, Schlüssel oder die Daten
@@ -246,8 +268,8 @@ und prüft das selbst an – das Datenverzeichnis nie rekursiv `chown`en.
 ## Zigbee, Matter, Hue
 
 Drei Plugins binden Funk- und Herstellersysteme an: **Zigbee** (über Zigbee2MQTT), **Matter** und **Philips Hue**
-(direkt an der Bridge). Alle drei sind im Image enthalten, werden aber nie automatisch eingeschaltet: Verwaltung →
-Plugins → Plugin wählen, konfigurieren, aktivieren. Alle Verwaltungsseiten brauchen die Rolle Administrator.
+(direkt an der Bridge). Zigbee und Matter sind im Image enthalten, Hue wird erst installiert (siehe [Plugins](#plugins)).
+Keines wird automatisch eingeschaltet: Verwaltung → Plugins → Plugin wählen, konfigurieren, aktivieren. Alle Verwaltungsseiten brauchen die Rolle Administrator.
 
 Die Einrichtungsschritte in diesem Abschnitt gelten für die Web-Oberfläche; die Seite **Verwaltung → Hardware** zeigt
 vorab, was der Rechner bietet (siehe [Hardware-Seite](#hardware-seite)).
@@ -362,7 +384,7 @@ Das Matter-Plugin ist ein eigener Matter-Controller (matter.js). Es öffnet nur 
 
 ### Hue
 
-Das Hue-Plugin spricht direkt mit der Hue-Bridge (CLIP v2), ohne Cloud.
+Das Hue-Plugin (eigenes Paket, siehe [Plugins](#plugins)) spricht direkt mit der Hue-Bridge (CLIP v2), ohne Cloud.
 
 1. Plugins → Hue: Adresse der Bridge eingeben (oder suchen lassen) und **Koppeln** wählen.
 2. Innerhalb von 30 Sekunden die **runde Link-Taste** oben auf der Bridge drücken. Das Plugin erhält einen Schlüssel und
