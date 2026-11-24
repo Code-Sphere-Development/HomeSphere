@@ -205,6 +205,21 @@ export function namedIcon(icon?: string | null): string | undefined {
   return name && Object.hasOwn(named, name) ? named[name] : undefined;
 }
 
+/** The names of the known icons (without "mdi:"), sorted: suggestions for icon fields. */
+export const ICON_NAMES: readonly string[] = Object.keys(named).sort();
+
+/**
+ * Normalises what someone typed into an icon field: a known icon with or
+ * without the "mdi:" prefix ("home", "MDI:Home") becomes "mdi:home"; empty
+ * stays ""; an unknown name gives null (it would show the fallback icon).
+ */
+export function normalizeIcon(raw: string): string | null {
+  const s = raw.trim().toLowerCase();
+  if (s === '') return '';
+  const name = s.startsWith('mdi:') ? s.slice(4) : s;
+  return Object.hasOwn(named, name) ? `mdi:${name}` : null;
+}
+
 /**
  * The SVG path for an icon name ("mdi:lightbulb"); an empty or unknown name
  * falls back to the default icon of the display type, then to a neutral one.

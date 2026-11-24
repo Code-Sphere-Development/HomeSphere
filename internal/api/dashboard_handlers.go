@@ -33,12 +33,16 @@ type dashboardView struct {
 	Background    backgroundView `json:"background"`
 }
 
-// backgroundView is the background of a dashboard; URL is set for images.
+// backgroundView is the background of a dashboard. HasImage and URL are set
+// when an image is stored, also behind a preset or none (the dialog can
+// switch back to it); they come only with the single-dashboard answers
+// (viewDashboardWithImage), lists leave them out.
 type backgroundView struct {
-	Kind   string `json:"kind"`
-	Preset string `json:"preset,omitempty"`
-	Dim    *int   `json:"dim,omitempty"`
-	URL    string `json:"url,omitempty"`
+	Kind     string `json:"kind"`
+	Preset   string `json:"preset,omitempty"`
+	Dim      *int   `json:"dim,omitempty"`
+	HasImage bool   `json:"has_image,omitempty"`
+	URL      string `json:"url,omitempty"`
 }
 
 func viewBackground(b dashboards.Background) backgroundView {
@@ -486,7 +490,7 @@ func (s *server) adminPatchDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAdmin(r, "dashboard.update", "dashboard", d.ID, d.Title,
 		map[string]any{"before": viewDashboard(before), "after": viewDashboard(d)})
-	writeJSON(w, http.StatusOK, viewDashboard(d))
+	writeJSON(w, http.StatusOK, s.viewDashboardWithImage(r.Context(), d))
 }
 
 func (s *server) adminDeleteDashboard(w http.ResponseWriter, r *http.Request) {
@@ -742,10 +746,9 @@ func (s *server) getBackgroundImage(w http.ResponseWriter, r *http.Request) {
 // viewDashboardWithImage is viewDashboard with the image URL set.
 func (s *server) viewDashboardWithImage(ctx context.Context, d dashboards.Dashboard) dashboardView {
 	v := viewDashboard(d)
-	if d.Background.Kind == dashboards.BackgroundImage {
-		if h := s.deps.Dashboards.BackgroundImageHash(ctx, d.ID); h != "" {
-			v.Background.URL = "/api/v1/dashboards/" + d.ID + "/background-image?v=" + h
-		}
+	if h := s.deps.Dashboards.BackgroundImageHash(ctx, d.ID); h != "" {
+		v.Background.HasImage = true
+		v.Background.URL = "/api/v1/dashboards/" + d.ID + "/background-image?v=" + h
 	}
 	return v
 }

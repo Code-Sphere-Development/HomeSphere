@@ -13,7 +13,7 @@ import (
 
 var testPNG = append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{7}, 64)...)
 
-// rawPut sends data as the raw body (like the web UI uploading a file).
+// raw sends data as the raw body (like the web UI uploading a file).
 func (b *browser) raw(method, path string, data []byte) result {
 	b.e.t.Helper()
 	req, err := http.NewRequest(method, b.e.srv.URL+path, bytes.NewReader(data))
@@ -209,5 +209,48 @@ func TestBackgroundImageDeleteAndDashboardDelete(t *testing.T) {
 	}
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Fatalf("file stays: %v", err)
+	}
+}
+
+// An image kept behind a preset is announced (has_image plus url), so the
+// settings dialog can switch back to it without a new upload.
+func TestBackgroundHasImage(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	id, slug := newDash(t, admin, "Haus", nil)
+	view := func() map[string]any {
+		g := admin.do("GET", dashPath+"/"+slug, nil)
+		return g.body["dashboard"].(map[string]any)["background"].(map[string]any)
+	}
+	if bg := view(); bg["has_image"] == true || bg["url"] != nil {
+		t.Fatalf("without image: %v", bg)
+	}
+	r := admin.raw("PUT", bgAdmin(id), testPNG)
+	var put struct {
+		Background map[string]any `json:"background"`
+	}
+	if r.status != 200 || json.Unmarshal(r.raw, &put) != nil || put.Background["has_image"] != true {
+		t.Fatalf("put: %d %s", r.status, r.raw)
+	}
+	if bg := view(); bg["kind"] != "image" || bg["has_image"] != true || bg["url"] == nil {
+		t.Fatalf("image: %v", bg)
+	}
+	r = admin.do("PATCH", "/api/v1/admin/dashboards/"+id, map[string]any{"background": map[string]any{"kind": "preset", "preset": "ocean"}})
+	if r.status != 200 || r.body["background"].(map[string]any)["has_image"] != true {
+		t.Fatalf("patch: %d %s", r.status, r.raw)
+	}
+	if bg := view(); bg["kind"] != "preset" || bg["has_image"] != true || bg["url"] == nil {
+		t.Fatalf("preset over image: %v", bg)
+	}
+	// Back to the kept image without an upload.
+	r = admin.do("PATCH", "/api/v1/admin/dashboards/"+id, map[string]any{"background": map[string]any{"kind": "image", "dim": 20}})
+	if r.status != 200 {
+		t.Fatalf("back to image: %d %s", r.status, r.raw)
+	}
+	if r := admin.raw("DELETE", bgAdmin(id), nil); r.status != 204 {
+		t.Fatalf("delete: %d", r.status)
+	}
+	if bg := view(); bg["has_image"] == true || bg["url"] != nil {
+		t.Fatalf("after delete: %v", bg)
 	}
 }

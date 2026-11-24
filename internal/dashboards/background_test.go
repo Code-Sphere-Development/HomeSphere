@@ -136,3 +136,47 @@ func TestBackgroundDeleteKeepsPreset(t *testing.T) {
 		t.Fatalf("%+v %v", got.Background, err)
 	}
 }
+
+// A replacement of the same size within the file system's mtime
+// granularity must still change the hash (the ?v= of the image url).
+func TestBackgroundImageHashSameSizeReplacement(t *testing.T) {
+	f, d, dir := bgFixture(t)
+	ctx := context.Background()
+	other := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{1}, 32)...)
+	p := filepath.Join(dir, d.ID)
+	if _, err := f.svc.SetBackgroundImage(ctx, d.ID, pngBytes); err != nil {
+		t.Fatal(err)
+	}
+	first := f.svc.BackgroundImageHash(ctx, d.ID)
+	fi, err := os.Stat(p)
+	if err != nil || first == "" {
+		t.Fatalf("first: %q %v", first, err)
+	}
+	if _, err := f.svc.SetBackgroundImage(ctx, d.ID, other); err != nil {
+		t.Fatal(err)
+	}
+	// Same size, same mtime as the first file (coarse timestamps).
+	if err := os.Chtimes(p, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	second := f.svc.BackgroundImageHash(ctx, d.ID)
+	if second == "" || second == first {
+		t.Fatalf("hash after replacement: %q (first %q)", second, first)
+	}
+	// Removed and stored again: same story.
+	if _, err := f.svc.DeleteBackgroundImage(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.svc.BackgroundImageHash(ctx, d.ID); got != "" {
+		t.Fatalf("hash without image: %q", got)
+	}
+	if _, err := f.svc.SetBackgroundImage(ctx, d.ID, pngBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(p, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.svc.BackgroundImageHash(ctx, d.ID); got != first {
+		t.Fatalf("hash after re-upload: %q, want %q", got, first)
+	}
+}

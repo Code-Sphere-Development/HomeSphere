@@ -295,7 +295,8 @@ test('saving the settings patches title, icon and background, then reloads the d
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Dashboard-Einstellungen' })).toBeNull());
   const patch = calls.find((c) => c.method === 'PATCH');
   expect(patch?.url).toBe('/api/v1/admin/dashboards/dash1');
-  expect(patch?.body).toEqual({ title: 'Wohnung', icon: 'home', nav_icon: '', show_in_sidebar: true, background: { kind: 'preset', preset: 'ocean' } });
+  // "home" is saved as the known icon name.
+  expect(patch?.body).toEqual({ title: 'Wohnung', icon: 'mdi:home', nav_icon: '', show_in_sidebar: true, background: { kind: 'preset', preset: 'ocean' } });
   await waitFor(() => expect(calls.some((c) => c.url.includes('/me/navigation'))).toBe(true));
   expect(calls.some((c) => c.url.includes('/dashboards/mein'))).toBe(true);
   // Still in edit mode.
@@ -329,4 +330,24 @@ test('no background: no background layer', async () => {
   const { container } = render(Page);
   await screen.findByRole('heading', { name: 'Mein Dashboard' });
   expect(container.querySelector('.dash-bg')).toBeNull();
+});
+
+test('an image that fails to load leaves no dim layer behind', async () => {
+  background = { kind: 'image', dim: 40, url: '/api/v1/dashboards/dash1/background-image?v=gone' };
+  app.set({ me: me(false), navigation: null, plugins: [], apps: [] });
+  const { container } = render(Page);
+  await screen.findByRole('heading', { name: 'Mein Dashboard' });
+  const img = container.querySelector<HTMLImageElement>('.dash-bg img');
+  expect(img).not.toBeNull();
+  await fireEvent.error(img!);
+  await waitFor(() => expect(container.querySelector('.dash-bg')).toBeNull());
+});
+
+test('a preset over a kept image shows the preset, not the image', async () => {
+  background = { kind: 'preset', preset: 'dusk', has_image: true, url: '/api/v1/dashboards/dash1/background-image?v=abc' };
+  app.set({ me: me(false), navigation: null, plugins: [], apps: [] });
+  const { container } = render(Page);
+  await screen.findByRole('heading', { name: 'Mein Dashboard' });
+  expect(container.querySelector('.dash-bg')?.getAttribute('style')).toContain('var(--dash-bg-dusk)');
+  expect(container.querySelector('.dash-bg img')).toBeNull();
 });
