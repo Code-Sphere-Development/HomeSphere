@@ -3,12 +3,18 @@ import { deleteLayout, loadDashboard, putLayout, type Layout } from '$lib/dashbo
 import { errorMessage } from '$lib/errors';
 import type { FormFactor } from '$lib/formfactor';
 import { t } from '$lib/i18n';
-import { columns, place, reflow, type LayoutV2 } from '$lib/layout';
+import { columns, place, reflow, tabLayout, type LayoutV2, type LayoutV3 } from '$lib/layout';
 import { createHistory, type History } from './undo';
 
 /** The editor state of one form factor. */
 export interface Draft {
+  /** The sections (and fit) of the first tab, as edited. */
   history: History<LayoutV2>;
+  /**
+   * The whole layout as loaded (every tab placed on this grid): the other
+   * tabs and every subheader are saved unchanged around the edited first tab.
+   */
+  full: LayoutV3;
   /** Revision of the own layout on the server (0: none). */
   revision: number;
   /** The form factor the shown layout is inherited from (null: own or none at all). */
@@ -27,6 +33,28 @@ export type SaveResult = 'saved' | 'conflict' | 'error' | 'nothing';
 const ORDER: FormFactor[] = ['desktop', 'tablet', 'phone'];
 
 const json = (l: LayoutV2) => JSON.stringify(l);
+
+/** Every tab of l placed on the grid of `cols` (reflowed from `from` columns when inherited). */
+function placeTabs(l: LayoutV3, cols: number, from: number | null): LayoutV3 {
+  return {
+    ...l,
+    tabs: l.tabs.map((tab) => {
+      const v2 = tabLayout(l.fit, tab.sections);
+      return { ...tab, sections: (from !== null ? reflow(v2, from, cols) : place(v2, cols)).sections };
+    })
+  };
+}
+
+/** The first tab of l as the v2 layout the editor works on (until the editor knows tabs). */
+function firstTab(l: LayoutV3): LayoutV2 {
+  return tabLayout(l.fit, l.tabs[0]?.sections ?? []);
+}
+
+/** full with the edited first tab (sections and fit) put back; other tabs and subheaders unchanged. */
+function withFirstTab(full: LayoutV3, edited: LayoutV2): LayoutV3 {
+  const [first, ...rest] = full.tabs.length > 0 ? full.tabs : [{ id: 'main', subheader: [], sections: [] }];
+  return { version: 3, fit: edited.fit, tabs: [{ ...first, sections: edited.sections }, ...rest] };
+}
 
 /** Message for a refused save: the layout codes of the core (with its detail), else the general one. */
 export function saveErrorMessage(e: unknown): string {
@@ -139,9 +167,11 @@ export class EditorDrafts {
       if (my !== this.#seq) return;
       const cols = columns(ff);
       const from = d.inherited_from && d.inherited_from !== ff ? d.inherited_from : null;
-      const base = from ? reflow(d.layout as LayoutV2, columns(from), cols) : place(d.layout as LayoutV2, cols);
+      const full = placeTabs(d.layout, cols, from ? columns(from) : null);
+      const base = firstTab(full);
       this.#drafts.set(ff, {
         history: createHistory(base),
+        full,
         revision: d.revision,
         inheritedFrom: from,
         own: !from,
@@ -230,9 +260,11 @@ export class EditorDrafts {
       for (const ff of todo) {
         const d = this.#drafts.get(ff)!;
         const layout = d.history.current;
+        const full = withFirstTab(d.full, layout);
         try {
-          d.revision = await putLayout(this.dashboardId, ff, d.revision, layout as Layout);
+          d.revision = await putLayout(this.dashboardId, ff, d.revision, full as Layout);
           this.storedAny = true;
+          d.full = full;
           d.saved = json(layout);
           d.conflict = false;
           d.error = '';

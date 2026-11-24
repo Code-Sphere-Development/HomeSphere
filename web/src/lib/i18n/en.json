@@ -375,7 +375,8 @@
     "not_found": "This dashboard does not exist or you may not open it.",
     "collapse": "Collapse section “{title}”",
     "expand": "Expand section “{title}”",
-    "widget_error": "This widget could not be shown."
+    "widget_error": "This widget could not be shown.",
+    "tabs": "Views"
   },
   "devices": {
     "search": "Search",
@@ -1585,6 +1586,30 @@
     },
     "health": {
       "unavailable": "The health status could not be loaded."
+    },
+    "info": {
+      "count": {
+        "light": "Lights on",
+        "switch": "Switches on",
+        "door": "Doors open",
+        "window": "Windows open",
+        "motion": "Motion detected",
+        "water": "Water detected",
+        "lock": "Locks unlocked",
+        "media_player": "Media active"
+      },
+      "average": {
+        "temperature": "Avg. temperature",
+        "humidity": "Avg. humidity",
+        "air_quality": "Avg. air quality"
+      },
+      "tasks": {
+        "due_today": "due today",
+        "overdue": "overdue"
+      },
+      "health": {
+        "problems": "Problems"
+      }
     }
   },
   "editor": {

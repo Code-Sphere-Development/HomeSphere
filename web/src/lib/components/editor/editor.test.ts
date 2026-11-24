@@ -83,11 +83,20 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+/** What the core answers: layout version 3, the v2 test layouts as its single tab "main". */
+const asV3 = (l: LayoutV2) => ({ version: 3, fit: l.fit, tabs: [{ id: 'main', subheader: [], sections: l.sections }] });
+
+/** The edited first tab of a stored (version 3) layout as a v2 layout. */
+const firstTabOf = (put: unknown): LayoutV2 => {
+  const l = (put as { layout: { fit: boolean; tabs: { sections: LayoutV2['sections'] }[] } }).layout;
+  return { version: 2, fit: l.fit, sections: l.tabs[0].sections };
+};
+
 function serveDashboard(layoutFor: Partial<Record<string, { layout: LayoutV2; revision: number; inherited_from: string | null }>>) {
   routes['GET /dashboards/mein'] = (c) => {
     const ff = new URL(c.url, 'http://x').searchParams.get('form_factor') ?? 'desktop';
     const v = layoutFor[ff] ?? { layout: { version: 2, fit: false, sections: [] }, revision: 0, inherited_from: null };
-    return json({ dashboard, ...v });
+    return json({ dashboard, tabs: [{ id: 'main', title: '', icon: '' }], ...v, layout: asV3(v.layout) });
   };
   routes['GET /admin/areas'] = () => json({ areas: [{ id: 'a1', name: 'Küche', position: 1 }] });
 }
@@ -143,9 +152,28 @@ test('drafts: an own layout created from the inherited one is the reflowed copy 
   ]);
   expect(await d.save()).toBe('saved');
   const put = calls.find((c) => c.method === 'PUT')!;
-  expect(put.body).toMatchObject({ revision: 0, layout: { version: 2 } });
+  expect(put.body).toMatchObject({ revision: 0, layout: { version: 3, tabs: [{ id: 'main', subheader: [] }] } });
   expect(d.dirty()).toBe(false);
   expect(d.draft()!.revision).toBe(1);
+});
+
+test('drafts edit the first tab; other tabs and every subheader are saved unchanged', async () => {
+  const og = { id: 'og', subheader: [{ id: 'i2', type: 'info_health' }], sections: [{ id: 's2', title: 'OG', area_id: '', collapsible: false, widgets: [{ id: 'w2', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'b' }] }] };
+  const main = { id: 'main', subheader: [{ id: 'i1', type: 'info_count', config: { display_type: 'light' } }], sections: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]).sections };
+  routes['GET /dashboards/mein'] = () =>
+    json({ dashboard, tabs: [{ id: 'main', title: 'EG', icon: '' }, { id: 'og', title: 'OG', icon: '' }], layout: { version: 3, fit: false, tabs: [main, og] }, revision: 2, inherited_from: null });
+  routes['PUT /admin/dashboards/dash1/layouts/desktop'] = () => json({ revision: 3 });
+  const d = new EditorDrafts('dash1', 'mein');
+  await d.select('desktop');
+  expect(d.layout!.sections.map((s) => s.id)).toEqual(['s1']);
+  d.apply(keyEdit(d.layout!, 'w1', 'ArrowRight', false, 12, limitsOf(undefined))!);
+  expect(await d.save()).toBe('saved');
+  const put = calls.find((c) => c.method === 'PUT')!.body as { layout: { version: number; tabs: typeof main[] } };
+  expect(put.layout.version).toBe(3);
+  expect(put.layout.tabs.map((t) => t.id)).toEqual(['main', 'og']);
+  expect(put.layout.tabs[0].subheader).toEqual(main.subheader);
+  expect(put.layout.tabs[0].sections[0].widgets[0].x).toBe(1);
+  expect(put.layout.tabs[1]).toEqual(og);
 });
 
 test('save sends the loaded revision; a 409 is a conflict and nothing is marked saved', async () => {
@@ -227,7 +255,8 @@ test('removing an own layout deletes it on the server and inherits again', async
   routes['GET /dashboards/mein'] = () =>
     json({
       dashboard,
-      layout: layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }]),
+      tabs: [{ id: 'main', title: '', icon: '' }],
+      layout: asV3(layoutOf([{ id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' }])),
       revision: deleted ? 0 : 2,
       inherited_from: deleted ? 'tablet' : null
     });
@@ -333,6 +362,22 @@ test('palette lists capabilities, groups, areas and widget types sorted by name 
   expect(entries.some((e) => e.key === 'w:clock')).toBe(true);
   expect(searchPalette(entries, 'wohnzimmer decke').map((e) => e.key)).toEqual(['c:l']);
   expect(searchPalette(entries, 'küche').map((e) => e.key)).toEqual(['a:a1']);
+});
+
+test('the grid palette never offers info chips (zone subheader); they are registered for the subheader', () => {
+  const temp = cap('t', 'temperature', { type: 'sensor' });
+  const entries = paletteEntries([dev(temp, 'Thermometer')], []);
+  const types = entries.flatMap((e) => e.types);
+  expect(types.some((x) => x.startsWith('info_'))).toBe(false);
+  expect(registry.listWidgets().some((w) => w.spec.zone === 'subheader')).toBe(false);
+  expect(registry.listWidgets({ displayType: 'temperature' }).some((w) => w.spec.type === 'info_value')).toBe(false);
+  expect(registry.listWidgets({ zone: 'subheader' }).map((w) => w.spec.type).sort()).toEqual([
+    'info_average',
+    'info_count',
+    'info_health',
+    'info_tasks',
+    'info_value'
+  ]);
 });
 
 test('palette names sort naturally: "Zimmer 2" before "Zimmer 10"', () => {
@@ -441,7 +486,7 @@ test('edit mode: foreign widgets still loading are not broken and are saved unch
   await fireEvent.keyDown(await tileOf(container, 'w1'), { key: 'ArrowDown' });
   await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-  const put = calls.find((c) => c.method === 'PUT')!.body as { layout: LayoutV2 };
+  const put = { layout: firstTabOf(calls.find((c) => c.method === 'PUT')!.body) };
   expect(put.layout.sections[0].widgets.find((w) => w.id === 'w2')).toMatchObject(foreign);
 
   // Loaded, and the type does not exist: now it is broken.
@@ -555,7 +600,7 @@ test('edit mode: widget settings open as a modal; cancel drops, "Übernehmen" ap
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-  const put = calls.find((c) => c.method === 'PUT')!.body as { layout: LayoutV2 };
+  const put = { layout: firstTabOf(calls.find((c) => c.method === 'PUT')!.body) };
   expect(put.layout.sections[0].widgets).toEqual([]);
   expect(put.layout.sections[1].widgets[0]).toMatchObject({ id: 'w1', config: { text: 'Neu' } });
 });
@@ -623,7 +668,7 @@ test('widget settings modal: a form with errors stays open and keeps what was en
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-  const put = calls.find((c) => c.method === 'PUT')!.body as { layout: LayoutV2 };
+  const put = { layout: firstTabOf(calls.find((c) => c.method === 'PUT')!.body) };
   expect(put.layout.sections[1].widgets[0]).toMatchObject({ id: 'w1', config: { city: 'Bonn' } });
 });
 
