@@ -127,7 +127,9 @@
     "group_empty": "Eine Gruppe braucht mindestens ein Mitglied.",
     "group_member_invalid": "Ein gewähltes Mitglied gibt es nicht (mehr) oder es lässt sich nicht gruppieren.",
     "group_cycle": "Eine Gruppe darf sich nicht (auch nicht über andere Gruppen) selbst enthalten.",
-    "not_convertible": "Die Dashboards „Aufgaben“ und „Kalender“ passen sich an die Rechte jedes Betrachters an und können weder umgewandelt noch als Vorlage exportiert werden."
+    "not_convertible": "Die Dashboards „Aufgaben“ und „Kalender“ passen sich an die Rechte jedes Betrachters an und können weder umgewandelt noch als Vorlage exportiert werden.",
+    "calendar_limit": "Das Limit von 20 Quellen oder 50 Kalendern ist erreicht.",
+    "calendar_remote": "Der Kalenderserver hat nicht geantwortet."
   },
   "state": {
     "unknown": "unbekannt",
@@ -286,7 +288,8 @@
       "plugin_page": "Integration {name}",
       "plugin": "Seite der Integration",
       "market": "Plugins, Widgets, Vorlagen und Apps aus Quellen",
-      "tasks": "Listen, Erinnerungen und Rechte"
+      "tasks": "Listen, Erinnerungen und Rechte",
+      "calendars": "Quellen, Kalender und Rechte"
     },
     "areas": {
       "users": "Benutzer",
@@ -299,7 +302,8 @@
       "extensions": "Erweiterungen",
       "system": "System",
       "network": "Netzwerk",
-      "tasks": "Aufgaben"
+      "tasks": "Aufgaben",
+      "calendars": "Kalender"
     },
     "areas_desc": {
       "users": "Benutzer, Rollen, Freigaben, Einladungen, API-Tokens",
@@ -312,7 +316,8 @@
       "extensions": "Marktplatz, Plugins, Widget-Pakete, Apps",
       "system": "Einstellungen, Zustand, Sicherung, Protokoll, MQTT, HA-Import",
       "network": "Zigbee, Matter und Funk-Hardware",
-      "tasks": "Listen, Erinnerungen und Rechte"
+      "tasks": "Listen, Erinnerungen und Rechte",
+      "calendars": "Quellen, Kalender und Rechte"
     },
     "not_found_title": "Seite nicht gefunden",
     "no_integrations": "Keine Integration mit eigenen Seiten aktiv. Plugins aktivierst du unter Erweiterungen › Plugins."
@@ -1539,6 +1544,107 @@
       "recurrence": "Wiederholung",
       "once": "einmalig",
       "no_tasks": "Keine offenen Aufgaben."
+    },
+    "calendars": {
+      "title": "Kalender",
+      "intro": "Kalenderquellen (CalDAV, iCloud, ICS-Abo), ihre Kalender und wer sie nutzen darf. Termine werden im Kalender-Dashboard angezeigt und bearbeitet.",
+      "add_source": "Quelle hinzufügen",
+      "none": "Noch keine Quellen.",
+      "columns": {
+        "name": "Name",
+        "kind": "Art",
+        "calendars": "Kalender",
+        "last_sync": "Letzter Abgleich",
+        "status": "Status"
+      },
+      "kinds": {
+        "icloud": "iCloud",
+        "caldav": "CalDAV",
+        "ics": "ICS-Abo"
+      },
+      "kind": "Art",
+      "icloud_hint": "iCloud braucht ein app-spezifisches Passwort (unter appleid.apple.com erzeugen), nicht das Apple-Passwort.",
+      "caldav_hint": "Adresse des Servers oder direkt eines Kalenders, z. B. https://cloud.example.org/remote.php/dav.",
+      "ics_hint": "Adresse eines Kalender-Abos (.ics), das nur gelesen wird.",
+      "name": "Name der Quelle",
+      "url": "Adresse",
+      "username": "Benutzername",
+      "password": "Passwort",
+      "password_set": "gesetzt",
+      "password_none": "keins",
+      "password_new": "Neues Passwort",
+      "password_keep": "Leer lassen, um das gespeicherte Passwort zu behalten.",
+      "password_remove": "Gespeichertes Passwort entfernen",
+      "interval": "Abgleich alle (Minuten)",
+      "check": "Verbindung prüfen",
+      "checking": "Prüfe …",
+      "found": "Gefundene Kalender",
+      "found_none": "Auf dem Server wurden keine Kalender gefunden.",
+      "ics_events": "Der Kalender enthält {n} Termine.",
+      "ics_events_one": "Der Kalender enthält 1 Termin.",
+      "select_calendars": "Kalender übernehmen",
+      "writable": "schreibbar",
+      "read_only": "nur lesen",
+      "save": "Quelle speichern",
+      "cancel": "Abbrechen",
+      "never": "noch nie",
+      "status_ok": "In Ordnung",
+      "status_pending": "Wartet auf ersten Abgleich",
+      "sync_now": "Jetzt abgleichen",
+      "syncing": "Gleiche ab …",
+      "synced": "Abgleich abgeschlossen.",
+      "last_sync": "Letzter Abgleich",
+      "error": "Fehler",
+      "settings": "Einstellungen",
+      "confirm_delete": "Die Quelle „{name}“ wird mit allen Kalendern, Terminen und Rechten entfernt. Auf dem Server bleibt alles unverändert.",
+      "calendars": "Kalender",
+      "calendars_hint": "Kalender hinzunehmen oder entfernen. Dafür wird die Verbindung erneut geprüft.",
+      "recheck": "Kalender neu laden",
+      "apply_calendars": "Auswahl übernehmen",
+      "calendars_none": "Diese Quelle hat noch keine Kalender.",
+      "calendar_name": "Name",
+      "calendar_color": "Farbe",
+      "calendar_color_auto": "Automatisch (aus der Palette)",
+      "calendar_source": "Quelle",
+      "calendar_writable": "Schreiben",
+      "calendar_writable_yes": "ja",
+      "calendar_writable_no": "nein",
+      "open": "Öffnen",
+      "access": "Rechte",
+      "access_hint": "Admins dürfen immer alles. Ein Eintrag für einen Benutzer geht seinen Rollen vor, sonst gilt die höchste Stufe seiner Rollen. Ohne Eintrag ist der Kalender unsichtbar.",
+      "admins_only": "Nur Admins",
+      "subject": "Benutzer oder Rolle",
+      "level": "Stufe",
+      "levels": {
+        "view": "Ansehen",
+        "edit": "Bearbeiten"
+      },
+      "level_hints": {
+        "view": "Sieht den Kalender; private Termine nur mit Zeit.",
+        "edit": "Sieht alles und legt Termine an, ändert und löscht sie (bei schreibbaren Kalendern)."
+      },
+      "add_access": "Recht hinzufügen",
+      "edit_access": "Recht bearbeiten",
+      "confirm_remove_access": "{subject} verliert das Recht auf diesen Kalender.",
+      "problems": "Hinweise",
+      "problem": {
+        "rrule_unsupported": "Wiederholung nicht unterstützt",
+        "tz_unknown": "Unbekannte Zeitzone",
+        "truncated": "Gekürzt (zu viele Termine)"
+      },
+      "errors": {
+        "auth": "Anmeldung abgelehnt",
+        "not_found": "Kalender nicht gefunden",
+        "unreachable": "Server nicht erreichbar",
+        "timeout": "Zeitüberschreitung",
+        "too_large": "Antwort zu groß",
+        "bad_response": "Ungültige Antwort des Servers",
+        "secret_missing": "Passwort fehlt",
+        "unknown": "Abgleich fehlgeschlagen"
+      },
+      "not_found": "Quelle oder Kalender nicht gefunden.",
+      "back": "Zur Übersicht",
+      "password_required": "Bei geänderter Adresse oder geändertem Benutzernamen muss das Passwort neu eingegeben werden."
     }
   },
   "hardware": {
@@ -1876,7 +1982,11 @@
       "due_days": "Tage",
       "task_title": "Titel der Aufgabe",
       "person_on_duty": "Zuständige Person",
-      "assignee": "Zuständig"
+      "assignee": "Zuständig",
+      "edge": "Zeitpunkt",
+      "offset_min": "Versatz (Minuten)",
+      "match": "Titel enthält (optional)",
+      "calendar_ids": "Kalender (keine: alle sichtbaren)"
     },
     "errors": {
       "unknown_type": "Unbekannte Art.",
@@ -1901,7 +2011,8 @@
       "health": "Gesundheitsproblem",
       "availability": "Gerät wird (nicht) erreichbar",
       "task_due": "Aufgabe fällig",
-      "task_completed": "Aufgabe erledigt"
+      "task_completed": "Aufgabe erledigt",
+      "calendar_event": "Termin beginnt / endet"
     },
     "condition_types": {
       "state": "Gerätezustand",
@@ -1913,7 +2024,8 @@
       "and": "Alle gleichzeitig (und)",
       "or": "Eine davon (oder)",
       "not": "Nicht",
-      "script": "Skript"
+      "script": "Skript",
+      "calendar_active": "Termin läuft"
     },
     "action_types": {
       "command": "Gerät steuern",
@@ -2059,7 +2171,27 @@
       "task_due_in_one": "fällig morgen",
       "task_undated": "ohne Fälligkeit",
       "task_due_some": "eine bestimmte Aufgabe fällig wird",
-      "task_completed_some": "eine bestimmte Aufgabe erledigt wird"
+      "task_completed_some": "eine bestimmte Aufgabe erledigt wird",
+      "all_calendars": "allen Kalendern",
+      "unknown_calendar": "(unbekannter Kalender)",
+      "calendar_start": "ein Termin in {calendars} beginnt",
+      "calendar_start_match": "ein Termin mit „{match}“ in {calendars} beginnt",
+      "calendar_end": "ein Termin in {calendars} endet",
+      "calendar_end_match": "ein Termin mit „{match}“ in {calendars} endet",
+      "preview_start": "Beginn von Terminen in {calendars}",
+      "preview_start_match": "Beginn von Terminen mit ‚{match}‘ in {calendars}",
+      "preview_end": "Ende von Terminen in {calendars}",
+      "preview_end_match": "Ende von Terminen mit ‚{match}‘ in {calendars}",
+      "calendar_active": "ein Termin in {calendars} läuft",
+      "calendar_active_match": "ein Termin mit „{match}“ in {calendars} läuft",
+      "offset_minutes_before": "{n} Minuten vorher",
+      "offset_minutes_one_before": "1 Minute vorher",
+      "offset_minutes_after": "{n} Minuten nachher",
+      "offset_minutes_one_after": "1 Minute nachher",
+      "offset_hours_before": "{n} Stunden vorher",
+      "offset_hours_one_before": "1 Stunde vorher",
+      "offset_hours_after": "{n} Stunden nachher",
+      "offset_hours_one_after": "1 Stunde nachher"
     },
     "trace": {
       "title": "Ablaufprotokoll",
@@ -2162,7 +2294,9 @@
         "interval": "Intervall",
         "task_due": "Aufgabe fällig",
         "task_completed": "Aufgabe erledigt",
-        "task_create": "Aufgabe anlegen"
+        "task_create": "Aufgabe anlegen",
+        "calendar_event": "Termin beginnt / endet",
+        "calendar_active": "Termin läuft"
       }
     },
     "status": {
@@ -2330,7 +2464,16 @@
     "task_due_in": "in … Tagen",
     "task_due_hint": "Feuert einmal je Fälligkeit: zur Uhrzeit der Aufgabe, ohne Uhrzeit zur Standard-Erinnerungszeit. Löst nicht aus, wenn die Aufgabe erst nach ihrer Fälligkeit angelegt, geändert oder verspätet erledigt wurde. Der Besitzer der Regel braucht auf der Liste mindestens das Recht Ansehen.",
     "task_completed_hint": "Feuert beim Abhaken. Die Person ist die, die gerade dran war. Der Besitzer der Regel braucht auf der Liste mindestens das Recht Ansehen.",
-    "task_create_hint": "Der Besitzer der Regel braucht auf der Liste das Recht Bearbeiten. Die Fälligkeit zählt ab dem Tag des Laufs."
+    "task_create_hint": "Der Besitzer der Regel braucht auf der Liste das Recht Bearbeiten. Die Fälligkeit zählt ab dem Tag des Laufs.",
+    "calendar_edge": {
+      "start": "Beginn des Termins",
+      "end": "Ende des Termins"
+    },
+    "calendar_offset_hint": "Negativ: vorher, positiv: nachher (höchstens 1440 Minuten).",
+    "calendar_none": "Es gibt noch keine Kalender (keine Auswahl = alle sichtbaren).",
+    "match_hint": "Ein Teil des Titels, ohne Groß-/Kleinschreibung. Leer: alle Termine.",
+    "calendar_event_hint": "Feuert zum Beginn oder Ende jedes passenden Termins. Nach einem Neustart werden nur Zeitpunkte nachgeholt, die höchstens 5 Minuten zurückliegen. Der Besitzer der Regel braucht auf den Kalendern mindestens das Recht Ansehen; private Termine lösen aus, nennen den Titel aber nur mit Bearbeiten-Recht.",
+    "calendar_active_hint": "Wahr, solange jetzt ein passender Termin läuft. Der Besitzer der Regel braucht auf den Kalendern mindestens das Recht Ansehen."
   },
   "haimport": {
     "title": "HA-Import",

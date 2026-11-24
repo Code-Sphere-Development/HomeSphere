@@ -83,7 +83,8 @@
             capability: env.loaded.caps ? (cid) => env.cap(cid) : undefined,
             modeExists: env.loaded.modes ? (mid) => env.modes.some((m) => m.id === mid) : undefined,
             personExists: env.loaded.persons ? (pid) => env.persons.some((p) => p.id === pid) : undefined,
-            taskListExists: env.loaded.taskLists ? (lid) => env.taskLists.some((l) => l.id === lid) : undefined
+            taskListExists: env.loaded.taskLists ? (lid) => env.taskLists.some((l) => l.id === lid) : undefined,
+            calendarExists: env.loaded.calendars ? (cid) => env.calendars.some((c) => c.id === cid) : undefined
           }
         })
       : []

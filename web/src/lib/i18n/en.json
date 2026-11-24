@@ -127,7 +127,9 @@
     "group_empty": "A group needs at least one member.",
     "group_member_invalid": "A chosen member does not exist (any more) or cannot be grouped.",
     "group_cycle": "A group must not contain itself (not even through other groups).",
-    "not_convertible": "The “Aufgaben” (tasks) and “Kalender” (calendar) dashboards adapt to each viewer’s rights and cannot be converted or exported as a template."
+    "not_convertible": "The “Aufgaben” (tasks) and “Kalender” (calendar) dashboards adapt to each viewer’s rights and cannot be converted or exported as a template.",
+    "calendar_limit": "The limit of 20 sources or 50 calendars is reached.",
+    "calendar_remote": "The calendar server did not answer."
   },
   "state": {
     "unknown": "unknown",
@@ -286,7 +288,8 @@
       "plugin_page": "Integration {name}",
       "plugin": "Page of the integration",
       "market": "Plugins, widgets, templates and apps from sources",
-      "tasks": "Lists, reminders and rights"
+      "tasks": "Lists, reminders and rights",
+      "calendars": "Sources, calendars and access"
     },
     "areas": {
       "users": "Users",
@@ -299,7 +302,8 @@
       "extensions": "Extensions",
       "system": "System",
       "network": "Network",
-      "tasks": "Tasks"
+      "tasks": "Tasks",
+      "calendars": "Calendars"
     },
     "areas_desc": {
       "users": "Users, roles, grants, invitations, API tokens",
@@ -312,7 +316,8 @@
       "extensions": "Marketplace, plugins, widget packages, apps",
       "system": "Settings, health, backup, log, MQTT, HA import",
       "network": "Zigbee, Matter and radio hardware",
-      "tasks": "Lists, reminders and rights"
+      "tasks": "Lists, reminders and rights",
+      "calendars": "Sources, calendars and access"
     },
     "not_found_title": "Page not found",
     "no_integrations": "No integration with pages of its own is active. Enable plugins under Extensions › Plugins."
@@ -1539,6 +1544,107 @@
       "recurrence": "Repeats",
       "once": "once",
       "no_tasks": "No open tasks."
+    },
+    "calendars": {
+      "title": "Calendars",
+      "intro": "Calendar sources (CalDAV, iCloud, ICS subscription), their calendars and who may use them. Events are shown and edited on the Calendar dashboard.",
+      "add_source": "Add source",
+      "none": "No sources yet.",
+      "columns": {
+        "name": "Name",
+        "kind": "Kind",
+        "calendars": "Calendars",
+        "last_sync": "Last sync",
+        "status": "Status"
+      },
+      "kinds": {
+        "icloud": "iCloud",
+        "caldav": "CalDAV",
+        "ics": "ICS subscription"
+      },
+      "kind": "Kind",
+      "icloud_hint": "iCloud needs an app-specific password (create it at appleid.apple.com), not the Apple password.",
+      "caldav_hint": "Address of the server or directly of a calendar, e.g. https://cloud.example.org/remote.php/dav.",
+      "ics_hint": "Address of a calendar subscription (.ics); it is only read.",
+      "name": "Name of the source",
+      "url": "Address",
+      "username": "Username",
+      "password": "Password",
+      "password_set": "set",
+      "password_none": "none",
+      "password_new": "New password",
+      "password_keep": "Leave empty to keep the stored password.",
+      "password_remove": "Remove the stored password",
+      "interval": "Sync every (minutes)",
+      "check": "Check connection",
+      "checking": "Checking …",
+      "found": "Calendars found",
+      "found_none": "No calendars were found on the server.",
+      "ics_events": "The calendar contains {n} events.",
+      "ics_events_one": "The calendar contains 1 event.",
+      "select_calendars": "Calendars to use",
+      "writable": "writable",
+      "read_only": "read-only",
+      "save": "Save source",
+      "cancel": "Cancel",
+      "never": "never",
+      "status_ok": "OK",
+      "status_pending": "Waiting for the first sync",
+      "sync_now": "Sync now",
+      "syncing": "Syncing …",
+      "synced": "Sync finished.",
+      "last_sync": "Last sync",
+      "error": "Error",
+      "settings": "Settings",
+      "confirm_delete": "The source \"{name}\" is removed with all its calendars, events and access. Nothing changes on the server.",
+      "calendars": "Calendars",
+      "calendars_hint": "Add or remove calendars. The connection is checked again for this.",
+      "recheck": "Reload calendars",
+      "apply_calendars": "Apply selection",
+      "calendars_none": "This source has no calendars yet.",
+      "calendar_name": "Name",
+      "calendar_color": "Colour",
+      "calendar_color_auto": "Automatic (from the palette)",
+      "calendar_source": "Source",
+      "calendar_writable": "Writing",
+      "calendar_writable_yes": "yes",
+      "calendar_writable_no": "no",
+      "open": "Open",
+      "access": "Access",
+      "access_hint": "Admins may always do everything. An entry for a user takes precedence over their roles, otherwise the highest level of their roles applies. Without an entry the calendar is invisible.",
+      "admins_only": "Admins only",
+      "subject": "User or role",
+      "level": "Level",
+      "levels": {
+        "view": "View",
+        "edit": "Edit"
+      },
+      "level_hints": {
+        "view": "Sees the calendar; private events only with their time.",
+        "edit": "Sees everything and creates, changes and deletes events (on writable calendars)."
+      },
+      "add_access": "Add access",
+      "edit_access": "Edit access",
+      "confirm_remove_access": "{subject} loses access to this calendar.",
+      "problems": "Notes",
+      "problem": {
+        "rrule_unsupported": "Recurrence not supported",
+        "tz_unknown": "Unknown time zone",
+        "truncated": "Truncated (too many events)"
+      },
+      "errors": {
+        "auth": "Login rejected",
+        "not_found": "Calendar not found",
+        "unreachable": "Server not reachable",
+        "timeout": "Timeout",
+        "too_large": "Response too large",
+        "bad_response": "Invalid response from the server",
+        "secret_missing": "Password missing",
+        "unknown": "Sync failed"
+      },
+      "not_found": "Source or calendar not found.",
+      "back": "Back to the overview",
+      "password_required": "When the address or username changes, the password must be entered again."
     }
   },
   "hardware": {
@@ -1876,7 +1982,11 @@
       "due_days": "Days",
       "task_title": "Task title",
       "person_on_duty": "Person on duty",
-      "assignee": "Assigned to"
+      "assignee": "Assigned to",
+      "edge": "Moment",
+      "offset_min": "Offset (minutes)",
+      "match": "Title contains (optional)",
+      "calendar_ids": "Calendars (none: all visible)"
     },
     "errors": {
       "unknown_type": "Unknown type.",
@@ -1901,7 +2011,8 @@
       "health": "Health problem",
       "availability": "Device becomes (un)available",
       "task_due": "Task due",
-      "task_completed": "Task completed"
+      "task_completed": "Task completed",
+      "calendar_event": "Event starts / ends"
     },
     "condition_types": {
       "state": "Device state",
@@ -1913,7 +2024,8 @@
       "and": "All at once (and)",
       "or": "Any of them (or)",
       "not": "Not",
-      "script": "Script"
+      "script": "Script",
+      "calendar_active": "Event in progress"
     },
     "action_types": {
       "command": "Control a device",
@@ -2059,7 +2171,27 @@
       "task_due_in_one": "due tomorrow",
       "task_undated": "no due date",
       "task_due_some": "a specific task becomes due",
-      "task_completed_some": "a specific task is completed"
+      "task_completed_some": "a specific task is completed",
+      "all_calendars": "all calendars",
+      "unknown_calendar": "(unknown calendar)",
+      "calendar_start": "an event in {calendars} starts",
+      "calendar_start_match": "an event matching \"{match}\" in {calendars} starts",
+      "calendar_end": "an event in {calendars} ends",
+      "calendar_end_match": "an event matching \"{match}\" in {calendars} ends",
+      "preview_start": "Start of events in {calendars}",
+      "preview_start_match": "Start of events matching '{match}' in {calendars}",
+      "preview_end": "End of events in {calendars}",
+      "preview_end_match": "End of events matching '{match}' in {calendars}",
+      "calendar_active": "an event in {calendars} is in progress",
+      "calendar_active_match": "an event matching \"{match}\" in {calendars} is in progress",
+      "offset_minutes_before": "{n} minutes before",
+      "offset_minutes_one_before": "1 minute before",
+      "offset_minutes_after": "{n} minutes after",
+      "offset_minutes_one_after": "1 minute after",
+      "offset_hours_before": "{n} hours before",
+      "offset_hours_one_before": "1 hour before",
+      "offset_hours_after": "{n} hours after",
+      "offset_hours_one_after": "1 hour after"
     },
     "trace": {
       "title": "Run log",
@@ -2162,7 +2294,9 @@
         "interval": "Interval",
         "task_due": "Task due",
         "task_completed": "Task completed",
-        "task_create": "Create task"
+        "task_create": "Create task",
+        "calendar_event": "Event starts / ends",
+        "calendar_active": "Event in progress"
       }
     },
     "status": {
@@ -2330,7 +2464,16 @@
     "task_due_in": "in … days",
     "task_due_hint": "Fires once per due date: at the task's time, without one at the default reminder time. Does not fire if the task was created, changed or completed late only after it became due. The rule's owner needs at least view on the list.",
     "task_completed_hint": "Fires when a task is ticked off. The person is the one who was on duty. The rule's owner needs at least view on the list.",
-    "task_create_hint": "The rule's owner needs edit on the list. The due date counts from the day of the run."
+    "task_create_hint": "The rule's owner needs edit on the list. The due date counts from the day of the run.",
+    "calendar_edge": {
+      "start": "Start of the event",
+      "end": "End of the event"
+    },
+    "calendar_offset_hint": "Negative: before, positive: after (at most 1440 minutes).",
+    "calendar_none": "There are no calendars yet (no selection = all visible ones).",
+    "match_hint": "A part of the title, case-insensitive. Empty: all events.",
+    "calendar_event_hint": "Fires at the start or end of every matching event. After a restart only moments at most 5 minutes in the past are made up. The rule owner needs at least view access to the calendars; private events trigger but only give their title with edit access.",
+    "calendar_active_hint": "True while a matching event is in progress. The rule owner needs at least view access to the calendars."
   },
   "haimport": {
     "title": "HA import",

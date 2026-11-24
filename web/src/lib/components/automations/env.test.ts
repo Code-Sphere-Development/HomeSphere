@@ -25,6 +25,8 @@ describe('task lists and tasks of the editor', () => {
           return { persons: [{ id: 'p2', name: 'ben' }, { id: 'p1', name: 'Anna' }] };
         case '/admin/tasks/lists':
           return { lists: [{ id: 'l10', name: 'Liste 10', level: 'edit' }, { id: 'l2', name: 'liste 2' }, { id: 'lb', name: 'Bad' }] };
+        case '/admin/calendars/sources':
+          return { sources: [{ calendars: [{ id: 'c2', name: 'familie' }] }, { calendars: [{ id: 'c1', name: 'Arbeit' }, { id: 'c3', name: 'Zuhause' }] }] };
         case '/tasks/lists/l2':
           return { list: {}, tasks: [{ id: 't2', title: 'Wäsche' }, { id: 't1', title: 'abwaschen' }] };
       }
@@ -46,6 +48,10 @@ describe('task lists and tasks of the editor', () => {
       { id: 't2', title: 'Wäsche' }
     ]);
     expect(request.mock.calls.filter((c) => c[1] === '/tasks/lists/l2')).toHaveLength(1);
+    // Calendars of all sources, by name.
+    expect(env.loaded.calendars).toBe(true);
+    expect(env.calendars.map((c) => c.name)).toEqual(['Arbeit', 'familie', 'Zuhause']);
+    expect(env.refs.calendar!('c2')).toBe('familie');
     expect(env.refs.taskList!('l2')).toBe('liste 2');
     expect(env.refs.task!('t2')).toBe('Wäsche');
   });

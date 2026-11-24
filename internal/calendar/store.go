@@ -474,6 +474,26 @@ func (s *Store) ListCalendars(ctx context.Context, sourceID string) ([]Calendar,
 	return out, nil
 }
 
+// CalendarProblems returns the distinct problem codes (rrule_unsupported,
+// tz_unknown, truncated) over the objects of each calendar, sorted; a
+// calendar without problems is absent.
+func (s *Store) CalendarProblems(ctx context.Context) (map[string][]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT calendar_id, problem FROM calendar_objects WHERE problem <> '' ORDER BY calendar_id, problem`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var id, p string
+		if err := rows.Scan(&id, &p); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], p)
+	}
+	return out, rows.Err()
+}
+
 // GetCalendar returns one calendar; a missing one is ErrNotFound.
 func (s *Store) GetCalendar(ctx context.Context, id string) (Calendar, error) {
 	c, err := scanCalendar(s.db.QueryRowContext(ctx, `SELECT `+calendarCols+` FROM calendars WHERE id = ?`, id))

@@ -102,11 +102,15 @@ export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as con
 export const COMPARE_OPS = ['eq', 'ne', 'gt', 'lt', 'ge', 'le'] as const;
 export const OP_SYMBOL: Record<string, string> = { eq: '=', ne: '≠', gt: '>', lt: '<', ge: '≥', le: '≤' };
 
-export const TRIGGER_TYPES = ['state', 'event', 'time', 'sun', 'interval', 'mode', 'presence', 'health', 'availability', 'task_due', 'task_completed'] as const;
-export const CONDITION_TYPES = ['state', 'mode', 'presence', 'time_window', 'weekday', 'sun', 'and', 'or', 'not', 'script'] as const;
+export const TRIGGER_TYPES = ['state', 'event', 'time', 'sun', 'interval', 'mode', 'presence', 'health', 'availability', 'task_due', 'task_completed', 'calendar_event'] as const;
+export const CONDITION_TYPES = ['state', 'mode', 'presence', 'time_window', 'weekday', 'sun', 'and', 'or', 'not', 'script', 'calendar_active'] as const;
 export const ACTION_TYPES = ['command', 'set_mode', 'notify', 'delay', 'wait', 'if', 'choose', 'script', 'stop', 'task_create'] as const;
 /** Task triggers: driven by the task lists, never awaited by a wait action. */
 export const TASK_TRIGGER_TYPES = ['task_due', 'task_completed'] as const;
+/** Limits of the calendar trigger and condition, as the core checks them. */
+export const CALENDAR_OFFSET_MAX = 1440;
+export const CALENDAR_MATCH_MAX = 200;
+export const CALENDAR_IDS_MAX = 50;
 /** Limits of task_create, as the core checks them. */
 export const TASK_TITLE_MAX = 200;
 export const TASK_NOTES_MAX = 4000;
@@ -203,6 +207,8 @@ export function newNode(role: 'trigger' | 'condition' | 'action', type: string):
       return { type, condition: { type: 'state' }, then: [{ type: 'stop' }] };
     case 'choose':
       return { type, options: [{ condition: { type: 'state' }, actions: [{ type: 'stop' }] }] };
+    case 'calendar_event':
+      return { type, edge: 'start', offset_min: 0 };
     case 'task_create':
       return { type, list_id: '', title: '', due_in_days: 0 };
     default:
@@ -470,6 +476,8 @@ export interface RefLookup {
   personExists?: (id: string) => boolean;
   /** Whether a task list exists (the owner's level on it is the core's to judge). */
   taskListExists?: (id: string) => boolean;
+  /** Whether a calendar exists (the owner's level on it is the core's to judge). */
+  calendarExists?: (id: string) => boolean;
 }
 
 export interface ValidateOpts {
@@ -628,6 +636,16 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
       case 'script':
         script(n, path);
         break;
+      case 'calendar_event': {
+        if (!['start', 'end'].includes(str(n, 'edge'))) bad('invalid_value', `${path}.edge`);
+        const off = n.offset_min;
+        if (!missing(off) && (typeof off !== 'number' || !Number.isInteger(off) || Math.abs(off) > CALENDAR_OFFSET_MAX)) bad('invalid_value', `${path}.offset_min`);
+        calendarFilter(n, path);
+        break;
+      }
+      case 'calendar_active':
+        calendarFilter(n, path);
+        break;
       case 'task_due':
       case 'task_completed':
         if (str(n, 'list_id')) taskListRef(str(n, 'list_id'), `${path}.list_id`);
@@ -639,6 +657,15 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
   function taskListRef(id: string, path: string) {
     if (!id) return bad('missing_field', path);
     if (refs.taskListExists && !refs.taskListExists(id)) bad('unknown_ref', path);
+  }
+
+  function calendarFilter(n: Node, path: string) {
+    if ([...str(n, 'match')].length > CALENDAR_MATCH_MAX) bad('invalid_value', `${path}.match`);
+    const ids = strings(n, 'calendar_ids');
+    if (ids.length > CALENDAR_IDS_MAX) return bad('invalid_value', `${path}.calendar_ids`);
+    ids.forEach((id, i) => {
+      if (refs.calendarExists && !refs.calendarExists(id)) bad('unknown_ref', `${path}.calendar_ids[${i}]`);
+    });
   }
 
   function personRef(id: string, path: string) {
@@ -732,7 +759,7 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
         const isCondition = (CONDITION_TYPES as readonly string[]).includes(n.until.type);
         if (to === 0 && isCondition && !readsCapability(n.until)) bad('invalid_value', `${path}.timeout_seconds`);
         if (isCondition) condition(n.until, `${path}.until`, depth + 1);
-        else if ((TASK_TRIGGER_TYPES as readonly string[]).includes(n.until.type)) bad('invalid_value', `${path}.until`);
+        else if ((TASK_TRIGGER_TYPES as readonly string[]).includes(n.until.type) || n.until.type === 'calendar_event') bad('invalid_value', `${path}.until`);
         else trigger(n.until, `${path}.until`, depth + 1);
         break;
       }
@@ -842,6 +869,8 @@ export interface SummaryRefs {
   role(id: string): string | undefined;
   /** Names of task lists and tasks, where known. */
   taskList?(id: string): string | undefined;
+  /** Name of a calendar, where known. */
+  calendar?(id: string): string | undefined;
   task?(id: string): string | undefined;
 }
 
@@ -905,8 +934,48 @@ export function describeTrigger(r: SummaryRefs, n: Node): string {
     case 'task_due':
     case 'task_completed':
       return taskTriggerText(r, n);
+    case 'calendar_event':
+      return calendarEventText(r, n);
   }
   return n.type;
+}
+
+const calendarName = (r: SummaryRefs, id: string): string => r.calendar?.(id) ?? t('automations.sum.unknown_calendar');
+
+/** "Familie, Arbeit" or "allen Kalendern" (no filter). */
+function calendarsText(r: SummaryRefs, n: Node): string {
+  const ids = strings(n, 'calendar_ids');
+  return ids.length ? ids.map((id) => calendarName(r, id)).join(', ') : t('automations.sum.all_calendars');
+}
+
+/** The minutes of a calendar trigger as words ("30 Minuten vorher", "2 Stunden nachher", "" at 0). */
+export function offsetText(min: number): string {
+  if (!min) return '';
+  const abs = Math.abs(min);
+  const hours = abs % 60 === 0;
+  const unit = hours ? abs / 60 : abs;
+  const key = `automations.sum.offset_${hours ? 'hours' : 'minutes'}${unit === 1 ? '_one' : ''}_${min < 0 ? 'before' : 'after'}`;
+  return t(key, { n: unit });
+}
+
+/** The offset of a calendar trigger after its text (", 30 Minuten vorher"; nothing at 0). */
+const withOffset = (s: string, n: Node): string => {
+  const off = offsetText(num(n, 'offset_min'));
+  return off ? `${s}, ${off}` : s;
+};
+
+/** The rule summary phrase: "ein Termin mit „Urlaub“ in Familie beginnt, 30 Minuten vorher". */
+function calendarEventText(r: SummaryRefs, n: Node): string {
+  const match = str(n, 'match').trim();
+  const edge = str(n, 'edge') === 'end' ? 'end' : 'start';
+  return withOffset(t(`automations.sum.calendar_${edge}${match ? '_match' : ''}`, { match, calendars: calendarsText(r, n) }), n);
+}
+
+/** The editor's preview: "Beginn von Terminen mit ‚Urlaub‘ in Familie, 30 Minuten vorher". */
+export function calendarEventPreview(r: SummaryRefs, n: Node): string {
+  const match = str(n, 'match').trim();
+  const edge = str(n, 'edge') === 'end' ? 'end' : 'start';
+  return withOffset(t(`automations.sum.preview_${edge}${match ? '_match' : ''}`, { match, calendars: calendarsText(r, n) }), n);
 }
 
 const listName = (r: SummaryRefs, id: string): string => r.taskList?.(id) ?? t('automations.sum.unknown_list');
@@ -969,6 +1038,10 @@ export function describeCondition(r: SummaryRefs, n: Node | null | undefined): s
       return sunText(n, false);
     case 'script':
       return t('automations.sum.script_condition');
+    case 'calendar_active': {
+      const match = str(n, 'match').trim();
+      return t(match ? 'automations.sum.calendar_active_match' : 'automations.sum.calendar_active', { match, calendars: calendarsText(r, n) });
+    }
     case 'and':
     case 'or': {
       const parts = list(n, 'items').map((i) => describeCondition(r, i));

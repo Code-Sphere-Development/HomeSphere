@@ -467,10 +467,12 @@ type adminCalendarView struct {
 	Name     string `json:"name"`
 	Color    string `json:"color"`
 	Writable bool   `json:"writable"`
+	// Problems are the distinct problem codes of its events (rrule_unsupported, tz_unknown, truncated).
+	Problems []string `json:"problems,omitempty"`
 }
 
-func newAdminCalendarView(c calendar.Calendar) adminCalendarView {
-	return adminCalendarView{ID: c.ID, SourceID: c.SourceID, URL: c.RemoteURL, Name: c.Name, Color: c.Color, Writable: c.Writable}
+func newAdminCalendarView(c calendar.Calendar, problems map[string][]string) adminCalendarView {
+	return adminCalendarView{ID: c.ID, SourceID: c.SourceID, URL: c.RemoteURL, Name: c.Name, Color: c.Color, Writable: c.Writable, Problems: problems[c.ID]}
 }
 
 // calendarSourceView is a source with its calendars. The password is only
@@ -488,13 +490,13 @@ type calendarSourceView struct {
 	Calendars   []adminCalendarView `json:"calendars"`
 }
 
-func newCalendarSourceView(src calendar.Source, cals []calendar.Calendar) calendarSourceView {
+func newCalendarSourceView(src calendar.Source, cals []calendar.Calendar, problems map[string][]string) calendarSourceView {
 	v := calendarSourceView{ID: src.ID, Kind: src.Kind, Name: src.Name, URL: src.URL, Username: src.Username,
 		HasSecret: src.HasSecret, IntervalMin: src.IntervalMin, LastSyncAt: src.LastSyncAt, LastError: src.LastError,
 		Calendars: make([]adminCalendarView, 0, len(cals))}
 	for _, c := range cals {
 		if c.SourceID == src.ID {
-			v.Calendars = append(v.Calendars, newAdminCalendarView(c))
+			v.Calendars = append(v.Calendars, newAdminCalendarView(c, problems))
 		}
 	}
 	return v
@@ -507,7 +509,12 @@ func (s *server) writeSource(w http.ResponseWriter, r *http.Request, status int,
 		internalError(w, r, err)
 		return
 	}
-	writeJSON(w, status, newCalendarSourceView(src, cals))
+	problems, err := s.deps.Calendars.CalendarProblems(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, status, newCalendarSourceView(src, cals, problems))
 }
 
 // adminListCalendarSources lists the sources by name with their calendars.
@@ -523,9 +530,14 @@ func (s *server) adminListCalendarSources(w http.ResponseWriter, r *http.Request
 		internalError(w, r, err)
 		return
 	}
+	problems, err := s.deps.Calendars.CalendarProblems(ctx)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	out := make([]calendarSourceView, 0, len(srcs))
 	for _, src := range srcs {
-		out = append(out, newCalendarSourceView(src, cals))
+		out = append(out, newCalendarSourceView(src, cals, problems))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sources": out})
 }
@@ -747,7 +759,12 @@ func (s *server) adminPatchCalendar(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAdmin(r, "calendar.update", "calendar", id, "", nil)
 	s.announceCalendars([]string{id}, nil)
-	writeJSON(w, http.StatusOK, newAdminCalendarView(c))
+	problems, err := s.deps.Calendars.CalendarProblems(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newAdminCalendarView(c, problems))
 }
 
 type calendarAccessView struct {
