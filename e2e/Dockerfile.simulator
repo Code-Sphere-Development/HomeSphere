@@ -1,5 +1,5 @@
 # The e2e image: IMAGE (deploy/Dockerfile) plus the simulator plugin, which
-# is no longer built in (it lives in the HomeSphere-Simulator repository).
+# is no longer built in (it lives in the HSP-Simulator repository).
 # Built by e2e/run.sh with its work directory as the context; simulator/
 # there holds the plugin files and plugin-simulator built for Linux.
 ARG IMAGE=smarthome:dev

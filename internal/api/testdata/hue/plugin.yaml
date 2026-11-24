@@ -2,7 +2,7 @@ id: hue
 name: {de: Philips Hue, en: Philips Hue}
 version: 0.1.0
 protocol: 1
-executable: plugin-hue   # built by `make build` (go build ./cmd/plugin-hue)
+executable: plugin-hue   # a copy of the Hue plugin (repo HSP-Philips-Hue) used as a test fixture
 config_schema: schema.json
 builtin: true
 translations: i18n

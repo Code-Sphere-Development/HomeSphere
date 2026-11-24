@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# Smarthome image: core (smarthome) with the built-in plugins (Zigbee with
+# HomeSphere image: core (smarthome) with the built-in plugins (Zigbee with
 # Zigbee2MQTT, Matter), go2rtc for camera live video and the embedded web
 # UI. Simulator, Hue and HA-Import are not built in: they live in their own
 # repositories and are installed through the marketplace.

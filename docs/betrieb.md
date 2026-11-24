@@ -81,6 +81,9 @@ muss passen).
 - **Hue, HA-Import (Home-Assistant-Brücke) und Simulator fehlen nach dem Update**, bis sie installiert sind: Sie sind
   nicht mehr im Image, sondern eigene Pakete (siehe [Plugins](#plugins)). Ihre Daten unter `<Datenverzeichnis>/plugins/<id>` (`hue`, `hass`, `simulator`) und ihre Konfiguration
   bleiben erhalten; nach der Installation (gleiche Plugin-ID) übernimmt das Plugin sie wieder.
+- **Neu installiert startet ein Plugin nicht immer sofort:** Kommt es über den Marktplatz zurück, ist es zunächst
+  **deaktiviert**; unter Verwaltung → Plugins aktivieren. Dann gilt wieder die alte Konfiguration. Wird es von Hand
+  (`--plugin-dir`) wieder eingebunden, startet es sofort mit seiner alten Konfiguration.
 
 ### Hinweise zum Update auf die Version mit Marktplatz
 
@@ -122,7 +125,7 @@ mkdir -p /var/lib/smarthome
 
 ```ini
 [Unit]
-Description=Smarthome
+Description=HomeSphere
 After=network-online.target
 Wants=network-online.target
 
@@ -149,13 +152,13 @@ gehen dann nicht an HA. An HA wird nichts verändert außer dem eigenen Benutzer
    (Geräte, Entitäten, Bereiche), die die Brücke liest, sind in HA nur für Admins freigegeben. Ohne Admin-Recht meldet die
    Brücke „HA-Benutzer braucht Admin-Rechte“ und versucht es mit Backoff erneut.
 2. Mit diesem Benutzer in HA anmelden → Profil → Sicherheit → „Langlebiges Zugriffstoken“ erstellen.
-3. In Smarthome das Plugin `hass` (HA-Import) installieren (siehe [Plugins](#plugins)), dann Verwaltung → Plugins →
+3. In HomeSphere das Plugin `hass` (HA-Import) installieren (siehe [Plugins](#plugins)), dann Verwaltung → Plugins →
    Home Assistant: URL (z. B. `http://192.168.178.44:8123`) und Token eintragen,
    Modus „nur lesen“ lassen, Plugin aktivieren. Das Token wird verschlüsselt gespeichert und nie wieder angezeigt.
 4. Erst wenn alles passt, kann der Modus auf „steuern“ gestellt werden.
 
 **Achtung:** Das Token gehört einem HA-Administrator und erlaubt damit **volle Kontrolle über Home Assistant** – der
-Modus „nur lesen“ ist eine Einstellung von Smarthome, keine Einschränkung des Tokens. Wird die Brücke nicht mehr gebraucht
+Modus „nur lesen“ ist eine Einstellung von HomeSphere, keine Einschränkung des Tokens. Wird die Brücke nicht mehr gebraucht
 oder besteht der Verdacht, dass Server, Sicherung oder Wiederherstellungsschlüssel in fremde Hände gelangt sind: das
 Token in HA widerrufen (Profil → Sicherheit → Langlebige Zugriffstoken → löschen) bzw. den HA-Benutzer deaktivieren.
 
@@ -166,9 +169,9 @@ verbindet sich mit Backoff neu (Gesundheit: `bridge_disconnected`).
 
 HTTPS kommt im Fundament über einen Reverse Proxy (bei Collin Zoraxy):
 
-1. In Zoraxy einen Proxy-Host anlegen, Ziel `http://<IP des Smarthome-Servers>:8080`; WebSockets müssen durchgereicht werden
+1. In Zoraxy einen Proxy-Host anlegen, Ziel `http://<IP des HomeSphere-Servers>:8080`; WebSockets müssen durchgereicht werden
    (Zoraxy macht das von sich aus). Den `Host`-Header unverändert lassen.
-2. In Smarthome unter Verwaltung → Einstellungen → „Vertrauenswürdige Proxys“ (`trusted_proxies`) die Adresse von Zoraxy
+2. In HomeSphere unter Verwaltung → Einstellungen → „Vertrauenswürdige Proxys“ (`trusted_proxies`) die Adresse von Zoraxy
    eintragen (Adresse oder CIDR, z. B. `192.168.178.10`).
 
 Warum Schritt 2 nötig ist: Nur von eingetragenen Proxys glaubt der Kern `X-Forwarded-For` und `X-Forwarded-Proto`.
@@ -233,17 +236,32 @@ Nach 5 Fehlversuchen (Passwort, 2FA-Code, PIN) in 15 Minuten ist ein Konto 15 Mi
 ## Plugins
 
 Eingebaut (im Image und mit `make build-all` unter `plugins/`) sind **Zigbee** und **Matter**. **Hue**, **HA-Import**
-(Plugin `hass`, die Home-Assistant-Brücke) und der **Simulator** liegen in eigenen Repositories (`HomeSphere-Hue`,
-`HomeSphere-HA-Import`, `HomeSphere-Simulator`). Dort baut `make package` die Pakete je Plattform
+(Plugin `hass`, die Home-Assistant-Brücke) und der **Simulator** liegen in eigenen Repositories (`HSP-Philips-Hue`,
+`HSP-HA-Import`, `HSP-Simulator`). Dort baut `make package` die Pakete je Plattform
 (`dist/<id>-<version>-<os>-<arch>.tar.gz`); auf zwei Wegen kommen sie in eine Installation:
 
 - **Eigene Marktplatz-Quelle:** die Pakete in einer eigenen Quelle veröffentlichen (siehe [Private Quellen](#private-quellen))
   und unter Verwaltung → Erweiterungen → Marktplatz installieren.
-- **Von Hand:** das Plugin-Verzeichnis (`plugin/` des Repositorys mit dem gebauten Programm) in ein eigenes
-  Verzeichnis legen und dem Kern mit einem weiteren `--plugin-dir` geben (die Option darf mehrfach stehen). Das
-  Verzeichnis muss wie die eingebauten root gehören (siehe [Plugin-Isolation](#plugin-isolation)).
+- **Von Hand:** Das Plugin muss für Linux gebaut sein; `make package` im Plugin-Repository liefert dafür Archive für
+  `linux/amd64` und `linux/arm64` (`dist/<id>-<version>-linux-<arch>.tar.gz`). Das Archiv wird in ein eigenes Verzeichnis
+  entpackt, je Plugin ein Unterverzeichnis `<id>/` mit `plugin.yaml` und dem Programm, und dem Kern mit einem weiteren
+  `--plugin-dir` gegeben (die Option darf mehrfach stehen). Das Verzeichnis muss wie die eingebauten root gehören und für
+  niemanden sonst beschreibbar sein (siehe [Plugin-Isolation](#plugin-isolation)).
+  - **Docker:** Das Verzeichnis als zusätzliches Volume einbinden und den Pfad hinter dem Image-Namen angeben (der
+    Einstiegspunkt reicht weitere Argumente an `smarthome serve` durch). In `compose.yaml` beim Dienst `smarthome`:
 
-Neue Plugins sind zunächst deaktiviert: unter Verwaltung → Erweiterungen → Plugins konfigurieren und aktivieren.
+    ```yaml
+    volumes:
+      - ./data:/data
+      - ./plugins-extra:/opt/smarthome/plugins-extra:ro   # <id>/plugin.yaml, root-eigen, nicht für andere beschreibbar
+    command: ["--plugin-dir", "/opt/smarthome/plugins-extra"]
+    ```
+
+    Vorher auf dem Host `sudo chown -R root:root plugins-extra && sudo chmod -R go-w plugins-extra`.
+  - **systemd:** `--plugin-dir /pfad/zum/verzeichnis` zusätzlich in `ExecStart` eintragen.
+
+Ob ein neues Plugin sofort läuft, hängt vom Weg ab: eingebaute Plugins (Zigbee, Matter) starten aktiviert, alle anderen
+sind zunächst deaktiviert: unter Verwaltung → Erweiterungen → Plugins konfigurieren und aktivieren.
 
 ## Plugin-Isolation
 
@@ -269,7 +287,7 @@ und prüft das selbst an – das Datenverzeichnis nie rekursiv `chown`en.
 
 Drei Plugins binden Funk- und Herstellersysteme an: **Zigbee** (über Zigbee2MQTT), **Matter** und **Philips Hue**
 (direkt an der Bridge). Zigbee und Matter sind im Image enthalten, Hue wird erst installiert (siehe [Plugins](#plugins)).
-Keines wird automatisch eingeschaltet: Verwaltung → Plugins → Plugin wählen, konfigurieren, aktivieren. Alle Verwaltungsseiten brauchen die Rolle Administrator.
+Die eingebauten Plugins Zigbee und Matter starten beim ersten Start bereits aktiviert; Hue wird nach der Installation zunächst deaktiviert angelegt: Verwaltung → Plugins → Plugin wählen, konfigurieren, aktivieren. Alle Verwaltungsseiten brauchen die Rolle Administrator.
 
 Die Einrichtungsschritte in diesem Abschnitt gelten für die Web-Oberfläche; die Seite **Verwaltung → Hardware** zeigt
 vorab, was der Rechner bietet (siehe [Hardware-Seite](#hardware-seite)).
@@ -323,16 +341,16 @@ Die **Stufe** (`level`) legt fest, was die Plattform tun darf:
 
 Die Einstellung `restore_settings` (`auto`, `ask`, `off`; Standard `auto`) bestimmt, ob die Einstellungen eines Geräts (z. B. Helligkeit beim Einschalten) nach dem erneuten Koppeln automatisch wiederhergestellt werden, erst nachgefragt wird oder gar nicht.
 
-#### Fall: Home Assistant mit Zigbee2MQTT bleibt, Smarthome liest und steuert mit
+#### Fall: Home Assistant mit Zigbee2MQTT bleibt, HomeSphere liest und steuert mit
 
 Wer Zigbee2MQTT in Home Assistant betreibt (Mosquitto-Add-on im selben HA), ändert dort fast nichts. Der Stick bleibt in HA, HA und Zigbee2MQTT laufen weiter wie bisher. Schritte:
 
 1. In HA: Einstellungen → Personen → Benutzer einen **eigenen Benutzer für die Plattform** anlegen (z. B. `smarthome`, nur für Mosquitto; kein Administrator nötig). Das Mosquitto-Add-on nutzt die HA-Benutzer für die Anmeldung. Das ist die einzige Änderung in HA.
-2. In Smarthome: Plugins → Zigbee: Betriebsart **`external`**, `mqtt_url` = `mqtt://<IP von HA>:1883`, Benutzer und Passwort aus Schritt 1, `base_topic` wie in Zigbee2MQTT (Standard `zigbee2mqtt`).
-3. Stufe **`control`** (so voreingestellt): Smarthome sieht alle Geräte und kann sie steuern, aber nichts koppeln oder entfernen; das bleibt in Zigbee2MQTT bzw. HA. Wer erst nur zuschauen will: `read_only`.
+2. In HomeSphere: Plugins → Zigbee: Betriebsart **`external`**, `mqtt_url` = `mqtt://<IP von HA>:1883`, Benutzer und Passwort aus Schritt 1, `base_topic` wie in Zigbee2MQTT (Standard `zigbee2mqtt`).
+3. Stufe **`control`** (so voreingestellt): HomeSphere sieht alle Geräte und kann sie steuern, aber nichts koppeln oder entfernen; das bleibt in Zigbee2MQTT bzw. HA. Wer erst nur zuschauen will: `read_only`.
 4. Plugin aktivieren. Fehlt das Zigbee-Netz, prüfen, ob Zigbee2MQTT läuft (die Geräte stehen sonst auf „nicht erreichbar“ mit dem Grund `bridge_offline`).
 
-Ein späterer Umzug des Sticks aus der HA-VM in diesen Rechner („Variante B“, HA nutzt dann den Broker von Smarthome) ist ein eigener, begleiteter Schritt; siehe [MQTT-Broker](#mqtt-broker).
+Ein späterer Umzug des Sticks aus der HA-VM in diesen Rechner („Variante B“, HA nutzt dann den Broker von HomeSphere) ist ein eigener, begleiteter Schritt; siehe [MQTT-Broker](#mqtt-broker).
 
 ### Zigbee: eingebauter Modus
 
@@ -371,10 +389,10 @@ Das Matter-Plugin ist ein eigener Matter-Controller (matter.js). Es öffnet nur 
   und Multicast/mDNS im Heimnetz. Im Bridge-Netzwerk von Docker werden Geräte nicht gefunden.
 - **Gerät aus einer anderen Plattform übernehmen (teilen):** Das Gerät bleibt in Home Assistant, Apple Home oder der
   Aqara-App gekoppelt (Matter erlaubt mehrere Verwaltungen). Dort „Gerät teilen“ / „Kopplungsmodus aktivieren“ wählen; die
-  App zeigt einen Kopplungscode (Zahlencode oder QR). In Smarthome: Plugins → Matter → Gerät hinzufügen und den Code
+  App zeigt einen Kopplungscode (Zahlencode oder QR). In HomeSphere: Plugins → Matter → Gerät hinzufügen und den Code
   eingeben. Der Code gilt nur kurze Zeit.
-- **Umgekehrt** („Teilen“-Schaltfläche am Gerät in Smarthome) erzeugt einen Code für eine andere App; das Gerät bleibt
-  in Smarthome gekoppelt.
+- **Umgekehrt** („Teilen“-Schaltfläche am Gerät in HomeSphere) erzeugt einen Code für eine andere App; das Gerät bleibt
+  in HomeSphere gekoppelt.
 - **Thread-Geräte** brauchen einen **Thread-Border-Router** im Heimnetz (z. B. Aqara M3, HomePod, Apple TV, Nest Hub). Ohne
   ihn funktionieren nur WLAN- und Ethernet-Geräte. Die [Hardware-Seite](#hardware-seite) zeigt, ob einer gefunden wurde.
 - Tasten kommen als Ereignisse (`press`, `double_press`, `triple_press`, `long_press`, `long_release`); Matter-Ereignisse
@@ -444,7 +462,7 @@ server {
     # ssl_certificate / ssl_certificate_key …
 
     location / {
-        proxy_pass http://<IP des Smarthome-Servers>:8080;
+        proxy_pass http://<IP des HomeSphere-Servers>:8080;
         proxy_set_header Host $host;                       # unverändert: der Kern wählt die App nach dem Host
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -655,7 +673,7 @@ beide leer sind, erscheint sie nicht. Einmalig:
 1. Schlüsselpaar erzeugen und den privaten Teil direkt in 1Password ablegen (er wird nie in eine Datei geschrieben):
    `smarthome market keygen` gibt den privaten Schlüssel (`smarthome-market-secret-v1:…`) auf stdout und den öffentlichen
    samt Schlüssel-ID auf stderr aus. Die stdout-Zeile als Feld eines 1Password-Eintrags speichern (z. B. Eintrag
-   „Smarthome Marktplatz“, Feld `credential`), nicht in eine Datei umleiten.
+   „HomeSphere Marktplatz“, Feld `credential`), nicht in eine Datei umleiten.
 2. Öffentlichen Schlüssel und Adresse in die beiden Konstanten eintragen und eine neue Version bauen.
 3. Veröffentlichen:
 
@@ -666,7 +684,7 @@ beide leer sind, erscheint sie nicht. Einmalig:
    smarthome market verify out/ --key "smarthome-market-v1:…" # prüft wie die Plattform
    ```
 
-   `market.env` enthält nur den Verweis, kein Geheimnis: `SMARTHOME_MARKET_KEY=op://<Tresor>/Smarthome Marktplatz/credential`.
+   `market.env` enthält nur den Verweis, kein Geheimnis: `SMARTHOME_MARKET_KEY=op://<Tresor>/HomeSphere Marktplatz/credential`.
    `sign` verweigert die Arbeit ohne die Variable. Danach `out/` auf den Webserver kopieren (Artefakte und Bilder unter den
    Adressen aus `packages.yaml`).
 

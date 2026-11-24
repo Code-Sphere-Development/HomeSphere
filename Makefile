@@ -22,7 +22,7 @@ test-linux:
 # (--plugin-dir plugins); they are git-ignored. build is Go only (no Node.js
 # needed); the Matter plugin (TypeScript, with the SDK) needs `make matter`,
 # build-all builds both. Simulator, Hue and HA-Import live in their own
-# repositories (HomeSphere-Simulator, -Hue, -HA-Import) and come in through
+# repositories (HSP-Simulator, HSP-Philips-Hue, HSP-HA-Import) and come in through
 # the marketplace or a second --plugin-dir.
 build-all: build matter
 

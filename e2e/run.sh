@@ -2,7 +2,7 @@
 # Runs the Playwright acceptance tests against a fresh container of IMAGE
 # (default smarthome:dev, built by make docker) with the test hooks on.
 # The simulator plugin is not built in: it is built here from its own
-# repository (SIMULATOR_SRC, default ../HomeSphere-Simulator next to this
+# repository (SIMULATOR_SRC, default ../HSP-Simulator next to this
 # checkout; if missing, cloned there from SIMULATOR_URL at SIMULATOR_REF,
 # default main) against the SDK in sdk/go of this checkout, and added to
 # IMAGE in a derived image (e2e/Dockerfile.simulator, removed afterwards).
@@ -31,9 +31,9 @@ E2E_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(dirname "$E2E_DIR")"
 # Below the repository (not /tmp): Docker Desktop shares it with the VM.
 WORK="$E2E_DIR/.work.$$"
-SIMULATOR_SRC="${SIMULATOR_SRC:-$REPO_DIR/../HomeSphere-Simulator}"
+SIMULATOR_SRC="${SIMULATOR_SRC:-$REPO_DIR/../HSP-Simulator}"
 SIMULATOR_REF="${SIMULATOR_REF:-main}"
-SIMULATOR_URL="${SIMULATOR_URL:-git@github.com:Code-Sphere-Development/HomeSphere-Simulator.git}"
+SIMULATOR_URL="${SIMULATOR_URL:-git@github.com:Code-Sphere-Development/HSP-Simulator.git}"
 E2E_IMAGE="smarthome-e2e:$$"
 
 cleanup() {
@@ -58,9 +58,13 @@ GOARCH="$(docker version --format '{{.Server.Arch}}')"
 if [ ! -d "$SIMULATOR_SRC" ]; then
     echo "cloning the simulator ($SIMULATOR_URL, $SIMULATOR_REF) into $SIMULATOR_SRC …"
     if ! git clone --depth 1 --branch "$SIMULATOR_REF" "$SIMULATOR_URL" "$SIMULATOR_SRC"; then
-        echo "simulator source missing and clone failed: set SIMULATOR_SRC to a HomeSphere-Simulator checkout or SIMULATOR_REF to a branch or tag to clone (SIMULATOR_SRC=$SIMULATOR_SRC, SIMULATOR_REF=$SIMULATOR_REF)" >&2
+        echo "simulator source missing and clone failed: set SIMULATOR_SRC to an HSP-Simulator checkout or SIMULATOR_REF to a branch or tag to clone (SIMULATOR_SRC=$SIMULATOR_SRC, SIMULATOR_REF=$SIMULATOR_REF)" >&2
         exit 1
     fi
+fi
+if [ ! -f "$SIMULATOR_SRC/plugin/plugin.yaml" ] || [ ! -f "$SIMULATOR_SRC/go.mod" ]; then
+    echo "SIMULATOR_SRC=$SIMULATOR_SRC is no simulator checkout (plugin/plugin.yaml or go.mod missing): set SIMULATOR_SRC to an HSP-Simulator checkout" >&2
+    exit 1
 fi
 SIM="$(cd "$SIMULATOR_SRC" && pwd)"
 cat >"$WORK/go.work" <<EOF

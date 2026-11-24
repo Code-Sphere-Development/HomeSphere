@@ -1,6 +1,6 @@
 {
-  "name": "Smarthome",
-  "short_name": "Smarthome",
+  "name": "HomeSphere",
+  "short_name": "HomeSphere",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

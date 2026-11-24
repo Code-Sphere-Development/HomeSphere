@@ -1,5 +1,5 @@
 #!/bin/sh
-# Smarthome installer (Debian, Ubuntu, Raspberry Pi OS and other Linux
+# HomeSphere installer (Debian, Ubuntu, Raspberry Pi OS and other Linux
 # systems with Docker).
 #
 #   curl -fsSL <url>/install.sh | sudo sh            # URL follows with the first release
@@ -213,7 +213,7 @@ if [ -e "$COMPOSE" ]; then
 else
     offer_sticks
     {
-        say "# Smarthome – geschrieben von install.sh (Vorlage: deploy/compose.yaml)."
+        say "# HomeSphere – geschrieben von install.sh (Vorlage: deploy/compose.yaml)."
         say "services:"
         say "  smarthome:"
         say "    image: $IMAGE"
@@ -297,7 +297,7 @@ for dev in /dev/serial/by-id/*; do
 done
 
 # --- 5. start ------------------------------------------------------------------
-say "Starte Smarthome ($IMAGE) …"
+say "Starte HomeSphere ($IMAGE) …"
 SMARTHOME_IMAGE="$IMAGE" docker compose -f "$COMPOSE" up -d
 
 say "Warte auf den Start (höchstens $WAIT_SECONDS s) …"
@@ -312,7 +312,7 @@ while [ "$waited" -lt "$WAIT_SECONDS" ]; do
 done
 if [ "$status" != "healthy" ]; then
     docker compose -f "$COMPOSE" logs --tail 50 >&2 || true
-    fail "Smarthome antwortet nicht (Status: ${status:-unbekannt}); Protokoll: docker compose -f $COMPOSE logs"
+    fail "HomeSphere antwortet nicht (Status: ${status:-unbekannt}); Protokoll: docker compose -f $COMPOSE logs"
 fi
 
 # primary_ip prints the address of the default route's interface.
@@ -328,7 +328,7 @@ primary_ip() {
 }
 
 say ""
-say "Smarthome läuft: http://$(primary_ip):$PORT"
+say "HomeSphere läuft: http://$(primary_ip):$PORT"
 say "Die Einrichtung (erstes Administratorkonto) ist nur über die IP-Adresse, localhost"
 say "oder einen .local-Namen möglich, nicht über einen Reverse Proxy mit eigenem Namen."
 say "Daten: $DIR/data · Update: docker compose -f $COMPOSE pull && docker compose -f $COMPOSE up -d"
