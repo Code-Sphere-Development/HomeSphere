@@ -3,7 +3,7 @@
 // the takeover assistant for Matter devices Home Assistant already has.
 import {
   baseStyle, button, call, coreGet, el, errorText, formatDateTime, guarded, loadTexts,
-  looksLikeCode, normalizeCode, sortNodes, takeoverCandidates, tr
+  looksLikeCode, normalizeCode, sortNodes, takeoverCandidates, tr, withDeviceNames
 } from './matter-shared.js';
 
 const POLL_MS = 1000;
@@ -44,19 +44,31 @@ class MatterPage extends HTMLElement {
   async refresh() {
     if (!this.content) this.render(el('p', { textContent: tr('matter.loading') }));
     try {
-      const [nodes, own] = await Promise.all([call('list_nodes'), call('takeover_candidates')]);
-      this.nodes = nodes || [];
-      let devices = [];
-      try {
-        devices = (await coreGet('/admin/devices')).devices || [];
-      } catch {
-        devices = []; // the assistant is optional; the node list still works
-      }
+      // The devices give our own names and feed the takeover assistant; both
+      // are optional, the node list works without them.
+      const [nodes, own, devices] = await Promise.all([
+        call('list_nodes'),
+        call('takeover_candidates'),
+        coreGet('/admin/devices').then((r) => r.devices || [], () => [])
+      ]);
+      this.nodes = withDeviceNames(nodes, devices);
+      this.devices = devices;
       this.candidates = takeoverCandidates(devices, (own && own.serials) || []);
       this.content = this.view();
       this.render(this.content);
     } catch (e) {
       this.render(el('p', { className: 'error', role: 'alert', textContent: `${tr('matter.error')}: ${errorText(e)}` }));
+      return;
+    }
+    // The fabrics of other apps need a round trip to every node (seconds when
+    // one does not answer): fetched in the background, the list updates then.
+    try {
+      const live = await call('list_nodes', { live: true });
+      this.nodes = withDeviceNames(live, this.devices);
+      this.content = this.view();
+      this.render(this.content);
+    } catch {
+      // keep the cached view
     }
   }
 

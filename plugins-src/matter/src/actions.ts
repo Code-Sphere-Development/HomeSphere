@@ -118,7 +118,7 @@ export class Actions {
         case "open_commissioning_window":
           return await this.openWindow(nodeIdArg(payload));
         case "list_nodes":
-          return await this.listNodes();
+          return await this.listNodes((payload as Record<string, unknown> | undefined)?.live === true);
         case "interview":
           return await this.interview(nodeIdArg(payload));
         case "takeover_candidates":
@@ -185,11 +185,11 @@ export class Actions {
     return { manual_code: w.manualCode, qr_code: w.qrCode, expires_at: w.expiresAt.toISOString() };
   }
 
-  private async view(ctrl: Controller, nodeId: string): Promise<NodeView> {
+  private async view(ctrl: Controller, nodeId: string, live = true): Promise<NodeView> {
     const snap = ctrl.snapshot(nodeId);
     const b = snap?.basic ?? {};
     const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
-    const fabrics = await ctrl.fabrics(nodeId).catch(() => []);
+    const fabrics = await ctrl.fabrics(nodeId, live).catch(() => []);
     return {
       node_id: nodeId,
       name: this.names.nodeInfo(nodeId)?.name ?? (s(b.nodeLabel) || s(b.productName) || `Matter ${nodeId}`),
@@ -201,9 +201,13 @@ export class Actions {
     };
   }
 
-  private async listNodes(): Promise<NodeView[]> {
+  /**
+   * The nodes; without live the fabric column comes from the cache, so the
+   * list answers at once and the page asks again with live for all fabrics.
+   */
+  private async listNodes(live: boolean): Promise<NodeView[]> {
     const ctrl = this.ctrl();
-    return sortNodes(await Promise.all(ctrl.nodeIds().map((id) => this.view(ctrl, id))));
+    return sortNodes(await Promise.all(ctrl.nodeIds().map((id) => this.view(ctrl, id, live))));
   }
 
   private async interview(nodeId: string): Promise<NodeView> {

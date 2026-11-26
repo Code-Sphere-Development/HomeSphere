@@ -1,6 +1,6 @@
 // Pure helpers of the Matter plugin page (plugins/matter/ui/matter-shared.js).
 import { describe, expect, test } from 'vitest';
-import { looksLikeCode, normalizeCode, sortNodes, takeoverCandidates } from '../../../plugins/matter/ui/matter-shared.js';
+import { looksLikeCode, normalizeCode, sortNodes, takeoverCandidates, withDeviceNames } from '../../../plugins/matter/ui/matter-shared.js';
 
 describe('sortNodes', () => {
   const nodes = [
@@ -54,4 +54,16 @@ describe('takeoverCandidates', () => {
       { id: 'd2', name: 'Plug', manufacturer: 'Eve', model: 'Energy', serial: 'ABC' }
     ]);
   });
+});
+
+test('nodes show the name the device has in HomeSphere', () => {
+  const nodes = [
+    { node_id: '3', name: 'Aqara Door and Window Sensor P2' },
+    { node_id: '9', name: 'Unbekannt' }
+  ];
+  const devices = [
+    { name: 'Kühlschrank', sources: [{ plugin_id: 'matter', external_id: '3' }] },
+    { name: 'Fremd', sources: [{ plugin_id: 'hass', external_id: '9' }] }
+  ];
+  expect(withDeviceNames(nodes, devices).map((n) => n.name)).toEqual(['Kühlschrank', 'Unbekannt']);
 });

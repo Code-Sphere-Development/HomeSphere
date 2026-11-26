@@ -67,7 +67,9 @@ class FakeController implements Controller {
   async openCommissioningWindow() {
     return { manualCode: "12345678901", qrCode: "MT:X", expiresAt: new Date("2026-11-21T12:00:00Z") };
   }
-  async fabrics(): Promise<FabricInfo[]> {
+  liveReads: boolean[] = [];
+  async fabrics(_id: string, live = true): Promise<FabricInfo[]> {
+    this.liveReads.push(live);
     return [
       { label: "Smarthome", vendor_id: 65521 },
       { label: "Home Assistant", vendor_id: 4939 },
@@ -115,6 +117,15 @@ describe("Actions", () => {
     const { ctrl, actions } = setup();
     await expect(actions.handle("commission", { code: "12" })).rejects.toMatchObject({ code: "invalid_code" });
     expect(ctrl.lastPayload).toBeUndefined();
+  });
+
+  test("list_nodes uses the cached fabrics unless live is asked for", async () => {
+    const { actions, ctrl } = setup();
+    await actions.handle("list_nodes", {});
+    expect(ctrl.liveReads.every((l) => l === false)).toBe(true);
+    ctrl.liveReads.length = 0;
+    await actions.handle("list_nodes", { live: true });
+    expect(ctrl.liveReads.length > 0 && ctrl.liveReads.every((l) => l === true)).toBe(true);
   });
 
   test("list_nodes sorted by name with fabrics", async () => {

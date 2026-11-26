@@ -163,6 +163,21 @@ export function looksLikeCode(code) {
   return /^MT:[0-9A-Z.\-]+$/.test(code) || /^(\d{11}|\d{21})$/.test(code);
 }
 
+/**
+ * The nodes with the name the device has in HomeSphere (its device carries a
+ * source of this plugin whose external ID is the node ID); nodes without such
+ * a device keep the name the node reports.
+ */
+export function withDeviceNames(nodes, devices) {
+  const names = new Map();
+  for (const d of devices || []) {
+    for (const s of d.sources || []) {
+      if (s.plugin_id === PLUGIN_ID && d.name) names.set(String(s.external_id), d.name);
+    }
+  }
+  return (nodes || []).map((n) => (names.has(String(n.node_id)) ? { ...n, name: names.get(String(n.node_id)) } : n));
+}
+
 const normSerial = (v) => String(v || '').trim().toLowerCase();
 
 /**

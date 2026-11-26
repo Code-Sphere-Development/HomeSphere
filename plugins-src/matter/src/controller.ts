@@ -77,7 +77,8 @@ export interface Controller {
   commission(payload: PairingPayload, signal?: AbortSignal): Promise<string>;
   decommission(nodeId: string): Promise<void>;
   openCommissioningWindow(nodeId: string): Promise<CommissioningWindow>;
-  fabrics(nodeId: string): Promise<FabricInfo[]>;
+  /** live: ask the node (all fabrics, can take seconds); else the cached list (our own fabric). */
+  fabrics(nodeId: string, live?: boolean): Promise<FabricInfo[]>;
   interview(nodeId: string): Promise<void>;
   execute(nodeId: string, endpoint: number, ops: Operation[]): Promise<void>;
   close(): Promise<void>;
@@ -337,11 +338,11 @@ export class MatterController implements Controller {
    * All fabrics of the node (label and vendor), read without fabric filter;
    * falls back to the cached list (our own fabric) if the read fails.
    */
-  async fabrics(nodeId: string): Promise<FabricInfo[]> {
+  async fabrics(nodeId: string, live = true): Promise<FabricInfo[]> {
     const peer = this.peer(nodeId);
     const fromCache = () =>
       (((peer.state as any).operationalCredentials?.fabrics ?? []) as any[]).map((f) => ({ label: String(f.label ?? ""), vendor_id: Number(f.vendorId ?? 0) }));
-    if (!peer.lifecycle.isConnected) return fromCache();
+    if (!live || !peer.lifecycle.isConnected) return fromCache();
     const read = async () => {
       const out: FabricInfo[] = [];
       const req = { ...Read({ attributes: [{ endpointId: 0, clusterId: 0x3e, attributeId: 1 }], fabricFilter: false } as never), includeKnownVersions: true };
