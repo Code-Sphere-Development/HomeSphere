@@ -55,6 +55,8 @@ export const DeviceType = {
   DoorLock: 0x000a,
   TemperatureSensor: 0x0302,
   Aggregator: 0x000e,
+  WaterLeakDetector: 0x0043,
+  RainSensor: 0x0044,
 } as const;
 
 const lightTypes = new Set<number>([
@@ -211,7 +213,9 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
   if (c.occupancySensing) out.push({ endpoint: ep.number, kind: "occupancy", type: TypeBinarySensor, displayHint: "motion" });
   if (c.booleanState) {
     const contact = ep.deviceTypes.includes(DeviceType.ContactSensor);
-    out.push({ endpoint: ep.number, kind: "contact", type: TypeBinarySensor, displayHint: contact ? "door" : undefined });
+    // Leak and rain detectors share the BooleanState cluster: true means water.
+    const water = ep.deviceTypes.includes(DeviceType.WaterLeakDetector) || ep.deviceTypes.includes(DeviceType.RainSensor);
+    out.push({ endpoint: ep.number, kind: "contact", type: TypeBinarySensor, displayHint: contact ? "door" : water ? "water" : undefined });
   }
   // Created for every battery power source; its state stays unknown until the device reports a percentage.
   if (c.powerSource && features(c.powerSource).battery)
@@ -416,9 +420,18 @@ export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Re
       if (typeof v === "boolean") r.on = isContact(c) ? !v : v;
       break;
     }
-    case "battery":
-      setValue(r, num(c.powerSource?.batPercentRemaining), (v) => Math.round(v / 2));
+    case "battery": {
+      const ps = c.powerSource;
+      setValue(r, num(ps?.batPercentRemaining), (v) => Math.round(v / 2));
+      // The rest the power source reports: replace hint, charge level (0 ok,
+      // 1 warning, 2 critical), voltage in volts.
+      if (typeof ps?.batReplacementNeeded === "boolean") r.replace = ps.batReplacementNeeded;
+      const level = num(ps?.batChargeLevel);
+      if (level !== undefined) r.charge_level = ["ok", "warning", "critical"][level] ?? "unknown";
+      const mv = num(ps?.batVoltage);
+      if (mv !== undefined) r.voltage = mv / 1000;
       break;
+    }
     case "power":
       setValue(r, num(c.electricalPowerMeasurement?.activePower), (v) => v / 1000);
       break;

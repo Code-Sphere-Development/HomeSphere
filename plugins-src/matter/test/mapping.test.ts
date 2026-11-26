@@ -214,6 +214,23 @@ describe("planCommand", () => {
     expect(planCommand(lb, "open", {}, ub).ops[0]).toMatchObject({ command: "unlockDoor" });
   });
 
+  test("battery: percent plus replace hint, charge level and voltage", () => {
+    const { bindings } = mapNode({ nodeId: "6", basic: {}, endpoints: [{ number: 0, deviceTypes: [], clusters: { powerSource: { featureMap: { battery: true } } } }] } as never);
+    const b = bindings.find((x) => x.kind === "battery")!;
+    expect(capabilityState(b, { powerSource: { batPercentRemaining: 30, batReplacementNeeded: true, batChargeLevel: 1, batVoltage: 2950 } })).toEqual({
+      value: 15,
+      replace: true,
+      charge_level: "warning",
+      voltage: 2.95,
+    });
+  });
+
+  test("a water leak detector is shown as water, true means a leak", () => {
+    const { device, bindings } = mapNode({ nodeId: "5", basic: { productName: "Leak" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.WaterLeakDetector], clusters: { booleanState: { stateValue: true }, descriptor: { deviceTypeList: [{ deviceType: DeviceType.WaterLeakDetector }] } } }] } as never);
+    expect(device.capabilities[0]).toMatchObject({ type: "binary_sensor", displayHint: "water" });
+    expect(capabilityState(bindings[0]!, { booleanState: { stateValue: true }, descriptor: { deviceTypeList: [{ deviceType: DeviceType.WaterLeakDetector }] } })).toEqual({ on: true });
+  });
+
   test("a hub that only bridges is named Bridge", () => {
     const { device } = mapNode({ nodeId: "1", basic: { productName: "Aqara Hub M3" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.Aggregator], clusters: {} }] } as never);
     expect(device.capabilities).toEqual([{ externalId: "1/0/generic", key: "0_generic", name: "Bridge", type: "generic" }]);
