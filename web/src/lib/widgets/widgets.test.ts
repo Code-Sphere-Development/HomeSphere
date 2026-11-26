@@ -245,6 +245,16 @@ test('built-ins take sizes and bindings from builtin-specs.json', () => {
   }
 });
 
+test('text values are translated where known, else shown as they are', () => {
+  const tr = (k: string) => ({ 'state_values.moderate': 'mäßig', 'state_values.low': 'leise' })[k] ?? k;
+  const aq = cap({ type: 'sensor', display_type: 'generic', reported: { value: 'moderate' } });
+  expect(describeState(aq, aq.state, tr).text).toBe('mäßig');
+  const raw = cap({ type: 'sensor', display_type: 'generic', reported: { value: 'eco' } });
+  expect(describeState(raw, raw.state, tr).text).toBe('eco');
+  const vol = cap({ type: 'select', display_type: 'generic', reported: { option: 'low' } });
+  expect(describeState(vol, vol.state, tr).text).toBe('leise');
+});
+
 test('battery text: level, voltage and the replace hint', () => {
   const tr = (k: string) => ({ 'health.replace_battery': 'tauschen' })[k] ?? k;
   const bat = cap({ type: 'sensor', display_type: 'battery', attributes: { unit: '%' }, reported: { value: 80, voltage: 2.95, replace: true } });

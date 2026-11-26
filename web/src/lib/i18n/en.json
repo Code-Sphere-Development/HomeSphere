@@ -740,7 +740,11 @@
       "no_person": "No person",
       "person_hint": "The device then reports presence or location for this person.",
       "person_no_source": "The device has no presence capability that could belong to a person.",
-      "categories": {"phone": "Phone", "watch": "Watch", "tablet": "Tablet"},
+      "categories": {
+        "phone": "Phone",
+        "watch": "Watch",
+        "tablet": "Tablet"
+      },
       "sensors": "Sensors",
       "disabled_section": "Disabled",
       "disabled": "Disabled (only shown here)",
@@ -2991,5 +2995,17 @@
       "save_failed": "The event could not be saved.",
       "delete_failed": "The event could not be deleted."
     }
+  },
+  "state_values": {
+    "good": "good",
+    "fair": "fair",
+    "moderate": "moderate",
+    "poor": "poor",
+    "very_poor": "very poor",
+    "extremely_poor": "extremely poor",
+    "silent": "silent",
+    "low": "low",
+    "medium": "medium",
+    "high": "high"
   }
 }

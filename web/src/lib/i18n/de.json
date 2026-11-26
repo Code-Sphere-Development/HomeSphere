@@ -740,7 +740,11 @@
       "no_person": "Keiner Person zugeordnet",
       "person_hint": "Das Gerät meldet dann Anwesenheit bzw. Standort für diese Person.",
       "person_no_source": "Das Gerät hat keine Anwesenheits-Funktion, die einer Person zugeordnet werden kann.",
-      "categories": {"phone": "Handy", "watch": "Uhr", "tablet": "Tablet"},
+      "categories": {
+        "phone": "Handy",
+        "watch": "Uhr",
+        "tablet": "Tablet"
+      },
       "sensors": "Sensoren",
       "disabled_section": "Deaktiviert",
       "disabled": "Deaktiviert (nur hier sichtbar)",
@@ -2991,5 +2995,17 @@
       "save_failed": "Der Termin konnte nicht gespeichert werden.",
       "delete_failed": "Der Termin konnte nicht gelöscht werden."
     }
+  },
+  "state_values": {
+    "good": "gut",
+    "fair": "ordentlich",
+    "moderate": "mäßig",
+    "poor": "schlecht",
+    "very_poor": "sehr schlecht",
+    "extremely_poor": "extrem schlecht",
+    "silent": "stumm",
+    "low": "leise",
+    "medium": "mittel",
+    "high": "laut"
   }
 }

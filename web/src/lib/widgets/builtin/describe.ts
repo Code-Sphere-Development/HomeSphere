@@ -79,7 +79,9 @@ export function describe(cap: Capability, s: CapabilityState, t: Translate, isGr
       return { text: text || cap1(t('state.unknown')), active: mode === undefined ? undefined : mode !== 'off' };
     }
     case 'sensor': {
-      const text = measured(field(r, 'value'), unitOf(cap, s));
+      const v = field(r, 'value');
+      // Text values (air quality "moderate") are translated where known.
+      const text = typeof v === 'string' && v ? label(t, 'state_values', v) : measured(v, unitOf(cap, s));
       if (cap.display_type !== 'battery') return { text, active: undefined };
       // Batteries also report a replace hint and their voltage (Matter).
       const volts = num(r, 'voltage');
@@ -89,7 +91,10 @@ export function describe(cap: Capability, s: CapabilityState, t: Translate, isGr
     case 'number':
       return { text: measured(num(r, 'value'), unitOf(cap, s)), active: undefined };
     case 'select':
-      return { text: str(r, 'option') ?? '–', active: undefined };
+{
+      const o = str(r, 'option');
+      return { text: o ? label(t, 'state_values', o) : '–', active: undefined };
+    }
     case 'binary_sensor': {
       const on = bool(r, 'on');
       const kind = ['door', 'window', 'motion', 'water'].includes(cap.display_type) ? cap.display_type : 'default';
