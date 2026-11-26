@@ -178,6 +178,7 @@
     "choose_action": "Aktion wählen",
     "choose_mode": "Modus wählen",
     "slide_to_unlock": "Zum Entriegeln schieben",
+    "slide_to_open": "Zum Öffnen schieben",
     "slide_to_lock": "Zum Verriegeln schieben",
     "slide_to_run": "Zum Ausführen schieben"
   },

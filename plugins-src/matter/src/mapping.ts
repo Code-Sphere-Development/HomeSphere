@@ -53,6 +53,7 @@ export const DeviceType = {
   GenericSwitch: 0x000f,
   DoorLock: 0x000a,
   TemperatureSensor: 0x0302,
+  Aggregator: 0x000e,
 } as const;
 
 const lightTypes = new Set<number>([
@@ -174,7 +175,10 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
       out.push({ endpoint: ep.number, kind: "switch", type: TypeSwitch, confirms: true });
     }
   }
-  if (c.doorLock) out.push({ endpoint: ep.number, kind: "lock", type: TypeLock, confirms: true });
+  // A lock with "unbolting" tells unlocking (bolt back) from unlatching (the
+  // door springs open): the core then offers "open" next to "unlock".
+  if (c.doorLock)
+    out.push({ endpoint: ep.number, kind: "lock", type: TypeLock, confirms: true, attributes: features(c.doorLock).unbolting ? { unlatch: true } : undefined });
   if (c.windowCovering) out.push({ endpoint: ep.number, kind: "cover", type: TypeCover, confirms: true });
   if (c.thermostat) out.push({ endpoint: ep.number, kind: "climate", type: TypeClimate, confirms: true, attributes: climateAttributes(c.thermostat) });
   if (c.fanControl) out.push({ endpoint: ep.number, kind: "fan", type: TypeFan, confirms: true });
@@ -257,7 +261,9 @@ export function mapNode(n: NodeSnapshot, name?: string): { device: Device; bindi
   }
   if (capabilities.length === 0) {
     const id = capId(n.nodeId, 0, "generic");
-    capabilities.push({ externalId: id, key: "0_generic", name: titles.generic, type: TypeGeneric });
+    // A hub that only bridges other devices (e.g. Aqara M3) says so instead of "Generic".
+    const bridge = n.endpoints.some((ep) => ep.deviceTypes.includes(DeviceType.Aggregator));
+    capabilities.push({ externalId: id, key: "0_generic", name: bridge ? "Bridge" : titles.generic, type: TypeGeneric });
     bindings.push({ capId: id, nodeId: n.nodeId, endpoint: 0, kind: "generic", type: TypeGeneric });
   }
   const device: Device = {
@@ -461,7 +467,16 @@ export function planCommand(b: Binding, name: string, args: Record<string, unkno
       return planLight(b, name, args, c);
     case "lock":
       if (name === "lock") return { ops: [{ op: "invoke", cluster: "doorLock", command: "lockDoor", request: {} }] };
-      if (name === "unlock") return { ops: [{ op: "invoke", cluster: "doorLock", command: "unlockDoor", request: {} }] };
+      // With unbolting, UnlockDoor also pulls the latch: "unlock" then only
+      // unbolts and "open" is the one that opens the door.
+      if (name === "unlock") {
+        const command = features(c.doorLock).unbolting ? "unboltDoor" : "unlockDoor";
+        return { ops: [{ op: "invoke", cluster: "doorLock", command, request: {} }] };
+      }
+      if (name === "open") {
+        if (!features(c.doorLock).unbolting) throw new PluginError("unsupported", "the lock cannot unlatch");
+        return { ops: [{ op: "invoke", cluster: "doorLock", command: "unlockDoor", request: {} }] };
+      }
       break;
     case "cover":
       if (name === "open") return { ops: [{ op: "invoke", cluster: "windowCovering", command: "upOrOpen" }] };

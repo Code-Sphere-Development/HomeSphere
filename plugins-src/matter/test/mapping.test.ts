@@ -207,5 +207,24 @@ describe("planCommand", () => {
     const lb = { capId: "9/1/lock", nodeId: "9", endpoint: 1, kind: "lock" as const, type: "lock" };
     expect(planCommand(lb, "lock", {}, {}).ops).toEqual([{ op: "invoke", cluster: "doorLock", command: "lockDoor", request: {} }]);
     expect(planCommand(lb, "unlock", {}, {}).ops[0]).toMatchObject({ command: "unlockDoor" });
+    expect(() => planCommand(lb, "open", {}, {})).toThrow(/cannot unlatch/);
+    // With unbolting: unlock only unbolts, open pulls the latch.
+    const ub = { doorLock: { featureMap: { unbolting: true } } };
+    expect(planCommand(lb, "unlock", {}, ub).ops[0]).toMatchObject({ command: "unboltDoor" });
+    expect(planCommand(lb, "open", {}, ub).ops[0]).toMatchObject({ command: "unlockDoor" });
+  });
+
+  test("a hub that only bridges is named Bridge", () => {
+    const { device } = mapNode({ nodeId: "1", basic: { productName: "Aqara Hub M3" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.Aggregator], clusters: {} }] } as never);
+    expect(device.capabilities).toEqual([{ externalId: "1/0/generic", key: "0_generic", name: "Bridge", type: "generic" }]);
+  });
+
+  test("a lock with unbolting offers unlatching", () => {
+    const { device } = mapNode({
+      nodeId: "9",
+      basic: { productName: "Lock" },
+      endpoints: [{ number: 1, deviceTypes: [DeviceType.DoorLock], clusters: { doorLock: { lockState: 1, featureMap: { unbolting: true } } } }],
+    } as never);
+    expect(device.capabilities[0]).toMatchObject({ type: "lock", attributes: { unlatch: true } });
   });
 });

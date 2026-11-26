@@ -291,3 +291,13 @@ test('only commands offered by the server are shown', () => {
   render(CapabilityControl, { cap: cap({ type: 'button', display_type: 'button', commands: [] }) });
   expect(screen.queryByRole('button', { name: 'Auslösen' })).toBeNull();
 });
+
+test('a lock that can unlatch has a slider of its own for "open"', async () => {
+  render(CapabilityControl, { cap: lock({ commands: ['lock', 'unlock', 'open'] }) });
+  const sliders = screen.getAllByRole('slider');
+  expect(sliders).toHaveLength(2);
+  const open = screen.getByRole('slider', { name: 'Zum Öffnen schieben' });
+  await completeSlider(open);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(sentBodies()[0]).toEqual({ name: 'open', args: {}, confirm: true });
+});

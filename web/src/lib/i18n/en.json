@@ -178,6 +178,7 @@
     "choose_action": "Choose an action",
     "choose_mode": "Choose a mode",
     "slide_to_unlock": "Slide to unlock",
+    "slide_to_open": "Slide to open",
     "slide_to_lock": "Slide to lock",
     "slide_to_run": "Slide to run"
   },

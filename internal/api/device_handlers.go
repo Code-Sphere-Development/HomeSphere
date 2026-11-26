@@ -143,7 +143,7 @@ func (s *server) viewDevices(r *http.Request, list []devices.DeviceView) ([]devi
 		for i := range v.Capabilities {
 			c := &v.Capabilities[i]
 			if !d.IsGroup {
-				c.Commands = commandNames(devices.Commands(devices.CapType(c.Type)))
+				c.Commands = commandNames(devices.CommandsFor(devices.CapType(c.Type), c.Attributes))
 				continue
 			}
 			specs, err := s.deps.Devices.OfferedCommands(ctx, ActorFrom(ctx), c.ID)
