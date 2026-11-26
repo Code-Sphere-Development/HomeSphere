@@ -56,9 +56,15 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+async function openEdit() {
+  await screen.findByRole('heading', { name: 'Nextcloud', level: 1 });
+  await fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
+  return screen.getByRole('dialog');
+}
+
 test('password never prefilled: "gesetzt" is shown, the field stays empty, only a typed one is sent', async () => {
   render(Page);
-  await screen.findByRole('heading', { name: 'Nextcloud', level: 1 });
+  await openEdit();
   const field = screen.getByLabelText('Neues Passwort') as HTMLInputElement;
   expect(field.value).toBe('');
   expect(screen.getByText(/Passwort: gesetzt/)).toBeTruthy();
@@ -67,23 +73,27 @@ test('password never prefilled: "gesetzt" is shown, the field stays empty, only 
   await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
   expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ interval_min: 30 });
-  await fireEvent.input(field, { target: { value: 'neu' } });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await openEdit();
+  await fireEvent.input(screen.getByLabelText('Neues Passwort'), { target: { value: 'neu' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(2));
   expect(calls.filter((c) => c.method === 'PATCH')[1].body).toEqual({ password: 'neu' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await openEdit();
   expect((screen.getByLabelText('Neues Passwort') as HTMLInputElement).value).toBe('');
 });
 
 test('without a stored password the page says so', async () => {
   src.has_secret = false;
   render(Page);
-  await screen.findByRole('heading', { name: 'Nextcloud', level: 1 });
+  await openEdit();
   expect(screen.getByText(/Passwort: keins/)).toBeTruthy();
 });
 
 test('the stored password state is the description of the field; the interval starts at 5', async () => {
   render(Page);
-  await screen.findByRole('heading', { name: 'Nextcloud', level: 1 });
+  await openEdit();
   const field = screen.getByLabelText('Neues Passwort');
   const described = (field.getAttribute('aria-describedby') ?? '')
     .split(' ')
@@ -145,7 +155,7 @@ test('calendars are added after a new discovery with the stored password', async
 
 test('a changed address or username needs a new password before saving', async () => {
   render(Page);
-  await screen.findByRole('heading', { name: 'Nextcloud', level: 1 });
+  await openEdit();
   const save = screen.getByRole('button', { name: 'Speichern' }) as HTMLButtonElement;
   expect(screen.getByText('Leer lassen, um das gespeicherte Passwort zu behalten.')).toBeTruthy();
   await fireEvent.input(screen.getByLabelText('Adresse'), { target: { value: 'https://cloud.example.org/neu' } });
