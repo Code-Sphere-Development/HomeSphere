@@ -154,9 +154,9 @@ func Generate(template string, visible []devices.DeviceView, lists []TaskList, f
 	secs := []SectionV2{}
 	switch template {
 	case TemplateHealth:
+		// One tile: the list shows status and count above the problems.
 		secs = append(secs, SectionV2{ID: "s1", Widgets: []WidgetV2{
-			{ID: "w1", Type: "health_summary", W: cols, H: 1},
-			{ID: "w2", Type: "health_list", W: cols, H: 4}}})
+			{ID: "w1", Type: "health_list", W: cols, H: 5}}})
 		return withSubheader(Place(singleTab(false, secs), cols), subheaderFor(template, visible, lists))
 	case TemplateTodo:
 		return withSubheader(generateTodo(lists, ff), subheaderFor(template, visible, lists))

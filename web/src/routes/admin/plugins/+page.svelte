@@ -51,11 +51,19 @@
   onMount(load);
 
   const pname = (p: AdminPlugin) => localized(p.name, $locale) || p.id;
+  // Only origins outside the supported channels are worth a word: bundled
+  // plugins and those from an official source stay blank. The status column
+  // already says "deaktiviert", so there is no separate enabled column.
+  const unofficialOrigin = (p: AdminPlugin) => {
+    if (p.origin === 'bundled') return '';
+    if (p.origin === 'market' && sources.find((x) => x.id === p.market_source)?.official) return '';
+    return originLabel(p.origin, p.market_source, sources);
+  };
+
   const columns = [
     { key: 'name', label: t('admin.plugins.name'), sortable: true, value: pname },
     { key: 'version', label: t('admin.plugins.version'), sortable: true },
-    { key: 'origin', label: t('market.origin.column'), sortable: true, value: (p: AdminPlugin) => originLabel(p.origin, p.market_source, sources) },
-    { key: 'enabled', label: t('admin.plugins.enabled'), sortable: true, value: (p: AdminPlugin) => (p.enabled ? t('admin.yes') : t('admin.no')) },
+    { key: 'origin', label: t('market.origin.column'), sortable: true, value: unofficialOrigin },
     { key: 'status', label: t('admin.plugins.status'), sortable: true, value: (p: AdminPlugin) => label('admin.plugins.statuses', p.status) },
     { key: 'restarts', label: t('admin.plugins.restarts'), sortable: true, value: (p: AdminPlugin) => p.restarts_24h },
     { key: 'error', label: t('admin.plugins.last_error'), value: (p: AdminPlugin) => p.last_error },
