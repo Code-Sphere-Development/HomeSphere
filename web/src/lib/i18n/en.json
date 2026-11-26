@@ -719,6 +719,8 @@
       "category": "Category",
       "edit": "Edit device",
       "capabilities": "Capabilities",
+      "controls": "Controls",
+      "sensors": "Sensors",
       "capability": "Capability",
       "has_suggestion": "Merge suggestion",
       "filter_suggestion": "Only with merge suggestion",

@@ -719,6 +719,8 @@
       "category": "Kategorie",
       "edit": "Gerät bearbeiten",
       "capabilities": "Fähigkeiten",
+      "controls": "Steuerung",
+      "sensors": "Sensoren",
       "capability": "Fähigkeit",
       "has_suggestion": "Zusammenführungsvorschlag",
       "filter_suggestion": "Nur mit Zusammenführungsvorschlag",

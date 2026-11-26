@@ -46,6 +46,15 @@
   const others = $derived(devices.filter((d) => d.id !== id && !d.is_group));
   const areaName = $derived(areas.find((a) => a.id === device?.area_id)?.name ?? t('devices.no_area'));
   const viewCaps = $derived(new Map((view?.capabilities ?? []).map((c) => [c.id, c])));
+  // "Steuerung": what the device lets us change (it offers commands); "Sensoren":
+  // what it only reports. Without the live view the capability type decides.
+  const readOnlyTypes = new Set(['sensor', 'binary_sensor', 'event', 'generic']);
+  const isControl = (cap: { id: string; type: string }) => {
+    const v = viewCaps.get(cap.id);
+    return v ? (v.commands ?? []).length > 0 : !readOnlyTypes.has(cap.type);
+  };
+  const controls = $derived((device?.capabilities ?? []).filter(isControl));
+  const sensors = $derived((device?.capabilities ?? []).filter((c) => !isControl(c)));
   const settingsCap = $derived(device?.capabilities.find((c) => c.id === settingsId));
 
   async function load() {
@@ -151,13 +160,17 @@
     {/if}
   {/if}
 
-  <h2 class="caps-h">{t('admin.devices.capabilities')}</h2>
   {#if viewError}<p class="error" role="alert">{viewError}</p>{/if}
-  <div class="caps">
-    {#each device.capabilities as cap (cap.id)}
-      <CapabilityCard {cap} view={viewCaps.get(cap.id)} isGroup={device.is_group} onsettings={() => (settingsId = cap.id)} />
-    {/each}
-  </div>
+  {#each [{ key: 'controls', caps: controls }, { key: 'sensors', caps: sensors }] as part (part.key)}
+    {#if part.caps.length > 0}
+      <h2 class="caps-h">{t(`admin.devices.${part.key}`)}</h2>
+      <div class="caps">
+        {#each part.caps as cap (cap.id)}
+          <CapabilityCard {cap} view={viewCaps.get(cap.id)} isGroup={device.is_group} onsettings={() => (settingsId = cap.id)} />
+        {/each}
+      </div>
+    {/if}
+  {/each}
 
 {/if}
 
