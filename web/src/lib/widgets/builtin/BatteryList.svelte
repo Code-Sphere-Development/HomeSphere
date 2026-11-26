@@ -25,7 +25,7 @@
           <li data-level={b.level}>
             <span>{b.name}</span>
             <span class="bar" aria-hidden="true"><span style:width="{b.percent ?? 0}%"></span></span>
-            <span class="pct">{b.percent === null ? '–' : `${Math.round(b.percent)} %`}</span>
+            <span class="pct">{b.percent === null ? '–' : `${Math.round(b.percent)} %`}{#if b.replace}<span class="replace"> · {host.t('health.replace_battery')}</span>{/if}</span>
             {#if b.reportedAt}<span class="meta">{formatDate(new Date(b.reportedAt))}</span>{/if}
           </li>
         {/each}
@@ -57,7 +57,7 @@
   }
   .batteries li {
     display: grid;
-    grid-template-columns: minmax(8rem, 1fr) minmax(4rem, 10rem) 3.5rem auto;
+    grid-template-columns: minmax(8rem, 1fr) minmax(4rem, 10rem) minmax(3.5rem, auto) auto;
     align-items: center;
     gap: var(--space-3);
   }

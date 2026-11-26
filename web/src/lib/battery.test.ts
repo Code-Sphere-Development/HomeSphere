@@ -36,3 +36,8 @@ test('a device with two batteries gives two rows with distinct keys', () => {
   } as unknown as Device;
   expect(batteryRows([d]).map((r) => r.capabilityId)).toEqual(['x-2', 'x-1']);
 });
+
+test('a battery the device wants replaced is at least a warning', () => {
+  const d = { id: 'r', name: 'Sensor', capabilities: [{ id: 'r-b', display_type: 'battery', state: { reported: { value: 90, replace: true }, reported_at: null } }] } as unknown as Device;
+  expect(batteryRows([d])[0]).toMatchObject({ percent: 90, replace: true, level: 'warning' });
+});

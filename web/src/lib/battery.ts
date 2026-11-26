@@ -12,6 +12,8 @@ export interface BatteryRow {
   /** Percent, null while the device has not reported one. */
   percent: number | null;
   reportedAt: string | null;
+  /** The device says the battery needs replacing. */
+  replace: boolean;
   level: 'ok' | 'warning' | 'problem' | 'unknown';
 }
 
@@ -33,9 +35,12 @@ export function batteryRows(devices: Device[], live: (capId: string) => LiveStat
     for (const c of d.capabilities) {
       if (c.display_type !== 'battery') continue;
       const l = live(c.id);
-      const percent = percentOf(l ? l.reported : c.state.reported);
-      const level = percent === null ? 'unknown' : percent < BATTERY_PROBLEM ? 'problem' : percent < BATTERY_WARNING ? 'warning' : 'ok';
-      rows.push({ capabilityId: c.id, deviceId: d.id, name: d.name, percent, reportedAt: (l?.reported_at ?? c.state.reported_at) || null, level });
+      const reported = l ? l.reported : c.state.reported;
+      const percent = percentOf(reported);
+      const replace = !!reported && typeof reported === 'object' && (reported as Record<string, unknown>).replace === true;
+      const byPercent = percent === null ? 'unknown' : percent < BATTERY_PROBLEM ? 'problem' : percent < BATTERY_WARNING ? 'warning' : 'ok';
+      const level = replace && (byPercent === 'ok' || byPercent === 'unknown') ? 'warning' : byPercent;
+      rows.push({ capabilityId: c.id, deviceId: d.id, name: d.name, percent, reportedAt: (l?.reported_at ?? c.state.reported_at) || null, replace, level });
     }
   }
   return rows.sort((a, b) => {

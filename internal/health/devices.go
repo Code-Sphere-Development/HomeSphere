@@ -280,12 +280,20 @@ func checkDevices(in deviceInput) deviceResult {
 			continue
 		}
 		if c.Type == devices.CapSensor && c.DisplayType == "battery" {
-			if v, ok := number(rep["value"]); ok && v < batteryWarning {
+			v, ok := number(rep["value"])
+			// The device itself may say the battery needs replacing (Matter
+			// BatReplacementNeeded), whatever the percentage.
+			replace, _ := rep["replace"].(bool)
+			if ok && v < batteryWarning || replace {
 				severity := SeverityWarning
-				if v < batteryProblem {
+				if ok && v < batteryProblem {
 					severity = SeverityProblem
 				}
-				add(KindBatteryLow, severity, time.Time{}, map[string]any{"battery": v})
+				details := map[string]any{"replace": replace}
+				if ok {
+					details["battery"] = v
+				}
+				add(KindBatteryLow, severity, time.Time{}, details)
 			}
 		}
 		if lq, ok := linkQuality(c, rep); ok && lq < signalWeakBelow {

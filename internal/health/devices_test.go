@@ -317,6 +317,12 @@ func TestBatteryThresholds(t *testing.T) {
 			t.Errorf("battery %v: %v %+v", tc.value, ok, p)
 		}
 	}
+	// The device asking for a new battery is a warning at any level.
+	f.report("sim-temp.battery", devices.AvailAvailable, `{"value":90,"replace":true}`, f.clock.now())
+	if p, ok := find(f.check(), KindBatteryLow, c); !ok || p.Severity != SeverityWarning || p.Detail["replace"] != true {
+		t.Errorf("replace: %v %+v", ok, p)
+	}
+	f.report("sim-temp.battery", devices.AvailAvailable, `{"value":9}`, f.clock.now()) // back to the last level
 	// A temperature sensor's value is no battery level.
 	f.capability("t", devices.PluginCapability{Key: "temperature", Type: devices.CapSensor, DisplayHint: "temperature"})
 	f.report("t", devices.AvailAvailable, `{"value":5}`, f.clock.now())

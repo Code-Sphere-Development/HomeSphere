@@ -402,6 +402,7 @@
   "health": {
     "batteries": "Battery levels",
     "no_batteries": "No battery-powered devices.",
+    "replace_battery": "replace",
     "status": {
       "ok": "All good",
       "warning": "Warnings",
