@@ -7,8 +7,8 @@ import { Actions } from "./actions.js";
 import { Bridge } from "./bridge.js";
 import { MatterController } from "./controller.js";
 
-/** The admin fabric label other apps show for our fabric ("Smarthome"). */
-const fabricLabel = "Smarthome";
+/** The admin fabric label other apps show for our fabric. */
+const fabricLabel = "HomeSphere";
 
 class MatterPlugin implements Handler {
   private bridge: Bridge | undefined;

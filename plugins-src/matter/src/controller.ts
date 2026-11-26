@@ -122,6 +122,8 @@ export class MatterController implements Controller {
   private constructor(
     private readonly node: ServerNode,
     private readonly listener: ControllerListener,
+    private readonly label: string,
+    private readonly log: (level: "warn", msg: string) => void,
   ) {}
 
   /**
@@ -143,7 +145,7 @@ export class MatterController implements Controller {
       controller: { adminFabricLabel: label },
       subscriptions: { persistenceEnabled: false },
       basicInformation: {
-        vendorName: "Smarthome",
+        vendorName: "HomeSphere",
         productName: "Matter controller",
         nodeLabel: label,
         hardwareVersion: 1,
@@ -153,7 +155,7 @@ export class MatterController implements Controller {
     try {
       const authority = await node.env.load(FabricAuthority);
       await authority.defaultFabric({ adminFabricLabel: label } as never);
-      const c = new MatterController(node, listener);
+      const c = new MatterController(node, listener, label, log);
       c.install();
       // Peers from the storage load asynchronously; until they are, their
       // node IDs are unknown (the bridge would treat them as new nodes).
@@ -218,6 +220,7 @@ export class MatterController implements Controller {
     const onConn = (state: NodeConnectionState) => {
       const nodeId = this.nodeIdOf(peer);
       if (nodeId !== undefined) this.listener.connectionChanged(nodeId, state === NodeConnectionState.Connected);
+      if (state === NodeConnectionState.Connected) void this.syncFabricLabel(peer);
     };
     const onSeeded = () => {
       const nodeId = this.nodeIdOf(peer);
@@ -235,6 +238,20 @@ export class MatterController implements Controller {
       peer.lifecycle.seeded.off(onSeeded);
       peer.lifecycle.changed.off(onChanged as never);
     });
+  }
+
+  /**
+   * Renames our fabric on the peer when its label differs from ours (fabrics
+   * commissioned under an older label keep it until told otherwise).
+   */
+  private async syncFabricLabel(peer: ClientNode): Promise<void> {
+    const ours = ((peer.state as any).operationalCredentials?.fabrics ?? []) as any[];
+    if (ours.length === 0 || ours.every((f) => String(f.label ?? "") === this.label)) return;
+    try {
+      await (peer as any).commandsOf("operationalCredentials").updateFabricLabel({ label: this.label });
+    } catch (e) {
+      this.log("warn", `renaming the fabric on node ${this.nodeIdOf(peer) ?? "?"} failed: ${logSafe(e instanceof Error ? e.message : String(e))}`);
+    }
   }
 
   private nodeIdOf(peer: ClientNode): string | undefined {

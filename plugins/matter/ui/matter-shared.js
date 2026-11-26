@@ -154,7 +154,8 @@ export function sortNodes(nodes, key = 'name', dir = 'asc') {
 export function normalizeCode(input) {
   const s = String(input || '').trim();
   if (/^mt:/i.test(s)) return 'MT:' + s.slice(3);
-  return s.replace(/[\s-]/g, '');
+  // Copied codes may carry typographic dashes (‐ ‑ ‒ – — ― −).
+  return s.replace(/[\s\-\u2010-\u2015\u2212]/g, '');
 }
 
 /** Whether a normalized code looks like a manual code (11/21 digits) or a QR payload. */

@@ -13,8 +13,8 @@ import { UnknownNodeError, type Controller, type FabricInfo, type PairingPayload
 export const commissionWaitMs = 8000;
 
 /**
- * Validates a pairing code: an 11 or 21 digit manual code (spaces and dashes
- * allowed) or a QR payload "MT:…". Throws PluginError invalid_code.
+ * Validates a pairing code: an 11 or 21 digit manual code (spaces and dashes,
+ * including typographic ones from copied text, allowed) or a QR payload "MT:…". Throws PluginError invalid_code.
  */
 export function parsePairingCode(input: unknown): PairingPayload {
   if (typeof input !== "string" || input.trim() === "") throw new PluginError("invalid_code", "no pairing code given");
@@ -32,7 +32,7 @@ export function parsePairingCode(input: unknown): PairingPayload {
     if (data.productId) out.productId = data.productId;
     return out;
   }
-  const digits = raw.replace(/[\s-]/g, "");
+  const digits = raw.replace(/[\s\-\u2010-\u2015\u2212]/g, "");
   if (!/^\d+$/.test(digits) || (digits.length !== 11 && digits.length !== 21)) {
     throw new PluginError("invalid_code", "a pairing code has 11 or 21 digits or starts with MT:");
   }

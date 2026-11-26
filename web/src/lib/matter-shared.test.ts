@@ -22,6 +22,8 @@ describe('sortNodes', () => {
 describe('codes', () => {
   test('normalize and check', () => {
     expect(normalizeCode(' 3497-011 2332 ')).toBe('34970112332');
+    expect(normalizeCode('3497–011‐2332')).toBe('34970112332');
+    expect(normalizeCode('1234-5678-9012-3456-7890-1')).toBe('123456789012345678901');
     expect(normalizeCode('mt:-24J0AFN00KA0648G00')).toBe('MT:-24J0AFN00KA0648G00');
     expect(looksLikeCode('34970112332')).toBe(true);
     expect(looksLikeCode('123456789012345678901')).toBe(true);

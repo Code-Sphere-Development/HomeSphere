@@ -7,6 +7,7 @@ describe("parsePairingCode", () => {
   test("manual codes with 11 digits, with separators", () => {
     expect(parsePairingCode("3497-011-2332")).toEqual({ pairingCode: "34970112332" });
     expect(parsePairingCode(" 349 701 12332 ")).toEqual({ pairingCode: "34970112332" });
+    expect(parsePairingCode("3497–011—2332")).toEqual({ pairingCode: "34970112332" });
   });
 
   test("QR payload", () => {
