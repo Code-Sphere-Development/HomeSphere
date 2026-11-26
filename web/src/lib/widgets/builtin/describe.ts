@@ -78,8 +78,14 @@ export function describe(cap: Capability, s: CapabilityState, t: Translate, isGr
       const text = parts.filter(Boolean).join(' · ');
       return { text: text || cap1(t('state.unknown')), active: mode === undefined ? undefined : mode !== 'off' };
     }
-    case 'sensor':
-      return { text: measured(field(r, 'value'), unitOf(cap, s)), active: undefined };
+    case 'sensor': {
+      const text = measured(field(r, 'value'), unitOf(cap, s));
+      if (cap.display_type !== 'battery') return { text, active: undefined };
+      // Batteries also report a replace hint and their voltage (Matter).
+      const volts = num(r, 'voltage');
+      const extra = [volts !== undefined ? `${formatNumber(volts, { maximumFractionDigits: 2 })} V` : '', bool(r, 'replace') ? t('health.replace_battery') : ''];
+      return { text: [text, ...extra].filter(Boolean).join(' · '), active: undefined };
+    }
     case 'number':
       return { text: measured(num(r, 'value'), unitOf(cap, s)), active: undefined };
     case 'select':

@@ -245,6 +245,14 @@ test('built-ins take sizes and bindings from builtin-specs.json', () => {
   }
 });
 
+test('battery text: level, voltage and the replace hint', () => {
+  const tr = (k: string) => ({ 'health.replace_battery': 'tauschen' })[k] ?? k;
+  const bat = cap({ type: 'sensor', display_type: 'battery', attributes: { unit: '%' }, reported: { value: 80, voltage: 2.95, replace: true } });
+  expect(describeState(bat, bat.state, tr).text).toBe('80 % · 2,95 V · tauschen');
+  const plain = cap({ type: 'sensor', display_type: 'battery', attributes: { unit: '%' }, reported: { value: 80 } });
+  expect(describeState(plain, plain.state, tr).text).toBe('80 %');
+});
+
 test('state text: "An · 60 %", cover position, unavailable reason, groups', () => {
   const tr = (k: string, p?: Record<string, string | number>) =>
     ({ 'state.on': 'an', 'state.off': 'aus', 'tile.open_percent': `${p?.percent} % offen`, 'controls.group_count': `${p?.on} von ${p?.total} an` })[k] ?? k;
