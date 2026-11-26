@@ -59,8 +59,11 @@
     const v = viewCaps.get(cap.id);
     return v ? (v.commands ?? []).length > 0 : !readOnlyTypes.has(cap.type);
   };
-  const controls = $derived((device?.capabilities ?? []).filter(isControl));
-  const sensors = $derived((device?.capabilities ?? []).filter((c) => !isControl(c)));
+  const active = $derived((device?.capabilities ?? []).filter((c) => !c.disabled));
+  const controls = $derived(active.filter(isControl));
+  const sensors = $derived(active.filter((c) => !isControl(c)));
+  // Disabled capabilities: only here, below the others; everywhere else they are hidden.
+  const disabled = $derived((device?.capabilities ?? []).filter((c) => c.disabled));
   const settingsCap = $derived(device?.capabilities.find((c) => c.id === settingsId));
 
   async function load() {
@@ -190,7 +193,7 @@
   {/if}
 
   {#if viewError}<p class="error" role="alert">{viewError}</p>{/if}
-  {#each [{ key: 'controls', caps: controls }, { key: 'sensors', caps: sensors }] as part (part.key)}
+  {#each [{ key: 'controls', caps: controls }, { key: 'sensors', caps: sensors }, { key: 'disabled_section', caps: disabled }] as part (part.key)}
     {#if part.caps.length > 0}
       <h2 class="caps-h">{t(`admin.devices.${part.key}`)}</h2>
       <div class="caps">

@@ -127,6 +127,7 @@ type Capability struct {
 	StaleAfterSeconds *int     `yaml:"stale_after_seconds"`
 	Attributes        any      `yaml:"attributes"`
 	Position          int      `yaml:"position"`
+	Disabled          bool     `yaml:"disabled,omitempty"`
 	Sources           []Source `yaml:"sources,omitempty"`
 	// Members are the member capabilities of a group, in order.
 	Members []string `yaml:"members,omitempty"`
@@ -521,7 +522,7 @@ func loadDevices(ctx context.Context, q querier, c *config) error {
 			stale            sql.NullInt64
 		)
 		if err := r.Scan(&x.ID, &devID, &x.Key, &x.Name, &x.Type, &x.DisplayOverride, &x.SecurityRelevant, &x.ConfirmsState,
-			&x.RequirePIN, &x.ExpectedOffline, &ow, &stale, &attrs, &x.Position); err != nil {
+			&x.RequirePIN, &x.ExpectedOffline, &ow, &stale, &attrs, &x.Position, &x.Disabled); err != nil {
 			return err
 		}
 		var err error
@@ -540,7 +541,7 @@ func loadDevices(ctx context.Context, q querier, c *config) error {
 		d.Capabilities = append(d.Capabilities, x)
 		return nil
 	}, `SELECT id, device_id, key, name, type, display_override, security_relevant, confirms_state, require_pin,
-		expected_offline, offline_windows, stale_after_seconds, attributes, position FROM capabilities ORDER BY id`)
+		expected_offline, offline_windows, stale_after_seconds, attributes, position, disabled FROM capabilities ORDER BY id`)
 	if err != nil {
 		return err
 	}

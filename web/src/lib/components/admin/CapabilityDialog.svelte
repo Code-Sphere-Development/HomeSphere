@@ -37,6 +37,7 @@
     security_relevant: cap.security_relevant,
     require_pin: cap.require_pin,
     expected_offline: cap.expected_offline,
+    disabled: cap.disabled ?? false,
     windows: cap.offline_windows.map((w) => ({ ...w, days: [...w.days] })) as OfflineWindow[],
     stale_minutes: cap.stale_after_seconds ? String(Math.round(cap.stale_after_seconds / 60)) : ''
   });
@@ -72,6 +73,7 @@
         security_relevant: f.security_relevant,
         require_pin: f.require_pin,
         expected_offline: f.expected_offline,
+        disabled: f.disabled,
         offline_windows: f.windows,
         stale_after_seconds: Math.round(minutes * 60)
       })
@@ -102,6 +104,8 @@
     <label class="field inline"><input type="checkbox" bind:checked={f.security_relevant} /> {t('admin.devices.security_relevant')}</label>
     <label class="field inline"><input type="checkbox" bind:checked={f.require_pin} /> {t('admin.devices.require_pin')}</label>
     <label class="field inline"><input type="checkbox" bind:checked={f.expected_offline} /> {t('admin.devices.expected_offline')}</label>
+    <label class="field inline"><input type="checkbox" bind:checked={f.disabled} /> {t('admin.devices.disabled')}</label>
+    {#if f.disabled}<p class="meta">{t('admin.devices.disabled_hint')}</p>{/if}
 
     <fieldset class="choices windows">
       <legend>{t('admin.devices.offline_windows')}</legend>

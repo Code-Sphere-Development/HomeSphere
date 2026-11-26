@@ -75,6 +75,8 @@ export interface AdminCapability {
   confirms_state: boolean;
   require_pin: boolean;
   expected_offline: boolean;
+  /** Shown only in the administration (device detail, "Deaktiviert"). */
+  disabled?: boolean;
   offline_windows: OfflineWindow[];
   stale_after_seconds: number | null;
   position: number;
