@@ -39,6 +39,7 @@ test('eleven areas in a fixed order (by use); areas with one page open it, the o
   expect(devices.children!.map((c) => [c.label, c.href])).toEqual([
     ['Integrationen', '/admin/geraete-dienste/integrationen'],
     ['Geräte', '/admin/devices'],
+    ['Entitäten', '/admin/entities'],
     ['Gruppen', '/admin/groups']
   ]);
   expect(findList(root, '/admin/system')!.children!.map((c) => c.href)).toEqual([

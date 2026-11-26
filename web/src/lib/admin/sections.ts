@@ -16,6 +16,7 @@ import {
   mdiKeyVariant,
   mdiLan,
   mdiLightbulbGroupOutline,
+  mdiShapeOutline,
   mdiPuzzleOutline,
   mdiRobot,
   mdiServerOutline,
@@ -132,6 +133,7 @@ export const ADMIN_AREAS: AdminArea[] = [
       // Merging is an action of the Geräte tab. The device list with
       // controls (/devices) is in no navigation: the Verwaltung manages.
       { ...page('devices', 'admin.devices.title', 'devices', mdiTuneVertical), related: ['/admin/merge'] },
+      page('entities', 'admin.entities.title', 'entities', mdiShapeOutline),
       page('groups', 'admin.groups.title', 'groups', mdiLightbulbGroupOutline)
     ]
   },

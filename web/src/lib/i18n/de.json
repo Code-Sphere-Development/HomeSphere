@@ -275,6 +275,7 @@
       "areas": "Räume anlegen und Etagen zuordnen",
       "devices": "Geräte benennen und Räumen zuordnen",
       "groups": "Mehrere Geräte gemeinsam schalten",
+      "entities": "Alle Funktionen der Geräte mit aktuellem Wert",
       "dashboards": "Dashboards anlegen und freigeben",
       "hardware": "Funk-Sticks und angeschlossene Hardware",
       "automations": "Regeln, Abläufe und Zeitpläne",
@@ -715,6 +716,16 @@
       "floor": "Etage",
       "manage_floors": "Etagen verwalten",
       "empty": "Noch keine Räume."
+    },
+    "entities": {
+      "title": "Entitäten",
+      "intro": "Jede Funktion jedes Geräts als eigene Zeile, mit aktuellem Wert. Ein Klick öffnet das Gerät.",
+      "name": "Name",
+      "device": "Gerät",
+      "part": "Bereich",
+      "value": "Wert",
+      "show_disabled": "Deaktivierte zeigen",
+      "none": "Keine Entitäten."
     },
     "devices": {
       "title": "Geräte",

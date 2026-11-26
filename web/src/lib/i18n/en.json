@@ -275,6 +275,7 @@
       "areas": "Create areas and assign floors",
       "devices": "Name devices and assign rooms",
       "groups": "Switch several devices together",
+      "entities": "All device capabilities with their current value",
       "dashboards": "Create and share dashboards",
       "hardware": "Radio sticks and attached hardware",
       "automations": "Rules, sequences and schedules",
@@ -715,6 +716,16 @@
       "floor": "Floor",
       "manage_floors": "Manage floors",
       "empty": "No areas yet."
+    },
+    "entities": {
+      "title": "Entities",
+      "intro": "Every capability of every device as a row of its own, with its current value. A click opens the device.",
+      "name": "Name",
+      "device": "Device",
+      "part": "Section",
+      "value": "Value",
+      "show_disabled": "Show disabled",
+      "none": "No entities."
     },
     "devices": {
       "title": "Devices",
