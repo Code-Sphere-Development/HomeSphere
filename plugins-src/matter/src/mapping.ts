@@ -78,6 +78,9 @@ export type Kind =
   | "temperature"
   | "humidity"
   | "illuminance"
+  | "pressure"
+  | "flow"
+  | "air_quality"
   | "occupancy"
   | "contact"
   | "battery"
@@ -109,6 +112,9 @@ const titles: Record<Kind, string> = {
   temperature: "Temperature",
   humidity: "Humidity",
   illuminance: "Illuminance",
+  pressure: "Pressure",
+  flow: "Flow",
+  air_quality: "Air quality",
   occupancy: "Occupancy",
   contact: "Contact",
   battery: "Battery",
@@ -121,6 +127,9 @@ const titles: Record<Kind, string> = {
   button: "Button",
   generic: "Generic",
 };
+
+/** AirQuality enum values 1..6 (0 is unknown). */
+const airQualities = ["good", "fair", "moderate", "poor", "very_poor", "extremely_poor"] as const;
 
 export function capId(nodeId: string, endpoint: number, kind: Kind): string {
   return `${nodeId}/${endpoint}/${kind}`;
@@ -210,6 +219,9 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
   if (c.relativeHumidityMeasurement)
     out.push({ endpoint: ep.number, kind: "humidity", type: TypeSensor, displayHint: "humidity", attributes: { unit: "%" } });
   if (c.illuminanceMeasurement) out.push({ endpoint: ep.number, kind: "illuminance", type: TypeSensor, attributes: { unit: "lx" } });
+  if (c.pressureMeasurement) out.push({ endpoint: ep.number, kind: "pressure", type: TypeSensor, attributes: { unit: "hPa" } });
+  if (c.flowMeasurement) out.push({ endpoint: ep.number, kind: "flow", type: TypeSensor, attributes: { unit: "m³/h" } });
+  if (c.airQuality) out.push({ endpoint: ep.number, kind: "air_quality", type: TypeSensor, attributes: { options: [...airQualities] } });
   if (c.occupancySensing) out.push({ endpoint: ep.number, kind: "occupancy", type: TypeBinarySensor, displayHint: "motion" });
   if (c.booleanState) {
     const contact = ep.deviceTypes.includes(DeviceType.ContactSensor);
@@ -384,6 +396,19 @@ export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Re
     case "illuminance":
       setValue(r, num(c.illuminanceMeasurement?.measuredValue), (v) => (v <= 0 ? 0 : Math.round(Math.pow(10, (v - 1) / 10000))));
       break;
+    case "pressure":
+      // 0.1 kPa is one hPa.
+      setValue(r, num(c.pressureMeasurement?.measuredValue), (v) => v);
+      break;
+    case "flow":
+      setValue(r, num(c.flowMeasurement?.measuredValue), (v) => v / 10);
+      break;
+    case "air_quality": {
+      // 0 is "unknown": no value then.
+      const q = num(c.airQuality?.airQuality);
+      if (q !== undefined && q > 0) r.value = airQualities[q - 1] ?? "unknown";
+      break;
+    }
     case "occupancy": {
       const o = c.occupancySensing?.occupancy;
       if (o && typeof o === "object") r.on = Boolean((o as Record<string, unknown>).occupied);

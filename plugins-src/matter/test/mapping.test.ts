@@ -110,6 +110,19 @@ describe("mapNode", () => {
     expect(capabilityState(bindings[0]!, { temperatureMeasurement: { measuredValue: null } })).toBeUndefined();
   });
 
+  test("pressure in hPa, flow in m³/h, air quality as text", () => {
+    const clusters = { pressureMeasurement: { measuredValue: 1013 }, flowMeasurement: { measuredValue: 25 }, airQuality: { airQuality: 3 } };
+    const n: NodeSnapshot = { nodeId: "6", basic: {}, endpoints: [{ number: 1, deviceTypes: [], clusters }] };
+    const { device, bindings } = mapNode(n);
+    expect(device.capabilities.map((c) => [c.externalId, c.attributes?.unit])).toEqual([
+      ["6/1/pressure", "hPa"],
+      ["6/1/flow", "m³/h"],
+      ["6/1/air_quality", undefined],
+    ]);
+    expect(bindings.map((b) => capabilityState(b, clusters))).toEqual([{ value: 1013 }, { value: 2.5 }, { value: "moderate" }]);
+    expect(capabilityState(bindings[2]!, { airQuality: { airQuality: 0 } })).toBeUndefined();
+  });
+
   test("generic switch with two endpoints has two event capabilities", () => {
     const sw = (multi: boolean) => ({
       switch: { featureMap: { momentarySwitch: true, momentarySwitchRelease: true, momentarySwitchLongPress: true, momentarySwitchMultiPress: multi } },
