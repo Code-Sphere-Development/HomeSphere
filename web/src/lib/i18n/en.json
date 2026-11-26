@@ -395,6 +395,7 @@
     "no_match": "No devices match the search."
   },
   "health": {
+    "batteries": "Battery levels",
     "status": {
       "ok": "All good",
       "warning": "Warnings",

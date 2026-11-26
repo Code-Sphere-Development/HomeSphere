@@ -395,6 +395,7 @@
     "no_match": "Keine Geräte passen zur Suche."
   },
   "health": {
+    "batteries": "Batteriestände",
     "status": {
       "ok": "Alles in Ordnung",
       "warning": "Warnungen",
