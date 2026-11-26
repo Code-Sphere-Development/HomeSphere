@@ -817,7 +817,7 @@
       "convert": "In eigenes Dashboard umwandeln",
       "convert_confirm": "„{name}“ in ein eigenes Dashboard umwandeln? Danach lässt es sich auf dem Dashboard frei bearbeiten und wird nicht mehr automatisch aus den Geräten erzeugt; die Vorlage wird wieder angeboten.",
       "convert_short": "Umwandeln",
-      "not_convertible": "Nicht umwandelbar",
+      "order": "Reihenfolge",
       "move_up": "{title} nach oben",
       "move_down": "{title} nach unten"
     },

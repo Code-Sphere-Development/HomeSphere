@@ -61,6 +61,7 @@
   // The list is always in dashboard order (the order of the sidebar), set
   // with the arrows: no column sorts, the name column carries the position.
   const columns = [
+    { key: 'order', label: t('admin.dashboards.order'), sortable: false, value: (d: Row) => d.position },
     { key: 'title', label: t('admin.dashboards.name'), sortValue: (d: Row) => d.position },
     { key: 'slug', label: t('admin.dashboards.slug') },
     {
@@ -196,28 +197,33 @@
 
 {#if loaded}
   <DataTable {columns} {rows} rowKey={(d) => d.id} defaultSort={{ key: 'title', dir: 'asc' }} caption={t('admin.dashboards.title')}>
+    {#snippet cell(d, col, text)}
+      {#if col.key === 'order'}
+        <!-- Own column so the arrows line up from row to row. -->
+        <span class="order">
+          <button
+            type="button"
+            class="secondary small"
+            aria-label={t('admin.dashboards.move_up', { title: d.title })}
+            title={t('admin.dashboards.move_up', { title: d.title })}
+            disabled={act.busy || ordered[0]?.id === d.id}
+            onclick={() => move(d, -1)}>↑</button
+          >
+          <button
+            type="button"
+            class="secondary small"
+            aria-label={t('admin.dashboards.move_down', { title: d.title })}
+            title={t('admin.dashboards.move_down', { title: d.title })}
+            disabled={act.busy || ordered[ordered.length - 1]?.id === d.id}
+            onclick={() => move(d, 1)}>↓</button
+          >
+        </span>
+      {:else}{text}{/if}
+    {/snippet}
     {#snippet actions(d)}
-      <button
-        type="button"
-        class="secondary"
-        aria-label={t('admin.dashboards.move_up', { title: d.title })}
-        title={t('admin.dashboards.move_up', { title: d.title })}
-        disabled={act.busy || ordered[0]?.id === d.id}
-        onclick={() => move(d, -1)}>↑</button
-      >
-      <button
-        type="button"
-        class="secondary"
-        aria-label={t('admin.dashboards.move_down', { title: d.title })}
-        title={t('admin.dashboards.move_down', { title: d.title })}
-        disabled={act.busy || ordered[ordered.length - 1]?.id === d.id}
-        onclick={() => move(d, 1)}>↓</button
-      >
       <button type="button" class="secondary" onclick={() => openEdit(d)}>{t('admin.edit')}</button>
-      {#if d.template === 'todo' || d.template === 'calendar'}
-        <!-- The Aufgaben and Kalender dashboards follow each viewer's rights: they cannot be converted. -->
-        <span class="meta" title={t('errors.not_convertible')}>{t('admin.dashboards.not_convertible')}</span>
-      {:else if d.template}
+      <!-- The Aufgaben and Kalender dashboards follow each viewer's rights: they cannot be converted. -->
+      {#if d.template && d.template !== 'todo' && d.template !== 'calendar'}
         <button
           type="button"
           class="secondary"
@@ -269,3 +275,11 @@
 {/if}
 
 <ConfirmHost c={confirm} />
+
+<style>
+  .order {
+    display: inline-flex;
+    gap: var(--space-1);
+    white-space: nowrap;
+  }
+</style>

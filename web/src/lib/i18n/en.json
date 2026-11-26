@@ -817,7 +817,7 @@
       "convert": "Convert to own dashboard",
       "convert_confirm": "Convert \"{name}\" to an own dashboard? Afterwards it can be edited freely on the dashboard and is no longer generated from the devices; the template is offered again.",
       "convert_short": "Convert",
-      "not_convertible": "Not convertible",
+      "order": "Order",
       "move_up": "Move {title} up",
       "move_down": "Move {title} down"
     },

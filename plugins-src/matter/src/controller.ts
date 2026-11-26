@@ -118,6 +118,8 @@ export class MatterController implements Controller {
   private readonly watched = new Map<ClientNode, () => void>();
   /** Node IDs of peers once known: a peer being deleted can no longer be asked. */
   private readonly ids = new WeakMap<ClientNode, string>();
+  /** Peers whose fabric label was checked this run. */
+  private readonly labelSynced = new WeakSet<ClientNode>();
 
   private constructor(
     private readonly node: ServerNode,
@@ -245,12 +247,14 @@ export class MatterController implements Controller {
    * commissioned under an older label keep it until told otherwise).
    */
   private async syncFabricLabel(peer: ClientNode): Promise<void> {
-    const ours = ((peer.state as any).operationalCredentials?.fabrics ?? []) as any[];
-    if (ours.length === 0 || ours.every((f) => String(f.label ?? "") === this.label)) return;
+    if (this.labelSynced.has(peer)) return; // once per run: a flapping peer must not loop
+    this.labelSynced.add(peer);
     try {
+      const ours = ((peer.state as any).operationalCredentials?.fabrics ?? []) as any[];
+      if (ours.length === 0 || ours.every((f) => String(f.label ?? "") === this.label)) return;
       await (peer as any).commandsOf("operationalCredentials").updateFabricLabel({ label: this.label });
     } catch (e) {
-      this.log("warn", `renaming the fabric on node ${this.nodeIdOf(peer) ?? "?"} failed: ${logSafe(e instanceof Error ? e.message : String(e))}`);
+      this.log("warn", `renaming the fabric on node ${this.ids.get(peer) ?? "?"} failed: ${logSafe(e instanceof Error ? e.message : String(e))}`);
     }
   }
 
