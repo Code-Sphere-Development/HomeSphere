@@ -149,7 +149,7 @@
   >
     {#snippet actions(u)}
       <button type="button" class="secondary" onclick={() => openEdit(u)}>{t('admin.edit')}</button>
-      <a href={`/admin/users/${encodeURIComponent(u.id)}/effective`}>{t('admin.users.effective')}</a>
+      <a class="btn secondary" href={`/admin/users/${encodeURIComponent(u.id)}/effective`}>{t('admin.users.effective')}</a>
       {#if u.locked_until}
         <button type="button" class="secondary" onclick={call('POST', u, '/unlock')}>{t('admin.users.unlock')}</button>
       {/if}

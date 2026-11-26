@@ -124,10 +124,18 @@ test('a standard dashboard is converted here, after a confirmation', async () =>
     })
   );
   render(Page);
-  const buttons = await screen.findAllByRole('button', { name: 'In eigenes Dashboard umwandeln' });
-  expect(buttons).toHaveLength(1); // only the standard dashboard; Aufgaben follows each viewer's rights
+  await screen.findByText('Aufgaben');
+  // Converting is part of the edit dialog; the table keeps only edit and delete.
+  expect(screen.queryByRole('button', { name: 'In eigenes Dashboard umwandeln' })).toBeNull();
   expect(screen.queryByText('Nicht umwandelbar')).toBeNull();
-  await fireEvent.click(buttons[0]);
+  const edits = screen.getAllByRole('button', { name: 'Bearbeiten' }); // Beleuchtung, Mein, Aufgaben (by position)
+  await fireEvent.click(edits[2]);
+  // Aufgaben follows each viewer's rights: nothing to convert.
+  expect(within(await screen.findByRole('dialog')).queryByRole('button', { name: 'In eigenes Dashboard umwandeln' })).toBeNull();
+  await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Abbrechen' }));
+  await fireEvent.click(screen.getAllByRole('button', { name: 'Bearbeiten' })[0]);
   await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'In eigenes Dashboard umwandeln' }));
+  const dialogs = await screen.findAllByRole('dialog');
+  await fireEvent.click(within(dialogs[dialogs.length - 1]).getByRole('button', { name: 'In eigenes Dashboard umwandeln' }));
   await waitFor(() => expect(converted).toBe('/api/v1/admin/dashboards/std/convert'));
 });

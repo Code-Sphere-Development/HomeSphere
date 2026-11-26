@@ -157,7 +157,7 @@
               {#if cell}{@render cell(row, col, text(valueOf(row, col)))}{:else}{text(valueOf(row, col))}{/if}
             </td>
           {/each}
-          {#if actions}<td class="acts">{@render actions(row)}</td>{/if}
+          {#if actions}<td class="acts"><div class="acts-row">{@render actions(row)}</div></td>{/if}
         </tr>
       {/each}
     </tbody>
@@ -214,13 +214,16 @@
     letter-spacing: inherit;
     text-transform: inherit;
   }
-  .acts {
-    white-space: nowrap;
-    text-align: right;
+  /* Same buttons as everywhere; they wrap instead of being cut off. */
+  .acts-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--space-2);
   }
-  .acts :global(button) {
-    padding: var(--space-1) var(--space-3);
-    font-size: var(--font-size-s);
+  .acts-row :global(button) {
+    white-space: nowrap;
   }
   .draggable {
     cursor: grab;

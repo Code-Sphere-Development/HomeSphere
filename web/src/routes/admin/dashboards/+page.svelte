@@ -138,8 +138,18 @@
   // A standard dashboard becomes an own one here (only here): afterwards
   // its edit button appears on the dashboard.
   async function convert(d: Row) {
-    if (await act.run(() => convertDashboard(d.id))) await reload();
+    if (await act.run(() => convertDashboard(d.id))) {
+      form = null;
+      await reload();
+    }
   }
+  const convertible = (d: Row) => !!d.template && d.template !== 'todo' && d.template !== 'calendar';
+  function openAccess(d: Row) {
+    act.error = '';
+    form = null;
+    accessForm = { id: d.id, title: d.title, entries: d.access.map((e) => ({ ...e })) };
+  }
+  const editedRow = $derived(form?.id ? rows.find((d) => d.id === form?.id) : undefined);
   async function remove(d: Row) {
     if (await act.run(() => request('DELETE', `/admin/dashboards/${encodeURIComponent(d.id)}`))) await reload();
   }
@@ -222,19 +232,6 @@
     {/snippet}
     {#snippet actions(d)}
       <button type="button" class="secondary" onclick={() => openEdit(d)}>{t('admin.edit')}</button>
-      <!-- The Aufgaben and Kalender dashboards follow each viewer's rights: they cannot be converted. -->
-      {#if d.template && d.template !== 'todo' && d.template !== 'calendar'}
-        <button
-          type="button"
-          class="secondary"
-          aria-label={t('admin.dashboards.convert')}
-          title={t('admin.dashboards.convert')}
-          onclick={() => confirm.ask(t('admin.dashboards.convert_confirm', { name: d.title }), () => convert(d), t('admin.dashboards.convert'))}
-        >
-          {t('admin.dashboards.convert_short')}
-        </button>
-      {/if}
-      <button type="button" class="secondary" onclick={() => ((act.error = ''), (accessForm = { id: d.id, title: d.title, entries: d.access.map((e) => ({ ...e })) }))}>{t('admin.dashboards.edit_access')}</button>
       <button type="button" class="danger" onclick={() => confirm.ask(t('admin.dashboards.confirm_delete', { name: d.title }), () => remove(d), t('admin.delete'))}>{t('admin.delete')}</button>
     {/snippet}
   </DataTable>
@@ -265,6 +262,24 @@
         <button type="submit" disabled={act.busy}>{t('common.save')}</button>
       </div>
     </form>
+    {#if editedRow}
+      {@const d = editedRow}
+      <!-- Rarely needed actions of an existing dashboard live in its edit dialog. -->
+      <div class="more">
+        <button type="button" class="secondary" onclick={() => openAccess(d)}>{t('admin.dashboards.edit_access')}</button>
+        <!-- The Aufgaben and Kalender dashboards follow each viewer's rights: they cannot be converted. -->
+        {#if convertible(d)}
+          <button
+            type="button"
+            class="secondary"
+            title={t('admin.dashboards.convert')}
+            onclick={() => confirm.ask(t('admin.dashboards.convert_confirm', { name: d.title }), () => convert(d), t('admin.dashboards.convert'))}
+          >
+            {t('admin.dashboards.convert')}
+          </button>
+        {/if}
+      </div>
+    {/if}
   </Dialog>
 {/if}
 
@@ -277,6 +292,14 @@
 <ConfirmHost c={confirm} />
 
 <style>
+  .more {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-5);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--color-border);
+  }
   .order {
     display: inline-flex;
     gap: var(--space-1);

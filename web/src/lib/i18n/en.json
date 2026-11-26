@@ -1,5 +1,8 @@
 {
   "common": {
+    "choose_file": "Choose file",
+    "drop_file": "or drop it here",
+    "remove_file": "Clear selection",
     "app_name": "HomeSphere",
     "language": "Language",
     "loading": "Loading …",

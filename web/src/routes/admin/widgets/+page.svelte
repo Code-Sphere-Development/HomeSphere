@@ -6,6 +6,7 @@
   import { formatBytes, label } from '$lib/admin/format';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
+  import FileUpload from '$lib/components/FileUpload.svelte';
   import { listSourcesOrNone, originLabel, type MarketSource } from '$lib/market';
   import { errorMessage } from '$lib/errors';
   import { formatDate, locale, t } from '$lib/i18n';
@@ -39,7 +40,6 @@
   let loaded = $state(false);
   let loadError = $state('');
   let file = $state<File | null>(null);
-  let fileInput = $state<HTMLInputElement>();
   let uploadError = $state('');
   let notice = $state('');
   let changed = $state(false);
@@ -81,20 +81,6 @@
     }
   ];
 
-  function pick(e: Event) {
-    const input = e.currentTarget as HTMLInputElement;
-    const f = input.files?.[0] ?? null;
-    uploadError = '';
-    notice = '';
-    file = null;
-    if (!f) return;
-    if (f.size > MAX_UPLOAD) {
-      uploadError = t('admin.widgets.too_large');
-      input.value = '';
-      return;
-    }
-    file = f;
-  }
 
   async function upload() {
     const f = file;
@@ -112,7 +98,6 @@
         : t('admin.widgets.installed', { name: pname(p), version: p.version });
       changed = true;
       file = null;
-      if (fileInput) fileInput.value = '';
       await load();
     } catch (e) {
       uploadError =
@@ -184,10 +169,14 @@
 <section class="card block" aria-labelledby="w-upload">
   <h2 id="w-upload">{t('admin.widgets.upload')}</h2>
   <p class="meta">{t('admin.widgets.upload_hint')}</p>
-  <label class="field">
-    <span>{t('admin.widgets.file')}</span>
-    <input bind:this={fileInput} type="file" accept=".zip,application/zip" onchange={pick} />
-  </label>
+  <FileUpload
+    label={t('admin.widgets.file')}
+    accept=".zip,application/zip"
+    maxBytes={MAX_UPLOAD}
+    tooLarge={t('admin.widgets.too_large')}
+    bind:file
+    onchange={() => ((uploadError = ''), (notice = ''))}
+  />
   {#if uploadError}<p class="error" role="alert">{uploadError}</p>{/if}
   <div class="actions">
     <button type="button" disabled={!file || act.busy} onclick={upload}>{t('admin.widgets.install')}</button>
@@ -203,7 +192,6 @@
   }
   .block {
     margin: 1.2rem 0;
-    max-width: 40rem;
   }
   .block h2 {
     margin-top: 0;

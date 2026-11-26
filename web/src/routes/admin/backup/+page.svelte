@@ -9,6 +9,7 @@
   import { errorMessage } from '$lib/errors';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
+  import FileUpload from '$lib/components/FileUpload.svelte';
   import OneTimeSecret from '$lib/components/admin/OneTimeSecret.svelte';
 
   interface Info {
@@ -117,18 +118,6 @@
     }
   }
 
-  function pickUpload(e: Event) {
-    const f = (e.currentTarget as HTMLInputElement).files?.[0] ?? null;
-    uploadError = '';
-    uploadFile = null;
-    if (!f) return;
-    if (f.size > MAX_UPLOAD) {
-      uploadError = t('admin.backup.too_large');
-      (e.currentTarget as HTMLInputElement).value = '';
-      return;
-    }
-    uploadFile = f;
-  }
   async function upload() {
     const f = uploadFile;
     if (!f) return;
@@ -148,11 +137,6 @@
     }
   }
 
-  function pickImport(e: Event) {
-    importFile = (e.currentTarget as HTMLInputElement).files?.[0] ?? null;
-    importResult = null;
-    applied = false;
-  }
   async function runImport(dry: boolean) {
     const f = importFile;
     if (!f) return;
@@ -184,7 +168,7 @@
     {#if loaded}
       <DataTable {columns} rows={backups} rowKey={(b) => b.name} defaultSort={{ key: 'created', dir: 'desc' }} caption={t('admin.backup.list')}>
         {#snippet actions(b)}
-          <a href={`${API_BASE}/admin/backups/${encodeURIComponent(b.name)}/download`} download={b.name}>{t('admin.backup.download')}</a>
+          <a class="btn secondary" href={`${API_BASE}/admin/backups/${encodeURIComponent(b.name)}/download`} download={b.name}>{t('admin.backup.download')}</a>
           <button type="button" class="secondary" onclick={() => confirm.ask(t('admin.backup.confirm_restore', { name: b.name }), () => restore(b), t('admin.backup.restore'))}>{t('admin.backup.restore')}</button>
           <button type="button" class="danger" onclick={() => confirm.ask(t('admin.backup.confirm_delete', { name: b.name }), () => remove(b), t('admin.delete'))}>{t('admin.delete')}</button>
         {/snippet}
@@ -197,7 +181,14 @@
   <section class="card block" aria-labelledby="b-upload">
     <h2 id="b-upload">{t('admin.backup.upload')}</h2>
     <p class="meta">{t('admin.backup.upload_hint')}</p>
-    <label class="field"><span>{t('admin.backup.file')}</span><input type="file" accept=".db,application/vnd.sqlite3,application/octet-stream" onchange={pickUpload} /></label>
+    <FileUpload
+      label={t('admin.backup.file')}
+      accept=".db,application/vnd.sqlite3,application/octet-stream"
+      maxBytes={MAX_UPLOAD}
+      tooLarge={t('admin.backup.too_large')}
+      bind:file={uploadFile}
+      onchange={() => (uploadError = '')}
+    />
     {#if uploadError}<p class="error" role="alert">{uploadError}</p>{/if}
     <div class="actions">
       <button type="button" class="danger" disabled={!uploadFile || act.busy} onclick={() => confirm.ask(t('admin.backup.confirm_upload', { name: uploadFile?.name ?? '' }), upload, t('admin.backup.restore'))}>{t('admin.backup.restore')}</button>
@@ -217,7 +208,12 @@
     <h2 id="b-export">{t('admin.backup.export_import')}</h2>
     <p class="meta">{t('admin.backup.export_hint')}</p>
     <div class="actions"><a class="btn" href={`${API_BASE}/admin/export`} download>{t('admin.backup.export')}</a></div>
-    <label class="field"><span>{t('admin.backup.import_file')}</span><input type="file" accept=".zip,application/zip" onchange={pickImport} /></label>
+    <FileUpload
+      label={t('admin.backup.import_file')}
+      accept=".zip,application/zip"
+      bind:file={importFile}
+      onchange={() => ((importResult = null), (applied = false))}
+    />
     <div class="actions"><button type="button" class="secondary" disabled={!importFile || act.busy} onclick={() => runImport(true)}>{t('admin.backup.dry_run')}</button></div>
 
     {#if importResult}
@@ -262,17 +258,9 @@
   }
   .block {
     margin: 1.2rem 0;
-    max-width: 40rem;
   }
   .block h2 {
     margin-top: 0;
-  }
-  .btn {
-    padding: 0.6rem 1rem;
-    border-radius: 0.6rem;
-    background: var(--color-accent);
-    color: var(--color-accent-text);
-    text-decoration: none;
   }
   .warnbox {
     border: 2px solid var(--color-warn);

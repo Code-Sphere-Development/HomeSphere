@@ -89,7 +89,7 @@
   <DataTable {columns} rows={plugins} rowKey={(p) => p.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.plugins.title')}>
     {#snippet actions(p)}
       <button type="button" class="secondary" disabled={act.busy} onclick={() => (p.enabled ? confirm.ask(t('admin.plugins.confirm_disable', { name: pname(p) }), () => toggle(p), t('admin.plugins.disable')) : toggle(p))}>{p.enabled ? t('admin.plugins.disable') : t('admin.plugins.enable')}</button>
-      {#if p.has_config}<a href={`/admin/plugins/${encodeURIComponent(p.id)}`}>{t('admin.plugins.configure')}</a>{/if}
+      {#if p.has_config}<a class="btn secondary" href={`/admin/plugins/${encodeURIComponent(p.id)}`}>{t('admin.plugins.configure')}</a>{/if}
     {/snippet}
   </DataTable>
 {:else}

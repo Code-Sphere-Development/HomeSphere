@@ -210,9 +210,13 @@ test('Standard-Dashboard „Beleuchtung“ unter Verwaltung umwandeln und bearbe
 
   // Converting happens under Verwaltung › Dashboards.
   await page.goto('/admin/dashboards');
-  await page.getByRole('row', { name: new RegExp(lighting.title) }).getByRole('button', { name: 'In eigenes Dashboard umwandeln' }).click();
+  // The convert button sits in the edit dialog; a confirmation follows.
+  await page.getByRole('row', { name: new RegExp(lighting.title) }).getByRole('button', { name: 'Bearbeiten' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'In eigenes Dashboard umwandeln' }).click();
-  await expect(page.getByRole('row', { name: new RegExp(lighting.title) }).getByRole('button', { name: 'In eigenes Dashboard umwandeln' })).toHaveCount(0);
+  await page.getByRole('dialog').last().getByRole('button', { name: 'In eigenes Dashboard umwandeln' }).click();
+  await page.getByRole('row', { name: new RegExp(lighting.title) }).getByRole('button', { name: 'Bearbeiten' }).click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'In eigenes Dashboard umwandeln' })).toHaveCount(0);
+  await page.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
 
   // Now it is editable on the dashboard: remove one tile and save.
   await page.goto(`/d/${lighting.slug}`);
