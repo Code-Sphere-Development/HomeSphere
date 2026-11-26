@@ -1,7 +1,5 @@
-// zigbee-pairing-page: guided pairing in three steps: choose the vendor (hint
-// how to put the device into pairing mode), wait for it to join (countdown,
-// stages), name it and give it a room.
-import { PAIRING_VENDORS, vendorById } from './pairing-hints.js';
+// zigbee-pairing-page: guided pairing in three steps: open the network, wait
+// for the device to join (countdown, stages), name it and give it a room.
 import {
   PLUGIN_ID, baseStyle, button, call, el, errorText, guarded, link, loadTexts, manageNotice, normalizeIEEE, pageLink, tr
 } from './shared.js';
@@ -50,8 +48,6 @@ async function findCoreDevice(ieee) {
 }
 
 class ZigbeePairingPage extends HTMLElement {
-  vendor = 'other';
-
   async connectedCallback() {
     this.attachShadow({ mode: 'open' });
     await loadTexts();
@@ -76,16 +72,9 @@ class ZigbeePairingPage extends HTMLElement {
     return el('p', { className: 'meta', textContent: tr('zigbee.pair.step', { n, total: 3 }) });
   }
 
-  // --- step 1: vendor and hint ---
+  // --- step 1: open the network ---
 
   stepVendor() {
-    const select = el('select', { id: 'vendor' });
-    for (const v of PAIRING_VENDORS) select.append(el('option', { value: v.id, selected: v.id === this.vendor, textContent: tr(v.labelKey) }));
-    const hint = el('p', { className: 'box', role: 'note', textContent: tr(vendorById(this.vendor).hintKey) });
-    select.addEventListener('change', () => {
-      this.vendor = select.value;
-      hint.textContent = tr(vendorById(this.vendor).hintKey);
-    });
     const status = el('p', { role: 'status' });
     const start = button(tr('zigbee.pair.start'), () =>
       guarded(start, status, async () => {
@@ -96,7 +85,6 @@ class ZigbeePairingPage extends HTMLElement {
       }));
     start.className = 'primary';
     return el('div', {}, this.stepHeader(1),
-      el('label', { className: 'field', htmlFor: 'vendor' }, tr('zigbee.pair.vendor'), select), hint,
       el('p', { className: 'meta', textContent: tr('zigbee.pair.start_hint', { minutes: JOIN_TOTAL_SECONDS / 60 }) }), start, status);
   }
 
