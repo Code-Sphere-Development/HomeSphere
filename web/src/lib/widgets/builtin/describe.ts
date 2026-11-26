@@ -148,9 +148,19 @@ export function primaryAction(cap: Capability, s: CapabilityState, isGroup = fal
   }
 }
 
-/** The name on a tile: the device, plus the capability when the device has several. */
-export function tileName(b: { cap: Capability; device: { name: string; capabilities: unknown[] } }): string {
-  return b.device.capabilities.length > 1 && b.cap.name ? `${b.device.name} · ${b.cap.name}` : b.device.name;
+/**
+ * The name on a tile: the widget's own name if it has one, else the device,
+ * plus the capability when the device has another one of the same kind
+ * (three motion zones need telling apart, a contact next to a battery not).
+ */
+export function tileName(
+  b: { cap: Capability; device: { name: string; capabilities: { id?: string; display_type?: string }[] } },
+  config?: Record<string, unknown>
+): string {
+  const own = typeof config?.name === 'string' ? config.name.trim() : '';
+  if (own) return own;
+  const twin = b.device.capabilities.some((c) => c.id !== b.cap.id && c.display_type === b.cap.display_type);
+  return twin && b.cap.name ? `${b.device.name} · ${b.cap.name}` : b.device.name;
 }
 
 /** No commands for this viewer: the widget is read-only or the capability is only visible. */

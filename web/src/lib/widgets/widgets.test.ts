@@ -337,3 +337,14 @@ test('Clock renders the time and moves on at the full minute without an update l
     vi.useRealTimers();
   }
 });
+
+test('tileName: the widget name wins, else device (plus capability when it has a twin)', async () => {
+  const { tileName } = await import('./builtin/describe');
+  const zone1 = { id: 'o1', name: 'Occupancy 1', display_type: 'motion' } as never;
+  const sensor = { name: 'Küchen AW Sensor', capabilities: [zone1, { id: 'o2', display_type: 'motion' }, { id: 'l', display_type: 'illuminance' }] };
+  expect(tileName({ cap: zone1, device: sensor })).toBe('Küchen AW Sensor · Occupancy 1');
+  expect(tileName({ cap: zone1, device: sensor }, { name: '  Bewegung Tür  ' })).toBe('Bewegung Tür');
+  expect(tileName({ cap: zone1, device: sensor }, { name: '   ' })).toBe('Küchen AW Sensor · Occupancy 1');
+  const contact = { id: 'c', name: 'Contact', display_type: 'door' } as never;
+  expect(tileName({ cap: contact, device: { name: 'Kühlschrank', capabilities: [contact, { id: 'b', display_type: 'battery' }] } })).toBe('Kühlschrank');
+});

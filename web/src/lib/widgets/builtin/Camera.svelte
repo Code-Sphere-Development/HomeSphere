@@ -14,14 +14,14 @@
    * after RETRY_MS). The stream is closed as soon as the tile or page is
    * hidden. An unavailable camera is said so in text; nothing is fetched.
    */
-  let { bound, host }: WidgetProps = $props();
+  let { bound, config, host }: WidgetProps = $props();
 
   const REFRESH_MS = 2000;
   const RETRY_MS = 60_000;
   const b = $derived(bound[0]);
   // A string: effects keyed on it do not rerun when `bound` is rebuilt with the same camera.
   const camId = $derived(b?.cap.id);
-  const name = $derived(b ? tileName(b) : '');
+  const name = $derived(b ? tileName(b, config) : '');
   const s = $derived(b ? host.state(b.cap.id) : undefined);
   const unavailable = $derived(s?.availability === 'unavailable');
 

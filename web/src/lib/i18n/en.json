@@ -1846,6 +1846,7 @@
       "apply": "Apply",
       "remove": "Remove widget",
       "text": "Text",
+      "name": "Name (empty: device name)",
       "list_id": "List",
       "list_ids": "Lists (none: all with recurring tasks)",
       "area": "Room",

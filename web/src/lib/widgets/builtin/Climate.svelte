@@ -51,7 +51,7 @@
   <TileBody
     {host}
     capId={b.cap.id}
-    name={tileName(b)}
+    name={tileName(b, props.config)}
     icon={iconPath(null, b.cap.display_type)}
     {text}
     active={undefined}

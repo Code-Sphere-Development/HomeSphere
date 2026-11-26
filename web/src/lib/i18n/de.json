@@ -1846,6 +1846,7 @@
       "apply": "Übernehmen",
       "remove": "Widget entfernen",
       "text": "Text",
+      "name": "Name (leer: Gerätename)",
       "list_id": "Liste",
       "list_ids": "Listen (keine: alle mit wiederkehrenden Aufgaben)",
       "area": "Raum",

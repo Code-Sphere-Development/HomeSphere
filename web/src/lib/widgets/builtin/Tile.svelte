@@ -13,6 +13,7 @@
    */
   let {
     bound,
+    config,
     host,
     readOnly,
     size,
@@ -39,7 +40,7 @@
   <TileBody
     {host}
     capId={b.cap.id}
-    name={tileName(b)}
+    name={tileName(b, config)}
     {icon}
     text={d.text}
     active={d.active}
