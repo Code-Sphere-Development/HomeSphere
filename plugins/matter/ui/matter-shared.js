@@ -118,11 +118,27 @@ export const baseStyle = `
   th, td { text-align: left; padding: .35rem .6rem; border-bottom: 1px solid var(--color-border, #8883); vertical-align: top; }
   th button { all: unset; cursor: pointer; font-weight: 700; }
   th button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-  .badge { display: inline-block; border: 1px solid currentColor; border-radius: 1rem; padding: 0 .55rem; font-size: .8rem; }
+  .badge { display: inline-block; white-space: nowrap; border: 1px solid currentColor; border-radius: 1rem; padding: 0 .55rem; font-size: .8rem; }
   .badge.unreachable { border-style: dashed; }
   .code { font-family: ui-monospace, monospace; font-size: 1.1rem; letter-spacing: .05em; user-select: all; }
-  label.field { display: grid; gap: .2rem; margin-block: .5rem; max-width: 32rem; }
-  input { font: inherit; }
+  label.field { display: grid; gap: .35rem; margin-block: .5rem; }
+  /* Same look as the app's controls: the theme tokens reach into the shadow DOM. */
+  input {
+    font: inherit; padding: var(--space-2, .5rem) var(--space-3, .75rem); min-height: var(--control-height, 2.5rem); box-sizing: border-box;
+    border-radius: var(--radius-m, .625rem); border: 1px solid var(--color-border, #8884);
+    background: var(--color-surface-raised, #fff); color: var(--color-text, inherit);
+  }
+  input:focus-visible { outline: 2px solid var(--color-accent, #0c625c); outline-offset: 1px; }
+  input.code-input { font-family: ui-monospace, monospace; letter-spacing: .05em; width: min(100%, 22rem); }
+  button {
+    font: inherit; font-weight: 600; cursor: pointer; padding: var(--space-1, .25rem) var(--space-3, .75rem); min-height: 2rem;
+    border-radius: var(--radius-m, .625rem); border: 1px solid var(--color-border, #8884);
+    background: var(--color-surface-raised, #fff); color: var(--color-text, inherit);
+  }
+  button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--color-text, #000) 30%, var(--color-border, #8884)); }
+  button:disabled { opacity: .55; cursor: default; }
+  button.primary { background: var(--color-accent, #0c625c); color: var(--color-accent-text, #fff); border-color: transparent; min-height: var(--control-height, 2.5rem); padding-inline: var(--space-4, 1rem); }
+  button.primary:hover:not(:disabled) { filter: brightness(1.06); }
   ul { margin: 0; padding-left: 1.1rem; }
 `;
 

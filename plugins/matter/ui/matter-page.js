@@ -89,7 +89,7 @@ class MatterPage extends HTMLElement {
 
   addSection() {
     const sec = el('section', { attrs: { 'aria-labelledby': 'add-h' } });
-    const input = el('input', { type: 'text', autocomplete: 'off', spellcheck: false, attrs: { inputmode: 'text', 'aria-describedby': 'add-help' } });
+    const input = el('input', { type: 'text', className: 'code-input', autocomplete: 'off', spellcheck: false, placeholder: '1234-567-8901', attrs: { inputmode: 'text', 'aria-describedby': 'add-help' } });
     this.codeInput = input;
     // The outcome of the last commissioning survives the re-render after it.
     const status = el('p', { role: 'status', className: this.addOutcome ? this.addOutcome.className : '', textContent: this.addOutcome ? this.addOutcome.text : '' });
@@ -124,11 +124,13 @@ class MatterPage extends HTMLElement {
         }
       })
     );
+    add.className = 'primary';
+    input.id = 'add-code';
     sec.append(
       el('h3', { id: 'add-h', textContent: tr('matter.add.title') }),
-      el('label', { className: 'field' }, el('span', { textContent: tr('matter.add.code') }), input),
+      el('label', { className: 'field', attrs: { for: 'add-code' } }, el('span', { textContent: tr('matter.add.code') })),
+      el('div', { className: 'row' }, input, add),
       el('p', { id: 'add-help', className: 'meta', textContent: tr('matter.add.help') }),
-      el('div', { className: 'row' }, add),
       status
     );
     return sec;
