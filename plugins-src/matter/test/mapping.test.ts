@@ -225,19 +225,21 @@ describe("planCommand", () => {
     expect(device.capabilities.map((c) => [c.key, c.type])).toEqual([
       ["1_lock", "lock"],
       ["1_door_state", "binary_sensor"],
-      ["1_auto_relock", "number"],
+      ["1_auto_relock", "sensor"],
       ["1_sound_volume", "select"],
-      ["1_operating_mode", "select"],
+      ["1_operating_mode", "sensor"],
     ]);
     const state = (kind: string) => capabilityState(bindings.find((b) => b.kind === kind)!, { doorLock });
     expect(state("door_state")).toEqual({ on: false, door_state: "closed" });
     expect(state("auto_relock")).toEqual({ value: 30 });
     expect(state("sound_volume")).toEqual({ option: "low" });
-    expect(state("operating_mode")).toEqual({ option: "normal" });
+    expect(state("operating_mode")).toEqual({ value: "normal" });
     const b = (kind: string) => bindings.find((x) => x.kind === kind)!;
-    expect(planCommand(b("auto_relock"), "set_value", { value: 60 }, { doorLock }).ops).toEqual([{ op: "write", cluster: "doorLock", values: { autoRelockTime: 60 } }]);
+    // Auto-relock and mode decide whether the door stays open: read-only.
+    expect(() => planCommand(b("auto_relock"), "set_value", { value: 0 }, { doorLock })).toThrow();
+    expect(() => planCommand(b("operating_mode"), "select_option", { option: "passage" }, { doorLock })).toThrow();
     expect(planCommand(b("sound_volume"), "select_option", { option: "silent" }, { doorLock }).ops).toEqual([{ op: "write", cluster: "doorLock", values: { soundVolume: 0 } }]);
-    expect(() => planCommand(b("operating_mode"), "select_option", { option: "party" }, { doorLock })).toThrow(/unknown option/);
+    expect(() => planCommand(b("sound_volume"), "select_option", { option: "party" }, { doorLock })).toThrow(/unknown option/);
   });
 
   test("a lock with unbolting offers unlatching", () => {
