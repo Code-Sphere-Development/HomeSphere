@@ -40,6 +40,7 @@
   let error = $state('');
   let form = $state({ name: '', color: '#3b82f6', auto: true });
   let saved = $state(false);
+  let editOpen = $state(false);
   const act = new Act(calendarErrorMessage);
 
   /** The grant dialog: a new entry (index -1) or the level of an existing one. */
@@ -77,7 +78,17 @@
     saved = false;
     const f = form;
     const ok = await act.run(async () => adopt({ ...(await updateCalendar(id, { name: f.name.trim(), color: f.auto ? '' : f.color })), problems: calendar?.problems }));
-    if (ok) saved = true;
+    if (ok) {
+      saved = true;
+      editOpen = false;
+    }
+  }
+
+  function openEdit() {
+    if (calendar) adopt(calendar);
+    act.error = '';
+    saved = false;
+    editOpen = true;
   }
 
   // Access list.
@@ -124,7 +135,10 @@
 
 <svelte:head><title>{calendar?.name ?? t('admin.calendars.title')}</title></svelte:head>
 
-<h1 class="page-title">{calendar?.name ?? t('admin.calendars.title')}</h1>
+<div class="page-head">
+  <h1 class="page-title">{calendar?.name ?? t('admin.calendars.title')}</h1>
+  {#if calendar}<div class="actions"><button type="button" onclick={openEdit}>{t('admin.edit')}</button></div>{/if}
+</div>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 {#if !loaded}
@@ -135,19 +149,31 @@
   {/if}
   {#if problemList.length > 0}<p class="meta" data-testid="calendar-problems">{t('admin.calendars.problems')}: {problemList.join(', ')}</p>{/if}
 
-  <form class="card settings" onsubmit={save}>
-    <label class="field"><span>{t('admin.calendars.calendar_name')}</span><input bind:value={form.name} required autocomplete="off" /></label>
-    <div class="field">
-      <label for="calendar-color"><span>{t('admin.calendars.calendar_color')}</span></label>
-      <input id="calendar-color" type="color" bind:value={form.color} disabled={form.auto} />
-      <label class="field inline"><input type="checkbox" bind:checked={form.auto} /> {t('admin.calendars.calendar_color_auto')}</label>
-    </div>
-    {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
-    <div class="row">
-      <button type="submit" disabled={act.busy}>{t('common.save')}</button>
-      {#if saved}<span class="meta" role="status">{t('common.saved')}</span>{/if}
-    </div>
-  </form>
+  {#if saved}<p class="meta" role="status">{t('common.saved')}</p>{/if}
+  <dl class="card summary">
+    <dt>{t('admin.calendars.calendar_name')}</dt><dd>{calendar.name}</dd>
+    <dt>{t('admin.calendars.calendar_color')}</dt>
+    <dd>
+      {#if calendar.color}<span class="swatch" style:background={calendar.color}></span> {calendar.color}{:else}{t('admin.calendars.calendar_color_auto')}{/if}
+    </dd>
+  </dl>
+  {#if editOpen}
+    <Dialog title={t('admin.edit')} oncancel={() => (editOpen = false)}>
+      <form class="settings" onsubmit={save}>
+        <label class="field"><span>{t('admin.calendars.calendar_name')}</span><input bind:value={form.name} required autocomplete="off" /></label>
+        <div class="field">
+          <label for="calendar-color"><span>{t('admin.calendars.calendar_color')}</span></label>
+          <input id="calendar-color" type="color" bind:value={form.color} disabled={form.auto} />
+          <label class="field inline"><input type="checkbox" bind:checked={form.auto} /> {t('admin.calendars.calendar_color_auto')}</label>
+        </div>
+        {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
+        <div class="actions">
+          <button type="button" class="secondary" onclick={() => (editOpen = false)}>{t('common.cancel')}</button>
+          <button type="submit" disabled={act.busy}>{t('common.save')}</button>
+        </div>
+      </form>
+    </Dialog>
+  {/if}
 
   <div class="head">
     <h2 class="title">{t('admin.calendars.access')}</h2>
@@ -223,13 +249,25 @@
   .settings {
     display: grid;
     gap: var(--space-3);
-    max-width: 40rem;
   }
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3);
+  .summary {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: var(--space-2) var(--space-4);
+    margin: 0;
+  }
+  .summary dt {
+    color: var(--color-text-muted);
+  }
+  .summary dd {
+    margin: 0;
+  }
+  .swatch {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    border-radius: 0.25em;
+    vertical-align: -0.15em;
   }
   .head {
     display: flex;
