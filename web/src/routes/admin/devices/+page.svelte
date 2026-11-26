@@ -6,7 +6,7 @@
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { label } from '$lib/admin/format';
   import type { FilterChip } from '$lib/admin/table';
-  import { listAreasWithFloors, listDevices, listSuggestions, type AdminArea, type AdminDevice, type Suggestion } from '$lib/admin/types';
+  import { isMobile, listAreasWithFloors, listDevices, listSuggestions, type AdminArea, type AdminDevice, type Suggestion } from '$lib/admin/types';
   import { areaRanker, areaWithFloor, type Floor } from '$lib/floors';
   import { iconPath } from '$lib/icons';
   import { localized, type LocalizedText } from '$lib/plugins';
@@ -91,7 +91,7 @@
       (d) =>
         !d.is_group &&
         (!q || [d.name, d.manufacturer, d.model, roomOf(d)].some((s) => s.toLocaleLowerCase().includes(q))) &&
-        (area === '' || (area === '-' ? !d.area_id : d.area_id === area)) &&
+        (area === '' || (area === '-' ? !d.area_id && !isMobile(d) : d.area_id === area)) &&
         (plugin === '' || pluginsOf(d).includes(plugin)) &&
         (displayType === '' || typesOf(d).includes(displayType)) &&
         (!problemsOnly || problem(d)) &&
@@ -127,7 +127,8 @@
       // Problems first when sorting up: unavailable, partial, unknown, available.
       sortValue: (d: AdminDevice) => ['unavailable', 'partial', 'unknown', 'available'].indexOf(d.availability)
     },
-    { key: 'area', label: t('admin.devices.area'), sortable: true, value: (d: AdminDevice) => roomOf(d) || t('devices.no_area'), sortValue: (d: AdminDevice) => Math.min(rankArea(d.area_id), Number.MAX_SAFE_INTEGER) }
+    // A mobile device without a room shows none (it moves with its person).
+    { key: 'area', label: t('admin.devices.area'), sortable: true, value: (d: AdminDevice) => roomOf(d) || (isMobile(d) ? '' : t('devices.no_area')), sortValue: (d: AdminDevice) => Math.min(rankArea(d.area_id), Number.MAX_SAFE_INTEGER) }
   ];
 
   const href = (d: AdminDevice) => `/admin/devices/${encodeURIComponent(d.id)}`;

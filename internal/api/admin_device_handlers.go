@@ -412,7 +412,7 @@ func (s *server) adminDeleteFloor(w http.ResponseWriter, r *http.Request) {
 
 // adminListDevices lists all devices with all capabilities (groups
 // included), in area order; unassigned_only=true lists only the devices
-// without area (Spec 7.14 "ohne Raum").
+// without area (Spec 7.14 "ohne Raum"), mobile devices excepted.
 func (s *server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 	list, err := s.deps.Devices.ListDevices(r.Context())
 	if err != nil {
@@ -434,7 +434,8 @@ func (s *server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 		Devices []adminDeviceView `json:"devices"`
 	}{Devices: []adminDeviceView{}}
 	for _, d := range list {
-		if unassigned && d.AreaID != "" {
+		// Mobile devices (phone, watch, tablet) have no room by nature: not "ohne Raum".
+		if unassigned && (d.AreaID != "" || devices.IsMobileCategory(d.Category)) {
 			continue
 		}
 		v := viewAdminDevice(d)

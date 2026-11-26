@@ -4,7 +4,7 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
-  import { listAreasWithFloors, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser, type ReducedAccess } from '$lib/admin/types';
+  import { isMobile, listAreasWithFloors, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser, type ReducedAccess } from '$lib/admin/types';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import type { Floor } from '$lib/floors';
@@ -26,7 +26,11 @@
   let loaded = $state(false);
   let loadError = $state('');
   // The edit dialog's fields while it is open (name, room, category are not edited inline).
-  let form = $state<{ name: string; area_id: string; category: string } | null>(null);
+  let form = $state<{ name: string; area_id: string; category: string; person_id: string } | null>(null);
+  // Persons (presence helpers): a mobile device can belong to one; its presence
+  // capabilities then count as that person's sources.
+  type Person = { id: string; name: string; sources: string[] };
+  let persons = $state<Person[]>([]);
   let mergeFrom = $state('');
   let before = $state<AdminDevice[]>([]);
   let reduced = $state<ReducedAccess[] | null>(null);
@@ -39,6 +43,8 @@
   const confirm = new Confirmer();
 
   const device = $derived(devices.find((d) => d.id === id));
+  const presenceCaps = $derived((device?.capabilities ?? []).filter((c) => c.type === 'binary_sensor' || c.type === 'generic').map((c) => c.id));
+  const personOf = (list: Person[]) => list.find((p) => presenceCaps.some((c) => p.sources.includes(c)))?.id ?? '';
   // The IEEE address of the device's Zigbee source, if it has one.
   const zigbeeIeee = $derived(
     device?.sources?.find((s) => s.plugin_id === 'zigbee')?.identifiers.find((i) => i.kind === 'ieee')?.value
@@ -96,14 +102,36 @@
   function edit() {
     if (!device) return;
     act.error = '';
-    form = { name: device.name, area_id: device.area_id ?? '', category: device.category };
+    form = { name: device.name, area_id: device.area_id ?? '', category: device.category, person_id: '' };
+    request<{ persons: Person[] }>('GET', '/admin/persons')
+      .then((r) => {
+        persons = [...r.persons].sort((a, b) => a.name.localeCompare(b.name));
+        if (form) form.person_id = personOf(persons);
+      })
+      .catch(() => (persons = []));
+  }
+
+  /** Moves the device's presence capabilities to the chosen person (and off any other). */
+  async function assignPerson(personId: string) {
+    for (const p of persons) {
+      const has = presenceCaps.filter((c) => p.sources.includes(c));
+      const want = p.id === personId;
+      if (want && has.length === presenceCaps.length) continue;
+      if (!want && has.length === 0) continue;
+      const rest = p.sources.filter((c) => !presenceCaps.includes(c));
+      await request('PATCH', `/admin/persons/${encodeURIComponent(p.id)}`, { sources: want ? [...rest, ...presenceCaps] : rest });
+    }
   }
 
   async function save(e: Event) {
     e.preventDefault();
     if (!form) return;
     const f = form;
-    if (await act.run(() => request('PATCH', `/admin/devices/${encodeURIComponent(id)}`, { name: f.name, area_id: f.area_id || null, category: f.category }))) {
+    const ok = await act.run(async () => {
+      await request('PATCH', `/admin/devices/${encodeURIComponent(id)}`, { name: f.name, area_id: f.area_id || null, category: f.category });
+      if (isMobile(f) && presenceCaps.length > 0 && f.person_id !== personOf(persons)) await assignPerson(f.person_id);
+    });
+    if (ok) {
       form = null;
       await reload();
     }
@@ -147,7 +175,8 @@
       <p class="meta">{[device.manufacturer, device.model].filter(Boolean).join(' · ')}</p>
     {/if}
     <dl class="facts">
-      <div><dt>{t('admin.devices.area')}</dt><dd>{areaName}</dd></div>
+      <!-- A mobile device without a room shows none: it moves with its person. -->
+      {#if device.area_id || !isMobile(device)}<div><dt>{t('admin.devices.area')}</dt><dd>{areaName}</dd></div>{/if}
       <div><dt>{t('admin.devices.category')}</dt><dd>{device.category || '–'}</dd></div>
     </dl>
   </div>
@@ -191,7 +220,23 @@
           <AreaOptions {areas} {floors} />
         </select>
       </label>
-      <label class="field"><span>{t('admin.devices.category')}</span><input bind:value={form.category} /></label>
+      <label class="field">
+        <span>{t('admin.devices.category')}</span>
+        <input bind:value={form.category} list="device-categories" />
+        <datalist id="device-categories">
+          {#each ['phone', 'watch', 'tablet'] as c (c)}<option value={c}>{t(`admin.devices.categories.${c}`)}</option>{/each}
+        </datalist>
+      </label>
+      {#if isMobile(form)}
+        <label class="field">
+          <span>{t('admin.devices.person')}</span>
+          <select bind:value={form.person_id} disabled={presenceCaps.length === 0}>
+            <option value="">{t('admin.devices.no_person')}</option>
+            {#each persons as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+          </select>
+          <span class="meta">{presenceCaps.length === 0 ? t('admin.devices.person_no_source') : t('admin.devices.person_hint')}</span>
+        </label>
+      {/if}
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
       <div class="actions">
         <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>

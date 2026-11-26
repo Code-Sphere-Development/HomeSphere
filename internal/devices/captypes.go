@@ -1,6 +1,9 @@
 package devices
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // CapType is the kind of a capability (Spec 7.2).
 type CapType string
@@ -225,3 +228,13 @@ func EffectiveDisplayType(c Capability, deviceCategory string) DisplayType {
 
 // KnownCapType reports whether t is a capability type.
 func KnownCapType(t CapType) bool { return DisplayCompatible(DisplayType(t), t) }
+
+// mobileCategories are device categories that move with a person (phone,
+// watch, tablet): they have no room unless one is set, do not count as
+// "ohne Raum" and can belong to a person.
+var mobileCategories = map[string]bool{"phone": true, "smartphone": true, "watch": true, "tablet": true, "mobile": true}
+
+// IsMobileCategory reports whether a device category is a mobile one (any case).
+func IsMobileCategory(category string) bool {
+	return mobileCategories[strings.ToLower(strings.TrimSpace(category))]
+}

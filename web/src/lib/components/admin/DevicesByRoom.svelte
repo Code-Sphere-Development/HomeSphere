@@ -1,7 +1,7 @@
 <script lang="ts">
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
-  import type { AdminArea, AdminDevice } from '$lib/admin/types';
+  import { isMobile, type AdminArea, type AdminDevice } from '$lib/admin/types';
   import { compareNames, floorLabel, groupByFloor, type Floor } from '$lib/floors';
   import { t } from '$lib/i18n';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
@@ -33,7 +33,8 @@
   let bulkArea = $state('');
 
   const listed = $derived(devices.filter((d) => !d.is_group).sort((a, b) => compareNames(a.name, b.name) || (a.id < b.id ? -1 : 1)));
-  const unassigned = $derived(listed.filter((d) => !d.area_id || !areas.some((a) => a.id === d.area_id)));
+  // Mobile devices (phone, watch, tablet) have no room by nature: they are not "ohne Raum".
+  const unassigned = $derived(listed.filter((d) => !isMobile(d) && (!d.area_id || !areas.some((a) => a.id === d.area_id))));
   const inArea = (id: string) => listed.filter((d) => d.area_id === id);
   const groups = $derived(groupByFloor(areas, floors));
   const plugins = (d: AdminDevice) => [...new Set(d.sources.map((s) => pluginName(s.plugin_id)))].join(', ');

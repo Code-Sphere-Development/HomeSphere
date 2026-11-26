@@ -160,3 +160,9 @@ export function displayTypesFor(capType: string): string[] {
   for (const [d, types] of Object.entries(COMPAT)) if (types.includes(capType)) out.push(d);
   return [capType, ...out];
 }
+
+/** Categories of devices that move with a person (as the core's devices.IsMobileCategory). */
+const MOBILE_CATEGORIES = new Set(['phone', 'smartphone', 'watch', 'tablet', 'mobile']);
+
+/** Whether a device is a mobile one (phone, watch, tablet): no room unless set, not "ohne Raum". */
+export const isMobile = (d: { category?: string | null }) => MOBILE_CATEGORIES.has((d.category ?? '').trim().toLowerCase());

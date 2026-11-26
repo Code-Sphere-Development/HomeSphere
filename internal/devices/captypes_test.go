@@ -252,3 +252,11 @@ func TestEventDisplayCompat(t *testing.T) {
 		t.Errorf("event as event: %v", err)
 	}
 }
+
+func TestIsMobileCategory(t *testing.T) {
+	for c, want := range map[string]bool{"phone": true, " Watch ": true, "TABLET": true, "light": false, "": false} {
+		if got := IsMobileCategory(c); got != want {
+			t.Errorf("%q: %v, want %v", c, got, want)
+		}
+	}
+}
