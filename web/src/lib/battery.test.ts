@@ -24,3 +24,15 @@ test('battery rows prefer the live state', () => {
   const rows = batteryRows([dev('a', 'Zeta', 80)], () => ({ reported: { value: 12 }, reported_at: '2026-11-26T09:00:00Z' }));
   expect(rows[0]).toMatchObject({ percent: 12, level: 'warning', reportedAt: '2026-11-26T09:00:00Z' });
 });
+
+test('a device with two batteries gives two rows with distinct keys', () => {
+  const d = {
+    id: 'x',
+    name: 'Fernbedienung',
+    capabilities: [
+      { id: 'x-1', display_type: 'battery', state: { reported: { value: 50 }, reported_at: null } },
+      { id: 'x-2', display_type: 'battery', state: { reported: { value: 40 }, reported_at: null } }
+    ]
+  } as unknown as Device;
+  expect(batteryRows([d]).map((r) => r.capabilityId)).toEqual(['x-2', 'x-1']);
+});

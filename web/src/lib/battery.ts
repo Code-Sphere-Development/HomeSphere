@@ -5,6 +5,8 @@ export const BATTERY_WARNING = 20;
 export const BATTERY_PROBLEM = 10;
 
 export interface BatteryRow {
+  /** Unique per row: a device can have more than one battery. */
+  capabilityId: string;
   deviceId: string;
   name: string;
   /** Percent, null while the device has not reported one. */
@@ -33,7 +35,7 @@ export function batteryRows(devices: Device[], live: (capId: string) => LiveStat
       const l = live(c.id);
       const percent = percentOf(l ? l.reported : c.state.reported);
       const level = percent === null ? 'unknown' : percent < BATTERY_PROBLEM ? 'problem' : percent < BATTERY_WARNING ? 'warning' : 'ok';
-      rows.push({ deviceId: d.id, name: d.name, percent, reportedAt: (l?.reported_at ?? c.state.reported_at) || null, level });
+      rows.push({ capabilityId: c.id, deviceId: d.id, name: d.name, percent, reportedAt: (l?.reported_at ?? c.state.reported_at) || null, level });
     }
   }
   return rows.sort((a, b) => {

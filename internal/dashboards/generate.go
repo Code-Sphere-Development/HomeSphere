@@ -47,6 +47,7 @@ const (
 	WidgetGroup         = "group"
 	WidgetHealthSummary = "health_summary"
 	WidgetHealthList    = "health_list"
+	WidgetBatteryList   = "battery_list"
 	WidgetPlaceholder   = "placeholder"
 )
 
@@ -154,9 +155,15 @@ func Generate(template string, visible []devices.DeviceView, lists []TaskList, f
 	secs := []SectionV2{}
 	switch template {
 	case TemplateHealth:
-		// One tile: the list shows status and count above the problems.
+		// The list shows status and count above the problems; batteries get a
+		// tile of their own, side by side where the grid is wide enough.
+		w := cols
+		if cols >= 12 {
+			w = cols / 2
+		}
 		secs = append(secs, SectionV2{ID: "s1", Widgets: []WidgetV2{
-			{ID: "w1", Type: "health_list", W: cols, H: 5}}})
+			{ID: "w1", Type: "health_list", W: w, H: 4},
+			{ID: "w2", Type: "battery_list", W: w, H: 4}}})
 		return withSubheader(Place(singleTab(false, secs), cols), subheaderFor(template, visible, lists))
 	case TemplateTodo:
 		return withSubheader(generateTodo(lists, ff), subheaderFor(template, visible, lists))

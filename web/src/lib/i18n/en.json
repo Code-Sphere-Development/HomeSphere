@@ -396,6 +396,7 @@
   },
   "health": {
     "batteries": "Battery levels",
+    "no_batteries": "No battery-powered devices.",
     "status": {
       "ok": "All good",
       "warning": "Warnings",

@@ -90,8 +90,8 @@ func TestGenerateTemplateMapping(t *testing.T) {
 		t.Errorf("energy %v", got)
 	}
 	h := Generate("health", vis, nil, FFTablet)
-	if len(h.Tabs[0].Sections) != 1 || len(h.Tabs[0].Sections[0].Widgets) != 1 ||
-		h.Tabs[0].Sections[0].Widgets[0].Type != "health_list" {
+	if len(h.Tabs[0].Sections) != 1 || len(h.Tabs[0].Sections[0].Widgets) != 2 ||
+		h.Tabs[0].Sections[0].Widgets[0].Type != "health_list" || h.Tabs[0].Sections[0].Widgets[1].Type != "battery_list" {
 		t.Errorf("health %+v", h)
 	}
 }
@@ -353,7 +353,8 @@ func TestGenerateSizesPerFormFactor(t *testing.T) {
 		{"security", "camera", map[FormFactor][2]int{FFPhone: {4, 2}, FFTablet: {4, 3}, FFDesktop: {6, 3}}},
 		{"security", "tile", map[FormFactor][2]int{FFPhone: {2, 1}, FFTablet: {2, 1}, FFDesktop: {2, 1}}},
 		{"media", "media", map[FormFactor][2]int{FFPhone: {4, 2}, FFTablet: {4, 2}, FFDesktop: {4, 2}}},
-		{"health", "health_list", map[FormFactor][2]int{FFPhone: {4, 5}, FFTablet: {8, 5}, FFDesktop: {12, 5}}},
+		{"health", "health_list", map[FormFactor][2]int{FFPhone: {4, 4}, FFTablet: {8, 4}, FFDesktop: {6, 4}}},
+		{"health", "battery_list", map[FormFactor][2]int{FFPhone: {4, 4}, FFTablet: {8, 4}, FFDesktop: {6, 4}}},
 	}
 	for _, c := range cases {
 		for ff, want := range c.want {
