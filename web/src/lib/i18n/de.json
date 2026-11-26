@@ -1488,6 +1488,7 @@
       "intro": "Wähle, womit das Gerät verbunden wird. Die Integration führt dich durch das Koppeln; neue Geräte erscheinen danach unter Geräte.",
       "search": "Integration suchen",
       "search_placeholder": "Name oder Beschreibung",
+      "back": "Zurück zur Auswahl",
       "list": "Integrationen zum Hinzufügen",
       "groups": {
         "network": "Funk & Netzwerk",

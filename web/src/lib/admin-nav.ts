@@ -56,7 +56,8 @@ const INTEGRATIONS_TAB = ADMIN_AREAS.flatMap((a) => a.pages).find((pg) => pg.plu
  * page links to them. The manifest has no field for this yet; until it
  * does, they are named here.
  */
-const DETAIL_PAGES = new Set(['zigbee/device']);
+// zigbee/pair and matter/pair open inside the "Gerät hinzufügen" dialog.
+const DETAIL_PAGES = new Set(['zigbee/device', 'zigbee/pair', 'matter/pair']);
 
 /** Whether a plugin page is only a link target (DETAIL_PAGES), not listed. */
 export const isDetailPage = (pluginId: string, pageId: string) => DETAIL_PAGES.has(`${pluginId}/${pageId}`);

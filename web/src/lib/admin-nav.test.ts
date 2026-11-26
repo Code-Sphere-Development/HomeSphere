@@ -9,7 +9,7 @@ const page = (id: string, title: string, icon = '') => ({ id, title: { de: title
 const zigbee: PluginUI = {
   plugin_id: 'zigbee',
   name: { de: 'Zigbee' },
-  pages: [page('overview', 'Zigbee-Geräte', 'mdi:not-bundled'), page('pair', 'Gerät koppeln', 'mdi:chip'), page('device', 'Zigbee-Gerät', 'mdi:chip')],
+  pages: [page('overview', 'Zigbee-Geräte', 'mdi:not-bundled'), page('pair', 'Gerät koppeln', 'mdi:chip'), page('device', 'Zigbee-Gerät', 'mdi:chip'), page('map', 'Netzkarte', 'mdi:chip')],
   actions: []
 };
 const hue: PluginUI = { plugin_id: 'hue', name: { de: 'Philips Hue' }, pages: [page('hue', 'Philips Hue')], actions: [] };
@@ -62,7 +62,8 @@ test('integrations: a plugin with one page opens it, one with several its list; 
   expect(parentOf(root, '/p/multi/a')!.href).toBe('/admin/geraete-dienste/integrationen/multi');
   expect(parentOf(root, '/admin/geraete-dienste/integrationen/multi')!.href).toBe('/admin/geraete-dienste/integrationen');
   const z = findList(root, '/admin/netzwerk/zigbee')!;
-  expect(z.children!.map((c) => c.href)).toEqual(['/p/zigbee/overview', '/p/zigbee/pair']);
+  // pair opens inside the "Gerät hinzufügen" dialog and is not listed.
+  expect(z.children!.map((c) => c.href)).toEqual(['/p/zigbee/overview', '/p/zigbee/map']);
   expect(z.children![0].icon).toBe(mdiPuzzle); // unknown icon: the plugin symbol
   expect(z.children![1].icon).toBe(mdiChip);
 });

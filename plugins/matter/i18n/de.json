@@ -44,5 +44,7 @@
   "matter.err.unreachable": "Das Gerät antwortet nicht.",
   "matter.err.unknown_node": "Das Gerät ist nicht (mehr) bekannt.",
   "matter.err.decommission_failed": "Das Gerät konnte nicht entfernt werden.",
-  "matter.err.unavailable": "Der Matter-Controller läuft nicht."
+  "matter.err.unavailable": "Der Matter-Controller läuft nicht.",
+  "matter.pair.added": "In diesem Dialog hinzugefügt",
+  "matter.pair.none_yet": "Noch kein Gerät hinzugefügt."
 }

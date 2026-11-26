@@ -46,9 +46,18 @@ func TestMatterManifestValid(t *testing.T) {
 	if m.ID != "matter" || !m.Builtin || m.Runtime != plugins.RuntimeNode || m.Executable != "dist/main.js" || len(m.Needs) != 0 {
 		t.Errorf("manifest = %+v", m)
 	}
-	if len(m.UI.Pages) != 1 || m.UI.Pages[0].Element != "matter-page" || m.UI.Pages[0].Script != "ui/matter-page.js" ||
-		m.UI.Pages[0].Min != plugins.MinAdmin || m.UI.Pages[0].Title["de"] == "" || m.UI.Pages[0].Title["en"] == "" {
+	// The overview and the pairing page (opened in the "Gerät hinzufügen" dialog).
+	wantPages := map[string]string{"matter": "matter-page", "pair": "matter-pair-page"}
+	if len(m.UI.Pages) != len(wantPages) {
 		t.Errorf("pages = %+v", m.UI.Pages)
+	}
+	for _, pg := range m.UI.Pages {
+		if wantPages[pg.ID] != pg.Element || pg.Script != "ui/matter-page.js" || pg.Min != plugins.MinAdmin || pg.Title["de"] == "" || pg.Title["en"] == "" {
+			t.Errorf("page %+v", pg)
+		}
+	}
+	if m.UI.AddDevice == nil || m.UI.AddDevice.Page != "pair" {
+		t.Errorf("add_device = %+v", m.UI.AddDevice)
 	}
 	var ids []string
 	for _, a := range m.UI.Actions {

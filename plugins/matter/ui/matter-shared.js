@@ -129,7 +129,7 @@ export const baseStyle = `
     background: var(--color-surface-raised, #fff); color: var(--color-text, inherit);
   }
   input:focus-visible { outline: 2px solid var(--color-accent, #0c625c); outline-offset: 1px; }
-  input.code-input { font-family: ui-monospace, monospace; letter-spacing: .05em; width: min(100%, 22rem); }
+  input.code-input { font-family: ui-monospace, monospace; letter-spacing: .05em; flex: 1 1 12rem; max-width: 22rem; }
   button {
     font: inherit; font-weight: 600; cursor: pointer; padding: var(--space-1, .25rem) var(--space-3, .75rem); min-height: 2rem;
     border-radius: var(--radius-m, .625rem); border: 1px solid var(--color-border, #8884);

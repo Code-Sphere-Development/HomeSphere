@@ -6,7 +6,11 @@ import {
   PLUGIN_ID, baseStyle, button, call, el, errorText, guarded, link, loadTexts, manageNotice, normalizeIEEE, pageLink, tr
 } from './shared.js';
 
-const JOIN_SECONDS = 120;
+// The network stays open for 5 minutes. Zigbee allows at most 254 s per
+// permit_join, so the page renews it shortly before each window ends.
+const JOIN_TOTAL_SECONDS = 300;
+const PERMIT_CHUNK_SECONDS = 240;
+const RENEW_BELOW_SECONDS = 20;
 const POLL_MS = 1000;
 const FIND_TRIES = 10; // the core learns of a new device a moment after it joined
 const STAGE_ICON = { joined: '⟳', interviewing: '⟳', done: '✔', failed: '✖' };
@@ -85,14 +89,15 @@ class ZigbeePairingPage extends HTMLElement {
     const status = el('p', { role: 'status' });
     const start = button(tr('zigbee.pair.start'), () =>
       guarded(start, status, async () => {
-        await call('permit_join', { seconds: JOIN_SECONDS });
-        this.deadline = Date.now() + JOIN_SECONDS * 1000;
+        await call('permit_join', { seconds: PERMIT_CHUNK_SECONDS });
+        this.deadline = Date.now() + JOIN_TOTAL_SECONDS * 1000;
         this.render(this.stepWait());
         this.startPolling();
       }));
+    start.className = 'primary';
     return el('div', {}, this.stepHeader(1),
       el('label', { className: 'field', htmlFor: 'vendor' }, tr('zigbee.pair.vendor'), select), hint,
-      el('p', { className: 'meta', textContent: tr('zigbee.pair.start_hint', { seconds: JOIN_SECONDS }) }), start, status);
+      el('p', { className: 'meta', textContent: tr('zigbee.pair.start_hint', { minutes: JOIN_TOTAL_SECONDS / 60 }) }), start, status);
   }
 
   // --- step 2: wait for the device ---
@@ -107,12 +112,18 @@ class ZigbeePairingPage extends HTMLElement {
         await call('stop_join');
         this.render(this.stepVendor());
       }));
-    this.updateCountdown(JOIN_SECONDS);
+    this.updateCountdown(JOIN_TOTAL_SECONDS);
     return el('div', {}, this.stepHeader(2), el('p', { textContent: tr('zigbee.pair.waiting') }), this.countdown, this.list, stop, this.waitStatus);
   }
 
   updateCountdown(remaining) {
-    this.countdown.textContent = remaining > 0 ? tr('zigbee.pair.countdown', { seconds: remaining }) : tr('zigbee.pair.closed');
+    const mmss = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
+    this.countdown.textContent = remaining > 0 ? tr('zigbee.pair.countdown', { time: mmss }) : tr('zigbee.pair.closed');
+  }
+
+  /** Seconds until the 5 minutes are over (0 when closed). */
+  secondsLeft() {
+    return Math.max(0, Math.ceil((this.deadline - Date.now()) / 1000));
   }
 
   startPolling() {
@@ -123,7 +134,12 @@ class ZigbeePairingPage extends HTMLElement {
       try {
         const s = await call('pairing_status');
         if (!this.polling) return;
-        this.updateCountdown(s.remaining);
+        const left = this.secondsLeft();
+        // Renew the Zigbee window until the 5 minutes are over.
+        if (left > s.remaining && s.remaining < RENEW_BELOW_SECONDS) {
+          await call('permit_join', { seconds: Math.min(PERMIT_CHUNK_SECONDS, left) });
+        }
+        this.updateCountdown(left);
         this.showJoined(s.joined || []);
       } catch (e) {
         if (this.polling) {

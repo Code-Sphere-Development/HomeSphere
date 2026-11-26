@@ -10,6 +10,7 @@
   import Dialog from '../Dialog.svelte';
   import Icon from '../Icon.svelte';
   import LinkButton from '../LinkButton.svelte';
+  import PluginPageHost from '../PluginPageHost.svelte';
 
   /**
    * "Gerät hinzufügen": the integrations that can add a device (search over
@@ -25,6 +26,22 @@
   let loaded = $state(false);
   let error = $state('');
   let q = $state('');
+  // A ready plugin's add page opens inside this dialog (pairing stays in one place).
+  let open = $state<{ option: AddDeviceOption; pluginId: string; pageId: string } | null>(null);
+
+  /** The plugin page behind an entry's link (/p/<plugin>/<page>), if it is one. */
+  function pluginPageOf(o: AddDeviceOption): { pluginId: string; pageId: string } | null {
+    if (o.status !== 'ready') return null;
+    const m = /^\/p\/([^/?#]+)\/([^/?#]+)/.exec(o.href);
+    return m ? { pluginId: decodeURIComponent(m[1]), pageId: decodeURIComponent(m[2]) } : null;
+  }
+
+  function choose(e: MouseEvent, o: AddDeviceOption) {
+    const target = pluginPageOf(o);
+    if (!target || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return; // a new tab still gets the page
+    e.preventDefault();
+    open = { option: o, ...target };
+  }
 
   onMount(async () => {
     try {
@@ -44,7 +61,12 @@
   }
 </script>
 
-<Dialog title={t('admin.add_device.title')} {oncancel} closable backdropCancel>
+<Dialog title={open ? localized(open.option.title, $locale) : t('admin.add_device.title')} {oncancel} closable backdropCancel={!open} wide={!!open}>
+  {#if open}
+    {#key `${open.pluginId}/${open.pageId}`}
+      <PluginPageHost pluginId={open.pluginId} pageId={open.pageId} />
+    {/key}
+  {:else}
   <p class="meta intro">{t('admin.add_device.intro')}</p>
   <label class="field">
     <span>{t('admin.add_device.search')}</span>
@@ -66,7 +88,7 @@
           <ul>
             {#each g.options as o (o.id)}
               <li>
-                <a href={o.href} class:inactive={o.status === 'disabled'}>
+                <a href={o.href} class:inactive={o.status === 'disabled'} onclick={(e) => choose(e, o)}>
                   <span class="sym"><Icon path={namedIcon(o.icon) ?? appIcons.plugin} size="1.2rem" /></span>
                   <span class="text">
                     <span class="name">{localized(o.title, $locale)}</span>
@@ -83,8 +105,13 @@
       {/each}
     </div>
   {/if}
+  {/if}
   {#snippet footer()}
-    <LinkButton href="/admin/market?type=plugin">{t('admin.add_device.market')}</LinkButton>
+    {#if open}
+      <button type="button" class="secondary" onclick={() => (open = null)}>{t('admin.add_device.back')}</button>
+    {:else}
+      <LinkButton href="/admin/market?type=plugin">{t('admin.add_device.market')}</LinkButton>
+    {/if}
     <button type="button" class="secondary" onclick={oncancel}>{t('common.close')}</button>
   {/snippet}
 </Dialog>

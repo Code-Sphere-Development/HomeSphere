@@ -1488,6 +1488,7 @@
       "intro": "Choose what the device connects through. The integration guides you through pairing; new devices then appear under Devices.",
       "search": "Search integrations",
       "search_placeholder": "Name or description",
+      "back": "Back to the list",
       "list": "Integrations to add from",
       "groups": {
         "network": "Radio & network",

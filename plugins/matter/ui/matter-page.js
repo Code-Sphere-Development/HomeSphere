@@ -114,6 +114,7 @@ class MatterPage extends HTMLElement {
           status.className = 'ok';
           status.textContent = tr('matter.add.done', { name: job.name || job.node_id });
           this.addOutcome = { className: 'ok', text: status.textContent };
+          this.added = [...(this.added || []), job.name || job.node_id];
           await this.refresh();
         } else if (job.state === 'failed') {
           status.className = 'error';
@@ -244,3 +245,21 @@ class MatterPage extends HTMLElement {
 }
 
 if (!customElements.get('matter-page')) customElements.define('matter-page', MatterPage);
+
+/**
+ * matter-pair-page: only the pairing (opened in the "Gerät hinzufügen"
+ * dialog): the code field, then the devices added in this dialog.
+ */
+class MatterPairPage extends MatterPage {
+  async refresh() {
+    const added = this.added || [];
+    const list = el('section', { attrs: { 'aria-labelledby': 'added-h' } },
+      el('h3', { id: 'added-h', textContent: tr('matter.pair.added') }),
+      added.length === 0
+        ? el('p', { className: 'meta', textContent: tr('matter.pair.none_yet') })
+        : el('ul', {}, ...added.map((name) => el('li', { textContent: name }))));
+    this.render(this.addSection(), list);
+  }
+}
+
+if (!customElements.get('matter-pair-page')) customElements.define('matter-pair-page', MatterPairPage);

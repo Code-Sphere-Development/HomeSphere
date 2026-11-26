@@ -102,16 +102,19 @@ test.afterAll(async () => {
   await admin?.close();
 });
 
-test('zigbee: "Gerät hinzufügen" on the Integrationen tab leads to the pairing page', async () => {
+test('zigbee: "Gerät hinzufügen" on the Integrationen tab opens the pairing in the dialog', async () => {
   await page.goto('/admin/geraete-dienste/integrationen');
   await page.getByRole('button', { name: 'Gerät hinzufügen' }).click();
   const dialog = page.getByRole('dialog', { name: 'Gerät hinzufügen' });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('link', { name: /Zigbee-Gerät koppeln/ }).click();
-  await expect(page).toHaveURL(/\/p\/zigbee\/pair\?from=add$/);
-  await expect(page.locator('zigbee-pairing-page').getByText('Schritt 1 von 3')).toBeVisible();
-  // Opened from the dialog, the page leads back to the Integrationen tab.
-  await expect(page.getByRole('main').getByRole('link', { name: 'Integrationen' })).toHaveAttribute('href', '/admin/geraete-dienste/integrationen');
+  // Pairing runs inside the dialog; the page stays where it was.
+  await expect(page).toHaveURL(/\/admin\/geraete-dienste\/integrationen$/);
+  const pairing = page.getByRole('dialog', { name: 'Zigbee-Gerät koppeln' });
+  await expect(pairing.locator('zigbee-pairing-page').getByText('Schritt 1 von 3')).toBeVisible();
+  await pairing.getByRole('button', { name: 'Zurück zur Auswahl' }).click();
+  await expect(page.getByRole('dialog', { name: 'Gerät hinzufügen' })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Schließen' }).last().click();
 });
 
 test('zigbee: pair, name, area, settings, rejoin restores', async () => {
@@ -123,7 +126,7 @@ test('zigbee: pair, name, area, settings, rejoin restores', async () => {
   await expect(zigbeePage.getByText('Schritt 1 von 3')).toBeVisible();
   await zigbeePage.getByRole('button', { name: 'Kopplung starten' }).click();
   await expect(zigbeePage.getByText('Schritt 2 von 3')).toBeVisible();
-  await expect(zigbeePage.getByText(/Noch \d+ Sekunden offen/)).toBeVisible();
+  await expect(zigbeePage.getByText(/Noch \d+:\d\d offen/)).toBeVisible();
 
   // Step 2: the fake joins a new FP300; the stages follow one after the other.
   await control('/join', { fixture: 'aqara_fp300' });
