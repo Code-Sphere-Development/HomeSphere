@@ -16,6 +16,8 @@ import {
   TypeGeneric,
   TypeLight,
   TypeLock,
+  TypeNumber,
+  TypeSelect,
   TypeSensor,
   TypeSwitch,
   type Capability,
@@ -78,6 +80,10 @@ export type Kind =
   | "occupancy"
   | "contact"
   | "battery"
+  | "door_state"
+  | "auto_relock"
+  | "sound_volume"
+  | "operating_mode"
   | "power"
   | "energy"
   | "button"
@@ -105,6 +111,10 @@ const titles: Record<Kind, string> = {
   occupancy: "Occupancy",
   contact: "Contact",
   battery: "Battery",
+  door_state: "Door",
+  auto_relock: "Auto-relock time",
+  sound_volume: "Sound volume",
+  operating_mode: "Operating mode",
   power: "Power",
   energy: "Energy",
   button: "Button",
@@ -179,6 +189,15 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
   // door springs open): the core then offers "open" next to "unlock".
   if (c.doorLock)
     out.push({ endpoint: ep.number, kind: "lock", type: TypeLock, confirms: true, attributes: features(c.doorLock).unbolting ? { unlatch: true } : undefined });
+  // Everything else the lock reports: door position, auto-relock, volume, mode.
+  if (c.doorLock && features(c.doorLock).doorPositionSensor)
+    out.push({ endpoint: ep.number, kind: "door_state", type: TypeBinarySensor, displayHint: "door" });
+  if (c.doorLock && num(c.doorLock.autoRelockTime) !== undefined)
+    out.push({ endpoint: ep.number, kind: "auto_relock", type: TypeNumber, attributes: { unit: "s", min: 0, max: 3600, step: 1 } });
+  if (c.doorLock && num(c.doorLock.soundVolume) !== undefined)
+    out.push({ endpoint: ep.number, kind: "sound_volume", type: TypeSelect, attributes: { options: [...soundVolumes] } });
+  if (c.doorLock && num(c.doorLock.operatingMode) !== undefined)
+    out.push({ endpoint: ep.number, kind: "operating_mode", type: TypeSelect, attributes: { options: [...operatingModes] } });
   if (c.windowCovering) out.push({ endpoint: ep.number, kind: "cover", type: TypeCover, confirms: true });
   if (c.thermostat) out.push({ endpoint: ep.number, kind: "climate", type: TypeClimate, confirms: true, attributes: climateAttributes(c.thermostat) });
   if (c.fanControl) out.push({ endpoint: ep.number, kind: "fan", type: TypeFan, confirms: true });
@@ -288,6 +307,9 @@ export interface CommandMemo {
   color?: { hex: string; hue?: number; saturation?: number; x?: number; y?: number };
 }
 
+/** DoorLock SoundVolume and OperatingMode in enum order (the index is the Matter value). */
+const soundVolumes = ["silent", "low", "high", "medium"] as const;
+const operatingModes = ["normal", "vacation", "privacy", "no_remote_lock_unlock", "passage"] as const;
 const lockStates: Record<number, string> = { 0: "not_fully_locked", 1: "locked", 2: "unlocked", 3: "unlatched" };
 const systemModes: Record<number, string> = { 0: "off", 1: "auto", 3: "cool", 4: "heat", 5: "emergency_heat", 6: "precooling", 7: "fan_only", 8: "dry", 9: "sleep" };
 const systemModeIds: Record<string, number> = { off: 0, auto: 1, cool: 3, heat: 4, fan_only: 7, dry: 8 };
@@ -356,6 +378,30 @@ export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Re
     case "occupancy": {
       const o = c.occupancySensing?.occupancy;
       if (o && typeof o === "object") r.on = Boolean((o as Record<string, unknown>).occupied);
+      break;
+    }
+    case "door_state": {
+      // DoorState: 0 open, 1 closed, 2 jammed, 3 forced open, 4 unspecified error, 5 ajar.
+      const d = num(c.doorLock?.doorState);
+      if (d !== undefined) {
+        r.on = d === 0 || d === 3 || d === 5;
+        r.door_state = ["open", "closed", "jammed", "forced_open", "error", "ajar"][d] ?? "unknown";
+      }
+      break;
+    }
+    case "auto_relock": {
+      const v = num(c.doorLock?.autoRelockTime);
+      if (v !== undefined) r.value = v;
+      break;
+    }
+    case "sound_volume": {
+      const v = num(c.doorLock?.soundVolume);
+      if (v !== undefined && soundVolumes[v]) r.option = soundVolumes[v];
+      break;
+    }
+    case "operating_mode": {
+      const v = num(c.doorLock?.operatingMode);
+      if (v !== undefined && operatingModes[v]) r.option = operatingModes[v];
       break;
     }
     case "contact": {
@@ -476,6 +522,22 @@ export function planCommand(b: Binding, name: string, args: Record<string, unkno
       if (name === "open") {
         if (!features(c.doorLock).unbolting) throw new PluginError("unsupported", "the lock cannot unlatch");
         return { ops: [{ op: "invoke", cluster: "doorLock", command: "unlockDoor", request: {} }] };
+      }
+      break;
+    case "auto_relock":
+      if (name === "set_value") {
+        const v = Number(args.value);
+        if (!Number.isInteger(v) || v < 0 || v > 3600) throw invalid("value must be 0..3600 seconds");
+        return { ops: [{ op: "write", cluster: "doorLock", values: { autoRelockTime: v } }] };
+      }
+      break;
+    case "sound_volume":
+    case "operating_mode":
+      if (name === "select_option") {
+        const list: readonly string[] = b.kind === "sound_volume" ? soundVolumes : operatingModes;
+        const i = list.indexOf(String(args.option));
+        if (i < 0) throw invalid(`unknown option ${String(args.option)}`);
+        return { ops: [{ op: "write", cluster: "doorLock", values: { [b.kind === "sound_volume" ? "soundVolume" : "operatingMode"]: i } }] };
       }
       break;
     case "cover":

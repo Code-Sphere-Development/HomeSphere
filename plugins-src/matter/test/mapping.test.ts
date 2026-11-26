@@ -219,6 +219,27 @@ describe("planCommand", () => {
     expect(device.capabilities).toEqual([{ externalId: "1/0/generic", key: "0_generic", name: "Bridge", type: "generic" }]);
   });
 
+  test("a lock shows all it reports: door, auto-relock, volume, mode", () => {
+    const doorLock = { lockState: 1, doorState: 1, autoRelockTime: 30, soundVolume: 1, operatingMode: 0, featureMap: { doorPositionSensor: true } };
+    const { device, bindings } = mapNode({ nodeId: "9", basic: { productName: "Lock" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.DoorLock], clusters: { doorLock } }] } as never);
+    expect(device.capabilities.map((c) => [c.key, c.type])).toEqual([
+      ["1_lock", "lock"],
+      ["1_door_state", "binary_sensor"],
+      ["1_auto_relock", "number"],
+      ["1_sound_volume", "select"],
+      ["1_operating_mode", "select"],
+    ]);
+    const state = (kind: string) => capabilityState(bindings.find((b) => b.kind === kind)!, { doorLock });
+    expect(state("door_state")).toEqual({ on: false, door_state: "closed" });
+    expect(state("auto_relock")).toEqual({ value: 30 });
+    expect(state("sound_volume")).toEqual({ option: "low" });
+    expect(state("operating_mode")).toEqual({ option: "normal" });
+    const b = (kind: string) => bindings.find((x) => x.kind === kind)!;
+    expect(planCommand(b("auto_relock"), "set_value", { value: 60 }, { doorLock }).ops).toEqual([{ op: "write", cluster: "doorLock", values: { autoRelockTime: 60 } }]);
+    expect(planCommand(b("sound_volume"), "select_option", { option: "silent" }, { doorLock }).ops).toEqual([{ op: "write", cluster: "doorLock", values: { soundVolume: 0 } }]);
+    expect(() => planCommand(b("operating_mode"), "select_option", { option: "party" }, { doorLock })).toThrow(/unknown option/);
+  });
+
   test("a lock with unbolting offers unlatching", () => {
     const { device } = mapNode({
       nodeId: "9",
