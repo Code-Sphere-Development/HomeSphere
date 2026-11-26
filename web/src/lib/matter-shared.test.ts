@@ -65,5 +65,5 @@ test('nodes show the name the device has in HomeSphere', () => {
     { name: 'Kühlschrank', sources: [{ plugin_id: 'matter', external_id: '3' }] },
     { name: 'Fremd', sources: [{ plugin_id: 'hass', external_id: '9' }] }
   ];
-  expect(withDeviceNames(nodes, devices).map((n) => n.name)).toEqual(['Kühlschrank', 'Unbekannt']);
+  expect(withDeviceNames(nodes, devices).map((n: { name: string }) => n.name)).toEqual(['Kühlschrank', 'Unbekannt']);
 });

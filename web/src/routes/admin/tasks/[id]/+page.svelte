@@ -43,6 +43,8 @@
   let error = $state('');
   let form = $state({ name: '', icon: '', area_id: '', person_id: '', notify_due: true, digest: true, digest_time: '18:00' });
   let saved = $state(false);
+  // The list's own settings are edited in a dialog; the page shows them read-only.
+  let editOpen = $state(false);
   const act = new Act();
 
   let tasks = $state<Task[]>([]);
@@ -116,8 +118,25 @@
       });
       adopt({ ...l, access });
     });
-    if (ok) saved = true;
+    if (ok) {
+      saved = true;
+      editOpen = false;
+    }
   }
+
+  function openEdit() {
+    if (list) adopt(list); // start from the stored values, not an abandoned edit
+    act.error = '';
+    saved = false;
+    editOpen = true;
+  }
+
+  const areaName = (areaId: string) => areas.find((a) => a.id === areaId)?.name ?? t('admin.tasks.no_area');
+  const personName = (personId: string) => persons.find((p) => p.id === personId)?.name ?? t('admin.tasks.no_person');
+  const remindersText = (l: AdminTaskList) =>
+    [l.notify_due ? t('admin.tasks.notify_due') : '', l.notify_overdue_time ? `${t('admin.tasks.digest_time')} ${l.notify_overdue_time}` : '']
+      .filter(Boolean)
+      .join(' · ') || '–';
 
   // Access list.
 
@@ -179,47 +198,23 @@
 
 <svelte:head><title>{list?.name ?? t('admin.tasks.title')}</title></svelte:head>
 
-<h1 class="page-title">{list?.name ?? t('admin.tasks.title')}</h1>
+<div class="page-head">
+  <h1 class="page-title">{list?.name ?? t('admin.tasks.title')}</h1>
+  {#if list}<div class="actions"><button type="button" onclick={openEdit}>{t('admin.edit')}</button></div>{/if}
+</div>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 {#if !loaded}
   <p class="meta">{t('common.loading')}</p>
 {:else if list}
-  <form class="card settings" onsubmit={save}>
-    <label class="field"><span>{t('admin.tasks.name')}</span><input bind:value={form.name} required /></label>
-    <label class="field">
-      <span>{t('admin.tasks.icon')}</span>
-      <input bind:value={form.icon} autocomplete="off" placeholder="mdi:format-list-checks" />
-    </label>
-    <label class="field">
-      <span>{t('admin.tasks.area')}</span>
-      <select bind:value={form.area_id}>
-        <option value="">{t('admin.tasks.no_area')}</option>
-        <AreaOptions {areas} {floors} />
-      </select>
-    </label>
-    <label class="field">
-      <span>{t('admin.tasks.person')}</span>
-      <select bind:value={form.person_id}>
-        <option value="">{t('admin.tasks.no_person')}</option>
-        {#each persons as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-      </select>
-    </label>
-    <fieldset class="reminders">
-      <legend>{t('admin.tasks.reminders')}</legend>
-      <label class="field inline"><input type="checkbox" bind:checked={form.notify_due} /> {t('admin.tasks.notify_due')}</label>
-      <label class="field inline"><input type="checkbox" bind:checked={form.digest} /> {t('admin.tasks.digest')}</label>
-      {#if form.digest}
-        <label class="field"><span>{t('admin.tasks.digest_time')}</span><input type="time" bind:value={form.digest_time} required /></label>
-      {/if}
-      <p class="meta">{t('admin.tasks.reminders_hint')}</p>
-    </fieldset>
-    {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
-    <div class="row">
-      <button type="submit" disabled={act.busy}>{t('common.save')}</button>
-      {#if saved}<span class="meta" role="status">{t('common.saved')}</span>{/if}
-    </div>
-  </form>
+  {#if saved}<p class="meta" role="status">{t('common.saved')}</p>{/if}
+  <dl class="card summary">
+    <dt>{t('admin.tasks.name')}</dt><dd>{list.name}</dd>
+    <dt>{t('admin.tasks.icon')}</dt><dd>{list.icon || '–'}</dd>
+    <dt>{t('admin.tasks.area')}</dt><dd>{list.area_id ? areaName(list.area_id) : t('admin.tasks.no_area')}</dd>
+    <dt>{t('admin.tasks.person')}</dt><dd>{list.person_id ? personName(list.person_id) : t('admin.tasks.no_person')}</dd>
+    <dt>{t('admin.tasks.reminders')}</dt><dd>{remindersText(list)}</dd>
+  </dl>
 
   <div class="head">
     <h2 class="title">{t('admin.tasks.access')}</h2>
@@ -299,13 +294,64 @@
   </Dialog>
 {/if}
 
+{#if editOpen && list}
+  <Dialog title={t('admin.edit')} oncancel={() => (editOpen = false)}>
+    <form class="settings" onsubmit={save}>
+      <label class="field"><span>{t('admin.tasks.name')}</span><input bind:value={form.name} required /></label>
+      <label class="field">
+        <span>{t('admin.tasks.icon')}</span>
+        <input bind:value={form.icon} autocomplete="off" placeholder="mdi:format-list-checks" />
+      </label>
+      <label class="field">
+        <span>{t('admin.tasks.area')}</span>
+        <select bind:value={form.area_id}>
+          <option value="">{t('admin.tasks.no_area')}</option>
+          <AreaOptions {areas} {floors} />
+        </select>
+      </label>
+      <label class="field">
+        <span>{t('admin.tasks.person')}</span>
+        <select bind:value={form.person_id}>
+          <option value="">{t('admin.tasks.no_person')}</option>
+          {#each persons as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+        </select>
+      </label>
+      <fieldset class="reminders">
+        <legend>{t('admin.tasks.reminders')}</legend>
+        <label class="field inline"><input type="checkbox" bind:checked={form.notify_due} /> {t('admin.tasks.notify_due')}</label>
+        <label class="field inline"><input type="checkbox" bind:checked={form.digest} /> {t('admin.tasks.digest')}</label>
+        {#if form.digest}
+          <label class="field"><span>{t('admin.tasks.digest_time')}</span><input type="time" bind:value={form.digest_time} required /></label>
+        {/if}
+        <p class="meta">{t('admin.tasks.reminders_hint')}</p>
+      </fieldset>
+      {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
+      <div class="row">
+        <button type="submit" disabled={act.busy}>{t('common.save')}</button>
+        <button type="button" class="secondary" onclick={() => (editOpen = false)}>{t('common.cancel')}</button>
+      </div>
+    </form>
+  </Dialog>
+{/if}
+
 <ConfirmHost c={confirm} />
 
 <style>
   .settings {
     display: grid;
     gap: var(--space-3);
-    max-width: 40rem;
+  }
+  .summary {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: var(--space-2) var(--space-4);
+    margin: 0;
+  }
+  .summary dt {
+    color: var(--color-text-muted);
+  }
+  .summary dd {
+    margin: 0;
   }
   /* a group of the form, not a box of its own */
   .reminders {

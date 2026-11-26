@@ -110,6 +110,7 @@
       before = snapshot;
       reduced = res?.reduced_access ?? [];
       mergeFrom = '';
+      form = null;
       await reload();
     }
   }
@@ -158,28 +159,6 @@
     {/each}
   </div>
 
-  <section class="card block" aria-labelledby="merge-h">
-    <h2 id="merge-h">{t('admin.devices.merge_with')}</h2>
-    <p class="meta">{t('admin.devices.merge_hint')}</p>
-    {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
-    <div class="row">
-      <label class="field">
-        <span>{t('admin.devices.merge_from')}</span>
-        <select bind:value={mergeFrom}>
-          <option value="" disabled></option>
-          {#each others as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
-        </select>
-      </label>
-      <button
-        type="button"
-        class="secondary"
-        disabled={!mergeFrom || act.busy}
-        onclick={() => confirm.ask(t('admin.devices.confirm_merge', { from: devices.find((d) => d.id === mergeFrom)?.name ?? '', into: device.name }), merge, t('admin.devices.merge'))}
-      >
-        {t('admin.devices.merge')}
-      </button>
-    </div>
-  </section>
 {/if}
 
 {#if device && settingsCap}
@@ -206,6 +185,28 @@
         <button type="submit" disabled={act.busy}>{t('common.save')}</button>
       </div>
     </form>
+      <!-- Merging is part of editing the device (rarely needed, so not on the page itself). -->
+      <section class="merge" aria-labelledby="merge-h">
+        <h2 id="merge-h">{t('admin.devices.merge_with')}</h2>
+        <p class="meta">{t('admin.devices.merge_hint')}</p>
+        <div class="row">
+          <label class="field">
+            <span>{t('admin.devices.merge_from')}</span>
+            <select bind:value={mergeFrom}>
+              <option value="" disabled></option>
+              {#each others as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
+            </select>
+          </label>
+          <button
+            type="button"
+            class="secondary"
+            disabled={!mergeFrom || act.busy}
+            onclick={() => confirm.ask(t('admin.devices.confirm_merge', { from: devices.find((d) => d.id === mergeFrom)?.name ?? '', into: device?.name ?? '' }), merge, t('admin.devices.merge'))}
+          >
+            {t('admin.devices.merge')}
+          </button>
+        </div>
+      </section>
   </Dialog>
 {/if}
 
@@ -219,8 +220,10 @@
   .about .meta {
     margin: 0;
   }
-  .block {
-    margin: 1rem 0;
+  .merge {
+    margin-top: var(--space-5);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--color-border);
   }
   h2 {
     font-size: 1.1rem;
