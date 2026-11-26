@@ -239,6 +239,14 @@ describe("planCommand", () => {
     expect(() => planCommand(b("auto_relock"), "set_value", { value: 0 }, { doorLock })).toThrow();
     expect(() => planCommand(b("operating_mode"), "select_option", { option: "passage" }, { doorLock })).toThrow();
     expect(planCommand(b("sound_volume"), "select_option", { option: "silent" }, { doorLock }).ops).toEqual([{ op: "write", cluster: "doorLock", values: { soundVolume: 0 } }]);
+    // Matter: 0 silent, 1 low, 2 high, 3 medium.
+    for (const [option, value] of [["low", 1], ["high", 2], ["medium", 3]] as const) {
+      expect(planCommand(b("sound_volume"), "select_option", { option }, { doorLock }).ops[0]).toMatchObject({ values: { soundVolume: value } });
+      expect(capabilityState(b("sound_volume"), { doorLock: { soundVolume: value } })).toEqual({ option });
+    }
+    expect(() => planCommand(b("sound_volume"), "select_option", { option: "toString" }, { doorLock })).toThrow(/unknown option/);
+    // Only "closed" is closed: jammed (2) and error (4) are not.
+    for (const d of [2, 4]) expect(capabilityState(b("door_state"), { doorLock: { doorState: d } })).toMatchObject({ on: true });
     expect(() => planCommand(b("sound_volume"), "select_option", { option: "party" }, { doorLock })).toThrow(/unknown option/);
   });
 

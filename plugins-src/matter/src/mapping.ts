@@ -309,8 +309,11 @@ export interface CommandMemo {
   color?: { hex: string; hue?: number; saturation?: number; x?: number; y?: number };
 }
 
-/** DoorLock SoundVolume and OperatingMode in enum order (the index is the Matter value). */
-const soundVolumes = ["silent", "low", "high", "medium"] as const;
+/** DoorLock SoundVolume (Matter spec: 0 silent, 1 low, 2 high, 3 medium), explicit so no order is implied. */
+const soundVolumeIds: Record<string, number> = { silent: 0, low: 1, medium: 3, high: 2 };
+const soundVolumes = Object.keys(soundVolumeIds).sort((a, b) => soundVolumeIds[a]! - soundVolumeIds[b]!);
+const soundVolumeName = (v: number) => Object.keys(soundVolumeIds).find((k) => soundVolumeIds[k] === v);
+/** DoorLock OperatingMode in enum order (the index is the Matter value). */
 const operatingModes = ["normal", "vacation", "privacy", "no_remote_lock_unlock", "passage"] as const;
 const lockStates: Record<number, string> = { 0: "not_fully_locked", 1: "locked", 2: "unlocked", 3: "unlatched" };
 const systemModes: Record<number, string> = { 0: "off", 1: "auto", 3: "cool", 4: "heat", 5: "emergency_heat", 6: "precooling", 7: "fan_only", 8: "dry", 9: "sleep" };
@@ -386,7 +389,7 @@ export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Re
       // DoorState: 0 open, 1 closed, 2 jammed, 3 forced open, 4 unspecified error, 5 ajar.
       const d = num(c.doorLock?.doorState);
       if (d !== undefined) {
-        r.on = d === 0 || d === 3 || d === 5;
+        r.on = d !== 1; // only "closed" counts as closed (jammed, error, ajar do not)
         r.door_state = ["open", "closed", "jammed", "forced_open", "error", "ajar"][d] ?? "unknown";
       }
       break;
@@ -398,7 +401,8 @@ export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Re
     }
     case "sound_volume": {
       const v = num(c.doorLock?.soundVolume);
-      if (v !== undefined && soundVolumes[v]) r.option = soundVolumes[v];
+      const name = v === undefined ? undefined : soundVolumeName(v);
+      if (name) r.option = name;
       break;
     }
     case "operating_mode": {
@@ -528,8 +532,8 @@ export function planCommand(b: Binding, name: string, args: Record<string, unkno
       break;
     case "sound_volume":
       if (name === "select_option") {
-        const i = (soundVolumes as readonly string[]).indexOf(String(args.option));
-        if (i < 0) throw invalid(`unknown option ${String(args.option)}`);
+        const i = soundVolumeIds[String(args.option)];
+        if (i === undefined || !Object.hasOwn(soundVolumeIds, String(args.option))) throw invalid(`unknown option ${String(args.option)}`);
         return { ops: [{ op: "write", cluster: "doorLock", values: { soundVolume: i } }] };
       }
       break;
