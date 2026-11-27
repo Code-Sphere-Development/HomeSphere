@@ -28,3 +28,9 @@ test('formatEvent speaks English', () => {
   locale.set('en');
   expect(formatEvent({ reported: { event: 'double_press', seq: 2 }, reported_at: at }, t)).toMatch(/^Last: Double pressed, 10:31/);
 });
+
+test('formatEvent names a lock event with how the lock was operated', () => {
+  expect(formatEvent({ reported: { event: 'unlocked', seq: 4, source: 'keypad' }, reported_at: at }, t)).toBe('Zuletzt: Aufgesperrt · Tastenfeld, 10:31');
+  expect(formatEvent({ reported: { event: 'jammed', seq: 5 }, reported_at: at }, t)).toBe('Zuletzt: Schloss blockiert, 10:31');
+  expect(formatEvent({ reported: { event: 'locked', seq: 6, source: 'unspecified' }, reported_at: at }, t)).toBe('Zuletzt: Zugesperrt, 10:31');
+});

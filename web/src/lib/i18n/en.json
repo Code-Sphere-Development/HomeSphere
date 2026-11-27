@@ -354,7 +354,27 @@
       "double_press": "Double pressed",
       "triple_press": "Triple pressed",
       "long_press": "Long pressed",
-      "long_release": "Long press released"
+      "long_release": "Long press released",
+      "locked": "Locked",
+      "unlocked": "Unlocked",
+      "unlatched": "Opened (latch pulled)",
+      "jammed": "Lock jammed",
+      "forced_open": "Door forced open",
+      "wrong_code_limit": "Too many wrong codes",
+      "tampered": "Tampering detected",
+      "operation_error": "Operation failed"
+    },
+    "sources": {
+      "manual": "by hand",
+      "proprietary_remote": "vendor app",
+      "keypad": "keypad",
+      "auto": "automatically",
+      "button": "button",
+      "schedule": "schedule",
+      "remote": "remotely",
+      "rfid": "card/tag",
+      "biometric": "fingerprint",
+      "aliro": "Aliro"
     }
   },
   "display_types": {

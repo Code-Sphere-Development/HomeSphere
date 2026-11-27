@@ -354,7 +354,27 @@
       "double_press": "Doppelt gedrückt",
       "triple_press": "Dreifach gedrückt",
       "long_press": "Lang gedrückt",
-      "long_release": "Lang gedrückt, losgelassen"
+      "long_release": "Lang gedrückt, losgelassen",
+      "locked": "Zugesperrt",
+      "unlocked": "Aufgesperrt",
+      "unlatched": "Geöffnet (Falle gezogen)",
+      "jammed": "Schloss blockiert",
+      "forced_open": "Tür aufgebrochen",
+      "wrong_code_limit": "Zu viele falsche Codes",
+      "tampered": "Manipulation erkannt",
+      "operation_error": "Bedienung fehlgeschlagen"
+    },
+    "sources": {
+      "manual": "von Hand",
+      "proprietary_remote": "Hersteller-App",
+      "keypad": "Tastenfeld",
+      "auto": "automatisch",
+      "button": "Taste",
+      "schedule": "Zeitplan",
+      "remote": "aus der Ferne",
+      "rfid": "Karte/Chip",
+      "biometric": "Fingerabdruck",
+      "aliro": "Aliro"
     }
   },
   "display_types": {

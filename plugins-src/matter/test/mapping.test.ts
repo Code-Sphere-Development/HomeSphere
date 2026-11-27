@@ -80,7 +80,9 @@ describe("mapNode", () => {
       endpoints: [{ number: 1, deviceTypes: [DeviceType.DoorLock], clusters: { doorLock: { lockState: 1 } } }],
     };
     const { device, bindings } = mapNode(n);
-    expect(device.capabilities).toEqual([{ externalId: "9/1/lock", key: "1_lock", name: "Lock", type: "lock", confirmsState: true }]);
+    expect(device.capabilities[0]).toEqual({ externalId: "9/1/lock", key: "1_lock", name: "Lock", type: "lock", confirmsState: true });
+    // Its operations and alarms come as events.
+    expect(device.capabilities[1]).toMatchObject({ externalId: "9/1/lock_event", type: "event", attributes: { events: expect.arrayContaining(["unlocked", "jammed", "forced_open"]) } });
     expect(capabilityState(bindings[0]!, { doorLock: { lockState: 1 } })).toEqual({ locked: true, lock_state: "locked" });
     expect(capabilityState(bindings[0]!, { doorLock: { lockState: 2 } })).toEqual({ locked: false, lock_state: "unlocked" });
     expect(capabilityState(bindings[0]!, { doorLock: { lockState: null } })).toEqual({ locked: null });
@@ -277,6 +279,7 @@ describe("planCommand", () => {
     expect(device.capabilities.map((c) => [c.key, c.type])).toEqual([
       ["1_lock", "lock"],
       ["1_door_state", "binary_sensor"],
+      ["1_lock_event", "event"],
       ["1_auto_relock", "sensor"],
       ["1_sound_volume", "select"],
       ["1_operating_mode", "sensor"],

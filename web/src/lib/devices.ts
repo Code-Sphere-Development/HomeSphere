@@ -140,5 +140,9 @@ export function formatEvent(
   const label = t(key);
   const at = state.reported_at ? new Date(state.reported_at) : null;
   const time = at && !Number.isNaN(at.getTime()) ? formatDate(at, { timeStyle: 'short' }) : '';
-  return t(time ? 'events.last' : 'events.last_no_time', { event: label === key ? name : label, time });
+  // Lock events say how the lock was operated ("Aufgesperrt · Tastenfeld").
+  const source = str(state.reported, 'source');
+  const sourceKey = `events.sources.${source}`;
+  const via = source && source !== 'unspecified' ? ` · ${t(sourceKey) === sourceKey ? source : t(sourceKey)}` : '';
+  return t(time ? 'events.last' : 'events.last_no_time', { event: (label === key ? name : label) + via, time });
 }

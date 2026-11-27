@@ -7,12 +7,12 @@
 // from there on, so presses during a gap are delivered after reconnecting.
 //
 // This module translates between matter.js and plain data (NodeSnapshot,
-// SwitchEvent) so the rest of the plugin does not depend on matter.js types.
+// MatterEvent) so the rest of the plugin does not depend on matter.js types.
 import "./storage.js"; // configures the matter.js environment first
 import { ChangeNotificationService, ClientNode, ControllerBehavior, Logger, LogLevel, NodeConnectionState, Seconds, ServerNode } from "@matter/main";
 import { FabricAuthority, Read } from "@matter/main/protocol";
 import type { EndpointSnapshot, NodeSnapshot, Operation } from "./mapping.js";
-import type { SwitchEvent } from "./events.js";
+import type { MatterEvent } from "./events.js";
 import { logSafe } from "./logtext.js";
 
 /** Cluster behaviors whose state goes into a snapshot (everything mapping.ts reads). */
@@ -65,8 +65,8 @@ export interface ControllerListener {
   structureChanged(nodeId: string): void;
   /** Attributes of an endpoint changed: report the states of its capabilities. */
   attributesChanged(nodeId: string, endpoint: number): void;
-  /** A Switch cluster event occurred. */
-  switchEvent(nodeId: string, endpoint: number, event: SwitchEvent): void;
+  /** A Switch or DoorLock cluster event occurred. */
+  clusterEvent(nodeId: string, endpoint: number, event: MatterEvent): void;
   /** The node's subscription came up (true) or was lost (false). */
   connectionChanged(nodeId: string, connected: boolean): void;
   /** The node is gone (decommissioned, deleted). */
@@ -199,8 +199,9 @@ export class MatterController implements Controller {
           if (id !== undefined && snapshotSet.has(id)) this.listener.attributesChanged(nodeId, ep);
           break;
         case "event":
-          if (id === "switch") {
-            this.listener.switchEvent(nodeId, ep, {
+          if (id === "switch" || id === "doorLock") {
+            this.listener.clusterEvent(nodeId, ep, {
+              cluster: id,
               name: String(change.event?.propertyName ?? change.event?.name ?? ""),
               payload: (plain(change.payload) as Record<string, unknown>) ?? {},
               number: change.number,

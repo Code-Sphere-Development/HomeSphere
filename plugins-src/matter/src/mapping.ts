@@ -24,7 +24,7 @@ import {
   type Identifier,
 } from "@smarthome/plugin-sdk";
 import { hexToHS, hexToXY, hsToHex, isHexColor, xyToHex } from "./color.js";
-import { buttonEvents } from "./events.js";
+import { buttonEvents, lockEvents } from "./events.js";
 
 /** State of the clusters of one endpoint, keyed by matter.js behavior ID (onOff, levelControl, …). */
 export type Clusters = Record<string, Record<string, unknown> | undefined>;
@@ -93,6 +93,7 @@ export type Kind =
   | "power"
   | "energy"
   | "button"
+  | "lock_event"
   | "generic";
 
 /** Links a capability to the endpoint and clusters behind it. */
@@ -129,6 +130,7 @@ const titles: Record<Kind, string> = {
   power: "Power",
   energy: "Energy",
   button: "Button",
+  lock_event: "Lock events",
   generic: "Generic",
 };
 
@@ -212,6 +214,7 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
   // Auto-relock and operating mode decide whether the door stays open
   // ("passage", relock 0): read-only until they can go through the lock's
   // confirmation and PIN path like unlocking does.
+  if (c.doorLock) out.push({ endpoint: ep.number, kind: "lock_event", type: TypeEvent, attributes: { events: [...lockEvents] } });
   if (c.doorLock && num(c.doorLock.autoRelockTime) !== undefined)
     out.push({ endpoint: ep.number, kind: "auto_relock", type: TypeSensor, attributes: { unit: "s" } });
   if (c.doorLock && num(c.doorLock.soundVolume) !== undefined)
@@ -495,6 +498,7 @@ export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Re
       break;
     }
     case "button":
+    case "lock_event":
     case "generic":
       return undefined;
   }

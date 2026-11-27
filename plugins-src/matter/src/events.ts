@@ -1,11 +1,14 @@
-// Switch cluster events -> unified button events (press, double_press,
-// triple_press, long_press, long_release). Pure: the controller feeds every
-// Matter event of a Switch cluster in, together with whether the endpoint
-// supports MultiPress, and reports what comes out.
+// Matter cluster events -> the states of event capabilities. Switch events
+// become unified button events (press, double_press, triple_press,
+// long_press, long_release); DoorLock events become lock events (locked,
+// unlocked, jammed, …). Pure: the controller feeds every Matter event of
+// these clusters in and reports what comes out.
 import { EventDoublePress, EventLongPress, EventLongRelease, EventPress, EventTriplePress } from "@smarthome/plugin-sdk";
 
 /** One Matter event as the controller sees it. */
-export interface SwitchEvent {
+export interface MatterEvent {
+  /** The cluster that sent it. */
+  cluster: "switch" | "doorLock";
   /** Event name as matter.js spells it (initialPress, multiPressComplete, …). */
   name: string;
   payload?: Record<string, unknown>;
@@ -13,10 +16,19 @@ export interface SwitchEvent {
   number: bigint | number;
 }
 
-/** A button event to report: the state {event, seq} of the event capability. */
+/** An event to report: the state {event, seq, …} of the event capability. */
 export interface ButtonEvent {
   event: string;
   seq: number;
+  /** Lock events: how the lock was operated (keypad, remote, manual, …). */
+  source?: string;
+}
+
+/** Translates the events of one endpoint into event capability states. */
+export interface EventTranslator {
+  /** The highest event number seen so far. */
+  readonly lastNumber: bigint;
+  translate(e: MatterEvent): ButtonEvent | undefined;
 }
 
 /** Event names the event capability of a switch endpoint can report, from its Switch features. */
@@ -41,7 +53,7 @@ function pressEvent(count: number): string | undefined {
  * With MultiPress a lone InitialPress is not reported: the MultiPressComplete
  * that follows says how often the button was pressed.
  */
-export class SwitchEventTranslator {
+export class SwitchEventTranslator implements EventTranslator {
   private last: bigint;
 
   /** lastNumber: the highest event number already reported (from storage), or -1. */
@@ -61,7 +73,7 @@ export class SwitchEventTranslator {
     this.multiPress = v;
   }
 
-  translate(e: SwitchEvent): ButtonEvent | undefined {
+  translate(e: MatterEvent): ButtonEvent | undefined {
     const n = BigInt(e.number);
     if (n <= this.last) return undefined;
     this.last = n;
@@ -84,5 +96,55 @@ export class SwitchEventTranslator {
       // shortRelease, multiPressOngoing, switchLatched: nothing to report
     }
     return name === undefined ? undefined : { event: name, seq: Number(n) };
+  }
+}
+
+/** Event names of a lock's event capability. */
+export const lockEvents = ["locked", "unlocked", "unlatched", "jammed", "forced_open", "wrong_code_limit", "tampered", "operation_error"];
+
+// LockOperationType 0 lock, 1 unlock, 4 unlatch (2/3: non-access and forced
+// user events, not reported).
+const lockOperations: Record<number, string> = { 0: "locked", 1: "unlocked", 4: "unlatched" };
+// AlarmCode: 0 jammed, 4 wrong code entry limit, 5 front escutcheon removed,
+// 6 door forced open (1 factory reset, 3 radio power cycled, 7 ajar, 8 forced
+// user: not reported; the door state shows ajar).
+const lockAlarms: Record<number, string> = { 0: "jammed", 4: "wrong_code_limit", 5: "tampered", 6: "forced_open" };
+// OperationSource enum.
+const lockSources = ["unspecified", "manual", "proprietary_remote", "keypad", "auto", "button", "schedule", "remote", "rfid", "biometric", "aliro"];
+
+/** Translates the DoorLock events of one lock endpoint; repeated event numbers are dropped. */
+export class LockEventTranslator implements EventTranslator {
+  private last: bigint;
+
+  constructor(lastNumber: bigint | number = -1n) {
+    this.last = BigInt(lastNumber);
+  }
+
+  get lastNumber(): bigint {
+    return this.last;
+  }
+
+  translate(e: MatterEvent): ButtonEvent | undefined {
+    const n = BigInt(e.number);
+    if (n <= this.last) return undefined;
+    this.last = n;
+    const p = e.payload ?? {};
+    let name: string | undefined;
+    switch (e.name) {
+      case "lockOperation":
+        name = lockOperations[Number(p.lockOperationType)];
+        break;
+      case "doorLockAlarm":
+        name = lockAlarms[Number(p.alarmCode)];
+        break;
+      case "lockOperationError":
+        name = "operation_error";
+        break;
+    }
+    if (name === undefined) return undefined;
+    const out: ButtonEvent = { event: name, seq: Number(n) };
+    const src = lockSources[Number(p.operationSource)];
+    if (e.name !== "doorLockAlarm" && src !== undefined) out.source = src;
+    return out;
   }
 }
