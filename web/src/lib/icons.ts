@@ -238,6 +238,7 @@ export function iconPath(icon?: string | null, displayType?: string | null): str
 /** App icons used by the shell, independent of data. */
 export const appIcons = {
   settings: mdiCog,
+  chart: mdiChartLine,
   admin: mdiShieldAccount,
   more: mdiDotsHorizontal,
   expandNav: mdiMenu,

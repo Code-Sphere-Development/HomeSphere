@@ -12,6 +12,8 @@
   import { errorMessage } from '$lib/errors';
   import CapabilityCard from '$lib/components/admin/CapabilityCard.svelte';
   import CapabilityDialog from '$lib/components/admin/CapabilityDialog.svelte';
+  import StatisticsDialog from '$lib/components/admin/StatisticsDialog.svelte';
+  import { STAT_TYPES } from '$lib/statistics';
   import { loadDevice, type Device } from '$lib/devices';
   import { createCapabilityWatcher } from '$lib/live';
   import { onAccessChanged, onDeviceChanged, onReconnected } from '$lib/ws';
@@ -39,6 +41,7 @@
   let viewError = $state('');
   // The capability whose „Einstellungen“ dialog is open.
   let settingsId = $state<string | null>(null);
+  let statsId = $state<string | null>(null);
   const act = new Act();
   const confirm = new Confirmer();
 
@@ -65,6 +68,11 @@
   // Disabled capabilities: only here, below the others; everywhere else they are hidden.
   const disabled = $derived((device?.capabilities ?? []).filter((c) => c.disabled));
   const settingsCap = $derived(device?.capabilities.find((c) => c.id === settingsId));
+  const statsCap = $derived(device?.capabilities.find((c) => c.id === statsId));
+  const statsUnit = $derived.by(() => {
+    const u = statsCap ? viewCaps.get(statsCap.id)?.attributes?.unit : undefined;
+    return typeof u === 'string' ? u : '';
+  });
 
   async function load() {
     try {
@@ -198,12 +206,24 @@
       <h2 class="caps-h">{t(`admin.devices.${part.key}`)}</h2>
       <div class="caps">
         {#each part.caps as cap (cap.id)}
-          <CapabilityCard {cap} view={viewCaps.get(cap.id)} isGroup={device.is_group} onsettings={() => (settingsId = cap.id)} />
+          <CapabilityCard
+            {cap}
+            view={viewCaps.get(cap.id)}
+            isGroup={device.is_group}
+            onsettings={() => (settingsId = cap.id)}
+            onstats={!device.is_group && STAT_TYPES.has(cap.type) ? () => (statsId = cap.id) : undefined}
+          />
         {/each}
       </div>
     {/if}
   {/each}
 
+{/if}
+
+{#if statsCap}
+  {#key statsCap.id}
+    <StatisticsDialog cap={statsCap} unit={statsUnit} onclose={() => (statsId = null)} />
+  {/key}
 {/if}
 
 {#if device && settingsCap}

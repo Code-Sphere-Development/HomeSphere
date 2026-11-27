@@ -1,0 +1,35 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { locale } from '$lib/i18n';
+import type { AdminCapability } from '$lib/admin/types';
+import StatisticsDialog from './StatisticsDialog.svelte';
+
+beforeEach(() => locale.set('de'));
+afterEach(() => vi.unstubAllGlobals());
+
+const cap = { id: 'c1', name: 'Temperatur', type: 'sensor' } as AdminCapability;
+
+test('min/mean/max per period, newest first; the range switches the period', async () => {
+  const urls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      urls.push(url);
+      const stats = [
+        { start: '2026-11-27T09:00:00Z', min: 19, max: 21.04, mean: 20, covered_seconds: 3600, on_seconds: null, on_count: null },
+        { start: '2026-11-27T10:00:00Z', min: 21, max: 23, mean: 22.26, covered_seconds: 3600, on_seconds: null, on_count: null }
+      ];
+      return new Response(JSON.stringify({ statistics: stats }), { status: 200 });
+    })
+  );
+  render(StatisticsDialog, { cap, unit: '°C', onclose: () => {} });
+  const dialog = await screen.findByRole('dialog');
+  await waitFor(() => expect(within(dialog).getAllByRole('row')).toHaveLength(3));
+  const cells = within(dialog).getAllByRole('row')[1].querySelectorAll('td');
+  expect([...cells].slice(1).map((c) => c.textContent)).toEqual(['21 °C', '22,3 °C', '23 °C']);
+  expect(within(dialog).queryByText('Eingeschaltet')).toBeNull();
+  expect(urls[0]).toContain('period=hour');
+  await fireEvent.click(within(dialog).getByRole('button', { name: '12 Monate' }));
+  await waitFor(() => expect(urls.at(-1)).toContain('period=month'));
+});

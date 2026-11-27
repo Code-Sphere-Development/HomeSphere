@@ -1744,6 +1744,26 @@
       "none": "Noch keine Empfängergruppen.",
       "gone": "(gelöscht)",
       "confirm_delete": "Empfängergruppe „{name}“ löschen? Automationen, die sie verwenden, schicken dann nur noch an ihre übrigen Empfänger."
+    },
+    "statistics": {
+      "open": "Statistik",
+      "open_for": "Statistik von {name}",
+      "title": "Statistik: {name}",
+      "range": "Zeitraum",
+      "ranges": {
+        "day": "24 Stunden",
+        "week": "7 Tage",
+        "month": "30 Tage",
+        "year": "12 Monate"
+      },
+      "period": "Zeitraum",
+      "min": "Minimum",
+      "mean": "Mittel",
+      "max": "Maximum",
+      "on_time": "Eingeschaltet",
+      "on_count": "Einschaltungen",
+      "none": "Für diesen Zeitraum gibt es noch keine Statistik. Sie wird stündlich aus dem Verlauf berechnet.",
+      "hint": "Stündlich aus dem Verlauf berechnet und 2 Jahre aufbewahrt; Zeiten ohne Verbindung zählen nicht."
     }
   },
   "hardware": {

@@ -1744,6 +1744,26 @@
       "none": "No recipient groups yet.",
       "gone": "(deleted)",
       "confirm_delete": "Delete recipient group \"{name}\"? Automations using it then send to their other recipients only."
+    },
+    "statistics": {
+      "open": "Statistics",
+      "open_for": "Statistics of {name}",
+      "title": "Statistics: {name}",
+      "range": "Range",
+      "ranges": {
+        "day": "24 hours",
+        "week": "7 days",
+        "month": "30 days",
+        "year": "12 months"
+      },
+      "period": "Period",
+      "min": "Minimum",
+      "mean": "Mean",
+      "max": "Maximum",
+      "on_time": "On for",
+      "on_count": "Switch-ons",
+      "none": "No statistics for this range yet. They are computed hourly from the history.",
+      "hint": "Computed hourly from the history and kept for 2 years; times without connection do not count."
     }
   },
   "hardware": {
