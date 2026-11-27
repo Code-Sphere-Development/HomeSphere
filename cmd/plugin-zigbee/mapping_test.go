@@ -12,7 +12,7 @@ import (
 func TestMapH1DoubleRocker(t *testing.T) {
 	d, binds := mapDevice(fixture(t, "aqara_h1_double_rocker"))
 	want := []string{"54ef44100123abcd/action_both", "54ef44100123abcd/action_left", "54ef44100123abcd/action_right",
-		"54ef44100123abcd/linkquality", "54ef44100123abcd/state_left", "54ef44100123abcd/state_right"}
+		"54ef44100123abcd/device_temperature", "54ef44100123abcd/linkquality", "54ef44100123abcd/state_left", "54ef44100123abcd/state_right"}
 	if got := capIDs(d); !slices.Equal(got, want) {
 		t.Fatalf("capabilities = %v, want %v", got, want)
 	}
@@ -36,6 +36,13 @@ func TestMapH1DoubleRocker(t *testing.T) {
 	if b := bindingByID(t, binds, "54ef44100123abcd/state_left"); b.Prop != "state_left" {
 		t.Errorf("binding %+v", b)
 	}
+	// What nothing maps is still reported, as a disabled diagnostic value.
+	if dt := capByID(t, d, "54ef44100123abcd/device_temperature"); !dt.Diagnostic || dt.Type != pluginsdk.TypeSensor || dt.Attributes["unit"] != "°C" {
+		t.Errorf("device_temperature = %+v", dt)
+	}
+	if capByID(t, d, "54ef44100123abcd/linkquality").Diagnostic {
+		t.Error("known sensor marked diagnostic")
+	}
 	if d.Manufacturer != "Aqara" || d.Model != "WS-EUK02" || d.Name != "Flur Schalter" {
 		t.Errorf("device = %+v", d)
 	}
@@ -44,8 +51,8 @@ func TestMapH1DoubleRocker(t *testing.T) {
 func TestMapFP300(t *testing.T) {
 	d, _ := mapDevice(fixture(t, "aqara_fp300"))
 	want := []string{"54ef44100aa11bb2/battery", "54ef44100aa11bb2/humidity", "54ef44100aa11bb2/illuminance",
-		"54ef44100aa11bb2/linkquality", "54ef44100aa11bb2/presence", "54ef44100aa11bb2/temperature",
-		"54ef44100aa11bb2/voltage"}
+		"54ef44100aa11bb2/linkquality", "54ef44100aa11bb2/presence", "54ef44100aa11bb2/target_distance",
+		"54ef44100aa11bb2/temperature", "54ef44100aa11bb2/voltage"}
 	if got := capIDs(d); !slices.Equal(got, want) {
 		t.Fatalf("capabilities = %v, want %v", got, want)
 	}
@@ -274,5 +281,15 @@ func TestLegacyInterviewFlags(t *testing.T) {
 		if got := c.d.interview(); got != c.want {
 			t.Errorf("%+v: %s, want %s", c.d, got, c.want)
 		}
+	}
+}
+
+func TestDiagnosticSensorCarriesTextValues(t *testing.T) {
+	b := binding{Type: pluginsdk.TypeSensor, Prop: "power_on_behavior"}
+	if r, ok := b.state(map[string]any{"power_on_behavior": "previous"}); !ok || r["value"] != "previous" {
+		t.Fatalf("enum value: %v %v", r, ok)
+	}
+	if r, _ := b.state(map[string]any{"power_on_behavior": 12.5}); r["value"] != 12.5 {
+		t.Fatalf("number value: %v", r)
 	}
 }

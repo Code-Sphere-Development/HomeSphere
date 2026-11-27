@@ -54,6 +54,8 @@ func (b binding) state(raw map[string]any) (map[string]any, bool) {
 	case pluginsdk.TypeSensor:
 		if f, ok := toFloat(raw[b.Prop]); ok {
 			r["value"] = f
+		} else if s, ok := raw[b.Prop].(string); ok {
+			r["value"] = s // enum and text values (diagnostic capabilities)
 		}
 	case pluginsdk.TypeLight:
 		b.lightState(raw, r)
