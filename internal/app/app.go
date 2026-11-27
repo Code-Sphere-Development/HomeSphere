@@ -47,6 +47,7 @@ import (
 	"smarthome/internal/stream"
 	"smarthome/internal/supervisor"
 	"smarthome/internal/tasks"
+	"smarthome/internal/widgetgh"
 	"smarthome/internal/widgets"
 )
 
@@ -145,6 +146,8 @@ type App struct {
 	// fetches, media cache) and the installer of its packages.
 	marketSources *market.Sources
 	marketInst    *market.Installer
+	// widgetGH installs and updates widget packages from GitHub releases.
+	widgetGH *widgetgh.Service
 	// appJobsCtx is the lifetime of the supervisor job follow-ups; Run
 	// cancels it (stopAppJobs) at shutdown.
 	appJobsCtx  context.Context
@@ -467,6 +470,7 @@ func New(cfg Config) (*App, error) {
 		MQTT:             a.mqtt,
 		Hardware:         a.hardware,
 		Widgets:          a.widgets,
+		WidgetGitHub:     a.widgetGH,
 		Streams:          a.streams,
 		Backup:           a.backup,
 		Restart:          a.requestRestart,
@@ -526,6 +530,11 @@ func (a *App) newMarket(appSuper *appsup.Client, templates *dashboards.TemplateS
 	})
 	// A widget package from the marketplace is not replaced by an upload.
 	a.widgets.IsMarket = a.marketInst.IsMarketWidget
+	// Widget packages from GitHub releases: downloads through the content
+	// client (no private addresses), like marketplace artifacts.
+	a.widgetGH = widgetgh.New(a.db, a.widgets, func() (*http.Client, error) {
+		return a.marketSources.ContentClient(market.Source{URL: widgetgh.APIBase})
+	}, slog.Default())
 	return nil
 }
 
@@ -931,6 +940,7 @@ func (a *App) Run(ctx context.Context) (err error) {
 	marketCtx, stopMarket := context.WithCancel(context.Background())
 	var marketWG sync.WaitGroup
 	marketWG.Go(func() { a.marketSources.Run(marketCtx) })
+	marketWG.Go(func() { a.widgetGH.Run(marketCtx) })
 	defer func() {
 		stopMarket()
 		marketWG.Wait()

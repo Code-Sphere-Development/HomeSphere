@@ -15,6 +15,7 @@ import (
 	"smarthome/internal/dashboards"
 	"smarthome/internal/market"
 	"smarthome/internal/plugins"
+	"smarthome/internal/widgetgh"
 	"smarthome/internal/widgets"
 )
 
@@ -25,6 +26,16 @@ type WidgetStore interface {
 	List(ctx context.Context) ([]widgets.Package, error)
 	Remove(ctx context.Context, id, actor string) (widgets.Package, error)
 	Asset(id, name string) (io.ReadSeeker, string, error)
+}
+
+// WidgetGitHub is what the API uses of the GitHub widget source
+// (*widgetgh.Service).
+type WidgetGitHub interface {
+	Install(ctx context.Context, repo, actor string) (widgets.Package, widgetgh.Record, error)
+	Check(ctx context.Context, id string) (widgetgh.Record, error)
+	Update(ctx context.Context, id, actor string) (widgets.Package, widgetgh.Record, error)
+	List(ctx context.Context) ([]widgetgh.Record, error)
+	Forget(ctx context.Context, id string) error
 }
 
 // widgetAssetPrefix is where the files of widget packages are served.
@@ -115,10 +126,22 @@ func (s *server) serveWidgetAsset(w http.ResponseWriter, r *http.Request, id, na
 // adminWidgetView is an installed widget package with where it came from.
 type adminWidgetView struct {
 	widgets.Package
-	// Origin is "market" (installed from a source, MarketSource) or
-	// "upload" (uploaded by hand).
+	// Origin is "market" (installed from a source, MarketSource),
+	// "github" (from the releases of GitHub, GitHub) or "upload" (by hand).
 	Origin       string `json:"origin"`
 	MarketSource string `json:"market_source"`
+	// GitHub is the repository record of a package from GitHub, with
+	// UpdateVersion set when a newer release was found.
+	GitHub *githubView `json:"github,omitempty"`
+}
+
+type githubView struct {
+	widgetgh.Record
+	UpdateAvailable bool `json:"update_available"`
+}
+
+func newGithubView(r widgetgh.Record) *githubView {
+	return &githubView{Record: r, UpdateAvailable: r.UpdateAvailable()}
 }
 
 // adminListWidgets lists the installed widget packages (sorted by title).
@@ -133,11 +156,24 @@ func (s *server) adminListWidgets(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	gh := map[string]widgetgh.Record{}
+	if s.deps.WidgetGitHub != nil {
+		list, err := s.deps.WidgetGitHub.List(r.Context())
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		for _, rec := range list {
+			gh[rec.PackageID] = rec
+		}
+	}
 	out := make([]adminWidgetView, 0, len(pkgs))
 	for _, p := range pkgs {
 		v := adminWidgetView{Package: p, Origin: "upload"}
 		if src, ok := origins[p.ID]; ok {
 			v.Origin, v.MarketSource = "market", src
+		} else if rec, ok := gh[p.ID]; ok {
+			v.Origin, v.GitHub = "github", newGithubView(rec)
 		}
 		out = append(out, v)
 	}
@@ -199,12 +235,88 @@ func (s *server) adminInstallWidget(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	// An uploaded package is no longer the one from GitHub.
+	if s.deps.WidgetGitHub != nil {
+		if err := s.deps.WidgetGitHub.Forget(ctx, p.ID); err != nil {
+			internalError(w, r, err)
+			return
+		}
+	}
+	s.recordWidgetInstall(r, p, nil)
+	writeJSON(w, http.StatusOK, p)
+}
+
+// recordWidgetInstall audits an install or update (widget.install /
+// widget.update), with the GitHub repository and tag if given.
+func (s *server) recordWidgetInstall(r *http.Request, p widgets.Package, gh *widgetgh.Record) {
 	action, details := "widget.install", map[string]any{"version": p.Version}
 	if p.Previous != "" {
 		action, details["previous"] = "widget.update", p.Previous
 	}
+	if gh != nil {
+		details["repo"], details["tag"], details["sha256"] = gh.Repo, gh.Tag, gh.SHA256
+	}
 	s.recordAdmin(r, action, "widget", p.ID, p.Title["en"], details)
-	writeJSON(w, http.StatusOK, p)
+}
+
+// widgetInstallError answers the errors of installing a package.
+func (s *server) widgetInstallError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, widgets.ErrTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, CodeTooLarge, "the package is larger than 2 MB")
+	case errors.Is(err, widgets.ErrInvalidPackage):
+		invalidInput(w, strings.TrimPrefix(err.Error(), widgets.ErrInvalidPackage.Error()+": "))
+	case errors.Is(err, widgetgh.ErrInvalidRepo), errors.Is(err, widgetgh.ErrNoRelease):
+		invalidInput(w, err.Error())
+	case errors.Is(err, widgetgh.ErrNotFound):
+		notFound(w, r)
+	case errors.Is(err, widgetgh.ErrUpToDate):
+		writeError(w, http.StatusConflict, CodeUpToDate, "the latest release is installed")
+	default:
+		// GitHub unreachable or answering errors: a gateway problem, not ours.
+		writeError(w, http.StatusBadGateway, CodeSourceUnreachable, err.Error())
+	}
+}
+
+// adminInstallWidgetGitHub installs the latest release of {"repo": …}.
+func (s *server) adminInstallWidgetGitHub(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Repo string `json:"repo"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	a := authFrom(r.Context())
+	p, rec, err := s.deps.WidgetGitHub.Install(r.Context(), in.Repo, a.user.Username)
+	if err != nil {
+		s.widgetInstallError(w, r, err)
+		return
+	}
+	s.recordWidgetInstall(r, p, &rec)
+	writeJSON(w, http.StatusOK, adminWidgetView{Package: p, Origin: "github", GitHub: newGithubView(rec)})
+}
+
+// adminCheckWidgetGitHub looks for a newer release now.
+func (s *server) adminCheckWidgetGitHub(w http.ResponseWriter, r *http.Request) {
+	rec, err := s.deps.WidgetGitHub.Check(r.Context(), chi.URLParam(r, "id"))
+	if errors.Is(err, widgetgh.ErrNotFound) {
+		notFound(w, r)
+		return
+	}
+	// A failed check is part of the record (last_error), not an error here.
+	writeJSON(w, http.StatusOK, newGithubView(rec))
+}
+
+// adminUpdateWidgetGitHub installs the newer release (409 up_to_date if none).
+func (s *server) adminUpdateWidgetGitHub(w http.ResponseWriter, r *http.Request) {
+	a := authFrom(r.Context())
+	p, rec, err := s.deps.WidgetGitHub.Update(r.Context(), chi.URLParam(r, "id"), a.user.Username)
+	if err != nil {
+		s.widgetInstallError(w, r, err)
+		return
+	}
+	s.recordWidgetInstall(r, p, &rec)
+	writeJSON(w, http.StatusOK, adminWidgetView{Package: p, Origin: "github", GitHub: newGithubView(rec)})
 }
 
 func (s *server) uploadError(w http.ResponseWriter, err error) {
@@ -245,6 +357,12 @@ func (s *server) adminRemoveWidget(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	if s.deps.WidgetGitHub != nil {
+		if err := s.deps.WidgetGitHub.Forget(r.Context(), p.ID); err != nil {
+			internalError(w, r, err)
+			return
+		}
+	}
 	s.recordAdmin(r, "widget.remove", "widget", p.ID, p.Title["en"], map[string]any{"version": p.Version})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -254,4 +372,9 @@ func (s *server) widgetRoutes(r chi.Router) {
 	r.Get("/widgets", s.adminListWidgets)
 	r.Post("/widgets", s.adminInstallWidget)
 	r.Delete("/widgets/{id}", s.adminRemoveWidget)
+	if s.deps.WidgetGitHub != nil {
+		r.Post("/widgets/github", s.adminInstallWidgetGitHub)
+		r.Post("/widgets/{id}/github/check", s.adminCheckWidgetGitHub)
+		r.Post("/widgets/{id}/github/update", s.adminUpdateWidgetGitHub)
+	}
 }

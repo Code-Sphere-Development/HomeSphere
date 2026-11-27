@@ -942,6 +942,20 @@
         "group": "Group",
         "area": "Area",
         "none": "none"
+      },
+      "github": {
+        "title": "Install from GitHub",
+        "hint": "Repository address or \"owner/repo\". The .zip of the latest release is installed; new releases are looked for every 6 hours and installed only after your click. Releases are not signed – install only repositories you trust.",
+        "repo": "GitHub repository",
+        "open": "Repository",
+        "check": "Check for updates",
+        "update": "Update to {version}",
+        "update_found": "{name}: version {version} is available.",
+        "up_to_date": "{name} is up to date.",
+        "check_failed": "{name}: checking for updates failed ({reason}).",
+        "rejected": "Not installed: {reason}",
+        "unreachable": "GitHub unreachable or failing: {reason}",
+        "install": "Install"
       }
     },
     "tokens": {

@@ -942,6 +942,20 @@
         "group": "Gruppe",
         "area": "Raum",
         "none": "keine"
+      },
+      "github": {
+        "title": "Von GitHub installieren",
+        "hint": "Repository-Adresse oder „owner/repo“. Installiert wird das .zip aus dem neuesten Release; neue Releases werden alle 6 Stunden gesucht und erst nach deinem Klick installiert. Releases sind nicht signiert – nur Repositories installieren, denen du vertraust.",
+        "repo": "GitHub-Repository",
+        "open": "Repository",
+        "check": "Nach Updates suchen",
+        "update": "Aktualisieren auf {version}",
+        "update_found": "{name}: Version {version} ist verfügbar.",
+        "up_to_date": "{name} ist aktuell.",
+        "check_failed": "{name}: Suche nach Updates fehlgeschlagen ({reason}).",
+        "rejected": "Nicht installiert: {reason}",
+        "unreachable": "GitHub nicht erreichbar oder Fehler: {reason}",
+        "install": "Installieren"
       }
     },
     "tokens": {

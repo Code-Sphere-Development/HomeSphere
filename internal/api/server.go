@@ -182,6 +182,9 @@ type Deps struct {
 	// Widgets serves the widget package endpoints (404 without it; GET
 	// /widgets then lists plugin widgets only).
 	Widgets WidgetStore
+	// WidgetGitHub installs widget packages from GitHub releases (nil: the
+	// GitHub endpoints answer 404).
+	WidgetGitHub WidgetGitHub
 	// Apps routes app hostnames and adds the app origins to frame-src
 	// (nil: no apps).
 	Apps AppsRouter
