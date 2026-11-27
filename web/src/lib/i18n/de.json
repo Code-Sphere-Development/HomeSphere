@@ -622,7 +622,25 @@
     "telegram_token_remove": "Token entfernen",
     "telegram_token_invalid": "Telegram hat das Token abgelehnt. Die Abfrage ist gestoppt, hinterlege ein gültiges Token.",
     "telegram_expired": "Der Code ist abgelaufen. Fordere einen neuen an.",
-    "quiet_title": "Ruhezeiten"
+    "quiet_title": "Ruhezeiten",
+    "signal": {
+      "intro": "Mitteilungen an deine Signal-Nummer. Zum Verknüpfen schickt HomeSphere einen Code per Signal an die Nummer.",
+      "not_configured": "Signal ist noch nicht eingerichtet; ein Administrator muss den Signal-Dienst eintragen.",
+      "not_configured_admin": "Signal ist noch nicht eingerichtet: trage den Signal-Dienst ein (signal-cli-rest-api).",
+      "linked": "Verknüpft mit {number}",
+      "unlink": "Verknüpfung lösen",
+      "number": "Deine Signal-Nummer",
+      "send_code": "Code senden",
+      "code": "Bestätigungscode",
+      "code_hint": "Der Code wurde per Signal an {number} geschickt und ist 10 Minuten gültig.",
+      "confirm": "Bestätigen",
+      "admin_setup": "Signal-Dienst einrichten",
+      "admin_edit": "Signal-Dienst bearbeiten",
+      "admin_title": "Signal-Dienst",
+      "admin_hint": "HomeSphere schickt über einen selbst betriebenen signal-cli-rest-api-Dienst (z. B. als Docker-Container). Die Absendernummer muss dort registriert sein.",
+      "api_url": "Adresse des Dienstes",
+      "sender": "Absendernummer"
+    }
   },
   "admin": {
     "table": {
@@ -1473,7 +1491,10 @@
       "telegram_manage": "Telegram in den Einstellungen verwalten",
       "defaults": "Standard-Regeln",
       "defaults_hint": "Mitgelieferte Regeln für Wasserleck, verstummte Geräte, schwache Batterien, Massenausfälle und offene Türen bei Abwesenheit. Sie starten ausgeschaltet; ein Klick schaltet sie ein.",
-      "defaults_none": "Noch keine Standard-Regeln angelegt."
+      "defaults_none": "Noch keine Standard-Regeln angelegt.",
+      "signal_on": "eingerichtet ({sender})",
+      "signal_off": "nicht eingerichtet",
+      "signal_hint": "Über einen selbst betriebenen signal-cli-rest-api-Dienst; jede Person bestätigt ihre Nummer mit einem Code."
     },
     "haimport": {
       "title": "HA-Import"
@@ -2657,7 +2678,8 @@
     "channels_hint": "Ohne Auswahl über alle Kanäle; die Mitteilungszentrale bekommt sie immer.",
     "channel_names": {
       "webpush": "Web-Push",
-      "telegram": "Telegram"
+      "telegram": "Telegram",
+      "signal": "Signal"
     }
   },
   "haimport": {

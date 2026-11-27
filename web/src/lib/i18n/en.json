@@ -622,7 +622,25 @@
     "telegram_token_remove": "Remove token",
     "telegram_token_invalid": "Telegram rejected the token. Polling stopped; set a valid token.",
     "telegram_expired": "The code has expired. Request a new one.",
-    "quiet_title": "Quiet hours"
+    "quiet_title": "Quiet hours",
+    "signal": {
+      "intro": "Notifications to your Signal number. To link it, HomeSphere sends a code to the number through Signal.",
+      "not_configured": "Signal is not set up yet; an administrator has to enter the Signal service.",
+      "not_configured_admin": "Signal is not set up yet: enter the Signal service (signal-cli-rest-api).",
+      "linked": "Linked to {number}",
+      "unlink": "Unlink",
+      "number": "Your Signal number",
+      "send_code": "Send code",
+      "code": "Confirmation code",
+      "code_hint": "The code was sent to {number} through Signal and is valid for 10 minutes.",
+      "confirm": "Confirm",
+      "admin_setup": "Set up Signal service",
+      "admin_edit": "Edit Signal service",
+      "admin_title": "Signal service",
+      "admin_hint": "HomeSphere sends through a self-hosted signal-cli-rest-api service (e.g. a Docker container). The sending number must be registered there.",
+      "api_url": "Service address",
+      "sender": "Sending number"
+    }
   },
   "admin": {
     "table": {
@@ -1473,7 +1491,10 @@
       "telegram_manage": "Manage Telegram in the settings",
       "defaults": "Default rules",
       "defaults_hint": "Built-in rules for water leaks, devices gone quiet, low batteries, mass outages and open doors while away. They start switched off; one click turns them on.",
-      "defaults_none": "No default rules created yet."
+      "defaults_none": "No default rules created yet.",
+      "signal_on": "set up ({sender})",
+      "signal_off": "not set up",
+      "signal_hint": "Through a self-hosted signal-cli-rest-api service; everyone confirms their number with a code."
     },
     "haimport": {
       "title": "HA import"
@@ -2657,7 +2678,8 @@
     "channels_hint": "Without a choice through all channels; the notification center always gets it.",
     "channel_names": {
       "webpush": "Web Push",
-      "telegram": "Telegram"
+      "telegram": "Telegram",
+      "signal": "Signal"
     }
   },
   "haimport": {

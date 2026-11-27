@@ -9,10 +9,12 @@
   import { errorMessage } from '$lib/errors';
   import { locale, t } from '$lib/i18n';
   import { getTelegramAdmin, type TelegramAdminState } from '$lib/telegram';
+  import { getSignalAdmin, type SignalConfig } from '$lib/signal';
 
   const CONTACT = 'notify.push_contact';
 
   let telegram = $state<TelegramAdminState | null>(null);
+  let signal = $state<SignalConfig | null | undefined>(undefined);
   let telegramError = $state('');
   let contact = $state('');
   let contactSaved = $state('');
@@ -34,6 +36,10 @@
   onMount(async () => {
     await Promise.all([
       loadDefaults(),
+      getSignalAdmin().then(
+        (c) => (signal = c),
+        () => (signal = undefined)
+      ),
       getTelegramAdmin().then(
         (s) => (telegram = s),
         (e) => (telegramError = errorMessage(e))
@@ -111,6 +117,15 @@
       {#if telegramError}<p class="error" role="alert">{telegramError}</p>{/if}
       {#if telegram?.token_invalid}<p class="error" role="alert">{t('settings.telegram_token_invalid')}</p>{/if}
       <p><a href="/settings">{t('admin.notifications.telegram_manage')}</a></p>
+    </div>
+
+    <div class="channel">
+      <h3>
+        Signal
+        {#if signal !== undefined}<span class="ae-badge" class:ae-ok={!!signal}>{signal ? t('admin.notifications.signal_on', { sender: signal.sender }) : t('admin.notifications.signal_off')}</span>{/if}
+      </h3>
+      <p class="meta">{t('admin.notifications.signal_hint')}</p>
+      <p><a href="/settings/mitteilungen">{t('admin.notifications.telegram_manage')}</a></p>
     </div>
   </div>
 </section>

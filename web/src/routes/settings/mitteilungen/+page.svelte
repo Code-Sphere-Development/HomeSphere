@@ -3,6 +3,7 @@
   import NotifySettings from '$lib/components/settings/NotifySettings.svelte';
   import PushSettings from '$lib/components/settings/PushSettings.svelte';
   import TelegramSettings from '$lib/components/settings/TelegramSettings.svelte';
+  import SignalSettings from '$lib/components/settings/SignalSettings.svelte';
 </script>
 
 <svelte:head><title>{t('hub.items.notify')}</title></svelte:head>
@@ -15,4 +16,5 @@
   </section>
   <PushSettings />
   <TelegramSettings />
+  <SignalSettings />
 </div>
