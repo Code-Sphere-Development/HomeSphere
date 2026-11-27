@@ -15,7 +15,8 @@ import (
 
 func TestCapabilityStatistics(t *testing.T) {
 	stats := &statsHolder{}
-	e := newEnv(t, func(d *Deps) { d.Statistics = stats; d.CalendarLocation = func() *time.Location { return time.UTC } })
+	// No platform time zone set (nil) must work as well.
+	e := newEnv(t, func(d *Deps) { d.Statistics = stats; d.CalendarLocation = func() *time.Location { return nil } })
 	stats.Service = statistics.New(e.db, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	b, uid := e.signedIn("anna", false)
 	dev, caps := e.simDevice("th", capOf("th.temp", "temperature", devices.CapSensor), capOf("th.secret", "secret", devices.CapSensor))
@@ -38,7 +39,8 @@ func TestCapabilityStatistics(t *testing.T) {
 	}
 	q.Set("period", "day")
 	r = b.do("GET", "/api/v1/capabilities/"+temp+"/statistics?"+q.Encode(), nil)
-	if list := listOf(r, "statistics"); r.status != 200 || len(list) != 1 || list[0]["min"] != 20.0 || list[0]["max"] != 24.0 {
+	// A UTC day spans one or two local days, depending on the machine's zone.
+	if list := listOf(r, "statistics"); r.status != 200 || len(list) < 1 || len(list) > 2 || list[0]["min"] != 20.0 || list[0]["max"] != 24.0 {
 		t.Fatalf("day: %d %s", r.status, r.raw)
 	}
 	for _, id := range []string{secret, "nonexistent"} {

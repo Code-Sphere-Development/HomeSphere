@@ -2,6 +2,7 @@
   import type { AdminCapability } from '$lib/admin/types';
   import { formatDuration } from '$lib/automations';
   import Dialog from '$lib/components/Dialog.svelte';
+  import StatChart from './StatChart.svelte';
   import { errorMessage } from '$lib/errors';
   import { formatDate, formatNumber, t } from '$lib/i18n';
   import { loadStatistics, STAT_RANGES, type StatPeriod, type StatRange } from '$lib/statistics';
@@ -18,17 +19,26 @@
   let loading = $state(true);
   let error = $state('');
 
+  // Only the answer for the range chosen last counts (a slower earlier one
+  // must not overwrite it).
+  let seq = 0;
   $effect(() => {
     const r = range;
+    const mine = ++seq;
     loading = true;
     loadStatistics(cap.id, r).then(
-      (list) => ((rows = [...list].reverse()), (error = ''), (loading = false)),
-      (e) => ((error = errorMessage(e)), (loading = false))
+      (list) => {
+        if (mine === seq) (rows = [...list].reverse()), (error = ''), (loading = false);
+      },
+      (e) => {
+        if (mine === seq) (error = errorMessage(e)), (loading = false);
+      }
     );
   });
 
   const numeric = $derived(rows.some((r) => r.min !== null));
   const onOff = $derived(rows.some((r) => r.on_seconds !== null));
+  // Values on the axis and in hover texts keep their unit.
   const num = (v: number | null) => (v === null ? '–' : `${formatNumber(v, { maximumFractionDigits: 1 })}${unit ? ` ${unit}` : ''}`);
   const when = (s: string) => {
     const d = new Date(s);
@@ -55,6 +65,9 @@
   {:else if rows.length === 0}
     <p class="meta">{t('admin.statistics.none')}</p>
   {:else}
+    {@const chrono = [...rows].reverse()}
+    {#if numeric}<StatChart rows={chrono} kind="numeric" label={(r) => when(r.start)} value={num} />{/if}
+    {#if onOff}<StatChart rows={chrono} kind="onoff" label={(r) => when(r.start)} value={(v) => formatDuration(v)} />{/if}
     <div class="table-wrap">
       <table>
         <caption class="sr-only">{t('admin.statistics.title', { name: cap.name })}</caption>

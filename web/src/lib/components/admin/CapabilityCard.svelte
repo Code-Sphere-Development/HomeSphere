@@ -66,6 +66,7 @@
   }
   .head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
   }
@@ -74,7 +75,8 @@
     color: var(--color-text-muted);
   }
   h3 {
-    flex: 1;
+    /* Wraps the buttons below rather than squeezing the name into a column. */
+    flex: 1 1 8rem;
     min-width: 0;
     margin: 0;
     font-size: 0.95rem;

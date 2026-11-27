@@ -132,6 +132,10 @@ func TestAggregateDaysAndMonths(t *testing.T) {
 	if got := Aggregate(hours, PeriodHour, time.UTC); len(got) != 3 {
 		t.Fatal("hours changed")
 	}
+	// Without a platform time zone (nil) the local one is used, no panic.
+	if got := Aggregate(hours, PeriodDay, nil); len(got) == 0 {
+		t.Fatal("nil location")
+	}
 }
 
 func TestPrune(t *testing.T) {

@@ -71,7 +71,9 @@ func (s *server) capabilityStatistics(w http.ResponseWriter, r *http.Request) {
 	}
 	loc := time.Local
 	if s.deps.CalendarLocation != nil {
-		loc = s.deps.CalendarLocation()
+		if l := s.deps.CalendarLocation(); l != nil { // nil: no time zone set
+			loc = l
+		}
 	}
 	out := []statisticsView{}
 	for _, h := range statistics.Aggregate(hours, period, loc) {

@@ -353,6 +353,9 @@ func Aggregate(hours []Hour, period string, loc *time.Location) []Hour {
 	if period == PeriodHour {
 		return hours
 	}
+	if loc == nil { // no platform time zone set
+		loc = time.Local
+	}
 	var out []Hour
 	key := func(t time.Time) time.Time {
 		l := t.In(loc)
