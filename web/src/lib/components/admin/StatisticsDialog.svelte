@@ -2,7 +2,7 @@
   import type { AdminCapability } from '$lib/admin/types';
   import { formatDuration } from '$lib/automations';
   import Dialog from '$lib/components/Dialog.svelte';
-  import StatChart from './StatChart.svelte';
+  import StatChart from '$lib/components/StatChart.svelte';
   import { errorMessage } from '$lib/errors';
   import { formatDate, formatNumber, t } from '$lib/i18n';
   import { loadStatistics, STAT_RANGES, type StatPeriod, type StatRange } from '$lib/statistics';

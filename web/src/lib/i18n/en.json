@@ -1865,6 +1865,18 @@
       "health": {
         "problems": "Problems"
       }
+    },
+    "statistics": {
+      "ranges": {
+        "day": "24 hours",
+        "week": "7 days",
+        "month": "30 days",
+        "year": "12 months"
+      },
+      "summary_numeric": "{name}: between {min} and {max}",
+      "summary_onoff": "{name}: on for {on}",
+      "failed": "Statistics unavailable.",
+      "empty": "No statistics yet."
     }
   },
   "editor": {
@@ -1996,7 +2008,8 @@
       "display_type": "Display type",
       "calendar_ids": "Calendars (none: all visible)",
       "days": "Days",
-      "max_items": "At most this many events"
+      "max_items": "At most this many events",
+      "range": "Range"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",
