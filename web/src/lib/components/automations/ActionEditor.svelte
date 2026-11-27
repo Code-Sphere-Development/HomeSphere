@@ -57,7 +57,13 @@
   const recipients = $derived((node.recipients ?? {}) as Record<string, unknown>);
   const noRecipients = $derived(
     node.type === 'notify' &&
-      !(recipients.admins === true || recipients.all_users === true || strings(recipients, 'user_ids').length || strings(recipients, 'role_ids').length)
+      !(
+        recipients.admins === true ||
+        recipients.all_users === true ||
+        strings(recipients, 'user_ids').length ||
+        strings(recipients, 'role_ids').length ||
+        strings(recipients, 'group_ids').length
+      )
   );
 
   const setType = (e: Event) => {
@@ -240,7 +246,37 @@
         </select>
       </Field>
     </div>
+    <Field label={t('automations.recipients_groups')} hint={t('automations.recipients_groups_hint')}>
+      <select multiple size="3" onchange={(e) => setRecipients('group_ids', selected(e))}>
+        {#each env.notifyGroups as g (g.id)}
+          <option value={g.id} selected={strings(recipients, 'group_ids').includes(g.id)}>{g.name}</option>
+        {/each}
+        {#each missingIds(strings(recipients, 'group_ids'), env.notifyGroups) as id (id)}
+          <option value={id} selected>{t('automations.unknown_option', { id })}</option>
+        {/each}
+      </select>
+    </Field>
     {#if noRecipients}<p class="meta warn" role="note">{t('automations.no_recipients')}</p>{/if}
+    {#if env.notifyChannels.length > 0}
+      <fieldset class="choices">
+        <legend>{t('automations.fields.channels')}</legend>
+        <p class="meta">{t('automations.channels_hint')}</p>
+        {#each env.notifyChannels as c (c)}
+          <label
+            ><input
+              type="checkbox"
+              checked={strings(node, 'channels').includes(c)}
+              onchange={(e) => {
+                const next = e.currentTarget.checked ? [...strings(node, 'channels'), c].sort() : strings(node, 'channels').filter((x) => x !== c);
+                if (next.length) node.channels = next;
+                else delete node.channels;
+              }}
+            />
+            {t(`automations.channel_names.${c}`) === `automations.channel_names.${c}` ? c : t(`automations.channel_names.${c}`)}</label
+          >
+        {/each}
+      </fieldset>
+    {/if}
     <details class="ae-adv" open={node.trigger_capability === true || list(node, 'capability_ids').length > 0 || !!node.key}>
       <summary>{t('automations.advanced')}</summary>
       <label class="field inline"><input type="checkbox" checked={node.trigger_capability === true} onchange={(e) => flag('trigger_capability', e.currentTarget.checked)} /> {t('automations.trigger_capability')}</label>

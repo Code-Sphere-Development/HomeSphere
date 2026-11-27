@@ -1728,6 +1728,22 @@
       "not_found": "Source or calendar not found.",
       "back": "Back to the overview",
       "password_required": "When the address or username changes, the password must be entered again."
+    },
+    "notify_groups": {
+      "title": "Recipient groups",
+      "add": "Add group",
+      "edit": "Edit group",
+      "hint": "Groups of people and devices that automations send notifications to. People get them through their channels, devices through a matching device channel (e.g. speakers, once an integration offers one).",
+      "name": "Name",
+      "members": "Members",
+      "people": "People",
+      "devices": "Devices",
+      "devices_hint": "Devices only get notifications once an integration offers a channel for them; until then they are skipped.",
+      "no_people": "No people.",
+      "no_devices": "No devices found.",
+      "none": "No recipient groups yet.",
+      "gone": "(deleted)",
+      "confirm_delete": "Delete recipient group \"{name}\"? Automations using it then send to their other recipients only."
     }
   },
   "hardware": {
@@ -2070,7 +2086,8 @@
       "edge": "Moment",
       "offset_min": "Offset (minutes)",
       "match": "Title contains (optional)",
-      "calendar_ids": "Calendars (none: all visible)"
+      "calendar_ids": "Calendars (none: all visible)",
+      "channels": "Channels"
     },
     "errors": {
       "unknown_type": "Unknown type.",
@@ -2283,7 +2300,9 @@
       "offset_hours_before": "{n} hours before",
       "offset_hours_one_before": "1 hour before",
       "offset_hours_after": "{n} hours after",
-      "offset_hours_one_after": "1 hour after"
+      "offset_hours_one_after": "1 hour after",
+      "group_one": "one recipient group",
+      "groups": "{n} recipient groups"
     },
     "trace": {
       "title": "Run log",
@@ -2565,7 +2584,14 @@
     "calendar_none": "There are no calendars yet (no selection = all visible ones).",
     "match_hint": "A part of the title, case-insensitive. Empty: all events.",
     "calendar_event_hint": "Fires at the start or end of every matching event. After a restart only moments at most 5 minutes in the past are made up. The rule owner needs at least view access to the calendars; private events trigger but only give their title with edit access.",
-    "calendar_active_hint": "True while a matching event is in progress. The rule owner needs at least view access to the calendars."
+    "calendar_active_hint": "True while a matching event is in progress. The rule owner needs at least view access to the calendars.",
+    "recipients_groups": "Recipient groups",
+    "recipients_groups_hint": "Create groups under Administration › Notifications.",
+    "channels_hint": "Without a choice through all channels; the notification center always gets it.",
+    "channel_names": {
+      "webpush": "Web Push",
+      "telegram": "Telegram"
+    }
   },
   "haimport": {
     "title": "HA import",

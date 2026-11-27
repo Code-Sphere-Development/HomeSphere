@@ -4,6 +4,7 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
+  import NotifyGroups from '$lib/components/admin/NotifyGroups.svelte';
   import { listAutomations, setAutomationEnabled, type Automation } from '$lib/automations';
   import { errorMessage } from '$lib/errors';
   import { locale, t } from '$lib/i18n';
@@ -113,6 +114,8 @@
     </div>
   </div>
 </section>
+
+<NotifyGroups />
 
 <section class="card ae-section" aria-labelledby="h-def">
   <h2 id="h-def">{t('admin.notifications.defaults')}</h2>

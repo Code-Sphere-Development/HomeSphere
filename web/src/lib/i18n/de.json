@@ -1728,6 +1728,22 @@
       "not_found": "Quelle oder Kalender nicht gefunden.",
       "back": "Zur Übersicht",
       "password_required": "Bei geänderter Adresse oder geändertem Benutzernamen muss das Passwort neu eingegeben werden."
+    },
+    "notify_groups": {
+      "title": "Empfängergruppen",
+      "add": "Gruppe anlegen",
+      "edit": "Gruppe bearbeiten",
+      "hint": "Gruppen aus Personen und Geräten, an die Automationen Mitteilungen schicken. Personen bekommen sie über ihre Kanäle, Geräte über einen passenden Geräte-Kanal (z. B. Lautsprecher, sobald eine Integration ihn anbietet).",
+      "name": "Name",
+      "members": "Mitglieder",
+      "people": "Personen",
+      "devices": "Geräte",
+      "devices_hint": "Geräte bekommen Mitteilungen erst, wenn eine Integration einen Kanal für sie anbietet; bis dahin werden sie übersprungen.",
+      "no_people": "Keine Personen.",
+      "no_devices": "Keine Geräte gefunden.",
+      "none": "Noch keine Empfängergruppen.",
+      "gone": "(gelöscht)",
+      "confirm_delete": "Empfängergruppe „{name}“ löschen? Automationen, die sie verwenden, schicken dann nur noch an ihre übrigen Empfänger."
     }
   },
   "hardware": {
@@ -2070,7 +2086,8 @@
       "edge": "Zeitpunkt",
       "offset_min": "Versatz (Minuten)",
       "match": "Titel enthält (optional)",
-      "calendar_ids": "Kalender (keine: alle sichtbaren)"
+      "calendar_ids": "Kalender (keine: alle sichtbaren)",
+      "channels": "Kanäle"
     },
     "errors": {
       "unknown_type": "Unbekannte Art.",
@@ -2283,7 +2300,9 @@
       "offset_hours_before": "{n} Stunden vorher",
       "offset_hours_one_before": "1 Stunde vorher",
       "offset_hours_after": "{n} Stunden nachher",
-      "offset_hours_one_after": "1 Stunde nachher"
+      "offset_hours_one_after": "1 Stunde nachher",
+      "group_one": "eine Empfängergruppe",
+      "groups": "{n} Empfängergruppen"
     },
     "trace": {
       "title": "Ablaufprotokoll",
@@ -2565,7 +2584,14 @@
     "calendar_none": "Es gibt noch keine Kalender (keine Auswahl = alle sichtbaren).",
     "match_hint": "Ein Teil des Titels, ohne Groß-/Kleinschreibung. Leer: alle Termine.",
     "calendar_event_hint": "Feuert zum Beginn oder Ende jedes passenden Termins. Nach einem Neustart werden nur Zeitpunkte nachgeholt, die höchstens 5 Minuten zurückliegen. Der Besitzer der Regel braucht auf den Kalendern mindestens das Recht Ansehen; private Termine lösen aus, nennen den Titel aber nur mit Bearbeiten-Recht.",
-    "calendar_active_hint": "Wahr, solange jetzt ein passender Termin läuft. Der Besitzer der Regel braucht auf den Kalendern mindestens das Recht Ansehen."
+    "calendar_active_hint": "Wahr, solange jetzt ein passender Termin läuft. Der Besitzer der Regel braucht auf den Kalendern mindestens das Recht Ansehen.",
+    "recipients_groups": "Empfängergruppen",
+    "recipients_groups_hint": "Gruppen legst du unter Verwaltung › Benachrichtigungen an.",
+    "channels_hint": "Ohne Auswahl über alle Kanäle; die Mitteilungszentrale bekommt sie immer.",
+    "channel_names": {
+      "webpush": "Web-Push",
+      "telegram": "Telegram"
+    }
   },
   "haimport": {
     "title": "HA-Import",

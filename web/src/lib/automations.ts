@@ -1067,6 +1067,8 @@ export function describeRecipients(r: SummaryRefs, rec: Record<string, unknown> 
   if (rec.admins === true) parts.push(t('automations.sum.admins'));
   for (const u of strings(rec, 'user_ids')) parts.push(r.user(u) ?? t('automations.sum.unknown_user'));
   for (const ro of strings(rec, 'role_ids')) parts.push(t('automations.sum.role', { name: r.role(ro) ?? '?' }));
+  const groups = strings(rec, 'group_ids').length;
+  if (groups) parts.push(t(groups === 1 ? 'automations.sum.group_one' : 'automations.sum.groups', { n: groups }));
   return parts.join(', ') || t('automations.sum.nobody');
 }
 

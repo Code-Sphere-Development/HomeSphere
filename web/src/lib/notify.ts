@@ -113,3 +113,24 @@ export async function markAllRead(): Promise<void> {
   await request('POST', '/me/notifications/read-all');
   await loadNotifications();
 }
+
+/** A member of a recipient group (notify.Member). */
+export interface GroupMember {
+  kind: 'user' | 'device';
+  id: string;
+}
+
+/** A recipient group of notifications (not a device group). */
+export interface NotifyGroup {
+  id: string;
+  name: string;
+  members: GroupMember[];
+}
+
+export const listNotifyGroups = async () => (await request<{ groups: NotifyGroup[] }>('GET', '/admin/notify/groups')).groups;
+export const listNotifyChannels = async () => (await request<{ channels: string[] }>('GET', '/admin/notify/channels')).channels;
+export const saveNotifyGroup = (g: { id?: string; name: string; members: GroupMember[] }) =>
+  g.id
+    ? request<NotifyGroup>('PUT', `/admin/notify/groups/${encodeURIComponent(g.id)}`, { name: g.name, members: g.members })
+    : request<NotifyGroup>('POST', '/admin/notify/groups', { name: g.name, members: g.members });
+export const deleteNotifyGroup = (id: string) => request('DELETE', `/admin/notify/groups/${encodeURIComponent(id)}`);
