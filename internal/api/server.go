@@ -27,6 +27,7 @@ import (
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/notify"
+	"smarthome/internal/notify/alexa"
 	"smarthome/internal/notify/signal"
 	"smarthome/internal/notify/telegram"
 	"smarthome/internal/notify/webpush"
@@ -178,6 +179,8 @@ type Deps struct {
 	// Signal serves the Signal link endpoints below /me and the service
 	// endpoints below /admin (404 without it).
 	Signal *signal.Service
+	// Alexa serves the Alexa ("Notify Me") link endpoints below /me.
+	Alexa *alexa.Service
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
 	// Streams serves camera live video (GET /capabilities/{id}/stream;
@@ -364,6 +367,11 @@ func (s *server) apiRouter() http.Handler {
 			}
 			if s.deps.Signal != nil {
 				s.signalRoutes(r)
+			}
+			if s.deps.Alexa != nil {
+				r.Get("/me/alexa", s.getMyAlexa)
+				r.With(s.rateLimitUser("alexa")).Put("/me/alexa", s.linkMyAlexa)
+				r.Delete("/me/alexa", s.unlinkMyAlexa)
 			}
 			// Tasks are ticked and edited by people: sessions only.
 			if s.deps.Tasks != nil {

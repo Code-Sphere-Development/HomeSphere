@@ -640,6 +640,14 @@
       "admin_hint": "HomeSphere schickt über einen selbst betriebenen signal-cli-rest-api-Dienst (z. B. als Docker-Container). Die Absendernummer muss dort registriert sein.",
       "api_url": "Adresse des Dienstes",
       "sender": "Absendernummer"
+    },
+    "alexa": {
+      "intro": "Mitteilungen als Alexa-Benachrichtigung (gelber Ring) über den Skill „Notify Me“. Die Mitteilungen laufen dabei über den Dienst des Skill-Anbieters.",
+      "linked": "Verknüpft",
+      "unlink": "Verknüpfung lösen",
+      "code": "Zugangscode von „Notify Me“",
+      "code_hint": "Aktiviere in der Alexa-App den Skill „Notify Me“; den Zugangscode bekommst du per Mail. Beim Speichern schickt HomeSphere eine Test-Benachrichtigung.",
+      "link": "Verknüpfen"
     }
   },
   "admin": {
@@ -2679,7 +2687,8 @@
     "channel_names": {
       "webpush": "Web-Push",
       "telegram": "Telegram",
-      "signal": "Signal"
+      "signal": "Signal",
+      "alexa": "Alexa"
     }
   },
   "haimport": {

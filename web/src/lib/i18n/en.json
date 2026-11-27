@@ -640,6 +640,14 @@
       "admin_hint": "HomeSphere sends through a self-hosted signal-cli-rest-api service (e.g. a Docker container). The sending number must be registered there.",
       "api_url": "Service address",
       "sender": "Sending number"
+    },
+    "alexa": {
+      "intro": "Notifications as Alexa notifications (yellow ring) through the \"Notify Me\" skill. They pass through the skill provider's service.",
+      "linked": "Linked",
+      "unlink": "Unlink",
+      "code": "\"Notify Me\" access code",
+      "code_hint": "Enable the \"Notify Me\" skill in the Alexa app; you receive the access code by mail. On saving, HomeSphere sends a test notification.",
+      "link": "Link"
     }
   },
   "admin": {
@@ -2679,7 +2687,8 @@
     "channel_names": {
       "webpush": "Web Push",
       "telegram": "Telegram",
-      "signal": "Signal"
+      "signal": "Signal",
+      "alexa": "Alexa"
     }
   },
   "haimport": {

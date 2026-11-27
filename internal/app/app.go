@@ -36,6 +36,7 @@ import (
 	"smarthome/internal/market"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/notify"
+	"smarthome/internal/notify/alexa"
 	"smarthome/internal/notify/signal"
 	"smarthome/internal/notify/telegram"
 	"smarthome/internal/notify/webpush"
@@ -129,6 +130,7 @@ type App struct {
 	push        *webpush.Service
 	telegram    *telegram.Service
 	signal      *signal.Service
+	alexa       *alexa.Service
 	health      *health.Service
 	backup      *backup.Service
 	mqtt        *mqtt.Broker
@@ -352,6 +354,8 @@ func New(cfg Config) (*App, error) {
 	a.notifier.RegisterChannel(a.telegram)
 	a.signal = signal.New(db)
 	a.notifier.RegisterChannel(a.signal)
+	a.alexa = alexa.New(db, box)
+	a.notifier.RegisterChannel(a.alexa)
 	a.autoEngine = automations.NewEngine(automations.EngineDeps{
 		Notifier: a.notifier.AutomationNotifier(),
 		Store:    a.automations,
@@ -470,6 +474,7 @@ func New(cfg Config) (*App, error) {
 		Push:             a.push,
 		Telegram:         a.telegram,
 		Signal:           a.signal,
+		Alexa:            a.alexa,
 		AutomationEngine: a.autoEngine,
 		Dashboards:       a.dashboards,
 		History:          history.NewReader(db),
