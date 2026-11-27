@@ -481,7 +481,8 @@
       "automation_sensor_uncovered": "Wassermelder ohne Automation",
       "command_unconfirmed": "Befehl nicht bestätigt",
       "app_unreachable": "App nicht erreichbar",
-      "supervisor_unreachable": "Supervisor nicht erreichbar"
+      "supervisor_unreachable": "Supervisor nicht erreichbar",
+      "backup_remote_failed": "Cloud-Sicherung fehlgeschlagen"
     },
     "problem_count": "{count} Meldungen",
     "checked_at": "geprüft {time}",
@@ -1231,6 +1232,29 @@
         "grant": "Freigabe",
         "dashboard": "Dashboard",
         "plugin": "Plugin"
+      },
+      "remote": {
+        "title": "Cloud-Sicherung",
+        "setup": "Einrichten",
+        "hint": "Jede Sicherung wird zusätzlich verschlüsselt in ein WebDAV-Verzeichnis hochgeladen (Nextcloud, ownCloud, NAS, eigener Server). Dort werden genauso viele Sicherungen aufbewahrt wie hier.",
+        "url": "WebDAV-Verzeichnis",
+        "username": "Benutzername",
+        "password": "Passwort",
+        "password_set": "gespeichert",
+        "password_keep": "leer lassen, um es zu behalten",
+        "password_remove": "Gespeichertes Passwort entfernen",
+        "enabled": "Sicherungen hochladen",
+        "encrypted_hint": "Die Dateien sind mit dem Schlüssel dieser Installation verschlüsselt. Zum Wiederherstellen auf anderer Hardware brauchst du den Wiederherstellungsschlüssel – bewahre ihn sicher auf. Eine Nextcloud-Adresse sieht so aus: https://cloud…/remote.php/dav/files/<Benutzer>/<Ordner>/; nimm am besten ein App-Passwort.",
+        "status": "Status",
+        "paused": "Pausiert",
+        "failed": "Fehlgeschlagen: {error}",
+        "ok": "Zuletzt hochgeladen am {time} ({file})",
+        "waiting": "Noch nichts hochgeladen; die nächste Sicherung geht dorthin.",
+        "test": "Verbindung testen",
+        "test_ok": "Verbindung in Ordnung.",
+        "test_failed": "Verbindung fehlgeschlagen: {error}",
+        "none": "Kein Ziel eingerichtet.",
+        "confirm_delete": "Cloud-Sicherung entfernen? Bereits hochgeladene Dateien bleiben am Ziel."
       }
     },
     "helpers": {

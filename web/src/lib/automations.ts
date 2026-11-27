@@ -130,6 +130,7 @@ export const PLATFORM_HEALTH_KINDS = [
   'backup_old',
   'backup_failed',
   'backup_target_failed',
+  'backup_remote_failed',
   'events_dropped',
   'admin_without_2fa',
   'plugin_isolation_disabled',

@@ -481,7 +481,8 @@
       "automation_sensor_uncovered": "water sensor without an automation",
       "command_unconfirmed": "command unconfirmed",
       "app_unreachable": "App unreachable",
-      "supervisor_unreachable": "Supervisor unreachable"
+      "supervisor_unreachable": "Supervisor unreachable",
+      "backup_remote_failed": "cloud backup failed"
     },
     "problem_count": "{count} reports",
     "checked_at": "checked {time}",
@@ -1231,6 +1232,29 @@
         "grant": "Grant",
         "dashboard": "Dashboard",
         "plugin": "Plugin"
+      },
+      "remote": {
+        "title": "Cloud backup",
+        "setup": "Set up",
+        "hint": "Every backup is also uploaded, encrypted, to a WebDAV directory (Nextcloud, ownCloud, NAS, your own server). As many backups are kept there as here.",
+        "url": "WebDAV directory",
+        "username": "Username",
+        "password": "Password",
+        "password_set": "stored",
+        "password_keep": "leave empty to keep it",
+        "password_remove": "Remove the stored password",
+        "enabled": "Upload backups",
+        "encrypted_hint": "The files are encrypted with this installation's key. To restore on other hardware you need the recovery key – keep it safe. A Nextcloud address looks like https://cloud…/remote.php/dav/files/<user>/<folder>/; preferably use an app password.",
+        "status": "Status",
+        "paused": "Paused",
+        "failed": "Failed: {error}",
+        "ok": "Last uploaded on {time} ({file})",
+        "waiting": "Nothing uploaded yet; the next backup goes there.",
+        "test": "Test connection",
+        "test_ok": "Connection is fine.",
+        "test_failed": "Connection failed: {error}",
+        "none": "No target set up.",
+        "confirm_delete": "Remove the cloud backup? Files already uploaded stay at the target."
       }
     },
     "helpers": {

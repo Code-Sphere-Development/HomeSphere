@@ -11,6 +11,7 @@
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import FileUpload from '$lib/components/FileUpload.svelte';
   import OneTimeSecret from '$lib/components/admin/OneTimeSecret.svelte';
+  import BackupRemote from '$lib/components/admin/BackupRemote.svelte';
 
   interface Info {
     name: string;
@@ -177,6 +178,8 @@
       <p class="meta">{t('common.loading')}</p>
     {/if}
   </section>
+
+  <BackupRemote />
 
   <section class="card block" aria-labelledby="b-upload">
     <h2 id="b-upload">{t('admin.backup.upload')}</h2>
