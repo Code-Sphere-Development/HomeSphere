@@ -30,18 +30,23 @@ type Entry struct {
 
 	repeats    int
 	nextRepeat *time.Time
+	// channels restricts the channels (empty: all), also for repetitions.
+	channels []string
 }
 
-const entryCols = `id, user_id, level, title, body, key, capability_ids_json, created_at, last_at, read_at, acked_at, count, repeats, next_repeat_at`
+const entryCols = `id, user_id, level, title, body, key, capability_ids_json, created_at, last_at, read_at, acked_at, count, repeats, next_repeat_at, channels_json`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanEntry(r rowScanner) (Entry, error) {
 	var e Entry
-	var caps, created, last string
+	var caps, created, last, chans string
 	var read, acked, next sql.NullString
 	if err := r.Scan(&e.ID, &e.UserID, &e.Level, &e.Title, &e.Body, &e.Key, &caps, &created, &last, &read, &acked,
-		&e.Count, &e.repeats, &next); err != nil {
+		&e.Count, &e.repeats, &next, &chans); err != nil {
+		return Entry{}, err
+	}
+	if err := json.Unmarshal([]byte(chans), &e.channels); err != nil {
 		return Entry{}, err
 	}
 	e.CapabilityIDs = []string{}
@@ -82,8 +87,15 @@ func nullTime(t *time.Time) any {
 // key and level whose last occurrence is within window (a critical one
 // only while unacknowledged) and counts it, else it creates an entry. A
 // merged entry is unread again. First reports a new entry.
-func (s *db) upsert(ctx context.Context, userID string, level, title, body, key string, caps []string, now time.Time, window time.Duration, firstRepeat *time.Time) (e Entry, first bool, err error) {
+func (s *db) upsert(ctx context.Context, userID string, level, title, body, key string, caps, channels []string, now time.Time, window time.Duration, firstRepeat *time.Time) (e Entry, first bool, err error) {
 	capsJSON, err := json.Marshal(caps)
+	if err != nil {
+		return Entry{}, false, err
+	}
+	if channels == nil {
+		channels = []string{}
+	}
+	chansJSON, err := json.Marshal(channels)
 	if err != nil {
 		return Entry{}, false, err
 	}
@@ -98,8 +110,8 @@ func (s *db) upsert(ctx context.Context, userID string, level, title, body, key 
 			switch {
 			case err == nil:
 				_, err = tx.ExecContext(ctx, `UPDATE notifications SET count = count + 1, last_at = ?, title = ?, body = ?,
-					capability_ids_json = ?, read_at = NULL WHERE id = ?`,
-					store.FormatTime(now), title, body, string(capsJSON), old.ID)
+					capability_ids_json = ?, channels_json = ?, read_at = NULL WHERE id = ?`,
+					store.FormatTime(now), title, body, string(capsJSON), string(chansJSON), old.ID)
 				if err != nil {
 					return err
 				}
@@ -110,8 +122,8 @@ func (s *db) upsert(ctx context.Context, userID string, level, title, body, key 
 			}
 		}
 		id := ids.New()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO notifications(`+entryCols+`) VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL,1,0,?)`,
-			id, userID, level, title, body, key, string(capsJSON), store.FormatTime(now), store.FormatTime(now), nullTime(firstRepeat)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO notifications(`+entryCols+`) VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL,1,0,?,?)`,
+			id, userID, level, title, body, key, string(capsJSON), store.FormatTime(now), store.FormatTime(now), nullTime(firstRepeat), string(chansJSON)); err != nil {
 			return err
 		}
 		first = true

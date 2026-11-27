@@ -58,13 +58,16 @@ type Notification struct {
 	Level, Title, Body, Key string
 	CapabilityIDs           []string
 	Recipients              Recipients
+	// Channels restricts the delivery outside the app to these channels
+	// (Channel.Name; empty: all). The center always gets the message.
+	Channels []string
 }
 
-// Recipients of a notification: users, roles (their members) and/or all
-// enabled people.
+// Recipients of a notification: users, roles (their members), recipient
+// groups (their users and devices) and/or all enabled people.
 type Recipients struct {
-	UserIDs, RoleIDs []string
-	AllUsers         bool
+	UserIDs, RoleIDs, GroupIDs []string
+	AllUsers                   bool
 	// Admins selects the enabled administrators (resolved on delivery, so
 	// administrators added later are included).
 	Admins bool
@@ -78,6 +81,9 @@ type SendResult struct {
 	// Omitted are recipients left out for lacking view right on a referenced
 	// capability (logged, never shown to the sender's recipients).
 	Omitted []string
+	// Devices are the group devices handed to a device channel;
+	// Undeliverable those no device channel takes.
+	Devices, Undeliverable []string
 	// Merged counts entries that summarized the message into an earlier one.
 	Merged int
 	// Flapping: the key tripped or is in the flap guard's pause; the message
@@ -105,6 +111,15 @@ type Delivered struct {
 type Channel interface {
 	Name() string
 	Deliver(ctx context.Context, userID string, n Delivered) error
+}
+
+// DeviceChannel delivers a notification to a device of a recipient group
+// (later: speakers, displays). Supports says whether it can reach the
+// device; Deliver runs on the delivery worker like Channel.Deliver.
+type DeviceChannel interface {
+	Name() string
+	Supports(ctx context.Context, deviceID string) bool
+	DeliverDevice(ctx context.Context, deviceID string, n Delivered) error
 }
 
 // Event is published on the bus (events.KindNotification) when a user's
@@ -165,6 +180,7 @@ type Notifier struct {
 
 	chMu     sync.RWMutex
 	channels []Channel
+	devChans []DeviceChannel
 	disp     *dispatcher
 
 	// afterNextRepeat, if set (tests only), runs in armRepeat right after the
@@ -189,6 +205,30 @@ func New(cfg Config) *Notifier {
 	n := &Notifier{cfg: cfg, db: &db{cfg.DB}, flaps: flapGuard{keys: map[string]*flapState{}}}
 	n.disp = newDispatcher(cfg.DeliveryQueue, n.deliver)
 	return n
+}
+
+// RegisterDeviceChannel adds a channel for group devices.
+func (n *Notifier) RegisterDeviceChannel(c DeviceChannel) {
+	n.chMu.Lock()
+	n.devChans = append(n.devChans, c)
+	n.chMu.Unlock()
+}
+
+// ChannelNames lists the registered channels (users' and devices'), sorted.
+func (n *Notifier) ChannelNames() []string {
+	n.chMu.RLock()
+	defer n.chMu.RUnlock()
+	out := []string{}
+	for _, c := range n.channels {
+		out = append(out, c.Name())
+	}
+	for _, c := range n.devChans {
+		if !slices.Contains(out, c.Name()) {
+			out = append(out, c.Name())
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // RegisterChannel adds a delivery channel (Web Push, Telegram).
@@ -250,13 +290,14 @@ func (n *Notifier) Send(ctx context.Context, msg Notification, origin string) (S
 			res.Flapping = true
 		}
 	}
-	users, err := n.resolve(ctx, m.Recipients)
+	users, devices, err := n.resolve(ctx, m.Recipients)
 	if err != nil {
 		return res, err
 	}
-	if len(users) == 0 {
+	if len(users) == 0 && len(devices) == 0 {
 		return res, ErrNoRecipients
 	}
+	n.toDevices(ctx, devices, m, now, &res)
 	for _, u := range users {
 		ok, err := n.mayViewAll(ctx, u.ID, m.CapabilityIDs)
 		if err != nil {
@@ -317,18 +358,23 @@ func (n *Notifier) viewCheck(ctx context.Context, userID string, caps []string) 
 	return true, nil
 }
 
-// resolve turns recipients into enabled people, sorted by ID.
-func (n *Notifier) resolve(ctx context.Context, r Recipients) ([]identity.User, error) {
+// resolve turns recipients into enabled people, sorted by ID, and the
+// devices of the recipient groups (sorted, without duplicates).
+func (n *Notifier) resolve(ctx context.Context, r Recipients) ([]identity.User, []string, error) {
+	groupUsers, devices, err := n.groupMembers(ctx, r.GroupIDs)
+	if err != nil {
+		return nil, nil, err
+	}
 	all, err := n.cfg.Users.ListUsers(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []identity.User
 	for _, u := range all {
 		if u.Disabled || u.Kind != identity.KindPerson {
 			continue
 		}
-		if r.AllUsers || (r.Admins && u.IsAdmin) || slices.Contains(r.UserIDs, u.ID) ||
+		if r.AllUsers || (r.Admins && u.IsAdmin) || slices.Contains(r.UserIDs, u.ID) || slices.Contains(groupUsers, u.ID) ||
 			slices.ContainsFunc(u.RoleIDs, func(id string) bool { return slices.Contains(r.RoleIDs, id) }) {
 			out = append(out, u)
 		}
@@ -342,7 +388,7 @@ func (n *Notifier) resolve(ctx context.Context, r Recipients) ([]identity.User, 
 		}
 		return 0
 	})
-	return out, nil
+	return out, devices, nil
 }
 
 // deliverTo stores the message in the user's center, tells their open
@@ -355,7 +401,7 @@ func (n *Notifier) deliverTo(ctx context.Context, u identity.User, m message, no
 		t := now.Add(RepeatEvery)
 		firstRepeat = &t
 	}
-	e, first, err := n.db.upsert(ctx, u.ID, m.Level, title, body, m.Key, m.CapabilityIDs, now, DedupeWindow, firstRepeat)
+	e, first, err := n.db.upsert(ctx, u.ID, m.Level, title, body, m.Key, m.CapabilityIDs, m.Channels, now, DedupeWindow, firstRepeat)
 	if err != nil {
 		return false, err
 	}
@@ -377,6 +423,40 @@ func (n *Notifier) deliverTo(ctx context.Context, u identity.User, m message, no
 // toChannels queues the delivery of an entry to the channels; it never
 // blocks (see dispatcher).
 func (n *Notifier) toChannels(userID string, e Entry, repeat int) {
-	n.disp.enqueue(delivery{userID: userID, d: Delivered{ID: e.ID, Level: e.Level, Title: e.Title, Body: e.Body, Key: e.Key,
-		CapabilityIDs: e.CapabilityIDs, At: e.LastAt, Count: e.Count, Repeat: repeat}})
+	n.disp.enqueue(delivery{userID: userID, channels: e.channels, d: Delivered{ID: e.ID, Level: e.Level, Title: e.Title, Body: e.Body,
+		Key: e.Key, CapabilityIDs: e.CapabilityIDs, At: e.LastAt, Count: e.Count, Repeat: repeat}})
+}
+
+// toDevices queues the delivery to the group devices a device channel
+// reaches (respecting the channel selection); the others are recorded as
+// undeliverable. Devices have no center and no quiet hours. A message that
+// names capabilities goes to no device (no viewer whose rights apply).
+func (n *Notifier) toDevices(ctx context.Context, devices []string, m message, now time.Time, res *SendResult) {
+	if len(devices) == 0 {
+		return
+	}
+	if len(m.CapabilityIDs) > 0 {
+		res.Undeliverable = append(res.Undeliverable, devices...)
+		slog.Info("notify: message about capabilities not sent to devices", "devices", len(devices), "key", m.Key)
+		return
+	}
+	n.chMu.RLock()
+	chans := append([]DeviceChannel(nil), n.devChans...)
+	n.chMu.RUnlock()
+	title, body := m.render("")
+	for _, id := range devices {
+		reached := false
+		for _, c := range chans {
+			if (len(m.Channels) == 0 || slices.Contains(m.Channels, c.Name())) && c.Supports(ctx, id) {
+				reached = true
+				break
+			}
+		}
+		if !reached {
+			res.Undeliverable = append(res.Undeliverable, id)
+			continue
+		}
+		res.Devices = append(res.Devices, id)
+		n.disp.enqueue(delivery{deviceID: id, channels: m.Channels, d: Delivered{Level: m.Level, Title: title, Body: body, Key: m.Key, At: now, Count: 1}})
+	}
 }

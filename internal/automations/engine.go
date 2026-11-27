@@ -33,12 +33,14 @@ type Notification struct {
 	Level, Title, Body, Key string
 	CapabilityIDs           []string
 	Recipients              Recipients
+	// Channels restricts the channels outside the app (empty: all).
+	Channels []string
 }
 
 // Recipients of a notification.
 type Recipients struct {
-	UserIDs, RoleIDs []string
-	AllUsers         bool
+	UserIDs, RoleIDs, GroupIDs []string
+	AllUsers                   bool
 	// Admins selects the enabled administrators (resolved on delivery, so
 	// administrators added later are included).
 	Admins bool

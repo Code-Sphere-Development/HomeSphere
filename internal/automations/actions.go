@@ -390,7 +390,7 @@ func (r *runner) setMode(ctx context.Context, n *Node, path string) bool {
 }
 
 func (r *runner) notify(ctx context.Context, n *Node, path string) Step {
-	msg := Notification{Level: n.Level, Title: n.Title, Body: n.Body, Key: n.Key, CapabilityIDs: n.CapabilityIDs}
+	msg := Notification{Level: n.Level, Title: n.Title, Body: n.Body, Key: n.Key, CapabilityIDs: n.CapabilityIDs, Channels: n.Channels}
 	if n.TriggerCapability && r.trig.CapabilityID != "" && !slices.Contains(msg.CapabilityIDs, r.trig.CapabilityID) {
 		msg.CapabilityIDs = append(slices.Clone(msg.CapabilityIDs), r.trig.CapabilityID)
 	}
@@ -398,7 +398,8 @@ func (r *runner) notify(ctx context.Context, n *Node, path string) Step {
 		msg.Level = LevelInfo
 	}
 	if n.Recipients != nil {
-		msg.Recipients = Recipients{UserIDs: n.Recipients.UserIDs, RoleIDs: n.Recipients.RoleIDs, AllUsers: n.Recipients.AllUsers, Admins: n.Recipients.Admins}
+		msg.Recipients = Recipients{UserIDs: n.Recipients.UserIDs, RoleIDs: n.Recipients.RoleIDs, GroupIDs: n.Recipients.GroupIDs,
+			AllUsers: n.Recipients.AllUsers, Admins: n.Recipients.Admins}
 	}
 	s := Step{Path: path, Type: n.Type, Value: msg.Level}
 	if r.dry {

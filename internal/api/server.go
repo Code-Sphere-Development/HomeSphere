@@ -426,6 +426,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	if s.deps.Telegram != nil {
 		s.telegramAdminRoutes(r)
 	}
+	if s.deps.Notify != nil {
+		s.notifyGroupRoutes(r)
+	}
 	r.Get("/tokens", s.listTokens)
 	r.Post("/tokens", s.createToken)
 	r.Delete("/tokens/{id}", s.deleteToken)

@@ -234,8 +234,9 @@ type automationNotifier struct{ n *Notifier }
 
 func (a automationNotifier) Send(ctx context.Context, m automations.Notification, origin string) error {
 	_, err := a.n.Send(ctx, Notification{
-		Level: m.Level, Title: m.Title, Body: m.Body, Key: m.Key, CapabilityIDs: m.CapabilityIDs,
-		Recipients: Recipients{UserIDs: m.Recipients.UserIDs, RoleIDs: m.Recipients.RoleIDs, AllUsers: m.Recipients.AllUsers, Admins: m.Recipients.Admins},
+		Level: m.Level, Title: m.Title, Body: m.Body, Key: m.Key, CapabilityIDs: m.CapabilityIDs, Channels: m.Channels,
+		Recipients: Recipients{UserIDs: m.Recipients.UserIDs, RoleIDs: m.Recipients.RoleIDs, GroupIDs: m.Recipients.GroupIDs,
+			AllUsers: m.Recipients.AllUsers, Admins: m.Recipients.Admins},
 	}, origin)
 	return err
 }
