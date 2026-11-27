@@ -20,7 +20,7 @@ type fakeWidgetGitHub struct {
 	checked string
 }
 
-func (f *fakeWidgetGitHub) Install(ctx context.Context, repo, actor string) (widgets.Package, widgetgh.Record, error) {
+func (f *fakeWidgetGitHub) Install(ctx context.Context, repo, actor string, _ bool) (widgets.Package, widgetgh.Record, error) {
 	r, err := widgetgh.ParseRepo(repo)
 	if err != nil {
 		return widgets.Package{}, widgetgh.Record{}, err

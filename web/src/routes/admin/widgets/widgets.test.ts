@@ -52,7 +52,7 @@ test('install from GitHub, see an update, install it', async () => {
   await fireEvent.input(await screen.findByRole('textbox', { name: 'GitHub-Repository' }), { target: { value: ' acme/weather ' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Installieren' }));
   await waitFor(() => expect(screen.getByText('GitHub · acme/weather')).toBeTruthy());
-  expect(calls.find((c) => c.url.endsWith('/admin/widgets/github'))!.body).toEqual({ repo: 'acme/weather' });
+  expect(calls.find((c) => c.url.endsWith('/admin/widgets/github'))!.body).toEqual({ repo: 'acme/weather', replace: false });
   expect(screen.getByText('1.0.0 → 1.1.0')).toBeTruthy();
   await fireEvent.click(screen.getByRole('button', { name: 'Aktualisieren auf 1.1.0' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/admin/widgets/weather/github/update'))).toBe(true));

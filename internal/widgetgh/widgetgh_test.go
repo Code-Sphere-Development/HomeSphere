@@ -10,11 +10,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"smarthome/internal/store"
 	"smarthome/internal/widgets"
@@ -116,7 +118,7 @@ func newService(t *testing.T, g *fakeGitHub) (*Service, *widgets.Store) {
 		t.Fatal(err)
 	}
 	s := New(db, ws, func() (*http.Client, error) { return g.srv.Client(), nil }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	s.apiBase = g.srv.URL
+	s.apiBase, s.allowHTTP = g.srv.URL, true
 	return s, ws
 }
 
@@ -147,7 +149,7 @@ func TestInstallCheckUpdate(t *testing.T) {
 	ctx := context.Background()
 	g.release("v1.0.0", map[string][]byte{"weather-widget.zip": widgetZip(t, "weather", "1.0.0"), "source.zip": []byte("x")})
 
-	p, rec, err := s.Install(ctx, "https://github.com/acme/weather-widget", "anna")
+	p, rec, err := s.Install(ctx, "https://github.com/acme/weather-widget", "anna", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +212,7 @@ func TestInstallRefusesBadReleases(t *testing.T) {
 		"not a package": {"v1", map[string][]byte{"w.zip": []byte("not a zip")}, widgets.ErrInvalidPackage},
 	} {
 		g.release(tc.tag, tc.assets)
-		if _, _, err := s.Install(ctx, "acme/weather-widget", "anna"); !errors.Is(err, tc.want) {
+		if _, _, err := s.Install(ctx, "acme/weather-widget", "anna", false); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -235,4 +237,52 @@ func TestUpdateAvailable(t *testing.T) {
 			t.Errorf("%+v: %v", tc.rec, got)
 		}
 	}
+}
+
+func TestInstallDoesNotSilentlyReplaceAnotherPackage(t *testing.T) {
+	g := newFakeGitHub(t)
+	s, ws := newService(t, g)
+	ctx := context.Background()
+	z := widgetZip(t, "weather", "1.0.0")
+	if _, err := ws.Install(ctx, bytes.NewReader(z), int64(len(z)), "admin"); err != nil {
+		t.Fatal(err)
+	}
+	g.release("v2.0.0", map[string][]byte{"weather-widget.zip": widgetZip(t, "weather", "2.0.0")})
+	if _, _, err := s.Install(ctx, "acme/weather-widget", "anna", false); !errors.Is(err, ErrIDTaken) {
+		t.Fatalf("uploaded package replaced silently: %v", err)
+	}
+	if p, _, err := s.Install(ctx, "acme/weather-widget", "anna", true); err != nil || p.Version != "2.0.0" {
+		t.Fatalf("replace on request: %+v %v", p, err)
+	}
+	// From the same repository again: no question.
+	if _, _, err := s.Install(ctx, "acme/weather-widget", "anna", false); err != nil {
+		t.Fatalf("reinstall from the same repo: %v", err)
+	}
+}
+
+func TestRedirectToPlainHTTPRefused(t *testing.T) {
+	g := newFakeGitHub(t)
+	s, _ := newService(t, g)
+	s.allowHTTP = false
+	c := g.srv.Client()
+	s.httpsOnly(c)
+	req, _ := http.NewRequest(http.MethodGet, "https://example.org/", nil)
+	if err := c.CheckRedirect(&http.Request{URL: mustURL(t, "http://example.org/x")}, []*http.Request{req}); err == nil {
+		t.Fatal("redirect to http allowed")
+	}
+	if err := c.CheckRedirect(&http.Request{URL: mustURL(t, "https://objects.githubusercontent.com/x")}, []*http.Request{req}); err != nil {
+		t.Fatalf("https redirect refused: %v", err)
+	}
+	if got := truncate(strings.Repeat("ä", 400), maxStoredError); len(got) > maxStoredError+len("…") || !utf8.ValidString(got) {
+		t.Fatalf("truncate: %d bytes", len(got))
+	}
+}
+
+func mustURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

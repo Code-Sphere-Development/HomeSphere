@@ -26,7 +26,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"smarthome/internal/dashboards"
 	"smarthome/internal/store"
 	"smarthome/internal/version"
 	"smarthome/internal/widgets"
@@ -52,11 +54,18 @@ var (
 	ErrNotFound = errors.New("not installed from GitHub")
 	// ErrUpToDate: the installed release is the latest.
 	ErrUpToDate = errors.New("up to date")
+	// ErrIDTaken: a package with the release's ID is installed and not from
+	// this repository (replace it only on request).
+	ErrIDTaken = errors.New("package ID already installed")
 )
+
+// maxStoredError caps last_error (GitHub's answers are not ours to store whole).
+const maxStoredError = 500
 
 // Installer is what the service uses of the widget store.
 type Installer interface {
 	Install(ctx context.Context, r io.ReaderAt, size int64, actor string) (widgets.Package, error)
+	Lookup(widgetType string) (dashboards.WidgetSpec, bool)
 }
 
 // Record is a package installed from GitHub.
@@ -92,9 +101,11 @@ type Service struct {
 	widgets Installer
 	client  func() (*http.Client, error)
 	apiBase string
-	now     func() time.Time
-	log     *slog.Logger
-	mu      sync.Mutex // one install/update at a time
+	// allowHTTP lets tests serve API and assets over plain http.
+	allowHTTP bool
+	now       func() time.Time
+	log       *slog.Logger
+	mu        sync.Mutex // one install/update at a time
 }
 
 // New returns the service; client yields the HTTP client for API and
@@ -231,6 +242,7 @@ func (s *Service) fetch(ctx context.Context, repo string) (release, []byte, stri
 		return release{}, nil, "", err
 	}
 	defer c.CloseIdleConnections()
+	s.httpsOnly(c)
 	r, err := s.latest(ctx, c, repo)
 	if err != nil {
 		return release{}, nil, "", err
@@ -239,9 +251,7 @@ func (s *Service) fetch(ctx context.Context, repo string) (release, []byte, stri
 	if err != nil {
 		return release{}, nil, "", err
 	}
-	// Assets come over https (tests serve plain http next to a plain-http API).
-	plainOK := strings.HasPrefix(s.apiBase, "http://")
-	if u, err := url.Parse(assetURL); err != nil || (u.Scheme != "https" && !(plainOK && u.Scheme == "http")) {
+	if u, err := url.Parse(assetURL); err != nil || !s.schemeOK(u.Scheme) {
 		return release{}, nil, "", fmt.Errorf("%w: asset URL is not https", ErrNoRelease)
 	}
 	data, err := s.get(ctx, c, assetURL, widgets.MaxPackageBytes, "application/octet-stream")
@@ -255,29 +265,59 @@ func (s *Service) fetch(ctx context.Context, repo string) (release, []byte, stri
 	return r, data, hex.EncodeToString(sum[:]), nil
 }
 
+// schemeOK allows https only (plain http in tests).
+func (s *Service) schemeOK(scheme string) bool {
+	return scheme == "https" || (s.allowHTTP && scheme == "http")
+}
+
+// httpsOnly makes the client refuse redirects to anything but https, so a
+// redirect cannot downgrade the download of code.
+func (s *Service) httpsOnly(c *http.Client) {
+	next := c.CheckRedirect
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !s.schemeOK(req.URL.Scheme) {
+			return errors.New("redirect to a non-https address")
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		return nil
+	}
+}
+
 // Install installs the latest release of a repository (any form ParseRepo
-// takes) and records it; an installed package of the same ID is replaced.
-func (s *Service) Install(ctx context.Context, raw, actor string) (widgets.Package, Record, error) {
+// takes) and records it. A package of the same ID that is installed and not
+// from this repository is replaced only with replace (else ErrIDTaken).
+func (s *Service) Install(ctx context.Context, raw, actor string, replace bool) (widgets.Package, Record, error) {
 	repo, err := ParseRepo(raw)
 	if err != nil {
 		return widgets.Package{}, Record{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.installLocked(ctx, repo, "", actor)
+	return s.installLocked(ctx, repo, "", actor, replace)
 }
 
-// installLocked downloads and installs; wantID, if set, must be the package's ID.
-func (s *Service) installLocked(ctx context.Context, repo, wantID, actor string) (widgets.Package, Record, error) {
+// installLocked downloads and installs; wantID, if set, must be the
+// package's ID (updates), else an installed package of that ID must come
+// from repo unless replace.
+func (s *Service) installLocked(ctx context.Context, repo, wantID, actor string, replace bool) (widgets.Package, Record, error) {
 	r, data, sum, err := s.fetch(ctx, repo)
 	if err != nil {
 		return widgets.Package{}, Record{}, err
 	}
-	if wantID != "" {
-		if id, _, err := widgets.CheckPackage(data); err != nil {
-			return widgets.Package{}, Record{}, err
-		} else if id != wantID {
-			return widgets.Package{}, Record{}, fmt.Errorf("%w: the release contains %s, not %s", widgets.ErrInvalidPackage, id, wantID)
+	id, _, err := widgets.CheckPackage(data)
+	if err != nil {
+		return widgets.Package{}, Record{}, err
+	}
+	switch {
+	case wantID != "" && id != wantID:
+		return widgets.Package{}, Record{}, fmt.Errorf("%w: the release contains %s, not %s", widgets.ErrInvalidPackage, id, wantID)
+	case wantID == "" && !replace:
+		if _, installed := s.widgets.Lookup(widgets.TypePrefix + id); installed {
+			if rec, err := s.Get(ctx, id); err != nil || rec.Repo != repo {
+				return widgets.Package{}, Record{}, fmt.Errorf("%w: %s", ErrIDTaken, id)
+			}
 		}
 	}
 	p, err := s.widgets.Install(ctx, bytes.NewReader(data), int64(len(data)), actor)
@@ -314,7 +354,7 @@ func (s *Service) Update(ctx context.Context, id, actor string) (widgets.Package
 	if !rec.UpdateAvailable() {
 		return widgets.Package{}, rec, ErrUpToDate
 	}
-	return s.installLocked(ctx, rec.Repo, id, actor)
+	return s.installLocked(ctx, rec.Repo, id, actor, false)
 }
 
 // Check looks for a newer release of a package installed from GitHub and
@@ -333,11 +373,12 @@ func (s *Service) check(ctx context.Context, rec Record) (Record, error) {
 	c, err := s.client()
 	var r release
 	if err == nil {
+		s.httpsOnly(c)
 		r, err = s.latest(ctx, c, rec.Repo)
 		c.CloseIdleConnections()
 	}
 	if err != nil {
-		rec.LastError = err.Error()
+		rec.LastError = truncate(err.Error(), maxStoredError)
 		_, _ = s.db.ExecContext(ctx, `UPDATE widget_github SET checked_at = ?, last_error = ? WHERE package_id = ?`,
 			ts(now), rec.LastError, rec.PackageID)
 		return rec, err
@@ -435,3 +476,14 @@ func (s *Service) Forget(ctx context.Context, id string) error {
 }
 
 func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+
+// truncate cuts s to at most n bytes on a rune boundary.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
+}

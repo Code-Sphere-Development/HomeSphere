@@ -31,7 +31,7 @@ type WidgetStore interface {
 // WidgetGitHub is what the API uses of the GitHub widget source
 // (*widgetgh.Service).
 type WidgetGitHub interface {
-	Install(ctx context.Context, repo, actor string) (widgets.Package, widgetgh.Record, error)
+	Install(ctx context.Context, repo, actor string, replace bool) (widgets.Package, widgetgh.Record, error)
 	Check(ctx context.Context, id string) (widgetgh.Record, error)
 	Update(ctx context.Context, id, actor string) (widgets.Package, widgetgh.Record, error)
 	List(ctx context.Context) ([]widgetgh.Record, error)
@@ -270,6 +270,8 @@ func (s *server) widgetInstallError(w http.ResponseWriter, r *http.Request, err 
 		invalidInput(w, err.Error())
 	case errors.Is(err, widgetgh.ErrNotFound):
 		notFound(w, r)
+	case errors.Is(err, widgetgh.ErrIDTaken):
+		writeError(w, http.StatusConflict, CodeIDTaken, "a package with this ID is installed from elsewhere; send replace to replace it")
 	case errors.Is(err, widgetgh.ErrUpToDate):
 		writeError(w, http.StatusConflict, CodeUpToDate, "the latest release is installed")
 	default:
@@ -278,16 +280,18 @@ func (s *server) widgetInstallError(w http.ResponseWriter, r *http.Request, err 
 	}
 }
 
-// adminInstallWidgetGitHub installs the latest release of {"repo": …}.
+// adminInstallWidgetGitHub installs the latest release of {"repo": …};
+// an installed package of the same ID from elsewhere only with "replace".
 func (s *server) adminInstallWidgetGitHub(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Repo string `json:"repo"`
+		Repo    string `json:"repo"`
+		Replace bool   `json:"replace"`
 	}
 	if !decodeJSON(w, r, &in) {
 		return
 	}
 	a := authFrom(r.Context())
-	p, rec, err := s.deps.WidgetGitHub.Install(r.Context(), in.Repo, a.user.Username)
+	p, rec, err := s.deps.WidgetGitHub.Install(r.Context(), in.Repo, a.user.Username, in.Replace)
 	if err != nil {
 		s.widgetInstallError(w, r, err)
 		return

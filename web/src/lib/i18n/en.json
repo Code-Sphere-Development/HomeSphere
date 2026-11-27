@@ -955,7 +955,9 @@
         "check_failed": "{name}: checking for updates failed ({reason}).",
         "rejected": "Not installed: {reason}",
         "unreachable": "GitHub unreachable or failing: {reason}",
-        "install": "Install"
+        "install": "Install",
+        "confirm_replace": "A widget with the same ID is already installed (uploaded or from another repository). Replace it with the version from this repository?",
+        "replace": "Replace"
       }
     },
     "tokens": {

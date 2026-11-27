@@ -141,14 +141,14 @@
         ? t('admin.widgets.github.unreachable', { reason: e.message })
         : errorMessage(e);
 
-  async function installFromGitHub(e: Event) {
-    e.preventDefault();
+  async function installFromGitHub(e: Event | null, replace = false) {
+    e?.preventDefault();
     if (!repo.trim() || act.busy) return;
     repoError = '';
     notice = '';
     act.busy = true;
     try {
-      const p = await request<WidgetPackage>('POST', '/admin/widgets/github', { repo: repo.trim() });
+      const p = await request<WidgetPackage>('POST', '/admin/widgets/github', { repo: repo.trim(), replace });
       const before = packages.find((x) => x.id === p.id);
       notice = before
         ? t('admin.widgets.updated', { name: pname(p), previous: before.version, version: p.version })
@@ -157,6 +157,12 @@
       repo = '';
       await load();
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'id_taken') {
+        // The release's package is installed from elsewhere: replace only on request.
+        act.busy = false;
+        confirm.ask(t('admin.widgets.github.confirm_replace'), () => installFromGitHub(null, true), t('admin.widgets.github.replace'));
+        return;
+      }
       repoError = githubError(err);
     } finally {
       act.busy = false;

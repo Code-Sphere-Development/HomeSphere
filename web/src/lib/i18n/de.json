@@ -955,7 +955,9 @@
         "check_failed": "{name}: Suche nach Updates fehlgeschlagen ({reason}).",
         "rejected": "Nicht installiert: {reason}",
         "unreachable": "GitHub nicht erreichbar oder Fehler: {reason}",
-        "install": "Installieren"
+        "install": "Installieren",
+        "confirm_replace": "Ein Widget mit derselben ID ist schon installiert (hochgeladen oder aus einem anderen Repository). Durch die Version aus diesem Repository ersetzen?",
+        "replace": "Ersetzen"
       }
     },
     "tokens": {
