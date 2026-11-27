@@ -32,6 +32,8 @@ const snapshotClusters = [
   "flowMeasurement",
   "airQuality",
   "smokeCoAlarm",
+  "wifiNetworkDiagnostics",
+  "threadNetworkDiagnostics",
   "occupancySensing",
   "booleanState",
   "powerSource",

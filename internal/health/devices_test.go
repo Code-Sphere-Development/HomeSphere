@@ -600,3 +600,16 @@ func TestSmokeDetectorFault(t *testing.T) {
 		t.Error("door with fault field")
 	}
 }
+
+func TestWeakRSSI(t *testing.T) {
+	f := newFixture(t)
+	c := f.capability("rssi", devices.PluginCapability{Key: "0_rssi", Type: devices.CapSensor, Attributes: map[string]any{"unit": "dBm"}})
+	f.report("rssi", devices.AvailAvailable, `{"value":-65}`, f.clock.now())
+	if _, ok := find(f.check(), KindSignalWeak, c); ok {
+		t.Fatal("-65 dBm is no weak signal")
+	}
+	f.report("rssi", devices.AvailAvailable, `{"value":-85}`, f.clock.now())
+	if p, ok := find(f.check(), KindSignalWeak, c); !ok || p.Detail["rssi"] != -85.0 {
+		t.Errorf("weak: %v %+v", ok, p)
+	}
+}

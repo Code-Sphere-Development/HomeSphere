@@ -94,6 +94,7 @@ export type Kind =
   | "energy"
   | "button"
   | "lock_event"
+  | "rssi"
   | "generic";
 
 /** Links a capability to the endpoint and clusters behind it. */
@@ -131,8 +132,22 @@ const titles: Record<Kind, string> = {
   energy: "Energy",
   button: "Button",
   lock_event: "Lock events",
+  rssi: "Signal strength",
   generic: "Generic",
 };
+
+/** The strongest link of a Thread neighbour table (average, else last RSSI). */
+function bestNeighbourRssi(table: unknown): number | undefined {
+  if (!Array.isArray(table)) return undefined;
+  let best: number | undefined;
+  for (const n of table) {
+    if (!n || typeof n !== "object") continue;
+    const e = n as Record<string, unknown>;
+    const v = num(e.averageRssi) ?? num(e.lastRssi);
+    if (v !== undefined && (best === undefined || v > best)) best = v;
+  }
+  return best;
+}
 
 /** SmokeCoAlarm AlarmState values. */
 const alarmLevels = ["normal", "warning", "critical"] as const;
@@ -232,6 +247,10 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
   if (c.pressureMeasurement) out.push({ endpoint: ep.number, kind: "pressure", type: TypeSensor, attributes: { unit: "hPa" } });
   if (c.flowMeasurement) out.push({ endpoint: ep.number, kind: "flow", type: TypeSensor, attributes: { unit: "m³/h" } });
   if (c.airQuality) out.push({ endpoint: ep.number, kind: "air_quality", type: TypeSensor, attributes: { options: [...airQualities] } });
+  // Radio diagnostics of the node (root endpoint): Wi-Fi RSSI or the best
+  // Thread neighbour link.
+  if (c.wifiNetworkDiagnostics || c.threadNetworkDiagnostics)
+    out.push({ endpoint: ep.number, kind: "rssi", type: TypeSensor, attributes: { unit: "dBm" } });
   if (c.smokeCoAlarm) {
     const f = features(c.smokeCoAlarm);
     if (f.smokeAlarm) out.push({ endpoint: ep.number, kind: "smoke", type: TypeBinarySensor, displayHint: "smoke" });
@@ -311,7 +330,8 @@ export function mapNode(n: NodeSnapshot, name?: string): { device: Device; bindi
     capabilities.push(cap);
     bindings.push({ capId: id, nodeId: n.nodeId, endpoint: c.endpoint, kind: c.kind, type: c.type });
   }
-  if (capabilities.length === 0) {
+  // Diagnostics alone do not make a device: a hub still says "Bridge".
+  if (bindings.every((b) => b.kind === "rssi")) {
     const id = capId(n.nodeId, 0, "generic");
     // A hub that only bridges other devices (e.g. Aqara M3) says so instead of "Generic".
     const bridge = n.endpoints.some((ep) => ep.deviceTypes.includes(DeviceType.Aggregator));
@@ -422,6 +442,11 @@ export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Re
       // 0 is "unknown": no value then.
       const q = num(c.airQuality?.airQuality);
       if (q !== undefined && q > 0) r.value = airQualities[q - 1] ?? "unknown";
+      break;
+    }
+    case "rssi": {
+      const v = num(c.wifiNetworkDiagnostics?.rssi) ?? bestNeighbourRssi(c.threadNetworkDiagnostics?.neighborTable);
+      if (v !== undefined) r.value = v;
       break;
     }
     case "smoke":

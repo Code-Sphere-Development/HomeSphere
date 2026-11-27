@@ -44,7 +44,8 @@ const (
 	defaultSensorKeep = 6 * time.Hour // stale threshold of sensors without their own
 	batteryWarning    = 20.0          // % below which a battery is low
 	batteryProblem    = 10.0
-	signalWeakBelow   = 30.0 // linkquality
+	signalWeakBelow   = 30.0  // linkquality
+	rssiWeakBelow     = -80.0 // dBm (Matter Wi-Fi/Thread signal strength)
 )
 
 // Problem is one open health problem. Device problems carry CapabilityID,
@@ -309,6 +310,9 @@ func checkDevices(in deviceInput) deviceResult {
 		if lq, ok := linkQuality(c, rep); ok && lq < signalWeakBelow {
 			add(KindSignalWeak, SeverityWarning, time.Time{}, map[string]any{"linkquality": lq})
 		}
+		if v, ok := rssi(c, rep); ok && v < rssiWeakBelow {
+			add(KindSignalWeak, SeverityWarning, time.Time{}, map[string]any{"rssi": v})
+		}
 	}
 	return res
 }
@@ -355,6 +359,18 @@ func linkQuality(c devices.CapHealth, rep map[string]any) (float64, bool) {
 		return number(rep["value"])
 	}
 	return 0, false
+}
+
+// rssi is the value of a signal strength sensor (unit dBm).
+func rssi(c devices.CapHealth, rep map[string]any) (float64, bool) {
+	if c.Type != devices.CapSensor || len(c.Attributes) == 0 {
+		return 0, false
+	}
+	var attrs map[string]any
+	if json.Unmarshal(c.Attributes, &attrs) != nil || attrs["unit"] != "dBm" {
+		return 0, false
+	}
+	return number(rep["value"])
 }
 
 func number(v any) (float64, bool) {

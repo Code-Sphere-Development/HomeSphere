@@ -147,6 +147,25 @@ describe("mapNode", () => {
     expect(mapNode(smokeOnly).device.capabilities.map((c) => c.externalId)).toEqual(["8/1/smoke"]);
   });
 
+  test("signal strength: Wi-Fi RSSI or the best Thread neighbour; a hub stays a Bridge", () => {
+    const wifi: NodeSnapshot = { nodeId: "10", basic: {}, endpoints: [
+      { number: 0, deviceTypes: [], clusters: { wifiNetworkDiagnostics: { rssi: -61 } } },
+      { number: 1, deviceTypes: [], clusters: { onOff: { onOff: true } } },
+    ] };
+    const w = mapNode(wifi);
+    expect(w.device.capabilities.map((c) => [c.externalId, c.attributes?.unit])).toEqual([["10/0/rssi", "dBm"], ["10/1/switch", undefined]]);
+    expect(capabilityState(w.bindings[0]!, wifi.endpoints[0]!.clusters)).toEqual({ value: -61 });
+    const thread = { threadNetworkDiagnostics: { neighborTable: [{ averageRssi: -80, lastRssi: -79 }, { averageRssi: null, lastRssi: -70 }] } };
+    expect(capabilityState(w.bindings[0]!, thread)).toEqual({ value: -70 });
+    expect(capabilityState(w.bindings[0]!, { threadNetworkDiagnostics: { neighborTable: [] } })).toBeUndefined();
+
+    const hub: NodeSnapshot = { nodeId: "11", basic: {}, endpoints: [
+      { number: 0, deviceTypes: [], clusters: { wifiNetworkDiagnostics: { rssi: -50 } } },
+      { number: 1, deviceTypes: [DeviceType.Aggregator], clusters: {} },
+    ] };
+    expect(mapNode(hub).device.capabilities.map((c) => [c.externalId, c.name])).toEqual([["11/0/rssi", "Signal strength"], ["11/0/generic", "Bridge"]]);
+  });
+
   test("generic switch with two endpoints has two event capabilities", () => {
     const sw = (multi: boolean) => ({
       switch: { featureMap: { momentarySwitch: true, momentarySwitchRelease: true, momentarySwitchLongPress: true, momentarySwitchMultiPress: multi } },
