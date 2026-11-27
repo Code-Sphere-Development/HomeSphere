@@ -27,6 +27,7 @@ import (
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/notify"
+	"smarthome/internal/notify/signal"
 	"smarthome/internal/notify/telegram"
 	"smarthome/internal/notify/webpush"
 	"smarthome/internal/plugins"
@@ -174,6 +175,9 @@ type Deps struct {
 	// Telegram serves the Telegram link endpoints below /me and the bot
 	// token endpoints below /admin (404 without it).
 	Telegram *telegram.Service
+	// Signal serves the Signal link endpoints below /me and the service
+	// endpoints below /admin (404 without it).
+	Signal *signal.Service
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
 	// Streams serves camera live video (GET /capabilities/{id}/stream;
@@ -358,6 +362,9 @@ func (s *server) apiRouter() http.Handler {
 			if s.deps.Telegram != nil {
 				s.telegramRoutes(r)
 			}
+			if s.deps.Signal != nil {
+				s.signalRoutes(r)
+			}
 			// Tasks are ticked and edited by people: sessions only.
 			if s.deps.Tasks != nil {
 				s.taskRoutes(r)
@@ -429,6 +436,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Delete("/grants/{id}", s.adminDeleteGrant)
 	if s.deps.Telegram != nil {
 		s.telegramAdminRoutes(r)
+	}
+	if s.deps.Signal != nil {
+		s.signalAdminRoutes(r)
 	}
 	if s.deps.Notify != nil {
 		s.notifyGroupRoutes(r)
