@@ -173,6 +173,8 @@ func (s *Service) EnsureDefaults(ctx context.Context, in DefaultsInput) error {
 			return deviceDefault(DefaultOpenAway, in.Locale, in.OwnerUserID, openers, true, LevelWarning)
 		}},
 	}
+	// One default failing does not keep the others from being created.
+	var errs []error
 	for _, b := range build {
 		n, ok := b.rule()
 		flag := flagPrefix + b.id
@@ -187,7 +189,7 @@ func (s *Service) EnsureDefaults(ctx context.Context, in DefaultsInput) error {
 		if c, _ := res.RowsAffected(); c != 1 {
 			if caps, ok := grows[b.id]; ok {
 				if err := s.extendDefault(ctx, flag, caps, in.OnChange); err != nil {
-					return err
+					errs = append(errs, fmt.Errorf("automations: default rule %s: %w", b.id, err))
 				}
 			}
 			continue
@@ -195,14 +197,15 @@ func (s *Service) EnsureDefaults(ctx context.Context, in DefaultsInput) error {
 		a, err := s.Create(ctx, n)
 		if err != nil {
 			_, _ = s.db.ExecContext(ctx, `DELETE FROM automation_flags WHERE name = ?`, flag)
-			return fmt.Errorf("automations: default rule %s: %w", b.id, err)
+			errs = append(errs, fmt.Errorf("automations: default rule %s: %w", b.id, err))
+			continue
 		}
 		if _, err := s.db.ExecContext(ctx, `UPDATE automation_flags SET rule_id = ?, revision = ? WHERE name = ?`,
 			a.ID, a.Revision, flag); err != nil {
 			return err
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // DefaultRule returns the rule ID and revision recorded for a default (see
@@ -241,18 +244,33 @@ func (s *Service) extendDefault(ctx context.Context, flag string, caps []string,
 	if err := json.Unmarshal(a.Definition, &d); err != nil {
 		return nil
 	}
-	covered := map[string]bool{}
-	for _, t := range d.Triggers {
-		covered[t.CapabilityID] = true
+	// The intact default watches exactly the current sensors: triggers of
+	// deleted ones go (they would fail validation), new ones are added.
+	// Without any sensor left it stays as it is.
+	if len(caps) == 0 {
+		return nil
 	}
-	added := false
+	current := map[string]bool{}
+	for _, c := range caps {
+		current[c] = true
+	}
+	covered := map[string]bool{}
+	kept := d.Triggers[:0:0]
+	for _, t := range d.Triggers {
+		if current[t.CapabilityID] {
+			kept = append(kept, t)
+			covered[t.CapabilityID] = true
+		}
+	}
+	changed := len(kept) != len(d.Triggers)
+	d.Triggers = kept
 	for _, c := range caps {
 		if !covered[c] {
 			d.Triggers = append(d.Triggers, Node{Type: "state", CapabilityID: c, To: "on"})
-			added = true
+			changed = true
 		}
 	}
-	if !added {
+	if !changed {
 		return nil
 	}
 	updated, err := s.Update(ctx, a.ID, a.Revision, Patch{Definition: mustJSON(d)})
