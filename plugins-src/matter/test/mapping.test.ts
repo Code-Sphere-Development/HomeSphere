@@ -185,6 +185,33 @@ describe("mapNode", () => {
     ]);
   });
 
+  test("unmapped clusters become disabled raw capabilities; infrastructure stays out", () => {
+    const clusters = {
+      onOff: { onOff: true },
+      ikeaAirPurifier: { featureMap: {}, clusterRevision: 1, filterLife: 80, mode: "auto", serial: 5n },
+      identify: { identifyTime: 0 },
+      emptyOne: { attributeList: [0] },
+    };
+    const n: NodeSnapshot = { nodeId: "13", basic: {}, endpoints: [{ number: 1, deviceTypes: [], clusters }] };
+    const { device, bindings } = mapNode(n);
+    expect(device.capabilities.map((c) => [c.externalId, c.name, c.type, c.diagnostic ?? false])).toEqual([
+      ["13/1/switch", "Switch", "switch", false],
+      ["13/1/raw_emptyOne", "Raw: emptyOne", "sensor", true],
+      ["13/1/raw_ikeaAirPurifier", "Raw: ikeaAirPurifier", "sensor", true],
+    ]);
+    expect(capabilityState(bindings[2]!, clusters)).toEqual({ value: 'filterLife=80; mode="auto"; serial="5"' });
+    expect(capabilityState(bindings[1]!, clusters)).toBeUndefined();
+    expect(parseCapId("13/1/raw_ikeaAirPurifier")).toEqual({ nodeId: "13", endpoint: 1, kind: "raw_ikeaAirPurifier" });
+    // Long values are cut.
+    const long = { big: { text: "x".repeat(600) } };
+    const v = capabilityState({ ...bindings[2]!, kind: "raw_big" }, long)!.value as string;
+    expect(v.length).toBe(500);
+    expect(v.endsWith("…")).toBe(true);
+    // Raw data alone does not make a device: a bare hub still says "Bridge".
+    const hub: NodeSnapshot = { nodeId: "14", basic: {}, endpoints: [{ number: 1, deviceTypes: [DeviceType.Aggregator], clusters: { vendorThing: { a: 1 } } }] };
+    expect(mapNode(hub).device.capabilities.map((c) => c.name)).toEqual(["Raw: vendorThing", "Bridge"]);
+  });
+
   test("generic switch with two endpoints has two event capabilities", () => {
     const sw = (multi: boolean) => ({
       switch: { featureMap: { momentarySwitch: true, momentarySwitchRelease: true, momentarySwitchLongPress: true, momentarySwitchMultiPress: multi } },

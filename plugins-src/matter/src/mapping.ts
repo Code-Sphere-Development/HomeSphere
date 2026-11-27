@@ -67,6 +67,70 @@ const lightTypes = new Set<number>([
   DeviceType.MountedDimmableLoadControl,
 ]);
 
+/** Clusters the mapping reads; every other cluster of a snapshot becomes a raw diagnostic capability. */
+export const mappedClusters = new Set([
+  "descriptor",
+  "onOff",
+  "levelControl",
+  "colorControl",
+  "doorLock",
+  "windowCovering",
+  "thermostat",
+  "fanControl",
+  "temperatureMeasurement",
+  "relativeHumidityMeasurement",
+  "illuminanceMeasurement",
+  "pressureMeasurement",
+  "flowMeasurement",
+  "airQuality",
+  "smokeCoAlarm",
+  "wifiNetworkDiagnostics",
+  "threadNetworkDiagnostics",
+  "occupancySensing",
+  "booleanState",
+  "powerSource",
+  "electricalPowerMeasurement",
+  "electricalEnergyMeasurement",
+  "switch",
+  "bridgedDeviceBasicInformation", // reachable of bridged devices
+]);
+
+/**
+ * Commissioning, security, time and housekeeping clusters: not device data,
+ * so neither snapshotted nor shown (BasicInformation is read on its own).
+ */
+export const infrastructureClusters = new Set([
+  "accessControl",
+  "administratorCommissioning",
+  "basicInformation",
+  "binding",
+  "diagnosticLogs",
+  "ethernetNetworkDiagnostics",
+  "fixedLabel",
+  "generalCommissioning",
+  "generalDiagnostics",
+  "groupKeyManagement",
+  "groups",
+  "icdManagement",
+  "identify",
+  "localizationConfiguration",
+  "networkCommissioning",
+  "operationalCredentials",
+  "otaSoftwareUpdateProvider",
+  "otaSoftwareUpdateRequestor",
+  "powerSourceConfiguration",
+  "scenesManagement",
+  "softwareDiagnostics",
+  "timeFormatLocalization",
+  "timeSynchronization",
+  "unitLocalization",
+  "userLabel",
+]);
+
+/** Kind of the raw capability of a cluster nothing maps. */
+export type RawKind = `raw_${string}`;
+const rawPrefix = "raw_";
+
 /** Capability kinds (last part of the external capability ID). */
 export type Kind =
   | "light"
@@ -96,7 +160,8 @@ export type Kind =
   | "lock_event"
   | "rotary"
   | "rssi"
-  | "generic";
+  | "generic"
+  | RawKind;
 
 /** Links a capability to the endpoint and clusters behind it. */
 export interface Binding {
@@ -107,7 +172,7 @@ export interface Binding {
   type: string;
 }
 
-const titles: Record<Kind, string> = {
+const titles: Record<Exclude<Kind, RawKind>, string> = {
   light: "Light",
   switch: "Switch",
   lock: "Lock",
@@ -164,6 +229,22 @@ function switchTags(ep: EndpointSnapshot): { rotation?: string; name?: string } 
 // -10 dBm next to a last RSSI of -75): the last RSSI counts then.
 const plausibleRssiMax = -20;
 
+// Global attributes of every cluster: no device data.
+const globalAttributes = new Set(["attributeList", "acceptedCommandList", "generatedCommandList", "eventList", "featureMap", "clusterRevision"]);
+const rawMaxLength = 500;
+
+/** A cluster's attributes as one line ("a=1; b=\"x\""), shortened; undefined without any. */
+function rawSummary(cluster: Record<string, unknown> | undefined): string | undefined {
+  if (!cluster) return undefined;
+  const parts = Object.keys(cluster)
+    .filter((k) => !globalAttributes.has(k) && cluster[k] !== undefined)
+    .sort()
+    .map((k) => `${k}=${JSON.stringify(cluster[k], (_k, v) => (typeof v === "bigint" ? v.toString() : ArrayBuffer.isView(v) ? "<bytes>" : v))}`);
+  if (parts.length === 0) return undefined;
+  const line = parts.join("; ");
+  return line.length > rawMaxLength ? `${line.slice(0, rawMaxLength - 1)}…` : line;
+}
+
 /** The strongest link of a Thread neighbour table (average, else last RSSI). */
 function bestNeighbourRssi(table: unknown): number | undefined {
   if (!Array.isArray(table)) return undefined;
@@ -184,14 +265,17 @@ const alarmLevels = ["normal", "warning", "critical"] as const;
 /** AirQuality enum values 1..6 (0 is unknown). */
 const airQualities = ["good", "fair", "moderate", "poor", "very_poor", "extremely_poor"] as const;
 
+const isRaw = (k: Kind): k is RawKind => k.startsWith(rawPrefix);
+const titleOf = (k: Kind) => (isRaw(k) ? `Raw: ${k.slice(rawPrefix.length)}` : titles[k]);
+
 export function capId(nodeId: string, endpoint: number, kind: Kind): string {
   return `${nodeId}/${endpoint}/${kind}`;
 }
 
 /** Parses an external capability ID; undefined if it is malformed. */
 export function parseCapId(id: string): { nodeId: string; endpoint: number; kind: Kind } | undefined {
-  const m = /^(\d+)\/(\d+)\/([a-z_]+)$/.exec(id);
-  if (!m || !(m[3]! in titles)) return undefined;
+  const m = /^(\d+)\/(\d+)\/([a-z_]+|raw_[A-Za-z0-9]+)$/.exec(id);
+  if (!m || !(m[3]! in titles || m[3]!.startsWith(rawPrefix))) return undefined;
   return { nodeId: m[1]!, endpoint: Number(m[2]), kind: m[3] as Kind };
 }
 
@@ -236,6 +320,8 @@ interface Candidate {
   attributes?: Record<string, unknown>;
   /** A name from the endpoint's semantic tags, instead of the kind's title. */
   name?: string;
+  /** Raw data: created disabled. */
+  diagnostic?: boolean;
 }
 
 /** Capabilities of one endpoint, in a fixed order. */
@@ -304,6 +390,11 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
     if (tag.rotation) out.push({ endpoint: ep.number, kind: "rotary", type: TypeEvent, attributes: { events: [tag.rotation] }, name: tag.name });
     else out.push({ endpoint: ep.number, kind: "button", type: TypeEvent, attributes: { events: buttonEvents(features(c.switch)) }, name: tag.name });
   }
+  // Everything else the endpoint has: raw values, disabled until wanted.
+  for (const id of Object.keys(c).sort()) {
+    if (!mappedClusters.has(id) && !infrastructureClusters.has(id) && /^[A-Za-z0-9]+$/.test(id))
+      out.push({ endpoint: ep.number, kind: `${rawPrefix}${id}`, type: TypeSensor, diagnostic: true });
+  }
   return out;
 }
 
@@ -356,16 +447,17 @@ export function mapNode(n: NodeSnapshot, name?: string): { device: Device; bindi
   const bindings: Binding[] = [];
   for (const c of cands) {
     const id = capId(n.nodeId, c.endpoint, c.kind);
-    const title = c.name ?? ((perKind.get(c.kind) ?? 0) > 1 ? `${titles[c.kind]} ${c.endpoint}` : titles[c.kind]);
+    const title = c.name ?? ((perKind.get(c.kind) ?? 0) > 1 ? `${titleOf(c.kind)} ${c.endpoint}` : titleOf(c.kind));
     const cap: Capability = { externalId: id, key: `${c.endpoint}_${c.kind}`, name: title, type: c.type };
     if (c.displayHint) cap.displayHint = c.displayHint;
     if (c.confirms) cap.confirmsState = true;
     if (c.attributes) cap.attributes = c.attributes;
+    if (c.diagnostic) cap.diagnostic = true;
     capabilities.push(cap);
     bindings.push({ capId: id, nodeId: n.nodeId, endpoint: c.endpoint, kind: c.kind, type: c.type });
   }
   // Diagnostics alone do not make a device: a hub still says "Bridge".
-  if (bindings.every((b) => b.kind === "rssi")) {
+  if (bindings.every((b) => b.kind === "rssi" || isRaw(b.kind))) {
     const id = capId(n.nodeId, 0, "generic");
     // A hub that only bridges other devices (e.g. Aqara M3) says so instead of "Generic".
     const bridge = n.endpoints.some((ep) => ep.deviceTypes.includes(DeviceType.Aggregator));
@@ -419,6 +511,10 @@ function brightnessToLevel(v: number): number {
  */
 export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Record<string, unknown> | undefined {
   const r: Record<string, unknown> = {};
+  if (isRaw(b.kind)) {
+    const v = rawSummary(c[b.kind.slice(rawPrefix.length)]);
+    return v === undefined ? undefined : { value: v };
+  }
   switch (b.kind) {
     case "switch":
       if (typeof c.onOff?.onOff === "boolean") r.on = c.onOff.onOff;

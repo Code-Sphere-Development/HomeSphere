@@ -11,38 +11,12 @@
 import "./storage.js"; // configures the matter.js environment first
 import { ChangeNotificationService, ClientNode, ControllerBehavior, Logger, LogLevel, NodeConnectionState, Seconds, ServerNode } from "@matter/main";
 import { FabricAuthority, Read } from "@matter/main/protocol";
-import type { EndpointSnapshot, NodeSnapshot, Operation } from "./mapping.js";
+import { infrastructureClusters, type EndpointSnapshot, type NodeSnapshot, type Operation } from "./mapping.js";
 import type { MatterEvent } from "./events.js";
 import { logSafe } from "./logtext.js";
 
-/** Cluster behaviors whose state goes into a snapshot (everything mapping.ts reads). */
-const snapshotClusters = [
-  "descriptor",
-  "onOff",
-  "levelControl",
-  "colorControl",
-  "doorLock",
-  "windowCovering",
-  "thermostat",
-  "fanControl",
-  "temperatureMeasurement",
-  "relativeHumidityMeasurement",
-  "illuminanceMeasurement",
-  "pressureMeasurement",
-  "flowMeasurement",
-  "airQuality",
-  "smokeCoAlarm",
-  "wifiNetworkDiagnostics",
-  "threadNetworkDiagnostics",
-  "occupancySensing",
-  "booleanState",
-  "powerSource",
-  "electricalPowerMeasurement",
-  "electricalEnergyMeasurement",
-  "switch",
-  "bridgedDeviceBasicInformation", // reachable of bridged devices
-];
-const snapshotSet = new Set(snapshotClusters);
+/** Cluster behaviors whose state goes into a snapshot: everything but infrastructure (see mapping.ts). */
+const inSnapshot = (id: string) => !infrastructureClusters.has(id);
 const structureClusters = new Set(["basicInformation", "descriptor"]);
 
 /** Decoded pairing payload: a manual code as given or the values of a QR code. */
@@ -198,7 +172,7 @@ export class MatterController implements Controller {
       switch (change.kind) {
         case "update":
           if (id !== undefined && structureClusters.has(id)) this.listener.structureChanged(nodeId);
-          if (id !== undefined && snapshotSet.has(id)) this.listener.attributesChanged(nodeId, ep);
+          if (id !== undefined && inSnapshot(id)) this.listener.attributesChanged(nodeId, ep);
           break;
         case "event":
           if (id === "switch" || id === "doorLock") {
@@ -315,7 +289,7 @@ export class MatterController implements Controller {
     for (const ep of peer.endpoints as Iterable<any>) {
       const supported = Object.keys(ep.behaviors.supported ?? {});
       const clusters: EndpointSnapshot["clusters"] = {};
-      for (const id of supported) if (snapshotSet.has(id)) clusters[id] = plain(ep.state[id]) as Record<string, unknown>;
+      for (const id of supported) if (inSnapshot(id)) clusters[id] = plain(ep.state[id]) as Record<string, unknown>;
       const list = (ep.state.descriptor?.deviceTypeList ?? []) as { deviceType: number }[];
       endpoints.push({ number: Number(ep.number), deviceTypes: list.map((d) => Number(d.deviceType)), clusters });
     }

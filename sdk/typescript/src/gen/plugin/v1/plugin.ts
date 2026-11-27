@@ -304,6 +304,11 @@ export interface Capability {
   displayHint: string;
   confirmsState: boolean;
   attributesJson: string;
+  /**
+   * A diagnostic value (raw data, counters): the core creates it disabled;
+   * an administrator can enable it. Later reports do not change that.
+   */
+  diagnostic: boolean;
 }
 
 function createBasePluginMessage(): PluginMessage {
@@ -2890,7 +2895,16 @@ export const Identifier: MessageFns<Identifier> = {
 };
 
 function createBaseCapability(): Capability {
-  return { externalId: "", key: "", name: "", type: "", displayHint: "", confirmsState: false, attributesJson: "" };
+  return {
+    externalId: "",
+    key: "",
+    name: "",
+    type: "",
+    displayHint: "",
+    confirmsState: false,
+    attributesJson: "",
+    diagnostic: false,
+  };
 }
 
 export const Capability: MessageFns<Capability> = {
@@ -2915,6 +2929,9 @@ export const Capability: MessageFns<Capability> = {
     }
     if (message.attributesJson !== "") {
       writer.uint32(58).string(message.attributesJson);
+    }
+    if (message.diagnostic !== false) {
+      writer.uint32(64).bool(message.diagnostic);
     }
     return writer;
   },
@@ -2988,6 +3005,14 @@ export const Capability: MessageFns<Capability> = {
             message.attributesJson = reader.string();
             continue;
           }
+          case 8: {
+            if (tag !== 64) {
+              break;
+            }
+
+            message.diagnostic = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3025,6 +3050,7 @@ export const Capability: MessageFns<Capability> = {
         : isSet(object.attributes_json)
         ? globalThis.String(object.attributes_json)
         : "",
+      diagnostic: isSet(object.diagnostic) ? globalThis.Boolean(object.diagnostic) : false,
     };
   },
 
@@ -3051,6 +3077,9 @@ export const Capability: MessageFns<Capability> = {
     if (message.attributesJson !== "") {
       obj.attributesJson = message.attributesJson;
     }
+    if (message.diagnostic !== false) {
+      obj.diagnostic = message.diagnostic;
+    }
     return obj;
   },
 
@@ -3066,6 +3095,7 @@ export const Capability: MessageFns<Capability> = {
     message.displayHint = object.displayHint ?? "";
     message.confirmsState = object.confirmsState ?? false;
     message.attributesJson = object.attributesJson ?? "";
+    message.diagnostic = object.diagnostic ?? false;
     return message;
   },
 };

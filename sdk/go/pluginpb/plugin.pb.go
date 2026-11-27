@@ -1687,8 +1687,11 @@ type Capability struct {
 	DisplayHint    string                 `protobuf:"bytes,5,opt,name=display_hint,json=displayHint,proto3" json:"display_hint,omitempty"`
 	ConfirmsState  bool                   `protobuf:"varint,6,opt,name=confirms_state,json=confirmsState,proto3" json:"confirms_state,omitempty"`
 	AttributesJson string                 `protobuf:"bytes,7,opt,name=attributes_json,json=attributesJson,proto3" json:"attributes_json,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// A diagnostic value (raw data, counters): the core creates it disabled;
+	// an administrator can enable it. Later reports do not change that.
+	Diagnostic    bool `protobuf:"varint,8,opt,name=diagnostic,proto3" json:"diagnostic,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Capability) Reset() {
@@ -1768,6 +1771,13 @@ func (x *Capability) GetAttributesJson() string {
 		return x.AttributesJson
 	}
 	return ""
+}
+
+func (x *Capability) GetDiagnostic() bool {
+	if x != nil {
+		return x.Diagnostic
+	}
+	return false
 }
 
 var File_plugin_v1_plugin_proto protoreflect.FileDescriptor
@@ -1892,7 +1902,7 @@ const file_plugin_v1_plugin_proto_rawDesc = "" +
 	"\n" +
 	"Identifier\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\"\xda\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\"\xfa\x01\n" +
 	"\n" +
 	"Capability\x12\x1f\n" +
 	"\vexternal_id\x18\x01 \x01(\tR\n" +
@@ -1902,7 +1912,10 @@ const file_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x04type\x18\x04 \x01(\tR\x04type\x12!\n" +
 	"\fdisplay_hint\x18\x05 \x01(\tR\vdisplayHint\x12%\n" +
 	"\x0econfirms_state\x18\x06 \x01(\bR\rconfirmsState\x12'\n" +
-	"\x0fattributes_json\x18\a \x01(\tR\x0eattributesJson*\x80\x01\n" +
+	"\x0fattributes_json\x18\a \x01(\tR\x0eattributesJson\x12\x1e\n" +
+	"\n" +
+	"diagnostic\x18\b \x01(\bR\n" +
+	"diagnostic*\x80\x01\n" +
 	"\fAvailability\x12\x1c\n" +
 	"\x18AVAILABILITY_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16AVAILABILITY_AVAILABLE\x10\x01\x12\x1c\n" +

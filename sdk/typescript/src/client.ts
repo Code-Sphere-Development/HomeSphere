@@ -61,6 +61,7 @@ export class Client {
             type: c.type,
             displayHint: c.displayHint ?? "",
             confirmsState: c.confirmsState ?? false,
+            diagnostic: c.diagnostic ?? false,
             attributesJson: c.attributes && Object.keys(c.attributes).length > 0 ? JSON.stringify(c.attributes) : "",
           })),
         },
