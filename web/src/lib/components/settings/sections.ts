@@ -46,7 +46,7 @@ export function settingsIntegrations(plugins: PluginUI[], lang: string): HubNode
   named.sort((a, b) => coll.compare(a.name, b.name) || a.p.plugin_id.localeCompare(b.p.plugin_id));
   const out: HubNode[] = [];
   for (const { p, name } of named) {
-    const pages = p.pages.filter((pg) => !isDetailPage(p.plugin_id, pg.id));
+    const pages = p.pages.filter((pg) => !isDetailPage(p, pg.id));
     for (const pg of pages) {
       const title = localized(pg.title, lang) || pg.id;
       out.push({

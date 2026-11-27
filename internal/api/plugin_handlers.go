@@ -119,6 +119,9 @@ type pluginUIView struct {
 	// TranslationsURL is where the plugin's translation files lie
 	// (<url>/<lang>.json, served with its UI assets); "" = none.
 	TranslationsURL string `json:"translations_url,omitempty"`
+	// AddDevicePage is the page the "Gerät hinzufügen" dialog opens
+	// (ui.add_device); "" = none. Next to other pages it is not listed.
+	AddDevicePage string `json:"add_device_page,omitempty"`
 }
 
 func (v pluginUIView) empty() bool { return len(v.Pages) == 0 && len(v.Actions) == 0 }
@@ -133,6 +136,9 @@ func viewPluginUI(man plugins.Manifest, origin plugins.Origin, rights pluginRigh
 		Widgets: []string{}, Sandboxed: pluginSandboxed(origin)}
 	if man.Translations != "" {
 		out.TranslationsURL = assetURL(man.ID, man.Translations)
+	}
+	if man.UI.AddDevice != nil {
+		out.AddDevicePage = man.UI.AddDevice.Page
 	}
 	for _, w := range man.UI.Widgets {
 		out.Widgets = append(out.Widgets, plugins.WidgetType(man.ID, w.Type))

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { mdiChip, mdiPuzzle } from '@mdi/js';
-import { buildAdminTree, findList, isAdminPath, parentOf } from './admin-nav';
+import { buildAdminTree, findList, isAdminPath, isDetailPage, parentOf } from './admin-nav';
 import { locale } from './i18n';
 import type { PluginUI } from './plugins';
 
@@ -10,7 +10,8 @@ const zigbee: PluginUI = {
   plugin_id: 'zigbee',
   name: { de: 'Zigbee' },
   pages: [page('overview', 'Zigbee-Geräte', 'mdi:not-bundled'), page('pair', 'Gerät koppeln', 'mdi:chip'), page('device', 'Zigbee-Gerät', 'mdi:chip'), page('map', 'Netzkarte', 'mdi:chip')],
-  actions: []
+  actions: [],
+  add_device_page: 'pair'
 };
 const hue: PluginUI = { plugin_id: 'hue', name: { de: 'Philips Hue' }, pages: [page('hue', 'Philips Hue')], actions: [] };
 const matter: PluginUI = { plugin_id: 'matter', name: { de: 'Matter' }, pages: [page('matter', 'Matter')], actions: [] };
@@ -176,4 +177,12 @@ test('Kalender: a page of its own; its sources and calendars lead back to it', (
   expect(parentOf(root, '/admin/calendars')!.href).toBe('/admin');
   expect(parentOf(root, '/admin/calendars/sources/s1')!.href).toBe('/admin/calendars');
   expect(parentOf(root, '/admin/calendars/c1')!.href).toBe('/admin/calendars');
+});
+
+test("a plugin's add-device page is not listed next to other pages, but is when it is the only one", () => {
+  const two: PluginUI = { plugin_id: 'hue', name: { de: 'Hue' }, pages: [page('hue', 'Hue'), page('pair', 'Koppeln')], actions: [], add_device_page: 'pair' };
+  expect(isDetailPage(two, 'pair')).toBe(true);
+  expect(isDetailPage(two, 'hue')).toBe(false);
+  const one: PluginUI = { ...two, pages: [page('pair', 'Koppeln')] };
+  expect(isDetailPage(one, 'pair')).toBe(false);
 });
