@@ -123,6 +123,8 @@ export class Actions {
           return await this.interview(nodeIdArg(payload));
         case "takeover_candidates":
           return this.serials();
+        case "node_details":
+          return this.details(nodeIdArg(payload));
       }
     } catch (e) {
       if (e instanceof UnknownNodeError) throw new PluginError("unknown_node", e.message);
@@ -217,6 +219,19 @@ export class Actions {
     await ctrl.interview(nodeId);
     this.names.syncNode(nodeId);
     return this.view(ctrl, nodeId);
+  }
+
+  /**
+   * Everything the controller knows about a node, as plain JSON (big
+   * numbers as strings): for diagnosis and for mapping new devices.
+   */
+  private details(nodeId: string): unknown {
+    const snap = this.ctrl().snapshot(nodeId);
+    if (!snap) throw new UnknownNodeError(nodeId);
+    const endpoints = [...snap.endpoints]
+      .sort((a, b) => a.number - b.number)
+      .map((e) => ({ number: e.number, device_types: e.deviceTypes, clusters: e.clusters }));
+    return JSON.parse(JSON.stringify({ node_id: snap.nodeId, basic: snap.basic, endpoints }, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
   }
 
   /** Serial numbers of our nodes; the page matches them against the HA bridge's devices. */

@@ -121,6 +121,7 @@ export const baseStyle = `
   .badge { display: inline-block; white-space: nowrap; border: 1px solid currentColor; border-radius: 1rem; padding: 0 .55rem; font-size: .8rem; }
   .badge.unreachable { border-style: dashed; }
   .code { font-family: ui-monospace, monospace; font-size: 1.1rem; letter-spacing: .05em; user-select: all; }
+  pre.raw { font-family: ui-monospace, monospace; font-size: .8rem; max-height: 28rem; overflow: auto; background: var(--color-surface-raised); padding: .6rem; border-radius: .4rem; white-space: pre; }
   label.field { display: grid; gap: .35rem; margin-block: .5rem; }
   /* Same look as the app's controls: the theme tokens reach into the shadow DOM. */
   input {

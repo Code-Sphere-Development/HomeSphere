@@ -34,3 +34,4 @@ ui:
     - {id: list_nodes, min: admin}
     - {id: interview, min: admin}
     - {id: takeover_candidates, min: admin}
+    - {id: node_details, min: admin}

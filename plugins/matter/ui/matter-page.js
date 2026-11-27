@@ -198,6 +198,17 @@ class MatterPage extends HTMLElement {
         await this.refresh();
       })
     );
+    // Raw data: everything the controller read from the node, for diagnosis.
+    const raw = button(tr('matter.raw.button'), () =>
+      guarded(raw, status, async () => {
+        showDetail();
+        const d = await call('node_details', { node_id: n.node_id });
+        const close = button(tr('matter.raw.close'), () => {
+          detail.hidden = true;
+        });
+        showDetail(el('p', { className: 'meta', textContent: tr('matter.raw.help') }), el('pre', { className: 'raw', textContent: JSON.stringify(d, null, 2) }), close);
+      })
+    );
     const remove = button(tr('matter.remove.button'), () => {
       const yes = button(tr('matter.remove.yes'), () =>
         guarded(yes, status, async () => {
@@ -216,7 +227,7 @@ class MatterPage extends HTMLElement {
       el('td', { textContent: n.serial || '–' }),
       el('td', {}, reach),
       el('td', {}, fabrics),
-      el('td', {}, el('div', { className: 'row' }, share, interview, remove))
+      el('td', {}, el('div', { className: 'row' }, share, interview, raw, remove))
     );
     return [row, detail];
   }
