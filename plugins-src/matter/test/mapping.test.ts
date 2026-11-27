@@ -202,6 +202,9 @@ describe("mapNode", () => {
     expect(capabilityState(bindings[2]!, clusters)).toEqual({ value: 'filterLife=80; mode="auto"; serial="5"' });
     expect(capabilityState(bindings[1]!, clusters)).toBeUndefined();
     expect(parseCapId("13/1/raw_ikeaAirPurifier")).toEqual({ nodeId: "13", endpoint: 1, kind: "raw_ikeaAirPurifier" });
+    // Secret-looking attributes never leave the plugin.
+    const secret = { vendorNet: { networkKey: "abc", nested: { wifiPassphrase: "p" }, channel: 15 } };
+    expect(capabilityState({ ...bindings[2]!, kind: "raw_vendorNet" }, secret)).toEqual({ value: 'channel=15; nested={"wifiPassphrase":"<redacted>"}; networkKey="<redacted>"' });
     // Long values are cut.
     const long = { big: { text: "x".repeat(600) } };
     const v = capabilityState({ ...bindings[2]!, kind: "raw_big" }, long)!.value as string;

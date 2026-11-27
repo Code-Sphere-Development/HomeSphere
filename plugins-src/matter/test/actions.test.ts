@@ -178,7 +178,7 @@ describe("node_details", () => {
   test("the raw snapshot as plain JSON, big numbers as strings", async () => {
     const { ctrl, actions } = setup();
     ctrl.nodes.set("1", { nodeId: "1", basic: { productName: "alpha" }, endpoints: [
-      { number: 2, deviceTypes: [15], clusters: { switch: { featureMap: { momentarySwitch: true }, x: 5n } } },
+      { number: 2, deviceTypes: [15], clusters: { switch: { featureMap: { momentarySwitch: true }, x: 5n, operationalDataset: "secret" } } },
       { number: 0, deviceTypes: [22], clusters: {} },
     ] });
     expect(await actions.handle("node_details", { node_id: "1" })).toEqual({
@@ -186,7 +186,7 @@ describe("node_details", () => {
       basic: { productName: "alpha" },
       endpoints: [
         { number: 0, device_types: [22], clusters: {} },
-        { number: 2, device_types: [15], clusters: { switch: { featureMap: { momentarySwitch: true }, x: "5" } } },
+        { number: 2, device_types: [15], clusters: { switch: { featureMap: { momentarySwitch: true }, x: "5", operationalDataset: "<redacted>" } } },
       ],
     });
     await expect(actions.handle("node_details", { node_id: "9" })).rejects.toMatchObject({ code: "unknown_node" });

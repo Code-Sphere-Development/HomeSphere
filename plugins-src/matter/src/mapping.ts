@@ -125,7 +125,28 @@ export const infrastructureClusters = new Set([
   "timeSynchronization",
   "unitLocalization",
   "userLabel",
+  // Network and fabric credentials (hubs, border routers): never read out.
+  "wiFiNetworkManagement",
+  "threadBorderRouterManagement",
+  "threadNetworkDirectory",
+  "commissionerControl",
+  "jointFabricAdministrator",
+  "jointFabricDatastore",
+  "tlsCertificateManagement",
+  "tlsClientManagement",
 ]);
+
+/** Attribute names that may carry secrets or network credentials: redacted in raw data. */
+const secretAttribute = /key|secret|pass|credential|dataset|cert|token|pin|ssid|psk/i;
+
+/** A deep copy with secret-looking attributes replaced by "<redacted>" (raw data, node details). */
+export function redactSecrets(v: unknown, depth = 0): unknown {
+  if (v === null || typeof v !== "object" || depth > 8 || ArrayBuffer.isView(v)) return v;
+  if (Array.isArray(v)) return v.map((x) => redactSecrets(x, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) out[k] = secretAttribute.test(k) ? "<redacted>" : redactSecrets(x, depth + 1);
+  return out;
+}
 
 /** Kind of the raw capability of a cluster nothing maps. */
 export type RawKind = `raw_${string}`;
@@ -234,8 +255,9 @@ const globalAttributes = new Set(["attributeList", "acceptedCommandList", "gener
 const rawMaxLength = 500;
 
 /** A cluster's attributes as one line ("a=1; b=\"x\""), shortened; undefined without any. */
-function rawSummary(cluster: Record<string, unknown> | undefined): string | undefined {
-  if (!cluster) return undefined;
+function rawSummary(raw: Record<string, unknown> | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cluster = redactSecrets(raw) as Record<string, unknown>;
   const parts = Object.keys(cluster)
     .filter((k) => !globalAttributes.has(k) && cluster[k] !== undefined)
     .sort()

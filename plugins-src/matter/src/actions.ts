@@ -8,6 +8,7 @@ import "./storage.js"; // before any matter.js import: configures its environmen
 import { PluginError } from "@smarthome/plugin-sdk";
 import { ManualPairingCodeCodec, QrPairingCodeCodec } from "@matter/main/types";
 import { UnknownNodeError, type Controller, type FabricInfo, type PairingPayload } from "./controller.js";
+import { redactSecrets } from "./mapping.js";
 
 /** How long commission waits for the job before answering "running". */
 export const commissionWaitMs = 8000;
@@ -230,7 +231,7 @@ export class Actions {
     if (!snap) throw new UnknownNodeError(nodeId);
     const endpoints = [...snap.endpoints]
       .sort((a, b) => a.number - b.number)
-      .map((e) => ({ number: e.number, device_types: e.deviceTypes, clusters: e.clusters }));
+      .map((e) => ({ number: e.number, device_types: e.deviceTypes, clusters: redactSecrets(e.clusters) }));
     return JSON.parse(JSON.stringify({ node_id: snap.nodeId, basic: snap.basic, endpoints }, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
   }
 
