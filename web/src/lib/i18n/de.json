@@ -1236,7 +1236,7 @@
       "remote": {
         "title": "Cloud-Sicherung",
         "setup": "Einrichten",
-        "hint": "Jede Sicherung wird zusätzlich verschlüsselt in ein WebDAV-Verzeichnis hochgeladen (Nextcloud, ownCloud, NAS, eigener Server). Dort werden genauso viele Sicherungen aufbewahrt wie hier.",
+        "hint": "Jede Sicherung wird zusätzlich verschlüsselt auf ein WebDAV-Verzeichnis (Nextcloud, ownCloud, NAS) oder einen S3-Speicher hochgeladen. Dort werden genauso viele Sicherungen aufbewahrt wie hier.",
         "url": "WebDAV-Verzeichnis",
         "username": "Benutzername",
         "password": "Passwort",
@@ -1255,7 +1255,16 @@
         "test_failed": "Verbindung fehlgeschlagen: {error}",
         "none": "Kein Ziel eingerichtet.",
         "confirm_delete": "Cloud-Sicherung entfernen? Bereits hochgeladene Dateien bleiben am Ziel.",
-        "password_rebind": "Bei anderem Server oder Benutzer muss das Passwort neu eingegeben werden."
+        "password_rebind": "Bei anderem Server oder Benutzer muss das Passwort neu eingegeben werden.",
+        "kind": "Art",
+        "kinds": {
+          "webdav": "WebDAV (Nextcloud, NAS)",
+          "s3": "S3 (AWS, MinIO, Backblaze, Hetzner …)"
+        },
+        "s3_url": "Bucket-Adresse (Pfad-Stil, optional mit Ordner)",
+        "region": "Region",
+        "access_key": "Access Key",
+        "secret_key": "Secret Key"
       }
     },
     "helpers": {

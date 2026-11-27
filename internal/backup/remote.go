@@ -28,7 +28,10 @@ import (
 // warning until the next success.
 
 // Remote kinds.
-const RemoteWebDAV = "webdav"
+const (
+	RemoteWebDAV = "webdav"
+	RemoteS3     = "s3"
+)
 
 const (
 	remoteTimeout   = 30 * time.Minute // a whole upload
@@ -46,6 +49,7 @@ var ErrRemoteInvalid = errors.New("backup: invalid remote target")
 type RemoteView struct {
 	Kind        string     `json:"kind"`
 	URL         string     `json:"url"`
+	Region      string     `json:"region"`
 	Username    string     `json:"username"`
 	HasPassword bool       `json:"has_password"`
 	Enabled     bool       `json:"enabled"`
@@ -57,6 +61,11 @@ type RemoteView struct {
 // RemoteInput changes the remote target; Password nil keeps the stored one,
 // "" removes it.
 type RemoteInput struct {
+	// Kind is "webdav" (default) or "s3"; for S3, URL is the bucket in
+	// path style with an optional prefix, Username the access key,
+	// Password the secret key and Region the signing region.
+	Kind     string  `json:"kind"`
+	Region   string  `json:"region"`
 	URL      string  `json:"url"`
 	Username string  `json:"username"`
 	Password *string `json:"password"`
@@ -64,8 +73,8 @@ type RemoteInput struct {
 }
 
 type remote struct {
-	url, username, password string
-	enabled                 bool
+	kind, url, region, username, password string
+	enabled                               bool
 }
 
 // Remote returns the remote target (ErrRemoteNotConfigured if none).
@@ -73,8 +82,8 @@ func (s *Service) Remote(ctx context.Context) (RemoteView, error) {
 	var v RemoteView
 	var sealed string
 	var ok sql.NullString
-	err := s.cfg.DB.QueryRowContext(ctx, `SELECT kind, url, username, password_sealed, enabled, last_ok_at, last_file, last_error
-		FROM backup_remote WHERE id = 1`).Scan(&v.Kind, &v.URL, &v.Username, &sealed, &v.Enabled, &ok, &v.LastFile, &v.LastError)
+	err := s.cfg.DB.QueryRowContext(ctx, `SELECT kind, url, region, username, password_sealed, enabled, last_ok_at, last_file, last_error
+		FROM backup_remote WHERE id = 1`).Scan(&v.Kind, &v.URL, &v.Region, &v.Username, &sealed, &v.Enabled, &ok, &v.LastFile, &v.LastError)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RemoteView{}, ErrRemoteNotConfigured
 	}
@@ -122,6 +131,23 @@ func (s *Service) SetRemote(ctx context.Context, in RemoteInput) (RemoteView, er
 	if err != nil {
 		return RemoteView{}, err
 	}
+	kind, region := in.Kind, strings.TrimSpace(in.Region)
+	switch kind {
+	case "", RemoteWebDAV:
+		kind, region = RemoteWebDAV, ""
+	case RemoteS3:
+		if _, _, err := s3Parts(u); err != nil {
+			return RemoteView{}, err
+		}
+		if region == "" {
+			region = "us-east-1"
+		}
+		if !regionRE.MatchString(region) {
+			return RemoteView{}, fmt.Errorf("%w: region", ErrRemoteInvalid)
+		}
+	default:
+		return RemoteView{}, fmt.Errorf("%w: kind must be webdav or s3", ErrRemoteInvalid)
+	}
 	if utf8.RuneCountInString(in.Username) > 200 {
 		return RemoteView{}, fmt.Errorf("%w: username too long", ErrRemoteInvalid)
 	}
@@ -138,9 +164,10 @@ func (s *Service) SetRemote(ctx context.Context, in RemoteInput) (RemoteView, er
 			return RemoteView{}, fmt.Errorf("%w: re-enter the password when changing the server or user", ErrRemoteInvalid)
 		}
 		// Keep the stored password (none for a new target).
-		_, err = s.cfg.DB.ExecContext(ctx, `INSERT INTO backup_remote(id, kind, url, username, enabled) VALUES (1, 'webdav', ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET url = excluded.url, username = excluded.username, enabled = excluded.enabled`,
-			u, user, in.Enabled)
+		_, err = s.cfg.DB.ExecContext(ctx, `INSERT INTO backup_remote(id, kind, url, region, username, enabled) VALUES (1, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, url = excluded.url, region = excluded.region,
+				username = excluded.username, enabled = excluded.enabled`,
+			kind, u, region, user, in.Enabled)
 	} else {
 		sealed := ""
 		if *in.Password != "" {
@@ -148,9 +175,10 @@ func (s *Service) SetRemote(ctx context.Context, in RemoteInput) (RemoteView, er
 				return RemoteView{}, err
 			}
 		}
-		_, err = s.cfg.DB.ExecContext(ctx, `INSERT INTO backup_remote(id, kind, url, username, password_sealed, enabled) VALUES (1, 'webdav', ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET url = excluded.url, username = excluded.username, enabled = excluded.enabled,
-				password_sealed = excluded.password_sealed`, u, user, sealed, in.Enabled)
+		_, err = s.cfg.DB.ExecContext(ctx, `INSERT INTO backup_remote(id, kind, url, region, username, password_sealed, enabled) VALUES (1, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, url = excluded.url, region = excluded.region,
+				username = excluded.username, enabled = excluded.enabled, password_sealed = excluded.password_sealed`,
+			kind, u, region, user, sealed, in.Enabled)
 	}
 	if err != nil {
 		return RemoteView{}, err
@@ -170,8 +198,8 @@ func (s *Service) DeleteRemote(ctx context.Context) error {
 func (s *Service) loadRemote(ctx context.Context) (remote, error) {
 	var r remote
 	var sealed string
-	err := s.cfg.DB.QueryRowContext(ctx, `SELECT url, username, password_sealed, enabled FROM backup_remote WHERE id = 1`).
-		Scan(&r.url, &r.username, &sealed, &r.enabled)
+	err := s.cfg.DB.QueryRowContext(ctx, `SELECT kind, url, region, username, password_sealed, enabled FROM backup_remote WHERE id = 1`).
+		Scan(&r.kind, &r.url, &r.region, &r.username, &sealed, &r.enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return remote{}, ErrRemoteNotConfigured
 	}
@@ -232,10 +260,20 @@ type propfind struct {
 	} `xml:"response"`
 }
 
+var regionRE = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
+
 var remoteNameRE = regexp.MustCompile(`^smarthome-[0-9]{8}-[0-9]{6}\.db` + regexp.QuoteMeta(EncryptedSuffix) + `$`)
 
-// listRemote returns the names of our encrypted backups in the directory, sorted.
+// listRemote returns the names of our encrypted backups at the target, sorted.
 func (s *Service) listRemote(ctx context.Context, r remote) ([]string, error) {
+	if r.kind == RemoteS3 {
+		return s.s3List(ctx, r)
+	}
+	return s.davList(ctx, r)
+}
+
+// davList lists a WebDAV directory.
+func (s *Service) davList(ctx context.Context, r remote) ([]string, error) {
 	req, err := r.request(ctx, "PROPFIND", r.url, strings.NewReader(`<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>`))
 	if err != nil {
 		return nil, err
@@ -293,6 +331,9 @@ func (s *Service) putRemote(ctx context.Context, r remote, file, name string) er
 	if err != nil {
 		return fmt.Errorf("backup: secret key: %w", err)
 	}
+	if r.kind == RemoteS3 {
+		return s.s3Put(ctx, r, file, name, key)
+	}
 	f, err := os.Open(file)
 	if err != nil {
 		return err
@@ -323,6 +364,13 @@ func (s *Service) pruneRemote(ctx context.Context, r remote, keep int) error {
 		return err
 	}
 	for len(names) > keep {
+		if r.kind == RemoteS3 {
+			if err := s.s3Delete(ctx, r, names[0]); err != nil {
+				return err
+			}
+			names = names[1:]
+			continue
+		}
 		req, err := r.request(ctx, http.MethodDelete, r.url+url.PathEscape(names[0]), nil)
 		if err != nil {
 			return err

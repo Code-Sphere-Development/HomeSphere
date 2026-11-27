@@ -1236,7 +1236,7 @@
       "remote": {
         "title": "Cloud backup",
         "setup": "Set up",
-        "hint": "Every backup is also uploaded, encrypted, to a WebDAV directory (Nextcloud, ownCloud, NAS, your own server). As many backups are kept there as here.",
+        "hint": "Every backup is also uploaded, encrypted, to a WebDAV directory (Nextcloud, ownCloud, NAS) or S3 storage. As many backups are kept there as here.",
         "url": "WebDAV directory",
         "username": "Username",
         "password": "Password",
@@ -1255,7 +1255,16 @@
         "test_failed": "Connection failed: {error}",
         "none": "No target set up.",
         "confirm_delete": "Remove the cloud backup? Files already uploaded stay at the target.",
-        "password_rebind": "A different server or user needs the password again."
+        "password_rebind": "A different server or user needs the password again.",
+        "kind": "Kind",
+        "kinds": {
+          "webdav": "WebDAV (Nextcloud, NAS)",
+          "s3": "S3 (AWS, MinIO, Backblaze, Hetzner …)"
+        },
+        "s3_url": "Bucket address (path style, optionally with folder)",
+        "region": "Region",
+        "access_key": "Access key",
+        "secret_key": "Secret key"
       }
     },
     "helpers": {
