@@ -1826,7 +1826,8 @@
       "on_time": "Eingeschaltet",
       "on_count": "Einschaltungen",
       "none": "Für diesen Zeitraum gibt es noch keine Statistik. Sie wird stündlich aus dem Verlauf berechnet.",
-      "hint": "Stündlich aus dem Verlauf berechnet und 2 Jahre aufbewahrt; Zeiten ohne Verbindung zählen nicht."
+      "hint": "Stündlich aus dem Verlauf berechnet und 2 Jahre aufbewahrt; Zeiten ohne Verbindung zählen nicht.",
+      "use": "Verbrauch"
     }
   },
   "hardware": {
@@ -1914,7 +1915,8 @@
       "summary_numeric": "{name}: zwischen {min} und {max}",
       "summary_onoff": "{name}: {on} eingeschaltet",
       "failed": "Statistik nicht verfügbar.",
-      "empty": "Noch keine Statistik."
+      "empty": "Noch keine Statistik.",
+      "summary_meter": "{name}: Verbrauch {use}"
     }
   },
   "editor": {

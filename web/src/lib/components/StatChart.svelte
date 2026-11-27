@@ -15,7 +15,8 @@
     axis = value
   }: {
     rows: StatPeriod[]; // oldest first
-    kind: 'numeric' | 'onoff';
+    /** numeric: min–max band with mean; onoff: on-time bars; meter: use (max − min) bars. */
+    kind: 'numeric' | 'onoff' | 'meter';
     label: (r: StatPeriod) => string;
     value: (v: number) => string;
     /** Short form for the axis (default: value). */
@@ -28,9 +29,11 @@
   const iw = W - pad.l - pad.r;
   const ih = H - pad.t - pad.b;
 
-  const pts = $derived(rows.filter((r) => (kind === 'numeric' ? r.min !== null && r.max !== null : r.on_seconds !== null)));
+  // The bar value of a period (on-time, or the use of a counter).
+  const barOf = (r: StatPeriod) => (kind === 'meter' ? Math.max(0, (r.max ?? 0) - (r.min ?? 0)) : (r.on_seconds ?? 0));
+  const pts = $derived(rows.filter((r) => (kind === 'onoff' ? r.on_seconds !== null : r.min !== null && r.max !== null)));
   const domain = $derived.by(() => {
-    if (kind === 'onoff') return [0, Math.max(1, ...pts.map((r) => r.on_seconds ?? 0))];
+    if (kind !== 'numeric') return [0, Math.max(kind === 'meter' ? 0.001 : 1, ...pts.map(barOf))];
     const lo = Math.min(...pts.map((r) => r.min as number));
     const hi = Math.max(...pts.map((r) => r.max as number));
     const span = hi - lo || Math.abs(hi) || 1;
@@ -60,7 +63,7 @@
   const hover = (r: StatPeriod) =>
     kind === 'numeric'
       ? `${label(r)}: ${value(r.min as number)} – ${value(r.max as number)}${r.mean !== null ? `, Ø ${value(r.mean)}` : ''}`
-      : `${label(r)}: ${value(r.on_seconds ?? 0)}`;
+      : `${label(r)}: ${value(barOf(r))}`;
   // A few x labels: first, middle, last.
   const xLabels = $derived(pts.length ? [...new Set([0, Math.floor((pts.length - 1) / 2), pts.length - 1])] : []);
 </script>
@@ -79,7 +82,7 @@
       {/each}
     {:else}
       {#each pts as r, i (r.start)}
-        {@const h = Math.max(0, y(0) - y(r.on_seconds ?? 0))}
+        {@const h = Math.max(0, y(0) - y(barOf(r)))}
         <path
           class="bar"
           d={`M${x(i) - barW / 2},${y(0)}v${-Math.max(0, h - Math.min(4, barW / 2, h))}q0,${-Math.min(4, barW / 2, h)} ${Math.min(4, barW / 2)},${-Math.min(4, barW / 2, h)}h${barW - 2 * Math.min(4, barW / 2)}q${Math.min(4, barW / 2)},0 ${Math.min(4, barW / 2)},${Math.min(4, barW / 2, h)}v${Math.max(0, h - Math.min(4, barW / 2, h))}z`}

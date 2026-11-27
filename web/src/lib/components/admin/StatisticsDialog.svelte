@@ -5,7 +5,7 @@
   import StatChart from '$lib/components/StatChart.svelte';
   import { errorMessage } from '$lib/errors';
   import { formatDate, formatNumber, t } from '$lib/i18n';
-  import { loadStatistics, STAT_RANGES, type StatPeriod, type StatRange } from '$lib/statistics';
+  import { consumption, loadStatistics, METER_UNITS, STAT_RANGES, type StatPeriod, type StatRange } from '$lib/statistics';
 
   /**
    * Long-term statistics of a capability (like Home Assistant's): minimum,
@@ -37,6 +37,8 @@
   });
 
   const numeric = $derived(rows.some((r) => r.min !== null));
+  // A counter (kWh, m³ …): its use per period is what matters.
+  const meter = $derived(numeric && METER_UNITS.has(unit));
   const onOff = $derived(rows.some((r) => r.on_seconds !== null));
   // Values on the axis and in hover texts keep their unit.
   const num = (v: number | null) => (v === null ? '–' : `${formatNumber(v, { maximumFractionDigits: 1 })}${unit ? ` ${unit}` : ''}`);
@@ -66,7 +68,8 @@
     <p class="meta">{t('admin.statistics.none')}</p>
   {:else}
     {@const chrono = [...rows].reverse()}
-    {#if numeric}<StatChart rows={chrono} kind="numeric" label={(r) => when(r.start)} value={num} />{/if}
+    {#if meter}<StatChart rows={chrono} kind="meter" label={(r) => when(r.start)} value={num} />
+    {:else if numeric}<StatChart rows={chrono} kind="numeric" label={(r) => when(r.start)} value={num} />{/if}
     {#if onOff}<StatChart rows={chrono} kind="onoff" label={(r) => when(r.start)} value={(v) => formatDuration(v)} axis={(v) => `${formatNumber(v / 3600, { maximumFractionDigits: 1 })} h`} />{/if}
     <div class="table-wrap">
       <table>
@@ -74,6 +77,7 @@
         <thead>
           <tr>
             <th scope="col">{t('admin.statistics.period')}</th>
+            {#if meter}<th scope="col">{t('admin.statistics.use')}</th>{/if}
             {#if numeric}
               <th scope="col">{t('admin.statistics.min')}</th>
               <th scope="col">{t('admin.statistics.mean')}</th>
@@ -89,6 +93,7 @@
           {#each rows as r (r.start)}
             <tr>
               <td>{when(r.start)}</td>
+              {#if meter}<td>{num(consumption(r))}</td>{/if}
               {#if numeric}<td>{num(r.min)}</td><td>{num(r.mean)}</td><td>{num(r.max)}</td>{/if}
               {#if onOff}<td>{r.on_seconds === null ? '–' : formatDuration(r.on_seconds)}</td><td>{r.on_count ?? '–'}</td>{/if}
             </tr>

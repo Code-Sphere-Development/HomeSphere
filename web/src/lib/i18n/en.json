@@ -1826,7 +1826,8 @@
       "on_time": "On for",
       "on_count": "Switch-ons",
       "none": "No statistics for this range yet. They are computed hourly from the history.",
-      "hint": "Computed hourly from the history and kept for 2 years; times without connection do not count."
+      "hint": "Computed hourly from the history and kept for 2 years; times without connection do not count.",
+      "use": "Use"
     }
   },
   "hardware": {
@@ -1914,7 +1915,8 @@
       "summary_numeric": "{name}: between {min} and {max}",
       "summary_onoff": "{name}: on for {on}",
       "failed": "Statistics unavailable.",
-      "empty": "No statistics yet."
+      "empty": "No statistics yet.",
+      "summary_meter": "{name}: used {use}"
     }
   },
   "editor": {

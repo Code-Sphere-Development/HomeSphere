@@ -3,7 +3,7 @@
   import { formatDuration } from '$lib/automations';
   import StatChart from '$lib/components/StatChart.svelte';
   import { formatDate, formatNumber } from '$lib/i18n';
-  import { loadStatistics, STAT_RANGES, type StatPeriod, type StatRange } from '$lib/statistics';
+  import { loadStatistics, METER_UNITS, STAT_RANGES, type StatPeriod, type StatRange } from '$lib/statistics';
   import type { WidgetProps } from '../contract';
   import { tileName, unitOf } from './describe';
 
@@ -54,6 +54,10 @@
   const name = $derived(b ? tileName(b, config) : '');
   const summary = $derived.by(() => {
     if (!rows?.length) return name;
+    if (numeric && METER_UNITS.has(unit)) {
+      const use = rows.reduce((s, r) => s + (r.min === null || r.max === null ? 0 : Math.max(0, r.max - r.min)), 0);
+      return host.t('widgets.statistics.summary_meter', { name, use: num(use) });
+    }
     if (numeric) {
       const mins = rows.flatMap((r) => (r.min === null ? [] : [r.min]));
       const maxs = rows.flatMap((r) => (r.max === null ? [] : [r.max]));
@@ -70,7 +74,7 @@
     {#if rows && rows.length > 0}
       <StatChart
         {rows}
-        kind={numeric ? 'numeric' : 'onoff'}
+        kind={numeric ? (METER_UNITS.has(unit) ? 'meter' : 'numeric') : 'onoff'}
         label={when}
         value={numeric ? num : (v) => formatDuration(v)}
         axis={numeric ? num : (v) => `${formatNumber(v / 3600, { maximumFractionDigits: 1 })} h`}

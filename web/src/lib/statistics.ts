@@ -31,3 +31,9 @@ export async function loadStatistics(capId: string, range: StatRange, now = new 
 
 /** Capability types with statistics: numeric values and on/off states. */
 export const STAT_TYPES = new Set(['sensor', 'number', 'switch', 'light', 'fan', 'binary_sensor']);
+
+/** Units of counters that only grow (energy, gas, water): their use in a period is max − min. */
+export const METER_UNITS = new Set(['kWh', 'Wh', 'MWh', 'm³', 'm3', 'l', 'L']);
+
+/** The use of a counter in a period (null without values). */
+export const consumption = (r: StatPeriod): number | null => (r.min === null || r.max === null ? null : Math.max(0, r.max - r.min));
