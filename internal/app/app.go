@@ -214,7 +214,8 @@ func New(cfg Config) (*App, error) {
 	a.settings = newSettings(db)
 	// Plugins is set once the host exists (below).
 	a.backup = backup.New(backup.Config{DB: db, Layout: l, Settings: a.settings, OnImported: a.afterImport,
-		BeforeImport: a.beforeImport})
+		BeforeImport: a.beforeImport, Box: box,
+		SecretKey: func() ([]byte, error) { return secrets.ReadKeyFile(l.SecretKey()) }})
 	// A database restored from another installation without its key:
 	// the core runs, the sealed secrets are reported (not fatal).
 	if n, err := backup.CheckSecrets(context.Background(), db, box); err != nil {

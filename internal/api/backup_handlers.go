@@ -30,6 +30,10 @@ type BackupService interface {
 	Export(ctx context.Context) (backup.Bundle, error)
 	Import(ctx context.Context, b backup.Bundle, opts backup.ImportOptions) ([]backup.Change, error)
 	RecoveryKey() (string, error)
+	Remote(ctx context.Context) (backup.RemoteView, error)
+	SetRemote(ctx context.Context, in backup.RemoteInput) (backup.RemoteView, error)
+	DeleteRemote(ctx context.Context) error
+	TestRemote(ctx context.Context) error
 }
 
 // maxImportBytes bounds an uploaded configuration ZIP.
@@ -53,6 +57,69 @@ func (s *server) backupRoutes(r chi.Router) {
 	r.Post("/import", s.adminImport)
 	// Re-entering the password is a sign-in: sessions only, rate-limited.
 	r.With(requireSession, s.rateLimit).Post("/recovery-key", s.adminRecoveryKey)
+	r.Get("/backup-remote", s.adminGetBackupRemote)
+	r.Put("/backup-remote", s.adminPutBackupRemote)
+	r.Delete("/backup-remote", s.adminDeleteBackupRemote)
+	r.Post("/backup-remote/test", s.adminTestBackupRemote)
+}
+
+// adminGetBackupRemote answers the remote target (cloud backup) without its
+// password; {"remote": null} if none is set.
+func (s *server) adminGetBackupRemote(w http.ResponseWriter, r *http.Request) {
+	v, err := s.deps.Backup.Remote(r.Context())
+	if errors.Is(err, backup.ErrRemoteNotConfigured) {
+		writeJSON(w, http.StatusOK, map[string]any{"remote": nil})
+		return
+	}
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"remote": v})
+}
+
+// adminPutBackupRemote sets the remote target; "password" absent keeps the
+// stored one, "" removes it. Audited without the password.
+func (s *server) adminPutBackupRemote(w http.ResponseWriter, r *http.Request) {
+	var in backup.RemoteInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	v, err := s.deps.Backup.SetRemote(r.Context(), in)
+	if errors.Is(err, backup.ErrRemoteInvalid) {
+		invalidInput(w, err.Error())
+		return
+	}
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "backup.remote_set", "backup_remote", "1", v.URL, // checked: no credentials or query in it
+		map[string]any{"enabled": v.Enabled, "password_changed": in.Password != nil})
+	writeJSON(w, http.StatusOK, map[string]any{"remote": v})
+}
+
+func (s *server) adminDeleteBackupRemote(w http.ResponseWriter, r *http.Request) {
+	if err := s.deps.Backup.DeleteRemote(r.Context()); err != nil {
+		internalError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "backup.remote_delete", "backup_remote", "1", "", nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// adminTestBackupRemote checks the stored target; the outcome is the
+// answer ({"ok": true} or {"ok": false, "error": …}), not an HTTP error.
+func (s *server) adminTestBackupRemote(w http.ResponseWriter, r *http.Request) {
+	err := s.deps.Backup.TestRemote(r.Context())
+	switch {
+	case errors.Is(err, backup.ErrRemoteNotConfigured):
+		notFound(w, r)
+	case err != nil:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	}
 }
 
 // backupError answers the errors of the backup service.

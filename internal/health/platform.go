@@ -34,6 +34,7 @@ const (
 	// Raised by the backup package (Config.Extra).
 	KindBackupFailed       = "backup_failed"
 	KindBackupTargetFailed = "backup_target_failed"
+	KindBackupRemoteFailed = "backup_remote_failed"
 	KindSecretsUnreadable  = "secrets_unreadable"
 	// Raised by the apps package (Config.Extra): an app's upstream does not
 	// answer, or installed apps exist but the supervisor does not.

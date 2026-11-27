@@ -203,7 +203,8 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	// The rate limit clock stands still unless a test moves it: slow
 	// (race-instrumented) Argon2 must not refill the budget during a test.
 	rl := &fakeClock{t: time.Now()}
-	bk := backup.New(backup.Config{DB: db, Layout: layout, Settings: st})
+	bk := backup.New(backup.Config{DB: db, Layout: layout, Settings: st, Box: box,
+		SecretKey: func() ([]byte, error) { return secrets.ReadKeyFile(layout.SecretKey()) }})
 	mq, err := mqtt.New(db, mqtt.Options{LocalAddr: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
