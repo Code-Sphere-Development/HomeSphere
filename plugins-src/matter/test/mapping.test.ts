@@ -158,6 +158,8 @@ describe("mapNode", () => {
     const thread = { threadNetworkDiagnostics: { neighborTable: [{ averageRssi: -80, lastRssi: -79 }, { averageRssi: null, lastRssi: -70 }] } };
     expect(capabilityState(w.bindings[0]!, thread)).toEqual({ value: -70 });
     expect(capabilityState(w.bindings[0]!, { threadNetworkDiagnostics: { neighborTable: [] } })).toBeUndefined();
+    // An implausible average (BILRESA: -10 dBm) gives way to the last RSSI.
+    expect(capabilityState(w.bindings[0]!, { threadNetworkDiagnostics: { neighborTable: [{ averageRssi: -10, lastRssi: -75 }] } })).toEqual({ value: -75 });
 
     const hub: NodeSnapshot = { nodeId: "11", basic: {}, endpoints: [
       { number: 0, deviceTypes: [], clusters: { wifiNetworkDiagnostics: { rssi: -50 } } },

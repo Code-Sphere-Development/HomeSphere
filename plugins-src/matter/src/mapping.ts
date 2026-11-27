@@ -160,6 +160,10 @@ function switchTags(ep: EndpointSnapshot): { rotation?: string; name?: string } 
   return num ? { name: `${titles.button} ${num}` } : {};
 }
 
+// Average RSSI above this is not a real Thread link (the IKEA BILRESA reports
+// -10 dBm next to a last RSSI of -75): the last RSSI counts then.
+const plausibleRssiMax = -20;
+
 /** The strongest link of a Thread neighbour table (average, else last RSSI). */
 function bestNeighbourRssi(table: unknown): number | undefined {
   if (!Array.isArray(table)) return undefined;
@@ -167,7 +171,8 @@ function bestNeighbourRssi(table: unknown): number | undefined {
   for (const n of table) {
     if (!n || typeof n !== "object") continue;
     const e = n as Record<string, unknown>;
-    const v = num(e.averageRssi) ?? num(e.lastRssi);
+    const avg = num(e.averageRssi);
+    const v = avg !== undefined && avg <= plausibleRssiMax ? avg : num(e.lastRssi);
     if (v !== undefined && (best === undefined || v > best)) best = v;
   }
   return best;
