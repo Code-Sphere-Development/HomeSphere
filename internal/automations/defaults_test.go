@@ -446,3 +446,34 @@ func TestTriggerCapabilityInNotify(t *testing.T) {
 		t.Fatalf("notification %+v", got)
 	}
 }
+
+func TestSmokeDefaultWatchesSmokeAndCO(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	in := f.defaultsInput()
+	in.Capabilities = []DefaultCap{{ID: f.caps["sensor"], DisplayType: "smoke"}, {ID: f.caps["lock"], DisplayType: "co"}}
+	if err := f.svc.EnsureDefaults(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	id, _, found, err := f.svc.DefaultRule(ctx, DefaultSmokeAlarm)
+	if err != nil || !found {
+		t.Fatalf("smoke default: found=%v err=%v", found, err)
+	}
+	a, err := f.svc.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d EventDefinition
+	if err := json.Unmarshal(a.Definition, &d); err != nil {
+		t.Fatal(err)
+	}
+	var watched []string
+	for _, tr := range d.Triggers {
+		watched = append(watched, tr.CapabilityID)
+	}
+	want := []string{f.caps["sensor"], f.caps["lock"]}
+	slices.Sort(want)
+	if a.Name != "Rauch- oder CO-Alarm" || d.Actions[0].Level != LevelCritical || !slices.Equal(watched, want) {
+		t.Fatalf("smoke default: %q %+v", a.Name, d)
+	}
+}

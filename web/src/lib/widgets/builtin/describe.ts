@@ -97,7 +97,7 @@ export function describe(cap: Capability, s: CapabilityState, t: Translate, isGr
     }
     case 'binary_sensor': {
       const on = bool(r, 'on');
-      const kind = ['door', 'window', 'motion', 'water'].includes(cap.display_type) ? cap.display_type : 'default';
+      const kind = ['door', 'window', 'motion', 'water', 'smoke', 'co'].includes(cap.display_type) ? cap.display_type : 'default';
       if (on === undefined) return { text: cap1(t('state.unknown')), active: undefined };
       return { text: cap1(t(`binary.${kind}.${on ? 'on' : 'off'}`)), active: on };
     }

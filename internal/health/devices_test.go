@@ -581,3 +581,22 @@ func TestMassOutageWithoutPluginInfo(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+func TestSmokeDetectorFault(t *testing.T) {
+	f := newFixture(t)
+	c := f.capability("smoke", devices.PluginCapability{Key: "smoke", Type: devices.CapBinarySensor, DisplayHint: "smoke"})
+	f.report("smoke", devices.AvailAvailable, `{"on":false,"fault":false,"end_of_service":false}`, f.clock.now())
+	if _, ok := find(f.check(), KindDeviceFault, c); ok {
+		t.Fatal("fault without one")
+	}
+	f.report("smoke", devices.AvailAvailable, `{"on":false,"fault":false,"end_of_service":true}`, f.clock.now())
+	if p, ok := find(f.check(), KindDeviceFault, c); !ok || p.Severity != SeverityProblem || p.Detail["end_of_service"] != true {
+		t.Errorf("end of service: %v %+v", ok, p)
+	}
+	// Other binary sensors' fields mean nothing here.
+	d := f.capability("door", devices.PluginCapability{Key: "door", Type: devices.CapBinarySensor, DisplayHint: "door"})
+	f.report("door", devices.AvailAvailable, `{"on":false,"fault":true}`, f.clock.now())
+	if _, ok := find(f.check(), KindDeviceFault, d); ok {
+		t.Error("door with fault field")
+	}
+}

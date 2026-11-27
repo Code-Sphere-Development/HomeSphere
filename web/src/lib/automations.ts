@@ -119,7 +119,7 @@ export const TASK_DUE_DAYS_MAX = 365;
 export const AWAIT_TRIGGER_TYPES = ['event', 'availability', 'health'] as const;
 
 /** Health trigger kinds about devices; anything else is administrator information (see validate.go). */
-export const DEVICE_HEALTH_KINDS = ['unavailable', 'unresponsive', 'stale', 'battery_low', 'signal_weak', 'command_unconfirmed'];
+export const DEVICE_HEALTH_KINDS = ['unavailable', 'unresponsive', 'stale', 'battery_low', 'signal_weak', 'device_fault', 'command_unconfirmed'];
 export const PLATFORM_HEALTH_KINDS = [
   'mass_outage',
   'plugin_down',

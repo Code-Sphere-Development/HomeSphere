@@ -33,6 +33,7 @@ const (
 	KindStale        = "stale"
 	KindBatteryLow   = "battery_low"
 	KindSignalWeak   = "signal_weak"
+	KindDeviceFault  = "device_fault"
 )
 
 // Device check thresholds.
@@ -294,6 +295,15 @@ func checkDevices(in deviceInput) deviceResult {
 					details["battery"] = v
 				}
 				add(KindBatteryLow, severity, time.Time{}, details)
+			}
+		}
+		// A smoke or CO detector reporting a fault or its end of service
+		// no longer protects: a problem, not a warning.
+		if c.Type == devices.CapBinarySensor && (c.DisplayType == "smoke" || c.DisplayType == "co") {
+			fault, _ := rep["fault"].(bool)
+			expired, _ := rep["end_of_service"].(bool)
+			if fault || expired {
+				add(KindDeviceFault, SeverityProblem, time.Time{}, map[string]any{"fault": fault, "end_of_service": expired})
 			}
 		}
 		if lq, ok := linkQuality(c, rep); ok && lq < signalWeakBelow {

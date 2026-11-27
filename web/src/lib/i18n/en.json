@@ -248,6 +248,14 @@
       "on": "water detected",
       "off": "dry"
     },
+    "smoke": {
+      "on": "Smoke detected",
+      "off": "no smoke"
+    },
+    "co": {
+      "on": "CO detected",
+      "off": "no CO"
+    },
     "default": {
       "on": "on",
       "off": "off"
@@ -356,6 +364,8 @@
     "window": "Window",
     "motion": "Motion",
     "water": "Water",
+    "smoke": "Smoke",
+    "co": "Carbon monoxide",
     "temperature": "Temperature",
     "humidity": "Humidity",
     "battery": "Battery",
@@ -418,6 +428,7 @@
       "stale": "no longer reporting",
       "battery_low": "battery low",
       "signal_weak": "weak signal",
+      "device_fault": "device reports a fault",
       "plugin_down": "plugin down",
       "plugin_restarting": "plugin keeps restarting",
       "launcher_gone": "launcher missing",
@@ -2102,6 +2113,14 @@
       "water": {
         "on": "wet",
         "off": "dry"
+      },
+      "smoke": {
+        "on": "smoke",
+        "off": "no smoke"
+      },
+      "co": {
+        "on": "CO",
+        "off": "no CO"
       },
       "door": {
         "on": "open",

@@ -158,6 +158,8 @@ var displayCompat = map[DisplayType][]CapType{
 	"window":      {CapBinarySensor},
 	"motion":      {CapBinarySensor},
 	"water":       {CapBinarySensor},
+	"smoke":       {CapBinarySensor},
+	"co":          {CapBinarySensor},
 	"temperature": {CapSensor},
 	"humidity":    {CapSensor},
 	"battery":     {CapSensor},

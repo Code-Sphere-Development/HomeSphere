@@ -248,6 +248,14 @@
       "on": "Wasser erkannt",
       "off": "trocken"
     },
+    "smoke": {
+      "on": "Rauch erkannt",
+      "off": "kein Rauch"
+    },
+    "co": {
+      "on": "CO erkannt",
+      "off": "kein CO"
+    },
     "default": {
       "on": "an",
       "off": "aus"
@@ -356,6 +364,8 @@
     "window": "Fenster",
     "motion": "Bewegung",
     "water": "Wasser",
+    "smoke": "Rauch",
+    "co": "Kohlenmonoxid",
     "temperature": "Temperatur",
     "humidity": "Luftfeuchte",
     "battery": "Batterie",
@@ -418,6 +428,7 @@
       "stale": "meldet sich nicht mehr",
       "battery_low": "Batterie schwach",
       "signal_weak": "schwaches Signal",
+      "device_fault": "Gerät meldet Störung",
       "plugin_down": "Plugin ausgefallen",
       "plugin_restarting": "Plugin startet wiederholt neu",
       "launcher_gone": "Startprozess fehlt",
@@ -2102,6 +2113,14 @@
       "water": {
         "on": "nass",
         "off": "trocken"
+      },
+      "smoke": {
+        "on": "Rauch",
+        "off": "kein Rauch"
+      },
+      "co": {
+        "on": "CO",
+        "off": "kein CO"
       },
       "door": {
         "on": "offen",

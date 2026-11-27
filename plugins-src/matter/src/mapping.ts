@@ -82,6 +82,8 @@ export type Kind =
   | "flow"
   | "air_quality"
   | "occupancy"
+  | "smoke"
+  | "co"
   | "contact"
   | "battery"
   | "door_state"
@@ -116,6 +118,8 @@ const titles: Record<Kind, string> = {
   flow: "Flow",
   air_quality: "Air quality",
   occupancy: "Occupancy",
+  smoke: "Smoke",
+  co: "Carbon monoxide",
   contact: "Contact",
   battery: "Battery",
   door_state: "Door",
@@ -127,6 +131,9 @@ const titles: Record<Kind, string> = {
   button: "Button",
   generic: "Generic",
 };
+
+/** SmokeCoAlarm AlarmState values. */
+const alarmLevels = ["normal", "warning", "critical"] as const;
 
 /** AirQuality enum values 1..6 (0 is unknown). */
 const airQualities = ["good", "fair", "moderate", "poor", "very_poor", "extremely_poor"] as const;
@@ -222,6 +229,11 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
   if (c.pressureMeasurement) out.push({ endpoint: ep.number, kind: "pressure", type: TypeSensor, attributes: { unit: "hPa" } });
   if (c.flowMeasurement) out.push({ endpoint: ep.number, kind: "flow", type: TypeSensor, attributes: { unit: "m³/h" } });
   if (c.airQuality) out.push({ endpoint: ep.number, kind: "air_quality", type: TypeSensor, attributes: { options: [...airQualities] } });
+  if (c.smokeCoAlarm) {
+    const f = features(c.smokeCoAlarm);
+    if (f.smokeAlarm) out.push({ endpoint: ep.number, kind: "smoke", type: TypeBinarySensor, displayHint: "smoke" });
+    if (f.coAlarm) out.push({ endpoint: ep.number, kind: "co", type: TypeBinarySensor, displayHint: "co" });
+  }
   if (c.occupancySensing) out.push({ endpoint: ep.number, kind: "occupancy", type: TypeBinarySensor, displayHint: "motion" });
   if (c.booleanState) {
     const contact = ep.deviceTypes.includes(DeviceType.ContactSensor);
@@ -407,6 +419,22 @@ export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Re
       // 0 is "unknown": no value then.
       const q = num(c.airQuality?.airQuality);
       if (q !== undefined && q > 0) r.value = airQualities[q - 1] ?? "unknown";
+      break;
+    }
+    case "smoke":
+    case "co": {
+      // AlarmState: 0 normal, 1 warning, 2 critical. An alarm from an
+      // interconnected detector counts as well.
+      const a = c.smokeCoAlarm;
+      const own = num(b.kind === "smoke" ? a?.smokeState : a?.coState);
+      const linked = num(b.kind === "smoke" ? a?.interconnectSmokeAlarm : a?.interconnectCoAlarm) ?? 0;
+      if (own === undefined) break;
+      const level = Math.max(own, linked);
+      r.on = level > 0;
+      r.level = alarmLevels[level] ?? "critical";
+      if (typeof a?.testInProgress === "boolean") r.test = a.testInProgress;
+      if (typeof a?.hardwareFaultAlert === "boolean") r.fault = a.hardwareFaultAlert;
+      if (num(a?.endOfServiceAlert) !== undefined) r.end_of_service = num(a?.endOfServiceAlert) === 1;
       break;
     }
     case "occupancy": {

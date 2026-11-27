@@ -123,6 +123,28 @@ describe("mapNode", () => {
     expect(capabilityState(bindings[2]!, { airQuality: { airQuality: 0 } })).toBeUndefined();
   });
 
+  test("smoke/CO alarm: one binary sensor per feature, warning and interconnect count", () => {
+    const alarm = (over: Record<string, unknown>) => ({
+      smokeCoAlarm: { featureMap: { smokeAlarm: true, coAlarm: true }, smokeState: 0, coState: 0, interconnectSmokeAlarm: 0, interconnectCoAlarm: 0, hardwareFaultAlert: false, endOfServiceAlert: 0, testInProgress: false, ...over },
+    });
+    const n: NodeSnapshot = { nodeId: "7", basic: {}, endpoints: [{ number: 1, deviceTypes: [], clusters: alarm({}) }] };
+    const { device, bindings } = mapNode(n);
+    expect(device.capabilities.map((c) => [c.externalId, c.type, c.displayHint])).toEqual([
+      ["7/1/smoke", "binary_sensor", "smoke"],
+      ["7/1/co", "binary_sensor", "co"],
+    ]);
+    const [smoke, co] = bindings;
+    expect(capabilityState(smoke!, alarm({}))).toEqual({ on: false, level: "normal", test: false, fault: false, end_of_service: false });
+    expect(capabilityState(smoke!, alarm({ smokeState: 1 }))).toMatchObject({ on: true, level: "warning" });
+    expect(capabilityState(smoke!, alarm({ interconnectSmokeAlarm: 2 }))).toMatchObject({ on: true, level: "critical" });
+    expect(capabilityState(co!, alarm({ smokeState: 2 }))).toMatchObject({ on: false });
+    expect(capabilityState(co!, alarm({ coState: 2, endOfServiceAlert: 1 }))).toMatchObject({ on: true, end_of_service: true });
+    expect(capabilityState(smoke!, { smokeCoAlarm: {} })).toBeUndefined();
+    // Only the features the detector has.
+    const smokeOnly: NodeSnapshot = { nodeId: "8", basic: {}, endpoints: [{ number: 1, deviceTypes: [], clusters: { smokeCoAlarm: { featureMap: { smokeAlarm: true } } } }] };
+    expect(mapNode(smokeOnly).device.capabilities.map((c) => c.externalId)).toEqual(["8/1/smoke"]);
+  });
+
   test("generic switch with two endpoints has two event capabilities", () => {
     const sw = (multi: boolean) => ({
       switch: { featureMap: { momentarySwitch: true, momentarySwitchRelease: true, momentarySwitchLongPress: true, momentarySwitchMultiPress: multi } },

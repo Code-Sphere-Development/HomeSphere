@@ -129,7 +129,7 @@ func generatedFor(template string, d devices.DeviceView, c devices.CapabilityVie
 	case "media_player":
 		return genMedia
 	}
-	return genTile // alarm, door, window, motion, water, fan, heating
+	return genTile // alarm, door, window, motion, water, smoke, co, fan, heating
 }
 
 // TaskList is a task list the viewer may see, for the Aufgaben dashboard
