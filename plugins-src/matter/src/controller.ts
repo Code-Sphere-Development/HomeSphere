@@ -15,8 +15,14 @@ import { infrastructureClusters, type EndpointSnapshot, type NodeSnapshot, type 
 import type { MatterEvent } from "./events.js";
 import { logSafe } from "./logtext.js";
 
-/** Cluster behaviors whose state goes into a snapshot: everything but infrastructure (see mapping.ts). */
-const inSnapshot = (id: string) => !infrastructureClusters.has(id);
+/**
+ * Whether a behavior's state goes into a snapshot: cluster behaviors except
+ * infrastructure (see mapping.ts). matter.js also runs behaviors that are no
+ * cluster (commissioning, index, network, parts, icd): those stay out.
+ */
+function inSnapshot(endpoint: any, id: string): boolean {
+  return !infrastructureClusters.has(id) && endpoint?.behaviors?.supported?.[id]?.cluster !== undefined;
+}
 const structureClusters = new Set(["basicInformation", "descriptor"]);
 
 /** Decoded pairing payload: a manual code as given or the values of a QR code. */
@@ -172,7 +178,7 @@ export class MatterController implements Controller {
       switch (change.kind) {
         case "update":
           if (id !== undefined && structureClusters.has(id)) this.listener.structureChanged(nodeId);
-          if (id !== undefined && inSnapshot(id)) this.listener.attributesChanged(nodeId, ep);
+          if (id !== undefined && inSnapshot(change.endpoint, id)) this.listener.attributesChanged(nodeId, ep);
           break;
         case "event":
           if (id === "switch" || id === "doorLock") {
@@ -289,7 +295,7 @@ export class MatterController implements Controller {
     for (const ep of peer.endpoints as Iterable<any>) {
       const supported = Object.keys(ep.behaviors.supported ?? {});
       const clusters: EndpointSnapshot["clusters"] = {};
-      for (const id of supported) if (inSnapshot(id)) clusters[id] = plain(ep.state[id]) as Record<string, unknown>;
+      for (const id of supported) if (inSnapshot(ep, id)) clusters[id] = plain(ep.state[id]) as Record<string, unknown>;
       const list = (ep.state.descriptor?.deviceTypeList ?? []) as { deviceType: number }[];
       endpoints.push({ number: Number(ep.number), deviceTypes: list.map((d) => Number(d.deviceType)), clusters });
     }

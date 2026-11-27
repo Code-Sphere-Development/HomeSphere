@@ -84,7 +84,7 @@ export const mappedClusters = new Set([
   "flowMeasurement",
   "airQuality",
   "smokeCoAlarm",
-  "wifiNetworkDiagnostics",
+  "wiFiNetworkDiagnostics",
   "threadNetworkDiagnostics",
   "occupancySensing",
   "booleanState",
@@ -366,7 +366,7 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
   if (c.airQuality) out.push({ endpoint: ep.number, kind: "air_quality", type: TypeSensor, attributes: { options: [...airQualities] } });
   // Radio diagnostics of the node (root endpoint): Wi-Fi RSSI or the best
   // Thread neighbour link.
-  if (c.wifiNetworkDiagnostics || c.threadNetworkDiagnostics)
+  if (c.wiFiNetworkDiagnostics || c.threadNetworkDiagnostics)
     out.push({ endpoint: ep.number, kind: "rssi", type: TypeSensor, attributes: { unit: "dBm" } });
   if (c.smokeCoAlarm) {
     const f = features(c.smokeCoAlarm);
@@ -575,7 +575,7 @@ export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Re
       break;
     }
     case "rssi": {
-      const v = num(c.wifiNetworkDiagnostics?.rssi) ?? bestNeighbourRssi(c.threadNetworkDiagnostics?.neighborTable);
+      const v = num(c.wiFiNetworkDiagnostics?.rssi) ?? bestNeighbourRssi(c.threadNetworkDiagnostics?.neighborTable);
       if (v !== undefined) r.value = v;
       break;
     }

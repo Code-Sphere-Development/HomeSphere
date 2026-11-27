@@ -149,7 +149,7 @@ describe("mapNode", () => {
 
   test("signal strength: Wi-Fi RSSI or the best Thread neighbour; a hub stays a Bridge", () => {
     const wifi: NodeSnapshot = { nodeId: "10", basic: {}, endpoints: [
-      { number: 0, deviceTypes: [], clusters: { wifiNetworkDiagnostics: { rssi: -61 } } },
+      { number: 0, deviceTypes: [], clusters: { wiFiNetworkDiagnostics: { rssi: -61 } } },
       { number: 1, deviceTypes: [], clusters: { onOff: { onOff: true } } },
     ] };
     const w = mapNode(wifi);
@@ -162,7 +162,7 @@ describe("mapNode", () => {
     expect(capabilityState(w.bindings[0]!, { threadNetworkDiagnostics: { neighborTable: [{ averageRssi: -10, lastRssi: -75 }] } })).toEqual({ value: -75 });
 
     const hub: NodeSnapshot = { nodeId: "11", basic: {}, endpoints: [
-      { number: 0, deviceTypes: [], clusters: { wifiNetworkDiagnostics: { rssi: -50 } } },
+      { number: 0, deviceTypes: [], clusters: { wiFiNetworkDiagnostics: { rssi: -50 } } },
       { number: 1, deviceTypes: [DeviceType.Aggregator], clusters: {} },
     ] };
     expect(mapNode(hub).device.capabilities.map((c) => [c.externalId, c.name])).toEqual([["11/0/rssi", "Signal strength"], ["11/0/generic", "Bridge"]]);
