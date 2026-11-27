@@ -362,7 +362,9 @@
       "forced_open": "Tür aufgebrochen",
       "wrong_code_limit": "Zu viele falsche Codes",
       "tampered": "Manipulation erkannt",
-      "operation_error": "Bedienung fehlgeschlagen"
+      "operation_error": "Bedienung fehlgeschlagen",
+      "rotate_cw": "Rechts gedreht",
+      "rotate_ccw": "Links gedreht"
     },
     "sources": {
       "manual": "von Hand",
@@ -375,7 +377,8 @@
       "rfid": "Karte/Chip",
       "biometric": "Fingerabdruck",
       "aliro": "Aliro"
-    }
+    },
+    "steps": "{n} Schritte"
   },
   "display_types": {
     "light": "Licht",

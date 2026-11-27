@@ -22,6 +22,8 @@ export interface ButtonEvent {
   seq: number;
   /** Lock events: how the lock was operated (keypad, remote, manual, …). */
   source?: string;
+  /** Wheel events: the detents turned since the last report. */
+  steps?: number;
 }
 
 /** Translates the events of one endpoint into event capability states. */
@@ -146,5 +148,58 @@ export class LockEventTranslator implements EventTranslator {
     const src = lockSources[Number(p.operationSource)];
     if (e.name !== "doorLockAlarm" && src !== undefined) out.source = src;
     return out;
+  }
+}
+
+/** Events of a scroll wheel endpoint (one per direction). */
+export const EventRotateCW = "rotate_cw";
+export const EventRotateCCW = "rotate_ccw";
+
+/**
+ * Translates a scroll wheel endpoint: each detent is a press of a
+ * MultiPress switch. Every press is reported at once with the detents since
+ * the last report, so dimming follows the wheel; MultiPressComplete only
+ * reports detents the ongoing events missed.
+ */
+export class RotaryEventTranslator implements EventTranslator {
+  private last: bigint;
+  private counted = 0;
+
+  constructor(
+    private readonly event: string,
+    lastNumber: bigint | number = -1n,
+  ) {
+    this.last = BigInt(lastNumber);
+  }
+
+  get lastNumber(): bigint {
+    return this.last;
+  }
+
+  translate(e: MatterEvent): ButtonEvent | undefined {
+    const n = BigInt(e.number);
+    if (n <= this.last) return undefined;
+    this.last = n;
+    const p = e.payload ?? {};
+    let total: number;
+    switch (e.name) {
+      case "initialPress":
+        this.counted = 0;
+        total = 1;
+        break;
+      case "multiPressOngoing":
+        total = Number(p.currentNumberOfPressesCounted ?? 0);
+        break;
+      case "multiPressComplete":
+        total = Number(p.totalNumberOfPressesCounted ?? 0);
+        break;
+      default:
+        return undefined;
+    }
+    const steps = total - this.counted;
+    if (e.name === "multiPressComplete") this.counted = 0;
+    else if (steps > 0) this.counted = total;
+    if (!(steps > 0)) return undefined;
+    return { event: this.event, seq: Number(n), steps };
   }
 }

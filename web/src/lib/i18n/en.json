@@ -362,7 +362,9 @@
       "forced_open": "Door forced open",
       "wrong_code_limit": "Too many wrong codes",
       "tampered": "Tampering detected",
-      "operation_error": "Operation failed"
+      "operation_error": "Operation failed",
+      "rotate_cw": "Turned clockwise",
+      "rotate_ccw": "Turned counter-clockwise"
     },
     "sources": {
       "manual": "by hand",
@@ -375,7 +377,8 @@
       "rfid": "card/tag",
       "biometric": "fingerprint",
       "aliro": "Aliro"
-    }
+    },
+    "steps": "{n} steps"
   },
   "display_types": {
     "light": "Light",

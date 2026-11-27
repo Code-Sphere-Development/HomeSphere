@@ -34,3 +34,8 @@ test('formatEvent names a lock event with how the lock was operated', () => {
   expect(formatEvent({ reported: { event: 'jammed', seq: 5 }, reported_at: at }, t)).toBe('Zuletzt: Schloss blockiert, 10:31');
   expect(formatEvent({ reported: { event: 'locked', seq: 6, source: 'unspecified' }, reported_at: at }, t)).toBe('Zuletzt: Zugesperrt, 10:31');
 });
+
+test('formatEvent counts the detents of a wheel event', () => {
+  expect(formatEvent({ reported: { event: 'rotate_cw', seq: 2, steps: 3 }, reported_at: at }, t)).toBe('Zuletzt: Rechts gedreht · 3 Schritte, 10:31');
+  expect(formatEvent({ reported: { event: 'rotate_ccw', seq: 3, steps: 1 }, reported_at: at }, t)).toBe('Zuletzt: Links gedreht, 10:31');
+});

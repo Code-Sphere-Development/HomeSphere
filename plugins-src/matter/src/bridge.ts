@@ -5,7 +5,7 @@
 import { ErrUnavailable, PluginError, ReasonNoResponse, TypeEvent, type Device } from "@smarthome/plugin-sdk";
 import type { Controller, ControllerListener } from "./controller.js";
 import type { EventTranslator, MatterEvent } from "./events.js";
-import { LockEventTranslator, SwitchEventTranslator } from "./events.js";
+import { LockEventTranslator, RotaryEventTranslator, SwitchEventTranslator } from "./events.js";
 import { capabilityState, capId, mapNode, parseCapId, planCommand, type Binding, type CommandMemo, type NodeSnapshot } from "./mapping.js";
 
 /** The part of the SDK client the bridge uses. */
@@ -139,8 +139,9 @@ export class Bridge implements ControllerListener {
       if (list.length < maxPendingEvents) list.push({ endpoint, event });
       return;
     }
-    const id = capId(nodeId, endpoint, event.cluster === "doorLock" ? "lock_event" : "button");
-    if (!n.bindings.some((b) => b.capId === id)) return;
+    const lock = event.cluster === "doorLock";
+    const id = n.bindings.find((b) => b.endpoint === endpoint && b.type === TypeEvent && (b.kind === "lock_event") === lock)?.capId;
+    if (!id) return;
     const t = n.translators.get(id);
     if (!t) return;
     const out = t.translate(event);
@@ -201,6 +202,11 @@ export class Bridge implements ControllerListener {
       if (b.type !== TypeEvent) continue;
       if (b.kind === "lock_event") {
         if (!entry.translators.has(b.capId)) entry.translators.set(b.capId, new LockEventTranslator(this.store.lastEvent(b.capId)));
+        continue;
+      }
+      if (b.kind === "rotary") {
+        const events = (device.capabilities.find((c) => c.externalId === b.capId)?.attributes?.events ?? []) as string[];
+        if (!entry.translators.has(b.capId)) entry.translators.set(b.capId, new RotaryEventTranslator(events[0] ?? "", this.store.lastEvent(b.capId)));
         continue;
       }
       const ep = snap.endpoints.find((e) => e.number === b.endpoint);

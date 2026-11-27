@@ -166,6 +166,23 @@ describe("mapNode", () => {
     expect(mapNode(hub).device.capabilities.map((c) => [c.externalId, c.name])).toEqual([["11/0/rssi", "Signal strength"], ["11/0/generic", "Bridge"]]);
   });
 
+  test("scroll wheel (BILRESA): tagged endpoints become wheel directions and numbered buttons", () => {
+    const sw = (longPress: boolean) => ({ featureMap: { momentarySwitch: true, momentarySwitchMultiPress: true, momentarySwitchLongPress: longPress } });
+    const tags = (n: string, ...rest: Record<string, unknown>[]) => ({ tagList: [{ mfgCode: null, namespaceId: 8, tag: 6, label: n }, ...rest] });
+    const n: NodeSnapshot = { nodeId: "12", basic: {}, endpoints: [
+      { number: 1, deviceTypes: [15], clusters: { switch: sw(false), descriptor: tags("1", { namespaceId: 67, tag: 3 }, { namespaceId: 67, tag: 8, label: "rotary" }) } },
+      { number: 2, deviceTypes: [15], clusters: { switch: sw(false), descriptor: tags("1", { namespaceId: 67, tag: 4 }, { namespaceId: 67, tag: 8, label: "rotary" }) } },
+      { number: 3, deviceTypes: [15], clusters: { switch: sw(true), descriptor: tags("1", { namespaceId: 67, tag: 2 }, { namespaceId: 67, tag: 8, label: "button" }) } },
+      { number: 4, deviceTypes: [15], clusters: { switch: sw(true) } },
+    ] };
+    expect(mapNode(n).device.capabilities.map((c) => [c.externalId, c.name, c.attributes?.events])).toEqual([
+      ["12/1/rotary", "Wheel 1 clockwise", ["rotate_cw"]],
+      ["12/2/rotary", "Wheel 1 counter-clockwise", ["rotate_ccw"]],
+      ["12/3/button", "Button 1", ["press", "double_press", "triple_press", "long_press", "long_release"]],
+      ["12/4/button", "Button 4", ["press", "double_press", "triple_press", "long_press", "long_release"]],
+    ]);
+  });
+
   test("generic switch with two endpoints has two event capabilities", () => {
     const sw = (multi: boolean) => ({
       switch: { featureMap: { momentarySwitch: true, momentarySwitchRelease: true, momentarySwitchLongPress: true, momentarySwitchMultiPress: multi } },

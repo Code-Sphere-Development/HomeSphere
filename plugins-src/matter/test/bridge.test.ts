@@ -167,6 +167,20 @@ describe("Bridge", () => {
     expect(store.lastEvent("5/1/lock_event")).toBe(5n);
   });
 
+  test("wheel detents go to the wheel's event capability with their steps", () => {
+    const { rep, ctrl, bridge } = setup();
+    const descriptor = { tagList: [{ namespaceId: 8, tag: 6, label: "1" }, { namespaceId: 67, tag: 4 }, { namespaceId: 67, tag: 8, label: "rotary" }] };
+    ctrl.snap = { nodeId: "5", basic: { productName: "Wheel" }, endpoints: [{ number: 2, deviceTypes: [15], clusters: { descriptor, switch: { featureMap: { momentarySwitch: true, momentarySwitchMultiPress: true } } } }] };
+    bridge.syncNode("5");
+    rep.states = [];
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "initialPress", number: 1 });
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "multiPressOngoing", payload: { currentNumberOfPressesCounted: 4 }, number: 2 });
+    expect(rep.states).toEqual([
+      { id: "5/2/rotary", avail: "available", reason: "", reported: { event: "rotate_ccw", seq: 1, steps: 1 } },
+      { id: "5/2/rotary", avail: "available", reason: "", reported: { event: "rotate_ccw", seq: 2, steps: 3 } },
+    ]);
+  });
+
   test("events at or below the stored number are not reported again after a restart", () => {
     const rep = new FakeReporter();
     const store = new FakeStore();

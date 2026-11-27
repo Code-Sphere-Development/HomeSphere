@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { buttonEvents, LockEventTranslator, SwitchEventTranslator } from "../src/events.js";
+import { buttonEvents, LockEventTranslator, RotaryEventTranslator, SwitchEventTranslator } from "../src/events.js";
 
 describe("SwitchEventTranslator", () => {
   test("MultiPressComplete(2) is double_press", () => {
@@ -86,5 +86,21 @@ describe("LockEventTranslator", () => {
     expect(t.translate(ev("lockOperation", { lockOperationType: 2 }, 7))).toBeUndefined();
     expect(t.translate(ev("lockUserChange", {}, 8))).toBeUndefined();
     expect(t.lastNumber).toBe(8n);
+  });
+});
+
+describe("RotaryEventTranslator", () => {
+  const ev = (name: string, payload: Record<string, unknown>, number: number) => ({ cluster: "switch" as const, name, payload, number });
+
+  test("every detent at once, the completion only adds what was missed", () => {
+    const t = new RotaryEventTranslator("rotate_cw");
+    expect(t.translate(ev("initialPress", { newPosition: 1 }, 1))).toEqual({ event: "rotate_cw", seq: 1, steps: 1 });
+    expect(t.translate(ev("shortRelease", {}, 2))).toBeUndefined();
+    expect(t.translate(ev("multiPressOngoing", { currentNumberOfPressesCounted: 3 }, 3))).toEqual({ event: "rotate_cw", seq: 3, steps: 2 });
+    expect(t.translate(ev("multiPressComplete", { totalNumberOfPressesCounted: 5 }, 4))).toEqual({ event: "rotate_cw", seq: 4, steps: 2 });
+    // The next turn starts counting anew; a completion without new detents reports nothing.
+    expect(t.translate(ev("initialPress", {}, 5))).toEqual({ event: "rotate_cw", seq: 5, steps: 1 });
+    expect(t.translate(ev("multiPressComplete", { totalNumberOfPressesCounted: 1 }, 6))).toBeUndefined();
+    expect(t.translate(ev("multiPressComplete", { totalNumberOfPressesCounted: 1 }, 6))).toBeUndefined();
   });
 });

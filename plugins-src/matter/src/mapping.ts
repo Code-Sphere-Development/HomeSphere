@@ -24,7 +24,7 @@ import {
   type Identifier,
 } from "@smarthome/plugin-sdk";
 import { hexToHS, hexToXY, hsToHex, isHexColor, xyToHex } from "./color.js";
-import { buttonEvents, lockEvents } from "./events.js";
+import { buttonEvents, EventRotateCCW, EventRotateCW, lockEvents } from "./events.js";
 
 /** State of the clusters of one endpoint, keyed by matter.js behavior ID (onOff, levelControl, …). */
 export type Clusters = Record<string, Record<string, unknown> | undefined>;
@@ -94,6 +94,7 @@ export type Kind =
   | "energy"
   | "button"
   | "lock_event"
+  | "rotary"
   | "rssi"
   | "generic";
 
@@ -132,9 +133,32 @@ const titles: Record<Kind, string> = {
   energy: "Energy",
   button: "Button",
   lock_event: "Lock events",
+  rotary: "Wheel",
   rssi: "Signal strength",
   generic: "Generic",
 };
+
+// Semantic tags (Descriptor TagList): namespace 0x08 "Common Number" numbers
+// a group of controls, namespace 0x43 "Switches" says Up (3) / Down (4); a
+// manufacturer label "rotary" marks a scroll wheel (IKEA BILRESA).
+const nsCommonNumber = 0x08;
+const nsSwitches = 0x43;
+
+/** What the tags of a switch endpoint say: the wheel direction and a name. */
+function switchTags(ep: EndpointSnapshot): { rotation?: string; name?: string } {
+  const list = ep.clusters.descriptor?.tagList;
+  if (!Array.isArray(list)) return {};
+  const tags = list.filter((t): t is Record<string, unknown> => !!t && typeof t === "object");
+  const has = (ns: number, tag: number) => tags.some((t) => t.namespaceId === ns && t.tag === tag);
+  const rotary = tags.some((t) => t.namespaceId === nsSwitches && typeof t.label === "string" && t.label.toLowerCase() === "rotary");
+  const group = tags.find((t) => t.namespaceId === nsCommonNumber);
+  const num = typeof group?.label === "string" && group.label !== "" ? group.label : group ? String(group.tag) : "";
+  if (rotary && (has(nsSwitches, 3) || has(nsSwitches, 4))) {
+    const cw = has(nsSwitches, 3);
+    return { rotation: cw ? EventRotateCW : EventRotateCCW, name: `${titles.rotary}${num ? ` ${num}` : ""} ${cw ? "clockwise" : "counter-clockwise"}` };
+  }
+  return num ? { name: `${titles.button} ${num}` } : {};
+}
 
 /** The strongest link of a Thread neighbour table (average, else last RSSI). */
 function bestNeighbourRssi(table: unknown): number | undefined {
@@ -205,6 +229,8 @@ interface Candidate {
   displayHint?: string;
   confirms?: boolean;
   attributes?: Record<string, unknown>;
+  /** A name from the endpoint's semantic tags, instead of the kind's title. */
+  name?: string;
 }
 
 /** Capabilities of one endpoint, in a fixed order. */
@@ -268,8 +294,11 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
     out.push({ endpoint: ep.number, kind: "battery", type: TypeSensor, displayHint: "battery", attributes: { unit: "%" } });
   if (c.electricalPowerMeasurement) out.push({ endpoint: ep.number, kind: "power", type: TypeSensor, attributes: { unit: "W" } });
   if (c.electricalEnergyMeasurement) out.push({ endpoint: ep.number, kind: "energy", type: TypeSensor, attributes: { unit: "kWh" } });
-  if (c.switch && features(c.switch).momentarySwitch)
-    out.push({ endpoint: ep.number, kind: "button", type: TypeEvent, attributes: { events: buttonEvents(features(c.switch)) } });
+  if (c.switch && features(c.switch).momentarySwitch) {
+    const tag = switchTags(ep);
+    if (tag.rotation) out.push({ endpoint: ep.number, kind: "rotary", type: TypeEvent, attributes: { events: [tag.rotation] }, name: tag.name });
+    else out.push({ endpoint: ep.number, kind: "button", type: TypeEvent, attributes: { events: buttonEvents(features(c.switch)) }, name: tag.name });
+  }
   return out;
 }
 
@@ -322,7 +351,7 @@ export function mapNode(n: NodeSnapshot, name?: string): { device: Device; bindi
   const bindings: Binding[] = [];
   for (const c of cands) {
     const id = capId(n.nodeId, c.endpoint, c.kind);
-    const title = (perKind.get(c.kind) ?? 0) > 1 ? `${titles[c.kind]} ${c.endpoint}` : titles[c.kind];
+    const title = c.name ?? ((perKind.get(c.kind) ?? 0) > 1 ? `${titles[c.kind]} ${c.endpoint}` : titles[c.kind]);
     const cap: Capability = { externalId: id, key: `${c.endpoint}_${c.kind}`, name: title, type: c.type };
     if (c.displayHint) cap.displayHint = c.displayHint;
     if (c.confirms) cap.confirmsState = true;
@@ -523,6 +552,7 @@ export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Re
       break;
     }
     case "button":
+    case "rotary":
     case "lock_event":
     case "generic":
       return undefined;

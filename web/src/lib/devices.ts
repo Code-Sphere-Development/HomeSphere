@@ -144,5 +144,8 @@ export function formatEvent(
   const source = str(state.reported, 'source');
   const sourceKey = `events.sources.${source}`;
   const via = source && source !== 'unspecified' ? ` · ${t(sourceKey) === sourceKey ? source : t(sourceKey)}` : '';
-  return t(time ? 'events.last' : 'events.last_no_time', { event: (label === key ? name : label) + via, time });
+  // Wheel events count their detents ("Rechts gedreht · 3 Schritte").
+  const steps = num(state.reported, 'steps') ?? 0;
+  const counted = steps > 1 ? ` · ${t('events.steps', { n: steps })}` : '';
+  return t(time ? 'events.last' : 'events.last_no_time', { event: (label === key ? name : label) + via + counted, time });
 }
