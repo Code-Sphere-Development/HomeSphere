@@ -124,6 +124,7 @@
         <input type="password" bind:value={form.password} autocomplete="new-password" placeholder={remote?.has_password ? t('admin.backup.remote.password_keep') : ''} />
       </label>
       {#if remote?.has_password}
+        <p class="meta">{t('admin.backup.remote.password_rebind')}</p>
         <label class="field inline"><input type="checkbox" bind:checked={form.removePassword} disabled={!!form.password} /> {t('admin.backup.remote.password_remove')}</label>
       {/if}
       <label class="field inline"><input type="checkbox" bind:checked={form.enabled} /> {t('admin.backup.remote.enabled')}</label>

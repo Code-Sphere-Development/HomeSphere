@@ -1254,7 +1254,8 @@
         "test_ok": "Verbindung in Ordnung.",
         "test_failed": "Verbindung fehlgeschlagen: {error}",
         "none": "Kein Ziel eingerichtet.",
-        "confirm_delete": "Cloud-Sicherung entfernen? Bereits hochgeladene Dateien bleiben am Ziel."
+        "confirm_delete": "Cloud-Sicherung entfernen? Bereits hochgeladene Dateien bleiben am Ziel.",
+        "password_rebind": "Bei anderem Server oder Benutzer muss das Passwort neu eingegeben werden."
       }
     },
     "helpers": {

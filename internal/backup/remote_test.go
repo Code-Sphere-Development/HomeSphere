@@ -113,6 +113,19 @@ func TestRemoteConfigKeepsPasswordSealed(t *testing.T) {
 	if err := f.svc.TestRemote(ctx); err != nil {
 		t.Fatalf("test: %v", err)
 	}
+	// Another server or user needs the password again (it is not sent elsewhere).
+	for _, in := range []RemoteInput{
+		{URL: "https://evil.example/dav/", Username: "anna", Enabled: true},
+		{URL: d.srv.URL + "/backups/", Username: "bert", Enabled: true},
+	} {
+		if _, err := f.svc.SetRemote(ctx, in); !errors.Is(err, ErrRemoteInvalid) {
+			t.Fatalf("%+v without password: %v", in, err)
+		}
+	}
+	// Another directory on the same server keeps it.
+	if v, err = f.svc.SetRemote(ctx, RemoteInput{URL: d.srv.URL + "/backups/", Username: "anna", Enabled: false}); err != nil || !v.HasPassword {
+		t.Fatalf("same origin: %+v %v", v, err)
+	}
 	wrong := "falsch"
 	f.svc.SetRemote(ctx, RemoteInput{URL: d.srv.URL + "/backups/", Username: "anna", Password: &wrong, Enabled: true})
 	if err := f.svc.TestRemote(ctx); err == nil || !strings.Contains(err.Error(), "401") {

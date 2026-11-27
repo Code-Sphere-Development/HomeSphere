@@ -103,7 +103,17 @@ func checkRemoteURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-// SetRemote stores the remote target (password sealed).
+// origin is scheme and host of a checked URL, lower case.
+func origin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
+}
+
+// SetRemote stores the remote target (password sealed). Without a new
+// password the server (scheme and host) and user must stay the same.
 func (s *Service) SetRemote(ctx context.Context, in RemoteInput) (RemoteView, error) {
 	if s.cfg.Box == nil {
 		return RemoteView{}, fmt.Errorf("%w: no secret key", ErrRemoteInvalid)
@@ -117,6 +127,16 @@ func (s *Service) SetRemote(ctx context.Context, in RemoteInput) (RemoteView, er
 	}
 	user := strings.TrimSpace(in.Username)
 	if in.Password == nil {
+		// The stored password belongs to its server and account: it is not
+		// sent to another origin or used for another user.
+		var oldURL, oldUser, sealed string
+		err := s.cfg.DB.QueryRowContext(ctx, `SELECT url, username, password_sealed FROM backup_remote WHERE id = 1`).Scan(&oldURL, &oldUser, &sealed)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return RemoteView{}, err
+		}
+		if sealed != "" && (origin(oldURL) != origin(u) || oldUser != user) {
+			return RemoteView{}, fmt.Errorf("%w: re-enter the password when changing the server or user", ErrRemoteInvalid)
+		}
 		// Keep the stored password (none for a new target).
 		_, err = s.cfg.DB.ExecContext(ctx, `INSERT INTO backup_remote(id, kind, url, username, enabled) VALUES (1, 'webdav', ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET url = excluded.url, username = excluded.username, enabled = excluded.enabled`,

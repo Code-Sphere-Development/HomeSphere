@@ -1254,7 +1254,8 @@
         "test_ok": "Connection is fine.",
         "test_failed": "Connection failed: {error}",
         "none": "No target set up.",
-        "confirm_delete": "Remove the cloud backup? Files already uploaded stay at the target."
+        "confirm_delete": "Remove the cloud backup? Files already uploaded stay at the target.",
+        "password_rebind": "A different server or user needs the password again."
       }
     },
     "helpers": {
