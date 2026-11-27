@@ -67,7 +67,7 @@
   {:else}
     {@const chrono = [...rows].reverse()}
     {#if numeric}<StatChart rows={chrono} kind="numeric" label={(r) => when(r.start)} value={num} />{/if}
-    {#if onOff}<StatChart rows={chrono} kind="onoff" label={(r) => when(r.start)} value={(v) => formatDuration(v)} />{/if}
+    {#if onOff}<StatChart rows={chrono} kind="onoff" label={(r) => when(r.start)} value={(v) => formatDuration(v)} axis={(v) => `${formatNumber(v / 3600, { maximumFractionDigits: 1 })} h`} />{/if}
     <div class="table-wrap">
       <table>
         <caption class="sr-only">{t('admin.statistics.title', { name: cap.name })}</caption>

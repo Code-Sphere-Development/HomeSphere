@@ -11,12 +11,15 @@
     rows,
     kind,
     label,
-    value
+    value,
+    axis = value
   }: {
     rows: StatPeriod[]; // oldest first
     kind: 'numeric' | 'onoff';
     label: (r: StatPeriod) => string;
     value: (v: number) => string;
+    /** Short form for the axis (default: value). */
+    axis?: (v: number) => string;
   } = $props();
 
   const W = 600;
@@ -66,7 +69,7 @@
   <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-hidden="true" class="chart">
     {#each ticks as tk (tk)}
       <line x1={pad.l} x2={W - pad.r} y1={y(tk)} y2={y(tk)} class="grid" />
-      <text x={pad.l - 6} y={y(tk)} class="axis" text-anchor="end" dominant-baseline="middle">{value(tk)}</text>
+      <text x={pad.l - 6} y={y(tk)} class="axis" text-anchor="end" dominant-baseline="middle">{axis(tk)}</text>
     {/each}
     {#if kind === 'numeric'}
       {#if band}<path d={band} class="band" />{/if}
