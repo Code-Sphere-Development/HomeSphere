@@ -117,6 +117,16 @@ func (s *Sources) ContentClient(src Source) (*http.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.contentClient(local), nil
+}
+
+// PublicContentClient is ContentClient for a fixed public service (GitHub):
+// private addresses are always refused, whatever its host resolves to, so
+// a forged DNS answer cannot open the local network.
+func (s *Sources) PublicContentClient() *http.Client { return s.contentClient(false) }
+
+// contentClient builds the client; local allows private addresses.
+func (s *Sources) contentClient(local bool) *http.Client {
 	dialer := &net.Dialer{Timeout: dialTimeout, Control: func(_, address string, _ syscall.RawConn) error {
 		if !local && s.blocked(address) {
 			return errors.New("Adresse im lokalen Netz, die Quelle liegt nicht dort")
@@ -138,7 +148,7 @@ func (s *Sources) ContentClient(src Source) (*http.Client, error) {
 			}
 			return nil
 		},
-	}, nil
+	}
 }
 
 // redactURL drops userinfo and query, which may carry secrets, for errors

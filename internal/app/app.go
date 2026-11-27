@@ -530,10 +530,10 @@ func (a *App) newMarket(appSuper *appsup.Client, templates *dashboards.TemplateS
 	})
 	// A widget package from the marketplace is not replaced by an upload.
 	a.widgets.IsMarket = a.marketInst.IsMarketWidget
-	// Widget packages from GitHub releases: downloads through the content
-	// client (no private addresses), like marketplace artifacts.
+	// Widget packages from GitHub releases: API and downloads never reach
+	// private addresses, whatever GitHub's names resolve to.
 	a.widgetGH = widgetgh.New(a.db, a.widgets, func() (*http.Client, error) {
-		return a.marketSources.ContentClient(market.Source{URL: widgetgh.APIBase})
+		return a.marketSources.PublicContentClient(), nil
 	}, slog.Default())
 	return nil
 }
