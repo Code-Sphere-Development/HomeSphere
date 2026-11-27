@@ -206,6 +206,9 @@ type Deps struct {
 	Calendars        *calendar.Store
 	CalendarService  *calendar.Service
 	CalendarLocation func() *time.Location
+	// Statistics serves the long-term statistics of capabilities (404
+	// without it); days and months follow CalendarLocation.
+	Statistics StatisticsReader
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
@@ -375,6 +378,7 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/capabilities/{id}/snapshot", s.snapshot)
 		r.Get("/capabilities/{id}/stream", s.cameraStream)
 		r.Get("/capabilities/{id}/history", s.capabilityHistory)
+		r.Get("/capabilities/{id}/statistics", s.capabilityStatistics)
 		r.Get("/plugins", s.listPluginUIs)
 		r.Get("/plugins/{id}/manifest-ui", s.manifestUI)
 		r.Post("/plugins/{id}/actions/{action}", s.pluginAction)

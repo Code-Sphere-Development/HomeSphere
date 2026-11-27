@@ -43,6 +43,7 @@ import (
 	"smarthome/internal/policy"
 	"smarthome/internal/secrets"
 	"smarthome/internal/settings"
+	"smarthome/internal/statistics"
 	"smarthome/internal/store"
 	"smarthome/internal/stream"
 	"smarthome/internal/supervisor"
@@ -106,17 +107,19 @@ type Config struct {
 type App struct {
 	cfg Config
 
-	db          *store.DB
-	bus         *events.Bus
-	settings    *settings.Service
-	identity    *identity.Service
-	grants      *policy.Store
-	engine      *policy.Engine
-	devices     *devices.Registry
-	dashboards  *dashboards.Service
-	widgets     *widgets.Store
-	audit       *audit.Log
-	history     *history.Writer
+	db         *store.DB
+	bus        *events.Bus
+	settings   *settings.Service
+	identity   *identity.Service
+	grants     *policy.Store
+	engine     *policy.Engine
+	devices    *devices.Registry
+	dashboards *dashboards.Service
+	widgets    *widgets.Store
+	audit      *audit.Log
+	history    *history.Writer
+	// stats condenses the history into long-term hourly statistics.
+	stats       *statistics.Service
 	host        *plugins.Host
 	helpers     *helpers.Service
 	automations *automations.Service
@@ -254,6 +257,7 @@ func New(cfg Config) (*App, error) {
 		}
 	}
 	a.history = history.NewWriter(db, a.bus, history.Config{Settings: a.settings})
+	a.stats = statistics.New(db, slog.Default())
 	a.audit.UseSettings(a.settings)
 	a.host = plugins.NewHost(plugins.HostConfig{
 		BundledDirs: bundledDirs(cfg.PluginDirs),
@@ -482,6 +486,7 @@ func New(cfg Config) (*App, error) {
 		Calendars:        a.calendars,
 		CalendarService:  a.calendarSvc,
 		CalendarLocation: func() *time.Location { return geo().Loc },
+		Statistics:       a.stats,
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
@@ -783,6 +788,7 @@ func (a *App) Run(ctx context.Context) (err error) {
 	histCtx, stopHistory := context.WithCancel(context.Background())
 	var histWG sync.WaitGroup
 	histWG.Go(func() { a.history.Run(histCtx) })
+	histWG.Go(func() { a.stats.Run(histCtx) })
 	defer func() {
 		stopHistory()
 		histWG.Wait()
