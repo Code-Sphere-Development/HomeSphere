@@ -71,6 +71,7 @@ type adminCapabilityView struct {
 	StaleAfterSeconds *int64          `json:"stale_after_seconds"`
 	Attributes        json.RawMessage `json:"attributes"`
 	Position          int             `json:"position"`
+	Disabled          bool            `json:"disabled"`
 	// Availability (available | unavailable | unknown) for the device
 	// list; groups derive theirs from members and report "unknown" here.
 	Availability string `json:"availability"`
@@ -81,7 +82,7 @@ func viewAdminCapability(c devices.Capability, category string) adminCapabilityV
 		DisplayOverride: c.DisplayOverride, DisplayType: string(devices.EffectiveDisplayType(c, category)),
 		SecurityRelevant: c.SecurityRelevant, ConfirmsState: c.ConfirmsState, RequirePIN: c.RequirePIN,
 		ExpectedOffline: c.ExpectedOffline, OfflineWindows: c.OfflineWindows, Attributes: attributesOrEmpty(c.Attributes),
-		Position: c.Position, Availability: string(devices.AvailUnknown)}
+		Position: c.Position, Disabled: c.Disabled, Availability: string(devices.AvailUnknown)}
 	if len(v.OfflineWindows) == 0 {
 		v.OfflineWindows = json.RawMessage(`[]`)
 	}
@@ -412,7 +413,7 @@ func (s *server) adminDeleteFloor(w http.ResponseWriter, r *http.Request) {
 
 // adminListDevices lists all devices with all capabilities (groups
 // included), in area order; unassigned_only=true lists only the devices
-// without area (Spec 7.14 "ohne Raum").
+// without area (Spec 7.14 "ohne Raum"), mobile devices excepted.
 func (s *server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 	list, err := s.deps.Devices.ListDevices(r.Context())
 	if err != nil {
@@ -434,7 +435,8 @@ func (s *server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 		Devices []adminDeviceView `json:"devices"`
 	}{Devices: []adminDeviceView{}}
 	for _, d := range list {
-		if unassigned && d.AreaID != "" {
+		// Mobile devices (phone, watch, tablet) have no room by nature: not "ohne Raum".
+		if unassigned && (d.AreaID != "" || devices.IsMobileCategory(d.Category)) {
 			continue
 		}
 		v := viewAdminDevice(d)
@@ -574,12 +576,14 @@ func (s *server) adminPatchCapability(w http.ResponseWriter, r *http.Request) {
 		OfflineWindows    json.RawMessage `json:"offline_windows"`
 		StaleAfterSeconds *int64          `json:"stale_after_seconds"`
 		SecurityRelevant  *bool           `json:"security_relevant"`
+		Disabled          *bool           `json:"disabled"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
 	p := devices.CapabilityPatch{DisplayOverride: req.DisplayOverride, RequirePIN: req.RequirePIN,
-		ExpectedOffline: req.ExpectedOffline, OfflineWindows: req.OfflineWindows, SecurityRelevant: req.SecurityRelevant}
+		ExpectedOffline: req.ExpectedOffline, OfflineWindows: req.OfflineWindows, SecurityRelevant: req.SecurityRelevant,
+		Disabled: req.Disabled}
 	changes := map[string]any{}
 	if req.Name != nil {
 		name, ok := checkName(*req.Name, maxDeviceNameLen)
@@ -598,7 +602,7 @@ func (s *server) adminPatchCapability(w http.ResponseWriter, r *http.Request) {
 		p.StaleAfter, changes["stale_after_seconds"] = &d, *req.StaleAfterSeconds
 	}
 	for k, v := range map[string]any{"display_override": req.DisplayOverride, "require_pin": req.RequirePIN,
-		"expected_offline": req.ExpectedOffline, "security_relevant": req.SecurityRelevant} {
+		"expected_offline": req.ExpectedOffline, "security_relevant": req.SecurityRelevant, "disabled": req.Disabled} {
 		switch x := v.(type) {
 		case *string:
 			if x != nil {

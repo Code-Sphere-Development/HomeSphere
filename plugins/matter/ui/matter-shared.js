@@ -118,11 +118,28 @@ export const baseStyle = `
   th, td { text-align: left; padding: .35rem .6rem; border-bottom: 1px solid var(--color-border, #8883); vertical-align: top; }
   th button { all: unset; cursor: pointer; font-weight: 700; }
   th button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-  .badge { display: inline-block; border: 1px solid currentColor; border-radius: 1rem; padding: 0 .55rem; font-size: .8rem; }
+  .badge { display: inline-block; white-space: nowrap; border: 1px solid currentColor; border-radius: 1rem; padding: 0 .55rem; font-size: .8rem; }
   .badge.unreachable { border-style: dashed; }
   .code { font-family: ui-monospace, monospace; font-size: 1.1rem; letter-spacing: .05em; user-select: all; }
-  label.field { display: grid; gap: .2rem; margin-block: .5rem; max-width: 32rem; }
-  input { font: inherit; }
+  pre.raw { font-family: ui-monospace, monospace; font-size: .8rem; max-height: 28rem; overflow: auto; background: var(--color-surface-raised); padding: .6rem; border-radius: .4rem; white-space: pre; }
+  label.field { display: grid; gap: .35rem; margin-block: .5rem; }
+  /* Same look as the app's controls: the theme tokens reach into the shadow DOM. */
+  input {
+    font: inherit; padding: var(--space-2, .5rem) var(--space-3, .75rem); min-height: var(--control-height, 2.5rem); box-sizing: border-box;
+    border-radius: var(--radius-m, .625rem); border: 1px solid var(--color-border, #8884);
+    background: var(--color-surface-raised, #fff); color: var(--color-text, inherit);
+  }
+  input:focus-visible { outline: 2px solid var(--color-accent, #0c625c); outline-offset: 1px; }
+  input.code-input { font-family: ui-monospace, monospace; letter-spacing: .05em; flex: 1 1 12rem; max-width: 22rem; }
+  button {
+    font: inherit; font-weight: 600; cursor: pointer; padding: var(--space-1, .25rem) var(--space-3, .75rem); min-height: 2rem;
+    border-radius: var(--radius-m, .625rem); border: 1px solid var(--color-border, #8884);
+    background: var(--color-surface-raised, #fff); color: var(--color-text, inherit);
+  }
+  button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--color-text, #000) 30%, var(--color-border, #8884)); }
+  button:disabled { opacity: .55; cursor: default; }
+  button.primary { background: var(--color-accent, #0c625c); color: var(--color-accent-text, #fff); border-color: transparent; min-height: var(--control-height, 2.5rem); padding-inline: var(--space-4, 1rem); }
+  button.primary:hover:not(:disabled) { filter: brightness(1.06); }
   ul { margin: 0; padding-left: 1.1rem; }
 `;
 
@@ -154,12 +171,28 @@ export function sortNodes(nodes, key = 'name', dir = 'asc') {
 export function normalizeCode(input) {
   const s = String(input || '').trim();
   if (/^mt:/i.test(s)) return 'MT:' + s.slice(3);
-  return s.replace(/[\s-]/g, '');
+  // Copied codes may carry typographic dashes (‐ ‑ ‒ – — ― −).
+  return s.replace(/[\s\-\u2010-\u2015\u2212]/g, '');
 }
 
 /** Whether a normalized code looks like a manual code (11/21 digits) or a QR payload. */
 export function looksLikeCode(code) {
   return /^MT:[0-9A-Z.\-]+$/.test(code) || /^(\d{11}|\d{21})$/.test(code);
+}
+
+/**
+ * The nodes with the name the device has in HomeSphere (its device carries a
+ * source of this plugin whose external ID is the node ID); nodes without such
+ * a device keep the name the node reports.
+ */
+export function withDeviceNames(nodes, devices) {
+  const names = new Map();
+  for (const d of devices || []) {
+    for (const s of d.sources || []) {
+      if (s.plugin_id === PLUGIN_ID && d.name) names.set(String(s.external_id), d.name);
+    }
+  }
+  return (nodes || []).map((n) => (names.has(String(n.node_id)) ? { ...n, name: names.get(String(n.node_id)) } : n));
 }
 
 const normSerial = (v) => String(v || '').trim().toLowerCase();

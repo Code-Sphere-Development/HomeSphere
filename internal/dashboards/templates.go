@@ -44,7 +44,7 @@ var templates = []Template{
 	{ID: TemplateCalendar, Title: "Kalender", Icon: "mdi:calendar", Available: true},
 	{ID: TemplateMedia, Title: "Medien", Icon: "mdi:television-play", Available: true, shows: set("media_player")},
 	{ID: TemplateSecurity, Title: "Sicherheit", Icon: "mdi:shield-home", Available: true,
-		shows: set("lock", "alarm", "camera", "door", "window", "motion", "water")},
+		shows: set("lock", "alarm", "camera", "door", "window", "motion", "water", "smoke", "co")},
 	{ID: TemplateClimate, Title: "Raumklima", Icon: "mdi:thermostat", Available: true,
 		shows: set("climate", "fan", "temperature", "humidity", "air_quality", "heating")},
 	{ID: TemplateHealth, Title: "Wartung/Health", Icon: "mdi:heart-pulse", Available: true},

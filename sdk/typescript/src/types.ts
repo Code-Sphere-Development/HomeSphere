@@ -73,6 +73,8 @@ export interface Capability {
   /** Suggests how to show the capability. */
   displayHint?: string;
   confirmsState?: boolean;
+  /** Raw data or counters: the core creates it disabled; an administrator can enable it. */
+  diagnostic?: boolean;
   /** Type-specific details (e.g. ranges), encoded as a JSON object. */
   attributes?: Record<string, unknown>;
 }

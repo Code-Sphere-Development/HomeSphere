@@ -56,10 +56,16 @@ const INTEGRATIONS_TAB = ADMIN_AREAS.flatMap((a) => a.pages).find((pg) => pg.plu
  * page links to them. The manifest has no field for this yet; until it
  * does, they are named here.
  */
+// zigbee/pair and matter/pair open inside the "Gerät hinzufügen" dialog.
 const DETAIL_PAGES = new Set(['zigbee/device']);
 
-/** Whether a plugin page is only a link target (DETAIL_PAGES), not listed. */
-export const isDetailPage = (pluginId: string, pageId: string) => DETAIL_PAGES.has(`${pluginId}/${pageId}`);
+/**
+ * Whether a plugin page is only a link or dialog target, not listed: the
+ * known detail pages and a plugin's "Gerät hinzufügen" page next to other
+ * pages (pairing runs in that dialog).
+ */
+export const isDetailPage = (p: Pick<PluginUI, 'plugin_id' | 'pages' | 'add_device_page'>, pageId: string) =>
+  DETAIL_PAGES.has(`${p.plugin_id}/${pageId}`) || (pageId === p.add_device_page && p.pages.length > 1);
 
 /** The plugin entries of an area (list at `base`): a plugin with one page opens it, one with several its own list below `base`. */
 function pluginNodes(plugins: PluginUI[], lang: string, base: string): HubNode[] {
@@ -67,7 +73,7 @@ function pluginNodes(plugins: PluginUI[], lang: string, base: string): HubNode[]
   for (const p of plugins) {
     const name = localized(p.name, lang) || p.plugin_id;
     const pages: HubNode[] = p.pages
-      .filter((pg) => !isDetailPage(p.plugin_id, pg.id))
+      .filter((pg) => !isDetailPage(p, pg.id))
       .map((pg) => ({
         id: `${p.plugin_id}/${pg.id}`,
         href: `/p/${encodeURIComponent(p.plugin_id)}/${encodeURIComponent(pg.id)}`,

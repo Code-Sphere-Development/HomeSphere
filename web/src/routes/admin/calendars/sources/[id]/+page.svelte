@@ -28,6 +28,7 @@
   import { onCalendarsChanged } from '$lib/ws';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
+  import Dialog from '$lib/components/Dialog.svelte';
 
   /**
    * Verwaltung › Kalender › a source: its connection (the password is
@@ -40,6 +41,7 @@
   let error = $state('');
   let form = $state({ name: '', url: '', username: '', password: '', removePassword: false, interval_min: 15 });
   let saved = $state(false);
+  let editOpen = $state(false);
   const act = new Act(calendarErrorMessage);
   // A failing server is shown by the reloaded state (its stored error class), not twice.
   const syncAct = new Act((e) => (e instanceof ApiError && e.code === 'calendar_remote' ? '' : calendarErrorMessage(e)));
@@ -111,7 +113,17 @@
     if (f.password) patch.password = f.password;
     else if (f.removePassword) patch.password = '';
     const ok = await act.run(async () => adopt(await updateCalendarSource(id, patch)));
-    if (ok) saved = true;
+    if (ok) {
+      saved = true;
+      editOpen = false;
+    }
+  }
+
+  function openEdit() {
+    if (source) adopt(source);
+    act.error = '';
+    saved = false;
+    editOpen = true;
   }
 
   async function syncNow() {
@@ -172,7 +184,10 @@
 
 <svelte:head><title>{source?.name ?? t('admin.calendars.title')}</title></svelte:head>
 
-<h1 class="page-title">{source?.name ?? t('admin.calendars.title')}</h1>
+<div class="page-head">
+  <h1 class="page-title">{source?.name ?? t('admin.calendars.title')}</h1>
+  {#if source}<div class="actions"><button type="button" onclick={openEdit}>{t('admin.edit')}</button></div>{/if}
+</div>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 {#if !loaded}
@@ -191,37 +206,48 @@
     {#if syncAct.error}<p class="error" role="alert">{syncAct.error}</p>{/if}
   </section>
 
-  <form class="card settings" onsubmit={save} aria-label={t('admin.calendars.settings')}>
-    <label class="field"><span>{t('admin.calendars.name')}</span><input bind:value={form.name} required autocomplete="off" /></label>
-    <label class="field"><span>{t('admin.calendars.url')}</span><input type="url" bind:value={form.url} required autocomplete="off" /></label>
-    <label class="field"><span>{t('admin.calendars.username')}</span><input bind:value={form.username} autocomplete="off" /></label>
-    <label class="field">
-      <span id="password-state">{t('admin.calendars.password')}: {source.has_secret ? t('admin.calendars.password_set') : t('admin.calendars.password_none')}</span>
-      <!-- The label names the input; the stored state and the hint stay audible as its description. -->
-      <input
-        type="password"
-        bind:value={form.password}
-        placeholder={t('admin.calendars.password_new')}
-        aria-label={t('admin.calendars.password_new')}
-        aria-describedby="password-state password-hint"
-        autocomplete="new-password"
-      />
-      <span class="meta" id="password-hint" data-testid="password-hint">{needsPassword ? t('admin.calendars.password_required') : t('admin.calendars.password_keep')}</span>
-    </label>
-    {#if source.has_secret}
-      <label class="field inline"><input type="checkbox" bind:checked={form.removePassword} disabled={!!form.password} /> {t('admin.calendars.password_remove')}</label>
-    {/if}
-    {#if source.kind === 'caldav' && isICloud(form.url)}<p class="meta">{t('admin.calendars.icloud_hint')}</p>{/if}
-    <label class="field">
-      <span>{t('admin.calendars.interval')}</span>
-      <input type="number" min="5" max="1440" step="1" bind:value={form.interval_min} required />
-    </label>
-    {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
-    <div class="row">
-      <button type="submit" disabled={act.busy || needsPassword}>{t('common.save')}</button>
-      {#if saved}<span class="meta" role="status">{t('common.saved')}</span>{/if}
-    </div>
-  </form>
+  {#if saved}<p class="meta" role="status">{t('common.saved')}</p>{/if}
+  <dl class="card summary">
+    <dt>{t('admin.calendars.url')}</dt><dd>{source.url}</dd>
+    {#if source.username}<dt>{t('admin.calendars.username')}</dt><dd>{source.username}</dd>{/if}
+    <dt>{t('admin.calendars.password')}</dt><dd>{source.has_secret ? t('admin.calendars.password_set') : t('admin.calendars.password_none')}</dd>
+    <dt>{t('admin.calendars.interval')}</dt><dd>{source.interval_min}</dd>
+  </dl>
+  {#if editOpen}
+    <Dialog title={t('admin.edit')} oncancel={() => (editOpen = false)}>
+      <form class="settings" onsubmit={save} aria-label={t('admin.calendars.settings')}>
+        <label class="field"><span>{t('admin.calendars.name')}</span><input bind:value={form.name} required autocomplete="off" /></label>
+        <label class="field"><span>{t('admin.calendars.url')}</span><input type="url" bind:value={form.url} required autocomplete="off" /></label>
+        <label class="field"><span>{t('admin.calendars.username')}</span><input bind:value={form.username} autocomplete="off" /></label>
+        <label class="field">
+          <span id="password-state">{t('admin.calendars.password')}: {source.has_secret ? t('admin.calendars.password_set') : t('admin.calendars.password_none')}</span>
+          <!-- The label names the input; the stored state and the hint stay audible as its description. -->
+          <input
+            type="password"
+            bind:value={form.password}
+            placeholder={t('admin.calendars.password_new')}
+            aria-label={t('admin.calendars.password_new')}
+            aria-describedby="password-state password-hint"
+            autocomplete="new-password"
+          />
+          <span class="meta" id="password-hint" data-testid="password-hint">{needsPassword ? t('admin.calendars.password_required') : t('admin.calendars.password_keep')}</span>
+        </label>
+        {#if source.has_secret}
+          <label class="field inline"><input type="checkbox" bind:checked={form.removePassword} disabled={!!form.password} /> {t('admin.calendars.password_remove')}</label>
+        {/if}
+        {#if source.kind === 'caldav' && isICloud(form.url)}<p class="meta">{t('admin.calendars.icloud_hint')}</p>{/if}
+        <label class="field">
+          <span>{t('admin.calendars.interval')}</span>
+          <input type="number" min="5" max="1440" step="1" bind:value={form.interval_min} required />
+        </label>
+        {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
+        <div class="actions">
+          <button type="button" class="secondary" onclick={() => (editOpen = false)}>{t('common.cancel')}</button>
+          <button type="submit" disabled={act.busy || needsPassword}>{t('common.save')}</button>
+        </div>
+      </form>
+    </Dialog>
+  {/if}
 
   <div class="head">
     <h2 class="title">{t('admin.calendars.calendars')}</h2>
@@ -229,9 +255,10 @@
       <button type="button" class="secondary" onclick={recheck} disabled={calAct.busy}>{t('admin.calendars.recheck')}</button>
     {/if}
   </div>
-  {#if calAct.error}<p class="error" role="alert">{calAct.error}</p>{/if}
+  {#if calAct.error && !offered}<p class="error" role="alert">{calAct.error}</p>{/if}
   {#if offered}
-    <fieldset class="choices card">
+    <Dialog title={t('admin.calendars.select_calendars')} oncancel={() => (offered = null)}>
+    <fieldset class="choices">
       <legend>{t('admin.calendars.select_calendars')}</legend>
       <p class="meta">{t('admin.calendars.calendars_hint')}</p>
       {#each [...offered.found].sort((a, b) => compareNames(a.name, b.name)) as c (c.url)}
@@ -240,11 +267,13 @@
           {c.name || c.url}
         </label>
       {/each}
-      <div class="row">
+      <div class="actions">
         <button type="button" class="secondary" onclick={() => (offered = null)}>{t('common.cancel')}</button>
         <button type="button" onclick={applyCalendars} disabled={calAct.busy}>{t('admin.calendars.apply_calendars')}</button>
       </div>
     </fieldset>
+    {#if calAct.error}<p class="error" role="alert">{calAct.error}</p>{/if}
+    </Dialog>
   {/if}
   <DataTable
     columns={shownColumns}
@@ -274,8 +303,22 @@
   .state {
     display: grid;
     gap: var(--space-3);
-    max-width: 40rem;
-    margin-bottom: var(--space-4);
+  }
+  .state,
+  .summary {
+    margin: 0 0 var(--space-4);
+  }
+  .summary {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: var(--space-2) var(--space-4);
+  }
+  .summary dt {
+    color: var(--color-text-muted);
+  }
+  .summary dd {
+    margin: 0;
+    overflow-wrap: anywhere;
   }
   .row {
     display: flex;

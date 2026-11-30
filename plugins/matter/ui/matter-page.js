@@ -3,7 +3,7 @@
 // the takeover assistant for Matter devices Home Assistant already has.
 import {
   baseStyle, button, call, coreGet, el, errorText, formatDateTime, guarded, loadTexts,
-  looksLikeCode, normalizeCode, sortNodes, takeoverCandidates, tr
+  looksLikeCode, normalizeCode, sortNodes, takeoverCandidates, tr, withDeviceNames
 } from './matter-shared.js';
 
 const POLL_MS = 1000;
@@ -44,19 +44,31 @@ class MatterPage extends HTMLElement {
   async refresh() {
     if (!this.content) this.render(el('p', { textContent: tr('matter.loading') }));
     try {
-      const [nodes, own] = await Promise.all([call('list_nodes'), call('takeover_candidates')]);
-      this.nodes = nodes || [];
-      let devices = [];
-      try {
-        devices = (await coreGet('/admin/devices')).devices || [];
-      } catch {
-        devices = []; // the assistant is optional; the node list still works
-      }
+      // The devices give our own names and feed the takeover assistant; both
+      // are optional, the node list works without them.
+      const [nodes, own, devices] = await Promise.all([
+        call('list_nodes'),
+        call('takeover_candidates'),
+        coreGet('/admin/devices').then((r) => r.devices || [], () => [])
+      ]);
+      this.nodes = withDeviceNames(nodes, devices);
+      this.devices = devices;
       this.candidates = takeoverCandidates(devices, (own && own.serials) || []);
       this.content = this.view();
       this.render(this.content);
     } catch (e) {
       this.render(el('p', { className: 'error', role: 'alert', textContent: `${tr('matter.error')}: ${errorText(e)}` }));
+      return;
+    }
+    // The fabrics of other apps need a round trip to every node (seconds when
+    // one does not answer): fetched in the background, the list updates then.
+    try {
+      const live = await call('list_nodes', { live: true });
+      this.nodes = withDeviceNames(live, this.devices);
+      this.content = this.view();
+      this.render(this.content);
+    } catch {
+      // keep the cached view
     }
   }
 
@@ -77,7 +89,7 @@ class MatterPage extends HTMLElement {
 
   addSection() {
     const sec = el('section', { attrs: { 'aria-labelledby': 'add-h' } });
-    const input = el('input', { type: 'text', autocomplete: 'off', spellcheck: false, attrs: { inputmode: 'text', 'aria-describedby': 'add-help' } });
+    const input = el('input', { type: 'text', className: 'code-input', autocomplete: 'off', spellcheck: false, placeholder: '1234-567-8901', attrs: { inputmode: 'text', 'aria-describedby': 'add-help' } });
     this.codeInput = input;
     // The outcome of the last commissioning survives the re-render after it.
     const status = el('p', { role: 'status', className: this.addOutcome ? this.addOutcome.className : '', textContent: this.addOutcome ? this.addOutcome.text : '' });
@@ -102,6 +114,7 @@ class MatterPage extends HTMLElement {
           status.className = 'ok';
           status.textContent = tr('matter.add.done', { name: job.name || job.node_id });
           this.addOutcome = { className: 'ok', text: status.textContent };
+          this.added = [...(this.added || []), job.name || job.node_id];
           await this.refresh();
         } else if (job.state === 'failed') {
           status.className = 'error';
@@ -112,11 +125,13 @@ class MatterPage extends HTMLElement {
         }
       })
     );
+    add.className = 'primary';
+    input.id = 'add-code';
     sec.append(
       el('h3', { id: 'add-h', textContent: tr('matter.add.title') }),
-      el('label', { className: 'field' }, el('span', { textContent: tr('matter.add.code') }), input),
+      el('label', { className: 'field', attrs: { for: 'add-code' } }, el('span', { textContent: tr('matter.add.code') })),
+      el('div', { className: 'row' }, input, add),
       el('p', { id: 'add-help', className: 'meta', textContent: tr('matter.add.help') }),
-      el('div', { className: 'row' }, add),
       status
     );
     return sec;
@@ -183,6 +198,17 @@ class MatterPage extends HTMLElement {
         await this.refresh();
       })
     );
+    // Raw data: everything the controller read from the node, for diagnosis.
+    const raw = button(tr('matter.raw.button'), () =>
+      guarded(raw, status, async () => {
+        showDetail();
+        const d = await call('node_details', { node_id: n.node_id });
+        const close = button(tr('matter.raw.close'), () => {
+          detail.hidden = true;
+        });
+        showDetail(el('p', { className: 'meta', textContent: tr('matter.raw.help') }), el('pre', { className: 'raw', textContent: JSON.stringify(d, null, 2) }), close);
+      })
+    );
     const remove = button(tr('matter.remove.button'), () => {
       const yes = button(tr('matter.remove.yes'), () =>
         guarded(yes, status, async () => {
@@ -201,7 +227,7 @@ class MatterPage extends HTMLElement {
       el('td', { textContent: n.serial || '–' }),
       el('td', {}, reach),
       el('td', {}, fabrics),
-      el('td', {}, el('div', { className: 'row' }, share, interview, remove))
+      el('td', {}, el('div', { className: 'row' }, share, interview, raw, remove))
     );
     return [row, detail];
   }
@@ -230,3 +256,21 @@ class MatterPage extends HTMLElement {
 }
 
 if (!customElements.get('matter-page')) customElements.define('matter-page', MatterPage);
+
+/**
+ * matter-pair-page: only the pairing (opened in the "Gerät hinzufügen"
+ * dialog): the code field, then the devices added in this dialog.
+ */
+class MatterPairPage extends MatterPage {
+  async refresh() {
+    const added = this.added || [];
+    const list = el('section', { attrs: { 'aria-labelledby': 'added-h' } },
+      el('h3', { id: 'added-h', textContent: tr('matter.pair.added') }),
+      added.length === 0
+        ? el('p', { className: 'meta', textContent: tr('matter.pair.none_yet') })
+        : el('ul', {}, ...added.map((name) => el('li', { textContent: name }))));
+    this.render(this.addSection(), list);
+  }
+}
+
+if (!customElements.get('matter-pair-page')) customElements.define('matter-pair-page', MatterPairPage);

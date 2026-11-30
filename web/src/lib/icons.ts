@@ -73,6 +73,8 @@ import {
   mdiViewDashboard,
   mdiWashingMachine,
   mdiWater,
+  mdiSmokeDetector,
+  mdiMoleculeCo,
   mdiWaterPercent,
   mdiWeatherNight,
   mdiWeatherSunny,
@@ -174,6 +176,8 @@ const byDisplayType: Record<string, string> = {
   window: mdiWindowClosedVariant,
   motion: mdiMotionSensor,
   water: mdiWater,
+  smoke: mdiSmokeDetector,
+  co: mdiMoleculeCo,
   temperature: mdiThermometer,
   humidity: mdiWaterPercent,
   battery: mdiBattery,
@@ -234,6 +238,7 @@ export function iconPath(icon?: string | null, displayType?: string | null): str
 /** App icons used by the shell, independent of data. */
 export const appIcons = {
   settings: mdiCog,
+  chart: mdiChartLine,
   admin: mdiShieldAccount,
   more: mdiDotsHorizontal,
   expandNav: mdiMenu,

@@ -490,6 +490,30 @@ func TestAdminDeviceManagement(t *testing.T) {
 	if l := listOf(must(admin.do("GET", "/api/v1/admin/devices?unassigned_only=true", nil), 200), "devices"); len(l) != 1 || l[0]["id"] != d2 {
 		t.Fatalf("unassigned after move: %v", l)
 	}
+	// A phone has no room by nature: it does not count as "ohne Raum".
+	must(admin.do("PATCH", "/api/v1/admin/devices/"+d2, map[string]any{"category": "phone"}), 200)
+	if l := listOf(must(admin.do("GET", "/api/v1/admin/devices?unassigned_only=true", nil), 200), "devices"); len(l) != 0 {
+		t.Fatalf("unassigned with a phone: %v", l)
+	}
+	must(admin.do("PATCH", "/api/v1/admin/devices/"+d2, map[string]any{"category": ""}), 200)
+	// A disabled capability stays in the administration only.
+	must(admin.do("PATCH", "/api/v1/admin/capabilities/"+c2["lamp2.l"], map[string]any{"disabled": true}), 200)
+	for _, d := range listOf(must(admin.do("GET", "/api/v1/devices", nil), 200), "devices") {
+		if d["id"] == d2 {
+			t.Fatalf("device with only a disabled capability still visible: %v", d)
+		}
+	}
+	found := false
+	for _, d := range listOf(must(admin.do("GET", "/api/v1/admin/devices", nil), 200), "devices") {
+		if d["id"] == d2 {
+			caps := d["capabilities"].([]any)
+			found = len(caps) == 1 && caps[0].(map[string]any)["disabled"] == true
+		}
+	}
+	if !found {
+		t.Fatal("admin view lacks the disabled capability")
+	}
+	must(admin.do("PATCH", "/api/v1/admin/capabilities/"+c2["lamp2.l"], map[string]any{"disabled": false}), 200)
 	must(admin.do("PATCH", "/api/v1/admin/capabilities/"+c1["lamp.l"], map[string]any{"name": "Decke", "require_pin": true}), 200)
 	if r := admin.do("PATCH", "/api/v1/admin/capabilities/"+c1["lamp.l"], map[string]any{"display_override": "lock"}); r.status != 400 {
 		t.Fatalf("incompatible display: %d %s", r.status, r.raw)

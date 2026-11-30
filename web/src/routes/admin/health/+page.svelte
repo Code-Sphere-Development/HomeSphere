@@ -74,7 +74,6 @@
   const pluginCols = [
     { key: 'id', label: t('admin.plugins.name'), sortable: true, value: (p: PluginHealth) => pluginName(p.id) },
     { key: 'status', label: t('admin.plugins.status'), sortable: true, value: (p: PluginHealth) => label('admin.plugins.statuses', p.status) },
-    { key: 'enabled', label: t('admin.plugins.enabled'), sortable: true, value: (p: PluginHealth) => (p.enabled ? t('admin.yes') : t('admin.no')) },
     { key: 'restarts', label: t('admin.plugins.restarts'), sortable: true, value: (p: PluginHealth) => p.restarts_24h },
     { key: 'error', label: t('admin.plugins.last_error'), value: (p: PluginHealth) => p.last_error }
   ];

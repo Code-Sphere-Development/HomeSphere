@@ -545,6 +545,7 @@ describe('summaries', () => {
   test('notify recipients: users, all users, unknown parts', () => {
     expect(describeAction(refs, { type: 'notify', level: 'warning', recipients: { user_ids: ['u-anna'], all_users: false, admins: true } })).toBe('Warnung an Administratoren, Anna');
     expect(describeAction(refs, { type: 'notify', level: 'info', recipients: { all_users: true } })).toBe('Meldung an alle Benutzer');
+    expect(describeAction(refs, { type: 'notify', level: 'info', recipients: { group_ids: ['g1', 'g2'] } })).toBe('Meldung an 2 Empfängergruppen');
     expect(describeAction(refs, { type: 'notify', level: 'info' })).toBe('Meldung an niemanden');
   });
 

@@ -7,36 +7,22 @@
 // from there on, so presses during a gap are delivered after reconnecting.
 //
 // This module translates between matter.js and plain data (NodeSnapshot,
-// SwitchEvent) so the rest of the plugin does not depend on matter.js types.
+// MatterEvent) so the rest of the plugin does not depend on matter.js types.
 import "./storage.js"; // configures the matter.js environment first
 import { ChangeNotificationService, ClientNode, ControllerBehavior, Logger, LogLevel, NodeConnectionState, Seconds, ServerNode } from "@matter/main";
 import { FabricAuthority, Read } from "@matter/main/protocol";
-import type { EndpointSnapshot, NodeSnapshot, Operation } from "./mapping.js";
-import type { SwitchEvent } from "./events.js";
+import { infrastructureClusters, type EndpointSnapshot, type NodeSnapshot, type Operation } from "./mapping.js";
+import type { MatterEvent } from "./events.js";
 import { logSafe } from "./logtext.js";
 
-/** Cluster behaviors whose state goes into a snapshot (everything mapping.ts reads). */
-const snapshotClusters = [
-  "descriptor",
-  "onOff",
-  "levelControl",
-  "colorControl",
-  "doorLock",
-  "windowCovering",
-  "thermostat",
-  "fanControl",
-  "temperatureMeasurement",
-  "relativeHumidityMeasurement",
-  "illuminanceMeasurement",
-  "occupancySensing",
-  "booleanState",
-  "powerSource",
-  "electricalPowerMeasurement",
-  "electricalEnergyMeasurement",
-  "switch",
-  "bridgedDeviceBasicInformation", // reachable of bridged devices
-];
-const snapshotSet = new Set(snapshotClusters);
+/**
+ * Whether a behavior's state goes into a snapshot: cluster behaviors except
+ * infrastructure (see mapping.ts). matter.js also runs behaviors that are no
+ * cluster (commissioning, index, network, parts, icd): those stay out.
+ */
+function inSnapshot(endpoint: any, id: string): boolean {
+  return !infrastructureClusters.has(id) && endpoint?.behaviors?.supported?.[id]?.cluster !== undefined;
+}
 const structureClusters = new Set(["basicInformation", "descriptor"]);
 
 /** Decoded pairing payload: a manual code as given or the values of a QR code. */
@@ -61,8 +47,8 @@ export interface ControllerListener {
   structureChanged(nodeId: string): void;
   /** Attributes of an endpoint changed: report the states of its capabilities. */
   attributesChanged(nodeId: string, endpoint: number): void;
-  /** A Switch cluster event occurred. */
-  switchEvent(nodeId: string, endpoint: number, event: SwitchEvent): void;
+  /** A Switch or DoorLock cluster event occurred. */
+  clusterEvent(nodeId: string, endpoint: number, event: MatterEvent): void;
   /** The node's subscription came up (true) or was lost (false). */
   connectionChanged(nodeId: string, connected: boolean): void;
   /** The node is gone (decommissioned, deleted). */
@@ -77,7 +63,8 @@ export interface Controller {
   commission(payload: PairingPayload, signal?: AbortSignal): Promise<string>;
   decommission(nodeId: string): Promise<void>;
   openCommissioningWindow(nodeId: string): Promise<CommissioningWindow>;
-  fabrics(nodeId: string): Promise<FabricInfo[]>;
+  /** live: ask the node (all fabrics, can take seconds); else the cached list (our own fabric). */
+  fabrics(nodeId: string, live?: boolean): Promise<FabricInfo[]>;
   interview(nodeId: string): Promise<void>;
   execute(nodeId: string, endpoint: number, ops: Operation[]): Promise<void>;
   close(): Promise<void>;
@@ -118,10 +105,14 @@ export class MatterController implements Controller {
   private readonly watched = new Map<ClientNode, () => void>();
   /** Node IDs of peers once known: a peer being deleted can no longer be asked. */
   private readonly ids = new WeakMap<ClientNode, string>();
+  /** Peers whose fabric label was checked this run. */
+  private readonly labelSynced = new WeakSet<ClientNode>();
 
   private constructor(
     private readonly node: ServerNode,
     private readonly listener: ControllerListener,
+    private readonly label: string,
+    private readonly log: (level: "warn", msg: string) => void,
   ) {}
 
   /**
@@ -143,7 +134,7 @@ export class MatterController implements Controller {
       controller: { adminFabricLabel: label },
       subscriptions: { persistenceEnabled: false },
       basicInformation: {
-        vendorName: "Smarthome",
+        vendorName: "HomeSphere",
         productName: "Matter controller",
         nodeLabel: label,
         hardwareVersion: 1,
@@ -153,7 +144,7 @@ export class MatterController implements Controller {
     try {
       const authority = await node.env.load(FabricAuthority);
       await authority.defaultFabric({ adminFabricLabel: label } as never);
-      const c = new MatterController(node, listener);
+      const c = new MatterController(node, listener, label, log);
       c.install();
       // Peers from the storage load asynchronously; until they are, their
       // node IDs are unknown (the bridge would treat them as new nodes).
@@ -187,11 +178,12 @@ export class MatterController implements Controller {
       switch (change.kind) {
         case "update":
           if (id !== undefined && structureClusters.has(id)) this.listener.structureChanged(nodeId);
-          if (id !== undefined && snapshotSet.has(id)) this.listener.attributesChanged(nodeId, ep);
+          if (id !== undefined && inSnapshot(change.endpoint, id)) this.listener.attributesChanged(nodeId, ep);
           break;
         case "event":
-          if (id === "switch") {
-            this.listener.switchEvent(nodeId, ep, {
+          if (id === "switch" || id === "doorLock") {
+            this.listener.clusterEvent(nodeId, ep, {
+              cluster: id,
               name: String(change.event?.propertyName ?? change.event?.name ?? ""),
               payload: (plain(change.payload) as Record<string, unknown>) ?? {},
               number: change.number,
@@ -218,6 +210,7 @@ export class MatterController implements Controller {
     const onConn = (state: NodeConnectionState) => {
       const nodeId = this.nodeIdOf(peer);
       if (nodeId !== undefined) this.listener.connectionChanged(nodeId, state === NodeConnectionState.Connected);
+      if (state === NodeConnectionState.Connected) void this.syncFabricLabel(peer);
     };
     const onSeeded = () => {
       const nodeId = this.nodeIdOf(peer);
@@ -235,6 +228,22 @@ export class MatterController implements Controller {
       peer.lifecycle.seeded.off(onSeeded);
       peer.lifecycle.changed.off(onChanged as never);
     });
+  }
+
+  /**
+   * Renames our fabric on the peer when its label differs from ours (fabrics
+   * commissioned under an older label keep it until told otherwise).
+   */
+  private async syncFabricLabel(peer: ClientNode): Promise<void> {
+    if (this.labelSynced.has(peer)) return; // once per run: a flapping peer must not loop
+    this.labelSynced.add(peer);
+    try {
+      const ours = ((peer.state as any).operationalCredentials?.fabrics ?? []) as any[];
+      if (ours.length === 0 || ours.every((f) => String(f.label ?? "") === this.label)) return;
+      await (peer as any).commandsOf("operationalCredentials").updateFabricLabel({ label: this.label });
+    } catch (e) {
+      this.log("warn", `renaming the fabric on node ${this.ids.get(peer) ?? "?"} failed: ${logSafe(e instanceof Error ? e.message : String(e))}`);
+    }
   }
 
   private nodeIdOf(peer: ClientNode): string | undefined {
@@ -286,7 +295,7 @@ export class MatterController implements Controller {
     for (const ep of peer.endpoints as Iterable<any>) {
       const supported = Object.keys(ep.behaviors.supported ?? {});
       const clusters: EndpointSnapshot["clusters"] = {};
-      for (const id of supported) if (snapshotSet.has(id)) clusters[id] = plain(ep.state[id]) as Record<string, unknown>;
+      for (const id of supported) if (inSnapshot(ep, id)) clusters[id] = plain(ep.state[id]) as Record<string, unknown>;
       const list = (ep.state.descriptor?.deviceTypeList ?? []) as { deviceType: number }[];
       endpoints.push({ number: Number(ep.number), deviceTypes: list.map((d) => Number(d.deviceType)), clusters });
     }
@@ -316,11 +325,11 @@ export class MatterController implements Controller {
    * All fabrics of the node (label and vendor), read without fabric filter;
    * falls back to the cached list (our own fabric) if the read fails.
    */
-  async fabrics(nodeId: string): Promise<FabricInfo[]> {
+  async fabrics(nodeId: string, live = true): Promise<FabricInfo[]> {
     const peer = this.peer(nodeId);
     const fromCache = () =>
       (((peer.state as any).operationalCredentials?.fabrics ?? []) as any[]).map((f) => ({ label: String(f.label ?? ""), vendor_id: Number(f.vendorId ?? 0) }));
-    if (!peer.lifecycle.isConnected) return fromCache();
+    if (!live || !peer.lifecycle.isConnected) return fromCache();
     const read = async () => {
       const out: FabricInfo[] = [];
       const req = { ...Read({ attributes: [{ endpointId: 0, clusterId: 0x3e, attributeId: 1 }], fabricFilter: false } as never), includeKnownVersions: true };

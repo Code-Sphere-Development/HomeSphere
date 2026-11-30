@@ -245,6 +245,24 @@ test('built-ins take sizes and bindings from builtin-specs.json', () => {
   }
 });
 
+test('text values are translated where known, else shown as they are', () => {
+  const tr = (k: string) => ({ 'state_values.moderate': 'mäßig', 'state_values.low': 'leise' })[k] ?? k;
+  const aq = cap({ type: 'sensor', display_type: 'generic', reported: { value: 'moderate' } });
+  expect(describeState(aq, aq.state, tr).text).toBe('mäßig');
+  const raw = cap({ type: 'sensor', display_type: 'generic', reported: { value: 'eco' } });
+  expect(describeState(raw, raw.state, tr).text).toBe('eco');
+  const vol = cap({ type: 'select', display_type: 'generic', reported: { option: 'low' } });
+  expect(describeState(vol, vol.state, tr).text).toBe('leise');
+});
+
+test('battery text: level, voltage and the replace hint', () => {
+  const tr = (k: string) => ({ 'health.replace_battery': 'tauschen' })[k] ?? k;
+  const bat = cap({ type: 'sensor', display_type: 'battery', attributes: { unit: '%' }, reported: { value: 80, voltage: 2.95, replace: true } });
+  expect(describeState(bat, bat.state, tr).text).toBe('80 % · 2,95 V · tauschen');
+  const plain = cap({ type: 'sensor', display_type: 'battery', attributes: { unit: '%' }, reported: { value: 80 } });
+  expect(describeState(plain, plain.state, tr).text).toBe('80 %');
+});
+
 test('state text: "An · 60 %", cover position, unavailable reason, groups', () => {
   const tr = (k: string, p?: Record<string, string | number>) =>
     ({ 'state.on': 'an', 'state.off': 'aus', 'tile.open_percent': `${p?.percent} % offen`, 'controls.group_count': `${p?.on} von ${p?.total} an` })[k] ?? k;
@@ -336,4 +354,15 @@ test('Clock renders the time and moves on at the full minute without an update l
   } finally {
     vi.useRealTimers();
   }
+});
+
+test('tileName: the widget name wins, else device (plus capability when it has a twin)', async () => {
+  const { tileName } = await import('./builtin/describe');
+  const zone1 = { id: 'o1', name: 'Occupancy 1', display_type: 'motion' } as never;
+  const sensor = { name: 'Küchen AW Sensor', capabilities: [zone1, { id: 'o2', display_type: 'motion' }, { id: 'l', display_type: 'illuminance' }] };
+  expect(tileName({ cap: zone1, device: sensor })).toBe('Küchen AW Sensor · Occupancy 1');
+  expect(tileName({ cap: zone1, device: sensor }, { name: '  Bewegung Tür  ' })).toBe('Bewegung Tür');
+  expect(tileName({ cap: zone1, device: sensor }, { name: '   ' })).toBe('Küchen AW Sensor · Occupancy 1');
+  const contact = { id: 'c', name: 'Contact', display_type: 'door' } as never;
+  expect(tileName({ cap: contact, device: { name: 'Kühlschrank', capabilities: [contact, { id: 'b', display_type: 'battery' }] } })).toBe('Kühlschrank');
 });

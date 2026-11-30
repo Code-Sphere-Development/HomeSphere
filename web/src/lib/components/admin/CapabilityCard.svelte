@@ -19,8 +19,9 @@
     cap,
     view,
     isGroup = false,
-    onsettings
-  }: { cap: AdminCapability; view?: Capability; isGroup?: boolean; onsettings: () => void } = $props();
+    onsettings,
+    onstats
+  }: { cap: AdminCapability; view?: Capability; isGroup?: boolean; onsettings: () => void; onstats?: () => void } = $props();
 
   const uid = `cap-${Math.random().toString(36).slice(2)}`;
   const current = $derived(view ? currentState(view, $states.get(view.id)) : undefined);
@@ -39,6 +40,11 @@
   <div class="head">
     <Icon path={iconPath(null, cap.display_type)} size="1.25em" />
     <h3 id={`${uid}-h`}>{cap.name}</h3>
+    {#if onstats}
+      <button type="button" class="secondary small" aria-label={t('admin.statistics.open_for', { name: cap.name })} onclick={onstats}>
+        <Icon path={appIcons.chart} size="1.1em" />{t('admin.statistics.open')}
+      </button>
+    {/if}
     <button type="button" class="secondary small" aria-label={t('admin.devices.cap_settings_for', { name: cap.name })} onclick={onsettings}>
       <Icon path={appIcons.settings} size="1.1em" />{t('admin.devices.cap_settings')}
     </button>
@@ -60,6 +66,7 @@
   }
   .head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
   }
@@ -68,7 +75,8 @@
     color: var(--color-text-muted);
   }
   h3 {
-    flex: 1;
+    /* Wraps the buttons below rather than squeezing the name into a column. */
+    flex: 1 1 8rem;
     min-width: 0;
     margin: 0;
     font-size: 0.95rem;

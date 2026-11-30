@@ -18,6 +18,7 @@ import (
 // default stays deleted.
 const (
 	DefaultWaterLeak   = "water_leak"
+	DefaultSmokeAlarm  = "smoke_alarm"
 	DefaultDeviceStale = "device_stale"
 	DefaultBatteryLow  = "battery_low"
 	DefaultMassOutage  = "mass_outage"
@@ -52,6 +53,8 @@ var defaultTexts = map[string]map[string]defaultText{
 			"Wasserleck erkannt", "Ein Wassermelder meldet Nässe."},
 		DefaultDeviceStale: {"Gerät verstummt", "Meldung an Administratoren, wenn sich ein Gerät nicht mehr meldet.",
 			"Gerät meldet sich nicht mehr", "Ein Gerät hat sich länger als erwartet nicht gemeldet."},
+		DefaultSmokeAlarm: {"Rauch- oder CO-Alarm", "Kritische Meldung an Administratoren, wenn ein Rauch- oder CO-Melder auslöst.",
+			"Rauch- oder CO-Alarm", "Ein Rauch- oder CO-Melder hat ausgelöst."},
 		DefaultBatteryLow: {"Batterie schwach", "Meldung an Administratoren, wenn eine Batterie schwach ist.",
 			"Batterie schwach", "Bei einem Gerät ist die Batterie schwach."},
 		DefaultMassOutage: {"Massenausfall", "Kritische Meldung an Administratoren bei einem Massenausfall.",
@@ -64,6 +67,8 @@ var defaultTexts = map[string]map[string]defaultText{
 			"Water leak detected", "A water sensor reports moisture."},
 		DefaultDeviceStale: {"Device gone quiet", "Message to administrators when a device stops reporting.",
 			"Device stopped reporting", "A device has not reported for longer than expected."},
+		DefaultSmokeAlarm: {"Smoke or CO alarm", "Critical message to administrators when a smoke or CO detector goes off.",
+			"Smoke or CO alarm", "A smoke or CO detector went off."},
 		DefaultBatteryLow: {"Battery low", "Message to administrators when a battery is low.",
 			"Battery low", "A device has a low battery."},
 		DefaultMassOutage: {"Mass outage", "Critical message to administrators on a mass outage.",
@@ -120,7 +125,8 @@ func deviceDefault(id, locale, owner string, caps []string, away bool, level str
 }
 
 // EnsureDefaults creates the default rules (disabled) that were not created
-// before. Rules without a device base (water sensors, doors and windows)
+// before. Rules without a device base (water, smoke and CO sensors, doors
+// and windows)
 // are created at the first call that finds such capabilities, one rule
 // watching all of them. Without an owner nothing is created; call it again
 // later. A deleted default is not created again.
@@ -128,23 +134,31 @@ func (s *Service) EnsureDefaults(ctx context.Context, in DefaultsInput) error {
 	if in.OwnerUserID == "" {
 		return nil
 	}
-	var water, openers []string
+	var water, smoke, openers []string
 	for _, c := range in.Capabilities {
 		switch c.DisplayType {
 		case "water":
 			water = append(water, c.ID)
+		case "smoke", "co":
+			smoke = append(smoke, c.ID)
 		case "door", "window":
 			openers = append(openers, c.ID)
 		}
 	}
 	slices.Sort(water)
+	slices.Sort(smoke)
 	slices.Sort(openers)
+	// The device-bound defaults grow with their sensors while intact.
+	grows := map[string][]string{DefaultWaterLeak: water, DefaultSmokeAlarm: smoke, DefaultOpenAway: openers}
 	build := []struct {
 		id   string
 		rule func() (NewRule, bool)
 	}{
 		{DefaultWaterLeak, func() (NewRule, bool) {
 			return deviceDefault(DefaultWaterLeak, in.Locale, in.OwnerUserID, water, false, LevelCritical)
+		}},
+		{DefaultSmokeAlarm, func() (NewRule, bool) {
+			return deviceDefault(DefaultSmokeAlarm, in.Locale, in.OwnerUserID, smoke, false, LevelCritical)
 		}},
 		{DefaultDeviceStale, func() (NewRule, bool) {
 			return healthDefault(DefaultDeviceStale, in.Locale, in.OwnerUserID, health.KindStale, LevelWarning), true
@@ -159,6 +173,8 @@ func (s *Service) EnsureDefaults(ctx context.Context, in DefaultsInput) error {
 			return deviceDefault(DefaultOpenAway, in.Locale, in.OwnerUserID, openers, true, LevelWarning)
 		}},
 	}
+	// One default failing does not keep the others from being created.
+	var errs []error
 	for _, b := range build {
 		n, ok := b.rule()
 		flag := flagPrefix + b.id
@@ -171,13 +187,9 @@ func (s *Service) EnsureDefaults(ctx context.Context, in DefaultsInput) error {
 			return err
 		}
 		if c, _ := res.RowsAffected(); c != 1 {
-			if b.id == DefaultWaterLeak || b.id == DefaultOpenAway {
-				caps := water
-				if b.id == DefaultOpenAway {
-					caps = openers
-				}
+			if caps, ok := grows[b.id]; ok {
 				if err := s.extendDefault(ctx, flag, caps, in.OnChange); err != nil {
-					return err
+					errs = append(errs, fmt.Errorf("automations: default rule %s: %w", b.id, err))
 				}
 			}
 			continue
@@ -185,14 +197,15 @@ func (s *Service) EnsureDefaults(ctx context.Context, in DefaultsInput) error {
 		a, err := s.Create(ctx, n)
 		if err != nil {
 			_, _ = s.db.ExecContext(ctx, `DELETE FROM automation_flags WHERE name = ?`, flag)
-			return fmt.Errorf("automations: default rule %s: %w", b.id, err)
+			errs = append(errs, fmt.Errorf("automations: default rule %s: %w", b.id, err))
+			continue
 		}
 		if _, err := s.db.ExecContext(ctx, `UPDATE automation_flags SET rule_id = ?, revision = ? WHERE name = ?`,
 			a.ID, a.Revision, flag); err != nil {
 			return err
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // DefaultRule returns the rule ID and revision recorded for a default (see
@@ -231,18 +244,33 @@ func (s *Service) extendDefault(ctx context.Context, flag string, caps []string,
 	if err := json.Unmarshal(a.Definition, &d); err != nil {
 		return nil
 	}
-	covered := map[string]bool{}
-	for _, t := range d.Triggers {
-		covered[t.CapabilityID] = true
+	// The intact default watches exactly the current sensors: triggers of
+	// deleted ones go (they would fail validation), new ones are added.
+	// Without any sensor left it stays as it is.
+	if len(caps) == 0 {
+		return nil
 	}
-	added := false
+	current := map[string]bool{}
+	for _, c := range caps {
+		current[c] = true
+	}
+	covered := map[string]bool{}
+	kept := d.Triggers[:0:0]
+	for _, t := range d.Triggers {
+		if current[t.CapabilityID] {
+			kept = append(kept, t)
+			covered[t.CapabilityID] = true
+		}
+	}
+	changed := len(kept) != len(d.Triggers)
+	d.Triggers = kept
 	for _, c := range caps {
 		if !covered[c] {
 			d.Triggers = append(d.Triggers, Node{Type: "state", CapabilityID: c, To: "on"})
-			added = true
+			changed = true
 		}
 	}
-	if !added {
+	if !changed {
 		return nil
 	}
 	updated, err := s.Update(ctx, a.ID, a.Revision, Patch{Definition: mustJSON(d)})

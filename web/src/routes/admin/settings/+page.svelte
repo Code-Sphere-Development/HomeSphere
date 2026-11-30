@@ -66,6 +66,7 @@
 
 {#if loaded && !loadError}
   <form onsubmit={save} novalidate>
+    <div class="groups">
     {#each groups as g (g)}
       <fieldset class="card group">
         <legend>{t(`admin.settings.groups.${g}`)}</legend>
@@ -100,6 +101,7 @@
         {/each}
       </fieldset>
     {/each}
+    </div>
     {#if act.error}<p class="error" role="alert">{serverError || act.error}</p>{/if}
     {#if saved}<p class="meta" role="status">{t('common.saved')}</p>{/if}
     <div class="actions"><button type="submit" disabled={act.busy}>{t('common.save')}</button></div>
@@ -109,8 +111,12 @@
 {/if}
 
 <style>
-  form {
-    max-width: 40rem;
+  /* The groups fill the page width side by side and stack on narrow screens. */
+  .groups {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+    gap: var(--space-4);
+    align-items: start;
   }
   .group {
     display: grid;

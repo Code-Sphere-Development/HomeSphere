@@ -25,6 +25,8 @@ export interface PluginUI {
   sandboxed?: boolean;
   /** Where its translation files lie (<url>/<lang>.json); absent = none. */
   translations_url?: string;
+  /** The page the "Gerät hinzufügen" dialog opens (ui.add_device). */
+  add_device_page?: string;
 }
 
 /** The text in lang, falling back to German, English, then any (as the core does). */

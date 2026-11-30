@@ -7,6 +7,7 @@ describe("parsePairingCode", () => {
   test("manual codes with 11 digits, with separators", () => {
     expect(parsePairingCode("3497-011-2332")).toEqual({ pairingCode: "34970112332" });
     expect(parsePairingCode(" 349 701 12332 ")).toEqual({ pairingCode: "34970112332" });
+    expect(parsePairingCode("3497–011—2332")).toEqual({ pairingCode: "34970112332" });
   });
 
   test("QR payload", () => {
@@ -66,7 +67,9 @@ class FakeController implements Controller {
   async openCommissioningWindow() {
     return { manualCode: "12345678901", qrCode: "MT:X", expiresAt: new Date("2026-11-21T12:00:00Z") };
   }
-  async fabrics(): Promise<FabricInfo[]> {
+  liveReads: boolean[] = [];
+  async fabrics(_id: string, live = true): Promise<FabricInfo[]> {
+    this.liveReads.push(live);
     return [
       { label: "Smarthome", vendor_id: 65521 },
       { label: "Home Assistant", vendor_id: 4939 },
@@ -116,6 +119,15 @@ describe("Actions", () => {
     expect(ctrl.lastPayload).toBeUndefined();
   });
 
+  test("list_nodes uses the cached fabrics unless live is asked for", async () => {
+    const { actions, ctrl } = setup();
+    await actions.handle("list_nodes", {});
+    expect(ctrl.liveReads.every((l) => l === false)).toBe(true);
+    ctrl.liveReads.length = 0;
+    await actions.handle("list_nodes", { live: true });
+    expect(ctrl.liveReads.length > 0 && ctrl.liveReads.every((l) => l === true)).toBe(true);
+  });
+
   test("list_nodes sorted by name with fabrics", async () => {
     const { actions } = setup();
     const list = (await actions.handle("list_nodes", {})) as { node_id: string; name: string; fabrics: FabricInfo[] }[];
@@ -159,5 +171,24 @@ describe("Actions", () => {
   test("without a running controller", async () => {
     const actions = new Actions(() => undefined, names, new AbortController().signal);
     await expect(actions.handle("list_nodes", {})).rejects.toMatchObject({ code: "unavailable" });
+  });
+});
+
+describe("node_details", () => {
+  test("the raw snapshot as plain JSON, big numbers as strings", async () => {
+    const { ctrl, actions } = setup();
+    ctrl.nodes.set("1", { nodeId: "1", basic: { productName: "alpha" }, endpoints: [
+      { number: 2, deviceTypes: [15], clusters: { switch: { featureMap: { momentarySwitch: true }, x: 5n, operationalDataset: "secret" } } },
+      { number: 0, deviceTypes: [22], clusters: {} },
+    ] });
+    expect(await actions.handle("node_details", { node_id: "1" })).toEqual({
+      node_id: "1",
+      basic: { productName: "alpha" },
+      endpoints: [
+        { number: 0, device_types: [22], clusters: {} },
+        { number: 2, device_types: [15], clusters: { switch: { featureMap: { momentarySwitch: true }, x: "5", operationalDataset: "<redacted>" } } },
+      ],
+    });
+    await expect(actions.handle("node_details", { node_id: "9" })).rejects.toMatchObject({ code: "unknown_node" });
   });
 });

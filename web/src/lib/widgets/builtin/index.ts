@@ -13,6 +13,8 @@ import Cover from './Cover.svelte';
 import Graph from './Graph.svelte';
 import Group from './Group.svelte';
 import HealthList from './HealthList.svelte';
+import Statistics from './Statistics.svelte';
+import BatteryList from './BatteryList.svelte';
 import HealthSummary from './HealthSummary.svelte';
 import InfoAverage from './InfoAverage.svelte';
 import InfoCalendar from './InfoCalendar.svelte';
@@ -53,7 +55,9 @@ const builtins: Record<string, Meta> = {
     icon: 'mdi:heart-pulse',
     component: HealthSummary
   },
+  statistics: { title: { de: 'Statistik', en: 'Statistics' }, icon: 'mdi:chart-line', component: Statistics },
   health_list: { title: { de: 'Gesundheit (Liste)', en: 'Health (list)' }, icon: 'mdi:heart-pulse', component: HealthList },
+  battery_list: { title: { de: 'Batteriestände', en: 'Battery levels' }, icon: 'mdi:battery', component: BatteryList },
   task_list: { title: { de: 'Aufgabenliste', en: 'Task list' }, icon: 'mdi:format-list-checks', component: TaskList },
   chore_week: { title: { de: 'Putzplan', en: 'Chore plan' }, icon: 'mdi:calendar', component: ChoreWeek },
   calendar_agenda: { title: { de: 'Termine', en: 'Agenda' }, icon: 'mdi:calendar-text', component: CalendarAgenda },

@@ -3,12 +3,18 @@
   import type { WidgetProps } from '../contract';
   import { healthSource } from '../health-source';
 
-  /** `health_list`: the health list of the core (data from the health source, not from a capability). */
+  /**
+   * `health_list`: status, count and the problems of the core in one tile
+   * (data from the health source, not from a capability).
+   */
   let { host }: WidgetProps = $props();
 </script>
 
 {#if $healthSource.report}
-  <div class="health"><HealthWidget kind="list" report={$healthSource.report} devices={$healthSource.devices} /></div>
+  <div class="health">
+    <HealthWidget kind="summary" report={$healthSource.report} devices={$healthSource.devices} />
+    <HealthWidget kind="list" report={$healthSource.report} devices={$healthSource.devices} />
+  </div>
 {:else if $healthSource.failed}
   <p class="health meta" role="status">{host.t('widgets.health.unavailable')}</p>
 {/if}

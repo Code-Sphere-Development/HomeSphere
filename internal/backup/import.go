@@ -641,15 +641,15 @@ func (im *importer) capability(deviceID string, c Capability, group bool) error 
 		return err
 	}
 	if err := im.exec("capability", c.ID, `INSERT INTO capabilities (id, device_id, key, name, type, display_override,
-		security_relevant, confirms_state, require_pin, expected_offline, offline_windows, stale_after_seconds, attributes, position)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		security_relevant, confirms_state, require_pin, expected_offline, offline_windows, stale_after_seconds, attributes, position, disabled)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET device_id = excluded.device_id, key = excluded.key, name = excluded.name,
 		type = excluded.type, display_override = excluded.display_override, security_relevant = excluded.security_relevant,
 		confirms_state = excluded.confirms_state, require_pin = excluded.require_pin, expected_offline = excluded.expected_offline,
 		offline_windows = excluded.offline_windows, stale_after_seconds = excluded.stale_after_seconds,
-		attributes = excluded.attributes, position = excluded.position`,
+		attributes = excluded.attributes, position = excluded.position, disabled = excluded.disabled`,
 		c.ID, deviceID, c.Key, c.Name, c.Type, c.DisplayOverride, b2i(c.SecurityRelevant), b2i(c.ConfirmsState),
-		b2i(c.RequirePIN), b2i(c.ExpectedOffline), ow, c.StaleAfterSeconds, attrs, c.Position); err != nil {
+		b2i(c.RequirePIN), b2i(c.ExpectedOffline), ow, c.StaleAfterSeconds, attrs, c.Position, b2i(c.Disabled)); err != nil {
 		return err
 	}
 	// The registry expects a state row for every capability.

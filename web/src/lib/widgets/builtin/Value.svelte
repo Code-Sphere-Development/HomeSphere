@@ -5,7 +5,7 @@
   import TileBody from './TileBody.svelte';
 
   /** `value`: one measured value, large ("21,5 °C"); tap shows the details. */
-  let { bound, host }: WidgetProps = $props();
+  let { bound, config, host }: WidgetProps = $props();
 
   const b = $derived(bound[0]);
   const s = $derived(b ? host.state(b.cap.id) : undefined);
@@ -16,7 +16,7 @@
   <TileBody
     {host}
     capId={b.cap.id}
-    name={tileName(b)}
+    name={tileName(b, config)}
     icon={iconPath(null, b.cap.display_type)}
     text={d.text}
     active={d.active}

@@ -397,7 +397,7 @@ func (r *Registry) OfferedCommands(ctx context.Context, a policy.Actor, capID st
 		if eval(t.ref()) == policy.LevelNone {
 			return nil, ErrNotFound
 		}
-		return Commands(t.cap.Type), nil
+		return CommandsFor(t.cap.Type, t.cap.Attributes), nil
 	}
 	leaves, best, err := r.groupLeaves(ctx, eval, capID)
 	if err != nil {
@@ -539,7 +539,7 @@ func (ec *execCtx) prepare(ctx context.Context, t execTarget, cmd Command) (*pla
 	case lv < policy.LevelControl:
 		return nil, ResultForbidden, ErrForbidden
 	}
-	norm, err := validateCommand(Commands(t.cap.Type), cmd)
+	norm, err := validateCommand(CommandsFor(t.cap.Type, t.cap.Attributes), cmd)
 	if err != nil {
 		return nil, ResultInvalidCommand, err
 	}

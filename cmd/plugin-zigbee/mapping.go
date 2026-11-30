@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -175,7 +176,7 @@ var sensorExposes = map[string]sensorSpec{
 // (value_on of the expose: open for contact, detected for presence).
 var binaryExposes = map[string]string{
 	"occupancy": "motion", "presence": "motion", "contact": "door", "water_leak": "water",
-	"smoke": "", "vibration": "", "tamper": "",
+	"smoke": "smoke", "carbon_monoxide": "co", "vibration": "", "tamper": "",
 }
 
 // mapDevice turns a Zigbee2MQTT device into a core device and the bindings
@@ -227,17 +228,26 @@ func mapDevice(d z2mDevice) (pluginsdk.Device, []binding) {
 		case "fan":
 			m.fan(e)
 		case "binary":
-			m.binarySensor(e)
+			if !m.binarySensor(e) {
+				m.diagnostic(e)
+			}
 		case "numeric":
-			m.sensor(e)
+			if !m.sensor(e) {
+				m.diagnostic(e)
+			}
 		case "enum":
 			if e.Name == "action" {
 				m.actions(e)
+			} else if !slices.ContainsFunc(m.modes, func(x z2mExpose) bool { return x.Property == e.Property }) {
+				m.diagnostic(e) // a standalone system_mode is the climate's mode already
 			}
+		case "text":
+			m.diagnostic(e)
 		}
 	}
 	m.outletHint()
-	if len(m.caps) == 0 {
+	// Diagnostics alone do not make a device: it still gets its generic capability.
+	if !slices.ContainsFunc(m.caps, func(c pluginsdk.Capability) bool { return !c.Diagnostic }) {
 		m.add(pluginsdk.Capability{Key: "generic", Name: "Generic", Type: pluginsdk.TypeGeneric},
 			binding{Type: pluginsdk.TypeGeneric}, "generic")
 	}
@@ -496,22 +506,33 @@ func labelOr(e z2mExpose, fallback string) string {
 	return fallback
 }
 
-func (m *mapper) sensor(e z2mExpose) {
+func (m *mapper) sensor(e z2mExpose) bool {
+	// Known names are handled here (even when unusable); unknown ones are
+	// left to diagnostic.
 	spec, ok := sensorExposes[e.Name]
-	if !ok || e.Property == "" || !e.published() {
-		return
+	if !ok {
+		return false
+	}
+	if e.Property == "" || !e.published() {
+		return true
 	}
 	c := pluginsdk.Capability{Name: labelOr(e, e.Name), Type: pluginsdk.TypeSensor, DisplayHint: spec.hint}
 	if e.Unit != "" {
 		c.Attributes = map[string]any{"unit": e.Unit}
 	}
 	m.add(c, binding{Prop: e.Property}, e.Property)
+	return true
 }
 
-func (m *mapper) binarySensor(e z2mExpose) {
+func (m *mapper) binarySensor(e z2mExpose) bool {
+	// Known names are handled here (even when unusable); unknown ones are
+	// left to diagnostic.
 	hint, ok := binaryExposes[e.Name]
-	if !ok || e.Property == "" || !e.published() {
-		return
+	if !ok {
+		return false
+	}
+	if e.Property == "" || !e.published() {
+		return true
 	}
 	b := binding{Prop: e.Property, On: e.ValueOn, Off: e.ValueOff}
 	if b.On == nil {
@@ -519,6 +540,28 @@ func (m *mapper) binarySensor(e z2mExpose) {
 		b.On, b.Off = e.Name != "contact", e.Name == "contact"
 	}
 	m.add(pluginsdk.Capability{Name: labelOr(e, e.Name), Type: pluginsdk.TypeBinarySensor, DisplayHint: hint}, b, e.Property)
+	return true
+}
+
+// diagnostic reports an expose nothing else maps as a disabled raw value
+// (sensor; binary ones as binary sensor), so everything the device sends
+// can be shown and used.
+func (m *mapper) diagnostic(e z2mExpose) {
+	if e.Property == "" || !e.published() {
+		return
+	}
+	c := pluginsdk.Capability{Name: labelOr(e, e.Name), Type: pluginsdk.TypeSensor, Diagnostic: true}
+	b := binding{Prop: e.Property}
+	if e.Type == "binary" {
+		c.Type = pluginsdk.TypeBinarySensor
+		b.On, b.Off = e.ValueOn, e.ValueOff
+		if b.On == nil {
+			b.On, b.Off = true, false
+		}
+	} else if e.Unit != "" {
+		c.Attributes = map[string]any{"unit": e.Unit}
+	}
+	m.add(c, b, e.Property)
 }
 
 // actions turns the action enum into one event capability per button.

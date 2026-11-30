@@ -5,7 +5,7 @@
   import { describe, tileName } from './describe';
 
   /** `info_value`: the state of one capability with its name ("Alarmanlage · Scharf"); a click opens its details. */
-  let { bound, host }: WidgetProps = $props();
+  let { bound, config, host }: WidgetProps = $props();
 
   const b = $derived(bound[0]);
   const s = $derived(b ? host.state(b.cap.id) : undefined);
@@ -16,5 +16,5 @@
 </script>
 
 {#if b}
-  <ChipBody icon={iconPath(null, b.cap.display_type)} pairs={[{ value: text, label: tileName(b) }]} onclick={() => host.openDetails(b.cap.id)} />
+  <ChipBody icon={iconPath(null, b.cap.display_type)} pairs={[{ value: text, label: tileName(b, config) }]} onclick={() => host.openDetails(b.cap.id)} />
 {/if}

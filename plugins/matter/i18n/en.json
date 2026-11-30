@@ -44,5 +44,10 @@
   "matter.err.unreachable": "The device is not responding.",
   "matter.err.unknown_node": "The device is not known (any more).",
   "matter.err.decommission_failed": "The device could not be removed.",
-  "matter.err.unavailable": "The Matter controller is not running."
+  "matter.err.unavailable": "The Matter controller is not running.",
+  "matter.pair.added": "Added in this dialog",
+  "matter.pair.none_yet": "No device added yet.",
+  "matter.raw.button": "Raw data",
+  "matter.raw.close": "Close",
+  "matter.raw.help": "Everything HomeSphere read from this device (endpoints, device types, clusters). Helps with troubleshooting and mapping new devices."
 }

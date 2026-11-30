@@ -43,7 +43,10 @@ type PluginCapability struct {
 	Type                  CapType
 	DisplayHint           string
 	ConfirmsState         bool
-	Attributes            map[string]any
+	// Diagnostic: created disabled (capabilities.disabled); later reports
+	// leave the administrator's choice alone.
+	Diagnostic bool
+	Attributes map[string]any
 }
 
 // PluginDevice is a device as a plugin reports it. SuggestedFloor and
@@ -529,9 +532,9 @@ func (r *Registry) upsertCapability(ctx context.Context, tx *sql.Tx, pluginID, e
 		name = pc.ExternalID
 	}
 	capID = ids.New()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO capabilities (id, device_id, key, name, type, security_relevant, confirms_state, attributes, position)
-		VALUES (?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(position)+1, 0) FROM capabilities WHERE device_id = ?))`,
-		capID, target, pc.Key, name, string(pc.Type), b2i(DefaultSecurityRelevant(pc.Type)), b2i(pc.ConfirmsState), attrs, target); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO capabilities (id, device_id, key, name, type, security_relevant, confirms_state, attributes, disabled, position)
+		VALUES (?,?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(position)+1, 0) FROM capabilities WHERE device_id = ?))`,
+		capID, target, pc.Key, name, string(pc.Type), b2i(DefaultSecurityRelevant(pc.Type)), b2i(pc.ConfirmsState), attrs, b2i(pc.Diagnostic), target); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO capability_state (capability_id) VALUES (?)`, capID); err != nil {

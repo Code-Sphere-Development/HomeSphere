@@ -16,6 +16,7 @@ import {
   TypeGeneric,
   TypeLight,
   TypeLock,
+  TypeSelect,
   TypeSensor,
   TypeSwitch,
   type Capability,
@@ -23,7 +24,7 @@ import {
   type Identifier,
 } from "@smarthome/plugin-sdk";
 import { hexToHS, hexToXY, hsToHex, isHexColor, xyToHex } from "./color.js";
-import { buttonEvents } from "./events.js";
+import { buttonEvents, EventRotateCCW, EventRotateCW, lockEvents } from "./events.js";
 
 /** State of the clusters of one endpoint, keyed by matter.js behavior ID (onOff, levelControl, …). */
 export type Clusters = Record<string, Record<string, unknown> | undefined>;
@@ -53,6 +54,9 @@ export const DeviceType = {
   GenericSwitch: 0x000f,
   DoorLock: 0x000a,
   TemperatureSensor: 0x0302,
+  Aggregator: 0x000e,
+  WaterLeakDetector: 0x0043,
+  RainSensor: 0x0044,
 } as const;
 
 const lightTypes = new Set<number>([
@@ -62,6 +66,91 @@ const lightTypes = new Set<number>([
   DeviceType.ExtendedColorLight,
   DeviceType.MountedDimmableLoadControl,
 ]);
+
+/** Clusters the mapping reads; every other cluster of a snapshot becomes a raw diagnostic capability. */
+export const mappedClusters = new Set([
+  "descriptor",
+  "onOff",
+  "levelControl",
+  "colorControl",
+  "doorLock",
+  "windowCovering",
+  "thermostat",
+  "fanControl",
+  "temperatureMeasurement",
+  "relativeHumidityMeasurement",
+  "illuminanceMeasurement",
+  "pressureMeasurement",
+  "flowMeasurement",
+  "airQuality",
+  "smokeCoAlarm",
+  "wiFiNetworkDiagnostics",
+  "threadNetworkDiagnostics",
+  "occupancySensing",
+  "booleanState",
+  "powerSource",
+  "electricalPowerMeasurement",
+  "electricalEnergyMeasurement",
+  "switch",
+  "bridgedDeviceBasicInformation", // reachable of bridged devices
+]);
+
+/**
+ * Commissioning, security, time and housekeeping clusters: not device data,
+ * so neither snapshotted nor shown (BasicInformation is read on its own).
+ */
+export const infrastructureClusters = new Set([
+  "accessControl",
+  "administratorCommissioning",
+  "basicInformation",
+  "binding",
+  "diagnosticLogs",
+  "ethernetNetworkDiagnostics",
+  "fixedLabel",
+  "generalCommissioning",
+  "generalDiagnostics",
+  "groupKeyManagement",
+  "groups",
+  "icdManagement",
+  "identify",
+  "localizationConfiguration",
+  "networkCommissioning",
+  "operationalCredentials",
+  "otaSoftwareUpdateProvider",
+  "otaSoftwareUpdateRequestor",
+  "powerSourceConfiguration",
+  "scenesManagement",
+  "softwareDiagnostics",
+  "timeFormatLocalization",
+  "timeSynchronization",
+  "unitLocalization",
+  "userLabel",
+  // Network and fabric credentials (hubs, border routers): never read out.
+  "wiFiNetworkManagement",
+  "threadBorderRouterManagement",
+  "threadNetworkDirectory",
+  "commissionerControl",
+  "jointFabricAdministrator",
+  "jointFabricDatastore",
+  "tlsCertificateManagement",
+  "tlsClientManagement",
+]);
+
+/** Attribute names that may carry secrets or network credentials: redacted in raw data. */
+const secretAttribute = /key|secret|pass|credential|dataset|cert|token|pin|ssid|psk/i;
+
+/** A deep copy with secret-looking attributes replaced by "<redacted>" (raw data, node details). */
+export function redactSecrets(v: unknown, depth = 0): unknown {
+  if (v === null || typeof v !== "object" || depth > 8 || ArrayBuffer.isView(v)) return v;
+  if (Array.isArray(v)) return v.map((x) => redactSecrets(x, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) out[k] = secretAttribute.test(k) ? "<redacted>" : redactSecrets(x, depth + 1);
+  return out;
+}
+
+/** Kind of the raw capability of a cluster nothing maps. */
+export type RawKind = `raw_${string}`;
+const rawPrefix = "raw_";
 
 /** Capability kinds (last part of the external capability ID). */
 export type Kind =
@@ -74,13 +163,26 @@ export type Kind =
   | "temperature"
   | "humidity"
   | "illuminance"
+  | "pressure"
+  | "flow"
+  | "air_quality"
   | "occupancy"
+  | "smoke"
+  | "co"
   | "contact"
   | "battery"
+  | "door_state"
+  | "auto_relock"
+  | "sound_volume"
+  | "operating_mode"
   | "power"
   | "energy"
   | "button"
-  | "generic";
+  | "lock_event"
+  | "rotary"
+  | "rssi"
+  | "generic"
+  | RawKind;
 
 /** Links a capability to the endpoint and clusters behind it. */
 export interface Binding {
@@ -91,7 +193,7 @@ export interface Binding {
   type: string;
 }
 
-const titles: Record<Kind, string> = {
+const titles: Record<Exclude<Kind, RawKind>, string> = {
   light: "Light",
   switch: "Switch",
   lock: "Lock",
@@ -101,14 +203,92 @@ const titles: Record<Kind, string> = {
   temperature: "Temperature",
   humidity: "Humidity",
   illuminance: "Illuminance",
+  pressure: "Pressure",
+  flow: "Flow",
+  air_quality: "Air quality",
   occupancy: "Occupancy",
+  smoke: "Smoke",
+  co: "Carbon monoxide",
   contact: "Contact",
   battery: "Battery",
+  door_state: "Door",
+  auto_relock: "Auto-relock time",
+  sound_volume: "Sound volume",
+  operating_mode: "Operating mode",
   power: "Power",
   energy: "Energy",
   button: "Button",
+  lock_event: "Lock events",
+  rotary: "Wheel",
+  rssi: "Signal strength",
   generic: "Generic",
 };
+
+// Semantic tags (Descriptor TagList): namespace 0x08 "Common Number" numbers
+// a group of controls, namespace 0x43 "Switches" says Up (3) / Down (4); a
+// manufacturer label "rotary" marks a scroll wheel (IKEA BILRESA).
+const nsCommonNumber = 0x08;
+const nsSwitches = 0x43;
+
+/** What the tags of a switch endpoint say: the wheel direction and a name. */
+function switchTags(ep: EndpointSnapshot): { rotation?: string; name?: string } {
+  const list = ep.clusters.descriptor?.tagList;
+  if (!Array.isArray(list)) return {};
+  const tags = list.filter((t): t is Record<string, unknown> => !!t && typeof t === "object");
+  const has = (ns: number, tag: number) => tags.some((t) => t.namespaceId === ns && t.tag === tag);
+  const rotary = tags.some((t) => t.namespaceId === nsSwitches && typeof t.label === "string" && t.label.toLowerCase() === "rotary");
+  const group = tags.find((t) => t.namespaceId === nsCommonNumber);
+  const num = typeof group?.label === "string" && group.label !== "" ? group.label : group ? String(group.tag) : "";
+  if (rotary && (has(nsSwitches, 3) || has(nsSwitches, 4))) {
+    const cw = has(nsSwitches, 3);
+    return { rotation: cw ? EventRotateCW : EventRotateCCW, name: `${titles.rotary}${num ? ` ${num}` : ""} ${cw ? "clockwise" : "counter-clockwise"}` };
+  }
+  return num ? { name: `${titles.button} ${num}` } : {};
+}
+
+// Average RSSI above this is not a real Thread link (the IKEA BILRESA reports
+// -10 dBm next to a last RSSI of -75): the last RSSI counts then.
+const plausibleRssiMax = -20;
+
+// Global attributes of every cluster: no device data.
+const globalAttributes = new Set(["attributeList", "acceptedCommandList", "generatedCommandList", "eventList", "featureMap", "clusterRevision"]);
+const rawMaxLength = 500;
+
+/** A cluster's attributes as one line ("a=1; b=\"x\""), shortened; undefined without any. */
+function rawSummary(raw: Record<string, unknown> | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cluster = redactSecrets(raw) as Record<string, unknown>;
+  const parts = Object.keys(cluster)
+    .filter((k) => !globalAttributes.has(k) && cluster[k] !== undefined)
+    .sort()
+    .map((k) => `${k}=${JSON.stringify(cluster[k], (_k, v) => (typeof v === "bigint" ? v.toString() : ArrayBuffer.isView(v) ? "<bytes>" : v))}`);
+  if (parts.length === 0) return undefined;
+  const line = parts.join("; ");
+  return line.length > rawMaxLength ? `${line.slice(0, rawMaxLength - 1)}…` : line;
+}
+
+/** The strongest link of a Thread neighbour table (average, else last RSSI). */
+function bestNeighbourRssi(table: unknown): number | undefined {
+  if (!Array.isArray(table)) return undefined;
+  let best: number | undefined;
+  for (const n of table) {
+    if (!n || typeof n !== "object") continue;
+    const e = n as Record<string, unknown>;
+    const avg = num(e.averageRssi);
+    const v = avg !== undefined && avg <= plausibleRssiMax ? avg : num(e.lastRssi);
+    if (v !== undefined && (best === undefined || v > best)) best = v;
+  }
+  return best;
+}
+
+/** SmokeCoAlarm AlarmState values. */
+const alarmLevels = ["normal", "warning", "critical"] as const;
+
+/** AirQuality enum values 1..6 (0 is unknown). */
+const airQualities = ["good", "fair", "moderate", "poor", "very_poor", "extremely_poor"] as const;
+
+const isRaw = (k: Kind): k is RawKind => k.startsWith(rawPrefix);
+const titleOf = (k: Kind) => (isRaw(k) ? `Raw: ${k.slice(rawPrefix.length)}` : titles[k]);
 
 export function capId(nodeId: string, endpoint: number, kind: Kind): string {
   return `${nodeId}/${endpoint}/${kind}`;
@@ -116,8 +296,8 @@ export function capId(nodeId: string, endpoint: number, kind: Kind): string {
 
 /** Parses an external capability ID; undefined if it is malformed. */
 export function parseCapId(id: string): { nodeId: string; endpoint: number; kind: Kind } | undefined {
-  const m = /^(\d+)\/(\d+)\/([a-z_]+)$/.exec(id);
-  if (!m || !(m[3]! in titles)) return undefined;
+  const m = /^(\d+)\/(\d+)\/([a-z_]+|raw_[A-Za-z0-9]+)$/.exec(id);
+  if (!m || !(m[3]! in titles || m[3]!.startsWith(rawPrefix))) return undefined;
   return { nodeId: m[1]!, endpoint: Number(m[2]), kind: m[3] as Kind };
 }
 
@@ -160,6 +340,10 @@ interface Candidate {
   displayHint?: string;
   confirms?: boolean;
   attributes?: Record<string, unknown>;
+  /** A name from the endpoint's semantic tags, instead of the kind's title. */
+  name?: string;
+  /** Raw data: created disabled. */
+  diagnostic?: boolean;
 }
 
 /** Capabilities of one endpoint, in a fixed order. */
@@ -174,7 +358,23 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
       out.push({ endpoint: ep.number, kind: "switch", type: TypeSwitch, confirms: true });
     }
   }
-  if (c.doorLock) out.push({ endpoint: ep.number, kind: "lock", type: TypeLock, confirms: true });
+  // A lock with "unbolting" tells unlocking (bolt back) from unlatching (the
+  // door springs open): the core then offers "open" next to "unlock".
+  if (c.doorLock)
+    out.push({ endpoint: ep.number, kind: "lock", type: TypeLock, confirms: true, attributes: features(c.doorLock).unbolting ? { unlatch: true } : undefined });
+  // Everything else the lock reports: door position, auto-relock, volume, mode.
+  if (c.doorLock && features(c.doorLock).doorPositionSensor)
+    out.push({ endpoint: ep.number, kind: "door_state", type: TypeBinarySensor, displayHint: "door" });
+  // Auto-relock and operating mode decide whether the door stays open
+  // ("passage", relock 0): read-only until they can go through the lock's
+  // confirmation and PIN path like unlocking does.
+  if (c.doorLock) out.push({ endpoint: ep.number, kind: "lock_event", type: TypeEvent, attributes: { events: [...lockEvents] } });
+  if (c.doorLock && num(c.doorLock.autoRelockTime) !== undefined)
+    out.push({ endpoint: ep.number, kind: "auto_relock", type: TypeSensor, attributes: { unit: "s" } });
+  if (c.doorLock && num(c.doorLock.soundVolume) !== undefined)
+    out.push({ endpoint: ep.number, kind: "sound_volume", type: TypeSelect, attributes: { options: [...soundVolumes] } });
+  if (c.doorLock && num(c.doorLock.operatingMode) !== undefined)
+    out.push({ endpoint: ep.number, kind: "operating_mode", type: TypeSensor });
   if (c.windowCovering) out.push({ endpoint: ep.number, kind: "cover", type: TypeCover, confirms: true });
   if (c.thermostat) out.push({ endpoint: ep.number, kind: "climate", type: TypeClimate, confirms: true, attributes: climateAttributes(c.thermostat) });
   if (c.fanControl) out.push({ endpoint: ep.number, kind: "fan", type: TypeFan, confirms: true });
@@ -183,18 +383,40 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
   if (c.relativeHumidityMeasurement)
     out.push({ endpoint: ep.number, kind: "humidity", type: TypeSensor, displayHint: "humidity", attributes: { unit: "%" } });
   if (c.illuminanceMeasurement) out.push({ endpoint: ep.number, kind: "illuminance", type: TypeSensor, attributes: { unit: "lx" } });
+  if (c.pressureMeasurement) out.push({ endpoint: ep.number, kind: "pressure", type: TypeSensor, attributes: { unit: "hPa" } });
+  if (c.flowMeasurement) out.push({ endpoint: ep.number, kind: "flow", type: TypeSensor, attributes: { unit: "m³/h" } });
+  if (c.airQuality) out.push({ endpoint: ep.number, kind: "air_quality", type: TypeSensor, attributes: { options: [...airQualities] } });
+  // Radio diagnostics of the node (root endpoint): Wi-Fi RSSI or the best
+  // Thread neighbour link.
+  if (c.wiFiNetworkDiagnostics || c.threadNetworkDiagnostics)
+    out.push({ endpoint: ep.number, kind: "rssi", type: TypeSensor, attributes: { unit: "dBm" } });
+  if (c.smokeCoAlarm) {
+    const f = features(c.smokeCoAlarm);
+    if (f.smokeAlarm) out.push({ endpoint: ep.number, kind: "smoke", type: TypeBinarySensor, displayHint: "smoke" });
+    if (f.coAlarm) out.push({ endpoint: ep.number, kind: "co", type: TypeBinarySensor, displayHint: "co" });
+  }
   if (c.occupancySensing) out.push({ endpoint: ep.number, kind: "occupancy", type: TypeBinarySensor, displayHint: "motion" });
   if (c.booleanState) {
     const contact = ep.deviceTypes.includes(DeviceType.ContactSensor);
-    out.push({ endpoint: ep.number, kind: "contact", type: TypeBinarySensor, displayHint: contact ? "door" : undefined });
+    // Leak and rain detectors share the BooleanState cluster: true means water.
+    const water = ep.deviceTypes.includes(DeviceType.WaterLeakDetector) || ep.deviceTypes.includes(DeviceType.RainSensor);
+    out.push({ endpoint: ep.number, kind: "contact", type: TypeBinarySensor, displayHint: contact ? "door" : water ? "water" : undefined });
   }
   // Created for every battery power source; its state stays unknown until the device reports a percentage.
   if (c.powerSource && features(c.powerSource).battery)
     out.push({ endpoint: ep.number, kind: "battery", type: TypeSensor, displayHint: "battery", attributes: { unit: "%" } });
   if (c.electricalPowerMeasurement) out.push({ endpoint: ep.number, kind: "power", type: TypeSensor, attributes: { unit: "W" } });
   if (c.electricalEnergyMeasurement) out.push({ endpoint: ep.number, kind: "energy", type: TypeSensor, attributes: { unit: "kWh" } });
-  if (c.switch && features(c.switch).momentarySwitch)
-    out.push({ endpoint: ep.number, kind: "button", type: TypeEvent, attributes: { events: buttonEvents(features(c.switch)) } });
+  if (c.switch && features(c.switch).momentarySwitch) {
+    const tag = switchTags(ep);
+    if (tag.rotation) out.push({ endpoint: ep.number, kind: "rotary", type: TypeEvent, attributes: { events: [tag.rotation] }, name: tag.name });
+    else out.push({ endpoint: ep.number, kind: "button", type: TypeEvent, attributes: { events: buttonEvents(features(c.switch)) }, name: tag.name });
+  }
+  // Everything else the endpoint has: raw values, disabled until wanted.
+  for (const id of Object.keys(c).sort()) {
+    if (!mappedClusters.has(id) && !infrastructureClusters.has(id) && /^[A-Za-z0-9]+$/.test(id))
+      out.push({ endpoint: ep.number, kind: `${rawPrefix}${id}`, type: TypeSensor, diagnostic: true });
+  }
   return out;
 }
 
@@ -247,17 +469,21 @@ export function mapNode(n: NodeSnapshot, name?: string): { device: Device; bindi
   const bindings: Binding[] = [];
   for (const c of cands) {
     const id = capId(n.nodeId, c.endpoint, c.kind);
-    const title = (perKind.get(c.kind) ?? 0) > 1 ? `${titles[c.kind]} ${c.endpoint}` : titles[c.kind];
+    const title = c.name ?? ((perKind.get(c.kind) ?? 0) > 1 ? `${titleOf(c.kind)} ${c.endpoint}` : titleOf(c.kind));
     const cap: Capability = { externalId: id, key: `${c.endpoint}_${c.kind}`, name: title, type: c.type };
     if (c.displayHint) cap.displayHint = c.displayHint;
     if (c.confirms) cap.confirmsState = true;
     if (c.attributes) cap.attributes = c.attributes;
+    if (c.diagnostic) cap.diagnostic = true;
     capabilities.push(cap);
     bindings.push({ capId: id, nodeId: n.nodeId, endpoint: c.endpoint, kind: c.kind, type: c.type });
   }
-  if (capabilities.length === 0) {
+  // Diagnostics alone do not make a device: a hub still says "Bridge".
+  if (bindings.every((b) => b.kind === "rssi" || isRaw(b.kind))) {
     const id = capId(n.nodeId, 0, "generic");
-    capabilities.push({ externalId: id, key: "0_generic", name: titles.generic, type: TypeGeneric });
+    // A hub that only bridges other devices (e.g. Aqara M3) says so instead of "Generic".
+    const bridge = n.endpoints.some((ep) => ep.deviceTypes.includes(DeviceType.Aggregator));
+    capabilities.push({ externalId: id, key: "0_generic", name: bridge ? "Bridge" : titles.generic, type: TypeGeneric });
     bindings.push({ capId: id, nodeId: n.nodeId, endpoint: 0, kind: "generic", type: TypeGeneric });
   }
   const device: Device = {
@@ -282,6 +508,12 @@ export interface CommandMemo {
   color?: { hex: string; hue?: number; saturation?: number; x?: number; y?: number };
 }
 
+/** DoorLock SoundVolume (Matter spec: 0 silent, 1 low, 2 high, 3 medium), explicit so no order is implied. */
+const soundVolumeIds: Record<string, number> = { silent: 0, low: 1, medium: 3, high: 2 };
+const soundVolumes = Object.keys(soundVolumeIds).sort((a, b) => soundVolumeIds[a]! - soundVolumeIds[b]!);
+const soundVolumeName = (v: number) => Object.keys(soundVolumeIds).find((k) => soundVolumeIds[k] === v);
+/** DoorLock OperatingMode in enum order (the index is the Matter value). */
+const operatingModes = ["normal", "vacation", "privacy", "no_remote_lock_unlock", "passage"] as const;
 const lockStates: Record<number, string> = { 0: "not_fully_locked", 1: "locked", 2: "unlocked", 3: "unlatched" };
 const systemModes: Record<number, string> = { 0: "off", 1: "auto", 3: "cool", 4: "heat", 5: "emergency_heat", 6: "precooling", 7: "fan_only", 8: "dry", 9: "sleep" };
 const systemModeIds: Record<string, number> = { off: 0, auto: 1, cool: 3, heat: 4, fan_only: 7, dry: 8 };
@@ -301,6 +533,10 @@ function brightnessToLevel(v: number): number {
  */
 export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Record<string, unknown> | undefined {
   const r: Record<string, unknown> = {};
+  if (isRaw(b.kind)) {
+    const v = rawSummary(c[b.kind.slice(rawPrefix.length)]);
+    return v === undefined ? undefined : { value: v };
+  }
   switch (b.kind) {
     case "switch":
       if (typeof c.onOff?.onOff === "boolean") r.on = c.onOff.onOff;
@@ -347,9 +583,68 @@ export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Re
     case "illuminance":
       setValue(r, num(c.illuminanceMeasurement?.measuredValue), (v) => (v <= 0 ? 0 : Math.round(Math.pow(10, (v - 1) / 10000))));
       break;
+    case "pressure":
+      // 0.1 kPa is one hPa.
+      setValue(r, num(c.pressureMeasurement?.measuredValue), (v) => v);
+      break;
+    case "flow":
+      setValue(r, num(c.flowMeasurement?.measuredValue), (v) => v / 10);
+      break;
+    case "air_quality": {
+      // 0 is "unknown": no value then.
+      const q = num(c.airQuality?.airQuality);
+      if (q !== undefined && q > 0) r.value = airQualities[q - 1] ?? "unknown";
+      break;
+    }
+    case "rssi": {
+      const v = num(c.wiFiNetworkDiagnostics?.rssi) ?? bestNeighbourRssi(c.threadNetworkDiagnostics?.neighborTable);
+      if (v !== undefined) r.value = v;
+      break;
+    }
+    case "smoke":
+    case "co": {
+      // AlarmState: 0 normal, 1 warning, 2 critical. An alarm from an
+      // interconnected detector counts as well.
+      const a = c.smokeCoAlarm;
+      const own = num(b.kind === "smoke" ? a?.smokeState : a?.coState);
+      const linked = num(b.kind === "smoke" ? a?.interconnectSmokeAlarm : a?.interconnectCoAlarm) ?? 0;
+      if (own === undefined) break;
+      const level = Math.max(own, linked);
+      r.on = level > 0;
+      r.level = alarmLevels[level] ?? "critical";
+      if (typeof a?.testInProgress === "boolean") r.test = a.testInProgress;
+      if (typeof a?.hardwareFaultAlert === "boolean") r.fault = a.hardwareFaultAlert;
+      if (num(a?.endOfServiceAlert) !== undefined) r.end_of_service = num(a?.endOfServiceAlert) === 1;
+      break;
+    }
     case "occupancy": {
       const o = c.occupancySensing?.occupancy;
       if (o && typeof o === "object") r.on = Boolean((o as Record<string, unknown>).occupied);
+      break;
+    }
+    case "door_state": {
+      // DoorState: 0 open, 1 closed, 2 jammed, 3 forced open, 4 unspecified error, 5 ajar.
+      const d = num(c.doorLock?.doorState);
+      if (d !== undefined) {
+        r.on = d !== 1; // only "closed" counts as closed (jammed, error, ajar do not)
+        r.door_state = ["open", "closed", "jammed", "forced_open", "error", "ajar"][d] ?? "unknown";
+      }
+      break;
+    }
+    case "auto_relock": {
+      const v = num(c.doorLock?.autoRelockTime);
+      if (v !== undefined) r.value = v;
+      break;
+    }
+    case "sound_volume": {
+      const v = num(c.doorLock?.soundVolume);
+      const name = v === undefined ? undefined : soundVolumeName(v);
+      if (name) r.option = name;
+      break;
+    }
+    case "operating_mode": {
+      const v = num(c.doorLock?.operatingMode);
+      if (v !== undefined && operatingModes[v]) r.value = operatingModes[v];
       break;
     }
     case "contact": {
@@ -358,9 +653,18 @@ export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Re
       if (typeof v === "boolean") r.on = isContact(c) ? !v : v;
       break;
     }
-    case "battery":
-      setValue(r, num(c.powerSource?.batPercentRemaining), (v) => Math.round(v / 2));
+    case "battery": {
+      const ps = c.powerSource;
+      setValue(r, num(ps?.batPercentRemaining), (v) => Math.round(v / 2));
+      // The rest the power source reports: replace hint, charge level (0 ok,
+      // 1 warning, 2 critical), voltage in volts.
+      if (typeof ps?.batReplacementNeeded === "boolean") r.replace = ps.batReplacementNeeded;
+      const level = num(ps?.batChargeLevel);
+      if (level !== undefined) r.charge_level = ["ok", "warning", "critical"][level] ?? "unknown";
+      const mv = num(ps?.batVoltage);
+      if (mv !== undefined) r.voltage = mv / 1000;
       break;
+    }
     case "power":
       setValue(r, num(c.electricalPowerMeasurement?.activePower), (v) => v / 1000);
       break;
@@ -371,6 +675,8 @@ export function capabilityState(b: Binding, c: Clusters, memo?: CommandMemo): Re
       break;
     }
     case "button":
+    case "rotary":
+    case "lock_event":
     case "generic":
       return undefined;
   }
@@ -461,7 +767,23 @@ export function planCommand(b: Binding, name: string, args: Record<string, unkno
       return planLight(b, name, args, c);
     case "lock":
       if (name === "lock") return { ops: [{ op: "invoke", cluster: "doorLock", command: "lockDoor", request: {} }] };
-      if (name === "unlock") return { ops: [{ op: "invoke", cluster: "doorLock", command: "unlockDoor", request: {} }] };
+      // With unbolting, UnlockDoor also pulls the latch: "unlock" then only
+      // unbolts and "open" is the one that opens the door.
+      if (name === "unlock") {
+        const command = features(c.doorLock).unbolting ? "unboltDoor" : "unlockDoor";
+        return { ops: [{ op: "invoke", cluster: "doorLock", command, request: {} }] };
+      }
+      if (name === "open") {
+        if (!features(c.doorLock).unbolting) throw new PluginError("unsupported", "the lock cannot unlatch");
+        return { ops: [{ op: "invoke", cluster: "doorLock", command: "unlockDoor", request: {} }] };
+      }
+      break;
+    case "sound_volume":
+      if (name === "select_option") {
+        const i = soundVolumeIds[String(args.option)];
+        if (i === undefined || !Object.hasOwn(soundVolumeIds, String(args.option))) throw invalid(`unknown option ${String(args.option)}`);
+        return { ops: [{ op: "write", cluster: "doorLock", values: { soundVolume: i } }] };
+      }
       break;
     case "cover":
       if (name === "open") return { ops: [{ op: "invoke", cluster: "windowCovering", command: "upOrOpen" }] };

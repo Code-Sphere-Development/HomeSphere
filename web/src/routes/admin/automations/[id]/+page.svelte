@@ -465,11 +465,9 @@
   .editor {
     display: grid;
     gap: var(--space-4);
-    max-width: 52rem;
     padding-bottom: var(--space-4);
   }
   section.card {
-    max-width: 52rem;
     margin-top: var(--space-4);
   }
   .editor section.card {

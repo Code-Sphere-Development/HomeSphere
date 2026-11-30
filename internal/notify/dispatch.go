@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,9 +22,12 @@ const (
 // (a variable for tests).
 var dispatchCloseWait = 2 * time.Second
 
+// delivery is one message for a user's channels or (deviceID set) a group
+// device's channels; channels restricts them (empty: all).
 type delivery struct {
-	userID string
-	d      Delivered
+	userID, deviceID string
+	channels         []string
+	d                Delivered
 }
 
 type dispatcher struct {
@@ -126,10 +130,28 @@ func (d *dispatcher) reopen() {
 
 // deliver hands one delivery to every channel, each within its timeout.
 func (n *Notifier) deliver(ctx context.Context, j delivery) {
+	allowed := func(name string) bool { return len(j.channels) == 0 || slices.Contains(j.channels, name) }
 	n.chMu.RLock()
 	chs := append([]Channel(nil), n.channels...)
+	devChs := append([]DeviceChannel(nil), n.devChans...)
 	n.chMu.RUnlock()
+	if j.deviceID != "" {
+		for _, c := range devChs {
+			if !allowed(c.Name()) || !c.Supports(ctx, j.deviceID) {
+				continue
+			}
+			cctx, cancel := context.WithTimeout(ctx, deliverTimeout)
+			if err := c.DeliverDevice(cctx, j.deviceID, j.d); err != nil {
+				slog.Warn("notify: device channel delivery failed", "channel", c.Name(), "device", j.deviceID, "err", err)
+			}
+			cancel()
+		}
+		return
+	}
 	for _, c := range chs {
+		if !allowed(c.Name()) {
+			continue
+		}
 		cctx, cancel := context.WithTimeout(ctx, deliverTimeout)
 		if err := c.Deliver(cctx, j.userID, j.d); err != nil {
 			slog.Warn("notify: channel delivery failed", "channel", c.Name(), "user", j.userID, "err", err)

@@ -125,6 +125,9 @@ func (r *Registry) HealthSnapshot(ctx context.Context) ([]CapHealth, error) {
 		if err != nil {
 			return nil, err
 		}
+		if c.Disabled {
+			continue // disabled capabilities raise no health problems
+		}
 		h.CapabilityID, h.DeviceID, h.Key, h.Type = c.ID, c.DeviceID, c.Key, c.Type
 		h.DisplayType = EffectiveDisplayType(c, category)
 		h.ConfirmsState, h.ExpectedOffline = c.ConfirmsState, c.ExpectedOffline

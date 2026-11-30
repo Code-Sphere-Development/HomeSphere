@@ -4,7 +4,7 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
-  import { listAreasWithFloors, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser, type ReducedAccess } from '$lib/admin/types';
+  import { isMobile, listAreasWithFloors, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser, type ReducedAccess } from '$lib/admin/types';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import type { Floor } from '$lib/floors';
@@ -12,6 +12,8 @@
   import { errorMessage } from '$lib/errors';
   import CapabilityCard from '$lib/components/admin/CapabilityCard.svelte';
   import CapabilityDialog from '$lib/components/admin/CapabilityDialog.svelte';
+  import StatisticsDialog from '$lib/components/admin/StatisticsDialog.svelte';
+  import { STAT_TYPES } from '$lib/statistics';
   import { loadDevice, type Device } from '$lib/devices';
   import { createCapabilityWatcher } from '$lib/live';
   import { onAccessChanged, onDeviceChanged, onReconnected } from '$lib/ws';
@@ -26,7 +28,11 @@
   let loaded = $state(false);
   let loadError = $state('');
   // The edit dialog's fields while it is open (name, room, category are not edited inline).
-  let form = $state<{ name: string; area_id: string; category: string } | null>(null);
+  let form = $state<{ name: string; area_id: string; category: string; person_id: string } | null>(null);
+  // Persons (presence helpers): a mobile device can belong to one; its presence
+  // capabilities then count as that person's sources.
+  type Person = { id: string; name: string; sources: string[] };
+  let persons = $state<Person[]>([]);
   let mergeFrom = $state('');
   let before = $state<AdminDevice[]>([]);
   let reduced = $state<ReducedAccess[] | null>(null);
@@ -35,10 +41,13 @@
   let viewError = $state('');
   // The capability whose „Einstellungen“ dialog is open.
   let settingsId = $state<string | null>(null);
+  let statsId = $state<string | null>(null);
   const act = new Act();
   const confirm = new Confirmer();
 
   const device = $derived(devices.find((d) => d.id === id));
+  const presenceCaps = $derived((device?.capabilities ?? []).filter((c) => c.type === 'binary_sensor' || c.type === 'generic').map((c) => c.id));
+  const personOf = (list: Person[]) => list.find((p) => presenceCaps.some((c) => p.sources.includes(c)))?.id ?? '';
   // The IEEE address of the device's Zigbee source, if it has one.
   const zigbeeIeee = $derived(
     device?.sources?.find((s) => s.plugin_id === 'zigbee')?.identifiers.find((i) => i.kind === 'ieee')?.value
@@ -46,7 +55,24 @@
   const others = $derived(devices.filter((d) => d.id !== id && !d.is_group));
   const areaName = $derived(areas.find((a) => a.id === device?.area_id)?.name ?? t('devices.no_area'));
   const viewCaps = $derived(new Map((view?.capabilities ?? []).map((c) => [c.id, c])));
+  // "Steuerung": what the device lets us change (it offers commands); "Sensoren":
+  // what it only reports. Without the live view the capability type decides.
+  const readOnlyTypes = new Set(['sensor', 'binary_sensor', 'event', 'generic']);
+  const isControl = (cap: { id: string; type: string }) => {
+    const v = viewCaps.get(cap.id);
+    return v ? (v.commands ?? []).length > 0 : !readOnlyTypes.has(cap.type);
+  };
+  const active = $derived((device?.capabilities ?? []).filter((c) => !c.disabled));
+  const controls = $derived(active.filter(isControl));
+  const sensors = $derived(active.filter((c) => !isControl(c)));
+  // Disabled capabilities: only here, below the others; everywhere else they are hidden.
+  const disabled = $derived((device?.capabilities ?? []).filter((c) => c.disabled));
   const settingsCap = $derived(device?.capabilities.find((c) => c.id === settingsId));
+  const statsCap = $derived(device?.capabilities.find((c) => c.id === statsId));
+  const statsUnit = $derived.by(() => {
+    const u = statsCap ? viewCaps.get(statsCap.id)?.attributes?.unit : undefined;
+    return typeof u === 'string' ? u : '';
+  });
 
   async function load() {
     try {
@@ -87,14 +113,36 @@
   function edit() {
     if (!device) return;
     act.error = '';
-    form = { name: device.name, area_id: device.area_id ?? '', category: device.category };
+    form = { name: device.name, area_id: device.area_id ?? '', category: device.category, person_id: '' };
+    request<{ persons: Person[] }>('GET', '/admin/persons')
+      .then((r) => {
+        persons = [...r.persons].sort((a, b) => a.name.localeCompare(b.name));
+        if (form) form.person_id = personOf(persons);
+      })
+      .catch(() => (persons = []));
+  }
+
+  /** Moves the device's presence capabilities to the chosen person (and off any other). */
+  async function assignPerson(personId: string) {
+    for (const p of persons) {
+      const has = presenceCaps.filter((c) => p.sources.includes(c));
+      const want = p.id === personId;
+      if (want && has.length === presenceCaps.length) continue;
+      if (!want && has.length === 0) continue;
+      const rest = p.sources.filter((c) => !presenceCaps.includes(c));
+      await request('PATCH', `/admin/persons/${encodeURIComponent(p.id)}`, { sources: want ? [...rest, ...presenceCaps] : rest });
+    }
   }
 
   async function save(e: Event) {
     e.preventDefault();
     if (!form) return;
     const f = form;
-    if (await act.run(() => request('PATCH', `/admin/devices/${encodeURIComponent(id)}`, { name: f.name, area_id: f.area_id || null, category: f.category }))) {
+    const ok = await act.run(async () => {
+      await request('PATCH', `/admin/devices/${encodeURIComponent(id)}`, { name: f.name, area_id: f.area_id || null, category: f.category });
+      if (isMobile(f) && presenceCaps.length > 0 && f.person_id !== personOf(persons)) await assignPerson(f.person_id);
+    });
+    if (ok) {
       form = null;
       await reload();
     }
@@ -110,6 +158,7 @@
       before = snapshot;
       reduced = res?.reduced_access ?? [];
       mergeFrom = '';
+      form = null;
       await reload();
     }
   }
@@ -137,7 +186,8 @@
       <p class="meta">{[device.manufacturer, device.model].filter(Boolean).join(' · ')}</p>
     {/if}
     <dl class="facts">
-      <div><dt>{t('admin.devices.area')}</dt><dd>{areaName}</dd></div>
+      <!-- A mobile device without a room shows none: it moves with its person. -->
+      {#if device.area_id || !isMobile(device)}<div><dt>{t('admin.devices.area')}</dt><dd>{areaName}</dd></div>{/if}
       <div><dt>{t('admin.devices.category')}</dt><dd>{device.category || '–'}</dd></div>
     </dl>
   </div>
@@ -150,36 +200,30 @@
     {/if}
   {/if}
 
-  <h2 class="caps-h">{t('admin.devices.capabilities')}</h2>
   {#if viewError}<p class="error" role="alert">{viewError}</p>{/if}
-  <div class="caps">
-    {#each device.capabilities as cap (cap.id)}
-      <CapabilityCard {cap} view={viewCaps.get(cap.id)} isGroup={device.is_group} onsettings={() => (settingsId = cap.id)} />
-    {/each}
-  </div>
+  {#each [{ key: 'controls', caps: controls }, { key: 'sensors', caps: sensors }, { key: 'disabled_section', caps: disabled }] as part (part.key)}
+    {#if part.caps.length > 0}
+      <h2 class="caps-h">{t(`admin.devices.${part.key}`)}</h2>
+      <div class="caps">
+        {#each part.caps as cap (cap.id)}
+          <CapabilityCard
+            {cap}
+            view={viewCaps.get(cap.id)}
+            isGroup={device.is_group}
+            onsettings={() => (settingsId = cap.id)}
+            onstats={!device.is_group && STAT_TYPES.has(cap.type) ? () => (statsId = cap.id) : undefined}
+          />
+        {/each}
+      </div>
+    {/if}
+  {/each}
 
-  <section class="card block" aria-labelledby="merge-h">
-    <h2 id="merge-h">{t('admin.devices.merge_with')}</h2>
-    <p class="meta">{t('admin.devices.merge_hint')}</p>
-    {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
-    <div class="row">
-      <label class="field">
-        <span>{t('admin.devices.merge_from')}</span>
-        <select bind:value={mergeFrom}>
-          <option value="" disabled></option>
-          {#each others as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
-        </select>
-      </label>
-      <button
-        type="button"
-        class="secondary"
-        disabled={!mergeFrom || act.busy}
-        onclick={() => confirm.ask(t('admin.devices.confirm_merge', { from: devices.find((d) => d.id === mergeFrom)?.name ?? '', into: device.name }), merge, t('admin.devices.merge'))}
-      >
-        {t('admin.devices.merge')}
-      </button>
-    </div>
-  </section>
+{/if}
+
+{#if statsCap}
+  {#key statsCap.id}
+    <StatisticsDialog cap={statsCap} unit={statsUnit} onclose={() => (statsId = null)} />
+  {/key}
 {/if}
 
 {#if device && settingsCap}
@@ -199,13 +243,51 @@
           <AreaOptions {areas} {floors} />
         </select>
       </label>
-      <label class="field"><span>{t('admin.devices.category')}</span><input bind:value={form.category} /></label>
+      <label class="field">
+        <span>{t('admin.devices.category')}</span>
+        <input bind:value={form.category} list="device-categories" />
+        <datalist id="device-categories">
+          {#each ['phone', 'watch', 'tablet'] as c (c)}<option value={c}>{t(`admin.devices.categories.${c}`)}</option>{/each}
+        </datalist>
+      </label>
+      {#if isMobile(form)}
+        <label class="field">
+          <span>{t('admin.devices.person')}</span>
+          <select bind:value={form.person_id} disabled={presenceCaps.length === 0}>
+            <option value="">{t('admin.devices.no_person')}</option>
+            {#each persons as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+          </select>
+          <span class="meta">{presenceCaps.length === 0 ? t('admin.devices.person_no_source') : t('admin.devices.person_hint')}</span>
+        </label>
+      {/if}
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
       <div class="actions">
         <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
         <button type="submit" disabled={act.busy}>{t('common.save')}</button>
       </div>
     </form>
+      <!-- Merging is part of editing the device (rarely needed, so not on the page itself). -->
+      <section class="merge" aria-labelledby="merge-h">
+        <h2 id="merge-h">{t('admin.devices.merge_with')}</h2>
+        <p class="meta">{t('admin.devices.merge_hint')}</p>
+        <div class="row">
+          <label class="field">
+            <span>{t('admin.devices.merge_from')}</span>
+            <select bind:value={mergeFrom}>
+              <option value="" disabled></option>
+              {#each others as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
+            </select>
+          </label>
+          <button
+            type="button"
+            class="secondary"
+            disabled={!mergeFrom || act.busy}
+            onclick={() => confirm.ask(t('admin.devices.confirm_merge', { from: devices.find((d) => d.id === mergeFrom)?.name ?? '', into: device?.name ?? '' }), merge, t('admin.devices.merge'))}
+          >
+            {t('admin.devices.merge')}
+          </button>
+        </div>
+      </section>
   </Dialog>
 {/if}
 
@@ -219,8 +301,10 @@
   .about .meta {
     margin: 0;
   }
-  .block {
-    margin: 1rem 0;
+  .merge {
+    margin-top: var(--space-5);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--color-border);
   }
   h2 {
     font-size: 1.1rem;

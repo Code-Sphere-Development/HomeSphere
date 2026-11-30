@@ -50,6 +50,9 @@ export class EditorEnv {
   tasks = $state<Record<string, TaskRef[]>>({});
   /** Calendars by name (all sources). */
   calendars = $state<CalendarRef[]>([]);
+  /** Recipient groups by name and the notification channels (optional: a failure leaves them empty). */
+  notifyGroups = $state<{ id: string; name: string }[]>([]);
+  notifyChannels = $state<string[]>([]);
   issues = $state<Issue[]>([]);
   /** The person editing is an administrator (allow_security, platform health kinds). */
   isAdmin = $state(false);
@@ -92,6 +95,13 @@ export class EditorEnv {
       taskLists: taskLists.status === 'fulfilled',
       calendars: calendars.status === 'fulfilled'
     };
+    // Groups and channels only enrich the notify editor: not loading them is no error.
+    const [groups, channels] = await Promise.allSettled([
+      request<{ groups?: { id: string; name: string }[] }>('GET', '/admin/notify/groups'),
+      request<{ channels?: string[] }>('GET', '/admin/notify/channels')
+    ]);
+    if (groups.status === 'fulfilled') this.notifyGroups = byName((groups.value.groups ?? []).map(({ id, name }) => ({ id, name })), (g) => g.name);
+    if (channels.status === 'fulfilled') this.notifyChannels = [...(channels.value.channels ?? [])].sort();
     const failed = [devices, modes, persons, users, roles, taskLists, calendars].find((r) => r.status === 'rejected');
     if (failed) throw (failed as PromiseRejectedResult).reason;
   }

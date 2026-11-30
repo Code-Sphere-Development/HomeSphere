@@ -460,7 +460,7 @@ func toPluginDevice(d *pluginpb.Device) (devices.PluginDevice, error) {
 		}
 		out.Capabilities = append(out.Capabilities, devices.PluginCapability{ExternalID: c.GetExternalId(), Key: c.GetKey(),
 			Name: c.GetName(), Type: devices.CapType(c.GetType()), DisplayHint: c.GetDisplayHint(),
-			ConfirmsState: c.GetConfirmsState(), Attributes: attrs})
+			ConfirmsState: c.GetConfirmsState(), Diagnostic: c.GetDiagnostic(), Attributes: attrs})
 	}
 	return out, nil
 }

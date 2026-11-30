@@ -177,6 +177,7 @@ test('our settings live in the capability\'s „Einstellungen“ dialog; saving 
     security_relevant: true,
     require_pin: false,
     expected_offline: false,
+    disabled: false,
     offline_windows: [],
     stale_after_seconds: 0
   });

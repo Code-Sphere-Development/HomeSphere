@@ -628,6 +628,18 @@ func TestAutomationNotifierAdapter(t *testing.T) {
 	if err := an.Send(context.Background(), automations.Notification{Title: "x"}, "automation:r1"); !errors.Is(err, ErrNoRecipients) {
 		t.Fatalf("no recipients: %v", err)
 	}
+	// Groups and the channel selection pass through.
+	bob := f.user(t, "bob")
+	g, _ := f.n.CreateGroup(context.Background(), "G", []Member{{MemberUser, bob.ID}})
+	before := f.ch.count()
+	if err := an.Send(context.Background(), automations.Notification{Title: "G", Channels: []string{"telegram"},
+		Recipients: automations.Recipients{GroupIDs: []string{g.ID}}}, "automation:r1"); err != nil {
+		t.Fatal(err)
+	}
+	f.flush()
+	if len(f.list(t, bob)) != 1 || f.ch.count() != before {
+		t.Fatalf("group via automation: entries %d, fake channel %d→%d", len(f.list(t, bob)), before, f.ch.count())
+	}
 }
 
 func automationsNote(userID string) automations.Notification {

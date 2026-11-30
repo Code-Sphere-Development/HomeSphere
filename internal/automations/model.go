@@ -149,6 +149,9 @@ type Node struct {
 	// the one the message refers to (added to CapabilityIDs).
 	TriggerCapability bool              `json:"trigger_capability,omitempty"`
 	Recipients        *NotifyRecipients `json:"recipients,omitempty"`
+	// Channels (notify) restricts the delivery outside the app to these
+	// channels (empty: all); the center always gets the message.
+	Channels []string `json:"channels,omitempty"`
 
 	// Tasks: task_due and task_completed filter on ListID, TaskID and
 	// PersonID (the person on duty), all optional; task_create adds a task
@@ -172,8 +175,10 @@ type Node struct {
 
 // NotifyRecipients are the recipients of a notify action.
 type NotifyRecipients struct {
-	UserIDs  []string `json:"user_ids,omitempty"`
-	RoleIDs  []string `json:"role_ids,omitempty"`
+	UserIDs []string `json:"user_ids,omitempty"`
+	RoleIDs []string `json:"role_ids,omitempty"`
+	// GroupIDs are recipient groups (users and devices).
+	GroupIDs []string `json:"group_ids,omitempty"`
 	AllUsers bool     `json:"all_users,omitempty"`
 	Admins   bool     `json:"admins,omitempty"`
 }

@@ -35,6 +35,7 @@ import (
 	"smarthome/internal/identity"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/notify"
+	"smarthome/internal/notify/signal"
 	"smarthome/internal/notify/telegram"
 	"smarthome/internal/notify/webpush"
 	"smarthome/internal/paths"
@@ -72,6 +73,7 @@ type env struct {
 	// 127.0.0.1, let through by the test guard), answering pushStatus.
 	push       *webpush.Service
 	telegram   *telegram.Service
+	signal     *signal.Service
 	pushSrv    *httptest.Server
 	pushStatus atomic.Int32
 	grants     *policy.Store
@@ -203,7 +205,8 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	// The rate limit clock stands still unless a test moves it: slow
 	// (race-instrumented) Argon2 must not refill the budget during a test.
 	rl := &fakeClock{t: time.Now()}
-	bk := backup.New(backup.Config{DB: db, Layout: layout, Settings: st})
+	bk := backup.New(backup.Config{DB: db, Layout: layout, Settings: st, Box: box,
+		SecretKey: func() ([]byte, error) { return secrets.ReadKeyFile(layout.SecretKey()) }})
 	mq, err := mqtt.New(db, mqtt.Options{LocalAddr: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
@@ -253,6 +256,7 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 		_, _ = w.Write([]byte(`{"ok":true,"result":{"username":"home_bot"}}`))
 	}))
 	t.Cleanup(tgSrv.Close)
+	e.signal = signal.New(db)
 	e.telegram = telegram.New(telegram.Config{DB: db, Box: box, BaseURL: tgSrv.URL,
 		Wait: func(ctx context.Context, d time.Duration) error { return ctx.Err() }})
 	t.Cleanup(e.telegram.Close)
@@ -272,7 +276,7 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	e.calendars = calendar.NewStore(db, box, time.Now)
 	e.calendarSvc = calendar.NewService(e.calendars, bus, wallClock{}, nil, nil)
 	e.appSvc = &AppService{Store: appStore, Auth: appAuth, Manager: appMgr, Checker: apps.NewChecker(appStore, nil, time.Now), Bus: bus}
-	deps := Deps{Tasks: e.tasks, Calendars: e.calendars, CalendarService: e.calendarSvc, AppService: e.appSvc, Telegram: e.telegram, Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
+	deps := Deps{Tasks: e.tasks, Calendars: e.calendars, CalendarService: e.calendarSvc, AppService: e.appSvc, Telegram: e.telegram, Signal: e.signal, Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
 		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }}

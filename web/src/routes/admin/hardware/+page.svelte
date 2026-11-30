@@ -80,11 +80,11 @@
 <p class="meta">{t('admin.hardware.intro')}</p>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 
-<div class="actions">
-  <button type="button" class="secondary" onclick={refresh} disabled={refreshAct.busy}>{t('admin.hardware.refresh')}</button>
+<div class="toolbar">
   {#if report && report.checked_at}
     <span class="meta">{t('admin.hardware.checked_at', { time: formatDate(new Date(report.checked_at), { dateStyle: 'short', timeStyle: 'medium' }) })}</span>
   {/if}
+  <button type="button" class="secondary" onclick={refresh} disabled={refreshAct.busy}>{t('admin.hardware.refresh')}</button>
 </div>
 {#if refreshAct.error}<p class="error" role="alert">{refreshAct.error}</p>{/if}
 
@@ -136,6 +136,14 @@
 {/if}
 
 <style>
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    margin-block: var(--space-3);
+  }
   .checks {
     list-style: none;
     padding: 0;

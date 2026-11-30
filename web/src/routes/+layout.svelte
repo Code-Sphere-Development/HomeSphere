@@ -302,9 +302,13 @@
     width: 1.125rem;
     height: 1.125rem;
   }
+  /* One button size app-wide (as high as an input); only links and icon
+     buttons opt out. Variants change colour, not size. */
   :global(button) {
     font: inherit;
     font-weight: 600;
+    min-height: var(--control-height);
+    box-sizing: border-box;
     padding: var(--space-2) var(--space-4);
     border-radius: var(--radius-m);
     border: 0;
@@ -329,7 +333,29 @@
     background: var(--color-problem);
     color: var(--color-surface);
   }
+  /* A link that acts like a button (navigation, downloads) looks like one. */
+  :global(a.btn) {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height);
+    box-sizing: border-box;
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-m);
+    font-weight: 600;
+    text-decoration: none;
+    background: var(--color-accent);
+    color: var(--color-accent-text);
+  }
+  :global(a.btn.secondary) {
+    background: var(--color-surface-raised);
+    color: var(--color-text);
+    border: 1px solid var(--color-border);
+  }
+  :global(a.btn.secondary:hover) {
+    border-color: color-mix(in srgb, var(--color-text) 30%, var(--color-border));
+  }
   :global(button.link) {
+    min-height: 0;
     background: none;
     color: var(--color-text-muted);
     font-weight: 400;

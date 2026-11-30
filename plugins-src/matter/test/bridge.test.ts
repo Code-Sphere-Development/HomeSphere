@@ -142,15 +142,43 @@ describe("Bridge", () => {
   test("button events: one per press sequence, persisted, duplicates dropped", () => {
     const { rep, store, bridge } = setup();
     rep.states = [];
-    bridge.switchEvent("5", 2, { name: "initialPress", number: 10 });
-    bridge.switchEvent("5", 2, { name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 2 }, number: 12 });
-    bridge.switchEvent("5", 2, { name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 2 }, number: 12 });
-    bridge.switchEvent("5", 2, { name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 2 }, number: 15 });
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "initialPress", number: 10 });
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 2 }, number: 12 });
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 2 }, number: 12 });
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 2 }, number: 15 });
     expect(rep.states).toEqual([
       { id: "5/2/button", avail: "available", reason: "", reported: { event: "double_press", seq: 12 } },
       { id: "5/2/button", avail: "available", reason: "", reported: { event: "double_press", seq: 15 } },
     ]);
     expect(store.lastEvent("5/2/button")).toBe(15n);
+  });
+
+  test("lock events go to the lock's event capability, with their source", () => {
+    const { rep, ctrl, store, bridge } = setup();
+    ctrl.snap = { nodeId: "5", basic: { productName: "Lock" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.DoorLock], clusters: { doorLock: { lockState: 1 } } }] };
+    bridge.syncNode("5");
+    rep.states = [];
+    bridge.clusterEvent("5", 1, { cluster: "doorLock", name: "lockOperation", payload: { lockOperationType: 1, operationSource: 3 }, number: 4 });
+    bridge.clusterEvent("5", 1, { cluster: "doorLock", name: "doorLockAlarm", payload: { alarmCode: 0 }, number: 5 });
+    expect(rep.states).toEqual([
+      { id: "5/1/lock_event", avail: "available", reason: "", reported: { event: "unlocked", seq: 4, source: "keypad" } },
+      { id: "5/1/lock_event", avail: "available", reason: "", reported: { event: "jammed", seq: 5 } },
+    ]);
+    expect(store.lastEvent("5/1/lock_event")).toBe(5n);
+  });
+
+  test("wheel detents go to the wheel's event capability with their steps", () => {
+    const { rep, ctrl, bridge } = setup();
+    const descriptor = { tagList: [{ namespaceId: 8, tag: 6, label: "1" }, { namespaceId: 67, tag: 4 }, { namespaceId: 67, tag: 8, label: "rotary" }] };
+    ctrl.snap = { nodeId: "5", basic: { productName: "Wheel" }, endpoints: [{ number: 2, deviceTypes: [15], clusters: { descriptor, switch: { featureMap: { momentarySwitch: true, momentarySwitchMultiPress: true } } } }] };
+    bridge.syncNode("5");
+    rep.states = [];
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "initialPress", number: 1 });
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "multiPressOngoing", payload: { currentNumberOfPressesCounted: 4 }, number: 2 });
+    expect(rep.states).toEqual([
+      { id: "5/2/rotary", avail: "available", reason: "", reported: { event: "rotate_ccw", seq: 1, steps: 1 } },
+      { id: "5/2/rotary", avail: "available", reason: "", reported: { event: "rotate_ccw", seq: 2, steps: 3 } },
+    ]);
   });
 
   test("events at or below the stored number are not reported again after a restart", () => {
@@ -160,8 +188,8 @@ describe("Bridge", () => {
     const bridge = new Bridge(rep, store);
     bridge.attach(new FakeController());
     rep.states = [];
-    bridge.switchEvent("5", 2, { name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 1 }, number: 20 });
-    bridge.switchEvent("5", 2, { name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 1 }, number: 21 });
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 1 }, number: 20 });
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 1 }, number: 21 });
     expect(rep.states.map((s) => s.reported)).toEqual([{ event: "press", seq: 21 }]);
   });
 
@@ -172,8 +200,8 @@ describe("Bridge", () => {
     ctrl.snap = undefined; // structure not known yet when the first report comes in
     const bridge = new Bridge(rep, store);
     bridge.attach(ctrl);
-    bridge.switchEvent("5", 2, { name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 2 }, number: 30 });
-    bridge.switchEvent("5", 2, { name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 2 }, number: 30 });
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 2 }, number: 30 });
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "multiPressComplete", payload: { totalNumberOfPressesCounted: 2 }, number: 30 });
     expect(rep.states).toEqual([]);
     ctrl.snap = lightAndButton(false);
     bridge.syncNode("5");
@@ -192,7 +220,7 @@ describe("Bridge", () => {
     const bridge = new Bridge(rep, new FakeStore());
     bridge.attach(ctrl);
     ctrl.nodeIds = ids;
-    bridge.switchEvent("5", 2, { name: "longPress", number: 4 });
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "longPress", number: 4 });
     ctrl.snap = lightAndButton(false);
     bridge.syncNode("5");
     expect(rep.states.filter((s) => s.reported && "event" in s.reported)).toEqual([]);
@@ -201,8 +229,8 @@ describe("Bridge", () => {
   test("events of unknown nodes or endpoints are ignored", () => {
     const { rep, bridge } = setup();
     rep.states = [];
-    bridge.switchEvent("6", 2, { name: "longPress", number: 1 });
-    bridge.switchEvent("5", 1, { name: "longPress", number: 2 });
+    bridge.clusterEvent("6", 2, { cluster: "switch", name: "longPress", number: 1 });
+    bridge.clusterEvent("5", 1, { cluster: "switch", name: "longPress", number: 2 });
     expect(rep.states).toEqual([]);
   });
 
@@ -224,7 +252,7 @@ describe("Bridge", () => {
 
   test("a removed node is removed from the core and forgotten", () => {
     const { rep, store, bridge } = setup();
-    bridge.switchEvent("5", 2, { name: "longPress", number: 3 });
+    bridge.clusterEvent("5", 2, { cluster: "switch", name: "longPress", number: 3 });
     bridge.nodeRemoved("5");
     expect(rep.removed).toEqual(["5"]);
     expect(store.lastEvent("5/2/button")).toBe(-1n);

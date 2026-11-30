@@ -11,6 +11,7 @@ import { registerBuiltins } from './builtin';
 import Area from './builtin/Area.svelte';
 import Camera from './builtin/Camera.svelte';
 import Graph from './builtin/Graph.svelte';
+import Statistics from './builtin/Statistics.svelte';
 import { linePath, toSeries } from './builtin/series';
 import type { BoundCapability, HistoryPoint, StreamStatus, WidgetProps } from './contract';
 import { createHealthSource } from './health-source';
@@ -304,4 +305,26 @@ test('graph, area and camera are registered with sizes from builtin-specs.json',
   registerBuiltins(r);
   for (const t of ['graph', 'area', 'camera', 'health_summary', 'health_list']) expect(r.getWidget(t), t).toBeDefined();
   expect(r.getWidget('area')!.spec.binding).toBe('area');
+});
+
+test('statistics: the range from the config, the values in words as the accessible name', async () => {
+  locale.set('de');
+  const urls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      urls.push(url);
+      const statistics = [
+        { start: '2026-11-25T00:00:00Z', min: 18, max: 21, mean: 19.5, covered_seconds: 86400, on_seconds: null, on_count: null },
+        { start: '2026-11-26T00:00:00Z', min: 17.5, max: 22, mean: 20, covered_seconds: 86400, on_seconds: null, on_count: null }
+      ];
+      return new Response(JSON.stringify({ statistics }), { status: 200 });
+    })
+  );
+  const c = cap('t', 'temperature', { value: 20 }, { name: 'Temperatur', attributes: { unit: '°C' } });
+  render(Statistics, props([c], {}, { config: { range: 'month' } }));
+  const group = await screen.findByRole('group', { name: /zwischen 17,5 °C und 22 °C/ });
+  expect(group.textContent).toContain('30 Tage');
+  expect(urls[0]).toContain('period=day');
+  vi.unstubAllGlobals();
 });

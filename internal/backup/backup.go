@@ -40,6 +40,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -179,6 +180,11 @@ type Config struct {
 	// schedule (default time.Local).
 	Now      func() time.Time
 	Location *time.Location
+	// Box seals the remote target's password; SecretKey returns the
+	// installation's secret key (encrypts remote copies, decrypts uploaded
+	// encrypted backups). Without them there is no remote target.
+	Box       *secrets.Box
+	SecretKey func() ([]byte, error)
 }
 
 // PluginConfigs is what the export and import use of the plugins package.
@@ -208,7 +214,13 @@ type Service struct {
 	failedAt, targetAt time.Time
 	failedErr          string
 	targetErr          string
-	secretsUnreadable  int
+	remoteAt           time.Time
+	remoteErr          string
+	// remoteHTTP replaces the remote target's client (tests).
+	remoteHTTP *http.Client
+	// remoteWG tracks background uploads (tests wait on it).
+	remoteWG          sync.WaitGroup
+	secretsUnreadable int
 }
 
 // New creates the service.
@@ -324,6 +336,13 @@ func (s *Service) Create(ctx context.Context) (Info, error) {
 		slog.Error("backup: retention failed", "err", err)
 	}
 	s.copyToTarget(ctx, path, keep)
+	// The upload runs on its own (it can take minutes); it reads the file
+	// while retention could remove it only after keep newer backups.
+	s.remoteWG.Go(func() {
+		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), remoteTimeout)
+		defer cancel()
+		s.uploadRemote(uctx, path, keep)
+	})
 	return Info{Name: name, Kind: KindBackup, Size: fi.Size(), CreatedAt: now}, nil
 }
 
@@ -648,6 +667,10 @@ func (s *Service) Problems(context.Context) []health.Problem {
 	if s.targetErr != "" {
 		out = append(out, health.Problem{Kind: health.KindBackupTargetFailed, Severity: health.SeverityWarning,
 			Since: s.targetAt, Detail: map[string]any{"error": s.targetErr}})
+	}
+	if s.remoteErr != "" {
+		out = append(out, health.Problem{Kind: health.KindBackupRemoteFailed, Severity: health.SeverityWarning,
+			Since: s.remoteAt, Detail: map[string]any{"error": s.remoteErr}})
 	}
 	return out
 }

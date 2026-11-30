@@ -52,7 +52,7 @@
   });
   const fmt = (n: number) => `${formatNumber(n, { maximumFractionDigits: 1 })}${unit ? ` ${unit}` : ''}`;
   const rangeLabel = $derived(host.t(`widgets.graph.range_${range}`));
-  const name = $derived(b ? tileName(b) : '');
+  const name = $derived(b ? tileName(b, config) : '');
   const summary = $derived(
     series
       ? host.t('widgets.graph.summary', {

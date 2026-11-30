@@ -1,6 +1,9 @@
 package devices
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // CapType is the kind of a capability (Spec 7.2).
 type CapType string
@@ -70,7 +73,7 @@ var commandTable = map[CapType][]CommandSpec{
 		cmd("set_brightness", percent("value")),
 		cmd("set_color_temp", ranged("kelvin", 1500, 9000)),
 		cmd("set_color", color("rgb"))),
-	CapLock:    {cmd("lock"), cmd("unlock")},
+	CapLock:    {cmd("lock"), cmd("unlock"), cmd("open")},
 	CapCover:   {cmd("open"), cmd("close"), cmd("stop"), cmd("set_position", percent("value"))},
 	CapClimate: {cmd("set_mode", str("mode")), cmd("set_target_temperature", num("value"))},
 	CapFan:     {cmd("turn_on"), cmd("turn_off"), cmd("set_percentage", percent("value"))},
@@ -82,6 +85,33 @@ var commandTable = map[CapType][]CommandSpec{
 		cmd("set_volume", percent("value"))},
 	CapButton: {cmd("press")},
 	// sensor, binary_sensor, camera, event, generic: no commands
+}
+
+// optionalCommands are offered only when the capability's attributes say
+// the device supports them: a lock's "open" (pull the latch, the door
+// springs open) needs "unlatch": true; "unlock" then only unbolts.
+var optionalCommands = map[CapType]map[string]string{
+	CapLock: {"open": "unlatch"},
+}
+
+// CommandsFor returns the commands one capability accepts: those of its
+// type, without optional ones its attributes (a JSON object) do not enable.
+func CommandsFor(t CapType, attrs json.RawMessage) []CommandSpec {
+	all := Commands(t)
+	opt := optionalCommands[t]
+	if len(opt) == 0 {
+		return all
+	}
+	var a map[string]any
+	_ = json.Unmarshal(attrs, &a)
+	out := all[:0]
+	for _, c := range all {
+		if flag, ok := opt[c.Name]; ok && a[flag] != true {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // Commands returns the commands a capability of type t accepts. The result
@@ -128,6 +158,8 @@ var displayCompat = map[DisplayType][]CapType{
 	"window":      {CapBinarySensor},
 	"motion":      {CapBinarySensor},
 	"water":       {CapBinarySensor},
+	"smoke":       {CapBinarySensor},
+	"co":          {CapBinarySensor},
 	"temperature": {CapSensor},
 	"humidity":    {CapSensor},
 	"battery":     {CapSensor},
@@ -198,3 +230,13 @@ func EffectiveDisplayType(c Capability, deviceCategory string) DisplayType {
 
 // KnownCapType reports whether t is a capability type.
 func KnownCapType(t CapType) bool { return DisplayCompatible(DisplayType(t), t) }
+
+// mobileCategories are device categories that move with a person (phone,
+// watch, tablet): they have no room unless one is set, do not count as
+// "ohne Raum" and can belong to a person.
+var mobileCategories = map[string]bool{"phone": true, "smartphone": true, "watch": true, "tablet": true, "mobile": true}
+
+// IsMobileCategory reports whether a device category is a mobile one (any case).
+func IsMobileCategory(category string) bool {
+	return mobileCategories[strings.ToLower(strings.TrimSpace(category))]
+}

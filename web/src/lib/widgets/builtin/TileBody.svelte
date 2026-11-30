@@ -207,14 +207,19 @@
     min-width: 0;
     padding-right: 1.5rem;
   }
+  /* Up to two lines: similar names ("Küchen AW Sensor · Occupancy 1") stay apart. */
   .name {
     min-width: 0;
     font-size: 0.875rem;
     font-weight: 600;
     line-height: 1.25;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow-wrap: break-word;
+    hyphens: auto;
   }
   .flag {
     flex: none;

@@ -4,8 +4,8 @@
 // a fake controller.
 import { ErrUnavailable, PluginError, ReasonNoResponse, TypeEvent, type Device } from "@smarthome/plugin-sdk";
 import type { Controller, ControllerListener } from "./controller.js";
-import type { SwitchEvent } from "./events.js";
-import { SwitchEventTranslator } from "./events.js";
+import type { EventTranslator, MatterEvent } from "./events.js";
+import { LockEventTranslator, RotaryEventTranslator, SwitchEventTranslator } from "./events.js";
 import { capabilityState, capId, mapNode, parseCapId, planCommand, type Binding, type CommandMemo, type NodeSnapshot } from "./mapping.js";
 
 /** The part of the SDK client the bridge uses. */
@@ -32,7 +32,7 @@ interface NodeEntry {
   bindings: Binding[];
   deviceJson: string;
   memo: Map<string, CommandMemo>;
-  translators: Map<string, SwitchEventTranslator>;
+  translators: Map<string, EventTranslator>;
 }
 
 /** Delays for coalescing bursts of matter.js change notifications. */
@@ -60,7 +60,7 @@ export class Bridge implements ControllerListener {
   private readonly connected = new Map<string, boolean>();
   /** Nodes commissioned before this run: their events are kept until the node is synced. */
   private startupNodes = new Set<string>();
-  private readonly pendingEvents = new Map<string, { endpoint: number; event: SwitchEvent }[]>();
+  private readonly pendingEvents = new Map<string, { endpoint: number; event: MatterEvent }[]>();
   /** Nodes seen connected in this run (a later disconnect is a lost subscription). */
   private readonly everConnected = new Set<string>();
   /** Running connect graces per node, and nodes whose grace is over. */
@@ -124,7 +124,7 @@ export class Bridge implements ControllerListener {
     });
   }
 
-  switchEvent(nodeId: string, endpoint: number, event: SwitchEvent): void {
+  clusterEvent(nodeId: string, endpoint: number, event: MatterEvent): void {
     if (this.closed) return;
     const n = this.nodes.get(nodeId);
     if (!n) {
@@ -139,8 +139,9 @@ export class Bridge implements ControllerListener {
       if (list.length < maxPendingEvents) list.push({ endpoint, event });
       return;
     }
-    const id = capId(nodeId, endpoint, "button");
-    if (!n.bindings.some((b) => b.capId === id)) return;
+    const lock = event.cluster === "doorLock";
+    const id = n.bindings.find((b) => b.endpoint === endpoint && b.type === TypeEvent && (b.kind === "lock_event") === lock)?.capId;
+    if (!id) return;
     const t = n.translators.get(id);
     if (!t) return;
     const out = t.translate(event);
@@ -199,11 +200,20 @@ export class Bridge implements ControllerListener {
     entry.bindings = bindings;
     for (const b of bindings) {
       if (b.type !== TypeEvent) continue;
+      if (b.kind === "lock_event") {
+        if (!entry.translators.has(b.capId)) entry.translators.set(b.capId, new LockEventTranslator(this.store.lastEvent(b.capId)));
+        continue;
+      }
+      if (b.kind === "rotary") {
+        const events = (device.capabilities.find((c) => c.externalId === b.capId)?.attributes?.events ?? []) as string[];
+        if (!entry.translators.has(b.capId)) entry.translators.set(b.capId, new RotaryEventTranslator(events[0] ?? "", this.store.lastEvent(b.capId)));
+        continue;
+      }
       const ep = snap.endpoints.find((e) => e.number === b.endpoint);
       const f = (ep?.clusters.switch?.featureMap ?? {}) as Record<string, unknown>;
       const multi = Boolean(f.momentarySwitchMultiPress);
       const t = entry.translators.get(b.capId);
-      if (t) t.setMultiPress(multi);
+      if (t instanceof SwitchEventTranslator) t.setMultiPress(multi);
       else entry.translators.set(b.capId, new SwitchEventTranslator(multi, this.store.lastEvent(b.capId)));
     }
     this.nodes.set(nodeId, entry);
@@ -214,7 +224,7 @@ export class Bridge implements ControllerListener {
     this.reportStates(nodeId);
     const pending = this.pendingEvents.get(nodeId);
     this.pendingEvents.delete(nodeId);
-    for (const p of pending ?? []) this.switchEvent(nodeId, p.endpoint, p.event);
+    for (const p of pending ?? []) this.clusterEvent(nodeId, p.endpoint, p.event);
   }
 
   /** Reports the states (and availability) of a node's capabilities, optionally only of some endpoints. */

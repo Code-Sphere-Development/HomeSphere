@@ -78,15 +78,26 @@ export function describe(cap: Capability, s: CapabilityState, t: Translate, isGr
       const text = parts.filter(Boolean).join(' · ');
       return { text: text || cap1(t('state.unknown')), active: mode === undefined ? undefined : mode !== 'off' };
     }
-    case 'sensor':
-      return { text: measured(field(r, 'value'), unitOf(cap, s)), active: undefined };
+    case 'sensor': {
+      const v = field(r, 'value');
+      // Text values (air quality "moderate") are translated where known.
+      const text = typeof v === 'string' && v ? label(t, 'state_values', v) : measured(v, unitOf(cap, s));
+      if (cap.display_type !== 'battery') return { text, active: undefined };
+      // Batteries also report a replace hint and their voltage (Matter).
+      const volts = num(r, 'voltage');
+      const extra = [volts !== undefined ? `${formatNumber(volts, { maximumFractionDigits: 2 })} V` : '', bool(r, 'replace') ? t('health.replace_battery') : ''];
+      return { text: [text, ...extra].filter(Boolean).join(' · '), active: undefined };
+    }
     case 'number':
       return { text: measured(num(r, 'value'), unitOf(cap, s)), active: undefined };
     case 'select':
-      return { text: str(r, 'option') ?? '–', active: undefined };
+{
+      const o = str(r, 'option');
+      return { text: o ? label(t, 'state_values', o) : '–', active: undefined };
+    }
     case 'binary_sensor': {
       const on = bool(r, 'on');
-      const kind = ['door', 'window', 'motion', 'water'].includes(cap.display_type) ? cap.display_type : 'default';
+      const kind = ['door', 'window', 'motion', 'water', 'smoke', 'co'].includes(cap.display_type) ? cap.display_type : 'default';
       if (on === undefined) return { text: cap1(t('state.unknown')), active: undefined };
       return { text: cap1(t(`binary.${kind}.${on ? 'on' : 'off'}`)), active: on };
     }
@@ -148,9 +159,19 @@ export function primaryAction(cap: Capability, s: CapabilityState, isGroup = fal
   }
 }
 
-/** The name on a tile: the device, plus the capability when the device has several. */
-export function tileName(b: { cap: Capability; device: { name: string; capabilities: unknown[] } }): string {
-  return b.device.capabilities.length > 1 && b.cap.name ? `${b.device.name} · ${b.cap.name}` : b.device.name;
+/**
+ * The name on a tile: the widget's own name if it has one, else the device,
+ * plus the capability when the device has another one of the same kind
+ * (three motion zones need telling apart, a contact next to a battery not).
+ */
+export function tileName(
+  b: { cap: Capability; device: { name: string; capabilities: { id?: string; display_type?: string }[] } },
+  config?: Record<string, unknown>
+): string {
+  const own = typeof config?.name === 'string' ? config.name.trim() : '';
+  if (own) return own;
+  const twin = b.device.capabilities.some((c) => c.id !== b.cap.id && c.display_type === b.cap.display_type);
+  return twin && b.cap.name ? `${b.device.name} · ${b.cap.name}` : b.device.name;
 }
 
 /** No commands for this viewer: the widget is read-only or the capability is only visible. */

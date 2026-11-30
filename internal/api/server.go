@@ -27,6 +27,8 @@ import (
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/notify"
+	"smarthome/internal/notify/alexa"
+	"smarthome/internal/notify/signal"
 	"smarthome/internal/notify/telegram"
 	"smarthome/internal/notify/webpush"
 	"smarthome/internal/plugins"
@@ -174,6 +176,11 @@ type Deps struct {
 	// Telegram serves the Telegram link endpoints below /me and the bot
 	// token endpoints below /admin (404 without it).
 	Telegram *telegram.Service
+	// Signal serves the Signal link endpoints below /me and the service
+	// endpoints below /admin (404 without it).
+	Signal *signal.Service
+	// Alexa serves the Alexa ("Notify Me") link endpoints below /me.
+	Alexa *alexa.Service
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
 	// Streams serves camera live video (GET /capabilities/{id}/stream;
@@ -182,6 +189,9 @@ type Deps struct {
 	// Widgets serves the widget package endpoints (404 without it; GET
 	// /widgets then lists plugin widgets only).
 	Widgets WidgetStore
+	// WidgetGitHub installs widget packages from GitHub releases (nil: the
+	// GitHub endpoints answer 404).
+	WidgetGitHub WidgetGitHub
 	// Apps routes app hostnames and adds the app origins to frame-src
 	// (nil: no apps).
 	Apps AppsRouter
@@ -203,6 +213,9 @@ type Deps struct {
 	Calendars        *calendar.Store
 	CalendarService  *calendar.Service
 	CalendarLocation func() *time.Location
+	// Statistics serves the long-term statistics of capabilities (404
+	// without it); days and months follow CalendarLocation.
+	Statistics StatisticsReader
 	// Restart is called after a restore was staged (the app shuts down
 	// and exits with backup.ExitRestart); nil: no restart.
 	Restart func()
@@ -352,6 +365,14 @@ func (s *server) apiRouter() http.Handler {
 			if s.deps.Telegram != nil {
 				s.telegramRoutes(r)
 			}
+			if s.deps.Signal != nil {
+				s.signalRoutes(r)
+			}
+			if s.deps.Alexa != nil {
+				r.Get("/me/alexa", s.getMyAlexa)
+				r.With(s.rateLimitUser("alexa")).Put("/me/alexa", s.linkMyAlexa)
+				r.Delete("/me/alexa", s.unlinkMyAlexa)
+			}
 			// Tasks are ticked and edited by people: sessions only.
 			if s.deps.Tasks != nil {
 				s.taskRoutes(r)
@@ -372,6 +393,7 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/capabilities/{id}/snapshot", s.snapshot)
 		r.Get("/capabilities/{id}/stream", s.cameraStream)
 		r.Get("/capabilities/{id}/history", s.capabilityHistory)
+		r.Get("/capabilities/{id}/statistics", s.capabilityStatistics)
 		r.Get("/plugins", s.listPluginUIs)
 		r.Get("/plugins/{id}/manifest-ui", s.manifestUI)
 		r.Post("/plugins/{id}/actions/{action}", s.pluginAction)
@@ -422,6 +444,12 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Delete("/grants/{id}", s.adminDeleteGrant)
 	if s.deps.Telegram != nil {
 		s.telegramAdminRoutes(r)
+	}
+	if s.deps.Signal != nil {
+		s.signalAdminRoutes(r)
+	}
+	if s.deps.Notify != nil {
+		s.notifyGroupRoutes(r)
 	}
 	r.Get("/tokens", s.listTokens)
 	r.Post("/tokens", s.createToken)

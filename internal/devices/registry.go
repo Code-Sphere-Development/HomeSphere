@@ -36,24 +36,25 @@ func scanDevice(sc rowScanner, extra ...any) (Device, error) {
 }
 
 const capCols = `c.id, c.device_id, c.key, c.name, c.type, c.display_override, c.security_relevant, c.confirms_state,
-	c.require_pin, c.expected_offline, c.offline_windows, c.stale_after_seconds, c.attributes, c.position`
+	c.require_pin, c.expected_offline, c.offline_windows, c.stale_after_seconds, c.attributes, c.position, c.disabled`
 
 func scanCapability(sc rowScanner, extra ...any) (Capability, error) {
 	var (
 		c                     Capability
 		typ, windows, attrs   string
 		secRel, confirms, pin int
-		expOff                int
+		expOff, disabled      int
 		stale                 sql.NullInt64
 	)
 	dest := append([]any{&c.ID, &c.DeviceID, &c.Key, &c.Name, &typ, &c.DisplayOverride, &secRel, &confirms,
-		&pin, &expOff, &windows, &stale, &attrs, &c.Position}, extra...)
+		&pin, &expOff, &windows, &stale, &attrs, &c.Position, &disabled}, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		return Capability{}, err
 	}
 	c.Type = CapType(typ)
 	c.SecurityRelevant, c.ConfirmsState, c.RequirePIN, c.ExpectedOffline = secRel != 0, confirms != 0, pin != 0, expOff != 0
 	c.OfflineWindows, c.Attributes = json.RawMessage(windows), json.RawMessage(attrs)
+	c.Disabled = disabled != 0
 	if stale.Valid {
 		d := time.Duration(stale.Int64) * time.Second
 		c.StaleAfter = &d
@@ -244,6 +245,7 @@ func (r *Registry) UpdateCapability(ctx context.Context, id string, p Capability
 		{"require_pin", valOrBool(p.RequirePIN), p.RequirePIN != nil},
 		{"expected_offline", valOrBool(p.ExpectedOffline), p.ExpectedOffline != nil},
 		{"security_relevant", valOrBool(p.SecurityRelevant), p.SecurityRelevant != nil},
+		{"disabled", valOrBool(p.Disabled), p.Disabled != nil},
 		{"offline_windows", string(p.OfflineWindows), p.OfflineWindows != nil},
 		{"stale_after_seconds", staleVal(p.StaleAfter), p.StaleAfter != nil},
 	}
@@ -352,8 +354,8 @@ func (r *Registry) ListVisible(ctx context.Context, a policy.Actor) ([]DeviceVie
 			return nil, err
 		}
 		dev, ok := devs.get(c.DeviceID)
-		if !ok {
-			continue
+		if !ok || c.Disabled {
+			continue // a disabled capability exists only for the administration
 		}
 		st, err := raw.state()
 		if err != nil {

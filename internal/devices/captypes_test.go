@@ -2,6 +2,7 @@ package devices
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 )
@@ -29,12 +30,25 @@ func TestCommandsTableMatchesSpec(t *testing.T) {
 		}
 	}
 	for typ, want := range map[CapType]int{
-		CapLock: 2, CapCover: 4, CapClimate: 2, CapFan: 3, CapVacuum: 4, CapAlarm: 4,
+		CapLock: 3, CapCover: 4, CapClimate: 2, CapFan: 3, CapVacuum: 4, CapAlarm: 4,
 		CapNumber: 1, CapSelect: 1, CapMediaPlayer: 7, CapButton: 1, CapSwitch: 3, CapLight: 6,
 	} {
 		if got := len(Commands(typ)); got != want {
 			t.Errorf("%s: %d commands, want %d", typ, got, want)
 		}
+	}
+	// "open" is optional: offered only with the attribute unlatch.
+	names := func(cs []CommandSpec) (out []string) {
+		for _, c := range cs {
+			out = append(out, c.Name)
+		}
+		return out
+	}
+	if got := names(CommandsFor(CapLock, nil)); len(got) != 2 || got[0] != "lock" || got[1] != "unlock" {
+		t.Errorf("lock without unlatch: %v", got)
+	}
+	if got := names(CommandsFor(CapLock, json.RawMessage(`{"unlatch":true}`))); len(got) != 3 || got[2] != "open" {
+		t.Errorf("lock with unlatch: %v", got)
 	}
 	for _, c := range Commands(CapLight) {
 		if c.Name == "set_brightness" {
@@ -236,5 +250,13 @@ func TestEventDisplayCompat(t *testing.T) {
 	}
 	if err := f.reg.UpdateCapability(ctx, ev, CapabilityPatch{DisplayOverride: &event}); err != nil {
 		t.Errorf("event as event: %v", err)
+	}
+}
+
+func TestIsMobileCategory(t *testing.T) {
+	for c, want := range map[string]bool{"phone": true, " Watch ": true, "TABLET": true, "light": false, "": false} {
+		if got := IsMobileCategory(c); got != want {
+			t.Errorf("%q: %v, want %v", c, got, want)
+		}
 	}
 }

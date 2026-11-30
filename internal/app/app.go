@@ -36,6 +36,8 @@ import (
 	"smarthome/internal/market"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/notify"
+	"smarthome/internal/notify/alexa"
+	"smarthome/internal/notify/signal"
 	"smarthome/internal/notify/telegram"
 	"smarthome/internal/notify/webpush"
 	"smarthome/internal/paths"
@@ -43,10 +45,12 @@ import (
 	"smarthome/internal/policy"
 	"smarthome/internal/secrets"
 	"smarthome/internal/settings"
+	"smarthome/internal/statistics"
 	"smarthome/internal/store"
 	"smarthome/internal/stream"
 	"smarthome/internal/supervisor"
 	"smarthome/internal/tasks"
+	"smarthome/internal/widgetgh"
 	"smarthome/internal/widgets"
 )
 
@@ -105,17 +109,19 @@ type Config struct {
 type App struct {
 	cfg Config
 
-	db          *store.DB
-	bus         *events.Bus
-	settings    *settings.Service
-	identity    *identity.Service
-	grants      *policy.Store
-	engine      *policy.Engine
-	devices     *devices.Registry
-	dashboards  *dashboards.Service
-	widgets     *widgets.Store
-	audit       *audit.Log
-	history     *history.Writer
+	db         *store.DB
+	bus        *events.Bus
+	settings   *settings.Service
+	identity   *identity.Service
+	grants     *policy.Store
+	engine     *policy.Engine
+	devices    *devices.Registry
+	dashboards *dashboards.Service
+	widgets    *widgets.Store
+	audit      *audit.Log
+	history    *history.Writer
+	// stats condenses the history into long-term hourly statistics.
+	stats       *statistics.Service
 	host        *plugins.Host
 	helpers     *helpers.Service
 	automations *automations.Service
@@ -123,6 +129,8 @@ type App struct {
 	notifier    *notify.Notifier
 	push        *webpush.Service
 	telegram    *telegram.Service
+	signal      *signal.Service
+	alexa       *alexa.Service
 	health      *health.Service
 	backup      *backup.Service
 	mqtt        *mqtt.Broker
@@ -145,6 +153,8 @@ type App struct {
 	// fetches, media cache) and the installer of its packages.
 	marketSources *market.Sources
 	marketInst    *market.Installer
+	// widgetGH installs and updates widget packages from GitHub releases.
+	widgetGH *widgetgh.Service
 	// appJobsCtx is the lifetime of the supervisor job follow-ups; Run
 	// cancels it (stopAppJobs) at shutdown.
 	appJobsCtx  context.Context
@@ -208,7 +218,8 @@ func New(cfg Config) (*App, error) {
 	a.settings = newSettings(db)
 	// Plugins is set once the host exists (below).
 	a.backup = backup.New(backup.Config{DB: db, Layout: l, Settings: a.settings, OnImported: a.afterImport,
-		BeforeImport: a.beforeImport})
+		BeforeImport: a.beforeImport, Box: box,
+		SecretKey: func() ([]byte, error) { return secrets.ReadKeyFile(l.SecretKey()) }})
 	// A database restored from another installation without its key:
 	// the core runs, the sealed secrets are reported (not fatal).
 	if n, err := backup.CheckSecrets(context.Background(), db, box); err != nil {
@@ -251,6 +262,7 @@ func New(cfg Config) (*App, error) {
 		}
 	}
 	a.history = history.NewWriter(db, a.bus, history.Config{Settings: a.settings})
+	a.stats = statistics.New(db, slog.Default())
 	a.audit.UseSettings(a.settings)
 	a.host = plugins.NewHost(plugins.HostConfig{
 		BundledDirs: bundledDirs(cfg.PluginDirs),
@@ -340,6 +352,10 @@ func New(cfg Config) (*App, error) {
 	// Run once a token is configured.
 	a.telegram = telegram.New(telegram.Config{DB: db, Box: box})
 	a.notifier.RegisterChannel(a.telegram)
+	a.signal = signal.New(db)
+	a.notifier.RegisterChannel(a.signal)
+	a.alexa = alexa.New(db, box)
+	a.notifier.RegisterChannel(a.alexa)
 	a.autoEngine = automations.NewEngine(automations.EngineDeps{
 		Notifier: a.notifier.AutomationNotifier(),
 		Store:    a.automations,
@@ -457,6 +473,8 @@ func New(cfg Config) (*App, error) {
 		Notify:           a.notifier,
 		Push:             a.push,
 		Telegram:         a.telegram,
+		Signal:           a.signal,
+		Alexa:            a.alexa,
 		AutomationEngine: a.autoEngine,
 		Dashboards:       a.dashboards,
 		History:          history.NewReader(db),
@@ -467,6 +485,7 @@ func New(cfg Config) (*App, error) {
 		MQTT:             a.mqtt,
 		Hardware:         a.hardware,
 		Widgets:          a.widgets,
+		WidgetGitHub:     a.widgetGH,
 		Streams:          a.streams,
 		Backup:           a.backup,
 		Restart:          a.requestRestart,
@@ -478,6 +497,7 @@ func New(cfg Config) (*App, error) {
 		Calendars:        a.calendars,
 		CalendarService:  a.calendarSvc,
 		CalendarLocation: func() *time.Location { return geo().Loc },
+		Statistics:       a.stats,
 	})
 	a.handler, a.api = srv, srv
 	return a, nil
@@ -526,6 +546,11 @@ func (a *App) newMarket(appSuper *appsup.Client, templates *dashboards.TemplateS
 	})
 	// A widget package from the marketplace is not replaced by an upload.
 	a.widgets.IsMarket = a.marketInst.IsMarketWidget
+	// Widget packages from GitHub releases: API and downloads never reach
+	// private addresses, whatever GitHub's names resolve to.
+	a.widgetGH = widgetgh.New(a.db, a.widgets, func() (*http.Client, error) {
+		return a.marketSources.PublicContentClient(), nil
+	}, slog.Default())
 	return nil
 }
 
@@ -774,6 +799,7 @@ func (a *App) Run(ctx context.Context) (err error) {
 	histCtx, stopHistory := context.WithCancel(context.Background())
 	var histWG sync.WaitGroup
 	histWG.Go(func() { a.history.Run(histCtx) })
+	histWG.Go(func() { a.stats.Run(histCtx) })
 	defer func() {
 		stopHistory()
 		histWG.Wait()
@@ -931,6 +957,7 @@ func (a *App) Run(ctx context.Context) (err error) {
 	marketCtx, stopMarket := context.WithCancel(context.Background())
 	var marketWG sync.WaitGroup
 	marketWG.Go(func() { a.marketSources.Run(marketCtx) })
+	marketWG.Go(func() { a.widgetGH.Run(marketCtx) })
 	defer func() {
 		stopMarket()
 		marketWG.Wait()

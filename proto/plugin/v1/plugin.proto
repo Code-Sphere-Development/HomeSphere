@@ -223,4 +223,7 @@ message Capability {
   string display_hint = 5;
   bool confirms_state = 6;
   string attributes_json = 7;
+  // A diagnostic value (raw data, counters): the core creates it disabled;
+  // an administrator can enable it. Later reports do not change that.
+  bool diagnostic = 8;
 }

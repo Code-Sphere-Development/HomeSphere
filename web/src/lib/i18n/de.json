@@ -1,5 +1,8 @@
 {
   "common": {
+    "choose_file": "Datei auswählen",
+    "drop_file": "oder hierher ziehen",
+    "remove_file": "Auswahl entfernen",
     "app_name": "HomeSphere",
     "language": "Sprache",
     "loading": "Wird geladen …",
@@ -175,6 +178,7 @@
     "choose_action": "Aktion wählen",
     "choose_mode": "Modus wählen",
     "slide_to_unlock": "Zum Entriegeln schieben",
+    "slide_to_open": "Zum Öffnen schieben",
     "slide_to_lock": "Zum Verriegeln schieben",
     "slide_to_run": "Zum Ausführen schieben"
   },
@@ -244,6 +248,14 @@
       "on": "Wasser erkannt",
       "off": "trocken"
     },
+    "smoke": {
+      "on": "Rauch erkannt",
+      "off": "kein Rauch"
+    },
+    "co": {
+      "on": "CO erkannt",
+      "off": "kein CO"
+    },
     "default": {
       "on": "an",
       "off": "aus"
@@ -271,6 +283,7 @@
       "areas": "Räume anlegen und Etagen zuordnen",
       "devices": "Geräte benennen und Räumen zuordnen",
       "groups": "Mehrere Geräte gemeinsam schalten",
+      "entities": "Alle Funktionen der Geräte mit aktuellem Wert",
       "dashboards": "Dashboards anlegen und freigeben",
       "hardware": "Funk-Sticks und angeschlossene Hardware",
       "automations": "Regeln, Abläufe und Zeitpläne",
@@ -341,8 +354,31 @@
       "double_press": "Doppelt gedrückt",
       "triple_press": "Dreifach gedrückt",
       "long_press": "Lang gedrückt",
-      "long_release": "Lang gedrückt, losgelassen"
-    }
+      "long_release": "Lang gedrückt, losgelassen",
+      "locked": "Zugesperrt",
+      "unlocked": "Aufgesperrt",
+      "unlatched": "Geöffnet (Falle gezogen)",
+      "jammed": "Schloss blockiert",
+      "forced_open": "Tür aufgebrochen",
+      "wrong_code_limit": "Zu viele falsche Codes",
+      "tampered": "Manipulation erkannt",
+      "operation_error": "Bedienung fehlgeschlagen",
+      "rotate_cw": "Rechts gedreht",
+      "rotate_ccw": "Links gedreht"
+    },
+    "sources": {
+      "manual": "von Hand",
+      "proprietary_remote": "Hersteller-App",
+      "keypad": "Tastenfeld",
+      "auto": "automatisch",
+      "button": "Taste",
+      "schedule": "Zeitplan",
+      "remote": "aus der Ferne",
+      "rfid": "Karte/Chip",
+      "biometric": "Fingerabdruck",
+      "aliro": "Aliro"
+    },
+    "steps": "{n} Schritte"
   },
   "display_types": {
     "light": "Licht",
@@ -351,6 +387,8 @@
     "window": "Fenster",
     "motion": "Bewegung",
     "water": "Wasser",
+    "smoke": "Rauch",
+    "co": "Kohlenmonoxid",
     "temperature": "Temperatur",
     "humidity": "Luftfeuchte",
     "battery": "Batterie",
@@ -395,6 +433,9 @@
     "no_match": "Keine Geräte passen zur Suche."
   },
   "health": {
+    "batteries": "Batteriestände",
+    "no_batteries": "Keine Geräte mit Batterie.",
+    "replace_battery": "tauschen",
     "status": {
       "ok": "Alles in Ordnung",
       "warning": "Warnungen",
@@ -410,6 +451,7 @@
       "stale": "meldet sich nicht mehr",
       "battery_low": "Batterie schwach",
       "signal_weak": "schwaches Signal",
+      "device_fault": "Gerät meldet Störung",
       "plugin_down": "Plugin ausgefallen",
       "plugin_restarting": "Plugin startet wiederholt neu",
       "launcher_gone": "Startprozess fehlt",
@@ -439,7 +481,8 @@
       "automation_sensor_uncovered": "Wassermelder ohne Automation",
       "command_unconfirmed": "Befehl nicht bestätigt",
       "app_unreachable": "App nicht erreichbar",
-      "supervisor_unreachable": "Supervisor nicht erreichbar"
+      "supervisor_unreachable": "Supervisor nicht erreichbar",
+      "backup_remote_failed": "Cloud-Sicherung fehlgeschlagen"
     },
     "problem_count": "{count} Meldungen",
     "checked_at": "geprüft {time}",
@@ -579,7 +622,33 @@
     "telegram_token_remove": "Token entfernen",
     "telegram_token_invalid": "Telegram hat das Token abgelehnt. Die Abfrage ist gestoppt, hinterlege ein gültiges Token.",
     "telegram_expired": "Der Code ist abgelaufen. Fordere einen neuen an.",
-    "quiet_title": "Ruhezeiten"
+    "quiet_title": "Ruhezeiten",
+    "signal": {
+      "intro": "Mitteilungen an deine Signal-Nummer. Zum Verknüpfen schickt HomeSphere einen Code per Signal an die Nummer.",
+      "not_configured": "Signal ist noch nicht eingerichtet; ein Administrator muss den Signal-Dienst eintragen.",
+      "not_configured_admin": "Signal ist noch nicht eingerichtet: trage den Signal-Dienst ein (signal-cli-rest-api).",
+      "linked": "Verknüpft mit {number}",
+      "unlink": "Verknüpfung lösen",
+      "number": "Deine Signal-Nummer",
+      "send_code": "Code senden",
+      "code": "Bestätigungscode",
+      "code_hint": "Der Code wurde per Signal an {number} geschickt und ist 10 Minuten gültig.",
+      "confirm": "Bestätigen",
+      "admin_setup": "Signal-Dienst einrichten",
+      "admin_edit": "Signal-Dienst bearbeiten",
+      "admin_title": "Signal-Dienst",
+      "admin_hint": "HomeSphere schickt über einen selbst betriebenen signal-cli-rest-api-Dienst (z. B. als Docker-Container). Die Absendernummer muss dort registriert sein.",
+      "api_url": "Adresse des Dienstes",
+      "sender": "Absendernummer"
+    },
+    "alexa": {
+      "intro": "Mitteilungen als Alexa-Benachrichtigung (gelber Ring) über den Skill „Notify Me“. Die Mitteilungen laufen dabei über den Dienst des Skill-Anbieters.",
+      "linked": "Verknüpft",
+      "unlink": "Verknüpfung lösen",
+      "code": "Zugangscode von „Notify Me“",
+      "code_hint": "Aktiviere in der Alexa-App den Skill „Notify Me“; den Zugangscode bekommst du per Mail. Beim Speichern schickt HomeSphere eine Test-Benachrichtigung.",
+      "link": "Verknüpfen"
+    }
   },
   "admin": {
     "table": {
@@ -710,6 +779,16 @@
       "manage_floors": "Etagen verwalten",
       "empty": "Noch keine Räume."
     },
+    "entities": {
+      "title": "Entitäten",
+      "intro": "Jede Funktion jedes Geräts als eigene Zeile, mit aktuellem Wert. Ein Klick öffnet das Gerät.",
+      "name": "Name",
+      "device": "Gerät",
+      "part": "Bereich",
+      "value": "Wert",
+      "show_disabled": "Deaktivierte zeigen",
+      "none": "Keine Entitäten."
+    },
     "devices": {
       "title": "Geräte",
       "area": "Raum",
@@ -717,6 +796,20 @@
       "category": "Kategorie",
       "edit": "Gerät bearbeiten",
       "capabilities": "Fähigkeiten",
+      "controls": "Steuerung",
+      "person": "Person",
+      "no_person": "Keiner Person zugeordnet",
+      "person_hint": "Das Gerät meldet dann Anwesenheit bzw. Standort für diese Person.",
+      "person_no_source": "Das Gerät hat keine Anwesenheits-Funktion, die einer Person zugeordnet werden kann.",
+      "categories": {
+        "phone": "Handy",
+        "watch": "Uhr",
+        "tablet": "Tablet"
+      },
+      "sensors": "Sensoren",
+      "disabled_section": "Deaktiviert",
+      "disabled": "Deaktiviert (nur hier sichtbar)",
+      "disabled_hint": "Die Funktion erscheint dann nur noch auf dieser Seite im Bereich „Deaktiviert“ – nicht auf Dashboards, in Widgets, Automationen oder Meldungen.",
       "capability": "Fähigkeit",
       "has_suggestion": "Zusammenführungsvorschlag",
       "filter_suggestion": "Nur mit Zusammenführungsvorschlag",
@@ -817,7 +910,7 @@
       "convert": "In eigenes Dashboard umwandeln",
       "convert_confirm": "„{name}“ in ein eigenes Dashboard umwandeln? Danach lässt es sich auf dem Dashboard frei bearbeiten und wird nicht mehr automatisch aus den Geräten erzeugt; die Vorlage wird wieder angeboten.",
       "convert_short": "Umwandeln",
-      "not_convertible": "Nicht umwandelbar",
+      "order": "Reihenfolge",
       "move_up": "{title} nach oben",
       "move_down": "{title} nach unten"
     },
@@ -876,6 +969,22 @@
         "group": "Gruppe",
         "area": "Raum",
         "none": "keine"
+      },
+      "github": {
+        "title": "Von GitHub installieren",
+        "hint": "Repository-Adresse oder „owner/repo“. Installiert wird das .zip aus dem neuesten Release; neue Releases werden alle 6 Stunden gesucht und erst nach deinem Klick installiert. Releases sind nicht signiert – nur Repositories installieren, denen du vertraust.",
+        "repo": "GitHub-Repository",
+        "open": "Repository",
+        "check": "Nach Updates suchen",
+        "update": "Aktualisieren auf {version}",
+        "update_found": "{name}: Version {version} ist verfügbar.",
+        "up_to_date": "{name} ist aktuell.",
+        "check_failed": "{name}: Suche nach Updates fehlgeschlagen ({reason}).",
+        "rejected": "Nicht installiert: {reason}",
+        "unreachable": "GitHub nicht erreichbar oder Fehler: {reason}",
+        "install": "Installieren",
+        "confirm_replace": "Ein Widget mit derselben ID ist schon installiert (hochgeladen oder aus einem anderen Repository). Durch die Version aus diesem Repository ersetzen?",
+        "replace": "Ersetzen"
       }
     },
     "tokens": {
@@ -1149,6 +1258,39 @@
         "grant": "Freigabe",
         "dashboard": "Dashboard",
         "plugin": "Plugin"
+      },
+      "remote": {
+        "title": "Cloud-Sicherung",
+        "setup": "Einrichten",
+        "hint": "Jede Sicherung wird zusätzlich verschlüsselt auf ein WebDAV-Verzeichnis (Nextcloud, ownCloud, NAS) oder einen S3-Speicher hochgeladen. Dort werden genauso viele Sicherungen aufbewahrt wie hier.",
+        "url": "WebDAV-Verzeichnis",
+        "username": "Benutzername",
+        "password": "Passwort",
+        "password_set": "gespeichert",
+        "password_keep": "leer lassen, um es zu behalten",
+        "password_remove": "Gespeichertes Passwort entfernen",
+        "enabled": "Sicherungen hochladen",
+        "encrypted_hint": "Die Dateien sind mit dem Schlüssel dieser Installation verschlüsselt. Zum Wiederherstellen auf anderer Hardware brauchst du den Wiederherstellungsschlüssel – bewahre ihn sicher auf. Eine Nextcloud-Adresse sieht so aus: https://cloud…/remote.php/dav/files/<Benutzer>/<Ordner>/; nimm am besten ein App-Passwort.",
+        "status": "Status",
+        "paused": "Pausiert",
+        "failed": "Fehlgeschlagen: {error}",
+        "ok": "Zuletzt hochgeladen am {time} ({file})",
+        "waiting": "Noch nichts hochgeladen; die nächste Sicherung geht dorthin.",
+        "test": "Verbindung testen",
+        "test_ok": "Verbindung in Ordnung.",
+        "test_failed": "Verbindung fehlgeschlagen: {error}",
+        "none": "Kein Ziel eingerichtet.",
+        "confirm_delete": "Cloud-Sicherung entfernen? Bereits hochgeladene Dateien bleiben am Ziel.",
+        "password_rebind": "Bei anderem Server oder Benutzer muss das Passwort neu eingegeben werden.",
+        "kind": "Art",
+        "kinds": {
+          "webdav": "WebDAV (Nextcloud, NAS)",
+          "s3": "S3 (AWS, MinIO, Backblaze, Hetzner …)"
+        },
+        "s3_url": "Bucket-Adresse (Pfad-Stil, optional mit Ordner)",
+        "region": "Region",
+        "access_key": "Access Key",
+        "secret_key": "Secret Key"
       }
     },
     "helpers": {
@@ -1357,7 +1499,10 @@
       "telegram_manage": "Telegram in den Einstellungen verwalten",
       "defaults": "Standard-Regeln",
       "defaults_hint": "Mitgelieferte Regeln für Wasserleck, verstummte Geräte, schwache Batterien, Massenausfälle und offene Türen bei Abwesenheit. Sie starten ausgeschaltet; ein Klick schaltet sie ein.",
-      "defaults_none": "Noch keine Standard-Regeln angelegt."
+      "defaults_none": "Noch keine Standard-Regeln angelegt.",
+      "signal_on": "eingerichtet ({sender})",
+      "signal_off": "nicht eingerichtet",
+      "signal_hint": "Über einen selbst betriebenen signal-cli-rest-api-Dienst; jede Person bestätigt ihre Nummer mit einem Code."
     },
     "haimport": {
       "title": "HA-Import"
@@ -1481,6 +1626,7 @@
       "intro": "Wähle, womit das Gerät verbunden wird. Die Integration führt dich durch das Koppeln; neue Geräte erscheinen danach unter Geräte.",
       "search": "Integration suchen",
       "search_placeholder": "Name oder Beschreibung",
+      "back": "Zurück zur Auswahl",
       "list": "Integrationen zum Hinzufügen",
       "groups": {
         "network": "Funk & Netzwerk",
@@ -1645,6 +1791,43 @@
       "not_found": "Quelle oder Kalender nicht gefunden.",
       "back": "Zur Übersicht",
       "password_required": "Bei geänderter Adresse oder geändertem Benutzernamen muss das Passwort neu eingegeben werden."
+    },
+    "notify_groups": {
+      "title": "Empfängergruppen",
+      "add": "Gruppe anlegen",
+      "edit": "Gruppe bearbeiten",
+      "hint": "Gruppen aus Personen und Geräten, an die Automationen Mitteilungen schicken. Personen bekommen sie über ihre Kanäle, Geräte über einen passenden Geräte-Kanal (z. B. Lautsprecher, sobald eine Integration ihn anbietet).",
+      "name": "Name",
+      "members": "Mitglieder",
+      "people": "Personen",
+      "devices": "Geräte",
+      "devices_hint": "Geräte bekommen Mitteilungen erst, wenn eine Integration einen Kanal für sie anbietet; bis dahin werden sie übersprungen.",
+      "no_people": "Keine Personen.",
+      "no_devices": "Keine Geräte gefunden.",
+      "none": "Noch keine Empfängergruppen.",
+      "gone": "(gelöscht)",
+      "confirm_delete": "Empfängergruppe „{name}“ löschen? Automationen, die sie verwenden, schicken dann nur noch an ihre übrigen Empfänger."
+    },
+    "statistics": {
+      "open": "Statistik",
+      "open_for": "Statistik von {name}",
+      "title": "Statistik: {name}",
+      "range": "Zeitraum",
+      "ranges": {
+        "day": "24 Stunden",
+        "week": "7 Tage",
+        "month": "30 Tage",
+        "year": "12 Monate"
+      },
+      "period": "Zeitraum",
+      "min": "Minimum",
+      "mean": "Mittel",
+      "max": "Maximum",
+      "on_time": "Eingeschaltet",
+      "on_count": "Einschaltungen",
+      "none": "Für diesen Zeitraum gibt es noch keine Statistik. Sie wird stündlich aus dem Verlauf berechnet.",
+      "hint": "Stündlich aus dem Verlauf berechnet und 2 Jahre aufbewahrt; Zeiten ohne Verbindung zählen nicht.",
+      "use": "Verbrauch"
     }
   },
   "hardware": {
@@ -1721,6 +1904,19 @@
       "health": {
         "problems": "Probleme"
       }
+    },
+    "statistics": {
+      "ranges": {
+        "day": "24 Stunden",
+        "week": "7 Tage",
+        "month": "30 Tage",
+        "year": "12 Monate"
+      },
+      "summary_numeric": "{name}: zwischen {min} und {max}",
+      "summary_onoff": "{name}: {on} eingeschaltet",
+      "failed": "Statistik nicht verfügbar.",
+      "empty": "Noch keine Statistik.",
+      "summary_meter": "{name}: Verbrauch {use}"
     }
   },
   "editor": {
@@ -1844,6 +2040,7 @@
       "apply": "Übernehmen",
       "remove": "Widget entfernen",
       "text": "Text",
+      "name": "Name (leer: Gerätename)",
       "list_id": "Liste",
       "list_ids": "Listen (keine: alle mit wiederkehrenden Aufgaben)",
       "area": "Raum",
@@ -1851,7 +2048,8 @@
       "display_type": "Anzeigeart",
       "calendar_ids": "Kalender (keine: alle sichtbaren)",
       "days": "Tage",
-      "max_items": "Höchstens so viele Termine"
+      "max_items": "Höchstens so viele Termine",
+      "range": "Zeitraum"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
@@ -1986,7 +2184,8 @@
       "edge": "Zeitpunkt",
       "offset_min": "Versatz (Minuten)",
       "match": "Titel enthält (optional)",
-      "calendar_ids": "Kalender (keine: alle sichtbaren)"
+      "calendar_ids": "Kalender (keine: alle sichtbaren)",
+      "channels": "Kanäle"
     },
     "errors": {
       "unknown_type": "Unbekannte Art.",
@@ -2068,6 +2267,14 @@
       "water": {
         "on": "nass",
         "off": "trocken"
+      },
+      "smoke": {
+        "on": "Rauch",
+        "off": "kein Rauch"
+      },
+      "co": {
+        "on": "CO",
+        "off": "kein CO"
       },
       "door": {
         "on": "offen",
@@ -2191,7 +2398,9 @@
       "offset_hours_before": "{n} Stunden vorher",
       "offset_hours_one_before": "1 Stunde vorher",
       "offset_hours_after": "{n} Stunden nachher",
-      "offset_hours_one_after": "1 Stunde nachher"
+      "offset_hours_one_after": "1 Stunde nachher",
+      "group_one": "eine Empfängergruppe",
+      "groups": "{n} Empfängergruppen"
     },
     "trace": {
       "title": "Ablaufprotokoll",
@@ -2473,7 +2682,16 @@
     "calendar_none": "Es gibt noch keine Kalender (keine Auswahl = alle sichtbaren).",
     "match_hint": "Ein Teil des Titels, ohne Groß-/Kleinschreibung. Leer: alle Termine.",
     "calendar_event_hint": "Feuert zum Beginn oder Ende jedes passenden Termins. Nach einem Neustart werden nur Zeitpunkte nachgeholt, die höchstens 5 Minuten zurückliegen. Der Besitzer der Regel braucht auf den Kalendern mindestens das Recht Ansehen; private Termine lösen aus, nennen den Titel aber nur mit Bearbeiten-Recht.",
-    "calendar_active_hint": "Wahr, solange jetzt ein passender Termin läuft. Der Besitzer der Regel braucht auf den Kalendern mindestens das Recht Ansehen."
+    "calendar_active_hint": "Wahr, solange jetzt ein passender Termin läuft. Der Besitzer der Regel braucht auf den Kalendern mindestens das Recht Ansehen.",
+    "recipients_groups": "Empfängergruppen",
+    "recipients_groups_hint": "Gruppen legst du unter Verwaltung › Benachrichtigungen an.",
+    "channels_hint": "Ohne Auswahl über alle Kanäle; die Mitteilungszentrale bekommt sie immer.",
+    "channel_names": {
+      "webpush": "Web-Push",
+      "telegram": "Telegram",
+      "signal": "Signal",
+      "alexa": "Alexa"
+    }
   },
   "haimport": {
     "title": "HA-Import",
@@ -2961,5 +3179,17 @@
       "save_failed": "Der Termin konnte nicht gespeichert werden.",
       "delete_failed": "Der Termin konnte nicht gelöscht werden."
     }
+  },
+  "state_values": {
+    "good": "gut",
+    "fair": "ordentlich",
+    "moderate": "mäßig",
+    "poor": "schlecht",
+    "very_poor": "sehr schlecht",
+    "extremely_poor": "extrem schlecht",
+    "silent": "stumm",
+    "low": "leise",
+    "medium": "mittel",
+    "high": "laut"
   }
 }

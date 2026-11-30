@@ -119,7 +119,7 @@ export const TASK_DUE_DAYS_MAX = 365;
 export const AWAIT_TRIGGER_TYPES = ['event', 'availability', 'health'] as const;
 
 /** Health trigger kinds about devices; anything else is administrator information (see validate.go). */
-export const DEVICE_HEALTH_KINDS = ['unavailable', 'unresponsive', 'stale', 'battery_low', 'signal_weak', 'command_unconfirmed'];
+export const DEVICE_HEALTH_KINDS = ['unavailable', 'unresponsive', 'stale', 'battery_low', 'signal_weak', 'device_fault', 'command_unconfirmed'];
 export const PLATFORM_HEALTH_KINDS = [
   'mass_outage',
   'plugin_down',
@@ -130,6 +130,7 @@ export const PLATFORM_HEALTH_KINDS = [
   'backup_old',
   'backup_failed',
   'backup_target_failed',
+  'backup_remote_failed',
   'events_dropped',
   'admin_without_2fa',
   'plugin_isolation_disabled',
@@ -1067,6 +1068,8 @@ export function describeRecipients(r: SummaryRefs, rec: Record<string, unknown> 
   if (rec.admins === true) parts.push(t('automations.sum.admins'));
   for (const u of strings(rec, 'user_ids')) parts.push(r.user(u) ?? t('automations.sum.unknown_user'));
   for (const ro of strings(rec, 'role_ids')) parts.push(t('automations.sum.role', { name: r.role(ro) ?? '?' }));
+  const groups = strings(rec, 'group_ids').length;
+  if (groups) parts.push(t(groups === 1 ? 'automations.sum.group_one' : 'automations.sum.groups', { n: groups }));
   return parts.join(', ') || t('automations.sum.nobody');
 }
 

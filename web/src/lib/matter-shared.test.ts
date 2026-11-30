@@ -1,6 +1,6 @@
 // Pure helpers of the Matter plugin page (plugins/matter/ui/matter-shared.js).
 import { describe, expect, test } from 'vitest';
-import { looksLikeCode, normalizeCode, sortNodes, takeoverCandidates } from '../../../plugins/matter/ui/matter-shared.js';
+import { looksLikeCode, normalizeCode, sortNodes, takeoverCandidates, withDeviceNames } from '../../../plugins/matter/ui/matter-shared.js';
 
 describe('sortNodes', () => {
   const nodes = [
@@ -22,6 +22,8 @@ describe('sortNodes', () => {
 describe('codes', () => {
   test('normalize and check', () => {
     expect(normalizeCode(' 3497-011 2332 ')).toBe('34970112332');
+    expect(normalizeCode('3497–011‐2332')).toBe('34970112332');
+    expect(normalizeCode('1234-5678-9012-3456-7890-1')).toBe('123456789012345678901');
     expect(normalizeCode('mt:-24J0AFN00KA0648G00')).toBe('MT:-24J0AFN00KA0648G00');
     expect(looksLikeCode('34970112332')).toBe(true);
     expect(looksLikeCode('123456789012345678901')).toBe(true);
@@ -52,4 +54,16 @@ describe('takeoverCandidates', () => {
       { id: 'd2', name: 'Plug', manufacturer: 'Eve', model: 'Energy', serial: 'ABC' }
     ]);
   });
+});
+
+test('nodes show the name the device has in HomeSphere', () => {
+  const nodes = [
+    { node_id: '3', name: 'Aqara Door and Window Sensor P2' },
+    { node_id: '9', name: 'Unbekannt' }
+  ];
+  const devices = [
+    { name: 'Kühlschrank', sources: [{ plugin_id: 'matter', external_id: '3' }] },
+    { name: 'Fremd', sources: [{ plugin_id: 'hass', external_id: '9' }] }
+  ];
+  expect(withDeviceNames(nodes, devices).map((n: { name: string }) => n.name)).toEqual(['Kühlschrank', 'Unbekannt']);
 });

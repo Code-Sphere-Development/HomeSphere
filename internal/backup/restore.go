@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -109,8 +110,27 @@ func (s *Service) StageBackup(name string) error {
 // StageUpload stages an uploaded backup (at most MaxUploadBytes) for
 // restore at the next start. The caller then ends the core with
 // ExitRestart.
+// An encrypted backup (from the remote target) is decrypted with the
+// installation's secret key first.
 func (s *Service) StageUpload(r io.Reader) error {
-	return stage(s.cfg.Layout, r, s.maxUpload)
+	br := bufio.NewReader(r)
+	if head, _ := br.Peek(len(EncryptedMagic)); string(head) != EncryptedMagic || s.cfg.SecretKey == nil {
+		return stage(s.cfg.Layout, br, s.maxUpload)
+	}
+	key, err := s.cfg.SecretKey()
+	if err != nil {
+		return fmt.Errorf("backup: secret key: %w", err)
+	}
+	pr, pw := io.Pipe()
+	go func() { pw.CloseWithError(Decrypt(pw, br, key)) }()
+	defer pr.Close()
+	if err := stage(s.cfg.Layout, pr, s.maxUpload); err != nil {
+		if errors.Is(err, ErrDecrypt) {
+			return fmt.Errorf("%w: %w", ErrInvalidBackup, err)
+		}
+		return err
+	}
+	return nil
 }
 
 // stage writes r to a temporary file in core/ (at most limit bytes unless

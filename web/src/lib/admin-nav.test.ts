@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { mdiChip, mdiPuzzle } from '@mdi/js';
-import { buildAdminTree, findList, isAdminPath, parentOf } from './admin-nav';
+import { buildAdminTree, findList, isAdminPath, isDetailPage, parentOf } from './admin-nav';
 import { locale } from './i18n';
 import type { PluginUI } from './plugins';
 
@@ -9,8 +9,9 @@ const page = (id: string, title: string, icon = '') => ({ id, title: { de: title
 const zigbee: PluginUI = {
   plugin_id: 'zigbee',
   name: { de: 'Zigbee' },
-  pages: [page('overview', 'Zigbee-Geräte', 'mdi:not-bundled'), page('pair', 'Gerät koppeln', 'mdi:chip'), page('device', 'Zigbee-Gerät', 'mdi:chip')],
-  actions: []
+  pages: [page('overview', 'Zigbee-Geräte', 'mdi:not-bundled'), page('pair', 'Gerät koppeln', 'mdi:chip'), page('device', 'Zigbee-Gerät', 'mdi:chip'), page('map', 'Netzkarte', 'mdi:chip')],
+  actions: [],
+  add_device_page: 'pair'
 };
 const hue: PluginUI = { plugin_id: 'hue', name: { de: 'Philips Hue' }, pages: [page('hue', 'Philips Hue')], actions: [] };
 const matter: PluginUI = { plugin_id: 'matter', name: { de: 'Matter' }, pages: [page('matter', 'Matter')], actions: [] };
@@ -39,6 +40,7 @@ test('eleven areas in a fixed order (by use); areas with one page open it, the o
   expect(devices.children!.map((c) => [c.label, c.href])).toEqual([
     ['Integrationen', '/admin/geraete-dienste/integrationen'],
     ['Geräte', '/admin/devices'],
+    ['Entitäten', '/admin/entities'],
     ['Gruppen', '/admin/groups']
   ]);
   expect(findList(root, '/admin/system')!.children!.map((c) => c.href)).toEqual([
@@ -62,7 +64,8 @@ test('integrations: a plugin with one page opens it, one with several its list; 
   expect(parentOf(root, '/p/multi/a')!.href).toBe('/admin/geraete-dienste/integrationen/multi');
   expect(parentOf(root, '/admin/geraete-dienste/integrationen/multi')!.href).toBe('/admin/geraete-dienste/integrationen');
   const z = findList(root, '/admin/netzwerk/zigbee')!;
-  expect(z.children!.map((c) => c.href)).toEqual(['/p/zigbee/overview', '/p/zigbee/pair']);
+  // pair opens inside the "Gerät hinzufügen" dialog and is not listed.
+  expect(z.children!.map((c) => c.href)).toEqual(['/p/zigbee/overview', '/p/zigbee/map']);
   expect(z.children![0].icon).toBe(mdiPuzzle); // unknown icon: the plugin symbol
   expect(z.children![1].icon).toBe(mdiChip);
 });
@@ -174,4 +177,12 @@ test('Kalender: a page of its own; its sources and calendars lead back to it', (
   expect(parentOf(root, '/admin/calendars')!.href).toBe('/admin');
   expect(parentOf(root, '/admin/calendars/sources/s1')!.href).toBe('/admin/calendars');
   expect(parentOf(root, '/admin/calendars/c1')!.href).toBe('/admin/calendars');
+});
+
+test("a plugin's add-device page is not listed next to other pages, but is when it is the only one", () => {
+  const two: PluginUI = { plugin_id: 'hue', name: { de: 'Hue' }, pages: [page('hue', 'Hue'), page('pair', 'Koppeln')], actions: [], add_device_page: 'pair' };
+  expect(isDetailPage(two, 'pair')).toBe(true);
+  expect(isDetailPage(two, 'hue')).toBe(false);
+  const one: PluginUI = { ...two, pages: [page('pair', 'Koppeln')] };
+  expect(isDetailPage(one, 'pair')).toBe(false);
 });

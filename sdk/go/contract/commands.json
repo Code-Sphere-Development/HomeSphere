@@ -132,6 +132,9 @@
       },
       {
         "name": "unlock"
+      },
+      {
+        "name": "open"
       }
     ],
     "media_player": [
@@ -236,6 +239,9 @@
     "climate": [
       "climate"
     ],
+    "co": [
+      "binary_sensor"
+    ],
     "cover": [
       "cover"
     ],
@@ -282,6 +288,9 @@
     ],
     "sensor": [
       "sensor"
+    ],
+    "smoke": [
+      "binary_sensor"
     ],
     "switch": [
       "switch"

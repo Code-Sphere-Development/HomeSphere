@@ -140,5 +140,12 @@ export function formatEvent(
   const label = t(key);
   const at = state.reported_at ? new Date(state.reported_at) : null;
   const time = at && !Number.isNaN(at.getTime()) ? formatDate(at, { timeStyle: 'short' }) : '';
-  return t(time ? 'events.last' : 'events.last_no_time', { event: label === key ? name : label, time });
+  // Lock events say how the lock was operated ("Aufgesperrt · Tastenfeld").
+  const source = str(state.reported, 'source');
+  const sourceKey = `events.sources.${source}`;
+  const via = source && source !== 'unspecified' ? ` · ${t(sourceKey) === sourceKey ? source : t(sourceKey)}` : '';
+  // Wheel events count their detents ("Rechts gedreht · 3 Schritte").
+  const steps = num(state.reported, 'steps') ?? 0;
+  const counted = steps > 1 ? ` · ${t('events.steps', { n: steps })}` : '';
+  return t(time ? 'events.last' : 'events.last_no_time', { event: (label === key ? name : label) + via + counted, time });
 }

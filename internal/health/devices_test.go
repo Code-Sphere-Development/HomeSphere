@@ -317,6 +317,12 @@ func TestBatteryThresholds(t *testing.T) {
 			t.Errorf("battery %v: %v %+v", tc.value, ok, p)
 		}
 	}
+	// The device asking for a new battery is a warning at any level.
+	f.report("sim-temp.battery", devices.AvailAvailable, `{"value":90,"replace":true}`, f.clock.now())
+	if p, ok := find(f.check(), KindBatteryLow, c); !ok || p.Severity != SeverityWarning || p.Detail["replace"] != true {
+		t.Errorf("replace: %v %+v", ok, p)
+	}
+	f.report("sim-temp.battery", devices.AvailAvailable, `{"value":9}`, f.clock.now()) // back to the last level
 	// A temperature sensor's value is no battery level.
 	f.capability("t", devices.PluginCapability{Key: "temperature", Type: devices.CapSensor, DisplayHint: "temperature"})
 	f.report("t", devices.AvailAvailable, `{"value":5}`, f.clock.now())
@@ -573,5 +579,37 @@ func TestMassOutageWithoutPluginInfo(t *testing.T) {
 	f.plugins.set() // plugin unknown to the host (e.g. removed): not eligible
 	if p, ok := find(f.check(), KindMassOutage, ""); ok {
 		t.Fatalf("%+v", p)
+	}
+}
+
+func TestSmokeDetectorFault(t *testing.T) {
+	f := newFixture(t)
+	c := f.capability("smoke", devices.PluginCapability{Key: "smoke", Type: devices.CapBinarySensor, DisplayHint: "smoke"})
+	f.report("smoke", devices.AvailAvailable, `{"on":false,"fault":false,"end_of_service":false}`, f.clock.now())
+	if _, ok := find(f.check(), KindDeviceFault, c); ok {
+		t.Fatal("fault without one")
+	}
+	f.report("smoke", devices.AvailAvailable, `{"on":false,"fault":false,"end_of_service":true}`, f.clock.now())
+	if p, ok := find(f.check(), KindDeviceFault, c); !ok || p.Severity != SeverityProblem || p.Detail["end_of_service"] != true {
+		t.Errorf("end of service: %v %+v", ok, p)
+	}
+	// Other binary sensors' fields mean nothing here.
+	d := f.capability("door", devices.PluginCapability{Key: "door", Type: devices.CapBinarySensor, DisplayHint: "door"})
+	f.report("door", devices.AvailAvailable, `{"on":false,"fault":true}`, f.clock.now())
+	if _, ok := find(f.check(), KindDeviceFault, d); ok {
+		t.Error("door with fault field")
+	}
+}
+
+func TestWeakRSSI(t *testing.T) {
+	f := newFixture(t)
+	c := f.capability("rssi", devices.PluginCapability{Key: "0_rssi", Type: devices.CapSensor, Attributes: map[string]any{"unit": "dBm"}})
+	f.report("rssi", devices.AvailAvailable, `{"value":-65}`, f.clock.now())
+	if _, ok := find(f.check(), KindSignalWeak, c); ok {
+		t.Fatal("-65 dBm is no weak signal")
+	}
+	f.report("rssi", devices.AvailAvailable, `{"value":-85}`, f.clock.now())
+	if p, ok := find(f.check(), KindSignalWeak, c); !ok || p.Detail["rssi"] != -85.0 {
+		t.Errorf("weak: %v %+v", ok, p)
 	}
 }

@@ -122,10 +122,14 @@ test('the rights: users first, then roles; a new right replaces the whole list w
 test('turning the daily summary off saves an empty time', async () => {
   render(Page);
   await screen.findByRole('heading', { name: 'Putzplan', level: 1 });
-  expect((screen.getByRole('combobox', { name: 'Raum' }) as HTMLSelectElement).value).toBe('k');
+  // Read-only on the page; editing happens in a dialog.
+  expect(screen.queryByRole('combobox', { name: 'Raum' })).toBeNull();
+  await fireEvent.click(screen.getAllByRole('button', { name: 'Bearbeiten' })[0]);
+  const dialog = await screen.findByRole('dialog');
+  expect((within(dialog).getByRole('combobox', { name: 'Raum' }) as HTMLSelectElement).value).toBe('k');
   await fireEvent.click(screen.getByRole('checkbox', { name: 'Tägliche Sammelmeldung zu überfälligen Aufgaben' }));
   expect(screen.queryByLabelText('Sammelmeldung um')).toBeNull();
-  await fireEvent.click(screen.getAllByRole('button', { name: 'Speichern' })[0]);
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
   expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({
     name: 'Putzplan',

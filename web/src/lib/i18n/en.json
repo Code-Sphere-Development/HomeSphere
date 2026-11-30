@@ -1,5 +1,8 @@
 {
   "common": {
+    "choose_file": "Choose file",
+    "drop_file": "or drop it here",
+    "remove_file": "Clear selection",
     "app_name": "HomeSphere",
     "language": "Language",
     "loading": "Loading …",
@@ -175,6 +178,7 @@
     "choose_action": "Choose an action",
     "choose_mode": "Choose a mode",
     "slide_to_unlock": "Slide to unlock",
+    "slide_to_open": "Slide to open",
     "slide_to_lock": "Slide to lock",
     "slide_to_run": "Slide to run"
   },
@@ -244,6 +248,14 @@
       "on": "water detected",
       "off": "dry"
     },
+    "smoke": {
+      "on": "Smoke detected",
+      "off": "no smoke"
+    },
+    "co": {
+      "on": "CO detected",
+      "off": "no CO"
+    },
     "default": {
       "on": "on",
       "off": "off"
@@ -271,6 +283,7 @@
       "areas": "Create areas and assign floors",
       "devices": "Name devices and assign rooms",
       "groups": "Switch several devices together",
+      "entities": "All device capabilities with their current value",
       "dashboards": "Create and share dashboards",
       "hardware": "Radio sticks and attached hardware",
       "automations": "Rules, sequences and schedules",
@@ -341,8 +354,31 @@
       "double_press": "Double pressed",
       "triple_press": "Triple pressed",
       "long_press": "Long pressed",
-      "long_release": "Long press released"
-    }
+      "long_release": "Long press released",
+      "locked": "Locked",
+      "unlocked": "Unlocked",
+      "unlatched": "Opened (latch pulled)",
+      "jammed": "Lock jammed",
+      "forced_open": "Door forced open",
+      "wrong_code_limit": "Too many wrong codes",
+      "tampered": "Tampering detected",
+      "operation_error": "Operation failed",
+      "rotate_cw": "Turned clockwise",
+      "rotate_ccw": "Turned counter-clockwise"
+    },
+    "sources": {
+      "manual": "by hand",
+      "proprietary_remote": "vendor app",
+      "keypad": "keypad",
+      "auto": "automatically",
+      "button": "button",
+      "schedule": "schedule",
+      "remote": "remotely",
+      "rfid": "card/tag",
+      "biometric": "fingerprint",
+      "aliro": "Aliro"
+    },
+    "steps": "{n} steps"
   },
   "display_types": {
     "light": "Light",
@@ -351,6 +387,8 @@
     "window": "Window",
     "motion": "Motion",
     "water": "Water",
+    "smoke": "Smoke",
+    "co": "Carbon monoxide",
     "temperature": "Temperature",
     "humidity": "Humidity",
     "battery": "Battery",
@@ -395,6 +433,9 @@
     "no_match": "No devices match the search."
   },
   "health": {
+    "batteries": "Battery levels",
+    "no_batteries": "No battery-powered devices.",
+    "replace_battery": "replace",
     "status": {
       "ok": "All good",
       "warning": "Warnings",
@@ -410,6 +451,7 @@
       "stale": "no longer reporting",
       "battery_low": "battery low",
       "signal_weak": "weak signal",
+      "device_fault": "device reports a fault",
       "plugin_down": "plugin down",
       "plugin_restarting": "plugin keeps restarting",
       "launcher_gone": "launcher missing",
@@ -439,7 +481,8 @@
       "automation_sensor_uncovered": "water sensor without an automation",
       "command_unconfirmed": "command unconfirmed",
       "app_unreachable": "App unreachable",
-      "supervisor_unreachable": "Supervisor unreachable"
+      "supervisor_unreachable": "Supervisor unreachable",
+      "backup_remote_failed": "cloud backup failed"
     },
     "problem_count": "{count} reports",
     "checked_at": "checked {time}",
@@ -579,7 +622,33 @@
     "telegram_token_remove": "Remove token",
     "telegram_token_invalid": "Telegram rejected the token. Polling stopped; set a valid token.",
     "telegram_expired": "The code has expired. Request a new one.",
-    "quiet_title": "Quiet hours"
+    "quiet_title": "Quiet hours",
+    "signal": {
+      "intro": "Notifications to your Signal number. To link it, HomeSphere sends a code to the number through Signal.",
+      "not_configured": "Signal is not set up yet; an administrator has to enter the Signal service.",
+      "not_configured_admin": "Signal is not set up yet: enter the Signal service (signal-cli-rest-api).",
+      "linked": "Linked to {number}",
+      "unlink": "Unlink",
+      "number": "Your Signal number",
+      "send_code": "Send code",
+      "code": "Confirmation code",
+      "code_hint": "The code was sent to {number} through Signal and is valid for 10 minutes.",
+      "confirm": "Confirm",
+      "admin_setup": "Set up Signal service",
+      "admin_edit": "Edit Signal service",
+      "admin_title": "Signal service",
+      "admin_hint": "HomeSphere sends through a self-hosted signal-cli-rest-api service (e.g. a Docker container). The sending number must be registered there.",
+      "api_url": "Service address",
+      "sender": "Sending number"
+    },
+    "alexa": {
+      "intro": "Notifications as Alexa notifications (yellow ring) through the \"Notify Me\" skill. They pass through the skill provider's service.",
+      "linked": "Linked",
+      "unlink": "Unlink",
+      "code": "\"Notify Me\" access code",
+      "code_hint": "Enable the \"Notify Me\" skill in the Alexa app; you receive the access code by mail. On saving, HomeSphere sends a test notification.",
+      "link": "Link"
+    }
   },
   "admin": {
     "table": {
@@ -710,6 +779,16 @@
       "manage_floors": "Manage floors",
       "empty": "No areas yet."
     },
+    "entities": {
+      "title": "Entities",
+      "intro": "Every capability of every device as a row of its own, with its current value. A click opens the device.",
+      "name": "Name",
+      "device": "Device",
+      "part": "Section",
+      "value": "Value",
+      "show_disabled": "Show disabled",
+      "none": "No entities."
+    },
     "devices": {
       "title": "Devices",
       "area": "Area",
@@ -717,6 +796,20 @@
       "category": "Category",
       "edit": "Edit device",
       "capabilities": "Capabilities",
+      "controls": "Controls",
+      "person": "Person",
+      "no_person": "No person",
+      "person_hint": "The device then reports presence or location for this person.",
+      "person_no_source": "The device has no presence capability that could belong to a person.",
+      "categories": {
+        "phone": "Phone",
+        "watch": "Watch",
+        "tablet": "Tablet"
+      },
+      "sensors": "Sensors",
+      "disabled_section": "Disabled",
+      "disabled": "Disabled (only shown here)",
+      "disabled_hint": "The capability then appears only on this page under “Disabled” – not on dashboards, in widgets, automations or alerts.",
       "capability": "Capability",
       "has_suggestion": "Merge suggestion",
       "filter_suggestion": "Only with merge suggestion",
@@ -817,7 +910,7 @@
       "convert": "Convert to own dashboard",
       "convert_confirm": "Convert \"{name}\" to an own dashboard? Afterwards it can be edited freely on the dashboard and is no longer generated from the devices; the template is offered again.",
       "convert_short": "Convert",
-      "not_convertible": "Not convertible",
+      "order": "Order",
       "move_up": "Move {title} up",
       "move_down": "Move {title} down"
     },
@@ -876,6 +969,22 @@
         "group": "Group",
         "area": "Area",
         "none": "none"
+      },
+      "github": {
+        "title": "Install from GitHub",
+        "hint": "Repository address or \"owner/repo\". The .zip of the latest release is installed; new releases are looked for every 6 hours and installed only after your click. Releases are not signed – install only repositories you trust.",
+        "repo": "GitHub repository",
+        "open": "Repository",
+        "check": "Check for updates",
+        "update": "Update to {version}",
+        "update_found": "{name}: version {version} is available.",
+        "up_to_date": "{name} is up to date.",
+        "check_failed": "{name}: checking for updates failed ({reason}).",
+        "rejected": "Not installed: {reason}",
+        "unreachable": "GitHub unreachable or failing: {reason}",
+        "install": "Install",
+        "confirm_replace": "A widget with the same ID is already installed (uploaded or from another repository). Replace it with the version from this repository?",
+        "replace": "Replace"
       }
     },
     "tokens": {
@@ -1149,6 +1258,39 @@
         "grant": "Grant",
         "dashboard": "Dashboard",
         "plugin": "Plugin"
+      },
+      "remote": {
+        "title": "Cloud backup",
+        "setup": "Set up",
+        "hint": "Every backup is also uploaded, encrypted, to a WebDAV directory (Nextcloud, ownCloud, NAS) or S3 storage. As many backups are kept there as here.",
+        "url": "WebDAV directory",
+        "username": "Username",
+        "password": "Password",
+        "password_set": "stored",
+        "password_keep": "leave empty to keep it",
+        "password_remove": "Remove the stored password",
+        "enabled": "Upload backups",
+        "encrypted_hint": "The files are encrypted with this installation's key. To restore on other hardware you need the recovery key – keep it safe. A Nextcloud address looks like https://cloud…/remote.php/dav/files/<user>/<folder>/; preferably use an app password.",
+        "status": "Status",
+        "paused": "Paused",
+        "failed": "Failed: {error}",
+        "ok": "Last uploaded on {time} ({file})",
+        "waiting": "Nothing uploaded yet; the next backup goes there.",
+        "test": "Test connection",
+        "test_ok": "Connection is fine.",
+        "test_failed": "Connection failed: {error}",
+        "none": "No target set up.",
+        "confirm_delete": "Remove the cloud backup? Files already uploaded stay at the target.",
+        "password_rebind": "A different server or user needs the password again.",
+        "kind": "Kind",
+        "kinds": {
+          "webdav": "WebDAV (Nextcloud, NAS)",
+          "s3": "S3 (AWS, MinIO, Backblaze, Hetzner …)"
+        },
+        "s3_url": "Bucket address (path style, optionally with folder)",
+        "region": "Region",
+        "access_key": "Access key",
+        "secret_key": "Secret key"
       }
     },
     "helpers": {
@@ -1357,7 +1499,10 @@
       "telegram_manage": "Manage Telegram in the settings",
       "defaults": "Default rules",
       "defaults_hint": "Built-in rules for water leaks, devices gone quiet, low batteries, mass outages and open doors while away. They start switched off; one click turns them on.",
-      "defaults_none": "No default rules created yet."
+      "defaults_none": "No default rules created yet.",
+      "signal_on": "set up ({sender})",
+      "signal_off": "not set up",
+      "signal_hint": "Through a self-hosted signal-cli-rest-api service; everyone confirms their number with a code."
     },
     "haimport": {
       "title": "HA import"
@@ -1481,6 +1626,7 @@
       "intro": "Choose what the device connects through. The integration guides you through pairing; new devices then appear under Devices.",
       "search": "Search integrations",
       "search_placeholder": "Name or description",
+      "back": "Back to the list",
       "list": "Integrations to add from",
       "groups": {
         "network": "Radio & network",
@@ -1645,6 +1791,43 @@
       "not_found": "Source or calendar not found.",
       "back": "Back to the overview",
       "password_required": "When the address or username changes, the password must be entered again."
+    },
+    "notify_groups": {
+      "title": "Recipient groups",
+      "add": "Add group",
+      "edit": "Edit group",
+      "hint": "Groups of people and devices that automations send notifications to. People get them through their channels, devices through a matching device channel (e.g. speakers, once an integration offers one).",
+      "name": "Name",
+      "members": "Members",
+      "people": "People",
+      "devices": "Devices",
+      "devices_hint": "Devices only get notifications once an integration offers a channel for them; until then they are skipped.",
+      "no_people": "No people.",
+      "no_devices": "No devices found.",
+      "none": "No recipient groups yet.",
+      "gone": "(deleted)",
+      "confirm_delete": "Delete recipient group \"{name}\"? Automations using it then send to their other recipients only."
+    },
+    "statistics": {
+      "open": "Statistics",
+      "open_for": "Statistics of {name}",
+      "title": "Statistics: {name}",
+      "range": "Range",
+      "ranges": {
+        "day": "24 hours",
+        "week": "7 days",
+        "month": "30 days",
+        "year": "12 months"
+      },
+      "period": "Period",
+      "min": "Minimum",
+      "mean": "Mean",
+      "max": "Maximum",
+      "on_time": "On for",
+      "on_count": "Switch-ons",
+      "none": "No statistics for this range yet. They are computed hourly from the history.",
+      "hint": "Computed hourly from the history and kept for 2 years; times without connection do not count.",
+      "use": "Use"
     }
   },
   "hardware": {
@@ -1721,6 +1904,19 @@
       "health": {
         "problems": "Problems"
       }
+    },
+    "statistics": {
+      "ranges": {
+        "day": "24 hours",
+        "week": "7 days",
+        "month": "30 days",
+        "year": "12 months"
+      },
+      "summary_numeric": "{name}: between {min} and {max}",
+      "summary_onoff": "{name}: on for {on}",
+      "failed": "Statistics unavailable.",
+      "empty": "No statistics yet.",
+      "summary_meter": "{name}: used {use}"
     }
   },
   "editor": {
@@ -1844,6 +2040,7 @@
       "apply": "Apply",
       "remove": "Remove widget",
       "text": "Text",
+      "name": "Name (empty: device name)",
       "list_id": "List",
       "list_ids": "Lists (none: all with recurring tasks)",
       "area": "Room",
@@ -1851,7 +2048,8 @@
       "display_type": "Display type",
       "calendar_ids": "Calendars (none: all visible)",
       "days": "Days",
-      "max_items": "At most this many events"
+      "max_items": "At most this many events",
+      "range": "Range"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",
@@ -1986,7 +2184,8 @@
       "edge": "Moment",
       "offset_min": "Offset (minutes)",
       "match": "Title contains (optional)",
-      "calendar_ids": "Calendars (none: all visible)"
+      "calendar_ids": "Calendars (none: all visible)",
+      "channels": "Channels"
     },
     "errors": {
       "unknown_type": "Unknown type.",
@@ -2068,6 +2267,14 @@
       "water": {
         "on": "wet",
         "off": "dry"
+      },
+      "smoke": {
+        "on": "smoke",
+        "off": "no smoke"
+      },
+      "co": {
+        "on": "CO",
+        "off": "no CO"
       },
       "door": {
         "on": "open",
@@ -2191,7 +2398,9 @@
       "offset_hours_before": "{n} hours before",
       "offset_hours_one_before": "1 hour before",
       "offset_hours_after": "{n} hours after",
-      "offset_hours_one_after": "1 hour after"
+      "offset_hours_one_after": "1 hour after",
+      "group_one": "one recipient group",
+      "groups": "{n} recipient groups"
     },
     "trace": {
       "title": "Run log",
@@ -2473,7 +2682,16 @@
     "calendar_none": "There are no calendars yet (no selection = all visible ones).",
     "match_hint": "A part of the title, case-insensitive. Empty: all events.",
     "calendar_event_hint": "Fires at the start or end of every matching event. After a restart only moments at most 5 minutes in the past are made up. The rule owner needs at least view access to the calendars; private events trigger but only give their title with edit access.",
-    "calendar_active_hint": "True while a matching event is in progress. The rule owner needs at least view access to the calendars."
+    "calendar_active_hint": "True while a matching event is in progress. The rule owner needs at least view access to the calendars.",
+    "recipients_groups": "Recipient groups",
+    "recipients_groups_hint": "Create groups under Administration › Notifications.",
+    "channels_hint": "Without a choice through all channels; the notification center always gets it.",
+    "channel_names": {
+      "webpush": "Web Push",
+      "telegram": "Telegram",
+      "signal": "Signal",
+      "alexa": "Alexa"
+    }
   },
   "haimport": {
     "title": "HA import",
@@ -2961,5 +3179,17 @@
       "save_failed": "The event could not be saved.",
       "delete_failed": "The event could not be deleted."
     }
+  },
+  "state_values": {
+    "good": "good",
+    "fair": "fair",
+    "moderate": "moderate",
+    "poor": "poor",
+    "very_poor": "very poor",
+    "extremely_poor": "extremely poor",
+    "silent": "silent",
+    "low": "low",
+    "medium": "medium",
+    "high": "high"
   }
 }

@@ -91,16 +91,22 @@ test('removing a right sends the list without it', async () => {
   expect(calls.find((c) => c.method === 'PUT')!.body).toEqual([{ role_id: 'r1', level: 'edit' }]);
 });
 
-test('name and colour are saved; "automatisch" sends an empty colour', async () => {
+test('name and colour are edited in a dialog; "automatisch" sends an empty colour', async () => {
   render(Page);
   await screen.findByRole('heading', { name: 'Familie', level: 1 });
-  await fireEvent.input(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Familie & Freunde' } });
-  await fireEvent.click(screen.getAllByRole('button', { name: 'Speichern' })[0]);
+  expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
+  await fireEvent.click(screen.getAllByRole('button', { name: 'Bearbeiten' })[0]);
+  let dialog = screen.getByRole('dialog');
+  await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Name' }), { target: { value: 'Familie & Freunde' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
   expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ name: 'Familie & Freunde', color: '' });
-  await fireEvent.click(screen.getByRole('checkbox', { name: 'Automatisch (aus der Palette)' }));
-  await fireEvent.input(screen.getByLabelText('Farbe'), { target: { value: '#ff0000' } });
-  await fireEvent.click(screen.getAllByRole('button', { name: 'Speichern' })[0]);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await fireEvent.click(screen.getAllByRole('button', { name: 'Bearbeiten' })[0]);
+  dialog = screen.getByRole('dialog');
+  await fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Automatisch (aus der Palette)' }));
+  await fireEvent.input(within(dialog).getByLabelText('Farbe'), { target: { value: '#ff0000' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(2));
   expect(calls.filter((c) => c.method === 'PATCH')[1].body).toEqual({ name: 'Familie & Freunde', color: '#ff0000' });
 });

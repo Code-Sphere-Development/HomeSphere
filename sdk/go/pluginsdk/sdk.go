@@ -100,7 +100,10 @@ type Capability struct {
 	Type                  string
 	DisplayHint           string
 	ConfirmsState         bool
-	Attributes            map[string]any
+	// Diagnostic marks raw data and counters: created disabled, an
+	// administrator can enable it.
+	Diagnostic bool
+	Attributes map[string]any
 }
 
 // Device is a device with all its capabilities. SuggestedFloor and
@@ -224,7 +227,7 @@ func (c *Client) UpsertDevice(d Device) error {
 			attrs = string(b)
 		}
 		pd.Capabilities = append(pd.Capabilities, &pluginpb.Capability{ExternalId: cp.ExternalID, Key: cp.Key,
-			Name: cp.Name, Type: cp.Type, DisplayHint: cp.DisplayHint, ConfirmsState: cp.ConfirmsState, AttributesJson: attrs})
+			Name: cp.Name, Type: cp.Type, DisplayHint: cp.DisplayHint, ConfirmsState: cp.ConfirmsState, Diagnostic: cp.Diagnostic, AttributesJson: attrs})
 	}
 	return c.send(&pluginpb.PluginMessage{Msg: &pluginpb.PluginMessage_UpsertDevice{UpsertDevice: &pluginpb.UpsertDevice{Device: pd}}})
 }

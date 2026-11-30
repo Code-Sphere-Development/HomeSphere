@@ -80,7 +80,9 @@ describe("mapNode", () => {
       endpoints: [{ number: 1, deviceTypes: [DeviceType.DoorLock], clusters: { doorLock: { lockState: 1 } } }],
     };
     const { device, bindings } = mapNode(n);
-    expect(device.capabilities).toEqual([{ externalId: "9/1/lock", key: "1_lock", name: "Lock", type: "lock", confirmsState: true }]);
+    expect(device.capabilities[0]).toEqual({ externalId: "9/1/lock", key: "1_lock", name: "Lock", type: "lock", confirmsState: true });
+    // Its operations and alarms come as events.
+    expect(device.capabilities[1]).toMatchObject({ externalId: "9/1/lock_event", type: "event", attributes: { events: expect.arrayContaining(["unlocked", "jammed", "forced_open"]) } });
     expect(capabilityState(bindings[0]!, { doorLock: { lockState: 1 } })).toEqual({ locked: true, lock_state: "locked" });
     expect(capabilityState(bindings[0]!, { doorLock: { lockState: 2 } })).toEqual({ locked: false, lock_state: "unlocked" });
     expect(capabilityState(bindings[0]!, { doorLock: { lockState: null } })).toEqual({ locked: null });
@@ -108,6 +110,109 @@ describe("mapNode", () => {
     expect(device.capabilities[0]).toMatchObject({ externalId: "5/1/temperature", type: "sensor", displayHint: "temperature", attributes: { unit: "°C" } });
     expect(capabilityState(bindings[0]!, clusters)).toEqual({ value: 21.5 });
     expect(capabilityState(bindings[0]!, { temperatureMeasurement: { measuredValue: null } })).toBeUndefined();
+  });
+
+  test("pressure in hPa, flow in m³/h, air quality as text", () => {
+    const clusters = { pressureMeasurement: { measuredValue: 1013 }, flowMeasurement: { measuredValue: 25 }, airQuality: { airQuality: 3 } };
+    const n: NodeSnapshot = { nodeId: "6", basic: {}, endpoints: [{ number: 1, deviceTypes: [], clusters }] };
+    const { device, bindings } = mapNode(n);
+    expect(device.capabilities.map((c) => [c.externalId, c.attributes?.unit])).toEqual([
+      ["6/1/pressure", "hPa"],
+      ["6/1/flow", "m³/h"],
+      ["6/1/air_quality", undefined],
+    ]);
+    expect(bindings.map((b) => capabilityState(b, clusters))).toEqual([{ value: 1013 }, { value: 2.5 }, { value: "moderate" }]);
+    expect(capabilityState(bindings[2]!, { airQuality: { airQuality: 0 } })).toBeUndefined();
+  });
+
+  test("smoke/CO alarm: one binary sensor per feature, warning and interconnect count", () => {
+    const alarm = (over: Record<string, unknown>) => ({
+      smokeCoAlarm: { featureMap: { smokeAlarm: true, coAlarm: true }, smokeState: 0, coState: 0, interconnectSmokeAlarm: 0, interconnectCoAlarm: 0, hardwareFaultAlert: false, endOfServiceAlert: 0, testInProgress: false, ...over },
+    });
+    const n: NodeSnapshot = { nodeId: "7", basic: {}, endpoints: [{ number: 1, deviceTypes: [], clusters: alarm({}) }] };
+    const { device, bindings } = mapNode(n);
+    expect(device.capabilities.map((c) => [c.externalId, c.type, c.displayHint])).toEqual([
+      ["7/1/smoke", "binary_sensor", "smoke"],
+      ["7/1/co", "binary_sensor", "co"],
+    ]);
+    const [smoke, co] = bindings;
+    expect(capabilityState(smoke!, alarm({}))).toEqual({ on: false, level: "normal", test: false, fault: false, end_of_service: false });
+    expect(capabilityState(smoke!, alarm({ smokeState: 1 }))).toMatchObject({ on: true, level: "warning" });
+    expect(capabilityState(smoke!, alarm({ interconnectSmokeAlarm: 2 }))).toMatchObject({ on: true, level: "critical" });
+    expect(capabilityState(co!, alarm({ smokeState: 2 }))).toMatchObject({ on: false });
+    expect(capabilityState(co!, alarm({ coState: 2, endOfServiceAlert: 1 }))).toMatchObject({ on: true, end_of_service: true });
+    expect(capabilityState(smoke!, { smokeCoAlarm: {} })).toBeUndefined();
+    // Only the features the detector has.
+    const smokeOnly: NodeSnapshot = { nodeId: "8", basic: {}, endpoints: [{ number: 1, deviceTypes: [], clusters: { smokeCoAlarm: { featureMap: { smokeAlarm: true } } } }] };
+    expect(mapNode(smokeOnly).device.capabilities.map((c) => c.externalId)).toEqual(["8/1/smoke"]);
+  });
+
+  test("signal strength: Wi-Fi RSSI or the best Thread neighbour; a hub stays a Bridge", () => {
+    const wifi: NodeSnapshot = { nodeId: "10", basic: {}, endpoints: [
+      { number: 0, deviceTypes: [], clusters: { wiFiNetworkDiagnostics: { rssi: -61 } } },
+      { number: 1, deviceTypes: [], clusters: { onOff: { onOff: true } } },
+    ] };
+    const w = mapNode(wifi);
+    expect(w.device.capabilities.map((c) => [c.externalId, c.attributes?.unit])).toEqual([["10/0/rssi", "dBm"], ["10/1/switch", undefined]]);
+    expect(capabilityState(w.bindings[0]!, wifi.endpoints[0]!.clusters)).toEqual({ value: -61 });
+    const thread = { threadNetworkDiagnostics: { neighborTable: [{ averageRssi: -80, lastRssi: -79 }, { averageRssi: null, lastRssi: -70 }] } };
+    expect(capabilityState(w.bindings[0]!, thread)).toEqual({ value: -70 });
+    expect(capabilityState(w.bindings[0]!, { threadNetworkDiagnostics: { neighborTable: [] } })).toBeUndefined();
+    // An implausible average (BILRESA: -10 dBm) gives way to the last RSSI.
+    expect(capabilityState(w.bindings[0]!, { threadNetworkDiagnostics: { neighborTable: [{ averageRssi: -10, lastRssi: -75 }] } })).toEqual({ value: -75 });
+
+    const hub: NodeSnapshot = { nodeId: "11", basic: {}, endpoints: [
+      { number: 0, deviceTypes: [], clusters: { wiFiNetworkDiagnostics: { rssi: -50 } } },
+      { number: 1, deviceTypes: [DeviceType.Aggregator], clusters: {} },
+    ] };
+    expect(mapNode(hub).device.capabilities.map((c) => [c.externalId, c.name])).toEqual([["11/0/rssi", "Signal strength"], ["11/0/generic", "Bridge"]]);
+  });
+
+  test("scroll wheel (BILRESA): tagged endpoints become wheel directions and numbered buttons", () => {
+    const sw = (longPress: boolean) => ({ featureMap: { momentarySwitch: true, momentarySwitchMultiPress: true, momentarySwitchLongPress: longPress } });
+    const tags = (n: string, ...rest: Record<string, unknown>[]) => ({ tagList: [{ mfgCode: null, namespaceId: 8, tag: 6, label: n }, ...rest] });
+    const n: NodeSnapshot = { nodeId: "12", basic: {}, endpoints: [
+      { number: 1, deviceTypes: [15], clusters: { switch: sw(false), descriptor: tags("1", { namespaceId: 67, tag: 3 }, { namespaceId: 67, tag: 8, label: "rotary" }) } },
+      { number: 2, deviceTypes: [15], clusters: { switch: sw(false), descriptor: tags("1", { namespaceId: 67, tag: 4 }, { namespaceId: 67, tag: 8, label: "rotary" }) } },
+      { number: 3, deviceTypes: [15], clusters: { switch: sw(true), descriptor: tags("1", { namespaceId: 67, tag: 2 }, { namespaceId: 67, tag: 8, label: "button" }) } },
+      { number: 4, deviceTypes: [15], clusters: { switch: sw(true) } },
+    ] };
+    expect(mapNode(n).device.capabilities.map((c) => [c.externalId, c.name, c.attributes?.events])).toEqual([
+      ["12/1/rotary", "Wheel 1 clockwise", ["rotate_cw"]],
+      ["12/2/rotary", "Wheel 1 counter-clockwise", ["rotate_ccw"]],
+      ["12/3/button", "Button 1", ["press", "double_press", "triple_press", "long_press", "long_release"]],
+      ["12/4/button", "Button 4", ["press", "double_press", "triple_press", "long_press", "long_release"]],
+    ]);
+  });
+
+  test("unmapped clusters become disabled raw capabilities; infrastructure stays out", () => {
+    const clusters = {
+      onOff: { onOff: true },
+      ikeaAirPurifier: { featureMap: {}, clusterRevision: 1, filterLife: 80, mode: "auto", serial: 5n },
+      identify: { identifyTime: 0 },
+      emptyOne: { attributeList: [0] },
+    };
+    const n: NodeSnapshot = { nodeId: "13", basic: {}, endpoints: [{ number: 1, deviceTypes: [], clusters }] };
+    const { device, bindings } = mapNode(n);
+    expect(device.capabilities.map((c) => [c.externalId, c.name, c.type, c.diagnostic ?? false])).toEqual([
+      ["13/1/switch", "Switch", "switch", false],
+      ["13/1/raw_emptyOne", "Raw: emptyOne", "sensor", true],
+      ["13/1/raw_ikeaAirPurifier", "Raw: ikeaAirPurifier", "sensor", true],
+    ]);
+    expect(capabilityState(bindings[2]!, clusters)).toEqual({ value: 'filterLife=80; mode="auto"; serial="5"' });
+    expect(capabilityState(bindings[1]!, clusters)).toBeUndefined();
+    expect(parseCapId("13/1/raw_ikeaAirPurifier")).toEqual({ nodeId: "13", endpoint: 1, kind: "raw_ikeaAirPurifier" });
+    // Secret-looking attributes never leave the plugin.
+    const secret = { vendorNet: { networkKey: "abc", nested: { wifiPassphrase: "p" }, channel: 15 } };
+    expect(capabilityState({ ...bindings[2]!, kind: "raw_vendorNet" }, secret)).toEqual({ value: 'channel=15; nested={"wifiPassphrase":"<redacted>"}; networkKey="<redacted>"' });
+    // Long values are cut.
+    const long = { big: { text: "x".repeat(600) } };
+    const v = capabilityState({ ...bindings[2]!, kind: "raw_big" }, long)!.value as string;
+    expect(v.length).toBe(500);
+    expect(v.endsWith("…")).toBe(true);
+    // Raw data alone does not make a device: a bare hub still says "Bridge".
+    const hub: NodeSnapshot = { nodeId: "14", basic: {}, endpoints: [{ number: 1, deviceTypes: [DeviceType.Aggregator], clusters: { vendorThing: { a: 1 } } }] };
+    expect(mapNode(hub).device.capabilities.map((c) => c.name)).toEqual(["Raw: vendorThing", "Bridge"]);
   });
 
   test("generic switch with two endpoints has two event capabilities", () => {
@@ -207,5 +312,73 @@ describe("planCommand", () => {
     const lb = { capId: "9/1/lock", nodeId: "9", endpoint: 1, kind: "lock" as const, type: "lock" };
     expect(planCommand(lb, "lock", {}, {}).ops).toEqual([{ op: "invoke", cluster: "doorLock", command: "lockDoor", request: {} }]);
     expect(planCommand(lb, "unlock", {}, {}).ops[0]).toMatchObject({ command: "unlockDoor" });
+    expect(() => planCommand(lb, "open", {}, {})).toThrow(/cannot unlatch/);
+    // With unbolting: unlock only unbolts, open pulls the latch.
+    const ub = { doorLock: { featureMap: { unbolting: true } } };
+    expect(planCommand(lb, "unlock", {}, ub).ops[0]).toMatchObject({ command: "unboltDoor" });
+    expect(planCommand(lb, "open", {}, ub).ops[0]).toMatchObject({ command: "unlockDoor" });
+  });
+
+  test("battery: percent plus replace hint, charge level and voltage", () => {
+    const { bindings } = mapNode({ nodeId: "6", basic: {}, endpoints: [{ number: 0, deviceTypes: [], clusters: { powerSource: { featureMap: { battery: true } } } }] } as never);
+    const b = bindings.find((x) => x.kind === "battery")!;
+    expect(capabilityState(b, { powerSource: { batPercentRemaining: 30, batReplacementNeeded: true, batChargeLevel: 1, batVoltage: 2950 } })).toEqual({
+      value: 15,
+      replace: true,
+      charge_level: "warning",
+      voltage: 2.95,
+    });
+  });
+
+  test("a water leak detector is shown as water, true means a leak", () => {
+    const { device, bindings } = mapNode({ nodeId: "5", basic: { productName: "Leak" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.WaterLeakDetector], clusters: { booleanState: { stateValue: true }, descriptor: { deviceTypeList: [{ deviceType: DeviceType.WaterLeakDetector }] } } }] } as never);
+    expect(device.capabilities[0]).toMatchObject({ type: "binary_sensor", displayHint: "water" });
+    expect(capabilityState(bindings[0]!, { booleanState: { stateValue: true }, descriptor: { deviceTypeList: [{ deviceType: DeviceType.WaterLeakDetector }] } })).toEqual({ on: true });
+  });
+
+  test("a hub that only bridges is named Bridge", () => {
+    const { device } = mapNode({ nodeId: "1", basic: { productName: "Aqara Hub M3" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.Aggregator], clusters: {} }] } as never);
+    expect(device.capabilities).toEqual([{ externalId: "1/0/generic", key: "0_generic", name: "Bridge", type: "generic" }]);
+  });
+
+  test("a lock shows all it reports: door, auto-relock, volume, mode", () => {
+    const doorLock = { lockState: 1, doorState: 1, autoRelockTime: 30, soundVolume: 1, operatingMode: 0, featureMap: { doorPositionSensor: true } };
+    const { device, bindings } = mapNode({ nodeId: "9", basic: { productName: "Lock" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.DoorLock], clusters: { doorLock } }] } as never);
+    expect(device.capabilities.map((c) => [c.key, c.type])).toEqual([
+      ["1_lock", "lock"],
+      ["1_door_state", "binary_sensor"],
+      ["1_lock_event", "event"],
+      ["1_auto_relock", "sensor"],
+      ["1_sound_volume", "select"],
+      ["1_operating_mode", "sensor"],
+    ]);
+    const state = (kind: string) => capabilityState(bindings.find((b) => b.kind === kind)!, { doorLock });
+    expect(state("door_state")).toEqual({ on: false, door_state: "closed" });
+    expect(state("auto_relock")).toEqual({ value: 30 });
+    expect(state("sound_volume")).toEqual({ option: "low" });
+    expect(state("operating_mode")).toEqual({ value: "normal" });
+    const b = (kind: string) => bindings.find((x) => x.kind === kind)!;
+    // Auto-relock and mode decide whether the door stays open: read-only.
+    expect(() => planCommand(b("auto_relock"), "set_value", { value: 0 }, { doorLock })).toThrow();
+    expect(() => planCommand(b("operating_mode"), "select_option", { option: "passage" }, { doorLock })).toThrow();
+    expect(planCommand(b("sound_volume"), "select_option", { option: "silent" }, { doorLock }).ops).toEqual([{ op: "write", cluster: "doorLock", values: { soundVolume: 0 } }]);
+    // Matter: 0 silent, 1 low, 2 high, 3 medium.
+    for (const [option, value] of [["low", 1], ["high", 2], ["medium", 3]] as const) {
+      expect(planCommand(b("sound_volume"), "select_option", { option }, { doorLock }).ops[0]).toMatchObject({ values: { soundVolume: value } });
+      expect(capabilityState(b("sound_volume"), { doorLock: { soundVolume: value } })).toEqual({ option });
+    }
+    expect(() => planCommand(b("sound_volume"), "select_option", { option: "toString" }, { doorLock })).toThrow(/unknown option/);
+    // Only "closed" is closed: jammed (2) and error (4) are not.
+    for (const d of [2, 4]) expect(capabilityState(b("door_state"), { doorLock: { doorState: d } })).toMatchObject({ on: true });
+    expect(() => planCommand(b("sound_volume"), "select_option", { option: "party" }, { doorLock })).toThrow(/unknown option/);
+  });
+
+  test("a lock with unbolting offers unlatching", () => {
+    const { device } = mapNode({
+      nodeId: "9",
+      basic: { productName: "Lock" },
+      endpoints: [{ number: 1, deviceTypes: [DeviceType.DoorLock], clusters: { doorLock: { lockState: 1, featureMap: { unbolting: true } } } }],
+    } as never);
+    expect(device.capabilities[0]).toMatchObject({ type: "lock", attributes: { unlatch: true } });
   });
 });

@@ -446,3 +446,73 @@ func TestTriggerCapabilityInNotify(t *testing.T) {
 		t.Fatalf("notification %+v", got)
 	}
 }
+
+func TestSmokeDefaultWatchesSmokeAndCO(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	in := f.defaultsInput()
+	in.Capabilities = []DefaultCap{{ID: f.caps["sensor"], DisplayType: "smoke"}, {ID: f.caps["lock"], DisplayType: "co"}}
+	if err := f.svc.EnsureDefaults(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	id, _, found, err := f.svc.DefaultRule(ctx, DefaultSmokeAlarm)
+	if err != nil || !found {
+		t.Fatalf("smoke default: found=%v err=%v", found, err)
+	}
+	a, err := f.svc.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d EventDefinition
+	if err := json.Unmarshal(a.Definition, &d); err != nil {
+		t.Fatal(err)
+	}
+	var watched []string
+	for _, tr := range d.Triggers {
+		watched = append(watched, tr.CapabilityID)
+	}
+	want := []string{f.caps["sensor"], f.caps["lock"]}
+	slices.Sort(want)
+	if a.Name != "Rauch- oder CO-Alarm" || d.Actions[0].Level != LevelCritical || !slices.Equal(watched, want) {
+		t.Fatalf("smoke default: %q %+v", a.Name, d)
+	}
+}
+
+func TestIntactDefaultDropsDeletedSensors(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	in := f.defaultsInput()
+	in.Capabilities = []DefaultCap{{ID: f.caps["sensor"], DisplayType: "water"}, {ID: f.caps["fan"], DisplayType: "water"}}
+	if err := f.svc.EnsureDefaults(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	waterID, _, _, _ := f.svc.DefaultRule(ctx, DefaultWaterLeak)
+	// The first sensor is gone, a smoke detector is new: the water default
+	// loses the gone sensor, and the smoke default is created all the same.
+	in.Capabilities = []DefaultCap{{ID: f.caps["fan"], DisplayType: "water"}, {ID: f.caps["lock"], DisplayType: "smoke"}}
+	if err := f.svc.EnsureDefaults(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	a, err := f.svc.Get(ctx, waterID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d EventDefinition
+	if err := json.Unmarshal(a.Definition, &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Triggers) != 1 || d.Triggers[0].CapabilityID != f.caps["fan"] {
+		t.Fatalf("water triggers: %+v", d.Triggers)
+	}
+	if _, _, found, _ := f.svc.DefaultRule(ctx, DefaultSmokeAlarm); !found {
+		t.Fatal("smoke default missing")
+	}
+	// No sensor left: the default stays as it is.
+	in.Capabilities = nil
+	if err := f.svc.EnsureDefaults(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := f.svc.Get(ctx, waterID); b.Revision != a.Revision {
+		t.Fatal("default changed without sensors")
+	}
+}

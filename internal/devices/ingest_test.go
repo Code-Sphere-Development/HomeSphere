@@ -516,3 +516,26 @@ func TestUnknownIdentifierKindIsDropped(t *testing.T) {
 		t.Fatalf("%d identifiers stored, want only the mac", n)
 	}
 }
+
+func TestDiagnosticCapabilitiesStartDisabled(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	raw := PluginCapability{ExternalID: "a.raw", Key: "raw", Name: "Raw", Type: CapSensor, Diagnostic: true}
+	f.upsert(t, "hass", PluginDevice{ExternalID: "a", Name: "A", Capabilities: []PluginCapability{sw("a.1"), raw}})
+	if c := f.capOf(t, "hass", "a.raw"); !c.Disabled {
+		t.Fatalf("diagnostic capability enabled: %+v", c)
+	}
+	if c := f.capOf(t, "hass", "a.1"); c.Disabled {
+		t.Fatal("normal capability disabled")
+	}
+	// The administrator enables it; the next report keeps that.
+	on := false
+	c := f.capOf(t, "hass", "a.raw")
+	if err := f.reg.UpdateCapability(ctx, c.ID, CapabilityPatch{Disabled: &on}); err != nil {
+		t.Fatal(err)
+	}
+	f.upsert(t, "hass", PluginDevice{ExternalID: "a", Name: "A", Capabilities: []PluginCapability{sw("a.1"), raw}})
+	if c := f.capOf(t, "hass", "a.raw"); c.Disabled {
+		t.Fatal("report disabled it again")
+	}
+}

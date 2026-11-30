@@ -8,13 +8,14 @@ import "./storage.js"; // before any matter.js import: configures its environmen
 import { PluginError } from "@smarthome/plugin-sdk";
 import { ManualPairingCodeCodec, QrPairingCodeCodec } from "@matter/main/types";
 import { UnknownNodeError, type Controller, type FabricInfo, type PairingPayload } from "./controller.js";
+import { redactSecrets } from "./mapping.js";
 
 /** How long commission waits for the job before answering "running". */
 export const commissionWaitMs = 8000;
 
 /**
- * Validates a pairing code: an 11 or 21 digit manual code (spaces and dashes
- * allowed) or a QR payload "MT:…". Throws PluginError invalid_code.
+ * Validates a pairing code: an 11 or 21 digit manual code (spaces and dashes,
+ * including typographic ones from copied text, allowed) or a QR payload "MT:…". Throws PluginError invalid_code.
  */
 export function parsePairingCode(input: unknown): PairingPayload {
   if (typeof input !== "string" || input.trim() === "") throw new PluginError("invalid_code", "no pairing code given");
@@ -32,7 +33,7 @@ export function parsePairingCode(input: unknown): PairingPayload {
     if (data.productId) out.productId = data.productId;
     return out;
   }
-  const digits = raw.replace(/[\s-]/g, "");
+  const digits = raw.replace(/[\s\-\u2010-\u2015\u2212]/g, "");
   if (!/^\d+$/.test(digits) || (digits.length !== 11 && digits.length !== 21)) {
     throw new PluginError("invalid_code", "a pairing code has 11 or 21 digits or starts with MT:");
   }
@@ -118,11 +119,13 @@ export class Actions {
         case "open_commissioning_window":
           return await this.openWindow(nodeIdArg(payload));
         case "list_nodes":
-          return await this.listNodes();
+          return await this.listNodes((payload as Record<string, unknown> | undefined)?.live === true);
         case "interview":
           return await this.interview(nodeIdArg(payload));
         case "takeover_candidates":
           return this.serials();
+        case "node_details":
+          return this.details(nodeIdArg(payload));
       }
     } catch (e) {
       if (e instanceof UnknownNodeError) throw new PluginError("unknown_node", e.message);
@@ -185,11 +188,11 @@ export class Actions {
     return { manual_code: w.manualCode, qr_code: w.qrCode, expires_at: w.expiresAt.toISOString() };
   }
 
-  private async view(ctrl: Controller, nodeId: string): Promise<NodeView> {
+  private async view(ctrl: Controller, nodeId: string, live = true): Promise<NodeView> {
     const snap = ctrl.snapshot(nodeId);
     const b = snap?.basic ?? {};
     const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
-    const fabrics = await ctrl.fabrics(nodeId).catch(() => []);
+    const fabrics = await ctrl.fabrics(nodeId, live).catch(() => []);
     return {
       node_id: nodeId,
       name: this.names.nodeInfo(nodeId)?.name ?? (s(b.nodeLabel) || s(b.productName) || `Matter ${nodeId}`),
@@ -201,9 +204,13 @@ export class Actions {
     };
   }
 
-  private async listNodes(): Promise<NodeView[]> {
+  /**
+   * The nodes; without live the fabric column comes from the cache, so the
+   * list answers at once and the page asks again with live for all fabrics.
+   */
+  private async listNodes(live: boolean): Promise<NodeView[]> {
     const ctrl = this.ctrl();
-    return sortNodes(await Promise.all(ctrl.nodeIds().map((id) => this.view(ctrl, id))));
+    return sortNodes(await Promise.all(ctrl.nodeIds().map((id) => this.view(ctrl, id, live))));
   }
 
   private async interview(nodeId: string): Promise<NodeView> {
@@ -213,6 +220,19 @@ export class Actions {
     await ctrl.interview(nodeId);
     this.names.syncNode(nodeId);
     return this.view(ctrl, nodeId);
+  }
+
+  /**
+   * Everything the controller knows about a node, as plain JSON (big
+   * numbers as strings): for diagnosis and for mapping new devices.
+   */
+  private details(nodeId: string): unknown {
+    const snap = this.ctrl().snapshot(nodeId);
+    if (!snap) throw new UnknownNodeError(nodeId);
+    const endpoints = [...snap.endpoints]
+      .sort((a, b) => a.number - b.number)
+      .map((e) => ({ number: e.number, device_types: e.deviceTypes, clusters: redactSecrets(e.clusters) }));
+    return JSON.parse(JSON.stringify({ node_id: snap.nodeId, basic: snap.basic, endpoints }, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
   }
 
   /** Serial numbers of our nodes; the page matches them against the HA bridge's devices. */

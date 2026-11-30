@@ -835,3 +835,15 @@ func TestUpdateSourceKey(t *testing.T) {
 		t.Fatalf("official: %v", err)
 	}
 }
+
+func TestPublicContentClientRefusesLANWhateverDNSSays(t *testing.T) {
+	e := newEnv(t)
+	lan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("secret")) }))
+	t.Cleanup(lan.Close)
+	// Even when the name resolves into the LAN (forged DNS), the dial is refused.
+	e.src.resolve = func(context.Context, string) ([]net.IP, error) { return []net.IP{net.ParseIP("127.0.0.1")}, nil }
+	e.src.blocked = func(string) bool { return true }
+	if _, err := e.src.PublicContentClient().Get(lan.URL); err == nil {
+		t.Fatal("public client reached a LAN address")
+	}
+}

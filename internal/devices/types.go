@@ -168,6 +168,9 @@ type Capability struct {
 	StaleAfter              *time.Duration
 	Attributes              json.RawMessage // JSON object
 	Position                int
+	// Disabled capabilities appear only in the administration (device
+	// detail, "Deaktiviert"); every other view leaves them out.
+	Disabled bool
 }
 
 // CapabilityPatch changes a capability; nil fields stay as they are.
@@ -181,6 +184,7 @@ type CapabilityPatch struct {
 	OfflineWindows   json.RawMessage
 	StaleAfter       *time.Duration
 	SecurityRelevant *bool
+	Disabled         *bool
 }
 
 // DeviceDetail is the administrator's view of a device with all capabilities.
