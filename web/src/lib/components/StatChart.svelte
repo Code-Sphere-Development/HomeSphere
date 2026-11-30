@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { StatPeriod } from '$lib/statistics';
+  import { consumption, type StatPeriod } from '$lib/statistics';
 
   /**
    * The statistics of one capability as a small chart: for a numeric value
@@ -30,7 +30,7 @@
   const ih = H - pad.t - pad.b;
 
   // The bar value of a period (on-time, or the use of a counter).
-  const barOf = (r: StatPeriod) => (kind === 'meter' ? Math.max(0, (r.max ?? 0) - (r.min ?? 0)) : (r.on_seconds ?? 0));
+  const barOf = (r: StatPeriod) => (kind === 'meter' ? (consumption(r) ?? 0) : (r.on_seconds ?? 0));
   const pts = $derived(rows.filter((r) => (kind === 'onoff' ? r.on_seconds !== null : r.min !== null && r.max !== null)));
   const domain = $derived.by(() => {
     if (kind !== 'numeric') return [0, Math.max(kind === 'meter' ? 0.001 : 1, ...pts.map(barOf))];

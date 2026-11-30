@@ -3,7 +3,7 @@
   import { formatDuration } from '$lib/automations';
   import StatChart from '$lib/components/StatChart.svelte';
   import { formatDate, formatNumber } from '$lib/i18n';
-  import { loadStatistics, METER_UNITS, STAT_RANGES, type StatPeriod, type StatRange } from '$lib/statistics';
+  import { consumption, loadStatistics, METER_UNITS, STAT_RANGES, type StatPeriod, type StatRange } from '$lib/statistics';
   import type { WidgetProps } from '../contract';
   import { tileName, unitOf } from './describe';
 
@@ -55,7 +55,7 @@
   const summary = $derived.by(() => {
     if (!rows?.length) return name;
     if (numeric && METER_UNITS.has(unit)) {
-      const use = rows.reduce((s, r) => s + (r.min === null || r.max === null ? 0 : Math.max(0, r.max - r.min)), 0);
+      const use = rows.reduce((s, r) => s + (consumption(r) ?? 0), 0);
       return host.t('widgets.statistics.summary_meter', { name, use: num(use) });
     }
     if (numeric) {

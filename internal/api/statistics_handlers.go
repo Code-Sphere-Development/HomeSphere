@@ -26,6 +26,7 @@ type statisticsView struct {
 	Min            *float64  `json:"min"`
 	Max            *float64  `json:"max"`
 	Mean           *float64  `json:"mean"`
+	Increase       *float64  `json:"increase"`
 	CoveredSeconds float64   `json:"covered_seconds"`
 	OnSeconds      *float64  `json:"on_seconds"`
 	OnCount        *int      `json:"on_count"`
@@ -77,7 +78,7 @@ func (s *server) capabilityStatistics(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []statisticsView{}
 	for _, h := range statistics.Aggregate(hours, period, loc) {
-		out = append(out, statisticsView{Start: h.Start, Min: h.Min, Max: h.Max, Mean: h.Mean, CoveredSeconds: h.CoveredSeconds,
+		out = append(out, statisticsView{Start: h.Start, Min: h.Min, Max: h.Max, Mean: h.Mean, Increase: h.Increase, CoveredSeconds: h.CoveredSeconds,
 			OnSeconds: h.OnSeconds, OnCount: h.OnCount})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"period": period, "from": from, "to": to, "statistics": out})

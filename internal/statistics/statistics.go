@@ -33,6 +33,9 @@ const (
 type Hour struct {
 	Start          time.Time
 	Min, Max, Mean *float64
+	// Increase is the sum of the rises of the numeric value; a drop counts
+	// as a reset (the new value is the rise). For counters: the use.
+	Increase       *float64
 	CoveredSeconds float64
 	OnSeconds      *float64
 	OnCount        *int
@@ -96,6 +99,7 @@ func parseState(avail string, reported sql.NullString) state {
 // acc accumulates one capability's hour.
 type acc struct {
 	min, max, sum, covered float64
+	increase               float64
 	hasValue, hasOn        bool
 	onSeconds              float64
 	onCount                int
@@ -242,6 +246,14 @@ func (s *Service) compileHour(ctx context.Context, h time.Time, current map[stri
 				if had {
 					a.span(st, c.at.Sub(at).Seconds())
 				}
+				// The rise to this value from the last known one (a drop: a reset).
+				if had && st.value != nil && c.st.value != nil && c.st.available {
+					if d := *c.st.value - *st.value; d >= 0 {
+						a.increase += d
+					} else {
+						a.increase += *c.st.value
+					}
+				}
 				if c.st.on != nil && *c.st.on && c.st.available && (!had || st.on == nil || !*st.on || !st.available) {
 					a.onCount++
 				}
@@ -254,19 +266,20 @@ func (s *Service) compileHour(ctx context.Context, h time.Time, current map[stri
 			if !a.hasValue && !a.hasOn {
 				continue
 			}
-			var mn, mx, mean, onS, onC any
+			var mn, mx, mean, inc, onS, onC any
 			if a.hasValue {
-				mn, mx, mean = a.min, a.max, a.sum/a.covered
+				mn, mx, mean, inc = a.min, a.max, a.sum/a.covered, a.increase
 			}
 			if a.hasOn {
 				onS, onC = a.onSeconds, a.onCount
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO statistics_hourly
-				(capability_id, hour, min, max, mean, covered_seconds, on_seconds, on_count)
-				SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM capabilities WHERE id = ?)
+				(capability_id, hour, min, max, mean, increase, covered_seconds, on_seconds, on_count)
+				SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM capabilities WHERE id = ?)
 				ON CONFLICT(capability_id, hour) DO UPDATE SET min = excluded.min, max = excluded.max, mean = excluded.mean,
-					covered_seconds = excluded.covered_seconds, on_seconds = excluded.on_seconds, on_count = excluded.on_count`,
-				id, store.FormatTime(h), mn, mx, mean, a.covered, onS, onC, id); err != nil {
+					increase = excluded.increase, covered_seconds = excluded.covered_seconds, on_seconds = excluded.on_seconds,
+					on_count = excluded.on_count`,
+				id, store.FormatTime(h), mn, mx, mean, inc, a.covered, onS, onC, id); err != nil {
 				return err
 			}
 		}
@@ -303,7 +316,7 @@ func (s *Service) Prune(ctx context.Context) error {
 
 // Hours returns the hourly statistics of capID with from <= start < to, by start.
 func (s *Service) Hours(ctx context.Context, capID string, from, to time.Time) ([]Hour, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT hour, min, max, mean, covered_seconds, on_seconds, on_count FROM statistics_hourly
+	rows, err := s.db.QueryContext(ctx, `SELECT hour, min, max, mean, increase, covered_seconds, on_seconds, on_count FROM statistics_hourly
 		WHERE capability_id = ? AND hour >= ? AND hour < ? ORDER BY hour`, capID, store.FormatTime(from), store.FormatTime(to))
 	if err != nil {
 		return nil, err
@@ -312,16 +325,16 @@ func (s *Service) Hours(ctx context.Context, capID string, from, to time.Time) (
 	var out []Hour
 	for rows.Next() {
 		var ts string
-		var mn, mx, mean, onS sql.NullFloat64
+		var mn, mx, mean, inc, onS sql.NullFloat64
 		var onC sql.NullInt64
 		var h Hour
-		if err := rows.Scan(&ts, &mn, &mx, &mean, &h.CoveredSeconds, &onS, &onC); err != nil {
+		if err := rows.Scan(&ts, &mn, &mx, &mean, &inc, &h.CoveredSeconds, &onS, &onC); err != nil {
 			return nil, err
 		}
 		if h.Start, err = store.ParseTime(ts); err != nil {
 			return nil, err
 		}
-		h.Min, h.Max, h.Mean, h.OnSeconds = ptrF(mn), ptrF(mx), ptrF(mean), ptrF(onS)
+		h.Min, h.Max, h.Mean, h.Increase, h.OnSeconds = ptrF(mn), ptrF(mx), ptrF(mean), ptrF(inc), ptrF(onS)
 		if onC.Valid {
 			n := int(onC.Int64)
 			h.OnCount = &n
@@ -393,6 +406,13 @@ func Aggregate(hours []Hour, period string, loc *time.Location) []Hour {
 			}
 			if h.Mean != nil {
 				sum += *h.Mean * h.CoveredSeconds
+			}
+			if h.Increase != nil {
+				v := *h.Increase
+				if cur.Increase != nil {
+					v += *cur.Increase
+				}
+				cur.Increase = &v
 			}
 			cur.CoveredSeconds += h.CoveredSeconds
 		}

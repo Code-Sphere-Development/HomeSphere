@@ -155,3 +155,24 @@ func TestPrune(t *testing.T) {
 		t.Fatalf("old hours kept: %d", n)
 	}
 }
+
+func TestIncreaseAcrossCounterReset(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	// A meter: 100 at 09:00, 104 at 09:30, replaced (reset) to 1 at 09:45, 3 at 10:15.
+	f.state(t, "temp", at(9, 0), "available", `{"value":100}`)
+	f.state(t, "temp", at(9, 30), "available", `{"value":104}`)
+	f.state(t, "temp", at(9, 45), "available", `{"value":1}`)
+	f.state(t, "temp", at(10, 15), "available", `{"value":3}`)
+	if err := f.s.Compile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	hours, _ := f.s.Hours(ctx, "temp", at(0, 0), at(23, 0))
+	if len(hours) < 2 || !near(hours[0].Increase, 5) || !near(hours[1].Increase, 2) {
+		t.Fatalf("increase: %+v / %+v", hours[0], hours[1])
+	}
+	// Max − min of 09:00 would say 103; the increase says what was used.
+	if day := Aggregate(hours, PeriodDay, time.UTC); !near(day[0].Increase, 7) {
+		t.Fatalf("day increase: %+v", day[0])
+	}
+}

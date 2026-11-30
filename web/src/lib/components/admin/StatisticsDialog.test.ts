@@ -47,3 +47,16 @@ test('a counter (kWh) shows its use per period', async () => {
   await waitFor(() => expect(within(dialog).getByRole('columnheader', { name: 'Verbrauch' })).toBeTruthy());
   expect(within(dialog).getAllByRole('row')[1].querySelectorAll('td')[1].textContent).toBe('6,5 kWh');
 });
+
+test('a counter uses the increase (correct across a reset) when it is there', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      const stats = [{ start: '2026-11-26T00:00:00Z', min: 1, max: 104, mean: 50, increase: 7, covered_seconds: 86400, on_seconds: null, on_count: null }];
+      return new Response(JSON.stringify({ statistics: stats }), { status: 200 });
+    })
+  );
+  render(StatisticsDialog, { cap: { ...cap, name: 'Zähler' }, unit: 'kWh', onclose: () => {} });
+  const dialog = await screen.findByRole('dialog');
+  await waitFor(() => expect(within(dialog).getAllByRole('row')[1].querySelectorAll('td')[1].textContent).toBe('7 kWh'));
+});
