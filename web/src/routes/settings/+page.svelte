@@ -16,7 +16,7 @@
   const integrations = $derived($app.me?.is_admin ? [] : settingsIntegrations($app.plugins, $locale));
   $effect(() => {
     const target = legacySettingsPath(page.url.hash);
-    if (target) void goto(target, { replaceState: true });
+    if (target) void goto(target, { replace: true });
   });
 </script>
 

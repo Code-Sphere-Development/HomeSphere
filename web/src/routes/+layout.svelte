@@ -80,7 +80,7 @@
 
   const target = $derived($session.state ? routeFor($session.state, page.url.pathname) : null);
   $effect(() => {
-    if (target) void goto(target, { replaceState: true });
+    if (target) void goto(target, { replace: true });
   });
   const ready = $derived($session.loaded && !target);
   $effect(() => {
@@ -173,7 +173,7 @@
   });
   // Entering kiosk mode (or opening the client in it) leads to the start dashboard.
   $effect(() => {
-    if (kiosk && shell && !page.url.pathname.startsWith('/d/') && page.url.pathname !== kioskStart) void goto(kioskStart, { replaceState: true });
+    if (kiosk && shell && !page.url.pathname.startsWith('/d/') && page.url.pathname !== kioskStart) void goto(kioskStart, { replace: true });
   });
 
   const shell = $derived(ready && signedIn && appUser !== '' && appUser === userId);

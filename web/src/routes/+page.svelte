@@ -6,7 +6,7 @@
 
   // "/" opens the start dashboard of this client (else the first one, else the device list).
   $effect(() => {
-    if ($app.navigation) void goto(startPath($app.navigation), { replaceState: true });
+    if ($app.navigation) void goto(startPath($app.navigation), { replace: true });
   });
 </script>
 

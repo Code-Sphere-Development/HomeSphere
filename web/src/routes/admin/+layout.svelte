@@ -8,7 +8,7 @@
   // Client-side guard only; the core refuses every /admin call of non-admins.
   const isAdmin = $derived(!!$app.me?.is_admin);
   $effect(() => {
-    if (!isAdmin) void goto('/', { replaceState: true });
+    if (!isAdmin) void goto('/', { replace: true });
   });
 </script>
 

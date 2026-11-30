@@ -257,7 +257,7 @@ test('closing the editor shows the tab that was edited last', async () => {
   await waitFor(() => expect(screen.getByRole('button', { name: 'Obergeschoss' }).getAttribute('aria-pressed')).toBe('true'));
   vi.mocked(goto).mockClear();
   await fireEvent.click(screen.getByRole('button', { name: 'Fertig' }));
-  await waitFor(() => expect(goto).toHaveBeenCalledWith('/d/mein/og', { replaceState: true }));
+  await waitFor(() => expect(goto).toHaveBeenCalledWith('/d/mein/og', { replace: true }));
 });
 
 // --- dashboard settings and background --------------------------------------

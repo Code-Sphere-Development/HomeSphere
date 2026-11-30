@@ -185,7 +185,7 @@
       const wasNew = !d.id;
       adopt(result);
       saved = true;
-      if (wasNew) await goto(`/admin/automations/${result.id}`, { replaceState: true, noScroll: true });
+      if (wasNew) await goto(`/admin/automations/${result.id}`, { replace: true, reset: false });
     }
   }
 

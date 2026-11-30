@@ -3,5 +3,5 @@
   import { goto } from '$app/navigation';
 
   /** Old bookmark (before "Geräte & Dienste"): its Geräte tab. */
-  onMount(() => void goto('/admin/devices', { replaceState: true }));
+  onMount(() => void goto('/admin/devices', { replace: true }));
 </script>

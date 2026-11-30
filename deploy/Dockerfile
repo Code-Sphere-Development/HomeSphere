@@ -17,8 +17,8 @@
 ARG NODE_VERSION=22.23.5
 
 # --- Web UI (architecture independent, built once on the build host) -------
-# Node 20: web/package-lock.json was produced with it.
-FROM --platform=$BUILDPLATFORM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS web
+# Node 22: SvelteKit 3 needs Node 22.17 or newer (same image as the matter stage).
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund

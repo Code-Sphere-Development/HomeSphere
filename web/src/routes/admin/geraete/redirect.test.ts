@@ -12,7 +12,7 @@ beforeEach(() => nav.goto.mockClear());
 
 test('old bookmarks lead to the tabs of "Geräte & Dienste"', () => {
   render(Geraete);
-  expect(nav.goto).toHaveBeenCalledWith('/admin/devices', { replaceState: true });
+  expect(nav.goto).toHaveBeenCalledWith('/admin/devices', { replace: true });
   render(Integrationen);
-  expect(nav.goto).toHaveBeenLastCalledWith('/admin/geraete-dienste/integrationen', { replaceState: true });
+  expect(nav.goto).toHaveBeenLastCalledWith('/admin/geraete-dienste/integrationen', { replace: true });
 });

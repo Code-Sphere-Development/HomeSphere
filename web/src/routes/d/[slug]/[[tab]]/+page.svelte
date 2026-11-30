@@ -155,7 +155,7 @@
           editing = false;
           if (saved) void load(slug, $formFactor);
           // Back on the tab that was edited (it may have been added or moved meanwhile).
-          if (tabId && tabId !== activeTab.id) void goto(`/d/${encodeURIComponent(slug)}/${encodeURIComponent(tabId)}`, { replaceState: true });
+          if (tabId && tabId !== activeTab.id) void goto(`/d/${encodeURIComponent(slug)}/${encodeURIComponent(tabId)}`, { replace: true });
         }}
       />
     {/key}
