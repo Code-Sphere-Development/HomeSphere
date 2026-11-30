@@ -232,7 +232,6 @@
     {/snippet}
     {#snippet actions(d)}
       <button type="button" class="secondary" onclick={() => openEdit(d)}>{t('admin.edit')}</button>
-      <button type="button" class="danger" onclick={() => confirm.ask(t('admin.dashboards.confirm_delete', { name: d.title }), () => remove(d), t('admin.delete'))}>{t('admin.delete')}</button>
     {/snippet}
   </DataTable>
 {:else}
@@ -278,6 +277,15 @@
             {t('admin.dashboards.convert')}
           </button>
         {/if}
+        <!-- Deleting lives here too: a row then needs only one button and the table fits. -->
+        <button
+          type="button"
+          class="danger"
+          onclick={() =>
+            confirm.ask(t('admin.dashboards.confirm_delete', { name: d.title }), async () => ((form = null), await remove(d)), t('admin.delete'))}
+        >
+          {t('admin.delete')}
+        </button>
       </div>
     {/if}
   </Dialog>

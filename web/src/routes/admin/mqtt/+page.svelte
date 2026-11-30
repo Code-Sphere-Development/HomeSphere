@@ -38,6 +38,7 @@
   let lanEnabled = $state(false);
   let lanPort = $state('1883');
   let saved = $state(false);
+  let settingsOpen = $state(false);
   const act = new Act();
   const settingsAct = new Act();
   const confirm = new Confirmer();
@@ -80,8 +81,16 @@
     );
     if (ok) {
       saved = true;
+      settingsOpen = false;
       await load();
     }
+  }
+
+  function openSettings() {
+    if (status) (enabled = status.enabled), (lanEnabled = status.lan_enabled), (lanPort = String(status.lan_port));
+    settingsAct.error = '';
+    saved = false;
+    settingsOpen = true;
   }
 
   async function save(e: Event) {
@@ -120,19 +129,31 @@
     <dd>{status.local_url}</dd>
     <dt>{t('admin.mqtt.connections')}</dt>
     <dd>{status.connections}</dd>
+    <dt>{t('admin.mqtt.enabled')}</dt>
+    <dd>{status.enabled ? t('admin.yes') : t('admin.no')}</dd>
+    <dt>{t('admin.mqtt.lan_enabled')}</dt>
+    <dd>{status.lan_enabled ? t('admin.mqtt.lan_on', { port: status.lan_port }) : t('admin.no')}</dd>
   </dl>
-  <form onsubmit={saveSettings}>
-    <label class="field inline"><input type="checkbox" bind:checked={enabled} /> {t('admin.mqtt.enabled')}</label>
-    <label class="field inline"><input type="checkbox" bind:checked={lanEnabled} /> {t('admin.mqtt.lan_enabled')}</label>
-    {#if lanEnabled}
-      <label class="field"><span>{t('admin.mqtt.lan_port')}</span><input bind:value={lanPort} inputmode="numeric" required /></label>
-      <p class="meta">{t('admin.mqtt.lan_warning')}</p>
-    {/if}
-    <p class="meta">{t('admin.mqtt.restart_note')}</p>
-    {#if settingsAct.error}<p class="error" role="alert">{settingsAct.error}</p>{/if}
-    {#if saved}<p class="meta" role="status">{t('admin.mqtt.saved')}</p>{/if}
-    <div class="actions"><button type="submit" disabled={settingsAct.busy}>{t('admin.mqtt.save')}</button></div>
-  </form>
+  {#if saved}<p class="meta" role="status">{t('admin.mqtt.saved')}</p>{/if}
+  <div class="actions"><button type="button" class="secondary" onclick={openSettings}>{t('admin.edit')}</button></div>
+  {#if settingsOpen}
+    <Dialog title={t('admin.mqtt.settings_title')} oncancel={() => (settingsOpen = false)}>
+      <form class="settings-form" onsubmit={saveSettings}>
+        <label class="field inline"><input type="checkbox" bind:checked={enabled} /> {t('admin.mqtt.enabled')}</label>
+        <label class="field inline"><input type="checkbox" bind:checked={lanEnabled} /> {t('admin.mqtt.lan_enabled')}</label>
+        {#if lanEnabled}
+          <label class="field"><span>{t('admin.mqtt.lan_port')}</span><input bind:value={lanPort} inputmode="numeric" required /></label>
+          <p class="meta">{t('admin.mqtt.lan_warning')}</p>
+        {/if}
+        <p class="meta">{t('admin.mqtt.restart_note')}</p>
+        {#if settingsAct.error}<p class="error" role="alert">{settingsAct.error}</p>{/if}
+        <div class="actions">
+          <button type="button" class="secondary" onclick={() => (settingsOpen = false)}>{t('common.cancel')}</button>
+          <button type="submit" disabled={settingsAct.busy}>{t('admin.mqtt.save')}</button>
+        </div>
+      </form>
+    </Dialog>
+  {/if}
 {/if}
 
 <h2>{t('admin.mqtt.accounts')}</h2>

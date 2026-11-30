@@ -1355,7 +1355,9 @@
       "add_rule": "Regel hinzufügen",
       "remove_rule": "Regel entfernen",
       "none": "Noch keine Konten.",
-      "confirm_delete": "Das Konto „{name}“ wird gelöscht und seine Verbindungen werden getrennt."
+      "confirm_delete": "Das Konto „{name}“ wird gelöscht und seine Verbindungen werden getrennt.",
+      "settings_title": "Broker-Einstellungen",
+      "lan_on": "ja, Port {port}"
     },
     "secret": {
       "copy": "Kopieren",

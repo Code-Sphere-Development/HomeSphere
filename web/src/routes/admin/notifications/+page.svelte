@@ -4,6 +4,7 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
+  import Dialog from '$lib/components/Dialog.svelte';
   import NotifyGroups from '$lib/components/admin/NotifyGroups.svelte';
   import { listAutomations, setAutomationEnabled, type Automation } from '$lib/automations';
   import { errorMessage } from '$lib/errors';
@@ -19,6 +20,7 @@
   let contact = $state('');
   let contactSaved = $state('');
   let contactError = $state('');
+  let contactOpen = $state(false);
   let defaults = $state<Automation[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
@@ -60,6 +62,7 @@
     const value = contact.trim();
     if (await contactAct.run(() => request('PATCH', '/admin/settings', { [CONTACT]: value }))) {
       contact = contactSaved = value;
+      contactOpen = false;
     }
   }
 
@@ -98,14 +101,11 @@
     <div class="channel">
       <h3>{t('settings.push')} <span class="ae-badge" class:ae-ok={contactSaved !== ''} class:ae-warn={contactSaved === ''}>{contactSaved ? t('admin.notifications.contact_set') : t('admin.notifications.contact_missing')}</span></h3>
       <p class="meta">{t('admin.notifications.push_hint')}</p>
-      <form onsubmit={saveContact}>
-        <label class="field">
-          <span>{t('admin.settings.keys.notify.push_contact')}</span>
-          <input bind:value={contact} placeholder="mailto:name@example.org" autocomplete="off" inputmode="email" />
-        </label>
-        {#if contactError || contactAct.error}<p class="error" role="alert">{contactError || contactAct.error}</p>{/if}
-        <div class="actions"><button type="submit" disabled={contactAct.busy || contact.trim() === contactSaved}>{t('common.save')}</button></div>
-      </form>
+      {#if contactSaved}<p><span class="meta">{t('admin.settings.keys.notify.push_contact')}:</span> {contactSaved}</p>{/if}
+      {#if contactError}<p class="error" role="alert">{contactError}</p>{/if}
+      <div class="actions">
+        <button type="button" class="secondary" onclick={() => ((contact = contactSaved), (contactAct.error = ''), (contactOpen = true))}>{t('admin.edit')}</button>
+      </div>
     </div>
 
     <div class="channel">
@@ -131,6 +131,23 @@
 </section>
 
 <NotifyGroups />
+
+{#if contactOpen}
+  <Dialog title={t('settings.push')} oncancel={() => (contactOpen = false)}>
+    <form class="contact-form" onsubmit={saveContact}>
+      <p class="meta">{t('admin.notifications.push_hint')}</p>
+      <label class="field">
+        <span>{t('admin.settings.keys.notify.push_contact')}</span>
+        <input bind:value={contact} placeholder="mailto:name@example.org" autocomplete="off" inputmode="email" />
+      </label>
+      {#if contactAct.error}<p class="error" role="alert">{contactAct.error}</p>{/if}
+      <div class="actions">
+        <button type="button" class="secondary" onclick={() => (contactOpen = false)}>{t('common.cancel')}</button>
+        <button type="submit" disabled={contactAct.busy || contact.trim() === contactSaved}>{t('common.save')}</button>
+      </div>
+    </form>
+  </Dialog>
+{/if}
 
 <section class="card ae-section" aria-labelledby="h-def">
   <h2 id="h-def">{t('admin.notifications.defaults')}</h2>

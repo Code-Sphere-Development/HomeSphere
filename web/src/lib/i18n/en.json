@@ -1355,7 +1355,9 @@
       "add_rule": "Add rule",
       "remove_rule": "Remove rule",
       "none": "No accounts yet.",
-      "confirm_delete": "The account \"{name}\" will be deleted and its connections closed."
+      "confirm_delete": "The account \"{name}\" will be deleted and its connections closed.",
+      "settings_title": "Broker settings",
+      "lan_on": "yes, port {port}"
     },
     "secret": {
       "copy": "Copy",
