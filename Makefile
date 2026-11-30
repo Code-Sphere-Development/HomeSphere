@@ -86,7 +86,7 @@ SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6fe
 
 shellcheck:
 	docker run --rm -v "$(CURDIR)":/mnt:ro -w /mnt $(SHELLCHECK_IMAGE) -s sh \
-		deploy/install.sh deploy/entrypoint.sh e2e/run.sh e2e/install-test.sh
+		deploy/install.sh deploy/entrypoint.sh deploy/homesphere e2e/run.sh e2e/install-test.sh e2e/update-test.sh
 
 # Container image (deploy/Dockerfile) for the local architecture, loaded as
 # $(IMAGE). docker-multiarch builds both target platforms (to the build

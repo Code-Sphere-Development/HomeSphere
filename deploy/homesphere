@@ -1,0 +1,350 @@
+#!/bin/sh
+# homesphere - update a HomeSphere installation built from source.
+#
+#   homesphere update [--yes] [--force]   update to the latest main
+#   homesphere rollback [--yes]           back to the state before the last update
+#   homesphere status                     installed commits, image, snapshots
+#
+# Until an image is published, the server builds HomeSphere itself from git
+# checkouts under $HOMESPHERE_SRC: HomeSphere/ (core) and HSP-*/ (plugins,
+# each with plugin/plugin.yaml). update:
+#
+#   1. git pull --ff-only in every checkout (stops on local changes);
+#      nothing new and no --force: done;
+#   2. builds the image smarthome:<commit> and every plugin (in a Go
+#      container) while the old version keeps running;
+#   3. stops the core and writes a snapshot of data/ (without the backups
+#      under data/core/backups), compose.yaml and plugins-extra/ to
+#      $SMARTHOME_DIR/snapshots/;
+#   4. switches compose.yaml to the new image, puts the new plugins in
+#      place and starts it;
+#   5. waits until the container is healthy; if it is not, it restores the
+#      snapshot and starts the old version again (exit code 1).
+#
+# The last $HOMESPHERE_KEEP snapshots (and their images) are kept. A
+# rollback restores the newest one: changes made since that update (new
+# devices, history, settings) are lost; backups under data/core/backups
+# stay.
+#
+# Environment:
+#   HOMESPHERE_SRC    git checkouts (default /opt/src)
+#   SMARTHOME_DIR     installation directory (default /opt/smarthome)
+#   HOMESPHERE_KEEP   snapshots to keep (default 3)
+#   HOMESPHERE_HEALTH_TIMEOUT  seconds to wait for "healthy" (default 300)
+set -eu
+
+SRC="${HOMESPHERE_SRC:-/opt/src}"
+DIR="${SMARTHOME_DIR:-/opt/smarthome}"
+KEEP="${HOMESPHERE_KEEP:-3}"
+HEALTH_TIMEOUT="${HOMESPHERE_HEALTH_TIMEOUT:-300}"
+CORE="$SRC/HomeSphere"
+COMPOSE="$DIR/compose.yaml"
+SNAPDIR="$DIR/snapshots"
+PLUGINS="$DIR/plugins-extra"
+# Commits of the running version (core first, then the plugins), written
+# after a successful update and kept in every snapshot.
+INSTALLED="$DIR/installed-commits"
+CONTAINER=smarthome
+LOCK=/run/homesphere-update.lock
+# Same Go image as deploy/Dockerfile.
+GO_IMAGE="golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea"
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'Fehler: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    say "Aufruf: homesphere update [--yes] [--force] | rollback [--yes] | status"
+    say "Umgebung: HOMESPHERE_SRC (Standard /opt/src), SMARTHOME_DIR (Standard /opt/smarthome), HOMESPHERE_KEEP (Standard 3)"
+}
+
+YES=0
+FORCE=0
+CMD="${1:-}"
+[ $# -gt 0 ] && shift
+for arg in "$@"; do
+    case "$arg" in
+    --yes | -y) YES=1 ;;
+    --force) FORCE=1 ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+    esac
+done
+
+case "$KEEP" in '' | *[!0-9]* | 0) fail "HOMESPHERE_KEEP muss eine Zahl ≥ 1 sein" ;; esac
+case "$HEALTH_TIMEOUT" in '' | *[!0-9]*) fail "HOMESPHERE_HEALTH_TIMEOUT muss eine Zahl sein" ;; esac
+
+confirm() {
+    [ "$YES" -eq 1 ] && return 0
+    [ -t 0 ] || fail "$1 – ohne Terminal nur mit --yes"
+    printf '%s [j/N] ' "$1"
+    read -r answer || answer=""
+    case "$answer" in j | J | ja | Ja | y | Y | yes) return 0 ;; *) say "Abgebrochen."; exit 1 ;; esac
+}
+
+need_root() { [ "$(id -u)" -eq 0 ] || fail "bitte als root ausführen (sudo homesphere $CMD)"; }
+
+lock() {
+    mkdir "$LOCK" 2>/dev/null || fail "ein anderes Update läuft bereits ($LOCK; nach einem Absturz von Hand löschen)"
+    trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+    trap 'exit 130' INT TERM
+}
+
+compose() { docker compose -f "$COMPOSE" "$@"; }
+
+# current_image prints the image of the core service in compose.yaml.
+current_image() { sed -n 's/^[[:space:]]*image:[[:space:]]*//p' "$COMPOSE" | head -n 1; }
+
+# plugin_repos lists the plugin checkouts (HSP-*/ with plugin/plugin.yaml).
+plugin_repos() {
+    for d in "$SRC"/HSP-*; do
+        [ -f "$d/plugin/plugin.yaml" ] && say "$d"
+    done
+    return 0
+}
+
+# yaml_field FILE KEY prints a top-level scalar of plugin.yaml (comments and
+# quotes stripped) and checks it is a plain name.
+yaml_field() {
+    v="$(sed -n "s/^$2:[[:space:]]*//p" "$1" | head -n 1 | sed 's/[[:space:]]*#.*$//; s/^["'\'']//; s/["'\'']$//')"
+    case "$v" in '' | *[!A-Za-z0-9._-]* | .*) fail "$1: ungültiges Feld $2: \"$v\"" ;; esac
+    say "$v"
+}
+
+health() { docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$CONTAINER" 2>/dev/null || say "fehlt"; }
+
+wait_healthy() {
+    waited=0
+    while [ "$waited" -lt "$HEALTH_TIMEOUT" ]; do
+        status="$(health)"
+        case "$status" in
+        healthy) return 0 ;;
+        unhealthy | exited | dead) break ;;
+        esac
+        sleep 2
+        waited=$((waited + 2))
+    done
+    say "HomeSphere wird nicht gesund (Status: ${status:-unbekannt})." >&2
+    return 1
+}
+
+# --- snapshots ----------------------------------------------------------------
+
+# snapshot NAME writes $SNAPDIR/NAME/ with data.tar.gz, compose.yaml and the
+# plugins. The core must be stopped.
+snapshot() {
+    s="$SNAPDIR/$1"
+    [ ! -e "$s" ] || fail "Snapshot $s existiert bereits"
+    rm -rf "$s.tmp"
+    mkdir -p "$s.tmp"
+    chmod 0700 "$SNAPDIR" "$s.tmp"
+    # Sockets are skipped (GNU tar warns, the core creates them again).
+    tar --numeric-owner -cpzf "$s.tmp/data.tar.gz" -C "$DIR" --exclude=./data/core/backups ./data
+    cp -p "$COMPOSE" "$s.tmp/compose.yaml"
+    if [ -d "$PLUGINS" ]; then cp -Rp "$PLUGINS" "$s.tmp/plugins-extra"; fi
+    current_image >"$s.tmp/image"
+    if [ -f "$INSTALLED" ]; then cp -p "$INSTALLED" "$s.tmp/installed-commits"; fi
+    mv "$s.tmp" "$s"
+}
+
+# restore NAME puts snapshot NAME back in place (core stopped). The backups
+# under data/core/backups are kept.
+restore() {
+    s="$SNAPDIR/$1"
+    [ -f "$s/data.tar.gz" ] || fail "Snapshot $s ist unvollständig"
+    if [ -d "$DIR/data/core/backups" ]; then
+        rm -rf "$DIR/.backups-keep"
+        mv "$DIR/data/core/backups" "$DIR/.backups-keep"
+    fi
+    rm -rf "$DIR/data"
+    tar --numeric-owner -xpzf "$s/data.tar.gz" -C "$DIR"
+    if [ -d "$DIR/.backups-keep" ]; then
+        mv "$DIR/.backups-keep" "$DIR/data/core/backups"
+    fi
+    cp -p "$s/compose.yaml" "$COMPOSE"
+    rm -rf "$PLUGINS"
+    if [ -d "$s/plugins-extra" ]; then cp -Rp "$s/plugins-extra" "$PLUGINS"; fi
+    rm -f "$INSTALLED"
+    if [ -f "$s/installed-commits" ]; then cp -p "$s/installed-commits" "$INSTALLED"; fi
+}
+
+# snapshots lists the complete snapshots, oldest first (names are
+# timestamps, the glob sorts them).
+snapshots() {
+    for s in "$SNAPDIR"/*; do
+        [ -f "$s/data.tar.gz" ] && [ "${s%.tmp}" = "$s" ] && say "${s##*/}"
+    done
+    return 0
+}
+
+latest_snapshot() { snapshots | tail -n 1; }
+
+# prune keeps the newest $KEEP snapshots and removes the images only the
+# removed ones used.
+prune() {
+    [ -d "$SNAPDIR" ] || return 0
+    total=$(($(snapshots | wc -l)))
+    [ "$total" -gt "$KEEP" ] || return 0
+    keep_images="$(current_image)"
+    for s in $(snapshots | tail -n "$KEEP"); do
+        keep_images="$keep_images $(cat "$SNAPDIR/$s/image" 2>/dev/null || true)"
+    done
+    for s in $(snapshots | head -n $((total - KEEP))); do
+        img="$(cat "$SNAPDIR/$s/image" 2>/dev/null || true)"
+        rm -rf "${SNAPDIR:?}/$s"
+        case " $keep_images " in *" $img "*) ;; *) [ -n "$img" ] && docker rmi "$img" >/dev/null 2>&1 || true ;; esac
+    done
+}
+
+# --- build --------------------------------------------------------------------
+
+pull_repo() {
+    [ -d "$1/.git" ] || fail "$1 ist kein git-Checkout"
+    [ -z "$(git -C "$1" status --porcelain --untracked-files=no)" ] || fail "$1 hat lokale Änderungen – erst aufräumen"
+    git -C "$1" pull --ff-only --quiet || fail "git pull in $1 fehlgeschlagen (Branch abgewichen?)"
+}
+
+# build_plugins OUT builds every plugin checkout into OUT/<id>/.
+build_plugins() {
+    out="$1"
+    arch="$(docker version -f '{{.Server.Arch}}')"
+    for repo in $(plugin_repos); do
+        id="$(yaml_field "$repo/plugin/plugin.yaml" id)"
+        exe="$(yaml_field "$repo/plugin/plugin.yaml" executable)"
+        name="$(basename "$repo")"
+        say "Baue Plugin $id ($name) …"
+        # Built against the SDK of the core checkout (go.work is gitignored).
+        printf 'go 1.27\n\nuse .\nuse ../HomeSphere/sdk/go\n' >"$repo/go.work"
+        docker run --rm -v "$SRC:/src" -w "/src/$name" \
+            -v homesphere-gomod:/go/pkg/mod -v homesphere-gocache:/root/.cache/go-build \
+            -e CGO_ENABLED=0 -e GOOS=linux -e GOARCH="$arch" \
+            "$GO_IMAGE" go build -buildvcs=false -trimpath -ldflags="-s -w" -o "/src/$name/plugin/$exe" . ||
+            fail "Plugin $id lässt sich nicht bauen"
+        rm -rf "${out:?}/$id"
+        cp -R "$repo/plugin" "$out/$id"
+        rm -f "$repo/plugin/$exe"
+    done
+    # Plugin isolation: owned by root, writable by nobody else.
+    chown -R root:root "$out"
+    find "$out" -type d -exec chmod 0755 {} +
+    find "$out" -type f -exec chmod 0644 {} +
+    for d in "$out"/*/; do
+        [ -f "$d/plugin.yaml" ] || continue
+        chmod 0755 "$d$(yaml_field "$d/plugin.yaml" executable)"
+    done
+}
+
+# --- commands -----------------------------------------------------------------
+
+cmd_status() {
+    say "Image:     $(current_image 2>/dev/null || say unbekannt)"
+    say "Zustand:   $(health)"
+    for repo in "$CORE" $(plugin_repos); do
+        [ -d "$repo/.git" ] && say "$(basename "$repo"): $(git -C "$repo" log -1 --format='%h %cs %s')"
+    done
+    say "Snapshots (neueste zuletzt):"
+    snapshots | sed 's/^/  /'
+}
+
+cmd_update() {
+    need_root
+    [ -f "$COMPOSE" ] || fail "$COMPOSE fehlt – erst installieren (deploy/install.sh)"
+    [ -d "$CORE/.git" ] || fail "$CORE fehlt (git-Checkout von HomeSphere)"
+    lock
+
+    say "Hole Änderungen …"
+    pull_repo "$CORE"
+    for repo in $(plugin_repos); do pull_repo "$repo"; done
+
+    # The update script itself may have changed: continue with the new one.
+    if [ -z "${HOMESPHERE_REEXEC:-}" ] && ! cmp -s "$CORE/deploy/homesphere" "$0"; then
+        say "Update-Skript hat sich geändert – fahre mit der neuen Fassung fort."
+        install -m 0755 "$CORE/deploy/homesphere" /usr/local/bin/homesphere
+        rmdir "$LOCK" 2>/dev/null || true
+        trap - EXIT
+        set --
+        [ "$YES" -eq 1 ] && set -- "$@" --yes
+        [ "$FORCE" -eq 1 ] && set -- "$@" --force
+        HOMESPHERE_REEXEC=1 exec /usr/local/bin/homesphere update "$@"
+    fi
+
+    # Compared with what runs, not with the checkouts before the pull: after
+    # a failed update or a rollback the checkouts are ahead of it.
+    wanted="$(git -C "$CORE" rev-parse HEAD)"
+    for repo in $(plugin_repos); do wanted="$wanted $(basename "$repo")@$(git -C "$repo" rev-parse HEAD)"; done
+    if [ "$(cat "$INSTALLED" 2>/dev/null || true)" = "$wanted" ] && [ "$FORCE" -eq 0 ]; then
+        say "Bereits aktuell ($(git -C "$CORE" log -1 --format='%h %s')). Neu bauen erzwingen: homesphere update --force"
+        return 0
+    fi
+
+    commit="$(git -C "$CORE" rev-parse --short=12 HEAD)"
+    image="smarthome:$commit"
+    old_image="$(current_image)"
+    say "Baue $image (die laufende Version bleibt bis zum Umschalten aktiv) …"
+    docker buildx build -f "$CORE/deploy/Dockerfile" --build-arg VERSION="0.6.0-dev+$commit" --load -t "$image" "$CORE" ||
+        fail "Image lässt sich nicht bauen – nichts geändert"
+
+    new_plugins="$DIR/plugins-extra.new"
+    rm -rf "$new_plugins"
+    mkdir -p "$new_plugins"
+    build_plugins "$new_plugins"
+
+    confirm "HomeSphere jetzt kurz stoppen und auf $image umstellen?"
+
+    # Names are timestamps (sorted by the glob); never reuse one.
+    name="$(date +%Y%m%d-%H%M%S)"
+    while [ -e "$SNAPDIR/$name" ] || [ -e "$SNAPDIR/$name.tmp" ]; do
+        sleep 1
+        name="$(date +%Y%m%d-%H%M%S)"
+    done
+    say "Stoppe HomeSphere und lege Snapshot $name an …"
+    compose stop "$CONTAINER"
+    snapshot "$name"
+
+    sed "s|^\([[:space:]]*image:[[:space:]]*\)${old_image}[[:space:]]*\$|\1$image|" "$COMPOSE" >"$COMPOSE.new"
+    mv "$COMPOSE.new" "$COMPOSE"
+    rm -rf "$PLUGINS"
+    mv "$new_plugins" "$PLUGINS"
+
+    say "Starte $image …"
+    if compose up -d && wait_healthy; then
+        say "$wanted" >"$INSTALLED"
+        prune
+        say "Fertig: HomeSphere läuft mit $image. Zurück zum vorherigen Stand: homesphere rollback"
+        return 0
+    fi
+
+    compose logs --tail 50 "$CONTAINER" >&2 || true
+    say "Rolle auf den vorherigen Stand zurück (Snapshot $name) …" >&2
+    compose stop "$CONTAINER" || true
+    restore "$name"
+    compose up -d
+    if wait_healthy; then
+        rm -rf "${SNAPDIR:?}/$name"
+        fail "Update fehlgeschlagen, der vorherige Stand ($old_image) läuft wieder. Image $image bleibt zur Analyse."
+    fi
+    fail "Update fehlgeschlagen und der vorherige Stand startet nicht – Protokoll: docker compose -f $COMPOSE logs"
+}
+
+cmd_rollback() {
+    need_root
+    lock
+    name="$(latest_snapshot)"
+    [ -n "$name" ] || fail "kein Snapshot vorhanden"
+    say "Stellt den Stand vor dem Update $name wieder her ($(cat "$SNAPDIR/$name/image" 2>/dev/null))."
+    say "Alles, was seitdem geändert wurde (Geräte, Verlauf, Einstellungen), geht verloren; Sicherungen bleiben."
+    confirm "Zurückrollen?"
+    compose stop "$CONTAINER"
+    restore "$name"
+    compose up -d
+    wait_healthy || fail "der wiederhergestellte Stand startet nicht – Protokoll: docker compose -f $COMPOSE logs"
+    rm -rf "${SNAPDIR:?}/$name"
+    say "Fertig: HomeSphere läuft wieder mit $(current_image)."
+}
+
+case "$CMD" in
+update) cmd_update ;;
+rollback) cmd_rollback ;;
+status) cmd_status ;;
+-h | --help | help) usage ;;
+*) usage >&2; exit 2 ;;
+esac

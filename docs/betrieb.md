@@ -76,6 +76,40 @@ Vorher eine Sicherung anlegen (Verwaltung → Datensicherung oder `POST /api/v1/
 Start automatisch. Ein selbst gebautes Image: `make docker` und dann `docker compose up -d` (der Tag in `compose.yaml`
 muss passen).
 
+### Update aus dem Quellcode: `homesphere update`
+
+Solange kein Image veröffentlicht ist, baut der Server HomeSphere selbst. [`deploy/homesphere`](../deploy/homesphere)
+erledigt das mit einem Befehl. Voraussetzung: git-Checkouts unter `/opt/src` (`HomeSphere/` und je Plugin
+`HSP-<Name>/` mit `plugin/plugin.yaml`), Installation mit `install.sh` unter `/opt/smarthome`, Plugins von Hand über
+`/opt/smarthome/plugins-extra` eingebunden (siehe [Plugins](#plugins)). Einmalig installieren:
+`install -m 0755 /opt/src/HomeSphere/deploy/homesphere /usr/local/bin/homesphere`.
+
+```sh
+sudo homesphere update      # holt main, baut, fragt vor dem Umschalten nach (--yes: ohne Rückfrage)
+sudo homesphere rollback    # zurück zum Stand vor dem letzten Update
+homesphere status           # laufendes Image, Commits, Snapshots
+```
+
+Ablauf von `update`:
+
+1. `git pull --ff-only` in jedem Checkout. Bei lokalen Änderungen oder abgewichenem Branch bricht es ab, bevor etwas
+   geändert ist. Läuft schon der neueste Stand, ist es fertig (`--force` baut trotzdem neu). Hat sich das Skript selbst
+   geändert, installiert es die neue Fassung und macht mit ihr weiter.
+2. Baut das Image `smarthome:<commit>` und alle Plugins (in einem Go-Container gegen das SDK des Kern-Checkouts), während
+   die alte Version weiterläuft.
+3. Stoppt den Kern und legt unter `/opt/smarthome/snapshots/<Zeitstempel>/` einen Snapshot an: `data/` (ohne die
+   Sicherungen unter `data/core/backups`), `compose.yaml`, `plugins-extra/`.
+4. Stellt `compose.yaml` auf das neue Image um, setzt die neuen Plugins ein und startet.
+5. Wartet, bis der Container `healthy` ist (`HOMESPHERE_HEALTH_TIMEOUT`, Standard 300 s). Wird er es nicht, spielt es
+   den Snapshot zurück, startet den alten Stand und endet mit Exit-Code 1. Das neue Image bleibt zur Analyse.
+
+Behalten werden die letzten drei Snapshots samt ihren Images (`HOMESPHERE_KEEP`). `rollback` spielt den neuesten zurück:
+Was seit diesem Update geändert wurde (Geräte, Verlauf, Einstellungen), geht verloren; die Sicherungen bleiben. Pfade:
+`HOMESPHERE_SRC` (Standard `/opt/src`), `SMARTHOME_DIR` (Standard `/opt/smarthome`). Test: `e2e/update-test.sh`
+(Debian-Container, Docker nachgebaut).
+
+Ein Update-Knopf in der Oberfläche folgt mit veröffentlichten Images (Teilprojekt 8).
+
 ### Hinweise zum Update auf die Version ohne Hue, HA-Import und Simulator im Image
 
 - **Hue, HA-Import (Home-Assistant-Brücke) und Simulator fehlen nach dem Update**, bis sie installiert sind: Sie sind
