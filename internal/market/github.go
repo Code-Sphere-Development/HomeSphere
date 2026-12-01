@@ -52,6 +52,16 @@ func (i *Installer) githubOwned(ctx context.Context, id string) bool {
 	return true
 }
 
+// checkNotGitHub refuses market work on a plugin ID owned by plugin_github,
+// whatever market_installed says (a stale row included): the market must
+// never write into files GitHub owns.
+func (i *Installer) checkNotGitHub(ctx context.Context, typ, id string) error {
+	if typ == TypePlugin && i.githubOwned(ctx, id) {
+		return fmt.Errorf("%w: %s ist von GitHub installiert", ErrIDTaken, id)
+	}
+	return nil
+}
+
 // PluginPresent reports whether the files of plugin id are installed in the
 // market directory.
 func (i *Installer) PluginPresent(id string) bool {

@@ -216,3 +216,54 @@ func TestRestoreLeavesGitHubPlugins(t *testing.T) {
 		t.Fatalf("row %+v", in)
 	}
 }
+
+// TestGitHubOwnershipBeatsStaleMarketRow: a market_installed row (any
+// state) and a plugin_github row for one ID: the market neither installs,
+// updates nor rolls back (the files are GitHub's); removing drops the row
+// only. GitHub in turn refuses an ID with a market row.
+func TestGitHubOwnershipBeatsStaleMarketRow(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	p := newPublisher(t)
+	p.publish(indexOf(1, offer(p, TypePlugin, "demo",
+		release{"1.1.0", pluginArtifact(t, "demo", "1.1.0")}, release{"1.0.0", pluginArtifact(t, "demo", "1.0.0")})))
+	src := e.add(t, p, "")
+	if _, err := e.inst.InstallArchive(ctx, archiveJob(pluginArtifact(t, "demo", "2.0.0"))); err != nil {
+		t.Fatal(err)
+	}
+	e.putGitHubRow(t, "demo")
+	for _, state := range []string{StateInstalled, StateFailed, StateRemoving} {
+		if err := e.inst.saveInstalled(ctx, Installed{Type: TypePlugin, PackageID: "demo", SourceID: src.ID, Version: "1.0.0",
+			PreviousVersion: "0.9.0", State: state}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.inst.Install(ctx, admin, src.ID, TypePlugin, "demo", ""); !errors.Is(err, ErrIDTaken) {
+			t.Errorf("%s install: %v", state, err)
+		}
+		if _, err := e.inst.Update(ctx, admin, TypePlugin, "demo", ""); !errors.Is(err, ErrIDTaken) {
+			t.Errorf("%s update: %v", state, err)
+		}
+		if _, err := e.inst.Rollback(ctx, admin, TypePlugin, "demo"); !errors.Is(err, ErrIDTaken) {
+			t.Errorf("%s rollback: %v", state, err)
+		}
+		if _, err := e.inst.Prepare(ctx, admin, src.ID, TypePlugin, "demo", ""); !errors.Is(err, ErrIDTaken) {
+			t.Errorf("%s prepare: %v", state, err)
+		}
+	}
+	if v := manifestVersion(t, filepath.Join(e.market, "demo")); v != "2.0.0" {
+		t.Fatalf("GitHub files changed: %s", v)
+	}
+	// GitHub install over a market-owned ID (row in any state) is refused.
+	if _, err := e.inst.InstallArchive(ctx, archiveJob(pluginArtifact(t, "demo", "3.0.0"))); !errors.Is(err, ErrIDTaken) {
+		t.Errorf("github over market row: %v", err)
+	}
+	// Remove drops the stale row, keeps the files.
+	jobID, err := e.inst.Remove(ctx, admin, TypePlugin, "demo", false)
+	e.mustSucceed(t, jobID, err)
+	if n := count(t, e.db, `SELECT COUNT(*) FROM market_installed WHERE package_id = 'demo'`); n != 0 {
+		t.Fatal("row kept")
+	}
+	if !e.inst.PluginPresent("demo") {
+		t.Fatal("GitHub files removed by the market")
+	}
+}
