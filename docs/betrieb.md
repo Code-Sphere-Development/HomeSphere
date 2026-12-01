@@ -184,7 +184,10 @@ Host an; der Kern selbst hat keinen Zugriff auf den Host. Einmalig auf dem Serve
 `install-agent` legt Units an: `homesphere-update.path` und `homesphere-check.path` (beobachten
 `/opt/smarthome/data/core/update/` mit `PathChanged=`), `homesphere-update.service` (`update --yes --from-request`),
 `homesphere-check.service` (`check --from-request`) und `homesphere-check.timer` mit `homesphere-check-timer.service`
-(`check`: Prüfung 5 Minuten nach dem Start und alle 6 Stunden). Jeder Dienst bearbeitet nur eine neue Datei `request`
+(`check`: Prüfung 5 Minuten nach dem Start und alle 6 Stunden). Jede Unit setzt außerdem `HOME` (das Heimatverzeichnis von root, meist `/root`) und `PATH`
+(`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`): git findet sonst `~/.gitconfig` nicht, und ohne den
+Credential-Helper (`gh auth setup-git`, als root eingerichtet) scheitert der Zugriff auf private Plugin-Repositories wie
+`HSP-Petlibro` mit `could not read Username for 'https://github.com'`; `gh` muss im `PATH` liegen. Jeder Dienst bearbeitet nur eine neue Datei `request`
 beziehungsweise `check-request` (je eine eigene Marke); eine Datei mit einem Datum mehr als eine Minute in der Zukunft wird
 ignoriert. Die Dienste und Pfad-Units haben bewusst kein Start- und Trigger-Limit: Ein erreichtes Limit würde die Pfad-Unit dauerhaft in `failed` setzen, und ein Lauf ohne neue Anforderung kostet nur ein `find`. Die Pfade stammen aus `SMARTHOME_DIR` und
 `HOMESPHERE_SRC` zum Zeitpunkt der Installation (nur `A-Z a-z 0-9 . _ / -`). Ohne Agent bleiben die Knöpfe gesperrt und die
@@ -209,7 +212,9 @@ durch einen Link ersetzen.
   folgt nie einem Link, auch nicht dem Verzeichnis), die jünger ist als die Marke `/opt/smarthome/update-state/last-request`
   (root). Den Inhalt liest er nie, es sind keine Befehle oder Parameter darin.
 - Beim Start der neuen Version ist HomeSphere einige Minuten nicht erreichbar; die Seite lädt dann selbst neu. Startet sie
-  nicht, rollt das Update automatisch zurück. `homesphere check` ändert die Checkouts nicht; bei „Update verfügbar“ zeigt die
+  nicht, rollt das Update automatisch zurück. `homesphere check` ändert die Checkouts nicht und vergleicht mit dem, was läuft (`installed-commits`, wie `update`), nicht mit dem
+Checkout: Auch nach einem Force-Push oder einem fehlgeschlagenen Update, bei dem der Checkout schon vorn liegt, meldet es
+„verfügbar“, solange der laufende Stand noch ein anderer ist (auf beiden Kanälen); bei „Update verfügbar“ zeigt die
   Systemgesundheit einen Hinweis.
 
 Ein Update ohne Quellcode-Bau (veröffentlichte Images) folgt mit Teilprojekt 8.

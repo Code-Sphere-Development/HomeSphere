@@ -227,17 +227,27 @@ ver_gt() {
     [ "$(printf '%s\n%s\n' "$a" "$b" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" = "$a" ]
 }
 
-# core_base prints the commit the running core was built from (installed-commits),
-# else HEAD of the checkout.
-core_base() {
-    first=""
-    if [ -f "$INSTALLED" ]; then read -r first _ <"$INSTALLED" || true; fi
-    case "$first" in *[!0-9a-f]*) first="" ;; esac
-    if [ -n "$first" ] && git -C "$CORE" cat-file -e "$first^{commit}" 2>/dev/null; then
-        say "$first"
-    else
-        git -C "$CORE" rev-parse HEAD
+# installed_sha REPO prints the commit of REPO the running version was built
+# from (installed-commits), if known and present in the checkout.
+installed_sha() {
+    v=""
+    if [ -f "$INSTALLED" ]; then
+        if [ "$1" = "$CORE" ]; then
+            read -r v _ <"$INSTALLED" || true
+        else
+            v="$(awk -v n="$(basename "$1")@" '{ for (i = 1; i <= NF; i++) if (index($i, n) == 1) { print substr($i, length(n) + 1); exit } }' "$INSTALLED")"
+        fi
     fi
+    case "$v" in *[!0-9a-f]*) v="" ;; esac
+    [ -n "$v" ] && git -C "$1" cat-file -e "$v^{commit}" 2>/dev/null && say "$v"
+    return 0
+}
+
+# core_base prints the commit the running core was built from, else HEAD of
+# the checkout.
+core_base() {
+    b="$(installed_sha "$CORE")"
+    if [ -n "$b" ]; then say "$b"; else git -C "$CORE" rev-parse HEAD; fi
 }
 
 # --- status.json --------------------------------------------------------------
@@ -310,8 +320,11 @@ git_fetch() {
 }
 
 # core_commits OUT appends the core commits the update would bring to OUT
-# (same line format as in do_check) and sets CH_TARGET (tag or commit the
-# update would install, empty if nothing), CH_TAG and CH_TAG_DATE (latest release).
+# (same line format as in do_check), counted from the running version, not from
+# the checkout. It sets CH_CORE (commit the core would be at after an update:
+# the "wanted" of update), CH_TARGET (tag or commit the update would install,
+# empty if nothing), CH_TAG and CH_TAG_DATE (latest release).
+CH_CORE=""
 CH_TARGET=""
 CH_TAG=""
 CH_TAG_DATE=""
@@ -319,26 +332,29 @@ core_commits() {
     CH_TARGET=""
     CH_TAG="$(latest_tag "$CORE")"
     CH_TAG_DATE=""
+    base="$(core_base)"
+    CH_CORE="$base"
     if [ -n "$CH_TAG" ]; then
         CH_TAG_DATE="$(git -C "$CORE" for-each-ref --format='%(creatordate:short)' "refs/tags/$CH_TAG" 2>/dev/null | head -n 1)"
     fi
     fmt="%ct$TAB$(basename "$CORE")$TAB%h$TAB%cs$TAB%s"
     if [ "$CHANNEL" = beta ]; then
-        git -C "$CORE" rev-parse -q --verify refs/remotes/origin/main >/dev/null 2>&1 || return 0
-        git -C "$CORE" log -n 30 --abbrev=12 --format="$fmt" 'HEAD..refs/remotes/origin/main' >>"$1" 2>/dev/null || true
-        if [ "$(git -C "$CORE" rev-parse HEAD)" != "$(git -C "$CORE" rev-parse refs/remotes/origin/main)" ] &&
-            [ -n "$(git -C "$CORE" log -n 1 --format=%h 'HEAD..refs/remotes/origin/main' 2>/dev/null)" ]; then
-            CH_TARGET="$(git -C "$CORE" rev-parse --short=12 refs/remotes/origin/main)"
-        fi
+        tip="$(git -C "$CORE" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)" || return 0
+        CH_CORE="$tip"
+        git -C "$CORE" log -n 30 --abbrev=12 --format="$fmt" "$base..$tip" >>"$1" 2>/dev/null || true
+        [ "$tip" = "$base" ] || CH_TARGET="$(git -C "$CORE" rev-parse --short=12 "$tip")"
         return 0
     fi
     [ -n "$CH_TAG" ] && ver_gt "$CH_TAG" "$(running_base)" || return 0
     CH_TARGET="$CH_TAG"
-    git -C "$CORE" log -n 30 --abbrev=12 --format="$fmt" "$(core_base)..refs/tags/$CH_TAG^{commit}" >>"$1" 2>/dev/null || true
+    CH_CORE="$(git -C "$CORE" rev-parse "refs/tags/$CH_TAG^{commit}")"
+    git -C "$CORE" log -n 30 --abbrev=12 --format="$fmt" "$base..$CH_CORE" >>"$1" 2>/dev/null || true
 }
 
 # do_check fetches every checkout and writes check.json: HEAD of each and
-# the commits upstream has beyond it (newest first, at most 30): for the core
+# the commits upstream has beyond what is running, i.e. beyond installed-commits
+# (not beyond the checkout, which may already be ahead after a failed update or a
+# force-push; newest first, at most 30): for the core
 # those of the channel (stable: up to the newest release if it is newer than the
 # running version; beta: main), for the plugins their main. Plus channel,
 # versions and the latest release. The checkouts themselves stay unchanged.
@@ -347,6 +363,8 @@ do_check() {
     tmp="$STATE/commits.tmp"
     : >"$tmp"
     current=""
+    wanted=""
+    CH_CORE=""
     CH_TARGET=""
     CH_TAG=""
     CH_TAG_DATE=""
@@ -359,10 +377,14 @@ do_check() {
         git_fetch "$repo" 2>/dev/null || say "Prüfung: git fetch in $name fehlgeschlagen" >&2
         if [ "$repo" = "$CORE" ]; then
             core_commits "$tmp"
+            wanted="$CH_CORE"
             continue
         fi
-        git -C "$repo" rev-parse -q --verify '@{u}' >/dev/null 2>&1 || continue
-        git -C "$repo" log -n 30 --abbrev=12 --format="%ct$TAB$name$TAB%h$TAB%cs$TAB%s" 'HEAD..@{u}' >>"$tmp" 2>/dev/null || true
+        base="$(installed_sha "$repo")"
+        [ -n "$base" ] || base="$(git -C "$repo" rev-parse HEAD)"
+        tip="$(git -C "$repo" rev-parse -q --verify '@{u}' 2>/dev/null)" || tip="$(git -C "$repo" rev-parse HEAD)"
+        wanted="$wanted $name@$tip"
+        git -C "$repo" log -n 30 --abbrev=12 --format="%ct$TAB$name$TAB%h$TAB%cs$TAB%s" "$base..$tip" >>"$tmp" 2>/dev/null || true
     done
     # epoch descending, repo and sha as a fixed tie-break
     sort -t "$TAB" -k1,1nr -k2,2 -k3,3 "$tmp" >"$tmp.sorted"
@@ -378,7 +400,12 @@ do_check() {
     done <"$tmp.sorted"
     rm -f "$tmp" "$tmp.sorted"
     avail=false
-    { [ -z "$out" ] && [ -z "$CH_TARGET" ]; } || avail=true
+    # The same comparison update makes: what an update would build against what runs.
+    if [ -f "$INSTALLED" ]; then
+        { [ "$(cat "$INSTALLED")" = "$wanted" ] && [ -z "$CH_TARGET" ]; } || avail=true
+    else
+        { [ -z "$out" ] && [ -z "$CH_TARGET" ]; } || avail=true
+    fi
     pinned=false
     [ "$CHANNEL_PINNED" -eq 0 ] || pinned=true
     latest=null
@@ -807,8 +834,16 @@ cmd_install_agent() {
         fail "$COMPOSE hat den Status-Mount nicht. Unter volumes: des Dienstes smarthome ergänzen:
       - ./update-status:/run/homesphere-update:ro
 und dann: docker compose -f $COMPOSE up -d"
+    # git must find root's ~/.gitconfig (credential helper for private plugin
+    # repositories, "gh auth setup-git") and gh on the PATH; systemd does not
+    # hand either over reliably.
+    root_home="$(getent passwd root 2>/dev/null | cut -d: -f6)"
+    [ -n "$root_home" ] || root_home=/root
+    check_unit_path "root-Heimatverzeichnis" "$root_home"
     env_lines="Environment=SMARTHOME_DIR=$DIR
-Environment=HOMESPHERE_SRC=$SRC"
+Environment=HOMESPHERE_SRC=$SRC
+Environment=HOME=$root_home
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     cat >"$SYSTEMD_DIR/homesphere-update.path" <<UNIT
 [Unit]
 Description=HomeSphere: update requested from the web interface

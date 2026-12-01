@@ -199,7 +199,9 @@ db_before="$(cat /opt/smarthome/data/core/smarthome.db)"
 if homesphere update --yes >/tmp/out 2>&1; then cat /tmp/out; bad "kaputtes Update meldet Erfolg"; fi
 expect "$(st .state)" rolled_back "kaputtes Update: Zustand rolled_back"
 grep -q "vorherige Stand" "$STAT/status.json" && ok "Klartext-Meldung im Status" || { cat "$STAT/status.json"; bad "keine Meldung"; }
-expect "$(st .available)" false "nach dem Fehlversuch ist nichts neu (Checkout ist gezogen)"
+# check compares with what runs, not with the checkout: it is already pulled, but not built.
+expect "$(st .available)" true "nach dem Fehlversuch: Checkout gezogen, aber nicht gebaut = verfügbar"
+expect "$(st '.commits[0].subject')" "kaputte Version" "nach dem Fehlversuch: Commit seit dem laufenden Stand gelistet"
 expect "$(img)" "$T1" "kaputtes Update: zurück auf $T1"
 expect "$(cat /opt/smarthome/data/core/smarthome.db | head -n -1)" "$db_before" "Datenbank zurückgespielt (plus Neustart des alten Stands)"
 [ -f "/opt/smarthome/data/core/backups/during-$(sed 's/.*://' $F/bad)" ] && ok "Sicherungen aus dem Fehlversuch bleiben" || bad "Sicherung verloren"
@@ -272,7 +274,7 @@ echo b >/tmp/w-HSP-Tuya/b
 commit HSP-Tuya "$long \"quoted\" \\ back"
 homesphere check >/tmp/out 2>&1 || { cat /tmp/out; bad "check mit Neuem"; }
 expect "$(st .available)" true "Prüfung: Update verfügbar"
-expect "$(st '.commits | length')" 2 "Prüfung: zwei neue Commits (Kern, Plugin)"
+expect "$(st '.commits | length')" 3 "Prüfung: drei Commits seit dem laufenden Stand (Skript, Kern, Plugin)"
 expect "$(st '.commits[0].repo')" HSP-Tuya "Prüfung: neuester Commit zuerst"
 expect "$(st ".commits[0].subject | length > 120")" true "Prüfung: Betreff nicht im Host gekürzt (das tut der Kern)"
 expect "$(st '.commits[1].subject')" "Kern neu" "Prüfung: Betreff des Kerns"
@@ -422,7 +424,9 @@ grep -qx "StartLimitIntervalSec=0" $UNITD/homesphere-update.service && grep -qx 
 grep -qx "TriggerLimitIntervalSec=0" $UNITD/homesphere-update.path && grep -qx "TriggerLimitIntervalSec=0" $UNITD/homesphere-check.path && ok "kein Trigger-Limit an den Pfad-Units" || bad "Trigger-Limit gesetzt"
 grep -qx "OnBootSec=5min" $UNITD/homesphere-check.timer && grep -qx "OnUnitActiveSec=6h" $UNITD/homesphere-check.timer && ok "check.timer" || bad "check.timer"
 grep -qx "Environment=SMARTHOME_DIR=/opt/smarthome" $UNITD/homesphere-update.service && ok "Pfade aus der Umgebung" || bad "Umgebung"
-[ "$(grep -c '^Environment=' $UNITD/homesphere-update.service)" = 2 ] && ok "sonst keine Umgebung" || bad "zusätzliche Umgebung"
+grep -qx "Environment=HOME=/root" $UNITD/homesphere-update.service && grep -qx "Environment=HOME=/root" $UNITD/homesphere-check.service && grep -qx "Environment=HOME=/root" $UNITD/homesphere-check-timer.service && ok "HOME für git (Credential-Helper in ~/.gitconfig)" || bad "HOME fehlt"
+grep -qx "Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" $UNITD/homesphere-update.service && grep -qx "Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" $UNITD/homesphere-check.service && ok "PATH mit /usr/local/bin und /usr/bin (gh)" || bad "PATH fehlt"
+[ "$(grep -c '^Environment=' $UNITD/homesphere-update.service)" = 4 ] && ok "sonst keine Umgebung" || bad "zusätzliche Umgebung"
 grep -qx "enable --now homesphere-update.path homesphere-check.path homesphere-check.timer" $F/systemctl && ok "Units aktiviert" || { cat $F/systemctl; bad "nicht aktiviert"; }
 expect "$(stat -c '%a %U' "$STAT")" "755 root" "Statusverzeichnis 0755 root"
 expect "$(stat -c '%a' "$STAT/status.json")" 644 "status.json 0644"
@@ -610,6 +614,19 @@ ok "update.conf als Link abgelehnt"
 rm "$CONF"
 chk "ohne Festlegung"
 expect "$(st .channel_pinned)" false "ohne update.conf nicht festgelegt"
+# 9m. A force-push on main: the installed commit is gone upstream; check still offers the new state.
+touch "$UPD/channel-beta"
+before_img="$(img)"
+git -C /tmp/w-HomeSphere reset -q --hard HEAD~1
+echo forced >/tmp/w-HomeSphere/rel
+commit_force() { git -C /tmp/w-HomeSphere add -A && git -C /tmp/w-HomeSphere commit -qm "$1" && git -C /tmp/w-HomeSphere push -q -f /remote/HomeSphere.git main; }
+commit_force "nach Force-Push"
+chk "Force-Push"
+expect "$(st .available)" true "nach Force-Push: verfügbar, obwohl der Checkout noch auf dem alten Stand steht"
+expect "$(st '[.commits[].subject] | index("nach Force-Push") != null')" true "nach Force-Push: neuer Commit gelistet"
+expect "$(img)" "$before_img" "Prüfung ändert nichts am laufenden Stand"
+rm "$UPD/channel-beta"
+
 homesphere status >/tmp/out 2>&1 || bad "status"
 grep -q "Kanal:     stable" /tmp/out && ok "status zeigt den Kanal" || { cat /tmp/out; bad "status ohne Kanal"; }
 
