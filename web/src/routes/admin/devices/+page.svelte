@@ -18,6 +18,7 @@
   import FilterBar from '$lib/components/admin/FilterBar.svelte';
   import AdminTabs from '$lib/components/hub/AdminTabs.svelte';
   import Icon from '$lib/components/Icon.svelte';
+  import Badge from '$lib/components/market/Badge.svelte';
   import LinkButton from '$lib/components/LinkButton.svelte';
 
   /**
@@ -42,6 +43,7 @@
   let displayType = $state('');
   let problemsOnly = $state(false);
   let withSuggestion = $state(false);
+  let status = $state(''); // '' all, 'active', 'disabled'
 
   async function load() {
     try {
@@ -71,7 +73,8 @@
   const roomOf = (d: AdminDevice) => areaWithFloor(areas.find((a) => a.id === d.area_id), floors);
   // Rooms in the core's order (floor level, then name); devices without one last.
   const rankArea = $derived(areaRanker(areas, floors));
-  const problem = (d: AdminDevice) => d.availability !== 'available';
+  // A disabled device raises no problem (it is not monitored).
+  const problem = (d: AdminDevice) => !d.disabled && d.availability !== 'available';
 
   const AVAIL_ICON: Record<string, string> = {
     available: mdiCheckCircleOutline,
@@ -94,6 +97,7 @@
         (area === '' || (area === '-' ? !d.area_id && !isMobile(d) : d.area_id === area)) &&
         (plugin === '' || pluginsOf(d).includes(plugin)) &&
         (displayType === '' || typesOf(d).includes(displayType)) &&
+        (status === '' || (status === 'disabled') === !!d.disabled) &&
         (!problemsOnly || problem(d)) &&
         (!withSuggestion || suggested.has(d.id))
     );
@@ -104,12 +108,13 @@
     if (area) out.push({ key: 'area', label: `${t('admin.devices.area')}: ${area === '-' ? t('devices.no_area') : roomOf({ area_id: area } as AdminDevice)}`, remove: () => (area = '') });
     if (plugin) out.push({ key: 'plugin', label: `${t('admin.devices.integration')}: ${pluginName(plugin)}`, remove: () => (plugin = '') });
     if (displayType) out.push({ key: 'type', label: `${t('admin.devices.type')}: ${typeLabel(displayType)}`, remove: () => (displayType = '') });
+    if (status) out.push({ key: 'status', label: `${t('admin.devices.status')}: ${t(`admin.devices.status_${status}`)}`, remove: () => (status = '') });
     if (problemsOnly) out.push({ key: 'problems', label: t('admin.devices.filter_problems'), remove: () => (problemsOnly = false) });
     if (withSuggestion) out.push({ key: 'suggestion', label: t('admin.devices.filter_suggestion'), remove: () => (withSuggestion = false) });
     return out;
   });
   const resetFilters = () => {
-    area = plugin = displayType = '';
+    area = plugin = displayType = status = '';
     problemsOnly = withSuggestion = false;
   };
 
@@ -132,6 +137,10 @@
   ];
 
   const href = (d: AdminDevice) => `/admin/devices/${encodeURIComponent(d.id)}`;
+
+  async function setDisabled(d: AdminDevice, disabled: boolean) {
+    if (await act.run(() => request('PATCH', `/admin/devices/${encodeURIComponent(d.id)}`, { disabled }))) await load();
+  }
 
   async function remove(d: AdminDevice) {
     if (await act.run(() => request('DELETE', `/admin/devices/${encodeURIComponent(d.id)}`))) await load();
@@ -176,6 +185,14 @@
       {#each usedTypes as dt (dt)}<option value={dt}>{typeLabel(dt)}</option>{/each}
     </select>
   </label>
+  <label class="field">
+    <span>{t('admin.devices.status')}</span>
+    <select bind:value={status}>
+      <option value="">{t('admin.devices.all')}</option>
+      <option value="active">{t('admin.devices.status_active')}</option>
+      <option value="disabled">{t('admin.devices.status_disabled')}</option>
+    </select>
+  </label>
   <label class="field inline"><input type="checkbox" bind:checked={problemsOnly} /> {t('admin.devices.filter_problems')}</label>
   <label class="field inline"><input type="checkbox" bind:checked={withSuggestion} /> {t('admin.devices.filter_suggestion')}</label>
 </FilterBar>
@@ -187,8 +204,11 @@
         <span class="name">
           <Icon path={iconPath(null, d.capabilities[0]?.display_type)} size="1.25rem" />
           <a href={href(d)}>{text}</a>
+          {#if d.disabled}<Badge text={t('admin.devices.disabled_badge')} />{/if}
           {#if suggested.has(d.id)}<span class="meta">· {t('admin.devices.has_suggestion')}</span>{/if}
         </span>
+      {:else if col.key === 'availability' && d.disabled}
+        <span class="meta">–</span>
       {:else if col.key === 'availability'}
         <span class="avail" class:bad={d.availability === 'unavailable'}><Icon path={AVAIL_ICON[d.availability] ?? mdiHelpCircleOutline} size="1.1rem" />{text}</span>
       {:else}
@@ -196,6 +216,11 @@
       {/if}
     {/snippet}
     {#snippet actions(d)}
+      {#if d.disabled}
+        <button type="button" class="secondary" disabled={act.busy} onclick={() => setDisabled(d, false)}>{t('admin.devices.enable')}</button>
+      {:else}
+        <button type="button" class="secondary" disabled={act.busy} onclick={() => confirm.ask(t('admin.devices.confirm_disable', { name: d.name }), () => setDisabled(d, true), t('admin.devices.disable'))}>{t('admin.devices.disable')}</button>
+      {/if}
       <button type="button" class="danger" onclick={() => confirm.ask(t('admin.devices.confirm_delete', { name: d.name }), () => remove(d), t('admin.delete'))}>{t('admin.delete')}</button>
     {/snippet}
   </DataTable>

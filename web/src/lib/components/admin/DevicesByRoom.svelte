@@ -32,7 +32,8 @@
   let chosen = $state<string[]>([]);
   let bulkArea = $state('');
 
-  const listed = $derived(devices.filter((d) => !d.is_group).sort((a, b) => compareNames(a.name, b.name) || (a.id < b.id ? -1 : 1)));
+  // Disabled devices are not part of the health view.
+  const listed = $derived(devices.filter((d) => !d.is_group && !d.disabled).sort((a, b) => compareNames(a.name, b.name) || (a.id < b.id ? -1 : 1)));
   // Mobile devices (phone, watch, tablet) have no room by nature: they are not "ohne Raum".
   const unassigned = $derived(listed.filter((d) => !isMobile(d) && (!d.area_id || !areas.some((a) => a.id === d.area_id))));
   const inArea = (id: string) => listed.filter((d) => d.area_id === id);

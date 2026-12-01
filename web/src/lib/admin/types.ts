@@ -93,6 +93,8 @@ export interface AdminDevice {
   category: string;
   is_group: boolean;
   area_from_import: boolean;
+  /** Disabled: only shown in the administration (no health, dashboards, commands, automations). */
+  disabled: boolean;
   created_at: string;
   capabilities: AdminCapability[];
   /** The plugin devices behind this device, with their identifiers. */
