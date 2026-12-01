@@ -7,6 +7,7 @@
   import { isMobile, listAreasWithFloors, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser, type ReducedAccess } from '$lib/admin/types';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import Badge from '$lib/components/market/Badge.svelte';
   import type { Floor } from '$lib/floors';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
@@ -86,6 +87,12 @@
     loaded = true;
   }
   async function loadView() {
+    // A disabled device is not offered to anybody (the viewer's form is a 404).
+    if (device?.disabled) {
+      view = null;
+      viewError = '';
+      return;
+    }
     try {
       view = await loadDevice(id);
       viewError = '';
@@ -96,6 +103,11 @@
   }
   async function reload() {
     await Promise.all([load(), loadView()]);
+    // The viewer's form of a disabled device is a 404: not an error on this page.
+    if (device?.disabled) {
+      view = null;
+      viewError = '';
+    }
   }
   onMount(() => {
     void reload();
@@ -148,6 +160,10 @@
     }
   }
 
+  async function setDisabled(disabled: boolean) {
+    if (await act.run(() => request('PATCH', `/admin/devices/${encodeURIComponent(id)}`, { disabled }))) await reload();
+  }
+
   async function merge() {
     const snapshot = devices;
     let res: { reduced_access: ReducedAccess[] } | undefined;
@@ -173,14 +189,28 @@
   <p class="meta">{t('common.not_found')}</p>
 {:else}
   <div class="page-head">
-    <h1 class="page-title">{device.name}</h1>
+    <h1 class="page-title">{device.name}{#if device.disabled} <Badge text={t('admin.devices.disabled_badge')} />{/if}</h1>
     <div class="actions">
+      {#if device.disabled}
+        <button type="button" class="secondary" disabled={act.busy} onclick={() => setDisabled(false)}>{t('admin.devices.enable')}</button>
+      {:else}
+        <button
+          type="button"
+          class="secondary"
+          disabled={act.busy}
+          onclick={() => confirm.ask(t('admin.devices.confirm_disable', { name: device.name }), () => setDisabled(true), t('admin.devices.disable'))}
+        >
+          {t('admin.devices.disable')}
+        </button>
+      {/if}
       {#if zigbeeIeee}
         <a href={`/p/zigbee/device?ieee=${encodeURIComponent(zigbeeIeee)}`}>{t('admin.devices.manage_in_zigbee')}</a>
       {/if}
       <button type="button" class="secondary" onclick={edit}>{t('admin.edit')}</button>
     </div>
   </div>
+  {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
+  {#if device.disabled}<p class="meta" role="status">{t('admin.devices.disabled_device_hint')}</p>{/if}
   <div class="about">
     {#if device.manufacturer || device.model}
       <p class="meta">{[device.manufacturer, device.model].filter(Boolean).join(' · ')}</p>

@@ -183,3 +183,42 @@ test('our settings live in the capability\'s „Einstellungen“ dialog; saving 
   });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
+
+test('disabling a device asks first, then PATCHes disabled: true', async () => {
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+    (init?.method ?? 'GET') === 'PATCH' && url === '/api/v1/admin/devices/d1' ? json({}) : base(url, init)
+  );
+  render(Page);
+  await card('Steckdose');
+  expect(screen.queryByText('Deaktiviert', { selector: '.badge' })).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Deaktivieren' }));
+  const dlg = within(await screen.findByRole('dialog'));
+  expect(dlg.getByText(/wird deaktiviert/)).toBeTruthy();
+  expect(calls('PATCH', '/api/v1/admin/devices/d1')).toHaveLength(0);
+  await fireEvent.click(dlg.getByRole('button', { name: 'Deaktivieren' }));
+  await waitFor(() => expect(calls('PATCH', '/api/v1/admin/devices/d1')).toHaveLength(1));
+  expect(body(calls('PATCH', '/api/v1/admin/devices/d1')[0])).toEqual({ disabled: true });
+});
+
+test('a disabled device is flagged, offers no viewer form and can be enabled again', async () => {
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === '/api/v1/admin/devices') {
+      const data = await (await base(url, init)).json();
+      data.devices[0].disabled = true;
+      return json(data);
+    }
+    if (url === '/api/v1/devices/d1') return json({ error: { code: 'not_found', message: 'not found' } }, 404);
+    if ((init?.method ?? 'GET') === 'PATCH' && url === '/api/v1/admin/devices/d1') return json({});
+    return base(url, init);
+  });
+  render(Page);
+  await screen.findByText('Deaktiviert', { selector: '.badge' });
+  expect(screen.getByRole('status').textContent).toMatch(/nur hier in der Verwaltung sichtbar/);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Deaktivieren' })).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Aktivieren' }));
+  await waitFor(() => expect(calls('PATCH', '/api/v1/admin/devices/d1')).toHaveLength(1));
+  expect(body(calls('PATCH', '/api/v1/admin/devices/d1')[0])).toEqual({ disabled: false });
+});

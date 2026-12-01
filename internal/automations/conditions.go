@@ -253,6 +253,9 @@ func (r *runner) readState(ctx context.Context, capID string) (devices.CapState,
 		return devices.CapState{}, res, false
 	case lv < policy.LevelView:
 		res.reason = ReasonNoRight
+		if r.e.deviceDisabled(ctx, capID) {
+			res.reason = ReasonDeviceDisabled
+		}
 		return devices.CapState{}, res, false
 	}
 	st, err := r.e.deps.Devices.State(ctx, capID)

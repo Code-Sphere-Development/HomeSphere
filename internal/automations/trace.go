@@ -57,6 +57,7 @@ const (
 	// whose owner is no (enabled) administrator.
 	ReasonOwnerNotAdmin  = "owner_not_admin"
 	ReasonNoRight        = "no_right"
+	ReasonDeviceDisabled = "device_disabled"
 	ReasonSecurity       = "security_not_allowed"
 	ReasonPIN            = "pin_protected"
 	ReasonMissing        = "missing"

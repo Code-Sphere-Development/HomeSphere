@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -14,19 +15,20 @@ import (
 	"smarthome/internal/store"
 )
 
-const deviceCols = `d.id, d.name, COALESCE(d.area_id,''), d.manufacturer, d.model, d.category, d.is_group, d.area_from_import, d.created_at`
+const deviceCols = `d.id, d.name, COALESCE(d.area_id,''), d.manufacturer, d.model, d.category, d.is_group, d.area_from_import, d.created_at, d.disabled`
 
 func scanDevice(sc rowScanner, extra ...any) (Device, error) {
 	var (
 		d              Device
 		isGroup, fromI int
+		disabled       int
 		created        string
 	)
-	dest := append([]any{&d.ID, &d.Name, &d.AreaID, &d.Manufacturer, &d.Model, &d.Category, &isGroup, &fromI, &created}, extra...)
+	dest := append([]any{&d.ID, &d.Name, &d.AreaID, &d.Manufacturer, &d.Model, &d.Category, &isGroup, &fromI, &created, &disabled}, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		return Device{}, err
 	}
-	d.IsGroup, d.AreaFromImport = isGroup != 0, fromI != 0
+	d.IsGroup, d.AreaFromImport, d.Disabled = isGroup != 0, fromI != 0, disabled != 0
 	t, err := store.ParseTime(created)
 	if err != nil {
 		return Device{}, fmt.Errorf("devices: device %s: bad created_at: %w", d.ID, err)
@@ -98,7 +100,8 @@ func (r *Registry) GetCapability(ctx context.Context, id string) (Capability, er
 	return c, err
 }
 
-// UpdateDevice changes name, area and/or category. Changing the area by hand
+// UpdateDevice changes name, area, category and/or the disabled flag (see
+// Device.Disabled). Changing the area by hand
 // clears AreaFromImport so a later import does not overwrite the choice.
 // The category changes how capabilities are shown, so group types follow.
 func (r *Registry) UpdateDevice(ctx context.Context, id string, p DevicePatch) error {
@@ -125,6 +128,11 @@ func (r *Registry) UpdateDevice(ctx context.Context, id string, p DevicePatch) e
 				return err
 			}
 		}
+		if p.Disabled != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE devices SET disabled=? WHERE id=?`, b2i(*p.Disabled), id); err != nil {
+				return err
+			}
+		}
 		if p.AreaID != nil {
 			var area any
 			if *p.AreaID != "" {
@@ -137,8 +145,8 @@ func (r *Registry) UpdateDevice(ctx context.Context, id string, p DevicePatch) e
 				return err
 			}
 		}
-		if p.Category != nil {
-			return syncGroupsTx(ctx, tx, eff)
+		if p.Category != nil || p.Disabled != nil {
+			return syncGroupsTx(ctx, tx, eff) // a disabled member leaves its groups' state
 		}
 		return nil
 	})
@@ -146,7 +154,55 @@ func (r *Registry) UpdateDevice(ctx context.Context, id string, p DevicePatch) e
 		return err
 	}
 	r.publish(eff)
+	if p.Disabled != nil && !*p.Disabled {
+		// Re-enabled: the reports made meanwhile were stored but not
+		// announced; listeners (presence, history, live views) get the
+		// current state now instead of waiting for the next report.
+		r.publishDeviceStates(ctx, id)
+	}
 	return nil
+}
+
+// publishDeviceStates announces the stored state of all capabilities of a
+// device as events.KindState (no-op for a disabled device).
+func (r *Registry) publishDeviceStates(ctx context.Context, deviceID string) {
+	rows, err := r.db.QueryContext(ctx, `SELECT c.id, `+stateCols+` FROM capabilities c
+		LEFT JOIN capability_state s ON s.capability_id = c.id WHERE c.device_id = ? ORDER BY c.id`, deviceID)
+	if err != nil {
+		slog.Warn("devices: read states of re-enabled device failed", "device", deviceID, "err", err)
+		return
+	}
+	var evs []StateEvent
+	for rows.Next() {
+		ev := StateEvent{DeviceID: deviceID}
+		var raw stateRaw
+		if err := rows.Scan(append([]any{&ev.CapabilityID}, raw.dest()...)...); err != nil {
+			rows.Close()
+			return
+		}
+		if ev.State, err = raw.state(); err != nil {
+			rows.Close()
+			return
+		}
+		evs = append(evs, ev)
+	}
+	if closeRows(rows) != nil {
+		return
+	}
+	r.publishStates(evs)
+}
+
+// CapabilityDisabled reports whether the capability belongs to a disabled
+// device (ErrNotFound for an unknown capability). Callers use it to tell
+// "disabled" from "no right", as CapabilityLevel is LevelNone for both.
+func (r *Registry) CapabilityDisabled(ctx context.Context, capID string) (bool, error) {
+	var off int
+	err := r.db.QueryRowContext(ctx, `SELECT d.disabled FROM capabilities c JOIN devices d ON d.id = c.device_id WHERE c.id = ?`,
+		capID).Scan(&off)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	return off != 0, err
 }
 
 // DeleteDevice removes a device with its capabilities and state, and every
@@ -354,8 +410,8 @@ func (r *Registry) ListVisible(ctx context.Context, a policy.Actor) ([]DeviceVie
 			return nil, err
 		}
 		dev, ok := devs.get(c.DeviceID)
-		if !ok || c.Disabled {
-			continue // a disabled capability exists only for the administration
+		if !ok || c.Disabled || dev.Disabled {
+			continue // a disabled capability or device exists only for the administration
 		}
 		st, err := raw.state()
 		if err != nil {

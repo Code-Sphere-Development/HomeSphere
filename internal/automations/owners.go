@@ -175,6 +175,13 @@ func (e *Engine) viewCached(userID, capID string) (ok, known bool) {
 	return v.ok, true
 }
 
+// deviceDisabled reports whether capID belongs to a disabled device (a
+// failed lookup counts as no).
+func (e *Engine) deviceDisabled(ctx context.Context, capID string) bool {
+	off, err := e.deps.Devices.CapabilityDisabled(ctx, capID)
+	return err == nil && off
+}
+
 // canView reads whether the owner may view capID (as policy.Actor) and
 // caches the decision. Not for the event loop.
 func (e *Engine) canView(ctx context.Context, userID, capID string) bool {

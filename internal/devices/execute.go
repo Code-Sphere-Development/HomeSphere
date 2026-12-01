@@ -78,6 +78,7 @@ const (
 	ResultInvalidCommand = "invalid_command"
 	ResultPINInvalid     = "pin_invalid"
 	ResultUnavailable    = "unavailable"
+	ResultDisabled       = "device_disabled"
 	ResultDispatchFailed = "dispatch_failed"
 	ResultError          = "error"
 )
@@ -169,6 +170,9 @@ func AutomationFrom(ctx context.Context) (AutomationRef, bool) {
 //     required and missing or wrong → ErrPINInvalid (a wrong PIN calls
 //     PINFailureHook; a missing one does not).
 //  4. Availability unavailable (or no plugin source) → ErrUnavailable.
+//     A disabled device (Device.Disabled) refuses every command with
+//     ErrDeviceDisabled (audited as device_disabled) once the actor may
+//     see it; a disabled group member is ignored by its group.
 //  5. desired is set, the plugin is called; if the plugin fails, the
 //     previous desired state is restored and the error returned.
 //  6. For capabilities that confirm their state, a missing confirmation
@@ -202,6 +206,19 @@ func (r *Registry) Execute(ctx context.Context, a policy.Actor, capabilityID str
 	if ref, ok := AutomationFrom(ctx); ok {
 		ec.auditActor.Name = fmt.Sprintf("Automation %s (für %s)", ref.Name, ec.auditActor.Name)
 		ec.auditExtra = map[string]any{"automation_id": ref.ID}
+	}
+	if t.dev.Disabled {
+		// A disabled device takes no commands. Whoever may not see it
+		// learns nothing (ErrNotFound), as for any invisible capability.
+		lv, _, err := r.levelOf(ctx, a, capabilityID)
+		if err != nil {
+			return ExecResult{}, err
+		}
+		if lv == policy.LevelNone {
+			return ExecResult{}, ErrNotFound
+		}
+		ec.record(ctx, t, cmd, ResultDisabled, nil)
+		return ExecResult{}, ErrDeviceDisabled
 	}
 	if t.dev.IsGroup {
 		res, members, err := ec.executeGroup(ctx, t, cmd)
@@ -317,18 +334,38 @@ func (r *Registry) LeafCapabilities(ctx context.Context, capID string) ([]string
 // itself or its area do not count. Every per-capability access check
 // outside ListVisible and Execute must use this, not policy.Engine directly.
 // Unknown capabilities return ErrNotFound.
+//
+// A capability of a disabled device has LevelNone for everybody (see
+// Device.Disabled); the command path uses levelOf to tell that case apart.
 func (r *Registry) CapabilityLevel(ctx context.Context, a policy.Actor, capID string) (policy.Level, error) {
-	var ref policy.CapRef
-	var isGroup bool
-	err := r.db.QueryRowContext(ctx, `SELECT c.id, c.device_id, COALESCE(d.area_id, ''), d.is_group
-		FROM capabilities c JOIN devices d ON d.id = c.device_id WHERE c.id = ?`, capID).
-		Scan(&ref.CapabilityID, &ref.DeviceID, &ref.AreaID, &isGroup)
-	if errors.Is(err, sql.ErrNoRows) {
-		return policy.LevelNone, ErrNotFound
-	}
-	if err != nil {
+	lv, disabled, err := r.levelOf(ctx, a, capID)
+	if disabled {
 		return policy.LevelNone, err
 	}
+	return lv, err
+}
+
+// levelOf is CapabilityLevel without the disabled-device rule: it returns the
+// level the actor would have and whether the device is disabled.
+func (r *Registry) levelOf(ctx context.Context, a policy.Actor, capID string) (lv policy.Level, disabled bool, err error) {
+	var ref policy.CapRef
+	var isGroup bool
+	var off int
+	err = r.db.QueryRowContext(ctx, `SELECT c.id, c.device_id, COALESCE(d.area_id, ''), d.is_group, d.disabled
+		FROM capabilities c JOIN devices d ON d.id = c.device_id WHERE c.id = ?`, capID).
+		Scan(&ref.CapabilityID, &ref.DeviceID, &ref.AreaID, &isGroup, &off)
+	if errors.Is(err, sql.ErrNoRows) {
+		return policy.LevelNone, false, ErrNotFound
+	}
+	if err != nil {
+		return policy.LevelNone, false, err
+	}
+	disabled = off != 0
+	lv, err = r.levelFor(ctx, a, ref, isGroup, capID)
+	return lv, disabled, err
+}
+
+func (r *Registry) levelFor(ctx context.Context, a policy.Actor, ref policy.CapRef, isGroup bool, capID string) (policy.Level, error) {
 	eval, err := r.engine.Evaluator(ctx, a)
 	if err != nil {
 		return policy.LevelNone, err
@@ -351,7 +388,8 @@ func (r *Registry) CapabilityLevel(ctx context.Context, a policy.Actor, capID st
 	return best, nil
 }
 
-// capRefs returns the CapRefs of the given capabilities (missing ones are left out).
+// capRefs returns the CapRefs of the given capabilities (missing ones and
+// those of disabled devices are left out).
 func capRefs(ctx context.Context, q querier, capIDs []string) ([]policy.CapRef, error) {
 	if len(capIDs) == 0 {
 		return nil, nil
@@ -361,7 +399,7 @@ func capRefs(ctx context.Context, q querier, capIDs []string) ([]policy.CapRef, 
 		args[i] = id
 	}
 	rows, err := q.QueryContext(ctx, `SELECT c.id, c.device_id, COALESCE(d.area_id, '') FROM capabilities c
-		JOIN devices d ON d.id = c.device_id WHERE c.id IN (?`+strings.Repeat(",?", len(capIDs)-1)+`) ORDER BY c.id`, args...)
+		JOIN devices d ON d.id = c.device_id WHERE d.disabled = 0 AND c.id IN (?`+strings.Repeat(",?", len(capIDs)-1)+`) ORDER BY c.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -431,6 +469,9 @@ func (r *Registry) groupLeaves(ctx context.Context, eval func(policy.CapRef) pol
 		}
 		if err != nil {
 			return nil, policy.LevelNone, err
+		}
+		if t.dev.Disabled {
+			continue // a disabled member is ignored by its group
 		}
 		lv := eval(t.ref())
 		out = append(out, groupLeaf{t, lv})
@@ -585,6 +626,11 @@ func (ec *execCtx) checkPIN(ctx context.Context) error {
 // perform runs step 5 and 6 for a checked command and records the outcome.
 func (ec *execCtx) perform(ctx context.Context, p *plan) (bool, error) {
 	r, t := ec.r, p.t
+	// The device may have been disabled since the target was loaded.
+	if off, err := r.CapabilityDisabled(ctx, t.cap.ID); err == nil && off {
+		ec.record(ctx, t, p.cmd, ResultDisabled, nil)
+		return false, ErrDeviceDisabled
+	}
 	desired := desiredFor(t, p.cmd)
 	var desiredAt string
 	if desired != nil {
@@ -639,7 +685,8 @@ func (r *Registry) publishCapState(ctx context.Context, t execTarget) {
 	if err != nil {
 		return
 	}
-	r.bus.Publish(events.Event{Kind: events.KindState, Payload: StateEvent{CapabilityID: t.cap.ID, DeviceID: t.dev.ID, State: st}})
+	ev := StateEvent{CapabilityID: t.cap.ID, DeviceID: t.dev.ID, State: st}
+	r.publishStates([]StateEvent{ev}) // silent for a device disabled meanwhile
 }
 
 // restoreDesired puts back the desired state from before a failed dispatch,
@@ -701,6 +748,8 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 		return ExecResult{}, nil, err
 	}
 	if best == policy.LevelNone {
+		// Also the case when every member's device is disabled: groupLeaves
+		// drops them, so such a group answers 404, not 409 device_disabled.
 		ec.record(ctx, gt, cmd, ResultForbidden, nil)
 		return ExecResult{}, nil, ErrNotFound
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"strings"
 	"time"
@@ -212,7 +213,7 @@ func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID 
 		return err
 	}
 	r.publishStates(append([]StateEvent{ev}, groupEvents...))
-	if devEvent != nil && r.bus != nil {
+	if devEvent != nil && r.bus != nil && !r.disabledAmong([]string{ev.DeviceID})[ev.DeviceID] {
 		r.bus.Publish(events.Event{Kind: events.KindDeviceEvent, Payload: *devEvent, At: at})
 	}
 	return nil
@@ -391,12 +392,55 @@ func (r *Registry) SourcePlugins(ctx context.Context) ([]string, error) {
 }
 
 func (r *Registry) publishStates(evs []StateEvent) {
-	if r.bus == nil {
+	if r.bus == nil || len(evs) == 0 {
 		return
 	}
+	off := r.disabledDevices(evs...)
 	for _, ev := range evs {
+		if off[ev.DeviceID] {
+			continue // stored, but silent: no automations, history or live updates
+		}
 		r.bus.Publish(events.Event{Kind: events.KindState, Payload: ev})
 	}
+}
+
+// disabledDevices returns the disabled devices among those the events
+// belong to. A failed read counts as none disabled (the event goes out).
+func (r *Registry) disabledDevices(evs ...StateEvent) map[string]bool {
+	ids := make([]string, 0, len(evs))
+	seen := map[string]bool{}
+	for _, ev := range evs {
+		if !seen[ev.DeviceID] {
+			seen[ev.DeviceID] = true
+			ids = append(ids, ev.DeviceID)
+		}
+	}
+	return r.disabledAmong(ids)
+}
+
+func (r *Registry) disabledAmong(ids []string) map[string]bool {
+	out := map[string]bool{}
+	for start := 0; start < len(ids); start += stateBatch {
+		batch := ids[start:min(start+stateBatch, len(ids))]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		rows, err := r.db.QueryContext(context.Background(), `SELECT id FROM devices WHERE disabled = 1 AND id IN (?`+
+			strings.Repeat(",?", len(batch)-1)+`)`, args...)
+		if err != nil {
+			slog.Warn("devices: disabled lookup failed", "err", err)
+			return out
+		}
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil {
+				out[id] = true
+			}
+		}
+		rows.Close()
+	}
+	return out
 }
 
 // setDesired records a desired state set at the given time and returns the

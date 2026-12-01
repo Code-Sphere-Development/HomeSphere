@@ -20,6 +20,7 @@ var (
 	ErrConfirmationRequired = errors.New("devices: confirmation required")
 	ErrPINInvalid           = errors.New("devices: PIN invalid")
 	ErrUnavailable          = errors.New("devices: unavailable")
+	ErrDeviceDisabled       = errors.New("devices: device disabled")
 	ErrGroupCycle           = errors.New("devices: group cycle")
 	// ErrGroupEmpty and ErrGroupMember come wrapped together with
 	// ErrInvalid: a group without members, a member that is unknown,
@@ -145,6 +146,12 @@ type Device struct {
 	Category                string
 	IsGroup, AreaFromImport bool
 	CreatedAt               time.Time
+	// Disabled devices (and all their capabilities) appear only in the
+	// administration (device list and detail, "Deaktiviert"). Health,
+	// dashboards, device lists, commands, automations and history ignore
+	// them; the plugin's reports are still stored, so re-enabling shows
+	// the current state at once. A disabled member is ignored by its groups.
+	Disabled bool
 }
 
 // DevicePatch changes a device; nil fields stay as they are. AreaID points to
@@ -153,6 +160,7 @@ type DevicePatch struct {
 	Name     *string
 	AreaID   *string
 	Category *string
+	Disabled *bool
 }
 
 // Capability is one controllable or observable aspect of a device.

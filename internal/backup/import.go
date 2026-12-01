@@ -566,10 +566,11 @@ func (im *importer) device(d Device, group bool) error {
 		return invalid(kind, d.ID, "groups have no plugin devices or manual assignments")
 	}
 	if err := im.exec(kind, d.ID, `INSERT INTO devices (id, name, plugin_name, area_id, manufacturer, model, category, is_group,
-		area_from_import, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		area_from_import, created_at, disabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name = excluded.name, plugin_name = excluded.plugin_name, area_id = excluded.area_id, manufacturer = excluded.manufacturer,
-		model = excluded.model, category = excluded.category, area_from_import = excluded.area_from_import`,
-		d.ID, d.Name, d.PluginName, d.AreaID, d.Manufacturer, d.Model, d.Category, b2i(group), b2i(d.AreaFromImport), im.now); err != nil {
+		model = excluded.model, category = excluded.category, area_from_import = excluded.area_from_import,
+		disabled = excluded.disabled`,
+		d.ID, d.Name, d.PluginName, d.AreaID, d.Manufacturer, d.Model, d.Category, b2i(group), b2i(d.AreaFromImport), im.now, b2i(d.Disabled)); err != nil {
 		return err
 	}
 	for _, c := range d.Capabilities {

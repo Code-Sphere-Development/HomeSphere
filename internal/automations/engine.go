@@ -63,6 +63,7 @@ type Devices interface {
 	State(ctx context.Context, capID string) (devices.CapState, error)
 	GetCapability(ctx context.Context, id string) (devices.Capability, error)
 	CapabilityLevel(ctx context.Context, a policy.Actor, capID string) (policy.Level, error)
+	CapabilityDisabled(ctx context.Context, capID string) (bool, error)
 	CapabilityBySource(ctx context.Context, pluginID, extCapID string) (string, error)
 	LeafCapabilities(ctx context.Context, capID string) ([]string, error)
 }
@@ -282,7 +283,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	e.baseCtx, e.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	// Subscribe before loading, so no change between the snapshot of the
 	// states and the first event is lost.
-	e.sub = e.deps.Bus.SubscribeWithStats(busBuffer, events.KindState, events.KindDeviceEvent, events.KindHealth, events.KindPolicyChanged)
+	e.sub = e.deps.Bus.SubscribeWithStats(busBuffer, events.KindState, events.KindDeviceEvent, events.KindHealth, events.KindPolicyChanged, events.KindDeviceChanged)
 	e.done = make(chan struct{})
 	e.mu.Unlock()
 	go e.loop()
@@ -755,7 +756,8 @@ func (e *Engine) handle(ctx context.Context, ev events.Event) {
 			rt.onDeviceEvent(p, at)
 		}
 	case string:
-		// A policy change: cached view decisions are stale; a role change
+		// A policy change or a device change (e.g. disabled or enabled):
+		// cached view decisions are stale; a role change
 		// may concern any account.
 		e.clearViews()
 		if strings.HasPrefix(p, "role:") {

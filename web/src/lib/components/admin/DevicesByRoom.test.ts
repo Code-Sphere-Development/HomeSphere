@@ -109,3 +109,10 @@ test('without any floor there are no floor headings; with floors there are', () 
   render(DevicesByRoom, { devices, areas, floors, pluginName: (id: string) => id, onchanged: () => {} });
   expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual(['Erdgeschoss', 'Obergeschoss']);
 });
+
+test('disabled devices are not part of the health view', () => {
+  const list = [dev('d1', 'Stehlampe', 'k'), { ...dev('d2', 'Alter Sensor', null, 'unavailable'), disabled: true } as AdminDevice];
+  render(DevicesByRoom, { devices: list, areas, floors, pluginName: (id: string) => id, onchanged: () => {} });
+  expect(screen.queryByText('Alter Sensor')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Stehlampe' })).toBeTruthy();
+});

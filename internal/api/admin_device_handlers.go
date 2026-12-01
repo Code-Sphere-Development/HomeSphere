@@ -102,6 +102,7 @@ type adminDeviceView struct {
 	Category       string                `json:"category"`
 	IsGroup        bool                  `json:"is_group"`
 	AreaFromImport bool                  `json:"area_from_import"`
+	Disabled       bool                  `json:"disabled"`
 	CreatedAt      time.Time             `json:"created_at"`
 	Capabilities   []adminCapabilityView `json:"capabilities"`
 	Sources        []adminSourceView     `json:"sources"`
@@ -175,7 +176,7 @@ func viewAdminSources(list []devices.DeviceSource) []adminSourceView {
 
 func viewAdminDevice(d devices.DeviceDetail) adminDeviceView {
 	v := adminDeviceView{ID: d.ID, Name: d.Name, AreaID: optString(d.AreaID), Manufacturer: d.Manufacturer, Model: d.Model,
-		Category: d.Category, IsGroup: d.IsGroup, AreaFromImport: d.AreaFromImport, CreatedAt: d.CreatedAt,
+		Category: d.Category, IsGroup: d.IsGroup, AreaFromImport: d.AreaFromImport, Disabled: d.Disabled, CreatedAt: d.CreatedAt,
 		Capabilities: make([]adminCapabilityView, 0, len(d.Capabilities)), Sources: []adminSourceView{},
 		Availability: string(devices.AvailUnknown)}
 	for _, c := range d.Capabilities {
@@ -469,12 +470,15 @@ func (s *server) writeAdminDevice(w http.ResponseWriter, r *http.Request, status
 	writeJSON(w, status, v)
 }
 
-// adminPatchDevice changes name, area (null or "" removes it) and category.
+// adminPatchDevice changes name, area (null or "" removes it), category and
+// the disabled flag. A change of the flag is audited as device.disable /
+// device.enable, separate from device.update.
 func (s *server) adminPatchDevice(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name     *string        `json:"name"`
 		AreaID   nullableString `json:"area_id"`
 		Category *string        `json:"category"`
+		Disabled *bool          `json:"disabled"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -500,11 +504,31 @@ func (s *server) adminPatchDevice(w http.ResponseWriter, r *http.Request) {
 		p.Category, changes["category"] = req.Category, *req.Category
 	}
 	id := chi.URLParam(r, "id")
+	var flip *bool // the new disabled flag, if it changes
+	if req.Disabled != nil {
+		d, err := s.deps.Devices.GetDevice(r.Context(), id)
+		if err != nil {
+			deviceError(w, r, err)
+			return
+		}
+		if d.Disabled != *req.Disabled {
+			p.Disabled, flip = req.Disabled, req.Disabled
+		}
+	}
 	if err := s.deps.Devices.UpdateDevice(r.Context(), id, p); err != nil {
 		deviceError(w, r, err)
 		return
 	}
-	s.recordAdmin(r, "device.update", "device", id, "", changes)
+	if len(changes) > 0 || flip == nil {
+		s.recordAdmin(r, "device.update", "device", id, "", changes)
+	}
+	if flip != nil {
+		action := "device.enable"
+		if *flip {
+			action = "device.disable"
+		}
+		s.recordAdmin(r, action, "device", id, "", nil)
+	}
 	s.writeAdminDevice(w, r, http.StatusOK, id)
 }
 

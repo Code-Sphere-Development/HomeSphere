@@ -114,3 +114,49 @@ test('the room column sorts by floor level, then room name, not by the label', a
   // "Küche (EG)" before "Arbeitszimmer (OG)" and "Bad (OG)"; without a room last.
   await waitFor(() => expect(names()).toEqual(['Lampe Küche', 'Lampe Arbeit', 'Lampe Bad', 'Sensor']));
 });
+
+test('a disabled device carries a badge, has no availability and a status filter; its action enables it', async () => {
+  const patches: { url: string; body: unknown }[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        patches.push({ url, body: JSON.parse(String(init.body)) });
+        return json({});
+      }
+      if (url === '/api/v1/admin/devices')
+        return json({
+          devices: [
+            { ...dev('d1', 'Stehlampe', null, 'hue', [cap('c1', 'light', 'available')], 'available'), disabled: false },
+            { ...dev('d2', 'Alter Sensor', null, 'zigbee', [cap('c2', 'temperature', 'unavailable')], 'unavailable'), disabled: true }
+          ]
+        });
+      if (url === '/api/v1/admin/areas') return json({ areas: [], floors: [] });
+      if (url === '/api/v1/admin/merge-suggestions') return json({ suggestions: [] });
+      if (url === '/api/v1/admin/plugins') return json({ plugins: [] });
+      return json({}, 404);
+    })
+  );
+  render(Page);
+  await waitFor(() => expect(names()).toEqual(['Alter Sensor Deaktiviert', 'Stehlampe']));
+  // A disabled device is not monitored: no "Nicht erreichbar", and no problem for the problem filter.
+  expect(screen.queryByText('Nicht erreichbar')).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+  await fireEvent.click(screen.getByLabelText('Nur Probleme'));
+  await waitFor(() => expect(names()).toEqual([]));
+  await fireEvent.click(screen.getByLabelText('Nur Probleme'));
+
+  const sel = screen.getByLabelText('Status') as HTMLSelectElement;
+  const orig = sel.querySelector.bind(sel);
+  const pick = (value: string) => {
+    sel.querySelector = ((q: string) => (q === ':checked' ? [...sel.options].find((o) => o.value === value) : orig(q))) as typeof sel.querySelector;
+    return fireEvent.change(sel, { target: { value } });
+  };
+  await pick('active');
+  await waitFor(() => expect(names()).toEqual(['Stehlampe']));
+  await pick('disabled');
+  await waitFor(() => expect(names()).toEqual(['Alter Sensor Deaktiviert']));
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Aktivieren: Alter Sensor' }));
+  await waitFor(() => expect(patches).toEqual([{ url: '/api/v1/admin/devices/d2', body: { disabled: false } }]));
+});

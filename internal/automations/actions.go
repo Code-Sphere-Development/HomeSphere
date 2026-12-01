@@ -65,9 +65,13 @@ func (r *runner) execute(ctx context.Context, def EventDefinition) (result, errT
 	if capID := r.trig.CapabilityID; capID != "" {
 		lv, err := r.e.deps.Devices.CapabilityLevel(ctx, actor, capID)
 		if err != nil || lv < policy.LevelView {
-			r.steps = append(r.steps, Step{Path: "trigger", Type: r.trig.Type, Result: StepRefused, Reason: ReasonNoRight,
+			reason := ReasonNoRight
+			if err == nil && r.e.deviceDisabled(ctx, capID) {
+				reason = ReasonDeviceDisabled
+			}
+			r.steps = append(r.steps, Step{Path: "trigger", Type: r.trig.Type, Result: StepRefused, Reason: reason,
 				CapabilityID: capID, At: r.e.deps.Clock.Now()})
-			return ResultRefused, ReasonNoRight
+			return ResultRefused, reason
 		}
 	}
 	for i := range def.Conditions {
@@ -298,6 +302,9 @@ func (r *runner) commandStep(ctx context.Context, path, typ, capID string, cmd d
 		lv, err := r.e.deps.Devices.CapabilityLevel(ctx, r.actor, capID)
 		if err != nil || lv < policy.LevelControl {
 			s.Result, s.Reason = StepRefused, ReasonNoRight
+			if err == nil && r.e.deviceDisabled(ctx, capID) {
+				s.Reason = ReasonDeviceDisabled
+			}
 		} else {
 			s.Result = StepWouldRun
 		}
@@ -325,6 +332,8 @@ func (r *runner) commandStep(ctx context.Context, path, typ, capID string, cmd d
 		s.Result, s.Reason = StepRefused, ReasonSecurity
 	case errors.Is(err, devices.ErrPINInvalid):
 		s.Result, s.Reason = StepRefused, ReasonPIN
+	case errors.Is(err, devices.ErrDeviceDisabled):
+		s.Result, s.Reason = StepUnavailable, ReasonDeviceDisabled
 	case errors.Is(err, devices.ErrUnavailable):
 		s.Result, s.Reason = StepUnavailable, ReasonUnavailable
 	case errors.Is(err, devices.ErrInvalidCommand):
