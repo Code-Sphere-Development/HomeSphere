@@ -130,7 +130,8 @@
   </div>
 </section>
 
-<NotifyGroups />
+<!-- The groups card brings no outer margin of its own: same gap as the other sections. -->
+<div class="groups"><NotifyGroups /></div>
 
 {#if contactOpen}
   <Dialog title={t('settings.push')} oncancel={() => (contactOpen = false)}>
@@ -172,7 +173,8 @@
 </section>
 
 <style>
-  section.card {
+  section.card,
+  .groups {
     margin-bottom: var(--space-4);
   }
   /* The channels side by side on wide screens, one below the other on narrow ones. */
