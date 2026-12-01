@@ -1244,6 +1244,30 @@ func (im *importer) taskLists(in *input) error {
 		if l.NotifyOverdueTime != "" && !validClock(l.NotifyOverdueTime) {
 			return invalid("task list", l.ID, "notify_overdue_time %q is not HH:MM", l.NotifyOverdueTime)
 		}
+		source, pluginID, externalID, hasDue := "local", "", "", true
+		switch l.Source {
+		case "", "local":
+		case "plugin":
+			source, pluginID, externalID = "plugin", l.PluginID, l.ExternalID
+			if l.HasDueDates != nil {
+				hasDue = *l.HasDueDates
+			}
+			if !calendar.ValidPluginID(pluginID) || externalID == "" || len(externalID) > calendar.MaxURLLen {
+				return invalid("task list", l.ID, "a plugin list needs plugin_id and external_id")
+			}
+		default:
+			return invalid("task list", l.ID, "unknown source %q", l.Source)
+		}
+		// A list keeps its kind: turning a local list with its tasks into a
+		// mirror (or back) would orphan its tasks.
+		var oldSource string
+		switch err := im.tx.QueryRowContext(im.ctx, `SELECT source_kind FROM task_lists WHERE id = ?`, l.ID).Scan(&oldSource); {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("backup: import task list %s: %w", l.ID, err)
+		case oldSource != source:
+			return invalid("task list", l.ID, "is a %s list here and cannot become a %s list", oldSource, source)
+		}
 		if l.AreaID != nil {
 			if err := im.mustExist("task list", l.ID, "area", "areas", *l.AreaID); err != nil {
 				return err
@@ -1261,12 +1285,15 @@ func (im *importer) taskLists(in *input) error {
 			area = *l.AreaID
 		}
 		if err := im.exec("task list", l.ID, `INSERT INTO task_lists
-			(id, name, icon, area_id, person_id, notify_due, notify_overdue_time, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			(id, name, icon, area_id, person_id, notify_due, notify_overdue_time, created_at, updated_at,
+				source_kind, plugin_id, external_id, has_due_dates)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET name = excluded.name, icon = excluded.icon, area_id = excluded.area_id,
 				person_id = excluded.person_id, notify_due = excluded.notify_due,
-				notify_overdue_time = excluded.notify_overdue_time, updated_at = excluded.updated_at`,
-			l.ID, l.Name, l.Icon, area, nullable(person), b2i(l.NotifyDue), l.NotifyOverdueTime, im.now, im.now); err != nil {
+				notify_overdue_time = excluded.notify_overdue_time, updated_at = excluded.updated_at,
+				plugin_id = excluded.plugin_id, external_id = excluded.external_id, has_due_dates = excluded.has_due_dates`,
+			l.ID, l.Name, l.Icon, area, nullable(person), b2i(l.NotifyDue), l.NotifyOverdueTime, im.now, im.now,
+			source, pluginID, externalID, b2i(hasDue)); err != nil {
 			return err
 		}
 		if err := im.taskAccess(l); err != nil {
@@ -1338,6 +1365,15 @@ func (im *importer) tasks(in *input) error {
 		}
 		if err := im.mustExist("task", t.ID, "list", "task_lists", t.ListID); err != nil {
 			return err
+		}
+		// The tasks of a plugin list are a mirror of the plugin's items: a
+		// file cannot add local ones.
+		var listSource string
+		if err := im.tx.QueryRowContext(im.ctx, `SELECT source_kind FROM task_lists WHERE id = ?`, t.ListID).Scan(&listSource); err != nil {
+			return fmt.Errorf("backup: import task %s: %w", t.ID, err)
+		}
+		if listSource == "plugin" {
+			continue
 		}
 		if t.DueDate != "" {
 			if _, err := tasks.ParseDate(t.DueDate); err != nil {
@@ -1440,13 +1476,17 @@ func (im *importer) calendars(in *input) error {
 func (im *importer) calendarSource(s CalendarSource) error {
 	// Same limits as calendar.Store.
 	s.Name, s.URL, s.Username = strings.TrimSpace(s.Name), strings.TrimSpace(s.URL), strings.TrimSpace(s.Username)
-	if s.Kind != "caldav" && s.Kind != "ics" {
+	if s.Kind != "caldav" && s.Kind != "ics" && s.Kind != "plugin" {
 		return invalid("calendar source", s.ID, "unknown kind %q", s.Kind)
+	}
+	isPlugin := s.Kind == "plugin"
+	if isPlugin != (s.PluginID != "") || (isPlugin && (!calendar.ValidPluginID(s.PluginID) || s.URL != "" || s.Username != "")) {
+		return invalid("calendar source", s.ID, "a plugin source needs a plugin_id and has no url or username (and only it has a plugin_id)")
 	}
 	if n := utf8.RuneCountInString(s.Name); n < 1 || n > calendar.MaxNameLen {
 		return invalid("calendar source", s.ID, "name must have 1 to %d characters", calendar.MaxNameLen)
 	}
-	if !calendar.ValidSourceURL(s.Kind, s.URL) {
+	if !isPlugin && !calendar.ValidSourceURL(s.Kind, s.URL) {
 		return invalid("calendar source", s.ID, "url %q is not a valid http(s) URL (webcal only for ics, no credentials)", s.URL)
 	}
 	if utf8.RuneCountInString(s.Username) > calendar.MaxUserLen {
@@ -1459,14 +1499,18 @@ func (im *importer) calendarSource(s CalendarSource) error {
 	err := im.tx.QueryRowContext(im.ctx, `SELECT kind, url, username FROM calendar_sources WHERE id = ?`, s.ID).Scan(&oldKind, &oldURL, &oldUser)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
+		lastError := "secret_missing"
+		if isPlugin {
+			lastError = "" // no password to lose
+		}
 		return im.exec("calendar source", s.ID, `INSERT INTO calendar_sources
-			(id, kind, name, url, username, secret, interval_min, last_error, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, '', ?, 'secret_missing', ?, ?)`,
-			s.ID, s.Kind, s.Name, s.URL, s.Username, s.IntervalMin, im.now, im.now)
+			(id, kind, name, url, username, secret, interval_min, last_error, created_at, updated_at, plugin_id)
+			VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`,
+			s.ID, s.Kind, s.Name, s.URL, s.Username, s.IntervalMin, lastError, im.now, im.now, s.PluginID)
 	case err != nil:
 		return fmt.Errorf("backup: import calendar source %s: %w", s.ID, err)
 	}
-	if oldKind != s.Kind || oldURL != s.URL || oldUser != s.Username {
+	if !isPlugin && (oldKind != s.Kind || oldURL != s.URL || oldUser != s.Username) {
 		if err := im.exec("calendar source", s.ID, `UPDATE calendar_sources SET secret = '', last_error = 'secret_missing'
 			WHERE id = ?`, s.ID); err != nil {
 			return err
@@ -1476,7 +1520,7 @@ func (im *importer) calendarSource(s CalendarSource) error {
 		}
 	}
 	return im.exec("calendar source", s.ID, `UPDATE calendar_sources SET kind = ?, name = ?, url = ?, username = ?,
-		interval_min = ?, updated_at = ? WHERE id = ?`, s.Kind, s.Name, s.URL, s.Username, s.IntervalMin, im.now, s.ID)
+		interval_min = ?, updated_at = ?, plugin_id = ? WHERE id = ?`, s.Kind, s.Name, s.URL, s.Username, s.IntervalMin, im.now, s.PluginID, s.ID)
 }
 
 // calendar imports one calendar of src. A new or changed remote_url of a
@@ -1489,7 +1533,12 @@ func (im *importer) calendar(src CalendarSource, c Calendar) error {
 	if n := utf8.RuneCountInString(c.Name); n < 1 || n > calendar.MaxCalNameLen {
 		return invalid("calendar", c.ID, "name must have 1 to %d characters", calendar.MaxCalNameLen)
 	}
-	if !calendar.ValidSourceURL(kind, c.RemoteURL) {
+	if kind == "plugin" {
+		if !calendar.ValidPluginCalendarID(c.RemoteURL) {
+			return invalid("calendar", c.ID, "remote_url is not a calendar id of the plugin")
+		}
+		c.Writable = false // plugin calendars are read-only
+	} else if !calendar.ValidSourceURL(kind, c.RemoteURL) {
 		return invalid("calendar", c.ID, "remote_url %q is not a valid URL", c.RemoteURL)
 	}
 	if kind == "ics" && c.RemoteURL != strings.TrimSpace(src.URL) {

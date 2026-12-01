@@ -67,6 +67,7 @@ func (s *server) calendarAdminRoutes(r chi.Router) {
 		r.Get("/sources", s.adminListCalendarSources)
 		r.Post("/sources", s.adminCreateCalendarSource)
 		r.Post("/sources/discover", s.adminDiscoverCalendars)
+		r.Get("/plugins", s.adminCalendarPlugins)
 		r.Patch("/sources/{id}", s.adminPatchCalendarSource)
 		r.Delete("/sources/{id}", s.adminDeleteCalendarSource)
 		r.Post("/sources/{id}/sync", s.adminSyncCalendarSource)
@@ -482,6 +483,7 @@ type calendarSourceView struct {
 	Kind        string              `json:"kind"`
 	Name        string              `json:"name"`
 	URL         string              `json:"url"`
+	PluginID    string              `json:"plugin_id"`
 	Username    string              `json:"username"`
 	HasSecret   bool                `json:"has_secret"`
 	IntervalMin int                 `json:"interval_min"`
@@ -491,7 +493,7 @@ type calendarSourceView struct {
 }
 
 func newCalendarSourceView(src calendar.Source, cals []calendar.Calendar, problems map[string][]string) calendarSourceView {
-	v := calendarSourceView{ID: src.ID, Kind: src.Kind, Name: src.Name, URL: src.URL, Username: src.Username,
+	v := calendarSourceView{ID: src.ID, Kind: src.Kind, Name: src.Name, URL: src.URL, PluginID: src.PluginID, Username: src.Username,
 		HasSecret: src.HasSecret, IntervalMin: src.IntervalMin, LastSyncAt: src.LastSyncAt, LastError: src.LastError,
 		Calendars: make([]adminCalendarView, 0, len(cals))}
 	for _, c := range cals {
@@ -552,6 +554,7 @@ func (s *server) adminCreateCalendarSource(w http.ResponseWriter, r *http.Reques
 		Kind        string               `json:"kind"`
 		Name        string               `json:"name"`
 		URL         string               `json:"url"`
+		PluginID    string               `json:"plugin_id"`
 		Username    string               `json:"username"`
 		Password    *string              `json:"password"`
 		IntervalMin int                  `json:"interval_min"`
@@ -561,6 +564,15 @@ func (s *server) adminCreateCalendarSource(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	want := remoteCalendars(req.Calendars)
+	if req.Kind == calendar.KindPlugin {
+		// Only calendars the plugin lists (their "url" is the plugin's
+		// calendar id); name and color default to the plugin's.
+		var err error
+		if want, err = s.deps.CalendarService.DiscoveredPluginCalendars(r.Context(), req.PluginID, want); err != nil {
+			s.calendarError(w, r, err)
+			return
+		}
+	}
 	if req.Kind == calendar.KindCalDAV && calendar.ValidSourceURL(req.Kind, req.URL) {
 		// No URL the server did not offer can be planted to receive the
 		// password. (An invalid kind or URL is refused by the store.)
@@ -577,12 +589,12 @@ func (s *server) adminCreateCalendarSource(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	src, err := s.deps.Calendars.CreateSource(r.Context(), calendar.Source{Kind: req.Kind, Name: req.Name, URL: req.URL,
-		Username: req.Username, IntervalMin: req.IntervalMin}, req.Password, want)
+		PluginID: req.PluginID, Username: req.Username, IntervalMin: req.IntervalMin}, req.Password, want)
 	if err != nil {
 		s.calendarError(w, r, err)
 		return
 	}
-	s.recordAdmin(r, "calendar_source.create", "calendar_source", src.ID, "", nil)
+	s.recordAdmin(r, "calendar_source.create", "calendar_source", src.ID, "", map[string]any{"kind": src.Kind, "plugin_id": src.PluginID})
 	s.announceSource(r.Context(), src.ID, nil)
 	// The scheduler (service lifetime, not this request) syncs it at once.
 	s.deps.CalendarService.SyncSoon()
@@ -599,6 +611,7 @@ func (s *server) adminDiscoverCalendars(w http.ResponseWriter, r *http.Request) 
 		SourceID string  `json:"source_id"`
 		Kind     string  `json:"kind"`
 		URL      string  `json:"url"`
+		PluginID string  `json:"plugin_id"`
 		Username *string `json:"username"`
 		Password *string `json:"password"`
 	}
@@ -606,6 +619,19 @@ func (s *server) adminDiscoverCalendars(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ctx := r.Context()
+	if req.Kind == calendar.KindPlugin {
+		found, err := s.deps.CalendarService.DiscoverPlugin(ctx, req.PluginID)
+		if err != nil {
+			s.calendarError(w, r, err)
+			return
+		}
+		out := make([]remoteCalendarView, 0, len(found))
+		for _, c := range found {
+			out = append(out, remoteCalendarView{URL: c.RemoteURL, Name: c.Name, Color: c.Color})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"calendars": out, "event_count": 0})
+		return
+	}
 	username := ""
 	if req.Username != nil {
 		username = *req.Username
@@ -851,4 +877,20 @@ func (s *server) adminPutCalendarAccess(w http.ResponseWriter, r *http.Request) 
 // calendarEnabled reports whether the calendar endpoints are served.
 func (s *server) calendarEnabled() bool {
 	return s.deps.Calendars != nil && s.deps.CalendarService != nil
+}
+
+type calendarPluginView struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Available bool   `json:"available"`
+}
+
+// adminCalendarPlugins lists the enabled plugins that provide calendars,
+// by name, for adding a source of kind "plugin".
+func (s *server) adminCalendarPlugins(w http.ResponseWriter, r *http.Request) {
+	out := []calendarPluginView{}
+	for _, p := range s.deps.CalendarService.Plugins(r.Context()) {
+		out = append(out, calendarPluginView{ID: p.ID, Name: p.Name, Available: p.Available})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plugins": out})
 }

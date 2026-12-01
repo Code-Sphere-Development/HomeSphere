@@ -321,6 +321,9 @@ func New(cfg Config) (*App, error) {
 	a.tasks.SetLocation(func() *time.Location { return geo().Loc })
 	a.tasks.UseSettings(a.settings)
 	a.tasks.SetBus(a.bus)
+	// Task lists and calendars of plugins (provides: tasks / calendar): the
+	// host answers their requests and announces what plugins report.
+	a.tasks.UseProvider(a.host)
 	// The Aufgaben dashboard is open to everyone who sees a task list
 	// (spec §10); its widgets filter by the lists' rights themselves.
 	a.dashboards.SetTemplateAudience(dashboards.TemplateTodo, func(ctx context.Context, sub policy.Subject) bool {
@@ -340,6 +343,7 @@ func New(cfg Config) (*App, error) {
 	a.calendars = calendar.NewStore(db, box, time.Now)
 	a.calendarSvc = calendar.NewService(a.calendars, a.bus, realClock{},
 		func() *time.Location { return geo().Loc }, calendar.DefaultClientFactory)
+	a.calendarSvc.UseProvider(a.host)
 	a.calendarAuto = calendar.NewAutomations(a.calendars, policy.NewIdentityLookup(a.identity), a.bus, realClock{},
 		func() *time.Location { return geo().Loc })
 	// The Kalender dashboard is open to everyone who sees a calendar
@@ -932,6 +936,7 @@ func (a *App) Run(ctx context.Context) (err error) {
 	var tasksWG sync.WaitGroup
 	tasksWG.Go(func() { a.pruneTaskHistory(tasksCtx) })
 	tasksWG.Go(func() { a.taskAuto.Run(tasksCtx) })
+	tasksWG.Go(func() { a.tasks.RunPluginSync(tasksCtx) })
 	reminder := tasks.NewReminder(a.tasks, a.notifier, nil, tasks.ReminderTimeSetting(a.settings), a.bus)
 	tasksWG.Go(func() { reminder.Run(tasksCtx) })
 	defer func() {

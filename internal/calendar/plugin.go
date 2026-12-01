@@ -41,6 +41,16 @@ const maxKeyLen = 500
 
 var pluginIDRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
 
+// ValidPluginID reports whether id is a plugin ID (the backup import checks
+// it).
+func ValidPluginID(id string) bool { return pluginIDRe.MatchString(id) }
+
+// ValidPluginCalendarID reports whether id is usable as the id of a
+// calendar of a plugin.
+func ValidPluginCalendarID(id string) bool {
+	return id != "" && len(id) <= MaxURLLen && !strings.ContainsFunc(id, unicode.IsControl)
+}
+
 // UseProvider sets the client the plugin sources ask. Without one, their
 // syncs fail with class plugin_unavailable.
 func (s *Service) UseProvider(p provider.Client) { s.prov = p }

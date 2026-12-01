@@ -923,3 +923,20 @@ func (s *Store) TaskPlugins(ctx context.Context) []provider.Info {
 	}
 	return s.prov.Providers(ctx, provider.KindTasks)
 }
+
+// SyncPluginListsSoon asks RunPluginSync to reconcile every plugin list
+// (after a configuration import, which does not carry the mirror).
+func (s *Store) SyncPluginListsSoon(ctx context.Context) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM task_lists WHERE source_kind = 'plugin'`)
+	if err != nil {
+		slog.Error("tasks: plugin lists to reconcile", "err", err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err == nil {
+			s.kickList(id)
+		}
+	}
+}
