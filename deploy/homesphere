@@ -217,7 +217,9 @@ build_plugins() {
         # Built against the SDK of the core checkout (go.work is gitignored).
         # rm first: a planted go.work symlink must not redirect this root write.
         rm -f "$repo/go.work"
-        printf 'go 1.27\n\nuse .\nuse ../HomeSphere/sdk/go\n' >"$repo/go.work"
+        # replace, not use: with "use" Go still resolves the version pinned in
+        # go.mod from the private module path and fails without access to it.
+        printf 'go 1.27\n\nuse .\n\nreplace github.com/Code-Sphere-Development/HomeSphere/sdk/go => ../HomeSphere/sdk/go\n' >"$repo/go.work"
         # Only this plugin (writable) and the core SDK (read-only) are mounted.
         docker run --rm -v "$repo:/src/$name" -v "$CORE/sdk/go:/src/HomeSphere/sdk/go:ro" -w "/src/$name" \
             -v homesphere-gomod:/go/pkg/mod -v homesphere-gocache:/root/.cache/go-build \

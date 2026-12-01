@@ -403,6 +403,9 @@ func (i *Installer) installTarget(ctx context.Context, sourceID, typ, id, versio
 	if err := i.checkType(typ); err != nil {
 		return target{}, nil, err
 	}
+	if err := i.checkNotGitHub(ctx, typ, id); err != nil {
+		return target{}, nil, err
+	}
 	prior, err := i.d.Sources.GetInstalled(ctx, typ, id)
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -436,6 +439,9 @@ func (i *Installer) installTarget(ctx context.Context, sourceID, typ, id, versio
 func (i *Installer) Update(ctx context.Context, actor audit.Actor, typ, id, version string) (string, error) {
 	return i.runJob(typ, id, StepDownload, func() (jobFunc, error) {
 		if err := i.checkType(typ); err != nil {
+			return nil, err
+		}
+		if err := i.checkNotGitHub(ctx, typ, id); err != nil {
 			return nil, err
 		}
 		prior, err := i.installed(ctx, typ, id)
@@ -700,18 +706,28 @@ func (i *Installer) extractPlugin(artifact, staging string) error {
 	return nil
 }
 
-// checkStagedManifest loads the staged manifest and checks that it is the
-// index's id and version and neither builtin nor using devices.
-func checkStagedManifest(staging, id, version string) (plugins.Manifest, error) {
+// loadStagedManifest loads the staged manifest and checks that the plugin
+// is neither builtin nor using devices.
+func loadStagedManifest(staging string) (plugins.Manifest, error) {
 	m, err := plugins.LoadManifest(staging)
 	if err != nil {
 		return plugins.Manifest{}, artifactErr(fmt.Errorf("market: Manifest ungültig: %s", manifestReason(err, staging)))
 	}
-	switch {
-	case m.ID != id || m.Version != version:
-		return plugins.Manifest{}, artifactErr(fmt.Errorf("market: Manifest ist %s %s, erwartet %s %s", m.ID, m.Version, id, version))
-	case m.Builtin || len(m.Devices) > 0:
+	if m.Builtin || len(m.Devices) > 0 {
 		return plugins.Manifest{}, artifactErr(errors.New("market: Marktplatz-Plugins dürfen nicht builtin sein und keine Geräte nutzen"))
+	}
+	return m, nil
+}
+
+// checkStagedManifest loads the staged manifest and checks that it is the
+// index's id and version and neither builtin nor using devices.
+func checkStagedManifest(staging, id, version string) (plugins.Manifest, error) {
+	m, err := loadStagedManifest(staging)
+	if err != nil {
+		return plugins.Manifest{}, err
+	}
+	if m.ID != id || m.Version != version {
+		return plugins.Manifest{}, artifactErr(fmt.Errorf("market: Manifest ist %s %s, erwartet %s %s", m.ID, m.Version, id, version))
 	}
 	return m, nil
 }
@@ -769,6 +785,9 @@ func (i *Installer) withPluginStopped(ctx context.Context, id string, op func(ct
 func (i *Installer) Rollback(ctx context.Context, actor audit.Actor, typ, id string) (string, error) {
 	return i.runJob(typ, id, StepActivate, func() (jobFunc, error) {
 		if err := i.checkType(typ); err != nil {
+			return nil, err
+		}
+		if err := i.checkNotGitHub(ctx, typ, id); err != nil {
 			return nil, err
 		}
 		prior, err := i.installed(ctx, typ, id)
@@ -840,6 +859,13 @@ func (i *Installer) Remove(ctx context.Context, actor audit.Actor, typ, id strin
 		prior, err := i.installed(ctx, typ, id)
 		if err != nil {
 			return nil, err
+		}
+		if i.checkNotGitHub(ctx, typ, id) != nil {
+			// A stale row of an ID GitHub owns: drop the row, never the files.
+			return func(ctx context.Context, step func(string)) error {
+				step(StepActivate)
+				return i.deleteInstalled(context.WithoutCancel(ctx), typ, id)
+			}, nil
 		}
 		return func(ctx context.Context, step func(string)) error {
 			step(StepActivate)

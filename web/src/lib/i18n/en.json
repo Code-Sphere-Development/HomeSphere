@@ -933,10 +933,37 @@
         "ready": "ready",
         "backoff": "waiting to restart",
         "stopped": "stopped",
-        "failed": "failed"
+        "failed": "failed",
+        "missing": "files missing"
       },
       "config_invalid": "The configuration was rejected. Please check the entries.",
-      "confirm_disable": "The plugin \"{name}\" will be disabled and stopped; its devices become unreachable."
+      "confirm_disable": "The plugin \"{name}\" will be disabled and stopped; its devices become unreachable.",
+      "github": {
+        "install_button": "Install from GitHub",
+        "title": "Install a plugin from GitHub",
+        "hint": "Repository address or \"owner/repo\" (public repository). The package of the latest release for this platform is installed (…-linux-amd64.tar.gz or …-any.tar.gz). The plugin starts out disabled. New releases are looked for every 6 hours and installed only after your click.",
+        "repo": "GitHub repository",
+        "warning_title": "Warning",
+        "warning": "The package is not signed and runs as a program on this server. Install plugins only from repositories you trust.",
+        "trust": "I trust this repository and want to install the plugin.",
+        "install": "Install",
+        "open": "Repository",
+        "check": "Check for updates",
+        "update": "Update to {version}",
+        "update_found": "{name}: version {version} is available.",
+        "up_to_date": "{name} is up to date.",
+        "check_failed": "{name}: checking for updates failed ({reason}).",
+        "installed": "{name} {version} was installed (disabled; enable it in the list).",
+        "updated": "{name} was updated from {previous} to {version}.",
+        "reinstalled": "{name} {version} was installed again and is disabled; its configuration was kept. Enable it in the list.",
+        "rejected": "Not installed: {reason}",
+        "unreachable": "GitHub unreachable or failing: {reason}",
+        "id_taken": "The plugin ID is taken (bundled, placed by hand, from the marketplace or from another repository): {reason}",
+        "busy": "Another installation is running. Please try again in a moment.",
+        "remove": "Remove",
+        "confirm_remove": "The plugin \"{name}\" will be stopped and removed. Its configuration and data are kept.",
+        "removed": "{name} was removed."
+      }
     },
     "widgets": {
       "title": "Widget packages",
@@ -2967,7 +2994,8 @@
       "bundled": "Bundled",
       "manual": "Installed by hand",
       "upload": "Uploaded",
-      "manage": "Manage in the marketplace"
+      "manage": "Manage in the marketplace",
+      "github": "GitHub"
     }
   },
   "floors": {

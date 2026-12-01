@@ -21,7 +21,9 @@ var restoreActor = audit.Actor{Kind: "system", Name: "smarthome"}
 // recorded one with ErrorArtifactChanged (nothing is installed then);
 // other failures leave it failed with their message. A plugin whose ID
 // now belongs to a bundled or hand-placed plugin is failed with
-// ErrorIDTaken instead of being reinstalled. Rows a crash left installing
+// ErrorIDTaken instead of being reinstalled (as one whose ID belongs to a
+// plugin installed from GitHub). Plugins installed from GitHub have no
+// market_installed row and are not touched. Rows a crash left installing
 // or removing are failed with ErrorInterrupted first. Failed rows (an
 // incomplete removal among them) are left alone. Plugins keep their
 // stored configuration and enabled flag. Called once at start, after the
@@ -60,7 +62,7 @@ func (i *Installer) Restore(ctx context.Context) error {
 		if in.State != StateInstalled || !i.supports(in.Type) {
 			continue
 		}
-		if in.Type == TypePlugin && i.shadowed(in.PackageID) {
+		if in.Type == TypePlugin && (i.shadowed(in.PackageID) || i.githubOwned(ctx, in.PackageID)) {
 			slog.Warn("market: plugin ID now belongs to another plugin", "id", in.PackageID)
 			i.logDB(i.setInstalledState(ctx, in.Type, in.PackageID, StateFailed, ErrorIDTaken))
 			changed = true

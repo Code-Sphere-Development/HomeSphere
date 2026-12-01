@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"smarthome/internal/audit"
 	"smarthome/internal/market"
+	"smarthome/internal/plugingh"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 )
@@ -294,16 +296,27 @@ type adminPluginView struct {
 	Builtin bool                  `json:"builtin"`
 	Origin  plugins.Origin        `json:"origin"`
 	// MarketSource is the source a market plugin was installed from.
-	MarketSource string             `json:"market_source"`
-	Enabled      bool               `json:"enabled"`
-	Status       string             `json:"status"`
-	LastError    string             `json:"last_error"`
-	Restarts24h  int                `json:"restarts_24h"`
-	UpdatedAt    *time.Time         `json:"updated_at"`
-	HasConfig    bool               `json:"has_config"`
-	Pages        []adminPageView    `json:"pages"`
-	Actions      []pluginActionView `json:"actions"`
+	MarketSource string `json:"market_source"`
+	// GitHub is the repository record of a plugin installed from GitHub
+	// (Origin "github"); Status "missing": the files are gone (after a
+	// restore), Update fetches them again.
+	GitHub      *pluginGithubView  `json:"github,omitempty"`
+	Enabled     bool               `json:"enabled"`
+	Status      string             `json:"status"`
+	LastError   string             `json:"last_error"`
+	Restarts24h int                `json:"restarts_24h"`
+	UpdatedAt   *time.Time         `json:"updated_at"`
+	HasConfig   bool               `json:"has_config"`
+	Pages       []adminPageView    `json:"pages"`
+	Actions     []pluginActionView `json:"actions"`
 }
+
+// originGitHub is the origin of a plugin installed from GitHub (the host
+// knows it as a market plugin: its files are in the market directory).
+const originGitHub = "github"
+
+// statusMissing is the status of a GitHub plugin whose files are gone.
+const statusMissing = "missing"
 
 type adminPageView struct {
 	ID    string                `json:"id"`
@@ -319,6 +332,17 @@ func (s *server) adminListPlugins(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	gh := map[string]plugingh.Record{}
+	if s.deps.PluginGitHub != nil {
+		recs, err := s.deps.PluginGitHub.List(ctx)
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		for _, rec := range recs {
+			gh[rec.PluginID] = rec
+		}
+	}
 	out := struct {
 		Plugins []adminPluginView `json:"plugins"`
 	}{Plugins: make([]adminPluginView, 0, len(list))}
@@ -326,6 +350,10 @@ func (s *server) adminListPlugins(w http.ResponseWriter, r *http.Request) {
 		v := adminPluginView{ID: p.ID, Name: p.Name, Version: p.Version, Builtin: p.Builtin, Origin: p.Origin,
 			MarketSource: pluginMarketSource(origins, p), Enabled: p.Enabled, Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h, HasConfig: p.Manifest.ConfigSchema != "",
 			Pages: []adminPageView{}, Actions: []pluginActionView{}}
+		if rec, ok := gh[p.ID]; ok && p.Origin == plugins.OriginMarket {
+			v.Origin, v.MarketSource, v.GitHub = originGitHub, "", newPluginGithubView(rec)
+			delete(gh, p.ID)
+		}
 		if !p.UpdatedAt.IsZero() {
 			t := p.UpdatedAt
 			v.UpdatedAt = &t
@@ -337,6 +365,18 @@ func (s *server) adminListPlugins(w http.ResponseWriter, r *http.Request) {
 			v.Actions = append(v.Actions, pluginActionView{ID: a.ID, Min: a.Min})
 		}
 		out.Plugins = append(out.Plugins, v)
+	}
+	// Records without a plugin: the files are gone; shown so that Update
+	// (or Remove) can be used.
+	missing := make([]plugingh.Record, 0, len(gh))
+	for _, rec := range gh {
+		missing = append(missing, rec)
+	}
+	sort.Slice(missing, func(i, j int) bool { return missing[i].PluginID < missing[j].PluginID })
+	for _, rec := range missing {
+		out.Plugins = append(out.Plugins, adminPluginView{ID: rec.PluginID, Name: plugins.LocalizedText{"en": rec.PluginID},
+			Version: rec.Version, Origin: originGitHub, Status: statusMissing, GitHub: newPluginGithubView(rec),
+			Pages: []adminPageView{}, Actions: []pluginActionView{}})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
