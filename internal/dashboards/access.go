@@ -95,7 +95,7 @@ func (s *Service) CanOpen(ctx context.Context, kind, id string, sub policy.Subje
 	if decide(list, sub) {
 		return true
 	}
-	if kind != KindDashboard || len(s.audience) == 0 || !sessionViewer(ctx) || deniesUser(list, sub) {
+	if kind != KindDashboard || len(s.audience) == 0 || !sessionViewer(ctx) || audienceBlocked(list, sub) {
 		return false
 	}
 	d, err := s.Get(ctx, id)
@@ -116,6 +116,18 @@ func WithSessionViewer(ctx context.Context) context.Context {
 }
 
 func sessionViewer(ctx context.Context) bool { v, _ := ctx.Value(sessionViewerKey{}).(bool); return v }
+
+// audienceBlocked reports whether a template audience does not apply: the
+// access list holds an allow entry (an allow list is final, whoever is not on
+// it stays out) or denies the user explicitly.
+func audienceBlocked(entries []AccessEntry, sub policy.Subject) bool {
+	for _, e := range entries {
+		if e.Allowed {
+			return true
+		}
+	}
+	return deniesUser(entries, sub)
+}
 
 // deniesUser reports whether the access list denies the user explicitly
 // (a user entry not allowing, else a role entry of the user not allowing):
@@ -168,7 +180,7 @@ func (s *Service) openable(ctx context.Context, kind string, candidates []Dashbo
 			continue
 		}
 		fn := s.audience[d.Template]
-		if kind != KindDashboard || fn == nil || !sessionViewer(ctx) || deniesUser(entries[d.ID], sub) {
+		if kind != KindDashboard || fn == nil || !sessionViewer(ctx) || audienceBlocked(entries[d.ID], sub) {
 			continue
 		}
 		ok, asked := admitted[d.Template]

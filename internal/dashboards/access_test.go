@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"smarthome/internal/identity"
 	"smarthome/internal/policy"
 )
 
@@ -184,5 +185,58 @@ func TestDefaultDashboardsOpenToEveryone(t *testing.T) {
 	kid := sub(bob, role.ID)
 	if f.svc.CanOpen(ctx, KindDashboard, media.ID, kid) || !f.svc.CanOpen(ctx, KindDashboard, media.ID, sub(anna)) {
 		t.Fatal("role deny restricts only that role")
+	}
+}
+
+func TestDefaultDashboardAudienceRules(t *testing.T) {
+	f := newFixture(t)
+	ctx := WithSessionViewer(context.Background())
+	if err := f.svc.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	media, err := f.svc.GetBySlug(ctx, "medien")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b, c := f.user("anna"), f.user("bob"), f.user("carl")
+	role := f.role("kids")
+	open := func(u identity.User, roles ...string) bool {
+		return f.svc.CanOpen(ctx, KindDashboard, media.ID, sub(u, roles...))
+	}
+	inNav := func(u identity.User) bool {
+		n, err := f.svc.Navigation(ctx, sub(u), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.Contains(navIDs(n), "medien")
+	}
+	set := func(e ...AccessEntry) {
+		if err := f.svc.SetAccess(ctx, KindDashboard, media.ID, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No entries: everyone.
+	if !open(a) || !open(b) || !inNav(b) {
+		t.Fatal("no entries: everyone")
+	}
+	// Allow list: final, only A (also in the navigation).
+	set(AccessEntry{UserID: a.ID, Allowed: true})
+	if !open(a) || open(b) || open(c) || !inNav(a) || inNav(b) {
+		t.Fatal("allow-only-A: others must be refused")
+	}
+	// Allow list for a role.
+	set(AccessEntry{RoleID: role.ID, Allowed: true})
+	if !open(b, role.ID) || open(a) || inNav(a) {
+		t.Fatal("allow-only-role")
+	}
+	// User deny: the rest stays open.
+	set(AccessEntry{UserID: a.ID, Allowed: false})
+	if open(a) || !open(b) || inNav(a) || !inNav(b) {
+		t.Fatal("user deny")
+	}
+	// Role deny.
+	set(AccessEntry{RoleID: role.ID, Allowed: false})
+	if open(b, role.ID) || !open(b) || !open(a) {
+		t.Fatal("role deny")
 	}
 }
