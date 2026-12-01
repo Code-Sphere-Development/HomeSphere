@@ -189,3 +189,62 @@ func TestRequestsAreAtomicAndPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRequestsNeverTouchTheStatusDir(t *testing.T) {
+	s, dir := newSvc(t)
+	if err := s.RequestUpdate("anna"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Fatal("status directory created by the core")
+	}
+}
+
+func TestTidy(t *testing.T) {
+	s, _ := newSvc(t)
+	if err := s.RequestUpdate("anna"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RequestCheck("anna"); err != nil {
+		t.Fatal(err)
+	}
+	exists := func(name string) bool { _, err := os.Lstat(filepath.Join(s.requestDir, name)); return err == nil }
+	touch := func(name string, at time.Time) {
+		if err := os.Chtimes(filepath.Join(s.requestDir, name), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	touch("request", t0)
+	touch("check-request", t0)
+	s.Tidy(Status{State: StateIdle})
+	if !exists("request") || !exists("check-request") {
+		t.Fatal("fresh requests removed while nothing runs")
+	}
+	// The host took the request: the core removes its files.
+	s.Tidy(Status{State: StateRunning})
+	if exists("request") || exists("check-request") {
+		t.Fatal("requests kept while the update runs")
+	}
+	// Nobody picked them up: kept for the whole wait of the host service (20 minutes), removed after the TTL.
+	if err := s.RequestUpdate("anna"); err != nil {
+		t.Fatal(err)
+	}
+	touch("request", t0.Add(-21*time.Minute))
+	s.Tidy(Status{State: StateIdle})
+	if !exists("request") {
+		t.Fatal("request tidied away while the host service may still wait for the lock")
+	}
+	touch("request", t0.Add(-26*time.Minute))
+	s.Tidy(Status{State: StateIdle})
+	if exists("request") {
+		t.Fatal("stale request kept")
+	}
+	// A directory or link named like a request is left alone.
+	if err := os.Mkdir(filepath.Join(s.requestDir, "request"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.Tidy(Status{State: StateRunning})
+	if !exists("request") {
+		t.Fatal("directory removed")
+	}
+}

@@ -31,7 +31,7 @@
 
   const POLL_MS = 5000;
   // How long a request may wait for the host service before the page gives up waiting.
-  const PICKUP_MS = 90_000;
+  const PICKUP_MS = 300_000;
   const TERMINAL = ['done', 'failed', 'rolled_back'];
 
   let status = $state<UpdateStatus | null>(null);

@@ -131,11 +131,11 @@ Host an; der Kern selbst hat keinen Zugriff auf den Host. Einmalig auf dem Serve
 `homesphere-check.service` (`check --from-request`) und `homesphere-check.timer` mit `homesphere-check-timer.service`
 (`check`: Prüfung 5 Minuten nach dem Start und alle 6 Stunden). Jeder Dienst bearbeitet nur eine neue Datei `request`
 beziehungsweise `check-request` (je eine eigene Marke); eine Datei mit einem Datum mehr als eine Minute in der Zukunft wird
-ignoriert. Die Dienste mit Pfad-Auslöser haben ein Startlimit (10 Starts in 60 s). Die Pfade stammen aus `SMARTHOME_DIR` und
+ignoriert. Die Dienste und Pfad-Units haben bewusst kein Start- und Trigger-Limit: Ein erreichtes Limit würde die Pfad-Unit dauerhaft in `failed` setzen, und ein Lauf ohne neue Anforderung kostet nur ein `find`. Die Pfade stammen aus `SMARTHOME_DIR` und
 `HOMESPHERE_SRC` zum Zeitpunkt der Installation (nur `A-Z a-z 0-9 . _ / -`). Ohne Agent bleiben die Knöpfe gesperrt und die
-Seite verweist hierher. `uninstall-agent` entfernt die Units sowie `update-status/status.json` und `update-state/`; die
+Seite verweist hierher. `uninstall-agent` stoppt die laufenden Dienste, entfernt die Units sowie `update-status/status.json` und `update-state/`; die
 Oberfläche hält den Agenten spätestens 13 Stunden nach der letzten Prüfung für fehlend. Wird eine Anforderung innerhalb von
-90 Sekunden nicht abgeholt, meldet die Seite das.
+5 Minuten nicht abgeholt, meldet die Seite das (der Dienst kann bis dahin auf eine laufende Prüfung warten).
 
 Sicherheit: Root schreibt, löscht und ändert nichts im Baum des Kerns (`data/core/…`), denn der Kern könnte jeden Pfad dort
 durch einen Link ersetzen.

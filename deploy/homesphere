@@ -183,12 +183,18 @@ set_step() {
     write_status
 }
 
-# git_fetch REPO: bounded in time (a stalled server must not hold the lock for
-# ever): 2 minutes overall, abort below 1 kB/s for 30 s.
-git_fetch() {
+# git_net SECONDS REPO ARGS...: a git call that talks to the server, bounded in
+# time (a stalled server must not hold the lock for ever): SECONDS overall,
+# abort below 1 kB/s for 30 s.
+git_net() {
+    secs="$1"
+    repo="$2"
+    shift 2
     export GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30
-    if command -v timeout >/dev/null 2>&1; then timeout 120 git -C "$1" fetch --quiet; else git -C "$1" fetch --quiet; fi
+    if command -v timeout >/dev/null 2>&1; then timeout "$secs" git -C "$repo" "$@"; else git -C "$repo" "$@"; fi
 }
+
+git_fetch() { git_net 120 "$1" fetch --quiet; }
 
 # do_check fetches every checkout and writes check.json: HEAD of each and
 # the commits upstream has beyond it (newest first, at most 30). The
@@ -383,7 +389,7 @@ prune() {
 pull_repo() {
     [ -d "$1/.git" ] || fail "$1 ist kein git-Checkout"
     [ -z "$(git -C "$1" status --porcelain --untracked-files=no)" ] || fail "$1 hat lokale Änderungen – erst aufräumen"
-    git -C "$1" pull --ff-only --quiet || fail "git pull in $1 fehlgeschlagen (Branch abgewichen?)"
+    git_net 300 "$1" pull --ff-only --quiet || fail "git pull in $1 fehlgeschlagen (Branch abgewichen?)"
 }
 
 # build_plugins OUT builds every plugin checkout into OUT/<id>/.
@@ -600,6 +606,7 @@ Description=HomeSphere: update requested from the web interface
 
 [Path]
 PathChanged=$UPD
+TriggerLimitIntervalSec=0
 
 [Install]
 WantedBy=multi-user.target
@@ -607,9 +614,9 @@ UNIT
     cat >"$SYSTEMD_DIR/homesphere-update.service" <<UNIT
 [Unit]
 Description=HomeSphere: update
-# Moderate rate limit for path events (a core spamming the directory).
-StartLimitIntervalSec=60
-StartLimitBurst=10
+# No start limit: when hit, the path unit would fail and stop watching for
+# good. A run without a new request only costs a find.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
@@ -622,6 +629,7 @@ Description=HomeSphere: update check requested from the web interface
 
 [Path]
 PathChanged=$UPD
+TriggerLimitIntervalSec=0
 
 [Install]
 WantedBy=multi-user.target
@@ -629,8 +637,7 @@ UNIT
     cat >"$SYSTEMD_DIR/homesphere-check.service" <<UNIT
 [Unit]
 Description=HomeSphere: check for updates
-StartLimitIntervalSec=60
-StartLimitBurst=10
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
@@ -669,6 +676,9 @@ UNIT
 cmd_uninstall_agent() {
     need_root
     systemctl disable --now homesphere-update.path homesphere-check.path homesphere-check.timer || true
+    # A running service writes status.json in its EXIT trap: wait for it to end
+    # before the status is removed below.
+    systemctl stop homesphere-update.service homesphere-check.service homesphere-check-timer.service || true
     for u in $UNITS; do rm -f "$SYSTEMD_DIR/$u"; done
     systemctl daemon-reload
     # Without the agent nothing is current any more: the interface must not

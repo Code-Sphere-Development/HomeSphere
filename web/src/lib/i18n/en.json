@@ -1375,7 +1375,7 @@
       "waiting": "Waiting for HomeSphere …",
       "no_agent": "The update service on the server is not set up. Set it up on the server with \"sudo homesphere install-agent\" (see docs/betrieb.md, section \"Update aus dem Quellcode\").",
       "err_no_agent": "The update service on the server is not set up.",
-      "not_picked_up": "The request was not picked up – please check the service on the server (homesphere install-agent).",
+      "not_picked_up": "The request was not picked up yet. Is a check running? Otherwise please check the service on the server (homesphere install-agent).",
       "err_busy": "An update is already running."
     },
     "helpers": {
