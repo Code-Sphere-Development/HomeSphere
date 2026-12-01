@@ -1403,6 +1403,7 @@
     "settings": {
       "title": "System settings",
       "groups": {
+        "general": "General",
         "access": "Access",
         "security": "Security and periods",
         "retention": "Retention",
@@ -1433,7 +1434,7 @@
         "history_retention_overrides": "History: exceptions per capability (JSON)",
         "plugin_command_timeout": "Plugin: command timeout",
         "plugin_start_timeout": "Plugin: start timeout",
-        "plugin_locale": "Language for plugins",
+        "plugin_locale": "System language",
         "backup_schedule": "Daily backup at (HH:MM, empty = off)",
         "backup_keep": "Backups to keep",
         "backup_target_dir": "Additional backup directory (absolute path, empty = none)",
@@ -1453,6 +1454,7 @@
         }
       },
       "key_hints": {
+        "plugin_locale": "Language for device names and messages of the plugins. Changing it restarts the plugins; names you set yourself are kept.",
         "security": {
           "require_admin_2fa": "Recommended as soon as the platform is reachable from outside."
         },

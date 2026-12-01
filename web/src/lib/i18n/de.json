@@ -1403,6 +1403,7 @@
     "settings": {
       "title": "Systemeinstellungen",
       "groups": {
+        "general": "Allgemein",
         "access": "Zugang",
         "security": "Sicherheit und Fristen",
         "retention": "Aufbewahrung",
@@ -1433,7 +1434,7 @@
         "history_retention_overrides": "Verlauf: Ausnahmen je Fähigkeit (JSON)",
         "plugin_command_timeout": "Plugin: Frist für Befehle",
         "plugin_start_timeout": "Plugin: Frist für den Start",
-        "plugin_locale": "Sprache für Plugins",
+        "plugin_locale": "Systemsprache",
         "backup_schedule": "Tägliche Sicherung um (HH:MM, leer = aus)",
         "backup_keep": "Aufzubewahrende Sicherungen",
         "backup_target_dir": "Zusätzliches Sicherungsverzeichnis (absoluter Pfad, leer = keins)",
@@ -1453,6 +1454,7 @@
         }
       },
       "key_hints": {
+        "plugin_locale": "Sprache für Gerätenamen und Meldungen der Plugins. Beim Wechsel starten die Plugins neu; Namen, die du selbst vergeben hast, bleiben.",
         "security": {
           "require_admin_2fa": "Empfohlen, sobald die Plattform von außen erreichbar ist."
         },

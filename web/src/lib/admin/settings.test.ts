@@ -61,6 +61,13 @@ test('security.require_admin_2fa is a boolean checkbox setting, sent as true/fal
   expect(same.body).toEqual({});
 });
 
+test('plugin_locale is the system language in the general group, with a hint of its own', () => {
+  const def = SETTINGS.find((d) => d.key === 'plugin_locale');
+  expect(def).toMatchObject({ kind: 'locale', group: 'general', hint: true });
+  expect(SETTINGS.filter((d) => d.group === 'plugins').map((d) => d.key)).not.toContain('plugin_locale');
+  expect(changedSettings(SETTINGS, { plugin_locale: 'de' }, { plugin_locale: 'en' }).body).toEqual({ plugin_locale: 'en' });
+});
+
 test('the task settings: days as whole numbers, the reminder time as HH:MM', () => {
   const tasks = SETTINGS.filter((d) => d.group === 'tasks').map((d) => [d.key, d.kind]);
   expect(tasks).toEqual([

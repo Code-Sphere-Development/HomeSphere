@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -126,8 +127,11 @@ type Host struct {
 	plugins map[string]*plugin
 	widgets dashboards.SpecMap // catalog of the enabled plugins' widgets; nil: to be built
 	ctx     context.Context    // set by Start; nil before
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup // supervisors
+	// sentLocale is the system language the running plugins were started
+	// with (set by Start and ApplyLocale).
+	sentLocale string
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup // supervisors
 }
 
 // NewHost creates a host; Start discovers and starts the plugins. bus may
@@ -217,6 +221,7 @@ func (h *Host) Start(ctx context.Context) error {
 	hctx, cancel := context.WithCancel(ctx)
 	h.mu.Lock()
 	h.ctx, h.cancel = hctx, cancel
+	h.sentLocale = h.locale(ctx)
 	for _, f := range all {
 		h.plugins[f.m.ID] = newPlugin(f.m, f.origin, f.enabled, conflicts[f.m.ID])
 	}
@@ -651,6 +656,39 @@ func (h *Host) applyEnabled(p *plugin, enabled bool) {
 	h.stopSupervisor(p)
 	h.markUnavailable(p) // also if it never connected
 	h.setStatus(p, StatusDisabled)
+}
+
+// ApplyLocale restarts the running plugins if the system language
+// (plugin_locale) differs from the one they were started with, so that they
+// report their devices and capabilities in the new language (the registry
+// lets names follow the plugin, see Registry.UpsertFromPlugin). Disabled and
+// stopped plugins pick it up at their next start. It returns once the
+// plugins are being restarted, not once they are ready.
+func (h *Host) ApplyLocale(ctx context.Context) {
+	h.ctlMu.Lock()
+	defer h.ctlMu.Unlock()
+	l := h.locale(ctx)
+	h.mu.Lock()
+	if h.ctx == nil || h.sentLocale == l {
+		h.mu.Unlock()
+		return
+	}
+	h.sentLocale = l
+	var running []*plugin
+	for _, p := range h.plugins {
+		if p.enabled && p.sup != nil {
+			running = append(running, p)
+		}
+	}
+	h.mu.Unlock()
+	slices.SortFunc(running, func(a, b *plugin) int { return strings.Compare(a.man.ID, b.man.ID) })
+	for _, p := range running {
+		slog.Info("plugins: system language changed, restarting plugin", "plugin", p.man.ID, "locale", l)
+		h.stopSupervisor(p)
+	}
+	for _, p := range running { // start together once all have stopped
+		h.startSupervisor(p)
+	}
 }
 
 // ReloadStored applies the stored enabled flag and configuration of a

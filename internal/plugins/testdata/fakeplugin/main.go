@@ -9,6 +9,8 @@
 //	FAKE_LOCK=1          also reports a lock "lock1" (device "dev3"), commands "lock"/"unlock"
 //	FAKE_STREAM=<kind>:<url>  answers stream requests with that source (needs FAKE_CAMERA;
 //	                     without it the plugin has no Stream method)
+//	FAKE_LOCALE=1        names the device and capability after the Welcome's locale
+//	                     ("Fake Switch"/"Power" for en, "Falscher Schalter"/"Strom" otherwise)
 //	FAKE_CRASH=once      exit(3) shortly after Ready, on the first run only
 //	                     (a marker file in the data directory remembers it)
 //	FAKE_CRASH=always    exit(3) shortly after Ready, on every run
@@ -45,11 +47,15 @@ func (h *handler) Start(ctx context.Context, c *pluginsdk.Client, config json.Ra
 		<-ctx.Done()
 		return ctx.Err()
 	}
+	devName, capName := "Fake Switch", "Power"
+	if os.Getenv("FAKE_LOCALE") == "1" && c.Locale() != "en" {
+		devName, capName = "Falscher Schalter", "Strom"
+	}
 	err := c.UpsertDevice(pluginsdk.Device{
 		ExternalID: "dev1",
-		Name:       "Fake Switch",
+		Name:       devName,
 		Capabilities: []pluginsdk.Capability{
-			{ExternalID: "cap1", Key: "power", Name: "Power", Type: pluginsdk.TypeSwitch, ConfirmsState: true},
+			{ExternalID: "cap1", Key: "power", Name: capName, Type: pluginsdk.TypeSwitch, ConfirmsState: true},
 		},
 	})
 	if err != nil {
