@@ -5,7 +5,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"smarthome/internal/ghrelease"
 	"smarthome/internal/market"
@@ -16,15 +18,26 @@ import (
 // fakePluginGitHub is the GitHub plugin source; err, if set, is returned
 // by Install, Update and Remove.
 type fakePluginGitHub struct {
-	recs   map[string]plugingh.Record
-	err    error
-	upToDt bool
+	recs     map[string]plugingh.Record
+	err      error
+	checkErr error // returned by Check instead of a record
+	upToDt   bool
+	// started/release, if set, make Install signal and wait; ctxErr is the
+	// state of Install's context afterwards.
+	started chan struct{}
+	release chan struct{}
+	ctxErr  error
 }
 
-func (f *fakePluginGitHub) Install(_ context.Context, repo string) (plugingh.Record, string, error) {
+func (f *fakePluginGitHub) Install(ctx context.Context, repo string) (plugingh.Record, string, error) {
 	r, err := ghrelease.ParseRepo(repo)
 	if err != nil {
 		return plugingh.Record{}, "", err
+	}
+	if f.started != nil {
+		f.started <- struct{}{}
+		<-f.release
+		f.ctxErr = ctx.Err()
 	}
 	if f.err != nil {
 		return plugingh.Record{}, "", f.err
@@ -36,6 +49,9 @@ func (f *fakePluginGitHub) Install(_ context.Context, repo string) (plugingh.Rec
 }
 
 func (f *fakePluginGitHub) Check(_ context.Context, id string) (plugingh.Record, error) {
+	if f.checkErr != nil {
+		return plugingh.Record{}, f.checkErr
+	}
 	rec, ok := f.recs[id]
 	if !ok {
 		return plugingh.Record{}, plugingh.ErrNotFound
@@ -184,5 +200,61 @@ func TestPluginGitHubErrorCodes(t *testing.T) {
 	gh.err = market.ErrBusy
 	if r := admin.do("POST", "/api/v1/admin/plugins/tuya/github/update", nil); !bytes.Contains(r.raw, []byte(`"code":"busy"`)) {
 		t.Errorf("busy: %s", r.raw)
+	}
+}
+
+// TestPluginGitHubInstallOutlivesRequest: a closed tab or a proxy timeout in
+// the middle of an install neither cancels the work nor loses its audit entry.
+func TestPluginGitHubInstallOutlivesRequest(t *testing.T) {
+	gh := &fakePluginGitHub{recs: map[string]plugingh.Record{}, started: make(chan struct{}), release: make(chan struct{})}
+	e := newEnv(t, func(d *Deps) { d.PluginGitHub = gh })
+	admin, _ := e.signedIn("admin", true)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, "POST", e.srv.URL+"/api/v1/admin/plugins/github", strings.NewReader(`{"repo":"acme/tuya"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if admin.origin != "" {
+		req.Header.Set("Origin", admin.origin)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if resp, err := admin.client.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	<-gh.started
+	cancel() // the client goes away while the install runs
+	<-done
+	time.Sleep(300 * time.Millisecond) // the server notices the closed connection
+	close(gh.release)
+
+	var n int
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := e.db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action = 'plugin.install' AND details LIKE '%acme/tuya%'`).Scan(&n); err == nil && n == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n != 1 {
+		t.Fatalf("audit entries after a cancelled request: %d", n)
+	}
+	if gh.ctxErr != nil {
+		t.Fatalf("the install saw a cancelled context: %v", gh.ctxErr)
+	}
+}
+
+// TestPluginGitHubCheckDatabaseError: a failing lookup is a 500, not an
+// empty record with 200.
+func TestPluginGitHubCheckDatabaseError(t *testing.T) {
+	gh := &fakePluginGitHub{recs: map[string]plugingh.Record{}, checkErr: fmt.Errorf("database is locked")}
+	e := newEnv(t, func(d *Deps) { d.PluginGitHub = gh })
+	admin, _ := e.signedIn("admin", true)
+	if r := admin.do("POST", "/api/v1/admin/plugins/tuya/github/check", nil); r.status != http.StatusInternalServerError {
+		t.Fatalf("check: %d %s", r.status, r.raw)
 	}
 }

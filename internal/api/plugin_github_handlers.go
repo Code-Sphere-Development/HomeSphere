@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -12,6 +13,19 @@ import (
 	"smarthome/internal/plugingh"
 	"smarthome/internal/plugins"
 )
+
+// pluginGitHubTimeout bounds an install, update or removal that runs
+// detached from its request.
+const pluginGitHubTimeout = 15 * time.Minute
+
+// detach lets the work of a request outlive it: a closed tab or a proxy
+// timeout must neither stop an install halfway nor lose its audit entry. The
+// returned request carries the detached context (values kept), so the audit
+// written with it is not cancelled either.
+func detach(r *http.Request) (*http.Request, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), pluginGitHubTimeout)
+	return r.WithContext(ctx), cancel
+}
 
 // CodeNotRemovable: DELETE /admin/plugins/{id} removes plugins installed
 // from GitHub only.
@@ -81,6 +95,8 @@ func (s *server) recordPluginGitHub(r *http.Request, rec plugingh.Record, previo
 // adminInstallPluginGitHub installs the latest release of {"repo": …}
 // (disabled; a plugin of the same ID from another source: 409 id_taken).
 func (s *server) adminInstallPluginGitHub(w http.ResponseWriter, r *http.Request) {
+	r, cancel := detach(r)
+	defer cancel()
 	var in struct {
 		Repo string `json:"repo"`
 	}
@@ -103,12 +119,19 @@ func (s *server) adminCheckPluginGitHub(w http.ResponseWriter, r *http.Request) 
 		notFound(w, r)
 		return
 	}
-	// A failed check is part of the record (last_error), not an error here.
+	// A failed check is part of the record (last_error), not an error here;
+	// without a record (a database error) there is nothing to show.
+	if err != nil && rec.PluginID == "" {
+		internalError(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, newPluginGithubView(rec))
 }
 
 // adminUpdatePluginGitHub installs the newer release (409 up_to_date if none).
 func (s *server) adminUpdatePluginGitHub(w http.ResponseWriter, r *http.Request) {
+	r, cancel := detach(r)
+	defer cancel()
 	rec, prev, err := s.deps.PluginGitHub.Update(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
 		s.pluginGitHubError(w, r, err)
@@ -123,6 +146,8 @@ func (s *server) adminUpdatePluginGitHub(w http.ResponseWriter, r *http.Request)
 // market_managed), bundled and hand-placed ones are not removable (409
 // not_removable).
 func (s *server) adminRemovePlugin(w http.ResponseWriter, r *http.Request) {
+	r, cancel := detach(r)
+	defer cancel()
 	id := chi.URLParam(r, "id")
 	list, err := s.deps.PluginGitHub.List(r.Context())
 	if err != nil {
