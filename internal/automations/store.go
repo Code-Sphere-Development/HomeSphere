@@ -377,6 +377,7 @@ func (s *Service) Traces(ctx context.Context, id string, limit int, cursor strin
 func (s *Service) HandleDeviceMerged(ctx context.Context, fromID, intoID string) error {
 	var bad []error
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		bad = nil // the transaction may run again
 		rows, err := tx.QueryContext(ctx, `SELECT id, definition_json FROM automations WHERE instr(definition_json, ?) > 0`, fromID)
 		if err != nil {
 			return err

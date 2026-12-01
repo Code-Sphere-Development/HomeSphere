@@ -109,8 +109,8 @@ func (r *Registry) UpdateDevice(ctx context.Context, id string, p DevicePatch) e
 		return fmt.Errorf("%w: name required", ErrInvalid)
 	}
 	eff := newEffects()
-	eff.device(id)
-	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+	err := r.txFx(ctx, eff, func(tx *sql.Tx) error {
+		eff.device(id)
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM devices WHERE id=?`, id).Scan(&n); err != nil {
 			return err
@@ -210,7 +210,7 @@ func (r *Registry) CapabilityDisabled(ctx context.Context, capID string) (bool, 
 // Groups are deleted the same way; groups that lost members are updated.
 func (r *Registry) DeleteDevice(ctx context.Context, id string) error {
 	eff := newEffects()
-	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+	err := r.txFx(ctx, eff, func(tx *sql.Tx) error {
 		n, err := r.deleteDeviceTx(ctx, tx, id)
 		if err != nil {
 			return err
@@ -314,7 +314,7 @@ func (r *Registry) UpdateCapability(ctx context.Context, id string, p Capability
 		}
 	}
 	eff := newEffects()
-	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+	err := r.txFx(ctx, eff, func(tx *sql.Tx) error {
 		c, err := scanCapability(tx.QueryRowContext(ctx, `SELECT `+capCols+` FROM capabilities c WHERE c.id = ?`, id))
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound

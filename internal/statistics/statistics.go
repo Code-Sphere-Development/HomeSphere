@@ -43,31 +43,81 @@ type Hour struct {
 
 // Service compiles and reads statistics.
 type Service struct {
-	db  *store.DB
-	now func() time.Time
-	log *slog.Logger
+	db         *store.DB
+	now        func() time.Time
+	log        *slog.Logger
+	startDelay time.Duration
 }
+
+// DefaultStartDelay is how long Run waits before its first compile: right
+// after a core start plugin ingest and the catch-up on the backlog (one write
+// transaction per hour) compete for the single SQLite write lock.
+const DefaultStartDelay = 60 * time.Second
 
 // New returns the service.
 func New(db *store.DB, log *slog.Logger) *Service {
-	return &Service{db: db, now: time.Now, log: log}
+	return &Service{db: db, now: time.Now, log: log, startDelay: DefaultStartDelay}
 }
 
-// Run compiles finished hours at start and every Interval until ctx ends,
-// and drops statistics older than RetentionDays.
+// SetStartDelay changes the wait of Run before its first compile (default
+// DefaultStartDelay; 0 or less: none). Call it before Run.
+func (s *Service) SetStartDelay(d time.Duration) { s.startDelay = d }
+
+// Run compiles finished hours StartDelay after the start and then every
+// Interval until ctx ends, and drops statistics older than RetentionDays.
 func (s *Service) Run(ctx context.Context) {
+	if d := s.firstDelay(ctx); d > 0 {
+		t := time.NewTimer(d)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+	}
 	for {
 		if err := s.Compile(ctx); err != nil && ctx.Err() == nil {
 			s.log.Warn("statistics: compile", "err", err)
 		}
 		if err := s.Prune(ctx); err != nil && ctx.Err() == nil {
 			s.log.Warn("statistics: prune", "err", err)
+		} else if err == nil {
+			s.recordRun(ctx)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(Interval):
 		}
+	}
+}
+
+// overdueStartDelay is the first run's wait when the last complete one is
+// more than two Intervals ago: frequent restarts (a crash loop) must not keep
+// the statistics from running.
+const overdueStartDelay = 10 * time.Second
+
+// firstDelay is the wait before the first run: startDelay, or only
+// overdueStartDelay if a recorded last run is known and long overdue.
+func (s *Service) firstDelay(ctx context.Context) time.Duration {
+	if s.startDelay <= 0 {
+		return 0
+	}
+	var v string
+	if err := s.db.QueryRowContext(ctx, `SELECT last_run_at FROM statistics_run WHERE id = 1`).Scan(&v); err != nil {
+		return s.startDelay // no run recorded yet (or unreadable): the normal delay
+	}
+	last, err := store.ParseTime(v)
+	if err != nil || s.now().Sub(last) <= 2*Interval {
+		return s.startDelay
+	}
+	return min(s.startDelay, overdueStartDelay)
+}
+
+func (s *Service) recordRun(ctx context.Context) {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO statistics_run(id, last_run_at) VALUES (1, ?)
+		ON CONFLICT(id) DO UPDATE SET last_run_at = excluded.last_run_at`, store.FormatTime(s.now())); err != nil && ctx.Err() == nil {
+		s.log.Warn("statistics: record run", "err", err)
 	}
 }
 
@@ -237,7 +287,10 @@ func (s *Service) compileHour(ctx context.Context, h time.Time, current map[stri
 		}
 	}
 	sort.Strings(ids)
-	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+	// current advances only after the commit: the transaction may run again.
+	next := make(map[string]state, len(ids))
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		clear(next)
 		for _, id := range ids {
 			var a acc
 			st, had := current[id]
@@ -261,7 +314,7 @@ func (s *Service) compileHour(ctx context.Context, h time.Time, current map[stri
 			}
 			if had {
 				a.span(st, end.Sub(at).Seconds())
-				current[id] = st
+				next[id] = st
 			}
 			if !a.hasValue && !a.hasOn {
 				continue
@@ -287,6 +340,13 @@ func (s *Service) compileHour(ctx context.Context, h time.Time, current map[stri
 			ON CONFLICT(id) DO UPDATE SET compiled_until = excluded.compiled_until`, store.FormatTime(end))
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	for id, st := range next {
+		current[id] = st
+	}
+	return nil
 }
 
 func (s *Service) compiledUntil(ctx context.Context) (time.Time, error) {

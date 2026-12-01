@@ -36,9 +36,12 @@ type env struct {
 	nextExt  int
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvBusy(t, store.DefaultBusyTimeout) }
+
+// newEnvBusy is newEnv with another SQLite busy timeout.
+func newEnvBusy(t *testing.T, busy time.Duration) *env {
 	t.Helper()
-	db, err := store.Open(filepath.Join(t.TempDir(), "h.db"))
+	db, err := store.OpenWithBusyTimeout(filepath.Join(t.TempDir(), "h.db"), busy)
 	if err != nil {
 		t.Fatal(err)
 	}

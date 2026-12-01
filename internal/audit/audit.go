@@ -361,6 +361,7 @@ func (l *Log) Prune(ctx context.Context, now time.Time) (int, error) {
 	cutoff := func(d int) string { return store.FormatTime(now.Add(-time.Duration(d) * 24 * time.Hour)) }
 	total := 0
 	err = l.db.Tx(ctx, func(tx *sql.Tx) error {
+		total = 0 // the transaction may run again
 		for _, q := range []struct {
 			sec  int
 			days int

@@ -404,6 +404,7 @@ func (s *Service) bind(ctx context.Context, chatID int64, code string) (string, 
 	var userID string
 	bound := false
 	err := s.cfg.DB.Tx(ctx, func(tx *sql.Tx) error {
+		bound = false // the transaction may run again
 		var exp string
 		err := tx.QueryRowContext(ctx, `DELETE FROM telegram_link_codes WHERE code_hash = ? RETURNING user_id, expires_at`,
 			hashCode(code)).Scan(&userID, &exp)

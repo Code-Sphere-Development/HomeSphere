@@ -45,6 +45,33 @@ const (
 	DefaultFlushInterval = time.Second
 	DefaultMaxBatch      = 500
 	DefaultPruneInterval = time.Hour
+	// DefaultStartDelay is how long after Run starts the first prune waits:
+	// right after a core start plugin ingest and the statistics catch-up
+	// compete for the single SQLite write lock.
+	DefaultStartDelay = 60 * time.Second
+	// DefaultShutdownFlushAttempts and DefaultShutdownRetryWait bound the final
+	// flush at shutdown: up to 3 attempts over about 2 s.
+	DefaultShutdownFlushAttempts = 3
+	DefaultShutdownRetryWait     = time.Second
+	// DefaultShutdownBudget is the deadline of the whole final flush, passed
+	// down to the database calls; it must fit Docker's 10 s stop timeout.
+	DefaultShutdownBudget = 5 * time.Second
+	// shutdownTxAttempts is the Tx retry count on that path (the deadline
+	// bounds it as well).
+	shutdownTxAttempts = 2
+
+	// overdueStartDelay is the first prune's wait when the last one is more
+	// than two intervals ago: a crash loop must not postpone retention forever.
+	overdueStartDelay = 10 * time.Second
+
+	// DefaultFlushTimeout bounds a routine flush: the Run loop reads no
+	// events meanwhile, so it must not wait out a long busy timeout.
+	DefaultFlushTimeout = 5 * time.Second
+
+	lookupTimeout    = 2 * time.Second  // one capability lookup
+	lookupBackoffMin = time.Second      // pause of lookups after a failure, doubling ...
+	lookupBackoffMax = 30 * time.Second // ... up to this
+	lookupLogEvery   = 10 * time.Second // at most one lookup error log per interval
 
 	// DiagPrefix marks attributes of a reported value that are noise
 	// (signal strength, uptime, …): plugins name them like this and they are
@@ -87,6 +114,17 @@ type Config struct {
 	FlushInterval time.Duration
 	MaxBatch      int
 	PruneInterval time.Duration
+	// PruneDelay is the wait before the first prune (0: DefaultStartDelay,
+	// negative: prune right away).
+	PruneDelay time.Duration
+	// ShutdownFlushAttempts and ShutdownRetryWait override the defaults of the
+	// final flush at shutdown.
+	ShutdownFlushAttempts int
+	ShutdownRetryWait     time.Duration
+	// ShutdownBudget is the deadline of the final flush (default 5 s).
+	ShutdownBudget time.Duration
+	// FlushTimeout is the deadline of a routine flush (default 5 s).
+	FlushTimeout time.Duration
 }
 
 type row struct {
@@ -105,12 +143,23 @@ type Writer struct {
 	cfg Config
 	sub *events.Subscription
 
-	flushes atomic.Uint64
+	flushes       atomic.Uint64
+	flushFailures atomic.Uint64
+	lost          atomic.Uint64
 
 	// Owned by the Run goroutine.
 	last    map[string]lastValue
 	groups  map[string]bool // capability ID -> is a group capability
 	pending []row
+	// deferred are events whose capability lookup failed; the next flush
+	// looks them up again, so a busy database does not make the writer forget
+	// them.
+	deferred []events.Event
+	// While lookups keep failing they pause until lookupRetryAt.
+	lookupRetryAt  time.Time
+	lookupBackoff  time.Duration
+	lookupLoggedAt time.Time
+	lookupSkipped  int // errors not logged since lookupLoggedAt
 }
 
 // NewWriter subscribes to bus right away, so no state change published
@@ -132,6 +181,21 @@ func NewWriter(db *store.DB, bus *events.Bus, cfg Config) *Writer {
 	if cfg.PruneInterval <= 0 {
 		cfg.PruneInterval = DefaultPruneInterval
 	}
+	if cfg.PruneDelay == 0 {
+		cfg.PruneDelay = DefaultStartDelay
+	}
+	if cfg.ShutdownFlushAttempts <= 0 {
+		cfg.ShutdownFlushAttempts = DefaultShutdownFlushAttempts
+	}
+	if cfg.ShutdownRetryWait <= 0 {
+		cfg.ShutdownRetryWait = DefaultShutdownRetryWait
+	}
+	if cfg.FlushTimeout <= 0 {
+		cfg.FlushTimeout = DefaultFlushTimeout
+	}
+	if cfg.ShutdownBudget <= 0 {
+		cfg.ShutdownBudget = DefaultShutdownBudget
+	}
 	return &Writer{db: db, cfg: cfg, sub: bus.SubscribeWithStats(cfg.Buffer, events.KindState),
 		last: map[string]lastValue{}, groups: map[string]bool{}}
 }
@@ -140,12 +204,16 @@ func NewWriter(db *store.DB, bus *events.Bus, cfg Config) *Writer {
 // buffer was full (they are not in the history).
 func (w *Writer) Dropped() uint64 { return w.sub.Dropped() }
 
+// Lost is the number of events and rows the writer gave up on because its
+// pending queues were full while the database refused writes.
+func (w *Writer) Lost() uint64 { return w.lost.Load() }
+
 // Flushes is the number of batch transactions committed so far.
 func (w *Writer) Flushes() uint64 { return w.flushes.Load() }
 
 // Run collects events until ctx is done, then writes what is pending and
 // returns. Database access of the writer itself ignores ctx so that nothing
-// pending is lost at shutdown. Old rows are pruned right away and then every PruneInterval.
+// pending is lost at shutdown. Old rows are pruned PruneDelay after the start and then every PruneInterval.
 func (w *Writer) Run(ctx context.Context) {
 	defer w.sub.Cancel()
 	var wg sync.WaitGroup
@@ -154,19 +222,23 @@ func (w *Writer) Run(ctx context.Context) {
 
 	tick := time.NewTicker(w.cfg.FlushInterval)
 	defer tick.Stop()
+	flushFailed := false
 	for {
 		select {
 		case <-ctx.Done():
 			w.drain()
-			w.flush()
+			w.shutdownFlush()
 			return
 		case ev := <-w.sub.C:
 			w.add(ev)
-			if len(w.pending) >= w.cfg.MaxBatch {
-				w.flush()
+			// After a failed flush the next one waits for the tick: otherwise
+			// every event would start another doomed flush and the loop would
+			// stop reading the bus.
+			if len(w.pending) >= w.cfg.MaxBatch && !flushFailed {
+				flushFailed = !w.flush()
 			}
 		case <-tick.C:
-			w.flush()
+			flushFailed = !w.flush()
 		}
 	}
 }
@@ -186,13 +258,39 @@ func (w *Writer) drain() {
 	}
 }
 
+// add takes an event. While events wait for a lookup (deferred), new ones
+// queue behind them, so the order per capability, and with it the comparison
+// with the last stored value, stays that of the bus.
 func (w *Writer) add(ev events.Event) {
-	se, ok := ev.Payload.(devices.StateEvent)
-	if !ok {
+	if len(w.deferred) > 0 {
+		w.deferEvent(ev)
 		return
 	}
-	if !w.storable(se.CapabilityID) {
+	w.process(ev)
+}
+
+func (w *Writer) deferEvent(ev events.Event) {
+	if len(w.deferred) >= maxPending {
+		w.lost.Add(1)
 		return
+	}
+	w.deferred = append(w.deferred, ev)
+}
+
+// process stores ev as a pending row (or drops it by the history's rules); it
+// reports false if the capability lookup failed and the event was deferred.
+func (w *Writer) process(ev events.Event) bool {
+	se, ok := ev.Payload.(devices.StateEvent)
+	if !ok {
+		return true
+	}
+	keep, err := w.storable(se.CapabilityID)
+	if err != nil {
+		w.deferEvent(ev) // do not drop it: look it up again with a later flush
+		return false
+	}
+	if !keep {
+		return true
 	}
 	reported, canon := stripDiag(se.State.Reported)
 	avail := string(se.State.Availability)
@@ -201,7 +299,7 @@ func (w *Writer) add(ev events.Event) {
 	}
 	cur := lastValue{avail: avail, reported: canon}
 	if prev, seen := w.last[se.CapabilityID]; seen && prev == cur {
-		return
+		return true
 	}
 	w.last[se.CapabilityID] = cur
 	r := row{capID: se.CapabilityID, ts: store.FormatTime(ev.At), avail: avail}
@@ -209,26 +307,154 @@ func (w *Writer) add(ev events.Event) {
 		r.reported = string(reported)
 	}
 	w.pending = append(w.pending, r)
+	return true
 }
 
 // storable reports whether the history keeps capID: it must exist and must
-// not be a group (a group's state is derived from its members').
-func (w *Writer) storable(capID string) bool {
+// not be a group (a group's state is derived from its members'). A failed
+// lookup is an error, not "no": the caller keeps the event, and nothing is
+// cached. While lookups are paused after a failure it fails without a query.
+func (w *Writer) storable(capID string) (bool, error) {
 	if isGroup, ok := w.groups[capID]; ok {
-		return !isGroup
+		return !isGroup, nil
 	}
+	if time.Now().Before(w.lookupRetryAt) {
+		return false, errLookupPaused
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), lookupTimeout)
+	defer cancel()
 	var isGroup bool
-	err := w.db.QueryRowContext(context.Background(), `SELECT d.is_group FROM capabilities c JOIN devices d ON d.id = c.device_id
+	err := w.db.QueryRowContext(ctx, `SELECT d.is_group FROM capabilities c JOIN devices d ON d.id = c.device_id
 		WHERE c.id = ?`, capID).Scan(&isGroup)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false // deleted meanwhile; not cached
+		return false, nil // deleted meanwhile; not cached
 	}
 	if err != nil {
-		slog.Error("history: look up capability", "capability_id", capID, "err", err)
-		return false
+		w.lookupFailed(err)
+		return false, err
 	}
+	w.lookupBackoff = 0
 	w.groups[capID] = isGroup
-	return !isGroup
+	return !isGroup, nil
+}
+
+var errLookupPaused = errors.New("history: capability lookups paused after an error")
+
+// lookupFailed pauses lookups with a doubling backoff and logs the error at
+// most once per lookupLogEvery (with the number of errors left out).
+func (w *Writer) lookupFailed(err error) {
+	w.lookupBackoff = min(max(w.lookupBackoff*2, lookupBackoffMin), lookupBackoffMax)
+	now := time.Now()
+	w.lookupRetryAt = now.Add(w.lookupBackoff)
+	if now.Sub(w.lookupLoggedAt) < lookupLogEvery {
+		w.lookupSkipped++
+		return
+	}
+	slog.Error("history: look up capability", "err", err, "more_errors", w.lookupSkipped, "retry_in", w.lookupBackoff)
+	w.lookupLoggedAt, w.lookupSkipped = now, 0
+}
+
+// retryDeferred looks up the events again whose lookup failed earlier: at most
+// insertChunk of them per call, with one query for all. If that fails, they
+// all stay deferred and lookups pause (unless force: the final flush tries
+// regardless).
+func (w *Writer) retryDeferred(ctx context.Context, force bool) {
+	if len(w.deferred) == 0 || (!force && time.Now().Before(w.lookupRetryAt)) {
+		return
+	}
+	n := min(len(w.deferred), insertChunk)
+	batch := w.deferred[:n]
+	ids := make([]any, 0, n)
+	seen := map[string]bool{}
+	for _, ev := range batch {
+		id := ev.Payload.(devices.StateEvent).CapabilityID
+		if _, ok := w.groups[id]; !ok && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) > 0 {
+		lctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+		defer cancel()
+		rows, err := w.db.QueryContext(lctx, `SELECT c.id, d.is_group FROM capabilities c JOIN devices d ON d.id = c.device_id
+			WHERE c.id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, ids...)
+		if err != nil {
+			w.lookupFailed(err)
+			return
+		}
+		found := map[string]bool{}
+		for rows.Next() {
+			var id string
+			var isGroup bool
+			if err := rows.Scan(&id, &isGroup); err != nil {
+				rows.Close()
+				w.lookupFailed(err)
+				return
+			}
+			found[id] = isGroup
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			w.lookupFailed(err)
+			return
+		}
+		w.lookupBackoff = 0
+		for id, isGroup := range found {
+			w.groups[id] = isGroup
+		}
+		// Capabilities not found were deleted meanwhile: add() drops those
+		// (its own lookup finds nothing either).
+	}
+	rest := append([]events.Event(nil), w.deferred[n:]...)
+	w.deferred = nil
+	for i, ev := range batch {
+		if !w.process(ev) { // a failed lookup: keep this and the rest, in order
+			w.deferred = append(w.deferred, batch[i+1:]...)
+			w.deferred = append(w.deferred, rest...)
+			return
+		}
+	}
+	w.deferred = rest
+}
+
+// shutdownFlush is the final flush, bounded by a deadline (ShutdownBudget)
+// that reaches the database calls: a few attempts with a pause between them,
+// so a lock held for a moment does not cost the last rows. It logs what is
+// lost. Deferred events do not count as a failure once the pending rows are
+// written.
+func (w *Writer) shutdownFlush() {
+	ctx, cancel := context.WithTimeout(context.Background(), w.cfg.ShutdownBudget)
+	defer cancel()
+	for attempt := 1; ; attempt++ {
+		// Work through all deferred events (in chunks) until the deadline.
+		for len(w.deferred) > 0 && ctx.Err() == nil {
+			before := len(w.deferred)
+			w.retryDeferred(ctx, true)
+			if len(w.deferred) >= before {
+				break // no progress: the lookups fail
+			}
+		}
+		if w.flushCtx(ctx, shutdownTxAttempts) {
+			break
+		}
+		if attempt >= w.cfg.ShutdownFlushAttempts || ctx.Err() != nil {
+			break
+		}
+		t := time.NewTimer(w.cfg.ShutdownRetryWait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+		case <-t.C:
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if len(w.pending) > 0 || len(w.deferred) > 0 {
+		slog.Error("history: shutdown flush incomplete, rows lost",
+			"rows_lost", len(w.pending), "events_lost", len(w.deferred))
+	}
 }
 
 // stripDiag removes the diag_ attributes from a reported JSON object and
@@ -260,13 +486,24 @@ func stripDiag(reported json.RawMessage) (stored json.RawMessage, canonical stri
 }
 
 // flush writes the pending rows in one transaction. On failure they stay
-// pending and are retried by the next flush.
-func (w *Writer) flush() {
-	ctx := context.Background() // also at shutdown: pending rows must reach the database
+// pending and are retried by the next flush. Deferred events are looked up
+// again first (bounded, see retryDeferred). It reports whether the pending
+// rows are written.
+func (w *Writer) flush() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), w.cfg.FlushTimeout)
+	defer cancel()
+	w.retryDeferred(ctx, false)
+	return w.flushCtx(ctx, 1) // rows stay pending anyway: no Tx retries
+}
+
+// flushCtx writes the pending rows with at most attempts tries of the
+// transaction.
+func (w *Writer) flushCtx(ctx context.Context, attempts int) bool {
 	if len(w.pending) == 0 {
-		return
+		return true
 	}
-	err := w.db.Tx(ctx, func(tx *sql.Tx) error {
+	txAttempts := attempts
+	err := w.db.TxN(ctx, txAttempts, func(tx *sql.Tx) error {
 		// Multi-row INSERTs keep the time the write lock is held short; a
 		// command waiting for the lock is the latency that matters.
 		for i := 0; i < len(w.pending); i += insertChunk {
@@ -290,17 +527,47 @@ func (w *Writer) flush() {
 	})
 	if err != nil {
 		slog.Error("history: write batch", "rows", len(w.pending), "err", err)
-		if len(w.pending) > maxPending {
-			w.pending = w.pending[len(w.pending)-maxPending:]
+		w.flushFailures.Add(1)
+		if over := len(w.pending) - maxPending; over > 0 {
+			slog.Error("history: pending queue full, oldest rows dropped", "rows", over)
+			w.lost.Add(uint64(over))
+			w.pending = w.pending[over:]
 		}
-		return
+		return false
 	}
 	w.flushes.Add(1)
 	w.pending = w.pending[:0]
+	return true
+}
+
+// firstPruneDelay is the wait before the first prune: PruneDelay, unless the
+// last one (history_meta) is recent, then until it is due again, or known to
+// be very overdue, then only overdueStartDelay, so frequent restarts cannot
+// keep retention from running.
+func (w *Writer) firstPruneDelay(ctx context.Context) time.Duration {
+	delay := max(w.cfg.PruneDelay, 0)
+	var v string
+	if err := w.db.QueryRowContext(ctx, `SELECT last_pruned_at FROM history_meta WHERE id = 1`).Scan(&v); err != nil {
+		return delay // no prune recorded yet (first start with this table): the normal delay
+	}
+	last, err := store.ParseTime(v)
+	if err != nil {
+		return delay
+	}
+	age := w.cfg.Now().Sub(last)
+	switch {
+	case age < 0:
+		return delay
+	case age < w.cfg.PruneInterval:
+		return max(delay, w.cfg.PruneInterval-age)
+	case age > 2*w.cfg.PruneInterval:
+		return min(delay, overdueStartDelay)
+	}
+	return delay
 }
 
 func (w *Writer) pruneLoop(ctx context.Context) {
-	t := time.NewTimer(0)
+	t := time.NewTimer(w.firstPruneDelay(ctx))
 	defer t.Stop()
 	for {
 		select {
@@ -310,10 +577,22 @@ func (w *Writer) pruneLoop(ctx context.Context) {
 		}
 		if n, err := w.Prune(ctx); err != nil && ctx.Err() == nil {
 			slog.Error("history: prune", "err", err)
-		} else if n > 0 {
-			slog.Info("history: pruned", "rows", n)
+		} else {
+			if n > 0 {
+				slog.Info("history: pruned", "rows", n)
+			}
+			if err == nil {
+				w.recordPrune(ctx)
+			}
 		}
 		t.Reset(w.cfg.PruneInterval)
+	}
+}
+
+func (w *Writer) recordPrune(ctx context.Context) {
+	if _, err := w.db.ExecContext(ctx, `INSERT INTO history_meta(id, last_pruned_at) VALUES (1, ?)
+		ON CONFLICT(id) DO UPDATE SET last_pruned_at = excluded.last_pruned_at`, store.FormatTime(w.cfg.Now())); err != nil && ctx.Err() == nil {
+		slog.Warn("history: record prune", "err", err)
 	}
 }
 

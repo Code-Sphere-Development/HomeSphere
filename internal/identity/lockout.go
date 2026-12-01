@@ -201,6 +201,7 @@ func (s *Service) RecordFailure(ctx context.Context, userID, kind string, c Clie
 	now := s.now()
 	var out *LockoutTriggered
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		out = nil // the transaction may run again
 		_, locked, err := lockedUntil(ctx, tx, userID, now)
 		if err != nil {
 			return err

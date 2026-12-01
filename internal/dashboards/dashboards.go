@@ -678,8 +678,10 @@ func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFact
 	if err := validate(ctx, l, Columns(ff), s.catalog, refs, stored); err != nil {
 		return 0, err
 	}
-	next := revision + 1
+	var newRev int // the new revision, set by the committed run
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		// The transaction may run again: work on copies.
+		l, next := l, revision+1
 		// Content of tabs the dashboard does not have (a stale editor
 		// after SetTabs) is dropped, so no orphans come back later.
 		tabs, err := tabsOf(ctx, tx, dashboardID)
@@ -707,6 +709,7 @@ func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFact
 			return err
 		}
 		if n, _ := res.RowsAffected(); n == 1 {
+			newRev = next
 			return nil
 		}
 		if revision != 0 {
@@ -730,12 +733,13 @@ func (s *Service) SetLayout(ctx context.Context, dashboardID string, ff FormFact
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrLayoutConflict // someone stored a layout meanwhile
 		}
+		newRev = next
 		return nil
 	})
 	if err != nil {
 		return 0, err
 	}
-	return next, nil
+	return newRev, nil
 }
 
 // DeleteLayout removes the own layout of a dashboard for ff (it inherits
@@ -847,6 +851,7 @@ func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.
 func (s *Service) HandleDeviceMerged(ctx context.Context, fromID, intoID string) error {
 	var bad []error
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		bad = nil // the transaction may run again
 		rows, err := tx.QueryContext(ctx, `SELECT dashboard_id, form_factor, layout_json FROM dashboard_layouts WHERE instr(layout_json, ?) > 0`, fromID)
 		if err != nil {
 			return err

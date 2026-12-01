@@ -192,7 +192,7 @@ func (r *Registry) CreateGroup(ctx context.Context, name, areaID, displayType st
 	d := Device{ID: ids.New(), Name: name, AreaID: areaID, IsGroup: true, CreatedAt: now.UTC()}
 	capID := ids.New()
 	eff := newEffects()
-	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+	err := r.txFx(ctx, eff, func(tx *sql.Tx) error {
 		var area any
 		if areaID != "" {
 			if err := areaExists(ctx, tx, areaID); err != nil {
@@ -258,7 +258,7 @@ func groupCapabilityTx(ctx context.Context, q interface {
 // UpdateGroupMembers replaces the members of the group device groupID.
 func (r *Registry) UpdateGroupMembers(ctx context.Context, groupID string, memberIDs []string) error {
 	eff := newEffects()
-	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+	err := r.txFx(ctx, eff, func(tx *sql.Tx) error {
 		capID, err := groupCapabilityTx(ctx, tx, groupID)
 		if err != nil {
 			return err
@@ -550,7 +550,7 @@ func (r *Registry) UpdateGroup(ctx context.Context, groupID string, p GroupPatch
 		return fmt.Errorf("%w: name required", ErrInvalid)
 	}
 	eff := newEffects()
-	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+	err := r.txFx(ctx, eff, func(tx *sql.Tx) error {
 		capID, err := groupCapabilityTx(ctx, tx, groupID)
 		if err != nil {
 			return err
