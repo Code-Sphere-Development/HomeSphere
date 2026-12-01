@@ -21,7 +21,6 @@ type SelfUpdate interface {
 	Agent(selfupdate.Status) bool
 	RequestUpdate(by string) error
 	RequestCheck(by string) error
-	Tidy(selfupdate.Status)
 }
 
 // systemUpdateView is the answer of GET /admin/system/update: the
@@ -54,7 +53,6 @@ func (s *server) systemUpdateStatus() selfupdate.Status {
 
 func (s *server) adminGetSystemUpdate(w http.ResponseWriter, r *http.Request) {
 	st := s.systemUpdateStatus()
-	s.deps.SelfUpdate.Tidy(st)
 	if st.Current == nil {
 		st.Current = map[string]string{}
 	}

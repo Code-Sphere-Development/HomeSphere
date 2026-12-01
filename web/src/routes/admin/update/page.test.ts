@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { locale } from '$lib/i18n';
+import { get } from 'svelte/store';
 import Page from './+page.svelte';
 
 beforeEach(() => locale.set('de'));
@@ -147,4 +148,27 @@ test('a refused request shows its reason', async () => {
   await fireEvent.click(await screen.findByRole('button', { name: 'Jetzt aktualisieren' }));
   await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Jetzt aktualisieren' }));
   expect(await screen.findByText('Es läuft bereits ein Update.')).toBeTruthy();
+});
+
+test('a request the host never picks up is reported after the wait', async () => {
+  stub(() => BASE);
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Jetzt aktualisieren' }));
+  vi.useFakeTimers();
+  await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Jetzt aktualisieren' }));
+  await screen.findByText('HomeSphere wird aktualisiert');
+  // the status stays as it was (done, same end time) for longer than the pickup wait
+  for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(5000);
+  vi.useRealTimers();
+  expect(await screen.findByText(/nicht abgeholt/)).toBeTruthy();
+  expect(screen.getByText(/nicht abgeholt/).textContent).toContain('homesphere install-agent');
+  expect(screen.queryByText('HomeSphere wird aktualisiert')).toBeNull();
+});
+
+test('the page keeps the badge store in step with the status', async () => {
+  const { systemUpdateAvailable } = await import('$lib/systemUpdate');
+  stub(() => BASE);
+  render(Page);
+  await screen.findByText('0.6.0-dev+abc');
+  expect(get(systemUpdateAvailable)).toBe(1);
 });

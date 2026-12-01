@@ -6,6 +6,7 @@
   import { label } from '$lib/admin/format';
   import { errorMessage } from '$lib/errors';
   import { formatDate, t } from '$lib/i18n';
+  import { hasUpdate, systemUpdateAvailable } from '$lib/systemUpdate';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
 
@@ -36,6 +37,8 @@
   let status = $state<UpdateStatus | null>(null);
   let loadError = $state('');
   let notice = $state('');
+  // The request was not picked up by the host service within PICKUP_MS.
+  let notPickedUp = $state(false);
   // '' = idle; 'requested' = asked, the host has not started yet; 'running' = the update is running
   // (the core may be down: then only the ping answers).
   let phase = $state<'' | 'requested' | 'running'>('');
@@ -52,6 +55,7 @@
   async function load() {
     try {
       status = await request<UpdateStatus>('GET', '/admin/system/update');
+      systemUpdateAvailable.set(hasUpdate(status) ? 1 : 0);
       loadError = '';
       return true;
     } catch (e) {
@@ -79,6 +83,7 @@
   function follow(start: 'requested' | 'running') {
     phase = start;
     notice = '';
+    notPickedUp = false;
     const began = Date.now();
     // A result with another end time than before is the one of this update.
     const before = status?.finished_at ?? null;
@@ -98,6 +103,7 @@
           return;
         } else if (phase === 'requested' && Date.now() - began > PICKUP_MS) {
           phase = '';
+          notPickedUp = true;
           return;
         }
       }
@@ -147,6 +153,9 @@
 {:else if status}
   {#if !status.agent}
     <p class="warnbox" role="note">{t('admin.update.no_agent')}</p>
+  {/if}
+  {#if notPickedUp}
+    <p class="warnbox" role="alert">{t('admin.update.not_picked_up')}</p>
   {/if}
 
   <section class="card block" aria-labelledby="u-state">

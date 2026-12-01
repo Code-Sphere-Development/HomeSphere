@@ -459,7 +459,6 @@
       "bridge_disconnected": "bridge disconnected",
       "disk_low": "low disk space",
       "backup_old": "backup outdated",
-      "update_available": "update available",
       "events_dropped": "events dropped",
       "admin_without_2fa": "admin without two-factor authentication",
       "plugin_isolation_disabled": "plugin isolation off",
@@ -1376,6 +1375,7 @@
       "waiting": "Waiting for HomeSphere …",
       "no_agent": "The update service on the server is not set up. Set it up on the server with \"sudo homesphere install-agent\" (see docs/betrieb.md, section \"Update aus dem Quellcode\").",
       "err_no_agent": "The update service on the server is not set up.",
+      "not_picked_up": "The request was not picked up – please check the service on the server (homesphere install-agent).",
       "err_busy": "An update is already running."
     },
     "helpers": {

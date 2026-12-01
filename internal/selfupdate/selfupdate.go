@@ -7,7 +7,7 @@
 //	                        fresh content each time (<data>/core/update/, the
 //	                        core's own tree); the host only looks at the
 //	                        files' metadata, never reads or changes them. The
-//	                        core tidies them up itself (Tidy).
+//	                        core tidies them up itself (Tidy, run periodically by Run).
 //	<status dir>/status.json  written by the host (root) into a directory the
 //	                        container mounts read-only
 //	                        (/run/homesphere-update, DefaultStatusDir); read
@@ -29,7 +29,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"smarthome/internal/health"
 )
 
 // Limits and validation of status.json.
@@ -40,8 +39,9 @@ const (
 	maxMessageLen  = 500
 	maxCurrent     = 20
 	// agentFresh: the agent counts as installed while the last check is
-	// younger than this (the host checks every 6 hours).
-	agentFresh = 7 * 24 * time.Hour
+	// younger than this (the host checks every 6 hours; a removed agent
+	// stops counting within about half a day).
+	agentFresh = 13 * time.Hour
 	// runningStale: a "running" state older than this is a crashed host
 	// service (a running update takes minutes), not an update in progress.
 	runningStale = 3 * time.Hour
@@ -99,7 +99,13 @@ type Status struct {
 const DefaultStatusDir = "/run/homesphere-update"
 
 // requestTTL: a request file nobody picked up is removed after this long.
-const requestTTL = 10 * time.Minute
+// At least the time the host's update service waits for the lock
+// (deploy/homesphere: 20 minutes), so a request is not tidied away while the
+// service still waits to handle it.
+const requestTTL = 25 * time.Minute
+
+// tidyEvery is how often Run tidies the request files.
+const tidyEvery = time.Minute
 
 // Service reads the status and writes the requests.
 type Service struct {
@@ -217,8 +223,9 @@ func (s *Service) validate(raw rawStatus) (Status, error) {
 		c.Subject = clean(c.Subject, maxSubjectLen)
 		st.Commits = append(st.Commits, c)
 	}
-	// A crashed host service must not block updates for good.
-	if st.State == StateRunning && st.StartedAt != nil && s.now().Sub(*st.StartedAt) > runningStale {
+	// A crashed host service must not block updates for good; "running"
+	// without a usable start time cannot be told from one.
+	if st.State == StateRunning && (st.StartedAt == nil || s.now().Sub(*st.StartedAt) > runningStale) {
 		st.State, st.Step, st.Message = StateFailed, "", ""
 	}
 	return st, nil
@@ -308,16 +315,18 @@ func (s *Service) write(name, by string) error {
 	return nil
 }
 
-// Problems implements health.ProblemSource: a hint (severity warning, no
-// error) that the host found new commits.
-func (s *Service) Problems(context.Context) []health.Problem {
-	st, err := s.Status()
-	if err == nil {
-		s.Tidy(st)
+// Run tidies the request files every minute until ctx ends.
+func (s *Service) Run(ctx context.Context) {
+	t := time.NewTicker(tidyEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if st, err := s.Status(); err == nil {
+				s.Tidy(st)
+			}
+		}
 	}
-	if err != nil || !s.Agent(st) || !st.Available || st.Running() {
-		return nil
-	}
-	return []health.Problem{{Kind: health.KindUpdateAvailable, Severity: health.SeverityWarning,
-		Detail: map[string]any{"commits": len(st.Commits)}}}
 }

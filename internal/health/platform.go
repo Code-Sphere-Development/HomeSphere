@@ -40,9 +40,6 @@ const (
 	// answer, or installed apps exist but the supervisor does not.
 	KindAppUnreachable        = "app_unreachable"
 	KindSupervisorUnreachable = "supervisor_unreachable"
-	// Raised by the selfupdate package (Config.Extra): the host found new
-	// commits for HomeSphere (a hint, severity warning, not an error).
-	KindUpdateAvailable = "update_available"
 )
 
 // BridgePluginID is the Home Assistant bridge plugin: when it runs but all

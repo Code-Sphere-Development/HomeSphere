@@ -417,7 +417,7 @@ func New(cfg Config) (*App, error) {
 		Admins:       a.identity,
 		Audit:        a.audit,
 		Backup:       a.backup,
-		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram, a.appCheck, a.calendarSvc, a.selfUpdate},
+		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram, a.appCheck, a.calendarSvc},
 		DataDir:      l.Root,
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
@@ -985,6 +985,7 @@ func (a *App) Run(ctx context.Context) (err error) {
 	marketWG.Go(func() { a.marketSources.Run(marketCtx) })
 	marketWG.Go(func() { a.widgetGH.Run(marketCtx) })
 	marketWG.Go(func() { a.pluginGH.Run(marketCtx) })
+	marketWG.Go(func() { a.selfUpdate.Run(marketCtx) })
 	defer func() {
 		stopMarket()
 		marketWG.Wait()
