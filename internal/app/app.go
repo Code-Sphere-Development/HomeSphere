@@ -416,6 +416,11 @@ func New(cfg Config) (*App, error) {
 	a.devices.OnManualCommand(a.autoEngine.RecordManualCommand)
 	// Time and sun triggers follow the home's location and time zone.
 	a.settings.OnChange(func(key string) {
+		// A new system language restarts the plugins so that they report
+		// their names in it. Asynchronous: stopping plugins takes a while.
+		if key == "" || key == plugins.SettingLocale {
+			go a.host.ApplyLocale(context.Background())
+		}
 		if key == "" || strings.HasPrefix(key, "location.") {
 			a.autoEngine.Reschedule()
 			// All-day and floating events move with the time zone.
