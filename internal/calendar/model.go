@@ -58,6 +58,9 @@ func Window(now time.Time) (from, to time.Time) {
 const (
 	KindCalDAV = "caldav"
 	KindICS    = "ics"
+	// KindPlugin: the calendars of a plugin that provides calendars (see
+	// plugin.go); Source.PluginID names it, URL and password are empty.
+	KindPlugin = "plugin"
 )
 
 // Object problems (the values of ical.Problem*), highest priority first.
@@ -97,6 +100,7 @@ func (l Level) Valid() bool { return l.rank() > 0 }
 // part of it; HasSecret tells whether one is stored.
 type Source struct {
 	ID, Kind, Name, URL, Username string
+	PluginID                      string // KindPlugin only
 	HasSecret                     bool
 	IntervalMin                   int
 	LastSyncAt                    *time.Time

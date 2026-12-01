@@ -576,9 +576,6 @@ func (s *Store) SyncAll(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// PluginEvent is implemented by the payload of events.KindPluginStatus.
-type PluginEvent interface{ ProviderPluginID() string }
-
 // statusSettle is how long after a status change of a plugin its lists
 // are reconciled (the plugin needs a moment to report Ready).
 const statusSettle = 2 * time.Second
@@ -622,7 +619,7 @@ func (s *Store) RunPluginSync(ctx context.Context) {
 				if p.Kind == provider.KindTasks {
 					_ = s.SyncPlugin(ctx, p.PluginID, p.IDs)
 				}
-			case PluginEvent:
+			case provider.StatusEvent:
 				ids, err := s.pluginListsOf(ctx, p.ProviderPluginID(), nil)
 				if err != nil || len(ids) == 0 {
 					continue

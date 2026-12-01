@@ -124,6 +124,11 @@ func (s *Store) Materialize(ctx context.Context, calID string, loc *time.Locatio
 	} else if !ok {
 		return ErrNotFound
 	}
+	// A plugin calendar has no objects: its occurrences come from the
+	// plugin (ReplaceOccurrences) and must not be expanded away.
+	if plugin, err := s.isPluginCalendar(ctx, calID); err != nil || plugin {
+		return err
+	}
 	objs, err := loadObjects(ctx, s.db, calID)
 	if err != nil {
 		return err

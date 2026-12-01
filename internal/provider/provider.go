@@ -71,6 +71,11 @@ type ChangedEvent struct {
 	IDs            []string
 }
 
+// StatusEvent is implemented by the payload of events.KindPluginStatus (a
+// plugin started, stopped or failed); the task and calendar services use
+// it to look at the sources of that plugin.
+type StatusEvent interface{ ProviderPluginID() string }
+
 // Payload types (defined by the SDK so plugin authors and the core agree).
 type (
 	TaskList            = pluginsdk.TaskList
