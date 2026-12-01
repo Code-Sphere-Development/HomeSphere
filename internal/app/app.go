@@ -41,6 +41,7 @@ import (
 	"smarthome/internal/notify/telegram"
 	"smarthome/internal/notify/webpush"
 	"smarthome/internal/paths"
+	"smarthome/internal/plugingh"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 	"smarthome/internal/secrets"
@@ -155,6 +156,8 @@ type App struct {
 	marketInst    *market.Installer
 	// widgetGH installs and updates widget packages from GitHub releases.
 	widgetGH *widgetgh.Service
+	// pluginGH installs and updates plugins from GitHub releases.
+	pluginGH *plugingh.Service
 	// appJobsCtx is the lifetime of the supervisor job follow-ups; Run
 	// cancels it (stopAppJobs) at shutdown.
 	appJobsCtx  context.Context
@@ -486,6 +489,7 @@ func New(cfg Config) (*App, error) {
 		Hardware:         a.hardware,
 		Widgets:          a.widgets,
 		WidgetGitHub:     a.widgetGH,
+		PluginGitHub:     a.pluginGH,
 		Streams:          a.streams,
 		Backup:           a.backup,
 		Restart:          a.requestRestart,
@@ -549,6 +553,11 @@ func (a *App) newMarket(appSuper *appsup.Client, templates *dashboards.TemplateS
 	// Widget packages from GitHub releases: API and downloads never reach
 	// private addresses, whatever GitHub's names resolve to.
 	a.widgetGH = widgetgh.New(a.db, a.widgets, func() (*http.Client, error) {
+		return a.marketSources.PublicContentClient(), nil
+	}, slog.Default())
+	// Plugins from GitHub releases: the same content client, installed
+	// through the marketplace installer (job slot, staging, stop and rescan).
+	a.pluginGH = plugingh.New(a.db, a.marketInst, func() (*http.Client, error) {
 		return a.marketSources.PublicContentClient(), nil
 	}, slog.Default())
 	return nil
@@ -958,6 +967,7 @@ func (a *App) Run(ctx context.Context) (err error) {
 	var marketWG sync.WaitGroup
 	marketWG.Go(func() { a.marketSources.Run(marketCtx) })
 	marketWG.Go(func() { a.widgetGH.Run(marketCtx) })
+	marketWG.Go(func() { a.pluginGH.Run(marketCtx) })
 	defer func() {
 		stopMarket()
 		marketWG.Wait()

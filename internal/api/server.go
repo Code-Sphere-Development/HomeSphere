@@ -192,6 +192,9 @@ type Deps struct {
 	// WidgetGitHub installs widget packages from GitHub releases (nil: the
 	// GitHub endpoints answer 404).
 	WidgetGitHub WidgetGitHub
+	// PluginGitHub installs plugins from GitHub releases (nil: the GitHub
+	// plugin endpoints answer 404).
+	PluginGitHub PluginGitHub
 	// Apps routes app hostnames and adds the app origins to frame-src
 	// (nil: no apps).
 	Apps AppsRouter
@@ -518,6 +521,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Post("/plugins/{id}/disable", s.adminDisablePlugin)
 	r.Get("/plugins/{id}/config", s.adminGetPluginConfig)
 	r.Put("/plugins/{id}/config", s.adminPutPluginConfig)
+	if s.deps.PluginGitHub != nil {
+		s.pluginGitHubRoutes(r)
+	}
 	if s.deps.Backup != nil {
 		s.backupRoutes(r)
 	}
