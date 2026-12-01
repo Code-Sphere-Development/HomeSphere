@@ -88,6 +88,8 @@
     if (await act.run(() => request('POST', `/admin/capabilities/${encodeURIComponent(cap.id)}/split`))) await done();
   }
   const dayName = (d: number) => t(`admin.days.${d}`);
+  // Read-only types: no command to confirm or protect with a PIN.
+  const takesCommands = $derived(!['sensor', 'binary_sensor', 'event'].includes(cap.type));
 </script>
 
 <Dialog title={t('admin.devices.cap_settings_title', { name: cap.name })} oncancel={onclose} closable>
@@ -101,8 +103,11 @@
         {#each displayChoices as d (d)}<option value={d}>{label('display_types', d)}</option>{/each}
       </select>
     </label>
-    <label class="field inline"><input type="checkbox" bind:checked={f.security_relevant} /> {t('admin.devices.security_relevant')}</label>
-    <label class="field inline"><input type="checkbox" bind:checked={f.require_pin} /> {t('admin.devices.require_pin')}</label>
+    <!-- Both only guard commands (confirmation, PIN); sensors, binary sensors and events take none. -->
+    {#if takesCommands}
+      <label class="field inline"><input type="checkbox" bind:checked={f.security_relevant} /> {t('admin.devices.security_relevant')}</label>
+      <label class="field inline"><input type="checkbox" bind:checked={f.require_pin} /> {t('admin.devices.require_pin')}</label>
+    {/if}
     <label class="field inline"><input type="checkbox" bind:checked={f.expected_offline} /> {t('admin.devices.expected_offline')}</label>
     <label class="field inline"><input type="checkbox" bind:checked={f.disabled} /> {t('admin.devices.disabled')}</label>
     {#if f.disabled}<p class="meta">{t('admin.devices.disabled_hint')}</p>{/if}

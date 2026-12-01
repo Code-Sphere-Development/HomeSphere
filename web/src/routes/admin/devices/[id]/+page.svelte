@@ -29,6 +29,24 @@
   let loaded = $state(false);
   let loadError = $state('');
   // The edit dialog's fields while it is open (name, room, category are not edited inline).
+  // Whether the disabled capabilities are unfolded: one choice per browser, for all devices.
+  const DISABLED_KEY = 'homesphere.device.disabledOpen';
+  let showDisabled = $state(readDisabled());
+  function readDisabled(): boolean {
+    try {
+      return localStorage.getItem(DISABLED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+  function rememberDisabled(open: boolean) {
+    showDisabled = open;
+    try {
+      localStorage.setItem(DISABLED_KEY, open ? '1' : '0');
+    } catch {
+      // No storage (private window): the choice lasts for this page only.
+    }
+  }
   let form = $state<{ name: string; area_id: string; category: string; person_id: string; disabled: boolean } | null>(null);
   // Persons (presence helpers): a mobile device can belong to one; its presence
   // capabilities then count as that person's sources.
@@ -228,22 +246,32 @@
   {/if}
 
   {#if viewError}<p class="error" role="alert">{viewError}</p>{/if}
-  {#each [{ key: 'controls', caps: controls }, { key: 'sensors', caps: sensors }, { key: 'disabled_section', caps: disabled }] as part (part.key)}
+  {#snippet capGrid(caps: typeof active)}
+    <div class="caps">
+      {#each caps as cap (cap.id)}
+        <CapabilityCard
+          {cap}
+          view={viewCaps.get(cap.id)}
+          isGroup={device.is_group}
+          onsettings={() => (settingsId = cap.id)}
+          onstats={!device.is_group && STAT_TYPES.has(cap.type) ? () => (statsId = cap.id) : undefined}
+        />
+      {/each}
+    </div>
+  {/snippet}
+  {#each [{ key: 'controls', caps: controls }, { key: 'sensors', caps: sensors }] as part (part.key)}
     {#if part.caps.length > 0}
       <h2 class="caps-h">{t(`admin.devices.${part.key}`)}</h2>
-      <div class="caps">
-        {#each part.caps as cap (cap.id)}
-          <CapabilityCard
-            {cap}
-            view={viewCaps.get(cap.id)}
-            isGroup={device.is_group}
-            onsettings={() => (settingsId = cap.id)}
-            onstats={!device.is_group && STAT_TYPES.has(cap.type) ? () => (statsId = cap.id) : undefined}
-          />
-        {/each}
-      </div>
+      {@render capGrid(part.caps)}
     {/if}
   {/each}
+  {#if disabled.length > 0}
+    <!-- Disabled capabilities fold away; open or closed is remembered in this browser for every device. -->
+    <details class="disabled-caps" open={showDisabled} ontoggle={(e) => rememberDisabled((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary><h2 class="caps-h">{t('admin.devices.disabled_section')} <span class="count">({disabled.length})</span></h2></summary>
+      {#if showDisabled}{@render capGrid(disabled)}{/if}
+    </details>
+  {/if}
 
 {/if}
 
@@ -360,6 +388,18 @@
   }
   .caps-h {
     margin-top: 1.5rem;
+  }
+  .disabled-caps > summary {
+    cursor: pointer;
+    list-style: revert;
+  }
+  .disabled-caps > summary .caps-h {
+    display: inline;
+  }
+  .count {
+    color: var(--color-text-muted);
+    font-weight: 400;
+    font-size: 0.9em;
   }
   .caps {
     display: grid;

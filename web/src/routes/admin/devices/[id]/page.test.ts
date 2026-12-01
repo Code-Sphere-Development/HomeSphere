@@ -155,6 +155,42 @@ test('a PIN protected switch asks for the PIN before sending', async () => {
   expect(body(calls('POST', '/api/v1/capabilities/pin/command')[0])).toEqual({ name: 'turn_on', args: {}, confirm: false, pin: '1234' });
 });
 
+test('a sensor offers neither PIN nor "security relevant": both only guard commands', async () => {
+  render(Page);
+  const bat = await card('Batterie');
+  await fireEvent.click(bat.getByRole('button', { name: /^Einstellungen/ }));
+  const dlg = within(await screen.findByRole('dialog'));
+  expect(dlg.queryByLabelText('PIN nötig')).toBeNull();
+  expect(dlg.queryByLabelText(/Sicherheitsrelevant/)).toBeNull();
+});
+
+test('disabled capabilities fold away and the choice is remembered in the browser', async () => {
+  localStorage.removeItem('homesphere.device.disabledOpen');
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === '/api/v1/admin/devices') {
+      const data = await (await base(url, init)).json();
+      const caps = data.devices[0].capabilities;
+      caps.push({ ...caps[0], id: 'diag', key: 'diag', name: 'Rohwert', disabled: true });
+      return json(data);
+    }
+    return base(url, init);
+  });
+  const { unmount } = render(Page);
+  const summary = await screen.findByText('Deaktiviert', { selector: 'h2' });
+  // Folded by default: the card is not rendered.
+  expect(screen.queryByText('Rohwert')).toBeNull();
+  const details = summary.closest('details') as HTMLDetailsElement;
+  details.open = true;
+  await fireEvent(details, new Event('toggle'));
+  expect(await screen.findByText('Rohwert')).toBeTruthy();
+  expect(localStorage.getItem('homesphere.device.disabledOpen')).toBe('1');
+  unmount();
+  // Another device page opens unfolded.
+  render(Page);
+  expect(await screen.findByText('Rohwert')).toBeTruthy();
+});
+
 test('our settings live in the capability\'s „Einstellungen“ dialog; saving there PATCHes as before', async () => {
   render(Page);
   const sec = await card('Tor');
