@@ -268,6 +268,13 @@
   .block h2 {
     margin-top: 0;
   }
+  /* Buttons get room above and below: they follow upload fields and hints. */
+  .actions {
+    margin: var(--space-3) 0;
+  }
+  .block .actions:last-child {
+    margin-bottom: 0;
+  }
   .warnbox {
     border: 2px solid var(--color-warn);
     border-radius: 0.6rem;
