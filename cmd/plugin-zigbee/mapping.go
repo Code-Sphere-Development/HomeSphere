@@ -182,7 +182,7 @@ var binaryExposes = map[string]string{
 // mapDevice turns a Zigbee2MQTT device into a core device and the bindings
 // of its capabilities. Unknown exposes are skipped; a device with nothing
 // mappable gets one generic capability, so it is still reported.
-func mapDevice(d z2mDevice) (pluginsdk.Device, []binding) {
+func mapDevice(d z2mDevice, loc string) (pluginsdk.Device, []binding) {
 	ieee := normalizeIEEE(d.IEEEAddress)
 	name := strings.TrimSpace(d.FriendlyName)
 	if name == "" {
@@ -200,7 +200,7 @@ func mapDevice(d z2mDevice) (pluginsdk.Device, []binding) {
 		}
 		exposes = d.Definition.Exposes
 	}
-	m := &mapper{ieee: ieee, seen: map[string]bool{},
+	m := &mapper{loc: loc, ieee: ieee, seen: map[string]bool{},
 		confirms: d.Type == "Router" || strings.HasPrefix(strings.ToLower(d.PowerSource), "mains")}
 	// Some thermostats (e.g. the Aqara E1 TRV in some Zigbee2MQTT versions)
 	// expose system_mode as a writable enum of its own next to the climate
@@ -248,7 +248,7 @@ func mapDevice(d z2mDevice) (pluginsdk.Device, []binding) {
 	m.outletHint()
 	// Diagnostics alone do not make a device: it still gets its generic capability.
 	if !slices.ContainsFunc(m.caps, func(c pluginsdk.Capability) bool { return !c.Diagnostic }) {
-		m.add(pluginsdk.Capability{Key: "generic", Name: "Generic", Type: pluginsdk.TypeGeneric},
+		m.add(pluginsdk.Capability{Key: "generic", Name: exposeName(loc, "generic", "", ""), Type: pluginsdk.TypeGeneric},
 			binding{Type: pluginsdk.TypeGeneric}, "generic")
 	}
 	dev.Capabilities = m.caps
@@ -256,6 +256,7 @@ func mapDevice(d z2mDevice) (pluginsdk.Device, []binding) {
 }
 
 type mapper struct {
+	loc      string // system language
 	ieee     string
 	confirms bool
 	modes    []z2mExpose // standalone writable system_mode enums
@@ -300,15 +301,6 @@ func (m *mapper) outletHint() {
 	}
 }
 
-// capName is the display name of a group capability: the endpoint
-// (left, l1) if there is one, else the type's title.
-func capName(endpoint, fallback string) string {
-	if endpoint == "" {
-		return fallback
-	}
-	return strings.ToUpper(endpoint[:1]) + endpoint[1:]
-}
-
 func (m *mapper) stateFeature(e z2mExpose) *z2mExpose {
 	f := e.feature("state")
 	if f == nil || f.Property == "" {
@@ -338,7 +330,7 @@ func (m *mapper) switchLike(e z2mExpose, typ string) {
 	}
 	b := binding{Prop: f.Property}
 	b.On, b.Off, b.Toggle = onOffToggle(f, "ON", "OFF")
-	m.add(pluginsdk.Capability{Name: capName(e.Endpoint, "Switch"), Type: typ, ConfirmsState: m.confirms && f.settable()},
+	m.add(pluginsdk.Capability{Name: exposeName(m.loc, "switch", e.Endpoint, ""), Type: typ, ConfirmsState: m.confirms && f.settable()},
 		b, f.Property)
 }
 
@@ -376,7 +368,7 @@ func (m *mapper) light(e z2mExpose) {
 	if len(modes) > 0 {
 		attrs["color_modes"] = modes
 	}
-	c := pluginsdk.Capability{Name: capName(e.Endpoint, "Light"), Type: pluginsdk.TypeLight,
+	c := pluginsdk.Capability{Name: exposeName(m.loc, "light", e.Endpoint, ""), Type: pluginsdk.TypeLight,
 		ConfirmsState: m.confirms && f.settable()}
 	if len(attrs) > 0 {
 		c.Attributes = attrs
@@ -394,7 +386,7 @@ func (m *mapper) lock(e z2mExpose) {
 	if ls := e.feature("lock_state"); ls != nil {
 		b.LockStateProp = ls.Property
 	}
-	m.add(pluginsdk.Capability{Name: capName(e.Endpoint, "Lock"), Type: pluginsdk.TypeLock, ConfirmsState: f.settable()}, b, f.Property)
+	m.add(pluginsdk.Capability{Name: exposeName(m.loc, "lock", e.Endpoint, ""), Type: pluginsdk.TypeLock, ConfirmsState: f.settable()}, b, f.Property)
 }
 
 func (m *mapper) cover(e z2mExpose) {
@@ -413,7 +405,7 @@ func (m *mapper) cover(e z2mExpose) {
 	if pos != nil {
 		b.PositionProp = pos.Property
 	}
-	m.add(pluginsdk.Capability{Name: capName(e.Endpoint, "Cover"), Type: pluginsdk.TypeCover,
+	m.add(pluginsdk.Capability{Name: exposeName(m.loc, "cover", e.Endpoint, ""), Type: pluginsdk.TypeCover,
 		ConfirmsState: m.confirms && pos != nil && pos.settable()}, b, "cover"+endpointSuffix(e.Endpoint))
 }
 
@@ -462,7 +454,7 @@ func (m *mapper) climate(e z2mExpose) {
 	if b.SetpointProp == "" && b.ModeProp == "" {
 		return
 	}
-	c := pluginsdk.Capability{Name: capName(e.Endpoint, "Climate"), Type: pluginsdk.TypeClimate,
+	c := pluginsdk.Capability{Name: exposeName(m.loc, "climate", e.Endpoint, ""), Type: pluginsdk.TypeClimate,
 		ConfirmsState: m.confirms && b.SetpointProp != ""}
 	if len(attrs) > 0 {
 		c.Attributes = attrs
@@ -495,15 +487,18 @@ func (m *mapper) fan(e z2mExpose) {
 	if mode != nil {
 		b.ModeProp, b.Modes = mode.Property, mode.stringValues()
 	}
-	m.add(pluginsdk.Capability{Name: capName(e.Endpoint, "Fan"), Type: pluginsdk.TypeFan, ConfirmsState: m.confirms},
+	m.add(pluginsdk.Capability{Name: exposeName(m.loc, "fan", e.Endpoint, ""), Type: pluginsdk.TypeFan, ConfirmsState: m.confirms},
 		b, "fan"+endpointSuffix(e.Endpoint))
 }
 
-func labelOr(e z2mExpose, fallback string) string {
-	if e.Label != "" {
-		return e.Label
+// nameOf is the display name of a generic expose: from the names table by
+// expose name (or property), else the expose label, else the humanized name.
+func (m *mapper) nameOf(e z2mExpose) string {
+	key := e.Name
+	if key == "" {
+		key = e.Property
 	}
-	return fallback
+	return exposeName(m.loc, key, e.Endpoint, e.Label)
 }
 
 func (m *mapper) sensor(e z2mExpose) bool {
@@ -516,7 +511,7 @@ func (m *mapper) sensor(e z2mExpose) bool {
 	if e.Property == "" || !e.published() {
 		return true
 	}
-	c := pluginsdk.Capability{Name: labelOr(e, e.Name), Type: pluginsdk.TypeSensor, DisplayHint: spec.hint}
+	c := pluginsdk.Capability{Name: m.nameOf(e), Type: pluginsdk.TypeSensor, DisplayHint: spec.hint}
 	if e.Unit != "" {
 		c.Attributes = map[string]any{"unit": e.Unit}
 	}
@@ -539,7 +534,7 @@ func (m *mapper) binarySensor(e z2mExpose) bool {
 		// Zigbee2MQTT's contact is true when closed; "on" is open.
 		b.On, b.Off = e.Name != "contact", e.Name == "contact"
 	}
-	m.add(pluginsdk.Capability{Name: labelOr(e, e.Name), Type: pluginsdk.TypeBinarySensor, DisplayHint: hint}, b, e.Property)
+	m.add(pluginsdk.Capability{Name: m.nameOf(e), Type: pluginsdk.TypeBinarySensor, DisplayHint: hint}, b, e.Property)
 	return true
 }
 
@@ -550,7 +545,7 @@ func (m *mapper) diagnostic(e z2mExpose) {
 	if e.Property == "" || !e.published() {
 		return
 	}
-	c := pluginsdk.Capability{Name: labelOr(e, e.Name), Type: pluginsdk.TypeSensor, Diagnostic: true}
+	c := pluginsdk.Capability{Name: m.nameOf(e), Type: pluginsdk.TypeSensor, Diagnostic: true}
 	b := binding{Prop: e.Property}
 	if e.Type == "binary" {
 		c.Type = pluginsdk.TypeBinarySensor
@@ -583,9 +578,9 @@ func (m *mapper) actions(e z2mExpose) {
 	sort.Strings(suffixes)
 	for _, s := range suffixes {
 		sort.SliceStable(events[s], func(i, j int) bool { return eventRank(events[s][i]) < eventRank(events[s][j]) })
-		name := "Action"
+		name := exposeName(m.loc, "action", "", "")
 		if s != "" {
-			name = "Action " + s
+			name = exposeName(m.loc, "button", "", "") + " " + suffixName(m.loc, s)
 		}
 		m.add(pluginsdk.Capability{Name: name, Type: pluginsdk.TypeEvent,
 			Attributes: map[string]any{"events": append([]string{}, events[s]...)}},

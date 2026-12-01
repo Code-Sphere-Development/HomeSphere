@@ -10,7 +10,7 @@ import (
 )
 
 func TestMapH1DoubleRocker(t *testing.T) {
-	d, binds := mapDevice(fixture(t, "aqara_h1_double_rocker"))
+	d, binds := mapDevice(fixture(t, "aqara_h1_double_rocker"), "en")
 	want := []string{"54ef44100123abcd/action_both", "54ef44100123abcd/action_left", "54ef44100123abcd/action_right",
 		"54ef44100123abcd/device_temperature", "54ef44100123abcd/linkquality", "54ef44100123abcd/state_left", "54ef44100123abcd/state_right"}
 	if got := capIDs(d); !slices.Equal(got, want) {
@@ -49,7 +49,7 @@ func TestMapH1DoubleRocker(t *testing.T) {
 }
 
 func TestMapFP300(t *testing.T) {
-	d, _ := mapDevice(fixture(t, "aqara_fp300"))
+	d, _ := mapDevice(fixture(t, "aqara_fp300"), "en")
 	want := []string{"54ef44100aa11bb2/battery", "54ef44100aa11bb2/humidity", "54ef44100aa11bb2/illuminance",
 		"54ef44100aa11bb2/linkquality", "54ef44100aa11bb2/presence", "54ef44100aa11bb2/target_distance",
 		"54ef44100aa11bb2/temperature", "54ef44100aa11bb2/voltage"}
@@ -70,7 +70,7 @@ func TestMapFP300(t *testing.T) {
 }
 
 func TestMapE1Thermostat(t *testing.T) {
-	d, binds := mapDevice(fixture(t, "aqara_e1_srts_a01"))
+	d, binds := mapDevice(fixture(t, "aqara_e1_srts_a01"), "en")
 	c := capByID(t, d, "54ef4410015566ff/climate")
 	if c.Type != pluginsdk.TypeClimate || c.Attributes["min_temperature"] != 5.0 || c.Attributes["max_temperature"] != 30.0 ||
 		c.Attributes["temperature_step"] != 0.5 || !slices.Equal(c.Attributes["modes"].([]string), []string{"off", "heat"}) {
@@ -120,7 +120,7 @@ func TestMapE1ThermostatStandaloneSystemMode(t *testing.T) {
 	}
 	climate.Features = features
 	d.Definition.Exposes = append(d.Definition.Exposes, mode)
-	dev, binds := mapDevice(d)
+	dev, binds := mapDevice(d, "en")
 	c := capByID(t, dev, "54ef4410015566ff/climate")
 	if !slices.Equal(c.Attributes["modes"].([]string), []string{"off", "heat"}) {
 		t.Errorf("climate = %+v", c)
@@ -143,7 +143,7 @@ func TestMapE1ThermostatStandaloneSystemMode(t *testing.T) {
 }
 
 func TestMapColorBulb(t *testing.T) {
-	d, binds := mapDevice(fixture(t, "hue_color_bulb"))
+	d, binds := mapDevice(fixture(t, "hue_color_bulb"), "en")
 	if got := capIDs(d); !slices.Equal(got, []string{"00178801089abcde/linkquality", "00178801089abcde/state"}) {
 		t.Fatalf("capabilities = %v", got)
 	}
@@ -164,7 +164,7 @@ func TestMapColorBulb(t *testing.T) {
 }
 
 func TestMapINSPELNING(t *testing.T) {
-	d, _ := mapDevice(fixture(t, "ikea_inspelning"))
+	d, _ := mapDevice(fixture(t, "ikea_inspelning"), "en")
 	want := []string{"943469fffe123456/current", "943469fffe123456/energy", "943469fffe123456/linkquality",
 		"943469fffe123456/power", "943469fffe123456/state", "943469fffe123456/voltage"}
 	if got := capIDs(d); !slices.Equal(got, want) {
@@ -180,7 +180,7 @@ func TestMapINSPELNING(t *testing.T) {
 }
 
 func TestMapSensorsAndContact(t *testing.T) {
-	d, binds := mapDevice(fixture(t, "aqara_mccgq11lm"))
+	d, binds := mapDevice(fixture(t, "aqara_mccgq11lm"), "en")
 	c := capByID(t, d, "00158d0002c3d4e5/contact")
 	if c.Type != pluginsdk.TypeBinarySensor || c.DisplayHint != "door" {
 		t.Errorf("contact = %+v", c)
@@ -193,7 +193,7 @@ func TestMapSensorsAndContact(t *testing.T) {
 	if st, _ := b.state(map[string]any{"contact": true}); st["on"] != false {
 		t.Errorf("closed door = %v", st)
 	}
-	d, binds = mapDevice(fixture(t, "aqara_wsdcgq11lm"))
+	d, binds = mapDevice(fixture(t, "aqara_wsdcgq11lm"), "en")
 	for _, p := range []string{"temperature", "humidity", "pressure"} {
 		if capByID(t, d, "00158d0001a2b3c4/"+p).Type != pluginsdk.TypeSensor {
 			t.Errorf("%s is no sensor", p)
@@ -206,7 +206,7 @@ func TestMapSensorsAndContact(t *testing.T) {
 }
 
 func TestMapBILRESA(t *testing.T) {
-	d, _ := mapDevice(fixture(t, "ikea_bilresa"))
+	d, _ := mapDevice(fixture(t, "ikea_bilresa"), "en")
 	for _, btn := range []string{"dots_1", "dots_2"} {
 		ev := capByID(t, d, "943469fffe778899/action_"+btn)
 		if got := ev.Attributes["events"].([]string); !slices.Equal(got, []string{"press", "double_press", "long_press", "long_release"}) {
@@ -224,7 +224,7 @@ func TestMapBILRESA(t *testing.T) {
 }
 
 func TestMapUnsupportedDevice(t *testing.T) {
-	d, binds := mapDevice(fixture(t, "unsupported_device"))
+	d, binds := mapDevice(fixture(t, "unsupported_device"), "en")
 	if len(d.Capabilities) != 1 || d.Capabilities[0].Type != pluginsdk.TypeGeneric || d.Capabilities[0].ExternalID != "0123456789abcdef/generic" {
 		t.Fatalf("capabilities = %+v", d.Capabilities)
 	}
@@ -245,7 +245,7 @@ func TestMapOddDefinitions(t *testing.T) {
 		if err := json.Unmarshal([]byte(def), &d); err != nil {
 			t.Fatalf("%s: %v", def, err)
 		}
-		dev, binds := mapDevice(d)
+		dev, binds := mapDevice(d, "en")
 		if len(dev.Capabilities) == 0 || len(dev.Capabilities) != len(binds) || dev.Name != "0xAA" {
 			t.Errorf("%s: device = %+v", def, dev)
 		}
@@ -253,14 +253,14 @@ func TestMapOddDefinitions(t *testing.T) {
 }
 
 func TestDeviceHasIEEEIdentifier(t *testing.T) {
-	d, _ := mapDevice(z2mDevice{IEEEAddress: "0X00:15:8D:00:01:A2:B3:C4", FriendlyName: "x"})
+	d, _ := mapDevice(z2mDevice{IEEEAddress: "0X00:15:8D:00:01:A2:B3:C4", FriendlyName: "x"}, "en")
 	if len(d.Identifiers) != 1 || d.Identifiers[0] != (pluginsdk.Identifier{Kind: "ieee", Value: "00158d0001a2b3c4"}) {
 		t.Errorf("identifiers = %+v", d.Identifiers)
 	}
 	if d.ExternalID != "00158d0001a2b3c4" {
 		t.Errorf("external id = %s", d.ExternalID)
 	}
-	d, _ = mapDevice(fixture(t, "aqara_wsdcgq11lm"))
+	d, _ = mapDevice(fixture(t, "aqara_wsdcgq11lm"), "en")
 	if d.Identifiers[0].Value != "00158d0001a2b3c4" || d.ExternalID != "00158d0001a2b3c4" {
 		t.Errorf("device = %+v", d)
 	}

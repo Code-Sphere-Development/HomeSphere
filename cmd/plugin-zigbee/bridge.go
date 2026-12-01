@@ -70,6 +70,7 @@ type bridge struct {
 
 	mu           sync.Mutex
 	base, level  string
+	locale       string // system language for capability names ("" = de)
 	connected    bool   // MQTT connection up and subscribed
 	bridgeState  string // "", online, offline (bridge/state)
 	coordOffline bool   // builtin Zigbee2MQTT is not installed
@@ -239,7 +240,7 @@ func (b *bridge) onDevices(payload []byte) {
 			continue
 		}
 		seen[ieee] = true
-		dev, binds := mapDevice(d)
+		dev, binds := mapDevice(d, b.locale)
 		sigBytes, _ := json.Marshal(struct {
 			D pluginsdk.Device
 			B []binding

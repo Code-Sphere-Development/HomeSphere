@@ -22,7 +22,7 @@ func inlineDevice(t *testing.T, exposes string) z2mDevice {
 
 func inlineBinding(t *testing.T, exposes, suffix string) binding {
 	t.Helper()
-	_, binds := mapDevice(inlineDevice(t, exposes))
+	_, binds := mapDevice(inlineDevice(t, exposes), "en")
 	return bindingByID(t, binds, "aabbccddeeff0011/"+suffix)
 }
 
@@ -36,19 +36,19 @@ const (
 
 func TestCommandPayloads(t *testing.T) {
 	bulb := func() binding {
-		_, b := mapDevice(fixture(t, "hue_color_bulb"))
+		_, b := mapDevice(fixture(t, "hue_color_bulb"), "en")
 		return bindingByID(t, b, "00178801089abcde/state")
 	}()
 	h2 := func() binding {
-		_, b := mapDevice(fixture(t, "aqara_h2"))
+		_, b := mapDevice(fixture(t, "aqara_h2"), "en")
 		return bindingByID(t, b, "54ef4410004e5f6a/state")
 	}()
 	h1 := func() binding {
-		_, b := mapDevice(fixture(t, "aqara_h1_double_rocker"))
+		_, b := mapDevice(fixture(t, "aqara_h1_double_rocker"), "en")
 		return bindingByID(t, b, "54ef44100123abcd/state_right")
 	}()
 	e1 := func() binding {
-		_, b := mapDevice(fixture(t, "aqara_e1_srts_a01"))
+		_, b := mapDevice(fixture(t, "aqara_e1_srts_a01"), "en")
 		return bindingByID(t, b, "54ef4410015566ff/climate")
 	}()
 	lock := inlineBinding(t, lockExpose, "state")
@@ -132,7 +132,7 @@ func TestCommandPayloads(t *testing.T) {
 	}
 
 	// Sensors and events accept no command.
-	_, binds := mapDevice(fixture(t, "aqara_wsdcgq11lm"))
+	_, binds := mapDevice(fixture(t, "aqara_wsdcgq11lm"), "en")
 	if _, err := commandPayload(binds[0], "turn_on", nil); err == nil {
 		t.Error("a sensor accepted a command")
 	}
@@ -355,7 +355,7 @@ func TestReversedMiredRangeIsNoRange(t *testing.T) {
 	if err != nil || got["color_temp"] != 250.0 {
 		t.Errorf("payload = %v, %v", got, err)
 	}
-	d, _ := mapDevice(inlineDevice(t, `{"type":"light","features":[{"type":"binary","name":"state","property":"state","access":7},{"type":"numeric","name":"color_temp","property":"color_temp","access":7,"value_min":500,"value_max":153}]}`))
+	d, _ := mapDevice(inlineDevice(t, `{"type":"light","features":[{"type":"binary","name":"state","property":"state","access":7},{"type":"numeric","name":"color_temp","property":"color_temp","access":7,"value_min":500,"value_max":153}]}`), "en")
 	if _, has := d.Capabilities[0].Attributes["min_kelvin"]; has {
 		t.Errorf("attributes = %v", d.Capabilities[0].Attributes)
 	}

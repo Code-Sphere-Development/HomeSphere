@@ -16,10 +16,11 @@ import (
 )
 
 type handler struct {
-	mu   sync.Mutex
-	b    *bridge
-	conn *mqttConn
-	cur  connection // of conn
+	mu     sync.Mutex
+	b      *bridge
+	conn   *mqttConn
+	cur    connection // of conn
+	locale string     // system language (Welcome), for capability names
 	// connGen counts the MQTT connections dialled; callbacks of older
 	// ones are ignored (connChanged).
 	connGen uint64
@@ -62,6 +63,7 @@ type z2mSettings struct {
 func main() { pluginsdk.Run("zigbee", &handler{}) }
 
 func (h *handler) Start(ctx context.Context, c *pluginsdk.Client, config json.RawMessage) error {
+	h.locale = c.Locale()
 	return h.start(ctx, c, c.MQTT, config)
 }
 
@@ -72,6 +74,7 @@ func (h *handler) start(ctx context.Context, out sink, access func() (string, st
 	h.mu.Lock()
 	h.out, h.access, h.ctx = out, access, ctx
 	h.b = newBridge(out, h, time.Now())
+	h.b.locale = h.locale
 	if h.dataDir == "" {
 		h.dataDir = os.Getenv(pluginsdk.EnvData)
 	}
