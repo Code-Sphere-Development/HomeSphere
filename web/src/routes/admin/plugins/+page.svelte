@@ -117,6 +117,12 @@
     return errorMessage(e);
   };
 
+  // The dialog stays open (Escape included) while the install runs: it
+  // shows the outcome, and the work does not stop with the dialog.
+  function closeInstall() {
+    if (!act.busy) gh = null;
+  }
+
   async function installFromGitHub(e: Event) {
     e.preventDefault();
     const form = gh;
@@ -216,7 +222,7 @@
 {/if}
 
 {#if gh}
-  <Dialog title={t('admin.plugins.github.title')} oncancel={() => (gh = null)}>
+  <Dialog title={t('admin.plugins.github.title')} oncancel={closeInstall}>
     <form onsubmit={installFromGitHub}>
       <p class="meta">{t('admin.plugins.github.hint')}</p>
       <div class="warnbox" role="note">
@@ -230,7 +236,7 @@
       <label class="field inline"><input type="checkbox" bind:checked={gh.trust} /> <span>{t('admin.plugins.github.trust')}</span></label>
       {#if gh.error}<p class="error" role="alert">{gh.error}</p>{/if}
       <div class="actions">
-        <button type="button" class="secondary" onclick={() => (gh = null)}>{t('common.cancel')}</button>
+        <button type="button" class="secondary" disabled={act.busy} onclick={closeInstall}>{t('common.cancel')}</button>
         <button type="submit" disabled={!gh.repo.trim() || !gh.trust || act.busy}>{t('admin.plugins.github.install')}</button>
       </div>
     </form>
