@@ -77,6 +77,18 @@ test('integrations: a plugin with one page opens it, one with several its list; 
   expect(parentOf(root, '/p/matter/matter')!.href).toBe('/admin/netzwerk');
 });
 
+test('integrations: a plugin without pages (settings and actions only) links to its settings', () => {
+  const tuya: PluginUI = { plugin_id: 'tuya', name: { de: 'Tuya' }, pages: [], actions: [{ id: 'status', min: 'admin' }] };
+  const root = buildAdminTree([hue, tuya], 'de');
+  const integ = findList(root, '/admin/geraete-dienste/integrationen')!;
+  expect(integ.children!.map((c) => [c.label, c.href])).toEqual([
+    ['Philips Hue', '/p/hue/hue'],
+    ['Tuya', '/admin/plugins/tuya']
+  ]);
+  // The settings page keeps its own back link (the plugin list), not Integrationen.
+  expect(parentOf(root, '/admin/plugins/tuya')!.href).toBe('/admin/plugins');
+});
+
 test('network: the plugins in the order of NETWORK_PLUGINS (Matter, Zigbee; not WLAN/Bluetooth without a plugin), then the radio hardware', () => {
   const root = buildAdminTree([zigbee, hue, sim, matter], 'de'); // loaded Zigbee first
   expect(findList(root, '/admin/netzwerk')!.children!.map((c) => [c.label, c.href])).toEqual([

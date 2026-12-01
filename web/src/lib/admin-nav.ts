@@ -88,7 +88,19 @@ function pluginNodes(plugins: PluginUI[], lang: string, base: string): HubNode[]
         // an icon the app does not bundle: the neutral plugin symbol, not a question mark
         icon: namedIcon(pg.icon) ?? appIcons.plugin
       }));
-    if (pages.length === 0) continue;
+    if (pages.length === 0) {
+      // A plugin without pages of its own (e.g. Tuya: only settings and actions) is still an
+      // integration: it links to its settings. An alias, so that page keeps its own back link.
+      out.push({
+        id: p.plugin_id,
+        href: `${ADMIN_ROOT}/plugins/${encodeURIComponent(p.plugin_id)}`,
+        label: name,
+        description: t('hub.desc.plugin_settings'),
+        icon: appIcons.plugin,
+        alias: true
+      });
+      continue;
+    }
     if (pages.length === 1) out.push({ ...pages[0], id: p.plugin_id, label: name, description: pages[0].label === name ? t('hub.desc.plugin') : pages[0].label });
     else
       out.push({

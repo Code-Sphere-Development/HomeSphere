@@ -302,7 +302,8 @@
       "plugin": "Seite der Integration",
       "market": "Plugins, Widgets, Vorlagen und Apps aus Quellen",
       "tasks": "Listen, Erinnerungen und Rechte",
-      "calendars": "Quellen, Kalender und Rechte"
+      "calendars": "Quellen, Kalender und Rechte",
+      "plugin_settings": "Einstellungen und Aktionen"
     },
     "areas": {
       "users": "Benutzer",
