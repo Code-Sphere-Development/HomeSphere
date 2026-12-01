@@ -215,6 +215,8 @@ build_plugins() {
         [ -z "$(find "$repo/plugin" -type l)" ] || fail "$repo/plugin enthält symbolische Links – abgelehnt"
         say "Baue Plugin $id ($name) …"
         # Built against the SDK of the core checkout (go.work is gitignored).
+        # rm first: a planted go.work symlink must not redirect this root write.
+        rm -f "$repo/go.work"
         printf 'go 1.27\n\nuse .\nuse ../HomeSphere/sdk/go\n' >"$repo/go.work"
         # Only this plugin (writable) and the core SDK (read-only) are mounted.
         docker run --rm -v "$repo:/src/$name" -v "$CORE/sdk/go:/src/HomeSphere/sdk/go:ro" -w "/src/$name" \
@@ -265,8 +267,9 @@ cmd_update() {
     # Only the installed copy replaces itself (not a copy run from elsewhere).
     # The checkouts are trusted as a whole: the core image built from them
     # runs as root anyway.
-    if [ -z "${HOMESPHERE_REEXEC:-}" ] && [ "$0" = /usr/local/bin/homesphere ] &&
-        ! cmp -s "$CORE/deploy/homesphere" "$0"; then
+    if [ -z "${HOMESPHERE_REEXEC:-}" ] && ! cmp -s "$CORE/deploy/homesphere" "$0"; then
+        [ "$(readlink -f "$0")" = /usr/local/bin/homesphere ] ||
+            fail "$0 ist veraltet und nicht die installierte Fassung – /usr/local/bin/homesphere verwenden"
         say "Update-Skript hat sich geändert – fahre mit der neuen Fassung fort."
         install -m 0755 "$CORE/deploy/homesphere" /usr/local/bin/homesphere
         rmdir "$LOCK" 2>/dev/null || true

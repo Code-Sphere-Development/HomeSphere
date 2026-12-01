@@ -172,6 +172,19 @@ expect "$(stat -c '%U' /etc/passwd)" root "Ziel des Symlinks unverändert"
 expect "$(img)" "$T2" "dabei nichts umgestellt"
 rm /opt/src/HSP-Tuya/plugin/evil
 
+# 7c. A planted go.work symlink is replaced, its target stays untouched.
+echo secret >/tmp/target
+ln -sf /tmp/target /opt/src/HSP-Tuya/go.work
+homesphere update --yes --force >/tmp/out 2>&1 || { cat /tmp/out; bad "Update mit go.work-Symlink"; }
+expect "$(cat /tmp/target)" secret "Ziel des go.work-Symlinks unverändert"
+[ ! -L /opt/src/HSP-Tuya/go.work ] && ok "go.work neu geschrieben" || bad "go.work bleibt Symlink"
+homesphere rollback --yes >/dev/null 2>&1 || bad "Rollback nach 7c"
+
+# 7d. A stale copy outside /usr/local/bin refuses instead of running old code.
+cp /usr/local/bin/homesphere /tmp/homesphere-old && echo "# alt" >>/tmp/homesphere-old
+if sh /tmp/homesphere-old update --yes >/tmp/out 2>&1; then bad "veraltete Kopie läuft"; fi
+grep -q "veraltet" /tmp/out && ok "veraltete Kopie verweigert" || { cat /tmp/out; bad "falsche Meldung"; }
+
 # 8. Without a terminal and without --yes it refuses before stopping.
 echo x >/tmp/w-HSP-Tuya/README
 commit HSP-Tuya "neu"
