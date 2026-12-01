@@ -443,6 +443,9 @@ func (m *mapper) climate(e z2mExpose) {
 		b.ModeProp, b.Modes = f.Property, f.stringValues()
 		if len(b.Modes) > 0 {
 			attrs["modes"] = b.Modes
+			if l := valueLabels(m.loc, b.Modes); l != nil {
+				attrs["mode_labels"] = l
+			}
 		}
 	}
 	if f := e.feature("local_temperature"); f != nil {
@@ -555,6 +558,15 @@ func (m *mapper) diagnostic(e z2mExpose) {
 		}
 	} else if e.Unit != "" {
 		c.Attributes = map[string]any{"unit": e.Unit}
+	}
+	if e.Type == "enum" {
+		// The state keeps the raw value; the labels only change how it is shown.
+		if l := valueLabels(m.loc, e.stringValues()); l != nil {
+			if c.Attributes == nil {
+				c.Attributes = map[string]any{}
+			}
+			c.Attributes["value_labels"] = l
+		}
 	}
 	m.add(c, b, e.Property)
 }

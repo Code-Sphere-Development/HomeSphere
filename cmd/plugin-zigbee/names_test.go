@@ -77,6 +77,39 @@ func TestDeviceNameStaysUntranslated(t *testing.T) {
 	}
 }
 
+func capAttrs(t *testing.T, exposes, loc, key string) map[string]any {
+	t.Helper()
+	dev, _ := mapDevice(inlineDevice(t, exposes), loc)
+	for _, c := range dev.Capabilities {
+		if c.Key == key {
+			return c.Attributes
+		}
+	}
+	t.Fatalf("no capability %s", key)
+	return nil
+}
+
+func TestValueAndModeLabels(t *testing.T) {
+	de := capAttrs(t, namesExposes, "de", "power_on_behavior")["value_labels"].(map[string]string)
+	if de["off"] != "Aus" || de["on"] != "An" || de["toggle"] != "Umschalten" || de["previous"] != "Wie zuvor" {
+		t.Errorf("de labels %v", de)
+	}
+	en := capAttrs(t, namesExposes, "en", "power_on_behavior")["value_labels"].(map[string]string)
+	if en["toggle"] != "Toggle" || en["previous"] != "Previous" {
+		t.Errorf("en labels %v", en)
+	}
+	climate := `{"type":"climate","features":[{"type":"numeric","name":"occupied_heating_setpoint","property":"occupied_heating_setpoint","access":7},
+{"type":"enum","name":"system_mode","property":"system_mode","access":7,"values":["off","heat","auto","vendor_x"]}]}`
+	a := capAttrs(t, climate, "de", "climate")
+	ml := a["mode_labels"].(map[string]string)
+	if ml["heat"] != "Heizen" || ml["auto"] != "Automatisch" || len(ml) != 3 {
+		t.Errorf("mode labels %v", ml) // unknown vendor_x stays out
+	}
+	if m := a["modes"].([]string); m[3] != "vendor_x" {
+		t.Errorf("modes stay raw: %v", m)
+	}
+}
+
 func TestGenericCapabilityName(t *testing.T) {
 	for loc, want := range map[string]string{"de": "Allgemein", "en": "Generic"} {
 		if n := capNames(t, `{"type":"switch","features":[]}`, loc)["generic"]; n != want {
