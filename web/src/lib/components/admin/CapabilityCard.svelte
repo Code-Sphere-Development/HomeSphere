@@ -34,12 +34,14 @@
     view && current && view.type !== 'button' && !toggleSays ? describe(view, current, t, isGroup).text : ''
   );
   const unavailable = $derived((current?.availability ?? cap.availability) === 'unavailable');
+  // Short values ("21,5 °C", "17") stay large; longer text and dates get a calmer size and wrap cleanly.
+  const long = $derived(value.length > 9);
 </script>
 
 <section class="card cap" aria-labelledby={`${uid}-h`} data-type={cap.type}>
   <div class="head">
     <Icon path={iconPath(null, cap.display_type)} size="1.25em" />
-    <h3 id={`${uid}-h`}>{cap.name}</h3>
+    <h3 id={`${uid}-h`} title={cap.name}>{cap.name}</h3>
     <div class="tools">
       {#if onstats}
         <button
@@ -63,7 +65,7 @@
       </button>
     </div>
   </div>
-  {#if value}<p class="value">{value}</p>{/if}
+  {#if value}<p class="value" class:long={long} title={long ? value : undefined}>{value}</p>{/if}
   {#if view && hasControl}
     <CapabilityControl cap={view} {isGroup} />
   {:else if unavailable}
@@ -101,7 +103,15 @@
     margin: 0;
     font-size: 0.95rem;
     font-weight: 600;
-    overflow-wrap: anywhere;
+    line-height: 1.3;
+    /* Hyphenate long German compounds instead of cutting words apart; at most two lines, the full name is the tooltip. */
+    overflow-wrap: break-word;
+    hyphens: auto;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
   }
   /* Square icon buttons of one size, the icon centred; the label is the tooltip and aria-label. */
   .icon-btn {
@@ -128,7 +138,19 @@
     font-size: 1.5rem;
     font-weight: 600;
     line-height: 1.2;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    hyphens: auto;
+    font-variant-numeric: tabular-nums;
+  }
+  /* Longer text values and dates: smaller, at most three lines (full text in the tooltip). */
+  .value.long {
+    font-size: 1.05rem;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
   }
   .warn {
     color: var(--color-warn);
