@@ -107,15 +107,22 @@ Für den Kern gibt es zwei Kanäle. Die Plugin-Checkouts `/opt/src/HSP-*` folgen
 | Kanal | Folgt | Version des Images |
 | --- | --- | --- |
 | `stable` (Standard) | GitHub-Releases, also den git-Tags `vMAJOR.MINOR.PATCH` ohne Vorabsuffix | `<Tag ohne v>`, z. B. `0.7.0` |
-| `beta` | den neuesten Commits auf `main` (`git pull --ff-only`) | `<letzter Tag>-beta+<Commit>`, ohne Tag `0.6.0-beta+<Commit>` |
+| `beta` | den neuesten Commits auf `main` (`git pull --ff-only`) | `<nächster Patch nach dem letzten Tag>-beta+<Commit>` (nach `v0.7.0`: `0.7.1-beta+abc`, sortiert also hinter dem Release), ohne Tag `0.6.0-beta+<Commit>` |
 
 - **stable:** `homesphere check` holt mit `git fetch --tags`, nimmt den höchsten SemVer-Tag (Tags wie `v1.0.0-rc.1` zählen
   nicht) und meldet ihn als verfügbar, wenn er neuer ist als die laufende Version. `homesphere update` checkt genau diesen
   Tag aus (detached, der Checkout muss sauber sein) und baut mit `--build-arg VERSION=<Tag ohne v>`.
-- **Nie ein Downgrade:** Verglichen wird `MAJOR.MINOR.PATCH` der laufenden Version (Zusätze wie `-beta+abc` zählen nicht).
-  Ist sie nicht älter als das neueste Release, etwa nach einem Ausflug auf beta, meldet `update` „Kein neueres Release“ und
-  lässt den Kern, wie er ist. Auf beta zurück gibt es jederzeit; zurück auf stable wartet es, bis ein neueres Release erscheint.
-  Plugins werden trotzdem von `main` nachgezogen.
+- **Nie ein Downgrade:** Ein Release-Tag wird nur genommen, wenn er (1) neuer ist als die laufende Version
+  (`MAJOR.MINOR.PATCH`; bei gleicher Nummer nur, wenn die laufende ein Vorabstand wie `-beta+abc` ist) **und** (2) der
+  laufende Kern-Commit (`installed-commits`, bei einer frischen Installation ohne diese Datei der HEAD des Checkouts) ein
+  Vorfahre des Tag-Commits ist (`git merge-base --is-ancestor`). Ein Tag auf einem älteren oder fremden Commit, etwa bei einer
+  frischen Installation von `main` mit einem älteren Tag, nach einem Ausflug auf beta oder ein spät gesetzter Tag mit höherer Nummer,
+  wird nie ausgecheckt: `update` meldet „Kein neueres Release“ und lässt den Kern (und das Host-Skript) wie er ist; `check` zeigt
+  dann kein Ziel. Plugins werden trotzdem von `main` nachgezogen. `check` vergleicht Commits und die zu bauende Version, genau wie `update`.
+- **Zurück auf beta:** Das lokale `main` muss ein Vorfahre von `origin/main` sein. Ist es abgewichen (lokale Commits oder
+  umgeschriebene Historie), bricht `update` mit einer klaren Meldung ab. Es setzt bewusst nichts zurück (sicherer als ein
+  automatisches `reset --hard`, das lokale Arbeit vernichten könnte); der Betreiber entscheidet, z. B. mit `reset --hard origin/main` im Kern-Checkout.
+  Tags holt es mit `fetch --tags --force`, damit ein auf GitHub verschobener Tag nicht jedes künftige Update blockiert; das Upstream gilt als vertrauenswürdig (siehe Tag-Schutz unten).
 - **Kanal wählen:** In der Oberfläche unter Verwaltung → System → Aktualisierung → „Kanal ändern“ (nur Admins; Audit
   `system.update_channel`). Dort stehen auch laufende Version und das neueste Release mit Link auf die Release-Hinweise. Die
   Oberfläche schreibt oder entfernt dazu die leere Marke `/opt/smarthome/data/core/update/channel-beta`; es gibt sie genau
@@ -127,6 +134,7 @@ Für den Kern gibt es zwei Kanäle. Die Plugin-Checkouts `/opt/src/HSP-*` folgen
   Oberfläche einen Hinweis (`channel_pinned` in `status.json`) und „Kanal ändern“ ist gesperrt. Die systemd-Units setzen
   nur `SMARTHOME_DIR` und `HOMESPHERE_SRC`; ein dauerhaftes Festlegen gehört daher in `update.conf`.
 - Die laufende Version steht in `/opt/smarthome/installed-version` (root, auch in jedem Snapshot, ein Rollback stellt sie mit zurück).
+- **Rollback und Kanal:** Die Marke `channel-beta` liegt unter `data/` und ist damit Teil des Snapshots. Ein Rollback stellt also auch die damals gewählte Kanal-Einstellung wieder her (eine mit `update.conf` oder `HOMESPHERE_CHANNEL` festgelegte Wahl bleibt davon unberührt).
 
 #### Release veröffentlichen
 
@@ -142,6 +150,8 @@ git push origin v0.7.0
 (`v0.7.0-rc.1`) wird ein Vorabrelease und vom stable-Kanal ignoriert. Danach sehen Server auf stable das Release beim nächsten
 `check` (spätestens nach 6 Stunden, oder über „Jetzt prüfen“). Der Workflow braucht keine Secrets; die Aktionen sind per
 Commit-SHA gepinnt.
+
+**Tag-Schutz empfohlen:** Server auf stable bauen alles, was als `v*` auf GitHub steht. Deshalb in den Repository-Einstellungen unter Rules → Rulesets ein Tag-Ruleset für `v*` anlegen, das Löschen und Verschieben (Update) verbietet und das Anlegen auf Admins beschränkt.
 
 Ablauf von `update`:
 
