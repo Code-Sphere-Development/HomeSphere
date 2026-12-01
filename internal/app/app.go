@@ -235,7 +235,11 @@ func New(cfg Config) (*App, error) {
 		a.backup.SetSecretsUnreadable(n)
 	}
 	// The exchange with the host's update service (requests out, status in).
-	a.selfUpdate = selfupdate.New(l.UpdateDir(), nil)
+	statusDir := os.Getenv(EnvUpdateStatusDir)
+	if statusDir == "" {
+		statusDir = selfupdate.DefaultStatusDir
+	}
+	a.selfUpdate = selfupdate.New(statusDir, l.UpdateDir(), nil)
 	if err := a.selfUpdate.Ensure(); err != nil {
 		slog.Warn("app: update directory", "err", err)
 	}
@@ -580,6 +584,11 @@ const (
 	EnvHardwareSerialDir = "SMARTHOME_HARDWARE_SERIAL_DIR"
 	EnvHardwareSysfs     = "SMARTHOME_HARDWARE_SYSFS"
 )
+
+// EnvUpdateStatusDir is the environment variable with the directory holding
+// the host update service's status.json (default selfupdate.DefaultStatusDir,
+// a read-only mount).
+const EnvUpdateStatusDir = "SMARTHOME_UPDATE_STATUS_DIR"
 
 // EnvAppPorts is the environment variable with the range app ports are
 // taken from ("from-to", default apps.DefaultPortRange).

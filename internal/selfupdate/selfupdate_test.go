@@ -18,8 +18,9 @@ var t0 = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 
 func newSvc(t *testing.T) (*Service, string) {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "update")
-	return New(dir, func() time.Time { return t0 }), dir
+	base := t.TempDir()
+	dir := filepath.Join(base, "status")
+	return New(dir, filepath.Join(base, "core", "update"), func() time.Time { return t0 }), dir
 }
 
 func writeStatus(t *testing.T, dir, content string) {
@@ -145,7 +146,8 @@ func TestAgentFreshness(t *testing.T) {
 }
 
 func TestRequestsAreAtomicAndPrivate(t *testing.T) {
-	s, dir := newSvc(t)
+	s, _ := newSvc(t)
+	dir := s.requestDir
 	if err := s.RequestUpdate("anna\n\"x"); err != nil {
 		t.Fatal(err)
 	}
@@ -202,5 +204,60 @@ func TestProblemsHintOnlyWhenAvailable(t *testing.T) {
 	writeStatus(t, dir, `garbage`)
 	if len(hint()) != 0 {
 		t.Fatal("invalid: no hint")
+	}
+}
+
+func TestRequestsNeverTouchTheStatusDir(t *testing.T) {
+	s, dir := newSvc(t)
+	if err := s.RequestUpdate("anna"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Fatal("status directory created by the core")
+	}
+}
+
+func TestTidy(t *testing.T) {
+	s, _ := newSvc(t)
+	if err := s.RequestUpdate("anna"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RequestCheck("anna"); err != nil {
+		t.Fatal(err)
+	}
+	exists := func(name string) bool { _, err := os.Lstat(filepath.Join(s.requestDir, name)); return err == nil }
+	for _, n := range []string{"request", "check-request"} {
+		if err := os.Chtimes(filepath.Join(s.requestDir, n), t0, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Tidy(Status{State: StateIdle})
+	if !exists("request") || !exists("check-request") {
+		t.Fatal("fresh requests removed while nothing runs")
+	}
+	// The host took the request: the core removes its files.
+	s.Tidy(Status{State: StateRunning})
+	if exists("request") || exists("check-request") {
+		t.Fatal("requests kept while the update runs")
+	}
+	// Nobody picked them up: removed after the TTL.
+	if err := s.RequestUpdate("anna"); err != nil {
+		t.Fatal(err)
+	}
+	old := t0.Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(s.requestDir, "request"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	s.Tidy(Status{State: StateIdle})
+	if exists("request") {
+		t.Fatal("stale request kept")
+	}
+	// A directory or link named like a request is left alone.
+	if err := os.Mkdir(filepath.Join(s.requestDir, "request"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.Tidy(Status{State: StateRunning})
+	if !exists("request") {
+		t.Fatal("directory removed")
 	}
 }

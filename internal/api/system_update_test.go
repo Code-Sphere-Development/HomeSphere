@@ -12,8 +12,10 @@ import (
 )
 
 func TestSystemUpdateEndpoints(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "update")
-	svc := selfupdate.New(dir, nil)
+	base := t.TempDir()
+	dir := filepath.Join(base, "status")
+	reqDir := filepath.Join(base, "request")
+	svc := selfupdate.New(dir, reqDir, nil)
 	e := newEnv(t, func(d *Deps) { d.SelfUpdate = svc })
 	admin, _ := e.adminBrowser("admin")
 	e.user("anna", pw, false)
@@ -37,7 +39,7 @@ func TestSystemUpdateEndpoints(t *testing.T) {
 			t.Fatalf("POST %q without agent: %d %s", p, r.status, r.raw)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "request")); err == nil {
+	if _, err := os.Stat(filepath.Join(reqDir, "request")); err == nil {
 		t.Fatal("request written without agent")
 	}
 
@@ -56,14 +58,14 @@ func TestSystemUpdateEndpoints(t *testing.T) {
 	if r := admin.do("POST", "/api/v1/admin/system/update/check", nil); r.status != http.StatusAccepted {
 		t.Fatalf("check: %d %s", r.status, r.raw)
 	}
-	if fi, err := os.Stat(filepath.Join(dir, "check-request")); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(filepath.Join(reqDir, "check-request")); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("check-request: %v %v", fi, err)
 	}
 	// Update: 202, file written, audited.
 	if r := admin.do("POST", "/api/v1/admin/system/update", nil); r.status != http.StatusAccepted {
 		t.Fatalf("update: %d %s", r.status, r.raw)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "request")); err != nil {
+	if _, err := os.Stat(filepath.Join(reqDir, "request")); err != nil {
 		t.Fatalf("request: %v", err)
 	}
 	for _, action := range []string{"system.update_check", "system.update_request"} {

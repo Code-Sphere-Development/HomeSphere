@@ -21,6 +21,7 @@ type SelfUpdate interface {
 	Agent(selfupdate.Status) bool
 	RequestUpdate(by string) error
 	RequestCheck(by string) error
+	Tidy(selfupdate.Status)
 }
 
 // systemUpdateView is the answer of GET /admin/system/update: the
@@ -53,6 +54,7 @@ func (s *server) systemUpdateStatus() selfupdate.Status {
 
 func (s *server) adminGetSystemUpdate(w http.ResponseWriter, r *http.Request) {
 	st := s.systemUpdateStatus()
+	s.deps.SelfUpdate.Tidy(st)
 	if st.Current == nil {
 		st.Current = map[string]string{}
 	}
@@ -75,7 +77,7 @@ func (s *server) adminCheckSystemUpdate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.recordAdmin(r, "system.update_check", "system", "update", "", nil)
-	w.WriteHeader(http.StatusAccepted)
+	writeJSON(w, http.StatusAccepted, map[string]any{"accepted": true})
 }
 
 // adminRequestSystemUpdate asks the host to update HomeSphere: 409
@@ -95,5 +97,5 @@ func (s *server) adminRequestSystemUpdate(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.recordAdmin(r, "system.update_request", "system", "update", "", map[string]any{"version": version.Version})
-	w.WriteHeader(http.StatusAccepted)
+	writeJSON(w, http.StatusAccepted, map[string]any{"accepted": true})
 }

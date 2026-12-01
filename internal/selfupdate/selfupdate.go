@@ -1,14 +1,18 @@
 // Package selfupdate is the core's side of updating HomeSphere from the web
 // interface. The core runs in a container without access to the host and
-// gets none: it only exchanges files with a systemd service on the host
-// (deploy/homesphere) in <data>/core/update/:
+// gets none; it exchanges only files with a systemd service on the host
+// (deploy/homesphere):
 //
-//	request, check-request  written by the core (0600); their content is
-//	                        informational, the host never reads it
-//	status.json             written by the host; read here with a size limit
-//	                        and validated field by field (the directory
-//	                        belongs to the core, so a planted file is data
-//	                        from an untrusted source)
+//	<request dir>/request, check-request  written by the core (0600) with
+//	                        fresh content each time (<data>/core/update/, the
+//	                        core's own tree); the host only looks at the
+//	                        files' metadata, never reads or changes them. The
+//	                        core tidies them up itself (Tidy).
+//	<status dir>/status.json  written by the host (root) into a directory the
+//	                        container mounts read-only
+//	                        (/run/homesphere-update, DefaultStatusDir); read
+//	                        here with a size limit and validated field by
+//	                        field. Missing: no agent.
 package selfupdate
 
 import (
@@ -90,28 +94,49 @@ type Status struct {
 	Commits []Commit `json:"commits"`
 }
 
+// DefaultStatusDir is where the host's status directory is mounted into the
+// container (read-only).
+const DefaultStatusDir = "/run/homesphere-update"
+
+// requestTTL: a request file nobody picked up is removed after this long.
+const requestTTL = 10 * time.Minute
+
 // Service reads the status and writes the requests.
 type Service struct {
-	dir string
-	now func() time.Time
+	statusDir, requestDir string
+	now                   func() time.Time
 }
 
-// New returns a service for the update directory dir (paths.Layout.UpdateDir);
-// a nil now means time.Now.
-func New(dir string, now func() time.Time) *Service {
+// New returns a service reading status.json from statusDir and writing the
+// requests to requestDir (paths.Layout.UpdateDir); a nil now means time.Now.
+func New(statusDir, requestDir string, now func() time.Time) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{dir: dir, now: now}
+	return &Service{statusDir: statusDir, requestDir: requestDir, now: now}
 }
 
-// Ensure creates the update directory (0700), where the host service looks
-// for requests.
+// Ensure creates the request directory (0700) in the core's own tree.
 func (s *Service) Ensure() error {
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+	if err := os.MkdirAll(s.requestDir, 0o700); err != nil {
 		return fmt.Errorf("selfupdate: %w", err)
 	}
 	return nil
+}
+
+// Tidy removes the core's own request files the host has taken (the update
+// is running) or that nobody picked up for requestTTL.
+func (s *Service) Tidy(st Status) {
+	for _, name := range []string{"request", "check-request"} {
+		path := filepath.Join(s.requestDir, name)
+		fi, err := os.Lstat(path)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if st.Running() || s.now().Sub(fi.ModTime()) > requestTTL {
+			_ = os.Remove(path)
+		}
+	}
 }
 
 // rawStatus is status.json as the host writes it (unknown fields are
@@ -131,7 +156,7 @@ type rawStatus struct {
 // Status reads status.json. A missing file is no error: the zero Status.
 // A file that is no regular file, too large or not valid is ErrInvalid.
 func (s *Service) Status() (Status, error) {
-	path := filepath.Join(s.dir, "status.json")
+	path := filepath.Join(s.statusDir, "status.json")
 	fi, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return Status{}, nil
@@ -261,7 +286,7 @@ func (s *Service) write(name, by string) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(s.dir, "."+name+"-*.tmp")
+	tmp, err := os.CreateTemp(s.requestDir, "."+name+"-*.tmp")
 	if err != nil {
 		return fmt.Errorf("selfupdate: %w", err)
 	}
@@ -277,7 +302,7 @@ func (s *Service) write(name, by string) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("selfupdate: %w", err)
 	}
-	if err := os.Rename(tmp.Name(), filepath.Join(s.dir, name)); err != nil {
+	if err := os.Rename(tmp.Name(), filepath.Join(s.requestDir, name)); err != nil {
 		return fmt.Errorf("selfupdate: %w", err)
 	}
 	return nil
@@ -287,6 +312,9 @@ func (s *Service) write(name, by string) error {
 // error) that the host found new commits.
 func (s *Service) Problems(context.Context) []health.Problem {
 	st, err := s.Status()
+	if err == nil {
+		s.Tidy(st)
+	}
 	if err != nil || !s.Agent(st) || !st.Available || st.Running() {
 		return nil
 	}
