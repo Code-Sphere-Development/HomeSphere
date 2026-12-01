@@ -7,7 +7,7 @@ export type SettingKind = 'duration' | 'int' | 'lines' | 'text' | 'locale' | 'js
 export interface SettingDef {
   key: string;
   kind: SettingKind;
-  group: 'access' | 'security' | 'retention' | 'plugins' | 'backup' | 'location' | 'tasks' | 'apps';
+  group: 'general' | 'access' | 'security' | 'retention' | 'plugins' | 'backup' | 'location' | 'tasks' | 'apps';
   /** It has a hint of its own (admin.settings.key_hints.<key>), shown with that of its kind. */
   hint?: boolean;
 }
@@ -31,7 +31,7 @@ export const SETTINGS: SettingDef[] = [
   { key: 'history_retention_overrides', kind: 'json', group: 'retention' },
   { key: 'plugin_command_timeout', kind: 'duration', group: 'plugins' },
   { key: 'plugin_start_timeout', kind: 'duration', group: 'plugins' },
-  { key: 'plugin_locale', kind: 'locale', group: 'plugins' },
+  { key: 'plugin_locale', kind: 'locale', group: 'general', hint: true },
   { key: 'backup_schedule', kind: 'text', group: 'backup' },
   { key: 'backup_keep', kind: 'int', group: 'backup' },
   { key: 'backup_target_dir', kind: 'text', group: 'backup' },

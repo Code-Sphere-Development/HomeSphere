@@ -16,7 +16,7 @@
   const act = new Act();
 
   // The backup plan lives on the backup page.
-  const groups = ['access', 'security', 'retention', 'plugins', 'location', 'tasks', 'apps'] as const;
+  const groups = ['general', 'access', 'security', 'retention', 'plugins', 'location', 'tasks', 'apps'] as const;
   const defs = SETTINGS.filter((d) => d.group !== 'backup');
 
   function adopt(settings: Record<string, unknown>) {
