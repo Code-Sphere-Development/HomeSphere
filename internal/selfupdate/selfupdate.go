@@ -8,6 +8,11 @@
 //	                        core's own tree); the host only looks at the
 //	                        files' metadata, never reads or changes them. The
 //	                        core tidies them up itself (Tidy, run periodically by Run).
+//	<request dir>/channel-beta  the update channel: the file exists (a
+//	                        regular file) for beta and is absent for stable.
+//	                        The host only checks that with find -P -type f;
+//	                        it never reads it. The core neither follows nor
+//	                        trusts a link there (SetChannel, Channel).
 //	<status dir>/status.json  written by the host (root) into a directory the
 //	                        container mounts read-only
 //	                        (/run/homesphere-update, DefaultStatusDir); read
@@ -62,9 +67,25 @@ var (
 	steps = map[string]bool{"": true, "pull": true, "build": true, "plugins": true, "snapshot": true,
 		"switch": true, "health": true}
 	nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
-	shaRe  = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
-	dateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	tagRe  = regexp.MustCompile(`^v\d{1,6}\.\d{1,6}\.\d{1,6}$`)
+	// A version as the host writes it: 0.7.0, 0.7.0-beta+abc123.
+	versionRe = regexp.MustCompile(`^[0-9A-Za-z.+-]{1,100}$`)
+	shaRe     = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+	dateRe    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 )
+
+// Update channels.
+const (
+	ChannelStable = "stable"
+	ChannelBeta   = "beta"
+
+	channelMarker = "channel-beta"
+	// ReleaseURLPrefix is where the release notes of a tag live.
+	ReleaseURLPrefix = "https://github.com/Code-Sphere-Development/HomeSphere/releases/tag/"
+)
+
+// ValidChannel reports whether c is an update channel.
+func ValidChannel(c string) bool { return c == ChannelStable || c == ChannelBeta }
 
 // ErrInvalid: status.json is too large or not valid JSON of the expected
 // shape.
@@ -78,6 +99,12 @@ type Commit struct {
 	Subject string `json:"subject"`
 }
 
+// Release is the latest release (git tag vX.Y.Z) the host knows.
+type Release struct {
+	Tag  string `json:"tag"`
+	Date string `json:"date"`
+}
+
 // Status is the validated content of status.json. The zero value (no
 // file) has the state "".
 type Status struct {
@@ -89,8 +116,22 @@ type Status struct {
 	Message    string            `json:"message"`
 	Current    map[string]string `json:"current"`
 	Available  bool              `json:"available"`
-	// Commits are the new commits, newest first.
+	// Commits are the new commits, newest first (stable: up to the newest
+	// release, beta: main; plugins always their main).
 	Commits []Commit `json:"commits"`
+	// Channel is the channel the host used for its last check ("" before
+	// the first one); ChannelPinned: the host fixes it (environment or
+	// update.conf), the marker has no effect.
+	Channel       string `json:"channel"`
+	ChannelPinned bool   `json:"channel_pinned"`
+	// CurrentVersion is the version of the running core as the host built it.
+	CurrentVersion string `json:"current_version"`
+	// Target is the tag (stable) or commit (beta) an update would install; "" if none.
+	Target string `json:"target"`
+	// LatestRelease is the newest release tag, whether or not it is newer than
+	// the running version; ReleaseURL its release notes.
+	LatestRelease *Release `json:"latest_release"`
+	ReleaseURL    string   `json:"release_url"`
 }
 
 // DefaultStatusDir is where the host's status directory is mounted into the
@@ -156,6 +197,13 @@ type rawStatus struct {
 	Current    map[string]string `json:"current"`
 	Available  bool              `json:"available"`
 	Commits    []Commit          `json:"commits"`
+
+	Channel        string   `json:"channel"`
+	ChannelPinned  bool     `json:"channel_pinned"`
+	CurrentVersion string   `json:"current_version"`
+	Target         string   `json:"target"`
+	LatestRelease  *Release `json:"latest_release"`
+	ReleaseURL     string   `json:"release_url"`
 }
 
 // Status reads status.json. A missing file is no error: the zero Status.
@@ -201,6 +249,26 @@ func (s *Service) validate(raw rawStatus) (Status, error) {
 	st := Status{State: raw.State, Step: raw.Step, Available: raw.Available,
 		StartedAt: parseTime(raw.StartedAt), FinishedAt: parseTime(raw.FinishedAt), CheckedAt: parseTime(raw.CheckedAt),
 		Message: clean(raw.Message, maxMessageLen), Current: map[string]string{}, Commits: []Commit{}}
+	if raw.Channel == "" || ValidChannel(raw.Channel) {
+		st.Channel = raw.Channel
+	}
+	st.ChannelPinned = raw.ChannelPinned && st.Channel != ""
+	if versionRe.MatchString(raw.CurrentVersion) {
+		st.CurrentVersion = raw.CurrentVersion
+	}
+	if tagRe.MatchString(raw.Target) || shaRe.MatchString(raw.Target) {
+		st.Target = raw.Target
+	}
+	if r := raw.LatestRelease; r != nil && tagRe.MatchString(r.Tag) {
+		if !dateRe.MatchString(r.Date) {
+			r = &Release{Tag: r.Tag}
+		}
+		st.LatestRelease = r
+		// The link is rebuilt from the tag; whatever else the file says is dropped.
+		if raw.ReleaseURL == ReleaseURLPrefix+r.Tag {
+			st.ReleaseURL = raw.ReleaseURL
+		}
+	}
 	for name, sha := range raw.Current {
 		if len(st.Current) >= maxCurrent {
 			break
@@ -269,6 +337,41 @@ func (s *Service) Agent(st Status) bool {
 
 // Running reports whether an update is in progress.
 func (st Status) Running() bool { return st.State == StateRunning }
+
+// Channel reports the channel the core asks for: beta if channel-beta is a
+// regular file (a link or directory does not count, like for the host),
+// else stable.
+func (s *Service) Channel() string {
+	fi, err := os.Lstat(filepath.Join(s.requestDir, channelMarker))
+	if err == nil && fi.Mode().IsRegular() {
+		return ChannelBeta
+	}
+	return ChannelStable
+}
+
+// SetChannel writes (beta) or removes (stable) the marker. Nothing is
+// followed: the marker is replaced by renaming a new file over it (a link
+// there is replaced, its target untouched) and removed with os.Remove (which
+// removes a link itself).
+func (s *Service) SetChannel(channel, by string) error {
+	if !ValidChannel(channel) {
+		return fmt.Errorf("selfupdate: unknown channel %q", channel)
+	}
+	path := filepath.Join(s.requestDir, channelMarker)
+	if channel == ChannelStable {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("selfupdate: %w", err)
+		}
+		return nil
+	}
+	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
+		// A link or directory in the way: remove it (a non-empty directory fails).
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("selfupdate: %w", err)
+		}
+	}
+	return s.write(channelMarker, by)
+}
 
 // request is the informational content of the request files.
 type request struct {
