@@ -44,7 +44,7 @@
       {#if onstats}
         <button
           type="button"
-          class="secondary small icon-only"
+          class="secondary icon-btn"
           aria-label={t('admin.statistics.open_for', { name: cap.name })}
           title={t('admin.statistics.open')}
           onclick={onstats}
@@ -54,7 +54,7 @@
       {/if}
       <button
         type="button"
-        class="secondary small icon-only"
+        class="secondary icon-btn"
         aria-label={t('admin.devices.cap_settings_for', { name: cap.name })}
         title={t('admin.devices.cap_settings')}
         onclick={onsettings}
@@ -103,17 +103,25 @@
     font-weight: 600;
     overflow-wrap: anywhere;
   }
-  .small {
+  /* Square icon buttons of one size, the icon centred; the label is the tooltip and aria-label. */
+  .icon-btn {
     display: inline-flex;
     align-items: center;
-    gap: 0.25rem;
+    justify-content: center;
     flex: none;
-    font-size: var(--font-size-s);
-    padding: 0.2rem 0.6rem;
+    box-sizing: border-box;
+    width: 2rem;
+    height: 2rem;
+    min-height: 2rem;
+    padding: 0;
+    border-radius: var(--radius-m);
   }
-  .icon-only {
-    /* A square target next to the labelled statistics button. */
-    padding: 0.2rem 0.35rem;
+  .icon-btn :global(svg) {
+    color: var(--color-text-muted);
+  }
+  .icon-btn:hover :global(svg),
+  .icon-btn:focus-visible :global(svg) {
+    color: var(--color-text);
   }
   .value {
     margin: 0;
