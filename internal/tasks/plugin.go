@@ -51,6 +51,9 @@ const (
 	// delete more than half of a list, the deletion waits until the items
 	// have been missing for this long.
 	missingHold = time.Hour
+	// maxQuickDeletes: up to this many items a sync may delete without the
+	// more-than-half brake.
+	maxQuickDeletes = 3
 	// doneSkew is how far a completion time of a plugin may lie in the future.
 	doneSkew = 5 * time.Minute
 )
@@ -574,7 +577,9 @@ func (s *Store) reconcile(ctx context.Context, tx *sql.Tx, l List, items []provi
 			due = append(due, t)
 		}
 	}
-	if len(due)*2 > len(have) { // more than half of the list: only when it has been missing for long
+	// More than three items and more than half of the list: only when they
+	// have been missing for long. Up to three, the two reports are enough.
+	if len(due) > maxQuickDeletes && len(due)*2 > len(have) {
 		kept := due[:0:0]
 		for _, t := range due {
 			if at, err := store.ParseTime(missing[t.ID]); err == nil && now.Sub(at) >= missingHold {

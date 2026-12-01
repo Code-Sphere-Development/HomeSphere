@@ -204,17 +204,52 @@ func TestEmptyOrNullReplyDoesNotWipeTheMirror(t *testing.T) {
 	if n := len(f.tasks(l)); n != 3 {
 		t.Fatalf("not deleted after two reports: %d", n)
 	}
-	// A real mass removal goes through once it has lasted for an hour.
+	// Up to three items: the two reports are enough, even if it is the whole list.
 	f.fake.Do("ts", func(p *providertest.Plugin) { p.Items["l1"] = []provider.TaskItem{} })
 	_ = f.st.SyncList(ctx, l.ID)
-	_ = f.st.SyncList(ctx, l.ID)
 	if n := len(f.tasks(l)); n != 3 {
-		t.Fatalf("mass deletion not held back: %d", n)
+		t.Fatalf("deleted after one report: %d", n)
+	}
+	_ = f.st.SyncList(ctx, l.ID)
+	if n := len(f.tasks(l)); n != 0 {
+		t.Fatalf("a small list is not emptied after two reports: %d", n)
+	}
+}
+
+// The last item of a one-item list goes after two reports; 4 of 6 missing is
+// held back until it has lasted for an hour.
+func TestDeletionBrakeForSmallAndLargeRemovals(t *testing.T) {
+	f := newPluginFixture(t)
+	ctx := context.Background()
+	l := f.adopt("l1") // one item: i1
+	f.fake.Do("ts", func(p *providertest.Plugin) { p.Items["l1"] = []provider.TaskItem{} })
+	_ = f.st.SyncList(ctx, l.ID)
+	if n := len(f.tasks(l)); n != 1 {
+		t.Fatalf("deleted after one report: %d", n)
+	}
+	_ = f.st.SyncList(ctx, l.ID)
+	if n := len(f.tasks(l)); n != 0 {
+		t.Fatalf("the last item of a one-item list stays: %d", n)
+	}
+
+	f.fake.Do("ts", func(p *providertest.Plugin) {
+		p.Items["l1"] = nil
+		for i := 1; i <= 6; i++ {
+			p.Items["l1"] = append(p.Items["l1"], provider.TaskItem{ID: fmt.Sprintf("i%d", i), Title: fmt.Sprintf("A%d", i)})
+		}
+	})
+	_ = f.st.SyncList(ctx, l.ID)
+	f.fake.Do("ts", func(p *providertest.Plugin) { p.Items["l1"] = p.Items["l1"][4:] }) // 4 of 6 missing
+	_ = f.st.SyncList(ctx, l.ID)
+	_ = f.st.SyncList(ctx, l.ID)
+	_ = f.st.SyncList(ctx, l.ID)
+	if n := len(f.tasks(l)); n != 6 {
+		t.Fatalf("4 of 6 not held back: %d left", n)
 	}
 	f.clock.Set(f.clock.Now().Add(2 * time.Hour))
 	_ = f.st.SyncList(ctx, l.ID)
-	if n := len(f.tasks(l)); n != 0 {
-		t.Fatalf("lasting removal not applied: %d", n)
+	if n := len(f.tasks(l)); n != 2 {
+		t.Fatalf("a lasting removal is not applied: %d left", n)
 	}
 }
 
