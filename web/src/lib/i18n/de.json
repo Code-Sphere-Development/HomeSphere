@@ -1382,7 +1382,7 @@
       "waiting": "Warte auf HomeSphere …",
       "no_agent": "Der Update-Dienst auf dem Server ist nicht eingerichtet. Auf dem Server einrichten mit „sudo homesphere install-agent“ (siehe docs/betrieb.md, Abschnitt „Update aus dem Quellcode“).",
       "err_no_agent": "Der Update-Dienst auf dem Server ist nicht eingerichtet.",
-      "not_picked_up": "Die Anforderung wurde nicht abgeholt – bitte den Dienst auf dem Server prüfen (homesphere install-agent).",
+      "not_picked_up": "Die Anforderung wurde noch nicht abgeholt. Läuft gerade eine Prüfung? Sonst bitte den Dienst auf dem Server prüfen (homesphere install-agent).",
       "err_busy": "Es läuft bereits ein Update."
     },
     "helpers": {

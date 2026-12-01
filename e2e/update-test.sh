@@ -409,7 +409,8 @@ grep -qx "ExecStart=/usr/local/bin/homesphere update --yes --from-request" $UNIT
 grep -qx "ExecStart=/usr/local/bin/homesphere check --from-request" $UNITD/homesphere-check.service && ok "check.service" || bad "check.service"
 grep -qx "ExecStart=/usr/local/bin/homesphere check" $UNITD/homesphere-check-timer.service && ok "check-timer.service ohne --from-request" || bad "check-timer.service"
 grep -qx "Unit=homesphere-check-timer.service" $UNITD/homesphere-check.timer && ok "Timer startet den eigenen Dienst" || bad "Timer-Dienst"
-grep -qx "StartLimitIntervalSec=60" $UNITD/homesphere-update.service && grep -qx "StartLimitBurst=10" $UNITD/homesphere-check.service && ok "Rate-Limit der Dienste" || bad "kein Rate-Limit"
+grep -qx "StartLimitIntervalSec=0" $UNITD/homesphere-update.service && grep -qx "StartLimitIntervalSec=0" $UNITD/homesphere-check.service && ! grep -q "StartLimitBurst" $UNITD/homesphere-*.service && ok "kein Startlimit an den Diensten" || bad "Startlimit gesetzt"
+grep -qx "TriggerLimitIntervalSec=0" $UNITD/homesphere-update.path && grep -qx "TriggerLimitIntervalSec=0" $UNITD/homesphere-check.path && ok "kein Trigger-Limit an den Pfad-Units" || bad "Trigger-Limit gesetzt"
 grep -qx "OnBootSec=5min" $UNITD/homesphere-check.timer && grep -qx "OnUnitActiveSec=6h" $UNITD/homesphere-check.timer && ok "check.timer" || bad "check.timer"
 grep -qx "Environment=SMARTHOME_DIR=/opt/smarthome" $UNITD/homesphere-update.service && ok "Pfade aus der Umgebung" || bad "Umgebung"
 [ "$(grep -c '^Environment=' $UNITD/homesphere-update.service)" = 2 ] && ok "sonst keine Umgebung" || bad "zusätzliche Umgebung"
@@ -421,6 +422,7 @@ if HOMESPHERE_SRC='/opt/src x' HOMESPHERE_SYSTEMD_DIR=$UNITD homesphere install-
 ok "Pfad mit Leerzeichen abgelehnt"
 HOMESPHERE_SYSTEMD_DIR=$UNITD homesphere uninstall-agent >/tmp/out 2>&1 || { cat /tmp/out; bad "uninstall-agent"; }
 [ -z "$(ls $UNITD)" ] && ok "uninstall-agent entfernt die Units" || bad "Units bleiben"
+grep -qx "stop homesphere-update.service homesphere-check.service homesphere-check-timer.service" $F/systemctl && ok "uninstall-agent stoppt erst die Dienste" || bad "Dienste nicht gestoppt"
 [ ! -e "$STAT/status.json" ] && [ ! -e /opt/smarthome/update-state ] && ok "uninstall-agent entfernt Status und Zustand" || bad "Status bleibt"
 
 # 8. Without a terminal and without --yes it refuses before stopping.

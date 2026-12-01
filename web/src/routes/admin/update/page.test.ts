@@ -158,10 +158,10 @@ test('a request the host never picks up is reported after the wait', async () =>
   await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Jetzt aktualisieren' }));
   await screen.findByText('HomeSphere wird aktualisiert');
   // the status stays as it was (done, same end time) for longer than the pickup wait
-  for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(5000);
+  for (let i = 0; i < 64; i++) await vi.advanceTimersByTimeAsync(5000);
   vi.useRealTimers();
-  expect(await screen.findByText(/nicht abgeholt/)).toBeTruthy();
-  expect(screen.getByText(/nicht abgeholt/).textContent).toContain('homesphere install-agent');
+  expect(await screen.findByText(/noch nicht abgeholt/)).toBeTruthy();
+  expect(screen.getByText(/noch nicht abgeholt/).textContent).toContain('homesphere install-agent');
   expect(screen.queryByText('HomeSphere wird aktualisiert')).toBeNull();
 });
 
