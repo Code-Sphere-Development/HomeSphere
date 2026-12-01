@@ -106,6 +106,10 @@
   });
   /** The template the adoption dialog is open for. */
   let adopting = $state<Automation | null>(null);
+  const openAdopt = (a: Automation) => {
+    act.error = '';
+    adopting = a;
+  };
   const adopt = async () => {
     const a = adopting;
     if (!a) return;
@@ -205,13 +209,13 @@
         {#snippet cell(a, col, text)}
           {#if col.key === 'name'}
             <a class="name" href="/admin/automations/{a.id}">{a.name}</a>
-            <span class="ae-badge" title={t('automations.default_hint')}>{t('automations.templates.badge')}</span>
+            <span class="ae-badge" title={t('automations.templates.badge_hint')}>{t('automations.templates.badge')}</span>
             {#if a.description}<div class="meta summary">{a.description}</div>{/if}
             <div class="meta summary">{summary(a)}</div>
           {:else}{text}{/if}
         {/snippet}
         {#snippet actions(a)}
-          <button type="button" disabled={act.busy} onclick={() => (adopting = a)}>{t('automations.templates.adopt')}</button>
+          <button type="button" disabled={act.busy} onclick={() => openAdopt(a)}>{t('automations.templates.adopt')}</button>
           <a class="btn secondary" href="/admin/automations/{a.id}">{t('admin.edit')}</a>
           <button type="button" class="danger" onclick={() => confirm.ask(t('automations.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete'))}>{t('admin.delete')}</button>
         {/snippet}
@@ -263,12 +267,15 @@
   }
   .templates {
     margin-block-start: var(--space-6, 2rem);
-    opacity: 0.85;
-    border-top: 1px dashed var(--color-border);
+    border-top: 1px dashed var(--color-border-subtle);
     padding-block-start: var(--space-4);
+  }
+  .templates h2 {
+    color: var(--color-text-muted);
   }
   .templates .name {
     font-weight: 500;
+    color: var(--color-text-muted);
   }
   .summary {
     margin-top: var(--space-1);

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
-  import { accessSubjectName, type AccessEntry } from '$lib/admin/access';
+  import { accessSubjectName, effectiveRule, type AccessEntry } from '$lib/admin/access';
   import type { AdminUser, Role } from '$lib/admin/types';
 
   /**
@@ -15,7 +15,8 @@
     onsave,
     oncancel,
     busy = false,
-    error = ''
+    error = '',
+    openToAll = false
   }: {
     entries: AccessEntry[];
     users: AdminUser[];
@@ -24,6 +25,8 @@
     oncancel?: () => void;
     busy?: boolean;
     error?: string;
+    /** A default dashboard: open to every signed-in user unless the list says otherwise. */
+    openToAll?: boolean;
   } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -61,7 +64,8 @@
 </script>
 
 <form onsubmit={submit}>
-  <p class="meta">{t('admin.dashboards.access_hint')}</p>
+  <p class="meta">{openToAll ? t('admin.dashboards.access_hint_open') : t('admin.dashboards.access_hint')}</p>
+  <p class="rule"><strong>{t('admin.dashboards.rule_title')}</strong> {effectiveRule(entries, users, roles, openToAll)}</p>
   <ul class="entries">
     {#each sorted as e (keyOf(e))}
       <li class="row">
@@ -97,6 +101,9 @@
 </form>
 
 <style>
+  .rule {
+    margin: var(--space-2, 0.5rem) 0;
+  }
   .entries {
     list-style: none;
     margin: 0;
