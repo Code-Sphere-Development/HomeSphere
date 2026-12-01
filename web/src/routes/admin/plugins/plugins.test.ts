@@ -145,7 +145,7 @@ test('update shows the new version and installs it on click', async () => {
   );
   render(Page);
   expect(await screen.findByText('1.0.0 → 1.1.0')).toBeTruthy();
-  await fireEvent.click(screen.getByRole('button', { name: 'Aktualisieren auf 1.1.0' }));
+  await fireEvent.click(screen.getByRole('button', { name: /^Aktualisieren auf 1\.1\.0:/ }));
   await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/admin/plugins/tuya/github/update'))).toBe(true));
   await waitFor(() => expect(screen.getByRole('status').textContent).toContain('von 1.0.0 auf 1.1.0'));
 });
@@ -154,8 +154,8 @@ test('a plugin without files is listed and can be fetched again', async () => {
   const calls = stub(() => [plugin('tuya', { origin: 'github', status: 'missing', github: rec() })]);
   render(Page);
   expect(await screen.findByText('Dateien fehlen')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Aktivieren' })).toBeNull();
-  await fireEvent.click(screen.getByRole('button', { name: 'Aktualisieren auf 1.0.0' }));
+  expect(screen.queryByRole('button', { name: /^Aktivieren:/ })).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: /^Aktualisieren auf 1\.0\.0:/ }));
   await waitFor(() => expect(calls.some((c) => c.url.endsWith('/admin/plugins/tuya/github/update'))).toBe(true));
   await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/deaktiviert/));
 });
@@ -172,7 +172,7 @@ test('removing a GitHub plugin needs a confirmation', async () => {
     }
   );
   render(Page);
-  await fireEvent.click(await screen.findByRole('button', { name: 'Entfernen' }));
+  await fireEvent.click(await screen.findByRole('button', { name: /^Entfernen:/ }));
   expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
   const dialog = await screen.findByRole('dialog');
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Entfernen' }));
@@ -187,8 +187,8 @@ test('the check button reports an up-to-date plugin; other origins have no GitHu
   );
   render(Page);
   await screen.findByText('hue');
-  expect(screen.getAllByRole('button', { name: 'Entfernen' })).toHaveLength(1);
-  await fireEvent.click(screen.getByRole('button', { name: 'Nach Updates suchen' }));
+  expect(screen.getAllByRole('button', { name: /^Entfernen:/ })).toHaveLength(1);
+  await fireEvent.click(screen.getByRole('button', { name: /^Nach Updates suchen:/ }));
   await waitFor(() => expect(screen.getByRole('status').textContent).toContain('ist aktuell'));
   expect(calls.some((c) => c.url.endsWith('/tuya/github/check'))).toBe(true);
 });

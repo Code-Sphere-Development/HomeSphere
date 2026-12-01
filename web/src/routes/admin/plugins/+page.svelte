@@ -11,6 +11,8 @@
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import Icon from '$lib/components/Icon.svelte';
+  import { mdiCog, mdiDelete, mdiDownload, mdiOpenInNew, mdiPower, mdiPowerOff, mdiRefresh } from '@mdi/js';
   import { listSourcesOrNone, originLabel, type MarketSource } from '$lib/market';
 
   /** plugingh.Record with update_available (a plugin installed from GitHub). */
@@ -202,18 +204,37 @@
 {#if loaded}
   <DataTable {columns} rows={plugins} rowKey={(p) => p.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.plugins.title')}>
     {#snippet actions(p)}
+      <!-- Icon buttons: the label is in aria-label and the tooltip. -->
       {#if p.status !== 'missing'}
-        <button type="button" class="secondary" disabled={act.busy} onclick={() => (p.enabled ? confirm.ask(t('admin.plugins.confirm_disable', { name: pname(p) }), () => toggle(p), t('admin.plugins.disable')) : toggle(p))}>{p.enabled ? t('admin.plugins.disable') : t('admin.plugins.enable')}</button>
-        {#if p.has_config}<a class="btn secondary" href={`/admin/plugins/${encodeURIComponent(p.id)}`}>{t('admin.plugins.configure')}</a>{/if}
+        {@const toggleLabel = p.enabled ? t('admin.plugins.disable') : t('admin.plugins.enable')}
+        <button
+          type="button"
+          class="secondary icon"
+          aria-label={`${toggleLabel}: ${pname(p)}`}
+          title={toggleLabel}
+          disabled={act.busy}
+          onclick={() => (p.enabled ? confirm.ask(t('admin.plugins.confirm_disable', { name: pname(p) }), () => toggle(p), t('admin.plugins.disable')) : toggle(p))}
+        ><Icon path={p.enabled ? mdiPowerOff : mdiPower} size="1.1em" /></button>
+        {#if p.has_config}
+          <a class="btn secondary icon" href={`/admin/plugins/${encodeURIComponent(p.id)}`} aria-label={`${t('admin.plugins.configure')}: ${pname(p)}`} title={t('admin.plugins.configure')}><Icon path={mdiCog} size="1.1em" /></a>
+        {/if}
       {/if}
       {#if p.github}
-        <a class="btn secondary" href={`https://github.com/${p.github.repo}`} target="_blank" rel="noopener noreferrer">{t('admin.plugins.github.open')}</a>
+        <a class="btn secondary icon" href={`https://github.com/${p.github.repo}`} target="_blank" rel="noopener noreferrer" aria-label={`${t('admin.plugins.github.open')}: ${p.github.repo}`} title={t('admin.plugins.github.open')}><Icon path={mdiOpenInNew} size="1.1em" /></a>
         {#if p.github.update_available || p.status === 'missing'}
-          <button type="button" disabled={act.busy} onclick={() => update(p)}>{t('admin.plugins.github.update', { version: newest(p.github) })}</button>
+          {@const updateLabel = t('admin.plugins.github.update', { version: newest(p.github) })}
+          <button type="button" class="icon" aria-label={`${updateLabel}: ${pname(p)}`} title={updateLabel} disabled={act.busy} onclick={() => update(p)}><Icon path={mdiDownload} size="1.1em" /></button>
         {:else}
-          <button type="button" class="secondary" disabled={act.busy} onclick={() => checkUpdate(p)}>{t('admin.plugins.github.check')}</button>
+          <button type="button" class="secondary icon" aria-label={`${t('admin.plugins.github.check')}: ${pname(p)}`} title={t('admin.plugins.github.check')} disabled={act.busy} onclick={() => checkUpdate(p)}><Icon path={mdiRefresh} size="1.1em" /></button>
         {/if}
-        <button type="button" class="danger" disabled={act.busy} onclick={() => confirm.ask(t('admin.plugins.github.confirm_remove', { name: pname(p) }), () => remove(p), t('admin.plugins.github.remove'))}>{t('admin.plugins.github.remove')}</button>
+        <button
+          type="button"
+          class="danger icon"
+          aria-label={`${t('admin.plugins.github.remove')}: ${pname(p)}`}
+          title={t('admin.plugins.github.remove')}
+          disabled={act.busy}
+          onclick={() => confirm.ask(t('admin.plugins.github.confirm_remove', { name: pname(p) }), () => remove(p), t('admin.plugins.github.remove'))}
+        ><Icon path={mdiDelete} size="1.1em" /></button>
       {/if}
     {/snippet}
   </DataTable>
@@ -246,6 +267,14 @@
 <ConfirmHost c={confirm} />
 
 <style>
+  /* Compact square icon buttons in the actions column. */
+  .icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.3rem 0.4rem;
+  }
+
   .top {
     margin: 0.6rem 0;
   }
