@@ -44,7 +44,7 @@ test('eleven areas in a fixed order (by use); areas with one page open it, the o
     ['Gruppen', '/admin/groups']
   ]);
   expect(findList(root, '/admin/system')!.children!.map((c) => c.href)).toEqual([
-    '/admin/settings', '/admin/health', '/admin/backup', '/admin/update', '/admin/info', '/admin/audit', '/admin/mqtt', '/admin/ha-import'
+    '/admin/settings', '/admin/health', '/admin/backup', '/admin/update', '/admin/audit', '/admin/mqtt', '/admin/ha-import', '/admin/info'
   ]);
   // Without plugin pages the Integrationen tab stays (empty).
   expect(findList(buildAdminTree([], 'de'), '/admin/geraete-dienste/integrationen')!.children).toEqual([]);
