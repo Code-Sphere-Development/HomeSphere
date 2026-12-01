@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -153,7 +154,55 @@ func (r *Registry) UpdateDevice(ctx context.Context, id string, p DevicePatch) e
 		return err
 	}
 	r.publish(eff)
+	if p.Disabled != nil && !*p.Disabled {
+		// Re-enabled: the reports made meanwhile were stored but not
+		// announced; listeners (presence, history, live views) get the
+		// current state now instead of waiting for the next report.
+		r.publishDeviceStates(ctx, id)
+	}
 	return nil
+}
+
+// publishDeviceStates announces the stored state of all capabilities of a
+// device as events.KindState (no-op for a disabled device).
+func (r *Registry) publishDeviceStates(ctx context.Context, deviceID string) {
+	rows, err := r.db.QueryContext(ctx, `SELECT c.id, `+stateCols+` FROM capabilities c
+		LEFT JOIN capability_state s ON s.capability_id = c.id WHERE c.device_id = ? ORDER BY c.id`, deviceID)
+	if err != nil {
+		slog.Warn("devices: read states of re-enabled device failed", "device", deviceID, "err", err)
+		return
+	}
+	var evs []StateEvent
+	for rows.Next() {
+		ev := StateEvent{DeviceID: deviceID}
+		var raw stateRaw
+		if err := rows.Scan(append([]any{&ev.CapabilityID}, raw.dest()...)...); err != nil {
+			rows.Close()
+			return
+		}
+		if ev.State, err = raw.state(); err != nil {
+			rows.Close()
+			return
+		}
+		evs = append(evs, ev)
+	}
+	if closeRows(rows) != nil {
+		return
+	}
+	r.publishStates(evs)
+}
+
+// CapabilityDisabled reports whether the capability belongs to a disabled
+// device (ErrNotFound for an unknown capability). Callers use it to tell
+// "disabled" from "no right", as CapabilityLevel is LevelNone for both.
+func (r *Registry) CapabilityDisabled(ctx context.Context, capID string) (bool, error) {
+	var off int
+	err := r.db.QueryRowContext(ctx, `SELECT d.disabled FROM capabilities c JOIN devices d ON d.id = c.device_id WHERE c.id = ?`,
+		capID).Scan(&off)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	return off != 0, err
 }
 
 // DeleteDevice removes a device with its capabilities and state, and every

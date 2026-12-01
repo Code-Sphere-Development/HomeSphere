@@ -626,6 +626,11 @@ func (ec *execCtx) checkPIN(ctx context.Context) error {
 // perform runs step 5 and 6 for a checked command and records the outcome.
 func (ec *execCtx) perform(ctx context.Context, p *plan) (bool, error) {
 	r, t := ec.r, p.t
+	// The device may have been disabled since the target was loaded.
+	if off, err := r.CapabilityDisabled(ctx, t.cap.ID); err == nil && off {
+		ec.record(ctx, t, p.cmd, ResultDisabled, nil)
+		return false, ErrDeviceDisabled
+	}
 	desired := desiredFor(t, p.cmd)
 	var desiredAt string
 	if desired != nil {
@@ -680,7 +685,8 @@ func (r *Registry) publishCapState(ctx context.Context, t execTarget) {
 	if err != nil {
 		return
 	}
-	r.bus.Publish(events.Event{Kind: events.KindState, Payload: StateEvent{CapabilityID: t.cap.ID, DeviceID: t.dev.ID, State: st}})
+	ev := StateEvent{CapabilityID: t.cap.ID, DeviceID: t.dev.ID, State: st}
+	r.publishStates([]StateEvent{ev}) // silent for a device disabled meanwhile
 }
 
 // restoreDesired puts back the desired state from before a failed dispatch,
@@ -742,6 +748,8 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 		return ExecResult{}, nil, err
 	}
 	if best == policy.LevelNone {
+		// Also the case when every member's device is disabled: groupLeaves
+		// drops them, so such a group answers 404, not 409 device_disabled.
 		ec.record(ctx, gt, cmd, ResultForbidden, nil)
 		return ExecResult{}, nil, ErrNotFound
 	}

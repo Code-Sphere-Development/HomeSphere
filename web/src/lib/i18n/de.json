@@ -2572,6 +2572,7 @@
         "owner_disabled": "Besitzer ist deaktiviert",
         "owner_not_admin": "Plattform-Probleme nur für Regeln von Administratoren (Besitzer ist kein aktiver Administrator)",
         "no_right": "Besitzer hat dafür kein Recht",
+        "device_disabled": "Gerät ist deaktiviert",
         "security_not_allowed": "sicherheitsrelevant, Regel nicht freigegeben",
         "pin_protected": "durch PIN geschützt",
         "missing": "Verweis fehlt (gelöscht oder zusammengeführt)",

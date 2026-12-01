@@ -166,3 +166,47 @@ func TestDisabledDeviceStaysSilentOnBus(t *testing.T) {
 		t.Fatal("re-enabled device publishes again")
 	}
 }
+
+func TestReenablePublishesCurrentState(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	dev := f.device(t, "Lampe", "", "")
+	c := f.capability(t, dev, "light", CapLight, "l1")
+	f.setDisabled(t, dev, true)
+	f.report(t, "l1", AvailAvailable, `{"on":true}`) // stored, not announced
+	sub := f.bus.SubscribeWithStats(16, events.KindState)
+	defer sub.Cancel()
+	f.setDisabled(t, dev, false)
+	select {
+	case ev := <-sub.C:
+		se := ev.Payload.(StateEvent)
+		if se.CapabilityID != c || se.State.Availability != AvailAvailable || string(se.State.Reported) != `{"on":true}` {
+			t.Fatalf("event %+v", se)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no state event after re-enabling")
+	}
+	_ = ctx
+}
+
+func TestCommandRacingDisableIsRefused(t *testing.T) {
+	f := newFixture(t)
+	env := f.commands(t)
+	anna := f.user(t, "anna", false)
+	c := f.controllable(t, anna, CapSwitch, "r1")
+	dev := f.deviceIDOfCap(t, c)
+	ctx := context.Background()
+	// Disable between loading the target and sending: perform re-checks.
+	t0, err := f.reg.loadTarget(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.setDisabled(t, dev, true)
+	ec := &execCtx{r: f.reg, cfg: f.reg.cmds.Load(), actor: anna}
+	if _, err := ec.perform(ctx, &plan{t: t0, cmd: Command{Name: "turn_on"}}); !errors.Is(err, ErrDeviceDisabled) {
+		t.Fatalf("want ErrDeviceDisabled, got %v", err)
+	}
+	if n := len(env.disp.taken()); n != 0 {
+		t.Fatalf("%d commands sent", n)
+	}
+}

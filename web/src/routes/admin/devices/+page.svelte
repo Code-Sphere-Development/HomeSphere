@@ -217,9 +217,9 @@
     {/snippet}
     {#snippet actions(d)}
       {#if d.disabled}
-        <button type="button" class="secondary" disabled={act.busy} onclick={() => setDisabled(d, false)}>{t('admin.devices.enable')}</button>
+        <button type="button" class="secondary" disabled={act.busy} aria-label={`${t('admin.devices.enable')}: ${d.name}`} onclick={() => setDisabled(d, false)}>{t('admin.devices.enable')}</button>
       {:else}
-        <button type="button" class="secondary" disabled={act.busy} onclick={() => confirm.ask(t('admin.devices.confirm_disable', { name: d.name }), () => setDisabled(d, true), t('admin.devices.disable'))}>{t('admin.devices.disable')}</button>
+        <button type="button" class="secondary" disabled={act.busy} aria-label={`${t('admin.devices.disable')}: ${d.name}`} onclick={() => confirm.ask(t('admin.devices.confirm_disable', { name: d.name }), () => setDisabled(d, true), t('admin.devices.disable'))}>{t('admin.devices.disable')}</button>
       {/if}
       <button type="button" class="danger" onclick={() => confirm.ask(t('admin.devices.confirm_delete', { name: d.name }), () => remove(d), t('admin.delete'))}>{t('admin.delete')}</button>
     {/snippet}

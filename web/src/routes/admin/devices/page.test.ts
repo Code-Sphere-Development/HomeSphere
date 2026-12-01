@@ -157,6 +157,6 @@ test('a disabled device carries a badge, has no availability and a status filter
   await pick('disabled');
   await waitFor(() => expect(names()).toEqual(['Alter Sensor Deaktiviert']));
 
-  await fireEvent.click(screen.getByRole('button', { name: 'Aktivieren' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Aktivieren: Alter Sensor' }));
   await waitFor(() => expect(patches).toEqual([{ url: '/api/v1/admin/devices/d2', body: { disabled: false } }]));
 });

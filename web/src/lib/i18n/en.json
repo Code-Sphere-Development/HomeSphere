@@ -2572,6 +2572,7 @@
         "owner_disabled": "owner is disabled",
         "owner_not_admin": "platform problems only for rules of administrators (owner is no active administrator)",
         "no_right": "owner has no right for this",
+        "device_disabled": "device is disabled",
         "security_not_allowed": "security relevant, rule not permitted",
         "pin_protected": "protected by a PIN",
         "missing": "reference missing (deleted or merged)",
