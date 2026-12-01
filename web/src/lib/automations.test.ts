@@ -16,6 +16,7 @@ import {
   hasProblem,
   healthKindChoices,
   isPlatformHealthKind,
+  isTemplateRule,
   issueMessage,
   joinDuration,
   missingIds,
@@ -689,4 +690,15 @@ test('a trace error is split into path, reason code and detail', () => {
 test('selected IDs outside the loaded options are kept (shown as unknown)', () => {
   expect(missingIds(['u1', 'gone', 'u2'], [{ id: 'u1' }, { id: 'u2' }])).toEqual(['gone']);
   expect(missingIds([], [{ id: 'u1' }])).toEqual([]);
+});
+
+describe('isTemplateRule', () => {
+  test('a default that is off and never ran is a template', () => {
+    expect(isTemplateRule(waterLeakDefault())).toBe(true);
+  });
+  test('adopted (on), run or user-created rules are automations', () => {
+    expect(isTemplateRule({ ...waterLeakDefault(), enabled: true })).toBe(false);
+    expect(isTemplateRule({ ...waterLeakDefault(), last_run_at: '2026-11-22T10:00:00Z' })).toBe(false);
+    expect(isTemplateRule({ ...waterLeakDefault(), default_id: '' })).toBe(false);
+  });
 });

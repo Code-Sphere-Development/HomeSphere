@@ -1327,3 +1327,11 @@ export function dryRun(d: Draft, trigger: TriggerInfo | null): Promise<Trace> {
 /** Traces newest first (the core sends them so; this keeps the list right if it ever does not). */
 export const newestFirst = (traces: Trace[]): Trace[] =>
   [...traces].sort((a, b) => b.started_at.localeCompare(a.started_at) || b.id.localeCompare(a.id));
+
+/**
+ * A built-in default rule that was never switched on (it never ran): shown as
+ * a template, not as an automation. Once adopted (switched on) or run, it is
+ * an automation like any other.
+ */
+export const isTemplateRule = (a: Pick<Automation, 'default_id' | 'enabled' | 'last_run_at'>): boolean =>
+  a.default_id !== '' && !a.enabled && a.last_run_at === null;

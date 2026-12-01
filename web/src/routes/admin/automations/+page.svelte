@@ -5,10 +5,12 @@
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
+  import Dialog from '$lib/components/Dialog.svelte';
   import { EditorEnv, setEnv } from '$lib/components/automations/env.svelte';
   import {
     deleteAutomation,
     hasProblem,
+    isTemplateRule,
     listAutomations,
     problemRuleIds,
     resultLabel,
@@ -56,9 +58,12 @@
   });
 
   const pausedOf = (a: Automation) => a.paused_reason !== '';
+  /** Built-in defaults not switched on yet: a separate section, not part of the live list. */
+  const templates = $derived(rules.filter(isTemplateRule));
   const shown = $derived(
     rules.filter(
       (a) =>
+        !isTemplateRule(a) &&
         (kind === 'all' || a.kind === kind) &&
         (status === 'all' ||
           (status === 'active' && a.enabled && !pausedOf(a)) ||
@@ -91,6 +96,24 @@
       { key: 'owner', label: t('automations.fields.owner'), sortable: true, value: ownerName }
     ];
   });
+
+  const templateColumns = $derived.by(() => {
+    void $locale;
+    return [
+      { key: 'name', label: t('automations.fields.name'), sortable: true, value: (a: Automation) => a.name },
+      { key: 'kind', label: t('automations.fields.kind'), sortable: true, value: (a: Automation) => t(`automations.kinds.${a.kind}`) }
+    ];
+  });
+  /** The template the adoption dialog is open for. */
+  let adopting = $state<Automation | null>(null);
+  const adopt = async () => {
+    const a = adopting;
+    if (!a) return;
+    if (await act.run(() => setAutomationEnabled(a.id, true))) {
+      adopting = null;
+      await load();
+    }
+  };
 
   const toggle = async (a: Automation) => {
     if (await act.run(() => setAutomationEnabled(a.id, !a.enabled))) await load();
@@ -167,8 +190,48 @@
       <button type="button" class="danger" onclick={() => confirm.ask(t('automations.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete'))}>{t('admin.delete')}</button>
     {/snippet}
   </DataTable>
+  {#if templates.length > 0}
+    <section class="templates" aria-labelledby="tpl-h">
+      <h2 id="tpl-h">{t('automations.templates.title')}</h2>
+      <p class="meta">{t('automations.templates.intro')}</p>
+      <DataTable
+        columns={templateColumns}
+        rows={templates}
+        rowKey={(a) => a.id}
+        defaultSort={{ key: 'name', dir: 'asc' }}
+        caption={t('automations.templates.title')}
+        empty={t('automations.templates.none')}
+      >
+        {#snippet cell(a, col, text)}
+          {#if col.key === 'name'}
+            <a class="name" href="/admin/automations/{a.id}">{a.name}</a>
+            <span class="ae-badge" title={t('automations.default_hint')}>{t('automations.templates.badge')}</span>
+            {#if a.description}<div class="meta summary">{a.description}</div>{/if}
+            <div class="meta summary">{summary(a)}</div>
+          {:else}{text}{/if}
+        {/snippet}
+        {#snippet actions(a)}
+          <button type="button" disabled={act.busy} onclick={() => (adopting = a)}>{t('automations.templates.adopt')}</button>
+          <a class="btn secondary" href="/admin/automations/{a.id}">{t('admin.edit')}</a>
+          <button type="button" class="danger" onclick={() => confirm.ask(t('automations.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete'))}>{t('admin.delete')}</button>
+        {/snippet}
+      </DataTable>
+    </section>
+  {/if}
 {:else}
   <p class="meta">{t('common.loading')}</p>
+{/if}
+
+{#if adopting}
+  <Dialog title={t('automations.templates.adopt_title', { name: adopting.name })} oncancel={() => (adopting = null)}>
+    <p>{adopting.description || summary(adopting)}</p>
+    <p class="meta">{t('automations.templates.adopt_hint')}</p>
+    {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
+    <div class="row">
+      <button type="button" disabled={act.busy} onclick={adopt}>{t('automations.templates.adopt_confirm')}</button>
+      <button type="button" class="secondary" onclick={() => (adopting = null)}>{t('common.cancel')}</button>
+    </div>
+  </Dialog>
 {/if}
 
 <ConfirmHost c={confirm} />
@@ -197,6 +260,15 @@
   .name {
     font-weight: 600;
     color: var(--color-text);
+  }
+  .templates {
+    margin-block-start: var(--space-6, 2rem);
+    opacity: 0.85;
+    border-top: 1px dashed var(--color-border);
+    padding-block-start: var(--space-4);
+  }
+  .templates .name {
+    font-weight: 500;
   }
   .summary {
     margin-top: var(--space-1);
