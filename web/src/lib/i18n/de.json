@@ -1184,7 +1184,8 @@
         },
         "system": {
           "update_request": "Aktualisierung angefordert",
-          "update_check": "Update-Prüfung angefordert"
+          "update_check": "Update-Prüfung angefordert",
+          "update_channel": "Update-Kanal geändert"
         },
         "token": {
           "create": "Token angelegt",
@@ -1449,7 +1450,24 @@
       "no_agent": "Der Update-Dienst auf dem Server ist nicht eingerichtet. Auf dem Server einrichten mit „sudo homesphere install-agent“ (siehe docs/betrieb.md, Abschnitt „Update aus dem Quellcode“).",
       "err_no_agent": "Der Update-Dienst auf dem Server ist nicht eingerichtet.",
       "not_picked_up": "Die Anforderung wurde noch nicht abgeholt. Läuft gerade eine Prüfung? Sonst bitte den Dienst auf dem Server prüfen (homesphere install-agent).",
-      "err_busy": "Es läuft bereits ein Update."
+      "err_busy": "Es läuft bereits ein Update.",
+      "channel": "Update-Kanal",
+      "channels": {
+        "stable": "Stabil",
+        "beta": "Beta"
+      },
+      "channel_change": "Kanal ändern",
+      "channel_title": "Update-Kanal ändern",
+      "channel_stable_desc": "Folgt den veröffentlichten Releases. Es wird nur auf ein neueres Release aktualisiert, nie auf ältere Versionen zurück.",
+      "channel_beta_desc": "Folgt den neuesten Änderungen auf dem Hauptzweig (main). Das ist früher fertig, kann aber instabil sein.",
+      "channel_note": "Plugins folgen unabhängig vom Kanal immer ihrem Hauptzweig. Nach einem Wechsel zurück auf Stabil bleibt die laufende Version, bis ein neueres Release erscheint.",
+      "channel_pending": "Gewählt: {channel}. Gilt ab der nächsten Prüfung.",
+      "channel_pinned": "Der Kanal ist auf dem Server festgelegt (HOMESPHERE_CHANNEL oder update.conf) und kann hier nicht geändert werden.",
+      "err_channel_pinned": "Der Kanal ist auf dem Server festgelegt.",
+      "latest_release": "Neuestes Release",
+      "release_notes": "Release-Hinweise",
+      "no_release": "Noch kein Release veröffentlicht.",
+      "target": "Ziel"
     },
     "helpers": {
       "title": "Helfer",

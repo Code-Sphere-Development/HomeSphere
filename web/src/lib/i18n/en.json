@@ -1184,7 +1184,8 @@
         },
         "system": {
           "update_request": "Update requested",
-          "update_check": "Update check requested"
+          "update_check": "Update check requested",
+          "update_channel": "Update channel changed"
         },
         "token": {
           "create": "Token created",
@@ -1449,7 +1450,24 @@
       "no_agent": "The update service on the server is not set up. Set it up on the server with \"sudo homesphere install-agent\" (see docs/betrieb.md, section \"Update aus dem Quellcode\").",
       "err_no_agent": "The update service on the server is not set up.",
       "not_picked_up": "The request was not picked up yet. Is a check running? Otherwise please check the service on the server (homesphere install-agent).",
-      "err_busy": "An update is already running."
+      "err_busy": "An update is already running.",
+      "channel": "Update channel",
+      "channels": {
+        "stable": "Stable",
+        "beta": "Beta"
+      },
+      "channel_change": "Change channel",
+      "channel_title": "Change update channel",
+      "channel_stable_desc": "Follows the published releases. It only updates to a newer release, never back to an older version.",
+      "channel_beta_desc": "Follows the newest changes on the main branch. It is ready sooner but may be unstable.",
+      "channel_note": "Plugins always follow their main branch, whatever the channel. After switching back to Stable the running version stays until a newer release appears.",
+      "channel_pending": "Selected: {channel}. Applies from the next check.",
+      "channel_pinned": "The channel is fixed on the server (HOMESPHERE_CHANNEL or update.conf) and cannot be changed here.",
+      "err_channel_pinned": "The channel is fixed on the server.",
+      "latest_release": "Latest release",
+      "release_notes": "Release notes",
+      "no_release": "No release published yet.",
+      "target": "Target"
     },
     "helpers": {
       "title": "Helpers",
