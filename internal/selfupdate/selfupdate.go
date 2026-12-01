@@ -28,7 +28,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
 )
 
 // Limits and validation of status.json.
