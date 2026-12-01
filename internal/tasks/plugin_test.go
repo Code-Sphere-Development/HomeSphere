@@ -375,7 +375,9 @@ func TestPluginGoneKeepsListReadOnly(t *testing.T) {
 
 	// Back: the error clears and the list is writable again.
 	f.fake.Add("ts", "TasksSphere", provider.KindTasks)
-	f.fake.Do("ts", func(p *providertest.Plugin) { p.Items["l1"] = []provider.TaskItem{{ID: "i1", Title: "Müll", DueDate: "2026-11-25"}} })
+	f.fake.Do("ts", func(p *providertest.Plugin) {
+		p.Items["l1"] = []provider.TaskItem{{ID: "i1", Title: "Müll", DueDate: "2026-11-25"}}
+	})
 	if err := f.st.SyncList(ctx, l.ID); err != nil {
 		t.Fatal(err)
 	}

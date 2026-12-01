@@ -912,3 +912,17 @@ func (s *Store) reopenRemote(ctx context.Context, l List, cur Task, planned stri
 		return cleanup(tx)
 	})
 }
+
+// SourceAvailable reports whether the plugin of a plugin list can be asked
+// now (true for a local list).
+func (s *Store) SourceAvailable(l List) bool {
+	return !l.IsPlugin() || (s.prov != nil && s.prov.Available(l.PluginID))
+}
+
+// TaskPlugins returns the enabled plugins that provide tasks.
+func (s *Store) TaskPlugins(ctx context.Context) []provider.Info {
+	if s.prov == nil {
+		return nil
+	}
+	return s.prov.Providers(ctx, provider.KindTasks)
+}

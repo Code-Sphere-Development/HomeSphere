@@ -28,6 +28,11 @@ const (
 	// CodeUndoExpired: there is no completion within the undo window, or
 	// the task was edited after it.
 	CodeUndoExpired = "undo_expired"
+	// CodeSourceUnavailable: the list belongs to a plugin that is not
+	// reachable; the list is read-only meanwhile.
+	CodeSourceUnavailable = "source_unavailable"
+	// (A plugin list whose plugin failed a change answers CodeSourceError,
+	// nothing was changed.)
 )
 
 // maxWeekLists bounds the list ids of GET /tasks/week.
@@ -59,6 +64,9 @@ func (s *server) taskAdminRoutes(r chi.Router) {
 		r.Post("/lists", s.adminCreateTaskList)
 		r.Patch("/lists/{id}", s.adminPatchTaskList)
 		r.Delete("/lists/{id}", s.adminDeleteTaskList)
+		r.Post("/lists/{id}/sync", s.adminSyncTaskList)
+		r.Get("/plugins", s.adminTaskPlugins)
+		r.Post("/plugins/{pluginId}/adopt", s.adminAdoptTaskLists)
 		r.Get("/lists/{id}/access", s.adminGetTaskListAccess)
 		r.Put("/lists/{id}/access", s.adminPutTaskListAccess)
 	})
@@ -76,6 +84,10 @@ func (s *server) taskError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, CodeAlreadyDone, "the task is no longer due on this date")
 	case errors.Is(err, tasks.ErrUndoExpired):
 		writeError(w, http.StatusConflict, CodeUndoExpired, "the completion can no longer be undone")
+	case errors.Is(err, tasks.ErrSourceUnavailable):
+		writeError(w, http.StatusServiceUnavailable, CodeSourceUnavailable, "the source of this list is not reachable")
+	case errors.Is(err, tasks.ErrSource):
+		writeError(w, http.StatusBadGateway, CodeSourceError, "the source of this list did not accept the change")
 	case errors.Is(err, tasks.ErrConflict):
 		writeError(w, http.StatusConflict, CodeConflict, "the task was changed meanwhile")
 	case errors.Is(err, tasks.ErrInvalid):
@@ -181,12 +193,26 @@ type taskListView struct {
 	Level             string `json:"level"`
 	OpenCount         int    `json:"open_count"`
 	OverdueCount      int    `json:"overdue_count"`
+	// Source is "local" or "plugin"; of a plugin list PluginID, HasDueDates
+	// (false: checklist), SourceUnavailable (the plugin cannot be reached,
+	// the list is read-only) and SourceError (class of the last failed
+	// reconciliation, "" = fine) tell the state.
+	Source            string `json:"source"`
+	PluginID          string `json:"plugin_id"`
+	HasDueDates       bool   `json:"has_due_dates"`
+	SourceUnavailable bool   `json:"source_unavailable"`
+	SourceError       string `json:"source_error"`
 }
 
-func newTaskListView(l tasks.List, lvl tasks.Level, c tasks.ListCount) taskListView {
-	return taskListView{ID: l.ID, Name: l.Name, Icon: l.Icon, AreaID: l.AreaID, PersonID: l.PersonID,
+func (s *server) newTaskListView(l tasks.List, lvl tasks.Level, c tasks.ListCount) taskListView {
+	v := taskListView{ID: l.ID, Name: l.Name, Icon: l.Icon, AreaID: l.AreaID, PersonID: l.PersonID,
 		NotifyDue: l.NotifyDue, NotifyOverdueTime: l.NotifyOverdueTime, Level: string(lvl),
-		OpenCount: c.Open, OverdueCount: c.Overdue}
+		OpenCount: c.Open, OverdueCount: c.Overdue, Source: l.SourceKind, HasDueDates: true}
+	if l.IsPlugin() {
+		v.PluginID, v.HasDueDates, v.SourceError = l.PluginID, l.HasDueDates, l.SyncError
+		v.SourceUnavailable = !s.deps.Tasks.SourceAvailable(l)
+	}
+	return v
 }
 
 type taskView struct {
@@ -204,9 +230,11 @@ type taskView struct {
 	Rotation     []string    `json:"rotation"`
 	DoneAt       *time.Time  `json:"done_at"`
 	DoneBy       string      `json:"done_by"`
-	// Overdue: open and due before today; Recurring: has a rule.
+	// Overdue: open and due before today; Recurring: has a rule, or the
+	// plugin source repeats it (External: the repetition is edited there).
 	Overdue   bool `json:"overdue"`
 	Recurring bool `json:"recurring"`
+	External  bool `json:"external"`
 	// LastDoneAt and LastDoneBy are of the newest completion (history).
 	LastDoneAt *time.Time `json:"last_done_at"`
 	LastDoneBy string     `json:"last_done_by"`
@@ -218,7 +246,7 @@ func newTaskView(t tasks.Task, today tasks.Date, last tasks.Completion, hasLast 
 	v := taskView{ID: t.ID, ListID: t.ListID, Title: t.Title, Notes: t.Notes, DueDate: t.DueDate, DueTime: t.DueTime,
 		AssigneeID: t.AssigneeID, AssigneeName: names[t.AssigneeID], Recurrence: t.Rule, Rotation: t.Rotation, DoneAt: t.DoneAt, DoneBy: t.DoneBy,
 		Overdue:   t.DoneAt == nil && t.DueDate != "" && t.DueDate < today.String(),
-		Recurring: t.Rule != nil, UpdatedAt: t.UpdatedAt}
+		Recurring: t.Rule != nil || t.ExternalRecurring, External: t.ExternalID != "", UpdatedAt: t.UpdatedAt}
 	if v.Rotation == nil {
 		v.Rotation = []string{}
 	}
@@ -268,7 +296,7 @@ func (s *server) listTaskLists(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]taskListView, 0, len(lists))
 	for _, l := range lists { // by name
-		out = append(out, newTaskListView(l.List, l.Level, counts[l.ID]))
+		out = append(out, s.newTaskListView(l.List, l.Level, counts[l.ID]))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"lists": out})
 }
@@ -317,7 +345,7 @@ func (s *server) getTaskList(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, v)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"list": newTaskListView(l, lvl, count), "tasks": out,
+	writeJSON(w, http.StatusOK, map[string]any{"list": s.newTaskListView(l, lvl, count), "tasks": out,
 		"today": today.String(), "next_day_at": s.deps.Tasks.NextDay(),
 		"next_day_in_ms": s.deps.Tasks.UntilNextDay().Milliseconds()})
 }
@@ -728,7 +756,7 @@ func (s *server) adminListTaskLists(w http.ResponseWriter, r *http.Request) {
 			s.taskError(w, r, err)
 			return
 		}
-		out = append(out, item{newTaskListView(l, tasks.LevelEdit, counts[l.ID]), viewTaskAccess(access)})
+		out = append(out, item{s.newTaskListView(l, tasks.LevelEdit, counts[l.ID]), viewTaskAccess(access)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"lists": out})
 }
@@ -759,7 +787,7 @@ func (s *server) adminCreateTaskList(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAdmin(r, "task_list.create", "task_list", l.ID, "", nil)
 	s.announceTasks([]string{l.ID}, nil)
-	writeJSON(w, http.StatusCreated, newTaskListView(l, tasks.LevelEdit, tasks.ListCount{}))
+	writeJSON(w, http.StatusCreated, s.newTaskListView(l, tasks.LevelEdit, tasks.ListCount{}))
 }
 
 func (s *server) adminPatchTaskList(w http.ResponseWriter, r *http.Request) {
@@ -797,7 +825,7 @@ func (s *server) adminPatchTaskList(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAdmin(r, "task_list.update", "task_list", l.ID, "", nil)
 	s.announceTasks([]string{l.ID}, nil)
-	writeJSON(w, http.StatusOK, newTaskListView(l, tasks.LevelEdit, counts[l.ID]))
+	writeJSON(w, http.StatusOK, s.newTaskListView(l, tasks.LevelEdit, counts[l.ID]))
 }
 
 func (s *server) adminDeleteTaskList(w http.ResponseWriter, r *http.Request) {
@@ -858,4 +886,101 @@ func (s *server) adminPutTaskListAccess(w http.ResponseWriter, r *http.Request) 
 	// Those who lost the list are told as well as those who got it.
 	s.announceTasks([]string{id}, map[string][]tasks.AccessEntry{id: before})
 	writeJSON(w, http.StatusOK, map[string]any{"access": viewTaskAccess(after)})
+}
+
+// Plugin lists.
+
+type taskPluginListView struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	HasDueDates bool   `json:"has_due_dates"`
+	// ListID is the task list it was adopted as ("": not adopted).
+	ListID string `json:"list_id"`
+}
+
+type taskPluginView struct {
+	ID        string               `json:"id"`
+	Name      string               `json:"name"`
+	Available bool                 `json:"available"`
+	Lists     []taskPluginListView `json:"lists"`
+	// Error is "unavailable" or "failed" when the plugin's lists could not
+	// be fetched.
+	Error string `json:"error"`
+}
+
+// adminTaskPlugins lists the plugins that provide tasks (by name) with
+// their lists, marking the adopted ones, for "Listen aus Plugin übernehmen".
+func (s *server) adminTaskPlugins(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	out := []taskPluginView{}
+	for _, p := range s.deps.Tasks.TaskPlugins(ctx) {
+		v := taskPluginView{ID: p.ID, Name: p.Name, Available: p.Available, Lists: []taskPluginListView{}}
+		if p.Available {
+			lists, err := s.deps.Tasks.PluginLists(ctx, p.ID)
+			switch {
+			case errors.Is(err, tasks.ErrSourceUnavailable):
+				v.Error = tasks.SyncUnavailable
+			case errors.Is(err, tasks.ErrSource), errors.Is(err, tasks.ErrInvalid):
+				v.Error = tasks.SyncFailed
+			case err != nil:
+				internalError(w, r, err)
+				return
+			}
+			for _, l := range lists { // by name
+				v.Lists = append(v.Lists, taskPluginListView{ID: l.ID, Name: l.Name, HasDueDates: l.HasDueDates, ListID: l.ListID})
+			}
+		}
+		out = append(out, v)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plugins": out})
+}
+
+// adminAdoptTaskLists adopts lists of a plugin (body: {"lists": [ids]});
+// the new lists are visible to administrators only until access is granted.
+func (s *server) adminAdoptTaskLists(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Lists []string `json:"lists"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if len(req.Lists) == 0 {
+		invalidInput(w, "invalid: lists")
+		return
+	}
+	pluginID := chi.URLParam(r, "pluginId")
+	adopted, err := s.deps.Tasks.AdoptPluginLists(r.Context(), pluginID, req.Lists)
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	out := make([]taskListView, 0, len(adopted))
+	ids := make([]string, 0, len(adopted))
+	for _, l := range adopted {
+		s.recordAdmin(r, "task_list.adopt", "task_list", l.ID, "", map[string]any{"plugin_id": pluginID, "external_id": l.ExternalID})
+		out = append(out, s.newTaskListView(l, tasks.LevelEdit, tasks.ListCount{}))
+		ids = append(ids, l.ID)
+	}
+	s.announceTasks(ids, nil)
+	writeJSON(w, http.StatusCreated, map[string]any{"lists": out})
+}
+
+// adminSyncTaskList reconciles a plugin list with its plugin now.
+func (s *server) adminSyncTaskList(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	l, err := s.deps.Tasks.GetList(r.Context(), id)
+	if err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	if !l.IsPlugin() {
+		invalidInput(w, "invalid: list is not a plugin list")
+		return
+	}
+	if err := s.deps.Tasks.SyncList(r.Context(), id); err != nil {
+		s.taskError(w, r, err)
+		return
+	}
+	l, _ = s.deps.Tasks.GetList(r.Context(), id)
+	writeJSON(w, http.StatusOK, s.newTaskListView(l, tasks.LevelEdit, tasks.ListCount{}))
 }
