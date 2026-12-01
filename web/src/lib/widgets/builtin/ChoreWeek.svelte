@@ -76,6 +76,8 @@
     } catch (e) {
       if (e instanceof ApiError && e.code === 'already_done') showBar(host.t('tasks.list.already_done'));
       else if (e instanceof ApiError && e.code === 'undo_expired') showBar(host.t('tasks.list.undo_expired'));
+      else if (e instanceof ApiError && e.code === 'source_unavailable') showBar(host.t('tasks.list.source_unavailable'));
+      else if (e instanceof ApiError && e.code === 'source_error') showBar(host.t('tasks.list.source_error'));
       else showBar(host.t('tasks.list.action_failed'));
     } finally {
       busy = false;

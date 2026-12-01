@@ -33,9 +33,11 @@ export interface AdminCalendar {
 /** calendarSourceView: a source with its calendars; the password is only writable. */
 export interface CalendarSource {
   id: string;
-  kind: 'caldav' | 'ics';
+  kind: 'caldav' | 'ics' | 'plugin';
   name: string;
   url: string;
+  /** The plugin of a source of kind "plugin" (its calendars' url is the plugin's calendar id). */
+  plugin_id: string;
   username: string;
   has_secret: boolean;
   interval_min: number;
@@ -54,19 +56,31 @@ export interface RemoteCalendar {
 }
 
 /** The kinds the add flow offers; iCloud is a preset of caldav. */
-export type SourceChoice = 'icloud' | 'caldav' | 'ics';
+export type SourceChoice = 'icloud' | 'caldav' | 'ics' | 'plugin';
 export const ICLOUD_URL = 'https://caldav.icloud.com';
 
 const enc = encodeURIComponent;
 const base = '/admin/calendars';
 
+/** A plugin that provides calendars (GET /admin/calendars/plugins). */
+export interface CalendarPlugin {
+  id: string;
+  name: string;
+  available: boolean;
+}
+
+/** GET /admin/calendars/plugins: the enabled plugins that provide calendars, by name. */
+export const listCalendarPlugins = async () => (await request<{ plugins: CalendarPlugin[] }>('GET', `${base}/plugins`)).plugins;
+
 /** GET /admin/calendars/sources: all sources (by name) with their calendars. */
 export const listCalendarSources = async () => (await request<{ sources: CalendarSource[] }>('GET', `${base}/sources`)).sources;
 
 export interface NewSource {
-  kind: 'caldav' | 'ics';
+  kind: 'caldav' | 'ics' | 'plugin';
   name: string;
   url: string;
+  /** Only for kind "plugin". */
+  plugin_id?: string;
   username: string;
   password?: string;
   interval_min: number;
@@ -90,9 +104,10 @@ export const syncCalendarSource = (id: string) => request<CalendarSource>('POST'
  * POST /admin/calendars/sources/discover: checks a connection and lists what it offers, storing nothing.
  * With sourceId the stored password is used (another url, username or kind needs a password).
  */
-export const discoverCalendars = (req: { kind: 'caldav' | 'ics'; url?: string; username?: string; password?: string; sourceId?: string }) =>
+export const discoverCalendars = (req: { kind: 'caldav' | 'ics' | 'plugin'; url?: string; pluginId?: string; username?: string; password?: string; sourceId?: string }) =>
   request<{ calendars: RemoteCalendar[]; event_count: number }>('POST', `${base}/sources/discover`, {
     kind: req.kind,
+    ...(req.pluginId ? { plugin_id: req.pluginId } : {}),
     ...(req.url !== undefined ? { url: req.url } : {}),
     ...(req.username !== undefined ? { username: req.username } : {}),
     ...(req.password !== undefined ? { password: req.password } : {}),
@@ -128,6 +143,7 @@ export function sortAccess(entries: CalendarAccessEntry[], users: AdminUser[], r
 /** The kind of a source as shown: iCloud (a CalDAV source on icloud.com), CalDAV or ICS-Abo. */
 export function kindLabel(s: Pick<CalendarSource, 'kind' | 'url'>): string {
   if (s.kind === 'ics') return t('admin.calendars.kinds.ics');
+  if (s.kind === 'plugin') return t('admin.calendars.kinds.plugin');
   return t(`admin.calendars.kinds.${isICloud(s.url) ? 'icloud' : 'caldav'}`);
 }
 

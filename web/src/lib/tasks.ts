@@ -28,6 +28,15 @@ export interface TaskList {
   level: Level;
   open_count: number;
   overdue_count: number;
+  /** "local" or "plugin": a plugin list mirrors the list of a plugin (the plugin stays the truth). */
+  source: 'local' | 'plugin';
+  plugin_id: string;
+  /** false: a plugin checklist (no due dates). */
+  has_due_dates: boolean;
+  /** The plugin cannot be reached: the list is read-only meanwhile. */
+  source_unavailable: boolean;
+  /** Class of the last failed reconciliation ("" = fine). */
+  source_error: string;
 }
 
 /** taskView: optional strings are "" when unset. */
@@ -47,6 +56,8 @@ export interface Task {
   done_by: string;
   overdue: boolean;
   recurring: boolean;
+  /** The task is a mirror of a plugin's item (its recurrence is edited in the source). */
+  external: boolean;
   last_done_at: string | null;
   last_done_by: string;
   /** The version an edit sends back as expected_updated_at. */

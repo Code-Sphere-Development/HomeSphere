@@ -157,3 +157,43 @@ test('a failing check shows the error class as text', async () => {
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Verbindung prüfen' }));
   expect((await within(dialog).findByRole('alert')).textContent).toBe('Server nicht erreichbar');
 });
+
+test('a plugin source: choose the plugin, check its calendars, save without url or password', async () => {
+  const base = globalThis.fetch;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/v1/admin/calendars/plugins') return json({ plugins: [{ id: 'ts', name: 'TasksSphere', available: true }] });
+      if (url === '/api/v1/admin/calendars/sources/discover' && init?.body && JSON.parse(String(init.body)).kind === 'plugin') {
+        calls.push({ method: 'POST', url, body: JSON.parse(String(init.body)) });
+        return json({ calendars: [{ url: 'c1', name: 'Termine', color: '#336699', writable: false }], event_count: 0 });
+      }
+      return (base as typeof fetch)(url, init);
+    })
+  );
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Quelle hinzufügen' }));
+  const dialog = screen.getByRole('dialog');
+  await fireEvent.change(within(dialog).getByRole('combobox', { name: 'Art' }), { target: { value: 'plugin' } });
+  const plugin = (await within(dialog).findByRole('combobox', { name: 'Plugin' })) as HTMLSelectElement;
+  await waitFor(() => expect(plugin.value).toBe('ts'));
+  // No address, user or password for a plugin.
+  expect(within(dialog).queryByLabelText('Adresse')).toBeNull();
+  expect(within(dialog).queryByLabelText('Passwort')).toBeNull();
+  expect((within(dialog).getByRole('textbox', { name: 'Name der Quelle' }) as HTMLInputElement).value).toBe('TasksSphere');
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Verbindung prüfen' }));
+  const found = await within(dialog).findByRole('group', { name: 'Kalender übernehmen' });
+  expect(calls.find((c) => c.url.endsWith('/discover'))!.body).toEqual({ kind: 'plugin', plugin_id: 'ts' });
+  expect(within(found).getAllByRole('checkbox')).toHaveLength(1);
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Quelle speichern' }));
+  await waitFor(() => expect(goto).toHaveBeenCalledWith('/admin/calendars/sources/new1'));
+  expect(calls.find((c) => c.method === 'POST' && c.url === '/api/v1/admin/calendars/sources')!.body).toEqual({
+    kind: 'plugin',
+    name: 'TasksSphere',
+    url: '',
+    plugin_id: 'ts',
+    username: '',
+    interval_min: 5,
+    calendars: [{ url: 'c1', name: 'Termine', color: '#336699', writable: false }]
+  });
+});

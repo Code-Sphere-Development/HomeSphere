@@ -26,11 +26,17 @@
   let {
     listId,
     task,
+    plugin = false,
+    hasDueDates = true,
     onclose,
     onsaved,
     ondeleted
   }: {
     listId: string;
+    /** The list mirrors a plugin's list: no rule, no rotation; title, note and due date are saved in the source. */
+    plugin?: boolean;
+    /** false: a plugin checklist without due dates. */
+    hasDueDates?: boolean;
     /** null: a new task. */
     task: Task | null;
     onclose: () => void;
@@ -197,15 +203,20 @@
       <span>{t('tasks.dialog.notes')}</span>
       <textarea id="{uid}-notes" rows="3" maxlength="4000" bind:value={notes}></textarea>
     </label>
+    {#if plugin}
+      <p class="meta" role="note">{task?.recurring ? t('tasks.dialog.plugin_recurring_hint') : t('tasks.dialog.plugin_hint')}</p>
+    {/if}
     <div class="row">
-      <label class="field" for="{uid}-date">
-        <span>{t('tasks.dialog.due_date')}</span>
-        <input id="{uid}-date" type="date" bind:value={dueDate} />
-      </label>
-      <label class="field" for="{uid}-time">
-        <span>{t('tasks.dialog.due_time')}</span>
-        <input id="{uid}-time" type="time" bind:value={dueTime} disabled={!dueDate} />
-      </label>
+      {#if hasDueDates}
+        <label class="field" for="{uid}-date">
+          <span>{t('tasks.dialog.due_date')}</span>
+          <input id="{uid}-date" type="date" bind:value={dueDate} />
+        </label>
+        <label class="field" for="{uid}-time">
+          <span>{t('tasks.dialog.due_time')}</span>
+          <input id="{uid}-time" type="time" bind:value={dueTime} disabled={!dueDate} />
+        </label>
+      {/if}
       <label class="field" for="{uid}-assignee">
         <span>{t('tasks.dialog.assignee')}</span>
         <select id="{uid}-assignee" value={assignee} onchange={(e) => (assignee = e.currentTarget.value)}>
@@ -216,6 +227,7 @@
       </label>
     </div>
 
+    {#if !plugin}
     {#key ruleGen}
       <RuleEditor
         value={rule}
@@ -226,7 +238,9 @@
         }}
       />
     {/key}
+    {/if}
 
+    {#if !plugin}
     <fieldset class="rotation">
       <legend>{t('tasks.dialog.rotation')}</legend>
       <p class="meta">{t('tasks.dialog.rotation_hint')}</p>
@@ -279,6 +293,7 @@
         </div>
       {/if}
     </fieldset>
+    {/if}
 
     {#if notice}<p class="notice" role="status">{notice}</p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
