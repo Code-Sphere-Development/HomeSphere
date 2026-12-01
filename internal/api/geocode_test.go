@@ -84,9 +84,11 @@ func TestAdminGeocodeErrors(t *testing.T) {
 			t.Errorf("%v: %d %s", c.err, r.status, r.raw)
 		}
 	}
-	g.err = fmt.Errorf("%w: HTTP 503", geocode.ErrUpstream)
-	if r := admin.do("POST", path, map[string]any{"query": "Berlin"}); !strings.Contains(string(r.raw), "HTTP 503") {
-		t.Errorf("no plain text: %s", r.raw)
+	// The detail (URL with the address, dial errors) stays in the log.
+	g.err = fmt.Errorf("%w: Get \"http://10.0.0.1/search?q=Secret+Street\": dial tcp: refused", geocode.ErrUpstream)
+	r := admin.do("POST", path, map[string]any{"query": "Berlin"})
+	if !strings.Contains(string(r.raw), geocode.ErrUpstream.Error()) || strings.Contains(string(r.raw), "Secret") || strings.Contains(string(r.raw), "10.0.0.1") {
+		t.Errorf("502 body: %s", r.raw)
 	}
 }
 

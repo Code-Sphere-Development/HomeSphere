@@ -19,7 +19,7 @@
   const act = new Act();
 
   // The backup plan lives on the backup page, the location has a card of its own.
-  const groups = ['access', 'security', 'retention', 'plugins', 'location', 'tasks', 'apps'] as const;
+  const groups = ['access', 'security', 'retention', 'plugins', 'tasks', 'apps'] as const;
   const defs = SETTINGS.filter((d) => d.group !== 'backup' && d.group !== 'location');
 
   function adopt(settings: Record<string, unknown>) {
@@ -70,12 +70,11 @@
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 
 {#if loaded && !loadError}
+  <!-- Outside the form: the card's dialog has forms of its own. -->
+  <div class="groups loc"><LocationSettings settings={all} onsaved={(s) => (all = s)} /></div>
   <form onsubmit={save} novalidate>
     <div class="groups">
     {#each groups as g (g)}
-      {#if g === 'location'}
-        <LocationSettings settings={all} onsaved={(s) => (all = s)} />
-      {:else}
       <fieldset class="card group">
         <legend>{t(`admin.settings.groups.${g}`)}</legend>
         {#each defs.filter((d) => d.group === g && d.key in texts) as d (d.key)}
@@ -108,7 +107,6 @@
           {/if}
         {/each}
       </fieldset>
-      {/if}
     {/each}
     </div>
     {#if act.error}<p class="error" role="alert">{serverError || act.error}</p>{/if}
@@ -126,6 +124,9 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
     gap: var(--space-4);
     align-items: start;
+  }
+  .loc {
+    margin-bottom: var(--space-4);
   }
   .group {
     display: grid;

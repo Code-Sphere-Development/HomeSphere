@@ -127,7 +127,7 @@ func (s *Service) Search(ctx context.Context, query, acceptLanguage string) ([]P
 	for _, r := range raw {
 		lat, err1 := strconv.ParseFloat(r.Lat, 64)
 		lon, err2 := strconv.ParseFloat(r.Lon, 64)
-		if err1 != nil || err2 != nil || lat < -90 || lat > 90 || lon < -180 || lon > 180 || r.DisplayName == "" {
+		if err1 != nil || err2 != nil || !(lat >= -90 && lat <= 90) || !(lon >= -180 && lon <= 180) || r.DisplayName == "" {
 			continue
 		}
 		out = append(out, Place{DisplayName: r.DisplayName, Lat: lat, Lon: lon})

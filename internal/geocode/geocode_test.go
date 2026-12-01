@@ -165,3 +165,13 @@ func TestSearchAtMostFiveHits(t *testing.T) {
 		t.Fatalf("%d %v", len(got), err)
 	}
 }
+
+func TestSearchDropsNonFiniteAndOutOfRange(t *testing.T) {
+	f := newFake(t, `[{"display_name":"a","lat":"NaN","lon":"1"},{"display_name":"b","lat":"1","lon":"Inf"},
+		{"display_name":"c","lat":"-Inf","lon":"1"},{"display_name":"d","lat":"1","lon":"181"},{"display_name":"ok","lat":"-90","lon":"180"}]`)
+	s, _ := service(f)
+	got, err := s.Search(context.Background(), "Berlin", "")
+	if err != nil || len(got) != 1 || got[0].DisplayName != "ok" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

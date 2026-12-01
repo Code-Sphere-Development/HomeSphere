@@ -87,7 +87,7 @@ test('location: too short a search is not sent, coordinates stay editable under 
   await fireEvent.input(within(dialog).getByLabelText(/Breitengrad/), { target: { value: '48,1' } });
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
-  expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ 'location.latitude': 48.1 });
+  expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ 'location.address': '', 'location.latitude': 48.1 }) // a hand-set coordinate no longer matches the address;
 });
 
 test('location: an unreachable address search is explained', async () => {
@@ -106,5 +106,52 @@ test('location: an unreachable address search is explained', async () => {
   const dialog = screen.getByRole('dialog');
   await fireEvent.input(within(dialog).getByLabelText('Wohnadresse suchen'), { target: { value: 'Berlin' } });
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Suchen' }));
-  expect(await within(dialog).findByText(/Adressensuche ist nicht erreichbar \(upstream HTTP 503\)/)).toBeTruthy();
+  expect(await within(dialog).findByText('Die Adressensuche ist nicht erreichbar.')).toBeTruthy();
+});
+
+test('location: saving the dialog does not run the page save (other groups keep unsaved edits)', async () => {
+  const calls = stub([{ display_name: 'Neue Straße 2, Hamburg', lat: 53.55, lon: 10 }]);
+  render(Page);
+  await screen.findByText('Alte Straße 1, Berlin');
+  await fireEvent.input(screen.getByLabelText(/Sitzungsdauer/), { target: { value: '48h' } });
+  await fireEvent.click(within(screen.getByRole('region', { name: 'Standort und Zeit' })).getByRole('button', { name: 'Bearbeiten' }));
+  const dialog = screen.getByRole('dialog');
+  await fireEvent.input(within(dialog).getByLabelText('Wohnadresse suchen'), { target: { value: 'Neue Straße 2' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Suchen' }));
+  await fireEvent.click(await within(dialog).findByRole('radio', { name: /Neue Straße 2/ }));
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const patches = calls.filter((c) => c.method === 'PATCH');
+  expect(patches).toHaveLength(1);
+  expect(Object.keys(patches[0].body as object).every((k) => k.startsWith('location.'))).toBe(true);
+  expect((screen.getByLabelText(/Sitzungsdauer/) as HTMLInputElement).value).toBe('48h');
+});
+
+test('location: Enter in the search field searches instead of saving', async () => {
+  const calls = stub([{ display_name: 'Neue Straße 2, Hamburg', lat: 53.55, lon: 10 }]);
+  render(Page);
+  await screen.findByText('Alte Straße 1, Berlin');
+  await fireEvent.click(within(screen.getByRole('region', { name: 'Standort und Zeit' })).getByRole('button', { name: 'Bearbeiten' }));
+  const dialog = screen.getByRole('dialog');
+  const input = within(dialog).getByLabelText('Wohnadresse suchen');
+  await fireEvent.input(input, { target: { value: 'Neue Straße 2' } });
+  await fireEvent.submit(input.closest('form')!);
+  await within(dialog).findByRole('radio', { name: /Neue Straße 2/ });
+  expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+  expect(screen.getByRole('dialog')).toBeTruthy();
+});
+
+test('location: changing a coordinate by hand after choosing a hit clears the address', async () => {
+  const calls = stub([{ display_name: 'Neue Straße 2, Hamburg', lat: 53.55, lon: 10 }]);
+  render(Page);
+  await screen.findByText('Alte Straße 1, Berlin');
+  await fireEvent.click(within(screen.getByRole('region', { name: 'Standort und Zeit' })).getByRole('button', { name: 'Bearbeiten' }));
+  const dialog = screen.getByRole('dialog');
+  await fireEvent.input(within(dialog).getByLabelText('Wohnadresse suchen'), { target: { value: 'Neue Straße 2' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Suchen' }));
+  await fireEvent.click(await within(dialog).findByRole('radio', { name: /Neue Straße 2/ }));
+  await fireEvent.input(within(dialog).getByLabelText(/Breitengrad/), { target: { value: '50' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+  expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ 'location.address': '', 'location.latitude': 50, 'location.longitude': 10 });
 });

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -37,7 +38,10 @@ func (s *server) adminGeocode(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "1")
 		writeError(w, http.StatusTooManyRequests, CodeRateLimited, err.Error())
 	case errors.Is(err, geocode.ErrUpstream):
-		writeError(w, http.StatusBadGateway, CodeSourceUnreachable, err.Error())
+		// The detail may carry the request URL (with the address) and
+		// internal dial errors: logged, not sent.
+		slog.Warn("api: address search failed", "err", err)
+		writeError(w, http.StatusBadGateway, CodeSourceUnreachable, geocode.ErrUpstream.Error())
 	default:
 		internalError(w, r, err)
 	}

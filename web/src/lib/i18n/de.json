@@ -1878,11 +1878,12 @@
       "search_button": "Suchen",
       "privacy": "Die Adresse wird zur Suche an OpenStreetMap (Nominatim) übertragen.",
       "search_length": "Bitte 3 bis 200 Zeichen eingeben.",
-      "search_unreachable": "Die Adressensuche ist nicht erreichbar ({detail}).",
+      "search_unreachable": "Die Adressensuche ist nicht erreichbar.",
       "no_hits": "Keine Treffer.",
       "hits": "Treffer",
       "selected": "Gewählt: {address}",
-      "advanced": "Erweitert"
+      "advanced": "Erweitert",
+      "search_wait": "Bitte einen Moment warten."
     }
   },
   "hardware": {

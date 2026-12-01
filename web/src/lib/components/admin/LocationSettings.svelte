@@ -38,7 +38,8 @@
 
   /** The search failed: too short, too fast, or OpenStreetMap does not answer. */
   function searchError(e: unknown): string {
-    if (e instanceof ApiError && e.code === 'source_unreachable') return t('admin.location.search_unreachable', { detail: e.message });
+    if (e instanceof ApiError && e.code === 'source_unreachable') return t('admin.location.search_unreachable');
+    if (e instanceof ApiError && e.code === 'rate_limited') return t('admin.location.search_wait');
     if (e instanceof ApiError && e.code === 'invalid_input') return t('admin.location.search_length');
     return errorMessage(e);
   }
@@ -58,6 +59,7 @@
 
   async function find(e: Event) {
     e.preventDefault();
+    e.stopPropagation();
     const q = query.trim();
     if (q.length < 3 || q.length > 200) {
       search.error = t('admin.location.search_length');
@@ -124,19 +126,21 @@
 
 {#if open}
   <Dialog title={t('admin.location.edit')} oncancel={() => (open = false)}>
-    <form onsubmit={save} novalidate>
+    <form onsubmit={find} novalidate>
       <div class="field">
         <label for="loc-q">{t('admin.location.search')}</label>
         <div class="row">
           <input id="loc-q" bind:value={query} autocomplete="off" maxlength="200" />
-          <button type="button" class="secondary" disabled={search.busy} onclick={find}>{t('admin.location.search_button')}</button>
+          <button type="submit" class="secondary" disabled={search.busy}>{t('admin.location.search_button')}</button>
         </div>
         <span class="meta">{t('admin.location.privacy')}</span>
         {#if search.error}<span class="error" role="alert">{search.error}</span>{/if}
       </div>
+    </form>
+    <div aria-live="polite">
       {#if places}
         {#if places.length === 0}
-          <p class="meta">{t('admin.location.no_hits')}</p>
+          <p class="meta" role="status">{t('admin.location.no_hits')}</p>
         {:else}
           <fieldset class="field">
             <legend>{t('admin.location.hits')}</legend>
@@ -146,13 +150,15 @@
           </fieldset>
         {/if}
       {/if}
+    </div>
+    <form onsubmit={save} novalidate>
       <p class="meta">{texts[ADDRESS] ? t('admin.location.selected', { address: texts[ADDRESS] }) : t('admin.location.none')}</p>
       <details>
         <summary>{t('admin.location.advanced')}</summary>
         {#each defs.filter((d) => d.key !== ADDRESS) as d (d.key)}
           <label class="field">
             <span>{t(`admin.settings.keys.${d.key}`)}</span>
-            <input bind:value={texts[d.key]} inputmode={d.kind === 'number' ? 'decimal' : 'text'} autocomplete="off" aria-invalid={fieldErrors[d.key] ? 'true' : undefined} />
+            <input bind:value={texts[d.key]} inputmode={d.kind === 'number' ? 'decimal' : 'text'} autocomplete="off" aria-invalid={fieldErrors[d.key] ? 'true' : undefined} oninput={() => d.kind === 'number' && (texts[ADDRESS] = '')} />
             <span class="meta">{t(`admin.settings.hints.${d.kind}`)}</span>
             {#if fieldErrors[d.key]}<span class="error" role="alert">{fieldErrors[d.key]}</span>{/if}
           </label>
