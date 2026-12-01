@@ -31,6 +31,12 @@ export interface HubNode {
   badge?: string;
   /** The colour token of its icon tile (white symbol); absent: the plain accent tile. */
   tone?: TileTone;
+  /**
+   * A second entry for a node that lives elsewhere (a network plugin in the
+   * Integrationen list): it links there, has no children of its own, and
+   * back links and lookups ignore it.
+   */
+  alias?: boolean;
 }
 
 /** Gives every node below (and the node itself) `tone` unless it has its own. */
@@ -98,6 +104,8 @@ function pluginNodes(plugins: PluginUI[], lang: string, base: string): HubNode[]
 }
 
 const isNetwork = (p: PluginUI) => NETWORK_PLUGINS.includes(p.plugin_id);
+/** The list of the network plugins (the area with plugins: 'network'). */
+const NETWORK_BASE = `${ADMIN_ROOT}/${ADMIN_AREAS.find((a) => a.plugins === 'network')!.slug}`;
 /** The network plugins in the order of NETWORK_PLUGINS (not in the order they were loaded). */
 const networkPlugins = (plugins: PluginUI[]) =>
   plugins.filter(isNetwork).sort((a, b) => NETWORK_PLUGINS.indexOf(a.plugin_id) - NETWORK_PLUGINS.indexOf(b.plugin_id));
@@ -114,7 +122,15 @@ export function buildAdminTree(plugins: PluginUI[], lang: string, badges: AdminB
     description: t(pg.description),
     icon: pg.icon,
     ...(pg.tone ? { tone: pg.tone } : {}),
-    ...(pg.plugins ? { children: pluginNodes(plugins.filter((p) => !isNetwork(p)), lang, pg.href) } : {}),
+    // Integrationen lists every plugin: the network plugins (Matter, Zigbee …) as links to their place under Netzwerk, then the others.
+    ...(pg.plugins
+      ? {
+          children: [
+            ...pluginNodes(networkPlugins(plugins), lang, NETWORK_BASE).map(({ children: _, ...n }) => ({ ...n, alias: true })),
+            ...pluginNodes(plugins.filter((p) => !isNetwork(p)), lang, pg.href)
+          ]
+        }
+      : {}),
     ...(pg.related ? { related: pg.related } : {}),
     ...withBadge(count(pg))
   });
@@ -166,7 +182,7 @@ export const ADD_DEVICE_FROM = 'add';
 
 /** The node at `href` anywhere in the tree (for an area with tabs: its tab), or null. */
 function findNode(n: HubNode, href: string): HubNode | null {
-  if (n.href === href && !n.tabs) return n;
+  if (n.href === href && !n.tabs && !n.alias) return n;
   for (const c of n.children ?? []) {
     const found = findNode(c, href);
     if (found) return found;
@@ -191,6 +207,7 @@ export function parentOf(root: HubNode, path: string, from?: string | null): Hub
   const under = (base: string) => path === base || path.startsWith(base + '/');
   const exact = (n: HubNode, up: HubNode | null): HubNode | null => {
     for (const c of n.children ?? []) {
+      if (c.alias) continue;
       // A tab's back target is the page above its tab row.
       if (c.href === path) return n.tabs ? up : n;
       if (c.related?.some(under)) return c;
@@ -208,6 +225,7 @@ export function parentOf(root: HubNode, path: string, from?: string | null): Hub
   if (!plugin) return null;
   const owner = (n: HubNode): HubNode | null => {
     for (const c of n.children ?? []) {
+      if (c.alias) continue;
       if (!c.children && c.href.startsWith(plugin)) return n;
       if (c.children) {
         const deeper = owner(c);

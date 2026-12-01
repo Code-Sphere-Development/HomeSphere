@@ -82,7 +82,7 @@ export interface AdminArea {
   pages: AdminPage[];
   /**
    * Plugin pages listed before `pages` (admin-nav.ts): "network" for the
-   * plugins in NETWORK_PLUGINS (all others are under the Integrationen tab).
+   * plugins in NETWORK_PLUGINS (the Integrationen tab lists them too, with all others).
    */
   plugins?: 'network';
   /**

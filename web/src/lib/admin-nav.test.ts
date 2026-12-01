@@ -54,8 +54,10 @@ test('integrations: a plugin with one page opens it, one with several its list; 
   const multi: PluginUI = { plugin_id: 'multi', name: { de: 'Multi' }, pages: [page('a', 'A'), page('b', 'B')], actions: [] };
   const root = buildAdminTree([zigbee, hue, sim, matter, multi], 'de');
   const integ = findList(root, '/admin/geraete-dienste/integrationen')!;
-  // The network plugins are not integrations.
+  // The network plugins are listed first, as links to their place under Netzwerk.
   expect(integ.children!.map((c) => [c.label, c.href])).toEqual([
+    ['Matter', '/p/matter/matter'],
+    ['Zigbee', '/admin/netzwerk/zigbee'],
     ['Philips Hue', '/p/hue/hue'],
     ['Simulator', '/p/simulator/control'],
     ['Multi', '/admin/geraete-dienste/integrationen/multi']
@@ -68,6 +70,11 @@ test('integrations: a plugin with one page opens it, one with several its list; 
   expect(z.children!.map((c) => c.href)).toEqual(['/p/zigbee/overview', '/p/zigbee/map']);
   expect(z.children![0].icon).toBe(mdiPuzzle); // unknown icon: the plugin symbol
   expect(z.children![1].icon).toBe(mdiChip);
+  // The Integrationen entries of network plugins are aliases: back links still lead to Netzwerk.
+  expect(integ.children!.filter((c) => c.alias).map((c) => c.id)).toEqual(['matter', 'zigbee']);
+  expect(integ.children!.find((c) => c.id === 'zigbee')!.children).toBeUndefined();
+  expect(parentOf(root, '/p/zigbee/overview')!.href).toBe('/admin/netzwerk/zigbee');
+  expect(parentOf(root, '/p/matter/matter')!.href).toBe('/admin/netzwerk');
 });
 
 test('network: the plugins in the order of NETWORK_PLUGINS (Matter, Zigbee; not WLAN/Bluetooth without a plugin), then the radio hardware', () => {
