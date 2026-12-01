@@ -235,6 +235,32 @@ const words = {
   counterClockwise: { de: "gegen den Uhrzeigersinn", en: "counter-clockwise" },
 };
 
+/**
+ * Display texts of raw enum values ("value_labels" for sensor values and
+ * select options, "mode_labels" for climate modes). The state keeps the raw
+ * value; only the attribute carries the text in the system language.
+ */
+const valueLabels: Record<string, { de: string; en: string }> = {
+  silent: { de: "Stumm", en: "Silent" }, low: { de: "Leise", en: "Low" }, medium: { de: "Mittel", en: "Medium" }, high: { de: "Laut", en: "High" },
+  good: { de: "Gut", en: "Good" }, fair: { de: "Ordentlich", en: "Fair" }, moderate: { de: "Mäßig", en: "Moderate" },
+  poor: { de: "Schlecht", en: "Poor" }, very_poor: { de: "Sehr schlecht", en: "Very poor" }, extremely_poor: { de: "Extrem schlecht", en: "Extremely poor" },
+  normal: { de: "Normal", en: "Normal" }, vacation: { de: "Urlaub", en: "Vacation" }, privacy: { de: "Privat", en: "Privacy" },
+  no_remote_lock_unlock: { de: "Kein Fernzugriff", en: "No remote lock/unlock" }, passage: { de: "Durchgang", en: "Passage" },
+  off: { de: "Aus", en: "Off" }, heat: { de: "Heizen", en: "Heat" }, cool: { de: "Kühlen", en: "Cool" }, auto: { de: "Automatisch", en: "Auto" },
+  emergency_heat: { de: "Notheizung", en: "Emergency heat" }, precooling: { de: "Vorkühlen", en: "Precooling" },
+  fan_only: { de: "Nur Lüfter", en: "Fan only" }, dry: { de: "Entfeuchten", en: "Dry" }, sleep: { de: "Schlafen", en: "Sleep" },
+};
+
+/** Labels for raw values in the system language; unknown values stay out (the UI shows them as they are). */
+export function labelsFor(values: readonly string[], loc: Locale): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const v of values) {
+    const l = valueLabels[v];
+    if (l) out[v] = pick(l, loc);
+  }
+  return out;
+}
+
 /** A cluster id as readable text: "ikeaAirPurifier" -> "Ikea air purifier". */
 export function humanizeId(id: string): string {
   const s = id.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
@@ -390,11 +416,11 @@ function endpointCandidates(ep: EndpointSnapshot, loc: Locale): Candidate[] {
   if (c.doorLock && num(c.doorLock.autoRelockTime) !== undefined)
     out.push({ endpoint: ep.number, kind: "auto_relock", type: TypeSensor, attributes: { unit: "s" } });
   if (c.doorLock && num(c.doorLock.soundVolume) !== undefined)
-    out.push({ endpoint: ep.number, kind: "sound_volume", type: TypeSelect, attributes: { options: [...soundVolumes] } });
+    out.push({ endpoint: ep.number, kind: "sound_volume", type: TypeSelect, attributes: { options: [...soundVolumes], value_labels: labelsFor(soundVolumes, loc) } });
   if (c.doorLock && num(c.doorLock.operatingMode) !== undefined)
-    out.push({ endpoint: ep.number, kind: "operating_mode", type: TypeSensor });
+    out.push({ endpoint: ep.number, kind: "operating_mode", type: TypeSensor, attributes: { value_labels: labelsFor(operatingModes, loc) } });
   if (c.windowCovering) out.push({ endpoint: ep.number, kind: "cover", type: TypeCover, confirms: true });
-  if (c.thermostat) out.push({ endpoint: ep.number, kind: "climate", type: TypeClimate, confirms: true, attributes: climateAttributes(c.thermostat) });
+  if (c.thermostat) out.push({ endpoint: ep.number, kind: "climate", type: TypeClimate, confirms: true, attributes: climateAttributes(c.thermostat, loc) });
   if (c.fanControl) out.push({ endpoint: ep.number, kind: "fan", type: TypeFan, confirms: true });
   if (c.temperatureMeasurement)
     out.push({ endpoint: ep.number, kind: "temperature", type: TypeSensor, displayHint: "temperature", attributes: { unit: "°C" } });
@@ -403,7 +429,7 @@ function endpointCandidates(ep: EndpointSnapshot, loc: Locale): Candidate[] {
   if (c.illuminanceMeasurement) out.push({ endpoint: ep.number, kind: "illuminance", type: TypeSensor, attributes: { unit: "lx" } });
   if (c.pressureMeasurement) out.push({ endpoint: ep.number, kind: "pressure", type: TypeSensor, attributes: { unit: "hPa" } });
   if (c.flowMeasurement) out.push({ endpoint: ep.number, kind: "flow", type: TypeSensor, attributes: { unit: "m³/h" } });
-  if (c.airQuality) out.push({ endpoint: ep.number, kind: "air_quality", type: TypeSensor, attributes: { options: [...airQualities] } });
+  if (c.airQuality) out.push({ endpoint: ep.number, kind: "air_quality", type: TypeSensor, attributes: { options: [...airQualities], value_labels: labelsFor(airQualities, loc) } });
   // Radio diagnostics of the node (root endpoint): Wi-Fi RSSI or the best
   // Thread neighbour link.
   if (c.wiFiNetworkDiagnostics || c.threadNetworkDiagnostics)
@@ -459,7 +485,7 @@ function lightAttributes(c: Clusters): Record<string, unknown> | undefined {
   return Object.keys(attrs).length > 0 ? attrs : undefined;
 }
 
-function climateAttributes(t: Record<string, unknown>): Record<string, unknown> | undefined {
+function climateAttributes(t: Record<string, unknown>, loc: Locale): Record<string, unknown> | undefined {
   const attrs: Record<string, unknown> = {};
   const lo = num(t.absMinHeatSetpointLimit) ?? num(t.minHeatSetpointLimit);
   const hi = num(t.absMaxHeatSetpointLimit) ?? num(t.maxHeatSetpointLimit);
@@ -471,6 +497,7 @@ function climateAttributes(t: Record<string, unknown>): Record<string, unknown> 
   if (f.cooling) modes.push("cool");
   if (f.heating && f.cooling) modes.push("auto");
   attrs.modes = modes;
+  attrs.mode_labels = labelsFor(modes, loc);
   return attrs;
 }
 

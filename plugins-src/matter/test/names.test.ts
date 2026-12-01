@@ -67,4 +67,15 @@ describe("capability names", () => {
     expect(humanizeId("emptyOne")).toBe("Empty one");
     expect(humanizeId("x")).toBe("X");
   });
+
+  test("enum values get labels in the system language, the values stay raw", () => {
+    const n = { nodeId: "6", basic: {}, endpoints: [
+      { number: 1, deviceTypes: [], clusters: { thermostat: { featureMap: { heating: true, cooling: true } }, airQuality: {} } },
+    ] } as never;
+    const caps = (loc: "de" | "en") => Object.fromEntries(mapNode(n, undefined, loc).device.capabilities.map((c) => [c.key, c.attributes]));
+    const de = caps("de");
+    expect(de["1_climate"]).toMatchObject({ modes: ["off", "heat", "cool", "auto"], mode_labels: { off: "Aus", heat: "Heizen", cool: "Kühlen", auto: "Automatisch" } });
+    expect(de["1_air_quality"]).toMatchObject({ options: expect.arrayContaining(["very_poor"]), value_labels: { good: "Gut", very_poor: "Sehr schlecht" } });
+    expect(caps("en")["1_climate"]).toMatchObject({ mode_labels: { off: "Off", heat: "Heat" } });
+  });
 });
