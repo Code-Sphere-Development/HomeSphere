@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 
 	"smarthome/internal/devices"
@@ -45,9 +46,11 @@ func (h *Host) Request(ctx context.Context, pluginID, kind, op string, in, out a
 		}
 		payload = string(b)
 	}
+	// The plugin gets the same deadline the core waits for.
+	timeoutMs := uint32(h.duration(ctx, SettingCommandTimeout, defaultCommandTimeout).Milliseconds())
 	res, err := h.request(ctx, pluginID, func(id string) *pluginpb.CoreMessage {
 		return &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_ProviderRequest{ProviderRequest: &pluginpb.ProviderRequest{
-			RequestId: id, Kind: kind, Op: op, PayloadJson: payload}}}
+			RequestId: id, Kind: kind, Op: op, PayloadJson: payload, TimeoutMs: timeoutMs}}}
 	})
 	switch {
 	case errors.Is(err, ErrTimeout):
@@ -114,12 +117,65 @@ func (h *Host) providerChanged(p *plugin, m *pluginpb.ProviderChanged) {
 	if h.bus == nil {
 		return
 	}
-	idList := slices.Clone(m.GetIds())
-	if len(idList) > maxProviderIDs {
-		idList = nil // too many to list: everything
+	h.pcMu.Lock()
+	defer h.pcMu.Unlock()
+	if h.pc == nil {
+		h.pc = map[string]*pcState{}
 	}
-	h.bus.Publish(events.Event{Kind: events.KindProviderChanged, At: h.now(),
-		Payload: provider.ChangedEvent{PluginID: p.man.ID, Kind: kind, IDs: idList}})
+	key := p.man.ID + "\x00" + kind
+	st := h.pc[key]
+	if st == nil {
+		st = &pcState{}
+		h.pc[key] = st
+	}
+	// Merge into what is waiting.
+	if len(m.GetIds()) == 0 {
+		st.all = true
+	}
+	for _, id := range m.GetIds() {
+		if !st.all && !slices.Contains(st.ids, id) {
+			st.ids = append(st.ids, id)
+		}
+	}
+	if len(st.ids) > maxProviderIDs {
+		st.all = true
+	}
+	if st.timer != nil {
+		return // a flush is scheduled and takes the merge
+	}
+	wait := providerChangedGap - time.Since(st.last)
+	if wait <= 0 {
+		h.flushProviderChangedLocked(p.man.ID, kind, st)
+		return
+	}
+	st.timer = time.AfterFunc(wait, func() {
+		h.pcMu.Lock()
+		defer h.pcMu.Unlock()
+		st.timer = nil
+		h.flushProviderChangedLocked(p.man.ID, kind, st)
+	})
+}
+
+// providerChangedGap is the shortest time between two ProviderChanged
+// events of one plugin and kind on the bus; reports in between are merged
+// (a plugin cannot make the core reconcile in a loop).
+var providerChangedGap = 2 * time.Second
+
+// pcState is the debounce state of one plugin and kind (Host.pcMu).
+type pcState struct {
+	last  time.Time
+	ids   []string
+	all   bool
+	timer *time.Timer
+}
+
+func (h *Host) flushProviderChangedLocked(pluginID, kind string, st *pcState) {
+	ev := provider.ChangedEvent{PluginID: pluginID, Kind: kind}
+	if !st.all {
+		ev.IDs = slices.Clone(st.ids)
+	}
+	st.ids, st.all, st.last = nil, false, time.Now()
+	h.bus.Publish(events.Event{Kind: events.KindProviderChanged, At: h.now(), Payload: ev})
 }
 
 // logToken makes a value a plugin sent loggable: control characters are

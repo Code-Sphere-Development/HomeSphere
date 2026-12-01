@@ -126,6 +126,10 @@ type Host struct {
 
 	ctlMu sync.Mutex // serializes Start, Enable, Disable
 
+	// pc debounces ProviderChanged per plugin and kind (see providerChanged).
+	pcMu sync.Mutex
+	pc   map[string]*pcState
+
 	mu      sync.Mutex
 	plugins map[string]*plugin
 	widgets dashboards.SpecMap // catalog of the enabled plugins' widgets; nil: to be built
