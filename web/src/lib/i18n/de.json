@@ -1318,6 +1318,14 @@
         "region": "Region",
         "access_key": "Access Key",
         "secret_key": "Secret Key"
+      },
+      "plan": {
+        "title": "Sicherungsplan",
+        "edit": "Sicherungsplan bearbeiten",
+        "daily": "täglich {time}",
+        "off": "keine automatische Sicherung",
+        "keep": "{n} behalten",
+        "target": "Zusätzlich gesichert nach {dir}"
       }
     },
     "helpers": {
@@ -1399,7 +1407,6 @@
         "security": "Sicherheit und Fristen",
         "retention": "Aufbewahrung",
         "plugins": "Plugins",
-        "backup": "Sicherungsplan",
         "location": "Standort und Zeit",
         "apps": "Apps",
         "tasks": "Aufgaben"

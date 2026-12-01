@@ -1318,6 +1318,14 @@
         "region": "Region",
         "access_key": "Access key",
         "secret_key": "Secret key"
+      },
+      "plan": {
+        "title": "Backup plan",
+        "edit": "Edit backup plan",
+        "daily": "daily at {time}",
+        "off": "no automatic backup",
+        "keep": "keep {n}",
+        "target": "Also copied to {dir}"
       }
     },
     "helpers": {
@@ -1399,7 +1407,6 @@
         "security": "Security and periods",
         "retention": "Retention",
         "plugins": "Plugins",
-        "backup": "Backup plan",
         "location": "Location and time",
         "apps": "Apps",
         "tasks": "Tasks"
