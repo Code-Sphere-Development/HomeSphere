@@ -38,6 +38,8 @@ message PluginMessage {
     Log log = 8;
     Ready ready = 9;
     StreamResult stream_result = 10;
+    ProviderResult provider_result = 11;
+    ProviderChanged provider_changed = 12;
   }
 }
 
@@ -51,6 +53,7 @@ message CoreMessage {
     ConfigChanged config_changed = 5;
     Shutdown shutdown = 6;
     StreamRequest stream_request = 7;
+    ProviderRequest provider_request = 8;
   }
 }
 
@@ -131,6 +134,24 @@ message StreamResult {
   string error_code = 5;
 }
 
+// ProviderResult answers ProviderRequest. payload_json is the JSON result of
+// the operation (see sdk/go/pluginsdk for the types). error_code is snake_case;
+// "unsupported" means the plugin cannot do the operation.
+message ProviderResult {
+  string request_id = 1;
+  bool ok = 2;
+  string payload_json = 3;
+  string error_code = 4;
+}
+
+// ProviderChanged tells the core that data of a provider changed so it can
+// reconcile at once: kind is "tasks" or "calendar", ids are the list or
+// calendar ids concerned (empty: all of the plugin's).
+message ProviderChanged {
+  string kind = 1;
+  repeated string ids = 2;
+}
+
 // Log is a log line of the plugin; level is debug, info, warn or error.
 message Log {
   string level = 1;
@@ -181,6 +202,21 @@ message SnapshotRequest {
 message StreamRequest {
   string request_id = 1;
   string external_capability_id = 2;
+}
+
+// ProviderRequest asks a plugin that declares provides: [tasks] or
+// [calendar] for tasks or calendar data. kind is "tasks" or "calendar", op
+// the operation, payload_json its JSON parameters. timeout_ms is how long the
+// core waits for the result (0: unknown); the SDK applies it as a deadline.
+// request_id is unique per request and stays the same if the core ever
+// repeats a request: plugins may use it as idempotency key of create and
+// complete.
+message ProviderRequest {
+  string request_id = 1;
+  string kind = 2;
+  string op = 3;
+  string payload_json = 4;
+  uint32 timeout_ms = 5;
 }
 
 // ConfigChanged carries the new configuration (secrets in plain text).

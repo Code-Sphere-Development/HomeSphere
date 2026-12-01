@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"smarthome/internal/devices"
@@ -73,14 +74,14 @@ var colorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 // ---- Sources ----
 
 const sourceCols = `id, kind, name, url, username, secret != '', interval_min, last_sync_at, last_error,
-	created_at, updated_at`
+	created_at, updated_at, plugin_id`
 
 func scanSource(r rowScanner) (Source, error) {
 	var s Source
 	var last sql.NullString
 	var created, updated string
 	if err := r.Scan(&s.ID, &s.Kind, &s.Name, &s.URL, &s.Username, &s.HasSecret, &s.IntervalMin, &last,
-		&s.LastError, &created, &updated); err != nil {
+		&s.LastError, &created, &updated, &s.PluginID); err != nil {
 		return Source{}, err
 	}
 	if last.Valid {
@@ -175,7 +176,12 @@ func (s *Store) seal(password string) (string, error) {
 // is shortened to the limit (empty: the fallback), an invalid color is
 // dropped. ICS calendars are never writable.
 func normalizeRemote(rc RemoteCalendar, kind, fallbackName string) (RemoteCalendar, error) {
-	if !validSourceURL(kind, rc.RemoteURL) {
+	if kind == KindPlugin {
+		// RemoteURL is the plugin's calendar id, not a URL.
+		if rc.RemoteURL == "" || len(rc.RemoteURL) > MaxURLLen || strings.ContainsFunc(rc.RemoteURL, unicode.IsControl) {
+			return rc, invalid("calendars")
+		}
+	} else if !validSourceURL(kind, rc.RemoteURL) {
 		return rc, invalid("calendars")
 	}
 	rc.Name = strings.TrimSpace(rc.Name)
@@ -189,7 +195,7 @@ func normalizeRemote(rc RemoteCalendar, kind, fallbackName string) (RemoteCalend
 		rc.Color = ""
 	}
 	rc.Color = strings.ToLower(rc.Color)
-	if kind == KindICS {
+	if kind == KindICS || kind == KindPlugin {
 		rc.Writable = false
 	}
 	return rc, nil
@@ -241,17 +247,27 @@ func dedupeRemote(rcs []RemoteCalendar, kind, fallback string) ([]RemoteCalendar
 func (s *Store) CreateSource(ctx context.Context, src Source, password *string, calendars []RemoteCalendar) (Source, error) {
 	src.Name = strings.TrimSpace(src.Name)
 	switch {
-	case src.Kind != KindCalDAV && src.Kind != KindICS:
+	case src.Kind != KindCalDAV && src.Kind != KindICS && src.Kind != KindPlugin:
 		return Source{}, invalid("kind")
 	case !validName(src.Name, MaxNameLen):
 		return Source{}, invalid("name")
-	case !validSourceURL(src.Kind, src.URL):
+	case src.Kind == KindPlugin && (!pluginIDRe.MatchString(src.PluginID) || src.URL != "" || src.Username != ""):
+		return Source{}, invalid("plugin_id")
+	case src.Kind == KindPlugin && len(calendars) == 0:
+		return Source{}, invalid("calendars")
+	case src.Kind != KindPlugin && !validSourceURL(src.Kind, src.URL):
 		return Source{}, invalid("url")
 	case utf8.RuneCountInString(src.Username) > MaxUserLen:
 		return Source{}, invalid("username")
 	}
+	if src.Kind != KindPlugin {
+		src.PluginID = ""
+	}
 	if src.IntervalMin == 0 {
 		src.IntervalMin = DefaultIntervalMin
+		if src.Kind == KindPlugin {
+			src.IntervalMin = DefaultPluginIntervalMin
+		}
 	}
 	if src.IntervalMin < MinIntervalMin || src.IntervalMin > MaxIntervalMin {
 		return Source{}, invalid("interval_min")
@@ -265,7 +281,7 @@ func (s *Store) CreateSource(ctx context.Context, src Source, password *string, 
 		return Source{}, err
 	}
 	var sealed string
-	if password != nil {
+	if password != nil && src.Kind != KindPlugin {
 		if sealed, err = s.seal(*password); err != nil {
 			return Source{}, err
 		}
@@ -281,8 +297,8 @@ func (s *Store) CreateSource(ctx context.Context, src Source, password *string, 
 			return ErrLimit
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO calendar_sources(id, kind, name, url, username, secret,
-			interval_min, last_error, created_at, updated_at) VALUES (?,?,?,?,?,?,?,'',?,?)`,
-			id, src.Kind, src.Name, src.URL, src.Username, sealed, src.IntervalMin, now, now); err != nil {
+			interval_min, last_error, created_at, updated_at, plugin_id) VALUES (?,?,?,?,?,?,?,'',?,?,?)`,
+			id, src.Kind, src.Name, src.URL, src.Username, sealed, src.IntervalMin, now, now, src.PluginID); err != nil {
 			return err
 		}
 		return s.addCalendars(ctx, tx, id, rcs)
@@ -315,7 +331,11 @@ func (s *Store) UpdateSource(ctx context.Context, id string, p SourcePatch) (Sou
 		// one: the write-only password must not be sent to another address
 		// or account (the source shows secret_missing until re-entered).
 		dropSecret := (p.URL != nil && *p.URL != cur.URL) || (p.Username != nil && *p.Username != cur.Username)
-		if p.URL != nil {
+		if cur.Kind == KindPlugin && ((p.URL != nil && *p.URL != "") || (p.Username != nil && *p.Username != "") ||
+			(p.Password != nil && *p.Password != "")) {
+			return invalid("url") // a plugin source has no address, account or password
+		}
+		if p.URL != nil && cur.Kind != KindPlugin {
 			urlChanged := *p.URL != cur.URL
 			cur.URL = *p.URL
 			if !validSourceURL(cur.Kind, cur.URL) {

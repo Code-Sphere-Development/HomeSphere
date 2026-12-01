@@ -83,7 +83,7 @@
     "confirmation_required": "Diese Aktion muss bestätigt werden.",
     "unavailable": "Das Gerät oder Plugin ist nicht erreichbar.",
     "timeout": "Das Plugin hat nicht rechtzeitig geantwortet.",
-    "plugin_error": "Das Plugin hat die Anfrage abgelehnt.",
+    "plugin_error": "Das Plugin hat einen Fehler gemeldet.",
     "invalid_upstream": "Ungültige Antwort vom Plugin.",
     "not_found": "Nicht gefunden oder keine Berechtigung.",
     "totp_already_enrolled": "Die Zwei-Faktor-Anmeldung ist bereits eingerichtet. Gib den aktuellen Code an, um sie neu einzurichten.",
@@ -132,7 +132,9 @@
     "group_cycle": "Eine Gruppe darf sich nicht (auch nicht über andere Gruppen) selbst enthalten.",
     "not_convertible": "Die Dashboards „Aufgaben“ und „Kalender“ passen sich an die Rechte jedes Betrachters an und können weder umgewandelt noch als Vorlage exportiert werden.",
     "calendar_limit": "Das Limit von 20 Quellen oder 50 Kalendern ist erreicht.",
-    "calendar_remote": "Der Kalenderserver hat nicht geantwortet."
+    "calendar_remote": "Der Kalenderserver hat nicht geantwortet.",
+    "source_unavailable": "Die Quelle dieser Liste ist nicht erreichbar. Sie ist vorerst nur lesbar.",
+    "plugin_unavailable": "Das Plugin ist nicht erreichbar."
   },
   "state": {
     "unknown": "unbekannt",
@@ -1874,7 +1876,22 @@
       "assignee": "Zuständig",
       "recurrence": "Wiederholung",
       "once": "einmalig",
-      "no_tasks": "Keine offenen Aufgaben."
+      "no_tasks": "Keine offenen Aufgaben.",
+      "source": "Quelle",
+      "source_local": "Lokal",
+      "source_plugin": "Plugin {plugin}",
+      "source_unreachable": "Quelle nicht erreichbar ({plugin})",
+      "source_unreachable_readonly": "Quelle nicht erreichbar – die Liste ist vorerst nur lesbar. Die Aufgaben bleiben erhalten und werden beim nächsten Abgleich aktualisiert.",
+      "sync_now": "Jetzt abgleichen",
+      "plugin_hint": "Diese Liste kommt aus einem Plugin und bleibt dort die Wahrheit: Anlegen, Bearbeiten, Löschen und Abhaken gehen zuerst an das Plugin. Zuweisung und Erinnerungen sind lokale Einstellungen dieser Liste.",
+      "adopt": "Listen aus Plugin übernehmen",
+      "adopt_submit": "Übernehmen",
+      "adopt_hint": "Übernommene Listen sehen zunächst nur Admins; Rechte vergibst du danach wie bei lokalen Listen.",
+      "adopt_none": "Kein aktives Plugin liefert Aufgaben.",
+      "adopt_failed": "Die Listen des Plugins konnten nicht abgerufen werden.",
+      "adopt_no_lists": "Das Plugin meldet keine Listen.",
+      "adopted": "übernommen",
+      "checklist": "Checkliste"
     },
     "calendars": {
       "title": "Kalender",
@@ -1891,7 +1908,8 @@
       "kinds": {
         "icloud": "iCloud",
         "caldav": "CalDAV",
-        "ics": "ICS-Abo"
+        "ics": "ICS-Abo",
+        "plugin": "Plugin"
       },
       "kind": "Art",
       "icloud_hint": "iCloud braucht ein app-spezifisches Passwort (unter appleid.apple.com erzeugen), nicht das Apple-Passwort.",
@@ -1971,11 +1989,17 @@
         "too_large": "Antwort zu groß",
         "bad_response": "Ungültige Antwort des Servers",
         "secret_missing": "Passwort fehlt",
-        "unknown": "Abgleich fehlgeschlagen"
+        "unknown": "Abgleich fehlgeschlagen",
+        "plugin_unavailable": "Plugin nicht erreichbar",
+        "plugin_error": "Plugin meldet einen Fehler"
       },
       "not_found": "Quelle oder Kalender nicht gefunden.",
       "back": "Zur Übersicht",
-      "password_required": "Bei geänderter Adresse oder geändertem Benutzernamen muss das Passwort neu eingegeben werden."
+      "password_required": "Bei geänderter Adresse oder geändertem Benutzernamen muss das Passwort neu eingegeben werden.",
+      "plugin_hint": "Kalender eines Plugins (z. B. TasksSphere); sie werden nur gelesen. Das Plugin liefert die Termine, Wiederholungen löst es selbst auf.",
+      "plugin": "Plugin",
+      "plugin_unavailable": "nicht erreichbar",
+      "plugin_none": "Kein aktives Plugin liefert Kalender."
     },
     "notify_groups": {
       "title": "Empfängergruppen",
@@ -3276,7 +3300,10 @@
       "undo": "Rückgängig",
       "already_done": "Die Aufgabe wurde inzwischen schon erledigt oder geändert.",
       "undo_expired": "Das lässt sich nicht mehr rückgängig machen.",
-      "action_failed": "Das hat nicht geklappt. Bitte erneut versuchen."
+      "action_failed": "Das hat nicht geklappt. Bitte erneut versuchen.",
+      "source_unavailable": "Die Quelle ist nicht erreichbar. Die Änderung wurde nicht gespeichert.",
+      "source_error": "Die Quelle hat die Änderung nicht angenommen. Es wurde nichts geändert.",
+      "source_unavailable_readonly": "Quelle nicht erreichbar – die Liste ist vorerst nur lesbar."
     },
     "week": {
       "title": "Putzplan",
@@ -3324,7 +3351,9 @@
       "conflict": "Die Aufgabe wurde inzwischen geändert (etwa abgehakt). Die aktuelle Fassung ist geladen, deine Änderungen sind erhalten – bitte prüfen und erneut speichern.",
       "conflict_gone": "Die Aufgabe wurde inzwischen geändert oder gelöscht und konnte nicht neu geladen werden.",
       "delete_failed": "Die Aufgabe konnte nicht gelöscht werden.",
-      "removed_person": "(entfernt)"
+      "removed_person": "(entfernt)",
+      "plugin_hint": "Diese Liste kommt aus einem Plugin. Titel, Notiz und Fälligkeit werden in der Quelle gespeichert; ein Fehler dort lässt die Aufgabe unverändert.",
+      "plugin_recurring_hint": "Diese Aufgabe wiederholt sich in der Quelle. Die Wiederholung lässt sich nur dort ändern; „Erledigt“ meldet den Termin an die Quelle."
     },
     "empty_admin": "Es gibt noch keine Aufgabenlisten.",
     "empty": "Es gibt noch keine Aufgaben für dich."

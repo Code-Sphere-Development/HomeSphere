@@ -133,6 +133,14 @@ func (s *Store) Complete(ctx context.Context, sub policy.Subject, taskID, expect
 	if _, _, err := s.requireLevel(ctx, sub, taskID, LevelComplete); err != nil {
 		return Task{}, err
 	}
+	if l, ok, err := s.pluginListOfTask(ctx, taskID); err != nil {
+		return Task{}, err
+	} else if ok {
+		if err := s.completePluginTask(ctx, sub, l, taskID, expectedDue); err != nil {
+			return Task{}, err
+		}
+		return s.GetTask(ctx, taskID)
+	}
 	now := store.FormatTime(s.now())
 	today := s.Today()
 	var done Task // the task as it was due
@@ -230,6 +238,14 @@ func (s *Store) Undo(ctx context.Context, sub policy.Subject, taskID string) (Ta
 	if err != nil {
 		return Task{}, err
 	}
+	if l, ok, err := s.pluginListOfTask(ctx, taskID); err != nil {
+		return Task{}, err
+	} else if ok {
+		if err := s.undoPluginTask(ctx, sub, lvl, l, taskID); err != nil {
+			return Task{}, err
+		}
+		return s.GetTask(ctx, taskID)
+	}
 	now := s.now()
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
 		t, err := getTaskTx(ctx, tx, taskID)
@@ -288,6 +304,14 @@ func (s *Store) Undo(ctx context.Context, sub policy.Subject, taskID string) (Ta
 func (s *Store) Reopen(ctx context.Context, sub policy.Subject, taskID string) (Task, error) {
 	if _, _, err := s.requireLevel(ctx, sub, taskID, LevelComplete); err != nil {
 		return Task{}, err
+	}
+	if l, ok, err := s.pluginListOfTask(ctx, taskID); err != nil {
+		return Task{}, err
+	} else if ok {
+		if err := s.reopenPluginTask(ctx, l, taskID); err != nil {
+			return Task{}, err
+		}
+		return s.GetTask(ctx, taskID)
 	}
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
 		t, err := getTaskTx(ctx, tx, taskID)

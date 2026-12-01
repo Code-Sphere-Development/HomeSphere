@@ -11,6 +11,8 @@
     sameSubject,
     saveTaskListAccess,
     sortAccess,
+    sourceLabel,
+    syncTaskList,
     updateTaskList,
     type AdminTaskList,
     type TaskAccessEntry
@@ -56,6 +58,10 @@
   let editing = $state<null | { index: number; kind: 'user' | 'role'; subject: string; level: Level }>(null);
   const accessAct = new Act();
   const confirm = new Confirmer();
+
+  async function syncNow() {
+    if (await act.run(() => syncTaskList(id))) await load(id);
+  }
 
   function adopt(l: AdminTaskList) {
     list = l;
@@ -214,7 +220,19 @@
     <dt>{t('admin.tasks.area')}</dt><dd>{list.area_id ? areaName(list.area_id) : t('admin.tasks.no_area')}</dd>
     <dt>{t('admin.tasks.person')}</dt><dd>{list.person_id ? personName(list.person_id) : t('admin.tasks.no_person')}</dd>
     <dt>{t('admin.tasks.reminders')}</dt><dd>{remindersText(list)}</dd>
+    {#if list.source === 'plugin'}
+      <dt>{t('admin.tasks.source')}</dt><dd>{sourceLabel(list)}</dd>
+    {/if}
   </dl>
+  {#if list.source === 'plugin'}
+    <p class="meta">{t('admin.tasks.plugin_hint')}</p>
+    {#if list.source_unavailable || list.source_error}
+      <p class="error" role="status">{t('admin.tasks.source_unreachable_readonly')}</p>
+    {/if}
+    <div class="actions">
+      <button type="button" class="secondary" disabled={act.busy} onclick={syncNow}>{t('admin.tasks.sync_now')}</button>
+    </div>
+  {/if}
 
   <div class="head">
     <h2 class="title">{t('admin.tasks.access')}</h2>

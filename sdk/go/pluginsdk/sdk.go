@@ -387,6 +387,8 @@ func run(ctx context.Context, id, socket string, h Handler) error {
 				go c.snapshot(ctx, h, msg.SnapshotRequest)
 			case *pluginpb.CoreMessage_StreamRequest:
 				go c.streamRequest(ctx, h, msg.StreamRequest)
+			case *pluginpb.CoreMessage_ProviderRequest:
+				go c.providerRequest(ctx, h, msg.ProviderRequest)
 			case *pluginpb.CoreMessage_ConfigChanged:
 				if err := safeCall(func() error {
 					return h.ConfigChanged(ctx, json.RawMessage(msg.ConfigChanged.GetConfigJson()))

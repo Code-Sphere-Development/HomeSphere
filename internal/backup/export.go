@@ -215,6 +215,14 @@ type TaskList struct {
 	NotifyDue         bool         `yaml:"notify_due"`
 	NotifyOverdueTime string       `yaml:"notify_overdue_time"`
 	Access            []TaskAccess `yaml:"access"`
+	// Source is "plugin" for a list that mirrors a plugin's list (omitted
+	// for a local one); PluginID, ExternalID and HasDueDates name it. Only
+	// the metadata and access are exported: the tasks of such a list are a
+	// mirror and come back with the next reconciliation.
+	Source      string `yaml:"source,omitempty"`
+	PluginID    string `yaml:"plugin_id,omitempty"`
+	ExternalID  string `yaml:"external_id,omitempty"`
+	HasDueDates *bool  `yaml:"has_due_dates,omitempty"`
 }
 
 // TaskAccess is an access entry of a task list: exactly one of UserID and
@@ -255,13 +263,16 @@ type Task struct {
 // subscription with its adopted calendars. The password (secret), the sync
 // state and the ctags are not exported; the calendar objects are refetched.
 type CalendarSource struct {
-	ID          string     `yaml:"id"`
-	Kind        string     `yaml:"kind"`
-	Name        string     `yaml:"name"`
-	URL         string     `yaml:"url"`
-	Username    string     `yaml:"username"`
-	IntervalMin int        `yaml:"interval_min"`
-	Calendars   []Calendar `yaml:"calendars"`
+	ID          string `yaml:"id"`
+	Kind        string `yaml:"kind"`
+	Name        string `yaml:"name"`
+	URL         string `yaml:"url"`
+	Username    string `yaml:"username"`
+	IntervalMin int    `yaml:"interval_min"`
+	// PluginID names the plugin of a source of kind plugin (URL is empty,
+	// the calendars' RemoteURL is the plugin's calendar id).
+	PluginID  string     `yaml:"plugin_id,omitempty"`
+	Calendars []Calendar `yaml:"calendars"`
 }
 
 // Calendar is an adopted calendar of a source. Access is sorted by user,
@@ -957,8 +968,16 @@ func loadTaskLists(ctx context.Context, q querier, c *config) error {
 	err := scanAll(ctx, q, func(r *sql.Rows) error {
 		var x TaskList
 		var area, person sql.NullString
-		if err := r.Scan(&x.ID, &x.Name, &x.Icon, &area, &person, &x.NotifyDue, &x.NotifyOverdueTime); err != nil {
+		var source string
+		var hasDue bool
+		if err := r.Scan(&x.ID, &x.Name, &x.Icon, &area, &person, &x.NotifyDue, &x.NotifyOverdueTime,
+			&source, &x.PluginID, &x.ExternalID, &hasDue); err != nil {
 			return err
+		}
+		if source == "plugin" {
+			x.Source, x.HasDueDates = source, &hasDue
+		} else {
+			x.PluginID, x.ExternalID = "", ""
 		}
 		if area.Valid {
 			x.AreaID = &area.String
@@ -969,7 +988,8 @@ func loadTaskLists(ctx context.Context, q querier, c *config) error {
 		x.Access = []TaskAccess{}
 		c.TaskLists = append(c.TaskLists, x)
 		return nil
-	}, `SELECT id, name, icon, area_id, person_id, notify_due, notify_overdue_time FROM task_lists ORDER BY id`)
+	}, `SELECT id, name, icon, area_id, person_id, notify_due, notify_overdue_time,
+		source_kind, plugin_id, external_id, has_due_dates FROM task_lists ORDER BY id`)
 	if err != nil {
 		return err
 	}
@@ -995,13 +1015,13 @@ func loadCalendars(ctx context.Context, q querier, c *config) error {
 	srcByID := map[string]*CalendarSource{}
 	err := scanAll(ctx, q, func(r *sql.Rows) error {
 		var x CalendarSource
-		if err := r.Scan(&x.ID, &x.Kind, &x.Name, &x.URL, &x.Username, &x.IntervalMin); err != nil {
+		if err := r.Scan(&x.ID, &x.Kind, &x.Name, &x.URL, &x.Username, &x.IntervalMin, &x.PluginID); err != nil {
 			return err
 		}
 		x.Calendars = []Calendar{}
 		c.Calendars = append(c.Calendars, x)
 		return nil
-	}, `SELECT id, kind, name, url, username, interval_min FROM calendar_sources ORDER BY id`)
+	}, `SELECT id, kind, name, url, username, interval_min, plugin_id FROM calendar_sources ORDER BY id`)
 	if err != nil {
 		return err
 	}
@@ -1071,5 +1091,5 @@ func loadTasks(ctx context.Context, q querier, c *config) error {
 		c.Tasks = append(c.Tasks, x)
 		return nil
 	}, `SELECT id, list_id, title, notes, COALESCE(due_date,''), COALESCE(due_time,''), COALESCE(assignee_id,''),
-		recurrence, rotation FROM tasks WHERE done_at IS NULL ORDER BY id`)
+		recurrence, rotation FROM tasks WHERE done_at IS NULL AND external_id = '' ORDER BY id`)
 }

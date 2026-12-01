@@ -289,6 +289,10 @@ func (s *server) adminImport(w http.ResponseWriter, r *http.Request) {
 	if !dryRun {
 		s.recordAdmin(r, "config.import", "config", "", "", map[string]any{"changes": summary})
 		s.announceAllTasks(r.Context(), tasksBefore)
+		// Imported plugin lists have no tasks yet: the mirror is rebuilt.
+		if s.deps.Tasks != nil {
+			s.deps.Tasks.SyncPluginListsSoon(r.Context())
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"dry_run": dryRun, "changes": changes, "summary": summary})
 }

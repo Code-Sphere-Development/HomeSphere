@@ -79,6 +79,9 @@ type StatusEvent struct {
 	PluginID, Status, LastError string
 }
 
+// ProviderPluginID names the plugin (tasks.PluginEvent).
+func (e StatusEvent) ProviderPluginID() string { return e.PluginID }
+
 // plugin is the host's state of one discovered plugin. All fields but man
 // are guarded by Host.mu.
 type plugin struct {
@@ -122,6 +125,10 @@ type Host struct {
 	sleep func(ctx context.Context, d time.Duration) error
 
 	ctlMu sync.Mutex // serializes Start, Enable, Disable
+
+	// pc debounces ProviderChanged per plugin and kind (see providerChanged).
+	pcMu sync.Mutex
+	pc   map[string]*pcState
 
 	mu      sync.Mutex
 	plugins map[string]*plugin

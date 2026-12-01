@@ -89,6 +89,9 @@ Ohne passenden Schlüssel startet der Kern trotzdem und meldet das Problem `secr
   Aufgaben: erledigte einmalige Aufgaben fehlen; Personen (Helfer) werden nicht exportiert, der Import behält Personenbezüge nur,
   wenn die Person im Ziel existiert (sonst leer, auch in der Rotation); Zugriffseinträge unbekannter Nutzer/Rollen entfallen.
   Der Stand der Datei gilt: Ein Import älterer Sicherungen öffnet einmalige Aufgaben wieder, die seitdem erledigt wurden.
+  Plugin-Listen (Quelle `plugin`) und Plugin-Kalender (`calendars.yaml`, Art `plugin`): Metadaten, Zuordnung zum Plugin und
+  Zugriffsregeln werden gesichert, die gespiegelten Aufgaben und die Plugin-Termine nicht – sie kommen beim ersten Abgleich
+  nach dem Import neu aus dem Plugin. Aufgaben in `tasks.yaml`, die zu einer Plugin-Liste gehören, werden beim Import ignoriert.
 - `GET /api/v1/admin/export` liefert ein ZIP; `smarthome export [--data-dir DIR] [--plugin-dir DIR]… VERZEICHNIS` schreibt
   die Dateien.
 - Import: `POST /api/v1/admin/import[?dry_run=true]` mit dem ZIP als Body; `smarthome import [--data-dir DIR]

@@ -10,9 +10,11 @@
     ICLOUD_URL,
     kindLabel,
     calendarErrorMessage,
+    listCalendarPlugins,
     listCalendarSources,
     statusText,
     syncText,
+    type CalendarPlugin,
     type CalendarSource,
     type RemoteCalendar,
     type SourceChoice
@@ -41,6 +43,9 @@
     url: string;
     username: string;
     password: string;
+    /** Only for the choice plugin: the plugins offered and the chosen one. */
+    plugins: CalendarPlugin[];
+    pluginId: string;
     /** The result of "Verbindung prüfen"; null until checked (and again after an input changed). */
     found: RemoteCalendar[] | null;
     events: number;
@@ -79,7 +84,18 @@
   function open() {
     act.error = '';
     checkAct.error = '';
-    form = { choice: 'caldav', name: '', url: '', username: '', password: '', found: null, events: 0, selected: [] };
+    form = { choice: 'caldav', name: '', url: '', username: '', password: '', plugins: [], pluginId: '', found: null, events: 0, selected: [] };
+  }
+
+  /** The plugins that provide calendars (loaded when "Plugin" is chosen). */
+  async function loadPlugins() {
+    const f = form;
+    if (!f) return;
+    await checkAct.run(async () => {
+      f.plugins = await listCalendarPlugins();
+      if (!f.plugins.some((p) => p.id === f.pluginId)) f.pluginId = f.plugins[0]?.id ?? '';
+      if (f.pluginId && !f.name) f.name = f.plugins.find((p) => p.id === f.pluginId)?.name ?? '';
+    });
   }
 
   /** A change of the connection data invalidates a check. */
@@ -90,18 +106,23 @@
   function chooseKind(choice: SourceChoice) {
     if (!form) return;
     form.choice = choice;
+    if (choice === 'plugin') void loadPlugins();
     if (choice === 'icloud' && !form.url) form.url = ICLOUD_URL;
     else if (choice !== 'icloud' && form.url === ICLOUD_URL) form.url = '';
     touched();
   }
 
-  const apiKind = (f: Form) => (f.choice === 'ics' ? 'ics' : 'caldav');
+  const apiKind = (f: Form) => (f.choice === 'ics' ? 'ics' : f.choice === 'plugin' ? 'plugin' : 'caldav');
+  const connectable = (f: Form) => (f.choice === 'plugin' ? f.pluginId !== '' : f.url.trim() !== '');
 
   async function check() {
     const f = form;
     if (!f) return;
     await checkAct.run(async () => {
-      const res = await discoverCalendars({ kind: apiKind(f), url: f.url.trim(), username: f.username, ...(f.password ? { password: f.password } : {}) });
+      const res =
+        f.choice === 'plugin'
+          ? await discoverCalendars({ kind: 'plugin', pluginId: f.pluginId })
+          : await discoverCalendars({ kind: apiKind(f), url: f.url.trim(), username: f.username, ...(f.password ? { password: f.password } : {}) });
       f.found = res.calendars;
       f.events = res.event_count;
       f.selected = res.calendars.map((c) => c.url);
@@ -122,10 +143,11 @@
       const created = await createCalendarSource({
         kind: apiKind(f),
         name: f.name.trim(),
-        url: f.url.trim(),
-        username: f.username,
-        ...(f.password ? { password: f.password } : {}),
-        interval_min: 15,
+        url: f.choice === 'plugin' ? '' : f.url.trim(),
+        ...(f.choice === 'plugin' ? { plugin_id: f.pluginId } : {}),
+        username: f.choice === 'plugin' ? '' : f.username,
+        ...(f.password && f.choice !== 'plugin' ? { password: f.password } : {}),
+        interval_min: f.choice === 'plugin' ? 5 : 15,
         // a subscription is its one calendar; the core creates it
         calendars: f.choice === 'ics' ? [] : f.found!.filter((c) => f.selected.includes(c.url))
       });
@@ -191,24 +213,37 @@
           <option value="icloud">{t('admin.calendars.kinds.icloud')}</option>
           <option value="caldav">{t('admin.calendars.kinds.caldav')}</option>
           <option value="ics">{t('admin.calendars.kinds.ics')}</option>
+          <option value="plugin">{t('admin.calendars.kinds.plugin')}</option>
         </select>
       </label>
       <p class="meta">{hint(form.choice)}</p>
       <label class="field"><span>{t('admin.calendars.name')}</span><input bind:value={form.name} required autocomplete="off" /></label>
-      <label class="field">
-        <span>{t('admin.calendars.url')}</span>
-        <input type="url" bind:value={form.url} oninput={touched} required autocomplete="off" />
-      </label>
-      <label class="field">
-        <span>{t('admin.calendars.username')}</span>
-        <input bind:value={form.username} oninput={touched} autocomplete="off" />
-      </label>
-      <label class="field">
-        <span>{t('admin.calendars.password')}</span>
-        <input type="password" bind:value={form.password} oninput={touched} autocomplete="new-password" />
-      </label>
+      {#if form.choice === 'plugin'}
+        <label class="field">
+          <span>{t('admin.calendars.plugin')}</span>
+          <select value={form.pluginId} onchange={(e) => ((form!.pluginId = e.currentTarget.value), touched())}>
+            {#each form.plugins as p (p.id)}
+              <option value={p.id}>{p.name}{p.available ? '' : ` (${t('admin.calendars.plugin_unavailable')})`}</option>
+            {/each}
+          </select>
+        </label>
+        {#if form.plugins.length === 0 && !checkAct.busy}<p class="meta" role="status">{t('admin.calendars.plugin_none')}</p>{/if}
+      {:else}
+        <label class="field">
+          <span>{t('admin.calendars.url')}</span>
+          <input type="url" bind:value={form.url} oninput={touched} required autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>{t('admin.calendars.username')}</span>
+          <input bind:value={form.username} oninput={touched} autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>{t('admin.calendars.password')}</span>
+          <input type="password" bind:value={form.password} oninput={touched} autocomplete="new-password" />
+        </label>
+      {/if}
       <div class="actions">
-        <button type="button" class="secondary" onclick={check} disabled={checkAct.busy || !form.url.trim()}>
+        <button type="button" class="secondary" onclick={check} disabled={checkAct.busy || !connectable(form)}>
           {checkAct.busy ? t('admin.calendars.checking') : t('admin.calendars.check')}
         </button>
       </div>

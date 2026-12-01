@@ -1302,3 +1302,19 @@ Quellen und Rechte: Verwaltung → Kalender (CalDAV, iCloud, ICS-Abo). Termine z
 - **Einrichtung meldet „host_not_allowed“:** über `http://<IP-Adresse>:8080` statt über den Proxy-Namen öffnen.
 - **„found … at its old location“ beim Start:** Datenbank/Schlüssel liegen noch direkt in `<data>`; nach
   `<data>/core/` verschieben (samt `-wal`/`-shm`).
+
+## Aufgaben und Kalender aus Plugins
+
+Ein Plugin mit `provides: [tasks]` und/oder `provides: [calendar]` in der `plugin.yaml` liefert Listen bzw. Kalender an die
+eingebauten Funktionen (Details für Autoren: `sdk/go/pluginsdk`, Typen `TaskProvider`, `CalendarProvider`).
+
+- **Aufgaben:** Verwaltung › Aufgaben › „Listen aus Plugin übernehmen“. Übernommene Listen sehen zunächst nur Admins, Rechte
+  vergibt man wie bei lokalen Listen. Die Aufgaben werden gespiegelt (Widgets, Wochenansicht, Erinnerungen und Automationen
+  arbeiten unverändert); das Plugin bleibt die Wahrheit. Abgleich alle `tasks.plugin_sync_minutes` Minuten (Standard 5), sofort
+  wenn das Plugin Änderungen meldet und nach jedem Schreiben. Anlegen, Bearbeiten, Löschen und Abhaken gehen zuerst an das
+  Plugin; schlägt das fehl, bleibt alles unverändert. Ist das Plugin nicht erreichbar, bleibt die Liste mit Hinweis
+  „Quelle nicht erreichbar“ und ist nur lesbar.
+- **Kalender:** Verwaltung › Kalender › „Quelle hinzufügen“ › Art „Plugin“. Die Termine (30 Tage zurück bis 400 Tage voraus)
+  holt die vorhandene Abgleichschleife; Plugin-Kalender sind nur lesbar.
+- Sicherung: siehe [Datensicherung](betrieb/datensicherung.md).
+

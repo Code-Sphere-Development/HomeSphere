@@ -83,7 +83,7 @@
     "confirmation_required": "This action must be confirmed.",
     "unavailable": "The device or plugin is unreachable.",
     "timeout": "The plugin did not answer in time.",
-    "plugin_error": "The plugin refused the request.",
+    "plugin_error": "The plugin reported an error.",
     "invalid_upstream": "Invalid answer from the plugin.",
     "not_found": "Not found or no permission.",
     "totp_already_enrolled": "Two-factor authentication is already set up. Enter the current code to set it up again.",
@@ -132,7 +132,9 @@
     "group_cycle": "A group must not contain itself (not even through other groups).",
     "not_convertible": "The “Aufgaben” (tasks) and “Kalender” (calendar) dashboards adapt to each viewer’s rights and cannot be converted or exported as a template.",
     "calendar_limit": "The limit of 20 sources or 50 calendars is reached.",
-    "calendar_remote": "The calendar server did not answer."
+    "calendar_remote": "The calendar server did not answer.",
+    "source_unavailable": "The source of this list cannot be reached. It is read-only for now.",
+    "plugin_unavailable": "The plugin cannot be reached."
   },
   "state": {
     "unknown": "unknown",
@@ -1874,7 +1876,22 @@
       "assignee": "Assigned",
       "recurrence": "Repeats",
       "once": "once",
-      "no_tasks": "No open tasks."
+      "no_tasks": "No open tasks.",
+      "source": "Source",
+      "source_local": "Local",
+      "source_plugin": "Plugin {plugin}",
+      "source_unreachable": "Source unreachable ({plugin})",
+      "source_unreachable_readonly": "Source unreachable – the list is read-only for now. The tasks are kept and updated at the next reconciliation.",
+      "sync_now": "Reconcile now",
+      "plugin_hint": "This list comes from a plugin and stays the truth there: creating, editing, deleting and ticking go to the plugin first. Assignment and reminders are local settings of this list.",
+      "adopt": "Adopt lists from a plugin",
+      "adopt_submit": "Adopt",
+      "adopt_hint": "Adopted lists are visible to admins only at first; grant access afterwards as for local lists.",
+      "adopt_none": "No active plugin provides tasks.",
+      "adopt_failed": "The lists of the plugin could not be fetched.",
+      "adopt_no_lists": "The plugin reports no lists.",
+      "adopted": "adopted",
+      "checklist": "checklist"
     },
     "calendars": {
       "title": "Calendars",
@@ -1891,7 +1908,8 @@
       "kinds": {
         "icloud": "iCloud",
         "caldav": "CalDAV",
-        "ics": "ICS subscription"
+        "ics": "ICS subscription",
+        "plugin": "Plugin"
       },
       "kind": "Kind",
       "icloud_hint": "iCloud needs an app-specific password (create it at appleid.apple.com), not the Apple password.",
@@ -1971,11 +1989,17 @@
         "too_large": "Response too large",
         "bad_response": "Invalid response from the server",
         "secret_missing": "Password missing",
-        "unknown": "Sync failed"
+        "unknown": "Sync failed",
+        "plugin_unavailable": "Plugin unreachable",
+        "plugin_error": "Plugin reports an error"
       },
       "not_found": "Source or calendar not found.",
       "back": "Back to the overview",
-      "password_required": "When the address or username changes, the password must be entered again."
+      "password_required": "When the address or username changes, the password must be entered again.",
+      "plugin_hint": "Calendars of a plugin (e.g. TasksSphere); they are read only. The plugin supplies the events and resolves recurrences itself.",
+      "plugin": "Plugin",
+      "plugin_unavailable": "unreachable",
+      "plugin_none": "No active plugin provides calendars."
     },
     "notify_groups": {
       "title": "Recipient groups",
@@ -3276,7 +3300,10 @@
       "undo": "Undo",
       "already_done": "The task was completed or changed meanwhile.",
       "undo_expired": "This can no longer be undone.",
-      "action_failed": "That did not work. Please try again."
+      "action_failed": "That did not work. Please try again.",
+      "source_unavailable": "The source cannot be reached. The change was not saved.",
+      "source_error": "The source did not accept the change. Nothing was changed.",
+      "source_unavailable_readonly": "Source unreachable – the list is read-only for now."
     },
     "week": {
       "title": "Chore plan",
@@ -3324,7 +3351,9 @@
       "conflict": "The task was changed meanwhile (ticked off, for instance). The current version is loaded and your changes are kept – please check and save again.",
       "conflict_gone": "The task was changed or deleted meanwhile and could not be reloaded.",
       "delete_failed": "The task could not be deleted.",
-      "removed_person": "(removed)"
+      "removed_person": "(removed)",
+      "plugin_hint": "This list comes from a plugin. Title, note and due date are saved in the source; if that fails, the task stays as it was.",
+      "plugin_recurring_hint": "This task repeats in the source. The repetition can only be changed there; \"Done\" reports the occurrence to the source."
     },
     "empty_admin": "There are no task lists yet.",
     "empty": "There are no tasks for you yet."

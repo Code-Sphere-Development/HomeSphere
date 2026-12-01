@@ -404,6 +404,10 @@ func (h *Host) handle(ctx context.Context, p *plugin, sess *session, m *pluginpb
 		sess.deliver(msg.SnapshotResult.GetRequestId(), m)
 	case *pluginpb.PluginMessage_StreamResult:
 		sess.deliver(msg.StreamResult.GetRequestId(), m)
+	case *pluginpb.PluginMessage_ProviderResult:
+		sess.deliver(msg.ProviderResult.GetRequestId(), m)
+	case *pluginpb.PluginMessage_ProviderChanged:
+		h.providerChanged(p, msg.ProviderChanged)
 	case *pluginpb.PluginMessage_Log:
 		h.pluginLog(id, msg.Log)
 	case *pluginpb.PluginMessage_Ready:

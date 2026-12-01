@@ -43,6 +43,10 @@ const (
 	// KindTaskCompleted carries tasks.CompletedEvent: a task was completed
 	// (automation triggers; not forwarded to sessions).
 	KindTaskCompleted = "task_completed"
+	// KindProviderChanged carries provider.ChangedEvent: a plugin that
+	// provides tasks or calendars reported changes (task and calendar
+	// services reconcile; not forwarded to sessions).
+	KindProviderChanged = "provider_changed"
 )
 
 // Event is a single message on the bus.

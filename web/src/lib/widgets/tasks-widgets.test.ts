@@ -40,8 +40,25 @@ const persons = [
   { id: 'p2', name: 'Ben' }
 ];
 
-function list(level: List['level']): List {
-  return { id: 'l1', name: 'Küche', icon: 'mdi:format-list-checks', area_id: '', person_id: '', notify_due: true, notify_overdue_time: '18:00', level, open_count: 2, overdue_count: 1 };
+function list(level: List['level'], over: Partial<List> = {}): List {
+  return {
+    id: 'l1',
+    name: 'Küche',
+    icon: 'mdi:format-list-checks',
+    area_id: '',
+    person_id: '',
+    notify_due: true,
+    notify_overdue_time: '18:00',
+    level,
+    open_count: 2,
+    overdue_count: 1,
+    source: 'local',
+    plugin_id: '',
+    has_due_dates: true,
+    source_unavailable: false,
+    source_error: '',
+    ...over
+  };
 }
 
 function task(id: string, title: string, over: Partial<Task> = {}): Task {
@@ -60,6 +77,7 @@ function task(id: string, title: string, over: Partial<Task> = {}): Task {
     done_by: '',
     overdue: false,
     recurring: false,
+    external: false,
     last_done_at: null,
     last_done_by: '',
     updated_at: '2030-06-12T08:00:00.000000000Z',
@@ -432,4 +450,60 @@ test('chore plan: an overdue task without a cell today ticks at its row (grid an
     await fireEvent.click(await screen.findByRole('button', { name: '„Bad putzen“ abhaken' }));
     await waitFor(() => expect(posted('/tasks/r1/complete')[0]?.body).toEqual({ expected_due: since }));
   }
+});
+
+test('plugin list: edit dialog has no rule and no rotation, hints at the source, hides due date on a checklist', async () => {
+  const t1 = task('t1', 'Müll', { due_date: addDays(today, 1), external: true, recurring: true });
+  routes['GET /tasks/lists/l1'] = () => ({ list: list('edit', { source: 'plugin', plugin_id: 'tasks' }), tasks: [t1] });
+  routes['PATCH /tasks/t1'] = (b) => ({ ...t1, ...(b as object) });
+  render(TaskList, props({ list_id: 'l1' }));
+  await fireEvent.click(await screen.findByRole('button', { name: '„Müll“ bearbeiten' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText(/wiederholt sich in der Quelle/)).toBeTruthy();
+  expect(within(dialog).queryByText('Wiederholung')).toBeNull();
+  expect(within(dialog).queryByText('Reihenfolge der Zuständigen')).toBeNull();
+  expect(within(dialog).queryByRole('group')).toBeNull(); // no rotation fieldset
+  expect(within(dialog).getByLabelText('Fällig am')).toBeTruthy();
+  await fireEvent.input(within(dialog).getByLabelText('Titel'), { target: { value: 'Müll raus' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(posted('/tasks/t1')).toHaveLength(1));
+  expect(posted('/tasks/t1')[0].body).toEqual({ title: 'Müll raus', expected_updated_at: t1.updated_at }); // the rule is not sent
+});
+
+test('plugin checklist: no due date field', async () => {
+  routes['GET /tasks/lists/l1'] = () => ({ list: list('edit', { source: 'plugin', plugin_id: 'tasks', has_due_dates: false }), tasks: [task('c1', 'Milch', { external: true })] });
+  render(TaskList, props({ list_id: 'l1' }));
+  await fireEvent.click(await screen.findByRole('button', { name: '„Milch“ bearbeiten' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).queryByLabelText('Fällig am')).toBeNull();
+  expect(within(dialog).getByText(/kommt aus einem Plugin/)).toBeTruthy();
+});
+
+test('plugin list whose source is unreachable: read-only with a notice', async () => {
+  routes['GET /tasks/lists/l1'] = () => ({
+    list: list('edit', { source: 'plugin', plugin_id: 'tasks', source_unavailable: true }),
+    tasks: [task('t1', 'Müll', { external: true, due_date: today })]
+  });
+  render(TaskList, props({ list_id: 'l1' }));
+  expect(await screen.findByText('Müll')).toBeTruthy();
+  expect(screen.getByText(/Quelle nicht erreichbar/)).toBeTruthy();
+  expect(screen.queryByPlaceholderText('Neue Aufgabe')).toBeNull();
+  expect(screen.queryByRole('button', { name: /abhaken/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /bearbeiten/ })).toBeNull();
+});
+
+test('plugin list: a source that refuses or is unreachable is told apart', async () => {
+  routes['GET /tasks/lists/l1'] = () => ({ list: list('complete', { source: 'plugin', plugin_id: 'tasks' }), tasks: [task('t1', 'Müll', { external: true, due_date: today })] });
+  let code = 'source_error';
+  routes['POST /tasks/t1/complete'] = () => {
+    throw new ApiError(code, 502);
+  };
+  render(TaskList, props({ list_id: 'l1' }));
+  await fireEvent.click(await screen.findByRole('button', { name: '„Müll“ abhaken' }));
+  await barSays('Die Quelle hat die Änderung nicht angenommen');
+  code = 'source_unavailable';
+  const tick = screen.getByRole('button', { name: '„Müll“ abhaken' }) as HTMLButtonElement;
+  await waitFor(() => expect(tick.disabled).toBe(false));
+  await fireEvent.click(tick);
+  await barSays('Die Quelle ist nicht erreichbar');
 });

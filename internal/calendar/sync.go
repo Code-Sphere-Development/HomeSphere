@@ -15,6 +15,7 @@ import (
 	"smarthome/internal/calendar/caldav"
 	"smarthome/internal/calendar/ical"
 	"smarthome/internal/events"
+	"smarthome/internal/provider"
 )
 
 // ClassSecretMissing is the error class of a source whose password is
@@ -30,6 +31,9 @@ const (
 	DailyHour, DailyMinute = 3, 30
 	// TriggerLogKeep is how long trigger log entries are kept.
 	TriggerLogKeep = 3 * 24 * time.Hour
+	// forcedPause is the shortest time between two syncs of a source that
+	// ResyncSoon asks for.
+	forcedPause = 2 * time.Second
 	// maxSleep bounds one scheduler timer, so new sources, changed
 	// intervals and clock jumps are noticed.
 	maxSleep = time.Minute
@@ -60,6 +64,8 @@ type Service struct {
 	clock     automations.Clock
 	loc       func() *time.Location
 	newClient ClientFactory
+	// prov asks the plugins of plugin sources (nil: they are unavailable).
+	prov provider.Client
 
 	sem chan struct{}
 	// wake makes Run look for due syncs now (SyncSoon, finished syncs).
@@ -154,6 +160,7 @@ func (s *Service) Run(ctx context.Context) {
 	wake, signal := s.wake, s.signal
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	wg.Go(func() { s.watchProviders(ctx) })
 	nextDaily := nextDailyAt(s.clock.Now(), s.location())
 	zone := s.location().String()
 	for {
@@ -217,7 +224,11 @@ func (s *Service) startDue(ctx context.Context, now time.Time, wg *sync.WaitGrou
 		interval := time.Duration(src.IntervalMin) * time.Minute
 		due := now
 		if s.forced[src.ID] {
-			delete(s.forced, src.ID)
+			if at, ok := s.lastAttempt[src.ID]; ok && now.Sub(at) < forcedPause {
+				due = at.Add(forcedPause) // a flood of requests is one sync per pause
+			} else {
+				delete(s.forced, src.ID)
+			}
 		} else if at, ok := s.lastAttempt[src.ID]; ok {
 			due = at.Add(interval)
 		} else if src.LastSyncAt != nil {
@@ -433,6 +444,9 @@ func (s *Service) syncLocked(ctx context.Context, sourceID string) error {
 func (s *Service) fetchSource(ctx context.Context, src Source, cals []Calendar, changed *[]string) (class string, err error) {
 	if len(cals) == 0 {
 		return "", nil
+	}
+	if src.Kind == KindPlugin {
+		return s.fetchPlugin(ctx, src, cals, changed)
 	}
 	client, password, skip, class, err := s.client(ctx, src, cals)
 	if class != "" || err != nil {

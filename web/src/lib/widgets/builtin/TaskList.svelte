@@ -40,8 +40,10 @@
   });
   const data = $derived($feed.status === 'loading' && shown?.list.id === listId ? shown : $feed.data);
   const level = $derived(data?.list.level);
-  const canComplete = $derived(atLeast(level, 'complete'));
-  const canEdit = $derived(atLeast(level, 'edit'));
+  // A plugin list whose plugin cannot be reached is read-only.
+  const readOnly = $derived(data?.list.source_unavailable ?? false);
+  const canComplete = $derived(atLeast(level, 'complete') && !readOnly);
+  const canEdit = $derived(atLeast(level, 'edit') && !readOnly);
   const open = $derived(data?.tasks.filter((x) => !x.done_at) ?? []);
   const done = $derived(data?.tasks.filter((x) => x.done_at) ?? []);
 
@@ -67,6 +69,8 @@
   function failure(e: unknown): string {
     if (e instanceof ApiError && e.code === 'already_done') return host.t('tasks.list.already_done');
     if (e instanceof ApiError && e.code === 'undo_expired') return host.t('tasks.list.undo_expired');
+    if (e instanceof ApiError && e.code === 'source_unavailable') return host.t('tasks.list.source_unavailable');
+    if (e instanceof ApiError && e.code === 'source_error') return host.t('tasks.list.source_error');
     return host.t('tasks.list.action_failed');
   }
 
@@ -127,6 +131,10 @@
           : host.t('tasks.list.counts', { open: data.list.open_count })}
       </span>
     </header>
+
+    {#if readOnly}
+      <p class="meta" role="status">{host.t('tasks.list.source_unavailable_readonly')}</p>
+    {/if}
 
     {#if canEdit}
       <form class="new" onsubmit={add}>
@@ -205,6 +213,8 @@
   <TaskDialog
     {listId}
     task={editing.task}
+    plugin={data.list.source === 'plugin'}
+    hasDueDates={data.list.has_due_dates}
     onclose={() => (editing = null)}
     onsaved={() => {
       editing = null;

@@ -134,6 +134,9 @@ func (s *Service) DiscoveredCalendars(ctx context.Context, src Source, password 
 	if len(want) == 0 {
 		return want, nil
 	}
+	if src.Kind == KindPlugin {
+		return s.DiscoveredPluginCalendars(ctx, src.PluginID, want)
+	}
 	if src.Kind == KindICS {
 		for _, rc := range want {
 			if calendarKey(rc.RemoteURL) != calendarKey(src.URL) {

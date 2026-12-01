@@ -25,6 +25,11 @@
 // implements Streamer (optional; without it stream requests are answered
 // "unsupported") and returns a StreamSource the core pulls from. Return an *Error (see Errorf) to give the
 // core an error code; ErrUnavailable says the device cannot be reached.
+// A plugin that is a source of tasks or calendar events declares provides:
+// [tasks] and/or [calendar] in plugin.yaml and implements TaskProvider and/or
+// CalendarProvider (optional; without them provider requests are answered
+// "unsupported"). It tells the core about changes with Client.ProviderChanged;
+// the core also asks on its own (about every five minutes).
 // ConfigChanged runs in the receive loop and must not block for long.
 //
 // # Devices

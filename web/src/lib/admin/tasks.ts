@@ -69,5 +69,39 @@ export function accessSummary(entries: TaskAccessEntry[], users: AdminUser[], ro
     .join(', ');
 }
 
+/** A list of a plugin (GET /admin/tasks/plugins); list_id is the task list it was adopted as ("": not adopted). */
+export interface TaskPluginList {
+  id: string;
+  name: string;
+  has_due_dates: boolean;
+  list_id: string;
+}
+
+/** A plugin that provides task lists; error is "unavailable" or "failed" when its lists could not be fetched. */
+export interface TaskPlugin {
+  id: string;
+  name: string;
+  available: boolean;
+  lists: TaskPluginList[];
+  error: string;
+}
+
+/** GET /admin/tasks/plugins: the plugins that provide tasks, by name, with their lists. */
+export const listTaskPlugins = async () => (await request<{ plugins: TaskPlugin[] }>('GET', '/admin/tasks/plugins')).plugins;
+
+/** POST /admin/tasks/plugins/{id}/adopt: adopts lists of a plugin (visible to admins only until access is granted). */
+export const adoptTaskLists = async (pluginId: string, lists: string[]) =>
+  (await request<{ lists: TaskList[] }>('POST', `/admin/tasks/plugins/${enc(pluginId)}/adopt`, { lists })).lists;
+
+/** POST /admin/tasks/lists/{id}/sync: reconciles a plugin list with its plugin now. */
+export const syncTaskList = (id: string) => request<TaskList>('POST', `/admin/tasks/lists/${enc(id)}/sync`);
+
+/** The source of a list in words: "Lokal", "Plugin xyz" or "Quelle nicht erreichbar". */
+export function sourceLabel(l: TaskList): string {
+  if (l.source !== 'plugin') return t('admin.tasks.source_local');
+  if (l.source_unavailable || l.source_error) return t('admin.tasks.source_unreachable', { plugin: l.plugin_id });
+  return t('admin.tasks.source_plugin', { plugin: l.plugin_id });
+}
+
 /** GET /admin/persons: the helper persons by name (the person a list belongs to). */
 export const listPersons = async () => (await request<{ persons: { id: string; name: string }[] }>('GET', '/admin/persons')).persons;

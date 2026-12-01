@@ -41,6 +41,7 @@ import (
 	"smarthome/internal/paths"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
+	"smarthome/internal/provider/providertest"
 	"smarthome/internal/secrets"
 	"smarthome/internal/settings"
 	"smarthome/internal/store"
@@ -116,6 +117,8 @@ type env struct {
 	// Deps.Calendars and Deps.CalendarService.
 	calendars   *calendar.Store
 	calendarSvc *calendar.Service
+	// prov is the fake plugin provider behind tasks and calendarSvc.
+	prov *providertest.Fake
 }
 
 // hostWidgetCatalog is the widget catalog of the fake host's enabled
@@ -273,8 +276,12 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	tasks.RegisterSettings(st)
 	e.tasks = tasks.NewStore(db, nil)
 	e.tasks.UseSettings(st)
+	e.prov = providertest.New()
+	e.tasks.UseProvider(e.prov)
+	e.tasks.SetBus(bus)
 	e.calendars = calendar.NewStore(db, box, time.Now)
 	e.calendarSvc = calendar.NewService(e.calendars, bus, wallClock{}, nil, nil)
+	e.calendarSvc.UseProvider(e.prov)
 	e.appSvc = &AppService{Store: appStore, Auth: appAuth, Manager: appMgr, Checker: apps.NewChecker(appStore, nil, time.Now), Bus: bus}
 	deps := Deps{Tasks: e.tasks, Calendars: e.calendars, CalendarService: e.calendarSvc, AppService: e.appSvc, Telegram: e.telegram, Signal: e.signal, Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
