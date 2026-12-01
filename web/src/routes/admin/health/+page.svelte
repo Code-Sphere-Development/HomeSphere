@@ -109,14 +109,20 @@
 
   {#if report.resources}
     <h2>{t('admin.health.resources')}</h2>
-    <dl class="facts">
-      <dt>{t('admin.health.disk')}</dt>
-      <dd>{t('admin.health.disk_value', { free: formatBytes(report.resources.disk_free_bytes), total: formatBytes(report.resources.disk_total_bytes) })}</dd>
-      <dt>{t('admin.health.memory')}</dt>
-      <dd>{formatBytes(report.resources.memory_bytes)}</dd>
-      <dt>{t('admin.health.db')}</dt>
-      <dd>{formatBytes(report.resources.db_bytes)}</dd>
-    </dl>
+    <ul class="resources">
+      <li class="card">
+        <h3>{t('admin.health.disk')}</h3>
+        <p class="figure">{t('admin.health.disk_value', { free: formatBytes(report.resources.disk_free_bytes), total: formatBytes(report.resources.disk_total_bytes) })}</p>
+      </li>
+      <li class="card">
+        <h3>{t('admin.health.memory')}</h3>
+        <p class="figure">{formatBytes(report.resources.memory_bytes)}</p>
+      </li>
+      <li class="card">
+        <h3>{t('admin.health.db')}</h3>
+        <p class="figure">{formatBytes(report.resources.db_bytes)}</p>
+      </li>
+    </ul>
   {/if}
 
   {#if report.figures}
@@ -156,5 +162,25 @@
   }
   dd {
     margin: 0;
+  }
+  .resources {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: var(--space-3, 0.75rem);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .resources h3 {
+    margin: 0 0 0.3rem;
+    font-size: var(--font-size-s, 0.9rem);
+    font-weight: 600;
+    color: var(--color-text-muted);
+  }
+  .figure {
+    margin: 0;
+    font-size: 1.3rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
   }
 </style>
