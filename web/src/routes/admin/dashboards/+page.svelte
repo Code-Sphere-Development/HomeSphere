@@ -3,7 +3,7 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
-  import { accessSubjectName, type AccessEntry } from '$lib/admin/access';
+  import { accessSubjectName, dashboardOpenToAll, type AccessEntry } from '$lib/admin/access';
   import { listRoles, listUsers, type AdminUser, type Role } from '$lib/admin/types';
   import { locale, t } from '$lib/i18n';
   import { reloadNavigation } from '$lib/stores/app';
@@ -86,7 +86,7 @@
     show_in_sidebar: boolean;
     template: string;
   }>(null);
-  let accessForm = $state<null | { id: string; title: string; entries: AccessEntry[] }>(null);
+  let accessForm = $state<null | { id: string; title: string; entries: AccessEntry[]; template: string }>(null);
 
   const openCreate = () => {
     act.error = '';
@@ -147,7 +147,7 @@
   function openAccess(d: Row) {
     act.error = '';
     form = null;
-    accessForm = { id: d.id, title: d.title, entries: d.access.map((e) => ({ ...e })) };
+    accessForm = { id: d.id, title: d.title, entries: d.access.map((e) => ({ ...e })), template: d.template ?? '' };
   }
   const editedRow = $derived(form?.id ? rows.find((d) => d.id === form?.id) : undefined);
   async function remove(d: Row) {
@@ -293,7 +293,7 @@
 
 {#if accessForm}
   <Dialog title={t('admin.dashboards.access_title', { name: accessForm.title })} oncancel={() => (accessForm = null)}>
-    <AccessEditor entries={accessForm.entries} {users} {roles} onsave={saveAccess} oncancel={() => (accessForm = null)} busy={act.busy} error={act.error} />
+    <AccessEditor openToAll={dashboardOpenToAll(accessForm.template)} entries={accessForm.entries} {users} {roles} onsave={saveAccess} oncancel={() => (accessForm = null)} busy={act.busy} error={act.error} />
   </Dialog>
 {/if}
 

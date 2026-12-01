@@ -6,7 +6,7 @@
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import NotifyGroups from '$lib/components/admin/NotifyGroups.svelte';
-  import { listAutomations, setAutomationEnabled, type Automation } from '$lib/automations';
+  import { isTemplateRule, listAutomations, setAutomationEnabled, type Automation } from '$lib/automations';
   import { errorMessage } from '$lib/errors';
   import { locale, t } from '$lib/i18n';
   import { getTelegramAdmin, type TelegramAdminState } from '$lib/telegram';
@@ -157,7 +157,7 @@
     <DataTable {columns} rows={defaults} rowKey={(a) => a.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.notifications.defaults')} empty={t('admin.notifications.defaults_none')}>
       {#snippet cell(a, col, text)}
         {#if col.key === 'name'}
-          <a href="/admin/automations/{a.id}">{a.name}</a> <span class="ae-badge">{t('automations.default_badge')}</span>
+          <a href="/admin/automations/{a.id}">{a.name}</a> {#if isTemplateRule(a)}<span class="ae-badge" title={t('automations.templates.badge_hint')}>{t('automations.templates.badge')}</span>{:else}<span class="ae-badge" title={t('automations.default_hint')}>{t('automations.default_badge')}</span>{/if}
         {:else if col.key === 'status'}
           <span class="ae-badge" class:ae-ok={a.enabled}>{text}</span>
         {:else}{text}{/if}
