@@ -42,8 +42,14 @@
     <h3 id={`${uid}-h`}>{cap.name}</h3>
     <div class="tools">
       {#if onstats}
-        <button type="button" class="secondary small" aria-label={t('admin.statistics.open_for', { name: cap.name })} onclick={onstats}>
-          <Icon path={appIcons.chart} size="1.1em" />{t('admin.statistics.open')}
+        <button
+          type="button"
+          class="secondary small icon-only"
+          aria-label={t('admin.statistics.open_for', { name: cap.name })}
+          title={t('admin.statistics.open')}
+          onclick={onstats}
+        >
+          <Icon path={appIcons.chart} size="1.1em" />
         </button>
       {/if}
       <button
