@@ -57,6 +57,9 @@ func OpenWithBusyTimeout(path string, busy time.Duration) (*DB, error) {
 	return &DB{DB: sqlDB, retry: defaultTxRetry}, nil
 }
 
+// TxAttempts is the number of attempts Tx makes (including the first).
+func (d *DB) TxAttempts() int { return max(d.retry.attempts, 1) }
+
 // SetTxRetry changes how often and how fast Tx retries after SQLITE_BUSY /
 // SQLITE_LOCKED (attempts counts the first try). For tests; call it before
 // the DB is shared between goroutines.
@@ -85,7 +88,12 @@ func dsnFor(path string, busy time.Duration) string {
 // safe to run again: no side effects outside tx (publishing, channel sends)
 // and no state kept from an earlier run in variables it captures.
 func (d *DB) Tx(ctx context.Context, fn func(*sql.Tx) error) error {
-	attempts := d.retry.attempts
+	return d.TxN(ctx, d.retry.attempts, fn)
+}
+
+// TxN is Tx with its own number of attempts (including the first), for paths
+// with a deadline such as the shutdown flush.
+func (d *DB) TxN(ctx context.Context, attempts int, fn func(*sql.Tx) error) error {
 	if attempts < 1 {
 		attempts = 1
 	}

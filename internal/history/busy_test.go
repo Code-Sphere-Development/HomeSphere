@@ -78,13 +78,15 @@ func TestStorableLookupErrorKeepsEvent(t *testing.T) {
 	if _, cached := w.groups[id]; cached {
 		t.Fatal("a failed lookup was cached")
 	}
-	if w.flush() {
-		t.Fatal("flush reports success with an event still deferred")
+	if w.lookupBackoff == 0 {
+		t.Fatal("a failed lookup did not pause further lookups")
 	}
 
-	// The database is back: the next flush looks the capability up again and writes the row.
+	// The database is back (and the pause is over): the next flush looks the
+	// capability up again and writes the row.
 	w.db = e.db
-	if !w.flush() {
+	w.lookupRetryAt = time.Time{}
+	if !w.flush(context.Background()) {
 		t.Fatal("flush failed with a working database")
 	}
 	if n := e.count(t); n != 1 || len(w.deferred) != 0 {
