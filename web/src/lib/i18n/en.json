@@ -1467,6 +1467,8 @@
       "latest_release": "Latest release",
       "release_notes": "Release notes",
       "no_release": "No release published yet.",
+      "needs_attention": "Please check",
+      "blocked_release": "Release not installed",
       "target": "Target"
     },
     "helpers": {

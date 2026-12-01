@@ -247,6 +247,24 @@ test('a chosen channel the host has not applied yet is announced', async () => {
   expect(await screen.findByText(/Gilt ab der nächsten Prüfung/)).toBeTruthy();
 });
 
+test('a note of the host and a blocked release are shown', async () => {
+  stub(() => ({ ...BASE, ...CHANNELS, available: false, target: '', needs_attention: 'Release v0.9.0 liegt nicht auf dem laufenden Stand (älterer Commit) – nicht installiert', blocked_release: 'v0.9.0' }));
+  render(Page);
+  const note = await screen.findByText(/nicht installiert/);
+  expect(note.closest('[role="alert"]')).toBeTruthy();
+  expect(screen.getByText('Bitte prüfen:')).toBeTruthy();
+  expect(screen.getByText('Nicht installiertes Release')).toBeTruthy();
+  expect(screen.getByText('v0.9.0')).toBeTruthy();
+});
+
+test('the note labels exist in English', async () => {
+  locale.set('en');
+  stub(() => ({ ...BASE, ...CHANNELS, needs_attention: 'Release-Tag v1.0.0 wurde auf GitHub verschoben', blocked_release: 'v1.0.0' }));
+  render(Page);
+  expect(await screen.findByText('Please check:')).toBeTruthy();
+  expect(screen.getByText('Release not installed')).toBeTruthy();
+});
+
 test('the page keeps the badge store in step with the status', async () => {
   const { systemUpdateAvailable } = await import('$lib/systemUpdate');
   stub(() => BASE);
