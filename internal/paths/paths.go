@@ -7,6 +7,7 @@
 //	<data>/core/smarthome.db*      core 0600
 //	<data>/core/secret.key         core 0600
 //	<data>/core/backups/           core 0700
+//	<data>/core/update/            core 0700: update requests, status.json of the host
 //	<data>/core/widgets/<id>/      core 0700: uploaded widget packages
 //	<data>/core/restore-pending.db core 0600: a restore applied at the next start
 //	<data>/core/market/staging/<id>/ core: a market plugin unpacked for install
@@ -117,3 +118,8 @@ func (l Layout) Launcher() string { return filepath.Join(l.Root, "launcher") }
 func (l Layout) LegacyFiles() []string {
 	return []string{filepath.Join(l.Root, "smarthome.db"), filepath.Join(l.Root, "secret.key")}
 }
+
+// UpdateDir is the directory the core shares with the host update service
+// (deploy/homesphere): the core writes request and check-request there, the
+// host status.json (internal/selfupdate).
+func (l Layout) UpdateDir() string { return filepath.Join(l.Core(), "update") }

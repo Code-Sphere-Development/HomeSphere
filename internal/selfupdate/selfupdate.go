@@ -1,0 +1,295 @@
+// Package selfupdate is the core's side of updating HomeSphere from the web
+// interface. The core runs in a container without access to the host and
+// gets none: it only exchanges files with a systemd service on the host
+// (deploy/homesphere) in <data>/core/update/:
+//
+//	request, check-request  written by the core (0600); their content is
+//	                        informational, the host never reads it
+//	status.json             written by the host; read here with a size limit
+//	                        and validated field by field (the directory
+//	                        belongs to the core, so a planted file is data
+//	                        from an untrusted source)
+package selfupdate
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"smarthome/internal/health"
+)
+
+// Limits and validation of status.json.
+const (
+	maxStatusBytes = 64 << 10
+	maxCommits     = 30
+	maxSubjectLen  = 120
+	maxMessageLen  = 500
+	maxCurrent     = 20
+	// agentFresh: the agent counts as installed while the last check is
+	// younger than this (the host checks every 6 hours).
+	agentFresh = 7 * 24 * time.Hour
+	// runningStale: a "running" state older than this is a crashed host
+	// service (a running update takes minutes), not an update in progress.
+	runningStale = 3 * time.Hour
+)
+
+// States of status.json.
+const (
+	StateIdle       = "idle"
+	StateChecking   = "checking"
+	StateRunning    = "running"
+	StateDone       = "done"
+	StateFailed     = "failed"
+	StateRolledBack = "rolled_back"
+)
+
+var (
+	states = map[string]bool{StateIdle: true, StateChecking: true, StateRunning: true, StateDone: true,
+		StateFailed: true, StateRolledBack: true}
+	steps = map[string]bool{"": true, "pull": true, "build": true, "plugins": true, "snapshot": true,
+		"switch": true, "health": true}
+	nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	shaRe  = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+	dateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+)
+
+// ErrInvalid: status.json is too large or not valid JSON of the expected
+// shape.
+var ErrInvalid = errors.New("selfupdate: status.json invalid")
+
+// Commit is one commit the host would update to.
+type Commit struct {
+	Repo    string `json:"repo"`
+	SHA     string `json:"sha"`
+	Date    string `json:"date"`
+	Subject string `json:"subject"`
+}
+
+// Status is the validated content of status.json. The zero value (no
+// file) has the state "".
+type Status struct {
+	State      string            `json:"state"`
+	Step       string            `json:"step"`
+	StartedAt  *time.Time        `json:"started_at"`
+	FinishedAt *time.Time        `json:"finished_at"`
+	CheckedAt  *time.Time        `json:"checked_at"`
+	Message    string            `json:"message"`
+	Current    map[string]string `json:"current"`
+	Available  bool              `json:"available"`
+	// Commits are the new commits, newest first.
+	Commits []Commit `json:"commits"`
+}
+
+// Service reads the status and writes the requests.
+type Service struct {
+	dir string
+	now func() time.Time
+}
+
+// New returns a service for the update directory dir (paths.Layout.UpdateDir);
+// a nil now means time.Now.
+func New(dir string, now func() time.Time) *Service {
+	if now == nil {
+		now = time.Now
+	}
+	return &Service{dir: dir, now: now}
+}
+
+// Ensure creates the update directory (0700), where the host service looks
+// for requests.
+func (s *Service) Ensure() error {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return fmt.Errorf("selfupdate: %w", err)
+	}
+	return nil
+}
+
+// rawStatus is status.json as the host writes it (unknown fields are
+// ignored).
+type rawStatus struct {
+	State      string            `json:"state"`
+	Step       string            `json:"step"`
+	StartedAt  string            `json:"started_at"`
+	FinishedAt string            `json:"finished_at"`
+	CheckedAt  string            `json:"checked_at"`
+	Message    string            `json:"message"`
+	Current    map[string]string `json:"current"`
+	Available  bool              `json:"available"`
+	Commits    []Commit          `json:"commits"`
+}
+
+// Status reads status.json. A missing file is no error: the zero Status.
+// A file that is no regular file, too large or not valid is ErrInvalid.
+func (s *Service) Status() (Status, error) {
+	path := filepath.Join(s.dir, "status.json")
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return Status{}, nil
+	}
+	if err != nil {
+		return Status{}, fmt.Errorf("selfupdate: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return Status{}, fmt.Errorf("%w: not a regular file", ErrInvalid)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return Status{}, fmt.Errorf("selfupdate: %w", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxStatusBytes+1))
+	if err != nil {
+		return Status{}, fmt.Errorf("selfupdate: %w", err)
+	}
+	if len(data) > maxStatusBytes {
+		return Status{}, fmt.Errorf("%w: larger than %d bytes", ErrInvalid, maxStatusBytes)
+	}
+	var raw rawStatus
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return Status{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	return s.validate(raw)
+}
+
+func (s *Service) validate(raw rawStatus) (Status, error) {
+	if !states[raw.State] {
+		return Status{}, fmt.Errorf("%w: state %q", ErrInvalid, raw.State)
+	}
+	if !steps[raw.Step] {
+		return Status{}, fmt.Errorf("%w: step %q", ErrInvalid, raw.Step)
+	}
+	st := Status{State: raw.State, Step: raw.Step, Available: raw.Available,
+		StartedAt: parseTime(raw.StartedAt), FinishedAt: parseTime(raw.FinishedAt), CheckedAt: parseTime(raw.CheckedAt),
+		Message: clean(raw.Message, maxMessageLen), Current: map[string]string{}, Commits: []Commit{}}
+	for name, sha := range raw.Current {
+		if len(st.Current) >= maxCurrent {
+			break
+		}
+		if nameRe.MatchString(name) && shaRe.MatchString(sha) {
+			st.Current[name] = sha
+		}
+	}
+	for _, c := range raw.Commits {
+		if len(st.Commits) >= maxCommits {
+			break
+		}
+		if !nameRe.MatchString(c.Repo) || !shaRe.MatchString(c.SHA) {
+			continue
+		}
+		if !dateRe.MatchString(c.Date) {
+			c.Date = ""
+		}
+		c.Subject = clean(c.Subject, maxSubjectLen)
+		st.Commits = append(st.Commits, c)
+	}
+	// A crashed host service must not block updates for good.
+	if st.State == StateRunning && st.StartedAt != nil && s.now().Sub(*st.StartedAt) > runningStale {
+		st.State, st.Step, st.Message = StateFailed, "", ""
+	}
+	return st, nil
+}
+
+// parseTime reads an RFC 3339 time; anything else is nil.
+func parseTime(v string) *time.Time {
+	if v == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return nil
+	}
+	return &t
+}
+
+// clean drops control characters and invalid UTF-8 and cuts s to max runes.
+func clean(s string, max int) string {
+	s = strings.ToValidUTF8(s, "")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+	if utf8.RuneCountInString(s) > max {
+		s = string([]rune(s)[:max])
+	}
+	return s
+}
+
+// Agent reports whether the host service is installed: status.json exists
+// and its last check is younger than seven days (and not in the future).
+func (s *Service) Agent(st Status) bool {
+	if st.CheckedAt == nil {
+		return false
+	}
+	age := s.now().Sub(*st.CheckedAt)
+	return age < agentFresh && age > -time.Hour
+}
+
+// Running reports whether an update is in progress.
+func (st Status) Running() bool { return st.State == StateRunning }
+
+// request is the informational content of the request files.
+type request struct {
+	RequestedAt time.Time `json:"requested_at"`
+	RequestedBy string    `json:"requested_by"`
+}
+
+// RequestUpdate asks the host to update HomeSphere (file request).
+func (s *Service) RequestUpdate(by string) error { return s.write("request", by) }
+
+// RequestCheck asks the host to look for new commits (file check-request).
+func (s *Service) RequestCheck(by string) error { return s.write("check-request", by) }
+
+// write creates the file atomically (temporary file, rename, 0600): the
+// host's path unit must not see a half-written file.
+func (s *Service) write(name, by string) error {
+	if err := s.Ensure(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(request{RequestedAt: s.now().UTC(), RequestedBy: clean(by, 100)})
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(s.dir, "."+name+"-*.tmp")
+	if err != nil {
+		return fmt.Errorf("selfupdate: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return fmt.Errorf("selfupdate: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("selfupdate: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("selfupdate: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(s.dir, name)); err != nil {
+		return fmt.Errorf("selfupdate: %w", err)
+	}
+	return nil
+}
+
+// Problems implements health.ProblemSource: a hint (severity warning, no
+// error) that the host found new commits.
+func (s *Service) Problems(context.Context) []health.Problem {
+	st, err := s.Status()
+	if err != nil || !s.Agent(st) || !st.Available || st.Running() {
+		return nil
+	}
+	return []health.Problem{{Kind: health.KindUpdateAvailable, Severity: health.SeverityWarning,
+		Detail: map[string]any{"commits": len(st.Commits)}}}
+}
