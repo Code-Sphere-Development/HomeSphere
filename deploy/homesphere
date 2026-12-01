@@ -37,11 +37,16 @@
 #                     pre-release suffix. check fetches the tags and reports the
 #                     highest one if it is newer than the running version;
 #                     update checks that tag out (detached) and builds with
-#                     VERSION=<tag without v>. Never a downgrade: a running
-#                     version that is not older than the latest release (e.g.
-#                     after beta) stays where it is.
-#   beta              the commits on main (git pull --ff-only), VERSION
-#                     <latest tag>-beta+<commit> (0.6.0-beta+<commit> without a tag).
+#                     VERSION=<tag without v>. Never a downgrade: the tag is
+#                     taken only if it is newer than the running version AND the
+#                     running commit (installed-commits, on a fresh install the
+#                     checkout's HEAD) is an ancestor of it; otherwise the core
+#                     stays where it is (e.g. after beta, or a fresh install from
+#                     main with an older tag).
+#   beta              the commits on main (git pull --ff-only; a local main that
+#                     diverged from origin/main stops the update, nothing is
+#                     reset), VERSION <next patch after the latest tag>-beta+<commit>
+#                     (0.6.0-beta+<commit> without a tag).
 # The channel is chosen, strongest first, by HOMESPHERE_CHANNEL=stable|beta in
 # the environment, the same key in the root-owned $SMARTHOME_DIR/update.conf
 # (key=value, parsed, never sourced; the operator pins the channel), and the
@@ -250,6 +255,49 @@ core_base() {
     if [ -n "$b" ]; then say "$b"; else git -C "$CORE" rev-parse HEAD; fi
 }
 
+# release_newer TAG: the release is newer than the running version: a higher
+# MAJOR.MINOR.PATCH, or the same one while the running version is a pre-release
+# (0.7.1-beta+abc comes before 0.7.1).
+release_newer() {
+    rb="$(running_base)"
+    ver_gt "$1" "$rb" && return 0
+    [ "${1#v}" = "$rb" ] || return 1
+    case "$(running_version)" in *-*) return 0 ;; esac
+    return 1
+}
+
+# release_ok TAG: the release is a safe step forward: newer by version AND the
+# running core commit (installed-commits, else the checkout's HEAD) is an
+# ancestor of the tag's commit. A tag on an older or unrelated commit (a fresh
+# install from main, a beta ahead of the release, a late tag on an old commit)
+# is never taken, whatever its number.
+release_ok() {
+    release_newer "$1" || return 1
+    git -C "$CORE" merge-base --is-ancestor "$(core_base)" "refs/tags/$1^{commit}" 2>/dev/null
+}
+
+# beta_version SHORT prints the version of a beta build: the next patch after
+# the latest release with -beta (so it sorts after that release), 0.6.0-beta
+# while there is no release.
+beta_version() {
+    t="$(latest_tag "$CORE")"
+    if [ -n "$t" ]; then
+        t="${t#v}"
+        rest="${t#*.}"
+        t="${t%%.*}.${rest%%.*}.$((${rest#*.} + 1))"
+    else
+        t="$BASE_VERSION"
+    fi
+    printf '%s-beta+%s' "$t" "$1"
+}
+
+# stay_version SHORT prints the version of a core that stays as it is.
+stay_version() {
+    v="$(running_version)"
+    [ -n "$v" ] || v="$BASE_VERSION-dev+$1"
+    printf '%s' "$v"
+}
+
 # --- status.json --------------------------------------------------------------
 #
 # {"checked_at","state","step","started_at","finished_at","message",
@@ -316,7 +364,7 @@ git_net() {
 
 # The core also fetches the tags (releases); the plugins follow their main.
 git_fetch() {
-    if [ "$1" = "$CORE" ]; then git_net 120 "$1" fetch --quiet --tags; else git_net 120 "$1" fetch --quiet; fi
+    if [ "$1" = "$CORE" ]; then git_net 120 "$1" fetch --quiet --tags --force; else git_net 120 "$1" fetch --quiet; fi
 }
 
 # core_commits OUT appends the core commits the update would bring to OUT
@@ -325,6 +373,7 @@ git_fetch() {
 # the "wanted" of update), CH_TARGET (tag or commit the update would install,
 # empty if nothing), CH_TAG and CH_TAG_DATE (latest release).
 CH_CORE=""
+CH_VERSION=""
 CH_TARGET=""
 CH_TAG=""
 CH_TAG_DATE=""
@@ -334,6 +383,7 @@ core_commits() {
     CH_TAG_DATE=""
     base="$(core_base)"
     CH_CORE="$base"
+    CH_VERSION="$(stay_version "$(git -C "$CORE" rev-parse --short=12 "$base")")"
     if [ -n "$CH_TAG" ]; then
         CH_TAG_DATE="$(git -C "$CORE" for-each-ref --format='%(creatordate:short)' "refs/tags/$CH_TAG" 2>/dev/null | head -n 1)"
     fi
@@ -341,12 +391,14 @@ core_commits() {
     if [ "$CHANNEL" = beta ]; then
         tip="$(git -C "$CORE" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)" || return 0
         CH_CORE="$tip"
+        CH_VERSION="$(beta_version "$(git -C "$CORE" rev-parse --short=12 "$tip")")"
         git -C "$CORE" log -n 30 --abbrev=12 --format="$fmt" "$base..$tip" >>"$1" 2>/dev/null || true
         [ "$tip" = "$base" ] || CH_TARGET="$(git -C "$CORE" rev-parse --short=12 "$tip")"
         return 0
     fi
-    [ -n "$CH_TAG" ] && ver_gt "$CH_TAG" "$(running_base)" || return 0
+    [ -n "$CH_TAG" ] && release_ok "$CH_TAG" || return 0
     CH_TARGET="$CH_TAG"
+    CH_VERSION="${CH_TAG#v}"
     CH_CORE="$(git -C "$CORE" rev-parse "refs/tags/$CH_TAG^{commit}")"
     git -C "$CORE" log -n 30 --abbrev=12 --format="$fmt" "$base..$CH_CORE" >>"$1" 2>/dev/null || true
 }
@@ -365,6 +417,7 @@ do_check() {
     current=""
     wanted=""
     CH_CORE=""
+    CH_VERSION=""
     CH_TARGET=""
     CH_TAG=""
     CH_TAG_DATE=""
@@ -402,7 +455,8 @@ do_check() {
     avail=false
     # The same comparison update makes: what an update would build against what runs.
     if [ -f "$INSTALLED" ]; then
-        { [ "$(cat "$INSTALLED")" = "$wanted" ] && [ -z "$CH_TARGET" ]; } || avail=true
+        # Commits and version, like update: a new tag on the running beta commit changes the version.
+        { [ "$(cat "$INSTALLED")" = "$wanted" ] && [ -z "$CH_TARGET" ] && [ "$(running_version)" = "$CH_VERSION" ]; } || avail=true
     else
         { [ -z "$out" ] && [ -z "$CH_TARGET" ]; } || avail=true
     fi
@@ -595,24 +649,29 @@ update_core() {
     [ -d "$CORE/.git" ] || fail "$CORE ist kein git-Checkout"
     [ -z "$(git -C "$CORE" status --porcelain --untracked-files=no)" ] || fail "$CORE hat lokale Änderungen – erst aufräumen"
     CORE_STAY=0
-    git_net 300 "$CORE" fetch --quiet --tags || fail "git fetch in $CORE fehlgeschlagen"
+    git_net 300 "$CORE" fetch --quiet --tags --force || fail "git fetch in $CORE fehlgeschlagen"
     tag="$(latest_tag "$CORE")"
     if [ "$CHANNEL" = beta ]; then
+        # A local main that is not behind origin/main (local commits, or upstream
+        # rewritten) is never reset or merged: the operator decides.
+        git -C "$CORE" rev-parse -q --verify refs/remotes/origin/main >/dev/null 2>&1 || fail "origin/main fehlt in $CORE"
+        if git -C "$CORE" rev-parse -q --verify refs/heads/main >/dev/null 2>&1 &&
+            ! git -C "$CORE" merge-base --is-ancestor refs/heads/main refs/remotes/origin/main; then
+            fail "Der lokale Branch main in $CORE ist von origin/main abgewichen (lokale Commits oder umgeschriebene Historie) – von Hand klären, z. B. git -C $CORE reset --hard origin/main"
+        fi
         git -C "$CORE" checkout -q main || fail "Branch main in $CORE lässt sich nicht auschecken"
         pull_repo "$CORE"
-        TARGET_VERSION="${tag:+${tag#v}}"
-        TARGET_VERSION="${TARGET_VERSION:-$BASE_VERSION}-beta+$(git -C "$CORE" rev-parse --short=12 HEAD)"
+        TARGET_VERSION="$(beta_version "$(git -C "$CORE" rev-parse --short=12 HEAD)")"
         return 0
     fi
-    if [ -n "$tag" ] && ver_gt "$tag" "$(running_base)"; then
+    if [ -n "$tag" ] && release_ok "$tag"; then
         git -C "$CORE" checkout -q --detach "refs/tags/$tag^{commit}" || fail "Release $tag lässt sich in $CORE nicht auschecken"
         TARGET_VERSION="${tag#v}"
         return 0
     fi
     CORE_STAY=1
     git -C "$CORE" checkout -q --detach "$(core_base)" || fail "der installierte Stand lässt sich in $CORE nicht auschecken"
-    TARGET_VERSION="$(running_version)"
-    [ -n "$TARGET_VERSION" ] || TARGET_VERSION="$BASE_VERSION-dev+$(git -C "$CORE" rev-parse --short=12 HEAD)"
+    TARGET_VERSION="$(stay_version "$(git -C "$CORE" rev-parse --short=12 HEAD)")"
 }
 
 # build_plugins OUT builds every plugin checkout into OUT/<id>/.

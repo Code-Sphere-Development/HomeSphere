@@ -527,7 +527,7 @@ expect "$(st .target)" "$(git -C /tmp/w-HomeSphere rev-parse --short=12 HEAD)" "
 expect "$(st '[.commits[].subject] | index("nach dem Release") != null')" true "beta: Commits von main"
 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "beta-Update"; }
 expect "$(gb symbolic-ref --short HEAD)" main "beta: main ausgecheckt"
-expect "$(tail -n 1 $F/buildargs)" "VERSION=0.10.0-beta+$(gb rev-parse --short=12 HEAD)" "beta: Version <Tag>-beta+<Commit>"
+expect "$(tail -n 1 $F/buildargs)" "VERSION=0.10.1-beta+$(gb rev-parse --short=12 HEAD)" "beta: Version <nächster Patch nach dem Tag>-beta+<Commit>"
 expect "$(img)" "$(tag)" "beta: Image von main"
 T9B="$(img)"
 VB="$(cat /opt/smarthome/installed-version)"
@@ -614,7 +614,72 @@ ok "update.conf als Link abgelehnt"
 rm "$CONF"
 chk "ohne Festlegung"
 expect "$(st .channel_pinned)" false "ohne update.conf nicht festgelegt"
-# 9m. A force-push on main: the installed commit is gone upstream; check still offers the new state.
+# 9m. Release guard: a tag is taken only if the running commit is an ancestor of it.
+OLD="$(git -C /tmp/w-HomeSphere rev-list -n 1 v0.9.0)"
+# A: a release on the running commit (beta -> stable): the version moves to the release.
+chk "vor stable"
+expect "$(st .available)" true "beta-Stand auf dem Release-Commit: Release v0.11.0 ist neu"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "stable auf dem laufenden Commit"; }
+expect "$(tail -n 1 $F/buildargs)" "VERSION=0.11.0" "Release auf dem laufenden Commit: Version 0.11.0"
+# B: a tag with a higher number on an older commit than the installed one: no downgrade.
+git -C /tmp/w-HomeSphere tag v0.12.0 "$OLD"
+git -C /tmp/w-HomeSphere push -q /remote/HomeSphere.git v0.12.0
+head_before="$(gb rev-parse HEAD)"
+builds="$(wc -l <$F/built)"
+chk "älterer Tag"
+expect "$(st .latest_release.tag)" v0.12.0 "höheres Release gemeldet"
+expect "$(st .target)" "" "Tag auf älterem Commit ist kein Ziel"
+expect "$(st .available)" false "Tag auf älterem Commit: nichts verfügbar"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "stable mit älterem Tag"; }
+grep -q "Kein neueres Release" /tmp/out && ok "älterer Tag: kein neueres Release" || { cat /tmp/out; bad "keine Meldung"; }
+expect "$(wc -l <$F/built)" "$builds" "älterer Tag: kein Build"
+expect "$(gb rev-parse HEAD)" "$head_before" "älterer Tag: Checkout bleibt (kein Downgrade)"
+# C: a fresh install from main (no installed-commits/-version) with an older tag stays on main's commit.
+rm /opt/smarthome/installed-commits /opt/smarthome/installed-version
+chk "frische Installation"
+expect "$(st .target)" "" "frische Installation: älterer Tag ist kein Ziel"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "frische Installation mit älterem Tag"; }
+expect "$(gb rev-parse HEAD)" "$head_before" "frische Installation: bleibt auf dem Commit von main"
+expect "$(tail -n 1 $F/buildargs)" "VERSION=0.6.0-dev+$(gb rev-parse --short=12 HEAD)" "frische Installation: Version aus dem Commit"
+# D: beta on the same commit still moves the version (a tag appeared since): check and update agree.
+touch "$UPD/channel-beta"
+chk "beta, neuer Tag"
+expect "$(st .target)" "" "beta: kein neuer Commit"
+expect "$(st .available)" true "beta: gleiche Commits, aber andere Version = verfügbar"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "beta mit neuer Version"; }
+expect "$(tail -n 1 $F/buildargs)" "VERSION=0.12.1-beta+$(gb rev-parse --short=12 HEAD)" "beta: nächste Patch-Version nach dem neuesten Tag"
+chk "beta aktuell"
+expect "$(st .available)" false "beta: danach nichts neu"
+# E: beta -> stable with an older commit but a higher number than the running version.
+git -C /tmp/w-HomeSphere tag v0.13.0 "$OLD"
+git -C /tmp/w-HomeSphere push -q /remote/HomeSphere.git v0.13.0
+rm "$UPD/channel-beta"
+chk "beta -> stable, älterer Tag"
+expect "$(st .latest_release.tag)" v0.13.0 "v0.13.0 ist das neueste Release"
+expect "$(st .target)" "" "beta -> stable: Tag auf älterem Commit ist kein Ziel"
+builds="$(wc -l <$F/built)"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "beta -> stable mit älterem Tag"; }
+grep -q "Kein neueres Release" /tmp/out && ok "beta -> stable: kein Downgrade" || { cat /tmp/out; bad "keine Meldung"; }
+expect "$(wc -l <$F/built)" "$builds" "beta -> stable: kein Build"
+expect "$(gb rev-parse HEAD)" "$head_before" "beta -> stable: Kern bleibt (auch das Host-Skript)"
+# Positive control: a release on a descendant commit is accepted.
+echo fwd >/tmp/w-HomeSphere/rel
+commit HomeSphere "vor dem Release 0.14"
+tagrel v0.14.0
+chk "Release auf Nachfolger"
+expect "$(st .target)" v0.14.0 "Release auf einem Nachfolger-Commit wird angeboten"
+# M4: a local main with its own commits stops a beta update; nothing is reset.
+touch "$UPD/channel-beta"
+gb checkout -q main
+gb commit -q --allow-empty -m "lokaler Commit"
+local_sha="$(gb rev-parse HEAD)"
+if homesphere update --yes >/tmp/out 2>&1; then bad "beta-Update trotz abgewichenem main"; fi
+grep -q "abgewichen" /tmp/out && ok "abgewichenes main stoppt das beta-Update" || { cat /tmp/out; bad "falsche Meldung"; }
+expect "$(gb rev-parse HEAD)" "$local_sha" "lokaler Commit bleibt (kein Reset)"
+gb reset -q --hard origin/main
+rm "$UPD/channel-beta"
+
+# 9n. A force-push on main: the installed commit is gone upstream; check still offers the new state.
 touch "$UPD/channel-beta"
 before_img="$(img)"
 git -C /tmp/w-HomeSphere reset -q --hard HEAD~1
