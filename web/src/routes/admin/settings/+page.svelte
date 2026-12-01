@@ -5,7 +5,10 @@
   import { changedSettings, settingError, SETTINGS, toText } from '$lib/admin/settings';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
+  import LocationSettings from '$lib/components/admin/LocationSettings.svelte';
 
+  // Everything the core sent: the location card reads its values from here.
+  let all = $state<Record<string, unknown>>({});
   let original = $state<Record<string, unknown>>({});
   let texts = $state<Record<string, string>>({});
   let loaded = $state(false);
@@ -15,11 +18,12 @@
   let serverError = $state('');
   const act = new Act();
 
-  // The backup plan lives on the backup page.
+  // The backup plan lives on the backup page, the location has a card of its own.
   const groups = ['access', 'security', 'retention', 'plugins', 'location', 'tasks', 'apps'] as const;
-  const defs = SETTINGS.filter((d) => d.group !== 'backup');
+  const defs = SETTINGS.filter((d) => d.group !== 'backup' && d.group !== 'location');
 
   function adopt(settings: Record<string, unknown>) {
+    all = settings;
     original = settings;
     texts = Object.fromEntries(defs.filter((d) => d.key in settings).map((d) => [d.key, toText(d, settings[d.key])]));
   }
@@ -69,6 +73,9 @@
   <form onsubmit={save} novalidate>
     <div class="groups">
     {#each groups as g (g)}
+      {#if g === 'location'}
+        <LocationSettings settings={all} onsaved={(s) => (all = s)} />
+      {:else}
       <fieldset class="card group">
         <legend>{t(`admin.settings.groups.${g}`)}</legend>
         {#each defs.filter((d) => d.group === g && d.key in texts) as d (d.key)}
@@ -101,6 +108,7 @@
           {/if}
         {/each}
       </fieldset>
+      {/if}
     {/each}
     </div>
     {#if act.error}<p class="error" role="alert">{serverError || act.error}</p>{/if}

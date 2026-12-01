@@ -35,6 +35,7 @@ export const SETTINGS: SettingDef[] = [
   { key: 'backup_schedule', kind: 'text', group: 'backup' },
   { key: 'backup_keep', kind: 'int', group: 'backup' },
   { key: 'backup_target_dir', kind: 'text', group: 'backup' },
+  { key: 'location.address', kind: 'text', group: 'location' },
   { key: 'location.latitude', kind: 'number', group: 'location' },
   { key: 'location.longitude', kind: 'number', group: 'location' },
   { key: 'location.timezone', kind: 'timezone', group: 'location' },

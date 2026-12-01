@@ -1438,6 +1438,7 @@
         "backup_keep": "Aufzubewahrende Sicherungen",
         "backup_target_dir": "Zusätzliches Sicherungsverzeichnis (absoluter Pfad, leer = keins)",
         "location": {
+          "address": "Adresse (nur Anzeige)",
           "latitude": "Breitengrad (Grad, Nord positiv)",
           "longitude": "Längengrad (Grad, Ost positiv)",
           "timezone": "Zeitzone (z. B. Europe/Berlin, leer = System)"
@@ -1864,6 +1865,24 @@
       "none": "Für diesen Zeitraum gibt es noch keine Statistik. Sie wird stündlich aus dem Verlauf berechnet.",
       "hint": "Stündlich aus dem Verlauf berechnet und 2 Jahre aufbewahrt; Zeiten ohne Verbindung zählen nicht.",
       "use": "Verbrauch"
+    },
+    "location": {
+      "address": "Adresse",
+      "manual": "von Hand eingestellt",
+      "none": "Keine Adresse hinterlegt",
+      "coordinates": "Koordinaten",
+      "timezone": "Zeitzone",
+      "system_zone": "System",
+      "edit": "Standort bearbeiten",
+      "search": "Wohnadresse suchen",
+      "search_button": "Suchen",
+      "privacy": "Die Adresse wird zur Suche an OpenStreetMap (Nominatim) übertragen.",
+      "search_length": "Bitte 3 bis 200 Zeichen eingeben.",
+      "search_unreachable": "Die Adressensuche ist nicht erreichbar ({detail}).",
+      "no_hits": "Keine Treffer.",
+      "hits": "Treffer",
+      "selected": "Gewählt: {address}",
+      "advanced": "Erweitert"
     }
   },
   "hardware": {
