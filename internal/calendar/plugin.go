@@ -36,8 +36,14 @@ const (
 // DefaultPluginIntervalMin is the sync interval of a new plugin source.
 const DefaultPluginIntervalMin = 5
 
-// maxKeyLen bounds the key of a plugin occurrence.
-const maxKeyLen = 500
+// Limits of what a plugin may report.
+const (
+	maxKeyLen          = 500 // key of an occurrence
+	maxUIDLen          = 200
+	maxPluginCalendars = 500
+	// maxOccurrenceSpan cuts the length of one occurrence.
+	maxOccurrenceSpan = 366 * 24 * time.Hour
+)
 
 var pluginIDRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
 
@@ -77,14 +83,17 @@ func (s *Service) DiscoverPlugin(ctx context.Context, pluginID string) ([]Remote
 		}
 		return nil, &RemoteError{Class: pluginClass(err)}
 	}
+	if infos == nil { // null is no answer
+		return nil, &RemoteError{Class: ClassPluginError}
+	}
 	out := make([]RemoteCalendar, 0, len(infos))
 	seen := map[string]bool{}
 	for _, c := range infos {
-		if c.ID == "" || seen[c.ID] {
+		if !ValidPluginCalendarID(c.ID) || seen[c.ID] || len(out) >= maxPluginCalendars {
 			continue
 		}
 		seen[c.ID] = true
-		out = append(out, RemoteCalendar{RemoteURL: c.ID, Name: c.Name, Color: c.Color})
+		out = append(out, RemoteCalendar{RemoteURL: c.ID, Name: cutRunes(strings.TrimSpace(c.Name), MaxCalNameLen), Color: c.Color})
 	}
 	slices.SortStableFunc(out, func(a, b RemoteCalendar) int {
 		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
@@ -153,11 +162,17 @@ func (s *Service) fetchPlugin(ctx context.Context, src Source, cals []Calendar, 
 			}
 			continue
 		}
+		if occs == nil { // null is no answer (an empty calendar is "[]"): keep what is stored
+			if class == "" {
+				class = ClassPluginError
+			}
+			continue
+		}
 		before, err := s.digest(ctx, c.ID)
 		if err != nil {
 			return "", err
 		}
-		if err := s.st.ReplaceOccurrences(ctx, c.ID, convertOccurrences(occs, loc)); err != nil {
+		if err := s.st.ReplaceOccurrences(ctx, c.ID, convertOccurrences(c.ID, occs, loc, from, to)); err != nil {
 			if errors.Is(err, ErrNotFound) {
 				continue // calendar removed meanwhile
 			}
@@ -214,10 +229,11 @@ func cutRunes(s string, n int) string {
 // convertOccurrences turns the occurrences of a plugin into rows: all-day
 // events at local midnight (end exclusive, at least one day), timed events
 // with end not before start, texts cut to their limits. Occurrences
-// without key or a start that cannot be read are dropped, a repeated key
-// keeps the first, at most MaxOccurrencesPerCalendar (the earliest) stay.
+// without key or a start that cannot be read are dropped, as are those
+// outside the window [from, to]; a repeated key keeps the first, a duration
+// is cut to a year, keys are prefixed with the calendar id, at most MaxOccurrencesPerCalendar (the earliest) stay.
 // Sorted by start, then key.
-func convertOccurrences(occs []provider.Occurrence, loc *time.Location) []occRow {
+func convertOccurrences(calID string, occs []provider.Occurrence, loc *time.Location, from, to time.Time) []occRow {
 	var rows []occRow
 	seen := map[string]bool{}
 	for _, o := range occs {
@@ -228,11 +244,13 @@ func convertOccurrences(occs []provider.Occurrence, loc *time.Location) []occRow
 		if !ok {
 			continue
 		}
-		r := occRow{key: o.Key, uid: o.UID, allDay: o.AllDay, recurring: o.Recurring,
+		// The key carries the calendar id: the trigger log of automations is
+		// keyed by occ_key only, and two calendars may use the same key.
+		r := occRow{key: calID + "/" + o.Key, uid: cutRunes(o.UID, maxUIDLen), allDay: o.AllDay, recurring: o.Recurring,
 			title: cutRunes(strings.TrimSpace(o.Title), MaxTitleLen), location: cutRunes(o.Location, MaxLocationLen),
 			description: cutRunes(o.Description, MaxDescriptionLen)}
 		if r.uid == "" {
-			r.uid = o.Key
+			r.uid = cutRunes(o.Key, maxUIDLen)
 		}
 		end, endDate, endOK := parseWhen(o.End, loc)
 		if r.allDay {
@@ -259,6 +277,17 @@ func convertOccurrences(occs []provider.Occurrence, loc *time.Location) []occRow
 			}
 		}
 		seen[o.Key] = true
+		if span := r.start.Add(maxOccurrenceSpan); r.end.After(span) {
+			r.end = span
+		}
+		// Only what overlaps the window asked for.
+		inWindow := r.start.Before(to) && r.end.After(from)
+		if r.start.Equal(r.end) { // a point in time
+			inWindow = !r.start.Before(from) && r.start.Before(to)
+		}
+		if !inWindow {
+			continue
+		}
 		rows = append(rows, r)
 	}
 	slices.SortStableFunc(rows, func(a, b occRow) int {
@@ -302,8 +331,11 @@ func (s *Store) isPluginCalendar(ctx context.Context, calID string) (bool, error
 	var kind string
 	err := s.db.QueryRowContext(ctx, `SELECT s.kind FROM calendars c JOIN calendar_sources s ON s.id = c.source_id
 		WHERE c.id = ?`, calID).Scan(&kind)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil // missing calendar: the caller reports it
+	}
+	if err != nil { // never treat a failing database as "not a plugin calendar": Materialize would wipe the occurrences
+		return false, err
 	}
 	return kind == KindPlugin, nil
 }

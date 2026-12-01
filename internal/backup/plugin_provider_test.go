@@ -157,6 +157,25 @@ func TestImportPluginSourcesRejectsAndIgnores(t *testing.T) {
 	if _, err := f.svc.Import(ctx, Bundle{"task_lists.yaml": mustYAML(t, local)}, ImportOptions{}); !errors.Is(err, ErrInvalidImport) {
 		t.Errorf("turning a plugin list into a local one: %v", err)
 	}
+	// Nor can an existing plugin list be pointed at another list or plugin.
+	for name, mod := range map[string]func(l *TaskList){
+		"other external id": func(l *TaskList) { l.ExternalID = "l2" },
+		"other plugin":      func(l *TaskList) { l.PluginID = "other" },
+	} {
+		ls := append([]TaskList(nil), lists...)
+		for i := range ls {
+			if ls[i].ID == plugList {
+				mod(&ls[i])
+			}
+		}
+		if _, err := f.svc.Import(ctx, Bundle{"task_lists.yaml": mustYAML(t, ls)}, ImportOptions{}); !errors.Is(err, ErrInvalidImport) {
+			t.Errorf("repointing (%s): %v", name, err)
+		}
+		var ext, plug string
+		if err := f.db.QueryRow(`SELECT external_id, plugin_id FROM task_lists WHERE id = ?`, plugList).Scan(&ext, &plug); err != nil || ext != "l1" || plug != "tasks" {
+			t.Errorf("list changed by a refused import: %q %q %v", ext, plug, err)
+		}
+	}
 
 	var srcs []CalendarSource
 	if err := yaml.Unmarshal(b["calendars.yaml"], &srcs); err != nil {

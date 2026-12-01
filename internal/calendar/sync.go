@@ -31,6 +31,9 @@ const (
 	DailyHour, DailyMinute = 3, 30
 	// TriggerLogKeep is how long trigger log entries are kept.
 	TriggerLogKeep = 3 * 24 * time.Hour
+	// forcedPause is the shortest time between two syncs of a source that
+	// ResyncSoon asks for.
+	forcedPause = 2 * time.Second
 	// maxSleep bounds one scheduler timer, so new sources, changed
 	// intervals and clock jumps are noticed.
 	maxSleep = time.Minute
@@ -221,7 +224,11 @@ func (s *Service) startDue(ctx context.Context, now time.Time, wg *sync.WaitGrou
 		interval := time.Duration(src.IntervalMin) * time.Minute
 		due := now
 		if s.forced[src.ID] {
-			delete(s.forced, src.ID)
+			if at, ok := s.lastAttempt[src.ID]; ok && now.Sub(at) < forcedPause {
+				due = at.Add(forcedPause) // a flood of requests is one sync per pause
+			} else {
+				delete(s.forced, src.ID)
+			}
 		} else if at, ok := s.lastAttempt[src.ID]; ok {
 			due = at.Add(interval)
 		} else if src.LastSyncAt != nil {

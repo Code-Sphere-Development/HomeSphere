@@ -1260,13 +1260,18 @@ func (im *importer) taskLists(in *input) error {
 		}
 		// A list keeps its kind: turning a local list with its tasks into a
 		// mirror (or back) would orphan its tasks.
-		var oldSource string
-		switch err := im.tx.QueryRowContext(im.ctx, `SELECT source_kind FROM task_lists WHERE id = ?`, l.ID).Scan(&oldSource); {
+		// Nor does it move to another plugin list: its mirror would be the
+		// other list's tasks.
+		var oldSource, oldPlugin, oldExternal string
+		switch err := im.tx.QueryRowContext(im.ctx, `SELECT source_kind, plugin_id, external_id FROM task_lists WHERE id = ?`, l.ID).
+			Scan(&oldSource, &oldPlugin, &oldExternal); {
 		case errors.Is(err, sql.ErrNoRows):
 		case err != nil:
 			return fmt.Errorf("backup: import task list %s: %w", l.ID, err)
 		case oldSource != source:
 			return invalid("task list", l.ID, "is a %s list here and cannot become a %s list", oldSource, source)
+		case source == "plugin" && (oldPlugin != pluginID || oldExternal != externalID):
+			return invalid("task list", l.ID, "is mirrored from another plugin list here and cannot point to a different one")
 		}
 		if l.AreaID != nil {
 			if err := im.mustExist("task list", l.ID, "area", "areas", *l.AreaID); err != nil {

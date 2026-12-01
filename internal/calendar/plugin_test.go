@@ -3,6 +3,7 @@ package calendar
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,7 +156,7 @@ func TestPluginSyncWritesOccurrences(t *testing.T) {
 	}
 	occs, _ := e.st.Occurrences(e.ctx, admin, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), nil)
 	z, u := occs[0], occs[1]
-	if z.Key != "e1" || z.CalendarID != cals["Termine"].ID || z.Location != "Praxis" || z.Color != "#336699" || z.Editable ||
+	if z.Key != cals["Termine"].ID+"/e1" || z.CalendarID != cals["Termine"].ID || z.Location != "Praxis" || z.Color != "#336699" || z.Editable ||
 		!z.Start.Equal(time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)) || z.Recurring {
 		t.Fatalf("timed occurrence %+v", z)
 	}
@@ -322,7 +323,7 @@ func TestPluginCalendarEventTrigger(t *testing.T) {
 	}
 	select {
 	case x := <-fires:
-		if x.rule != "sees" || x.info.Detail["occ_key"] != "e1" || x.info.Detail["calendar_id"] != cals["Termine"].ID {
+		if x.rule != "sees" || x.info.Detail["occ_key"] != cals["Termine"].ID+"/e1" || x.info.Detail["calendar_id"] != cals["Termine"].ID {
 			t.Fatalf("fire %+v", x)
 		}
 	case <-time.After(time.Second):
@@ -375,7 +376,8 @@ func TestConvertOccurrences(t *testing.T) {
 	for i := range long {
 		long[i] = 'x'
 	}
-	rows := convertOccurrences([]provider.Occurrence{
+	from, to := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 12, 31, 0, 0, 0, 0, time.UTC)
+	rows := convertOccurrences("cal1", []provider.Occurrence{
 		{Key: "b", Title: "naiv", Start: "2026-11-24T09:30:00", End: "2026-11-24T10:00"},
 		{Key: "a", Title: "mit Zone", Start: "2026-11-24T09:30:00+01:00"},
 		{Key: "c", Title: "ganztägig", Start: "2026-11-25", AllDay: true},
@@ -384,14 +386,18 @@ func TestConvertOccurrences(t *testing.T) {
 		{Key: "b", Title: "doppelt", Start: "2026-11-24T09:30:00"},
 		{Key: "", Title: "ohne Schlüssel", Start: "2026-11-24"},
 		{Key: "f", Title: "kaputt", Start: "morgen"},
-		{Key: "g", Title: string(long), Start: "2026-11-30"},
-	}, berlin)
-	if len(rows) != 6 {
+		{Key: "g", Title: string(long), Start: "2026-11-30", UID: string(long)},
+		{Key: "old", Title: "vorbei", Start: "2026-01-01T10:00:00Z", End: "2026-01-01T11:00:00Z"},
+		{Key: "later", Title: "später", Start: "2028-01-01T10:00:00Z", End: "2028-01-01T11:00:00Z"},
+		{Key: "long", Title: "ewig", Start: "2026-11-24T10:00:00Z", End: "2099-01-01T10:00:00Z"},
+		{Key: "edge", Title: "reicht herein", Start: "2026-10-31T23:00:00Z", End: "2026-11-01T01:00:00Z"},
+	}, berlin, from, to)
+	if len(rows) != 8 {
 		t.Fatalf("%d rows: %+v", len(rows), rows)
 	}
 	by := map[string]occRow{}
 	for _, r := range rows {
-		by[r.key] = r
+		by[strings.TrimPrefix(r.key, "cal1/")] = r
 	}
 	if b := by["b"]; b.title != "naiv" || !b.start.Equal(time.Date(2026, 11, 24, 8, 30, 0, 0, time.UTC)) || !b.end.Equal(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)) {
 		t.Fatalf("naive time is read in the platform zone: %+v", b)
@@ -408,8 +414,20 @@ func TestConvertOccurrences(t *testing.T) {
 	if e := by["e"]; !e.end.Equal(e.start) {
 		t.Fatalf("end before start: %+v", e)
 	}
-	if g := by["g"]; len([]rune(g.title)) != MaxTitleLen {
-		t.Fatalf("title not cut: %d", len([]rune(g.title)))
+	if g := by["g"]; len([]rune(g.title)) != MaxTitleLen || len([]rune(g.uid)) != maxUIDLen || g.key != "cal1/g" {
+		t.Fatalf("title or uid not cut, key not prefixed: %d %d %q", len([]rune(g.title)), len([]rune(g.uid)), g.key)
+	}
+	if _, ok := by["old"]; ok {
+		t.Fatal("an occurrence before the window is kept")
+	}
+	if _, ok := by["later"]; ok {
+		t.Fatal("an occurrence after the window is kept")
+	}
+	if _, ok := by["edge"]; !ok {
+		t.Fatal("an occurrence reaching into the window is dropped")
+	}
+	if l := by["long"]; l.end.Sub(l.start) != maxOccurrenceSpan {
+		t.Fatalf("duration %v not cut", l.end.Sub(l.start))
 	}
 	// Sorted by start, then key.
 	for i := 1; i < len(rows); i++ {
