@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { valueLabel } from '$lib/widgets/builtin/describe';
   import { num, str } from '$lib/devices';
   import { formatNumber, t } from '$lib/i18n';
   import type { ControlProps } from './types';
@@ -20,7 +21,10 @@
   function setTarget(v: number) {
     run('set_target_temperature', { value: Math.min(maxT, Math.max(minT, Math.round(v / step) * step)) });
   }
+  // The plugin's label (mode_labels, system language), else a known translation, else the raw mode.
   const label = (m: string) => {
+    const own = valueLabel(cap, m, 'mode_labels');
+    if (own) return own;
     const k = `climate_modes.${m}`;
     const s = t(k);
     return s === k ? m : s;

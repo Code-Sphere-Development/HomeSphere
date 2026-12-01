@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
+  import { valueLabel } from '$lib/widgets/builtin/describe';
   import {
     COMMAND_PARAMS,
     commandLabel,
@@ -167,7 +168,7 @@
           {#if options.length}
             <select value={String(args[p.name] ?? '')} onchange={(e) => setArg(p.name, e.currentTarget.value)}>
               <option value="">{t('automations.choose')}</option>
-              {#each options as o (o)}<option value={o}>{o}</option>{/each}
+              {#each options as o (o)}<option value={o}>{(cap && valueLabel(cap, o, p.name === 'mode' ? 'mode_labels' : 'value_labels')) || o}</option>{/each}
             </select>
           {:else if p.kind === 'color'}
             <input type="color" value={String(args[p.name] ?? '#ffffff')} oninput={(e) => setArg(p.name, e.currentTarget.value)} />

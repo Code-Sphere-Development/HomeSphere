@@ -74,14 +74,15 @@ export function describe(cap: Capability, s: CapabilityState, t: Translate, isGr
     case 'climate': {
       const mode = str(r, 'mode');
       const target = num(r, 'target_temperature');
-      const parts = [mode ? label(t, 'climate_modes', mode) : '', target !== undefined ? `${formatNumber(target)} °C` : ''];
+      const parts = [mode ? (valueLabel(cap, mode, 'mode_labels') ?? label(t, 'climate_modes', mode)) : '', target !== undefined ? `${formatNumber(target)} °C` : ''];
       const text = parts.filter(Boolean).join(' · ');
       return { text: text || cap1(t('state.unknown')), active: mode === undefined ? undefined : mode !== 'off' };
     }
     case 'sensor': {
       const v = field(r, 'value');
-      // Text values (air quality "moderate") are translated where known.
-      const text = typeof v === 'string' && v ? label(t, 'state_values', v) : measured(v, unitOf(cap, s));
+      // Text values: the plugin's own label (value_labels, in the system language), else the known translations
+      // (air quality "moderate"); the raw value stays what automations compare against.
+      const text = typeof v === 'string' && v ? valueLabel(cap, v) ?? label(t, 'state_values', v) : measured(v, unitOf(cap, s));
       if (cap.display_type !== 'battery') return { text, active: undefined };
       // Batteries also report a replace hint and their voltage (Matter).
       const volts = num(r, 'voltage');
@@ -93,7 +94,7 @@ export function describe(cap: Capability, s: CapabilityState, t: Translate, isGr
     case 'select':
 {
       const o = str(r, 'option');
-      return { text: o ? label(t, 'state_values', o) : '–', active: undefined };
+      return { text: o ? (valueLabel(cap, o) ?? label(t, 'state_values', o)) : '–', active: undefined };
     }
     case 'binary_sensor': {
       const on = bool(r, 'on');
@@ -177,4 +178,16 @@ export function tileName(
 /** No commands for this viewer: the widget is read-only or the capability is only visible. */
 export function isReadOnly(readOnly: boolean, cap: Capability): boolean {
   return readOnly || cap.level !== 'control';
+}
+
+/**
+ * The display text a plugin sent for a raw value, or undefined. Plugins send the texts in the system language as an
+ * attribute mapping raw value → text: value_labels for text values and select options, mode_labels for climate
+ * modes. Only plain string entries count; the raw value stays what commands and automations use.
+ */
+export function valueLabel(cap: Pick<Capability, 'attributes'>, raw: string, attr: 'value_labels' | 'mode_labels' = 'value_labels'): string | undefined {
+  const labels = cap.attributes?.[attr];
+  if (!labels || typeof labels !== 'object' || Array.isArray(labels)) return undefined;
+  const v = (labels as Record<string, unknown>)[raw];
+  return typeof v === 'string' && v.trim() ? v : undefined;
 }

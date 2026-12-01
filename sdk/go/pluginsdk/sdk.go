@@ -103,6 +103,12 @@ type Capability struct {
 	// Diagnostic marks raw data and counters: created disabled, an
 	// administrator can enable it.
 	Diagnostic bool
+	// Attributes are type-specific (unit, options, modes, min/max …). Display
+	// texts in the system language (Client.Locale) for raw values go into
+	// "value_labels" (text sensor values and select options) and
+	// "mode_labels" (climate modes), each a map raw value → text. The core
+	// shows the text; states, commands and automations keep the raw value,
+	// so a change of the system language never breaks an automation.
 	Attributes map[string]any
 }
 

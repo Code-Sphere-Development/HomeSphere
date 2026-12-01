@@ -255,6 +255,20 @@ test('text values are translated where known, else shown as they are', () => {
   expect(describeState(vol, vol.state, tr).text).toBe('leise');
 });
 
+test('the value_labels of a plugin win for text values and select options; the raw value stays', () => {
+  const tr = (k: string) => ({ 'state_values.medium': 'mittel' })[k] ?? k;
+  const bowl = cap({ type: 'sensor', display_type: 'generic', attributes: { value_labels: { DOUBLE_BOWL: 'Doppelnapf' } }, reported: { value: 'DOUBLE_BOWL' } });
+  expect(describeState(bowl, bowl.state, tr).text).toBe('Doppelnapf');
+  expect(bowl.state.reported).toEqual({ value: 'DOUBLE_BOWL' });
+  // Without a label for the value: the known translation, then the raw value.
+  const sens = cap({ type: 'sensor', display_type: 'generic', attributes: { value_labels: { HIGH: 'hoch' } }, reported: { value: 'medium' } });
+  expect(describeState(sens, sens.state, tr).text).toBe('mittel');
+  const mode = cap({ type: 'select', display_type: 'generic', attributes: { value_labels: { last: 'Wie zuvor', bad: 3 } }, reported: { option: 'last' } });
+  expect(describeState(mode, mode.state, tr).text).toBe('Wie zuvor');
+  const odd = cap({ type: 'select', display_type: 'generic', attributes: { value_labels: ['x'] }, reported: { option: 'bad' } });
+  expect(describeState(odd, odd.state, tr).text).toBe('bad');
+});
+
 test('battery text: level, voltage and the replace hint', () => {
   const tr = (k: string) => ({ 'health.replace_battery': 'tauschen' })[k] ?? k;
   const bat = cap({ type: 'sensor', display_type: 'battery', attributes: { unit: '%' }, reported: { value: 80, voltage: 2.95, replace: true } });
