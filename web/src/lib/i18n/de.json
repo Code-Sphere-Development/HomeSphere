@@ -412,7 +412,8 @@
     "media_player": "Medien",
     "button": "Taster",
     "event": "Ereignis",
-    "generic": "Sonstiges"
+    "generic": "Sonstiges",
+    "timestamp": "Zeitpunkt"
   },
   "dashboard": {
     "empty": "Hier gibt es (noch) nichts, was du sehen darfst.",

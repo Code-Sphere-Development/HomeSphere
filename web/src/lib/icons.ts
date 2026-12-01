@@ -1,4 +1,5 @@
 import {
+  mdiCalendarClock,
   mdiAccount,
   mdiAirFilter,
   mdiAlarmLight,
@@ -183,6 +184,7 @@ const byDisplayType: Record<string, string> = {
   humidity: mdiWaterPercent,
   battery: mdiBattery,
   air_quality: mdiAirFilter,
+  timestamp: mdiCalendarClock,
   heating: mdiRadiator,
   switch: mdiToggleSwitch,
   lock: mdiLock,

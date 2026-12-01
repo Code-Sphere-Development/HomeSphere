@@ -412,7 +412,8 @@
     "media_player": "Media",
     "button": "Button",
     "event": "Event",
-    "generic": "Other"
+    "generic": "Other",
+    "timestamp": "Point in time"
   },
   "dashboard": {
     "empty": "There is nothing here (yet) that you may see.",

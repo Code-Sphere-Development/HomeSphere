@@ -164,6 +164,7 @@ var displayCompat = map[DisplayType][]CapType{
 	"humidity":    {CapSensor},
 	"battery":     {CapSensor},
 	"air_quality": {CapSensor},
+	"timestamp":   {CapSensor}, // a point in time (RFC 3339), shown in the viewer's zone and language
 	"heating":     {CapClimate, CapSwitch},
 
 	"switch":        {CapSwitch},

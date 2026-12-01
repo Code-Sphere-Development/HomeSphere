@@ -269,6 +269,19 @@ test('the value_labels of a plugin win for text values and select options; the r
   expect(describeState(odd, odd.state, tr).text).toBe('bad');
 });
 
+test('a timestamp sensor shows date and time in the viewer zone and language, not the raw RFC 3339 text', () => {
+  locale.set('de');
+  const tr = (k: string) => k;
+  const at = cap({ type: 'sensor', display_type: 'timestamp', reported: { value: '2026-12-01T23:00:00Z' } });
+  const want = new Intl.DateTimeFormat('de', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date('2026-12-01T23:00:00Z'));
+  expect(describeState(at, at.state, tr).text).toBe(want);
+  expect(describeState(at, at.state, tr).text).not.toContain('T23');
+  const ms = cap({ type: 'sensor', display_type: 'timestamp', reported: { value: Date.UTC(2026, 11, 1, 23) } });
+  expect(describeState(ms, ms.state, tr).text).toBe(want);
+  const bad = cap({ type: 'sensor', display_type: 'timestamp', reported: { value: 'bald' } });
+  expect(describeState(bad, bad.state, tr).text).toBe('bald');
+});
+
 test('battery text: level, voltage and the replace hint', () => {
   const tr = (k: string) => ({ 'health.replace_battery': 'tauschen' })[k] ?? k;
   const bat = cap({ type: 'sensor', display_type: 'battery', attributes: { unit: '%' }, reported: { value: 80, voltage: 2.95, replace: true } });

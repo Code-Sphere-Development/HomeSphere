@@ -1,6 +1,6 @@
 import { reasonText } from '$lib/admin/health';
 import { bool, field, formatEvent, num, str, type Capability, type CapabilityState } from '$lib/devices';
-import { formatNumber } from '$lib/i18n';
+import { formatDate, formatNumber } from '$lib/i18n';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -82,6 +82,7 @@ export function describe(cap: Capability, s: CapabilityState, t: Translate, isGr
       const v = field(r, 'value');
       // Text values: the plugin's own label (value_labels, in the system language), else the known translations
       // (air quality "moderate"); the raw value stays what automations compare against.
+      if (cap.display_type === 'timestamp') return { text: pointInTime(v), active: undefined };
       const text = typeof v === 'string' && v ? valueLabel(cap, v) ?? label(t, 'state_values', v) : measured(v, unitOf(cap, s));
       if (cap.display_type !== 'battery') return { text, active: undefined };
       // Batteries also report a replace hint and their voltage (Matter).
@@ -190,4 +191,15 @@ export function valueLabel(cap: Pick<Capability, 'attributes'>, raw: string, att
   if (!labels || typeof labels !== 'object' || Array.isArray(labels)) return undefined;
   const v = (labels as Record<string, unknown>)[raw];
   return typeof v === 'string' && v.trim() ? v : undefined;
+}
+
+/**
+ * A point in time (display type timestamp): an RFC 3339 string or epoch milliseconds, shown as date and time in the
+ * viewer's time zone and language ("02.12.2026, 00:00"); anything unparsable stays as it is.
+ */
+export function pointInTime(v: unknown): string {
+  if (v === undefined || v === null || v === '') return '–';
+  const d = typeof v === 'number' ? new Date(v) : typeof v === 'string' ? new Date(v) : null;
+  if (!d || Number.isNaN(d.getTime())) return String(v);
+  return formatDate(d);
 }

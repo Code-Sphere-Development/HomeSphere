@@ -158,6 +158,7 @@ const COMPAT: Record<string, string[]> = {
   humidity: ['sensor'],
   battery: ['sensor'],
   air_quality: ['sensor'],
+  timestamp: ['sensor'],
   heating: ['climate', 'switch']
 };
 

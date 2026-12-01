@@ -162,7 +162,7 @@ func TestDisplayCompat(t *testing.T) {
 		{"door", CapBinarySensor, true}, {"window", CapBinarySensor, true}, {"motion", CapBinarySensor, true},
 		{"water", CapBinarySensor, true}, {"door", CapLock, false}, {"door", CapSwitch, false},
 		{"temperature", CapSensor, true}, {"humidity", CapSensor, true}, {"battery", CapSensor, true},
-		{"air_quality", CapSensor, true}, {"heating", CapClimate, true}, {"heating", CapSwitch, true},
+		{"air_quality", CapSensor, true}, {"timestamp", CapSensor, true}, {"timestamp", CapSwitch, false}, {"heating", CapClimate, true}, {"heating", CapSwitch, true},
 		{"switch", CapLock, false}, {"switch", CapLight, false}, {"warp", CapSwitch, false},
 	} {
 		if got := DisplayCompatible(c.d, c.t); got != c.ok {
