@@ -145,13 +145,36 @@ result_fragment() {
         "$1" "$2" "$3" "$4" "$(js "$5")"
 }
 
-emit_status() {
-    [ -d "$DIR/data/core" ] || return 0
-    if [ ! -d "$UPD" ]; then
-        mkdir -p "$UPD" || return 0
-        chmod 0700 "$UPD"
-        chown "$(stat -c %u:%g "$DIR/data/core")" "$UPD" 2>/dev/null || true
+# upd_safe: $UPD is trusted only as a real directory (no symlink, also not
+# data/core above it) owned by the same user as data/core, the core's own
+# directory. The core can replace everything below data/core, so root never
+# chmods, chowns, opens or recurses through a path there without this check;
+# it only creates and replaces files by rename and removes request files.
+# A swap between the check and the use can at worst place or replace a file
+# named like the target (status.json) in another directory: nothing is
+# opened, read, chmodded or chowned through the path afterwards.
+upd_safe() {
+    core="$DIR/data/core"
+    [ -d "$core" ] && [ ! -L "$core" ] || return 1
+    [ -d "$UPD" ] && [ ! -L "$UPD" ] || return 1
+    [ "$(stat -c %u "$UPD")" = "$(stat -c %u "$core")" ]
+}
+
+# upd_prepare creates $UPD (0700, owner of data/core) unless something is
+# there already, then checks it. chown -h never follows a link.
+upd_prepare() {
+    core="$DIR/data/core"
+    [ -d "$core" ] && [ ! -L "$core" ] || return 1
+    if [ ! -e "$UPD" ] && [ ! -L "$UPD" ]; then
+        mkdir -m 0700 "$UPD" || return 1
+        chown -h "$(stat -c %u:%g "$core")" "$UPD" || return 1
     fi
+    upd_safe
+}
+
+emit_status() {
+    # No status file for a core directory that is not in order: log, skip.
+    upd_prepare || { say "status.json nicht geschrieben: $UPD ist kein eigenes Verzeichnis des Kerns (Link oder falscher Besitzer)" >&2; return 0; }
     mkdir -p "$STATE" || return 0
     r="$RESULT"
     [ -n "$r" ] || r="$(cat "$STATE/result.json" 2>/dev/null || true)"
@@ -214,7 +237,11 @@ do_check() {
 # consume_request NAME removes a request file without reading it.
 consume_request() {
     [ "$FROM_REQUEST" -eq 1 ] || return 0
-    rm -rf "${UPD:?}/$1" 2>/dev/null || true
+    # A link as $UPD would make this delete in another place: refuse. rm
+    # removes a link or directory named like the request itself, never
+    # follows it.
+    upd_safe || fail "$UPD ist kein eigenes Verzeichnis des Kerns (Link oder falscher Besitzer) – Anforderung nicht bearbeitet"
+    rm -rf "${UPD:?}/$1"
 }
 
 # finish is the EXIT trap: it records the outcome of an update in
@@ -531,9 +558,7 @@ cmd_install_agent() {
     check_unit_path HOMESPHERE_SRC "$SRC"
     [ -x "$BIN" ] || fail "$BIN fehlt – erst installieren (install -m 0755 deploy/homesphere $BIN)"
     [ -d "$DIR/data/core" ] || fail "$DIR/data/core fehlt – erst installieren (deploy/install.sh)"
-    mkdir -p "$UPD"
-    chmod 0700 "$UPD"
-    chown "$(stat -c %u:%g "$DIR/data/core")" "$UPD" 2>/dev/null || true
+    upd_prepare || fail "$UPD ist kein eigenes Verzeichnis des Kerns (Link oder falscher Besitzer)"
     env_lines="Environment=SMARTHOME_DIR=$DIR
 Environment=HOMESPHERE_SRC=$SRC"
     cat >"$SYSTEMD_DIR/homesphere-update.path" <<UNIT

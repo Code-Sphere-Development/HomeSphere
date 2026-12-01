@@ -294,6 +294,36 @@ expect "$(img)" "$(tag)" "Update über Anforderung eingespielt"
 homesphere rollback --yes >/dev/null 2>&1 || bad "Rollback nach 7f"
 expect "$(img)" "$T2" "Rollback nach 7f auf den Stand davor"
 
+# 7h. The core owns update/ and could plant links there: root never writes,
+# chmods or deletes through them.
+echo precious >/tmp/victim
+chmod 0600 /tmp/victim
+rm -f "$UPD/status.json"
+ln -s /tmp/victim "$UPD/status.json"
+homesphere check >/tmp/out 2>&1 || { cat /tmp/out; bad "check mit Link als status.json"; }
+expect "$(cat /tmp/victim)" precious "Ziel des status.json-Links unverändert"
+expect "$(stat -c %a /tmp/victim)" 600 "Rechte des Ziels unverändert"
+[ ! -L "$UPD/status.json" ] && [ -f "$UPD/status.json" ] && ok "status.json-Link durch Datei ersetzt" || bad "status.json bleibt Link"
+ln -s /tmp/victim "$UPD/request"
+homesphere update --yes --from-request >/tmp/out 2>&1 || { cat /tmp/out; bad "update mit Link als request"; }
+[ ! -e "$UPD/request" ] && [ ! -L "$UPD/request" ] && [ -f /tmp/victim ] && ok "request-Link entfernt, Ziel bleibt" || bad "request-Link falsch behandelt"
+homesphere rollback --yes >/dev/null 2>&1 || bad "Rollback nach 7h"
+# update/ itself replaced by a link to a foreign directory
+mkdir -p /tmp/evildir
+chmod 0755 /tmp/evildir
+touch /tmp/evildir/check-request
+mv "$UPD" /tmp/update-real
+ln -s /tmp/evildir "$UPD"
+if homesphere check --from-request >/tmp/out 2>&1; then cat /tmp/out; bad "check mit Link als update/ erfolgreich"; fi
+grep -q "kein eigenes Verzeichnis" /tmp/out && ok "Link als update/ abgelehnt" || { cat /tmp/out; bad "falsche Meldung"; }
+[ -e /tmp/evildir/check-request ] && [ ! -e /tmp/evildir/status.json ] && ok "Ziel von update/ unberührt" || bad "Ziel von update/ verändert"
+homesphere check >/tmp/out 2>&1 || bad "check ohne request mit Link als update/"
+[ ! -e /tmp/evildir/status.json ] && ok "kein status.json durch den Link" || bad "status.json durch Link geschrieben"
+HOMESPHERE_SYSTEMD_DIR=/tmp/units homesphere install-agent >/tmp/out 2>&1 && bad "install-agent mit Link als update/"
+expect "$(stat -c %a /tmp/evildir)" 755 "install-agent ändert das Ziel nicht"
+rm "$UPD"
+mv /tmp/update-real "$UPD"
+
 # 7g. Agent units are written and enabled with the paths from the environment.
 UNITD=/tmp/units
 mkdir -p $UNITD
