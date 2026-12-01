@@ -158,6 +158,9 @@ type Deps struct {
 	// Backup serves the backup, restore, export/import and recovery key
 	// endpoints (404 without it).
 	Backup BackupService
+	// SelfUpdate serves the update endpoints below /admin/system (404
+	// without it).
+	SelfUpdate SelfUpdate
 	// MQTT serves the MQTT account and status endpoints (404 without it).
 	MQTT MQTTBroker
 	// Helpers serves the mode endpoints (404 without it).
@@ -532,6 +535,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	}
 	if s.deps.Backup != nil {
 		s.backupRoutes(r)
+	}
+	if s.deps.SelfUpdate != nil {
+		s.systemUpdateRoutes(r)
 	}
 	if s.deps.MQTT != nil {
 		s.mqttRoutes(r)

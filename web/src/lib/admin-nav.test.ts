@@ -44,10 +44,19 @@ test('eleven areas in a fixed order (by use); areas with one page open it, the o
     ['Gruppen', '/admin/groups']
   ]);
   expect(findList(root, '/admin/system')!.children!.map((c) => c.href)).toEqual([
-    '/admin/settings', '/admin/health', '/admin/backup', '/admin/audit', '/admin/mqtt', '/admin/ha-import'
+    '/admin/settings', '/admin/health', '/admin/backup', '/admin/update', '/admin/audit', '/admin/mqtt', '/admin/ha-import'
   ]);
   // Without plugin pages the Integrationen tab stays (empty).
   expect(findList(buildAdminTree([], 'de'), '/admin/geraete-dienste/integrationen')!.children).toEqual([]);
+});
+
+test('system update: a badge on the page and its area, only while an update is available', () => {
+  const entry = (r: ReturnType<typeof buildAdminTree>) => findList(r, '/admin/system')!.children!.find((c) => c.href === '/admin/update')!;
+  expect(entry(buildAdminTree([], 'de')).badge).toBeUndefined();
+  const root = buildAdminTree([], 'de', { system_update: 1 });
+  expect(entry(root).badge).toBe('1 Update');
+  expect(findList(root, '/admin/system')!.badge).toBe('1 Update');
+  expect(entry(buildAdminTree([], 'de', { system_update: 0 })).badge).toBeUndefined();
 });
 
 test('integrations: a plugin with one page opens it, one with several its list; detail pages not listed', () => {

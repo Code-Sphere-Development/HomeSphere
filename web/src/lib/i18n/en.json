@@ -297,6 +297,7 @@
       "health": "State of core, plugins and devices",
       "audit": "Who changed what and when",
       "backup": "Back up and restore",
+      "update": "Update HomeSphere from source",
       "mqtt": "Built-in MQTT broker",
       "plugin_page": "Integration {name}",
       "plugin": "Page of the integration",
@@ -1172,6 +1173,10 @@
         "settings": {
           "update": "Settings changed"
         },
+        "system": {
+          "update_request": "Update requested",
+          "update_check": "Update check requested"
+        },
         "token": {
           "create": "Token created",
           "delete": "Token deleted"
@@ -1334,6 +1339,51 @@
         "keep": "keep {n}",
         "target": "Also copied to {dir}"
       }
+    },
+    "update": {
+      "title": "Update",
+      "current": "Running version",
+      "checked": "Last checked",
+      "never": "never",
+      "last": "Last update",
+      "message": "Message",
+      "started": "Started",
+      "finished": "Finished",
+      "states": {
+        "idle": "No update from the interface yet",
+        "checking": "checking",
+        "running": "running",
+        "done": "succeeded",
+        "failed": "failed",
+        "rolled_back": "failed, the previous version is running again"
+      },
+      "steps": {
+        "pull": "Fetching changes",
+        "build": "Building the image",
+        "plugins": "Building plugins",
+        "snapshot": "Creating a snapshot",
+        "switch": "Switching over",
+        "health": "Checking the start"
+      },
+      "available": "There are new changes.",
+      "up_to_date": "HomeSphere is up to date.",
+      "commits": "New changes",
+      "repo": "Project",
+      "date": "Date",
+      "subject": "Change",
+      "check": "Check now",
+      "check_requested": "Checking. The result appears here shortly.",
+      "update": "Update now",
+      "confirm": "HomeSphere will be unreachable for a few minutes during the update. A snapshot is made first; if the new version does not start, it goes back to the previous one automatically.",
+      "requested": "The update was requested.",
+      "running_title": "HomeSphere is being updated",
+      "running_hint": "This page reloads as soon as HomeSphere is reachable again. Please do not close it.",
+      "step": "Step: {step}",
+      "waiting": "Waiting for HomeSphere …",
+      "no_agent": "The update service on the server is not set up. Set it up on the server with \"sudo homesphere install-agent\" (see docs/betrieb.md, section \"Update aus dem Quellcode\").",
+      "err_no_agent": "The update service on the server is not set up.",
+      "not_picked_up": "The request was not picked up – please check the service on the server (homesphere install-agent).",
+      "err_busy": "An update is already running."
     },
     "helpers": {
       "title": "Helpers",

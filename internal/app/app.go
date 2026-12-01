@@ -46,6 +46,7 @@ import (
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 	"smarthome/internal/secrets"
+	"smarthome/internal/selfupdate"
 	"smarthome/internal/settings"
 	"smarthome/internal/statistics"
 	"smarthome/internal/store"
@@ -136,6 +137,7 @@ type App struct {
 	alexa       *alexa.Service
 	health      *health.Service
 	backup      *backup.Service
+	selfUpdate  *selfupdate.Service
 	mqtt        *mqtt.Broker
 	hardware    *hardware.Detector
 	streams     *stream.Manager
@@ -235,6 +237,15 @@ func New(cfg Config) (*App, error) {
 		slog.Warn("app: sealed secrets cannot be opened with the secret key (restored from another installation without its recovery key?)",
 			"count", n, "key", l.SecretKey())
 		a.backup.SetSecretsUnreadable(n)
+	}
+	// The exchange with the host's update service (requests out, status in).
+	statusDir := os.Getenv(EnvUpdateStatusDir)
+	if statusDir == "" {
+		statusDir = selfupdate.DefaultStatusDir
+	}
+	a.selfUpdate = selfupdate.New(statusDir, l.UpdateDir(), nil)
+	if err := a.selfUpdate.Ensure(); err != nil {
+		slog.Warn("app: update directory", "err", err)
 	}
 	a.mqtt, err = newMQTT(db, a.settings, cfg)
 	if err != nil {
@@ -503,6 +514,7 @@ func New(cfg Config) (*App, error) {
 		Geocoder:         a.geocoder,
 		Streams:          a.streams,
 		Backup:           a.backup,
+		SelfUpdate:       a.selfUpdate,
 		Restart:          a.requestRestart,
 		Apps:             a.appsMgr,
 		AppService:       a.appService,
@@ -588,6 +600,11 @@ const (
 	EnvHardwareSerialDir = "SMARTHOME_HARDWARE_SERIAL_DIR"
 	EnvHardwareSysfs     = "SMARTHOME_HARDWARE_SYSFS"
 )
+
+// EnvUpdateStatusDir is the environment variable with the directory holding
+// the host update service's status.json (default selfupdate.DefaultStatusDir,
+// a read-only mount).
+const EnvUpdateStatusDir = "SMARTHOME_UPDATE_STATUS_DIR"
 
 // EnvAppPorts is the environment variable with the range app ports are
 // taken from ("from-to", default apps.DefaultPortRange).
@@ -984,6 +1001,7 @@ func (a *App) Run(ctx context.Context) (err error) {
 	marketWG.Go(func() { a.marketSources.Run(marketCtx) })
 	marketWG.Go(func() { a.widgetGH.Run(marketCtx) })
 	marketWG.Go(func() { a.pluginGH.Run(marketCtx) })
+	marketWG.Go(func() { a.selfUpdate.Run(marketCtx) })
 	defer func() {
 		stopMarket()
 		marketWG.Wait()

@@ -41,6 +41,9 @@ services:
       - SETUID          # core and plugins drop to their own UIDs
     volumes:
       - ./data:/data
+      # Read-only view of the host update service's status (homesphere
+      # install-agent); the core never writes there.
+      - ./update-status:/run/homesphere-update:ro
     # Zigbee/Thread sticks: pass them through by their
     # stable path. Never use "privileged: true".
     # devices:

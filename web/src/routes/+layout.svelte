@@ -16,6 +16,7 @@
   import { applyTheme, resolveTheme } from '$lib/theme/theme';
   import { connect, disconnect, onAccessChanged, onAppsChanged, onMarketChanged, onReconnected } from '$lib/ws';
   import { marketUpdates, reloadMarketUpdates } from '$lib/market';
+  import { reloadSystemUpdate, systemUpdateAvailable } from '$lib/systemUpdate';
   import LanguageSwitch from '$lib/components/LanguageSwitch.svelte';
   import KioskExit from '$lib/components/KioskExit.svelte';
   import Sidebar from '$lib/components/nav/Sidebar.svelte';
@@ -125,8 +126,13 @@
   // The marketplace's update counter (Verwaltung): loaded for admins.
   const isAdmin = $derived(!!$app.me?.is_admin);
   $effect(() => {
-    if (isAdmin) void reloadMarketUpdates();
-    else marketUpdates.set(0);
+    if (isAdmin) {
+      void reloadMarketUpdates();
+      void reloadSystemUpdate();
+    } else {
+      marketUpdates.set(0);
+      systemUpdateAvailable.set(0);
+    }
   });
 
   $effect(() => {

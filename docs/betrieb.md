@@ -108,7 +108,51 @@ Was seit diesem Update geändert wurde (Geräte, Verlauf, Einstellungen), geht v
 `HOMESPHERE_SRC` (Standard `/opt/src`), `SMARTHOME_DIR` (Standard `/opt/smarthome`). Test: `e2e/update-test.sh`
 (Debian-Container, Docker nachgebaut).
 
-Ein Update-Knopf in der Oberfläche folgt mit veröffentlichten Images (Teilprojekt 8).
+#### Aus der Oberfläche aktualisieren: `homesphere install-agent`
+
+Verwaltung → System → Aktualisierung zeigt die laufende Version, die letzte Prüfung, das Ergebnis des letzten Updates und
+die neuen Commits (neueste zuerst). „Jetzt prüfen“ und „Jetzt aktualisieren“ (mit Bestätigung) stoßen die Arbeit auf dem
+Host an; der Kern selbst hat keinen Zugriff auf den Host. Einmalig auf dem Server (als root):
+
+1. In `/opt/smarthome/compose.yaml` beim Dienst `smarthome` unter `volumes:` ergänzen (neue Installationen haben die Zeile
+   schon) und neu starten (`docker compose up -d`):
+
+   ```yaml
+         - ./update-status:/run/homesphere-update:ro
+   ```
+
+2. ```sh
+   sudo homesphere install-agent     # systemd-Units installieren und aktivieren (prüft die Zeile aus Schritt 1)
+   sudo homesphere uninstall-agent   # wieder entfernen
+   ```
+
+`install-agent` legt Units an: `homesphere-update.path` und `homesphere-check.path` (beobachten
+`/opt/smarthome/data/core/update/` mit `PathChanged=`), `homesphere-update.service` (`update --yes --from-request`),
+`homesphere-check.service` (`check --from-request`) und `homesphere-check.timer` mit `homesphere-check-timer.service`
+(`check`: Prüfung 5 Minuten nach dem Start und alle 6 Stunden). Jeder Dienst bearbeitet nur eine neue Datei `request`
+beziehungsweise `check-request` (je eine eigene Marke); eine Datei mit einem Datum mehr als eine Minute in der Zukunft wird
+ignoriert. Die Dienste mit Pfad-Auslöser haben ein Startlimit (10 Starts in 60 s). Die Pfade stammen aus `SMARTHOME_DIR` und
+`HOMESPHERE_SRC` zum Zeitpunkt der Installation (nur `A-Z a-z 0-9 . _ / -`). Ohne Agent bleiben die Knöpfe gesperrt und die
+Seite verweist hierher. `uninstall-agent` entfernt die Units sowie `update-status/status.json` und `update-state/`; die
+Oberfläche hält den Agenten spätestens 13 Stunden nach der letzten Prüfung für fehlend. Wird eine Anforderung innerhalb von
+90 Sekunden nicht abgeholt, meldet die Seite das.
+
+Sicherheit: Root schreibt, löscht und ändert nichts im Baum des Kerns (`data/core/…`), denn der Kern könnte jeden Pfad dort
+durch einen Link ersetzen.
+
+- **Status:** `homesphere` schreibt `status.json` nur nach `/opt/smarthome/update-status/` (root, 0755, atomar per
+  Umbenennen). Der Container sieht das Verzeichnis nur lesend unter `/run/homesphere-update` (Umgebungsvariable
+  `SMARTHOME_UPDATE_STATUS_DIR` ändert den Pfad). Der Kern liest die Datei begrenzt (64 KiB) und feldweise geprüft; fehlt sie,
+  gibt es keinen Agenten.
+- **Anforderungen:** Der Kern schreibt `data/core/update/request` mit jeweils neuem Inhalt und räumt sie selbst auf (sobald
+  das Update läuft, nach 25 Minuten spätestens, das ist länger als die Wartezeit des Dienstes auf die Sperre). Root betrachtet nur die Metadaten: „neu“ heißt eine reguläre Datei (`find -P`,
+  folgt nie einem Link, auch nicht dem Verzeichnis), die jünger ist als die Marke `/opt/smarthome/update-state/last-request`
+  (root). Den Inhalt liest er nie, es sind keine Befehle oder Parameter darin.
+- Beim Start der neuen Version ist HomeSphere einige Minuten nicht erreichbar; die Seite lädt dann selbst neu. Startet sie
+  nicht, rollt das Update automatisch zurück. `homesphere check` ändert die Checkouts nicht; bei „Update verfügbar“ zeigt die
+  Systemgesundheit einen Hinweis.
+
+Ein Update ohne Quellcode-Bau (veröffentlichte Images) folgt mit Teilprojekt 8.
 
 ### Hinweise zum Update auf die Version ohne Hue, HA-Import und Simulator im Image
 

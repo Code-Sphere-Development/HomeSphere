@@ -25,6 +25,7 @@ import {
   mdiTextBoxSearchOutline,
   mdiTuneVariant,
   mdiTuneVertical,
+  mdiUpdate,
   mdiUsb,
   mdiViewDashboardOutline,
   mdiWidgetsOutline
@@ -59,7 +60,7 @@ export interface AdminPage {
   /** Pages that are not listed but lead back here (an action of the page links to them). */
   related?: string[];
   /** A counter shown with the entry (and summed up in its area), by name: see buildAdminTree. */
-  badge?: 'market_updates';
+  badge?: 'market_updates' | 'system_update';
   /** Its own tile colour; without one the page takes its area's. */
   tone?: TileTone;
 }
@@ -241,6 +242,7 @@ export const ADMIN_AREAS: AdminArea[] = [
       page('settings', 'admin.settings.title', 'settings', mdiCogOutline),
       page('health', 'admin.health.title', 'health', mdiHeartPulse),
       page('backup', 'admin.backup.title', 'backup', mdiBackupRestore),
+      { ...page('update', 'admin.update.title', 'update', mdiUpdate), badge: 'system_update' },
       page('audit', 'admin.audit.title', 'audit', mdiTextBoxSearchOutline),
       page('mqtt', 'admin.mqtt.title', 'mqtt', mdiAccessPointNetwork),
       page('ha-import', 'admin.haimport.title', 'haimport', mdiHomeImportOutline)
