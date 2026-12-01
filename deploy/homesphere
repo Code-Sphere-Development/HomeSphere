@@ -42,10 +42,14 @@
 #     -P, never through a link) newer than a marker in $SMARTHOME_DIR/
 #     update-state/. The content is never read, nothing there is written,
 #     changed or deleted by root; the core tidies its own files.
-# install-agent installs the systemd units: homesphere-update.path
-# (PathChanged on request) starts "homesphere update --yes --from-request",
-# homesphere-check.path (PathChanged on check-request) and a timer (5 minutes
-# after boot, then every 6 hours) start "homesphere check".
+#     A request whose mtime lies more than a minute in the future is ignored.
+# install-agent installs the systemd units. The path units watch
+# data/core/update/ (PathChanged): homesphere-update.path starts
+# homesphere-update.service ("update --yes --from-request"), homesphere-check.path
+# homesphere-check.service ("check --from-request"); each handles only a new
+# file request / check-request (own markers). homesphere-check.timer (5 minutes
+# after boot, then every 6 hours) starts homesphere-check-timer.service
+# ("check"). uninstall-agent removes the units and the status.
 #
 # Environment:
 #   HOMESPHERE_SRC   git checkouts (default /opt/src)
@@ -179,6 +183,13 @@ set_step() {
     write_status
 }
 
+# git_fetch REPO: bounded in time (a stalled server must not hold the lock for
+# ever): 2 minutes overall, abort below 1 kB/s for 30 s.
+git_fetch() {
+    export GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30
+    if command -v timeout >/dev/null 2>&1; then timeout 120 git -C "$1" fetch --quiet; else git -C "$1" fetch --quiet; fi
+}
+
 # do_check fetches every checkout and writes check.json: HEAD of each and
 # the commits upstream has beyond it (newest first, at most 30). The
 # checkouts themselves stay unchanged.
@@ -193,7 +204,7 @@ do_check() {
         case "$name" in *%*) continue ;; esac
         sha="$(git -C "$repo" rev-parse --short=12 HEAD 2>/dev/null)" || continue
         current="${current:+$current,}\"$(js "$name")\":\"$(js "$sha")\""
-        GIT_TERMINAL_PROMPT=0 git -C "$repo" fetch --quiet 2>/dev/null || say "Prüfung: git fetch in $name fehlgeschlagen" >&2
+        git_fetch "$repo" 2>/dev/null || say "Prüfung: git fetch in $name fehlgeschlagen" >&2
         git -C "$repo" rev-parse -q --verify '@{u}' >/dev/null 2>&1 || continue
         git -C "$repo" log -n 30 --abbrev=12 --format="%ct$TAB$name$TAB%h$TAB%cs$TAB%s" 'HEAD..@{u}' >>"$tmp" 2>/dev/null || true
     done
@@ -205,7 +216,8 @@ do_check() {
         [ -n "$sha" ] || continue
         n=$((n + 1))
         [ "$n" -le 30 ] || break
-        subject="$(printf '%s' "$subject" | tr -d '\000-\037' | cut -c1-120)"
+        # Only a byte cap against absurd subjects; the core cuts at 120 characters.
+        subject="$(printf '%s' "$subject" | tr -d '\000-\037' | head -c 500)"
         out="${out:+$out,}{\"repo\":\"$(js "$repo")\",\"sha\":\"$(js "$sha")\",\"date\":\"$(js "$date")\",\"subject\":\"$(js "$subject")\"}"
     done <"$tmp.sorted"
     rm -f "$tmp" "$tmp.sorted"
@@ -217,7 +229,7 @@ do_check() {
 
 # request_pending NAME tells whether the core wrote a new request file NAME:
 # a regular file (find -P never follows a link, not even $UPD itself) newer
-# than the marker of the last one handled. Root only reads metadata of the
+# than the marker of the last one handled and not dated in the future. Root only reads metadata of the
 # directory entry; the marker lives in root's STATE. The marker is replaced
 # by one taken before the look, so a request arriving meanwhile is not lost.
 request_pending() {
@@ -225,7 +237,7 @@ request_pending() {
     m="$STATE/last-$1"
     [ -f "$m" ] || touch -d @0 "$m" || return 1
     touch "$m.new" || return 1
-    if [ -n "$(find -P "$UPD" -maxdepth 1 -name "$1" -type f -newer "$m" 2>/dev/null)" ]; then
+    if [ -n "$(find -P "$UPD" -maxdepth 1 -name "$1" -type f -newer "$m" ! -newermt "now + 1 minute" 2>/dev/null)" ]; then
         mv -f "$m.new" "$m"
         return 0
     fi
@@ -525,7 +537,9 @@ cmd_update() {
 
     compose logs --tail 50 "$CONTAINER" >&2 || true
     say "Rolle auf den vorherigen Stand zurück (Snapshot $name) …" >&2
-    compose stop "$CONTAINER" || true
+    # Fail closed: restoring over a core that did not stop could corrupt data.
+    compose stop "$CONTAINER" ||
+        fail "Update fehlgeschlagen und der Kern lässt sich nicht stoppen – nichts zurückgespielt. Von Hand: sudo homesphere rollback (Snapshot $name)"
     restore "$name"
     compose up -d
     if wait_healthy; then
@@ -540,6 +554,10 @@ cmd_update() {
 # checkouts: then the check is skipped without a trace.
 cmd_check() {
     need_root
+    if [ "$FROM_REQUEST" -eq 1 ] && ! request_pending check-request; then
+        say "Keine neue Anforderung."
+        return 0
+    fi
     try_lock || { say "Ein Update läuft – Prüfung übersprungen."; return 0; }
     do_check
     write_status
@@ -547,7 +565,7 @@ cmd_check() {
 
 # --- systemd agent --------------------------------------------------------------
 
-UNITS="homesphere-update.path homesphere-update.service homesphere-check.path homesphere-check.service homesphere-check.timer"
+UNITS="homesphere-update.path homesphere-update.service homesphere-check.path homesphere-check.service homesphere-check.timer homesphere-check-timer.service"
 
 # check_unit_path rejects values that would need quoting in a unit file.
 check_unit_path() {
@@ -565,9 +583,12 @@ cmd_install_agent() {
     chmod 0755 "$STATUS_DIR"
     chmod 0700 "$STATE"
     # Requests older than the agent do not count.
-    touch "$STATE/last-request"
+    touch "$STATE/last-request" "$STATE/last-check-request"
     # The core reads the status through a read-only mount of STATUS_DIR.
-    grep -q "^[[:space:]]*-[[:space:]]*\./update-status:/run/homesphere-update:ro" "$COMPOSE" ||
+    # Only the volumes of the smarthome service count (its block: from
+    # "  smarthome:" to the next service).
+    awk '/^  smarthome:[[:space:]]*$/ { blk = 1; next } /^[^ #]|^  [^ #]/ { blk = 0 } blk' "$COMPOSE" |
+        grep -q "^[[:space:]]*-[[:space:]]*\./update-status:/run/homesphere-update:ro[[:space:]]*$" ||
         fail "$COMPOSE hat den Status-Mount nicht. Unter volumes: des Dienstes smarthome ergänzen:
       - ./update-status:/run/homesphere-update:ro
 und dann: docker compose -f $COMPOSE up -d"
@@ -576,7 +597,6 @@ Environment=HOMESPHERE_SRC=$SRC"
     cat >"$SYSTEMD_DIR/homesphere-update.path" <<UNIT
 [Unit]
 Description=HomeSphere: update requested from the web interface
-StartLimitIntervalSec=0
 
 [Path]
 PathChanged=$UPD
@@ -587,7 +607,9 @@ UNIT
     cat >"$SYSTEMD_DIR/homesphere-update.service" <<UNIT
 [Unit]
 Description=HomeSphere: update
-StartLimitIntervalSec=0
+# Moderate rate limit for path events (a core spamming the directory).
+StartLimitIntervalSec=60
+StartLimitBurst=10
 
 [Service]
 Type=oneshot
@@ -597,7 +619,6 @@ UNIT
     cat >"$SYSTEMD_DIR/homesphere-check.path" <<UNIT
 [Unit]
 Description=HomeSphere: update check requested from the web interface
-StartLimitIntervalSec=0
 
 [Path]
 PathChanged=$UPD
@@ -608,7 +629,17 @@ UNIT
     cat >"$SYSTEMD_DIR/homesphere-check.service" <<UNIT
 [Unit]
 Description=HomeSphere: check for updates
-StartLimitIntervalSec=0
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+$env_lines
+ExecStart=$BIN check --from-request
+UNIT
+    cat >"$SYSTEMD_DIR/homesphere-check-timer.service" <<UNIT
+[Unit]
+Description=HomeSphere: scheduled check for updates
 
 [Service]
 Type=oneshot
@@ -622,7 +653,7 @@ Description=HomeSphere: check for updates regularly
 [Timer]
 OnBootSec=5min
 OnUnitActiveSec=6h
-Unit=homesphere-check.service
+Unit=homesphere-check-timer.service
 
 [Install]
 WantedBy=timers.target
@@ -631,7 +662,7 @@ UNIT
     systemctl daemon-reload
     systemctl enable --now homesphere-update.path homesphere-check.path homesphere-check.timer
     # A first check right away, so the web interface sees the agent.
-    systemctl start --no-block homesphere-check.service
+    systemctl start --no-block homesphere-check-timer.service
     say "Agent installiert: die Oberfläche kann jetzt prüfen und aktualisieren (Verwaltung, System, Aktualisierung)."
 }
 
@@ -640,6 +671,10 @@ cmd_uninstall_agent() {
     systemctl disable --now homesphere-update.path homesphere-check.path homesphere-check.timer || true
     for u in $UNITS; do rm -f "$SYSTEMD_DIR/$u"; done
     systemctl daemon-reload
+    # Without the agent nothing is current any more: the interface must not
+    # keep seeing an agent (the core also stops counting it after 13 hours).
+    rm -f "$STATUS_DIR/status.json" "$STATUS_DIR/.status.tmp"
+    rm -rf "${STATE:?}"
     say "Agent entfernt."
 }
 

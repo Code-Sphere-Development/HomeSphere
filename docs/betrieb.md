@@ -126,12 +126,16 @@ Host an; der Kern selbst hat keinen Zugriff auf den Host. Einmalig auf dem Serve
    sudo homesphere uninstall-agent   # wieder entfernen
    ```
 
-`install-agent` legt drei Units an: `homesphere-update.path` und `homesphere-check.path` (beobachten
-`/opt/smarthome/data/core/update/` mit `PathChanged=`) sowie `homesphere-check.timer` (Prüfung 5 Minuten nach dem Start und
-alle 6 Stunden). Der Update-Dienst führt `homesphere update --yes --from-request` aus und tut nur etwas, wenn dort eine
-neue Datei `request` liegt; der Prüf-Dienst führt `homesphere check` aus. Die Pfade stammen aus `SMARTHOME_DIR` und
+`install-agent` legt Units an: `homesphere-update.path` und `homesphere-check.path` (beobachten
+`/opt/smarthome/data/core/update/` mit `PathChanged=`), `homesphere-update.service` (`update --yes --from-request`),
+`homesphere-check.service` (`check --from-request`) und `homesphere-check.timer` mit `homesphere-check-timer.service`
+(`check`: Prüfung 5 Minuten nach dem Start und alle 6 Stunden). Jeder Dienst bearbeitet nur eine neue Datei `request`
+beziehungsweise `check-request` (je eine eigene Marke); eine Datei mit einem Datum mehr als eine Minute in der Zukunft wird
+ignoriert. Die Dienste mit Pfad-Auslöser haben ein Startlimit (10 Starts in 60 s). Die Pfade stammen aus `SMARTHOME_DIR` und
 `HOMESPHERE_SRC` zum Zeitpunkt der Installation (nur `A-Z a-z 0-9 . _ / -`). Ohne Agent bleiben die Knöpfe gesperrt und die
-Seite verweist hierher.
+Seite verweist hierher. `uninstall-agent` entfernt die Units sowie `update-status/status.json` und `update-state/`; die
+Oberfläche hält den Agenten spätestens 13 Stunden nach der letzten Prüfung für fehlend. Wird eine Anforderung innerhalb von
+90 Sekunden nicht abgeholt, meldet die Seite das.
 
 Sicherheit: Root schreibt, löscht und ändert nichts im Baum des Kerns (`data/core/…`), denn der Kern könnte jeden Pfad dort
 durch einen Link ersetzen.
@@ -141,7 +145,7 @@ durch einen Link ersetzen.
   `SMARTHOME_UPDATE_STATUS_DIR` ändert den Pfad). Der Kern liest die Datei begrenzt (64 KiB) und feldweise geprüft; fehlt sie,
   gibt es keinen Agenten.
 - **Anforderungen:** Der Kern schreibt `data/core/update/request` mit jeweils neuem Inhalt und räumt sie selbst auf (sobald
-  das Update läuft, nach 10 Minuten spätestens). Root betrachtet nur die Metadaten: „neu“ heißt eine reguläre Datei (`find -P`,
+  das Update läuft, nach 25 Minuten spätestens, das ist länger als die Wartezeit des Dienstes auf die Sperre). Root betrachtet nur die Metadaten: „neu“ heißt eine reguläre Datei (`find -P`,
   folgt nie einem Link, auch nicht dem Verzeichnis), die jünger ist als die Marke `/opt/smarthome/update-state/last-request`
   (root). Den Inhalt liest er nie, es sind keine Befehle oder Parameter darin.
 - Beim Start der neuen Version ist HomeSphere einige Minuten nicht erreichbar; die Seite lädt dann selbst neu. Startet sie
