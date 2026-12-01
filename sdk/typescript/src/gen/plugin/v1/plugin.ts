@@ -102,6 +102,8 @@ export interface PluginMessage {
   log?: Log | undefined;
   ready?: Ready | undefined;
   streamResult?: StreamResult | undefined;
+  providerResult?: ProviderResult | undefined;
+  providerChanged?: ProviderChanged | undefined;
 }
 
 /** CoreMessage is sent from the core to the plugin. */
@@ -113,6 +115,7 @@ export interface CoreMessage {
   configChanged?: ConfigChanged | undefined;
   shutdown?: Shutdown | undefined;
   streamRequest?: StreamRequest | undefined;
+  providerRequest?: ProviderRequest | undefined;
 }
 
 /** Hello is the first message of a session. */
@@ -199,6 +202,28 @@ export interface StreamResult {
   errorCode: string;
 }
 
+/**
+ * ProviderResult answers ProviderRequest. payload_json is the JSON result of
+ * the operation (see sdk/go/pluginsdk for the types). error_code is snake_case;
+ * "unsupported" means the plugin cannot do the operation.
+ */
+export interface ProviderResult {
+  requestId: string;
+  ok: boolean;
+  payloadJson: string;
+  errorCode: string;
+}
+
+/**
+ * ProviderChanged tells the core that data of a provider changed so it can
+ * reconcile at once: kind is "tasks" or "calendar", ids are the list or
+ * calendar ids concerned (empty: all of the plugin's).
+ */
+export interface ProviderChanged {
+  kind: string;
+  ids: string[];
+}
+
 /** Log is a log line of the plugin; level is debug, info, warn or error. */
 export interface Log {
   level: string;
@@ -255,6 +280,18 @@ export interface SnapshotRequest {
 export interface StreamRequest {
   requestId: string;
   externalCapabilityId: string;
+}
+
+/**
+ * ProviderRequest asks a plugin that declares provides: [tasks] or
+ * [calendar] for tasks or calendar data. kind is "tasks" or "calendar", op
+ * the operation, payload_json its JSON parameters.
+ */
+export interface ProviderRequest {
+  requestId: string;
+  kind: string;
+  op: string;
+  payloadJson: string;
 }
 
 /** ConfigChanged carries the new configuration (secrets in plain text). */
@@ -323,6 +360,8 @@ function createBasePluginMessage(): PluginMessage {
     log: undefined,
     ready: undefined,
     streamResult: undefined,
+    providerResult: undefined,
+    providerChanged: undefined,
   };
 }
 
@@ -357,6 +396,12 @@ export const PluginMessage: MessageFns<PluginMessage> = {
     }
     if (message.streamResult !== undefined) {
       StreamResult.encode(message.streamResult, writer.uint32(82).fork()).join();
+    }
+    if (message.providerResult !== undefined) {
+      ProviderResult.encode(message.providerResult, writer.uint32(90).fork()).join();
+    }
+    if (message.providerChanged !== undefined) {
+      ProviderChanged.encode(message.providerChanged, writer.uint32(98).fork()).join();
     }
     return writer;
   },
@@ -454,6 +499,22 @@ export const PluginMessage: MessageFns<PluginMessage> = {
             message.streamResult = StreamResult.decode(reader, reader.uint32());
             continue;
           }
+          case 11: {
+            if (tag !== 90) {
+              break;
+            }
+
+            message.providerResult = ProviderResult.decode(reader, reader.uint32());
+            continue;
+          }
+          case 12: {
+            if (tag !== 98) {
+              break;
+            }
+
+            message.providerChanged = ProviderChanged.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -506,6 +567,16 @@ export const PluginMessage: MessageFns<PluginMessage> = {
         : isSet(object.stream_result)
         ? StreamResult.fromJSON(object.stream_result)
         : undefined,
+      providerResult: isSet(object.providerResult)
+        ? ProviderResult.fromJSON(object.providerResult)
+        : isSet(object.provider_result)
+        ? ProviderResult.fromJSON(object.provider_result)
+        : undefined,
+      providerChanged: isSet(object.providerChanged)
+        ? ProviderChanged.fromJSON(object.providerChanged)
+        : isSet(object.provider_changed)
+        ? ProviderChanged.fromJSON(object.provider_changed)
+        : undefined,
     };
   },
 
@@ -541,6 +612,12 @@ export const PluginMessage: MessageFns<PluginMessage> = {
     if (message.streamResult !== undefined) {
       obj.streamResult = StreamResult.toJSON(message.streamResult);
     }
+    if (message.providerResult !== undefined) {
+      obj.providerResult = ProviderResult.toJSON(message.providerResult);
+    }
+    if (message.providerChanged !== undefined) {
+      obj.providerChanged = ProviderChanged.toJSON(message.providerChanged);
+    }
     return obj;
   },
 
@@ -573,6 +650,12 @@ export const PluginMessage: MessageFns<PluginMessage> = {
     message.streamResult = (object.streamResult !== undefined && object.streamResult !== null)
       ? StreamResult.fromPartial(object.streamResult)
       : undefined;
+    message.providerResult = (object.providerResult !== undefined && object.providerResult !== null)
+      ? ProviderResult.fromPartial(object.providerResult)
+      : undefined;
+    message.providerChanged = (object.providerChanged !== undefined && object.providerChanged !== null)
+      ? ProviderChanged.fromPartial(object.providerChanged)
+      : undefined;
     return message;
   },
 };
@@ -586,6 +669,7 @@ function createBaseCoreMessage(): CoreMessage {
     configChanged: undefined,
     shutdown: undefined,
     streamRequest: undefined,
+    providerRequest: undefined,
   };
 }
 
@@ -611,6 +695,9 @@ export const CoreMessage: MessageFns<CoreMessage> = {
     }
     if (message.streamRequest !== undefined) {
       StreamRequest.encode(message.streamRequest, writer.uint32(58).fork()).join();
+    }
+    if (message.providerRequest !== undefined) {
+      ProviderRequest.encode(message.providerRequest, writer.uint32(66).fork()).join();
     }
     return writer;
   },
@@ -684,6 +771,14 @@ export const CoreMessage: MessageFns<CoreMessage> = {
             message.streamRequest = StreamRequest.decode(reader, reader.uint32());
             continue;
           }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.providerRequest = ProviderRequest.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -721,6 +816,11 @@ export const CoreMessage: MessageFns<CoreMessage> = {
         : isSet(object.stream_request)
         ? StreamRequest.fromJSON(object.stream_request)
         : undefined,
+      providerRequest: isSet(object.providerRequest)
+        ? ProviderRequest.fromJSON(object.providerRequest)
+        : isSet(object.provider_request)
+        ? ProviderRequest.fromJSON(object.provider_request)
+        : undefined,
     };
   },
 
@@ -746,6 +846,9 @@ export const CoreMessage: MessageFns<CoreMessage> = {
     }
     if (message.streamRequest !== undefined) {
       obj.streamRequest = StreamRequest.toJSON(message.streamRequest);
+    }
+    if (message.providerRequest !== undefined) {
+      obj.providerRequest = ProviderRequest.toJSON(message.providerRequest);
     }
     return obj;
   },
@@ -775,6 +878,9 @@ export const CoreMessage: MessageFns<CoreMessage> = {
       : undefined;
     message.streamRequest = (object.streamRequest !== undefined && object.streamRequest !== null)
       ? StreamRequest.fromPartial(object.streamRequest)
+      : undefined;
+    message.providerRequest = (object.providerRequest !== undefined && object.providerRequest !== null)
+      ? ProviderRequest.fromPartial(object.providerRequest)
       : undefined;
     return message;
   },
@@ -1688,6 +1794,220 @@ export const StreamResult: MessageFns<StreamResult> = {
   },
 };
 
+function createBaseProviderResult(): ProviderResult {
+  return { requestId: "", ok: false, payloadJson: "", errorCode: "" };
+}
+
+export const ProviderResult: MessageFns<ProviderResult> = {
+  encode(message: ProviderResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.ok !== false) {
+      writer.uint32(16).bool(message.ok);
+    }
+    if (message.payloadJson !== "") {
+      writer.uint32(26).string(message.payloadJson);
+    }
+    if (message.errorCode !== "") {
+      writer.uint32(34).string(message.errorCode);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ProviderResult {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseProviderResult();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.ok = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.payloadJson = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.errorCode = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ProviderResult {
+    return {
+      requestId: isSet(object.requestId)
+        ? globalThis.String(object.requestId)
+        : isSet(object.request_id)
+        ? globalThis.String(object.request_id)
+        : "",
+      ok: isSet(object.ok) ? globalThis.Boolean(object.ok) : false,
+      payloadJson: isSet(object.payloadJson)
+        ? globalThis.String(object.payloadJson)
+        : isSet(object.payload_json)
+        ? globalThis.String(object.payload_json)
+        : "",
+      errorCode: isSet(object.errorCode)
+        ? globalThis.String(object.errorCode)
+        : isSet(object.error_code)
+        ? globalThis.String(object.error_code)
+        : "",
+    };
+  },
+
+  toJSON(message: ProviderResult): unknown {
+    const obj: any = {};
+    if (message.requestId !== "") {
+      obj.requestId = message.requestId;
+    }
+    if (message.ok !== false) {
+      obj.ok = message.ok;
+    }
+    if (message.payloadJson !== "") {
+      obj.payloadJson = message.payloadJson;
+    }
+    if (message.errorCode !== "") {
+      obj.errorCode = message.errorCode;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ProviderResult>, I>>(base?: I): ProviderResult {
+    return ProviderResult.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ProviderResult>, I>>(object: I): ProviderResult {
+    const message = createBaseProviderResult();
+    message.requestId = object.requestId ?? "";
+    message.ok = object.ok ?? false;
+    message.payloadJson = object.payloadJson ?? "";
+    message.errorCode = object.errorCode ?? "";
+    return message;
+  },
+};
+
+function createBaseProviderChanged(): ProviderChanged {
+  return { kind: "", ids: [] };
+}
+
+export const ProviderChanged: MessageFns<ProviderChanged> = {
+  encode(message: ProviderChanged, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.kind !== "") {
+      writer.uint32(10).string(message.kind);
+    }
+    for (const v of message.ids) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ProviderChanged {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseProviderChanged();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.kind = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.ids.push(reader.string());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ProviderChanged {
+    return {
+      kind: isSet(object.kind) ? globalThis.String(object.kind) : "",
+      ids: globalThis.Array.isArray(object?.ids) ? object.ids.map((e: any) => globalThis.String(e)) : [],
+    };
+  },
+
+  toJSON(message: ProviderChanged): unknown {
+    const obj: any = {};
+    if (message.kind !== "") {
+      obj.kind = message.kind;
+    }
+    if (message.ids?.length) {
+      obj.ids = message.ids;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ProviderChanged>, I>>(base?: I): ProviderChanged {
+    return ProviderChanged.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ProviderChanged>, I>>(object: I): ProviderChanged {
+    const message = createBaseProviderChanged();
+    message.kind = object.kind ?? "";
+    message.ids = object.ids?.map((e) => e) || [];
+    return message;
+  },
+};
+
 function createBaseLog(): Log {
   return { level: "", message: "" };
 }
@@ -2453,6 +2773,131 @@ export const StreamRequest: MessageFns<StreamRequest> = {
     const message = createBaseStreamRequest();
     message.requestId = object.requestId ?? "";
     message.externalCapabilityId = object.externalCapabilityId ?? "";
+    return message;
+  },
+};
+
+function createBaseProviderRequest(): ProviderRequest {
+  return { requestId: "", kind: "", op: "", payloadJson: "" };
+}
+
+export const ProviderRequest: MessageFns<ProviderRequest> = {
+  encode(message: ProviderRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.kind !== "") {
+      writer.uint32(18).string(message.kind);
+    }
+    if (message.op !== "") {
+      writer.uint32(26).string(message.op);
+    }
+    if (message.payloadJson !== "") {
+      writer.uint32(34).string(message.payloadJson);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ProviderRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseProviderRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.kind = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.op = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.payloadJson = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ProviderRequest {
+    return {
+      requestId: isSet(object.requestId)
+        ? globalThis.String(object.requestId)
+        : isSet(object.request_id)
+        ? globalThis.String(object.request_id)
+        : "",
+      kind: isSet(object.kind) ? globalThis.String(object.kind) : "",
+      op: isSet(object.op) ? globalThis.String(object.op) : "",
+      payloadJson: isSet(object.payloadJson)
+        ? globalThis.String(object.payloadJson)
+        : isSet(object.payload_json)
+        ? globalThis.String(object.payload_json)
+        : "",
+    };
+  },
+
+  toJSON(message: ProviderRequest): unknown {
+    const obj: any = {};
+    if (message.requestId !== "") {
+      obj.requestId = message.requestId;
+    }
+    if (message.kind !== "") {
+      obj.kind = message.kind;
+    }
+    if (message.op !== "") {
+      obj.op = message.op;
+    }
+    if (message.payloadJson !== "") {
+      obj.payloadJson = message.payloadJson;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ProviderRequest>, I>>(base?: I): ProviderRequest {
+    return ProviderRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ProviderRequest>, I>>(object: I): ProviderRequest {
+    const message = createBaseProviderRequest();
+    message.requestId = object.requestId ?? "";
+    message.kind = object.kind ?? "";
+    message.op = object.op ?? "";
+    message.payloadJson = object.payloadJson ?? "";
     return message;
   },
 };
