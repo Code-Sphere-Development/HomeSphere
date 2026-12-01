@@ -61,7 +61,7 @@ func TestProviderChangedFloodIsDebounced(t *testing.T) {
 	h.providerChanged(p, &pluginpb.ProviderChanged{Kind: "tasks", Ids: []string{"b"}})
 	select {
 	case ev := <-ch:
-		if e := ev.Payload.(provider.ChangedEvent); e.IDs != nil && e.Kind == "tasks" && len(e.IDs) != 0 {
+		if e := ev.Payload.(provider.ChangedEvent); !slices.Equal(e.IDs, []string{"a"}) {
 			t.Fatalf("immediate event %+v", e)
 		}
 	case <-time.After(time.Second):
