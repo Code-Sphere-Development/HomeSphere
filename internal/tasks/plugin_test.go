@@ -207,6 +207,12 @@ func TestSyncMirrorsTheSource(t *testing.T) {
 	if err := f.st.SyncList(ctx, l.ID); err != nil {
 		t.Fatal(err)
 	}
+	if ts := f.tasks(l); len(ts) != 2 {
+		t.Fatalf("missing once: not deleted yet: %+v", ts)
+	}
+	if err := f.st.SyncList(ctx, l.ID); err != nil { // missing twice in a row
+		t.Fatal(err)
+	}
 	if ts := f.tasks(l); len(ts) != 1 || ts[0].ExternalID != "i1" {
 		t.Fatalf("after delete in the source: %+v", ts)
 	}
@@ -403,6 +409,7 @@ func TestExternalCompletionFiresOnce(t *testing.T) {
 	defer close(stop)
 	time.Sleep(50 * time.Millisecond) // Run subscribes
 
+	f.clock.Set(f.clock.Now().Add(time.Hour)) // after the task was mirrored
 	done := f.clock.Now().Add(-time.Minute)
 	f.fake.Do("ts", func(p *providertest.Plugin) { p.Items["l1"][0].Done, p.Items["l1"][0].DoneAt = true, &done })
 	for range 3 { // later reconciliations see the same state

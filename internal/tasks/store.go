@@ -47,10 +47,13 @@ type Store struct {
 	prov provider.Client
 	// locks serialize reconciliation and writes per plugin list.
 	locksMu sync.Mutex
-	locks   map[string]*sync.Mutex
+	locks   map[string]chan struct{}
 	kick    chan string // lists to reconcile soon (RunPluginSync)
 	// pluginInterval is tasks.plugin_sync_minutes (nil: the default).
 	pluginInterval func(context.Context) time.Duration
+	// syncDelay is how long RunPluginSync collects lists to reconcile
+	// before it does (0: DefaultSyncDelay).
+	syncDelay time.Duration
 }
 
 // NewStore creates a Store. clock is the time source (nil: time.Now). The
@@ -68,7 +71,7 @@ func NewStore(db *store.DB, clock func() time.Time) *Store {
 		loc:             func() *time.Location { return time.Local },
 		doneVisibleDays: func(context.Context) int { return DefaultDoneVisibleDays },
 		historyDays:     func(context.Context) int { return DefaultHistoryDays },
-		locks:           map[string]*sync.Mutex{},
+		locks:           map[string]chan struct{}{},
 		kick:            make(chan string, 64),
 	}
 }
@@ -283,6 +286,7 @@ func (s *Store) DeleteList(ctx context.Context, id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
+	s.dropLock(id)
 	return nil
 }
 

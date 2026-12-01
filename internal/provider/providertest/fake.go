@@ -26,6 +26,13 @@ type Plugin struct {
 	// Fail makes every request of an operation fail with that plugin error
 	// code ("" none), by operation name.
 	Fail map[string]string
+	// Null makes an operation answer JSON null.
+	Null map[string]bool
+	// Report makes items carry Completions (a non-nil slice from History,
+	// by item id); complete and uncomplete keep History. Without it the
+	// plugin reports no completions (nil).
+	Report  bool
+	History map[string][]provider.TaskCompletion
 
 	Lists     []provider.TaskList
 	Items     map[string][]provider.TaskItem // by list id
@@ -53,7 +60,7 @@ func (f *Fake) Add(id, name string, kinds ...string) *Plugin {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p := &Plugin{Name: name, Kinds: kinds, Items: map[string][]provider.TaskItem{}, Occs: map[string][]provider.Occurrence{},
-		Fail: map[string]string{}}
+		Fail: map[string]string{}, Null: map[string]bool{}, History: map[string][]provider.TaskCompletion{}}
 	f.plugins[id] = p
 	return p
 }
@@ -148,6 +155,19 @@ func (f *Fake) Request(_ context.Context, id, kind, op string, in, out any) erro
 	if err != nil {
 		return err
 	}
+	switch v := res.(type) {
+	case provider.TaskItem:
+		res = p.decorate(v)
+	case []provider.TaskItem:
+		cp := make([]provider.TaskItem, len(v))
+		for i, it := range v {
+			cp[i] = p.decorate(it)
+		}
+		res = cp
+	}
+	if p.Null[op] {
+		res = nil
+	}
 	if out == nil {
 		return nil
 	}
@@ -156,6 +176,14 @@ func (f *Fake) Request(_ context.Context, id, kind, op string, in, out any) erro
 		return err
 	}
 	return json.Unmarshal(b, out)
+}
+
+// decorate adds the completions of a reporting plugin to an item.
+func (p *Plugin) decorate(it provider.TaskItem) provider.TaskItem {
+	if p.Report {
+		it.Completions = append([]provider.TaskCompletion{}, p.History[it.ID]...)
+	}
+	return it
 }
 
 func decode[T any](payload []byte) (T, error) {
@@ -251,11 +279,13 @@ func (f *Fake) handle(p *Plugin, kind, op string, payload []byte) (any, error) {
 		}
 		switch {
 		case op == "uncomplete":
+			p.History[it.ID] = slices.DeleteFunc(p.History[it.ID], func(c provider.TaskCompletion) bool { return c.Planned == r.Planned })
 			it.Done, it.DoneAt = false, nil
 			if it.Recurring && len(r.Planned) >= 10 { // back to the planned occurrence
 				it.DueDate = r.Planned[:10]
 			}
 		case it.Recurring && it.DueDate != "":
+			p.History[it.ID] = append(p.History[it.ID], provider.TaskCompletion{Planned: r.Planned, DoneAt: f.Now()})
 			d, err := time.Parse(time.DateOnly, it.DueDate)
 			if err != nil {
 				return nil, err
@@ -263,6 +293,7 @@ func (f *Fake) handle(p *Plugin, kind, op string, payload []byte) (any, error) {
 			it.DueDate = d.AddDate(0, 0, 7).Format(time.DateOnly)
 		default:
 			now := f.Now()
+			p.History[it.ID] = append(p.History[it.ID], provider.TaskCompletion{Planned: r.Planned, DoneAt: now})
 			it.Done, it.DoneAt = true, &now
 		}
 		return *it, nil
