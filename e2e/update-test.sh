@@ -634,7 +634,13 @@ homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "stable mit älter
 grep -q "Kein neueres Release" /tmp/out && ok "älterer Tag: kein neueres Release" || { cat /tmp/out; bad "keine Meldung"; }
 expect "$(wc -l <$F/built)" "$builds" "älterer Tag: kein Build"
 expect "$(gb rev-parse HEAD)" "$head_before" "älterer Tag: Checkout bleibt (kein Downgrade)"
-# C: a fresh install from main (no installed-commits/-version) with an older tag stays on main's commit.
+# C: a fresh install from main (no installed-commits/-version), main beyond all tags: stays on main's commit.
+echo late >/tmp/w-HomeSphere/rel
+commit HomeSphere "nach allen Tags"
+gb fetch -q
+gb checkout -q main
+gb merge -q --ff-only origin/main
+head_before="$(gb rev-parse HEAD)"
 rm /opt/smarthome/installed-commits /opt/smarthome/installed-version
 chk "frische Installation"
 expect "$(st .target)" "" "frische Installation: älterer Tag ist kein Ziel"
@@ -678,6 +684,45 @@ grep -q "abgewichen" /tmp/out && ok "abgewichenes main stoppt das beta-Update" |
 expect "$(gb rev-parse HEAD)" "$local_sha" "lokaler Commit bleibt (kein Reset)"
 gb reset -q --hard origin/main
 rm "$UPD/channel-beta"
+
+# 9o. A release tag that moved on GitHub is not accepted silently (no --force): check and update stop.
+tip_before="$(gb rev-parse "v0.14.0^{commit}")"
+git -C /tmp/w-HomeSphere tag -f v0.14.0 "$OLD" >/dev/null
+git -C /tmp/w-HomeSphere push -q -f /remote/HomeSphere.git v0.14.0
+chk "verschobener Tag"
+case "$(st .needs_attention)" in *"v0.14.0 wurde auf GitHub verschoben"*) ok "verschobener Tag: Hinweis in status.json" ;; *) cat "$STAT/status.json"; bad "kein Hinweis" ;; esac
+expect "$(st .available)" false "verschobener Tag: nichts verfügbar"
+expect "$(st .target)" "" "verschobener Tag: kein Ziel"
+expect "$(gb rev-parse "v0.14.0^{commit}")" "$tip_before" "verschobener Tag: lokaler Tag bleibt, wie er war"
+builds="$(wc -l <$F/built)"
+if homesphere update --yes >/tmp/out 2>&1; then bad "Update trotz verschobenem Tag"; fi
+expect "$(st .state)" failed "verschobener Tag: Update fehlgeschlagen"
+case "$(st .message)" in *"v0.14.0 wurde auf GitHub verschoben"*) ok "verschobener Tag: Meldung im Status" ;; *) cat "$STAT/status.json"; bad "keine Meldung" ;; esac
+expect "$(wc -l <$F/built)" "$builds" "verschobener Tag: kein Build"
+expect "$(gb rev-parse "v0.14.0^{commit}")" "$tip_before" "verschobener Tag: auch nach dem Update-Versuch unverändert"
+# The same on beta: fail closed as well.
+touch "$UPD/channel-beta"
+chk "verschobener Tag, beta"
+expect "$(st .available)" false "verschobener Tag, beta: nichts verfügbar"
+rm "$UPD/channel-beta"
+# Manual resolution: after checking, fetch by hand with --force; the note is gone.
+gb fetch -q --tags --force
+chk "nach manuellem Holen"
+expect "$(st .needs_attention | grep -c verschoben)" 0 "nach manuellem fetch --force: kein Hinweis auf verschobenen Tag"
+
+# 9p. The highest release is blocked (older commit): it is reported, but a lower release that is a
+# descendant is offered. v0.14.0 now points to an older commit; v0.13.0 does as well.
+expect "$(st .blocked_release)" v0.14.0 "höchstes Release blockiert gemeldet"
+case "$(st .needs_attention)" in *"v0.14.0 liegt nicht auf dem laufenden Stand"*"nicht installiert") ok "blockiertes Release: Hinweis" ;; *) cat "$STAT/status.json"; bad "kein Hinweis" ;; esac
+expect "$(st .target)" "" "ohne passendes Release kein Ziel"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "Update mit blockiertem Release"; }
+grep -q "nicht installiert" /tmp/out && ok "update nennt das blockierte Release" || { cat /tmp/out; bad "keine Meldung"; }
+expect "$(gb rev-parse HEAD)" "$head_before" "blockiertes Release: Kern bleibt"
+tagrel v0.12.5
+chk "Nachfolger unter dem blockierten Release"
+expect "$(st .target)" v0.12.5 "niedrigeres Release auf einem Nachfolger wird angeboten"
+expect "$(st .blocked_release)" v0.14.0 "das blockierte höhere Release bleibt sichtbar"
+expect "$(st .latest_release.tag)" v0.14.0 "neuestes Release bleibt das höchste"
 
 # 9n. A force-push on main: the installed commit is gone upstream; check still offers the new state.
 touch "$UPD/channel-beta"
