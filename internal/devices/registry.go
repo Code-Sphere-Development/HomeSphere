@@ -14,19 +14,20 @@ import (
 	"smarthome/internal/store"
 )
 
-const deviceCols = `d.id, d.name, COALESCE(d.area_id,''), d.manufacturer, d.model, d.category, d.is_group, d.area_from_import, d.created_at`
+const deviceCols = `d.id, d.name, COALESCE(d.area_id,''), d.manufacturer, d.model, d.category, d.is_group, d.area_from_import, d.created_at, d.disabled`
 
 func scanDevice(sc rowScanner, extra ...any) (Device, error) {
 	var (
 		d              Device
 		isGroup, fromI int
+		disabled       int
 		created        string
 	)
-	dest := append([]any{&d.ID, &d.Name, &d.AreaID, &d.Manufacturer, &d.Model, &d.Category, &isGroup, &fromI, &created}, extra...)
+	dest := append([]any{&d.ID, &d.Name, &d.AreaID, &d.Manufacturer, &d.Model, &d.Category, &isGroup, &fromI, &created, &disabled}, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		return Device{}, err
 	}
-	d.IsGroup, d.AreaFromImport = isGroup != 0, fromI != 0
+	d.IsGroup, d.AreaFromImport, d.Disabled = isGroup != 0, fromI != 0, disabled != 0
 	t, err := store.ParseTime(created)
 	if err != nil {
 		return Device{}, fmt.Errorf("devices: device %s: bad created_at: %w", d.ID, err)
@@ -98,7 +99,8 @@ func (r *Registry) GetCapability(ctx context.Context, id string) (Capability, er
 	return c, err
 }
 
-// UpdateDevice changes name, area and/or category. Changing the area by hand
+// UpdateDevice changes name, area, category and/or the disabled flag (see
+// Device.Disabled). Changing the area by hand
 // clears AreaFromImport so a later import does not overwrite the choice.
 // The category changes how capabilities are shown, so group types follow.
 func (r *Registry) UpdateDevice(ctx context.Context, id string, p DevicePatch) error {
@@ -125,6 +127,11 @@ func (r *Registry) UpdateDevice(ctx context.Context, id string, p DevicePatch) e
 				return err
 			}
 		}
+		if p.Disabled != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE devices SET disabled=? WHERE id=?`, b2i(*p.Disabled), id); err != nil {
+				return err
+			}
+		}
 		if p.AreaID != nil {
 			var area any
 			if *p.AreaID != "" {
@@ -137,8 +144,8 @@ func (r *Registry) UpdateDevice(ctx context.Context, id string, p DevicePatch) e
 				return err
 			}
 		}
-		if p.Category != nil {
-			return syncGroupsTx(ctx, tx, eff)
+		if p.Category != nil || p.Disabled != nil {
+			return syncGroupsTx(ctx, tx, eff) // a disabled member leaves its groups' state
 		}
 		return nil
 	})
@@ -354,8 +361,8 @@ func (r *Registry) ListVisible(ctx context.Context, a policy.Actor) ([]DeviceVie
 			return nil, err
 		}
 		dev, ok := devs.get(c.DeviceID)
-		if !ok || c.Disabled {
-			continue // a disabled capability exists only for the administration
+		if !ok || c.Disabled || dev.Disabled {
+			continue // a disabled capability or device exists only for the administration
 		}
 		st, err := raw.state()
 		if err != nil {

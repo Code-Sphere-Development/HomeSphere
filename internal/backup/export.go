@@ -106,6 +106,7 @@ type Device struct {
 	Model             string             `yaml:"model"`
 	Category          string             `yaml:"category"`
 	AreaFromImport    bool               `yaml:"area_from_import"`
+	Disabled          bool               `yaml:"disabled,omitempty"`
 	Capabilities      []Capability       `yaml:"capabilities"`
 	PluginDevices     []PluginDevice     `yaml:"plugin_devices,omitempty"`
 	ManualAssignments []ManualAssignment `yaml:"manual_assignments,omitempty"`
@@ -498,7 +499,7 @@ func loadDevices(ctx context.Context, q querier, c *config) error {
 			pname sql.NullString
 			group bool
 		)
-		if err := r.Scan(&d.ID, &d.Name, &pname, &area, &d.Manufacturer, &d.Model, &d.Category, &d.AreaFromImport, &group); err != nil {
+		if err := r.Scan(&d.ID, &d.Name, &pname, &area, &d.Manufacturer, &d.Model, &d.Category, &d.AreaFromImport, &group, &d.Disabled); err != nil {
 			return err
 		}
 		if area.Valid {
@@ -512,7 +513,7 @@ func loadDevices(ctx context.Context, q querier, c *config) error {
 		isGroup[d.ID] = group
 		order = append(order, d.ID)
 		return nil
-	}, `SELECT id, name, plugin_name, area_id, manufacturer, model, category, area_from_import, is_group FROM devices ORDER BY id`)
+	}, `SELECT id, name, plugin_name, area_id, manufacturer, model, category, area_from_import, is_group, disabled FROM devices ORDER BY id`)
 	if err != nil {
 		return err
 	}

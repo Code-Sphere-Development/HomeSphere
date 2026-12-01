@@ -294,6 +294,8 @@ func (s *server) commandError(w http.ResponseWriter, r *http.Request, err error)
 		notFound(w, r)
 	case errors.Is(err, devices.ErrForbidden):
 		writeError(w, http.StatusForbidden, CodeForbidden, "no control right")
+	case errors.Is(err, devices.ErrDeviceDisabled):
+		writeError(w, http.StatusConflict, CodeDeviceDisabled, "device is disabled")
 	case errors.Is(err, devices.ErrConfirmationRequired):
 		writeError(w, http.StatusConflict, CodeConfirmationRequired, "confirmation required")
 	case errors.Is(err, devices.ErrPINInvalid):

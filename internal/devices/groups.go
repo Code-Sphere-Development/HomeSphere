@@ -474,9 +474,11 @@ func reportedOn(reported sql.NullString) bool {
 // recomputeGroupStateTx derives the state of a group capability from the
 // stored states of its direct members and stores it if it changed.
 func recomputeGroupStateTx(ctx context.Context, tx *sql.Tx, groupCapID, groupDevID string, at time.Time) (StateEvent, bool, error) {
+	// Members of a disabled device are ignored.
 	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(s.availability, 'unknown'), s.reported FROM group_members gm
 		LEFT JOIN capability_state s ON s.capability_id = gm.member_capability_id
-		WHERE gm.group_capability_id = ?`, groupCapID)
+		JOIN capabilities mc ON mc.id = gm.member_capability_id JOIN devices md ON md.id = mc.device_id
+		WHERE gm.group_capability_id = ? AND md.disabled = 0`, groupCapID)
 	if err != nil {
 		return StateEvent{}, false, err
 	}

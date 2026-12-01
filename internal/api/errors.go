@@ -23,6 +23,7 @@ const (
 	CodeConfirmationRequired = "confirmation_required"
 	CodePINInvalid           = "pin_invalid"
 	CodeUnavailable          = "unavailable"
+	CodeDeviceDisabled       = "device_disabled"
 	CodeAccountLocked        = "account_locked"
 	CodeTOTPRequired         = "totp_required"
 	CodeTOTPEnrollment       = "totp_enrollment_required"

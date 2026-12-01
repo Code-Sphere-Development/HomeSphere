@@ -325,7 +325,7 @@ func (r *runner) commandStep(ctx context.Context, path, typ, capID string, cmd d
 		s.Result, s.Reason = StepRefused, ReasonSecurity
 	case errors.Is(err, devices.ErrPINInvalid):
 		s.Result, s.Reason = StepRefused, ReasonPIN
-	case errors.Is(err, devices.ErrUnavailable):
+	case errors.Is(err, devices.ErrUnavailable), errors.Is(err, devices.ErrDeviceDisabled):
 		s.Result, s.Reason = StepUnavailable, ReasonUnavailable
 	case errors.Is(err, devices.ErrInvalidCommand):
 		s.Result, s.Reason, s.Error = StepError, ReasonInvalid, err.Error()

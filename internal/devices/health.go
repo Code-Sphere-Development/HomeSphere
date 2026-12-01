@@ -109,7 +109,7 @@ func (r *Registry) HealthSnapshot(ctx context.Context) ([]CapHealth, error) {
 		COALESCE(s.availability, 'unknown'), s.availability_since, s.last_seen_at, s.reported, s.availability_reason
 		FROM capabilities c JOIN devices d ON d.id = c.device_id
 		LEFT JOIN capability_state s ON s.capability_id = c.id
-		WHERE d.is_group = 0 ORDER BY c.id`)
+		WHERE d.is_group = 0 AND d.disabled = 0 ORDER BY c.id`)
 	if err != nil {
 		return nil, err
 	}
