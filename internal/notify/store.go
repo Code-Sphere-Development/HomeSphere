@@ -100,6 +100,7 @@ func (s *db) upsert(ctx context.Context, userID string, level, title, body, key 
 		return Entry{}, false, err
 	}
 	err = s.Tx(ctx, func(tx *sql.Tx) error {
+		first = false // the transaction may run again
 		if key != "" {
 			row := tx.QueryRowContext(ctx, `SELECT `+entryCols+` FROM notifications
 				WHERE user_id = ? AND key = ? AND level = ? AND last_at >= ?

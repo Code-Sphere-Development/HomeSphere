@@ -22,15 +22,22 @@ type DB struct {
 // connection before it reports SQLITE_BUSY.
 const DefaultBusyTimeout = 15 * time.Second
 
-// txRetry bounds the retries of Tx after SQLITE_BUSY / SQLITE_LOCKED. SQLite's
+// txRetry bounds the retries of Tx after SQLITE_BUSY. SQLite's
 // busy handler is unfair, so a waiter can starve even beyond the busy timeout
 // while other writers keep taking the lock.
 type txRetry struct {
 	attempts int           // total attempts, including the first
 	min, max time.Duration // backoff bounds; it doubles from min up to max, jittered
+	// budget: no new attempt starts once this much time has passed since the
+	// first BEGIN, so a caller (API request) waits about busy timeout + budget
+	// at most instead of attempts x busy timeout.
+	budget time.Duration
 }
 
-var defaultTxRetry = txRetry{attempts: 5, min: 50 * time.Millisecond, max: time.Second}
+// DefaultTxBudget is the default total time budget of Tx retries.
+const DefaultTxBudget = 20 * time.Second
+
+var defaultTxRetry = txRetry{attempts: 5, min: 50 * time.Millisecond, max: time.Second, budget: DefaultTxBudget}
 
 // Open opens (creating if needed) the SQLite database at path with WAL,
 // foreign keys enforced and a 15s busy timeout on every connection.
@@ -64,8 +71,11 @@ func (d *DB) TxAttempts() int { return max(d.retry.attempts, 1) }
 // SQLITE_LOCKED (attempts counts the first try). For tests; call it before
 // the DB is shared between goroutines.
 func (d *DB) SetTxRetry(attempts int, minDelay, maxDelay time.Duration) {
-	d.retry = txRetry{attempts: max(attempts, 1), min: minDelay, max: maxDelay}
+	d.retry = txRetry{attempts: max(attempts, 1), min: minDelay, max: maxDelay, budget: d.retry.budget}
 }
+
+// SetTxBudget changes the total time budget of Tx retries (0: none). For tests.
+func (d *DB) SetTxBudget(b time.Duration) { d.retry.budget = b }
 
 // dsnFor builds the driver DSN as an SQLite URI. The path is percent-escaped
 // so '?', '#' and '%' in it are not taken for the query, fragment or an escape.
@@ -82,7 +92,7 @@ func dsnFor(path string, busy time.Duration) string {
 // Tx runs fn in a transaction; it commits if fn returns nil, else rolls back.
 // If fn panics the transaction is rolled back and the panic re-raised.
 //
-// If BEGIN, fn or COMMIT fail with SQLITE_BUSY or SQLITE_LOCKED, the whole
+// If BEGIN, fn or COMMIT fail with SQLITE_BUSY, the whole
 // transaction is rolled back and run again with a short, jittered backoff, up
 // to a few attempts; ctx cancellation ends the wait. fn must therefore be
 // safe to run again: no side effects outside tx (publishing, channel sends)
@@ -98,9 +108,13 @@ func (d *DB) TxN(ctx context.Context, attempts int, fn func(*sql.Tx) error) erro
 		attempts = 1
 	}
 	delay := d.retry.min
+	start := time.Now()
 	for attempt := 1; ; attempt++ {
 		err := d.txOnce(ctx, fn)
 		if err == nil || !IsBusy(err) || attempt >= attempts {
+			return err
+		}
+		if d.retry.budget > 0 && time.Since(start) >= d.retry.budget {
 			return err
 		}
 		// Jitter in [delay/2, delay]; the delay doubles up to the maximum.

@@ -96,6 +96,21 @@ func TestTxRetryStopsOnContextCancel(t *testing.T) {
 	}
 }
 
+func TestTxStopsRetryingAfterBudget(t *testing.T) {
+	db, path := openBusyTest(t)
+	db.SetTxRetry(100000, 10*time.Millisecond, 10*time.Millisecond)
+	db.SetTxBudget(200 * time.Millisecond)
+	holdWriteLock(t, path)
+	start := time.Now()
+	err := db.Tx(context.Background(), func(tx *sql.Tx) error { return nil })
+	if !IsBusy(err) {
+		t.Fatalf("err = %v, want SQLITE_BUSY once the budget is used up", err)
+	}
+	if d := time.Since(start); d < 200*time.Millisecond || d > 2*time.Second {
+		t.Fatalf("Tx took %v, want about the 200 ms budget plus one attempt", d)
+	}
+}
+
 func TestTxDoesNotRetryOtherErrors(t *testing.T) {
 	db := openTest(t)
 	runs := 0

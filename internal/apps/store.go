@@ -352,6 +352,7 @@ func (s *Store) Create(ctx context.Context, n NewApp) (App, error) {
 	id := ids.New()
 	now := store.FormatTime(s.now())
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		n := n // the transaction may run again: Position and Port are set on a copy
 		slug, err := uniqueSlug(ctx, tx, slugBase(n.Name))
 		if err != nil {
 			return err
