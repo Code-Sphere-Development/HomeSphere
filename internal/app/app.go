@@ -45,6 +45,7 @@ import (
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 	"smarthome/internal/secrets"
+	"smarthome/internal/selfupdate"
 	"smarthome/internal/settings"
 	"smarthome/internal/statistics"
 	"smarthome/internal/store"
@@ -134,6 +135,7 @@ type App struct {
 	alexa       *alexa.Service
 	health      *health.Service
 	backup      *backup.Service
+	selfUpdate  *selfupdate.Service
 	mqtt        *mqtt.Broker
 	hardware    *hardware.Detector
 	streams     *stream.Manager
@@ -231,6 +233,11 @@ func New(cfg Config) (*App, error) {
 		slog.Warn("app: sealed secrets cannot be opened with the secret key (restored from another installation without its recovery key?)",
 			"count", n, "key", l.SecretKey())
 		a.backup.SetSecretsUnreadable(n)
+	}
+	// The exchange with the host's update service (requests out, status in).
+	a.selfUpdate = selfupdate.New(l.UpdateDir(), nil)
+	if err := a.selfUpdate.Ensure(); err != nil {
+		slog.Warn("app: update directory", "err", err)
 	}
 	a.mqtt, err = newMQTT(db, a.settings, cfg)
 	if err != nil {
@@ -406,7 +413,7 @@ func New(cfg Config) (*App, error) {
 		Admins:       a.identity,
 		Audit:        a.audit,
 		Backup:       a.backup,
-		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram, a.appCheck, a.calendarSvc},
+		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram, a.appCheck, a.calendarSvc, a.selfUpdate},
 		DataDir:      l.Root,
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
@@ -492,6 +499,7 @@ func New(cfg Config) (*App, error) {
 		PluginGitHub:     a.pluginGH,
 		Streams:          a.streams,
 		Backup:           a.backup,
+		SelfUpdate:       a.selfUpdate,
 		Restart:          a.requestRestart,
 		Apps:             a.appsMgr,
 		AppService:       a.appService,
