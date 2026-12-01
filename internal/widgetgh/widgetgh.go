@@ -12,25 +12,19 @@ package widgetgh
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"smarthome/internal/dashboards"
+	"smarthome/internal/ghrelease"
 	"smarthome/internal/store"
-	"smarthome/internal/version"
 	"smarthome/internal/widgets"
 )
 
@@ -38,8 +32,7 @@ import (
 const APIBase = "https://api.github.com"
 
 const (
-	maxReleaseJSON = 1 << 20
-	fetchTimeout   = 30 * time.Second
+	fetchTimeout = 30 * time.Second
 	// FirstDelay and Interval pace the background update check.
 	FirstDelay = 2 * time.Minute
 	Interval   = 6 * time.Hour
@@ -47,9 +40,9 @@ const (
 
 var (
 	// ErrInvalidRepo: the input is no GitHub repository.
-	ErrInvalidRepo = errors.New("invalid repository")
+	ErrInvalidRepo = ghrelease.ErrInvalidRepo
 	// ErrNoRelease: no usable release (none, or no single zip asset).
-	ErrNoRelease = errors.New("no usable release")
+	ErrNoRelease = ghrelease.ErrNoRelease
 	// ErrNotFound: the package was not installed from GitHub.
 	ErrNotFound = errors.New("not installed from GitHub")
 	// ErrUpToDate: the installed release is the latest.
@@ -84,15 +77,7 @@ type Record struct {
 
 // UpdateAvailable says whether the last check found a newer release.
 func (r Record) UpdateAvailable() bool {
-	if r.LatestTag == "" || r.LatestTag == r.Tag {
-		return false
-	}
-	if r.LatestVersion != "" {
-		if c, err := version.Compare(r.LatestVersion, r.Version); err == nil {
-			return c > 0
-		}
-	}
-	return true // a new tag without a comparable version
+	return ghrelease.UpdateAvailable(r.Tag, r.Version, r.LatestTag, r.LatestVersion)
 }
 
 // Service installs and updates widget packages from GitHub.
@@ -114,46 +99,16 @@ func New(db *store.DB, w Installer, client func() (*http.Client, error), log *sl
 	return &Service{db: db, widgets: w, client: client, apiBase: APIBase, now: time.Now, log: log}
 }
 
-var repoPart = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})$`)
-
 // ParseRepo accepts "owner/name" or a github.com URL of the repository
 // (with or without .git, trailing path or slash) and returns "owner/name".
-func ParseRepo(raw string) (string, error) {
-	s := strings.TrimSpace(raw)
-	if strings.Contains(s, "://") {
-		u, err := url.Parse(s)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil ||
-			(strings.ToLower(u.Hostname()) != "github.com" && strings.ToLower(u.Hostname()) != "www.github.com") {
-			return "", fmt.Errorf("%w: only github.com repositories", ErrInvalidRepo)
-		}
-		s = u.Path
-	} else if strings.HasPrefix(strings.ToLower(s), "github.com/") {
-		s = s[len("github.com/"):]
-	}
-	parts := strings.Split(strings.Trim(s, "/"), "/")
-	if len(parts) < 2 {
-		return "", fmt.Errorf("%w: expected owner/name", ErrInvalidRepo)
-	}
-	owner, name := parts[0], strings.TrimSuffix(parts[1], ".git")
-	if !repoPart.MatchString(owner) || !repoPart.MatchString(name) || name == "." || name == ".." {
-		return "", fmt.Errorf("%w: expected owner/name", ErrInvalidRepo)
-	}
-	return owner + "/" + name, nil
-}
+func ParseRepo(raw string) (string, error) { return ghrelease.ParseRepo(raw) }
 
 // release is the part of GitHub's release object used here.
-type release struct {
-	Tag    string `json:"tag_name"`
-	Assets []struct {
-		Name string `json:"name"`
-		URL  string `json:"browser_download_url"`
-		Size int64  `json:"size"`
-	} `json:"assets"`
-}
+type release = ghrelease.Release
 
 // asset picks the package of a release: its only .zip asset, or among
 // several the only one whose name contains "widget".
-func (r release) asset() (name, rawURL string, size int64, err error) {
+func releaseAsset(r release) (name, rawURL string, size int64, err error) {
 	type a = struct {
 		name, url string
 		size      int64
@@ -180,110 +135,36 @@ func (r release) asset() (name, rawURL string, size int64, err error) {
 	return pick[0].name, pick[0].url, pick[0].size, nil
 }
 
-// tagVersion is the semantic version of a tag ("v1.2.0" → "1.2.0"), or "".
-func tagVersion(tag string) string {
-	v := strings.TrimPrefix(strings.TrimPrefix(tag, "v"), "V")
-	if _, err := version.Compare(v, v); err != nil {
-		return ""
-	}
-	return v
-}
+func tagVersion(tag string) string { return ghrelease.TagVersion(tag) }
 
-func (s *Service) get(ctx context.Context, c *http.Client, rawURL string, limit int64, accept string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", accept)
-	req.Header.Set("User-Agent", "HomeSphere")
-	resp, err := c.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("%w: no release found", ErrNoRelease)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub answered HTTP %d", resp.StatusCode)
-	}
-	if resp.ContentLength > limit {
-		return nil, fmt.Errorf("%w: larger than %d bytes", widgets.ErrTooLarge, limit)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%w: larger than %d bytes", widgets.ErrTooLarge, limit)
-	}
-	return data, nil
-}
-
-// latest fetches the latest (non-prerelease) release of repo.
-func (s *Service) latest(ctx context.Context, c *http.Client, repo string) (release, error) {
-	data, err := s.get(ctx, c, s.apiBase+"/repos/"+repo+"/releases/latest", maxReleaseJSON, "application/vnd.github+json")
-	if err != nil {
-		return release{}, err
-	}
-	var r release
-	if err := json.Unmarshal(data, &r); err != nil || r.Tag == "" {
-		return release{}, fmt.Errorf("%w: unreadable release", ErrNoRelease)
-	}
-	return r, nil
+// gh is the shared GitHub client with this service's settings.
+func (s *Service) gh() *ghrelease.Client {
+	return &ghrelease.Client{HTTP: s.client, APIBase: s.apiBase, AllowHTTP: s.allowHTTP,
+		DownloadTimeout: fetchTimeout, TooLarge: widgets.ErrTooLarge}
 }
 
 // fetch downloads the package of the latest release of repo.
 func (s *Service) fetch(ctx context.Context, repo string) (release, []byte, string, error) {
-	c, err := s.client()
+	g := s.gh()
+	r, err := g.Latest(ctx, repo)
 	if err != nil {
 		return release{}, nil, "", err
 	}
-	defer c.CloseIdleConnections()
-	s.httpsOnly(c)
-	r, err := s.latest(ctx, c, repo)
+	_, assetURL, size, err := releaseAsset(r)
 	if err != nil {
 		return release{}, nil, "", err
 	}
-	_, assetURL, size, err := r.asset()
+	var buf bytes.Buffer
+	_, sum, err := g.Download(ctx, assetURL, size, widgets.MaxPackageBytes, &buf)
 	if err != nil {
 		return release{}, nil, "", err
 	}
-	if u, err := url.Parse(assetURL); err != nil || !s.schemeOK(u.Scheme) {
-		return release{}, nil, "", fmt.Errorf("%w: asset URL is not https", ErrNoRelease)
-	}
-	data, err := s.get(ctx, c, assetURL, widgets.MaxPackageBytes, "application/octet-stream")
-	if err != nil {
-		return release{}, nil, "", err
-	}
-	if size > 0 && int64(len(data)) != size {
-		return release{}, nil, "", fmt.Errorf("%w: download has %d bytes, release says %d", ErrNoRelease, len(data), size)
-	}
-	sum := sha256.Sum256(data)
-	return r, data, hex.EncodeToString(sum[:]), nil
-}
-
-// schemeOK allows https only (plain http in tests).
-func (s *Service) schemeOK(scheme string) bool {
-	return scheme == "https" || (s.allowHTTP && scheme == "http")
+	return r, buf.Bytes(), sum, nil
 }
 
 // httpsOnly makes the client refuse redirects to anything but https, so a
 // redirect cannot downgrade the download of code.
-func (s *Service) httpsOnly(c *http.Client) {
-	next := c.CheckRedirect
-	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if !s.schemeOK(req.URL.Scheme) {
-			return errors.New("redirect to a non-https address")
-		}
-		if next != nil {
-			return next(req, via)
-		}
-		return nil
-	}
-}
+func (s *Service) httpsOnly(c *http.Client) { s.gh().HTTPSOnly(c) }
 
 // Install installs the latest release of a repository (any form ParseRepo
 // takes) and records it. A package of the same ID that is installed and not
@@ -370,13 +251,7 @@ func (s *Service) Check(ctx context.Context, id string) (Record, error) {
 func (s *Service) check(ctx context.Context, rec Record) (Record, error) {
 	now := s.now().UTC().Truncate(time.Second)
 	rec.CheckedAt = &now
-	c, err := s.client()
-	var r release
-	if err == nil {
-		s.httpsOnly(c)
-		r, err = s.latest(ctx, c, rec.Repo)
-		c.CloseIdleConnections()
-	}
+	r, err := s.gh().Latest(ctx, rec.Repo)
 	if err != nil {
 		rec.LastError = truncate(err.Error(), maxStoredError)
 		_, _ = s.db.ExecContext(ctx, `UPDATE widget_github SET checked_at = ?, last_error = ? WHERE package_id = ?`,
@@ -477,13 +352,4 @@ func (s *Service) Forget(ctx context.Context, id string) error {
 
 func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-// truncate cuts s to at most n bytes on a rune boundary.
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "…"
-}
+var truncate = ghrelease.Truncate
