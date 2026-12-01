@@ -86,7 +86,7 @@ func TestStorableLookupErrorKeepsEvent(t *testing.T) {
 	// capability up again and writes the row.
 	w.db = e.db
 	w.lookupRetryAt = time.Time{}
-	if !w.flush(context.Background()) {
+	if !w.flush() {
 		t.Fatal("flush failed with a working database")
 	}
 	if n := e.count(t); n != 1 || len(w.deferred) != 0 {

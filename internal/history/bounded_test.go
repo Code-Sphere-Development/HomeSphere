@@ -168,8 +168,8 @@ func TestFirstPruneDelay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if d := w.firstPruneDelay(ctx); d != overdueStartDelay {
-		t.Fatalf("never pruned: %v, want %v", d, overdueStartDelay)
+	if d := w.firstPruneDelay(ctx); d != time.Minute {
+		t.Fatalf("no prune recorded yet: %v, want the normal delay", d)
 	}
 	set(10 * time.Minute)
 	if d := w.firstPruneDelay(ctx); d != 50*time.Minute {

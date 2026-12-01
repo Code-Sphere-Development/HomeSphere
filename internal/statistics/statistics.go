@@ -66,8 +66,8 @@ func (s *Service) SetStartDelay(d time.Duration) { s.startDelay = d }
 // Run compiles finished hours StartDelay after the start and then every
 // Interval until ctx ends, and drops statistics older than RetentionDays.
 func (s *Service) Run(ctx context.Context) {
-	if s.startDelay > 0 {
-		t := time.NewTimer(s.startDelay)
+	if d := s.firstDelay(ctx); d > 0 {
+		t := time.NewTimer(d)
 		select {
 		case <-ctx.Done():
 			t.Stop()
@@ -81,12 +81,43 @@ func (s *Service) Run(ctx context.Context) {
 		}
 		if err := s.Prune(ctx); err != nil && ctx.Err() == nil {
 			s.log.Warn("statistics: prune", "err", err)
+		} else if err == nil {
+			s.recordRun(ctx)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(Interval):
 		}
+	}
+}
+
+// overdueStartDelay is the first run's wait when the last complete one is
+// more than two Intervals ago: frequent restarts (a crash loop) must not keep
+// the statistics from running.
+const overdueStartDelay = 10 * time.Second
+
+// firstDelay is the wait before the first run: startDelay, or only
+// overdueStartDelay if a recorded last run is known and long overdue.
+func (s *Service) firstDelay(ctx context.Context) time.Duration {
+	if s.startDelay <= 0 {
+		return 0
+	}
+	var v string
+	if err := s.db.QueryRowContext(ctx, `SELECT last_run_at FROM statistics_run WHERE id = 1`).Scan(&v); err != nil {
+		return s.startDelay // no run recorded yet (or unreadable): the normal delay
+	}
+	last, err := store.ParseTime(v)
+	if err != nil || s.now().Sub(last) <= 2*Interval {
+		return s.startDelay
+	}
+	return min(s.startDelay, overdueStartDelay)
+}
+
+func (s *Service) recordRun(ctx context.Context) {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO statistics_run(id, last_run_at) VALUES (1, ?)
+		ON CONFLICT(id) DO UPDATE SET last_run_at = excluded.last_run_at`, store.FormatTime(s.now())); err != nil && ctx.Err() == nil {
+		s.log.Warn("statistics: record run", "err", err)
 	}
 }
 

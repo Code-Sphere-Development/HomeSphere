@@ -64,6 +64,10 @@ const (
 	// than two intervals ago: a crash loop must not postpone retention forever.
 	overdueStartDelay = 10 * time.Second
 
+	// DefaultFlushTimeout bounds a routine flush: the Run loop reads no
+	// events meanwhile, so it must not wait out a long busy timeout.
+	DefaultFlushTimeout = 5 * time.Second
+
 	lookupTimeout    = 2 * time.Second  // one capability lookup
 	lookupBackoffMin = time.Second      // pause of lookups after a failure, doubling ...
 	lookupBackoffMax = 30 * time.Second // ... up to this
@@ -119,6 +123,8 @@ type Config struct {
 	ShutdownRetryWait     time.Duration
 	// ShutdownBudget is the deadline of the final flush (default 5 s).
 	ShutdownBudget time.Duration
+	// FlushTimeout is the deadline of a routine flush (default 5 s).
+	FlushTimeout time.Duration
 }
 
 type row struct {
@@ -137,7 +143,9 @@ type Writer struct {
 	cfg Config
 	sub *events.Subscription
 
-	flushes atomic.Uint64
+	flushes       atomic.Uint64
+	flushFailures atomic.Uint64
+	lost          atomic.Uint64
 
 	// Owned by the Run goroutine.
 	last    map[string]lastValue
@@ -182,6 +190,9 @@ func NewWriter(db *store.DB, bus *events.Bus, cfg Config) *Writer {
 	if cfg.ShutdownRetryWait <= 0 {
 		cfg.ShutdownRetryWait = DefaultShutdownRetryWait
 	}
+	if cfg.FlushTimeout <= 0 {
+		cfg.FlushTimeout = DefaultFlushTimeout
+	}
 	if cfg.ShutdownBudget <= 0 {
 		cfg.ShutdownBudget = DefaultShutdownBudget
 	}
@@ -192,6 +203,10 @@ func NewWriter(db *store.DB, bus *events.Bus, cfg Config) *Writer {
 // Dropped is the number of state events the writer missed because its
 // buffer was full (they are not in the history).
 func (w *Writer) Dropped() uint64 { return w.sub.Dropped() }
+
+// Lost is the number of events and rows the writer gave up on because its
+// pending queues were full while the database refused writes.
+func (w *Writer) Lost() uint64 { return w.lost.Load() }
 
 // Flushes is the number of batch transactions committed so far.
 func (w *Writer) Flushes() uint64 { return w.flushes.Load() }
@@ -207,6 +222,7 @@ func (w *Writer) Run(ctx context.Context) {
 
 	tick := time.NewTicker(w.cfg.FlushInterval)
 	defer tick.Stop()
+	flushFailed := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -215,11 +231,14 @@ func (w *Writer) Run(ctx context.Context) {
 			return
 		case ev := <-w.sub.C:
 			w.add(ev)
-			if len(w.pending) >= w.cfg.MaxBatch {
-				w.flush(context.Background())
+			// After a failed flush the next one waits for the tick: otherwise
+			// every event would start another doomed flush and the loop would
+			// stop reading the bus.
+			if len(w.pending) >= w.cfg.MaxBatch && !flushFailed {
+				flushFailed = !w.flush()
 			}
 		case <-tick.C:
-			w.flush(context.Background())
+			flushFailed = !w.flush()
 		}
 	}
 }
@@ -239,21 +258,39 @@ func (w *Writer) drain() {
 	}
 }
 
+// add takes an event. While events wait for a lookup (deferred), new ones
+// queue behind them, so the order per capability, and with it the comparison
+// with the last stored value, stays that of the bus.
 func (w *Writer) add(ev events.Event) {
+	if len(w.deferred) > 0 {
+		w.deferEvent(ev)
+		return
+	}
+	w.process(ev)
+}
+
+func (w *Writer) deferEvent(ev events.Event) {
+	if len(w.deferred) >= maxPending {
+		w.lost.Add(1)
+		return
+	}
+	w.deferred = append(w.deferred, ev)
+}
+
+// process stores ev as a pending row (or drops it by the history's rules); it
+// reports false if the capability lookup failed and the event was deferred.
+func (w *Writer) process(ev events.Event) bool {
 	se, ok := ev.Payload.(devices.StateEvent)
 	if !ok {
-		return
+		return true
 	}
 	keep, err := w.storable(se.CapabilityID)
 	if err != nil {
-		// Do not drop the event: look it up again with the next flush.
-		if len(w.deferred) < maxPending {
-			w.deferred = append(w.deferred, ev)
-		}
-		return
+		w.deferEvent(ev) // do not drop it: look it up again with a later flush
+		return false
 	}
 	if !keep {
-		return
+		return true
 	}
 	reported, canon := stripDiag(se.State.Reported)
 	avail := string(se.State.Availability)
@@ -262,7 +299,7 @@ func (w *Writer) add(ev events.Event) {
 	}
 	cur := lastValue{avail: avail, reported: canon}
 	if prev, seen := w.last[se.CapabilityID]; seen && prev == cur {
-		return
+		return true
 	}
 	w.last[se.CapabilityID] = cur
 	r := row{capID: se.CapabilityID, ts: store.FormatTime(ev.At), avail: avail}
@@ -270,6 +307,7 @@ func (w *Writer) add(ev events.Event) {
 		r.reported = string(reported)
 	}
 	w.pending = append(w.pending, r)
+	return true
 }
 
 // storable reports whether the history keeps capID: it must exist and must
@@ -368,10 +406,16 @@ func (w *Writer) retryDeferred(ctx context.Context, force bool) {
 		// Capabilities not found were deleted meanwhile: add() drops those
 		// (its own lookup finds nothing either).
 	}
-	w.deferred = append([]events.Event(nil), w.deferred[n:]...)
-	for _, ev := range batch {
-		w.add(ev)
+	rest := append([]events.Event(nil), w.deferred[n:]...)
+	w.deferred = nil
+	for i, ev := range batch {
+		if !w.process(ev) { // a failed lookup: keep this and the rest, in order
+			w.deferred = append(w.deferred, batch[i+1:]...)
+			w.deferred = append(w.deferred, rest...)
+			return
+		}
 	}
+	w.deferred = rest
 }
 
 // shutdownFlush is the final flush, bounded by a deadline (ShutdownBudget)
@@ -383,7 +427,14 @@ func (w *Writer) shutdownFlush() {
 	ctx, cancel := context.WithTimeout(context.Background(), w.cfg.ShutdownBudget)
 	defer cancel()
 	for attempt := 1; ; attempt++ {
-		w.retryDeferred(ctx, true)
+		// Work through all deferred events (in chunks) until the deadline.
+		for len(w.deferred) > 0 && ctx.Err() == nil {
+			before := len(w.deferred)
+			w.retryDeferred(ctx, true)
+			if len(w.deferred) >= before {
+				break // no progress: the lookups fail
+			}
+		}
 		if w.flushCtx(ctx, shutdownTxAttempts) {
 			break
 		}
@@ -438,20 +489,20 @@ func stripDiag(reported json.RawMessage) (stored json.RawMessage, canonical stri
 // pending and are retried by the next flush. Deferred events are looked up
 // again first (bounded, see retryDeferred). It reports whether the pending
 // rows are written.
-func (w *Writer) flush(ctx context.Context) bool {
+func (w *Writer) flush() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), w.cfg.FlushTimeout)
+	defer cancel()
 	w.retryDeferred(ctx, false)
-	return w.flushCtx(ctx, 0)
+	return w.flushCtx(ctx, 1) // rows stay pending anyway: no Tx retries
 }
 
-// flushCtx writes the pending rows; attempts > 0 overrides the Tx retries.
+// flushCtx writes the pending rows with at most attempts tries of the
+// transaction.
 func (w *Writer) flushCtx(ctx context.Context, attempts int) bool {
 	if len(w.pending) == 0 {
 		return true
 	}
 	txAttempts := attempts
-	if txAttempts <= 0 {
-		txAttempts = w.db.TxAttempts()
-	}
 	err := w.db.TxN(ctx, txAttempts, func(tx *sql.Tx) error {
 		// Multi-row INSERTs keep the time the write lock is held short; a
 		// command waiting for the lock is the latency that matters.
@@ -476,8 +527,11 @@ func (w *Writer) flushCtx(ctx context.Context, attempts int) bool {
 	})
 	if err != nil {
 		slog.Error("history: write batch", "rows", len(w.pending), "err", err)
-		if len(w.pending) > maxPending {
-			w.pending = w.pending[len(w.pending)-maxPending:]
+		w.flushFailures.Add(1)
+		if over := len(w.pending) - maxPending; over > 0 {
+			slog.Error("history: pending queue full, oldest rows dropped", "rows", over)
+			w.lost.Add(uint64(over))
+			w.pending = w.pending[over:]
 		}
 		return false
 	}
@@ -487,18 +541,18 @@ func (w *Writer) flushCtx(ctx context.Context, attempts int) bool {
 }
 
 // firstPruneDelay is the wait before the first prune: PruneDelay, unless the
-// last one (history_meta) is recent, then until it is due again, or very
-// overdue, then only overdueStartDelay, so frequent restarts cannot keep
-// retention from running.
+// last one (history_meta) is recent, then until it is due again, or known to
+// be very overdue, then only overdueStartDelay, so frequent restarts cannot
+// keep retention from running.
 func (w *Writer) firstPruneDelay(ctx context.Context) time.Duration {
 	delay := max(w.cfg.PruneDelay, 0)
 	var v string
 	if err := w.db.QueryRowContext(ctx, `SELECT last_pruned_at FROM history_meta WHERE id = 1`).Scan(&v); err != nil {
-		return min(delay, overdueStartDelay) // never pruned (or unreadable): do not wait long
+		return delay // no prune recorded yet (first start with this table): the normal delay
 	}
 	last, err := store.ParseTime(v)
 	if err != nil {
-		return min(delay, overdueStartDelay)
+		return delay
 	}
 	age := w.cfg.Now().Sub(last)
 	switch {
