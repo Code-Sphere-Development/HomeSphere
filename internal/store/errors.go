@@ -22,3 +22,24 @@ func IsUniqueViolation(err error) bool {
 	c := se.Code()
 	return c == sqliteConstraintUnique || c == sqliteConstraintPrimaryKey
 }
+
+// SQLite primary result codes for a lock held by another connection.
+const (
+	sqliteBusy   = 5
+	sqliteLocked = 6
+)
+
+// IsBusy reports whether err is SQLITE_BUSY or SQLITE_LOCKED, including their
+// extended codes (e.g. BUSY_SNAPSHOT 517, BUSY_RECOVERY 261, LOCKED_SHAREDCACHE
+// 262), by the driver's result code.
+func IsBusy(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	switch se.Code() & 0xff {
+	case sqliteBusy, sqliteLocked:
+		return true
+	}
+	return false
+}
