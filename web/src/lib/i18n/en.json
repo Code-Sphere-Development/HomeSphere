@@ -865,7 +865,9 @@
         "unknown": "Unknown"
       },
       "filter_problems": "Problems only",
-      "all": "All"
+      "all": "All",
+      "disabled_field": "Device disabled",
+      "disabled_field_hint": "Disabled devices do not appear on dashboards, in lists or in health, accept no commands and trigger no automations."
     },
     "merge": {
       "title": "Merging",

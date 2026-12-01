@@ -865,7 +865,9 @@
         "unknown": "Unbekannt"
       },
       "filter_problems": "Nur Probleme",
-      "all": "Alle"
+      "all": "Alle",
+      "disabled_field": "Gerät deaktiviert",
+      "disabled_field_hint": "Deaktivierte Geräte erscheinen nicht auf Dashboards, in Listen und in der Gesundheit, nehmen keine Befehle an und lösen keine Automationen aus."
     },
     "merge": {
       "title": "Zusammenführen",

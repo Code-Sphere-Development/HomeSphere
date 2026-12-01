@@ -184,7 +184,7 @@ test('our settings live in the capability\'s „Einstellungen“ dialog; saving 
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
-test('disabling a device asks first, then PATCHes disabled: true', async () => {
+test('disabling a device happens in the edit dialog and asks first', async () => {
   const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
     (init?.method ?? 'GET') === 'PATCH' && url === '/api/v1/admin/devices/d1' ? json({}) : base(url, init)
@@ -192,16 +192,23 @@ test('disabling a device asks first, then PATCHes disabled: true', async () => {
   render(Page);
   await card('Steckdose');
   expect(screen.queryByText('Deaktiviert', { selector: '.badge' })).toBeNull();
-  await fireEvent.click(screen.getByRole('button', { name: 'Deaktivieren' }));
-  const dlg = within(await screen.findByRole('dialog'));
-  expect(dlg.getByText(/wird deaktiviert/)).toBeTruthy();
+  // No separate button on the page any more.
+  expect(screen.queryByRole('button', { name: 'Deaktivieren' })).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
+  const edit = within(await screen.findByRole('dialog'));
+  await fireEvent.click(edit.getByRole('checkbox', { name: 'Gerät deaktiviert' }));
+  await fireEvent.click(edit.getByRole('button', { name: 'Speichern' }));
+  // The confirmation comes before anything is sent.
+  await waitFor(() => expect(screen.getAllByRole('dialog').length).toBe(2));
+  const ask = within(screen.getAllByRole('dialog').at(-1)!);
+  expect(ask.getByText(/wird deaktiviert/)).toBeTruthy();
   expect(calls('PATCH', '/api/v1/admin/devices/d1')).toHaveLength(0);
-  await fireEvent.click(dlg.getByRole('button', { name: 'Deaktivieren' }));
+  await fireEvent.click(ask.getByRole('button', { name: 'Deaktivieren' }));
   await waitFor(() => expect(calls('PATCH', '/api/v1/admin/devices/d1')).toHaveLength(1));
-  expect(body(calls('PATCH', '/api/v1/admin/devices/d1')[0])).toEqual({ disabled: true });
+  expect(body(calls('PATCH', '/api/v1/admin/devices/d1')[0])).toMatchObject({ disabled: true });
 });
 
-test('a disabled device is flagged, offers no viewer form and can be enabled again', async () => {
+test('a disabled device is flagged, offers no viewer form and is enabled again in the edit dialog', async () => {
   const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === '/api/v1/admin/devices') {
@@ -217,8 +224,13 @@ test('a disabled device is flagged, offers no viewer form and can be enabled aga
   await screen.findByText('Deaktiviert', { selector: '.badge' });
   expect(screen.getByRole('status').textContent).toMatch(/nur hier in der Verwaltung sichtbar/);
   expect(screen.queryByRole('alert')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Deaktivieren' })).toBeNull();
-  await fireEvent.click(screen.getByRole('button', { name: 'Aktivieren' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
+  const edit = within(await screen.findByRole('dialog'));
+  const box = edit.getByRole('checkbox', { name: 'Gerät deaktiviert' }) as HTMLInputElement;
+  expect(box.checked).toBe(true);
+  await fireEvent.click(box);
+  await fireEvent.click(edit.getByRole('button', { name: 'Speichern' }));
+  // Enabling needs no confirmation.
   await waitFor(() => expect(calls('PATCH', '/api/v1/admin/devices/d1')).toHaveLength(1));
-  expect(body(calls('PATCH', '/api/v1/admin/devices/d1')[0])).toEqual({ disabled: false });
+  expect(body(calls('PATCH', '/api/v1/admin/devices/d1')[0])).toMatchObject({ disabled: false });
 });

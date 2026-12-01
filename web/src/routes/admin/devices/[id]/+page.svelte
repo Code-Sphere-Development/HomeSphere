@@ -29,7 +29,7 @@
   let loaded = $state(false);
   let loadError = $state('');
   // The edit dialog's fields while it is open (name, room, category are not edited inline).
-  let form = $state<{ name: string; area_id: string; category: string; person_id: string } | null>(null);
+  let form = $state<{ name: string; area_id: string; category: string; person_id: string; disabled: boolean } | null>(null);
   // Persons (presence helpers): a mobile device can belong to one; its presence
   // capabilities then count as that person's sources.
   type Person = { id: string; name: string; sources: string[] };
@@ -125,7 +125,7 @@
   function edit() {
     if (!device) return;
     act.error = '';
-    form = { name: device.name, area_id: device.area_id ?? '', category: device.category, person_id: '' };
+    form = { name: device.name, area_id: device.area_id ?? '', category: device.category, person_id: '', disabled: !!device.disabled };
     request<{ persons: Person[] }>('GET', '/admin/persons')
       .then((r) => {
         persons = [...r.persons].sort((a, b) => a.name.localeCompare(b.name));
@@ -148,20 +148,29 @@
 
   async function save(e: Event) {
     e.preventDefault();
-    if (!form) return;
+    if (!form || !device) return;
+    // Disabling takes the device out of dashboards, lists, commands and automations: ask first.
+    if (form.disabled && !device.disabled) confirm.ask(t('admin.devices.confirm_disable', { name: device.name }), store, t('admin.devices.disable'));
+    else await store();
+  }
+
+  async function store() {
+    if (!form || !device) return;
     const f = form;
+    const changed = f.disabled !== !!device.disabled;
     const ok = await act.run(async () => {
-      await request('PATCH', `/admin/devices/${encodeURIComponent(id)}`, { name: f.name, area_id: f.area_id || null, category: f.category });
+      await request('PATCH', `/admin/devices/${encodeURIComponent(id)}`, {
+        name: f.name,
+        area_id: f.area_id || null,
+        category: f.category,
+        ...(changed ? { disabled: f.disabled } : {})
+      });
       if (isMobile(f) && presenceCaps.length > 0 && f.person_id !== personOf(persons)) await assignPerson(f.person_id);
     });
     if (ok) {
       form = null;
       await reload();
     }
-  }
-
-  async function setDisabled(disabled: boolean) {
-    if (await act.run(() => request('PATCH', `/admin/devices/${encodeURIComponent(id)}`, { disabled }))) await reload();
   }
 
   async function merge() {
@@ -191,18 +200,6 @@
   <div class="page-head">
     <h1 class="page-title">{device.name}{#if device.disabled} <Badge text={t('admin.devices.disabled_badge')} />{/if}</h1>
     <div class="actions">
-      {#if device.disabled}
-        <button type="button" class="secondary" disabled={act.busy} onclick={() => setDisabled(false)}>{t('admin.devices.enable')}</button>
-      {:else}
-        <button
-          type="button"
-          class="secondary"
-          disabled={act.busy}
-          onclick={() => confirm.ask(t('admin.devices.confirm_disable', { name: device.name }), () => setDisabled(true), t('admin.devices.disable'))}
-        >
-          {t('admin.devices.disable')}
-        </button>
-      {/if}
       {#if zigbeeIeee}
         <a href={`/p/zigbee/device?ieee=${encodeURIComponent(zigbeeIeee)}`}>{t('admin.devices.manage_in_zigbee')}</a>
       {/if}
@@ -290,6 +287,11 @@
           <span class="meta">{presenceCaps.length === 0 ? t('admin.devices.person_no_source') : t('admin.devices.person_hint')}</span>
         </label>
       {/if}
+      <label class="check">
+        <input type="checkbox" bind:checked={form.disabled} />
+        <span>{t('admin.devices.disabled_field')}</span>
+      </label>
+      <p class="meta">{t('admin.devices.disabled_field_hint')}</p>
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
       <div class="actions">
         <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
