@@ -125,6 +125,14 @@ Ein Update-Knopf in der Oberfläche folgt mit veröffentlichten Images (Teilproj
   `/opt/smarthome/plugins/hass` (ggf. `hue`) löschen (nicht `<Datenverzeichnis>/plugins/<id>`), sonst laufen die alten
   Fassungen als eingebaute Plugins weiter und der Marktplatz lehnt die Installation ab.
 
+### Übergang eines von Hand eingebundenen Plugins auf GitHub (z. B. Tuya)
+
+Ein Plugin, das bisher über `plugins-extra` eingebunden war (auf dem Proxmox z. B. `HSP-Tuya`), wechselt so:
+`HSP-Tuya` aus `/opt/src` entfernen, `homesphere update --force` (baut `plugins-extra` ohne Tuya neu), dann unter
+Verwaltung → Erweiterungen → Plugins von GitHub installieren und aktivieren. Die Konfiguration bleibt erhalten (gleiche
+Plugin-ID), das Plugin startet nach der Installation aber deaktiviert. Solange die alte Kopie in `plugins-extra` liegt,
+lehnt die Installation die ID ab (siehe [Plugins](#plugins)).
+
 ### Hinweise zum Update auf die Version mit Marktplatz
 
 - **Zwei-Faktor-Pflicht für Admins ist nach dem Update aus.** Bisher galt sie immer; jetzt ist sie die Einstellung
@@ -279,8 +287,19 @@ Nach 5 Fehlversuchen (Passwort, 2FA-Code, PIN) in 15 Minuten ist ein Konto 15 Mi
 Eingebaut (im Image und mit `make build-all` unter `plugins/`) sind **Zigbee** und **Matter**. **Hue**, **HA-Import**
 (Plugin `hass`, die Home-Assistant-Brücke) und der **Simulator** liegen in eigenen Repositories (`HSP-Philips-Hue`,
 `HSP-HA-Import`, `HSP-Simulator`). Dort baut `make package` die Pakete je Plattform
-(`dist/<id>-<version>-<os>-<arch>.tar.gz`); auf zwei Wegen kommen sie in eine Installation:
+(`dist/<id>-<version>-<os>-<arch>.tar.gz`); auf drei Wegen kommen sie in eine Installation:
 
+- **Von GitHub:** Verwaltung → Erweiterungen → Plugins → „Von GitHub installieren“, Adresse des (öffentlichen)
+  Repositories eintragen (`https://github.com/owner/repo` oder `owner/repo`) und das Vertrauen ausdrücklich bestätigen.
+  Installiert wird das Paket des neuesten Releases (kein Pre-Release): das einzige Asset, dessen Name auf
+  `-<os>-<arch>.tar.gz` der eigenen Plattform endet (z. B. `…-linux-amd64.tar.gz`), sonst das einzige auf `-any.tar.gz`.
+  Das Plugin startet **deaktiviert**; Aktivierung und Konfiguration wie bei jedem anderen. Alle 6 Stunden sucht HomeSphere
+  nach neuen Releases; aktualisiert wird nur auf Klick („Aktualisieren auf …“), Aktivierung und Konfiguration bleiben.
+  „Entfernen“ lässt Konfiguration und Daten stehen. GitHub-Releases sind **nicht signiert**: das Paket läuft als
+  Programm auf dem Server, daher nur Repositories, denen du vertraust (nur Admins; keine privaten Repositories, kein
+  Token). Eine Plugin-ID gehört entweder dem Marktplatz oder GitHub; eingebaute und per `--plugin-dir` eingebundene
+  Plugins haben Vorrang (erst aus dem Verzeichnis nehmen). Nach einer Datenbank-Wiederherstellung fehlen die Dateien:
+  der Eintrag erscheint mit „Dateien fehlen“, „Aktualisieren auf …“ holt sie neu.
 - **Eigene Marktplatz-Quelle:** die Pakete in einer eigenen Quelle veröffentlichen (siehe [Private Quellen](#private-quellen))
   und unter Verwaltung → Erweiterungen → Marktplatz installieren.
 - **Von Hand:** Das Plugin muss für Linux gebaut sein; `make package` im Plugin-Repository liefert dafür Archive für
