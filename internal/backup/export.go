@@ -100,6 +100,7 @@ type Grant struct {
 type Device struct {
 	ID                string             `yaml:"id"`
 	Name              string             `yaml:"name"`
+	PluginName        *string            `yaml:"plugin_name,omitempty"` // last name a plugin reported; see devices.UpsertFromPlugin
 	AreaID            *string            `yaml:"area_id"`
 	Manufacturer      string             `yaml:"manufacturer"`
 	Model             string             `yaml:"model"`
@@ -117,6 +118,7 @@ type Capability struct {
 	ID                string   `yaml:"id"`
 	Key               string   `yaml:"key"`
 	Name              string   `yaml:"name"`
+	PluginName        *string  `yaml:"plugin_name,omitempty"` // last name a plugin reported; see devices.UpsertFromPlugin
 	Type              string   `yaml:"type"`
 	DisplayOverride   string   `yaml:"display_override"`
 	SecurityRelevant  bool     `yaml:"security_relevant"`
@@ -493,20 +495,24 @@ func loadDevices(ctx context.Context, q querier, c *config) error {
 		var (
 			d     Device
 			area  sql.NullString
+			pname sql.NullString
 			group bool
 		)
-		if err := r.Scan(&d.ID, &d.Name, &area, &d.Manufacturer, &d.Model, &d.Category, &d.AreaFromImport, &group); err != nil {
+		if err := r.Scan(&d.ID, &d.Name, &pname, &area, &d.Manufacturer, &d.Model, &d.Category, &d.AreaFromImport, &group); err != nil {
 			return err
 		}
 		if area.Valid {
 			d.AreaID = &area.String
+		}
+		if pname.Valid {
+			d.PluginName = &pname.String
 		}
 		d.Capabilities = []Capability{}
 		byID[d.ID] = &d
 		isGroup[d.ID] = group
 		order = append(order, d.ID)
 		return nil
-	}, `SELECT id, name, area_id, manufacturer, model, category, area_from_import, is_group FROM devices ORDER BY id`)
+	}, `SELECT id, name, plugin_name, area_id, manufacturer, model, category, area_from_import, is_group FROM devices ORDER BY id`)
 	if err != nil {
 		return err
 	}
@@ -520,8 +526,9 @@ func loadDevices(ctx context.Context, q querier, c *config) error {
 			x                Capability
 			devID, ow, attrs string
 			stale            sql.NullInt64
+			pname            sql.NullString
 		)
-		if err := r.Scan(&x.ID, &devID, &x.Key, &x.Name, &x.Type, &x.DisplayOverride, &x.SecurityRelevant, &x.ConfirmsState,
+		if err := r.Scan(&x.ID, &devID, &x.Key, &x.Name, &pname, &x.Type, &x.DisplayOverride, &x.SecurityRelevant, &x.ConfirmsState,
 			&x.RequirePIN, &x.ExpectedOffline, &ow, &stale, &attrs, &x.Position, &x.Disabled); err != nil {
 			return err
 		}
@@ -536,11 +543,14 @@ func loadDevices(ctx context.Context, q querier, c *config) error {
 			n := int(stale.Int64)
 			x.StaleAfterSeconds = &n
 		}
+		if pname.Valid {
+			x.PluginName = &pname.String
+		}
 		d := byID[devID]
 		capIndex[x.ID] = [2]int{devIndex[devID], len(d.Capabilities)}
 		d.Capabilities = append(d.Capabilities, x)
 		return nil
-	}, `SELECT id, device_id, key, name, type, display_override, security_relevant, confirms_state, require_pin,
+	}, `SELECT id, device_id, key, name, plugin_name, type, display_override, security_relevant, confirms_state, require_pin,
 		expected_offline, offline_windows, stale_after_seconds, attributes, position, disabled FROM capabilities ORDER BY id`)
 	if err != nil {
 		return err

@@ -20,6 +20,13 @@ func (e *env) capName(t *testing.T, pluginID, extCapID string) string {
 	return c.Name
 }
 
+// supervisor is the running supervisor of a plugin; a restart replaces it.
+func (e *env) supervisor(id string) *supervisor {
+	e.host.mu.Lock()
+	defer e.host.mu.Unlock()
+	return e.host.plugins[id].sup
+}
+
 func (e *env) deviceName(t *testing.T, pluginID, extDevID string) string {
 	t.Helper()
 	var id string
@@ -47,9 +54,10 @@ func TestSystemLocaleChangeRestartsPluginsAndRenames(t *testing.T) {
 	})
 
 	// Unchanged language: nothing restarts.
+	sup := e.supervisor("fake")
 	e.host.ApplyLocale(ctx)
-	if n := e.status(t, "fake").Restarts24h; n != 0 {
-		t.Fatalf("restarts = %d", n)
+	if e.supervisor("fake") != sup {
+		t.Fatal("plugin restarted although the language did not change")
 	}
 
 	if err := e.settings.Set(ctx, SettingLocale, "en"); err != nil {
@@ -76,6 +84,48 @@ func TestSystemLocaleChangeRestartsPluginsAndRenames(t *testing.T) {
 	waitFor(t, "german device name", func() bool { return e.deviceName(t, "fake", "dev1") == "Falscher Schalter" })
 	if got := e.capName(t, "fake", "cap1"); got != own {
 		t.Fatalf("own capability name = %q", got)
+	}
+}
+
+// A setting that cannot be read does not restart plugins (no fallback guess).
+func TestSystemLocaleReadErrorKeepsPluginsRunning(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "fake", builtin: true, env: []string{"FAKE_LOCALE=1"}})
+	e.start(t)
+	ctx := context.Background()
+	e.waitReady(t, "fake")
+	if err := e.settings.Set(ctx, SettingLocale, "en"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Exec(`UPDATE settings SET value = '5' WHERE key = ?`, SettingLocale); err != nil {
+		t.Fatal(err)
+	}
+	e.settings.Reload()
+	sup := e.supervisor("fake")
+	e.host.ApplyLocale(ctx)
+	if e.supervisor("fake") != sup {
+		t.Fatal("plugin restarted although the language could not be read")
+	}
+	// The same language again, now readable: the pending change applies.
+	if err := e.settings.Set(ctx, SettingLocale, "en"); err != nil {
+		t.Fatal(err)
+	}
+	e.host.ApplyLocale(ctx)
+	waitFor(t, "english name", func() bool { return e.capName(t, "fake", "cap1") == "Power" })
+}
+
+// A stopped host is not restarted by a language change.
+func TestSystemLocaleChangeAfterStopDoesNothing(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "fake", builtin: true})
+	e.start(t)
+	ctx := context.Background()
+	e.waitReady(t, "fake")
+	e.host.Stop()
+	if err := e.settings.Set(ctx, SettingLocale, "en"); err != nil {
+		t.Fatal(err)
+	}
+	e.host.ApplyLocale(ctx)
+	if e.supervisor("fake") != nil {
+		t.Fatal("plugin supervised after the host was stopped")
 	}
 }
 
