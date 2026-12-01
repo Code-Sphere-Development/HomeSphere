@@ -19,7 +19,7 @@ class MatterPlugin implements Handler {
     if (dataDir === "") throw new Error("SMARTHOME_PLUGIN_DATA is not set");
     const store = StateStore.forDataDir(dataDir);
     await store.load();
-    const bridge = new Bridge(client, store);
+    const bridge = new Bridge(client, store, undefined, client.locale === "en" ? "en" : "de");
     this.bridge = bridge;
     this.actions = new Actions(() => this.controller, bridge, ctx.signal);
     const controller = await MatterController.create(fabricLabel, bridge, (level, msg) => client.log(level, msg));

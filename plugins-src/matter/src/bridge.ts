@@ -6,7 +6,7 @@ import { ErrUnavailable, PluginError, ReasonNoResponse, TypeEvent, type Device }
 import type { Controller, ControllerListener } from "./controller.js";
 import type { EventTranslator, MatterEvent } from "./events.js";
 import { LockEventTranslator, RotaryEventTranslator, SwitchEventTranslator } from "./events.js";
-import { capabilityState, capId, mapNode, parseCapId, planCommand, type Binding, type CommandMemo, type NodeSnapshot } from "./mapping.js";
+import { capabilityState, capId, mapNode, parseCapId, planCommand, type Binding, type Locale, type CommandMemo, type NodeSnapshot } from "./mapping.js";
 
 /** The part of the SDK client the bridge uses. */
 export interface Reporter {
@@ -72,6 +72,8 @@ export class Bridge implements ControllerListener {
     private readonly client: Reporter,
     private readonly store: EventStore,
     private readonly connectGraceMs = defaultConnectGraceMs,
+    /** System language of the capability names (Welcome locale). */
+    private readonly locale: Locale = "de",
   ) {}
 
   /**
@@ -192,7 +194,7 @@ export class Bridge implements ControllerListener {
     const snap = this.ctrl?.snapshot(nodeId);
     if (!snap || this.closed) return; // not seeded yet; seeded triggers another sync
     const prev = this.nodes.get(nodeId);
-    const { device, bindings } = mapNode(snap);
+    const { device, bindings } = mapNode(snap, undefined, this.locale);
     const json = JSON.stringify(device);
     const entry: NodeEntry = prev ?? { name: "", serial: "", bindings: [], deviceJson: "", memo: new Map(), translators: new Map() };
     entry.name = device.name;

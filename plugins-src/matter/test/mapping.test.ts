@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { capabilityState, DeviceType, mapNode, parseCapId, planCommand, type NodeSnapshot } from "../src/mapping.js";
 
+const mapEn = (n: NodeSnapshot, name?: string) => mapNode(n, name, "en");
+
 const basic = {
   vendorName: "Acme",
   vendorId: 4447,
@@ -40,7 +42,7 @@ function light(): NodeSnapshot {
 
 describe("mapNode", () => {
   test("OnOffLight with Level and Color is one light capability", () => {
-    const { device, bindings } = mapNode(light());
+    const { device, bindings } = mapEn(light());
     expect(device.externalId).toBe("7");
     expect(device.name).toBe("Bulb X");
     expect(device.manufacturer).toBe("Acme");
@@ -65,7 +67,7 @@ describe("mapNode", () => {
         { number: 2, deviceTypes: [0x010a], clusters: { onOff: { onOff: true } } },
       ],
     };
-    const { device } = mapNode(n);
+    const { device } = mapEn(n);
     expect(device.capabilities.map((c) => [c.externalId, c.type])).toEqual([
       ["3/1/light", "light"],
       ["3/2/switch", "switch"],
@@ -79,7 +81,7 @@ describe("mapNode", () => {
       basic: { productName: "Lock", serialNumber: "L1" },
       endpoints: [{ number: 1, deviceTypes: [DeviceType.DoorLock], clusters: { doorLock: { lockState: 1 } } }],
     };
-    const { device, bindings } = mapNode(n);
+    const { device, bindings } = mapEn(n);
     expect(device.capabilities[0]).toEqual({ externalId: "9/1/lock", key: "1_lock", name: "Lock", type: "lock", confirmsState: true });
     // Its operations and alarms come as events.
     expect(device.capabilities[1]).toMatchObject({ externalId: "9/1/lock_event", type: "event", attributes: { events: expect.arrayContaining(["unlocked", "jammed", "forced_open"]) } });
@@ -96,7 +98,7 @@ describe("mapNode", () => {
       booleanState: { stateValue: true },
     };
     const n: NodeSnapshot = { nodeId: "4", basic: {}, endpoints: [{ number: 1, deviceTypes: [DeviceType.ContactSensor], clusters }] };
-    const { device, bindings } = mapNode(n);
+    const { device, bindings } = mapEn(n);
     expect(device.name).toBe("Matter 4");
     expect(device.capabilities[0]).toMatchObject({ externalId: "4/1/contact", type: "binary_sensor", displayHint: "door" });
     expect(capabilityState(bindings[0]!, clusters)).toEqual({ on: false });
@@ -106,7 +108,7 @@ describe("mapNode", () => {
   test("temperature sensor in °C", () => {
     const clusters = { temperatureMeasurement: { measuredValue: 2150 } };
     const n: NodeSnapshot = { nodeId: "5", basic: {}, endpoints: [{ number: 1, deviceTypes: [DeviceType.TemperatureSensor], clusters }] };
-    const { device, bindings } = mapNode(n);
+    const { device, bindings } = mapEn(n);
     expect(device.capabilities[0]).toMatchObject({ externalId: "5/1/temperature", type: "sensor", displayHint: "temperature", attributes: { unit: "°C" } });
     expect(capabilityState(bindings[0]!, clusters)).toEqual({ value: 21.5 });
     expect(capabilityState(bindings[0]!, { temperatureMeasurement: { measuredValue: null } })).toBeUndefined();
@@ -115,7 +117,7 @@ describe("mapNode", () => {
   test("pressure in hPa, flow in m³/h, air quality as text", () => {
     const clusters = { pressureMeasurement: { measuredValue: 1013 }, flowMeasurement: { measuredValue: 25 }, airQuality: { airQuality: 3 } };
     const n: NodeSnapshot = { nodeId: "6", basic: {}, endpoints: [{ number: 1, deviceTypes: [], clusters }] };
-    const { device, bindings } = mapNode(n);
+    const { device, bindings } = mapEn(n);
     expect(device.capabilities.map((c) => [c.externalId, c.attributes?.unit])).toEqual([
       ["6/1/pressure", "hPa"],
       ["6/1/flow", "m³/h"],
@@ -130,7 +132,7 @@ describe("mapNode", () => {
       smokeCoAlarm: { featureMap: { smokeAlarm: true, coAlarm: true }, smokeState: 0, coState: 0, interconnectSmokeAlarm: 0, interconnectCoAlarm: 0, hardwareFaultAlert: false, endOfServiceAlert: 0, testInProgress: false, ...over },
     });
     const n: NodeSnapshot = { nodeId: "7", basic: {}, endpoints: [{ number: 1, deviceTypes: [], clusters: alarm({}) }] };
-    const { device, bindings } = mapNode(n);
+    const { device, bindings } = mapEn(n);
     expect(device.capabilities.map((c) => [c.externalId, c.type, c.displayHint])).toEqual([
       ["7/1/smoke", "binary_sensor", "smoke"],
       ["7/1/co", "binary_sensor", "co"],
@@ -144,7 +146,7 @@ describe("mapNode", () => {
     expect(capabilityState(smoke!, { smokeCoAlarm: {} })).toBeUndefined();
     // Only the features the detector has.
     const smokeOnly: NodeSnapshot = { nodeId: "8", basic: {}, endpoints: [{ number: 1, deviceTypes: [], clusters: { smokeCoAlarm: { featureMap: { smokeAlarm: true } } } }] };
-    expect(mapNode(smokeOnly).device.capabilities.map((c) => c.externalId)).toEqual(["8/1/smoke"]);
+    expect(mapEn(smokeOnly).device.capabilities.map((c) => c.externalId)).toEqual(["8/1/smoke"]);
   });
 
   test("signal strength: Wi-Fi RSSI or the best Thread neighbour; a hub stays a Bridge", () => {
@@ -152,7 +154,7 @@ describe("mapNode", () => {
       { number: 0, deviceTypes: [], clusters: { wiFiNetworkDiagnostics: { rssi: -61 } } },
       { number: 1, deviceTypes: [], clusters: { onOff: { onOff: true } } },
     ] };
-    const w = mapNode(wifi);
+    const w = mapEn(wifi);
     expect(w.device.capabilities.map((c) => [c.externalId, c.attributes?.unit])).toEqual([["10/0/rssi", "dBm"], ["10/1/switch", undefined]]);
     expect(capabilityState(w.bindings[0]!, wifi.endpoints[0]!.clusters)).toEqual({ value: -61 });
     const thread = { threadNetworkDiagnostics: { neighborTable: [{ averageRssi: -80, lastRssi: -79 }, { averageRssi: null, lastRssi: -70 }] } };
@@ -165,7 +167,7 @@ describe("mapNode", () => {
       { number: 0, deviceTypes: [], clusters: { wiFiNetworkDiagnostics: { rssi: -50 } } },
       { number: 1, deviceTypes: [DeviceType.Aggregator], clusters: {} },
     ] };
-    expect(mapNode(hub).device.capabilities.map((c) => [c.externalId, c.name])).toEqual([["11/0/rssi", "Signal strength"], ["11/0/generic", "Bridge"]]);
+    expect(mapEn(hub).device.capabilities.map((c) => [c.externalId, c.name])).toEqual([["11/0/rssi", "Signal strength"], ["11/0/generic", "Bridge"]]);
   });
 
   test("scroll wheel (BILRESA): tagged endpoints become wheel directions and numbered buttons", () => {
@@ -177,7 +179,7 @@ describe("mapNode", () => {
       { number: 3, deviceTypes: [15], clusters: { switch: sw(true), descriptor: tags("1", { namespaceId: 67, tag: 2 }, { namespaceId: 67, tag: 8, label: "button" }) } },
       { number: 4, deviceTypes: [15], clusters: { switch: sw(true) } },
     ] };
-    expect(mapNode(n).device.capabilities.map((c) => [c.externalId, c.name, c.attributes?.events])).toEqual([
+    expect(mapEn(n).device.capabilities.map((c) => [c.externalId, c.name, c.attributes?.events])).toEqual([
       ["12/1/rotary", "Wheel 1 clockwise", ["rotate_cw"]],
       ["12/2/rotary", "Wheel 1 counter-clockwise", ["rotate_ccw"]],
       ["12/3/button", "Button 1", ["press", "double_press", "triple_press", "long_press", "long_release"]],
@@ -193,11 +195,11 @@ describe("mapNode", () => {
       emptyOne: { attributeList: [0] },
     };
     const n: NodeSnapshot = { nodeId: "13", basic: {}, endpoints: [{ number: 1, deviceTypes: [], clusters }] };
-    const { device, bindings } = mapNode(n);
+    const { device, bindings } = mapEn(n);
     expect(device.capabilities.map((c) => [c.externalId, c.name, c.type, c.diagnostic ?? false])).toEqual([
       ["13/1/switch", "Switch", "switch", false],
-      ["13/1/raw_emptyOne", "Raw: emptyOne", "sensor", true],
-      ["13/1/raw_ikeaAirPurifier", "Raw: ikeaAirPurifier", "sensor", true],
+      ["13/1/raw_emptyOne", "Raw: Empty one", "sensor", true],
+      ["13/1/raw_ikeaAirPurifier", "Raw: Ikea air purifier", "sensor", true],
     ]);
     expect(capabilityState(bindings[2]!, clusters)).toEqual({ value: 'filterLife=80; mode="auto"; serial="5"' });
     expect(capabilityState(bindings[1]!, clusters)).toBeUndefined();
@@ -212,7 +214,7 @@ describe("mapNode", () => {
     expect(v.endsWith("…")).toBe(true);
     // Raw data alone does not make a device: a bare hub still says "Bridge".
     const hub: NodeSnapshot = { nodeId: "14", basic: {}, endpoints: [{ number: 1, deviceTypes: [DeviceType.Aggregator], clusters: { vendorThing: { a: 1 } } }] };
-    expect(mapNode(hub).device.capabilities.map((c) => c.name)).toEqual(["Raw: vendorThing", "Bridge"]);
+    expect(mapEn(hub).device.capabilities.map((c) => c.name)).toEqual(["Raw: Vendor thing", "Bridge"]);
   });
 
   test("generic switch with two endpoints has two event capabilities", () => {
@@ -227,7 +229,7 @@ describe("mapNode", () => {
         { number: 1, deviceTypes: [DeviceType.GenericSwitch], clusters: sw(true) },
       ],
     };
-    const { device, bindings } = mapNode(n);
+    const { device, bindings } = mapEn(n);
     expect(device.capabilities).toEqual([
       {
         externalId: "11/1/button",
@@ -244,18 +246,18 @@ describe("mapNode", () => {
   test("a battery power source is a capability even before it reports a percentage", () => {
     const clusters = { powerSource: { featureMap: { battery: true }, batPercentRemaining: null } };
     const n: NodeSnapshot = { nodeId: "8", basic: {}, endpoints: [{ number: 0, deviceTypes: [0x16, 0x11], clusters }] };
-    const { device, bindings } = mapNode(n);
+    const { device, bindings } = mapEn(n);
     expect(device.capabilities).toEqual([
       { externalId: "8/0/battery", key: "0_battery", name: "Battery", type: "sensor", displayHint: "battery", attributes: { unit: "%" } },
     ]);
     expect(capabilityState(bindings[0]!, clusters)).toBeUndefined();
     expect(capabilityState(bindings[0]!, { powerSource: { featureMap: { battery: true }, batPercentRemaining: 170 } })).toEqual({ value: 85 });
     // a mains power source is none
-    expect(mapNode({ nodeId: "8", basic: {}, endpoints: [{ number: 0, deviceTypes: [], clusters: { powerSource: { featureMap: { wired: true } } } }] }).device.capabilities.map((c) => c.type)).toEqual(["generic"]);
+    expect(mapEn({ nodeId: "8", basic: {}, endpoints: [{ number: 0, deviceTypes: [], clusters: { powerSource: { featureMap: { wired: true } } } }] }).device.capabilities.map((c) => c.type)).toEqual(["generic"]);
   });
 
   test("a node with nothing mappable gets a generic capability", () => {
-    const { device } = mapNode({ nodeId: "2", basic: { nodeLabel: "Odd" }, endpoints: [root] });
+    const { device } = mapEn({ nodeId: "2", basic: { nodeLabel: "Odd" }, endpoints: [root] });
     expect(device.name).toBe("Odd");
     expect(device.capabilities).toEqual([{ externalId: "2/0/generic", key: "0_generic", name: "Generic", type: "generic" }]);
   });
@@ -271,7 +273,7 @@ describe("parseCapId", () => {
 
 describe("planCommand", () => {
   const n = light();
-  const { bindings } = mapNode(n);
+  const { bindings } = mapEn(n);
   const b = bindings[0]!;
   const clusters = n.endpoints[1]!.clusters;
 
@@ -320,7 +322,7 @@ describe("planCommand", () => {
   });
 
   test("battery: percent plus replace hint, charge level and voltage", () => {
-    const { bindings } = mapNode({ nodeId: "6", basic: {}, endpoints: [{ number: 0, deviceTypes: [], clusters: { powerSource: { featureMap: { battery: true } } } }] } as never);
+    const { bindings } = mapEn({ nodeId: "6", basic: {}, endpoints: [{ number: 0, deviceTypes: [], clusters: { powerSource: { featureMap: { battery: true } } } }] } as never);
     const b = bindings.find((x) => x.kind === "battery")!;
     expect(capabilityState(b, { powerSource: { batPercentRemaining: 30, batReplacementNeeded: true, batChargeLevel: 1, batVoltage: 2950 } })).toEqual({
       value: 15,
@@ -331,19 +333,19 @@ describe("planCommand", () => {
   });
 
   test("a water leak detector is shown as water, true means a leak", () => {
-    const { device, bindings } = mapNode({ nodeId: "5", basic: { productName: "Leak" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.WaterLeakDetector], clusters: { booleanState: { stateValue: true }, descriptor: { deviceTypeList: [{ deviceType: DeviceType.WaterLeakDetector }] } } }] } as never);
+    const { device, bindings } = mapEn({ nodeId: "5", basic: { productName: "Leak" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.WaterLeakDetector], clusters: { booleanState: { stateValue: true }, descriptor: { deviceTypeList: [{ deviceType: DeviceType.WaterLeakDetector }] } } }] } as never);
     expect(device.capabilities[0]).toMatchObject({ type: "binary_sensor", displayHint: "water" });
     expect(capabilityState(bindings[0]!, { booleanState: { stateValue: true }, descriptor: { deviceTypeList: [{ deviceType: DeviceType.WaterLeakDetector }] } })).toEqual({ on: true });
   });
 
   test("a hub that only bridges is named Bridge", () => {
-    const { device } = mapNode({ nodeId: "1", basic: { productName: "Aqara Hub M3" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.Aggregator], clusters: {} }] } as never);
+    const { device } = mapEn({ nodeId: "1", basic: { productName: "Aqara Hub M3" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.Aggregator], clusters: {} }] } as never);
     expect(device.capabilities).toEqual([{ externalId: "1/0/generic", key: "0_generic", name: "Bridge", type: "generic" }]);
   });
 
   test("a lock shows all it reports: door, auto-relock, volume, mode", () => {
     const doorLock = { lockState: 1, doorState: 1, autoRelockTime: 30, soundVolume: 1, operatingMode: 0, featureMap: { doorPositionSensor: true } };
-    const { device, bindings } = mapNode({ nodeId: "9", basic: { productName: "Lock" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.DoorLock], clusters: { doorLock } }] } as never);
+    const { device, bindings } = mapEn({ nodeId: "9", basic: { productName: "Lock" }, endpoints: [{ number: 1, deviceTypes: [DeviceType.DoorLock], clusters: { doorLock } }] } as never);
     expect(device.capabilities.map((c) => [c.key, c.type])).toEqual([
       ["1_lock", "lock"],
       ["1_door_state", "binary_sensor"],
@@ -374,7 +376,7 @@ describe("planCommand", () => {
   });
 
   test("a lock with unbolting offers unlatching", () => {
-    const { device } = mapNode({
+    const { device } = mapEn({
       nodeId: "9",
       basic: { productName: "Lock" },
       endpoints: [{ number: 1, deviceTypes: [DeviceType.DoorLock], clusters: { doorLock: { lockState: 1, featureMap: { unbolting: true } } } }],

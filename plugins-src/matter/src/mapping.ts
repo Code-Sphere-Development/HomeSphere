@@ -193,36 +193,54 @@ export interface Binding {
   type: string;
 }
 
-const titles: Record<Exclude<Kind, RawKind>, string> = {
-  light: "Light",
-  switch: "Switch",
-  lock: "Lock",
-  cover: "Cover",
-  climate: "Climate",
-  fan: "Fan",
-  temperature: "Temperature",
-  humidity: "Humidity",
-  illuminance: "Illuminance",
-  pressure: "Pressure",
-  flow: "Flow",
-  air_quality: "Air quality",
-  occupancy: "Occupancy",
-  smoke: "Smoke",
-  co: "Carbon monoxide",
-  contact: "Contact",
-  battery: "Battery",
-  door_state: "Door",
-  auto_relock: "Auto-relock time",
-  sound_volume: "Sound volume",
-  operating_mode: "Operating mode",
-  power: "Power",
-  energy: "Energy",
-  button: "Button",
-  lock_event: "Lock events",
-  rotary: "Wheel",
-  rssi: "Signal strength",
-  generic: "Generic",
+/** Display names by kind, in the system language ("de" is the default). */
+const titles: Record<Exclude<Kind, RawKind>, { de: string; en: string }> = {
+  light: { de: "Licht", en: "Light" },
+  switch: { de: "Schalter", en: "Switch" },
+  lock: { de: "Schloss", en: "Lock" },
+  cover: { de: "Rollo", en: "Cover" },
+  climate: { de: "Thermostat", en: "Climate" },
+  fan: { de: "Ventilator", en: "Fan" },
+  temperature: { de: "Temperatur", en: "Temperature" },
+  humidity: { de: "Luftfeuchtigkeit", en: "Humidity" },
+  illuminance: { de: "Helligkeit", en: "Illuminance" },
+  pressure: { de: "Luftdruck", en: "Pressure" },
+  flow: { de: "Durchfluss", en: "Flow" },
+  air_quality: { de: "Luftqualität", en: "Air quality" },
+  occupancy: { de: "Bewegung", en: "Occupancy" },
+  smoke: { de: "Rauch", en: "Smoke" },
+  co: { de: "Kohlenmonoxid", en: "Carbon monoxide" },
+  contact: { de: "Kontakt", en: "Contact" },
+  battery: { de: "Batterie", en: "Battery" },
+  door_state: { de: "Türzustand", en: "Door" },
+  auto_relock: { de: "Automatische Verriegelung", en: "Auto-relock time" },
+  sound_volume: { de: "Lautstärke", en: "Sound volume" },
+  operating_mode: { de: "Betriebsmodus", en: "Operating mode" },
+  power: { de: "Leistung", en: "Power" },
+  energy: { de: "Energie", en: "Energy" },
+  button: { de: "Taste", en: "Button" },
+  lock_event: { de: "Schlossereignisse", en: "Lock events" },
+  rotary: { de: "Rad", en: "Wheel" },
+  rssi: { de: "Signalstärke", en: "Signal strength" },
+  generic: { de: "Allgemein", en: "Generic" },
 };
+
+/** The supported languages of names; anything else is German, the system default. */
+export type Locale = "de" | "en";
+const pick = (t: { de: string; en: string }, loc: Locale) => (loc === "en" ? t.en : t.de);
+const words = {
+  raw: { de: "Rohdaten", en: "Raw" },
+  bridge: { de: "Bridge", en: "Bridge" },
+  clockwise: { de: "im Uhrzeigersinn", en: "clockwise" },
+  counterClockwise: { de: "gegen den Uhrzeigersinn", en: "counter-clockwise" },
+};
+
+/** A cluster id as readable text: "ikeaAirPurifier" -> "Ikea air purifier". */
+export function humanizeId(id: string): string {
+  const s = id.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 
 // Semantic tags (Descriptor TagList): namespace 0x08 "Common Number" numbers
 // a group of controls, namespace 0x43 "Switches" says Up (3) / Down (4); a
@@ -231,7 +249,7 @@ const nsCommonNumber = 0x08;
 const nsSwitches = 0x43;
 
 /** What the tags of a switch endpoint say: the wheel direction and a name. */
-function switchTags(ep: EndpointSnapshot): { rotation?: string; name?: string } {
+function switchTags(ep: EndpointSnapshot, loc: Locale): { rotation?: string; name?: string } {
   const list = ep.clusters.descriptor?.tagList;
   if (!Array.isArray(list)) return {};
   const tags = list.filter((t): t is Record<string, unknown> => !!t && typeof t === "object");
@@ -241,9 +259,9 @@ function switchTags(ep: EndpointSnapshot): { rotation?: string; name?: string } 
   const num = typeof group?.label === "string" && group.label !== "" ? group.label : group ? String(group.tag) : "";
   if (rotary && (has(nsSwitches, 3) || has(nsSwitches, 4))) {
     const cw = has(nsSwitches, 3);
-    return { rotation: cw ? EventRotateCW : EventRotateCCW, name: `${titles.rotary}${num ? ` ${num}` : ""} ${cw ? "clockwise" : "counter-clockwise"}` };
+    return { rotation: cw ? EventRotateCW : EventRotateCCW, name: `${pick(titles.rotary, loc)}${num ? ` ${num}` : ""} ${pick(cw ? words.clockwise : words.counterClockwise, loc)}` };
   }
-  return num ? { name: `${titles.button} ${num}` } : {};
+  return num ? { name: `${pick(titles.button, loc)} ${num}` } : {};
 }
 
 // Average RSSI above this is not a real Thread link (the IKEA BILRESA reports
@@ -288,7 +306,7 @@ const alarmLevels = ["normal", "warning", "critical"] as const;
 const airQualities = ["good", "fair", "moderate", "poor", "very_poor", "extremely_poor"] as const;
 
 const isRaw = (k: Kind): k is RawKind => k.startsWith(rawPrefix);
-const titleOf = (k: Kind) => (isRaw(k) ? `Raw: ${k.slice(rawPrefix.length)}` : titles[k]);
+const titleOf = (k: Kind, loc: Locale) => (isRaw(k) ? `${pick(words.raw, loc)}: ${humanizeId(k.slice(rawPrefix.length))}` : pick(titles[k], loc));
 
 export function capId(nodeId: string, endpoint: number, kind: Kind): string {
   return `${nodeId}/${endpoint}/${kind}`;
@@ -347,7 +365,7 @@ interface Candidate {
 }
 
 /** Capabilities of one endpoint, in a fixed order. */
-function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
+function endpointCandidates(ep: EndpointSnapshot, loc: Locale): Candidate[] {
   const c = ep.clusters;
   const out: Candidate[] = [];
   const isLight = ep.deviceTypes.some((t) => lightTypes.has(t));
@@ -408,7 +426,7 @@ function endpointCandidates(ep: EndpointSnapshot): Candidate[] {
   if (c.electricalPowerMeasurement) out.push({ endpoint: ep.number, kind: "power", type: TypeSensor, attributes: { unit: "W" } });
   if (c.electricalEnergyMeasurement) out.push({ endpoint: ep.number, kind: "energy", type: TypeSensor, attributes: { unit: "kWh" } });
   if (c.switch && features(c.switch).momentarySwitch) {
-    const tag = switchTags(ep);
+    const tag = switchTags(ep, loc);
     if (tag.rotation) out.push({ endpoint: ep.number, kind: "rotary", type: TypeEvent, attributes: { events: [tag.rotation] }, name: tag.name });
     else out.push({ endpoint: ep.number, kind: "button", type: TypeEvent, attributes: { events: buttonEvents(features(c.switch)) }, name: tag.name });
   }
@@ -461,15 +479,15 @@ function climateAttributes(t: Record<string, unknown>): Record<string, unknown> 
  * with nothing mappable gets one generic capability, so it is still listed.
  * name overrides the name from BasicInformation.
  */
-export function mapNode(n: NodeSnapshot, name?: string): { device: Device; bindings: Binding[] } {
-  const cands = [...n.endpoints].sort((a, b) => a.number - b.number).flatMap(endpointCandidates);
+export function mapNode(n: NodeSnapshot, name?: string, loc: Locale = "de"): { device: Device; bindings: Binding[] } {
+  const cands = [...n.endpoints].sort((a, b) => a.number - b.number).flatMap((ep) => endpointCandidates(ep, loc));
   const perKind = new Map<Kind, number>();
   for (const c of cands) perKind.set(c.kind, (perKind.get(c.kind) ?? 0) + 1);
   const capabilities: Capability[] = [];
   const bindings: Binding[] = [];
   for (const c of cands) {
     const id = capId(n.nodeId, c.endpoint, c.kind);
-    const title = c.name ?? ((perKind.get(c.kind) ?? 0) > 1 ? `${titleOf(c.kind)} ${c.endpoint}` : titleOf(c.kind));
+    const title = c.name ?? ((perKind.get(c.kind) ?? 0) > 1 ? `${titleOf(c.kind, loc)} ${c.endpoint}` : titleOf(c.kind, loc));
     const cap: Capability = { externalId: id, key: `${c.endpoint}_${c.kind}`, name: title, type: c.type };
     if (c.displayHint) cap.displayHint = c.displayHint;
     if (c.confirms) cap.confirmsState = true;
@@ -483,7 +501,7 @@ export function mapNode(n: NodeSnapshot, name?: string): { device: Device; bindi
     const id = capId(n.nodeId, 0, "generic");
     // A hub that only bridges other devices (e.g. Aqara M3) says so instead of "Generic".
     const bridge = n.endpoints.some((ep) => ep.deviceTypes.includes(DeviceType.Aggregator));
-    capabilities.push({ externalId: id, key: "0_generic", name: bridge ? "Bridge" : titles.generic, type: TypeGeneric });
+    capabilities.push({ externalId: id, key: "0_generic", name: bridge ? pick(words.bridge, loc) : pick(titles.generic, loc), type: TypeGeneric });
     bindings.push({ capId: id, nodeId: n.nodeId, endpoint: 0, kind: "generic", type: TypeGeneric });
   }
   const device: Device = {
