@@ -1,0 +1,150 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { locale } from '$lib/i18n';
+import Page from './+page.svelte';
+
+beforeEach(() => locale.set('de'));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const BASE = {
+  version: '0.6.0-dev+abc',
+  agent: true,
+  state: 'done',
+  step: '',
+  started_at: '2026-11-30T10:00:00Z',
+  finished_at: '2026-11-30T10:05:00Z',
+  checked_at: '2026-12-01T09:00:00Z',
+  message: 'HomeSphere läuft mit smarthome:abc.',
+  available: true,
+  commits: [
+    { repo: 'HomeSphere', sha: 'aaaaaaaaaaaa', date: '2026-11-28', subject: 'ältere Änderung' },
+    { repo: 'HSP-Tuya', sha: 'bbbbbbbbbbbb', date: '2026-12-01', subject: 'neueste Änderung' },
+    { repo: 'HomeSphere', sha: 'cccccccccccc', date: '2026-11-30', subject: 'mittlere Änderung' }
+  ]
+};
+
+type Call = { method: string; url: string };
+
+function stub(status: () => unknown, opts: { pingOk?: () => boolean; post?: (url: string) => Response } = {}) {
+  const calls: Call[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ method, url });
+      if (url.endsWith('/ping')) {
+        if (opts.pingOk && !opts.pingOk()) throw new TypeError('network');
+        return new Response('{}', { status: 200 });
+      }
+      if (url.endsWith('/admin/system/update') && method === 'GET') return new Response(JSON.stringify(status()), { status: 200 });
+      if (method === 'POST') return opts.post?.(url) ?? new Response('{"accepted":true}', { status: 202 });
+      return new Response('{}', { status: 200 });
+    })
+  );
+  return calls;
+}
+
+test('shows version, last check, result and the new commits, newest first', async () => {
+  stub(() => BASE);
+  render(Page);
+  await screen.findByText('0.6.0-dev+abc');
+  expect(screen.getByText('erfolgreich')).toBeTruthy();
+  expect(screen.getByText('HomeSphere läuft mit smarthome:abc.')).toBeTruthy();
+  expect(screen.getByText('Es gibt neue Änderungen.')).toBeTruthy();
+  const rows = screen.getAllByRole('row').slice(1);
+  expect(rows.map((r) => within(r).getAllByRole('cell')[2].textContent)).toEqual(['neueste Änderung', 'mittlere Änderung', 'ältere Änderung']);
+});
+
+test('without the host service: a note, the buttons are disabled', async () => {
+  stub(() => ({ ...BASE, agent: false, state: '', commits: [], available: false, checked_at: null, finished_at: null, message: '' }));
+  render(Page);
+  expect(await screen.findByText(/homesphere install-agent/)).toBeTruthy();
+  expect((screen.getByRole('button', { name: 'Jetzt prüfen' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: 'Jetzt aktualisieren' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test('check: posts the request and says so', async () => {
+  const calls = stub(() => BASE);
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Jetzt prüfen' }));
+  await screen.findByText(/Die Prüfung läuft/);
+  expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/admin/system/update/check'))).toBe(true);
+});
+
+test('update: confirmed in a dialog first, nothing is sent before', async () => {
+  const calls = stub(() => BASE);
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Jetzt aktualisieren' }));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByText(/einige Minuten nicht erreichbar/)).toBeTruthy();
+  expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Abbrechen' }));
+  expect(calls.some((c) => c.method === 'POST')).toBe(false);
+});
+
+test('update: shows the notice, pings every 5 s and reloads once the core answers again', async () => {
+  const reload = vi.fn();
+  vi.stubGlobal('location', { reload });
+  let up = true;
+  let state: Record<string, unknown> = BASE;
+  const calls = stub(() => state, { pingOk: () => up });
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Jetzt aktualisieren' }));
+  vi.useFakeTimers();
+  await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Jetzt aktualisieren' }));
+  await vi.waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/admin/system/update'))).toBe(true));
+  expect(await screen.findByText('HomeSphere wird aktualisiert')).toBeTruthy();
+
+  // The host has started: the step shows.
+  state = { ...BASE, state: 'running', step: 'build', finished_at: null };
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(screen.getByText('Schritt: Image bauen')).toBeTruthy();
+
+  // The core is stopped: pings fail, no reload.
+  up = false;
+  await vi.advanceTimersByTimeAsync(5000);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(reload).not.toHaveBeenCalled();
+  expect(calls.filter((c) => c.url.endsWith('/ping')).length).toBe(3);
+
+  // The core answers again: reload.
+  up = true;
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+test('update: an update that ends without stopping the core shows its result', async () => {
+  let state: Record<string, unknown> = BASE;
+  stub(() => state);
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Jetzt aktualisieren' }));
+  vi.useFakeTimers();
+  await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Jetzt aktualisieren' }));
+  await screen.findByText('HomeSphere wird aktualisiert');
+  state = { ...BASE, state: 'failed', message: 'git pull fehlgeschlagen', finished_at: '2026-12-01T10:00:00Z', started_at: '2026-12-01T10:00:00Z' };
+  await vi.advanceTimersByTimeAsync(5000);
+  vi.useRealTimers();
+  await waitFor(() => expect(screen.queryByText('HomeSphere wird aktualisiert')).toBeNull());
+  expect(screen.getByText('git pull fehlgeschlagen')).toBeTruthy();
+});
+
+test('a running update on load is followed at once', async () => {
+  stub(() => ({ ...BASE, state: 'running', step: 'snapshot', finished_at: null }));
+  render(Page);
+  expect(await screen.findByText('HomeSphere wird aktualisiert')).toBeTruthy();
+  expect(await screen.findByText('Schritt: Snapshot anlegen')).toBeTruthy();
+});
+
+test('a refused request shows its reason', async () => {
+  stub(() => BASE, {
+    post: () => new Response(JSON.stringify({ error: { code: 'busy', message: 'an update is already running' } }), { status: 409 })
+  });
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Jetzt aktualisieren' }));
+  await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Jetzt aktualisieren' }));
+  expect(await screen.findByText('Es läuft bereits ein Update.')).toBeTruthy();
+});

@@ -25,6 +25,7 @@ import {
   mdiTextBoxSearchOutline,
   mdiTuneVariant,
   mdiTuneVertical,
+  mdiUpdate,
   mdiUsb,
   mdiViewDashboardOutline,
   mdiWidgetsOutline
@@ -241,6 +242,7 @@ export const ADMIN_AREAS: AdminArea[] = [
       page('settings', 'admin.settings.title', 'settings', mdiCogOutline),
       page('health', 'admin.health.title', 'health', mdiHeartPulse),
       page('backup', 'admin.backup.title', 'backup', mdiBackupRestore),
+      page('update', 'admin.update.title', 'update', mdiUpdate),
       page('audit', 'admin.audit.title', 'audit', mdiTextBoxSearchOutline),
       page('mqtt', 'admin.mqtt.title', 'mqtt', mdiAccessPointNetwork),
       page('ha-import', 'admin.haimport.title', 'haimport', mdiHomeImportOutline)

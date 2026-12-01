@@ -297,6 +297,7 @@
       "health": "Zustand von Kern, Plugins und Geräten",
       "audit": "Wer wann was geändert hat",
       "backup": "Sichern und wiederherstellen",
+      "update": "HomeSphere aus dem Quellcode aktualisieren",
       "mqtt": "Eingebauter MQTT-Broker",
       "plugin_page": "Integration {name}",
       "plugin": "Seite der Integration",
@@ -458,6 +459,7 @@
       "bridge_disconnected": "Brücke getrennt",
       "disk_low": "wenig Speicherplatz",
       "backup_old": "Sicherung veraltet",
+      "update_available": "Update verfügbar",
       "events_dropped": "Ereignisse verworfen",
       "admin_without_2fa": "Admin ohne Zwei-Faktor-Anmeldung",
       "plugin_isolation_disabled": "Plugin-Isolation aus",
@@ -1165,6 +1167,10 @@
         "settings": {
           "update": "Einstellungen geändert"
         },
+        "system": {
+          "update_request": "Aktualisierung angefordert",
+          "update_check": "Update-Prüfung angefordert"
+        },
         "token": {
           "create": "Token angelegt",
           "delete": "Token gelöscht"
@@ -1327,6 +1333,50 @@
         "keep": "{n} behalten",
         "target": "Zusätzlich gesichert nach {dir}"
       }
+    },
+    "update": {
+      "title": "Aktualisierung",
+      "current": "Laufende Version",
+      "checked": "Zuletzt geprüft",
+      "never": "noch nie",
+      "last": "Letztes Update",
+      "message": "Meldung",
+      "started": "Gestartet",
+      "finished": "Beendet",
+      "states": {
+        "idle": "Noch kein Update über die Oberfläche",
+        "checking": "Prüfung läuft",
+        "running": "läuft",
+        "done": "erfolgreich",
+        "failed": "fehlgeschlagen",
+        "rolled_back": "fehlgeschlagen, der vorherige Stand läuft wieder"
+      },
+      "steps": {
+        "pull": "Änderungen holen",
+        "build": "Image bauen",
+        "plugins": "Plugins bauen",
+        "snapshot": "Snapshot anlegen",
+        "switch": "Umschalten",
+        "health": "Start prüfen"
+      },
+      "available": "Es gibt neue Änderungen.",
+      "up_to_date": "HomeSphere ist auf dem neuesten Stand.",
+      "commits": "Neue Änderungen",
+      "repo": "Projekt",
+      "date": "Datum",
+      "subject": "Änderung",
+      "check": "Jetzt prüfen",
+      "check_requested": "Die Prüfung läuft. Das Ergebnis erscheint gleich hier.",
+      "update": "Jetzt aktualisieren",
+      "confirm": "HomeSphere ist während des Updates einige Minuten nicht erreichbar. Vorher wird ein Snapshot angelegt; startet die neue Version nicht, geht es automatisch zum vorherigen Stand zurück.",
+      "requested": "Die Aktualisierung wurde angefordert.",
+      "running_title": "HomeSphere wird aktualisiert",
+      "running_hint": "Diese Seite lädt neu, sobald HomeSphere wieder erreichbar ist. Bitte nicht schließen.",
+      "step": "Schritt: {step}",
+      "waiting": "Warte auf HomeSphere …",
+      "no_agent": "Der Update-Dienst auf dem Server ist nicht eingerichtet. Auf dem Server einrichten mit „sudo homesphere install-agent“ (siehe docs/betrieb.md, Abschnitt „Update aus dem Quellcode“).",
+      "err_no_agent": "Der Update-Dienst auf dem Server ist nicht eingerichtet.",
+      "err_busy": "Es läuft bereits ein Update."
     },
     "helpers": {
       "title": "Helfer",
