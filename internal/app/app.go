@@ -52,6 +52,7 @@ import (
 	"smarthome/internal/store"
 	"smarthome/internal/stream"
 	"smarthome/internal/supervisor"
+	"smarthome/internal/sysinfo"
 	"smarthome/internal/tasks"
 	"smarthome/internal/version"
 	"smarthome/internal/widgetgh"
@@ -138,6 +139,7 @@ type App struct {
 	health      *health.Service
 	backup      *backup.Service
 	selfUpdate  *selfupdate.Service
+	sysinfo     *sysinfo.Collector
 	mqtt        *mqtt.Broker
 	hardware    *hardware.Detector
 	streams     *stream.Manager
@@ -247,6 +249,8 @@ func New(cfg Config) (*App, error) {
 	if err := a.selfUpdate.Ensure(); err != nil {
 		slog.Warn("app: update directory", "err", err)
 	}
+	a.sysinfo = sysinfo.New(sysinfo.Config{Version: version.Version, DataDir: l.Root, Dev: cfg.Dev,
+		Isolation: func() bool { return a.host != nil && a.host.IsolationEnabled() }})
 	a.mqtt, err = newMQTT(db, a.settings, cfg)
 	if err != nil {
 		db.Close()
@@ -515,6 +519,7 @@ func New(cfg Config) (*App, error) {
 		Streams:          a.streams,
 		Backup:           a.backup,
 		SelfUpdate:       a.selfUpdate,
+		SysInfo:          a.sysinfo,
 		Restart:          a.requestRestart,
 		Apps:             a.appsMgr,
 		AppService:       a.appService,
