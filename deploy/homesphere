@@ -29,14 +29,23 @@
 # devices, history, settings) are lost; backups under data/core/backups
 # stay.
 #
-# Web interface: the core runs in a container without access to the host. It
-# asks for a check or an update with files in $SMARTHOME_DIR/data/core/update/
-# (request, check-request) and reads status.json from there. Both are only
-# triggers: the content of a request file is never read, and --from-request
-# deletes it first. install-agent installs the systemd units that start
-# "homesphere update --yes --from-request" / "homesphere check --from-request"
-# when a file appears (and a check every 6 hours). status.json is written by
-# check and by every step of update.
+# Web interface: the core runs in a container without access to the host and
+# the host never writes into the tree the core owns (data/core): root has no
+# safe way to chmod, create or delete there, the core could swap any path for
+# a link. Instead:
+#   - status.json is written only to $SMARTHOME_DIR/update-status/ (root,
+#     0755; atomically, temp file in the same directory + mv). compose.yaml
+#     mounts that directory read-only into the core
+#     (./update-status:/run/homesphere-update:ro).
+#   - the core asks with files in data/core/update/ (request, fresh content
+#     each time). Root only observes them: "new" means a regular file (find
+#     -P, never through a link) newer than a marker in $SMARTHOME_DIR/
+#     update-state/. The content is never read, nothing there is written,
+#     changed or deleted by root; the core tidies its own files.
+# install-agent installs the systemd units: homesphere-update.path
+# (PathChanged on request) starts "homesphere update --yes --from-request",
+# homesphere-check.path (PathChanged on check-request) and a timer (5 minutes
+# after boot, then every 6 hours) start "homesphere check".
 #
 # Environment:
 #   HOMESPHERE_SRC   git checkouts (default /opt/src)
@@ -57,10 +66,11 @@ PLUGINS="$DIR/plugins-extra"
 # after a successful update and kept in every snapshot.
 INSTALLED="$DIR/installed-commits"
 CONTAINER=smarthome
-# The directory the core shares with the host (owned by the core user: root
-# only ever writes there with a rename) and the root-owned state status.json
-# is assembled from.
+# UPD is the core's directory for requests: root only looks at it (see
+# request_pending). STATUS_DIR (root, read-only for the core) holds status.json,
+# STATE (root) the fragments it is assembled from and the request markers.
 UPD="$DIR/data/core/update"
+STATUS_DIR="$DIR/update-status"
 STATE="$DIR/update-state"
 SYSTEMD_DIR="${HOMESPHERE_SYSTEMD_DIR:-/etc/systemd/system}"
 BIN=/usr/local/bin/homesphere
@@ -145,48 +155,19 @@ result_fragment() {
         "$1" "$2" "$3" "$4" "$(js "$5")"
 }
 
-# upd_safe: $UPD is trusted only as a real directory (no symlink, also not
-# data/core above it) owned by the same user as data/core, the core's own
-# directory. The core can replace everything below data/core, so root never
-# chmods, chowns, opens or recurses through a path there without this check;
-# it only creates and replaces files by rename and removes request files.
-# A swap between the check and the use can at worst place or replace a file
-# named like the target (status.json) in another directory: nothing is
-# opened, read, chmodded or chowned through the path afterwards.
-upd_safe() {
-    core="$DIR/data/core"
-    [ -d "$core" ] && [ ! -L "$core" ] || return 1
-    [ -d "$UPD" ] && [ ! -L "$UPD" ] || return 1
-    [ "$(stat -c %u "$UPD")" = "$(stat -c %u "$core")" ]
-}
-
-# upd_prepare creates $UPD (0700, owner of data/core) unless something is
-# there already, then checks it. chown -h never follows a link.
-upd_prepare() {
-    core="$DIR/data/core"
-    [ -d "$core" ] && [ ! -L "$core" ] || return 1
-    if [ ! -e "$UPD" ] && [ ! -L "$UPD" ]; then
-        mkdir -m 0700 "$UPD" || return 1
-        chown -h "$(stat -c %u:%g "$core")" "$UPD" || return 1
-    fi
-    upd_safe
-}
-
+# emit_status writes status.json to the root-owned STATUS_DIR (atomically).
 emit_status() {
-    # No status file for a core directory that is not in order: log, skip.
-    upd_prepare || { say "status.json nicht geschrieben: $UPD ist kein eigenes Verzeichnis des Kerns (Link oder falscher Besitzer)" >&2; return 0; }
-    mkdir -p "$STATE" || return 0
+    mkdir -p "$STATUS_DIR" "$STATE" || return 0
+    chmod 0755 "$STATUS_DIR"
+    chmod 0700 "$STATE"
     r="$RESULT"
     [ -n "$r" ] || r="$(cat "$STATE/result.json" 2>/dev/null || true)"
     [ -n "$r" ] || r="$(result_fragment idle "" "" "" "")"
     c="$(cat "$STATE/check.json" 2>/dev/null || true)"
     [ -n "$c" ] || c='"checked_at":"","current":{},"available":false,"commits":[]'
-    printf '{%s,%s}\n' "$r" "$c" >"$STATE/status.tmp"
-    chmod 0644 "$STATE/status.tmp"
-    # A symlink the core planted as status.json is replaced by the rename; a
-    # directory has to go first (rm does not follow links).
-    if [ -d "$UPD/status.json" ] && [ ! -L "$UPD/status.json" ]; then rm -rf "${UPD:?}/status.json"; fi
-    mv -fT "$STATE/status.tmp" "$UPD/status.json"
+    printf '{%s,%s}\n' "$r" "$c" >"$STATUS_DIR/.status.tmp"
+    chmod 0644 "$STATUS_DIR/.status.tmp"
+    mv -f "$STATUS_DIR/.status.tmp" "$STATUS_DIR/status.json"
 }
 
 write_status() { emit_status 2>/dev/null || true; }
@@ -234,14 +215,22 @@ do_check() {
     mv -f "$STATE/check.json.tmp" "$STATE/check.json"
 }
 
-# consume_request NAME removes a request file without reading it.
-consume_request() {
-    [ "$FROM_REQUEST" -eq 1 ] || return 0
-    # A link as $UPD would make this delete in another place: refuse. rm
-    # removes a link or directory named like the request itself, never
-    # follows it.
-    upd_safe || fail "$UPD ist kein eigenes Verzeichnis des Kerns (Link oder falscher Besitzer) – Anforderung nicht bearbeitet"
-    rm -rf "${UPD:?}/$1"
+# request_pending NAME tells whether the core wrote a new request file NAME:
+# a regular file (find -P never follows a link, not even $UPD itself) newer
+# than the marker of the last one handled. Root only reads metadata of the
+# directory entry; the marker lives in root's STATE. The marker is replaced
+# by one taken before the look, so a request arriving meanwhile is not lost.
+request_pending() {
+    mkdir -p "$STATE" && chmod 0700 "$STATE" || return 1
+    m="$STATE/last-$1"
+    [ -f "$m" ] || touch -d @0 "$m" || return 1
+    touch "$m.new" || return 1
+    if [ -n "$(find -P "$UPD" -maxdepth 1 -name "$1" -type f -newer "$m" 2>/dev/null)" ]; then
+        mv -f "$m.new" "$m"
+        return 0
+    fi
+    rm -f "$m.new"
+    return 1
 }
 
 # finish is the EXIT trap: it records the outcome of an update in
@@ -439,10 +428,25 @@ cmd_status() {
 
 cmd_update() {
     need_root
-    consume_request request
+    LOCKED=0
+    if [ "$FROM_REQUEST" -eq 1 ]; then
+        # The check service fires on the same event and holds the lock for a
+        # while: wait for it instead of dropping the request.
+        n=0
+        until try_lock; do
+            n=$((n + 1))
+            [ "$n" -le 240 ] || fail "ein anderes Update oder eine Prüfung läuft seit über 20 Minuten ($LOCK)"
+            sleep 5
+        done
+        LOCKED=1
+        if ! request_pending request; then
+            say "Keine neue Anforderung."
+            return 0
+        fi
+    fi
     [ -f "$COMPOSE" ] || fail "$COMPOSE fehlt – erst installieren (deploy/install.sh)"
     [ -d "$CORE/.git" ] || fail "$CORE fehlt (git-Checkout von HomeSphere)"
-    lock
+    [ "$LOCKED" -eq 1 ] || lock
     STATUS_ACTIVE=1
     set_step pull
 
@@ -536,7 +540,6 @@ cmd_update() {
 # checkouts: then the check is skipped without a trace.
 cmd_check() {
     need_root
-    consume_request check-request
     try_lock || { say "Ein Update läuft – Prüfung übersprungen."; return 0; }
     do_check
     write_status
@@ -558,15 +561,25 @@ cmd_install_agent() {
     check_unit_path HOMESPHERE_SRC "$SRC"
     [ -x "$BIN" ] || fail "$BIN fehlt – erst installieren (install -m 0755 deploy/homesphere $BIN)"
     [ -d "$DIR/data/core" ] || fail "$DIR/data/core fehlt – erst installieren (deploy/install.sh)"
-    upd_prepare || fail "$UPD ist kein eigenes Verzeichnis des Kerns (Link oder falscher Besitzer)"
+    mkdir -p "$STATUS_DIR" "$STATE"
+    chmod 0755 "$STATUS_DIR"
+    chmod 0700 "$STATE"
+    # Requests older than the agent do not count.
+    touch "$STATE/last-request"
+    # The core reads the status through a read-only mount of STATUS_DIR.
+    grep -q "^[[:space:]]*-[[:space:]]*\./update-status:/run/homesphere-update:ro" "$COMPOSE" ||
+        fail "$COMPOSE hat den Status-Mount nicht. Unter volumes: des Dienstes smarthome ergänzen:
+      - ./update-status:/run/homesphere-update:ro
+und dann: docker compose -f $COMPOSE up -d"
     env_lines="Environment=SMARTHOME_DIR=$DIR
 Environment=HOMESPHERE_SRC=$SRC"
     cat >"$SYSTEMD_DIR/homesphere-update.path" <<UNIT
 [Unit]
 Description=HomeSphere: update requested from the web interface
+StartLimitIntervalSec=0
 
 [Path]
-PathExists=$UPD/request
+PathChanged=$UPD
 
 [Install]
 WantedBy=multi-user.target
@@ -574,6 +587,7 @@ UNIT
     cat >"$SYSTEMD_DIR/homesphere-update.service" <<UNIT
 [Unit]
 Description=HomeSphere: update
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
@@ -583,9 +597,10 @@ UNIT
     cat >"$SYSTEMD_DIR/homesphere-check.path" <<UNIT
 [Unit]
 Description=HomeSphere: update check requested from the web interface
+StartLimitIntervalSec=0
 
 [Path]
-PathExists=$UPD/check-request
+PathChanged=$UPD
 
 [Install]
 WantedBy=multi-user.target
@@ -593,11 +608,12 @@ UNIT
     cat >"$SYSTEMD_DIR/homesphere-check.service" <<UNIT
 [Unit]
 Description=HomeSphere: check for updates
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 $env_lines
-ExecStart=$BIN check --from-request
+ExecStart=$BIN check
 UNIT
     cat >"$SYSTEMD_DIR/homesphere-check.timer" <<UNIT
 [Unit]

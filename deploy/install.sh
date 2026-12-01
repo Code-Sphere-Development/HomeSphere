@@ -244,6 +244,7 @@ else
         say "      - SETUID"
         say "    volumes:"
         say "      - ./data:/data"
+        say "      - ./update-status:/run/homesphere-update:ro"
         device_lines
         say ""
         say "  # App-Supervisor: der einzige Prozess mit Zugriff auf Docker (Katalog-Apps). Ohne Docker-Apps"

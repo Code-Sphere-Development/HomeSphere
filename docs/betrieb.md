@@ -108,7 +108,47 @@ Was seit diesem Update geändert wurde (Geräte, Verlauf, Einstellungen), geht v
 `HOMESPHERE_SRC` (Standard `/opt/src`), `SMARTHOME_DIR` (Standard `/opt/smarthome`). Test: `e2e/update-test.sh`
 (Debian-Container, Docker nachgebaut).
 
-Ein Update-Knopf in der Oberfläche folgt mit veröffentlichten Images (Teilprojekt 8).
+#### Aus der Oberfläche aktualisieren: `homesphere install-agent`
+
+Verwaltung → System → Aktualisierung zeigt die laufende Version, die letzte Prüfung, das Ergebnis des letzten Updates und
+die neuen Commits (neueste zuerst). „Jetzt prüfen“ und „Jetzt aktualisieren“ (mit Bestätigung) stoßen die Arbeit auf dem
+Host an; der Kern selbst hat keinen Zugriff auf den Host. Einmalig auf dem Server (als root):
+
+1. In `/opt/smarthome/compose.yaml` beim Dienst `smarthome` unter `volumes:` ergänzen (neue Installationen haben die Zeile
+   schon) und neu starten (`docker compose up -d`):
+
+   ```yaml
+         - ./update-status:/run/homesphere-update:ro
+   ```
+
+2. ```sh
+   sudo homesphere install-agent     # systemd-Units installieren und aktivieren (prüft die Zeile aus Schritt 1)
+   sudo homesphere uninstall-agent   # wieder entfernen
+   ```
+
+`install-agent` legt drei Units an: `homesphere-update.path` und `homesphere-check.path` (beobachten
+`/opt/smarthome/data/core/update/` mit `PathChanged=`) sowie `homesphere-check.timer` (Prüfung 5 Minuten nach dem Start und
+alle 6 Stunden). Der Update-Dienst führt `homesphere update --yes --from-request` aus und tut nur etwas, wenn dort eine
+neue Datei `request` liegt; der Prüf-Dienst führt `homesphere check` aus. Die Pfade stammen aus `SMARTHOME_DIR` und
+`HOMESPHERE_SRC` zum Zeitpunkt der Installation (nur `A-Z a-z 0-9 . _ / -`). Ohne Agent bleiben die Knöpfe gesperrt und die
+Seite verweist hierher.
+
+Sicherheit: Root schreibt, löscht und ändert nichts im Baum des Kerns (`data/core/…`), denn der Kern könnte jeden Pfad dort
+durch einen Link ersetzen.
+
+- **Status:** `homesphere` schreibt `status.json` nur nach `/opt/smarthome/update-status/` (root, 0755, atomar per
+  Umbenennen). Der Container sieht das Verzeichnis nur lesend unter `/run/homesphere-update` (Umgebungsvariable
+  `SMARTHOME_UPDATE_STATUS_DIR` ändert den Pfad). Der Kern liest die Datei begrenzt (64 KiB) und feldweise geprüft; fehlt sie,
+  gibt es keinen Agenten.
+- **Anforderungen:** Der Kern schreibt `data/core/update/request` mit jeweils neuem Inhalt und räumt sie selbst auf (sobald
+  das Update läuft, nach 10 Minuten spätestens). Root betrachtet nur die Metadaten: „neu“ heißt eine reguläre Datei (`find -P`,
+  folgt nie einem Link, auch nicht dem Verzeichnis), die jünger ist als die Marke `/opt/smarthome/update-state/last-request`
+  (root). Den Inhalt liest er nie, es sind keine Befehle oder Parameter darin.
+- Beim Start der neuen Version ist HomeSphere einige Minuten nicht erreichbar; die Seite lädt dann selbst neu. Startet sie
+  nicht, rollt das Update automatisch zurück. `homesphere check` ändert die Checkouts nicht; bei „Update verfügbar“ zeigt die
+  Systemgesundheit einen Hinweis.
+
+Ein Update ohne Quellcode-Bau (veröffentlichte Images) folgt mit Teilprojekt 8.
 
 ### Hinweise zum Update auf die Version ohne Hue, HA-Import und Simulator im Image
 
