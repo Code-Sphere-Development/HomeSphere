@@ -7,3 +7,6 @@
 /plugins/matter/dist/
 /plugins-src/matter/node_modules/
 /plugins-src/matter/build/
+
+# Interne Planungsdokumente (nur lokal)
+/docs/superpowers/

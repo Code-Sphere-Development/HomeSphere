@@ -53,8 +53,6 @@ Teilprojekt 5, **Apps**:
 Details: [Automationen](docs/betrieb.md#automationen), [Modi und Anwesenheit](docs/betrieb.md#modi-und-anwesenheit),
 [Benachrichtigungen](docs/betrieb.md#benachrichtigungen), [Umzug aus Home Assistant](docs/betrieb.md#umzug-aus-home-assistant).
 
-- Spezifikation: [docs/superpowers/specs/2026-11-20-smart-home-plattform-design.md](docs/superpowers/specs/2026-11-20-smart-home-plattform-design.md)
-- Umsetzungsplan des Fundaments: [docs/superpowers/plans/2026-11-20-fundament.md](docs/superpowers/plans/2026-11-20-fundament.md)
 - Betrieb (Installation, Update, Reverse Proxy, Parallelbetrieb zu HA, Fehlersuche): [docs/betrieb.md](docs/betrieb.md)
 - Datensicherung und Wiederherstellung: [docs/betrieb/datensicherung.md](docs/betrieb/datensicherung.md)
 
