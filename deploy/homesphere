@@ -205,11 +205,40 @@ latest_tag() {
     return 0
 }
 
-# running_version prints the version of the running core (empty if unknown).
+# running_version prints the version of the running core: installed-version, else
+# (a fresh install, nothing built by update yet) derived from the checkout, else empty.
+# Always call it in a command substitution (it uses shell variables of its own).
 running_version() {
     v="$(head -c 100 "$INSTALLED_VERSION" 2>/dev/null | tr -d '\n\r' || true)"
     case "$v" in *[!0-9A-Za-z.+-]*) v="" ;; esac
+    [ -n "$v" ] || v="$(derived_version)"
     printf '%s' "$v"
+}
+
+# next_patch TAG prints MAJOR.MINOR.(PATCH+1) of vMAJOR.MINOR.PATCH.
+next_patch() {
+    np="${1#v}"
+    rest="${np#*.}"
+    printf '%s.%s.%s' "${np%%.*}" "${rest%%.*}" "$((${rest#*.} + 1))"
+}
+
+# derived_version prints the version of the checkout when installed-version is
+# missing: the highest release the checkout contains (that release itself if the
+# checkout is exactly there, else its next patch with -beta), empty without one.
+derived_version() {
+    [ -d "$CORE/.git" ] || return 0
+    dbase="$(core_base 2>/dev/null)" || return 0
+    for dt in $(release_tags "$CORE"); do
+        dc="$(git -C "$CORE" rev-parse -q --verify "refs/tags/$dt^{commit}" 2>/dev/null)" || continue
+        git -C "$CORE" merge-base --is-ancestor "$dc" "$dbase" 2>/dev/null || continue
+        if [ "$dc" = "$dbase" ]; then
+            printf '%s' "${dt#v}"
+        else
+            printf '%s-beta+%s' "$(next_patch "$dt")" "$(git -C "$CORE" rev-parse --short=12 "$dbase")"
+        fi
+        return 0
+    done
+    return 0
 }
 
 # running_base prints MAJOR.MINOR.PATCH of the running version (pre-release and
@@ -285,14 +314,15 @@ release_tags() {
 
 # pick_release sets PICK_TAG to the highest release that passes release_ok
 # (empty if none) and BLOCKED_TAG to the highest release tag that is newer by
-# version but fails the ancestry gate (empty if the highest newer one passes or
-# there is none): such a release is never installed but must not stay unseen.
+# version but has diverged from the running commit (neither contains the other):
+# never installed, but it must not stay unseen. A release the running commit
+# already contains (a fresh install from main, a beta ahead of the release) is
+# "nothing newer", no notice.
 PICK_TAG=""
 BLOCKED_TAG=""
 pick_release() {
     PICK_TAG=""
     BLOCKED_TAG=""
-    seen_newer=0
     for rt in $(release_tags "$CORE"); do
         git -C "$CORE" rev-parse -q --verify "refs/tags/$rt^{commit}" >/dev/null 2>&1 || continue
         # Descending order: once a tag is not newer, no later one is.
@@ -301,8 +331,9 @@ pick_release() {
             PICK_TAG="$rt"
             break
         fi
-        [ "$seen_newer" -eq 1 ] || BLOCKED_TAG="$rt"
-        seen_newer=1
+        # Not a descendant of the running commit: already included, or diverged.
+        if git -C "$CORE" merge-base --is-ancestor "refs/tags/$rt^{commit}" "$(core_base)" 2>/dev/null; then continue; fi
+        [ -n "$BLOCKED_TAG" ] || BLOCKED_TAG="$rt"
     done
 }
 
@@ -315,7 +346,7 @@ attention_text() {
             say "Release-Tag $MOVED_TAG wurde auf GitHub verschoben – Update gestoppt, bitte prüfen"
         fi
     elif [ -n "$CH_BLOCKED" ]; then
-        say "Release $CH_BLOCKED liegt nicht auf dem laufenden Stand (älterer Commit) – nicht installiert"
+        say "Release $CH_BLOCKED liegt nicht auf dem laufenden Stand (anderer Zweig) – nicht installiert"
     fi
 }
 
@@ -325,9 +356,7 @@ attention_text() {
 beta_version() {
     t="$(latest_tag "$CORE")"
     if [ -n "$t" ]; then
-        t="${t#v}"
-        rest="${t#*.}"
-        t="${t%%.*}.${rest%%.*}.$((${rest#*.} + 1))"
+        t="$(next_patch "$t")"
     else
         t="$BASE_VERSION"
     fi
@@ -748,7 +777,7 @@ update_core() {
         TARGET_VERSION="${PICK_TAG#v}"
         return 0
     fi
-    [ -z "$BLOCKED_TAG" ] || say "Release $BLOCKED_TAG liegt nicht auf dem laufenden Stand (älterer Commit) – nicht installiert"
+    [ -z "$BLOCKED_TAG" ] || say "Release $BLOCKED_TAG liegt nicht auf dem laufenden Stand (anderer Zweig) – nicht installiert"
     CORE_STAY=1
     git -C "$CORE" checkout -q --detach "$(core_base)" || fail "der installierte Stand lässt sich in $CORE nicht auschecken"
     TARGET_VERSION="$(stay_version "$(git -C "$CORE" rev-parse --short=12 HEAD)")"

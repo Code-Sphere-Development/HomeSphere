@@ -120,9 +120,14 @@ Für den Kern gibt es zwei Kanäle. Die Plugin-Checkouts `/opt/src/HSP-*` folgen
   wird nie ausgecheckt: `update` meldet „Kein neueres Release“ und lässt den Kern (und das Host-Skript) wie er ist; `check` zeigt
   dann kein Ziel. Plugins werden trotzdem von `main` nachgezogen. `check` vergleicht Commits und die zu bauende Version, genau wie `update`.
 - **Mehrere Releases:** Geprüft wird in absteigender Versionsreihenfolge; angeboten wird das höchste Release, das beide Bedingungen
-  erfüllt. Liegt das höchste neuere Release nicht auf dem laufenden Stand, ist es „blockiert“: `status.json` nennt es in
-  `blocked_release` und `needs_attention` („Release vX.Y.Z liegt nicht auf dem laufenden Stand (älterer Commit) – nicht
-  installiert“), die Seite zeigt es an, und ein niedrigeres Release, das ein Nachfolger des laufenden Commits ist, wird trotzdem angeboten.
+  erfüllt. Enthält der laufende Commit den Tag-Commit schon (frische Installation von `main`, beta liegt vor dem Release), gilt
+  das als „nichts neuer“: kein Hinweis. Nur wenn ein höheres Release und der laufende Commit auseinandergelaufen sind (keiner enthält
+  den anderen), ist es „blockiert“: `status.json` nennt es in `blocked_release` und `needs_attention` („Release vX.Y.Z liegt nicht
+  auf dem laufenden Stand (anderer Zweig) – nicht installiert“), die Seite zeigt es an, und ein niedrigeres Release, das ein Nachfolger
+  des laufenden Commits ist, wird trotzdem angeboten.
+- **Version ohne `installed-version`:** Fehlt die Datei (frische Installation, noch nie von `homesphere` gebaut), leitet `homesphere` sie
+  aus dem Checkout ab: das höchste enthaltene Release (genau darauf: `X.Y.Z`, sonst `X.Y.(Z+1)-beta+<Commit>`), ohne Release keine
+  Angabe. So steht die Version nicht dauerhaft auf `0.0.0`; nach dem ersten Update steht sie in der Datei.
 - **Zurück auf beta:** Das lokale `main` muss ein Vorfahre von `origin/main` sein. Ist es abgewichen (lokale Commits oder
   umgeschriebene Historie), bricht `update` mit einer klaren Meldung ab. Es setzt bewusst nichts zurück (sicherer als ein
   automatisches `reset --hard`, das lokale Arbeit vernichten könnte); der Betreiber entscheidet, z. B. mit `reset --hard origin/main` im Kern-Checkout.
