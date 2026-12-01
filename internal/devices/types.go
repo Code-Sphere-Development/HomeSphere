@@ -63,6 +63,10 @@ type StateEvent struct {
 	CapabilityID string
 	DeviceID     string
 	State        CapState
+	// Resync marks a re-announcement of the stored state (a device was
+	// re-enabled): listeners refresh what they show or store, but it is no
+	// change, so edge triggers must not fire on it.
+	Resync bool
 }
 
 // DeviceEvent is the payload of events.KindDeviceEvent: one occurrence of an

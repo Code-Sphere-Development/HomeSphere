@@ -34,9 +34,15 @@ func TestDisabledDeviceTriggersNothing(t *testing.T) {
 	if err := f.reg.UpdateDevice(ctx, dev, devices.DevicePatch{Disabled: &on}); err != nil {
 		t.Fatal(err)
 	}
+	f.settle(t)
+	// Re-enabling re-announces the stored state (lamp on): no change, no trigger.
+	if n := len(f.traces(t, a.ID)); n != 0 {
+		t.Fatalf("re-enable fired the rule: %d traces", n)
+	}
 	f.report(t, "lamp", `{"on":false}`)
 	f.report(t, "lamp", `{"on":true}`)
 	f.waitTraces(t, a.ID, 1)
+	f.settle(t)
 	wantCalls(t, f.sim.taken(), "fan:turn_on")
 }
 

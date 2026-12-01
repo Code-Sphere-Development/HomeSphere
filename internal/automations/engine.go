@@ -728,6 +728,9 @@ func (e *Engine) handle(ctx context.Context, ev events.Event) {
 		e.mu.Lock()
 		rts := append([]*ruleRT(nil), e.byCap[p.CapabilityID]...)
 		prev, known := e.last[p.CapabilityID]
+		if p.Resync {
+			known = false // a re-announcement (device re-enabled) is no change: re-baseline only
+		}
 		if len(rts) > 0 {
 			e.last[p.CapabilityID] = p.State
 		}

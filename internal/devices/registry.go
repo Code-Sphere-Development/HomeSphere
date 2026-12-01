@@ -174,7 +174,7 @@ func (r *Registry) publishDeviceStates(ctx context.Context, deviceID string) {
 	}
 	var evs []StateEvent
 	for rows.Next() {
-		ev := StateEvent{DeviceID: deviceID}
+		ev := StateEvent{DeviceID: deviceID, Resync: true}
 		var raw stateRaw
 		if err := rows.Scan(append([]any{&ev.CapabilityID}, raw.dest()...)...); err != nil {
 			rows.Close()
