@@ -8,12 +8,14 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/ids"
+	"smarthome/internal/provider"
 	"smarthome/internal/store"
 )
 
@@ -41,6 +43,14 @@ type Store struct {
 	doneVisibleDays func(context.Context) int
 	historyDays     func(context.Context) int
 	bus             *events.Bus
+	// prov asks the plugins of plugin lists (nil: none are reachable).
+	prov provider.Client
+	// locks serialize reconciliation and writes per plugin list.
+	locksMu sync.Mutex
+	locks   map[string]*sync.Mutex
+	kick    chan string // lists to reconcile soon (RunPluginSync)
+	// pluginInterval is tasks.plugin_sync_minutes (nil: the default).
+	pluginInterval func(context.Context) time.Duration
 }
 
 // NewStore creates a Store. clock is the time source (nil: time.Now). The
@@ -58,6 +68,8 @@ func NewStore(db *store.DB, clock func() time.Time) *Store {
 		loc:             func() *time.Location { return time.Local },
 		doneVisibleDays: func(context.Context) int { return DefaultDoneVisibleDays },
 		historyDays:     func(context.Context) int { return DefaultHistoryDays },
+		locks:           map[string]*sync.Mutex{},
+		kick:            make(chan string, 64),
 	}
 }
 
@@ -131,16 +143,17 @@ func exists(ctx context.Context, q queryer, table, id string) (bool, error) {
 // ---- Lists ----
 
 const listCols = `id, name, icon, COALESCE(area_id,''), COALESCE(person_id,''), notify_due,
-	notify_overdue_time, created_at, updated_at, source_kind, plugin_id, external_id, sync_error`
+	notify_overdue_time, created_at, updated_at, source_kind, plugin_id, external_id, sync_error, has_due_dates`
 
 func scanList(r rowScanner) (List, error) {
 	var l List
-	var notify int
+	var notify, hasDue int
 	var created, updated string
 	if err := r.Scan(&l.ID, &l.Name, &l.Icon, &l.AreaID, &l.PersonID, &notify, &l.NotifyOverdueTime, &created, &updated,
-		&l.SourceKind, &l.PluginID, &l.ExternalID, &l.SyncError); err != nil {
+		&l.SourceKind, &l.PluginID, &l.ExternalID, &l.SyncError, &hasDue); err != nil {
 		return List{}, err
 	}
+	l.HasDueDates = hasDue != 0
 	l.NotifyDue = notify != 0
 	l.CreatedAt, _ = store.ParseTime(created)
 	l.UpdatedAt, _ = store.ParseTime(updated)
@@ -572,17 +585,19 @@ func rotationJSON(ids []string) string {
 // CreateTask creates a task in t.ListID (ErrNotFound if the list does not
 // exist) from its editable fields and CreatedBy.
 func (s *Store) CreateTask(ctx context.Context, t Task) (Task, error) {
-	if ok, err := exists(ctx, s.db, "task_lists", t.ListID); err != nil {
+	l, err := s.GetList(ctx, t.ListID)
+	if err != nil {
 		return Task{}, err
-	} else if !ok {
-		return Task{}, ErrNotFound
+	}
+	if l.IsPlugin() {
+		return s.createPluginTask(ctx, l, t)
 	}
 	if err := s.normalizeTask(ctx, &t); err != nil {
 		return Task{}, err
 	}
 	now := store.FormatTime(s.now())
 	t.ID = ids.New()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO tasks(id, list_id, title, notes, due_date, due_time, assignee_id,
+	_, err = s.db.ExecContext(ctx, `INSERT INTO tasks(id, list_id, title, notes, due_date, due_time, assignee_id,
 		recurrence, rotation, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.ID, t.ListID, t.Title, t.Notes, nullStr(t.DueDate), nullStr(t.DueTime), nullStr(t.AssigneeID),
 		ruleJSON(t.Rule), rotationJSON(t.Rotation), nullStr(t.CreatedBy), now, now)
@@ -607,6 +622,11 @@ func (s *Store) UpdateTask(ctx context.Context, t Task) (Task, error) {
 // cannot roll back a completion (due date, person on duty) or another
 // edit made meanwhile.
 func (s *Store) UpdateTaskIfUnchanged(ctx context.Context, t Task, expected time.Time) (Task, error) {
+	if l, ok, err := s.pluginListOfTask(ctx, t.ID); err != nil {
+		return Task{}, err
+	} else if ok {
+		return s.updatePluginTask(ctx, l, t, expected)
+	}
 	if err := s.normalizeTask(ctx, &t); err != nil {
 		return Task{}, err
 	}
@@ -638,8 +658,34 @@ func (s *Store) UpdateTaskIfUnchanged(ctx context.Context, t Task, expected time
 	return s.GetTask(ctx, t.ID)
 }
 
-// DeleteTask deletes a task with its history and sent reminders.
+// pluginListOfTask returns the plugin list a task belongs to (ok false for
+// a local task; a missing task is ErrNotFound only when it is needed, the
+// callers find out themselves).
+func (s *Store) pluginListOfTask(ctx context.Context, taskID string) (List, bool, error) {
+	var listID string
+	err := s.db.QueryRowContext(ctx, `SELECT list_id FROM tasks WHERE id = ? AND external_id <> ''`, taskID).Scan(&listID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return List{}, false, nil
+	}
+	if err != nil {
+		return List{}, false, err
+	}
+	l, err := s.GetList(ctx, listID)
+	return l, err == nil, err
+}
+
+// DeleteTask deletes a task with its history and sent reminders; a task of
+// a plugin list is deleted in the plugin first.
 func (s *Store) DeleteTask(ctx context.Context, id string) error {
+	if l, ok, err := s.pluginListOfTask(ctx, id); err != nil {
+		return err
+	} else if ok {
+		t, err := s.GetTask(ctx, id)
+		if err != nil {
+			return err
+		}
+		return s.deletePluginTask(ctx, l, t)
+	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, id)
 	if err != nil {
 		return err

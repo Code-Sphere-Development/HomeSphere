@@ -1,0 +1,914 @@
+package tasks
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"smarthome/internal/events"
+	"smarthome/internal/ids"
+	"smarthome/internal/policy"
+	"smarthome/internal/provider"
+	"smarthome/internal/store"
+)
+
+// Plugin lists. A plugin that declares provides: [tasks] supplies task
+// lists; an administrator adopts some of them (AdoptPluginLists). The
+// tasks of an adopted list are a mirror in the tasks table, so widgets, the
+// week view, reminders and the automation triggers work as for local lists;
+// the plugin stays the truth:
+//
+//   - the mirror is reconciled with the plugin's items every
+//     tasks.plugin_sync_minutes, at once when the plugin reports
+//     ProviderChanged and after every write (SyncList);
+//   - writes (create, edit, delete, complete, undo) go to the plugin first
+//     and the mirror takes the item the plugin answers with; when the plugin
+//     fails the mirror stays as it was and the caller gets ErrSource or
+//     ErrSourceUnavailable;
+//   - a completion made in the source is noticed by the reconciliation and
+//     announced once (task_completed), a completion made here is announced
+//     by the write and not again by the next reconciliation;
+//   - without the plugin the list stays, read-only.
+//
+// Reconciliation and writes of one list never overlap (lockList). Neither
+// calls the plugin inside a transaction: store.Tx may run its callback
+// again, so the callbacks only touch the database.
+
+// SettingPluginSyncMinutes is how often plugin lists are reconciled.
+const SettingPluginSyncMinutes = "tasks.plugin_sync_minutes"
+
+// DefaultPluginSyncMinutes is the default of SettingPluginSyncMinutes.
+const DefaultPluginSyncMinutes = 5
+
+// Sync error classes (List.SyncError).
+const (
+	SyncUnavailable = "unavailable" // the plugin is not reachable
+	SyncFailed      = "failed"      // the plugin answered with an error or nonsense
+)
+
+// UseProvider sets the client the plugin lists ask. Without one, plugin
+// lists are unreachable.
+func (s *Store) UseProvider(p provider.Client) { s.prov = p }
+
+// SetPluginSyncInterval sets the source of tasks.plugin_sync_minutes.
+func (s *Store) SetPluginSyncInterval(d func(context.Context) time.Duration) { s.pluginInterval = d }
+
+// lockList serializes the reconciliation and the writes of one list; the
+// returned func releases it.
+func (s *Store) lockList(id string) func() {
+	s.locksMu.Lock()
+	m := s.locks[id]
+	if m == nil {
+		m = new(sync.Mutex)
+		s.locks[id] = m
+	}
+	s.locksMu.Unlock()
+	m.Lock()
+	return m.Unlock
+}
+
+// kickList asks Run to reconcile a list soon (never blocks).
+func (s *Store) kickList(id string) {
+	select {
+	case s.kick <- id:
+	default:
+	}
+}
+
+// checkSource is nil when the plugin of l can be asked now.
+func (s *Store) checkSource(l List) error {
+	if s.prov == nil || !s.prov.Available(l.PluginID) {
+		return fmt.Errorf("%w: plugin %s", ErrSourceUnavailable, l.PluginID)
+	}
+	return nil
+}
+
+// call asks the plugin of l. A request that fails because ctx ended is
+// returned as it is.
+func (s *Store) call(ctx context.Context, l List, op string, in, out any) error {
+	if err := s.checkSource(l); err != nil {
+		return err
+	}
+	err := s.prov.Request(ctx, l.PluginID, provider.KindTasks, op, in, out)
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, provider.ErrUnavailable):
+		return fmt.Errorf("%w: %w", ErrSourceUnavailable, err)
+	}
+	return fmt.Errorf("%w: %w", ErrSource, err)
+}
+
+// ---- Adopting ----
+
+// AdoptableList is a list of a plugin with the tasks list it was adopted
+// as ("" if not adopted yet).
+type AdoptableList struct {
+	provider.TaskList
+	ListID string
+}
+
+// PluginLists asks a plugin for its lists. A plugin that does not provide
+// tasks is ErrInvalid.
+func (s *Store) PluginLists(ctx context.Context, pluginID string) ([]AdoptableList, error) {
+	if s.prov == nil || !slices.ContainsFunc(s.prov.Providers(ctx, provider.KindTasks), func(i provider.Info) bool { return i.ID == pluginID }) {
+		return nil, invalid("plugin_id")
+	}
+	var remote []provider.TaskList
+	l := List{PluginID: pluginID}
+	if err := s.call(ctx, l, provider.OpTaskLists, nil, &remote); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT external_id, id FROM task_lists WHERE source_kind = 'plugin' AND plugin_id = ?`, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	have := map[string]string{}
+	for rows.Next() {
+		var ext, id string
+		if err := rows.Scan(&ext, &id); err != nil {
+			return nil, err
+		}
+		have[ext] = id
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]AdoptableList, 0, len(remote))
+	seen := map[string]bool{}
+	for _, r := range remote {
+		if r.ID == "" || seen[r.ID] {
+			continue
+		}
+		seen[r.ID] = true
+		out = append(out, AdoptableList{TaskList: r, ListID: have[r.ID]})
+	}
+	slices.SortStableFunc(out, func(a, b AdoptableList) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	return out, nil
+}
+
+// AdoptPluginLists adopts the lists of the plugin with the given external
+// ids as task lists (already adopted ones are skipped; an id the plugin does
+// not list is ErrInvalid and nothing is adopted). A new list has no access
+// entries, so only administrators see it until access is granted. The
+// first reconciliation runs before it returns; its failure is recorded on
+// the list (SyncError), not returned.
+func (s *Store) AdoptPluginLists(ctx context.Context, pluginID string, externalIDs []string) ([]List, error) {
+	remote, err := s.PluginLists(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]AdoptableList{}
+	for _, r := range remote {
+		byID[r.ID] = r
+	}
+	var want []AdoptableList
+	seen := map[string]bool{}
+	for _, id := range externalIDs {
+		r, ok := byID[id]
+		if !ok {
+			return nil, invalid("lists")
+		}
+		if r.ListID != "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		want = append(want, r)
+	}
+	now := store.FormatTime(s.now())
+	created := make([]string, 0, len(want))
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		created = created[:0]
+		for _, r := range want {
+			name := strings.TrimSpace(r.Name)
+			if name == "" {
+				name = r.ID
+			}
+			if utf8.RuneCountInString(name) > MaxNameLen {
+				name = string([]rune(name)[:MaxNameLen])
+			}
+			id := ids.New()
+			if _, err := tx.ExecContext(ctx, `INSERT INTO task_lists(id, name, icon, notify_due, notify_overdue_time,
+				created_at, updated_at, source_kind, plugin_id, external_id, has_due_dates)
+				VALUES (?,?,?,?,?,?,?,'plugin',?,?,?)`, id, name, DefaultIcon, 1, DefaultNotifyOverdueTime, now, now,
+				pluginID, r.ID, b2i(r.HasDueDates)); err != nil {
+				return err
+			}
+			created = append(created, id)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]List, 0, len(created))
+	for _, id := range created {
+		if err := s.SyncList(ctx, id); err != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		l, err := s.GetList(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	sortLists(out)
+	s.publishChanged(created)
+	return out, nil
+}
+
+// ---- Mirror ----
+
+// cleanItem makes an item of a plugin fit the mirror: texts are cut to
+// their limits, a date or time that is not valid is dropped. An item
+// without id is not usable.
+func cleanItem(it provider.TaskItem) (provider.TaskItem, bool) {
+	if it.ID == "" {
+		return it, false
+	}
+	it.Title = strings.TrimSpace(it.Title)
+	if it.Title == "" {
+		it.Title = "–"
+	}
+	if utf8.RuneCountInString(it.Title) > MaxTitleLen {
+		it.Title = string([]rune(it.Title)[:MaxTitleLen])
+	}
+	if utf8.RuneCountInString(it.Notes) > MaxNotesLen {
+		it.Notes = string([]rune(it.Notes)[:MaxNotesLen])
+	}
+	if _, err := ParseDate(it.DueDate); err != nil {
+		it.DueDate = ""
+	}
+	if it.DueDate == "" || !validHHMM(it.DueTime) {
+		it.DueTime = ""
+	}
+	return it, true
+}
+
+// plannedOf is the planned value of a complete request: the due date, with
+// the due time as "YYYY-MM-DDTHH:MM".
+func plannedOf(t Task) string {
+	if t.DueDate != "" && t.DueTime != "" {
+		return t.DueDate + "T" + t.DueTime
+	}
+	return t.DueDate
+}
+
+// mirrorOpts are the local values of a task row written from an item.
+type mirrorOpts struct {
+	assignee, createdBy string
+	// doneBy is the user of a completion noticed (a write of this user).
+	doneBy string
+}
+
+// syncItem writes item it into the mirror: it inserts the row (ex nil) or
+// updates the changed fields of ex, and records a completion made in the
+// source (done flag turned on, or the due date of an open recurring item
+// moved forward) in the history. comp is that completion for the
+// announcement after commit. Local fields (assignee) stay. It only
+// touches the database.
+func (s *Store) syncItem(ctx context.Context, tx *sql.Tx, l List, ex *Task, it provider.TaskItem, now time.Time, o mirrorOpts) (id string, changed bool, comp *CompletedEvent, err error) {
+	stamp := store.FormatTime(now)
+	if ex == nil {
+		id = ids.New()
+		var doneAt any
+		if it.Done {
+			t := now
+			if it.DoneAt != nil {
+				t = *it.DoneAt
+			}
+			doneAt = store.FormatTime(t)
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO tasks(id, list_id, title, notes, due_date, due_time, assignee_id,
+			recurrence, rotation, done_at, created_by, created_at, updated_at, external_id, external_recurring)
+			VALUES (?,?,?,?,?,?,?,'','',?,?,?,?,?,?)`, id, l.ID, it.Title, it.Notes, nullStr(it.DueDate), nullStr(it.DueTime),
+			nullStr(o.assignee), doneAt, nullStr(o.createdBy), stamp, stamp, it.ID, b2i(it.Recurring))
+		return id, true, nil, err
+	}
+	id = ex.ID
+	wasDone := ex.DoneAt != nil
+	completed := false
+	var doneAt *time.Time
+	switch {
+	case it.Done && !wasDone:
+		completed = true
+		t := now
+		if it.DoneAt != nil {
+			t = *it.DoneAt
+		}
+		doneAt = &t
+	case it.Done && wasDone:
+		doneAt = ex.DoneAt
+		if it.DoneAt != nil && !it.DoneAt.Equal(*ex.DoneAt) {
+			doneAt = it.DoneAt
+		}
+	case !it.Done && !wasDone && it.Recurring && ex.DueDate != "" && it.DueDate > ex.DueDate:
+		completed = true
+	}
+	same := ex.Title == it.Title && ex.Notes == it.Notes && ex.DueDate == it.DueDate && ex.DueTime == it.DueTime &&
+		ex.ExternalRecurring == it.Recurring && ((doneAt == nil) == (ex.DoneAt == nil)) &&
+		(doneAt == nil || doneAt.Equal(*ex.DoneAt))
+	if same && !completed {
+		return id, false, nil, nil
+	}
+	var doneAtV, doneByV any
+	if doneAt != nil {
+		doneAtV = store.FormatTime(*doneAt)
+		doneByV = nullStr(ex.DoneBy)
+		if !wasDone {
+			doneByV = nullStr(o.doneBy)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET title = ?, notes = ?, due_date = ?, due_time = ?,
+		external_recurring = ?, done_at = ?, done_by = ?, updated_at = ? WHERE id = ?`,
+		it.Title, it.Notes, nullStr(it.DueDate), nullStr(it.DueTime), b2i(it.Recurring), doneAtV, doneByV, stamp, ex.ID); err != nil {
+		return id, false, nil, err
+	}
+	if completed {
+		at := stamp
+		if doneAt != nil {
+			at = store.FormatTime(*doneAt)
+		}
+		c := Completion{TaskID: ex.ID, DueDate: ex.DueDate, DoneBy: o.doneBy, PersonID: ex.AssigneeID}
+		if err := insertCompletion(ctx, tx, c, at); err != nil {
+			return id, false, nil, err
+		}
+		comp = &CompletedEvent{ListID: l.ID, TaskID: ex.ID, Title: ex.Title, DueDate: ex.DueDate,
+			PersonID: ex.AssigneeID, DoneBy: o.doneBy}
+	}
+	return id, true, comp, nil
+}
+
+// mirrorTasks returns the mirror rows of a list by external id.
+func mirrorTasks(ctx context.Context, q queryer, listID string) (map[string]Task, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+taskCols+` FROM tasks WHERE list_id = ? AND external_id <> ''`, listID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]Task{}
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[t.ExternalID] = t
+	}
+	return out, rows.Err()
+}
+
+// reconcile makes the mirror of l match items: rows are inserted, updated
+// and deleted. doneBy is the user credited with the completion of the
+// item with external id doneByExt (a write of that user).
+func (s *Store) reconcile(ctx context.Context, tx *sql.Tx, l List, items []provider.TaskItem, now time.Time, doneByExt, doneBy string) (changed bool, comps []CompletedEvent, err error) {
+	have, err := mirrorTasks(ctx, tx, l.ID)
+	if err != nil {
+		return false, nil, err
+	}
+	seen := map[string]bool{}
+	for _, raw := range items {
+		it, ok := cleanItem(raw)
+		if !ok || seen[it.ID] {
+			continue
+		}
+		seen[it.ID] = true
+		var ex *Task
+		if t, ok := have[it.ID]; ok {
+			ex = &t
+		}
+		o := mirrorOpts{}
+		if it.ID == doneByExt {
+			o.doneBy = doneBy
+		}
+		_, ch, comp, err := s.syncItem(ctx, tx, l, ex, it, now, o)
+		if err != nil {
+			return false, nil, err
+		}
+		changed = changed || ch
+		if comp != nil {
+			comps = append(comps, *comp)
+		}
+	}
+	for ext, t := range have {
+		if !seen[ext] {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, t.ID); err != nil {
+				return false, nil, err
+			}
+			changed = true
+		}
+	}
+	return changed, comps, nil
+}
+
+// publishChanged announces tasks_changed for lists.
+func (s *Store) publishChanged(listIDs []string) {
+	if s.bus != nil && len(listIDs) > 0 {
+		s.bus.Publish(events.Event{Kind: events.KindTasksChanged, Payload: ChangedEvent{ListIDs: listIDs}})
+	}
+}
+
+// publishCompleted announces completions (the automation triggers).
+func (s *Store) publishCompleted(comps []CompletedEvent) {
+	if s.bus == nil {
+		return
+	}
+	for _, c := range comps {
+		s.bus.Publish(events.Event{Kind: events.KindTaskCompleted, Payload: c})
+	}
+}
+
+// markSync records the outcome class of a reconciliation ("" = fine) and
+// reports whether it changed.
+func (s *Store) markSync(ctx context.Context, listID, class string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE task_lists SET sync_error = ? WHERE id = ? AND sync_error <> ?`, class, listID, class)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// SyncList reconciles one plugin list with its plugin; a local list is a
+// no-op. Failures of the plugin are recorded on the list (SyncError) and
+// returned (ErrSourceUnavailable, ErrSource); the mirror stays as it was.
+// Changes are announced (tasks_changed, task_completed) after the commit.
+func (s *Store) SyncList(ctx context.Context, listID string) error {
+	l, err := s.GetList(ctx, listID)
+	if err != nil {
+		return err
+	}
+	if !l.IsPlugin() {
+		return nil
+	}
+	unlock := s.lockList(l.ID)
+	defer unlock()
+	return s.syncLocked(ctx, l, "", "")
+}
+
+// syncLocked is SyncList with the list's lock held; doneByExt and doneBy as
+// for reconcile.
+func (s *Store) syncLocked(ctx context.Context, l List, doneByExt, doneBy string) error {
+	var items []provider.TaskItem
+	err := s.call(ctx, l, provider.OpTaskItems, provider.ItemsRequest{ListID: l.ExternalID}, &items)
+	if err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		class := SyncFailed
+		if errors.Is(err, ErrSourceUnavailable) {
+			class = SyncUnavailable
+		}
+		if ch, merr := s.markSync(ctx, l.ID, class); merr != nil {
+			slog.Error("tasks: record sync error", "list", l.ID, "err", merr)
+		} else if ch {
+			s.publishChanged([]string{l.ID})
+		}
+		slog.Warn("tasks: plugin list not reconciled", "list", l.ID, "plugin", l.PluginID, "class", class)
+		return err
+	}
+	now := s.now()
+	var changed bool
+	var comps []CompletedEvent
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		changed, comps = false, nil // the callback may run again
+		var err error
+		if changed, comps, err = s.reconcile(ctx, tx, l, items, now, doneByExt, doneBy); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE task_lists SET sync_error = '' WHERE id = ? AND sync_error <> ''`, l.ID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			changed = true
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	s.publishCompleted(comps)
+	if changed {
+		s.publishChanged([]string{l.ID})
+	}
+	return nil
+}
+
+// pluginListsOf returns the ids of the plugin lists of a plugin; with
+// externalIDs only those with these external ids.
+func (s *Store) pluginListsOf(ctx context.Context, pluginID string, externalIDs []string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, external_id FROM task_lists WHERE source_kind = 'plugin' AND plugin_id = ?
+		ORDER BY name, id`, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id, ext string
+		if err := rows.Scan(&id, &ext); err != nil {
+			return nil, err
+		}
+		if len(externalIDs) == 0 || slices.Contains(externalIDs, ext) {
+			out = append(out, id)
+		}
+	}
+	return out, rows.Err()
+}
+
+// SyncPlugin reconciles the lists of a plugin (with externalIDs only
+// those); the first failure is returned after all were tried.
+func (s *Store) SyncPlugin(ctx context.Context, pluginID string, externalIDs []string) error {
+	ids, err := s.pluginListsOf(ctx, pluginID, externalIDs)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, id := range ids {
+		if err := s.SyncList(ctx, id); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// SyncAll reconciles every plugin list.
+func (s *Store) SyncAll(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM task_lists WHERE source_kind = 'plugin' ORDER BY plugin_id, name, id`)
+	if err != nil {
+		return err
+	}
+	var all []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var errs []error
+	for _, id := range all {
+		if err := s.SyncList(ctx, id); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// PluginEvent is implemented by the payload of events.KindPluginStatus.
+type PluginEvent interface{ ProviderPluginID() string }
+
+// statusSettle is how long after a status change of a plugin its lists
+// are reconciled (the plugin needs a moment to report Ready).
+const statusSettle = 2 * time.Second
+
+// RunPluginSync keeps the plugin lists in step until ctx ends: every
+// tasks.plugin_sync_minutes, on a plugin's ProviderChanged, after writes
+// and shortly after a plugin changed its status (the lists are announced
+// at once so clients show "source unreachable" in time).
+func (s *Store) RunPluginSync(ctx context.Context) {
+	var evs <-chan events.Event
+	if s.bus != nil {
+		sub := s.bus.SubscribeWithStats(64, events.KindProviderChanged, events.KindPluginStatus)
+		defer sub.Cancel()
+		evs = sub.C
+	}
+	interval := func() time.Duration {
+		d := time.Duration(DefaultPluginSyncMinutes) * time.Minute
+		if s.pluginInterval != nil {
+			if v := s.pluginInterval(ctx); v > 0 {
+				d = v
+			}
+		}
+		return d
+	}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			if err := s.SyncAll(ctx); err != nil && ctx.Err() == nil {
+				slog.Debug("tasks: periodic plugin reconciliation", "err", err)
+			}
+			timer.Reset(interval())
+		case id := <-s.kick:
+			_ = s.SyncList(ctx, id)
+		case ev := <-evs:
+			switch p := ev.Payload.(type) {
+			case provider.ChangedEvent:
+				if p.Kind == provider.KindTasks {
+					_ = s.SyncPlugin(ctx, p.PluginID, p.IDs)
+				}
+			case PluginEvent:
+				ids, err := s.pluginListsOf(ctx, p.ProviderPluginID(), nil)
+				if err != nil || len(ids) == 0 {
+					continue
+				}
+				s.publishChanged(ids)
+				time.AfterFunc(statusSettle, func() {
+					for _, id := range ids {
+						s.kickList(id)
+					}
+				})
+			}
+		}
+	}
+}
+
+// ---- Writes ----
+
+// planned values: see plannedOf.
+
+// createPluginTask creates a task on a plugin list: in the plugin first.
+// Rules, rotations and (on checklists) dates are not possible.
+func (s *Store) createPluginTask(ctx context.Context, l List, t Task) (Task, error) {
+	if t.Rule != nil {
+		return Task{}, invalid("recurrence")
+	}
+	if len(t.Rotation) > 0 {
+		return Task{}, invalid("rotation")
+	}
+	if err := s.normalizeTask(ctx, &t); err != nil {
+		return Task{}, err
+	}
+	if !l.HasDueDates && t.DueDate != "" {
+		return Task{}, invalid("due_date")
+	}
+	unlock := s.lockList(l.ID)
+	defer unlock()
+	var item provider.TaskItem
+	if err := s.call(ctx, l, provider.OpTaskCreate, provider.CreateTaskRequest{ListID: l.ExternalID, Title: t.Title,
+		Notes: t.Notes, DueDate: t.DueDate, DueTime: t.DueTime}, &item); err != nil {
+		return Task{}, err
+	}
+	it, ok := cleanItem(item)
+	if !ok {
+		return Task{}, fmt.Errorf("%w: %w: item without id", ErrSource, provider.ErrInvalidReply)
+	}
+	var id string
+	now := s.now()
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		have, err := mirrorTasks(ctx, tx, l.ID)
+		if err != nil {
+			return err
+		}
+		var ex *Task
+		if e, ok := have[it.ID]; ok {
+			ex = &e
+		}
+		id, _, _, err = s.syncItem(ctx, tx, l, ex, it, now, mirrorOpts{assignee: t.AssigneeID, createdBy: t.CreatedBy})
+		return err
+	})
+	if err != nil {
+		return Task{}, err
+	}
+	s.kickList(l.ID)
+	return s.GetTask(ctx, id)
+}
+
+// updatePluginTask edits a task of a plugin list: title, notes and due date
+// and time go to the plugin, the assignee stays local. cur is the task as
+// stored; expected as for UpdateTaskIfUnchanged.
+func (s *Store) updatePluginTask(ctx context.Context, l List, t Task, expected time.Time) (Task, error) {
+	if t.Rule != nil {
+		return Task{}, invalid("recurrence")
+	}
+	if len(t.Rotation) > 0 {
+		return Task{}, invalid("rotation")
+	}
+	if err := s.normalizeTask(ctx, &t); err != nil {
+		return Task{}, err
+	}
+	if !l.HasDueDates && t.DueDate != "" {
+		return Task{}, invalid("due_date")
+	}
+	unlock := s.lockList(l.ID)
+	defer unlock()
+	cur, err := s.GetTask(ctx, t.ID)
+	if err != nil {
+		return Task{}, err
+	}
+	if !expected.IsZero() && !cur.UpdatedAt.Equal(expected) {
+		return Task{}, ErrConflict
+	}
+	req := provider.UpdateTaskRequest{ListID: l.ExternalID, ID: cur.ExternalID}
+	remote := false
+	if t.Title != cur.Title {
+		req.Title, remote = &t.Title, true
+	}
+	if t.Notes != cur.Notes {
+		req.Notes, remote = &t.Notes, true
+	}
+	if t.DueDate != cur.DueDate {
+		req.DueDate, remote = &t.DueDate, true
+	}
+	if t.DueTime != cur.DueTime {
+		req.DueTime, remote = &t.DueTime, true
+	}
+	var item provider.TaskItem
+	if remote {
+		if err := s.call(ctx, l, provider.OpTaskUpdate, req, &item); err != nil {
+			return Task{}, err
+		}
+	}
+	it, ok := cleanItem(item)
+	if remote && !ok {
+		return Task{}, fmt.Errorf("%w: %w: item without id", ErrSource, provider.ErrInvalidReply)
+	}
+	now := s.now()
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		ex, err := getTaskTx(ctx, tx, cur.ID)
+		if err != nil {
+			return err
+		}
+		if remote {
+			if _, _, _, err := s.syncItem(ctx, tx, l, &ex, it, now, mirrorOpts{}); err != nil {
+				return err
+			}
+		}
+		if t.AssigneeID != ex.AssigneeID {
+			_, err = tx.ExecContext(ctx, `UPDATE tasks SET assignee_id = ?, updated_at = ? WHERE id = ?`,
+				nullStr(t.AssigneeID), store.FormatTime(now), ex.ID)
+		}
+		return err
+	})
+	if err != nil {
+		return Task{}, err
+	}
+	s.kickList(l.ID)
+	return s.GetTask(ctx, cur.ID)
+}
+
+// deletePluginTask deletes a task of a plugin list in the plugin first (an
+// item the plugin does not know any more counts as deleted).
+func (s *Store) deletePluginTask(ctx context.Context, l List, t Task) error {
+	unlock := s.lockList(l.ID)
+	defer unlock()
+	err := s.call(ctx, l, provider.OpTaskDelete, provider.DeleteTaskRequest{ListID: l.ExternalID, ID: t.ExternalID}, nil)
+	var pe *provider.Error
+	if err != nil && !(errors.As(err, &pe) && pe.Code == "not_found") {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, t.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	s.kickList(l.ID)
+	return nil
+}
+
+// completePluginTask completes the task due on expectedDue in the plugin
+// and takes over the item it answers with. When the plugin's answer does
+// not show the completion yet (a recurring task whose next date arrives
+// later), the list is reconciled at once, so the completion is noticed here
+// with the user credited, and only once.
+func (s *Store) completePluginTask(ctx context.Context, sub policy.Subject, l List, taskID, expectedDue string) error {
+	unlock := s.lockList(l.ID)
+	defer unlock()
+	cur, err := s.GetTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if cur.DueDate != expectedDue || cur.DoneAt != nil {
+		return ErrAlreadyDone
+	}
+	var item provider.TaskItem
+	if err := s.call(ctx, l, provider.OpTaskComplete, provider.CompleteTaskRequest{ListID: l.ExternalID, ID: cur.ExternalID,
+		Planned: plannedOf(cur)}, &item); err != nil {
+		return err
+	}
+	it, ok := cleanItem(item)
+	if !ok {
+		return fmt.Errorf("%w: %w: item without id", ErrSource, provider.ErrInvalidReply)
+	}
+	now := s.now()
+	var comps []CompletedEvent
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		comps = nil
+		ex, err := getTaskTx(ctx, tx, cur.ID)
+		if err != nil {
+			return err
+		}
+		_, _, comp, err := s.syncItem(ctx, tx, l, &ex, it, now, mirrorOpts{doneBy: sub.UserID})
+		if comp != nil {
+			comps = append(comps, *comp)
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.publishCompleted(comps)
+	if len(comps) == 0 {
+		if err := s.syncLocked(ctx, l, cur.ExternalID, sub.UserID); err != nil && ctx.Err() != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// undoPluginTask reverts the last completion within UndoWindow (checks as
+// for local tasks) by reopening the occurrence in the plugin.
+func (s *Store) undoPluginTask(ctx context.Context, sub policy.Subject, lvl Level, l List, taskID string) error {
+	unlock := s.lockList(l.ID)
+	defer unlock()
+	cur, err := s.GetTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	c, doneAt, err := lastCompletion(ctx, s.db, taskID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrUndoExpired
+	}
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	if now.Sub(c.DoneAt) > UndoWindow || cur.UpdatedAt.After(c.DoneAt) || (!cur.ExternalRecurring && cur.DoneAt == nil) {
+		return ErrUndoExpired
+	}
+	if (sub.UserID == "" || c.DoneBy != sub.UserID) && !lvl.AtLeast(LevelEdit) {
+		return ErrForbidden
+	}
+	planned := c.DueDate
+	if planned != "" && cur.DueTime != "" {
+		planned += "T" + cur.DueTime
+	}
+	return s.reopenRemote(ctx, l, cur, planned, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM task_completions
+			WHERE id = ? OR (task_id = ? AND done_at = ? AND skipped = 1)`, c.ID, cur.ID, doneAt)
+		return err
+	})
+}
+
+// reopenPluginTask opens a done one-off task of a plugin list again.
+func (s *Store) reopenPluginTask(ctx context.Context, l List, taskID string) error {
+	unlock := s.lockList(l.ID)
+	defer unlock()
+	cur, err := s.GetTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if cur.ExternalRecurring {
+		return invalid("recurrence")
+	}
+	if cur.DoneAt == nil {
+		return nil
+	}
+	doneAt := store.FormatTime(*cur.DoneAt)
+	return s.reopenRemote(ctx, l, cur, plannedOf(cur), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM task_completions WHERE task_id = ? AND done_at = ? AND skipped = 0`, cur.ID, doneAt)
+		return err
+	})
+}
+
+// reopenRemote sends uncomplete and takes over the answer; cleanup runs in
+// the same transaction (history). The list's lock is held.
+func (s *Store) reopenRemote(ctx context.Context, l List, cur Task, planned string, cleanup func(tx *sql.Tx) error) error {
+	var item provider.TaskItem
+	if err := s.call(ctx, l, provider.OpTaskUncomplete, provider.CompleteTaskRequest{ListID: l.ExternalID, ID: cur.ExternalID,
+		Planned: planned}, &item); err != nil {
+		return err
+	}
+	it, ok := cleanItem(item)
+	if !ok {
+		return fmt.Errorf("%w: %w: item without id", ErrSource, provider.ErrInvalidReply)
+	}
+	now := s.now()
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		ex, err := getTaskTx(ctx, tx, cur.ID)
+		if err != nil {
+			return err
+		}
+		if _, _, _, err := s.syncItem(ctx, tx, l, &ex, it, now, mirrorOpts{}); err != nil {
+			return err
+		}
+		return cleanup(tx)
+	})
+}

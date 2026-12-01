@@ -252,6 +252,9 @@ func (f *Fake) handle(p *Plugin, kind, op string, payload []byte) (any, error) {
 		switch {
 		case op == "uncomplete":
 			it.Done, it.DoneAt = false, nil
+			if it.Recurring && len(r.Planned) >= 10 { // back to the planned occurrence
+				it.DueDate = r.Planned[:10]
+			}
 		case it.Recurring && it.DueDate != "":
 			d, err := time.Parse(time.DateOnly, it.DueDate)
 			if err != nil {

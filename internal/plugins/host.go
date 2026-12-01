@@ -79,6 +79,9 @@ type StatusEvent struct {
 	PluginID, Status, LastError string
 }
 
+// ProviderPluginID names the plugin (tasks.PluginEvent).
+func (e StatusEvent) ProviderPluginID() string { return e.PluginID }
+
 // plugin is the host's state of one discovered plugin. All fields but man
 // are guarded by Host.mu.
 type plugin struct {

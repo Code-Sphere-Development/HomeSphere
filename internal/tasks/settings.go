@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"errors"
+	"time"
 
 	"smarthome/internal/settings"
 )
@@ -19,6 +20,8 @@ const (
 	SettingDefaultReminderTime = "tasks.default_reminder_time"
 )
 
+// (SettingPluginSyncMinutes, tasks.plugin_sync_minutes, is in plugin.go.)
+
 // DefaultReminderTime is the default of SettingDefaultReminderTime.
 const DefaultReminderTime = "08:00"
 
@@ -26,6 +29,7 @@ const DefaultReminderTime = "08:00"
 func RegisterSettings(s *settings.Service) {
 	s.Register(SettingDoneVisibleDays, DefaultDoneVisibleDays, settings.MinInt(0))
 	s.Register(SettingHistoryDays, DefaultHistoryDays, settings.MinInt(1))
+	s.Register(SettingPluginSyncMinutes, DefaultPluginSyncMinutes, settings.MinInt(1))
 	s.Register(SettingDefaultReminderTime, DefaultReminderTime, func(v any) error {
 		if t, _ := v.(string); !validHHMM(t) {
 			return errors.New("must be a time of day HH:MM")
@@ -42,6 +46,12 @@ func (s *Store) UseSettings(st *settings.Service) {
 			return n
 		}
 		return DefaultDoneVisibleDays
+	})
+	s.SetPluginSyncInterval(func(ctx context.Context) time.Duration {
+		if n, err := st.GetInt(ctx, SettingPluginSyncMinutes); err == nil && n >= 1 {
+			return time.Duration(n) * time.Minute
+		}
+		return time.Duration(DefaultPluginSyncMinutes) * time.Minute
 	})
 	s.SetHistoryDays(func(ctx context.Context) int {
 		if n, err := st.GetInt(ctx, SettingHistoryDays); err == nil {

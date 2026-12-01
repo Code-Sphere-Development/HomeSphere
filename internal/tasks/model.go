@@ -80,6 +80,8 @@ type List struct {
 	ID, Name, Icon, AreaID, PersonID string
 	SourceKind, PluginID, ExternalID string
 	SyncError                        string
+	// HasDueDates is false for plugin checklists (items without due dates).
+	HasDueDates bool
 	// NotifyDue sends a reminder when a task becomes due;
 	// NotifyOverdueTime (HH:MM) is the time of the daily overdue digest.
 	NotifyDue            bool

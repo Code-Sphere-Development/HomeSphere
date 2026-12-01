@@ -122,7 +122,6 @@ func (h *Host) providerChanged(p *plugin, m *pluginpb.ProviderChanged) {
 		Payload: provider.ChangedEvent{PluginID: p.man.ID, Kind: kind, IDs: idList}})
 }
 
-
 // logToken makes a value a plugin sent loggable: control characters are
 // dropped and it is cut to 32 runes.
 func logToken(s string) string {
