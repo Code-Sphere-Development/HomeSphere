@@ -178,8 +178,8 @@ const undoTimeout = 2 * time.Minute
 // stored disabled, so the tree without a record cannot start before an
 // administrator looks at it. The failure is logged; the caller returns the
 // original error.
-func (i *Installer) undo(ctx context.Context, id string, fresh bool) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoTimeout)
+func (i *Installer) undo(parent context.Context, id string, fresh bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), undoTimeout)
 	defer cancel()
 	err := i.withPluginStopped(ctx, id, func(ctx context.Context) error {
 		if fresh {
@@ -192,8 +192,19 @@ func (i *Installer) undo(ctx context.Context, id string, fresh bool) {
 		return
 	}
 	slog.Error("market: undo install after a failed record failed, plugin stored disabled", "plugin", id, "fresh", fresh, "err", err)
-	if derr := plugins.StoreDisabled(ctx, i.d.DB, id, i.now()); derr != nil {
+	// A fresh context: the undo may have used up its own timeout.
+	dctx, dcancel := context.WithTimeout(context.WithoutCancel(parent), 10*time.Second)
+	defer dcancel()
+	if derr := plugins.StoreDisabled(dctx, i.d.DB, id, i.now()); derr != nil {
 		slog.Error("market: store plugin disabled", "plugin", id, "err", derr)
+	}
+	// withPluginStopped has rescanned already and may have restarted the
+	// plugin while it was still enabled: stop it, then rescan as disabled.
+	if serr := i.d.Plugins.Stopped(dctx, id); serr != nil {
+		slog.Error("market: stop plugin after a failed undo", "plugin", id, "err", serr)
+	}
+	if rerr := i.d.Plugins.Rescan(dctx, id); rerr != nil {
+		slog.Error("market: rescan plugin after a failed undo", "plugin", id, "err", rerr)
 	}
 }
 

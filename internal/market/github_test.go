@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -392,6 +393,9 @@ func TestInstallArchiveUndoFailureFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.inst.d.PluginOps = &opsStub{PluginInstaller: e.inst.d.PluginOps, rollbackErr: errors.New("rollback broken")}
+	e.host.mu.Lock()
+	before := len(e.host.calls)
+	e.host.mu.Unlock()
 	j := archiveJob(pluginArtifact(t, "demo", "1.1.0"))
 	j.Commit = func(context.Context, plugins.Manifest) error { return errors.New("boom") }
 	if _, err := e.inst.InstallArchive(ctx, j); err == nil {
@@ -399,6 +403,16 @@ func TestInstallArchiveUndoFailureFailsClosed(t *testing.T) {
 	}
 	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo' AND enabled = 0`); n != 1 {
 		t.Fatal("the plugin stays enabled although its record is missing")
+	}
+	// Install and undo each stop and rescan; the undo's rescan ran while the
+	// plugin was still enabled, so it is stopped a third time and rescanned
+	// as disabled.
+	e.host.mu.Lock()
+	calls := append([]string(nil), e.host.calls[before:]...)
+	e.host.mu.Unlock()
+	want := []string{"stopped:demo", "rescan:demo", "stopped:demo", "rescan:demo", "stopped:demo", "rescan:demo"}
+	if fmt.Sprint(calls) != fmt.Sprint(want) {
+		t.Fatalf("host calls %v, want %v", calls, want)
 	}
 }
 
