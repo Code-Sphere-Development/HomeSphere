@@ -3404,6 +3404,11 @@
     "silent": "stumm",
     "low": "leise",
     "medium": "mittel",
-    "high": "laut"
+    "high": "laut",
+    "normal": "normal",
+    "vacation": "Urlaub",
+    "privacy": "Privat",
+    "no_remote_lock_unlock": "Kein Fernzugriff",
+    "passage": "Durchgang"
   }
 }

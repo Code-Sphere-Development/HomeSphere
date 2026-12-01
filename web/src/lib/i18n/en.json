@@ -3404,6 +3404,11 @@
     "silent": "silent",
     "low": "low",
     "medium": "medium",
-    "high": "high"
+    "high": "high",
+    "normal": "normal",
+    "vacation": "vacation",
+    "privacy": "privacy",
+    "no_remote_lock_unlock": "no remote access",
+    "passage": "passage"
   }
 }
