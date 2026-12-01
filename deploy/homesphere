@@ -205,11 +205,40 @@ latest_tag() {
     return 0
 }
 
-# running_version prints the version of the running core (empty if unknown).
+# running_version prints the version of the running core: installed-version, else
+# (a fresh install, nothing built by update yet) derived from the checkout, else empty.
+# Always call it in a command substitution (it uses shell variables of its own).
 running_version() {
     v="$(head -c 100 "$INSTALLED_VERSION" 2>/dev/null | tr -d '\n\r' || true)"
     case "$v" in *[!0-9A-Za-z.+-]*) v="" ;; esac
+    [ -n "$v" ] || v="$(derived_version)"
     printf '%s' "$v"
+}
+
+# next_patch TAG prints MAJOR.MINOR.(PATCH+1) of vMAJOR.MINOR.PATCH.
+next_patch() {
+    np="${1#v}"
+    rest="${np#*.}"
+    printf '%s.%s.%s' "${np%%.*}" "${rest%%.*}" "$((${rest#*.} + 1))"
+}
+
+# derived_version prints the version of the checkout when installed-version is
+# missing: the highest release the checkout contains (that release itself if the
+# checkout is exactly there, else its next patch with -beta), empty without one.
+derived_version() {
+    [ -d "$CORE/.git" ] || return 0
+    dbase="$(core_base 2>/dev/null)" || return 0
+    for dt in $(release_tags "$CORE"); do
+        dc="$(git -C "$CORE" rev-parse -q --verify "refs/tags/$dt^{commit}" 2>/dev/null)" || continue
+        git -C "$CORE" merge-base --is-ancestor "$dc" "$dbase" 2>/dev/null || continue
+        if [ "$dc" = "$dbase" ]; then
+            printf '%s' "${dt#v}"
+        else
+            printf '%s-beta+%s' "$(next_patch "$dt")" "$(git -C "$CORE" rev-parse --short=12 "$dbase")"
+        fi
+        return 0
+    done
+    return 0
 }
 
 # running_base prints MAJOR.MINOR.PATCH of the running version (pre-release and
@@ -276,15 +305,58 @@ release_ok() {
     git -C "$CORE" merge-base --is-ancestor "$(core_base)" "refs/tags/$1^{commit}" 2>/dev/null
 }
 
+# release_tags REPO prints the release tags (vMAJOR.MINOR.PATCH, no suffix),
+# highest first.
+release_tags() {
+    git -C "$1" tag --list 'v*' | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' |
+        sed 's/^v//' | sort -t. -k1,1nr -k2,2nr -k3,3nr | sed 's/^/v/' || true
+}
+
+# pick_release sets PICK_TAG to the highest release that passes release_ok
+# (empty if none) and BLOCKED_TAG to the highest release tag that is newer by
+# version but has diverged from the running commit (neither contains the other):
+# never installed, but it must not stay unseen. A release the running commit
+# already contains (a fresh install from main, a beta ahead of the release) is
+# "nothing newer", no notice.
+PICK_TAG=""
+BLOCKED_TAG=""
+pick_release() {
+    PICK_TAG=""
+    BLOCKED_TAG=""
+    for rt in $(release_tags "$CORE"); do
+        git -C "$CORE" rev-parse -q --verify "refs/tags/$rt^{commit}" >/dev/null 2>&1 || continue
+        # Descending order: once a tag is not newer, no later one is.
+        release_newer "$rt" || break
+        if release_ok "$rt"; then
+            PICK_TAG="$rt"
+            break
+        fi
+        # Not a descendant of the running commit: already included, or diverged.
+        if git -C "$CORE" merge-base --is-ancestor "refs/tags/$rt^{commit}" "$(core_base)" 2>/dev/null; then continue; fi
+        [ -n "$BLOCKED_TAG" ] || BLOCKED_TAG="$rt"
+    done
+}
+
+# attention_text prints the note for status.json (needs_attention), empty if none.
+attention_text() {
+    if [ -n "$MOVED_TAG" ]; then
+        if [ "$MOVED_TAG" = "?" ]; then
+            say "Ein Release-Tag wurde auf GitHub verschoben – Update gestoppt, bitte prüfen"
+        else
+            say "Release-Tag $MOVED_TAG wurde auf GitHub verschoben – Update gestoppt, bitte prüfen"
+        fi
+    elif [ -n "$CH_BLOCKED" ]; then
+        say "Release $CH_BLOCKED liegt nicht auf dem laufenden Stand (anderer Zweig) – nicht installiert"
+    fi
+}
+
 # beta_version SHORT prints the version of a beta build: the next patch after
 # the latest release with -beta (so it sorts after that release), 0.6.0-beta
 # while there is no release.
 beta_version() {
     t="$(latest_tag "$CORE")"
     if [ -n "$t" ]; then
-        t="${t#v}"
-        rest="${t#*.}"
-        t="${t%%.*}.${rest%%.*}.$((${rest#*.} + 1))"
+        t="$(next_patch "$t")"
     else
         t="$BASE_VERSION"
     fi
@@ -362,9 +434,25 @@ git_net() {
     if command -v timeout >/dev/null 2>&1; then timeout "$secs" git -C "$repo" "$@"; else git -C "$repo" "$@"; fi
 }
 
-# The core also fetches the tags (releases); the plugins follow their main.
-git_fetch() {
-    if [ "$1" = "$CORE" ]; then git_net 120 "$1" fetch --quiet --tags --force; else git_net 120 "$1" fetch --quiet; fi
+git_fetch() { git_net 120 "$1" fetch --quiet; }
+
+# fetch_core SECONDS fetches the core with its tags, never with --force: a
+# release tag that already exists locally and now points elsewhere is rejected by
+# git, and that is reported (MOVED_TAG, return 2) instead of being accepted
+# silently. Return 1: any other failure. The operator checks and then fetches
+# by hand (git fetch --tags --force); signed tags are still to come.
+MOVED_TAG=""
+fetch_core() {
+    MOVED_TAG=""
+    out="$(git_net "$1" "$CORE" fetch --tags 2>&1)" && return 0
+    case "$out" in
+    *"clobber existing tag"*)
+        MOVED_TAG="$(printf '%s\n' "$out" | sed -n 's/.*-> \(v[0-9][0-9A-Za-z.+-]*\).*/\1/p' | head -n 1)"
+        [ -n "$MOVED_TAG" ] || MOVED_TAG="?"
+        return 2
+        ;;
+    esac
+    return 1
 }
 
 # core_commits OUT appends the core commits the update would bring to OUT
@@ -375,10 +463,12 @@ git_fetch() {
 CH_CORE=""
 CH_VERSION=""
 CH_TARGET=""
+CH_BLOCKED=""
 CH_TAG=""
 CH_TAG_DATE=""
 core_commits() {
     CH_TARGET=""
+    CH_BLOCKED=""
     CH_TAG="$(latest_tag "$CORE")"
     CH_TAG_DATE=""
     base="$(core_base)"
@@ -396,10 +486,12 @@ core_commits() {
         [ "$tip" = "$base" ] || CH_TARGET="$(git -C "$CORE" rev-parse --short=12 "$tip")"
         return 0
     fi
-    [ -n "$CH_TAG" ] && release_ok "$CH_TAG" || return 0
-    CH_TARGET="$CH_TAG"
-    CH_VERSION="${CH_TAG#v}"
-    CH_CORE="$(git -C "$CORE" rev-parse "refs/tags/$CH_TAG^{commit}")"
+    pick_release
+    CH_BLOCKED="$BLOCKED_TAG"
+    [ -n "$PICK_TAG" ] || return 0
+    CH_TARGET="$PICK_TAG"
+    CH_VERSION="${PICK_TAG#v}"
+    CH_CORE="$(git -C "$CORE" rev-parse "refs/tags/$PICK_TAG^{commit}")"
     git -C "$CORE" log -n 30 --abbrev=12 --format="$fmt" "$base..$CH_CORE" >>"$1" 2>/dev/null || true
 }
 
@@ -419,20 +511,23 @@ do_check() {
     CH_CORE=""
     CH_VERSION=""
     CH_TARGET=""
+    CH_BLOCKED=""
     CH_TAG=""
     CH_TAG_DATE=""
+    MOVED_TAG=""
     for repo in "$CORE" $(plugin_repos); do
         [ -d "$repo/.git" ] || continue
         name="$(basename "$repo")"
         case "$name" in *%*) continue ;; esac
         sha="$(git -C "$repo" rev-parse --short=12 HEAD 2>/dev/null)" || continue
         current="${current:+$current,}\"$(js "$name")\":\"$(js "$sha")\""
-        git_fetch "$repo" 2>/dev/null || say "Prüfung: git fetch in $name fehlgeschlagen" >&2
         if [ "$repo" = "$CORE" ]; then
+            fetch_core 120 || { [ -n "$MOVED_TAG" ] || say "Prüfung: git fetch in $name fehlgeschlagen" >&2; }
             core_commits "$tmp"
             wanted="$CH_CORE"
             continue
         fi
+        git_fetch "$repo" 2>/dev/null || say "Prüfung: git fetch in $name fehlgeschlagen" >&2
         base="$(installed_sha "$repo")"
         [ -n "$base" ] || base="$(git -C "$repo" rev-parse HEAD)"
         tip="$(git -C "$repo" rev-parse -q --verify '@{u}' 2>/dev/null)" || tip="$(git -C "$repo" rev-parse HEAD)"
@@ -460,6 +555,13 @@ do_check() {
     else
         { [ -z "$out" ] && [ -z "$CH_TARGET" ]; } || avail=true
     fi
+    attention="$(attention_text)"
+    # A moved release tag stops everything: nothing is offered until it is checked.
+    if [ -n "$MOVED_TAG" ]; then
+        avail=false
+        out=""
+        CH_TARGET=""
+    fi
     pinned=false
     [ "$CHANNEL_PINNED" -eq 0 ] || pinned=true
     latest=null
@@ -468,9 +570,9 @@ do_check() {
         latest="{\"tag\":\"$(js "$CH_TAG")\",\"date\":\"$(js "$CH_TAG_DATE")\"}"
         url="$RELEASE_URL/$CH_TAG"
     fi
-    printf '"checked_at":"%s","channel":"%s","channel_pinned":%s,"current_version":"%s","target":"%s","latest_release":%s,"release_url":"%s","current":{%s},"available":%s,"commits":[%s]' \
+    printf '"checked_at":"%s","channel":"%s","channel_pinned":%s,"current_version":"%s","target":"%s","latest_release":%s,"release_url":"%s","needs_attention":"%s","blocked_release":"%s","current":{%s},"available":%s,"commits":[%s]' \
         "$(now_utc)" "$CHANNEL" "$pinned" "$(js "$(running_version)")" "$(js "$CH_TARGET")" "$latest" "$(js "$url")" \
-        "$current" "$avail" "$out" >"$STATE/check.json.tmp"
+        "$(js "$attention")" "$(js "$CH_BLOCKED")" "$current" "$avail" "$out" >"$STATE/check.json.tmp"
     mv -f "$STATE/check.json.tmp" "$STATE/check.json"
 }
 
@@ -649,8 +751,13 @@ update_core() {
     [ -d "$CORE/.git" ] || fail "$CORE ist kein git-Checkout"
     [ -z "$(git -C "$CORE" status --porcelain --untracked-files=no)" ] || fail "$CORE hat lokale Änderungen – erst aufräumen"
     CORE_STAY=0
-    git_net 300 "$CORE" fetch --quiet --tags --force || fail "git fetch in $CORE fehlgeschlagen"
-    tag="$(latest_tag "$CORE")"
+    rc=0
+    fetch_core 300 || rc=$?
+    case "$rc" in
+    0) ;;
+    2) fail "$(attention_text)" ;;
+    *) fail "git fetch in $CORE fehlgeschlagen" ;;
+    esac
     if [ "$CHANNEL" = beta ]; then
         # A local main that is not behind origin/main (local commits, or upstream
         # rewritten) is never reset or merged: the operator decides.
@@ -664,11 +771,13 @@ update_core() {
         TARGET_VERSION="$(beta_version "$(git -C "$CORE" rev-parse --short=12 HEAD)")"
         return 0
     fi
-    if [ -n "$tag" ] && release_ok "$tag"; then
-        git -C "$CORE" checkout -q --detach "refs/tags/$tag^{commit}" || fail "Release $tag lässt sich in $CORE nicht auschecken"
-        TARGET_VERSION="${tag#v}"
+    pick_release
+    if [ -n "$PICK_TAG" ]; then
+        git -C "$CORE" checkout -q --detach "refs/tags/$PICK_TAG^{commit}" || fail "Release $PICK_TAG lässt sich in $CORE nicht auschecken"
+        TARGET_VERSION="${PICK_TAG#v}"
         return 0
     fi
+    [ -z "$BLOCKED_TAG" ] || say "Release $BLOCKED_TAG liegt nicht auf dem laufenden Stand (anderer Zweig) – nicht installiert"
     CORE_STAY=1
     git -C "$CORE" checkout -q --detach "$(core_base)" || fail "der installierte Stand lässt sich in $CORE nicht auschecken"
     TARGET_VERSION="$(stay_version "$(git -C "$CORE" rev-parse --short=12 HEAD)")"

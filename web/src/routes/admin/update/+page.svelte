@@ -36,6 +36,9 @@
     target?: string;
     latest_release?: { tag: string; date: string } | null;
     release_url?: string;
+    // A note of the host service to look at (a moved release tag, a release it will not install).
+    needs_attention?: string;
+    blocked_release?: string;
   }
   type Channel = 'stable' | 'beta';
 
@@ -190,6 +193,9 @@
   {#if !status.agent}
     <p class="warnbox" role="note">{t('admin.update.no_agent')}</p>
   {/if}
+  {#if status.needs_attention}
+    <p class="warnbox" role="alert"><strong>{t('admin.update.needs_attention')}:</strong> {status.needs_attention}</p>
+  {/if}
   {#if notPickedUp}
     <p class="warnbox" role="alert">{t('admin.update.not_picked_up')}</p>
   {/if}
@@ -218,6 +224,10 @@
           {t('admin.update.no_release')}
         {/if}
       </dd>
+      {#if status.blocked_release}
+        <dt>{t('admin.update.blocked_release')}</dt>
+        <dd>{status.blocked_release}</dd>
+      {/if}
       {#if status.available && status.target}
         <dt>{t('admin.update.target')}</dt>
         <dd>{status.target}</dd>

@@ -132,6 +132,11 @@ type Status struct {
 	// the running version; ReleaseURL its release notes.
 	LatestRelease *Release `json:"latest_release"`
 	ReleaseURL    string   `json:"release_url"`
+	// NeedsAttention is a note of the host that an operator has to look at (a
+	// release tag moved on GitHub, a release not installed); BlockedRelease is
+	// the release tag that is newer but not on the running line (never installed).
+	NeedsAttention string `json:"needs_attention"`
+	BlockedRelease string `json:"blocked_release"`
 }
 
 // DefaultStatusDir is where the host's status directory is mounted into the
@@ -204,6 +209,8 @@ type rawStatus struct {
 	Target         string   `json:"target"`
 	LatestRelease  *Release `json:"latest_release"`
 	ReleaseURL     string   `json:"release_url"`
+	NeedsAttention string   `json:"needs_attention"`
+	BlockedRelease string   `json:"blocked_release"`
 }
 
 // Status reads status.json. A missing file is no error: the zero Status.
@@ -255,6 +262,10 @@ func (s *Service) validate(raw rawStatus) (Status, error) {
 	st.ChannelPinned = raw.ChannelPinned && st.Channel != ""
 	if versionRe.MatchString(raw.CurrentVersion) {
 		st.CurrentVersion = raw.CurrentVersion
+	}
+	st.NeedsAttention = clean(raw.NeedsAttention, maxMessageLen)
+	if tagRe.MatchString(raw.BlockedRelease) {
+		st.BlockedRelease = raw.BlockedRelease
 	}
 	if tagRe.MatchString(raw.Target) || shaRe.MatchString(raw.Target) {
 		st.Target = raw.Target
