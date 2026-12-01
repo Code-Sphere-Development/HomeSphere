@@ -146,13 +146,35 @@ func (c *Client) SchemeOK(scheme string) bool {
 	return scheme == "https" || (c.AllowHTTP && scheme == "http")
 }
 
-// HTTPSOnly makes the client refuse redirects to anything but https, so a
-// redirect cannot downgrade the download of code.
+// HostOK says whether a host belongs to GitHub: the API, github.com and
+// githubusercontent.com with its subdomains (release assets are served from
+// objects.githubusercontent.com and similar).
+func HostOK(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return host == "github.com" || host == "api.github.com" || host == "githubusercontent.com" ||
+		strings.HasSuffix(host, ".githubusercontent.com")
+}
+
+// allowedURL: https only and, unless AllowHTTP (tests serve from httptest),
+// only GitHub's hosts.
+func (c *Client) allowedURL(u *url.URL) error {
+	if !c.SchemeOK(u.Scheme) {
+		return errors.New("not an https address")
+	}
+	if !c.AllowHTTP && !HostOK(u.Hostname()) {
+		return fmt.Errorf("host %q does not belong to GitHub", u.Hostname())
+	}
+	return nil
+}
+
+// HTTPSOnly makes the client refuse redirects to anything but https and
+// GitHub's hosts, so a redirect cannot downgrade the download of code or
+// lead it elsewhere.
 func (c *Client) HTTPSOnly(h *http.Client) {
 	next := h.CheckRedirect
 	h.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if !c.SchemeOK(req.URL.Scheme) {
-			return errors.New("redirect to a non-https address")
+		if err := c.allowedURL(req.URL); err != nil {
+			return fmt.Errorf("redirect refused: %w", err)
 		}
 		if next != nil {
 			return next(req, via)
@@ -217,12 +239,17 @@ func (c *Client) Latest(ctx context.Context, repo string) (Release, error) {
 }
 
 // Download streams an asset to w: https only, at most limit bytes, and, if
-// size > 0, exactly size bytes (what the release states). It returns the
+// exactly size bytes (what the release states; size <= 0 is refused). It returns the
 // byte count and the hex SHA-256 of what was written; on an error w may
 // hold a partial file the caller must discard.
 func (c *Client) Download(ctx context.Context, assetURL string, size, limit int64, w io.Writer) (int64, string, error) {
-	if u, err := url.Parse(assetURL); err != nil || !c.SchemeOK(u.Scheme) {
-		return 0, "", fmt.Errorf("%w: asset URL is not https", ErrNoRelease)
+	if size <= 0 {
+		return 0, "", fmt.Errorf("%w: the release states no size for the asset", ErrNoRelease)
+	}
+	if u, err := url.Parse(assetURL); err != nil {
+		return 0, "", fmt.Errorf("%w: asset URL is unusable", ErrNoRelease)
+	} else if err := c.allowedURL(u); err != nil {
+		return 0, "", fmt.Errorf("%w: asset URL: %v", ErrNoRelease, err)
 	}
 	timeout := c.DownloadTimeout
 	if timeout <= 0 {
@@ -232,7 +259,7 @@ func (c *Client) Download(ctx context.Context, assetURL string, size, limit int6
 	if err != nil {
 		return 0, "", err
 	}
-	if size > 0 && n != size {
+	if n != size {
 		return 0, "", fmt.Errorf("%w: download has %d bytes, release says %d", ErrNoRelease, n, size)
 	}
 	return n, sum, nil

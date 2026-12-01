@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -70,17 +71,55 @@ func TestDownload(t *testing.T) {
 	if _, _, err := c.Download(ctx, srv.URL+"/ok", 6, 100, &bytes.Buffer{}); !errors.Is(err, ErrNoRelease) {
 		t.Errorf("size mismatch: %v", err)
 	}
-	if _, _, err := c.Download(ctx, srv.URL+"/ok", 0, 3, &bytes.Buffer{}); !errors.Is(err, ErrTooLarge) {
+	if _, _, err := c.Download(ctx, srv.URL+"/ok", 5, 3, &bytes.Buffer{}); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("limit: %v", err)
 	}
-	if _, _, err := c.Download(ctx, srv.URL+"/none", 0, 3, &bytes.Buffer{}); !errors.Is(err, ErrNoRelease) {
+	if _, _, err := c.Download(ctx, srv.URL+"/none", 5, 3, &bytes.Buffer{}); !errors.Is(err, ErrNoRelease) {
 		t.Errorf("404: %v", err)
 	}
-	c.AllowHTTP = false
 	if _, _, err := c.Download(ctx, srv.URL+"/ok", 0, 100, &bytes.Buffer{}); !errors.Is(err, ErrNoRelease) {
+		t.Errorf("size 0 accepted: %v", err)
+	}
+	if _, _, err := c.Download(ctx, srv.URL+"/ok", -1, 100, &bytes.Buffer{}); !errors.Is(err, ErrNoRelease) {
+		t.Errorf("negative size accepted: %v", err)
+	}
+	c.AllowHTTP = false
+	if _, _, err := c.Download(ctx, srv.URL+"/ok", 5, 100, &bytes.Buffer{}); !errors.Is(err, ErrNoRelease) {
 		t.Errorf("plain http accepted: %v", err)
 	}
 	if got := Truncate(strings.Repeat("ä", 400), MaxStoredError); len(got) > MaxStoredError+len("…") || !utf8.ValidString(got) {
 		t.Errorf("truncate: %d", len(got))
+	}
+}
+
+func TestHostPinning(t *testing.T) {
+	for host, want := range map[string]bool{
+		"github.com": true, "api.github.com": true, "objects.githubusercontent.com": true,
+		"release-assets.githubusercontent.com": true, "githubusercontent.com": true, "GitHub.com": true,
+		"evil.com": false, "github.com.evil.com": false, "notgithub.com": false, "evilgithubusercontent.com": false,
+		"githubusercontent.com.evil.org": false, "": false,
+	} {
+		if HostOK(host) != want {
+			t.Errorf("%q: %v", host, !want)
+		}
+	}
+	c := &Client{HTTP: func() (*http.Client, error) { return nil, errors.New("no network in this test") }}
+	// A first URL on another host is refused before any request.
+	if _, _, err := c.Download(context.Background(), "https://evil.example/a.tar.gz", 5, 100, &bytes.Buffer{}); !errors.Is(err, ErrNoRelease) {
+		t.Errorf("foreign host: %v", err)
+	}
+	// Redirects: GitHub's hosts pass, others and plain http do not.
+	h := &http.Client{}
+	c.HTTPSOnly(h)
+	first, _ := http.NewRequest(http.MethodGet, "https://github.com/x", nil)
+	for rawURL, ok := range map[string]bool{
+		"https://objects.githubusercontent.com/y": true,
+		"https://evil.example/y":                  false,
+		"http://objects.githubusercontent.com/y":  false,
+	} {
+		u, _ := url.Parse(rawURL)
+		if err := h.CheckRedirect(&http.Request{URL: u}, []*http.Request{first}); (err == nil) != ok {
+			t.Errorf("redirect to %s: %v", rawURL, err)
+		}
 	}
 }
