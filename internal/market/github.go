@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"smarthome/internal/plugins"
+	"smarthome/internal/store"
 )
 
 // Plugins from GitHub releases (internal/plugingh) are installed like market
@@ -34,8 +35,14 @@ type ArchiveJob struct {
 	// general ownership checks; an error stops the install.
 	Claim func(ctx context.Context, m plugins.Manifest) error
 	// Commit, if set, runs after the files are in place (the record of the
-	// install); its error is returned.
+	// install); its error is returned and the files are put back as they
+	// were (uninstalled after a first install, the previous version after an
+	// update), so no plugin stays installed without its record.
 	Commit func(ctx context.Context, m plugins.Manifest) error
+	// KeepState: a plugin whose files are missing keeps its stored enabled
+	// flag and configuration instead of coming back disabled (the reinstall
+	// of a plugin that is known, e.g. after a restore).
+	KeepState bool
 }
 
 // githubOwned reports whether plugin id was installed from GitHub; a
@@ -138,11 +145,13 @@ func (i *Installer) InstallArchive(ctx context.Context, job ArchiveJob) (plugins
 	if err := os.Rename(probe, staging); err != nil {
 		return plugins.Manifest{}, err
 	}
-	if err := i.activate(ctx, id, !i.PluginPresent(id)); err != nil {
+	fresh := !i.PluginPresent(id)
+	if err := i.activate(ctx, id, fresh, job.KeepState); err != nil {
 		return plugins.Manifest{}, err
 	}
 	if job.Commit != nil {
 		if err := job.Commit(context.WithoutCancel(ctx), m); err != nil {
+			i.undo(ctx, id, fresh)
 			return plugins.Manifest{}, err
 		}
 	}
@@ -152,13 +161,38 @@ func (i *Installer) InstallArchive(ctx context.Context, job ArchiveJob) (plugins
 
 // activate is the end of putPlugin: a first install is stored disabled,
 // then PluginOps installs the staged tree while the plugin is stopped.
-func (i *Installer) activate(ctx context.Context, id string, fresh bool) error {
+func (i *Installer) activate(ctx context.Context, id string, fresh, keepState bool) error {
 	if fresh {
-		if err := plugins.StoreDisabled(ctx, i.d.DB, id, i.now()); err != nil {
+		var err error
+		if keepState {
+			// Disabled only if nothing is stored; a stored flag and configuration stay.
+			_, err = i.d.DB.ExecContext(ctx, `INSERT INTO plugins (id, enabled, status, updated_at) VALUES (?, 0, ?, ?)
+				ON CONFLICT (id) DO NOTHING`, id, plugins.StatusStopped, store.FormatTime(i.now()))
+		} else {
+			err = plugins.StoreDisabled(ctx, i.d.DB, id, i.now())
+		}
+		if err != nil {
 			return err
 		}
 	}
 	return i.withPluginStopped(ctx, id, func(ctx context.Context) error { return i.d.PluginOps.Install(ctx, id) })
+}
+
+// undo puts the files back after the record of an install failed: a first
+// install is uninstalled, an update goes back to the previous version. The
+// failure is logged; the caller returns the original error.
+func (i *Installer) undo(ctx context.Context, id string, fresh bool) {
+	err := i.withPluginStopped(ctx, id, func(ctx context.Context) error {
+		if fresh {
+			return i.d.PluginOps.Uninstall(ctx, id)
+		}
+		return i.d.PluginOps.Rollback(ctx, id)
+	})
+	if err != nil {
+		slog.Error("market: undo install after a failed record", "plugin", id, "fresh", fresh, "err", err)
+		return
+	}
+	slog.Warn("market: install undone, its record could not be saved", "plugin", id, "fresh", fresh)
 }
 
 // fetchArchive runs fetch into a file in DownloadDir and returns its path.
@@ -194,6 +228,8 @@ func (i *Installer) RemovePlugin(ctx context.Context, id string, forget func(ctx
 	}
 	defer i.release()
 	i.takeStaged().discard(i.d.StagingDir)
+	ctx, cancel := context.WithTimeout(ctx, jobTimeout)
+	defer cancel()
 	ctx, unbind := i.bound(ctx)
 	defer unbind()
 	if i.shadowed(id) {

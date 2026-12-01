@@ -267,3 +267,84 @@ func TestGitHubOwnershipBeatsStaleMarketRow(t *testing.T) {
 		t.Fatal("GitHub files removed by the market")
 	}
 }
+
+// TestInstallArchiveCommitFailureUndoes: if the record cannot be saved the
+// files are put back, so no plugin stays installed without its record.
+func TestInstallArchiveCommitFailureUndoes(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	boom := errors.New("database is locked")
+	failing := func(data []byte) ArchiveJob {
+		j := archiveJob(data)
+		j.Commit = func(context.Context, plugins.Manifest) error { return boom }
+		return j
+	}
+	// First install: uninstalled again.
+	if _, err := e.inst.InstallArchive(ctx, failing(pluginArtifact(t, "demo", "1.0.0"))); !errors.Is(err, boom) {
+		t.Fatalf("fresh: %v", err)
+	}
+	if e.inst.PluginPresent("demo") {
+		t.Fatal("files left without a record")
+	}
+	// Update: the previous version is back.
+	if _, err := e.inst.InstallArchive(ctx, archiveJob(pluginArtifact(t, "demo", "1.0.0"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.inst.InstallArchive(ctx, failing(pluginArtifact(t, "demo", "1.1.0"))); !errors.Is(err, boom) {
+		t.Fatalf("update: %v", err)
+	}
+	if v := manifestVersion(t, filepath.Join(e.market, "demo")); v != "1.0.0" {
+		t.Fatalf("version after a failed record: %s", v)
+	}
+	// And the slot is free again.
+	if _, err := e.inst.InstallArchive(ctx, archiveJob(pluginArtifact(t, "demo", "1.2.0"))); err != nil {
+		t.Fatalf("after undo: %v", err)
+	}
+}
+
+// TestInstallArchiveKeepState: a known plugin whose files are missing comes
+// back with its stored enabled flag and configuration (KeepState); a new
+// install of a stored ID without it starts disabled.
+func TestInstallArchiveKeepState(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	if _, err := e.inst.InstallArchive(ctx, archiveJob(pluginArtifact(t, "demo", "1.0.0"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Exec(`UPDATE plugins SET enabled = 1, config_json = '{"host":"a"}' WHERE id = 'demo'`); err != nil {
+		t.Fatal(err)
+	}
+	gone := func() {
+		if err := os.RemoveAll(filepath.Join(e.market, "demo")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone()
+	if _, err := e.inst.InstallArchive(ctx, archiveJob(pluginArtifact(t, "demo", "1.0.0"))); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo' AND enabled = 0 AND config_json = '{"host":"a"}'`); n != 1 {
+		t.Fatal("without KeepState the plugin must come back disabled")
+	}
+	if _, err := e.db.Exec(`UPDATE plugins SET enabled = 1 WHERE id = 'demo'`); err != nil {
+		t.Fatal(err)
+	}
+	gone()
+	j := archiveJob(pluginArtifact(t, "demo", "1.0.0"))
+	j.KeepState = true
+	if _, err := e.inst.InstallArchive(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo' AND enabled = 1 AND config_json = '{"host":"a"}'`); n != 1 {
+		t.Fatal("KeepState lost the enabled flag or configuration")
+	}
+	// KeepState with nothing stored: disabled.
+	j = archiveJob(pluginArtifact(t, "fresh", "1.0.0"))
+	j.KeepState = true
+	if _, err := e.inst.InstallArchive(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'fresh' AND enabled = 0`); n != 1 {
+		t.Fatal("new plugin is not disabled")
+	}
+}
