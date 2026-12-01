@@ -46,23 +46,42 @@ type TaskList struct {
 	HasDueDates bool   `json:"has_due_dates"`
 }
 
+// TaskCompletion is one completion of a task made in the source: Planned
+// names the occurrence that was completed (the due date "YYYY-MM-DD" or, with
+// a due time, "YYYY-MM-DDTHH:MM"; empty for an item without due date) and
+// DoneAt when it was completed. The pair identifies the completion: the core
+// remembers it, so every completion fires task_completed exactly once, also
+// after a restart.
+type TaskCompletion struct {
+	Planned string    `json:"planned"`
+	DoneAt  time.Time `json:"done_at"`
+}
+
 // TaskItem is one task. DueDate is a date (YYYY-MM-DD), DueTime a time of
 // day (HH:MM); both are wall-clock values in the time zone of the core
 // (no zone), DueTime needs DueDate. Recurring only says the source repeats the
 // task: the core shows it and Complete/Uncomplete go to the source, the next
-// due date arrives with the next report of Items. When the due date of a
-// recurring item that is not Done moves forward between two reports, the core
-// counts that as one completion made in the source. DoneAt (RFC 3339) is
-// the time of completion of a Done item; the core uses "now" if it is absent.
+// due date arrives with the next report of Items. DoneAt (RFC 3339) is the
+// time of completion of a Done item; the core uses "now" if it is absent.
+//
+// Completions are the last completions of the item in the source (a few
+// are enough, newest first or in any order). The core announces each one
+// it has not seen yet exactly once (task_completed); moving a due date is
+// never a completion. A nil Completions (the field is "null" in JSON) means
+// the plugin does not report completions: the core then falls back to
+// guessing (done turned on, or the due date of an open recurring item moved
+// forward). An empty, non-nil slice means "no completions" and never
+// guesses. Initialize it, e.g. Completions: []pluginsdk.TaskCompletion{}.
 type TaskItem struct {
-	ID        string     `json:"id"`
-	Title     string     `json:"title"`
-	Notes     string     `json:"notes"`
-	DueDate   string     `json:"due_date,omitempty"`
-	DueTime   string     `json:"due_time,omitempty"`
-	Recurring bool       `json:"recurring"`
-	Done      bool       `json:"done"`
-	DoneAt    *time.Time `json:"done_at,omitempty"`
+	ID          string           `json:"id"`
+	Title       string           `json:"title"`
+	Notes       string           `json:"notes"`
+	DueDate     string           `json:"due_date,omitempty"`
+	DueTime     string           `json:"due_time,omitempty"`
+	Recurring   bool             `json:"recurring"`
+	Done        bool             `json:"done"`
+	DoneAt      *time.Time       `json:"done_at,omitempty"`
+	Completions []TaskCompletion `json:"completions"`
 }
 
 // ItemsRequest asks for all open items of a list and its recent completions.
@@ -176,6 +195,13 @@ func (c *Client) ProviderChanged(kind string, ids ...string) error {
 // providerRequest answers one ProviderRequest.
 func (c *Client) providerRequest(ctx context.Context, h Handler, m *pluginpb.ProviderRequest) {
 	res := &pluginpb.ProviderResult{RequestId: m.GetRequestId()}
+	// The core stops waiting after timeout_ms: so does the handler.
+	if ms := m.GetTimeoutMs(); ms > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(ms)*time.Millisecond)
+		defer cancel()
+	}
+	ctx = context.WithValue(ctx, requestIDKey{}, m.GetRequestId())
 	var out any
 	err := safeCall(func() error {
 		var err error
@@ -218,6 +244,17 @@ func sanitizeLog(s string) string {
 		out = append(out, r)
 	}
 	return string(out)
+}
+
+type requestIDKey struct{}
+
+// RequestID returns the request ID of the provider request a handler
+// method serves ("" elsewhere). It is unique per request and the same if
+// the core repeats the request: use it as idempotency key of create and
+// complete (remember the result for a while and answer a repeat with it).
+func RequestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
 }
 
 var errUnsupported = &Error{Code: "unsupported", Message: "operation not supported"}

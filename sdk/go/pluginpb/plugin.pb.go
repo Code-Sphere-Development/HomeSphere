@@ -1605,13 +1605,18 @@ func (x *StreamRequest) GetExternalCapabilityId() string {
 
 // ProviderRequest asks a plugin that declares provides: [tasks] or
 // [calendar] for tasks or calendar data. kind is "tasks" or "calendar", op
-// the operation, payload_json its JSON parameters.
+// the operation, payload_json its JSON parameters. timeout_ms is how long the
+// core waits for the result (0: unknown); the SDK applies it as a deadline.
+// request_id is unique per request and stays the same if the core ever
+// repeats a request: plugins may use it as idempotency key of create and
+// complete.
 type ProviderRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	Op            string                 `protobuf:"bytes,3,opt,name=op,proto3" json:"op,omitempty"`
 	PayloadJson   string                 `protobuf:"bytes,4,opt,name=payload_json,json=payloadJson,proto3" json:"payload_json,omitempty"`
+	TimeoutMs     uint32                 `protobuf:"varint,5,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1672,6 +1677,13 @@ func (x *ProviderRequest) GetPayloadJson() string {
 		return x.PayloadJson
 	}
 	return ""
+}
+
+func (x *ProviderRequest) GetTimeoutMs() uint32 {
+	if x != nil {
+		return x.TimeoutMs
+	}
+	return 0
 }
 
 // ConfigChanged carries the new configuration (secrets in plain text).
@@ -2140,13 +2152,15 @@ const file_plugin_v1_plugin_proto_rawDesc = "" +
 	"\rStreamRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x124\n" +
-	"\x16external_capability_id\x18\x02 \x01(\tR\x14externalCapabilityId\"w\n" +
+	"\x16external_capability_id\x18\x02 \x01(\tR\x14externalCapabilityId\"\x96\x01\n" +
 	"\x0fProviderRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x0e\n" +
 	"\x02op\x18\x03 \x01(\tR\x02op\x12!\n" +
-	"\fpayload_json\x18\x04 \x01(\tR\vpayloadJson\"0\n" +
+	"\fpayload_json\x18\x04 \x01(\tR\vpayloadJson\x12\x1d\n" +
+	"\n" +
+	"timeout_ms\x18\x05 \x01(\rR\ttimeoutMs\"0\n" +
 	"\rConfigChanged\x12\x1f\n" +
 	"\vconfig_json\x18\x01 \x01(\tR\n" +
 	"configJson\"\n" +

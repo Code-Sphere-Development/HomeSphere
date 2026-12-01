@@ -285,13 +285,18 @@ export interface StreamRequest {
 /**
  * ProviderRequest asks a plugin that declares provides: [tasks] or
  * [calendar] for tasks or calendar data. kind is "tasks" or "calendar", op
- * the operation, payload_json its JSON parameters.
+ * the operation, payload_json its JSON parameters. timeout_ms is how long the
+ * core waits for the result (0: unknown); the SDK applies it as a deadline.
+ * request_id is unique per request and stays the same if the core ever
+ * repeats a request: plugins may use it as idempotency key of create and
+ * complete.
  */
 export interface ProviderRequest {
   requestId: string;
   kind: string;
   op: string;
   payloadJson: string;
+  timeoutMs: number;
 }
 
 /** ConfigChanged carries the new configuration (secrets in plain text). */
@@ -2778,7 +2783,7 @@ export const StreamRequest: MessageFns<StreamRequest> = {
 };
 
 function createBaseProviderRequest(): ProviderRequest {
-  return { requestId: "", kind: "", op: "", payloadJson: "" };
+  return { requestId: "", kind: "", op: "", payloadJson: "", timeoutMs: 0 };
 }
 
 export const ProviderRequest: MessageFns<ProviderRequest> = {
@@ -2794,6 +2799,9 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
     }
     if (message.payloadJson !== "") {
       writer.uint32(34).string(message.payloadJson);
+    }
+    if (message.timeoutMs !== 0) {
+      writer.uint32(40).uint32(message.timeoutMs);
     }
     return writer;
   },
@@ -2843,6 +2851,14 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
             message.payloadJson = reader.string();
             continue;
           }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.timeoutMs = reader.uint32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2869,6 +2885,11 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
         : isSet(object.payload_json)
         ? globalThis.String(object.payload_json)
         : "",
+      timeoutMs: isSet(object.timeoutMs)
+        ? globalThis.Number(object.timeoutMs)
+        : isSet(object.timeout_ms)
+        ? globalThis.Number(object.timeout_ms)
+        : 0,
     };
   },
 
@@ -2886,6 +2907,9 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
     if (message.payloadJson !== "") {
       obj.payloadJson = message.payloadJson;
     }
+    if (message.timeoutMs !== 0) {
+      obj.timeoutMs = Math.round(message.timeoutMs);
+    }
     return obj;
   },
 
@@ -2898,6 +2922,7 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
     message.kind = object.kind ?? "";
     message.op = object.op ?? "";
     message.payloadJson = object.payloadJson ?? "";
+    message.timeoutMs = object.timeoutMs ?? 0;
     return message;
   },
 };

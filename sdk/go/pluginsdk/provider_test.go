@@ -85,17 +85,17 @@ func TestSDKProvider(t *testing.T) {
 	}
 	check(ask("tasks", "lists", ""), true, `[{"id":"l1","name":"Haushalt","has_due_dates":true}]`, "")
 	check(ask("tasks", "items", `{"list_id":"l1"}`), true,
-		`[{"id":"t1","title":"Müll","notes":"","due_date":"2026-12-02","recurring":true,"done":false}]`, "")
+		`[{"id":"t1","title":"Müll","notes":"","due_date":"2026-12-02","recurring":true,"done":false,"completions":null}]`, "")
 	check(ask("tasks", "items", `{"list_id":"none"}`), true, `[]`, "") // nil encodes as []
 	check(ask("tasks", "create", `{"list_id":"l1","title":"Neu","notes":"n"}`), true,
-		`{"id":"t2","title":"Neu","notes":"n","recurring":false,"done":false}`, "")
+		`{"id":"t2","title":"Neu","notes":"n","recurring":false,"done":false,"completions":null}`, "")
 	check(ask("tasks", "update", `{"list_id":"l1","id":"t1","due_date":""}`), true,
-		`{"id":"t1","title":"x","notes":"","due_date":"cleared:","recurring":false,"done":false}`, "")
+		`{"id":"t1","title":"x","notes":"","due_date":"cleared:","recurring":false,"done":false,"completions":null}`, "")
 	check(ask("tasks", "delete", `{"list_id":"l1","id":"t1"}`), true, `null`, "")
 	check(ask("tasks", "complete", `{"list_id":"l1","id":"t1","planned":"2026-12-02"}`), true,
-		`{"id":"t1","title":"2026-12-02","notes":"","recurring":false,"done":true}`, "")
+		`{"id":"t1","title":"2026-12-02","notes":"","recurring":false,"done":true,"completions":null}`, "")
 	check(ask("tasks", "uncomplete", `{"list_id":"l1","id":"t1"}`), true,
-		`{"id":"t1","title":"","notes":"","recurring":false,"done":false}`, "")
+		`{"id":"t1","title":"","notes":"","recurring":false,"done":false,"completions":null}`, "")
 	check(ask("calendar", "calendars", ""), true, `[{"id":"c1","name":"Termine","writable":false}]`, "")
 	check(ask("calendar", "occurrences", `{"calendar_id":"c1","start":"2026-11-01T00:00:00Z","end":"2027-01-01T00:00:00Z"}`), true,
 		`[{"key":"c1/1","uid":"u1","title":"2026-11-01..2027-01-01","start":"2026-12-03","end":"2026-12-04","all_day":true,"recurring":false}]`, "")

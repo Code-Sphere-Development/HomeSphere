@@ -206,12 +206,17 @@ message StreamRequest {
 
 // ProviderRequest asks a plugin that declares provides: [tasks] or
 // [calendar] for tasks or calendar data. kind is "tasks" or "calendar", op
-// the operation, payload_json its JSON parameters.
+// the operation, payload_json its JSON parameters. timeout_ms is how long the
+// core waits for the result (0: unknown); the SDK applies it as a deadline.
+// request_id is unique per request and stays the same if the core ever
+// repeats a request: plugins may use it as idempotency key of create and
+// complete.
 message ProviderRequest {
   string request_id = 1;
   string kind = 2;
   string op = 3;
   string payload_json = 4;
+  uint32 timeout_ms = 5;
 }
 
 // ConfigChanged carries the new configuration (secrets in plain text).
