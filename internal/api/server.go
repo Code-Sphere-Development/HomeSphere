@@ -161,6 +161,8 @@ type Deps struct {
 	// SelfUpdate serves the update endpoints below /admin/system (404
 	// without it).
 	SelfUpdate SelfUpdate
+	// SysInfo serves GET /admin/system/info (404 without it).
+	SysInfo SystemInfo
 	// MQTT serves the MQTT account and status endpoints (404 without it).
 	MQTT MQTTBroker
 	// Helpers serves the mode endpoints (404 without it).
@@ -538,6 +540,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	}
 	if s.deps.SelfUpdate != nil {
 		s.systemUpdateRoutes(r)
+	}
+	if s.deps.SysInfo != nil {
+		r.Get("/system/info", s.adminGetSystemInfo)
 	}
 	if s.deps.MQTT != nil {
 		s.mqttRoutes(r)

@@ -13,6 +13,7 @@ import {
   mdiFormatListChecks,
   mdiHeartPulse,
   mdiHomeImportOutline,
+  mdiInformationOutline,
   mdiKeyVariant,
   mdiLan,
   mdiLightbulbGroupOutline,
@@ -243,6 +244,7 @@ export const ADMIN_AREAS: AdminArea[] = [
       page('health', 'admin.health.title', 'health', mdiHeartPulse),
       page('backup', 'admin.backup.title', 'backup', mdiBackupRestore),
       { ...page('update', 'admin.update.title', 'update', mdiUpdate), badge: 'system_update' },
+      page('info', 'admin.info.title', 'info', mdiInformationOutline),
       page('audit', 'admin.audit.title', 'audit', mdiTextBoxSearchOutline),
       page('mqtt', 'admin.mqtt.title', 'mqtt', mdiAccessPointNetwork),
       page('ha-import', 'admin.haimport.title', 'haimport', mdiHomeImportOutline)
