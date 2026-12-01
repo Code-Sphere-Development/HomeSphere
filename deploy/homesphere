@@ -1,10 +1,12 @@
 #!/bin/sh
 # homesphere - update a HomeSphere installation built from source.
 #
-#   homesphere update [--yes] [--force]   update to the latest main
+#   homesphere update [--yes] [--force]   update to the latest release (stable)
+#                                         or to the latest main (beta)
 #   homesphere rollback [--yes]           back to the state before the last update
 #   homesphere status                     installed commits, image, snapshots
-#   homesphere check [--from-request]     look for new commits, write status.json
+#   homesphere check [--from-request]     look for a new release or new commits,
+#                                         write status.json
 #   homesphere install-agent              systemd units for the web interface (root)
 #   homesphere uninstall-agent            remove them again
 #
@@ -12,8 +14,9 @@
 # checkouts under $HOMESPHERE_SRC: HomeSphere/ (core) and HSP-*/ (plugins,
 # each with plugin/plugin.yaml). update:
 #
-#   1. git pull --ff-only in every checkout (stops on local changes);
-#      nothing new and no --force: done;
+#   1. brings every checkout up to date (stops on local changes): the core
+#      according to the update channel (below), the plugins always with
+#      git pull --ff-only on their main; nothing new and no --force: done;
 #   2. builds the image smarthome:<commit> and every plugin (in a Go
 #      container) while the old version keeps running;
 #   3. stops the core and writes a snapshot of data/ (without the backups
@@ -28,6 +31,29 @@
 # rollback restores the newest one: changes made since that update (new
 # devices, history, settings) are lost; backups under data/core/backups
 # stay.
+#
+# Update channels (core only; the plugin checkouts follow their main either way):
+#   stable (default)  GitHub Releases: git tags vMAJOR.MINOR.PATCH without a
+#                     pre-release suffix. check fetches the tags and reports the
+#                     highest one if it is newer than the running version;
+#                     update checks that tag out (detached) and builds with
+#                     VERSION=<tag without v>. Never a downgrade: the tag is
+#                     taken only if it is newer than the running version AND the
+#                     running commit (installed-commits, on a fresh install the
+#                     checkout's HEAD) is an ancestor of it; otherwise the core
+#                     stays where it is (e.g. after beta, or a fresh install from
+#                     main with an older tag).
+#   beta              the commits on main (git pull --ff-only; a local main that
+#                     diverged from origin/main stops the update, nothing is
+#                     reset), VERSION <next patch after the latest tag>-beta+<commit>
+#                     (0.6.0-beta+<commit> without a tag).
+# The channel is chosen, strongest first, by HOMESPHERE_CHANNEL=stable|beta in
+# the environment, the same key in the root-owned $SMARTHOME_DIR/update.conf
+# (key=value, parsed, never sourced; the operator pins the channel), and the
+# marker file data/core/update/channel-beta written by the web interface (beta
+# if it exists as a regular file, else stable; looked at only with find -P, never
+# followed and never read). The version of the running core is kept in
+# $SMARTHOME_DIR/installed-version (root, also in every snapshot).
 #
 # Web interface: the core runs in a container without access to the host and
 # the host never writes into the tree the core owns (data/core): root has no
@@ -56,6 +82,7 @@
 #   SMARTHOME_DIR     installation directory (default /opt/smarthome)
 #   HOMESPHERE_KEEP   snapshots to keep (default 3)
 #   HOMESPHERE_HEALTH_TIMEOUT  seconds to wait for "healthy" (default 300)
+#   HOMESPHERE_CHANNEL         stable or beta: pins the update channel
 set -eu
 
 SRC="${HOMESPHERE_SRC:-/opt/src}"
@@ -69,6 +96,13 @@ PLUGINS="$DIR/plugins-extra"
 # Commits of the running version (core first, then the plugins), written
 # after a successful update and kept in every snapshot.
 INSTALLED="$DIR/installed-commits"
+# Version of the running core (e.g. 0.7.0 or 0.7.0-beta+abc), same life cycle.
+INSTALLED_VERSION="$DIR/installed-version"
+# Host-side channel pin (key=value, root-owned).
+CONF="$DIR/update.conf"
+RELEASE_URL="https://github.com/Code-Sphere-Development/HomeSphere/releases/tag"
+# Base of beta versions while the repository has no release tag yet.
+BASE_VERSION=0.6.0
 CONTAINER=smarthome
 # UPD is the core's directory for requests: root only looks at it (see
 # request_pending). STATUS_DIR (root, read-only for the core) holds status.json,
@@ -90,7 +124,7 @@ fail() { STATUS_MSG="$*"; printf 'Fehler: %s\n' "$*" >&2; exit 1; }
 
 usage() {
     say "Aufruf: homesphere update [--yes] [--force] [--from-request] | rollback [--yes] | status | check [--from-request] | install-agent | uninstall-agent"
-    say "Umgebung: HOMESPHERE_SRC (Standard /opt/src), SMARTHOME_DIR (Standard /opt/smarthome), HOMESPHERE_KEEP (Standard 3)"
+    say "Umgebung: HOMESPHERE_SRC (Standard /opt/src), SMARTHOME_DIR (Standard /opt/smarthome), HOMESPHERE_KEEP (Standard 3), HOMESPHERE_CHANNEL (stable|beta)"
 }
 
 YES=0
@@ -129,6 +163,140 @@ try_lock() {
 }
 
 lock() { try_lock || fail "ein anderes Update läuft bereits ($LOCK; nach einem Absturz von Hand löschen)"; }
+
+# --- update channel and versions ------------------------------------------------
+
+CHANNEL=stable
+CHANNEL_PINNED=0
+
+# resolve_channel sets CHANNEL and CHANNEL_PINNED. The environment wins over
+# update.conf, both over the marker. The marker is only looked at with find -P
+# (a link, also as update/ itself, never counts) and never read.
+resolve_channel() {
+    v="${HOMESPHERE_CHANNEL:-}"
+    if [ -z "$v" ] && { [ -e "$CONF" ] || [ -L "$CONF" ]; }; then
+        [ -n "$(find -P "$CONF" -maxdepth 0 -type f -user root ! -perm -g=w ! -perm -o=w 2>/dev/null)" ] ||
+            fail "$CONF muss eine reguläre Datei sein, root gehören und darf nur für root beschreibbar sein"
+        # No sourcing: only the last HOMESPHERE_CHANNEL= line, comment and quotes stripped.
+        v="$(sed -n 's/^[[:space:]]*HOMESPHERE_CHANNEL[[:space:]]*=[[:space:]]*//p' "$CONF" | tail -n 1 |
+            sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//; s/^"\(.*\)"$/\1/; s/^'\''\(.*\)'\''$/\1/')"
+    fi
+    case "$v" in
+    stable | beta)
+        CHANNEL="$v"
+        CHANNEL_PINNED=1
+        return 0
+        ;;
+    '') ;;
+    *) fail "HOMESPHERE_CHANNEL muss stable oder beta sein (nicht \"$(printf '%s' "$v" | tr -d '\000-\037' | head -c 40)\")" ;;
+    esac
+    CHANNEL_PINNED=0
+    CHANNEL=stable
+    if [ -n "$(find -P "$UPD" -maxdepth 1 -name channel-beta -type f 2>/dev/null)" ]; then CHANNEL=beta; fi
+}
+
+# latest_tag REPO prints the highest release tag (vMAJOR.MINOR.PATCH, no
+# pre-release suffix) that points to a commit, or nothing.
+latest_tag() {
+    t="$(git -C "$1" tag --list 'v*' | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' |
+        sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" || true
+    [ -n "$t" ] || return 0
+    git -C "$1" rev-parse -q --verify "refs/tags/v$t^{commit}" >/dev/null 2>&1 && say "v$t"
+    return 0
+}
+
+# running_version prints the version of the running core (empty if unknown).
+running_version() {
+    v="$(head -c 100 "$INSTALLED_VERSION" 2>/dev/null | tr -d '\n\r' || true)"
+    case "$v" in *[!0-9A-Za-z.+-]*) v="" ;; esac
+    printf '%s' "$v"
+}
+
+# running_base prints MAJOR.MINOR.PATCH of the running version (pre-release and
+# build left off: 0.7.0-beta+abc counts as 0.7.0), 0.0.0 if unknown.
+running_base() {
+    b="$(running_version)"
+    b="${b%%[-+]*}"
+    printf '%s' "$b" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || b=0.0.0
+    printf '%s' "$b"
+}
+
+# ver_gt A B: A is newer than B (MAJOR.MINOR.PATCH only, a leading v and any
+# suffix are ignored).
+ver_gt() {
+    a="${1#v}"
+    a="${a%%[-+]*}"
+    b="${2#v}"
+    b="${b%%[-+]*}"
+    [ "$a" != "$b" ] || return 1
+    [ "$(printf '%s\n%s\n' "$a" "$b" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" = "$a" ]
+}
+
+# installed_sha REPO prints the commit of REPO the running version was built
+# from (installed-commits), if known and present in the checkout.
+installed_sha() {
+    v=""
+    if [ -f "$INSTALLED" ]; then
+        if [ "$1" = "$CORE" ]; then
+            read -r v _ <"$INSTALLED" || true
+        else
+            v="$(awk -v n="$(basename "$1")@" '{ for (i = 1; i <= NF; i++) if (index($i, n) == 1) { print substr($i, length(n) + 1); exit } }' "$INSTALLED")"
+        fi
+    fi
+    case "$v" in *[!0-9a-f]*) v="" ;; esac
+    [ -n "$v" ] && git -C "$1" cat-file -e "$v^{commit}" 2>/dev/null && say "$v"
+    return 0
+}
+
+# core_base prints the commit the running core was built from, else HEAD of
+# the checkout.
+core_base() {
+    b="$(installed_sha "$CORE")"
+    if [ -n "$b" ]; then say "$b"; else git -C "$CORE" rev-parse HEAD; fi
+}
+
+# release_newer TAG: the release is newer than the running version: a higher
+# MAJOR.MINOR.PATCH, or the same one while the running version is a pre-release
+# (0.7.1-beta+abc comes before 0.7.1).
+release_newer() {
+    rb="$(running_base)"
+    ver_gt "$1" "$rb" && return 0
+    [ "${1#v}" = "$rb" ] || return 1
+    case "$(running_version)" in *-*) return 0 ;; esac
+    return 1
+}
+
+# release_ok TAG: the release is a safe step forward: newer by version AND the
+# running core commit (installed-commits, else the checkout's HEAD) is an
+# ancestor of the tag's commit. A tag on an older or unrelated commit (a fresh
+# install from main, a beta ahead of the release, a late tag on an old commit)
+# is never taken, whatever its number.
+release_ok() {
+    release_newer "$1" || return 1
+    git -C "$CORE" merge-base --is-ancestor "$(core_base)" "refs/tags/$1^{commit}" 2>/dev/null
+}
+
+# beta_version SHORT prints the version of a beta build: the next patch after
+# the latest release with -beta (so it sorts after that release), 0.6.0-beta
+# while there is no release.
+beta_version() {
+    t="$(latest_tag "$CORE")"
+    if [ -n "$t" ]; then
+        t="${t#v}"
+        rest="${t#*.}"
+        t="${t%%.*}.${rest%%.*}.$((${rest#*.} + 1))"
+    else
+        t="$BASE_VERSION"
+    fi
+    printf '%s-beta+%s' "$t" "$1"
+}
+
+# stay_version SHORT prints the version of a core that stays as it is.
+stay_version() {
+    v="$(running_version)"
+    [ -n "$v" ] || v="$BASE_VERSION-dev+$1"
+    printf '%s' "$v"
+}
 
 # --- status.json --------------------------------------------------------------
 #
@@ -194,16 +362,65 @@ git_net() {
     if command -v timeout >/dev/null 2>&1; then timeout "$secs" git -C "$repo" "$@"; else git -C "$repo" "$@"; fi
 }
 
-git_fetch() { git_net 120 "$1" fetch --quiet; }
+# The core also fetches the tags (releases); the plugins follow their main.
+git_fetch() {
+    if [ "$1" = "$CORE" ]; then git_net 120 "$1" fetch --quiet --tags --force; else git_net 120 "$1" fetch --quiet; fi
+}
+
+# core_commits OUT appends the core commits the update would bring to OUT
+# (same line format as in do_check), counted from the running version, not from
+# the checkout. It sets CH_CORE (commit the core would be at after an update:
+# the "wanted" of update), CH_TARGET (tag or commit the update would install,
+# empty if nothing), CH_TAG and CH_TAG_DATE (latest release).
+CH_CORE=""
+CH_VERSION=""
+CH_TARGET=""
+CH_TAG=""
+CH_TAG_DATE=""
+core_commits() {
+    CH_TARGET=""
+    CH_TAG="$(latest_tag "$CORE")"
+    CH_TAG_DATE=""
+    base="$(core_base)"
+    CH_CORE="$base"
+    CH_VERSION="$(stay_version "$(git -C "$CORE" rev-parse --short=12 "$base")")"
+    if [ -n "$CH_TAG" ]; then
+        CH_TAG_DATE="$(git -C "$CORE" for-each-ref --format='%(creatordate:short)' "refs/tags/$CH_TAG" 2>/dev/null | head -n 1)"
+    fi
+    fmt="%ct$TAB$(basename "$CORE")$TAB%h$TAB%cs$TAB%s"
+    if [ "$CHANNEL" = beta ]; then
+        tip="$(git -C "$CORE" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)" || return 0
+        CH_CORE="$tip"
+        CH_VERSION="$(beta_version "$(git -C "$CORE" rev-parse --short=12 "$tip")")"
+        git -C "$CORE" log -n 30 --abbrev=12 --format="$fmt" "$base..$tip" >>"$1" 2>/dev/null || true
+        [ "$tip" = "$base" ] || CH_TARGET="$(git -C "$CORE" rev-parse --short=12 "$tip")"
+        return 0
+    fi
+    [ -n "$CH_TAG" ] && release_ok "$CH_TAG" || return 0
+    CH_TARGET="$CH_TAG"
+    CH_VERSION="${CH_TAG#v}"
+    CH_CORE="$(git -C "$CORE" rev-parse "refs/tags/$CH_TAG^{commit}")"
+    git -C "$CORE" log -n 30 --abbrev=12 --format="$fmt" "$base..$CH_CORE" >>"$1" 2>/dev/null || true
+}
 
 # do_check fetches every checkout and writes check.json: HEAD of each and
-# the commits upstream has beyond it (newest first, at most 30). The
-# checkouts themselves stay unchanged.
+# the commits upstream has beyond what is running, i.e. beyond installed-commits
+# (not beyond the checkout, which may already be ahead after a failed update or a
+# force-push; newest first, at most 30): for the core
+# those of the channel (stable: up to the newest release if it is newer than the
+# running version; beta: main), for the plugins their main. Plus channel,
+# versions and the latest release. The checkouts themselves stay unchanged.
 do_check() {
     mkdir -p "$STATE" 2>/dev/null || return 0
     tmp="$STATE/commits.tmp"
     : >"$tmp"
     current=""
+    wanted=""
+    CH_CORE=""
+    CH_VERSION=""
+    CH_TARGET=""
+    CH_TAG=""
+    CH_TAG_DATE=""
     for repo in "$CORE" $(plugin_repos); do
         [ -d "$repo/.git" ] || continue
         name="$(basename "$repo")"
@@ -211,8 +428,16 @@ do_check() {
         sha="$(git -C "$repo" rev-parse --short=12 HEAD 2>/dev/null)" || continue
         current="${current:+$current,}\"$(js "$name")\":\"$(js "$sha")\""
         git_fetch "$repo" 2>/dev/null || say "Prüfung: git fetch in $name fehlgeschlagen" >&2
-        git -C "$repo" rev-parse -q --verify '@{u}' >/dev/null 2>&1 || continue
-        git -C "$repo" log -n 30 --abbrev=12 --format="%ct$TAB$name$TAB%h$TAB%cs$TAB%s" 'HEAD..@{u}' >>"$tmp" 2>/dev/null || true
+        if [ "$repo" = "$CORE" ]; then
+            core_commits "$tmp"
+            wanted="$CH_CORE"
+            continue
+        fi
+        base="$(installed_sha "$repo")"
+        [ -n "$base" ] || base="$(git -C "$repo" rev-parse HEAD)"
+        tip="$(git -C "$repo" rev-parse -q --verify '@{u}' 2>/dev/null)" || tip="$(git -C "$repo" rev-parse HEAD)"
+        wanted="$wanted $name@$tip"
+        git -C "$repo" log -n 30 --abbrev=12 --format="%ct$TAB$name$TAB%h$TAB%cs$TAB%s" "$base..$tip" >>"$tmp" 2>/dev/null || true
     done
     # epoch descending, repo and sha as a fixed tie-break
     sort -t "$TAB" -k1,1nr -k2,2 -k3,3 "$tmp" >"$tmp.sorted"
@@ -228,8 +453,24 @@ do_check() {
     done <"$tmp.sorted"
     rm -f "$tmp" "$tmp.sorted"
     avail=false
-    [ -z "$out" ] || avail=true
-    printf '"checked_at":"%s","current":{%s},"available":%s,"commits":[%s]' "$(now_utc)" "$current" "$avail" "$out" >"$STATE/check.json.tmp"
+    # The same comparison update makes: what an update would build against what runs.
+    if [ -f "$INSTALLED" ]; then
+        # Commits and version, like update: a new tag on the running beta commit changes the version.
+        { [ "$(cat "$INSTALLED")" = "$wanted" ] && [ -z "$CH_TARGET" ] && [ "$(running_version)" = "$CH_VERSION" ]; } || avail=true
+    else
+        { [ -z "$out" ] && [ -z "$CH_TARGET" ]; } || avail=true
+    fi
+    pinned=false
+    [ "$CHANNEL_PINNED" -eq 0 ] || pinned=true
+    latest=null
+    url=""
+    if [ -n "$CH_TAG" ]; then
+        latest="{\"tag\":\"$(js "$CH_TAG")\",\"date\":\"$(js "$CH_TAG_DATE")\"}"
+        url="$RELEASE_URL/$CH_TAG"
+    fi
+    printf '"checked_at":"%s","channel":"%s","channel_pinned":%s,"current_version":"%s","target":"%s","latest_release":%s,"release_url":"%s","current":{%s},"available":%s,"commits":[%s]' \
+        "$(now_utc)" "$CHANNEL" "$pinned" "$(js "$(running_version)")" "$(js "$CH_TARGET")" "$latest" "$(js "$url")" \
+        "$current" "$avail" "$out" >"$STATE/check.json.tmp"
     mv -f "$STATE/check.json.tmp" "$STATE/check.json"
 }
 
@@ -332,6 +573,7 @@ snapshot() {
     if [ -d "$PLUGINS" ]; then cp -Rp "$PLUGINS" "$s.tmp/plugins-extra"; fi
     current_image >"$s.tmp/image"
     if [ -f "$INSTALLED" ]; then cp -p "$INSTALLED" "$s.tmp/installed-commits"; fi
+    if [ -f "$INSTALLED_VERSION" ]; then cp -p "$INSTALLED_VERSION" "$s.tmp/installed-version"; fi
     mv "$s.tmp" "$s"
 }
 
@@ -354,6 +596,8 @@ restore() {
     if [ -d "$s/plugins-extra" ]; then cp -Rp "$s/plugins-extra" "$PLUGINS"; fi
     rm -f "$INSTALLED"
     if [ -f "$s/installed-commits" ]; then cp -p "$s/installed-commits" "$INSTALLED"; fi
+    rm -f "$INSTALLED_VERSION"
+    if [ -f "$s/installed-version" ]; then cp -p "$s/installed-version" "$INSTALLED_VERSION"; fi
 }
 
 # snapshots lists the complete snapshots, oldest first (names are
@@ -390,6 +634,44 @@ pull_repo() {
     [ -d "$1/.git" ] || fail "$1 ist kein git-Checkout"
     [ -z "$(git -C "$1" status --porcelain --untracked-files=no)" ] || fail "$1 hat lokale Änderungen – erst aufräumen"
     git_net 300 "$1" pull --ff-only --quiet || fail "git pull in $1 fehlgeschlagen (Branch abgewichen?)"
+}
+
+# TARGET_VERSION is what the core image is built with, CORE_STAY=1 means the
+# core stays on the installed commit (stable, no newer release).
+TARGET_VERSION=""
+CORE_STAY=0
+
+# update_core brings the core checkout to the commit the channel asks for and
+# sets TARGET_VERSION. Stable: the newest release tag if it is newer than the
+# running version (detached), else the installed commit (never a downgrade).
+# Beta: main, git pull --ff-only.
+update_core() {
+    [ -d "$CORE/.git" ] || fail "$CORE ist kein git-Checkout"
+    [ -z "$(git -C "$CORE" status --porcelain --untracked-files=no)" ] || fail "$CORE hat lokale Änderungen – erst aufräumen"
+    CORE_STAY=0
+    git_net 300 "$CORE" fetch --quiet --tags --force || fail "git fetch in $CORE fehlgeschlagen"
+    tag="$(latest_tag "$CORE")"
+    if [ "$CHANNEL" = beta ]; then
+        # A local main that is not behind origin/main (local commits, or upstream
+        # rewritten) is never reset or merged: the operator decides.
+        git -C "$CORE" rev-parse -q --verify refs/remotes/origin/main >/dev/null 2>&1 || fail "origin/main fehlt in $CORE"
+        if git -C "$CORE" rev-parse -q --verify refs/heads/main >/dev/null 2>&1 &&
+            ! git -C "$CORE" merge-base --is-ancestor refs/heads/main refs/remotes/origin/main; then
+            fail "Der lokale Branch main in $CORE ist von origin/main abgewichen (lokale Commits oder umgeschriebene Historie) – von Hand klären, z. B. git -C $CORE reset --hard origin/main"
+        fi
+        git -C "$CORE" checkout -q main || fail "Branch main in $CORE lässt sich nicht auschecken"
+        pull_repo "$CORE"
+        TARGET_VERSION="$(beta_version "$(git -C "$CORE" rev-parse --short=12 HEAD)")"
+        return 0
+    fi
+    if [ -n "$tag" ] && release_ok "$tag"; then
+        git -C "$CORE" checkout -q --detach "refs/tags/$tag^{commit}" || fail "Release $tag lässt sich in $CORE nicht auschecken"
+        TARGET_VERSION="${tag#v}"
+        return 0
+    fi
+    CORE_STAY=1
+    git -C "$CORE" checkout -q --detach "$(core_base)" || fail "der installierte Stand lässt sich in $CORE nicht auschecken"
+    TARGET_VERSION="$(stay_version "$(git -C "$CORE" rev-parse --short=12 HEAD)")"
 }
 
 # build_plugins OUT builds every plugin checkout into OUT/<id>/.
@@ -435,7 +717,11 @@ build_plugins() {
 # --- commands -----------------------------------------------------------------
 
 cmd_status() {
+    resolve_channel
     say "Image:     $(current_image 2>/dev/null || say unbekannt)"
+    v="$(running_version)"
+    say "Version:   ${v:-unbekannt}"
+    say "Kanal:     $CHANNEL$([ "$CHANNEL_PINNED" -eq 0 ] || say ' (vom Host festgelegt)')"
     say "Zustand:   $(health)"
     for repo in "$CORE" $(plugin_repos); do
         [ -d "$repo/.git" ] && say "$(basename "$repo"): $(git -C "$repo" log -1 --format='%h %cs %s')"
@@ -466,10 +752,11 @@ cmd_update() {
     [ -d "$CORE/.git" ] || fail "$CORE fehlt (git-Checkout von HomeSphere)"
     [ "$LOCKED" -eq 1 ] || lock
     STATUS_ACTIVE=1
+    resolve_channel
     set_step pull
 
-    say "Hole Änderungen …"
-    pull_repo "$CORE"
+    say "Hole Änderungen (Kanal: $CHANNEL) …"
+    update_core
     for repo in $(plugin_repos); do pull_repo "$repo"; done
 
     # The update script itself may have changed: continue with the new one.
@@ -493,7 +780,13 @@ cmd_update() {
     # a failed update or a rollback the checkouts are ahead of it.
     wanted="$(git -C "$CORE" rev-parse HEAD)"
     for repo in $(plugin_repos); do wanted="$wanted $(basename "$repo")@$(git -C "$repo" rev-parse HEAD)"; done
-    if [ "$(cat "$INSTALLED" 2>/dev/null || true)" = "$wanted" ] && [ "$FORCE" -eq 0 ]; then
+    # A release tag on the commit that runs as beta still changes the version: rebuild.
+    if [ "$(cat "$INSTALLED" 2>/dev/null || true)" = "$wanted" ] && [ "$(running_version)" = "$TARGET_VERSION" ] && [ "$FORCE" -eq 0 ]; then
+        if [ "$CORE_STAY" -eq 1 ]; then
+            say "Kein neueres Release als die laufende Version ${TARGET_VERSION:-?} – bleibe dabei. Neu bauen erzwingen: homesphere update --force"
+            finish_ok "Kein neueres Release (laufende Version $TARGET_VERSION)."
+            return 0
+        fi
         say "Bereits aktuell ($(git -C "$CORE" log -1 --format='%h %s')). Neu bauen erzwingen: homesphere update --force"
         finish_ok "Bereits aktuell ($(git -C "$CORE" log -1 --format='%h %s'))."
         return 0
@@ -504,7 +797,7 @@ cmd_update() {
     old_image="$(current_image)"
     set_step build
     say "Baue $image (die laufende Version bleibt bis zum Umschalten aktiv) …"
-    docker buildx build -f "$CORE/deploy/Dockerfile" --build-arg VERSION="0.6.0-dev+$commit" --load -t "$image" "$CORE" ||
+    docker buildx build -f "$CORE/deploy/Dockerfile" --build-arg VERSION="$TARGET_VERSION" --load -t "$image" "$CORE" ||
         fail "Image lässt sich nicht bauen – nichts geändert"
 
     new_plugins="$DIR/plugins-extra.new"
@@ -535,6 +828,7 @@ cmd_update() {
     say "Starte $image …"
     if compose up -d && { set_step health; wait_healthy; }; then
         say "$wanted" >"$INSTALLED"
+        say "$TARGET_VERSION" >"$INSTALLED_VERSION"
         prune
         finish_ok "HomeSphere läuft mit $image."
         say "Fertig: HomeSphere läuft mit $image. Zurück zum vorherigen Stand: homesphere rollback"
@@ -565,6 +859,7 @@ cmd_check() {
         return 0
     fi
     try_lock || { say "Ein Update läuft – Prüfung übersprungen."; return 0; }
+    resolve_channel
     do_check
     write_status
 }
@@ -598,8 +893,16 @@ cmd_install_agent() {
         fail "$COMPOSE hat den Status-Mount nicht. Unter volumes: des Dienstes smarthome ergänzen:
       - ./update-status:/run/homesphere-update:ro
 und dann: docker compose -f $COMPOSE up -d"
+    # git must find root's ~/.gitconfig (credential helper for private plugin
+    # repositories, "gh auth setup-git") and gh on the PATH; systemd does not
+    # hand either over reliably.
+    root_home="$(getent passwd root 2>/dev/null | cut -d: -f6)"
+    [ -n "$root_home" ] || root_home=/root
+    check_unit_path "root-Heimatverzeichnis" "$root_home"
     env_lines="Environment=SMARTHOME_DIR=$DIR
-Environment=HOMESPHERE_SRC=$SRC"
+Environment=HOMESPHERE_SRC=$SRC
+Environment=HOME=$root_home
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     cat >"$SYSTEMD_DIR/homesphere-update.path" <<UNIT
 [Unit]
 Description=HomeSphere: update requested from the web interface

@@ -84,16 +84,80 @@ erledigt das mit einem Befehl. Voraussetzung: git-Checkouts unter `/opt/src` (`H
 `/opt/smarthome/plugins-extra` eingebunden (siehe [Plugins](#plugins)). Einmalig installieren:
 `install -m 0755 /opt/src/HomeSphere/deploy/homesphere /usr/local/bin/homesphere`.
 
+Das Repository ist öffentlich: Der Kern lässt sich anonym über HTTPS klonen, ohne Anmeldung und ohne `gh auth`:
+
 ```sh
-sudo homesphere update      # holt main, baut, fragt vor dem Umschalten nach (--yes: ohne Rückfrage)
-sudo homesphere rollback    # zurück zum Stand vor dem letzten Update
-homesphere status           # laufendes Image, Commits, Snapshots
+git clone https://github.com/Code-Sphere-Development/HomeSphere.git /opt/src/HomeSphere
 ```
+
+Plugin-Repositories sind einzeln öffentlich oder privat. Ein privates (derzeit `HSP-Petlibro`) braucht eine Anmeldung
+des Benutzers, der den Checkout anlegt und aktualisiert (bei `sudo homesphere update` also root): `gh auth login` und
+`gh repo clone Code-Sphere-Development/HSP-Petlibro /opt/src/HSP-Petlibro`.
+
+```sh
+sudo homesphere update      # holt den Kern nach Kanal (s. u.) und die Plugins von main, baut, fragt vor dem Umschalten nach (--yes: ohne Rückfrage)
+sudo homesphere rollback    # zurück zum Stand vor dem letzten Update
+homesphere status           # laufendes Image, Version, Kanal, Commits, Snapshots
+```
+
+#### Update-Kanäle: stable und beta
+
+Für den Kern gibt es zwei Kanäle. Die Plugin-Checkouts `/opt/src/HSP-*` folgen unabhängig davon immer ihrem `main`.
+
+| Kanal | Folgt | Version des Images |
+| --- | --- | --- |
+| `stable` (Standard) | GitHub-Releases, also den git-Tags `vMAJOR.MINOR.PATCH` ohne Vorabsuffix | `<Tag ohne v>`, z. B. `0.7.0` |
+| `beta` | den neuesten Commits auf `main` (`git pull --ff-only`) | `<nächster Patch nach dem letzten Tag>-beta+<Commit>` (nach `v0.7.0`: `0.7.1-beta+abc`, sortiert also hinter dem Release), ohne Tag `0.6.0-beta+<Commit>` |
+
+- **stable:** `homesphere check` holt mit `git fetch --tags`, nimmt den höchsten SemVer-Tag (Tags wie `v1.0.0-rc.1` zählen
+  nicht) und meldet ihn als verfügbar, wenn er neuer ist als die laufende Version. `homesphere update` checkt genau diesen
+  Tag aus (detached, der Checkout muss sauber sein) und baut mit `--build-arg VERSION=<Tag ohne v>`.
+- **Nie ein Downgrade:** Ein Release-Tag wird nur genommen, wenn er (1) neuer ist als die laufende Version
+  (`MAJOR.MINOR.PATCH`; bei gleicher Nummer nur, wenn die laufende ein Vorabstand wie `-beta+abc` ist) **und** (2) der
+  laufende Kern-Commit (`installed-commits`, bei einer frischen Installation ohne diese Datei der HEAD des Checkouts) ein
+  Vorfahre des Tag-Commits ist (`git merge-base --is-ancestor`). Ein Tag auf einem älteren oder fremden Commit, etwa bei einer
+  frischen Installation von `main` mit einem älteren Tag, nach einem Ausflug auf beta oder ein spät gesetzter Tag mit höherer Nummer,
+  wird nie ausgecheckt: `update` meldet „Kein neueres Release“ und lässt den Kern (und das Host-Skript) wie er ist; `check` zeigt
+  dann kein Ziel. Plugins werden trotzdem von `main` nachgezogen. `check` vergleicht Commits und die zu bauende Version, genau wie `update`.
+- **Zurück auf beta:** Das lokale `main` muss ein Vorfahre von `origin/main` sein. Ist es abgewichen (lokale Commits oder
+  umgeschriebene Historie), bricht `update` mit einer klaren Meldung ab. Es setzt bewusst nichts zurück (sicherer als ein
+  automatisches `reset --hard`, das lokale Arbeit vernichten könnte); der Betreiber entscheidet, z. B. mit `reset --hard origin/main` im Kern-Checkout.
+  Tags holt es mit `fetch --tags --force`, damit ein auf GitHub verschobener Tag nicht jedes künftige Update blockiert; das Upstream gilt als vertrauenswürdig (siehe Tag-Schutz unten).
+- **Kanal wählen:** In der Oberfläche unter Verwaltung → System → Aktualisierung → „Kanal ändern“ (nur Admins; Audit
+  `system.update_channel`). Dort stehen auch laufende Version und das neueste Release mit Link auf die Release-Hinweise. Die
+  Oberfläche schreibt oder entfernt dazu die leere Marke `/opt/smarthome/data/core/update/channel-beta`; es gibt sie genau
+  bei beta. Root prüft sie nur mit `find -P … -type f` (folgt keinem Link, liest sie nie).
+- **Kanal auf dem Host festlegen:** `HOMESPHERE_CHANNEL=stable|beta` in der Umgebung oder in der root-eigenen Datei
+  `/opt/smarthome/update.conf` (eine Zeile `HOMESPHERE_CHANNEL=beta`, `#`-Kommentare erlaubt). Die Datei wird nur gelesen,
+  nie ausgeführt; sie muss eine reguläre Datei sein, root gehören und darf nicht für Gruppe oder andere beschreibbar sein,
+  sonst bricht `homesphere` ab. Vorrang: Umgebung, dann `update.conf`, dann die Marke. Ist der Kanal so festgelegt, zeigt die
+  Oberfläche einen Hinweis (`channel_pinned` in `status.json`) und „Kanal ändern“ ist gesperrt. Die systemd-Units setzen
+  nur `SMARTHOME_DIR` und `HOMESPHERE_SRC`; ein dauerhaftes Festlegen gehört daher in `update.conf`.
+- Die laufende Version steht in `/opt/smarthome/installed-version` (root, auch in jedem Snapshot, ein Rollback stellt sie mit zurück).
+- **Rollback und Kanal:** Die Marke `channel-beta` liegt unter `data/` und ist damit Teil des Snapshots. Ein Rollback stellt also auch die damals gewählte Kanal-Einstellung wieder her (eine mit `update.conf` oder `HOMESPHERE_CHANNEL` festgelegte Wahl bleibt davon unberührt).
+
+#### Release veröffentlichen
+
+Es muss nichts hochgezählt werden; die Version kommt aus dem Tag. Auf dem getesteten Stand von `main`:
+
+```sh
+git tag v0.7.0
+git push origin v0.7.0
+```
+
+[`.github/workflows/release.yml`](../.github/workflows/release.yml) läuft beim Tag `v*`: `go vet` und `go test` mit
+`CGO_ENABLED=0`, die Web-Tests mit Node 22, dann legt es das GitHub-Release mit generierten Notizen an. Ein Tag mit Suffix
+(`v0.7.0-rc.1`) wird ein Vorabrelease und vom stable-Kanal ignoriert. Danach sehen Server auf stable das Release beim nächsten
+`check` (spätestens nach 6 Stunden, oder über „Jetzt prüfen“). Der Workflow braucht keine Secrets; die Aktionen sind per
+Commit-SHA gepinnt.
+
+**Tag-Schutz empfohlen:** Server auf stable bauen alles, was als `v*` auf GitHub steht. Deshalb in den Repository-Einstellungen unter Rules → Rulesets ein Tag-Ruleset für `v*` anlegen, das Löschen und Verschieben (Update) verbietet und das Anlegen auf Admins beschränkt.
 
 Ablauf von `update`:
 
-1. `git pull --ff-only` in jedem Checkout. Bei lokalen Änderungen oder abgewichenem Branch bricht es ab, bevor etwas
-   geändert ist. Läuft schon der neueste Stand, ist es fertig (`--force` baut trotzdem neu). Hat sich das Skript selbst
+1. Kern nach Kanal (siehe unten: stable checkt das neueste Release aus, beta macht `git pull --ff-only` auf `main`), in
+   jedem Plugin `git pull --ff-only`. Bei lokalen Änderungen oder abgewichenem Branch bricht es ab, bevor etwas
+   geändert ist. Läuft schon der gewünschte Stand, ist es fertig (`--force` baut trotzdem neu). Hat sich das Skript selbst
    geändert, installiert es die neue Fassung und macht mit ihr weiter.
 2. Baut das Image `smarthome:<commit>` und alle Plugins (in einem Go-Container gegen das SDK des Kern-Checkouts), während
    die alte Version weiterläuft.
@@ -110,8 +174,9 @@ Was seit diesem Update geändert wurde (Geräte, Verlauf, Einstellungen), geht v
 
 #### Aus der Oberfläche aktualisieren: `homesphere install-agent`
 
-Verwaltung → System → Aktualisierung zeigt die laufende Version, die letzte Prüfung, das Ergebnis des letzten Updates und
-die neuen Commits (neueste zuerst). „Jetzt prüfen“ und „Jetzt aktualisieren“ (mit Bestätigung) stoßen die Arbeit auf dem
+Verwaltung → System → Aktualisierung zeigt die laufende Version, den Update-Kanal, das neueste Release (mit Link auf die
+Release-Hinweise), die letzte Prüfung, das Ergebnis des letzten Updates und die neuen Commits (neueste zuerst; auf stable bis
+zum neuesten Release, auf beta bis `main`, höchstens 30). „Jetzt prüfen“ und „Jetzt aktualisieren“ (mit Bestätigung) stoßen die Arbeit auf dem
 Host an; der Kern selbst hat keinen Zugriff auf den Host. Einmalig auf dem Server (als root):
 
 1. In `/opt/smarthome/compose.yaml` beim Dienst `smarthome` unter `volumes:` ergänzen (neue Installationen haben die Zeile
@@ -129,7 +194,10 @@ Host an; der Kern selbst hat keinen Zugriff auf den Host. Einmalig auf dem Serve
 `install-agent` legt Units an: `homesphere-update.path` und `homesphere-check.path` (beobachten
 `/opt/smarthome/data/core/update/` mit `PathChanged=`), `homesphere-update.service` (`update --yes --from-request`),
 `homesphere-check.service` (`check --from-request`) und `homesphere-check.timer` mit `homesphere-check-timer.service`
-(`check`: Prüfung 5 Minuten nach dem Start und alle 6 Stunden). Jeder Dienst bearbeitet nur eine neue Datei `request`
+(`check`: Prüfung 5 Minuten nach dem Start und alle 6 Stunden). Jede Unit setzt außerdem `HOME` (das Heimatverzeichnis von root, meist `/root`) und `PATH`
+(`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`): git findet sonst `~/.gitconfig` nicht, und ohne den
+Credential-Helper (`gh auth setup-git`, als root eingerichtet) scheitert der Zugriff auf private Plugin-Repositories wie
+`HSP-Petlibro` mit `could not read Username for 'https://github.com'`; `gh` muss im `PATH` liegen. Jeder Dienst bearbeitet nur eine neue Datei `request`
 beziehungsweise `check-request` (je eine eigene Marke); eine Datei mit einem Datum mehr als eine Minute in der Zukunft wird
 ignoriert. Die Dienste und Pfad-Units haben bewusst kein Start- und Trigger-Limit: Ein erreichtes Limit würde die Pfad-Unit dauerhaft in `failed` setzen, und ein Lauf ohne neue Anforderung kostet nur ein `find`. Die Pfade stammen aus `SMARTHOME_DIR` und
 `HOMESPHERE_SRC` zum Zeitpunkt der Installation (nur `A-Z a-z 0-9 . _ / -`). Ohne Agent bleiben die Knöpfe gesperrt und die
@@ -144,12 +212,19 @@ durch einen Link ersetzen.
   Umbenennen). Der Container sieht das Verzeichnis nur lesend unter `/run/homesphere-update` (Umgebungsvariable
   `SMARTHOME_UPDATE_STATUS_DIR` ändert den Pfad). Der Kern liest die Datei begrenzt (64 KiB) und feldweise geprüft; fehlt sie,
   gibt es keinen Agenten.
+- **Kanal:** Die Marke `data/core/update/channel-beta` ist eine Einstellung, keine Anforderung; der Kern räumt sie nicht auf.
+  Der Kern folgt dort keinem Link (er ersetzt einen Link durch die Datei, ein Link zählt nicht als beta). Welcher Kanal
+  gilt, entscheidet allein root (Umgebung, `update.conf`, Marke); `status.json` meldet ihn mit `channel`, `channel_pinned`,
+  `current_version`, `target`, `latest_release` und `release_url`, vom Kern feldweise geprüft (die Release-URL nur, wenn sie
+  zum Tag passt).
 - **Anforderungen:** Der Kern schreibt `data/core/update/request` mit jeweils neuem Inhalt und räumt sie selbst auf (sobald
   das Update läuft, nach 25 Minuten spätestens, das ist länger als die Wartezeit des Dienstes auf die Sperre). Root betrachtet nur die Metadaten: „neu“ heißt eine reguläre Datei (`find -P`,
   folgt nie einem Link, auch nicht dem Verzeichnis), die jünger ist als die Marke `/opt/smarthome/update-state/last-request`
   (root). Den Inhalt liest er nie, es sind keine Befehle oder Parameter darin.
 - Beim Start der neuen Version ist HomeSphere einige Minuten nicht erreichbar; die Seite lädt dann selbst neu. Startet sie
-  nicht, rollt das Update automatisch zurück. `homesphere check` ändert die Checkouts nicht; bei „Update verfügbar“ zeigt die
+  nicht, rollt das Update automatisch zurück. `homesphere check` ändert die Checkouts nicht und vergleicht mit dem, was läuft (`installed-commits`, wie `update`), nicht mit dem
+Checkout: Auch nach einem Force-Push oder einem fehlgeschlagenen Update, bei dem der Checkout schon vorn liegt, meldet es
+„verfügbar“, solange der laufende Stand noch ein anderer ist (auf beiden Kanälen); bei „Update verfügbar“ zeigt die
   Systemgesundheit einen Hinweis.
 
 Ein Update ohne Quellcode-Bau (veröffentlichte Images) folgt mit Teilprojekt 8.

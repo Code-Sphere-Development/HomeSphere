@@ -165,6 +165,88 @@ test('a request the host never picks up is reported after the wait', async () =>
   expect(screen.queryByText('HomeSphere wird aktualisiert')).toBeNull();
 });
 
+const CHANNELS = {
+  channel_setting: 'stable',
+  channel: 'stable',
+  channel_pinned: false,
+  current_version: '0.7.0',
+  target: 'v0.8.0',
+  latest_release: { tag: 'v0.8.0', date: '2026-11-30' },
+  release_url: 'https://github.com/Code-Sphere-Development/HomeSphere/releases/tag/v0.8.0'
+};
+
+test('shows the channel, the latest release with its notes link and the target', async () => {
+  stub(() => ({ ...BASE, ...CHANNELS }));
+  render(Page);
+  expect(await screen.findByText('Update-Kanal')).toBeTruthy();
+  expect(screen.getByText('Stabil')).toBeTruthy();
+  const link = screen.getByRole('link', { name: 'v0.8.0' }) as HTMLAnchorElement;
+  expect(link.href).toBe(CHANNELS.release_url);
+  expect(link.rel).toContain('noopener');
+  expect(screen.getByText('Ziel')).toBeTruthy();
+});
+
+test('without a release the page says so and has no link', async () => {
+  stub(() => ({ ...BASE, ...CHANNELS, latest_release: null, release_url: '', target: '', available: false, commits: [] }));
+  render(Page);
+  expect(await screen.findByText('Noch kein Release veröffentlicht.')).toBeTruthy();
+  expect(screen.queryByRole('link')).toBeNull();
+});
+
+test('texts exist in English too', async () => {
+  locale.set('en');
+  stub(() => ({ ...BASE, ...CHANNELS, channel_setting: 'beta', channel: 'beta' }));
+  render(Page);
+  expect(await screen.findByText('Update channel')).toBeTruthy();
+  expect(screen.getByText('Beta')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Change channel' })).toBeTruthy();
+  expect(screen.getByText('Latest release')).toBeTruthy();
+});
+
+test('change channel: a modal explains both, saving puts the choice', async () => {
+  const bodies: unknown[] = [];
+  const calls = stub(() => ({ ...BASE, ...CHANNELS }));
+  const inner = globalThis.fetch;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (init?.method === 'PUT') bodies.push(JSON.parse(String(init.body)));
+    return inner(url, init);
+  });
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Kanal ändern' }));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByText(/kann aber instabil sein/)).toBeTruthy();
+  expect(within(dialog).getByText(/Folgt den veröffentlichten Releases/)).toBeTruthy();
+  expect((within(dialog).getByRole('radio', { name: /Stabil/ }) as HTMLInputElement).checked).toBe(true);
+  await fireEvent.click(within(dialog).getByRole('radio', { name: /Beta/ }));
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(bodies).toEqual([{ channel: 'beta' }]);
+  expect(calls.length).toBeGreaterThan(0);
+});
+
+test('change channel: cancel sends nothing', async () => {
+  const calls = stub(() => ({ ...BASE, ...CHANNELS }));
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Kanal ändern' }));
+  await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Abbrechen' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+});
+
+test('a channel pinned by the host: hint, the button is disabled and the host channel shows', async () => {
+  stub(() => ({ ...BASE, ...CHANNELS, channel_setting: 'stable', channel: 'beta', channel_pinned: true }));
+  render(Page);
+  expect(await screen.findByText(/auf dem Server festgelegt/)).toBeTruthy();
+  expect((screen.getByRole('button', { name: 'Kanal ändern' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText('Beta')).toBeTruthy();
+});
+
+test('a chosen channel the host has not applied yet is announced', async () => {
+  stub(() => ({ ...BASE, ...CHANNELS, channel_setting: 'beta', channel: 'stable' }));
+  render(Page);
+  expect(await screen.findByText(/Gilt ab der nächsten Prüfung/)).toBeTruthy();
+});
+
 test('the page keeps the badge store in step with the status', async () => {
   const { systemUpdateAvailable } = await import('$lib/systemUpdate');
   stub(() => BASE);

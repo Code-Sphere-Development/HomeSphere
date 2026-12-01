@@ -9,6 +9,7 @@
   import { hasUpdate, systemUpdateAvailable } from '$lib/systemUpdate';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
+  import Dialog from '$lib/components/Dialog.svelte';
 
   interface Commit {
     repo: string;
@@ -27,7 +28,16 @@
     message: string;
     available: boolean;
     commits: Commit[];
+    // What the web interface asked for (marker), and what the host used at its last check.
+    channel_setting?: Channel;
+    channel?: Channel | '';
+    channel_pinned?: boolean;
+    current_version?: string;
+    target?: string;
+    latest_release?: { tag: string; date: string } | null;
+    release_url?: string;
   }
+  type Channel = 'stable' | 'beta';
 
   const POLL_MS = 5000;
   // How long a request may wait for the host service before the page gives up waiting.
@@ -42,6 +52,9 @@
   // '' = idle; 'requested' = asked, the host has not started yet; 'running' = the update is running
   // (the core may be down: then only the ping answers).
   let phase = $state<'' | 'requested' | 'running'>('');
+  let channelDialog = $state(false);
+  let channelChoice = $state<Channel>('stable');
+  const channelAct = new Act((e) => (e instanceof ApiError && e.code === 'channel_pinned' ? t('admin.update.err_channel_pinned') : errorMessage(e)));
   const act = new Act((e) => (e instanceof ApiError && (e.code === 'no_agent' || e.code === 'busy') ? t(e.code === 'no_agent' ? 'admin.update.err_no_agent' : 'admin.update.err_busy') : errorMessage(e)));
   const confirm = new Confirmer();
 
@@ -123,6 +136,29 @@
     }
   }
 
+  // The channel in force: the host's if it pins one, else what the interface asked for.
+  const channelNow = $derived<Channel>(status?.channel_pinned && status.channel ? status.channel : (status?.channel_setting ?? 'stable'));
+  // Asked for, but the host has not checked with it yet.
+  const channelPending = $derived(!!status && !status.channel_pinned && !!status.channel && status.channel !== channelNow);
+
+  function openChannel() {
+    channelChoice = channelNow;
+    channelAct.error = '';
+    channelDialog = true;
+  }
+
+  async function saveChannel(e: Event) {
+    e.preventDefault();
+    if (await channelAct.run(() => request('PUT', '/admin/system/update/channel', { channel: channelChoice }))) {
+      channelDialog = false;
+      await load();
+      // The host checks with the new channel within seconds; a few reloads show the result.
+      for (const ms of [3000, 8000, 20000]) {
+        timer = setTimeout(() => !stopped && load(), ms);
+      }
+    }
+  }
+
   async function update() {
     if (await act.run(() => request('POST', '/admin/system/update'))) follow('requested');
   }
@@ -163,6 +199,29 @@
     <dl class="facts">
       <dt>{t('admin.update.current')}</dt>
       <dd>{status.version}</dd>
+      <dt>{t('admin.update.channel')}</dt>
+      <dd>
+        {label('admin.update.channels', channelNow)}
+        <button type="button" class="secondary small" disabled={!!status.channel_pinned} onclick={openChannel}>{t('admin.update.channel_change')}</button>
+      </dd>
+      <dt>{t('admin.update.latest_release')}</dt>
+      <dd>
+        {#if status.latest_release}
+          {#if status.release_url}
+            <a href={status.release_url} target="_blank" rel="noopener noreferrer">{status.latest_release.tag}</a>
+          {:else}
+            {status.latest_release.tag}
+          {/if}
+          {#if status.latest_release.date}({formatDate(new Date(status.latest_release.date))}){/if}
+          {#if status.release_url}<span class="meta">· {t('admin.update.release_notes')}</span>{/if}
+        {:else}
+          {t('admin.update.no_release')}
+        {/if}
+      </dd>
+      {#if status.available && status.target}
+        <dt>{t('admin.update.target')}</dt>
+        <dd>{status.target}</dd>
+      {/if}
       <dt>{t('admin.update.checked')}</dt>
       <dd>{when(status.checked_at)}</dd>
       <dt>{t('admin.update.last')}</dt>
@@ -176,6 +235,8 @@
         <dd>{status.message}</dd>
       {/if}
     </dl>
+    {#if status.channel_pinned}<p class="meta" role="note">{t('admin.update.channel_pinned')}</p>{/if}
+    {#if channelPending}<p class="meta" role="status">{t('admin.update.channel_pending', { channel: label('admin.update.channels', channelNow) })}</p>{/if}
     {#if status.agent}
       <p>{status.available ? t('admin.update.available') : t('admin.update.up_to_date')}</p>
     {/if}
@@ -194,6 +255,28 @@
   {/if}
 {:else if !loadError}
   <p class="meta">{t('common.loading')}</p>
+{/if}
+
+{#if channelDialog}
+  <Dialog title={t('admin.update.channel_title')} oncancel={() => (channelDialog = false)}>
+    <form onsubmit={saveChannel}>
+      <fieldset class="choices">
+        <legend>{t('admin.update.channel')}</legend>
+        {#each ['stable', 'beta'] as c (c)}
+          <label class="choice">
+            <input type="radio" name="update-channel" bind:group={channelChoice} value={c} />
+            <span><strong>{label('admin.update.channels', c)}</strong><br /><span class="meta">{t(`admin.update.channel_${c}_desc`)}</span></span>
+          </label>
+        {/each}
+      </fieldset>
+      <p class="meta">{t('admin.update.channel_note')}</p>
+      {#if channelAct.error}<p class="error" role="alert">{channelAct.error}</p>{/if}
+      <div class="actions">
+        <button type="button" class="secondary" onclick={() => (channelDialog = false)}>{t('common.cancel')}</button>
+        <button type="submit" disabled={channelAct.busy}>{t('common.save')}</button>
+      </div>
+    </form>
+  </Dialog>
 {/if}
 
 <ConfirmHost c={confirm} />
@@ -217,6 +300,16 @@
   }
   .facts dd {
     margin: 0;
+  }
+  .choice {
+    display: flex;
+    gap: 0.6rem;
+    align-items: flex-start;
+    margin: 0.5rem 0;
+  }
+  .small {
+    margin-left: 0.6rem;
+    padding: 0.1rem 0.6rem;
   }
   .warnbox {
     border: 2px solid var(--color-warn);

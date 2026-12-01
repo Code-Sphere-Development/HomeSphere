@@ -14,6 +14,10 @@ import (
 // pick up a request).
 const CodeNoAgent = "no_agent"
 
+// CodeChannelPinned: the host fixes the update channel (HOMESPHERE_CHANNEL or
+// update.conf), the web interface cannot change it.
+const CodeChannelPinned = "channel_pinned"
+
 // SelfUpdate is what the API uses of the update exchange with the host
 // (*selfupdate.Service).
 type SelfUpdate interface {
@@ -21,14 +25,19 @@ type SelfUpdate interface {
 	Agent(selfupdate.Status) bool
 	RequestUpdate(by string) error
 	RequestCheck(by string) error
+	Channel() string
+	SetChannel(channel, by string) error
 }
 
 // systemUpdateView is the answer of GET /admin/system/update: the
 // validated status.json plus the running version and whether the host
-// service exists.
+// service exists. ChannelSetting is what the web interface asked for
+// (marker file); status.json's channel is what the host used at its last
+// check, and a pinned channel overrides the setting.
 type systemUpdateView struct {
-	Version string `json:"version"`
-	Agent   bool   `json:"agent"`
+	Version        string `json:"version"`
+	Agent          bool   `json:"agent"`
+	ChannelSetting string `json:"channel_setting"`
 	selfupdate.Status
 }
 
@@ -38,6 +47,7 @@ func (s *server) systemUpdateRoutes(r chi.Router) {
 	r.Get("/system/update", s.adminGetSystemUpdate)
 	r.Post("/system/update/check", s.adminCheckSystemUpdate)
 	r.Post("/system/update", s.adminRequestSystemUpdate)
+	r.Put("/system/update/channel", s.adminSetUpdateChannel)
 }
 
 // systemUpdateStatus reads the status. A broken status.json (the host's
@@ -59,7 +69,8 @@ func (s *server) adminGetSystemUpdate(w http.ResponseWriter, r *http.Request) {
 	if st.Commits == nil {
 		st.Commits = []selfupdate.Commit{}
 	}
-	writeJSON(w, http.StatusOK, systemUpdateView{Version: version.Version, Agent: s.deps.SelfUpdate.Agent(st), Status: st})
+	writeJSON(w, http.StatusOK, systemUpdateView{Version: version.Version, Agent: s.deps.SelfUpdate.Agent(st),
+		ChannelSetting: s.deps.SelfUpdate.Channel(), Status: st})
 }
 
 // adminCheckSystemUpdate asks the host to look for new commits. Idempotent:
@@ -96,4 +107,38 @@ func (s *server) adminRequestSystemUpdate(w http.ResponseWriter, r *http.Request
 	}
 	s.recordAdmin(r, "system.update_request", "system", "update", "", map[string]any{"version": version.Version})
 	writeJSON(w, http.StatusAccepted, map[string]any{"accepted": true})
+}
+
+// adminSetUpdateChannel selects the update channel (stable or beta) by
+// writing or removing the marker file; 409 channel_pinned if the host fixes
+// the channel. With the host service present a check is requested at once so
+// the status shows the new channel's result.
+func (s *server) adminSetUpdateChannel(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Channel string `json:"channel"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if !selfupdate.ValidChannel(req.Channel) {
+		writeError(w, http.StatusBadRequest, CodeInvalidInput, "channel must be stable or beta")
+		return
+	}
+	st := s.systemUpdateStatus()
+	if st.ChannelPinned {
+		writeError(w, http.StatusConflict, CodeChannelPinned, "the update channel is fixed on the host")
+		return
+	}
+	by := authFrom(r.Context()).user.Username
+	if err := s.deps.SelfUpdate.SetChannel(req.Channel, by); err != nil {
+		internalError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "system.update_channel", "system", "update", "", map[string]any{"channel": req.Channel})
+	if s.deps.SelfUpdate.Agent(st) {
+		if err := s.deps.SelfUpdate.RequestCheck(by); err != nil {
+			slog.Warn("api: check after channel change not requested", "err", err)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"channel": req.Channel})
 }

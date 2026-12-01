@@ -64,7 +64,11 @@ version) echo amd64 ;;
 buildx)
     s="$(sed -n 's/.*"step":"\([a-z]*\)".*/\1/p' /opt/smarthome/update-status/status.json 2>/dev/null)"
     [ -z "$s" ] || echo "$s" >>$F/steps
-    while [ $# -gt 0 ]; do [ "$1" = -t ] && echo "$2" >>$F/built; shift; done ;;
+    while [ $# -gt 0 ]; do
+        [ "$1" = -t ] && echo "$2" >>$F/built
+        [ "$1" = --build-arg ] && echo "$2" >>$F/buildargs
+        shift
+    done ;;
 run)
     s="$(sed -n 's/.*"step":"\([a-z]*\)".*/\1/p' /opt/smarthome/update-status/status.json 2>/dev/null)"
     [ -z "$s" ] || echo "$s" >>$F/steps
@@ -143,6 +147,9 @@ nsnap() { find /opt/smarthome/snapshots -mindepth 1 -maxdepth 1 -type d | wc -l;
 UPD=/opt/smarthome/data/core/update
 STAT=/opt/smarthome/update-status
 mkdir -p "$UPD"
+# The tests up to 8 follow main: the channel marker of the web interface selects beta
+# (section 9 tests the channels).
+touch "$UPD/channel-beta"
 st() { jq -r "$1" "$STAT/status.json"; }
 under_data() { find /opt/smarthome/data -newer /tmp/data-marker | sort | tr '\n' ' '; }
 
@@ -169,6 +176,8 @@ expect "$(stat -c '%a' /opt/smarthome/plugins-extra/tuya/plugin.yaml)" "644" "pl
 [ -f /opt/src/HSP-Tuya/go.work ] && ok "go.work angelegt" || bad "go.work fehlt"
 [ -z "$(git -C /opt/src/HSP-Tuya status --porcelain)" ] && ok "Plugin-Checkout bleibt sauber" || bad "Plugin-Checkout verändert"
 expect "$(nsnap)" 1 "ein Snapshot"
+expect "$(tail -n 1 $F/buildargs)" "VERSION=0.6.0-beta+${T1#smarthome:}" "Beta ohne Release-Tag: Version 0.6.0-beta+<Commit>"
+expect "$(cat /opt/smarthome/installed-version)" "0.6.0-beta+${T1#smarthome:}" "Version des laufenden Kerns gemerkt"
 
 # 1b. Every step was written to status.json (the fake docker recorded them).
 for step in pull build plugins snapshot switch health; do
@@ -190,7 +199,9 @@ db_before="$(cat /opt/smarthome/data/core/smarthome.db)"
 if homesphere update --yes >/tmp/out 2>&1; then cat /tmp/out; bad "kaputtes Update meldet Erfolg"; fi
 expect "$(st .state)" rolled_back "kaputtes Update: Zustand rolled_back"
 grep -q "vorherige Stand" "$STAT/status.json" && ok "Klartext-Meldung im Status" || { cat "$STAT/status.json"; bad "keine Meldung"; }
-expect "$(st .available)" false "nach dem Fehlversuch ist nichts neu (Checkout ist gezogen)"
+# check compares with what runs, not with the checkout: it is already pulled, but not built.
+expect "$(st .available)" true "nach dem Fehlversuch: Checkout gezogen, aber nicht gebaut = verfügbar"
+expect "$(st '.commits[0].subject')" "kaputte Version" "nach dem Fehlversuch: Commit seit dem laufenden Stand gelistet"
 expect "$(img)" "$T1" "kaputtes Update: zurück auf $T1"
 expect "$(cat /opt/smarthome/data/core/smarthome.db | head -n -1)" "$db_before" "Datenbank zurückgespielt (plus Neustart des alten Stands)"
 [ -f "/opt/smarthome/data/core/backups/during-$(sed 's/.*://' $F/bad)" ] && ok "Sicherungen aus dem Fehlversuch bleiben" || bad "Sicherung verloren"
@@ -263,7 +274,7 @@ echo b >/tmp/w-HSP-Tuya/b
 commit HSP-Tuya "$long \"quoted\" \\ back"
 homesphere check >/tmp/out 2>&1 || { cat /tmp/out; bad "check mit Neuem"; }
 expect "$(st .available)" true "Prüfung: Update verfügbar"
-expect "$(st '.commits | length')" 2 "Prüfung: zwei neue Commits (Kern, Plugin)"
+expect "$(st '.commits | length')" 3 "Prüfung: drei Commits seit dem laufenden Stand (Skript, Kern, Plugin)"
 expect "$(st '.commits[0].repo')" HSP-Tuya "Prüfung: neuester Commit zuerst"
 expect "$(st ".commits[0].subject | length > 120")" true "Prüfung: Betreff nicht im Host gekürzt (das tut der Kern)"
 expect "$(st '.commits[1].subject')" "Kern neu" "Prüfung: Betreff des Kerns"
@@ -413,7 +424,9 @@ grep -qx "StartLimitIntervalSec=0" $UNITD/homesphere-update.service && grep -qx 
 grep -qx "TriggerLimitIntervalSec=0" $UNITD/homesphere-update.path && grep -qx "TriggerLimitIntervalSec=0" $UNITD/homesphere-check.path && ok "kein Trigger-Limit an den Pfad-Units" || bad "Trigger-Limit gesetzt"
 grep -qx "OnBootSec=5min" $UNITD/homesphere-check.timer && grep -qx "OnUnitActiveSec=6h" $UNITD/homesphere-check.timer && ok "check.timer" || bad "check.timer"
 grep -qx "Environment=SMARTHOME_DIR=/opt/smarthome" $UNITD/homesphere-update.service && ok "Pfade aus der Umgebung" || bad "Umgebung"
-[ "$(grep -c '^Environment=' $UNITD/homesphere-update.service)" = 2 ] && ok "sonst keine Umgebung" || bad "zusätzliche Umgebung"
+grep -qx "Environment=HOME=/root" $UNITD/homesphere-update.service && grep -qx "Environment=HOME=/root" $UNITD/homesphere-check.service && grep -qx "Environment=HOME=/root" $UNITD/homesphere-check-timer.service && ok "HOME für git (Credential-Helper in ~/.gitconfig)" || bad "HOME fehlt"
+grep -qx "Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" $UNITD/homesphere-update.service && grep -qx "Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" $UNITD/homesphere-check.service && ok "PATH mit /usr/local/bin und /usr/bin (gh)" || bad "PATH fehlt"
+[ "$(grep -c '^Environment=' $UNITD/homesphere-update.service)" = 4 ] && ok "sonst keine Umgebung" || bad "zusätzliche Umgebung"
 grep -qx "enable --now homesphere-update.path homesphere-check.path homesphere-check.timer" $F/systemctl && ok "Units aktiviert" || { cat $F/systemctl; bad "nicht aktiviert"; }
 expect "$(stat -c '%a %U' "$STAT")" "755 root" "Statusverzeichnis 0755 root"
 expect "$(stat -c '%a' "$STAT/status.json")" 644 "status.json 0644"
@@ -432,5 +445,255 @@ if homesphere update </dev/null >/tmp/out 2>&1; then bad "Update ohne --yes ohne
 grep -q "nur mit --yes" /tmp/out && ok "ohne Terminal nur mit --yes" || { cat /tmp/out; bad "falsche Meldung"; }
 expect "$(img)" "$T2" "dabei nichts umgestellt"
 [ ! -d /run/homesphere-update.lock ] && ok "Sperre aufgehoben" || bad "Sperre bleibt"
+
+# 9. Update channels. Tests up to here ran on beta (marker). Plugins follow their main
+# on every channel; the core follows the releases on stable.
+gb() { git -C /opt/src/HomeSphere "$@"; }
+tagrel() { git -C /tmp/w-HomeSphere tag "$1" && git -C /tmp/w-HomeSphere push -q /remote/HomeSphere.git "$1"; }
+chk() { homesphere check >/tmp/out 2>&1 || { cat /tmp/out; bad "check ($1)"; }; }
+
+# 9a. The marker selects beta; the fields are in status.json.
+chk "beta"
+expect "$(st .channel)" beta "Marker: Kanal beta"
+expect "$(st .channel_pinned)" false "Marker legt den Kanal nicht fest"
+expect "$(st .current_version)" "0.6.0-beta+${T2#smarthome:}" "status.json: laufende Version"
+expect "$(st .latest_release)" null "ohne Tag kein Release"
+expect "$(st .release_url)" "" "ohne Tag keine Release-URL"
+expect "$(st '[has("channel"),has("channel_pinned"),has("current_version"),has("target"),has("latest_release"),has("release_url")] | all')" true "status.json: neue Felder vorhanden"
+
+# 9b. Without the marker: stable. No tag yet, so the core has nothing; the plugin still follows main.
+echo c >/tmp/w-HSP-Tuya/c
+commit HSP-Tuya "Plugin neu"
+rm "$UPD/channel-beta"
+chk "stable ohne Tag"
+expect "$(st .channel)" stable "ohne Marker: Kanal stable"
+expect "$(st '[.commits[].repo] | unique | join(",")')" "HSP-Tuya" "stable: Plugin folgt main, Kern ohne Release nichts"
+expect "$(st .target)" "" "stable ohne Release: kein Ziel"
+
+# 9c. Pre-release tags are ignored.
+tagrel v1.0.0-rc.1
+tagrel v2.0.0-beta
+chk "Vorabversionen"
+expect "$(st .latest_release)" null "Vorabversionen zählen nicht als Release"
+expect "$(st .available)" true "nur das Plugin ist neu"
+
+# 9d. The highest semver tag wins (0.10.0 over 0.9.0), main after it is ignored.
+echo r9 >/tmp/w-HomeSphere/rel
+commit HomeSphere "Release-Stand 0.9"
+tagrel v0.9.0
+echo r10 >/tmp/w-HomeSphere/rel
+commit HomeSphere "Release-Stand 0.10"
+tagrel v0.10.0
+echo after >/tmp/w-HomeSphere/rel
+commit HomeSphere "nach dem Release"
+chk "Release"
+expect "$(st .latest_release.tag)" v0.10.0 "höchstes Release v0.10.0"
+expect "$(st '.latest_release.date | length')" 10 "Datum des Release"
+expect "$(st .release_url)" "https://github.com/Code-Sphere-Development/HomeSphere/releases/tag/v0.10.0" "Release-URL"
+expect "$(st .target)" v0.10.0 "Ziel ist das Release"
+expect "$(st .available)" true "neueres Release verfügbar"
+expect "$(st '[.commits[].subject] | index("Release-Stand 0.10") != null')" true "Commits bis zum Release"
+expect "$(st '[.commits[].subject] | index("nach dem Release")')" null "main nach dem Release zählt auf stable nicht"
+expect "$(st '.commits | length <= 30')" true "höchstens 30 Commits"
+expect "$(gb symbolic-ref --short HEAD)" main "Prüfung ändert den Checkout nicht"
+
+# 9e. stable update: tag checked out (detached), version without v, plugin from main.
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "stable-Update"; }
+expect "$(gb describe --tags --exact-match)" v0.10.0 "Release-Tag ausgecheckt"
+gb symbolic-ref -q HEAD >/dev/null 2>&1 && bad "Checkout nicht detached" || ok "Checkout ist detached"
+expect "$(gb log -1 --format=%s)" "Release-Stand 0.10" "Kern steht auf dem Release, nicht auf main"
+expect "$(tail -n 1 $F/buildargs)" "VERSION=0.10.0" "Version ohne v"
+expect "$(img)" "$(tag)" "stable: Image des Release"
+expect "$(cat /opt/smarthome/installed-version)" "0.10.0" "installierte Version 0.10.0"
+chk "nach stable-Update"
+expect "$(st .current_version)" "0.10.0" "status.json: Version nach dem Update"
+expect "$(st .available)" false "nach dem Update nichts neu"
+T9="$(img)"
+
+# 9f. No newer release: nothing changes.
+builds="$(wc -l <$F/built)"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "stable ohne neueres Release"; }
+grep -q "Kein neueres Release" /tmp/out && ok "kein neueres Release gemeldet" || { cat /tmp/out; bad "keine Meldung"; }
+expect "$(wc -l <$F/built)" "$builds" "kein Build ohne neueres Release"
+expect "$(img)" "$T9" "Image bleibt"
+
+# 9g. beta follows main again (marker back), version <latest tag>-beta+<commit>.
+echo b >/tmp/w-HomeSphere/rel
+commit HomeSphere "Beta-Stand"
+touch "$UPD/channel-beta"
+chk "beta nach stable"
+expect "$(st .channel)" beta "Marker: wieder beta"
+expect "$(st .target)" "$(git -C /tmp/w-HomeSphere rev-parse --short=12 HEAD)" "beta: Ziel ist der Commit auf main"
+expect "$(st '[.commits[].subject] | index("nach dem Release") != null')" true "beta: Commits von main"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "beta-Update"; }
+expect "$(gb symbolic-ref --short HEAD)" main "beta: main ausgecheckt"
+expect "$(tail -n 1 $F/buildargs)" "VERSION=0.10.1-beta+$(gb rev-parse --short=12 HEAD)" "beta: Version <nächster Patch nach dem Tag>-beta+<Commit>"
+expect "$(img)" "$(tag)" "beta: Image von main"
+T9B="$(img)"
+VB="$(cat /opt/smarthome/installed-version)"
+
+# 9h. Back on stable after beta: the running version is not older than the release, so no downgrade.
+rm "$UPD/channel-beta"
+chk "stable nach beta"
+expect "$(st .available)" false "nach beta kein Downgrade angeboten"
+expect "$(st .target)" "" "nach beta kein Ziel"
+builds="$(wc -l <$F/built)"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "stable nach beta"; }
+grep -q "Kein neueres Release" /tmp/out && ok "nach beta: kein neueres Release" || { cat /tmp/out; bad "keine Meldung"; }
+expect "$(wc -l <$F/built)" "$builds" "nach beta kein Build"
+expect "$(img)" "$T9B" "Image bleibt auf dem beta-Stand"
+expect "$(gb rev-parse HEAD)" "$(git -C /tmp/w-HomeSphere rev-parse HEAD)" "Checkout bleibt auf dem beta-Stand"
+
+# 9i. A newer release moves stable forward again; rollback restores the version.
+tagrel v0.11.0
+chk "neues Release"
+expect "$(st .target)" v0.11.0 "neues Release als Ziel"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "Update auf v0.11.0"; }
+expect "$(tail -n 1 $F/buildargs)" "VERSION=0.11.0" "Version 0.11.0"
+expect "$(gb describe --tags --exact-match)" v0.11.0 "v0.11.0 ausgecheckt"
+homesphere rollback --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "Rollback nach 9i"; }
+expect "$(cat /opt/smarthome/installed-version)" "$VB" "Rollback stellt die Version wieder her"
+expect "$(img)" "$T9B" "Rollback auf den beta-Stand"
+
+# 9j. A dirty core checkout stops a stable update.
+echo dirty >>/opt/src/HomeSphere/README
+if homesphere update --yes >/tmp/out 2>&1; then bad "stable-Update trotz lokaler Änderungen"; fi
+grep -q "lokale Änderungen" /tmp/out && ok "stable: lokale Änderungen verhindern das Update" || { cat /tmp/out; bad "falsche Meldung"; }
+gb checkout -q -- .
+
+# 9k. A link or directory as marker does not count (find -P -type f); nothing is touched.
+echo precious >/tmp/victim
+ln -s /tmp/victim "$UPD/channel-beta"
+chk "Marker als Link"
+expect "$(st .channel)" stable "Marker als Link zählt nicht"
+expect "$(cat /tmp/victim)" precious "Ziel des Marker-Links unverändert"
+rm "$UPD/channel-beta"
+mkdir "$UPD/channel-beta"
+chk "Marker als Verzeichnis"
+expect "$(st .channel)" stable "Marker als Verzeichnis zählt nicht"
+rmdir "$UPD/channel-beta"
+
+# 9l. Host-side pin: environment > update.conf > marker; parsed, never sourced.
+CONF=/opt/smarthome/update.conf
+printf '# Kanal\nHOMESPHERE_CHANNEL=beta   # festgelegt\n' >"$CONF"
+chmod 0600 "$CONF"
+chk "update.conf beta"
+expect "$(st .channel)" beta "update.conf legt beta fest (ohne Marker)"
+expect "$(st .channel_pinned)" true "festgelegt gemeldet"
+printf 'HOMESPHERE_CHANNEL="stable"\n' >"$CONF"
+touch "$UPD/channel-beta"
+chk "update.conf stable"
+expect "$(st .channel)" stable "update.conf schlägt den Marker"
+expect "$(st .channel_pinned)" true "festgelegt trotz Marker"
+HOMESPHERE_CHANNEL=beta homesphere check >/tmp/out 2>&1 || bad "check mit Umgebung"
+expect "$(st .channel)" beta "Umgebung schlägt update.conf"
+rm "$CONF"
+HOMESPHERE_CHANNEL=stable homesphere check >/tmp/out 2>&1 || bad "check mit Umgebung stable"
+expect "$(st .channel)" stable "Umgebung schlägt den Marker"
+if HOMESPHERE_CHANNEL=nightly homesphere check >/tmp/out 2>&1; then bad "ungültiger Kanal akzeptiert"; fi
+ok "ungültiger Kanal abgelehnt"
+rm "$UPD/channel-beta"
+# shellcheck disable=SC2016 # nothing may expand
+printf 'HOMESPHERE_CHANNEL=beta; touch /tmp/pwned2\n' >"$CONF"
+chmod 0600 "$CONF"
+if homesphere check >/tmp/out 2>&1; then bad "Befehl in update.conf akzeptiert"; fi
+# shellcheck disable=SC2016
+printf 'HOMESPHERE_CHANNEL=$(touch /tmp/pwned2)\n' >"$CONF"
+if homesphere check >/tmp/out 2>&1; then bad "Substitution in update.conf akzeptiert"; fi
+[ ! -e /tmp/pwned2 ] && ok "update.conf wird nie ausgeführt" || bad "update.conf ausgeführt"
+printf 'HOMESPHERE_CHANNEL=beta\n' >"$CONF"
+chmod 0664 "$CONF"
+if homesphere check >/tmp/out 2>&1; then bad "für die Gruppe beschreibbare update.conf akzeptiert"; fi
+grep -q "root gehören" /tmp/out && ok "beschreibbare update.conf abgelehnt" || { cat /tmp/out; bad "falsche Meldung"; }
+rm "$CONF"
+printf 'HOMESPHERE_CHANNEL=beta\n' >/tmp/conf-target
+chmod 0600 /tmp/conf-target
+ln -s /tmp/conf-target "$CONF"
+if homesphere check >/tmp/out 2>&1; then bad "update.conf als Link akzeptiert"; fi
+ok "update.conf als Link abgelehnt"
+rm "$CONF"
+chk "ohne Festlegung"
+expect "$(st .channel_pinned)" false "ohne update.conf nicht festgelegt"
+# 9m. Release guard: a tag is taken only if the running commit is an ancestor of it.
+OLD="$(git -C /tmp/w-HomeSphere rev-list -n 1 v0.9.0)"
+# A: a release on the running commit (beta -> stable): the version moves to the release.
+chk "vor stable"
+expect "$(st .available)" true "beta-Stand auf dem Release-Commit: Release v0.11.0 ist neu"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "stable auf dem laufenden Commit"; }
+expect "$(tail -n 1 $F/buildargs)" "VERSION=0.11.0" "Release auf dem laufenden Commit: Version 0.11.0"
+# B: a tag with a higher number on an older commit than the installed one: no downgrade.
+git -C /tmp/w-HomeSphere tag v0.12.0 "$OLD"
+git -C /tmp/w-HomeSphere push -q /remote/HomeSphere.git v0.12.0
+head_before="$(gb rev-parse HEAD)"
+builds="$(wc -l <$F/built)"
+chk "älterer Tag"
+expect "$(st .latest_release.tag)" v0.12.0 "höheres Release gemeldet"
+expect "$(st .target)" "" "Tag auf älterem Commit ist kein Ziel"
+expect "$(st .available)" false "Tag auf älterem Commit: nichts verfügbar"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "stable mit älterem Tag"; }
+grep -q "Kein neueres Release" /tmp/out && ok "älterer Tag: kein neueres Release" || { cat /tmp/out; bad "keine Meldung"; }
+expect "$(wc -l <$F/built)" "$builds" "älterer Tag: kein Build"
+expect "$(gb rev-parse HEAD)" "$head_before" "älterer Tag: Checkout bleibt (kein Downgrade)"
+# C: a fresh install from main (no installed-commits/-version) with an older tag stays on main's commit.
+rm /opt/smarthome/installed-commits /opt/smarthome/installed-version
+chk "frische Installation"
+expect "$(st .target)" "" "frische Installation: älterer Tag ist kein Ziel"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "frische Installation mit älterem Tag"; }
+expect "$(gb rev-parse HEAD)" "$head_before" "frische Installation: bleibt auf dem Commit von main"
+expect "$(tail -n 1 $F/buildargs)" "VERSION=0.6.0-dev+$(gb rev-parse --short=12 HEAD)" "frische Installation: Version aus dem Commit"
+# D: beta on the same commit still moves the version (a tag appeared since): check and update agree.
+touch "$UPD/channel-beta"
+chk "beta, neuer Tag"
+expect "$(st .target)" "" "beta: kein neuer Commit"
+expect "$(st .available)" true "beta: gleiche Commits, aber andere Version = verfügbar"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "beta mit neuer Version"; }
+expect "$(tail -n 1 $F/buildargs)" "VERSION=0.12.1-beta+$(gb rev-parse --short=12 HEAD)" "beta: nächste Patch-Version nach dem neuesten Tag"
+chk "beta aktuell"
+expect "$(st .available)" false "beta: danach nichts neu"
+# E: beta -> stable with an older commit but a higher number than the running version.
+git -C /tmp/w-HomeSphere tag v0.13.0 "$OLD"
+git -C /tmp/w-HomeSphere push -q /remote/HomeSphere.git v0.13.0
+rm "$UPD/channel-beta"
+chk "beta -> stable, älterer Tag"
+expect "$(st .latest_release.tag)" v0.13.0 "v0.13.0 ist das neueste Release"
+expect "$(st .target)" "" "beta -> stable: Tag auf älterem Commit ist kein Ziel"
+builds="$(wc -l <$F/built)"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "beta -> stable mit älterem Tag"; }
+grep -q "Kein neueres Release" /tmp/out && ok "beta -> stable: kein Downgrade" || { cat /tmp/out; bad "keine Meldung"; }
+expect "$(wc -l <$F/built)" "$builds" "beta -> stable: kein Build"
+expect "$(gb rev-parse HEAD)" "$head_before" "beta -> stable: Kern bleibt (auch das Host-Skript)"
+# Positive control: a release on a descendant commit is accepted.
+echo fwd >/tmp/w-HomeSphere/rel
+commit HomeSphere "vor dem Release 0.14"
+tagrel v0.14.0
+chk "Release auf Nachfolger"
+expect "$(st .target)" v0.14.0 "Release auf einem Nachfolger-Commit wird angeboten"
+# M4: a local main with its own commits stops a beta update; nothing is reset.
+touch "$UPD/channel-beta"
+gb checkout -q main
+gb commit -q --allow-empty -m "lokaler Commit"
+local_sha="$(gb rev-parse HEAD)"
+if homesphere update --yes >/tmp/out 2>&1; then bad "beta-Update trotz abgewichenem main"; fi
+grep -q "abgewichen" /tmp/out && ok "abgewichenes main stoppt das beta-Update" || { cat /tmp/out; bad "falsche Meldung"; }
+expect "$(gb rev-parse HEAD)" "$local_sha" "lokaler Commit bleibt (kein Reset)"
+gb reset -q --hard origin/main
+rm "$UPD/channel-beta"
+
+# 9n. A force-push on main: the installed commit is gone upstream; check still offers the new state.
+touch "$UPD/channel-beta"
+before_img="$(img)"
+git -C /tmp/w-HomeSphere reset -q --hard HEAD~1
+echo forced >/tmp/w-HomeSphere/rel
+commit_force() { git -C /tmp/w-HomeSphere add -A && git -C /tmp/w-HomeSphere commit -qm "$1" && git -C /tmp/w-HomeSphere push -q -f /remote/HomeSphere.git main; }
+commit_force "nach Force-Push"
+chk "Force-Push"
+expect "$(st .available)" true "nach Force-Push: verfügbar, obwohl der Checkout noch auf dem alten Stand steht"
+expect "$(st '[.commits[].subject] | index("nach Force-Push") != null')" true "nach Force-Push: neuer Commit gelistet"
+expect "$(img)" "$before_img" "Prüfung ändert nichts am laufenden Stand"
+rm "$UPD/channel-beta"
+
+homesphere status >/tmp/out 2>&1 || bad "status"
+grep -q "Kanal:     stable" /tmp/out && ok "status zeigt den Kanal" || { cat /tmp/out; bad "status ohne Kanal"; }
+
 
 echo "update-test: alles ok"
