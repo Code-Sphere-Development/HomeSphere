@@ -417,7 +417,8 @@ func New(cfg Config) (*App, error) {
 	// Time and sun triggers follow the home's location and time zone.
 	a.settings.OnChange(func(key string) {
 		// A new system language restarts the plugins so that they report
-		// their names in it. Asynchronous: stopping plugins takes a while.
+		// their names in it. Asynchronous: stopping plugins takes a while;
+		// ApplyLocale does nothing before the host started or once it stops.
 		if key == "" || key == plugins.SettingLocale {
 			go a.host.ApplyLocale(context.Background())
 		}

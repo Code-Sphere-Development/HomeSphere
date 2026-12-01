@@ -71,14 +71,27 @@ func (h *Host) duration(ctx context.Context, key string, def time.Duration) time
 }
 
 func (h *Host) locale(ctx context.Context) string {
-	if h.cfg.Settings == nil {
-		return defaultLocale
-	}
-	l, err := h.cfg.Settings.GetString(ctx, SettingLocale)
-	if err != nil || l == "" {
+	l, err := h.readLocale(ctx)
+	if err != nil {
 		return defaultLocale
 	}
 	return l
+}
+
+// readLocale is the system language; the default if none is stored, an error
+// if the setting cannot be read.
+func (h *Host) readLocale(ctx context.Context) (string, error) {
+	if h.cfg.Settings == nil {
+		return defaultLocale, nil
+	}
+	l, err := h.cfg.Settings.GetString(ctx, SettingLocale)
+	if err != nil {
+		return "", err
+	}
+	if l == "" {
+		return defaultLocale, nil
+	}
+	return l, nil
 }
 
 // ensureRow creates the plugins row on first discovery; builtin plugins

@@ -667,9 +667,13 @@ func (h *Host) applyEnabled(p *plugin, enabled bool) {
 func (h *Host) ApplyLocale(ctx context.Context) {
 	h.ctlMu.Lock()
 	defer h.ctlMu.Unlock()
-	l := h.locale(ctx)
+	l, err := h.readLocale(ctx)
+	if err != nil { // do not restart plugins on a guess
+		slog.Error("plugins: read system language failed, plugins not restarted", "err", err)
+		return
+	}
 	h.mu.Lock()
-	if h.ctx == nil || h.sentLocale == l {
+	if h.ctx == nil || h.ctx.Err() != nil || h.sentLocale == l { // not started, or stopping
 		h.mu.Unlock()
 		return
 	}
