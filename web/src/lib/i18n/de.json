@@ -955,7 +955,7 @@
         "check_failed": "{name}: Suche nach Updates fehlgeschlagen ({reason}).",
         "installed": "{name} {version} wurde installiert (deaktiviert; aktiviere es in der Liste).",
         "updated": "{name} wurde von {previous} auf {version} aktualisiert.",
-        "reinstalled": "{name} {version} wurde neu installiert; Aktivierung und Konfiguration sind wie vorher.",
+        "reinstalled": "{name} {version} wurde neu installiert und ist deaktiviert; die Konfiguration blieb erhalten. Aktiviere es in der Liste.",
         "rejected": "Nicht installiert: {reason}",
         "unreachable": "GitHub nicht erreichbar oder Fehler: {reason}",
         "id_taken": "Die Plugin-ID ist schon vergeben (eingebaut, von Hand eingebunden, aus dem Marktplatz oder aus einem anderen Repository): {reason}",

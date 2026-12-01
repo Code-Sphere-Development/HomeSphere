@@ -170,8 +170,6 @@ func (s *Service) install(ctx context.Context, repo, wantID string) (Record, str
 	rec := Record{Repo: repo, Tag: r.Tag, LatestTag: r.Tag, LatestVersion: ghrelease.TagVersion(r.Tag)}
 	_, err = s.inst.InstallArchive(ctx, market.ArchiveJob{
 		WantID: wantID,
-		// An update (or the refetch of missing files) keeps enabled flag and configuration.
-		KeepState: wantID != "",
 		Fetch: func(ctx context.Context, w io.Writer) error {
 			var derr error
 			_, sum, derr = g.Download(ctx, asset.URL, asset.Size, pluginpkg.PluginLimits.MaxPacked, w)

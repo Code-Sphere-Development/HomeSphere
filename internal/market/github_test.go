@@ -302,10 +302,11 @@ func TestInstallArchiveCommitFailureUndoes(t *testing.T) {
 	}
 }
 
-// TestInstallArchiveKeepState: a known plugin whose files are missing comes
-// back with its stored enabled flag and configuration (KeepState); a new
-// install of a stored ID without it starts disabled.
-func TestInstallArchiveKeepState(t *testing.T) {
+// TestInstallArchiveMissingFilesComeBackDisabled: a plugin whose files are
+// missing (lost after a restore) comes back disabled with its stored
+// configuration, as in the marketplace restore; an update in place keeps the
+// enabled flag.
+func TestInstallArchiveMissingFilesComeBackDisabled(t *testing.T) {
 	e := newInstEnv(t)
 	ctx := context.Background()
 	if _, err := e.inst.InstallArchive(ctx, archiveJob(pluginArtifact(t, "demo", "1.0.0"))); err != nil {
@@ -314,37 +315,114 @@ func TestInstallArchiveKeepState(t *testing.T) {
 	if _, err := e.db.Exec(`UPDATE plugins SET enabled = 1, config_json = '{"host":"a"}' WHERE id = 'demo'`); err != nil {
 		t.Fatal(err)
 	}
-	gone := func() {
-		if err := os.RemoveAll(filepath.Join(e.market, "demo")); err != nil {
-			t.Fatal(err)
-		}
+	// In place: stays enabled.
+	job := archiveJob(pluginArtifact(t, "demo", "1.1.0"))
+	job.WantID = "demo"
+	if _, err := e.inst.InstallArchive(ctx, job); err != nil {
+		t.Fatal(err)
 	}
-	gone()
-	if _, err := e.inst.InstallArchive(ctx, archiveJob(pluginArtifact(t, "demo", "1.0.0"))); err != nil {
+	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo' AND enabled = 1`); n != 1 {
+		t.Fatal("update in place lost the enabled flag")
+	}
+	// Files gone: back disabled, configuration kept.
+	if err := os.RemoveAll(filepath.Join(e.market, "demo")); err != nil {
+		t.Fatal(err)
+	}
+	job = archiveJob(pluginArtifact(t, "demo", "1.1.0"))
+	job.WantID = "demo"
+	if _, err := e.inst.InstallArchive(ctx, job); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo' AND enabled = 0 AND config_json = '{"host":"a"}'`); n != 1 {
-		t.Fatal("without KeepState the plugin must come back disabled")
+		t.Fatal("missing files: the plugin must come back disabled with its configuration")
+	}
+}
+
+// opsStub wraps the real PluginOps: hooks run after the real operation,
+// errors replace its result.
+type opsStub struct {
+	plugins.PluginInstaller
+	afterUninstall func()
+	uninstallErr   error
+	rollbackErr    error
+}
+
+func (o *opsStub) Uninstall(ctx context.Context, id string) error {
+	if o.uninstallErr != nil {
+		return o.uninstallErr
+	}
+	err := o.PluginInstaller.Uninstall(ctx, id)
+	if o.afterUninstall != nil {
+		o.afterUninstall()
+	}
+	return err
+}
+
+func (o *opsStub) Rollback(ctx context.Context, id string) error {
+	if o.rollbackErr != nil {
+		return o.rollbackErr
+	}
+	return o.PluginInstaller.Rollback(ctx, id)
+}
+
+// TestInstallArchiveUndoRunsAfterCancel: the request ends while the record
+// fails; the undo still puts the files back.
+func TestInstallArchiveUndoRunsAfterCancel(t *testing.T) {
+	e := newInstEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	j := archiveJob(pluginArtifact(t, "demo", "1.0.0"))
+	j.Commit = func(context.Context, plugins.Manifest) error { cancel(); return errors.New("boom") }
+	if _, err := e.inst.InstallArchive(ctx, j); err == nil {
+		t.Fatal("no error")
+	}
+	if e.inst.PluginPresent("demo") {
+		t.Fatal("files left after a cancelled request")
+	}
+}
+
+// TestInstallArchiveUndoFailureFailsClosed: if the undo fails too, the
+// plugin is stored disabled so the unrecorded tree cannot start.
+func TestInstallArchiveUndoFailureFailsClosed(t *testing.T) {
+	e := newInstEnv(t)
+	ctx := context.Background()
+	if _, err := e.inst.InstallArchive(ctx, archiveJob(pluginArtifact(t, "demo", "1.0.0"))); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := e.db.Exec(`UPDATE plugins SET enabled = 1 WHERE id = 'demo'`); err != nil {
 		t.Fatal(err)
 	}
-	gone()
-	j := archiveJob(pluginArtifact(t, "demo", "1.0.0"))
-	j.KeepState = true
-	if _, err := e.inst.InstallArchive(ctx, j); err != nil {
+	e.inst.d.PluginOps = &opsStub{PluginInstaller: e.inst.d.PluginOps, rollbackErr: errors.New("rollback broken")}
+	j := archiveJob(pluginArtifact(t, "demo", "1.1.0"))
+	j.Commit = func(context.Context, plugins.Manifest) error { return errors.New("boom") }
+	if _, err := e.inst.InstallArchive(ctx, j); err == nil {
+		t.Fatal("no error")
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo' AND enabled = 0`); n != 1 {
+		t.Fatal("the plugin stays enabled although its record is missing")
+	}
+}
+
+// TestRemovePluginFinishesAfterCancel: the context ends right after the
+// uninstall; the disabled state and the record's removal still happen.
+func TestRemovePluginFinishesAfterCancel(t *testing.T) {
+	e := newInstEnv(t)
+	if _, err := e.inst.InstallArchive(context.Background(), archiveJob(pluginArtifact(t, "demo", "1.0.0"))); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo' AND enabled = 1 AND config_json = '{"host":"a"}'`); n != 1 {
-		t.Fatal("KeepState lost the enabled flag or configuration")
-	}
-	// KeepState with nothing stored: disabled.
-	j = archiveJob(pluginArtifact(t, "fresh", "1.0.0"))
-	j.KeepState = true
-	if _, err := e.inst.InstallArchive(ctx, j); err != nil {
+	if _, err := e.db.Exec(`UPDATE plugins SET enabled = 1 WHERE id = 'demo'`); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'fresh' AND enabled = 0`); n != 1 {
-		t.Fatal("new plugin is not disabled")
+	ctx, cancel := context.WithCancel(context.Background())
+	e.inst.d.PluginOps = &opsStub{PluginInstaller: e.inst.d.PluginOps, afterUninstall: cancel}
+	forgotten := false
+	err := e.inst.RemovePlugin(ctx, "demo", func(ctx context.Context) error { forgotten = ctx.Err() == nil; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !forgotten || e.inst.PluginPresent("demo") {
+		t.Fatal("record not forgotten")
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM plugins WHERE id = 'demo' AND enabled = 0`); n != 1 {
+		t.Fatal("plugin not stored disabled")
 	}
 }

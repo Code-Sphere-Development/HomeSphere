@@ -9,9 +9,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"smarthome/internal/plugins"
-	"smarthome/internal/store"
 )
 
 // Plugins from GitHub releases (internal/plugingh) are installed like market
@@ -39,10 +39,6 @@ type ArchiveJob struct {
 	// were (uninstalled after a first install, the previous version after an
 	// update), so no plugin stays installed without its record.
 	Commit func(ctx context.Context, m plugins.Manifest) error
-	// KeepState: a plugin whose files are missing keeps its stored enabled
-	// flag and configuration instead of coming back disabled (the reinstall
-	// of a plugin that is known, e.g. after a restore).
-	KeepState bool
 }
 
 // githubOwned reports whether plugin id was installed from GitHub; a
@@ -146,7 +142,7 @@ func (i *Installer) InstallArchive(ctx context.Context, job ArchiveJob) (plugins
 		return plugins.Manifest{}, err
 	}
 	fresh := !i.PluginPresent(id)
-	if err := i.activate(ctx, id, fresh, job.KeepState); err != nil {
+	if err := i.activate(ctx, id, fresh); err != nil {
 		return plugins.Manifest{}, err
 	}
 	if job.Commit != nil {
@@ -159,40 +155,46 @@ func (i *Installer) InstallArchive(ctx context.Context, job ArchiveJob) (plugins
 	return m, nil
 }
 
-// activate is the end of putPlugin: a first install is stored disabled,
-// then PluginOps installs the staged tree while the plugin is stopped.
-func (i *Installer) activate(ctx context.Context, id string, fresh, keepState bool) error {
+// activate is the end of putPlugin: a plugin whose files were not there
+// (first install, or files lost after a restore) is stored disabled, with its
+// stored configuration kept, as the marketplace restore does; an update in
+// place keeps the enabled flag. PluginOps then installs the staged tree
+// while the plugin is stopped.
+func (i *Installer) activate(ctx context.Context, id string, fresh bool) error {
 	if fresh {
-		var err error
-		if keepState {
-			// Disabled only if nothing is stored; a stored flag and configuration stay.
-			_, err = i.d.DB.ExecContext(ctx, `INSERT INTO plugins (id, enabled, status, updated_at) VALUES (?, 0, ?, ?)
-				ON CONFLICT (id) DO NOTHING`, id, plugins.StatusStopped, store.FormatTime(i.now()))
-		} else {
-			err = plugins.StoreDisabled(ctx, i.d.DB, id, i.now())
-		}
-		if err != nil {
+		if err := plugins.StoreDisabled(ctx, i.d.DB, id, i.now()); err != nil {
 			return err
 		}
 	}
 	return i.withPluginStopped(ctx, id, func(ctx context.Context) error { return i.d.PluginOps.Install(ctx, id) })
 }
 
+// undoTimeout bounds the undo of an install after a failed record.
+const undoTimeout = 2 * time.Minute
+
 // undo puts the files back after the record of an install failed: a first
-// install is uninstalled, an update goes back to the previous version. The
-// failure is logged; the caller returns the original error.
+// install is uninstalled, an update goes back to the previous version. It
+// runs on a context the request cannot cancel. If it fails, the plugin is
+// stored disabled, so the tree without a record cannot start before an
+// administrator looks at it. The failure is logged; the caller returns the
+// original error.
 func (i *Installer) undo(ctx context.Context, id string, fresh bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoTimeout)
+	defer cancel()
 	err := i.withPluginStopped(ctx, id, func(ctx context.Context) error {
 		if fresh {
 			return i.d.PluginOps.Uninstall(ctx, id)
 		}
 		return i.d.PluginOps.Rollback(ctx, id)
 	})
-	if err != nil {
-		slog.Error("market: undo install after a failed record", "plugin", id, "fresh", fresh, "err", err)
+	if err == nil {
+		slog.Warn("market: install undone, its record could not be saved", "plugin", id, "fresh", fresh)
 		return
 	}
-	slog.Warn("market: install undone, its record could not be saved", "plugin", id, "fresh", fresh)
+	slog.Error("market: undo install after a failed record failed, plugin stored disabled", "plugin", id, "fresh", fresh, "err", err)
+	if derr := plugins.StoreDisabled(ctx, i.d.DB, id, i.now()); derr != nil {
+		slog.Error("market: store plugin disabled", "plugin", id, "err", derr)
+	}
 }
 
 // fetchArchive runs fetch into a file in DownloadDir and returns its path.
@@ -239,6 +241,8 @@ func (i *Installer) RemovePlugin(ctx context.Context, id string, forget func(ctx
 	if err != nil {
 		return err
 	}
+	// The files are gone: the state must follow even if ctx ended meanwhile.
+	ctx = context.WithoutCancel(ctx)
 	if err := plugins.StoreDisabled(ctx, i.d.DB, id, i.now()); err != nil {
 		return err
 	}

@@ -29,7 +29,6 @@ type fakeInstaller struct {
 	taken   map[string]bool   // IDs the platform or market owns
 	removed []string
 	busy    bool
-	keep    []bool // KeepState of each install
 }
 
 func (f *fakeInstaller) InstallArchive(ctx context.Context, job market.ArchiveJob) (plugins.Manifest, error) {
@@ -38,7 +37,6 @@ func (f *fakeInstaller) InstallArchive(ctx context.Context, job market.ArchiveJo
 	if f.busy {
 		return plugins.Manifest{}, market.ErrBusy
 	}
-	f.keep = append(f.keep, job.KeepState)
 	var buf bytes.Buffer
 	if err := job.Fetch(ctx, &buf); err != nil {
 		return plugins.Manifest{}, err
@@ -300,11 +298,6 @@ func TestCheckUpdateRemove(t *testing.T) {
 	delete(inst.present, "tuya")
 	if _, _, err := s.Update(ctx, "tuya"); err != nil || inst.present["tuya"] != "1.1.0" {
 		t.Fatalf("reinstall of missing files: %v", err)
-	}
-
-	// Install does not keep stored state, updates do.
-	if len(inst.keep) == 0 || inst.keep[0] || !inst.keep[len(inst.keep)-1] {
-		t.Fatalf("KeepState of installs: %v", inst.keep)
 	}
 
 	// A failing check is kept in the record.

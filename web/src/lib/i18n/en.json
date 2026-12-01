@@ -955,7 +955,7 @@
         "check_failed": "{name}: checking for updates failed ({reason}).",
         "installed": "{name} {version} was installed (disabled; enable it in the list).",
         "updated": "{name} was updated from {previous} to {version}.",
-        "reinstalled": "{name} {version} was installed again; enabled state and configuration are as before.",
+        "reinstalled": "{name} {version} was installed again and is disabled; its configuration was kept. Enable it in the list.",
         "rejected": "Not installed: {reason}",
         "unreachable": "GitHub unreachable or failing: {reason}",
         "id_taken": "The plugin ID is taken (bundled, placed by hand, from the marketplace or from another repository): {reason}",

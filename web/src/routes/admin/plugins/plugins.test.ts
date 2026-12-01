@@ -157,6 +157,7 @@ test('a plugin without files is listed and can be fetched again', async () => {
   expect(screen.queryByRole('button', { name: 'Aktivieren' })).toBeNull();
   await fireEvent.click(screen.getByRole('button', { name: 'Aktualisieren auf 1.0.0' }));
   await waitFor(() => expect(calls.some((c) => c.url.endsWith('/admin/plugins/tuya/github/update'))).toBe(true));
+  await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/deaktiviert/));
 });
 
 test('removing a GitHub plugin needs a confirmation', async () => {

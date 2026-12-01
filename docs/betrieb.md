@@ -299,8 +299,9 @@ Eingebaut (im Image und mit `make build-all` unter `plugins/`) sind **Zigbee** u
   Programm auf dem Server, daher nur Repositories, denen du vertraust (nur Admins; keine privaten Repositories, kein
   Token). Eine Plugin-ID gehört entweder dem Marktplatz oder GitHub; eingebaute und per `--plugin-dir` eingebundene
   Plugins haben Vorrang (erst aus dem Verzeichnis nehmen). Nach einer Datenbank-Wiederherstellung fehlen die Dateien:
-  der Eintrag erscheint mit „Dateien fehlen“, „Aktualisieren auf …“ holt sie neu, und das Plugin kommt mit seinem
-  gespeicherten Aktivierungszustand und seiner Konfiguration zurück (läuft also gleich wieder, wenn es aktiv war).
+  der Eintrag erscheint mit „Dateien fehlen“, „Aktualisieren auf …“ holt sie neu, das Plugin kommt aber, wie bei der
+  Marktplatz-Wiederherstellung, **deaktiviert** zurück (seine gespeicherte Konfiguration bleibt); danach wieder aktivieren.
+  Ein Update bei vorhandenen Dateien behält dagegen den Aktivierungszustand.
 - **Eigene Marktplatz-Quelle:** die Pakete in einer eigenen Quelle veröffentlichen (siehe [Private Quellen](#private-quellen))
   und unter Verwaltung → Erweiterungen → Marktplatz installieren.
 - **Von Hand:** Das Plugin muss für Linux gebaut sein; `make package` im Plugin-Repository liefert dafür Archive für
