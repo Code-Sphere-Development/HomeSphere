@@ -2685,6 +2685,16 @@
     "new_event": "Neue Ereignisregel",
     "new_state": "Neue Zustandsregel",
     "none": "Keine Automationen.",
+    "templates": {
+      "title": "Vorlagen",
+      "intro": "Mitgelieferte Standardregeln. Sie laufen nicht, solange du sie nicht als Automation übernimmst.",
+      "none": "Keine Vorlagen.",
+      "badge": "Vorlage",
+      "adopt": "Als Automation übernehmen",
+      "adopt_title": "„{name}“ als Automation übernehmen",
+      "adopt_hint": "Die Regel wird eingeschaltet und läuft danach wie jede andere Automation. Du kannst sie jederzeit ausschalten oder bearbeiten.",
+      "adopt_confirm": "Übernehmen und einschalten"
+    },
     "default_badge": "Standard",
     "default_hint": "Mitgelieferte Regel. Sie startet ausgeschaltet; ein Klick schaltet sie ein.",
     "enable": "Einschalten",

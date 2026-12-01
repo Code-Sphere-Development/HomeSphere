@@ -96,7 +96,18 @@ type Service struct {
 }
 
 // New returns a Service on db that knows the built-in widget types.
-func New(db *store.DB) *Service { return &Service{db: db, now: time.Now, catalog: BuiltinCatalog()} }
+//
+// The dashboards of the default templates that do not follow a viewer's
+// rights on something else are open to every signed-in user.
+func New(db *store.DB) *Service {
+	s := &Service{db: db, now: time.Now, catalog: BuiltinCatalog(), audience: map[string]func(context.Context, policy.Subject) bool{}}
+	for _, id := range defaultTemplates {
+		if !followsViewer(id) {
+			s.audience[id] = func(_ context.Context, sub policy.Subject) bool { return !sub.Disabled }
+		}
+	}
+	return s
+}
 
 // SetCatalog replaces the registered widget types (built-in ones plus those
 // of installed packages). Call before serving.
@@ -497,10 +508,11 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 
 // EnsureDefaults creates the standard dashboards (Beleuchtung, Aufgaben,
 // Kalender, Medien, Sicherheit, Raumklima, Wartung/Health) on the very first
-// start. They are open to admins only until access is granted (Aufgaben also
-// to whoever sees a task list, Kalender to whoever sees a calendar, see
-// SetTemplateAudience). A default that was
-// deleted later is not created again.
+// start. They are open to every signed-in user (New); Aufgaben only to
+// whoever sees a task list, Kalender to whoever sees a calendar (see
+// SetTemplateAudience). An explicit deny in the access list (user or role)
+// restricts one, and each user can hide it from the sidebar (SetNavPrefs).
+// A default that was deleted later is not created again.
 func (s *Service) EnsureDefaults(ctx context.Context) error {
 	var done int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dashboard_flags WHERE name = ?`, flagDefaultsRun).Scan(&done); err != nil {

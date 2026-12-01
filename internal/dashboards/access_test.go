@@ -3,6 +3,7 @@ package dashboards
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"smarthome/internal/policy"
@@ -109,8 +110,8 @@ func TestTemplateAudience(t *testing.T) {
 	if !f.svc.CanOpen(ctx, KindDashboard, todo.ID, sub(anna)) || f.svc.CanOpen(ctx, KindDashboard, todo.ID, sub(bob)) {
 		t.Fatal("audience decides the Aufgaben dashboard")
 	}
-	if f.svc.CanOpen(ctx, KindDashboard, media.ID, sub(anna)) {
-		t.Fatal("other templates stay admin-only")
+	if !f.svc.CanOpen(ctx, KindDashboard, media.ID, sub(anna)) {
+		t.Fatal("default dashboards are open to everyone")
 	}
 	disabled := sub(anna)
 	disabled.Disabled = true
@@ -123,7 +124,7 @@ func TestTemplateAudience(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := navIDs(n); len(got) != 1 || got[0] != "aufgaben" || asked != 1 {
+	if got := navIDs(n); !slices.Contains(got, "aufgaben") || !slices.Contains(got, "medien") || len(got) != len(defaultTemplates)-1 || asked != 1 {
 		t.Fatalf("navigation %v (asked %d)", got, asked)
 	}
 	// An explicit user deny beats the audience.
@@ -133,7 +134,55 @@ func TestTemplateAudience(t *testing.T) {
 	if f.svc.CanOpen(ctx, KindDashboard, todo.ID, sub(anna)) {
 		t.Fatal("deny must beat the audience")
 	}
-	if n, _ := f.svc.Navigation(ctx, sub(anna), ""); len(navIDs(n)) != 0 {
+	if n, _ := f.svc.Navigation(ctx, sub(anna), ""); slices.Contains(navIDs(n), "aufgaben") {
 		t.Fatalf("navigation after deny %v", navIDs(n))
+	}
+}
+
+func TestDefaultDashboardsOpenToEveryone(t *testing.T) {
+	f := newFixture(t)
+	ctx := WithSessionViewer(context.Background())
+	if err := f.svc.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	media, err := f.svc.GetBySlug(ctx, "medien")
+	if err != nil {
+		t.Fatal(err)
+	}
+	anna, bob := f.user("anna"), f.user("bob")
+	if !f.svc.CanOpen(ctx, KindDashboard, media.ID, sub(anna)) || !f.svc.CanOpen(ctx, KindDashboard, media.ID, sub(bob)) {
+		t.Fatal("default dashboard open to every user")
+	}
+	// A dashboard of another kind of origin stays closed.
+	own, err := f.svc.Create(ctx, NewDashboard{Title: "Eigenes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.svc.CanOpen(ctx, KindDashboard, own.ID, sub(anna)) {
+		t.Fatal("own dashboards stay closed without a grant")
+	}
+	// The user hides it for themselves through the navigation prefs.
+	n, err := f.svc.Navigation(ctx, sub(anna), "")
+	if err != nil || !slices.Contains(navIDs(n), "medien") {
+		t.Fatalf("navigation %v %v", navIDs(n), err)
+	}
+	hide := false
+	if err := f.svc.SetNavPrefs(ctx, sub(anna), "", []NavPref{{DashboardID: media.ID, Visible: &hide}}); err != nil {
+		t.Fatal(err)
+	}
+	n, _ = f.svc.Navigation(ctx, sub(anna), "")
+	for _, it := range n.Items {
+		if it.Slug == "medien" && it.Visible {
+			t.Fatal("hidden dashboard still visible in the sidebar")
+		}
+	}
+	// An explicit role deny restricts it for that role.
+	role := f.role("kids")
+	if err := f.svc.SetAccess(ctx, KindDashboard, media.ID, []AccessEntry{{RoleID: role.ID, Allowed: false}}); err != nil {
+		t.Fatal(err)
+	}
+	kid := sub(bob, role.ID)
+	if f.svc.CanOpen(ctx, KindDashboard, media.ID, kid) || !f.svc.CanOpen(ctx, KindDashboard, media.ID, sub(anna)) {
+		t.Fatal("role deny restricts only that role")
 	}
 }

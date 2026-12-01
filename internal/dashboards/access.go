@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"smarthome/internal/ids"
@@ -117,11 +118,17 @@ func WithSessionViewer(ctx context.Context) context.Context {
 func sessionViewer(ctx context.Context) bool { v, _ := ctx.Value(sessionViewerKey{}).(bool); return v }
 
 // deniesUser reports whether the access list denies the user explicitly
-// (a user entry not allowing): that beats a template audience.
+// (a user entry not allowing, else a role entry of the user not allowing):
+// that beats a template audience.
 func deniesUser(entries []AccessEntry, sub policy.Subject) bool {
 	for _, e := range entries {
 		if e.UserID != "" && e.UserID == sub.UserID {
 			return !e.Allowed
+		}
+	}
+	for _, e := range entries {
+		if e.RoleID != "" && !e.Allowed && slices.Contains(sub.RoleIDs, e.RoleID) {
+			return true
 		}
 	}
 	return false

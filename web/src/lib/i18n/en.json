@@ -2685,6 +2685,16 @@
     "new_event": "New event rule",
     "new_state": "New state rule",
     "none": "No automations.",
+    "templates": {
+      "title": "Templates",
+      "intro": "Built-in default rules. They do not run until you adopt them as an automation.",
+      "none": "No templates.",
+      "badge": "Template",
+      "adopt": "Adopt as automation",
+      "adopt_title": "Adopt \"{name}\" as an automation",
+      "adopt_hint": "The rule is switched on and then runs like any other automation. You can switch it off or edit it at any time.",
+      "adopt_confirm": "Adopt and switch on"
+    },
     "default_badge": "Default",
     "default_hint": "Built-in rule. It starts switched off; one click turns it on.",
     "enable": "Turn on",
