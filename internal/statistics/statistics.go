@@ -43,19 +43,38 @@ type Hour struct {
 
 // Service compiles and reads statistics.
 type Service struct {
-	db  *store.DB
-	now func() time.Time
-	log *slog.Logger
+	db         *store.DB
+	now        func() time.Time
+	log        *slog.Logger
+	startDelay time.Duration
 }
+
+// DefaultStartDelay is how long Run waits before its first compile: right
+// after a core start plugin ingest and the catch-up on the backlog (one write
+// transaction per hour) compete for the single SQLite write lock.
+const DefaultStartDelay = 60 * time.Second
 
 // New returns the service.
 func New(db *store.DB, log *slog.Logger) *Service {
-	return &Service{db: db, now: time.Now, log: log}
+	return &Service{db: db, now: time.Now, log: log, startDelay: DefaultStartDelay}
 }
 
-// Run compiles finished hours at start and every Interval until ctx ends,
-// and drops statistics older than RetentionDays.
+// SetStartDelay changes the wait of Run before its first compile (default
+// DefaultStartDelay; 0 or less: none). Call it before Run.
+func (s *Service) SetStartDelay(d time.Duration) { s.startDelay = d }
+
+// Run compiles finished hours StartDelay after the start and then every
+// Interval until ctx ends, and drops statistics older than RetentionDays.
 func (s *Service) Run(ctx context.Context) {
+	if s.startDelay > 0 {
+		t := time.NewTimer(s.startDelay)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+	}
 	for {
 		if err := s.Compile(ctx); err != nil && ctx.Err() == nil {
 			s.log.Warn("statistics: compile", "err", err)
