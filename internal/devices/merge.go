@@ -74,7 +74,7 @@ func (r *Registry) runMergeHooks(ctx context.Context, fromID, intoID string) {
 // access is reduced instead; those users are returned and logged.
 func (r *Registry) MergeDevices(ctx context.Context, intoID, fromID string) (MergeResult, error) {
 	eff := newEffects()
-	if err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+	if err := r.txFx(ctx, eff, func(tx *sql.Tx) error {
 		return r.mergeTx(ctx, tx, intoID, fromID, eff)
 	}); err != nil {
 		return MergeResult{}, err
@@ -211,7 +211,7 @@ func capPlace(ctx context.Context, tx *sql.Tx, capID string) (devPlace, string, 
 // capabilities and plugin devices is deleted.
 func (r *Registry) AssignCapability(ctx context.Context, capabilityID, deviceID string) error {
 	eff := newEffects()
-	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+	err := r.txFx(ctx, eff, func(tx *sql.Tx) error {
 		from, _, err := capPlace(ctx, tx, capabilityID)
 		if err != nil {
 			return err
@@ -248,7 +248,7 @@ func (r *Registry) AssignCapability(ctx context.Context, capabilityID, deviceID 
 func (r *Registry) SplitCapability(ctx context.Context, capabilityID string) (string, error) {
 	eff := newEffects()
 	newID := ids.New()
-	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+	err := r.txFx(ctx, eff, func(tx *sql.Tx) error {
 		from, name, err := capPlace(ctx, tx, capabilityID)
 		if err != nil {
 			return err
@@ -323,7 +323,7 @@ func suggestionStatus(ctx context.Context, tx *sql.Tx, id string) (SuggestionSta
 func (r *Registry) AcceptSuggestion(ctx context.Context, id string) (MergeResult, error) {
 	eff := newEffects()
 	var intoID, fromID string
-	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+	err := r.txFx(ctx, eff, func(tx *sql.Tx) error {
 		status, a, b, err := suggestionStatus(ctx, tx, id)
 		if err != nil {
 			return err

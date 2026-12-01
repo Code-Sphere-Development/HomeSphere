@@ -210,6 +210,24 @@ type effects struct {
 
 func newEffects() *effects { return &effects{touched: map[string]bool{}} }
 
+// reset forgets everything collected so far; a transaction that may run again
+// (store.DB.Tx retries after SQLITE_BUSY) starts each run with it.
+func (e *effects) reset() {
+	clear(e.touched)
+	e.grants = 0
+	e.reduced = nil
+	e.states = nil
+}
+
+// txFx is r.db.Tx for a transaction that collects eff: eff starts empty on
+// every run, so a retried run does not announce what an abandoned one saw.
+func (r *Registry) txFx(ctx context.Context, eff *effects, fn func(*sql.Tx) error) error {
+	return r.db.Tx(ctx, func(tx *sql.Tx) error {
+		eff.reset()
+		return fn(tx)
+	})
+}
+
 func (e *effects) device(id string) { e.touched["device:"+id] = true }
 
 // publish announces committed effects: policy first (so listeners re-reading
@@ -260,7 +278,7 @@ func (r *Registry) UpsertFromPlugin(ctx context.Context, pluginID string, d Plug
 		return err
 	}
 	eff := newEffects()
-	err = r.db.Tx(ctx, func(tx *sql.Tx) error {
+	err = r.txFx(ctx, eff, func(tx *sql.Tx) error {
 		devID, ambiguous, err := r.placePluginDevice(ctx, tx, pluginID, d, idents, eff)
 		if err != nil {
 			return err
@@ -313,7 +331,7 @@ func (r *Registry) UpsertFromPlugin(ctx context.Context, pluginID string, d Plug
 // Devices left without capabilities and plugin devices are deleted.
 func (r *Registry) RemoveFromPlugin(ctx context.Context, pluginID, externalDeviceID string) error {
 	eff := newEffects()
-	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+	err := r.txFx(ctx, eff, func(tx *sql.Tx) error {
 		var devID string
 		err := tx.QueryRowContext(ctx, `SELECT device_id FROM plugin_devices WHERE plugin_id = ? AND external_device_id = ?`,
 			pluginID, externalDeviceID).Scan(&devID)

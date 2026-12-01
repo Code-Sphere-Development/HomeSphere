@@ -847,6 +847,7 @@ func (s *Service) LayoutFor(ctx context.Context, d Dashboard, visible []devices.
 func (s *Service) HandleDeviceMerged(ctx context.Context, fromID, intoID string) error {
 	var bad []error
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		bad = nil // the transaction may run again
 		rows, err := tx.QueryContext(ctx, `SELECT dashboard_id, form_factor, layout_json FROM dashboard_layouts WHERE instr(layout_json, ?) > 0`, fromID)
 		if err != nil {
 			return err

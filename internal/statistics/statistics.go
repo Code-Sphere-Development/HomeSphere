@@ -237,7 +237,10 @@ func (s *Service) compileHour(ctx context.Context, h time.Time, current map[stri
 		}
 	}
 	sort.Strings(ids)
-	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+	// current advances only after the commit: the transaction may run again.
+	next := make(map[string]state, len(ids))
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		clear(next)
 		for _, id := range ids {
 			var a acc
 			st, had := current[id]
@@ -261,7 +264,7 @@ func (s *Service) compileHour(ctx context.Context, h time.Time, current map[stri
 			}
 			if had {
 				a.span(st, end.Sub(at).Seconds())
-				current[id] = st
+				next[id] = st
 			}
 			if !a.hasValue && !a.hasOn {
 				continue
@@ -287,6 +290,13 @@ func (s *Service) compileHour(ctx context.Context, h time.Time, current map[stri
 			ON CONFLICT(id) DO UPDATE SET compiled_until = excluded.compiled_until`, store.FormatTime(end))
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	for id, st := range next {
+		current[id] = st
+	}
+	return nil
 }
 
 func (s *Service) compiledUntil(ctx context.Context) (time.Time, error) {
