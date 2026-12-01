@@ -11,6 +11,7 @@
 //	                     without it the plugin has no Stream method)
 //	FAKE_LOCALE=1        names the device and capability after the Welcome's locale
 //	                     ("Fake Switch"/"Power" for en, "Falscher Schalter"/"Strom" otherwise)
+//	FAKE_PROVIDER=1      provides tasks (list "l1") and a calendar ("c1"), see provider.go
 //	FAKE_CRASH=once      exit(3) shortly after Ready, on the first run only
 //	                     (a marker file in the data directory remembers it)
 //	FAKE_CRASH=always    exit(3) shortly after Ready, on every run
@@ -157,6 +158,9 @@ func (h *streamHandler) Stream(_ context.Context, extCapID string) (pluginsdk.St
 
 func main() {
 	var h pluginsdk.Handler = &handler{}
+	if os.Getenv("FAKE_PROVIDER") == "1" {
+		h = newProviderHandler()
+	}
 	if spec := os.Getenv("FAKE_STREAM"); spec != "" {
 		kind, url, _ := strings.Cut(spec, ":")
 		h = &streamHandler{handler: &handler{}, kind: kind, url: url}

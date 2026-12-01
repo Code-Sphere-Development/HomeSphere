@@ -19,6 +19,7 @@ import (
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/launcher"
+	"smarthome/internal/provider"
 )
 
 // ManifestFile is the name of the manifest in a plugin directory.
@@ -132,6 +133,10 @@ type Manifest struct {
 	// Needs lists what the core provides to the plugin: "mqtt" (broker
 	// access in Welcome).
 	Needs []string `yaml:"needs"`
+	// Provides lists the kinds of data the plugin supplies to the core's
+	// own features: "tasks" (task lists) and "calendar" (calendars). Only
+	// plugins that declare a kind get provider requests of it.
+	Provides []string `yaml:"provides"`
 	// Devices lists host devices the plugin process may use: "serial"
 	// (serial adapters, builtin plugins only).
 	Devices []string `yaml:"devices"`
@@ -328,6 +333,11 @@ func (m *Manifest) validateRuntime() error {
 			return fmt.Errorf("needs %q is not supported (only %q)", n, NeedMQTT)
 		}
 	}
+	for i, k := range m.Provides {
+		if !provider.Valid(k) || slices.Contains(m.Provides[:i], k) {
+			return fmt.Errorf("provides %q must be %q or %q, each at most once", k, provider.KindTasks, provider.KindCalendar)
+		}
+	}
 	for _, d := range m.Devices {
 		if d != DeviceSerial {
 			return fmt.Errorf("devices %q is not supported (only %q)", d, DeviceSerial)
@@ -402,6 +412,9 @@ func topicConflicts(ps []Discovered) map[string]error {
 	}
 	return out
 }
+
+// ProvidesKind reports whether the manifest declares provides: [kind].
+func (m *Manifest) ProvidesKind(kind string) bool { return slices.Contains(m.Provides, kind) }
 
 // NeedsContains reports whether the manifest lists need in needs.
 func (m *Manifest) NeedsContains(need string) bool { return slices.Contains(m.Needs, need) }
