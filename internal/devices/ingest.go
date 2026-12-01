@@ -442,9 +442,17 @@ func (r *Registry) createImportedDevice(ctx context.Context, tx *sql.Tx, d Plugi
 
 // followDeviceNameTx lets the name of a device follow the name its plugin
 // reports, unless an administrator renamed it: plugin_name holds the last
-// reported name, so name == plugin_name means "not renamed". A device that
-// several plugin devices belong to (merged) keeps its name, as the plugins
-// would overwrite each other; an empty report changes nothing.
+// reported name, so name == plugin_name means "not renamed". Only a change of
+// the reported name writes (no write, no event for a repeated report).
+//
+// A device that several plugin devices belong to (merged) keeps its name, as
+// the plugins would overwrite each other; its plugin_name is cleared, so after
+// a later split it follows again only once a report matches its name. An empty
+// report changes nothing.
+//
+// Known edge: if a plugin happens to report exactly the name the administrator
+// gave (or the administrator renames back to the plugin's name), the name
+// counts as not renamed and follows the plugin from then on.
 func followDeviceNameTx(ctx context.Context, tx *sql.Tx, devID, reported string, eff *effects) error {
 	reported = strings.TrimSpace(reported)
 	if reported == "" {
@@ -455,11 +463,12 @@ func followDeviceNameTx(ctx context.Context, tx *sql.Tx, devID, reported string,
 		return err
 	}
 	if n != 1 {
-		return nil
+		_, err := tx.ExecContext(ctx, `UPDATE devices SET plugin_name = NULL WHERE id = ? AND plugin_name IS NOT NULL`, devID)
+		return err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE devices SET plugin_name = ?,
-		name = CASE WHEN plugin_name IS NOT NULL AND name = plugin_name THEN ? ELSE name END
-		WHERE id = ? AND is_group = 0 AND (plugin_name IS NOT ? OR name <> ?)`, reported, reported, devID, reported, reported)
+		name = CASE WHEN name = plugin_name THEN ? ELSE name END
+		WHERE id = ? AND is_group = 0 AND plugin_name IS NOT ?`, reported, reported, devID, reported)
 	if err != nil {
 		return err
 	}
@@ -590,19 +599,21 @@ func capabilityName(pc PluginCapability) string {
 	return pc.ExternalID
 }
 
-// followCapabilityNameTx is followDeviceNameTx for capabilities; a capability
-// with several sources keeps its name.
+// followCapabilityNameTx is followDeviceNameTx for capabilities (same edge
+// case); a capability with several sources keeps its name and loses its
+// plugin_name.
 func followCapabilityNameTx(ctx context.Context, tx *sql.Tx, capID, devID, reported string, eff *effects) error {
 	var n int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM capability_sources WHERE capability_id = ?`, capID).Scan(&n); err != nil {
 		return err
 	}
 	if n != 1 {
-		return nil
+		_, err := tx.ExecContext(ctx, `UPDATE capabilities SET plugin_name = NULL WHERE id = ? AND plugin_name IS NOT NULL`, capID)
+		return err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE capabilities SET plugin_name = ?,
-		name = CASE WHEN plugin_name IS NOT NULL AND name = plugin_name THEN ? ELSE name END
-		WHERE id = ? AND (plugin_name IS NOT ? OR name <> ?)`, reported, reported, capID, reported, reported)
+		name = CASE WHEN name = plugin_name THEN ? ELSE name END
+		WHERE id = ? AND plugin_name IS NOT ?`, reported, reported, capID, reported)
 	if err != nil {
 		return err
 	}

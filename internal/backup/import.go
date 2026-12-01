@@ -565,11 +565,11 @@ func (im *importer) device(d Device, group bool) error {
 	if group && (len(d.PluginDevices) > 0 || len(d.ManualAssignments) > 0) {
 		return invalid(kind, d.ID, "groups have no plugin devices or manual assignments")
 	}
-	if err := im.exec(kind, d.ID, `INSERT INTO devices (id, name, area_id, manufacturer, model, category, is_group,
-		area_from_import, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET name = excluded.name, area_id = excluded.area_id, manufacturer = excluded.manufacturer,
+	if err := im.exec(kind, d.ID, `INSERT INTO devices (id, name, plugin_name, area_id, manufacturer, model, category, is_group,
+		area_from_import, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET name = excluded.name, plugin_name = excluded.plugin_name, area_id = excluded.area_id, manufacturer = excluded.manufacturer,
 		model = excluded.model, category = excluded.category, area_from_import = excluded.area_from_import`,
-		d.ID, d.Name, d.AreaID, d.Manufacturer, d.Model, d.Category, b2i(group), b2i(d.AreaFromImport), im.now); err != nil {
+		d.ID, d.Name, d.PluginName, d.AreaID, d.Manufacturer, d.Model, d.Category, b2i(group), b2i(d.AreaFromImport), im.now); err != nil {
 		return err
 	}
 	for _, c := range d.Capabilities {
@@ -640,15 +640,16 @@ func (im *importer) capability(deviceID string, c Capability, group bool) error 
 	if err != nil {
 		return err
 	}
-	if err := im.exec("capability", c.ID, `INSERT INTO capabilities (id, device_id, key, name, type, display_override,
+	if err := im.exec("capability", c.ID, `INSERT INTO capabilities (id, device_id, key, name, plugin_name, type, display_override,
 		security_relevant, confirms_state, require_pin, expected_offline, offline_windows, stale_after_seconds, attributes, position, disabled)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET device_id = excluded.device_id, key = excluded.key, name = excluded.name,
+		plugin_name = excluded.plugin_name,
 		type = excluded.type, display_override = excluded.display_override, security_relevant = excluded.security_relevant,
 		confirms_state = excluded.confirms_state, require_pin = excluded.require_pin, expected_offline = excluded.expected_offline,
 		offline_windows = excluded.offline_windows, stale_after_seconds = excluded.stale_after_seconds,
 		attributes = excluded.attributes, position = excluded.position, disabled = excluded.disabled`,
-		c.ID, deviceID, c.Key, c.Name, c.Type, c.DisplayOverride, b2i(c.SecurityRelevant), b2i(c.ConfirmsState),
+		c.ID, deviceID, c.Key, c.Name, c.PluginName, c.Type, c.DisplayOverride, b2i(c.SecurityRelevant), b2i(c.ConfirmsState),
 		b2i(c.RequirePIN), b2i(c.ExpectedOffline), ow, c.StaleAfterSeconds, attrs, c.Position, b2i(c.Disabled)); err != nil {
 		return err
 	}

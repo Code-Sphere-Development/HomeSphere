@@ -84,6 +84,9 @@ func seed(t *testing.T, db *store.DB, box *secrets.Box) {
 		       (?, ?, 'light', 'Licht', 'light', '', 0, 0, 0, 1, '[{"from":"22:00","to":"06:00"}]', 600,
 		        '{"min_mireds":153,"max_mireds":500,"effects":["blink"]}', 0)`,
 		capLock, devLock, capLamp, devLamp)
+	// The lamp's names are the plugin's; the lock's are unknown (NULL).
+	exec(`UPDATE devices SET plugin_name = 'Stehlampe' WHERE id = ?`, devLamp)
+	exec(`UPDATE capabilities SET plugin_name = 'Licht' WHERE id = ?`, capLamp)
 	exec(`INSERT INTO capability_state (capability_id, availability, reported) VALUES (?, 'available', '{"locked":true}'), (?, 'available', '{"on":true}')`,
 		capLock, capLamp)
 	exec(`INSERT INTO capability_sources VALUES (?, 'hass', 'lock.front', 'lock.front'), (?, 'hass', 'light.lamp', 'light.lamp')`,
