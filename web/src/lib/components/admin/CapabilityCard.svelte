@@ -45,8 +45,14 @@
         <Icon path={appIcons.chart} size="1.1em" />{t('admin.statistics.open')}
       </button>
     {/if}
-    <button type="button" class="secondary small" aria-label={t('admin.devices.cap_settings_for', { name: cap.name })} onclick={onsettings}>
-      <Icon path={appIcons.settings} size="1.1em" />{t('admin.devices.cap_settings')}
+    <button
+      type="button"
+      class="secondary small icon-only"
+      aria-label={t('admin.devices.cap_settings_for', { name: cap.name })}
+      title={t('admin.devices.cap_settings')}
+      onclick={onsettings}
+    >
+      <Icon path={appIcons.edit} size="1.1em" />
     </button>
   </div>
   {#if value}<p class="value">{value}</p>{/if}
@@ -90,6 +96,10 @@
     flex: none;
     font-size: var(--font-size-s);
     padding: 0.2rem 0.6rem;
+  }
+  .icon-only {
+    /* A square target next to the labelled statistics button. */
+    padding: 0.2rem 0.35rem;
   }
   .value {
     margin: 0;

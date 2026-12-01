@@ -16,6 +16,7 @@ import {
   mdiChip,
   mdiClockOutline,
   mdiCog,
+  mdiPencil,
   mdiDesk,
   mdiDevices,
   mdiDishwasher,
@@ -238,6 +239,7 @@ export function iconPath(icon?: string | null, displayType?: string | null): str
 /** App icons used by the shell, independent of data. */
 export const appIcons = {
   settings: mdiCog,
+  edit: mdiPencil,
   chart: mdiChartLine,
   admin: mdiShieldAccount,
   more: mdiDotsHorizontal,

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"smarthome/internal/settings"
 )
@@ -14,10 +15,14 @@ import (
 // Settings of the home's location (sun triggers and conditions, and the
 // time zone of time triggers, time windows and weekdays).
 const (
+	SettingAddress   = "location.address"
 	SettingLatitude  = "location.latitude"
 	SettingLongitude = "location.longitude"
 	SettingTimezone  = "location.timezone"
 )
+
+// maxAddress bounds the address text (characters).
+const maxAddress = 500
 
 // Geo is where the home is. Set is false while no coordinates were
 // configured (both zero): sun triggers and conditions cannot be decided.
@@ -30,6 +35,15 @@ type Geo struct {
 // RegisterSettings declares the location settings. The time zone defaults
 // to empty: the system's (the TZ environment variable, else the host's).
 func RegisterSettings(s *settings.Service) {
+	// The address the coordinates were looked up for: shown only, never
+	// used for calculations.
+	s.Register(SettingAddress, "", func(v any) error {
+		a, ok := v.(string)
+		if !ok || utf8.RuneCountInString(a) > maxAddress {
+			return fmt.Errorf("must be text of at most %d characters", maxAddress)
+		}
+		return nil
+	})
 	s.Register(SettingLatitude, 0.0, rangeValidator(-90, 90))
 	s.Register(SettingLongitude, 0.0, rangeValidator(-180, 180))
 	s.Register(SettingTimezone, "", func(v any) error {

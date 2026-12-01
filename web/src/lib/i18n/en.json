@@ -1318,6 +1318,14 @@
         "region": "Region",
         "access_key": "Access key",
         "secret_key": "Secret key"
+      },
+      "plan": {
+        "title": "Backup plan",
+        "edit": "Edit backup plan",
+        "daily": "daily at {time}",
+        "off": "no automatic backup",
+        "keep": "keep {n}",
+        "target": "Also copied to {dir}"
       }
     },
     "helpers": {
@@ -1399,7 +1407,6 @@
         "security": "Security and periods",
         "retention": "Retention",
         "plugins": "Plugins",
-        "backup": "Backup plan",
         "location": "Location and time",
         "apps": "Apps",
         "tasks": "Tasks"
@@ -1431,6 +1438,7 @@
         "backup_keep": "Backups to keep",
         "backup_target_dir": "Additional backup directory (absolute path, empty = none)",
         "location": {
+          "address": "Address (display only)",
           "latitude": "Latitude (degrees, north positive)",
           "longitude": "Longitude (degrees, east positive)",
           "timezone": "Time zone (e.g. Europe/Berlin, empty = system)"
@@ -1857,6 +1865,25 @@
       "none": "No statistics for this range yet. They are computed hourly from the history.",
       "hint": "Computed hourly from the history and kept for 2 years; times without connection do not count.",
       "use": "Use"
+    },
+    "location": {
+      "address": "Address",
+      "manual": "set by hand",
+      "none": "No address set",
+      "coordinates": "Coordinates",
+      "timezone": "Time zone",
+      "system_zone": "System",
+      "edit": "Edit location",
+      "search": "Search home address",
+      "search_button": "Search",
+      "privacy": "The address is sent to OpenStreetMap (Nominatim) for the search.",
+      "search_length": "Please enter 3 to 200 characters.",
+      "search_unreachable": "The address search is not available.",
+      "no_hits": "No results.",
+      "hits": "Results",
+      "selected": "Selected: {address}",
+      "advanced": "Advanced",
+      "search_wait": "Please wait a moment."
     }
   },
   "hardware": {

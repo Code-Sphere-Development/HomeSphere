@@ -28,6 +28,7 @@ import (
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
+	"smarthome/internal/geocode"
 	"smarthome/internal/hardware"
 	"smarthome/internal/health"
 	"smarthome/internal/helpers"
@@ -51,6 +52,7 @@ import (
 	"smarthome/internal/stream"
 	"smarthome/internal/supervisor"
 	"smarthome/internal/tasks"
+	"smarthome/internal/version"
 	"smarthome/internal/widgetgh"
 	"smarthome/internal/widgets"
 )
@@ -158,6 +160,8 @@ type App struct {
 	widgetGH *widgetgh.Service
 	// pluginGH installs and updates plugins from GitHub releases.
 	pluginGH *plugingh.Service
+	// geocoder looks up the home address at Nominatim.
+	geocoder *geocode.Service
 	// appJobsCtx is the lifetime of the supervisor job follow-ups; Run
 	// cancels it (stopAppJobs) at shutdown.
 	appJobsCtx  context.Context
@@ -490,6 +494,7 @@ func New(cfg Config) (*App, error) {
 		Widgets:          a.widgets,
 		WidgetGitHub:     a.widgetGH,
 		PluginGitHub:     a.pluginGH,
+		Geocoder:         a.geocoder,
 		Streams:          a.streams,
 		Backup:           a.backup,
 		Restart:          a.requestRestart,
@@ -560,6 +565,11 @@ func (a *App) newMarket(appSuper *appsup.Client, templates *dashboards.TemplateS
 	a.pluginGH = plugingh.New(a.db, a.marketInst, func() (*http.Client, error) {
 		return a.marketSources.PublicContentClient(), nil
 	}, slog.Default())
+	// Address search: the same client, so Nominatim's name cannot lead
+	// to the local network.
+	a.geocoder = &geocode.Service{Client: func() (*http.Client, error) {
+		return a.marketSources.PublicContentClient(), nil
+	}, UserAgent: "HomeSphere/" + version.Version}
 	return nil
 }
 

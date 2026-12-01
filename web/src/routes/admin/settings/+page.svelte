@@ -5,7 +5,10 @@
   import { changedSettings, settingError, SETTINGS, toText } from '$lib/admin/settings';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
+  import LocationSettings from '$lib/components/admin/LocationSettings.svelte';
 
+  // Everything the core sent: the location card reads its values from here.
+  let all = $state<Record<string, unknown>>({});
   let original = $state<Record<string, unknown>>({});
   let texts = $state<Record<string, string>>({});
   let loaded = $state(false);
@@ -15,10 +18,12 @@
   let serverError = $state('');
   const act = new Act();
 
-  const groups = ['access', 'security', 'retention', 'plugins', 'backup', 'location', 'tasks', 'apps'] as const;
-  const defs = SETTINGS;
+  // The backup plan lives on the backup page, the location has a card of its own.
+  const groups = ['access', 'security', 'retention', 'plugins', 'tasks', 'apps'] as const;
+  const defs = SETTINGS.filter((d) => d.group !== 'backup' && d.group !== 'location');
 
   function adopt(settings: Record<string, unknown>) {
+    all = settings;
     original = settings;
     texts = Object.fromEntries(defs.filter((d) => d.key in settings).map((d) => [d.key, toText(d, settings[d.key])]));
   }
@@ -65,6 +70,8 @@
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 
 {#if loaded && !loadError}
+  <!-- Outside the form: the card's dialog has forms of its own. -->
+  <div class="groups loc"><LocationSettings settings={all} onsaved={(s) => (all = s)} /></div>
   <form onsubmit={save} novalidate>
     <div class="groups">
     {#each groups as g (g)}
@@ -117,6 +124,9 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
     gap: var(--space-4);
     align-items: start;
+  }
+  .loc {
+    margin-bottom: var(--space-4);
   }
   .group {
     display: grid;

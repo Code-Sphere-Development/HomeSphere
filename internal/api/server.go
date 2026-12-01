@@ -195,6 +195,9 @@ type Deps struct {
 	// PluginGitHub installs plugins from GitHub releases (nil: the GitHub
 	// plugin endpoints answer 404).
 	PluginGitHub PluginGitHub
+	// Geocoder looks up the home address (nil: POST /admin/location/geocode
+	// answers 404).
+	Geocoder Geocoder
 	// Apps routes app hostnames and adds the app origins to frame-src
 	// (nil: no apps).
 	Apps AppsRouter
@@ -523,6 +526,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Put("/plugins/{id}/config", s.adminPutPluginConfig)
 	if s.deps.PluginGitHub != nil {
 		s.pluginGitHubRoutes(r)
+	}
+	if s.deps.Geocoder != nil {
+		s.geocodeRoutes(r)
 	}
 	if s.deps.Backup != nil {
 		s.backupRoutes(r)
