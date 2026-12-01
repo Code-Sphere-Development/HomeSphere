@@ -5,7 +5,7 @@
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { listAreasWithFloors, type AdminArea } from '$lib/admin/types';
-  import { floorLabel, groupByFloor, type Floor } from '$lib/floors';
+  import { floorLabel, groupByFloor, hasFloors, type Floor } from '$lib/floors';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
@@ -35,10 +35,12 @@
   onMount(load);
 
   const groups = $derived(groupByFloor(areas, floors));
-  const columns = [
+  // Without any floor there is no floor column, heading or field.
+  const floorsOn = $derived(hasFloors(floors));
+  const columns = $derived([
     { key: 'name', label: t('admin.areas.name'), sortable: true },
-    { key: 'floor', label: t('admin.areas.floor'), value: (a: AdminArea) => floors.find((f) => f.id === a.floor_id)?.name ?? '' }
-  ];
+    ...(floorsOn ? [{ key: 'floor', label: t('admin.areas.floor'), value: (a: AdminArea) => floors.find((f) => f.id === a.floor_id)?.name ?? '' }] : [])
+  ]);
 
   async function save(e: Event) {
     e.preventDefault();
@@ -81,9 +83,9 @@
   <p class="meta">{t('admin.areas.empty')}</p>
 {:else}
   {#each groups as g (g.floor?.id ?? '')}
-    <section class="floor" aria-labelledby={`floor-${g.floor?.id ?? 'none'}`}>
-      <h2 class="floor-title" id={`floor-${g.floor?.id ?? 'none'}`}>{floorLabel(g.floor)}</h2>
-      <DataTable {columns} rows={g.areas} rowKey={(a) => a.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={floorLabel(g.floor)}>
+    <section class="floor" aria-labelledby={floorsOn ? `floor-${g.floor?.id ?? 'none'}` : undefined}>
+      {#if floorsOn}<h2 class="floor-title" id={`floor-${g.floor?.id ?? 'none'}`}>{floorLabel(g.floor)}</h2>{/if}
+      <DataTable {columns} rows={g.areas} rowKey={(a) => a.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={floorsOn ? floorLabel(g.floor) : t('admin.areas.title')}>
         {#snippet actions(a)}
           <button type="button" class="icon" aria-label={`${t('admin.edit')}: ${a.name}`} title={t('admin.edit')} onclick={() => ((act.error = ''), (form = { id: a.id, name: a.name, floor_id: a.floor_id ?? '' }))}><Icon path={mdiPencil} size="1.1em" /></button>
           <button type="button" class="danger icon" aria-label={`${t('admin.delete')}: ${a.name}`} title={t('admin.delete')} onclick={() => confirm.ask(t('admin.areas.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete'))}><Icon path={mdiDelete} size="1.1em" /></button>
@@ -97,13 +99,15 @@
   <Dialog title={form.id ? t('admin.areas.edit') : t('admin.areas.create')} oncancel={() => (form = null)}>
     <form onsubmit={save}>
       <label class="field"><span>{t('admin.areas.name')}</span><input bind:value={form.name} required /></label>
-      <label class="field">
-        <span>{t('admin.areas.floor')}</span>
-        <select bind:value={form.floor_id}>
-          <option value="">{t('floors.none')}</option>
-          {#each floors as f (f.id)}<option value={f.id}>{f.name}</option>{/each}
-        </select>
-      </label>
+      {#if floorsOn}
+        <label class="field">
+          <span>{t('admin.areas.floor')}</span>
+          <select bind:value={form.floor_id}>
+            <option value="">{t('floors.none')}</option>
+            {#each floors as f (f.id)}<option value={f.id}>{f.name}</option>{/each}
+          </select>
+        </label>
+      {/if}
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
       <div class="actions">
         <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>

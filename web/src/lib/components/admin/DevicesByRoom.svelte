@@ -2,7 +2,7 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { isMobile, type AdminArea, type AdminDevice } from '$lib/admin/types';
-  import { compareNames, floorLabel, groupByFloor, type Floor } from '$lib/floors';
+  import { compareNames, floorLabel, groupByFloor, hasFloors, type Floor } from '$lib/floors';
   import { t } from '$lib/i18n';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
 
@@ -105,7 +105,7 @@
 </details>
 
 {#each groups as g (g.floor?.id ?? '')}
-  {#if floors.length > 0}<h4 class="floor">{floorLabel(g.floor)}</h4>{/if}
+  {#if hasFloors(floors)}<h4 class="floor">{floorLabel(g.floor)}</h4>{/if}
   {#each g.areas as a (a.id)}
     {@const list = inArea(a.id)}
     <details class="room">

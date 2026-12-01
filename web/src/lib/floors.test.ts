@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from 'vitest';
-import { areaRanker, areaWithFloor, groupByFloor, sortAreas, type Floor } from './floors';
+import { areaRanker, areaWithFloor, groupByFloor, hasFloors, sortAreas, type Floor } from './floors';
 import { setLocale } from './i18n';
 
 beforeEach(() => setLocale('de'));
@@ -28,4 +28,10 @@ test('ranks and labels', () => {
   expect(rank(null)).toBe(Infinity);
   expect(areaWithFloor(areas[4], floors)).toBe('Küche (Erdgeschoss)');
   expect(areaWithFloor(areas[5], floors)).toBe('Garten');
+});
+
+test('hasFloors is the single signal for hiding floor UI', () => {
+  expect(hasFloors([])).toBe(false);
+  expect(hasFloors(undefined)).toBe(false);
+  expect(hasFloors(floors)).toBe(true);
 });
