@@ -933,10 +933,37 @@
         "ready": "bereit",
         "backoff": "wartet auf Neustart",
         "stopped": "angehalten",
-        "failed": "fehlgeschlagen"
+        "failed": "fehlgeschlagen",
+        "missing": "Dateien fehlen"
       },
       "config_invalid": "Die Konfiguration wurde abgelehnt. Bitte prüfe die Eingaben.",
-      "confirm_disable": "Das Plugin „{name}“ wird deaktiviert und angehalten; seine Geräte sind dann nicht mehr erreichbar."
+      "confirm_disable": "Das Plugin „{name}“ wird deaktiviert und angehalten; seine Geräte sind dann nicht mehr erreichbar.",
+      "github": {
+        "install_button": "Von GitHub installieren",
+        "title": "Plugin von GitHub installieren",
+        "hint": "Repository-Adresse oder „owner/repo“ (öffentliches Repository). Installiert wird das Paket des neuesten Releases für diese Plattform (…-linux-amd64.tar.gz oder …-any.tar.gz). Das Plugin wird zunächst deaktiviert. Neue Releases werden alle 6 Stunden gesucht und erst nach deinem Klick installiert.",
+        "repo": "GitHub-Repository",
+        "warning_title": "Achtung",
+        "warning": "Das Paket ist nicht signiert und läuft als Programm auf diesem Server. Installiere nur Plugins aus Repositories, denen du vertraust.",
+        "trust": "Ich vertraue diesem Repository und möchte das Plugin installieren.",
+        "install": "Installieren",
+        "open": "Repository",
+        "check": "Nach Updates suchen",
+        "update": "Aktualisieren auf {version}",
+        "update_found": "{name}: Version {version} ist verfügbar.",
+        "up_to_date": "{name} ist aktuell.",
+        "check_failed": "{name}: Suche nach Updates fehlgeschlagen ({reason}).",
+        "installed": "{name} {version} wurde installiert (deaktiviert; aktiviere es in der Liste).",
+        "updated": "{name} wurde von {previous} auf {version} aktualisiert.",
+        "reinstalled": "{name} {version} wurde neu installiert.",
+        "rejected": "Nicht installiert: {reason}",
+        "unreachable": "GitHub nicht erreichbar oder Fehler: {reason}",
+        "id_taken": "Die Plugin-ID ist schon vergeben (eingebaut, von Hand eingebunden, aus dem Marktplatz oder aus einem anderen Repository): {reason}",
+        "busy": "Es läuft gerade eine andere Installation. Bitte gleich noch einmal versuchen.",
+        "remove": "Entfernen",
+        "confirm_remove": "Das Plugin „{name}“ wird angehalten und entfernt. Konfiguration und Daten bleiben erhalten.",
+        "removed": "{name} wurde entfernt."
+      }
     },
     "widgets": {
       "title": "Widget-Pakete",
@@ -2967,7 +2994,8 @@
       "bundled": "Mitgeliefert",
       "manual": "Von Hand installiert",
       "upload": "Hochgeladen",
-      "manage": "Im Marktplatz verwalten"
+      "manage": "Im Marktplatz verwalten",
+      "github": "GitHub"
     }
   },
   "floors": {
