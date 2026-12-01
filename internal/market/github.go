@@ -1,0 +1,206 @@
+package market
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+
+	"smarthome/internal/plugins"
+)
+
+// Plugins from GitHub releases (internal/plugingh) are installed like market
+// plugins: into <data>/market/plugins through PluginOps, stopped and
+// rescanned, in the job slot of this installer. What differs is where the
+// archive comes from and who owns the ID: a plugin ID belongs either to the
+// marketplace (market_installed) or to GitHub (plugin_github).
+
+// githubStagingProbe is where an archive is unpacked before its plugin ID is
+// known; the tree is then moved to <StagingDir>/<id>.
+const githubStagingProbe = ".github-probe"
+
+// ArchiveJob is the install of a plugin archive that does not come from a
+// market source.
+type ArchiveJob struct {
+	// Fetch writes the tar.gz archive to w. It runs inside the job slot.
+	Fetch func(ctx context.Context, w io.Writer) error
+	// WantID, if set, is the ID the plugin must have (updates).
+	WantID string
+	// Claim, if set, runs once the manifest is known and the ID passed the
+	// general ownership checks; an error stops the install.
+	Claim func(ctx context.Context, m plugins.Manifest) error
+	// Commit, if set, runs after the files are in place (the record of the
+	// install); its error is returned.
+	Commit func(ctx context.Context, m plugins.Manifest) error
+}
+
+// githubOwned reports whether plugin id was installed from GitHub; a
+// database error counts as owned (the ID is then refused).
+func (i *Installer) githubOwned(ctx context.Context, id string) bool {
+	var one int
+	err := i.d.DB.QueryRowContext(ctx, `SELECT 1 FROM plugin_github WHERE plugin_id = ?`, id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false
+	}
+	if err != nil {
+		slog.Error("market: check plugin_github", "id", id, "err", err)
+	}
+	return true
+}
+
+// PluginPresent reports whether the files of plugin id are installed in the
+// market directory.
+func (i *Installer) PluginPresent(id string) bool {
+	if i.d.Plugins == nil {
+		return false
+	}
+	o, ok := i.d.Plugins.Origin(id)
+	return ok && o == plugins.OriginMarket
+}
+
+// InstallArchive installs the plugin of an archive Fetch delivers, in the
+// job slot and synchronously (ErrBusy if a job runs). Checks as for market
+// plugins (archive limits, manifest, not builtin, no topic conflict); the
+// manifest's version needs no index counterpart. A bundled or hand-placed
+// plugin of the ID, and one installed from the marketplace, refuse with
+// ErrIDTaken. A first install of the plugin is stored disabled; an update
+// keeps the enabled flag and configuration.
+func (i *Installer) InstallArchive(ctx context.Context, job ArchiveJob) (plugins.Manifest, error) {
+	if !i.supports(TypePlugin) {
+		return plugins.Manifest{}, fmt.Errorf("%w: Pakettyp %q wird nicht unterstützt", ErrInvalid, TypePlugin)
+	}
+	if err := i.acquire(); err != nil {
+		return plugins.Manifest{}, err
+	}
+	defer i.release()
+	i.takeStaged().discard(i.d.StagingDir)
+	ctx, cancel := context.WithTimeout(ctx, jobTimeout)
+	defer cancel()
+	ctx, unbind := i.bound(ctx)
+	defer unbind()
+
+	path, err := i.fetchArchive(ctx, job.Fetch)
+	if err != nil {
+		return plugins.Manifest{}, err
+	}
+	defer os.Remove(path)
+
+	probe := filepath.Join(i.d.StagingDir, githubStagingProbe)
+	defer os.RemoveAll(probe)
+	if err := i.extractPlugin(path, probe); err != nil {
+		return plugins.Manifest{}, err
+	}
+	m, err := loadStagedManifest(probe)
+	if err != nil {
+		return plugins.Manifest{}, err
+	}
+	id := m.ID
+	if job.WantID != "" && id != job.WantID {
+		return plugins.Manifest{}, artifactErr(fmt.Errorf("market: Paket enthält %s, erwartet %s", id, job.WantID))
+	}
+	if i.shadowed(id) {
+		return plugins.Manifest{}, fmt.Errorf("%w: %s ist ein eingebautes oder von Hand eingebundenes Plugin; erst aus dem Verzeichnis nehmen", ErrIDTaken, id)
+	}
+	if _, err := i.d.Sources.GetInstalled(ctx, TypePlugin, id); err == nil {
+		return plugins.Manifest{}, fmt.Errorf("%w: %s ist aus dem Marktplatz installiert", ErrIDTaken, id)
+	} else if !errors.Is(err, ErrNotFound) {
+		return plugins.Manifest{}, err
+	}
+	if job.Claim != nil {
+		if err := job.Claim(ctx, m); err != nil {
+			return plugins.Manifest{}, err
+		}
+	}
+	if err := i.d.Plugins.TopicConflict(m); err != nil {
+		return plugins.Manifest{}, kindError{ErrTopicConflict, fmt.Errorf("market: %w", err)}
+	}
+
+	// The tree moves to <staging>/<id>, where PluginOps expects it.
+	staging := filepath.Join(i.d.StagingDir, id)
+	defer os.RemoveAll(staging)
+	if err := os.RemoveAll(staging); err != nil {
+		return plugins.Manifest{}, err
+	}
+	if err := os.Rename(probe, staging); err != nil {
+		return plugins.Manifest{}, err
+	}
+	if err := i.activate(ctx, id, !i.PluginPresent(id)); err != nil {
+		return plugins.Manifest{}, err
+	}
+	if job.Commit != nil {
+		if err := job.Commit(context.WithoutCancel(ctx), m); err != nil {
+			return plugins.Manifest{}, err
+		}
+	}
+	i.notify()
+	return m, nil
+}
+
+// activate is the end of putPlugin: a first install is stored disabled,
+// then PluginOps installs the staged tree while the plugin is stopped.
+func (i *Installer) activate(ctx context.Context, id string, fresh bool) error {
+	if fresh {
+		if err := plugins.StoreDisabled(ctx, i.d.DB, id, i.now()); err != nil {
+			return err
+		}
+	}
+	return i.withPluginStopped(ctx, id, func(ctx context.Context) error { return i.d.PluginOps.Install(ctx, id) })
+}
+
+// fetchArchive runs fetch into a file in DownloadDir and returns its path.
+func (i *Installer) fetchArchive(ctx context.Context, fetch func(context.Context, io.Writer) error) (string, error) {
+	if err := os.MkdirAll(i.d.DownloadDir, 0o700); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(i.d.DownloadDir, "artifact-*")
+	if err != nil {
+		return "", err
+	}
+	err = fetch(ctx, f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// RemovePlugin uninstalls the files of a plugin that is not managed through
+// market_installed (GitHub), in the job slot and synchronously. Data and
+// configuration stay; the configuration is stored disabled, so a later
+// install starts disabled. forget, if set, runs afterwards (the record).
+func (i *Installer) RemovePlugin(ctx context.Context, id string, forget func(ctx context.Context) error) error {
+	if !i.supports(TypePlugin) {
+		return fmt.Errorf("%w: Pakettyp %q wird nicht unterstützt", ErrInvalid, TypePlugin)
+	}
+	if err := i.acquire(); err != nil {
+		return err
+	}
+	defer i.release()
+	i.takeStaged().discard(i.d.StagingDir)
+	ctx, unbind := i.bound(ctx)
+	defer unbind()
+	if i.shadowed(id) {
+		return fmt.Errorf("%w: %s", ErrIDTaken, id)
+	}
+	err := i.withPluginStopped(ctx, id, func(ctx context.Context) error { return i.d.PluginOps.Uninstall(ctx, id) })
+	if err != nil {
+		return err
+	}
+	if err := plugins.StoreDisabled(ctx, i.d.DB, id, i.now()); err != nil {
+		return err
+	}
+	if forget != nil {
+		if err := forget(ctx); err != nil {
+			return err
+		}
+	}
+	i.notify()
+	return nil
+}

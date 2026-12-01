@@ -326,7 +326,9 @@ func (i *Installer) resolve(ctx context.Context, src Source, typ, id, version st
 func (i *Installer) taken(typ, id string) bool {
 	switch typ {
 	case TypePlugin:
-		return i.shadowed(id) // a bundled or hand-placed plugin would shadow it
+		// A bundled or hand-placed plugin would shadow it; a plugin from
+		// GitHub (internal/plugingh) owns its ID.
+		return i.shadowed(id) || i.githubOwned(context.Background(), id)
 	case TypeWidget:
 		if i.d.BuiltinWidget != nil && i.d.BuiltinWidget(id) {
 			return true
@@ -700,18 +702,28 @@ func (i *Installer) extractPlugin(artifact, staging string) error {
 	return nil
 }
 
-// checkStagedManifest loads the staged manifest and checks that it is the
-// index's id and version and neither builtin nor using devices.
-func checkStagedManifest(staging, id, version string) (plugins.Manifest, error) {
+// loadStagedManifest loads the staged manifest and checks that the plugin
+// is neither builtin nor using devices.
+func loadStagedManifest(staging string) (plugins.Manifest, error) {
 	m, err := plugins.LoadManifest(staging)
 	if err != nil {
 		return plugins.Manifest{}, artifactErr(fmt.Errorf("market: Manifest ungültig: %s", manifestReason(err, staging)))
 	}
-	switch {
-	case m.ID != id || m.Version != version:
-		return plugins.Manifest{}, artifactErr(fmt.Errorf("market: Manifest ist %s %s, erwartet %s %s", m.ID, m.Version, id, version))
-	case m.Builtin || len(m.Devices) > 0:
+	if m.Builtin || len(m.Devices) > 0 {
 		return plugins.Manifest{}, artifactErr(errors.New("market: Marktplatz-Plugins dürfen nicht builtin sein und keine Geräte nutzen"))
+	}
+	return m, nil
+}
+
+// checkStagedManifest loads the staged manifest and checks that it is the
+// index's id and version and neither builtin nor using devices.
+func checkStagedManifest(staging, id, version string) (plugins.Manifest, error) {
+	m, err := loadStagedManifest(staging)
+	if err != nil {
+		return plugins.Manifest{}, err
+	}
+	if m.ID != id || m.Version != version {
+		return plugins.Manifest{}, artifactErr(fmt.Errorf("market: Manifest ist %s %s, erwartet %s %s", m.ID, m.Version, id, version))
 	}
 	return m, nil
 }
