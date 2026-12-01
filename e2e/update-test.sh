@@ -1,8 +1,9 @@
 #!/bin/sh
-# Test of deploy/homesphere (update, rollback, status) in an empty Debian
-# container. Docker is faked (a shell script that records builds, keeps a
-# container state and reports a health status); git is real, with local
-# bare repositories as "GitHub". Needs Docker and internet (apt: git).
+# Test of deploy/homesphere (update, rollback, status, check, status.json,
+# --from-request, install-agent) in an empty Debian container. Docker and
+# systemctl are faked (shell scripts that record calls, keep a container
+# state and report a health status); git is real, with local bare
+# repositories as "GitHub". Needs Docker and internet (apt: git, jq).
 #
 #   e2e/update-test.sh
 # ok never fails, so "test && ok || bad" is safe here.
@@ -18,7 +19,7 @@ fi
 
 # --- inside the container -------------------------------------------------------
 
-apt-get update -qq >/dev/null && apt-get install -y -qq git >/dev/null
+apt-get update -qq >/dev/null && apt-get install -y -qq git jq >/dev/null
 
 export HOMESPHERE_SRC=/opt/src SMARTHOME_DIR=/opt/smarthome HOMESPHERE_HEALTH_TIMEOUT=6 HOMESPHERE_KEEP=2
 F=/fake
@@ -38,6 +39,8 @@ F=/fake
 case "$1" in
 compose)
     file="$3"; sub="$4"
+    s="$(sed -n 's/.*"step":"\([a-z]*\)".*/\1/p' /opt/smarthome/data/core/update/status.json 2>/dev/null)"
+    [ -z "$s" ] || echo "$s" >>$F/steps
     case "$sub" in
     stop) echo exited >$F/health ;;
     up)
@@ -49,11 +52,18 @@ compose)
         if grep -qx "$img" $F/bad 2>/dev/null; then echo unhealthy >$F/health; else echo healthy >$F/health; fi ;;
     logs) echo "fake log" ;;
     esac ;;
-inspect) cat $F/health 2>/dev/null || echo missing ;;
+inspect)
+    s="$(sed -n 's/.*"step":"\([a-z]*\)".*/\1/p' /opt/smarthome/data/core/update/status.json 2>/dev/null)"
+    [ -z "$s" ] || echo "$s" >>$F/steps
+    cat $F/health 2>/dev/null || echo missing ;;
 version) echo amd64 ;;
 buildx)
+    s="$(sed -n 's/.*"step":"\([a-z]*\)".*/\1/p' /opt/smarthome/data/core/update/status.json 2>/dev/null)"
+    [ -z "$s" ] || echo "$s" >>$F/steps
     while [ $# -gt 0 ]; do [ "$1" = -t ] && echo "$2" >>$F/built; shift; done ;;
 run)
+    s="$(sed -n 's/.*"step":"\([a-z]*\)".*/\1/p' /opt/smarthome/data/core/update/status.json 2>/dev/null)"
+    [ -z "$s" ] || echo "$s" >>$F/steps
     while [ $# -gt 0 ]; do
         if [ "$1" = -o ]; then out="/opt/src${2#/src}"; printf '#!/bin/sh\n' >"$out"; fi
         shift
@@ -63,6 +73,25 @@ rmi) echo "$2" >>$F/removed ;;
 esac
 EOF
 chmod 0755 /usr/local/bin/docker
+
+# git wrapper: records the step status.json shows when a pull starts.
+cat >/usr/local/bin/git <<'EOF'
+#!/bin/sh
+case " $* " in
+*" pull "*)
+    s="$(sed -n 's/.*"step":"\([a-z]*\)".*/\1/p' /opt/smarthome/data/core/update/status.json 2>/dev/null)"
+    [ -z "$s" ] || echo "$s" >>/fake/steps ;;
+esac
+exec /usr/bin/git "$@"
+EOF
+chmod 0755 /usr/local/bin/git
+
+# Fake systemctl: records its calls.
+cat >/usr/local/bin/systemctl <<'EOF'
+#!/bin/sh
+echo "$*" >>/fake/systemctl
+EOF
+chmod 0755 /usr/local/bin/systemctl
 
 # Remote repositories and checkouts.
 mkrepo() { # name, files are created by the caller in /tmp/w-<name>
@@ -105,15 +134,36 @@ img() { sed -n 's/^[[:space:]]*image:[[:space:]]*//p' /opt/smarthome/compose.yam
 tag() { echo "smarthome:$(git -C /opt/src/HomeSphere rev-parse --short=12 HEAD)"; }
 nsnap() { find /opt/smarthome/snapshots -mindepth 1 -maxdepth 1 -type d | wc -l; }
 
+UPD=/opt/smarthome/data/core/update
+st() { jq -r "$1" "$UPD/status.json"; }
+
+# 0. Check without anything new: status.json with idle and the current commits.
+homesphere check >/tmp/out 2>&1 || { cat /tmp/out; bad "check"; }
+expect "$(st .state)" idle "Prüfung: Zustand idle"
+expect "$(st .available)" false "Prüfung: nichts Neues"
+expect "$(st '.current.HomeSphere')" "$(git -C /opt/src/HomeSphere rev-parse --short=12 HEAD)" "Prüfung: aktueller Commit des Kerns"
+expect "$(st '.current | keys | join(",")')" "HSP-Tuya,HomeSphere" "Prüfung: alle Checkouts"
+expect "$(st '.checked_at | length')" 20 "Prüfung: Zeitstempel"
+expect "$(stat -c %a "$UPD/status.json")" 644 "status.json 0644"
+
 # 1. First update: builds core and plugin, switches both services.
 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "erstes Update"; }
 T1="$(tag)"
+expect "$(st .state)" "done" "Update: Zustand done"
+expect "$(st .step)" "" "Update: kein Schritt mehr"
+expect "$(st '.started_at | length')" 20 "Update: Beginn gesetzt"
+expect "$(st '.finished_at | length')" 20 "Update: Ende gesetzt"
 expect "$(img)" "$T1" "erstes Update: beide Dienste auf $T1"
 expect "$(stat -c '%a %U' /opt/smarthome/plugins-extra/tuya/plugin-tuya)" "755 root" "Plugin-Programm 0755 root"
 expect "$(stat -c '%a' /opt/smarthome/plugins-extra/tuya/plugin.yaml)" "644" "plugin.yaml 0644"
 [ -f /opt/src/HSP-Tuya/go.work ] && ok "go.work angelegt" || bad "go.work fehlt"
 [ -z "$(git -C /opt/src/HSP-Tuya status --porcelain)" ] && ok "Plugin-Checkout bleibt sauber" || bad "Plugin-Checkout verändert"
 expect "$(nsnap)" 1 "ein Snapshot"
+
+# 1b. Every step was written to status.json (the fake docker recorded them).
+for step in pull build plugins snapshot switch health; do
+    grep -qx "$step" $F/steps && ok "Schritt $step in status.json" || { cat $F/steps; bad "Schritt $step fehlt"; }
+done
 
 # 2. Nothing new: no build.
 builds="$(wc -l <$F/built)"
@@ -128,11 +178,18 @@ git -C /opt/src/HomeSphere fetch -q
 echo "smarthome:$(git -C /opt/src/HomeSphere rev-parse --short=12 origin/main)" >$F/bad
 db_before="$(cat /opt/smarthome/data/core/smarthome.db)"
 if homesphere update --yes >/tmp/out 2>&1; then cat /tmp/out; bad "kaputtes Update meldet Erfolg"; fi
+expect "$(st .state)" rolled_back "kaputtes Update: Zustand rolled_back"
+grep -q "vorherige Stand" "$UPD/status.json" && ok "Klartext-Meldung im Status" || { cat "$UPD/status.json"; bad "keine Meldung"; }
+expect "$(st .available)" false "nach dem Fehlversuch ist nichts neu (Checkout ist gezogen)"
 expect "$(img)" "$T1" "kaputtes Update: zurück auf $T1"
 expect "$(cat /opt/smarthome/data/core/smarthome.db | head -n -1)" "$db_before" "Datenbank zurückgespielt (plus Neustart des alten Stands)"
 [ -f "/opt/smarthome/data/core/backups/during-$(sed 's/.*://' $F/bad)" ] && ok "Sicherungen aus dem Fehlversuch bleiben" || bad "Sicherung verloren"
 expect "$(nsnap)" 1 "Snapshot des Fehlversuchs entfernt"
 expect "$(cat $F/health)" healthy "alter Stand läuft"
+
+# 3b. A check after the failed update keeps its result.
+homesphere check >/tmp/out 2>&1 || bad "check nach Fehlversuch"
+expect "$(st .state)" rolled_back "Prüfung behält das Ergebnis des letzten Updates"
 
 # 4. Same commit again after a failed update: not "already up to date".
 : >$F/bad
@@ -184,6 +241,76 @@ homesphere rollback --yes >/dev/null 2>&1 || bad "Rollback nach 7c"
 cp /usr/local/bin/homesphere /tmp/homesphere-old && echo "# alt" >>/tmp/homesphere-old
 if sh /tmp/homesphere-old update --yes >/tmp/out 2>&1; then bad "veraltete Kopie läuft"; fi
 grep -q "veraltet" /tmp/out && ok "veraltete Kopie verweigert" || { cat /tmp/out; bad "falsche Meldung"; }
+
+# 7e. check: new commits of both repositories, newest first; the subject is
+# cut at 120 characters; the checkouts stay unchanged.
+before="$(git -C /opt/src/HomeSphere rev-parse HEAD)"
+echo a >/tmp/w-HomeSphere/a
+commit HomeSphere "Kern neu"
+sleep 1
+long="$(printf 'x%.0s' $(seq 1 200))"
+echo b >/tmp/w-HSP-Tuya/b
+commit HSP-Tuya "$long \"quoted\" \\ back"
+homesphere check >/tmp/out 2>&1 || { cat /tmp/out; bad "check mit Neuem"; }
+expect "$(st .available)" true "Prüfung: Update verfügbar"
+expect "$(st '.commits | length')" 2 "Prüfung: zwei neue Commits (Kern, Plugin)"
+expect "$(st '.commits[0].repo')" HSP-Tuya "Prüfung: neuester Commit zuerst"
+expect "$(st '.commits[0].subject | length')" 120 "Prüfung: Betreff auf 120 Zeichen gekürzt"
+expect "$(st '.commits[1].subject')" "Kern neu" "Prüfung: Betreff des Kerns"
+expect "$(st '.commits[1].sha | length')" 12 "Prüfung: Commit-ID 12 Zeichen"
+expect "$(git -C /opt/src/HomeSphere rev-parse HEAD)" "$before" "Prüfung ändert den Checkout nicht"
+# only the request files matter, never their content
+cat >"$UPD/check-request" <<'EOF'
+{"requested_at":"x","requested_by":"$(touch /tmp/pwned)`touch /tmp/pwned`; touch /tmp/pwned"}
+EOF
+homesphere check --from-request >/tmp/out 2>&1 || { cat /tmp/out; bad "check --from-request"; }
+[ ! -e "$UPD/check-request" ] && ok "check-request gelöscht" || bad "check-request bleibt"
+[ ! -e /tmp/pwned ] && ok "Inhalt der Anforderung nie ausgewertet" || bad "Inhalt ausgeführt"
+# a directory planted as status.json is replaced, not followed
+rm -f "$UPD/status.json"
+mkdir "$UPD/status.json"
+homesphere check >/tmp/out 2>&1 || { cat /tmp/out; bad "check mit Verzeichnis als status.json"; }
+[ -f "$UPD/status.json" ] && ok "status.json ersetzt ein untergeschobenes Verzeichnis" || bad "status.json fehlt"
+# while an update holds the lock, a check does nothing
+mkdir /run/homesphere-update.lock
+touch "$UPD/check-request"
+cp "$UPD/status.json" /tmp/status-before
+homesphere check --from-request >/tmp/out 2>&1 || { cat /tmp/out; bad "check bei laufendem Update"; }
+grep -q "übersprungen" /tmp/out && cmp -s "$UPD/status.json" /tmp/status-before && ok "Prüfung bei laufendem Update übersprungen" || bad "Prüfung lief trotz Sperre"
+[ -d /run/homesphere-update.lock ] && ok "fremde Sperre bleibt" || bad "fremde Sperre entfernt"
+rmdir /run/homesphere-update.lock
+
+# 7f. update --from-request deletes the request first and ends with a check.
+cat >"$UPD/request" <<'EOF'
+{"requested_at":"x","requested_by":"--force; touch /tmp/pwned"}
+EOF
+homesphere update --yes --from-request >/tmp/out 2>&1 || { cat /tmp/out; bad "update --from-request"; }
+[ ! -e "$UPD/request" ] && ok "request gelöscht" || bad "request bleibt"
+[ ! -e /tmp/pwned ] && ok "Inhalt von request nie ausgewertet" || bad "Inhalt ausgeführt"
+expect "$(st .state)" "done" "Update über Anforderung: Zustand done"
+expect "$(st .available)" false "danach ist nichts mehr neu"
+expect "$(st '.commits | length')" 0 "danach keine Commits"
+expect "$(img)" "$(tag)" "Update über Anforderung eingespielt"
+homesphere rollback --yes >/dev/null 2>&1 || bad "Rollback nach 7f"
+expect "$(img)" "$T2" "Rollback nach 7f auf den Stand davor"
+
+# 7g. Agent units are written and enabled with the paths from the environment.
+UNITD=/tmp/units
+mkdir -p $UNITD
+HOMESPHERE_SYSTEMD_DIR=$UNITD homesphere install-agent >/tmp/out 2>&1 || { cat /tmp/out; bad "install-agent"; }
+grep -qx "PathExists=$UPD/request" $UNITD/homesphere-update.path && ok "update.path wartet auf request" || bad "update.path"
+grep -qx "PathExists=$UPD/check-request" $UNITD/homesphere-check.path && ok "check.path wartet auf check-request" || bad "check.path"
+grep -qx "ExecStart=/usr/local/bin/homesphere update --yes --from-request" $UNITD/homesphere-update.service && ok "update.service" || bad "update.service"
+grep -qx "ExecStart=/usr/local/bin/homesphere check --from-request" $UNITD/homesphere-check.service && ok "check.service" || bad "check.service"
+grep -qx "OnBootSec=5min" $UNITD/homesphere-check.timer && grep -qx "OnUnitActiveSec=6h" $UNITD/homesphere-check.timer && ok "check.timer" || bad "check.timer"
+grep -qx "Environment=SMARTHOME_DIR=/opt/smarthome" $UNITD/homesphere-update.service && ok "Pfade aus der Umgebung" || bad "Umgebung"
+[ "$(grep -c '^Environment=' $UNITD/homesphere-update.service)" = 2 ] && ok "sonst keine Umgebung" || bad "zusätzliche Umgebung"
+grep -qx "enable --now homesphere-update.path homesphere-check.path homesphere-check.timer" $F/systemctl && ok "Units aktiviert" || { cat $F/systemctl; bad "nicht aktiviert"; }
+expect "$(stat -c %a "$UPD")" 700 "Verzeichnis update/ 0700"
+if HOMESPHERE_SRC='/opt/src x' HOMESPHERE_SYSTEMD_DIR=$UNITD homesphere install-agent >/tmp/out 2>&1; then bad "Pfad mit Leerzeichen akzeptiert"; fi
+ok "Pfad mit Leerzeichen abgelehnt"
+HOMESPHERE_SYSTEMD_DIR=$UNITD homesphere uninstall-agent >/tmp/out 2>&1 || { cat /tmp/out; bad "uninstall-agent"; }
+[ -z "$(ls $UNITD)" ] && ok "uninstall-agent entfernt die Units" || bad "Units bleiben"
 
 # 8. Without a terminal and without --yes it refuses before stopping.
 echo x >/tmp/w-HSP-Tuya/README

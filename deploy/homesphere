@@ -4,6 +4,9 @@
 #   homesphere update [--yes] [--force]   update to the latest main
 #   homesphere rollback [--yes]           back to the state before the last update
 #   homesphere status                     installed commits, image, snapshots
+#   homesphere check [--from-request]     look for new commits, write status.json
+#   homesphere install-agent              systemd units for the web interface (root)
+#   homesphere uninstall-agent            remove them again
 #
 # Until an image is published, the server builds HomeSphere itself from git
 # checkouts under $HOMESPHERE_SRC: HomeSphere/ (core) and HSP-*/ (plugins,
@@ -26,8 +29,17 @@
 # devices, history, settings) are lost; backups under data/core/backups
 # stay.
 #
+# Web interface: the core runs in a container without access to the host. It
+# asks for a check or an update with files in $SMARTHOME_DIR/data/core/update/
+# (request, check-request) and reads status.json from there. Both are only
+# triggers: the content of a request file is never read, and --from-request
+# deletes it first. install-agent installs the systemd units that start
+# "homesphere update --yes --from-request" / "homesphere check --from-request"
+# when a file appears (and a check every 6 hours). status.json is written by
+# check and by every step of update.
+#
 # Environment:
-#   HOMESPHERE_SRC    git checkouts (default /opt/src)
+#   HOMESPHERE_SRC   git checkouts (default /opt/src)
 #   SMARTHOME_DIR     installation directory (default /opt/smarthome)
 #   HOMESPHERE_KEEP   snapshots to keep (default 3)
 #   HOMESPHERE_HEALTH_TIMEOUT  seconds to wait for "healthy" (default 300)
@@ -45,26 +57,38 @@ PLUGINS="$DIR/plugins-extra"
 # after a successful update and kept in every snapshot.
 INSTALLED="$DIR/installed-commits"
 CONTAINER=smarthome
+# The directory the core shares with the host (owned by the core user: root
+# only ever writes there with a rename) and the root-owned state status.json
+# is assembled from.
+UPD="$DIR/data/core/update"
+STATE="$DIR/update-state"
+SYSTEMD_DIR="${HOMESPHERE_SYSTEMD_DIR:-/etc/systemd/system}"
+BIN=/usr/local/bin/homesphere
 LOCK=/run/homesphere-update.lock
 # Same Go image as deploy/Dockerfile.
 GO_IMAGE="golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea"
 
 say() { printf '%s\n' "$*"; }
-fail() { printf 'Fehler: %s\n' "$*" >&2; exit 1; }
+# fail ends the command; the EXIT trap (finish) records the message in
+# status.json while an update runs.
+STATUS_MSG=""
+fail() { STATUS_MSG="$*"; printf 'Fehler: %s\n' "$*" >&2; exit 1; }
 
 usage() {
-    say "Aufruf: homesphere update [--yes] [--force] | rollback [--yes] | status"
+    say "Aufruf: homesphere update [--yes] [--force] [--from-request] | rollback [--yes] | status | check [--from-request] | install-agent | uninstall-agent"
     say "Umgebung: HOMESPHERE_SRC (Standard /opt/src), SMARTHOME_DIR (Standard /opt/smarthome), HOMESPHERE_KEEP (Standard 3)"
 }
 
 YES=0
 FORCE=0
+FROM_REQUEST=0
 CMD="${1:-}"
 [ $# -gt 0 ] && shift
 for arg in "$@"; do
     case "$arg" in
     --yes | -y) YES=1 ;;
     --force) FORCE=1 ;;
+    --from-request) FROM_REQUEST=1 ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
     esac
@@ -83,10 +107,141 @@ confirm() {
 
 need_root() { [ "$(id -u)" -eq 0 ] || fail "bitte als root ausführen (sudo homesphere $CMD)"; }
 
-lock() {
-    mkdir "$LOCK" 2>/dev/null || fail "ein anderes Update läuft bereits ($LOCK; nach einem Absturz von Hand löschen)"
-    trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+# try_lock takes the lock (finish releases it on exit); false if it is held.
+try_lock() {
+    mkdir "$LOCK" 2>/dev/null || return 1
+    trap finish EXIT
     trap 'exit 130' INT TERM
+}
+
+lock() { try_lock || fail "ein anderes Update läuft bereits ($LOCK; nach einem Absturz von Hand löschen)"; }
+
+# --- status.json --------------------------------------------------------------
+#
+# {"checked_at","state","step","started_at","finished_at","message",
+#  "current":{repo:sha},"available","commits":[{repo,sha,date,subject}]}
+#
+# Assembled from two fragments in $STATE (root-owned, so nothing the core
+# writes ends up in it): check.json (written by check) and result.json (the
+# outcome of the last update). RESULT holds the fragment of a running update.
+# The file is written atomically (temp file in $STATE, rename) and a failure
+# to write it never fails the command it reports on.
+
+TAB="$(printf '\t')"
+STATUS_ACTIVE=0
+STATUS_DONE=0
+FAIL_STATE=failed
+STARTED="${HOMESPHERE_STARTED:-}"
+RESULT=""
+
+now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# js prints $1 as the inside of a JSON string (control characters dropped).
+js() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+# result_fragment STATE STEP STARTED FINISHED MESSAGE
+result_fragment() {
+    printf '"state":"%s","step":"%s","started_at":"%s","finished_at":"%s","message":"%s"' \
+        "$1" "$2" "$3" "$4" "$(js "$5")"
+}
+
+emit_status() {
+    [ -d "$DIR/data/core" ] || return 0
+    if [ ! -d "$UPD" ]; then
+        mkdir -p "$UPD" || return 0
+        chmod 0700 "$UPD"
+        chown "$(stat -c %u:%g "$DIR/data/core")" "$UPD" 2>/dev/null || true
+    fi
+    mkdir -p "$STATE" || return 0
+    r="$RESULT"
+    [ -n "$r" ] || r="$(cat "$STATE/result.json" 2>/dev/null || true)"
+    [ -n "$r" ] || r="$(result_fragment idle "" "" "" "")"
+    c="$(cat "$STATE/check.json" 2>/dev/null || true)"
+    [ -n "$c" ] || c='"checked_at":"","current":{},"available":false,"commits":[]'
+    printf '{%s,%s}\n' "$r" "$c" >"$STATE/status.tmp"
+    chmod 0644 "$STATE/status.tmp"
+    # A symlink the core planted as status.json is replaced by the rename; a
+    # directory has to go first (rm does not follow links).
+    if [ -d "$UPD/status.json" ] && [ ! -L "$UPD/status.json" ]; then rm -rf "${UPD:?}/status.json"; fi
+    mv -fT "$STATE/status.tmp" "$UPD/status.json"
+}
+
+write_status() { emit_status 2>/dev/null || true; }
+
+# set_step STEP: the update is running (started_at stays the first one).
+set_step() {
+    [ -n "$STARTED" ] || STARTED="$(now_utc)"
+    RESULT="$(result_fragment running "$1" "$STARTED" "" "")"
+    write_status
+}
+
+# do_check fetches every checkout and writes check.json: HEAD of each and
+# the commits upstream has beyond it (newest first, at most 30). The
+# checkouts themselves stay unchanged.
+do_check() {
+    mkdir -p "$STATE" 2>/dev/null || return 0
+    tmp="$STATE/commits.tmp"
+    : >"$tmp"
+    current=""
+    for repo in "$CORE" $(plugin_repos); do
+        [ -d "$repo/.git" ] || continue
+        name="$(basename "$repo")"
+        case "$name" in *%*) continue ;; esac
+        sha="$(git -C "$repo" rev-parse --short=12 HEAD 2>/dev/null)" || continue
+        current="${current:+$current,}\"$(js "$name")\":\"$(js "$sha")\""
+        GIT_TERMINAL_PROMPT=0 git -C "$repo" fetch --quiet 2>/dev/null || say "Prüfung: git fetch in $name fehlgeschlagen" >&2
+        git -C "$repo" rev-parse -q --verify '@{u}' >/dev/null 2>&1 || continue
+        git -C "$repo" log -n 30 --abbrev=12 --format="%ct$TAB$name$TAB%h$TAB%cs$TAB%s" 'HEAD..@{u}' >>"$tmp" 2>/dev/null || true
+    done
+    # epoch descending, repo and sha as a fixed tie-break
+    sort -t "$TAB" -k1,1nr -k2,2 -k3,3 "$tmp" >"$tmp.sorted"
+    out=""
+    n=0
+    while IFS="$TAB" read -r _ repo sha date subject; do
+        [ -n "$sha" ] || continue
+        n=$((n + 1))
+        [ "$n" -le 30 ] || break
+        subject="$(printf '%s' "$subject" | tr -d '\000-\037' | cut -c1-120)"
+        out="${out:+$out,}{\"repo\":\"$(js "$repo")\",\"sha\":\"$(js "$sha")\",\"date\":\"$(js "$date")\",\"subject\":\"$(js "$subject")\"}"
+    done <"$tmp.sorted"
+    rm -f "$tmp" "$tmp.sorted"
+    avail=false
+    [ -z "$out" ] || avail=true
+    printf '"checked_at":"%s","current":{%s},"available":%s,"commits":[%s]' "$(now_utc)" "$current" "$avail" "$out" >"$STATE/check.json.tmp"
+    mv -f "$STATE/check.json.tmp" "$STATE/check.json"
+}
+
+# consume_request NAME removes a request file without reading it.
+consume_request() {
+    [ "$FROM_REQUEST" -eq 1 ] || return 0
+    rm -rf "${UPD:?}/$1" 2>/dev/null || true
+}
+
+# finish is the EXIT trap: it records the outcome of an update in
+# status.json, checks again so "available" is right, and releases the lock.
+finish() {
+    rc=$?
+    trap - EXIT
+    if [ "$STATUS_ACTIVE" -eq 1 ] && [ "$STATUS_DONE" -eq 0 ]; then
+        msg="$STATUS_MSG"
+        [ -n "$msg" ] || msg="Abgebrochen oder unerwartet beendet (Exit-Code $rc)."
+        STATUS_DONE=1
+        RESULT="$(result_fragment "$FAIL_STATE" "" "${STARTED:-$(now_utc)}" "$(now_utc)" "$msg")"
+    fi
+    if [ "$STATUS_ACTIVE" -eq 1 ]; then
+        if mkdir -p "$STATE" 2>/dev/null; then printf '%s' "$RESULT" >"$STATE/result.json" 2>/dev/null || true; fi
+        RESULT=""
+        do_check 2>/dev/null || true
+        write_status
+    fi
+    rmdir "$LOCK" 2>/dev/null || true
+    exit "$rc"
+}
+
+# finish_ok ends an update (or "already current") successfully.
+finish_ok() {
+    STATUS_DONE=1
+    RESULT="$(result_fragment "done" "" "${STARTED:-$(now_utc)}" "$(now_utc)" "$1")"
 }
 
 compose() { docker compose -f "$COMPOSE" "$@"; }
@@ -257,9 +412,12 @@ cmd_status() {
 
 cmd_update() {
     need_root
+    consume_request request
     [ -f "$COMPOSE" ] || fail "$COMPOSE fehlt – erst installieren (deploy/install.sh)"
     [ -d "$CORE/.git" ] || fail "$CORE fehlt (git-Checkout von HomeSphere)"
     lock
+    STATUS_ACTIVE=1
+    set_step pull
 
     say "Hole Änderungen …"
     pull_repo "$CORE"
@@ -279,7 +437,7 @@ cmd_update() {
         set --
         [ "$YES" -eq 1 ] && set -- "$@" --yes
         [ "$FORCE" -eq 1 ] && set -- "$@" --force
-        HOMESPHERE_REEXEC=1 exec /usr/local/bin/homesphere update "$@"
+        HOMESPHERE_STARTED="$STARTED" HOMESPHERE_REEXEC=1 exec /usr/local/bin/homesphere update "$@"
     fi
 
     # Compared with what runs, not with the checkouts before the pull: after
@@ -288,12 +446,14 @@ cmd_update() {
     for repo in $(plugin_repos); do wanted="$wanted $(basename "$repo")@$(git -C "$repo" rev-parse HEAD)"; done
     if [ "$(cat "$INSTALLED" 2>/dev/null || true)" = "$wanted" ] && [ "$FORCE" -eq 0 ]; then
         say "Bereits aktuell ($(git -C "$CORE" log -1 --format='%h %s')). Neu bauen erzwingen: homesphere update --force"
+        finish_ok "Bereits aktuell ($(git -C "$CORE" log -1 --format='%h %s'))."
         return 0
     fi
 
     commit="$(git -C "$CORE" rev-parse --short=12 HEAD)"
     image="smarthome:$commit"
     old_image="$(current_image)"
+    set_step build
     say "Baue $image (die laufende Version bleibt bis zum Umschalten aktiv) …"
     docker buildx build -f "$CORE/deploy/Dockerfile" --build-arg VERSION="0.6.0-dev+$commit" --load -t "$image" "$CORE" ||
         fail "Image lässt sich nicht bauen – nichts geändert"
@@ -301,6 +461,7 @@ cmd_update() {
     new_plugins="$DIR/plugins-extra.new"
     rm -rf "$new_plugins"
     mkdir -p "$new_plugins"
+    set_step plugins
     build_plugins "$new_plugins"
 
     confirm "HomeSphere jetzt kurz stoppen und auf $image umstellen?"
@@ -311,19 +472,22 @@ cmd_update() {
         sleep 1
         name="$(date +%Y%m%d-%H%M%S)"
     done
+    set_step snapshot
     say "Stoppe HomeSphere und lege Snapshot $name an …"
     compose stop "$CONTAINER"
     snapshot "$name"
 
+    set_step switch
     sed "s|^\([[:space:]]*image:[[:space:]]*\)${old_image}[[:space:]]*\$|\1$image|" "$COMPOSE" >"$COMPOSE.new"
     mv "$COMPOSE.new" "$COMPOSE"
     rm -rf "$PLUGINS"
     mv "$new_plugins" "$PLUGINS"
 
     say "Starte $image …"
-    if compose up -d && wait_healthy; then
+    if compose up -d && { set_step health; wait_healthy; }; then
         say "$wanted" >"$INSTALLED"
         prune
+        finish_ok "HomeSphere läuft mit $image."
         say "Fertig: HomeSphere läuft mit $image. Zurück zum vorherigen Stand: homesphere rollback"
         return 0
     fi
@@ -335,9 +499,107 @@ cmd_update() {
     compose up -d
     if wait_healthy; then
         rm -rf "${SNAPDIR:?}/$name"
+        FAIL_STATE=rolled_back
         fail "Update fehlgeschlagen, der vorherige Stand ($old_image) läuft wieder. Image $image bleibt zur Analyse."
     fi
     fail "Update fehlgeschlagen und der vorherige Stand startet nicht – Protokoll: docker compose -f $COMPOSE logs"
+}
+
+# cmd_check: look for new commits (status.json). A running update owns the
+# checkouts: then the check is skipped without a trace.
+cmd_check() {
+    need_root
+    consume_request check-request
+    try_lock || { say "Ein Update läuft – Prüfung übersprungen."; return 0; }
+    do_check
+    write_status
+}
+
+# --- systemd agent --------------------------------------------------------------
+
+UNITS="homesphere-update.path homesphere-update.service homesphere-check.path homesphere-check.service homesphere-check.timer"
+
+# check_unit_path rejects values that would need quoting in a unit file.
+check_unit_path() {
+    case "$2" in /*) ;; *) fail "$1 muss ein absoluter Pfad sein" ;; esac
+    case "$2" in *[!A-Za-z0-9._/-]*) fail "$1 darf nur A-Z a-z 0-9 . _ / - enthalten (für die systemd-Units)" ;; esac
+}
+
+cmd_install_agent() {
+    need_root
+    check_unit_path SMARTHOME_DIR "$DIR"
+    check_unit_path HOMESPHERE_SRC "$SRC"
+    [ -x "$BIN" ] || fail "$BIN fehlt – erst installieren (install -m 0755 deploy/homesphere $BIN)"
+    [ -d "$DIR/data/core" ] || fail "$DIR/data/core fehlt – erst installieren (deploy/install.sh)"
+    mkdir -p "$UPD"
+    chmod 0700 "$UPD"
+    chown "$(stat -c %u:%g "$DIR/data/core")" "$UPD" 2>/dev/null || true
+    env_lines="Environment=SMARTHOME_DIR=$DIR
+Environment=HOMESPHERE_SRC=$SRC"
+    cat >"$SYSTEMD_DIR/homesphere-update.path" <<UNIT
+[Unit]
+Description=HomeSphere: update requested from the web interface
+
+[Path]
+PathExists=$UPD/request
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    cat >"$SYSTEMD_DIR/homesphere-update.service" <<UNIT
+[Unit]
+Description=HomeSphere: update
+
+[Service]
+Type=oneshot
+$env_lines
+ExecStart=$BIN update --yes --from-request
+UNIT
+    cat >"$SYSTEMD_DIR/homesphere-check.path" <<UNIT
+[Unit]
+Description=HomeSphere: update check requested from the web interface
+
+[Path]
+PathExists=$UPD/check-request
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    cat >"$SYSTEMD_DIR/homesphere-check.service" <<UNIT
+[Unit]
+Description=HomeSphere: check for updates
+
+[Service]
+Type=oneshot
+$env_lines
+ExecStart=$BIN check --from-request
+UNIT
+    cat >"$SYSTEMD_DIR/homesphere-check.timer" <<UNIT
+[Unit]
+Description=HomeSphere: check for updates regularly
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=6h
+Unit=homesphere-check.service
+
+[Install]
+WantedBy=timers.target
+UNIT
+    chmod 0644 "$SYSTEMD_DIR"/homesphere-*.path "$SYSTEMD_DIR"/homesphere-*.service "$SYSTEMD_DIR"/homesphere-*.timer
+    systemctl daemon-reload
+    systemctl enable --now homesphere-update.path homesphere-check.path homesphere-check.timer
+    # A first check right away, so the web interface sees the agent.
+    systemctl start --no-block homesphere-check.service
+    say "Agent installiert: die Oberfläche kann jetzt prüfen und aktualisieren (Verwaltung, System, Aktualisierung)."
+}
+
+cmd_uninstall_agent() {
+    need_root
+    systemctl disable --now homesphere-update.path homesphere-check.path homesphere-check.timer || true
+    for u in $UNITS; do rm -f "$SYSTEMD_DIR/$u"; done
+    systemctl daemon-reload
+    say "Agent entfernt."
 }
 
 cmd_rollback() {
@@ -360,6 +622,9 @@ case "$CMD" in
 update) cmd_update ;;
 rollback) cmd_rollback ;;
 status) cmd_status ;;
+check) cmd_check ;;
+install-agent) cmd_install_agent ;;
+uninstall-agent) cmd_uninstall_agent ;;
 -h | --help | help) usage ;;
 *) usage >&2; exit 2 ;;
 esac
