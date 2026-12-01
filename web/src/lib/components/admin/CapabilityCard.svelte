@@ -40,20 +40,22 @@
   <div class="head">
     <Icon path={iconPath(null, cap.display_type)} size="1.25em" />
     <h3 id={`${uid}-h`}>{cap.name}</h3>
-    {#if onstats}
-      <button type="button" class="secondary small" aria-label={t('admin.statistics.open_for', { name: cap.name })} onclick={onstats}>
-        <Icon path={appIcons.chart} size="1.1em" />{t('admin.statistics.open')}
+    <div class="tools">
+      {#if onstats}
+        <button type="button" class="secondary small" aria-label={t('admin.statistics.open_for', { name: cap.name })} onclick={onstats}>
+          <Icon path={appIcons.chart} size="1.1em" />{t('admin.statistics.open')}
+        </button>
+      {/if}
+      <button
+        type="button"
+        class="secondary small icon-only"
+        aria-label={t('admin.devices.cap_settings_for', { name: cap.name })}
+        title={t('admin.devices.cap_settings')}
+        onclick={onsettings}
+      >
+        <Icon path={appIcons.edit} size="1.1em" />
       </button>
-    {/if}
-    <button
-      type="button"
-      class="secondary small icon-only"
-      aria-label={t('admin.devices.cap_settings_for', { name: cap.name })}
-      title={t('admin.devices.cap_settings')}
-      onclick={onsettings}
-    >
-      <Icon path={appIcons.edit} size="1.1em" />
-    </button>
+    </div>
   </div>
   {#if value}<p class="value">{value}</p>{/if}
   {#if view && hasControl}
@@ -72,17 +74,23 @@
   }
   .head {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
+  }
+  /* The buttons stay on the name's line, at the end of the card. */
+  .tools {
+    display: flex;
+    gap: var(--space-2);
+    margin-left: auto;
+    flex: none;
   }
   .head :global(svg) {
     flex: none;
     color: var(--color-text-muted);
   }
   h3 {
-    /* Wraps the buttons below rather than squeezing the name into a column. */
-    flex: 1 1 8rem;
+    /* Takes the room left of the buttons and wraps inside it. */
+    flex: 1 1 0;
     min-width: 0;
     margin: 0;
     font-size: 0.95rem;
