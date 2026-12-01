@@ -192,18 +192,33 @@ func (i *Installer) undo(parent context.Context, id string, fresh bool) {
 		return
 	}
 	slog.Error("market: undo install after a failed record failed, plugin stored disabled", "plugin", id, "fresh", fresh, "err", err)
-	// A fresh context: the undo may have used up its own timeout.
-	dctx, dcancel := context.WithTimeout(context.WithoutCancel(parent), 10*time.Second)
-	defer dcancel()
-	if derr := plugins.StoreDisabled(dctx, i.d.DB, id, i.now()); derr != nil {
+	// Fresh contexts, one per step: the undo may have used up its own
+	// timeout, and a slow stop must not starve the others.
+	step := func(d time.Duration) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.WithoutCancel(parent), d)
+	}
+	dctx, dcancel := step(10 * time.Second)
+	derr := plugins.StoreDisabled(dctx, i.d.DB, id, i.now())
+	dcancel()
+	if derr != nil {
 		slog.Error("market: store plugin disabled", "plugin", id, "err", derr)
 	}
 	// withPluginStopped has rescanned already and may have restarted the
-	// plugin while it was still enabled: stop it, then rescan as disabled.
-	if serr := i.d.Plugins.Stopped(dctx, id); serr != nil {
+	// plugin while it was still enabled: stop it again.
+	sctx, scancel := step(undoTimeout)
+	serr := i.d.Plugins.Stopped(sctx, id)
+	scancel()
+	if serr != nil {
 		slog.Error("market: stop plugin after a failed undo", "plugin", id, "err", serr)
+		return
 	}
-	if rerr := i.d.Plugins.Rescan(dctx, id); rerr != nil {
+	// Rescan only once it is recorded disabled; otherwise it stays stopped.
+	if derr != nil {
+		return
+	}
+	rctx, rcancel := step(10 * time.Second)
+	defer rcancel()
+	if rerr := i.d.Plugins.Rescan(rctx, id); rerr != nil {
 		slog.Error("market: rescan plugin after a failed undo", "plugin", id, "err", rerr)
 	}
 }
