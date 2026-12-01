@@ -66,6 +66,9 @@ export function areaRanker(areas: FloorArea[], floors: Floor[]): (areaId: string
   return (id) => (id ? (rank.get(id) ?? Infinity) : Infinity);
 }
 
+/** Whether any floor exists: without one every floor field, column and heading is hidden. */
+export const hasFloors = (floors: Floor[] | null | undefined) => (floors?.length ?? 0) > 0;
+
 /** The name of a floor group ("Ohne Etage" for the areas without one). */
 export const floorLabel = (f: Floor | null) => f?.name ?? t('floors.none');
 

@@ -9,11 +9,13 @@ const json = (body: unknown, status = 200) =>
     status,
     headers: { 'Content-Type': 'application/json' }
   });
+let noFloors = false;
 let calls: { method: string; url: string; body?: unknown }[];
 
 beforeEach(() => {
   locale.set('de');
   calls = [];
+  noFloors = false;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -30,7 +32,7 @@ beforeEach(() => {
             { id: 'k', name: 'Küche', position: 5, floor_id: 'eg' },
             { id: 'g', name: 'Garten', position: 1, floor_id: null }
           ],
-          floors: [
+          floors: noFloors ? [] : [
             { id: 'eg', name: 'Erdgeschoss', level: 0, icon: '' },
             { id: 'og', name: 'Obergeschoss', level: 1, icon: '' }
           ]
@@ -84,4 +86,24 @@ test('renaming a room sends its floor only when it changed (sending it fixes the
     await waitFor(() => expect(patches().at(-1)).toMatchObject({ url: `/api/v1/admin/areas/${id}`, body: { name } }));
     expect(patches().at(-1)!.body).not.toHaveProperty('floor_id');
   }
+});
+
+test('without any floor: no floor heading, column or field; the floor page stays reachable', async () => {
+  noFloors = true;
+  render(Page);
+  await screen.findByText('Küche');
+  expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
+  expect(screen.queryByRole('columnheader', { name: 'Etage' })).toBeNull();
+  expect(screen.getByRole('link', { name: /Etagen/ })).toBeTruthy();
+  await fireEvent.click(screen.getAllByRole('button', { name: /^Bearbeiten: / })[0]);
+  expect(screen.queryByLabelText('Etage')).toBeNull();
+  expect(screen.getByLabelText('Name')).toBeTruthy();
+});
+
+test('with a floor: the floor field is in the edit dialog and the column is shown', async () => {
+  render(Page);
+  await screen.findByText('Küche');
+  expect(screen.getAllByRole('columnheader', { name: 'Etage' }).length).toBeGreaterThan(0);
+  await fireEvent.click(screen.getAllByRole('button', { name: /^Bearbeiten: / })[0]);
+  expect(screen.getByLabelText('Etage')).toBeTruthy();
 });

@@ -99,3 +99,13 @@ test('a partly failed bulk assignment reports what was saved, keeps only the res
   expect((screen.getByLabelText('Aktor auswählen') as HTMLInputElement).checked).toBe(true);
   expect(screen.getByLabelText('Ausgewählte (1) zuweisen an')).toBeTruthy();
 });
+
+test('without any floor there are no floor headings; with floors there are', () => {
+  const flat = areas.map((a) => ({ ...a, floor_id: null }));
+  const { unmount } = render(DevicesByRoom, { devices, areas: flat, floors: [], pluginName: (id: string) => id, onchanged: () => {} });
+  expect(screen.queryAllByRole('heading', { level: 4 })).toHaveLength(0);
+  expect(screen.getAllByText('Küche').length).toBeGreaterThan(0);
+  unmount();
+  render(DevicesByRoom, { devices, areas, floors, pluginName: (id: string) => id, onchanged: () => {} });
+  expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual(['Erdgeschoss', 'Obergeschoss']);
+});
