@@ -248,8 +248,9 @@ func (r *Registry) publish(e *effects) {
 //  6. Capabilities the plugin no longer reports are removed; a device left
 //     without capabilities and without plugin devices is deleted.
 //
-// Capabilities already known keep their device, name and administrator
-// settings; key, confirms_state and attributes follow the plugin. The type
+// Names follow the plugin until an administrator renames them (see
+// followDeviceNameTx, followCapabilityNameTx). Capabilities already known
+// keep their device and administrator settings; key, confirms_state and attributes follow the plugin. The type
 // of a capability never changes ("ein Schloss ist ein Schloss"): reported
 // with another type, the old capability is removed with its grants and a new
 // one (new ID, defaults of the new type) is created.
@@ -265,6 +266,9 @@ func (r *Registry) UpsertFromPlugin(ctx context.Context, pluginID string, d Plug
 			return err
 		}
 		if err := suggestFloorTx(ctx, tx, devID, d, eff); err != nil {
+			return err
+		}
+		if err := followDeviceNameTx(ctx, tx, devID, d.Name, eff); err != nil {
 			return err
 		}
 		if err := replaceIdentifiers(ctx, tx, pluginID, d.ExternalID, idents); err != nil {
@@ -431,9 +435,38 @@ func (r *Registry) createImportedDevice(ctx context.Context, tx *sql.Tx, d Plugi
 		area, fromImport = id, 1
 	}
 	id := ids.New()
-	_, err := tx.ExecContext(ctx, `INSERT INTO devices (id, name, area_id, manufacturer, model, area_from_import, created_at)
-		VALUES (?,?,?,?,?,?,?)`, id, name, area, strings.TrimSpace(d.Manufacturer), strings.TrimSpace(d.Model), fromImport, ts(time.Now()))
+	_, err := tx.ExecContext(ctx, `INSERT INTO devices (id, name, plugin_name, area_id, manufacturer, model, area_from_import, created_at)
+		VALUES (?,?,?,?,?,?,?,?)`, id, name, name, area, strings.TrimSpace(d.Manufacturer), strings.TrimSpace(d.Model), fromImport, ts(time.Now()))
 	return id, err
+}
+
+// followDeviceNameTx lets the name of a device follow the name its plugin
+// reports, unless an administrator renamed it: plugin_name holds the last
+// reported name, so name == plugin_name means "not renamed". A device that
+// several plugin devices belong to (merged) keeps its name, as the plugins
+// would overwrite each other; an empty report changes nothing.
+func followDeviceNameTx(ctx context.Context, tx *sql.Tx, devID, reported string, eff *effects) error {
+	reported = strings.TrimSpace(reported)
+	if reported == "" {
+		return nil
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM plugin_devices WHERE device_id = ?`, devID).Scan(&n); err != nil {
+		return err
+	}
+	if n != 1 {
+		return nil
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE devices SET plugin_name = ?,
+		name = CASE WHEN plugin_name IS NOT NULL AND name = plugin_name THEN ? ELSE name END
+		WHERE id = ? AND is_group = 0 AND (plugin_name IS NOT ? OR name <> ?)`, reported, reported, devID, reported, reported)
+	if err != nil {
+		return err
+	}
+	if c, _ := res.RowsAffected(); c > 0 {
+		eff.device(devID)
+	}
+	return nil
 }
 
 // findOrCreateArea returns the area with this name (case-insensitive; the
@@ -505,6 +538,9 @@ func (r *Registry) upsertCapability(ctx context.Context, tx *sql.Tx, pluginID, e
 		if n, _ := res.RowsAffected(); n > 0 {
 			eff.device(curDev)
 		}
+		if err := followCapabilityNameTx(ctx, tx, capID, curDev, capabilityName(pc), eff); err != nil {
+			return nil, err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE capability_sources SET external_device_id = ?
 			WHERE plugin_id = ? AND external_capability_id = ?`, extDev, pluginID, pc.ExternalID)
 		return nil, err
@@ -524,17 +560,11 @@ func (r *Registry) upsertCapability(ctx context.Context, tx *sql.Tx, pluginID, e
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	name := strings.TrimSpace(pc.Name)
-	if name == "" {
-		name = pc.Key
-	}
-	if name == "" {
-		name = pc.ExternalID
-	}
+	name := capabilityName(pc)
 	capID = ids.New()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO capabilities (id, device_id, key, name, type, security_relevant, confirms_state, attributes, disabled, position)
-		VALUES (?,?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(position)+1, 0) FROM capabilities WHERE device_id = ?))`,
-		capID, target, pc.Key, name, string(pc.Type), b2i(DefaultSecurityRelevant(pc.Type)), b2i(pc.ConfirmsState), attrs, b2i(pc.Diagnostic), target); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO capabilities (id, device_id, key, name, plugin_name, type, security_relevant, confirms_state, attributes, disabled, position)
+		VALUES (?,?,?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(position)+1, 0) FROM capabilities WHERE device_id = ?))`,
+		capID, target, pc.Key, name, name, string(pc.Type), b2i(DefaultSecurityRelevant(pc.Type)), b2i(pc.ConfirmsState), attrs, b2i(pc.Diagnostic), target); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO capability_state (capability_id) VALUES (?)`, capID); err != nil {
@@ -546,6 +576,40 @@ func (r *Registry) upsertCapability(ctx context.Context, tx *sql.Tx, pluginID, e
 	}
 	eff.device(target)
 	return left, nil
+}
+
+// capabilityName is the name a plugin gives pc, with fallbacks to its key and
+// external ID.
+func capabilityName(pc PluginCapability) string {
+	if name := strings.TrimSpace(pc.Name); name != "" {
+		return name
+	}
+	if pc.Key != "" {
+		return pc.Key
+	}
+	return pc.ExternalID
+}
+
+// followCapabilityNameTx is followDeviceNameTx for capabilities; a capability
+// with several sources keeps its name.
+func followCapabilityNameTx(ctx context.Context, tx *sql.Tx, capID, devID, reported string, eff *effects) error {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM capability_sources WHERE capability_id = ?`, capID).Scan(&n); err != nil {
+		return err
+	}
+	if n != 1 {
+		return nil
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE capabilities SET plugin_name = ?,
+		name = CASE WHEN plugin_name IS NOT NULL AND name = plugin_name THEN ? ELSE name END
+		WHERE id = ? AND (plugin_name IS NOT ? OR name <> ?)`, reported, reported, capID, reported, reported)
+	if err != nil {
+		return err
+	}
+	if c, _ := res.RowsAffected(); c > 0 {
+		eff.device(devID)
+	}
+	return nil
 }
 
 // removeCapabilitiesTx drops the plugin's sources for extDev whose external
