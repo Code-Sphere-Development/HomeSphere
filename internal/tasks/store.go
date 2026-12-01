@@ -131,13 +131,14 @@ func exists(ctx context.Context, q queryer, table, id string) (bool, error) {
 // ---- Lists ----
 
 const listCols = `id, name, icon, COALESCE(area_id,''), COALESCE(person_id,''), notify_due,
-	notify_overdue_time, created_at, updated_at`
+	notify_overdue_time, created_at, updated_at, source_kind, plugin_id, external_id, sync_error`
 
 func scanList(r rowScanner) (List, error) {
 	var l List
 	var notify int
 	var created, updated string
-	if err := r.Scan(&l.ID, &l.Name, &l.Icon, &l.AreaID, &l.PersonID, &notify, &l.NotifyOverdueTime, &created, &updated); err != nil {
+	if err := r.Scan(&l.ID, &l.Name, &l.Icon, &l.AreaID, &l.PersonID, &notify, &l.NotifyOverdueTime, &created, &updated,
+		&l.SourceKind, &l.PluginID, &l.ExternalID, &l.SyncError); err != nil {
 		return List{}, err
 	}
 	l.NotifyDue = notify != 0
@@ -387,16 +388,18 @@ func (s *Store) SetAccess(ctx context.Context, listID string, entries []AccessEn
 
 const taskCols = `id, list_id, title, notes, COALESCE(due_date,''), COALESCE(due_time,''),
 	COALESCE(assignee_id,''), recurrence, rotation, done_at, COALESCE(done_by,''), COALESCE(created_by,''),
-	created_at, updated_at`
+	created_at, updated_at, external_id, external_recurring`
 
 func scanTask(r rowScanner) (Task, error) {
 	var t Task
 	var rule, rotation, created, updated string
 	var doneAt sql.NullString
+	var extRecurring int
 	if err := r.Scan(&t.ID, &t.ListID, &t.Title, &t.Notes, &t.DueDate, &t.DueTime, &t.AssigneeID,
-		&rule, &rotation, &doneAt, &t.DoneBy, &t.CreatedBy, &created, &updated); err != nil {
+		&rule, &rotation, &doneAt, &t.DoneBy, &t.CreatedBy, &created, &updated, &t.ExternalID, &extRecurring); err != nil {
 		return Task{}, err
 	}
+	t.ExternalRecurring = extRecurring != 0
 	var err error
 	if t.Rule, err = ParseRule(rule); err != nil {
 		return Task{}, err

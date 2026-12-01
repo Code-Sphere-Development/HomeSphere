@@ -24,6 +24,13 @@ var (
 	// ErrConflict: the task changed since the version an edit was based
 	// on (its updated_at differs from the expected one).
 	ErrConflict = errors.New("tasks: conflict")
+	// ErrSourceUnavailable: the list belongs to a plugin that is not
+	// reachable (disabled, removed, not connected, timed out); the list is
+	// read-only until it is back.
+	ErrSourceUnavailable = errors.New("tasks: source unavailable")
+	// ErrSource: the plugin refused or failed the operation; the mirror is
+	// unchanged.
+	ErrSource = errors.New("tasks: source failed")
 )
 
 // invalid is ErrInvalid naming the offending request field; the API shows
@@ -59,9 +66,20 @@ func (l Level) AtLeast(o Level) bool { return l.rank() >= o.rank() }
 // Valid reports whether l is one of the levels an access entry may grant.
 func (l Level) Valid() bool { return l.rank() > 0 }
 
-// List is a task list. AreaID and PersonID are optional ("").
+// Sources of a list (List.SourceKind).
+const (
+	SourceLocal  = "local"
+	SourcePlugin = "plugin"
+)
+
+// List is a task list. AreaID and PersonID are optional (""). A list of
+// SourceKind plugin mirrors the list ExternalID of the plugin PluginID
+// (the plugin stays the truth, see plugin.go); SyncError is the error
+// class of its last reconciliation ("" = fine).
 type List struct {
 	ID, Name, Icon, AreaID, PersonID string
+	SourceKind, PluginID, ExternalID string
+	SyncError                        string
 	// NotifyDue sends a reminder when a task becomes due;
 	// NotifyOverdueTime (HH:MM) is the time of the daily overdue digest.
 	NotifyDue            bool
@@ -75,6 +93,9 @@ type ListWithLevel struct {
 	Level Level
 }
 
+// IsPlugin reports whether the list mirrors a plugin's list.
+func (l List) IsPlugin() bool { return l.SourceKind == SourcePlugin }
+
 // Task is a one-off (Rule nil) or recurring task. DueDate is a local date
 // of the platform time zone (YYYY-MM-DD, "" = undated), DueTime HH:MM or
 // "". Rotation lists helper person ids taking turns; DoneAt is set on
@@ -86,6 +107,11 @@ type Task struct {
 	DoneAt                                                 *time.Time
 	DoneBy, CreatedBy                                      string
 	CreatedAt, UpdatedAt                                   time.Time
+	// ExternalID is the ID of the task in the plugin of a plugin list ("":
+	// local task); ExternalRecurring: the source repeats the task (the
+	// task then has no Rule).
+	ExternalID        string
+	ExternalRecurring bool
 }
 
 // AccessEntry grants one user or one role (exactly one of UserID and

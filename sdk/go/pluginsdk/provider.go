@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+	"unicode"
 
 	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb"
 )
@@ -194,8 +195,29 @@ func (c *Client) providerRequest(ctx context.Context, h Handler, m *pluginpb.Pro
 	}
 	_ = c.send(&pluginpb.PluginMessage{Msg: &pluginpb.PluginMessage_ProviderResult{ProviderResult: res}})
 	if err != nil {
-		c.Logf("warn", "provider %s/%s failed: %v", m.GetKind(), m.GetOp(), err)
+		// Only the code: the error text may carry URLs with tokens, response
+		// bodies or user content.
+		c.Logf("warn", "provider request %s/%s failed with code %s", sanitizeLog(m.GetKind()), sanitizeLog(m.GetOp()), res.ErrorCode)
 	}
+}
+
+// maxLogToken bounds a value taken from a message before it is logged.
+const maxLogToken = 32
+
+// sanitizeLog drops control characters from s and cuts it to maxLogToken
+// runes, so a value from a message cannot forge log lines or flood them.
+func sanitizeLog(s string) string {
+	out := make([]rune, 0, maxLogToken)
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			continue
+		}
+		if len(out) == maxLogToken {
+			return string(out) + "…"
+		}
+		out = append(out, r)
+	}
+	return string(out)
 }
 
 var errUnsupported = &Error{Code: "unsupported", Message: "operation not supported"}

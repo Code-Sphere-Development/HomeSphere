@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
@@ -107,7 +108,7 @@ func (h *Host) Available(pluginID string) bool { return h.readySession(pluginID)
 func (h *Host) providerChanged(p *plugin, m *pluginpb.ProviderChanged) {
 	kind := m.GetKind()
 	if !p.man.ProvidesKind(kind) {
-		slog.Warn("plugins: provider change of a kind the plugin does not declare", "plugin", p.man.ID, "kind", kind)
+		slog.Warn("plugins: provider change of a kind the plugin does not declare", "plugin", p.man.ID, "kind", logToken(kind))
 		return
 	}
 	if h.bus == nil {
@@ -121,3 +122,19 @@ func (h *Host) providerChanged(p *plugin, m *pluginpb.ProviderChanged) {
 		Payload: provider.ChangedEvent{PluginID: p.man.ID, Kind: kind, IDs: idList}})
 }
 
+
+// logToken makes a value a plugin sent loggable: control characters are
+// dropped and it is cut to 32 runes.
+func logToken(s string) string {
+	out := make([]rune, 0, 32)
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			continue
+		}
+		if len(out) == 32 {
+			return string(out) + "…"
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}
