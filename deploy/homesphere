@@ -211,10 +211,13 @@ build_plugins() {
         id="$(yaml_field "$repo/plugin/plugin.yaml" id)"
         exe="$(yaml_field "$repo/plugin/plugin.yaml" executable)"
         name="$(basename "$repo")"
+        # No symlinks: the tree is chowned and chmodded as root below.
+        [ -z "$(find "$repo/plugin" -type l)" ] || fail "$repo/plugin enthält symbolische Links – abgelehnt"
         say "Baue Plugin $id ($name) …"
         # Built against the SDK of the core checkout (go.work is gitignored).
         printf 'go 1.27\n\nuse .\nuse ../HomeSphere/sdk/go\n' >"$repo/go.work"
-        docker run --rm -v "$SRC:/src" -w "/src/$name" \
+        # Only this plugin (writable) and the core SDK (read-only) are mounted.
+        docker run --rm -v "$repo:/src/$name" -v "$CORE/sdk/go:/src/HomeSphere/sdk/go:ro" -w "/src/$name" \
             -v homesphere-gomod:/go/pkg/mod -v homesphere-gocache:/root/.cache/go-build \
             -e CGO_ENABLED=0 -e GOOS=linux -e GOARCH="$arch" \
             "$GO_IMAGE" go build -buildvcs=false -trimpath -ldflags="-s -w" -o "/src/$name/plugin/$exe" . ||
@@ -224,12 +227,15 @@ build_plugins() {
         rm -f "$repo/plugin/$exe"
     done
     # Plugin isolation: owned by root, writable by nobody else.
+    [ -z "$(find "$out" -type l)" ] || fail "$out enthält symbolische Links – abgelehnt"
     chown -R root:root "$out"
     find "$out" -type d -exec chmod 0755 {} +
     find "$out" -type f -exec chmod 0644 {} +
     for d in "$out"/*/; do
         [ -f "$d/plugin.yaml" ] || continue
-        chmod 0755 "$d$(yaml_field "$d/plugin.yaml" executable)"
+        exe="$d$(yaml_field "$d/plugin.yaml" executable)"
+        [ -f "$exe" ] && [ ! -L "$exe" ] || fail "$exe fehlt oder ist keine Datei"
+        chmod 0755 "$exe"
     done
 }
 
@@ -256,7 +262,11 @@ cmd_update() {
     for repo in $(plugin_repos); do pull_repo "$repo"; done
 
     # The update script itself may have changed: continue with the new one.
-    if [ -z "${HOMESPHERE_REEXEC:-}" ] && ! cmp -s "$CORE/deploy/homesphere" "$0"; then
+    # Only the installed copy replaces itself (not a copy run from elsewhere).
+    # The checkouts are trusted as a whole: the core image built from them
+    # runs as root anyway.
+    if [ -z "${HOMESPHERE_REEXEC:-}" ] && [ "$0" = /usr/local/bin/homesphere ] &&
+        ! cmp -s "$CORE/deploy/homesphere" "$0"; then
         say "Update-Skript hat sich geändert – fahre mit der neuen Fassung fort."
         install -m 0755 "$CORE/deploy/homesphere" /usr/local/bin/homesphere
         rmdir "$LOCK" 2>/dev/null || true

@@ -164,6 +164,14 @@ if homesphere update --yes >/tmp/out 2>&1; then bad "Update trotz lokaler Änder
 grep -q "lokale Änderungen" /tmp/out && ok "lokale Änderungen verhindern das Update" || { cat /tmp/out; bad "falsche Meldung"; }
 git -C /opt/src/HSP-Tuya checkout -q -- .
 
+# 7b. Symlinks in a plugin are refused before anything is stopped.
+ln -s /etc/passwd /opt/src/HSP-Tuya/plugin/evil
+if homesphere update --yes --force >/tmp/out 2>&1; then bad "Update trotz Symlink"; fi
+grep -q "symbolische Links" /tmp/out && ok "Symlinks im Plugin abgelehnt" || { cat /tmp/out; bad "falsche Meldung"; }
+expect "$(stat -c '%U' /etc/passwd)" root "Ziel des Symlinks unverändert"
+expect "$(img)" "$T2" "dabei nichts umgestellt"
+rm /opt/src/HSP-Tuya/plugin/evil
+
 # 8. Without a terminal and without --yes it refuses before stopping.
 echo x >/tmp/w-HSP-Tuya/README
 commit HSP-Tuya "neu"
