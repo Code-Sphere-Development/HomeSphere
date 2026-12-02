@@ -1,12 +1,17 @@
 import { request } from './api';
 import { t } from './i18n';
 import type { Automation } from './automations';
+import { HA_IMPORT_PLUGIN } from './admin/sections';
+import type { PluginUI } from './plugins';
 
 /*
  * HA migration assistant (Spec TP4 §8). The core reads the Home Assistant
  * automations through the bridge, translates them and creates disabled rules
  * on request (internal/api/haimport_handlers.go, internal/automations/haimport).
  */
+
+/** Whether the Home Assistant bridge is installed and usable: without it nothing of the HA import is shown. */
+export const haImportAvailable = (plugins: PluginUI[]) => plugins.some((p) => p.plugin_id === HA_IMPORT_PLUGIN);
 
 export type Translation = 'translatable' | 'partial' | 'untranslatable';
 

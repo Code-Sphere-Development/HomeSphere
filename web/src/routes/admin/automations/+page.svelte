@@ -22,7 +22,9 @@
   } from '$lib/automations';
   import { errorMessage } from '$lib/errors';
   import { loadHealth } from '$lib/health';
+  import { haImportAvailable } from '$lib/haimport';
   import { formatDate, locale, t } from '$lib/i18n';
+  import { app } from '$lib/stores/app';
 
   const env = new EditorEnv();
   setEnv(env);
@@ -140,7 +142,9 @@
 <div class="row bar filters">
   <a class="btn" href="/admin/automations/new?kind=event">+ {t('automations.new_event')}</a>
   <a class="btn secondary" href="/admin/automations/new?kind=state">+ {t('automations.new_state')}</a>
-  <a class="btn secondary" href="/admin/ha-import">{t('automations.import_from_ha')}</a>
+  {#if haImportAvailable($app.plugins)}
+    <a class="btn secondary" href="/admin/ha-import">{t('automations.import_from_ha')}</a>
+  {/if}
   <span class="grow"></span>
   <label class="field inline">
     <span>{t('automations.status.title')}</span>

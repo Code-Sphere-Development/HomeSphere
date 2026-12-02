@@ -64,7 +64,12 @@ export interface AdminPage {
   badge?: 'market_updates' | 'system_update';
   /** Its own tile colour; without one the page takes its area's. */
   tone?: TileTone;
+  /** Listed only while the plugin with this ID is available (a page that is the plugin's own surface in the core). */
+  requiresPlugin?: string;
 }
+
+/** The Home Assistant bridge: the migration assistant (HA-Import) needs it. */
+export const HA_IMPORT_PLUGIN = 'hass';
 
 /**
  * An area of the Verwaltung: an entry of its list. With one page it opens
@@ -246,7 +251,7 @@ export const ADMIN_AREAS: AdminArea[] = [
       { ...page('update', 'admin.update.title', 'update', mdiUpdate), badge: 'system_update' },
       page('audit', 'admin.audit.title', 'audit', mdiTextBoxSearchOutline),
       page('mqtt', 'admin.mqtt.title', 'mqtt', mdiAccessPointNetwork),
-      page('ha-import', 'admin.haimport.title', 'haimport', mdiHomeImportOutline),
+      { ...page('ha-import', 'admin.haimport.title', 'haimport', mdiHomeImportOutline), requiresPlugin: HA_IMPORT_PLUGIN },
       page('info', 'admin.info.title', 'info', mdiInformationOutline)
     ]
   }

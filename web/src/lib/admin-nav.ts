@@ -150,11 +150,13 @@ export function buildAdminTree(plugins: PluginUI[], lang: string, badges: AdminB
     ...withBadge(count(pg))
   });
   for (const a of ADMIN_AREAS) {
-    const pages: HubNode[] = [...(a.plugins ? pluginNodes(networkPlugins(plugins), lang, `${ADMIN_ROOT}/${a.slug}`) : []), ...a.pages.map(pageNode)];
+    // A page that needs a plugin (HA-Import) is listed only with it.
+    const listed = a.pages.filter((pg) => !pg.requiresPlugin || plugins.some((p) => p.plugin_id === pg.requiresPlugin));
+    const pages: HubNode[] = [...(a.plugins ? pluginNodes(networkPlugins(plugins), lang, `${ADMIN_ROOT}/${a.slug}`) : []), ...listed.map(pageNode)];
     if (pages.length === 0) continue;
     const label = t(a.label);
     const description = t(a.description);
-    const badge = withBadge(a.pages.reduce((n, pg) => n + count(pg), 0));
+    const badge = withBadge(listed.reduce((n, pg) => n + count(pg), 0));
     let node: HubNode;
     if (a.defaultTab) {
       node = { id: a.id, href: a.defaultTab, label, description, icon: a.icon, children: pages, tabs: true, ...badge };

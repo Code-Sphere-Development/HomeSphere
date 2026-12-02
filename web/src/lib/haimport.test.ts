@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import de from './i18n/de.json';
 import en from './i18n/en.json';
 import { setLocale } from './i18n';
-import { GAP_CODES, canImport, gapText, importHAAutomation, listHAAutomations, sortItems, splitGaps, unavailableInfo, type HAItem } from './haimport';
+import { GAP_CODES, canImport, gapText, haImportAvailable, importHAAutomation, listHAAutomations, sortItems, splitGaps, unavailableInfo, type HAItem } from './haimport';
 
 beforeEach(() => setLocale('de'));
 
@@ -85,4 +85,10 @@ test('unavailableInfo: no_plugin points to the marketplace, the other reasons to
   expect(unavailableInfo('').text).toBe(de.haimport.empty.unreachable);
   setLocale('en');
   expect(unavailableInfo('no_plugin').text).toBe('The “Home Assistant” plugin (repo HSP-HA-Import) is not installed. Install it from Extensions › Marketplace or place it in a plugin directory by hand.');
+});
+
+test('the HA import is available only with the bridge plugin (hass)', () => {
+  expect(haImportAvailable([])).toBe(false);
+  expect(haImportAvailable([{ plugin_id: 'zigbee' }] as never)).toBe(false);
+  expect(haImportAvailable([{ plugin_id: 'zigbee' }, { plugin_id: 'hass' }] as never)).toBe(true);
 });

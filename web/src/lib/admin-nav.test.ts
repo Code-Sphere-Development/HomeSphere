@@ -15,12 +15,13 @@ const zigbee: PluginUI = {
 };
 const hue: PluginUI = { plugin_id: 'hue', name: { de: 'Philips Hue' }, pages: [page('hue', 'Philips Hue')], actions: [] };
 const matter: PluginUI = { plugin_id: 'matter', name: { de: 'Matter' }, pages: [page('matter', 'Matter')], actions: [] };
+const hass: PluginUI = { plugin_id: 'hass', name: { de: 'Home Assistant' }, pages: [], actions: [{ id: 'list_automations', min: 'admin' }] };
 const sim: PluginUI = { plugin_id: 'simulator', name: { de: 'Simulator' }, pages: [page('control', 'Steuerpult')], actions: [] };
 
 locale.set('de');
 
 test('eleven areas in a fixed order (by use); areas with one page open it, the others their list', () => {
-  const root = buildAdminTree([zigbee, hue, sim], 'de');
+  const root = buildAdminTree([zigbee, hue, sim, hass], 'de');
   expect(root.children!.map((c) => [c.label, c.href])).toEqual([
     ['Geräte & Dienste', '/admin/geraete-dienste/integrationen'],
     ['Räume', '/admin/areas'],
@@ -164,7 +165,7 @@ test('back link target: the list a page or list belongs to, from the same tree',
 });
 
 test('a page opened from "Gerät hinzufügen" (?from=add) leads back to the Integrationen tab', () => {
-  const root = buildAdminTree([zigbee, hue, sim, matter], 'de');
+  const root = buildAdminTree([zigbee, hue, sim, matter, hass], 'de');
   const tab = parentOf(root, '/p/zigbee/pair', 'add')!;
   expect([tab.href, tab.label]).toEqual(['/admin/geraete-dienste/integrationen', 'Integrationen']);
   expect(parentOf(root, '/p/matter/matter', 'add')!.href).toBe('/admin/geraete-dienste/integrationen');
@@ -213,4 +214,11 @@ test("a plugin's add-device page is not listed next to other pages, but is when 
   expect(isDetailPage(two, 'hue')).toBe(false);
   const one: PluginUI = { ...two, pages: [page('pair', 'Koppeln')] };
   expect(isDetailPage(one, 'pair')).toBe(false);
+});
+
+test('HA-Import is listed under System only with the Home Assistant plugin', () => {
+  const hrefs = (r: ReturnType<typeof buildAdminTree>) => findList(r, '/admin/system')!.children!.map((c) => c.href);
+  expect(hrefs(buildAdminTree([hass], 'de'))).toContain('/admin/ha-import');
+  expect(hrefs(buildAdminTree([zigbee, hue], 'de'))).not.toContain('/admin/ha-import');
+  expect(hrefs(buildAdminTree([], 'de'))).toEqual(['/admin/settings', '/admin/health', '/admin/backup', '/admin/update', '/admin/audit', '/admin/mqtt', '/admin/info']);
 });

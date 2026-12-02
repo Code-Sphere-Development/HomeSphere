@@ -3,9 +3,10 @@
   import '$lib/components/automations/editor.css';
   import { Act } from '$lib/admin/act.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
-  import { canImport, gapText, importHAAutomation, listHAAutomations, sortItems, splitGaps, unavailableInfo, type HAItem, type HAList } from '$lib/haimport';
+  import { canImport, gapText, haImportAvailable, importHAAutomation, listHAAutomations, sortItems, splitGaps, unavailableInfo, type HAItem, type HAList } from '$lib/haimport';
   import { errorMessage } from '$lib/errors';
   import { locale, t } from '$lib/i18n';
+  import { app } from '$lib/stores/app';
 
   const act = new Act();
 
@@ -22,7 +23,12 @@
       loadError = errorMessage(e);
     }
   }
-  onMount(() => void load());
+  // Without the bridge plugin there is no assistant: the page only says so (and asks nothing of the core).
+  const installed = $derived(haImportAvailable($app.plugins));
+  const missing = unavailableInfo('no_plugin');
+  onMount(() => {
+    if (installed) void load();
+  });
 
   const items = $derived(sortItems(data?.automations ?? [], $locale));
   const statusText = (i: HAItem) => t(`haimport.status.${i.status}`);
@@ -55,6 +61,13 @@
 <svelte:head><title>{t('admin.haimport.title')}</title></svelte:head>
 
 <h1 class="page-title">{t('admin.haimport.title')}</h1>
+{#if !installed}
+  <section class="empty" aria-live="polite">
+    <p>{missing.text}</p>
+    <a class="btn secondary" href={missing.href}>{missing.link}</a>
+  </section>
+  <p><a href="/admin/automations">{t('haimport.back')}</a></p>
+{:else}
 <p class="meta">{t('haimport.intro')}</p>
 <p><a href="/admin/automations">{t('haimport.back')}</a></p>
 
@@ -120,6 +133,7 @@
       {/if}
     {/snippet}
   </DataTable>
+{/if}
 {/if}
 
 <style>
