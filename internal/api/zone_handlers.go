@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -54,9 +55,13 @@ func (o *patchField[T]) UnmarshalJSON(b []byte) error {
 	return json.Unmarshal(b, o.Val)
 }
 
+var zoneIconRe = regexp.MustCompile(`^mdi:[a-z0-9-]{1,60}$`)
+
 // zoneTexts checks the free texts of a zone.
 func zoneTexts(w http.ResponseWriter, icon, address string) bool {
-	if utf8.RuneCountInString(strings.TrimSpace(icon)) > maxZoneIconLen {
+	// An icon is an "mdi:<name>" (or none): the web app resolves it from its
+	// own set, nothing else is stored.
+	if ic := strings.TrimSpace(icon); utf8.RuneCountInString(ic) > maxZoneIconLen || (ic != "" && !zoneIconRe.MatchString(ic)) {
 		invalidInput(w, "invalid icon")
 		return false
 	}

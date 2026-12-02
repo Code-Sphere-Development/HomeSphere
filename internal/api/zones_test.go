@@ -23,6 +23,9 @@ func TestZonesAdmin(t *testing.T) {
 		"radius low":      {"name": "A", "latitude": 0.0, "longitude": 0.0, "radius_m": 9},
 		"radius high":     {"name": "A", "latitude": 0.0, "longitude": 0.0, "radius_m": 50001},
 		"radius no place": {"name": "A", "radius_m": 100},
+		"icon not mdi":    {"name": "A", "icon": "<img src=x>"},
+		"icon bad chars":  {"name": "A", "icon": "mdi:Home Outline"},
+		"radius fraction": {"name": "A", "latitude": 0.0, "longitude": 0.0, "radius_m": 100.5},
 	} {
 		if r := admin.do("POST", "/api/v1/admin/zones", body); r.status != http.StatusBadRequest {
 			t.Errorf("%s: %d %s", name, r.status, r.raw)
