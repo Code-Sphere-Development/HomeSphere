@@ -405,6 +405,7 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/capabilities/{id}/stream", s.cameraStream)
 		r.Get("/capabilities/{id}/history", s.capabilityHistory)
 		r.Get("/capabilities/{id}/statistics", s.capabilityStatistics)
+		r.Get("/energy/consumption", s.energyConsumption)
 		r.Get("/plugins", s.listPluginUIs)
 		r.Get("/plugins/{id}/manifest-ui", s.manifestUI)
 		r.Post("/plugins/{id}/actions/{action}", s.pluginAction)
