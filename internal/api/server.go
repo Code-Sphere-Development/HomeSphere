@@ -246,7 +246,7 @@ type server struct {
 	haImportMu sync.Mutex
 	// updateCheckMu lets one "check for updates now" run at a time.
 	updateCheckMu sync.Mutex
-	limiter    *rateLimiter
+	limiter       *rateLimiter
 	// conflicts rate-limits the audit rows of session cookie conflicts.
 	conflicts conflictAudits
 	ws        *wsHub
@@ -475,6 +475,10 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Post("/areas", s.adminCreateArea)
 	r.Patch("/areas/{id}", s.adminPatchArea)
 	r.Delete("/areas/{id}", s.adminDeleteArea)
+	r.Get("/zones", s.adminListZones)
+	r.Post("/zones", s.adminCreateZone)
+	r.Patch("/zones/{id}", s.adminPatchZone)
+	r.Delete("/zones/{id}", s.adminDeleteZone)
 	r.Get("/floors", s.adminListFloors)
 	r.Post("/floors", s.adminCreateFloor)
 	r.Patch("/floors/{id}", s.adminPatchFloor)

@@ -175,6 +175,7 @@ type input struct {
 	Roles         []Role
 	Floors        []Floor
 	DeletedFloors []string
+	Zones         []Zone
 	Areas         []Area
 	Devices       []Device
 	Groups        []Device
@@ -191,7 +192,7 @@ func parseBundle(b Bundle) (*input, error) {
 	in := &input{}
 	targets := map[string]any{
 		"settings.yaml": &in.Settings, "roles.yaml": &in.Roles, "floors.yaml": &in.Floors, "deleted_floors.yaml": &in.DeletedFloors,
-		"areas.yaml": &in.Areas, "devices.yaml": &in.Devices,
+		"zones.yaml": &in.Zones, "areas.yaml": &in.Areas, "devices.yaml": &in.Devices,
 		"groups.yaml": &in.Groups, "users.yaml": &in.Users, "grants.yaml": &in.Grants, "dashboards.yaml": &in.Dashboards,
 		"plugins.yaml": &in.Plugins, "task_lists.yaml": &in.TaskLists, "tasks.yaml": &in.Tasks, "calendars.yaml": &in.Calendars,
 	}
@@ -348,7 +349,7 @@ func encodeJSON(kind, id, field string, v any, def string) (string, error) {
 
 func (im *importer) apply(in *input) error {
 	steps := []func(*input) error{
-		im.settings, im.roles, im.floors, im.deletedFloors, im.areas, im.devices, im.users, im.grants, im.dashboards, im.plugins,
+		im.settings, im.roles, im.floors, im.deletedFloors, im.zones, im.areas, im.devices, im.users, im.grants, im.dashboards, im.plugins,
 		im.taskLists, im.tasks, im.calendars,
 	}
 	for _, step := range steps {
@@ -419,6 +420,36 @@ func (im *importer) roles(in *input) error {
 	return nil
 }
 
+// zones imports zones.yaml (absent in exports of versions before zones).
+// The location is validated like the API does (both coordinates or none,
+// ranges, radius bounds).
+func (im *importer) zones(in *input) error {
+	if err := uniqueIDs("zone", in.Zones, func(z Zone) string { return z.ID }); err != nil {
+		return err
+	}
+	for _, z := range in.Zones {
+		if strings.TrimSpace(z.Name) == "" {
+			return invalid("zone", z.ID, "name required")
+		}
+		if (z.Latitude == nil) != (z.Longitude == nil) {
+			return invalid("zone", z.ID, "latitude and longitude belong together")
+		}
+		if z.Latitude != nil && (*z.Latitude < -90 || *z.Latitude > 90 || *z.Longitude < -180 || *z.Longitude > 180) {
+			return invalid("zone", z.ID, "coordinates out of range")
+		}
+		if z.RadiusM != nil && (z.Latitude == nil || *z.RadiusM < 10 || *z.RadiusM > 50000) {
+			return invalid("zone", z.ID, "radius must be between 10 and 50000 metres and needs a location")
+		}
+		if err := im.exec("zone", z.ID, `INSERT INTO zones (id, name, icon, address, latitude, longitude, radius_m, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET name = excluded.name, icon = excluded.icon, address = excluded.address,
+				latitude = excluded.latitude, longitude = excluded.longitude, radius_m = excluded.radius_m`,
+			z.ID, z.Name, z.Icon, z.Address, z.Latitude, z.Longitude, z.RadiusM, im.now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (im *importer) floors(in *input) error {
 	if err := uniqueIDs("floor", in.Floors, func(f Floor) string { return f.ID }); err != nil {
 		return err
@@ -472,10 +503,15 @@ func (im *importer) areas(in *input) error {
 				return err
 			}
 		}
-		if err := im.exec("area", a.ID, `INSERT INTO areas (id, name, position, floor_id, floor_manual, created_at) VALUES (?, ?, ?, ?, ?, ?)
+		if a.ZoneID != nil {
+			if err := im.mustExist("area", a.ID, "zone", "zones", *a.ZoneID); err != nil {
+				return err
+			}
+		}
+		if err := im.exec("area", a.ID, `INSERT INTO areas (id, name, position, floor_id, floor_manual, zone_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position, floor_id = excluded.floor_id,
-				floor_manual = MAX(floor_manual, excluded.floor_manual)`,
-			a.ID, a.Name, a.Position, a.FloorID, b2i(floorManual(a)), im.now); err != nil {
+				floor_manual = MAX(floor_manual, excluded.floor_manual), zone_id = excluded.zone_id`,
+			a.ID, a.Name, a.Position, a.FloorID, b2i(floorManual(a)), a.ZoneID, im.now); err != nil {
 			return err
 		}
 	}

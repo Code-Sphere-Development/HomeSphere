@@ -116,15 +116,19 @@ type Area struct {
 	Position int
 	FloorID  string
 	Floor    *Floor
+	// ZoneID is the Bereich the room belongs to ("" = none); orders nothing.
+	ZoneID string
 }
 
 // AreaPatch changes an area; nil fields stay as they are. FloorID "" takes
 // the area off its floor; setting it (either way) is an administrator's
 // decision that a floor suggestion of an integration never overrides.
+// ZoneID "" takes the room out of its zone.
 type AreaPatch struct {
 	Name     *string
 	Position *int
 	FloorID  *string
+	ZoneID   *string
 }
 
 // Floor is a storey that areas belong to. Level orders the floors

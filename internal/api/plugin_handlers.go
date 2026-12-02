@@ -14,9 +14,9 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"smarthome/internal/audit"
+	"smarthome/internal/devices"
 	"smarthome/internal/market"
 	"smarthome/internal/plugingh"
-	"smarthome/internal/devices"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 )

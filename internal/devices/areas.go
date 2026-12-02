@@ -59,24 +59,35 @@ func (r *Registry) CreateArea(ctx context.Context, name string) (Area, error) {
 // here is the administrator's decision (floor_manual); without one, a
 // suggestion of an integration may still fill it in.
 func (r *Registry) CreateAreaOnFloor(ctx context.Context, name, floorID string) (Area, error) {
+	return r.CreateAreaIn(ctx, name, floorID, "")
+}
+
+// CreateAreaIn adds an area on floorID and in zoneID ("" = none each).
+func (r *Registry) CreateAreaIn(ctx context.Context, name, floorID, zoneID string) (Area, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return Area{}, ErrInvalid
 	}
-	a := Area{ID: ids.New(), Name: name, FloorID: floorID}
+	a := Area{ID: ids.New(), Name: name, FloorID: floorID, ZoneID: zoneID}
 	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
-		var floor any
+		var floor, zone any
 		if floorID != "" {
 			if err := floorExists(ctx, tx, floorID); err != nil {
 				return err
 			}
 			floor = floorID
 		}
+		if zoneID != "" {
+			if err := zoneExists(ctx, tx, zoneID); err != nil {
+				return err
+			}
+			zone = zoneID
+		}
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(position)+1, 0) FROM areas`).Scan(&a.Position); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO areas (id,name,position,floor_id,floor_manual,created_at) VALUES (?,?,?,?,?,?)`,
-			a.ID, a.Name, a.Position, floor, b2i(floorID != ""), ts(time.Now()))
+		_, err := tx.ExecContext(ctx, `INSERT INTO areas (id,name,position,floor_id,floor_manual,zone_id,created_at) VALUES (?,?,?,?,?,?,?)`,
+			a.ID, a.Name, a.Position, floor, b2i(floorID != ""), zone, ts(time.Now()))
 		return err
 	})
 	if err != nil {
@@ -101,6 +112,18 @@ func (r *Registry) UpdateArea(ctx context.Context, id string, p AreaPatch) error
 				floor = *p.FloorID
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE areas SET floor_id=?, floor_manual=1 WHERE id=?`, floor, id); err != nil {
+				return err
+			}
+		}
+		if p.ZoneID != nil {
+			var zone any
+			if *p.ZoneID != "" {
+				if err := zoneExists(ctx, tx, *p.ZoneID); err != nil {
+					return err
+				}
+				zone = *p.ZoneID
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE areas SET zone_id=? WHERE id=?`, zone, id); err != nil {
 				return err
 			}
 		}
@@ -193,7 +216,7 @@ func (r *Registry) DeleteArea(ctx context.Context, id string) error {
 // ListAreas returns all areas with their floors in area order
 // (CompareAreas).
 func (r *Registry) ListAreas(ctx context.Context) ([]Area, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT a.id, a.name, a.position, `+floorCols+`
+	rows, err := r.db.QueryContext(ctx, `SELECT a.id, a.name, a.position, a.zone_id, `+floorCols+`
 		FROM areas a LEFT JOIN floors f ON f.id = a.floor_id`)
 	if err != nil {
 		return nil, err
@@ -202,10 +225,12 @@ func (r *Registry) ListAreas(ctx context.Context) ([]Area, error) {
 	var out []Area
 	for rows.Next() {
 		var a Area
+		var zone sql.NullString
 		var f nullFloor
-		if err := rows.Scan(append([]any{&a.ID, &a.Name, &a.Position}, f.dest()...)...); err != nil {
+		if err := rows.Scan(append([]any{&a.ID, &a.Name, &a.Position, &zone}, f.dest()...)...); err != nil {
 			return nil, err
 		}
+		a.ZoneID = zone.String
 		f.apply(&a)
 		out = append(out, a)
 	}

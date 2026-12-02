@@ -24,7 +24,7 @@ import (
 
 // Files are the files of an export, one per area, in import order.
 var Files = []string{
-	"settings.yaml", "roles.yaml", "floors.yaml", "deleted_floors.yaml", "areas.yaml", "devices.yaml", "groups.yaml",
+	"settings.yaml", "roles.yaml", "floors.yaml", "deleted_floors.yaml", "zones.yaml", "areas.yaml", "devices.yaml", "groups.yaml",
 	"users.yaml", "grants.yaml", "dashboards.yaml", "plugins.yaml", "task_lists.yaml", "tasks.yaml",
 	"calendars.yaml",
 }
@@ -61,6 +61,21 @@ type Area struct {
 	Position    int     `yaml:"position"`
 	FloorID     *string `yaml:"floor_id"`
 	FloorManual *bool   `yaml:"floor_manual,omitempty"`
+	// ZoneID is the Bereich of the room (null without; absent in exports of
+	// versions before zones).
+	ZoneID *string `yaml:"zone_id"`
+}
+
+// Zone is an entry of zones.yaml (a Bereich); the location fields are null
+// without a location.
+type Zone struct {
+	ID        string   `yaml:"id"`
+	Name      string   `yaml:"name"`
+	Icon      string   `yaml:"icon"`
+	Address   string   `yaml:"address"`
+	Latitude  *float64 `yaml:"latitude"`
+	Longitude *float64 `yaml:"longitude"`
+	RadiusM   *int     `yaml:"radius_m"`
 }
 
 // Role is an entry of roles.yaml.
@@ -303,6 +318,7 @@ type config struct {
 	// administrator deleted: a floor suggestion of an integration does not
 	// create them again.
 	DeletedFloors []string
+	Zones         []Zone
 	Areas         []Area
 	Devices       []Device
 	Groups        []Device
@@ -339,7 +355,7 @@ func (c *config) bundle() (Bundle, error) {
 	b := Bundle{}
 	for name, v := range map[string]any{
 		"settings.yaml": c.Settings, "roles.yaml": c.Roles, "floors.yaml": c.Floors, "deleted_floors.yaml": c.DeletedFloors,
-		"areas.yaml": c.Areas, "devices.yaml": c.Devices,
+		"zones.yaml": c.Zones, "areas.yaml": c.Areas, "devices.yaml": c.Devices,
 		"groups.yaml": c.Groups, "users.yaml": c.Users, "grants.yaml": c.Grants, "dashboards.yaml": c.Dashboards,
 		"plugins.yaml": c.Plugins, "task_lists.yaml": c.TaskLists, "tasks.yaml": c.Tasks,
 		"calendars.yaml": c.Calendars,
@@ -405,7 +421,7 @@ func load(ctx context.Context, q querier, st *settings.Service, pc PluginConfigs
 		fn   func(context.Context, querier, *config) error
 	}{
 		{"settings", func(ctx context.Context, q querier, c *config) error { return loadSettings(ctx, q, st, c) }},
-		{"roles", loadRoles}, {"floors", loadFloors}, {"deleted floors", loadDeletedFloors}, {"areas", loadAreas}, {"devices", loadDevices}, {"users", loadUsers},
+		{"roles", loadRoles}, {"floors", loadFloors}, {"deleted floors", loadDeletedFloors}, {"zones", loadZones}, {"areas", loadAreas}, {"devices", loadDevices}, {"users", loadUsers},
 		{"grants", loadGrants}, {"dashboards", loadDashboards},
 		{"plugins", func(ctx context.Context, q querier, c *config) error { return loadPlugins(ctx, q, pc, c) }},
 		{"task lists", loadTaskLists}, {"tasks", loadTasks}, {"calendars", loadCalendars},
@@ -480,14 +496,38 @@ func loadDeletedFloors(ctx context.Context, q querier, c *config) error {
 	}, `SELECT name FROM deleted_floor_names ORDER BY name`)
 }
 
+func loadZones(ctx context.Context, q querier, c *config) error {
+	c.Zones = []Zone{}
+	return scanAll(ctx, q, func(r *sql.Rows) error {
+		var x Zone
+		var lat, lon sql.NullFloat64
+		var radius sql.NullInt64
+		if err := r.Scan(&x.ID, &x.Name, &x.Icon, &x.Address, &lat, &lon, &radius); err != nil {
+			return err
+		}
+		if lat.Valid && lon.Valid {
+			x.Latitude, x.Longitude = &lat.Float64, &lon.Float64
+		}
+		if radius.Valid {
+			v := int(radius.Int64)
+			x.RadiusM = &v
+		}
+		c.Zones = append(c.Zones, x)
+		return nil
+	}, `SELECT id, name, icon, address, latitude, longitude, radius_m FROM zones ORDER BY id`)
+}
+
 func loadAreas(ctx context.Context, q querier, c *config) error {
 	c.Areas = []Area{}
 	return scanAll(ctx, q, func(r *sql.Rows) error {
 		var x Area
-		var floor sql.NullString
+		var floor, zone sql.NullString
 		var manual bool
-		if err := r.Scan(&x.ID, &x.Name, &x.Position, &floor, &manual); err != nil {
+		if err := r.Scan(&x.ID, &x.Name, &x.Position, &floor, &manual, &zone); err != nil {
 			return err
+		}
+		if zone.Valid {
+			x.ZoneID = &zone.String
 		}
 		if floor.Valid {
 			x.FloorID = &floor.String
@@ -495,7 +535,7 @@ func loadAreas(ctx context.Context, q querier, c *config) error {
 		x.FloorManual = &manual
 		c.Areas = append(c.Areas, x)
 		return nil
-	}, `SELECT id, name, position, floor_id, floor_manual FROM areas ORDER BY id`)
+	}, `SELECT id, name, position, floor_id, floor_manual, zone_id FROM areas ORDER BY id`)
 }
 
 func loadDevices(ctx context.Context, q querier, c *config) error {

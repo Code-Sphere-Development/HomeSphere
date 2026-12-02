@@ -41,10 +41,11 @@ type areaView struct {
 	Name     string  `json:"name"`
 	Position int     `json:"position"`
 	FloorID  *string `json:"floor_id"`
+	ZoneID   *string `json:"zone_id"`
 }
 
 func viewArea(a devices.Area) areaView {
-	return areaView{ID: a.ID, Name: a.Name, Position: a.Position, FloorID: optString(a.FloorID)}
+	return areaView{ID: a.ID, Name: a.Name, Position: a.Position, FloorID: optString(a.FloorID), ZoneID: optString(a.ZoneID)}
 }
 
 type floorView struct {

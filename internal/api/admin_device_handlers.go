@@ -187,8 +187,8 @@ func viewAdminDevice(d devices.DeviceDetail) adminDeviceView {
 
 // Handlers: areas.
 
-// adminListAreas lists all areas (floor, then name) and all floors (level,
-// then name).
+// adminListAreas lists all areas (floor, then name), all floors (level,
+// then name) and all zones (name).
 func (s *server) adminListAreas(w http.ResponseWriter, r *http.Request) {
 	list, err := s.deps.Devices.ListAreas(r.Context())
 	if err != nil {
@@ -200,10 +200,15 @@ func (s *server) adminListAreas(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	zones, ok := s.listZonesView(w, r)
+	if !ok {
+		return
+	}
 	out := struct {
 		Areas  []areaView  `json:"areas"`
 		Floors []floorView `json:"floors"`
-	}{Areas: make([]areaView, 0, len(list)), Floors: make([]floorView, 0, len(floors))}
+		Zones  []zoneView  `json:"zones"`
+	}{Areas: make([]areaView, 0, len(list)), Floors: make([]floorView, 0, len(floors)), Zones: zones}
 	for _, a := range list {
 		out.Areas = append(out.Areas, viewArea(a))
 	}
@@ -217,6 +222,7 @@ func (s *server) adminCreateArea(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name    string `json:"name"`
 		FloorID string `json:"floor_id"`
+		ZoneID  string `json:"zone_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -226,14 +232,20 @@ func (s *server) adminCreateArea(w http.ResponseWriter, r *http.Request) {
 		invalidInput(w, "invalid name")
 		return
 	}
-	a, err := s.deps.Devices.CreateAreaOnFloor(r.Context(), name, req.FloorID)
+	a, err := s.deps.Devices.CreateAreaIn(r.Context(), name, req.FloorID, req.ZoneID)
 	if err != nil {
 		deviceError(w, r, err)
 		return
 	}
-	var details map[string]any
+	details := map[string]any{}
 	if req.FloorID != "" {
-		details = map[string]any{"floor_id": req.FloorID}
+		details["floor_id"] = req.FloorID
+	}
+	if req.ZoneID != "" {
+		details["zone_id"] = req.ZoneID
+	}
+	if len(details) == 0 {
+		details = nil
 	}
 	s.recordAdmin(r, "area.create", "area", a.ID, a.Name, details)
 	writeJSON(w, http.StatusCreated, viewArea(a))
@@ -245,6 +257,7 @@ func (s *server) adminPatchArea(w http.ResponseWriter, r *http.Request) {
 		Name     *string        `json:"name"`
 		Position *int           `json:"position"`
 		FloorID  nullableString `json:"floor_id"`
+		ZoneID   nullableString `json:"zone_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -264,6 +277,9 @@ func (s *server) adminPatchArea(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.FloorID.Set {
 		p.FloorID, changes["floor_id"] = &req.FloorID.Val, req.FloorID.Val
+	}
+	if req.ZoneID.Set {
+		p.ZoneID, changes["zone_id"] = &req.ZoneID.Val, req.ZoneID.Val
 	}
 	id := chi.URLParam(r, "id")
 	if err := s.deps.Devices.UpdateArea(ctx, id, p); err != nil {
