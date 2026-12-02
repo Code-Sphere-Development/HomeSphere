@@ -28,9 +28,10 @@ curl -fsSL <url>/install.sh | sudo sh -s -- --yes  # ohne Rückfrage
 5. startet mit `docker compose up -d`, wartet auf `/api/v1/ping` (Health-Check des Images) und gibt
    `http://<IP-Adresse>:8080` aus.
 
-Umgebungsvariablen: `SMARTHOME_IMAGE` (Image; Pflicht, solange kein Image veröffentlicht ist – z. B. das mit
-`make docker` gebaute `smarthome:dev`: `sudo SMARTHOME_IMAGE=smarthome:dev sh install.sh`), `SMARTHOME_DIR`
-(Standard `/opt/smarthome`).
+Umgebungsvariablen: `SMARTHOME_IMAGE` (Image; Pflicht, es gibt kein `latest` – ein veröffentlichtes Release, z. B.
+`sudo SMARTHOME_IMAGE=ghcr.io/code-sphere-development/homesphere:0.7.0 sh install.sh`, oder das mit `make docker` gebaute
+`smarthome:dev`), `SMARTHOME_DIR` (Standard `/opt/smarthome`). Danach übernimmt
+[`homesphere update`](#update-mit-homesphere-update-image-aus-der-github-container-registry) und legt das Image per Digest fest.
 
 Der Container ([`deploy/compose.yaml`](../deploy/compose.yaml)):
 
@@ -74,15 +75,25 @@ docker compose up -d
 
 Vorher eine Sicherung anlegen (Verwaltung → Datensicherung oder `POST /api/v1/admin/backups`). Migrationen laufen beim
 Start automatisch. Ein selbst gebautes Image: `make docker` und dann `docker compose up -d` (der Tag in `compose.yaml`
-muss passen).
+muss passen). Mit dem Update-Befehl `homesphere` (nächster Abschnitt) ist das nicht nötig.
 
-### Update aus dem Quellcode: `homesphere update`
+### Update mit `homesphere update`: Image aus der GitHub Container Registry
 
-Solange kein Image veröffentlicht ist, baut der Server HomeSphere selbst. [`deploy/homesphere`](../deploy/homesphere)
-erledigt das mit einem Befehl. Voraussetzung: git-Checkouts unter `/opt/src` (`HomeSphere/` und je Plugin
-`HSP-<Name>/` mit `plugin/plugin.yaml`), Installation mit `install.sh` unter `/opt/smarthome`, Plugins von Hand über
-`/opt/smarthome/plugins-extra` eingebunden (siehe [Plugins](#plugins)). Einmalig installieren:
+Der Server baut HomeSphere nicht selbst. GitHub Actions baut das Image aus [`deploy/Dockerfile`](../deploy/Dockerfile)
+für `linux/amd64` und `linux/arm64` und veröffentlicht es als `ghcr.io/code-sphere-development/homesphere`;
+[`deploy/homesphere`](../deploy/homesphere) lädt es, prüft es und schaltet mit einem Befehl um. Der Server braucht weder
+Go noch Node, und der Plattenbedarf ist klein: ein Image je behaltenem Snapshot (je ein Download, kein Build-Cache, keine
+Zwischenstände). Voraussetzung: ein git-Checkout `HomeSphere/` unter `/opt/src` (Compose-Vorlage, dieses Skript, die Tags
+und Commits, denen die Kanäle folgen; bei Plugins, die noch auf dem Server gebaut werden, außerdem `HSP-<Name>/` mit
+`plugin/plugin.yaml`), Installation mit `install.sh` unter `/opt/smarthome`. Einmalig installieren:
 `install -m 0755 /opt/src/HomeSphere/deploy/homesphere /usr/local/bin/homesphere`.
+
+**Images und Tags:** Ein Release-Tag `vX.Y.Z` erzeugt die Images `…/homesphere:X.Y.Z` und `…:vX.Y.Z`, ein Push auf `main`
+`…:main` und `…:sha-<Commit>` (siehe [Release veröffentlichen](#release-veröffentlichen)). Jedes Image trägt die Labels
+`org.opencontainers.image.revision` (der Commit), `.version` und `.source`; die Herkunft ist per
+`actions/attest-build-provenance` bescheinigt (`gh attestation verify oci://ghcr.io/code-sphere-development/homesphere@sha256:… --repo Code-Sphere-Development/HomeSphere`).
+Das Paket muss öffentlich sein, damit der Server **ohne GitHub-Anmeldung** ziehen kann (einmalig nach dem ersten Push,
+siehe [Paket öffentlich machen](#paket-öffentlich-machen)).
 
 Das Repository ist öffentlich: Der Kern lässt sich anonym über HTTPS klonen, ohne Anmeldung und ohne `gh auth`:
 
@@ -95,30 +106,34 @@ des Benutzers, der den Checkout anlegt und aktualisiert (bei `sudo homesphere up
 `gh repo clone Code-Sphere-Development/HSP-Petlibro /opt/src/HSP-Petlibro`.
 
 ```sh
-sudo homesphere update      # holt den Kern nach Kanal (s. u.) und die Plugins von main, baut, fragt vor dem Umschalten nach (--yes: ohne Rückfrage)
+sudo homesphere update      # holt den Kern nach Kanal (s. u.), lädt das Image, fragt vor dem Umschalten nach (--yes: ohne Rückfrage)
 sudo homesphere rollback    # zurück zum Stand vor dem letzten Update
-homesphere status           # laufendes Image, Version, Kanal, Commits, Snapshots
+homesphere status           # laufendes Image (Digest), Version, Kanal, Commits, Snapshots
 ```
 
 #### Update-Kanäle: stable und beta
 
 Für den Kern gibt es zwei Kanäle. Die Plugin-Checkouts `/opt/src/HSP-*` folgen unabhängig davon immer ihrem `main`.
 
-| Kanal | Folgt | Version des Images |
-| --- | --- | --- |
-| `stable` (Standard) | GitHub-Releases, also den git-Tags `vMAJOR.MINOR.PATCH` ohne Vorabsuffix | `<Tag ohne v>`, z. B. `0.7.0` |
-| `beta` | den neuesten Commits auf `main` (`git pull --ff-only`) | `<nächster Patch nach dem letzten Tag>-beta+<Commit>` (nach `v0.7.0`: `0.7.1-beta+abc`, sortiert also hinter dem Release), ohne Tag `0.6.0-beta+<Commit>` |
+| Kanal | Folgt | Image | Version des Images |
+| --- | --- | --- | --- |
+| `stable` (Standard) | GitHub-Releases, also den git-Tags `vMAJOR.MINOR.PATCH` ohne Vorabsuffix | `homesphere:<Tag ohne v>` | `<Tag ohne v>`, z. B. `0.7.0` |
+| `beta` | den neuesten Commits auf `main` (`git pull --ff-only`) | `homesphere:sha-<Commit von origin/main>` | `<nächster Patch nach dem letzten Tag>-beta+<Commit>` (nach `v0.7.0`: `0.7.1-beta+abc`, sortiert also hinter dem Release), ohne Tag `0.6.0-beta+<Commit>` (Regel: [`deploy/image-version.sh`](../deploy/image-version.sh)) |
+
+Die Version eines beta-Images legt der Workflow beim Bauen fest und schreibt sie in das Label `org.opencontainers.image.version`;
+der Server übernimmt sie von dort. Kommt später ein Tag auf denselben Commit, ändert das das schon gebaute beta-Image nicht:
+beta vergleicht daher nur Commits (stable vergleicht auch die Version).
 
 - **stable:** `homesphere check` holt mit `git fetch --tags`, nimmt den höchsten SemVer-Tag (Tags wie `v1.0.0-rc.1` zählen
   nicht) und meldet ihn als verfügbar, wenn er neuer ist als die laufende Version. `homesphere update` checkt genau diesen
-  Tag aus (detached, der Checkout muss sauber sein) und baut mit `--build-arg VERSION=<Tag ohne v>`.
+  Tag aus (detached, der Checkout muss sauber sein) und lädt das Image `…:<Tag ohne v>`.
 - **Nie ein Downgrade:** Ein Release-Tag wird nur genommen, wenn er (1) neuer ist als die laufende Version
   (`MAJOR.MINOR.PATCH`; bei gleicher Nummer nur, wenn die laufende ein Vorabstand wie `-beta+abc` ist) **und** (2) der
   laufende Kern-Commit (`installed-commits`, bei einer frischen Installation ohne diese Datei der HEAD des Checkouts) ein
   Vorfahre des Tag-Commits ist (`git merge-base --is-ancestor`). Ein Tag auf einem älteren oder fremden Commit, etwa bei einer
   frischen Installation von `main` mit einem älteren Tag, nach einem Ausflug auf beta oder ein spät gesetzter Tag mit höherer Nummer,
   wird nie ausgecheckt: `update` meldet „Kein neueres Release“ und lässt den Kern (und das Host-Skript) wie er ist; `check` zeigt
-  dann kein Ziel. Plugins werden trotzdem von `main` nachgezogen. `check` vergleicht Commits und die zu bauende Version, genau wie `update`.
+  dann kein Ziel. Plugins werden trotzdem von `main` nachgezogen. `check` vergleicht Commits und (auf stable) die Version, genau wie `update`.
 - **Mehrere Releases:** Geprüft wird in absteigender Versionsreihenfolge; angeboten wird das höchste Release, das beide Bedingungen
   erfüllt. Enthält der laufende Commit den Tag-Commit schon (frische Installation von `main`, beta liegt vor dem Release), gilt
   das als „nichts neuer“: kein Hinweis. Nur wenn ein höheres Release und der laufende Commit auseinandergelaufen sind (keiner enthält
@@ -127,7 +142,8 @@ Für den Kern gibt es zwei Kanäle. Die Plugin-Checkouts `/opt/src/HSP-*` folgen
   des laufenden Commits ist, wird trotzdem angeboten.
 - **Version ohne `installed-version`:** Fehlt die Datei (frische Installation, noch nie von `homesphere` gebaut), leitet `homesphere` sie
   aus dem Checkout ab: das höchste enthaltene Release (genau darauf: `X.Y.Z`, sonst `X.Y.(Z+1)-beta+<Commit>`), ohne Release keine
-  Angabe. So steht die Version nicht dauerhaft auf `0.0.0`; nach dem ersten Update steht sie in der Datei.
+  Angabe. So steht die Version nicht dauerhaft auf `0.0.0`; nach dem ersten Update steht sie in der Datei. Für einen Stand
+  ohne Release-Version (`0.6.0-dev+…`) gibt es kein Image: `update` bricht ab und nennt `--build-local`.
 - **Zurück auf beta:** Das lokale `main` muss ein Vorfahre von `origin/main` sein. Ist es abgewichen (lokale Commits oder
   umgeschriebene Historie), bricht `update` mit einer klaren Meldung ab. Es setzt bewusst nichts zurück (sicherer als ein
   automatisches `reset --hard`, das lokale Arbeit vernichten könnte); der Betreiber entscheidet, z. B. mit `reset --hard origin/main` im Kern-Checkout.
@@ -161,31 +177,71 @@ git push origin v0.7.0
 ```
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) läuft beim Tag `v*`: `go vet` und `go test` mit
-`CGO_ENABLED=0`, die Web-Tests mit Node 22, dann legt es das GitHub-Release mit generierten Notizen an. Ein Tag mit Suffix
-(`v0.7.0-rc.1`) wird ein Vorabrelease und vom stable-Kanal ignoriert. Danach sehen Server auf stable das Release beim nächsten
-`check` (spätestens nach 6 Stunden, oder über „Jetzt prüfen“). Der Workflow braucht keine Secrets; die Aktionen sind per
-Commit-SHA gepinnt.
+`CGO_ENABLED=0`, die Web-Tests mit Node 22, dann baut und veröffentlicht [`image.yml`](../.github/workflows/image.yml) das
+Image (`linux/amd64` und `linux/arm64`, Tags `X.Y.Z` und `vX.Y.Z`, `--build-arg VERSION=X.Y.Z`, OCI-Labels, Herkunftsbescheinigung),
+und erst danach legt es das GitHub-Release mit generierten Notizen an: Ein veröffentlichtes Release hat also immer sein Image.
+Ein Tag mit Suffix (`v0.7.0-rc.1`) wird ein Vorabrelease (mit Image) und vom stable-Kanal ignoriert. Danach sehen Server auf
+stable das Release beim nächsten `check` (spätestens nach 6 Stunden, oder über „Jetzt prüfen“); `update` wartet, falls das Image
+noch nicht fertig ist (siehe unten). [`images.yml`](../.github/workflows/images.yml) baut bei jedem Push auf `main` das beta-Image
+(`:main`, `:sha-<Commit>`). Die Workflows brauchen keine eigenen Secrets (nur das `GITHUB_TOKEN` mit `packages: write`; `id-token`
+und `attestations` nur im Job der Bescheinigung); die Aktionen sind per Commit-SHA gepinnt. Der erste ARM-Build läuft unter QEMU
+(Zigbee2MQTT und die Laufzeitstufe werden in der Zielarchitektur gebaut) und dauert länger; der Build-Cache (`type=gha`) beschleunigt
+die folgenden.
 
-**Tag-Schutz empfohlen:** Server auf stable bauen alles, was als `v*` auf GitHub steht. Deshalb in den Repository-Einstellungen unter Rules → Rulesets ein Tag-Ruleset für `v*` anlegen, das Löschen und Verschieben (Update) verbietet und das Anlegen auf Admins beschränkt.
+**Tag-Schutz empfohlen:** Server auf stable laden das Image zu allem, was als `v*` auf GitHub steht (der Server prüft zwar
+das Revisions-Label gegen den Commit des Tags, aber ein verschobener oder untergeschobener Tag wäre trotzdem ein Release). Deshalb in den
+Repository-Einstellungen unter Rules → Rulesets ein Tag-Ruleset für `v*` anlegen, das Löschen und Verschieben (Update) verbietet und das Anlegen auf Admins beschränkt.
+
+#### Paket öffentlich machen
+
+Pakete einer Organisation sind bei GitHub zunächst privat. Nach dem ersten Push (erster Lauf von `images.yml` oder `release.yml`)
+einmalig: GitHub → Organisation Code-Sphere-Development → Packages → `homesphere` → Package settings → Change visibility →
+Public. Außerdem unter „Connect repository“ das Repository HomeSphere verknüpfen (dann erscheint das Paket dort und erbt die
+Berechtigungen). Ohne öffentliches Paket scheitert das Laden ohne Anmeldung mit `denied` oder `unauthorized`; `update` meldet das
+nach der Wartezeit als „nicht verfügbar“.
 
 Ablauf von `update`:
 
 1. Kern nach Kanal (siehe unten: stable checkt das neueste Release aus, beta macht `git pull --ff-only` auf `main`), in
-   jedem Plugin `git pull --ff-only`. Bei lokalen Änderungen oder abgewichenem Branch bricht es ab, bevor etwas
-   geändert ist. Läuft schon der gewünschte Stand, ist es fertig (`--force` baut trotzdem neu). Hat sich das Skript selbst
-   geändert, installiert es die neue Fassung und macht mit ihr weiter.
-2. Baut das Image `smarthome:<commit>` und alle Plugins (in einem Go-Container gegen das SDK des Kern-Checkouts), während
+   jedem Plugin-Checkout `git pull --ff-only`. Bei lokalen Änderungen oder abgewichenem Branch bricht es ab, bevor etwas
+   geändert ist. Läuft schon der gewünschte Stand, ist es fertig (`--force` lädt trotzdem erneut). Hat sich das Skript selbst
+   geändert, installiert es die neue Fassung und macht mit ihr weiter. Alle Prüfungen (Vorfahre, kein Downgrade, verschobene
+   Tags, blockierte Releases) laufen wie bisher vor dem Laden.
+2. **Image laden** (Schritt `build` in `status.json`): `docker pull ghcr.io/code-sphere-development/homesphere:<X.Y.Z>`
+   (stable) beziehungsweise `…:sha-<Commit von origin/main>` (beta), anonym. Dann prüft es die Labels: `…image.revision` muss der
+   ausgecheckte Commit sein (bei stable der Commit des Tags) und `…image.version` die Release-Version (beta: `X.Y.Z-beta+<Commit>`).
+   Stimmt etwas nicht, bricht es ab, ohne etwas zu ändern. Das Image läuft danach **per Digest festgelegt**
+   (`…@sha256:…`; in `compose.yaml`, nicht über den beweglichen Tag). Ist das Image noch nicht da (der Workflow läuft noch),
+   zeigt Schritt `wait` („Warte auf Image aus GitHub“) und `homesphere` versucht es alle 30 Sekunden bis zu 20 Minuten lang
+   (`HOMESPHERE_IMAGE_POLL`, `HOMESPHERE_IMAGE_WAIT`); danach endet das Update mit der Meldung, dass das Image nicht verfügbar ist
+   (Workflow noch nicht fertig oder fehlgeschlagen, Paket nicht öffentlich). Es baut **nie** automatisch auf dem Server.
+   Plugin-Checkouts, die noch auf dem Server gebaut werden (Schritt `plugins`, siehe unten), baut es dabei in einem Go-Container, während
    die alte Version weiterläuft.
 3. Stoppt den Kern und legt unter `/opt/smarthome/snapshots/<Zeitstempel>/` einen Snapshot an: `data/` (ohne die
-   Sicherungen unter `data/core/backups`), `compose.yaml`, `plugins-extra/`.
-4. Stellt `compose.yaml` auf das neue Image um, setzt die neuen Plugins ein und startet.
+   Sicherungen unter `data/core/backups`), `compose.yaml` (mit dem bisherigen Digest), `plugins-extra/`.
+4. Stellt `compose.yaml` auf den neuen Digest um, setzt die neuen Plugins ein und startet.
 5. Wartet, bis der Container `healthy` ist (`HOMESPHERE_HEALTH_TIMEOUT`, Standard 300 s). Wird er es nicht, spielt es
    den Snapshot zurück, startet den alten Stand und endet mit Exit-Code 1. Das neue Image bleibt zur Analyse.
 
-Behalten werden die letzten drei Snapshots samt ihren Images (`HOMESPHERE_KEEP`). `rollback` spielt den neuesten zurück:
-Was seit diesem Update geändert wurde (Geräte, Verlauf, Einstellungen), geht verloren; die Sicherungen bleiben. Pfade:
-`HOMESPHERE_SRC` (Standard `/opt/src`), `SMARTHOME_DIR` (Standard `/opt/smarthome`). Test: `e2e/update-test.sh`
-(Debian-Container, Docker nachgebaut).
+Behalten werden die letzten drei Snapshots samt ihren Images (`HOMESPHERE_KEEP`; ältere Images werden samt Tag entfernt).
+
+**Rollback:** `rollback` spielt den neuesten Snapshot zurück, also genau den vorherigen Digest: Was seit diesem Update geändert
+wurde (Geräte, Verlauf, Einstellungen), geht verloren; die Sicherungen bleiben. Fehlt das Image des Digests lokal, lädt Docker
+es (anonym) aus der Registry nach. Pfade: `HOMESPHERE_SRC` (Standard `/opt/src`), `SMARTHOME_DIR` (Standard `/opt/smarthome`).
+Test: `e2e/update-test.sh` (Debian-Container; Docker und die Registry sind nachgebaut, `ghcr.io` wird nie angesprochen).
+
+**Notfallweg `--build-local`:** `sudo homesphere update --build-local` baut das Image wie früher auf dem Server aus dem
+Checkout (`docker buildx build`, Tag `smarthome:<Commit>`, mit der Version, die der Kanal ergibt) und braucht dafür Docker
+mit buildx und Internet (Basis-Images, Pakete). Nur für den Fall, dass GitHub oder `ghcr.io` nicht erreichbar sind oder ein Image fehlt;
+er steht bewusst nicht im Hilfetext. Das so gebaute Image läuft unter dem lokalen Tag, nicht per Digest; das nächste normale
+Update stellt wieder auf ein Registry-Image um.
+
+**Plugin-Checkouts (veraltet):** Die eingebauten Plugins (Zigbee, Matter) sind Teil des Images. Plugin-Repositories als
+Checkout unter `/opt/src/HSP-*` baut `homesphere update` weiterhin auf dem Server (in einem Go-Container, Image `golang:…`
+von Docker Hub), solange es sie gibt, und gibt dabei einen Hinweis aus: besser das Plugin unter Verwaltung → Erweiterungen →
+Plugins mit „Von GitHub installieren“ installieren und den Checkout entfernen (siehe
+[Übergang eines von Hand eingebundenen Plugins](#übergang-eines-von-hand-eingebundenen-plugins-auf-github-z-b-tuya)).
+Ohne solche Checkouts braucht der Server keinen Go-Container mehr. Daten werden dabei nie angefasst.
 
 #### Aus der Oberfläche aktualisieren: `homesphere install-agent`
 
@@ -242,7 +298,8 @@ Checkout: Auch nach einem Force-Push oder einem fehlgeschlagenen Update, bei dem
 „verfügbar“, solange der laufende Stand noch ein anderer ist (auf beiden Kanälen); bei „Update verfügbar“ zeigt die
   Systemgesundheit einen Hinweis.
 
-Ein Update ohne Quellcode-Bau (veröffentlichte Images) folgt mit Teilprojekt 8.
+Das Update lädt veröffentlichte Images (siehe oben). Die Schritte in `status.json` heißen `pull` (Änderungen holen),
+`build` (Image laden), `wait` (Warte auf Image aus GitHub), `plugins`, `snapshot`, `switch` und `health`; die Seite zeigt sie auf Deutsch.
 
 ### Hinweise zum Update auf die Version ohne Hue, HA-Import und Simulator im Image
 
@@ -262,7 +319,7 @@ Ein Update ohne Quellcode-Bau (veröffentlichte Images) folgt mit Teilprojekt 8.
 ### Übergang eines von Hand eingebundenen Plugins auf GitHub (z. B. Tuya)
 
 Ein Plugin, das bisher über `plugins-extra` eingebunden war (auf dem Proxmox z. B. `HSP-Tuya`), wechselt so:
-`HSP-Tuya` aus `/opt/src` entfernen, `homesphere update --force` (baut `plugins-extra` ohne Tuya neu), dann unter
+`HSP-Tuya` aus `/opt/src` entfernen, `homesphere update --force` (lädt das Image erneut und baut `plugins-extra` ohne Tuya neu), dann unter
 Verwaltung → Erweiterungen → Plugins von GitHub installieren und aktivieren. Die Konfiguration bleibt erhalten (gleiche
 Plugin-ID), das Plugin startet nach der Installation aber deaktiviert. Solange die alte Kopie in `plugins-extra` liegt,
 lehnt die Installation die ID ab (siehe [Plugins](#plugins)).

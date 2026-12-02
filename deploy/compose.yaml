@@ -2,8 +2,10 @@
 # /opt/smarthome/compose.yaml; start with: docker compose up -d
 services:
   smarthome:
-    # TODO: put the published image here once a registry exists. Until then
-    # set SMARTHOME_IMAGE (e.g. smarthome:dev, built with make docker).
+    # GitHub Actions publishes the images: set SMARTHOME_IMAGE to
+    # ghcr.io/code-sphere-development/homesphere:<x.y.z> (a release) or to a
+    # local one (smarthome:dev, built with make docker). "homesphere update"
+    # replaces the line with the image pinned by digest (...@sha256:...).
     image: ${SMARTHOME_IMAGE:?SMARTHOME_IMAGE setzen - noch kein veröffentlichtes Image}
     container_name: smarthome
     # Host network: Matter and mDNS need multicast on

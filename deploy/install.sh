@@ -21,14 +21,18 @@
 #      /api/v1/ping and prints the address of the web UI.
 #
 # Environment:
-#   SMARTHOME_IMAGE  image to run; required until an image is published
-#                    (e.g. smarthome:dev, built with make docker)
+#   SMARTHOME_IMAGE  image to run; required. Published images (built by GitHub
+#                    Actions): ghcr.io/code-sphere-development/homesphere:<x.y.z>
+#                    (a release, see GitHub Releases) or :main (beta); or a
+#                    local one (smarthome:dev, built with make docker). After the
+#                    installation "homesphere update" takes over and pins the
+#                    image by digest.
 #   SMARTHOME_DIR    installation directory (default: /opt/smarthome)
 #   SMARTHOME_TTY    file to read answers from (default: /dev/tty); for tests
 set -eu
 
-# TODO: the project has no registry yet. Once an image is published, make
-# it the default here and drop the check for the placeholder below.
+# No default image: a release version has to be named (SMARTHOME_IMAGE), there
+# is no "latest" tag. The check for the placeholder below asks for it.
 PLACEHOLDER_IMAGE="ghcr.io/OWNER/smarthome:latest"
 DOCKER_INSTALL_URL="https://get.docker.com"
 PORT=8080
@@ -93,7 +97,7 @@ if [ "$(id -u)" -ne 0 ]; then
     fail "bitte als root ausführen, z. B.: curl -fsSL <url>/install.sh | sudo sh"
 fi
 if [ "$IMAGE" = "$PLACEHOLDER_IMAGE" ]; then
-    fail "Noch kein veröffentlichtes Image – SMARTHOME_IMAGE setzen, z. B.: sudo SMARTHOME_IMAGE=smarthome:dev sh install.sh (Image selbst bauen: make docker)"
+    fail "Kein Image angegeben – SMARTHOME_IMAGE setzen, z. B.: sudo SMARTHOME_IMAGE=ghcr.io/code-sphere-development/homesphere:<x.y.z> sh install.sh (Version: GitHub Releases; selbst gebaut: SMARTHOME_IMAGE=smarthome:dev, make docker)"
 fi
 
 # --- 2. Docker ---------------------------------------------------------------
@@ -332,4 +336,4 @@ say ""
 say "HomeSphere läuft: http://$(primary_ip):$PORT"
 say "Die Einrichtung (erstes Administratorkonto) ist nur über die IP-Adresse, localhost"
 say "oder einen .local-Namen möglich, nicht über einen Reverse Proxy mit eigenem Namen."
-say "Daten: $DIR/data · Update: docker compose -f $COMPOSE pull && docker compose -f $COMPOSE up -d"
+say "Daten: $DIR/data · Update: homesphere update (lädt das Image von ghcr.io, siehe docs/betrieb.md)"

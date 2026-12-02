@@ -70,8 +70,15 @@ Adresse aus. Danach im Browser `http://<IP-Adresse>:8080` öffnen und das erste 
 (Zwei-Faktor-Anmeldung ist für Admins Pflicht). Die Einrichtung geht nur über die IP-Adresse, `localhost` oder einen
 `.local`-Namen.
 
-> Noch gibt es kein veröffentlichtes Image. Bis dahin das Image selbst bauen (`make docker`) und dem Installer
-> mitgeben: `sudo SMARTHOME_IMAGE=smarthome:dev sh deploy/install.sh` – ohne `SMARTHOME_IMAGE` bricht er ab.
+> Die Images baut GitHub Actions und veröffentlicht sie in der GitHub Container Registry
+> (`ghcr.io/code-sphere-development/homesphere:<x.y.z>` je Release, `:main` und `:sha-<Commit>` für beta). Dem Installer das Image
+> mitgeben: `sudo SMARTHOME_IMAGE=ghcr.io/code-sphere-development/homesphere:<x.y.z> sh deploy/install.sh` (Version unter GitHub
+> Releases; ohne `SMARTHOME_IMAGE` bricht er ab). Selbst bauen geht auch: `make docker` und `SMARTHOME_IMAGE=smarthome:dev`.
+> Das Paket muss öffentlich sein, damit der Server ohne Anmeldung ziehen kann (siehe [Betrieb](docs/betrieb.md#paket-öffentlich-machen)).
+
+Updates: `sudo homesphere update` lädt das Image des neuesten Releases (oder von `main` im beta-Kanal) von `ghcr.io`, prüft es
+und schaltet per Digest um; gebaut wird auf dem Server nichts. Zurück: `sudo homesphere rollback`. Notfalls ohne Registry:
+`homesphere update --build-local`. Details: [docs/betrieb.md](docs/betrieb.md#update-mit-homesphere-update-image-aus-der-github-container-registry).
 
 Ohne Installer: [deploy/compose.yaml](deploy/compose.yaml) nach `/opt/smarthome/` kopieren und dort
 `SMARTHOME_IMAGE=smarthome:dev docker compose up -d` ausführen (oder das Image in der Datei eintragen). Betrieb ohne Docker (systemd): siehe [docs/betrieb.md](docs/betrieb.md#ohne-docker-systemd).
@@ -114,7 +121,7 @@ Für die Arbeit an der Oberfläche: Kern wie oben starten, dann `cd web && npm r
 | `make proto` | gRPC-Code aus `proto/` erzeugen (buf) |
 | `make lint` | `go vet` und shellcheck für die Shell-Skripte |
 | `make docker` | Container-Image für die eigene Architektur bauen und als `smarthome:dev` laden |
-| `make docker-multiarch` | Image für `linux/amd64` und `linux/arm64` bauen (Build-Cache; Push folgt mit einer Registry) |
+| `make docker-multiarch` | Image für `linux/amd64` und `linux/arm64` bauen (Build-Cache; die veröffentlichten Images baut GitHub Actions, `.github/workflows/image.yml`) |
 | `make e2e` | Abnahmetests: Image bauen, Playwright gegen den Container (`e2e-ui`), frische Installation mit `install.sh` (`e2e-install`) |
 
 ## Stand und Grenzen
@@ -126,7 +133,7 @@ beim echten Gerät): Sie sind ein manueller Test gegen HA im Modus „nur lesen�
 
 Bekannte Grenzen:
 
-- Noch keine Registry und keine Installer-URL; Image selbst bauen (siehe oben).
+- Keine Installer-URL (das Image kommt aus `ghcr.io`, siehe oben).
 - HTTPS nur über einen Reverse Proxy (Web Push braucht ihn).
 - Plugin-Seiten laufen im Origin des Kerns. Für die eingebauten Plugins ist das in Ordnung; bevor fremde Plugins
   (Marktplatz) möglich werden, müssen sie in eine Sandbox (eigener Origin bzw. `iframe sandbox`).
