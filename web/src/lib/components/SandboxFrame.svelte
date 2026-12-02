@@ -5,6 +5,9 @@
   import { locale } from '$lib/i18n';
   import { createBridge as createPluginBridge } from '$lib/plugins';
   import { createBridge, type Bridge, type BridgeHandlers } from '$lib/sandbox/bridge';
+  import Dialog from './Dialog.svelte';
+  import { t } from '$lib/i18n';
+  import { createExternalOpener, openInNewTab, platformUserActive } from '$lib/sandbox/external';
   import { INIT_TYPE, MAX_PAGE_HEIGHT, navigateTarget, sanitizeCatalog, type Catalog } from '$lib/sandbox/protocol';
   import { refreshDelay, type TokenLifetime } from '$lib/sandbox/refresh';
   import { currentTheme } from '$lib/sandbox/theme';
@@ -70,6 +73,20 @@
 
   let container = $state<HTMLDivElement>();
   let pageHeight = $state<number | null>(null);
+  /** The open question "Externe Seite öffnen: host?" (one at a time). */
+  let externalAsk = $state<{ host: string; url: string; answer: (ok: boolean) => void } | null>(null);
+  const askExternal = (host: string, url: string) =>
+    new Promise<boolean>((resolve) => {
+      externalAsk = {
+        host,
+        url,
+        answer: (ok) => {
+          externalAsk = null;
+          resolve(ok);
+        }
+      };
+    });
+  const openExternal = createExternalOpener({ confirm: askExternal, open: openInNewTab, userActive: platformUserActive });
 
   /** Plain data (no state proxies) that survives structured cloning. */
   const plain = (v: unknown): unknown => (v === undefined ? null : JSON.parse(JSON.stringify(v)));
@@ -176,6 +193,7 @@
         await goto(to);
         return null;
       },
+      openExternal: ({ url, gesture }) => openExternal({ url, gesture }),
       resize: ({ height }) => {
         pageHeight = Math.min(Math.ceil(height as number), MAX_PAGE_HEIGHT);
         return null;
@@ -256,6 +274,7 @@
     return {
       stop() {
         stopped = true;
+        externalAsk?.answer(false);
         teardown();
       },
       pushProps,
@@ -313,7 +332,24 @@
   bind:this={container}
 ></div>
 
+{#if externalAsk}
+  {@const ask = externalAsk}
+  <Dialog title={t('sandbox.external_title')} oncancel={() => ask.answer(false)}>
+    <p>{t('sandbox.external_question', { host: ask.host })}</p>
+    <p class="external-url">{ask.url}</p>
+    <div class="actions">
+      <button type="button" class="secondary" onclick={() => ask.answer(false)}>{t('common.cancel')}</button>
+      <button type="button" onclick={() => ask.answer(true)}>{t('sandbox.external_open')}</button>
+    </div>
+  </Dialog>
+{/if}
+
 <style>
+  .external-url {
+    overflow-wrap: anywhere;
+    font-size: 0.85rem;
+    color: var(--color-text-muted);
+  }
   .sandbox-frame {
     height: 100%;
     min-width: 0;

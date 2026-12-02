@@ -27,6 +27,8 @@ import {
 export const DEFINE_TIMEOUT = 10_000;
 /** Pages report their height at most this often. */
 const RESIZE_INTERVAL_MS = 100;
+/** Pages may ask to open an external page at most this often (the platform limits it again). */
+const EXTERNAL_INTERVAL_MS = 1000;
 
 /** How the module is imported and the element awaited (replaced in tests). */
 export interface RuntimeEnv {
@@ -283,6 +285,7 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
 
   // A page's script may use window.smarthome while its module is evaluated
   // (top-level code), so the bridge is in place before the import.
+  let lastExternal = -Infinity;
   function definePageBridge() {
     const bridge = Object.freeze({
       // Same signature as outside the frame; the platform uses its own plugin ID.
@@ -305,6 +308,19 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
       },
       navigate(path: string): Promise<unknown> {
         return client.call('navigate', { path: String(path) });
+      },
+      // Opens an external https page in a new tab, after the user confirmed
+      // its host name in the platform. Only as the reaction to a click or
+      // key press (user activation); resolves with {opened}.
+      openExternal(url: string): Promise<unknown> {
+        const t = Date.now();
+        if (t - lastExternal < EXTERNAL_INTERVAL_MS) return Promise.reject(new Error('rate_limited'));
+        lastExternal = t;
+        const activation = win.navigator?.userActivation;
+        // Without the API the frame cannot tell; the platform checks its own activation and asks anyway.
+        const gesture = activation ? activation.isActive : true;
+        if (!gesture) return Promise.reject(new Error('gesture_required'));
+        return client.call('openExternal', { url: String(url), gesture });
       }
     });
     Object.defineProperty(win, 'smarthome', { value: bridge, writable: false, configurable: false, enumerable: false });

@@ -21,6 +21,7 @@ export const OPS = [
   'openDetails',
   'pluginAction',
   'navigate',
+  'openExternal',
   'resize',
   'ready',
   'error'
@@ -126,6 +127,8 @@ export interface StatePush {
 const MAX_ID_LEN = 200;
 const MAX_TEXT = 1000;
 const MAX_CAP_IDS = 64;
+/** Longest external URL a page may ask to open. */
+export const MAX_EXTERNAL_URL = 2048;
 
 type Args = Record<string, unknown>;
 
@@ -172,6 +175,8 @@ const VALIDATORS: Record<Op, (args: Args) => boolean> = {
   // plugin: what the page passed as its plugin ID (the platform sets its own).
   pluginAction: shape({ plugin: isId, action: isId, payload: () => true }, ['plugin', 'payload']),
   navigate: shape({ path: isLocalPath }),
+  // url is checked again by the platform (externalTarget); gesture: the frame saw a user activation.
+  openExternal: shape({ url: (v) => isText(v, MAX_EXTERNAL_URL), gesture: (v) => typeof v === 'boolean' }),
   resize: shape({ height: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 }),
   ready: shape({}),
   error: shape({ message: (v) => isText(v) }, ['message'])

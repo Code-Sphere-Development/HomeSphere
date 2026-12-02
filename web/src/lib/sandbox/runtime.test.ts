@@ -241,3 +241,37 @@ test('runtime page t() returns the plugin text, also while the module is evaluat
   ch.port1.postMessage({ push: 'theme', data: { vars: {}, scheme: 'dark', lang: 'fr' } });
   await vi.waitFor(() => expect(w.smarthome!.t('a')).toBe('A de'));
 });
+
+test('runtime page openExternal sends the url with the gesture flag and limits the rate', async () => {
+  const win = new HappyWindow({ url: 'http://localhost/sandbox/tok/frame.html' }) as any;
+  let active = true;
+  Object.defineProperty(win.navigator, 'userActivation', { get: () => ({ isActive: active }) });
+  const w = win as unknown as { smarthome?: { openExternal(u: string): Promise<unknown> } };
+  const e = env({
+    importModule: vi.fn(async () => {
+      win.customElements.define('x-page-ext', class extends (win.HTMLElement as typeof HTMLElement) {});
+    }),
+    whenDefined: (el) => win.customElements.whenDefined(el)
+  });
+  const ch = new MessageChannel();
+  ports.push(ch.port1, ch.port2);
+  const requests: { id: number; op: string; args: Record<string, unknown> }[] = [];
+  ch.port1.onmessage = (ev) => requests.push(ev.data);
+  runFrame(win, init({ kind: 'page', script: 'page.js', element: 'x-page-ext' }), ch.port2, e);
+  await vi.waitFor(() => expect(requests.map((r) => r.op)).toContain('ready'));
+
+  const done = w.smarthome!.openExternal('https://accounts.spotify.com/x');
+  await vi.waitFor(() => expect(requests.find((r) => r.op === 'openExternal')).toBeTruthy());
+  const req = requests.find((r) => r.op === 'openExternal')!;
+  expect(req.args).toEqual({ url: 'https://accounts.spotify.com/x', gesture: true });
+  ch.port1.postMessage({ id: req.id, ok: true, result: { opened: true } });
+  await expect(done).resolves.toEqual({ opened: true });
+
+  // A second call right away is refused in the frame; nothing is sent.
+  await expect(w.smarthome!.openExternal('https://accounts.spotify.com/y')).rejects.toThrow('rate_limited');
+  // Without a user activation nothing is sent either.
+  active = false;
+  await new Promise((r) => setTimeout(r, 1100));
+  await expect(w.smarthome!.openExternal('https://accounts.spotify.com/z')).rejects.toThrow('gesture_required');
+  expect(requests.filter((r) => r.op === 'openExternal')).toHaveLength(1);
+});

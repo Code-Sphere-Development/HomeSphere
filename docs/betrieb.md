@@ -1082,6 +1082,18 @@ benutzen.
 - **Kein direkter API-Zugriff:** `fetch('/api/…')` schlägt fehl (undurchsichtiger Ursprung, CSP ohne Netzwerk). Seiten
   benutzen `window.smarthome.pluginAction(pluginId, action, payload)` für die Aktionen des eigenen Plugins und
   `window.smarthome.navigate(pfad)` für Wechsel innerhalb von `/p/<plugin>/…`.
+- **Externe Seiten über `window.smarthome.openExternal(url)`:** der Rahmen hat kein `allow-popups`, die Plattform öffnet
+  die Seite stellvertretend (z. B. Anmeldung bei `accounts.spotify.com`). Erlaubt sind nur `https`-URLs ohne Zugangsdaten
+  (`https://nutzer:passwort@…` wird abgelehnt), höchstens 2048 Zeichen, ohne Leer- oder Steuerzeichen. Der Aufruf muss
+  die Reaktion auf einen Klick oder Tastendruck in der Seite sein (Benutzeraktivierung; sonst `gesture_required`) und ist
+  begrenzt (im Rahmen höchstens eine Anfrage je Sekunde, in der Plattform höchstens 3 je Minute, immer nur eine offene
+  Rückfrage). Die Plattform fragt vor jedem Öffnen nach („Externe Seite öffnen: accounts.spotify.com?“, mit dem
+  Rechnernamen und der vollständigen Adresse) und öffnet nur bei Bestätigung einen neuen Tab mit
+  `window.open(url, '_blank', 'noopener,noreferrer')`: die neue Seite erreicht die Plattform nicht und erfährt nicht,
+  woher sie kam. Das Versprechen löst mit `{ opened: true | false }` auf (false: der Benutzer hat abgelehnt); Fehler sind
+  `invalid_url`, `gesture_required`, `rate_limited` und `busy`. Nur Plugin-Seiten haben die Methode, Widgets nicht. Eine
+  Rückkehr der Antwort der externen Seite (OAuth-Weiterleitung) bekommt die Seite nicht: dafür gehört der Rückweg in eine
+  Aktion des Plugins (z. B. Geräte-Code-Verfahren oder eine Rückruf-Adresse des Plugins).
 - **Texte über `window.smarthome.t(key)`:** die Plattform lädt die Übersetzungsdateien des Plugins (`translations_url`,
   `de.json`/`en.json`, nur String-Werte, höchstens 64 KiB je Sprache) und gibt sie dem Rahmen vor dem Laden der Seite
   mit; `t()` ist synchron, auch im Top-Level-Code des Moduls. Reihenfolge: Sprache des Benutzers, Deutsch, Englisch, sonst

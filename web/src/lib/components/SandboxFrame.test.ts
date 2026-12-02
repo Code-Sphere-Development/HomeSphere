@@ -197,6 +197,60 @@ test('SandboxFrame page actions go to its own plugin only', async () => {
   expect(await call('command', { capId: 'a', name: 'turn_on' })).toEqual({ id: 7, ok: false, error: 'unsupported_op' });
 });
 
+test('SandboxFrame openExternal asks with the host name and opens with noopener only after confirmation', async () => {
+  const open = vi.fn();
+  vi.stubGlobal('open', open);
+  const { container } = renderDetached({ kind: 'page', origin: 'plugin:shop', page: 'main', script: 'ui/page.js', element: 'shop-page', onError: vi.fn() });
+  const { call } = await loadFrame(container);
+  const url = 'https://accounts.spotify.com/authorize?client_id=1';
+  const dialogOf = () =>
+    waitFor(() => {
+      const d = container.querySelector('[role="dialog"]');
+      expect(d).not.toBeNull();
+      return d!;
+    });
+  const press = (d: Element, label: string) => (Array.from(d.querySelectorAll('button')).find((b) => b.textContent === label) as HTMLButtonElement).click();
+
+  // Refused before any dialog: not https, credentials, no gesture.
+  expect(await call('openExternal', { url: 'http://accounts.spotify.com/', gesture: true })).toMatchObject({ ok: false, error: 'invalid_url' });
+  expect(await call('openExternal', { url: 'https://u:p@accounts.spotify.com/', gesture: true })).toMatchObject({ ok: false, error: 'invalid_url' });
+  expect(await call('openExternal', { url, gesture: false })).toMatchObject({ ok: false, error: 'gesture_required' });
+  expect(container.querySelector('[role="dialog"]')).toBeNull();
+
+  // Declined: nothing opens.
+  let answer = call('openExternal', { url, gesture: true });
+  let dialog = await dialogOf();
+  expect(dialog.textContent).toContain('Externe Seite öffnen: accounts.spotify.com?');
+  press(dialog, 'Abbrechen');
+  expect(await answer).toMatchObject({ ok: true, result: { opened: false } });
+  expect(open).not.toHaveBeenCalled();
+  expect(container.querySelector('[role="dialog"]')).toBeNull();
+
+  // Confirmed: opened in a new tab without access to the app.
+  answer = call('openExternal', { url, gesture: true });
+  dialog = await dialogOf();
+  press(dialog, 'Öffnen');
+  expect(await answer).toMatchObject({ ok: true, result: { opened: true } });
+  expect(open).toHaveBeenCalledWith(url, '_blank', 'noopener,noreferrer');
+});
+
+test('SandboxFrame widgets cannot open external pages', async () => {
+  const bound = [{ cap: { id: 'a', type: 'switch', level: 'control' }, device: { id: 'd' } }] as never;
+  const { container } = renderDetached({
+    kind: 'widget',
+    origin: 'package:probe',
+    script: 'widget.js',
+    element: 'x-probe-widget',
+    widgetType: 'x-probe',
+    capabilityIds: ['a'],
+    widgetProps: { config: {}, bound, size: { w: 1, h: 1 }, formFactor: 'desktop', readOnly: false },
+    host,
+    onError: vi.fn()
+  });
+  const { call } = await loadFrame(container);
+  expect(await call('openExternal', { url: 'https://a.example/', gesture: true })).toMatchObject({ ok: false, error: 'unsupported_op' });
+});
+
 test('SandboxFrame widget commands go through the real host, which refuses unbound capabilities', async () => {
   const run = vi.fn(async () => 'sent' as const);
   const bound = [{ cap: { id: 'a', type: 'switch', level: 'control' }, device: { id: 'd' } }] as never;

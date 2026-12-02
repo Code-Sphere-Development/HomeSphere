@@ -141,6 +141,13 @@
 // therefore require admin, unless whatever they do is acceptable for
 // every user who can see or control any one of the plugin's devices.
 //
+// Pages of marketplace plugins run in a sandbox frame (see docs/betrieb.md).
+// They use window.smarthome.pluginAction, .navigate, .t and
+// .openExternal(url): the latter asks the user to confirm and then opens an
+// https URL (no credentials, at most 2048 characters) in a new tab without
+// access to the app, only as the reaction to a click or key press; it
+// resolves with {opened: boolean}.
+//
 // # Limits
 //
 // A message is at most 8 MiB; a snapshot image at most 4 MiB
