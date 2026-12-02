@@ -246,6 +246,10 @@
       "on": "Bewegung erkannt",
       "off": "keine Bewegung"
     },
+    "connectivity": {
+      "on": "verbunden",
+      "off": "getrennt"
+    },
     "water": {
       "on": "Wasser erkannt",
       "off": "trocken"
@@ -391,6 +395,7 @@
     "door": "Tür",
     "window": "Fenster",
     "motion": "Bewegung",
+    "connectivity": "Verbindung",
     "water": "Wasser",
     "smoke": "Rauch",
     "co": "Kohlenmonoxid",
@@ -2515,6 +2520,10 @@
       "motion": {
         "on": "Bewegung",
         "off": "keine Bewegung"
+      },
+      "connectivity": {
+        "on": "verbunden",
+        "off": "getrennt"
       }
     },
     "dur": {

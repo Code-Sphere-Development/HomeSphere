@@ -152,20 +152,21 @@ type DisplayType string
 // event (button presses) is isolated the same way: view only, shown only as
 // itself, and nothing else is shown as event.
 var displayCompat = map[DisplayType][]CapType{
-	"light":       {CapLight, CapSwitch},
-	"outlet":      {CapSwitch},
-	"door":        {CapBinarySensor},
-	"window":      {CapBinarySensor},
-	"motion":      {CapBinarySensor},
-	"water":       {CapBinarySensor},
-	"smoke":       {CapBinarySensor},
-	"co":          {CapBinarySensor},
-	"temperature": {CapSensor},
-	"humidity":    {CapSensor},
-	"battery":     {CapSensor},
-	"air_quality": {CapSensor},
-	"timestamp":   {CapSensor}, // a point in time (RFC 3339), shown in the viewer's zone and language
-	"heating":     {CapClimate, CapSwitch},
+	"light":        {CapLight, CapSwitch},
+	"outlet":       {CapSwitch},
+	"door":         {CapBinarySensor},
+	"window":       {CapBinarySensor},
+	"motion":       {CapBinarySensor},
+	"water":        {CapBinarySensor},
+	"smoke":        {CapBinarySensor},
+	"co":           {CapBinarySensor},
+	"connectivity": {CapBinarySensor}, // online/reachable: connected or disconnected
+	"temperature":  {CapSensor},
+	"humidity":     {CapSensor},
+	"battery":      {CapSensor},
+	"air_quality":  {CapSensor},
+	"timestamp":    {CapSensor}, // a point in time (RFC 3339), shown in the viewer's zone and language
+	"heating":      {CapClimate, CapSwitch},
 
 	"switch":        {CapSwitch},
 	"lock":          {CapLock},

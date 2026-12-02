@@ -246,6 +246,10 @@
       "on": "motion detected",
       "off": "no motion"
     },
+    "connectivity": {
+      "on": "connected",
+      "off": "disconnected"
+    },
     "water": {
       "on": "water detected",
       "off": "dry"
@@ -391,6 +395,7 @@
     "door": "Door",
     "window": "Window",
     "motion": "Motion",
+    "connectivity": "Connectivity",
     "water": "Water",
     "smoke": "Smoke",
     "co": "Carbon monoxide",
@@ -2515,6 +2520,10 @@
       "motion": {
         "on": "motion",
         "off": "no motion"
+      },
+      "connectivity": {
+        "on": "connected",
+        "off": "disconnected"
       }
     },
     "dur": {

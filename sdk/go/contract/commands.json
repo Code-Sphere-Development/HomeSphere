@@ -242,6 +242,9 @@
     "co": [
       "binary_sensor"
     ],
+    "connectivity": [
+      "binary_sensor"
+    ],
     "cover": [
       "cover"
     ],

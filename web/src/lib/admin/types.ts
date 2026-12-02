@@ -151,6 +151,7 @@ const COMPAT: Record<string, string[]> = {
   door: ['binary_sensor'],
   window: ['binary_sensor'],
   motion: ['binary_sensor'],
+  connectivity: ['binary_sensor'],
   water: ['binary_sensor'],
   smoke: ['binary_sensor'],
   co: ['binary_sensor'],
