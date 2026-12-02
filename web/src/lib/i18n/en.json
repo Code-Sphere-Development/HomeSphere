@@ -431,7 +431,9 @@
     "expand": "Expand section “{title}”",
     "widget_error": "This widget could not be shown.",
     "tabs": "Tabs",
-    "subheader": "Info bar"
+    "subheader": "Info bar",
+    "energy_empty": "No energy data yet. This shows devices that report their power (W, kW) or consumption (kWh), such as plugs with energy metering (Zigbee, Matter, Tuya, TP-Link, FRITZ!Box DECT) and electricity meters.",
+    "energy_empty_admin": "View devices"
   },
   "devices": {
     "search": "Search",
@@ -2150,6 +2152,31 @@
       "failed": "Statistics unavailable.",
       "empty": "No statistics yet.",
       "summary_meter": "{name}: used {use}"
+    },
+    "energy": {
+      "range": "Period",
+      "ranges": {
+        "day": "Today",
+        "week": "7 days",
+        "month": "30 days",
+        "year": "12 months"
+      },
+      "power": "power",
+      "today": "today",
+      "power_title": "Current power",
+      "power_empty": "No device is reporting power right now.",
+      "power_note": "Sum of all power sensors. A whole-home meter alongside single devices counts twice.",
+      "usage_title": "Consumption",
+      "usage_summary": "Consumption, {range}: {total}",
+      "usage_empty": "There is no consumption in this period yet.",
+      "meters_note": "Sum of {count} meters. A whole-home meter alongside sub-meters counts twice.",
+      "failed": "Energy data unavailable.",
+      "by_device_title": "Consumption by device",
+      "by_device_empty": "There is no consumption in this period yet.",
+      "device": "Device",
+      "consumption": "Consumption",
+      "share": "Share",
+      "other": "Other"
     }
   },
   "editor": {

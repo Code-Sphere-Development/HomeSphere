@@ -10,6 +10,8 @@ import ChoreWeek from './ChoreWeek.svelte';
 import Climate from './Climate.svelte';
 import Clock from './Clock.svelte';
 import Cover from './Cover.svelte';
+import EnergyByDevice from './EnergyByDevice.svelte';
+import EnergyUsage from './EnergyUsage.svelte';
 import Graph from './Graph.svelte';
 import Group from './Group.svelte';
 import HealthList from './HealthList.svelte';
@@ -19,12 +21,15 @@ import HealthSummary from './HealthSummary.svelte';
 import InfoAverage from './InfoAverage.svelte';
 import InfoCalendar from './InfoCalendar.svelte';
 import InfoCount from './InfoCount.svelte';
+import InfoEnergy from './InfoEnergy.svelte';
 import InfoHealth from './InfoHealth.svelte';
+import InfoPower from './InfoPower.svelte';
 import InfoTasks from './InfoTasks.svelte';
 import InfoValue from './InfoValue.svelte';
 import Light from './Light.svelte';
 import Lock from './Lock.svelte';
 import Media from './Media.svelte';
+import PowerList from './PowerList.svelte';
 import Spacer from './Spacer.svelte';
 import TaskList from './TaskList.svelte';
 import Text from './Text.svelte';
@@ -62,6 +67,9 @@ const builtins: Record<string, Meta> = {
   chore_week: { title: { de: 'Putzplan', en: 'Chore plan' }, icon: 'mdi:calendar', component: ChoreWeek },
   calendar_agenda: { title: { de: 'Termine', en: 'Agenda' }, icon: 'mdi:calendar-text', component: CalendarAgenda },
   calendar_month: { title: { de: 'Monat', en: 'Month' }, icon: 'mdi:calendar-month', component: CalendarMonth },
+  energy_usage: { title: { de: 'Verbrauch', en: 'Consumption' }, icon: 'mdi:chart-bar', component: EnergyUsage },
+  power_list: { title: { de: 'Aktuelle Leistung', en: 'Current power' }, icon: 'mdi:flash', component: PowerList },
+  energy_by_device: { title: { de: 'Verbrauch nach Gerät', en: 'Consumption by device' }, icon: 'mdi:lightning-bolt', component: EnergyByDevice },
   clock: { title: { de: 'Uhr', en: 'Clock' }, icon: 'mdi:clock-outline', component: Clock },
   text: { title: { de: 'Text', en: 'Text' }, icon: 'mdi:format-text', component: Text },
   spacer: { title: { de: 'Abstand', en: 'Spacer' }, icon: 'mdi:arrow-expand-horizontal', component: Spacer },
@@ -71,7 +79,9 @@ const builtins: Record<string, Meta> = {
   info_average: { title: { de: 'Info: Mittelwert', en: 'Info: average' }, icon: 'mdi:thermometer', component: InfoAverage },
   info_tasks: { title: { de: 'Info: Aufgaben', en: 'Info: tasks' }, icon: 'mdi:format-list-checks', component: InfoTasks },
   info_health: { title: { de: 'Info: Probleme', en: 'Info: problems' }, icon: 'mdi:heart-pulse', component: InfoHealth },
-  info_calendar: { title: { de: 'Info: Nächster Termin', en: 'Info: next event' }, icon: 'mdi:calendar', component: InfoCalendar }
+  info_calendar: { title: { de: 'Info: Nächster Termin', en: 'Info: next event' }, icon: 'mdi:calendar', component: InfoCalendar },
+  info_power: { title: { de: 'Info: Leistung', en: 'Info: power' }, icon: 'mdi:flash', component: InfoPower },
+  info_energy: { title: { de: 'Info: Verbrauch heute', en: 'Info: consumption today' }, icon: 'mdi:lightning-bolt', component: InfoEnergy }
 };
 
 /** Registers every built-in that has a component (idempotent). */

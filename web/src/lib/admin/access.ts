@@ -15,7 +15,7 @@ export function accessSubjectName(e: Pick<AccessEntry, 'user_id' | 'role_id'>, u
 }
 
 /** Templates whose dashboards are open to every signed-in user by default (mirrors the core's default audience). */
-const OPEN_TO_ALL = ['lighting', 'media', 'security', 'climate', 'health'];
+const OPEN_TO_ALL = ['lighting', 'energy', 'media', 'security', 'climate', 'health'];
 export const dashboardOpenToAll = (template: string | null | undefined): boolean => !!template && OPEN_TO_ALL.includes(template);
 
 /**

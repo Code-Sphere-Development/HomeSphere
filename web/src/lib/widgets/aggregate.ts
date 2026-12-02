@@ -1,4 +1,5 @@
 import { bool, num, type CapabilityState, type Device } from '$lib/devices';
+import { powerCapabilities } from '$lib/energy';
 import type { BoundCapability } from './contract';
 
 /**
@@ -58,12 +59,14 @@ export function infoDisplayType(w: Pick<InfoRef, 'config'>): string {
 }
 
 /**
- * The capabilities a count or average chip aggregates: those of `devices`
+ * The capabilities a count, average or power chip aggregates: those of `devices`
  * (only what the viewer gets) with the configured display type, in the
  * chip's area if it names one. Groups are left out (a group and its members
  * would count twice), as are capabilities the viewer may not see.
  */
 export function aggregated(w: InfoRef, devices: Device[]): BoundCapability[] {
+  // The power chip sums the power sensors (no display type: they are told by their unit).
+  if (w.type === 'info_power') return powerCapabilities(devices).filter((p) => !w.area_id || p.device.area?.id === w.area_id);
   const dt = infoDisplayType(w);
   if (!dt) return [];
   const out: BoundCapability[] = [];

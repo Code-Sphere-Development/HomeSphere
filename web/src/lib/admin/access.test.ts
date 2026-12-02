@@ -23,6 +23,7 @@ test('other dashboards: administrators unless allowed', () => {
 
 test('which templates are open to all', () => {
   expect(dashboardOpenToAll('media')).toBe(true);
+  expect(dashboardOpenToAll('energy')).toBe(true);
   expect(dashboardOpenToAll('todo')).toBe(false);
   expect(dashboardOpenToAll(null)).toBe(false);
 });

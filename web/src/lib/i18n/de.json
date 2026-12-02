@@ -431,7 +431,9 @@
     "expand": "Abschnitt „{title}“ ausklappen",
     "widget_error": "Dieses Widget konnte nicht angezeigt werden.",
     "tabs": "Tabs",
-    "subheader": "Infozeile"
+    "subheader": "Infozeile",
+    "energy_empty": "Noch keine Energiedaten. Hier erscheinen Geräte, die ihre Leistung (W, kW) oder ihren Verbrauch (kWh) melden, etwa Steckdosen mit Strommessung (Zigbee, Matter, Tuya, TP-Link, FRITZ!Box DECT) und Stromzähler.",
+    "energy_empty_admin": "Geräte ansehen"
   },
   "devices": {
     "search": "Suche",
@@ -2150,6 +2152,31 @@
       "failed": "Statistik nicht verfügbar.",
       "empty": "Noch keine Statistik.",
       "summary_meter": "{name}: Verbrauch {use}"
+    },
+    "energy": {
+      "range": "Zeitraum",
+      "ranges": {
+        "day": "Heute",
+        "week": "7 Tage",
+        "month": "30 Tage",
+        "year": "12 Monate"
+      },
+      "power": "Leistung",
+      "today": "heute",
+      "power_title": "Aktuelle Leistung",
+      "power_empty": "Kein Gerät meldet gerade eine Leistung.",
+      "power_note": "Summe aller Leistungssensoren. Ein Gesamtzähler neben einzelnen Geräten zählt doppelt.",
+      "usage_title": "Verbrauch",
+      "usage_summary": "Verbrauch, {range}: {total}",
+      "usage_empty": "In diesem Zeitraum gibt es noch keinen Verbrauch.",
+      "meters_note": "Summe von {count} Zählern. Ein Gesamtzähler neben Unterzählern zählt doppelt.",
+      "failed": "Energiedaten nicht verfügbar.",
+      "by_device_title": "Verbrauch nach Gerät",
+      "by_device_empty": "In diesem Zeitraum gibt es noch keinen Verbrauch.",
+      "device": "Gerät",
+      "consumption": "Verbrauch",
+      "share": "Anteil",
+      "other": "Sonstige"
     }
   },
   "editor": {

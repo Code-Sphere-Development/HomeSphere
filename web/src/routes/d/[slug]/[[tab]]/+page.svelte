@@ -169,8 +169,8 @@
       {inheritedFrom}
       {devices}
       dashboardId={dashboard.id}
-      labelNoArea={dashboard.template !== 'todo'}
-      empty={dashboard.template === 'todo' ? todoEmpty : undefined}
+      labelNoArea={dashboard.template !== 'todo' && dashboard.template !== 'energy'}
+      empty={dashboard.template === 'todo' ? todoEmpty : dashboard.template === 'energy' ? energyEmpty : undefined}
     />
   {/if}
 {:else if error}
@@ -193,6 +193,12 @@
   {:else}
     <p class="meta">{t('tasks.empty')}</p>
   {/if}
+{/snippet}
+
+<!-- The Energie dashboard without power or energy sensors: say which devices provide them. -->
+{#snippet energyEmpty()}
+  <p class="meta">{t('dashboard.energy_empty')}</p>
+  {#if $app.me?.is_admin && !kiosk}<LinkButton href="/admin/devices">{t('dashboard.energy_empty_admin')}</LinkButton>{/if}
 {/snippet}
 
 <style>
