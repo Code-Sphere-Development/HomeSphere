@@ -501,6 +501,19 @@ func TestGenerateTodo(t *testing.T) {
 	if len(l.Tabs[0].Sections) != 1 || l.Tabs[0].Sections[0].Widgets[0].Type != "task_list" {
 		t.Fatalf("no recurring: %+v", l)
 	}
+	// A single list spans the full width and fills the page; several do not.
+	for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
+		one := Generate(TemplateTodo, nil, lists[1:2], ff)
+		if w := one.Tabs[0].Sections[0].Widgets[0]; w.W != Columns(ff) || one.Tabs[0].Sections[0].W != Columns(ff) || !one.Fit {
+			t.Fatalf("%s: single list %+v fit=%v", ff, one.Tabs[0].Sections[0], one.Fit)
+		}
+		if err := Validate(one, Columns(ff), BuiltinCatalog(), noRefs{}); err != nil {
+			t.Fatalf("%s: %v", ff, err)
+		}
+	}
+	if Generate(TemplateTodo, nil, lists, FFDesktop).Fit {
+		t.Fatal("several lists: fit")
+	}
 	if l := Generate(TemplateTodo, nil, nil, FFTablet); l.Tabs[0].Sections == nil || len(l.Tabs[0].Sections) != 0 {
 		t.Fatalf("no lists: %+v", l)
 	}

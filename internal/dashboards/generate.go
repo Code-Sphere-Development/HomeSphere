@@ -312,7 +312,7 @@ var (
 // generateTodo builds the Aufgaben dashboard: on top the cleaning plan over
 // the lists having recurring tasks (if any), then one untitled section per
 // list holding its task list widget (the widgets show their own, translated
-// headers).
+// headers). A single list spans the full width and the page height.
 func generateTodo(lists []TaskList, ff FormFactor) LayoutV2 {
 	cols := Columns(ff)
 	secs := []SectionV2{}
@@ -335,13 +335,18 @@ func generateTodo(lists []TaskList, ff FormFactor) LayoutV2 {
 	}
 	for _, l := range lists {
 		w := widget(genTaskList, map[string]any{"list_id": l.ID})
+		if len(lists) == 1 {
+			w.W = cols // the only list takes the whole width
+		}
 		// The section is as wide as its widget: lists sit side by side. No
 		// title: the widget shows the list's name itself (and none without
 		// view, should the list's rights change).
 		secs = append(secs, SectionV2{ID: "s" + strconv.Itoa(len(secs)+1), W: w.W,
 			Widgets: []WidgetV2{w}})
 	}
-	return Place(singleTab(false, secs), cols)
+	// The only list fills the page (fit: the rows share the viewport
+	// height) instead of scrolling in a small tile.
+	return Place(singleTab(len(lists) == 1, secs), cols)
 }
 
 // Sizes of the Kalender dashboard: the agenda beside the month where the
