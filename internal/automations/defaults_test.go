@@ -462,6 +462,18 @@ func TestDevicePlaceholderWithoutDevice(t *testing.T) {
 	}
 }
 
+// With a triggering capability, {device} makes the message refer to it, so
+// only recipients who may see the device get its name.
+func TestDevicePlaceholderRefersToTrigger(t *testing.T) {
+	f := newEngineFixture(t)
+	r := &runner{e: f.eng, trig: TriggerInfo{CapabilityID: f.caps["sensor"]}}
+	msg := Notification{Body: "„{device}“"}
+	r.expandPlaceholders(context.Background(), &msg)
+	if msg.Body != "„Flur“" || !slices.Equal(msg.CapabilityIDs, []string{f.caps["sensor"]}) {
+		t.Fatalf("%+v", msg)
+	}
+}
+
 // An unmodified default of an earlier version gets the text naming the
 // device; a modified one is left alone.
 func TestDefaultTextRefreshed(t *testing.T) {

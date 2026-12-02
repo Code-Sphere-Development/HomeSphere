@@ -431,6 +431,12 @@ func (r *runner) expandPlaceholders(ctx context.Context, msg *Notification) {
 	if name == "" {
 		name = "?"
 	}
+	// The name is only for recipients who may see the device: the message
+	// then refers to the triggering capability, so it reaches only those
+	// (the notification service checks view on every referenced capability).
+	if r.trig.CapabilityID != "" && !slices.Contains(msg.CapabilityIDs, r.trig.CapabilityID) {
+		msg.CapabilityIDs = append(slices.Clone(msg.CapabilityIDs), r.trig.CapabilityID)
+	}
 	msg.Title = strings.ReplaceAll(msg.Title, devicePlaceholder, name)
 	msg.Body = strings.ReplaceAll(msg.Body, devicePlaceholder, name)
 }
