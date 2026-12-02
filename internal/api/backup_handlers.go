@@ -34,6 +34,8 @@ type BackupService interface {
 	SetRemote(ctx context.Context, in backup.RemoteInput) (backup.RemoteView, error)
 	DeleteRemote(ctx context.Context) error
 	TestRemote(ctx context.Context) error
+	StartOneDriveLogin(ctx context.Context) (backup.DeviceLogin, error)
+	OneDriveLoginStatus() backup.DeviceLoginStatus
 }
 
 // maxImportBytes bounds an uploaded configuration ZIP.
@@ -61,6 +63,8 @@ func (s *server) backupRoutes(r chi.Router) {
 	r.Put("/backup-remote", s.adminPutBackupRemote)
 	r.Delete("/backup-remote", s.adminDeleteBackupRemote)
 	r.Post("/backup-remote/test", s.adminTestBackupRemote)
+	r.Post("/backup-remote/onedrive/login", s.adminStartOneDriveLogin)
+	r.Get("/backup-remote/onedrive/login", s.adminOneDriveLoginStatus)
 }
 
 // adminGetBackupRemote answers the remote target (cloud backup) without its
@@ -120,6 +124,30 @@ func (s *server) adminTestBackupRemote(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	}
+}
+
+// adminStartOneDriveLogin starts the device code flow for the stored
+// OneDrive target; the answer is the code and address to approve it at.
+func (s *server) adminStartOneDriveLogin(w http.ResponseWriter, r *http.Request) {
+	d, err := s.deps.Backup.StartOneDriveLogin(r.Context())
+	switch {
+	case errors.Is(err, backup.ErrRemoteNotConfigured):
+		notFound(w, r)
+		return
+	case errors.Is(err, backup.ErrRemoteInvalid):
+		invalidInput(w, err.Error())
+		return
+	case err != nil:
+		writeError(w, http.StatusBadGateway, CodeInvalidUpstream, err.Error())
+		return
+	}
+	s.recordAdmin(r, "backup.onedrive_login", "backup_remote", "1", "", nil)
+	writeJSON(w, http.StatusOK, map[string]any{"login": d})
+}
+
+// adminOneDriveLoginStatus answers {"status": "none"|"pending"|"done"|"error"}.
+func (s *server) adminOneDriveLoginStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.deps.Backup.OneDriveLoginStatus())
 }
 
 // backupError answers the errors of the backup service.

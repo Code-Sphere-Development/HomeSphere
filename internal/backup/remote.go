@@ -31,6 +31,9 @@ import (
 const (
 	RemoteWebDAV = "webdav"
 	RemoteS3     = "s3"
+	// RemoteOneDrive uploads to the app folder of a Microsoft account
+	// (Microsoft Graph, see onedrive.go).
+	RemoteOneDrive = "onedrive"
 )
 
 const (
@@ -47,15 +50,20 @@ var ErrRemoteInvalid = errors.New("backup: invalid remote target")
 
 // RemoteView is the remote target without its password.
 type RemoteView struct {
-	Kind        string     `json:"kind"`
-	URL         string     `json:"url"`
-	Region      string     `json:"region"`
-	Username    string     `json:"username"`
-	HasPassword bool       `json:"has_password"`
-	Enabled     bool       `json:"enabled"`
-	LastOKAt    *time.Time `json:"last_ok_at"`
-	LastFile    string     `json:"last_file"`
-	LastError   string     `json:"last_error"`
+	Kind        string `json:"kind"`
+	URL         string `json:"url"`
+	Region      string `json:"region"`
+	Username    string `json:"username"`
+	HasPassword bool   `json:"has_password"`
+	// ClientID and Tenant configure OneDrive; Connected tells that a
+	// refresh token (the result of the device login) is stored.
+	ClientID  string     `json:"client_id"`
+	Tenant    string     `json:"tenant"`
+	Connected bool       `json:"connected"`
+	Enabled   bool       `json:"enabled"`
+	LastOKAt  *time.Time `json:"last_ok_at"`
+	LastFile  string     `json:"last_file"`
+	LastError string     `json:"last_error"`
 }
 
 // RemoteInput changes the remote target; Password nil keeps the stored one,
@@ -70,20 +78,26 @@ type RemoteInput struct {
 	Username string  `json:"username"`
 	Password *string `json:"password"`
 	Enabled  bool    `json:"enabled"`
+	// ClientID and Tenant ("consumers" default, or "common") are for kind
+	// "onedrive"; the login itself is a separate step.
+	ClientID string `json:"client_id"`
+	Tenant   string `json:"tenant"`
 }
 
 type remote struct {
 	kind, url, region, username, password string
-	enabled                               bool
+	// OneDrive: the app, the account type and the stored refresh token.
+	clientID, tenant, refresh string
+	enabled                   bool
 }
 
 // Remote returns the remote target (ErrRemoteNotConfigured if none).
 func (s *Service) Remote(ctx context.Context) (RemoteView, error) {
 	var v RemoteView
-	var sealed string
+	var sealed, refresh string
 	var ok sql.NullString
-	err := s.cfg.DB.QueryRowContext(ctx, `SELECT kind, url, region, username, password_sealed, enabled, last_ok_at, last_file, last_error
-		FROM backup_remote WHERE id = 1`).Scan(&v.Kind, &v.URL, &v.Region, &v.Username, &sealed, &v.Enabled, &ok, &v.LastFile, &v.LastError)
+	err := s.cfg.DB.QueryRowContext(ctx, `SELECT kind, url, region, username, password_sealed, client_id, tenant, refresh_token_sealed, enabled, last_ok_at, last_file, last_error
+		FROM backup_remote WHERE id = 1`).Scan(&v.Kind, &v.URL, &v.Region, &v.Username, &sealed, &v.ClientID, &v.Tenant, &refresh, &v.Enabled, &ok, &v.LastFile, &v.LastError)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RemoteView{}, ErrRemoteNotConfigured
 	}
@@ -91,6 +105,7 @@ func (s *Service) Remote(ctx context.Context) (RemoteView, error) {
 		return RemoteView{}, err
 	}
 	v.HasPassword = sealed != ""
+	v.Connected = refresh != ""
 	if ok.Valid {
 		if t, err := store.ParseTime(ok.String); err == nil {
 			v.LastOKAt = &t
@@ -127,10 +142,14 @@ func (s *Service) SetRemote(ctx context.Context, in RemoteInput) (RemoteView, er
 	if s.cfg.Box == nil {
 		return RemoteView{}, fmt.Errorf("%w: no secret key", ErrRemoteInvalid)
 	}
+	if in.Kind == RemoteOneDrive {
+		return s.setOneDrive(ctx, in)
+	}
 	u, err := checkRemoteURL(in.URL)
 	if err != nil {
 		return RemoteView{}, err
 	}
+	s.cancelOneDriveLogin()
 	kind, region := in.Kind, strings.TrimSpace(in.Region)
 	switch kind {
 	case "", RemoteWebDAV:
@@ -146,7 +165,7 @@ func (s *Service) SetRemote(ctx context.Context, in RemoteInput) (RemoteView, er
 			return RemoteView{}, fmt.Errorf("%w: region", ErrRemoteInvalid)
 		}
 	default:
-		return RemoteView{}, fmt.Errorf("%w: kind must be webdav or s3", ErrRemoteInvalid)
+		return RemoteView{}, fmt.Errorf("%w: kind must be webdav, s3 or onedrive", ErrRemoteInvalid)
 	}
 	if utf8.RuneCountInString(in.Username) > 200 {
 		return RemoteView{}, fmt.Errorf("%w: username too long", ErrRemoteInvalid)
@@ -166,7 +185,8 @@ func (s *Service) SetRemote(ctx context.Context, in RemoteInput) (RemoteView, er
 		// Keep the stored password (none for a new target).
 		_, err = s.cfg.DB.ExecContext(ctx, `INSERT INTO backup_remote(id, kind, url, region, username, enabled) VALUES (1, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, url = excluded.url, region = excluded.region,
-				username = excluded.username, enabled = excluded.enabled`,
+				username = excluded.username, enabled = excluded.enabled,
+				client_id = '', tenant = '', refresh_token_sealed = ''`,
 			kind, u, region, user, in.Enabled)
 	} else {
 		sealed := ""
@@ -177,7 +197,8 @@ func (s *Service) SetRemote(ctx context.Context, in RemoteInput) (RemoteView, er
 		}
 		_, err = s.cfg.DB.ExecContext(ctx, `INSERT INTO backup_remote(id, kind, url, region, username, password_sealed, enabled) VALUES (1, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, url = excluded.url, region = excluded.region,
-				username = excluded.username, enabled = excluded.enabled, password_sealed = excluded.password_sealed`,
+				username = excluded.username, enabled = excluded.enabled, password_sealed = excluded.password_sealed,
+				client_id = '', tenant = '', refresh_token_sealed = ''`,
 			kind, u, region, user, sealed, in.Enabled)
 	}
 	if err != nil {
@@ -188,6 +209,7 @@ func (s *Service) SetRemote(ctx context.Context, in RemoteInput) (RemoteView, er
 
 // DeleteRemote removes the remote target (uploaded backups stay there).
 func (s *Service) DeleteRemote(ctx context.Context) error {
+	s.cancelOneDriveLogin()
 	_, err := s.cfg.DB.ExecContext(ctx, `DELETE FROM backup_remote WHERE id = 1`)
 	s.mu.Lock()
 	s.remoteAt, s.remoteErr = time.Time{}, ""
@@ -197,9 +219,9 @@ func (s *Service) DeleteRemote(ctx context.Context) error {
 
 func (s *Service) loadRemote(ctx context.Context) (remote, error) {
 	var r remote
-	var sealed string
-	err := s.cfg.DB.QueryRowContext(ctx, `SELECT kind, url, region, username, password_sealed, enabled FROM backup_remote WHERE id = 1`).
-		Scan(&r.kind, &r.url, &r.region, &r.username, &sealed, &r.enabled)
+	var sealed, refresh string
+	err := s.cfg.DB.QueryRowContext(ctx, `SELECT kind, url, region, username, password_sealed, client_id, tenant, refresh_token_sealed, enabled FROM backup_remote WHERE id = 1`).
+		Scan(&r.kind, &r.url, &r.region, &r.username, &sealed, &r.clientID, &r.tenant, &refresh, &r.enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return remote{}, ErrRemoteNotConfigured
 	}
@@ -215,6 +237,16 @@ func (s *Service) loadRemote(ctx context.Context) (remote, error) {
 			return remote{}, fmt.Errorf("backup: remote password unreadable: %w", err)
 		}
 		r.password = string(pw)
+	}
+	if refresh != "" {
+		if s.cfg.Box == nil {
+			return remote{}, fmt.Errorf("%w: no secret key", ErrRemoteInvalid)
+		}
+		tok, err := s.cfg.Box.Open(refresh)
+		if err != nil {
+			return remote{}, fmt.Errorf("backup: OneDrive login unreadable: %w", err)
+		}
+		r.refresh = string(tok)
 	}
 	return r, nil
 }
@@ -249,6 +281,11 @@ func (s *Service) TestRemote(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if r.kind == RemoteOneDrive {
+		if err := s.odCheck(ctx, r); err != nil {
+			return err
+		}
+	}
 	_, err = s.listRemote(ctx, r)
 	return err
 }
@@ -266,8 +303,11 @@ var remoteNameRE = regexp.MustCompile(`^smarthome-[0-9]{8}-[0-9]{6}\.db` + regex
 
 // listRemote returns the names of our encrypted backups at the target, sorted.
 func (s *Service) listRemote(ctx context.Context, r remote) ([]string, error) {
-	if r.kind == RemoteS3 {
+	switch r.kind {
+	case RemoteS3:
 		return s.s3List(ctx, r)
+	case RemoteOneDrive:
+		return s.odList(ctx, r)
 	}
 	return s.davList(ctx, r)
 }
@@ -331,8 +371,11 @@ func (s *Service) putRemote(ctx context.Context, r remote, file, name string) er
 	if err != nil {
 		return fmt.Errorf("backup: secret key: %w", err)
 	}
-	if r.kind == RemoteS3 {
+	switch r.kind {
+	case RemoteS3:
 		return s.s3Put(ctx, r, file, name, key)
+	case RemoteOneDrive:
+		return s.odPut(ctx, r, file, name, key)
 	}
 	f, err := os.Open(file)
 	if err != nil {
@@ -364,8 +407,12 @@ func (s *Service) pruneRemote(ctx context.Context, r remote, keep int) error {
 		return err
 	}
 	for len(names) > keep {
-		if r.kind == RemoteS3 {
-			if err := s.s3Delete(ctx, r, names[0]); err != nil {
+		if r.kind == RemoteS3 || r.kind == RemoteOneDrive {
+			del := s.s3Delete
+			if r.kind == RemoteOneDrive {
+				del = s.odDelete
+			}
+			if err := del(ctx, r, names[0]); err != nil {
 				return err
 			}
 			names = names[1:]

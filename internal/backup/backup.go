@@ -220,6 +220,7 @@ type Service struct {
 	remoteHTTP *http.Client
 	// remoteWG tracks background uploads (tests wait on it).
 	remoteWG          sync.WaitGroup
+	od                oneDriveState
 	secretsUnreadable int
 }
 
