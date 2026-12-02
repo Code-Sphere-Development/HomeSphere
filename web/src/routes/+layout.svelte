@@ -15,7 +15,8 @@
   import { refresh, routeFor, session } from '$lib/stores/session';
   import { applyTheme, resolveTheme } from '$lib/theme/theme';
   import { connect, disconnect, onAccessChanged, onAppsChanged, onMarketChanged, onReconnected } from '$lib/ws';
-  import { marketUpdates, reloadMarketUpdates } from '$lib/market';
+  import { marketUpdates } from '$lib/market';
+  import { reloadUpdates } from '$lib/updates';
   import { reloadSystemUpdate, systemUpdateAvailable } from '$lib/systemUpdate';
   import LanguageSwitch from '$lib/components/LanguageSwitch.svelte';
   import KioskExit from '$lib/components/KioskExit.svelte';
@@ -57,11 +58,11 @@
     const offApps = onAppsChanged(() => void reloadApps());
     // The update counter of the marketplace (admins only).
     const offMarket = onMarketChanged(() => {
-      if (isAdmin) void reloadMarketUpdates();
+      if (isAdmin) void reloadUpdates($locale);
     });
     // Changes missed while the connection was down.
     const offReconnect = onReconnected(() => {
-      if (isAdmin) void reloadMarketUpdates();
+      if (isAdmin) void reloadUpdates($locale);
     });
     const stopApps = startAppsRefresh(reloadApps);
     return () => {
@@ -127,7 +128,7 @@
   const isAdmin = $derived(!!$app.me?.is_admin);
   $effect(() => {
     if (isAdmin) {
-      void reloadMarketUpdates();
+      void reloadUpdates($locale);
       void reloadSystemUpdate();
     } else {
       marketUpdates.set(0);

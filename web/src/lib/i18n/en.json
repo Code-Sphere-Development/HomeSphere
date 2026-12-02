@@ -3477,5 +3477,16 @@
     "low": "low",
     "medium": "medium",
     "high": "high"
+  },
+  "updates_banner": {
+    "title": "Updates available",
+    "core": "HomeSphere {version} is available",
+    "core_unknown": "A new version of HomeSphere is available",
+    "update": "Update",
+    "update_all": "Update all",
+    "running": "Updating …",
+    "done": "{name} was updated.",
+    "failed": "{name}: {error}",
+    "versions": "{from} → {to}"
   }
 }

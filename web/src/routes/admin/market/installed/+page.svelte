@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { locale, t } from '$lib/i18n';
   import { reloadPlugins } from '$lib/stores/app';
+  import { reloadUpdates } from '$lib/updates';
   import { onMarketChanged } from '$lib/ws';
   import {
     canRollback,
@@ -9,7 +10,6 @@
     marketError,
     packageHref,
     packageName,
-    reloadMarketUpdates,
     removePackage,
     rollbackPackage,
     sortInstalled,
@@ -71,7 +71,7 @@
     running = '';
     if (ctl.signal.aborted) return;
     await load();
-    void reloadMarketUpdates();
+    void reloadUpdates($locale);
     if (ok && p.type === 'plugin') void reloadPlugins();
   }
 
