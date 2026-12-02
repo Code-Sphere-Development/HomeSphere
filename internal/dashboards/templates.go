@@ -51,8 +51,9 @@ var templates = []Template{
 }
 
 // defaultTemplates are created on the first start. Installations that
-// started before a template was added (Aufgaben, Kalender, Energie) get it
-// from the template picker, not automatically.
+// started before a template was added get Aufgaben and Kalender from the
+// template picker; templates in lateDefaults (Energie) are created on them
+// once.
 var defaultTemplates = []string{TemplateLighting, TemplateEnergy, TemplateTodo, TemplateCalendar, TemplateMedia, TemplateSecurity, TemplateClimate, TemplateHealth}
 
 // followsViewer tells the templates whose dashboards follow each viewer's

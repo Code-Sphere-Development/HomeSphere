@@ -52,6 +52,46 @@ func TestDefaultDashboardsCreatedOnce(t *testing.T) {
 	}
 }
 
+// An installation from before the Energie dashboard gets it once; deleted,
+// it stays deleted.
+func TestLateDefaultCreatedOnceOnExistingInstall(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	// As an older version left it: defaults done, no Energie dashboard.
+	if _, err := f.svc.db.ExecContext(ctx, `INSERT INTO dashboard_flags(name) VALUES (?)`, flagDefaultsRun); err != nil {
+		t.Fatal(err)
+	}
+	energy := func() []Dashboard {
+		list, err := f.svc.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []Dashboard
+		for _, d := range list {
+			if d.Template == TemplateEnergy {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+	if err := f.svc.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := energy()
+	if len(got) != 1 || !got[0].ShowInSidebar {
+		t.Fatalf("energy dashboards %+v", got)
+	}
+	if err := f.svc.Delete(ctx, got[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := energy(); len(got) != 0 {
+		t.Fatalf("deleted energy dashboard came back: %+v", got)
+	}
+}
+
 func TestDeletedTemplateStillOffered(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

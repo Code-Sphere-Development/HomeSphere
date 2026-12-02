@@ -518,16 +518,48 @@ func (s *Service) EnsureDefaults(ctx context.Context) error {
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dashboard_flags WHERE name = ?`, flagDefaultsRun).Scan(&done); err != nil {
 		return err
 	}
-	if done > 0 {
-		return nil
-	}
-	for _, id := range defaultTemplates {
-		if _, err := s.create(ctx, NewDashboard{Template: id, ShowInSidebar: true}, nil, nil); err != nil && !errors.Is(err, ErrConflict) {
+	if done == 0 {
+		for _, id := range defaultTemplates {
+			if _, err := s.create(ctx, NewDashboard{Template: id, ShowInSidebar: true}, nil, nil); err != nil && !errors.Is(err, ErrConflict) {
+				return err
+			}
+		}
+		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO dashboard_flags(name) VALUES (?)`, flagDefaultsRun); err != nil {
 			return err
 		}
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO dashboard_flags(name) VALUES (?)`, flagDefaultsRun)
-	return err
+	return s.ensureLateDefaults(ctx)
+}
+
+// lateDefaults are default templates added after installations existed:
+// each is created once on those too (a fresh installation has it from the
+// first start and only records the flag). A deleted one is not created
+// again.
+var lateDefaults = []string{TemplateEnergy}
+
+func (s *Service) ensureLateDefaults(ctx context.Context) error {
+	for _, id := range lateDefaults {
+		flag := "default_added:" + id
+		res, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO dashboard_flags(name) VALUES (?)`, flag)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			continue // done before
+		}
+		var have int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dashboards WHERE template = ?`, id).Scan(&have); err != nil {
+			return err
+		}
+		if have > 0 {
+			continue
+		}
+		if _, err := s.create(ctx, NewDashboard{Template: id, ShowInSidebar: true}, nil, nil); err != nil && !errors.Is(err, ErrConflict) {
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM dashboard_flags WHERE name = ?`, flag)
+			return err
+		}
+	}
+	return nil
 }
 
 // Templates returns every template, deleted ones included, with whether a
