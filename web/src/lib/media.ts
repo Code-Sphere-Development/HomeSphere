@@ -7,25 +7,24 @@ export const PAD_KEYS = ['up', 'down', 'left', 'right', 'select', 'back', 'home'
 const MAX_DATA_URL = 512 * 1024;
 
 /**
- * The address of a cover image a media player may show: an https URL, a
- * path on the app's own origin, or a small raster image as data URL (no
- * SVG: it could carry script). Anything else (http, javascript:, other
+ * The address of a cover image a media player may show: an https URL or a
+ * small raster image as data URL (no SVG: it could carry script). Paths on
+ * the app's own origin are refused: a plugin must not make the browser
+ * request arbitrary same-origin URLs (CSRF by image). Anything else (http, javascript:, other
  * schemes, credentials in the URL) gives null and the image is not shown.
  */
 export function safeImageUrl(raw: unknown, origin: string = typeof location === 'undefined' ? 'http://localhost' : location.origin): string | null {
   if (typeof raw !== 'string' || raw === '' || raw.length > MAX_DATA_URL) return null;
   if (raw.startsWith('data:')) return /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/.test(raw) ? raw : null;
   if (raw.length > 2048 || /[\s\x00-\x1f\x7f\\]/.test(raw)) return null;
-  const local = raw.startsWith('/');
+  void origin;
   let u: URL;
   try {
-    u = new URL(raw, local ? origin : undefined); // anything but a path needs a scheme of its own
+    u = new URL(raw); // absolute only: paths and protocol-relative URLs fail here
   } catch {
     return null;
   }
   if (u.username !== '' || u.password !== '') return null;
-  // "//host/x" is protocol-relative, not a path of ours.
-  if (local) return !raw.startsWith('//') && u.origin === new URL(origin).origin ? u.pathname + u.search : null;
   return u.protocol === 'https:' ? u.href : null;
 }
 

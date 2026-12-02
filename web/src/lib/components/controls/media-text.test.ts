@@ -131,10 +131,10 @@ test('now playing shows the metadata; only safe cover URLs render', () => {
   expect(screen.getByText('Song')).toBeTruthy();
 });
 
-test('safeImageUrl: https, same-origin paths and small raster data URLs only', () => {
+test('safeImageUrl: absolute https and small raster data URLs only (no same-origin paths)', () => {
   const o = 'https://home.example';
   expect(safeImageUrl('https://cdn.example/a.png', o)).toBe('https://cdn.example/a.png');
-  expect(safeImageUrl('/api/v1/cover/1?x=2', o)).toBe('/api/v1/cover/1?x=2');
+  expect(safeImageUrl('/api/v1/cover/1?x=2', o)).toBeNull(); // no same-origin requests chosen by a plugin
   expect(safeImageUrl('data:image/png;base64,iVBORw0KGgo=', o)).toBe('data:image/png;base64,iVBORw0KGgo=');
   for (const bad of ['http://cdn.example/a.png', 'javascript:alert(1)', '//evil.example/a.png', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:text/html;base64,PGI+', 'https://u:p@cdn.example/a.png', 'ftp://x/a', '', 'cover.png', 5, null, undefined]) {
     expect(safeImageUrl(bad, o), String(bad)).toBeNull();
@@ -155,9 +155,9 @@ test('text control sends set_value with the typed text and respects the bounds',
   expect(input.value).toBe('alt');
   expect(input.maxLength).toBe(5);
   expect(send.disabled).toBe(true); // unchanged
+  // The pattern is not run in the browser (the core checks it).
   await fireEvent.input(input, { target: { value: 'ab1' } });
-  expect(send.disabled).toBe(true); // pattern
-  expect(screen.getByRole('alert').textContent).toContain('Format');
+  expect(send.disabled).toBe(false);
   await fireEvent.input(input, { target: { value: 'abcdef' } });
   expect(send.disabled).toBe(true); // too long
   await fireEvent.input(input, { target: { value: 'neu' } });
@@ -189,11 +189,12 @@ test('textBounds and textProblem mirror the core', () => {
   expect(textBounds({})).toMatchObject({ min: 0, max: 255, pattern: null });
   expect(textBounds({ max_length: 5000 }).max).toBe(1000);
   expect(textBounds({ min_length: 9, max_length: 2 })).toMatchObject({ min: 0, max: 255 });
-  expect(textBounds({ pattern: '(' }).pattern).toBeNull();
+  expect(textBounds({ pattern: '(' }).pattern).toBe('('); // kept as a hint, never compiled
+  expect(textBounds({ pattern: 'x'.repeat(201) }).pattern).toBeNull();
   const b = textBounds({ min_length: 2, max_length: 3, pattern: '[a-z]+' });
   expect(textProblem('a', b)).toBe('short');
   expect(textProblem('abcd', b)).toBe('long');
-  expect(textProblem('a1', b)).toBe('pattern');
+  expect(textProblem('a1', b)).toBe(''); // the core decides on the pattern
   expect(textProblem('ab', b)).toBe('');
   expect(textProblem('äöü', textBounds({ max_length: 3 }))).toBe('');
 });

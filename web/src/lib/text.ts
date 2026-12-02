@@ -2,7 +2,8 @@
 export interface TextBounds {
   min: number;
   max: number;
-  pattern: RegExp | null;
+  /** The plugin's pattern, shown as a hint only: plugin-supplied regexes are never run here (ReDoS); the core checks it. */
+  pattern: string | null;
 }
 
 export const TEXT_DEFAULT_MAX = 255;
@@ -21,24 +22,16 @@ export function textBounds(attrs: Record<string, unknown>): TextBounds {
     min = 0;
     max = TEXT_DEFAULT_MAX;
   }
-  let pattern: RegExp | null = null;
   const p = attrs.pattern;
-  if (typeof p === 'string' && p !== '' && p.length <= TEXT_MAX_PATTERN) {
-    try {
-      // Anchored like the core; only a hint here (JS and Go syntax differ slightly): the core decides.
-      pattern = new RegExp(`^(?:${p})$`, 'u');
-    } catch {
-      pattern = null;
-    }
-  }
+  const pattern = typeof p === 'string' && p !== '' && p.length <= TEXT_MAX_PATTERN ? p : null;
   return { min, max, pattern };
 }
 
 /** Why a text does not fit, or '' (length counts characters, as the core does). */
-export function textProblem(text: string, b: TextBounds): '' | 'short' | 'long' | 'pattern' {
+// The pattern is checked by the core only (it answers with a validation error).
+export function textProblem(text: string, b: TextBounds): '' | 'short' | 'long' {
   const n = [...text].length;
   if (n < b.min) return 'short';
   if (n > b.max) return 'long';
-  if (b.pattern && !b.pattern.test(text)) return 'pattern';
   return '';
 }
