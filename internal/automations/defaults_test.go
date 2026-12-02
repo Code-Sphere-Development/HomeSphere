@@ -445,6 +445,73 @@ func TestTriggerCapabilityInNotify(t *testing.T) {
 	if got.Level != LevelCritical || !got.Recipients.Admins || !slices.Equal(got.CapabilityIDs, []string{f.caps["sensor"]}) {
 		t.Fatalf("notification %+v", got)
 	}
+	// The message names the device that triggered.
+	if got.Body != "„Flur“ meldet Nässe." {
+		t.Fatalf("body %q", got.Body)
+	}
+}
+
+// {device} without a triggering device (a manual run) stays readable.
+func TestDevicePlaceholderWithoutDevice(t *testing.T) {
+	f := newEngineFixture(t)
+	r := &runner{e: f.eng}
+	msg := Notification{Title: "{device}", Body: "„{device}“ ist weg."}
+	r.expandPlaceholders(context.Background(), &msg)
+	if msg.Title != "?" || msg.Body != "„?“ ist weg." {
+		t.Fatalf("%+v", msg)
+	}
+}
+
+// An unmodified default of an earlier version gets the text naming the
+// device; a modified one is left alone.
+func TestDefaultTextRefreshed(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	in := f.defaultsInput()
+	if err := f.svc.EnsureDefaults(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	body := func(id string) string {
+		ruleID, _, _, _ := f.svc.DefaultRule(ctx, id)
+		a, err := f.svc.Get(ctx, ruleID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d EventDefinition
+		if err := json.Unmarshal(a.Definition, &d); err != nil {
+			t.Fatal(err)
+		}
+		return d.Actions[0].Body
+	}
+	// As stored by an earlier version: the old text, revision recorded.
+	setOld := func(id string, record bool) {
+		ruleID, _, _, _ := f.svc.DefaultRule(ctx, id)
+		a, _ := f.svc.Get(ctx, ruleID)
+		var d EventDefinition
+		_ = json.Unmarshal(a.Definition, &d)
+		d.Actions[0].Body = legacyBodies[id]["de"]
+		u, err := f.svc.Update(ctx, a.ID, a.Revision, Patch{Definition: mustJSON(d)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if record {
+			if _, err := f.svc.db.ExecContext(ctx, `UPDATE automation_flags SET revision = ? WHERE name = ?`,
+				u.Revision, flagPrefix+id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	setOld(DefaultDeviceStale, true)
+	setOld(DefaultBatteryLow, false) // changed by the user afterwards: revision differs
+	if err := f.svc.EnsureDefaults(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	if got := body(DefaultDeviceStale); got != "„{device}“ hat sich länger als erwartet nicht gemeldet." {
+		t.Fatalf("stale body %q", got)
+	}
+	if got := body(DefaultBatteryLow); got != legacyBodies[DefaultBatteryLow]["de"] {
+		t.Fatalf("modified default changed: %q", got)
+	}
 }
 
 func TestSmokeDefaultWatchesSmokeAndCO(t *testing.T) {

@@ -2830,6 +2830,7 @@
     "trigger_capability": "Meldung bezieht sich auf das auslösende Gerät",
     "trigger_capability_hint": "Das Gerät, das die Regel ausgelöst hat, wird der Meldung hinzugefügt; zugestellt wird nur an Empfänger, die es sehen dürfen.",
     "capability_ids_hint": "Meldungen zu Geräten gehen nur an Empfänger, die diese Geräte mindestens sehen dürfen.",
+    "notify_body_hint": "{device} wird durch den Namen des auslösenden Geräts ersetzt.",
     "notify_key_hint": "Gleiche Schlüssel innerhalb von 10 Minuten werden zusammengefasst.",
     "wait_for": "Warten auf",
     "timeout_hint": "0 = ohne Zeitlimit.",

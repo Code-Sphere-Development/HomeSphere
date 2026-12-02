@@ -50,32 +50,43 @@ type defaultText struct{ name, desc, title, body string }
 var defaultTexts = map[string]map[string]defaultText{
 	"de": {
 		DefaultWaterLeak: {"Wasserleck", "Kritische Meldung an Administratoren, sobald ein Wassermelder nass meldet.",
-			"Wasserleck erkannt", "Ein Wassermelder meldet Nässe."},
+			"Wasserleck erkannt", "„{device}“ meldet Nässe."},
 		DefaultDeviceStale: {"Gerät verstummt", "Meldung an Administratoren, wenn sich ein Gerät nicht mehr meldet.",
-			"Gerät meldet sich nicht mehr", "Ein Gerät hat sich länger als erwartet nicht gemeldet."},
+			"Gerät meldet sich nicht mehr", "„{device}“ hat sich länger als erwartet nicht gemeldet."},
 		DefaultSmokeAlarm: {"Rauch- oder CO-Alarm", "Kritische Meldung an Administratoren, wenn ein Rauch- oder CO-Melder auslöst.",
-			"Rauch- oder CO-Alarm", "Ein Rauch- oder CO-Melder hat ausgelöst."},
+			"Rauch- oder CO-Alarm", "„{device}“ hat ausgelöst."},
 		DefaultBatteryLow: {"Batterie schwach", "Meldung an Administratoren, wenn eine Batterie schwach ist.",
-			"Batterie schwach", "Bei einem Gerät ist die Batterie schwach."},
+			"Batterie schwach", "Bei „{device}“ ist die Batterie schwach."},
 		DefaultMassOutage: {"Massenausfall", "Kritische Meldung an Administratoren bei einem Massenausfall.",
 			"Massenausfall", "Viele Geräte eines Plugins sind gleichzeitig ausgefallen."},
 		DefaultOpenAway: {"Tür/Fenster offen, niemand zu Hause", "Meldung an Administratoren, wenn eine Tür oder ein Fenster aufgeht, während niemand zu Hause ist.",
-			"Tür oder Fenster offen", "Eine Tür oder ein Fenster wurde geöffnet, während niemand zu Hause ist."},
+			"Tür oder Fenster offen", "„{device}“ wurde geöffnet, während niemand zu Hause ist."},
 	},
 	"en": {
 		DefaultWaterLeak: {"Water leak", "Critical message to administrators when a water sensor reports wet.",
-			"Water leak detected", "A water sensor reports moisture."},
+			"Water leak detected", "“{device}” reports moisture."},
 		DefaultDeviceStale: {"Device gone quiet", "Message to administrators when a device stops reporting.",
-			"Device stopped reporting", "A device has not reported for longer than expected."},
+			"Device stopped reporting", "“{device}” has not reported for longer than expected."},
 		DefaultSmokeAlarm: {"Smoke or CO alarm", "Critical message to administrators when a smoke or CO detector goes off.",
-			"Smoke or CO alarm", "A smoke or CO detector went off."},
+			"Smoke or CO alarm", "“{device}” went off."},
 		DefaultBatteryLow: {"Battery low", "Message to administrators when a battery is low.",
-			"Battery low", "A device has a low battery."},
+			"Battery low", "“{device}” has a low battery."},
 		DefaultMassOutage: {"Mass outage", "Critical message to administrators on a mass outage.",
 			"Mass outage", "Many devices of a plugin went down at once."},
 		DefaultOpenAway: {"Door/window open, nobody home", "Message to administrators when a door or window opens while nobody is home.",
-			"Door or window open", "A door or window was opened while nobody is home."},
+			"Door or window open", "“{device}” was opened while nobody is home."},
 	},
+}
+
+// legacyBodies are message texts of earlier versions of the defaults
+// (without the device's name). An unmodified default still carrying one
+// gets the current text of the same language (refreshDefaultText).
+var legacyBodies = map[string]map[string]string{
+	DefaultWaterLeak:   {"de": "Ein Wassermelder meldet Nässe.", "en": "A water sensor reports moisture."},
+	DefaultDeviceStale: {"de": "Ein Gerät hat sich länger als erwartet nicht gemeldet.", "en": "A device has not reported for longer than expected."},
+	DefaultSmokeAlarm:  {"de": "Ein Rauch- oder CO-Melder hat ausgelöst.", "en": "A smoke or CO detector went off."},
+	DefaultBatteryLow:  {"de": "Bei einem Gerät ist die Batterie schwach.", "en": "A device has a low battery."},
+	DefaultOpenAway:    {"de": "Eine Tür oder ein Fenster wurde geöffnet, während niemand zu Hause ist.", "en": "A door or window was opened while nobody is home."},
 }
 
 var adminRecipients = &NotifyRecipients{Admins: true}
@@ -192,6 +203,9 @@ func (s *Service) EnsureDefaults(ctx context.Context, in DefaultsInput) error {
 					errs = append(errs, fmt.Errorf("automations: default rule %s: %w", b.id, err))
 				}
 			}
+			if err := s.refreshDefaultText(ctx, b.id, in.OnChange); err != nil {
+				errs = append(errs, fmt.Errorf("automations: default rule %s: %w", b.id, err))
+			}
 			continue
 		}
 		a, err := s.Create(ctx, n)
@@ -268,6 +282,67 @@ func (s *Service) extendDefault(ctx context.Context, flag string, caps []string,
 		if !covered[c] {
 			d.Triggers = append(d.Triggers, Node{Type: "state", CapabilityID: c, To: "on"})
 			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	updated, err := s.Update(ctx, a.ID, a.Revision, Patch{Definition: mustJSON(d)})
+	if errors.Is(err, ErrRevisionConflict) || errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE automation_flags SET revision = ? WHERE name = ?`, updated.Revision, flag); err != nil {
+		return err
+	}
+	if onChange != nil {
+		onChange(ctx, a.ID)
+	}
+	return nil
+}
+
+// refreshDefaultText replaces an earlier version's message text of an
+// unmodified default (revision as recorded) by the current one of the same
+// language, so existing installations name the device too. A modified or
+// deleted default is left alone.
+func (s *Service) refreshDefaultText(ctx context.Context, id string, onChange func(context.Context, string)) error {
+	legacy, ok := legacyBodies[id]
+	if !ok {
+		return nil
+	}
+	flag := flagPrefix + id
+	var ruleID string
+	var rev int
+	err := s.db.QueryRowContext(ctx, `SELECT rule_id, revision FROM automation_flags WHERE name = ?`, flag).Scan(&ruleID, &rev)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && ruleID == "") {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	a, err := s.Get(ctx, ruleID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil || a.Revision != rev {
+		return err
+	}
+	var d EventDefinition
+	if json.Unmarshal(a.Definition, &d) != nil {
+		return nil
+	}
+	changed := false
+	for i := range d.Actions {
+		if d.Actions[i].Type != "notify" {
+			continue
+		}
+		for lang, body := range legacy {
+			if d.Actions[i].Body == body {
+				d.Actions[i].Body = defaultTexts[lang][id].body
+				changed = true
+			}
 		}
 	}
 	if !changed {

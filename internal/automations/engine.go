@@ -62,6 +62,7 @@ type Devices interface {
 	Execute(ctx context.Context, a policy.Actor, capID string, cmd devices.Command, opt devices.ExecOptions) (devices.ExecResult, error)
 	State(ctx context.Context, capID string) (devices.CapState, error)
 	GetCapability(ctx context.Context, id string) (devices.Capability, error)
+	GetDevice(ctx context.Context, id string) (devices.DeviceDetail, error)
 	CapabilityLevel(ctx context.Context, a policy.Actor, capID string) (policy.Level, error)
 	CapabilityDisabled(ctx context.Context, capID string) (bool, error)
 	CapabilityBySource(ctx context.Context, pluginID, extCapID string) (string, error)

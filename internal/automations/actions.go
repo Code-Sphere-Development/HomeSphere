@@ -398,8 +398,46 @@ func (r *runner) setMode(ctx context.Context, n *Node, path string) bool {
 	return r.command(ctx, path, n.Type, capID, cmd)
 }
 
+// devicePlaceholder in a message's title or body stands for the name of the
+// device that triggered the run.
+const devicePlaceholder = "{device}"
+
+// triggerDeviceName is the name of the device that triggered the run (from
+// the trigger's device, else its capability's); "" if there is none.
+func (r *runner) triggerDeviceName(ctx context.Context) string {
+	devID := r.trig.DeviceID
+	if devID == "" && r.trig.CapabilityID != "" {
+		if c, err := r.e.deps.Devices.GetCapability(ctx, r.trig.CapabilityID); err == nil {
+			devID = c.DeviceID
+		}
+	}
+	if devID == "" {
+		return ""
+	}
+	d, err := r.e.deps.Devices.GetDevice(ctx, devID)
+	if err != nil {
+		return ""
+	}
+	return d.Name
+}
+
+// expandPlaceholders fills {device} in title and body; without a triggering
+// device it becomes "?" (the message stays readable).
+func (r *runner) expandPlaceholders(ctx context.Context, msg *Notification) {
+	if !strings.Contains(msg.Title, devicePlaceholder) && !strings.Contains(msg.Body, devicePlaceholder) {
+		return
+	}
+	name := r.triggerDeviceName(ctx)
+	if name == "" {
+		name = "?"
+	}
+	msg.Title = strings.ReplaceAll(msg.Title, devicePlaceholder, name)
+	msg.Body = strings.ReplaceAll(msg.Body, devicePlaceholder, name)
+}
+
 func (r *runner) notify(ctx context.Context, n *Node, path string) Step {
 	msg := Notification{Level: n.Level, Title: n.Title, Body: n.Body, Key: n.Key, CapabilityIDs: n.CapabilityIDs, Channels: n.Channels}
+	r.expandPlaceholders(ctx, &msg)
 	if n.TriggerCapability && r.trig.CapabilityID != "" && !slices.Contains(msg.CapabilityIDs, r.trig.CapabilityID) {
 		msg.CapabilityIDs = append(slices.Clone(msg.CapabilityIDs), r.trig.CapabilityID)
 	}

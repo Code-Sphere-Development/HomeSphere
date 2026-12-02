@@ -2830,6 +2830,7 @@
     "trigger_capability": "The message refers to the device that triggered the rule",
     "trigger_capability_hint": "The device that triggered the run is added to the message; it is delivered only to recipients who may see it.",
     "capability_ids_hint": "Messages about devices go only to recipients who may at least view these devices.",
+    "notify_body_hint": "{device} is replaced by the name of the triggering device.",
     "notify_key_hint": "Equal keys within 10 minutes are merged.",
     "wait_for": "Wait for",
     "timeout_hint": "0 = no time limit.",

@@ -219,7 +219,7 @@
       </Field>
       <Field label={t('automations.fields.title')}><input bind:value={node.title} autocomplete="off" /></Field>
     </div>
-    <Field label={t('automations.fields.body')}><textarea rows="2" bind:value={node.body}></textarea></Field>
+    <Field label={t('automations.fields.body')} hint={t('automations.notify_body_hint')}><textarea rows="2" bind:value={node.body}></textarea></Field>
     <fieldset class="choices">
       <legend>{t('automations.fields.recipients')}</legend>
       <label><input type="checkbox" checked={recipients.admins === true} onchange={(e) => setRecipients('admins', e.currentTarget.checked)} /> {t('automations.recipients_admins')}</label>
