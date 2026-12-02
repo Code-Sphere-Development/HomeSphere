@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginpb"
 	"smarthome/internal/dashboards"
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
@@ -117,6 +118,10 @@ type Host struct {
 
 	mqttMu sync.Mutex
 	mqtt   MQTTIssuer // nil: plugins get no broker access
+
+	locMu     sync.Mutex
+	location  LocationSource // nil: plugins with needs: [location] get none
+	locSendMu sync.Mutex     // one LocationChanged at a time: the last one sent is the newest
 	// topicsMu serializes choosing and recording sessions' MQTT topics.
 	topicsMu sync.Mutex
 
@@ -167,6 +172,64 @@ func (h *Host) UseMQTT(b MQTTIssuer) {
 	h.mqttMu.Lock()
 	h.mqtt = b
 	h.mqttMu.Unlock()
+}
+
+// HomeLocation is where the home is (settings location.*): coordinates in
+// degrees and the IANA time zone name ("" = the system zone).
+type HomeLocation struct {
+	Lat, Lon float64
+	TimeZone string
+}
+
+// LocationSource returns the home's location; ok is false while none is
+// configured.
+type LocationSource func() (loc HomeLocation, ok bool)
+
+// UseLocation sets where plugins with needs: [location] get the home's
+// location from. Call it before Start.
+func (h *Host) UseLocation(src LocationSource) {
+	h.locMu.Lock()
+	h.location = src
+	h.locMu.Unlock()
+}
+
+// homeLocation is the protocol form of the home's location for p: nil unless
+// p declares needs: [location] and the home has a location.
+func (h *Host) homeLocation(p *plugin) *pluginpb.HomeLocation {
+	if !p.man.NeedsContains(NeedLocation) {
+		return nil
+	}
+	h.locMu.Lock()
+	src := h.location
+	h.locMu.Unlock()
+	if src == nil {
+		return nil
+	}
+	l, ok := src()
+	if !ok {
+		return nil
+	}
+	return &pluginpb.HomeLocation{Latitude: l.Lat, Longitude: l.Lon, TimeZone: l.TimeZone}
+}
+
+// LocationChanged sends the home's current location (or its absence) to the
+// connected plugins with needs: [location]; others are not told. Call it
+// whenever a location setting changed.
+func (h *Host) LocationChanged(ctx context.Context) {
+	h.locSendMu.Lock()
+	defer h.locSendMu.Unlock()
+	h.mu.Lock()
+	var targets []*plugin
+	for _, p := range h.plugins {
+		if p.sess != nil && p.man.NeedsContains(NeedLocation) {
+			targets = append(targets, p)
+		}
+	}
+	h.mu.Unlock()
+	for _, p := range targets {
+		h.sendTo(ctx, p, &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_LocationChanged{
+			LocationChanged: &pluginpb.LocationChanged{Location: h.homeLocation(p)}}})
+	}
 }
 
 func (h *Host) mqttIssuer() MQTTIssuer {

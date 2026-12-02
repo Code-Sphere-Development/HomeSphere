@@ -265,7 +265,7 @@ func (s *socketServer) Session(stream pluginpb.Core_SessionServer) error {
 	mq, revoke := h.mqttAccess(p, cfg)
 	defer revoke()
 	if err := stream.Send(&pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Welcome{Welcome: &pluginpb.Welcome{
-		ConfigJson: string(cfg), Locale: h.locale(ctx), Mqtt: mq}}}); err != nil {
+		ConfigJson: string(cfg), Locale: h.locale(ctx), Mqtt: mq, Location: h.homeLocation(p)}}}); err != nil {
 		return err
 	}
 	go sess.sendLoop(ctx, stream)

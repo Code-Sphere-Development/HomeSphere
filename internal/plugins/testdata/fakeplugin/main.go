@@ -3,6 +3,8 @@
 // reporting the new state. Environment variables change its behaviour:
 //
 //	FAKE_WRITE_MQTT=1    Start writes the Welcome's MQTT access (JSON, or "none") to <data>/mqtt.json
+//	FAKE_WRITE_LOCATION=1  Start and every LocationChanged write the home location the SDK reports
+//	                     (JSON, or "none") to <data>/location.json
 //	FAKE_HANG_START=1    Start blocks until shutdown; never Ready
 //	FAKE_HANG_COMMAND=1  Command blocks until shutdown
 //	FAKE_CAMERA=1        also reports a camera "cam1" (device "dev2")
@@ -43,6 +45,9 @@ func (h *handler) Start(ctx context.Context, c *pluginsdk.Client, config json.Ra
 		if err := os.WriteFile(filepath.Join(os.Getenv("SMARTHOME_PLUGIN_DATA"), "mqtt.json"), out, 0o600); err != nil {
 			return err
 		}
+	}
+	if err := h.writeLocation(); err != nil {
+		return err
 	}
 	if os.Getenv("FAKE_HANG_START") == "1" {
 		<-ctx.Done()
@@ -102,6 +107,28 @@ func (h *handler) Start(ctx context.Context, c *pluginsdk.Client, config json.Ra
 		}
 	}
 	return nil
+}
+
+// writeLocation records Client.Location in <data>/location.json
+// (FAKE_WRITE_LOCATION=1), through a rename so readers never see half of it.
+func (h *handler) writeLocation() error {
+	if os.Getenv("FAKE_WRITE_LOCATION") != "1" {
+		return nil
+	}
+	out := []byte("none")
+	if lat, lon, tz, ok := h.c.Location(); ok {
+		out, _ = json.Marshal(map[string]any{"lat": lat, "lon": lon, "tz": tz})
+	}
+	path := filepath.Join(os.Getenv("SMARTHOME_PLUGIN_DATA"), "location.json")
+	if err := os.WriteFile(path+".tmp", out, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
+// LocationChanged makes the handler a pluginsdk.LocationHandler.
+func (h *handler) LocationChanged(_ context.Context, _, _ float64, _ string, _ bool) error {
+	return h.writeLocation()
 }
 
 func crashSoon() {

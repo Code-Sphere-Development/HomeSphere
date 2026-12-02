@@ -116,6 +116,7 @@ export interface CoreMessage {
   shutdown?: Shutdown | undefined;
   streamRequest?: StreamRequest | undefined;
   providerRequest?: ProviderRequest | undefined;
+  locationChanged?: LocationChanged | undefined;
 }
 
 /** Hello is the first message of a session. */
@@ -242,7 +243,29 @@ export interface Welcome {
   configJson: string;
   locale: string;
   /** set only for plugins that declare needs: [mqtt] */
-  mqtt: MqttAccess | undefined;
+  mqtt:
+    | MqttAccess
+    | undefined;
+  /** set only for plugins that declare needs: [location] and only if the home has a location */
+  location: HomeLocation | undefined;
+}
+
+/**
+ * HomeLocation is where the home is: WGS84 coordinates in degrees (north and
+ * east positive) and the IANA time zone name ("" = the system zone).
+ */
+export interface HomeLocation {
+  latitude: number;
+  longitude: number;
+  timeZone: string;
+}
+
+/**
+ * LocationChanged tells a plugin with needs: [location] that the home's
+ * location changed. Without location the home has none any more.
+ */
+export interface LocationChanged {
+  location: HomeLocation | undefined;
 }
 
 /** MqttAccess is the plugin's access to the core's MQTT broker. */
@@ -675,6 +698,7 @@ function createBaseCoreMessage(): CoreMessage {
     shutdown: undefined,
     streamRequest: undefined,
     providerRequest: undefined,
+    locationChanged: undefined,
   };
 }
 
@@ -703,6 +727,9 @@ export const CoreMessage: MessageFns<CoreMessage> = {
     }
     if (message.providerRequest !== undefined) {
       ProviderRequest.encode(message.providerRequest, writer.uint32(66).fork()).join();
+    }
+    if (message.locationChanged !== undefined) {
+      LocationChanged.encode(message.locationChanged, writer.uint32(74).fork()).join();
     }
     return writer;
   },
@@ -784,6 +811,14 @@ export const CoreMessage: MessageFns<CoreMessage> = {
             message.providerRequest = ProviderRequest.decode(reader, reader.uint32());
             continue;
           }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.locationChanged = LocationChanged.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -826,6 +861,11 @@ export const CoreMessage: MessageFns<CoreMessage> = {
         : isSet(object.provider_request)
         ? ProviderRequest.fromJSON(object.provider_request)
         : undefined,
+      locationChanged: isSet(object.locationChanged)
+        ? LocationChanged.fromJSON(object.locationChanged)
+        : isSet(object.location_changed)
+        ? LocationChanged.fromJSON(object.location_changed)
+        : undefined,
     };
   },
 
@@ -854,6 +894,9 @@ export const CoreMessage: MessageFns<CoreMessage> = {
     }
     if (message.providerRequest !== undefined) {
       obj.providerRequest = ProviderRequest.toJSON(message.providerRequest);
+    }
+    if (message.locationChanged !== undefined) {
+      obj.locationChanged = LocationChanged.toJSON(message.locationChanged);
     }
     return obj;
   },
@@ -886,6 +929,9 @@ export const CoreMessage: MessageFns<CoreMessage> = {
       : undefined;
     message.providerRequest = (object.providerRequest !== undefined && object.providerRequest !== null)
       ? ProviderRequest.fromPartial(object.providerRequest)
+      : undefined;
+    message.locationChanged = (object.locationChanged !== undefined && object.locationChanged !== null)
+      ? LocationChanged.fromPartial(object.locationChanged)
       : undefined;
     return message;
   },
@@ -2151,7 +2197,7 @@ export const Ready: MessageFns<Ready> = {
 };
 
 function createBaseWelcome(): Welcome {
-  return { configJson: "", locale: "", mqtt: undefined };
+  return { configJson: "", locale: "", mqtt: undefined, location: undefined };
 }
 
 export const Welcome: MessageFns<Welcome> = {
@@ -2164,6 +2210,9 @@ export const Welcome: MessageFns<Welcome> = {
     }
     if (message.mqtt !== undefined) {
       MqttAccess.encode(message.mqtt, writer.uint32(26).fork()).join();
+    }
+    if (message.location !== undefined) {
+      HomeLocation.encode(message.location, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -2205,6 +2254,14 @@ export const Welcome: MessageFns<Welcome> = {
             message.mqtt = MqttAccess.decode(reader, reader.uint32());
             continue;
           }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.location = HomeLocation.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2226,6 +2283,7 @@ export const Welcome: MessageFns<Welcome> = {
         : "",
       locale: isSet(object.locale) ? globalThis.String(object.locale) : "",
       mqtt: isSet(object.mqtt) ? MqttAccess.fromJSON(object.mqtt) : undefined,
+      location: isSet(object.location) ? HomeLocation.fromJSON(object.location) : undefined,
     };
   },
 
@@ -2240,6 +2298,9 @@ export const Welcome: MessageFns<Welcome> = {
     if (message.mqtt !== undefined) {
       obj.mqtt = MqttAccess.toJSON(message.mqtt);
     }
+    if (message.location !== undefined) {
+      obj.location = HomeLocation.toJSON(message.location);
+    }
     return obj;
   },
 
@@ -2252,6 +2313,183 @@ export const Welcome: MessageFns<Welcome> = {
     message.locale = object.locale ?? "";
     message.mqtt = (object.mqtt !== undefined && object.mqtt !== null)
       ? MqttAccess.fromPartial(object.mqtt)
+      : undefined;
+    message.location = (object.location !== undefined && object.location !== null)
+      ? HomeLocation.fromPartial(object.location)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseHomeLocation(): HomeLocation {
+  return { latitude: 0, longitude: 0, timeZone: "" };
+}
+
+export const HomeLocation: MessageFns<HomeLocation> = {
+  encode(message: HomeLocation, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.latitude !== 0) {
+      writer.uint32(9).double(message.latitude);
+    }
+    if (message.longitude !== 0) {
+      writer.uint32(17).double(message.longitude);
+    }
+    if (message.timeZone !== "") {
+      writer.uint32(26).string(message.timeZone);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): HomeLocation {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseHomeLocation();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 9) {
+              break;
+            }
+
+            message.latitude = reader.double();
+            continue;
+          }
+          case 2: {
+            if (tag !== 17) {
+              break;
+            }
+
+            message.longitude = reader.double();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.timeZone = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): HomeLocation {
+    return {
+      latitude: isSet(object.latitude) ? globalThis.Number(object.latitude) : 0,
+      longitude: isSet(object.longitude) ? globalThis.Number(object.longitude) : 0,
+      timeZone: isSet(object.timeZone)
+        ? globalThis.String(object.timeZone)
+        : isSet(object.time_zone)
+        ? globalThis.String(object.time_zone)
+        : "",
+    };
+  },
+
+  toJSON(message: HomeLocation): unknown {
+    const obj: any = {};
+    if (message.latitude !== 0) {
+      obj.latitude = floatToJson(message.latitude);
+    }
+    if (message.longitude !== 0) {
+      obj.longitude = floatToJson(message.longitude);
+    }
+    if (message.timeZone !== "") {
+      obj.timeZone = message.timeZone;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<HomeLocation>, I>>(base?: I): HomeLocation {
+    return HomeLocation.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<HomeLocation>, I>>(object: I): HomeLocation {
+    const message = createBaseHomeLocation();
+    message.latitude = object.latitude ?? 0;
+    message.longitude = object.longitude ?? 0;
+    message.timeZone = object.timeZone ?? "";
+    return message;
+  },
+};
+
+function createBaseLocationChanged(): LocationChanged {
+  return { location: undefined };
+}
+
+export const LocationChanged: MessageFns<LocationChanged> = {
+  encode(message: LocationChanged, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.location !== undefined) {
+      HomeLocation.encode(message.location, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LocationChanged {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseLocationChanged();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.location = HomeLocation.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): LocationChanged {
+    return { location: isSet(object.location) ? HomeLocation.fromJSON(object.location) : undefined };
+  },
+
+  toJSON(message: LocationChanged): unknown {
+    const obj: any = {};
+    if (message.location !== undefined) {
+      obj.location = HomeLocation.toJSON(message.location);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<LocationChanged>, I>>(base?: I): LocationChanged {
+    return LocationChanged.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LocationChanged>, I>>(object: I): LocationChanged {
+    const message = createBaseLocationChanged();
+    message.location = (object.location !== undefined && object.location !== null)
+      ? HomeLocation.fromPartial(object.location)
       : undefined;
     return message;
   },
@@ -3606,6 +3844,10 @@ function bytesFromBase64(b64: string): Uint8Array {
 
 function base64FromBytes(arr: Uint8Array): string {
   return globalThis.Buffer.from(arr).toString("base64");
+}
+
+function floatToJson(value: number | null | undefined): number | string | null | undefined {
+  return typeof value === "number" && !globalThis.Number.isFinite(value) ? globalThis.String(value) : value;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;

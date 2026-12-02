@@ -54,6 +54,7 @@ message CoreMessage {
     Shutdown shutdown = 6;
     StreamRequest stream_request = 7;
     ProviderRequest provider_request = 8;
+    LocationChanged location_changed = 9;
   }
 }
 
@@ -167,6 +168,21 @@ message Welcome {
   string config_json = 1;
   string locale = 2;
   MqttAccess mqtt = 3; // set only for plugins that declare needs: [mqtt]
+  HomeLocation location = 4; // set only for plugins that declare needs: [location] and only if the home has a location
+}
+
+// HomeLocation is where the home is: WGS84 coordinates in degrees (north and
+// east positive) and the IANA time zone name ("" = the system zone).
+message HomeLocation {
+  double latitude = 1;
+  double longitude = 2;
+  string time_zone = 3;
+}
+
+// LocationChanged tells a plugin with needs: [location] that the home's
+// location changed. Without location the home has none any more.
+message LocationChanged {
+  HomeLocation location = 1;
 }
 
 // MqttAccess is the plugin's access to the core's MQTT broker.

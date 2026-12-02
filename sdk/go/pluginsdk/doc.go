@@ -32,6 +32,16 @@
 // the core also asks on its own (about every five minutes).
 // ConfigChanged runs in the receive loop and must not block for long.
 //
+// # Home location
+//
+// A plugin that needs to know where the home is (sun, weather) declares
+// needs: [location] in plugin.yaml. Client.Location then returns the home's
+// latitude, longitude and time zone as configured under Einstellungen, ok is
+// false while no location is set. A plugin that also implements
+// LocationHandler is called when the location changes (Client.Location
+// already returns the new value). Plugins without the need never receive
+// the location: Client.Location reports ok = false for them.
+//
 // # Devices
 //
 // Device and Capability mirror the core's device model. ExternalID values

@@ -131,7 +131,8 @@ type Manifest struct {
 	// it as a script with the node binary.
 	Runtime string `yaml:"runtime"`
 	// Needs lists what the core provides to the plugin: "mqtt" (broker
-	// access in Welcome).
+	// access in Welcome) and "location" (the home's coordinates and time
+	// zone in Welcome and LocationChanged; plugins without it never see them).
 	Needs []string `yaml:"needs"`
 	// Provides lists the kinds of data the plugin supplies to the core's
 	// own features: "tasks" (task lists) and "calendar" (calendars). Only
@@ -321,6 +322,7 @@ func (m *Manifest) validateWidgets() error {
 const (
 	RuntimeNode  = launcher.RuntimeNode
 	NeedMQTT     = "mqtt"
+	NeedLocation = "location"
 	DeviceSerial = launcher.DeviceSerial
 )
 
@@ -329,8 +331,8 @@ func (m *Manifest) validateRuntime() error {
 		return fmt.Errorf("runtime %q must be empty or %q", m.Runtime, RuntimeNode)
 	}
 	for _, n := range m.Needs {
-		if n != NeedMQTT {
-			return fmt.Errorf("needs %q is not supported (only %q)", n, NeedMQTT)
+		if n != NeedMQTT && n != NeedLocation {
+			return fmt.Errorf("needs %q is not supported (only %q and %q)", n, NeedMQTT, NeedLocation)
 		}
 	}
 	for i, k := range m.Provides {

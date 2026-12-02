@@ -315,6 +315,18 @@ func New(cfg Config) (*App, error) {
 	// service, plugin devices by the plugin host.
 	a.helpers = helpers.New(db, a.devices, a.bus)
 	geo := automations.SettingsGeo(a.settings)
+	// Plugins with needs: [location] (sun) get the home's location.
+	a.host.UseLocation(func() (plugins.HomeLocation, bool) {
+		g := geo()
+		if !g.Set {
+			return plugins.HomeLocation{}, false
+		}
+		hl := plugins.HomeLocation{Lat: g.Lat, Lon: g.Lon}
+		if g.Loc != nil {
+			hl.TimeZone = g.Loc.String()
+		}
+		return hl, true
+	})
 	// Task lists: dates are local dates of the home's time zone.
 	// Completions are announced for the task triggers of automations.
 	a.tasks = tasks.NewStore(db, nil)
@@ -447,6 +459,8 @@ func New(cfg Config) (*App, error) {
 		}
 		if key == "" || strings.HasPrefix(key, "location.") {
 			a.autoEngine.Reschedule()
+			// Plugins with needs: [location] follow the home's location.
+			go a.host.LocationChanged(context.Background())
 			// All-day and floating events move with the time zone.
 			a.calendarSvc.ZoneChanged()
 		}

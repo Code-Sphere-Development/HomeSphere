@@ -133,6 +133,16 @@ type Handler interface {
 	ConfigChanged(ctx context.Context, config json.RawMessage) error
 }
 
+// LocationHandler is implemented, in addition to Handler, by plugins that
+// declare needs: [location] in plugin.yaml and want to know when the home's
+// location changes. LocationChanged runs in the receive loop (it must not
+// block for long) after Client.Location already returns the new value; ok is
+// false if the home no longer has a location. A plugin without it can poll
+// Client.Location.
+type LocationHandler interface {
+	LocationChanged(ctx context.Context, lat, lon float64, tz string, ok bool) error
+}
+
 // Stream kinds (StreamSource.Kind).
 const (
 	StreamRTSP       = "rtsp"
@@ -188,6 +198,9 @@ type Client struct {
 	ready  atomic.Bool
 	locale string
 	mqtt   *pluginpb.MqttAccess
+
+	locMu sync.Mutex
+	loc   *pluginpb.HomeLocation
 }
 
 func (c *Client) send(m *pluginpb.PluginMessage) error {
@@ -214,6 +227,26 @@ func (c *Client) MQTT() (url, username, password string, ok bool) {
 		return "", "", "", false
 	}
 	return c.mqtt.GetUrl(), c.mqtt.GetUsername(), c.mqtt.GetPassword(), true
+}
+
+// Location returns the home's location: latitude and longitude in degrees
+// (north and east positive) and the IANA time zone name (empty: the system
+// zone). ok is false unless the plugin declares needs: [location] in its
+// manifest and the home has a location (Einstellungen). The value follows
+// changes made while the plugin runs.
+func (c *Client) Location() (lat, lon float64, tz string, ok bool) {
+	c.locMu.Lock()
+	defer c.locMu.Unlock()
+	if c.loc == nil {
+		return 0, 0, "", false
+	}
+	return c.loc.GetLatitude(), c.loc.GetLongitude(), c.loc.GetTimeZone(), true
+}
+
+func (c *Client) setLocation(l *pluginpb.HomeLocation) {
+	c.locMu.Lock()
+	c.loc = l
+	c.locMu.Unlock()
 }
 
 // UpsertDevice reports a device with all its capabilities.
@@ -335,6 +368,7 @@ func run(ctx context.Context, id, socket string, h Handler) error {
 	}
 	c.locale = welcome.GetLocale()
 	c.mqtt = welcome.GetMqtt()
+	c.loc = welcome.GetLocation()
 
 	startDone := make(chan error, 1)
 	go func() {
@@ -394,6 +428,14 @@ func run(ctx context.Context, id, socket string, h Handler) error {
 					return h.ConfigChanged(ctx, json.RawMessage(msg.ConfigChanged.GetConfigJson()))
 				}); err != nil {
 					c.Logf("error", "config change failed: %v", err)
+				}
+			case *pluginpb.CoreMessage_LocationChanged:
+				c.setLocation(msg.LocationChanged.GetLocation())
+				if lh, ok := h.(LocationHandler); ok {
+					lat, lon, tz, has := c.Location()
+					if err := safeCall(func() error { return lh.LocationChanged(ctx, lat, lon, tz, has) }); err != nil {
+						c.Logf("error", "location change failed: %v", err)
+					}
 				}
 			case *pluginpb.CoreMessage_Shutdown:
 				cancel()
