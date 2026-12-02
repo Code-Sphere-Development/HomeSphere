@@ -256,10 +256,14 @@ func TestTelegramLinkByCode(t *testing.T) {
 	if _, ok := e.linkedChat("bob"); ok || len(e.api.sentMessages()) != 1 {
 		t.Fatal("a used code did something")
 	}
-	e.api.mu.Lock()
-	last := e.api.offsets[len(e.api.offsets)-1]
-	e.api.mu.Unlock()
-	if last != 6 {
+	// The next getUpdates asks from there (it may still be on its way).
+	lastOffset := func() int64 {
+		e.api.mu.Lock()
+		defer e.api.mu.Unlock()
+		return e.api.offsets[len(e.api.offsets)-1]
+	}
+	eventually(t, "next getUpdates offset 6", func() bool { return lastOffset() == 6 })
+	if last := lastOffset(); last != 6 {
 		t.Fatalf("next getUpdates offset %d, handled updates must not return", last)
 	}
 
@@ -267,6 +271,9 @@ func TestTelegramLinkByCode(t *testing.T) {
 	code2 := e.code(t, "anna")
 	e.api.push(6, 12, "private", code2)
 	eventually(t, "relink", func() bool { c, _ := e.linkedChat("anna"); return c == 12 })
+	// The confirmation follows the stored link: wait for it, or it may land
+	// after "before" below is taken.
+	eventually(t, "relink confirmation", func() bool { return len(e.api.sentMessages()) == 2 })
 
 	// A chat of another user is never taken over; the code is consumed, silence.
 	before := len(e.api.sentMessages())
