@@ -4,6 +4,8 @@ import { fireEvent, render, screen } from "@testing-library/svelte";
 import { locale } from "$lib/i18n";
 import Integrationen from "./+page.svelte";
 
+vi.mock("$app/state", () => ({ page: { url: new URL("http://x/admin/geraete-dienste/integrationen") } }));
+
 afterEach(() => vi.unstubAllGlobals());
 
 test('the Integrationen tab has the main button "Gerät hinzufügen", which opens the dialog', async () => {
@@ -27,4 +29,26 @@ test('the Integrationen tab has the main button "Gerät hinzufügen", which open
     screen.getAllByRole("button", { name: "Schließen" }).at(-1)!,
   );
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("an integration opens the list of its devices, not its settings", async () => {
+  locale.set("de");
+  const { app } = await import("$lib/stores/app");
+  app.update((a) => ({
+    ...a,
+    plugins: [
+      { plugin_id: "tuya", name: { de: "Tuya" }, pages: [], actions: [] },
+      {
+        plugin_id: "wakeonlan",
+        name: { de: "Wake on LAN" },
+        pages: [{ id: "wakeonlan", title: { de: "Wake on LAN" }, icon: "mdi:power", element: "x", script: "y", min: "admin" } as never],
+        actions: [],
+      },
+    ],
+  }));
+  render(Integrationen);
+  const tuya = screen.getByRole("link", { name: /Tuya/ });
+  expect(tuya.getAttribute("href")).toBe("/admin/devices?plugin=tuya");
+  expect(screen.getByRole("link", { name: /Wake on LAN/ }).getAttribute("href")).toBe("/admin/devices?plugin=wakeonlan");
+  app.update((a) => ({ ...a, plugins: [] }));
 });

@@ -73,6 +73,9 @@ const DETAIL_PAGES = new Set(['zigbee/device']);
 export const isDetailPage = (p: Pick<PluginUI, 'plugin_id' | 'pages' | 'add_device_page'>, pageId: string) =>
   DETAIL_PAGES.has(`${p.plugin_id}/${pageId}`) || (pageId === p.add_device_page && p.pages.length > 1);
 
+/** The device list filtered to one integration (plugin): where an entry of the Integrationen tab leads. */
+export const integrationDevicesHref = (pluginId: string) => `${ADMIN_ROOT}/devices?plugin=${encodeURIComponent(pluginId)}`;
+
 /** The plugin entries of an area (list at `base`): a plugin with one page opens it, one with several its own list below `base`. */
 function pluginNodes(plugins: PluginUI[], lang: string, base: string): HubNode[] {
   const out: HubNode[] = [];

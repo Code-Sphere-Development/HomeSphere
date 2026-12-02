@@ -311,7 +311,8 @@
       "market": "Plugins, widgets, templates and apps from sources",
       "tasks": "Lists, reminders and rights",
       "calendars": "Sources, calendars and access",
-      "plugin_settings": "Settings and actions"
+      "plugin_settings": "Settings and actions",
+      "integration_devices": "Devices, settings and pages"
     },
     "areas": {
       "users": "Users",
@@ -876,7 +877,8 @@
       "filter_problems": "Problems only",
       "all": "All",
       "disabled_field": "Device disabled",
-      "disabled_field_hint": "Disabled devices do not appear on dashboards, in lists or in health, accept no commands and trigger no automations."
+      "disabled_field_hint": "Disabled devices do not appear on dashboards, in lists or in health, accept no commands and trigger no automations.",
+      "integration_settings": "Settings"
     },
     "merge": {
       "title": "Merging",

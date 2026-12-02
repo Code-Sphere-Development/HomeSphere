@@ -1,5 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { page } from '$app/state';
+  import { mdiCogOutline } from '@mdi/js';
+  import { isDetailPage } from '$lib/admin-nav';
+  import { app } from '$lib/stores/app';
   import { mdiAlertCircleOutline, mdiCheckCircleOutline, mdiCircleHalfFull, mdiHelpCircleOutline } from '@mdi/js';
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
@@ -39,7 +43,11 @@
   // Search stays visible; the other filters open behind "Filter".
   let query = $state('');
   let area = $state(''); // '' all, '-' without room, else an area ID
-  let plugin = $state('');
+  // ?plugin=<id> (from Integrationen): the devices of that integration.
+  let plugin = $state(page.url.searchParams.get('plugin') ?? '');
+  // The integration shown with its settings and pages: the one filtered by.
+  const integration = $derived(plugin ? ($app.plugins.find((p) => p.plugin_id === plugin) ?? null) : null);
+  const integrationPages = $derived(integration ? integration.pages.filter((pg) => !isDetailPage(integration, pg.id)) : []);
   let displayType = $state('');
   let problemsOnly = $state(false);
   let withSuggestion = $state(false);
@@ -156,6 +164,17 @@
     <LinkButton href="/admin/merge">{t('admin.devices.merge_action')}</LinkButton>
   </div>
 </div>
+{#if plugin}
+  <section class="integration" aria-label={t('admin.devices.integration')}>
+    <h2>{pluginName(plugin)}</h2>
+    <div class="integration-actions">
+      {#each integrationPages as pg (pg.id)}
+        <LinkButton href={`/p/${encodeURIComponent(plugin)}/${encodeURIComponent(pg.id)}`}>{localized(pg.title, $locale) || pg.id}</LinkButton>
+      {/each}
+      <LinkButton href={`/admin/plugins/${encodeURIComponent(plugin)}`}><Icon path={mdiCogOutline} size="1.1rem" /> {t('admin.devices.integration_settings')}</LinkButton>
+    </div>
+  </section>
+{/if}
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
 
@@ -239,5 +258,27 @@
   }
   .avail.bad {
     color: var(--color-problem);
+  }
+  /* The integration filtered by (from Integrationen): its name, pages and settings. */
+  .integration {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    margin-bottom: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-l);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-1);
+  }
+  .integration h2 {
+    margin: 0;
+    font-size: 1.1rem;
+  }
+  .integration-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
   }
 </style>

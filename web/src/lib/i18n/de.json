@@ -311,7 +311,8 @@
       "market": "Plugins, Widgets, Vorlagen und Apps aus Quellen",
       "tasks": "Listen, Erinnerungen und Rechte",
       "calendars": "Quellen, Kalender und Rechte",
-      "plugin_settings": "Einstellungen und Aktionen"
+      "plugin_settings": "Einstellungen und Aktionen",
+      "integration_devices": "Geräte, Einstellungen und Seiten"
     },
     "areas": {
       "users": "Benutzer",
@@ -876,7 +877,8 @@
       "filter_problems": "Nur Probleme",
       "all": "Alle",
       "disabled_field": "Gerät deaktiviert",
-      "disabled_field_hint": "Deaktivierte Geräte erscheinen nicht auf Dashboards, in Listen und in der Gesundheit, nehmen keine Befehle an und lösen keine Automationen aus."
+      "disabled_field_hint": "Deaktivierte Geräte erscheinen nicht auf Dashboards, in Listen und in der Gesundheit, nehmen keine Befehle an und lösen keine Automationen aus.",
+      "integration_settings": "Einstellungen"
     },
     "merge": {
       "title": "Zusammenführen",
