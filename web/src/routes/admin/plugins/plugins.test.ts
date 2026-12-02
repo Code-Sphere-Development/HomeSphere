@@ -212,3 +212,41 @@ test('the install dialog cannot be cancelled while the install runs', async () =
   finish(new Response(JSON.stringify(rec()), { status: 200 }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
+
+test('"Nach Updates suchen" is busy while it runs, then shows the summary and errors and reloads the list', async () => {
+  let list: unknown[] = [plugin('tuya', { origin: 'github', github: rec() })];
+  let finish!: (r: Response) => void;
+  const calls = stub(
+    () => list,
+    (c) => {
+      if (c.method === 'POST' && c.url.endsWith('/admin/plugins/check-updates')) return new Promise<Response>((r) => (finish = r)) as unknown as Response;
+    }
+  );
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Nach Updates suchen' }));
+  const busy = (await screen.findByRole('button', { name: 'Suche läuft …' })) as HTMLButtonElement;
+  expect(busy.disabled).toBe(true);
+  list = [plugin('tuya', { origin: 'github', github: rec({ latest_version: '1.2.0', update_available: true }) })];
+  finish(
+    new Response(
+      JSON.stringify({ checked: 3, updates: [{ type: 'plugin', id: 'tuya', name: 'tuya', installed: '1.0.0', latest: '1.2.0' }], errors: [{ id: 'src', error: 'source unreachable' }] }),
+      { status: 200 }
+    )
+  );
+  await waitFor(() => expect(screen.getByText('3 geprüft, 1 Update verfügbar.')).toBeTruthy());
+  expect(screen.getByText('src: source unreachable')).toBeTruthy();
+  await waitFor(() => expect(screen.getByText('1.0.0 → 1.2.0')).toBeTruthy());
+  // first load, reload of the page, reload of the banner state
+  await waitFor(() => expect(calls.filter((c) => c.method === 'GET' && c.url.endsWith('/admin/plugins')).length).toBe(3));
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Nach Updates suchen' }) as HTMLButtonElement).disabled).toBe(false));
+});
+
+test('a market plugin with a newer version shows it and links to the update', async () => {
+  stub(
+    () => [plugin('demo')],
+    (c) => (c.url.endsWith('/admin/market/installed') ? new Response(JSON.stringify({ installed: [{ type: 'plugin', id: 'demo', update_available: true, update_version: '2.0.0' }] }), { status: 200 }) : undefined)
+  );
+  render(Page);
+  await waitFor(() => expect(screen.getByText('1.0.0 → 2.0.0')).toBeTruthy());
+  expect(screen.getByRole('link', { name: /Aktualisieren auf 2.0.0: demo/ }).getAttribute('href')).toBe('/admin/market/installed');
+});

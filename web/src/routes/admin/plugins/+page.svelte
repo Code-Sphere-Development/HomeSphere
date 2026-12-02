@@ -13,7 +13,8 @@
   import Dialog from '$lib/components/Dialog.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import { mdiCog, mdiDelete, mdiDownload, mdiOpenInNew, mdiPower, mdiPowerOff, mdiRefresh } from '@mdi/js';
-  import { listSourcesOrNone, originLabel, type MarketSource } from '$lib/market';
+  import { listInstalledPackages, listSourcesOrNone, originLabel, type MarketSource } from '$lib/market';
+  import { reloadUpdates } from '$lib/updates';
 
   /** plugingh.Record with update_available (a plugin installed from GitHub). */
   interface GitHubRecord {
@@ -47,6 +48,12 @@
 
   let plugins = $state<AdminPlugin[]>([]);
   let sources = $state<MarketSource[]>([]);
+  // Market plugins with a newer version (ID -> version): updated on the marketplace's installed page.
+  let marketNewer = $state<Record<string, string>>({});
+  // The "check now" run: busy, its summary line and its failed checks.
+  let checking = $state(false);
+  let checkSummary = $state('');
+  let checkErrors = $state<string[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
   let notice = $state('');
@@ -61,6 +68,9 @@
         request<{ plugins: AdminPlugin[] }>('GET', '/admin/plugins'),
         listSourcesOrNone().catch(() => [] as MarketSource[]) // only for the source names
       ]);
+      marketNewer = await listInstalledPackages()
+        .then((l) => Object.fromEntries(l.filter((p) => p.type === 'plugin' && p.update_available).map((p) => [p.id, p.update_version])))
+        .catch(() => ({}));
       plugins = list.plugins;
       sources = srcs;
       loadError = '';
@@ -88,7 +98,8 @@
       key: 'version',
       label: t('admin.plugins.version'),
       sortable: true,
-      value: (p: AdminPlugin) => (p.github?.update_available ? `${p.version} → ${p.github.latest_version || p.github.latest_tag}` : p.version)
+      value: (p: AdminPlugin) =>
+        p.github?.update_available ? `${p.version} → ${p.github.latest_version || p.github.latest_tag}` : marketNewer[p.id] ? `${p.version} → ${marketNewer[p.id]}` : p.version
     },
     { key: 'origin', label: t('market.origin.column'), sortable: true, value: unofficialOrigin },
     { key: 'status', label: t('admin.plugins.status'), sortable: true, value: (p: AdminPlugin) => label('admin.plugins.statuses', p.status) },
@@ -102,6 +113,26 @@
     if (ok) {
       await load();
       void reloadPlugins();
+    }
+  }
+
+  /** Looks for updates of everything now (POST /admin/plugins/check-updates), then refreshes list, counter and banner. */
+  async function checkAll() {
+    checking = true;
+    checkSummary = '';
+    checkErrors = [];
+    act.error = '';
+    try {
+      const r = await request<{ checked: number; updates: unknown[]; errors: { id: string; error: string }[] }>('POST', '/admin/plugins/check-updates');
+      const n = r.updates.length;
+      checkSummary = t(n === 0 ? 'admin.plugins.check.summary_none' : n === 1 ? 'admin.plugins.check.summary_one' : 'admin.plugins.check.summary_many', { checked: r.checked, updates: n });
+      checkErrors = r.errors.map((e) => `${e.id}: ${e.error}`);
+      await load();
+      await reloadUpdates($locale);
+    } catch (e) {
+      act.error = e instanceof ApiError && e.code === 'busy' ? t('admin.plugins.check.busy') : errorMessage(e);
+    } finally {
+      checking = false;
     }
   }
 
@@ -199,6 +230,15 @@
 
 <div class="actions top">
   <button type="button" onclick={() => (gh = { repo: '', trust: false, error: '' })}>{t('admin.plugins.github.install_button')}</button>
+  <button type="button" class="secondary" disabled={checking || act.busy} aria-busy={checking} onclick={checkAll}>{checking ? t('admin.plugins.check.running') : t('admin.plugins.check.button')}</button>
+</div>
+<div aria-live="polite">
+  {#if checkSummary}<p role="status">{checkSummary}</p>{/if}
+  {#if checkErrors.length > 0}
+    <ul class="error">
+      {#each checkErrors as m (m)}<li>{m}</li>{/each}
+    </ul>
+  {/if}
 </div>
 
 {#if loaded}
@@ -218,6 +258,10 @@
         {#if p.has_config}
           <a class="btn secondary icon" href={`/admin/plugins/${encodeURIComponent(p.id)}`} aria-label={`${t('admin.plugins.configure')}: ${pname(p)}`} title={t('admin.plugins.configure')}><Icon path={mdiCog} size="1.1em" /></a>
         {/if}
+      {/if}
+      {#if marketNewer[p.id]}
+        {@const updateLabel = t('admin.plugins.github.update', { version: marketNewer[p.id] })}
+        <a class="btn icon" href="/admin/market/installed" aria-label={`${updateLabel}: ${pname(p)}`} title={updateLabel}><Icon path={mdiDownload} size="1.1em" /></a>
       {/if}
       {#if p.github}
         <a class="btn secondary icon" href={`https://github.com/${p.github.repo}`} target="_blank" rel="noopener noreferrer" aria-label={`${t('admin.plugins.github.open')}: ${p.github.repo}`} title={t('admin.plugins.github.open')}><Icon path={mdiOpenInNew} size="1.1em" /></a>

@@ -244,6 +244,8 @@ type server struct {
 	// haImportMu serializes imports of Home Assistant automations, so one is
 	// not imported twice by concurrent requests.
 	haImportMu sync.Mutex
+	// updateCheckMu lets one "check for updates now" run at a time.
+	updateCheckMu sync.Mutex
 	limiter    *rateLimiter
 	// conflicts rate-limits the audit rows of session cookie conflicts.
 	conflicts conflictAudits
@@ -524,6 +526,7 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Get("/settings", s.adminGetSettings)
 	r.Patch("/settings", s.adminPatchSettings)
 	r.Get("/plugins", s.adminListPlugins)
+	r.Post("/plugins/check-updates", s.adminCheckUpdates)
 	r.Get("/add-device-options", s.adminAddDeviceOptions)
 	r.Get("/plugins/{id}/config-schema", s.adminGetPluginConfigSchema)
 	r.Post("/plugins/{id}/enable", s.adminEnablePlugin)

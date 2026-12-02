@@ -995,6 +995,14 @@
         "remove": "Entfernen",
         "confirm_remove": "Das Plugin „{name}“ wird angehalten und entfernt. Konfiguration und Daten bleiben erhalten.",
         "removed": "{name} wurde entfernt."
+      },
+      "check": {
+        "button": "Nach Updates suchen",
+        "running": "Suche läuft …",
+        "summary_none": "{checked} geprüft, keine Updates verfügbar.",
+        "summary_one": "{checked} geprüft, 1 Update verfügbar.",
+        "summary_many": "{checked} geprüft, {updates} Updates verfügbar.",
+        "busy": "Die Suche läuft bereits."
       }
     },
     "widgets": {

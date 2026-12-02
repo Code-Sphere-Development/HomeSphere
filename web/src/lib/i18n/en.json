@@ -995,6 +995,14 @@
         "remove": "Remove",
         "confirm_remove": "The plugin \"{name}\" will be stopped and removed. Its configuration and data are kept.",
         "removed": "{name} was removed."
+      },
+      "check": {
+        "button": "Check for updates",
+        "running": "Checking …",
+        "summary_none": "{checked} checked, no updates available.",
+        "summary_one": "{checked} checked, 1 update available.",
+        "summary_many": "{checked} checked, {updates} updates available.",
+        "busy": "A check is already running."
       }
     },
     "widgets": {
