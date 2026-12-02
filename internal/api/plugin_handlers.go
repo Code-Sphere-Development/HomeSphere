@@ -16,6 +16,7 @@ import (
 	"smarthome/internal/audit"
 	"smarthome/internal/market"
 	"smarthome/internal/plugingh"
+	"smarthome/internal/devices"
 	"smarthome/internal/plugins"
 	"smarthome/internal/policy"
 )
@@ -234,7 +235,14 @@ func (s *server) pluginAction(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		result = "error"
 	}
-	e := audit.AdminEntry(a.auditActor(), "plugin.action", "plugin", man.ID, man.Name.In("en"), map[string]any{"action": name})
+	change := map[string]any{"action": name}
+	if err != nil {
+		// What went wrong, for the audit log: the plugin's error code (no
+		// message: it may carry anything the plugin put there), or the kind
+		// of failure on the core's side.
+		change["error"] = actionErrorCode(err)
+	}
+	e := audit.AdminEntry(a.auditActor(), "plugin.action", "plugin", man.ID, man.Name.In("en"), change)
 	e.Result, e.SecurityRelevant = result, action.Min == plugins.MinAdmin
 	s.record(ctx, e)
 	switch {
@@ -254,6 +262,31 @@ func (s *server) pluginAction(w http.ResponseWriter, r *http.Request) {
 		res = json.RawMessage("null")
 	}
 	writeJSON(w, http.StatusOK, map[string]json.RawMessage{"result": res})
+}
+
+// actionErrorCode names a failed plugin action for the audit log: the
+// plugin's own error code when it gave a well-formed one, else the kind of
+// failure.
+func actionErrorCode(err error) string {
+	var pe *plugins.PluginError
+	switch {
+	case errors.As(err, &pe):
+		if pluginCodeRe.MatchString(pe.Code) {
+			return pe.Code
+		}
+		return "error"
+	case errors.Is(err, plugins.ErrTimeout):
+		return "timeout"
+	case errors.Is(err, devices.ErrUnavailable):
+		return "unavailable"
+	case errors.Is(err, plugins.ErrInvalidReply):
+		return "invalid_reply"
+	case errors.Is(err, plugins.ErrInvalidPayload):
+		return "invalid_payload"
+	case errors.Is(err, plugins.ErrUnknownAction), errors.Is(err, plugins.ErrNotFound):
+		return "not_found"
+	}
+	return "internal"
 }
 
 // pluginAsset serves a plugin UI file (see servePluginAsset).
