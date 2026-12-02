@@ -1,0 +1,140 @@
+# Builds the HomeSphere image (deploy/Dockerfile) for linux/amd64 and
+# linux/arm64, pushes it to the GitHub Container Registry and attests its
+# provenance. Called by release.yml (tag vX.Y.Z, channel stable) and images.yml
+# (push to main, channel beta); servers pull instead of building
+# (deploy/homesphere, docs/betrieb.md).
+#
+#   stable: ghcr.io/code-sphere-development/homesphere:<x.y.z> and :v<x.y.z>,
+#           VERSION=<x.y.z>
+#   beta:   ghcr.io/code-sphere-development/homesphere:main and :sha-<commit>,
+#           VERSION as deploy/image-version.sh computes it
+#
+# Every image carries the OCI labels org.opencontainers.image.revision (the
+# commit), .version and .source; the server checks revision and version
+# against the release tag it resolved before it switches to the image, and
+# runs it pinned by digest.
+name: Image
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: "stable (release tag) or beta (main)"
+        type: string
+        required: true
+
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/code-sphere-development/homesphere
+
+jobs:
+  build:
+    name: Build and push
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    # The build runs the Dockerfile: no id-token, no attestations here.
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # All history and tags: beta computes its version from the release tags.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Version and tags
+        id: meta
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          case "$CHANNEL" in
+          stable)
+            case "$REF_NAME" in
+            v*) ;;
+            *) echo "Not a release tag: $REF_NAME" >&2; exit 1 ;;
+            esac
+            version="${REF_NAME#v}"
+            if ! printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'; then
+              echo "Tag $REF_NAME is not a valid SemVer tag" >&2
+              exit 1
+            fi
+            tags="$IMAGE:$version
+          $IMAGE:v$version"
+            ;;
+          beta)
+            version="$(sh deploy/image-version.sh "$SHA" .)"
+            tags="$IMAGE:main
+          $IMAGE:sha-$SHA"
+            ;;
+          *)
+            echo "Unknown channel: $CHANNEL" >&2
+            exit 1
+            ;;
+          esac
+          {
+            echo "version=$version"
+            echo "tags<<TAGS_EOF"
+            echo "$tags"
+            echo "TAGS_EOF"
+          } >>"$GITHUB_OUTPUT"
+      # QEMU only for the arm64 stages that run commands in the target
+      # architecture (Zigbee2MQTT with its Node.js, apt in the runtime stage).
+      # Go, the web UI and the Matter plugin cross-compile on the build host.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+          cache-from: type=gha,scope=homesphere
+          cache-to: type=gha,mode=max,scope=homesphere
+          # The provenance is attested below (GitHub, signed); BuildKit's own
+          # attestations would only add extra manifests to the index.
+          provenance: false
+          sbom: false
+
+  attest:
+    name: Attest provenance
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: write # pushes the attestation next to the image
+      id-token: write
+      attestations: write
+    steps:
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ needs.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false

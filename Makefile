@@ -90,7 +90,8 @@ shellcheck:
 
 # Container image (deploy/Dockerfile) for the local architecture, loaded as
 # $(IMAGE). docker-multiarch builds both target platforms (to the build
-# cache; add --push once a registry exists).
+# cache). The published images are built by GitHub Actions
+# (.github/workflows/image.yml), not here.
 # VERSION is the platform version built in (internal/version).
 IMAGE ?= smarthome:dev
 VERSION ?= 0.6.0-dev

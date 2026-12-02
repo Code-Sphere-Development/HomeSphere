@@ -1,0 +1,30 @@
+# Beta images: every push to main builds and publishes the image
+# ghcr.io/code-sphere-development/homesphere:main and :sha-<commit> (image.yml).
+# Servers on the beta channel (deploy/homesphere) pull :sha-<commit> of
+# origin/main. No tests run here; release.yml tests the tags.
+name: Images
+
+on:
+  push:
+    branches:
+      - main
+
+permissions: {}
+
+# A running build finishes (a server may be waiting for it); a newer push
+# queues behind it.
+concurrency:
+  group: images-main
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Image
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/image.yml
+    with:
+      channel: beta

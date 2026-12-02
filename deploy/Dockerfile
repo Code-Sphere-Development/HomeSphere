@@ -7,6 +7,12 @@
 #
 #   docker buildx build -f deploy/Dockerfile --platform linux/amd64,linux/arm64 .
 #
+# The published images are built from this file by GitHub Actions
+# (.github/workflows/image.yml) and pushed to ghcr.io; servers pull them
+# (deploy/homesphere). The workflow runs QEMU only for the arm64 stages that
+# execute commands in the target architecture (zigbee2mqtt, runtime); Go, the
+# web UI and the Matter plugin cross-compile on the build host.
+#
 # Build context is the repository root (see .dockerignore). Base images are
 # pinned by tag and digest; update both together.
 
