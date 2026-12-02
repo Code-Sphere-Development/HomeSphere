@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -53,6 +55,8 @@ type fakeMS struct {
 	putCalls     int
 	failPut      map[int]string // PUT call number -> "503", "503stored", "416", "400"
 	failAllPut   bool
+	dropPut      bool   // close the connection on every upload PUT
+	nextLink     string // paging link to answer instead of the real one
 	cancelled    int
 	authOnUpload bool // an Authorization header reached the upload URL
 }
@@ -173,6 +177,9 @@ func (m *fakeMS) graph(w http.ResponseWriter, r *http.Request, rest string) {
 			end = start + m.pageSize
 			out["@odata.nextLink"] = m.srv.URL + "/v1.0/me/drive/special/approot:/HomeSphere:/children?skip=" + strconv.Itoa(end)
 		}
+		if m.nextLink != "" {
+			out["@odata.nextLink"] = m.nextLink
+		}
 		items := []map[string]any{}
 		for _, n := range names[start:end] {
 			items = append(items, map[string]any{"name": n})
@@ -184,7 +191,7 @@ func (m *fakeMS) graph(w http.ResponseWriter, r *http.Request, rest string) {
 		m.sessionSeq++
 		id := "s" + strconv.Itoa(m.sessionSeq)
 		m.sessions[id] = &fakeSession{name: name}
-		jsonOut(w, 200, map[string]any{"uploadUrl": m.srv.URL + "/upload/" + id})
+		jsonOut(w, 200, map[string]any{"uploadUrl": m.srv.URL + "/upload/" + id + "?tempauth=SECRET-UPLOAD-TOKEN"})
 	case strings.HasPrefix(rest, ":/HomeSphere/") && r.Method == http.MethodDelete:
 		name := strings.TrimPrefix(rest, ":/HomeSphere/")
 		if _, ok := m.files[name]; !ok {
@@ -227,6 +234,12 @@ func (m *fakeMS) upload(w http.ResponseWriter, r *http.Request, id string) {
 		total, _ := strconv.Atoi(cr[3])
 		if to-from+1 != len(body) {
 			jsonOut(w, 400, map[string]any{"error": map[string]any{"code": "invalidRange"}})
+			return
+		}
+		if m.dropPut {
+			if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				c.Close()
+			}
 			return
 		}
 		mode := m.failPut[m.putCalls]
@@ -654,5 +667,60 @@ func TestOneDriveUploadErrors(t *testing.T) {
 func TestOneDriveChunkSizeDefaultIsValid(t *testing.T) {
 	if odChunkDefault%odChunkUnit != 0 || odChunkDefault > 60<<20 {
 		t.Fatalf("default fragment %d", odChunkDefault)
+	}
+}
+
+// The upload URL is pre-authenticated: its token must not reach the
+// recorded error or the log, not even through a transport error.
+func TestOneDriveUploadURLNeverRecorded(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	f, m := odFixture(t)
+	ctx := context.Background()
+	odConnect(t, f)
+	m.mu.Lock()
+	m.dropPut = true
+	m.mu.Unlock()
+	if _, err := f.svc.Create(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.remoteWG.Wait()
+	v, _ := f.svc.Remote(ctx)
+	if v.LastError == "" {
+		t.Fatal("no error recorded")
+	}
+	for _, leak := range []string{"SECRET-UPLOAD-TOKEN", "tempauth", "/upload/"} {
+		if strings.Contains(v.LastError, leak) || strings.Contains(logs.String(), leak) {
+			t.Fatalf("%q leaked:\nlast_error: %s\nlog: %s", leak, v.LastError, logs.String())
+		}
+	}
+	err := stripURL(&url.Error{Op: "Put", URL: "https://x/?tempauth=SECRET", Err: io.EOF})
+	if strings.Contains(err.Error(), "SECRET") || !errors.Is(err, io.EOF) {
+		t.Fatalf("stripURL: %v", err)
+	}
+}
+
+func TestOneDriveRefusesForeignPagingLink(t *testing.T) {
+	for _, link := range []string{
+		"https://evil.example/v1.0/me/drive/special/approot:/HomeSphere:/children?skip=2",
+		"http://127.0.0.1:1/x",
+		"//evil.example/x",
+		"/relative",
+	} {
+		f, m := odFixture(t)
+		odConnect(t, f)
+		m.mu.Lock()
+		m.nextLink = link
+		m.mu.Unlock()
+		r, err := f.svc.loadRemote(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.svc.odList(context.Background(), r); err == nil || !strings.Contains(err.Error(), "paging link") {
+			t.Errorf("%q followed: %v", link, err)
+		}
 	}
 }

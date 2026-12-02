@@ -409,6 +409,28 @@ func (s *Service) odGraph(ctx context.Context, r remote, method, rawURL string, 
 	}
 }
 
+// stripURL removes the request URL from a transport error: the upload URL
+// is pre-authenticated, so its query carries a secret that must not reach
+// logs or the recorded last_error.
+func stripURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
+	}
+	return err
+}
+
+// odNextLink checks a Graph paging link before it is followed (with the
+// access token): https and exactly the Graph host.
+func (s *Service) odNextLink(link string) error {
+	u, err := url.Parse(link)
+	base, berr := url.Parse(s.odGraphBase())
+	if err != nil || berr != nil || u.Host == "" || u.Host != base.Host || u.Scheme != base.Scheme || (u.Scheme != "https" && s.od.graphBase == "") {
+		return errors.New("OneDrive list: refusing a paging link to another server")
+	}
+	return nil
+}
+
 func graphErr(op string, resp *http.Response) error {
 	var e struct {
 		Error struct {
@@ -473,6 +495,11 @@ func (s *Service) odList(ctx context.Context, r remote) ([]string, error) {
 			}
 		}
 		next = page.Next
+		if next != "" {
+			if err := s.odNextLink(next); err != nil {
+				return nil, err
+			}
+		}
 	}
 	sort.Strings(out)
 	return out, nil
@@ -494,12 +521,12 @@ func (s *Service) odDelete(ctx context.Context, r remote, name string) error {
 func (s *Service) odNextOffset(ctx context.Context, uploadURL string) (int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uploadURL, nil)
 	if err != nil {
-		return 0, err
+		return 0, stripURL(err)
 	}
 	req.Header.Set("User-Agent", "HomeSphere")
 	resp, err := s.remoteClient().Do(req)
 	if err != nil {
-		return 0, err
+		return 0, stripURL(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -586,7 +613,7 @@ func (s *Service) odSend(ctx context.Context, uploadURL string, src io.Reader, t
 			}
 			req, err := http.NewRequestWithContext(ctx, http.MethodPut, uploadURL, strings.NewReader(string(frag[off:])))
 			if err != nil {
-				return err
+				return stripURL(err)
 			}
 			start := pos + int64(off)
 			req.ContentLength = int64(n - off)
@@ -597,7 +624,7 @@ func (s *Service) odSend(ctx context.Context, uploadURL string, src io.Reader, t
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
-				lastErr = err
+				lastErr = stripURL(err)
 			} else {
 				code := resp.StatusCode
 				resp.Body.Close()
