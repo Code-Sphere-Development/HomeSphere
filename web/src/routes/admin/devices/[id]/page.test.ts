@@ -6,6 +6,7 @@ import { subscribe } from '$lib/ws';
 import Page from './+page.svelte';
 
 vi.mock('$app/state', () => ({ page: { params: { id: 'd1' }, url: new URL('http://x/admin/devices/d1') } }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$lib/ws', async (orig) => ({ ...(await orig<typeof import('$lib/ws')>()), subscribe: vi.fn(), unsubscribe: vi.fn() }));
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -269,4 +270,22 @@ test('a disabled device is flagged, offers no viewer form and is enabled again i
   // Enabling needs no confirmation.
   await waitFor(() => expect(calls('PATCH', '/api/v1/admin/devices/d1')).toHaveLength(1));
   expect(body(calls('PATCH', '/api/v1/admin/devices/d1')[0])).toMatchObject({ disabled: false });
+});
+
+test('deleting a device happens in the edit dialog, asks first and returns to the list', async () => {
+  const { goto } = await import('$app/navigation');
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+    (init?.method ?? 'GET') === 'DELETE' && url === '/api/v1/admin/devices/d1' ? json({}) : base(url, init)
+  );
+  render(Page);
+  await card('Steckdose');
+  await fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
+  const edit = within(await screen.findByRole('dialog'));
+  await fireEvent.click(edit.getByRole('button', { name: 'Gerät löschen' }));
+  await waitFor(() => expect(screen.getAllByRole('dialog').length).toBe(2));
+  expect(calls('DELETE', '/api/v1/admin/devices/d1')).toHaveLength(0);
+  await fireEvent.click(within(screen.getAllByRole('dialog').at(-1)!).getByRole('button', { name: 'Löschen' }));
+  await waitFor(() => expect(calls('DELETE', '/api/v1/admin/devices/d1')).toHaveLength(1));
+  await waitFor(() => expect(vi.mocked(goto)).toHaveBeenCalledWith('/admin/devices'));
 });

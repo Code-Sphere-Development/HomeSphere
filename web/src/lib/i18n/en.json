@@ -878,7 +878,8 @@
       "all": "All",
       "disabled_field": "Device disabled",
       "disabled_field_hint": "Disabled devices do not appear on dashboards, in lists or in health, accept no commands and trigger no automations.",
-      "integration_settings": "Settings"
+      "integration_settings": "Settings",
+      "delete_device": "Delete device"
     },
     "merge": {
       "title": "Merging",

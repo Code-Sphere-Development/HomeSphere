@@ -115,7 +115,7 @@ test('the room column sorts by floor level, then room name, not by the label', a
   await waitFor(() => expect(names()).toEqual(['Lampe Küche', 'Lampe Arbeit', 'Lampe Bad', 'Sensor']));
 });
 
-test('a disabled device carries a badge, has no availability and a status filter; its action enables it', async () => {
+test('a disabled device carries a badge, has no availability and a status filter; the list has no disable/delete actions', async () => {
   const patches: { url: string; body: unknown }[] = [];
   vi.stubGlobal(
     'fetch',
@@ -157,6 +157,7 @@ test('a disabled device carries a badge, has no availability and a status filter
   await pick('disabled');
   await waitFor(() => expect(names()).toEqual(['Alter Sensor Deaktiviert']));
 
-  await fireEvent.click(screen.getByRole('button', { name: 'Aktivieren: Alter Sensor' }));
-  await waitFor(() => expect(patches).toEqual([{ url: '/api/v1/admin/devices/d2', body: { disabled: false } }]));
+  // Enabling, disabling and deleting happen on the device's page only.
+  expect(screen.queryByRole('button', { name: /Aktivieren|Deaktivieren|Löschen/ })).toBeNull();
+  expect(patches).toEqual([]);
 });

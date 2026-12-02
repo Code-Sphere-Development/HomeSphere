@@ -6,8 +6,6 @@
   import { app } from '$lib/stores/app';
   import { mdiAlertCircleOutline, mdiCheckCircleOutline, mdiCircleHalfFull, mdiHelpCircleOutline } from '@mdi/js';
   import { request } from '$lib/api';
-  import { Act } from '$lib/admin/act.svelte';
-  import { Confirmer } from '$lib/admin/confirm.svelte';
   import { label } from '$lib/admin/format';
   import type { FilterChip } from '$lib/admin/table';
   import { isMobile, listAreasWithFloors, listDevices, listSuggestions, type AdminArea, type AdminDevice, type Suggestion } from '$lib/admin/types';
@@ -17,7 +15,6 @@
   import { locale, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
-  import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import FilterBar from '$lib/components/admin/FilterBar.svelte';
   import AdminTabs from '$lib/components/hub/AdminTabs.svelte';
@@ -37,8 +34,6 @@
   let suggestions = $state<Suggestion[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
-  const act = new Act();
-  const confirm = new Confirmer();
 
   // Search stays visible; the other filters open behind "Filter".
   let query = $state('');
@@ -146,13 +141,6 @@
 
   const href = (d: AdminDevice) => `/admin/devices/${encodeURIComponent(d.id)}`;
 
-  async function setDisabled(d: AdminDevice, disabled: boolean) {
-    if (await act.run(() => request('PATCH', `/admin/devices/${encodeURIComponent(d.id)}`, { disabled }))) await load();
-  }
-
-  async function remove(d: AdminDevice) {
-    if (await act.run(() => request('DELETE', `/admin/devices/${encodeURIComponent(d.id)}`))) await load();
-  }
 </script>
 
 <svelte:head><title>{t('admin.devices.title')}</title></svelte:head>
@@ -176,7 +164,6 @@
   </section>
 {/if}
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
-{#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
 
 <FilterBar {chips} onreset={resetFilters} id="device-filters">
   {#snippet search()}
@@ -234,20 +221,11 @@
         {text}
       {/if}
     {/snippet}
-    {#snippet actions(d)}
-      {#if d.disabled}
-        <button type="button" class="secondary" disabled={act.busy} aria-label={`${t('admin.devices.enable')}: ${d.name}`} onclick={() => setDisabled(d, false)}>{t('admin.devices.enable')}</button>
-      {:else}
-        <button type="button" class="secondary" disabled={act.busy} aria-label={`${t('admin.devices.disable')}: ${d.name}`} onclick={() => confirm.ask(t('admin.devices.confirm_disable', { name: d.name }), () => setDisabled(d, true), t('admin.devices.disable'))}>{t('admin.devices.disable')}</button>
-      {/if}
-      <button type="button" class="danger" onclick={() => confirm.ask(t('admin.devices.confirm_delete', { name: d.name }), () => remove(d), t('admin.delete'))}>{t('admin.delete')}</button>
-    {/snippet}
   </DataTable>
 {:else}
   <p class="meta">{t('common.loading')}</p>
 {/if}
 
-<ConfirmHost c={confirm} />
 
 <style>
   .name,

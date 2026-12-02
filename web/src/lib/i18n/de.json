@@ -878,7 +878,8 @@
       "all": "Alle",
       "disabled_field": "Gerät deaktiviert",
       "disabled_field_hint": "Deaktivierte Geräte erscheinen nicht auf Dashboards, in Listen und in der Gesundheit, nehmen keine Befehle an und lösen keine Automationen aus.",
-      "integration_settings": "Einstellungen"
+      "integration_settings": "Einstellungen",
+      "delete_device": "Gerät löschen"
     },
     "merge": {
       "title": "Zusammenführen",

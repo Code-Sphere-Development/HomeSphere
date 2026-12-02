@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { page } from '$app/state';
+  import { goto } from '$app/navigation';
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
@@ -191,6 +192,15 @@
     }
   }
 
+  // Deleting is only offered here (not in the device list): it removes the
+  // device with its capabilities and history; a plugin may report it again.
+  async function remove() {
+    if (await act.run(() => request('DELETE', `/admin/devices/${encodeURIComponent(id)}`))) {
+      form = null;
+      await goto('/admin/devices');
+    }
+  }
+
   async function merge() {
     const snapshot = devices;
     let res: { reduced_access: ReducedAccess[] } | undefined;
@@ -322,6 +332,11 @@
       <p class="meta">{t('admin.devices.disabled_field_hint')}</p>
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
       <div class="actions">
+        <button
+          type="button"
+          class="danger delete"
+          disabled={act.busy}
+          onclick={() => confirm.ask(t('admin.devices.confirm_delete', { name: device?.name ?? '' }), remove, t('admin.delete'))}>{t('admin.devices.delete_device')}</button>
         <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
         <button type="submit" disabled={act.busy}>{t('common.save')}</button>
       </div>
@@ -406,5 +421,9 @@
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
     gap: var(--space-3);
     margin-bottom: 1rem;
+  }
+  /* Deleting sits apart from cancel and save, at the start of the row. */
+  .actions .delete {
+    margin-right: auto;
   }
 </style>
