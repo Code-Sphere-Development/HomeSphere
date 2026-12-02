@@ -402,19 +402,19 @@ func (r *runner) setMode(ctx context.Context, n *Node, path string) bool {
 // device that triggered the run.
 const devicePlaceholder = "{device}"
 
-// triggerDeviceName is the name of the device that triggered the run (from
-// the trigger's device, else its capability's); "" if there is none.
+// triggerDeviceName is the name of the device of the capability that
+// triggered the run; "" without a triggering capability. Only a capability
+// can restrict who gets the message (see expandPlaceholders), so a trigger
+// naming just a device gives no name.
 func (r *runner) triggerDeviceName(ctx context.Context) string {
-	devID := r.trig.DeviceID
-	if devID == "" && r.trig.CapabilityID != "" {
-		if c, err := r.e.deps.Devices.GetCapability(ctx, r.trig.CapabilityID); err == nil {
-			devID = c.DeviceID
-		}
-	}
-	if devID == "" {
+	if r.trig.CapabilityID == "" {
 		return ""
 	}
-	d, err := r.e.deps.Devices.GetDevice(ctx, devID)
+	c, err := r.e.deps.Devices.GetCapability(ctx, r.trig.CapabilityID)
+	if err != nil || c.DeviceID == "" {
+		return ""
+	}
+	d, err := r.e.deps.Devices.GetDevice(ctx, c.DeviceID)
 	if err != nil {
 		return ""
 	}
@@ -430,11 +430,11 @@ func (r *runner) expandPlaceholders(ctx context.Context, msg *Notification) {
 	name := r.triggerDeviceName(ctx)
 	if name == "" {
 		name = "?"
-	}
-	// The name is only for recipients who may see the device: the message
-	// then refers to the triggering capability, so it reaches only those
-	// (the notification service checks view on every referenced capability).
-	if r.trig.CapabilityID != "" && !slices.Contains(msg.CapabilityIDs, r.trig.CapabilityID) {
+	} else if !slices.Contains(msg.CapabilityIDs, r.trig.CapabilityID) {
+		// The name is only for recipients who may see the device: the
+		// message refers to the triggering capability, so it reaches only
+		// those (the notification service checks view on every referenced
+		// capability).
 		msg.CapabilityIDs = append(slices.Clone(msg.CapabilityIDs), r.trig.CapabilityID)
 	}
 	msg.Title = strings.ReplaceAll(msg.Title, devicePlaceholder, name)

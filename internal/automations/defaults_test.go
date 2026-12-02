@@ -474,6 +474,22 @@ func TestDevicePlaceholderRefersToTrigger(t *testing.T) {
 	}
 }
 
+// A trigger naming only a device (no capability to restrict the audience)
+// gives no name.
+func TestDevicePlaceholderDeviceOnly(t *testing.T) {
+	f := newEngineFixture(t)
+	c, err := f.reg.GetCapability(context.Background(), f.caps["sensor"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &runner{e: f.eng, trig: TriggerInfo{DeviceID: c.DeviceID}}
+	msg := Notification{Body: "„{device}“"}
+	r.expandPlaceholders(context.Background(), &msg)
+	if msg.Body != "„?“" || len(msg.CapabilityIDs) != 0 {
+		t.Fatalf("%+v", msg)
+	}
+}
+
 // An unmodified default of an earlier version gets the text naming the
 // device; a modified one is left alone.
 func TestDefaultTextRefreshed(t *testing.T) {
