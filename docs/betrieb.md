@@ -774,13 +774,25 @@ unter „Ohne Etage“). Nach so einem Import die Etagen neu zuordnen oder vorhe
 
 ## Dashboards und Editor
 
-Beim ersten Start legt der Kern sechs Standard-Dashboards an (Beleuchtung, Aufgaben, Medien, Sicherheit, Raumklima,
-Wartung/Health). Sie werden aus den Geräten erzeugt, die der jeweilige Betrachter sehen darf, und sind zunächst nur für
+Beim ersten Start legt der Kern acht Standard-Dashboards an (Beleuchtung, Energie, Aufgaben, Kalender, Medien,
+Sicherheit, Raumklima, Wartung/Health). Sie werden aus den Geräten erzeugt, die der jeweilige Betrachter sehen darf, und sind zunächst nur für
 Admins offen; wer sie noch sehen darf, legt die Verwaltung fest (Rollen und Freigaben). Dazu kommen eigene Dashboards.
 Das Dashboard „Aufgaben“ entsteht aus den Aufgabenlisten des Betrachters und ist für alle offen, die mindestens eine
 Liste sehen (eine ausdrückliche Sperre für den Benutzer gilt trotzdem; API-Tokens nur über die Freigabe). Es lässt sich
 nicht in ein eigenes Dashboard umwandeln. Installationen, die vor den Aufgaben eingerichtet wurden, legen es unter
 Verwaltung › Dashboards aus der Vorlage an.
+
+Das Dashboard „Energie“ (Vorlage `energy`) zeigt, was der Betrachter an Strom sehen darf: den Verbrauch je Stunde, Tag
+oder Monat, den Verbrauch je Gerät (die acht größten, der Rest als „Sonstige“) und die aktuelle Leistung je Gerät, dazu
+die Chips „Leistung“ und „Verbrauch heute“. Es gibt keinen eigenen Fähigkeitstyp dafür: Ein Sensor gilt an seiner Einheit
+als Leistung (W, kW) oder als Energiezähler (Wh, kWh, MWh), egal von welcher Integration er stammt (Steckdosen mit
+Strommessung, Stromzähler). Den Verbrauch liefert `GET /api/v1/energy/consumption?range=day|week|month|year` aus den
+Langzeit-Statistiken (Zählerzuwachs je Zeitraum, Tage und Monate in der Zeitzone der Plattform; „week“ sind die letzten
+7, „month“ die letzten 30 Tage, „year“ die letzten 12 Monate). Die laufende Stunde ist noch nicht verdichtet, „heute“
+hinkt daher bis zu einer Stunde hinterher. Ein Gesamtzähler neben Unterzählern lässt sich nicht erkennen: alle Zähler
+werden summiert, die Widgets weisen darauf hin. Ohne Leistungs- oder Energiesensoren bleibt das Dashboard leer und
+erklärt, welche Geräte Energiedaten liefern. Bestehende Installationen legen es unter Verwaltung › Dashboards aus der
+Vorlage an.
 
 - **Bearbeiten:** Admins sehen auf jedem Dashboard die Schaltfläche „Bearbeiten“. Der Editor arbeitet direkt auf dem
   Dashboard: Kacheln ziehen und am Griff unten rechts vergrößern, „Widget hinzufügen“ (Suche über Geräte, Fähigkeiten,
