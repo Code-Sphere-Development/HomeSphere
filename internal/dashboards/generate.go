@@ -307,6 +307,9 @@ func subheaderFor(template string, visible []devices.DeviceView, lists []TaskLis
 	case TemplateHealth:
 		add("info_health", SubWidget{}, nil)
 	case TemplateCalendar:
+		// The selection chip first: it filters the agenda and the month, which
+		// follow it (follow_selection) without changing the shared layout.
+		add("info_calendar_select", SubWidget{}, nil)
 		add("info_calendar", SubWidget{}, nil)
 	}
 	return sub
@@ -446,8 +449,8 @@ func generateCalendar(ff FormFactor) LayoutV2 {
 		return WidgetV2{ID: id, Type: g.typ, W: min(sz.W, cols), H: sz.H, Config: raw}
 	}
 	secs := []SectionV2{{ID: "s1", Widgets: []WidgetV2{
-		widget("w1", genAgenda, map[string]any{"days": 14}),
-		widget("w2", genMonth, map[string]any{})}}}
+		widget("w1", genAgenda, map[string]any{"days": 14, "follow_selection": true}),
+		widget("w2", genMonth, map[string]any{"follow_selection": true})}}}
 	return Place(singleTab(false, secs), cols)
 }
 

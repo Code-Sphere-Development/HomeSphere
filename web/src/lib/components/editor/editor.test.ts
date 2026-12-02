@@ -382,6 +382,7 @@ test('the grid palette never offers info chips (zone subheader); they are regist
   expect(registry.listWidgets({ zone: 'subheader' }).map((w) => w.spec.type).sort()).toEqual([
     'info_average',
     'info_calendar',
+    'info_calendar_select',
     'info_count',
     'info_energy',
     'info_health',
@@ -1038,8 +1039,9 @@ test('edit mode: the subheader palette lists only info types, the section palett
       'Garten: Temperatur hinzufügen',
       'Info: Anzahl hinzufügen',
       'Info: Aufgaben hinzufügen',
-      'Info: Mittelwert hinzufügen',
+      'Info: Kalenderauswahl hinzufügen',
       'Info: Leistung hinzufügen',
+      'Info: Mittelwert hinzufügen',
       'Info: Nächster Termin hinzufügen',
       'Info: Probleme hinzufügen',
       'Info: Verbrauch heute hinzufügen'

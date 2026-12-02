@@ -8,6 +8,8 @@ import { locale, t } from '$lib/i18n';
 import CalendarAgenda from './builtin/CalendarAgenda.svelte';
 import CalendarMonth from './builtin/CalendarMonth.svelte';
 import InfoCalendar from './builtin/InfoCalendar.svelte';
+import InfoCalendarSelect from './builtin/InfoCalendarSelect.svelte';
+import { SELECTION_KEY, hiddenCalendars } from '$lib/calendar/selection';
 import type { WidgetHost, WidgetProps } from './contract';
 
 const api = vi.hoisted(() => ({ request: vi.fn() }));
@@ -71,6 +73,8 @@ let calls: { method: string; path: string; body: unknown }[];
 
 beforeEach(() => {
   cleanup();
+  localStorage.clear();
+  hiddenCalendars.reload();
   locale.set('de');
   // Tuesday, 24 Nov 2026, 10:00 local.
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 10, 24, 10, 0) });
@@ -357,4 +361,65 @@ test('chip shows next event or Heute frei', async () => {
   events = [events[0]];
   render(InfoCalendar, props({}));
   expect(await screen.findByText('Heute frei')).toBeTruthy();
+});
+
+const mixed = () => [
+  ev('f', 'Zahnarzt', { start: at('2026-11-24', '14:00'), end: at('2026-11-24', '15:00') }),
+  ev('a', 'Teamrunde', { calendar_id: 'c2', calendar_name: 'Arbeit', color: '#e53935', start: at('2026-11-24', '16:00'), end: at('2026-11-24', '17:00') })
+];
+
+test('agenda and month follow the selection only with follow_selection', async () => {
+  events = mixed();
+  hiddenCalendars.set(['c2']);
+  render(CalendarAgenda, props({ days: 14, follow_selection: true }));
+  expect(await screen.findByText('Zahnarzt')).toBeTruthy();
+  expect(screen.queryByText('Teamrunde')).toBeNull();
+  cleanup();
+  const { container } = render(CalendarMonth, props({ follow_selection: true }));
+  await screen.findByText(/November 2026/);
+  const lines = () => [...container.querySelectorAll('[data-day="2026-11-24"] .line')].map((l) => l.textContent?.replace(/\s+/g, ' ').trim());
+  await waitFor(() => expect(lines()).toEqual(['14:00 Zahnarzt']));
+  // Choosing the other calendar switches the lines live.
+  hiddenCalendars.set(['c1']);
+  await waitFor(() => expect(lines()).toEqual(['16:00 Teamrunde']));
+  cleanup();
+  // A widget without the flag (custom widget on another dashboard) ignores the selection.
+  render(CalendarAgenda, props({ days: 14 }));
+  expect(await screen.findByText('Teamrunde')).toBeTruthy();
+  expect(screen.getByText('Zahnarzt')).toBeTruthy();
+});
+
+test('selection chips: sorted by name, aria-pressed, toggle, "Alle", persisted', async () => {
+  calendars = [familie, arbeit, zuhause];
+  render(InfoCalendarSelect, props({}));
+  const group = await screen.findByRole('group', { name: 'Kalender anzeigen' });
+  const names = () => within(group).getAllByRole('button').map((b) => b.textContent?.trim());
+  expect(names()).toEqual(['Alle', 'Arbeit', 'Familie', 'Zuhause']);
+  const pressed = () => within(group).getAllByRole('button').map((b) => b.getAttribute('aria-pressed'));
+  expect(pressed()).toEqual(['true', 'true', 'true', 'true']);
+  // From "all" a click chooses that calendar alone.
+  await fireEvent.click(within(group).getByRole('button', { name: 'Familie' }));
+  expect(pressed()).toEqual(['false', 'false', 'true', 'false']);
+  expect(JSON.parse(localStorage.getItem(SELECTION_KEY)!).hidden.sort()).toEqual(['c2', 'c4']);
+  // A further click adds one.
+  await fireEvent.click(within(group).getByRole('button', { name: 'Arbeit' }));
+  expect(pressed()).toEqual(['false', 'true', 'true', 'false']);
+  await fireEvent.click(within(group).getByRole('button', { name: 'Alle' }));
+  expect(pressed()).toEqual(['true', 'true', 'true', 'true']);
+  expect(localStorage.getItem(SELECTION_KEY)).toBeNull();
+});
+
+test('selection chips drop vanished calendars from the stored choice and show nothing for one calendar', async () => {
+  calendars = [familie, arbeit];
+  localStorage.setItem(SELECTION_KEY, JSON.stringify({ hidden: ['c2', 'gone'] }));
+  hiddenCalendars.reload();
+  render(InfoCalendarSelect, props({}));
+  const group = await screen.findByRole('group', { name: 'Kalender anzeigen' });
+  await waitFor(() => expect(JSON.parse(localStorage.getItem(SELECTION_KEY)!).hidden).toEqual(['c2']));
+  expect(within(group).getByRole('button', { name: 'Arbeit' }).getAttribute('aria-pressed')).toBe('false');
+  cleanup();
+  calendars = [familie];
+  render(InfoCalendarSelect, props({}));
+  await waitFor(() => expect(api.request).toHaveBeenCalled());
+  expect(screen.queryByRole('group')).toBeNull();
 });

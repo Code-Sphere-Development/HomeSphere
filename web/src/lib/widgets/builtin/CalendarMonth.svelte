@@ -17,6 +17,7 @@
     writableCalendars
   } from '$lib/calendar/format';
   import { configIds, createCalendarFeed, now, widgetCalendars, type CalendarData } from '$lib/calendar/store.svelte';
+  import { filterEvents, followsSelection, hiddenCalendars } from '$lib/calendar/selection';
   import Dialog from '$lib/components/Dialog.svelte';
   import EventDialog from '$lib/components/calendar/EventDialog.svelte';
   import EventRow from '$lib/components/calendar/EventRow.svelte';
@@ -56,7 +57,9 @@
   const today = $derived(data?.today ?? '');
   const current = $derived(month || (today ? monthOf(today) : ''));
   const weeks = $derived(current ? monthGrid(current) : []);
-  const events = $derived(data?.events ?? []);
+  // follow_selection (Kalender dashboard): only the calendars chosen in the selection chip.
+  const hidden = $derived(followsSelection(config) ? $hiddenCalendars : []);
+  const events = $derived(filterEvents(data?.events ?? [], hidden));
   /** The widget's own calendars: "+ Termin" and the dialog offer only these. */
   const own = $derived(data ? widgetCalendars(data.calendars, ids) : []);
   const canAdd = $derived(writableCalendars(own).length > 0);

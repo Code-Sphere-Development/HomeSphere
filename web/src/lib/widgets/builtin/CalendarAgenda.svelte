@@ -3,6 +3,7 @@
   import type { CalendarEvent } from '$lib/calendar/api';
   import { agendaGroups, clockFormatter, dayFormatter, dayHeading, timeText, writableCalendars } from '$lib/calendar/format';
   import { configIds, createCalendarFeed, now, widgetCalendars } from '$lib/calendar/store.svelte';
+  import { filterEvents, followsSelection, hiddenCalendars } from '$lib/calendar/selection';
   import EventDialog from '$lib/components/calendar/EventDialog.svelte';
   import EventRow from '$lib/components/calendar/EventRow.svelte';
   import type { WidgetProps } from '../contract';
@@ -26,7 +27,9 @@
     return createCalendarFeed((today) => ({ from: today, to: addDays(today, n) }), ids);
   });
   const data = $derived($feed.data);
-  const groups = $derived(data ? agendaGroups(data.events, data.today, days, max) : []);
+  // follow_selection (Kalender dashboard): only the calendars chosen in the selection chip.
+  const hidden = $derived(followsSelection(config) ? $hiddenCalendars : []);
+  const groups = $derived(data ? agendaGroups(filterEvents(data.events, hidden), data.today, days, max) : []);
   /** The widget's own calendars: "+ Termin" and the dialog offer only these. */
   const own = $derived(data ? widgetCalendars(data.calendars, ids) : []);
   const canAdd = $derived(writableCalendars(own).length > 0);

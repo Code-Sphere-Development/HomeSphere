@@ -527,9 +527,9 @@ func TestGenerateCalendarDashboard(t *testing.T) {
 	}
 	want := map[FormFactor][]tile{
 		// Side by side on the desktop, one above the other on tablets and phones.
-		FFDesktop: {{"calendar_agenda", 0, 0, 4, 7, `{"days":14}`}, {"calendar_month", 4, 0, 8, 7, `{}`}},
-		FFTablet:  {{"calendar_agenda", 0, 0, 8, 4, `{"days":14}`}, {"calendar_month", 0, 4, 8, 7, `{}`}},
-		FFPhone:   {{"calendar_agenda", 0, 0, 4, 5, `{"days":14}`}, {"calendar_month", 0, 5, 4, 7, `{}`}},
+		FFDesktop: {{"calendar_agenda", 0, 0, 4, 7, `{"days":14,"follow_selection":true}`}, {"calendar_month", 4, 0, 8, 7, `{"follow_selection":true}`}},
+		FFTablet:  {{"calendar_agenda", 0, 0, 8, 4, `{"days":14,"follow_selection":true}`}, {"calendar_month", 0, 4, 8, 7, `{"follow_selection":true}`}},
+		FFPhone:   {{"calendar_agenda", 0, 0, 4, 5, `{"days":14,"follow_selection":true}`}, {"calendar_month", 0, 5, 4, 7, `{"follow_selection":true}`}},
 	}
 	for ff, tiles := range want {
 		// Devices and task lists change nothing: the widgets show the viewer's calendars themselves.
@@ -550,7 +550,7 @@ func TestGenerateCalendarDashboard(t *testing.T) {
 				t.Errorf("%s: widget %d = %+v, want %+v", ff, i, got, tiles[i])
 			}
 		}
-		if got := subSummary(l); !reflect.DeepEqual(got, []string{"i1:info_calendar::"}) {
+		if got := subSummary(l); !reflect.DeepEqual(got, []string{"i1:info_calendar_select::", "i2:info_calendar::"}) {
 			t.Errorf("%s: subheader %v", ff, got)
 		}
 		if err := Validate(l, Columns(ff), BuiltinCatalog(), noRefs{}); err != nil {
@@ -669,7 +669,7 @@ func TestGenerateSubheaders(t *testing.T) {
 		{"todo", nil, []string{}},
 		{"todo", []TaskList{{ID: "l1"}}, []string{"i1:info_tasks::"}},
 		{"health", nil, []string{"i1:info_health::"}},
-		{"calendar", nil, []string{"i1:info_calendar::"}},
+		{"calendar", nil, []string{"i1:info_calendar_select::", "i2:info_calendar::"}},
 	}
 	for _, c := range cases {
 		for _, ff := range []FormFactor{FFPhone, FFDesktop} {

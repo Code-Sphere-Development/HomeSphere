@@ -29,6 +29,7 @@
   {"type":"info_tasks","binding":"none","zone":"subheader","sizes":{"min":{"w":1,"h":1},"max":{"w":1,"h":1},"default":{"phone":{"w":1,"h":1},"tablet":{"w":1,"h":1},"desktop":{"w":1,"h":1}}},"config_schema":{}},
   {"type":"info_health","binding":"none","zone":"subheader","sizes":{"min":{"w":1,"h":1},"max":{"w":1,"h":1},"default":{"phone":{"w":1,"h":1},"tablet":{"w":1,"h":1},"desktop":{"w":1,"h":1}}},"config_schema":{}},
   {"type":"info_calendar","binding":"none","zone":"subheader","sizes":{"min":{"w":1,"h":1},"max":{"w":1,"h":1},"default":{"phone":{"w":1,"h":1},"tablet":{"w":1,"h":1},"desktop":{"w":1,"h":1}}},"config_schema":{"type":"object","properties":{"calendar_ids":{"type":"array","title":"editor.config.calendar_ids","items":{"type":"string","format":"calendar"}}}}},
+  {"type":"info_calendar_select","binding":"none","zone":"subheader","sizes":{"min":{"w":1,"h":1},"max":{"w":1,"h":1},"default":{"phone":{"w":1,"h":1},"tablet":{"w":1,"h":1},"desktop":{"w":1,"h":1}}},"config_schema":{"type":"object","properties":{}}},
   {"type":"info_power","binding":"none","zone":"subheader","sizes":{"min":{"w":1,"h":1},"max":{"w":1,"h":1},"default":{"phone":{"w":1,"h":1},"tablet":{"w":1,"h":1},"desktop":{"w":1,"h":1}}},"config_schema":{}},
   {"type":"info_energy","binding":"none","zone":"subheader","sizes":{"min":{"w":1,"h":1},"max":{"w":1,"h":1},"default":{"phone":{"w":1,"h":1},"tablet":{"w":1,"h":1},"desktop":{"w":1,"h":1}}},"config_schema":{}}
 ]

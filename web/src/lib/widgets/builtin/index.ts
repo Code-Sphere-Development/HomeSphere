@@ -20,6 +20,7 @@ import BatteryList from './BatteryList.svelte';
 import HealthSummary from './HealthSummary.svelte';
 import InfoAverage from './InfoAverage.svelte';
 import InfoCalendar from './InfoCalendar.svelte';
+import InfoCalendarSelect from './InfoCalendarSelect.svelte';
 import InfoCount from './InfoCount.svelte';
 import InfoEnergy from './InfoEnergy.svelte';
 import InfoHealth from './InfoHealth.svelte';
@@ -80,6 +81,11 @@ const builtins: Record<string, Meta> = {
   info_tasks: { title: { de: 'Info: Aufgaben', en: 'Info: tasks' }, icon: 'mdi:format-list-checks', component: InfoTasks },
   info_health: { title: { de: 'Info: Probleme', en: 'Info: problems' }, icon: 'mdi:heart-pulse', component: InfoHealth },
   info_calendar: { title: { de: 'Info: Nächster Termin', en: 'Info: next event' }, icon: 'mdi:calendar', component: InfoCalendar },
+  info_calendar_select: {
+    title: { de: 'Info: Kalenderauswahl', en: 'Info: calendar selection' },
+    icon: 'mdi:calendar-check',
+    component: InfoCalendarSelect
+  },
   info_power: { title: { de: 'Info: Leistung', en: 'Info: power' }, icon: 'mdi:flash', component: InfoPower },
   info_energy: { title: { de: 'Info: Verbrauch heute', en: 'Info: consumption today' }, icon: 'mdi:lightning-bolt', component: InfoEnergy }
 };
