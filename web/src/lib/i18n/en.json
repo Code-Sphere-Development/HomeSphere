@@ -377,7 +377,16 @@
       "tampered": "Tampering detected",
       "operation_error": "Operation failed",
       "rotate_cw": "Turned clockwise",
-      "rotate_ccw": "Turned counter-clockwise"
+      "rotate_ccw": "Turned counter-clockwise",
+      "astronomical_dawn": "Astronomical dawn",
+      "nautical_dawn": "Nautical dawn",
+      "civil_dawn": "Civil dawn",
+      "sunrise": "Sunrise",
+      "solar_noon": "Solar noon",
+      "sunset": "Sunset",
+      "civil_dusk": "Civil dusk",
+      "nautical_dusk": "Nautical dusk",
+      "astronomical_dusk": "Astronomical dusk"
     },
     "sources": {
       "manual": "by hand",

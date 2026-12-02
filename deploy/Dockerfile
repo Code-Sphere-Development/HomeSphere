@@ -69,12 +69,13 @@ ENV CGO_ENABLED=0
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X smarthome/internal/version.Version=${VERSION}" -o /out/smarthome ./cmd/smarthome && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-zigbee ./cmd/plugin-zigbee && \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin-sun ./cmd/plugin-sun && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/smarthome-supervisor ./cmd/smarthome-supervisor
 # Plugin tree: the launcher runs a plugin only if its directory, manifest
 # and executable belong to root and are writable by nobody else (COPY in
 # the runtime stage makes root the owner; the modes are set here).
 RUN set -eu; \
-    for id in zigbee; do \
+    for id in zigbee sun; do \
         mkdir -p /out/plugins/$id; \
         cp -R plugins/$id/. /out/plugins/$id/; \
         rm -f /out/plugins/$id/plugin-$id; \
@@ -85,7 +86,7 @@ RUN set -eu; \
     test -f /out/plugins/matter/dist/main.js; \
     find /out/plugins -type d -exec chmod 0755 {} +; \
     find /out/plugins -type f -exec chmod 0644 {} +; \
-    chmod 0755 /out/plugins/zigbee/plugin-zigbee
+    chmod 0755 /out/plugins/zigbee/plugin-zigbee /out/plugins/sun/plugin-sun
 
 # --- go2rtc (camera live video, downloaded for the target architecture) ----
 # The upstream release binary (static, MIT), verified by SHA-256 per

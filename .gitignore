@@ -3,6 +3,7 @@
 /web/node_modules/
 /bin/
 /plugins/zigbee/plugin-zigbee
+/plugins/sun/plugin-sun
 /internal/web/dist/app/
 /plugins/matter/dist/
 /plugins-src/matter/node_modules/

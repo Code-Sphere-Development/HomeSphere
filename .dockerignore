@@ -11,6 +11,7 @@ web/build
 web/.svelte-kit
 internal/web/dist/app
 plugins/zigbee/plugin-zigbee
+plugins/sun/plugin-sun
 **/.DS_Store
 sdk/typescript/node_modules
 sdk/typescript/dist

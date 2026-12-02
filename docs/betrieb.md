@@ -351,7 +351,7 @@ wechselt danach auf UID/GID 10000.
 groupadd --gid 10000 smarthome
 useradd --uid 10000 --gid 10000 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin smarthome
 install -o root -g root -m 0755 bin/smarthome /usr/local/bin/smarthome
-for id in zigbee matter; do
+for id in zigbee sun matter; do
   install -d -o root -g root -m 0755 /opt/smarthome/plugins/$id
   cp -R plugins/$id/. /opt/smarthome/plugins/$id/
 done
@@ -475,7 +475,7 @@ Nach 5 Fehlversuchen (Passwort, 2FA-Code, PIN) in 15 Minuten ist ein Konto 15 Mi
 
 ## Plugins
 
-Eingebaut (im Image und mit `make build-all` unter `plugins/`) sind **Zigbee** und **Matter**. **Hue**, **HA-Import**
+Eingebaut (im Image und mit `make build-all` unter `plugins/`) sind **Zigbee**, **Matter** und **Sonne**. **Hue**, **HA-Import**
 (Plugin `hass`, die Home-Assistant-Brücke) und der **Simulator** liegen in eigenen Repositories (`HSP-Philips-Hue`,
 `HSP-HA-Import`, `HSP-Simulator`). Dort baut `make package` die Pakete je Plattform
 (`dist/<id>-<version>-<os>-<arch>.tar.gz`); auf drei Wegen kommen sie in eine Installation:
@@ -513,8 +513,29 @@ Eingebaut (im Image und mit `make build-all` unter `plugins/`) sind **Zigbee** u
     Vorher auf dem Host `sudo chown -R root:root plugins-extra && sudo chmod -R go-w plugins-extra`.
   - **systemd:** `--plugin-dir /pfad/zum/verzeichnis` zusätzlich in `ExecStart` eintragen.
 
-Ob ein neues Plugin sofort läuft, hängt vom Weg ab: eingebaute Plugins (Zigbee, Matter) starten bei der ersten Installation aktiviert, alle
+Ob ein neues Plugin sofort läuft, hängt vom Weg ab: eingebaute Plugins (Zigbee, Matter, Sonne) starten bei der ersten Installation aktiviert, alle
 anderen sind zunächst deaktiviert: unter Verwaltung → Erweiterungen → Plugins konfigurieren und aktivieren.
+
+### Sonne
+
+Das eingebaute Plugin `sun` legt das Gerät **Sonne** an: Sonne über dem Horizont (an, solange die Elevation über −0,833°
+liegt), Elevation und Azimut (jede Minute), Phase (Nacht, astronomische, nautische, bürgerliche Dämmerung, Tag), die
+Zeiten des Tages (Morgendämmerung astronomisch/nautisch/bürgerlich, Sonnenaufgang, Sonnenmittag, Sonnenuntergang,
+Abenddämmerung bürgerlich/nautisch/astronomisch), nächster Sonnenaufgang und -untergang sowie die Tageslänge in Minuten.
+Dazu kommt das Ereignis **Sonnenereignis**; es feuert zum Zeitpunkt jeder dieser Zeiten (`astronomical_dawn`,
+`nautical_dawn`, `civil_dawn`, `sunrise`, `solar_noon`, `sunset`, `civil_dusk`, `nautical_dusk`, `astronomical_dusk`) und
+lässt sich in Automationen als Ereignisauslöser des Geräts verwenden (der Auslöser „Sonnenstand“ der Automationen bleibt
+daneben bestehen; beide nutzen dieselbe Berechnung, `internal/solar`).
+
+Das Plugin braucht den **Standort des Zuhauses** (Verwaltung → Einstellungen → Standort und Zeit) und rechnet alles lokal
+nach dem NOAA-Verfahren (auf etwa eine Minute genau außerhalb der Polarkreise), ohne Netzwerkzugriff und ohne eigene
+Konfiguration. Ohne Standort ist das Gerät „nicht erreichbar“ mit dem Hinweis „Standort fehlt“; ein geänderter Standort
+gilt sofort. Ereignisse, die in der Zeit ohne Standort, vor dem Start oder bei einem Sprung der Uhr von mehr als 15
+Minuten (Standby des Rechners) liegen, werden nicht nachgeholt. Zeiten, die es an einem Tag nicht gibt (Polartag und
+Polarnacht, Dämmerungen im Hochsommer), sind „nicht erreichbar“ mit dem Grund.
+
+Der Standort geht nur an Plugins, die im Manifest `needs: [location]` angeben (Breite, Länge und Zeitzone im Welcome und
+als `LocationChanged` bei Änderungen); alle anderen Plugins sehen ihn nie. Siehe `Client.Location` im Go-SDK.
 
 ## Plugin-Isolation
 

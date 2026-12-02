@@ -1,0 +1,7 @@
+id: sun
+name: {de: Sonne, en: Sun}
+version: 0.1.0
+protocol: 1
+executable: plugin-sun   # built by `make build` (go build ./cmd/plugin-sun)
+builtin: true
+needs: [location]   # the home's coordinates and time zone (Einstellungen); no network access, no configuration

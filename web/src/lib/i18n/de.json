@@ -377,7 +377,16 @@
       "tampered": "Manipulation erkannt",
       "operation_error": "Bedienung fehlgeschlagen",
       "rotate_cw": "Rechts gedreht",
-      "rotate_ccw": "Links gedreht"
+      "rotate_ccw": "Links gedreht",
+      "astronomical_dawn": "Astronomische Morgendämmerung",
+      "nautical_dawn": "Nautische Morgendämmerung",
+      "civil_dawn": "Bürgerliche Morgendämmerung",
+      "sunrise": "Sonnenaufgang",
+      "solar_noon": "Sonnenmittag",
+      "sunset": "Sonnenuntergang",
+      "civil_dusk": "Bürgerliche Abenddämmerung",
+      "nautical_dusk": "Nautische Abenddämmerung",
+      "astronomical_dusk": "Astronomische Abenddämmerung"
     },
     "sources": {
       "manual": "von Hand",
