@@ -530,6 +530,21 @@ func TestWidgetStoreRollback(t *testing.T) {
 	}
 }
 
+func TestWidgetStoreRemoveRejectsTraversalIDs(t *testing.T) {
+	s, _ := newStore(t)
+	if _, err := install(s, goodZip(t)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"..", "../data", "a/b", "", "x/../.."} {
+		if _, err := s.Remove(context.Background(), id, "admin"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("Remove(%q) = %v, want ErrNotFound", id, err)
+		}
+	}
+	if _, ok := s.Lookup("x-weather"); !ok {
+		t.Fatal("package vanished")
+	}
+}
+
 func TestWidgetStoreUploadRefusesMarketPackage(t *testing.T) {
 	s, _ := newStore(t)
 	s.IsMarket = func(id string) bool { return id == "weather" }

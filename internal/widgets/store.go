@@ -398,6 +398,11 @@ func (s *Store) List(_ context.Context) ([]Package, error) {
 // Remove deletes an installed package with its previous version
 // (ErrNotFound if there is none) and returns what it was.
 func (s *Store) Remove(_ context.Context, id, actor string) (Package, error) {
+	// Only IDs of installed packages occur as keys, and these match
+	// idPattern; checked here too so no path is built from anything else.
+	if !idPattern.MatchString(id) {
+		return Package{}, ErrNotFound
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.pkgs[id]
