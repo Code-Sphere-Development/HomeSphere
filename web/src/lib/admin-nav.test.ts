@@ -44,6 +44,15 @@ test('eleven areas in a fixed order (by use); areas with one page open it, the o
     ['Entitäten', '/admin/entities'],
     ['Gruppen', '/admin/groups']
   ]);
+  // Räume: tabs, too (Räume · Etagen · Bereiche), opened on Räume.
+  const rooms = root.children![1];
+  expect(rooms.tabs).toBe(true);
+  expect(rooms.description).toBe('Räume, Etagen und Bereiche');
+  expect(rooms.children!.map((c) => [c.label, c.href])).toEqual([
+    ['Räume', '/admin/areas'],
+    ['Etagen', '/admin/areas/floors'],
+    ['Bereiche', '/admin/areas/zones']
+  ]);
   expect(findList(root, '/admin/system')!.children!.map((c) => c.href)).toEqual([
     '/admin/settings', '/admin/health', '/admin/backup', '/admin/update', '/admin/audit', '/admin/mqtt', '/admin/ha-import', '/admin/info'
   ]);
@@ -140,8 +149,10 @@ test('back link target: the list a page or list belongs to, from the same tree',
   expect(parent('/admin/geraete-dienste/integrationen')).toBe('/admin');
   expect(parent('/admin/merge')).toBe('/admin/devices');
   expect(parentOf(root, '/devices')).toBeNull();
-  expect(parent('/admin/areas/floors')).toBe('/admin/areas');
-  expect(parent('/admin/areas')).toBe('/admin'); // a single-page area sits in the root list
+  // Räume · Etagen · Bereiche are tabs: they lead back to the Verwaltung.
+  expect(parent('/admin/areas/floors')).toBe('/admin');
+  expect(parent('/admin/areas/zones')).toBe('/admin');
+  expect(parent('/admin/areas')).toBe('/admin');
   expect(parent('/p/simulator/control')).toBe('/admin/geraete-dienste/integrationen');
   expect(parent('/p/zigbee/pair')).toBe('/admin/netzwerk/zigbee');
   expect(parent('/p/zigbee/device')).toBe('/admin/netzwerk/zigbee'); // detail page: its plugin's list

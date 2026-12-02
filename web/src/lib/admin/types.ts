@@ -55,6 +55,21 @@ export interface AdminArea {
   /** Kept by the core but orders nothing any more (areas: floor, then name). */
   position: number;
   floor_id: string | null;
+  /** The Bereich the room belongs to (zoneView), or null. */
+  zone_id?: string | null;
+}
+
+/** zoneView of internal/api/zone_handlers.go: a Bereich with an optional location. */
+export interface Zone {
+  id: string;
+  name: string;
+  icon: string;
+  address: string;
+  latitude: number | null;
+  longitude: number | null;
+  radius_m: number | null;
+  room_count: number;
+  device_count: number;
 }
 
 export interface OfflineWindow {
@@ -131,10 +146,10 @@ export interface Group {
 export const listUsers = async () => (await request<{ users: AdminUser[] }>('GET', '/admin/users')).users;
 export const listRoles = async () => (await request<{ roles: Role[] }>('GET', '/admin/roles')).roles;
 export const listAreas = async () => (await request<{ areas: AdminArea[] }>('GET', '/admin/areas')).areas;
-/** All areas (floor, then name) with all floors (level, then name). */
+/** All areas (floor, then name) with all floors (level, then name) and all zones (name). */
 export const listAreasWithFloors = async () => {
-  const r = await request<{ areas: AdminArea[]; floors?: Floor[] }>('GET', '/admin/areas');
-  return { areas: r.areas, floors: r.floors ?? [] };
+  const r = await request<{ areas: AdminArea[]; floors?: Floor[]; zones?: Zone[] }>('GET', '/admin/areas');
+  return { areas: r.areas, floors: r.floors ?? [], zones: r.zones ?? [] };
 };
 export const listDevices = async (unassignedOnly = false) =>
   (await request<{ devices: AdminDevice[] }>('GET', `/admin/devices${unassignedOnly ? '?unassigned_only=true' : ''}`)).devices;

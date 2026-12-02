@@ -17,7 +17,9 @@ import {
   mdiKeyVariant,
   mdiLan,
   mdiLightbulbGroupOutline,
+  mdiMapMarkerRadiusOutline,
   mdiShapeOutline,
+  mdiStairs,
   mdiPuzzleOutline,
   mdiRobot,
   mdiServerOutline,
@@ -93,8 +95,8 @@ export interface AdminArea {
    */
   plugins?: 'network';
   /**
-   * The one exception to "no tabs": the pages are tabs of one page; the
-   * area opens this tab, and the tabs lead back to the Verwaltung.
+   * The exception to "no tabs" (Geräte & Dienste, Räume): the pages are tabs
+   * of one page; the area opens this tab, and the tabs lead back to the Verwaltung.
    */
   defaultTab?: string;
 }
@@ -151,7 +153,12 @@ export const ADMIN_AREAS: AdminArea[] = [
     label: 'hub.areas.areas',
     description: 'hub.areas_desc.areas',
     icon: mdiFloorPlan,
-    pages: [page('areas', 'admin.areas.title', 'areas', mdiFloorPlan)]
+    defaultTab: '/admin/areas',
+    pages: [
+      page('areas', 'admin.areas.title', 'areas', mdiFloorPlan),
+      page('areas/floors', 'admin.floors.title', 'floors', mdiStairs),
+      page('areas/zones', 'admin.zones.title', 'zones', mdiMapMarkerRadiusOutline)
+    ]
   },
   {
     id: 'dashboards',

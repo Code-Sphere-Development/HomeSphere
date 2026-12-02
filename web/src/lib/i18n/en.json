@@ -286,7 +286,7 @@
       "grants": "Who may use which devices and dashboards",
       "invites": "Invitation links for new users",
       "tokens": "Access for scripts and other systems",
-      "areas": "Create areas and assign floors",
+      "areas": "Create rooms, assign floors and zones",
       "devices": "Name devices and assign rooms",
       "groups": "Switch several devices together",
       "entities": "All device capabilities with their current value",
@@ -312,7 +312,9 @@
       "tasks": "Lists, reminders and rights",
       "calendars": "Sources, calendars and access",
       "plugin_settings": "Settings and actions",
-      "integration_devices": "Devices, settings and pages"
+      "integration_devices": "Devices, settings and pages",
+      "floors": "Floors and their order",
+      "zones": "Zones such as home, parking lot or work, with a location"
     },
     "areas": {
       "users": "Users",
@@ -331,7 +333,7 @@
     "areas_desc": {
       "users": "Users, roles, grants, invitations, API tokens",
       "devices": "Integrations, devices, groups",
-      "areas": "Rooms and floors",
+      "areas": "Rooms, floors and zones",
       "dashboards": "Create and share dashboards",
       "automation": "Automations and helpers",
       "notifications": "Channels and rules for notifications",
@@ -791,8 +793,9 @@
       "name": "Name",
       "confirm_delete": "The area \"{name}\" will be deleted. Its devices remain without an area.",
       "floor": "Floor",
-      "manage_floors": "Manage floors",
-      "empty": "No areas yet."
+      "empty": "No areas yet.",
+      "zone": "Zone",
+      "zone_none": "No zone"
     },
     "entities": {
       "title": "Entities",
@@ -2076,6 +2079,51 @@
       "selected": "Selected: {address}",
       "advanced": "Advanced",
       "search_wait": "Please wait a moment."
+    },
+    "zones": {
+      "title": "Zones",
+      "create": "Create zone",
+      "edit": "Edit zone",
+      "name": "Name",
+      "icon": "Icon",
+      "icon_none": "No icon",
+      "address": "Address",
+      "place": "Location",
+      "no_place": "no location",
+      "coordinates": "Coordinates",
+      "radius": "Radius",
+      "radius_m": "Radius in metres",
+      "radius_custom": "Custom value",
+      "radius_hint": "10 to 50000 metres.",
+      "rooms": "Rooms",
+      "devices": "Devices",
+      "intro": "A zone is a place such as the home, a parking lot or work. Rooms can be assigned to a zone; the location will later be used for presence and the map.",
+      "confirm_delete": "The zone \"{name}\" will be deleted. Its rooms and devices remain; the rooms are then in no zone.",
+      "empty": "No zones yet.",
+      "search": "Search address",
+      "search_button": "Search",
+      "search_privacy": "The address is sent to OpenStreetMap (Nominatim) for the search.",
+      "search_length": "Please enter 3 to 200 characters.",
+      "search_unreachable": "The address search is not available.",
+      "search_wait": "Please wait a moment.",
+      "no_hits": "No results.",
+      "hits": "Results",
+      "selected": "Selected: {address}",
+      "remove_place": "Remove location",
+      "osm": "View on OpenStreetMap",
+      "lat": "Latitude",
+      "lon": "Longitude",
+      "coords_invalid": "Enter a latitude from −90 to 90 and a longitude from −180 to 180.",
+      "metres": "{n} m",
+      "icons": {
+        "home": "Home",
+        "parking": "Parking lot",
+        "office": "Work",
+        "garden": "Garden",
+        "school": "School",
+        "shop": "Shopping",
+        "pin": "Place"
+      }
     }
   },
   "hardware": {

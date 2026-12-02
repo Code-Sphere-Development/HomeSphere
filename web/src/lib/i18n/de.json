@@ -286,7 +286,7 @@
       "grants": "Wer welche Geräte und Dashboards nutzen darf",
       "invites": "Einladungslinks für neue Benutzer",
       "tokens": "Zugänge für Skripte und andere Systeme",
-      "areas": "Räume anlegen und Etagen zuordnen",
+      "areas": "Räume anlegen, Etagen und Bereichen zuordnen",
       "devices": "Geräte benennen und Räumen zuordnen",
       "groups": "Mehrere Geräte gemeinsam schalten",
       "entities": "Alle Funktionen der Geräte mit aktuellem Wert",
@@ -312,7 +312,9 @@
       "tasks": "Listen, Erinnerungen und Rechte",
       "calendars": "Quellen, Kalender und Rechte",
       "plugin_settings": "Einstellungen und Aktionen",
-      "integration_devices": "Geräte, Einstellungen und Seiten"
+      "integration_devices": "Geräte, Einstellungen und Seiten",
+      "floors": "Etagen und ihre Reihenfolge",
+      "zones": "Bereiche wie Wohnung, Parkplatz oder Arbeit mit Ort"
     },
     "areas": {
       "users": "Benutzer",
@@ -331,7 +333,7 @@
     "areas_desc": {
       "users": "Benutzer, Rollen, Freigaben, Einladungen, API-Tokens",
       "devices": "Integrationen, Geräte, Gruppen",
-      "areas": "Räume und Etagen",
+      "areas": "Räume, Etagen und Bereiche",
       "dashboards": "Dashboards anlegen und freigeben",
       "automation": "Automationen und Helfer",
       "notifications": "Kanäle und Regeln für Mitteilungen",
@@ -791,8 +793,9 @@
       "name": "Name",
       "confirm_delete": "Der Raum „{name}“ wird gelöscht. Seine Geräte bleiben ohne Raum erhalten.",
       "floor": "Etage",
-      "manage_floors": "Etagen verwalten",
-      "empty": "Noch keine Räume."
+      "empty": "Noch keine Räume.",
+      "zone": "Bereich",
+      "zone_none": "Kein Bereich"
     },
     "entities": {
       "title": "Entitäten",
@@ -2076,6 +2079,51 @@
       "selected": "Gewählt: {address}",
       "advanced": "Erweitert",
       "search_wait": "Bitte einen Moment warten."
+    },
+    "zones": {
+      "title": "Bereiche",
+      "create": "Bereich anlegen",
+      "edit": "Bereich bearbeiten",
+      "name": "Name",
+      "icon": "Symbol",
+      "icon_none": "Kein Symbol",
+      "address": "Adresse",
+      "place": "Ort",
+      "no_place": "ohne Ort",
+      "coordinates": "Koordinaten",
+      "radius": "Radius",
+      "radius_m": "Radius in Metern",
+      "radius_custom": "Eigener Wert",
+      "radius_hint": "10 bis 50000 Meter.",
+      "rooms": "Räume",
+      "devices": "Geräte",
+      "intro": "Ein Bereich ist ein Ort wie die Wohnung, ein Parkplatz oder die Arbeit. Räume lassen sich einem Bereich zuordnen; der Ort wird später für Anwesenheit und Karte genutzt.",
+      "confirm_delete": "Der Bereich „{name}“ wird gelöscht. Seine Räume und Geräte bleiben erhalten, die Räume sind dann keinem Bereich zugeordnet.",
+      "empty": "Noch keine Bereiche.",
+      "search": "Adresse suchen",
+      "search_button": "Suchen",
+      "search_privacy": "Die Adresse wird zur Suche an OpenStreetMap (Nominatim) übertragen.",
+      "search_length": "Bitte 3 bis 200 Zeichen eingeben.",
+      "search_unreachable": "Die Adressensuche ist nicht erreichbar.",
+      "search_wait": "Bitte einen Moment warten.",
+      "no_hits": "Keine Treffer.",
+      "hits": "Treffer",
+      "selected": "Gewählt: {address}",
+      "remove_place": "Ort entfernen",
+      "osm": "In OpenStreetMap ansehen",
+      "lat": "Breite",
+      "lon": "Länge",
+      "coords_invalid": "Breite −90 bis 90 und Länge −180 bis 180 angeben.",
+      "metres": "{n} m",
+      "icons": {
+        "home": "Wohnung",
+        "parking": "Parkplatz",
+        "office": "Arbeit",
+        "garden": "Garten",
+        "school": "Schule",
+        "shop": "Einkaufen",
+        "pin": "Ort"
+      }
     }
   },
   "hardware": {

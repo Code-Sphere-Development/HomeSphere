@@ -10,6 +10,7 @@
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import AdminTabs from '$lib/components/hub/AdminTabs.svelte';
 
   /** Verwaltung › Räume › Etagen: the floors; their level orders them (and their rooms). */
   let floors = $state<Floor[]>([]);
@@ -62,6 +63,7 @@
 
 <svelte:head><title>{t('admin.floors.title')}</title></svelte:head>
 
+<AdminTabs areaId="areas" />
 <div class="page-head">
   <h1 class="page-title">{t('admin.floors.title')}</h1>
   <div class="actions">

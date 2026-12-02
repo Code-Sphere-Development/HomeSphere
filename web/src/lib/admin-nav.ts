@@ -7,8 +7,8 @@ import { localized, type PluginUI } from './plugins';
  * The Verwaltung as drill-down pages (no navigation of its own): /admin
  * lists a few areas; an area with several pages opens its own list
  * (/admin/<slug>), "Netzwerk" lists the network plugins (and the radio
- * hardware), and a plugin with several pages lists those. The one
- * exception is "Geräte & Dienste": its pages are tabs (Integrationen —
+ * hardware), and a plugin with several pages lists those. The
+ * exceptions are "Geräte & Dienste" and "Räume": their pages are tabs (Integrationen —
  * the other plugins —, Geräte, Gruppen) and lead back to /admin. Every page below shows a back link to its
  * parent list, found in this one tree (the same data the lists render
  * from). The main navigation stays for dashboards. The settings use the
@@ -23,7 +23,7 @@ export interface HubNode {
   description: string;
   icon: string;
   children?: HubNode[];
-  /** The children are tabs of one page (Geräte & Dienste): they lead back past this node. */
+  /** The children are tabs of one page (Geräte & Dienste, Räume): they lead back past this node. */
   tabs?: boolean;
   /** Paths that are not listed but lead back to this page (AdminPage.related). */
   related?: string[];
@@ -223,10 +223,13 @@ export function parentOf(root: HubNode, path: string, from?: string | null): Hub
   }
   const under = (base: string) => path === base || path.startsWith(base + '/');
   const exact = (n: HubNode, up: HubNode | null): HubNode | null => {
+    // An exact address wins over the "below a page" rule of an earlier sibling
+    // (the tab /admin/areas lies above its sibling tabs /admin/areas/floors).
+    // A tab's back target is the page above its tab row.
+    const hit = (n.children ?? []).find((c) => !c.alias && c.href === path);
+    if (hit) return n.tabs ? up : n;
     for (const c of n.children ?? []) {
       if (c.alias) continue;
-      // A tab's back target is the page above its tab row.
-      if (c.href === path) return n.tabs ? up : n;
       if (c.related?.some(under)) return c;
       if (!c.children && path.startsWith(c.href + '/')) return c;
       if (c.children) {

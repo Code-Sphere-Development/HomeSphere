@@ -4,14 +4,18 @@
   import { t } from '$lib/i18n';
 
   /**
-   * The tab row of "Geräte & Dienste" (Integrationen · Geräte · Gruppen),
-   * the one area of the Verwaltung shown as tabs. Each tab is a route; the
-   * current one (or a route below it) is marked with aria-current. On a
-   * phone the row scrolls sideways.
+   * The tab row of an area of the Verwaltung shown as tabs: "Geräte & Dienste"
+   * (Integrationen · Geräte · Gruppen, the default) or "Räume" (Räume · Etagen ·
+   * Bereiche). Each tab is a route; the current one (the longest tab address the
+   * path is at or below) is marked with aria-current. On a phone the row scrolls
+   * sideways.
    */
-  const area = ADMIN_AREAS.find((a) => a.defaultTab)!;
+  let { areaId = 'devices' }: { areaId?: string } = $props();
+  const area = $derived(ADMIN_AREAS.find((a) => a.id === areaId && a.defaultTab)!);
   const path = $derived(page.url.pathname);
-  const current = (href: string) => path === href || path.startsWith(href + '/');
+  const under = (href: string) => path === href || path.startsWith(href + '/');
+  const currentHref = $derived(area.pages.map((p) => p.href).filter(under).sort((a, b) => b.length - a.length)[0]);
+  const current = (href: string) => href === currentHref;
 </script>
 
 <nav class="tabs" aria-label={t(area.label)}>

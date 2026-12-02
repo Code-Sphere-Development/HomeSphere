@@ -817,7 +817,7 @@ Daten in den Volumes). Eine installierte App lässt sich in der Tabelle nicht l�
 
 ## Räume und Etagen
 
-Räume lassen sich Etagen zuordnen (Verwaltung → Räume → „Etagen verwalten“; eine Etage hat Name, Ebene und Symbol). Die
+Räume lassen sich Etagen zuordnen (Verwaltung → Räume → Reiter „Etagen“; eine Etage hat Name, Ebene und Symbol). Die
 Raumliste ist nach Etagen gruppiert (Ebene, dann Name) und darin nach Name sortiert; eine Reihenfolge von Hand gibt es
 nicht. Die Etage eines Raums wird im Dialog „Raum bearbeiten“ bzw. beim Anlegen gewählt. Kommt sie als Vorschlag aus Home
 Assistant, gilt der Vorschlag nur, solange niemand die Etage des Raums selbst gesetzt hat.
@@ -828,6 +828,21 @@ Vorschlag nicht wieder anlegt, in `deleted_floors.yaml`. Ein Export ohne `floor_
 eingetragene Etage als festgelegt. **Achtung:** Ein `areas.yaml`
 aus der Zeit vor den Etagen hat kein `floor_id`; sein Import nimmt allen darin genannten Räumen die Etage (sie stehen danach
 unter „Ohne Etage“). Nach so einem Import die Etagen neu zuordnen oder vorher den Export der aktuellen Version nehmen.
+
+### Bereiche
+
+Ein Bereich ist ein Ort wie die Wohnung, ein Parkplatz oder die Arbeit (Verwaltung → Räume → Reiter „Bereiche“). Geräte
+gehören weiter zu Räumen; ein Raum kann zusätzlich einem Bereich zugeordnet werden (Auswahl „Bereich“ im Dialog „Raum
+bearbeiten“, unabhängig von der Etage). Ein Bereich hat Name, Symbol und optional einen Ort: Die Adresse wird wie beim
+Standort der Plattform über OpenStreetMap (Nominatim) gesucht, daraus entstehen Breite und Länge; dazu kommt ein Radius in
+Metern (10 bis 50000, Vorgabe 100). Die Bereichsliste zeigt die Zahl der Räume und der Geräte in diesen Räumen. Wird ein
+Bereich gelöscht, bleiben Räume und Geräte erhalten; die Räume sind dann keinem Bereich zugeordnet.
+
+**Vorbereitung:** Ort und Radius werden bisher nur gespeichert. Sie sind für spätere Funktionen gedacht (Anwesenheit eines
+Menschen im Bereich, eine Karte), die es noch nicht gibt; nichts wertet sie derzeit aus.
+
+Bereiche stehen im YAML-Export in `zones.yaml`, die Zuordnung eines Raums als `zone_id` in `areas.yaml`. Ein Export ohne
+beides (ältere Version) importiert Räume ohne Bereich.
 
 ## Dashboards und Editor
 
