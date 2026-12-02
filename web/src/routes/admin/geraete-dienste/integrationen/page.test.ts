@@ -50,5 +50,14 @@ test("an integration opens the list of its devices, not its settings", async () 
   const tuya = screen.getByRole("link", { name: /Tuya/ });
   expect(tuya.getAttribute("href")).toBe("/admin/devices?plugin=tuya");
   expect(screen.getByRole("link", { name: /Wake on LAN/ }).getAttribute("href")).toBe("/admin/devices?plugin=wakeonlan");
+  // Tiles sorted by name; the search narrows them (umlauts and case ignored).
+  const grid = () => screen.queryByRole("list", { name: "Integrationen" });
+  const names = () => [...(grid()?.querySelectorAll("a") ?? [])].map((l) => l.textContent?.trim());
+  expect(names()).toEqual(["Tuya", "Wake on LAN"]);
+  await fireEvent.input(screen.getByRole("searchbox"), { target: { value: "wake" } });
+  expect(names()).toEqual(["Wake on LAN"]);
+  await fireEvent.input(screen.getByRole("searchbox"), { target: { value: "xyz" } });
+  expect(grid()).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain("xyz");
   app.update((a) => ({ ...a, plugins: [] }));
 });

@@ -343,7 +343,8 @@
       "calendars": "Quellen, Kalender und Rechte"
     },
     "not_found_title": "Seite nicht gefunden",
-    "no_integrations": "Keine Integration mit eigenen Seiten aktiv. Plugins aktivierst du unter Erweiterungen › Plugins."
+    "no_integrations": "Keine Integration mit eigenen Seiten aktiv. Plugins aktivierst du unter Erweiterungen › Plugins.",
+    "integrations_search": "Integration suchen …"
   },
   "nav": {
     "label": "Hauptnavigation",

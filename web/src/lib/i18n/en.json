@@ -343,7 +343,8 @@
       "calendars": "Sources, calendars and access"
     },
     "not_found_title": "Page not found",
-    "no_integrations": "No integration with pages of its own is active. Enable plugins under Extensions › Plugins."
+    "no_integrations": "No integration with pages of its own is active. Enable plugins under Extensions › Plugins.",
+    "integrations_search": "Search integrations …"
   },
   "nav": {
     "label": "Main navigation",
