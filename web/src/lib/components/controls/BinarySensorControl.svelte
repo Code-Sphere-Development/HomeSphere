@@ -7,7 +7,7 @@
 
   const on = $derived(bool(current.reported, 'on'));
   // Wording per display type: a door is open, a motion sensor sees motion.
-  const kind = $derived(['door', 'window', 'motion', 'water', 'smoke', 'co', 'connectivity'].includes(cap.display_type) ? cap.display_type : 'default');
+  const kind = $derived(['door', 'window', 'motion', 'water', 'smoke', 'co', 'connectivity', 'presence'].includes(cap.display_type) ? cap.display_type : 'default');
 </script>
 
 <p class="value big">{on === undefined ? t('state.unknown') : t(`binary.${kind}.${on ? 'on' : 'off'}`)}</p>

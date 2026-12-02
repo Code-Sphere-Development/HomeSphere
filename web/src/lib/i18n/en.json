@@ -165,7 +165,7 @@
     "color_temp": "Colour temperature",
     "color": "Colour",
     "speed": "Speed",
-    "position": "Position",
+    "position": "Playback position",
     "current_temperature": "Current",
     "target_temperature": "Target",
     "colder": "Colder",
@@ -182,7 +182,41 @@
     "slide_to_unlock": "Slide to unlock",
     "slide_to_open": "Slide to open",
     "slide_to_lock": "Slide to lock",
-    "slide_to_run": "Slide to run"
+    "slide_to_run": "Slide to run",
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "shuffle": "Shuffle",
+    "repeat": "Repeat",
+    "repeat_off": "Off",
+    "repeat_all": "All",
+    "repeat_one": "One",
+    "source": "Source",
+    "play_media": "Choose what to play",
+    "remote": "Remote control",
+    "more_keys": "More keys",
+    "cover": "Cover art",
+    "text": "Text",
+    "text_send": "Send",
+    "announce": "Announcement",
+    "announce_send": "Speak",
+    "text_short": "At least {min} characters.",
+    "text_long": "At most {max} characters.",
+    "text_pattern": "The format does not match.",
+    "keys": {
+      "up": "Up",
+      "down": "Down",
+      "left": "Left",
+      "right": "Right",
+      "select": "OK",
+      "back": "Back",
+      "home": "Home",
+      "menu": "Menu",
+      "play_pause": "Play/Pause",
+      "volume_up": "Volume up",
+      "volume_down": "Volume down",
+      "channel_up": "Channel +",
+      "channel_down": "Channel −"
+    }
   },
   "commands": {
     "turn_on": "Turn on",
@@ -213,7 +247,13 @@
     "next": "Next",
     "previous": "Previous",
     "set_volume": "Set volume",
-    "press": "Press"
+    "press": "Press",
+    "mute": "Mute",
+    "select_source": "Select source",
+    "shuffle": "Shuffle",
+    "repeat": "Repeat",
+    "play_media": "Play media",
+    "send_key": "Send key"
   },
   "climate_modes": {
     "off": "Off",
@@ -265,6 +305,10 @@
     "default": {
       "on": "on",
       "off": "off"
+    },
+    "presence": {
+      "on": "home",
+      "off": "away"
     }
   },
   "hub": {
@@ -433,7 +477,10 @@
     "button": "Button",
     "event": "Event",
     "generic": "Other",
-    "timestamp": "Point in time"
+    "timestamp": "Point in time",
+    "presence": "Presence",
+    "text": "Text",
+    "announce": "Announcement"
   },
   "dashboard": {
     "empty": "There is nothing here (yet) that you may see.",
@@ -2638,7 +2685,13 @@
       "connectivity": {
         "on": "connected",
         "off": "disconnected"
-      }
+      },
+      "presence": {
+        "on": "home",
+        "off": "away"
+      },
+      "yes": "yes",
+      "no": "no"
     },
     "dur": {
       "s": "s",
@@ -2943,7 +2996,13 @@
       "kelvin": "Kelvin",
       "rgb": "Colour",
       "mode": "Mode",
-      "option": "Option"
+      "option": "Option",
+      "muted": "Muted",
+      "source": "Source",
+      "shuffle": "Shuffle",
+      "id": "ID",
+      "kind": "Kind",
+      "key": "Key"
     },
     "recipients_admins": "Administrators",
     "recipients_all": "All users",
@@ -3576,5 +3635,10 @@
     "done": "{name} was updated.",
     "failed": "{name}: {error}",
     "versions": "{from} → {to}"
+  },
+  "sandbox": {
+    "external_title": "Open external page",
+    "external_question": "Open external page: {host}?",
+    "external_open": "Open"
   }
 }

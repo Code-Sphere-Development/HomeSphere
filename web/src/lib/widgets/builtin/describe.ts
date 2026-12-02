@@ -56,8 +56,16 @@ export function describe(cap: Capability, s: CapabilityState, t: Translate, isGr
     case 'media_player': {
       const on = bool(r, 'on');
       const playing = bool(r, 'playing');
-      if (on && playing !== undefined) return { text: cap1(t(playing ? 'state.playing' : 'state.paused')), active: true };
+      const title = str(r, 'media_title');
+      if (on && playing !== undefined) {
+        const state = cap1(t(playing ? 'state.playing' : 'state.paused'));
+        return { text: title ? `${state} · ${title}` : state, active: true };
+      }
       return onOff(t, on);
+    }
+    case 'text': {
+      const v = str(r, 'value');
+      return { text: v ? (v.length > 80 ? `${v.slice(0, 80)}…` : v) : '–', active: undefined };
     }
     case 'lock': {
       const locked = bool(r, 'locked');
@@ -99,7 +107,7 @@ export function describe(cap: Capability, s: CapabilityState, t: Translate, isGr
     }
     case 'binary_sensor': {
       const on = bool(r, 'on');
-      const kind = ['door', 'window', 'motion', 'water', 'smoke', 'co', 'connectivity'].includes(cap.display_type) ? cap.display_type : 'default';
+      const kind = ['door', 'window', 'motion', 'water', 'smoke', 'co', 'connectivity', 'presence'].includes(cap.display_type) ? cap.display_type : 'default';
       if (on === undefined) return { text: cap1(t('state.unknown')), active: undefined };
       return { text: cap1(t(`binary.${kind}.${on ? 'on' : 'off'}`)), active: on };
     }

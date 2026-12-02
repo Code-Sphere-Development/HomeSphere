@@ -24,6 +24,7 @@
   import SelectControl from './SelectControl.svelte';
   import SensorControl from './SensorControl.svelte';
   import SwitchControl from './SwitchControl.svelte';
+  import TextControl from './TextControl.svelte';
   import VacuumControl from './VacuumControl.svelte';
 
   /**
@@ -52,6 +53,7 @@
     camera: CameraControl,
     media_player: MediaPlayerControl,
     button: ButtonControl,
+    text: TextControl,
     event: EventControl,
     generic: GenericControl
   };

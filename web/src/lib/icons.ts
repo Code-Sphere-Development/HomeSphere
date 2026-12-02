@@ -1,6 +1,8 @@
 import {
   mdiCalendarClock,
   mdiAccount,
+  mdiBullhorn,
+  mdiTextBoxOutline,
   mdiAirFilter,
   mdiAlarmLight,
   mdiAlertCircleOutline,
@@ -183,6 +185,9 @@ const byDisplayType: Record<string, string> = {
   window: mdiWindowClosedVariant,
   motion: mdiMotionSensor,
   connectivity: mdiLanConnect,
+  presence: mdiAccount,
+  announce: mdiBullhorn,
+  text: mdiTextBoxOutline,
   water: mdiWater,
   smoke: mdiSmokeDetector,
   co: mdiMoleculeCo,

@@ -1,0 +1,57 @@
+<script lang="ts">
+  import { str } from '$lib/devices';
+  import { t } from '$lib/i18n';
+  import { textBounds, textProblem } from '$lib/text';
+  import type { ControlProps } from './types';
+
+  /**
+   * A writable text (command set_value): an input with a send button. In
+   * announce mode (a speaker's "speak this text") the text is not a state:
+   * the field starts empty and is cleared after sending.
+   */
+  let { cap, current, disabled, run, commands }: ControlProps = $props();
+
+  const bounds = $derived(textBounds(cap.attributes));
+  const announce = $derived(cap.display_type === 'announce' || cap.attributes.mode === 'announce');
+  const stored = $derived(str(current.reported, 'value') ?? '');
+  let draft = $state<string | null>(null);
+  const text = $derived(draft ?? (announce ? '' : stored));
+  const problem = $derived(textProblem(text, bounds));
+  const canSend = $derived(!disabled && !problem && (announce ? text !== '' : draft !== null && draft !== stored));
+
+  function send(e: Event) {
+    e.preventDefault();
+    if (!canSend) return;
+    run('set_value', { value: text });
+    draft = null;
+  }
+</script>
+
+{#if commands.includes('set_value')}
+<form class="text-control" onsubmit={send}>
+  <label class="field">
+    <span>{announce ? t('controls.announce') : t('controls.text')}</span>
+    <input
+      type="text"
+      value={text}
+      {disabled}
+      minlength={bounds.min || undefined}
+      maxlength={bounds.max}
+      autocomplete="off"
+      aria-invalid={problem ? 'true' : undefined}
+      oninput={(e) => (draft = e.currentTarget.value)}
+    />
+  </label>
+  {#if problem && text !== ''}<p class="error" role="alert">{t(`controls.text_${problem}`, { min: bounds.min, max: bounds.max })}</p>{/if}
+  <button type="submit" disabled={!canSend}>{announce ? t('controls.announce_send') : t('controls.text_send')}</button>
+</form>
+{:else}
+  <p class="value">{stored || '–'}</p>
+{/if}
+
+<style>
+  .text-control {
+    display: grid;
+    gap: var(--space-2);
+  }
+</style>

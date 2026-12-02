@@ -1,8 +1,10 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
+  import { stringAttr } from '$lib/media';
+  import { textBounds } from '$lib/text';
   import { valueLabel } from '$lib/widgets/builtin/describe';
   import {
-    COMMAND_PARAMS,
+    paramsFor,
     commandLabel,
     hasIssueIn,
     issuesAt,
@@ -52,7 +54,7 @@
   const env = getEnv();
   const at = (f: string) => issuesAt(env.issues, path, f);
   const cap = $derived(env.cap(node.capability_id));
-  const params = $derived(COMMAND_PARAMS[str(node, 'name')] ?? []);
+  const params = $derived(paramsFor(str(node, 'name'), cap?.type));
   const args = $derived((node.args && typeof node.args === 'object' ? node.args : {}) as Record<string, unknown>);
   const mode = $derived(env.modes.find((m) => m.id === node.mode_id));
   const recipients = $derived((node.recipients ?? {}) as Record<string, unknown>);
@@ -71,6 +73,16 @@
     dueMode = null;
     node = newNode('action', (e.currentTarget as HTMLSelectElement).value);
   };
+
+  /** The values a parameter may take, when they are a known list (empty: free input). */
+  function paramOptions(p: { name: string; enum?: string[] }, c: typeof cap): string[] {
+    if (p.enum) return p.enum;
+    if (p.name === 'option') return (c?.attributes.options as string[] | undefined) ?? [];
+    if (p.name === 'mode') return (c?.attributes.modes as string[] | undefined) ?? [];
+    if (c && p.name === 'source') return stringAttr(c, 'source_list');
+    if (c && p.name === 'key') return stringAttr(c, 'keys');
+    return [];
+  }
 
   function setCommand(e: Event) {
     node.name = (e.currentTarget as HTMLSelectElement).value;
@@ -163,13 +175,21 @@
         </select>
       </Field>
       {#each params as p (p.name)}
-        {@const options = p.name === 'option' ? ((cap?.attributes.options as string[] | undefined) ?? []) : p.name === 'mode' ? ((cap?.attributes.modes as string[] | undefined) ?? []) : []}
+        {@const options = paramOptions(p, cap)}
         <Field label={t(`automations.params.${p.name}`)} issues={at(`args.${p.name}`)}>
           {#if options.length}
             <select value={String(args[p.name] ?? '')} onchange={(e) => setArg(p.name, e.currentTarget.value)}>
               <option value="">{t('automations.choose')}</option>
               {#each options as o (o)}<option value={o}>{(cap && valueLabel(cap, o, p.name === 'mode' ? 'mode_labels' : 'value_labels')) || o}</option>{/each}
             </select>
+          {:else if p.kind === 'bool'}
+            <select value={args[p.name] === undefined ? '' : String(args[p.name])} onchange={(e) => setArg(p.name, e.currentTarget.value === '' ? undefined : e.currentTarget.value === 'true')}>
+              <option value="">{t('automations.choose')}</option>
+              <option value="true">{t('automations.values.yes')}</option>
+              <option value="false">{t('automations.values.no')}</option>
+            </select>
+          {:else if p.kind === 'text'}
+            <input value={String(args[p.name] ?? '')} oninput={(e) => setArg(p.name, e.currentTarget.value)} maxlength={textBounds(cap?.attributes ?? {}).max} autocomplete="off" />
           {:else if p.kind === 'color'}
             <input type="color" value={String(args[p.name] ?? '#ffffff')} oninput={(e) => setArg(p.name, e.currentTarget.value)} />
           {:else if p.kind === 'number'}

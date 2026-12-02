@@ -167,6 +167,8 @@ const COMPAT: Record<string, string[]> = {
   window: ['binary_sensor'],
   motion: ['binary_sensor'],
   connectivity: ['binary_sensor'],
+  presence: ['binary_sensor'],
+  announce: ['text'],
   water: ['binary_sensor'],
   smoke: ['binary_sensor'],
   co: ['binary_sensor'],

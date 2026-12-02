@@ -165,7 +165,7 @@
     "color_temp": "Farbtemperatur",
     "color": "Farbe",
     "speed": "Geschwindigkeit",
-    "position": "Position",
+    "position": "Wiedergabeposition",
     "current_temperature": "Aktuell",
     "target_temperature": "Soll",
     "colder": "Kälter",
@@ -182,7 +182,41 @@
     "slide_to_unlock": "Zum Entriegeln schieben",
     "slide_to_open": "Zum Öffnen schieben",
     "slide_to_lock": "Zum Verriegeln schieben",
-    "slide_to_run": "Zum Ausführen schieben"
+    "slide_to_run": "Zum Ausführen schieben",
+    "mute": "Stummschalten",
+    "unmute": "Ton an",
+    "shuffle": "Zufall",
+    "repeat": "Wiederholen",
+    "repeat_off": "Aus",
+    "repeat_all": "Alle",
+    "repeat_one": "Titel",
+    "source": "Quelle",
+    "play_media": "Wiedergabe wählen",
+    "remote": "Fernbedienung",
+    "more_keys": "Weitere Tasten",
+    "cover": "Titelbild",
+    "text": "Text",
+    "text_send": "Senden",
+    "announce": "Durchsage",
+    "announce_send": "Sprechen",
+    "text_short": "Mindestens {min} Zeichen.",
+    "text_long": "Höchstens {max} Zeichen.",
+    "text_pattern": "Das Format passt nicht.",
+    "keys": {
+      "up": "Hoch",
+      "down": "Runter",
+      "left": "Links",
+      "right": "Rechts",
+      "select": "OK",
+      "back": "Zurück",
+      "home": "Start",
+      "menu": "Menü",
+      "play_pause": "Play/Pause",
+      "volume_up": "Lauter",
+      "volume_down": "Leiser",
+      "channel_up": "Kanal +",
+      "channel_down": "Kanal −"
+    }
   },
   "commands": {
     "turn_on": "Einschalten",
@@ -213,7 +247,13 @@
     "next": "Weiter",
     "previous": "Zurück",
     "set_volume": "Lautstärke setzen",
-    "press": "Auslösen"
+    "press": "Auslösen",
+    "mute": "Stummschalten",
+    "select_source": "Quelle wählen",
+    "shuffle": "Zufallswiedergabe",
+    "repeat": "Wiederholung",
+    "play_media": "Medium abspielen",
+    "send_key": "Taste senden"
   },
   "climate_modes": {
     "off": "Aus",
@@ -265,6 +305,10 @@
     "default": {
       "on": "an",
       "off": "aus"
+    },
+    "presence": {
+      "on": "anwesend",
+      "off": "abwesend"
     }
   },
   "hub": {
@@ -433,7 +477,10 @@
     "button": "Taster",
     "event": "Ereignis",
     "generic": "Sonstiges",
-    "timestamp": "Zeitpunkt"
+    "timestamp": "Zeitpunkt",
+    "presence": "Anwesenheit",
+    "text": "Text",
+    "announce": "Durchsage"
   },
   "dashboard": {
     "empty": "Hier gibt es (noch) nichts, was du sehen darfst.",
@@ -2638,7 +2685,13 @@
       "connectivity": {
         "on": "verbunden",
         "off": "getrennt"
-      }
+      },
+      "presence": {
+        "on": "anwesend",
+        "off": "abwesend"
+      },
+      "yes": "ja",
+      "no": "nein"
     },
     "dur": {
       "s": "s",
@@ -2943,7 +2996,13 @@
       "kelvin": "Kelvin",
       "rgb": "Farbe",
       "mode": "Betriebsart",
-      "option": "Option"
+      "option": "Option",
+      "muted": "Stumm",
+      "source": "Quelle",
+      "shuffle": "Zufall",
+      "id": "Kennung",
+      "kind": "Art",
+      "key": "Taste"
     },
     "recipients_admins": "Administratoren",
     "recipients_all": "Alle Benutzer",
@@ -3576,5 +3635,10 @@
     "done": "{name} wurde aktualisiert.",
     "failed": "{name}: {error}",
     "versions": "{from} → {to}"
+  },
+  "sandbox": {
+    "external_title": "Externe Seite öffnen",
+    "external_question": "Externe Seite öffnen: {host}?",
+    "external_open": "Öffnen"
   }
 }

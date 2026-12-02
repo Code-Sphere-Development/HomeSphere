@@ -381,7 +381,10 @@ export function valueLabel(cap: CapRef | undefined, v: unknown): string {
 
 export interface ParamDef {
   name: string;
-  kind: 'number' | 'string' | 'color';
+  kind: 'number' | 'string' | 'color' | 'bool' | 'text';
+  /** The only accepted values (repeat); more may come from the capability's attributes (send_key, select_source). */
+  enum?: string[];
+  optional?: boolean;
   min?: number;
   max?: number;
 }
@@ -397,8 +400,23 @@ export const COMMAND_PARAMS: Record<string, ParamDef[]> = {
   set_percentage: [{ name: 'value', kind: 'number', min: 0, max: 100 }],
   set_value: [{ name: 'value', kind: 'number' }],
   select_option: [{ name: 'option', kind: 'string' }],
-  set_volume: [{ name: 'value', kind: 'number', min: 0, max: 100 }]
+  set_volume: [{ name: 'value', kind: 'number', min: 0, max: 100 }],
+  mute: [{ name: 'muted', kind: 'bool' }],
+  select_source: [{ name: 'source', kind: 'string' }],
+  shuffle: [{ name: 'shuffle', kind: 'bool' }],
+  repeat: [{ name: 'mode', kind: 'string', enum: ['off', 'all', 'one'] }],
+  play_media: [
+    { name: 'id', kind: 'string' },
+    { name: 'kind', kind: 'string', optional: true }
+  ],
+  send_key: [{ name: 'key', kind: 'string' }]
 };
+
+/** The parameters of a command on a capability of the given type: set_value is a number, but free text on a text capability. */
+export function paramsFor(command: string, capType?: string): ParamDef[] {
+  if (command === 'set_value' && capType === 'text') return [{ name: 'value', kind: 'text' }];
+  return COMMAND_PARAMS[command] ?? [];
+}
 
 export const commandLabel = (name: string): string => {
   const key = `commands.${name}`;
