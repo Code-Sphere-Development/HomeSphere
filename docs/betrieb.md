@@ -982,6 +982,19 @@ Hand unter `--plugin-dir` abgelegte Plugins laufen weiter im Ursprung des Kerns.
 Widgets, die direkt `/api/v1/…` aufrufen, funktionieren im Rahmen nicht mehr; sie müssen die `host`-Schnittstelle
 benutzen.
 
+**Hinweise für Autoren von Plugin-Seiten (Marktplatz-Plugins):**
+
+- **Keine Formulare:** der Rahmen hat kein `allow-forms`, ein `<form>`-Absenden (Enter, Submit-Schaltfläche) tut nichts.
+  Seiten reagieren auf `click`-Handler (und bei Eingabefeldern auf `keydown`) und lösen die Aktion selbst aus.
+- **Kein direkter API-Zugriff:** `fetch('/api/…')` schlägt fehl (undurchsichtiger Ursprung, CSP ohne Netzwerk). Seiten
+  benutzen `window.smarthome.pluginAction(pluginId, action, payload)` für die Aktionen des eigenen Plugins und
+  `window.smarthome.navigate(pfad)` für Wechsel innerhalb von `/p/<plugin>/…`.
+- **Texte über `window.smarthome.t(key)`:** die Plattform lädt die Übersetzungsdateien des Plugins (`translations_url`,
+  `de.json`/`en.json`, nur String-Werte, höchstens 64 KiB je Sprache) und gibt sie dem Rahmen vor dem Laden der Seite
+  mit; `t()` ist synchron, auch im Top-Level-Code des Moduls. Reihenfolge: Sprache des Benutzers, Deutsch, Englisch, sonst
+  der Schlüssel unverändert (der Kern-Katalog steht im Rahmen nicht zur Verfügung, eigene Texte gehören in die Dateien
+  des Plugins). Ein Sprachwechsel wirkt auf spätere `t()`-Aufrufe; die Seite muss ihre Texte dafür neu rendern.
+
 ### Datensicherung und Wiederherstellung
 
 Die Sicherung enthält die Datenbank mit Quellen, letztem gültigem Index und der Liste der installierten Pakete, nicht die
