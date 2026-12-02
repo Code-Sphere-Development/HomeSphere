@@ -1449,7 +1449,8 @@
       },
       "steps": {
         "pull": "Änderungen holen",
-        "build": "Image bauen",
+        "build": "Image laden",
+        "wait": "Warte auf Image aus GitHub",
         "plugins": "Plugins bauen",
         "snapshot": "Snapshot anlegen",
         "switch": "Umschalten",

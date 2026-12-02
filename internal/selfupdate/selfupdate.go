@@ -64,8 +64,11 @@ const (
 var (
 	states = map[string]bool{StateIdle: true, StateChecking: true, StateRunning: true, StateDone: true,
 		StateFailed: true, StateRolledBack: true}
-	steps = map[string]bool{"": true, "pull": true, "build": true, "plugins": true, "snapshot": true,
-		"switch": true, "health": true}
+	// "build" is the step that fetches the image from the registry (shown as
+	// "Image laden"; the id predates the images), "wait" waits for the GitHub
+	// workflow that publishes it.
+	steps = map[string]bool{"": true, "pull": true, "build": true, "wait": true, "plugins": true,
+		"snapshot": true, "switch": true, "health": true}
 	nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 	tagRe  = regexp.MustCompile(`^v\d{1,6}\.\d{1,6}\.\d{1,6}$`)
 	// A version as the host writes it: 0.7.0, 0.7.0-beta+abc123.

@@ -1,9 +1,13 @@
 #!/bin/sh
 # Test of deploy/homesphere (update, rollback, status, check, status.json,
-# --from-request, install-agent) in an empty Debian container. Docker and
-# systemctl are faked (shell scripts that record calls, keep a container
-# state and report a health status); git is real, with local bare
-# repositories as "GitHub". Needs Docker and internet (apt: git, jq).
+# --from-request, install-agent, pull and label check of the images) in an empty
+# Debian container. Docker and systemctl are faked (shell scripts that record
+# calls, keep a container state and report a health status); git is real, with
+# local bare repositories as "GitHub". The registry is faked too (/fake/reg):
+# "docker pull" publishes what the CI workflow would have published for the tag
+# (revision and version labels, a digest), unless the test put another image
+# there or switched that off (/fake/noauto). ghcr.io is never contacted. Needs
+# Docker and internet (apt: git, jq).
 #
 #   e2e/update-test.sh
 # ok never fails, so "test && ok || bad" is safe here.
@@ -32,10 +36,15 @@ ok() { printf 'ok   %s\n' "$*"; }
 bad() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 expect() { [ "$1" = "$2" ] || bad "$3: erwartet \"$2\", ist \"$1\""; ok "$3"; }
 
-# Fake docker: state under /fake.
+# Fake docker: state under /fake. The registry is /fake/reg/<ref>/{ref,rev,ver,digest}.
 cat >/usr/local/bin/docker <<'EOF'
 #!/bin/sh
 F=/fake
+regdir() { printf '%s/reg/%s' "$F" "$(printf '%s' "$1" | tr '/:' '__')"; }
+recstep() {
+    s="$(sed -n 's/.*"step":"\([a-z]*\)".*/\1/p' /opt/smarthome/update-status/status.json 2>/dev/null)"
+    [ -z "$s" ] || echo "$s" >>$F/steps
+}
 case "$1" in
 compose)
     file="$3"; sub="$4"
@@ -61,6 +70,45 @@ inspect)
     [ -z "$s" ] || echo "$s" >>$F/steps
     cat $F/health 2>/dev/null || echo missing ;;
 version) echo amd64 ;;
+pull)
+    recstep
+    for a; do ref="$a"; done
+    echo "$ref" >>$F/pulls
+    d="$(regdir "$ref")"
+    if [ ! -d "$d" ] && [ ! -e $F/noauto ]; then
+        # What CI publishes: :sha-<commit> (beta) and :<x.y.z> (release).
+        tagname="${ref##*:}"
+        case "$tagname" in
+        sha-*) rev="${tagname#sha-}"; ver="$(sh /repo/deploy/image-version.sh "$rev" /tmp/w-HomeSphere 2>/dev/null)" || ver="" ;;
+        *) rev="$(git -C /tmp/w-HomeSphere rev-list -n 1 "v$tagname" 2>/dev/null)" || rev=""; ver="$tagname" ;;
+        esac
+        if [ -n "$rev" ] && [ -n "$ver" ]; then
+            mkdir -p "$d"
+            echo "$ref" >"$d/ref"; echo "$rev" >"$d/rev"; echo "$ver" >"$d/ver"
+            printf '%s %s' "$rev" "$ver" | sha256sum | cut -d' ' -f1 >"$d/digest"
+        fi
+    fi
+    [ -d "$d" ] || { echo "Error response from daemon: manifest unknown: $ref" >&2; exit 1; }
+    echo "$ref" ;;
+image)
+    [ "$2" = inspect ] || { echo "fake docker: $*" >&2; exit 1; }
+    fmt="$4"
+    for a; do ref="$a"; done
+    d=""
+    case "$ref" in
+    *@sha256:*)
+        want="${ref##*@sha256:}"
+        for x in $F/reg/*/; do [ "$(cat "$x/digest" 2>/dev/null)" = "$want" ] && d="${x%/}"; done ;;
+    *) d="$(regdir "$ref")" ;;
+    esac
+    [ -n "$d" ] && [ -d "$d" ] || { echo "Error response from daemon: No such image: $ref" >&2; exit 1; }
+    case "$fmt" in
+    *image.revision*) cat "$d/rev" ;;
+    *image.version*) cat "$d/ver" ;;
+    *RepoDigests*) echo "$(sed 's/[@:].*//' "$d/ref")@sha256:$(cat "$d/digest")" ;;
+    *RepoTags*) cat "$d/ref" ;;
+    *) echo "fake docker: $*" >&2; exit 1 ;;
+    esac ;;
 buildx)
     s="$(sed -n 's/.*"step":"\([a-z]*\)".*/\1/p' /opt/smarthome/update-status/status.json 2>/dev/null)"
     [ -z "$s" ] || echo "$s" >>$F/steps
@@ -138,8 +186,25 @@ echo v1 >/opt/smarthome/data/core/smarthome.db
 touch /opt/smarthome/data/core/backups/before
 echo healthy >$F/health
 
+REPO=ghcr.io/code-sphere-development/homesphere
+fdigest() { printf '%s %s' "$1" "$2" | sha256sum | cut -d' ' -f1; }
+# The version CI bakes into the beta image of a main commit (deploy/image-version.sh).
+civer() { sh /repo/deploy/image-version.sh "$1" /tmp/w-HomeSphere; }
+# The image (by digest) that CI would have published for a commit with a version.
+imgref() { echo "$REPO@sha256:$(fdigest "$1" "$2")"; }
+# Put an image with these labels in the fake registry.
+reg_put() { # ref, revision label, version label
+    d="$F/reg/$(printf '%s' "$1" | tr '/:' '__')"
+    mkdir -p "$d"
+    echo "$1" >"$d/ref"; echo "$2" >"$d/rev"; echo "$3" >"$d/ver"
+    printf '%s %s' "$2" "$3" | sha256sum | cut -d' ' -f1 >"$d/digest"
+}
+cnt() { if [ -f "$1" ]; then wc -l <"$1"; else echo 0; fi; }
 img() { sed -n 's/^[[:space:]]*image:[[:space:]]*//p' /opt/smarthome/compose.yaml | sort -u | tr '\n' ' ' | sed 's/ $//'; }
-tag() { echo "smarthome:$(git -C /opt/src/HomeSphere rev-parse --short=12 HEAD)"; }
+# The image that runs after an update of the checkout's HEAD.
+tag() { imgref "$(git -C /opt/src/HomeSphere rev-parse HEAD)" "$(cat /opt/smarthome/installed-version)"; }
+# The image CI would publish for a main commit, for the shim's "bad" list.
+bad_ref() { imgref "$1" "$(civer "$1")"; }
 nsnap() { find /opt/smarthome/snapshots -mindepth 1 -maxdepth 1 -type d | wc -l; }
 
 # UPD is the core's own tree (it creates the directory); root only looks at it.
@@ -166,6 +231,7 @@ expect "$(stat -c '%a %U' "$STAT")" "755 root" "Statusverzeichnis 0755 root"
 # 1. First update: builds core and plugin, switches both services.
 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "erstes Update"; }
 T1="$(tag)"
+S1="$(git -C /opt/src/HomeSphere rev-parse --short=12 HEAD)"
 expect "$(st .state)" "done" "Update: Zustand done"
 expect "$(st .step)" "" "Update: kein Schritt mehr"
 expect "$(st '.started_at | length')" 20 "Update: Beginn gesetzt"
@@ -176,8 +242,12 @@ expect "$(stat -c '%a' /opt/smarthome/plugins-extra/tuya/plugin.yaml)" "644" "pl
 [ -f /opt/src/HSP-Tuya/go.work ] && ok "go.work angelegt" || bad "go.work fehlt"
 [ -z "$(git -C /opt/src/HSP-Tuya status --porcelain)" ] && ok "Plugin-Checkout bleibt sauber" || bad "Plugin-Checkout verändert"
 expect "$(nsnap)" 1 "ein Snapshot"
-expect "$(tail -n 1 $F/buildargs)" "VERSION=0.6.0-beta+${T1#smarthome:}" "Beta ohne Release-Tag: Version 0.6.0-beta+<Commit>"
-expect "$(cat /opt/smarthome/installed-version)" "0.6.0-beta+${T1#smarthome:}" "Version des laufenden Kerns gemerkt"
+expect "$(tail -n 1 $F/pulls)" "$REPO:sha-$(git -C /opt/src/HomeSphere rev-parse HEAD)" "Beta: Image :sha-<Commit> geladen"
+expect "$(cat /opt/smarthome/installed-version)" "0.6.0-beta+$S1" "Beta ohne Release-Tag: Version 0.6.0-beta+<Commit> (aus dem Label des Images)"
+case "$T1" in "$REPO@sha256:"*) ok "Image per Digest festgelegt" ;; *) bad "kein Digest: $T1" ;; esac
+expect "$(grep -c "image: $REPO@sha256:" /opt/smarthome/compose.yaml)" 2 "beide Dienste laufen auf dem Digest"
+[ ! -e $F/built ] && ok "kein Build auf dem Server" || bad "es wurde gebaut"
+grep -q "Von GitHub installieren" /tmp/out && ok "Hinweis zu Plugin-Checkouts (Von GitHub installieren)" || { cat /tmp/out; bad "kein Hinweis zu Plugin-Checkouts"; }
 
 # 1b. Every step was written to status.json (the fake docker recorded them).
 for step in pull build plugins snapshot switch health; do
@@ -185,16 +255,16 @@ for step in pull build plugins snapshot switch health; do
 done
 
 # 2. Nothing new: no build.
-builds="$(wc -l <$F/built)"
+builds="$(cnt $F/pulls)"
 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "zweiter Lauf"; }
 grep -q "Bereits aktuell" /tmp/out && ok "ohne Änderungen: bereits aktuell" || { cat /tmp/out; bad "kein 'bereits aktuell'"; }
-expect "$(wc -l <$F/built)" "$builds" "ohne Änderungen kein Build"
+expect "$(cnt $F/pulls)" "$builds" "ohne Änderungen kein Pull"
 
 # 3. New version does not become healthy: automatic rollback.
 echo change >/tmp/w-HomeSphere/README
 commit HomeSphere "kaputte Version"
 git -C /opt/src/HomeSphere fetch -q
-echo "smarthome:$(git -C /opt/src/HomeSphere rev-parse --short=12 origin/main)" >$F/bad
+bad_ref "$(git -C /opt/src/HomeSphere rev-parse origin/main)" >$F/bad
 db_before="$(cat /opt/smarthome/data/core/smarthome.db)"
 if homesphere update --yes >/tmp/out 2>&1; then cat /tmp/out; bad "kaputtes Update meldet Erfolg"; fi
 expect "$(st .state)" rolled_back "kaputtes Update: Zustand rolled_back"
@@ -216,6 +286,7 @@ expect "$(st .state)" rolled_back "Prüfung behält das Ergebnis des letzten Upd
 : >$F/bad
 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "Update nach Fehlversuch"; }
 T2="$(tag)"
+S2="$(git -C /opt/src/HomeSphere rev-parse --short=12 HEAD)"
 expect "$(img)" "$T2" "nach Fehlversuch erneut aktualisiert auf $T2"
 
 # 5. Changed update script: continues with the new version.
@@ -301,10 +372,10 @@ rmdir /run/homesphere-update.lock
 
 # 7f. update --from-request: one update per new request, no loop. Root only
 # looks at the file's metadata; the request stays where the core put it.
-builds="$(wc -l <$F/built)"
+builds="$(cnt $F/pulls)"
 homesphere update --yes --from-request >/tmp/out 2>&1 || { cat /tmp/out; bad "update --from-request ohne Anforderung"; }
 grep -q "Keine neue Anforderung" /tmp/out && ok "ohne Anforderung passiert nichts" || { cat /tmp/out; bad "lief ohne Anforderung"; }
-expect "$(wc -l <$F/built)" "$builds" "ohne Anforderung kein Build"
+expect "$(cnt $F/pulls)" "$builds" "ohne Anforderung kein Build"
 sleep 1
 cat >"$UPD/request" <<'EOF'
 {"requested_at":"x","requested_by":"--force; touch /tmp/pwned"}
@@ -341,10 +412,10 @@ sleep 1
 rm -f "$UPD/request"
 ln -s /tmp/victim "$UPD/request"
 touch /tmp/data-marker3
-builds="$(wc -l <$F/built)"
+builds="$(cnt $F/pulls)"
 homesphere update --yes --from-request >/tmp/out 2>&1 || { cat /tmp/out; bad "update mit Link als request"; }
 grep -q "Keine neue Anforderung" /tmp/out && ok "request als Link zählt nicht" || { cat /tmp/out; bad "Link als Anforderung bearbeitet"; }
-expect "$(wc -l <$F/built)" "$builds" "Link als request löst kein Update aus"
+expect "$(cnt $F/pulls)" "$builds" "Link als request löst kein Update aus"
 [ -L "$UPD/request" ] && expect "$(cat /tmp/victim)" precious "Ziel des Links unverändert" && expect "$(stat -c %a /tmp/victim)" 600 "Rechte des Ziels unverändert"
 rm "$UPD/request"
 # update/ itself replaced by a link to a foreign directory
@@ -383,7 +454,7 @@ rm -f "$UPD/request" "$UPD/check-request"
 echo more >/tmp/w-HomeSphere/more
 commit HomeSphere "kaputt, Kern nicht stoppbar"
 git -C /opt/src/HomeSphere fetch -q
-echo "smarthome:$(git -C /opt/src/HomeSphere rev-parse --short=12 origin/main)" >$F/bad
+bad_ref "$(git -C /opt/src/HomeSphere rev-parse origin/main)" >$F/bad
 touch $F/arm_stopfail
 before="$(img)"
 snaps="$(nsnap)"
@@ -456,7 +527,7 @@ chk() { homesphere check >/tmp/out 2>&1 || { cat /tmp/out; bad "check ($1)"; }; 
 chk "beta"
 expect "$(st .channel)" beta "Marker: Kanal beta"
 expect "$(st .channel_pinned)" false "Marker legt den Kanal nicht fest"
-expect "$(st .current_version)" "0.6.0-beta+${T2#smarthome:}" "status.json: laufende Version"
+expect "$(st .current_version)" "0.6.0-beta+$S2" "status.json: laufende Version"
 expect "$(st .latest_release)" null "ohne Tag kein Release"
 expect "$(st .release_url)" "" "ohne Tag keine Release-URL"
 expect "$(st '[has("channel"),has("channel_pinned"),has("current_version"),has("target"),has("latest_release"),has("release_url")] | all')" true "status.json: neue Felder vorhanden"
@@ -502,7 +573,8 @@ homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "stable-Update"; }
 expect "$(gb describe --tags --exact-match)" v0.10.0 "Release-Tag ausgecheckt"
 gb symbolic-ref -q HEAD >/dev/null 2>&1 && bad "Checkout nicht detached" || ok "Checkout ist detached"
 expect "$(gb log -1 --format=%s)" "Release-Stand 0.10" "Kern steht auf dem Release, nicht auf main"
-expect "$(tail -n 1 $F/buildargs)" "VERSION=0.10.0" "Version ohne v"
+expect "$(tail -n 1 $F/pulls)" "$REPO:0.10.0" "stable: Image :0.10.0 (Version ohne v)"
+case "$(img)" in "$REPO@sha256:"*) ok "stable: per Digest festgelegt" ;; *) bad "stable: kein Digest" ;; esac
 expect "$(img)" "$(tag)" "stable: Image des Release"
 expect "$(cat /opt/smarthome/installed-version)" "0.10.0" "installierte Version 0.10.0"
 chk "nach stable-Update"
@@ -511,10 +583,10 @@ expect "$(st .available)" false "nach dem Update nichts neu"
 T9="$(img)"
 
 # 9f. No newer release: nothing changes.
-builds="$(wc -l <$F/built)"
+builds="$(cnt $F/pulls)"
 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "stable ohne neueres Release"; }
 grep -q "Kein neueres Release" /tmp/out && ok "kein neueres Release gemeldet" || { cat /tmp/out; bad "keine Meldung"; }
-expect "$(wc -l <$F/built)" "$builds" "kein Build ohne neueres Release"
+expect "$(cnt $F/pulls)" "$builds" "kein Build ohne neueres Release"
 expect "$(img)" "$T9" "Image bleibt"
 
 # 9g. beta follows main again (marker back), version <latest tag>-beta+<commit>.
@@ -527,7 +599,8 @@ expect "$(st .target)" "$(git -C /tmp/w-HomeSphere rev-parse --short=12 HEAD)" "
 expect "$(st '[.commits[].subject] | index("nach dem Release") != null')" true "beta: Commits von main"
 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "beta-Update"; }
 expect "$(gb symbolic-ref --short HEAD)" main "beta: main ausgecheckt"
-expect "$(tail -n 1 $F/buildargs)" "VERSION=0.10.1-beta+$(gb rev-parse --short=12 HEAD)" "beta: Version <nächster Patch nach dem Tag>-beta+<Commit>"
+expect "$(tail -n 1 $F/pulls)" "$REPO:sha-$(gb rev-parse HEAD)" "beta: Image :sha-<Commit> von origin/main"
+expect "$(cat /opt/smarthome/installed-version)" "0.10.1-beta+$(gb rev-parse --short=12 HEAD)" "beta: Version <nächster Patch nach dem Tag>-beta+<Commit> (Label)"
 expect "$(img)" "$(tag)" "beta: Image von main"
 T9B="$(img)"
 VB="$(cat /opt/smarthome/installed-version)"
@@ -537,10 +610,10 @@ rm "$UPD/channel-beta"
 chk "stable nach beta"
 expect "$(st .available)" false "nach beta kein Downgrade angeboten"
 expect "$(st .target)" "" "nach beta kein Ziel"
-builds="$(wc -l <$F/built)"
+builds="$(cnt $F/pulls)"
 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "stable nach beta"; }
 grep -q "Kein neueres Release" /tmp/out && ok "nach beta: kein neueres Release" || { cat /tmp/out; bad "keine Meldung"; }
-expect "$(wc -l <$F/built)" "$builds" "nach beta kein Build"
+expect "$(cnt $F/pulls)" "$builds" "nach beta kein Build"
 expect "$(img)" "$T9B" "Image bleibt auf dem beta-Stand"
 expect "$(gb rev-parse HEAD)" "$(git -C /tmp/w-HomeSphere rev-parse HEAD)" "Checkout bleibt auf dem beta-Stand"
 
@@ -549,7 +622,8 @@ tagrel v0.11.0
 chk "neues Release"
 expect "$(st .target)" v0.11.0 "neues Release als Ziel"
 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "Update auf v0.11.0"; }
-expect "$(tail -n 1 $F/buildargs)" "VERSION=0.11.0" "Version 0.11.0"
+expect "$(tail -n 1 $F/pulls)" "$REPO:0.11.0" "Image :0.11.0"
+expect "$(cat /opt/smarthome/installed-version)" "0.11.0" "Version 0.11.0"
 expect "$(gb describe --tags --exact-match)" v0.11.0 "v0.11.0 ausgecheckt"
 homesphere rollback --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "Rollback nach 9i"; }
 expect "$(cat /opt/smarthome/installed-version)" "$VB" "Rollback stellt die Version wieder her"
@@ -620,12 +694,12 @@ OLD="$(git -C /tmp/w-HomeSphere rev-list -n 1 v0.9.0)"
 chk "vor stable"
 expect "$(st .available)" true "beta-Stand auf dem Release-Commit: Release v0.11.0 ist neu"
 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "stable auf dem laufenden Commit"; }
-expect "$(tail -n 1 $F/buildargs)" "VERSION=0.11.0" "Release auf dem laufenden Commit: Version 0.11.0"
+expect "$(cat /opt/smarthome/installed-version)" "0.11.0" "Release auf dem laufenden Commit: Version 0.11.0"
 # B: a tag with a higher number on an older commit than the installed one: no downgrade.
 git -C /tmp/w-HomeSphere tag v0.12.0 "$OLD"
 git -C /tmp/w-HomeSphere push -q /remote/HomeSphere.git v0.12.0
 head_before="$(gb rev-parse HEAD)"
-builds="$(wc -l <$F/built)"
+builds="$(cnt $F/pulls)"
 chk "älterer Tag"
 expect "$(st .latest_release.tag)" v0.12.0 "höheres Release gemeldet"
 expect "$(st .target)" "" "Tag auf älterem Commit ist kein Ziel"
@@ -634,7 +708,7 @@ expect "$(st .blocked_release)" "" "Tag, den der laufende Stand schon enthält: 
 expect "$(st .needs_attention)" "" "Tag, den der laufende Stand schon enthält: kein Hinweis"
 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "stable mit älterem Tag"; }
 grep -q "Kein neueres Release" /tmp/out && ok "älterer Tag: kein neueres Release" || { cat /tmp/out; bad "keine Meldung"; }
-expect "$(wc -l <$F/built)" "$builds" "älterer Tag: kein Build"
+expect "$(cnt $F/pulls)" "$builds" "älterer Tag: kein Build"
 expect "$(gb rev-parse HEAD)" "$head_before" "älterer Tag: Checkout bleibt (kein Downgrade)"
 # C: a fresh install from main (no installed-commits/-version), main beyond all tags: stays on main's commit.
 echo late >/tmp/w-HomeSphere/rel
@@ -652,31 +726,45 @@ expect "$(st .available)" false "frische Installation vor den Tags: nichts neu"
 expect "$(st .current_version)" "0.12.1-beta+$(gb rev-parse --short=12 HEAD)" "frische Installation: Version aus dem höchsten enthaltenen Release"
 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "frische Installation mit älterem Tag"; }
 expect "$(gb rev-parse HEAD)" "$head_before" "frische Installation: bleibt auf dem Commit von main"
-expect "$(tail -n 1 $F/buildargs)" "VERSION=0.12.1-beta+$(gb rev-parse --short=12 HEAD)" "frische Installation: Version aus dem Commit und dem enthaltenen Release"
+expect "$(cat /opt/smarthome/installed-version)" "0.12.1-beta+$(gb rev-parse --short=12 HEAD)" "frische Installation: Version aus dem Commit und dem enthaltenen Release"
 # D: beta on the same commit still moves the version (a tag appeared since): check and update agree.
 tagrel v0.12.1
 touch "$UPD/channel-beta"
 chk "beta, neuer Tag"
 expect "$(st .target)" "" "beta: kein neuer Commit"
-expect "$(st .available)" true "beta: gleiche Commits, aber andere Version = verfügbar"
-homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "beta mit neuer Version"; }
-expect "$(tail -n 1 $F/buildargs)" "VERSION=0.12.2-beta+$(gb rev-parse --short=12 HEAD)" "beta: nächste Patch-Version nach dem neuesten Tag"
+# The version of a beta image is set when CI builds it: a tag that appears
+# afterwards does not make the same commit "available" (stable still compares versions).
+expect "$(st .available)" false "beta: gleiche Commits, nur ein neuer Tag = nichts verfügbar"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "beta mit neuem Tag"; }
+grep -q "Bereits aktuell" /tmp/out && ok "beta: Tag auf dem laufenden Commit ändert nichts" || { cat /tmp/out; bad "beta lud neu"; }
+homesphere update --yes --force >/tmp/out 2>&1 || { cat /tmp/out; bad "beta mit --force"; }
+# The image of that commit exists already (built before the tag): its version stays.
+expect "$(cat /opt/smarthome/installed-version)" "0.12.1-beta+$(gb rev-parse --short=12 HEAD)" "beta mit --force: Version des schon gebauten Images (Label), nicht neu berechnet"
 chk "beta aktuell"
 expect "$(st .available)" false "beta: danach nichts neu"
+# E0: beta -> stable on the commit that has a release since (the beta image was built before the tag, so it
+# reports 0.12.1-beta): the release is taken, same commit, version moves to 0.12.1, image :0.12.1.
+rm "$UPD/channel-beta"
+chk "beta -> stable, Release auf dem laufenden Commit"
+expect "$(st .target)" v0.12.1 "beta -> stable: Release auf dem laufenden Commit ist das Ziel"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "beta -> stable auf das Release"; }
+expect "$(tail -n 1 $F/pulls)" "$REPO:0.12.1" "beta -> stable: Image :0.12.1"
+expect "$(cat /opt/smarthome/installed-version)" "0.12.1" "beta -> stable: Version 0.12.1"
+chk "stable auf 0.12.1"
+expect "$(st .available)" false "beta -> stable: danach nichts neu"
 # E: beta -> stable with an older commit but a higher number than the running version.
 git -C /tmp/w-HomeSphere tag v0.13.0 "$OLD"
 git -C /tmp/w-HomeSphere push -q /remote/HomeSphere.git v0.13.0
-rm "$UPD/channel-beta"
 chk "beta -> stable, älterer Tag"
 expect "$(st .latest_release.tag)" v0.13.0 "v0.13.0 ist das neueste Release"
 expect "$(st .target)" "" "beta -> stable: Tag auf älterem Commit ist kein Ziel"
 expect "$(st .blocked_release)" "" "beta -> stable: enthaltenes Release nicht blockiert"
 expect "$(st .needs_attention)" "" "beta -> stable: kein Hinweis"
 expect "$(st .available)" false "beta -> stable: nichts verfügbar"
-builds="$(wc -l <$F/built)"
+builds="$(cnt $F/pulls)"
 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "beta -> stable mit älterem Tag"; }
 grep -q "Kein neueres Release" /tmp/out && ok "beta -> stable: kein Downgrade" || { cat /tmp/out; bad "keine Meldung"; }
-expect "$(wc -l <$F/built)" "$builds" "beta -> stable: kein Build"
+expect "$(cnt $F/pulls)" "$builds" "beta -> stable: kein Build"
 expect "$(gb rev-parse HEAD)" "$head_before" "beta -> stable: Kern bleibt (auch das Host-Skript)"
 # Positive control: a release on a descendant commit is accepted.
 echo fwd >/tmp/w-HomeSphere/rel
@@ -711,11 +799,11 @@ case "$(st .needs_attention)" in *"v0.14.0 wurde auf GitHub verschoben"*) ok "ve
 expect "$(st .available)" false "verschobener Tag: nichts verfügbar"
 expect "$(st .target)" "" "verschobener Tag: kein Ziel"
 expect "$(gb rev-parse "v0.14.0^{commit}")" "$tip_before" "verschobener Tag: lokaler Tag bleibt, wie er war"
-builds="$(wc -l <$F/built)"
+builds="$(cnt $F/pulls)"
 if homesphere update --yes >/tmp/out 2>&1; then bad "Update trotz verschobenem Tag"; fi
 expect "$(st .state)" failed "verschobener Tag: Update fehlgeschlagen"
 case "$(st .message)" in *"v0.14.0 wurde auf GitHub verschoben"*) ok "verschobener Tag: Meldung im Status" ;; *) cat "$STAT/status.json"; bad "keine Meldung" ;; esac
-expect "$(wc -l <$F/built)" "$builds" "verschobener Tag: kein Build"
+expect "$(cnt $F/pulls)" "$builds" "verschobener Tag: kein Build"
 expect "$(gb rev-parse "v0.14.0^{commit}")" "$tip_before" "verschobener Tag: auch nach dem Update-Versuch unverändert"
 # The same on beta: fail closed as well.
 touch "$UPD/channel-beta"
@@ -754,6 +842,143 @@ expect "$(st .available)" true "nach Force-Push: verfügbar, obwohl der Checkout
 expect "$(st '[.commits[].subject] | index("nach Force-Push") != null')" true "nach Force-Push: neuer Commit gelistet"
 expect "$(img)" "$before_img" "Prüfung ändert nichts am laufenden Stand"
 rm "$UPD/channel-beta"
+
+# 10. Images from the registry. On pull the shim publishes what CI would have
+# published; the tests below put other images in the registry, or none.
+echo ten >/tmp/w-HomeSphere/rel
+commit HomeSphere "Stand für 0.20"
+TAGC="$(git -C /tmp/w-HomeSphere rev-parse HEAD)"
+tagrel v0.20.0
+WRONG="$(git -C /tmp/w-HomeSphere rev-list -n 1 v0.9.0)"
+chk "Release 0.20"
+expect "$(st .target)" v0.20.0 "Release v0.20.0 ist das Ziel"
+
+# 10a. The image of the tag was built from another commit: abort, nothing is switched.
+reg_put "$REPO:0.20.0" "$WRONG" 0.20.0
+before="$(img)"
+snaps="$(nsnap)"
+started="$(cnt $F/started)"
+iv="$(cat /opt/smarthome/installed-version)"
+if homesphere update --yes >/tmp/out 2>&1; then cat /tmp/out; bad "Update trotz falschem Revision-Label"; fi
+grep -qx "$REPO:0.20.0" $F/pulls && ok "das Image des Tags wurde geladen" || bad "nicht geladen"
+expect "$(st .state)" failed "Revision-Label passt nicht: Zustand failed"
+case "$(st .message)" in *"gehört nicht zum erwarteten Commit"*) ok "klare Meldung im Status" ;; *) cat "$STAT/status.json"; bad "keine Meldung" ;; esac
+expect "$(img)" "$before" "Revision-Label passt nicht: nichts umgestellt"
+expect "$(nsnap)" "$snaps" "Revision-Label passt nicht: kein Snapshot"
+expect "$(cnt $F/started)" "$started" "Revision-Label passt nicht: nichts gestartet"
+expect "$(cat $F/health)" healthy "Revision-Label passt nicht: der laufende Stand wurde nicht gestoppt"
+expect "$(cat /opt/smarthome/installed-version)" "$iv" "Revision-Label passt nicht: Version unverändert"
+[ ! -d /run/homesphere-update.lock ] && ok "Sperre aufgehoben" || bad "Sperre bleibt"
+
+# 10b. The revision fits, the version label does not.
+reg_put "$REPO:0.20.0" "$TAGC" 0.20.1
+if homesphere update --yes >/tmp/out 2>&1; then cat /tmp/out; bad "Update trotz falschem Versions-Label"; fi
+case "$(st .message)" in *"hat die Version"*) ok "falsche Version im Label abgelehnt" ;; *) cat "$STAT/status.json"; bad "keine Meldung" ;; esac
+expect "$(img)" "$before" "falsche Version: nichts umgestellt"
+# no label at all
+reg_put "$REPO:0.20.0" "" ""
+if homesphere update --yes >/tmp/out 2>&1; then cat /tmp/out; bad "Update ohne Labels"; fi
+case "$(st .message)" in *"fehlt"*) ok "Image ohne Labels abgelehnt" ;; *) cat "$STAT/status.json"; bad "keine Meldung" ;; esac
+expect "$(img)" "$before" "ohne Labels: nichts umgestellt"
+
+# 10c. The image does not exist (workflow still running or failed): bounded wait,
+# its own step, then a clean failure. Nothing is built on the server.
+rm -rf "$F"/reg/*0.20.0
+touch $F/noauto
+pulls="$(cnt $F/pulls)"
+t0="$(date +%s)"
+if HOMESPHERE_IMAGE_WAIT=3 HOMESPHERE_IMAGE_POLL=1 homesphere update --yes >/tmp/out 2>&1; then cat /tmp/out; bad "Update ohne Image meldet Erfolg"; fi
+elapsed=$(($(date +%s) - t0))
+[ "$elapsed" -lt 30 ] && ok "Wartezeit begrenzt (${elapsed} s)" || bad "wartet zu lange: $elapsed s"
+attempts=$(($(cnt $F/pulls) - pulls))
+[ "$attempts" -ge 2 ] && [ "$attempts" -le 6 ] && ok "mehrere Versuche ($attempts)" || bad "Versuche: $attempts"
+grep -q "warte auf den GitHub-Workflow" /tmp/out && ok "Wartemeldung" || { cat /tmp/out; bad "keine Wartemeldung"; }
+grep -qx wait $F/steps && ok "Schritt wait in status.json" || { cat $F/steps; bad "Schritt wait fehlt"; }
+expect "$(st .state)" failed "Image fehlt: Zustand failed"
+case "$(st .message)" in *"nicht verfügbar"*"Nichts geändert"*) ok "klare Meldung im Status" ;; *) cat "$STAT/status.json"; bad "keine Meldung" ;; esac
+expect "$(st .step)" "" "Image fehlt: kein Schritt mehr"
+expect "$(img)" "$before" "Image fehlt: nichts umgestellt"
+expect "$(nsnap)" "$snaps" "Image fehlt: kein Snapshot"
+expect "$(cnt $F/started)" "$started" "Image fehlt: nichts gestartet"
+[ ! -e $F/built ] && ok "Image fehlt: kein lokaler Build" || bad "lokaler Build ohne --build-local"
+[ ! -d /run/homesphere-update.lock ] && ok "Sperre aufgehoben" || bad "Sperre bleibt"
+if HOMESPHERE_IMAGE_WAIT=abc homesphere status >/tmp/out 2>&1; then bad "ungültige Wartezeit akzeptiert"; fi
+ok "ungültige Wartezeit abgelehnt"
+
+# 10d. The image appears while the host waits: it is taken, pinned by digest.
+( sleep 3; reg_put "$REPO:0.20.0" "$TAGC" 0.20.0 ) &
+bg=$!
+pulls="$(cnt $F/pulls)"
+HOMESPHERE_IMAGE_WAIT=30 HOMESPHERE_IMAGE_POLL=1 homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "Update mit nachträglich erscheinendem Image"; }
+wait "$bg"
+rm -f $F/noauto
+[ "$(($(cnt $F/pulls) - pulls))" -ge 2 ] && ok "erst nach Wartezeit geladen" || bad "kein Warten"
+expect "$(st .state)" "done" "nachträglich erschienenes Image: Zustand done"
+expect "$(img)" "$(imgref "$TAGC" 0.20.0)" "Image per Digest festgelegt"
+expect "$(cat /opt/smarthome/installed-version)" "0.20.0" "Version 0.20.0"
+expect "$(grep -c "image: $REPO@sha256:" /opt/smarthome/compose.yaml)" 2 "beide Dienste auf dem Digest"
+
+# 10e. Rollback runs exactly the previous image (its digest), which is not removed.
+case "$before" in "$REPO@sha256:"*) ok "vorheriger Stand war per Digest festgelegt" ;; *) bad "vorher kein Digest: $before" ;; esac
+homesphere rollback --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "Rollback auf den vorherigen Digest"; }
+expect "$(img)" "$before" "Rollback: wieder der vorherige Digest"
+! grep -qx "$before" $F/removed && ok "Image des vorherigen Stands nicht gelöscht" || bad "vorheriges Image gelöscht"
+expect "$(cat /opt/smarthome/installed-version)" "$iv" "Rollback: vorherige Version"
+
+# 10f. beta: image :sha-<commit of origin/main>; the version comes from the image's label.
+gb fetch -q --tags
+gb checkout -q main
+gb reset -q --hard origin/main
+touch "$UPD/channel-beta"
+echo b10 >/tmp/w-HomeSphere/rel
+commit HomeSphere "Beta nach 0.20"
+B10="$(git -C /tmp/w-HomeSphere rev-parse HEAD)"
+reg_put "$REPO:sha-$B10" "$B10" "7.7.7-beta+$(printf '%s' "$B10" | cut -c1-12)"
+chk "beta 10"
+expect "$(st .target)" "$(printf '%s' "$B10" | cut -c1-12)" "beta: Ziel ist der Commit auf main"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "beta-Update mit Image aus der Registry"; }
+expect "$(tail -n 1 $F/pulls)" "$REPO:sha-$B10" "beta: Image :sha-<Commit von origin/main>"
+expect "$(cat /opt/smarthome/installed-version)" "7.7.7-beta+$(printf '%s' "$B10" | cut -c1-12)" "beta: Version aus dem Label des Images"
+expect "$(img)" "$(imgref "$B10" "7.7.7-beta+$(printf '%s' "$B10" | cut -c1-12)")" "beta: per Digest festgelegt"
+chk "beta aktuell 10"
+expect "$(st .available)" false "beta: danach nichts neu"
+# a beta image whose version names another commit is refused
+echo b11 >/tmp/w-HomeSphere/rel
+commit HomeSphere "Beta, Image mit falscher Version"
+B11="$(git -C /tmp/w-HomeSphere rev-parse HEAD)"
+reg_put "$REPO:sha-$B11" "$B11" "0.20.1-beta+deadbeefdead"
+before="$(img)"
+if homesphere update --yes >/tmp/out 2>&1; then cat /tmp/out; bad "beta-Image mit falscher Version akzeptiert"; fi
+case "$(st .message)" in *"unerwartete Version"*) ok "beta: Version muss zum Commit passen" ;; *) cat "$STAT/status.json"; bad "keine Meldung" ;; esac
+expect "$(img)" "$before" "beta: falsche Version: nichts umgestellt"
+rm -rf "$F/reg/$(printf '%s' "$REPO:sha-$B11" | tr '/:' '__')"
+# the image of that commit is missing and the wait is over: the failure names the tag
+touch $F/noauto
+if HOMESPHERE_IMAGE_WAIT=1 HOMESPHERE_IMAGE_POLL=1 homesphere update --yes >/tmp/out 2>&1; then bad "beta ohne Image meldet Erfolg"; fi
+case "$(st .message)" in *"$REPO:sha-$B11"*"nicht verfügbar"*) ok "beta ohne Image: Meldung nennt das Image" ;; *) cat "$STAT/status.json"; bad "keine Meldung" ;; esac
+rm -f $F/noauto
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "beta-Update nach dem Warten"; }
+expect "$(cat /opt/smarthome/installed-version)" "$(civer "$B11")" "beta: Version wie CI sie berechnet (image-version.sh)"
+expect "$(img)" "$(imgref "$B11" "$(civer "$B11")")" "beta: Image von $B11"
+
+# 10g. Emergency path --build-local: builds on the server as before; the version
+# is the rule of image-version.sh (parity of beta_version in deploy/homesphere).
+echo b12 >/tmp/w-HomeSphere/rel
+commit HomeSphere "Notfall-Build"
+B12="$(git -C /tmp/w-HomeSphere rev-parse HEAD)"
+before="$(img)"
+pulls="$(cnt $F/pulls)"
+homesphere update --yes --build-local >/tmp/out 2>&1 || { cat /tmp/out; bad "update --build-local"; }
+expect "$(cnt $F/pulls)" "$pulls" "--build-local: kein Pull"
+expect "$(tail -n 1 $F/built)" "smarthome:$(printf '%s' "$B12" | cut -c1-12)" "--build-local: Image smarthome:<Commit> gebaut"
+expect "$(tail -n 1 $F/buildargs)" "VERSION=$(civer "$B12")" "--build-local: Version wie in image-version.sh"
+expect "$(img)" "smarthome:$(printf '%s' "$B12" | cut -c1-12)" "--build-local: auf das lokale Image umgestellt"
+homesphere rollback --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "Rollback nach --build-local"; }
+expect "$(img)" "$before" "Rollback nach --build-local: wieder der Digest"
+expect "$(homesphere --help | grep -c build-local)" 0 "--build-local steht nicht im Hilfetext"
+rm "$UPD/channel-beta"
+# Pruned snapshots took their images with them: the digest reference and the tag it was pulled under.
+grep -q "^$REPO@sha256:" $F/removed && grep -q "^$REPO:" $F/removed && ok "verworfene Images per Digest und Tag entfernt" || { cat $F/removed; bad "Images nicht entfernt"; }
 
 homesphere status >/tmp/out 2>&1 || bad "status"
 grep -q "Kanal:     stable" /tmp/out && ok "status zeigt den Kanal" || { cat /tmp/out; bad "status ohne Kanal"; }

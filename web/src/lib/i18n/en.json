@@ -1449,7 +1449,8 @@
       },
       "steps": {
         "pull": "Fetching changes",
-        "build": "Building the image",
+        "build": "Loading the image",
+        "wait": "Waiting for the image from GitHub",
         "plugins": "Building plugins",
         "snapshot": "Creating a snapshot",
         "switch": "Switching over",

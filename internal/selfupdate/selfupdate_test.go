@@ -112,6 +112,19 @@ func TestCommitLimit(t *testing.T) {
 	}
 }
 
+// Every step homesphere update reports must be accepted, or the whole status
+// would be rejected while that step runs.
+func TestStepsOfTheHostAreAccepted(t *testing.T) {
+	s, dir := newSvc(t)
+	for _, step := range []string{"pull", "build", "wait", "plugins", "snapshot", "switch", "health"} {
+		writeStatus(t, dir, `{"state":"running","step":"`+step+`","started_at":"2026-12-01T11:50:00Z","checked_at":"2026-12-01T11:00:00Z"}`)
+		st, err := s.Status()
+		if err != nil || st.Step != step || !st.Running() {
+			t.Fatalf("step %s: %+v %v", step, st, err)
+		}
+	}
+}
+
 func TestStaleRunningFails(t *testing.T) {
 	s, dir := newSvc(t)
 	writeStatus(t, dir, `{"state":"running","step":"build","started_at":"2026-12-01T05:00:00Z","checked_at":"2026-12-01T04:00:00Z"}`)

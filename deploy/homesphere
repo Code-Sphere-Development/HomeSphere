@@ -1,5 +1,5 @@
 #!/bin/sh
-# homesphere - update a HomeSphere installation built from source.
+# homesphere - update a HomeSphere installation (images from ghcr.io).
 #
 #   homesphere update [--yes] [--force]   update to the latest release (stable)
 #                                         or to the latest main (beta)
@@ -10,34 +10,47 @@
 #   homesphere install-agent              systemd units for the web interface (root)
 #   homesphere uninstall-agent            remove them again
 #
-# Until an image is published, the server builds HomeSphere itself from git
-# checkouts under $HOMESPHERE_SRC: HomeSphere/ (core) and HSP-*/ (plugins,
-# each with plugin/plugin.yaml). update:
+# The server does not build HomeSphere: GitHub Actions (.github/workflows/
+# image.yml) builds the image and publishes it as
+# ghcr.io/code-sphere-development/homesphere. The git checkouts under
+# $HOMESPHERE_SRC stay: HomeSphere/ (core: compose template, this script, the
+# tags and commits the channels follow) and, for plugins still built here,
+# HSP-*/ (each with plugin/plugin.yaml). update:
 #
 #   1. brings every checkout up to date (stops on local changes): the core
 #      according to the update channel (below), the plugins always with
 #      git pull --ff-only on their main; nothing new and no --force: done;
-#   2. builds the image smarthome:<commit> and every plugin (in a Go
-#      container) while the old version keeps running;
+#   2. pulls the image of that commit (stable: :<x.y.z>, beta: :sha-<commit>;
+#      anonymous, the package is public), waits up to $HOMESPHERE_IMAGE_WAIT
+#      seconds if the workflow has not finished yet (never builds locally),
+#      checks that its labels org.opencontainers.image.revision and .version
+#      belong to the commit and the release, and pins it by digest
+#      (ghcr.io/...@sha256:...); plugin checkouts are built in a Go container
+#      while the old version keeps running;
 #   3. stops the core and writes a snapshot of data/ (without the backups
 #      under data/core/backups), compose.yaml and plugins-extra/ to
 #      $SMARTHOME_DIR/snapshots/;
-#   4. switches compose.yaml to the new image, puts the new plugins in
-#      place and starts it;
+#   4. switches compose.yaml to the new image (the digest), puts the new
+#      plugins in place and starts it;
 #   5. waits until the container is healthy; if it is not, it restores the
 #      snapshot and starts the old version again (exit code 1).
 #
 # The last $HOMESPHERE_KEEP snapshots (and their images) are kept. A
 # rollback restores the newest one: changes made since that update (new
 # devices, history, settings) are lost; backups under data/core/backups
-# stay.
+# stay. The snapshot's compose.yaml holds the previous digest, so a rollback
+# runs exactly the image that ran before.
+#
+# Emergency path: "homesphere update --build-local" builds the image on the
+# server from the checkout (docker buildx, as before images were published;
+# tag smarthome:<commit>). Only for when GitHub or ghcr.io is unavailable.
 #
 # Update channels (core only; the plugin checkouts follow their main either way):
 #   stable (default)  GitHub Releases: git tags vMAJOR.MINOR.PATCH without a
 #                     pre-release suffix. check fetches the tags and reports the
 #                     highest one if it is newer than the running version;
-#                     update checks that tag out (detached) and builds with
-#                     VERSION=<tag without v>. Never a downgrade: the tag is
+#                     update checks that tag out (detached) and pulls the image of
+#                     version <tag without v>. Never a downgrade: the tag is
 #                     taken only if it is newer than the running version AND the
 #                     running commit (installed-commits, on a fresh install the
 #                     checkout's HEAD) is an ancestor of it; otherwise the core
@@ -45,8 +58,9 @@
 #                     main with an older tag).
 #   beta              the commits on main (git pull --ff-only; a local main that
 #                     diverged from origin/main stops the update, nothing is
-#                     reset), VERSION <next patch after the latest tag>-beta+<commit>
-#                     (0.6.0-beta+<commit> without a tag).
+#                     reset), image :sha-<commit>; its version, set when CI built
+#                     it, is <next patch after the latest tag>-beta+<commit>
+#                     (0.6.0-beta+<commit> without a tag), see deploy/image-version.sh.
 # The channel is chosen, strongest first, by HOMESPHERE_CHANNEL=stable|beta in
 # the environment, the same key in the root-owned $SMARTHOME_DIR/update.conf
 # (key=value, parsed, never sourced; the operator pins the channel), and the
@@ -83,12 +97,19 @@
 #   HOMESPHERE_KEEP   snapshots to keep (default 3)
 #   HOMESPHERE_HEALTH_TIMEOUT  seconds to wait for "healthy" (default 300)
 #   HOMESPHERE_CHANNEL         stable or beta: pins the update channel
+#   HOMESPHERE_IMAGE_WAIT      seconds to wait for the image of the commit (default 1200)
+#   HOMESPHERE_IMAGE_POLL      seconds between two pulls while waiting (default 30)
+#   HOMESPHERE_IMAGE_REPO      image repository (default ghcr.io/code-sphere-development/homesphere)
 set -eu
 
 SRC="${HOMESPHERE_SRC:-/opt/src}"
 DIR="${SMARTHOME_DIR:-/opt/smarthome}"
 KEEP="${HOMESPHERE_KEEP:-3}"
 HEALTH_TIMEOUT="${HOMESPHERE_HEALTH_TIMEOUT:-300}"
+IMAGE_WAIT="${HOMESPHERE_IMAGE_WAIT:-1200}"
+IMAGE_POLL="${HOMESPHERE_IMAGE_POLL:-30}"
+# Where CI publishes the images (.github/workflows/image.yml).
+IMAGE_REPO="${HOMESPHERE_IMAGE_REPO:-ghcr.io/code-sphere-development/homesphere}"
 CORE="$SRC/HomeSphere"
 COMPOSE="$DIR/compose.yaml"
 SNAPDIR="$DIR/snapshots"
@@ -124,12 +145,15 @@ fail() { STATUS_MSG="$*"; printf 'Fehler: %s\n' "$*" >&2; exit 1; }
 
 usage() {
     say "Aufruf: homesphere update [--yes] [--force] [--from-request] | rollback [--yes] | status | check [--from-request] | install-agent | uninstall-agent"
-    say "Umgebung: HOMESPHERE_SRC (Standard /opt/src), SMARTHOME_DIR (Standard /opt/smarthome), HOMESPHERE_KEEP (Standard 3), HOMESPHERE_CHANNEL (stable|beta)"
+    say "Umgebung: HOMESPHERE_SRC (Standard /opt/src), SMARTHOME_DIR (Standard /opt/smarthome), HOMESPHERE_KEEP (Standard 3), HOMESPHERE_CHANNEL (stable|beta), HOMESPHERE_IMAGE_WAIT (Standard 1200 s)"
 }
 
 YES=0
 FORCE=0
 FROM_REQUEST=0
+# Emergency path (not in the usage text): build on the server, as before the
+# images were published.
+BUILD_LOCAL=0
 CMD="${1:-}"
 [ $# -gt 0 ] && shift
 for arg in "$@"; do
@@ -137,6 +161,7 @@ for arg in "$@"; do
     --yes | -y) YES=1 ;;
     --force) FORCE=1 ;;
     --from-request) FROM_REQUEST=1 ;;
+    --build-local) BUILD_LOCAL=1 ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
     esac
@@ -144,6 +169,9 @@ done
 
 case "$KEEP" in '' | *[!0-9]* | 0) fail "HOMESPHERE_KEEP muss eine Zahl ≥ 1 sein" ;; esac
 case "$HEALTH_TIMEOUT" in '' | *[!0-9]*) fail "HOMESPHERE_HEALTH_TIMEOUT muss eine Zahl sein" ;; esac
+case "$IMAGE_WAIT" in '' | *[!0-9]*) fail "HOMESPHERE_IMAGE_WAIT muss eine Zahl sein" ;; esac
+case "$IMAGE_POLL" in '' | *[!0-9]* | 0) fail "HOMESPHERE_IMAGE_POLL muss eine Zahl ≥ 1 sein" ;; esac
+case "$IMAGE_REPO" in '' | *[!a-z0-9./_-]*) fail "HOMESPHERE_IMAGE_REPO enthält ungültige Zeichen" ;; esac
 
 confirm() {
     [ "$YES" -eq 1 ] && return 0
@@ -363,6 +391,12 @@ beta_version() {
     printf '%s-beta+%s' "$t" "$1"
 }
 
+# version_current VERSION: the running version is the one the channel asks for.
+# Stable knows it from the release tag. A beta image gets its version from CI
+# when it is built (label org.opencontainers.image.version), which can differ
+# from what is computed here after a new tag: beta compares commits only.
+version_current() { [ "$CHANNEL" = beta ] || [ "$(running_version)" = "$1" ]; }
+
 # stay_version SHORT prints the version of a core that stays as it is.
 stay_version() {
     v="$(running_version)"
@@ -548,10 +582,10 @@ do_check() {
     done <"$tmp.sorted"
     rm -f "$tmp" "$tmp.sorted"
     avail=false
-    # The same comparison update makes: what an update would build against what runs.
+    # The same comparison update makes: what an update would install against what runs.
     if [ -f "$INSTALLED" ]; then
-        # Commits and version, like update: a new tag on the running beta commit changes the version.
-        { [ "$(cat "$INSTALLED")" = "$wanted" ] && [ -z "$CH_TARGET" ] && [ "$(running_version)" = "$CH_VERSION" ]; } || avail=true
+        # Commits and (stable) version, like update: a release tag on the commit that runs as beta changes the version.
+        { [ "$(cat "$INSTALLED")" = "$wanted" ] && [ -z "$CH_TARGET" ] && version_current "$CH_VERSION"; } || avail=true
     else
         { [ -z "$out" ] && [ -z "$CH_TARGET" ]; } || avail=true
     fi
@@ -713,6 +747,15 @@ snapshots() {
 
 latest_snapshot() { snapshots | tail -n 1; }
 
+# rm_image IMAGE removes an image: first the tags it was pulled under (an image
+# pinned by digest also carries its version tag, which would keep it alive),
+# then the reference itself. Never forced.
+rm_image() {
+    for r in $(docker image inspect -f '{{range .RepoTags}}{{println .}}{{end}}' "$1" 2>/dev/null || true) "$1"; do
+        docker rmi "$r" >/dev/null 2>&1 || true
+    done
+}
+
 # prune keeps the newest $KEEP snapshots and removes the images only the
 # removed ones used.
 prune() {
@@ -726,7 +769,7 @@ prune() {
     for s in $(snapshots | head -n $((total - KEEP))); do
         img="$(cat "$SNAPDIR/$s/image" 2>/dev/null || true)"
         rm -rf "${SNAPDIR:?}/$s"
-        case " $keep_images " in *" $img "*) ;; *) [ -n "$img" ] && docker rmi "$img" >/dev/null 2>&1 || true ;; esac
+        case " $keep_images " in *" $img "*) ;; *) [ -z "$img" ] || rm_image "$img" ;; esac
     done
 }
 
@@ -738,7 +781,8 @@ pull_repo() {
     git_net 300 "$1" pull --ff-only --quiet || fail "git pull in $1 fehlgeschlagen (Branch abgewichen?)"
 }
 
-# TARGET_VERSION is what the core image is built with, CORE_STAY=1 means the
+# TARGET_VERSION is the version of the core image the update installs (for a
+# beta image it is set from the image's label), CORE_STAY=1 means the
 # core stays on the installed commit (stable, no newer release).
 TARGET_VERSION=""
 CORE_STAY=0
@@ -781,6 +825,110 @@ update_core() {
     CORE_STAY=1
     git -C "$CORE" checkout -q --detach "$(core_base)" || fail "der installierte Stand lässt sich in $CORE nicht auschecken"
     TARGET_VERSION="$(stay_version "$(git -C "$CORE" rev-parse --short=12 HEAD)")"
+}
+
+# --- image from the registry ----------------------------------------------------
+
+# short_image IMAGE prints an image reference for messages: a digest is cut to
+# 12 characters.
+short_image() { printf '%s' "$1" | sed 's/@sha256:\([0-9a-f]\{12\}\)[0-9a-f]*/@sha256:\1…/'; }
+
+# image_label IMAGE LABEL prints an OCI label of a local image (empty if unset).
+image_label() { docker image inspect -f "{{index .Config.Labels \"$2\"}}" "$1" 2>/dev/null | tr -d '\000-\037' | head -c 200; }
+
+# image_digest IMAGE prints the digest reference of this repository the local
+# image is known by (repo@sha256:...), empty if there is none.
+image_digest() {
+    docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null |
+        grep -F "$IMAGE_REPO@sha256:" | grep -E '@sha256:[0-9a-f]{64}$' | head -n 1 || true
+}
+
+# pull_image REF: one anonymous pull attempt (bounded in time; a hung registry
+# must not hold the lock for ever). The output stays in PULL_OUT.
+PULL_OUT=""
+pull_image() {
+    if command -v timeout >/dev/null 2>&1; then
+        PULL_OUT="$(timeout 1200 docker pull --quiet "$1" 2>&1)"
+    else
+        PULL_OUT="$(docker pull --quiet "$1" 2>&1)"
+    fi
+}
+
+# IMAGE_REF is the tag to pull, EXPECT_REV the commit its revision label must
+# name, NEW_IMAGE the verified image by digest.
+IMAGE_REF=""
+EXPECT_REV=""
+NEW_IMAGE=""
+
+# plan_image decides which image belongs to the commit the checkout is at (the
+# release tag's commit on stable, origin/main's on beta, the installed commit
+# when the core stays), from the shape of TARGET_VERSION: a release x.y.z is
+# the image :x.y.z, a beta version the image :sha-<commit>. Nothing else
+# (0.6.0-dev+...) has an image.
+plan_image() {
+    EXPECT_REV="$(git -C "$CORE" rev-parse HEAD)"
+    if printf '%s' "$TARGET_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+        IMAGE_REF="$IMAGE_REPO:$TARGET_VERSION"
+    elif printf '%s' "$TARGET_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\+[0-9a-f]+$'; then
+        IMAGE_REF="$IMAGE_REPO:sha-$EXPECT_REV"
+    else
+        fail "Für den Stand ${TARGET_VERSION:-?} gibt es kein veröffentlichtes Image – nichts geändert. Notfalls auf dem Server bauen: homesphere update --build-local"
+    fi
+}
+
+# verify_image REF checks the labels of the pulled image against the commit
+# and the version the update resolved from git, and sets NEW_IMAGE to the image
+# by digest. The registry is not trusted by its tag alone: an image built from
+# another commit (or without the labels) is never run. A beta image brings its
+# own version (CI computed it); TARGET_VERSION takes it over.
+verify_image() {
+    rev="$(image_label "$1" org.opencontainers.image.revision)"
+    ver="$(image_label "$1" org.opencontainers.image.version)"
+    [ "$rev" = "$EXPECT_REV" ] ||
+        fail "Das Image $1 gehört nicht zum erwarteten Commit (Label revision: \"${rev:-fehlt}\", erwartet $EXPECT_REV) – abgebrochen, nichts geändert"
+    case "$TARGET_VERSION" in
+    *-beta+*)
+        printf '%s' "$ver" | grep -Eq "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)-beta\\+$(printf '%s' "$EXPECT_REV" | cut -c1-12)\$" ||
+            fail "Das Image $1 hat eine unerwartete Version (Label version: \"${ver:-fehlt}\", erwartet <x.y.z>-beta+$(printf '%s' "$EXPECT_REV" | cut -c1-12)) – abgebrochen, nichts geändert"
+        TARGET_VERSION="$ver"
+        ;;
+    *)
+        [ "$ver" = "$TARGET_VERSION" ] ||
+            fail "Das Image $1 hat die Version \"${ver:-fehlt}\" statt $TARGET_VERSION – abgebrochen, nichts geändert"
+        ;;
+    esac
+    d="$(image_digest "$1")"
+    [ -n "$d" ] || fail "Das Image $1 hat keinen Digest von $IMAGE_REPO – abgebrochen, nichts geändert"
+    NEW_IMAGE="$d"
+}
+
+# fetch_image pulls and verifies the image of the update (sets NEW_IMAGE and
+# TARGET_VERSION). The workflow may still be running when a release or main has
+# just been pushed: wait for the image, bounded by $IMAGE_WAIT, with its own
+# step in status.json. Never a local build.
+fetch_image() {
+    plan_image
+    say "Lade $IMAGE_REF …"
+    deadline=$(($(date +%s) + IMAGE_WAIT))
+    waiting=0
+    until pull_image "$IMAGE_REF"; do
+        case "$PULL_OUT" in
+        *"no space left"* | *"Cannot connect to the Docker daemon"*)
+            fail "Image $IMAGE_REF lässt sich nicht laden: $(printf '%s' "$PULL_OUT" | tail -n 1 | tr -d '\000-\037' | head -c 200)"
+            ;;
+        esac
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+            fail "Das Image $IMAGE_REF ist nach $((IMAGE_WAIT / 60)) Minuten nicht verfügbar (letzte Meldung: $(printf '%s' "$PULL_OUT" | tail -n 1 | tr -d '\000-\037' | head -c 200)). Läuft der GitHub-Workflow noch oder ist er fehlgeschlagen (Actions im Repository)? Ist das Paket öffentlich? Nichts geändert; später erneut: homesphere update"
+        fi
+        if [ "$waiting" -eq 0 ]; then
+            waiting=1
+            set_step wait
+            say "Das Image ist noch nicht in der Registry – warte auf den GitHub-Workflow (höchstens $((IMAGE_WAIT / 60)) Minuten, alle $IMAGE_POLL s ein neuer Versuch) …"
+        fi
+        sleep "$IMAGE_POLL"
+    done
+    [ "$waiting" -eq 0 ] || set_step build
+    verify_image "$IMAGE_REF"
 }
 
 # build_plugins OUT builds every plugin checkout into OUT/<id>/.
@@ -882,6 +1030,7 @@ cmd_update() {
         set --
         [ "$YES" -eq 1 ] && set -- "$@" --yes
         [ "$FORCE" -eq 1 ] && set -- "$@" --force
+        [ "$BUILD_LOCAL" -eq 1 ] && set -- "$@" --build-local
         HOMESPHERE_STARTED="$STARTED" HOMESPHERE_REEXEC=1 exec /usr/local/bin/homesphere update "$@"
     fi
 
@@ -889,33 +1038,44 @@ cmd_update() {
     # a failed update or a rollback the checkouts are ahead of it.
     wanted="$(git -C "$CORE" rev-parse HEAD)"
     for repo in $(plugin_repos); do wanted="$wanted $(basename "$repo")@$(git -C "$repo" rev-parse HEAD)"; done
-    # A release tag on the commit that runs as beta still changes the version: rebuild.
-    if [ "$(cat "$INSTALLED" 2>/dev/null || true)" = "$wanted" ] && [ "$(running_version)" = "$TARGET_VERSION" ] && [ "$FORCE" -eq 0 ]; then
+    # A release tag on the commit that runs as beta still changes the version (stable).
+    if [ "$(cat "$INSTALLED" 2>/dev/null || true)" = "$wanted" ] && version_current "$TARGET_VERSION" && [ "$FORCE" -eq 0 ]; then
         if [ "$CORE_STAY" -eq 1 ]; then
-            say "Kein neueres Release als die laufende Version ${TARGET_VERSION:-?} – bleibe dabei. Neu bauen erzwingen: homesphere update --force"
+            say "Kein neueres Release als die laufende Version ${TARGET_VERSION:-?} – bleibe dabei. Erneut laden erzwingen: homesphere update --force"
             finish_ok "Kein neueres Release (laufende Version $TARGET_VERSION)."
             return 0
         fi
-        say "Bereits aktuell ($(git -C "$CORE" log -1 --format='%h %s')). Neu bauen erzwingen: homesphere update --force"
+        say "Bereits aktuell ($(git -C "$CORE" log -1 --format='%h %s')). Erneut laden erzwingen: homesphere update --force"
         finish_ok "Bereits aktuell ($(git -C "$CORE" log -1 --format='%h %s'))."
         return 0
     fi
 
     commit="$(git -C "$CORE" rev-parse --short=12 HEAD)"
-    image="smarthome:$commit"
     old_image="$(current_image)"
+    # The step id stays "build" (the core knows it); it is shown as "Image laden".
     set_step build
-    say "Baue $image (die laufende Version bleibt bis zum Umschalten aktiv) …"
-    docker buildx build -f "$CORE/deploy/Dockerfile" --build-arg VERSION="$TARGET_VERSION" --load -t "$image" "$CORE" ||
-        fail "Image lässt sich nicht bauen – nichts geändert"
+    if [ "$BUILD_LOCAL" -eq 1 ]; then
+        image="smarthome:$commit"
+        say "Notfallweg: Baue $image auf dem Server (die laufende Version bleibt bis zum Umschalten aktiv) …"
+        docker buildx build -f "$CORE/deploy/Dockerfile" --build-arg VERSION="$TARGET_VERSION" --load -t "$image" "$CORE" ||
+            fail "Image lässt sich nicht bauen – nichts geändert"
+    else
+        fetch_image
+        image="$NEW_IMAGE"
+    fi
+    shown="$(short_image "$image")"
 
     new_plugins="$DIR/plugins-extra.new"
     rm -rf "$new_plugins"
     mkdir -p "$new_plugins"
+    if [ -n "$(plugin_repos)" ]; then
+        say "Hinweis: Plugin-Checkouts unter $SRC werden noch auf dem Server gebaut ($(plugin_repos | xargs -n 1 basename | tr '\n' ' '))."
+        say "         Empfohlen: das Plugin unter Verwaltung → Erweiterungen → Plugins mit \"Von GitHub installieren\" installieren und den Checkout entfernen."
+    fi
     set_step plugins
     build_plugins "$new_plugins"
 
-    confirm "HomeSphere jetzt kurz stoppen und auf $image umstellen?"
+    confirm "HomeSphere jetzt kurz stoppen und auf $shown (Version ${TARGET_VERSION:-?}) umstellen?"
 
     # Names are timestamps (sorted by the glob); never reuse one.
     name="$(date +%Y%m%d-%H%M%S)"
@@ -934,13 +1094,13 @@ cmd_update() {
     rm -rf "$PLUGINS"
     mv "$new_plugins" "$PLUGINS"
 
-    say "Starte $image …"
+    say "Starte $shown …"
     if compose up -d && { set_step health; wait_healthy; }; then
         say "$wanted" >"$INSTALLED"
         say "$TARGET_VERSION" >"$INSTALLED_VERSION"
         prune
-        finish_ok "HomeSphere läuft mit $image."
-        say "Fertig: HomeSphere läuft mit $image. Zurück zum vorherigen Stand: homesphere rollback"
+        finish_ok "HomeSphere $TARGET_VERSION läuft mit $shown."
+        say "Fertig: HomeSphere $TARGET_VERSION läuft mit $shown. Zurück zum vorherigen Stand: homesphere rollback"
         return 0
     fi
 
@@ -954,7 +1114,7 @@ cmd_update() {
     if wait_healthy; then
         rm -rf "${SNAPDIR:?}/$name"
         FAIL_STATE=rolled_back
-        fail "Update fehlgeschlagen, der vorherige Stand ($old_image) läuft wieder. Image $image bleibt zur Analyse."
+        fail "Update fehlgeschlagen, der vorherige Stand ($(short_image "$old_image")) läuft wieder. Image $shown bleibt zur Analyse."
     fi
     fail "Update fehlgeschlagen und der vorherige Stand startet nicht – Protokoll: docker compose -f $COMPOSE logs"
 }
@@ -1105,7 +1265,7 @@ cmd_rollback() {
     lock
     name="$(latest_snapshot)"
     [ -n "$name" ] || fail "kein Snapshot vorhanden"
-    say "Stellt den Stand vor dem Update $name wieder her ($(cat "$SNAPDIR/$name/image" 2>/dev/null))."
+    say "Stellt den Stand vor dem Update $name wieder her ($(short_image "$(cat "$SNAPDIR/$name/image" 2>/dev/null)"))."
     say "Alles, was seitdem geändert wurde (Geräte, Verlauf, Einstellungen), geht verloren; Sicherungen bleiben."
     confirm "Zurückrollen?"
     compose stop "$CONTAINER"
@@ -1113,7 +1273,7 @@ cmd_rollback() {
     compose up -d
     wait_healthy || fail "der wiederhergestellte Stand startet nicht – Protokoll: docker compose -f $COMPOSE logs"
     rm -rf "${SNAPDIR:?}/$name"
-    say "Fertig: HomeSphere läuft wieder mit $(current_image)."
+    say "Fertig: HomeSphere läuft wieder mit $(short_image "$(current_image)")."
 }
 
 case "$CMD" in

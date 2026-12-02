@@ -103,14 +103,19 @@ test('update: shows the notice, pings every 5 s and reloads once the core answer
   // The host has started: the step shows.
   state = { ...BASE, state: 'running', step: 'build', finished_at: null };
   await vi.advanceTimersByTimeAsync(5000);
-  expect(screen.getByText('Schritt: Image bauen')).toBeTruthy();
+  expect(screen.getByText('Schritt: Image laden')).toBeTruthy();
+
+  // The image is not published yet: the host waits for the GitHub workflow.
+  state = { ...BASE, state: 'running', step: 'wait', finished_at: null };
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(screen.getByText('Schritt: Warte auf Image aus GitHub')).toBeTruthy();
 
   // The core is stopped: pings fail, no reload.
   up = false;
   await vi.advanceTimersByTimeAsync(5000);
   await vi.advanceTimersByTimeAsync(5000);
   expect(reload).not.toHaveBeenCalled();
-  expect(calls.filter((c) => c.url.endsWith('/ping')).length).toBe(3);
+  expect(calls.filter((c) => c.url.endsWith('/ping')).length).toBe(4);
 
   // The core answers again: reload.
   up = true;
