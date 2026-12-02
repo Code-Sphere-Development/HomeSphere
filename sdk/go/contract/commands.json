@@ -166,6 +166,70 @@
             "max": 100
           }
         ]
+      },
+      {
+        "name": "mute",
+        "params": [
+          {
+            "name": "muted",
+            "kind": "bool"
+          }
+        ]
+      },
+      {
+        "name": "select_source",
+        "params": [
+          {
+            "name": "source",
+            "kind": "string"
+          }
+        ]
+      },
+      {
+        "name": "shuffle",
+        "params": [
+          {
+            "name": "shuffle",
+            "kind": "bool"
+          }
+        ]
+      },
+      {
+        "name": "repeat",
+        "params": [
+          {
+            "name": "mode",
+            "kind": "string",
+            "enum": [
+              "off",
+              "all",
+              "one"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "play_media",
+        "params": [
+          {
+            "name": "id",
+            "kind": "string"
+          },
+          {
+            "name": "kind",
+            "kind": "string",
+            "optional": true
+          }
+        ]
+      },
+      {
+        "name": "send_key",
+        "params": [
+          {
+            "name": "key",
+            "kind": "string"
+          }
+        ]
       }
     ],
     "number": [
@@ -202,6 +266,19 @@
         "name": "toggle"
       }
     ],
+    "text": [
+      {
+        "name": "set_value",
+        "params": [
+          {
+            "name": "value",
+            "kind": "text",
+            "min": 0,
+            "max": 1000
+          }
+        ]
+      }
+    ],
     "vacuum": [
       {
         "name": "start"
@@ -223,6 +300,9 @@
     ],
     "alarm": [
       "alarm"
+    ],
+    "announce": [
+      "text"
     ],
     "battery": [
       "sensor"
@@ -286,6 +366,9 @@
     "outlet": [
       "switch"
     ],
+    "presence": [
+      "binary_sensor"
+    ],
     "select": [
       "select"
     ],
@@ -300,6 +383,9 @@
     ],
     "temperature": [
       "sensor"
+    ],
+    "text": [
+      "text"
     ],
     "timestamp": [
       "sensor"

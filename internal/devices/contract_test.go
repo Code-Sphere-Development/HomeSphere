@@ -72,7 +72,12 @@ func coreCatalog(t *testing.T) contract.Catalog {
 		for _, c := range Commands(ct) {
 			cc := contract.Command{Name: c.Name}
 			for _, p := range c.Params {
-				cc.Params = append(cc.Params, contract.Param{Name: p.Name, Kind: string(p.Kind), Min: p.Min, Max: p.Max})
+				cp := contract.Param{Name: p.Name, Kind: string(p.Kind), Min: p.Min, Max: p.Max, Enum: p.Enum, Optional: p.Optional}
+				if p.Kind == ParamText { // length in characters: 0 up to the hard maximum
+					lo, hi := float64(0), float64(TextHardMax)
+					cp.Min, cp.Max = &lo, &hi
+				}
+				cc.Params = append(cc.Params, cp)
 			}
 			cmds = append(cmds, cc)
 		}

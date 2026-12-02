@@ -2,6 +2,8 @@ package devices
 
 import (
 	"encoding/json"
+	"math"
+	"regexp"
 	"strings"
 )
 
@@ -25,6 +27,7 @@ const (
 	CapCamera       CapType = "camera"
 	CapMediaPlayer  CapType = "media_player"
 	CapButton       CapType = "button"
+	CapText         CapType = "text"
 	CapEvent        CapType = "event"
 	CapGeneric      CapType = "generic"
 )
@@ -37,6 +40,21 @@ const (
 	ParamNumber ParamKind = "number"
 	ParamString ParamKind = "string"
 	ParamColor  ParamKind = "color" // "#rrggbb"
+	ParamBool   ParamKind = "bool"
+	// ParamText is free text: unlike ParamString it may be empty and is
+	// bounded by MinLen/MaxLen (a text capability's attributes) and Pattern.
+	ParamText ParamKind = "text"
+)
+
+// Bounds of a text capability (attributes min_length, max_length, pattern).
+const (
+	TextDefaultMax = 255
+	TextHardMax    = 1000
+	// TextMaxPatternLen and TextMaxPatternGroups cap a pattern's size and
+	// complexity. Go's regexp is linear time (no backtracking), so these
+	// limits are defense in depth against absurd patterns.
+	TextMaxPatternLen    = 200
+	TextMaxPatternGroups = 10
 )
 
 // ParamSpec describes one command parameter; Min and Max are nil if unbounded.
@@ -44,6 +62,14 @@ type ParamSpec struct {
 	Name     string
 	Kind     ParamKind
 	Min, Max *float64
+	// Enum, if set, lists the only accepted string values.
+	Enum []string
+	// Optional parameters may be omitted.
+	Optional bool
+	// MinLen and MaxLen bound a ParamText in characters (MaxLen 0: TextHardMax);
+	// Pattern, if set, must match the whole text.
+	MinLen, MaxLen int
+	Pattern        string
 }
 
 // CommandSpec describes a command a capability type accepts.
@@ -63,7 +89,13 @@ func ranged(name string, lo, hi float64) ParamSpec {
 func num(name string) ParamSpec     { return ParamSpec{Name: name, Kind: ParamNumber} }
 func str(name string) ParamSpec     { return ParamSpec{Name: name, Kind: ParamString} }
 func color(name string) ParamSpec   { return ParamSpec{Name: name, Kind: ParamColor} }
-func percent(name string) ParamSpec { return ranged(name, 0, 100) }
+func boolean(name string) ParamSpec { return ParamSpec{Name: name, Kind: ParamBool} }
+func text(name string) ParamSpec    { return ParamSpec{Name: name, Kind: ParamText, MaxLen: TextHardMax} }
+func enum(name string, values ...string) ParamSpec {
+	return ParamSpec{Name: name, Kind: ParamString, Enum: values}
+}
+func optional(p ParamSpec) ParamSpec { p.Optional = true; return p }
+func percent(name string) ParamSpec  { return ranged(name, 0, 100) }
 
 var switchCommands = []CommandSpec{cmd("turn_on"), cmd("turn_off"), cmd("toggle")}
 
@@ -82,32 +114,124 @@ var commandTable = map[CapType][]CommandSpec{
 	CapNumber:  {cmd("set_value", num("value"))},
 	CapSelect:  {cmd("select_option", str("option"))},
 	CapMediaPlayer: {cmd("turn_on"), cmd("turn_off"), cmd("play"), cmd("pause"), cmd("next"), cmd("previous"),
-		cmd("set_volume", percent("value"))},
+		cmd("set_volume", percent("value")),
+		cmd("mute", boolean("muted")),
+		cmd("select_source", str("source")),
+		cmd("shuffle", boolean("shuffle")),
+		cmd("repeat", enum("mode", "off", "all", "one")),
+		cmd("play_media", str("id"), optional(str("kind"))),
+		cmd("send_key", str("key"))},
 	CapButton: {cmd("press")},
+	CapText:   {cmd("set_value", text("value"))},
 	// sensor, binary_sensor, camera, event, generic: no commands
 }
 
 // optionalCommands are offered only when the capability's attributes say
 // the device supports them: a lock's "open" (pull the latch, the door
-// springs open) needs "unlatch": true; "unlock" then only unbolts.
-var optionalCommands = map[CapType]map[string]string{
-	CapLock: {"open": "unlatch"},
+// springs open) needs "unlatch": true; "unlock" then only unbolts. A media
+// player's mute, select_source, shuffle, repeat, play_media and send_key
+// must be listed in its attribute "supported_commands" (the basic
+// commands are always offered).
+var optionalCommands = map[CapType]map[string]func(attrs map[string]any) bool{
+	CapLock: {"open": func(a map[string]any) bool { return a["unlatch"] == true }},
+	CapMediaPlayer: {
+		"mute":          supportsListed("mute"),
+		"select_source": supportsListed("select_source"),
+		"shuffle":       supportsListed("shuffle"),
+		"repeat":        supportsListed("repeat"),
+		"play_media":    supportsListed("play_media"),
+		"send_key":      supportsListed("send_key"),
+	},
+}
+
+func supportsListed(name string) func(map[string]any) bool {
+	return func(a map[string]any) bool {
+		for _, v := range stringList(a["supported_commands"]) {
+			if v == name {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// stringList reads a JSON array of strings; other values give nil.
+func stringList(v any) []string {
+	arr, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, e := range arr {
+		if s, ok := e.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// TextBounds reads a text capability's attributes min_length, max_length
+// and pattern. Out-of-range lengths fall back to the defaults (0 and
+// TextDefaultMax; the maximum never exceeds TextHardMax). ok is false if
+// the pattern is invalid or too large: the capability then accepts nothing.
+func TextBounds(attrs map[string]any) (minLen, maxLen int, pattern string, ok bool) {
+	minLen, maxLen = 0, TextDefaultMax
+	if n, isNum := toNumber(attrs["min_length"]); isNum && n >= 0 && n <= TextHardMax {
+		minLen = int(n)
+	}
+	if n, isNum := toNumber(attrs["max_length"]); isNum && n >= 1 {
+		maxLen = int(math.Min(n, TextHardMax))
+	}
+	if maxLen < minLen {
+		minLen, maxLen = 0, TextDefaultMax
+	}
+	if p, isStr := attrs["pattern"].(string); isStr && p != "" {
+		if !ValidTextPattern(p) {
+			return 0, 0, "", false
+		}
+		pattern = p
+	}
+	return minLen, maxLen, pattern, true
+}
+
+// ValidTextPattern reports whether p is a usable text pattern: a Go regexp
+// of at most TextMaxPatternLen bytes with at most TextMaxPatternGroups
+// groups.
+func ValidTextPattern(p string) bool {
+	if len(p) > TextMaxPatternLen {
+		return false
+	}
+	re, err := regexp.Compile(p)
+	return err == nil && re.NumSubexp() <= TextMaxPatternGroups
 }
 
 // CommandsFor returns the commands one capability accepts: those of its
-// type, without optional ones its attributes (a JSON object) do not enable.
+// type, without optional ones its attributes (a JSON object) do not enable,
+// and with parameters bounded by the attributes (text length and pattern,
+// the keys of a media player).
 func CommandsFor(t CapType, attrs json.RawMessage) []CommandSpec {
 	all := Commands(t)
 	opt := optionalCommands[t]
-	if len(opt) == 0 {
+	if len(opt) == 0 && t != CapText {
 		return all
 	}
 	var a map[string]any
 	_ = json.Unmarshal(attrs, &a)
 	out := all[:0]
 	for _, c := range all {
-		if flag, ok := opt[c.Name]; ok && a[flag] != true {
+		if allowed, ok := opt[c.Name]; ok && !allowed(a) {
 			continue
+		}
+		switch {
+		case t == CapText && c.Name == "set_value":
+			minLen, maxLen, pattern, ok := TextBounds(a)
+			if !ok {
+				continue
+			}
+			c.Params[0].MinLen, c.Params[0].MaxLen, c.Params[0].Pattern = minLen, maxLen, pattern
+		case t == CapMediaPlayer && c.Name == "send_key":
+			// Only the keys the device declares; without a list any key name.
+			c.Params[0].Enum = stringList(a["keys"])
 		}
 		out = append(out, c)
 	}
@@ -161,6 +285,7 @@ var displayCompat = map[DisplayType][]CapType{
 	"smoke":        {CapBinarySensor},
 	"co":           {CapBinarySensor},
 	"connectivity": {CapBinarySensor}, // online/reachable: connected or disconnected
+	"presence":     {CapBinarySensor}, // a person: on = at home / online
 	"temperature":  {CapSensor},
 	"humidity":     {CapSensor},
 	"battery":      {CapSensor},
@@ -177,6 +302,8 @@ var displayCompat = map[DisplayType][]CapType{
 	"alarm":         {CapAlarm},
 	"sensor":        {CapSensor},
 	"binary_sensor": {CapBinarySensor},
+	"text":          {CapText},
+	"announce":      {CapText}, // text that is spoken or shown, not stored (a speaker's announcement)
 	"number":        {CapNumber},
 	"select":        {CapSelect},
 	"camera":        {CapCamera},
@@ -228,6 +355,23 @@ func EffectiveDisplayType(c Capability, deviceCategory string) DisplayType {
 		}
 	}
 	return DisplayType(c.Type)
+}
+
+// IsAnnounce reports whether c is a text capability in announce mode:
+// attributes.mode "announce" or the display type "announce". The text is
+// spoken or shown, not stored, so a command on it sets no desired state
+// and is not confirmed by a reported value.
+func IsAnnounce(c Capability) bool {
+	if c.Type != CapText {
+		return false
+	}
+	if EffectiveDisplayType(c, "") == "announce" {
+		return true
+	}
+	var a struct {
+		Mode string `json:"mode"`
+	}
+	return len(c.Attributes) > 0 && json.Unmarshal(c.Attributes, &a) == nil && a.Mode == "announce"
 }
 
 // KnownCapType reports whether t is a capability type.

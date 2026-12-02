@@ -44,6 +44,7 @@ export const TypeSelect = "select";
 export const TypeCamera = "camera";
 export const TypeMediaPlayer = "media_player";
 export const TypeButton = "button";
+export const TypeText = "text";
 export const TypeEvent = "event";
 export const TypeGeneric = "generic";
 

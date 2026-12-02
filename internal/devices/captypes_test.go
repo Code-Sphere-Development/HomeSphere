@@ -31,7 +31,7 @@ func TestCommandsTableMatchesSpec(t *testing.T) {
 	}
 	for typ, want := range map[CapType]int{
 		CapLock: 3, CapCover: 4, CapClimate: 2, CapFan: 3, CapVacuum: 4, CapAlarm: 4,
-		CapNumber: 1, CapSelect: 1, CapMediaPlayer: 7, CapButton: 1, CapSwitch: 3, CapLight: 6,
+		CapNumber: 1, CapSelect: 1, CapText: 1, CapMediaPlayer: 13, CapButton: 1, CapSwitch: 3, CapLight: 6,
 	} {
 		if got := len(Commands(typ)); got != want {
 			t.Errorf("%s: %d commands, want %d", typ, got, want)

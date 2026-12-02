@@ -9,9 +9,12 @@ import (
 	"log/slog"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"smarthome/internal/audit"
 	"smarthome/internal/events"
@@ -886,8 +889,23 @@ func validateCommand(specs []CommandSpec, cmd Command) (Command, error) {
 	if spec == nil {
 		return Command{}, fmt.Errorf("%w: unknown command %q", ErrInvalidCommand, cmd.Name)
 	}
-	if len(cmd.Args) != len(spec.Params) {
+	required := 0
+	for _, p := range spec.Params {
+		if !p.Optional {
+			required++
+		}
+	}
+	if len(cmd.Args) < required || len(cmd.Args) > len(spec.Params) {
 		return Command{}, fmt.Errorf("%w: %s takes %d argument(s)", ErrInvalidCommand, cmd.Name, len(spec.Params))
+	}
+	for name := range cmd.Args {
+		known := false
+		for _, p := range spec.Params {
+			known = known || p.Name == name
+		}
+		if !known {
+			return Command{}, fmt.Errorf("%w: %s: unknown argument %q", ErrInvalidCommand, cmd.Name, name)
+		}
 	}
 	out := Command{Name: cmd.Name}
 	if len(spec.Params) > 0 {
@@ -895,6 +913,9 @@ func validateCommand(specs []CommandSpec, cmd Command) (Command, error) {
 	}
 	for _, p := range spec.Params {
 		v, ok := cmd.Args[p.Name]
+		if !ok && p.Optional {
+			continue
+		}
 		if !ok {
 			return Command{}, fmt.Errorf("%w: %s: missing %s", ErrInvalidCommand, cmd.Name, p.Name)
 		}
@@ -916,12 +937,53 @@ func validateCommand(specs []CommandSpec, cmd Command) (Command, error) {
 			if !ok || strings.TrimSpace(s) == "" || len(s) > maxStringArg {
 				return Command{}, fmt.Errorf("%w: %s: %s must be a non-empty string", ErrInvalidCommand, cmd.Name, p.Name)
 			}
+			if len(p.Enum) > 0 && !slices.Contains(p.Enum, s) {
+				return Command{}, fmt.Errorf("%w: %s: %s is not an accepted value", ErrInvalidCommand, cmd.Name, p.Name)
+			}
+			out.Args[p.Name] = s
+		case ParamBool:
+			b, ok := v.(bool)
+			if !ok {
+				return Command{}, fmt.Errorf("%w: %s: %s must be true or false", ErrInvalidCommand, cmd.Name, p.Name)
+			}
+			out.Args[p.Name] = b
+		case ParamText:
+			s, ok := v.(string)
+			if !ok || !validText(s, p) {
+				return Command{}, fmt.Errorf("%w: %s: %s is not an accepted text", ErrInvalidCommand, cmd.Name, p.Name)
+			}
 			out.Args[p.Name] = s
 		default:
 			return Command{}, fmt.Errorf("%w: %s: unsupported parameter kind", ErrInvalidCommand, cmd.Name)
 		}
 	}
 	return out, nil
+}
+
+// validText checks a free text against the parameter's length bounds
+// (counted in characters), a pattern that must match all of it, and that it
+// holds no control characters (newline and tab excepted).
+func validText(s string, p ParamSpec) bool {
+	maxLen := p.MaxLen
+	if maxLen <= 0 || maxLen > TextHardMax {
+		maxLen = TextHardMax
+	}
+	n := utf8.RuneCountInString(s)
+	if !utf8.ValidString(s) || n < p.MinLen || n > maxLen {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return false
+		}
+	}
+	if p.Pattern != "" {
+		re, err := regexp.Compile(`^(?:` + p.Pattern + `)$`)
+		if err != nil || !re.MatchString(s) {
+			return false
+		}
+	}
+	return true
 }
 
 func toNumber(v any) (float64, bool) {
@@ -968,6 +1030,10 @@ var desiredKeys = map[string]struct{ key, arg string }{
 	"set_value":              {"value", "value"},
 	"select_option":          {"option", "option"},
 	"set_volume":             {"volume", "value"},
+	"mute":                   {"muted", "muted"},
+	"select_source":          {"source", "source"},
+	"shuffle":                {"shuffle", "shuffle"},
+	"repeat":                 {"repeat", "mode"},
 }
 
 // ExpectedReported returns the reported keys a command leads to (as Execute
@@ -1009,6 +1075,9 @@ func ExpectedReported(cmd Command, reported json.RawMessage) map[string]any {
 // desiredFor returns the desired state a command leads to, or nil for
 // commands without a predictable state (stop, press, next, open, …).
 func desiredFor(t execTarget, cmd Command) json.RawMessage {
+	if IsAnnounce(t.cap) {
+		return nil // spoken or shown, nothing the device reports back
+	}
 	var d map[string]any
 	switch cmd.Name {
 	case "turn_on", "turn_off":

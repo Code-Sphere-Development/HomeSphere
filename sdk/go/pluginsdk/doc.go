@@ -74,10 +74,44 @@
 //	value               number   number: set_value
 //	option              string   select: select_option
 //	volume              number   media_player: set_volume (0–100)
+//	muted               bool     media_player: mute {muted}
+//	source              string   media_player: select_source {source}
+//	shuffle             bool     media_player: shuffle {shuffle}
+//	repeat              string   media_player: repeat {mode} (off | all | one)
+//	value               string   text: set_value {value}
 //	event               string   event: no commands; EventPress, EventDoublePress, … or a
 //	                             vendor name, passed through unchanged
 //	seq                 number   event: increases with every occurrence, so the same
 //	                             event twice in a row is told apart
+//
+// # Media players and text
+//
+// A media player always accepts turn_on, turn_off, play, pause, next,
+// previous and set_volume. Its further commands are offered only when the
+// capability lists them in the attribute "supported_commands" (an array of
+// strings): mute {muted: bool}, select_source {source: string}, shuffle
+// {shuffle: bool}, repeat {mode: "off"|"all"|"one"}, play_media {id: string,
+// kind?: string} and send_key {key: string}. Further attributes: "source_list"
+// (array of source names), "media_list" (array of {id, name, kind}: playlists,
+// channels, apps for play_media) and "keys" (the key names send_key accepts;
+// the core rejects others; the web shows a remote control for up, down, left,
+// right, select, back, home, menu, play_pause, volume_up, volume_down,
+// channel_up and channel_down and a list for the rest). Besides the state keys
+// above a media player may report media_title, media_artist, media_album,
+// media_image_url (rendered only if https), position and duration (seconds).
+//
+// A capability of type TypeText is writable free text (command set_value
+// {value: string}, state key "value"). Attributes: "min_length" (default 0),
+// "max_length" (default 255, at most 1000) and "pattern" (a Go regexp the
+// whole text must match, at most 200 bytes and 10 groups; an invalid pattern
+// makes the core offer no command). Lengths count characters; control
+// characters other than newline and tab are rejected. With the attribute
+// mode "announce" (or DisplayHint "announce") the text is spoken or shown
+// and not stored (a speaker's announcement): the core then expects no
+// reported value as confirmation.
+//
+// A binary_sensor with DisplayHint "presence" is a person: on = at home or
+// online, off = away or offline.
 //
 // Commands without a predictable result (open, close, stop, press, play,
 // next, …) expect no state; report what the device does anyway. Availability

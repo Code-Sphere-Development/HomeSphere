@@ -19,6 +19,8 @@ const (
 	ParamNumber = "number"
 	ParamString = "string"
 	ParamColor  = "color" // "#rrggbb"
+	ParamBool   = "bool"
+	ParamText   = "text" // free text, bounded by the capability's min_length, max_length and pattern attributes
 )
 
 // Param describes one command parameter; Min and Max are nil if unbounded.
@@ -27,6 +29,10 @@ type Param struct {
 	Kind string   `json:"kind"`
 	Min  *float64 `json:"min,omitempty"`
 	Max  *float64 `json:"max,omitempty"`
+	// Enum, if set, lists the only accepted values of a string parameter.
+	Enum []string `json:"enum,omitempty"`
+	// Optional parameters may be omitted.
+	Optional bool `json:"optional,omitempty"`
 }
 
 // Command describes a command a capability type accepts.
@@ -79,6 +85,10 @@ func Commands(t string) []Command {
 		out[i] = Command{Name: c.Name, Params: append([]Param(nil), c.Params...)}
 		for j, p := range out[i].Params {
 			p.Min, p.Max = copyFloat(p.Min), copyFloat(p.Max)
+			p.Enum = append([]string(nil), p.Enum...)
+			if len(p.Enum) == 0 {
+				p.Enum = nil
+			}
 			out[i].Params[j] = p
 		}
 	}

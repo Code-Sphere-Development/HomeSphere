@@ -72,6 +72,7 @@ const (
 	TypeCamera       = "camera"
 	TypeMediaPlayer  = "media_player"
 	TypeButton       = "button"
+	TypeText         = "text"
 	TypeEvent        = "event"
 	TypeGeneric      = "generic"
 )
