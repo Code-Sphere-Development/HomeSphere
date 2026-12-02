@@ -17,6 +17,9 @@ test('sanitizeCatalog leaves out a language over the size cap', () => {
 
 test('sanitizeCatalog does not let a key reach the prototype', () => {
   const c = sanitizeCatalog({ de: JSON.parse('{"__proto__":"evil","a":"b"}') });
-  expect(Object.getPrototypeOf(c.de)).toBe(Object.prototype);
+  // Null prototypes: "__proto__" is a plain own key, never the prototype.
+  expect(Object.getPrototypeOf(c.de)).toBeNull();
+  expect(Object.getPrototypeOf(c)).toBeNull();
   expect(c.de.a).toBe('b');
+  expect(Object.hasOwn(c.de, '__proto__')).toBe(true);
 });

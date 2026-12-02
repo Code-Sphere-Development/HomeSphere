@@ -189,7 +189,9 @@ export function startRuntime(win: Window = window, env: RuntimeEnv = browserEnv)
 /** Runs one frame after its init message. Exported for tests. */
 export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort, env: RuntimeEnv = browserEnv): void {
   const doc = win.document;
-  let lang = typeof init.lang === 'string' ? init.lang : 'de';
+  // Only a plain language tag ("de", "en", "de-AT"): it selects a catalog.
+  const validLang = (v: unknown): v is string => typeof v === 'string' && /^[a-z]{2}(-[A-Za-z]{2})?$/.test(v);
+  let lang = validLang(init.lang) ? init.lang.slice(0, 2) : 'de';
   const states = new Map<string, CapState>();
   const listeners = new Set<(capId: string, state: CapState) => void>();
   let props: PropsData | null = null;
@@ -210,7 +212,7 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
   const client = portClient(port, (push, data) => {
     if (push === 'theme') {
       const t = data as { lang?: unknown } & Partial<ThemeData>;
-      if (typeof t?.lang === 'string') lang = t.lang;
+      if (validLang(t?.lang)) lang = t.lang.slice(0, 2);
       applyTheme(doc, t, t?.lang);
     } else if (push === 'props' && typeof data === 'object' && data !== null) {
       props = data as PropsData;
@@ -295,8 +297,9 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
       t(key: string): string {
         const k = String(key);
         for (const l of [lang, 'de', 'en']) {
+          if (!Object.hasOwn(messages, l)) continue;
           const m = messages[l];
-          if (m !== undefined && Object.hasOwn(m, k)) return m[k];
+          if (m !== undefined && Object.hasOwn(m, k)) return String(m[k]);
         }
         return k;
       },

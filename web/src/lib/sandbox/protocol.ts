@@ -92,16 +92,27 @@ const CATALOG_LANGS = ['de', 'en'] as const;
  * MAX_CATALOG_BYTES is left out altogether. Used by both sides.
  */
 export function sanitizeCatalog(raw: unknown): Catalog {
-  const out: Catalog = {};
+  const out: Catalog = Object.create(null);
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out;
   for (const lang of CATALOG_LANGS) {
     if (!Object.hasOwn(raw, lang)) continue;
     const msgs = (raw as Record<string, unknown>)[lang];
     if (typeof msgs !== 'object' || msgs === null || Array.isArray(msgs)) continue;
+    // Null prototypes throughout; the size is counted while copying, so an
+    // oversized catalog is dropped without building it completely.
     const clean: Record<string, string> = Object.create(null);
-    for (const [k, v] of Object.entries(msgs)) if (typeof v === 'string') clean[k] = v;
-    if (JSON.stringify(clean).length > MAX_CATALOG_BYTES) continue;
-    out[lang] = Object.assign({}, clean);
+    let size = 0;
+    let fits = true;
+    for (const [k, v] of Object.entries(msgs)) {
+      if (typeof v !== 'string') continue;
+      size += k.length + v.length + 6;
+      if (size > MAX_CATALOG_BYTES) {
+        fits = false;
+        break;
+      }
+      clean[k] = v;
+    }
+    if (fits) out[lang] = clean;
   }
   return out;
 }

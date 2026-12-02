@@ -1,3 +1,4 @@
+import { MAX_CATALOG_BYTES } from './sandbox/protocol';
 import { get } from 'svelte/store';
 import { API_BASE, request } from './api';
 import { locale, t } from './i18n';
@@ -107,7 +108,13 @@ export async function fetchPluginCatalog(plugin: PluginUI, fetcher: typeof fetch
       try {
         const res = await fetcher(`${base}/${lang}.json`, { credentials: 'same-origin' });
         if (!res.ok) return;
-        const msgs: unknown = await res.json();
+        // Bounded before parsing: a translation file larger than the
+        // frame accepts is not read into memory as an object at all.
+        const len = Number(res.headers.get('content-length') ?? '0');
+        if (len > MAX_CATALOG_BYTES) return;
+        const text = await res.text();
+        if (text.length > MAX_CATALOG_BYTES) return;
+        const msgs: unknown = JSON.parse(text);
         if (!msgs || typeof msgs !== 'object' || Array.isArray(msgs)) return;
         loaded[lang] = Object.fromEntries(Object.entries(msgs).filter(([, v]) => typeof v === 'string')) as Record<string, string>;
       } catch {
