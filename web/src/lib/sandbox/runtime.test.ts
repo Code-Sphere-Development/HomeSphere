@@ -2,6 +2,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import type { WidgetHost } from '../widgets/contract';
 import { INIT_TYPE, type InitData } from './protocol';
+import { Window as HappyWindow } from 'happy-dom';
 import { runFrame, startRuntime, type RuntimeEnv } from './runtime';
 
 /** The test widget: records the properties it gets. */
@@ -202,4 +203,41 @@ test('runtime defines window.smarthome before a page module is evaluated', async
   const { requests } = start(init({ kind: 'page', script: 'page.js', element: 'x-page-probe' }), e);
   await vi.waitFor(() => expect(requests.map((r) => r.op)).toContain('ready'));
   expect(typeof seenAtImport).toBe('function');
+});
+
+test('runtime page t() returns the plugin text, also while the module is evaluated', async () => {
+  // Needs its own window: window.smarthome is defined once and cannot be replaced.
+  const win = new HappyWindow({ url: 'http://localhost/sandbox/tok/frame.html' }) as any;
+  const w = win as unknown as { smarthome?: { t(k: string): string } };
+  const atImport: string[] = [];
+  const e = env({
+    importModule: vi.fn(async () => {
+      atImport.push(w.smarthome!.t('a'), w.smarthome!.t('only.de'), w.smarthome!.t('missing'), w.smarthome!.t('toString'));
+      win.customElements.define('x-page-t', class extends (win.HTMLElement as typeof HTMLElement) {});
+    }),
+    whenDefined: (el) => win.customElements.whenDefined(el)
+  });
+  const ch = new MessageChannel();
+  ports.push(ch.port1, ch.port2);
+  const requests: { op: string }[] = [];
+  ch.port1.onmessage = (ev) => requests.push(ev.data);
+  runFrame(
+    win,
+    init({
+      kind: 'page',
+      script: 'page.js',
+      element: 'x-page-t',
+      lang: 'en',
+      messages: { de: { a: 'A de', 'only.de': 'Nur de' }, en: { a: 'A en' } }
+    }),
+    ch.port2,
+    e
+  );
+  await vi.waitFor(() => expect(requests.map((r) => r.op)).toContain('ready'));
+  // Current language, then German, else the key (inherited names are no keys).
+  expect(atImport).toEqual(['A en', 'Nur de', 'missing', 'toString']);
+  ch.port1.postMessage({ push: 'theme', data: { vars: {}, scheme: 'dark', lang: 'de' } });
+  await vi.waitFor(() => expect(w.smarthome!.t('a')).toBe('A de'));
+  ch.port1.postMessage({ push: 'theme', data: { vars: {}, scheme: 'dark', lang: 'fr' } });
+  await vi.waitFor(() => expect(w.smarthome!.t('a')).toBe('A de'));
 });

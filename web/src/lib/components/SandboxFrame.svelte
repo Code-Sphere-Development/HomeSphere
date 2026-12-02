@@ -5,7 +5,7 @@
   import { locale } from '$lib/i18n';
   import { createBridge as createPluginBridge } from '$lib/plugins';
   import { createBridge, type Bridge, type BridgeHandlers } from '$lib/sandbox/bridge';
-  import { INIT_TYPE, MAX_PAGE_HEIGHT, navigateTarget } from '$lib/sandbox/protocol';
+  import { INIT_TYPE, MAX_PAGE_HEIGHT, navigateTarget, sanitizeCatalog, type Catalog } from '$lib/sandbox/protocol';
   import { refreshDelay, type TokenLifetime } from '$lib/sandbox/refresh';
   import { currentTheme } from '$lib/sandbox/theme';
   import type { HistoryRange, WidgetHost, WidgetProps } from '$lib/widgets/contract';
@@ -28,6 +28,7 @@
     script,
     element,
     page = '',
+    messages,
     widgetType = '',
     capabilityIds = [],
     widgetProps,
@@ -42,6 +43,8 @@
     element: string;
     /** Pages: the page ID. */
     page?: string;
+    /** Pages: the plugin's translations (language → key → text), given to the frame with its init. */
+    messages?: Catalog;
     /** Widgets: the widget type. */
     widgetType?: string;
     /** Widgets: the bound capabilities (their snapshots open under the token). */
@@ -226,7 +229,15 @@
         const channel = new MessageChannel();
         bridge = createBridge(channel.port1, handlers, { onOverload });
         win.postMessage(
-          { type: INIT_TYPE, kind, script, element, lang: $locale, theme: currentTheme() },
+          {
+            type: INIT_TYPE,
+            kind,
+            script,
+            element,
+            lang: $locale,
+            theme: currentTheme(),
+            ...(kind === 'page' ? { messages: sanitizeCatalog(untrack(() => messages)) } : {})
+          },
           '*',
           [channel.port2]
         );

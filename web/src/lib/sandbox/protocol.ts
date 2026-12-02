@@ -74,6 +74,36 @@ export interface InitData {
   element: string;
   lang: string;
   theme: ThemeData;
+  /** Pages: the plugin's translations by language ("de", "en"), see sanitizeCatalog. */
+  messages?: Catalog;
+}
+
+/** A plugin's translations: language → key → text. */
+export type Catalog = Record<string, Record<string, string>>;
+
+/** Largest catalog (per language, as JSON) the frame is given; the core caps the files alike. */
+export const MAX_CATALOG_BYTES = 64 * 1024;
+/** The languages a catalog may hold. */
+const CATALOG_LANGS = ['de', 'en'] as const;
+
+/**
+ * Reduces anything to a catalog the frame may be given: only the known
+ * languages, only string values, and a language whose strings exceed
+ * MAX_CATALOG_BYTES is left out altogether. Used by both sides.
+ */
+export function sanitizeCatalog(raw: unknown): Catalog {
+  const out: Catalog = {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out;
+  for (const lang of CATALOG_LANGS) {
+    if (!Object.hasOwn(raw, lang)) continue;
+    const msgs = (raw as Record<string, unknown>)[lang];
+    if (typeof msgs !== 'object' || msgs === null || Array.isArray(msgs)) continue;
+    const clean: Record<string, string> = Object.create(null);
+    for (const [k, v] of Object.entries(msgs)) if (typeof v === 'string') clean[k] = v;
+    if (JSON.stringify(clean).length > MAX_CATALOG_BYTES) continue;
+    out[lang] = Object.assign({}, clean);
+  }
+  return out;
 }
 
 /** The data of the `state` push: the current state of one bound capability. */

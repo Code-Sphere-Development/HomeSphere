@@ -92,3 +92,14 @@ test('the bridge resolves the open plugin\'s own keys first, then the core\'s', 
   await loadPluginTranslations({ ...plugin, translations_url: '/api/v1/plugins/other/assets/i18n' }, fetcher);
   expect(bridge.t('sim.control.title')).toBe('sim.control.title');
 });
+
+test('fetchPluginCatalog returns the plugin\'s files by language, strings only, and nothing for foreign URLs', async () => {
+  const { fetchPluginCatalog } = await import('./plugins');
+  const fetcher = (async (url: string) =>
+    url === '/api/v1/plugins/sim/assets/i18n/de.json'
+      ? new Response(JSON.stringify({ a: 'A', n: 5 }), { status: 200 })
+      : new Response('', { status: 404 })) as unknown as typeof fetch;
+  const plugin = { plugin_id: 'sim', name: { de: 'Simulator' }, pages: [], actions: [], translations_url: '/api/v1/plugins/sim/assets/i18n' };
+  expect(await fetchPluginCatalog(plugin, fetcher)).toEqual({ de: { a: 'A' } });
+  expect(await fetchPluginCatalog({ ...plugin, translations_url: '/api/v1/plugins/other/assets/i18n' }, fetcher)).toEqual({});
+});

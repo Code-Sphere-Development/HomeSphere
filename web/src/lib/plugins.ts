@@ -94,9 +94,13 @@ let pluginCatalog: Record<string, Record<string, string>> = {};
  * keys then fall back to the core's catalog.
  */
 export async function loadPluginTranslations(plugin: PluginUI, fetcher: typeof fetch = fetch): Promise<void> {
+  pluginCatalog = await fetchPluginCatalog(plugin, fetcher);
+}
+
+/** The plugin's translation files by language (what loadPluginTranslations keeps); empty without any. */
+export async function fetchPluginCatalog(plugin: PluginUI, fetcher: typeof fetch = fetch): Promise<Record<string, Record<string, string>>> {
   const base = plugin.translations_url;
-  pluginCatalog = {};
-  if (!base || !base.startsWith(`${API_BASE}/plugins/${encodeURIComponent(plugin.plugin_id)}/assets/`)) return;
+  if (!base || !base.startsWith(`${API_BASE}/plugins/${encodeURIComponent(plugin.plugin_id)}/assets/`)) return {};
   const loaded: Record<string, Record<string, string>> = {};
   await Promise.all(
     PLUGIN_LANGUAGES.map(async (lang) => {
@@ -111,7 +115,7 @@ export async function loadPluginTranslations(plugin: PluginUI, fetcher: typeof f
       }
     })
   );
-  pluginCatalog = loaded;
+  return loaded;
 }
 
 /** A key from the open plugin's catalog (current language, then German, English), else the core's. */

@@ -120,6 +120,29 @@ test('SandboxFrame asks a page token for its plugin page', async () => {
   expect(api.request).toHaveBeenCalledWith('POST', '/sandbox/tokens', { kind: 'page', origin: 'plugin:shop', page: 'main' });
 });
 
+test('SandboxFrame gives a page only the bounded, string-only catalog in its init message', async () => {
+  const { container } = renderDetached({
+    kind: 'page',
+    origin: 'plugin:shop',
+    page: 'main',
+    script: 'ui/page.js',
+    element: 'shop-page',
+    messages: { de: { a: 'A', bad: 5 }, en: { huge: 'x'.repeat(70_000) }, fr: { a: 'F' } },
+    onError: vi.fn()
+  });
+  const frame = await waitFor(() => {
+    const f = container.querySelector('iframe');
+    expect(f).not.toBeNull();
+    return f!;
+  });
+  const post = vi.fn();
+  Object.defineProperty(frame, 'contentWindow', { value: { postMessage: post } });
+  frame.dispatchEvent(new Event('load'));
+  const [msg, , transfer] = post.mock.calls[0] as unknown as [Record<string, unknown>, string, MessagePort[]];
+  expect(msg.messages).toEqual({ de: { a: 'A' } });
+  transfer[0].close();
+});
+
 /** Waits for the frame's (current) iframe other than `not`, plays its load and returns the frame's port. */
 async function loadFrame(container: HTMLElement, not: HTMLIFrameElement | null = null) {
   const frame = await waitFor(() => {

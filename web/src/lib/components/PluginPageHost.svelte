@@ -4,7 +4,7 @@
   import SandboxFrame from './SandboxFrame.svelte';
   import { API_BASE } from '$lib/api';
   import { t } from '$lib/i18n';
-  import { loadPluginTranslations, markPluginPageLoaded, pageScript } from '$lib/plugins';
+  import { fetchPluginCatalog, loadPluginTranslations, markPluginPageLoaded, pageScript } from '$lib/plugins';
   import { SCRIPT_RE } from '$lib/sandbox/protocol';
   import { app } from '$lib/stores/app';
 
@@ -40,6 +40,22 @@
 
   let host = $state<HTMLDivElement>();
   let error = $state('');
+  // The plugin's texts for the sandbox frame; the frame starts once they are in (null: loading).
+  let sandboxMessages = $state<Record<string, Record<string, string>> | null>(null);
+
+  $effect(() => {
+    void pluginId;
+    sandboxMessages = null;
+    if (!sandboxed) return;
+    let cancelled = false;
+    const forPlugin = untrack(() => plugin);
+    (forPlugin ? fetchPluginCatalog(forPlugin) : Promise.resolve({})).then((c) => {
+      if (!cancelled) sandboxMessages = c;
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
 
   // A sandboxed page starts without the error of the page shown before.
   $effect(() => {
@@ -94,11 +110,12 @@
     <div class="plugin-host" bind:this={host}></div>
   {:else if !sandboxScript}
     <p class="error" role="alert">{t('plugins.invalid_page')}</p>
-  {:else if !error}
+  {:else if !error && sandboxMessages}
     <SandboxFrame
       kind="page"
       origin="plugin:{pluginId}"
       page={pageId}
+      messages={sandboxMessages}
       script={sandboxScript}
       element={elementName}
       onError={() => (error = t('plugins.load_failed'))}

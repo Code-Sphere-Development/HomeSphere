@@ -3,6 +3,7 @@ import {
   ELEMENT_NAME_RE,
   INIT_TYPE,
   SCRIPT_RE,
+  sanitizeCatalog,
   THEME_VAR_RE,
   type InitData,
   type Op,
@@ -249,6 +250,9 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
   const body = doc.body ?? root.appendChild(doc.createElement('body'));
   body.style.margin = '0';
 
+  // Copied and bounded again: the init message is data of the platform, but cheap to check.
+  const messages = sanitizeCatalog(init.messages);
+
   const kind = init.kind;
   const script = init.script;
   const element = init.element;
@@ -285,8 +289,16 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
         if (payload !== undefined) args.payload = payload;
         return client.call('pluginAction', args);
       },
+      // Same lookup as pluginT outside: the plugin's catalog in the current
+      // language, German, English; the core's catalog is not in the frame,
+      // so an unknown key comes back unchanged.
       t(key: string): string {
-        return String(key);
+        const k = String(key);
+        for (const l of [lang, 'de', 'en']) {
+          const m = messages[l];
+          if (m !== undefined && Object.hasOwn(m, k)) return m[k];
+        }
+        return k;
       },
       navigate(path: string): Promise<unknown> {
         return client.call('navigate', { path: String(path) });
