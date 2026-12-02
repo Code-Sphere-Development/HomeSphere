@@ -39,7 +39,7 @@ func set(d ...devices.DisplayType) map[devices.DisplayType]bool {
 
 var templates = []Template{
 	{ID: TemplateLighting, Title: "Beleuchtung", Icon: "mdi:lightbulb-group", Available: true, shows: set("light")},
-	{ID: TemplateEnergy, Title: "Energie", Icon: "mdi:lightning-bolt"},
+	{ID: TemplateEnergy, Title: "Energie", Icon: "mdi:lightning-bolt", Available: true},
 	{ID: TemplateTodo, Title: "Aufgaben", Icon: "mdi:checkbox-marked-outline", Available: true},
 	{ID: TemplateCalendar, Title: "Kalender", Icon: "mdi:calendar", Available: true},
 	{ID: TemplateMedia, Title: "Medien", Icon: "mdi:television-play", Available: true, shows: set("media_player")},
@@ -51,9 +51,9 @@ var templates = []Template{
 }
 
 // defaultTemplates are created on the first start. Installations that
-// started before a template was added (Aufgaben, Kalender) get it from the
-// template picker, not automatically.
-var defaultTemplates = []string{TemplateLighting, TemplateTodo, TemplateCalendar, TemplateMedia, TemplateSecurity, TemplateClimate, TemplateHealth}
+// started before a template was added (Aufgaben, Kalender, Energie) get it
+// from the template picker, not automatically.
+var defaultTemplates = []string{TemplateLighting, TemplateEnergy, TemplateTodo, TemplateCalendar, TemplateMedia, TemplateSecurity, TemplateClimate, TemplateHealth}
 
 // followsViewer tells the templates whose dashboards follow each viewer's
 // rights on something besides devices (task lists, calendars) and are open

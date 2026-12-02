@@ -94,7 +94,7 @@ func TestDashboardAdminCRUDAndAudit(t *testing.T) {
 		t.Fatalf("second slug %q", s2)
 	}
 	for _, bad := range []map[string]any{{"title": ""}, {"title": "x", "slug": "new"}, {"title": "x", "slug": "Bad Slug"},
-		{"title": "x", "template": "energy"}, {"title": "x", "bogus": 1}} {
+		{"title": "x", "template": "nonexistent"}, {"title": "x", "bogus": 1}} {
 		if r := admin.do("POST", "/api/v1/admin/dashboards", bad); r.status != 400 {
 			t.Errorf("create %v: %d %s", bad, r.status, r.raw)
 		}
@@ -147,7 +147,7 @@ func TestDashboardTemplatesEndpointOffersDeleted(t *testing.T) {
 	}
 	r := admin.do("GET", dashPath+"/templates", nil)
 	tpls := listOf(r, "templates")
-	if r.status != 200 || len(tpls) != 8 || tpls[0]["id"] != "lighting" || tpls[0]["exists"] != true || tpls[1]["available"] != false {
+	if r.status != 200 || len(tpls) != 8 || tpls[0]["id"] != "lighting" || tpls[0]["exists"] != true || tpls[1]["available"] != true {
 		t.Fatalf("%d %s", r.status, r.raw)
 	}
 	var id string

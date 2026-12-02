@@ -506,7 +506,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// EnsureDefaults creates the standard dashboards (Beleuchtung, Aufgaben,
+// EnsureDefaults creates the standard dashboards (Beleuchtung, Energie, Aufgaben,
 // Kalender, Medien, Sicherheit, Raumklima, Wartung/Health) on the very first
 // start. They are open to every signed-in user (New); Aufgaben only to
 // whoever sees a task list, Kalender to whoever sees a calendar (see

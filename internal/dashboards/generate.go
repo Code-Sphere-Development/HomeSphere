@@ -146,7 +146,8 @@ type TaskList struct {
 // size for ff and is placed (Place), so the result fits the grid of ff
 // without gaps beyond what the sizes force. The layout has one tab, main,
 // with the subheader chips of subheaderFor. Templates without device content (and unknown
-// ones) yield no sections. The Aufgaben dashboard is made from
+// ones) yield no sections. The Energie dashboard is made from the power and
+// energy sensors the viewer sees (generateEnergy). The Aufgaben dashboard is made from
 // lists, the task lists the viewer may see (in their order), instead; the
 // Kalender dashboard is the same for everyone (its widgets show the
 // calendars each viewer may see).
@@ -165,6 +166,8 @@ func Generate(template string, visible []devices.DeviceView, lists []TaskList, f
 			{ID: "w1", Type: "health_list", W: w, H: 4},
 			{ID: "w2", Type: "battery_list", W: w, H: 4}}})
 		return withSubheader(Place(singleTab(false, secs), cols), subheaderFor(template, visible, lists))
+	case TemplateEnergy:
+		return generateEnergy(visible, ff)
 	case TemplateTodo:
 		return withSubheader(generateTodo(lists, ff), subheaderFor(template, visible, lists))
 	case TemplateCalendar:
@@ -293,12 +296,87 @@ func subheaderFor(template string, visible []devices.DeviceView, lists []TaskLis
 		if len(lists) > 0 {
 			add("info_tasks", SubWidget{}, nil)
 		}
+	case TemplateEnergy:
+		power, meter := energySources(visible)
+		if power {
+			add("info_power", SubWidget{}, nil)
+		}
+		if meter {
+			add("info_energy", SubWidget{}, nil)
+		}
 	case TemplateHealth:
 		add("info_health", SubWidget{}, nil)
 	case TemplateCalendar:
 		add("info_calendar", SubWidget{}, nil)
 	}
 	return sub
+}
+
+// Sizes of the Energie dashboard: the consumption chart beside the current
+// power where the grid is wide enough, the per-device table below, all
+// stacked on tablets and phones.
+var (
+	genEnergyUsage    = generated{"energy_usage", tileSize{Size{4, 5}, Size{8, 5}, Size{8, 5}}}
+	genPowerList      = generated{"power_list", tileSize{Size{4, 4}, Size{8, 4}, Size{4, 5}}}
+	genEnergyByDevice = generated{"energy_by_device", tileSize{Size{4, 5}, Size{8, 5}, Size{12, 4}}}
+)
+
+// energySources tells whether the viewer sees a device with power (W/kW)
+// and one with an energy counter (kWh). Groups repeat their members and do
+// not count.
+func energySources(visible []devices.DeviceView) (power, meter bool) {
+	for _, d := range visible {
+		if d.IsGroup {
+			continue
+		}
+		for _, c := range d.Capabilities {
+			if c.Level < policy.LevelView {
+				continue
+			}
+			switch kind, _ := devices.EnergyOf(c); kind {
+			case devices.EnergyPower:
+				power = true
+			case devices.EnergyMeter:
+				meter = true
+			}
+		}
+	}
+	return power, meter
+}
+
+// generateEnergy builds the Energie dashboard from what the viewer sees:
+// the consumption chart and the per-device table when there is an energy
+// counter, the list of current power when there is a power sensor, in one
+// untitled section (the widgets read their data themselves, with the
+// viewer's rights). A lone widget takes the full width. Without either
+// there is nothing to show: no sections and no chips, and the page explains
+// what provides energy data.
+func generateEnergy(visible []devices.DeviceView, ff FormFactor) LayoutV2 {
+	cols := Columns(ff)
+	power, meter := energySources(visible)
+	var ws []WidgetV2
+	add := func(g generated, alone bool) {
+		sz := g.size.of(ff)
+		w := WidgetV2{ID: "w" + strconv.Itoa(len(ws)+1), Type: g.typ, W: min(sz.W, cols), H: sz.H}
+		if alone {
+			w.W = cols
+		}
+		ws = append(ws, w)
+	}
+	if meter {
+		add(genEnergyUsage, !power)
+	}
+	if power {
+		add(genPowerList, !meter)
+	}
+	if meter {
+		add(genEnergyByDevice, false)
+	}
+	secs := []SectionV2{}
+	if len(ws) > 0 {
+		secs = append(secs, SectionV2{ID: "s1", Widgets: ws})
+	}
+	return withSubheader(Place(singleTab(false, secs), cols), subheaderFor(TemplateEnergy, visible, nil))
 }
 
 // Sizes of the Aufgaben dashboard: the cleaning plan over the full width

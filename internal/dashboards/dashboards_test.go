@@ -26,7 +26,7 @@ func TestDefaultDashboardsCreatedOnce(t *testing.T) {
 			t.Errorf("%s not in sidebar", d.Title)
 		}
 	}
-	want := []string{"lighting/Beleuchtung/beleuchtung", "todo/Aufgaben/aufgaben", "calendar/Kalender/kalender", "media/Medien/medien",
+	want := []string{"lighting/Beleuchtung/beleuchtung", "energy/Energie/energie", "todo/Aufgaben/aufgaben", "calendar/Kalender/kalender", "media/Medien/medien",
 		"security/Sicherheit/sicherheit", "climate/Raumklima/raumklima", "health/Wartung/Health/wartung-health"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)
@@ -47,7 +47,7 @@ func TestDefaultDashboardsCreatedOnce(t *testing.T) {
 	if err := f.svc.EnsureDefaults(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ = f.svc.List(ctx); len(list) != 6 {
+	if list, _ = f.svc.List(ctx); len(list) != 7 {
 		t.Fatalf("deleted default came back: %d", len(list))
 	}
 }
@@ -87,25 +87,23 @@ func TestDeletedTemplateStillOffered(t *testing.T) {
 	if byID["media"].Exists || !byID["lighting"].Exists {
 		t.Errorf("exists flags wrong: %+v", byID)
 	}
-	for _, id := range []string{"todo", "calendar"} {
+	for _, id := range []string{"energy", "todo", "calendar"} {
 		if !byID[id].Available {
 			t.Errorf("%s must be available", id)
 		}
 	}
-	for _, id := range []string{"energy"} {
-		if byID[id].Available {
-			t.Errorf("%s must be unavailable", id)
-		}
-	}
-	// Creatable again from the template; the unavailable ones are not.
+	// Creatable again from the template; an unknown one is not.
 	if _, err := f.svc.Create(ctx, NewDashboard{Template: "media", ShowInSidebar: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.svc.Create(ctx, NewDashboard{Template: "media", ShowInSidebar: true}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second media: %v", err)
 	}
-	if _, err := f.svc.Create(ctx, NewDashboard{Template: "energy", ShowInSidebar: true}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("energy: %v", err)
+	if _, err := f.svc.Create(ctx, NewDashboard{Template: "energy", ShowInSidebar: true}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("second energy: %v", err)
+	}
+	if _, err := f.svc.Create(ctx, NewDashboard{Template: "nonexistent", ShowInSidebar: true}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown template: %v", err)
 	}
 }
 

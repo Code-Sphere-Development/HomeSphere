@@ -712,3 +712,117 @@ func TestGenerateSubheadersValidate(t *testing.T) {
 		}
 	}
 }
+
+func energyCap(id, unit string, lvl policy.Level) devices.CapabilityView {
+	c := capView(id, id, devices.CapSensor, "sensor", lvl)
+	c.Attributes = json.RawMessage(`{"unit":"` + unit + `"}`)
+	return c
+}
+
+func TestGenerateEnergy(t *testing.T) {
+	both := []devices.DeviceView{devView("d1", "Steckdose", nil, energyCap("p", "W", policy.LevelView), energyCap("e", "kWh", policy.LevelView))}
+	onlyMeter := []devices.DeviceView{devView("d1", "Zähler", nil, energyCap("e", "Wh", policy.LevelView))}
+	onlyPower := []devices.DeviceView{devView("d1", "Herd", nil, energyCap("p", "kW", policy.LevelView))}
+	types := func(l LayoutV2) []string {
+		out := []string{}
+		for _, s := range l.Tabs[0].Sections {
+			for _, w := range s.Widgets {
+				out = append(out, w.Type)
+			}
+		}
+		return out
+	}
+	subs := func(l LayoutV2) []string {
+		out := []string{}
+		for _, s := range l.Tabs[0].Subheader {
+			out = append(out, s.Type)
+		}
+		return out
+	}
+	for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
+		cols := Columns(ff)
+		cases := []struct {
+			name   string
+			vis    []devices.DeviceView
+			widget []string
+			chips  []string
+			full   bool // every widget spans the whole width
+		}{
+			{"both", both, []string{"energy_usage", "power_list", "energy_by_device"}, []string{"info_power", "info_energy"}, false},
+			{"meter only", onlyMeter, []string{"energy_usage", "energy_by_device"}, []string{"info_energy"}, false},
+			{"power only", onlyPower, []string{"power_list"}, []string{"info_power"}, true},
+		}
+		for _, c := range cases {
+			l := Generate("energy", c.vis, nil, ff)
+			if got := types(l); !reflect.DeepEqual(got, c.widget) {
+				t.Errorf("%s/%s: widgets %v want %v", c.name, ff, got, c.widget)
+			}
+			if got := subs(l); !reflect.DeepEqual(got, c.chips) {
+				t.Errorf("%s/%s: chips %v want %v", c.name, ff, got, c.chips)
+			}
+			if err := Validate(l, cols, BuiltinCatalog(), noRefs{}); err != nil {
+				t.Errorf("%s/%s: %v", c.name, ff, err)
+			}
+			for _, w := range l.Tabs[0].Sections[0].Widgets {
+				if w.X == nil || w.Y == nil || *w.X+w.W > cols {
+					t.Errorf("%s/%s: %s outside grid: %+v", c.name, ff, w.ID, w)
+				}
+				if c.full && w.W != cols {
+					t.Errorf("%s/%s: %s not full width: %d", c.name, ff, w.Type, w.W)
+				}
+			}
+		}
+	}
+	// Sizes per form factor (the consumption chart beside the power list on desktop).
+	size := func(ff FormFactor, typ string) [2]int {
+		for _, w := range Generate("energy", both, nil, ff).Tabs[0].Sections[0].Widgets {
+			if w.Type == typ {
+				return [2]int{w.W, w.H}
+			}
+		}
+		t.Fatalf("%s: no %s", ff, typ)
+		return [2]int{}
+	}
+	for typ, want := range map[string]map[FormFactor][2]int{
+		"energy_usage":     {FFPhone: {4, 5}, FFTablet: {8, 5}, FFDesktop: {8, 5}},
+		"power_list":       {FFPhone: {4, 4}, FFTablet: {8, 4}, FFDesktop: {4, 5}},
+		"energy_by_device": {FFPhone: {4, 5}, FFTablet: {8, 5}, FFDesktop: {12, 4}},
+	} {
+		for ff, w := range want {
+			if got := size(ff, typ); got != w {
+				t.Errorf("%s %s: got %v want %v", typ, ff, got, w)
+			}
+		}
+	}
+	// Desktop: chart and power side by side, the table below.
+	d := Generate("energy", both, nil, FFDesktop).Tabs[0].Sections[0].Widgets
+	if *d[0].Y != *d[1].Y || *d[2].Y <= *d[0].Y {
+		t.Errorf("desktop placement: %+v", d)
+	}
+}
+
+func TestGenerateEnergyShowsOnlyWhatTheViewerSees(t *testing.T) {
+	grp := devView("g", "Gruppe", nil, energyCap("ge", "kWh", policy.LevelView), energyCap("gp", "W", policy.LevelView))
+	grp.IsGroup = true
+	number := energyCap("n", "W", policy.LevelView)
+	number.Type = devices.CapNumber // only sensors measure
+	vis := []devices.DeviceView{
+		devView("d1", "Temperatur", nil, capView("t", "t", devices.CapSensor, "temperature", policy.LevelView)),
+		devView("d2", "Versteckt", nil, energyCap("hp", "W", policy.LevelNone), energyCap("he", "kWh", policy.LevelNone)),
+		devView("d3", "Zahl", nil, number),
+		grp,
+	}
+	for _, ff := range []FormFactor{FFPhone, FFDesktop} {
+		l := Generate("energy", vis, nil, ff)
+		// Empty state: no sections (an empty array, not null) and no chips; the page explains.
+		if l.Tabs[0].Sections == nil || len(l.Tabs[0].Sections) != 0 || len(l.Tabs[0].Subheader) != 0 {
+			t.Errorf("%s: %+v", ff, l.Tabs[0])
+		}
+		if err := Validate(l, Columns(ff), BuiltinCatalog(), noRefs{}); err != nil {
+			t.Errorf("%s: %v", ff, err)
+		}
+	}
+	if l := Generate("energy", nil, nil, FFTablet); len(l.Tabs[0].Sections) != 0 {
+		t.Errorf("nothing visible: %+v", l)
+	}
+}
