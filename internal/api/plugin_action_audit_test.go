@@ -16,9 +16,10 @@ func TestActionErrorCode(t *testing.T) {
 		err  error
 		want string
 	}{
-		{&plugins.PluginError{PluginID: "dreame", Code: "login_failed", Message: "secret detail"}, "login_failed"},
-		{fmt.Errorf("wrapped: %w", &plugins.PluginError{Code: "verification_required"}), "verification_required"},
-		{&plugins.PluginError{Code: "bad code with spaces"}, "error"},
+		{&plugins.PluginError{PluginID: "dreame", Code: "login_failed", Message: "secret detail"}, "plugin_login_failed"},
+		{fmt.Errorf("wrapped: %w", &plugins.PluginError{Code: "verification_required"}), "plugin_verification_required"},
+		{&plugins.PluginError{Code: "bad code with spaces"}, CodePluginError},
+		{&plugins.PluginError{Code: "timeout"}, "plugin_timeout"}, // never the core's "timeout"
 		{plugins.ErrTimeout, "timeout"},
 		{devices.ErrUnavailable, "unavailable"},
 		{plugins.ErrInvalidReply, "invalid_reply"},

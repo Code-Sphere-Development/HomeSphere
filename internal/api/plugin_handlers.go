@@ -265,16 +265,17 @@ func (s *server) pluginAction(w http.ResponseWriter, r *http.Request) {
 }
 
 // actionErrorCode names a failed plugin action for the audit log: the
-// plugin's own error code when it gave a well-formed one, else the kind of
-// failure.
+// plugin's own code as "plugin_<code>" (like the API's error codes), so a
+// plugin cannot pass itself off as a failure of the core; unprefixed values
+// are the core's kinds of failure.
 func actionErrorCode(err error) string {
 	var pe *plugins.PluginError
 	switch {
 	case errors.As(err, &pe):
-		if pluginCodeRe.MatchString(pe.Code) {
-			return pe.Code
+		if pluginCodeRe.MatchString(pe.Code) && pe.Code != "error" {
+			return "plugin_" + pe.Code
 		}
-		return "error"
+		return CodePluginError
 	case errors.Is(err, plugins.ErrTimeout):
 		return "timeout"
 	case errors.Is(err, devices.ErrUnavailable):
