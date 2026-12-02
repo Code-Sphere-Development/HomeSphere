@@ -1347,7 +1347,7 @@
       "remote": {
         "title": "Cloud-Sicherung",
         "setup": "Einrichten",
-        "hint": "Jede Sicherung wird zusätzlich verschlüsselt auf ein WebDAV-Verzeichnis (Nextcloud, ownCloud, NAS) oder einen S3-Speicher hochgeladen. Dort werden genauso viele Sicherungen aufbewahrt wie hier.",
+        "hint": "Jede Sicherung wird zusätzlich verschlüsselt auf ein WebDAV-Verzeichnis (Nextcloud, ownCloud, NAS), einen S3-Speicher oder in den App-Ordner von OneDrive hochgeladen. Dort werden genauso viele Sicherungen aufbewahrt wie hier.",
         "url": "WebDAV-Verzeichnis",
         "username": "Benutzername",
         "password": "Passwort",
@@ -1370,12 +1370,29 @@
         "kind": "Art",
         "kinds": {
           "webdav": "WebDAV (Nextcloud, NAS)",
-          "s3": "S3 (AWS, MinIO, Backblaze, Hetzner …)"
+          "s3": "S3 (AWS, MinIO, Backblaze, Hetzner …)",
+          "onedrive": "OneDrive (Microsoft)"
         },
         "s3_url": "Bucket-Adresse (Pfad-Stil, optional mit Ordner)",
         "region": "Region",
         "access_key": "Access Key",
-        "secret_key": "Secret Key"
+        "secret_key": "Secret Key",
+        "client_id": "Client-ID der Entra-App",
+        "tenant": "Kontotyp",
+        "tenants": {
+          "consumers": "Persönliche Microsoft-Konten",
+          "common": "Persönliche sowie Arbeits- oder Schulkonten"
+        },
+        "account": "Konto",
+        "signed_in": "Angemeldet",
+        "signed_out": "Noch nicht angemeldet",
+        "onedrive_hint": "HomeSphere sieht nur den eigenen App-Ordner (Dateien › Apps) in deinem OneDrive. Dafür brauchst du eine kostenlose App-Registrierung als öffentlicher Client in Microsoft Entra; die Schritte stehen in der Dokumentation (Datensicherung).",
+        "login": "Mit Microsoft anmelden",
+        "login_steps": "Öffne diese Adresse und gib den Code ein:",
+        "login_code": "Anmeldecode",
+        "login_waiting": "Warte auf die Bestätigung bei Microsoft …",
+        "login_done": "Angemeldet. Die nächste Sicherung geht nach OneDrive.",
+        "login_failed": "Anmeldung fehlgeschlagen: {error}"
       },
       "plan": {
         "title": "Sicherungsplan",

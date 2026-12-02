@@ -1347,7 +1347,7 @@
       "remote": {
         "title": "Cloud backup",
         "setup": "Set up",
-        "hint": "Every backup is also uploaded, encrypted, to a WebDAV directory (Nextcloud, ownCloud, NAS) or S3 storage. As many backups are kept there as here.",
+        "hint": "Every backup is also uploaded, encrypted, to a WebDAV directory (Nextcloud, ownCloud, NAS), S3 storage or the app folder of OneDrive. As many backups are kept there as here.",
         "url": "WebDAV directory",
         "username": "Username",
         "password": "Password",
@@ -1370,12 +1370,29 @@
         "kind": "Kind",
         "kinds": {
           "webdav": "WebDAV (Nextcloud, NAS)",
-          "s3": "S3 (AWS, MinIO, Backblaze, Hetzner …)"
+          "s3": "S3 (AWS, MinIO, Backblaze, Hetzner …)",
+          "onedrive": "OneDrive (Microsoft)"
         },
         "s3_url": "Bucket address (path style, optionally with folder)",
         "region": "Region",
         "access_key": "Access key",
-        "secret_key": "Secret key"
+        "secret_key": "Secret key",
+        "client_id": "Client ID of the Entra app",
+        "tenant": "Account type",
+        "tenants": {
+          "consumers": "Personal Microsoft accounts",
+          "common": "Personal and work or school accounts"
+        },
+        "account": "Account",
+        "signed_in": "Signed in",
+        "signed_out": "Not signed in yet",
+        "onedrive_hint": "HomeSphere only sees its own app folder (Files › Apps) in your OneDrive. This needs a free app registration as a public client in Microsoft Entra; the steps are in the documentation (Backups).",
+        "login": "Sign in with Microsoft",
+        "login_steps": "Open this address and enter the code:",
+        "login_code": "Sign-in code",
+        "login_waiting": "Waiting for the confirmation at Microsoft …",
+        "login_done": "Signed in. The next backup goes to OneDrive.",
+        "login_failed": "Sign-in failed: {error}"
       },
       "plan": {
         "title": "Backup plan",

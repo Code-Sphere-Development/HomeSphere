@@ -33,6 +33,32 @@ Das Ziel ist ein Pfad **im Container**; ohne zusätzliches Volume landet die Kop
 Auf dem Host `chown 10000:10000 /mnt/nas/smarthome` (bzw. bei NFS/SMB die Freigabe für UID 10000 beschreibbar machen),
 `docker compose up -d`, dann `backup_target_dir` auf `/backup-target` setzen.
 
+### Cloud-Ziel OneDrive
+
+Neben WebDAV und S3 kann jede Sicherung (verschlüsselt, wie bei den anderen Cloud-Zielen) in den **App-Ordner** eines
+OneDrive-Kontos hochgeladen werden (`Dateien › Apps › HomeSphere`). HomeSphere bekommt nur den Scope
+`offline_access Files.ReadWrite.AppFolder`, sieht also nichts anderes in OneDrive. Die Anmeldung läuft als
+Geräte-Code-Flow, braucht also keine Weiterleitungsadresse und funktioniert auf einem Server ohne Browser.
+
+Einmalig eine kostenlose App registrieren:
+
+1. Auf <https://entra.microsoft.com> anmelden › **Identität › Anwendungen › App-Registrierungen › Neue Registrierung**.
+2. Name frei wählen (z. B. „HomeSphere Sicherung“). Unter **Unterstützte Kontotypen** für ein privates Konto
+   „Nur persönliche Microsoft-Konten“ wählen (für Arbeits-/Schulkonten zusätzlich: „Konten in einem beliebigen
+   Organisationsverzeichnis und persönliche Microsoft-Konten“). Keine Umleitungs-URI eintragen. **Registrieren**.
+3. Unter **Authentifizierung** (ggf. „Erweiterte Einstellungen“) **Öffentliche Clientflows zulassen** auf **Ja** stellen,
+   speichern.
+4. Unter **API-Berechtigungen › Berechtigung hinzufügen › Microsoft Graph › Delegierte Berechtigungen** `Files.ReadWrite.AppFolder`
+   und `offline_access` hinzufügen (für persönliche Konten genügt das Einwilligen bei der Anmeldung).
+5. Auf der Übersichtsseite die **Anwendungs-(Client-)ID** kopieren.
+
+In HomeSphere: Verwaltung › Sicherung › Cloud-Sicherung › Art „OneDrive“, Client-ID einfügen, Kontotyp passend zur
+Registrierung wählen, **Mit Microsoft anmelden**. Der Dialog zeigt Adresse und Code; auf einem beliebigen Gerät die
+Adresse öffnen, den Code eingeben und zustimmen. Der Dialog meldet „Angemeldet“, sobald Microsoft bestätigt hat. Das
+Refresh-Token wird wie ein Passwort versiegelt gespeichert und nicht protokolliert. Aufbewahrung (`backup_keep`),
+Verbindungstest und Fehleranzeige verhalten sich wie bei den anderen Cloud-Zielen. Wird die Anmeldung widerrufen
+oder läuft sie ab, meldet die Cloud-Sicherung das und der Schritt „Mit Microsoft anmelden“ ist zu wiederholen.
+
 ## Kommandozeile im Container
 
 `smarthome restore`, `export` und `import` laufen als Kern-Benutzer (UID 10000), sonst lehnen sie ab (die Dateien unter
