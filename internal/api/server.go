@@ -245,6 +245,8 @@ type Deps struct {
 
 type server struct {
 	deps Deps
+	// oauthStates are the sign-in states issued to plugins (plugin_oauth.go).
+	oauthStates *oauthStates
 	// haImportMu serializes imports of Home Assistant automations, so one is
 	// not imported twice by concurrent requests.
 	haImportMu sync.Mutex
@@ -296,7 +298,7 @@ func NewServer(deps Deps) *Server {
 	if deps.NewTimer == nil {
 		deps.NewTimer = func(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }
 	}
-	s := &server{deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub(), wsSlow: wsSlowConsumer, wsBuffer: wsEventBuffer,
+	s := &server{oauthStates: &oauthStates{}, deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub(), wsSlow: wsSlowConsumer, wsBuffer: wsEventBuffer,
 		streamRecheck: wsRecheck, sandbox: NewSandboxTokens(deps.Now), sandboxRuntime: web.SandboxRuntime}
 	s.sandbox.check = sandboxSessionCheck(deps.Identity, deps.Settings)
 	root := chi.NewRouter()
@@ -359,6 +361,10 @@ func (s *server) apiRouter() http.Handler {
 	if s.deps.Mobile != nil {
 		s.mobileDeviceRoutes(r)
 	}
+	// The redirect address OAuth plugins register at their service: the
+	// browser arrives as a navigation, so it answers anonymous callers with
+	// the login page itself instead of 401 (see plugin_oauth.go).
+	r.Get("/plugins/{id}/oauth/callback", s.oauthCallback)
 	r.Group(func(r chi.Router) {
 		r.Use(requireAuth)
 		if s.deps.Mobile != nil {

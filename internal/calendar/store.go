@@ -195,7 +195,7 @@ func normalizeRemote(rc RemoteCalendar, kind, fallbackName string) (RemoteCalend
 		rc.Color = ""
 	}
 	rc.Color = strings.ToLower(rc.Color)
-	if kind == KindICS || kind == KindPlugin {
+	if kind == KindICS {
 		rc.Writable = false
 	}
 	return rc, nil

@@ -285,7 +285,7 @@ func (s *Store) Occurrences(ctx context.Context, sub policy.Subject, from, to ti
 		if want != nil && !want[c.ID] {
 			continue
 		}
-		infos[c.ID] = info{cal: c, editable: c.Level.AtLeast(LevelEdit) && c.Writable && kinds[c.SourceID] == KindCalDAV}
+		infos[c.ID] = info{cal: c, editable: c.Level.AtLeast(LevelEdit) && c.Writable && (kinds[c.SourceID] == KindCalDAV || kinds[c.SourceID] == KindPlugin)}
 	}
 	if len(infos) == 0 {
 		return out, nil

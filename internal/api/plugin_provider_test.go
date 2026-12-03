@@ -390,6 +390,65 @@ func TestPluginCalendarHiddenAndReadOnly(t *testing.T) {
 	}
 }
 
+// A calendar the plugin reports as writable takes event writes over the
+// normal calendar API (levels as for CalDAV), and plugin refusals map to
+// the usual answers.
+func TestPluginCalendarEventWrites(t *testing.T) {
+	e := newEnv(t)
+	e.providerPlugin()
+	e.prov.Do("tsrc", func(p *providertest.Plugin) { p.Calendars[0].Writable = true })
+	admin, _ := e.signedIn("admin", true)
+	anna, annaID := e.signedIn("anna", false)
+	_, calID := newPluginCalSource(t, admin)
+	setCalAccess(t, admin, calID, userLevel(annaID, "view"))
+	day := tomorrow()
+	body := map[string]any{"title": " Treffen ", "location": "Café", "start": day.Format(time.RFC3339), "end": day.Add(time.Hour).Format(time.RFC3339)}
+
+	if cal := listOf(admin.do("GET", calPath, nil), "calendars")[0]; cal["writable"] != true {
+		t.Fatalf("calendar %v", cal)
+	}
+	if r := anna.do("POST", calPath+"/"+calID+"/events", body); r.status != 403 {
+		t.Fatalf("viewer create: %d %s", r.status, r.raw)
+	}
+	r := admin.do("POST", calPath+"/"+calID+"/events", body)
+	if r.status != 201 || r.body["uid"] == "" {
+		t.Fatalf("create: %d %s", r.status, r.raw)
+	}
+	uid := r.body["uid"].(string)
+	find := func() map[string]any {
+		for _, ev := range listOf(eventsIn(t, admin, ""), "events") {
+			if ev["uid"] == uid {
+				return ev
+			}
+		}
+		return nil
+	}
+	if ev := find(); ev == nil || ev["title"] != "Treffen" || ev["location"] != "Café" || ev["editable"] != true {
+		t.Fatalf("created event %v", ev)
+	}
+	if r := admin.do("PATCH", calPath+"/"+calID+"/events/"+uid, map[string]any{"title": "Besprechung"}); r.status != 200 {
+		t.Fatalf("patch: %d %s", r.status, r.raw)
+	}
+	if ev := find(); ev == nil || ev["title"] != "Besprechung" {
+		t.Fatalf("patched event %v", ev)
+	}
+	e.prov.Do("tsrc", func(p *providertest.Plugin) { p.Fail["update_event"] = "conflict" })
+	if r := admin.do("PATCH", calPath+"/"+calID+"/events/"+uid, map[string]any{"title": "x"}); r.status != 409 || r.errCode() != CodeCalendarConflict {
+		t.Fatalf("conflict: %d %s", r.status, r.raw)
+	}
+	e.prov.Do("tsrc", func(p *providertest.Plugin) { delete(p.Fail, "update_event"); p.Fail["delete_event"] = "boom" })
+	if r := admin.do("DELETE", calPath+"/"+calID+"/events/"+uid, nil); r.status != 502 || !strings.Contains(string(r.raw), "plugin_error") {
+		t.Fatalf("failing plugin: %d %s", r.status, r.raw)
+	}
+	e.prov.Do("tsrc", func(p *providertest.Plugin) { delete(p.Fail, "delete_event") })
+	if r := admin.do("DELETE", calPath+"/"+calID+"/events/"+uid, nil); r.status != 200 && r.status != 204 {
+		t.Fatalf("delete: %d %s", r.status, r.raw)
+	}
+	if ev := find(); ev != nil {
+		t.Fatalf("deleted event still listed: %v", ev)
+	}
+}
+
 func TestPluginCalendarsChangedWSFiltered(t *testing.T) {
 	e := newEnv(t)
 	e.providerPlugin()

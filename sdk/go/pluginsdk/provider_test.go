@@ -121,6 +121,61 @@ func TestSDKProvider(t *testing.T) {
 	}
 }
 
+// writerHandler adds CalendarWriter to providerHandler.
+type writerHandler struct{ providerHandler }
+
+func (writerHandler) CreateEvent(_ context.Context, r CreateEventRequest) (CreatedEvent, error) {
+	return CreatedEvent{UID: r.CalendarID + ":" + r.Title + ":" + r.Start + ":" + r.End}, nil
+}
+
+func (writerHandler) UpdateEvent(_ context.Context, r UpdateEventRequest) error {
+	if r.UID == "gone" {
+		return Errorf(CodeEventConflict, "changed meanwhile")
+	}
+	if r.Title == nil || r.AllDay == nil || *r.AllDay || r.Location == nil || *r.Location != "" {
+		return Errorf("seen", "title=%v all_day=%v location=%v", r.Title, r.AllDay, r.Location)
+	}
+	return nil
+}
+
+func (writerHandler) DeleteEvent(_ context.Context, r DeleteEventRequest) error {
+	if r.UID == "ro" {
+		return Errorf(CodeEventReadOnly, "read only")
+	}
+	return nil
+}
+
+func TestSDKCalendarWriter(t *testing.T) {
+	core, sock := fakecore.ListenTemp(t)
+	base := &testHandler{started: make(chan *Client, 1), changed: make(chan json.RawMessage, 1)}
+	go func() { _ = run(context.Background(), "sim", sock, writerHandler{providerHandler{base}}) }()
+	core.Next(t)
+	core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_Welcome{Welcome: &pluginpb.Welcome{ConfigJson: `{}`}}}
+	<-base.started
+	core.Next(t)
+	ask := func(op, payload string) *pluginpb.ProviderResult {
+		core.Out <- &pluginpb.CoreMessage{Msg: &pluginpb.CoreMessage_ProviderRequest{ProviderRequest: &pluginpb.ProviderRequest{
+			RequestId: "r", Kind: "calendar", Op: op, PayloadJson: payload}}}
+		return core.Next(t).GetProviderResult()
+	}
+	check := func(r *pluginpb.ProviderResult, ok bool, payload, code string) {
+		t.Helper()
+		if r.GetOk() != ok || r.GetPayloadJson() != payload || r.GetErrorCode() != code {
+			t.Fatalf("result %v, want ok=%v payload=%s code=%q", r, ok, payload, code)
+		}
+	}
+	check(ask("create_event", `{"calendar_id":"c1","title":"T","start":"2026-12-03","end":"2026-12-04","all_day":true}`),
+		true, `{"uid":"c1:T:2026-12-03:2026-12-04"}`, "")
+	check(ask("update_event", `{"calendar_id":"c1","uid":"u1","title":"N","location":"","all_day":false}`), true, `null`, "")
+	check(ask("update_event", `{"calendar_id":"c1","uid":"gone"}`), false, "", "conflict")
+	core.Next(t) // warning
+	check(ask("delete_event", `{"calendar_id":"c1","uid":"u1"}`), true, `null`, "")
+	check(ask("delete_event", `{"calendar_id":"c1","uid":"ro"}`), false, "", "read_only")
+	core.Next(t)
+	check(ask("create_event", `{`), false, "", "invalid_payload")
+	core.Next(t)
+}
+
 func TestSDKProviderUnsupported(t *testing.T) {
 	core, sock := fakecore.ListenTemp(t)
 	h := &testHandler{started: make(chan *Client, 1), changed: make(chan json.RawMessage, 1)}

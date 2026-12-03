@@ -156,6 +156,35 @@
 // access to the app, only as the reaction to a click or key press; it
 // resolves with {opened: boolean}.
 //
+// # OAuth
+//
+// A plugin that signs a user in with an OAuth service declares the admin
+// action "oauth_callback" (ui.actions). The platform then serves
+// GET /api/v1/plugins/<id>/oauth/callback for the signed-in administrator's
+// browser: it forwards the query parameters code, state, error and
+// error_description (plus redirect_uri, the address the browser used) as the
+// JSON payload of that action and redirects the browser to a page of the
+// plugin with ?oauth=ok or ?oauth=error&reason=<code>. The action answers
+// {"ok": true|false, "error": "<code>", "page": "<page id>"} (all optional;
+// an error answer or a failing action counts as failure). The plugin page
+// asks the platform which address to register at the service with the action
+// "oauth_redirect_uri" (answered by the platform itself, admin only): its
+// result holds redirect_uri, source ("public_url" or "request"), usable (https,
+// or localhost/127.0.0.1), hint ("no_public_url", "insecure_http",
+// "ip_address", "invalid_host" or empty) and state. The request's own address
+// is used only if apps.platform_url is unset and its host is a loopback name
+// or listed in allowed_origins (otherwise redirect_uri is empty and hint is
+// "invalid_host").
+//
+// The state belongs to the platform: every call of oauth_redirect_uri issues
+// a new random state bound to the administrator's session and the plugin
+// (single use, valid for 10 minutes). A plugin MUST use exactly this value as
+// the OAuth "state" parameter of the sign-in it starts (the page passes it to
+// the plugin's start action); the platform refuses any callback whose state it
+// did not issue to this session for this plugin before the plugin is called,
+// so a callback forged by another site or replayed never reaches it. The
+// plugin should still match the state to the sign-in it started.
+//
 // # Limits
 //
 // A message is at most 8 MiB; a snapshot image at most 4 MiB

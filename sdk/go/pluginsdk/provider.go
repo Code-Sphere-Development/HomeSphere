@@ -27,15 +27,26 @@ const (
 	OpTaskUncomplete = "uncomplete" // CompleteTaskRequest -> TaskItem
 )
 
-// Operations of kind calendar. The write operations are reserved: the core
-// does not send them yet, a plugin answers "unsupported" if it ever gets one.
+// Operations of kind calendar. The write operations are sent only for
+// calendars the plugin reported with Writable (see CalendarWriter); a plugin
+// without the interface answers "unsupported".
 const (
 	OpCalendars   = "calendars"   // -> []CalendarInfo
 	OpOccurrences = "occurrences" // OccurrencesRequest -> []Occurrence
 
-	OpEventCreate = "create_event" // reserved
-	OpEventUpdate = "update_event" // reserved
-	OpEventDelete = "delete_event" // reserved
+	OpEventCreate = "create_event" // CreateEventRequest -> CreatedEvent
+	OpEventUpdate = "update_event" // UpdateEventRequest -> null
+	OpEventDelete = "delete_event" // DeleteEventRequest -> null
+)
+
+// Error codes a CalendarWriter answers with (an *Error, see Errorf); the
+// core turns them into the conflict, read-only and recurring answers of the
+// calendar API. Any other code is a failure of the source.
+const (
+	CodeEventConflict  = "conflict"  // changed (or gone) in the source meanwhile
+	CodeEventNotFound  = "not_found" // no such event: treated like a conflict
+	CodeEventReadOnly  = "read_only" // the calendar or event cannot be written
+	CodeEventRecurring = "recurring" // a recurring event cannot be changed
 )
 
 // TaskList is a list of a task source. HasDueDates is false for plain
@@ -161,6 +172,49 @@ type Occurrence struct {
 	Recurring   bool   `json:"recurring"`
 }
 
+// CreateEventRequest creates an event. The core has checked the texts (title
+// 1-200, location up to 200, description up to 4000 characters). A timed
+// event has Start and End as RFC 3339 instants (End after Start); an all-day
+// event has them as dates "2006-01-02" with End exclusive (at least one
+// day later), as Occurrence reports them. Recurrence is not part of it.
+type CreateEventRequest struct {
+	CalendarID  string `json:"calendar_id"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Location    string `json:"location,omitempty"`
+	Start       string `json:"start"`
+	End         string `json:"end"`
+	AllDay      bool   `json:"all_day"`
+}
+
+// CreatedEvent answers a create: UID is the UID the event has in the next
+// Occurrences report, which the core uses to address it afterwards.
+type CreatedEvent struct {
+	UID string `json:"uid"`
+}
+
+// UpdateEventRequest changes the event UID (as Occurrence.UID) of a
+// calendar: only the fields that are set. Start, End and AllDay are set
+// together when a time changes (then in the form CreateEventRequest
+// describes, for the resulting event); an empty Location or Description
+// removes it.
+type UpdateEventRequest struct {
+	CalendarID  string  `json:"calendar_id"`
+	UID         string  `json:"uid"`
+	Title       *string `json:"title,omitempty"`
+	Description *string `json:"description,omitempty"`
+	Location    *string `json:"location,omitempty"`
+	Start       *string `json:"start,omitempty"`
+	End         *string `json:"end,omitempty"`
+	AllDay      *bool   `json:"all_day,omitempty"`
+}
+
+// DeleteEventRequest deletes the event UID of a calendar.
+type DeleteEventRequest struct {
+	CalendarID string `json:"calendar_id"`
+	UID        string `json:"uid"`
+}
+
 // TaskProvider is implemented, in addition to Handler, by a plugin that
 // declares provides: [tasks]. Items of lists the plugin reports appear in the
 // core's task lists (the source stays the truth). Return an *Error to give a
@@ -177,10 +231,23 @@ type TaskProvider interface {
 
 // CalendarProvider is implemented, in addition to Handler, by a plugin that
 // declares provides: [calendar]. The core shows the occurrences in its
-// calendar (read only).
+// calendar; it is read only unless the plugin also implements CalendarWriter
+// and reports calendars with Writable.
 type CalendarProvider interface {
 	Calendars(ctx context.Context) ([]CalendarInfo, error)
 	Occurrences(ctx context.Context, calendarID string, start, end time.Time) ([]Occurrence, error)
+}
+
+// CalendarWriter is implemented, in addition to CalendarProvider, by a plugin
+// that lets the core create, change and delete one-off events of the
+// calendars it reports as Writable. Occurrences of those calendars must carry
+// the event's UID in Occurrence.UID (a recurring event is reported with
+// Recurring and is never written). Errors: see the Code* constants of
+// OpEventCreate. The core syncs the calendar after each write.
+type CalendarWriter interface {
+	CreateEvent(ctx context.Context, req CreateEventRequest) (CreatedEvent, error)
+	UpdateEvent(ctx context.Context, req UpdateEventRequest) error
+	DeleteEvent(ctx context.Context, req DeleteEventRequest) error
 }
 
 // ProviderChanged tells the core that tasks or calendar data changed in the
@@ -343,6 +410,36 @@ func dispatchProvider(ctx context.Context, h Handler, m *pluginpb.ProviderReques
 				return nil, err
 			}
 			return slice(p.Occurrences(ctx, r.CalendarID, r.Start, r.End))
+		case OpEventCreate:
+			w, ok := h.(CalendarWriter)
+			if !ok {
+				return nil, errUnsupported
+			}
+			r, err := decode[CreateEventRequest](m)
+			if err != nil {
+				return nil, err
+			}
+			return w.CreateEvent(ctx, r)
+		case OpEventUpdate:
+			w, ok := h.(CalendarWriter)
+			if !ok {
+				return nil, errUnsupported
+			}
+			r, err := decode[UpdateEventRequest](m)
+			if err != nil {
+				return nil, err
+			}
+			return nil, w.UpdateEvent(ctx, r)
+		case OpEventDelete:
+			w, ok := h.(CalendarWriter)
+			if !ok {
+				return nil, errUnsupported
+			}
+			r, err := decode[DeleteEventRequest](m)
+			if err != nil {
+				return nil, err
+			}
+			return nil, w.DeleteEvent(ctx, r)
 		}
 	}
 	return nil, errUnsupported

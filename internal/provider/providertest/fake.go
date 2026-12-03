@@ -309,8 +309,76 @@ func (f *Fake) handle(p *Plugin, kind, op string, payload []byte) (any, error) {
 			return nil, &provider.Error{Code: "not_found"}
 		}
 		return nonNil(occs), nil
+	case "calendar/create_event":
+		r, err := decode[provider.CreateEventRequest](payload)
+		if err != nil {
+			return nil, err
+		}
+		if err := f.writable(p, r.CalendarID); err != nil {
+			return nil, err
+		}
+		p.next++
+		uid := "ev" + strconv.Itoa(p.next)
+		p.Occs[r.CalendarID] = append(p.Occs[r.CalendarID], provider.Occurrence{Key: uid, UID: uid, Title: r.Title,
+			Description: r.Description, Location: r.Location, Start: r.Start, End: r.End, AllDay: r.AllDay})
+		return provider.CreatedEvent{UID: uid}, nil
+	case "calendar/update_event":
+		r, err := decode[provider.UpdateEventRequest](payload)
+		if err != nil {
+			return nil, err
+		}
+		if err := f.writable(p, r.CalendarID); err != nil {
+			return nil, err
+		}
+		for i := range p.Occs[r.CalendarID] {
+			o := &p.Occs[r.CalendarID][i]
+			if o.UID != r.UID {
+				continue
+			}
+			if o.Recurring {
+				return nil, &provider.Error{Code: "recurring"}
+			}
+			if r.Title != nil {
+				o.Title = *r.Title
+			}
+			if r.Description != nil {
+				o.Description = *r.Description
+			}
+			if r.Location != nil {
+				o.Location = *r.Location
+			}
+			if r.Start != nil && r.End != nil && r.AllDay != nil {
+				o.Start, o.End, o.AllDay = *r.Start, *r.End, *r.AllDay
+			}
+			return nil, nil
+		}
+		return nil, &provider.Error{Code: "not_found"}
+	case "calendar/delete_event":
+		r, err := decode[provider.DeleteEventRequest](payload)
+		if err != nil {
+			return nil, err
+		}
+		if err := f.writable(p, r.CalendarID); err != nil {
+			return nil, err
+		}
+		n := len(p.Occs[r.CalendarID])
+		p.Occs[r.CalendarID] = slices.DeleteFunc(p.Occs[r.CalendarID], func(o provider.Occurrence) bool { return o.UID == r.UID })
+		if len(p.Occs[r.CalendarID]) == n {
+			return nil, &provider.Error{Code: "not_found"}
+		}
+		return nil, nil
 	}
 	return nil, &provider.Error{PluginID: "fake", Code: "unsupported"}
+}
+
+// writable checks that the plugin reports calendar id as writable.
+func (f *Fake) writable(p *Plugin, id string) error {
+	for _, c := range p.Calendars {
+		if c.ID == id && c.Writable {
+			return nil
+		}
+	}
+	return &provider.Error{Code: "read_only"}
 }
 
 func nonNil[T any](s []T) []T {

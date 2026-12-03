@@ -12,6 +12,7 @@ import (
 	"smarthome/internal/calendar/ical"
 	"smarthome/internal/ids"
 	"smarthome/internal/policy"
+	"smarthome/internal/provider"
 )
 
 // Errors of the event writes (spec §6). ErrNotFound also covers a
@@ -48,7 +49,7 @@ type writeTarget struct {
 	src Source
 }
 
-// target checks level edit and a writable CalDAV calendar.
+// target checks level edit and a writable CalDAV or plugin calendar.
 func (s *Service) target(ctx context.Context, sub policy.Subject, calID string) (writeTarget, error) {
 	lvl, err := s.st.LevelFor(ctx, sub, calID)
 	if err != nil {
@@ -68,7 +69,7 @@ func (s *Service) target(ctx context.Context, sub policy.Subject, calID string) 
 	if err != nil {
 		return writeTarget{}, err
 	}
-	if src.Kind != KindCalDAV || !cal.Writable {
+	if (src.Kind != KindCalDAV && src.Kind != KindPlugin) || !cal.Writable {
 		return writeTarget{}, ErrReadOnly
 	}
 	return writeTarget{cal: cal, src: src}, nil
@@ -180,6 +181,9 @@ func (s *Service) CreateEvent(ctx context.Context, sub policy.Subject, calID str
 	} else if !e.End.After(e.Start) {
 		return "", invalid("end")
 	}
+	if t.src.Kind == KindPlugin {
+		return s.createPluginEvent(ctx, t, e, loc)
+	}
 	e.UID = ids.New() + "@homesphere"
 	ics := ical.BuildEvent(e, loc, s.clock.Now())
 	href := e.UID + ".ics" // one segment; the client escapes it and keeps it inside the collection
@@ -233,8 +237,13 @@ func (s *Service) oneOff(ctx context.Context, calID, uid string) (Object, ical.E
 // errors as UpdateEvent's lookups: ErrNotFound, ErrForbidden, ErrReadOnly,
 // ErrRecurring, ErrAmbiguous).
 func (s *Service) EventAllDay(ctx context.Context, sub policy.Subject, calID, uid string) (bool, error) {
-	if _, err := s.target(ctx, sub, calID); err != nil {
+	t, err := s.target(ctx, sub, calID)
+	if err != nil {
 		return false, err
+	}
+	if t.src.Kind == KindPlugin {
+		cur, err := s.pluginOneOff(ctx, calID, uid)
+		return cur.allDay, err
 	}
 	_, ev, err := s.oneOff(ctx, calID, uid)
 	return ev.AllDay, err
@@ -252,7 +261,15 @@ func (s *Service) UpdateEvent(ctx context.Context, sub policy.Subject, calID, ui
 	if err != nil {
 		return err
 	}
-	o, ev, err := s.oneOff(ctx, calID, uid)
+	var o Object
+	var cur currentEvent
+	if t.src.Kind == KindPlugin {
+		cur, err = s.pluginOneOff(ctx, calID, uid)
+	} else {
+		var ev ical.Event
+		o, ev, err = s.oneOff(ctx, calID, uid)
+		cur = currentEvent{allDay: ev.AllDay, start: ev.Start, end: ev.End}
+	}
 	if err != nil {
 		return err
 	}
@@ -260,18 +277,18 @@ func (s *Service) UpdateEvent(ctx context.Context, sub policy.Subject, calID, ui
 	if p.Title, p.Location, p.Description, err = checkText(p.Title, p.Location, p.Description); err != nil {
 		return err
 	}
-	if p.AllDay != nil && *p.AllDay == ev.AllDay {
+	if p.AllDay != nil && *p.AllDay == cur.allDay {
 		p.AllDay = nil
 	}
 	if p.AllDay != nil && (p.Start == nil || p.End == nil) {
 		return invalid("all_day")
 	}
 	if p.Start != nil || p.End != nil {
-		allDay := ev.AllDay
+		allDay := cur.allDay
 		if p.AllDay != nil {
 			allDay = *p.AllDay
 		}
-		start, end := ev.Start, ev.End
+		start, end := cur.start, cur.end
 		loc := s.location()
 		if p.Start != nil {
 			start = *p.Start
@@ -294,6 +311,9 @@ func (s *Service) UpdateEvent(ctx context.Context, sub policy.Subject, calID, ui
 		if p.End != nil {
 			p.End = &end
 		}
+	}
+	if t.src.Kind == KindPlugin {
+		return s.updatePluginEvent(ctx, t, uid, cur, p)
 	}
 	ics, err := ical.Patch(o.ICS, p, s.clock.Now())
 	if err != nil {
@@ -320,6 +340,14 @@ func (s *Service) DeleteEvent(ctx context.Context, sub policy.Subject, calID, ui
 	t, err := s.target(ctx, sub, calID)
 	if err != nil {
 		return err
+	}
+	if t.src.Kind == KindPlugin {
+		if _, err := s.pluginOneOff(ctx, calID, uid); err != nil {
+			return err
+		}
+		err := s.prov.Request(ctx, t.src.PluginID, provider.KindCalendar, provider.OpEventDelete,
+			provider.DeleteEventRequest{CalendarID: t.cal.RemoteURL, UID: uid}, nil)
+		return s.finishPluginWrite(ctx, t, err)
 	}
 	o, _, err := s.oneOff(ctx, calID, uid)
 	if err != nil {

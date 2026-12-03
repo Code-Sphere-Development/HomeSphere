@@ -1493,6 +1493,27 @@ eingebauten Funktionen (Details für Autoren: `sdk/go/pluginsdk`, Typen `TaskPro
   Plugin; schlägt das fehl, bleibt alles unverändert. Ist das Plugin nicht erreichbar, bleibt die Liste mit Hinweis
   „Quelle nicht erreichbar“ und ist nur lesbar.
 - **Kalender:** Verwaltung › Kalender › „Quelle hinzufügen“ › Art „Plugin“. Die Termine (30 Tage zurück bis 400 Tage voraus)
-  holt die vorhandene Abgleichschleife; Plugin-Kalender sind nur lesbar.
+  holt die vorhandene Abgleichschleife. Meldet das Plugin einen Kalender als beschreibbar (`CalendarWriter`), lassen sich dort mit Recht „Bearbeiten“ einmalige Termine anlegen, ändern und löschen (das Plugin führt es in der Quelle aus, danach wird sofort abgeglichen); alle anderen Plugin-Kalender sind nur lesbar.
 - Sicherung: siehe [Datensicherung](betrieb/datensicherung.md).
+
+### OAuth-Anmeldung für Plugins
+
+Plugins, die sich bei einem Dienst per OAuth anmelden (z. B. Google Kalender), brauchen eine Adresse, zu der der Dienst den
+Browser zurückschickt. Die Plattform bietet sie jedem Plugin an, das die Admin-Aktion `oauth_callback` in seiner
+`plugin.yaml` deklariert: `GET <Adresse der Plattform>/api/v1/plugins/<id>/oauth/callback`.
+
+- **Adresse:** aus „Öffentliche Adresse der Plattform“ (`apps.platform_url`), wenn gesetzt, sonst die Adresse, unter der die
+  Seite aufgerufen wurde (hinter einem Proxy zählen `trusted_proxies` und `X-Forwarded-Proto`); der Host der Anfrage wird
+  dafür nur übernommen, wenn er `localhost`/eine Loopback-Adresse ist oder in `allowed_origins` steht – sonst gibt es keine
+  Adresse (Hinweis „invalid_host“), damit ein gefälschter Host-Header nie in eine Rücksprungadresse gelangt.
+- **State:** Die Plattform vergibt den `state` selbst (Aktion `oauth_redirect_uri`, an Admin-Sitzung und Plugin gebunden,
+  einmalig, 10 Minuten gültig) und weist jeden Callback ab, dessen `state` nicht zu dieser Sitzung und diesem Plugin passt,
+  bevor das Plugin gefragt wird. Dienste wie Google verlangen
+  `https://` (nur `localhost`/`127.0.0.1` dürfen `http` sein) und einen Rechnernamen statt einer IP-Adresse; sonst zeigt die
+  Plugin-Seite einen Hinweis. Für den Normalbetrieb deshalb die öffentliche Adresse mit `https://` eintragen.
+- **Ablauf:** Der Browser des angemeldeten Admins kommt vom Dienst zurück (Sitzungs-Cookie, `state` wird vom Plugin geprüft).
+  Ohne Sitzung leitet die Route zur Anmeldeseite, Nicht-Admins bekommen 403, ein Plugin ohne die Aktion eine Fehlerseite.
+  `code`, `state`, `error` und `error_description` gehen unverändert (und längenbegrenzt) an die Aktion; danach landet der
+  Browser auf einer Seite des Plugins mit dem Hinweis „Anmeldung abgeschlossen“ bzw. dem Fehlergrund. `code` und `state`
+  werden weder protokolliert noch im Audit-Log festgehalten (dort steht nur das Ergebnis).
 
