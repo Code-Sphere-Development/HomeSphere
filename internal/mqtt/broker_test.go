@@ -326,21 +326,29 @@ func TestRetainedSurvivesRestart(t *testing.T) {
 	publish(t, c, "zigbee2mqtt/bridge/state", "online", true)
 	publish(t, c, "zigbee2mqtt/gone", "x", true)
 	publish(t, c, "zigbee2mqtt/gone", "", true) // cleared
-	// Publishing is asynchronous: wait for the broker to have stored it.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	// Publishing is asynchronous but ordered per connection: a marker set and
+	// cleared after the others tells when they are all stored. "gone" absent
+	// alone proves nothing (it may simply not have arrived yet).
+	count := func(topic string) int {
 		var n int
-		_ = db.QueryRow(`SELECT COUNT(*) FROM mqtt_retained WHERE topic = 'zigbee2mqtt/bridge/state'`).Scan(&n)
-		var g int
-		_ = db.QueryRow(`SELECT COUNT(*) FROM mqtt_retained WHERE topic = 'zigbee2mqtt/gone'`).Scan(&g)
-		if n == 1 && g == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("retained not persisted (state %d, gone %d)", n, g)
-		}
-		time.Sleep(20 * time.Millisecond)
+		_ = db.QueryRow(`SELECT COUNT(*) FROM mqtt_retained WHERE topic = ?`, topic).Scan(&n)
+		return n
 	}
+	waitUntil := func(what string, ok func() bool) {
+		deadline := time.Now().Add(5 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s (state %d, gone %d, marker %d)", what, count("zigbee2mqtt/bridge/state"), count("zigbee2mqtt/gone"), count("zigbee2mqtt/marker"))
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	publish(t, c, "zigbee2mqtt/marker", "1", true)
+	waitUntil("marker not stored", func() bool { return count("zigbee2mqtt/marker") == 1 })
+	publish(t, c, "zigbee2mqtt/marker", "", true)
+	waitUntil("retained not persisted", func() bool {
+		return count("zigbee2mqtt/marker") == 0 && count("zigbee2mqtt/bridge/state") == 1 && count("zigbee2mqtt/gone") == 0
+	})
 	revoke()
 	b.Close()
 
