@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -374,6 +375,12 @@ func (s *server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		internalError(w, r, err)
 		return
+	}
+	if s.deps.Mobile != nil {
+		// The foreign key took the user's app tokens; their devices go too.
+		if err := s.deps.Mobile.Reconcile(r.Context()); err != nil {
+			slog.Error("api: remove mobile devices of deleted user", "user", u.ID, "err", err)
+		}
 	}
 	s.recordAdmin(r, "user.delete", "user", u.ID, u.DisplayName, map[string]any{"username": u.Username})
 	w.WriteHeader(http.StatusNoContent)
