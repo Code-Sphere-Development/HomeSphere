@@ -799,6 +799,29 @@ func TestStreamSourceRejectsSchemeKindMismatch(t *testing.T) {
 	}
 }
 
+func TestValidateHomeKitSource(t *testing.T) {
+	q := "?device_id=AA%3ABB&device_public=ab&client_id=C&client_private=cd"
+	for _, u := range []string{"homekit://192.168.1.5:55443" + q, "homekit://[fd00::1]:1" + q, "homekit://127.0.0.1:5/" + q,
+		"homekit://169.254.1.2:5?device_id=a&client_id=b&client_private=c"} {
+		if err := validateStreamSource(StreamSource{URL: u, Kind: StreamHomeKit}); err != nil {
+			t.Errorf("%s rejected: %v", u, err)
+		}
+	}
+	for _, u := range []string{
+		"homekit://8.8.8.8:55443" + q, "homekit://camera.local:55443" + q, "homekit://192.168.1.5" + q,
+		"homekit://192.168.1.5:0" + q, "http://192.168.1.5:80" + q, "homekit://u:p@192.168.1.5:5" + q,
+		"homekit://192.168.1.5:5" + q + "&exec=x", "homekit://192.168.1.5:5" + q + "#x", "homekit://192.168.1.5:5/x" + q,
+		"homekit://192.168.1.5:5?device_id=a&client_id=b", "homekit://192.168.1.5:5?device_id=a&client_id=b&client_private=c&client_id=d",
+	} {
+		err := validateStreamSource(StreamSource{URL: u, Kind: StreamHomeKit})
+		if err == nil {
+			t.Errorf("%s accepted", u)
+		} else if strings.Contains(err.Error(), "client_private=") || strings.Contains(err.Error(), "192.168") {
+			t.Errorf("error leaks the URL: %v", err)
+		}
+	}
+}
+
 func TestValidateStreamSource(t *testing.T) {
 	for _, s := range []StreamSource{
 		{URL: "rtsp://u:p@cam:554/s", Kind: StreamRTSP}, {URL: "http://h/a", Kind: StreamMJPEG},

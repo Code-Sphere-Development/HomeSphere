@@ -150,10 +150,17 @@ const (
 	StreamHLS        = "hls"
 	StreamMJPEG      = "mjpeg"
 	StreamWebRTCWHEP = "webrtc-whep"
+	// StreamHomeKit: the core's go2rtc connects to a HomeKit camera itself.
+	// URL is homekit://<ip>:<port>?device_id=..&device_public=..&client_id=..&client_private=..
+	// (hex keys; client_private is the 64-byte Ed25519 key); the IP must be
+	// a local network address. The URL holds a private key: the core keeps it
+	// to itself, and so must the plugin (never log it).
+	StreamHomeKit = "homekit"
 )
 
 // StreamSource is where the core can pull the live video of a camera from.
-// URL must use rtsp:// for StreamRTSP and http(s):// for the other kinds.
+// URL must use rtsp:// for StreamRTSP, homekit:// for StreamHomeKit and
+// http(s):// for the other kinds.
 // The core keeps the URL to itself. A zero ExpiresAt means no expiry.
 type StreamSource struct {
 	URL       string

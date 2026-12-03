@@ -468,6 +468,10 @@ func (m *Manager) start(ctx context.Context) (*process, error) {
 	if err != nil {
 		return nil, err
 	}
+	srtpPort, err := freeUDPPort()
+	if err != nil {
+		return nil, err
+	}
 	user, err := randomHex(8)
 	if err != nil {
 		return nil, err
@@ -476,7 +480,7 @@ func (m *Manager) start(ctx context.Context) (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	conf, err := buildConfig(apiPort, webrtcPort, user, pass)
+	conf, err := buildConfig(apiPort, webrtcPort, srtpPort, user, pass)
 	if err != nil {
 		return nil, err
 	}
@@ -656,6 +660,11 @@ type go2rtcConfig struct {
 	RTSP struct {
 		Listen string `yaml:"listen"`
 	} `yaml:"rtsp"`
+	// SRTP receives the video of HomeKit cameras: the camera sends it to
+	// the controller's address, so this one is reachable from the network.
+	SRTP struct {
+		Listen string `yaml:"listen"`
+	} `yaml:"srtp"`
 	WebRTC struct {
 		Listen     string     `yaml:"listen"`
 		Candidates []string   `yaml:"candidates"`
@@ -666,20 +675,22 @@ type go2rtcConfig struct {
 
 // go2rtcModules are the go2rtc modules that run: the API with its
 // WebSocket, sources over HTTP(S) (MJPEG, HLS), RTSP and WebRTC (WHEP),
-// and the MSE and MJPEG outputs. Everything else (HomeKit, Home Assistant,
-// RTMP, SRTP, exec/ffmpeg, cloud services …) stays off.
-var go2rtcModules = []string{"api", "ws", "http", "rtsp", "webrtc", "mp4", "mjpeg"}
+// HomeKit cameras (with the SRTP receiver they need) and the MSE and MJPEG
+// outputs. Everything else (Home Assistant, RTMP, exec/ffmpeg, cloud
+// services …) stays off.
+var go2rtcModules = []string{"api", "ws", "http", "rtsp", "webrtc", "mp4", "mjpeg", "homekit", "srtp"}
 
 // buildConfig generates the go2rtc configuration: every listener on
 // 127.0.0.1, the API behind a password even from loopback and limited to
 // the paths the core uses, no RTSP server, no STUN servers, no CORS.
-func buildConfig(apiPort, webrtcPort int, user, pass string) ([]byte, error) {
+func buildConfig(apiPort, webrtcPort, srtpPort int, user, pass string) ([]byte, error) {
 	var c go2rtcConfig
 	c.App.Modules = go2rtcModules
 	c.API.Listen = net.JoinHostPort("127.0.0.1", strconv.Itoa(apiPort))
 	c.API.Username, c.API.Password, c.API.LocalAuth = user, pass, true
 	c.API.AllowPaths = []string{"/api/streams", "/api/ws"}
 	c.RTSP.Listen = "" // client only
+	c.SRTP.Listen = ":" + strconv.Itoa(srtpPort)
 	c.WebRTC.Listen = net.JoinHostPort("127.0.0.1", strconv.Itoa(webrtcPort))
 	c.WebRTC.Candidates = []string{}
 	c.WebRTC.IceServers = []struct{}{}
@@ -754,6 +765,16 @@ func freePort() (int, error) {
 	}
 	defer ln.Close()
 	return ln.Addr().(*net.TCPAddr).Port, nil
+}
+
+// freeUDPPort returns a currently free UDP port.
+func freeUDPPort() (int, error) {
+	c, err := net.ListenPacket("udp", ":0")
+	if err != nil {
+		return 0, err
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).Port, nil
 }
 
 func randomHex(n int) (string, error) {

@@ -179,7 +179,7 @@ func mjpegSource() plugins.StreamSource {
 // loopback), serves only the paths the core uses and allows no foreign
 // origin; risky modules do not run.
 func TestGeneratedConfigBindsLoopbackOnly(t *testing.T) {
-	raw, err := buildConfig(41001, 41002, "user", "secret")
+	raw, err := buildConfig(41001, 41002, 41003, "user", "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +195,12 @@ func TestGeneratedConfigBindsLoopbackOnly(t *testing.T) {
 			}
 			s, _ := v.(string)
 			if s == "" {
+				continue
+			}
+			if section == "srtp" { // HomeKit cameras send their video here: the one open port
+				if s != ":41003" {
+					t.Fatalf("srtp.listen = %q", s)
+				}
 				continue
 			}
 			listens++
@@ -227,7 +233,7 @@ func TestGeneratedConfigBindsLoopbackOnly(t *testing.T) {
 		t.Fatalf("default STUN servers not replaced: %s", raw)
 	}
 	modules := fmt.Sprint(tree["app"]["modules"])
-	for _, bad := range []string{"homekit", "hass", "srtp", "rtmp", "exec", "ffmpeg", "ngrok", "webtorrent", "onvif", "debug"} {
+	for _, bad := range []string{"hass", "rtmp", "exec", "ffmpeg", "ngrok", "webtorrent", "onvif", "debug"} {
 		if strings.Contains(" "+strings.Trim(modules, "[]")+" ", " "+bad+" ") {
 			t.Fatalf("module %s enabled: %s", bad, modules)
 		}
@@ -370,7 +376,9 @@ func TestSourceURLTooLongAndPluginErrors(t *testing.T) {
 }
 
 func TestSourceStringForGo2RTC(t *testing.T) {
+	hk := "homekit://192.168.1.5:55443?client_id=C&client_private=ab&device_id=AA%3ABB"
 	cases := map[plugins.StreamSource]string{
+		{URL: hk, Kind: plugins.StreamHomeKit}: hk,
 		{URL: "rtsp://u:p@cam/s#backchannel=1", Kind: plugins.StreamRTSP}:      "rtsp://u:p@cam/s",
 		{URL: "https://cam/whep", Kind: plugins.StreamWebRTCWHEP}:              "webrtc:https://cam/whep",
 		{URL: "http://cam/x.m3u8?token=t", Kind: plugins.StreamHLS}:            "http://cam/x.m3u8?token=t",
@@ -725,5 +733,14 @@ func TestExpiredSourceKeepsCurrentViewers(t *testing.T) {
 	streams := d.Streams()
 	if _, ok := streams[old]; ok || streams[c.s.name] != "http://cam/b.m3u8" {
 		t.Fatalf("streams %v", streams)
+	}
+}
+
+// TestHomeKitSourceMaskedInLog: go2rtc's log lines naming a homekit source
+// do not carry its key material.
+func TestHomeKitSourceMaskedInLog(t *testing.T) {
+	line := "streams: dial homekit://192.168.1.5:55443?client_id=C&client_private=deadbeef&device_id=AA%3ABB failed"
+	if got := maskSecrets(line); strings.Contains(got, "deadbeef") || strings.Contains(got, "client_private") {
+		t.Fatal(got)
 	}
 }

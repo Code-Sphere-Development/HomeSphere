@@ -639,6 +639,10 @@ const (
 	StreamHLS        = "hls"
 	StreamMJPEG      = "mjpeg"
 	StreamWebRTCWHEP = "webrtc-whep"
+	// StreamHomeKit is a HomeKit camera that go2rtc connects to itself
+	// (homekit://<ip>:<port>?device_id=..&device_public=..&client_id=..&client_private=..).
+	// The URL holds the controller's private key.
+	StreamHomeKit = "homekit"
 )
 
 // StreamSource is where the core pulls the live video of a camera from. The
@@ -694,6 +698,8 @@ func validateStreamSource(s StreamSource) error {
 		schemes = []string{"rtsp"}
 	case StreamHLS, StreamMJPEG, StreamWebRTCWHEP:
 		schemes = []string{"http", "https"}
+	case StreamHomeKit:
+		return validateHomeKitSource(s.URL)
 	default:
 		return fmt.Errorf("unknown stream kind %q", s.Kind)
 	}
