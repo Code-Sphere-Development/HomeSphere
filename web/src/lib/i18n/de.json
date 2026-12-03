@@ -2258,7 +2258,39 @@
       "updated": "Aktualisiert um {time}",
       "no_image": "Kein Bild verfügbar",
       "live": "Live",
-      "live_alt": "Livebild von {name}"
+      "live_alt": "Livebild von {name}",
+      "fullscreen": "Vollbild",
+      "exit_fullscreen": "Vollbild beenden"
+    },
+    "media": {
+      "nothing": "Keine Wiedergabe",
+      "device": "Gerät",
+      "playlist": "Playlist"
+    },
+    "remote": {
+      "no_keys": "Dieses Gerät bietet keine Tasten.",
+      "apps": "App starten"
+    },
+    "printer": {
+      "offline": "Offline",
+      "offline_hint": "Der Drucker ist nicht erreichbar.",
+      "error": "Fehler gemeldet",
+      "progress": "Fortschritt",
+      "remaining": "noch {time}",
+      "layer": "Schicht {layer}",
+      "layer_of": "Schicht {layer} von {total}",
+      "hm": "{h} Std. {m} Min.",
+      "min": "{m} Min.",
+      "nozzle": "Düse",
+      "bed": "Druckbett",
+      "chamber": "Kammer",
+      "light": "Licht",
+      "pause": "Pause",
+      "resume": "Fortsetzen",
+      "stop": "Stopp",
+      "speed": "Geschwindigkeit",
+      "stop_title": "Druck stoppen?",
+      "stop_message": "Den Druck auf „{name}“ wirklich abbrechen? Das lässt sich nicht rückgängig machen."
     },
     "health": {
       "unavailable": "Der Gesundheitsstatus konnte nicht geladen werden."

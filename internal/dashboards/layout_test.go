@@ -277,7 +277,7 @@ func TestBuiltinSpecsMatchWebCopy(t *testing.T) {
 	if err := json.Unmarshal(builtinSpecsJSON, &list); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"tile", "light", "climate", "cover", "lock", "media", "value", "graph", "statistics", "group", "area",
+	want := []string{"tile", "light", "climate", "cover", "lock", "media", "media_remote", "printer", "value", "graph", "statistics", "group", "area",
 		"health_summary", "health_list", "battery_list", "task_list", "chore_week", "calendar_agenda", "calendar_month", "energy_usage", "power_list", "energy_by_device", "camera", "clock", "text", "spacer",
 		"info_value", "info_count", "info_average", "info_tasks", "info_health", "info_calendar", "info_calendar_select", "info_power", "info_energy"}
 	// Configs for types whose schema requires a field.

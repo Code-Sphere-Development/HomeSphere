@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { mdiFullscreen, mdiFullscreenExit, mdiVolumeHigh, mdiVolumeOff } from '@mdi/js';
   import Icon from '$lib/components/Icon.svelte';
   import { formatDate } from '$lib/i18n';
   import { appIcons } from '$lib/icons';
@@ -13,9 +14,19 @@
    * live stream (none offered, go2rtc missing, connection broken – retried
    * after RETRY_MS). The stream is closed as soon as the tile or page is
    * hidden. An unavailable camera is said so in text; nothing is fetched.
+   * Live video: a mute toggle (muted at first; only when the stream carries
+   * video) and fullscreen (where the browser offers it).
    */
   let { bound, config, host }: WidgetProps = $props();
 
+  let muted = $state(true);
+  let fullscreen = $state(false);
+  const canFullscreen = $derived(typeof document !== 'undefined' && !!document.fullscreenEnabled);
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void root?.requestFullscreen?.().catch(() => {});
+  }
   const REFRESH_MS = 2000;
   const RETRY_MS = 60_000;
   const b = $derived(bound[0]);
@@ -45,6 +56,8 @@
     pageVisible = document.visibilityState !== 'hidden';
     const onVis = () => (pageVisible = document.visibilityState !== 'hidden');
     document.addEventListener('visibilitychange', onVis);
+    const onFs = () => (fullscreen = !!root && document.fullscreenElement === root);
+    document.addEventListener('fullscreenchange', onFs);
     let io: IntersectionObserver | undefined;
     if (typeof IntersectionObserver === 'undefined') onScreen = true;
     else if (root) {
@@ -56,6 +69,7 @@
     }
     return () => {
       document.removeEventListener('visibilitychange', onVis);
+      document.removeEventListener('fullscreenchange', onFs);
       io?.disconnect();
     };
   });
@@ -100,7 +114,7 @@
 <div class="camera" bind:this={root}>
   {#if b}
     <!-- svelte-ignore a11y_media_has_caption (camera video has no speech to caption) -->
-    <video bind:this={video} hidden={streamStatus !== 'video'} muted playsinline autoplay aria-label={host.t('widgets.camera.live_alt', { name })}></video>
+    <video bind:this={video} hidden={streamStatus !== 'video'} {muted} playsinline autoplay aria-label={host.t('widgets.camera.live_alt', { name })}></video>
     <img bind:this={liveImg} hidden={streamStatus !== 'image'} alt={host.t('widgets.camera.live_alt', { name })} />
     {#if unavailable}
       <p class="none meta" role="status">
@@ -123,6 +137,20 @@
       {#if failed}
         <p class="none meta" role="status">{host.t('widgets.camera.no_image')}</p>
       {/if}
+    {/if}
+    {#if !unavailable && (streamStatus === 'video' || canFullscreen)}
+      <div class="tools">
+        {#if streamStatus === 'video'}
+          <button type="button" aria-pressed={!muted} aria-label={host.t(muted ? 'controls.unmute' : 'controls.mute')} onclick={() => (muted = !muted)}>
+            <Icon path={muted ? mdiVolumeOff : mdiVolumeHigh} size="1.2rem" />
+          </button>
+        {/if}
+        {#if canFullscreen}
+          <button type="button" aria-label={host.t(fullscreen ? 'widgets.camera.exit_fullscreen' : 'widgets.camera.fullscreen')} onclick={toggleFullscreen}>
+            <Icon path={fullscreen ? mdiFullscreenExit : mdiFullscreen} size="1.2rem" />
+          </button>
+        {/if}
+      </div>
     {/if}
     <p class="caption">
       <strong>{name}</strong>
@@ -150,6 +178,11 @@
   video[hidden] {
     display: none;
   }
+  .camera:fullscreen img,
+  .camera:fullscreen video {
+    object-fit: contain;
+    background: #000;
+  }
   .none {
     margin: 0;
     height: 100%;
@@ -159,6 +192,22 @@
     gap: var(--space-1);
     padding: var(--space-2);
     text-align: center;
+  }
+  .tools {
+    position: absolute;
+    inset: var(--space-1) var(--space-1) auto auto;
+    display: flex;
+    gap: var(--space-1);
+  }
+  .tools button {
+    min-height: 2.25rem;
+    min-width: 2.25rem;
+    padding: 0;
+    display: inline-grid;
+    place-items: center;
+    background: rgb(0 0 0 / 0.55);
+    color: #fff;
+    border: 0;
   }
   .caption {
     position: absolute;

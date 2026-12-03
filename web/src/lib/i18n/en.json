@@ -2258,7 +2258,39 @@
       "updated": "Updated at {time}",
       "no_image": "No image available",
       "live": "Live",
-      "live_alt": "Live view of {name}"
+      "live_alt": "Live view of {name}",
+      "fullscreen": "Fullscreen",
+      "exit_fullscreen": "Exit fullscreen"
+    },
+    "media": {
+      "nothing": "Nothing playing",
+      "device": "Device",
+      "playlist": "Playlist"
+    },
+    "remote": {
+      "no_keys": "This device offers no keys.",
+      "apps": "Start app"
+    },
+    "printer": {
+      "offline": "Offline",
+      "offline_hint": "The printer cannot be reached.",
+      "error": "Error reported",
+      "progress": "Progress",
+      "remaining": "{time} left",
+      "layer": "Layer {layer}",
+      "layer_of": "Layer {layer} of {total}",
+      "hm": "{h} h {m} min",
+      "min": "{m} min",
+      "nozzle": "Nozzle",
+      "bed": "Bed",
+      "chamber": "Chamber",
+      "light": "Light",
+      "pause": "Pause",
+      "resume": "Resume",
+      "stop": "Stop",
+      "speed": "Speed",
+      "stop_title": "Stop the print?",
+      "stop_message": "Really cancel the print on \"{name}\"? This cannot be undone."
     },
     "health": {
       "unavailable": "The health status could not be loaded."

@@ -30,6 +30,8 @@ import InfoValue from './InfoValue.svelte';
 import Light from './Light.svelte';
 import Lock from './Lock.svelte';
 import Media from './Media.svelte';
+import MediaRemote from './MediaRemote.svelte';
+import Printer from './Printer.svelte';
 import PowerList from './PowerList.svelte';
 import Spacer from './Spacer.svelte';
 import TaskList from './TaskList.svelte';
@@ -51,6 +53,8 @@ const builtins: Record<string, Meta> = {
   cover: { title: { de: 'Rollladen', en: 'Cover' }, icon: 'mdi:window-shutter', component: Cover },
   lock: { title: { de: 'Schloss', en: 'Lock' }, icon: 'mdi:lock', component: Lock },
   media: { title: { de: 'Medien', en: 'Media' }, icon: 'mdi:television-play', component: Media },
+  media_remote: { title: { de: 'Fernbedienung', en: 'Remote control' }, icon: 'mdi:remote', component: MediaRemote },
+  printer: { title: { de: '3D-Drucker', en: '3D printer' }, icon: 'mdi:printer-3d', component: Printer },
   value: { title: { de: 'Messwert', en: 'Value' }, icon: 'mdi:numeric', component: Value },
   graph: { title: { de: 'Verlauf', en: 'Graph' }, icon: 'mdi:chart-line', component: Graph },
   area: { title: { de: 'Raum', en: 'Area' }, icon: 'mdi:door', component: Area },

@@ -4,9 +4,10 @@
   import { bool } from '$lib/devices';
   import type { WidgetProps } from '../contract';
   import { isReadOnly } from './describe';
+  import MediaCard from './MediaCard.svelte';
   import Tile from './Tile.svelte';
 
-  /** `media`: "Spielt" / "Pausiert" / "Aus"; tap switches on/off; with two rows or more: previous, play/pause, next. */
+  /** `media`: "Spielt" / "Pausiert" / "Aus"; tap switches on/off; with two rows: previous, play/pause, next; with three rows or more: the large card (MediaCard). */
   let props: WidgetProps = $props();
 
   const b = $derived(props.bound[0]);
@@ -25,6 +26,9 @@
   const run = (name: string) => b && void props.host.command(b.cap.id, name).catch(() => {});
 </script>
 
+{#if props.size.h >= 3}
+  <MediaCard {...props} />
+{:else}
 <Tile {...props}>
   {#snippet children()}
     {#if buttons.length > 0 && s}
@@ -38,6 +42,7 @@
     {/if}
   {/snippet}
 </Tile>
+{/if}
 
 <style>
   .buttons {
