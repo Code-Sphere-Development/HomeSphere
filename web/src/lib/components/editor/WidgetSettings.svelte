@@ -19,7 +19,9 @@
   import { locale, t } from '$lib/i18n';
   import type { WidgetSpec } from '$lib/widgets/contract';
   import type { RegisteredWidget } from '$lib/widgets/registry';
+  import { iconPath } from '$lib/icons';
   import Dialog from '../Dialog.svelte';
+  import Icon from '../Icon.svelte';
   import SchemaForm from '../admin/SchemaForm.svelte';
   import type { Broken } from './ops';
 
@@ -47,7 +49,7 @@
     oncancel
   }: {
     /** A tile of a section or a chip of the subheader. */
-    widget: { type: string; config?: unknown; area_id?: string };
+    widget: { type: string; config?: unknown; area_id?: string; w?: number; h?: number };
     spec: WidgetSpec | undefined;
     title: string;
     /** What the widget is bound to, as text ("" : nothing). */
@@ -114,11 +116,24 @@
   const waiting = $derived((needsTaskLists && taskListChoices === null) || (needsCalendars && calendarChoices === null) || (needsDevices && deviceChoiceSets === null));
   const fields = $derived(currentSpec?.configSchema ? analyze(currentSpec.configSchema, {}, choices) : null);
   const hasForm = $derived(!!currentSpec && !!fields && fields.length > 0);
+  const sizeNote = $derived(
+    spec && widget.w !== undefined && widget.h !== undefined && spec.zone !== 'subheader'
+      ? t('editor.config_size', { w: widget.w, h: widget.h, minw: spec.sizes.min.w, minh: spec.sizes.min.h, maxw: spec.sizes.max.w, maxh: spec.sizes.max.h })
+      : ''
+  );
+  const showGeneral = $derived((!!spec && typeChoices.length > 1) || sections.length > 1 || !!areas);
   const formId = `wset-${Math.random().toString(36).slice(2)}`;
 </script>
 
 <Dialog title={t('editor.settings_of', { title })} {oncancel} wide closable backdropCancel>
   <div class="settings">
+    <div class="id">
+      <span class="badge"><Icon path={iconPath((currentSpec ?? spec)?.icon)} size="1.4em" /></span>
+      <div class="id-text">
+        <strong>{(currentSpec ?? spec)?.title[$locale] ?? widget.type}</strong>
+        {#if target}<span class="meta">{t('editor.config.target')}: {target}</span>{/if}
+      </div>
+    </div>
     {#if broken === 'loading'}
       <p class="meta" role="status">{t('editor.broken.loading', { type: widget.type })}</p>
     {:else if broken}
@@ -128,9 +143,7 @@
       </p>
     {/if}
 
-    {#if target}
-      <p class="meta">{t('editor.config.target')}: {target}</p>
-    {/if}
+    {#if showGeneral}<h3 class="group-title">{t('editor.config_group.general')}</h3>{/if}
 
     {#if spec && typeChoices.length > 1}
       <label class="field">
@@ -166,6 +179,8 @@
       </label>
     {/if}
 
+    {#if hasForm}<h3 class="group-title">{t('editor.config_group.widget')}</h3>{/if}
+
     {#if hasForm && currentSpec && waiting}
       <p class="meta" role="status">{t('common.loading')}</p>
     {:else if hasForm && currentSpec}
@@ -180,6 +195,11 @@
       {/key}
     {:else if currentSpec}
       <p class="meta">{t('editor.config.none')}</p>
+    {/if}
+
+    {#if sizeNote}
+      <h3 class="group-title">{t('editor.config_group.size')}</h3>
+      <p class="meta size-note">{sizeNote}</p>
     {/if}
   </div>
 
@@ -201,6 +221,40 @@
   }
   .settings p {
     margin: 0;
+  }
+  .id {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--color-border-subtle);
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: var(--radius-m);
+    background: var(--color-accent-soft);
+    color: var(--color-text);
+    flex: none;
+  }
+  .id-text {
+    display: grid;
+    min-width: 0;
+  }
+  .id-text .meta {
+    margin: 0;
+  }
+  /* Grouped fields: a small caps heading per group (general, widget, size). */
+  .group-title {
+    margin: var(--space-2) 0 calc(var(--space-1) * -1);
+    font-size: var(--font-size-s);
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
   }
   .remove {
     margin-inline-end: auto;
