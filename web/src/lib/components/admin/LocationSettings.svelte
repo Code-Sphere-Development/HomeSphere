@@ -108,8 +108,11 @@
   }
 </script>
 
-<section class="card group" aria-labelledby="loc-h">
-  <h2 id="loc-h">{t('admin.settings.groups.location')}</h2>
+<section class="card loc" aria-labelledby="loc-h">
+  <div class="head">
+    <h2 id="loc-h">{t('admin.settings.groups.location')}</h2>
+    <button type="button" class="secondary" onclick={edit}>{t('admin.edit')}</button>
+  </div>
   <dl class="facts">
     <dt>{t('admin.location.address')}</dt>
     <dd>{address || (hasCoords ? t('admin.location.manual') : t('admin.location.none'))}</dd>
@@ -121,7 +124,6 @@
     <dd>{zone || t('admin.location.system_zone')}</dd>
   </dl>
   {#if saved}<p class="meta" role="status">{t('common.saved')}</p>{/if}
-  <div class="actions"><button type="button" class="secondary" onclick={edit}>{t('admin.edit')}</button></div>
 </section>
 
 {#if open}
@@ -174,14 +176,36 @@
 {/if}
 
 <style>
-  .group {
+  .loc {
     display: grid;
-    gap: 0.8rem;
+    gap: var(--space-3);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
   }
   h2 {
-    font-size: 1rem;
-    font-weight: 600;
     margin: 0;
+    font-size: var(--font-size-m);
+    font-weight: 650;
+  }
+  /* Label left, value right: three short facts in three short lines. */
+  .facts {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: var(--space-1) var(--space-3);
+    margin: 0;
+  }
+  .facts dt {
+    color: var(--color-text-muted);
+    font-size: var(--font-size-s);
+  }
+  .facts dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .row {
     display: flex;

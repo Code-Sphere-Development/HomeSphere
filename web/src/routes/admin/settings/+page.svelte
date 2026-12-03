@@ -70,19 +70,23 @@
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 
 {#if loaded && !loadError}
-  <!-- Outside the form: the card's dialog has forms of its own. -->
-  <div class="groups loc"><LocationSettings settings={all} onsaved={(s) => (all = s)} /></div>
-  <form onsubmit={save} novalidate>
-    <div class="groups">
+  <!-- Cards packed in columns (no gaps under short ones). The form sits only
+       around the save button: the fields join it by form=, so the location
+       card's dialog (forms of its own) is not nested in it. -->
+  <div class="cards">
+    <LocationSettings settings={all} onsaved={(s) => (all = s)} />
     {#each groups as g (g)}
-      <fieldset class="card group">
-        <legend>{t(`admin.settings.groups.${g}`)}</legend>
-        {#each defs.filter((d) => d.group === g && d.key in texts) as d (d.key)}
+      {@const items = defs.filter((d) => d.group === g && d.key in texts)}
+      {#if items.length}
+      <section class="card group" aria-labelledby="set-{g}">
+        <h2 id="set-{g}">{t(`admin.settings.groups.${g}`)}</h2>
+        {#each items as d (d.key)}
           {#if d.kind === 'bool'}
             <label class="field check">
               <span class="row">
                 <input
                   type="checkbox"
+                  form="settings-form"
                   checked={texts[d.key] === 'true'}
                   onchange={(e) => (texts[d.key] = e.currentTarget.checked ? 'true' : 'false')}
                 />
@@ -94,11 +98,11 @@
           <label class="field">
             <span>{t(`admin.settings.keys.${d.key}`)}</span>
             {#if d.kind === 'lines' || d.kind === 'json'}
-              <textarea rows={d.kind === 'json' ? 4 : 3} bind:value={texts[d.key]} aria-invalid={fieldErrors[d.key] ? 'true' : undefined}></textarea>
+              <textarea form="settings-form" rows={d.kind === 'json' ? 4 : 3} bind:value={texts[d.key]} aria-invalid={fieldErrors[d.key] ? 'true' : undefined}></textarea>
             {:else if d.kind === 'locale'}
-              <select bind:value={texts[d.key]}><option value="de">Deutsch</option><option value="en">English</option></select>
+              <select form="settings-form" bind:value={texts[d.key]}><option value="de">Deutsch</option><option value="en">English</option></select>
             {:else}
-              <input bind:value={texts[d.key]} inputmode={d.kind === 'int' ? 'numeric' : d.kind === 'number' ? 'decimal' : 'text'} autocomplete="off" aria-invalid={fieldErrors[d.key] ? 'true' : undefined} />
+              <input form="settings-form" bind:value={texts[d.key]} inputmode={d.kind === 'int' ? 'numeric' : d.kind === 'number' ? 'decimal' : 'text'} autocomplete="off" aria-invalid={fieldErrors[d.key] ? 'true' : undefined} />
             {/if}
             <span class="meta">{t(`admin.settings.hints.${d.kind}`)}</span>
             {#if d.hint}<span class="meta">{t(`admin.settings.key_hints.${d.key}`)}</span>{/if}
@@ -106,9 +110,11 @@
           </label>
           {/if}
         {/each}
-      </fieldset>
+      </section>
+      {/if}
     {/each}
-    </div>
+  </div>
+  <form id="settings-form" class="savebar" onsubmit={save} novalidate>
     {#if act.error}<p class="error" role="alert">{serverError || act.error}</p>{/if}
     {#if saved}<p class="meta" role="status">{t('common.saved')}</p>{/if}
     <div class="actions"><button type="submit" disabled={act.busy}>{t('common.save')}</button></div>
@@ -118,25 +124,30 @@
 {/if}
 
 <style>
-  /* The groups fill the page width side by side and stack on narrow screens. */
-  .groups {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
-    gap: var(--space-4);
-    align-items: start;
+  /* Columns instead of a grid: cards of different heights stack without
+     holes; one column on narrow screens. */
+  .cards {
+    columns: 22rem;
+    column-gap: var(--space-4);
   }
-  .loc {
-    margin-bottom: var(--space-4);
+  .cards > :global(.card) {
+    break-inside: avoid;
+    margin: 0 0 var(--space-4);
   }
   .group {
     display: grid;
-    gap: 0.8rem;
+    gap: var(--space-3);
   }
-  legend {
-    font-weight: 600;
-    padding: 0 0.4rem;
+  h2 {
+    margin: 0;
+    font-size: var(--font-size-m);
+    font-weight: 650;
   }
   textarea {
     font-family: ui-monospace, monospace;
+  }
+  .savebar {
+    display: grid;
+    gap: var(--space-2);
   }
 </style>
