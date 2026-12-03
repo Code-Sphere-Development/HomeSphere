@@ -94,7 +94,7 @@ RUN set -eu; \
 # (internal/stream). Update GO2RTC_VERSION, both checksums and
 # GO2RTC_LICENSE_SHA256 (runtime stage) together (current stable, at least
 # two weeks old); see THIRD_PARTY.md.
-FROM --platform=$BUILDPLATFORM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS go2rtc
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS go2rtc
 ARG TARGETARCH
 ARG GO2RTC_VERSION=1.9.15
 ARG GO2RTC_SHA256_AMD64=20b46c6910734cb05ecefb234066f36868ff19b42ba1418a7a32e13a3e035712
@@ -141,7 +141,7 @@ RUN --mount=type=cache,target=/root/.npm --mount=type=cache,id=pnpm-store,target
 # --- Runtime ---------------------------------------------------------------
 # Debian (not distroless): the entrypoint creates the core user and the
 # launcher switches users.
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN apt-get update && \
     apt-get install -y --no-install-recommends tini ca-certificates tzdata && \
     rm -rf /var/lib/apt/lists/*
