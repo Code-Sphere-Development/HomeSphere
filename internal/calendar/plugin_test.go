@@ -128,8 +128,8 @@ func TestCreatePluginSource(t *testing.T) {
 		t.Fatalf("source %+v", src)
 	}
 	cs, _ := e.st.ListCalendars(e.ctx, src.ID)
-	if len(cs) != 1 || cs[0].Writable || cs[0].RemoteURL != "c1" {
-		t.Fatalf("calendar %+v (plugin calendars are read-only)", cs)
+	if len(cs) != 1 || !cs[0].Writable || cs[0].RemoteURL != "c1" {
+		t.Fatalf("calendar %+v (the writable flag is kept as given)", cs)
 	}
 	// A plugin source has no address, account or password to change.
 	for _, p := range []SourcePatch{{URL: pw("https://example.org")}, {Username: pw("u")}, {Password: pw("p")}} {

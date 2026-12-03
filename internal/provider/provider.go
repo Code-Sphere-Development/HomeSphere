@@ -89,6 +89,10 @@ type (
 	CalendarInfo        = pluginsdk.CalendarInfo
 	OccurrencesRequest  = pluginsdk.OccurrencesRequest
 	Occurrence          = pluginsdk.Occurrence
+	CreateEventRequest  = pluginsdk.CreateEventRequest
+	CreatedEvent        = pluginsdk.CreatedEvent
+	UpdateEventRequest  = pluginsdk.UpdateEventRequest
+	DeleteEventRequest  = pluginsdk.DeleteEventRequest
 )
 
 // Operations.
@@ -102,4 +106,7 @@ const (
 	OpTaskUncomplete = pluginsdk.OpTaskUncomplete
 	OpCalendars      = pluginsdk.OpCalendars
 	OpOccurrences    = pluginsdk.OpOccurrences
+	OpEventCreate    = pluginsdk.OpEventCreate
+	OpEventUpdate    = pluginsdk.OpEventUpdate
+	OpEventDelete    = pluginsdk.OpEventDelete
 )

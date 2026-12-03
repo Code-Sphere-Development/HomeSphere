@@ -24,8 +24,10 @@ import (
 // them in calendar_occurrences directly: there are no calendar objects,
 // the plugin has resolved recurrences itself. Automations (calendar_event,
 // calendar_active), widgets and rights work on the occurrences as for any
-// calendar. Plugin calendars are read-only (the event write operations of
-// the protocol are reserved).
+// calendar. A plugin calendar the plugin reports as writable accepts the
+// event writes of write.go (create, change, delete a one-off event, level
+// edit); the plugin carries them out in its source and the next sync shows
+// the result.
 
 // Error classes of a plugin source (Source.LastError).
 const (
@@ -93,7 +95,8 @@ func (s *Service) DiscoverPlugin(ctx context.Context, pluginID string) ([]Remote
 			continue
 		}
 		seen[c.ID] = true
-		out = append(out, RemoteCalendar{RemoteURL: c.ID, Name: cutRunes(strings.TrimSpace(c.Name), MaxCalNameLen), Color: c.Color})
+		out = append(out, RemoteCalendar{RemoteURL: c.ID, Name: cutRunes(strings.TrimSpace(c.Name), MaxCalNameLen), Color: c.Color,
+			Writable: c.Writable})
 	}
 	slices.SortStableFunc(out, func(a, b RemoteCalendar) int {
 		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
@@ -149,6 +152,7 @@ func (s *Service) fetchPlugin(ctx context.Context, src Source, cals []Calendar, 
 	}
 	from, to := Window(s.clock.Now())
 	loc := s.location()
+	s.refreshWritable(ctx, src, cals)
 	for _, c := range cals {
 		var occs []provider.Occurrence
 		rerr := s.prov.Request(ctx, src.PluginID, provider.KindCalendar, provider.OpOccurrences,
@@ -187,6 +191,40 @@ func (s *Service) fetchPlugin(ctx context.Context, src Source, cals []Calendar, 
 		}
 	}
 	return class, nil
+}
+
+// refreshWritable adopts a change of the Writable flag the plugin reports
+// for its calendars (e.g. after the account's rights in the source changed).
+// Best effort: a plugin that does not answer keeps the stored flags.
+func (s *Service) refreshWritable(ctx context.Context, src Source, cals []Calendar) {
+	var infos []provider.CalendarInfo
+	if err := s.prov.Request(ctx, src.PluginID, provider.KindCalendar, provider.OpCalendars, nil, &infos); err != nil || infos == nil {
+		return
+	}
+	writable := map[string]bool{}
+	for _, i := range infos {
+		writable[i.ID] = i.Writable
+	}
+	for _, c := range cals {
+		if w, ok := writable[c.RemoteURL]; ok && w != c.Writable {
+			if err := s.st.SetCalendarWritable(ctx, c.ID, w); err != nil && !errors.Is(err, ErrNotFound) {
+				slog.Warn("calendar: updating the writable flag", "calendar", c.ID, "err", err)
+			}
+		}
+	}
+}
+
+// SetCalendarWritable stores the writable flag of a plugin calendar.
+func (s *Store) SetCalendarWritable(ctx context.Context, calID string, writable bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE calendars SET writable = ?, updated_at = ? WHERE id = ?`,
+		b2i(writable), store.FormatTime(s.now()), calID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // occRow is an occurrence ready for calendar_occurrences.

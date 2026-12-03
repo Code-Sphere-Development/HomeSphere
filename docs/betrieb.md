@@ -1479,6 +1479,6 @@ eingebauten Funktionen (Details für Autoren: `sdk/go/pluginsdk`, Typen `TaskPro
   Plugin; schlägt das fehl, bleibt alles unverändert. Ist das Plugin nicht erreichbar, bleibt die Liste mit Hinweis
   „Quelle nicht erreichbar“ und ist nur lesbar.
 - **Kalender:** Verwaltung › Kalender › „Quelle hinzufügen“ › Art „Plugin“. Die Termine (30 Tage zurück bis 400 Tage voraus)
-  holt die vorhandene Abgleichschleife; Plugin-Kalender sind nur lesbar.
+  holt die vorhandene Abgleichschleife. Meldet das Plugin einen Kalender als beschreibbar (`CalendarWriter`), lassen sich dort mit Recht „Bearbeiten“ einmalige Termine anlegen, ändern und löschen (das Plugin führt es in der Quelle aus, danach wird sofort abgeglichen); alle anderen Plugin-Kalender sind nur lesbar.
 - Sicherung: siehe [Datensicherung](betrieb/datensicherung.md).
 
