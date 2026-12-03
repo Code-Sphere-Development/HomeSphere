@@ -576,7 +576,17 @@
     "not_found_title": "Seite nicht gefunden",
     "not_found": "Diese Plugin-Seite gibt es nicht oder du darfst sie nicht öffnen.",
     "invalid_page": "Die Plugin-Seite ist ungültig.",
-    "load_failed": "Die Plugin-Seite konnte nicht geladen werden."
+    "load_failed": "Die Plugin-Seite konnte nicht geladen werden.",
+    "oauth_ok": "Anmeldung abgeschlossen.",
+    "oauth_error": "Die Anmeldung hat nicht geklappt.",
+    "oauth_reason": {
+      "access_denied": "Der Zugriff wurde im Anmeldedienst abgelehnt.",
+      "session_expired": "Die Anmeldung ist abgelaufen. Bitte noch einmal starten.",
+      "state_mismatch": "Die Antwort gehört nicht zu dieser Anmeldung. Bitte noch einmal starten.",
+      "timeout": "Das Plugin hat nicht rechtzeitig geantwortet.",
+      "unavailable": "Das Plugin ist gerade nicht erreichbar.",
+      "unsupported": "Dieses Plugin unterstützt die Anmeldung über die Plattform nicht."
+    }
   },
   "settings": {
     "integrations": "Integrationen",

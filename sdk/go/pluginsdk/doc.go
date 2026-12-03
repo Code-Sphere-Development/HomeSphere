@@ -156,6 +156,23 @@
 // access to the app, only as the reaction to a click or key press; it
 // resolves with {opened: boolean}.
 //
+// # OAuth
+//
+// A plugin that signs a user in with an OAuth service declares the admin
+// action "oauth_callback" (ui.actions). The platform then serves
+// GET /api/v1/plugins/<id>/oauth/callback for the signed-in administrator's
+// browser: it forwards the query parameters code, state, error and
+// error_description (plus redirect_uri, the address the browser used) as the
+// JSON payload of that action and redirects the browser to a page of the
+// plugin with ?oauth=ok or ?oauth=error&reason=<code>. The action answers
+// {"ok": true|false, "error": "<code>", "page": "<page id>"} (all optional;
+// an error answer or a failing action counts as failure). The plugin page
+// asks the platform which address to register at the service with the action
+// "oauth_redirect_uri" (answered by the platform itself, admin only): its
+// result holds redirect_uri, source ("public_url" or "request"), usable (https,
+// or localhost/127.0.0.1) and hint ("no_public_url", "insecure_http",
+// "ip_address", "invalid_host" or empty).
+//
 // # Limits
 //
 // A message is at most 8 MiB; a snapshot image at most 4 MiB

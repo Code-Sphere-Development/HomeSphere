@@ -206,6 +206,9 @@ func (s *server) pluginAction(w http.ResponseWriter, r *http.Request) {
 	}
 	man := p.Manifest
 	name := chi.URLParam(r, "action")
+	if s.oauthRedirectURIAction(w, r, p, rights, name) {
+		return
+	}
 	var action *plugins.Action
 	for i := range man.UI.Actions {
 		if man.UI.Actions[i].ID == name {

@@ -52,6 +52,8 @@ type fakeHost struct {
 	schemas      map[string]json.RawMessage
 	actions      []string // "<plugin>/<action>"
 	actionResult json.RawMessage
+	actionErr    error             // returned by Action when set
+	payloads     []json.RawMessage // payloads of the calls in actions
 	snapshot     []byte
 	snapshotType string
 	snapshotErr  error
@@ -138,13 +140,17 @@ func (h *fakeHost) SetConfig(_ context.Context, id string, cfg json.RawMessage) 
 	return nil
 }
 
-func (h *fakeHost) Action(_ context.Context, id, action string, _ json.RawMessage) (json.RawMessage, error) {
+func (h *fakeHost) Action(_ context.Context, id, action string, payload json.RawMessage) (json.RawMessage, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.find(id) == nil {
 		return nil, plugins.ErrNotFound
 	}
 	h.actions = append(h.actions, id+"/"+action)
+	h.payloads = append(h.payloads, append(json.RawMessage(nil), payload...))
+	if h.actionErr != nil {
+		return nil, h.actionErr
+	}
 	return h.actionResult, nil
 }
 

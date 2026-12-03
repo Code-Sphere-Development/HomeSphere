@@ -576,7 +576,17 @@
     "not_found_title": "Page not found",
     "not_found": "This plugin page does not exist or you may not open it.",
     "invalid_page": "The plugin page is invalid.",
-    "load_failed": "The plugin page could not be loaded."
+    "load_failed": "The plugin page could not be loaded.",
+    "oauth_ok": "Sign-in completed.",
+    "oauth_error": "Signing in did not work.",
+    "oauth_reason": {
+      "access_denied": "Access was denied at the sign-in service.",
+      "session_expired": "The sign-in expired. Please start again.",
+      "state_mismatch": "The answer does not belong to this sign-in. Please start again.",
+      "timeout": "The plugin did not answer in time.",
+      "unavailable": "The plugin is not reachable right now.",
+      "unsupported": "This plugin does not support signing in through the platform."
+    }
   },
   "settings": {
     "integrations": "Integrations",

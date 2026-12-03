@@ -359,6 +359,10 @@ func (s *server) apiRouter() http.Handler {
 	if s.deps.Mobile != nil {
 		s.mobileDeviceRoutes(r)
 	}
+	// The redirect address OAuth plugins register at their service: the
+	// browser arrives as a navigation, so it answers anonymous callers with
+	// the login page itself instead of 401 (see plugin_oauth.go).
+	r.Get("/plugins/{id}/oauth/callback", s.oauthCallback)
 	r.Group(func(r chi.Router) {
 		r.Use(requireAuth)
 		if s.deps.Mobile != nil {
