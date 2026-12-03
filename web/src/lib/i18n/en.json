@@ -312,6 +312,7 @@
     }
   },
   "hub": {
+    "integration_mobile_app": "HomeSphere App",
     "items": {
       "profile": "Profile",
       "navigation": "Navigation & start",
@@ -619,6 +620,16 @@
     "client_revoke": "Sign out",
     "client_revoke_current": "Sign out this device",
     "client_revoked": "Device signed out.",
+    "mobile_title": "HomeSphere apps",
+    "mobile_hint": "iPhones that registered as a device. Removing signs the app out; it has to register again.",
+    "mobile_none": "No app registered yet.",
+    "mobile_last": "last reported {time}",
+    "mobile_never": "not reported yet",
+    "mobile_online": "online",
+    "mobile_offline": "offline",
+    "mobile_versions": "App {app}, iOS {os}",
+    "mobile_remove": "Remove",
+    "mobile_removed": "App removed.",
     "nav_scope": "Applies to",
     "scope_client": "this device",
     "scope_user": "all my devices",
@@ -1686,7 +1697,8 @@
           "address": "Address (display only)",
           "latitude": "Latitude (degrees, north positive)",
           "longitude": "Longitude (degrees, east positive)",
-          "timezone": "Time zone (e.g. Europe/Berlin, empty = system)"
+          "timezone": "Time zone (e.g. Europe/Berlin, empty = system)",
+          "radius_m": "Radius of home (metres, for the HomeSphere app)"
         },
         "apps": {
           "platform_url": "Public address of the platform"

@@ -21,6 +21,7 @@
   import Icon from '$lib/components/Icon.svelte';
   import Badge from '$lib/components/market/Badge.svelte';
   import LinkButton from '$lib/components/LinkButton.svelte';
+  import { builtinIntegration } from '$lib/builtin-integrations';
 
   /**
    * Verwaltung › Geräte & Dienste › Geräte: managing, not controlling. A
@@ -69,7 +70,7 @@
   onMount(load);
 
   const suggested = $derived(new Set(suggestions.filter((s) => s.status === 'open').flatMap((s) => [s.device_a, s.device_b])));
-  const pluginName = (id: string) => localized(plugins.find((p) => p.id === id)?.name, $locale) || id;
+  const pluginName = (id: string) => localized(plugins.find((p) => p.id === id)?.name, $locale) || (builtinIntegration(id) ? t(builtinIntegration(id)!.name) : id);
   const pluginsOf = (d: AdminDevice) => [...new Set(d.sources.map((s) => s.plugin_id))];
   const typesOf = (d: AdminDevice) => [...new Set(d.capabilities.map((c) => c.display_type))];
   const typeLabel = (dt: string) => label('display_types', dt);
@@ -159,7 +160,9 @@
       {#each integrationPages as pg (pg.id)}
         <LinkButton href={`/p/${encodeURIComponent(plugin)}/${encodeURIComponent(pg.id)}`}>{localized(pg.title, $locale) || pg.id}</LinkButton>
       {/each}
-      <LinkButton href={`/admin/plugins/${encodeURIComponent(plugin)}`}><Icon path={mdiCogOutline} size="1.1rem" /> {t('admin.devices.integration_settings')}</LinkButton>
+      {#if !builtinIntegration(plugin)}
+        <LinkButton href={`/admin/plugins/${encodeURIComponent(plugin)}`}><Icon path={mdiCogOutline} size="1.1rem" /> {t('admin.devices.integration_settings')}</LinkButton>
+      {/if}
     </div>
   </section>
 {/if}

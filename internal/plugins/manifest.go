@@ -203,8 +203,8 @@ func (m *Manifest) validate() error {
 	if !pluginIDPattern.MatchString(m.ID) {
 		return fmt.Errorf("id %q must match %s", m.ID, pluginIDPattern)
 	}
-	if m.ID == devices.HelpersPluginID {
-		return fmt.Errorf("id %q is reserved for the core's helpers", m.ID)
+	if devices.IsCoreSource(m.ID) {
+		return fmt.Errorf("id %q is reserved for the core's own device sources", m.ID)
 	}
 	if err := checkText("name", m.Name); err != nil {
 		return err

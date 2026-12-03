@@ -160,7 +160,7 @@
         {#each defs.filter((d) => d.key !== ADDRESS) as d (d.key)}
           <label class="field">
             <span>{t(`admin.settings.keys.${d.key}`)}</span>
-            <input bind:value={texts[d.key]} inputmode={d.kind === 'number' ? 'decimal' : 'text'} autocomplete="off" aria-invalid={fieldErrors[d.key] ? 'true' : undefined} oninput={() => d.kind === 'number' && (texts[ADDRESS] = '')} />
+            <input bind:value={texts[d.key]} inputmode={d.kind === 'number' ? 'decimal' : d.kind === 'int' ? 'numeric' : 'text'} autocomplete="off" aria-invalid={fieldErrors[d.key] ? 'true' : undefined} oninput={() => d.kind === 'number' && (texts[ADDRESS] = '')} />
             <span class="meta">{t(`admin.settings.hints.${d.kind}`)}</span>
             {#if fieldErrors[d.key]}<span class="error" role="alert">{fieldErrors[d.key]}</span>{/if}
           </label>

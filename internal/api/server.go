@@ -26,6 +26,7 @@ import (
 	"smarthome/internal/health"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
+	"smarthome/internal/mobile"
 	"smarthome/internal/notify"
 	"smarthome/internal/notify/alexa"
 	"smarthome/internal/notify/signal"
@@ -188,6 +189,9 @@ type Deps struct {
 	Alexa *alexa.Service
 	// Hardware serves the hardware detection endpoints (404 without it).
 	Hardware HardwareDetector
+	// Mobile serves the HomeSphere app endpoints below /mobile and
+	// /me/mobile-devices (404 without it).
+	Mobile *mobile.Service
 	// Streams serves camera live video (GET /capabilities/{id}/stream;
 	// 503 stream_unavailable without it).
 	Streams StreamService
@@ -350,8 +354,16 @@ func (s *server) apiRouter() http.Handler {
 			})
 		})
 	})
+	// The app's device token is its own credential: these routes check it
+	// themselves (a user's session or API token opens nothing here).
+	if s.deps.Mobile != nil {
+		s.mobileDeviceRoutes(r)
+	}
 	r.Group(func(r chi.Router) {
 		r.Use(requireAuth)
+		if s.deps.Mobile != nil {
+			r.Post("/mobile/devices", s.mobileRegister)
+		}
 		// Everything personal needs a signed-in session, never a token.
 		r.Group(func(r chi.Router) {
 			r.Use(requireSession)
@@ -366,6 +378,9 @@ func (s *server) apiRouter() http.Handler {
 			r.Patch("/me/clients/{id}", s.patchMyClient)
 			r.Delete("/me/clients/{id}", s.revokeMyClient)
 			r.Post("/me/clients/{id}/copy-settings-to/{target}", s.copyClientSettings)
+			if s.deps.Mobile != nil {
+				r.Get("/me/mobile-devices", s.listMyMobileDevices)
+			}
 			r.Get("/me/navigation", s.getNavigation)
 			r.Put("/me/navigation", s.putNavigation)
 			r.Put("/me/start", s.putStart)

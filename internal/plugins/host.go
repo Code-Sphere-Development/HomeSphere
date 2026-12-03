@@ -280,7 +280,7 @@ func (h *Host) Start(ctx context.Context) error {
 		return fmt.Errorf("plugins: list device sources: %w", err)
 	}
 	for _, id := range sources {
-		if id == devices.HelpersPluginID {
+		if devices.IsCoreSource(id) {
 			continue // core-internal source, always available
 		}
 		if err := h.reg.SetPluginAvailability(ctx, id, devices.AvailUnknown, h.now()); err != nil {

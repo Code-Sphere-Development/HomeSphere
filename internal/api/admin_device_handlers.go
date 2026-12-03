@@ -556,6 +556,13 @@ func (s *server) adminDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		deviceError(w, r, err)
 		return
 	}
+	// An app's device token must not outlive its device.
+	if s.deps.Mobile != nil {
+		if _, err := s.deps.Mobile.RemoveByCoreDevice(ctx, d.ID); err != nil {
+			internalError(w, r, err)
+			return
+		}
+	}
 	if err := s.deps.Devices.DeleteDevice(ctx, d.ID); err != nil {
 		deviceError(w, r, err)
 		return

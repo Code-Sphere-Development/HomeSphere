@@ -39,6 +39,7 @@ export const SETTINGS: SettingDef[] = [
   { key: 'location.latitude', kind: 'number', group: 'location' },
   { key: 'location.longitude', kind: 'number', group: 'location' },
   { key: 'location.timezone', kind: 'timezone', group: 'location' },
+  { key: 'location.radius_m', kind: 'int', group: 'location' },
   { key: 'tasks.done_visible_days', kind: 'int', group: 'tasks', hint: true },
   { key: 'tasks.history_days', kind: 'int', group: 'tasks', hint: true },
   { key: 'tasks.default_reminder_time', kind: 'time', group: 'tasks', hint: true },

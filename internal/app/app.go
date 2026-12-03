@@ -35,6 +35,7 @@ import (
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/market"
+	"smarthome/internal/mobile"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/notify"
 	"smarthome/internal/notify/alexa"
@@ -72,7 +73,7 @@ var settingsRegistrars = []func(*settings.Service){
 	api.RegisterSettings, identity.RegisterSettings, audit.RegisterSettings,
 	devices.RegisterSettings, plugins.RegisterSettings, history.RegisterSettings,
 	backup.RegisterSettings, mqtt.RegisterSettings, automations.RegisterSettings,
-	webpush.RegisterSettings, apps.RegisterSettings, tasks.RegisterSettings,
+	webpush.RegisterSettings, apps.RegisterSettings, tasks.RegisterSettings, mobile.RegisterSettings,
 }
 
 // newSettings returns the settings registry of db with all keys declared.
@@ -129,6 +130,7 @@ type App struct {
 	stats       *statistics.Service
 	host        *plugins.Host
 	helpers     *helpers.Service
+	mobile      *mobile.Service
 	automations *automations.Service
 	autoEngine  *automations.Engine
 	notifier    *notify.Notifier
@@ -314,6 +316,12 @@ func New(cfg Config) (*App, error) {
 	// The core's own helper devices (modes) are commanded by the helpers
 	// service, plugin devices by the plugin host.
 	a.helpers = helpers.New(db, a.devices, a.bus)
+	// The HomeSphere app's devices (iPhones) are the other core-owned source.
+	a.mobile = mobile.New(db, a.devices, a.grants, a.settings)
+	a.mobile.Locale = func(ctx context.Context) string {
+		l, _ := a.settings.GetString(ctx, plugins.SettingLocale)
+		return l
+	}
 	geo := automations.SettingsGeo(a.settings)
 	// Plugins with needs: [location] (sun) get the home's location.
 	a.host.UseLocation(func() (plugins.HomeLocation, bool) {
@@ -515,6 +523,7 @@ func New(cfg Config) (*App, error) {
 		Engine:           a.engine,
 		Devices:          a.devices,
 		Helpers:          a.helpers,
+		Mobile:           a.mobile,
 		Automations:      a.automations,
 		Notify:           a.notifier,
 		Push:             a.push,
@@ -925,6 +934,11 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.helpers.Close()
+	// The app devices follow: their connectivity check runs while the core does.
+	if err := a.mobile.Start(context.Background()); err != nil {
+		return err
+	}
+	defer a.mobile.Close()
 	// Telegram polls for link codes; it closes after the notifier, whose
 	// worker may still be delivering through it.
 	if err := a.telegram.Start(); err != nil {
