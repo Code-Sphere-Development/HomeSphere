@@ -26,7 +26,9 @@ function scaledSectionW(s: SectionV2, fromCols: number, toCols: number): number 
  * Also used for an inherited layout (`inherited_from`): fromCols = columns
  * of the source form factor, toCols = columns of the current one.
  */
-export function reflow(l: LayoutV2, fromCols: number, toCols: number): LayoutV2 {
+export function reflow(
+  l: LayoutV2, fromCols: number, toCols: number, limits?: (type: string) => SizeLimits | undefined
+): LayoutV2 {
   const sections = l.sections.map((s): SectionV2 => {
     const fromSC = sectionCols(s, fromCols);
     const w = scaledSectionW(s, fromCols, toCols);
@@ -37,7 +39,7 @@ export function reflow(l: LayoutV2, fromCols: number, toCols: number): LayoutV2 
     const widgets = [...positioned, ...rest].map((w) => {
       const c: WidgetV2 = {
         ...w,
-        w: Math.min(toSC, Math.max(1, finiteOr1(Math.round(w.w * ratio)))),
+        w: reflowWidth(w, ratio, toSC, limits?.(w.type)),
         h: Math.min(MAX_WIDGET_H, Math.max(1, finiteOr1(w.h)))
       };
       delete c.x;
@@ -50,6 +52,25 @@ export function reflow(l: LayoutV2, fromCols: number, toCols: number): LayoutV2 
     return out;
   });
   return { ...l, sections: sections.map((s) => flowSection(s, sectionCols(s, toCols))) };
+}
+
+/**
+ * The width of a widget on the target grid. Scaled by the grid ratio; when
+ * shrinking onto a narrow grid (at most MIN_SECTION_COLS columns, a phone)
+ * it snaps to half or full width — a 3-of-12 clock must not become a
+ * 1-column sliver. Never below the widget type's minimum width (capped by
+ * the grid) nor above its maximum.
+ */
+function reflowWidth(w: WidgetV2, ratio: number, cols: number, lim: SizeLimits | undefined): number {
+  const scaled = w.w * ratio;
+  let n = finiteOr1(Math.round(scaled));
+  if (ratio < 1 && cols <= MIN_SECTION_COLS) {
+    const half = Math.ceil(cols / 2);
+    n = Number.isFinite(scaled) && scaled > half ? cols : half;
+  }
+  if (lim) n = Math.max(n, Math.min(lim.min.w, cols));
+  const max = Math.min(cols, lim?.max?.w || cols);
+  return Math.min(max, Math.max(1, n));
 }
 
 /**

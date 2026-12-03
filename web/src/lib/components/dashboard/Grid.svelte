@@ -81,7 +81,7 @@
         widgets: s.widgets.filter((w) => resolved.has(w.id)).map((w) => (from === cols ? { ...w, w: Math.min(w.w, sectionCols(s, cols)) } : w))
       }))
     );
-    l = from !== cols ? reflow(l, from, cols) : place(l, cols);
+    l = from !== cols ? reflow(l, from, cols, (type) => getWidget(type)?.spec.sizes) : place(l, cols);
     if (!editing) {
       l = compact(l, cols);
       l = { ...l, sections: l.sections.filter((s) => s.widgets.length > 0) };

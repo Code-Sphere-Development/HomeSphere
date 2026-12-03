@@ -5,6 +5,7 @@ import type { FormFactor } from '$lib/formfactor';
 import { t } from '$lib/i18n';
 import { columns, place, reflow, tabLayout, type LayoutV2, type LayoutV3, type SubWidgetV3, type TabV3 } from '$lib/layout';
 import { MAX_TABS, tabIdFor } from './ops';
+import { getWidget } from '$lib/widgets/registry';
 import { createHistory, type History } from './undo';
 
 /** The editor state of one form factor. */
@@ -77,7 +78,7 @@ function placeTabs(l: LayoutV3, cols: number, from: number | null): LayoutV3 {
     ...l,
     tabs: l.tabs.map((tab) => {
       const v2 = tabLayout(l.fit, tab.sections);
-      return { ...tab, sections: (from !== null ? reflow(v2, from, cols) : place(v2, cols)).sections };
+      return { ...tab, sections: (from !== null ? reflow(v2, from, cols, (type) => getWidget(type)?.spec.sizes) : place(v2, cols)).sections };
     })
   };
 }

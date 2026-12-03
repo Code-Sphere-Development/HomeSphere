@@ -74,13 +74,30 @@ describe('reflow', () => {
   });
   it('terminates for a non-finite size', () => {
     const r = reflow(lay(wd('a', NaN, NaN, 0, 0), wd('b', Infinity, 1, 0, 1)), 12, 4);
-    expect(at(r, 'a')).toMatchObject({ w: 1, h: 1 });
+    expect(at(r, 'a').h).toBe(1);
+    expect(at(r, 'a').w).toBeGreaterThanOrEqual(1);
+    expect(at(r, 'a').w).toBeLessThanOrEqual(4);
     expect(at(r, 'b').w).toBeLessThanOrEqual(4);
   });
   it('4→12 (inherited from phone) scales widths', () => {
     const r = reflow(lay(wd('a', 2, 1, 0, 0), wd('b', 2, 1, 2, 0)), 4, 12);
     expect(at(r, 'a')).toMatchObject({ w: 6, x: 0, y: 0 });
     expect(at(r, 'b')).toMatchObject({ w: 6, x: 6, y: 0 });
+  });
+  it('12→4 (phone) snaps narrow tiles to half width and wide ones to full width, never a 1-column sliver', () => {
+    const r = reflow(lay(wd('clock', 3, 2, 0, 0), wd('text', 4, 1, 3, 0), wd('wide', 8, 2, 0, 2), wd('half', 6, 2, 0, 4)), 12, 4);
+    expect([at(r, 'clock').w, at(r, 'text').w, at(r, 'wide').w, at(r, 'half').w]).toEqual([2, 2, 4, 2]);
+    expect(findOverlaps(r, 4)).toEqual([]);
+  });
+  it('respects the widget type limits when reflowing', () => {
+    const limits = (type: string) => (type === 'media' ? { min: { w: 4, h: 2 } } : type === 'chip' ? { min: { w: 1, h: 1 }, max: { w: 1, h: 1 } } : undefined);
+    const media = { ...wd('m', 4, 2, 0, 0), type: 'media' };
+    const chip = { ...wd('c', 2, 1, 4, 0), type: 'chip' };
+    const r = reflow(lay(media, chip), 12, 4, limits);
+    expect(at(r, 'm').w).toBe(4);
+    expect(at(r, 'c').w).toBe(1);
+    const t = reflow(lay({ ...wd('m', 6, 2, 0, 0), type: 'media' }), 12, 8, limits);
+    expect(at(t, 'm').w).toBe(4);
   });
   it('places widgets without position after the positioned ones', () => {
     const r = reflow(lay(wd('n', 2, 1), wd('a', 2, 1, 0, 0)), 4, 4);
