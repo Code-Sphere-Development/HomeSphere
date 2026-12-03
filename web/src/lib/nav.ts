@@ -76,19 +76,10 @@ export function buildNav(nav: Navigation | null, isAdmin: boolean, apps: AppItem
 }
 
 /**
- * All entries in one list for the phone bar. Apps come last so they never
- * push dashboards or settings out of the bar; they land under "Mehr".
+ * All entries in one list: dashboards, then Verwaltung/Einstellungen, apps last.
  */
 export function flatEntries(m: NavModel): NavEntry[] {
   return [...m.main, ...m.tail, ...m.apps];
-}
-
-/**
- * The phone's bottom bar: at most max entries; if there are more, the rest
- * goes behind a "Mehr" entry (shown in addition).
- */
-export function splitBottomBar(entries: NavEntry[], max = 5): { bar: NavEntry[]; more: NavEntry[] } {
-  return { bar: entries.slice(0, max), more: entries.slice(max) };
 }
 
 /** Where "/" leads: the start dashboard, else the first one, else the device list. */

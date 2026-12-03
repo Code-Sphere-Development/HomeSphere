@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { mdiLightbulbGroup, mdiThermostat } from '@mdi/js';
-import { buildNav, entryActive, flatEntries, loadNavigation, moveItem, resetNavigation, saveNavigation, splitBottomBar, startPath, type Navigation } from './nav';
+import { buildNav, entryActive, flatEntries, loadNavigation, moveItem, resetNavigation, saveNavigation,startPath, type Navigation } from './nav';
 
 const item = (id: string, over: Partial<Navigation['items'][0]> = {}) => ({
   dashboard_id: id,
@@ -35,16 +35,6 @@ test('"Verwaltung" is current on its whole hub: admin pages and plugin pages, no
   const settings = buildNav(null, true).tail[1];
   expect(entryActive(settings, '/settings')).toBe(true);
   expect(entryActive(settings, '/admin/settings')).toBe(false);
-});
-
-test('bottom bar shows at most 5 entries, the rest under "Mehr"', () => {
-  const nav: Navigation = { items: ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => item(id)), start_dashboard_id: null };
-  const all = flatEntries(buildNav(nav, false));
-  expect(all.length).toBe(7);
-  const { bar, more } = splitBottomBar(all);
-  expect(bar.length).toBe(5);
-  expect(more.map((e) => e.href)).toEqual(['/d/f', '/settings']);
-  expect(splitBottomBar(all.slice(0, 5)).more).toEqual([]);
 });
 
 test('start: start dashboard, else first visible, else the device list', () => {
