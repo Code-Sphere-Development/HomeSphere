@@ -24,7 +24,7 @@ ARG NODE_VERSION=22.23.5
 
 # --- Web UI (architecture independent, built once on the build host) -------
 # Node 22: SvelteKit 3 needs Node 22.17 or newer (same image as the matter stage).
-FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS web
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
@@ -35,7 +35,7 @@ RUN npm run build
 # plugins-src/matter bundled with matter.js and the plugin SDK into one file,
 # plugins/matter/dist/main.js (pure JavaScript; the bundler esbuild runs on
 # the build host only). Same Node image as the runtime below.
-FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS matter
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS matter
 WORKDIR /src
 COPY sdk/typescript/package.json sdk/typescript/package-lock.json sdk/typescript/
 RUN --mount=type=cache,target=/root/.npm cd sdk/typescript && npm ci --no-audit --no-fund
@@ -117,7 +117,7 @@ RUN set -eu; \
 # native build of the optional unix-dgram is skipped (--no-optional).
 # Update ZIGBEE2MQTT_VERSION and ZIGBEE2MQTT_SHA256 together (current stable,
 # at least two weeks old); see THIRD_PARTY.md.
-FROM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS zigbee2mqtt
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS zigbee2mqtt
 ARG ZIGBEE2MQTT_VERSION=2.14.3
 ARG ZIGBEE2MQTT_SHA256=98eca6524601e67b568d6d14650e87eae71ced8a46ae1bfb7f4c42cf2c953dfc
 ARG NODE_VERSION
