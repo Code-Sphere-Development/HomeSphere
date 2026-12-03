@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"html"
@@ -10,6 +12,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -32,7 +35,8 @@ import (
 // is sent and no Origin header is), forwards code, state, error and
 // error_description unchanged to the action and then redirects the browser
 // to a page of the plugin with ?oauth=ok or ?oauth=error&reason=<code>.
-// Neither code nor state is ever logged, audited or returned.
+// The state is issued by the platform (see oauthStates) and checked before
+// the plugin is called. Neither code nor state is ever logged, audited or returned.
 //
 // The plugin learns the address through the action "oauth_redirect_uri",
 // which the platform answers itself for plugins that declare
@@ -53,6 +57,76 @@ const (
 )
 
 var oauthErrorRe = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,100}$`)
+
+// oauthStates are the sign-in states the platform issued: random, bound to
+// the administrator's session and the plugin, valid for oauthStateTTL and
+// good for one callback. The platform owns the state so a callback forged by
+// another site (a top-level GET carries the SameSite=Lax session cookie)
+// or replayed is turned away before the plugin sees it.
+type oauthStates struct {
+	mu sync.Mutex
+	m  map[string]oauthState
+}
+
+type oauthState struct {
+	session, plugin string
+	expires         time.Time
+}
+
+const (
+	oauthStateTTL  = 10 * time.Minute
+	maxOAuthStates = 200
+)
+
+// issue creates a state for the session and plugin.
+func (o *oauthStates) issue(session, plugin string, now time.Time) string {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		panic(err) // the system's random source is gone
+	}
+	state := base64.RawURLEncoding.EncodeToString(b)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.m == nil {
+		o.m = map[string]oauthState{}
+	}
+	for k, v := range o.m {
+		if now.After(v.expires) {
+			delete(o.m, k)
+		}
+	}
+	for len(o.m) >= maxOAuthStates { // drop the oldest
+		oldest := ""
+		for k, v := range o.m {
+			if oldest == "" || v.expires.Before(o.m[oldest].expires) {
+				oldest = k
+			}
+		}
+		delete(o.m, oldest)
+	}
+	o.m[state] = oauthState{session: session, plugin: plugin, expires: now.Add(oauthStateTTL)}
+	return state
+}
+
+// consume checks and uses up a state: it must be known, unexpired, issued
+// for this session and plugin. Any attempt uses the state up.
+func (o *oauthStates) consume(state, session, plugin string, now time.Time) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	v, ok := o.m[state]
+	if !ok {
+		return false
+	}
+	delete(o.m, state)
+	return !now.After(v.expires) && v.session == session && v.plugin == plugin
+}
+
+func (s *server) oauthNow() time.Time {
+	if s.deps.Now != nil {
+		return s.deps.Now()
+	}
+	return time.Now()
+}
 
 // oauthCallbackPath is the path of the callback of plugin id.
 func oauthCallbackPath(pluginID string) string {
@@ -90,7 +164,22 @@ func (s *server) platformOAuthOrigin(r *http.Request) (origin, source string) {
 			return u.Scheme + "://" + strings.ToLower(u.Host), "public_url"
 		}
 	}
-	return apps.RequestOrigin(r, requestIsHTTPS(r)), "request"
+	// The Host header is the client's: its address is used only if it is a
+	// loopback name or listed in settings.allowed_origins, never echoed
+	// unchecked into a redirect address.
+	o := apps.RequestOrigin(r, requestIsHTTPS(r))
+	if po, ok := parseOrigin(o); !ok || !(isLoopbackHost(po.host) || originListed(po, stringList(r.Context(), s.deps.Settings, SettingAllowedOrigins))) {
+		return "", "request"
+	}
+	return o, "request"
+}
+
+func isLoopbackHost(h string) bool {
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(h)
+	return err == nil && a.IsLoopback()
 }
 
 // oauthRedirectURI builds the redirect URI of plugin id for request r and
@@ -155,7 +244,15 @@ func (s *server) oauthRedirectURIAction(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusForbidden, CodeForbidden, "insufficient rights for this action")
 		return true
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"result": s.oauthRedirectURI(r, p.ID)})
+	a := authFrom(r.Context())
+	if a == nil || a.session == nil {
+		writeError(w, http.StatusForbidden, CodeForbidden, "a signed-in session is required")
+		return true
+	}
+	info := s.oauthRedirectURI(r, p.ID)
+	res := map[string]any{"redirect_uri": info.URI, "source": info.Source, "usable": info.Usable, "hint": info.Hint,
+		"state": s.oauthStates.issue(a.session.IDHash, p.ID, s.oauthNow())}
+	writeJSON(w, http.StatusOK, map[string]any{"result": res})
 	return true
 }
 
@@ -220,6 +317,13 @@ func (s *server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	case state == "" || (code == "" && oerr == ""):
 		s.oauthErrorPage(w, r, http.StatusBadRequest, "invalid")
+		return
+	}
+	// The state must be one the platform issued to this session for this
+	// plugin (and is used up now): a forged or replayed callback never
+	// reaches the plugin.
+	if a.session == nil || !s.oauthStates.consume(state, a.session.IDHash, id, s.oauthNow()) {
+		s.oauthErrorPage(w, r, http.StatusBadRequest, "state")
 		return
 	}
 	payload, err := json.Marshal(map[string]string{"code": code, "state": state, "error": oerr,
@@ -298,12 +402,14 @@ var oauthErrorTexts = map[string]map[string]string{
 	"de": {
 		"unsupported": "Dieses Plugin unterstützt die Anmeldung über die Plattform nicht.",
 		"invalid":     "Die Antwort des Anmeldedienstes ist unvollständig oder ungültig.",
+		"state":       "Die Anmeldung gehört nicht zu dieser Sitzung oder ist abgelaufen. Bitte im Plugin neu starten.",
 		"title":       "Anmeldung nicht möglich",
 		"back":        "Zurück zur Plattform",
 	},
 	"en": {
 		"unsupported": "This plugin does not support signing in through the platform.",
 		"invalid":     "The answer of the sign-in service is incomplete or invalid.",
+		"state":       "This sign-in does not belong to this session or has expired. Please start again in the plugin.",
 		"title":       "Sign-in not possible",
 		"back":        "Back to the platform",
 	},

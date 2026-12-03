@@ -245,6 +245,8 @@ type Deps struct {
 
 type server struct {
 	deps Deps
+	// oauthStates are the sign-in states issued to plugins (plugin_oauth.go).
+	oauthStates *oauthStates
 	// haImportMu serializes imports of Home Assistant automations, so one is
 	// not imported twice by concurrent requests.
 	haImportMu sync.Mutex
@@ -296,7 +298,7 @@ func NewServer(deps Deps) *Server {
 	if deps.NewTimer == nil {
 		deps.NewTimer = func(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }
 	}
-	s := &server{deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub(), wsSlow: wsSlowConsumer, wsBuffer: wsEventBuffer,
+	s := &server{oauthStates: &oauthStates{}, deps: deps, limiter: newRateLimiter(deps.Now), ws: newWSHub(), wsSlow: wsSlowConsumer, wsBuffer: wsEventBuffer,
 		streamRecheck: wsRecheck, sandbox: NewSandboxTokens(deps.Now), sandboxRuntime: web.SandboxRuntime}
 	s.sandbox.check = sandboxSessionCheck(deps.Identity, deps.Settings)
 	root := chi.NewRouter()

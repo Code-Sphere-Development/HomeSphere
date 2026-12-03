@@ -8,10 +8,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"smarthome/internal/apps"
 	"smarthome/internal/plugins"
@@ -71,6 +73,24 @@ func (b *browser) get(path, host string, hdr ...string) result {
 
 const oauthPath = "/api/v1/plugins/gcal/oauth/callback"
 
+// issueState asks the platform for a sign-in state, as a plugin page does.
+func issueState(t *testing.T, b *browser, plugin string) string {
+	t.Helper()
+	r := b.do("POST", "/api/v1/plugins/"+plugin+"/actions/oauth_redirect_uri", nil)
+	res, _ := r.body["result"].(map[string]any)
+	st, _ := res["state"].(string)
+	if r.status != 200 || st == "" {
+		t.Fatalf("issue state: %d %s", r.status, r.raw)
+	}
+	return st
+}
+
+// cbURL is the callback address with a freshly issued state.
+func cbURL(t *testing.T, b *browser, query string) string {
+	t.Helper()
+	return oauthPath + "?" + query + "&state=" + url.QueryEscape(issueState(t, b, "gcal"))
+}
+
 func TestOAuthCallbackAccess(t *testing.T) {
 	e := newEnv(t)
 	e.oauthPlugins()
@@ -110,7 +130,8 @@ func TestOAuthCallbackForwardsAndRedirects(t *testing.T) {
 	e := newEnv(t)
 	e.oauthPlugins()
 	admin, _ := e.signedIn("admin", true)
-	code, state := "4/0A+b/c%d=", "st-ate_1.~"
+	code := "4/0A+b/c%d="
+	state := issueState(t, admin, "gcal")
 
 	loc := func(r result) *url.URL {
 		t.Helper()
@@ -145,22 +166,22 @@ func TestOAuthCallbackForwardsAndRedirects(t *testing.T) {
 
 	// The plugin names a page (only its own pages count).
 	e.plugins.actionResult = json.RawMessage(`{"ok":true,"page":"add"}`)
-	if u := loc(admin.get(oauthPath+"?code=C&state=S", "")); u.Path != "/p/gcal/add" {
+	if u := loc(admin.get(cbURL(t, admin, "code=C"), "")); u.Path != "/p/gcal/add" {
 		t.Fatalf("named page: %v", u)
 	}
 	e.plugins.actionResult = json.RawMessage(`{"ok":true,"page":"../../evil"}`)
-	if u := loc(admin.get(oauthPath+"?code=C&state=S", "")); u.Path != "/p/gcal/overview" {
+	if u := loc(admin.get(cbURL(t, admin, "code=C"), "")); u.Path != "/p/gcal/overview" {
 		t.Fatalf("foreign page: %v", u)
 	}
 
 	// An error of the service is forwarded (and carries no code).
 	e.plugins.actionResult = json.RawMessage(`{"ok":false,"error":"access_denied"}`)
-	r = admin.get(oauthPath+"?error=access_denied&error_description="+url.QueryEscape("User said no")+"&state=S", "")
+	r = admin.get(cbURL(t, admin, "error=access_denied&error_description="+url.QueryEscape("User said no")), "")
 	if u := loc(r); u.Query().Get("oauth") != "error" || u.Query().Get("reason") != "access_denied" {
 		t.Fatalf("error redirect %v", u)
 	}
 	_ = json.Unmarshal(e.plugins.payloads[len(e.plugins.payloads)-1], &got)
-	if got["error"] != "access_denied" || got["error_description"] != "User said no" || got["code"] != "" || got["state"] != "S" {
+	if got["error"] != "access_denied" || got["error_description"] != "User said no" || got["code"] != "" || got["state"] == "" {
 		t.Fatalf("forwarded error %v", got)
 	}
 
@@ -174,7 +195,7 @@ func TestOAuthCallbackForwardsAndRedirects(t *testing.T) {
 		&plugins.PluginError{Code: "session_expired", Message: "x"}: "session_expired",
 	} {
 		e.plugins.actionErr = err
-		u := loc(admin.get(oauthPath+"?code=C&state=S", ""))
+		u := loc(admin.get(cbURL(t, admin, "code=C"), ""))
 		if u.Query().Get("oauth") != "error" || u.Query().Get("reason") != want {
 			t.Errorf("%v: redirect %v, want reason %q", err, u, want)
 		}
@@ -224,22 +245,28 @@ func TestOAuthCallbackNeverLogsSecrets(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(old) })
 
-	const code, state = "SECRET-AUTH-CODE-123", "SECRET-STATE-456"
+	const code, forged = "SECRET-AUTH-CODE-123", "SECRET-STATE-456"
+	var states []string
+	issued := func() string { st := issueState(t, admin, "gcal"); states = append(states, st); return st }
 	for _, res := range []struct {
 		result json.RawMessage
 		err    error
-	}{{json.RawMessage(`{"ok":true}`), nil}, {nil, &plugins.PluginError{Code: "state_mismatch", Message: "code " + code}}, {nil, errors.New("boom " + state)}} {
+	}{{json.RawMessage(`{"ok":true}`), nil}, {nil, &plugins.PluginError{Code: "state_mismatch", Message: "code " + code}}, {nil, errors.New("boom " + forged)}} {
 		e.plugins.actionResult, e.plugins.actionErr = res.result, res.err
-		admin.get(oauthPath+"?code="+code+"&state="+state, "")
+		admin.get(oauthPath+"?code="+code+"&state="+issued(), "")
 	}
-	admin.get(oauthPath+"?code="+code+"&state="+state+"&error="+strings.Repeat("x", 500), "")
-	if s := logs.String(); strings.Contains(s, code) || strings.Contains(s, state) {
-		t.Fatalf("secrets in the log: %s", s)
-	}
-	for _, en := range e.auditEntries() {
-		raw, _ := json.Marshal(en)
-		if strings.Contains(string(raw), code) || strings.Contains(string(raw), state) {
-			t.Fatalf("secrets in the audit entry: %s", raw)
+	admin.get(oauthPath+"?code="+code+"&state="+issued()+"&error="+strings.Repeat("x", 500), "")
+	admin.get(oauthPath+"?code="+code+"&state="+forged, "") // rejected: never reaches the plugin
+	secrets := append([]string{code, forged}, states...)
+	for _, sec := range secrets {
+		if s := logs.String(); strings.Contains(s, sec) {
+			t.Fatalf("secret %q in the log: %s", sec, s)
+		}
+		for _, en := range e.auditEntries() {
+			raw, _ := json.Marshal(en)
+			if strings.Contains(string(raw), sec) {
+				t.Fatalf("secret %q in the audit entry: %s", sec, raw)
+			}
 		}
 	}
 	found := false
@@ -325,5 +352,106 @@ func TestOAuthRedirectURIAction(t *testing.T) {
 	if res, _ := r.body["result"].(map[string]any); r.status != 200 || res["usable"] != true ||
 		res["redirect_uri"] != "https://"+strings.TrimPrefix(e.srv.URL, "http://")+oauthPath {
 		t.Fatalf("forwarded: %d %s", r.status, r.raw)
+	}
+}
+
+// The platform owns the state: a callback needs a state issued to this very
+// session for this plugin, once, within its lifetime.
+func TestOAuthCallbackStateIsPlatformOwned(t *testing.T) {
+	e := newEnv(t)
+	e.oauthPlugins()
+	m := oauthManifest("other", true)
+	e.plugins.addPlugin(plugins.PluginStatus{ID: "other", Name: m.Name, Manifest: m, Enabled: true, Status: plugins.StatusReady})
+	admin, _ := e.signedIn("admin", true)
+	admin2, _ := e.signedIn("admin2", true)
+	e.plugins.actionResult = json.RawMessage(`{"ok":true}`)
+	reach := func() int { return len(e.plugins.actions) }
+	rejected := func(r result) {
+		t.Helper()
+		if r.status != http.StatusBadRequest || !strings.HasPrefix(r.header.Get("Content-Type"), "text/html") {
+			t.Fatalf("want the state error page, got %d %s", r.status, r.raw)
+		}
+	}
+
+	// A state nobody issued (a forged callback).
+	rejected(admin.get(oauthPath+"?code=C&state=made-up", ""))
+	// A state of another session.
+	st := issueState(t, admin, "gcal")
+	rejected(admin2.get(oauthPath+"?code=C&state="+st, ""))
+	if reach() != 0 {
+		t.Fatal("a rejected callback reached the plugin")
+	}
+	// ... which is used up by that attempt.
+	rejected(admin.get(oauthPath+"?code=C&state="+st, ""))
+	// A state issued for another plugin.
+	other := issueState(t, admin, "other")
+	rejected(admin.get(oauthPath+"?code=C&state="+other, ""))
+	// The same state works once, then never again.
+	st = issueState(t, admin, "gcal")
+	if r := admin.get(oauthPath+"?code=C&state="+st, ""); r.status != http.StatusFound {
+		t.Fatalf("valid state: %d %s", r.status, r.raw)
+	}
+	rejected(admin.get(oauthPath+"?code=C&state="+st, ""))
+	// Errors reported by the service need the state as well.
+	rejected(admin.get(oauthPath+"?error=access_denied&state=made-up", ""))
+	if reach() != 1 {
+		t.Fatalf("plugin calls: %v", e.plugins.actions)
+	}
+	// The pseudo action needs a session: a token has none.
+	if r := admin.do("POST", "/api/v1/plugins/gcal/actions/oauth_redirect_uri", nil, "Authorization", "Bearer x"); r.status == 200 {
+		t.Fatalf("token issued a state: %s", r.raw)
+	}
+}
+
+func TestOAuthStatesExpireAndAreBounded(t *testing.T) {
+	var o oauthStates
+	now := time.Now()
+	st := o.issue("s", "p", now)
+	if o.consume(st, "s", "p", now.Add(oauthStateTTL+time.Second)) {
+		t.Fatal("expired state accepted")
+	}
+	st = o.issue("s", "p", now)
+	if !o.consume(st, "s", "p", now.Add(oauthStateTTL-time.Second)) {
+		t.Fatal("fresh state refused")
+	}
+	for i := 0; i < maxOAuthStates*3; i++ {
+		o.issue("s", "p", now)
+	}
+	if len(o.m) > maxOAuthStates {
+		t.Fatalf("%d states kept", len(o.m))
+	}
+}
+
+// The request's Host is the client's: it only becomes a redirect address if
+// it is a loopback name or listed in allowed_origins.
+func TestOAuthRedirectIgnoresForeignHost(t *testing.T) {
+	e := newEnv(t)
+	e.oauthPlugins()
+	srv := e.handler.s
+	uri := func(host string) oauthRedirect {
+		req := httptest.NewRequest("GET", "https://"+host+"/", nil) // TLS set: https
+		return srv.oauthRedirectURI(req, "gcal")
+	}
+	if r := uri("evil.example.net"); r.URI != "" || r.Usable || r.Hint != "invalid_host" {
+		t.Fatalf("foreign host: %+v", r)
+	}
+	if r := uri("localhost:8443"); r.URI != "https://localhost:8443"+oauthPath || !r.Usable {
+		t.Fatalf("loopback host: %+v", r)
+	}
+	if err := e.settings.Set(context.Background(), SettingAllowedOrigins, []string{"https://home.example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := uri("home.example.org"); r.URI != "https://home.example.org"+oauthPath || !r.Usable {
+		t.Fatalf("listed host: %+v", r)
+	}
+	if r := uri("evil.example.net"); r.URI != "" || r.Hint != "invalid_host" {
+		t.Fatalf("unlisted host: %+v", r)
+	}
+	// apps.platform_url, when set, always wins over the Host header.
+	if err := e.settings.Set(context.Background(), apps.SettingPlatformURL, "https://platform.example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if r := uri("evil.example.net"); r.URI != "https://platform.example.org"+oauthPath || r.Source != "public_url" {
+		t.Fatalf("public url: %+v", r)
 	}
 }

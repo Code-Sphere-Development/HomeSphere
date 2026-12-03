@@ -1489,7 +1489,12 @@ Browser zurückschickt. Die Plattform bietet sie jedem Plugin an, das die Admin-
 `plugin.yaml` deklariert: `GET <Adresse der Plattform>/api/v1/plugins/<id>/oauth/callback`.
 
 - **Adresse:** aus „Öffentliche Adresse der Plattform“ (`apps.platform_url`), wenn gesetzt, sonst die Adresse, unter der die
-  Seite aufgerufen wurde (hinter einem Proxy zählen `trusted_proxies` und `X-Forwarded-Proto`). Dienste wie Google verlangen
+  Seite aufgerufen wurde (hinter einem Proxy zählen `trusted_proxies` und `X-Forwarded-Proto`); der Host der Anfrage wird
+  dafür nur übernommen, wenn er `localhost`/eine Loopback-Adresse ist oder in `allowed_origins` steht – sonst gibt es keine
+  Adresse (Hinweis „invalid_host“), damit ein gefälschter Host-Header nie in eine Rücksprungadresse gelangt.
+- **State:** Die Plattform vergibt den `state` selbst (Aktion `oauth_redirect_uri`, an Admin-Sitzung und Plugin gebunden,
+  einmalig, 10 Minuten gültig) und weist jeden Callback ab, dessen `state` nicht zu dieser Sitzung und diesem Plugin passt,
+  bevor das Plugin gefragt wird. Dienste wie Google verlangen
   `https://` (nur `localhost`/`127.0.0.1` dürfen `http` sein) und einen Rechnernamen statt einer IP-Adresse; sonst zeigt die
   Plugin-Seite einen Hinweis. Für den Normalbetrieb deshalb die öffentliche Adresse mit `https://` eintragen.
 - **Ablauf:** Der Browser des angemeldeten Admins kommt vom Dienst zurück (Sitzungs-Cookie, `state` wird vom Plugin geprüft).
