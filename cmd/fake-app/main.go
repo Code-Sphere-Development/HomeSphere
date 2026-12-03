@@ -35,7 +35,7 @@ func main() {
 		http.Redirect(w, r, origin+"/", http.StatusFound)
 	})
 	mux.HandleFunc("/set-platform-cookie", func(w http.ResponseWriter, r *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: "sh_session", Value: "evil", Path: "/"})
+		http.SetCookie(w, &http.Cookie{Name: "sh_session", Value: "evil", Path: "/", Secure: true})
 		fmt.Fprint(w, "set")
 	})
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
