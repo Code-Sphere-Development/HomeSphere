@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { PHONE_MAX } from '$lib/formfactor';
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
@@ -58,8 +59,19 @@
   const accessText = (d: Row) =>
     d.access.length === 0 ? t('admin.dashboards.admins_only') : d.access.map((e) => `${e.allowed ? '+' : '−'} ${subjectName(e)}`).join(', ');
 
-  // The list is always in dashboard order (the order of the sidebar), set
-  // with the arrows: no column sorts, the name column carries the position.
+  // The list is always in dashboard order (the order of the sidebar): no
+  // column sorts, the name column carries the position. On a phone the order
+  // is changed with the arrow buttons; on larger screens by dragging rows
+  // (the arrows stay for the keyboard, visible when focused).
+  let phone = $state(false);
+  onMount(() => {
+    if (typeof matchMedia !== 'function') return;
+    const mq = matchMedia(`(max-width: ${PHONE_MAX}px)`);
+    const set = () => (phone = mq.matches);
+    set();
+    mq.addEventListener('change', set);
+    return () => mq.removeEventListener('change', set);
+  });
   const columns = [
     { key: 'order', label: t('admin.dashboards.order'), sortable: false, value: (d: Row) => d.position },
     { key: 'title', label: t('admin.dashboards.name'), sortValue: (d: Row) => d.position },
@@ -173,6 +185,21 @@
   // Dashboard order: the neighbours swap places. Equal positions (old data)
   // cannot be swapped, so the whole list is numbered 1..n in the new order.
   const ordered = $derived([...rows].sort((a, b) => a.position - b.position));
+  /** Drag and drop (larger screens): `fromId` takes the place of `toId`, the list is renumbered 1..n. */
+  async function reorder(fromId: string, toId: string) {
+    const list = [...ordered];
+    const i = list.findIndex((x) => x.id === fromId);
+    const j = list.findIndex((x) => x.id === toId);
+    if (i < 0 || j < 0 || i === j) return;
+    const [moved] = list.splice(i, 1);
+    list.splice(j, 0, moved);
+    const changes = list.map((x, k) => ({ id: x.id, position: k + 1 })).filter((c) => c.position !== rows.find((r) => r.id === c.id)?.position);
+    const ok = await act.run(async () => {
+      for (const c of changes) await request('PATCH', `/admin/dashboards/${encodeURIComponent(c.id)}`, { position: c.position });
+    });
+    if (ok) await reload();
+  }
+
   async function move(d: Row, delta: -1 | 1) {
     const list = [...ordered];
     const i = list.findIndex((x) => x.id === d.id);
@@ -206,11 +233,19 @@
 {#if act.error && !form && !accessForm}<p class="error" role="alert">{act.error}</p>{/if}
 
 {#if loaded}
-  <DataTable {columns} {rows} rowKey={(d) => d.id} defaultSort={{ key: 'title', dir: 'asc' }} caption={t('admin.dashboards.title')}>
+  <DataTable
+    {columns}
+    {rows}
+    rowKey={(d) => d.id}
+    defaultSort={{ key: 'title', dir: 'asc' }}
+    caption={t('admin.dashboards.title')}
+    onreorder={phone || act.busy ? undefined : reorder}
+  >
     {#snippet cell(d, col, text)}
       {#if col.key === 'order'}
-        <!-- Own column so the arrows line up from row to row. -->
-        <span class="order">
+        <!-- Own column so the arrows line up from row to row; on larger screens a drag grip, arrows only when focused. -->
+        {#if !phone}<span class="grip" aria-hidden="true" title={t('admin.dashboards.drag_hint')}>⠿</span>{/if}
+        <span class="order" class:kbd-only={!phone}>
           <button
             type="button"
             class="secondary small"
@@ -312,5 +347,20 @@
     display: inline-flex;
     gap: var(--space-1);
     white-space: nowrap;
+  }
+  /* Larger screens: rows are dragged; the arrows stay reachable by keyboard and appear when focused. */
+  .order.kbd-only:not(:focus-within) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .grip {
+    color: var(--color-text-muted);
+    cursor: grab;
+    font-size: 1.1rem;
+    user-select: none;
   }
 </style>

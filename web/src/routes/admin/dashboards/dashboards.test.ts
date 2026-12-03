@@ -90,6 +90,34 @@ test('the arrows swap two positions with PATCH and are disabled at the ends', as
   await waitFor(() => expect(nav.reloads).toBeGreaterThan(0));
 });
 
+test('larger screens: dragging a row moves the dashboard there and renumbers the order', async () => {
+  const patched: { url: string; body: unknown }[] = [];
+  stub([dash('a', 'Anton', 1), dash('b', 'Berta', 2), dash('c', 'Cäsar', 3)], patched);
+  render(Page);
+  const rowOf = async (name: string) => (await screen.findByText(name)).closest('tr')!;
+  const c = await rowOf('Cäsar');
+  const a = await rowOf('Anton');
+  expect(c.getAttribute('draggable')).toBe('true');
+  await fireEvent.dragStart(c);
+  await fireEvent.dragOver(a);
+  await fireEvent.drop(a);
+  await waitFor(() => expect(patched).toHaveLength(3));
+  expect(patched).toEqual([
+    { url: '/api/v1/admin/dashboards/c', body: { position: 1 } },
+    { url: '/api/v1/admin/dashboards/a', body: { position: 2 } },
+    { url: '/api/v1/admin/dashboards/b', body: { position: 3 } }
+  ]);
+});
+
+test('phone: rows are not draggable, the arrows are the way to reorder', async () => {
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width'), addEventListener: () => {}, removeEventListener: () => {} }));
+  stub([dash('a', 'Anton', 1), dash('b', 'Berta', 2)], []);
+  render(Page);
+  const row = (await screen.findByText('Anton')).closest('tr')!;
+  await waitFor(() => expect(row.getAttribute('draggable')).toBe('false'));
+  expect(screen.getByRole('button', { name: 'Anton nach unten' })).toBeTruthy();
+});
+
 test('a new dashboard goes to the last place without showing a position', async () => {
   const posted: unknown[] = [];
   stub([dash('a', 'Anton', 1), dash('b', 'Berta', 4)], [], posted);

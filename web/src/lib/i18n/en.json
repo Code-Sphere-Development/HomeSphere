@@ -1026,7 +1026,8 @@
       "convert_short": "Convert",
       "order": "Order",
       "move_up": "Move {title} up",
-      "move_down": "Move {title} down"
+      "move_down": "Move {title} down",
+      "drag_hint": "Drag to reorder"
     },
     "plugins": {
       "title": "Plugins",
