@@ -76,6 +76,19 @@ export function addWidget(l: LayoutV2, sectionId: string, w: WidgetV2, cols: num
   return place(next, cols);
 }
 
+/**
+ * A copy of widget `id` (same type, binding, settings and size) in the same
+ * section, with the new id `newId`, at the first free spot. Unknown id:
+ * the layout as it is.
+ */
+export function duplicateWidget(l: LayoutV2, id: string, newId: string, cols: number): LayoutV2 {
+  const found = findWidget(l, id);
+  if (!found) return l;
+  const copy: WidgetV2 = { ...found.widget, id: newId };
+  if (found.widget.config !== undefined) copy.config = structuredClone(found.widget.config);
+  return addWidget(l, found.section.id, copy, cols);
+}
+
 /** Moves a widget into another section, where it gets the first free spot (narrowed to the section if needed). */
 export function moveToSection(l: LayoutV2, id: string, sectionId: string, cols: number): LayoutV2 {
   const found = findWidget(l, id);
@@ -272,6 +285,19 @@ export function moveChip<T extends { id: string }>(subs: T[], id: string, delta:
   const out = [...subs];
   [out[i], out[j]] = [out[j], out[i]];
   return out;
+}
+
+/**
+ * Moves chip `id` before or after chip `targetId` (dragging in the
+ * subheader); the same list for unknown ids or no change.
+ */
+export function reorderChip<T extends { id: string }>(subs: T[], id: string, targetId: string, before: boolean): T[] {
+  const moving = subs.find((s) => s.id === id);
+  if (!moving || id === targetId || !subs.some((s) => s.id === targetId)) return subs;
+  const rest = subs.filter((s) => s.id !== id);
+  const at = rest.findIndex((s) => s.id === targetId) + (before ? 0 : 1);
+  const out = [...rest.slice(0, at), moving, ...rest.slice(at)];
+  return out.every((s, i) => s === subs[i]) ? subs : out;
 }
 
 /** A new chip id, used by no section, widget or chip of the tab, nor in `more` (the other tabs). */
