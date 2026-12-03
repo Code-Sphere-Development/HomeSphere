@@ -36,6 +36,7 @@ import {
   summarizeRule,
   validateDraft,
   valueKind,
+  valueLabel,
   type Automation,
   type CapRef,
   type Draft,
@@ -510,6 +511,11 @@ describe('capability picker options', () => {
     expect(valueKind(CAPS[3])).toEqual({ kind: 'locked' });
     expect(valueKind(CAPS[4])).toEqual({ kind: 'number', unit: '°C' });
     expect(valueKind(cap('s', 'S', 'select', { attributes: { options: ['a', 'b'] } }))).toEqual({ kind: 'options', options: ['a', 'b'] });
+    // A text sensor with value_labels (the zone of a phone): choose among its values, shown by their labels.
+    const zone = cap('z', 'Zone', 'sensor', { attributes: { value_labels: { home: 'Zuhause', away: 'Unterwegs' } } });
+    expect(valueKind(zone)).toEqual({ kind: 'options', options: ['home', 'away'] });
+    expect(valueLabel(zone, 'home')).toBe('Zuhause');
+    expect(valueKind(cap('t', 'T', 'sensor', { attributes: { unit: '%' } }))).toEqual({ kind: 'number', unit: '%' });
   });
 });
 

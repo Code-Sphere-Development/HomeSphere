@@ -312,6 +312,7 @@
     }
   },
   "hub": {
+    "integration_mobile_app": "HomeSphere App",
     "items": {
       "profile": "Profil",
       "navigation": "Navigation & Start",
@@ -619,6 +620,16 @@
     "client_revoke": "Abmelden",
     "client_revoke_current": "Dieses Endgerät abmelden",
     "client_revoked": "Endgerät abgemeldet.",
+    "mobile_title": "HomeSphere-Apps",
+    "mobile_hint": "iPhones, die sich als Gerät registriert haben. Entfernen meldet die App ab; sie muss sich dann neu registrieren.",
+    "mobile_none": "Noch keine App registriert.",
+    "mobile_last": "zuletzt gemeldet {time}",
+    "mobile_never": "noch nicht gemeldet",
+    "mobile_online": "erreichbar",
+    "mobile_offline": "nicht erreichbar",
+    "mobile_versions": "App {app}, iOS {os}",
+    "mobile_remove": "Entfernen",
+    "mobile_removed": "App entfernt.",
     "nav_scope": "Gilt für",
     "scope_client": "dieses Endgerät",
     "scope_user": "alle meine Endgeräte",
@@ -1686,7 +1697,8 @@
           "address": "Adresse (nur Anzeige)",
           "latitude": "Breitengrad (Grad, Nord positiv)",
           "longitude": "Längengrad (Grad, Ost positiv)",
-          "timezone": "Zeitzone (z. B. Europe/Berlin, leer = System)"
+          "timezone": "Zeitzone (z. B. Europe/Berlin, leer = System)",
+          "radius_m": "Radius von Zuhause (Meter, für die HomeSphere-App)"
         },
         "apps": {
           "platform_url": "Öffentliche Adresse der Plattform"

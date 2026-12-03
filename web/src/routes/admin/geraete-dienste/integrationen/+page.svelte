@@ -6,6 +6,7 @@
   import AdminTabs from '$lib/components/hub/AdminTabs.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import AddDeviceDialog from '$lib/components/admin/AddDeviceDialog.svelte';
+  import { BUILTIN_INTEGRATIONS } from '$lib/builtin-integrations';
 
   /**
    * The Integrationen tab: every plugin; each opens the list of its devices
@@ -13,13 +14,21 @@
    * pages. The admin tree keeps the plugin pages (their back links).
    */
   const node = $derived(findList(buildAdminTree($app.plugins, $locale), page.url.pathname));
-  const items = $derived(
-    (node?.children ?? []).map(({ children: _, ...c }) => ({
+  // Plugins, plus the device sources the core keeps itself (the HomeSphere app).
+  const items = $derived([
+    ...(node?.children ?? []).map(({ children: _, ...c }) => ({
       ...c,
       href: integrationDevicesHref(c.id),
       description: t('hub.desc.integration_devices')
+    })),
+    ...BUILTIN_INTEGRATIONS.map((b) => ({
+      id: b.id,
+      label: t(b.name),
+      icon: b.icon,
+      href: integrationDevicesHref(b.id),
+      description: t('hub.desc.integration_devices')
     }))
-  );
+  ]);
   // A grid (many integrations stay at a glance), sorted by name, with a search.
   const collator = $derived(new Intl.Collator($locale, { sensitivity: 'base' }));
   let query = $state('');

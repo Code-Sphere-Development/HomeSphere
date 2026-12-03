@@ -53,11 +53,22 @@ test("an integration opens the list of its devices, not its settings", async () 
   // Tiles sorted by name; the search narrows them (umlauts and case ignored).
   const grid = () => screen.queryByRole("list", { name: "Integrationen" });
   const names = () => [...(grid()?.querySelectorAll("a") ?? [])].map((l) => l.textContent?.trim());
-  expect(names()).toEqual(["Tuya", "Wake on LAN"]);
+  expect(names()).toEqual(["HomeSphere App", "Tuya", "Wake on LAN"]);
   await fireEvent.input(screen.getByRole("searchbox"), { target: { value: "wake" } });
   expect(names()).toEqual(["Wake on LAN"]);
   await fireEvent.input(screen.getByRole("searchbox"), { target: { value: "xyz" } });
   expect(grid()).toBeNull();
   expect(screen.getByRole("status").textContent).toContain("xyz");
   app.update((a) => ({ ...a, plugins: [] }));
+});
+
+test("the HomeSphere app is a tile like a plugin, without a plugin behind it", async () => {
+  locale.set("de");
+  const { app } = await import("$lib/stores/app");
+  app.update((a) => ({ ...a, plugins: [] }));
+  render(Integrationen);
+  const tile = screen.getByRole("link", { name: /HomeSphere App/ });
+  expect(tile.getAttribute("href")).toBe("/admin/devices?plugin=mobile_app");
+  await fireEvent.input(screen.getByRole("searchbox"), { target: { value: "homesphere" } });
+  expect(screen.getByRole("link", { name: /HomeSphere App/ })).toBeTruthy();
 });

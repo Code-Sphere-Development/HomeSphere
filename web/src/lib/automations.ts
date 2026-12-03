@@ -354,7 +354,12 @@ export function valueKind(cap: CapRef | undefined): ValueKind {
       return { kind: 'options', options: opts('options') };
     case 'climate':
       return { kind: 'options', options: opts('modes') };
-    case 'sensor':
+    case 'sensor': {
+      // A text sensor (zone, phase of the sun) names its values: choose among them.
+      const labels = labelsOf(cap);
+      if (labels) return { kind: 'options', options: Object.keys(labels) };
+      return { kind: 'number', unit: typeof cap.attributes.unit === 'string' ? cap.attributes.unit : '' };
+    }
     case 'number':
     case 'cover':
       return { kind: 'number', unit: typeof cap.attributes.unit === 'string' ? cap.attributes.unit : '' };
@@ -363,10 +368,18 @@ export function valueKind(cap: CapRef | undefined): ValueKind {
   }
 }
 
+/** The value_labels of a capability (raw value -> text), if it has any. */
+function labelsOf(cap: CapRef): Record<string, string> | null {
+  const l = cap.attributes?.value_labels;
+  return l && typeof l === 'object' && !Array.isArray(l) && Object.keys(l).length > 0 ? (l as Record<string, string>) : null;
+}
+
 /** A state value in words that fit the capability ("nass" for a water sensor that is on). */
 export function valueLabel(cap: CapRef | undefined, v: unknown): string {
   const word = typeof v === 'boolean' ? (v ? 'on' : 'off') : typeof v === 'string' ? v : null;
   if (word === null) return v === undefined || v === null ? '' : String(v);
+  const own = cap && labelsOf(cap)?.[word];
+  if (typeof own === 'string' && own) return own;
   if (word === 'on' || word === 'off') {
     const specific = `automations.values.${cap?.display_type ?? ''}.${word}`;
     const s = t(specific);
