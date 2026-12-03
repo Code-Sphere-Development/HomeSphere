@@ -799,54 +799,75 @@ func TestHomeKitConfigBindsOneLocalAddress(t *testing.T) {
 	}
 }
 
-// TestHomeKitStartsGo2RTCOnTheRoutedAddress: go2rtc runs with HomeKit only
-// once a HomeKit camera is opened (a running one without it is restarted and
-// its streams end), on the address routing to the camera, and the SRTP port
-// really belongs to it.
-func TestHomeKitStartsGo2RTCOnTheRoutedAddress(t *testing.T) {
+// hkTestManager is a Manager on fake go2rtc processes (the test binary) with
+// a fake clock; routes maps camera addresses to the local address "routing"
+// to them.
+func hkTestManager(t *testing.T, src *fakeSource, routes map[string]string) (*Manager, *fakeClock) {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	bin := script(t, envFake+`=1 exec "`+exe+`" "$@"`)
-	hk := plugins.StreamSource{Kind: plugins.StreamHomeKit,
-		URL: "homekit://192.168.7.7:55443?client_id=C&client_private=ab&device_id=D"}
-	routed := netip.MustParseAddr("127.0.0.1")
 	old := routeLocalAddr
 	routeLocalAddr = func(dst netip.Addr) (netip.Addr, error) {
-		if dst != netip.MustParseAddr("192.168.7.7") {
-			t.Errorf("routed %v", dst)
+		r, ok := routes[dst.String()]
+		if !ok {
+			t.Errorf("unexpected route to %v", dst)
 		}
-		return routed, nil
+		return netip.MustParseAddr(r), nil
 	}
 	t.Cleanup(func() { routeLocalAddr = old })
-	src := &fakeSource{answers: []plugins.StreamSource{mjpegSource(), hk}}
-	m := New(Config{Sources: src, Binary: bin})
-	defer m.Close()
-	plain, err := m.Open(context.Background(), "cam1", "anna")
+	clock := newClock()
+	m := New(Config{Sources: src, Binary: bin, Now: clock.Now, AfterFunc: clock.AfterFunc})
+	t.Cleanup(m.Close)
+	return m, clock
+}
+
+func hkSource(host string) plugins.StreamSource {
+	return plugins.StreamSource{Kind: plugins.StreamHomeKit,
+		URL: "homekit://" + host + ":55443?client_id=C&client_private=ab&device_id=D"}
+}
+
+// byCap answers per capability.
+type byCap map[string]plugins.StreamSource
+
+func (b byCap) StreamSource(_ context.Context, id string) (plugins.StreamSource, error) {
+	return b[id], nil
+}
+
+// TestHomeKitUsesItsOwnGo2RTC: a HomeKit camera gets a go2rtc of its own on
+// the address routing to it; the plain one (and its streams) is not touched
+// and has no HomeKit; a second camera over the same address shares the
+// HomeKit one.
+func TestHomeKitUsesItsOwnGo2RTC(t *testing.T) {
+	src := byCap{"plain": mjpegSource(), "hk1": hkSource("192.168.7.7"), "hk2": hkSource("192.168.7.8")}
+	m, _ := hkTestManager(t, &fakeSource{}, map[string]string{"192.168.7.7": "127.0.0.1", "192.168.7.8": "127.0.0.1"})
+	m.cfg.Sources = src
+	plain, err := m.Open(context.Background(), "plain", "anna")
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.mu.Lock()
 	first := m.proc
 	m.mu.Unlock()
-	if first.srtpIP.IsValid() {
-		t.Fatal("HomeKit enabled without a HomeKit camera")
-	}
 	raw, _ := os.ReadFile(filepath.Join(first.dir, "go2rtc.yaml"))
-	if strings.Contains(string(raw), "srtp") {
-		t.Fatalf("srtp configured:\n%s", raw)
+	if first.srtpIP.IsValid() || strings.Contains(string(raw), "srtp") || strings.Contains(string(raw), "homekit") {
+		t.Fatalf("plain go2rtc has HomeKit:\n%s", raw)
 	}
-	if _, err := m.Open(context.Background(), "cam2", "anna"); err != nil {
+	h1, err := m.Open(context.Background(), "hk1", "anna")
+	if err != nil {
 		t.Fatal(err)
 	}
 	m.mu.Lock()
-	second := m.proc
+	hk := m.hk[netip.MustParseAddr("127.0.0.1")]
+	same := m.proc == first
+	plainGone := plain.s.gone
 	m.mu.Unlock()
-	if second == first || second.srtpIP != routed {
-		t.Fatalf("not restarted for HomeKit: %+v", second)
+	if hk == nil || hk == first || !same || plainGone || hk.users != 1 {
+		t.Fatalf("hk %+v same %v plainGone %v", hk, same, plainGone)
 	}
-	raw, _ = os.ReadFile(filepath.Join(second.dir, "go2rtc.yaml"))
+	raw, _ = os.ReadFile(filepath.Join(hk.dir, "go2rtc.yaml"))
 	var c go2rtcConfig
 	if err := yaml.Unmarshal(raw, &c); err != nil || c.SRTP == nil {
 		t.Fatalf("config: %v\n%s", err, raw)
@@ -855,25 +876,131 @@ func TestHomeKitStartsGo2RTCOnTheRoutedAddress(t *testing.T) {
 	if err != nil || host != "127.0.0.1" || port == "0" {
 		t.Fatalf("srtp.listen = %q", c.SRTP.Listen)
 	}
-	if err := checkSRTPOwner(second.cmd.Process.Pid, c.SRTP.Listen, "/proc"); err != nil {
+	if err := checkSRTPOwner(hk.cmd.Process.Pid, c.SRTP.Listen, "/proc"); err != nil {
 		t.Fatalf("owner: %v", err)
 	}
-	// The first process's streams ended with it.
-	m.mu.Lock()
-	gone := plain.s.gone
-	m.mu.Unlock()
-	if !gone {
-		t.Fatal("old stream still registered")
-	}
-	// A third camera on the same address keeps the process.
-	if _, err := m.Open(context.Background(), "cam3", "anna"); err != nil {
+	h2, err := m.Open(context.Background(), "hk2", "anna")
+	if err != nil {
 		t.Fatal(err)
 	}
 	m.mu.Lock()
-	third := m.proc
+	n, users := len(m.hk), hk.users
 	m.mu.Unlock()
-	if third != second {
-		t.Fatal("restarted again")
+	if n != 1 || users != 2 {
+		t.Fatalf("processes %d users %d", n, users)
+	}
+	h1.Close()
+	h2.Close()
+	plain.Close()
+}
+
+// TestHomeKitReceiverEndsWithItsLastStream: after the last HomeKit stream is
+// gone (RemoveDelay) and HomeKitGrace, the HomeKit go2rtc and its SRTP
+// receiver end; the plain go2rtc stays. A viewer coming back in time keeps
+// it.
+func TestHomeKitReceiverEndsWithItsLastStream(t *testing.T) {
+	src := byCap{"plain": mjpegSource(), "hk": hkSource("192.168.7.7")}
+	m, clock := hkTestManager(t, &fakeSource{}, map[string]string{"192.168.7.7": "127.0.0.1"})
+	m.cfg.Sources = src
+	plain, err := m.Open(context.Background(), "plain", "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	ip := netip.MustParseAddr("127.0.0.1")
+	h, err := m.Open(context.Background(), "hk", "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	hk := m.hk[ip]
+	m.mu.Unlock()
+	h.Close()
+	clock.Advance(RemoveDelay) // the stream is removed
+	// A viewer comes back within the grace period: the receiver stays.
+	clock.Advance(HomeKitGrace - time.Second)
+	h, err = m.Open(context.Background(), "hk", "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Second)
+	m.mu.Lock()
+	still := m.hk[ip] == hk && !hk.stopping
+	m.mu.Unlock()
+	if !still {
+		t.Fatal("receiver stopped while a stream uses it")
+	}
+	h.Close()
+	clock.Advance(RemoveDelay)
+	clock.Advance(HomeKitGrace)
+	select {
+	case <-hk.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("HomeKit go2rtc still running")
+	}
+	m.mu.Lock()
+	left, plainStill := len(m.hk), m.proc != nil && !m.proc.stopping
+	m.mu.Unlock()
+	if left != 0 || !plainStill {
+		t.Fatalf("hk %d plain %v", left, plainStill)
+	}
+}
+
+// TestHomeKitDifferentAddressesSeparate: cameras reached over different local
+// addresses get a receiver each, bound to its own address.
+func TestHomeKitDifferentAddressesSeparate(t *testing.T) {
+	if l, err := net.ListenPacket("udp", "127.0.0.2:0"); err != nil {
+		t.Skip("127.0.0.2 is not available here")
+	} else {
+		l.Close()
+	}
+	src := byCap{"a": hkSource("192.168.7.7"), "b": hkSource("10.9.9.9")}
+	m, _ := hkTestManager(t, &fakeSource{}, map[string]string{"192.168.7.7": "127.0.0.1", "10.9.9.9": "127.0.0.2"})
+	m.cfg.Sources = src
+	for _, id := range []string{"a", "b"} {
+		if _, err := m.Open(context.Background(), id, "anna"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.hk) != 2 || m.hk[netip.MustParseAddr("127.0.0.1")] == nil || m.hk[netip.MustParseAddr("127.0.0.2")] == nil {
+		t.Fatalf("processes: %v", m.hk)
+	}
+}
+
+// TestHomeKitRestartsAreThrottled: a HomeKit go2rtc that died is not started
+// again within HomeKitMinInterval; other streams are unaffected.
+func TestHomeKitRestartsAreThrottled(t *testing.T) {
+	src := byCap{"plain": mjpegSource(), "hk": hkSource("192.168.7.7")}
+	m, clock := hkTestManager(t, &fakeSource{}, map[string]string{"192.168.7.7": "127.0.0.1"})
+	m.cfg.Sources = src
+	plain, err := m.Open(context.Background(), "plain", "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	if _, err := m.Open(context.Background(), "hk", "anna"); err != nil {
+		t.Fatal(err)
+	}
+	ip := netip.MustParseAddr("127.0.0.1")
+	m.mu.Lock()
+	hk := m.hk[ip]
+	m.mu.Unlock()
+	_ = hk.cmd.Process.Kill()
+	waitFor(t, "hk process gone", func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.hk[ip] == nil })
+	if _, err := m.Open(context.Background(), "hk", "anna"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("immediate restart: %v", err)
+	}
+	m.mu.Lock()
+	plainOK := !plain.s.gone && m.proc != nil
+	m.mu.Unlock()
+	if !plainOK {
+		t.Fatal("plain stream was dropped")
+	}
+	clock.Advance(HomeKitMinInterval + time.Second)
+	if _, err := m.Open(context.Background(), "hk", "anna"); err != nil {
+		t.Fatalf("after the interval: %v", err)
 	}
 }
 
@@ -921,9 +1048,27 @@ func TestSRTPOwnerCheck(t *testing.T) {
 	if err := awaitSRTPOwner(context.Background(), 42, addr, root); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("await: %v", err)
 	}
-	// Without /proc (other systems) only the binding is checked.
+	// Linux: an owner that cannot be proven is a failure (fail closed), also
+	// when /proc is missing or does not list the port.
+	oldOS := hostOS
+	defer func() { hostOS = oldOS }()
+	hostOS = "linux"
+	if err := checkSRTPOwner(42, addr, t.TempDir()); !errors.Is(err, errSRTPUnverifiable) {
+		t.Fatalf("no /proc on linux: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "net", "udp"), []byte("header\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSRTPOwner(42, addr, root); !errors.Is(err, errSRTPUnverifiable) {
+		t.Fatalf("port not listed on linux: %v", err)
+	}
+	if err := awaitSRTPOwner(context.Background(), 42, addr, t.TempDir()); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "cannot verify") {
+		t.Fatalf("await: %v", err)
+	}
+	// Other (development) systems: only the binding is checked.
+	hostOS = "darwin"
 	if err := checkSRTPOwner(42, addr, t.TempDir()); err != nil {
-		t.Fatalf("no /proc: %v", err)
+		t.Fatalf("no /proc elsewhere: %v", err)
 	}
 }
 

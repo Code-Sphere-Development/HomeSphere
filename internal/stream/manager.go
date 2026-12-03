@@ -71,6 +71,12 @@ const (
 	crashWindow = 10 * time.Minute
 	crashLimit  = 3
 	apiTimeout  = 10 * time.Second
+	// HomeKitGrace: the HomeKit go2rtc (and its SRTP receiver) ends this
+	// long after its last stream.
+	HomeKitGrace = 60 * time.Second
+	// HomeKitMinInterval: least time between two starts of the HomeKit
+	// go2rtc of one address.
+	HomeKitMinInterval = 30 * time.Second
 )
 
 // Errors of Open.
@@ -125,8 +131,10 @@ type Manager struct {
 	startMu sync.Mutex
 
 	mu      sync.Mutex
-	proc    *process           // nil: not running (or cfg.Endpoint)
-	streams map[string]*stream // capability ID → stream
+	proc    *process                 // nil: not running (or cfg.Endpoint)
+	hk      map[netip.Addr]*process  // HomeKit go2rtc per local SRTP address
+	hkLast  map[netip.Addr]time.Time // last start per address (HomeKitMinInterval)
+	streams map[string]*stream       // capability ID → stream
 	closed  bool
 	// Crash bookkeeping (unexpected exits of go2rtc).
 	exits     []time.Time
@@ -143,6 +151,7 @@ type stream struct {
 	capID    string
 	name     string
 	ep       Endpoint
+	proc     *process      // HomeKit: the go2rtc it uses (one use held); nil otherwise
 	expires  time.Time     // of the plugin's source; zero: none
 	creating chan struct{} // closed once created (or failed)
 	refs     int
@@ -161,8 +170,10 @@ type process struct {
 	started  time.Time
 	done     chan struct{}
 	logW     *io.PipeWriter
-	srtpIP   netip.Addr // HomeKit: the address of its SRTP receiver; invalid: no HomeKit
-	stopping bool       // guarded by Manager.mu
+	srtpIP   netip.Addr  // HomeKit: the address of its SRTP receiver; invalid: no HomeKit
+	stopping bool        // guarded by Manager.mu
+	users    int         // HomeKit: streams on it (Manager.mu)
+	idle     func() bool // HomeKit: pending shutdown (Manager.mu)
 }
 
 // New returns a Manager; nothing runs until the first Open.
@@ -187,7 +198,7 @@ func New(cfg Config) *Manager {
 	tr := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 		MaxIdleConns: 4, IdleConnTimeout: time.Minute}
 	return &Manager{cfg: cfg, binary: bin, client: &http.Client{Transport: tr, Timeout: apiTimeout},
-		streams: map[string]*stream{}}
+		streams: map[string]*stream{}, hk: map[netip.Addr]*process{}, hkLast: map[netip.Addr]time.Time{}}
 }
 
 // Open returns a session on the live video of the camera capability capID
@@ -258,8 +269,8 @@ func (m *Manager) Open(ctx context.Context, capID, viewerID string) (*Session, e
 
 // create starts go2rtc if needed, fetches the source and registers the
 // stream with go2rtc.
-func (m *Manager) create(ctx context.Context, s *stream) error {
-	ep, err := m.endpoint(ctx, netip.Addr{})
+func (m *Manager) create(ctx context.Context, s *stream) (rerr error) {
+	ep, err := m.endpoint(ctx)
 	if err != nil {
 		return err
 	}
@@ -267,22 +278,29 @@ func (m *Manager) create(ctx context.Context, s *stream) error {
 	if err != nil {
 		return err
 	}
-	if src.Kind == plugins.StreamHomeKit {
-		// go2rtc needs its HomeKit part, which only runs for such a camera:
-		// the first one restarts a go2rtc started without it.
+	var hk *process
+	if src.Kind == plugins.StreamHomeKit && m.cfg.Endpoint == nil { // (a test double serves everything itself)
 		camera, err := homeKitCamera(src.URL)
 		if err != nil {
 			return err
 		}
-		if ep, err = m.endpoint(ctx, camera); err != nil {
+		if hk, err = m.hkProcess(ctx, camera); err != nil {
 			return err
 		}
+		ep = hk.ep
+		defer func() {
+			if rerr != nil { // not registered: give the use back
+				m.mu.Lock()
+				m.releaseLocked(hk)
+				m.mu.Unlock()
+			}
+		}()
 	}
 	name, err := randomHex(16)
 	if err != nil {
 		return err
 	}
-	s.name, s.ep, s.expires = "cam_"+name, ep, src.ExpiresAt
+	s.name, s.ep, s.expires, s.proc = "cam_"+name, ep, src.ExpiresAt, hk
 	q := url.Values{"name": {s.name}, "src": {go2rtcSource(src)}}
 	if err := m.call(ctx, ep, http.MethodPut, q); err != nil {
 		return fmt.Errorf("%w: register stream: %v", ErrUnavailable, err)
@@ -359,6 +377,10 @@ func (m *Manager) release(s *stream) {
 
 // removeLocked forgets s and deletes it in go2rtc (in the background).
 func (m *Manager) removeLocked(s *stream) {
+	if s.proc != nil {
+		m.releaseLocked(s.proc)
+		s.proc = nil
+	}
 	s.gone = true
 	if s.stop != nil {
 		s.stop()
@@ -405,59 +427,49 @@ func (m *Manager) call(ctx context.Context, ep Endpoint, method string, q url.Va
 }
 
 // endpoint returns the API of the running go2rtc, starting it if needed.
-//
-// camera is the address of a HomeKit camera that is about to be streamed
-// (invalid otherwise). HomeKit needs go2rtc's SRTP receiver, which is only
-// run when such a camera exists, and only on the local address that routes
-// to it: a go2rtc running without it (or on another address) is restarted,
-// which ends the streams it carries.
-func (m *Manager) endpoint(ctx context.Context, camera netip.Addr) (Endpoint, error) {
+// This is the go2rtc of all streams that are not HomeKit cameras; it never
+// has the HomeKit modules (see hkProcess).
+func (m *Manager) endpoint(ctx context.Context) (Endpoint, error) {
 	if m.cfg.Endpoint != nil {
 		return *m.cfg.Endpoint, nil
 	}
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
-	var srtpIP netip.Addr
-	if camera.IsValid() {
-		ip, err := routeLocalAddr(camera)
-		if err != nil {
-			return Endpoint{}, fmt.Errorf("%w: no route to the camera", ErrUnavailable)
-		}
-		srtpIP = ip
-	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return Endpoint{}, ErrUnavailable
 	}
-	if p := m.proc; p != nil {
-		if !srtpIP.IsValid() || p.srtpIP == srtpIP {
-			ep := p.ep
-			m.mu.Unlock()
-			return ep, nil
-		}
-		slog.Info("stream: restarting go2rtc for a HomeKit camera")
-		m.stopProcess(p)
-		for _, s := range m.streams {
-			if s.creating == nil {
-				m.removeLocked(s)
-			}
-		}
+	if m.proc != nil {
+		ep := m.proc.ep
+		m.mu.Unlock()
+		return ep, nil
 	}
 	m.mu.Unlock()
 	if err := m.runnable(); err != nil {
 		return Endpoint{}, err
 	}
+	p, err := m.startRegistered(ctx, netip.Addr{})
+	if err != nil {
+		return Endpoint{}, err
+	}
+	return p.ep, nil
+}
+
+// startRegistered starts a go2rtc (HomeKit: with its SRTP receiver on
+// srtpIP) and registers it as the plain process or the HomeKit process of
+// srtpIP. startMu is held.
+func (m *Manager) startRegistered(ctx context.Context, srtpIP netip.Addr) (*process, error) {
 	// Started detached from the request: a viewer leaving while go2rtc
 	// starts must neither abort the start nor count as a crash (awaitReady
 	// bounds the start by startTimeout).
 	p, err := m.start(context.WithoutCancel(ctx), srtpIP)
 	if err != nil {
 		m.mu.Lock()
-		m.recordExitLocked(err.Error())
+		m.recordFailureLocked(srtpIP, err.Error())
 		m.mu.Unlock()
 		slog.Error("stream: go2rtc did not start", "err", maskSecrets(err.Error()))
-		return Endpoint{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	if m.afterReady != nil {
 		m.afterReady(p)
@@ -466,19 +478,108 @@ func (m *Manager) endpoint(ctx context.Context, camera netip.Addr) (Endpoint, er
 	defer m.mu.Unlock()
 	if m.closed {
 		m.stopProcess(p)
-		return Endpoint{}, ErrUnavailable
+		return nil, ErrUnavailable
 	}
 	// Exited between the readiness check and now: wait did not count it
 	// (it was not registered yet), so it is a failed start.
 	select {
 	case <-p.done:
-		m.recordExitLocked("go2rtc exited right after start")
+		m.recordFailureLocked(srtpIP, "go2rtc exited right after start")
 		slog.Error("stream: go2rtc exited right after start")
-		return Endpoint{}, fmt.Errorf("%w: go2rtc exited right after start", ErrUnavailable)
+		return nil, fmt.Errorf("%w: go2rtc exited right after start", ErrUnavailable)
 	default:
 	}
-	m.proc = p
-	return p.ep, nil
+	if srtpIP.IsValid() {
+		m.hk[srtpIP] = p
+	} else {
+		m.proc = p
+	}
+	return p, nil
+}
+
+// hkProcess returns the go2rtc that serves HomeKit cameras reached over the
+// local address that routes to camera, starting it if needed; the caller
+// holds one use of it (released with releaseLocked when its stream is gone).
+//
+// HomeKit cameras get go2rtc processes of their own, one per local address
+// (go2rtc has a single SRTP receiver and it must not listen on all
+// interfaces). So other streams are never touched when HomeKit starts or
+// ends, and the receiver exists only while a HomeKit stream does: the
+// process is stopped HomeKitGrace after its last stream ended. A start of
+// the same address needs HomeKitMinInterval since the last one.
+func (m *Manager) hkProcess(ctx context.Context, camera netip.Addr) (*process, error) {
+	ip, err := routeLocalAddr(camera)
+	if err != nil {
+		return nil, fmt.Errorf("%w: no route to the camera", ErrUnavailable)
+	}
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, ErrUnavailable
+	}
+	if p := m.hk[ip]; p != nil && !p.stopping {
+		m.useLocked(p)
+		m.mu.Unlock()
+		return p, nil
+	}
+	if wait := m.hkLast[ip].Add(HomeKitMinInterval).Sub(m.cfg.Now()); wait > 0 {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: HomeKit receiver restarts in %s", ErrUnavailable, wait.Round(time.Second))
+	}
+	m.hkLast[ip] = m.cfg.Now()
+	m.mu.Unlock()
+	if m.cfg.Endpoint == nil {
+		if err := m.runnable(); err != nil {
+			return nil, err
+		}
+	}
+	p, err := m.startRegistered(ctx, ip)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	m.useLocked(p)
+	m.mu.Unlock()
+	return p, nil
+}
+
+// useLocked counts a stream on p and cancels its pending shutdown.
+func (m *Manager) useLocked(p *process) {
+	p.users++
+	if p.idle != nil {
+		p.idle()
+		p.idle = nil
+	}
+}
+
+// releaseLocked drops a stream of p; without any left, p ends after
+// HomeKitGrace.
+func (m *Manager) releaseLocked(p *process) {
+	p.users--
+	if p.users > 0 || p.stopping {
+		return
+	}
+	p.idle = m.cfg.AfterFunc(HomeKitGrace, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if p.users == 0 && !p.stopping {
+			slog.Info("stream: HomeKit receiver stopped (no HomeKit stream)")
+			m.stopProcess(p)
+		}
+	})
+}
+
+// recordFailureLocked counts a failed start. HomeKit processes do not hold
+// back the plain one (only the per-address interval applies).
+func (m *Manager) recordFailureLocked(srtpIP netip.Addr, msg string) {
+	if !srtpIP.IsValid() {
+		m.recordExitLocked(msg)
+		return
+	}
+	m.exits = append(m.exits, m.cfg.Now())
+	m.lastErr = maskSecrets(msg)
 }
 
 // start runs go2rtc with a generated configuration in a private temporary
@@ -586,15 +687,24 @@ func (m *Manager) wait(p *process) {
 	close(p.done)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// An exit during start is counted by endpoint, a stop was asked for.
-	if m.proc != p || p.stopping {
+	// An exit during start is counted by the start, a stop was asked for.
+	hk := p.srtpIP.IsValid()
+	if p.stopping || (!hk && m.proc != p) || (hk && m.hk[p.srtpIP] != p) {
 		return
 	}
-	m.proc = nil
+	if hk {
+		delete(m.hk, p.srtpIP)
+	} else {
+		m.proc = nil
+	}
 	for _, s := range m.streams {
-		if s.creating == nil {
+		if s.creating == nil && ((hk && s.proc == p) || (!hk && s.proc == nil)) {
 			m.removeLocked(s)
 		}
+	}
+	if p.idle != nil {
+		p.idle()
+		p.idle = nil
 	}
 	msg := "exited"
 	if err != nil {
@@ -603,7 +713,11 @@ func (m *Manager) wait(p *process) {
 	if m.cfg.Now().Sub(p.started) >= stableRun {
 		m.failures = 0
 	}
-	m.recordExitLocked(msg)
+	if hk {
+		m.recordFailureLocked(p.srtpIP, msg)
+	} else {
+		m.recordExitLocked(msg)
+	}
 	slog.Error("stream: go2rtc exited unexpectedly", "err", maskSecrets(msg), "restart_after", m.notBefore.Sub(m.cfg.Now()).Round(time.Second))
 }
 
@@ -623,6 +737,13 @@ func (m *Manager) stopProcess(p *process) {
 	if m.proc == p {
 		m.proc = nil
 	}
+	if p.srtpIP.IsValid() && m.hk[p.srtpIP] == p {
+		delete(m.hk, p.srtpIP)
+	}
+	if p.idle != nil {
+		p.idle()
+		p.idle = nil
+	}
 	_ = p.cmd.Process.Signal(os.Interrupt)
 	go func() {
 		select {
@@ -638,7 +759,13 @@ func (m *Manager) stopProcess(p *process) {
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true
-	p := m.proc
+	var procs []*process
+	if m.proc != nil {
+		procs = append(procs, m.proc)
+	}
+	for _, p := range m.hk {
+		procs = append(procs, p)
+	}
 	for _, s := range m.streams {
 		if s.stop != nil {
 			s.stop()
@@ -646,11 +773,11 @@ func (m *Manager) Close() {
 		}
 		s.gone = true
 	}
-	if p != nil {
+	for _, p := range procs {
 		m.stopProcess(p)
 	}
 	m.mu.Unlock()
-	if p != nil {
+	for _, p := range procs {
 		<-p.done
 	}
 }

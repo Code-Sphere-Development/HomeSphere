@@ -1155,12 +1155,15 @@ erneuert, solange die Kachel sichtbar ist.
 - Stürzt go2rtc ab, startet der Kern es beim nächsten Livebild neu, mit wachsender Wartezeit (1 s bis 1 min). Drei
   Abstürze in 10 Minuten meldet die Gesundheit als `stream_proxy_crashing`.
 - **HomeKit-Kameras** (Quellart `homekit`, z. B. über das Plugin „HomeKit-Geräte“): go2rtc verbindet sich selbst mit der
-  Kamera. Dafür läuft go2rtc **nur solange eine HomeKit-Kamera geschaut wird** mit den Modulen `homekit` und `srtp` (ein
-  ohne sie gestartetes go2rtc wird für die erste HomeKit-Kamera neu gestartet, laufende Livebilder enden dabei).
-  Der SRTP-Empfänger lauscht auf einem zufälligen UDP-Port **nur auf der einen lokalen Adresse, über die die Kamera
-  erreichbar ist** (nie auf allen Schnittstellen), denn die Kamera schickt ihr Video an den Kern. Der Port wird vorab
-  sondiert und freigegeben (go2rtc kann keinen Socket übernehmen); nach dem Start prüft der Kern, dass er wirklich
-  go2rtc gehört (Linux: Socket-Inode in `/proc`; sonst nur, dass er belegt ist), sonst wird go2rtc beendet.
+  Kamera. Dafür startet der Kern ein **eigenes go2rtc je lokaler Adresse**
+  (Module `homekit` und `srtp`); das normale go2rtc und seine Livebilder bleiben unberührt und haben nie HomeKit. Das
+  HomeKit-go2rtc läuft nur, solange ein HomeKit-Livebild besteht, und endet 60 s nach dem letzten; ein erneuter Start
+  derselben Adresse frühestens nach 30 s. Der SRTP-Empfänger lauscht auf einem zufälligen UDP-Port **nur auf der einen
+  lokalen Adresse, über die die Kamera erreichbar ist** (nie auf allen Schnittstellen), denn die Kamera schickt ihr
+  Video an den Kern. Der Port wird vorab sondiert und freigegeben (go2rtc kann keinen Socket übernehmen); nach dem Start
+  muss der Kern beweisen, dass er go2rtc gehört (Linux: Socket-Inode in `/proc`; gelingt das nicht, wird go2rtc beendet
+  und das Livebild ist nicht verfügbar; nur auf Entwicklungssystemen ohne `/proc` gilt „Port belegt“, mit einer
+  Warnung im Log).
   Voraussetzung sind Host-Netzwerk (wie im mitgelieferten `compose.yaml`) und eine Kamera im selben Netz. Die
   Quell-Adresse enthält den privaten Schlüssel der Kopplung: sie bleibt im Kern (Plugin → go2rtc-Konfiguration), geht
   nie an den Browser und nie ins Log; der Kern lässt nur private Unicast-Adressen zu (RFC 1918 / fc00::/7; kein

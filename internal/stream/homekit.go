@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,13 +21,17 @@ import (
 // video over SRTP, which the camera sends to the controller's address. That
 // needs a UDP listener reachable from the camera's network. It is therefore
 //
-//   - only configured while a HomeKit camera is being streamed (see
-//     Manager.endpoint; a go2rtc started without it is restarted),
+//   - run by a go2rtc process of its own per local address (see
+//     Manager.hkProcess), so other streams are never touched, only while a
+//     HomeKit stream exists (stopped HomeKitGrace after the last one) and
+//     not started more often than every HomeKitMinInterval,
 //   - bound to the one local address that routes to the camera, never to
 //     all interfaces, on a random port,
 //   - checked after the start: the port must be held by go2rtc's own
 //     process, so that nobody who won the race for the freed port is
-//     taken for it (see awaitSRTPOwner).
+//     taken for it (see awaitSRTPOwner). On Linux an owner that cannot be
+//     proven fails the start; only development systems without /proc fall
+//     back to "the port is bound".
 
 // homeKitConfig is the SRTP receiver of a go2rtc run.
 type homeKitConfig struct {
@@ -105,6 +112,8 @@ func (m *Manager) runnable() error {
 var (
 	errSRTPNotBound = errors.New("stream: go2rtc does not listen on the SRTP port yet")
 	errSRTPForeign  = errors.New("stream: the SRTP port is held by another process")
+	// errSRTPUnverifiable: on Linux the owner must be provable.
+	errSRTPUnverifiable = errors.New("stream: cannot verify that go2rtc holds the SRTP port")
 )
 
 // awaitSRTPOwner waits (a few seconds) until the process pid holds the UDP
@@ -137,7 +146,7 @@ func checkSRTPOwner(pid int, addr, procRoot string) error {
 	}
 	inodes, ok := socketInodes(filepath.Join(procRoot, strconv.Itoa(pid), "fd"))
 	if !ok {
-		return nil
+		return unverifiable("the process's descriptors cannot be read")
 	}
 	seen := false
 	for _, table := range []string{"udp", "udp6"} {
@@ -161,9 +170,28 @@ func checkSRTPOwner(pid int, addr, procRoot string) error {
 		}
 	}
 	if !seen {
-		return nil // table not readable or not listing it: the binding is all we know
+		return unverifiable("the socket table does not list the port")
 	}
 	return errSRTPForeign
+}
+
+// hostOS is runtime.GOOS (a variable for tests).
+var hostOS = runtime.GOOS
+
+var warnNoOwnerCheck sync.Once
+
+// unverifiable is the outcome when the owner of the port cannot be told. On
+// Linux that is a failure (the check must not fail open: go2rtc is stopped
+// and the stream is unavailable). Other systems, which are development
+// systems (no /proc), fall back to "the port is bound", with one warning.
+func unverifiable(why string) error {
+	if hostOS == "linux" {
+		return fmt.Errorf("%w: %s", errSRTPUnverifiable, why)
+	}
+	warnNoOwnerCheck.Do(func() {
+		slog.Warn("stream: cannot verify that go2rtc owns its HomeKit SRTP port on this system; only checking that the port is bound")
+	})
+	return nil
 }
 
 // socketInodes lists the socket inodes a process holds; ok is false if its
