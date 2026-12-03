@@ -64,13 +64,15 @@ var oauthErrorRe = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,100}$`)
 // another site (a top-level GET carries the SameSite=Lax session cookie)
 // or replayed is turned away before the plugin sees it.
 type oauthStates struct {
-	mu sync.Mutex
-	m  map[string]oauthState
+	mu  sync.Mutex
+	m   map[string]oauthState
+	seq uint64
 }
 
 type oauthState struct {
 	user, session, plugin string
 	expires               time.Time
+	seq                   uint64 // issue order: the oldest goes first, even within the same instant
 }
 
 const (
@@ -102,7 +104,7 @@ func (o *oauthStates) issue(user, session, plugin string, now time.Time) (state 
 		}
 		if v.user == user {
 			own++
-			if oldest == "" || v.expires.Before(o.m[oldest].expires) {
+			if oldest == "" || v.seq < o.m[oldest].seq {
 				oldest = k
 			}
 		}
@@ -112,7 +114,8 @@ func (o *oauthStates) issue(user, session, plugin string, now time.Time) (state 
 	} else if len(o.m) >= maxOAuthStates {
 		return "", false
 	}
-	o.m[state] = oauthState{user: user, session: session, plugin: plugin, expires: now.Add(oauthStateTTL)}
+	o.seq++
+	o.m[state] = oauthState{user: user, session: session, plugin: plugin, expires: now.Add(oauthStateTTL), seq: o.seq}
 	return state, true
 }
 
