@@ -1218,6 +1218,40 @@ Verwaltung → Helfer.
   Quelle zählt nie als abwesend**: ohne Quelle an und mit einer nicht erreichbaren gilt der Zustand als unsicher, die
   Person bleibt, wie sie war. Die Fähigkeit „Jemand zu Hause“ fasst alle Personen zusammen.
 
+## HomeSphere-App als Gerät
+
+Jedes iPhone, das die HomeSphere-App registriert, ist ein Gerät seines Benutzers (Quelle `mobile_app`, Kachel
+„HomeSphere App“ unter Verwaltung → Geräte & Dienste → Integrationen; ein Klick zeigt die Geräteliste, gefiltert).
+Registriert wird in der App (Einstellungen → „Dieses iPhone in HomeSphere“) über die angemeldete Sitzung.
+
+- **Fähigkeiten:** Anwesenheit (zu Hause = in der Zone `home`), Zone (Wert: `home`, `away` oder die Bereichs-ID;
+  in Automationen als Auswahl mit Namen), Standort (Breite, Länge, Genauigkeit, Zeitpunkt), Akku, Ladezustand,
+  Letzte Meldung und Erreichbarkeit. Zustandswechsel lassen sich wie bei jedem Gerät als Auslöser und Bedingung
+  nutzen; Anwesenheit kann außerdem Quelle einer Person unter Helfer sein.
+- **Zonen:** „Zuhause“ aus den Standort-Einstellungen (`location.latitude`/`longitude`, Radius `location.radius_m`,
+  Standard 100 m, unter Systemeinstellungen → Standort → Erweitert) und alle Bereiche mit Ort (Verwaltung → Bereiche).
+  Die App erhält sie bei Registrierung und mit jeder Antwort. Ohne Standort für Zuhause bleibt die Anwesenheit
+  „nicht verfügbar“. Entscheidung: Mittelpunkt und Radius (Haversine); eine Meldung mit Genauigkeit über 500 m
+  ändert die Zone nicht; verlassen wird eine Zone erst ab Radius plus Genauigkeit (höchstens 100 m); bei Überlappung
+  gewinnt die kleinste Zone. Eine ältere Standortmeldung als die letzte wird ignoriert.
+- **Erreichbarkeit:** Meldet das Gerät länger als das Dreifache des Meldeintervalls (`mobile.report_interval_s`,
+  Standard 900 s) nichts, steht „Erreichbarkeit“ auf aus; die übrigen Werte behalten ihren letzten Stand (ein
+  schweigendes Telefon ist nicht „abwesend“, sondern unerreichbar).
+- **Datenschutz:** Der Standort steht **nicht im Verlauf** (Fähigkeits-Attribut `history: false`) und ist nur für den
+  Besitzer (Recht „Ansehen“ auf dem Gerät, wird bei der Registrierung gesetzt) und Administratoren sichtbar. Gibt ein
+  Administrator das Gerät weiteren Benutzern frei, sehen sie auch den Standort; das Rechtemodell kennt keine
+  Ausnahme je Fähigkeit außer einem eigenen Recht „kein Zugriff“ auf die Fähigkeit Standort für diesen Benutzer.
+- **Token:** Die Registrierung liefert einmalig ein Gerätetoken (`shm_…`, 256 Bit zufällig). Es gilt nur für dieses
+  Gerät (Melden, Zonen, Abmelden), wird nur als SHA-256 gespeichert und steht in keinem Log, Audit-Eintrag oder
+  einer späteren Antwort. Dieselbe `app_id` desselben Benutzers erneut registriert dasselbe Gerät mit neuem Token
+  (das alte ist ungültig). Löschen des Geräts (Benutzer unter Einstellungen → Endgeräte, Administrator, Geräteliste
+  oder die App selbst), Löschen des Benutzers oder Deaktivieren des Benutzers entzieht das Token. Audit:
+  `mobile.register`, `mobile.remove`.
+- **Schnittstelle** (alle unter `/api/v1`): `POST /mobile/devices` (Sitzung mit Origin oder unbeschränktes
+  API-Token), `POST /mobile/devices/{id}/report` und `GET /mobile/devices/{id}/zones` (Gerätetoken, 60 Meldungen je
+  Minute und Gerät), `DELETE /mobile/devices/{id}` (Besitzer, Administrator oder Gerätetoken),
+  `GET /me/mobile-devices` (eigene Apps, für Einstellungen → Endgeräte).
+
 ## Benachrichtigungen
 
 Jede Meldung steht in der **Mitteilungszentrale** (Glocke oben in der Oberfläche, live aktualisiert). Zusätzlich gibt es
