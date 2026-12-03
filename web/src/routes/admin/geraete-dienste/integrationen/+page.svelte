@@ -90,6 +90,8 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-2);
+    /* border-box: with the padding added on top, 100% would grow past the cell and cover the row gap */
+    box-sizing: border-box;
     height: 100%;
     min-height: 7rem;
     padding: var(--space-3);
