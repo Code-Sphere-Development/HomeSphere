@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,6 +55,13 @@ func fakeGo2RTC() {
 	ln, err := net.Listen("tcp", c.API.Listen)
 	if err != nil {
 		os.Exit(5)
+	}
+	if c.SRTP != nil {
+		pc, err := net.ListenPacket("udp", c.SRTP.Listen)
+		if err != nil {
+			os.Exit(6)
+		}
+		defer pc.Close()
 	}
 	fmt.Println("[api] listen addr=" + c.API.Listen + " src=rtsp://user:secret@cam/x?token=abc")
 	_ = http.Serve(ln, d)
@@ -179,7 +187,7 @@ func mjpegSource() plugins.StreamSource {
 // loopback), serves only the paths the core uses and allows no foreign
 // origin; risky modules do not run.
 func TestGeneratedConfigBindsLoopbackOnly(t *testing.T) {
-	raw, err := buildConfig(41001, 41002, 41003, "user", "secret")
+	raw, err := buildConfig(41001, 41002, "user", "secret", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,12 +203,6 @@ func TestGeneratedConfigBindsLoopbackOnly(t *testing.T) {
 			}
 			s, _ := v.(string)
 			if s == "" {
-				continue
-			}
-			if section == "srtp" { // HomeKit cameras send their video here: the one open port
-				if s != ":41003" {
-					t.Fatalf("srtp.listen = %q", s)
-				}
 				continue
 			}
 			listens++
@@ -233,7 +235,7 @@ func TestGeneratedConfigBindsLoopbackOnly(t *testing.T) {
 		t.Fatalf("default STUN servers not replaced: %s", raw)
 	}
 	modules := fmt.Sprint(tree["app"]["modules"])
-	for _, bad := range []string{"hass", "rtmp", "exec", "ffmpeg", "ngrok", "webtorrent", "onvif", "debug"} {
+	for _, bad := range []string{"homekit", "srtp", "hass", "rtmp", "exec", "ffmpeg", "ngrok", "webtorrent", "onvif", "debug"} {
 		if strings.Contains(" "+strings.Trim(modules, "[]")+" ", " "+bad+" ") {
 			t.Fatalf("module %s enabled: %s", bad, modules)
 		}
@@ -378,7 +380,7 @@ func TestSourceURLTooLongAndPluginErrors(t *testing.T) {
 func TestSourceStringForGo2RTC(t *testing.T) {
 	hk := "homekit://192.168.1.5:55443?client_id=C&client_private=ab&device_id=AA%3ABB"
 	cases := map[plugins.StreamSource]string{
-		{URL: hk, Kind: plugins.StreamHomeKit}: hk,
+		{URL: hk, Kind: plugins.StreamHomeKit}:                                 hk,
 		{URL: "rtsp://u:p@cam/s#backchannel=1", Kind: plugins.StreamRTSP}:      "rtsp://u:p@cam/s",
 		{URL: "https://cam/whep", Kind: plugins.StreamWebRTCWHEP}:              "webrtc:https://cam/whep",
 		{URL: "http://cam/x.m3u8?token=t", Kind: plugins.StreamHLS}:            "http://cam/x.m3u8?token=t",
@@ -742,5 +744,197 @@ func TestHomeKitSourceMaskedInLog(t *testing.T) {
 	line := "streams: dial homekit://192.168.1.5:55443?client_id=C&client_private=deadbeef&device_id=AA%3ABB failed"
 	if got := maskSecrets(line); strings.Contains(got, "deadbeef") || strings.Contains(got, "client_private") {
 		t.Fatal(got)
+	}
+}
+
+// TestHomeKitConfigBindsOneLocalAddress: with a HomeKit camera the SRTP
+// receiver is configured on exactly one local address, never on all
+// interfaces; every other listener stays on loopback; without a HomeKit
+// camera neither module runs.
+func TestHomeKitConfigBindsOneLocalAddress(t *testing.T) {
+	raw, err := buildConfig(41001, 41002, "user", "secret", &homeKitConfig{addr: "192.168.1.2:41003"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tree map[string]map[string]any
+	if err := yaml.Unmarshal(raw, &tree); err != nil {
+		t.Fatal(err)
+	}
+	for section, m := range tree {
+		for k, v := range m {
+			s, _ := v.(string)
+			if s == "" || (k != "listen" && !strings.HasSuffix(k, "_listen")) {
+				continue
+			}
+			host, _, err := net.SplitHostPort(s)
+			if err != nil {
+				t.Fatalf("%s.%s = %q", section, k, s)
+			}
+			if section == "srtp" {
+				if host != "192.168.1.2" {
+					t.Fatalf("srtp.listen = %q", s)
+				}
+				continue
+			}
+			if host != "127.0.0.1" {
+				t.Fatalf("%s.%s = %q: not loopback", section, k, s)
+			}
+		}
+	}
+	if tree["srtp"]["listen"] != "192.168.1.2:41003" {
+		t.Fatalf("srtp: %s", raw)
+	}
+	mods := fmt.Sprint(tree["app"]["modules"])
+	if !strings.Contains(mods, "homekit") || !strings.Contains(mods, "srtp") {
+		t.Fatalf("modules %s", mods)
+	}
+	plain, _ := buildConfig(41001, 41002, "user", "secret", nil)
+	if strings.Contains(string(plain), "srtp") || strings.Contains(string(plain), "homekit") {
+		t.Fatalf("HomeKit configured without a camera:\n%s", plain)
+	}
+	for _, bad := range []string{":41003", "0.0.0.0:41003", "[::]:41003", "0.0.0.0:0", "192.168.1.2:0", "", "x"} {
+		if _, err := buildConfig(1, 2, "u", "p", &homeKitConfig{addr: bad}); err == nil {
+			t.Errorf("srtp address %q accepted", bad)
+		}
+	}
+}
+
+// TestHomeKitStartsGo2RTCOnTheRoutedAddress: go2rtc runs with HomeKit only
+// once a HomeKit camera is opened (a running one without it is restarted and
+// its streams end), on the address routing to the camera, and the SRTP port
+// really belongs to it.
+func TestHomeKitStartsGo2RTCOnTheRoutedAddress(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := script(t, envFake+`=1 exec "`+exe+`" "$@"`)
+	hk := plugins.StreamSource{Kind: plugins.StreamHomeKit,
+		URL: "homekit://192.168.7.7:55443?client_id=C&client_private=ab&device_id=D"}
+	routed := netip.MustParseAddr("127.0.0.1")
+	old := routeLocalAddr
+	routeLocalAddr = func(dst netip.Addr) (netip.Addr, error) {
+		if dst != netip.MustParseAddr("192.168.7.7") {
+			t.Errorf("routed %v", dst)
+		}
+		return routed, nil
+	}
+	t.Cleanup(func() { routeLocalAddr = old })
+	src := &fakeSource{answers: []plugins.StreamSource{mjpegSource(), hk}}
+	m := New(Config{Sources: src, Binary: bin})
+	defer m.Close()
+	plain, err := m.Open(context.Background(), "cam1", "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	first := m.proc
+	m.mu.Unlock()
+	if first.srtpIP.IsValid() {
+		t.Fatal("HomeKit enabled without a HomeKit camera")
+	}
+	raw, _ := os.ReadFile(filepath.Join(first.dir, "go2rtc.yaml"))
+	if strings.Contains(string(raw), "srtp") {
+		t.Fatalf("srtp configured:\n%s", raw)
+	}
+	if _, err := m.Open(context.Background(), "cam2", "anna"); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	second := m.proc
+	m.mu.Unlock()
+	if second == first || second.srtpIP != routed {
+		t.Fatalf("not restarted for HomeKit: %+v", second)
+	}
+	raw, _ = os.ReadFile(filepath.Join(second.dir, "go2rtc.yaml"))
+	var c go2rtcConfig
+	if err := yaml.Unmarshal(raw, &c); err != nil || c.SRTP == nil {
+		t.Fatalf("config: %v\n%s", err, raw)
+	}
+	host, port, err := net.SplitHostPort(c.SRTP.Listen)
+	if err != nil || host != "127.0.0.1" || port == "0" {
+		t.Fatalf("srtp.listen = %q", c.SRTP.Listen)
+	}
+	if err := checkSRTPOwner(second.cmd.Process.Pid, c.SRTP.Listen, "/proc"); err != nil {
+		t.Fatalf("owner: %v", err)
+	}
+	// The first process's streams ended with it.
+	m.mu.Lock()
+	gone := plain.s.gone
+	m.mu.Unlock()
+	if !gone {
+		t.Fatal("old stream still registered")
+	}
+	// A third camera on the same address keeps the process.
+	if _, err := m.Open(context.Background(), "cam3", "anna"); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	third := m.proc
+	m.mu.Unlock()
+	if third != second {
+		t.Fatal("restarted again")
+	}
+}
+
+// TestSRTPOwnerCheck: a port nobody holds is not ready yet, a port held by
+// the process is accepted, a port held by someone else is refused (the
+// race for the freed port is lost).
+func TestSRTPOwnerCheck(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	addr := pc.LocalAddr().String()
+	port := pc.LocalAddr().(*net.UDPAddr).Port
+	free, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	freeAddr := free.LocalAddr().String()
+	free.Close()
+	if err := checkSRTPOwner(1, freeAddr, t.TempDir()); !errors.Is(err, errSRTPNotBound) {
+		t.Fatalf("free port: %v", err)
+	}
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "42", "fd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "net"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("socket:[777]", filepath.Join(root, "42", "fd", "5")); err != nil {
+		t.Fatal(err)
+	}
+	table := func(inode string) {
+		line := fmt.Sprintf("header\n  1: 0100007F:%04X 00000000:0000 07 00000000:00000000 00:00000000 00000000  1000        0 %s 2 0000000000000000 0\n", port, inode)
+		if err := os.WriteFile(filepath.Join(root, "net", "udp"), []byte(line), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	table("777")
+	if err := checkSRTPOwner(42, addr, root); err != nil {
+		t.Fatalf("own socket: %v", err)
+	}
+	table("999") // somebody else's socket
+	if err := checkSRTPOwner(42, addr, root); !errors.Is(err, errSRTPForeign) {
+		t.Fatalf("foreign socket: %v", err)
+	}
+	if err := awaitSRTPOwner(context.Background(), 42, addr, root); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("await: %v", err)
+	}
+	// Without /proc (other systems) only the binding is checked.
+	if err := checkSRTPOwner(42, addr, t.TempDir()); err != nil {
+		t.Fatalf("no /proc: %v", err)
+	}
+}
+
+func TestHomeKitCameraAddress(t *testing.T) {
+	if a, err := homeKitCamera("homekit://192.168.1.5:1?client_private=secret"); err != nil || a != netip.MustParseAddr("192.168.1.5") {
+		t.Fatalf("%v %v", a, err)
+	}
+	for _, u := range []string{"homekit://cam.local:1?client_private=secret", "homekit://[fe80::1%25en0]:1?client_private=secret", "::bad"} {
+		_, err := homeKitCamera(u)
+		if !errors.Is(err, ErrInvalidSource) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: %v", u, err)
+		}
 	}
 }

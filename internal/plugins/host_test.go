@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -799,10 +800,35 @@ func TestStreamSourceRejectsSchemeKindMismatch(t *testing.T) {
 	}
 }
 
+func TestHomeKitAddrAllowed(t *testing.T) {
+	for in, want := range map[string]bool{
+		"192.168.1.5": true, "10.0.0.1": true, "172.16.0.9": true, "172.31.255.1": true, "fd00::1": true, "fc12::5": true,
+		"127.0.0.1": false, "::1": false, "169.254.1.2": false, "169.254.169.254": false, "fe80::1": false,
+		"::ffff:127.0.0.1": false, "::ffff:192.168.1.5": false, "::ffff:8.8.8.8": false, "0.0.0.0": false, "::": false,
+		"224.0.0.1": false, "ff02::1": false, "8.8.8.8": false, "172.32.0.1": false, "2001:db8::1": false, "100.64.0.1": false,
+		"fe80::1%eth0": false,
+	} {
+		a, err := netip.ParseAddr(in)
+		if err != nil {
+			t.Fatal(in, err)
+		}
+		if got := homeKitAddrAllowed(a); got != want {
+			t.Errorf("%s: %v, want %v", in, got, want)
+		}
+	}
+	for _, u := range []string{"homekit://127.0.0.1:5", "homekit://[::ffff:127.0.0.1]:5", "homekit://[::1]:5", "homekit://169.254.1.2:5", "homekit://[fe80::1]:5"} {
+		src := StreamSource{URL: u + "?device_id=a&client_id=b&client_private=c", Kind: StreamHomeKit}
+		if validateStreamSource(src) == nil {
+			t.Errorf("%s accepted", u)
+		}
+	}
+}
+
 func TestValidateHomeKitSource(t *testing.T) {
+	homeKitAllowLoopback = true // loopback fakes of the tests only
+	defer func() { homeKitAllowLoopback = false }()
 	q := "?device_id=AA%3ABB&device_public=ab&client_id=C&client_private=cd"
-	for _, u := range []string{"homekit://192.168.1.5:55443" + q, "homekit://[fd00::1]:1" + q, "homekit://127.0.0.1:5/" + q,
-		"homekit://169.254.1.2:5?device_id=a&client_id=b&client_private=c"} {
+	for _, u := range []string{"homekit://192.168.1.5:55443" + q, "homekit://[fd00::1]:1" + q, "homekit://127.0.0.1:5/" + q} {
 		if err := validateStreamSource(StreamSource{URL: u, Kind: StreamHomeKit}); err != nil {
 			t.Errorf("%s rejected: %v", u, err)
 		}

@@ -6,7 +6,8 @@
 // go2rtc is started lazily with a generated configuration: its API and
 // WebRTC listeners are bound to 127.0.0.1 on random ports, its API needs a
 // random password (also from loopback), only the API paths the core uses
-// are served (no web UI) and the RTSP server is off. Stream source URLs,
+// are served (no web UI) and the RTSP server is off. HomeKit cameras need an
+// SRTP receiver (see homekit.go): it only runs while one is watched. Stream source URLs,
 // which may carry credentials, stay between the core and go2rtc.
 //
 // Rights are not checked here: the caller must check that the viewer may
@@ -24,11 +25,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -158,7 +161,8 @@ type process struct {
 	started  time.Time
 	done     chan struct{}
 	logW     *io.PipeWriter
-	stopping bool // guarded by Manager.mu
+	srtpIP   netip.Addr // HomeKit: the address of its SRTP receiver; invalid: no HomeKit
+	stopping bool       // guarded by Manager.mu
 }
 
 // New returns a Manager; nothing runs until the first Open.
@@ -255,13 +259,24 @@ func (m *Manager) Open(ctx context.Context, capID, viewerID string) (*Session, e
 // create starts go2rtc if needed, fetches the source and registers the
 // stream with go2rtc.
 func (m *Manager) create(ctx context.Context, s *stream) error {
-	ep, err := m.endpoint(ctx)
+	ep, err := m.endpoint(ctx, netip.Addr{})
 	if err != nil {
 		return err
 	}
 	src, err := m.source(ctx, s.capID)
 	if err != nil {
 		return err
+	}
+	if src.Kind == plugins.StreamHomeKit {
+		// go2rtc needs its HomeKit part, which only runs for such a camera:
+		// the first one restarts a go2rtc started without it.
+		camera, err := homeKitCamera(src.URL)
+		if err != nil {
+			return err
+		}
+		if ep, err = m.endpoint(ctx, camera); err != nil {
+			return err
+		}
 	}
 	name, err := randomHex(16)
 	if err != nil {
@@ -390,34 +405,53 @@ func (m *Manager) call(ctx context.Context, ep Endpoint, method string, q url.Va
 }
 
 // endpoint returns the API of the running go2rtc, starting it if needed.
-func (m *Manager) endpoint(ctx context.Context) (Endpoint, error) {
+//
+// camera is the address of a HomeKit camera that is about to be streamed
+// (invalid otherwise). HomeKit needs go2rtc's SRTP receiver, which is only
+// run when such a camera exists, and only on the local address that routes
+// to it: a go2rtc running without it (or on another address) is restarted,
+// which ends the streams it carries.
+func (m *Manager) endpoint(ctx context.Context, camera netip.Addr) (Endpoint, error) {
 	if m.cfg.Endpoint != nil {
 		return *m.cfg.Endpoint, nil
 	}
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
+	var srtpIP netip.Addr
+	if camera.IsValid() {
+		ip, err := routeLocalAddr(camera)
+		if err != nil {
+			return Endpoint{}, fmt.Errorf("%w: no route to the camera", ErrUnavailable)
+		}
+		srtpIP = ip
+	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return Endpoint{}, ErrUnavailable
 	}
-	if m.proc != nil {
-		ep := m.proc.ep
-		m.mu.Unlock()
-		return ep, nil
-	}
-	if wait := m.notBefore.Sub(m.cfg.Now()); wait > 0 {
-		m.mu.Unlock()
-		return Endpoint{}, fmt.Errorf("%w: go2rtc restarts in %s", ErrUnavailable, wait.Round(time.Second))
+	if p := m.proc; p != nil {
+		if !srtpIP.IsValid() || p.srtpIP == srtpIP {
+			ep := p.ep
+			m.mu.Unlock()
+			return ep, nil
+		}
+		slog.Info("stream: restarting go2rtc for a HomeKit camera")
+		m.stopProcess(p)
+		for _, s := range m.streams {
+			if s.creating == nil {
+				m.removeLocked(s)
+			}
+		}
 	}
 	m.mu.Unlock()
-	if fi, err := os.Stat(m.binary); err != nil || fi.IsDir() || fi.Mode()&0o111 == 0 {
-		return Endpoint{}, fmt.Errorf("%w: go2rtc not installed (%s)", ErrUnavailable, m.binary)
+	if err := m.runnable(); err != nil {
+		return Endpoint{}, err
 	}
 	// Started detached from the request: a viewer leaving while go2rtc
 	// starts must neither abort the start nor count as a crash (awaitReady
 	// bounds the start by startTimeout).
-	p, err := m.start(context.WithoutCancel(ctx))
+	p, err := m.start(context.WithoutCancel(ctx), srtpIP)
 	if err != nil {
 		m.mu.Lock()
 		m.recordExitLocked(err.Error())
@@ -449,7 +483,7 @@ func (m *Manager) endpoint(ctx context.Context) (Endpoint, error) {
 
 // start runs go2rtc with a generated configuration in a private temporary
 // directory and waits until its API answers.
-func (m *Manager) start(ctx context.Context) (*process, error) {
+func (m *Manager) start(ctx context.Context, srtpIP netip.Addr) (*process, error) {
 	dir, err := os.MkdirTemp("", "smarthome-go2rtc-")
 	if err != nil {
 		return nil, err
@@ -468,9 +502,11 @@ func (m *Manager) start(ctx context.Context) (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	srtpPort, err := freeUDPPort()
-	if err != nil {
-		return nil, err
+	var hk *homeKitConfig
+	if srtpIP.IsValid() {
+		if hk, err = newHomeKitConfig(srtpIP); err != nil {
+			return nil, err
+		}
 	}
 	user, err := randomHex(8)
 	if err != nil {
@@ -480,7 +516,7 @@ func (m *Manager) start(ctx context.Context) (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	conf, err := buildConfig(apiPort, webrtcPort, srtpPort, user, pass)
+	conf, err := buildConfig(apiPort, webrtcPort, user, pass, hk)
 	if err != nil {
 		return nil, err
 	}
@@ -501,12 +537,16 @@ func (m *Manager) start(ctx context.Context) (*process, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &process{cmd: cmd, dir: dir, started: m.cfg.Now(), done: make(chan struct{}), logW: logW,
+	p := &process{cmd: cmd, dir: dir, started: m.cfg.Now(), done: make(chan struct{}), logW: logW, srtpIP: srtpIP,
 		ep: Endpoint{BaseURL: "http://127.0.0.1:" + strconv.Itoa(apiPort), Username: user, Password: pass}}
 	go forwardLog(logR)
 	go m.wait(p)
 	ok = true
-	if err := m.awaitReady(ctx, p); err != nil {
+	err = m.awaitReady(ctx, p)
+	if err == nil && hk != nil {
+		err = awaitSRTPOwner(ctx, cmd.Process.Pid, hk.addr, "/proc")
+	}
+	if err != nil {
 		m.mu.Lock()
 		m.stopProcess(p)
 		m.mu.Unlock()
@@ -660,11 +700,12 @@ type go2rtcConfig struct {
 	RTSP struct {
 		Listen string `yaml:"listen"`
 	} `yaml:"rtsp"`
-	// SRTP receives the video of HomeKit cameras: the camera sends it to
-	// the controller's address, so this one is reachable from the network.
-	SRTP struct {
+	// SRTP receives the video of HomeKit cameras (only with one): the
+	// camera sends it to the controller, so it is bound to the single local
+	// address that routes to the camera, never to all interfaces.
+	SRTP *struct {
 		Listen string `yaml:"listen"`
-	} `yaml:"srtp"`
+	} `yaml:"srtp,omitempty"`
 	WebRTC struct {
 		Listen     string     `yaml:"listen"`
 		Candidates []string   `yaml:"candidates"`
@@ -675,22 +716,33 @@ type go2rtcConfig struct {
 
 // go2rtcModules are the go2rtc modules that run: the API with its
 // WebSocket, sources over HTTP(S) (MJPEG, HLS), RTSP and WebRTC (WHEP),
-// HomeKit cameras (with the SRTP receiver they need) and the MSE and MJPEG
-// outputs. Everything else (Home Assistant, RTMP, exec/ffmpeg, cloud
-// services …) stays off.
-var go2rtcModules = []string{"api", "ws", "http", "rtsp", "webrtc", "mp4", "mjpeg", "homekit", "srtp"}
+// and the MSE and MJPEG outputs; HomeKit cameras with the SRTP receiver they
+// need are added only while one is watched (homeKitModules). Everything else
+// (Home Assistant, RTMP, exec/ffmpeg, cloud services …) stays off.
+var go2rtcModules = []string{"api", "ws", "http", "rtsp", "webrtc", "mp4", "mjpeg"}
+
+var homeKitModules = []string{"homekit", "srtp"}
 
 // buildConfig generates the go2rtc configuration: every listener on
 // 127.0.0.1, the API behind a password even from loopback and limited to
 // the paths the core uses, no RTSP server, no STUN servers, no CORS.
-func buildConfig(apiPort, webrtcPort, srtpPort int, user, pass string) ([]byte, error) {
+func buildConfig(apiPort, webrtcPort int, user, pass string, hk *homeKitConfig) ([]byte, error) {
 	var c go2rtcConfig
 	c.App.Modules = go2rtcModules
+	if hk != nil {
+		ap, err := netip.ParseAddrPort(hk.addr)
+		if err != nil || ap.Addr().IsUnspecified() || ap.Port() == 0 {
+			return nil, errors.New("stream: SRTP address must name one local interface")
+		}
+		c.App.Modules = append(slices.Clone(go2rtcModules), homeKitModules...)
+		c.SRTP = &struct {
+			Listen string `yaml:"listen"`
+		}{Listen: hk.addr}
+	}
 	c.API.Listen = net.JoinHostPort("127.0.0.1", strconv.Itoa(apiPort))
 	c.API.Username, c.API.Password, c.API.LocalAuth = user, pass, true
 	c.API.AllowPaths = []string{"/api/streams", "/api/ws"}
 	c.RTSP.Listen = "" // client only
-	c.SRTP.Listen = ":" + strconv.Itoa(srtpPort)
 	c.WebRTC.Listen = net.JoinHostPort("127.0.0.1", strconv.Itoa(webrtcPort))
 	c.WebRTC.Candidates = []string{}
 	c.WebRTC.IceServers = []struct{}{}
@@ -765,16 +817,6 @@ func freePort() (int, error) {
 	}
 	defer ln.Close()
 	return ln.Addr().(*net.TCPAddr).Port, nil
-}
-
-// freeUDPPort returns a currently free UDP port.
-func freeUDPPort() (int, error) {
-	c, err := net.ListenPacket("udp", ":0")
-	if err != nil {
-		return 0, err
-	}
-	defer c.Close()
-	return c.LocalAddr().(*net.UDPAddr).Port, nil
 }
 
 func randomHex(n int) (string, error) {
