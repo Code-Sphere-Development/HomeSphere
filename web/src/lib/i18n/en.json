@@ -2505,7 +2505,10 @@
       "removed": "{title} removed.",
       "added": "{title} added.",
       "undo": "Undone.",
-      "redo": "Redone."
+      "redo": "Redone.",
+      "duplicated": "{title} duplicated.",
+      "removed_undo": "{title} removed. Press Ctrl+Z to undo.",
+      "selected": "{title} selected."
     },
     "broken": {
       "unknown_type": "Unknown widget type “{type}”.",
@@ -2524,7 +2527,21 @@
       "add_named": "Add {name}",
       "none": "Nothing found.",
       "more": "{count} more matches – refine the search.",
-      "new_section": "New section"
+      "new_section": "New section",
+      "tab_all": "All",
+      "categories": "Categories",
+      "cat": {
+        "devices": "Devices",
+        "info": "Info",
+        "calendar": "Calendar & tasks",
+        "energy": "Energy",
+        "media": "Media & cameras",
+        "plugins": "Plugin widgets",
+        "other": "Other"
+      },
+      "size": "Size {w} × {h}",
+      "size_range": "Size {w} × {h} (up to {mw} × {mh})",
+      "preview": "Preview: {w} × {h} cells"
     },
     "kind": {
       "group": "Group",
@@ -2589,8 +2606,23 @@
       "empty": "No info in this tab yet.",
       "left": "Move “{title}” left",
       "right": "Move “{title}” right",
-      "search_hint": "Capabilities or info types"
-    }
+      "search_hint": "Capabilities or info types",
+      "drag": "Drag info “{title}” to move it"
+    },
+    "tile_tools": "Tools for “{title}”",
+    "drag_handle": "Drag “{title}” to move it",
+    "duplicate_widget": "Duplicate “{title}”",
+    "unsaved_short": "Not saved",
+    "editing": "Editing",
+    "more": "More",
+    "grid_hint": "Drag tiles to move them, drag the corner to resize. Keyboard: focus a tile, arrow keys move, Shift+arrows resize.",
+    "config_group": {
+      "general": "General",
+      "widget": "Widget",
+      "size": "Size",
+      "placement": "Placement"
+    },
+    "config_size": "Currently {w} × {h}, allowed {minw} × {minh} to {maxw} × {maxh}. Drag the tile's corner to change it."
   },
   "kiosk": {
     "exit_title": "Leave kiosk mode?",

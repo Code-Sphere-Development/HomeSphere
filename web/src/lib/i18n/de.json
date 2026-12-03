@@ -2505,7 +2505,10 @@
       "removed": "{title} entfernt.",
       "added": "{title} hinzugefügt.",
       "undo": "Rückgängig gemacht.",
-      "redo": "Wiederholt."
+      "redo": "Wiederholt.",
+      "duplicated": "{title} dupliziert.",
+      "removed_undo": "{title} entfernt. Mit Strg+Z rückgängig machen.",
+      "selected": "{title} ausgewählt."
     },
     "broken": {
       "unknown_type": "Unbekannter Widget-Typ „{type}“.",
@@ -2524,7 +2527,21 @@
       "add_named": "{name} hinzufügen",
       "none": "Nichts gefunden.",
       "more": "{count} weitere Treffer – Suche verfeinern.",
-      "new_section": "Neuer Abschnitt"
+      "new_section": "Neuer Abschnitt",
+      "tab_all": "Alle",
+      "categories": "Kategorien",
+      "cat": {
+        "devices": "Geräte",
+        "info": "Info",
+        "calendar": "Kalender & Aufgaben",
+        "energy": "Energie",
+        "media": "Medien & Kameras",
+        "plugins": "Plugin-Widgets",
+        "other": "Sonstiges"
+      },
+      "size": "Größe {w} × {h}",
+      "size_range": "Größe {w} × {h} (bis {mw} × {mh})",
+      "preview": "Vorschau: {w} × {h} Zellen"
     },
     "kind": {
       "group": "Gruppe",
@@ -2589,8 +2606,23 @@
       "empty": "Noch keine Infos in diesem Tab.",
       "left": "„{title}“ nach links",
       "right": "„{title}“ nach rechts",
-      "search_hint": "Fähigkeiten oder Info-Typen"
-    }
+      "search_hint": "Fähigkeiten oder Info-Typen",
+      "drag": "Info „{title}“ ziehen, um sie zu verschieben"
+    },
+    "tile_tools": "Werkzeuge für „{title}“",
+    "drag_handle": "„{title}“ ziehen, um es zu verschieben",
+    "duplicate_widget": "„{title}“ duplizieren",
+    "unsaved_short": "Nicht gespeichert",
+    "editing": "Bearbeiten",
+    "more": "Mehr",
+    "grid_hint": "Kacheln ziehen zum Verschieben, Ecke ziehen zum Vergrößern. Tastatur: Kachel fokussieren, Pfeiltasten verschieben, Umschalt+Pfeile ändern die Größe.",
+    "config_group": {
+      "general": "Allgemein",
+      "widget": "Widget",
+      "size": "Größe",
+      "placement": "Platzierung"
+    },
+    "config_size": "Aktuell {w} × {h}, erlaubt {minw} × {minh} bis {maxw} × {maxh}. Zum Ändern die Ecke der Kachel ziehen."
   },
   "kiosk": {
     "exit_title": "Kiosk-Modus beenden?",

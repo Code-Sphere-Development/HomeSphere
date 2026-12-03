@@ -1,24 +1,31 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { mdiAlert, mdiClose, mdiCog, mdiResizeBottomRight } from '@mdi/js';
+  import { mdiAlert, mdiCog, mdiContentCopy, mdiDelete, mdiDragVariant, mdiResizeBottomRight } from '@mdi/js';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
-  import type { WidgetV2 } from '$lib/layout';
+  import type { SizeLimits, WidgetV2 } from '$lib/layout';
   import type { BoundCapability } from '$lib/widgets/contract';
   import type { RegisteredWidget } from '$lib/widgets/registry';
   import Icon from '../Icon.svelte';
   import TileFrame from '../dashboard/TileFrame.svelte';
   import { createAutoScroll } from './autoscroll';
+  import { cellAfterDrag, cellInGrid, HOLD_MS, holdDecision, snapSize } from './grid';
   import type { Broken } from './ops';
 
   /**
    * One tile in edit mode: a non-interactive preview of the widget (or the
-   * reason it is broken) with handles. Dragging uses Pointer Events (mouse,
-   * pen and touch) and shows a ghost snapped to the grid; the change is only
-   * reported when the pointer is released. Dropped on the grid of another
-   * section (`[data-section-grid]`), it moves there (`onmovesection`, with
-   * the cell under the tile's top left corner). Keyboard editing is handled
-   * by the editor through `onkey`.
+   * reason it is broken) with a floating mini toolbar (drag handle,
+   * settings, duplicate, delete) and a corner handle to resize.
+   *
+   * Dragging uses Pointer Events (mouse, pen and touch). The tile follows
+   * the pointer while the editor shows the live result (`onpreview`: the
+   * cell the tile would take, the tiles in the way pushed aside, a
+   * placeholder at the target); the layout only changes when the pointer is
+   * released (`onmove`, or `onmovesection` on the grid of another section,
+   * `[data-section-grid]`). On touch screens the tile body starts dragging
+   * after a long press (a swipe still scrolls the page); the handle of the
+   * mini toolbar drags at once. Resizing snaps to the sizes the widget type
+   * allows. Keyboard editing is handled by the editor through `onkey`.
    */
   let {
     widget,
@@ -31,13 +38,17 @@
     formFactor,
     editable,
     selected,
+    limits,
     helpId,
     onselect,
     onkey,
+    onpreview = () => {},
+    onresizepreview = () => {},
     onmove,
     onmovesection,
     onresize,
     onconfig,
+    onduplicate = () => {},
     onremove
   }: {
     widget: WidgetV2 & { x: number; y: number };
@@ -52,19 +63,27 @@
     formFactor: FormFactor;
     editable: boolean;
     selected: boolean;
+    /** The sizes the widget type allows (resizing snaps to them). */
+    limits: SizeLimits;
     helpId: string;
     onselect: () => void;
     onkey: (e: KeyboardEvent) => void;
+    /** Live preview while dragging: the cell held over (null: the drag ended). */
+    onpreview?: (target: { sectionId: string; x: number; y: number } | null) => void;
+    /** Live preview while resizing: the snapped size (null: the drag ended). */
+    onresizepreview?: (size: { w: number; h: number } | null) => void;
     onmove: (x: number, y: number) => void;
     /** Dropped on another section's grid at its cell x/y. */
     onmovesection: (sectionId: string, x: number, y: number) => void;
     onresize: (w: number, h: number) => void;
     onconfig: () => void;
+    onduplicate?: () => void;
     onremove: () => void;
   } = $props();
 
+  type Mode = 'move' | 'resize';
   type Drag = {
-    mode: 'move' | 'resize';
+    mode: Mode;
     id: number;
     sx: number;
     sy: number;
@@ -78,9 +97,17 @@
   };
   let el = $state<HTMLDivElement>();
   let drag: Drag | null = null;
-  let ghost = $state<{ x: number; y: number; w: number; h: number } | null>(null);
+  /** Floating offset (px) of the tile being moved; null when no move is on. */
+  let floating = $state<{ x: number; y: number } | null>(null);
+  let resizing = $state(false);
+  /** The last cell/size the pointer was over (what dropping now would do). */
+  let lastCell: { x: number; y: number } | null = null;
+  let lastSize: { w: number; h: number } | null = null;
   /** The grid of another section the tile is held over (marked with data-drop-over). */
   let over: HTMLElement | null = null;
+  /** Touch: a press waiting to become a drag (long press). */
+  let hold: { id: number; sx: number; sy: number; started: number; timer: ReturnType<typeof setTimeout> } | null = null;
+  let skipFlip = false;
 
   function setOver(g: HTMLElement | null) {
     if (g === over) return;
@@ -90,8 +117,24 @@
   }
 
   const autoScroll = createAutoScroll();
+
+  // A dragging finger must not scroll the page: touch-action cannot change
+  // mid-gesture, so the touchmove is cancelled while a drag is on.
+  const blockScroll = (e: TouchEvent) => {
+    if (e.cancelable) e.preventDefault();
+  };
+
+  function clearHold() {
+    if (hold) clearTimeout(hold.timer);
+    hold = null;
+  }
+
   // A tile removed mid-drag must not leave the page scrolling.
-  onDestroy(() => autoScroll.stop());
+  onDestroy(() => {
+    autoScroll.stop();
+    clearHold();
+    window.removeEventListener('touchmove', blockScroll);
+  });
 
   /**
    * The grid of another section under the pointer, if any: anywhere over
@@ -116,13 +159,8 @@
     return { colW, rowH };
   }
 
-  function start(e: PointerEvent, mode: Drag['mode']) {
-    if (!editable || e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-    el?.focus();
-    onselect();
+  function begin(e: PointerEvent, mode: Mode, target: HTMLElement) {
+    target.setPointerCapture?.(e.pointerId);
     const r = el?.getBoundingClientRect();
     drag = {
       mode,
@@ -134,56 +172,136 @@
       scrollY: window.scrollY,
       ...cell()
     };
+    lastCell = null;
+    lastSize = null;
+    floating = mode === 'move' ? { x: 0, y: 0 } : null;
+    resizing = mode === 'resize';
+    window.addEventListener('touchmove', blockScroll, { passive: false });
+  }
+
+  /** `grip`: the handle of the mini toolbar or the resize corner: drags at once, also by touch. */
+  function start(e: PointerEvent, mode: Mode, grip = false) {
+    if (!editable || e.button !== 0) return;
+    e.stopPropagation();
+    el?.focus({ preventScroll: true });
+    onselect();
+    const target = e.currentTarget as HTMLElement;
+    if (e.pointerType === 'touch' && !grip) {
+      // A press on the tile body: resting drags, a swipe scrolls the page.
+      clearHold();
+      hold = {
+        id: e.pointerId,
+        sx: e.clientX,
+        sy: e.clientY,
+        started: Date.now(),
+        timer: setTimeout(() => {
+          if (!hold) return;
+          hold = null;
+          navigator.vibrate?.(12);
+          begin(e, mode, target);
+        }, HOLD_MS)
+      };
+      return;
+    }
+    e.preventDefault();
+    begin(e, mode, target);
+  }
+
+  /** The cell of another section's grid under the tile's top left corner. */
+  function dropTarget(grid: HTMLElement, e: PointerEvent, d: Drag) {
+    const r = grid.getBoundingClientRect();
+    const tcols = Number(grid.dataset.cols) || 1;
+    const rows = Number(grid.dataset.rows) || 0;
+    const colGap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+    const colW = (grid.clientWidth + colGap) / tcols || 1;
+    const c = cellInGrid({ x: e.clientX, y: e.clientY }, { x: d.ox, y: d.oy }, r, { colW, rowH: d.rowH }, rows);
+    return { sectionId: grid.dataset.sectionGrid!, ...c };
   }
 
   function track(e: PointerEvent) {
+    if (hold && e.pointerId === hold.id) {
+      if (holdDecision(Date.now() - hold.started, Math.hypot(e.clientX - hold.sx, e.clientY - hold.sy)) === 'scroll') clearHold();
+      return;
+    }
     if (!drag || e.pointerId !== drag.id) return;
     autoScroll.update(e.clientY);
-    const dx = Math.round((e.clientX - drag.sx) / drag.colW);
-    const dy = Math.round((e.clientY + window.scrollY - drag.scrollY - drag.sy) / drag.rowH);
+    const scrolled = window.scrollY - drag.scrollY;
+    const dxPx = e.clientX - drag.sx;
     if (drag.mode === 'move') {
-      setOver(otherGrid(e));
-      ghost = over ? null : { x: Math.min(Math.max(0, widget.x + dx), cols - widget.w), y: Math.max(0, widget.y + dy), w: widget.w, h: widget.h };
+      floating = { x: dxPx, y: e.clientY - drag.sy + scrolled };
+      const grid = otherGrid(e);
+      setOver(grid);
+      if (grid) {
+        lastCell = null;
+        onpreview(dropTarget(grid, e, drag));
+      } else {
+        lastCell = cellAfterDrag(widget, dxPx, e.clientY - drag.sy, scrolled, drag, cols);
+        onpreview({ sectionId, ...lastCell });
+      }
     } else {
-      ghost = { x: widget.x, y: widget.y, w: Math.min(Math.max(1, widget.w + dx), cols - widget.x), h: Math.max(1, widget.h + dy) };
+      const dyPx = e.clientY - drag.sy + scrolled;
+      lastSize = snapSize(widget.w + Math.round(dxPx / drag.colW), widget.h + Math.round(dyPx / drag.rowH), widget.x, cols, limits);
+      onresizepreview(lastSize);
     }
+  }
+
+  function finish() {
+    drag = null;
+    floating = null;
+    resizing = false;
+    lastCell = null;
+    lastSize = null;
+    autoScroll.stop();
+    setOver(null);
+    window.removeEventListener('touchmove', blockScroll);
+    onpreview(null);
+    onresizepreview(null);
   }
 
   function end(e: PointerEvent) {
-    if (!drag || e.pointerId !== drag.id) return;
-    const g = ghost;
-    const d = drag;
-    const mode = drag.mode;
-    drag = null;
-    ghost = null;
-    autoScroll.stop();
-    const target = mode === 'move' ? otherGrid(e) : null;
-    setOver(null);
-    if (target) {
-      // The cell of the target grid under the tile's top left corner; a row
-      // below its content (dropped in the empty space under it) becomes the
-      // first free row.
-      const r = target.getBoundingClientRect();
-      const tcols = Number(target.dataset.cols) || 1;
-      const rows = Number(target.dataset.rows) || 0;
-      const colGap = parseFloat(getComputedStyle(target).columnGap) || 0;
-      const colW = (target.clientWidth + colGap) / tcols || 1;
-      const x = Math.round((e.clientX - d.ox - r.left) / colW);
-      const y = Math.round((e.clientY - d.oy - r.top) / d.rowH);
-      onmovesection(target.dataset.sectionGrid!, Number.isFinite(x) ? x : 0, Math.min(rows, Number.isFinite(y) ? y : 0));
+    if (hold && e.pointerId === hold.id) {
+      clearHold();
       return;
     }
-    if (!g) return;
-    if (mode === 'move' && (g.x !== widget.x || g.y !== widget.y)) onmove(g.x, g.y);
-    if (mode === 'resize' && (g.w !== widget.w || g.h !== widget.h)) onresize(g.w, g.h);
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    const cellNow = lastCell;
+    const sizeNow = lastSize;
+    const grid = d.mode === 'move' ? otherGrid(e) : null;
+    const to = grid ? dropTarget(grid, e, d) : null;
+    finish();
+    skipFlip = true;
+    if (to) {
+      onmovesection(to.sectionId, to.x, to.y);
+      return;
+    }
+    if (d.mode === 'move' && cellNow && (cellNow.x !== widget.x || cellNow.y !== widget.y)) onmove(cellNow.x, cellNow.y);
+    if (d.mode === 'resize' && sizeNow && (sizeNow.w !== widget.w || sizeNow.h !== widget.h)) onresize(sizeNow.w, sizeNow.h);
   }
 
   function cancel() {
-    drag = null;
-    ghost = null;
-    setOver(null);
-    autoScroll.stop();
+    clearHold();
+    if (drag) finish();
   }
+
+  // Tiles pushed aside (and the dragged one after the drop) glide to their new cells (FLIP).
+  let lastBox: { x: number; y: number } | null = null;
+  $effect(() => {
+    void [widget.x, widget.y, widget.w, widget.h, cols];
+    if (!el?.parentElement) return;
+    const g = el.parentElement.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const box = { x: r.left - g.left, y: r.top - g.top };
+    if (lastBox && !drag && !skipFlip) {
+      const dx = lastBox.x - box.x;
+      const dy = lastBox.y - box.y;
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+        el.animate?.([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 170, easing: 'cubic-bezier(.2,.7,.3,1)' });
+      }
+    }
+    skipFlip = false;
+    lastBox = box;
+  });
 
   const label = $derived(t('editor.tile_label', { title, x: widget.x + 1, y: widget.y + 1, w: widget.w, h: widget.h }));
 </script>
@@ -193,6 +311,8 @@
   bind:this={el}
   class="etile"
   class:selected
+  class:lifted={floating !== null}
+  class:resizing
   class:broken={!!broken && broken !== 'loading'}
   class:editable
   role="group"
@@ -202,6 +322,7 @@
   tabindex={editable ? 0 : -1}
   data-edit-tile={widget.id}
   style:grid-area="{widget.y + 1} / {widget.x + 1} / span {widget.h} / span {widget.w}"
+  style:transform={floating ? `translate(${floating.x}px, ${floating.y}px)` : undefined}
   onfocus={onselect}
   onkeydown={(e) => {
     if (e.target === e.currentTarget) onkey(e);
@@ -228,20 +349,41 @@
   {/if}
 
   {#if editable}
-    <div class="tools">
+    <div class="tools" class:low={widget.y === 0} role="toolbar" aria-label={t('editor.tile_tools', { title })}>
+      <button
+        type="button"
+        class="tool grip"
+        tabindex="-1"
+        aria-label={t('editor.drag_handle', { title })}
+        title={t('editor.drag_handle', { title })}
+        onpointerdown={(e) => start(e, 'move', true)}
+        onpointermove={track}
+        onpointerup={end}
+        onpointercancel={cancel}><Icon path={mdiDragVariant} size="1.2em" /></button
+      >
       <button
         type="button"
         class="tool"
         aria-label={t('editor.settings_of', { title })}
+        title={t('editor.settings_of', { title })}
         onpointerdown={(e) => e.stopPropagation()}
         onclick={onconfig}><Icon path={mdiCog} size="1.1em" /></button
       >
       <button
         type="button"
         class="tool"
-        aria-label={t('editor.remove_widget', { title })}
+        aria-label={t('editor.duplicate_widget', { title })}
+        title={t('editor.duplicate_widget', { title })}
         onpointerdown={(e) => e.stopPropagation()}
-        onclick={onremove}><Icon path={mdiClose} size="1.1em" /></button
+        onclick={onduplicate}><Icon path={mdiContentCopy} size="1.05em" /></button
+      >
+      <button
+        type="button"
+        class="tool danger"
+        aria-label={t('editor.remove_widget', { title })}
+        title={t('editor.remove_widget', { title })}
+        onpointerdown={(e) => e.stopPropagation()}
+        onclick={onremove}><Icon path={mdiDelete} size="1.1em" /></button
       >
     </div>
     <button
@@ -249,16 +391,15 @@
       class="handle"
       tabindex="-1"
       aria-label={t('editor.resize', { title })}
-      onpointerdown={(e) => start(e, 'resize')}
+      title={t('editor.resize', { title })}
+      onpointerdown={(e) => start(e, 'resize', true)}
       onpointermove={track}
       onpointerup={end}
-      onpointercancel={cancel}><Icon path={mdiResizeBottomRight} size="1.1em" /></button
+      onpointercancel={cancel}><Icon path={mdiResizeBottomRight} size="1.2em" /></button
     >
+    {#if resizing}<span class="size-badge" aria-hidden="true">{widget.w}×{widget.h}</span>{/if}
   {/if}
 </div>
-{#if ghost}
-  <div class="ghost" aria-hidden="true" style:grid-area="{ghost.y + 1} / {ghost.x + 1} / span {ghost.h} / span {ghost.w}"></div>
-{/if}
 
 <style>
   .etile {
@@ -268,23 +409,33 @@
     display: flex;
     flex-direction: column;
     border-radius: var(--radius-l);
-    outline: 1px dashed var(--color-border);
-    outline-offset: 0;
+    box-shadow: 0 0 0 1px var(--color-border), var(--shadow-1);
+    transition: box-shadow 0.15s;
   }
   .etile.editable {
     cursor: grab;
-    touch-action: none;
+    /* Touch: a swipe still scrolls the page; a long press drags (see grid.ts holdDecision). */
+    touch-action: pan-y;
     user-select: none;
+    -webkit-touch-callout: none;
   }
   .etile.selected {
-    outline: 2px solid var(--color-accent);
+    box-shadow: 0 0 0 2px var(--color-accent), 0 6px 18px rgb(0 0 0 / 0.12);
+    z-index: 2;
   }
   .etile:focus-visible {
     outline: 3px solid var(--color-focus);
     outline-offset: 2px;
   }
+  .etile.lifted {
+    z-index: 30;
+    cursor: grabbing;
+    opacity: 0.92;
+    box-shadow: 0 0 0 2px var(--color-accent), var(--shadow-2);
+    transition: none;
+  }
   .etile.broken {
-    outline: 2px dashed var(--color-problem);
+    box-shadow: 0 0 0 2px var(--color-problem);
     background: var(--color-surface-raised);
   }
   .preview {
@@ -313,44 +464,109 @@
   .notice .meta {
     color: var(--color-text-muted);
   }
+  /* The mini toolbar floats above the selected tile (inside it on the first row, where a section header sits above). */
   .tools {
     position: absolute;
-    top: var(--space-1);
-    right: var(--space-1);
+    left: 50%;
+    bottom: calc(100% + 6px);
+    transform: translateX(-50%);
     display: none;
-    gap: var(--space-1);
+    gap: 2px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--color-surface-raised);
+    box-shadow: 0 0 0 1px var(--color-border), var(--shadow-2);
+    z-index: 3;
+    max-width: calc(100vw - 2rem);
   }
-  .etile:hover .tools,
+  .tools.low {
+    bottom: auto;
+    top: 6px;
+  }
   .etile:focus-within .tools,
   .etile.selected .tools {
     display: flex;
+  }
+  .etile.lifted .tools,
+  .etile.resizing .tools {
+    display: none;
+  }
+  @media (hover: hover) {
+    .etile:hover .tools {
+      display: flex;
+    }
   }
   .tool,
   .handle {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 2rem;
-    min-height: 2rem;
+    width: 2.25rem;
+    height: 2.25rem;
+    min-width: 0;
+    min-height: 0;
     padding: 0;
-    border-radius: var(--radius-m);
-    background: var(--color-surface);
+    border-radius: 999px;
+    background: transparent;
     color: var(--color-text);
-    border: 1px solid var(--color-border);
-    box-shadow: var(--shadow-1);
+    border: 0;
+    box-shadow: none;
+  }
+  .tool:hover {
+    background: var(--color-accent-soft);
+  }
+  .tool.danger {
+    color: var(--color-problem);
+  }
+  .grip {
+    cursor: grab;
+    touch-action: none;
+    color: var(--color-text-muted);
   }
   .handle {
     position: absolute;
-    right: 0;
-    bottom: 0;
+    right: -6px;
+    bottom: -6px;
+    width: 1.75rem;
+    height: 1.75rem;
+    display: none;
     cursor: nwse-resize;
     touch-action: none;
+    background: var(--color-accent);
+    color: var(--color-accent-text);
+    box-shadow: var(--shadow-1);
+    z-index: 3;
   }
-  .ghost {
-    border-radius: var(--radius-l);
-    border: 2px dashed var(--color-accent);
-    background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  .etile.selected .handle,
+  .etile:focus-within .handle,
+  .etile.resizing .handle {
+    display: inline-flex;
+  }
+  @media (hover: hover) {
+    .etile:hover .handle {
+      display: inline-flex;
+    }
+  }
+  @media (pointer: coarse) {
+    .handle {
+      width: 2.25rem;
+      height: 2.25rem;
+      right: -8px;
+      bottom: -8px;
+    }
+  }
+  .size-badge {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: var(--color-accent);
+    color: var(--color-accent-text);
+    font-size: var(--font-size-s);
+    font-weight: 600;
     pointer-events: none;
-    z-index: 1;
+    z-index: 4;
   }
 </style>

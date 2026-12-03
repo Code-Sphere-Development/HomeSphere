@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mdiArrowDown, mdiArrowLeft, mdiArrowRight, mdiArrowUp, mdiCog, mdiDelete, mdiDrag, mdiPencil, mdiPlus } from '@mdi/js';
+  import { mdiArrowDown, mdiArrowLeft, mdiArrowRight, mdiArrowUp, mdiCog, mdiDelete, mdiDrag, mdiDragVariant, mdiPencil, mdiPlus } from '@mdi/js';
   import { onDestroy, onMount, tick } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
   import { Confirmer } from '$lib/admin/confirm.svelte';
@@ -21,6 +21,7 @@
   import Icon from '../Icon.svelte';
   import WidgetSettings, { type WidgetSettingsChange } from './WidgetSettings.svelte';
   import { createAutoScroll } from './autoscroll';
+  import { previewMove, previewResize, pushedIds, rectOf, rowCount } from './grid';
   import { EditorDrafts } from './drafts.svelte';
   import EditTile from './EditTile.svelte';
   import {
@@ -29,6 +30,7 @@
     brokenReason,
     contentHeight,
     defaultSize,
+    duplicateWidget,
     findWidget,
     initialConfig,
     keyEdit,
@@ -44,6 +46,7 @@
     removeSection,
     removeWidget,
     renameSection,
+    reorderChip,
     reorderSection,
     updateWidget,
     viewChrome,
@@ -170,6 +173,49 @@
   $effect(() => () => watcher.stop());
 
   const selected = $derived(selectedId && layout ? findWidget(layout, selectedId) : undefined);
+
+  // --- live preview while a tile is dragged or resized -----------------------
+  // The layout as it would be if the tile were dropped now (the tiles in the
+  // way pushed down); the tile itself follows the pointer where it is.
+  let preview = $state.raw<LayoutV2 | null>(null);
+  let dragId = $state<string | null>(null);
+  let dragMode = $state<'move' | 'resize'>('move');
+  const shown = $derived(preview ?? layout);
+  const shownRects = $derived.by(() => {
+    const m = new Map<string, WidgetV2 & { x: number; y: number }>();
+    for (const s of shown?.sections ?? []) for (const w of s.widgets) if (w.x !== undefined && w.y !== undefined) m.set(w.id, w as WidgetV2 & { x: number; y: number });
+    return m;
+  });
+  const placeholder = $derived(preview && dragId ? rectOf(preview, dragId) : undefined);
+  const pushed = $derived(preview && layout && dragId ? pushedIds(layout, preview, dragId) : new Set<string>());
+  /** The tile as shown now: pushed aside in the preview; the one being moved stays where it was (it floats). */
+  function shownTile(w: WidgetV2 & { x: number; y: number }) {
+    return dragId === w.id && dragMode === 'move' ? w : (shownRects.get(w.id) ?? w);
+  }
+
+  function previewDrag(w: WidgetV2, target: { sectionId: string; x: number; y: number } | null) {
+    if (!layout || !target) {
+      preview = null;
+      dragId = null;
+      return;
+    }
+    dragMode = 'move';
+    dragId = w.id;
+    preview = previewMove(layout, w.id, target, cols);
+  }
+
+  function previewSize(w: WidgetV2, size: { w: number; h: number } | null) {
+    if (!layout || !size) {
+      if (dragMode === 'resize') {
+        preview = null;
+        dragId = null;
+      }
+      return;
+    }
+    dragMode = 'resize';
+    dragId = w.id;
+    preview = previewResize(layout, w.id, size.w, size.h, cols, limitsOf(infos.get(w.id)?.entry?.spec));
+  }
   const sectionChoices = $derived(layout?.sections.map((s) => ({ id: s.id, title: s.title })) ?? []);
 
   function say(text: string) {
@@ -248,6 +294,15 @@
     if (n) say(t('editor.announce.resized', { title: infos.get(w.id)?.title ?? w.type, w: n.w, h: n.h }));
   }
 
+  function duplicate(w: WidgetV2) {
+    if (!layout) return;
+    const id = newId(layout, 'w', drafts.usedIds);
+    apply(duplicateWidget(layout, w.id, id, cols));
+    selectedId = id;
+    say(t('editor.announce.duplicated', { title: infos.get(w.id)?.title ?? w.type }));
+    focusTile(id);
+  }
+
   function remove(id: string) {
     if (!layout) return;
     const title = infos.get(id)?.title ?? id;
@@ -258,7 +313,7 @@
       selectedId = null;
       configOpen = false;
     }
-    say(t('editor.announce.removed', { title }));
+    say(t('editor.announce.removed_undo', { title }));
     if (rest.length > 0) focusTile(rest[0].id);
   }
 
@@ -401,7 +456,10 @@
     paletteOpen = false;
     selectedId = id;
     say(t('editor.announce.added', { title: entry.label }));
-    focusTile(id);
+    // A widget with settings opens them right away: bind it, name it, done.
+    const props = (reg.spec.configSchema as { properties?: object } | undefined)?.properties;
+    if (props && Object.keys(props).length > 0) configOpen = true;
+    else focusTile(id);
   }
 
   // --- subheader (info chips) ----------------------------------------------
@@ -464,6 +522,43 @@
     notice = '';
     say(t('editor.announce.chip_moved', { title: chipTitle(c), n: next.indexOf(c) + 1 }));
     refocusMove(`[data-chip="${CSS.escape(c.id)}"]`, delta);
+  }
+
+  // Reordering the chips by dragging their handle (the ←/→ buttons stay for the keyboard).
+  // Info chips only live in the subheader and grid tiles only in sections (the
+  // widget kind decides), so a drag never crosses between the zones.
+  let chipDrag = $state<{ id: string; pointer: number; over: string | null; before: boolean } | null>(null);
+
+  function chipDragStart(e: PointerEvent, id: string) {
+    if (!editable || e.button !== 0) return;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    chipDrag = { id, pointer: e.pointerId, over: null, before: true };
+  }
+
+  function chipDragMove(e: PointerEvent) {
+    if (!chipDrag || e.pointerId !== chipDrag.pointer) return;
+    const el = document.elementFromPoint?.(e.clientX, e.clientY)?.closest<HTMLElement>('[data-chip]');
+    const id = el?.dataset.chip;
+    if (!el || !id || id === chipDrag.id) {
+      chipDrag = { ...chipDrag, over: null };
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    chipDrag = { ...chipDrag, over: id, before: e.clientX - r.left < r.width / 2 };
+  }
+
+  function chipDragEnd(e: PointerEvent) {
+    if (!chipDrag || e.pointerId !== chipDrag.pointer) return;
+    const { id, over, before } = chipDrag;
+    chipDrag = null;
+    if (!over) return;
+    const next = reorderChip(chips, id, over, before);
+    if (next === chips) return;
+    drafts.applySubheader(next);
+    notice = '';
+    const c = chips.find((x) => x.id === id);
+    if (c) say(t('editor.announce.chip_moved', { title: chipTitle(c), n: next.findIndex((x) => x.id === id) + 1 }));
   }
 
   /** What an info_value chip is bound to, as text ("" : nothing). */
@@ -581,6 +676,10 @@
 
   // Undo/redo shortcuts, not while typing into a field or a dialog is open.
   function onWindowKey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && selectedId && !paletteOpen && !configOpen && !chipConfigId && !tabDialog && !confirmer.current) {
+      selectedId = null;
+      return;
+    }
     if (!(e.ctrlKey || e.metaKey) || e.altKey || paletteOpen || configOpen || chipConfigId || tabDialog || confirmer.current) return;
     const el = e.target as HTMLElement | null;
     if (el?.closest('input, textarea, select, [contenteditable="true"]')) return;
@@ -705,7 +804,13 @@
     >
   </div>
 
-  <div class="workspace">
+  <!-- svelte-ignore a11y_no_static_element_interactions (a click beside the tiles only clears the selection) -->
+  <div
+    class="workspace"
+    onpointerdown={(e) => {
+      if (!(e.target as HTMLElement).closest('[data-edit-tile], button, input, select, [data-chip]')) selectedId = null;
+    }}
+  >
     <div class="canvas" bind:this={canvas} style:max-width={WIDTH[drafts.ff]} data-form-factor={drafts.ff}>
       {#if editable || chips.length > 0}
         <section class="esub" aria-label={t('editor.subheader.label')}>
@@ -713,7 +818,25 @@
           <ul class="chips">
             {#each chips as c, i (c.id)}
               {@const title = chipTitle(c)}
-              <li class="chip" class:broken={chipBroken(c) !== null} data-chip={c.id}>
+              <li
+                class="chip"
+                class:broken={chipBroken(c) !== null}
+                class:dragging={chipDrag?.id === c.id}
+                class:drop-before={chipDrag?.over === c.id && chipDrag.before}
+                class:drop-after={chipDrag?.over === c.id && !chipDrag.before}
+                data-chip={c.id}
+              >
+                {#if editable}
+                  <span
+                    class="chip-grip"
+                    title={t('editor.subheader.drag', { title })}
+                    aria-hidden="true"
+                    onpointerdown={(e) => chipDragStart(e, c.id)}
+                    onpointermove={chipDragMove}
+                    onpointerup={chipDragEnd}
+                    onpointercancel={() => (chipDrag = null)}><Icon path={mdiDragVariant} size="1.1em" /></span
+                  >
+                {/if}
                 <span class="chip-title">{title}</span>
                 {#if editable}
                   <button type="button" class="secondary icon" disabled={i === 0} aria-label={t('editor.subheader.left', { title })} data-move="-1"
@@ -738,7 +861,8 @@
       <div class="sections" style:--dash-cols={cols}>
       {#each layout.sections as section, i (section.id)}
         {@const name = section.title || t('editor.section_untitled')}
-        {@const rows = section.widgets.reduce((m, w) => Math.max(m, (w.y ?? 0) + w.h), 0)}
+        {@const rows = rowCount(section.widgets)}
+        {@const shownRows = rowCount(shown?.sections.find((x) => x.id === section.id)?.widgets ?? section.widgets)}
         {@const sc = sectionCols(section, cols)}
         <section
           class="esection"
@@ -782,9 +906,9 @@
                 {#each widths as c (c.w)}<option value={String(c.w)}>{widthLabel(c.w)}</option>{/each}
                 {#if sc < cols && !widths.some((c) => c.w === sc)}<option value={String(sc)}>{widthLabel(sc)}</option>{/if}
               </select>
-              <button type="button" class="secondary icon" disabled={i === 0} aria-label={t('editor.section_up', { title: name })}
+              <button type="button" class="secondary icon updown" disabled={i === 0} aria-label={t('editor.section_up', { title: name })}
                 onclick={() => apply(moveSection(layout, section.id, -1))}><Icon path={mdiArrowUp} size="1.1em" /></button>
-              <button type="button" class="secondary icon" disabled={i === layout.sections.length - 1} aria-label={t('editor.section_down', { title: name })}
+              <button type="button" class="secondary icon updown" disabled={i === layout.sections.length - 1} aria-label={t('editor.section_down', { title: name })}
                 onclick={() => apply(moveSection(layout, section.id, 1))}><Icon path={mdiArrowDown} size="1.1em" /></button>
               <button type="button" class="secondary icon" aria-label={t('editor.section_delete', { title: name })}
                 onclick={() => deleteSection(section.id, section.title, section.widgets.length)}><Icon path={mdiDelete} size="1.1em" /></button>
@@ -801,13 +925,27 @@
             data-cols={sc}
             data-rows={rows}
             style:--cols={sc}
-            style:grid-template-rows="repeat({rows + (editable ? 1 : 0)}, var(--tile-row))"
+            style:grid-template-rows="repeat({shownRows + (editable ? 1 : 0)}, var(--tile-row))"
           >
+            {#if editable}
+              <!-- The visible grid: one cell per column and row (a spare row below to drop into). -->
+              <div class="cells" aria-hidden="true" class:active={dragId !== null}>
+                {#each { length: sc * (shownRows + 1) } as _, i (i)}<i></i>{/each}
+              </div>
+            {/if}
+            {#if placeholder && placeholder.sectionId === section.id}
+              <div
+                class="placeholder"
+                aria-hidden="true"
+                data-placeholder
+                style:grid-area="{placeholder.y + 1} / {placeholder.x + 1} / span {placeholder.h} / span {placeholder.w}"
+              ></div>
+            {/if}
             {#each section.widgets as w (w.id)}
               {@const info = infos.get(w.id)}
               {#if info && w.x !== undefined && w.y !== undefined}
                 <EditTile
-                  widget={w as WidgetV2 & { x: number; y: number }}
+                  widget={shownTile(w as WidgetV2 & { x: number; y: number })}
                   sectionId={section.id}
                   cols={sc}
                   title={info.title}
@@ -817,7 +955,11 @@
                   formFactor={drafts.ff}
                   {editable}
                   selected={selectedId === w.id}
+                  limits={limitsOf(info.entry?.spec)}
                   {helpId}
+                  onpreview={(target) => previewDrag(w, target)}
+                  onresizepreview={(size) => previewSize(w, size)}
+                  onduplicate={() => duplicate(w)}
                   onselect={() => (selectedId = w.id)}
                   onkey={(e) => onTileKey(e, w)}
                   onmove={(x, y) => moveTo(w, x, y)}
@@ -894,11 +1036,13 @@
       {entries}
       title={t('editor.subheader.add')}
       searchHint={t('editor.subheader.search_hint')}
+      formFactor={drafts.ff}
+      {cols}
       onadd={(entry, type) => addChip(entry, type)}
       oncancel={() => (paletteOpen = false)}
     />
   {:else if paletteOpen}
-    <Palette {entries} sections={sectionChoices} sectionId={paletteSection} onadd={add} oncancel={() => (paletteOpen = false)} />
+    <Palette {entries} sections={sectionChoices} sectionId={paletteSection} formFactor={drafts.ff} {cols} onadd={add} oncancel={() => (paletteOpen = false)} />
   {/if}
 {/if}
 
@@ -961,6 +1105,12 @@
     align-items: flex-start;
     gap: var(--space-4);
   }
+  @media (max-width: 640px) {
+    /* Room below the content for the floating "Widget hinzufügen" button. */
+    .workspace {
+      padding-bottom: 5rem;
+    }
+  }
   .canvas {
     flex: 1 1 20rem;
     min-width: 0;
@@ -1015,6 +1165,52 @@
     gap: var(--space-1);
     margin-bottom: var(--space-2);
   }
+  /* Section header: a quiet title field and small icon buttons, not a form row. */
+  header .title {
+    border-color: transparent;
+    background: transparent;
+    font-weight: 600;
+    font-size: var(--font-size-s);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+  }
+  header .title:hover,
+  header .title:focus {
+    border-color: var(--color-border);
+    background: var(--color-surface-raised);
+    color: var(--color-text);
+  }
+  header .width {
+    font-size: var(--font-size-s);
+    color: var(--color-text-muted);
+    border-color: transparent;
+    background: transparent;
+  }
+  header .width:hover,
+  header .width:focus {
+    border-color: var(--color-border);
+    background: var(--color-surface-raised);
+  }
+  header .icon {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--color-text-muted);
+  }
+  /* Phone: the drag handle reorders sections; the arrow buttons would wrap the header. */
+  @media (max-width: 600px) {
+    header {
+      flex-wrap: nowrap;
+    }
+    header .updown {
+      display: none;
+    }
+  }
+  header .icon:hover:not(:disabled) {
+    background: var(--color-accent-soft);
+    color: var(--color-text);
+  }
   h2 {
     margin: 0;
     font-size: var(--font-size-s);
@@ -1041,9 +1237,35 @@
     grid-auto-rows: var(--tile-row);
     gap: var(--tile-gap);
     border-radius: var(--radius-l);
-    background-image: linear-gradient(var(--color-border) 1px, transparent 1px);
-    background-size: 100% calc(var(--tile-row) + var(--tile-gap));
     min-height: var(--tile-row);
+    position: relative;
+  }
+  /* The visible grid while editing: every cell as a faint dashed slot, brighter while a tile is held. */
+  .cells {
+    grid-area: 1 / 1 / -1 / -1;
+    display: grid;
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    grid-auto-rows: var(--tile-row);
+    gap: var(--tile-gap);
+    pointer-events: none;
+  }
+  .cells i {
+    border-radius: var(--radius-m);
+    border: 1px dashed color-mix(in srgb, var(--color-text-muted) 38%, transparent);
+    background: color-mix(in srgb, var(--color-text-muted) 5%, transparent);
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .cells.active i {
+    border-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 7%, transparent);
+  }
+  /* Where the held tile would land. */
+  .placeholder {
+    border-radius: var(--radius-l);
+    border: 2px dashed var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+    pointer-events: none;
+    transition: grid-area 0.12s;
   }
   .add {
     margin-top: var(--space-4);
@@ -1093,11 +1315,28 @@
     margin: 0;
     padding: 0;
   }
+  .chip-grip {
+    display: inline-flex;
+    align-items: center;
+    padding: var(--space-2) 2px var(--space-2) var(--space-2);
+    color: var(--color-text-muted);
+    cursor: grab;
+    touch-action: none;
+  }
+  .chip.dragging {
+    opacity: 0.5;
+  }
+  .chip.drop-before {
+    box-shadow: -3px 0 0 0 var(--color-accent);
+  }
+  .chip.drop-after {
+    box-shadow: 3px 0 0 0 var(--color-accent);
+  }
   .chip {
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    padding: 2px 2px 2px var(--space-3);
+    padding: 2px 2px 2px var(--space-1);
     border: 1px solid var(--color-border);
     border-radius: 999px;
     background: var(--color-surface);
