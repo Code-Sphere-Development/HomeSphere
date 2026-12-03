@@ -386,6 +386,12 @@
   :global(a.btn.secondary:hover) {
     border-color: color-mix(in srgb, var(--color-text) 30%, var(--color-border));
   }
+  /* Touch: icon-only buttons (↑ ↓ ✕) are as wide as they are high. */
+  @media (pointer: coarse), (max-width: 600px) {
+    :global(button:not(.link)) {
+      min-width: var(--control-height);
+    }
+  }
   :global(button.link) {
     min-height: 0;
     background: none;
@@ -523,6 +529,15 @@
     align-items: end;
     gap: var(--space-3);
   }
+  /* A long option or value never pushes a column beyond its track. */
+  :global(.field-grid > *) {
+    min-width: 0;
+  }
+  :global(.field-grid :is(input:not([type='checkbox'], [type='radio'], [type='color']), select, textarea)) {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
   :global(.settings-page h2, .settings-page h3) {
     margin: 0 0 var(--space-3);
     font-size: var(--font-size-m);
@@ -593,7 +608,7 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    min-height: 2.25rem;
+    min-height: var(--control-height);
     margin: 0 0 var(--space-1) calc(-1 * var(--space-1));
     padding-right: var(--space-2);
     color: var(--color-accent);
