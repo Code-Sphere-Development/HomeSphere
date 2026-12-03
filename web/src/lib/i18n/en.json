@@ -1074,7 +1074,8 @@
         "summary_one": "{checked} checked, 1 update available.",
         "summary_many": "{checked} checked, {updates} updates available.",
         "busy": "A check is already running."
-      }
+      },
+      "no_settings": "This plugin has no settings. What it offers is on its page under Administration → Integrations."
     },
     "widgets": {
       "title": "Widget packages",

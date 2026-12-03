@@ -382,7 +382,7 @@ func (s *server) adminListPlugins(w http.ResponseWriter, r *http.Request) {
 	}{Plugins: make([]adminPluginView, 0, len(list))}
 	for _, p := range list {
 		v := adminPluginView{ID: p.ID, Name: p.Name, Version: p.Version, Builtin: p.Builtin, Origin: p.Origin,
-			MarketSource: pluginMarketSource(origins, p), Enabled: p.Enabled, Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h, HasConfig: p.Manifest.ConfigSchema != "",
+			MarketSource: pluginMarketSource(origins, p), Enabled: p.Enabled, Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h, HasConfig: p.Manifest.ConfigSchema != "" && s.pluginHasSettings(p.ID),
 			Pages: []adminPageView{}, Actions: []pluginActionView{}}
 		if rec, ok := gh[p.ID]; ok && p.Origin == plugins.OriginMarket {
 			v.Origin, v.MarketSource, v.GitHub = originGitHub, "", newPluginGithubView(rec)
@@ -462,6 +462,24 @@ func (s *server) adminGetPluginConfig(w http.ResponseWriter, r *http.Request) {
 
 // adminGetPluginConfigSchema serves the plugin's JSON Schema for the
 // configuration form (404: unknown plugin or no configuration).
+// pluginHasSettings reports whether the plugin's configuration schema has
+// at least one field: an empty schema (properties: {}) offers nothing to set,
+// so the plugin list shows no settings button for it.
+func (s *server) pluginHasSettings(id string) bool {
+	schema, _, err := s.deps.Plugins.ConfigSchema(id)
+	if err != nil || len(schema) == 0 {
+		return false
+	}
+	return schemaHasFields(schema)
+}
+
+func schemaHasFields(schema []byte) bool {
+	var v struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	return json.Unmarshal(schema, &v) == nil && len(v.Properties) > 0
+}
+
 func (s *server) adminGetPluginConfigSchema(w http.ResponseWriter, r *http.Request) {
 	schema, tr, err := s.deps.Plugins.ConfigSchema(chi.URLParam(r, "id"))
 	if errors.Is(err, plugins.ErrNotFound) || (err == nil && len(schema) == 0) {

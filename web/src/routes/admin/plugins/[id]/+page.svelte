@@ -12,6 +12,10 @@
   const id = $derived(page.params.id ?? '');
   let schema = $state<unknown>(null);
   let config = $state<unknown>({});
+  // An empty schema (properties: {}) has nothing to set: no form, no save button.
+  const hasFields = $derived(
+    typeof schema === 'object' && schema !== null && Object.keys((schema as { properties?: object }).properties ?? {}).length > 0
+  );
   let translations = $state<Translations>({});
   let pluginName = $state('');
   let loaded = $state(false);
@@ -65,6 +69,9 @@
 <h1 class="page-title">{t('admin.plugins.config_title')}: {pluginName || id}</h1>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if loaded && !loadError}
+  {#if !hasFields}
+    <p class="meta">{t('admin.plugins.no_settings')}</p>
+  {:else}
   <div class="card form">
     {#key version}
       <SchemaForm {schema} value={config} {translations} onsubmit={save} busy={act.busy} />
@@ -72,6 +79,7 @@
     {#if act.error}<p class="error" role="alert">{invalid ? t('admin.plugins.config_invalid') : act.error}</p>{/if}
     {#if saved}<p class="meta" role="status">{t('common.saved')}</p>{/if}
   </div>
+  {/if}
 {:else if !loaded}
   <p class="meta">{t('common.loading')}</p>
 {/if}

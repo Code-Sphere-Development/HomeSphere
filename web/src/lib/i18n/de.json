@@ -1074,7 +1074,8 @@
         "summary_one": "{checked} geprüft, 1 Update verfügbar.",
         "summary_many": "{checked} geprüft, {updates} Updates verfügbar.",
         "busy": "Die Suche läuft bereits."
-      }
+      },
+      "no_settings": "Dieses Plugin hat keine Einstellungen. Was es kann, steht auf seiner Seite unter Verwaltung → Integrationen."
     },
     "widgets": {
       "title": "Widget-Pakete",
