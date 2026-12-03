@@ -19,6 +19,16 @@ const (
 	SettingLatitude  = "location.latitude"
 	SettingLongitude = "location.longitude"
 	SettingTimezone  = "location.timezone"
+	// SettingRadius is the radius (metres) of the home zone the HomeSphere app
+	// is told about; presence at home means being inside it.
+	SettingRadius = "location.radius_m"
+)
+
+// Bounds and default of SettingRadius (those of a zone, see devices.Zone).
+const (
+	MinRadius     = 10
+	MaxRadius     = 50000
+	DefaultRadius = 100
 )
 
 // maxAddress bounds the address text (characters).
@@ -46,6 +56,12 @@ func RegisterSettings(s *settings.Service) {
 	})
 	s.Register(SettingLatitude, 0.0, rangeValidator(-90, 90))
 	s.Register(SettingLongitude, 0.0, rangeValidator(-180, 180))
+	s.Register(SettingRadius, DefaultRadius, func(v any) error {
+		if x, ok := v.(int); !ok || x < MinRadius || x > MaxRadius {
+			return fmt.Errorf("must be between %d and %d", MinRadius, MaxRadius)
+		}
+		return nil
+	})
 	s.Register(SettingTimezone, "", func(v any) error {
 		name, _ := v.(string)
 		if name == "" {

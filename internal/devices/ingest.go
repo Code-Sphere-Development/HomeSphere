@@ -21,6 +21,16 @@ import (
 // host never touches its capabilities' availability.
 const HelpersPluginID = "helpers"
 
+// MobileAppPluginID is the source ID of the devices of the HomeSphere app
+// (iPhones that report location, zone and battery). Like HelpersPluginID it
+// is a core-owned source: reserved for plugin manifests and never touched by
+// the plugin host's availability handling.
+const MobileAppPluginID = "mobile_app"
+
+// IsCoreSource reports whether id is a source the core itself keeps (no
+// plugin process behind it).
+func IsCoreSource(id string) bool { return id == HelpersPluginID || id == MobileAppPluginID }
+
 // Identifier kinds. Strong kinds identify a physical device on their own and
 // lead to automatic merging across plugins; weak kinds only to suggestions.
 const (

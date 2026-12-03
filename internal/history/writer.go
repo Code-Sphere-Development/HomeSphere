@@ -324,8 +324,9 @@ func (w *Writer) storable(capID string) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), lookupTimeout)
 	defer cancel()
 	var isGroup bool
-	err := w.db.QueryRowContext(ctx, `SELECT d.is_group FROM capabilities c JOIN devices d ON d.id = c.device_id
-		WHERE c.id = ?`, capID).Scan(&isGroup)
+	var attrs string
+	err := w.db.QueryRowContext(ctx, `SELECT d.is_group, c.attributes FROM capabilities c JOIN devices d ON d.id = c.device_id
+		WHERE c.id = ?`, capID).Scan(&isGroup, &attrs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil // deleted meanwhile; not cached
 	}
@@ -334,8 +335,19 @@ func (w *Writer) storable(capID string) (bool, error) {
 		return false, err
 	}
 	w.lookupBackoff = 0
-	w.groups[capID] = isGroup
-	return !isGroup, nil
+	skip := isGroup || noHistory(attrs)
+	w.groups[capID] = skip
+	return !skip, nil
+}
+
+// noHistory reports whether a capability's attributes (a JSON object) opt
+// out of the history ("history": false): privacy-sensitive values such as a
+// phone's location are shown live but never stored.
+func noHistory(attrs string) bool {
+	var a struct {
+		History *bool `json:"history"`
+	}
+	return json.Unmarshal([]byte(attrs), &a) == nil && a.History != nil && !*a.History
 }
 
 var errLookupPaused = errors.New("history: capability lookups paused after an error")
@@ -376,7 +388,7 @@ func (w *Writer) retryDeferred(ctx context.Context, force bool) {
 	if len(ids) > 0 {
 		lctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 		defer cancel()
-		rows, err := w.db.QueryContext(lctx, `SELECT c.id, d.is_group FROM capabilities c JOIN devices d ON d.id = c.device_id
+		rows, err := w.db.QueryContext(lctx, `SELECT c.id, d.is_group, c.attributes FROM capabilities c JOIN devices d ON d.id = c.device_id
 			WHERE c.id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, ids...)
 		if err != nil {
 			w.lookupFailed(err)
@@ -386,12 +398,13 @@ func (w *Writer) retryDeferred(ctx context.Context, force bool) {
 		for rows.Next() {
 			var id string
 			var isGroup bool
-			if err := rows.Scan(&id, &isGroup); err != nil {
+			var attrs string
+			if err := rows.Scan(&id, &isGroup, &attrs); err != nil {
 				rows.Close()
 				w.lookupFailed(err)
 				return
 			}
-			found[id] = isGroup
+			found[id] = isGroup || noHistory(attrs)
 		}
 		err = rows.Err()
 		rows.Close()
