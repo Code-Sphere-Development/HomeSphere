@@ -99,7 +99,6 @@
   --font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   --sidebar-width: 14rem;
   --sidebar-compact-width: 3.75rem;
-  --bottom-bar-height: 4rem;
 }
 
 :root[data-theme='dark'] {

@@ -8,7 +8,7 @@
   import { ApiError } from '$lib/api';
   import { detect } from '$lib/formfactor';
   import { startKiosk, DEFAULT_IDLE_MINUTES } from '$lib/kiosk';
-  import { buildNav, flatEntries, startPath } from '$lib/nav';
+  import { buildNav, startPath } from '$lib/nav';
   import { installBridge, needsReloadAfterPlugin } from '$lib/plugins';
   import { loadForeignWidgets } from '$lib/widgets/loader';
   import { app, clearApp, formFactor, loadApp, reloadApps, reloadNavigation, reloadPlugins, startAppsRefresh } from '$lib/stores/app';
@@ -21,7 +21,8 @@
   import LanguageSwitch from '$lib/components/LanguageSwitch.svelte';
   import KioskExit from '$lib/components/KioskExit.svelte';
   import Sidebar from '$lib/components/nav/Sidebar.svelte';
-  import BottomBar from '$lib/components/nav/BottomBar.svelte';
+  import NavDrawer from '$lib/components/nav/NavDrawer.svelte';
+  import { appIcons } from '$lib/icons';
   import Bell from '$lib/components/notify/Bell.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import { mdiChevronLeft } from '@mdi/js';
@@ -33,6 +34,7 @@
   let appFailed = $state(false);
   let appUser = $state(''); // the user the shell data was loaded for
   let innerWidth = $state(1024);
+  let navOpen = $state(false); // the phone's navigation drawer
 
   async function load() {
     failed = false;
@@ -183,6 +185,15 @@
     if (kiosk && shell && !page.url.pathname.startsWith('/d/') && page.url.pathname !== kioskStart) void goto(kioskStart, { replace: true });
   });
 
+  // Navigating (or leaving the phone layout) closes the drawer.
+  $effect(() => {
+    void page.url.pathname;
+    navOpen = false;
+  });
+  $effect(() => {
+    if ($formFactor !== 'phone' || kiosk) navOpen = false;
+  });
+
   const shell = $derived(ready && signedIn && appUser !== '' && appUser === userId);
 </script>
 
@@ -210,6 +221,20 @@
     {/if}
     <main class="content">
       {#if !kiosk}<div class="shell-actions"><Bell /></div>{/if}
+      {#if $formFactor === 'phone' && !kiosk}
+        <div class="menu-row">
+          <button
+            type="button"
+            class="menu-button secondary"
+            aria-label={t('nav.open_menu')}
+            aria-expanded={navOpen}
+            aria-controls="nav-drawer"
+            onclick={() => (navOpen = true)}
+          >
+            <Icon path={appIcons.expandNav} size="1.25rem" />
+          </button>
+        </div>
+      {/if}
       {#key $locale}
         {#if back}
           <a class="back" href={back.href}><Icon path={mdiChevronLeft} size="1.25rem" />{back.label}</a>
@@ -217,8 +242,8 @@
         {@render children()}
       {/key}
     </main>
-    {#if $formFactor === 'phone' && !kiosk}
-      <BottomBar entries={flatEntries(nav)} path={page.url.pathname} />
+    {#if $formFactor === 'phone' && !kiosk && navOpen}
+      <NavDrawer id="nav-drawer" model={nav} path={page.url.pathname} onclose={() => (navOpen = false)} />
     {/if}
   </div>
 {:else}
@@ -598,9 +623,22 @@
   .app.kiosk .content {
     padding: var(--space-3);
   }
-  /* Phone: room below for the bottom bar (and the home indicator). */
+  /* Phone: the menu button and the bell share the top row; room for the home indicator below. */
   .app[data-form-factor='phone']:not(.kiosk) .content {
-    padding: max(var(--space-3), env(safe-area-inset-top)) var(--space-3) calc(var(--bottom-bar-height) + var(--space-4) + env(safe-area-inset-bottom));
+    --shell-actions: 0px;
+    padding: max(var(--space-3), env(safe-area-inset-top)) max(var(--space-3), env(safe-area-inset-right)) calc(var(--space-4) + env(safe-area-inset-bottom)) max(var(--space-3), env(safe-area-inset-left));
+  }
+  .menu-row {
+    display: flex;
+    align-items: center;
+    min-height: var(--control-height);
+    margin-block-end: var(--space-2);
+  }
+  .menu-button {
+    display: grid;
+    place-items: center;
+    width: var(--control-height);
+    padding: 0;
   }
   .app[data-form-factor='phone'] .shell-actions {
     top: max(var(--space-3), env(safe-area-inset-top));

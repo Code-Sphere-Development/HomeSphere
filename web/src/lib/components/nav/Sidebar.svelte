@@ -6,16 +6,43 @@
   import StatusDot from './StatusDot.svelte';
 
   /**
-   * Tablet/desktop navigation: the dashboards, the apps, and at the bottom
-   * Verwaltung (admins) and Einstellungen. compact (tablet): only icons, a
-   * toggle unfolds the full list over the content; navigating, Escape or a
-   * click outside folds it again.
+   * The navigation: the dashboards, the apps, and at the bottom Verwaltung
+   * (admins) and Einstellungen. compact (tablet): only icons, a toggle
+   * unfolds the full list over the content; navigating, Escape or a click
+   * outside folds it again. Desktop: the toggle collapses the sidebar to an
+   * icon rail (remembered in localStorage). drawer (phone): the same content
+   * inside the off-canvas drawer, with a close button instead of the toggle.
    */
-  let { model, path, compact = false }: { model: NavModel; path: string; compact?: boolean } = $props();
+  let {
+    model,
+    path,
+    compact = false,
+    drawer = false,
+    onclose
+  }: { model: NavModel; path: string; compact?: boolean; drawer?: boolean; onclose?: () => void } = $props();
+
+  const STORAGE_KEY = 'homesphere.sidebar.collapsed';
+  function readCollapsed(): boolean {
+    try {
+      return localStorage.getItem(STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
 
   let expanded = $state(false);
+  let collapsed = $state(readCollapsed());
   let nav = $state<HTMLElement>();
-  const iconOnly = $derived(compact && !expanded);
+  const iconOnly = $derived(!drawer && (compact ? !expanded : collapsed));
+
+  function toggleCollapsed() {
+    collapsed = !collapsed;
+    try {
+      localStorage.setItem(STORAGE_KEY, collapsed ? '1' : '0');
+    } catch {
+      /* private mode: the state just is not remembered */
+    }
+  }
 
   // Navigating (or leaving the tablet layout) folds the list.
   $effect(() => {
@@ -57,11 +84,14 @@
   class="sidebar"
   class:icon-only={iconOnly}
   class:overlay={compact && expanded}
+  class:drawer
   aria-label={t('nav.label')}
   bind:this={nav}
 >
   <div class="head">
-    {#if compact}
+    {#if drawer}
+      <span class="mark" aria-hidden="true"></span>
+    {:else if compact}
       <button
         type="button"
         class="toggle"
@@ -72,9 +102,23 @@
         <Icon path={expanded ? appIcons.collapseNav : appIcons.expandNav} size="1.25rem" />
       </button>
     {:else}
-      <span class="mark" aria-hidden="true"></span>
+      <button
+        type="button"
+        class="toggle"
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
+        title={collapsed ? t('nav.expand') : t('nav.collapse')}
+        onclick={toggleCollapsed}
+      >
+        <Icon path={collapsed ? appIcons.expandNav : appIcons.collapseNav} size="1.25rem" />
+      </button>
     {/if}
     <p class="brand label">{t('common.app_name')}</p>
+    {#if drawer}
+      <button type="button" class="toggle close" aria-label={t('common.close')} onclick={() => onclose?.()}>
+        <Icon path={appIcons.closeNav} size="1.25rem" />
+      </button>
+    {/if}
   </div>
   <ul>
     {#each model.main as e (e.href)}{@render entry(e)}{/each}
@@ -104,6 +148,17 @@
     padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-3) var(--space-3);
     background: var(--color-surface);
     box-sizing: border-box;
+  }
+  /* In the drawer: fills the panel (which handles the safe-area insets itself). */
+  .sidebar.drawer {
+    position: static;
+    width: 100%;
+    height: 100%;
+    padding: var(--space-3);
+    overscroll-behavior: contain;
+  }
+  .toggle.close {
+    margin-inline-start: auto;
   }
   .sidebar.icon-only {
     width: var(--sidebar-compact-width);
