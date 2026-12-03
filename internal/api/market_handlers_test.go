@@ -212,7 +212,7 @@ func TestMarketRoutesAdminOnly(t *testing.T) {
 	admin, _ := m.signedIn("admin", true)
 	anon := m.browser()
 	routes := []struct{ method, path string }{
-		{"GET", "/sources"}, {"POST", "/sources"}, {"PATCH", "/sources/x"}, {"DELETE", "/sources/x"},
+		{"GET", "/sources"}, {"GET", "/sources/unofficial"}, {"POST", "/sources"}, {"PATCH", "/sources/x"}, {"DELETE", "/sources/x"},
 		{"POST", "/sources/x/refresh"}, {"POST", "/refresh"}, {"GET", "/packages"},
 		{"GET", "/packages/x/plugin/demo"}, {"GET", "/media/x/" + strings.Repeat("a", 64)},
 		{"GET", "/installed"}, {"POST", "/installed"}, {"POST", "/installed/plugin/demo/update"},
