@@ -1,0 +1,33 @@
+import type { Choice, Choices } from '$lib/admin/schema';
+import type { Device } from '$lib/devices';
+import { compareNames } from '$lib/floors';
+import { areaName, isTemperature, isWeatherCap, rowName, visibleCaps } from './home-data';
+
+/** The formats of widget config schemas that are choices among the viewer's devices. */
+export const DEVICE_FORMATS = ['area', 'weather-capability', 'temperature-capability'] as const;
+
+/**
+ * The choice sets for the formats of DEVICE_FORMATS, from the viewer's own
+ * devices: "area" the rooms (by name), "weather-capability" the capabilities
+ * of the weather contract (attributes.weather_contract == 1) and
+ * "temperature-capability" the temperature sensors, both by name.
+ */
+export function deviceChoices(devices: Device[]): Choices {
+  const areas = new Map<string, string>();
+  const weather: Choice[] = [];
+  const temps: Choice[] = [];
+  for (const { device, cap } of visibleCaps(devices)) {
+    if (device.area) areas.set(device.area.id, device.area.name);
+    if (isWeatherCap(cap)) {
+      const loc = typeof cap.attributes.location_name === 'string' ? cap.attributes.location_name : '';
+      weather.push({ value: cap.id, label: loc && loc !== device.name ? `${device.name} (${loc})` : device.name });
+    }
+    if (isTemperature(cap)) temps.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
+  }
+  const byLabel = (a: Choice, b: Choice) => compareNames(a.label, b.label) || a.value.localeCompare(b.value);
+  return {
+    area: [...areas].map(([value, label]) => ({ value, label })).sort(byLabel),
+    'weather-capability': weather.sort(byLabel),
+    'temperature-capability': temps.sort(byLabel)
+  };
+}

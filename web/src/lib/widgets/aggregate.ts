@@ -15,6 +15,7 @@ const ACTIVE: Record<string, (s: CapabilityState) => boolean> = {
   door: (s) => bool(s.reported, 'on') === true,
   window: (s) => bool(s.reported, 'on') === true,
   motion: (s) => bool(s.reported, 'on') === true,
+  presence: (s) => bool(s.reported, 'on') === true,
   water: (s) => bool(s.reported, 'on') === true,
   lock: (s) => bool(s.reported, 'locked') === false,
   // As its tile shows it (describe.ts): "playing" only while the player is on; a stale playing flag of a switched-off player does not count.
@@ -23,7 +24,7 @@ const ACTIVE: Record<string, (s: CapabilityState) => boolean> = {
 
 /**
  * Whether a capability of `displayType` in `state` is active: light/switch
- * on, door/window open, motion detected, water wet, lock unlocked,
+ * on, door/window open, motion detected, presence at home, water wet, lock unlocked,
  * media_player playing. An unavailable capability and any other display
  * type are never active.
  */
@@ -70,10 +71,15 @@ export function aggregated(w: InfoRef, devices: Device[]): BoundCapability[] {
   const dt = infoDisplayType(w);
   if (!dt) return [];
   const out: BoundCapability[] = [];
+  const hasPersons = dt === 'presence' && devices.some((d) => d.capabilities.some((c) => c.level !== 'none' && c.display_type === 'presence' && c.key.startsWith('person:')));
   for (const device of devices) {
     if (device.is_group) continue;
     if (w.area_id && device.area?.id !== w.area_id) continue;
     for (const cap of device.capabilities) {
+      // "Jemand zu Hause" (anyone) is no person: it would count everybody twice.
+      if (dt === 'presence' && cap.key === 'anyone') continue;
+      // Persons count, not their phones: devices only while there is no person.
+      if (dt === 'presence' && hasPersons && !cap.key.startsWith('person:')) continue;
       if (cap.level !== 'none' && cap.display_type === dt) out.push({ cap, device });
     }
   }

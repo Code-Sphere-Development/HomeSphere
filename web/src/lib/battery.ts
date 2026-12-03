@@ -15,6 +15,14 @@ export interface BatteryRow {
   /** The device says the battery needs replacing. */
   replace: boolean;
   level: 'ok' | 'warning' | 'problem' | 'unknown';
+  /** From a battery_state sensor of the same device (HomeSphere App): charging or full; null if none or unplugged. */
+  charging: 'charging' | 'full' | null;
+}
+
+/** Limits below which a battery is a warning or a problem (default: those of the core). */
+export interface BatteryLimits {
+  warning?: number;
+  problem?: number;
 }
 
 type LiveState = { reported: unknown; reported_at?: string | null } | undefined;
@@ -29,7 +37,9 @@ const percentOf = (reported: unknown): number | null => {
  * first, devices without a value last, then by name. `live` gives the
  * current state per capability ID where the WebSocket has one.
  */
-export function batteryRows(devices: Device[], live: (capId: string) => LiveState = () => undefined): BatteryRow[] {
+export function batteryRows(devices: Device[], live: (capId: string) => LiveState = () => undefined, limits: BatteryLimits = {}): BatteryRow[] {
+  const warn = limits.warning ?? BATTERY_WARNING;
+  const prob = Math.min(limits.problem ?? BATTERY_PROBLEM, warn);
   const rows: BatteryRow[] = [];
   for (const d of devices) {
     for (const c of d.capabilities) {
@@ -38,9 +48,12 @@ export function batteryRows(devices: Device[], live: (capId: string) => LiveStat
       const reported = l ? l.reported : c.state.reported;
       const percent = percentOf(reported);
       const replace = !!reported && typeof reported === 'object' && (reported as Record<string, unknown>).replace === true;
-      const byPercent = percent === null ? 'unknown' : percent < BATTERY_PROBLEM ? 'problem' : percent < BATTERY_WARNING ? 'warning' : 'ok';
+      const byPercent = percent === null ? 'unknown' : percent < prob ? 'problem' : percent < warn ? 'warning' : 'ok';
       const level = replace && (byPercent === 'ok' || byPercent === 'unknown') ? 'warning' : byPercent;
-      rows.push({ capabilityId: c.id, deviceId: d.id, name: d.name, percent, reportedAt: (l?.reported_at ?? c.state.reported_at) || null, replace, level });
+      const bs = d.capabilities.find((x) => x.key === 'battery_state');
+      const bv = bs ? ((live(bs.id) ? live(bs.id)!.reported : bs.state.reported) as Record<string, unknown> | null)?.value : undefined;
+      const charging = bv === 'charging' || bv === 'full' ? bv : null;
+      rows.push({ capabilityId: c.id, deviceId: d.id, name: d.name, percent, reportedAt: (l?.reported_at ?? c.state.reported_at) || null, replace, level, charging });
     }
   }
   return rows.sort((a, b) => {
