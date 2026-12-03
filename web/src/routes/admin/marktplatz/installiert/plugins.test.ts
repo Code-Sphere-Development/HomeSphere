@@ -84,7 +84,7 @@ test('install from GitHub needs the trust confirmation, then shows origin and di
   await fireEvent.click(within(dialog).getByRole('checkbox'));
   expect(install.disabled).toBe(false);
   await fireEvent.click(install);
-  await waitFor(() => expect(screen.getByText('GitHub · acme/tuya')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText('Nicht geprüft · acme/tuya')).toBeTruthy());
   expect(calls.find((c) => c.url.endsWith('/admin/plugins/github'))!.body).toEqual({ repo: 'acme/tuya' });
   expect(screen.getByRole('status').textContent).toContain('deaktiviert');
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -241,12 +241,21 @@ test('"Nach Updates suchen" is busy while it runs, then shows the summary and er
   await waitFor(() => expect((screen.getByRole('button', { name: 'Nach Updates suchen' }) as HTMLButtonElement).disabled).toBe(false));
 });
 
-test('a market plugin with a newer version shows it and links to the update', async () => {
-  stub(
+test('a market plugin with a newer version shows it and is updated with one click (a marketplace job)', async () => {
+  const calls = stub(
     () => [plugin('demo')],
-    (c) => (c.url.endsWith('/admin/market/installed') ? new Response(JSON.stringify({ installed: [{ type: 'plugin', id: 'demo', update_available: true, update_version: '2.0.0' }] }), { status: 200 }) : undefined)
+    (c) => {
+      if (c.url.endsWith('/admin/market/installed') && c.method === 'GET')
+        return new Response(
+          JSON.stringify({ installed: [{ type: 'plugin', id: 'demo', source: 'x', source_name: 'X', name: { de: 'demo' }, icon: '', version: '1.0.0', previous_version: '', state: 'installed', error: '', update_available: true, update_version: '2.0.0', crashing: false }] }),
+          { status: 200 }
+        );
+      if (c.url.endsWith('/admin/market/installed/plugin/demo/update')) return new Response(JSON.stringify({ job_id: 'j1' }), { status: 200 });
+      if (c.url.includes('/admin/market/jobs/j1')) return new Response(JSON.stringify({ id: 'j1', step: 'done', done: true, error: '' }), { status: 200 });
+    }
   );
   render(Page);
   await waitFor(() => expect(screen.getByText('1.0.0 → 2.0.0')).toBeTruthy());
-  expect(screen.getByRole('link', { name: /Aktualisieren auf 2.0.0: demo/ }).getAttribute('href')).toBe('/admin/market/installed');
+  await fireEvent.click(screen.getByRole('button', { name: /Auf 2\.0\.0 aktualisieren: demo/ }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/admin/market/installed/plugin/demo/update'))).toBe(true));
 });

@@ -16,7 +16,7 @@ test('without the bridge plugin the page only says so, links to the marketplace 
   withPlugins(['zigbee']);
   render(Page);
   expect(screen.getByText(/nicht installiert/)).toBeTruthy();
-  expect(screen.getByRole('link', { name: 'Zum Marktplatz' }).getAttribute('href')).toBe('/admin/market');
+  expect(screen.getByRole('link', { name: 'Zum Marktplatz' }).getAttribute('href')).toBe('/admin/marktplatz/entdecken');
   expect(f).not.toHaveBeenCalled();
 });
 

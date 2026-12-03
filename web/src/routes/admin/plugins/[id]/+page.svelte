@@ -8,6 +8,9 @@
   import { localized, type LocalizedText } from '$lib/plugins';
   import type { Translations } from '$lib/admin/schema';
   import SchemaForm from '$lib/components/admin/SchemaForm.svelte';
+  import OriginBadge from '$lib/components/market/OriginBadge.svelte';
+  import { listSourcesOrNone } from '$lib/market';
+  import { originOf, type Origin, type OriginInput } from '$lib/origin';
 
   const id = $derived(page.params.id ?? '');
   let schema = $state<unknown>(null);
@@ -18,6 +21,7 @@
   );
   let translations = $state<Translations>({});
   let pluginName = $state('');
+  let origin = $state<Origin | null>(null);
   let loaded = $state(false);
   let loadError = $state('');
   let saved = $state(false);
@@ -28,14 +32,17 @@
   async function load() {
     try {
       const p = encodeURIComponent(id);
-      const [s, c, list] = await Promise.all([
+      const [s, c, list, sources] = await Promise.all([
         request<{ schema: unknown; translations?: Translations }>('GET', `/admin/plugins/${p}/config-schema`),
         request<unknown>('GET', `/admin/plugins/${p}/config`),
-        request<{ plugins: { id: string; name: LocalizedText }[] }>('GET', '/admin/plugins')
+        request<{ plugins: ({ id: string; name: LocalizedText } & OriginInput)[] }>('GET', '/admin/plugins'),
+        listSourcesOrNone().catch(() => [])
       ]);
       schema = s.schema;
       translations = s.translations ?? {};
-      pluginName = localized(list.plugins.find((x) => x.id === id)?.name, $locale);
+      const me = list.plugins.find((x) => x.id === id);
+      pluginName = localized(me?.name, $locale);
+      origin = me ? originOf(me, sources) : null;
       config = c;
       loadError = '';
     } catch (e) {
@@ -67,6 +74,7 @@
 <svelte:head><title>{t('admin.plugins.config_title')}</title></svelte:head>
 
 <h1 class="page-title">{t('admin.plugins.config_title')}: {pluginName || id}</h1>
+{#if origin}<p class="origin"><OriginBadge {origin} type="plugin" /></p>{/if}
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if loaded && !loadError}
   {#if !hasFields}
@@ -85,6 +93,9 @@
 {/if}
 
 <style>
+  .origin {
+    margin: 0 0 var(--space-3);
+  }
   .form {
     max-width: 36rem;
   }

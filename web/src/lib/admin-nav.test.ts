@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { mdiChip, mdiPuzzle } from '@mdi/js';
-import { buildAdminTree, findList, isAdminPath, isDetailPage, parentOf } from './admin-nav';
+import { buildAdminTree, findList, isAdminPath, isDetailPage, parentOf, type HubNode } from './admin-nav';
 import { locale } from './i18n';
 import type { PluginUI } from './plugins';
 
@@ -20,7 +20,7 @@ const sim: PluginUI = { plugin_id: 'simulator', name: { de: 'Simulator' }, pages
 
 locale.set('de');
 
-test('eleven areas in a fixed order (by use); areas with one page open it, the others their list', () => {
+test('twelve areas in a fixed order (by use); areas with one page open it, the others their list', () => {
   const root = buildAdminTree([zigbee, hue, sim, hass], 'de');
   expect(root.children!.map((c) => [c.label, c.href])).toEqual([
     ['Geräte & Dienste', '/admin/geraete-dienste/integrationen'],
@@ -30,7 +30,8 @@ test('eleven areas in a fixed order (by use); areas with one page open it, the o
     ['Automationen', '/admin/automationen'],
     ['Aufgaben', '/admin/tasks'],
     ['Kalender', '/admin/calendars'],
-    ['Erweiterungen', '/admin/erweiterungen'],
+    ['Marktplatz', '/admin/marktplatz/installiert'],
+    ['Apps', '/admin/apps'],
     ['Mitteilungen', '/admin/notifications'],
     ['Benutzer', '/admin/benutzer'],
     ['System', '/admin/system']
@@ -105,7 +106,7 @@ test('integrations: a plugin without pages (settings and actions only) links to 
     ['Tuya', '/admin/plugins/tuya']
   ]);
   // The settings page keeps its own back link (the plugin list), not Integrationen.
-  expect(parentOf(root, '/admin/plugins/tuya')!.href).toBe('/admin/plugins');
+  expect(parentOf(root, '/admin/plugins/tuya')!.href).toBe('/admin/marktplatz/installiert');
 });
 
 test('network: the plugins in the order of NETWORK_PLUGINS (Matter, Zigbee; not WLAN/Bluetooth without a plugin), then the radio hardware', () => {
@@ -119,22 +120,32 @@ test('network: the plugins in the order of NETWORK_PLUGINS (Matter, Zigbee; not 
   expect(findList(buildAdminTree([hue], 'de'), '/admin/netzwerk')!.children!.map((c) => c.href)).toEqual(['/admin/hardware']);
 });
 
-test('the marketplace is the first extension and counts its updates, the Erweiterungen entry too', () => {
+test('the Marktplatz is one entry with three tabs and counts its updates; old addresses are no entries', () => {
   const plain = buildAdminTree([], 'de');
-  const ext = findList(plain, '/admin/erweiterungen')!;
-  expect(ext.children!.map((c) => c.href)).toEqual(['/admin/market', '/admin/plugins', '/admin/widgets', '/admin/apps']);
-  expect(ext.badge).toBeUndefined();
-  expect(ext.children![0].badge).toBeUndefined();
-  const root = buildAdminTree([], 'de', { market_updates: 3 });
-  const counted = findList(root, '/admin/erweiterungen')!;
+  const market = findList(plain, '/admin/marktplatz/installiert') ?? plain.children!.find((c) => c.id === 'marketplace')!;
+  expect(market.tabs).toBe(true);
+  expect(market.children!.map((c) => [c.label, c.href])).toEqual([
+    ['Installiert', '/admin/marktplatz/installiert'],
+    ['Entdecken', '/admin/marktplatz/entdecken'],
+    ['Quellen', '/admin/marktplatz/quellen']
+  ]);
+  // One entry for plugins, widget packages and the marketplace: the old pages are not listed any more.
+  const all = (n: HubNode): string[] => [n.href, ...(n.children ?? []).flatMap(all)];
+  for (const old of ['/admin/market', '/admin/plugins', '/admin/widgets']) expect(all(plain)).not.toContain(old);
+  expect(plain.children!.filter((c) => c.label === 'Marktplatz')).toHaveLength(1);
+  expect(market.badge).toBeUndefined();
+  const counted = buildAdminTree([], 'de', { market_updates: 3 }).children!.find((c) => c.id === 'marketplace')!;
   expect(counted.badge).toBe('3 Updates');
   expect(counted.children![0].badge).toBe('3 Updates');
   expect(counted.children![1].badge).toBeUndefined();
-  expect(findList(buildAdminTree([], 'de', { market_updates: 1 }), '/admin/erweiterungen')!.badge).toBe('1 Update');
-  // Package pages lead back to the marketplace, its sub-pages too.
-  expect(parentOf(root, '/admin/market/src/widget/clock')!.href).toBe('/admin/market');
-  expect(parentOf(root, '/admin/market/installed')!.href).toBe('/admin/market');
-  expect(parentOf(root, '/admin/market')!.href).toBe('/admin/erweiterungen');
+  expect(buildAdminTree([], 'de', { market_updates: 1 }).children!.find((c) => c.id === 'marketplace')!.badge).toBe('1 Update');
+  // The tabs lead back to the Verwaltung; package pages to Entdecken, the plugin settings to Installiert.
+  const root = buildAdminTree([], 'de', { market_updates: 3 });
+  expect(parentOf(root, '/admin/marktplatz/installiert')!.href).toBe('/admin');
+  expect(parentOf(root, '/admin/marktplatz/entdecken/src/widget/clock')!.href).toBe('/admin/marktplatz/entdecken');
+  expect(parentOf(root, '/admin/plugins/tuya')!.href).toBe('/admin/marktplatz/installiert');
+  // Apps stay a page of their own.
+  expect(root.children!.find((c) => c.id === 'extensions')!.href).toBe('/admin/apps');
 });
 
 test('back link target: the list a page or list belongs to, from the same tree', () => {
@@ -164,7 +175,7 @@ test('back link target: the list a page or list belongs to, from the same tree',
   expect(parentOf(root, '/admin/automations/42')!.label).toBe('Automationen');
   expect(parent('/admin/automations')).toBe('/admin/automationen');
   expect(parent('/admin/devices/dev-1')).toBe('/admin/devices');
-  expect(parent('/admin/plugins/zigbee')).toBe('/admin/plugins');
+  expect(parent('/admin/plugins/zigbee')).toBe('/admin/marktplatz/installiert');
   expect(parent('/admin/users/u1/effective')).toBe('/admin/users');
   // The page of a role leads back to the roles.
   expect(parent('/admin/roles/r1')).toBe('/admin/roles');

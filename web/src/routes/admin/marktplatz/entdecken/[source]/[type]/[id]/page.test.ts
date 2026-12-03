@@ -71,7 +71,7 @@ test('a dependency link on the same route shows the new package; its buttons act
   render(Page);
   await screen.findByRole('heading', { name: 'Paket A', level: 1 });
   const link = await screen.findByRole('link', { name: /Paket B/ });
-  expect(link.getAttribute('href')).toBe('/admin/market/official/widget/b');
+  expect(link.getAttribute('href')).toBe('/admin/marktplatz/entdecken/official/widget/b');
   route.params = { source: 'official', type: 'widget', id: 'b' }; // what following the link does
   await tick();
   await screen.findByRole('heading', { name: 'Paket B', level: 1 });

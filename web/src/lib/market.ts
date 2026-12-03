@@ -189,8 +189,8 @@ export async function listUnofficialSources(): Promise<UnofficialSources> {
   }
 }
 
-/** Where the admin page of a package lives. */
-export const packageAdminPath = (p: Pick<UnofficialPackage, 'type'>) => (p.type === 'plugin' ? '/admin/plugins' : '/admin/widgets');
+/** Where a package is managed: the Installiert tab of the Marktplatz, filtered to its kind. */
+export const packageAdminPath = (p: Pick<UnofficialPackage, 'type'>) => `/admin/marktplatz/installiert?type=${p.type}`;
 
 /** POST /sources: the core fetches and verifies the index first (400 source_check_failed). */
 export const addSource = (name: string, url: string, publicKey: string) =>
@@ -223,7 +223,7 @@ export const getPackage = (source: string, type: string, id: string) =>
   request<MarketPackage>('GET', `${BASE}/packages/${enc(source)}/${enc(type)}/${enc(id)}`);
 
 /** The page of a package. */
-export const packageHref = (p: { source: string; type: string; id: string }) => `/admin/market/${enc(p.source)}/${enc(p.type)}/${enc(p.id)}`;
+export const packageHref = (p: { source: string; type: string; id: string }) => `/admin/marktplatz/entdecken/${enc(p.source)}/${enc(p.type)}/${enc(p.id)}`;
 
 export async function listInstalledPackages(): Promise<InstalledPackage[]> {
   return (await request<{ installed: InstalledPackage[] | null }>('GET', `${BASE}/installed`)).installed ?? [];
