@@ -1,4 +1,5 @@
 # Weekly updates; minor and patch per ecosystem in one PR, majors separate.
+# Reviews: .github/CODEOWNERS (Dependabot requests the code owners).
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -13,6 +14,8 @@ updates:
       prefix: deps
     labels:
       - dependencies
+    assignees:
+      - Coho04
     groups:
       go-minor-patch:
         update-types:
@@ -31,6 +34,8 @@ updates:
       prefix: deps
     labels:
       - dependencies
+    assignees:
+      - Coho04
     groups:
       go-sdk-minor-patch:
         update-types:
@@ -49,6 +54,8 @@ updates:
       prefix: deps
     labels:
       - dependencies
+    assignees:
+      - Coho04
     groups:
       npm-minor-patch:
         update-types:
@@ -67,6 +74,8 @@ updates:
       prefix: deps
     labels:
       - dependencies
+    assignees:
+      - Coho04
     groups:
       actions-minor-patch:
         update-types:
@@ -75,6 +84,11 @@ updates:
 
   - package-ecosystem: docker
     directory: "/deploy"
+    ignore:
+      # Node majors only by hand to the next LTS (odd majors are short-lived).
+      - dependency-name: node
+        update-types:
+          - version-update:semver-major
     schedule:
       interval: weekly
       day: monday
@@ -85,6 +99,8 @@ updates:
       prefix: deps
     labels:
       - dependencies
+    assignees:
+      - Coho04
     groups:
       docker-minor-patch:
         update-types:
