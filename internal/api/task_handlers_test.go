@@ -538,7 +538,8 @@ func TestTodoDashboardShowsOnlyOwnLists(t *testing.T) {
 		t.Fatalf("layout %s", r.raw)
 	}
 	s := out.Layout.Tabs[0].Sections
-	if len(s) != 2 || s[0].Widgets[0].Type != "chore_week" || s[1].Title != "" || s[1].Widgets[0].Config["list_id"] != mine {
+	if len(s) != 2 || s[0].Widgets[0].Type != "chore_week" || s[1].Title != "" || s[1].Widgets[0].Type != "task_list" ||
+		s[1].Widgets[0].Config["all_lists"] != true || s[1].Widgets[0].Config["list_id"] != nil {
 		t.Fatalf("layout %s", r.raw)
 	}
 	// The admin sees both lists.
@@ -698,4 +699,84 @@ func TestImportAndPersonDeleteAnnounceTasks(t *testing.T) {
 		t.Fatalf("anna ids after person delete %v", ids)
 	}
 	noTasksChanged(t, "bob", bws)
+}
+
+// TestAllTasksCombinedView: the combined endpoint lists the tasks of every
+// visible list in the standard order and leaks nothing of foreign lists,
+// neither through the lists parameter nor through the answer.
+func TestAllTasksCombinedView(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	anna, annaID := e.signedIn("anna", false)
+	kitchen := newTaskList(t, admin, "Küche")
+	bath := newTaskList(t, admin, "Bad")
+	secret := newTaskList(t, admin, "Geheim")
+	setTaskAccess(t, admin, kitchen, userLevel(annaID, "edit"))
+	setTaskAccess(t, admin, bath, userLevel(annaID, "view"))
+	today := e.tasks.Today()
+	yesterday := today.AddDays(-1).String()
+	tomorrow := today.AddDays(1).String()
+	newTask(t, admin, kitchen, map[string]any{"title": "Zeta", "due_date": tomorrow})
+	newTask(t, admin, kitchen, map[string]any{"title": "Ohne Datum"})
+	newTask(t, admin, bath, map[string]any{"title": "Fenster", "due_date": yesterday})
+	newTask(t, admin, bath, map[string]any{"title": "Alpha", "due_date": tomorrow})
+	hidden := newTask(t, admin, secret, map[string]any{"title": "Streng geheim", "due_date": yesterday})
+
+	r := anna.do("GET", taskPath+"/all", nil)
+	if r.status != 200 {
+		t.Fatalf("all: %d %s", r.status, r.raw)
+	}
+	var titles []string
+	for _, tk := range listOf(r, "tasks") {
+		titles = append(titles, tk["title"].(string))
+	}
+	// Overdue first, then by due date, undated last; ties by title.
+	if want := []string{"Fenster", "Alpha", "Zeta", "Ohne Datum"}; !slices.Equal(titles, want) {
+		t.Fatalf("order %v, want %v", titles, want)
+	}
+	lists := listOf(r, "lists")
+	if len(lists) != 2 || lists[0]["name"] != "Bad" || lists[1]["name"] != "Küche" || lists[0]["level"] != "view" || lists[1]["level"] != "edit" {
+		t.Fatalf("lists %v", lists)
+	}
+	for _, leak := range []string{secret, hidden["id"].(string), "Geheim"} {
+		if strings.Contains(string(r.raw), leak) {
+			t.Fatalf("combined view leaks %q: %s", leak, r.raw)
+		}
+	}
+	if r.body["today"] != today.String() {
+		t.Fatalf("today %v", r.body["today"])
+	}
+
+	// Narrowing by lists: foreign and unknown ids are ignored, not refused.
+	r = anna.do("GET", taskPath+"/all?lists="+bath+","+secret+",nope", nil)
+	if r.status != 200 || len(listOf(r, "tasks")) != 2 || len(listOf(r, "lists")) != 1 || strings.Contains(string(r.raw), secret) {
+		t.Fatalf("narrowed: %d %s", r.status, r.raw)
+	}
+	r = anna.do("GET", taskPath+"/all?lists="+secret, nil)
+	if r.status != 200 || len(listOf(r, "tasks")) != 0 || len(listOf(r, "lists")) != 0 {
+		t.Fatalf("only foreign: %d %s", r.status, r.raw)
+	}
+
+	// The administrator sees all three lists.
+	r = admin.do("GET", taskPath+"/all", nil)
+	if len(listOf(r, "lists")) != 3 || len(listOf(r, "tasks")) != 5 {
+		t.Fatalf("admin: %s", r.raw)
+	}
+	// Completed one-off tasks only come with include=done.
+	one := newTask(t, admin, kitchen, map[string]any{"title": "Einmalig"})
+	if r := admin.do("POST", taskPath+"/"+one["id"].(string)+"/complete", map[string]any{"expected_due": ""}); r.status != 200 {
+		t.Fatalf("complete: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("GET", taskPath+"/all", nil); strings.Contains(string(r.raw), "Einmalig") {
+		t.Fatalf("done task without include: %s", r.raw)
+	}
+	r = admin.do("GET", taskPath+"/all?include=done", nil)
+	got := listOf(r, "tasks")
+	if len(got) != 6 || got[len(got)-1]["title"] != "Einmalig" {
+		t.Fatalf("include=done: %s", r.raw)
+	}
+	// Anonymous callers get nothing.
+	if r := e.browser().do("GET", taskPath+"/all", nil); r.status != 401 {
+		t.Fatalf("anonymous: %d", r.status)
+	}
 }

@@ -464,6 +464,10 @@ func compareTasks(a, b Task) int {
 	return cmp.Compare(a.ID, b.ID)
 }
 
+// SortTasks orders tasks in the standard order of compareTasks (also across
+// several lists, for the combined view).
+func SortTasks(ts []Task) { slices.SortFunc(ts, compareTasks) }
+
 func cmpEmptyLast(a, b string) int {
 	if (a == "") != (b == "") {
 		if a == "" {

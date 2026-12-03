@@ -2588,7 +2588,9 @@
       "calendar_ids": "Calendars (none: all visible)",
       "days": "Days",
       "max_items": "At most this many events",
-      "range": "Range"
+      "range": "Range",
+      "all_lists": "All lists (combined view)",
+      "default_list_id": "Default list for new tasks (combined view)"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",
@@ -3652,7 +3654,7 @@
       "overdue_other": "overdue for {n} days"
     },
     "list": {
-      "no_list": "No list chosen. Choose a list in the widget settings.",
+      "no_list": "No list chosen. Choose a list or \"All lists\" in the widget settings.",
       "no_access": "No permission",
       "failed": "The tasks could not be loaded.",
       "counts": "{open} open",
@@ -3729,7 +3731,24 @@
       "plugin_recurring_hint": "This task repeats in the source. The repetition can only be changed there; \"Done\" reports the occurrence to the source."
     },
     "empty_admin": "There are no task lists yet.",
-    "empty": "There are no tasks for you yet."
+    "empty": "There are no tasks for you yet.",
+    "all": {
+      "title": "All tasks",
+      "manage": "Manage lists",
+      "no_lists": "There is no task list you may see.",
+      "group_by": "Group by",
+      "by_list": "By list",
+      "by_due": "By due date",
+      "filter": "Filter by list",
+      "target": "List for the new task",
+      "due_overdue": "Overdue",
+      "due_today": "Today",
+      "due_tomorrow": "Tomorrow",
+      "due_week": "This week",
+      "due_later": "Later",
+      "due_none": "No date",
+      "due_done": "Done"
+    }
   },
   "calendar": {
     "private": "Private event",

@@ -407,3 +407,119 @@ export function shortName(name: string): string {
 export function mondayOf(d: string): string {
   return addDays(d, -weekdayOffset(d));
 }
+
+// Combined view ("Alle Aufgaben").
+
+/** GET /tasks/all: the tasks of several lists with those lists. */
+export interface AllTasks extends PlatformDay {
+  lists: TaskList[];
+  tasks: Task[];
+}
+
+/**
+ * GET /tasks/all: the open tasks over every list the viewer may see (only
+ * those of listIds when given; foreign ids are ignored by the core), in
+ * the standard order; includeDone adds the recently completed ones.
+ */
+export async function loadAllTasks(listIds: string[] = [], includeDone = false): Promise<AllTasks> {
+  const q = new URLSearchParams();
+  if (listIds.length > 0) q.set('lists', listIds.join(','));
+  if (includeDone) q.set('include', 'done');
+  const qs = q.toString();
+  return request<AllTasks>('GET', `/tasks/all${qs ? `?${qs}` : ''}`);
+}
+
+/**
+ * The colour of a list in the combined view: a stable hue from its id
+ * (lists have no colour of their own), always accompanied by the name.
+ */
+export function listColor(id: string): string {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return `hsl(${h % 360} 55% 45%)`;
+}
+
+const emptyLast = (x: string, y: string) => ((x === '') !== (y === '') ? (x === '' ? 1 : -1) : x < y ? -1 : x > y ? 1 : 0);
+
+/**
+ * The standard order: open tasks overdue first, then by due date (undated
+ * last), due time (untimed after timed), then title (natural,
+ * case-insensitive). Completed tasks come after the open ones, newest first.
+ */
+export function compareTasks(a: Task, b: Task): number {
+  if (!!a.done_at !== !!b.done_at) return a.done_at ? 1 : -1;
+  if (a.done_at && b.done_at) return b.done_at.localeCompare(a.done_at) || a.id.localeCompare(b.id);
+  if (a.overdue !== b.overdue) return a.overdue ? -1 : 1;
+  return (
+    emptyLast(a.due_date, b.due_date) ||
+    emptyLast(a.due_time, b.due_time) ||
+    a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' }) ||
+    a.id.localeCompare(b.id)
+  );
+}
+
+/** A group of the combined view: key "list:<id>" or "due:<bucket>". */
+export interface TaskGroup {
+  key: string;
+  tasks: Task[];
+}
+
+/** The groups by list in the order of lists (by name), tasks in the standard order, empty groups left out. */
+export function groupByList(tasks: Task[], lists: TaskList[]): TaskGroup[] {
+  const out: TaskGroup[] = [];
+  for (const l of lists) {
+    const own = tasks.filter((x) => x.list_id === l.id).sort(compareTasks);
+    if (own.length > 0) out.push({ key: `list:${l.id}`, tasks: own });
+  }
+  return out;
+}
+
+/** The due buckets in order. */
+export const DUE_BUCKETS = ['overdue', 'today', 'tomorrow', 'week', 'later', 'none', 'done'] as const;
+export type DueBucket = (typeof DUE_BUCKETS)[number];
+
+/** The bucket of a task relative to the platform's today (completed ones form their own). */
+export function dueBucket(task: Task, today: string): DueBucket {
+  if (task.done_at) return 'done';
+  if (!task.due_date) return 'none';
+  if (task.overdue || task.due_date < today) return 'overdue';
+  const days = daysBetween(today, task.due_date);
+  if (days === 0) return 'today';
+  if (days === 1) return 'tomorrow';
+  return days < 7 ? 'week' : 'later';
+}
+
+/** The groups by due date (overdue, today, tomorrow, this week, later, undated, done), empty ones left out. */
+export function groupByDue(tasks: Task[], today: string): TaskGroup[] {
+  return DUE_BUCKETS.map((b) => ({ key: `due:${b}`, tasks: tasks.filter((x) => dueBucket(x, today) === b).sort(compareTasks) })).filter(
+    (g) => g.tasks.length > 0
+  );
+}
+
+/** Whether tasks can be added to the list: edit level and the source (of a plugin list) reachable. */
+export const canAddTo = (l: TaskList) => atLeast(l.level, 'edit') && !l.source_unavailable;
+
+/** The list a new task of the combined view goes to: the remembered one, else the configured one, else the first, among those the viewer may add to. */
+export function pickTargetList(writable: TaskList[], remembered: string, configured: string): string {
+  for (const id of [remembered, configured]) if (id && writable.some((l) => l.id === id)) return id;
+  return writable[0]?.id ?? '';
+}
+
+const LAST_LIST_KEY = 'tasks.lastList';
+
+/** The list a task was last added to in the combined view ("" when unknown or storage is unavailable). */
+export function lastUsedList(): string {
+  try {
+    return localStorage.getItem(LAST_LIST_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function rememberList(id: string): void {
+  try {
+    localStorage.setItem(LAST_LIST_KEY, id);
+  } catch {
+    // no storage: the default list applies next time
+  }
+}

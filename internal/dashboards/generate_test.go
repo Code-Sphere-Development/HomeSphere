@@ -469,50 +469,38 @@ func TestGenerateTodo(t *testing.T) {
 		if err := Validate(l, Columns(ff), BuiltinCatalog(), noRefs{}); err != nil {
 			t.Fatalf("%s: %v", ff, err)
 		}
-		if len(l.Tabs[0].Sections) != 4 {
+		if len(l.Tabs[0].Sections) != 2 {
 			t.Fatalf("%s: %d sections", ff, len(l.Tabs[0].Sections))
 		}
 		// On top the cleaning plan over the lists with recurring tasks.
-		if l.Tabs[0].Sections[0].Title != "" {
-			t.Fatalf("%s: chore section title %q", ff, l.Tabs[0].Sections[0].Title)
-		}
 		chore := l.Tabs[0].Sections[0].Widgets[0]
 		if chore.Type != "chore_week" || chore.W != Columns(ff) || !reflect.DeepEqual(cfg(chore)["list_ids"], []any{"l-bad", "l-kue"}) {
 			t.Fatalf("%s: chore %+v %s", ff, chore, chore.Config)
 		}
-		// Then one untitled section per list, in the given order.
-		for i, want := range lists {
-			s := l.Tabs[0].Sections[i+1]
-			w := s.Widgets[0]
-			if s.Title != "" || len(s.Widgets) != 1 || w.Type != "task_list" || cfg(w)["list_id"] != want.ID || s.W != w.W {
-				t.Fatalf("%s: section %d %+v", ff, i+1, s)
-			}
-			if w.X == nil || w.Y == nil {
-				t.Fatalf("%s: unplaced %+v", ff, w)
-			}
+		// Then the combined view over all lists, naming none of them.
+		s := l.Tabs[0].Sections[1]
+		w := s.Widgets[0]
+		if s.Title != "" || len(s.Widgets) != 1 || w.Type != "task_list" || cfg(w)["all_lists"] != true || cfg(w)["list_id"] != nil ||
+			w.W != Columns(ff) || s.W != w.W {
+			t.Fatalf("%s: section %+v %s", ff, s, w.Config)
+		}
+		if w.X == nil || w.Y == nil {
+			t.Fatalf("%s: unplaced %+v", ff, w)
+		}
+		if l.Fit {
+			t.Fatalf("%s: fit with a cleaning plan", ff)
 		}
 	}
-	// Desktop: two lists side by side.
-	if w := Generate(TemplateTodo, nil, lists, FFDesktop).Tabs[0].Sections[1].W; w != 6 {
-		t.Fatalf("desktop section width %d", w)
-	}
-	// Without recurring tasks there is no cleaning plan; without lists nothing.
-	l := Generate(TemplateTodo, nil, lists[1:2], FFTablet)
-	if len(l.Tabs[0].Sections) != 1 || l.Tabs[0].Sections[0].Widgets[0].Type != "task_list" {
-		t.Fatalf("no recurring: %+v", l)
-	}
-	// A single list spans the full width and fills the page; several do not.
+	// Without recurring tasks there is no cleaning plan and the combined
+	// view fills the page; without lists nothing.
 	for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
 		one := Generate(TemplateTodo, nil, lists[1:2], ff)
-		if w := one.Tabs[0].Sections[0].Widgets[0]; w.W != Columns(ff) || one.Tabs[0].Sections[0].W != Columns(ff) || !one.Fit {
-			t.Fatalf("%s: single list %+v fit=%v", ff, one.Tabs[0].Sections[0], one.Fit)
+		if len(one.Tabs[0].Sections) != 1 || one.Tabs[0].Sections[0].Widgets[0].Type != "task_list" || !one.Fit {
+			t.Fatalf("%s: no recurring: %+v fit=%v", ff, one.Tabs[0].Sections, one.Fit)
 		}
 		if err := Validate(one, Columns(ff), BuiltinCatalog(), noRefs{}); err != nil {
 			t.Fatalf("%s: %v", ff, err)
 		}
-	}
-	if Generate(TemplateTodo, nil, lists, FFDesktop).Fit {
-		t.Fatal("several lists: fit")
 	}
 	if l := Generate(TemplateTodo, nil, nil, FFTablet); l.Tabs[0].Sections == nil || len(l.Tabs[0].Sections) != 0 {
 		t.Fatalf("no lists: %+v", l)

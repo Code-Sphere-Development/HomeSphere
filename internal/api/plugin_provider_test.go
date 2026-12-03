@@ -148,6 +148,11 @@ func TestPluginTaskListHiddenEverywhere(t *testing.T) {
 		if r.status != 200 || len(listOf(r, "rows")) != 0 || strings.Contains(string(r.raw), "Geheimer Plan") {
 			t.Fatalf("%s week: %d %s", who.name, r.status, r.raw)
 		}
+		// The combined view neither.
+		r = who.b.do("GET", taskPath+"/all", nil)
+		if r.status != 200 || strings.Contains(string(r.raw), id) || strings.Contains(string(r.raw), "Geheimer Plan") {
+			t.Fatalf("%s combined view: %d %s", who.name, r.status, r.raw)
+		}
 	}
 	if n := e.prov.Count("tasks/complete") + e.prov.Count("tasks/delete") + e.prov.Count("tasks/update") + e.prov.Count("tasks/create"); n != 0 {
 		t.Fatalf("the plugin was asked %d times to change something on behalf of users without access", n)
@@ -163,8 +168,9 @@ func TestPluginTaskListHiddenEverywhere(t *testing.T) {
 	if r.status != 200 || strings.Contains(string(r.raw), id) || strings.Contains(string(r.raw), "Geheimer Plan") {
 		t.Fatalf("dashboard of anna leaks the plugin list: %d %s", r.status, r.raw)
 	}
-	if r := admin.do("GET", "/api/v1/dashboards/"+slug+"?form_factor=desktop", nil); !strings.Contains(string(r.raw), id) {
-		t.Fatalf("the admin's dashboard lacks the plugin list: %s", r.raw)
+	// The admin's combined view carries it (the dashboard layout names no list).
+	if r := admin.do("GET", taskPath+"/all", nil); !strings.Contains(string(r.raw), id) {
+		t.Fatalf("the admin's combined view lacks the plugin list: %s", r.raw)
 	}
 
 	// Granted: the list works for anna at her level, and only then.

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { get } from 'svelte/store';
 import { ApiError } from './api';
 import { locale, t } from './i18n';
-import { atLeast, createFeed, dueText, isTaskNotification, mondayOf, shortName, taskDashboardPath, type FeedDeps } from './tasks';
+import { atLeast, canAddTo, compareTasks, createFeed, dueBucket, dueText, groupByDue, groupByList, listColor, loadAllTasks, pickTargetList, isTaskNotification, mondayOf, shortName, taskDashboardPath, type FeedDeps, type Task, type TaskList } from './tasks';
 
 const api = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('./api', async (orig) => ({ ...(await orig<typeof import('./api')>()), request: api.request }));
@@ -215,4 +215,71 @@ test('feed: drops its data when the last subscriber leaves and when another user
   const off2 = feed.subscribe((s) => first.push(s));
   expect(first[0]).toEqual({ status: 'loading', data: null });
   off2();
+});
+
+// Combined view helpers.
+
+const mk = (id: string, title: string, over: Partial<Task> = {}): Task =>
+  ({ id, list_id: 'a', title, due_date: '', due_time: '', done_at: null, overdue: false, ...over }) as Task;
+const mkList = (id: string, name: string, over: Partial<TaskList> = {}): TaskList => ({ id, name, level: 'edit', source_unavailable: false, ...over }) as TaskList;
+
+test('compareTasks: overdue first, then due date, undated last, then title; done ones after the open ones', () => {
+  const tasks = [
+    mk('1', 'Zeta'),
+    mk('2', 'alpha', { due_date: '2030-06-14' }),
+    mk('3', 'Fenster', { due_date: '2030-06-10', overdue: true }),
+    mk('4', 'Beta', { due_date: '2030-06-14' }),
+    mk('5', 'Fertig', { done_at: '2030-06-11T10:00:00Z' }),
+    mk('6', 'Aufgabe 10', { due_date: '2030-06-13' }),
+    mk('7', 'Aufgabe 9', { due_date: '2030-06-13' })
+  ];
+  expect([...tasks].sort(compareTasks).map((x) => x.title)).toEqual(['Fenster', 'Aufgabe 9', 'Aufgabe 10', 'alpha', 'Beta', 'Zeta', 'Fertig']);
+});
+
+test('dueBucket and groupByDue: overdue, today, tomorrow, this week, later, undated, done', () => {
+  const today = '2030-06-12';
+  const tasks = [
+    mk('1', 'a', { due_date: '2030-06-01', overdue: true }),
+    mk('2', 'b', { due_date: today }),
+    mk('3', 'c', { due_date: '2030-06-13' }),
+    mk('4', 'd', { due_date: '2030-06-15' }),
+    mk('5', 'e', { due_date: '2030-07-01' }),
+    mk('6', 'f'),
+    mk('7', 'g', { done_at: '2030-06-11T10:00:00Z', due_date: '2030-06-01' })
+  ];
+  expect(tasks.map((x) => dueBucket(x, today))).toEqual(['overdue', 'today', 'tomorrow', 'week', 'later', 'none', 'done']);
+  expect(groupByDue(tasks, today).map((g) => g.key)).toEqual(['due:overdue', 'due:today', 'due:tomorrow', 'due:week', 'due:later', 'due:none', 'due:done']);
+  expect(groupByDue([tasks[1]], today).map((g) => g.key)).toEqual(['due:today']);
+});
+
+test('groupByList follows the order of the lists and leaves empty ones out', () => {
+  const lists = [mkList('a', 'Bad'), mkList('b', 'Küche'), mkList('c', 'Leer')];
+  const groups = groupByList([mk('1', 'x', { list_id: 'b' }), mk('2', 'y', { list_id: 'a' }), mk('3', 'a', { list_id: 'b' })], lists);
+  expect(groups.map((g) => [g.key, g.tasks.map((x) => x.title)])).toEqual([
+    ['list:a', ['y']],
+    ['list:b', ['a', 'x']]
+  ]);
+});
+
+test('pickTargetList: remembered, else configured, else first; only among lists that may be added to', () => {
+  const w = [mkList('a', 'A'), mkList('b', 'B')];
+  expect(pickTargetList(w, 'b', 'a')).toBe('b');
+  expect(pickTargetList(w, 'gone', 'b')).toBe('b');
+  expect(pickTargetList(w, '', 'gone')).toBe('a');
+  expect(pickTargetList([], 'a', 'a')).toBe('');
+  expect(canAddTo(mkList('a', 'A', { level: 'complete' }))).toBe(false);
+  expect(canAddTo(mkList('a', 'A', { source_unavailable: true }))).toBe(false);
+  expect(canAddTo(mkList('a', 'A'))).toBe(true);
+});
+
+test('listColor is stable per list and differs between lists', () => {
+  expect(listColor('abc')).toBe(listColor('abc'));
+  expect(listColor('abc')).not.toBe(listColor('abd'));
+});
+
+test('loadAllTasks asks /tasks/all with the lists and include=done', async () => {
+  api.request.mockResolvedValue({ lists: [], tasks: [], today: '', next_day_at: '' });
+  await loadAllTasks();
+  await loadAllTasks(['a', 'b'], true);
+  expect(api.request.mock.calls.map((c) => c[1])).toEqual(['/tasks/all', '/tasks/all?lists=a%2Cb&include=done']);
 });

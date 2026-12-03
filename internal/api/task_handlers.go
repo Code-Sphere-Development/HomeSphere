@@ -44,6 +44,7 @@ func (s *server) taskRoutes(r chi.Router) {
 	r.Route("/tasks", func(r chi.Router) {
 		r.Get("/lists", s.listTaskLists)
 		r.Get("/lists/{id}", s.getTaskList)
+		r.Get("/all", s.allTasks)
 		r.Post("/lists/{id}/tasks", s.createTask)
 		r.Get("/week", s.taskWeek)
 		r.Get("/persons", s.taskPersons)
@@ -346,6 +347,79 @@ func (s *server) getTaskList(w http.ResponseWriter, r *http.Request) {
 		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"list": s.newTaskListView(l, lvl, count), "tasks": out,
+		"today": today.String(), "next_day_at": s.deps.Tasks.NextDay(),
+		"next_day_in_ms": s.deps.Tasks.UntilNextDay().Milliseconds()})
+}
+
+// allTasks answers the combined view: the open tasks (with ?include=done
+// also the recently completed one-off ones) of every list the caller may
+// see in the standard order, with those lists. ?lists=a,b narrows it to the
+// named lists; names the caller may not see are ignored like unknown ones,
+// so the answer reveals nothing about foreign lists.
+func (s *server) allTasks(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	q := r.URL.Query()
+	var want map[string]bool
+	if raw := strings.TrimSpace(q.Get("lists")); raw != "" {
+		ids := strings.Split(raw, ",")
+		if len(ids) > maxWeekLists {
+			invalidInput(w, "invalid: lists")
+			return
+		}
+		want = map[string]bool{}
+		for _, id := range ids {
+			if id = strings.TrimSpace(id); id != "" {
+				want[id] = true
+			}
+		}
+	}
+	visible, err := s.deps.Tasks.VisibleLists(ctx, taskSubject(r))
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	names, err := s.personNames(ctx)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	counts, err := s.deps.Tasks.ListCounts(ctx, s.deps.Tasks.Today())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	today := s.deps.Tasks.Today()
+	includeDone := q.Get("include") == "done"
+	lists := make([]taskListView, 0, len(visible))
+	var all []tasks.Task
+	lastDone := map[string]tasks.Completion{}
+	for _, l := range visible { // by name
+		if want != nil && !want[l.ID] {
+			continue
+		}
+		lists = append(lists, s.newTaskListView(l.List, l.Level, counts[l.ID]))
+		ts, err := s.deps.Tasks.ListTasks(ctx, l.ID, includeDone, today)
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		all = append(all, ts...)
+		last, err := s.deps.Tasks.LastCompletions(ctx, l.ID)
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		for id, c := range last {
+			lastDone[id] = c
+		}
+	}
+	tasks.SortTasks(all)
+	out := make([]taskView, 0, len(all))
+	for _, t := range all {
+		c, ok := lastDone[t.ID]
+		out = append(out, newTaskView(t, today, c, ok, names))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lists": lists, "tasks": out,
 		"today": today.String(), "next_day_at": s.deps.Tasks.NextDay(),
 		"next_day_in_ms": s.deps.Tasks.UntilNextDay().Milliseconds()})
 }

@@ -7,6 +7,7 @@ import { addDays, WEEKDAYS, weekdayOffset } from '$lib/recur';
 import { mondayOf, type Task, type TaskList as List, type WeekView } from '$lib/tasks';
 import ChoreWeek from './builtin/ChoreWeek.svelte';
 import TaskList from './builtin/TaskList.svelte';
+import { session } from '$lib/stores/session';
 import type { WidgetHost, WidgetProps } from './contract';
 
 const api = vi.hoisted(() => ({ request: vi.fn() }));
@@ -101,7 +102,7 @@ beforeEach(() => {
     if (!r) throw new ApiError('not_found', 404);
     const out = r(body);
     // List and week views carry the platform's day.
-    if (method === 'GET' && /^\/tasks\/(lists\/|week)/.test(path) && out && typeof out === 'object' && !('today' in out)) return { ...out, ...day };
+    if (method === 'GET' && /^\/tasks\/(lists\/|week|all)/.test(path) && out && typeof out === 'object' && !('today' in out)) return { ...out, ...day };
     return out;
   });
 });
@@ -506,4 +507,92 @@ test('plugin list: a source that refuses or is unreachable is told apart', async
   await waitFor(() => expect(tick.disabled).toBe(false));
   await fireEvent.click(tick);
   await barSays('Die Quelle ist nicht erreichbar');
+});
+
+// Combined view "Alle Aufgaben".
+
+const kitchen = list('edit', { id: 'k', name: 'Küche' });
+const bath = list('complete', { id: 'b', name: 'Bad' });
+const readOnly = list('view', { id: 'r', name: 'Archiv' });
+function allAnswer() {
+  return {
+    lists: [bath, kitchen, readOnly],
+    tasks: [
+      task('t1', 'Fenster', { list_id: 'b', due_date: addDays(today, -2), overdue: true }),
+      task('t2', 'Müll', { list_id: 'k', due_date: today }),
+      task('t3', 'Regal', { list_id: 'r' })
+    ]
+  };
+}
+
+test('combined view: tasks of all lists with their list, grouped by list or due date, filter chips', async () => {
+  routes['GET /tasks/all'] = allAnswer;
+  render(TaskList, props({ all_lists: true }));
+  expect(await screen.findByText('Alle Aufgaben')).toBeTruthy();
+  expect(screen.getByText('3 offen, davon 1 überfällig')).toBeTruthy();
+  // By list: a heading per list in name order.
+  expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent?.replace(/\d+$/, '').trim())).toEqual(['Bad', 'Küche', 'Archiv']);
+  // Rights per task: bath may be ticked, the archive may not.
+  expect(screen.getByRole('button', { name: '„Fenster“ abhaken' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '„Regal“ abhaken' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '„Fenster“ bearbeiten' })).toBeNull(); // complete only
+  expect(screen.getByRole('button', { name: '„Müll“ bearbeiten' })).toBeTruthy();
+
+  // By due date: overdue first, each task names its list.
+  await fireEvent.click(screen.getByRole('button', { name: 'Nach Fälligkeit' }));
+  expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent?.replace(/\d+$/, '').trim())).toEqual(['Überfällig', 'Heute', 'Ohne Datum']);
+  const row = screen.getByText('Fenster').closest('li') as HTMLElement;
+  expect(within(row).getByText('Bad')).toBeTruthy();
+
+  // A chip narrows to one list.
+  await fireEvent.click(screen.getByRole('button', { name: 'Küche' }));
+  expect(screen.queryByText('Fenster')).toBeNull();
+  expect(screen.getByText('Müll')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Küche' }).getAttribute('aria-pressed')).toBe('true');
+});
+
+test('combined view: a new task asks for the list (last used, else default) and completes in place with undo', async () => {
+  localStorage.setItem('tasks.lastList', 'gone');
+  routes['GET /tasks/all'] = () => ({ ...allAnswer(), lists: [list('edit', { id: 'b', name: 'Bad' }), kitchen, readOnly] });
+  routes['POST /tasks/lists/k/tasks'] = (b) => ({ ...task('n', ''), ...(b as object) });
+  routes['POST /tasks/t2/complete'] = () => task('t2', 'Müll');
+  routes['POST /tasks/t2/undo'] = () => task('t2', 'Müll');
+  render(TaskList, props({ all_lists: true, default_list_id: 'k' }));
+  const target = (await screen.findByRole('combobox', { name: 'Liste für die neue Aufgabe' })) as HTMLSelectElement;
+  // Only lists the viewer may add to; the configured default is preselected.
+  expect([...target.options].map((o) => o.textContent)).toEqual(['Bad', 'Küche']);
+  expect(target.value).toBe('k');
+  await fireEvent.input(screen.getByPlaceholderText('Neue Aufgabe'), { target: { value: 'Blumen' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Hinzufügen' }));
+  await waitFor(() => expect(posted('/tasks/lists/k/tasks')).toHaveLength(1));
+  expect(localStorage.getItem('tasks.lastList')).toBe('k');
+
+  const tick = screen.getByRole('button', { name: '„Müll“ abhaken' }) as HTMLButtonElement;
+  await waitFor(() => expect(tick.disabled).toBe(false));
+  await fireEvent.click(tick);
+  await waitFor(() => expect(posted('/tasks/t2/complete')).toHaveLength(1));
+  await barSays('„Müll“ erledigt.');
+  await fireEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Rückgängig' }));
+  await waitFor(() => expect(posted('/tasks/t2/undo')).toHaveLength(1));
+});
+
+test('combined view: list_ids restricts the request; admins get the link to the list management', async () => {
+  routes['GET /tasks/all?lists=k%2Cb'] = allAnswer;
+  session.set({ loaded: true, state: { authenticated: true, user: { is_admin: true } } as never });
+  render(TaskList, props({ list_ids: ['k', 'b'] }));
+  expect(await screen.findByText('Alle Aufgaben')).toBeTruthy();
+  expect(calls.map((c) => c.path)).toContain('/tasks/all?lists=k%2Cb');
+  expect(screen.getByRole('link', { name: 'Listen verwalten' }).getAttribute('href')).toBe('/admin/tasks');
+  session.set({ loaded: true, state: { authenticated: true, user: { is_admin: false } } as never });
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'Listen verwalten' })).toBeNull());
+});
+
+test('combined view: without access only "Keine Berechtigung"; without lists a hint', async () => {
+  render(TaskList, props({ all_lists: true }));
+  expect(await screen.findByText('Keine Berechtigung')).toBeTruthy();
+  cleanup();
+  routes['GET /tasks/all'] = () => ({ lists: [], tasks: [] });
+  render(TaskList, props({ all_lists: true }));
+  expect(await screen.findByText('Es gibt keine Aufgabenliste, die du sehen darfst.')).toBeTruthy();
+  expect(screen.queryByPlaceholderText('Neue Aufgabe')).toBeNull();
 });

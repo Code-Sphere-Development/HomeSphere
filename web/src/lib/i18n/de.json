@@ -2588,7 +2588,9 @@
       "calendar_ids": "Kalender (keine: alle sichtbaren)",
       "days": "Tage",
       "max_items": "Höchstens so viele Termine",
-      "range": "Zeitraum"
+      "range": "Zeitraum",
+      "all_lists": "Alle Listen (Gesamtansicht)",
+      "default_list_id": "Standardliste für neue Aufgaben (Gesamtansicht)"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
@@ -3652,7 +3654,7 @@
       "overdue_other": "überfällig seit {n} Tagen"
     },
     "list": {
-      "no_list": "Keine Liste gewählt. In den Widget-Einstellungen eine Liste auswählen.",
+      "no_list": "Keine Liste gewählt. In den Widget-Einstellungen eine Liste oder „Alle Listen“ auswählen.",
       "no_access": "Keine Berechtigung",
       "failed": "Die Aufgaben konnten nicht geladen werden.",
       "counts": "{open} offen",
@@ -3729,7 +3731,24 @@
       "plugin_recurring_hint": "Diese Aufgabe wiederholt sich in der Quelle. Die Wiederholung lässt sich nur dort ändern; „Erledigt“ meldet den Termin an die Quelle."
     },
     "empty_admin": "Es gibt noch keine Aufgabenlisten.",
-    "empty": "Es gibt noch keine Aufgaben für dich."
+    "empty": "Es gibt noch keine Aufgaben für dich.",
+    "all": {
+      "title": "Alle Aufgaben",
+      "manage": "Listen verwalten",
+      "no_lists": "Es gibt keine Aufgabenliste, die du sehen darfst.",
+      "group_by": "Gruppieren",
+      "by_list": "Nach Liste",
+      "by_due": "Nach Fälligkeit",
+      "filter": "Nach Liste filtern",
+      "target": "Liste für die neue Aufgabe",
+      "due_overdue": "Überfällig",
+      "due_today": "Heute",
+      "due_tomorrow": "Morgen",
+      "due_week": "Diese Woche",
+      "due_later": "Später",
+      "due_none": "Ohne Datum",
+      "due_done": "Erledigt"
+    }
   },
   "calendar": {
     "private": "Privater Termin",

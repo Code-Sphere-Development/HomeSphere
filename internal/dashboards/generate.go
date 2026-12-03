@@ -383,20 +383,24 @@ func generateEnergy(visible []devices.DeviceView, ff FormFactor) LayoutV2 {
 }
 
 // Sizes of the Aufgaben dashboard: the cleaning plan over the full width
-// (a day list on phones, so taller), each list in a section of its own,
-// side by side where the grid is wide enough.
+// (a day list on phones, so taller), below it the combined task view.
 var (
 	genChoreWeek = generated{"chore_week", tileSize{Size{4, 6}, Size{8, 4}, Size{12, 4}}}
-	genTaskList  = generated{"task_list", tileSize{Size{4, 4}, Size{4, 4}, Size{6, 4}}}
+	genTaskList  = generated{"task_list", tileSize{Size{4, 6}, Size{8, 6}, Size{12, 6}}}
 )
 
 // generateTodo builds the Aufgaben dashboard: on top the cleaning plan over
-// the lists having recurring tasks (if any), then one untitled section per
-// list holding its task list widget (the widgets show their own, translated
-// headers). A single list spans the full width and the page height.
+// the lists having recurring tasks (if any), then one section with the
+// combined task view ("Alle Aufgaben": task_list with all_lists, which asks
+// with the viewer's rights, so the layout names no list). Without a visible
+// list the dashboard stays empty. Without a cleaning plan the combined view
+// fills the page height.
 func generateTodo(lists []TaskList, ff FormFactor) LayoutV2 {
 	cols := Columns(ff)
 	secs := []SectionV2{}
+	if len(lists) == 0 {
+		return Place(singleTab(false, secs), cols)
+	}
 	var recurring []string
 	for _, l := range lists {
 		if l.Recurring {
@@ -414,20 +418,10 @@ func generateTodo(lists []TaskList, ff FormFactor) LayoutV2 {
 		secs = append(secs, SectionV2{ID: "s1",
 			Widgets: []WidgetV2{widget(genChoreWeek, map[string]any{"list_ids": recurring})}})
 	}
-	for _, l := range lists {
-		w := widget(genTaskList, map[string]any{"list_id": l.ID})
-		if len(lists) == 1 {
-			w.W = cols // the only list takes the whole width
-		}
-		// The section is as wide as its widget: lists sit side by side. No
-		// title: the widget shows the list's name itself (and none without
-		// view, should the list's rights change).
-		secs = append(secs, SectionV2{ID: "s" + strconv.Itoa(len(secs)+1), W: w.W,
-			Widgets: []WidgetV2{w}})
-	}
-	// The only list fills the page (fit: the rows share the viewport
-	// height) instead of scrolling in a small tile.
-	return Place(singleTab(len(lists) == 1, secs), cols)
+	w := widget(genTaskList, map[string]any{"all_lists": true})
+	w.W = cols
+	secs = append(secs, SectionV2{ID: "s" + strconv.Itoa(len(secs)+1), W: w.W, Widgets: []WidgetV2{w}})
+	return Place(singleTab(len(recurring) == 0, secs), cols)
 }
 
 // Sizes of the Kalender dashboard: the agenda beside the month where the
