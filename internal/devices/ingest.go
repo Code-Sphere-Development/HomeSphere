@@ -601,7 +601,7 @@ func (r *Registry) upsertCapability(ctx context.Context, tx *sql.Tx, pluginID, e
 	capID = ids.New()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO capabilities (id, device_id, key, name, plugin_name, type, security_relevant, confirms_state, attributes, disabled, position)
 		VALUES (?,?,?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(position)+1, 0) FROM capabilities WHERE device_id = ?))`,
-		capID, target, pc.Key, name, name, string(pc.Type), b2i(DefaultSecurityRelevant(pc.Type)), b2i(pc.ConfirmsState), attrs, b2i(pc.Diagnostic), target); err != nil {
+		capID, target, pc.Key, name, name, string(pc.Type), b2i(initialSecurityRelevant(pc)), b2i(pc.ConfirmsState), attrs, b2i(pc.Diagnostic), target); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO capability_state (capability_id) VALUES (?)`, capID); err != nil {
@@ -796,4 +796,17 @@ func suggestMerges(ctx context.Context, tx *sql.Tx, pluginID, devID string, iden
 		}
 	}
 	return nil
+}
+
+// initialSecurityRelevant is the security relevance of a new plugin
+// capability: always for lock, alarm and camera; for other types when the
+// plugin asks for it with attributes.security_relevant = true (e.g. a door
+// release modelled as a button). Commands on it then need a confirmation; an
+// admin can still change it afterwards (only lock, alarm and camera stay fixed).
+func initialSecurityRelevant(pc PluginCapability) bool {
+	if DefaultSecurityRelevant(pc.Type) {
+		return true
+	}
+	v, _ := pc.Attributes["security_relevant"].(bool)
+	return v
 }

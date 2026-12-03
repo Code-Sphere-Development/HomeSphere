@@ -539,3 +539,19 @@ func TestDiagnosticCapabilitiesStartDisabled(t *testing.T) {
 		t.Fatal("report disabled it again")
 	}
 }
+
+// TestPluginRequestsSecurityRelevance: a plugin can mark a new capability of
+// a non-security type (a door release button) security relevant; without the
+// attribute a button stays ordinary.
+func TestPluginRequestsSecurityRelevance(t *testing.T) {
+	f := newFixture(t)
+	door := PluginCapability{ExternalID: "ic.unlock", Key: "unlock", Type: CapButton, Attributes: map[string]any{"security_relevant": true}}
+	plain := PluginCapability{ExternalID: "ic.other", Key: "other", Type: CapButton}
+	f.upsert(t, "ring", PluginDevice{ExternalID: "ic", Name: "Intercom", Capabilities: []PluginCapability{door, plain}})
+	if !f.capOf(t, "ring", "ic.unlock").SecurityRelevant {
+		t.Error("door release not security relevant")
+	}
+	if f.capOf(t, "ring", "ic.other").SecurityRelevant {
+		t.Error("plain button security relevant")
+	}
+}

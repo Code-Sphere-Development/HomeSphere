@@ -84,6 +84,14 @@
 //	seq                 number   event: increases with every occurrence, so the same
 //	                             event twice in a row is told apart
 //
+// # Security relevant capabilities
+//
+// Locks, alarms and cameras are always security relevant: every command
+// needs an explicit confirmation in the UI and is audited as such. Another
+// capability that acts on physical security (a door release modelled as a
+// button) asks for the same with Attributes["security_relevant"] = true when
+// it is created; an admin can change it afterwards.
+//
 // # Media players and text
 //
 // A media player always accepts turn_on, turn_off, play, pause, next,
