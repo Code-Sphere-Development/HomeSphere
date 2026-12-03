@@ -316,7 +316,12 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 0.3rem 0.4rem;
+    box-sizing: border-box;
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
+    min-inline-size: 2.25rem;
+    padding: 0;
+    flex: none;
   }
 
   .top {

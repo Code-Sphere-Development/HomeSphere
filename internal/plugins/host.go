@@ -847,11 +847,16 @@ func (h *Host) List(ctx context.Context) []PluginStatus {
 	return out
 }
 
-// setStatus records a new status (keeping the last error) and announces it.
+// setStatus records a new status and announces it. The last error stays
+// while the plugin is starting or stopping; once it is ready again the error
+// is over and cleared (restarts_24h still shows that something happened).
 func (h *Host) setStatus(p *plugin, status string) {
 	h.mu.Lock()
 	lastErr := p.lastError
 	h.mu.Unlock()
+	if status == StatusReady {
+		lastErr = ""
+	}
 	h.updateStatus(p, status, lastErr)
 }
 

@@ -348,8 +348,9 @@ func TestPluginCrashRestartsWithBackoff(t *testing.T) {
 	if err := e.db.QueryRow(`SELECT restarts_24h FROM plugins WHERE id = 'fake'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("restarts_24h in db = %d, %v", n, err)
 	}
-	if s := e.status(t, "fake"); !strings.Contains(s.LastError, "exit") {
-		t.Fatalf("last error %q", s.LastError)
+	// Ready again: the crash is over, its message no longer shown (restarts_24h tells it).
+	if s := e.status(t, "fake"); s.LastError != "" {
+		t.Fatalf("last error after recovery %q", s.LastError)
 	}
 }
 
