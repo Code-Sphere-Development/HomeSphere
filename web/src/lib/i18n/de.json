@@ -752,7 +752,10 @@
     "table": {
       "actions": "Aktionen",
       "empty": "Keine Einträge.",
-      "more": "Mehr laden"
+      "more": "Mehr laden",
+      "sort_by": "Sortieren nach",
+      "sort_asc": "Aufsteigend",
+      "sort_desc": "Absteigend"
     },
     "schema": {
       "required": "Pflichtfeld.",

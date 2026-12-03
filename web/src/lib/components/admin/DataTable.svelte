@@ -117,6 +117,29 @@
   </label>
 {/if}
 
+{#if rows.length > 1 && columns.some((c) => c.sortable)}
+  <!-- Phone (card layout): the column headers are hidden, so the sort order is chosen here. -->
+  <div class="sortbar">
+    <label class="field">
+      <span>{t('admin.table.sort_by')}</span>
+      <select value={sort.key} onchange={(e) => (sort = { key: e.currentTarget.value, dir: 'asc' })}>
+        {#each columns.filter((c) => c.sortable || c.key === sort.key) as col (col.key)}
+          <option value={col.key}>{col.label}</option>
+        {/each}
+      </select>
+    </label>
+    <button
+      type="button"
+      class="secondary dir"
+      aria-label={sort.dir === 'asc' ? t('admin.table.sort_asc') : t('admin.table.sort_desc')}
+      title={sort.dir === 'asc' ? t('admin.table.sort_asc') : t('admin.table.sort_desc')}
+      onclick={() => (sort = { key: sort.key, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}
+    >
+      <span aria-hidden="true">{sort.dir === 'asc' ? '▲' : '▼'}</span>
+    </button>
+  </div>
+{/if}
+
 <div class="wrap">
   <table aria-label={caption}>
     <thead>
@@ -153,7 +176,7 @@
           }}
         >
           {#each columns as col (col.key)}
-            <td>
+            <td data-label={col.label}>
               {#if cell}{@render cell(row, col, text(valueOf(row, col)))}{:else}{text(valueOf(row, col))}{/if}
             </td>
           {/each}
@@ -214,6 +237,17 @@
     letter-spacing: inherit;
     text-transform: inherit;
   }
+  /* Touch (tablet): the sortable header is a full-size tap target. */
+  @media (pointer: coarse) {
+    .head {
+      display: inline-flex;
+      align-items: center;
+      min-height: var(--control-height);
+    }
+    th {
+      padding-block: 0;
+    }
+  }
   /* Same buttons as everywhere; they wrap instead of being cut off. */
   .acts-row {
     display: flex;
@@ -237,6 +271,102 @@
   .search {
     max-width: 20rem;
     margin-bottom: var(--space-4); /* as a filter bar (.filters) */
+  }
+  .sortbar {
+    display: none;
+  }
+  /*
+   * Phone: no sideways scrolling table (its actions column would sit out of
+   * sight) but one card per row with "label: value" pairs; the actions
+   * follow below. The sort order is chosen in the sort bar above.
+   */
+  @media (max-width: 600px) {
+    .search {
+      max-width: none;
+    }
+    .sortbar {
+      display: flex;
+      align-items: end;
+      gap: var(--space-2);
+      margin-bottom: var(--space-3);
+    }
+    .sortbar .field {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .sortbar select {
+      width: 100%;
+      min-width: 0;
+    }
+    .sortbar .dir {
+      flex: none;
+      width: var(--control-height);
+      padding: 0;
+    }
+    .wrap {
+      overflow: visible;
+      background: none;
+      box-shadow: none;
+    }
+    table,
+    tbody {
+      display: block;
+    }
+    thead {
+      /* hidden visually, kept for assistive technology */
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    thead tr {
+      display: block;
+    }
+    tbody tr {
+      display: block;
+      margin-bottom: var(--space-3);
+      padding: var(--space-1) var(--space-3);
+      border-radius: var(--radius-l);
+      background: var(--color-surface-raised);
+      box-shadow: var(--shadow-1);
+    }
+    td {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 36%) minmax(0, 1fr);
+      gap: var(--space-3);
+      align-items: baseline;
+      padding: var(--space-2) 0;
+      overflow-wrap: anywhere;
+    }
+    td:first-child {
+      border-top: 0;
+    }
+    td:empty {
+      display: none;
+    }
+    td::before {
+      content: attr(data-label);
+      font-size: var(--font-size-xs);
+      font-weight: 650;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--color-text-muted);
+    }
+    td.acts {
+      display: block;
+      padding-block: var(--space-3);
+    }
+    td.acts::before {
+      content: none;
+    }
+    .acts-row {
+      justify-content: flex-start;
+    }
+    .acts-row :global(button),
+    .acts-row :global(a.btn) {
+      min-height: var(--control-height);
+    }
   }
   .sr {
     position: absolute;

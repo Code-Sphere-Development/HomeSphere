@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { locale } from '$lib/i18n';
 import type { Component } from 'svelte';
 import DataTableGeneric from './DataTable.svelte';
@@ -96,4 +96,24 @@ test('a column the user cannot sort announces no sort order, even when it carrie
   render(DataTable, { ...base, columns: [{ key: 'name', label: 'Name', sortValue: (r: Row) => r.pos }], defaultSort: { key: 'name', dir: 'asc' } });
   expect(names()).toEqual(['Flur', 'Küche', 'Bad']);
   expect(screen.getByRole('columnheader', { name: 'Name' }).hasAttribute('aria-sort')).toBe(false);
+});
+
+test('every cell carries its column label for the phone card layout', () => {
+  render(DataTable, { ...base, defaultSort: { key: 'name', dir: 'asc' } });
+  const first = screen.getAllByRole('row')[1].querySelectorAll('td');
+  expect([...first].map((td) => td.getAttribute('data-label'))).toEqual(['Name', 'Position']);
+});
+
+test('the phone sort bar chooses column and direction; it is absent without sortable columns', async () => {
+  const { container, unmount } = render(DataTable, { ...base, defaultSort: { key: 'name', dir: 'asc' } });
+  const bar = container.querySelector('.sortbar') as HTMLElement;
+  expect(bar).toBeTruthy();
+  await fireEvent.change(within(bar).getByRole('combobox'), { target: { value: 'pos' } });
+  expect(names()).toEqual(['Flur', 'Küche', 'Bad']);
+  await fireEvent.click(within(bar).getByRole('button', { name: 'Aufsteigend' }));
+  expect(names()).toEqual(['Bad', 'Küche', 'Flur']);
+  expect(within(bar).getByRole('button', { name: 'Absteigend' })).toBeTruthy();
+  unmount();
+  const none = render(DataTable, { ...base, columns: [{ key: 'name', label: 'Name' }], defaultSort: { key: 'name', dir: 'asc' } });
+  expect(none.container.querySelector('.sortbar')).toBeNull();
 });

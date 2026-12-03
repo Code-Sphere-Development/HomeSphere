@@ -77,8 +77,8 @@ test('each room shows how many devices it has (0 when the core sent none)', asyn
 test('the list shows the floor read-only; it is chosen in the edit dialog', async () => {
   render(Page);
   await screen.findByText('Küche');
-  // No floor select in the rows: the only selects come with the dialog.
-  expect(screen.queryAllByRole('combobox')).toHaveLength(0);
+  // No floor select in the rows: the only selects come with the dialog (and the phone sort bars of the tables).
+  expect(screen.queryAllByRole('combobox').filter((c) => !c.closest('.sortbar'))).toHaveLength(0);
   expect(within(screen.getByRole('table', { name: 'Erdgeschoss' })).getByText('Erdgeschoss')).toBeTruthy();
 
   // Rows in floor order: Küche (EG), Bad (OG), Garten (without floor).
