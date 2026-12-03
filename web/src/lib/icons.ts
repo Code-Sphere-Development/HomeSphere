@@ -1,4 +1,10 @@
 import {
+  mdiAccountMultiple,
+  mdiCalendarCheck,
+  mdiCalendarMonth,
+  mdiCalendarText,
+  mdiWeatherPartlyCloudy,
+  mdiWindowOpenVariant,
   mdiCalendarClock,
   mdiAccount,
   mdiBullhorn,
@@ -100,6 +106,12 @@ import {
  */
 const named: Record<string, string> = {
   account: mdiAccount,
+  'account-multiple': mdiAccountMultiple,
+  'calendar-check': mdiCalendarCheck,
+  'calendar-month': mdiCalendarMonth,
+  'calendar-text': mdiCalendarText,
+  'weather-partly-cloudy': mdiWeatherPartlyCloudy,
+  'window-open-variant': mdiWindowOpenVariant,
   'air-filter': mdiAirFilter,
   'alarm-light': mdiAlarmLight,
   'alert-circle-outline': mdiAlertCircleOutline,

@@ -11,8 +11,28 @@ export interface PaletteRef {
   area_id?: string;
 }
 
+/** The gallery's categories, in the order they are listed. */
+export type Category = 'devices' | 'info' | 'calendar' | 'energy' | 'media' | 'plugins' | 'other';
+export const CATEGORIES: Category[] = ['devices', 'info', 'calendar', 'energy', 'media', 'plugins', 'other'];
+
+/** The category of a widget type bound to nothing (or an info chip): by what it shows. */
+export function categoryOfType(type: string): Category {
+  if (/^[px]-/.test(type)) return 'plugins';
+  if (/^(calendar_|info_calendar|info_tasks$|task_list$|chore_week$)/.test(type)) return 'calendar';
+  if (/^(energy_|power_list$|info_power$|info_energy$)/.test(type)) return 'energy';
+  if (/^(media|camera|printer)/.test(type)) return 'media';
+  if (/^(weather|presence|health_|battery_list|temperature_list|opening_list|info_)/.test(type)) return 'info';
+  return 'other';
+}
+
+/** The category of something bound to a device: cameras and players are media, everything else a device. */
+function categoryOfDisplayType(displayType: string): Category {
+  return displayType === 'media_player' || displayType === 'camera' ? 'media' : 'devices';
+}
+
 export interface PaletteEntry {
   key: string;
+  category: Category;
   kind: 'capability' | 'group' | 'area' | 'widget';
   label: string;
   /** Second line: device kind, area, display type. */
@@ -62,6 +82,7 @@ export function paletteEntries(devices: Device[], areas: Area[], list: List = re
       if (!has('group')) continue;
       out.push({
         key: `g:${d.id}`,
+        category: 'devices',
         kind: 'group',
         label: d.name,
         detail: [t('editor.kind.group'), area].filter(Boolean).join(' · '),
@@ -78,6 +99,7 @@ export function paletteEntries(devices: Device[], areas: Area[], list: List = re
       const types = [suggested, ...list({ displayType: c.display_type }).map((w) => w.spec.type).filter((x) => x !== suggested)];
       out.push({
         key: `c:${c.id}`,
+        category: categoryOfDisplayType(c.display_type),
         kind: 'capability',
         label: c.name ? `${d.name}: ${c.name}` : d.name,
         detail: [displayTypeName(c.display_type), area].filter(Boolean).join(' · '),
@@ -92,6 +114,7 @@ export function paletteEntries(devices: Device[], areas: Area[], list: List = re
     for (const a of areas) {
       out.push({
         key: `a:${a.id}`,
+        category: 'devices',
         kind: 'area',
         label: a.name,
         detail: t('editor.kind.area'),
@@ -106,6 +129,7 @@ export function paletteEntries(devices: Device[], areas: Area[], list: List = re
     if (w.spec.binding !== 'none') continue;
     out.push({
       key: `w:${w.spec.type}`,
+      category: categoryOfType(w.spec.type),
       kind: 'widget',
       label: w.spec.title[l],
       detail: t('editor.kind.widget'),
@@ -125,4 +149,16 @@ export function searchPalette(entries: PaletteEntry[], query: string): PaletteEn
   const words = query.toLocaleLowerCase(get(locale)).split(/\s+/).filter(Boolean);
   if (words.length === 0) return entries;
   return entries.filter((e) => words.every((w) => e.haystack.includes(w)));
+}
+
+/** How many entries each category has (only those with entries are shown). */
+export function categoryCounts(entries: PaletteEntry[]): Map<Category, number> {
+  const m = new Map<Category, number>();
+  for (const e of entries) m.set(e.category, (m.get(e.category) ?? 0) + 1);
+  return m;
+}
+
+/** The entries of one category (`null`: all); order kept. */
+export function inCategory(entries: PaletteEntry[], category: Category | null): PaletteEntry[] {
+  return category === null ? entries : entries.filter((e) => e.category === category);
 }

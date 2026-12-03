@@ -18,6 +18,7 @@
     children,
     footer,
     wide = false,
+    xwide = false,
     closable = false,
     backdropCancel = false
   }: {
@@ -26,6 +27,8 @@
     children: Snippet;
     footer?: Snippet;
     wide?: boolean;
+    /** A gallery: room for a grid of cards. */
+    xwide?: boolean;
     closable?: boolean;
     backdropCancel?: boolean;
   } = $props();
@@ -82,7 +85,7 @@
     downOnBackdrop = false;
   }}
 >
-  <div class="dialog" class:wide class:framed={!!footer} role="dialog" aria-modal="true" aria-labelledby={id} bind:this={box} {onkeydown} tabindex="-1">
+  <div class="dialog" class:wide class:xwide class:framed={!!footer} role="dialog" aria-modal="true" aria-labelledby={id} bind:this={box} {onkeydown} tabindex="-1">
     <div class="head">
       <h2 {id}>{title}</h2>
       {#if closable}
@@ -164,6 +167,9 @@
   }
   .dialog.wide {
     width: min(36rem, 100%);
+  }
+  .dialog.xwide {
+    width: min(60rem, 100%);
   }
   /* Form fields fill the body and may shrink: a long option text never makes
      the content wider than the dialog (no sideways scrolling). Controls
