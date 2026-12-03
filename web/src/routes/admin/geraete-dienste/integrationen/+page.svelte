@@ -7,6 +7,7 @@
   import Icon from '$lib/components/Icon.svelte';
   import AddDeviceDialog from '$lib/components/admin/AddDeviceDialog.svelte';
   import { BUILTIN_INTEGRATIONS } from '$lib/builtin-integrations';
+  import { tileColor } from '$lib/tile-color';
 
   /**
    * The Integrationen tab: every plugin; each opens the list of its devices
@@ -64,7 +65,7 @@
       {#each shown as it (it.id)}
         <li>
           <a href={it.href}>
-            <span class="sym"><Icon path={it.icon} size="1.5rem" /></span>
+            <span class="sym" style:--tile={tileColor(it.id)}><Icon path={it.icon} size="1.5rem" /></span>
             <span class="name" title={it.label}>{it.label}</span>
           </a>
         </li>
@@ -124,8 +125,9 @@
     width: 3rem;
     height: 3rem;
     border-radius: var(--radius-m);
-    background: var(--color-accent-soft);
-    color: var(--color-accent);
+    /* Each integration its own colour (stable per id), softly tinted. */
+    background: color-mix(in srgb, var(--tile, var(--color-accent)) 16%, transparent);
+    color: var(--tile, var(--color-accent));
   }
   .name {
     font-weight: 600;
