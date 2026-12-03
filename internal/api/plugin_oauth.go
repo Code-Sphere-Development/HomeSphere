@@ -74,42 +74,51 @@ type oauthState struct {
 }
 
 const (
-	oauthStateTTL  = 10 * time.Minute
-	maxOAuthStates = 200
+	oauthStateTTL            = 10 * time.Minute
+	maxOAuthStatesPerSession = 5
+	maxOAuthStates           = 2000
 )
 
-// issue creates a state for the session and plugin.
-func (o *oauthStates) issue(session, plugin string, now time.Time) string {
+// issue creates a state for the session and plugin. A session holds at most
+// maxOAuthStatesPerSession states (a new one evicts that session's own
+// oldest, never another session's); the store as a whole is a memory guard:
+// at maxOAuthStates it refuses to issue (ok false) instead of evicting.
+func (o *oauthStates) issue(session, plugin string, now time.Time) (state string, ok bool) {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
 		panic(err) // the system's random source is gone
 	}
-	state := base64.RawURLEncoding.EncodeToString(b)
+	state = base64.RawURLEncoding.EncodeToString(b)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.m == nil {
 		o.m = map[string]oauthState{}
 	}
+	own, oldest := 0, ""
 	for k, v := range o.m {
 		if now.After(v.expires) {
 			delete(o.m, k)
+			continue
 		}
-	}
-	for len(o.m) >= maxOAuthStates { // drop the oldest
-		oldest := ""
-		for k, v := range o.m {
+		if v.session == session {
+			own++
 			if oldest == "" || v.expires.Before(o.m[oldest].expires) {
 				oldest = k
 			}
 		}
+	}
+	if own >= maxOAuthStatesPerSession {
 		delete(o.m, oldest)
+	} else if len(o.m) >= maxOAuthStates {
+		return "", false
 	}
 	o.m[state] = oauthState{session: session, plugin: plugin, expires: now.Add(oauthStateTTL)}
-	return state
+	return state, true
 }
 
-// consume checks and uses up a state: it must be known, unexpired, issued
-// for this session and plugin. Any attempt uses the state up.
+// consume uses up a state if it is known, unexpired and was issued for this
+// session and plugin. Anything else (including another session's attempt)
+// leaves the store untouched, except that an expired entry is swept.
 func (o *oauthStates) consume(state, session, plugin string, now time.Time) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -117,8 +126,15 @@ func (o *oauthStates) consume(state, session, plugin string, now time.Time) bool
 	if !ok {
 		return false
 	}
+	if now.After(v.expires) {
+		delete(o.m, state)
+		return false
+	}
+	if v.session != session || v.plugin != plugin {
+		return false
+	}
 	delete(o.m, state)
-	return !now.After(v.expires) && v.session == session && v.plugin == plugin
+	return true
 }
 
 func (s *server) oauthNow() time.Time {
@@ -250,8 +266,13 @@ func (s *server) oauthRedirectURIAction(w http.ResponseWriter, r *http.Request, 
 		return true
 	}
 	info := s.oauthRedirectURI(r, p.ID)
+	state, ok := s.oauthStates.issue(a.session.IDHash, p.ID, s.oauthNow())
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, CodeUnavailable, "too many sign-ins in progress")
+		return true
+	}
 	res := map[string]any{"redirect_uri": info.URI, "source": info.Source, "usable": info.Usable, "hint": info.Hint,
-		"state": s.oauthStates.issue(a.session.IDHash, p.ID, s.oauthNow())}
+		"state": state}
 	writeJSON(w, http.StatusOK, map[string]any{"result": res})
 	return true
 }

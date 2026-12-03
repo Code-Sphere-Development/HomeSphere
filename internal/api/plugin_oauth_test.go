@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -381,20 +382,21 @@ func TestOAuthCallbackStateIsPlatformOwned(t *testing.T) {
 	if reach() != 0 {
 		t.Fatal("a rejected callback reached the plugin")
 	}
-	// ... which is used up by that attempt.
-	rejected(admin.get(oauthPath+"?code=C&state="+st, ""))
-	// A state issued for another plugin.
+	// A foreign attempt does not use it up: the owner's callback still works.
+	// A state issued for another plugin is refused here and stays good there.
 	other := issueState(t, admin, "other")
 	rejected(admin.get(oauthPath+"?code=C&state="+other, ""))
+	if r := admin.get("/api/v1/plugins/other/oauth/callback?code=C&state="+other, ""); r.status != http.StatusFound {
+		t.Fatalf("state of the other plugin: %d %s", r.status, r.raw)
+	}
 	// The same state works once, then never again.
-	st = issueState(t, admin, "gcal")
 	if r := admin.get(oauthPath+"?code=C&state="+st, ""); r.status != http.StatusFound {
 		t.Fatalf("valid state: %d %s", r.status, r.raw)
 	}
 	rejected(admin.get(oauthPath+"?code=C&state="+st, ""))
 	// Errors reported by the service need the state as well.
 	rejected(admin.get(oauthPath+"?error=access_denied&state=made-up", ""))
-	if reach() != 1 {
+	if reach() != 2 {
 		t.Fatalf("plugin calls: %v", e.plugins.actions)
 	}
 	// The pseudo action needs a session: a token has none.
@@ -406,19 +408,59 @@ func TestOAuthCallbackStateIsPlatformOwned(t *testing.T) {
 func TestOAuthStatesExpireAndAreBounded(t *testing.T) {
 	var o oauthStates
 	now := time.Now()
-	st := o.issue("s", "p", now)
+	issue := func(session string) string {
+		st, ok := o.issue(session, "p", now)
+		if !ok {
+			t.Fatal("issue refused")
+		}
+		return st
+	}
+	st := issue("s")
 	if o.consume(st, "s", "p", now.Add(oauthStateTTL+time.Second)) {
 		t.Fatal("expired state accepted")
 	}
-	st = o.issue("s", "p", now)
+	st = issue("s")
 	if !o.consume(st, "s", "p", now.Add(oauthStateTTL-time.Second)) {
 		t.Fatal("fresh state refused")
 	}
-	for i := 0; i < maxOAuthStates*3; i++ {
-		o.issue("s", "p", now)
+	// A foreign or wrong-plugin attempt neither succeeds nor spends the state.
+	st = issue("a")
+	if o.consume(st, "b", "p", now) || o.consume(st, "a", "q", now) {
+		t.Fatal("state accepted for another session or plugin")
 	}
-	if len(o.m) > maxOAuthStates {
-		t.Fatalf("%d states kept", len(o.m))
+	if !o.consume(st, "a", "p", now) {
+		t.Fatal("a foreign attempt spent the state")
+	}
+	// One session cannot push out the states of another; it only loses its own oldest.
+	keep := issue("victim")
+	first := issue("greedy")
+	for i := 0; i < maxOAuthStatesPerSession+3; i++ {
+		issue("greedy")
+	}
+	if !o.consume(keep, "victim", "p", now) {
+		t.Fatal("another session evicted a state")
+	}
+	if o.consume(first, "greedy", "p", now) {
+		t.Fatal("the oldest state of a greedy session survived")
+	}
+	n := 0
+	for _, v := range o.m {
+		if v.session == "greedy" {
+			n++
+		}
+	}
+	if n != maxOAuthStatesPerSession {
+		t.Fatalf("session holds %d states, want %d", n, maxOAuthStatesPerSession)
+	}
+	// The global limit refuses instead of evicting.
+	var g oauthStates
+	for i := 0; i < maxOAuthStates; i++ {
+		if _, ok := g.issue(fmt.Sprint("s", i), "p", now); !ok {
+			t.Fatalf("refused early at %d", i)
+		}
+	}
+	if _, ok := g.issue("one-more", "p", now); ok || len(g.m) != maxOAuthStates {
+		t.Fatalf("limit not enforced: %d", len(g.m))
 	}
 }
 
