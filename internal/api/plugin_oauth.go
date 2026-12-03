@@ -69,21 +69,21 @@ type oauthStates struct {
 }
 
 type oauthState struct {
-	session, plugin string
-	expires         time.Time
+	user, session, plugin string
+	expires               time.Time
 }
 
 const (
-	oauthStateTTL            = 10 * time.Minute
-	maxOAuthStatesPerSession = 5
-	maxOAuthStates           = 2000
+	oauthStateTTL         = 10 * time.Minute
+	maxOAuthStatesPerUser = 5
+	maxOAuthStates        = 2000
 )
 
-// issue creates a state for the session and plugin. A session holds at most
-// maxOAuthStatesPerSession states (a new one evicts that session's own
-// oldest, never another session's); the store as a whole is a memory guard:
+// issue creates a state for the user's session and plugin. A user holds at
+// most maxOAuthStatesPerUser states (a new one evicts that user's own oldest,
+// never another user's); the store as a whole is a memory guard:
 // at maxOAuthStates it refuses to issue (ok false) instead of evicting.
-func (o *oauthStates) issue(session, plugin string, now time.Time) (state string, ok bool) {
+func (o *oauthStates) issue(user, session, plugin string, now time.Time) (state string, ok bool) {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
 		panic(err) // the system's random source is gone
@@ -100,20 +100,31 @@ func (o *oauthStates) issue(session, plugin string, now time.Time) (state string
 			delete(o.m, k)
 			continue
 		}
-		if v.session == session {
+		if v.user == user {
 			own++
 			if oldest == "" || v.expires.Before(o.m[oldest].expires) {
 				oldest = k
 			}
 		}
 	}
-	if own >= maxOAuthStatesPerSession {
+	if own >= maxOAuthStatesPerUser {
 		delete(o.m, oldest)
 	} else if len(o.m) >= maxOAuthStates {
 		return "", false
 	}
-	o.m[state] = oauthState{session: session, plugin: plugin, expires: now.Add(oauthStateTTL)}
+	o.m[state] = oauthState{user: user, session: session, plugin: plugin, expires: now.Add(oauthStateTTL)}
 	return state, true
+}
+
+// dropSession forgets the states of a session (sign-out).
+func (o *oauthStates) dropSession(session string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for k, v := range o.m {
+		if v.session == session {
+			delete(o.m, k)
+		}
+	}
 }
 
 // consume uses up a state if it is known, unexpired and was issued for this
@@ -266,7 +277,7 @@ func (s *server) oauthRedirectURIAction(w http.ResponseWriter, r *http.Request, 
 		return true
 	}
 	info := s.oauthRedirectURI(r, p.ID)
-	state, ok := s.oauthStates.issue(a.session.IDHash, p.ID, s.oauthNow())
+	state, ok := s.oauthStates.issue(a.user.ID, a.session.IDHash, p.ID, s.oauthNow())
 	if !ok {
 		writeError(w, http.StatusServiceUnavailable, CodeUnavailable, "too many sign-ins in progress")
 		return true

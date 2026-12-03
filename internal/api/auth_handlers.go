@@ -400,6 +400,7 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.sandbox.DropSession(a.session.IDHash)
+		s.oauthStates.dropSession(a.session.IDHash)
 		s.record(ctx, securityEntry(a.auditActor(), "auth.logout", "user", a.user.ID, a.user.DisplayName,
 			map[string]any{"ip": ClientIP(ctx), "client_id": a.session.ClientID}, audit.ResultOK))
 		// The device's push subscriptions would deliver this user's
