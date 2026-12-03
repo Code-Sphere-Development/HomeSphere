@@ -77,14 +77,14 @@ test('requests go to the admin routes; the HA id is encoded', async () => {
 
 test('unavailableInfo: no_plugin points to the marketplace, the other reasons to the plugins', () => {
   expect(unavailableInfo('no_plugin')).toEqual({
-    text: 'Das Plugin „Home Assistant“ (Repo HSP-HA-Import) ist nicht installiert. Installiere es über Erweiterungen › Marktplatz oder lege es von Hand in ein Plugin-Verzeichnis.',
-    href: '/admin/market',
+    text: 'Das Plugin „Home Assistant“ (Repo HSP-HA-Import) ist nicht installiert. Installiere es über den Marktplatz oder lege es von Hand in ein Plugin-Verzeichnis.',
+    href: '/admin/marktplatz/entdecken',
     link: de.haimport.empty.market
   });
-  expect(unavailableInfo('not_running')).toEqual({ text: de.haimport.empty.not_running, href: '/admin/plugins', link: de.haimport.empty.plugins });
+  expect(unavailableInfo('not_running')).toEqual({ text: de.haimport.empty.not_running, href: '/admin/marktplatz/installiert?type=plugin', link: de.haimport.empty.plugins });
   expect(unavailableInfo('').text).toBe(de.haimport.empty.unreachable);
   setLocale('en');
-  expect(unavailableInfo('no_plugin').text).toBe('The “Home Assistant” plugin (repo HSP-HA-Import) is not installed. Install it from Extensions › Marketplace or place it in a plugin directory by hand.');
+  expect(unavailableInfo('no_plugin').text).toBe('The “Home Assistant” plugin (repo HSP-HA-Import) is not installed. Install it from the Marketplace or place it in a plugin directory by hand.');
 });
 
 test('the HA import is available only with the bridge plugin (hass)', () => {

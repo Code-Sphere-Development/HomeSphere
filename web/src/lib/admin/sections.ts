@@ -24,6 +24,7 @@ import {
   mdiRobot,
   mdiServerOutline,
   mdiShieldKeyOutline,
+  mdiSourceBranch,
   mdiStorefrontOutline,
   mdiTextBoxSearchOutline,
   mdiTuneVariant,
@@ -117,15 +118,19 @@ const page = (path: string, label: string, desc: string, icon: string): AdminPag
 });
 
 /**
- * The pages of "Erweiterungen" in their order: the marketplace first (with
- * the number of available updates), then what is installed.
+ * The tabs of the Marktplatz (one page): what is installed (plugins, widget
+ * packages, apps; with the number of available updates), the marketplace to
+ * discover more, and the sources. The package pages and the plugin settings
+ * (/admin/plugins/<id>) lead back to the Installiert tab.
  */
-export const EXTENSION_PAGES: AdminPage[] = [
-  { ...page('market', 'market.title', 'market', mdiStorefrontOutline), badge: 'market_updates' },
-  page('plugins', 'admin.plugins.title', 'plugins', mdiPuzzleOutline),
-  page('widgets', 'admin.widgets.title', 'widgets', mdiWidgetsOutline),
-  page('apps', 'admin.apps.title', 'apps', mdiApps)
+export const MARKETPLACE_TABS: AdminPage[] = [
+  { ...page('marktplatz/installiert', 'market.tabs.installed', 'market_installed', mdiPuzzleOutline), badge: 'market_updates', related: ['/admin/plugins'] },
+  page('marktplatz/entdecken', 'market.tabs.discover', 'market_discover', mdiStorefrontOutline),
+  page('marktplatz/quellen', 'market.tabs.sources', 'market_sources', mdiSourceBranch)
 ];
+
+/** The pages of "Erweiterungen" (what is neither package nor plugin): the embedded web apps. */
+export const EXTENSION_PAGES: AdminPage[] = [page('apps', 'admin.apps.title', 'apps', mdiApps)];
 
 /** The areas of the Verwaltung, in a fixed order (by how often an admin uses them); their pages in a fixed order, too. */
 export const ADMIN_AREAS: AdminArea[] = [
@@ -212,8 +217,18 @@ export const ADMIN_AREAS: AdminArea[] = [
     pages: [page('calendars', 'admin.calendars.title', 'calendars', mdiCalendarMonthOutline)]
   },
   {
-    id: 'extensions',
+    id: 'marketplace',
     tone: '--color-tile-pink',
+    slug: 'marktplatz',
+    label: 'market.title',
+    description: 'hub.areas_desc.marketplace',
+    icon: mdiStorefrontOutline,
+    defaultTab: '/admin/marktplatz/installiert',
+    pages: MARKETPLACE_TABS
+  },
+  {
+    id: 'extensions',
+    tone: '--color-tile-amber',
     slug: 'erweiterungen',
     label: 'hub.areas.extensions',
     description: 'hub.areas_desc.extensions',

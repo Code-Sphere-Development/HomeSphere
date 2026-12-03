@@ -353,13 +353,16 @@
       "mqtt": "Built-in MQTT broker",
       "plugin_page": "Integration {name}",
       "plugin": "Page of the integration",
-      "market": "Plugins, widgets, templates and apps from sources",
+      "market": "Plugins, widgets and apps from sources",
       "tasks": "Lists, reminders and rights",
       "calendars": "Sources, calendars and access",
       "plugin_settings": "Settings and actions",
       "integration_devices": "Devices, settings and pages",
       "floors": "Floors and their order",
-      "zones": "Zones such as home, parking lot or work, with a location"
+      "zones": "Zones such as home, parking lot or work, with a location",
+      "market_installed": "Manage and update plugins, widget packages and apps",
+      "market_discover": "Find and install packages from the sources",
+      "market_sources": "Marketplace sources, GitHub repositories and manual packages"
     },
     "areas": {
       "users": "Users",
@@ -369,7 +372,7 @@
       "automation": "Automations",
       "notifications": "Notifications",
       "integrations": "Integrations",
-      "extensions": "Extensions",
+      "extensions": "Apps",
       "system": "System",
       "network": "Network",
       "tasks": "Tasks",
@@ -383,14 +386,15 @@
       "automation": "Automations and helpers",
       "notifications": "Channels and rules for notifications",
       "integrations": "Pages of the plugins",
-      "extensions": "Marketplace, plugins, widget packages, apps",
+      "extensions": "Embedded web apps",
       "system": "Settings, health, backup, log, MQTT, HA import",
       "network": "Zigbee, Matter and radio hardware",
       "tasks": "Lists, reminders and rights",
-      "calendars": "Sources, calendars and access"
+      "calendars": "Sources, calendars and access",
+      "marketplace": "Install, update and manage sources"
     },
     "not_found_title": "Page not found",
-    "no_integrations": "No integration with pages of its own is active. Enable plugins under Extensions › Plugins.",
+    "no_integrations": "No integration with pages of its own is active. Enable plugins under Marketplace › Installed.",
     "integrations_search": "Search integrations …"
   },
   "nav": {
@@ -3281,7 +3285,7 @@
     "intro": "Imports automations from Home Assistant as disabled rules. The bridge only reads Home Assistant; nothing in Home Assistant is changed, switched off or reloaded. What cannot be translated is left out and listed below – please review every imported rule before enabling it.",
     "back": "Back to automations",
     "empty": {
-      "no_plugin": "The “Home Assistant” plugin (repo HSP-HA-Import) is not installed. Install it from Extensions › Marketplace or place it in a plugin directory by hand.",
+      "no_plugin": "The “Home Assistant” plugin (repo HSP-HA-Import) is not installed. Install it from the Marketplace or place it in a plugin directory by hand.",
       "not_running": "The Home Assistant bridge is enabled but not running right now. Check its status under Plugins.",
       "unreachable": "The Home Assistant bridge is ready, but Home Assistant did not deliver the automations. Check the connection in the bridge's configuration.",
       "plugins": "Go to plugins",
@@ -3464,7 +3468,7 @@
       },
       "failed": "The operation failed: {error}",
       "done": "Done.",
-      "plugin_disabled": "New plugins start disabled. Enable it under Administration › Extensions › Plugins."
+      "plugin_disabled": "New plugins start disabled. Enable it under Administration › Marketplace › Installed."
     },
     "confirm": {
       "title": "Install “{name}”?",
@@ -3496,7 +3500,7 @@
     },
     "installed": {
       "title": "Installed",
-      "empty": "No packages from the marketplace installed yet.",
+      "empty": "Nothing installed yet.",
       "name": "Name",
       "type": "Type",
       "version": "Version",
@@ -3510,7 +3514,23 @@
         "installing": "Installing",
         "failed": "Failed",
         "removing": "Removing"
-      }
+      },
+      "kind": "Kind",
+      "all": "All",
+      "plugin": "Plugins",
+      "widget": "Widget packages",
+      "app": "Apps",
+      "restarts": "{n} restarts in 24 h",
+      "restarts_one": "1 restart in 24 h",
+      "updated": "Updated",
+      "github_type": "Kind of package",
+      "github_plugin": "Plugin",
+      "github_widget": "Widget package",
+      "upload_button": "Upload widget package",
+      "github_title": "Install from GitHub",
+      "list": "Installed packages",
+      "widget_detail": "Binding: {binding} · {size} · by {by}",
+      "trust_widget": "I trust this repository and want to install the widget package."
     },
     "sources": {
       "title": "Sources",
@@ -3580,6 +3600,21 @@
       "upload": "Uploaded",
       "manage": "Manage in the marketplace",
       "github": "GitHub"
+    },
+    "tabs": {
+      "installed": "Installed",
+      "discover": "Discover",
+      "sources": "Sources"
+    },
+    "badge": {
+      "builtin": "Built in",
+      "official": "Official",
+      "community": "Community · {source}",
+      "github": "Unchecked · {repo}",
+      "manual": "Uploaded manually",
+      "note_plugin": "Not checked by HomeSphere. The plugin runs with its own rights on this server.",
+      "note_widget": "Not checked by HomeSphere. The widget runs sandboxed but receives the data of its tile.",
+      "note_app": "Not checked by HomeSphere. The app runs with the rights the supervisor gives it."
     }
   },
   "floors": {

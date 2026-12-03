@@ -353,13 +353,16 @@
       "mqtt": "Eingebauter MQTT-Broker",
       "plugin_page": "Integration {name}",
       "plugin": "Seite der Integration",
-      "market": "Plugins, Widgets, Vorlagen und Apps aus Quellen",
+      "market": "Plugins, Widgets und Apps aus Quellen",
       "tasks": "Listen, Erinnerungen und Rechte",
       "calendars": "Quellen, Kalender und Rechte",
       "plugin_settings": "Einstellungen und Aktionen",
       "integration_devices": "Geräte, Einstellungen und Seiten",
       "floors": "Etagen und ihre Reihenfolge",
-      "zones": "Bereiche wie Wohnung, Parkplatz oder Arbeit mit Ort"
+      "zones": "Bereiche wie Wohnung, Parkplatz oder Arbeit mit Ort",
+      "market_installed": "Plugins, Widget-Pakete und Apps verwalten und aktualisieren",
+      "market_discover": "Pakete aus den Quellen suchen und installieren",
+      "market_sources": "Marktplatz-Quellen, GitHub-Repositorys und manuelle Pakete"
     },
     "areas": {
       "users": "Benutzer",
@@ -369,7 +372,7 @@
       "automation": "Automationen",
       "notifications": "Mitteilungen",
       "integrations": "Integrationen",
-      "extensions": "Erweiterungen",
+      "extensions": "Apps",
       "system": "System",
       "network": "Netzwerk",
       "tasks": "Aufgaben",
@@ -383,14 +386,15 @@
       "automation": "Automationen und Helfer",
       "notifications": "Kanäle und Regeln für Mitteilungen",
       "integrations": "Seiten der Plugins",
-      "extensions": "Marktplatz, Plugins, Widget-Pakete, Apps",
+      "extensions": "Eingebundene Web-Apps",
       "system": "Einstellungen, Zustand, Sicherung, Protokoll, MQTT, HA-Import",
       "network": "Zigbee, Matter und Funk-Hardware",
       "tasks": "Listen, Erinnerungen und Rechte",
-      "calendars": "Quellen, Kalender und Rechte"
+      "calendars": "Quellen, Kalender und Rechte",
+      "marketplace": "Installieren, aktualisieren und Quellen verwalten"
     },
     "not_found_title": "Seite nicht gefunden",
-    "no_integrations": "Keine Integration mit eigenen Seiten aktiv. Plugins aktivierst du unter Erweiterungen › Plugins.",
+    "no_integrations": "Keine Integration mit eigenen Seiten aktiv. Plugins aktivierst du unter Marktplatz › Installiert.",
     "integrations_search": "Integration suchen …"
   },
   "nav": {
@@ -3281,7 +3285,7 @@
     "intro": "Übernimmt Automationen aus Home Assistant als deaktivierte Regeln. Die Brücke liest Home Assistant nur; in Home Assistant wird nichts geändert, abgeschaltet oder neu geladen. Nicht Übersetzbares wird weggelassen und unten aufgeführt – bitte jede übernommene Regel vor dem Einschalten prüfen.",
     "back": "Zu den Automationen",
     "empty": {
-      "no_plugin": "Das Plugin „Home Assistant“ (Repo HSP-HA-Import) ist nicht installiert. Installiere es über Erweiterungen › Marktplatz oder lege es von Hand in ein Plugin-Verzeichnis.",
+      "no_plugin": "Das Plugin „Home Assistant“ (Repo HSP-HA-Import) ist nicht installiert. Installiere es über den Marktplatz oder lege es von Hand in ein Plugin-Verzeichnis.",
       "not_running": "Die Home-Assistant-Brücke ist aktiviert, läuft aber gerade nicht. Prüfe ihren Status unter Plugins.",
       "unreachable": "Die Home-Assistant-Brücke ist bereit, Home Assistant hat die Automationen aber nicht geliefert. Prüfe die Verbindung in der Brücken-Konfiguration.",
       "plugins": "Zu den Plugins",
@@ -3464,7 +3468,7 @@
       },
       "failed": "Der Vorgang ist fehlgeschlagen: {error}",
       "done": "Erledigt.",
-      "plugin_disabled": "Neue Plugins sind zunächst deaktiviert. Aktiviere es unter Verwaltung › Erweiterungen › Plugins."
+      "plugin_disabled": "Neue Plugins sind zunächst deaktiviert. Aktiviere es unter Verwaltung › Marktplatz › Installiert."
     },
     "confirm": {
       "title": "„{name}“ installieren?",
@@ -3496,7 +3500,7 @@
     },
     "installed": {
       "title": "Installiert",
-      "empty": "Noch keine Pakete aus dem Marktplatz installiert.",
+      "empty": "Noch nichts installiert.",
       "name": "Name",
       "type": "Art",
       "version": "Version",
@@ -3510,7 +3514,23 @@
         "installing": "Wird installiert",
         "failed": "Fehlgeschlagen",
         "removing": "Wird entfernt"
-      }
+      },
+      "kind": "Art",
+      "all": "Alle",
+      "plugin": "Plugins",
+      "widget": "Widget-Pakete",
+      "app": "Apps",
+      "restarts": "{n} Neustarts in 24 h",
+      "restarts_one": "1 Neustart in 24 h",
+      "updated": "Aktualisiert",
+      "github_type": "Art des Pakets",
+      "github_plugin": "Plugin",
+      "github_widget": "Widget-Paket",
+      "upload_button": "Widget-Paket hochladen",
+      "github_title": "Von GitHub installieren",
+      "list": "Installierte Pakete",
+      "widget_detail": "Bindung: {binding} · {size} · von {by}",
+      "trust_widget": "Ich vertraue diesem Repository und möchte das Widget-Paket installieren."
     },
     "sources": {
       "title": "Quellen",
@@ -3580,6 +3600,21 @@
       "upload": "Hochgeladen",
       "manage": "Im Marktplatz verwalten",
       "github": "GitHub"
+    },
+    "tabs": {
+      "installed": "Installiert",
+      "discover": "Entdecken",
+      "sources": "Quellen"
+    },
+    "badge": {
+      "builtin": "Eingebaut",
+      "official": "Offiziell",
+      "community": "Community · {source}",
+      "github": "Nicht geprüft · {repo}",
+      "manual": "Manuell hochgeladen",
+      "note_plugin": "Nicht von HomeSphere geprüft. Das Plugin läuft mit seinen Rechten auf diesem Server.",
+      "note_widget": "Nicht von HomeSphere geprüft. Das Widget läuft abgeschottet, erhält aber die Daten seiner Kachel.",
+      "note_app": "Nicht von HomeSphere geprüft. Die App läuft mit den Rechten, die der Supervisor ihr gibt."
     }
   },
   "floors": {

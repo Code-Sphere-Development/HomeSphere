@@ -49,8 +49,8 @@ export type Unavailable = 'no_plugin' | 'not_running' | 'unreachable';
 export function unavailableInfo(reason: '' | Unavailable): { text: string; href: string; link: string } {
   const r = reason || 'unreachable';
   return r === 'no_plugin'
-    ? { text: t('haimport.empty.no_plugin'), href: '/admin/market', link: t('haimport.empty.market') }
-    : { text: t(`haimport.empty.${r}`), href: '/admin/plugins', link: t('haimport.empty.plugins') };
+    ? { text: t('haimport.empty.no_plugin'), href: '/admin/marktplatz/entdecken', link: t('haimport.empty.market') }
+    : { text: t(`haimport.empty.${r}`), href: '/admin/marktplatz/installiert?type=plugin', link: t('haimport.empty.plugins') };
 }
 
 export interface HAList {

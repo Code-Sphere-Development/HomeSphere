@@ -110,7 +110,7 @@
     {#if open}
       <button type="button" class="secondary" onclick={() => (open = null)}>{t('admin.add_device.back')}</button>
     {:else}
-      <LinkButton href="/admin/market?type=plugin">{t('admin.add_device.market')}</LinkButton>
+      <LinkButton href="/admin/marktplatz/entdecken?type=plugin">{t('admin.add_device.market')}</LinkButton>
     {/if}
     <button type="button" class="secondary" onclick={oncancel}>{t('common.close')}</button>
   {/snippet}

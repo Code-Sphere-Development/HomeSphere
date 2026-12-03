@@ -55,7 +55,7 @@ test('groups the integrations (network first), with status in words and links to
   expect(links[0].textContent).toContain('kein Border Router');
   expect(links[1].textContent).toContain('Bereit');
   expect(links[3].textContent).toContain('Integration nicht aktiv – aktivieren');
-  expect(screen.getByRole('link', { name: 'Integration aus dem Marktplatz holen' }).getAttribute('href')).toBe('/admin/market?type=plugin');
+  expect(screen.getByRole('link', { name: 'Integration aus dem Marktplatz holen' }).getAttribute('href')).toBe('/admin/marktplatz/entdecken?type=plugin');
 });
 
 test('search narrows the list; no match says so; close cancels', async () => {
