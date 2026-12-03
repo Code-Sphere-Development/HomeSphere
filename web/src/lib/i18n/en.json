@@ -2232,6 +2232,66 @@
     "failed": "Command failed: {error}"
   },
   "widgets": {
+    "since": "since {time}",
+    "weather": {
+      "title": "Weather",
+      "none": "No weather service set up.",
+      "tomorrow": "Tomorrow",
+      "feels_like": "Feels like",
+      "humidity": "Humidity",
+      "wind": "Wind",
+      "hourly": "Next hours",
+      "daily": "Next days",
+      "conditions": {
+        "clear": "Clear",
+        "partly_cloudy": "Partly cloudy",
+        "cloudy": "Cloudy",
+        "fog": "Fog",
+        "drizzle": "Drizzle",
+        "rain": "Rain",
+        "heavy_rain": "Heavy rain",
+        "freezing_rain": "Freezing rain",
+        "snow": "Snow",
+        "sleet": "Sleet",
+        "showers": "Showers",
+        "snow_showers": "Snow showers",
+        "thunderstorm": "Thunderstorm",
+        "hail": "Hail",
+        "windy": "Windy",
+        "unknown": "Unknown"
+      }
+    },
+    "presence": {
+      "title": "Presence",
+      "home_count": "{n} at home",
+      "empty": "No persons or devices with presence.",
+      "home": "At home",
+      "away": "Away",
+      "unknown": "Unknown",
+      "uncertain": "uncertain"
+    },
+    "temperatures": {
+      "title": "Temperatures",
+      "empty": "No temperature sensors.",
+      "trend": {
+        "up": "rising",
+        "down": "falling",
+        "flat": "steady"
+      }
+    },
+    "openings": {
+      "title": "Windows & doors",
+      "open_count": "{n} open",
+      "all_closed": "All closed",
+      "empty": "No window or door sensors.",
+      "open": "open",
+      "open_since": "open {since}",
+      "closed": "closed"
+    },
+    "battery": {
+      "charging": "charging",
+      "all_ok": "All batteries are fine."
+    },
     "graph": {
       "empty": "No history yet.",
       "range_1h": "1 hour",
@@ -2272,7 +2332,8 @@
         "motion": "Motion detected",
         "water": "Water detected",
         "lock": "Locks unlocked",
-        "media_player": "Media active"
+        "media_player": "Media active",
+        "presence": "at home"
       },
       "average": {
         "temperature": "Avg. temperature",
@@ -2439,6 +2500,16 @@
       "widget": "Widget"
     },
     "config": {
+      "weather_capability": "Weather service",
+      "show_hourly": "Show hourly forecast",
+      "show_devices": "Show devices too (e.g. HomeSphere app)",
+      "area_ids": "Only these rooms (none selected: all)",
+      "include_ids": "Only these sensors",
+      "exclude_ids": "Hide these sensors",
+      "show_closed": "Show closed ones",
+      "warn_below": "Warning below (%)",
+      "critical_below": "Critical below (%)",
+      "only_low": "Only weak batteries",
       "title": "Settings",
       "type": "Widget type",
       "section": "Section",

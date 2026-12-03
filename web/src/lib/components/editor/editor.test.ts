@@ -388,7 +388,8 @@ test('the grid palette never offers info chips (zone subheader); they are regist
     'info_health',
     'info_power',
     'info_tasks',
-    'info_value'
+    'info_value',
+    'info_weather'
   ]);
 });
 
@@ -1044,7 +1045,8 @@ test('edit mode: the subheader palette lists only info types, the section palett
       'Info: Mittelwert hinzufügen',
       'Info: Nächster Termin hinzufügen',
       'Info: Probleme hinzufügen',
-      'Info: Verbrauch heute hinzufügen'
+      'Info: Verbrauch heute hinzufügen',
+      'Info: Wetter hinzufügen'
     ].sort()
   );
   expect(dialog.textContent).toContain('Info: Wert'); // the capability becomes an info_value chip

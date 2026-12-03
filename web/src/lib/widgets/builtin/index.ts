@@ -36,6 +36,11 @@ import TaskList from './TaskList.svelte';
 import Text from './Text.svelte';
 import Tile from './Tile.svelte';
 import Value from './Value.svelte';
+import InfoWeather from './InfoWeather.svelte';
+import OpeningList from './OpeningList.svelte';
+import Presence from './Presence.svelte';
+import TemperatureList from './TemperatureList.svelte';
+import Weather from './Weather.svelte';
 
 type Meta = { title: Record<Locale, string>; icon: string; component: Component<WidgetProps> };
 
@@ -64,6 +69,10 @@ const builtins: Record<string, Meta> = {
   statistics: { title: { de: 'Statistik', en: 'Statistics' }, icon: 'mdi:chart-line', component: Statistics },
   health_list: { title: { de: 'Gesundheit (Liste)', en: 'Health (list)' }, icon: 'mdi:heart-pulse', component: HealthList },
   battery_list: { title: { de: 'Batteriestände', en: 'Battery levels' }, icon: 'mdi:battery', component: BatteryList },
+  weather: { title: { de: 'Wetter', en: 'Weather' }, icon: 'mdi:weather-partly-cloudy', component: Weather },
+  presence: { title: { de: 'Anwesenheit', en: 'Presence' }, icon: 'mdi:account-multiple', component: Presence },
+  temperature_list: { title: { de: 'Temperaturen', en: 'Temperatures' }, icon: 'mdi:thermometer', component: TemperatureList },
+  opening_list: { title: { de: 'Fenster & Türen', en: 'Windows & doors' }, icon: 'mdi:window-open-variant', component: OpeningList },
   task_list: { title: { de: 'Aufgabenliste', en: 'Task list' }, icon: 'mdi:format-list-checks', component: TaskList },
   chore_week: { title: { de: 'Putzplan', en: 'Chore plan' }, icon: 'mdi:calendar', component: ChoreWeek },
   calendar_agenda: { title: { de: 'Termine', en: 'Agenda' }, icon: 'mdi:calendar-text', component: CalendarAgenda },
@@ -86,6 +95,7 @@ const builtins: Record<string, Meta> = {
     icon: 'mdi:calendar-check',
     component: InfoCalendarSelect
   },
+  info_weather: { title: { de: 'Info: Wetter', en: 'Info: weather' }, icon: 'mdi:weather-partly-cloudy', component: InfoWeather },
   info_power: { title: { de: 'Info: Leistung', en: 'Info: power' }, icon: 'mdi:flash', component: InfoPower },
   info_energy: { title: { de: 'Info: Verbrauch heute', en: 'Info: consumption today' }, icon: 'mdi:lightning-bolt', component: InfoEnergy }
 };

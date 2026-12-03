@@ -13,6 +13,8 @@
   import { analyze, usesFormat, type Choice, type Choices } from '$lib/admin/schema';
   import { taskLists } from '$lib/tasks';
   import { byName } from '$lib/calendar/format';
+  import { loadDevices } from '$lib/devices';
+  import { DEVICE_FORMATS, deviceChoices } from '$lib/widgets/choices';
   import { calendarList } from '$lib/calendar/store.svelte';
   import { locale, t } from '$lib/i18n';
   import type { WidgetSpec } from '$lib/widgets/contract';
@@ -92,11 +94,24 @@
       else if (s.status !== 'loading') calendarChoices = [];
     });
   });
+  // Rooms and device capabilities (formats "area", "weather-capability", "temperature-capability"): from the viewer's own devices.
+  const needsDevices = $derived(DEVICE_FORMATS.some((f) => usesFormat(currentSpec?.configSchema, f)));
+  let deviceChoiceSets = $state<Choices | null>(null);
+  $effect(() => {
+    if (!needsDevices || deviceChoiceSets) return;
+    let live = true;
+    loadDevices().then(
+      (d) => live && (deviceChoiceSets = deviceChoices(d)),
+      () => live && (deviceChoiceSets = deviceChoices([]))
+    );
+    return () => (live = false);
+  });
   const choices = $derived<Choices>({
+    ...(deviceChoiceSets ?? {}),
     ...(taskListChoices ? { 'task-list': taskListChoices } : {}),
     ...(calendarChoices ? { calendar: calendarChoices } : {})
   });
-  const waiting = $derived((needsTaskLists && taskListChoices === null) || (needsCalendars && calendarChoices === null));
+  const waiting = $derived((needsTaskLists && taskListChoices === null) || (needsCalendars && calendarChoices === null) || (needsDevices && deviceChoiceSets === null));
   const fields = $derived(currentSpec?.configSchema ? analyze(currentSpec.configSchema, {}, choices) : null);
   const hasForm = $derived(!!currentSpec && !!fields && fields.length > 0);
   const formId = `wset-${Math.random().toString(36).slice(2)}`;

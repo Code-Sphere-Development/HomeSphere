@@ -1,0 +1,371 @@
+import { bool, currentState, field, num, str, type Capability, type CapabilityState, type Device } from '$lib/devices';
+import { compareNames } from '$lib/floors';
+import { formatDate } from '$lib/i18n';
+import type { CapState as WsCapState } from '$lib/ws';
+import type { HistoryPoint } from './contract';
+
+/**
+ * Data preparation of the home widgets (Wetter, Anwesenheit, Temperaturen,
+ * Fenster & Türen, Akkus): pure functions over the viewer's own device list
+ * and the live states, so what the widgets show and how it is sorted is
+ * testable without a component.
+ */
+
+export type Translate = (key: string, params?: Record<string, string | number>) => string;
+export type Live = (capId: string) => WsCapState | undefined;
+
+/** Who may be shown: capabilities the viewer may see, of real devices (no groups). */
+export function visibleCaps(devices: Device[]): { device: Device; cap: Capability }[] {
+  const out: { device: Device; cap: Capability }[] = [];
+  for (const device of devices) {
+    if (device.is_group) continue;
+    for (const cap of device.capabilities) if (cap.level !== 'none') out.push({ device, cap });
+  }
+  return out;
+}
+
+const stateOf = (cap: Capability, live: Live): CapabilityState => currentState(cap, live(cap.id));
+
+/** The room name a device is sorted and grouped by ("" without a room). */
+export const areaName = (d: Device): string => d.area?.name ?? '';
+
+/** Names compare naturally; empty names (no room) come last. */
+export function compareAreaNames(a: string, b: string): number {
+  if (!a !== !b) return a ? -1 : 1;
+  return compareNames(a, b);
+}
+
+/** The area filter of a config (`area_ids`): the ids, empty = every room. */
+export function areaFilter(config: Record<string, unknown>): string[] {
+  return Array.isArray(config.area_ids) ? config.area_ids.filter((v): v is string => typeof v === 'string' && v !== '') : [];
+}
+
+export function idList(config: Record<string, unknown>, key: string): string[] {
+  const v = config[key];
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '') : [];
+}
+
+const inAreas = (d: Device, areas: string[]) => areas.length === 0 || (d.area !== null && areas.includes(d.area.id));
+
+/** The name of a capability's row: the device, plus the capability's own name when the device has several of the kind. */
+export function rowName(device: Device, cap: Capability): string {
+  const same = device.capabilities.filter((c) => c.display_type === cap.display_type).length;
+  return same > 1 && cap.name ? `${device.name}: ${cap.name}` : device.name;
+}
+
+/** "seit 14:32" today, else "seit 3. Dez." (empty without a time). */
+export function sinceText(iso: string | null | undefined, now: Date, t: Translate): string {
+  if (!iso) return '';
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  const sameDay = at.toDateString() === now.toDateString();
+  return t('widgets.since', { time: sameDay ? formatDate(at, { timeStyle: 'short' }) : formatDate(at, { day: 'numeric', month: 'short' }) });
+}
+
+// ---------------------------------------------------------------- Wetter
+
+export const WEATHER_CONDITIONS = [
+  'clear',
+  'partly_cloudy',
+  'cloudy',
+  'fog',
+  'drizzle',
+  'rain',
+  'heavy_rain',
+  'freezing_rain',
+  'snow',
+  'sleet',
+  'showers',
+  'snow_showers',
+  'thunderstorm',
+  'hail',
+  'windy',
+  'unknown'
+] as const;
+export type WeatherCondition = (typeof WEATHER_CONDITIONS)[number];
+
+/** A capability of the weather contract (attributes.weather_contract == 1). */
+export const isWeatherCap = (c: Capability): boolean => c.attributes?.weather_contract === 1;
+
+export interface DailyForecast {
+  date: string;
+  condition: WeatherCondition;
+  max: number | null;
+  min: number | null;
+  rain: number | null;
+}
+export interface HourlyForecast {
+  time: string;
+  hour: Date;
+  condition: WeatherCondition;
+  temperature: number | null;
+  isDay: boolean;
+  rain: number | null;
+}
+export interface WeatherView {
+  condition: WeatherCondition;
+  conditionLabel: string;
+  isDay: boolean;
+  temperature: number | null;
+  apparent: number | null;
+  humidity: number | null;
+  wind: number | null;
+  location: string;
+  attribution: string;
+  daily: DailyForecast[];
+  hourly: HourlyForecast[];
+}
+
+/** An unknown or missing condition reads as "unknown". */
+export function conditionOf(v: unknown): WeatherCondition {
+  return typeof v === 'string' && (WEATHER_CONDITIONS as readonly string[]).includes(v) ? (v as WeatherCondition) : 'unknown';
+}
+
+const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const objects = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => x !== null && typeof x === 'object' && !Array.isArray(x)) : []);
+
+/** The label of a condition from attributes.value_labels ({condition: {de, en}} or {condition: "text"}), else the built-in text. */
+function conditionLabel(cap: Capability, c: WeatherCondition, locale: string, t: Translate): string {
+  const labels = cap.attributes?.value_labels;
+  const entry = labels && typeof labels === 'object' ? (labels as Record<string, unknown>)[c] : undefined;
+  if (typeof entry === 'string' && entry.trim()) return entry;
+  if (entry && typeof entry === 'object') {
+    const e = entry as Record<string, unknown>;
+    const v = e[locale] ?? e.de ?? e.en;
+    if (typeof v === 'string' && v.trim()) return v;
+  }
+  return t(`widgets.weather.conditions.${c}`);
+}
+
+/**
+ * The weather as the widget shows it, from the state (live) of a weather-contract capability.
+ * Forecasts come from the state if it carries them, else from the capability's attributes.
+ * Daily entries are in date order (the first of today), hourly in time order.
+ */
+export function weatherView(cap: Capability, s: CapabilityState, locale: string, t: Translate): WeatherView {
+  const r = s.reported;
+  const condition = conditionOf(str(r, 'value'));
+  const forecast = (key: string) => objects(field(r, key) ?? cap.attributes?.[key]);
+  const daily = forecast('forecast_daily')
+    .flatMap((e) => (typeof e.date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(e.date) ? [{ date: e.date.slice(0, 10), condition: conditionOf(e.condition), max: numOrNull(e.temp_max), min: numOrNull(e.temp_min), rain: numOrNull(e.precipitation_probability) }] : []))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const hourly = forecast('forecast_hourly')
+    .flatMap((e) => {
+      const hour = typeof e.time === 'string' ? new Date(e.time) : null;
+      if (!hour || Number.isNaN(hour.getTime())) return [];
+      return [{ time: e.time as string, hour, condition: conditionOf(e.condition), temperature: numOrNull(e.temperature), isDay: e.is_day !== false, rain: numOrNull(e.precipitation_probability) }];
+    })
+    .sort((a, b) => a.hour.getTime() - b.hour.getTime());
+  const attr = (k: string) => (typeof cap.attributes?.[k] === 'string' ? (cap.attributes[k] as string) : '');
+  return {
+    condition,
+    conditionLabel: conditionLabel(cap, condition, locale, t),
+    isDay: bool(r, 'is_day') !== false,
+    temperature: num(r, 'temperature') ?? null,
+    apparent: num(r, 'apparent_temperature') ?? null,
+    humidity: num(r, 'humidity') ?? null,
+    wind: num(r, 'wind_speed') ?? null,
+    location: attr('location_name'),
+    attribution: attr('attribution'),
+    daily,
+    hourly
+  };
+}
+
+/** The local calendar day "YYYY-MM-DD" of a date. */
+export const localDay = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** The days to show: from today on (past days of a stale forecast are dropped), at most `n`. */
+export function upcomingDays(daily: DailyForecast[], now: Date, n: number): DailyForecast[] {
+  const today = localDay(now);
+  return daily.filter((d) => d.date >= today).slice(0, n);
+}
+
+/** The next hours of today's strip: from the current hour on, at most `n`. */
+export function upcomingHours(hourly: HourlyForecast[], now: Date, n: number): HourlyForecast[] {
+  const from = now.getTime() - 30 * 60_000;
+  return hourly.filter((h) => h.hour.getTime() >= from).slice(0, n);
+}
+
+/** The weather capability to show: the configured one if visible, else the first (by device name) of the contract. */
+export function pickWeather(devices: Device[], capabilityId: unknown): { device: Device; cap: Capability } | null {
+  const all = visibleCaps(devices).filter((x) => isWeatherCap(x.cap));
+  if (typeof capabilityId === 'string' && capabilityId) return all.find((x) => x.cap.id === capabilityId) ?? null;
+  return all.sort((a, b) => compareNames(a.device.name, b.device.name) || a.cap.id.localeCompare(b.cap.id))[0] ?? null;
+}
+
+// ---------------------------------------------------------------- Anwesenheit
+
+export type PresenceKind = 'home' | 'away' | 'unknown';
+export interface PresenceRow {
+  capabilityId: string;
+  /** A person of the helpers (otherwise a device, e.g. the HomeSphere app). */
+  person: boolean;
+  name: string;
+  kind: PresenceKind;
+  uncertain: boolean;
+  zone: string;
+  since: string | null;
+}
+
+/** Initials for the avatar: first letters of up to two words. */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return '?';
+  const first = [...words[0]][0] ?? '';
+  const last = words.length > 1 ? ([...words[words.length - 1]][0] ?? '') : '';
+  return (first + last).toLocaleUpperCase();
+}
+
+const KIND_ORDER: Record<PresenceKind, number> = { home: 0, away: 1, unknown: 2 };
+
+/**
+ * Persons (the helpers' presence capabilities "person:<id>") and devices with a
+ * presence binary sensor (the HomeSphere app), home first, then by name.
+ * "Jemand zu Hause" (anyone) is no person. The zone of a device is its zone
+ * sensor on the same device, shown with the plugin's label.
+ */
+export function presenceRows(devices: Device[], live: Live, opts: { devices?: boolean } = {}): PresenceRow[] {
+  const rows: PresenceRow[] = [];
+  for (const { device, cap } of visibleCaps(devices)) {
+    if (cap.display_type !== 'presence' || cap.key === 'anyone') continue;
+    const person = cap.key.startsWith('person:');
+    if (!person && opts.devices === false) continue;
+    const s = stateOf(cap, live);
+    const on = s.availability === 'unavailable' ? undefined : bool(s.reported, 'on');
+    let zone = '';
+    if (!person) {
+      const z = device.capabilities.find((c) => c.key === 'zone' && c.level !== 'none');
+      if (z) {
+        const v = str(stateOf(z, live).reported, 'value');
+        const labels = z.attributes?.value_labels;
+        const label = v && labels && typeof labels === 'object' ? (labels as Record<string, unknown>)[v] : undefined;
+        zone = typeof label === 'string' && label ? label : (v ?? '');
+      }
+    }
+    rows.push({
+      capabilityId: cap.id,
+      person,
+      name: person ? cap.name || device.name : device.name,
+      kind: on === undefined ? 'unknown' : on ? 'home' : 'away',
+      uncertain: bool(s.reported, 'uncertain') === true,
+      zone,
+      since: s.reported_at
+    });
+  }
+  return rows.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || compareNames(a.name, b.name) || a.capabilityId.localeCompare(b.capabilityId));
+}
+
+// ---------------------------------------------------------------- Temperaturen
+
+export interface TempRow {
+  capabilityId: string;
+  name: string;
+  value: number | null;
+  unit: string;
+  humidity: number | null;
+}
+export interface TempGroup {
+  areaId: string;
+  area: string;
+  rows: TempRow[];
+}
+
+/** Temperature sensors: display type "temperature" (a sensor of device class temperature). */
+export const isTemperature = (c: Capability): boolean => c.type === 'sensor' && c.display_type === 'temperature';
+
+const unitOfCap = (cap: Capability, s: CapabilityState): string => str(s.reported, 'unit') ?? (typeof cap.attributes?.unit === 'string' ? cap.attributes.unit : '°C');
+
+/**
+ * All temperature sensors grouped by room (rooms by name, "ohne Raum" last, the
+ * sensors of a room by name), with the humidity of the same device if it has
+ * one. config: area_ids (empty: every room), include_ids (non-empty: only
+ * these sensors), exclude_ids. Rooms without sensors are not listed.
+ */
+export function temperatureGroups(devices: Device[], live: Live, config: Record<string, unknown>): TempGroup[] {
+  const areas = areaFilter(config);
+  const include = idList(config, 'include_ids');
+  const exclude = new Set(idList(config, 'exclude_ids'));
+  const groups = new Map<string, TempGroup>();
+  for (const { device, cap } of visibleCaps(devices)) {
+    if (!isTemperature(cap) || !inAreas(device, areas) || exclude.has(cap.id)) continue;
+    if (include.length > 0 && !include.includes(cap.id)) continue;
+    const s = stateOf(cap, live);
+    const hum = device.capabilities.find((c) => c.display_type === 'humidity' && c.level !== 'none');
+    const hs = hum ? stateOf(hum, live) : undefined;
+    const row: TempRow = {
+      capabilityId: cap.id,
+      name: rowName(device, cap),
+      value: s.availability === 'unavailable' ? null : (num(s.reported, 'value') ?? null),
+      unit: unitOfCap(cap, s),
+      humidity: hs && hs.availability !== 'unavailable' ? (num(hs.reported, 'value') ?? null) : null
+    };
+    const key = device.area?.id ?? '';
+    const g = groups.get(key) ?? { areaId: key, area: areaName(device), rows: [] };
+    g.rows.push(row);
+    groups.set(key, g);
+  }
+  const out = [...groups.values()];
+  for (const g of out) g.rows.sort((a, b) => compareNames(a.name, b.name) || a.capabilityId.localeCompare(b.capabilityId));
+  return out.sort((a, b) => compareAreaNames(a.area, b.area) || a.areaId.localeCompare(b.areaId));
+}
+
+export type Trend = 'up' | 'down' | 'flat';
+
+/** Direction of the change over the history points against the current value (±0.3 degrees is flat). */
+export function trendOf(points: HistoryPoint[], current: number | null): Trend | null {
+  if (current === null) return null;
+  const values = points.map((p) => num(p.reported, 'value')).filter((v): v is number => v !== undefined);
+  if (values.length < 2) return null;
+  const early = values.slice(0, Math.max(1, Math.floor(values.length / 3)));
+  const base = early.reduce((a, b) => a + b, 0) / early.length;
+  const diff = current - base;
+  return diff > 0.3 ? 'up' : diff < -0.3 ? 'down' : 'flat';
+}
+
+// ---------------------------------------------------------------- Fenster & Türen
+
+export const OPENING_TYPES = ['door', 'window'] as const;
+export type OpeningState = 'open' | 'closed' | 'unknown';
+export interface OpeningRow {
+  capabilityId: string;
+  name: string;
+  area: string;
+  kind: 'door' | 'window';
+  state: OpeningState;
+  since: string | null;
+}
+
+const OPENING_ORDER: Record<OpeningState, number> = { open: 0, closed: 1, unknown: 2 };
+
+/**
+ * Doors and windows (binary sensors of display type door/window), open ones
+ * first (longest open first), then closed ones by room and name, unknown last.
+ * config: area_ids.
+ */
+export function openingRows(devices: Device[], live: Live, config: Record<string, unknown>): OpeningRow[] {
+  const areas = areaFilter(config);
+  const rows: OpeningRow[] = [];
+  for (const { device, cap } of visibleCaps(devices)) {
+    if (cap.type !== 'binary_sensor' || (cap.display_type !== 'door' && cap.display_type !== 'window') || !inAreas(device, areas)) continue;
+    const s = stateOf(cap, live);
+    const on = s.availability === 'unavailable' ? undefined : bool(s.reported, 'on');
+    rows.push({
+      capabilityId: cap.id,
+      name: rowName(device, cap),
+      area: areaName(device),
+      kind: cap.display_type,
+      state: on === undefined ? 'unknown' : on ? 'open' : 'closed',
+      since: s.reported_at
+    });
+  }
+  const at = (r: OpeningRow) => (r.since ? new Date(r.since).getTime() : Number.POSITIVE_INFINITY);
+  return rows.sort((a, b) => {
+    if (a.state !== b.state) return OPENING_ORDER[a.state] - OPENING_ORDER[b.state];
+    if (a.state === 'open' && at(a) !== at(b)) return at(a) < at(b) ? -1 : 1;
+    return compareAreaNames(a.area, b.area) || compareNames(a.name, b.name) || a.capabilityId.localeCompare(b.capabilityId);
+  });
+}
+
+/** The number of open doors and windows. */
+export const openCount = (rows: OpeningRow[]): number => rows.filter((r) => r.state === 'open').length;

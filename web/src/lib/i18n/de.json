@@ -2232,6 +2232,66 @@
     "failed": "Befehl fehlgeschlagen: {error}"
   },
   "widgets": {
+    "since": "seit {time}",
+    "weather": {
+      "title": "Wetter",
+      "none": "Kein Wetterdienst eingerichtet.",
+      "tomorrow": "Morgen",
+      "feels_like": "Gefühlt",
+      "humidity": "Luftfeuchte",
+      "wind": "Wind",
+      "hourly": "Die nächsten Stunden",
+      "daily": "Die nächsten Tage",
+      "conditions": {
+        "clear": "Klar",
+        "partly_cloudy": "Teils bewölkt",
+        "cloudy": "Bewölkt",
+        "fog": "Nebel",
+        "drizzle": "Nieselregen",
+        "rain": "Regen",
+        "heavy_rain": "Starkregen",
+        "freezing_rain": "Gefrierender Regen",
+        "snow": "Schnee",
+        "sleet": "Schneeregen",
+        "showers": "Schauer",
+        "snow_showers": "Schneeschauer",
+        "thunderstorm": "Gewitter",
+        "hail": "Hagel",
+        "windy": "Windig",
+        "unknown": "Unbekannt"
+      }
+    },
+    "presence": {
+      "title": "Anwesenheit",
+      "home_count": "{n} zu Hause",
+      "empty": "Keine Personen oder Geräte mit Anwesenheit.",
+      "home": "Zu Hause",
+      "away": "Unterwegs",
+      "unknown": "Unbekannt",
+      "uncertain": "unsicher"
+    },
+    "temperatures": {
+      "title": "Temperaturen",
+      "empty": "Keine Temperatursensoren.",
+      "trend": {
+        "up": "steigend",
+        "down": "fallend",
+        "flat": "gleichbleibend"
+      }
+    },
+    "openings": {
+      "title": "Fenster & Türen",
+      "open_count": "{n} offen",
+      "all_closed": "Alles geschlossen",
+      "empty": "Keine Fenster- oder Türsensoren.",
+      "open": "offen",
+      "open_since": "offen {since}",
+      "closed": "geschlossen"
+    },
+    "battery": {
+      "charging": "lädt",
+      "all_ok": "Alle Batterien in Ordnung."
+    },
     "graph": {
       "empty": "Noch keine Verlaufsdaten.",
       "range_1h": "1 Stunde",
@@ -2272,7 +2332,8 @@
         "motion": "Bewegung erkannt",
         "water": "Wasser erkannt",
         "lock": "Schlösser entriegelt",
-        "media_player": "Medien aktiv"
+        "media_player": "Medien aktiv",
+        "presence": "zu Hause"
       },
       "average": {
         "temperature": "Ø Temperatur",
@@ -2439,6 +2500,16 @@
       "widget": "Widget"
     },
     "config": {
+      "weather_capability": "Wetterdienst",
+      "show_hourly": "Stundenvorhersage zeigen",
+      "show_devices": "Auch Geräte zeigen (z. B. HomeSphere App)",
+      "area_ids": "Nur diese Räume (keine Auswahl: alle)",
+      "include_ids": "Nur diese Sensoren",
+      "exclude_ids": "Diese Sensoren ausblenden",
+      "show_closed": "Geschlossene zeigen",
+      "warn_below": "Warnung unter (%)",
+      "critical_below": "Kritisch unter (%)",
+      "only_low": "Nur schwache Batterien",
       "title": "Einstellungen",
       "type": "Widget-Typ",
       "section": "Abschnitt",
