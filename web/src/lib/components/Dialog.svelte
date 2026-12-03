@@ -165,6 +165,47 @@
       padding-top: max(var(--space-4), env(safe-area-inset-top));
     }
   }
+  /*
+   * Phone: every dialog is a full-screen sheet. In a dialog without a footer
+   * the trailing button row of the content (.actions) stays at the bottom
+   * edge while the content scrolls, so confirming never needs a long scroll.
+   */
+  @media (max-width: 600px) {
+    .backdrop {
+      padding: 0;
+    }
+    .dialog:not(.framed) {
+      width: 100%;
+      height: 100dvh;
+      max-height: none;
+      border-radius: 0;
+      padding: max(1.25rem, env(safe-area-inset-top)) 1rem 0;
+    }
+    /* a short dialog still has its button row at the bottom edge */
+    .dialog:not(.framed) {
+      display: flex;
+      flex-direction: column;
+    }
+    .dialog:not(.framed) .body {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+    }
+    .dialog:not(.framed) .body > :global(form) {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+    }
+    .dialog:not(.framed) .body :global(.actions:last-child) {
+      position: sticky;
+      bottom: 0;
+      z-index: 1;
+      margin: auto -1rem 0;
+      padding: var(--space-3) 1rem max(var(--space-3), env(safe-area-inset-bottom));
+      border-top: 1px solid var(--color-border-subtle);
+      background: var(--color-surface-raised);
+    }
+  }
   .dialog.wide {
     width: min(36rem, 100%);
   }
