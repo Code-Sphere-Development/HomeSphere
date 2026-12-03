@@ -149,6 +149,49 @@ export async function listSourcesOrNone(): Promise<MarketSource[]> {
   }
 }
 
+/** A plugin or widget package of an unofficial source (market_unofficial_handlers.go). */
+export interface UnofficialPackage {
+  type: 'plugin' | 'widget';
+  id: string;
+  name: string;
+  version: string;
+  installed_at?: string;
+  checked_at?: string;
+  update_available: boolean;
+  latest_version?: string;
+  last_error?: string;
+  missing?: boolean;
+}
+
+/** A GitHub repository packages were installed from. */
+export interface UnofficialRepo {
+  repo: string;
+  owner: string;
+  url: string;
+  checked_at?: string;
+  updated_at?: string;
+  packages: UnofficialPackage[];
+}
+
+export interface UnofficialSources {
+  github: UnofficialRepo[];
+  manual: UnofficialPackage[];
+}
+
+/** The unofficial sources, or nothing when the core runs without the marketplace (404). */
+export async function listUnofficialSources(): Promise<UnofficialSources> {
+  try {
+    const r = await request<{ github: UnofficialRepo[] | null; manual: UnofficialPackage[] | null }>('GET', `${BASE}/sources/unofficial`);
+    return { github: r.github ?? [], manual: r.manual ?? [] };
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return { github: [], manual: [] };
+    throw e;
+  }
+}
+
+/** Where the admin page of a package lives. */
+export const packageAdminPath = (p: Pick<UnofficialPackage, 'type'>) => (p.type === 'plugin' ? '/admin/plugins' : '/admin/widgets');
+
 /** POST /sources: the core fetches and verifies the index first (400 source_check_failed). */
 export const addSource = (name: string, url: string, publicKey: string) =>
   request<MarketSource>('POST', `${BASE}/sources`, { name, url, public_key: publicKey });

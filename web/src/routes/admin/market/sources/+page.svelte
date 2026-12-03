@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { ApiError } from '$lib/api';
+  import { ApiError, request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { formatDate, locale, t } from '$lib/i18n';
@@ -9,12 +9,17 @@
     addSource,
     insecureURL,
     listSources,
+    listUnofficialSources,
+    packageAdminPath,
     marketError,
     patchSource,
     refreshAllSources,
     refreshSource,
     removeSource,
-    type MarketSource
+    type MarketSource,
+    type UnofficialPackage,
+    type UnofficialRepo,
+    type UnofficialSources
   } from '$lib/market';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
@@ -29,6 +34,7 @@
    * the key, remove.
    */
   let sources = $state<MarketSource[]>([]);
+  let unofficial = $state<UnofficialSources>({ github: [], manual: [] });
   let loaded = $state(false);
   let loadError = $state('');
   let refreshing = $state(''); // id, or '*' for all
@@ -38,9 +44,10 @@
 
   async function load() {
     try {
-      const list = await listSources();
+      const [list, other] = await Promise.all([listSources(), listUnofficialSources()]);
       if (gone) return;
       sources = list;
+      unofficial = other;
       loadError = '';
     } catch (e) {
       if (!gone) loadError = marketError(e);
@@ -87,6 +94,46 @@
   async function remove(s: MarketSource) {
     if (await call(() => removeSource(s.id))) await load();
   }
+
+  // --- unofficial sources (GitHub repositories, manual) ---
+  const pkgUrl = (type: string, id: string) => `/admin/${type === 'plugin' ? 'plugins' : 'widgets'}/${encodeURIComponent(id)}`;
+  const dateText = (iso: string | undefined, none: string) => (iso ? formatDate(new Date(iso)) : none);
+
+  // The existing GitHub update check of every package of the repository.
+  async function checkRepo(g: UnofficialRepo) {
+    refreshing = g.repo;
+    await call(async () => {
+      for (const p of g.packages) await request('POST', `${pkgUrl(p.type, p.id)}/github/check`);
+    });
+    refreshing = '';
+    await load();
+  }
+
+  // Removing a repository means uninstalling its packages (the existing flows).
+  let uninstalling = $state<UnofficialRepo | null>(null);
+  async function uninstall(e: Event) {
+    e.preventDefault();
+    const g = uninstalling;
+    if (!g) return;
+    const ok = await call(async () => {
+      for (const p of g.packages) await request('DELETE', pkgUrl(p.type, p.id));
+    });
+    if (ok) uninstalling = null;
+    await load();
+  }
+
+  const repoColumns = [
+    { key: 'repo', label: t('market.sources.repo'), sortable: true, sortValue: (g: UnofficialRepo) => g.repo.toLocaleLowerCase($locale) },
+    { key: 'owner', label: t('market.sources.owner'), sortable: true, sortValue: (g: UnofficialRepo) => g.owner.toLocaleLowerCase($locale) },
+    { key: 'packages', label: t('market.sources.packages') },
+    { key: 'updated', label: t('market.sources.updated'), value: (g: UnofficialRepo) => dateText(g.updated_at, '–'), sortValue: (g: UnofficialRepo) => (g.updated_at ? Date.parse(g.updated_at) : null) },
+    { key: 'checked', label: t('market.sources.checked'), value: (g: UnofficialRepo) => dateText(g.checked_at, t('market.sources.never_checked')), sortValue: (g: UnofficialRepo) => (g.checked_at ? Date.parse(g.checked_at) : null) }
+  ];
+  const manualColumns = [
+    { key: 'name', label: t('market.sources.name'), sortable: true, sortValue: (p: UnofficialPackage) => p.name.toLocaleLowerCase($locale) },
+    { key: 'type', label: t('market.sources.type'), sortable: true, value: (p: UnofficialPackage) => t(`market.sources.type_${p.type}`) },
+    { key: 'version', label: t('market.sources.packages') }
+  ];
 
   const fetchedText = (s: MarketSource) => (s.fetched_at ? formatDate(new Date(s.fetched_at)) : t('market.sources.never'));
   const columns = [
@@ -156,11 +203,12 @@
 {#if refreshing === '*'}<p class="meta" role="status">{t('common.working')}</p>{/if}
 
 {#if loaded}
+  <h2 class="group">{t('market.sources.group_market')}</h2>
   <DataTable {columns} rows={sources} rowKey={(s) => s.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('market.sources.title')} empty={t('market.sources.empty')}>
     {#snippet cell(s, col, text)}
       {#if col.key === 'name'}
         <span class="name">{text}</span>
-        {#if s.official}<Badge tone="accent" text={t('market.sources.official')} />{/if}
+        {#if s.official}<Badge tone="accent" text={t('market.sources.official')} />{:else}<Badge text={t('market.sources.group_other')} />{/if}
       {:else if col.key === 'url'}
         <span class="url">{s.url}</span>
         {#if s.insecure_http}<Badge tone="warn" text={t('market.sources.http')} />{/if}
@@ -191,8 +239,76 @@
       {/if}
     {/snippet}
   </DataTable>
+
+  <h2 class="group">{t('market.sources.group_github')}</h2>
+  <p class="meta intro">{t('market.sources.github_hint')}</p>
+  <DataTable columns={repoColumns} rows={unofficial.github} rowKey={(g) => g.repo} defaultSort={{ key: 'repo', dir: 'asc' }} caption={t('market.sources.group_github')} empty={t('market.sources.github_empty')}>
+    {#snippet cell(g, col, text)}
+      {#if col.key === 'repo'}
+        <span class="name">{g.repo}</span>
+        <Badge tone="warn" text={t('market.sources.unverified')} />
+      {:else if col.key === 'packages'}
+        <span class="meta">{t('market.sources.package_count', { n: g.packages.length })}</span>
+        <ul class="pkgs">
+          {#each g.packages as p (p.type + '/' + p.id)}
+            <li>
+              <a href={packageAdminPath(p)}>{p.name}</a>
+              <span class="meta">{t(`market.sources.type_${p.type}`)} · {p.version}</span>
+              {#if p.update_available}<Badge tone="accent" text={t('market.sources.update_available', { version: p.latest_version ?? '' })} />{/if}
+              {#if p.missing}<Badge tone="problem" text={t('market.sources.files_missing')} />{/if}
+              {#if p.last_error}<span class="error block">{p.last_error}</span>{/if}
+            </li>
+          {/each}
+        </ul>
+        {#if refreshing === g.repo}<span class="meta block" role="status">{t('common.working')}</span>{/if}
+      {:else}
+        {text}
+      {/if}
+    {/snippet}
+    {#snippet actions(g)}
+      <a class="btn secondary" href={g.url} target="_blank" rel="noopener noreferrer">{t('market.sources.open_repo')}</a>
+      <button type="button" class="secondary" disabled={act.busy} onclick={() => checkRepo(g)}>{t('market.sources.check')}</button>
+      <button type="button" class="danger" disabled={act.busy} onclick={() => ((act.error = ''), (uninstalling = g))}>{t('market.sources.uninstall')}</button>
+    {/snippet}
+  </DataTable>
+
+  <h2 class="group">{t('market.sources.group_manual')}</h2>
+  <p class="meta intro">{t('market.sources.manual_hint')}</p>
+  <DataTable columns={manualColumns} rows={unofficial.manual} rowKey={(p) => p.type + '/' + p.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('market.sources.manual_source')} empty={t('market.sources.manual_empty')}>
+    {#snippet cell(p, col, text)}
+      {#if col.key === 'name'}
+        <span class="name">{p.name}</span>
+        <Badge text={t('market.sources.manual_source')} />
+      {:else if col.key === 'version'}
+        {p.version}
+      {:else}
+        {text}
+      {/if}
+    {/snippet}
+    {#snippet actions(p)}
+      <a class="btn secondary" href={packageAdminPath(p)}>{t('market.sources.open_package')}</a>
+    {/snippet}
+  </DataTable>
 {:else}
   <p class="meta">{t('common.loading')}</p>
+{/if}
+
+{#if uninstalling}
+  <Dialog title={t('market.sources.uninstall_title', { repo: uninstalling.repo })} oncancel={() => (uninstalling = null)} wide>
+    <form onsubmit={uninstall}>
+      <p>{t('market.sources.uninstall_text')}</p>
+      <ul class="pkgs">
+        {#each uninstalling.packages as p (p.type + '/' + p.id)}
+          <li>{p.name} <span class="meta">{t(`market.sources.type_${p.type}`)} · {p.version}</span></li>
+        {/each}
+      </ul>
+      {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
+      <div class="actions">
+        <button type="button" class="secondary" onclick={() => (uninstalling = null)}>{t('common.cancel')}</button>
+        <button type="submit" class="danger" disabled={act.busy}>{act.busy ? t('common.working') : t('market.sources.uninstall')}</button>
+      </div>
+    </form>
+  </Dialog>
 {/if}
 
 {#if form}
@@ -239,6 +355,17 @@
 <ConfirmHost c={confirm} />
 
 <style>
+  .group {
+    font-size: var(--font-size-l);
+    margin: var(--space-4) 0 var(--space-2);
+  }
+  .pkgs {
+    list-style: none;
+    margin: var(--space-1) 0 0;
+    padding: 0;
+    display: grid;
+    gap: var(--space-1);
+  }
   .intro {
     max-width: 52rem;
     margin: calc(-1 * var(--space-2)) 0 var(--space-3);

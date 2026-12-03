@@ -84,6 +84,7 @@ var (
 func (s *server) marketRoutes(r chi.Router) {
 	r.Route("/market", func(r chi.Router) {
 		r.Get("/sources", s.marketListSources)
+		r.Get("/sources/unofficial", s.marketListUnofficial)
 		r.Post("/sources", s.marketAddSource)
 		r.Patch("/sources/{id}", s.marketPatchSource)
 		r.Delete("/sources/{id}", s.marketRemoveSource)
