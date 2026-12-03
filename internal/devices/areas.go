@@ -216,7 +216,8 @@ func (r *Registry) DeleteArea(ctx context.Context, id string) error {
 // ListAreas returns all areas with their floors in area order
 // (CompareAreas).
 func (r *Registry) ListAreas(ctx context.Context) ([]Area, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT a.id, a.name, a.position, a.zone_id, `+floorCols+`
+	rows, err := r.db.QueryContext(ctx, `SELECT a.id, a.name, a.position, a.zone_id,
+		(SELECT COUNT(*) FROM devices d WHERE d.area_id = a.id), `+floorCols+`
 		FROM areas a LEFT JOIN floors f ON f.id = a.floor_id`)
 	if err != nil {
 		return nil, err
@@ -227,7 +228,7 @@ func (r *Registry) ListAreas(ctx context.Context) ([]Area, error) {
 		var a Area
 		var zone sql.NullString
 		var f nullFloor
-		if err := rows.Scan(append([]any{&a.ID, &a.Name, &a.Position, &zone}, f.dest()...)...); err != nil {
+		if err := rows.Scan(append([]any{&a.ID, &a.Name, &a.Position, &zone, &a.DeviceCount}, f.dest()...)...); err != nil {
 			return nil, err
 		}
 		a.ZoneID = zone.String

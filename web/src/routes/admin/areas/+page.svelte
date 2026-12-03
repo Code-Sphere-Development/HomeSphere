@@ -44,7 +44,8 @@
   const columns = $derived([
     { key: 'name', label: t('admin.areas.name'), sortable: true },
     ...(floorsOn ? [{ key: 'floor', label: t('admin.areas.floor'), value: (a: AdminArea) => floors.find((f) => f.id === a.floor_id)?.name ?? '' }] : []),
-    ...(zonesOn ? [{ key: 'zone', label: t('admin.areas.zone'), sortable: true, value: (a: AdminArea) => zoneName(a) }] : [])
+    ...(zonesOn ? [{ key: 'zone', label: t('admin.areas.zone'), sortable: true, value: (a: AdminArea) => zoneName(a) }] : []),
+    { key: 'devices', label: t('admin.areas.devices'), sortable: true, value: (a: AdminArea) => a.device_count ?? 0 }
   ]);
 
   async function save(e: Event) {

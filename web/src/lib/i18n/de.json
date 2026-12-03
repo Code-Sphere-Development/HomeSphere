@@ -862,7 +862,8 @@
       "floor": "Etage",
       "empty": "Noch keine Räume.",
       "zone": "Bereich",
-      "zone_none": "Kein Bereich"
+      "zone_none": "Kein Bereich",
+      "devices": "Geräte"
     },
     "entities": {
       "title": "Entitäten",

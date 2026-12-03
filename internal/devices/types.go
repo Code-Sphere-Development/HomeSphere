@@ -118,6 +118,9 @@ type Area struct {
 	Floor    *Floor
 	// ZoneID is the Bereich the room belongs to ("" = none); orders nothing.
 	ZoneID string
+	// DeviceCount is the number of devices in the room (filled by ListAreas
+	// only; admins see it, users get their own visible devices instead).
+	DeviceCount int
 }
 
 // AreaPatch changes an area; nil fields stay as they are. FloorID "" takes

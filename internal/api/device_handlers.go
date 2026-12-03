@@ -42,6 +42,8 @@ type areaView struct {
 	Position int     `json:"position"`
 	FloorID  *string `json:"floor_id"`
 	ZoneID   *string `json:"zone_id"`
+	// DeviceCount: all devices of the room, only in the admin list.
+	DeviceCount *int `json:"device_count,omitempty"`
 }
 
 func viewArea(a devices.Area) areaView {

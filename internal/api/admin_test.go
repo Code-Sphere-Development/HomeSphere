@@ -103,6 +103,10 @@ func TestAdminWritesAreAudited(t *testing.T) {
 	must(admin.do("DELETE", "/api/v1/admin/grants/"+g["id"].(string), nil), 204)
 	area := must(admin.do("POST", "/api/v1/admin/areas", map[string]any{"name": "Flur"}), 201).body
 	must(admin.do("PATCH", "/api/v1/admin/devices/"+dev, map[string]any{"area_id": area["id"], "name": "Stecker"}), 200)
+	// The admin room list counts the devices of each room.
+	if r := listOf(admin.do("GET", "/api/v1/admin/areas", nil), "areas"); len(r) != 1 || r[0]["device_count"] != float64(1) {
+		t.Fatalf("device_count: %v", r)
+	}
 	must(admin.do("PATCH", "/api/v1/admin/settings", map[string]any{"login_rate_per_minute": 20}), 200)
 	must(admin.do("POST", "/api/v1/admin/plugins/sim/disable", nil), 204)
 	must(admin.do("PUT", "/api/v1/admin/plugins/sim/config", map[string]any{"host": "x"}), 204)

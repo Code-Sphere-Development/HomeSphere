@@ -862,7 +862,8 @@
       "floor": "Floor",
       "empty": "No areas yet.",
       "zone": "Zone",
-      "zone_none": "No zone"
+      "zone_none": "No zone",
+      "devices": "Devices"
     },
     "entities": {
       "title": "Entities",

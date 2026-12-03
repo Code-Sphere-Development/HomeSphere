@@ -210,7 +210,10 @@ func (s *server) adminListAreas(w http.ResponseWriter, r *http.Request) {
 		Zones  []zoneView  `json:"zones"`
 	}{Areas: make([]areaView, 0, len(list)), Floors: make([]floorView, 0, len(floors)), Zones: zones}
 	for _, a := range list {
-		out.Areas = append(out.Areas, viewArea(a))
+		v := viewArea(a)
+		n := a.DeviceCount
+		v.DeviceCount = &n
+		out.Areas = append(out.Areas, v)
 	}
 	for _, f := range floors {
 		out.Floors = append(out.Floors, viewFloor(f))

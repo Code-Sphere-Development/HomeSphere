@@ -57,6 +57,8 @@ export interface AdminArea {
   floor_id: string | null;
   /** The Bereich the room belongs to (zoneView), or null. */
   zone_id?: string | null;
+  /** Number of devices in the room (admin list only). */
+  device_count?: number;
 }
 
 /** zoneView of internal/api/zone_handlers.go: a Bereich with an optional location. */

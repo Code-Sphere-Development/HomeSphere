@@ -30,7 +30,7 @@ beforeEach(() => {
       if (url === '/api/v1/admin/areas' && method === 'GET')
         return json({
           areas: [
-            { id: 'b', name: 'Bad', position: 0, floor_id: 'og', zone_id: noZones ? null : 'w' },
+            { id: 'b', name: 'Bad', position: 0, floor_id: 'og', zone_id: noZones ? null : 'w', device_count: 3 },
             { id: 'k', name: 'Küche', position: 5, floor_id: 'eg', zone_id: null },
             { id: 'g', name: 'Garten', position: 1, floor_id: null }
           ],
@@ -63,6 +63,15 @@ test('rooms are grouped by floor (level order), rooms without floor last; no man
   render(Page);
   await waitFor(() => expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Erdgeschoss', 'Obergeschoss', 'Ohne Etage']));
   expect(screen.queryByRole('button', { name: /nach oben/ })).toBeNull();
+});
+
+test('each room shows how many devices it has (0 when the core sent none)', async () => {
+  render(Page);
+  const bad = (await screen.findByText('Bad')).closest('tr')!;
+  expect(within(bad).getByText('3')).toBeTruthy();
+  const kueche = screen.getByText('Küche').closest('tr')!;
+  expect(within(kueche).getByText('0')).toBeTruthy();
+  expect(screen.getAllByRole('columnheader', { name: /Geräte/ }).length).toBeGreaterThan(0);
 });
 
 test('the list shows the floor read-only; it is chosen in the edit dialog', async () => {
