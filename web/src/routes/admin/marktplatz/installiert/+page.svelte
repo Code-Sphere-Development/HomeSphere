@@ -75,6 +75,8 @@
     restarts_24h: number;
     updated_at: string | null;
     has_config: boolean;
+    /** The plugin's own logo (absent = none). */
+    logo_url?: string;
     /** Set for origin "github"; status "missing": the files are gone. */
     github?: GitHubRecord;
   }
@@ -509,7 +511,7 @@
     {#snippet cell(r, col, text)}
       {#if col.key === 'name'}
         <span class="name">
-          <PackageIcon src={r.market?.icon ?? ''} type={r.kind} size={1.75} />
+          <PackageIcon src={r.market?.icon ?? ''} logo={r.plugin?.logo_url ?? ''} type={r.kind} size={1.75} />
           <span class="name-text">
             {#if r.market}<a href={packageHref(r.market)}>{text}</a>{:else}{text}{/if}
             {#if r.detail}<span class="meta block">{r.detail}</span>{/if}

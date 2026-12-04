@@ -106,6 +106,33 @@ func assetURL(pluginID, file string) string {
 	return pluginAssetPrefix + pluginID + "/assets/" + path.Clean(file)
 }
 
+// logoURL is where the logo of a plugin is served, "" without a logo.
+func logoURL(man plugins.Manifest) string {
+	if man.Logo == "" {
+		return ""
+	}
+	return pluginAssetPrefix + man.ID + "/logo"
+}
+
+// logoCSP keeps a logo (an SVG may carry script) inert even when opened
+// directly: no script, no network, sandboxed, never framed.
+const logoCSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox; " + noFraming
+
+// pluginLogo serves the logo of a plugin to administrators and to users the
+// plugin offers something (as GET /plugins lists it); everything else is a 404.
+func (s *server) pluginLogo(w http.ResponseWriter, r *http.Request) {
+	p, rights, ok := s.pluginFor(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	if p.Manifest.Logo == "" || (!rights.admin && viewPluginUI(p.Manifest, p.Origin, rights).empty()) {
+		notFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Security-Policy", logoCSP)
+	s.deps.Plugins.ServeAsset(w, r, p.ID, p.Manifest.Logo)
+}
+
 // pluginUIView is what a plugin offers one user: its pages and actions the
 // user may use, in manifest order.
 type pluginUIView struct {
@@ -125,6 +152,8 @@ type pluginUIView struct {
 	// AddDevicePage is the page the "Gerät hinzufügen" dialog opens
 	// (ui.add_device); "" = none. Next to other pages it is not listed.
 	AddDevicePage string `json:"add_device_page,omitempty"`
+	// LogoURL is the plugin's brand logo (GET /plugins/{id}/logo); "" = none.
+	LogoURL string `json:"logo_url,omitempty"`
 }
 
 func (v pluginUIView) empty() bool { return len(v.Pages) == 0 && len(v.Actions) == 0 }
@@ -140,6 +169,7 @@ func viewPluginUI(man plugins.Manifest, origin plugins.Origin, rights pluginRigh
 	if man.Translations != "" {
 		out.TranslationsURL = assetURL(man.ID, man.Translations)
 	}
+	out.LogoURL = logoURL(man)
 	if man.UI.AddDevice != nil {
 		out.AddDevicePage = man.UI.AddDevice.Page
 	}
@@ -344,6 +374,7 @@ type adminPluginView struct {
 	Restarts24h int                `json:"restarts_24h"`
 	UpdatedAt   *time.Time         `json:"updated_at"`
 	HasConfig   bool               `json:"has_config"`
+	LogoURL     string             `json:"logo_url,omitempty"`
 	Pages       []adminPageView    `json:"pages"`
 	Actions     []pluginActionView `json:"actions"`
 }
@@ -385,7 +416,7 @@ func (s *server) adminListPlugins(w http.ResponseWriter, r *http.Request) {
 	}{Plugins: make([]adminPluginView, 0, len(list))}
 	for _, p := range list {
 		v := adminPluginView{ID: p.ID, Name: p.Name, Version: p.Version, Builtin: p.Builtin, Origin: p.Origin,
-			MarketSource: pluginMarketSource(origins, p), Enabled: p.Enabled, Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h, HasConfig: p.Manifest.ConfigSchema != "" && s.pluginHasSettings(p.ID),
+			MarketSource: pluginMarketSource(origins, p), Enabled: p.Enabled, Status: p.Status, LastError: p.LastError, Restarts24h: p.Restarts24h, HasConfig: p.Manifest.ConfigSchema != "" && s.pluginHasSettings(p.ID), LogoURL: logoURL(p.Manifest),
 			Pages: []adminPageView{}, Actions: []pluginActionView{}}
 		if rec, ok := gh[p.ID]; ok && p.Origin == plugins.OriginMarket {
 			v.Origin, v.MarketSource, v.GitHub = originGitHub, "", newPluginGithubView(rec)

@@ -32,6 +32,7 @@ type addDeviceOption struct {
 	Description plugins.LocalizedText `json:"description"`
 	Icon        string                `json:"icon"`
 	Href        string                `json:"href"`
+	LogoURL     string                `json:"logo_url,omitempty"` // the plugin's logo, "" = none
 	Status      string                `json:"status"`
 	// PluginStatus and Reason: the plugin's own status and last error
 	// (for not_ready entries; Reason may be empty).
@@ -66,7 +67,7 @@ func (s *server) adminAddDeviceOptions(w http.ResponseWriter, r *http.Request) {
 			if !p.Enabled && a.OnlyEnabled {
 				continue
 			}
-			o := addDeviceOption{ID: p.ID, PluginID: p.ID, Title: a.Title, Description: a.Description, Icon: a.Icon,
+			o := addDeviceOption{ID: p.ID, PluginID: p.ID, Title: a.Title, Description: a.Description, Icon: a.Icon, LogoURL: logoURL(p.Manifest),
 				Href: "/p/" + url.PathEscape(p.ID) + "/" + url.PathEscape(a.Page)}
 			out = append(out, withPluginStatus(o, p))
 		}

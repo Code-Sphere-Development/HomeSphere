@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -126,6 +127,10 @@ type Manifest struct {
 	Builtin      bool          `yaml:"builtin"`
 	UI           UI            `yaml:"ui"`
 	Translations string        `yaml:"translations"`
+	// Logo is an optional brand logo of the plugin: a path inside the
+	// plugin package to an .svg, .png or .webp file of at most MaxLogoBytes.
+	// An invalid logo is dropped with a warning (the plugin still loads).
+	Logo string `yaml:"logo"`
 
 	// Runtime is how Executable is run: "" starts it directly, "node" runs
 	// it as a script with the node binary.
@@ -234,6 +239,7 @@ func (m *Manifest) validate() error {
 			return err
 		}
 	}
+	m.validateLogo()
 	seen := map[string]bool{}
 	for i := range m.UI.Pages {
 		p := &m.UI.Pages[i]
@@ -273,6 +279,50 @@ func (m *Manifest) validate() error {
 		if !validMin(a.Min) {
 			return fmt.Errorf("ui.actions[%d]: min %q must be admin, control or view", i, a.Min)
 		}
+	}
+	return nil
+}
+
+// MaxLogoBytes is the largest logo file a manifest may name.
+const MaxLogoBytes = 256 << 10
+
+// logoTypes are the file extensions allowed for Manifest.Logo.
+var logoTypes = map[string]bool{".svg": true, ".png": true, ".webp": true}
+
+// validateLogo clears Logo (and logs a warning) unless it is a local path to
+// an existing regular .svg/.png/.webp file of at most MaxLogoBytes. A broken
+// logo never keeps a plugin from loading.
+func (m *Manifest) validateLogo() {
+	if m.Logo == "" {
+		return
+	}
+	if err := m.checkLogo(); err != nil {
+		slog.Warn("plugins: ignoring logo", "plugin", m.ID, "logo", m.Logo, "err", err)
+		m.Logo = ""
+		return
+	}
+	m.Logo = path.Clean(filepath.ToSlash(m.Logo))
+}
+
+func (m *Manifest) checkLogo() error {
+	if !filepath.IsLocal(m.Logo) || !validAssetPath(path.Clean(filepath.ToSlash(m.Logo))) {
+		return errors.New("must be a relative path inside the plugin directory")
+	}
+	if !logoTypes[strings.ToLower(path.Ext(m.Logo))] {
+		return errors.New("must be an .svg, .png or .webp file")
+	}
+	m.Logo = path.Clean(filepath.ToSlash(m.Logo))
+	f, err := openAsset(*m, m.Logo)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return errors.New("is not a regular file")
+	}
+	if fi.Size() > MaxLogoBytes {
+		return fmt.Errorf("is larger than %d bytes", MaxLogoBytes)
 	}
 	return nil
 }

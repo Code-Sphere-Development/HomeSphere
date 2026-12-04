@@ -572,6 +572,15 @@ und führt auf deren Kopplungsseite; nicht aktive Integrationen führen zur Plug
 Manifest mit `ui.add_device` an (`page` – eine seiner Seiten –, `title` und `description` auf Deutsch und Englisch,
 `icon`, optional `only_enabled: true`, um den Eintrag bei deaktiviertem Plugin auszublenden).
 
+**Plugin-Logo:** Ein Plugin kann mit dem optionalen Manifest-Feld `logo: ui/logo.svg` sein Markenlogo mitbringen (Pfad
+relativ zum Plugin-Paket, ohne `..`, Datei vorhanden, Endung `.svg`, `.png` oder `.webp`, höchstens 256 KiB). Ein
+ungültiges Logo wird mit einer Warnung im Log ignoriert, das Plugin lädt trotzdem. Der Kern liefert es unter
+`GET /api/v1/plugins/<id>/logo` an Administratoren und an Nutzer, denen das Plugin etwas anbietet (mit
+`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, `nosniff` und ETag); die Oberfläche
+zeigt es nur als `<img>` und fällt ohne Logo (oder bei Ladefehler) auf das farbige Symbol zurück. Die Listen
+(`GET /plugins`, `GET /admin/plugins`, Hinzufügen-Dialog) tragen die Adresse als `logo_url`. Nur Logos verwenden, die man
+nutzen darf (z. B. Simple Icons, CC0); die Marken gehören ihren Inhabern.
+
 
 ### MQTT-Broker
 

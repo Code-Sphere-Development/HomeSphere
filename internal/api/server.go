@@ -434,6 +434,8 @@ func (s *server) apiRouter() http.Handler {
 		r.Post("/plugins/{id}/actions/{action}", s.pluginAction)
 		r.Get("/plugins/{id}/assets/*", s.pluginAsset)
 		r.Head("/plugins/{id}/assets/*", s.pluginAsset)
+		r.Get("/plugins/{id}/logo", s.pluginLogo)
+		r.Head("/plugins/{id}/logo", s.pluginLogo)
 		r.Get("/widgets", s.listForeignWidgets)
 		r.With(requireSession).Post("/sandbox/tokens", s.createSandboxToken)
 		r.With(requireSession).Get("/widgets/{id}/assets/*", s.widgetAsset)
