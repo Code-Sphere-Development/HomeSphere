@@ -95,6 +95,10 @@
     oy: number;
     /** The page's scroll position at the start (the page may scroll while dragging). */
     scrollY: number;
+    /** The tile's cells at the start: the shown tile changes while a resize preview runs, so a drag measures from these. */
+    w: number;
+    h: number;
+    x: number;
   };
   let el = $state<HTMLDivElement>();
   let drag: Drag | null = null;
@@ -171,6 +175,9 @@
       ox: e.clientX - (r?.left ?? 0),
       oy: e.clientY - (r?.top ?? 0),
       scrollY: window.scrollY,
+      w: widget.w,
+      h: widget.h,
+      x: widget.x,
       ...cell()
     };
     lastCell = null;
@@ -241,7 +248,7 @@
       }
     } else {
       const dyPx = e.clientY - drag.sy + scrolled;
-      lastSize = snapSize(widget.w + Math.round(dxPx / drag.colW), widget.h + Math.round(dyPx / drag.rowH), widget.x, cols, limits);
+      lastSize = snapSize(drag.w + Math.round(dxPx / drag.colW), drag.h + Math.round(dyPx / drag.rowH), drag.x, cols, limits);
       onresizepreview(lastSize);
     }
   }
@@ -277,7 +284,7 @@
       return;
     }
     if (d.mode === 'move' && cellNow && (cellNow.x !== widget.x || cellNow.y !== widget.y)) onmove(cellNow.x, cellNow.y);
-    if (d.mode === 'resize' && sizeNow && (sizeNow.w !== widget.w || sizeNow.h !== widget.h)) onresize(sizeNow.w, sizeNow.h);
+    if (d.mode === 'resize' && sizeNow && (sizeNow.w !== d.w || sizeNow.h !== d.h)) onresize(sizeNow.w, sizeNow.h);
   }
 
   function cancel() {

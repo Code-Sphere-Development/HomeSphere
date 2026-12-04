@@ -130,6 +130,21 @@ test('resizing by the corner handle snaps to the sizes the type allows and shows
   await waitFor(() => expect(area(container, 'a')).toBe('1 / 1 / span 4 / span 4'));
 });
 
+test('a resize drag in several pointermoves measures from the size at the start, not from the live preview (no overshoot)', async () => {
+  serve([textTile('a', 0, 0, 4, 2)]);
+  const { container } = renderEditor();
+  const a = await tile(container, 'a');
+  geometry(a, 2);
+  const handle = within(a).getByRole('button', { name: /^Größe von/ });
+  await fireEvent.pointerDown(handle, { button: 0, pointerId: 3, clientX: 400, clientY: 144 });
+  await fireEvent.pointerMove(handle, { pointerId: 3, clientX: 300, clientY: 144 }); // one column narrower
+  await waitFor(() => expect(container.querySelector('.size-badge')?.textContent).toBe('3×2'));
+  await fireEvent.pointerMove(handle, { pointerId: 3, clientX: 200, clientY: 288 }); // two columns narrower, two rows taller than the start
+  await waitFor(() => expect(container.querySelector('.size-badge')?.textContent).toBe('2×4'));
+  await fireEvent.pointerUp(handle, { pointerId: 3, clientX: 200, clientY: 288 });
+  await waitFor(() => expect(area(container, 'a')).toBe('1 / 1 / span 4 / span 2'));
+});
+
 // --- mini toolbar ---------------------------------------------------------------------
 
 test('the mini toolbar of a tile duplicates it to the first free spot (one undo step) and announces it', async () => {
