@@ -2461,6 +2461,11 @@
     "sensor_kinds": {
       "humidity": "Luftfeuchte",
       "pressure": "Luftdruck"
+    },
+    "news": {
+      "empty": "Keine Nachrichten.",
+      "stale": "Die Nachrichten sind möglicherweise veraltet.",
+      "important": "Wichtig"
     }
   },
   "editor": {
@@ -2699,7 +2704,21 @@
       },
       "shortcut_id": "oder Medien-ID direkt abspielen",
       "add_row": "Eintrag hinzufügen",
-      "remove_row": "Eintrag {n} entfernen"
+      "remove_row": "Eintrag {n} entfernen",
+      "news_key": "Schlüssel der Liste (Standard: schlagzeilen)",
+      "news_truncate": "Titel kürzen auf … Zeichen (0: nicht kürzen)",
+      "news_stale_key": "Schlüssel für „veraltet“ (Standard: veraltet)",
+      "news_show_source": "Quelle anzeigen",
+      "news_show_age": "Alter anzeigen",
+      "news_categories": "Emoji je Kategorie",
+      "news_category": "Kategorie",
+      "news_emoji": "Emoji",
+      "news_field_title": "Feld Titel (Standard: titel)",
+      "news_field_link": "Feld Link (Standard: link)",
+      "news_field_source": "Feld Quelle (Standard: quelle)",
+      "news_field_age": "Feld Alter (Standard: alter)",
+      "news_field_category": "Feld Kategorie (Standard: kategorie)",
+      "news_field_important": "Feld Wichtig (Standard: wichtig)"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
@@ -2744,7 +2763,8 @@
       "widget": "Widget",
       "size": "Größe",
       "placement": "Platzierung",
-      "display": "Anzeige"
+      "display": "Anzeige",
+      "fields": "Felder der Einträge"
     },
     "config_size": "Aktuell {w} × {h}, erlaubt {minw} × {minh} bis {maxw} × {maxh}. Zum Ändern die Ecke der Kachel ziehen.",
     "visibility": {
