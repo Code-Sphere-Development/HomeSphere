@@ -36,6 +36,15 @@
 </script>
 
 <div class="openings">
+  <div class="summary" data-warn={open > 0}>
+    {#if all.length > 0}
+      <strong class="big">{open > 0 ? host.t('widgets.openings.open_count', { n: open }) : host.t('widgets.openings.all_closed')}</strong>
+      <span class="meta">{host.t('widgets.openings.title')}</span>
+    {:else}
+      <span class="meta">{host.t($deviceSource.loaded ? 'widgets.openings.empty' : 'common.loading')}</span>
+    {/if}
+  </div>
+  <div class="full">
   <h3>
     {host.t('widgets.openings.title')}
     {#if all.length > 0}<span class="count" class:warn={open > 0}>{open > 0 ? host.t('widgets.openings.open_count', { n: open }) : host.t('widgets.openings.all_closed')}</span>{/if}
@@ -58,6 +67,7 @@
       {/each}
     </ul>
   {/if}
+  </div>
 </div>
 
 <style>
@@ -71,6 +81,9 @@
   h3 {
     font-size: var(--font-size-m);
     margin: 0 0 var(--space-2);
+  }
+  .summary {
+    display: none;
   }
   .count {
     font-weight: 400;
@@ -90,13 +103,18 @@
   }
   li {
     display: grid;
-    grid-template-columns: auto minmax(5rem, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--space-3);
   }
   .who {
     display: grid;
     min-width: 0;
+  }
+  .who .meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .name {
     overflow: hidden;
@@ -116,5 +134,92 @@
   li[data-state='closed'],
   li[data-state='unknown'] {
     color: var(--color-text-muted);
+  }
+  /* Narrow: the status moves below the name, the room is dropped. */
+  @container tile (max-width: 19rem) {
+    li {
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 0 var(--space-2);
+    }
+    .status {
+      grid-column: 2;
+      text-align: left;
+      font-size: var(--font-size-s);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .who .meta {
+      display: none;
+    }
+  }
+  /* One column: no icon, name over status. */
+  @container tile (max-width: 8rem) {
+    li {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    li :global(svg) {
+      display: none;
+    }
+    .status {
+      grid-column: 1;
+    }
+    .name {
+      font-size: var(--font-size-s);
+    }
+    h3 {
+      font-size: var(--font-size-s);
+    }
+  }
+  @container tile (max-height: 6.5rem) {
+    .full {
+      display: none;
+    }
+    .summary {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      align-content: center;
+      gap: var(--space-1) var(--space-3);
+      height: 100%;
+      min-width: 0;
+    }
+    .big {
+      font-size: var(--font-size-l);
+      line-height: 1.15;
+    }
+    .summary[data-warn='true'] .big {
+      color: var(--color-warn);
+    }
+  }
+  .summary .meta {
+    display: block;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* One cell: the summary shrinks to value and label. */
+  @container tile (max-height: 6.5rem) and (max-width: 8rem) {
+    .openings {
+      padding: var(--space-2);
+    }
+    .summary {
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 0;
+    }
+    .big {
+      max-width: 100%;
+      font-size: var(--font-size-m);
+      line-height: 1.15;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+    }
   }
 </style>

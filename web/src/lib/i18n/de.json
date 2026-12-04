@@ -2309,7 +2309,8 @@
     },
     "battery": {
       "charging": "lädt",
-      "all_ok": "Alle Batterien in Ordnung."
+      "all_ok": "Alle Batterien in Ordnung.",
+      "low_count": "{n} niedrig"
     },
     "graph": {
       "empty": "Noch keine Verlaufsdaten.",

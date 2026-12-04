@@ -39,6 +39,15 @@
 </script>
 
 <div class="presence">
+  <div class="summary">
+    {#if rows.length > 0}
+      <strong class="big">{host.t('widgets.presence.home_count', { n: home })}</strong>
+      <span class="meta">{host.t('widgets.presence.title')}</span>
+    {:else}
+      <span class="meta">{host.t($deviceSource.loaded ? 'widgets.presence.empty' : 'common.loading')}</span>
+    {/if}
+  </div>
+  <div class="full">
   <h3>{host.t('widgets.presence.title')}{#if rows.length > 0} <span class="count">{host.t('widgets.presence.home_count', { n: home })}</span>{/if}</h3>
   {#if !$deviceSource.loaded}
     <p class="meta" role="status">{host.t('common.loading')}</p>
@@ -57,6 +66,7 @@
       {/each}
     </ul>
   {/if}
+  </div>
 </div>
 
 <style>
@@ -71,7 +81,11 @@
     font-size: var(--font-size-m);
     margin: 0 0 var(--space-2);
   }
+  .summary {
+    display: none;
+  }
   .count {
+    margin-inline-start: var(--space-1);
     font-weight: 400;
     color: var(--color-text-muted);
     font-size: var(--font-size-s);
@@ -116,5 +130,94 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: 600;
+  }
+  .who .meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Narrow: smaller avatars, the detail line is cut by ellipsis. */
+  @container tile (max-width: 14rem) {
+    .avatar {
+      width: 2rem;
+      height: 2rem;
+      font-size: var(--font-size-s);
+    }
+    li {
+      gap: var(--space-2);
+    }
+  }
+  /* One column: avatar over name, no detail. */
+  @container tile (max-width: 8rem) {
+    li {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.125rem;
+      width: 100%;
+    }
+    .who {
+      width: 100%;
+    }
+    .who .meta {
+      display: none;
+    }
+    .name {
+      font-size: var(--font-size-s);
+    }
+    h3 {
+      font-size: var(--font-size-s);
+    }
+    ul {
+      gap: var(--space-3);
+    }
+  }
+  @container tile (max-height: 6.5rem) {
+    .full {
+      display: none;
+    }
+    .summary {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      align-content: center;
+      gap: var(--space-1) var(--space-3);
+      height: 100%;
+      min-width: 0;
+    }
+    .big {
+      font-size: var(--font-size-l);
+      line-height: 1.15;
+    }
+  }
+  .summary .meta {
+    display: block;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* One cell: the summary shrinks to value and label. */
+  @container tile (max-height: 6.5rem) and (max-width: 8rem) {
+    .presence {
+      padding: var(--space-2);
+    }
+    .summary {
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 0;
+    }
+    .big {
+      max-width: 100%;
+      font-size: var(--font-size-m);
+      line-height: 1.15;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+    }
   }
 </style>

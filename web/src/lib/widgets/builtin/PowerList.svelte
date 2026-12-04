@@ -24,6 +24,15 @@
 </script>
 
 <div class="power" role="group" aria-label={host.t('widgets.energy.power_title')}>
+  <div class="summary">
+    {#if total !== null}
+      <strong class="big">{formatPower(total)}</strong>
+      <span class="meta">{host.t('widgets.energy.power_title')}</span>
+    {:else}
+      <span class="meta">{$energySource.loaded ? host.t('widgets.energy.power_empty') : host.t('widgets.graph.loading')}</span>
+    {/if}
+  </div>
+  <div class="full">
   <p class="head">
     <strong>{host.t('widgets.energy.power_title')}</strong>
     {#if total !== null}<span class="total">{formatPower(total)}</span>{/if}
@@ -42,6 +51,7 @@
     </ul>
     <p class="meta note">{host.t('widgets.energy.power_note')}</p>
   {/if}
+  </div>
 </div>
 
 <style>
@@ -52,7 +62,11 @@
     overflow: auto;
     min-width: 0;
   }
+  .summary {
+    display: none;
+  }
   .head {
+    min-width: 0;
     display: flex;
     justify-content: space-between;
     gap: var(--space-2);
@@ -71,7 +85,7 @@
   }
   li {
     display: grid;
-    grid-template-columns: minmax(5rem, 1fr) minmax(2rem, 6rem) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(2rem, 6rem) auto;
     align-items: center;
     gap: var(--space-3);
   }
@@ -98,5 +112,101 @@
   }
   .note {
     margin: var(--space-2) 0 0;
+  }
+  .head strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Narrow: name and value on one line, the bar below; no footnote. */
+  @container tile (max-width: 19rem) {
+    li {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: var(--space-1) var(--space-2);
+    }
+    .bar {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+    ul {
+      gap: var(--space-2);
+    }
+    .note {
+      display: none;
+    }
+  }
+  /* One column: value over name over bar. */
+  @container tile (max-width: 8rem) {
+    .head {
+      flex-direction: column;
+      gap: 0;
+      font-size: var(--font-size-s);
+    }
+    li {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .value {
+      grid-row: 1;
+      text-align: left;
+      font-weight: 600;
+    }
+    .name {
+      grid-row: 2;
+      font-size: var(--font-size-s);
+    }
+    .bar {
+      grid-row: 3;
+    }
+  }
+  @container tile (max-height: 6.5rem) {
+    .full {
+      display: none;
+    }
+    .summary {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      align-content: center;
+      gap: var(--space-1) var(--space-3);
+      height: 100%;
+      min-width: 0;
+    }
+    .big {
+      font-size: var(--font-size-xl);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.1;
+    }
+  }
+  .summary .meta {
+    display: block;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* One cell: the summary shrinks to value and label. */
+  @container tile (max-height: 6.5rem) and (max-width: 8rem) {
+    .power {
+      padding: var(--space-2);
+    }
+    .summary {
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 0;
+    }
+    .big {
+      max-width: 100%;
+      font-size: var(--font-size-m);
+      line-height: 1.15;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+    }
   }
 </style>

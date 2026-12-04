@@ -366,14 +366,14 @@ test('Presence lists home first with initials, zone and since; empty state; pers
   expect(container.querySelector('li')!.textContent).toMatch(/Zu Hause/);
   expect(container.querySelector('li')!.textContent).toMatch(/seit 08:15/);
   expect(container.querySelectorAll('li')[1].textContent).toMatch(/Unterwegs · Arbeit/);
-  expect(screen.getByText('1 zu Hause')).toBeTruthy();
+  expect(screen.getAllByText('1 zu Hause').length).toBeGreaterThan(0);
   unmount();
   render(Presence, props({ show_devices: false }));
   await waitFor(() => expect(document.querySelectorAll('li').length).toBe(2));
   cleanup();
   serve([]);
   render(Presence, props());
-  await waitFor(() => expect(screen.getByText('Keine Personen oder Geräte mit Anwesenheit.')).toBeTruthy());
+  await waitFor(() => expect(screen.getAllByText('Keine Personen oder Geräte mit Anwesenheit.').length).toBeGreaterThan(0));
 });
 
 test('TemperatureList groups by room, shows humidity and the trend from the history', async () => {
@@ -395,7 +395,7 @@ test('TemperatureList groups by room, shows humidity and the trend from the hist
 
 test('TemperatureList: empty state and area filter', async () => {
   const { unmount } = render(TemperatureList, props());
-  await waitFor(() => expect(screen.getByText('Keine Temperatursensoren.')).toBeTruthy());
+  await waitFor(() => expect(screen.getAllByText('Keine Temperatursensoren.').length).toBeGreaterThan(0));
   unmount();
   serve([dev('A', [cap('t', 'temperature', 'sensor', { value: 1 })], 'Küche'), dev('B', [cap('t', 'temperature', 'sensor', { value: 2 })], 'Bad')]);
   const { container } = render(TemperatureList, props({ area_ids: ['a-Bad'] }));
@@ -416,7 +416,7 @@ test('OpeningList: open first with "offen seit", count in the header, closed aft
   const { container, unmount } = render(OpeningList, props());
   await waitFor(() => expect(container.querySelectorAll('li').length).toBe(3));
   expect([...container.querySelectorAll('.name')].map((x) => x.textContent)).toEqual(['Haustür', 'Fenster Küche', 'Fenster Bad']);
-  expect(screen.getByText('2 offen')).toBeTruthy();
+  expect(screen.getAllByText('2 offen').length).toBeGreaterThan(0);
   expect(screen.getByText('offen seit 07:30')).toBeTruthy();
   expect(screen.getByText('geschlossen')).toBeTruthy();
   unmount();
@@ -432,12 +432,12 @@ test('OpeningList: all closed and empty states, English', async () => {
   unmount();
   serve([]);
   const second = render(OpeningList, props());
-  await waitFor(() => expect(screen.getByText('Keine Fenster- oder Türsensoren.')).toBeTruthy());
+  await waitFor(() => expect(screen.getAllByText('Keine Fenster- oder Türsensoren.').length).toBeGreaterThan(0));
   second.unmount();
   locale.set('en');
   serve([dev('Window', [cap('o', 'window', 'binary_sensor', { on: true })])]);
   render(OpeningList, props());
-  await waitFor(() => expect(screen.getByText('1 open')).toBeTruthy());
+  await waitFor(() => expect(screen.getAllByText('1 open').length).toBeGreaterThan(0));
 });
 
 test('BatteryList: lowest first, colour level, charging, thresholds and only_low', async () => {
@@ -460,13 +460,24 @@ test('BatteryList: lowest first, colour level, charging, thresholds and only_low
   second.unmount();
   serve([lamp]);
   render(BatteryList, props({ only_low: true }));
-  await waitFor(() => expect(screen.getByText('Alle Batterien in Ordnung.')).toBeTruthy());
+  await waitFor(() => expect(screen.getAllByText('Alle Batterien in Ordnung.').length).toBeGreaterThan(0));
+});
+
+test('BatteryList: the compact summary names the lowest battery and counts the low ones', async () => {
+  const door = dev('Türsensor', [cap('battery', 'battery', 'sensor', { value: 8 })]);
+  const lamp = dev('Fernbedienung', [cap('battery', 'battery', 'sensor', { value: 75 })]);
+  serve([lamp, door]);
+  const { container } = render(BatteryList, props());
+  await waitFor(() => expect(container.querySelector('.summary .big')?.textContent).toBe('8 %'));
+  expect(container.querySelector('.summary .sname')?.textContent).toBe('Türsensor');
+  expect(container.querySelector('.summary')?.getAttribute('data-level')).toBe('problem');
+  expect(container.querySelector('.summary .meta')?.textContent).toBe('1 niedrig');
 });
 
 test('BatteryList without batteries says so', async () => {
   serve([dev('Lampe', [cap('x', 'light', 'light', { on: true })])]);
   render(BatteryList, props());
-  await waitFor(() => expect(screen.getByText('Keine Geräte mit Batterie.')).toBeTruthy());
+  await waitFor(() => expect(screen.getAllByText('Keine Geräte mit Batterie.').length).toBeGreaterThan(0));
   expect(within(document.body).queryAllByRole('listitem')).toHaveLength(0);
 });
 

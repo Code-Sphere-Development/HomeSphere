@@ -2309,7 +2309,8 @@
     },
     "battery": {
       "charging": "charging",
-      "all_ok": "All batteries are fine."
+      "all_ok": "All batteries are fine.",
+      "low_count": "{n} low"
     },
     "graph": {
       "empty": "No history yet.",
