@@ -430,7 +430,8 @@
   .etile.lifted {
     z-index: 30;
     cursor: grabbing;
-    opacity: 0.92;
+    /* See-through: the neighbours and the drop placeholder below stay readable while the tile floats over them. */
+    opacity: 0.55;
     box-shadow: 0 0 0 2px var(--color-accent), var(--shadow-2);
     transition: none;
   }

@@ -1261,9 +1261,12 @@
   }
   /* Where the held tile would land. */
   .placeholder {
+    /* Above the resting tiles (it only ever overlaps the empty cells and the lifted tile, which is see-through), so it is never hidden. */
+    position: relative;
+    z-index: 1;
     border-radius: var(--radius-l);
     border: 2px dashed var(--color-accent);
-    background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 22%, transparent);
     pointer-events: none;
     transition: grid-area 0.12s;
   }
