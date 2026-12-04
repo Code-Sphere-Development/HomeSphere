@@ -62,6 +62,11 @@ func (h *Host) ServeAsset(w http.ResponseWriter, r *http.Request, pluginID, asse
 		http.NotFound(w, r)
 		return
 	}
+	// The logo limit is checked at load time; the file may have changed since.
+	if isLogo(p.man, assetPath) && fi.Size() > MaxLogoBytes {
+		http.NotFound(w, r)
+		return
+	}
 	hd := w.Header()
 	hd.Set("Content-Type", ctype)
 	hd.Set("Cache-Control", "no-cache")

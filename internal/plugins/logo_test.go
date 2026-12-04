@@ -74,4 +74,11 @@ func TestAssetServesLogoWithETag(t *testing.T) {
 	if rec := serve(h, "simulator", "brand/other.svg"); rec.Code != 404 {
 		t.Fatalf("other file outside ui/: %d", rec.Code)
 	}
+	// Grown past the limit after loading: no longer served.
+	if err := os.WriteFile(filepath.Join(dir, "brand/logo.svg"), make([]byte, MaxLogoBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rec := serve(h, "simulator", "brand/logo.svg"); rec.Code != 404 {
+		t.Fatalf("oversized logo served: %d", rec.Code)
+	}
 }
