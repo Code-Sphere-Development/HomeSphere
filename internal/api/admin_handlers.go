@@ -176,6 +176,7 @@ func (s *server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username    string   `json:"username"`
 		DisplayName string   `json:"display_name"`
+		Email       string   `json:"email"`
 		Kind        string   `json:"kind"`
 		Locale      string   `json:"locale"`
 		Password    string   `json:"password"`
@@ -197,6 +198,11 @@ func (s *server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Locale != "" && !identity.ValidLocale(req.Locale) {
 		invalidInput(w, "unsupported locale")
+		return
+	}
+	email, err := identity.NormalizeEmail(req.Email)
+	if err != nil {
+		invalidInput(w, "invalid e-mail address")
 		return
 	}
 	switch req.Kind {
@@ -223,7 +229,11 @@ func (s *server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.deps.Identity.CreateUser(ctx, identity.NewUser{Username: username, DisplayName: displayName,
-		Kind: req.Kind, Locale: req.Locale, Password: req.Password, IsAdmin: req.IsAdmin})
+		Kind: req.Kind, Locale: req.Locale, Password: req.Password, IsAdmin: req.IsAdmin, Email: email})
+	if errors.Is(err, identity.ErrDuplicateEmail) {
+		writeError(w, http.StatusConflict, CodeConflict, "e-mail address taken")
+		return
+	}
 	if errors.Is(err, identity.ErrDuplicate) {
 		writeError(w, http.StatusConflict, CodeConflict, "username taken")
 		return
@@ -260,6 +270,7 @@ func (s *server) adminPatchUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username    *string   `json:"username"`
 		DisplayName *string   `json:"display_name"`
+		Email       *string   `json:"email"`
 		Locale      *string   `json:"locale"`
 		IsAdmin     *bool     `json:"is_admin"`
 		Disabled    *bool     `json:"disabled"`
@@ -285,6 +296,14 @@ func (s *server) adminPatchUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		u.DisplayName, changes["display_name"] = name, name
+	}
+	if req.Email != nil {
+		email, err := identity.NormalizeEmail(*req.Email)
+		if err != nil {
+			invalidInput(w, "invalid e-mail address")
+			return
+		}
+		u.Email, changes["email"] = email, email
 	}
 	if req.Locale != nil {
 		if !identity.ValidLocale(*req.Locale) {
@@ -322,6 +341,9 @@ func (s *server) adminPatchUser(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, identity.ErrLastAdmin):
 		writeError(w, http.StatusConflict, CodeConflict, "the last active administrator cannot be demoted or disabled")
+		return
+	case errors.Is(err, identity.ErrDuplicateEmail):
+		writeError(w, http.StatusConflict, CodeConflict, "e-mail address taken")
 		return
 	case errors.Is(err, identity.ErrDuplicate):
 		writeError(w, http.StatusConflict, CodeConflict, "username taken")

@@ -7,6 +7,7 @@ export interface User {
   id: string;
   username: string;
   display_name: string;
+  email?: string;
   kind: string;
   locale: string;
   is_admin: boolean;

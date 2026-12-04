@@ -3,9 +3,12 @@ package identity
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/mail"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +27,7 @@ var (
 	ErrInvalidCredentials = errors.New("identity: invalid credentials")
 	ErrLastAdmin          = errors.New("identity: cannot remove the last active admin")
 	ErrInvalidInput       = errors.New("identity: invalid input")
+	ErrDuplicateEmail     = errors.New("identity: e-mail address already in use")
 )
 
 // User kinds.
@@ -35,6 +39,7 @@ const (
 // User is an account. Hashes are never exposed.
 type User struct {
 	ID, Username, DisplayName, Kind, Locale string
+	Email                                   string // "" = none; unique ignoring case
 	Theme                                   string // "" = not set (inherits ThemeAuto)
 	IsAdmin, Disabled                       bool
 	RoleIDs                                 []string
@@ -45,6 +50,7 @@ type User struct {
 // nothing here; service accounts never get one).
 type NewUser struct {
 	Username, DisplayName, Kind, Locale, Password string
+	Email                                         string // optional
 	IsAdmin                                       bool
 }
 
@@ -87,6 +93,18 @@ func isUnique(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
 
+// uniqueErr maps a unique violation: of the e-mail index to
+// ErrDuplicateEmail, any other to ErrDuplicate; other errors stay.
+func uniqueErr(err error) error {
+	switch {
+	case !isUnique(err):
+		return err
+	case strings.Contains(err.Error(), "idx_users_email"):
+		return ErrDuplicateEmail
+	}
+	return ErrDuplicate
+}
+
 func b2i(b bool) int {
 	if b {
 		return 1
@@ -94,7 +112,7 @@ func b2i(b bool) int {
 	return 0
 }
 
-const userCols = `id, username, display_name, kind, locale, COALESCE(theme, ''), is_admin, disabled, created_at`
+const userCols = `id, username, display_name, kind, locale, COALESCE(theme, ''), is_admin, disabled, created_at, COALESCE(email, '')`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -102,7 +120,7 @@ func scanUser(r rowScanner) (User, error) {
 	var u User
 	var admin, disabled int
 	var created string
-	if err := r.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Kind, &u.Locale, &u.Theme, &admin, &disabled, &created); err != nil {
+	if err := r.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Kind, &u.Locale, &u.Theme, &admin, &disabled, &created, &u.Email); err != nil {
 		return User{}, err
 	}
 	u.IsAdmin, u.Disabled = admin != 0, disabled != 0
@@ -145,6 +163,34 @@ func (s *Service) CreateUser(ctx context.Context, nu NewUser) (User, error) {
 	return s.GetUser(ctx, id)
 }
 
+// maxEmailLen is the longest e-mail address (RFC 5321).
+const maxEmailLen = 254
+
+// NormalizeEmail trims an e-mail address and checks its format: empty (no
+// address) or a plain address "local@domain" without display name;
+// ErrInvalidInput otherwise.
+func NormalizeEmail(email string) (string, error) {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return "", nil
+	}
+	if len(email) > maxEmailLen {
+		return "", ErrInvalidInput
+	}
+	a, err := mail.ParseAddress(email)
+	if err != nil || a.Address != email || a.Name != "" || !strings.Contains(email[strings.LastIndex(email, "@"):], ".") {
+		return "", ErrInvalidInput
+	}
+	return email, nil
+}
+
+func nullEmail(email string) any {
+	if email == "" {
+		return nil
+	}
+	return email
+}
+
 // ValidateUserFields checks the fields every account needs: a username, a
 // known kind and a supported locale (also used by the configuration
 // import).
@@ -175,9 +221,12 @@ func prepareUser(nu NewUser) (NewUser, string, error) {
 	if nu.DisplayName == "" {
 		nu.DisplayName = nu.Username
 	}
+	var err error
+	if nu.Email, err = NormalizeEmail(nu.Email); err != nil {
+		return nu, "", err
+	}
 	hash := ""
 	if nu.Password != "" && nu.Kind == KindPerson {
-		var err error
 		if hash, err = HashPassword(nu.Password); err != nil {
 			return nu, "", err
 		}
@@ -192,11 +241,11 @@ type execer interface {
 // insertUser inserts a prepared user and returns its ID.
 func (s *Service) insertUser(ctx context.Context, ex execer, nu NewUser, hash string) (string, error) {
 	id := ids.New()
-	_, err := ex.ExecContext(ctx, `INSERT INTO users(id, username, display_name, kind, password_hash, locale, is_admin, created_at)
-		VALUES (?,?,?,?,?,?,?,?)`, id, nu.Username, nu.DisplayName, nu.Kind, hash, nu.Locale, b2i(nu.IsAdmin),
-		store.FormatTime(s.now()))
+	_, err := ex.ExecContext(ctx, `INSERT INTO users(id, username, display_name, kind, password_hash, locale, is_admin, created_at, email)
+		VALUES (?,?,?,?,?,?,?,?,?)`, id, nu.Username, nu.DisplayName, nu.Kind, hash, nu.Locale, b2i(nu.IsAdmin),
+		store.FormatTime(s.now()), nullEmail(nu.Email))
 	if isUnique(err) {
-		return "", ErrDuplicate
+		return "", uniqueErr(err)
 	}
 	return id, err
 }
@@ -273,7 +322,11 @@ func (s *Service) UpdateUser(ctx context.Context, u User) error {
 	if strings.TrimSpace(u.Username) == "" {
 		return errors.New("identity: username required")
 	}
-	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+	email, err := NormalizeEmail(u.Email)
+	if err != nil {
+		return err
+	}
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
 		cur, err := scanUser(tx.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, u.ID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
@@ -288,12 +341,12 @@ func (s *Service) UpdateUser(ctx context.Context, u User) error {
 				return ErrLastAdmin
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE users SET username=?, display_name=?, locale=?, is_admin=?, disabled=? WHERE id=?`,
-			u.Username, u.DisplayName, u.Locale, b2i(u.IsAdmin), b2i(u.Disabled), u.ID)
+		_, err = tx.ExecContext(ctx, `UPDATE users SET username=?, display_name=?, locale=?, is_admin=?, disabled=?, email=? WHERE id=?`,
+			u.Username, u.DisplayName, u.Locale, b2i(u.IsAdmin), b2i(u.Disabled), nullEmail(email), u.ID)
 		return err
 	})
 	if isUnique(err) {
-		return ErrDuplicate
+		return uniqueErr(err)
 	}
 	if err != nil {
 		return err
@@ -309,17 +362,31 @@ var locales = map[string]bool{"de": true, "en": true}
 func ValidLocale(l string) bool { return locales[l] }
 
 // UpdateProfile changes what a user may change about themselves: display
-// name and locale. An empty value keeps the stored one; a non-empty locale
-// must be valid (ErrInvalidInput). It writes no other column, so it cannot
+// name, locale and e-mail address. An empty display name or locale keeps the
+// stored one; a non-empty locale must be valid (ErrInvalidInput). email nil
+// keeps the address, a pointer to "" removes it, else it must be a valid
+// address no other user has (ErrInvalidInput, ErrDuplicateEmail). It writes no other column, so it cannot
 // undo an administrator's concurrent change of admin or disabled flags,
 // and it publishes nothing (no access depends on it).
-func (s *Service) UpdateProfile(ctx context.Context, userID, displayName, locale string) error {
+func (s *Service) UpdateProfile(ctx context.Context, userID, displayName, locale string, email *string) error {
 	displayName = strings.TrimSpace(displayName)
 	if locale != "" && !ValidLocale(locale) {
 		return ErrInvalidInput
 	}
+	setEmail, newEmail := 0, ""
+	if email != nil {
+		var err error
+		if newEmail, err = NormalizeEmail(*email); err != nil {
+			return err
+		}
+		setEmail = 1
+	}
 	res, err := s.db.ExecContext(ctx, `UPDATE users SET display_name = COALESCE(NULLIF(?, ''), display_name),
-		locale = COALESCE(NULLIF(?, ''), locale) WHERE id = ?`, displayName, locale, userID)
+		locale = COALESCE(NULLIF(?, ''), locale), email = CASE WHEN ? = 1 THEN ? ELSE email END WHERE id = ?`,
+		displayName, locale, setEmail, nullEmail(newEmail), userID)
+	if isUnique(err) {
+		return uniqueErr(err)
+	}
 	if err != nil {
 		return err
 	}
@@ -346,6 +413,9 @@ func (s *Service) DeleteUser(ctx context.Context, id string) error {
 			} else if n == 0 {
 				return ErrLastAdmin
 			}
+		}
+		if err := releaseTasks(ctx, tx, cur); err != nil {
+			return err
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
 		return err
@@ -535,4 +605,59 @@ func (s *Service) CheckPassword(ctx context.Context, userID, pw string) (bool, e
 		return false, nil
 	}
 	return VerifyPassword(hash, pw)
+}
+
+// releaseTasks detaches the tasks from a user about to be deleted, so
+// nothing vanishes silently: tasks assigned to the user become unassigned
+// and flagged "assignment needed" with the user's display name (assign_name),
+// so they show up and can be given to someone else; the user leaves the
+// rotation of every task, noted as "[Früherer Wechselplan: ...]" in the notes.
+func releaseTasks(ctx context.Context, tx *sql.Tx, u User) error {
+	name := strings.TrimSpace(u.DisplayName)
+	if name == "" {
+		name = u.Username
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET assignee_id = NULL, needs_assignment = 1, assign_name = ?,
+		assign_email = '', assign_source = '' WHERE assignee_id = ?`, name, u.ID); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, rotation, notes FROM tasks WHERE rotation <> ''`)
+	if err != nil {
+		return err
+	}
+	type change struct{ id, rotation, notes string }
+	var changes []change
+	for rows.Next() {
+		var id, rot, notes string
+		if err := rows.Scan(&id, &rot, &notes); err != nil {
+			rows.Close()
+			return err
+		}
+		var members []string
+		if json.Unmarshal([]byte(rot), &members) != nil || !slices.Contains(members, u.ID) {
+			continue
+		}
+		members = slices.DeleteFunc(members, func(m string) bool { return m == u.ID })
+		newRot := ""
+		if len(members) > 0 {
+			b, _ := json.Marshal(members)
+			newRot = string(b)
+		}
+		note := "[Früherer Wechselplan: " + name + "]"
+		if notes != "" {
+			note = "\n" + note
+		}
+		changes = append(changes, change{id, newRot, notes + note})
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, c := range changes {
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET rotation = ?, notes = ? WHERE id = ?`, c.rotation, c.notes, c.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }

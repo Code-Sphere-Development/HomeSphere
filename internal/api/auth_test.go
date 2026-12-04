@@ -670,3 +670,46 @@ func TestClientKioskSettings(t *testing.T) {
 		t.Fatalf("clear: %d %s", r.status, r.raw)
 	}
 }
+
+// The e-mail address is a profile field: editable by the user and by admins,
+// validated, unique ignoring case, and visible to the user and admins only.
+func TestUserEmail(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	anna, annaID := e.signedIn("anna", false)
+	ben, benID := e.signedIn("ben", false)
+	r := anna.do("PATCH", "/api/v1/me", map[string]string{"email": " Anna@Example.org "})
+	if r.status != 200 || r.body["email"] != "Anna@Example.org" {
+		t.Fatalf("set email: %d %s", r.status, r.raw)
+	}
+	if r := anna.do("GET", "/api/v1/me", nil); r.body["email"] != "Anna@Example.org" {
+		t.Fatalf("me: %s", r.raw)
+	}
+	for _, bad := range []string{"nope", "a@b", "Anna <a@b.de>"} {
+		if r := anna.do("PATCH", "/api/v1/me", map[string]string{"email": bad}); r.status != 400 {
+			t.Errorf("%q: %d", bad, r.status)
+		}
+	}
+	if r := ben.do("PATCH", "/api/v1/me", map[string]string{"email": "ANNA@example.org"}); r.status != 409 {
+		t.Fatalf("duplicate: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("GET", "/api/v1/admin/users/"+annaID, nil); r.body["email"] != "Anna@Example.org" {
+		t.Fatalf("admin view: %s", r.raw)
+	}
+	if r := admin.do("PATCH", "/api/v1/admin/users/"+benID, map[string]string{"email": "anna@example.org"}); r.status != 409 {
+		t.Fatalf("admin duplicate: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PATCH", "/api/v1/admin/users/"+benID, map[string]string{"email": "ben@example.org"}); r.status != 200 || r.body["email"] != "ben@example.org" {
+		t.Fatalf("admin set: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PATCH", "/api/v1/admin/users/"+benID, map[string]string{"email": "bad"}); r.status != 400 {
+		t.Fatalf("admin invalid: %d", r.status)
+	}
+	// Other users' addresses are never sent to non-admins.
+	for _, path := range []string{"/api/v1/tasks/users", "/api/v1/auth/state"} {
+		if r := anna.do("GET", path, nil); strings.Contains(string(r.raw), "ben@example.org") {
+			t.Fatalf("%s leaks an e-mail address: %s", path, r.raw)
+		}
+	}
+}

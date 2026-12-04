@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"regexp"
 
@@ -80,6 +81,7 @@ func (s *server) patchMe(w http.ResponseWriter, r *http.Request) {
 	a := authFrom(ctx)
 	var req struct {
 		DisplayName *string         `json:"display_name"`
+		Email       *string         `json:"email"`
 		Locale      *string         `json:"locale"`
 		Theme       json.RawMessage `json:"theme"`
 	}
@@ -101,13 +103,23 @@ func (s *server) patchMe(w http.ResponseWriter, r *http.Request) {
 		}
 		locale = *req.Locale
 	}
+	if req.Email != nil {
+		if _, err := identity.NormalizeEmail(*req.Email); err != nil {
+			invalidInput(w, "invalid e-mail address")
+			return
+		}
+	}
 	theme, ok := decodeTheme(req.Theme)
 	if !ok {
 		invalidInput(w, "invalid theme")
 		return
 	}
 	// Only the profile columns: the session's user snapshot may be stale.
-	if err := s.deps.Identity.UpdateProfile(ctx, a.user.ID, name, locale); err != nil {
+	if err := s.deps.Identity.UpdateProfile(ctx, a.user.ID, name, locale, req.Email); err != nil {
+		if errors.Is(err, identity.ErrDuplicateEmail) {
+			writeError(w, http.StatusConflict, CodeConflict, "e-mail address taken")
+			return
+		}
 		internalError(w, r, err)
 		return
 	}

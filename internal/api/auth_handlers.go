@@ -103,14 +103,17 @@ func checkName(v string, max int) (string, bool) {
 // Views.
 
 type userView struct {
-	ID          string      `json:"id"`
-	Username    string      `json:"username"`
-	DisplayName string      `json:"display_name"`
-	Kind        string      `json:"kind"`
-	Locale      string      `json:"locale"`
-	IsAdmin     bool        `json:"is_admin"`
-	RoleIDs     []string    `json:"role_ids"`
-	Client      *clientView `json:"client,omitempty"`
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	// Email is personal data: userView only describes the caller themselves
+	// (session, /me) or is sent to administrators.
+	Email   string      `json:"email"`
+	Kind    string      `json:"kind"`
+	Locale  string      `json:"locale"`
+	IsAdmin bool        `json:"is_admin"`
+	RoleIDs []string    `json:"role_ids"`
+	Client  *clientView `json:"client,omitempty"`
 }
 
 func viewUser(u identity.User) userView {
@@ -118,7 +121,7 @@ func viewUser(u identity.User) userView {
 	if roles == nil {
 		roles = []string{}
 	}
-	return userView{ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Kind: u.Kind, Locale: u.Locale,
+	return userView{ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Email: u.Email, Kind: u.Kind, Locale: u.Locale,
 		IsAdmin: u.IsAdmin, RoleIDs: roles}
 }
 

@@ -14,9 +14,9 @@ import (
 // responsible person of an item (provider.TaskAssignee: e-mail and/or name).
 // The core assigns the task to a user when exactly one user matches:
 //
-//  1. the e-mail, ignoring case, against the user name (users have no
-//     separate e-mail address; user names like "anna@example.org" are common);
-//     several matches stop here (ambiguous);
+//  1. the e-mail, ignoring case, against the users' e-mail address and, as a
+//     fallback for accounts without one, the user name (names like
+//     "anna@example.org" are common); several matches stop here (ambiguous);
 //  2. else the name, trimmed and ignoring case, against the display name or
 //     the user name.
 //
@@ -30,7 +30,7 @@ import (
 const maxAssignTextLen = 200
 
 // dirUser is a user a task may be assigned to.
-type dirUser struct{ id, name, username string }
+type dirUser struct{ id, name, username, email string }
 
 // userDir is the set of users automatic assignment chooses from (enabled
 // persons).
@@ -40,7 +40,7 @@ type userDir struct{ users []dirUser }
 type dirCache struct{ d *userDir }
 
 func loadUserDir(ctx context.Context, q queryer) (*userDir, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, display_name, username FROM users WHERE kind = 'person' AND disabled = 0`)
+	rows, err := q.QueryContext(ctx, `SELECT id, display_name, username, COALESCE(email, '') FROM users WHERE kind = 'person' AND disabled = 0`)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,7 @@ func loadUserDir(ctx context.Context, q queryer) (*userDir, error) {
 	d := &userDir{}
 	for rows.Next() {
 		var u dirUser
-		if err := rows.Scan(&u.id, &u.name, &u.username); err != nil {
+		if err := rows.Scan(&u.id, &u.name, &u.username, &u.email); err != nil {
 			return nil, err
 		}
 		u.name = strings.TrimSpace(u.name)
@@ -63,7 +63,7 @@ func (d *userDir) match(email, name string) string {
 	if email != "" {
 		var found []string
 		for _, u := range d.users {
-			if strings.EqualFold(u.username, email) {
+			if strings.EqualFold(u.username, email) || (u.email != "" && strings.EqualFold(u.email, email)) {
 				found = append(found, u.id)
 			}
 		}

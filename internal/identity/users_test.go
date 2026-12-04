@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -245,7 +246,7 @@ func TestUpdateProfileTouchesOnlyProfile(t *testing.T) {
 	}
 	ch, cancel := bus.Subscribe(4)
 	defer cancel()
-	if err := s.UpdateProfile(ctx, u.ID, "  Anna B. ", "en"); err != nil {
+	if err := s.UpdateProfile(ctx, u.ID, "  Anna B. ", "en", nil); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.GetUser(ctx, u.ID)
@@ -258,16 +259,16 @@ func TestUpdateProfileTouchesOnlyProfile(t *testing.T) {
 	default:
 	}
 	// Empty values keep the column.
-	if err := s.UpdateProfile(ctx, u.ID, "", "de"); err != nil {
+	if err := s.UpdateProfile(ctx, u.ID, "", "de", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.GetUser(ctx, u.ID); got.DisplayName != "Anna B." || got.Locale != "de" {
 		t.Fatalf("partial update: %+v", got)
 	}
-	if err := s.UpdateProfile(ctx, u.ID, "x", "fr"); !errors.Is(err, ErrInvalidInput) {
+	if err := s.UpdateProfile(ctx, u.ID, "x", "fr", nil); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("bad locale: %v", err)
 	}
-	if err := s.UpdateProfile(ctx, "nobody", "x", "de"); !errors.Is(err, ErrNotFound) {
+	if err := s.UpdateProfile(ctx, "nobody", "x", "de", nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown user: %v", err)
 	}
 }
@@ -289,5 +290,106 @@ func TestAdminsWithoutMFA(t *testing.T) {
 	got, err := s.AdminsWithoutMFA(ctx)
 	if err != nil || len(got) != 1 || got[0].ID != a1.ID {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestUserEmail(t *testing.T) {
+	s, _, _ := newSvc(t)
+	ctx := context.Background()
+	a := mustUser(t, s, NewUser{Username: "anna", Email: "  Anna@Example.org "})
+	if a.Email != "Anna@Example.org" {
+		t.Fatalf("email %q", a.Email)
+	}
+	b := mustUser(t, s, NewUser{Username: "ben"})
+	if b.Email != "" {
+		t.Fatalf("no email expected, got %q", b.Email)
+	}
+	mustUser(t, s, NewUser{Username: "cleo"}) // several users without e-mail are fine
+	for _, bad := range []string{"nope", "a@b", "Anna <a@b.de>", "a b@c.de", strings.Repeat("a", 250) + "@b.de"} {
+		if _, err := NormalizeEmail(bad); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("%q accepted: %v", bad, err)
+		}
+	}
+	if _, err := s.CreateUser(ctx, NewUser{Username: "x", Email: "bad"}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("create with a bad address: %v", err)
+	}
+	// Unique ignoring case: create, profile and admin update.
+	if _, err := s.CreateUser(ctx, NewUser{Username: "dup", Email: "ANNA@example.org"}); !errors.Is(err, ErrDuplicateEmail) {
+		t.Fatalf("duplicate on create: %v", err)
+	}
+	dup := "anna@EXAMPLE.org"
+	if err := s.UpdateProfile(ctx, b.ID, "", "", &dup); !errors.Is(err, ErrDuplicateEmail) {
+		t.Fatalf("duplicate on profile: %v", err)
+	}
+	b.Email = dup
+	if err := s.UpdateUser(ctx, b); !errors.Is(err, ErrDuplicateEmail) {
+		t.Fatalf("duplicate on update: %v", err)
+	}
+	// Profile: set, keep (nil), remove (empty).
+	mine := "ben@example.org"
+	if err := s.UpdateProfile(ctx, b.ID, "", "", &mine); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateProfile(ctx, b.ID, "Ben B.", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetUser(ctx, b.ID); got.Email != mine {
+		t.Fatalf("kept: %q", got.Email)
+	}
+	empty := " "
+	if err := s.UpdateProfile(ctx, b.ID, "", "", &empty); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetUser(ctx, b.ID); got.Email != "" {
+		t.Fatalf("removed: %q", got.Email)
+	}
+}
+
+func TestDeleteUserReleasesTasks(t *testing.T) {
+	s, _, db := newSvc(t)
+	ctx := context.Background()
+	mustUser(t, s, NewUser{Username: "admin", IsAdmin: true})
+	u := mustUser(t, s, NewUser{Username: "anna", DisplayName: "Anna Müller"})
+	o := mustUser(t, s, NewUser{Username: "ben"})
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO task_lists(id, name, created_at, updated_at) VALUES ('l','L','x','x')`)
+	ins := `INSERT INTO tasks(id, list_id, title, notes, assignee_id, rotation, assign_email, assign_source, created_at, updated_at)
+		VALUES (?, 'l', ?, ?, ?, ?, ?, ?, 'x', 'x')`
+	exec(ins, "t1", "assigned", "", u.ID, "", "anna@example.org", "k")
+	exec(ins, "t2", "other", "", o.ID, "", "", "")
+	exec(ins, "t3", "rot", "memo", nil, `["`+o.ID+`","`+u.ID+`"]`, "", "")
+	exec(ins, "t4", "rot alone", "", nil, `["`+u.ID+`"]`, "", "")
+	if err := s.DeleteUser(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		assignee                    *string
+		needs                       int
+		name, email, rotation, note string
+	}
+	get := func(id string) row {
+		var r row
+		if err := db.QueryRowContext(ctx, `SELECT assignee_id, needs_assignment, assign_name, assign_email, rotation, notes FROM tasks WHERE id = ?`, id).
+			Scan(&r.assignee, &r.needs, &r.name, &r.email, &r.rotation, &r.note); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := get("t1"); r.assignee != nil || r.needs != 1 || r.name != "Anna Müller" || r.email != "" {
+		t.Fatalf("t1 %+v", r)
+	}
+	if r := get("t2"); r.assignee == nil || *r.assignee != o.ID || r.needs != 0 {
+		t.Fatalf("t2 %+v", r)
+	}
+	if r := get("t3"); r.rotation != `["`+o.ID+`"]` || r.note != "memo\n[Früherer Wechselplan: Anna Müller]" {
+		t.Fatalf("t3 %+v", r)
+	}
+	if r := get("t4"); r.rotation != "" || r.note != "[Früherer Wechselplan: Anna Müller]" {
+		t.Fatalf("t4 %+v", r)
 	}
 }

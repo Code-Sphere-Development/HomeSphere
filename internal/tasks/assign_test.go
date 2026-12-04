@@ -21,6 +21,7 @@ func newAssignFixture(t *testing.T) *assignFixture {
 		f.exec(`INSERT INTO users(id, username, display_name, kind, created_at) VALUES (?,?,?,'person','x')`, u[0], u[1], u[2])
 	}
 	f.exec(`UPDATE users SET disabled = 1 WHERE id = 'u-gone'`)
+	f.exec(`INSERT INTO users(id, username, display_name, kind, created_at, email) VALUES ('u-clara','clara','Clara K','person','x','Clara.K@Corp.example')`)
 	return f
 }
 
@@ -49,6 +50,8 @@ func TestAutoAssignMatching(t *testing.T) {
 		shownMail string
 	}{
 		{"e-mail ignores case", &provider.TaskAssignee{Email: " ANNA@example.ORG "}, "u-anna", false, "", "ANNA@example.ORG"},
+		{"e-mail matches the e-mail field", &provider.TaskAssignee{Email: "clara.k@corp.EXAMPLE"}, "u-clara", false, "", "clara.k@corp.EXAMPLE"},
+		{"e-mail field wins over a wrong name", &provider.TaskAssignee{Email: "clara.k@corp.example", Name: "Ben"}, "u-clara", false, "Ben", "clara.k@corp.example"},
 		{"e-mail wins over a wrong name", &provider.TaskAssignee{Email: "anna@example.org", Name: "Ben"}, "u-anna", false, "Ben", "anna@example.org"},
 		{"name matches the display name", &provider.TaskAssignee{Name: "  anna MÜLLER"}, "u-anna", false, "anna MÜLLER", ""},
 		{"name matches the user name", &provider.TaskAssignee{Name: "BEN"}, "u-ben", false, "BEN", ""},

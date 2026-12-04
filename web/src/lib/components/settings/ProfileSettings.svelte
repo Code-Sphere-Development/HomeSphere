@@ -7,6 +7,7 @@
   import { THEMES, type Theme } from '$lib/theme/theme';
 
   let displayName = $state($app.me?.display_name ?? '');
+  let email = $state($app.me?.email ?? '');
   let lang = $state($app.me?.locale === 'en' ? 'en' : 'de');
   let theme = $state<Theme>($app.me?.user_theme ?? 'auto');
   let busy = $state(false);
@@ -19,7 +20,7 @@
     error = '';
     saved = false;
     try {
-      await request('PATCH', '/me', { display_name: displayName.trim(), locale: lang, theme });
+      await request('PATCH', '/me', { display_name: displayName.trim(), email: email.trim(), locale: lang, theme });
       setLocale(lang);
       await Promise.all([reloadMe(), refresh()]);
       saved = true;
@@ -37,6 +38,11 @@
     <label class="field">
       <span>{t('common.display_name')}</span>
       <input bind:value={displayName} required maxlength="100" autocomplete="name" />
+    </label>
+    <label class="field">
+      <span>{t('common.email')}</span>
+      <input type="email" bind:value={email} maxlength="254" autocomplete="email" />
+      <small class="meta">{t('common.email_hint')}</small>
     </label>
     <label class="field">
       <span>{t('common.language')}</span>
