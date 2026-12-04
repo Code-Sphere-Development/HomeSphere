@@ -9,6 +9,7 @@ import (
 	"math"
 	"reflect"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -668,7 +669,9 @@ func checkConfig(w WidgetV2, spec WidgetSpec) error {
 	return nil
 }
 
-// schemaCheck validates v against a JSON Schema subset and returns the first
+// schemaCheck validates v against a JSON Schema subset (type, enum, properties,
+// required, additionalProperties as bool or schema, maxProperties, items,
+// minimum, maximum, minLength, maxLength) and returns the first
 // problem, or "".
 func schemaCheck(schema map[string]any, v any, path string) string {
 	if t, ok := schema["type"].(string); ok && !typeMatches(t, v) {
@@ -697,11 +700,29 @@ func schemaCheck(schema map[string]any, v any, path string) string {
 				}
 			}
 		}
-		for name, val := range x {
+		if lim, ok := schema["maxProperties"].(float64); ok && float64(len(x)) > lim {
+			return path + " has too many properties"
+		}
+		// Deterministic order, so the first problem reported is stable.
+		names := make([]string, 0, len(x))
+		for name := range x {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			val := x[name]
 			sub, known := props[name].(map[string]any)
 			if !known {
-				if ap, ok := schema["additionalProperties"].(bool); ok && !ap {
-					return path + "." + name + " is not allowed"
+				switch ap := schema["additionalProperties"].(type) {
+				case bool:
+					if !ap {
+						return path + "." + name + " is not allowed"
+					}
+				case map[string]any:
+					// Every further property (a map of names to values) must match this schema.
+					if msg := schemaCheck(ap, val, path+"."+name); msg != "" {
+						return msg
+					}
 				}
 				continue
 			}
