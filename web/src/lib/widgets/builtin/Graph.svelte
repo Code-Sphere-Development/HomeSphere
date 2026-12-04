@@ -125,4 +125,44 @@
   .empty {
     margin: auto;
   }
+  .head strong,
+  .head .meta {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .head .meta {
+    flex: none;
+    max-width: 50%;
+  }
+  .minmax span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  @container tile (max-width: 8rem) {
+    .graph {
+      padding: var(--space-2);
+    }
+    .head .meta {
+      display: none;
+    }
+  }
+  /* One row high: name and current value only. */
+  @container tile (max-height: 6.5rem) {
+    svg,
+    .minmax {
+      display: none;
+    }
+    .graph {
+      justify-content: center;
+    }
+  }
+  @container tile (max-height: 9rem) {
+    .minmax {
+      display: none;
+    }
+  }
 </style>

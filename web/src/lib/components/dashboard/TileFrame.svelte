@@ -153,6 +153,9 @@
     background: var(--color-surface-raised);
     box-shadow: var(--shadow-1);
     overflow: hidden;
+    /* The tile's own size is the container of the widget inside: widgets adapt with @container tile (...)
+       (the grid row gives the frame a definite size, so size containment is safe). */
+    container: tile / size;
   }
   .frame.bare {
     background: none;

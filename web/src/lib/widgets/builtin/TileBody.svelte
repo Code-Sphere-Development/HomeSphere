@@ -301,4 +301,23 @@
     padding: 0 var(--space-3) var(--space-3);
     min-width: 0;
   }
+  /* A single cell: no symbol (the tint of an active tile still shows it), name and state share the room. */
+  @container (max-width: 8rem) and (max-height: 8rem) {
+    .inner {
+      padding: var(--space-2) var(--space-3);
+      gap: var(--space-2);
+    }
+    .sym {
+      display: none;
+    }
+    .name {
+      font-size: var(--font-size-s);
+    }
+    .state {
+      font-size: var(--font-size-m);
+    }
+    [data-scale='xl'] .state {
+      font-size: var(--font-size-l);
+    }
+  }
 </style>

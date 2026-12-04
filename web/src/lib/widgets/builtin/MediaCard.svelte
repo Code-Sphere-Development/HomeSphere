@@ -236,4 +236,13 @@
     display: grid;
     gap: 0.15rem;
   }
+  .buttons {
+    flex-wrap: wrap;
+  }
+  @container tile (max-width: 14rem) {
+    .cover {
+      width: 3.5rem;
+      height: 3.5rem;
+    }
+  }
 </style>

@@ -49,9 +49,22 @@
   const icons: Record<Trend, string> = { up: mdiTrendingUp, down: mdiTrendingDown, flat: mdiTrendingNeutral };
   const trend = (id: string, value: number | null): Trend | null => (history[id] ? trendOf(history[id], value) : null);
   const one = (n: number) => formatNumber(n, { maximumFractionDigits: 1 });
+
+  // Compact summary: the mean of all temperatures.
+  const values = $derived(groups.flatMap((g) => g.rows).filter((r) => r.value !== null));
+  const mean = $derived(values.length === 0 ? null : values.reduce((n, r) => n + (r.value ?? 0), 0) / values.length);
 </script>
 
 <div class="temps">
+  <div class="summary">
+    {#if mean !== null}
+      <strong class="big">{one(mean)} {values[0]?.unit}</strong>
+      <span class="meta">{host.t('widgets.temperatures.title')}</span>
+    {:else}
+      <span class="meta">{host.t($deviceSource.loaded ? 'widgets.temperatures.empty' : 'common.loading')}</span>
+    {/if}
+  </div>
+  <div class="full">
   <h3>{host.t('widgets.temperatures.title')}</h3>
   {#if !$deviceSource.loaded}
     <p class="meta" role="status">{host.t('common.loading')}</p>
@@ -75,6 +88,7 @@
       </section>
     {/each}
   {/if}
+  </div>
 </div>
 
 <style>
@@ -88,6 +102,12 @@
   h3 {
     font-size: var(--font-size-m);
     margin: 0 0 var(--space-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .summary {
+    display: none;
   }
   h4 {
     margin: var(--space-2) 0 var(--space-1);
@@ -95,6 +115,9 @@
     text-transform: uppercase;
     letter-spacing: 0.03em;
     color: var(--color-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   ul {
     list-style: none;
@@ -105,7 +128,7 @@
   }
   li {
     display: grid;
-    grid-template-columns: minmax(5rem, 1fr) auto minmax(4rem, auto) 1.5rem;
+    grid-template-columns: minmax(0, 1fr) auto auto 1.5rem;
     align-items: center;
     gap: var(--space-3);
   }
@@ -125,5 +148,89 @@
   }
   .trend {
     color: var(--color-text-muted);
+  }
+  /* Narrow: no humidity column. */
+  @container tile (max-width: 14rem) {
+    li {
+      grid-template-columns: minmax(0, 1fr) auto 1.25rem;
+      gap: var(--space-2);
+    }
+    .hum {
+      display: none;
+    }
+  }
+  /* One column: value on top, name below, no trend. */
+  @container tile (max-width: 8rem) {
+    li {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+    .value {
+      grid-row: 1;
+      text-align: left;
+    }
+    .name {
+      grid-row: 2;
+      font-size: var(--font-size-s);
+    }
+    .trend {
+      display: none;
+    }
+    ul {
+      gap: var(--space-2);
+    }
+    h3 {
+      font-size: var(--font-size-s);
+    }
+  }
+  @container tile (max-height: 6.5rem) {
+    .full {
+      display: none;
+    }
+    .summary {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      align-content: center;
+      gap: var(--space-1) var(--space-3);
+      height: 100%;
+      min-width: 0;
+    }
+    .big {
+      font-size: var(--font-size-xl);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.1;
+    }
+  }
+  .summary .meta {
+    display: block;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* One cell: the summary shrinks to value and label. */
+  @container tile (max-height: 6.5rem) and (max-width: 8rem) {
+    .temps {
+      padding: var(--space-2);
+    }
+    .summary {
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 0;
+    }
+    .big {
+      max-width: 100%;
+      font-size: var(--font-size-m);
+      line-height: 1.15;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+    }
   }
 </style>

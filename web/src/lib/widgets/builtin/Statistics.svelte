@@ -73,6 +73,7 @@
     <p class="head"><strong>{name}</strong><span class="meta">{host.t(`widgets.statistics.ranges.${range}`)}</span></p>
     {#if rows && rows.length > 0}
       <StatChart
+        fill
         {rows}
         kind={numeric ? (METER_UNITS.has(unit) ? 'meter' : 'numeric') : 'onoff'}
         label={when}
@@ -95,6 +96,8 @@
     flex-direction: column;
     gap: var(--space-1);
     height: 100%;
+    box-sizing: border-box;
+    padding: var(--space-2) var(--space-3);
     min-width: 0;
   }
   .head {
@@ -102,5 +105,21 @@
     justify-content: space-between;
     gap: var(--space-2);
     margin: 0;
+  }
+  .head strong,
+  .head .meta {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .head .meta {
+    flex: none;
+    max-width: 50%;
+  }
+  @container tile (max-width: 8rem) {
+    .head .meta {
+      display: none;
+    }
   }
 </style>

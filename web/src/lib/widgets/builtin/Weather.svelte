@@ -192,4 +192,87 @@
     margin: auto 0 0;
     font-size: var(--font-size-xs, 0.75rem);
   }
+  .cond {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .days li > :first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  @container tile (max-width: 19rem) {
+    .days li {
+      grid-template-columns: minmax(0, 1fr) auto auto;
+    }
+    .days .rain {
+      display: none;
+    }
+    .facts {
+      margin-left: 0;
+    }
+  }
+  @container tile (max-width: 14rem) {
+    .now :global(svg) {
+      width: 2.5rem;
+      height: 2.5rem;
+    }
+    .facts {
+      display: none;
+    }
+    .attr {
+      display: none;
+    }
+  }
+  /* One row high: current conditions only. */
+  @container tile (max-height: 6.5rem) {
+    .hours,
+    .days,
+    .attr,
+    .facts {
+      display: none;
+    }
+    .now {
+      flex-wrap: nowrap;
+      height: 100%;
+      gap: var(--space-2);
+    }
+    .now :global(svg) {
+      flex: none;
+      width: 2.5rem;
+      height: 2.5rem;
+    }
+    .temp {
+      font-size: var(--font-size-l);
+    }
+  }
+  @container tile (max-height: 6.5rem) and (max-width: 8rem) {
+    .weather {
+      padding: var(--space-2);
+    }
+    .now {
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 0;
+    }
+    .now :global(svg) {
+      width: 1.75rem;
+      height: 1.75rem;
+    }
+    .temp {
+      font-size: var(--font-size-m);
+    }
+    .cond {
+      display: none;
+    }
+  }
+  /* Not tall enough for the forecast to be useful beside the hours: fewer rows. */
+  @container tile (max-height: 12rem) {
+    .hours {
+      display: none;
+    }
+  }
 </style>

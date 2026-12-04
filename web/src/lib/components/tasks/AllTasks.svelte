@@ -483,4 +483,45 @@
   .foot {
     margin-top: auto;
   }
+  h3 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  @container tile (max-height: 11rem) {
+    .toolbar,
+    .new,
+    .foot {
+      display: none;
+    }
+  }
+  /* One row high: the header with its counts only. */
+  @container tile (max-height: 6.5rem) {
+    section,
+    .manage,
+    .all > p:not(:only-child) {
+      display: none;
+    }
+    .all {
+      justify-content: center;
+      overflow: hidden;
+    }
+    .counts {
+      margin-inline-start: 0;
+      flex-basis: 100%;
+      font-weight: 600;
+    }
+  }
+  @container tile (max-width: 8rem) {
+    .all {
+      padding: var(--space-2);
+    }
+    header :global(svg) {
+      display: none;
+    }
+    h3 {
+      font-size: var(--font-size-s);
+    }
+  }
 </style>

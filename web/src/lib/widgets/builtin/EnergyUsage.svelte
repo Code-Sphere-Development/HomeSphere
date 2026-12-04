@@ -23,7 +23,7 @@
 <div class="usage" role="group" aria-label={summary}>
   <div class="head">
     <strong>{host.t('widgets.energy.usage_title')}</strong>
-    <EnergyRanges {host} />
+    <span class="rng"><EnergyRanges {host} /></span>
   </div>
   {#if data}
     <p class="sum">
@@ -33,7 +33,7 @@
     {#if data.meters === 0 || data.total.every((p) => p.kwh === 0)}
       <p class="meta" role="status">{host.t('widgets.energy.usage_empty')}</p>
     {:else}
-      <StatChart rows={chartRows(data)} kind="meter" label={(r) => periodLabel(data.period, r.start)} value={formatEnergy} axis={formatEnergy} />
+      <StatChart fill rows={chartRows(data)} kind="meter" label={(r) => periodLabel(data.period, r.start)} value={formatEnergy} axis={formatEnergy} />
     {/if}
     {#if data.meters > 1}<p class="meta">{host.t('widgets.energy.meters_note', { count: data.meters })}</p>{/if}
   {:else if state.status === 'failed'}
@@ -71,5 +71,44 @@
     font-size: var(--font-size-l, 1.125rem);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
+  }
+  .head strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sum .total {
+    white-space: nowrap;
+  }
+  @container tile (max-width: 8rem) {
+    .usage {
+      padding: var(--space-2);
+    }
+    .total {
+      font-size: var(--font-size-m);
+    }
+  }
+  /* Short (two rows): the chart gets the room, the period switch and notes go. */
+  @container tile (max-height: 11rem) {
+    .rng,
+    .usage > p.meta {
+      display: none;
+    }
+  }
+  /* One row high: the total of the period only. */
+  @container tile (max-height: 6.5rem) {
+    .rng,
+    .usage :global(.box) {
+      display: none;
+    }
+    .usage {
+      justify-content: center;
+      overflow: hidden;
+    }
+    .sum {
+      flex-wrap: wrap;
+      gap: 0 var(--space-2);
+    }
   }
 </style>

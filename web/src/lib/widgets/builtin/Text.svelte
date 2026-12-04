@@ -17,7 +17,8 @@
     display: flex;
     align-items: center;
     white-space: pre-line;
-    overflow: hidden;
+    overflow: auto;
+    overflow-wrap: anywhere;
     color: var(--color-text);
     font-size: var(--font-size-m);
     line-height: 1.4;

@@ -117,8 +117,8 @@
   }
   .pad {
     display: grid;
-    grid-template-columns: repeat(3, 3.5rem);
-    grid-template-rows: repeat(3, 3.5rem);
+    grid-template-columns: repeat(3, minmax(0, 3.5rem));
+    grid-auto-rows: 3.5rem;
     gap: var(--space-2);
     justify-content: center;
   }
