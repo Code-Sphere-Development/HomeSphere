@@ -771,7 +771,8 @@
       "min_items": "At least {n} entries.",
       "max_items": "At most {n} entries.",
       "unique": "Every entry may occur only once.",
-      "one_per_line": "One entry per line."
+      "one_per_line": "One entry per line.",
+      "icon": "Unknown icon (e.g. mdi:door)."
     },
     "add": "Add",
     "all": "All",
@@ -2443,7 +2444,8 @@
       "consumption": "Consumption",
       "share": "Share",
       "other": "Other"
-    }
+    },
+    "more_rows": "+{n} more"
   },
   "editor": {
     "settings": {
@@ -2604,7 +2606,35 @@
       "max_items": "At most this many events",
       "range": "Range",
       "all_lists": "All lists (combined view)",
-      "default_list_id": "Default list for new tasks (combined view)"
+      "default_list_id": "Default list for new tasks (combined view)",
+      "icon": "Icon (mdi:name, empty: default)",
+      "labels": "Custom names (empty: original name)",
+      "icons": "Custom icons (mdi:name, empty: default)",
+      "entries_none": "No entries available.",
+      "move_up": "Move {name} up",
+      "move_down": "Move {name} down",
+      "remove_entry": "Remove {name}",
+      "add_entry": "Add entry …",
+      "include_batteries": "Only these batteries, in this order (none: all)",
+      "exclude_batteries": "Hide these batteries",
+      "limit_weakest": "Show only the weakest N",
+      "layout": "Layout",
+      "layouts": {
+        "list": "List",
+        "grid": "Grid (icon and name)"
+      },
+      "columns": "Columns in the grid",
+      "show_state": "Show state",
+      "show_bar": "Show bar",
+      "show_date": "Show date",
+      "show_humidity": "Show humidity",
+      "show_trend": "Show trend",
+      "show_area": "Show room",
+      "show_status": "Show status",
+      "show_icon": "Show icon",
+      "show_detail": "Show status line",
+      "show_avatar": "Show icon/initials",
+      "show_share": "Show share"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",
@@ -2648,7 +2678,8 @@
       "general": "General",
       "widget": "Widget",
       "size": "Size",
-      "placement": "Placement"
+      "placement": "Placement",
+      "display": "Display"
     },
     "config_size": "Currently {w} × {h}, allowed {minw} × {minh} to {maxw} × {maxh}. Drag the tile's corner to change it."
   },

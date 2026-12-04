@@ -1,28 +1,33 @@
 <script lang="ts">
   import { mdiBatteryCharging } from '@mdi/js';
   import { onMount } from 'svelte';
-  import { batteryRows, BATTERY_PROBLEM, BATTERY_WARNING } from '$lib/battery';
   import Icon from '$lib/components/Icon.svelte';
   import { formatDate } from '$lib/i18n';
   import { createCapabilityWatcher } from '$lib/live';
   import { states } from '$lib/ws';
   import type { WidgetProps } from '../contract';
   import { deviceSource } from '../device-source';
+  import { entryIcon, entryName, pickBatteries, shows } from '../display';
+  import { fitRows } from '../fit-rows';
 
   /**
    * `battery_list`: the battery levels of all devices the viewer may see,
    * lowest first, coloured by level (green, orange below `warn_below`, red
    * below `critical_below`; defaults 20 and 10 %), with "lädt" for a device
    * whose battery_state sensor says charging. `only_low`: only batteries
-   * below the warning limit. Values are live (subscribed for what is listed).
+   * below the warning limit. `include_ids` (fixed order), `exclude_ids` and
+   * `limit` (the N weakest) choose the entries. Display options: `show_bar`,
+   * `show_date`, `labels` and `icons` per battery (see ../display). Values are
+   * live (subscribed for what is listed).
    */
   let { config, host }: WidgetProps = $props();
 
-  const limit = (v: unknown, def: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(100, Math.max(1, Math.round(v))) : def);
-  const warn = $derived(limit(config.warn_below, BATTERY_WARNING));
-  const problem = $derived(Math.min(limit(config.critical_below, BATTERY_PROBLEM), warn));
-  const all = $derived(batteryRows($deviceSource.devices, (id) => $states.get(id), { warning: warn, problem }));
-  const batteries = $derived(config.only_low === true ? all.filter((b) => b.level === 'warning' || b.level === 'problem') : all);
+  const picked = $derived(pickBatteries($deviceSource.devices, (id) => $states.get(id), config));
+  const all = $derived(picked.all);
+  const batteries = $derived(picked.shown);
+  const showBar = $derived(shows(config, 'show_bar'));
+  const showDate = $derived(shows(config, 'show_date'));
+  const nameOf = (b: { capabilityId: string; name: string }) => entryName(config, b.capabilityId, b.name);
 
   // Compact summary (one row or one column): the lowest battery and how many are low.
   const lowest = $derived(batteries.find((b) => b.percent !== null));
@@ -36,14 +41,14 @@
   onMount(() => () => watcher.stop());
 </script>
 
-<div class="health">
+<div class="health" use:fitRows={(n) => host.t('widgets.more_rows', { n })}>
   <div class="summary" data-level={lowest?.level ?? 'ok'}>
     {#if message}
       <p class="meta" role={$deviceSource.loaded ? undefined : 'status'}>{message}</p>
     {:else if lowest}
       <strong class="big">{Math.round(lowest.percent ?? 0)} %</strong>
       <span class="what">
-        <span class="sname">{lowest.name}</span>
+        <span class="sname">{nameOf(lowest)}</span>
         <span class="meta">{lowCount > 0 ? host.t('widgets.battery.low_count', { n: lowCount }) : host.t('widgets.battery.all_ok')}</span>
       </span>
     {/if}
@@ -53,16 +58,17 @@
     {#if message}
       <p class="meta" role={$deviceSource.loaded ? undefined : 'status'}>{message}</p>
     {:else}
-      <ul class="batteries">
+      <ul class="batteries" class:no-bar={!showBar} class:no-date={!showDate}>
         {#each batteries as b (b.capabilityId)}
+          {@const own = entryIcon(config, b.capabilityId)}
           <li data-level={b.level}>
-            <span class="nm">{b.name}</span>
-            <span class="bar" aria-hidden="true"><span style:width="{b.percent ?? 0}%"></span></span>
+            <span class="nm">{#if own}<Icon path={own} size="1.1em" />{/if}{nameOf(b)}</span>
+            {#if showBar}<span class="bar" aria-hidden="true"><span style:width="{b.percent ?? 0}%"></span></span>{/if}
             <span class="pct">
               {#if b.charging === 'charging'}<Icon path={mdiBatteryCharging} size="1em" label={host.t('widgets.battery.charging')} />{/if}
               {b.percent === null ? '–' : `${Math.round(b.percent)} %`}{#if b.replace}<span class="replace"> · {host.t('health.replace_battery')}</span>{/if}
             </span>
-            {#if b.reportedAt}<span class="meta date">{formatDate(new Date(b.reportedAt))}</span>{/if}
+            {#if showDate && b.reportedAt}<span class="meta date">{formatDate(new Date(b.reportedAt))}</span>{/if}
           </li>
         {/each}
       </ul>
@@ -226,6 +232,33 @@
       display: grid;
       min-width: 0;
       flex: 1 1 4rem;
+    }
+  }
+  .nm :global(svg) {
+    vertical-align: -0.15em;
+    margin-inline-end: var(--space-1);
+  }
+  /* Without the bar (option "Balken"): name and value, the date after them when wide. */
+  .no-bar li {
+    grid-template-areas: 'nm pct';
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  @container tile (min-width: 28rem) {
+    .no-bar:not(.no-date) li {
+      grid-template-areas: 'nm pct date';
+      grid-template-columns: minmax(0, 1fr) auto auto;
+    }
+    .no-date:not(.no-bar) li {
+      grid-template-areas: 'nm bar pct';
+      grid-template-columns: minmax(0, 1fr) minmax(3rem, 10rem) auto;
+    }
+  }
+  @container tile (max-width: 8rem) {
+    .no-bar li {
+      grid-template-areas:
+        'pct'
+        'nm';
+      grid-template-columns: minmax(0, 1fr);
     }
   }
   .summary .meta {

@@ -7,6 +7,8 @@
   import { states } from '$lib/ws';
   import type { WidgetProps } from '../contract';
   import { deviceSource } from '../device-source';
+  import { entryIcon, entryName, shows } from '../display';
+  import { fitRows } from '../fit-rows';
   import { fetchHistory } from '../host';
   import { temperatureGroups, trendOf, type Trend } from '../home-data';
 
@@ -15,11 +17,16 @@
    * room (rooms by name, sensors by name), each with its value, the humidity
    * of the same device and a trend arrow (last hour). config: `area_ids`
    * (only these rooms), `include_ids` (only these sensors), `exclude_ids`.
+   * Display: `show_area` (room headings), `show_humidity`, `show_trend`,
+   * `labels` and `icons` per sensor (see ../display).
    */
   let { config, host }: WidgetProps = $props();
 
   const groups = $derived(temperatureGroups($deviceSource.devices, (id) => $states.get(id), config));
-  const ids = $derived(groups.flatMap((g) => g.rows.map((r) => r.capabilityId)));
+  const showArea = $derived(shows(config, 'show_area'));
+  const showHumidity = $derived(shows(config, 'show_humidity'));
+  const showTrend = $derived(shows(config, 'show_trend'));
+  const ids = $derived(showTrend ? groups.flatMap((g) => g.rows.map((r) => r.capabilityId)) : []);
   const idKey = $derived(ids.join('|'));
 
   const watcher = createCapabilityWatcher();
@@ -55,7 +62,7 @@
   const mean = $derived(values.length === 0 ? null : values.reduce((n, r) => n + (r.value ?? 0), 0) / values.length);
 </script>
 
-<div class="temps">
+<div class="temps" use:fitRows={(n) => host.t('widgets.more_rows', { n })}>
   <div class="summary">
     {#if mean !== null}
       <strong class="big">{one(mean)} {values[0]?.unit}</strong>
@@ -73,15 +80,16 @@
   {:else}
     {#each groups as g (g.areaId)}
       <section>
-        <h4>{g.area || host.t('devices.no_area')}</h4>
+        {#if showArea}<h4>{g.area || host.t('devices.no_area')}</h4>{/if}
         <ul>
           {#each g.rows as r (r.capabilityId)}
             {@const tr = trend(r.capabilityId, r.value)}
+            {@const own = entryIcon(config, r.capabilityId)}
             <li>
-              <span class="name">{r.name}</span>
-              {#if r.humidity !== null}<span class="meta hum">{one(r.humidity)} %</span>{:else}<span></span>{/if}
+              <span class="name">{#if own}<Icon path={own} size="1.1em" />{/if}{entryName(config, r.capabilityId, r.name)}</span>
+              {#if showHumidity && r.humidity !== null}<span class="meta hum">{one(r.humidity)} %</span>{:else}<span></span>{/if}
               <span class="value">{r.value === null ? '–' : `${one(r.value)} ${r.unit}`}</span>
-              <span class="trend">{#if tr}<Icon path={icons[tr]} size="1.1em" label={host.t(`widgets.temperatures.trend.${tr}`)} />{/if}</span>
+              <span class="trend">{#if showTrend && tr}<Icon path={icons[tr]} size="1.1em" label={host.t(`widgets.temperatures.trend.${tr}`)} />{/if}</span>
             </li>
           {/each}
         </ul>

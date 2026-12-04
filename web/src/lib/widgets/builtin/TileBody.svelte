@@ -27,6 +27,7 @@
     toggle = false,
     onprimary,
     scale = 'm',
+    showState = true,
     children
   }: {
     host: WidgetHost;
@@ -44,6 +45,8 @@
     onprimary?: () => void;
     /** Size of the state text: l with more room (h ≥ 2), xl for a measured value. */
     scale?: 'm' | 'l' | 'xl';
+    /** false: no state line (the state is still shown while pending or unavailable). */
+    showState?: boolean;
     children?: Snippet;
   } = $props();
 
@@ -78,6 +81,7 @@
           <span class="name">{name}</span>
           {#if readOnly}<span class="flag"><Icon path={appIcons.readOnly} size="0.95rem" label={host.t('tile.read_only')} /></span>{/if}
         </span>
+        {#if showState || unavailable || pending}
         <span class="state" data-testid="tile-state" title={stateText}>
           {#if unavailable}
             <Icon path={appIcons.unavailable} size="1.05em" />
@@ -86,6 +90,7 @@
           {/if}
           <span class="text">{stateText}</span>
         </span>
+        {/if}
       </span>
     </span>
   </button>

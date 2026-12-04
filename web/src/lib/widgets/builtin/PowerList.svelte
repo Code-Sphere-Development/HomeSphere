@@ -4,15 +4,18 @@
   import { createCapabilityWatcher } from '$lib/live';
   import { states } from '$lib/ws';
   import type { WidgetProps } from '../contract';
+  import { entryName, shows } from '../display';
   import { energySource } from '../energy-source';
+  import { fitRows } from '../fit-rows';
 
   /**
    * `power_list`: the devices with their current power, highest first, each
    * with its share of the total as a bar. Data: the viewer's own device list
    * (no capability is bound to the widget), live states subscribed for
-   * exactly the power sensors listed here.
+   * exactly the power sensors listed here. Display: `show_bar`, `labels` per
+   * device (see ../display).
    */
-  let { host }: WidgetProps = $props();
+  let { config, host }: WidgetProps = $props();
 
   const watcher = createCapabilityWatcher();
   const ids = $derived(powerCapabilities($energySource.devices).map((p) => p.cap.id));
@@ -21,9 +24,10 @@
 
   const rows = $derived(powerRows($energySource.devices, (id) => $states.get(id)));
   const total = $derived(totalWatts(rows));
+  const showBar = $derived(shows(config, 'show_bar'));
 </script>
 
-<div class="power" role="group" aria-label={host.t('widgets.energy.power_title')}>
+<div class="power" use:fitRows={(n) => host.t('widgets.more_rows', { n })} role="group" aria-label={host.t('widgets.energy.power_title')}>
   <div class="summary">
     {#if total !== null}
       <strong class="big">{formatPower(total)}</strong>
@@ -42,9 +46,9 @@
   {:else}
     <ul>
       {#each rows as r (r.deviceId)}
-        <li>
-          <span class="name">{r.name}</span>
-          <span class="bar" aria-hidden="true"><span style:width="{Math.round(r.share * 100)}%"></span></span>
+        <li class:no-bar={!showBar}>
+          <span class="name">{entryName(config, r.deviceId, r.name)}</span>
+          {#if showBar}<span class="bar" aria-hidden="true"><span style:width="{Math.round(r.share * 100)}%"></span></span>{/if}
           <span class="value">{formatPower(r.watts)}</span>
         </li>
       {/each}
@@ -88,6 +92,10 @@
     grid-template-columns: minmax(0, 1fr) minmax(2rem, 6rem) auto;
     align-items: center;
     gap: var(--space-3);
+  }
+  /* Without the bar (zero specificity, so the narrow rules below still win). */
+  :where(li.no-bar) {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .name {
     overflow: hidden;
