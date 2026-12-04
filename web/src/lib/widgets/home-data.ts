@@ -40,6 +40,19 @@ export function areaFilter(config: Record<string, unknown>): string[] {
   return Array.isArray(config.area_ids) ? config.area_ids.filter((v): v is string => typeof v === 'string' && v !== '') : [];
 }
 
+/**
+ * Sorts rows into the order of `include` (ids not listed go last). The
+ * positions are precomputed in a Map, so the comparator is O(1).
+ */
+export function sortByIncludeOrder<T extends { capabilityId: string }>(rows: T[], include: string[]): T[] {
+  const index = new Map<string, number>();
+  include.forEach((id, i) => {
+    if (!index.has(id)) index.set(id, i);
+  });
+  const pos = (r: T) => index.get(r.capabilityId) ?? Number.MAX_SAFE_INTEGER;
+  return rows.sort((a, b) => pos(a) - pos(b));
+}
+
 export function idList(config: Record<string, unknown>, key: string): string[] {
   const v = config[key];
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '') : [];
@@ -261,7 +274,7 @@ export function presenceRows(devices: Device[], live: Live, opts: { devices?: bo
     });
   }
   // include_ids: exactly this order; otherwise home first, then by name.
-  if (include.length > 0) return rows.sort((a, b) => include.indexOf(a.capabilityId) - include.indexOf(b.capabilityId));
+  if (include.length > 0) return sortByIncludeOrder(rows, include);
   return rows.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || compareNames(a.name, b.name) || a.capabilityId.localeCompare(b.capabilityId));
 }
 
@@ -384,7 +397,7 @@ export function openingRows(devices: Device[], live: Live, config: Record<string
     });
   }
   const at = (r: OpeningRow) => (r.since ? new Date(r.since).getTime() : Number.POSITIVE_INFINITY);
-  if (include.length > 0) return rows.sort((a, b) => include.indexOf(a.capabilityId) - include.indexOf(b.capabilityId));
+  if (include.length > 0) return sortByIncludeOrder(rows, include);
   return rows.sort((a, b) => {
     if (a.state !== b.state) return OPENING_ORDER[a.state] - OPENING_ORDER[b.state];
     if (a.state === 'open' && at(a) !== at(b)) return at(a) < at(b) ? -1 : 1;

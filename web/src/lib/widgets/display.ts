@@ -8,7 +8,7 @@ import { paletteVar } from '$lib/palette';
 import { states } from '$lib/ws';
 import { energyData } from './energy-source';
 import type { Live } from './home-data';
-import { idList, openingRows, presenceRows, temperatureGroups } from './home-data';
+import { idList, openingRows, presenceRows, sortByIncludeOrder, temperatureGroups } from './home-data';
 
 /**
  * Display options shared by the built-in list widgets (config, all optional):
@@ -69,7 +69,7 @@ export function pickBatteries(devices: Device[], live: Live, config: Record<stri
     const keep = new Set(rows.slice(0, Math.floor(config.limit)).map((b) => b.capabilityId));
     rows = rows.filter((b) => keep.has(b.capabilityId));
   }
-  if (include.length > 0) rows = [...rows].sort((a, b) => include.indexOf(a.capabilityId) - include.indexOf(b.capabilityId));
+  if (include.length > 0) rows = sortByIncludeOrder([...rows], include);
   return { all, shown: rows };
 }
 

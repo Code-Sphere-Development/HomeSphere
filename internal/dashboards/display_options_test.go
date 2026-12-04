@@ -51,3 +51,28 @@ func TestBuiltinDisplayOptions(t *testing.T) {
 	long := `{"labels":{"c1":"` + strings.Repeat("x", 61) + `"}}`
 	wantCode(t, Validate(mk("presence", long), 12, BuiltinCatalog(), noRefs{}), CodeInvalidConfig)
 }
+
+// The id lists of the built-in widgets are capped: at most 500 entries of at
+// most 128 characters (the validator enforces maxItems and maxLength of
+// arrays and their items).
+func TestBuiltinIDListCaps(t *testing.T) {
+	mk := func(typ, cfg string) LayoutV2 {
+		return oneSection(WidgetV2{ID: "a", Type: typ, W: 4, H: 4, Config: json.RawMessage(cfg)})
+	}
+	list := func(n int, id string) string {
+		items := make([]string, n)
+		for i := range items {
+			items[i] = `"` + id + `"`
+		}
+		return "[" + strings.Join(items, ",") + "]"
+	}
+	for _, typ := range []string{"opening_list", "presence", "battery_list"} {
+		for _, key := range []string{"include_ids", "exclude_ids"} {
+			if err := Validate(mk(typ, `{"`+key+`":`+list(500, strings.Repeat("a", 128))+`}`), 12, BuiltinCatalog(), noRefs{}); err != nil {
+				t.Errorf("%s %s at the limit: %v", typ, key, err)
+			}
+			wantCode(t, Validate(mk(typ, `{"`+key+`":`+list(501, "a")+`}`), 12, BuiltinCatalog(), noRefs{}), CodeInvalidConfig)
+			wantCode(t, Validate(mk(typ, `{"`+key+`":`+list(1, strings.Repeat("a", 129))+`}`), 12, BuiltinCatalog(), noRefs{}), CodeInvalidConfig)
+		}
+	}
+}
