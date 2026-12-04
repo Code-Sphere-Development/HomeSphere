@@ -113,6 +113,29 @@
       </div>
     </div>
 
+    {#if shortcuts.length > 0}
+      <div class="shortcuts" role="group" aria-label={host.t('widgets.media.shortcuts')}>
+        {#each shortcuts as sc, i (keyOf(sc, i))}
+          <button
+            type="button"
+            class="secondary chip"
+            disabled={locked}
+            aria-expanded={sc.id === undefined ? openKey === keyOf(sc, i) : undefined}
+            onclick={() => pressShortcut(sc, i)}>{sc.name}</button>
+        {/each}
+      </div>
+      {#if openShortcut && openShortcut.kind}
+        <!-- the wrapper keeps the grid from squashing the scrolling list to nothing in a short card -->
+        <div class="picker-wrap">
+          <ul class="picker" aria-label={openShortcut.name}>
+            {#each shortcutItems(items, openShortcut.kind) as it (it.id)}
+              <li><button type="button" class="pick" disabled={locked} onclick={() => playItem(it)}>{it.name}</button></li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+    {/if}
+
     {#if position !== undefined && media.duration}
       <div class="progress">
         <span class="meta" data-testid="position">{clock(position)}</span>
@@ -167,26 +190,6 @@
           {#if volume !== undefined}<span class="meta">{volume} %</span>{/if}
         {/if}
       </div>
-    {/if}
-
-    {#if shortcuts.length > 0}
-      <div class="shortcuts" role="group" aria-label={host.t('widgets.media.shortcuts')}>
-        {#each shortcuts as sc, i (keyOf(sc, i))}
-          <button
-            type="button"
-            class="secondary chip"
-            disabled={locked}
-            aria-expanded={sc.id === undefined ? openKey === keyOf(sc, i) : undefined}
-            onclick={() => pressShortcut(sc, i)}>{sc.name}</button>
-        {/each}
-      </div>
-      {#if openShortcut && openShortcut.kind}
-        <ul class="picker" aria-label={openShortcut.name}>
-          {#each shortcutItems(items, openShortcut.kind) as it (it.id)}
-            <li><button type="button" class="pick" disabled={locked} onclick={() => playItem(it)}>{it.name}</button></li>
-          {/each}
-        </ul>
-      {/if}
     {/if}
 
     {#if has('select_source') && sources.length > 0}

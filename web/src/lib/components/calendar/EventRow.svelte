@@ -113,7 +113,9 @@
     align-items: center;
   }
   .compact .time {
-    width: 4.2rem;
+    width: auto;
+    min-width: 5.6rem;
+    white-space: nowrap;
     font-size: var(--font-size-s);
   }
   .compact .body {

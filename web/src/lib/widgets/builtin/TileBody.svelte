@@ -96,8 +96,13 @@
   const shown = $derived(held ?? level ?? 0);
   const clamp = (v: number) => Math.min(100, Math.max(0, Math.round(v)));
 
+  /** Holds the level while a drag or key press is on (it must not expire under the finger). */
   function hold(v: number) {
     held = v;
+    clearTimeout(heldTimer);
+  }
+  /** After the command is sent: the held level yields to the reported one at the latest after 2.5 s. */
+  function release() {
     clearTimeout(heldTimer);
     heldTimer = setTimeout(() => (held = undefined), 2500);
   }
@@ -127,7 +132,11 @@
         return;
       }
       press.dragging = true;
-      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      } catch {
+        // a synthetic or already ended pointer: dragging still works over the pill
+      }
     }
     hold(clamp(press.from + (dx / press.width) * 100));
   }
@@ -138,7 +147,10 @@
     if (!dragged) return;
     suppressTap = true; // the click that follows the release must not toggle
     setTimeout(() => (suppressTap = false), 80);
-    if (held !== undefined) onlevel?.(held);
+    if (held !== undefined) {
+      onlevel?.(held);
+      release();
+    }
   }
   function cancel() {
     press = null;
@@ -151,7 +163,11 @@
     e.preventDefault();
     hold(clamp(shown + dir * (e.shiftKey ? 1 : 5)));
     clearTimeout(keyTimer);
-    keyTimer = setTimeout(() => held !== undefined && onlevel?.(held), 400);
+    keyTimer = setTimeout(() => {
+      if (held === undefined) return;
+      onlevel?.(held);
+      release();
+    }, 400);
   }
   const levelText = $derived(`${shown} %`);
 </script>
@@ -521,12 +537,17 @@
     border-radius: inherit;
   }
   .pill .inner {
-    padding: var(--space-2) var(--space-3) var(--space-2) var(--space-2);
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-1) var(--space-2) var(--space-2);
   }
   .pill:not(.vertical) .inner {
     flex-direction: row;
     align-items: center;
     justify-content: flex-start;
+  }
+  /* the single-cell rule above hides the symbol of a small tile; a pill keeps it until it is really narrow (below) */
+  .pill:not(.vertical) .sym {
+    display: inline-grid;
   }
   .pill .head {
     padding-right: 0;
@@ -540,9 +561,9 @@
     position: static;
     align-self: center;
     flex: none;
-    width: 2.25rem;
-    height: 2.25rem;
-    margin-right: var(--space-1);
+    width: 1.75rem;
+    height: 1.75rem;
+    margin-right: var(--space-2);
     border-radius: 50%;
   }
   .pill.vertical .more {
@@ -571,7 +592,7 @@
     }
   }
   /* Narrow pill (one grid cell): name only, the symbol gives way. */
-  @container (max-width: 6.5rem) {
+  @container (max-width: 5.5rem) {
     .pill:not(.vertical) .sym {
       display: none;
     }

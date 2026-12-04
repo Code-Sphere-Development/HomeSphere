@@ -109,6 +109,23 @@ test('dimmable pill: fill shows the brightness, a drag sets it once on release, 
   expect(command).toHaveBeenLastCalledWith(props.bound[0].cap.id, 'turn_off');
 });
 
+test('dimmable pill: a long press while dragging does not lose the level; it yields to the reported one afterwards', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { props, command } = setup(lamp({ on: true, brightness: 40 }), { style: 'pill' });
+  const { container } = render(Light, props);
+  const face = container.querySelector('.face') as HTMLElement;
+  face.getBoundingClientRect = () => ({ width: 200, height: 48, left: 0, top: 0, right: 200, bottom: 48, x: 0, y: 0, toJSON() {} }) as DOMRect;
+  await fireEvent.pointerDown(face, { pointerId: 1, clientX: 10, clientY: 0, button: 0 });
+  await fireEvent.pointerMove(face, { pointerId: 1, clientX: 60, clientY: 0 });
+  await vi.advanceTimersByTimeAsync(6000); // finger rests on the pill
+  expect((container.querySelector('.fill') as HTMLElement).style.width).toBe('65%');
+  await fireEvent.pointerUp(face, { pointerId: 1, clientX: 60, clientY: 0 });
+  expect(command).toHaveBeenCalledWith(props.bound[0].cap.id, 'set_brightness', { value: 65 });
+  // the device never answers: the fill goes back to the reported level
+  await vi.advanceTimersByTimeAsync(2600);
+  expect((container.querySelector('.fill') as HTMLElement).style.width).toBe('40%');
+});
+
 test('dimmable pill: a small movement is a tap, a vertical swipe changes nothing', async () => {
   const { props, command } = setup(lamp({ on: true, brightness: 40 }), { style: 'pill' });
   const { container } = render(Light, props);
