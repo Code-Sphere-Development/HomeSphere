@@ -2,7 +2,7 @@
  * Aufgaben (Teilprojekt 7a, Design §13): the administrator creates a list in
  * Verwaltung › Aufgaben and gives a role "Abhaken"; on the standard dashboard
  * "Aufgaben" (created for new installations) a weekly task with a rotation
- * of two helper persons is set up in the widget's dialog; a user of the role
+ * of two users is set up in the widget's dialog; a user of the role
  * ticks it off (the next person is due, the due date jumps a week), undoes
  * it and ticks it in the week grid; a user without an entry sees neither the
  * list nor its name (widget "Keine Berechtigung", API 404). Runs after
@@ -86,7 +86,7 @@ test('Verwaltung › Aufgaben: Liste anlegen und einer Rolle „Abhaken“ geben
   const roleId = (await ok(admin.request, 'POST', '/admin/roles', { name: ROLE })).id;
   await createUser('lena', 'Lena', [roleId]);
   outsiderId = await createUser('tom', 'Tom', []);
-  for (const name of [ANNA, BEN]) persons[name] = (await ok(admin.request, 'POST', '/admin/persons', { name })).id;
+  for (const name of [ANNA, BEN]) persons[name] = await createUser(name.toLowerCase().replace(/\s+/g, '-'), name, []);
 
   // The standard dashboard "Aufgaben" exists on a new installation.
   const dashboards = (await ok(admin.request, 'GET', '/admin/dashboards')).dashboards as Json[];

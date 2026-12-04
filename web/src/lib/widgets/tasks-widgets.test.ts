@@ -72,6 +72,9 @@ function task(id: string, title: string, over: Partial<Task> = {}): Task {
     due_time: '',
     assignee_id: '',
     assignee_name: '',
+    needs_assignment: false,
+    assign_name: '',
+    assign_email: '',
     recurrence: null,
     rotation: [],
     done_at: null,
@@ -94,7 +97,7 @@ beforeEach(() => {
   cleanup();
   locale.set('de');
   calls = [];
-  routes = { 'GET /tasks/persons': () => ({ persons }) };
+  routes = { 'GET /tasks/users': () => ({ users: persons }) };
   api.request.mockReset();
   api.request.mockImplementation(async (method: string, path: string, body?: unknown) => {
     calls.push({ method, path, body });
@@ -595,4 +598,15 @@ test('combined view: without access only "Keine Berechtigung"; without lists a h
   render(TaskList, props({ all_lists: true }));
   expect(await screen.findByText('Es gibt keine Aufgabenliste, die du sehen darfst.')).toBeTruthy();
   expect(screen.queryByPlaceholderText('Neue Aufgabe')).toBeNull();
+});
+
+test('task list: a task needing an assignment shows the badge with what the source sent', async () => {
+  const tasks = [
+    task('t1', 'Fenster', { needs_assignment: true, assign_name: 'Dora', assign_email: 'dora@example.org', external: true }),
+    task('t2', 'Müll', { assignee_id: 'p2', assignee_name: 'Ben' })
+  ];
+  routes['GET /tasks/lists/l1'] = () => ({ list: list('complete'), tasks });
+  render(TaskList, props({ list_id: 'l1' }));
+  expect(await screen.findByText('Zuweisung nötig (gesendet: Dora <dora@example.org>)')).toBeTruthy();
+  expect(screen.getAllByText(/Zuweisung nötig/)).toHaveLength(1);
 });

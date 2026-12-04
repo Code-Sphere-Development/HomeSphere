@@ -16,6 +16,7 @@
     lastUsedList,
     listColor,
     loadAllTasks,
+    needsAssignmentText,
     pickTargetList,
     rememberList,
     reopenTask,
@@ -95,7 +96,12 @@
   const today = $derived(data?.today ?? '');
   const isAdmin = $derived($session.state?.user?.is_admin ?? false);
 
-  const visibleTasks = $derived((data?.tasks ?? []).filter((x) => chosen.length === 0 || chosen.includes(x.list_id)));
+  /** "Zuweisung nötig": only the tasks nobody could be assigned to automatically. */
+  let onlyNeeds = $state(false);
+  const needsCount = $derived((data?.tasks ?? []).filter((x) => !x.done_at && x.needs_assignment).length);
+  const visibleTasks = $derived(
+    (data?.tasks ?? []).filter((x) => (chosen.length === 0 || chosen.includes(x.list_id)) && (!onlyNeeds || x.needs_assignment))
+  );
   const open = $derived(visibleTasks.filter((x) => !x.done_at));
   const groups = $derived(group === 'due' ? groupByDue(visibleTasks, today) : groupByList(visibleTasks, lists));
   const overdueCount = $derived(open.filter((x) => x.overdue).length);
@@ -209,6 +215,11 @@
           <button type="button" class="secondary small" aria-pressed={group === 'list'} onclick={() => setGroup('list')}>{t('tasks.all.by_list')}</button>
           <button type="button" class="secondary small" aria-pressed={group === 'due'} onclick={() => setGroup('due')}>{t('tasks.all.by_due')}</button>
         </div>
+        {#if needsCount > 0 || onlyNeeds}
+          <button type="button" class="chip needs-chip" aria-pressed={onlyNeeds} onclick={() => (onlyNeeds = !onlyNeeds)}>
+            {t('tasks.all.needs_filter')} ({needsCount})
+          </button>
+        {/if}
         {#if lists.length > 1}
           <div class="chips" role="group" aria-label={t('tasks.all.filter')}>
             {#each lists as l (l.id)}
@@ -283,6 +294,9 @@
                           <span class="who" title={t('tasks.list.assignee', { name: task.assignee_name })}>
                             <Icon path={mdiAccount} size="0.95rem" />{task.assignee_name}
                           </span>
+                        {/if}
+                        {#if task.needs_assignment}
+                          <span class="needs" title={needsAssignmentText(t, task)}>{needsAssignmentText(t, task)}</span>
                         {/if}
                         {#if task.recurring}
                           <span class="rec"><Icon path={mdiRepeat} size="0.95rem" label={t('tasks.list.recurring')} /></span>
@@ -463,6 +477,13 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
+  }
+  .needs {
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-warn, currentColor);
+    border-radius: var(--radius-s, 4px);
+    color: var(--color-warn, inherit);
+    font-weight: 600;
   }
   /* Overdue is also written out ("überfällig seit …"); the colour only adds to it. */
   .overdue .due {

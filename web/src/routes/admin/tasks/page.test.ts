@@ -61,7 +61,7 @@ beforeEach(() => {
         return json({
           lists: [
             list('l3', 'Liste 10'),
-            list('l1', 'putzen', { area_id: 'k', person_id: 'p1', open_count: 5, overdue_count: 2 }),
+            list('l1', 'putzen', { area_id: 'k', person_id: 'u1', open_count: 5, overdue_count: 2 }),
             list('l2', 'Liste 2', { access: [{ role_id: 'r1', level: 'complete' }, { user_id: 'u1', level: 'edit' }] }),
             list('l4', 'Plugin-Liste', { source: 'plugin', plugin_id: 'tasks' }),
             list('l5', 'Kaputt', { source: 'plugin', plugin_id: 'tasks', source_unavailable: true })
@@ -70,7 +70,6 @@ beforeEach(() => {
       if (url === '/api/v1/admin/users') return json({ users: [{ id: 'u1', username: 'anna', display_name: 'Anna', role_ids: [] }] });
       if (url === '/api/v1/admin/roles') return json({ roles: [{ id: 'r1', name: 'Familie', require_2fa: false }] });
       if (url === '/api/v1/admin/areas') return json({ areas: [{ id: 'k', name: 'Küche', position: 0 }] });
-      if (url === '/api/v1/admin/persons') return json({ persons: [{ id: 'p1', name: 'Bert' }] });
       return json({}, 404);
     })
   );
@@ -84,7 +83,7 @@ test('the lists are sorted by name (natural), with room or person, open tasks an
   render(Page);
   await screen.findByRole('link', { name: 'putzen' });
   expect(cells(0)).toEqual(['Kaputt', 'Liste 2', 'Liste 10', 'Plugin-Liste', 'putzen']);
-  expect(cells(2)).toEqual(['', '', '', '', 'Küche · Bert']);
+  expect(cells(2)).toEqual(['', '', '', '', 'Küche · Anna']);
   expect(cells(3)).toEqual(['0', '0', '0', '0', '5, davon 2 überfällig']);
   // Users first, then roles; without entries only admins see a list.
   expect(cells(4)).toEqual(['Nur Admins', 'Anna: Bearbeiten, Rolle Familie: Abhaken', 'Nur Admins', 'Nur Admins', 'Nur Admins']);

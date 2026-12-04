@@ -5,9 +5,9 @@
   import { accessSubjectName } from '$lib/admin/access';
   import {
     LEVELS,
+    assignees,
     levelLabel,
     listAdminTaskLists,
-    listPersons,
     sameSubject,
     saveTaskListAccess,
     sortAccess,
@@ -22,7 +22,7 @@
   import { locale, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import { describeRule } from '$lib/recur/describe';
-  import { dueText, loadTaskList, taskDashboardPath, type Level, type Task } from '$lib/tasks';
+  import { dueText, loadTaskList, needsAssignmentText, taskDashboardPath, type Level, type Task } from '$lib/tasks';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
@@ -39,7 +39,7 @@
   let roles = $state<Role[]>([]);
   let areas = $state<AdminArea[]>([]);
   let floors = $state<Floor[]>([]);
-  let persons = $state<{ id: string; name: string }[]>([]);
+  const persons = $derived(assignees(users));
   let access = $state<TaskAccessEntry[]>([]);
   let loaded = $state(false);
   let error = $state('');
@@ -81,7 +81,7 @@
     loaded = false;
     try {
       let all: AdminTaskList[], rooms;
-      [all, users, roles, rooms, persons] = await Promise.all([listAdminTaskLists(), listUsers(), listRoles(), listAreasWithFloors(), listPersons()]);
+      [all, users, roles, rooms] = await Promise.all([listAdminTaskLists(), listUsers(), listRoles(), listAreasWithFloors()]);
       ({ areas, floors } = rooms);
       const l = all.find((x) => x.id === listId);
       if (l) adopt(l);
@@ -187,6 +187,10 @@
 
   const dayFormat = $derived(new Intl.DateTimeFormat($locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }));
   const formatDay = (d: string) => dayFormat.format(new Date(`${d}T00:00:00Z`));
+  /** "Zuweisung nötig": only the tasks nobody could be assigned to automatically. */
+  let onlyNeeds = $state(false);
+  const needsCount = $derived(tasks.filter((x) => x.needs_assignment).length);
+  const shownTasks = $derived(onlyNeeds ? tasks.filter((x) => x.needs_assignment) : tasks);
   const taskColumns = [
     { key: 'title', label: t('admin.tasks.task'), sortable: true },
     {
@@ -197,7 +201,12 @@
       // overdue first (the earliest dates), undated last, then by title
       sortValue: (x: Task) => [x.due_date, x.due_time, x.title]
     },
-    { key: 'assignee', label: t('admin.tasks.assignee'), sortable: true, value: (x: Task) => x.assignee_name },
+    {
+      key: 'assignee',
+      label: t('admin.tasks.assignee'),
+      sortable: true,
+      value: (x: Task) => x.assignee_name || needsAssignmentText(t, x)
+    },
     { key: 'recurrence', label: t('admin.tasks.recurrence'), value: (x: Task) => (x.recurrence ? describeRule(x.recurrence, t, $locale) : t('admin.tasks.once')) }
   ];
 </script>
@@ -270,7 +279,13 @@
     {#if dashboard}{t('admin.tasks.tasks_hint')}{:else}{t('admin.tasks.no_dashboard')} <a href="/admin/dashboards">{t('admin.dashboards.title')}</a>.{/if}
   </p>
   {#if tasksError}<p class="error" role="alert">{tasksError}</p>{/if}
-  <DataTable columns={taskColumns} rows={tasks} rowKey={(x) => x.id} defaultSort={{ key: 'due', dir: 'asc' }} caption={t('admin.tasks.tasks')} empty={t('admin.tasks.no_tasks')} />
+  {#if needsCount > 0 || onlyNeeds}
+    <label class="field inline">
+      <input type="checkbox" bind:checked={onlyNeeds} /> {t('admin.tasks.needs_filter')} ({needsCount})
+    </label>
+    <p class="meta">{t('admin.tasks.assign_hint')}</p>
+  {/if}
+  <DataTable columns={taskColumns} rows={shownTasks} rowKey={(x) => x.id} defaultSort={{ key: 'due', dir: 'asc' }} caption={t('admin.tasks.tasks')} empty={t('admin.tasks.no_tasks')} />
 {/if}
 
 {#if editing}

@@ -4,7 +4,7 @@
   import { errorMessage } from '$lib/errors';
   import { t } from '$lib/i18n';
   import { normalizeRule, type Rule } from '$lib/recur';
-  import { createTask, deleteTask, loadTaskList, taskPersons, updateTask, type Task, type TaskInput } from '$lib/tasks';
+  import { createTask, deleteTask, loadTaskList, sentAssignee, taskPersons, updateTask, type Task, type TaskInput } from '$lib/tasks';
   import Dialog from '../Dialog.svelte';
   import Icon from '../Icon.svelte';
   import RuleEditor from './RuleEditor.svelte';
@@ -225,6 +225,11 @@
           {#each persons as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
         </select>
       </label>
+      {#if orig?.needs_assignment && !assignee}
+        <p class="meta needs-hint" role="status">
+          {t(orig.external ? 'tasks.dialog.needs_hint' : 'tasks.dialog.needs_hint_former', { sent: sentAssignee(orig) })}
+        </p>
+      {/if}
     </div>
 
     {#if !plugin}

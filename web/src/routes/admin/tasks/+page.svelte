@@ -6,10 +6,10 @@
   import {
     accessSummary,
     adoptTaskLists,
+    assignees,
     createTaskList,
     deleteTaskList,
     listAdminTaskLists,
-    listPersons,
     listTaskPlugins,
     sourceLabel,
     type AdminTaskList,
@@ -31,7 +31,7 @@
   let users = $state<AdminUser[]>([]);
   let roles = $state<Role[]>([]);
   let areas = $state<AdminArea[]>([]);
-  let persons = $state<{ id: string; name: string }[]>([]);
+  const persons = $derived(assignees(users));
   let loaded = $state(false);
   let loadError = $state('');
   let form = $state<null | { name: string }>(null);
@@ -42,7 +42,7 @@
 
   async function load() {
     try {
-      [lists, users, roles, areas, persons] = await Promise.all([listAdminTaskLists(), listUsers(), listRoles(), listAreas(), listPersons()]);
+      [lists, users, roles, areas] = await Promise.all([listAdminTaskLists(), listUsers(), listRoles(), listAreas()]);
       loadError = '';
     } catch (e) {
       loadError = errorMessage(e);

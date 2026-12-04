@@ -33,6 +33,9 @@ const task = (id: string, title: string, due_date: string, extra: Record<string,
   due_time: '',
   assignee_id: '',
   assignee_name: '',
+  needs_assignment: false,
+  assign_name: '',
+  assign_email: '',
   recurrence: null,
   rotation: [],
   done_at: null,
@@ -66,7 +69,6 @@ beforeEach(() => {
         });
       if (url === '/api/v1/admin/roles') return json({ roles: [{ id: 'r1', name: 'Familie', require_2fa: false }] });
       if (url === '/api/v1/admin/areas') return json({ areas: [{ id: 'k', name: 'Küche', position: 0, floor_id: 'eg' }], floors: [{ id: 'eg', name: 'EG', level: 0, icon: '' }] });
-      if (url === '/api/v1/admin/persons') return json({ persons: [{ id: 'p1', name: 'Bert' }] });
       if (url === '/api/v1/tasks/lists/l1')
         return json({
           list: theList,
@@ -154,4 +156,35 @@ test('the tasks are shown read-only (overdue first, undated last) with a link to
   // Nothing to tick or edit here.
   expect(within(table).queryAllByRole('button').filter((b) => !b.closest('thead'))).toEqual([]);
   expect((await screen.findByRole('link', { name: 'Im Aufgaben-Dashboard öffnen' })).getAttribute('href')).toBe('/d/aufgaben');
+});
+
+test('tasks needing an assignment show what was sent and can be filtered', async () => {
+  const base = globalThis.fetch;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/v1/tasks/lists/l1')
+        return json({
+          list: theList,
+          tasks: [
+            task('t1', 'Bad putzen', '2026-11-20'),
+            task('t2', 'Fenster', '', { needs_assignment: true, assign_name: 'Dora', assign_email: 'dora@example.org', external: true }),
+            task('t3', 'Müll', '', { assignee_id: 'u1', assignee_name: 'Anna' })
+          ],
+          today: '2026-11-23',
+          next_day_at: '2026-11-24T00:00:00+01:00'
+        });
+      return base(url, init);
+    })
+  );
+  render(Page);
+  const table = await screen.findByRole('table', { name: 'Offene Aufgaben' });
+  await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(4));
+  const assigneeOf = (title: string) =>
+    within(table).getAllByRole('row').find((r) => r.querySelectorAll('td')[0]?.textContent === title)!.querySelectorAll('td')[2].textContent;
+  expect(assigneeOf('Fenster')).toBe('Zuweisung nötig (gesendet: Dora <dora@example.org>)');
+  expect(assigneeOf('Müll')).toBe('Anna');
+  await fireEvent.click(await screen.findByRole('checkbox', { name: /Nur Aufgaben mit nötiger Zuweisung/ }));
+  await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(2));
+  expect(within(table).getAllByRole('row')[1].querySelectorAll('td')[0].textContent).toBe('Fenster');
 });
