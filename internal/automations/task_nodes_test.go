@@ -53,7 +53,9 @@ func newTaskRefs() taskRefs {
 // (legacy) person.
 type userTaskRefs struct{ taskRefs }
 
-func (userTaskRefs) UserExists(_ context.Context, id string) (bool, error) { return id == "benutzer", nil }
+func (userTaskRefs) UserExists(_ context.Context, id string) (bool, error) {
+	return id == "benutzer", nil
+}
 
 // The person_id of a task node names a user; an id of a helper person (an
 // automation saved earlier) stays valid, unknown ids do not.
