@@ -5,7 +5,7 @@
   import { states } from '$lib/ws';
   import type { WidgetProps } from '../contract';
   import { deviceSource } from '../device-source';
-  import { entryIcon, entryName, shows } from '../display';
+  import { entryIcon, entryName, presenceOpts, shows } from '../display';
   import { fitRows } from '../fit-rows';
   import Icon from '$lib/components/Icon.svelte';
   import { initials, presenceRows, sinceText, visibleCaps, type PresenceRow } from '../home-data';
@@ -14,13 +14,14 @@
    * `presence` (Anwesenheit): who is home. The persons of the helpers and the
    * devices with a presence sensor (e.g. the HomeSphere app, with its zone);
    * home first, then by name, each with initials, the state and "seit
-   * <Zeit>" from its last change. `show_devices` false: persons only.
+   * <Zeit>" from its last change. `show_devices` false: persons only. `include_ids` (only these, in this
+   * order) and `exclude_ids` choose the entries.
    * Display: `show_detail` (the state line), `show_icon` (the avatar),
    * `labels` and `icons` per entry (an icon replaces the initials).
    */
   let { config, host }: WidgetProps = $props();
 
-  const rows = $derived(presenceRows($deviceSource.devices, (id) => $states.get(id), { devices: config.show_devices !== false }));
+  const rows = $derived(presenceRows($deviceSource.devices, (id) => $states.get(id), presenceOpts(config)));
   const showDetail = $derived(shows(config, 'show_detail'));
   const showIcon = $derived(shows(config, 'show_icon'));
   const home = $derived(rows.filter((r) => r.kind === 'home').length);

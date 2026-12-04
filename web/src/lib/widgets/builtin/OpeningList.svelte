@@ -15,7 +15,8 @@
    * `opening_list` (Fenster & Türen): the door and window sensors, open ones
    * first (longest open first, "offen seit 14:32"), then the closed ones by
    * room and name; the header counts the open ones. config: `area_ids` (only
-   * these rooms), `show_closed` false: only what is open. Display: `layout`
+   * these rooms), `include_ids` (only these, in this order),
+   * `exclude_ids`, `show_closed` false: only what is open. Display: `layout`
    * "grid" with `columns` (default 3) shows only icon and name per entry, the
    * state by colour (and as tooltip); in the list `show_area`, `show_status`,
    * `show_icon` hide those parts; `labels`/`icons` per entry (see ../display).

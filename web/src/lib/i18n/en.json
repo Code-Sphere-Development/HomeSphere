@@ -2658,6 +2658,10 @@
       "add_entry": "Add entry …",
       "include_batteries": "Only these batteries, in this order (none: all)",
       "exclude_batteries": "Hide these batteries",
+      "include_openings": "Only these windows and doors, in this order (none: all)",
+      "exclude_openings": "Hide these windows and doors",
+      "include_presence": "Only these persons and devices, in this order (none: all)",
+      "exclude_presence": "Hide these persons and devices",
       "limit_weakest": "Show only the weakest N",
       "layout": "Layout",
       "layouts": {

@@ -225,10 +225,13 @@ const KIND_ORDER: Record<PresenceKind, number> = { home: 0, away: 1, unknown: 2 
  * "Jemand zu Hause" (anyone) is no person. The zone of a device is its zone
  * sensor on the same device, shown with the plugin's label.
  */
-export function presenceRows(devices: Device[], live: Live, opts: { devices?: boolean } = {}): PresenceRow[] {
+export function presenceRows(devices: Device[], live: Live, opts: { devices?: boolean; include_ids?: string[]; exclude_ids?: string[] } = {}): PresenceRow[] {
   const rows: PresenceRow[] = [];
+  const include = opts.include_ids ?? [];
+  const exclude = new Set(opts.exclude_ids ?? []);
   for (const { device, cap } of visibleCaps(devices)) {
     if (cap.display_type !== 'presence' || cap.key === 'anyone') continue;
+    if (exclude.has(cap.id) || (include.length > 0 && !include.includes(cap.id))) continue;
     const person = cap.key.startsWith('person:');
     if (!person && opts.devices === false) continue;
     const s = stateOf(cap, live);
@@ -257,6 +260,8 @@ export function presenceRows(devices: Device[], live: Live, opts: { devices?: bo
       since: s.reported_at
     });
   }
+  // include_ids: exactly this order; otherwise home first, then by name.
+  if (include.length > 0) return rows.sort((a, b) => include.indexOf(a.capabilityId) - include.indexOf(b.capabilityId));
   return rows.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || compareNames(a.name, b.name) || a.capabilityId.localeCompare(b.capabilityId));
 }
 
@@ -356,13 +361,17 @@ const OPENING_ORDER: Record<OpeningState, number> = { open: 0, closed: 1, unknow
 /**
  * Doors and windows (binary sensors of display type door/window), open ones
  * first (longest open first), then closed ones by room and name, unknown last.
- * config: area_ids.
+ * config: area_ids, include_ids (non-empty: only these, in this order),
+ * exclude_ids.
  */
 export function openingRows(devices: Device[], live: Live, config: Record<string, unknown>): OpeningRow[] {
   const areas = areaFilter(config);
+  const include = idList(config, 'include_ids');
+  const exclude = new Set(idList(config, 'exclude_ids'));
   const rows: OpeningRow[] = [];
   for (const { device, cap } of visibleCaps(devices)) {
     if (cap.type !== 'binary_sensor' || (cap.display_type !== 'door' && cap.display_type !== 'window') || !inAreas(device, areas)) continue;
+    if (exclude.has(cap.id) || (include.length > 0 && !include.includes(cap.id))) continue;
     const s = stateOf(cap, live);
     const on = s.availability === 'unavailable' ? undefined : bool(s.reported, 'on');
     rows.push({
@@ -375,6 +384,7 @@ export function openingRows(devices: Device[], live: Live, config: Record<string
     });
   }
   const at = (r: OpeningRow) => (r.since ? new Date(r.since).getTime() : Number.POSITIVE_INFINITY);
+  if (include.length > 0) return rows.sort((a, b) => include.indexOf(a.capabilityId) - include.indexOf(b.capabilityId));
   return rows.sort((a, b) => {
     if (a.state !== b.state) return OPENING_ORDER[a.state] - OPENING_ORDER[b.state];
     if (a.state === 'open' && at(a) !== at(b)) return at(a) < at(b) ? -1 : 1;

@@ -5,7 +5,7 @@ import { t } from '$lib/i18n';
 import { areaName, isMeasure, isTemperature, isWeatherCap, rowName, visibleCaps } from './home-data';
 
 /** The formats of widget config schemas that are choices among the viewer's devices. */
-export const DEVICE_FORMATS = ['capability', 'area', 'weather-capability', 'temperature-capability', 'measure-capability', 'humidity-capability', 'presence-capability', 'battery-capability'] as const;
+export const DEVICE_FORMATS = ['capability', 'area', 'weather-capability', 'temperature-capability', 'measure-capability', 'humidity-capability', 'presence-capability', 'battery-capability', 'opening-capability', 'presence-entry'] as const;
 
 /**
  * The choice sets for the formats of DEVICE_FORMATS, from the viewer's own
@@ -21,6 +21,8 @@ export function deviceChoices(devices: Device[]): Choices {
   const hums: Choice[] = [];
   const measures: Choice[] = [];
   const presences: Choice[] = [];
+  const openings: Choice[] = [];
+  const presenceEntries: Choice[] = [];
   const all: Choice[] = [];
   for (const { device, cap } of visibleCaps(devices)) {
     if (device.area) areas.set(device.area.id, device.area.name);
@@ -33,6 +35,9 @@ export function deviceChoices(devices: Device[]): Choices {
     if (cap.type === 'sensor' && cap.display_type === 'humidity') hums.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
     if (cap.type === 'binary_sensor' && (cap.display_type === 'presence' || cap.display_type === 'motion'))
       presences.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
+    if (cap.type === 'binary_sensor' && (cap.display_type === 'door' || cap.display_type === 'window'))
+      openings.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
+    if (cap.display_type === 'presence' && cap.key !== 'anyone') presenceEntries.push({ value: cap.id, label: cap.key.startsWith('person:') ? cap.name || device.name : device.name });
     if (isMeasure(cap) || isTemperature(cap)) {
       const kind = cap.display_type === 'temperature' ? '' : ` · ${t(`widgets.sensor_kinds.${cap.display_type}`)}`;
       measures.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') + kind });
@@ -48,6 +53,8 @@ export function deviceChoices(devices: Device[]): Choices {
     'measure-capability': measures.sort(byLabel),
     'humidity-capability': hums.sort(byLabel),
     'presence-capability': presences.sort(byLabel),
-    'battery-capability': batteries.sort(byLabel)
+    'battery-capability': batteries.sort(byLabel),
+    'opening-capability': openings.sort(byLabel),
+    'presence-entry': presenceEntries.sort(byLabel)
   };
 }

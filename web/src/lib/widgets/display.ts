@@ -73,6 +73,13 @@ export function pickBatteries(devices: Device[], live: Live, config: Record<stri
   return { all, shown: rows };
 }
 
+/** The options of `presenceRows` from a presence widget's config. */
+export const presenceOpts = (config: Record<string, unknown>) => ({
+  devices: config.show_devices !== false,
+  include_ids: idList(config, 'include_ids'),
+  exclude_ids: idList(config, 'exclude_ids')
+});
+
 /**
  * The entries a widget of this type currently shows (id and original name),
  * in the order of the widget: what the settings offer to rename. Unknown
@@ -88,7 +95,7 @@ export function entriesFor(type: string, devices: Device[], config: Record<strin
     case 'opening_list':
       return openingRows(devices, live, config).filter((r) => config.show_closed !== false || r.state !== 'closed').map((r) => ({ value: r.capabilityId, label: r.name }));
     case 'presence':
-      return presenceRows(devices, live, { devices: config.show_devices !== false }).map((r) => ({ value: r.capabilityId, label: r.name }));
+      return presenceRows(devices, live, presenceOpts(config)).map((r) => ({ value: r.capabilityId, label: r.name }));
     case 'power_list':
       return powerRows(devices, live).map((r) => ({ value: r.deviceId, label: r.name }));
     case 'energy_by_device': {

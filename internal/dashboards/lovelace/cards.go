@@ -516,7 +516,7 @@ func (t *translator) entitiesCard(cs *cardState, m map[string]any, typ string) [
 			}
 			cfg["show_status"] = flag(m, "show_state", true)
 			cfg["show_icon"] = flag(m, "show_icon", true)
-			cs.replace(CodeShowsAll, "opening_list")
+			cfg["include_ids"] = g.ids
 		case "battery":
 			wt = "battery_list"
 			cfg["include_ids"] = g.ids
@@ -533,7 +533,7 @@ func (t *translator) entitiesCard(cs *cardState, m map[string]any, typ string) [
 		case "person":
 			wt = "presence"
 			cfg["show_detail"] = flag(m, "show_state", true)
-			cs.replace(CodeShowsAll, "presence")
+			cfg["include_ids"] = g.ids
 		}
 		out[g.idx] = t.widget(wt, cfg)
 	}

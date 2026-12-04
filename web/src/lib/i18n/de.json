@@ -2658,6 +2658,10 @@
       "add_entry": "Eintrag hinzufügen …",
       "include_batteries": "Nur diese Batterien, in dieser Reihenfolge (keine Auswahl: alle)",
       "exclude_batteries": "Diese Batterien ausblenden",
+      "include_openings": "Nur diese Fenster und Türen, in dieser Reihenfolge (keine Auswahl: alle)",
+      "exclude_openings": "Diese Fenster und Türen ausblenden",
+      "include_presence": "Nur diese Personen und Geräte, in dieser Reihenfolge (keine Auswahl: alle)",
+      "exclude_presence": "Diese Personen und Geräte ausblenden",
       "limit_weakest": "Nur die schwächsten N anzeigen",
       "layout": "Darstellung",
       "layouts": {

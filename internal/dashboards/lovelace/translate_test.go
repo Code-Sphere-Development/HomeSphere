@@ -143,8 +143,11 @@ func TestCards(t *testing.T) {
 				}
 			}},
 		{"glance windows", `{"type":"glance","title":"Fenster","columns":3,"entities":[{"entity":"binary_sensor.fenster_1_contact","name":"Links"},"binary_sensor.balkon_tuer_contact"]}`,
-			"opening_list", Replaced, CodeShowsAll, func(t *testing.T, w *dashboards.WidgetV2) {
+			"opening_list", Adopted, "", func(t *testing.T, w *dashboards.WidgetV2) {
 				c := cfgOf(t, w)
+				if ids, _ := c["include_ids"].([]any); len(ids) != 2 || ids[0] != "c:binary_sensor.fenster_1_contact" || ids[1] != "c:binary_sensor.balkon_tuer_contact" {
+					t.Errorf("include_ids %v", c["include_ids"])
+				}
 				if c["layout"] != "grid" || c["columns"] != float64(3) {
 					t.Errorf("config %v", c)
 				}

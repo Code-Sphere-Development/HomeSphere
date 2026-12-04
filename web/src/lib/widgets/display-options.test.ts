@@ -13,7 +13,8 @@ import TileBody from './builtin/TileBody.svelte';
 import TemperatureList from './builtin/TemperatureList.svelte';
 import { deviceChoices } from './choices';
 import type { WidgetHost, WidgetProps } from './contract';
-import { entriesFor, entryIcon, entryName, pickBatteries, shows } from './display';
+import { entriesFor, entryIcon, entryName, pickBatteries, presenceOpts, shows } from './display';
+import { openingRows, presenceRows } from './home-data';
 import { fitRows } from './fit-rows';
 
 const api = vi.hoisted(() => ({ devices: [] as unknown[], request: vi.fn() }));
@@ -105,6 +106,27 @@ test('pickBatteries: fixed order of include_ids, exclude_ids, the N weakest', ()
   expect(names({ include_ids: [idOf(c), idOf(a), idOf(d)], limit: 2 })).toEqual(['A', 'D']);
   expect(names({ only_low: true, warn_below: 40 })).toEqual(['B', 'D']);
   expect(pickBatteries(devices, live, { limit: 1 }).all).toHaveLength(4);
+});
+
+test('openingRows and presenceRows: include_ids fixes the order, exclude_ids drops', () => {
+  const a = dev('A', [cap('o', 'window', 'binary_sensor', { on: true })], 'Bad');
+  const b = dev('B', [cap('o', 'door', 'binary_sensor', { on: false })], 'Flur');
+  const c = dev('C', [cap('o', 'window', 'binary_sensor', { on: false })], 'Küche');
+  const ids = [a, b, c].map((d) => idOf(d));
+  const names = (cfg: Record<string, unknown>) => openingRows([a, b, c], () => undefined, cfg).map((r) => r.name);
+  expect(names({})).toEqual(['A', 'B', 'C']);
+  expect(names({ include_ids: [ids[2], ids[0]] })).toEqual(['C', 'A']);
+  expect(names({ exclude_ids: [ids[0]] })).toEqual(['B', 'C']);
+  expect(entriesFor('opening_list', [a, b, c], { include_ids: [ids[2], ids[1]] }, () => undefined).map((e) => e.label)).toEqual(['C', 'B']);
+  const p1 = cap('person:1', 'presence', 'binary_sensor', { on: false });
+  p1.name = 'Anna';
+  const p2 = cap('person:2', 'presence', 'binary_sensor', { on: true });
+  p2.name = 'Ben';
+  const devs = [dev('Helfer', [p1, p2])];
+  const pn = (cfg: Record<string, unknown>) => presenceRows(devs, () => undefined, presenceOpts(cfg)).map((r) => r.name);
+  expect(pn({})).toEqual(['Ben', 'Anna']); // home first
+  expect(pn({ include_ids: [p1.id, p2.id] })).toEqual(['Anna', 'Ben']);
+  expect(pn({ exclude_ids: [p1.id] })).toEqual(['Ben']);
 });
 
 test('entriesFor lists what the widget shows, in the order of the widget', () => {

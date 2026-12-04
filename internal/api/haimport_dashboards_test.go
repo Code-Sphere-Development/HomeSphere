@@ -113,8 +113,8 @@ func TestHADashboardPreviewAndImport(t *testing.T) {
 		t.Errorf("title %v", r.body["title"])
 	}
 	counts := r.body["counts"].(map[string]any)
-	// heading + tile + glance (replaced: shows all) + unknown entity + unsupported card + badge.
-	if counts["impossible"] != float64(2) || counts["replaced"] != float64(1) || counts["adopted"].(float64) < 2 {
+	// heading + tile + glance (adopted with include_ids) + unknown entity + unsupported card + badge.
+	if counts["impossible"] != float64(2) || counts["replaced"] != float64(0) || counts["adopted"].(float64) < 3 {
 		t.Errorf("counts %v", counts)
 	}
 	items := r.body["items"].([]any)
