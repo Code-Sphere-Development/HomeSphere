@@ -4,7 +4,7 @@ import { compareNames } from '$lib/floors';
 import { areaName, isTemperature, isWeatherCap, rowName, visibleCaps } from './home-data';
 
 /** The formats of widget config schemas that are choices among the viewer's devices. */
-export const DEVICE_FORMATS = ['area', 'weather-capability', 'temperature-capability', 'battery-capability'] as const;
+export const DEVICE_FORMATS = ['area', 'weather-capability', 'temperature-capability', 'humidity-capability', 'presence-capability', 'battery-capability'] as const;
 
 /**
  * The choice sets for the formats of DEVICE_FORMATS, from the viewer's own
@@ -17,6 +17,8 @@ export function deviceChoices(devices: Device[]): Choices {
   const weather: Choice[] = [];
   const temps: Choice[] = [];
   const batteries: Choice[] = [];
+  const hums: Choice[] = [];
+  const presences: Choice[] = [];
   for (const { device, cap } of visibleCaps(devices)) {
     if (device.area) areas.set(device.area.id, device.area.name);
     if (isWeatherCap(cap)) {
@@ -24,6 +26,9 @@ export function deviceChoices(devices: Device[]): Choices {
       weather.push({ value: cap.id, label: loc && loc !== device.name ? `${device.name} (${loc})` : device.name });
     }
     if (cap.display_type === 'battery') batteries.push({ value: cap.id, label: rowName(device, cap) });
+    if (cap.type === 'sensor' && cap.display_type === 'humidity') hums.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
+    if (cap.type === 'binary_sensor' && (cap.display_type === 'presence' || cap.display_type === 'motion'))
+      presences.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
     if (isTemperature(cap)) temps.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
   }
   const byLabel = (a: Choice, b: Choice) => compareNames(a.label, b.label) || a.value.localeCompare(b.value);
@@ -31,6 +36,8 @@ export function deviceChoices(devices: Device[]): Choices {
     area: [...areas].map(([value, label]) => ({ value, label })).sort(byLabel),
     'weather-capability': weather.sort(byLabel),
     'temperature-capability': temps.sort(byLabel),
+    'humidity-capability': hums.sort(byLabel),
+    'presence-capability': presences.sort(byLabel),
     'battery-capability': batteries.sort(byLabel)
   };
 }

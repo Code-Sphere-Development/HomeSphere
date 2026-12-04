@@ -1,4 +1,11 @@
 import {
+  mdiTimer,
+  mdiTimerOutline,
+  mdiTimerPauseOutline,
+  mdiSofaOutline,
+  mdiBedOutline,
+  mdiShowerHead,
+  mdiShoePrint,
   mdiDoorOpen,
   mdiDoorClosed,
   mdiWindowClosed,
@@ -328,7 +335,14 @@ const named: Record<string, string> = {
   'pot-steam': mdiPotSteam,
   'hvac': mdiHvac,
   'solar-power': mdiSolarPower,
-  'meter-electric-outline': mdiMeterElectricOutline
+  'meter-electric-outline': mdiMeterElectricOutline,
+  timer: mdiTimer,
+  'timer-outline': mdiTimerOutline,
+  'timer-pause-outline': mdiTimerPauseOutline,
+  'sofa-outline': mdiSofaOutline,
+  'bed-outline': mdiBedOutline,
+  'shower-head': mdiShowerHead,
+  'shoe-print': mdiShoePrint
 };
 
 /** The icon of each display type (internal/devices displayCompat). */

@@ -388,6 +388,7 @@ test('the grid palette never offers info chips (zone subheader); they are regist
     'info_health',
     'info_power',
     'info_tasks',
+    'info_timer',
     'info_value',
     'info_weather'
   ]);
