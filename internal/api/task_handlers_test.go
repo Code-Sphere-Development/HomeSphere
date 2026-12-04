@@ -767,3 +767,44 @@ func TestAllTasksCombinedView(t *testing.T) {
 		t.Fatalf("anonymous: %d", r.status)
 	}
 }
+
+// The name and e-mail a source sent as assignee are only shown to callers who
+// can edit the list; everyone else gets the needs_assignment flag alone.
+func TestTaskAssignDetailsOnlyForEditors(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	ed, edID := e.signedIn("edith", false)
+	viewer, viewID := e.signedIn("vera", false)
+	list := newTaskList(t, admin, "Küche")
+	setTaskAccess(t, admin, list, userLevel(edID, "edit"), userLevel(viewID, "view"))
+	tk := newTask(t, admin, list, map[string]any{"title": "Spülen"})
+	id := tk["id"].(string)
+	if _, err := e.db.ExecContext(t.Context(), `UPDATE tasks SET needs_assignment = 1, assign_name = 'Dora', assign_email = 'dora@example.org' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{taskPath + "/lists/" + list, taskPath + "/all"} {
+		for _, c := range []struct {
+			who  *browser
+			full bool
+		}{{admin, true}, {ed, true}, {viewer, false}} {
+			r := c.who.do("GET", path, nil)
+			ts := listOf(r, "tasks")
+			if r.status != 200 || len(ts) != 1 {
+				t.Fatalf("%s: %d %s", path, r.status, r.raw)
+			}
+			tv := ts[0]
+			if tv["needs_assignment"] != true {
+				t.Fatalf("%s: flag missing %v", path, tv)
+			}
+			if c.full != (tv["assign_name"] == "Dora" && tv["assign_email"] == "dora@example.org") {
+				t.Fatalf("%s full=%v: %v", path, c.full, tv)
+			}
+			if !c.full && (tv["assign_name"] != "" || tv["assign_email"] != "") {
+				t.Fatalf("%s leaks details: %v", path, tv)
+			}
+		}
+	}
+	if r := ed.do("PATCH", taskPath+"/"+id, map[string]any{"notes": "x"}); r.status != 200 || r.body["assign_email"] != "dora@example.org" {
+		t.Fatalf("patch as editor: %d %s", r.status, r.raw)
+	}
+}

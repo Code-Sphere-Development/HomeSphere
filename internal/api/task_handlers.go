@@ -249,12 +249,18 @@ type taskView struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-func newTaskView(t tasks.Task, today tasks.Date, last tasks.Completion, hasLast bool, names map[string]string) taskView {
+// newTaskView builds the view of a task. The name and e-mail the source sent
+// (AssignName, AssignEmail) are personal data of third parties: only a caller
+// who can edit the list (canEdit) gets them; others see NeedsAssignment only.
+func newTaskView(t tasks.Task, today tasks.Date, last tasks.Completion, hasLast bool, names map[string]string, canEdit bool) taskView {
 	v := taskView{ID: t.ID, ListID: t.ListID, Title: t.Title, Notes: t.Notes, DueDate: t.DueDate, DueTime: t.DueTime,
 		AssigneeID: t.AssigneeID, AssigneeName: names[t.AssigneeID],
-		NeedsAssignment: t.NeedsAssignment, AssignName: t.AssignName, AssignEmail: t.AssignEmail, Recurrence: t.Rule, Rotation: t.Rotation, DoneAt: t.DoneAt, DoneBy: t.DoneBy,
+		NeedsAssignment: t.NeedsAssignment, Recurrence: t.Rule, Rotation: t.Rotation, DoneAt: t.DoneAt, DoneBy: t.DoneBy,
 		Overdue:   t.DoneAt == nil && t.DueDate != "" && t.DueDate < today.String(),
 		Recurring: t.Rule != nil || t.ExternalRecurring, External: t.ExternalID != "", UpdatedAt: t.UpdatedAt}
+	if canEdit {
+		v.AssignName, v.AssignEmail = t.AssignName, t.AssignEmail
+	}
 	if v.Rotation == nil {
 		v.Rotation = []string{}
 	}
@@ -266,7 +272,7 @@ func newTaskView(t tasks.Task, today tasks.Date, last tasks.Completion, hasLast 
 }
 
 // viewTask is the view of one task with its newest completion.
-func (s *server) viewTask(ctx context.Context, t tasks.Task) (taskView, error) {
+func (s *server) viewTask(ctx context.Context, sub policy.Subject, t tasks.Task) (taskView, error) {
 	c, ok, err := s.deps.Tasks.LastCompletion(ctx, t.ID)
 	if err != nil {
 		return taskView{}, err
@@ -275,12 +281,16 @@ func (s *server) viewTask(ctx context.Context, t tasks.Task) (taskView, error) {
 	if err != nil {
 		return taskView{}, err
 	}
-	return newTaskView(t, s.deps.Tasks.Today(), c, ok, names), nil
+	lvl, err := s.deps.Tasks.LevelFor(ctx, sub, t.ListID)
+	if err != nil && !errors.Is(err, tasks.ErrNotFound) {
+		return taskView{}, err
+	}
+	return newTaskView(t, s.deps.Tasks.Today(), c, ok, names, lvl.AtLeast(tasks.LevelEdit)), nil
 }
 
 // writeTask answers a task (status) with its view.
 func (s *server) writeTask(w http.ResponseWriter, r *http.Request, status int, t tasks.Task) {
-	v, err := s.viewTask(r.Context(), t)
+	v, err := s.viewTask(r.Context(), taskSubject(r), t)
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -344,7 +354,7 @@ func (s *server) getTaskList(w http.ResponseWriter, r *http.Request) {
 	out := make([]taskView, 0, len(list))
 	for _, t := range list {
 		c, ok := last[t.ID]
-		v := newTaskView(t, today, c, ok, names)
+		v := newTaskView(t, today, c, ok, names, lvl.AtLeast(tasks.LevelEdit))
 		if t.DoneAt == nil {
 			count.Open++
 			if v.Overdue {
@@ -400,11 +410,13 @@ func (s *server) allTasks(w http.ResponseWriter, r *http.Request) {
 	lists := make([]taskListView, 0, len(visible))
 	var all []tasks.Task
 	lastDone := map[string]tasks.Completion{}
+	canEdit := map[string]bool{} // list ID -> the caller edits it
 	for _, l := range visible { // by name
 		if want != nil && !want[l.ID] {
 			continue
 		}
 		lists = append(lists, s.newTaskListView(l.List, l.Level, counts[l.ID]))
+		canEdit[l.ID] = l.Level.AtLeast(tasks.LevelEdit)
 		ts, err := s.deps.Tasks.ListTasks(ctx, l.ID, includeDone, today)
 		if err != nil {
 			internalError(w, r, err)
@@ -424,7 +436,7 @@ func (s *server) allTasks(w http.ResponseWriter, r *http.Request) {
 	out := make([]taskView, 0, len(all))
 	for _, t := range all {
 		c, ok := lastDone[t.ID]
-		out = append(out, newTaskView(t, today, c, ok, names))
+		out = append(out, newTaskView(t, today, c, ok, names, canEdit[t.ListID]))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"lists": lists, "tasks": out,
 		"today": today.String(), "next_day_at": s.deps.Tasks.NextDay(),
