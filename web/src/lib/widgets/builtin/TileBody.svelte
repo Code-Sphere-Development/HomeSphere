@@ -176,6 +176,7 @@
   class="tile"
   class:pill
   class:vertical
+  class:stateless={!(showState || unavailable || pending)}
   class:warm={warm && !unavailable}
   class:active={active === true && !unavailable}
   class:unavailable
@@ -591,17 +592,53 @@
       opacity: 1;
     }
   }
-  /* Narrow pill (one grid cell): name only, the symbol gives way. */
-  @container (max-width: 5.5rem) {
-    .pill:not(.vertical) .sym {
-      display: none;
+  /* A pill tall enough and without a state line: the name may take two lines (smaller when narrow). */
+  @container (min-height: 3.25rem) {
+    .pill.stateless:not(.vertical) .name {
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
     }
+  }
+  @container (max-width: 9rem) {
+    .pill:not(.vertical) .name {
+      font-size: var(--font-size-s);
+    }
+  }
+  /* Narrow pill (one grid cell): without room for a row the symbol moves above the name when the pill is tall, else it gives way. */
+  @container (max-width: 5.5rem) {
     .pill:not(.vertical) .inner {
       justify-content: center;
       padding: var(--space-2);
     }
     .pill:not(.vertical) .state {
       display: none;
+    }
+    .pill:not(.vertical) .sym {
+      display: none;
+    }
+  }
+  @container (max-width: 5.5rem) and (min-height: 4rem) {
+    .pill:not(.vertical) .inner {
+      flex-direction: column;
+      gap: var(--space-1);
+      padding: var(--space-1) var(--space-2);
+    }
+    .pill:not(.vertical) .sym {
+      display: inline-grid;
+      width: 1.75rem;
+      height: 1.75rem;
+    }
+    .pill:not(.vertical) .body {
+      max-width: 100%;
+      align-items: center;
+      text-align: center;
+    }
+    .pill:not(.vertical) .head {
+      justify-content: center;
+    }
+    .pill.stateless:not(.vertical) .name {
+      -webkit-line-clamp: 1;
+      line-clamp: 1;
     }
   }
 </style>
