@@ -411,7 +411,7 @@ func (s *server) allTasks(w http.ResponseWriter, r *http.Request) {
 	var all []tasks.Task
 	lastDone := map[string]tasks.Completion{}
 	canEdit := map[string]bool{} // list ID -> the caller edits it
-	for _, l := range visible { // by name
+	for _, l := range visible {  // by name
 		if want != nil && !want[l.ID] {
 			continue
 		}
