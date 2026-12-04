@@ -41,6 +41,10 @@ import Value from './Value.svelte';
 import InfoWeather from './InfoWeather.svelte';
 import OpeningList from './OpeningList.svelte';
 import Presence from './Presence.svelte';
+import InfoTimer from './InfoTimer.svelte';
+import NumberSlider from './NumberSlider.svelte';
+import Room from './Room.svelte';
+import Timer from './Timer.svelte';
 import TemperatureList from './TemperatureList.svelte';
 import Weather from './Weather.svelte';
 
@@ -63,6 +67,9 @@ const builtins: Record<string, Meta> = {
   value: { title: { de: 'Messwert', en: 'Value' }, icon: 'mdi:numeric', component: Value },
   graph: { title: { de: 'Verlauf', en: 'Graph' }, icon: 'mdi:chart-line', component: Graph },
   area: { title: { de: 'Raum', en: 'Area' }, icon: 'mdi:door', component: Area },
+  room: { title: { de: 'Raumkarte', en: 'Room card' }, icon: 'mdi:sofa', component: Room },
+  number: { title: { de: 'Zahl (Regler)', en: 'Number (slider)' }, icon: 'mdi:numeric', component: NumberSlider },
+  timer: { title: { de: 'Timer', en: 'Timer' }, icon: 'mdi:timer-outline', component: Timer },
   camera: { title: { de: 'Kamera', en: 'Camera' }, icon: 'mdi:cctv', component: Camera },
   group: { title: { de: 'Gruppe', en: 'Group' }, icon: 'mdi:lightbulb-group', component: Group },
   health_summary: {
@@ -100,6 +107,7 @@ const builtins: Record<string, Meta> = {
     component: InfoCalendarSelect
   },
   info_weather: { title: { de: 'Info: Wetter', en: 'Info: weather' }, icon: 'mdi:weather-partly-cloudy', component: InfoWeather },
+  info_timer: { title: { de: 'Info: Timer', en: 'Info: timer' }, icon: 'mdi:timer-outline', component: InfoTimer },
   info_power: { title: { de: 'Info: Leistung', en: 'Info: power' }, icon: 'mdi:flash', component: InfoPower },
   info_energy: { title: { de: 'Info: Verbrauch heute', en: 'Info: consumption today' }, icon: 'mdi:lightning-bolt', component: InfoEnergy }
 };

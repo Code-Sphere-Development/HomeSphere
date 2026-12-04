@@ -2445,7 +2445,17 @@
       "share": "Share",
       "other": "Other"
     },
-    "more_rows": "+{n} more"
+    "more_rows": "+{n} more",
+    "room": {
+      "occupied": "Occupied",
+      "free": "Free",
+      "offline": "Offline",
+      "bed": "In bed"
+    },
+    "timer": {
+      "idle": "Off",
+      "paused": "Paused"
+    }
   },
   "editor": {
     "settings": {
@@ -2634,7 +2644,14 @@
       "show_icon": "Show icon",
       "show_detail": "Show status line",
       "show_avatar": "Show icon/initials",
-      "show_share": "Show share"
+      "show_share": "Show share",
+      "occupancy_capability_id": "Occupancy sensor (instead of room sensors)",
+      "bed_capability_id": "Bed sensor (optional, \"In bed\")",
+      "temperature_capability_id": "Temperature sensor (instead of room mean)",
+      "humidity_capability_id": "Humidity sensor (instead of room mean)",
+      "idle_text": "Idle text (default \"Off\")",
+      "show_temperature": "Show temperature",
+      "show_value": "Show value"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",

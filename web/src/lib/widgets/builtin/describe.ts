@@ -1,6 +1,7 @@
 import { reasonText } from '$lib/admin/health';
 import { bool, field, formatEvent, num, str, type Capability, type CapabilityState } from '$lib/devices';
 import { formatDate, formatNumber } from '$lib/i18n';
+import { isTimerCap, timerText, timerView } from '../ha-widgets';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -91,6 +92,10 @@ export function describe(cap: Capability, s: CapabilityState, t: Translate, isGr
       // Text values: the plugin's own label (value_labels, in the system language), else the known translations
       // (air quality "moderate"); the raw value stays what automations compare against.
       if (cap.display_type === 'timestamp') return { text: pointInTime(v), active: undefined };
+      if (isTimerCap(cap, r)) {
+        const tv = timerView(r, Date.now());
+        return { text: timerText(tv, t), active: tv.status === 'active' };
+      }
       const text = typeof v === 'string' && v ? valueLabel(cap, v) ?? label(t, 'state_values', v) : measured(v, unitOf(cap, s));
       if (cap.display_type !== 'battery') return { text, active: undefined };
       // Batteries also report a replace hint and their voltage (Matter).
