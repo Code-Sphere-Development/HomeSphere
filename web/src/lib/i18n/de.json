@@ -771,7 +771,8 @@
       "min_items": "Mindestens {n} Einträge.",
       "max_items": "Höchstens {n} Einträge.",
       "unique": "Jeder Eintrag darf nur einmal vorkommen.",
-      "one_per_line": "Ein Eintrag pro Zeile."
+      "one_per_line": "Ein Eintrag pro Zeile.",
+      "icon": "Unbekanntes Symbol (z. B. mdi:door)."
     },
     "add": "Hinzufügen",
     "all": "Alle",
@@ -2437,7 +2438,8 @@
       "consumption": "Verbrauch",
       "share": "Anteil",
       "other": "Sonstige"
-    }
+    },
+    "more_rows": "+{n} weitere"
   },
   "editor": {
     "settings": {
@@ -2598,7 +2600,35 @@
       "max_items": "Höchstens so viele Termine",
       "range": "Zeitraum",
       "all_lists": "Alle Listen (Gesamtansicht)",
-      "default_list_id": "Standardliste für neue Aufgaben (Gesamtansicht)"
+      "default_list_id": "Standardliste für neue Aufgaben (Gesamtansicht)",
+      "icon": "Symbol (mdi:Name, leer: Standard)",
+      "labels": "Eigene Namen (leer: Originalname)",
+      "icons": "Eigene Symbole (mdi:Name, leer: Standard)",
+      "entries_none": "Keine Einträge vorhanden.",
+      "move_up": "{name} nach oben",
+      "move_down": "{name} nach unten",
+      "remove_entry": "{name} entfernen",
+      "add_entry": "Eintrag hinzufügen …",
+      "include_batteries": "Nur diese Batterien, in dieser Reihenfolge (keine Auswahl: alle)",
+      "exclude_batteries": "Diese Batterien ausblenden",
+      "limit_weakest": "Nur die schwächsten N anzeigen",
+      "layout": "Darstellung",
+      "layouts": {
+        "list": "Liste",
+        "grid": "Raster (Symbol und Name)"
+      },
+      "columns": "Spalten im Raster",
+      "show_state": "Zustand anzeigen",
+      "show_bar": "Balken anzeigen",
+      "show_date": "Datum anzeigen",
+      "show_humidity": "Luftfeuchte anzeigen",
+      "show_trend": "Trend anzeigen",
+      "show_area": "Raum anzeigen",
+      "show_status": "Status anzeigen",
+      "show_icon": "Symbol anzeigen",
+      "show_detail": "Statuszeile anzeigen",
+      "show_avatar": "Symbol/Initialen anzeigen",
+      "show_share": "Anteil anzeigen"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
@@ -2642,7 +2672,8 @@
       "general": "Allgemein",
       "widget": "Widget",
       "size": "Größe",
-      "placement": "Platzierung"
+      "placement": "Platzierung",
+      "display": "Anzeige"
     },
     "config_size": "Aktuell {w} × {h}, erlaubt {minw} × {minh} bis {maxw} × {maxh}. Zum Ändern die Ecke der Kachel ziehen."
   },

@@ -17,7 +17,7 @@
     {host}
     capId={b.cap.id}
     name={tileName(b, config)}
-    icon={iconPath(null, b.cap.display_type)}
+    icon={iconPath(typeof config.icon === 'string' ? config.icon : null, b.cap.display_type)}
     text={d.text}
     active={d.active}
     pending={s.pending}

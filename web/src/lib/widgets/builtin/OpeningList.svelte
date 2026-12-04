@@ -7,13 +7,18 @@
   import { states } from '$lib/ws';
   import type { WidgetProps } from '../contract';
   import { deviceSource } from '../device-source';
+  import { entryIcon, entryName, shows } from '../display';
+  import { fitRows } from '../fit-rows';
   import { openCount, openingRows, sinceText, type OpeningRow } from '../home-data';
 
   /**
    * `opening_list` (Fenster & Türen): the door and window sensors, open ones
    * first (longest open first, "offen seit 14:32"), then the closed ones by
    * room and name; the header counts the open ones. config: `area_ids` (only
-   * these rooms), `show_closed` false: only what is open.
+   * these rooms), `show_closed` false: only what is open. Display: `layout`
+   * "grid" with `columns` (default 3) shows only icon and name per entry, the
+   * state by colour (and as tooltip); in the list `show_area`, `show_status`,
+   * `show_icon` hide those parts; `labels`/`icons` per entry (see ../display).
    */
   let { config, host }: WidgetProps = $props();
 
@@ -21,6 +26,12 @@
   const open = $derived(openCount(all));
   const rows = $derived(config.show_closed === false ? all.filter((r) => r.state !== 'closed') : all);
   const at = $derived(new Date($now));
+  const grid = $derived(config.layout === 'grid');
+  const columns = $derived(typeof config.columns === 'number' && Number.isFinite(config.columns) ? Math.min(8, Math.max(2, Math.round(config.columns))) : 3);
+  const showArea = $derived(shows(config, 'show_area'));
+  const showStatus = $derived(shows(config, 'show_status'));
+  const showIcon = $derived(shows(config, 'show_icon'));
+  const iconOf = (r: OpeningRow) => entryIcon(config, r.capabilityId, icon(r));
 
   const watcher = createCapabilityWatcher();
   $effect(() => watcher.set($deviceSource.devices.flatMap((d) => d.capabilities.filter((c) => c.display_type === 'door' || c.display_type === 'window').map((c) => c.id))));
@@ -35,7 +46,7 @@
   };
 </script>
 
-<div class="openings">
+<div class="openings" use:fitRows={(n) => host.t('widgets.more_rows', { n })}>
   <div class="summary" data-warn={open > 0}>
     {#if all.length > 0}
       <strong class="big">{open > 0 ? host.t('widgets.openings.open_count', { n: open }) : host.t('widgets.openings.all_closed')}</strong>
@@ -54,16 +65,23 @@
   {:else if rows.length === 0}
     <p class="meta">{host.t(all.length > 0 ? 'widgets.openings.all_closed' : 'widgets.openings.empty')}</p>
   {:else}
-    <ul>
+    <ul class:grid style:--cols={columns}>
       {#each rows as r (r.capabilityId)}
-        <li data-state={r.state}>
-          <Icon path={icon(r)} />
-          <span class="who">
-            <span class="name">{r.name}</span>
-            {#if r.area}<span class="meta">{r.area}</span>{/if}
-          </span>
-          <span class="status">{status(r)}</span>
-        </li>
+        {#if grid}
+          <li class="cell" data-state={r.state} title={status(r)}>
+            <Icon path={iconOf(r)} size="1.5em" label={status(r)} />
+            <span class="name">{entryName(config, r.capabilityId, r.name)}</span>
+          </li>
+        {:else}
+          <li data-state={r.state} class:no-icon={!showIcon} class:no-status={!showStatus}>
+            {#if showIcon}<Icon path={iconOf(r)} />{/if}
+            <span class="who">
+              <span class="name">{entryName(config, r.capabilityId, r.name)}</span>
+              {#if showArea && r.area}<span class="meta">{r.area}</span>{/if}
+            </span>
+            {#if showStatus}<span class="status">{status(r)}</span>{/if}
+          </li>
+        {/if}
       {/each}
     </ul>
   {/if}
@@ -124,6 +142,36 @@
   .status {
     text-align: right;
     white-space: nowrap;
+  }
+  li.no-icon {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  li.no-status {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  li.no-icon.no-status {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Grid layout: icon over name, N columns, the state shows by colour. */
+  ul.grid {
+    grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
+    gap: var(--space-3) var(--space-2);
+  }
+  li.cell {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    text-align: center;
+    gap: var(--space-1);
+  }
+  ul.grid li.cell :global(svg) {
+    display: block;
+  }
+  li.cell .name {
+    max-width: 100%;
+    font-size: var(--font-size-s);
+  }
+  li.cell[data-state='closed'] {
+    color: var(--color-ok, var(--color-text-muted));
   }
   li[data-state='open'] {
     color: var(--color-warn);

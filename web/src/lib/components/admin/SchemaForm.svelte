@@ -1,6 +1,8 @@
 <script lang="ts">
   import { analyze, build, draftOf, MASK, validate, type Choices, type Draft, type Translations } from '$lib/admin/schema';
   import { t } from '$lib/i18n';
+  import { ICON_NAMES, iconPath, normalizeIcon } from '$lib/icons';
+  import Icon from '../Icon.svelte';
 
   /**
    * A form for a plugin's JSON Schema. Supported: string, number, integer,
@@ -54,6 +56,19 @@
     }
   }
 
+  const textMap = (name: string) => (draft[name] ?? {}) as Record<string, string>;
+  function setEntry(name: string, id: string, v: string) {
+    draft[name] = { ...textMap(name), [id]: v };
+  }
+  /** Ordered pick list: the picked ids in their order, move one by one place. */
+  function move(name: string, ticked: string[], i: number, by: -1 | 1) {
+    const next = [...ticked];
+    const j = i + by;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j], next[i]];
+    draft[name] = next.join('\n');
+  }
+
   const json = (v: unknown) => JSON.stringify(v ?? null, null, 2);
   const stored = (name: string) => (value && typeof value === 'object' ? (value as Record<string, unknown>)[name] : undefined);
 </script>
@@ -63,8 +78,9 @@
   <textarea readonly rows="8" aria-label={t('admin.schema.json')}>{json(value)}</textarea>
 {:else}
   <form id={formId} onsubmit={submit} novalidate>
-    {#each fields as f (f.name)}
+    {#each fields as f, i (f.name)}
       {@const id = `${uid}-${f.name}`}
+      {#if f.group && f.group !== fields[i - 1]?.group}<h4 class="group">{t(`editor.config_group.${f.group}`)}</h4>{/if}
       <div class="field" class:req={f.required}>
         {#if f.kind === 'unsupported'}
           <label for={id}>{f.title}</label>
@@ -95,6 +111,60 @@
             onbeforeinput={(e) => clearMask(f.name, e.currentTarget)}
             aria-invalid={errors[f.name] ? 'true' : undefined}
           />
+        {:else if f.kind === 'icon'}
+          <label for={id}>{f.title}</label>
+          <span class="iconrow">
+            <input {id} type="text" list="{id}-names" autocomplete="off" placeholder="mdi:…" bind:value={draft[f.name] as string} aria-invalid={errors[f.name] ? 'true' : undefined} />
+            {#if normalizeIcon(String(draft[f.name] ?? ''))}<Icon path={iconPath(normalizeIcon(String(draft[f.name] ?? '')))} />{/if}
+          </span>
+          <datalist id="{id}-names">{#each ICON_NAMES as n (n)}<option value={n}></option>{/each}</datalist>
+        {:else if f.kind === 'map'}
+          <fieldset class="entries" {id}>
+            <legend>{f.title}</legend>
+            {#if (f.options ?? []).length === 0}
+              <span class="meta">{t('editor.config.entries_none')}</span>
+            {/if}
+            {#each f.options ?? [] as o (o.value)}
+              {@const cur = textMap(f.name)[o.value] ?? ''}
+              <label class="entry">
+                <span class="entry-name">{o.label}</span>
+                {#if f.mapKind === 'icon'}
+                  <span class="iconrow">
+                    <input type="text" list="{id}-names" autocomplete="off" placeholder="mdi:…" value={cur} oninput={(e) => setEntry(f.name, o.value, e.currentTarget.value)} />
+                    {#if normalizeIcon(cur)}<Icon path={iconPath(normalizeIcon(cur))} />{/if}
+                  </span>
+                {:else}
+                  <input type="text" autocomplete="off" placeholder={o.label} maxlength={f.maxLength} value={cur} oninput={(e) => setEntry(f.name, o.value, e.currentTarget.value)} />
+                {/if}
+              </label>
+            {/each}
+            {#if f.mapKind === 'icon'}<datalist id="{id}-names">{#each ICON_NAMES as n (n)}<option value={n}></option>{/each}</datalist>{/if}
+          </fieldset>
+        {:else if f.kind === 'array' && f.options && f.ordered}
+          {@const ticked = String(draft[f.name] ?? '').split('\n').filter(Boolean)}
+          {@const label = (v: string) => f.options!.find((c) => c.value === v)?.label ?? v}
+          <fieldset class="ticks" {id}>
+            <legend>{f.title}</legend>
+            {#each ticked as v, i (v)}
+              <span class="picked">
+                <span class="entry-name">{i + 1}. {label(v)}</span>
+                <button type="button" class="secondary mv" disabled={i === 0} aria-label={t('editor.config.move_up', { name: label(v) })} onclick={() => move(f.name, ticked, i, -1)}>↑</button>
+                <button type="button" class="secondary mv" disabled={i === ticked.length - 1} aria-label={t('editor.config.move_down', { name: label(v) })} onclick={() => move(f.name, ticked, i, 1)}>↓</button>
+                <button type="button" class="secondary mv" aria-label={t('editor.config.remove_entry', { name: label(v) })} onclick={() => (draft[f.name] = ticked.filter((x) => x !== v).join('\n'))}>×</button>
+              </span>
+            {/each}
+            <select
+              aria-label={t('editor.config.add_entry')}
+              value=""
+              onchange={(e) => {
+                const v = e.currentTarget.value;
+                if (v) draft[f.name] = [...ticked, v].join('\n');
+                e.currentTarget.value = '';
+              }}>
+              <option value="">{t('editor.config.add_entry')}</option>
+              {#each f.options.filter((o) => !ticked.includes(o.value)) as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+            </select>
+          </fieldset>
         {:else if f.kind === 'array' && f.options}
           {@const ticked = String(draft[f.name] ?? '').split('\n').filter(Boolean)}
           <fieldset class="ticks" {id}>
@@ -154,6 +224,57 @@
   .ticks legend {
     padding: 0;
     margin-block-end: var(--space-1);
+  }
+  .group {
+    margin: var(--space-3) 0 0;
+    font-size: var(--font-size-s);
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+  }
+  .entries {
+    display: grid;
+    gap: var(--space-2);
+    border: 0;
+    padding: 0;
+    margin: 0;
+  }
+  .entries legend {
+    padding: 0;
+    margin-block-end: var(--space-1);
+  }
+  .entry {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .entry-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .iconrow {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .iconrow input {
+    flex: 1;
+    min-width: 0;
+  }
+  .picked {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+  .picked .entry-name {
+    flex: 1;
+    min-width: 0;
+  }
+  .mv {
+    padding: 0 var(--space-2);
   }
   .field {
     display: grid;

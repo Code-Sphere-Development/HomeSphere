@@ -1,11 +1,12 @@
 import { get } from 'svelte/store';
 import { locale, t } from '$lib/i18n';
+import { normalizeIcon } from '$lib/icons';
 
 /** A plugin's texts per language ({de: {key: text}}). */
 export type Translations = Record<string, Record<string, string>>;
 
 /** What SchemaForm can edit; anything else is shown read-only. */
-export type FieldKind = 'string' | 'uri' | 'password' | 'number' | 'integer' | 'boolean' | 'enum' | 'array' | 'unsupported';
+export type FieldKind = 'string' | 'uri' | 'password' | 'number' | 'integer' | 'boolean' | 'enum' | 'array' | 'icon' | 'map' | 'unsupported';
 
 export interface Field {
   name: string;
@@ -27,6 +28,12 @@ export interface Field {
   def?: string | number | boolean;
   /** For an array of strings whose items name a choice set (format): the values to tick, with labels. */
   options?: Choice[];
+  /** Heading of the group of fields this one belongs to ("x-group": a key under editor.config_group). */
+  group?: string;
+  /** Array whose order matters ("x-ordered": true): the form lets you move entries. */
+  ordered?: boolean;
+  /** kind map: per-entry text ("entry-labels") or icon ("entry-icons") for the entries in `options`. */
+  mapKind?: 'text' | 'icon';
 }
 
 /** A value of a dynamic choice set with its display text. */
@@ -41,6 +48,13 @@ export interface Choice {
  * a set of ticks (e.g. "task-list": the task lists the viewer sees).
  */
 export type Choices = Record<string, Choice[]>;
+
+/**
+ * Formats of an object property that maps entries (the `entry` choice set:
+ * what the widget currently shows) to a text ("entry-labels") or an icon
+ * ("entry-icons"), e.g. custom names per entry of a list widget.
+ */
+export const MAP_FORMATS = ['entry-labels', 'entry-icons'] as const;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -75,6 +89,7 @@ function fieldOf(name: string, p: unknown, required: boolean, tr: Translations, 
   const titleKey = typeof p.title === 'string' ? p.title : '';
   base.description = typeof p.description === 'string' ? p.description : '';
   if (COMPLEX.some((k) => k in p)) return base;
+  if (typeof p['x-group'] === 'string') base.group = p['x-group'];
   const d = p.default;
   if (typeof d === 'string' || typeof d === 'number' || typeof d === 'boolean') base.def = d;
   const num = (k: string) => (typeof p[k] === 'number' ? (p[k] as number) : undefined);
@@ -94,6 +109,7 @@ function fieldOf(name: string, p: unknown, required: boolean, tr: Translations, 
     case 'string': {
       const set = choiceSet(p);
       if (set) return { ...base, kind: 'enum', enumValues: set.map((c) => c.value), enumLabels: set.map((c) => c.label) };
+      if (p.format === 'icon') return { ...base, kind: 'icon', maxLength: num('maxLength') };
       const kind: FieldKind = p.format === 'password' ? 'password' : p.format === 'uri' ? 'uri' : 'string';
       return { ...base, kind, minLength: num('minLength'), maxLength: num('maxLength') };
     }
@@ -114,10 +130,16 @@ function fieldOf(name: string, p: unknown, required: boolean, tr: Translations, 
         kind: 'array',
         itemKind: it.type,
         uniqueItems: p.uniqueItems === true,
+        ordered: p['x-ordered'] === true,
         minItems: num('minItems'),
         maxItems: num('maxItems'),
         ...(options ? { options } : {})
       };
+    }
+    case 'object': {
+      const ap = p.additionalProperties;
+      if (typeof p.format !== 'string' || !(MAP_FORMATS as readonly string[]).includes(p.format) || !isObj(ap) || ap.type !== 'string') return base;
+      return { ...base, kind: 'map', mapKind: p.format === 'entry-icons' ? 'icon' : 'text', maxLength: typeof ap.maxLength === 'number' ? ap.maxLength : undefined, options: choices.entry ?? [] };
     }
     default:
       return base;
@@ -130,6 +152,11 @@ export function usesFormat(schema: unknown, format: string): boolean {
   return Object.values(schema.properties).some((p) => isObj(p) && (p.format === format || (isObj(p.items) && p.items.format === format)));
 }
 
+/** Whether a property is a per-entry map (names or icons of the entries a widget shows). */
+export function usesEntryMaps(schema: unknown): boolean {
+  return MAP_FORMATS.some((f) => usesFormat(schema, f));
+}
+
 /** The editable form of a schema, or null if it is not an object with properties we understand. */
 export function analyze(schema: unknown, tr: Translations = {}, choices: Choices = {}): Field[] | null {
   if (!isObj(schema) || schema.type !== 'object' || !isObj(schema.properties)) return null;
@@ -138,7 +165,7 @@ export function analyze(schema: unknown, tr: Translations = {}, choices: Choices
   return Object.entries(schema.properties).map(([name, p]) => fieldOf(name, p, required.has(name), tr, choices));
 }
 
-export type Draft = Record<string, string | boolean>;
+export type Draft = Record<string, string | boolean | Record<string, string>>;
 
 /** Form state (text per field) from the stored value, falling back to schema defaults. */
 export function draftOf(fields: Field[], value: unknown): Draft {
@@ -146,6 +173,13 @@ export function draftOf(fields: Field[], value: unknown): Draft {
   const out: Draft = {};
   for (const f of fields) {
     if (f.kind === 'unsupported') continue;
+    if (f.kind === 'map') {
+      const m: Record<string, string> = {};
+      const stored = v[f.name];
+      if (isObj(stored)) for (const [k, val] of Object.entries(stored)) if (typeof val === 'string') m[k] = val;
+      out[f.name] = m;
+      continue;
+    }
     const cur = v[f.name] ?? f.def;
     if (f.kind === 'array') out[f.name] = Array.isArray(v[f.name]) ? (v[f.name] as unknown[]).join('\n') : typeof f.def === 'string' ? f.def : '';
     else out[f.name] = f.kind === 'boolean' ? cur === true : cur === undefined || cur === null ? '' : String(cur);
@@ -158,11 +192,23 @@ function lines(text: string): string[] {
   return text.split('\n').map((l) => l.trim()).filter(Boolean);
 }
 
+const mapOf = (v: unknown): Record<string, string> => (isObj(v) ? (v as Record<string, string>) : {});
+
 /** Validation message per field name (empty object: valid). */
 export function validate(fields: Field[], draft: Draft): Record<string, string> {
   const errors: Record<string, string> = {};
   for (const f of fields) {
     if (f.kind === 'unsupported' || f.kind === 'boolean') continue;
+    if (f.kind === 'map') {
+      const m = mapOf(draft[f.name]);
+      for (const val of Object.values(m)) {
+        const s = val.trim();
+        if (s === '') continue;
+        if (f.mapKind === 'icon' && normalizeIcon(s) === null) errors[f.name] = t('admin.schema.icon');
+        else if (f.mapKind !== 'icon' && f.maxLength !== undefined && s.length > f.maxLength) errors[f.name] = t('admin.schema.max_length', { n: f.maxLength });
+      }
+      continue;
+    }
     if (f.kind === 'array') {
       const items = lines(String(draft[f.name] ?? ''));
       if (items.length === 0 && f.required) errors[f.name] = t('admin.schema.required');
@@ -192,6 +238,8 @@ export function validate(fields: Field[], draft: Draft): Record<string, string> 
       else if (f.kind === 'integer' && !Number.isInteger(n)) errors[f.name] = t('admin.schema.integer');
       else if (f.min !== undefined && n < f.min) errors[f.name] = t('admin.schema.min', { min: f.min });
       else if (f.max !== undefined && n > f.max) errors[f.name] = t('admin.schema.max', { max: f.max });
+    } else if (f.kind === 'icon') {
+      if (normalizeIcon(s) === null) errors[f.name] = t('admin.schema.icon');
     } else if (f.kind === 'string' || f.kind === 'password') {
       if (f.minLength !== undefined && s.length < f.minLength) errors[f.name] = t('admin.schema.min_length', { n: f.minLength });
       else if (f.maxLength !== undefined && s.length > f.maxLength) errors[f.name] = t('admin.schema.max_length', { n: f.maxLength });
@@ -216,7 +264,17 @@ export function build(fields: Field[], draft: Draft, original: unknown): Obj {
       continue;
     }
     if (f.kind === 'boolean') {
-      if (draft[f.name] === true || f.name in orig) out[f.name] = draft[f.name] === true;
+      // A box that is on by default must say so when switched off, else the default would apply again.
+      if (draft[f.name] === true || f.name in orig || f.def === true) out[f.name] = draft[f.name] === true;
+      continue;
+    }
+    if (f.kind === 'map') {
+      const m: Record<string, string> = {};
+      for (const [k, val] of Object.entries(mapOf(draft[f.name]))) {
+        const s = val.trim();
+        if (s !== '') m[k] = f.mapKind === 'icon' ? (normalizeIcon(s) ?? s) : s;
+      }
+      if (Object.keys(m).length > 0) out[f.name] = m;
       continue;
     }
     if (f.kind === 'array') {
@@ -228,6 +286,7 @@ export function build(fields: Field[], draft: Draft, original: unknown): Obj {
     const s = f.kind === 'password' ? raw : raw.trim();
     if (s === '') continue;
     if (f.kind === 'number' || f.kind === 'integer') out[f.name] = Number(s.replace(',', '.'));
+    else if (f.kind === 'icon') out[f.name] = normalizeIcon(s) ?? s;
     else if (f.kind === 'enum') out[f.name] = f.enumValues.find((e) => String(e) === s) ?? s;
     else out[f.name] = s;
   }

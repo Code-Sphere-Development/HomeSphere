@@ -5,6 +5,9 @@
   import { states } from '$lib/ws';
   import type { WidgetProps } from '../contract';
   import { deviceSource } from '../device-source';
+  import { entryIcon, entryName, shows } from '../display';
+  import { fitRows } from '../fit-rows';
+  import Icon from '$lib/components/Icon.svelte';
   import { initials, presenceRows, sinceText, visibleCaps, type PresenceRow } from '../home-data';
 
   /**
@@ -12,10 +15,14 @@
    * devices with a presence sensor (e.g. the HomeSphere app, with its zone);
    * home first, then by name, each with initials, the state and "seit
    * <Zeit>" from its last change. `show_devices` false: persons only.
+   * Display: `show_detail` (the state line), `show_icon` (the avatar),
+   * `labels` and `icons` per entry (an icon replaces the initials).
    */
   let { config, host }: WidgetProps = $props();
 
   const rows = $derived(presenceRows($deviceSource.devices, (id) => $states.get(id), { devices: config.show_devices !== false }));
+  const showDetail = $derived(shows(config, 'show_detail'));
+  const showIcon = $derived(shows(config, 'show_icon'));
   const home = $derived(rows.filter((r) => r.kind === 'home').length);
   const at = $derived(new Date($now));
   const detail = (r: PresenceRow) =>
@@ -38,7 +45,7 @@
   onMount(() => () => watcher.stop());
 </script>
 
-<div class="presence">
+<div class="presence" use:fitRows={(n) => host.t('widgets.more_rows', { n })}>
   <div class="summary">
     {#if rows.length > 0}
       <strong class="big">{host.t('widgets.presence.home_count', { n: home })}</strong>
@@ -57,10 +64,13 @@
     <ul>
       {#each rows as r (r.capabilityId)}
         <li data-kind={r.kind}>
-          <span class="avatar" aria-hidden="true">{initials(r.name)}</span>
+          {#if showIcon}
+            {@const own = entryIcon(config, r.capabilityId)}
+            <span class="avatar" aria-hidden="true">{#if own}<Icon path={own} size="1.4em" />{:else}{initials(entryName(config, r.capabilityId, r.name))}{/if}</span>
+          {/if}
           <span class="who">
-            <span class="name">{r.name}</span>
-            <span class="meta">{detail(r)}</span>
+            <span class="name">{entryName(config, r.capabilityId, r.name)}</span>
+            {#if showDetail}<span class="meta">{detail(r)}</span>{/if}
           </span>
         </li>
       {/each}

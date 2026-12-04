@@ -52,8 +52,9 @@
     {host}
     capId={b.cap.id}
     name={tileName(b, props.config)}
-    icon={iconPath(null, b.cap.display_type)}
+    icon={iconPath(typeof props.config.icon === 'string' ? props.config.icon : null, b.cap.display_type)}
     {text}
+    showState={props.config.show_state !== false}
     active={undefined}
     pending={s.pending}
     unavailable={s.availability === 'unavailable'}

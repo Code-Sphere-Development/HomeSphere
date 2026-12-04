@@ -10,11 +10,12 @@
 </script>
 
 <script lang="ts">
-  import { analyze, usesFormat, type Choice, type Choices } from '$lib/admin/schema';
+  import { analyze, usesEntryMaps, usesFormat, type Choice, type Choices } from '$lib/admin/schema';
   import { taskLists } from '$lib/tasks';
   import { byName } from '$lib/calendar/format';
-  import { loadDevices } from '$lib/devices';
+  import { loadDevices, type Device } from '$lib/devices';
   import { DEVICE_FORMATS, deviceChoices } from '$lib/widgets/choices';
+  import { entriesFor } from '$lib/widgets/display';
   import { calendarList } from '$lib/calendar/store.svelte';
   import { locale, t } from '$lib/i18n';
   import type { WidgetSpec } from '$lib/widgets/contract';
@@ -97,19 +98,23 @@
     });
   });
   // Rooms and device capabilities (formats "area", "weather-capability", "temperature-capability"): from the viewer's own devices.
-  const needsDevices = $derived(DEVICE_FORMATS.some((f) => usesFormat(currentSpec?.configSchema, f)));
+  // The entries a list widget shows (for per-entry names and icons) come from the same devices.
+  const needsEntries = $derived(usesEntryMaps(currentSpec?.configSchema));
+  const needsDevices = $derived(needsEntries || DEVICE_FORMATS.some((f) => usesFormat(currentSpec?.configSchema, f)));
   let deviceChoiceSets = $state<Choices | null>(null);
+  let loadedDevices = $state<Device[]>([]);
   $effect(() => {
     if (!needsDevices || deviceChoiceSets) return;
     let live = true;
     loadDevices().then(
-      (d) => live && (deviceChoiceSets = deviceChoices(d)),
+      (d) => live && ((loadedDevices = d), (deviceChoiceSets = deviceChoices(d))),
       () => live && (deviceChoiceSets = deviceChoices([]))
     );
     return () => (live = false);
   });
   const choices = $derived<Choices>({
     ...(deviceChoiceSets ?? {}),
+    ...(needsEntries && currentSpec ? { entry: entriesFor(currentSpec.type, loadedDevices, (type === widget.type ? (widget.config ?? {}) : {}) as Record<string, unknown>) } : {}),
     ...(taskListChoices ? { 'task-list': taskListChoices } : {}),
     ...(calendarChoices ? { calendar: calendarChoices } : {})
   });
