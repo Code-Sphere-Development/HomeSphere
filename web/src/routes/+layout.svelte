@@ -392,6 +392,29 @@
       min-width: var(--control-height);
     }
   }
+  /* Touch: inline links, <summary> and checkbox labels get a 40px hit area
+     (padding grows the tap area of inline links without moving the text). */
+  @media (pointer: coarse) {
+    :global(a:not(.btn)) {
+      padding-block: 0.75rem;
+      margin-block: -0.75rem;
+    }
+    :global(summary) {
+      display: list-item;
+      min-height: var(--control-height);
+      box-sizing: border-box;
+      padding-block: 0.5rem;
+      cursor: pointer;
+    }
+    :global(label.field.inline),
+    :global(label:has(> input[type='checkbox'], > input[type='radio'])) {
+      min-height: var(--control-height);
+    }
+    :global(input[type='checkbox'], input[type='radio']) {
+      width: 1.375rem;
+      height: 1.375rem;
+    }
+  }
   :global(button.link) {
     min-height: 0;
     background: none;
