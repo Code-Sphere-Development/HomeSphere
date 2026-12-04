@@ -3,6 +3,7 @@
   import { bool } from '$lib/devices';
   import { appIcons, iconPath, namedIcon } from '$lib/icons';
   import { shows } from '../display';
+  import { tileStyle } from '../ha-widgets';
   import type { WidgetProps } from '../contract';
   import { describe, isReadOnly, primaryAction, tileName, unavailableReason } from './describe';
   import TileBody from './TileBody.svelte';
@@ -12,7 +13,10 @@
    * (switch, toggle, lock with confirmation), otherwise the details. Also the
    * base of the light, cover, lock and group widgets (group, children).
    * Display options: `icon` ("mdi:name", replaces the symbol), `show_state`
-   * false hides the state line (problems like "Nicht verfügbar" stay).
+   * false hides the state line (problems like "Nicht verfügbar" stay);
+   * `style` "pill" rounds it into a pill, `layout` "vertical" puts the symbol
+   * above the name. `level`/`onlevel` (a dimmable light) and `warm` (a
+   * heating thermostat) are handed down by the light and climate widgets.
    */
   let {
     bound,
@@ -21,8 +25,12 @@
     readOnly,
     size,
     group = false,
+    level,
+    onlevel,
+    warm = false,
     children
-  }: WidgetProps & { group?: boolean; children?: Snippet } = $props();
+  }: WidgetProps & { group?: boolean; level?: number; onlevel?: (value: number) => void; warm?: boolean; children?: Snippet } = $props();
+  const look = $derived(tileStyle(config));
 
   const b = $derived(bound[0]);
   const s = $derived(b ? host.state(b.cap.id) : undefined);
@@ -56,6 +64,12 @@
     readOnly={isReadOnly(readOnly, b.cap) && (b.cap.commands ?? []).length > 0}
     {toggle}
     scale={size.h >= 2 ? 'l' : 'm'}
+    pill={look.pill}
+    vertical={look.vertical}
+    {warm}
+    {level}
+    {onlevel}
+    levelLabel={host.t('controls.brightness')}
     onprimary={action ? () => void host.command(b.cap.id, action.name).catch(() => {}) : undefined}
     {children}
   />

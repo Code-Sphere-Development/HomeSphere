@@ -4,6 +4,7 @@
   import { bool, num, str } from '$lib/devices';
   import { clock, mediaList, nowPlaying, stringAttr } from '$lib/media';
   import type { WidgetProps } from '../contract';
+  import { shortcutsOf, shortcutItems, type Shortcut } from '../ha-widgets';
   import { isReadOnly, tileName, unavailableReason } from './describe';
 
   /**
@@ -11,6 +12,10 @@
    * title/artist/album, a progress bar that ticks locally while playing,
    * transport, volume, shuffle/repeat, source and playlist pickers. Every
    * control only shows when the player offers its command.
+   * `shortcuts` (config, up to 8 of {name, id or kind}): a row of buttons; one
+   * with an `id` plays it at once, one with a `kind` (playlists, artists,
+   * albums, tracks) opens the player's media list of that kind to pick from.
+   * Only offered with play_media (and, for kinds, a media_list).
    */
   let { bound, config, host, readOnly }: WidgetProps = $props();
 
@@ -36,6 +41,29 @@
     return l;
   });
   const items = $derived(b ? mediaList(b.cap) : []);
+
+  // Shortcuts: only with play_media; a kind needs items of that kind in the player's media list.
+  const shortcuts = $derived(
+    has('play_media') ? shortcutsOf(config).filter((sc) => sc.id !== undefined || shortcutItems(items, sc.kind).length > 0) : []
+  );
+  let openKey = $state<string | null>(null);
+  const keyOf = (sc: Shortcut, i: number) => `${i}:${sc.name}`;
+  const openShortcut = $derived.by(() => {
+    const i = shortcuts.findIndex((sc, k) => keyOf(sc, k) === openKey);
+    return i < 0 ? null : shortcuts[i];
+  });
+  function pressShortcut(sc: Shortcut, i: number) {
+    if (sc.id !== undefined) {
+      openKey = null;
+      run('play_media', sc.itemKind ? { id: sc.id, kind: sc.itemKind } : { id: sc.id });
+      return;
+    }
+    openKey = openKey === keyOf(sc, i) ? null : keyOf(sc, i);
+  }
+  function playItem(item: { id: string; kind: string }) {
+    openKey = null;
+    run('play_media', item.kind ? { id: item.id, kind: item.kind } : { id: item.id });
+  }
 
   // The progress ticks locally between two reports while playing.
   let anchor = $state({ pos: 0, at: Date.now() });
@@ -84,6 +112,29 @@
         {/if}
       </div>
     </div>
+
+    {#if shortcuts.length > 0}
+      <div class="shortcuts" role="group" aria-label={host.t('widgets.media.shortcuts')}>
+        {#each shortcuts as sc, i (keyOf(sc, i))}
+          <button
+            type="button"
+            class="secondary chip"
+            disabled={locked}
+            aria-expanded={sc.id === undefined ? openKey === keyOf(sc, i) : undefined}
+            onclick={() => pressShortcut(sc, i)}>{sc.name}</button>
+        {/each}
+      </div>
+      {#if openShortcut && openShortcut.kind}
+        <!-- the wrapper keeps the grid from squashing the scrolling list to nothing in a short card -->
+        <div class="picker-wrap">
+          <ul class="picker" aria-label={openShortcut.name}>
+            {#each shortcutItems(items, openShortcut.kind) as it (it.id)}
+              <li><button type="button" class="pick" disabled={locked} onclick={() => playItem(it)}>{it.name}</button></li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+    {/if}
 
     {#if position !== undefined && media.duration}
       <div class="progress">
@@ -238,6 +289,43 @@
   }
   .buttons {
     flex-wrap: wrap;
+  }
+  .shortcuts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .chip {
+    width: auto;
+    padding: 0 var(--space-3);
+    border-radius: 999px;
+    min-height: 2.25rem;
+  }
+  .picker {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 9rem;
+    overflow: auto;
+    border-radius: var(--radius-m);
+    background: var(--color-surface);
+  }
+  .pick {
+    all: unset;
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    min-height: 2.5rem;
+    padding: var(--space-2) var(--space-3);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  .pick:hover {
+    background: color-mix(in srgb, currentColor 7%, transparent);
+  }
+  .pick:focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: -3px;
   }
   @container tile (max-width: 14rem) {
     .cover {

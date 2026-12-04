@@ -279,7 +279,7 @@ func TestBuiltinSpecsMatchWebCopy(t *testing.T) {
 	}
 	want := []string{"tile", "light", "climate", "cover", "lock", "media", "media_remote", "printer", "value", "graph", "statistics", "group", "area",
 		"health_summary", "health_list", "battery_list", "task_list", "chore_week", "calendar_agenda", "calendar_month", "weather", "presence", "temperature_list", "opening_list", "energy_usage", "power_list", "energy_by_device", "camera", "clock", "text", "spacer",
-		"info_value", "info_count", "info_average", "info_tasks", "info_health", "info_calendar", "info_calendar_select", "info_power", "info_energy", "info_weather", "room", "number", "timer", "info_timer"}
+		"info_value", "info_count", "info_average", "info_tasks", "info_health", "info_calendar", "info_calendar_select", "info_power", "info_energy", "info_weather", "room", "number", "timer", "info_timer", "news_list"}
 	// Configs for types whose schema requires a field.
 	configs := map[string]json.RawMessage{"task_list": json.RawMessage(`{"list_id":"l1"}`),
 		"info_count": json.RawMessage(`{"display_type":"window"}`), "info_average": json.RawMessage(`{"display_type":"temperature"}`)}
@@ -682,8 +682,8 @@ func TestCalendarWidgetZones(t *testing.T) {
 	}
 	inSection := oneSection(WidgetV2{ID: "w1", Type: "info_calendar", W: 1, H: 1})
 	wantCode(t, Validate(inSection, 12, cat, noRefs{}), CodeZone)
-	// days is 1–30; calendar_ids holds strings.
-	for _, cfg := range []string{`{"days":0}`, `{"days":31}`, `{"calendar_ids":[1]}`, `{"max_items":0}`} {
+	// days is 1–31; calendar_ids holds strings.
+	for _, cfg := range []string{`{"days":0}`, `{"days":32}`, `{"calendar_ids":[1]}`, `{"max_items":0}`} {
 		bad := oneSection(WidgetV2{ID: "w1", Type: "calendar_agenda", W: 4, H: 5, Config: json.RawMessage(cfg)})
 		wantCode(t, Validate(bad, 12, cat, noRefs{}), CodeInvalidConfig)
 	}

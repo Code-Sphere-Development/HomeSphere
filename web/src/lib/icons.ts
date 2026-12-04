@@ -1,5 +1,6 @@
 import {
   mdiTimer,
+  mdiNewspaperVariantOutline,
   mdiTimerOutline,
   mdiTimerPauseOutline,
   mdiSofaOutline,
@@ -337,6 +338,7 @@ const named: Record<string, string> = {
   'solar-power': mdiSolarPower,
   'meter-electric-outline': mdiMeterElectricOutline,
   timer: mdiTimer,
+  'newspaper-variant-outline': mdiNewspaperVariantOutline,
   'timer-outline': mdiTimerOutline,
   'timer-pause-outline': mdiTimerPauseOutline,
   'sofa-outline': mdiSofaOutline,

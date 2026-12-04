@@ -7,9 +7,11 @@
   import { states } from '$lib/ws';
   import type { WidgetProps } from '../contract';
   import { deviceSource } from '../device-source';
-  import { entryIcon, entryName, shows } from '../display';
+  import { entryColor, entryIcon, entryName, shows } from '../display';
   import { fitRows } from '../fit-rows';
-  import { fetchHistory } from '../host';
+  import { cachedHistory } from '../history-cache';
+  import { inView } from '../in-view';
+  import { linePath, toSeries, type Series } from './series';
   import { temperatureGroups, trendOf, type Trend } from '../home-data';
 
   /**
@@ -18,7 +20,10 @@
    * of the same device and a trend arrow (last hour). config: `area_ids`
    * (only these rooms), `include_ids` (only these sensors), `exclude_ids`.
    * Display: `show_area` (room headings), `show_humidity`, `show_trend`,
-   * `labels` and `icons` per sensor (see ../display).
+   * `show_sparkline` (the last 24 hours as a faint line behind each row,
+   * loaded lazily once the widget is on screen and cached for ten minutes),
+   * `labels`, `icons` and `colors` per sensor (see ../display). A sensor named
+   * in `include_ids` may also be a humidity or pressure sensor.
    */
   let { config, host }: WidgetProps = $props();
 
@@ -26,21 +31,45 @@
   const showArea = $derived(shows(config, 'show_area'));
   const showHumidity = $derived(shows(config, 'show_humidity'));
   const showTrend = $derived(shows(config, 'show_trend'));
+  const showSpark = $derived(config.show_sparkline === true);
   const ids = $derived(showTrend ? groups.flatMap((g) => g.rows.map((r) => r.capabilityId)) : []);
   const idKey = $derived(ids.join('|'));
+  const allIds = $derived(groups.flatMap((g) => g.rows.map((r) => r.capabilityId)));
+  const allKey = $derived(allIds.join('|'));
 
   const watcher = createCapabilityWatcher();
   $effect(() => watcher.set($deviceSource.devices.flatMap((d) => d.capabilities.filter((c) => c.display_type === 'temperature' || c.display_type === 'humidity').map((c) => c.id))));
 
   // The history of the last hour per sensor, once per set of sensors and then every 10 minutes: only for the arrow.
-  let history = $state<Record<string, Awaited<ReturnType<typeof fetchHistory>>>>({});
+  let history = $state<Record<string, Awaited<ReturnType<typeof cachedHistory>>>>({});
   $effect(() => {
     const list = idKey ? idKey.split('|').slice(0, 60) : [];
     let live = true;
     const load = () =>
       list.forEach((id) =>
-        fetchHistory(id, '1h').then(
+        cachedHistory(id, '1h').then(
           (p) => live && (history = { ...history, [id]: p }),
+          () => {}
+        )
+      );
+    load();
+    const h = setInterval(load, 600_000);
+    return () => {
+      live = false;
+      clearInterval(h);
+    };
+  });
+  // The last 24 hours per sensor for the faint line behind a row: only once the widget is on screen.
+  let onScreen = $state(false);
+  let sparks = $state<Record<string, Series | null>>({});
+  $effect(() => {
+    if (!showSpark || !onScreen || !allKey) return;
+    const list = allKey.split('|').slice(0, 60);
+    let live = true;
+    const load = () =>
+      list.forEach((id) =>
+        cachedHistory(id, '24h').then(
+          (p) => live && (sparks = { ...sparks, [id]: toSeries(p) }),
           () => {}
         )
       );
@@ -58,11 +87,11 @@
   const one = (n: number) => formatNumber(n, { maximumFractionDigits: 1 });
 
   // Compact summary: the mean of all temperatures.
-  const values = $derived(groups.flatMap((g) => g.rows).filter((r) => r.value !== null));
+  const values = $derived(groups.flatMap((g) => g.rows).filter((r) => r.value !== null && r.kind === 'temperature'));
   const mean = $derived(values.length === 0 ? null : values.reduce((n, r) => n + (r.value ?? 0), 0) / values.length);
 </script>
 
-<div class="temps" use:fitRows={(n) => host.t('widgets.more_rows', { n })}>
+<div class="temps" use:fitRows={(n) => host.t('widgets.more_rows', { n })} use:inView={(v) => (onScreen = v)}>
   <div class="summary">
     {#if mean !== null}
       <strong class="big">{one(mean)} {values[0]?.unit}</strong>
@@ -85,8 +114,11 @@
           {#each g.rows as r (r.capabilityId)}
             {@const tr = trend(r.capabilityId, r.value)}
             {@const own = entryIcon(config, r.capabilityId)}
-            <li>
-              <span class="name">{#if own}<Icon path={own} size="1.1em" />{/if}{entryName(config, r.capabilityId, r.name)}</span>
+            {@const color = entryColor(config, r.capabilityId)}
+            {@const spark = showSpark ? sparks[r.capabilityId] : null}
+            <li style:--row-color={color}>
+              {#if spark}<svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true" data-testid="sparkline"><path d={linePath(spark, 100, 24, 2)} fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" /></svg>{/if}
+              <span class="name">{#if color}<span class="dot" aria-hidden="true"></span>{/if}{#if own}<Icon path={own} size="1.1em" />{/if}{entryName(config, r.capabilityId, r.name)}</span>
               {#if showHumidity && r.humidity !== null}<span class="meta hum">{one(r.humidity)} %</span>{:else}<span></span>{/if}
               <span class="value">{r.value === null ? '–' : `${one(r.value)} ${r.unit}`}</span>
               <span class="trend">{#if showTrend && tr}<Icon path={icons[tr]} size="1.1em" label={host.t(`widgets.temperatures.trend.${tr}`)} />{/if}</span>
@@ -135,15 +167,40 @@
     gap: var(--space-1);
   }
   li {
+    position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto 1.5rem;
     align-items: center;
     gap: var(--space-3);
   }
   .name {
+    position: relative;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* the colour chosen for a sensor: a dot before the name, and the line behind the row */
+  .dot {
+    display: inline-block;
+    width: 0.6rem;
+    height: 0.6rem;
+    margin-right: var(--space-2);
+    border-radius: 50%;
+    background: var(--row-color);
+  }
+  .spark {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    color: var(--row-color, var(--color-text-muted));
+    opacity: 0.34;
+    pointer-events: none;
+  }
+  .value,
+  .hum,
+  .trend {
+    position: relative;
   }
   .value {
     text-align: right;

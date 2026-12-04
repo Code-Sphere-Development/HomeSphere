@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -458,6 +459,52 @@ type groupReport struct {
 	On          bool `json:"on"`
 	OnCount     int  `json:"on_count"`
 	MemberCount int  `json:"member_count"`
+	// Brightness is the average (percent, rounded) of the members that are
+	// on and report one; ColorTemp the average (Kelvin) when every member
+	// that is on reports it. Both are left out otherwise, so a group slider
+	// starts at the level of its lamps instead of at 0.
+	Brightness *int `json:"brightness,omitempty"`
+	ColorTemp  *int `json:"color_temp,omitempty"`
+}
+
+// levelAvg collects brightness and colour temperature over the members of a
+// group (see groupReport).
+type levelAvg struct {
+	on, bN, ctN int
+	bSum, ctSum float64
+}
+
+// add takes the reported value of an available member.
+func (a *levelAvg) add(reported []byte) {
+	var v struct {
+		On         bool     `json:"on"`
+		Brightness *float64 `json:"brightness"`
+		ColorTemp  *float64 `json:"color_temp"`
+	}
+	if len(reported) == 0 || json.Unmarshal(reported, &v) != nil || !v.On {
+		return
+	}
+	a.on++
+	if v.Brightness != nil {
+		a.bN++
+		a.bSum += *v.Brightness
+	}
+	if v.ColorTemp != nil {
+		a.ctN++
+		a.ctSum += *v.ColorTemp
+	}
+}
+
+// fill sets the averages on rep.
+func (a *levelAvg) fill(rep *groupReport) {
+	if a.bN > 0 {
+		b := int(math.Round(a.bSum / float64(a.bN)))
+		rep.Brightness = &b
+	}
+	if a.ctN > 0 && a.ctN == a.on {
+		c := int(math.Round(a.ctSum / float64(a.ctN)))
+		rep.ColorTemp = &c
+	}
 }
 
 // reportedOn reports whether a reported value says {"on": true}.
@@ -483,6 +530,7 @@ func recomputeGroupStateTx(ctx context.Context, tx *sql.Tx, groupCapID, groupDev
 		return StateEvent{}, false, err
 	}
 	var rep groupReport
+	var avg levelAvg
 	anyAvail, anyUnknown := false, false
 	for rows.Next() {
 		var (
@@ -500,6 +548,9 @@ func recomputeGroupStateTx(ctx context.Context, tx *sql.Tx, groupCapID, groupDev
 			if reportedOn(reported) {
 				rep.OnCount++
 			}
+			if reported.Valid {
+				avg.add([]byte(reported.String))
+			}
 		case AvailUnknown:
 			anyUnknown = true
 		}
@@ -508,6 +559,7 @@ func recomputeGroupStateTx(ctx context.Context, tx *sql.Tx, groupCapID, groupDev
 		return StateEvent{}, false, err
 	}
 	rep.On = rep.OnCount > 0
+	avg.fill(&rep)
 	avail := AvailUnavailable
 	switch {
 	case anyAvail:

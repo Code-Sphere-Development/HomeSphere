@@ -1,11 +1,13 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import type { LayoutTab } from '$lib/dashboards';
-  import type { Device } from '$lib/devices';
+  import { currentState, type Device } from '$lib/devices';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
   import { columns, compact, fitRowHeight, measureChrome, place, reflow, sectionCols, sectionRows, tabLayout, type LayoutV2, type PageChrome, type WidgetV2 } from '$lib/layout';
   import { createCapabilityWatcher } from '$lib/live';
+  import { isVisible, visibleIfOf } from '$lib/visibility';
+  import { states } from '$lib/ws';
   import '$lib/widgets/builtin';
   import type { BoundCapability } from '$lib/widgets/contract';
   import { boundCapabilities } from '$lib/widgets/host';
@@ -72,6 +74,18 @@
     return m;
   });
 
+  // Conditional widgets (visible_if): the capabilities their conditions read are watched too.
+  const capsById = $derived(new Map(devices.flatMap((d) => d.capabilities.map((c) => [c.id, c] as const))));
+  const condIds = $derived([...new Set(tab.sections.flatMap((s) => s.widgets.map((w) => visibleIfOf(w)?.capability_id ?? '')).filter(Boolean))]);
+  /** Whether the widget's condition holds now (always in edit mode: conditional widgets show dimmed there). */
+  function conditionOk(w: WidgetV2): boolean {
+    if (editing) return true;
+    const c = visibleIfOf(w);
+    if (!c) return true;
+    const cap = capsById.get(c.capability_id);
+    return isVisible(c, cap ? currentState(cap, $states.get(cap.id)) : undefined);
+  }
+
   const shown = $derived.by((): LayoutV2 => {
     const from = inheritedFrom && inheritedFrom !== formFactor ? columns(inheritedFrom) : cols;
     let l: LayoutV2 = tabLayout(
@@ -84,7 +98,8 @@
     l = from !== cols ? reflow(l, from, cols, (type) => getWidget(type)?.spec.sizes) : place(l, cols);
     if (!editing) {
       l = compact(l, cols);
-      l = { ...l, sections: l.sections.filter((s) => s.widgets.length > 0) };
+      // Conditional widgets that are hidden now leave their cells empty: they are only dropped after compacting.
+      l = { ...l, sections: l.sections.map((s) => ({ ...s, widgets: s.widgets.filter(conditionOk) })).filter((s) => s.widgets.length > 0) };
     }
     return l;
   });
@@ -129,7 +144,7 @@
 
   // Live updates for the capabilities on screen (every shown widget, also in folded sections:
   // a subscription brings no current state, so it must already run when a section unfolds).
-  const ids = $derived([...new Set([...resolved.values()].flatMap((r) => r.bound.map((b) => b.cap.id)))]);
+  const ids = $derived([...new Set([...resolved.values()].flatMap((r) => r.bound.map((b) => b.cap.id)).concat(condIds))]);
   const watcher = createCapabilityWatcher();
   $effect(() => watcher.set(ids));
   $effect(() => () => watcher.stop());

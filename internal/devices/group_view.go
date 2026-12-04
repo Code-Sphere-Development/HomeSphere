@@ -31,6 +31,7 @@ func visibleState(id string, g groupGraph, levels map[string]policy.Level, state
 	}
 	memo[id] = groupVis{} // cycles are rejected on write; guard anyway
 	var rep groupReport
+	var avg levelAvg
 	anyAvail, anyUnknown := false, false
 	var reportedAt *time.Time
 	for _, m := range g.members[id] {
@@ -49,12 +50,14 @@ func visibleState(id string, g groupGraph, levels map[string]policy.Level, state
 			if rawOn(st.Reported) {
 				rep.OnCount++
 			}
+			avg.add(st.Reported)
 		case AvailUnavailable:
 		default:
 			anyUnknown = true
 		}
 	}
 	rep.On = rep.OnCount > 0
+	avg.fill(&rep)
 	st := states[id]
 	// The latest report of a visible member: the stored time also moves
 	// when a hidden member reports.

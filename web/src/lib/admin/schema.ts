@@ -1,12 +1,13 @@
 import { get } from 'svelte/store';
 import { locale, t } from '$lib/i18n';
 import { normalizeIcon } from '$lib/icons';
+import { isPaletteColor } from '$lib/palette';
 
 /** A plugin's texts per language ({de: {key: text}}). */
 export type Translations = Record<string, Record<string, string>>;
 
 /** What SchemaForm can edit; anything else is shown read-only. */
-export type FieldKind = 'string' | 'uri' | 'password' | 'number' | 'integer' | 'boolean' | 'enum' | 'array' | 'icon' | 'map' | 'unsupported';
+export type FieldKind = 'string' | 'uri' | 'password' | 'number' | 'integer' | 'boolean' | 'enum' | 'array' | 'icon' | 'map' | 'rows' | 'unsupported';
 
 export interface Field {
   name: string;
@@ -33,7 +34,19 @@ export interface Field {
   /** Array whose order matters ("x-ordered": true): the form lets you move entries. */
   ordered?: boolean;
   /** kind map: per-entry text ("entry-labels") or icon ("entry-icons") for the entries in `options`. */
-  mapKind?: 'text' | 'icon';
+  mapKind?: 'text' | 'icon' | 'color';
+  /** kind rows: the columns of each row (an object of strings / enums). */
+  columns?: RowColumn[];
+}
+
+/** One column of a `rows` field: a text or a choice among the property's enum. */
+export interface RowColumn {
+  name: string;
+  title: string;
+  required: boolean;
+  enumValues: string[];
+  enumLabels: string[];
+  maxLength?: number;
 }
 
 /** A value of a dynamic choice set with its display text. */
@@ -54,7 +67,7 @@ export type Choices = Record<string, Choice[]>;
  * what the widget currently shows) to a text ("entry-labels") or an icon
  * ("entry-icons"), e.g. custom names per entry of a list widget.
  */
-export const MAP_FORMATS = ['entry-labels', 'entry-icons'] as const;
+export const MAP_FORMATS = ['entry-labels', 'entry-icons', 'entry-colors'] as const;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -80,6 +93,28 @@ function titleOf(name: string, p: Obj, tr: Translations): string {
   const translated = lookup(raw, tr);
   if (translated) return translated;
   return /^[\w-]+(\.[\w-]+)+$/.test(raw) ? name : raw;
+}
+
+/** The columns of an array whose items are flat objects of strings (a property may be an enum); null for anything else. */
+function rowColumns(it: unknown, tr: Translations): RowColumn[] | null {
+  if (!isObj(it) || it.type !== 'object' || !isObj(it.properties) || COMPLEX.some((k) => k in it)) return null;
+  const required = new Set(Array.isArray(it.required) ? (it.required as string[]) : []);
+  const cols: RowColumn[] = [];
+  for (const [name, p] of Object.entries(it.properties)) {
+    if (!isObj(p) || p.type !== 'string' || COMPLEX.some((k) => k in p)) return null;
+    const titleKey = typeof p.title === 'string' ? p.title : '';
+    const enumValues = Array.isArray(p.enum) && p.enum.every((v) => typeof v === 'string') ? (p.enum as string[]) : [];
+    const labelKey = typeof p['x-enum-titles'] === 'string' ? p['x-enum-titles'] : titleKey;
+    cols.push({
+      name,
+      title: titleOf(name, p, tr),
+      required: required.has(name),
+      enumValues,
+      enumLabels: enumValues.map((v) => (labelKey && lookup(`${labelKey}.${v}`, tr)) || v),
+      maxLength: typeof p.maxLength === 'number' ? p.maxLength : undefined
+    });
+  }
+  return cols.length > 0 ? cols : null;
 }
 
 function fieldOf(name: string, p: unknown, required: boolean, tr: Translations, choices: Choices): Field {
@@ -120,6 +155,8 @@ function fieldOf(name: string, p: unknown, required: boolean, tr: Translations, 
       return { ...base, kind: 'boolean' };
     case 'array': {
       const it = p.items;
+      const cols = rowColumns(it, tr);
+      if (cols) return { ...base, kind: 'rows', columns: cols, maxItems: num('maxItems') };
       if (!isObj(it) || COMPLEX.some((k) => k in it) || 'enum' in it) return base;
       if (it.type !== 'string' && it.type !== 'number' && it.type !== 'integer') return base;
       const def = Array.isArray(p.default) ? p.default.map(String).join('\n') : undefined;
@@ -139,7 +176,7 @@ function fieldOf(name: string, p: unknown, required: boolean, tr: Translations, 
     case 'object': {
       const ap = p.additionalProperties;
       if (typeof p.format !== 'string' || !(MAP_FORMATS as readonly string[]).includes(p.format) || !isObj(ap) || ap.type !== 'string') return base;
-      return { ...base, kind: 'map', mapKind: p.format === 'entry-icons' ? 'icon' : 'text', maxLength: typeof ap.maxLength === 'number' ? ap.maxLength : undefined, options: choices.entry ?? [] };
+      return { ...base, kind: 'map', mapKind: p.format === 'entry-icons' ? 'icon' : p.format === 'entry-colors' ? 'color' : 'text', maxLength: typeof ap.maxLength === 'number' ? ap.maxLength : undefined, options: choices.entry ?? [] };
     }
     default:
       return base;
@@ -173,6 +210,10 @@ export function draftOf(fields: Field[], value: unknown): Draft {
   const out: Draft = {};
   for (const f of fields) {
     if (f.kind === 'unsupported') continue;
+    if (f.kind === 'rows') {
+      out[f.name] = JSON.stringify(rowsOf(v[f.name], f));
+      continue;
+    }
     if (f.kind === 'map') {
       const m: Record<string, string> = {};
       const stored = v[f.name];
@@ -187,6 +228,22 @@ export function draftOf(fields: Field[], value: unknown): Draft {
   return out;
 }
 
+/** The rows of a stored array: objects reduced to the field's string columns. */
+export function rowsOf(stored: unknown, f: Field): Record<string, string>[] {
+  if (!Array.isArray(stored)) return [];
+  return stored.filter(isObj).map((r) => Object.fromEntries((f.columns ?? []).map((c) => [c.name, typeof r[c.name] === 'string' ? (r[c.name] as string) : ''])));
+}
+
+/** The rows of the draft's JSON text; rows without any value are dropped. */
+export function draftRows(raw: unknown, f: Field): Record<string, string>[] {
+  try {
+    const parsed = JSON.parse(String(raw ?? '[]')) as unknown;
+    return rowsOf(parsed, f).filter((r) => Object.values(r).some((x) => x.trim() !== ''));
+  } catch {
+    return [];
+  }
+}
+
 /** One entry per line, trimmed, empty lines dropped. */
 function lines(text: string): string[] {
   return text.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -199,12 +256,26 @@ export function validate(fields: Field[], draft: Draft): Record<string, string> 
   const errors: Record<string, string> = {};
   for (const f of fields) {
     if (f.kind === 'unsupported' || f.kind === 'boolean') continue;
+    if (f.kind === 'rows') {
+      const rows = draftRows(draft[f.name], f);
+      if (f.maxItems !== undefined && rows.length > f.maxItems) errors[f.name] = t('admin.schema.max_items', { n: f.maxItems });
+      for (const r of rows) {
+        for (const c of f.columns ?? []) {
+          const s = (r[c.name] ?? '').trim();
+          if (s === '' && c.required) errors[f.name] = t('admin.schema.required');
+          else if (c.enumValues.length > 0 && s !== '' && !c.enumValues.includes(s)) errors[f.name] = t('admin.schema.required');
+          else if (c.maxLength !== undefined && s.length > c.maxLength) errors[f.name] = t('admin.schema.max_length', { n: c.maxLength });
+        }
+      }
+      continue;
+    }
     if (f.kind === 'map') {
       const m = mapOf(draft[f.name]);
       for (const val of Object.values(m)) {
         const s = val.trim();
         if (s === '') continue;
         if (f.mapKind === 'icon' && normalizeIcon(s) === null) errors[f.name] = t('admin.schema.icon');
+        else if (f.mapKind === 'color' && !isPaletteColor(s)) errors[f.name] = t('admin.schema.color');
         else if (f.mapKind !== 'icon' && f.maxLength !== undefined && s.length > f.maxLength) errors[f.name] = t('admin.schema.max_length', { n: f.maxLength });
       }
       continue;
@@ -266,6 +337,11 @@ export function build(fields: Field[], draft: Draft, original: unknown): Obj {
     if (f.kind === 'boolean') {
       // A box that is on by default must say so when switched off, else the default would apply again.
       if (draft[f.name] === true || f.name in orig || f.def === true) out[f.name] = draft[f.name] === true;
+      continue;
+    }
+    if (f.kind === 'rows') {
+      const rows = draftRows(draft[f.name], f).map((r) => Object.fromEntries(Object.entries(r).map(([k, x]) => [k, x.trim()]).filter(([, x]) => x !== '')));
+      if (rows.length > 0 || f.name in orig) out[f.name] = rows;
       continue;
     }
     if (f.kind === 'map') {

@@ -8,6 +8,7 @@
   import type { RegisteredWidget } from '$lib/widgets/registry';
   import Icon from '../Icon.svelte';
   import TileFrame from '../dashboard/TileFrame.svelte';
+  import { visibleIfOf } from '$lib/visibility';
   import { createAutoScroll } from './autoscroll';
   import { cellAfterDrag, cellInGrid, HOLD_MS, holdDecision, snapSize } from './grid';
   import type { Broken } from './ops';
@@ -303,6 +304,7 @@
     lastBox = box;
   });
 
+  const conditional = $derived(!!visibleIfOf(widget));
   const label = $derived(t('editor.tile_label', { title, x: widget.x + 1, y: widget.y + 1, w: widget.w, h: widget.h }));
 </script>
 
@@ -315,6 +317,7 @@
   class:resizing
   class:broken={!!broken && broken !== 'loading'}
   class:editable
+  class:conditional
   role="group"
   aria-roledescription={t('editor.tile')}
   aria-label={label}
@@ -347,6 +350,8 @@
       <TileFrame widget={widget} {entry} {bound} {formFactor} onDetails={() => {}} />
     </div>
   {/if}
+
+  {#if conditional}<span class="cond-badge" title={t('editor.visibility.badge_hint')}>{t('editor.visibility.badge')}</span>{/if}
 
   {#if editable}
     <div class="tools" class:low={widget.y === 0} role="toolbar" aria-label={t('editor.tile_tools', { title })}>
@@ -555,6 +560,24 @@
       right: -8px;
       bottom: -8px;
     }
+  }
+  /* Conditional widgets (visible_if) show dimmed in the editor: on the dashboard they may be hidden. */
+  .etile.conditional .preview {
+    opacity: 0.5;
+  }
+  .cond-badge {
+    position: absolute;
+    left: var(--space-1);
+    bottom: var(--space-1);
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--color-surface-raised);
+    color: var(--color-text);
+    box-shadow: 0 0 0 1px var(--color-border);
+    font-size: var(--font-size-s);
+    font-weight: 600;
+    pointer-events: none;
+    z-index: 3;
   }
   .size-badge {
     position: absolute;

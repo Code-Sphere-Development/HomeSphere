@@ -42,6 +42,7 @@ import InfoWeather from './InfoWeather.svelte';
 import OpeningList from './OpeningList.svelte';
 import Presence from './Presence.svelte';
 import InfoTimer from './InfoTimer.svelte';
+import NewsList from './NewsList.svelte';
 import NumberSlider from './NumberSlider.svelte';
 import Room from './Room.svelte';
 import Timer from './Timer.svelte';
@@ -70,6 +71,7 @@ const builtins: Record<string, Meta> = {
   room: { title: { de: 'Raumkarte', en: 'Room card' }, icon: 'mdi:sofa', component: Room },
   number: { title: { de: 'Zahl (Regler)', en: 'Number (slider)' }, icon: 'mdi:numeric', component: NumberSlider },
   timer: { title: { de: 'Timer', en: 'Timer' }, icon: 'mdi:timer-outline', component: Timer },
+  news_list: { title: { de: 'Nachrichten', en: 'News' }, icon: 'mdi:newspaper-variant-outline', component: NewsList },
   camera: { title: { de: 'Kamera', en: 'Camera' }, icon: 'mdi:cctv', component: Camera },
   group: { title: { de: 'Gruppe', en: 'Group' }, icon: 'mdi:lightbulb-group', component: Group },
   health_summary: {

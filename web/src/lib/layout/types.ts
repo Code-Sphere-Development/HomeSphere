@@ -1,4 +1,5 @@
 import type { FormFactor } from '../formfactor';
+import type { VisibleIf } from '../visibility';
 
 /** Mirrors internal/dashboards (LayoutV2, SectionV2, WidgetV2). */
 export interface WidgetV2 {
@@ -14,6 +15,8 @@ export interface WidgetV2 {
   area_id?: string;
   config?: unknown;
   read_only?: boolean;
+  /** Show the widget only while this condition holds (evaluated on the dashboard). */
+  visible_if?: VisibleIf;
 }
 
 export interface SectionV2 {

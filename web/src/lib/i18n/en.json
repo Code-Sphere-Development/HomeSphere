@@ -777,7 +777,8 @@
       "max_items": "At most {n} entries.",
       "unique": "Every entry may occur only once.",
       "one_per_line": "One entry per line.",
-      "icon": "Unknown icon (e.g. mdi:door)."
+      "icon": "Unknown icon (e.g. mdi:door).",
+      "color": "Please choose a colour of the palette."
     },
     "add": "Add",
     "all": "All",
@@ -2372,7 +2373,8 @@
     "media": {
       "nothing": "Nothing playing",
       "device": "Device",
-      "playlist": "Playlist"
+      "playlist": "Playlist",
+      "shortcuts": "Shortcuts"
     },
     "remote": {
       "no_keys": "This device offers no keys.",
@@ -2475,6 +2477,15 @@
     "timer": {
       "idle": "Off",
       "paused": "Paused"
+    },
+    "sensor_kinds": {
+      "humidity": "Humidity",
+      "pressure": "Pressure"
+    },
+    "news": {
+      "empty": "No news.",
+      "stale": "The news may be out of date.",
+      "important": "Important"
     }
   },
   "editor": {
@@ -2671,7 +2682,63 @@
       "humidity_capability_id": "Humidity sensor (instead of room mean)",
       "idle_text": "Idle text (default \"Off\")",
       "show_temperature": "Show temperature",
-      "show_value": "Show value"
+      "show_value": "Show value",
+      "tile_style": "Style",
+      "tile_styles": {
+        "default": "Default",
+        "pill": "Pill (round, swipe for brightness)"
+      },
+      "tile_layout": "Arrangement",
+      "tile_layouts": {
+        "horizontal": "Icon at the left",
+        "vertical": "Icon above the name"
+      },
+      "show_sparkline": "Last 24 hours as a background line",
+      "entry_colors": "Colours",
+      "color_none": "None",
+      "colors": {
+        "blue": "Blue",
+        "green": "Green",
+        "violet": "Violet",
+        "cyan": "Cyan",
+        "orange": "Orange",
+        "pink": "Pink",
+        "red": "Red",
+        "indigo": "Indigo",
+        "slate": "Slate",
+        "teal": "Teal",
+        "amber": "Amber",
+        "yellow": "Yellow"
+      },
+      "max_events": "At most this many events (compact)",
+      "compact": "Compact (one line per event)",
+      "agenda_weather": "Weather per day (weather source)",
+      "shortcuts": "Shortcuts (up to 8)",
+      "shortcut_name": "Name",
+      "shortcut_kind": "Open list",
+      "shortcut_kinds": {
+        "playlists": "Playlists",
+        "artists": "Artists",
+        "albums": "Albums",
+        "tracks": "Tracks"
+      },
+      "shortcut_id": "or play this media id",
+      "add_row": "Add entry",
+      "remove_row": "Remove entry {n}",
+      "news_key": "Key of the list (default: schlagzeilen)",
+      "news_truncate": "Shorten titles to … characters (0: no cut)",
+      "news_stale_key": "Key for “stale” (default: veraltet)",
+      "news_show_source": "Show source",
+      "news_show_age": "Show age",
+      "news_categories": "Emoji per category",
+      "news_category": "Category",
+      "news_emoji": "Emoji",
+      "news_field_title": "Title field (default: titel)",
+      "news_field_link": "Link field (default: link)",
+      "news_field_source": "Source field (default: quelle)",
+      "news_field_age": "Age field (default: alter)",
+      "news_field_category": "Category field (default: kategorie)",
+      "news_field_important": "Important field (default: wichtig)"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",
@@ -2716,9 +2783,29 @@
       "widget": "Widget",
       "size": "Size",
       "placement": "Placement",
-      "display": "Display"
+      "display": "Display",
+      "fields": "Fields of the entries"
     },
-    "config_size": "Currently {w} × {h}, allowed {minw} × {minh} to {maxw} × {maxh}. Drag the tile's corner to change it."
+    "config_size": "Currently {w} × {h}, allowed {minw} × {minh} to {maxw} × {maxh}. Drag the tile's corner to change it.",
+    "visibility": {
+      "title": "Visibility",
+      "enable": "Show only while a condition holds",
+      "capability": "Device / value",
+      "choose": "Please choose",
+      "op": "Comparison",
+      "value": "Value",
+      "ops": {
+        "eq": "equals",
+        "ne": "does not equal",
+        "gt": "is greater than",
+        "lt": "is less than"
+      },
+      "hint": "The state of the value is compared, e.g. on/off, a number or a mode. While the value is unavailable the widget stays hidden. In edit mode it is shown dimmed.",
+      "need_number": "This comparison needs a number.",
+      "need_value": "Please enter a value.",
+      "badge": "conditional",
+      "badge_hint": "Shown only while its visibility condition holds"
+    }
   },
   "kiosk": {
     "exit_title": "Leave kiosk mode?",

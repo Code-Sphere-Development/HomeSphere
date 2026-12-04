@@ -78,6 +78,46 @@ type SubWidget struct {
 	ReadOnly     bool            `json:"read_only,omitempty"`
 }
 
+// VisibleIf is an optional condition on a widget: it is shown on the
+// dashboard only while the state value of capability CapabilityID compares
+// true against Value (Op: eq, ne, gt, lt; gt and lt need a number). The
+// browser evaluates it; the server only checks its shape.
+type VisibleIf struct {
+	CapabilityID string          `json:"capability_id"`
+	Op           string          `json:"op"`
+	Value        json.RawMessage `json:"value"`
+}
+
+// visibleOps are the comparisons of VisibleIf.
+var visibleOps = map[string]bool{"eq": true, "ne": true, "gt": true, "lt": true}
+
+// check validates the shape; the capability's existence is checked with the other references.
+func (v *VisibleIf) check(where string) error {
+	if v == nil {
+		return nil
+	}
+	if v.CapabilityID == "" {
+		return layoutErr(CodeInvalidConfig, "%s: visible_if needs a capability_id", where)
+	}
+	if !visibleOps[v.Op] {
+		return layoutErr(CodeInvalidConfig, "%s: visible_if op must be eq, ne, gt or lt", where)
+	}
+	var val any
+	if err := json.Unmarshal(v.Value, &val); err != nil {
+		return layoutErr(CodeInvalidConfig, "%s: visible_if needs a value", where)
+	}
+	switch val.(type) {
+	case float64:
+	case string, bool:
+		if v.Op == "gt" || v.Op == "lt" {
+			return layoutErr(CodeInvalidConfig, "%s: visible_if gt/lt compare numbers", where)
+		}
+	default:
+		return layoutErr(CodeInvalidConfig, "%s: visible_if value must be a number, string or boolean", where)
+	}
+	return nil
+}
+
 // asWidget is s as a grid widget without size, for the checks both share.
 func (s SubWidget) asWidget() WidgetV2 {
 	return WidgetV2{ID: s.ID, Type: s.Type, CapabilityID: s.CapabilityID, DeviceID: s.DeviceID, AreaID: s.AreaID, Config: s.Config, ReadOnly: s.ReadOnly}
@@ -139,6 +179,7 @@ type WidgetV2 struct {
 	AreaID       string          `json:"area_id,omitempty"`
 	Config       json.RawMessage `json:"config,omitempty"`
 	ReadOnly     bool            `json:"read_only,omitempty"`
+	VisibleIf    *VisibleIf      `json:"visible_if,omitempty"`
 }
 
 // LayoutError is a refused layout; Code is one of the Code* constants. It
@@ -484,6 +525,14 @@ func validate(ctx context.Context, l LayoutV2, cols int, known WidgetCatalog, re
 		if err := ref("device", w.DeviceID, refs.DeviceExists, where); err != nil {
 			return err
 		}
+		if err := w.VisibleIf.check(where); err != nil {
+			return err
+		}
+		if w.VisibleIf != nil {
+			if err := ref("capability", w.VisibleIf.CapabilityID, refs.CapabilityExists, where+" visible_if"); err != nil {
+				return err
+			}
+		}
 		return ref("area", w.AreaID, refs.AreaExists, where)
 	}
 	tabIDs, sectionIDs, widgetIDs := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -670,7 +719,7 @@ func checkConfig(w WidgetV2, spec WidgetSpec) error {
 }
 
 // schemaCheck validates v against a JSON Schema subset (type, enum, properties,
-// required, additionalProperties as bool or schema, maxProperties, items,
+// required, additionalProperties as bool or schema, maxProperties, items, maxItems,
 // minimum, maximum, minLength, maxLength) and returns the first
 // problem, or "".
 func schemaCheck(schema map[string]any, v any, path string) string {
@@ -731,6 +780,9 @@ func schemaCheck(schema map[string]any, v any, path string) string {
 			}
 		}
 	case []any:
+		if lim, ok := schema["maxItems"].(float64); ok && float64(len(x)) > lim {
+			return path + " has too many items"
+		}
 		if items, ok := schema["items"].(map[string]any); ok {
 			for i, val := range x {
 				if msg := schemaCheck(items, val, path+"["+strconv.Itoa(i)+"]"); msg != "" {

@@ -341,6 +341,15 @@
       next = resize(next, w.id, w.w, w.h, cols, entry.spec.sizes);
     }
     if (change.config) next = updateWidget(next, w.id, (cur) => ({ ...cur, config: change.config }));
+    if (change.visibleIf !== undefined) {
+      const cond = change.visibleIf;
+      next = updateWidget(next, w.id, (cur) => {
+        const c = { ...cur };
+        if (cond) c.visible_if = cond;
+        else delete c.visible_if;
+        return c;
+      });
+    }
     if (change.sectionId !== fromSection) next = moveToSection(next, w.id, change.sectionId, cols);
     if (next !== layout) apply(next);
     closeSettings(w.id);

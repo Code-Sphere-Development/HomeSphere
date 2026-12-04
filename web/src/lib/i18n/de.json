@@ -777,7 +777,8 @@
       "max_items": "Höchstens {n} Einträge.",
       "unique": "Jeder Eintrag darf nur einmal vorkommen.",
       "one_per_line": "Ein Eintrag pro Zeile.",
-      "icon": "Unbekanntes Symbol (z. B. mdi:door)."
+      "icon": "Unbekanntes Symbol (z. B. mdi:door).",
+      "color": "Bitte eine Farbe der Palette wählen."
     },
     "add": "Hinzufügen",
     "all": "Alle",
@@ -2372,7 +2373,8 @@
     "media": {
       "nothing": "Keine Wiedergabe",
       "device": "Gerät",
-      "playlist": "Playlist"
+      "playlist": "Playlist",
+      "shortcuts": "Schnellzugriffe"
     },
     "remote": {
       "no_keys": "Dieses Gerät bietet keine Tasten.",
@@ -2475,6 +2477,15 @@
     "timer": {
       "idle": "Aus",
       "paused": "Pausiert"
+    },
+    "sensor_kinds": {
+      "humidity": "Luftfeuchte",
+      "pressure": "Luftdruck"
+    },
+    "news": {
+      "empty": "Keine Nachrichten.",
+      "stale": "Die Nachrichten sind möglicherweise veraltet.",
+      "important": "Wichtig"
     }
   },
   "editor": {
@@ -2671,7 +2682,63 @@
       "humidity_capability_id": "Feuchtesensor (statt Raummittel)",
       "idle_text": "Text im Ruhezustand (Standard „Aus“)",
       "show_temperature": "Temperatur anzeigen",
-      "show_value": "Wert anzeigen"
+      "show_value": "Wert anzeigen",
+      "tile_style": "Stil",
+      "tile_styles": {
+        "default": "Standard",
+        "pill": "Pille (rund, wischen für Helligkeit)"
+      },
+      "tile_layout": "Anordnung",
+      "tile_layouts": {
+        "horizontal": "Symbol links",
+        "vertical": "Symbol über dem Namen"
+      },
+      "show_sparkline": "Verlauf der letzten 24 Stunden im Hintergrund",
+      "entry_colors": "Farben",
+      "color_none": "Keine",
+      "colors": {
+        "blue": "Blau",
+        "green": "Grün",
+        "violet": "Violett",
+        "cyan": "Cyan",
+        "orange": "Orange",
+        "pink": "Pink",
+        "red": "Rot",
+        "indigo": "Indigo",
+        "slate": "Schiefer",
+        "teal": "Petrol",
+        "amber": "Bernstein",
+        "yellow": "Gelb"
+      },
+      "max_events": "Höchstens so viele Termine (kompakt)",
+      "compact": "Kompakt (eine Zeile pro Termin)",
+      "agenda_weather": "Wetter pro Tag (Wetter-Quelle)",
+      "shortcuts": "Schnellzugriffe (bis zu 8)",
+      "shortcut_name": "Name",
+      "shortcut_kind": "Liste öffnen",
+      "shortcut_kinds": {
+        "playlists": "Playlists",
+        "artists": "Künstler",
+        "albums": "Alben",
+        "tracks": "Titel"
+      },
+      "shortcut_id": "oder Medien-ID direkt abspielen",
+      "add_row": "Eintrag hinzufügen",
+      "remove_row": "Eintrag {n} entfernen",
+      "news_key": "Schlüssel der Liste (Standard: schlagzeilen)",
+      "news_truncate": "Titel kürzen auf … Zeichen (0: nicht kürzen)",
+      "news_stale_key": "Schlüssel für „veraltet“ (Standard: veraltet)",
+      "news_show_source": "Quelle anzeigen",
+      "news_show_age": "Alter anzeigen",
+      "news_categories": "Emoji je Kategorie",
+      "news_category": "Kategorie",
+      "news_emoji": "Emoji",
+      "news_field_title": "Feld Titel (Standard: titel)",
+      "news_field_link": "Feld Link (Standard: link)",
+      "news_field_source": "Feld Quelle (Standard: quelle)",
+      "news_field_age": "Feld Alter (Standard: alter)",
+      "news_field_category": "Feld Kategorie (Standard: kategorie)",
+      "news_field_important": "Feld Wichtig (Standard: wichtig)"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
@@ -2716,9 +2783,29 @@
       "widget": "Widget",
       "size": "Größe",
       "placement": "Platzierung",
-      "display": "Anzeige"
+      "display": "Anzeige",
+      "fields": "Felder der Einträge"
     },
-    "config_size": "Aktuell {w} × {h}, erlaubt {minw} × {minh} bis {maxw} × {maxh}. Zum Ändern die Ecke der Kachel ziehen."
+    "config_size": "Aktuell {w} × {h}, erlaubt {minw} × {minh} bis {maxw} × {maxh}. Zum Ändern die Ecke der Kachel ziehen.",
+    "visibility": {
+      "title": "Sichtbarkeit",
+      "enable": "Nur anzeigen, wenn eine Bedingung erfüllt ist",
+      "capability": "Gerät / Wert",
+      "choose": "Bitte wählen",
+      "op": "Vergleich",
+      "value": "Wert",
+      "ops": {
+        "eq": "ist gleich",
+        "ne": "ist ungleich",
+        "gt": "ist größer als",
+        "lt": "ist kleiner als"
+      },
+      "hint": "Verglichen wird der Zustand des Werts, z. B. on/off, eine Zahl oder ein Modus. Ist der Wert nicht verfügbar, bleibt die Kachel ausgeblendet. Im Bearbeiten-Modus erscheint sie abgedunkelt.",
+      "need_number": "Für diesen Vergleich ist eine Zahl nötig.",
+      "need_value": "Bitte einen Wert eingeben.",
+      "badge": "bedingt",
+      "badge_hint": "Wird nur angezeigt, wenn die Sichtbarkeitsbedingung erfüllt ist"
+    }
   },
   "kiosk": {
     "exit_title": "Kiosk-Modus beenden?",

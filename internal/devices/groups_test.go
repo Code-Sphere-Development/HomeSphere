@@ -42,6 +42,8 @@ type groupState struct {
 	On          bool `json:"on"`
 	OnCount     int  `json:"on_count"`
 	MemberCount int  `json:"member_count"`
+	Brightness  *int `json:"brightness"`
+	ColorTemp   *int `json:"color_temp"`
 }
 
 func (f *fixture) groupState(t *testing.T, capID string) (groupState, Availability) {
@@ -579,5 +581,44 @@ func TestCapabilityLevel(t *testing.T) {
 	}
 	if _, err := f.reg.CapabilityLevel(ctx, anna, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown: %v", err)
+	}
+}
+
+func TestGroupAverageBrightness(t *testing.T) {
+	f := newFixture(t)
+	f.commands(t)
+	a := f.controllable(t, policy.Actor{}, CapLight, "a")
+	b := f.controllable(t, policy.Actor{}, CapLight, "b")
+	c := f.controllable(t, policy.Actor{}, CapLight, "c")
+	_, gc := f.group(t, "Lampen", "", a, b, c)
+	if s, _ := f.groupState(t, gc); s.Brightness != nil || s.ColorTemp != nil {
+		t.Fatalf("all off: %+v", s)
+	}
+	f.report(t, "a", AvailAvailable, `{"on":true,"brightness":40,"color_temp":3000}`)
+	f.report(t, "b", AvailAvailable, `{"on":true,"brightness":81,"color_temp":4000}`)
+	f.report(t, "c", AvailAvailable, `{"on":false,"brightness":10}`)
+	s, _ := f.groupState(t, gc)
+	if s.Brightness == nil || *s.Brightness != 61 || s.ColorTemp == nil || *s.ColorTemp != 3500 {
+		t.Fatalf("average of the lit members: %+v", s)
+	}
+	// one lit member without colour temperature: no group value for it
+	f.report(t, "b", AvailAvailable, `{"on":true,"brightness":80}`)
+	s, _ = f.groupState(t, gc)
+	if s.Brightness == nil || *s.Brightness != 60 || s.ColorTemp != nil {
+		t.Fatalf("partial colour temperature: %+v", s)
+	}
+	// an unavailable member does not count
+	f.report(t, "a", AvailUnavailable, "")
+	if s, _ = f.groupState(t, gc); s.Brightness == nil || *s.Brightness != 80 {
+		t.Fatalf("unavailable member: %+v", s)
+	}
+	// the actor view derives the same values
+	st, ok, err := f.reg.GroupStateFor(context.Background(), f.user(t, "adm", true), gc)
+	if err != nil || !ok {
+		t.Fatalf("GroupStateFor: %v %v", ok, err)
+	}
+	var g groupState
+	if err := json.Unmarshal(st.Reported, &g); err != nil || g.Brightness == nil || *g.Brightness != 80 {
+		t.Fatalf("visible state %s %v", st.Reported, err)
 	}
 }

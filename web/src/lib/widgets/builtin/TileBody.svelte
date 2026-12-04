@@ -12,6 +12,10 @@
    * + reason + dashed border. Tap: `onprimary`, or the details when there is
    * no simple action (or it is unavailable / read-only). "…" always opens
    * the details overlay (all functions, no page navigation).
+   * `pill`: a rounded pill, symbol circle left, name (and state) beside it;
+   * with `onlevel` (a dimmable light) a horizontal drag over the pill sets
+   * the level (fill behind the content), arrow keys do the same, a tap still
+   * toggles. `vertical`: symbol above the name. `warm`: heating highlight.
    */
   let {
     host,
@@ -28,6 +32,12 @@
     onprimary,
     scale = 'm',
     showState = true,
+    pill = false,
+    vertical = false,
+    warm = false,
+    level,
+    onlevel,
+    levelLabel = '',
     children
   }: {
     host: WidgetHost;
@@ -47,6 +57,17 @@
     scale?: 'm' | 'l' | 'xl';
     /** false: no state line (the state is still shown while pending or unavailable). */
     showState?: boolean;
+    /** Rounded pill look (see above). */
+    pill?: boolean;
+    /** Symbol above the name instead of beside it. */
+    vertical?: boolean;
+    /** Warm accent (a thermostat that is heating). */
+    warm?: boolean;
+    /** The level 0..100 behind the pill (with onlevel: dragging or arrow keys sets it). */
+    level?: number;
+    onlevel?: (value: number) => void;
+    /** Spoken name of the level ("Helligkeit"). */
+    levelLabel?: string;
     children?: Snippet;
   } = $props();
 
@@ -54,13 +75,108 @@
   const stateText = $derived(unavailable ? [host.t('tile.unavailable'), reason].filter(Boolean).join(' · ') : text);
 
   function tap() {
+    if (suppressTap) {
+      suppressTap = false;
+      return;
+    }
     if (acts) onprimary?.();
     else host.openDetails(capId);
   }
+
+  // --- level (dimmable pill): drag sideways or arrow keys -----------------------------------
+  const canLevel = $derived(level !== undefined && !!onlevel && !unavailable && !readOnly);
+  /** Movement (px) before a press counts as a drag, and the share of vertical movement that still is one (a swipe up/down scrolls). */
+  const DRAG_THRESHOLD = 10;
+  let press: { id: number; x: number; y: number; from: number; width: number; dragging: boolean } | null = null;
+  let suppressTap = false;
+  /** The level being set (drag or keys) until the device reports it (or a timeout). */
+  let held = $state<number | undefined>();
+  let heldTimer: ReturnType<typeof setTimeout> | undefined;
+  let keyTimer: ReturnType<typeof setTimeout> | undefined;
+  const shown = $derived(held ?? level ?? 0);
+  const clamp = (v: number) => Math.min(100, Math.max(0, Math.round(v)));
+
+  /** Holds the level while a drag or key press is on (it must not expire under the finger). */
+  function hold(v: number) {
+    held = v;
+    clearTimeout(heldTimer);
+  }
+  /** After the command is sent: the held level yields to the reported one at the latest after 2.5 s. */
+  function release() {
+    clearTimeout(heldTimer);
+    heldTimer = setTimeout(() => (held = undefined), 2500);
+  }
+  // The device reported a level: the held value has done its job.
+  $effect(() => {
+    void level;
+    held = undefined;
+  });
+  $effect(() => () => {
+    clearTimeout(heldTimer);
+    clearTimeout(keyTimer);
+  });
+
+  function down(e: PointerEvent) {
+    if (!canLevel || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const w = (e.currentTarget as HTMLElement).getBoundingClientRect().width;
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, from: shown, width: Math.max(1, w), dragging: false };
+  }
+  function move(e: PointerEvent) {
+    if (!press || e.pointerId !== press.id) return;
+    const dx = e.clientX - press.x;
+    const dy = e.clientY - press.y;
+    if (!press.dragging) {
+      if (Math.abs(dx) < DRAG_THRESHOLD && Math.abs(dy) < DRAG_THRESHOLD) return;
+      if (Math.abs(dy) > Math.abs(dx)) {
+        press = null; // vertical: the page scrolls
+        return;
+      }
+      press.dragging = true;
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      } catch {
+        // a synthetic or already ended pointer: dragging still works over the pill
+      }
+    }
+    hold(clamp(press.from + (dx / press.width) * 100));
+  }
+  function up(e: PointerEvent) {
+    if (!press || e.pointerId !== press.id) return;
+    const dragged = press.dragging;
+    press = null;
+    if (!dragged) return;
+    suppressTap = true; // the click that follows the release must not toggle
+    setTimeout(() => (suppressTap = false), 80);
+    if (held !== undefined) {
+      onlevel?.(held);
+      release();
+    }
+  }
+  function cancel() {
+    press = null;
+    held = undefined;
+  }
+  function key(e: KeyboardEvent) {
+    if (!canLevel || e.altKey || e.ctrlKey || e.metaKey) return;
+    const dir = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;
+    if (!dir) return;
+    e.preventDefault();
+    hold(clamp(shown + dir * (e.shiftKey ? 1 : 5)));
+    clearTimeout(keyTimer);
+    keyTimer = setTimeout(() => {
+      if (held === undefined) return;
+      onlevel?.(held);
+      release();
+    }, 400);
+  }
+  const levelText = $derived(`${shown} %`);
 </script>
 
 <div
   class="tile"
+  class:pill
+  class:vertical
+  class:warm={warm && !unavailable}
   class:active={active === true && !unavailable}
   class:unavailable
   data-scale={scale}
@@ -70,10 +186,20 @@
   <button
     type="button"
     class="face"
+    class:leveled={canLevel}
+    onpointerdown={down}
+    onpointermove={move}
+    onpointerup={up}
+    onpointercancel={cancel}
+    onkeydown={key}
+    oncontextmenu={pill ? (e) => (e.preventDefault(), host.openDetails(capId)) : undefined}
+    aria-keyshortcuts={canLevel ? 'ArrowLeft ArrowRight' : undefined}
     aria-pressed={acts && toggle && active !== undefined ? active : undefined}
     aria-haspopup={acts ? undefined : 'dialog'}
     onclick={tap}
   >
+    {#if canLevel}<span class="fill" class:live={held !== undefined} style:width="{shown}%" aria-hidden="true"></span>{/if}
+    {#if canLevel && held !== undefined}<span class="sr" role="status">{levelLabel} {levelText}</span>{/if}
     <span class="inner">
       <span class="sym"><Icon path={icon} size="1.25rem" /></span>
       <span class="body">
@@ -88,7 +214,7 @@
           {:else if pending}
             <span class="spin"><Icon path={appIcons.pending} size="1.05em" label={host.t('tile.pending')} /></span>
           {/if}
-          <span class="text">{stateText}</span>
+          <span class="text">{held !== undefined && !unavailable ? levelText : stateText}</span>
         </span>
         {/if}
       </span>
@@ -103,7 +229,7 @@
   >
     <Icon path={appIcons.more} size="1.2rem" />
   </button>
-  {#if children}<div class="extra">{@render children()}</div>{/if}
+  {#if children}<div class="extra" class:trail={pill}>{@render children()}</div>{/if}
 </div>
 
 <style>
@@ -132,11 +258,37 @@
     min-height: 2.75rem;
     min-width: 0;
     display: block;
+    position: relative;
     container-type: size;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
+  /* Horizontal drags are ours (level), vertical swipes still scroll the page. */
+  .face.leveled {
+    touch-action: pan-y;
+    overflow: hidden;
+    user-select: none;
+  }
+  .fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: color-mix(in srgb, var(--color-on) 38%, transparent);
+    transition: width 0.2s;
+    pointer-events: none;
+  }
+  .fill.live {
+    transition: none;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .inner {
+    position: relative;
     box-sizing: border-box;
     height: 100%;
     display: flex;
@@ -323,6 +475,133 @@
     }
     [data-scale='xl'] .state {
       font-size: var(--font-size-l);
+    }
+  }
+
+  /* ---- warm: a thermostat that is heating (accent border and tint, the word says it too) ---- */
+  .warm {
+    background: color-mix(in srgb, var(--color-tile-orange) 14%, var(--color-surface-raised));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-tile-orange) 60%, transparent);
+  }
+  .warm .sym {
+    background: var(--color-tile-orange);
+    color: var(--color-tile-icon);
+  }
+
+  /* ---- vertical: symbol above the name ---- */
+  .vertical .inner {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+    text-align: center;
+  }
+  .vertical .body {
+    align-items: center;
+    max-width: 100%;
+  }
+  .vertical .head {
+    padding-right: 0;
+    justify-content: center;
+  }
+  .vertical .state {
+    justify-content: center;
+  }
+  @container (max-height: 5.5rem) {
+    .vertical .sym {
+      width: 1.75rem;
+      height: 1.75rem;
+    }
+    .vertical .state {
+      display: none;
+    }
+    .vertical .name {
+      -webkit-line-clamp: 1;
+      line-clamp: 1;
+      font-size: var(--font-size-s);
+    }
+  }
+
+  /* ---- pill: rounded, symbol circle left, one line of name over the state ---- */
+  .pill {
+    flex-direction: row;
+    align-items: stretch;
+    border-radius: inherit;
+  }
+  .pill .face {
+    border-radius: inherit;
+    overflow: hidden;
+  }
+  .pill .face:focus-visible {
+    border-radius: inherit;
+  }
+  .pill .inner {
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-1) var(--space-2) var(--space-2);
+  }
+  .pill:not(.vertical) .inner {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+  }
+  /* the single-cell rule above hides the symbol of a small tile; a pill keeps it until it is really narrow (below) */
+  .pill:not(.vertical) .sym {
+    display: inline-grid;
+  }
+  .pill .head {
+    padding-right: 0;
+  }
+  .pill .name {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+  /* the "…" sits in the pill's row, small; the face leaves it room */
+  .pill .more {
+    position: static;
+    align-self: center;
+    flex: none;
+    width: 1.75rem;
+    height: 1.75rem;
+    margin-right: var(--space-2);
+    border-radius: 50%;
+  }
+  .pill.vertical .more {
+    position: absolute;
+    top: var(--space-1);
+    right: var(--space-1);
+    margin: 0;
+  }
+  .pill .extra.trail {
+    flex: none;
+    display: flex;
+    align-items: center;
+    padding: 0 var(--space-1) 0 0;
+  }
+  /* Narrow tile (one grid cell): the "…" gives way (reachable by keyboard focus and long press). */
+  @container tile (max-width: 7rem) {
+    .pill:not(.vertical) .more {
+      position: absolute;
+      top: 0;
+      right: 0;
+      margin: 0;
+      opacity: 0;
+    }
+    .pill:not(.vertical) .more:focus-visible {
+      opacity: 1;
+    }
+  }
+  /* Narrow pill (one grid cell): name only, the symbol gives way. */
+  @container (max-width: 5.5rem) {
+    .pill:not(.vertical) .sym {
+      display: none;
+    }
+    .pill:not(.vertical) .inner {
+      justify-content: center;
+      padding: var(--space-2);
+    }
+    .pill:not(.vertical) .state {
+      display: none;
     }
   }
 </style>

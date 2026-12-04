@@ -265,6 +265,8 @@ export function presenceRows(devices: Device[], live: Live, opts: { devices?: bo
 export interface TempRow {
   capabilityId: string;
   name: string;
+  /** Display type of the sensor: temperature, or humidity / pressure when listed explicitly. */
+  kind: string;
   value: number | null;
   unit: string;
   humidity: number | null;
@@ -278,13 +280,20 @@ export interface TempGroup {
 /** Temperature sensors: display type "temperature" (a sensor of device class temperature). */
 export const isTemperature = (c: Capability): boolean => c.type === 'sensor' && c.display_type === 'temperature';
 
-const unitOfCap = (cap: Capability, s: CapabilityState): string => str(s.reported, 'unit') ?? (typeof cap.attributes?.unit === 'string' ? cap.attributes.unit : '°C');
+/** Other sensor kinds a temperature list may show when they are named in `include_ids`. */
+export const MEASURE_KINDS = ['humidity', 'pressure'] as const;
+export const isMeasure = (c: Capability): boolean => c.type === 'sensor' && (MEASURE_KINDS as readonly string[]).includes(c.display_type);
+const DEFAULT_UNITS: Record<string, string> = { temperature: '°C', humidity: '%', pressure: 'hPa' };
+
+const unitOfCap = (cap: Capability, s: CapabilityState): string =>
+  str(s.reported, 'unit') ?? (typeof cap.attributes?.unit === 'string' ? cap.attributes.unit : (DEFAULT_UNITS[cap.display_type] ?? ''));
 
 /**
  * All temperature sensors grouped by room (rooms by name, "ohne Raum" last, the
  * sensors of a room by name), with the humidity of the same device if it has
  * one. config: area_ids (empty: every room), include_ids (non-empty: only
- * these sensors), exclude_ids. Rooms without sensors are not listed.
+ * these sensors, which may also be humidity or pressure sensors), exclude_ids.
+ * Rooms without sensors are not listed.
  */
 export function temperatureGroups(devices: Device[], live: Live, config: Record<string, unknown>): TempGroup[] {
   const areas = areaFilter(config);
@@ -292,17 +301,19 @@ export function temperatureGroups(devices: Device[], live: Live, config: Record<
   const exclude = new Set(idList(config, 'exclude_ids'));
   const groups = new Map<string, TempGroup>();
   for (const { device, cap } of visibleCaps(devices)) {
-    if (!isTemperature(cap) || !inAreas(device, areas) || exclude.has(cap.id)) continue;
-    if (include.length > 0 && !include.includes(cap.id)) continue;
+    const listed = include.includes(cap.id);
+    if (!(isTemperature(cap) || (listed && isMeasure(cap))) || !inAreas(device, areas) || exclude.has(cap.id)) continue;
+    if (include.length > 0 && !listed) continue;
     const s = stateOf(cap, live);
     const hum = device.capabilities.find((c) => c.display_type === 'humidity' && c.level !== 'none');
     const hs = hum ? stateOf(hum, live) : undefined;
     const row: TempRow = {
       capabilityId: cap.id,
       name: rowName(device, cap),
+      kind: cap.display_type,
       value: s.availability === 'unavailable' ? null : (num(s.reported, 'value') ?? null),
       unit: unitOfCap(cap, s),
-      humidity: hs && hs.availability !== 'unavailable' ? (num(hs.reported, 'value') ?? null) : null
+      humidity: cap.display_type === 'temperature' && hs && hs.availability !== 'unavailable' ? (num(hs.reported, 'value') ?? null) : null
     };
     const key = device.area?.id ?? '';
     const g = groups.get(key) ?? { areaId: key, area: areaName(device), rows: [] };

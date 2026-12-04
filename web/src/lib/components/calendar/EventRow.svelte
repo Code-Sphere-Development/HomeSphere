@@ -13,6 +13,7 @@
     time,
     now,
     t,
+    compact = false,
     onclick
   }: {
     event: CalendarEvent;
@@ -21,6 +22,8 @@
     /** The current instant (ms). */
     now: number;
     t: (key: string, params?: Record<string, string | number>) => string;
+    /** One tight line: time and title, calendar as a dot (its name stays in the accessible name), no location. */
+    compact?: boolean;
     onclick: () => void;
   } = $props();
 
@@ -28,7 +31,7 @@
 </script>
 
 <!-- No aria-label: the content (time, "jetzt", title, location, calendar) is the name. -->
-<button type="button" class="item" {onclick}>
+<button type="button" class="item" class:compact {onclick}>
   <span class="time">
     {time}
     {#if isRunning(event, now)}<span class="now">{t('calendar.now')}</span>{/if}
@@ -36,7 +39,7 @@
   <span class="body">
     <span class="title" class:private={event.private}>{title}</span>
     {#if event.location}<span class="sub">{event.location}</span>{/if}
-    <span class="sub cal"><span class="dot" style:background={colorOf(event.color, event.calendar_id)} aria-hidden="true"></span>{event.calendar_name}</span>
+    <span class="sub cal"><span class="dot" style:background={colorOf(event.color, event.calendar_id)} aria-hidden="true"></span><span class="calname">{event.calendar_name}</span></span>
   </span>
 </button>
 
@@ -102,6 +105,42 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
+  }
+  /* compact: tight line; what is dropped visually stays readable for screen readers */
+  .compact {
+    gap: var(--space-2);
+    padding: 2px var(--space-1);
+    align-items: center;
+  }
+  .compact .time {
+    width: auto;
+    min-width: 5.6rem;
+    white-space: nowrap;
+    font-size: var(--font-size-s);
+  }
+  .compact .body {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .compact .title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .compact .sub:not(.cal),
+  .compact .calname {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .compact {
+    position: relative;
   }
   .dot {
     flex: none;

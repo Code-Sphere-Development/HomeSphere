@@ -15,6 +15,10 @@ import type { WidgetHost, WidgetProps } from './contract';
 const api = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('$lib/api', async (orig) => ({ ...(await orig<typeof import('$lib/api')>()), request: api.request }));
 vi.mock('$lib/ws', () => ({
+  states: { subscribe: (run: (m: Map<string, unknown>) => void) => (run(new Map()), () => {}) },
+  subscribe: () => {},
+  unsubscribe: () => {},
+  onDeviceChanged: () => () => {},
   onCalendarsChanged: () => () => {},
   onTasksChanged: () => () => {},
   onAccessChanged: () => () => {},
