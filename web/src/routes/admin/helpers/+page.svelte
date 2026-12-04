@@ -177,11 +177,11 @@
 <p class="meta">{t('admin.helpers.intro')}</p>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 
-<h2>{t('admin.helpers.modes')}</h2>
-{#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
-<div class="actions">
+<div class="head">
+  <h2>{t('admin.helpers.modes')}</h2>
   <button type="button" onclick={() => open()}>{t('admin.helpers.create')}</button>
 </div>
+{#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
 
 {#if loaded}
   <DataTable {columns} rows={modes} rowKey={(m) => m.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.helpers.modes')} empty={t('admin.helpers.none')}>
@@ -194,12 +194,12 @@
   <p class="meta">{t('common.loading')}</p>
 {/if}
 
-<h2>{t('admin.helpers.persons')}</h2>
-<p class="meta">{t('admin.helpers.persons_intro')}</p>
-{#if act.error && !personForm && !form}<p class="error" role="alert">{act.error}</p>{/if}
-<div class="actions">
+<div class="head">
+  <h2>{t('admin.helpers.persons')}</h2>
   <button type="button" onclick={() => openPerson()}>{t('admin.helpers.create_person')}</button>
 </div>
+<p class="meta intro">{t('admin.helpers.persons_intro')}</p>
+{#if act.error && !personForm && !form}<p class="error" role="alert">{act.error}</p>{/if}
 {#if loaded}
   <DataTable columns={personColumns} rows={persons} rowKey={(p) => p.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.helpers.persons')} empty={t('admin.helpers.no_persons')}>
     {#snippet actions(p)}
@@ -208,6 +208,12 @@
     {/snippet}
   </DataTable>
 {/if}
+
+<div class="head">
+  <h2>{t('admin.groups.title')}</h2>
+  <a class="btn secondary" href="/admin/groups">{t('admin.helpers.groups_manage')}</a>
+</div>
+<p class="meta intro">{t('admin.helpers.groups_intro')}</p>
 
 {#if personForm}
   <Dialog title={personForm.id ? t('admin.helpers.edit_person') : t('admin.helpers.create_person')} oncancel={() => (personForm = null)}>
@@ -281,3 +287,21 @@
 {/if}
 
 <ConfirmHost c={confirm} />
+
+<style>
+  /* Section heading with its create button on the right, clearly apart from the table below. */
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin: var(--space-5) 0 var(--space-3);
+  }
+  .head h2 {
+    margin: 0;
+  }
+  .intro {
+    margin: calc(-1 * var(--space-1)) 0 var(--space-3);
+  }
+</style>

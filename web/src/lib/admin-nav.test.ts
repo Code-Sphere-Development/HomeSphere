@@ -42,8 +42,7 @@ test('twelve areas in a fixed order (by use); areas with one page open it, the o
   expect(devices.children!.map((c) => [c.label, c.href])).toEqual([
     ['Integrationen', '/admin/geraete-dienste/integrationen'],
     ['Geräte', '/admin/devices'],
-    ['Entitäten', '/admin/entities'],
-    ['Gruppen', '/admin/groups']
+    ['Entitäten', '/admin/entities']
   ]);
   // Räume: tabs, too (Räume · Etagen · Bereiche), opened on Räume.
   const rooms = root.children![1];
@@ -156,7 +155,7 @@ test('back link target: the list a page or list belongs to, from the same tree',
   // The tabs lead back to the Verwaltung; merging to the Geräte tab; the
   // device list with controls (/devices) is outside the Verwaltung.
   expect(parent('/admin/devices')).toBe('/admin');
-  expect(parent('/admin/groups')).toBe('/admin');
+  expect(parent('/admin/groups')).toBe(parent('/admin/helpers'));
   expect(parent('/admin/geraete-dienste/integrationen')).toBe('/admin');
   expect(parent('/admin/merge')).toBe('/admin/devices');
   expect(parentOf(root, '/devices')).toBeNull();

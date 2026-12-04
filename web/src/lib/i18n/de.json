@@ -1628,6 +1628,8 @@
       "off": "aus",
       "persons": "Anwesenheit",
       "persons_intro": "Personen erscheinen im Gerät „Anwesenheit“ (eine Fähigkeit pro Person plus „Jemand zu Hause“). Eine Person ist zu Hause, sobald eine Quelle an ist, und abwesend erst, wenn alle Quellen die Entprellzeit lang aus sind. Nicht verfügbare Quellen zählen nie als abwesend; der Zustand gilt dann als unsicher.",
+      "groups_manage": "Gruppen verwalten",
+      "groups_intro": "Mehrere Lichter oder Schalter als ein Gerät schalten, z. B. alle Lichter im Wohnzimmer gemeinsam rot färben.",
       "create_person": "Person anlegen",
       "edit_person": "Person bearbeiten",
       "user": "Verknüpfter Benutzer",

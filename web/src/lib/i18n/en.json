@@ -1628,6 +1628,8 @@
       "off": "off",
       "persons": "Presence",
       "persons_intro": "Persons are shown in the device \"Presence\" (one capability per person plus \"Anyone home\"). A person is home as soon as one source is on and away only when all sources have been off for the debounce time. Unavailable sources never count as away; the state is then marked uncertain.",
+      "groups_manage": "Manage groups",
+      "groups_intro": "Switch several lights or switches as one device, e.g. turn all living room lights red together.",
       "create_person": "Add person",
       "edit_person": "Edit person",
       "user": "Linked user",

@@ -147,8 +147,7 @@ export const ADMIN_AREAS: AdminArea[] = [
       // Merging is an action of the Geräte tab. The device list with
       // controls (/devices) is in no navigation: the Verwaltung manages.
       { ...page('devices', 'admin.devices.title', 'devices', mdiTuneVertical), related: ['/admin/merge'] },
-      page('entities', 'admin.entities.title', 'entities', mdiShapeOutline),
-      page('groups', 'admin.groups.title', 'groups', mdiLightbulbGroupOutline)
+      page('entities', 'admin.entities.title', 'entities', mdiShapeOutline)
     ]
   },
   {
@@ -192,7 +191,12 @@ export const ADMIN_AREAS: AdminArea[] = [
     label: 'hub.areas.automation',
     description: 'hub.areas_desc.automation',
     icon: mdiRobot,
-    pages: [page('automations', 'admin.automations.title', 'automations', mdiRobot), page('helpers', 'admin.helpers.title', 'helpers', mdiTuneVariant)]
+    // Groups are helpers too (like modes and persons): several devices switched as one.
+    pages: [
+      page('automations', 'admin.automations.title', 'automations', mdiRobot),
+      page('helpers', 'admin.helpers.title', 'helpers', mdiTuneVariant),
+      page('groups', 'admin.groups.title', 'groups', mdiLightbulbGroupOutline)
+    ]
   },
   {
     // Lists, their reminders and rights; the tasks themselves are kept on
