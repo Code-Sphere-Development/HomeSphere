@@ -2651,7 +2651,17 @@
       "humidity_capability_id": "Humidity sensor (instead of room mean)",
       "idle_text": "Idle text (default \"Off\")",
       "show_temperature": "Show temperature",
-      "show_value": "Show value"
+      "show_value": "Show value",
+      "tile_style": "Style",
+      "tile_styles": {
+        "default": "Default",
+        "pill": "Pill (round, swipe for brightness)"
+      },
+      "tile_layout": "Arrangement",
+      "tile_layouts": {
+        "horizontal": "Icon at the left",
+        "vertical": "Icon above the name"
+      }
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",

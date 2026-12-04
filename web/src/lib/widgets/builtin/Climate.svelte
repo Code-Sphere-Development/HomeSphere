@@ -5,6 +5,7 @@
   import { formatNumber } from '$lib/i18n';
   import { iconPath } from '$lib/icons';
   import type { WidgetProps } from '../contract';
+  import { climateHeating, tileStyle } from '../ha-widgets';
   import { isReadOnly, tileName, unavailableReason } from './describe';
   import Tile from './Tile.svelte';
   import TileBody from './TileBody.svelte';
@@ -13,12 +14,17 @@
    * `climate`: current temperature and mode; the target is changed with −/+
    * on the tile (two rows or more). One row: like a plain tile. The mode is
    * written out, the tile is not filled (a thermostat is "on" all the time).
+   * While it heats (hvac_action / mode heat) the tile gets a warm accent.
+   * Pill style (`style`: "pill"): one row with −/+ inline, also one row high;
+   * `layout` "vertical": symbol above the name.
    */
   let props: WidgetProps = $props();
   const host = $derived(props.host);
 
   const b = $derived(props.bound[0]);
   const s = $derived(b ? host.state(b.cap.id) : undefined);
+  const look = $derived(tileStyle(props.config));
+  const heating = $derived(s ? climateHeating(s.reported) : false);
   const mode = $derived(s ? str(s.reported, 'mode') : undefined);
   const target = $derived(s ? num(s.reported, 'target_temperature') : undefined);
   const now = $derived(s ? num(s.reported, 'current_temperature') : undefined);
@@ -45,8 +51,8 @@
   }
 </script>
 
-{#if props.size.h < 2}
-  <Tile {...props} />
+{#if props.size.h < 2 && !look.pill}
+  <Tile {...props} warm={heating} />
 {:else if b && s}
   <TileBody
     {host}
@@ -60,10 +66,13 @@
     unavailable={s.availability === 'unavailable'}
     reason={unavailableReason(s, host.t)}
     readOnly={isReadOnly(props.readOnly, b.cap)}
-    scale="l"
+    scale={look.pill ? 'm' : 'l'}
+    pill={look.pill}
+    vertical={look.vertical}
+    warm={heating}
   >
     {#snippet children()}
-      <div class="adjust">
+      <div class="adjust" class:compact={look.pill}>
         {#if canSet && target !== undefined}
           <button
             type="button"
@@ -75,7 +84,7 @@
           </button>
         {/if}
         <span class="target">
-          <span class="label">{host.t('tile.target')}</span>
+          {#if !look.pill}<span class="label">{host.t('tile.target')}</span>{/if}
           {target !== undefined ? deg(target) : '–'}
         </span>
         {#if canSet && target !== undefined}
@@ -106,6 +115,21 @@
     display: inline-grid;
     place-items: center;
     border-radius: 50%;
+  }
+  .compact button {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+  .compact .target {
+    flex: none;
+    min-width: 3.6rem;
+    font-size: var(--font-size-m);
+  }
+  /* A narrow pill keeps − and + and drops the number. */
+  @container tile (max-width: 14rem) {
+    .compact .target {
+      display: none;
+    }
   }
   .target {
     flex: 1;

@@ -1,0 +1,188 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import type { Capability, CapabilityState, Device } from '$lib/devices';
+import { locale, t } from '$lib/i18n';
+import Climate from './builtin/Climate.svelte';
+import Light from './builtin/Light.svelte';
+import Tile from './builtin/Tile.svelte';
+import type { BoundCapability, WidgetHost, WidgetProps } from './contract';
+import { climateHeating, tileStyle } from './ha-widgets';
+
+vi.mock('$lib/ws', () => ({
+  states: { subscribe: (run: (m: Map<string, unknown>) => void) => (run(new Map()), () => {}) },
+  subscribe: () => {},
+  unsubscribe: () => {},
+  onAccessChanged: () => () => {},
+  onDeviceChanged: () => () => {},
+  onReconnected: () => () => {}
+}));
+
+let n = 0;
+function cap(type: string, display_type: string, reported: unknown, commands: string[], over: Partial<Capability> = {}): Capability {
+  return {
+    id: `c${++n}`,
+    device_id: 'd',
+    key: 'main',
+    name: '',
+    type,
+    display_type,
+    security_relevant: false,
+    require_pin: false,
+    confirms_state: true,
+    attributes: {},
+    level: 'control',
+    state: { availability: 'available', reported, reported_at: null, desired: null, desired_at: null, pending: false, unconfirmed: false },
+    commands,
+    ...over
+  };
+}
+const lamp = (reported: unknown, commands = ['turn_on', 'turn_off', 'toggle', 'set_brightness']) => cap('light', 'light', reported, commands);
+const thermostat = (reported: unknown) => cap('climate', 'climate', reported, ['set_mode', 'set_target_temperature']);
+
+function setup(c: Capability, config: Record<string, unknown> = {}, over: Partial<WidgetProps> = {}) {
+  const d: Device = { id: 'dev', name: 'Wohnzimmer', area: null, manufacturer: '', model: '', category: '', is_group: false, capabilities: [c] };
+  const command = vi.fn(async () => {});
+  const host = {
+    t: (k: string, p?: Record<string, string | number>) => t(k, p),
+    locale: 'de',
+    state: (): CapabilityState => c.state,
+    command,
+    openDetails: vi.fn()
+  } as unknown as WidgetHost;
+  const bound: BoundCapability[] = [{ cap: c, device: d }];
+  const props = { config, bound, size: { w: 2, h: 1 }, formFactor: 'desktop', readOnly: false, host, ...over } as WidgetProps;
+  return { props, command, host };
+}
+
+beforeEach(() => locale.set('de'));
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+/** A pill 200 px wide: pointer events of a drag from x0 to x1 (clientY constant). */
+async function drag(face: HTMLElement, x0: number, x1: number, y1 = 0) {
+  face.getBoundingClientRect = () => ({ width: 200, height: 48, left: 0, top: 0, right: 200, bottom: 48, x: 0, y: 0, toJSON() {} }) as DOMRect;
+  await fireEvent.pointerDown(face, { pointerId: 1, clientX: x0, clientY: 0, button: 0 });
+  await fireEvent.pointerMove(face, { pointerId: 1, clientX: x1, clientY: y1 });
+  await fireEvent.pointerUp(face, { pointerId: 1, clientX: x1, clientY: y1 });
+}
+
+test('tileStyle reads style and layout', () => {
+  expect(tileStyle({})).toEqual({ pill: false, vertical: false });
+  expect(tileStyle({ style: 'pill', layout: 'vertical' })).toEqual({ pill: true, vertical: true });
+  expect(tileStyle({ style: 'default', layout: 'horizontal' })).toEqual({ pill: false, vertical: false });
+});
+
+test('climateHeating: hvac_action wins; else mode heat below the target', () => {
+  expect(climateHeating({ hvac_action: 'heating', mode: 'off' })).toBe(true);
+  expect(climateHeating({ hvac_action: 'idle', mode: 'heat', current_temperature: 18, target_temperature: 22 })).toBe(false);
+  expect(climateHeating({ mode: 'heat', current_temperature: 18, target_temperature: 22 })).toBe(true);
+  expect(climateHeating({ mode: 'heat', current_temperature: 23, target_temperature: 22 })).toBe(false);
+  expect(climateHeating({ mode: 'heat' })).toBe(true);
+  expect(climateHeating({ mode: 'cool', current_temperature: 18, target_temperature: 22 })).toBe(false);
+  expect(climateHeating(null)).toBe(false);
+});
+
+test('pill and vertical are classes of the tile body; the default has neither', () => {
+  const { container } = render(Tile, setup(lamp({ on: true, brightness: 50 }), { style: 'pill', layout: 'vertical' }).props);
+  expect(container.querySelector('.tile.pill.vertical')).toBeTruthy();
+  cleanup();
+  const plain = render(Tile, setup(lamp({ on: true })).props);
+  expect(plain.container.querySelector('.tile.pill')).toBeNull();
+  expect(plain.container.querySelector('.fill')).toBeNull();
+});
+
+test('dimmable pill: fill shows the brightness, a drag sets it once on release, the tap after it does not toggle', async () => {
+  const { props, command } = setup(lamp({ on: true, brightness: 40 }), { style: 'pill' });
+  const { container } = render(Light, props);
+  const face = container.querySelector('.face') as HTMLElement;
+  expect((container.querySelector('.fill') as HTMLElement).style.width).toBe('40%');
+  await drag(face, 10, 60); // +50 px of 200 = +25 %
+  expect(command).toHaveBeenCalledTimes(1);
+  expect(command).toHaveBeenCalledWith(props.bound[0].cap.id, 'set_brightness', { value: 65 });
+  expect((container.querySelector('.fill') as HTMLElement).style.width).toBe('65%');
+  await fireEvent.click(face);
+  expect(command).toHaveBeenCalledTimes(1); // the click that ends a drag is swallowed
+  await fireEvent.click(face);
+  expect(command).toHaveBeenLastCalledWith(props.bound[0].cap.id, 'turn_off');
+});
+
+test('dimmable pill: a small movement is a tap, a vertical swipe changes nothing', async () => {
+  const { props, command } = setup(lamp({ on: true, brightness: 40 }), { style: 'pill' });
+  const { container } = render(Light, props);
+  const face = container.querySelector('.face') as HTMLElement;
+  await drag(face, 10, 15); // under the threshold
+  await drag(face, 10, 18, 60); // mostly vertical
+  expect(command).not.toHaveBeenCalled();
+  await fireEvent.click(face);
+  expect(command).toHaveBeenCalledWith(props.bound[0].cap.id, 'turn_off');
+});
+
+test('dimmable pill: the level clamps to 0..100; an off light starts at 0', async () => {
+  const on = setup(lamp({ on: true, brightness: 90 }), { style: 'pill' });
+  const a = render(Light, on.props);
+  await drag(a.container.querySelector('.face') as HTMLElement, 0, 150);
+  expect(on.command).toHaveBeenCalledWith(on.props.bound[0].cap.id, 'set_brightness', { value: 100 });
+  cleanup();
+  const off = setup(lamp({ on: false, brightness: 70 }), { style: 'pill' });
+  const b = render(Light, off.props);
+  expect((b.container.querySelector('.fill') as HTMLElement).style.width).toBe('0%');
+});
+
+test('dimmable pill: arrow keys change the level, committed after a short pause', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { props, command } = setup(lamp({ on: true, brightness: 40 }), { style: 'pill' });
+  const { container } = render(Light, props);
+  const face = container.querySelector('.face') as HTMLElement;
+  await fireEvent.keyDown(face, { key: 'ArrowRight' });
+  await fireEvent.keyDown(face, { key: 'ArrowRight' });
+  await fireEvent.keyDown(face, { key: 'ArrowLeft', shiftKey: true });
+  expect(command).not.toHaveBeenCalled();
+  expect(screen.getByRole('status').textContent).toContain('49 %');
+  await vi.advanceTimersByTimeAsync(450);
+  expect(command).toHaveBeenCalledTimes(1);
+  expect(command).toHaveBeenCalledWith(props.bound[0].cap.id, 'set_brightness', { value: 49 });
+});
+
+test('no level control without set_brightness, read-only or without control level', () => {
+  for (const [c, ro] of [
+    [lamp({ on: true, brightness: 40 }, ['turn_on', 'turn_off', 'toggle']), false],
+    [lamp({ on: true, brightness: 40 }), true],
+    [{ ...lamp({ on: true, brightness: 40 }), level: 'view' } as Capability, false]
+  ] as [Capability, boolean][]) {
+    cleanup();
+    const { container } = render(Light, setup(c, { style: 'pill' }, { readOnly: ro }).props);
+    expect(container.querySelector('.fill')).toBeNull();
+    expect(container.querySelector('.face.leveled')).toBeNull();
+  }
+});
+
+test('default style keeps the range slider of a two-row light and has no fill', () => {
+  const { container } = render(Light, setup(lamp({ on: true, brightness: 40 }), {}, { size: { w: 2, h: 2 } }).props);
+  expect(container.querySelector('input[type="range"]')).toBeTruthy();
+  expect(container.querySelector('.fill')).toBeNull();
+});
+
+test('climate: warm while heating, plain otherwise, also on one row', () => {
+  const heating = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 19, target_temperature: 22 }), {}, { size: { w: 4, h: 2 } }).props);
+  expect(heating.container.querySelector('.tile.warm')).toBeTruthy();
+  cleanup();
+  const idle = render(Climate, setup(thermostat({ mode: 'heat', hvac_action: 'idle', current_temperature: 19, target_temperature: 22 }), {}, { size: { w: 4, h: 2 } }).props);
+  expect(idle.container.querySelector('.tile.warm')).toBeNull();
+  cleanup();
+  const oneRow = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 19, target_temperature: 22 })).props);
+  expect(oneRow.container.querySelector('.tile.warm')).toBeTruthy();
+});
+
+test('climate pill: one row with − and + inline, target changes by a step', async () => {
+  const { props, command } = setup(thermostat({ mode: 'heat', current_temperature: 19, target_temperature: 22 }), { style: 'pill' });
+  props.bound[0].cap.attributes = { temperature_step: 0.5, min_temperature: 5, max_temperature: 30 };
+  const { container } = render(Climate, props);
+  expect(container.querySelector('.tile.pill')).toBeTruthy();
+  await fireEvent.click(screen.getByRole('button', { name: t('controls.warmer') }));
+  expect(command).toHaveBeenCalledWith(props.bound[0].cap.id, 'set_target_temperature', { value: 22.5 });
+  await fireEvent.click(screen.getByRole('button', { name: t('controls.colder') }));
+  expect(command).toHaveBeenLastCalledWith(props.bound[0].cap.id, 'set_target_temperature', { value: 21.5 });
+});

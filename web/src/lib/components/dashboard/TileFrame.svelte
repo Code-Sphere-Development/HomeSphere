@@ -104,12 +104,17 @@
   );
   const size = $derived({ w: widget.w, h: widget.h });
   const bare = $derived(widget.type === 'spacer');
+  // Pill style of the tile family: the frame itself is rounded into a pill (a vertical pill into a soft card).
+  const pill = $derived(config.style === 'pill' && ['tile', 'light', 'climate'].includes(widget.type));
+  const pillVertical = $derived(pill && config.layout === 'vertical');
   const messages = $derived([...flows.values()].filter(({ flow }) => flow.error || flow.notice));
 </script>
 
 <div
   class="frame"
   class:bare
+  class:pill
+  class:pill-vertical={pillVertical}
   style:grid-area="{widget.y + 1} / {widget.x + 1} / span {widget.h} / span {widget.w}"
   data-widget={widget.id}
   data-type={widget.type}
@@ -156,6 +161,12 @@
     /* The tile's own size is the container of the widget inside: widgets adapt with @container tile (...)
        (the grid row gives the frame a definite size, so size containment is safe). */
     container: tile / size;
+  }
+  .frame.pill {
+    border-radius: 999px;
+  }
+  .frame.pill-vertical {
+    border-radius: 1.75rem;
   }
   .frame.bare {
     background: none;

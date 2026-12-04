@@ -10,6 +10,27 @@ import type { BoundCapability } from './contract';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
+// ------------------------------------------------------------- Tile look
+
+/** The look options of the tile family (tile, light, climate): `style` "pill", `layout` "vertical". */
+export function tileStyle(config: Record<string, unknown>): { pill: boolean; vertical: boolean } {
+  return { pill: config.style === 'pill', vertical: config.layout === 'vertical' };
+}
+
+/**
+ * Whether a thermostat is heating now: `hvac_action` (or `action`) when it
+ * reports one ("heating"); else mode "heat" while it is colder than the
+ * target (or either is unknown, then the mode alone says it).
+ */
+export function climateHeating(reported: unknown): boolean {
+  const action = str(reported, 'hvac_action') ?? str(reported, 'action');
+  if (action !== undefined) return action === 'heating';
+  if (str(reported, 'mode') !== 'heat') return false;
+  const now = num(reported, 'current_temperature');
+  const target = num(reported, 'target_temperature');
+  return now === undefined || target === undefined || now < target;
+}
+
 // ------------------------------------------------------------------- Timer
 
 export type TimerStatus = 'idle' | 'active' | 'paused';

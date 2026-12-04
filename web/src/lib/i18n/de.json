@@ -2651,7 +2651,17 @@
       "humidity_capability_id": "Feuchtesensor (statt Raummittel)",
       "idle_text": "Text im Ruhezustand (Standard „Aus“)",
       "show_temperature": "Temperatur anzeigen",
-      "show_value": "Wert anzeigen"
+      "show_value": "Wert anzeigen",
+      "tile_style": "Stil",
+      "tile_styles": {
+        "default": "Standard",
+        "pill": "Pille (rund, wischen für Helligkeit)"
+      },
+      "tile_layout": "Anordnung",
+      "tile_layouts": {
+        "horizontal": "Symbol links",
+        "vertical": "Symbol über dem Namen"
+      }
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
