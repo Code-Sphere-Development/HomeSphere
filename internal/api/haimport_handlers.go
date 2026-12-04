@@ -48,6 +48,9 @@ const (
 func (s *server) haImportRoutes(r chi.Router) {
 	r.Get("/ha-import/automations", s.adminListHAAutomations)
 	r.Post("/ha-import/automations/{haid}", s.adminImportHAAutomation)
+	r.Get("/ha-import/dashboards", s.adminListHADashboards)
+	r.Post("/ha-import/dashboards/preview", s.adminPreviewHADashboard)
+	r.Post("/ha-import/dashboards", s.adminImportHADashboard)
 }
 
 // haAutomation is an automation as list_automations returns it.
@@ -77,18 +80,8 @@ type haItem struct {
 // haSource reads the automations of Home Assistant through the bridge
 // plugin. A non-empty reason says why there are none to show.
 func (s *server) haSource(ctx context.Context, only string) (list []haAutomation, reason string) {
-	var found *plugins.PluginStatus
-	for _, p := range s.deps.Plugins.List(ctx) {
-		if p.ID == haPluginID {
-			p := p
-			found = &p
-		}
-	}
-	switch {
-	case found == nil:
-		return nil, haNoPlugin
-	case !found.Enabled || found.Status != plugins.StatusReady:
-		return nil, haNotRunning
+	if reason := s.haReady(ctx); reason != "" {
+		return nil, reason
 	}
 	var payload json.RawMessage
 	if only != "" {
@@ -110,6 +103,24 @@ func (s *server) haSource(ctx context.Context, only string) (list []haAutomation
 		return nil, haUnreachable
 	}
 	return out.Automations, ""
+}
+
+// haReady says why the HA bridge cannot be asked now ("" if it can).
+func (s *server) haReady(ctx context.Context) string {
+	var found *plugins.PluginStatus
+	for _, p := range s.deps.Plugins.List(ctx) {
+		if p.ID == haPluginID {
+			p := p
+			found = &p
+		}
+	}
+	switch {
+	case found == nil:
+		return haNoPlugin
+	case !found.Enabled || found.Status != plugins.StatusReady:
+		return haNotRunning
+	}
+	return ""
 }
 
 // haResolver resolves HA entities to capabilities through the bridge's
