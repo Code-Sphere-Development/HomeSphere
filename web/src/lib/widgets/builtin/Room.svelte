@@ -166,7 +166,7 @@
     gap: var(--space-1);
     font-size: var(--font-size-m);
     color: var(--color-text-muted);
-    overflow: hidden;
+    flex: none;
     white-space: nowrap;
   }
   .occupied .status {
@@ -196,7 +196,7 @@
     font-weight: 500;
   }
   /* Narrow: the readings go below the name. */
-  @container tile (max-width: 11rem) {
+  @container tile (max-width: 14rem) {
     .room {
       flex-wrap: wrap;
       align-content: center;
@@ -208,6 +208,24 @@
       justify-content: flex-start;
       gap: var(--space-2);
       font-size: var(--font-size-s);
+    }
+  }
+  /* Narrow and one row high: smaller symbol and padding so symbol, texts and readings fit; the status is never cut. */
+  @container tile (max-width: 14rem) and (max-height: 8rem) {
+    .room {
+      padding: var(--space-2) var(--space-3);
+      row-gap: 2px;
+    }
+    .sym {
+      width: 2rem;
+      height: 2rem;
+    }
+    .sym :global(svg) {
+      width: 1.15rem;
+      height: 1.15rem;
+    }
+    .readings {
+      padding-left: calc(2rem + var(--space-2));
     }
   }
   /* One cell: no round symbol; name, state and readings stack. */
@@ -223,6 +241,7 @@
       flex: 1 0 100%;
     }
     .readings {
+      padding-left: 0;
       flex-wrap: wrap;
       gap: 0 var(--space-2);
     }
