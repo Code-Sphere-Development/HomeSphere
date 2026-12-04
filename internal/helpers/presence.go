@@ -52,14 +52,20 @@ const (
 
 // Person is a tracked person. Present and Uncertain are the live state.
 type Person struct {
-	ID              string    `json:"id"`
-	Name            string    `json:"name"`
-	UserID          string    `json:"user_id"` // linked user, "" if none
-	DebounceSeconds int       `json:"debounce_seconds"`
-	Sources         []string  `json:"sources"` // capability IDs, sorted
-	Present         bool      `json:"present"`
-	Uncertain       bool      `json:"uncertain"`
-	CreatedAt       time.Time `json:"created_at"`
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	UserID          string   `json:"user_id"` // linked user, "" if none
+	DebounceSeconds int      `json:"debounce_seconds"`
+	Sources         []string `json:"sources"` // capability IDs, sorted: manual and automatic
+	// AutoSources are the sources the core assigned itself (the presence of
+	// the phones the user registered); they are part of Sources, cannot be
+	// removed by hand and vanish with the phone.
+	AutoSources []string  `json:"auto_sources"`
+	Present     bool      `json:"present"`
+	Uncertain   bool      `json:"uncertain"`
+	CreatedAt   time.Time `json:"created_at"`
+
+	rowName string // the stored name (Name follows the user's display name)
 }
 
 // PersonInput creates a person. A nil DebounceSeconds means the default.
@@ -246,9 +252,19 @@ func (s *Service) resync(ctx context.Context) {
 		slog.Error("helpers: presence resync", "err", err)
 		return
 	}
+	renamed := false
 	for _, p := range persons {
 		if st := s.presence[p.ID]; st != nil {
 			st.sources = p.Sources
+			if st.name != p.Name {
+				st.name, renamed = p.Name, true
+			}
+		}
+		s.syncRowName(ctx, p)
+	}
+	if renamed { // a user was renamed: the capability follows
+		if err := s.syncDevice(ctx, persons); err != nil {
+			slog.Error("helpers: presence resync names", "err", err)
 		}
 	}
 	s.reindex()
@@ -428,6 +444,79 @@ func (s *Service) checkUser(ctx context.Context, id string) error {
 	return err
 }
 
+// checkUserFree verifies that no other person than except already belongs to
+// the user: a user has one presence.
+func (s *Service) checkUserFree(ctx context.Context, userID, except string) error {
+	if userID == "" {
+		return nil
+	}
+	var other string
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM helper_persons WHERE user_id = ? AND id <> ?`, userID, except).Scan(&other)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return invalid("the user already has a presence")
+}
+
+// userPersonName is the name a user's presence is stored under: the display
+// name, extended by the username (then the ID) if another person already
+// has it (names of persons are unique).
+func (s *Service) userPersonName(ctx context.Context, userID, except string) (row, display string, err error) {
+	var username string
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(display_name, ''), username), username FROM users WHERE id = ?`, userID).
+		Scan(&display, &username); err != nil {
+		return "", "", err
+	}
+	for _, cand := range []string{display, display + " (" + username + ")"} {
+		if n := []rune(cand); len(n) > maxNameLen {
+			cand = string(n[:maxNameLen])
+		}
+		var one int
+		err := s.db.QueryRowContext(ctx, `SELECT 1 FROM helper_persons WHERE name = ? COLLATE NOCASE AND id <> ?`, cand, except).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return cand, display, nil
+		}
+		if err != nil {
+			return "", "", err
+		}
+	}
+	return userID, display, nil // IDs are unique
+}
+
+// without returns list minus the elements of drop (order kept).
+func without(list, drop []string) []string {
+	d := map[string]bool{}
+	for _, c := range drop {
+		d[c] = true
+	}
+	out := []string{}
+	for _, c := range list {
+		if !d[c] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// mergeSources is the sorted union of a and b.
+func mergeSources(a, b []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, l := range [][]string{a, b} {
+		for _, c := range l {
+			if !seen[c] {
+				seen[c] = true
+				out = append(out, c)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // cleanSources normalizes the source list and checks the capabilities not in
 // existing: the actor must see them, they must read as presence (binary_sensor
 // or generic) and must not belong to the helper source (a person cannot
@@ -482,32 +571,56 @@ func (s *Service) cleanSources(ctx context.Context, actor policy.Actor, in, exis
 
 // CreatePerson adds a person with its sources; actor must be able to see
 // every source capability (admins see all).
+//
+// A person with a user is that user's presence: it is named after the user
+// (in.Name is ignored) and the phones of the user are added as sources by
+// the core. A person without a user is the legacy kind ("not assigned").
 func (s *Service) CreatePerson(ctx context.Context, actor policy.Actor, in PersonInput) (Person, error) {
-	name, err := cleanName(in.Name)
-	if err != nil {
-		return Person{}, err
-	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.createPersonLocked(ctx, actor, in)
+}
+
+// createPersonLocked is CreatePerson with s.mu held.
+func (s *Service) createPersonLocked(ctx context.Context, actor policy.Actor, in PersonInput) (Person, error) {
 	debounce, err := cleanDebounce(in.DebounceSeconds)
 	if err != nil {
 		return Person{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err := s.checkUser(ctx, in.UserID); err != nil {
 		return Person{}, err
 	}
-	sources, err := s.cleanSources(ctx, actor, in.Sources, nil)
+	if err := s.checkUserFree(ctx, in.UserID, ""); err != nil {
+		return Person{}, err
+	}
+	var name, display string
+	if in.UserID != "" {
+		name, display, err = s.userPersonName(ctx, in.UserID, "")
+	} else {
+		name, err = cleanName(in.Name)
+	}
 	if err != nil {
 		return Person{}, err
 	}
-	p := Person{ID: ids.New(), Name: name, UserID: in.UserID, DebounceSeconds: debounce, Sources: sources,
-		CreatedAt: time.Now().UTC().Truncate(time.Second)}
+	auto, err := s.autoSources(ctx, in.UserID)
+	if err != nil {
+		return Person{}, err
+	}
+	manual, err := s.cleanSources(ctx, actor, without(in.Sources, auto), nil)
+	if err != nil {
+		return Person{}, err
+	}
+	if display == "" {
+		display = name
+	}
+	p := Person{ID: ids.New(), Name: display, rowName: name, UserID: in.UserID, DebounceSeconds: debounce,
+		Sources: mergeSources(manual, auto), AutoSources: auto, CreatedAt: time.Now().UTC().Truncate(time.Second)}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO helper_persons (id, name, user_id, debounce_seconds, present, created_at) VALUES (?,?,?,?,0,?)`,
 			p.ID, p.Name, nullString(p.UserID), p.DebounceSeconds, store.FormatTime(p.CreatedAt)); err != nil {
 			return err
 		}
-		return insertSources(ctx, tx, p.ID, p.Sources)
+		return insertSources(ctx, tx, p.ID, manual)
 	})
 	if err != nil {
 		if store.IsUniqueViolation(err) {
@@ -573,22 +686,41 @@ func (s *Service) rollbackPerson(ctx context.Context, st *presenceState) {
 func (s *Service) UpdatePerson(ctx context.Context, actor policy.Actor, id string, patch PersonPatch) (Person, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.updatePersonLocked(ctx, actor, id, patch)
+}
+
+// updatePersonLocked is UpdatePerson with s.mu held.
+func (s *Service) updatePersonLocked(ctx context.Context, actor policy.Actor, id string, patch PersonPatch) (Person, error) {
 	p, err := s.person(ctx, id)
 	if err != nil {
 		return Person{}, err
 	}
 	oldName := p.Name
 	debounceChanged, sourcesChanged := false, false
-	if patch.Name != nil {
+	// The stored sources are the manual ones; the automatic ones follow
+	// the user and are added on top.
+	manual := without(p.Sources, p.AutoSources)
+	if patch.Name != nil && p.UserID == "" {
 		if p.Name, err = cleanName(*patch.Name); err != nil {
 			return Person{}, err
 		}
+		p.rowName = p.Name
 	}
-	if patch.UserID != nil {
+	if patch.UserID != nil && *patch.UserID != p.UserID {
 		if err := s.checkUser(ctx, *patch.UserID); err != nil {
 			return Person{}, err
 		}
+		if err := s.checkUserFree(ctx, *patch.UserID, p.ID); err != nil {
+			return Person{}, err
+		}
 		p.UserID = *patch.UserID
+		sourcesChanged = true // the automatic sources change with the user
+	}
+	if p.UserID != "" {
+		// Named after the user (also after a rename of the user).
+		if p.rowName, p.Name, err = s.userPersonName(ctx, p.UserID, p.ID); err != nil {
+			return Person{}, err
+		}
 	}
 	if patch.DebounceSeconds != nil {
 		if p.DebounceSeconds, err = cleanDebounce(patch.DebounceSeconds); err != nil {
@@ -596,15 +728,19 @@ func (s *Service) UpdatePerson(ctx context.Context, actor policy.Actor, id strin
 		}
 		debounceChanged = true
 	}
+	if p.AutoSources, err = s.autoSources(ctx, p.UserID); err != nil {
+		return Person{}, err
+	}
 	if patch.Sources != nil {
-		if p.Sources, err = s.cleanSources(ctx, actor, *patch.Sources, p.Sources); err != nil {
+		if manual, err = s.cleanSources(ctx, actor, without(*patch.Sources, p.AutoSources), manual); err != nil {
 			return Person{}, err
 		}
 		sourcesChanged = true
 	}
+	p.Sources = mergeSources(manual, p.AutoSources)
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE helper_persons SET name = ?, user_id = ?, debounce_seconds = ? WHERE id = ?`,
-			p.Name, nullString(p.UserID), p.DebounceSeconds, p.ID); err != nil {
+			p.rowName, nullString(p.UserID), p.DebounceSeconds, p.ID); err != nil {
 			return err
 		}
 		if !sourcesChanged {
@@ -613,7 +749,7 @@ func (s *Service) UpdatePerson(ctx context.Context, actor policy.Actor, id strin
 		if _, err := tx.ExecContext(ctx, `DELETE FROM helper_person_sources WHERE person_id = ?`, p.ID); err != nil {
 			return err
 		}
-		return insertSources(ctx, tx, p.ID, p.Sources)
+		return insertSources(ctx, tx, p.ID, manual)
 	})
 	if err != nil {
 		if store.IsUniqueViolation(err) {
@@ -741,7 +877,7 @@ func insertSources(ctx context.Context, tx *sql.Tx, personID string, sources []s
 }
 
 func (s *Service) person(ctx context.Context, id string) (Person, error) {
-	all, err := s.personsWhere(ctx, `WHERE id = ?`, id)
+	all, err := s.personsWhere(ctx, `WHERE p.id = ?`, id)
 	if err != nil {
 		return Person{}, err
 	}
@@ -754,8 +890,9 @@ func (s *Service) person(ctx context.Context, id string) (Person, error) {
 func (s *Service) persons(ctx context.Context) ([]Person, error) { return s.personsWhere(ctx, ``) }
 
 func (s *Service) personsWhere(ctx context.Context, where string, args ...any) ([]Person, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, COALESCE(user_id, ''), debounce_seconds, present, created_at
-		FROM helper_persons `+where+` ORDER BY name COLLATE NOCASE, id`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id, COALESCE(NULLIF(u.display_name, ''), u.username, p.name), p.name,
+		COALESCE(p.user_id, ''), p.debounce_seconds, p.present, p.created_at
+		FROM helper_persons p LEFT JOIN users u ON u.id = p.user_id `+where+` ORDER BY 2 COLLATE NOCASE, p.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -763,7 +900,7 @@ func (s *Service) personsWhere(ctx context.Context, where string, args ...any) (
 	for rows.Next() {
 		var p Person
 		var created string
-		if err := rows.Scan(&p.ID, &p.Name, &p.UserID, &p.DebounceSeconds, &p.Present, &created); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.rowName, &p.UserID, &p.DebounceSeconds, &p.Present, &created); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -771,7 +908,7 @@ func (s *Service) personsWhere(ctx context.Context, where string, args ...any) (
 			rows.Close()
 			return nil, err
 		}
-		p.Sources = []string{}
+		p.Sources, p.AutoSources = []string{}, []string{}
 		out = append(out, p)
 	}
 	rows.Close()
@@ -796,5 +933,60 @@ func (s *Service) personsWhere(ctx context.Context, where string, args ...any) (
 			p.Sources = append(p.Sources, cid)
 		}
 	}
-	return out, srows.Err()
+	if err := srows.Err(); err != nil {
+		return nil, err
+	}
+	auto, err := s.autoSourcesByUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if list := auto[out[i].UserID]; out[i].UserID != "" && len(list) > 0 {
+			out[i].AutoSources = list
+			out[i].Sources = mergeSources(out[i].Sources, list)
+		}
+	}
+	return out, nil
+}
+
+// mobilePresenceKey is the key of the presence capability of a phone
+// (internal/mobile, KeyPresence; its external ID is "<device>:presence").
+const mobilePresenceKey = "presence"
+
+// autoSourcesByUser maps every user to the presence capabilities of the
+// phones they registered (sorted): their devices count for the user's
+// presence without any manual step and are gone with the phone.
+func (s *Service) autoSourcesByUser(ctx context.Context) (map[string][]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT md.user_id, cs.capability_id
+		FROM mobile_devices md JOIN capability_sources cs
+		  ON cs.plugin_id = ? AND cs.external_capability_id = md.id || ':' || ?
+		ORDER BY md.user_id, cs.capability_id`, devices.MobileAppPluginID, mobilePresenceKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var uid, cid string
+		if err := rows.Scan(&uid, &cid); err != nil {
+			return nil, err
+		}
+		out[uid] = append(out[uid], cid)
+	}
+	return out, rows.Err()
+}
+
+// autoSources are the automatic sources of one user (none for "").
+func (s *Service) autoSources(ctx context.Context, userID string) ([]string, error) {
+	if userID == "" {
+		return []string{}, nil
+	}
+	all, err := s.autoSourcesByUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if all[userID] == nil {
+		return []string{}, nil
+	}
+	return all[userID], nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -23,6 +24,8 @@ type HelperService interface {
 	Persons(ctx context.Context) ([]helpers.Person, error)
 	Person(ctx context.Context, id string) (helpers.Person, error)
 	CreatePerson(ctx context.Context, actor policy.Actor, in helpers.PersonInput) (helpers.Person, error)
+	UserPresence(ctx context.Context, userID string) (helpers.Person, error)
+	SetUserPresence(ctx context.Context, actor policy.Actor, userID string, patch helpers.UserPresencePatch) (helpers.Person, error)
 	UpdatePerson(ctx context.Context, actor policy.Actor, id string, p helpers.PersonPatch) (helpers.Person, error)
 	DeletePerson(ctx context.Context, id string) error
 }
@@ -35,7 +38,9 @@ func (s *server) helperRoutes(r chi.Router) {
 	r.Patch("/modes/{id}", s.adminPatchMode)
 	r.Delete("/modes/{id}", s.adminDeleteMode)
 	r.Get("/persons", s.adminListPersons)
-	r.Post("/persons", s.adminCreatePerson)
+	r.Post("/persons", s.adminCreatePerson) // no user: a household member of the tasks
+	r.Get("/users/{id}/presence", s.adminGetUserPresence)
+	r.Put("/users/{id}/presence", s.adminPutUserPresence)
 	r.Patch("/persons/{id}", s.adminPatchPerson)
 	r.Delete("/persons/{id}", s.adminDeletePerson)
 }
@@ -140,24 +145,98 @@ func personDetails(p helpers.Person) map[string]any {
 	return map[string]any{"user_id": p.UserID, "debounce_seconds": p.DebounceSeconds, "sources": p.Sources}
 }
 
-func (s *server) adminCreatePerson(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name            string   `json:"name"`
-		UserID          string   `json:"user_id"`
-		DebounceSeconds *int     `json:"debounce_seconds"`
-		Sources         []string `json:"sources"`
-	}
-	if !decodeJSON(w, r, &req) {
+// adminGetUserPresence is the presence of a user: the sources (also the
+// phones the core assigned itself, auto_sources) and the debounce time. A
+// user without presence has the default debounce time and no sources.
+func (s *server) adminGetUserPresence(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.userByID(w, r)
+	if !ok {
 		return
 	}
-	p, err := s.deps.Helpers.CreatePerson(r.Context(), authFrom(r.Context()).actor,
-		helpers.PersonInput{Name: req.Name, UserID: req.UserID, DebounceSeconds: req.DebounceSeconds, Sources: req.Sources})
+	p, err := s.deps.Helpers.UserPresence(r.Context(), u.ID)
 	if err != nil {
 		helperError(w, r, err)
 		return
 	}
-	s.recordAdmin(r, "person.create", "person", p.ID, p.Name, personDetails(p))
-	writeJSON(w, http.StatusCreated, p)
+	writeJSON(w, http.StatusOK, p)
+}
+
+// adminPutUserPresence sets the sources and the debounce time of a user's
+// presence (created on first use; the phones are always part of it).
+func (s *server) adminPutUserPresence(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.userByID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		DebounceSeconds *int      `json:"debounce_seconds"`
+		Sources         *[]string `json:"sources"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.DebounceSeconds == nil && req.Sources == nil {
+		invalidInput(w, "nothing to change")
+		return
+	}
+	p, err := s.deps.Helpers.SetUserPresence(r.Context(), authFrom(r.Context()).actor, u.ID,
+		helpers.UserPresencePatch{Sources: req.Sources, DebounceSeconds: req.DebounceSeconds})
+	if err != nil {
+		helperError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "user.presence", "user", u.ID, u.DisplayName, personDetails(p))
+	writeJSON(w, http.StatusOK, p)
+}
+
+// presenceSourceView is a source of one's own presence (getMyPresence).
+type presenceSourceView struct {
+	CapabilityID string `json:"capability_id"`
+	Name         string `json:"name"`
+	Auto         bool   `json:"auto"`
+}
+
+// getMyPresence shows the signed-in user which devices count for their
+// presence (read only; the administration assigns them) and the state.
+func (s *server) getMyPresence(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	p, err := s.deps.Helpers.UserPresence(ctx, authFrom(ctx).user.ID)
+	if err != nil {
+		helperError(w, r, err)
+		return
+	}
+	auto := map[string]bool{}
+	for _, c := range p.AutoSources {
+		auto[c] = true
+	}
+	out := struct {
+		Configured      bool                 `json:"configured"`
+		Present         bool                 `json:"present"`
+		Uncertain       bool                 `json:"uncertain"`
+		DebounceSeconds int                  `json:"debounce_seconds"`
+		Sources         []presenceSourceView `json:"sources"`
+	}{Configured: p.ID != "", Present: p.Present, Uncertain: p.Uncertain, DebounceSeconds: p.DebounceSeconds,
+		Sources: make([]presenceSourceView, 0, len(p.Sources))}
+	for _, c := range p.Sources {
+		name := c
+		if s.deps.Devices != nil {
+			if cp, err := s.deps.Devices.GetCapability(ctx, c); err == nil {
+				name = cp.Name
+				if d, err := s.deps.Devices.GetDevice(ctx, cp.DeviceID); err == nil {
+					name = d.Name + " / " + cp.Name
+				}
+			}
+		}
+		out.Sources = append(out.Sources, presenceSourceView{CapabilityID: c, Name: name, Auto: auto[c]})
+	}
+	sort.Slice(out.Sources, func(i, j int) bool { // by name, then ID
+		a, b := out.Sources[i], out.Sources[j]
+		if la, lb := strings.ToLower(a.Name), strings.ToLower(b.Name); la != lb {
+			return la < lb
+		}
+		return a.CapabilityID < b.CapabilityID
+	})
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) adminPatchPerson(w http.ResponseWriter, r *http.Request) {
@@ -199,4 +278,23 @@ func (s *server) adminDeletePerson(w http.ResponseWriter, r *http.Request) {
 	// person): their views change.
 	s.announceAllTasks(r.Context(), nil)
 	w.WriteHeader(http.StatusNoContent)
+}
+func (s *server) adminCreatePerson(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name            string   `json:"name"`
+		UserID          string   `json:"user_id"`
+		DebounceSeconds *int     `json:"debounce_seconds"`
+		Sources         []string `json:"sources"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	p, err := s.deps.Helpers.CreatePerson(r.Context(), authFrom(r.Context()).actor,
+		helpers.PersonInput{Name: req.Name, UserID: req.UserID, DebounceSeconds: req.DebounceSeconds, Sources: req.Sources})
+	if err != nil {
+		helperError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "person.create", "person", p.ID, p.Name, personDetails(p))
+	writeJSON(w, http.StatusCreated, p)
 }

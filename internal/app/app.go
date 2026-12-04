@@ -318,6 +318,7 @@ func New(cfg Config) (*App, error) {
 	a.helpers = helpers.New(db, a.devices, a.bus)
 	// The HomeSphere app's devices (iPhones) are the other core-owned source.
 	a.mobile = mobile.New(db, a.devices, a.grants, a.settings)
+	a.mobile.Presence = a.helpers // a registered phone counts for its user's presence
 	a.mobile.Locale = func(ctx context.Context) string {
 		l, _ := a.settings.GetString(ctx, plugins.SettingLocale)
 		return l

@@ -387,6 +387,9 @@ func (s *server) apiRouter() http.Handler {
 			if s.deps.Mobile != nil {
 				r.Get("/me/mobile-devices", s.listMyMobileDevices)
 			}
+			if s.deps.Helpers != nil {
+				r.Get("/me/presence", s.getMyPresence)
+			}
 			r.Get("/me/navigation", s.getNavigation)
 			r.Put("/me/navigation", s.putNavigation)
 			r.Put("/me/start", s.putStart)

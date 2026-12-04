@@ -128,7 +128,13 @@ type Service struct {
 	settings *settings.Service
 	// Locale returns the system language ("de" or "en"); nil means "de".
 	Locale func(ctx context.Context) string
-	now    func() time.Time
+	// Presence, if set, is told after a phone was registered so that the
+	// phone counts for its user's presence (internal/helpers). Removing the
+	// phone needs no call: its presence capability goes with the device.
+	Presence interface {
+		EnsureUserPresence(ctx context.Context, userID string) error
+	}
+	now func() time.Time
 
 	// mu serializes reports, registrations, removals and the sweep: the zone
 	// decision of a report depends on the stored zone of the one before.
@@ -505,7 +511,20 @@ func (s *Service) Register(ctx context.Context, userID string, in RegisterInput)
 		s.forgetRegistry(ctx, d.ID)
 		return Registered{}, err
 	}
+	s.assignPresence(ctx, userID)
 	return Registered{Device: d, Token: token}, nil
+}
+
+// assignPresence makes the phones of the user a source of the user's
+// presence. A failure is logged only: the registration is done, and the
+// periodic resync of the presence picks the phone up.
+func (s *Service) assignPresence(ctx context.Context, userID string) {
+	if s.Presence == nil {
+		return
+	}
+	if err := s.Presence.EnsureUserPresence(ctx, userID); err != nil {
+		slog.Warn("mobile: assign phone to the presence of its user failed", "user", userID, "err", err)
+	}
 }
 
 // reregister gives an existing device a new token and the data of the
@@ -523,6 +542,7 @@ func (s *Service) reregister(ctx context.Context, id string, in RegisterInput, t
 		d.Name, d.Model, d.OSVersion, d.AppVersion, hashToken(token), id); err != nil {
 		return Registered{}, err
 	}
+	s.assignPresence(ctx, d.UserID)
 	return Registered{Device: d, Token: token, Rotated: true}, nil
 }
 

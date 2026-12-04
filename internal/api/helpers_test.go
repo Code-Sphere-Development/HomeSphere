@@ -234,6 +234,7 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 		dispatched: disp, health: hs, healthClock: hc, layout: layout, backup: bk}
 	e.helpers = helpers.New(db, reg, bus)
 	e.mobile = mobile.New(db, reg, grants, st)
+	e.mobile.Presence = e.helpers
 	autos := automations.New(db, automations.NewRegistryRefs(reg, e.helpers, ids, nil, nil))
 	e.automations = autos
 	reg.OnDeviceMerged(autos.HandleDeviceMerged)

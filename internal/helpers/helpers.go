@@ -95,6 +95,9 @@ func (s *Service) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := s.backfillUserPresence(ctx); err != nil {
+		return err
+	}
 	persons, err := s.persons(ctx)
 	if err != nil {
 		return err
