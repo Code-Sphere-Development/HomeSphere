@@ -2353,7 +2353,8 @@
     "media": {
       "nothing": "Nothing playing",
       "device": "Device",
-      "playlist": "Playlist"
+      "playlist": "Playlist",
+      "shortcuts": "Shortcuts"
     },
     "remote": {
       "no_keys": "This device offers no keys.",
@@ -2686,7 +2687,19 @@
       },
       "max_events": "At most this many events (compact)",
       "compact": "Compact (one line per event)",
-      "agenda_weather": "Weather per day (weather source)"
+      "agenda_weather": "Weather per day (weather source)",
+      "shortcuts": "Shortcuts (up to 8)",
+      "shortcut_name": "Name",
+      "shortcut_kind": "Open list",
+      "shortcut_kinds": {
+        "playlists": "Playlists",
+        "artists": "Artists",
+        "albums": "Albums",
+        "tracks": "Tracks"
+      },
+      "shortcut_id": "or play this media id",
+      "add_row": "Add entry",
+      "remove_row": "Remove entry {n}"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",

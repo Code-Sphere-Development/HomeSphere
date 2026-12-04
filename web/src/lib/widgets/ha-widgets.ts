@@ -10,6 +10,46 @@ import type { BoundCapability } from './contract';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
+// ------------------------------------------------------- Media shortcuts
+
+export interface Shortcut {
+  name: string;
+  /** Play this media id at once. */
+  id?: string;
+  /** The `kind` sent with the id, if given. */
+  itemKind?: string;
+  /** Open the player's media list of this kind (playlists, artists, albums, tracks). */
+  kind?: string;
+}
+
+export const SHORTCUT_KINDS = ['playlists', 'artists', 'albums', 'tracks'] as const;
+
+/** The shortcuts of a media card config: at most 8 with a name and an id or a known kind; the rest is ignored. */
+export function shortcutsOf(config: Record<string, unknown>): Shortcut[] {
+  const raw = config.shortcuts;
+  if (!Array.isArray(raw)) return [];
+  const out: Shortcut[] = [];
+  for (const e of raw) {
+    if (out.length >= 8) break;
+    if (!e || typeof e !== 'object') continue;
+    const r = e as Record<string, unknown>;
+    const name = typeof r.name === 'string' ? r.name.trim() : '';
+    const id = typeof r.id === 'string' && r.id.trim() !== '' ? r.id.trim() : undefined;
+    const kind = typeof r.kind === 'string' && (SHORTCUT_KINDS as readonly string[]).includes(r.kind) ? r.kind : undefined;
+    if (!name || (id === undefined && kind === undefined)) continue;
+    // With an id the kind (when given) tells the player what the id is: sent in its singular, like a media_list entry's kind.
+    out.push(id !== undefined ? { name, id, ...(kind ? { itemKind: kind.replace(/s$/, '') } : {}) } : { name, kind });
+  }
+  return out;
+}
+
+/** The media list entries of a kind ("playlists" matches entries of kind "playlist" or "playlists"), in the player's order. */
+export function shortcutItems<T extends { kind: string }>(items: T[], kind: string | undefined): T[] {
+  if (!kind) return [];
+  const one = kind.replace(/s$/, '');
+  return items.filter((i) => i.kind === kind || i.kind === one);
+}
+
 // ------------------------------------------------------------- Tile look
 
 /** The look options of the tile family (tile, light, climate): `style` "pill", `layout` "vertical". */

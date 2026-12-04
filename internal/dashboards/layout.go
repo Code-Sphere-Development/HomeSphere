@@ -719,7 +719,7 @@ func checkConfig(w WidgetV2, spec WidgetSpec) error {
 }
 
 // schemaCheck validates v against a JSON Schema subset (type, enum, properties,
-// required, additionalProperties as bool or schema, maxProperties, items,
+// required, additionalProperties as bool or schema, maxProperties, items, maxItems,
 // minimum, maximum, minLength, maxLength) and returns the first
 // problem, or "".
 func schemaCheck(schema map[string]any, v any, path string) string {
@@ -780,6 +780,9 @@ func schemaCheck(schema map[string]any, v any, path string) string {
 			}
 		}
 	case []any:
+		if lim, ok := schema["maxItems"].(float64); ok && float64(len(x)) > lim {
+			return path + " has too many items"
+		}
 		if items, ok := schema["items"].(map[string]any); ok {
 			for i, val := range x {
 				if msg := schemaCheck(items, val, path+"["+strconv.Itoa(i)+"]"); msg != "" {

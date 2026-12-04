@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { analyze, build, draftOf, MASK, validate, type Choices, type Draft, type Translations } from '$lib/admin/schema';
+  import { analyze, build, draftOf, draftRows, MASK, validate, type Choices, type Draft, type Translations } from '$lib/admin/schema';
   import { t } from '$lib/i18n';
   import { ICON_NAMES, iconPath, normalizeIcon } from '$lib/icons';
   import { PALETTE, paletteVar } from '$lib/palette';
@@ -70,6 +70,22 @@
     draft[name] = next.join('\n');
   }
 
+  /** Rows editor (arrays of flat objects): the draft holds them as JSON text; empty rows stay while editing. */
+  function rowsOfDraft(name: string): Record<string, string>[] {
+    try {
+      const v = JSON.parse(String(draft[name] ?? '[]')) as unknown;
+      return Array.isArray(v) ? (v as Record<string, string>[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  const setRows = (name: string, rows: Record<string, string>[]) => (draft[name] = JSON.stringify(rows));
+  function setCell(name: string, i: number, col: string, v: string) {
+    const rows = rowsOfDraft(name);
+    rows[i] = { ...rows[i], [col]: v };
+    setRows(name, rows);
+  }
+
   const json = (v: unknown) => JSON.stringify(v ?? null, null, 2);
   const stored = (name: string) => (value && typeof value === 'object' ? (value as Record<string, unknown>)[name] : undefined);
 </script>
@@ -119,6 +135,27 @@
             {#if normalizeIcon(String(draft[f.name] ?? ''))}<Icon path={iconPath(normalizeIcon(String(draft[f.name] ?? '')))} />{/if}
           </span>
           <datalist id="{id}-names">{#each ICON_NAMES as n (n)}<option value={n}></option>{/each}</datalist>
+        {:else if f.kind === 'rows'}
+          {@const rows = rowsOfDraft(f.name)}
+          <fieldset class="rows" {id}>
+            <legend>{f.title}</legend>
+            {#each rows as row, i (i)}
+              <div class="row">
+                {#each f.columns ?? [] as c (c.name)}
+                  {#if c.enumValues.length > 0}
+                    <select aria-label={`${c.title} ${i + 1}`} value={row[c.name] ?? ''} onchange={(e) => setCell(f.name, i, c.name, e.currentTarget.value)}>
+                      <option value="">{c.title}</option>
+                      {#each c.enumValues as v, k (v)}<option value={v}>{c.enumLabels[k]}</option>{/each}
+                    </select>
+                  {:else}
+                    <input type="text" autocomplete="off" placeholder={c.title} aria-label={`${c.title} ${i + 1}`} maxlength={c.maxLength} value={row[c.name] ?? ''} oninput={(e) => setCell(f.name, i, c.name, e.currentTarget.value)} />
+                  {/if}
+                {/each}
+                <button type="button" class="secondary mv" aria-label={t('editor.config.remove_row', { n: i + 1 })} onclick={() => setRows(f.name, rows.filter((_, k) => k !== i))}>×</button>
+              </div>
+            {/each}
+            <button type="button" class="secondary add" disabled={f.maxItems !== undefined && rows.length >= f.maxItems} onclick={() => setRows(f.name, [...rows, {}])}>{t('editor.config.add_row')}</button>
+          </fieldset>
         {:else if f.kind === 'map'}
           <fieldset class="entries" {id}>
             <legend>{f.title}</legend>
@@ -272,6 +309,31 @@
   .iconrow input {
     flex: 1;
     min-width: 0;
+  }
+  .rows {
+    display: grid;
+    gap: var(--space-2);
+    border: 0;
+    padding: 0;
+    margin: 0;
+  }
+  .rows legend {
+    padding: 0;
+    margin-block-end: var(--space-1);
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+  }
+  .row > input,
+  .row > select {
+    flex: 1 1 8rem;
+    min-width: 0;
+  }
+  .add {
+    justify-self: start;
   }
   .swatch {
     flex: none;

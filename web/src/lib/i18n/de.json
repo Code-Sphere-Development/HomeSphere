@@ -2353,7 +2353,8 @@
     "media": {
       "nothing": "Keine Wiedergabe",
       "device": "Gerät",
-      "playlist": "Playlist"
+      "playlist": "Playlist",
+      "shortcuts": "Schnellzugriffe"
     },
     "remote": {
       "no_keys": "Dieses Gerät bietet keine Tasten.",
@@ -2686,7 +2687,19 @@
       },
       "max_events": "Höchstens so viele Termine (kompakt)",
       "compact": "Kompakt (eine Zeile pro Termin)",
-      "agenda_weather": "Wetter pro Tag (Wetter-Quelle)"
+      "agenda_weather": "Wetter pro Tag (Wetter-Quelle)",
+      "shortcuts": "Schnellzugriffe (bis zu 8)",
+      "shortcut_name": "Name",
+      "shortcut_kind": "Liste öffnen",
+      "shortcut_kinds": {
+        "playlists": "Playlists",
+        "artists": "Künstler",
+        "albums": "Alben",
+        "tracks": "Titel"
+      },
+      "shortcut_id": "oder Medien-ID direkt abspielen",
+      "add_row": "Eintrag hinzufügen",
+      "remove_row": "Eintrag {n} entfernen"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
