@@ -83,6 +83,14 @@ type TaskCompletion struct {
 // guessing (done turned on, or the due date of an open recurring item moved
 // forward). An empty, non-nil slice means "no completions" and never
 // guesses. Initialize it, e.g. Completions: []pluginsdk.TaskCompletion{}.
+//
+// Assignee (optional) names who is responsible for the item in the source.
+// The core assigns the task to the one user whose e-mail (user name) or name
+// (display name, user name) matches, ignoring case; without exactly one match
+// the task is left unassigned and marked "assignment needed" for an
+// administrator. A manual assignment in the core stays until the source
+// reports a different Assignee. Omit it (or leave both fields empty) when the
+// source has no assignee.
 type TaskItem struct {
 	ID          string           `json:"id"`
 	Title       string           `json:"title"`
@@ -93,6 +101,14 @@ type TaskItem struct {
 	Done        bool             `json:"done"`
 	DoneAt      *time.Time       `json:"done_at,omitempty"`
 	Completions []TaskCompletion `json:"completions"`
+	Assignee    *TaskAssignee    `json:"assignee,omitempty"`
+}
+
+// TaskAssignee is the responsible person of a TaskItem as the source knows
+// them; either field may be empty.
+type TaskAssignee struct {
+	Email string `json:"email,omitempty"`
+	Name  string `json:"name,omitempty"`
 }
 
 // ItemsRequest asks for all open items of a list and its recent completions.

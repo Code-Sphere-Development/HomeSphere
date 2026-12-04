@@ -80,6 +80,7 @@ type StatusEvent interface{ ProviderPluginID() string }
 type (
 	TaskList            = pluginsdk.TaskList
 	TaskItem            = pluginsdk.TaskItem
+	TaskAssignee        = pluginsdk.TaskAssignee
 	TaskCompletion      = pluginsdk.TaskCompletion
 	ItemsRequest        = pluginsdk.ItemsRequest
 	CreateTaskRequest   = pluginsdk.CreateTaskRequest
