@@ -181,7 +181,15 @@ func NormalizeEmail(email string) (string, error) {
 	if err != nil || a.Address != email || a.Name != "" || !strings.Contains(email[strings.LastIndex(email, "@"):], ".") {
 		return "", ErrInvalidInput
 	}
-	return email, nil
+	// ASCII only and stored lower-case: the unique index (lower(email)), the
+	// assignment matcher and every comparison then agree on equality (no
+	// Unicode case-folding differences).
+	for i := 0; i < len(email); i++ {
+		if email[i] >= 0x80 {
+			return "", ErrInvalidInput
+		}
+	}
+	return strings.ToLower(email), nil
 }
 
 func nullEmail(email string) any {

@@ -61,18 +61,24 @@ func loadUserDir(ctx context.Context, q queryer) (*userDir, error) {
 // there is none or several).
 func (d *userDir) match(email, name string) string {
 	if email != "" {
-		var found []string
-		for _, u := range d.users {
-			if strings.EqualFold(u.username, email) || (u.email != "" && strings.EqualFold(u.email, email)) {
-				found = append(found, u.id)
+		// The user's own e-mail first; the username only for accounts without
+		// an e-mail (a username that looks like someone else's address never
+		// beats that person's stored address).
+		for _, byEmail := range []bool{true, false} {
+			var found []string
+			for _, u := range d.users {
+				if byEmail && u.email != "" && strings.EqualFold(u.email, email) ||
+					!byEmail && u.email == "" && strings.EqualFold(u.username, email) {
+					found = append(found, u.id)
+				}
 			}
-		}
-		switch len(found) {
-		case 1:
-			return found[0]
-		case 0:
-		default:
-			return ""
+			switch len(found) {
+			case 1:
+				return found[0]
+			case 0:
+			default:
+				return ""
+			}
 		}
 	}
 	if name == "" {

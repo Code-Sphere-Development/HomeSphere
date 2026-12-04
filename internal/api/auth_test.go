@@ -680,10 +680,10 @@ func TestUserEmail(t *testing.T) {
 	anna, annaID := e.signedIn("anna", false)
 	ben, benID := e.signedIn("ben", false)
 	r := anna.do("PATCH", "/api/v1/me", map[string]string{"email": " Anna@Example.org "})
-	if r.status != 200 || r.body["email"] != "Anna@Example.org" {
+	if r.status != 200 || r.body["email"] != "anna@example.org" {
 		t.Fatalf("set email: %d %s", r.status, r.raw)
 	}
-	if r := anna.do("GET", "/api/v1/me", nil); r.body["email"] != "Anna@Example.org" {
+	if r := anna.do("GET", "/api/v1/me", nil); r.body["email"] != "anna@example.org" {
 		t.Fatalf("me: %s", r.raw)
 	}
 	for _, bad := range []string{"nope", "a@b", "Anna <a@b.de>"} {
@@ -694,7 +694,7 @@ func TestUserEmail(t *testing.T) {
 	if r := ben.do("PATCH", "/api/v1/me", map[string]string{"email": "ANNA@example.org"}); r.status != 409 {
 		t.Fatalf("duplicate: %d %s", r.status, r.raw)
 	}
-	if r := admin.do("GET", "/api/v1/admin/users/"+annaID, nil); r.body["email"] != "Anna@Example.org" {
+	if r := admin.do("GET", "/api/v1/admin/users/"+annaID, nil); r.body["email"] != "anna@example.org" {
 		t.Fatalf("admin view: %s", r.raw)
 	}
 	if r := admin.do("PATCH", "/api/v1/admin/users/"+benID, map[string]string{"email": "anna@example.org"}); r.status != 409 {

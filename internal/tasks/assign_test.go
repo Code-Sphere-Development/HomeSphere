@@ -171,3 +171,17 @@ func TestAssignableUsersAndLegacyRefs(t *testing.T) {
 		t.Fatal("a person without user was accepted as assignee")
 	}
 }
+
+func TestMatchPrefersStoredEmailOverUsername(t *testing.T) {
+	d := &userDir{users: []dirUser{
+		{id: "anna", name: "Anna", username: "anna", email: "anna@example.org"},
+		{id: "mallory", name: "Mallory", username: "anna@example.org"},
+	}}
+	if got := d.match("Anna@Example.org", ""); got != "anna" {
+		t.Fatalf("stored e-mail must win over a username that looks like it: %q", got)
+	}
+	d.users[0].email = ""
+	if got := d.match("anna@example.org", ""); got != "mallory" {
+		t.Fatalf("username fallback for accounts without e-mail: %q", got)
+	}
+}

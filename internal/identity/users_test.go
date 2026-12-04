@@ -297,7 +297,7 @@ func TestUserEmail(t *testing.T) {
 	s, _, _ := newSvc(t)
 	ctx := context.Background()
 	a := mustUser(t, s, NewUser{Username: "anna", Email: "  Anna@Example.org "})
-	if a.Email != "Anna@Example.org" {
+	if a.Email != "anna@example.org" { // stored lower-case
 		t.Fatalf("email %q", a.Email)
 	}
 	b := mustUser(t, s, NewUser{Username: "ben"})
@@ -391,5 +391,14 @@ func TestDeleteUserReleasesTasks(t *testing.T) {
 	}
 	if r := get("t4"); r.rotation != "" || r.note != "[Früherer Wechselplan: Anna Müller]" {
 		t.Fatalf("t4 %+v", r)
+	}
+}
+
+func TestNormalizeEmailASCIILowerCase(t *testing.T) {
+	if got, err := NormalizeEmail(" Ben@Example.ORG "); err != nil || got != "ben@example.org" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if _, err := NormalizeEmail("bén@example.org"); err == nil {
+		t.Fatal("non-ASCII address must be rejected")
 	}
 }
