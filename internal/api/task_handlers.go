@@ -47,7 +47,7 @@ func (s *server) taskRoutes(r chi.Router) {
 		r.Get("/all", s.allTasks)
 		r.Post("/lists/{id}/tasks", s.createTask)
 		r.Get("/week", s.taskWeek)
-		r.Get("/persons", s.taskPersons)
+		r.Get("/users", s.taskUsers)
 		r.Patch("/{taskId}", s.patchTask)
 		r.Delete("/{taskId}", s.deleteTask)
 		r.Post("/{taskId}/complete", s.completeTask)
@@ -226,11 +226,17 @@ type taskView struct {
 	AssigneeID string `json:"assignee_id"`
 	// AssigneeName is the person's name ("" without one), so a widget
 	// needs no person list to show it.
-	AssigneeName string      `json:"assignee_name"`
-	Recurrence   *tasks.Rule `json:"recurrence"`
-	Rotation     []string    `json:"rotation"`
-	DoneAt       *time.Time  `json:"done_at"`
-	DoneBy       string      `json:"done_by"`
+	AssigneeName string `json:"assignee_name"`
+	// NeedsAssignment: no unique user could be matched to the assignee the
+	// source (or the earlier person) named (AssignName, AssignEmail); an
+	// administrator has to assign the task.
+	NeedsAssignment bool        `json:"needs_assignment"`
+	AssignName      string      `json:"assign_name"`
+	AssignEmail     string      `json:"assign_email"`
+	Recurrence      *tasks.Rule `json:"recurrence"`
+	Rotation        []string    `json:"rotation"`
+	DoneAt          *time.Time  `json:"done_at"`
+	DoneBy          string      `json:"done_by"`
 	// Overdue: open and due before today; Recurring: has a rule, or the
 	// plugin source repeats it (External: the repetition is edited there).
 	Overdue   bool `json:"overdue"`
@@ -245,7 +251,8 @@ type taskView struct {
 
 func newTaskView(t tasks.Task, today tasks.Date, last tasks.Completion, hasLast bool, names map[string]string) taskView {
 	v := taskView{ID: t.ID, ListID: t.ListID, Title: t.Title, Notes: t.Notes, DueDate: t.DueDate, DueTime: t.DueTime,
-		AssigneeID: t.AssigneeID, AssigneeName: names[t.AssigneeID], Recurrence: t.Rule, Rotation: t.Rotation, DoneAt: t.DoneAt, DoneBy: t.DoneBy,
+		AssigneeID: t.AssigneeID, AssigneeName: names[t.AssigneeID],
+		NeedsAssignment: t.NeedsAssignment, AssignName: t.AssignName, AssignEmail: t.AssignEmail, Recurrence: t.Rule, Rotation: t.Rotation, DoneAt: t.DoneAt, DoneBy: t.DoneBy,
 		Overdue:   t.DoneAt == nil && t.DueDate != "" && t.DueDate < today.String(),
 		Recurring: t.Rule != nil || t.ExternalRecurring, External: t.ExternalID != "", UpdatedAt: t.UpdatedAt}
 	if v.Rotation == nil {
@@ -694,76 +701,80 @@ func (s *server) taskWeek(w http.ResponseWriter, r *http.Request) {
 		"next_day_in_ms": s.deps.Tasks.UntilNextDay().Milliseconds()})
 }
 
-// personNames maps helper person ids to names (views carry the names of
-// the persons they name, so widgets need no person list to show them).
+// personNames maps user ids to display names (views carry the names of the
+// users they name, so widgets need no user list to show them).
 func (s *server) personNames(ctx context.Context) (map[string]string, error) {
-	out := map[string]string{}
-	if s.deps.Helpers == nil {
-		return out, nil
-	}
-	persons, err := s.deps.Helpers.Persons(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range persons {
-		out[p.ID] = p.Name
-	}
-	return out, nil
+	return s.deps.Tasks.UserNames(ctx)
 }
 
-// taskPersons answers helper persons (id and name, by name) for choosing
+// taskUsers answers users (id and display name, by name) for choosing
 // assignees and rotations, least privilege: a caller with edit on at least
-// one list gets all persons (anyone may be assigned), others only those
-// the tasks of their lists name (assignee, rotation).
-func (s *server) taskPersons(w http.ResponseWriter, r *http.Request) {
-	type personView struct {
+// one list gets all enabled people (anyone may be assigned), others only
+// those the tasks of their lists name (assignee, rotation).
+func (s *server) taskUsers(w http.ResponseWriter, r *http.Request) {
+	type userView struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
-	out := []personView{}
+	out := []userView{}
 	ctx := r.Context()
 	lists, err := s.deps.Tasks.VisibleLists(ctx, taskSubject(r))
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
-	if len(lists) == 0 || s.deps.Helpers == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"persons": out})
+	if len(lists) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"users": out})
 		return
 	}
-	var named map[string]bool // nil: all
 	editor := false
 	for _, l := range lists {
 		editor = editor || l.Level.AtLeast(tasks.LevelEdit)
 	}
-	if !editor {
-		named = map[string]bool{}
-		today := s.deps.Tasks.Today()
-		for _, l := range lists {
-			ts, err := s.deps.Tasks.ListTasks(ctx, l.ID, true, today)
-			if err != nil {
-				internalError(w, r, err)
-				return
-			}
-			for _, t := range ts {
-				named[t.AssigneeID] = true
-				for _, p := range t.Rotation {
-					named[p] = true
-				}
+	if editor {
+		users, err := s.deps.Tasks.AssignableUsers(ctx) // by name
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		for _, u := range users {
+			out = append(out, userView{ID: u.ID, Name: u.Name})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"users": out})
+		return
+	}
+	named := map[string]bool{}
+	today := s.deps.Tasks.Today()
+	for _, l := range lists {
+		ts, err := s.deps.Tasks.ListTasks(ctx, l.ID, true, today)
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		for _, t := range ts {
+			named[t.AssigneeID] = true
+			for _, p := range t.Rotation {
+				named[p] = true
 			}
 		}
 	}
-	persons, err := s.deps.Helpers.Persons(ctx) // by name
+	names, err := s.deps.Tasks.UserNames(ctx)
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
-	for _, p := range persons {
-		if named == nil || named[p.ID] {
-			out = append(out, personView{ID: p.ID, Name: p.Name})
+	for id, name := range names {
+		if named[id] {
+			out = append(out, userView{ID: id, Name: name})
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"persons": out})
+	slices.SortFunc(out, func(a, b userView) int {
+		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"users": out})
 }
 
 // dashboardTaskLists returns the task lists the caller sees, for a

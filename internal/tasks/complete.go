@@ -64,8 +64,8 @@ func getTaskTx(ctx context.Context, q queryer, id string) (Task, error) {
 	return t, err
 }
 
-// existingPersons returns which of the person ids still exist.
-func existingPersons(ctx context.Context, q queryer, personIDs []string) (map[string]bool, error) {
+// existingUsers returns which of the person ids still exist.
+func existingUsers(ctx context.Context, q queryer, personIDs []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	if len(personIDs) == 0 {
 		return out, nil
@@ -74,7 +74,7 @@ func existingPersons(ctx context.Context, q queryer, personIDs []string) (map[st
 	for i, p := range personIDs {
 		args[i] = p
 	}
-	rows, err := q.QueryContext(ctx, `SELECT id FROM helper_persons WHERE id IN (?`+
+	rows, err := q.QueryContext(ctx, `SELECT id FROM users WHERE id IN (?`+
 		strings.Repeat(",?", len(personIDs)-1)+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -176,7 +176,7 @@ func (s *Store) Complete(ctx context.Context, sub policy.Subject, taskID, expect
 		}
 		assignee := t.AssigneeID
 		if len(t.Rotation) > 0 {
-			alive, err := existingPersons(ctx, tx, t.Rotation)
+			alive, err := existingUsers(ctx, tx, t.Rotation)
 			if err != nil {
 				return err
 			}
@@ -274,7 +274,7 @@ func (s *Store) Undo(ctx context.Context, sub policy.Subject, taskID string) (Ta
 		} else {
 			// The person may have been deleted since (assignee_id is a
 			// foreign key).
-			alive, perr := existingPersons(ctx, tx, []string{c.PersonID})
+			alive, perr := existingUsers(ctx, tx, []string{c.PersonID})
 			if perr != nil {
 				return perr
 			}

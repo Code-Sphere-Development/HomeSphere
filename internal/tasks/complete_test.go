@@ -185,7 +185,7 @@ func TestRotationRemovedPerson(t *testing.T) {
 	// The next person was deleted: passed over.
 	task := f.task(Task{ListID: l.ID, Title: "Flur", DueDate: "2026-11-23", Rule: weekly("mo"),
 		Rotation: rot, AssigneeID: "p2"})
-	f.exec(`DELETE FROM helper_persons WHERE id = 'p3'`)
+	f.exec(`DELETE FROM users WHERE id = 'p3'`)
 	got, err := f.st.Complete(ctx, subA, task.ID, "2026-11-23")
 	if err != nil || got.AssigneeID != "p4" {
 		t.Fatalf("deleted next: %+v %v", got, err)
@@ -199,7 +199,7 @@ func TestRotationRemovedPerson(t *testing.T) {
 	// first person is next.
 	task2 := f.task(Task{ListID: l.ID, Title: "Küche", DueDate: "2026-11-23", Rule: weekly("mo"),
 		Rotation: []string{"p4", "p2"}, AssigneeID: "p2"})
-	f.exec(`DELETE FROM helper_persons WHERE id = 'p2'`)
+	f.exec(`DELETE FROM users WHERE id = 'p2'`)
 	if got, err = f.st.Complete(ctx, subA, task2.ID, "2026-11-23"); err != nil || got.AssigneeID != "p4" {
 		t.Fatalf("deleted assignee: %+v %v", got, err)
 	}
@@ -219,7 +219,7 @@ func TestRotationRemovedPerson(t *testing.T) {
 	// Nobody of the rotation exists any more: the assignee stays.
 	task4 := f.task(Task{ListID: l.ID, Title: "Dach", DueDate: "2026-11-23", Rule: weekly("mo"),
 		Rotation: []string{"p1"}, AssigneeID: "p4"})
-	f.exec(`DELETE FROM helper_persons WHERE id = 'p1'`)
+	f.exec(`DELETE FROM users WHERE id = 'p1'`)
 	if got, err = f.st.Complete(ctx, subA, task4.ID, "2026-11-23"); err != nil || got.AssigneeID != "p4" {
 		t.Fatalf("empty rotation: %+v %v", got, err)
 	}

@@ -587,7 +587,7 @@ func (v *validator) taskFilter(n *Node, path string) {
 	if n.TaskID != "" {
 		v.taskRef(n, path+".task_id")
 	}
-	v.optionalPerson(n.PersonID, path+".person_id")
+	v.optionalTaskUser(n.PersonID, path+".person_id")
 }
 
 // taskRef checks a task filter: the task exists, lies on the list filter
@@ -640,7 +640,7 @@ func (v *validator) taskCreate(n *Node, path string) {
 	if n.DueInDays != nil && (*n.DueInDays < 0 || *n.DueInDays > maxDueInDays) {
 		v.bad(CodeInvalidValue, path+".due_in_days", "due_in_days must be between 0 and %d", maxDueInDays)
 	}
-	v.optionalPerson(n.PersonID, path+".person_id")
+	v.optionalTaskUser(n.PersonID, path+".person_id")
 }
 
 // taskList checks that the task list exists and the rule's owner has at
@@ -706,9 +706,19 @@ func (v *validator) calendarRef(id, path string) {
 	}
 }
 
-func (v *validator) optionalPerson(id, path string) {
-	if id != "" && !v.exist("person", id, v.refs.PersonExists) {
-		v.refFail(path, "person", id)
+// optionalTaskUser checks the person_id of a task node: a user (tasks are
+// assigned to users). An id of a helper person is still accepted, as
+// automations saved before the change carry it (tasks map it to the
+// person's user at run time). Without a UserChecker only persons exist.
+func (v *validator) optionalTaskUser(id, path string) {
+	if id == "" {
+		return
+	}
+	if uc, ok := v.refs.(UserChecker); ok && v.exist("user", id, uc.UserExists) {
+		return
+	}
+	if !v.exist("person", id, v.refs.PersonExists) {
+		v.refFail(path, "user", id)
 	}
 }
 

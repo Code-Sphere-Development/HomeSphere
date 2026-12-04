@@ -44,7 +44,7 @@ func (f *fixture) exec(q string, args ...any) {
 }
 
 func (f *fixture) person(id string) {
-	f.exec(`INSERT INTO helper_persons(id, name, created_at) VALUES (?,?,?)`, id, "Person "+id, store.FormatTime(f.now))
+	f.user(id)
 }
 
 func (f *fixture) user(id string) {
@@ -127,7 +127,7 @@ func TestListCRUDCascade(t *testing.T) {
 
 	// Deleting the area and person clears the references.
 	f.exec(`DELETE FROM areas WHERE id = 'a1'`)
-	f.exec(`DELETE FROM helper_persons WHERE id = 'p1'`)
+	f.exec(`DELETE FROM users WHERE id = 'p1'`)
 	if l, _ = f.st.GetList(ctx, l.ID); l.AreaID != "" || l.PersonID != "" {
 		t.Fatalf("set null: %+v", l)
 	}
@@ -219,7 +219,7 @@ func TestTaskValidation(t *testing.T) {
 		t.Fatalf("update missing: %v", err)
 	}
 	// A deleted person leaves the task without assignee.
-	f.exec(`DELETE FROM helper_persons WHERE id = 'p1'`)
+	f.exec(`DELETE FROM users WHERE id = 'p1'`)
 	if upd, _ = f.st.GetTask(ctx, upd.ID); upd.AssigneeID != "" {
 		t.Fatalf("assignee after delete: %q", upd.AssigneeID)
 	}

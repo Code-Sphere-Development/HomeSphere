@@ -553,10 +553,10 @@ func TestTodoDashboardShowsOnlyOwnLists(t *testing.T) {
 	}
 }
 
-// TestTaskPersons: least privilege. An editor of a list gets all persons
+// TestTaskUsers: least privilege. An editor of a list gets all users
 // (anyone may be assigned); a view-only user only those the tasks of their
 // lists name; a user without lists none. Views carry the names they need.
-func TestTaskPersons(t *testing.T) {
+func TestTaskUsers(t *testing.T) {
 	e := newEnv(t)
 	admin, _ := e.signedIn("admin", true)
 	anna, annaID := e.signedIn("anna", false)
@@ -564,11 +564,7 @@ func TestTaskPersons(t *testing.T) {
 	bob, _ := e.signedIn("bob", false)
 	ids := map[string]string{}
 	for _, n := range []string{"Zoe", "Ben", "Carl"} {
-		r := admin.do("POST", "/api/v1/admin/persons", map[string]any{"name": n})
-		if r.status != 201 {
-			t.Fatalf("person: %d %s", r.status, r.raw)
-		}
-		ids[n] = r.body["id"].(string)
+		ids[n] = e.user(n, pw, false).ID
 	}
 	l := newTaskList(t, admin, "Küche")
 	setTaskAccess(t, admin, l, userLevel(annaID, "edit"), userLevel(veraID, "view"))
@@ -578,16 +574,17 @@ func TestTaskPersons(t *testing.T) {
 
 	names := func(b *browser) []string {
 		var out []string
-		for _, p := range listOf(b.do("GET", taskPath+"/persons", nil), "persons") {
-			if _, ok := p["user_id"]; ok {
+		for _, p := range listOf(b.do("GET", taskPath+"/users", nil), "users") {
+			if _, ok := p["username"]; ok {
 				t.Fatalf("only id and name: %v", p)
 			}
 			out = append(out, p["name"].(string))
 		}
 		return out
 	}
-	if got := names(anna); !slices.Equal(got, []string{"Ben", "Carl", "Zoe"}) {
-		t.Fatalf("editor: %v", got)
+	if got := names(anna); !slices.IsSortedFunc(got, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }) || !slices.Contains(got, "Ben") || !slices.Contains(got, "Carl") ||
+		!slices.Contains(got, "Zoe") || !slices.Contains(got, "vera") {
+		t.Fatalf("editor (all users, by name): %v", got)
 	}
 	if got := names(vera); !slices.Equal(got, []string{"Ben", "Zoe"}) { // Carl is named nowhere
 		t.Fatalf("view-only: %v", got)
@@ -654,25 +651,21 @@ func TestTaskWeekStartBounded(t *testing.T) {
 	}
 }
 
-// An import and the deletion of a helper person change task views of any
-// list: tasks_changed reaches who can see the lists, nobody else.
-func TestImportAndPersonDeleteAnnounceTasks(t *testing.T) {
+// An import changes task views of any list: tasks_changed reaches who can
+// see the lists, nobody else.
+func TestImportAnnouncesTasks(t *testing.T) {
 	e := newEnv(t)
 	admin, _ := e.signedIn("admin", true)
 	anna, annaID := e.signedIn("anna", false)
 	bob, _ := e.signedIn("bob", false)
 	list := newTaskList(t, admin, "Küche")
 	setTaskAccess(t, admin, list, userLevel(annaID, "view"))
-	r := admin.do("POST", "/api/v1/admin/persons", map[string]any{"name": "Zoe"})
-	if r.status != 201 {
-		t.Fatalf("person: %d %s", r.status, r.raw)
-	}
-	zoe := r.body["id"].(string)
+	zoe := e.user("Zoe", pw, false).ID
 	newTask(t, admin, list, map[string]any{"title": "Spülen", "assignee_id": zoe})
 
 	dry := anna.ws()
 	dry.subscribe(1)
-	r = admin.do("GET", "/api/v1/admin/export", nil)
+	r := admin.do("GET", "/api/v1/admin/export", nil)
 	if r.status != 200 {
 		t.Fatalf("export: %d", r.status)
 	}
@@ -691,12 +684,6 @@ func TestImportAndPersonDeleteAnnounceTasks(t *testing.T) {
 	}
 	if ids := expectTasksChanged(t, uws); !slices.Equal(ids, []string{list}) {
 		t.Fatalf("anna ids after import %v", ids)
-	}
-	if r := admin.do("DELETE", "/api/v1/admin/persons/"+zoe, nil); r.status != 204 {
-		t.Fatalf("delete person: %d %s", r.status, r.raw)
-	}
-	if ids := expectTasksChanged(t, uws); !slices.Equal(ids, []string{list}) {
-		t.Fatalf("anna ids after person delete %v", ids)
 	}
 	noTasksChanged(t, "bob", bws)
 }

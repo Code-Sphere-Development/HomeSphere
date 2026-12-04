@@ -202,8 +202,6 @@ func TestReminderRecipientsFiltered(t *testing.T) {
 	f.exec(`UPDATE users SET is_admin = 1 WHERE id = 'admin'`)
 	f.role("r1")
 	f.exec(`INSERT INTO user_roles(user_id, role_id) VALUES ('member','r1')`)
-	f.person("p1")
-	f.exec(`UPDATE helper_persons SET user_id = 'stranger' WHERE id = 'p1'`)
 	l := f.list("Putzplan")
 	l.NotifyOverdueTime = "09:00"
 	if _, err := f.st.UpdateList(context.Background(), l); err != nil {
@@ -212,10 +210,10 @@ func TestReminderRecipientsFiltered(t *testing.T) {
 	f.access(l, AccessEntry{UserID: "viewer", Level: LevelView}, AccessEntry{UserID: "completer", Level: LevelComplete},
 		AccessEntry{UserID: "editor", Level: LevelEdit}, AccessEntry{UserID: "disabled", Level: LevelEdit},
 		AccessEntry{RoleID: "r1", Level: LevelComplete})
-	// Assigned to a person whose user has no access: that user gets
+	// Assigned to a user who has no access: that user gets
 	// nothing, the complete holders get it instead.
-	f.task(Task{ListID: l.ID, Title: "Bad", DueDate: "2026-11-23", AssigneeID: "p1"})
-	f.task(Task{ListID: l.ID, Title: "Alt", DueDate: "2026-11-20", AssigneeID: "p1"})
+	f.task(Task{ListID: l.ID, Title: "Bad", DueDate: "2026-11-23", AssigneeID: "stranger"})
+	f.task(Task{ListID: l.ID, Title: "Alt", DueDate: "2026-11-20", AssigneeID: "stranger"})
 
 	f.check("10:00")
 	want := []string{"admin", "completer", "editor", "member"}
@@ -423,14 +421,11 @@ func TestReminderNoUserFallsBackToCompleteHolders(t *testing.T) {
 	for _, u := range []string{"viewer", "completer", "linked"} {
 		f.user(u)
 	}
-	f.person("nobody") // no linked user
-	f.person("p2")
-	f.exec(`UPDATE helper_persons SET user_id = 'linked' WHERE id = 'p2'`)
 	l := f.list("Putzplan")
 	f.access(l, AccessEntry{UserID: "viewer", Level: LevelView}, AccessEntry{UserID: "completer", Level: LevelComplete},
 		AccessEntry{UserID: "linked", Level: LevelView})
-	t1 := f.task(Task{ListID: l.ID, Title: "Ohne Benutzer", DueDate: "2026-11-23", AssigneeID: "nobody"})
-	t2 := f.task(Task{ListID: l.ID, Title: "Mit Benutzer", DueDate: "2026-11-23", AssigneeID: "p2"})
+	t1 := f.task(Task{ListID: l.ID, Title: "Ohne Benutzer", DueDate: "2026-11-23"})
+	t2 := f.task(Task{ListID: l.ID, Title: "Mit Benutzer", DueDate: "2026-11-23", AssigneeID: "linked"})
 	t3 := f.task(Task{ListID: l.ID, Title: "Niemand", DueDate: "2026-11-23"})
 
 	f.check("10:00")

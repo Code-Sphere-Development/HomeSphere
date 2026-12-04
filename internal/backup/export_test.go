@@ -1173,8 +1173,8 @@ const (
 	taskVacuum  = "01TASKVACUUM00000000000A"
 	taskBulbs   = "01TASKBULBS000000000000B"
 	taskDone    = "01TASKDONE0000000000000C"
-	personAnna  = "01PERSONANNA0000000000A"
-	personBen   = "01PERSONBEN00000000000B"
+	personAnna  = "01USERCARL00000000000000A" // a user (tasks name users)
+	personBen   = "01USERBEN000000000000000B"
 	vacuumRule  = `{"freq":"weekly","interval":1,"weekdays":["mo","th"],"mode":"fixed"}`
 	taskSeedSQL = `INSERT INTO task_lists (id, name, icon, area_id, person_id, notify_due, notify_overdue_time, created_at, updated_at)
 		VALUES (?, 'Putzplan', 'mdi:broom', ?, ?, 1, '', 'x', 'x'), (?, 'Garten', 'mdi:flower', NULL, NULL, 0, '07:30', 'x', 'x')`
@@ -1182,8 +1182,7 @@ const (
 
 // seedTasks adds two lists (one with the overdue digest off), access entries
 // of a user and a role, a recurring task with rotation, an open and a done
-// one-off task. Helper persons are not exported, so the target of a round
-// trip must have them itself.
+// one-off task; assignee, rotation and list person are users.
 func seedTasks(t *testing.T, db *store.DB) {
 	t.Helper()
 	exec := func(q string, args ...any) {
@@ -1206,7 +1205,8 @@ func seedTasks(t *testing.T, db *store.DB) {
 
 func seedPersons(t *testing.T, db *store.DB) {
 	t.Helper()
-	if _, err := db.Exec(`INSERT INTO helper_persons (id, name, created_at) VALUES (?, 'Anna', 'x'), (?, 'Ben', 'x')`,
+	if _, err := db.Exec(`INSERT INTO users (id, username, display_name, kind, created_at)
+		VALUES (?, 'carl', 'Carl', 'person', 'x'), (?, 'ben', 'Ben', 'person', 'x')`,
 		personAnna, personBen); err != nil {
 		t.Fatal(err)
 	}
@@ -1223,7 +1223,6 @@ func TestExportImportTasksRoundTrip(t *testing.T) {
 		t.Errorf("digest off not exported as empty string:\n%s", first["task_lists.yaml"])
 	}
 	g := newFixture(t)
-	seedPersons(t, g.db)
 	ctx := context.Background()
 	if _, err := g.svc.Import(ctx, first, ImportOptions{}); err != nil {
 		t.Fatal(err)
@@ -1259,8 +1258,9 @@ func TestImportTasksMissingPerson(t *testing.T) {
 	f, _ := seededFixture(t)
 	seedTasks(t, f.db)
 	b := export(t, f)
-	// The target knows Ben only; Anna is a missing person. The list also has
-	// an access entry of a user that does not exist there.
+	// The target knows Ben only; Carl (list person, rotation) is a missing
+	// user. The list also has an access entry of a user that does not exist
+	// there.
 	var lists []TaskList
 	if err := yaml.Unmarshal(b["task_lists.yaml"], &lists); err != nil {
 		t.Fatal(err)
@@ -1271,11 +1271,21 @@ func TestImportTasksMissingPerson(t *testing.T) {
 		}
 	}
 	b["task_lists.yaml"] = mustYAML(t, lists)
-	g := newFixture(t)
-	if _, err := g.db.Exec(`INSERT INTO helper_persons (id, name, created_at) VALUES (?, 'Ben', 'x')`, personBen); err != nil {
-		t.Fatal(err)
+	without := func(drop ...string) Bundle {
+		var users []User
+		if err := yaml.Unmarshal(b["users.yaml"], &users); err != nil {
+			t.Fatal(err)
+		}
+		users = slices.DeleteFunc(users, func(u User) bool { return slices.Contains(drop, u.ID) })
+		c := Bundle{}
+		for k, v := range b {
+			c[k] = v
+		}
+		c["users.yaml"] = mustYAML(t, users)
+		return c
 	}
-	if _, err := g.svc.Import(context.Background(), b, ImportOptions{}); err != nil {
+	g := newFixture(t)
+	if _, err := g.svc.Import(context.Background(), without(personAnna), ImportOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	var person sql.NullString
@@ -1289,9 +1299,9 @@ func TestImportTasksMissingPerson(t *testing.T) {
 	if assignee != personBen || rotation != `["`+personBen+`"]` {
 		t.Fatalf("assignee %q rotation %q", assignee, rotation)
 	}
-	// Ben is kept; with no persons at all both go empty.
+	// Ben is kept; with no such users at all both go empty.
 	h := newFixture(t)
-	if _, err := h.svc.Import(context.Background(), b, ImportOptions{}); err != nil {
+	if _, err := h.svc.Import(context.Background(), without(personAnna, personBen), ImportOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.db.QueryRow(`SELECT COALESCE(assignee_id,''), rotation FROM tasks WHERE id = ?`, taskVacuum).Scan(&assignee, &rotation); err != nil {

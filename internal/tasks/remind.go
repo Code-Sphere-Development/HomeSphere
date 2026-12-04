@@ -143,18 +143,17 @@ func (u recipient) english() bool { return strings.HasPrefix(u.locale, "en") }
 type reminderPlan struct {
 	lists  map[string]List
 	access map[string][]AccessEntry
-	users  []recipient       // by id
-	userOf map[string]string // helper person id → linked user id
+	users  []recipient // by id
 }
 
-// recipients of a reminder of task t (spec §8): the user linked to the
-// task's person, else everyone with at least complete on the list; only
+// recipients of a reminder of task t (spec §8): the task's assignee (a
+// user), else everyone with at least complete on the list; only
 // users with at least view on the list in either case. A linked user who
 // cannot receive it (no view, disabled) falls back to the complete
 // holders, so the reminder is not lost.
 func (p *reminderPlan) recipients(t Task) []recipient {
 	entries := p.access[t.ListID]
-	if uid := p.userOf[t.AssigneeID]; uid != "" {
+	if uid := t.AssigneeID; uid != "" {
 		for _, u := range p.users {
 			if u.sub.UserID == uid && Decide(entries, u.sub).AtLeast(LevelView) {
 				return []recipient{u}
@@ -340,14 +339,13 @@ func (r *Reminder) sendDigest(ctx context.Context, plan *reminderPlan, u recipie
 	}
 }
 
-// loadPlan reads the lists, their access entries, the enabled people and
-// the users linked to helper persons.
+// loadPlan reads the lists, their access entries and the enabled people.
 func (r *Reminder) loadPlan(ctx context.Context) (*reminderPlan, error) {
 	lists, err := r.st.ListLists(ctx)
 	if err != nil {
 		return nil, err
 	}
-	p := &reminderPlan{lists: make(map[string]List, len(lists)), userOf: map[string]string{}}
+	p := &reminderPlan{lists: make(map[string]List, len(lists))}
 	for _, l := range lists {
 		p.lists[l.ID] = l
 	}
@@ -357,19 +355,7 @@ func (r *Reminder) loadPlan(ctx context.Context) (*reminderPlan, error) {
 	if p.users, err = r.st.reminderUsers(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := r.st.db.QueryContext(ctx, `SELECT id, user_id FROM helper_persons WHERE user_id IS NOT NULL`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var pid, uid string
-		if err := rows.Scan(&pid, &uid); err != nil {
-			return nil, err
-		}
-		p.userOf[pid] = uid
-	}
-	return p, rows.Err()
+	return p, nil
 }
 
 // reminderUsers returns the enabled people with their roles and locale,

@@ -72,7 +72,7 @@ const (
 	SourcePlugin = "plugin"
 )
 
-// List is a task list. AreaID and PersonID are optional (""). A list of
+// List is a task list. AreaID and PersonID (a user) are optional (""). A list of
 // SourceKind plugin mirrors the list ExternalID of the plugin PluginID
 // (the plugin stays the truth, see plugin.go); SyncError is the error
 // class of its last reconciliation ("" = fine).
@@ -100,7 +100,7 @@ func (l List) IsPlugin() bool { return l.SourceKind == SourcePlugin }
 
 // Task is a one-off (Rule nil) or recurring task. DueDate is a local date
 // of the platform time zone (YYYY-MM-DD, "" = undated), DueTime HH:MM or
-// "". Rotation lists helper person ids taking turns; DoneAt is set on
+// "". AssigneeID and Rotation hold user ids (the users taking turns); DoneAt is set on
 // completed one-off tasks only (a recurring task advances instead).
 type Task struct {
 	ID, ListID, Title, Notes, DueDate, DueTime, AssigneeID string
@@ -114,6 +114,14 @@ type Task struct {
 	// task then has no Rule).
 	ExternalID        string
 	ExternalRecurring bool
+	// AssignName and AssignEmail are what the source (or, after the
+	// migration from helper persons, the earlier person) named as the
+	// responsible one. NeedsAssignment: no unique user could be matched,
+	// someone has to assign the task (a manual assignment clears it).
+	// AssignSource identifies the assignee the source last reported: a
+	// manual assignment stays until the source reports another one.
+	AssignName, AssignEmail, AssignSource string
+	NeedsAssignment                       bool
 }
 
 // AccessEntry grants one user or one role (exactly one of UserID and
@@ -212,7 +220,7 @@ type ChangedEvent struct {
 }
 
 // CompletedEvent is the payload of events.KindTaskCompleted: the task as
-// it was due (DueDate "" for an undated one-off task), PersonID the person
+// it was due (DueDate "" for an undated one-off task), PersonID the user
 // on duty and DoneBy the user who completed it.
 type CompletedEvent struct {
 	ListID, TaskID, Title, DueDate, PersonID, DoneBy string
