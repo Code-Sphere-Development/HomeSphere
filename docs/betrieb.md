@@ -1230,16 +1230,31 @@ Ereignisse) stehen unter Verwaltung → Gesundheit.
 
 ## Modi und Anwesenheit
 
-Verwaltung → Helfer.
+**Modi:** Verwaltung → Helfer.
 
 - **Modi** sind virtuelle Geräte des Kerns: ein Schalter (an/aus) oder eine Auswahl, etwa „Kino“, „Urlaub“, „Nacht“.
   Sie erscheinen wie jedes Gerät in Dashboards, Verlauf und Automationen; wer sie schalten darf, regeln die normalen
   Rechte. Werte bleiben nach einem Neustart erhalten.
-- **Personen** fassen Anwesenheitsquellen zusammen (Binärsensoren, etwa Präsenzmelder oder Tür-Kontakte, oder
-  Personen-/Tracker-Zustände aus Home Assistant). Eine Person ist **zu Hause**, sobald eine Quelle an ist, und
-  **abwesend** erst, wenn alle Quellen die Entprellzeit lang (Standard 3 Minuten) aus waren. **Eine nicht erreichbare
-  Quelle zählt nie als abwesend**: ohne Quelle an und mit einer nicht erreichbaren gilt der Zustand als unsicher, die
-  Person bleibt, wie sie war. Die Fähigkeit „Jemand zu Hause“ fasst alle Personen zusammen.
+
+**Anwesenheit gehört zu Benutzern**, nicht zu einem Helfer. Verwaltung → Benutzer → Bearbeiten → „Anwesenheit“:
+
+- Dort wählst du die **Geräte, die Anwesenheit melden** (Präsenzsensoren und andere Binärsensoren mit Präsenz-Hinweis,
+  Personen-/Tracker-Zustände aus Home Assistant). Unter „Erweitert“ steht die Entprellzeit (Standard 3 Minuten).
+- Ein Benutzer ist **zu Hause**, sobald ein Gerät an ist, und **abwesend** erst, wenn alle Geräte die Entprellzeit lang
+  aus waren. **Ein nicht erreichbares Gerät zählt nie als abwesend**: ohne Gerät an und mit einem nicht erreichbaren
+  gilt der Zustand als unsicher, der Benutzer bleibt, wie er war.
+- **Handys sind automatisch dabei:** Ein iPhone, das ein Benutzer mit der HomeSphere-App registriert, zählt ohne
+  weiteren Schritt für dessen Anwesenheit (in der Liste „automatisch“, nicht abwählbar); wird das Handy entfernt,
+  verschwindet es auch aus der Anwesenheit.
+- Das Gerät „Anwesenheit“ (für Automationen und Dashboards) hat eine Fähigkeit pro Benutzer mit Anzeigename und die
+  Fähigkeit „Jemand zu Hause“, die alle zusammenfasst. Die Benutzerliste zeigt eine Spalte „Anwesenheit“ (Zu Hause,
+  Abwesend, unsicher). Jeder Benutzer sieht unter Einstellungen → Profil, welche Geräte für ihn zählen (nur lesend).
+- **Frühere Personen** (Anwesenheit war einmal ein Helfer): Ist eine Person mit einem Benutzer verknüpft, ist sie nun
+  dessen Anwesenheit; Quellen, Entprellzeit und die Kennung der Fähigkeit bleiben, Automationen und Widgets laufen
+  unverändert weiter. Mehrere Personen für denselben Benutzer: die älteste bleibt zugeordnet, die übrigen werden
+  „nicht zugeordnet“. Personen ohne Benutzer arbeiten weiter und erscheinen unter Verwaltung → Helfer →
+  „Nicht zugeordnete Anwesenheit“ (Hinweis auch in der Benutzerliste); dort ordnest du sie einem Benutzer zu (Quellen
+  bleiben) oder löschst sie. Es wird nichts stillschweigend gelöscht.
 
 ## HomeSphere-App als Gerät
 
@@ -1250,7 +1265,8 @@ Registriert wird in der App (Einstellungen → „Dieses iPhone in HomeSphere“
 - **Fähigkeiten:** Anwesenheit (zu Hause = in der Zone `home`), Zone (Wert: `home`, `away` oder die Bereichs-ID;
   in Automationen als Auswahl mit Namen), Standort (Breite, Länge, Genauigkeit, Zeitpunkt), Akku, Ladezustand,
   Letzte Meldung und Erreichbarkeit. Zustandswechsel lassen sich wie bei jedem Gerät als Auslöser und Bedingung
-  nutzen; Anwesenheit kann außerdem Quelle einer Person unter Helfer sein.
+  nutzen; die Anwesenheit des Handys zählt automatisch für die Anwesenheit seines Benutzers
+  (siehe [Modi und Anwesenheit](#modi-und-anwesenheit)).
 - **Zonen:** „Zuhause“ aus den Standort-Einstellungen (`location.latitude`/`longitude`, Radius `location.radius_m`,
   Standard 100 m, unter Systemeinstellungen → Standort → Erweitert) und alle Bereiche mit Ort (Verwaltung → Bereiche).
   Die App erhält sie bei Registrierung und mit jeder Antwort. Ohne Standort für Zuhause bleibt die Anwesenheit
@@ -1329,7 +1345,8 @@ bearbeitet wird nur auf Dashboards, mit den Widgets „Aufgabenliste“ (`task_l
 - **Überfällig ist tagesgenau:** Eine Aufgabe ist überfällig, sobald ihr Fälligkeitstag vorbei ist. Die Uhrzeit zählt
   dafür nicht – eine Aufgabe „heute, 09:00“ heißt bis Mitternacht „heute“ und erst am Folgetag „überfällig“. Die Uhrzeit
   bestimmt nur den Zeitpunkt der Erinnerung und des Auslösers „Aufgabe fällig“.
-- **Personen** sind die Personen unter Verwaltung → Helfer. Zuständigkeit und Wechsel beziehen sich auf sie;
+- **Personen** sind die Anwesenheiten der Benutzer (Verwaltung → Benutzer → Anwesenheit; ein Benutzer ohne eingerichtete
+  Anwesenheit ist hier noch keine Person) und die nicht zugeordneten unter Verwaltung → Helfer. Zuständigkeit und Wechsel beziehen sich auf sie;
   Erinnerungen erreichen eine Person nur über den mit ihr verknüpften Benutzer.
 
 ### Listen und Rechte

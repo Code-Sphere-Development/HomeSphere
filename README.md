@@ -39,7 +39,7 @@ Teilprojekt 4, **Automationen und Benachrichtigungen**:
 
 - **Automationen**: Ereignisregeln und Zustandsregeln mit Editor, Probelauf und Ablaufprotokoll; sie laufen mit den Rechten
   ihres Besitzers, ein Handbefehl schlägt die Automatik, sicherheitsrelevante und PIN-geschützte Geräte sind besonders geschützt
-- **Modi und Anwesenheit** als eigene Helfer, mitgelieferte **Standard-Regeln** (ausgeschaltet) und ein **Umzugsassistent** für
+- **Modi** als Helfer und **Anwesenheit pro Benutzer** (Geräte je Benutzer, Handys automatisch), mitgelieferte **Standard-Regeln** (ausgeschaltet) und ein **Umzugsassistent** für
   Home-Assistant-Automationen (nur lesend, lockert nie, Ergebnisse immer ausgeschaltet)
 - **Benachrichtigungen** mit Mitteilungszentrale, Web Push und Telegram; kritische Meldungen bleiben bis zur Bestätigung offen,
   und wer ein Gerät nicht sehen darf, erfährt auch nichts darüber

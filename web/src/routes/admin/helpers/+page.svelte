@@ -35,18 +35,11 @@
     present: boolean;
     uncertain: boolean;
   }
-  interface PersonForm {
-    id: string;
-    name: string;
-    user_id: string;
-    minutes: number;
-    sources: string[];
-  }
-
   let persons = $state<Person[]>([]);
   let users = $state<AdminUser[]>([]);
   let devices = $state<AdminDevice[]>([]);
-  let personForm = $state<PersonForm | null>(null);
+  // Assigning a person without a user to a user (modal).
+  let assign = $state<{ person: Person; user_id: string } | null>(null);
   let modes = $state<Mode[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
@@ -79,42 +72,43 @@
     }
   });
 
-  // Sources: presence-like capabilities (binary_sensor; generic for the
-  // Home Assistant person/device_tracker states) of devices other than the
-  // helpers themselves.
-  const sourceOptions = $derived(
-    devices
-      .filter((d) => !d.is_group && !d.sources.some((s) => s.plugin_id === 'helpers'))
-      .flatMap((d) => d.capabilities.filter((c) => c.type === 'binary_sensor' || c.type === 'generic').map((c) => ({ id: c.id, text: `${d.name} / ${c.name}` })))
-      .sort((a, b) => a.text.localeCompare(b.text))
+  // Persons without a user ("not assigned"): presence is set up per user,
+  // these keep working until they are given to a user or deleted.
+  const unassigned = $derived(persons.filter((p) => !p.user_id));
+  // Users that have no presence yet can take one over (a user has one).
+  const freeUsers = $derived(
+    users
+      .filter((u) => u.kind === 'person' && !persons.some((p) => p.user_id === u.id))
+      .sort((a, b) => a.display_name.localeCompare(b.display_name) || a.id.localeCompare(b.id))
   );
-  const sourceText = (id: string) => sourceOptions.find((o) => o.id === id)?.text ?? id;
+  const deviceText = (id: string) => {
+    for (const d of devices) {
+      const c = d.capabilities.find((x) => x.id === id);
+      if (c) return `${d.name} / ${c.name}`;
+    }
+    return id;
+  };
   const personState = (p: Person) =>
     (p.present ? t('admin.helpers.home') : t('admin.helpers.away')) + (p.uncertain ? ` (${t('admin.helpers.uncertain')})` : '');
   const personColumns = [
     { key: 'name', label: t('admin.helpers.name'), sortable: true, value: (p: Person) => p.name },
     { key: 'state', label: t('admin.helpers.value'), sortable: true, value: personState },
-    { key: 'sources', label: t('admin.helpers.sources'), value: (p: Person) => p.sources.map(sourceText).join(', ') },
-    { key: 'debounce', label: t('admin.helpers.debounce'), sortable: true, value: (p: Person) => Math.round(p.debounce_seconds / 60) }
+    { key: 'sources', label: t('admin.helpers.sources'), value: (p: Person) => p.sources.map(deviceText).join(', ') }
   ];
 
-  function openPerson(p?: Person) {
+  function openAssign(p: Person) {
     act.error = '';
-    personForm = p
-      ? { id: p.id, name: p.name, user_id: p.user_id, minutes: Math.round(p.debounce_seconds / 60), sources: [...p.sources] }
-      : { id: '', name: '', user_id: '', minutes: 3, sources: [] };
+    assign = { person: p, user_id: '' }; // '': the first free user (the users may still be loading)
   }
 
-  async function savePerson(e: Event) {
+  async function saveAssign(e: Event) {
     e.preventDefault();
-    const f = personForm;
-    if (!f) return;
-    const body = { name: f.name, user_id: f.user_id, debounce_seconds: Math.round(f.minutes * 60), sources: f.sources };
-    const ok = await act.run(() =>
-      f.id ? request('PATCH', `/admin/persons/${encodeURIComponent(f.id)}`, body) : request('POST', '/admin/persons', body)
-    );
+    const f = assign;
+    const userId = f?.user_id || freeUsers[0]?.id;
+    if (!f || !userId) return;
+    const ok = await act.run(() => request('PATCH', `/admin/persons/${encodeURIComponent(f.person.id)}`, { user_id: userId }));
     if (ok) {
-      personForm = null;
+      assign = null;
       await loadPersons();
     }
   }
@@ -194,16 +188,15 @@
   <p class="meta">{t('common.loading')}</p>
 {/if}
 
-<div class="head">
-  <h2>{t('admin.helpers.persons')}</h2>
-  <button type="button" onclick={() => openPerson()}>{t('admin.helpers.create_person')}</button>
-</div>
-<p class="meta intro">{t('admin.helpers.persons_intro')}</p>
-{#if act.error && !personForm && !form}<p class="error" role="alert">{act.error}</p>{/if}
-{#if loaded}
-  <DataTable columns={personColumns} rows={persons} rowKey={(p) => p.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.helpers.persons')} empty={t('admin.helpers.no_persons')}>
+{#if loaded && unassigned.length > 0}
+  <div class="head">
+    <h2>{t('admin.helpers.unassigned')}</h2>
+  </div>
+  <p class="meta intro">{t('admin.helpers.unassigned_intro')}</p>
+  {#if act.error && !assign && !form}<p class="error" role="alert">{act.error}</p>{/if}
+  <DataTable columns={personColumns} rows={unassigned} rowKey={(p) => p.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.helpers.unassigned')}>
     {#snippet actions(p)}
-      <button type="button" class="secondary" onclick={() => openPerson(p)}>{t('admin.edit')}</button>
+      <button type="button" class="secondary" onclick={() => openAssign(p)}>{t('admin.helpers.assign')}</button>
       <button type="button" class="danger" onclick={() => confirm.ask(t('admin.helpers.confirm_delete_person', { name: p.name }), () => removePerson(p), t('admin.delete'))}>{t('admin.delete')}</button>
     {/snippet}
   </DataTable>
@@ -215,29 +208,24 @@
 </div>
 <p class="meta intro">{t('admin.helpers.groups_intro')}</p>
 
-{#if personForm}
-  <Dialog title={personForm.id ? t('admin.helpers.edit_person') : t('admin.helpers.create_person')} oncancel={() => (personForm = null)}>
-    <form onsubmit={savePerson}>
-      <label class="field"><span>{t('admin.helpers.name')}</span><input bind:value={personForm.name} required maxlength="80" autocomplete="off" /></label>
-      <label class="field">
-        <span>{t('admin.helpers.user')}</span>
-        <select bind:value={personForm.user_id}>
-          <option value="">{t('admin.helpers.no_user')}</option>
-          {#each [...users].sort((a, b) => a.display_name.localeCompare(b.display_name)) as u (u.id)}<option value={u.id}>{u.display_name}</option>{/each}
-        </select>
-      </label>
-      <label class="field">
-        <span>{t('admin.helpers.sources')}</span>
-        <select multiple size="6" bind:value={personForm.sources}>
-          {#each sourceOptions as o (o.id)}<option value={o.id}>{o.text}</option>{/each}
-        </select>
-      </label>
-      <p class="meta">{t('admin.helpers.sources_hint')}</p>
-      <label class="field"><span>{t('admin.helpers.debounce')}</span><input type="number" min="0" max="1440" step="1" bind:value={personForm.minutes} required /></label>
+{#if assign}
+  <Dialog title={t('admin.helpers.assign_title', { name: assign.person.name })} oncancel={() => (assign = null)}>
+    <form onsubmit={saveAssign}>
+      <p class="meta">{t('admin.helpers.assign_hint')}</p>
+      {#if freeUsers.length === 0}
+        <p class="meta">{t('admin.helpers.no_free_user')}</p>
+      {:else}
+        <label class="field">
+          <span>{t('admin.helpers.user')}</span>
+          <select bind:value={assign.user_id} required>
+            {#each freeUsers as u (u.id)}<option value={u.id}>{u.display_name}</option>{/each}
+          </select>
+        </label>
+      {/if}
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
       <div class="actions">
-        <button type="button" class="secondary" onclick={() => (personForm = null)}>{t('common.cancel')}</button>
-        <button type="submit" disabled={act.busy}>{t('common.save')}</button>
+        <button type="button" class="secondary" onclick={() => (assign = null)}>{t('common.cancel')}</button>
+        <button type="submit" disabled={act.busy || !(assign.user_id || freeUsers[0])}>{t('common.save')}</button>
       </div>
     </form>
   </Dialog>

@@ -338,7 +338,7 @@
       "dashboards": "Create and share dashboards",
       "hardware": "Radio sticks and attached hardware",
       "automations": "Rules, sequences and schedules",
-      "helpers": "Toggles, counters, timers and persons",
+      "helpers": "Toggles, counters, timers and groups",
       "notifications": "Channels and rules for notifications",
       "haimport": "Take over automations from Home Assistant",
       "plugins": "Enable and configure integrations",
@@ -746,7 +746,12 @@
       "code": "\"Notify Me\" access code",
       "code_hint": "Enable the \"Notify Me\" skill in the Alexa app; you receive the access code by mail. On saving, HomeSphere sends a test notification.",
       "link": "Link"
-    }
+    },
+    "presence_title": "Presence",
+    "presence_hint": "These devices decide whether you are home. An administrator can change them under Administration > Users; your phone with the HomeSphere app counts automatically.",
+    "presence_none": "No devices assigned yet.",
+    "presence_state": "Currently",
+    "presence_auto": "automatic"
   },
   "admin": {
     "table": {
@@ -814,7 +819,22 @@
       "confirm_delete": "{name} will be deleted, with grants and sessions. This cannot be undone.",
       "confirm_demote": "{name} loses administrator rights.",
       "confirm_disable": "{name} will be disabled and can no longer sign in.",
-      "confirm_self": "That is you – you could lock yourself out."
+      "confirm_self": "That is you – you could lock yourself out.",
+      "presence": {
+        "title": "Presence",
+        "sources": "Devices that report presence",
+        "auto": "Automatic (phones with the HomeSphere app)",
+        "hint": "Presence sensors or person / device tracker states from Home Assistant. Hold Ctrl or Cmd to select several. The user is home as soon as one device reports \"present\" and away only when all devices have reported \"away\" for the debounce time. Unavailable devices never count as away (state \"uncertain\").",
+        "all_sensors": "Show all binary sensors",
+        "advanced": "Advanced",
+        "debounce": "Debounce time (minutes)",
+        "debounce_hint": "All devices must report \"away\" for this long before the user counts as away.",
+        "home": "Home",
+        "away": "Away",
+        "uncertain": "uncertain",
+        "unassigned_notice": "Unassigned presence entries: {n}.",
+        "unassigned_link": "Assign under Helpers"
+      }
     },
     "roles": {
       "title": "Roles",
@@ -1626,24 +1646,22 @@
       "value": "Value",
       "on": "on",
       "off": "off",
-      "persons": "Presence",
-      "persons_intro": "Persons are shown in the device \"Presence\" (one capability per person plus \"Anyone home\"). A person is home as soon as one source is on and away only when all sources have been off for the debounce time. Unavailable sources never count as away; the state is then marked uncertain.",
       "groups_manage": "Manage groups",
       "groups_intro": "Switch several lights or switches as one device, e.g. turn all living room lights red together.",
-      "create_person": "Add person",
-      "edit_person": "Edit person",
       "user": "Linked user",
-      "no_user": "None",
-      "sources": "Sources",
-      "sources_hint": "Presence sensors (binary sensors) or Home Assistant person/device tracker states. Hold Ctrl or Cmd to select several.",
-      "debounce": "Debounce (minutes)",
       "home": "home",
       "away": "away",
       "uncertain": "uncertain",
-      "no_persons": "No persons yet.",
-      "confirm_delete_person": "The person \"{name}\" will be removed from presence. Automations using it will report a missing reference.",
+      "confirm_delete_person": "The presence \"{name}\" will be deleted. Automations and widgets that use it will then report a missing reference.",
       "none": "No modes yet.",
-      "confirm_delete": "The mode \"{name}\" and its device will be deleted. Automations using it will report a missing reference."
+      "confirm_delete": "The mode \"{name}\" and its device will be deleted. Automations using it will report a missing reference.",
+      "unassigned": "Unassigned presence",
+      "unassigned_intro": "These persons date from when presence was a helper and keep working (automations and dashboards use them unchanged). Assign them to a user - sources and debounce time are kept - or delete them. Set up new presence on the user (Administration > Users).",
+      "assign": "Assign to user",
+      "assign_title": "Assign \"{name}\" to a user",
+      "assign_hint": "The presence is then named after the user; the user's phones count automatically.",
+      "no_free_user": "All users already have a presence.",
+      "sources": "Sources"
     },
     "mqtt": {
       "title": "MQTT broker",

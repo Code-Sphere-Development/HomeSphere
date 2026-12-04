@@ -338,7 +338,7 @@
       "dashboards": "Dashboards anlegen und freigeben",
       "hardware": "Funk-Sticks und angeschlossene Hardware",
       "automations": "Regeln, Abläufe und Zeitpläne",
-      "helpers": "Schalter, Zähler, Timer und Personen",
+      "helpers": "Schalter, Zähler, Timer und Gruppen",
       "notifications": "Kanäle und Regeln für Mitteilungen",
       "haimport": "Automationen aus Home Assistant übernehmen",
       "plugins": "Integrationen aktivieren und konfigurieren",
@@ -746,7 +746,12 @@
       "code": "Zugangscode von „Notify Me“",
       "code_hint": "Aktiviere in der Alexa-App den Skill „Notify Me“; den Zugangscode bekommst du per Mail. Beim Speichern schickt HomeSphere eine Test-Benachrichtigung.",
       "link": "Verknüpfen"
-    }
+    },
+    "presence_title": "Anwesenheit",
+    "presence_hint": "Diese Geräte bestimmen, ob du zu Hause bist. Ein Administrator kann sie unter Verwaltung › Benutzer ändern; dein Handy mit der HomeSphere-App zählt automatisch.",
+    "presence_none": "Noch keine Geräte zugeordnet.",
+    "presence_state": "Aktuell",
+    "presence_auto": "automatisch"
   },
   "admin": {
     "table": {
@@ -814,7 +819,22 @@
       "confirm_delete": "{name} wird gelöscht, samt Freigaben und Sitzungen. Das kann nicht rückgängig gemacht werden.",
       "confirm_demote": "{name} verliert die Administratorrechte.",
       "confirm_disable": "{name} wird deaktiviert und kann sich nicht mehr anmelden.",
-      "confirm_self": "Das bist du selbst – du könntest dich aussperren."
+      "confirm_self": "Das bist du selbst – du könntest dich aussperren.",
+      "presence": {
+        "title": "Anwesenheit",
+        "sources": "Geräte, die Anwesenheit melden",
+        "auto": "Automatisch (Handys mit der HomeSphere-App)",
+        "hint": "Präsenzsensoren oder Personen-/Geräte-Tracker aus Home Assistant. Mit Strg bzw. Cmd mehrere wählen. Der Benutzer ist zu Hause, sobald ein Gerät „anwesend“ meldet, und abwesend erst, wenn alle Geräte die Entprellzeit lang „abwesend“ melden. Nicht verfügbare Geräte zählen nie als abwesend (Zustand „unsicher“).",
+        "all_sensors": "Alle Binärsensoren anzeigen",
+        "advanced": "Erweitert",
+        "debounce": "Entprellzeit (Minuten)",
+        "debounce_hint": "So lange müssen alle Geräte „abwesend“ melden, bevor der Benutzer als abwesend gilt.",
+        "home": "Zu Hause",
+        "away": "Abwesend",
+        "uncertain": "unsicher",
+        "unassigned_notice": "Nicht zugeordnete Anwesenheit: {n}.",
+        "unassigned_link": "Zuordnen unter Helfer"
+      }
     },
     "roles": {
       "title": "Rollen",
@@ -1626,24 +1646,22 @@
       "value": "Wert",
       "on": "an",
       "off": "aus",
-      "persons": "Anwesenheit",
-      "persons_intro": "Personen erscheinen im Gerät „Anwesenheit“ (eine Fähigkeit pro Person plus „Jemand zu Hause“). Eine Person ist zu Hause, sobald eine Quelle an ist, und abwesend erst, wenn alle Quellen die Entprellzeit lang aus sind. Nicht verfügbare Quellen zählen nie als abwesend; der Zustand gilt dann als unsicher.",
       "groups_manage": "Gruppen verwalten",
       "groups_intro": "Mehrere Lichter oder Schalter als ein Gerät schalten, z. B. alle Lichter im Wohnzimmer gemeinsam rot färben.",
-      "create_person": "Person anlegen",
-      "edit_person": "Person bearbeiten",
       "user": "Verknüpfter Benutzer",
-      "no_user": "Keiner",
-      "sources": "Quellen",
-      "sources_hint": "Präsenzsensoren (Binärsensoren) oder Personen-/Geräte-Tracker-Zustände aus Home Assistant. Mit Strg bzw. Cmd mehrere wählen.",
-      "debounce": "Entprellzeit (Minuten)",
       "home": "zu Hause",
       "away": "abwesend",
       "uncertain": "unsicher",
-      "no_persons": "Noch keine Personen.",
-      "confirm_delete_person": "Die Person „{name}“ wird aus der Anwesenheit entfernt. Automationen, die sie verwenden, melden danach einen fehlenden Verweis.",
+      "confirm_delete_person": "Die Anwesenheit „{name}“ wird gelöscht. Automationen und Widgets, die sie verwenden, melden danach einen fehlenden Verweis.",
       "none": "Noch keine Modi.",
-      "confirm_delete": "Der Modus „{name}“ und sein Gerät werden gelöscht. Automationen, die ihn verwenden, melden danach einen fehlenden Verweis."
+      "confirm_delete": "Der Modus „{name}“ und sein Gerät werden gelöscht. Automationen, die ihn verwenden, melden danach einen fehlenden Verweis.",
+      "unassigned": "Nicht zugeordnete Anwesenheit",
+      "unassigned_intro": "Diese Personen stammen aus der Zeit, als Anwesenheit noch ein Helfer war, und funktionieren weiter (Automationen und Dashboards verwenden sie unverändert). Ordne sie einem Benutzer zu – Quellen und Entprellzeit bleiben – oder lösche sie. Neue Anwesenheit richtest du beim Benutzer ein (Verwaltung › Benutzer).",
+      "assign": "Benutzer zuordnen",
+      "assign_title": "„{name}“ einem Benutzer zuordnen",
+      "assign_hint": "Die Anwesenheit wird danach nach dem Benutzer benannt; die Handys des Benutzers zählen automatisch dazu.",
+      "no_free_user": "Alle Benutzer haben schon eine Anwesenheit.",
+      "sources": "Quellen"
     },
     "mqtt": {
       "title": "MQTT-Broker",

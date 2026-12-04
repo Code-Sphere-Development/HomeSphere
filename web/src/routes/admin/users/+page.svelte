@@ -3,7 +3,7 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
-  import { listRoles, listUsers, type AdminUser, type Role } from '$lib/admin/types';
+  import { listDevices, listRoles, listUsers, type AdminDevice, type AdminUser, type Role } from '$lib/admin/types';
   import { formatDate, t } from '$lib/i18n';
   import { credentialsErrorMessage, errorMessage } from '$lib/errors';
   import { app } from '$lib/stores/app';
@@ -11,9 +11,21 @@
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import RoleChoices from '$lib/components/admin/RoleChoices.svelte';
+  import UserPresenceFields, { presenceForm, type PresenceForm, type UserPresence } from '$lib/components/admin/UserPresenceFields.svelte';
 
   let users = $state<AdminUser[]>([]);
   let roles = $state<Role[]>([]);
+  let devices = $state<AdminDevice[]>([]);
+  // The presence of the users (GET /admin/persons): by user ID; persons
+  // without a user are "not assigned" and managed on the helpers page.
+  interface PersonState {
+    id: string;
+    user_id: string;
+    present: boolean;
+    uncertain: boolean;
+    sources: string[];
+  }
+  let persons = $state<PersonState[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
   const act = new Act(); // the actions of the list
@@ -24,6 +36,10 @@
     try {
       [users, roles] = await Promise.all([listUsers(), listRoles()]);
       loadError = '';
+      // Presence is an extra: the list works without it.
+      const [p, d] = await Promise.allSettled([request<{ persons: PersonState[] }>('GET', '/admin/persons'), listDevices()]);
+      persons = p.status === 'fulfilled' ? p.value.persons : [];
+      if (d.status === 'fulfilled') devices = d.value;
     } catch (e) {
       loadError = errorMessage(e);
     }
@@ -38,11 +54,20 @@
       .sort((a, b) => a.localeCompare(b))
       .join(', ');
 
+  const unassigned = $derived(persons.filter((p) => !p.user_id).length);
+  /** "Zu Hause" / "Abwesend" (+ "unsicher") of the user's presence, "–" without sources. */
+  function presenceText(u: AdminUser): string {
+    const p = persons.find((x) => x.user_id === u.id);
+    if (!p || p.sources.length === 0) return '–';
+    return (p.present ? t('admin.users.presence.home') : t('admin.users.presence.away')) + (p.uncertain ? ` (${t('admin.users.presence.uncertain')})` : '');
+  }
+
   const columns = [
     { key: 'display_name', label: t('common.display_name'), sortable: true },
     { key: 'username', label: t('common.username'), sortable: true },
     { key: 'kind', label: t('admin.users.kind'), sortable: true, value: (u: AdminUser) => t(`admin.users.kinds.${u.kind}`) },
     { key: 'roles', label: t('admin.users.roles'), value: roleNames },
+    { key: 'presence', label: t('admin.users.presence.title'), sortable: true, value: presenceText },
     { key: 'status', label: t('admin.users.status'), value: (u: AdminUser) => status(u) }
   ];
 
@@ -66,15 +91,23 @@
     is_admin: boolean;
     disabled: boolean;
     role_ids: string[];
+    presence: PresenceForm | null; // null: none (create, service account, load failed)
   }>(null);
 
   const openCreate = () => {
     formAct.error = '';
-    form = { id: '', username: '', display_name: '', kind: 'person', locale: 'de', password: '', is_admin: false, disabled: false, role_ids: [] };
+    form = { id: '', username: '', display_name: '', kind: 'person', locale: 'de', password: '', is_admin: false, disabled: false, role_ids: [], presence: null };
   };
-  const openEdit = (u: AdminUser) => {
+  const openEdit = async (u: AdminUser) => {
     formAct.error = '';
-    form = { id: u.id, username: u.username, display_name: u.display_name, kind: u.kind, locale: u.locale || 'de', password: '', is_admin: u.is_admin, disabled: u.disabled, role_ids: [...u.role_ids] };
+    form = { id: u.id, username: u.username, display_name: u.display_name, kind: u.kind, locale: u.locale || 'de', password: '', is_admin: u.is_admin, disabled: u.disabled, role_ids: [...u.role_ids], presence: null };
+    if (u.kind !== 'person') return;
+    try {
+      const p = presenceForm(await request<UserPresence>('GET', `/admin/users/${encodeURIComponent(u.id)}/presence`));
+      if (form?.id === u.id) form.presence = p;
+    } catch {
+      // The section stays away; the user can still be edited.
+    }
   };
 
   function save(e: Event) {
@@ -116,6 +149,12 @@
           role_ids: f.role_ids,
           ...(person && f.password ? { password: f.password } : {})
         });
+        if (person && f.presence) {
+          await request('PUT', `/admin/users/${encodeURIComponent(f.id)}/presence`, {
+            sources: f.presence.sources,
+            debounce_seconds: Math.round(f.presence.minutes * 60)
+          });
+        }
       }
     });
     if (ok) {
@@ -137,6 +176,9 @@
 </div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
+{#if unassigned > 0}
+  <p class="meta" role="status">{t('admin.users.presence.unassigned_notice', { n: unassigned })} <a href="/admin/helpers">{t('admin.users.presence.unassigned_link')}</a></p>
+{/if}
 
 {#if loaded}
   <DataTable
@@ -196,6 +238,7 @@
         <select bind:value={form.locale}><option value="de">Deutsch</option><option value="en">English</option></select>
       </label>
       <RoleChoices {roles} bind:selected={form.role_ids} />
+      {#if form.presence}<UserPresenceFields bind:form={form.presence} {devices} />{/if}
       {#if formAct.error}<p class="error" role="alert">{formAct.error}</p>{/if}
       <div class="actions">
         <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
