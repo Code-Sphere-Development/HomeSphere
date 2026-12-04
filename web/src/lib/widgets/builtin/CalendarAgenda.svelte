@@ -156,9 +156,14 @@
     display: grid;
     gap: var(--space-1);
   }
+  /* Sticky: "+ Termin" stays visible at the bottom edge while the list scrolls. */
   .foot {
-    margin-top: auto;
-    padding-top: var(--space-1);
+    position: sticky;
+    bottom: calc(-1 * var(--space-3));
+    z-index: 1;
+    margin: auto calc(-1 * var(--space-3)) calc(-1 * var(--space-3));
+    padding: var(--space-1) var(--space-3) var(--space-3);
+    background: var(--color-surface-raised);
   }
   @container tile (max-width: 8rem) {
     .wx span:last-child {

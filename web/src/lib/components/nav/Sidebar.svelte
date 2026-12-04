@@ -162,6 +162,8 @@
   }
   .sidebar.icon-only {
     width: var(--sidebar-compact-width);
+    /* the links stay 40 px wide (touch target) */
+    padding-inline: 0.625rem;
   }
   .sidebar.overlay {
     z-index: 30;

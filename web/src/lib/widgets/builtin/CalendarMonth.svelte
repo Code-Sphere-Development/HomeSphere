@@ -249,6 +249,11 @@
     padding: var(--space-1) var(--space-2);
     min-height: 2.25rem;
   }
+  @media (pointer: coarse), (max-width: 40rem) {
+    .nav button {
+      min-height: 2.5rem;
+    }
+  }
   .icon {
     display: inline-flex;
     align-items: center;
