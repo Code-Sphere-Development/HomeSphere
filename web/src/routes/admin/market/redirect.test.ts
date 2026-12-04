@@ -30,7 +30,7 @@ test('old marketplace, plugin and widget addresses lead to the tabs of the Markt
   render(Widgets);
   expect(nav.goto).toHaveBeenLastCalledWith('/admin/marktplatz/installiert?type=widget', { replace: true });
   render(Marktplatz);
-  expect(nav.goto).toHaveBeenLastCalledWith('/admin/marktplatz/installiert', { replace: true });
+  expect(nav.goto).toHaveBeenLastCalledWith('/admin/marktplatz/entdecken', { replace: true });
 });
 
 test('an old package address keeps its source, type and ID', () => {

@@ -14,15 +14,15 @@ const at = (path: string) => (state.page.url = new URL('http://x' + path));
 
 beforeEach(() => locale.set('de'));
 
-test('the three tabs Installiert, Entdecken, Quellen under the title "Marktplatz"', () => {
-  at('/admin/marktplatz/installiert');
+test('the three tabs Entdecken, Installiert, Quellen under the title "Marktplatz"', () => {
+  at('/admin/marktplatz/entdecken');
   render(Layout, { children: body });
   expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Marktplatz');
   const nav = screen.getByRole('navigation', { name: 'Marktplatz' });
   const links = [...nav.querySelectorAll('a')];
   expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
-    ['Installiert', '/admin/marktplatz/installiert'],
     ['Entdecken', '/admin/marktplatz/entdecken'],
+    ['Installiert', '/admin/marktplatz/installiert'],
     ['Quellen', '/admin/marktplatz/quellen']
   ]);
   expect(links.map((a) => a.getAttribute('aria-current'))).toEqual(['page', null, null]);
@@ -31,7 +31,7 @@ test('the three tabs Installiert, Entdecken, Quellen under the title "Marktplatz
 
 test('the current tab is marked on every tab', () => {
   for (const [path, index] of [
-    ['/admin/marktplatz/entdecken', 1],
+    ['/admin/marktplatz/installiert', 1],
     ['/admin/marktplatz/quellen', 2]
   ] as const) {
     at(path);

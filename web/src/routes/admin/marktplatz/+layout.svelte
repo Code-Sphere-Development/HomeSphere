@@ -8,7 +8,7 @@
   let { children }: { children: Snippet } = $props();
 
   /**
-   * The Marktplatz: one page with the tabs Installiert · Entdecken · Quellen.
+   * The Marktplatz: one page with the tabs Entdecken · Installiert · Quellen.
    * Title and tab row show on the three tabs only; a package page below
    * Entdecken has its own heading and leads back with the back link.
    */

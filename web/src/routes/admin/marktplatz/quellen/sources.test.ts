@@ -77,7 +77,7 @@ test('GitHub repositories are listed as unreviewed sources with packages, sorted
   expect(screen.getByText('Update 2.0.0')).toBeTruthy();
   expect(screen.getByText('Noch nie geprüft')).toBeTruthy();
   expect(screen.getByText('Manuell hochgeladen')).toBeTruthy();
-  const link = screen.getAllByRole('link', { name: 'Repository öffnen' })[0] as HTMLAnchorElement;
+  const link = screen.getAllByRole('link', { name: /^Repository öffnen/ })[0] as HTMLAnchorElement;
   expect(link.href).toBe('https://github.com/acme/alpha');
 });
 
@@ -97,7 +97,7 @@ test('removing a repository lists the packages and uninstalls each one', async (
   );
   render(Page);
   await waitFor(() => expect(screen.getByText('acme/alpha')).toBeTruthy());
-  await fireEvent.click(screen.getByRole('button', { name: 'Pakete entfernen' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Pakete entfernen: acme/alpha' }));
   expect(screen.getByText(/Diese Pakete werden entfernt/)).toBeTruthy();
   const dialog = screen.getByRole('dialog');
   expect(dialog.textContent).toContain('Alpha-Plugin');

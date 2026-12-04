@@ -124,8 +124,8 @@ const page = (path: string, label: string, desc: string, icon: string): AdminPag
  * (/admin/plugins/<id>) lead back to the Installiert tab.
  */
 export const MARKETPLACE_TABS: AdminPage[] = [
-  { ...page('marktplatz/installiert', 'market.tabs.installed', 'market_installed', mdiPuzzleOutline), badge: 'market_updates', related: ['/admin/plugins'] },
   page('marktplatz/entdecken', 'market.tabs.discover', 'market_discover', mdiStorefrontOutline),
+  { ...page('marktplatz/installiert', 'market.tabs.installed', 'market_installed', mdiPuzzleOutline), badge: 'market_updates', related: ['/admin/plugins'] },
   page('marktplatz/quellen', 'market.tabs.sources', 'market_sources', mdiSourceBranch)
 ];
 
@@ -223,7 +223,7 @@ export const ADMIN_AREAS: AdminArea[] = [
     label: 'market.title',
     description: 'hub.areas_desc.marketplace',
     icon: mdiStorefrontOutline,
-    defaultTab: '/admin/marktplatz/installiert',
+    defaultTab: '/admin/marktplatz/entdecken',
     pages: MARKETPLACE_TABS
   },
   {

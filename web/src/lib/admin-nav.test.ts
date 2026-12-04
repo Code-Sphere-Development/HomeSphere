@@ -30,7 +30,7 @@ test('twelve areas in a fixed order (by use); areas with one page open it, the o
     ['Automationen', '/admin/automationen'],
     ['Aufgaben', '/admin/tasks'],
     ['Kalender', '/admin/calendars'],
-    ['Marktplatz', '/admin/marktplatz/installiert'],
+    ['Marktplatz', '/admin/marktplatz/entdecken'],
     ['Apps', '/admin/apps'],
     ['Mitteilungen', '/admin/notifications'],
     ['Benutzer', '/admin/benutzer'],
@@ -125,8 +125,8 @@ test('the Marktplatz is one entry with three tabs and counts its updates; old ad
   const market = findList(plain, '/admin/marktplatz/installiert') ?? plain.children!.find((c) => c.id === 'marketplace')!;
   expect(market.tabs).toBe(true);
   expect(market.children!.map((c) => [c.label, c.href])).toEqual([
-    ['Installiert', '/admin/marktplatz/installiert'],
     ['Entdecken', '/admin/marktplatz/entdecken'],
+    ['Installiert', '/admin/marktplatz/installiert'],
     ['Quellen', '/admin/marktplatz/quellen']
   ]);
   // One entry for plugins, widget packages and the marketplace: the old pages are not listed any more.
@@ -136,8 +136,8 @@ test('the Marktplatz is one entry with three tabs and counts its updates; old ad
   expect(market.badge).toBeUndefined();
   const counted = buildAdminTree([], 'de', { market_updates: 3 }).children!.find((c) => c.id === 'marketplace')!;
   expect(counted.badge).toBe('3 Updates');
-  expect(counted.children![0].badge).toBe('3 Updates');
-  expect(counted.children![1].badge).toBeUndefined();
+  expect(counted.children![0].badge).toBeUndefined();
+  expect(counted.children![1].badge).toBe('3 Updates');
   expect(buildAdminTree([], 'de', { market_updates: 1 }).children!.find((c) => c.id === 'marketplace')!.badge).toBe('1 Update');
   // The tabs lead back to the Verwaltung; package pages to Entdecken, the plugin settings to Installiert.
   const root = buildAdminTree([], 'de', { market_updates: 3 });

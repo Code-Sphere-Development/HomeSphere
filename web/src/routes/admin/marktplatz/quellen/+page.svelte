@@ -26,6 +26,8 @@
   import OnOffSwitch from '$lib/components/controls/OnOffSwitch.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import Badge from '$lib/components/market/Badge.svelte';
+  import Icon from '$lib/components/Icon.svelte';
+  import { mdiCogOutline, mdiDeleteOutline, mdiKeyVariant, mdiOpenInNew, mdiRefresh } from '@mdi/js';
 
   /**
    * The marketplace sources (official first, then by name): add with
@@ -186,6 +188,7 @@
       await load();
     }
   }
+  const iconAttrs = (text: string, name: string) => ({ 'aria-label': `${text}: ${name}`, title: text });
 </script>
 
 <svelte:head><title>{t('market.title')} · {t('market.tabs.sources')}</title></svelte:head>
@@ -204,8 +207,8 @@
   <DataTable {columns} rows={sources} rowKey={(s) => s.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('market.sources.title')} empty={t('market.sources.empty')}>
     {#snippet cell(s, col, text)}
       {#if col.key === 'name'}
-        <span class="name">{text}</span>
-        {#if s.official}<Badge tone="accent" text={t('market.sources.official')} />{:else}<Badge text={t('market.sources.group_other')} />{/if}
+        <span class="namecell"><span class="name">{text}</span>
+        {#if s.official}<Badge tone="accent" text={t('market.sources.official')} />{:else}<Badge text={t('market.sources.group_other')} />{/if}</span>
       {:else if col.key === 'url'}
         <span class="url">{s.url}</span>
         {#if s.insecure_http}<Badge tone="warn" text={t('market.sources.http')} />{/if}
@@ -227,11 +230,11 @@
       {/if}
     {/snippet}
     {#snippet actions(s)}
-      <button type="button" class="secondary" disabled={act.busy} onclick={() => refresh(s)}>{t('market.sources.refresh')}</button>
+      <button type="button" class="icon secondary" {...iconAttrs(t('market.sources.refresh'), s.name)} disabled={act.busy} onclick={() => refresh(s)}><Icon path={mdiRefresh} size="1.1em" /></button>
       {#if !s.official}
-        <button type="button" class="secondary" disabled={act.busy} onclick={() => ((act.error = ''), (keyForm = { source: s, key: s.public_key }))}>{t('market.sources.change_key')}</button>
-        <button type="button" class="danger" disabled={act.busy} onclick={() => confirm.ask(t('market.sources.confirm_remove', { name: s.name }), () => remove(s), t('market.sources.remove'))}
-          >{t('market.sources.remove')}</button
+        <button type="button" class="icon secondary" {...iconAttrs(t('market.sources.change_key'), s.name)} disabled={act.busy} onclick={() => ((act.error = ''), (keyForm = { source: s, key: s.public_key }))}><Icon path={mdiKeyVariant} size="1.1em" /></button>
+        <button type="button" class="icon danger" {...iconAttrs(t('market.sources.remove'), s.name)} disabled={act.busy} onclick={() => confirm.ask(t('market.sources.confirm_remove', { name: s.name }), () => remove(s), t('market.sources.remove'))}
+          ><Icon path={mdiDeleteOutline} size="1.1em" /></button
         >
       {/if}
     {/snippet}
@@ -242,8 +245,8 @@
   <DataTable columns={repoColumns} rows={unofficial.github} rowKey={(g) => g.repo} defaultSort={{ key: 'repo', dir: 'asc' }} caption={t('market.sources.group_github')} empty={t('market.sources.github_empty')}>
     {#snippet cell(g, col, text)}
       {#if col.key === 'repo'}
-        <span class="name">{g.repo}</span>
-        <Badge tone="warn" text={t('market.sources.unverified')} />
+        <span class="namecell"><span class="name">{g.repo}</span>
+        <Badge tone="warn" text={t('market.sources.unverified')} /></span>
       {:else if col.key === 'packages'}
         <span class="meta">{t('market.sources.package_count', { n: g.packages.length })}</span>
         <ul class="pkgs">
@@ -263,9 +266,9 @@
       {/if}
     {/snippet}
     {#snippet actions(g)}
-      <a class="btn secondary" href={g.url} target="_blank" rel="noopener noreferrer">{t('market.sources.open_repo')}</a>
-      <button type="button" class="secondary" disabled={act.busy} onclick={() => checkRepo(g)}>{t('market.sources.check')}</button>
-      <button type="button" class="danger" disabled={act.busy} onclick={() => ((act.error = ''), (uninstalling = g))}>{t('market.sources.uninstall')}</button>
+      <a class="btn secondary icon" href={g.url} target="_blank" rel="noopener noreferrer" {...iconAttrs(t('market.sources.open_repo'), g.repo)}><Icon path={mdiOpenInNew} size="1.1em" /></a>
+      <button type="button" class="icon secondary" {...iconAttrs(t('market.sources.check'), g.repo)} disabled={act.busy} onclick={() => checkRepo(g)}><Icon path={mdiRefresh} size="1.1em" /></button>
+      <button type="button" class="icon danger" {...iconAttrs(t('market.sources.uninstall'), g.repo)} disabled={act.busy} onclick={() => ((act.error = ''), (uninstalling = g))}><Icon path={mdiDeleteOutline} size="1.1em" /></button>
     {/snippet}
   </DataTable>
 
@@ -274,8 +277,8 @@
   <DataTable columns={manualColumns} rows={unofficial.manual} rowKey={(p) => p.type + '/' + p.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('market.sources.manual_source')} empty={t('market.sources.manual_empty')}>
     {#snippet cell(p, col, text)}
       {#if col.key === 'name'}
-        <span class="name">{p.name}</span>
-        <Badge text={t('market.sources.manual_source')} />
+        <span class="namecell"><span class="name">{p.name}</span>
+        <Badge text={t('market.sources.manual_source')} /></span>
       {:else if col.key === 'version'}
         {p.version}
       {:else}
@@ -283,7 +286,7 @@
       {/if}
     {/snippet}
     {#snippet actions(p)}
-      <a class="btn secondary" href={packageAdminPath(p)}>{t('market.sources.open_package')}</a>
+      <a class="btn secondary icon" href={packageAdminPath(p)} {...iconAttrs(t('market.sources.open_package'), p.name)}><Icon path={mdiCogOutline} size="1.1em" /></a>
     {/snippet}
   </DataTable>
 {:else}
@@ -370,10 +373,16 @@
     max-width: 52rem;
     margin: calc(-1 * var(--space-2)) 0 var(--space-3);
   }
+  /* Name with its origin badge always below it, never beside. */
+  .namecell {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+  }
   .name {
     font-weight: 600;
-    margin-right: var(--space-1);
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .url {
     overflow-wrap: anywhere;
