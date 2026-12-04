@@ -2683,7 +2683,10 @@
         "teal": "Teal",
         "amber": "Amber",
         "yellow": "Yellow"
-      }
+      },
+      "max_events": "At most this many events (compact)",
+      "compact": "Compact (one line per event)",
+      "agenda_weather": "Weather per day (weather source)"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",

@@ -1,4 +1,11 @@
 <script lang="ts">
+  import { mdiWaterPercent } from '@mdi/js';
+  import { onMount } from 'svelte';
+  import { currentState } from '$lib/devices';
+  import Icon from '$lib/components/Icon.svelte';
+  import { formatNumber } from '$lib/i18n';
+  import { createCapabilityWatcher } from '$lib/live';
+  import { states } from '$lib/ws';
   import { addDays } from '$lib/recur';
   import type { CalendarEvent } from '$lib/calendar/api';
   import { agendaGroups, clockFormatter, dayFormatter, dayHeading, timeText, writableCalendars } from '$lib/calendar/format';
@@ -7,21 +14,40 @@
   import EventDialog from '$lib/components/calendar/EventDialog.svelte';
   import EventRow from '$lib/components/calendar/EventRow.svelte';
   import type { WidgetProps } from '../contract';
+  import { deviceSource } from '../device-source';
+  import { pickWeather, weatherView } from '../home-data';
+  import { weatherIcon } from '../weather-icons';
 
   /**
    * `calendar_agenda` (Termine): the events of the next days (config days,
-   * 1–30, default 7) over the calendars of calendar_ids (none: all the
+   * 1–31, default 7) over the calendars of calendar_ids (none: all the
    * viewer sees), at most max_items (default 20). Grouped by day ("Heute",
    * "Morgen", "Mi., 26. Nov."), each with its time or "Ganztägig", title,
    * location and calendar (colour dot plus name, never colour alone);
    * running events say "jetzt". A click opens the event dialog; "+ Termin"
    * shows when the viewer may write to a calendar.
+   * `compact`: one tight line per event, at most `max_events` (default 3) in
+   * all. `weather_capability_id`: a weather capability (weather contract)
+   * whose daily forecast adds a symbol with high/low to each day's heading.
    */
   let { config, host }: WidgetProps = $props();
 
   const ids = $derived(configIds(config));
-  const days = $derived(Number.isInteger(config.days) && (config.days as number) >= 1 ? Math.min(30, config.days as number) : 7);
-  const max = $derived(Number.isInteger(config.max_items) && (config.max_items as number) >= 1 ? (config.max_items as number) : 20);
+  const days = $derived(Number.isInteger(config.days) && (config.days as number) >= 1 ? Math.min(31, config.days as number) : 7);
+  const compact = $derived(config.compact === true);
+  const count = (v: unknown, def: number, top: number) => (Number.isInteger(v) && (v as number) >= 1 ? Math.min(top, v as number) : def);
+  const max = $derived(compact ? count(config.max_events, 3, 50) : count(config.max_items, 20, 100));
+
+  // Weather per day (optional): the daily forecast of the configured weather capability.
+  const wxId = $derived(typeof config.weather_capability_id === 'string' ? config.weather_capability_id : '');
+  const wxSource = $derived(wxId ? pickWeather($deviceSource.devices, wxId) : null);
+  const wxDaily = $derived(
+    wxSource ? new Map(weatherView(wxSource.cap, currentState(wxSource.cap, $states.get(wxSource.cap.id)), host.locale, host.t).daily.map((d) => [d.date, d] as const)) : new Map()
+  );
+  const watcher = createCapabilityWatcher();
+  $effect(() => watcher.set(wxSource ? [wxSource.cap.id] : []));
+  onMount(() => () => watcher.stop());
+  const deg = (v: number | null) => (v === null ? '–' : `${formatNumber(Math.round(v))}°`);
   const feed = $derived.by(() => {
     const n = days;
     return createCalendarFeed((today) => ({ from: today, to: addDays(today, n) }), ids);
@@ -45,7 +71,7 @@
   };
 </script>
 
-<div class="agenda">
+<div class="agenda" class:compact>
   {#if $feed.status === 'failed'}
     <p class="meta" role="status">{host.t('calendar.failed')}</p>
   {:else if $feed.status === 'denied'}
@@ -57,11 +83,12 @@
       <p class="meta">{days === 1 ? host.t('calendar.agenda.empty_one') : host.t('calendar.agenda.empty', { n: days })}</p>
     {:else}
       {#each groups as g (g.day)}
+        {@const wx = wxDaily.get(g.day)}
         <section class="day">
-          <h4>{dayHeading(g.day, data.today, host.t, formatDay)}</h4>
+          <h4><span>{dayHeading(g.day, data.today, host.t, formatDay)}</span>{#if wx}<span class="wx" data-testid="day-weather"><Icon path={weatherIcon(wx.condition)} size="1.25em" label={host.t(`widgets.weather.conditions.${wx.condition}`)} /><span>{deg(wx.max)} / {deg(wx.min)}</span></span>{/if}</h4>
           <ul>
             {#each g.items as it (it.event.calendar_id + '|' + it.event.occ_key)}
-              <li><EventRow event={it.event} time={timeText(it.event, host.t, formatClock, g.day)} now={$now} t={host.t} onclick={() => (dialog = { event: it.event })} /></li>
+              <li><EventRow event={it.event} time={timeText(it.event, host.t, formatClock, g.day)} now={$now} t={host.t} {compact} onclick={() => (dialog = { event: it.event })} /></li>
             {/each}
           </ul>
         </section>
@@ -95,11 +122,32 @@
     margin: 0;
   }
   h4 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
     margin: 0 0 var(--space-1);
     font-size: var(--font-size-s);
     text-transform: uppercase;
     letter-spacing: 0.03em;
     color: var(--color-text-muted);
+  }
+  .wx {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    text-transform: none;
+    letter-spacing: 0;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text);
+    white-space: nowrap;
+  }
+  .compact {
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+  }
+  .compact h4 {
+    margin-bottom: 0;
   }
   ul {
     list-style: none;
@@ -113,6 +161,9 @@
     padding-top: var(--space-1);
   }
   @container tile (max-width: 8rem) {
+    .wx span:last-child {
+      display: none;
+    }
     .agenda {
       padding: var(--space-2);
     }

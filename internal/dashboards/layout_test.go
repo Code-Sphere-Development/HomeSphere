@@ -682,8 +682,8 @@ func TestCalendarWidgetZones(t *testing.T) {
 	}
 	inSection := oneSection(WidgetV2{ID: "w1", Type: "info_calendar", W: 1, H: 1})
 	wantCode(t, Validate(inSection, 12, cat, noRefs{}), CodeZone)
-	// days is 1–30; calendar_ids holds strings.
-	for _, cfg := range []string{`{"days":0}`, `{"days":31}`, `{"calendar_ids":[1]}`, `{"max_items":0}`} {
+	// days is 1–31; calendar_ids holds strings.
+	for _, cfg := range []string{`{"days":0}`, `{"days":32}`, `{"calendar_ids":[1]}`, `{"max_items":0}`} {
 		bad := oneSection(WidgetV2{ID: "w1", Type: "calendar_agenda", W: 4, H: 5, Config: json.RawMessage(cfg)})
 		wantCode(t, Validate(bad, 12, cat, noRefs{}), CodeInvalidConfig)
 	}

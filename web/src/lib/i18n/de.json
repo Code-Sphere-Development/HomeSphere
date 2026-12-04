@@ -2683,7 +2683,10 @@
         "teal": "Petrol",
         "amber": "Bernstein",
         "yellow": "Gelb"
-      }
+      },
+      "max_events": "Höchstens so viele Termine (kompakt)",
+      "compact": "Kompakt (eine Zeile pro Termin)",
+      "agenda_weather": "Wetter pro Tag (Wetter-Quelle)"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
