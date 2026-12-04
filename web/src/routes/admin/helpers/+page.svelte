@@ -96,15 +96,21 @@
     { key: 'sources', label: t('admin.helpers.sources'), value: (p: Person) => p.sources.map(deviceText).join(', ') }
   ];
 
+  // Users loaded after the dialog opened: preselect the first one visibly.
+  $effect(() => {
+    if (assign && !assign.user_id && freeUsers[0]) assign.user_id = freeUsers[0].id;
+  });
+
   function openAssign(p: Person) {
     act.error = '';
-    assign = { person: p, user_id: '' }; // '': the first free user (the users may still be loading)
+    assign = { person: p, user_id: freeUsers[0]?.id ?? '' };
   }
 
   async function saveAssign(e: Event) {
     e.preventDefault();
     const f = assign;
-    const userId = f?.user_id || freeUsers[0]?.id;
+    // Only the user shown in the select: never a silent fallback.
+    const userId = f?.user_id;
     if (!f || !userId) return;
     const ok = await act.run(() => request('PATCH', `/admin/persons/${encodeURIComponent(f.person.id)}`, { user_id: userId }));
     if (ok) {
@@ -225,7 +231,7 @@
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
       <div class="actions">
         <button type="button" class="secondary" onclick={() => (assign = null)}>{t('common.cancel')}</button>
-        <button type="submit" disabled={act.busy || !(assign.user_id || freeUsers[0])}>{t('common.save')}</button>
+        <button type="submit" disabled={act.busy || !assign.user_id}>{t('common.save')}</button>
       </div>
     </form>
   </Dialog>

@@ -34,7 +34,7 @@
   // widens the list for sensors without a hint.
   const PRESENCE_HINTS = ['presence', 'occupancy', 'motion'];
   let allSensors = $state(false);
-  const options = $derived(
+  const listed = $derived(
     devices
       .filter((d) => !d.is_group && !d.sources.some((s) => s.plugin_id === 'helpers'))
       .flatMap((d) =>
@@ -48,7 +48,15 @@
           )
           .map((c) => ({ id: c.id, text: `${d.name} / ${c.name}` }))
       )
-      .sort((a, b) => a.text.localeCompare(b.text) || a.id.localeCompare(b.id))
+  );
+  // Every configured source stays an option, also when its device is
+  // filtered out or unknown here (not loaded, removed): the bound select must
+  // never drop a source the admin did not deselect.
+  const options = $derived(
+    [
+      ...listed,
+      ...form.sources.filter((id) => !listed.some((o) => o.id === id)).map((id) => ({ id, text: nameOf(id) }))
+    ].sort((a, b) => a.text.localeCompare(b.text) || a.id.localeCompare(b.id))
   );
   const nameOf = (id: string) => {
     for (const d of devices) {
