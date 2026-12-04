@@ -116,7 +116,7 @@ func (s *Store) Week(ctx context.Context, sub policy.Subject, listIDs []string, 
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
-	alive, err := existingPersons(ctx, s.db, mapKeys(persons))
+	alive, err := existingUsers(ctx, s.db, mapKeys(persons))
 	if err != nil {
 		return WeekView{}, err
 	}

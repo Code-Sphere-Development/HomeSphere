@@ -103,5 +103,9 @@ export function sourceLabel(l: TaskList): string {
   return t('admin.tasks.source_plugin', { plugin: l.plugin_id });
 }
 
-/** GET /admin/persons: the helper persons by name (the person a list belongs to). */
-export const listPersons = async () => (await request<{ persons: { id: string; name: string }[] }>('GET', '/admin/persons')).persons;
+/** The users a task or list can be assigned to (enabled people, no service accounts), by display name. */
+export const assignees = (users: AdminUser[]): { id: string; name: string }[] =>
+  users
+    .filter((u) => u.kind !== 'service' && !u.disabled)
+    .map((u) => ({ id: u.id, name: u.display_name }))
+    .sort((a, b) => compareNames(a.name, b.name));

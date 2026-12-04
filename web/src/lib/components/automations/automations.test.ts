@@ -83,11 +83,13 @@ describe('task triggers and the task action', () => {
     { id: 'l-kueche', name: 'Küche' }
   ];
   const TASKS = { 'l-bad': [{ id: 't-spiegel', title: 'Spiegel' }, { id: 't-wb', title: 'Waschbecken' }] };
-  const PERSONS = [
-    { id: 'p-ben', name: 'Ben' },
-    { id: 'p-anna', name: 'Anna' }
+  // Task nodes name users (by display name), not helper persons.
+  const USERS = [
+    { id: 'u-ben', display_name: 'Ben', is_admin: false, disabled: false },
+    { id: 'u-anna', display_name: 'Anna', is_admin: false, disabled: false },
+    { id: 'u-off', display_name: 'Abwesend', is_admin: false, disabled: true }
   ];
-  const props = { taskLists: LISTS, tasks: TASKS, persons: PERSONS };
+  const props = { taskLists: LISTS, tasks: TASKS, users: USERS };
 
   test('a task trigger filters by list, task of the list and person on duty', async () => {
     render(Harness, { kind: 'trigger', initial: { type: 'state' }, ...props });
@@ -101,10 +103,10 @@ describe('task triggers and the task action', () => {
     expect(opts(task).map((o) => o.textContent)).toEqual(['(jede Aufgabe)', 'Spiegel', 'Waschbecken']);
     await fireEvent.change(task, { target: { value: 't-wb' } });
     const person = screen.getByLabelText('Zuständige Person') as HTMLSelectElement;
-    // Persons by name.
+    // Users by name (disabled ones are not offered).
     expect(opts(person).map((o) => o.textContent)).toEqual(['(jede Person)', 'Anna', 'Ben']);
-    await fireEvent.change(person, { target: { value: 'p-anna' } });
-    expect(json()).toEqual({ type: 'task_completed', list_id: 'l-bad', task_id: 't-wb', person_id: 'p-anna' });
+    await fireEvent.change(person, { target: { value: 'u-anna' } });
+    expect(json()).toEqual({ type: 'task_completed', list_id: 'l-bad', task_id: 't-wb', person_id: 'u-anna' });
     // Another list drops the task filter; "any" removes a filter.
     await fireEvent.change(list, { target: { value: 'l-kueche' } });
     await fireEvent.change(person, { target: { value: '' } });
@@ -132,8 +134,8 @@ describe('task triggers and the task action', () => {
     expect(due.value).toBe('today');
     await fireEvent.change(due, { target: { value: 'in' } });
     await fireEvent.input(screen.getByLabelText('Tage'), { target: { value: '3' } });
-    await fireEvent.change(screen.getByLabelText('Zuständig'), { target: { value: 'p-ben' } });
-    expect(json()).toEqual({ type: 'task_create', list_id: 'l-kueche', title: 'Müll rausbringen', notes: 'blaue Tonne', due_in_days: 3, person_id: 'p-ben' });
+    await fireEvent.change(screen.getByLabelText('Zuständig'), { target: { value: 'u-ben' } });
+    expect(json()).toEqual({ type: 'task_create', list_id: 'l-kueche', title: 'Müll rausbringen', notes: 'blaue Tonne', due_in_days: 3, person_id: 'u-ben' });
     await fireEvent.change(due, { target: { value: 'none' } });
     await fireEvent.change(screen.getByLabelText('Zuständig'), { target: { value: '' } });
     await fireEvent.input(screen.getByLabelText('Notiz'), { target: { value: '' } });

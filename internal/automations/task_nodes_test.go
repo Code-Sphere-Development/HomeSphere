@@ -49,6 +49,30 @@ func newTaskRefs() taskRefs {
 	}}
 }
 
+// userTaskRefs adds a UserChecker: "benutzer" is a user, "anna" still a
+// (legacy) person.
+type userTaskRefs struct{ taskRefs }
+
+func (userTaskRefs) UserExists(_ context.Context, id string) (bool, error) { return id == "benutzer", nil }
+
+// The person_id of a task node names a user; an id of a helper person (an
+// automation saved earlier) stays valid, unknown ids do not.
+func TestTaskNodesAcceptUsers(t *testing.T) {
+	refs := userTaskRefs{newTaskRefs()}
+	for _, id := range []string{"benutzer", "anna"} {
+		def := eventDef(`{"type":"task_completed","person_id":"`+id+`"}`, "",
+			`{"type":"task_create","list_id":"kueche","title":"x","person_id":"`+id+`"}`)
+		if err := Validate(rule(def), refs); err != nil {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+	err := Validate(rule(eventDef(`{"type":"task_completed","person_id":"ghost"}`, "", okAction)), refs)
+	var e *Error
+	if !errors.As(err, &e) || e.Code != CodeUnknownRef || e.Path != "triggers[0].person_id" {
+		t.Errorf("unknown id: %v", err)
+	}
+}
+
 func TestTaskRefsValidation(t *testing.T) {
 	refs := newTaskRefs()
 	ok := []struct{ trigger, action string }{

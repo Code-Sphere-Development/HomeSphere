@@ -230,7 +230,8 @@ func (s *Store) normalizeList(ctx context.Context, l *List) error {
 		}
 	}
 	if l.PersonID != "" {
-		if ok, err := exists(ctx, s.db, "helper_persons", l.PersonID); err != nil {
+		l.PersonID = s.ResolveUserRef(ctx, l.PersonID)
+		if ok, err := exists(ctx, s.db, "users", l.PersonID); err != nil {
 			return err
 		} else if !ok {
 			return invalid("person_id")
@@ -405,18 +406,20 @@ func (s *Store) SetAccess(ctx context.Context, listID string, entries []AccessEn
 
 const taskCols = `id, list_id, title, notes, COALESCE(due_date,''), COALESCE(due_time,''),
 	COALESCE(assignee_id,''), recurrence, rotation, done_at, COALESCE(done_by,''), COALESCE(created_by,''),
-	created_at, updated_at, external_id, external_recurring`
+	created_at, updated_at, external_id, external_recurring, assign_name, assign_email, needs_assignment, assign_source`
 
 func scanTask(r rowScanner) (Task, error) {
 	var t Task
 	var rule, rotation, created, updated string
 	var doneAt sql.NullString
-	var extRecurring int
+	var extRecurring, needs int
 	if err := r.Scan(&t.ID, &t.ListID, &t.Title, &t.Notes, &t.DueDate, &t.DueTime, &t.AssigneeID,
-		&rule, &rotation, &doneAt, &t.DoneBy, &t.CreatedBy, &created, &updated, &t.ExternalID, &extRecurring); err != nil {
+		&rule, &rotation, &doneAt, &t.DoneBy, &t.CreatedBy, &created, &updated, &t.ExternalID, &extRecurring,
+		&t.AssignName, &t.AssignEmail, &needs, &t.AssignSource); err != nil {
 		return Task{}, err
 	}
 	t.ExternalRecurring = extRecurring != 0
+	t.NeedsAssignment = needs != 0
 	var err error
 	if t.Rule, err = ParseRule(rule); err != nil {
 		return Task{}, err
@@ -551,12 +554,16 @@ func (s *Store) normalizeTask(ctx context.Context, t *Task) error {
 		return invalid("rotation")
 	}
 	seen := map[string]bool{}
-	for _, p := range t.Rotation {
+	for i, p := range t.Rotation {
+		if p != "" {
+			p = s.ResolveUserRef(ctx, p)
+			t.Rotation[i] = p
+		}
 		if p == "" || seen[p] {
 			return invalid("rotation")
 		}
 		seen[p] = true
-		if ok, err := exists(ctx, s.db, "helper_persons", p); err != nil {
+		if ok, err := exists(ctx, s.db, "users", p); err != nil {
 			return err
 		} else if !ok {
 			return invalid("rotation")
@@ -566,7 +573,8 @@ func (s *Store) normalizeTask(ctx context.Context, t *Task) error {
 		t.AssigneeID = t.Rotation[0]
 	}
 	if t.AssigneeID != "" {
-		if ok, err := exists(ctx, s.db, "helper_persons", t.AssigneeID); err != nil {
+		t.AssigneeID = s.ResolveUserRef(ctx, t.AssigneeID)
+		if ok, err := exists(ctx, s.db, "users", t.AssigneeID); err != nil {
 			return err
 		} else if !ok {
 			return invalid("assignee_id")
@@ -639,10 +647,11 @@ func (s *Store) UpdateTaskIfUnchanged(ctx context.Context, t Task, expected time
 		return Task{}, err
 	}
 	query := `UPDATE tasks SET title = ?, notes = ?, due_date = ?, due_time = ?,
-		assignee_id = ?, recurrence = ?, rotation = ?, updated_at = ?,
+		assignee_id = ?, needs_assignment = CASE WHEN ? <> '' THEN 0 ELSE needs_assignment END,
+		recurrence = ?, rotation = ?, updated_at = ?,
 		done_at = CASE WHEN ? THEN NULL ELSE done_at END, done_by = CASE WHEN ? THEN NULL ELSE done_by END
 		WHERE id = ?`
-	args := []any{t.Title, t.Notes, nullStr(t.DueDate), nullStr(t.DueTime), nullStr(t.AssigneeID),
+	args := []any{t.Title, t.Notes, nullStr(t.DueDate), nullStr(t.DueTime), nullStr(t.AssigneeID), t.AssigneeID,
 		ruleJSON(t.Rule), rotationJSON(t.Rotation), store.FormatTime(s.now()), b2i(t.Rule != nil), b2i(t.Rule != nil), t.ID}
 	if !expected.IsZero() {
 		query += ` AND updated_at = ?`
@@ -746,6 +755,69 @@ func (s *Store) RecurringLists(ctx context.Context) (map[string]bool, error) {
 			return nil, err
 		}
 		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// ResolveUserRef maps a reference to a user: a user id stays; an id of a
+// helper person (older automations, backups and clients) becomes the user
+// linked to that person; anything else stays as it is (and fails validation
+// where it is used).
+func (s *Store) ResolveUserRef(ctx context.Context, id string) string {
+	return resolveUserRef(ctx, s.db, id)
+}
+
+func resolveUserRef(ctx context.Context, q queryer, id string) string {
+	if id == "" {
+		return ""
+	}
+	if ok, err := exists(ctx, q, "users", id); err != nil || ok {
+		return id
+	}
+	var uid sql.NullString
+	if err := q.QueryRowContext(ctx, `SELECT user_id FROM helper_persons WHERE id = ?`, id).Scan(&uid); err == nil && uid.Valid {
+		return uid.String
+	}
+	return id
+}
+
+// UserNames maps user ids to display names (the assignees of views).
+func (s *Store) UserNames(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, display_name FROM users`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = name
+	}
+	return out, rows.Err()
+}
+
+// AssignableUser is a user a task can be assigned to.
+type AssignableUser struct{ ID, Name string }
+
+// AssignableUsers returns the enabled persons (no service accounts) by
+// display name, then id.
+func (s *Store) AssignableUsers(ctx context.Context) ([]AssignableUser, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, display_name FROM users WHERE kind = 'person' AND disabled = 0
+		ORDER BY lower(trim(display_name)), id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AssignableUser
+	for rows.Next() {
+		var u AssignableUser
+		if err := rows.Scan(&u.ID, &u.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
 	}
 	return out, rows.Err()
 }

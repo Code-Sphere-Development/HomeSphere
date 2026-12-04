@@ -28,12 +28,11 @@ func seedPluginSources(t *testing.T, f *fixture) {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	seedPersons(t, f.db)
 	exec(`INSERT INTO task_lists (id, name, icon, notify_due, notify_overdue_time, created_at, updated_at,
 		source_kind, plugin_id, external_id, has_due_dates) VALUES (?, 'Haushalt', 'mdi:home', 1, '18:00', 'x', 'x', 'plugin', 'tasks', 'l1', 0)`, plugList)
 	exec(`INSERT INTO task_list_access (list_id, user_id, role_id, level) VALUES (?, ?, NULL, 'complete')`, plugList, userAnna)
 	exec(`INSERT INTO tasks (id, list_id, title, notes, assignee_id, recurrence, rotation, created_at, updated_at, external_id, external_recurring)
-		VALUES (?, ?, 'Müll raus', '', ?, '', '', 'x', 'x', 'i1', 1)`, plugTask, plugList, personAnna)
+		VALUES (?, ?, 'Müll raus', '', ?, '', '', 'x', 'x', 'i1', 1)`, plugTask, plugList, userAnna)
 	exec(`INSERT INTO calendar_sources (id, kind, name, url, username, secret, interval_min, last_error, created_at, updated_at, plugin_id)
 		VALUES (?, 'plugin', 'TasksSphere', '', '', '', 5, 'plugin_unavailable', 'x', 'x', 'tasks')`, plugCalSrc)
 	exec(`INSERT INTO calendars (id, source_id, remote_url, name, color, writable, ctag, created_at, updated_at)
@@ -63,7 +62,6 @@ func TestPluginListsAndCalendarsRoundTrip(t *testing.T) {
 	}
 
 	g := newFixture(t)
-	seedPersons(t, g.db)
 	ctx := context.Background()
 	if _, err := g.svc.Import(ctx, first, ImportOptions{}); err != nil {
 		t.Fatal(err)
@@ -114,7 +112,6 @@ func TestImportPluginSourcesRejectsAndIgnores(t *testing.T) {
 
 	// A file cannot add local tasks to a plugin list.
 	g := newFixture(t)
-	seedPersons(t, g.db)
 	b2 := Bundle{}
 	for k, v := range b {
 		b2[k] = v

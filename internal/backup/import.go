@@ -1317,7 +1317,7 @@ func (im *importer) taskLists(in *input) error {
 		var person string
 		if l.PersonID != nil {
 			var err error
-			if person, err = im.existingOrEmpty("helper_persons", *l.PersonID); err != nil {
+			if person, err = im.userRef(*l.PersonID); err != nil {
 				return err
 			}
 		}
@@ -1389,8 +1389,31 @@ func (im *importer) taskAccess(l TaskList) error {
 	return nil
 }
 
+// userRef returns id if it is a user here; an id of a helper person (exports
+// from before tasks named users) becomes that person's user; "" otherwise.
+func (im *importer) userRef(id string) (string, error) {
+	if id == "" {
+		return "", nil
+	}
+	if ok, err := im.exists("users", id); err != nil || ok {
+		if ok {
+			return id, nil
+		}
+		return "", err
+	}
+	var uid sql.NullString
+	err := im.tx.QueryRowContext(im.ctx, `SELECT user_id FROM helper_persons WHERE id = ?`, id).Scan(&uid)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !uid.Valid {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return im.existingOrEmpty("users", uid.String)
+}
+
 // tasks imports tasks.yaml (absent in older exports) after the lists.
-// Person references (assignee, rotation) that do not exist here are
+// User references (assignee, rotation) that do not exist here are
 // dropped; a task in the file is open afterwards, even if it was done here.
 func (im *importer) tasks(in *input) error {
 	if err := uniqueIDs("task", in.Tasks, func(t Task) string { return t.ID }); err != nil {
@@ -1443,7 +1466,7 @@ func (im *importer) tasks(in *input) error {
 		}
 		var rotation []string
 		for _, p := range t.Rotation {
-			if p, err := im.existingOrEmpty("helper_persons", p); err != nil {
+			if p, err := im.userRef(p); err != nil {
 				return err
 			} else if p != "" && !slices.Contains(rotation, p) {
 				rotation = append(rotation, p)
@@ -1454,19 +1477,27 @@ func (im *importer) tasks(in *input) error {
 			raw, _ := json.Marshal(rotation)
 			rotationJSON = string(raw)
 		}
-		assignee, err := im.existingOrEmpty("helper_persons", t.AssigneeID)
+		assignee, err := im.userRef(t.AssigneeID)
 		if err != nil {
 			return err
 		}
+		// An assignee that does not exist here keeps the name the export
+		// carried: the task then needs an assignment.
+		assignName := ""
+		if assignee == "" {
+			assignName = strings.TrimSpace(t.AssignName)
+		}
 		if err := im.exec("task", t.ID, `INSERT INTO tasks
-			(id, list_id, title, notes, due_date, due_time, assignee_id, recurrence, rotation, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			(id, list_id, title, notes, due_date, due_time, assignee_id, recurrence, rotation, created_at, updated_at,
+				assign_name, needs_assignment)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET list_id = excluded.list_id, title = excluded.title, notes = excluded.notes,
 				due_date = excluded.due_date, due_time = excluded.due_time, assignee_id = excluded.assignee_id,
 				recurrence = excluded.recurrence, rotation = excluded.rotation, done_at = NULL, done_by = NULL,
-				updated_at = excluded.updated_at`,
+				updated_at = excluded.updated_at, assign_name = excluded.assign_name,
+				needs_assignment = excluded.needs_assignment`,
 			t.ID, t.ListID, t.Title, t.Notes, nullable(t.DueDate), nullable(t.DueTime), nullable(assignee),
-			rule, rotationJSON, im.now, im.now); err != nil {
+			rule, rotationJSON, im.now, im.now, assignName, b2i(assignName != "")); err != nil {
 			return err
 		}
 	}

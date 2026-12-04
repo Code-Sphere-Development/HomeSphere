@@ -50,6 +50,11 @@ export interface Task {
   assignee_id: string;
   /** The assignee's name ("" without one). */
   assignee_name: string;
+  /** No unique user could be matched to the assignee the source named (or an earlier person has no user): an admin assigns it. */
+  needs_assignment: boolean;
+  /** What the source sent (or the earlier person's name): shown beside the badge. */
+  assign_name: string;
+  assign_email: string;
   recurrence: Rule | null;
   rotation: string[];
   done_at: string | null;
@@ -110,7 +115,7 @@ export interface PlatformDay {
   next_day_in_ms?: number;
 }
 
-/** A helper person (who can be assigned or take turns). */
+/** A user (who can be assigned or take turns). */
 export interface Person {
   id: string;
   name: string;
@@ -172,9 +177,9 @@ export async function loadWeek(listIds: string[], start: string): Promise<WeekVi
   return request<WeekView>('GET', `/tasks/week?${q}`);
 }
 
-/** GET /tasks/persons: helper persons by name to choose from (all for editors of a list, else those the viewer's tasks name). */
+/** GET /tasks/users: users by display name to choose from (all for editors of a list, else those the viewer's tasks name). */
 export async function loadTaskPersons(): Promise<Person[]> {
-  return (await request<{ persons: Person[] }>('GET', '/tasks/persons')).persons;
+  return (await request<{ users: Person[] }>('GET', '/tasks/users')).users;
 }
 
 /**
@@ -371,10 +376,22 @@ export async function loadDueCounts(): Promise<DueCounts> {
 /** The due counts of info_tasks, reloaded on every change of any list and at the platform's day change. */
 export const taskDue = createFeed(loadDueCounts, () => true);
 
-/** The helper persons (names of assignees and rotations). */
+/** The users (names of assignees and rotations). */
 export const taskPersons = createFeed(loadTaskPersons, () => false);
 
 // Display.
+
+/** What the source sent as the responsible one ("Anna <anna@x.de>"), "" if nothing. */
+export function sentAssignee(task: Pick<Task, 'assign_name' | 'assign_email'>): string {
+  return [task.assign_name, task.assign_email && (task.assign_name ? `<${task.assign_email}>` : task.assign_email)].filter(Boolean).join(' ');
+}
+
+/** The badge text of a task needing an assignment ("" for any other task). */
+export function needsAssignmentText(t: (key: string, params?: Record<string, string | number>) => string, task: Task): string {
+  if (!task.needs_assignment) return '';
+  const sent = sentAssignee(task);
+  return sent ? t('tasks.list.needs_assignment_sent', { sent }) : t('tasks.list.needs_assignment');
+}
 
 type Tr = (key: string, params?: Record<string, string | number>) => string;
 

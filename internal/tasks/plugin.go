@@ -309,6 +309,8 @@ type mirrorOpts struct {
 	// reconciliation and the completion of this user set it; the answer to
 	// an edit or a reopen never counts as a completion.
 	detect bool
+	// dir caches the users for automatic assignment (nil: loaded when needed).
+	dir *dirCache
 }
 
 func cutRunes(s string, n int) string {
@@ -413,15 +415,21 @@ func (s *Store) syncItem(ctx context.Context, tx *sql.Tx, l List, ex *Task, it p
 			}
 			doneAt = store.FormatTime(t)
 		}
+		asg, err := newAssignment(ctx, tx, it, o)
+		if err != nil {
+			return id, false, nil, err
+		}
 		if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(id, list_id, title, notes, due_date, due_time, assignee_id,
-			recurrence, rotation, done_at, created_by, created_at, updated_at, external_id, external_recurring)
-			VALUES (?,?,?,?,?,?,?,'','',?,?,?,?,?,?)`, id, l.ID, it.Title, it.Notes, nullStr(it.DueDate), nullStr(it.DueTime),
-			nullStr(o.assignee), doneAt, nullStr(o.createdBy), stamp, stamp, it.ID, b2i(it.Recurring)); err != nil {
+			recurrence, rotation, done_at, created_by, created_at, updated_at, external_id, external_recurring,
+			assign_name, assign_email, assign_source, needs_assignment)
+			VALUES (?,?,?,?,?,?,?,'','',?,?,?,?,?,?,?,?,?,?)`, id, l.ID, it.Title, it.Notes, nullStr(it.DueDate), nullStr(it.DueTime),
+			nullStr(asg.assignee), doneAt, nullStr(o.createdBy), stamp, stamp, it.ID, b2i(it.Recurring),
+			asg.name, asg.email, asg.source, b2i(asg.needs)); err != nil {
 			return id, false, nil, err
 		}
 		// What was completed before the task was mirrored is history, not news.
 		if it.Completions != nil {
-			_, err = s.recordCompletions(ctx, tx, l, Task{ID: id, CreatedAt: now, AssigneeID: o.assignee}, it.Completions, now, false)
+			_, err = s.recordCompletions(ctx, tx, l, Task{ID: id, CreatedAt: now, AssigneeID: asg.assignee}, it.Completions, now, false)
 		}
 		return id, true, nil, err
 	}
@@ -465,6 +473,11 @@ func (s *Store) syncItem(ctx context.Context, tx *sql.Tx, l List, ex *Task, it p
 			it.Title, it.Notes, nullStr(it.DueDate), nullStr(it.DueTime), b2i(it.Recurring), doneAtV, doneByV, stamp, ex.ID); err != nil {
 			return id, false, nil, err
 		}
+		changed = true
+	}
+	if ch, err := updateAssignment(ctx, tx, ex, it, now, o); err != nil {
+		return id, false, nil, err
+	} else if ch {
 		changed = true
 	}
 	if completed {
@@ -533,6 +546,7 @@ func (s *Store) reconcile(ctx context.Context, tx *sql.Tx, l List, items []provi
 		return false, nil, err
 	}
 	seen := map[string]bool{}
+	dir := &dirCache{}
 	for _, raw := range items {
 		it, ok := cleanItem(raw)
 		if !ok || seen[it.ID] {
@@ -548,7 +562,7 @@ func (s *Store) reconcile(ctx context.Context, tx *sql.Tx, l List, items []provi
 				}
 			}
 		}
-		o := mirrorOpts{detect: true}
+		o := mirrorOpts{detect: true, dir: dir}
 		if it.ID == doneByExt {
 			o.doneBy = doneBy
 		}
@@ -1005,8 +1019,10 @@ func (s *Store) updatePluginTask(ctx context.Context, l List, t Task, expected t
 			}
 		}
 		if t.AssigneeID != ex.AssigneeID {
-			_, err = tx.ExecContext(ctx, `UPDATE tasks SET assignee_id = ?, updated_at = ? WHERE id = ?`,
-				nullStr(t.AssigneeID), store.FormatTime(now), ex.ID)
+			// A manual assignment settles "assignment needed".
+			_, err = tx.ExecContext(ctx, `UPDATE tasks SET assignee_id = ?, updated_at = ?,
+				needs_assignment = CASE WHEN ? <> '' THEN 0 ELSE needs_assignment END WHERE id = ?`,
+				nullStr(t.AssigneeID), store.FormatTime(now), t.AssigneeID, ex.ID)
 		}
 		return err
 	})

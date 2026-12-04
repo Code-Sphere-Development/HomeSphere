@@ -106,6 +106,11 @@ export class EditorEnv {
     if (failed) throw (failed as PromiseRejectedResult).reason;
   }
 
+  /** The users a task can be assigned to (enabled), by display name. */
+  get assignableUsers(): UserRef[] {
+    return byName(this.users.filter((u) => !u.disabled), (u) => u.display_name);
+  }
+
   /**
    * Whether a user is an enabled administrator, as the core counts it; undefined
    * while the users could not be loaded (then the core decides).
@@ -134,6 +139,7 @@ export class EditorEnv {
       cap: (id) => this.cap(id),
       mode: (id) => this.modes.find((m) => m.id === id)?.name,
       person: (id) => this.persons.find((p) => p.id === id)?.name,
+      taskUser: (id) => this.users.find((u) => u.id === id)?.display_name ?? this.persons.find((p) => p.id === id)?.name,
       user: (id) => this.users.find((u) => u.id === id)?.display_name,
       role: (id) => this.roles.find((r) => r.id === id)?.name,
       taskList: (id) => this.taskLists.find((l) => l.id === id)?.name,

@@ -4,7 +4,7 @@
   import ActionEditor from './ActionEditor.svelte';
   import ConditionEditor from './ConditionEditor.svelte';
   import TriggerEditor from './TriggerEditor.svelte';
-  import { byName, EditorEnv, setEnv, type CalendarRef, type PersonRef, type TaskListRef, type TaskRef } from './env.svelte';
+  import { byName, EditorEnv, setEnv, type CalendarRef, type PersonRef, type TaskListRef, type UserRef, type TaskRef } from './env.svelte';
 
   let {
     kind,
@@ -12,6 +12,7 @@
     caps = [],
     ownerIsAdmin = true,
     persons = [],
+    users = [{ id: 'u1', display_name: 'Anna', is_admin: false, disabled: false }],
     taskLists = [],
     tasks = {},
     calendars = []
@@ -21,6 +22,7 @@
     caps?: CapRef[];
     ownerIsAdmin?: boolean;
     persons?: PersonRef[];
+    users?: UserRef[];
     taskLists?: TaskListRef[];
     tasks?: Record<string, TaskRef[]>;
     calendars?: CalendarRef[];
@@ -31,7 +33,8 @@
   env.caps = caps;
   // svelte-ignore state_referenced_locally
   env.ownerIsAdmin = ownerIsAdmin;
-  env.users = [{ id: 'u1', display_name: 'Anna', is_admin: false, disabled: false }];
+  // svelte-ignore state_referenced_locally
+  env.users = users;
   // svelte-ignore state_referenced_locally
   env.persons = byName(persons, (p) => p.name);
   // svelte-ignore state_referenced_locally

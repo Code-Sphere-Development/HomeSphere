@@ -33,6 +33,12 @@ type TaskChecker interface {
 	TaskListOf(ctx context.Context, taskID string) (listID string, ok bool, err error)
 }
 
+// UserChecker is implemented by a RefChecker that knows the users (the
+// person_id of task nodes is a user).
+type UserChecker interface {
+	UserExists(ctx context.Context, id string) (bool, error)
+}
+
 // CalendarChecker is implemented by a RefChecker that knows the calendars
 // (internal/calendar). A RefChecker without it treats every calendar as
 // unknown (fail closed).
@@ -116,6 +122,14 @@ func (r registryRefs) ModeExists(ctx context.Context, id string) (bool, error) {
 func (r registryRefs) PersonExists(ctx context.Context, id string) (bool, error) {
 	_, err := r.h.Person(ctx, id)
 	return found(err, helpers.ErrNotFound)
+}
+
+func (r registryRefs) UserExists(ctx context.Context, id string) (bool, error) {
+	if r.users == nil {
+		return false, nil
+	}
+	_, err := r.users.GetUser(ctx, id)
+	return found(err, identity.ErrNotFound)
 }
 
 func found(err, notFound error) (bool, error) {

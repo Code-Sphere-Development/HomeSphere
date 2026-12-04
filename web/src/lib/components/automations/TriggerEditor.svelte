@@ -223,8 +223,8 @@
       <Field label={t('automations.fields.person_on_duty')} issues={at('person_id')}>
         <select value={str(node, 'person_id')} onchange={(e) => setFilter('person_id', e.currentTarget.value)}>
           <option value="">{t('automations.task_any_person')}</option>
-          {#each env.persons as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-          {#each missingIds(str(node, 'person_id') ? [str(node, 'person_id')] : [], env.persons) as id (id)}<option value={id}>{t('automations.unknown_option', { id })}</option>{/each}
+          {#each env.assignableUsers as u (u.id)}<option value={u.id}>{u.display_name}</option>{/each}
+          {#each missingIds(str(node, 'person_id') ? [str(node, 'person_id')] : [], env.assignableUsers) as id (id)}<option value={id}>{t('automations.unknown_option', { id })}</option>{/each}
         </select>
       </Field>
     </div>

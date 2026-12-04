@@ -259,9 +259,11 @@ type TaskRule struct {
 }
 
 // Task is an entry of tasks.yaml: an open one-off or a recurring task
-// (completed one-off tasks are history and not exported). Persons are
-// helper persons, which are not exported: the import keeps the references
-// to persons that exist and drops the others.
+// (completed one-off tasks are history and not exported). Assignee and
+// rotation are users; the import keeps the references to users that exist
+// and drops the others (an older export names helper persons, mapped to their
+// users). AssignName is the name the source or the earlier person gave of a
+// task still needing an assignment.
 type Task struct {
 	ID         string    `yaml:"id"`
 	ListID     string    `yaml:"list_id"`
@@ -272,6 +274,7 @@ type Task struct {
 	AssigneeID string    `yaml:"assignee_id,omitempty"`
 	Recurrence *TaskRule `yaml:"recurrence,omitempty"`
 	Rotation   []string  `yaml:"rotation,omitempty"`
+	AssignName string    `yaml:"assign_name,omitempty"`
 }
 
 // CalendarSource is an entry of calendars.yaml: a CalDAV account or ICS
@@ -1114,7 +1117,7 @@ func loadTasks(ctx context.Context, q querier, c *config) error {
 	return scanAll(ctx, q, func(r *sql.Rows) error {
 		var x Task
 		var rule, rotation string
-		if err := r.Scan(&x.ID, &x.ListID, &x.Title, &x.Notes, &x.DueDate, &x.DueTime, &x.AssigneeID, &rule, &rotation); err != nil {
+		if err := r.Scan(&x.ID, &x.ListID, &x.Title, &x.Notes, &x.DueDate, &x.DueTime, &x.AssigneeID, &rule, &rotation, &x.AssignName); err != nil {
 			return err
 		}
 		if rule != "" {
@@ -1131,5 +1134,6 @@ func loadTasks(ctx context.Context, q querier, c *config) error {
 		c.Tasks = append(c.Tasks, x)
 		return nil
 	}, `SELECT id, list_id, title, notes, COALESCE(due_date,''), COALESCE(due_time,''), COALESCE(assignee_id,''),
-		recurrence, rotation FROM tasks WHERE done_at IS NULL AND external_id = '' ORDER BY id`)
+		recurrence, rotation, CASE WHEN needs_assignment = 1 THEN assign_name ELSE '' END
+		FROM tasks WHERE done_at IS NULL AND external_id = '' ORDER BY id`)
 }

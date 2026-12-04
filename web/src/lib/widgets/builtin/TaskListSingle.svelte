@@ -6,7 +6,7 @@
   import TaskDialog from '$lib/components/tasks/TaskDialog.svelte';
   import UndoBar from '$lib/components/tasks/UndoBar.svelte';
   import { iconPath } from '$lib/icons';
-  import { atLeast, completeTask, createFeed, createTask, dueText, loadTaskList, reopenTask, undoTask, type ListWithTasks, type Task } from '$lib/tasks';
+  import { atLeast, completeTask, createFeed, createTask, dueText, loadTaskList, needsAssignmentText, reopenTask, undoTask, type ListWithTasks, type Task } from '$lib/tasks';
   import type { WidgetProps } from '../contract';
 
   /**
@@ -167,6 +167,9 @@
                     <Icon path={mdiAccount} size="0.95rem" />{task.assignee_name}
                   </span>
                 {/if}
+                {#if task.needs_assignment}
+                  <span class="needs" title={needsAssignmentText(host.t, task)}>{needsAssignmentText(host.t, task)}</span>
+                {/if}
                 {#if task.recurring}
                   <span class="rec"><Icon path={mdiRepeat} size="0.95rem" label={host.t('tasks.list.recurring')} /></span>
                 {/if}
@@ -316,6 +319,13 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
+  }
+  .needs {
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-warn, currentColor);
+    border-radius: var(--radius-s, 4px);
+    color: var(--color-warn, inherit);
+    font-weight: 600;
   }
   /* Overdue is also written out ("überfällig seit …"); the colour only adds to it. */
   .overdue .due {

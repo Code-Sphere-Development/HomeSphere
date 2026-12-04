@@ -216,8 +216,11 @@ func (a *Automations) dispatch(ctx context.Context, typ string, oc CompletedEven
 	var ws []*taskWatch
 	for w := range a.watches {
 		n := w.n
+		// person_id of a task trigger is a user id; automations saved when
+		// tasks still named helper persons carry a person id, mapped here
+		// to the person's user.
 		if n.Type == typ && (n.ListID == "" || n.ListID == oc.ListID) && (n.TaskID == "" || n.TaskID == oc.TaskID) &&
-			(n.PersonID == "" || n.PersonID == oc.PersonID) {
+			(n.PersonID == "" || a.st.ResolveUserRef(ctx, n.PersonID) == oc.PersonID) {
 			ws = append(ws, w)
 		}
 	}

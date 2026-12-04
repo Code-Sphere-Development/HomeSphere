@@ -427,3 +427,28 @@ func TestTaskListAllows(t *testing.T) {
 		t.Fatalf("missing task: %v %v", ok, err)
 	}
 }
+
+// An automation saved while tasks still named helper persons carries a
+// person id in person_id: the filter maps it to the person's user.
+func TestTaskTriggerAcceptsLegacyPersonID(t *testing.T) {
+	ctx := context.Background()
+	f := newAutoFixture(t)
+	l := f.list("Bad")
+	f.access(l, AccessEntry{UserID: "u1", Level: LevelView})
+	f.exec(`INSERT INTO helper_persons(id, name, user_id, created_at) VALUES ('hp1','Eins','p1','x')`)
+	f.arm("legacy", "u1", automations.Node{Type: "task_completed", PersonID: "hp1"})
+	f.arm("current", "u1", automations.Node{Type: "task_completed", PersonID: "p1"})
+
+	f.auto.dispatch(ctx, triggerTaskCompleted, CompletedEvent{ListID: l.ID, TaskID: "t", PersonID: "p2"})
+	if fs := f.drain(); len(fs) != 0 {
+		t.Fatalf("fired for another user: %+v", fs)
+	}
+	f.auto.dispatch(ctx, triggerTaskCompleted, CompletedEvent{ListID: l.ID, TaskID: "t", PersonID: "p1"})
+	got := map[string]bool{}
+	for _, x := range f.drain() {
+		got[x.rule] = true
+	}
+	if len(got) != 2 || !got["legacy"] || !got["current"] {
+		t.Fatalf("fired %v, want both rules", got)
+	}
+}

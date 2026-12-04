@@ -506,6 +506,8 @@ export interface RefLookup {
   capability?: (id: string) => { security_relevant: boolean; require_pin: boolean } | undefined;
   modeExists?: (id: string) => boolean;
   personExists?: (id: string) => boolean;
+  /** Whether a user exists (task nodes name users; a helper person id of an older rule stays valid). */
+  userExists?: (id: string) => boolean;
   /** Whether a task list exists (the owner's level on it is the core's to judge). */
   taskListExists?: (id: string) => boolean;
   /** Whether a calendar exists (the owner's level on it is the core's to judge). */
@@ -701,7 +703,8 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
   }
 
   function personRef(id: string, path: string) {
-    if (id && refs.personExists && !refs.personExists(id)) bad('unknown_ref', path);
+    if (!id || refs.userExists?.(id)) return;
+    if (refs.personExists && !refs.personExists(id)) bad('unknown_ref', path);
   }
 
   function taskCreate(n: Node, path: string) {
@@ -897,6 +900,8 @@ export interface SummaryRefs {
   cap(id: string): CapRef | undefined;
   mode(id: string): string | undefined;
   person(id: string): string | undefined;
+  /** Name of the user (or, for an older rule, the helper person) a task node names. */
+  taskUser?(id: string): string | undefined;
   user(id: string): string | undefined;
   role(id: string): string | undefined;
   /** Names of task lists and tasks, where known. */
@@ -1024,7 +1029,7 @@ function taskTriggerText(r: SummaryRefs, n: Node): string {
   else if (list) s = t(`automations.sum.task_${kind}_list`, { list: listName(r, list) });
   else s = t(`automations.sum.task_${kind}`);
   const person = str(n, 'person_id');
-  return person ? `${s} (${t('automations.sum.task_person', { name: r.person(person) ?? t('automations.sum.unknown_person') })})` : s;
+  return person ? `${s} (${t('automations.sum.task_person', { name: (r.taskUser ?? r.person)(person) ?? t('automations.sum.unknown_person') })})` : s;
 }
 
 /** When a created task is due ("fällig heute", "fällig in 3 Tagen", "ohne Fälligkeit"). */
