@@ -264,6 +264,9 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
     fail('invalid init');
     return;
   }
+  // Defense in depth: only allow safe element names from untrusted init data.
+  // Keep custom elements (must contain "-"), otherwise fall back to a safe host element.
+  const safeElement = /^[a-z][a-z0-9._-]*-[a-z0-9._-]*$/.test(element) ? element : 'div';
 
   const base = new URL('.', doc.baseURI).href;
   let defined = false;
@@ -273,7 +276,7 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
   function mountWidget() {
     if (kind !== 'widget' || el || !defined || !props) return;
     host = createFrameHost(client, () => props?.bound ?? [], states, listeners, () => lang, base);
-    el = doc.createElement(element as string) as HTMLElement & Record<string, unknown>;
+    el = doc.createElement(safeElement) as HTMLElement & Record<string, unknown>;
     el.style.display = 'block';
     el.style.height = '100%';
     setProps();
@@ -329,7 +332,7 @@ export function runFrame(win: Window, init: Partial<InitData>, port: MessagePort
   function mountPage() {
     // Margins of the content stay inside the body, so its height is the page's.
     body.style.display = 'flow-root';
-    body.replaceChildren(doc.createElement(element as string));
+    body.replaceChildren(doc.createElement(safeElement));
     let last = -1;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const report = () => {
