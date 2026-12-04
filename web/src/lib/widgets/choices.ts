@@ -1,10 +1,11 @@
 import type { Choice, Choices } from '$lib/admin/schema';
 import type { Device } from '$lib/devices';
 import { compareNames } from '$lib/floors';
-import { areaName, isTemperature, isWeatherCap, rowName, visibleCaps } from './home-data';
+import { t } from '$lib/i18n';
+import { areaName, isMeasure, isTemperature, isWeatherCap, rowName, visibleCaps } from './home-data';
 
 /** The formats of widget config schemas that are choices among the viewer's devices. */
-export const DEVICE_FORMATS = ['capability', 'area', 'weather-capability', 'temperature-capability', 'humidity-capability', 'presence-capability', 'battery-capability'] as const;
+export const DEVICE_FORMATS = ['capability', 'area', 'weather-capability', 'temperature-capability', 'measure-capability', 'humidity-capability', 'presence-capability', 'battery-capability'] as const;
 
 /**
  * The choice sets for the formats of DEVICE_FORMATS, from the viewer's own
@@ -18,6 +19,7 @@ export function deviceChoices(devices: Device[]): Choices {
   const temps: Choice[] = [];
   const batteries: Choice[] = [];
   const hums: Choice[] = [];
+  const measures: Choice[] = [];
   const presences: Choice[] = [];
   const all: Choice[] = [];
   for (const { device, cap } of visibleCaps(devices)) {
@@ -31,6 +33,10 @@ export function deviceChoices(devices: Device[]): Choices {
     if (cap.type === 'sensor' && cap.display_type === 'humidity') hums.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
     if (cap.type === 'binary_sensor' && (cap.display_type === 'presence' || cap.display_type === 'motion'))
       presences.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
+    if (isMeasure(cap) || isTemperature(cap)) {
+      const kind = cap.display_type === 'temperature' ? '' : ` · ${t(`widgets.sensor_kinds.${cap.display_type}`)}`;
+      measures.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') + kind });
+    }
     if (isTemperature(cap)) temps.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
   }
   const byLabel = (a: Choice, b: Choice) => compareNames(a.label, b.label) || a.value.localeCompare(b.value);
@@ -39,6 +45,7 @@ export function deviceChoices(devices: Device[]): Choices {
     area: [...areas].map(([value, label]) => ({ value, label })).sort(byLabel),
     'weather-capability': weather.sort(byLabel),
     'temperature-capability': temps.sort(byLabel),
+    'measure-capability': measures.sort(byLabel),
     'humidity-capability': hums.sort(byLabel),
     'presence-capability': presences.sort(byLabel),
     'battery-capability': batteries.sort(byLabel)

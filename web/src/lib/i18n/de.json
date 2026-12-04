@@ -772,7 +772,8 @@
       "max_items": "Höchstens {n} Einträge.",
       "unique": "Jeder Eintrag darf nur einmal vorkommen.",
       "one_per_line": "Ein Eintrag pro Zeile.",
-      "icon": "Unbekanntes Symbol (z. B. mdi:door)."
+      "icon": "Unbekanntes Symbol (z. B. mdi:door).",
+      "color": "Bitte eine Farbe der Palette wählen."
     },
     "add": "Hinzufügen",
     "all": "Alle",
@@ -2455,6 +2456,10 @@
     "timer": {
       "idle": "Aus",
       "paused": "Pausiert"
+    },
+    "sensor_kinds": {
+      "humidity": "Luftfeuchte",
+      "pressure": "Luftdruck"
     }
   },
   "editor": {
@@ -2661,6 +2666,23 @@
       "tile_layouts": {
         "horizontal": "Symbol links",
         "vertical": "Symbol über dem Namen"
+      },
+      "show_sparkline": "Verlauf der letzten 24 Stunden im Hintergrund",
+      "entry_colors": "Farben",
+      "color_none": "Keine",
+      "colors": {
+        "blue": "Blau",
+        "green": "Grün",
+        "violet": "Violett",
+        "cyan": "Cyan",
+        "orange": "Orange",
+        "pink": "Pink",
+        "red": "Rot",
+        "indigo": "Indigo",
+        "slate": "Schiefer",
+        "teal": "Petrol",
+        "amber": "Bernstein",
+        "yellow": "Gelb"
       }
     },
     "errors": {

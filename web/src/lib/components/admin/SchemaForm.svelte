@@ -2,6 +2,7 @@
   import { analyze, build, draftOf, MASK, validate, type Choices, type Draft, type Translations } from '$lib/admin/schema';
   import { t } from '$lib/i18n';
   import { ICON_NAMES, iconPath, normalizeIcon } from '$lib/icons';
+  import { PALETTE, paletteVar } from '$lib/palette';
   import Icon from '../Icon.svelte';
 
   /**
@@ -128,7 +129,15 @@
               {@const cur = textMap(f.name)[o.value] ?? ''}
               <label class="entry">
                 <span class="entry-name">{o.label}</span>
-                {#if f.mapKind === 'icon'}
+                {#if f.mapKind === 'color'}
+                  <span class="iconrow">
+                    <select value={cur} aria-label={o.label} onchange={(e) => setEntry(f.name, o.value, e.currentTarget.value)}>
+                      <option value="">{t('editor.config.color_none')}</option>
+                      {#each PALETTE as c (c)}<option value={c}>{t(`editor.config.colors.${c}`)}</option>{/each}
+                    </select>
+                    {#if paletteVar(cur)}<span class="swatch" style:background={paletteVar(cur)} aria-hidden="true"></span>{/if}
+                  </span>
+                {:else if f.mapKind === 'icon'}
                   <span class="iconrow">
                     <input type="text" list="{id}-names" autocomplete="off" placeholder="mdi:…" value={cur} oninput={(e) => setEntry(f.name, o.value, e.currentTarget.value)} />
                     {#if normalizeIcon(cur)}<Icon path={iconPath(normalizeIcon(cur))} />{/if}
@@ -263,6 +272,12 @@
   .iconrow input {
     flex: 1;
     min-width: 0;
+  }
+  .swatch {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 50%;
   }
   .picked {
     display: flex;

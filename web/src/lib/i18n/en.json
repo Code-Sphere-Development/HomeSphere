@@ -772,7 +772,8 @@
       "max_items": "At most {n} entries.",
       "unique": "Every entry may occur only once.",
       "one_per_line": "One entry per line.",
-      "icon": "Unknown icon (e.g. mdi:door)."
+      "icon": "Unknown icon (e.g. mdi:door).",
+      "color": "Please choose a colour of the palette."
     },
     "add": "Add",
     "all": "All",
@@ -2455,6 +2456,10 @@
     "timer": {
       "idle": "Off",
       "paused": "Paused"
+    },
+    "sensor_kinds": {
+      "humidity": "Humidity",
+      "pressure": "Pressure"
     }
   },
   "editor": {
@@ -2661,6 +2666,23 @@
       "tile_layouts": {
         "horizontal": "Icon at the left",
         "vertical": "Icon above the name"
+      },
+      "show_sparkline": "Last 24 hours as a background line",
+      "entry_colors": "Colours",
+      "color_none": "None",
+      "colors": {
+        "blue": "Blue",
+        "green": "Green",
+        "violet": "Violet",
+        "cyan": "Cyan",
+        "orange": "Orange",
+        "pink": "Pink",
+        "red": "Red",
+        "indigo": "Indigo",
+        "slate": "Slate",
+        "teal": "Teal",
+        "amber": "Amber",
+        "yellow": "Yellow"
       }
     },
     "errors": {

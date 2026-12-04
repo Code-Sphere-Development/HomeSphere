@@ -1,6 +1,7 @@
 import { get } from 'svelte/store';
 import { locale, t } from '$lib/i18n';
 import { normalizeIcon } from '$lib/icons';
+import { isPaletteColor } from '$lib/palette';
 
 /** A plugin's texts per language ({de: {key: text}}). */
 export type Translations = Record<string, Record<string, string>>;
@@ -33,7 +34,7 @@ export interface Field {
   /** Array whose order matters ("x-ordered": true): the form lets you move entries. */
   ordered?: boolean;
   /** kind map: per-entry text ("entry-labels") or icon ("entry-icons") for the entries in `options`. */
-  mapKind?: 'text' | 'icon';
+  mapKind?: 'text' | 'icon' | 'color';
 }
 
 /** A value of a dynamic choice set with its display text. */
@@ -54,7 +55,7 @@ export type Choices = Record<string, Choice[]>;
  * what the widget currently shows) to a text ("entry-labels") or an icon
  * ("entry-icons"), e.g. custom names per entry of a list widget.
  */
-export const MAP_FORMATS = ['entry-labels', 'entry-icons'] as const;
+export const MAP_FORMATS = ['entry-labels', 'entry-icons', 'entry-colors'] as const;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -139,7 +140,7 @@ function fieldOf(name: string, p: unknown, required: boolean, tr: Translations, 
     case 'object': {
       const ap = p.additionalProperties;
       if (typeof p.format !== 'string' || !(MAP_FORMATS as readonly string[]).includes(p.format) || !isObj(ap) || ap.type !== 'string') return base;
-      return { ...base, kind: 'map', mapKind: p.format === 'entry-icons' ? 'icon' : 'text', maxLength: typeof ap.maxLength === 'number' ? ap.maxLength : undefined, options: choices.entry ?? [] };
+      return { ...base, kind: 'map', mapKind: p.format === 'entry-icons' ? 'icon' : p.format === 'entry-colors' ? 'color' : 'text', maxLength: typeof ap.maxLength === 'number' ? ap.maxLength : undefined, options: choices.entry ?? [] };
     }
     default:
       return base;
@@ -205,6 +206,7 @@ export function validate(fields: Field[], draft: Draft): Record<string, string> 
         const s = val.trim();
         if (s === '') continue;
         if (f.mapKind === 'icon' && normalizeIcon(s) === null) errors[f.name] = t('admin.schema.icon');
+        else if (f.mapKind === 'color' && !isPaletteColor(s)) errors[f.name] = t('admin.schema.color');
         else if (f.mapKind !== 'icon' && f.maxLength !== undefined && s.length > f.maxLength) errors[f.name] = t('admin.schema.max_length', { n: f.maxLength });
       }
       continue;

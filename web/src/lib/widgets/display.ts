@@ -4,6 +4,7 @@ import { batteryRows, BATTERY_PROBLEM, BATTERY_WARNING, type BatteryRow } from '
 import type { Device } from '$lib/devices';
 import { powerRows } from '$lib/energy';
 import { namedIcon } from '$lib/icons';
+import { paletteVar } from '$lib/palette';
 import { states } from '$lib/ws';
 import { energyData } from './energy-source';
 import type { Live } from './home-data';
@@ -12,8 +13,9 @@ import { idList, openingRows, presenceRows, temperatureGroups } from './home-dat
 /**
  * Display options shared by the built-in list widgets (config, all optional):
  *  - `show_<part>` booleans, default true (false hides that part),
- *  - `labels`: {entry id: custom name} and `icons`: {entry id: "mdi:name"},
- *    both only for this widget instance; an empty or missing entry means the
+ *  - `labels`: {entry id: custom name}, `icons`: {entry id: "mdi:name"} and
+ *    `colors`: {entry id: palette colour} (see $lib/palette),
+ *    all only for this widget instance; an empty or missing entry means the
  *    original name / the widget's own icon.
  * The entry id is the capability id (battery, temperature, openings,
  * presence) or the device id (power, consumption by device).
@@ -40,6 +42,11 @@ export function entryIcon(config: Record<string, unknown>, id: string, fallback:
 export function entryIcon(config: Record<string, unknown>, id: string): string | undefined;
 export function entryIcon(config: Record<string, unknown>, id: string, fallback?: string): string | undefined {
   return namedIcon(stringMap(config.icons)[id]) ?? fallback;
+}
+
+/** The CSS colour of an entry's colour (`colors` map, a name of the fixed palette), else undefined. */
+export function entryColor(config: Record<string, unknown>, id: string): string | undefined {
+  return paletteVar(stringMap(config.colors)[id]);
 }
 
 const limitOf = (v: unknown, def: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(100, Math.max(1, Math.round(v))) : def);
