@@ -3,8 +3,6 @@ package mqtt
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -336,8 +334,8 @@ func (b *Broker) authenticate(username string, password []byte, remote string) b
 	ext := b.external[username]
 	b.mu.RUnlock()
 	if sess != nil {
-		d := sha256.Sum256(password)
-		return subtle.ConstantTimeCompare(d[:], sess.digest[:]) == 1
+		ok, err := identity.VerifyPassword(sess.hash, string(password))
+		return err == nil && ok
 	}
 	if strings.HasPrefix(username, SessionUserPrefix) {
 		return false // unknown or revoked session account; external ones cannot have this prefix
