@@ -12,7 +12,8 @@
     kind,
     label,
     value,
-    axis = value
+    axis = value,
+    fill = false
   }: {
     rows: StatPeriod[]; // oldest first
     /** numeric: min–max band with mean; onoff: on-time bars; meter: use (max − min) bars. */
@@ -21,13 +22,17 @@
     value: (v: number) => string;
     /** Short form for the axis (default: value). */
     axis?: (v: number) => string;
+    /** Fill the parent (which needs a definite height) instead of a fixed 10:3 shape: the chart is drawn 1:1 in the room it gets. */
+    fill?: boolean;
   } = $props();
 
-  const W = 600;
-  const H = 180;
-  const pad = { l: 44, r: 8, t: 8, b: 22 };
-  const iw = W - pad.l - pad.r;
-  const ih = H - pad.t - pad.b;
+  let boxW = $state(0);
+  let boxH = $state(0);
+  const W = $derived(fill && boxW > 0 ? Math.max(120, boxW) : 600);
+  const H = $derived(fill && boxH > 0 ? Math.max(64, boxH) : 180);
+  const pad = $derived({ l: fill && W < 260 ? 38 : 44, r: 8, t: 8, b: fill && H < 90 ? 8 : 22 });
+  const iw = $derived(W - pad.l - pad.r);
+  const ih = $derived(H - pad.t - pad.b);
 
   // The bar value of a period (on-time, or the use of a counter).
   const barOf = (r: StatPeriod) => (kind === 'meter' ? (consumption(r) ?? 0) : (r.on_seconds ?? 0));
@@ -41,6 +46,8 @@
     return [lo >= 0 ? Math.max(0, lo - span * 0.1) : lo - span * 0.1, hi + span * 0.1];
   });
   const y = (v: number) => pad.t + ih - ((v - domain[0]) / (domain[1] - domain[0])) * ih;
+  // Without room for labels below the plot (very flat chart) they are left out.
+  const showX = $derived(!fill || H >= 90);
   const step = $derived(iw / Math.max(1, pts.length));
   const x = (i: number) => pad.l + step * (i + 0.5);
   const ticks = $derived([0, 0.5, 1].map((f) => domain[0] + (domain[1] - domain[0]) * f));
@@ -68,8 +75,8 @@
   const xLabels = $derived(pts.length ? [...new Set([0, Math.floor((pts.length - 1) / 2), pts.length - 1])] : []);
 </script>
 
-{#if pts.length > 0}
-  <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-hidden="true" class="chart">
+{#snippet chart()}
+  <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-hidden="true" class="chart" class:fill>
     {#each ticks as tk (tk)}
       <line x1={pad.l} x2={W - pad.r} y1={y(tk)} y2={y(tk)} class="grid" />
       <text x={pad.l - 6} y={y(tk)} class="axis" text-anchor="end" dominant-baseline="middle">{axis(tk)}</text>
@@ -89,7 +96,7 @@
         />
       {/each}
     {/if}
-    {#each xLabels as i (i)}
+    {#each showX ? xLabels : [] as i (i)}
       <text x={x(i)} y={H - 6} class="axis" text-anchor={i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'}>{label(pts[i])}</text>
     {/each}
     <!-- Hover targets wider than the marks. -->
@@ -97,6 +104,14 @@
       <rect x={x(i) - step / 2} y={pad.t} width={step} height={ih} class="hit"><title>{hover(r)}</title></rect>
     {/each}
   </svg>
+{/snippet}
+
+{#if pts.length > 0}
+  {#if fill}
+    <div class="box" bind:clientWidth={boxW} bind:clientHeight={boxH}>{@render chart()}</div>
+  {:else}
+    {@render chart()}
+  {/if}
 {/if}
 
 <style>
@@ -105,6 +120,18 @@
     height: auto;
     display: block;
     margin-bottom: var(--space-3);
+  }
+  .box {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 0;
+    min-width: 0;
+  }
+  .chart.fill {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    margin: 0;
   }
   .grid {
     stroke: var(--color-border-subtle);

@@ -44,8 +44,13 @@
     gap: var(--space-1);
     min-width: 0;
   }
+  .clock {
+    min-width: 0;
+    overflow: hidden;
+  }
   .time {
     font-size: var(--font-size-xl);
+    font-size: min(var(--font-size-xl), calc((100cqw - 1.5rem) / 3.3));
     font-weight: 650;
     line-height: 1;
     font-variant-numeric: tabular-nums;
@@ -53,6 +58,7 @@
   }
   .big .time {
     font-size: calc(var(--font-size-xl) * 2);
+    font-size: min(calc(var(--font-size-xl) * 2), calc((100cqw - 1.5rem) / 3.3), 45cqh);
   }
   .date {
     color: var(--color-text-muted);
