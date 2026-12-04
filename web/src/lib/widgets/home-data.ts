@@ -233,8 +233,12 @@ export function presenceRows(devices: Device[], live: Live, opts: { devices?: bo
     if (!person && opts.devices === false) continue;
     const s = stateOf(cap, live);
     const on = s.availability === 'unavailable' ? undefined : bool(s.reported, 'on');
-    let zone = '';
-    if (!person) {
+    // The zone the capability itself reports (state key `zone`, e.g. from the HA bridge): shown when not home.
+    const own = str(s.reported, 'zone')?.trim() ?? '';
+    const ownLabels = cap.attributes?.value_labels;
+    const ownLabel = own && ownLabels && typeof ownLabels === 'object' ? (ownLabels as Record<string, unknown>)[own] : undefined;
+    let zone = on === false && own !== '' && own !== 'home' && own !== 'not_home' ? (typeof ownLabel === 'string' && ownLabel ? ownLabel : own) : '';
+    if (!person && zone === '') {
       const z = device.capabilities.find((c) => c.key === 'zone' && c.level !== 'none');
       if (z) {
         const v = str(stateOf(z, live).reported, 'value');
