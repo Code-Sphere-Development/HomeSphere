@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path"
@@ -17,6 +18,7 @@ var assetTypes = map[string]string{
 	".json":  "application/json",
 	".svg":   "image/svg+xml",
 	".png":   "image/png",
+	".webp":  "image/webp",
 	".woff2": "font/woff2",
 }
 
@@ -63,6 +65,10 @@ func (h *Host) ServeAsset(w http.ResponseWriter, r *http.Request, pluginID, asse
 	hd := w.Header()
 	hd.Set("Content-Type", ctype)
 	hd.Set("Cache-Control", "no-cache")
+	if isLogo(p.man, assetPath) {
+		// Revalidated by ETag (size + mtime); http.ServeContent answers 304.
+		hd.Set("ETag", fmt.Sprintf(`"%x-%x"`, fi.Size(), fi.ModTime().UnixNano()))
+	}
 	hd.Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
@@ -90,7 +96,7 @@ func openAsset(m Manifest, assetPath string) (*os.File, error) {
 		if fi, err := os.Lstat(base); err != nil || !fi.IsDir() {
 			return nil, os.ErrNotExist
 		}
-	} else if !isPageScript(m, assetPath) && !IsWidgetScript(m, assetPath) && !IsTranslationFile(m, assetPath) {
+	} else if !isLogo(m, assetPath) && !isPageScript(m, assetPath) && !IsWidgetScript(m, assetPath) && !IsTranslationFile(m, assetPath) {
 		return nil, os.ErrNotExist
 	}
 	root, err := os.OpenRoot(base)
@@ -99,6 +105,11 @@ func openAsset(m Manifest, assetPath string) (*os.File, error) {
 	}
 	defer root.Close()
 	return root.Open(filepath.FromSlash(name))
+}
+
+// isLogo reports whether p is the manifest's logo file.
+func isLogo(m Manifest, p string) bool {
+	return m.Logo != "" && path.Clean(filepath.ToSlash(m.Logo)) == p
 }
 
 func isPageScript(m Manifest, p string) bool {

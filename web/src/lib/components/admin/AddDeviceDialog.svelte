@@ -11,7 +11,7 @@
   import Icon from '../Icon.svelte';
   import LinkButton from '../LinkButton.svelte';
   import PluginPageHost from '../PluginPageHost.svelte';
-
+  import PluginLogo from '../PluginLogo.svelte';
   /**
    * "Gerät hinzufügen": the integrations that can add a device (search over
    * name and description), radio and home networks first, then the other
@@ -89,7 +89,7 @@
             {#each g.options as o (o.id)}
               <li>
                 <a href={o.href} class:inactive={o.status === 'disabled'} onclick={(e) => choose(e, o)}>
-                  <span class="sym"><Icon path={namedIcon(o.icon) ?? appIcons.plugin} size="1.2rem" /></span>
+                  <PluginLogo logoUrl={o.logo_url} fallback={namedIcon(o.icon) ?? appIcons.plugin} size={2.25} />
                   <span class="text">
                     <span class="name">{localized(o.title, $locale)}</span>
                     <span class="desc">{localized(o.description, $locale)}</span>
@@ -159,19 +159,10 @@
     flex: none;
     color: var(--color-text-muted);
   }
-  .sym {
-    flex: none;
-    display: inline-grid;
-    place-items: center;
-    width: 2.25rem;
-    height: 2.25rem;
-    border-radius: var(--radius-m);
-    background: var(--color-accent-soft);
-    color: var(--color-accent);
-  }
-  .inactive .sym {
+  .inactive :global(.logo) {
     background: var(--color-surface-sunken);
     color: var(--color-text-muted);
+    opacity: 0.8;
   }
   .text {
     min-width: 0;

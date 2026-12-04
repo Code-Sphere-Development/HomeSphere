@@ -71,3 +71,10 @@ the core and the web UI are listed in `go.mod` and `web/package-lock.json`.
   `protobufjs` and `@protobufjs/*` BSD-3-Clause, `long` Apache-2.0,
   `lodash.camelcase` MIT). matter.js's SQLite storage drivers are replaced by
   stubs in the bundle (the plugin uses its file storage).
+
+## Marken-Logos (Simple Icons)
+
+- `plugins/zigbee/ui/logo.svg`: das Zigbee-Logo aus dem Paket `simple-icons` 16.39.0
+  (https://simpleicons.org, Lizenz CC0-1.0), nur um die Markenfarbe `#EB0443` als `fill` ergaenzt.
+- Die Marke "Zigbee" gehoert der Connectivity Standards Alliance; das Logo steht nur zur Kennzeichnung der
+  Integration und bedeutet keine Billigung oder Partnerschaft. Marken und Logos gehoeren ihren jeweiligen Inhabern.

@@ -28,6 +28,8 @@ export interface PluginUI {
   translations_url?: string;
   /** The page the "Gerät hinzufügen" dialog opens (ui.add_device). */
   add_device_page?: string;
+  /** The plugin's brand logo (GET /plugins/<id>/logo); absent = none. Show it only via <img> (PluginLogo). */
+  logo_url?: string;
 }
 
 /** The text in lang, falling back to German, English, then any (as the core does). */

@@ -4,7 +4,7 @@
   import { locale, t } from '$lib/i18n';
   import { app } from '$lib/stores/app';
   import AdminTabs from '$lib/components/hub/AdminTabs.svelte';
-  import Icon from '$lib/components/Icon.svelte';
+  import PluginLogo from '$lib/components/PluginLogo.svelte';
   import AddDeviceDialog from '$lib/components/admin/AddDeviceDialog.svelte';
   import { BUILTIN_INTEGRATIONS } from '$lib/builtin-integrations';
   import { tileColor } from '$lib/tile-color';
@@ -16,9 +16,11 @@
    */
   const node = $derived(findList(buildAdminTree($app.plugins, $locale), page.url.pathname));
   // Plugins, plus the device sources the core keeps itself (the HomeSphere app).
+  const logos = $derived(new Map($app.plugins.map((p) => [p.plugin_id, p.logo_url ?? ''])));
   const items = $derived([
     ...(node?.children ?? []).map(({ children: _, ...c }) => ({
       ...c,
+      logo_url: logos.get(c.id) ?? '',
       href: integrationDevicesHref(c.id),
       description: t('hub.desc.integration_devices')
     })),
@@ -26,6 +28,7 @@
       id: b.id,
       label: t(b.name),
       icon: b.icon,
+      logo_url: '',
       href: integrationDevicesHref(b.id),
       description: t('hub.desc.integration_devices')
     }))
@@ -65,7 +68,7 @@
       {#each shown as it (it.id)}
         <li>
           <a href={it.href}>
-            <span class="sym" style:--tile={tileColor(it.id)}><Icon path={it.icon} size="1.5rem" /></span>
+            <PluginLogo logoUrl={it.logo_url} fallback={it.icon} color={tileColor(it.id)} size={3} />
             <span class="name" title={it.label}>{it.label}</span>
           </a>
         </li>
@@ -118,16 +121,6 @@
   .grid a:focus-visible {
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
-  }
-  .sym {
-    display: inline-grid;
-    place-items: center;
-    width: 3rem;
-    height: 3rem;
-    border-radius: var(--radius-m);
-    /* Each integration its own colour (stable per id), softly tinted. */
-    background: color-mix(in srgb, var(--tile, var(--color-accent)) 16%, transparent);
-    color: var(--tile, var(--color-accent));
   }
   .name {
     font-weight: 600;

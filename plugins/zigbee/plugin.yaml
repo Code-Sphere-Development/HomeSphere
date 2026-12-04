@@ -9,6 +9,7 @@ needs: [mqtt]
 devices: [serial]   # USB passthrough of the Zigbee stick (builtin mode)
 mqtt_topics: [zigbee2mqtt]   # the config key base_topic replaces the first entry
 translations: i18n
+logo: ui/logo.svg   # Simple Icons (CC0), see THIRD_PARTY.md
 ui:
   pages:   # all admin-only; the core serves the scripts only to users who may see a page
     - id: overview

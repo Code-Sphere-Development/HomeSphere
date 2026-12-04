@@ -8,6 +8,8 @@
   import { localized, type LocalizedText } from '$lib/plugins';
   import type { Translations } from '$lib/admin/schema';
   import SchemaForm from '$lib/components/admin/SchemaForm.svelte';
+  import { mdiPuzzleOutline } from '@mdi/js';
+  import PluginLogo from '$lib/components/PluginLogo.svelte';
   import OriginBadge from '$lib/components/market/OriginBadge.svelte';
   import { listSourcesOrNone } from '$lib/market';
   import { originOf, type Origin, type OriginInput } from '$lib/origin';
@@ -21,6 +23,7 @@
   );
   let translations = $state<Translations>({});
   let pluginName = $state('');
+  let logoUrl = $state('');
   let origin = $state<Origin | null>(null);
   let loaded = $state(false);
   let loadError = $state('');
@@ -35,13 +38,14 @@
       const [s, c, list, sources] = await Promise.all([
         request<{ schema: unknown; translations?: Translations }>('GET', `/admin/plugins/${p}/config-schema`),
         request<unknown>('GET', `/admin/plugins/${p}/config`),
-        request<{ plugins: ({ id: string; name: LocalizedText } & OriginInput)[] }>('GET', '/admin/plugins'),
+        request<{ plugins: ({ id: string; name: LocalizedText; logo_url?: string } & OriginInput)[] }>('GET', '/admin/plugins'),
         listSourcesOrNone().catch(() => [])
       ]);
       schema = s.schema;
       translations = s.translations ?? {};
       const me = list.plugins.find((x) => x.id === id);
       pluginName = localized(me?.name, $locale);
+      logoUrl = me?.logo_url ?? '';
       origin = me ? originOf(me, sources) : null;
       config = c;
       loadError = '';
@@ -73,7 +77,9 @@
 
 <svelte:head><title>{t('admin.plugins.config_title')}</title></svelte:head>
 
-<h1 class="page-title">{t('admin.plugins.config_title')}: {pluginName || id}</h1>
+<h1 class="page-title">
+  {#if logoUrl}<PluginLogo {logoUrl} fallback={mdiPuzzleOutline} size={2.25} alt={pluginName || id} />{' '}{/if}{t('admin.plugins.config_title')}: {pluginName || id}
+</h1>
 {#if origin}<p class="origin"><OriginBadge {origin} type="plugin" /></p>{/if}
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if loaded && !loadError}

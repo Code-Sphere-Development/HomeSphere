@@ -14,6 +14,8 @@ export interface AddDeviceOption {
   icon: string;
   /** The add page (opened from the dialog: ?from=add); for a disabled plugin the plugin list. */
   href: string;
+  /** The plugin's logo (absent = none). */
+  logo_url?: string;
   status: AddDeviceStatus;
   plugin_status: string;
   /** Why a not_ready entry does not run (the plugin's last error); may be empty. */
