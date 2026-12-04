@@ -37,7 +37,8 @@
 }
 .ae-tools button {
   padding: var(--space-1) var(--space-2);
-  min-width: 2rem;
+  min-width: var(--control-height);
+  min-height: var(--control-height);
 }
 .ae-grid {
   display: grid;

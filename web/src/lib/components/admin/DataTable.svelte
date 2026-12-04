@@ -117,6 +117,8 @@
   </label>
 {/if}
 
+<!-- Card layout is chosen by the table's own width (container query), not the viewport. -->
+<div class="dt">
 {#if rows.length > 1 && columns.some((c) => c.sortable)}
   <!-- Phone (card layout): the column headers are hidden, so the sort order is chosen here. -->
   <div class="sortbar">
@@ -186,6 +188,7 @@
     </tbody>
   </table>
 </div>
+</div>
 {#if shown.length === 0}
   <p class="meta">{empty ?? t('admin.table.empty')}</p>
 {/if}
@@ -194,6 +197,9 @@
 {/if}
 
 <style>
+  .dt {
+    container: dt / inline-size;
+  }
   /* A table on a card: muted header, hairlines between rows, actions right. */
   .wrap {
     /* also the frame of the hidden column label, so it cannot widen the page */
@@ -283,6 +289,20 @@
   @media (max-width: 600px) {
     .search {
       max-width: none;
+    }
+  }
+  /* Between card and wide table: the actions column stays at the right edge while the rest scrolls. */
+  td.acts {
+    position: sticky;
+    right: 0;
+    background: var(--color-surface-raised);
+    box-shadow: -8px 0 8px -8px rgb(0 0 0 / 0.18);
+  }
+  @container dt (max-width: 880px) {
+    td.acts {
+      position: static;
+      box-shadow: none;
+      background: none;
     }
     .sortbar {
       display: flex;

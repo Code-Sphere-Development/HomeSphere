@@ -126,6 +126,14 @@
     padding: 0;
     border-radius: var(--radius-m);
   }
+  /* Touch: a full-size tap target. */
+  @media (pointer: coarse), (max-width: 600px) {
+    .icon-btn {
+      width: var(--control-height);
+      height: var(--control-height);
+      min-height: var(--control-height);
+    }
+  }
   .icon-btn :global(svg) {
     color: var(--color-text-muted);
   }

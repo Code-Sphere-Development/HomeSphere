@@ -223,6 +223,12 @@
   .body :global(:is(fieldset, .field, form > *)) {
     min-width: 0;
   }
+  /* Phone: a labelled field beside a button (.row) takes the row; the button wraps below. */
+  @media (max-width: 600px) {
+    .body :global(.row > .field) {
+      flex: 1 1 12rem;
+    }
+  }
   .head {
     display: flex;
     align-items: flex-start;
