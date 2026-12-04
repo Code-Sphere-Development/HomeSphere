@@ -25,7 +25,7 @@
 <div class="by-device">
   <div class="head">
     <strong>{host.t('widgets.energy.by_device_title')}</strong>
-    <EnergyRanges {host} />
+    <span class="rng"><EnergyRanges {host} /></span>
   </div>
   {#if data && rows.length > 0}
     <table>
@@ -132,5 +132,65 @@
   }
   .other th {
     font-style: italic;
+  }
+  .head strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  tbody th {
+    max-width: 0;
+    width: 100%;
+  }
+  @container tile (max-width: 19rem) {
+    .share,
+    thead th:nth-child(3) {
+      display: none;
+    }
+  }
+  @container tile (max-width: 8rem) {
+    .by-device {
+      padding: var(--space-2);
+    }
+    thead {
+      display: none;
+    }
+    tbody tr {
+      display: grid;
+    }
+    th,
+    td {
+      border-bottom: none;
+      padding: 0 var(--space-1);
+    }
+    td.num {
+      text-align: left;
+      font-weight: 600;
+      grid-row: 1;
+    }
+    tbody th {
+      grid-row: 2;
+      font-size: var(--font-size-s);
+      width: auto;
+      max-width: none;
+    }
+  }
+  @container tile (max-height: 11rem) {
+    .rng {
+      display: none;
+    }
+  }
+  /* One row high: the biggest consumer only. */
+  @container tile (max-height: 6.5rem) {
+    thead,
+    tbody tr:nth-child(n + 2),
+    caption {
+      display: none;
+    }
+    .by-device {
+      justify-content: center;
+      overflow: hidden;
+    }
   }
 </style>

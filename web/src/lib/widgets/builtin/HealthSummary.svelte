@@ -21,4 +21,23 @@
     padding: var(--space-3);
     overflow: auto;
   }
+  .health :global(.summary) {
+    overflow-wrap: anywhere;
+  }
+  @container tile (max-width: 8rem) {
+    .health {
+      padding: var(--space-2);
+    }
+    .health :global(.meta) {
+      display: none;
+    }
+  }
+  /* One row high: the status only. */
+  @container tile (max-height: 6.5rem) {
+    .health {
+      display: flex;
+      align-items: center;
+      overflow: hidden;
+    }
+  }
 </style>

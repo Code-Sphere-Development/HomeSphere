@@ -196,7 +196,7 @@ func TestValidateOutOfGrid(t *testing.T) {
 		"past right edge": {ID: "a", Type: "text", W: 2, H: 1, X: ptrInt(3), Y: ptrInt(0)},
 		"negative":        {ID: "a", Type: "text", W: 2, H: 1, X: ptrInt(-1), Y: ptrInt(0)},
 		"above type max":  {ID: "a", Type: "tile", W: 4, H: 5, CapabilityID: "c"},
-		"below type min":  {ID: "a", Type: "graph", W: 1, H: 1, CapabilityID: "c"},
+		"below type min":  {ID: "a", Type: "statistics", W: 1, H: 1, CapabilityID: "c"},
 	} {
 		if err := Validate(oneSection(w), 4, cat, noRefs{}); err == nil {
 			t.Errorf("%s accepted", name)
@@ -204,8 +204,8 @@ func TestValidateOutOfGrid(t *testing.T) {
 			wantCode(t, err, CodeOutOfGrid)
 		}
 	}
-	// A type whose minimum is wider than the grid may fill the grid.
-	if err := Validate(oneSection(WidgetV2{ID: "a", Type: "health_summary", W: 4, H: 1}), 4, cat, noRefs{}); err != nil {
+	// A type whose minimum is as wide as the grid may fill the grid.
+	if err := Validate(oneSection(WidgetV2{ID: "a", Type: "calendar_month", W: 4, H: 4}), 4, cat, noRefs{}); err != nil {
 		t.Fatal(err)
 	}
 }

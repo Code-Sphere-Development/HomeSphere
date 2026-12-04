@@ -133,4 +133,26 @@
     flex: 1;
     min-width: 0;
   }
+  .area strong,
+  .area span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  @container tile (max-height: 6.5rem) {
+    .area {
+      padding: var(--space-2) var(--space-3);
+      justify-content: center;
+      gap: 0;
+    }
+    .area span:nth-of-type(n + 2) {
+      display: none;
+    }
+  }
+  @container tile (max-height: 11rem) {
+    .area span:nth-of-type(n + 4) {
+      display: none;
+    }
+  }
 </style>

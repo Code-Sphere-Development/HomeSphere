@@ -336,4 +336,72 @@
   .foot {
     margin-top: auto;
   }
+  h3 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .title {
+    overflow-wrap: anywhere;
+  }
+  @container tile (max-width: 19rem) {
+    .info .who {
+      display: none;
+    }
+    .counts {
+      margin-inline-start: 0;
+    }
+  }
+  /* One row high: the list's name and its counts only. */
+  @container tile (max-height: 6.5rem) {
+    .new,
+    ul,
+    .foot,
+    .tasks > p.meta:not(:only-child) {
+      display: none;
+    }
+    .tasks {
+      justify-content: center;
+    }
+    header {
+      flex-wrap: wrap;
+      gap: 0 var(--space-2);
+    }
+    .counts {
+      flex-basis: 100%;
+      font-weight: 600;
+      color: var(--color-text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+  @container tile (max-height: 6.5rem) and (max-width: 8rem) {
+    .tasks {
+      padding: var(--space-2);
+    }
+    header :global(svg) {
+      display: none;
+    }
+    h3 {
+      font-size: var(--font-size-s);
+    }
+  }
+  /* Short (two rows): no "add" field, only the tasks. */
+  @container tile (max-height: 11rem) {
+    .new,
+    .foot {
+      display: none;
+    }
+  }
+  @container tile (max-width: 8rem) {
+    .tick :global(svg) {
+      width: 1.1rem;
+      height: 1.1rem;
+    }
+    .new {
+      display: none;
+    }
+  }
 </style>

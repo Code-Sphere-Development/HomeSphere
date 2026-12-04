@@ -112,4 +112,30 @@
     margin-top: auto;
     padding-top: var(--space-1);
   }
+  @container tile (max-width: 8rem) {
+    .agenda {
+      padding: var(--space-2);
+    }
+    .foot {
+      display: none;
+    }
+  }
+  /* One row high: only the next appointment. */
+  @container tile (max-height: 6.5rem) {
+    .foot,
+    .day ~ .day,
+    .day li:nth-child(n + 2) {
+      display: none;
+    }
+    .agenda {
+      justify-content: center;
+      overflow: hidden;
+    }
+  }
+  /* Two rows: no "+ Termin" button, the list is what counts. */
+  @container tile (max-height: 11rem) {
+    .foot {
+      display: none;
+    }
+  }
 </style>
