@@ -2698,7 +2698,26 @@
       "placement": "Platzierung",
       "display": "Anzeige"
     },
-    "config_size": "Aktuell {w} × {h}, erlaubt {minw} × {minh} bis {maxw} × {maxh}. Zum Ändern die Ecke der Kachel ziehen."
+    "config_size": "Aktuell {w} × {h}, erlaubt {minw} × {minh} bis {maxw} × {maxh}. Zum Ändern die Ecke der Kachel ziehen.",
+    "visibility": {
+      "title": "Sichtbarkeit",
+      "enable": "Nur anzeigen, wenn eine Bedingung erfüllt ist",
+      "capability": "Gerät / Wert",
+      "choose": "Bitte wählen",
+      "op": "Vergleich",
+      "value": "Wert",
+      "ops": {
+        "eq": "ist gleich",
+        "ne": "ist ungleich",
+        "gt": "ist größer als",
+        "lt": "ist kleiner als"
+      },
+      "hint": "Verglichen wird der Zustand des Werts, z. B. on/off, eine Zahl oder ein Modus. Ist der Wert nicht verfügbar, bleibt die Kachel ausgeblendet. Im Bearbeiten-Modus erscheint sie abgedunkelt.",
+      "need_number": "Für diesen Vergleich ist eine Zahl nötig.",
+      "need_value": "Bitte einen Wert eingeben.",
+      "badge": "bedingt",
+      "badge_hint": "Wird nur angezeigt, wenn die Sichtbarkeitsbedingung erfüllt ist"
+    }
   },
   "kiosk": {
     "exit_title": "Kiosk-Modus beenden?",

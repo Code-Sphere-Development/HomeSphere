@@ -6,6 +6,8 @@
     config?: Record<string, unknown>;
     /** Only when a room could be chosen ("" : none). */
     areaId?: string;
+    /** Grid widgets: the visibility condition (null: none). */
+    visibleIf?: VisibleIf | null;
   }
 </script>
 
@@ -21,6 +23,7 @@
   import type { WidgetSpec } from '$lib/widgets/contract';
   import type { RegisteredWidget } from '$lib/widgets/registry';
   import { iconPath } from '$lib/icons';
+  import { parseValue, visibleIfOf, VISIBLE_OPS, type VisibleIf } from '$lib/visibility';
   import Dialog from '../Dialog.svelte';
   import Icon from '../Icon.svelte';
   import SchemaForm from '../admin/SchemaForm.svelte';
@@ -50,7 +53,7 @@
     oncancel
   }: {
     /** A tile of a section or a chip of the subheader. */
-    widget: { type: string; config?: unknown; area_id?: string; w?: number; h?: number };
+    widget: { type: string; config?: unknown; area_id?: string; w?: number; h?: number; visible_if?: unknown };
     spec: WidgetSpec | undefined;
     title: string;
     /** What the widget is bound to, as text ("" : nothing). */
@@ -72,7 +75,22 @@
   let section = $state(sectionId);
   // svelte-ignore state_referenced_locally
   let area = $state(widget.area_id ?? '');
-  const extra = $derived(areas ? { areaId: area } : {});
+  // Visibility (grid widgets only): shown while a capability's value compares true.
+  const visSupported = $derived(widget.w !== undefined && spec?.zone !== 'subheader');
+  // svelte-ignore state_referenced_locally
+  const startCond = visibleIfOf(widget);
+  // svelte-ignore state_referenced_locally
+  let visOn = $state(!!startCond);
+  // svelte-ignore state_referenced_locally
+  let visCap = $state(startCond?.capability_id ?? '');
+  // svelte-ignore state_referenced_locally
+  let visOp = $state<VisibleIf['op']>(startCond?.op ?? 'eq');
+  // svelte-ignore state_referenced_locally
+  let visValue = $state(startCond ? String(startCond.value) : '');
+  const visNumeric = $derived(visOp === 'gt' || visOp === 'lt');
+  const visValueBad = $derived(visOn && (visValue.trim() === '' || (visNumeric && typeof parseValue(visValue) !== 'number')));
+  const visibleIf = $derived<VisibleIf | null>(visOn && visCap && !visValueBad ? { capability_id: visCap, op: visOp, value: parseValue(visValue) } : null);
+  const extra = $derived({ ...(areas ? { areaId: area } : {}), ...(visSupported ? { visibleIf } : {}) });
 
   // The form follows the chosen type; a new type starts with its own (empty) settings.
   const currentSpec = $derived(type === widget.type ? spec : typeChoices.find((c) => c.spec.type === type)?.spec);
@@ -100,7 +118,8 @@
   // Rooms and device capabilities (formats "area", "weather-capability", "temperature-capability"): from the viewer's own devices.
   // The entries a list widget shows (for per-entry names and icons) come from the same devices.
   const needsEntries = $derived(usesEntryMaps(currentSpec?.configSchema));
-  const needsDevices = $derived(needsEntries || DEVICE_FORMATS.some((f) => usesFormat(currentSpec?.configSchema, f)));
+  const formNeedsDevices = $derived(needsEntries || DEVICE_FORMATS.some((f) => usesFormat(currentSpec?.configSchema, f)));
+  const needsDevices = $derived(formNeedsDevices || (visSupported && visOn));
   let deviceChoiceSets = $state<Choices | null>(null);
   let loadedDevices = $state<Device[]>([]);
   $effect(() => {
@@ -118,7 +137,8 @@
     ...(taskListChoices ? { 'task-list': taskListChoices } : {}),
     ...(calendarChoices ? { calendar: calendarChoices } : {})
   });
-  const waiting = $derived((needsTaskLists && taskListChoices === null) || (needsCalendars && calendarChoices === null) || (needsDevices && deviceChoiceSets === null));
+  const capChoices = $derived(deviceChoiceSets?.capability ?? []);
+  const waiting = $derived((needsTaskLists && taskListChoices === null) || (needsCalendars && calendarChoices === null) || (formNeedsDevices && deviceChoiceSets === null));
   const fields = $derived(currentSpec?.configSchema ? analyze(currentSpec.configSchema, {}, choices) : null);
   const hasForm = $derived(!!currentSpec && !!fields && fields.length > 0);
   const sizeNote = $derived(
@@ -202,6 +222,39 @@
       <p class="meta">{t('editor.config.none')}</p>
     {/if}
 
+    {#if visSupported}
+      <h3 class="group-title">{t('editor.visibility.title')}</h3>
+      <label class="inline">
+        <input type="checkbox" bind:checked={visOn} />
+        <span>{t('editor.visibility.enable')}</span>
+      </label>
+      {#if visOn}
+        <div class="vis">
+          <label class="field">
+            <span>{t('editor.visibility.capability')}</span>
+            <select value={visCap} onchange={(e) => (visCap = e.currentTarget.value)}>
+              {#if !capChoices.some((c) => c.value === visCap)}<option value={visCap}>{visCap || t('editor.visibility.choose')}</option>{/if}
+              {#each capChoices as c (c.value)}<option value={c.value}>{c.label}</option>{/each}
+            </select>
+          </label>
+          <div class="vis-cmp">
+            <label class="field">
+              <span>{t('editor.visibility.op')}</span>
+              <select value={visOp} onchange={(e) => (visOp = e.currentTarget.value as VisibleIf['op'])}>
+                {#each VISIBLE_OPS as o (o)}<option value={o}>{t(`editor.visibility.ops.${o}`)}</option>{/each}
+              </select>
+            </label>
+            <label class="field">
+              <span>{t('editor.visibility.value')}</span>
+              <input type="text" autocomplete="off" bind:value={visValue} aria-invalid={visValueBad ? 'true' : undefined} />
+            </label>
+          </div>
+          <p class="meta">{t('editor.visibility.hint')}</p>
+          {#if visValueBad}<p class="error" role="alert">{visNumeric ? t('editor.visibility.need_number') : t('editor.visibility.need_value')}</p>{/if}
+        </div>
+      {/if}
+    {/if}
+
     {#if sizeNote}
       <h3 class="group-title">{t('editor.config_group.size')}</h3>
       <p class="meta size-note">{sizeNote}</p>
@@ -260,6 +313,25 @@
     letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--color-text-muted);
+  }
+  .vis {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .vis-cmp {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+  .field {
+    display: grid;
+    gap: 0.25rem;
+    font-size: 0.9rem;
+  }
+  label.inline {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
   }
   .remove {
     margin-inline-end: auto;

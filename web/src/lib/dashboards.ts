@@ -1,5 +1,6 @@
 import { request, requestRaw } from './api';
 import type { FormFactor } from './formfactor';
+import type { VisibleIf } from './visibility';
 
 /** dashboardView of internal/api/dashboard_handlers.go. */
 export interface Dashboard {
@@ -89,6 +90,7 @@ export interface Widget {
   area_id?: string;
   config?: Record<string, unknown>;
   read_only?: boolean; // only set for the viewer's level when reading
+  visible_if?: VisibleIf;
 }
 
 export interface Section {

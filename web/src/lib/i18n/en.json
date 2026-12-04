@@ -2698,7 +2698,26 @@
       "placement": "Placement",
       "display": "Display"
     },
-    "config_size": "Currently {w} × {h}, allowed {minw} × {minh} to {maxw} × {maxh}. Drag the tile's corner to change it."
+    "config_size": "Currently {w} × {h}, allowed {minw} × {minh} to {maxw} × {maxh}. Drag the tile's corner to change it.",
+    "visibility": {
+      "title": "Visibility",
+      "enable": "Show only while a condition holds",
+      "capability": "Device / value",
+      "choose": "Please choose",
+      "op": "Comparison",
+      "value": "Value",
+      "ops": {
+        "eq": "equals",
+        "ne": "does not equal",
+        "gt": "is greater than",
+        "lt": "is less than"
+      },
+      "hint": "The state of the value is compared, e.g. on/off, a number or a mode. While the value is unavailable the widget stays hidden. In edit mode it is shown dimmed.",
+      "need_number": "This comparison needs a number.",
+      "need_value": "Please enter a value.",
+      "badge": "conditional",
+      "badge_hint": "Shown only while its visibility condition holds"
+    }
   },
   "kiosk": {
     "exit_title": "Leave kiosk mode?",
