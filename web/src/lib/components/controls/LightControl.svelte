@@ -4,14 +4,28 @@
   import OnOffSwitch from './OnOffSwitch.svelte';
   import type { ControlProps } from './types';
 
-  let { cap, current, disabled, commands, run }: ControlProps = $props();
+  /**
+   * light, and light groups. A group reports only on / on_count / member_count,
+   * so its brightness, colour and colour temperature start at defaults and
+   * then show the value last sent from here; the server sends a command only
+   * to the members that support it.
+   */
+  let { cap, current, disabled, isGroup, commands, run }: ControlProps = $props();
 
-  const on = $derived(bool(current.reported, 'on'));
-  const brightness = $derived(num(current.reported, 'brightness'));
-  const kelvin = $derived(num(current.reported, 'color_temp'));
-  const color = $derived(str(current.reported, 'color'));
+  let sentBrightness = $state<number>();
+  let sentKelvin = $state<number>();
+  let sentColor = $state<string>();
+  const onCount = $derived(num(current.reported, 'on_count'));
+  const members = $derived(num(current.reported, 'member_count'));
+
   const minK = $derived(Math.max(1500, Number(cap.attributes.min_kelvin) || 2000));
   const maxK = $derived(Math.min(9000, Number(cap.attributes.max_kelvin) || 6500));
+  const on = $derived(bool(current.reported, 'on'));
+  const brightness = $derived(num(current.reported, 'brightness') ?? sentBrightness);
+  const kelvin = $derived(
+    num(current.reported, 'color_temp') ?? sentKelvin ?? (isGroup ? Math.round((minK + maxK) / 2) : undefined)
+  );
+  const color = $derived(str(current.reported, 'color') ?? sentColor ?? (isGroup ? '#ffffff' : undefined));
 </script>
 
 <div class="row">
@@ -21,6 +35,9 @@
     label={cap.name}
     onchange={(v) => run(v ? 'turn_on' : 'turn_off')}
   />
+  {#if isGroup && onCount !== undefined && members !== undefined}
+    <span class="meta">{t('controls.group_count', { on: onCount, total: members })}</span>
+  {/if}
 </div>
 {#if commands.includes('set_brightness')}
   <label class="field">
@@ -32,7 +49,10 @@
       step="1"
       value={brightness ?? 0}
       {disabled}
-      onchange={(e) => run('set_brightness', { value: Number(e.currentTarget.value) })}
+      onchange={(e) => {
+        sentBrightness = Number(e.currentTarget.value);
+        run('set_brightness', { value: sentBrightness });
+      }}
     />
   </label>
 {/if}
@@ -46,14 +66,20 @@
       step="50"
       value={kelvin}
       {disabled}
-      onchange={(e) => run('set_color_temp', { kelvin: Number(e.currentTarget.value) })}
+      onchange={(e) => {
+        sentKelvin = Number(e.currentTarget.value);
+        run('set_color_temp', { kelvin: sentKelvin });
+      }}
     />
   </label>
 {/if}
 {#if commands.includes('set_color') && color !== undefined}
   <label class="field inline color">
     <span>{t('controls.color')}</span>
-    <input type="color" value={color} {disabled} onchange={(e) => run('set_color', { rgb: e.currentTarget.value })} />
+    <input type="color" value={color} {disabled} onchange={(e) => {
+        sentColor = e.currentTarget.value;
+        run('set_color', { rgb: sentColor });
+      }} />
     <span class="hex">{color.toUpperCase()}</span>
   </label>
 {/if}

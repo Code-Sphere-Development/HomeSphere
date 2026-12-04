@@ -202,6 +202,40 @@ test('group shows "3 von 5 an"', async () => {
   await screen.findByText('2 Mitglieder wurden übersprungen (keine Berechtigung oder nicht erreichbar).');
 });
 
+test('light group offers brightness, colour and colour temperature and sends them to the group', async () => {
+  render(CapabilityControl, {
+    cap: cap({ type: 'light', display_type: 'light', reported: { on: true, on_count: 2, member_count: 4 } }),
+    isGroup: true
+  });
+  expect(screen.getByText('2 von 4 an')).toBeTruthy();
+  // No reported values: defaults, never NaN.
+  expect(screen.getByText('Helligkeit')).toBeTruthy();
+  expect(document.body.textContent).not.toContain('NaN');
+  const color = document.querySelector('input[type=color]') as HTMLInputElement;
+  expect(color).toBeTruthy();
+  reply(200, { pending: true });
+  await fireEvent.change(color, { target: { value: '#ff0000' } });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(sentBodies()[0]).toEqual({ name: 'set_color', args: { rgb: '#ff0000' }, confirm: false });
+  // The last commanded colour stays shown.
+  expect(screen.getByText('#FF0000')).toBeTruthy();
+});
+
+test('light group only shows the commands the server lists', () => {
+  render(CapabilityControl, {
+    cap: cap({ type: 'light', display_type: 'light', commands: ['turn_on', 'turn_off', 'set_brightness'], reported: { on: false, on_count: 0, member_count: 2 } }),
+    isGroup: true
+  });
+  expect(document.querySelector('input[type=color]')).toBeNull();
+  expect(document.querySelector('input[type=range]')).toBeTruthy();
+});
+
+test('switch group stays a plain switch', () => {
+  render(CapabilityControl, { cap: cap({ reported: { on: false, on_count: 0, member_count: 2 } }), isGroup: true });
+  expect(document.querySelector('input[type=range]')).toBeNull();
+  expect(screen.getByText('0 von 2 an')).toBeTruthy();
+});
+
 test('security relevant non-lock capability asks for confirmation first', async () => {
   render(CapabilityControl, { cap: cap({ security_relevant: true }) });
   await fireEvent.click(screen.getByRole('switch'));

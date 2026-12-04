@@ -51,3 +51,17 @@ export function groupMemberChoices(devices: AdminDevice[], groups: Group[], edit
   out.sort((a, b) => a.rank - b.rank || collator.compare(a.name, b.name));
   return out.map(({ rank: _rank, ...d }) => d);
 }
+
+/**
+ * The capabilities of the given type (light or switch) of the devices in a
+ * room, for "take over from room". Groups and disabled devices are skipped;
+ * only a convenience: the members stay an explicit, editable selection.
+ */
+export function roomMembers(devices: AdminDevice[], areaId: string, type: 'light' | 'switch'): string[] {
+  const out: string[] = [];
+  for (const d of devices) {
+    if (d.area_id !== areaId || d.is_group || d.disabled) continue;
+    for (const c of d.capabilities) if (c.type === type) out.push(c.id);
+  }
+  return out;
+}

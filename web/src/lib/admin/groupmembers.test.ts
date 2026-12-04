@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { groupMemberChoices } from './groupmembers';
+import { groupMemberChoices, roomMembers } from './groupmembers';
 import type { AdminCapability, AdminDevice, Group } from './types';
 
 const cap = (id: string, type: string, name = id) => ({ id, type, name }) as AdminCapability;
@@ -31,4 +31,16 @@ test('other groups are choices, but not the edited group nor groups containing i
   const ids = (editing: Group | null) => groupMemberChoices(devices, groups, editing, rank).flatMap((d) => d.options.map((o) => o.id));
   expect(ids(null)).toEqual(['gc2', 'gc3', 'c1', 'gc1']);
   expect(ids(groups[0])).toEqual(['gc3', 'c1']); // not itself, not "Alle" (contains it)
+});
+
+test('roomMembers takes the lights of one room, no groups, no other types', () => {
+  const devices = [
+    dev('d1', 'Stehlampe', 'wz', [cap('c1', 'light')]),
+    dev('d2', 'Deckenlampe', 'wz', [cap('c2', 'light'), cap('c2t', 'sensor')]),
+    dev('d3', 'Dose', 'wz', [cap('c3', 'switch')]),
+    dev('d4', 'Bad-Licht', 'bad', [cap('c4', 'light')]),
+    dev('gx', 'Gruppe', 'wz', [cap('gc1', 'light')], true)
+  ];
+  expect(roomMembers(devices, 'wz', 'light')).toEqual(['c1', 'c2']);
+  expect(roomMembers(devices, 'wz', 'switch')).toEqual(['c3']);
 });

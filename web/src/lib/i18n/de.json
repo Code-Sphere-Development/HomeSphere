@@ -1000,7 +1000,13 @@
       "display_auto": "Automatisch",
       "confirm_delete": "Die Gruppe „{name}“ wird gelöscht; ihre Mitglieder bleiben bestehen.",
       "members_required": "Mindestens ein Mitglied wählen.",
-      "no_choices": "Keine Lampen oder Schalter vorhanden."
+      "no_choices": "Keine Lampen oder Schalter vorhanden.",
+      "from_area": "Aus Raum übernehmen",
+      "from_area_choose": "Raum wählen …",
+      "take_lights": "Alle Lichter übernehmen",
+      "take_switches": "Alle Schalter übernehmen",
+      "suffix_light": "Lichter",
+      "suffix_switch": "Schalter"
     },
     "dashboards": {
       "title": "Dashboards",

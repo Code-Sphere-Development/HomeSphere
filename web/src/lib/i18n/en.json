@@ -1000,7 +1000,13 @@
       "display_auto": "Automatic",
       "confirm_delete": "The group \"{name}\" will be deleted; its members remain.",
       "members_required": "Choose at least one member.",
-      "no_choices": "No lights or switches available."
+      "no_choices": "No lights or switches available.",
+      "from_area": "Take over from room",
+      "from_area_choose": "Choose room …",
+      "take_lights": "Add all lights",
+      "take_switches": "Add all switches",
+      "suffix_light": "lights",
+      "suffix_switch": "switches"
     },
     "dashboards": {
       "title": "Dashboards",

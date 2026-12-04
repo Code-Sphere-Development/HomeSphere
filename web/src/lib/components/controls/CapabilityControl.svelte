@@ -70,7 +70,7 @@
 
   const disabled = $derived(locked || unavailable || flow.busy);
   const pending = $derived(current.pending || flow.pending);
-  const Control = $derived(isGroup ? SwitchControl : (controls[cap.type] ?? GenericControl));
+  const Control = $derived(isGroup ? (cap.type === 'light' ? LightControl : SwitchControl) : (controls[cap.type] ?? GenericControl));
   // Only what the server offers is ever shown or sent.
   const commands = $derived(cap.commands ?? []);
 

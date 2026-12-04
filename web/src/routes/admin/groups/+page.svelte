@@ -4,7 +4,7 @@
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { label } from '$lib/admin/format';
-  import { groupMemberChoices } from '$lib/admin/groupmembers';
+  import { groupMemberChoices, roomMembers } from '$lib/admin/groupmembers';
   import { displayTypesFor, listAreasWithFloors, listDevices, type AdminArea, type AdminDevice, type Group } from '$lib/admin/types';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
@@ -22,6 +22,7 @@
   let loaded = $state(false);
   let loadError = $state('');
   let form = $state<null | { id: string; name: string; area_id: string; display_type: string; member_ids: string[] }>(null);
+  let fromArea = $state('');
   const act = new Act();
   const confirm = new Confirmer();
 
@@ -56,12 +57,21 @@
 
   const openCreate = () => {
     act.error = '';
+    fromArea = '';
     form = { id: '', name: '', area_id: '', display_type: '', member_ids: [] };
   };
   const openEdit = (g: Group) => {
     act.error = '';
+    fromArea = '';
     form = { id: g.id, name: g.name, area_id: g.area_id ?? '', display_type: g.display_override, member_ids: [...g.member_ids] };
   };
+  // Preselects the lights (or switches) of a room; added to the members already chosen.
+  function takeFromArea(type: 'light' | 'switch') {
+    if (!form || !fromArea) return;
+    form.member_ids = [...new Set([...form.member_ids, ...roomMembers(devices, fromArea, type)])];
+    if (!form.name) form.name = `${areas.find((a) => a.id === fromArea)?.name ?? ''} ${t(type === 'light' ? 'admin.groups.suffix_light' : 'admin.groups.suffix_switch')}`.trim();
+    if (!form.area_id) form.area_id = fromArea;
+  }
   function toggleMember(id: string, on: boolean) {
     if (!form) return;
     form.member_ids = on ? [...form.member_ids, id] : form.member_ids.filter((m) => m !== id);
@@ -125,6 +135,17 @@
           {#each groupTypes as d (d)}<option value={d}>{label('display_types', d)}</option>{/each}
         </select>
       </label>
+      <div class="field from-area">
+        <label for="group-from-area">{t('admin.groups.from_area')}</label>
+        <div class="row">
+          <select id="group-from-area" bind:value={fromArea}>
+            <option value="">{t('admin.groups.from_area_choose')}</option>
+            <AreaOptions {areas} {floors} />
+          </select>
+          <button type="button" class="secondary" disabled={!fromArea} onclick={() => takeFromArea('light')}>{t('admin.groups.take_lights')}</button>
+          <button type="button" class="secondary" disabled={!fromArea} onclick={() => takeFromArea('switch')}>{t('admin.groups.take_switches')}</button>
+        </div>
+      </div>
       <fieldset class="choices members">
         <legend>{t('admin.groups.members')}</legend>
         {#each choices as d (d.id)}
@@ -154,6 +175,11 @@
 <ConfirmHost c={confirm} />
 
 <style>
+  .from-area .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
   .members {
     max-height: 16rem;
     overflow-y: auto;
