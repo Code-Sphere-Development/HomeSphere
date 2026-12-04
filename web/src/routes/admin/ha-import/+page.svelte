@@ -3,12 +3,18 @@
   import '$lib/components/automations/editor.css';
   import { Act } from '$lib/admin/act.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
+  import HADashboards from '$lib/components/admin/HADashboards.svelte';
   import { canImport, gapText, haImportAvailable, importHAAutomation, listHAAutomations, sortItems, splitGaps, unavailableInfo, type HAItem, type HAList } from '$lib/haimport';
   import { errorMessage } from '$lib/errors';
   import { locale, t } from '$lib/i18n';
   import { app } from '$lib/stores/app';
 
   const act = new Act();
+
+  // The page has two parts: automations (default) and dashboards (?tab=dashboards).
+  type Tab = 'automations' | 'dashboards';
+  const startTab = (): Tab => (typeof location !== 'undefined' && new URLSearchParams(location.search).get('tab') === 'dashboards' ? 'dashboards' : 'automations');
+  let tab = $state<Tab>(startTab());
 
   let data = $state<HAList | null>(null);
   let loadError = $state('');
@@ -27,8 +33,13 @@
   const installed = $derived(haImportAvailable($app.plugins));
   const missing = unavailableInfo('no_plugin');
   onMount(() => {
-    if (installed) void load();
+    if (installed && tab === 'automations') void load();
   });
+  // The automation list is loaded when its tab is shown for the first time.
+  function show(next: Tab) {
+    tab = next;
+    if (next === 'automations' && data === null && !loadError) void load();
+  }
 
   const items = $derived(sortItems(data?.automations ?? [], $locale));
   const statusText = (i: HAItem) => t(`haimport.status.${i.status}`);
@@ -67,6 +78,14 @@
     <a class="btn secondary" href={missing.href}>{missing.link}</a>
   </section>
   <p><a href="/admin/automations">{t('haimport.back')}</a></p>
+{:else}
+<div class="tabs" role="tablist" aria-label={t('haimport.dash.tabs')}>
+  <button type="button" role="tab" id="ha-tab-automations" aria-selected={tab === 'automations'} aria-controls="ha-panel" class:active={tab === 'automations'} onclick={() => show('automations')}>{t('haimport.dash.tab_automations')}</button>
+  <button type="button" role="tab" id="ha-tab-dashboards" aria-selected={tab === 'dashboards'} aria-controls="ha-panel" class:active={tab === 'dashboards'} onclick={() => show('dashboards')}>{t('haimport.dash.tab')}</button>
+</div>
+<div id="ha-panel" role="tabpanel" aria-labelledby={`ha-tab-${tab}`}>
+{#if tab === 'dashboards'}
+  <HADashboards />
 {:else}
 <p class="meta">{t('haimport.intro')}</p>
 <p><a href="/admin/automations">{t('haimport.back')}</a></p>
@@ -135,8 +154,29 @@
   </DataTable>
 {/if}
 {/if}
+</div>
+{/if}
 
 <style>
+  .tabs {
+    display: flex;
+    gap: var(--space-2);
+    margin: var(--space-3) 0 var(--space-4);
+    border-bottom: 1px solid var(--color-border);
+  }
+  .tabs button {
+    min-height: 40px;
+    padding: var(--space-2) var(--space-4);
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--color-text-muted);
+    font-weight: 600;
+  }
+  .tabs button.active {
+    color: var(--color-text);
+    border-bottom-color: var(--color-accent);
+  }
   .empty {
     margin: var(--space-4) 0;
     padding: var(--space-4);

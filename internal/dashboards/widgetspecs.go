@@ -90,3 +90,14 @@ func mustBuiltin() builtinCatalog {
 
 // BuiltinCatalog returns the built-in widget types.
 func BuiltinCatalog() WidgetCatalog { return builtin }
+
+// BuiltinSpecs returns the built-in widget types with their size limits and
+// default sizes (a copy; the importer of Home Assistant dashboards sizes
+// widgets with it).
+func BuiltinSpecs() []BuiltinSpec {
+	var list []BuiltinSpec
+	if err := json.Unmarshal(builtinSpecsJSON, &list); err != nil {
+		panic(fmt.Sprintf("dashboards: builtin-specs.json: %v", err))
+	}
+	return list
+}

@@ -250,7 +250,37 @@ func (s *Service) CreateFromTemplate(ctx context.Context, n NewDashboard, assign
 	if n.Icon == "" {
 		n.Icon = t.Icon
 	}
-	return s.create(ctx, n, &l, tabs)
+	return s.create(ctx, n, map[FormFactor]LayoutV2{FFDesktop: l}, tabs)
+}
+
+// CreateImported adds an own dashboard with the given layouts (at least
+// desktop; the form factors without one inherit) and tabs, e.g. translated
+// from Home Assistant. Every layout must pass Validate for its form
+// factor against refs (a *LayoutError otherwise), the tabs ValidateTabs. A
+// taken slug is ErrConflict; an empty slug is made unique from the title.
+func (s *Service) CreateImported(ctx context.Context, n NewDashboard, layouts map[FormFactor]LayoutV2, tabs []Tab, refs RefChecker) (Dashboard, error) {
+	n.Template = ""
+	if _, ok := layouts[FFDesktop]; !ok {
+		return Dashboard{}, ErrInvalid
+	}
+	stored := make(map[FormFactor]LayoutV2, len(layouts))
+	for ff, l := range layouts {
+		if _, ok := ParseFormFactor(string(ff)); !ok {
+			return Dashboard{}, ErrInvalid
+		}
+		l = storable(l)
+		if err := validate(ctx, l, Columns(ff), s.catalog, refs, nil); err != nil {
+			return Dashboard{}, err
+		}
+		stored[ff] = l
+	}
+	var err error
+	if len(tabs) > 0 {
+		if tabs, err = ValidateTabs(tabs); err != nil {
+			return Dashboard{}, err
+		}
+	}
+	return s.create(ctx, n, stored, tabs)
 }
 
 // MarketTemplates returns the installed marketplace templates by German
@@ -301,7 +331,7 @@ func (s *Service) ExportTemplate(ctx context.Context, d Dashboard, visible []dev
 }
 
 // create inserts the dashboard and, if given, its desktop layout.
-func (s *Service) create(ctx context.Context, n NewDashboard, layout *LayoutV2, tabs []Tab) (Dashboard, error) {
+func (s *Service) create(ctx context.Context, n NewDashboard, layouts map[FormFactor]LayoutV2, tabs []Tab) (Dashboard, error) {
 	if n.Template != "" {
 		t, ok := LookupTemplate(n.Template)
 		if !ok || !t.Available {
@@ -345,17 +375,22 @@ func (s *Service) create(ctx context.Context, n NewDashboard, layout *LayoutV2, 
 		if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: dashboards.template") {
 			return ErrConflict
 		}
-		if err != nil || layout == nil {
+		if err != nil || len(layouts) == 0 {
 			return err
 		}
-		raw, err := json.Marshal(layout)
-		if err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO dashboard_layouts(dashboard_id, form_factor, layout_json, revision) VALUES (?,?,?,1)`,
-			id, string(FFDesktop), string(raw))
-		if err != nil {
-			return err
+		for _, ff := range []FormFactor{FFDesktop, FFTablet, FFPhone} {
+			l, ok := layouts[ff]
+			if !ok {
+				continue
+			}
+			raw, err := json.Marshal(l)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO dashboard_layouts(dashboard_id, form_factor, layout_json, revision) VALUES (?,?,?,1)`,
+				id, string(ff), string(raw)); err != nil {
+				return err
+			}
 		}
 		for i, t := range tabs {
 			if _, err = tx.ExecContext(ctx, `INSERT INTO dashboard_tabs(dashboard_id, id, title, icon, position) VALUES (?,?,?,?,?)`,
