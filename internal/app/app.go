@@ -40,6 +40,7 @@ import (
 	"smarthome/internal/mqtt"
 	"smarthome/internal/notify"
 	"smarthome/internal/notify/alexa"
+	"smarthome/internal/notify/apns"
 	"smarthome/internal/notify/signal"
 	"smarthome/internal/notify/telegram"
 	"smarthome/internal/notify/webpush"
@@ -141,6 +142,7 @@ type App struct {
 	notifier    *notify.Notifier
 	push        *webpush.Service
 	telegram    *telegram.Service
+	apns        *apns.Service
 	signal      *signal.Service
 	alexa       *alexa.Service
 	health      *health.Service
@@ -408,6 +410,10 @@ func New(cfg Config) (*App, error) {
 	// Run once a token is configured.
 	a.telegram = telegram.New(telegram.Config{DB: db, Box: box})
 	a.notifier.RegisterChannel(a.telegram)
+	// App push: the APNs key is sealed in the database; the apps' push tokens
+	// live with their device rows.
+	a.apns = apns.New(apns.Config{DB: db, Box: box})
+	a.notifier.RegisterChannel(a.apns)
 	a.signal = signal.New(db)
 	a.notifier.RegisterChannel(a.signal)
 	a.alexa = alexa.New(db, box)
@@ -459,7 +465,7 @@ func New(cfg Config) (*App, error) {
 		Admins:       a.identity,
 		Audit:        a.audit,
 		Backup:       a.backup,
-		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram, a.appCheck, a.calendarSvc},
+		Extra:        []health.ProblemSource{a.backup, a.mqtt, a.streams, a.autoEngine, a.telegram, a.apns, a.appCheck, a.calendarSvc},
 		DataDir:      l.Root,
 		DBPath:       l.DB(),
 		DropCounters: []func() uint64{a.bus.DroppedTotal, a.history.Dropped},
@@ -545,6 +551,7 @@ func New(cfg Config) (*App, error) {
 		Notify:           a.notifier,
 		Push:             a.push,
 		Telegram:         a.telegram,
+		Apns:             a.apns,
 		Signal:           a.signal,
 		Alexa:            a.alexa,
 		AutomationEngine: a.autoEngine,
@@ -963,6 +970,9 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.telegram.Close()
+	if err := a.apns.Start(); err != nil {
+		return err
+	}
 	// Critical messages still waiting for acknowledgement resume
 	// repeating; the notifier outlives the automations that send to it.
 	if err := a.notifier.Start(context.Background()); err != nil {

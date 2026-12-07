@@ -11,6 +11,7 @@
   import { locale, t } from '$lib/i18n';
   import { getTelegramAdmin, type TelegramAdminState } from '$lib/telegram';
   import { getSignalAdmin, type SignalConfig } from '$lib/signal';
+  import { DEFAULT_APNS_TOPIC, clearApns, getApnsAdmin, setApns, validAppleId, type ApnsAdminState } from '$lib/apns';
 
   const CONTACT = 'notify.push_contact';
 
@@ -21,6 +22,14 @@
   let contactSaved = $state('');
   let contactError = $state('');
   let contactOpen = $state(false);
+  let apns = $state<ApnsAdminState | null>(null);
+  let apnsError = $state('');
+  let apnsOpen = $state(false);
+  let apnsKey = $state('');
+  let apnsKeyId = $state('');
+  let apnsTeamId = $state('');
+  let apnsTopic = $state('');
+  const apnsAct = new Act();
   let defaults = $state<Automation[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
@@ -41,6 +50,10 @@
       getSignalAdmin().then(
         (c) => (signal = c),
         () => (signal = undefined)
+      ),
+      getApnsAdmin().then(
+        (s) => (apns = s),
+        (e) => (apnsError = errorMessage(e))
       ),
       getTelegramAdmin().then(
         (s) => (telegram = s),
@@ -63,6 +76,38 @@
     if (await contactAct.run(() => request('PATCH', '/admin/settings', { [CONTACT]: value }))) {
       contact = contactSaved = value;
       contactOpen = false;
+    }
+  }
+
+  function openApns() {
+    apnsKey = '';
+    apnsKeyId = apns?.key_id ?? '';
+    apnsTeamId = apns?.team_id ?? '';
+    apnsTopic = apns?.topic || DEFAULT_APNS_TOPIC;
+    apnsAct.error = '';
+    apnsOpen = true;
+  }
+
+  // The .p8 file is read in the browser and sent like a pasted key; it is never shown again.
+  async function pickKey(e: Event) {
+    const f = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (f) apnsKey = (await f.text()).trim();
+  }
+
+  const apnsValid = $derived(validAppleId(apnsKeyId) && validAppleId(apnsTeamId) && apnsTopic.trim() !== '' && (apnsKey.trim() !== '' || !!apns?.configured));
+
+  async function saveApns(e: Event) {
+    e.preventDefault();
+    if (await apnsAct.run(async () => (apns = await setApns({ key: apnsKey.trim(), key_id: apnsKeyId.trim(), team_id: apnsTeamId.trim(), topic: apnsTopic.trim() })))) {
+      apnsKey = '';
+      apnsOpen = false;
+    }
+  }
+
+  async function removeApns() {
+    if (await apnsAct.run(clearApns)) {
+      apns = await getApnsAdmin().catch(() => null);
+      apnsOpen = false;
     }
   }
 
@@ -110,6 +155,20 @@
 
     <div class="channel">
       <h3>
+        {t('admin.notifications.app_title')}
+        {#if apns}<span class="ae-badge" class:ae-ok={apns.configured && !apns.invalid} class:ae-problem={apns.invalid}>{apns.invalid ? t('admin.notifications.app_invalid') : apns.configured ? t('admin.notifications.app_on') : t('admin.notifications.app_off')}</span>{/if}
+      </h3>
+      <p class="meta">{t('admin.notifications.app_hint')}</p>
+      {#if apnsError}<p class="error" role="alert">{apnsError}</p>{/if}
+      {#if apns?.invalid}<p class="error" role="alert">{t('admin.notifications.app_invalid_msg')}</p>{/if}
+      {#if apns?.configured}<p><span class="meta">{t('admin.notifications.app_topic')}:</span> {apns.topic}</p>{/if}
+      <div class="actions">
+        <button type="button" class="secondary" disabled={!apns} onclick={openApns}>{t('admin.edit')}</button>
+      </div>
+    </div>
+
+    <div class="channel">
+      <h3>
         Telegram
         {#if telegram}<span class="ae-badge" class:ae-ok={telegram.configured && !telegram.token_invalid} class:ae-problem={telegram.token_invalid}>{telegramState}</span>{/if}
       </h3>
@@ -145,6 +204,43 @@
       <div class="actions">
         <button type="button" class="secondary" onclick={() => (contactOpen = false)}>{t('common.cancel')}</button>
         <button type="submit" disabled={contactAct.busy || contact.trim() === contactSaved}>{t('common.save')}</button>
+      </div>
+    </form>
+  </Dialog>
+{/if}
+
+{#if apnsOpen}
+  <Dialog title={t('admin.notifications.app_title')} oncancel={() => (apnsOpen = false)}>
+    <form class="contact-form" onsubmit={saveApns}>
+      <p class="meta">{t('admin.notifications.app_hint')}</p>
+      <label class="field">
+        <span>{t('admin.notifications.app_key')}</span>
+        <textarea bind:value={apnsKey} rows="4" spellcheck="false" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
+        <small class="meta">{apns?.configured ? t('admin.notifications.app_key_keep') : t('admin.notifications.app_key_hint')}</small>
+      </label>
+      <label class="field">
+        <span>{t('admin.notifications.app_key_file')}</span>
+        <input type="file" accept=".p8,.pem,text/plain" onchange={pickKey} />
+      </label>
+      <label class="field">
+        <span>{t('admin.notifications.app_key_id')}</span>
+        <input bind:value={apnsKeyId} maxlength="10" autocomplete="off" spellcheck="false" />
+        <small class="meta">{t('admin.notifications.app_id_hint')}</small>
+      </label>
+      <label class="field">
+        <span>{t('admin.notifications.app_team_id')}</span>
+        <input bind:value={apnsTeamId} maxlength="10" autocomplete="off" spellcheck="false" />
+        <small class="meta">{t('admin.notifications.app_id_hint')}</small>
+      </label>
+      <label class="field">
+        <span>{t('admin.notifications.app_topic')}</span>
+        <input bind:value={apnsTopic} autocomplete="off" spellcheck="false" />
+      </label>
+      {#if apnsAct.error}<p class="error" role="alert">{apnsAct.error}</p>{/if}
+      <div class="actions">
+        {#if apns?.configured}<button type="button" class="secondary" disabled={apnsAct.busy} onclick={removeApns}>{t('admin.notifications.app_remove')}</button>{/if}
+        <button type="button" class="secondary" onclick={() => (apnsOpen = false)}>{t('common.cancel')}</button>
+        <button type="submit" disabled={apnsAct.busy || !apnsValid}>{t('common.save')}</button>
       </div>
     </form>
   </Dialog>

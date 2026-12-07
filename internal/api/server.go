@@ -30,6 +30,7 @@ import (
 	"smarthome/internal/mobile"
 	"smarthome/internal/notify"
 	"smarthome/internal/notify/alexa"
+	"smarthome/internal/notify/apns"
 	"smarthome/internal/notify/signal"
 	"smarthome/internal/notify/telegram"
 	"smarthome/internal/notify/webpush"
@@ -183,6 +184,8 @@ type Deps struct {
 	// Telegram serves the Telegram link endpoints below /me and the bot
 	// token endpoints below /admin (404 without it).
 	Telegram *telegram.Service
+	// Apns serves the app push (APNs) settings below /admin (404 without it).
+	Apns *apns.Service
 	// Signal serves the Signal link endpoints below /me and the service
 	// endpoints below /admin (404 without it).
 	Signal *signal.Service
@@ -491,6 +494,9 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Delete("/grants/{id}", s.adminDeleteGrant)
 	if s.deps.Telegram != nil {
 		s.telegramAdminRoutes(r)
+	}
+	if s.deps.Apns != nil {
+		s.apnsAdminRoutes(r)
 	}
 	if s.deps.Signal != nil {
 		s.signalAdminRoutes(r)

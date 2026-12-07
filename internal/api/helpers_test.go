@@ -36,6 +36,7 @@ import (
 	"smarthome/internal/mobile"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/notify"
+	"smarthome/internal/notify/apns"
 	"smarthome/internal/notify/signal"
 	"smarthome/internal/notify/telegram"
 	"smarthome/internal/notify/webpush"
@@ -75,6 +76,7 @@ type env struct {
 	// 127.0.0.1, let through by the test guard), answering pushStatus.
 	push       *webpush.Service
 	telegram   *telegram.Service
+	apns       *apns.Service
 	signal     *signal.Service
 	pushSrv    *httptest.Server
 	pushStatus atomic.Int32
@@ -270,6 +272,7 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	e.telegram = telegram.New(telegram.Config{DB: db, Box: box, BaseURL: tgSrv.URL,
 		Wait: func(ctx context.Context, d time.Duration) error { return ctx.Err() }})
 	t.Cleanup(e.telegram.Close)
+	e.apns = apns.New(apns.Config{DB: db, Box: box})
 	appStore := apps.NewStore(db, dash, apps.PortRange{From: 8100, To: 8199}, func(ctx context.Context) string {
 		v, _ := st.GetString(ctx, apps.SettingPlatformURL)
 		return v
@@ -290,7 +293,7 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	e.calendarSvc = calendar.NewService(e.calendars, bus, wallClock{}, nil, nil)
 	e.calendarSvc.UseProvider(e.prov)
 	e.appSvc = &AppService{Store: appStore, Auth: appAuth, Manager: appMgr, Checker: apps.NewChecker(appStore, nil, time.Now), Bus: bus}
-	deps := Deps{Tasks: e.tasks, Calendars: e.calendars, CalendarService: e.calendarSvc, AppService: e.appSvc, Telegram: e.telegram, Signal: e.signal, Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Mobile: e.mobile, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
+	deps := Deps{Tasks: e.tasks, Calendars: e.calendars, CalendarService: e.calendarSvc, AppService: e.appSvc, Telegram: e.telegram, Apns: e.apns, Signal: e.signal, Push: e.push, Notify: e.notify, Automations: autos, Helpers: e.helpers, Mobile: e.mobile, Identity: ids, Settings: st, Audit: al, Tokens: policy.NewIdentityTokens(ids),
 		Now: rl.now, Bus: bus, Grants: grants, Engine: eng, Devices: reg, Dashboards: dash, Widgets: ws, History: history.NewReader(db), Plugins: host, NewTimer: timers.newTimer,
 		Health: hs, Metrics: health.MetricsHandler(hs, bus.DroppedTotal),
 		Backup: bk, MQTT: mq, Hardware: hw, Restart: func() { e.restarts.Add(1) }}

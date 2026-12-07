@@ -52,6 +52,8 @@ func (s *server) mobileDeviceRoutes(r chi.Router) {
 			r.Use(s.mobileDeviceAuth)
 			r.Post("/report", s.mobileReport)
 			r.Get("/zones", s.mobileZones)
+			r.Put("/push", s.mobilePutPush)
+			r.Delete("/push", s.mobileDeletePush)
 		})
 		r.Delete("/", s.mobileRemove)
 	})
