@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"smarthome/internal/api"
+	"smarthome/internal/applog"
 	"smarthome/internal/apps"
 	appsup "smarthome/internal/apps/supervisor"
 	"smarthome/internal/audit"
@@ -108,6 +109,10 @@ type Config struct {
 	// Launcher starts plugin processes: the launcher client with
 	// isolation, plugins.ExecLauncher without (required).
 	Launcher plugins.Launcher
+	// AppLog is the sink behind the core's slog handler (applog.NewHandler);
+	// New attaches the database and starts its writer. nil: a sink only
+	// for the web error reports.
+	AppLog *applog.Sink
 }
 
 // App is the wired core. Create it with New, then call Run once; if Run is
@@ -177,6 +182,10 @@ type App struct {
 
 	shutdownHooks []func() // see OnShutdown
 	restart       chan struct{}
+
+	appLog     *applog.Sink
+	stopAppLog context.CancelFunc
+	appLogDone <-chan struct{}
 
 	closeOnce sync.Once
 	closeErr  error
@@ -515,6 +524,13 @@ func New(cfg Config) (*App, error) {
 		db.Close()
 		return nil, err
 	}
+	a.appLog = cfg.AppLog
+	if a.appLog == nil {
+		a.appLog = applog.NewSink()
+	}
+	var logCtx context.Context
+	logCtx, a.stopAppLog = context.WithCancel(context.Background())
+	a.appLogDone = a.appLog.Start(logCtx, db.DB)
 	srv := api.NewServer(api.Deps{
 		Identity:         a.identity,
 		Settings:         a.settings,
@@ -551,6 +567,7 @@ func New(cfg Config) (*App, error) {
 		Restart:          a.requestRestart,
 		Apps:             a.appsMgr,
 		AppService:       a.appService,
+		AppLog:           a.appLog,
 		Market:           a.marketSources,
 		MarketInstaller:  a.marketInst,
 		Tasks:            a.tasks,
@@ -1095,6 +1112,10 @@ func (a *App) Close() error {
 	a.closeOnce.Do(func() {
 		if a.beforeClose != nil {
 			a.beforeClose()
+		}
+		if a.stopAppLog != nil {
+			a.stopAppLog() // the writer drains its queue before the store goes
+			<-a.appLogDone
 		}
 		a.closeErr = a.db.Close()
 	})

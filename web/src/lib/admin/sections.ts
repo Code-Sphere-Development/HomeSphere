@@ -1,6 +1,7 @@
 import {
   mdiAccessPointNetwork,
   mdiAccountMultiple,
+  mdiAlertCircleOutline,
   mdiApps,
   mdiBackupRestore,
   mdiBadgeAccountHorizontal,
@@ -276,6 +277,7 @@ export const ADMIN_AREAS: AdminArea[] = [
       page('backup', 'admin.backup.title', 'backup', mdiBackupRestore),
       { ...page('update', 'admin.update.title', 'update', mdiUpdate), badge: 'system_update' },
       page('audit', 'admin.audit.title', 'audit', mdiTextBoxSearchOutline),
+      page('logs', 'admin.logs.title', 'logs', mdiAlertCircleOutline),
       page('mqtt', 'admin.mqtt.title', 'mqtt', mdiAccessPointNetwork),
       { ...page('ha-import', 'admin.haimport.title', 'haimport', mdiHomeImportOutline), requiresPlugin: HA_IMPORT_PLUGIN },
       page('info', 'admin.info.title', 'info', mdiInformationOutline)

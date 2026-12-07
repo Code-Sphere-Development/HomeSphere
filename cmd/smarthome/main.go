@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"smarthome/internal/app"
+	"smarthome/internal/applog"
 	"smarthome/internal/backup"
 	"smarthome/internal/market"
 	"smarthome/internal/paths"
@@ -260,6 +261,10 @@ func importConfig(args []string) error {
 }
 
 func serve(args []string) error {
+	// Warnings and errors are kept in the database (Verwaltung > System >
+	// Fehlerprotokoll); until it is open they wait in the sink's buffer.
+	appLog := applog.NewSink()
+	slog.SetDefault(slog.New(applog.NewHandler(slog.NewTextHandler(os.Stderr, nil), appLog)))
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	dataDir := fs.String("data-dir", "./data", "data directory")
 	listen := fs.String("listen", ":8080", "listen address")
@@ -302,7 +307,7 @@ func serve(args []string) error {
 		return err
 	}
 	defer release()
-	a, err := app.New(app.Config{Layout: layout, Listen: *listen, PluginDirs: dirs, Dev: *dev, Launcher: pl.launcher})
+	a, err := app.New(app.Config{Layout: layout, Listen: *listen, PluginDirs: dirs, Dev: *dev, Launcher: pl.launcher, AppLog: appLog})
 	if err != nil {
 		return err
 	}

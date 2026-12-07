@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"smarthome/internal/applog"
 	"smarthome/internal/audit"
 	"smarthome/internal/automations"
 	"smarthome/internal/calendar"
@@ -221,6 +222,9 @@ type Deps struct {
 	// Tasks serves the task endpoints below /tasks and /admin/tasks and
 	// decides who gets tasks_changed (404 without it).
 	Tasks *tasks.Store
+	// AppLog is the error log (GET/DELETE /admin/logs, POST /client-errors);
+	// the endpoints are missing without it.
+	AppLog *applog.Sink
 	// Calendars and CalendarService serve the calendar endpoints below
 	// /calendars and /admin/calendars and decide who gets calendars_changed
 	// (404 unless both are set). CalendarLocation is the platform time zone
@@ -373,6 +377,9 @@ func (s *server) apiRouter() http.Handler {
 		// Everything personal needs a signed-in session, never a token.
 		r.Group(func(r chi.Router) {
 			r.Use(requireSession)
+			if s.deps.AppLog != nil {
+				r.With(s.rateLimitUser("client-errors")).Post("/client-errors", s.postClientError)
+			}
 			r.Get("/me", s.getMe)
 			r.Patch("/me", s.patchMe)
 			r.Post("/me/password", s.changePassword)
@@ -553,6 +560,10 @@ func (s *server) adminRoutes(r chi.Router) {
 	r.Get("/supervisor/apps/{catalog_id}/logs", s.adminSupervisorLogs)
 	r.Get("/supervisor/jobs/{id}", s.adminSupervisorJob)
 	r.Get("/audit", s.adminListAudit)
+	if s.deps.AppLog != nil {
+		r.Get("/logs", s.adminListLogs)
+		r.Delete("/logs", s.adminClearLogs)
+	}
 	r.Get("/settings", s.adminGetSettings)
 	r.Patch("/settings", s.adminPatchSettings)
 	r.Get("/plugins", s.adminListPlugins)

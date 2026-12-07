@@ -364,7 +364,8 @@
       "zones": "Bereiche wie Wohnung, Parkplatz oder Arbeit mit Ort",
       "market_installed": "Plugins, Widget-Pakete und Apps verwalten und aktualisieren",
       "market_discover": "Pakete aus den Quellen suchen und installieren",
-      "market_sources": "Marktplatz-Quellen, GitHub-Repositorys und manuelle Pakete"
+      "market_sources": "Marktplatz-Quellen, GitHub-Repositorys und manuelle Pakete",
+      "logs": "Fehler und Warnungen von Kern, Plugins und Weboberfläche zum Kopieren"
     },
     "areas": {
       "users": "Benutzer",
@@ -389,7 +390,7 @@
       "notifications": "Kanäle und Regeln für Mitteilungen",
       "integrations": "Seiten der Plugins",
       "extensions": "Eingebundene Web-Apps",
-      "system": "Einstellungen, Zustand, Sicherung, Protokoll, MQTT, HA-Import",
+      "system": "Einstellungen, Zustand, Sicherung, Protokoll, Fehlerprotokoll, MQTT, HA-Import",
       "network": "Zigbee, Matter und Funk-Hardware",
       "tasks": "Listen, Erinnerungen und Rechte",
       "calendars": "Quellen, Kalender und Rechte",
@@ -1293,6 +1294,9 @@
           "create": "Einladung angelegt",
           "delete": "Einladung gelöscht"
         },
+        "log": {
+          "clear": "Fehlerprotokoll geleert"
+        },
         "merge_suggestion": {
           "accept": "Vorschlag angenommen",
           "reject": "Vorschlag abgelehnt"
@@ -1353,6 +1357,37 @@
         "error": "Fehler",
         "partial": "teilweise"
       }
+    },
+    "logs": {
+      "title": "Fehlerprotokoll",
+      "intro": "Warnungen und Fehler des Kerns, der Plugins und der Weboberfläche. Gleiche Meldungen werden zusammengefasst.",
+      "time": "Zuletzt",
+      "level": "Stufe",
+      "source": "Quelle",
+      "message": "Meldung",
+      "count": "Anzahl",
+      "first_time": "Zum ersten Mal",
+      "plugin": "Plugin",
+      "attrs": "Details",
+      "levels": {
+        "warn": "Warnung",
+        "error": "Fehler"
+      },
+      "sources": {
+        "core": "Kern",
+        "web": "Weboberfläche"
+      },
+      "all_sources": "Alle Quellen",
+      "all_levels": "Alle Stufen",
+      "empty": "Keine Einträge.",
+      "more": "Mehr laden",
+      "copy": "Kopieren",
+      "copied": "In die Zwischenablage kopiert.",
+      "copy_failed": "Kopieren nicht möglich – markiere den Text und kopiere ihn von Hand.",
+      "clear": "Leeren",
+      "confirm_clear": "Das gesamte Fehlerprotokoll wird gelöscht.",
+      "dropped": "{n} Einträge gingen verloren, weil zu viele auf einmal anfielen.",
+      "open": "Öffnen"
     },
     "health": {
       "title": "Systemzustand",

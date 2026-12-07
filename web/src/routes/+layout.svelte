@@ -10,6 +10,7 @@
   import { startKiosk, DEFAULT_IDLE_MINUTES } from '$lib/kiosk';
   import { buildNav, startPath } from '$lib/nav';
   import { installBridge, needsReloadAfterPlugin } from '$lib/plugins';
+  import { installErrorReporter } from '$lib/errorReporter';
   import { loadForeignWidgets } from '$lib/widgets/loader';
   import { app, clearApp, formFactor, loadApp, reloadApps, reloadNavigation, reloadPlugins, startAppsRefresh } from '$lib/stores/app';
   import { refresh, routeFor, session } from '$lib/stores/session';
@@ -49,6 +50,8 @@
   onMount(() => {
     setLocale(resolveLocale(navigator.language));
     installBridge();
+    // Uncaught errors of the page go to the admin error log (signed-in users only).
+    const stopReporter = installErrorReporter(() => signedIn);
     void load();
     // Rights changed: navigation and plugin pages may differ now.
     const off = onAccessChanged(() => {
@@ -73,6 +76,7 @@
       offMarket();
       offReconnect();
       stopApps();
+      stopReporter();
       disconnect();
     };
   });

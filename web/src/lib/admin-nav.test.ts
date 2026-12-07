@@ -54,7 +54,7 @@ test('twelve areas in a fixed order (by use); areas with one page open it, the o
     ['Bereiche', '/admin/areas/zones']
   ]);
   expect(findList(root, '/admin/system')!.children!.map((c) => c.href)).toEqual([
-    '/admin/settings', '/admin/health', '/admin/backup', '/admin/update', '/admin/audit', '/admin/mqtt', '/admin/ha-import', '/admin/info'
+    '/admin/settings', '/admin/health', '/admin/backup', '/admin/update', '/admin/audit', '/admin/logs', '/admin/mqtt', '/admin/ha-import', '/admin/info'
   ]);
   // Without plugin pages the Integrationen tab stays (empty).
   expect(findList(buildAdminTree([], 'de'), '/admin/geraete-dienste/integrationen')!.children).toEqual([]);
@@ -241,5 +241,5 @@ test('HA-Import is listed under System only with the Home Assistant plugin', () 
   const hrefs = (r: ReturnType<typeof buildAdminTree>) => findList(r, '/admin/system')!.children!.map((c) => c.href);
   expect(hrefs(buildAdminTree([hass], 'de'))).toContain('/admin/ha-import');
   expect(hrefs(buildAdminTree([zigbee, hue], 'de'))).not.toContain('/admin/ha-import');
-  expect(hrefs(buildAdminTree([], 'de'))).toEqual(['/admin/settings', '/admin/health', '/admin/backup', '/admin/update', '/admin/audit', '/admin/mqtt', '/admin/info']);
+  expect(hrefs(buildAdminTree([], 'de'))).toEqual(['/admin/settings', '/admin/health', '/admin/backup', '/admin/update', '/admin/audit', '/admin/logs', '/admin/mqtt', '/admin/info']);
 });

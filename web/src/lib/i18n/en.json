@@ -364,7 +364,8 @@
       "zones": "Zones such as home, parking lot or work, with a location",
       "market_installed": "Manage and update plugins, widget packages and apps",
       "market_discover": "Find and install packages from the sources",
-      "market_sources": "Marketplace sources, GitHub repositories and manual packages"
+      "market_sources": "Marketplace sources, GitHub repositories and manual packages",
+      "logs": "Errors and warnings of the core, plugins and web UI, ready to copy"
     },
     "areas": {
       "users": "Users",
@@ -389,7 +390,7 @@
       "notifications": "Channels and rules for notifications",
       "integrations": "Pages of the plugins",
       "extensions": "Embedded web apps",
-      "system": "Settings, health, backup, log, MQTT, HA import",
+      "system": "Settings, health, backup, log, error log, MQTT, HA import",
       "network": "Zigbee, Matter and radio hardware",
       "tasks": "Lists, reminders and rights",
       "calendars": "Sources, calendars and access",
@@ -1293,6 +1294,9 @@
           "create": "Invitation created",
           "delete": "Invitation deleted"
         },
+        "log": {
+          "clear": "Error log cleared"
+        },
         "merge_suggestion": {
           "accept": "Suggestion accepted",
           "reject": "Suggestion rejected"
@@ -1353,6 +1357,37 @@
         "error": "error",
         "partial": "partial"
       }
+    },
+    "logs": {
+      "title": "Error log",
+      "intro": "Warnings and errors of the core, of plugins and of the web UI. Identical messages are merged.",
+      "time": "Last seen",
+      "level": "Level",
+      "source": "Source",
+      "message": "Message",
+      "count": "Count",
+      "first_time": "First seen",
+      "plugin": "Plugin",
+      "attrs": "Details",
+      "levels": {
+        "warn": "Warning",
+        "error": "Error"
+      },
+      "sources": {
+        "core": "Core",
+        "web": "Web UI"
+      },
+      "all_sources": "All sources",
+      "all_levels": "All levels",
+      "empty": "No entries.",
+      "more": "Load more",
+      "copy": "Copy",
+      "copied": "Copied to the clipboard.",
+      "copy_failed": "Copying failed - select the text and copy it by hand.",
+      "clear": "Clear",
+      "confirm_clear": "The whole error log will be deleted.",
+      "dropped": "{n} entries were lost because too many arrived at once.",
+      "open": "Open"
     },
     "health": {
       "title": "System health",
