@@ -1894,6 +1894,7 @@
       "app_key_hint": "Inhalt der .p8-Datei, beginnend mit -----BEGIN PRIVATE KEY-----.",
       "app_id_hint": "10 Zeichen, nur Großbuchstaben und Ziffern.",
       "app_remove": "Entfernen",
+      "app_remove_confirm": "Die APNs-Einrichtung entfernen? Die App-Mitteilungen werden dann nicht mehr zugestellt, bis ein Schlüssel neu hinterlegt wird.",
       "defaults": "Standard-Regeln",
       "defaults_hint": "Mitgelieferte Regeln für Wasserleck, verstummte Geräte, schwache Batterien, Massenausfälle und offene Türen bei Abwesenheit. Sie starten ausgeschaltet; ein Klick schaltet sie ein.",
       "defaults_none": "Noch keine Standard-Regeln angelegt.",

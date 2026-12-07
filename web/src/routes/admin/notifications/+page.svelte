@@ -5,6 +5,8 @@
   import { Act } from '$lib/admin/act.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
+  import { Confirmer } from '$lib/admin/confirm.svelte';
   import NotifyGroups from '$lib/components/admin/NotifyGroups.svelte';
   import { isTemplateRule, listAutomations, setAutomationEnabled, type Automation } from '$lib/automations';
   import { errorMessage } from '$lib/errors';
@@ -30,6 +32,7 @@
   let apnsTeamId = $state('');
   let apnsTopic = $state('');
   const apnsAct = new Act();
+  const confirm = new Confirmer();
   let defaults = $state<Automation[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
@@ -238,13 +241,14 @@
       </label>
       {#if apnsAct.error}<p class="error" role="alert">{apnsAct.error}</p>{/if}
       <div class="actions">
-        {#if apns?.configured}<button type="button" class="secondary" disabled={apnsAct.busy} onclick={removeApns}>{t('admin.notifications.app_remove')}</button>{/if}
+        {#if apns?.configured}<button type="button" class="secondary" disabled={apnsAct.busy} onclick={() => confirm.ask(t('admin.notifications.app_remove_confirm'), removeApns, t('admin.notifications.app_remove'))}>{t('admin.notifications.app_remove')}</button>{/if}
         <button type="button" class="secondary" onclick={() => (apnsOpen = false)}>{t('common.cancel')}</button>
         <button type="submit" disabled={apnsAct.busy || !apnsValid}>{t('common.save')}</button>
       </div>
     </form>
   </Dialog>
 {/if}
+<ConfirmHost c={confirm} />
 
 <section class="card ae-section" aria-labelledby="h-def">
   <h2 id="h-def">{t('admin.notifications.defaults')}</h2>

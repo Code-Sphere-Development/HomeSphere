@@ -1894,6 +1894,7 @@
       "app_key_hint": "Content of the .p8 file, starting with -----BEGIN PRIVATE KEY-----.",
       "app_id_hint": "10 characters, capital letters and digits only.",
       "app_remove": "Remove",
+      "app_remove_confirm": "Remove the APNs setup? App notifications are no longer delivered until a key is stored again.",
       "defaults": "Default rules",
       "defaults_hint": "Built-in rules for water leaks, devices gone quiet, low batteries, mass outages and open doors while away. They start switched off; one click turns them on.",
       "defaults_none": "No default rules created yet.",

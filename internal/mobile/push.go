@@ -2,6 +2,7 @@ package mobile
 
 import (
 	"context"
+	"database/sql"
 	"regexp"
 
 	"smarthome/internal/store"
@@ -29,15 +30,24 @@ func (s *Service) SetPush(ctx context.Context, id, token, environment string) er
 	if environment != PushSandbox && environment != PushProduction {
 		return invalid("environment must be sandbox or production")
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE mobile_devices SET push_token = ?, push_env = ?, push_updated_at = ? WHERE id = ?`,
-		token, environment, store.FormatTime(s.now().UTC()), id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		// A token belongs to one device: a phone paired again as another
+		// user must not keep notifying the old one.
+		if _, err := tx.ExecContext(ctx, `UPDATE mobile_devices SET push_token = NULL, push_env = NULL, push_updated_at = NULL
+			WHERE push_token = ? AND id <> ?`, token, id); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE mobile_devices SET push_token = ?, push_env = ?, push_updated_at = ? WHERE id = ?`,
+			token, environment, store.FormatTime(s.now().UTC()), id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	return err
 }
 
 // ClearPush removes the device's push token (ErrNotFound if the device is gone).

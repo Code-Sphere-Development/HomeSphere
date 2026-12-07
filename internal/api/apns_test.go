@@ -167,3 +167,25 @@ func TestMobilePushToken(t *testing.T) {
 		t.Fatal("push token not cleared")
 	}
 }
+
+// A push token belongs to one device: pairing it again clears it elsewhere.
+func TestMobilePushTokenMovesToTheNewestDevice(t *testing.T) {
+	e := newEnv(t)
+	anna, _ := e.signedIn("anna", false)
+	bob, _ := e.signedIn("bob", false)
+	idA, tokA := e.registerApp(anna, "A", mobileApp1)
+	idB, tokB := e.registerApp(bob, "B", mobileApp2)
+	app := e.appClient()
+	hex64 := strings.Repeat("ab", 32)
+	for _, c := range []struct{ id, tok string }{{idA, tokA}, {idB, tokB}} {
+		if r := app.do("PUT", "/api/v1/mobile/devices/"+c.id+"/push", map[string]any{"token": hex64, "environment": "production"}, bearer(c.tok)...); r.status != http.StatusNoContent {
+			t.Fatalf("put: %d", r.status)
+		}
+	}
+	var a, b *string
+	_ = e.db.QueryRow(`SELECT push_token FROM mobile_devices WHERE id = ?`, idA).Scan(&a)
+	_ = e.db.QueryRow(`SELECT push_token FROM mobile_devices WHERE id = ?`, idB).Scan(&b)
+	if a != nil || b == nil || *b != hex64 {
+		t.Fatalf("old device kept the token: %v %v", a, b)
+	}
+}

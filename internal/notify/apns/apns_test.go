@@ -393,7 +393,7 @@ func TestDeadDeviceTokensAreDeleted(t *testing.T) {
 	for _, c := range []struct {
 		status int
 		reason string
-	}{{410, "Unregistered"}, {400, "BadDeviceToken"}, {400, "DeviceTokenNotForTopic"}} {
+	}{{410, "Unregistered"}, {410, "ExpiredToken"}, {400, "BadDeviceToken"}} {
 		e := newEnv(t)
 		e.configure(t)
 		e.addDevice(t, "d1", "anna", tokA, "production")
@@ -532,5 +532,119 @@ func TestConfigureValidationAndSecrecy(t *testing.T) {
 	}
 	if e.Status().Configured {
 		t.Fatal("still configured")
+	}
+}
+
+// A wrong bundle ID is a configuration error: tokens stay, the key is flagged.
+func TestDeviceTokenNotForTopicIsConfigError(t *testing.T) {
+	e := newEnv(t)
+	e.configure(t)
+	e.addDevice(t, "d1", "anna", tokA, "production")
+	e.prod.respond = func(request, int) (int, string) { return 400, "DeviceTokenNotForTopic" }
+	if err := e.Deliver(context.Background(), "anna", delivered(notify.LevelInfo)); err == nil {
+		t.Fatal("refusal not reported")
+	}
+	if e.pushToken(t, "d1") != tokA || !e.Status().Invalid {
+		t.Fatalf("token %q invalid %v", e.pushToken(t, "d1"), e.Status().Invalid)
+	}
+}
+
+// Concurrent sends that all meet the expiry share one renewal.
+func TestConcurrentExpiryRenewsOnce(t *testing.T) {
+	e := newEnv(t)
+	e.configure(t)
+	ctx := context.Background()
+	for i := 0; i < 8; i++ {
+		e.addDevice(t, "d"+strconv.Itoa(i), "anna", strings.Repeat(strconv.Itoa(i), 64), "production")
+	}
+	if err := e.Deliver(ctx, "anna", delivered(notify.LevelInfo)); err != nil {
+		t.Fatal(err)
+	}
+	old := e.prod.requests()[0].header.Get("Authorization")
+	e.prod.mu.Lock()
+	e.prod.reqs = nil
+	e.prod.respond = func(r request, n int) (int, string) {
+		if r.header.Get("Authorization") == old {
+			return 403, "ExpiredProviderToken"
+		}
+		return 200, ""
+	}
+	e.prod.mu.Unlock()
+	if err := e.Deliver(ctx, "anna", delivered(notify.LevelInfo)); err != nil {
+		t.Fatal(err)
+	}
+	fresh := map[string]bool{}
+	for _, r := range e.prod.requests() {
+		if a := r.header.Get("Authorization"); a != old {
+			fresh[a] = true
+		}
+	}
+	if len(fresh) != 1 {
+		t.Fatalf("%d provider tokens signed, want 1", len(fresh))
+	}
+}
+
+// blockingSender holds a push until released, then refuses the credentials.
+type blockingSender struct {
+	started, release chan struct{}
+}
+
+func (b blockingSender) Send(context.Context, Credentials, Message) error {
+	close(b.started)
+	<-b.release
+	return &Rejection{Status: 403, Reason: "InvalidProviderToken"}
+}
+
+// A push started before a configuration change must not flag the new one.
+func TestStaleResultDoesNotFlagNewConfiguration(t *testing.T) {
+	e := newEnv(t)
+	e.configure(t)
+	e.addDevice(t, "d1", "anna", tokA, "production")
+	b := blockingSender{started: make(chan struct{}), release: make(chan struct{})}
+	e.Service.sender = b
+	done := make(chan error)
+	go func() { done <- e.Deliver(context.Background(), "anna", delivered(notify.LevelInfo)) }()
+	<-b.started
+	e.configure(t) // new generation
+	close(b.release)
+	if err := <-done; err == nil {
+		t.Fatal("refusal not reported")
+	}
+	if e.Status().Invalid {
+		t.Fatal("stale refusal flagged the new configuration")
+	}
+}
+
+func TestCollapseIDAndPayloadEncoding(t *testing.T) {
+	if c := collapseID("a\r\nb"); c == "a\r\nb" || !printableASCII(c) {
+		t.Fatalf("control characters kept: %q", c)
+	}
+	if c := collapseID("Küche"); !printableASCII(c) {
+		t.Fatalf("non-ASCII kept: %q", c)
+	}
+	if collapseID("leak:cellar") != "leak:cellar" {
+		t.Fatal("plain key changed")
+	}
+	// A key with a line break must not fail the delivery.
+	e := newEnv(t)
+	e.configure(t)
+	e.addDevice(t, "d1", "anna", tokA, "production")
+	n := delivered(notify.LevelInfo)
+	n.Key = "bad\r\nkey"
+	n.Title = "A & B <b>"
+	if err := e.Deliver(context.Background(), "anna", n); err != nil {
+		t.Fatal(err)
+	}
+	r := e.prod.requests()[0]
+	if !printableASCII(r.header.Get("apns-collapse-id")) || !strings.Contains(string(r.body), "A & B <b>") {
+		t.Fatalf("collapse %q body %s", r.header.Get("apns-collapse-id"), r.body)
+	}
+	// Multi-byte text and a huge ID still fit into 4096 bytes.
+	n = delivered(notify.LevelInfo)
+	n.ID = strings.Repeat("i", 2500)
+	n.Body = strings.Repeat("😀", 400)
+	b, err := encodePayload(n, "d1")
+	if err != nil || len(b) > 4096 || !json.Valid(b) {
+		t.Fatalf("payload %d bytes, err %v", len(b), err)
 	}
 }

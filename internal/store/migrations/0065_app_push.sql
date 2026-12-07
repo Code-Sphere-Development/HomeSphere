@@ -14,3 +14,5 @@ CREATE TABLE apns_config (
 ALTER TABLE mobile_devices ADD COLUMN push_token TEXT;
 ALTER TABLE mobile_devices ADD COLUMN push_env TEXT;
 ALTER TABLE mobile_devices ADD COLUMN push_updated_at TEXT;
+-- Ein Token gehört genau einem Gerät: Suche beim Speichern bereinigt Duplikate.
+CREATE INDEX idx_mobile_devices_push_token ON mobile_devices(push_token);

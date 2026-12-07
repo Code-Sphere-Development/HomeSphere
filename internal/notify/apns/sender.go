@@ -138,13 +138,16 @@ func signJWT(key *ecdsa.PrivateKey, keyID, teamID string, at time.Time) (string,
 	return signing + "." + b64(sig), nil
 }
 
-// token returns the cached provider token or a new one (force: always new).
-func (d *directSender) token(c Credentials, force bool) (string, error) {
+// token returns the cached provider token or a new one. rejected is the
+// token APNs just refused as expired ("" if none): only if the cache still
+// holds that one is a new one signed, so concurrent sends that all met the
+// expiry share a single renewal (APNs limits renewals).
+func (d *directSender) token(c Credentials, rejected string) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := d.now()
 	k := &d.cache
-	if !force && k.token != "" && k.key == c.Key && k.keyID == c.KeyID && k.teamID == c.TeamID && now.Sub(k.at) < jwtMaxAge {
+	if (rejected == "" || k.token != rejected) && k.token != "" && k.key == c.Key && k.keyID == c.KeyID && k.teamID == c.TeamID && now.Sub(k.at) < jwtMaxAge {
 		return k.token, nil
 	}
 	tok, err := signJWT(c.Key, c.KeyID, c.TeamID, now)
@@ -158,19 +161,22 @@ func (d *directSender) token(c Credentials, force bool) (string, error) {
 // Send posts m. A 403 ExpiredProviderToken renews the provider token and
 // tries once more. Any non-200 answer is a *Rejection.
 func (d *directSender) Send(ctx context.Context, c Credentials, m Message) error {
-	err := d.post(ctx, c, m, false)
+	jwt, err := d.token(c, "")
+	if err != nil {
+		return err
+	}
+	err = d.post(ctx, c, m, jwt)
 	var rej *Rejection
 	if errors.As(err, &rej) && rej.Status == http.StatusForbidden && rej.Reason == "ExpiredProviderToken" {
-		err = d.post(ctx, c, m, true)
+		if jwt, err = d.token(c, jwt); err != nil {
+			return err
+		}
+		err = d.post(ctx, c, m, jwt)
 	}
 	return err
 }
 
-func (d *directSender) post(ctx context.Context, c Credentials, m Message, renew bool) error {
-	jwt, err := d.token(c, renew)
-	if err != nil {
-		return err
-	}
+func (d *directSender) post(ctx context.Context, c Credentials, m Message, jwt string) error {
 	base := d.productionURL
 	if m.Env == EnvSandbox {
 		base = d.sandboxURL

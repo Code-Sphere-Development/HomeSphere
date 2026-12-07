@@ -8,14 +8,15 @@
 //     central relay can replace it without touching the channel.
 //   - The .p8 key is sealed in the database (secrets.Box), never returned by
 //     any API and never logged. Only key ID, team ID and bundle ID are shown.
-//   - A device token that APNs no longer accepts (410, BadDeviceToken,
-//     DeviceTokenNotForTopic) is deleted: the app sends it again at its next
-//     start. A refusal of the instance's own credentials (403, BadTopic)
-//     deletes nothing; it raises a health problem until a push succeeds or
-//     the configuration changes.
+//   - A device token that APNs no longer accepts (410, BadDeviceToken) is
+//     deleted: the app sends it again at its next start. A refusal of the
+//     instance's own credentials or bundle ID (403, BadTopic,
+//     DeviceTokenNotForTopic) deletes nothing; it raises a health problem
+//     until a push succeeds or the configuration changes.
 package apns
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -78,10 +79,11 @@ var (
 	idRe    = regexp.MustCompile(`^[A-Z0-9]{10}$`)
 	topicRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,153}$`)
 	// deadToken are the reasons whose cause is the device token.
-	deadToken = map[string]bool{"BadDeviceToken": true, "Unregistered": true, "DeviceTokenNotForTopic": true}
+	deadToken = map[string]bool{"BadDeviceToken": true, "Unregistered": true, "ExpiredToken": true}
 	// badConfig are the refusals whose cause is the instance's credentials or topic.
 	badConfig = map[string]bool{"InvalidProviderToken": true, "ExpiredProviderToken": true, "MissingProviderToken": true,
-		"BadCertificate": true, "BadCertificateEnvironment": true, "TopicDisallowed": true, "BadTopic": true, "MissingTopic": true}
+		"BadCertificate": true, "BadCertificateEnvironment": true, "TopicDisallowed": true, "BadTopic": true, "MissingTopic": true,
+		"DeviceTokenNotForTopic": true}
 )
 
 // Config configures a Service. DB and Box are required.
@@ -289,19 +291,22 @@ func (s *Service) Problems(context.Context) []health.Problem {
 	return []health.Problem{{Kind: KindInvalid, Severity: health.SeverityProblem}}
 }
 
-func (s *Service) setBad(bad bool) {
+// setBad records the outcome of a push made under act; it is dropped if the
+// configuration changed meanwhile.
+func (s *Service) setBad(act *active, bad bool) {
 	s.mu.Lock()
-	s.bad = bad
+	if s.cur == act {
+		s.bad = bad
+	}
 	s.mu.Unlock()
 }
 
-func (s *Service) creds() (Credentials, bool) {
+// current returns the active configuration; a pointer identifies a
+// generation, so results of pushes started under an older one can be ignored.
+func (s *Service) current() *active {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cur == nil {
-		return Credentials{}, false
-	}
-	return s.cur.creds, true
+	return s.cur
 }
 
 // device is a push target.
@@ -372,30 +377,61 @@ func collapseID(key string) string {
 	if key == "" {
 		return ""
 	}
-	if len(key) <= maxCollapseID {
+	if len(key) <= maxCollapseID && printableASCII(key) {
 		return key
 	}
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:16])
 }
 
+func printableASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// maxPayload is the APNs limit for a notification payload (bytes).
+const maxPayload = 4096
+
 func encodePayload(d notify.Delivered, deviceID string) ([]byte, error) {
 	level := interruptionActive
 	if d.Level == notify.LevelCritical {
 		level = interruptionTimeSensitive
 	}
-	return json.Marshal(payload{
-		APS: aps{Alert: alert{Title: truncate(d.Title, 120), Body: truncate(d.Body, 400)}, Sound: "default",
-			ThreadID: truncate(threadKey(d), 100), InterruptionLevel: level},
-		ID: d.ID, Device: deviceID, URL: NotificationsURL, Level: d.Level, Count: d.Count, Repeat: d.Repeat})
+	bodyRunes := 400
+	for {
+		p := payload{
+			APS: aps{Alert: alert{Title: truncate(d.Title, 120), Body: truncate(d.Body, bodyRunes)}, Sound: "default",
+				ThreadID: truncate(threadKey(d), 100), InterruptionLevel: level},
+			ID: d.ID, Device: deviceID, URL: NotificationsURL, Level: d.Level, Count: d.Count, Repeat: d.Repeat}
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(p); err != nil {
+			return nil, err
+		}
+		b := bytes.TrimRight(buf.Bytes(), "\n")
+		// Multi-byte text can exceed the limit although it is short in
+		// runes: shorten the body until it fits.
+		if len(b) <= maxPayload || bodyRunes == 0 {
+			return b, nil
+		}
+		bodyRunes -= 50
+		if bodyRunes < 0 {
+			bodyRunes = 0
+		}
+	}
 }
 
 // Deliver implements notify.Channel: it pushes n to every app of the user
 // that has a push token (a few at a time). A user without such an app, or a
 // channel without configuration, is not an error.
 func (s *Service) Deliver(ctx context.Context, userID string, n notify.Delivered) error {
-	creds, ok := s.creds()
-	if !ok {
+	act := s.current()
+	if act == nil {
 		return nil
 	}
 	devs, err := s.devices(ctx, userID)
@@ -410,24 +446,29 @@ func (s *Service) Deliver(ctx context.Context, userID string, n notify.Delivered
 	if n.Level == notify.LevelInfo {
 		priority = 5
 	}
+	// Encode everything first: an error then leaves no goroutine behind.
+	msgs := make([]Message, len(devs))
+	for i, d := range devs {
+		body, err := encodePayload(n, d.id)
+		if err != nil {
+			return err
+		}
+		msgs[i] = Message{Token: d.token, Env: d.env, Payload: body, CollapseID: collapseID(threadKey(n)),
+			Priority: priority, Expiration: s.cfg.Now().Add(ttl)}
+	}
 	var (
 		wg   sync.WaitGroup
 		mu   sync.Mutex
 		errs []error
 		sem  = make(chan struct{}, maxParallel)
 	)
-	for _, d := range devs {
-		body, err := encodePayload(n, d.id)
-		if err != nil {
-			return err
-		}
-		msg := Message{Token: d.token, Env: d.env, Payload: body, CollapseID: collapseID(threadKey(n)),
-			Priority: priority, Expiration: s.cfg.Now().Add(ttl)}
+	for i, d := range devs {
+		msg := msgs[i]
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
-			if err := s.push(ctx, creds, d, msg); err != nil {
+			if err := s.push(ctx, act, d, msg); err != nil {
 				mu.Lock()
 				errs = append(errs, err)
 				mu.Unlock()
@@ -439,10 +480,10 @@ func (s *Service) Deliver(ctx context.Context, userID string, n notify.Delivered
 }
 
 // push sends to one device and handles the outcome.
-func (s *Service) push(ctx context.Context, creds Credentials, d device, msg Message) error {
-	err := s.sender.Send(ctx, creds, msg)
+func (s *Service) push(ctx context.Context, act *active, d device, msg Message) error {
+	err := s.sender.Send(ctx, act.creds, msg)
 	if err == nil {
-		s.setBad(false)
+		s.setBad(act, false)
 		return nil
 	}
 	var rej *Rejection
@@ -450,6 +491,9 @@ func (s *Service) push(ctx context.Context, creds Credentials, d device, msg Mes
 		return err
 	}
 	switch {
+	case badConfig[rej.Reason]:
+		s.setBad(act, true)
+		slog.Warn("apns: APNs refused the instance's credentials or bundle ID; check key, key ID, team ID and bundle ID", "reason", rej.Reason)
 	case rej.Status == http.StatusGone || deadToken[rej.Reason]:
 		// The bookkeeping outlives a delivery that timed out.
 		if _, derr := s.cfg.DB.ExecContext(context.WithoutCancel(ctx), `UPDATE mobile_devices
@@ -458,9 +502,6 @@ func (s *Service) push(ctx context.Context, creds Credentials, d device, msg Mes
 		}
 		slog.Info("apns: device token no longer valid, deleted", "device", d.id, "reason", rej.Reason)
 		return nil
-	case badConfig[rej.Reason]:
-		s.setBad(true)
-		slog.Warn("apns: APNs refused the instance's credentials; check key, key ID, team ID and bundle ID", "reason", rej.Reason)
 	}
 	return err
 }
