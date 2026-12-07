@@ -32,7 +32,11 @@ const (
 	bufferSize     = 1000
 	dedupWindow    = 10 * time.Minute
 	retentionAge   = 30 * 24 * time.Hour
-	retentionRows  = 5000
+	retentionRows  = 5000 // core
+	quotaPlugin    = 1000 // each plugin
+	quotaWeb       = 500  // all reports of the web UI together
+	pruneEvery     = 200  // inserts between write-time prunes
+	rateBurst      = 120  // plugin/web entries per source and minute
 	pruneInterval  = time.Hour
 	writeTimeout   = 10 * time.Second
 	defaultListMax = 50
@@ -62,6 +66,46 @@ type Sink struct {
 	mu      sync.Mutex
 	db      *sql.DB
 	started bool
+	buckets map[string]*bucket // plugin and web entries, by source/plugin
+
+	writes int // inserts since the last prune (writer goroutine only)
+}
+
+// bucket is a token bucket refilled at rateBurst per minute.
+type bucket struct {
+	tokens float64
+	at     time.Time
+}
+
+// allow reports whether an entry of a plugin or of the web UI may be
+// queued: each plugin, and the web UI as a whole, gets rateBurst entries
+// per minute, so one noisy source cannot flood the buffer. The core is
+// not limited.
+func (s *Sink) allow(e Entry, now time.Time) bool {
+	if e.Source == SourceCore {
+		return true
+	}
+	key := e.Source + "/" + e.PluginID
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.buckets == nil {
+		s.buckets = map[string]*bucket{}
+	}
+	b := s.buckets[key]
+	if b == nil {
+		b = &bucket{tokens: rateBurst, at: now}
+		s.buckets[key] = b
+	}
+	b.tokens += now.Sub(b.at).Minutes() * rateBurst
+	if b.tokens > rateBurst {
+		b.tokens = rateBurst
+	}
+	b.at = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
 }
 
 // NewSink creates a sink without a database.
@@ -77,6 +121,10 @@ func (s *Sink) Enqueue(e Entry) {
 	}
 	if e.Time.IsZero() {
 		e.Time = time.Now()
+	}
+	if !s.allow(e, time.Now()) {
+		s.dropped.Add(1)
+		return
 	}
 	e.Message = RedactMessage(e.Message)
 	e.Attrs = RedactAttrs(e.Attrs)
@@ -181,8 +229,17 @@ func (s *Sink) handle(db *sql.DB, it item) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
-	if err := write(ctx, db, it.entry); err != nil {
+	inserted, err := write(ctx, db, it.entry)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "applog: write failed: %v\n", err)
+		return
+	}
+	if inserted {
+		// The quotas hold between the hourly prunes, too.
+		if s.writes++; s.writes >= pruneEvery {
+			s.writes = 0
+			s.prune(db)
+		}
 	}
 }
 
@@ -195,8 +252,8 @@ func (s *Sink) prune(db *sql.DB) {
 }
 
 // write inserts e or, if an identical entry was written within the last
-// ten minutes, counts it on that row.
-func write(ctx context.Context, db *sql.DB, e Entry) error {
+// ten minutes, counts it on that row; it reports whether a row was added.
+func write(ctx context.Context, db *sql.DB, e Entry) (bool, error) {
 	attrs, err := json.Marshal(e.Attrs)
 	if err != nil || e.Attrs == nil {
 		attrs = []byte("{}")
@@ -211,23 +268,27 @@ func write(ctx context.Context, db *sql.DB, e Entry) error {
 	case nil:
 		_, err = db.ExecContext(ctx,
 			`UPDATE app_log SET count = count + 1, last_ts = MAX(last_ts, ?), attrs = ? WHERE id = ?`, ts, string(attrs), id)
-		return err
+		return false, err
 	case sql.ErrNoRows:
 		_, err = db.ExecContext(ctx,
 			`INSERT INTO app_log (first_ts, last_ts, level, source, plugin_id, message, attrs) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			ts, ts, e.Level, e.Source, e.PluginID, e.Message, string(attrs))
-		return err
+		return err == nil, err
 	}
-	return err
+	return false, err
 }
 
-// Prune deletes rows older than 30 days and, beyond 5000 rows, the oldest
-// (by last_ts).
+// Prune deletes rows older than 30 days and, per source, the oldest rows
+// (by last_ts) beyond its quota: 5000 for the core, 1000 for each plugin,
+// 500 for the web UI. A noisy plugin or user thus never evicts the
+// entries of the core or of other plugins.
 func Prune(ctx context.Context, db *sql.DB, now time.Time) error {
 	if _, err := db.ExecContext(ctx, `DELETE FROM app_log WHERE last_ts < ?`, store.FormatTime(now.Add(-retentionAge))); err != nil {
 		return err
 	}
-	_, err := db.ExecContext(ctx,
-		`DELETE FROM app_log WHERE id NOT IN (SELECT id FROM app_log ORDER BY last_ts DESC, id DESC LIMIT ?)`, retentionRows)
+	_, err := db.ExecContext(ctx, `DELETE FROM app_log WHERE id IN (
+		SELECT id FROM (
+			SELECT id, source, ROW_NUMBER() OVER (PARTITION BY source, plugin_id ORDER BY last_ts DESC, id DESC) AS rn FROM app_log
+		) WHERE rn > CASE source WHEN 'core' THEN ? WHEN 'web' THEN ? ELSE ? END)`, retentionRows, quotaWeb, quotaPlugin)
 	return err
 }

@@ -15,15 +15,21 @@ import (
 
 func TestRedactString(t *testing.T) {
 	for in, want := range map[string]string{
-		"GET /x?token=abc123&b=1":                  "GET /x?token=[redacted]&b=1",
-		"refresh_token=zzz":                        "refresh_token=[redacted]",
-		"url https://h/p?api_key=K&x=2":            "url https://h/p?api_key=[redacted]&x=2",
-		"Authorization: Bearer abc.def-1":          "Authorization: Bearer [redacted]",
-		"dial https://user:pass@host:8080/path":    "dial https://[redacted]@host:8080/path",
-		"monkey=1 code=42":                         "monkey=1 code=[redacted]",
-		"nothing secret here":                      "nothing secret here",
-		"https://host/a?email=a@b.de":              "https://host/a?email=a@b.de",
-		"password=hunter2 sig=xx signature=yy k=1": "password=[redacted] sig=[redacted] signature=[redacted] k=1",
+		"GET /x?token=abc123&b=1":                   "GET /x?token=[redacted]&b=1",
+		"refresh_token=zzz":                         "refresh_token=[redacted]",
+		"url https://h/p?api_key=K&x=2":             "url https://h/p?api_key=[redacted]&x=2",
+		"Authorization: Bearer abc.def-1":           "Authorization: Bearer [redacted]",
+		"dial https://user:pass@host:8080/path":     "dial https://[redacted]@host:8080/path",
+		"monkey=1 code=42":                          "monkey=1 code=[redacted]",
+		"nothing secret here":                       "nothing secret here",
+		"https://host/a?email=a@b.de":               "https://host/a?email=a@b.de",
+		"password=hunter2 sig=xx signature=yy k=1":  "password=[redacted] sig=[redacted] signature=[redacted] k=1",
+		`body {"password": "hunter2", "user": "a"}`: `body {"password": [redacted], "user": "a"}`,
+		"Proxy-Authorization: Basic dXNlcjpwYXNz":   "Proxy-Authorization: Basic [redacted]",
+		"sent Basic dXNlcjpwYXNz to host":           "sent Basic [redacted] to host",
+		"Cookie: sid=abc; theme=dark":               "Cookie: [redacted]; theme=dark",
+		"x-api-key: K1 next":                        "x-api-key: [redacted] next",
+		"login pin=1234":                            "login pin=[redacted]",
 	} {
 		if got := RedactString(in); got != want {
 			t.Errorf("%q: got %q, want %q", in, got, want)
@@ -228,5 +234,61 @@ func TestPrune(t *testing.T) {
 	_ = db.QueryRow(`SELECT COUNT(*) FROM app_log WHERE message = 'old'`).Scan(&old)
 	if n != retentionRows || old != 0 {
 		t.Fatalf("rows = %d, old = %d", n, old)
+	}
+}
+
+// A noisy plugin or the web UI never evicts the core's or another plugin's rows.
+func TestPruneQuotasPerSource(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	now := time.Now()
+	ins := func(n int, source, plugin string, base time.Duration) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			ts := store.FormatTime(now.Add(-base - time.Duration(i)*time.Millisecond))
+			if _, err := db.Exec(`INSERT INTO app_log (first_ts, last_ts, level, source, plugin_id, message) VALUES (?, ?, 'warn', ?, ?, 'm')`,
+				ts, ts, source, plugin); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ins(10, "core", "", time.Hour) // older than all the spam
+	ins(5, "plugin", "quiet", time.Hour)
+	ins(quotaPlugin+50, "plugin", "noisy", 0)
+	ins(quotaWeb+20, "web", "", 0)
+	if err := Prune(ctx, db, now); err != nil {
+		t.Fatal(err)
+	}
+	count := func(source, plugin string) (n int) {
+		_ = db.QueryRow(`SELECT COUNT(*) FROM app_log WHERE source = ? AND plugin_id = ?`, source, plugin).Scan(&n)
+		return n
+	}
+	if c, q, n, w := count("core", ""), count("plugin", "quiet"), count("plugin", "noisy"), count("web", ""); c != 10 || q != 5 || n != quotaPlugin || w != quotaWeb {
+		t.Fatalf("core %d, quiet %d, noisy %d, web %d", c, q, n, w)
+	}
+}
+
+func TestRateLimitPerSource(t *testing.T) {
+	s := NewSink()
+	now := time.Now()
+	plugin := Entry{Source: SourcePlugin, PluginID: "noisy"}
+	for i := 0; i < rateBurst; i++ {
+		if !s.allow(plugin, now) {
+			t.Fatalf("entry %d refused", i)
+		}
+	}
+	if s.allow(plugin, now) {
+		t.Fatal("burst exceeded but allowed")
+	}
+	if !s.allow(Entry{Source: SourcePlugin, PluginID: "other"}, now) || !s.allow(Entry{Source: SourceWeb}, now) {
+		t.Fatal("other sources must have their own budget")
+	}
+	for i := 0; i < 2*rateBurst; i++ {
+		if !s.allow(Entry{Source: SourceCore}, now) {
+			t.Fatal("core must not be limited")
+		}
+	}
+	if !s.allow(plugin, now.Add(time.Second)) {
+		t.Fatal("budget must refill over time")
 	}
 }

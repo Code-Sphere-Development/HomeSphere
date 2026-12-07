@@ -1360,6 +1360,7 @@
     },
     "logs": {
       "title": "Error log",
+      "web_unverified": "Reported by a browser: any signed-in user can send these, the content is unverified.",
       "intro": "Warnings and errors of the core, of plugins and of the web UI. Identical messages are merged.",
       "time": "Last seen",
       "level": "Level",

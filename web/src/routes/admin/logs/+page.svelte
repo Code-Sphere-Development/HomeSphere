@@ -169,6 +169,7 @@
       <dt>{t('admin.logs.first_time')}</dt><dd>{when(e.first_ts)}</dd>
       <dt>{t('admin.logs.level')}</dt><dd><span class="level {e.level}">{t(`admin.logs.levels.${e.level}`)}</span></dd>
       <dt>{t('admin.logs.source')}</dt><dd>{sourceText(e)}</dd>
+      {#if e.source === 'web'}<dt></dt><dd class="meta">{t('admin.logs.web_unverified')}</dd>{/if}
       <dt>{t('admin.logs.count')}</dt><dd>{e.count}</dd>
       <dt>{t('admin.logs.message')}</dt><dd class="text">{e.message}</dd>
       {#if attrsText(e)}<dt>{t('admin.logs.attrs')}</dt><dd><pre>{attrsText(e)}</pre></dd>{/if}

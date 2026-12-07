@@ -19,7 +19,8 @@ export function sourceName(e: Pick<LogEntry, 'source' | 'plugin_id'>, label: (so
 /**
  * A plain-text block for pasting into a chat or an issue: time, level,
  * source, message, count and the attributes as JSON. The field names are
- * fixed (not translated) so reports look alike.
+ * fixed (not translated) so reports look alike. Web entries are marked:
+ * any signed-in user can send them, so their content is unverified.
  */
 export function formatEntryText(e: LogEntry): string {
   const source = e.source === 'plugin' ? `plugin ${e.plugin_id}` : e.source;
@@ -31,6 +32,7 @@ export function formatEntryText(e: LogEntry): string {
     `Source: ${source}`,
     `Count: ${e.count}`,
     `Message: ${e.message}`,
-    `Attrs: ${attrs}`
+    `Attrs: ${attrs}`,
+    ...(e.source === 'web' ? ['Note: reported by a browser, unverified input'] : [])
   ].join('\n');
 }

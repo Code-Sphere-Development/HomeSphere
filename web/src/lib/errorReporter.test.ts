@@ -55,7 +55,10 @@ test('copy text holds time, level, source, message, count and attrs', () => {
   expect(text).toContain('Count: 3');
   expect(text).toContain('Message: bridge down');
   expect(text).toContain('"err": "boom"');
-  expect(formatEntryText({ ...entry, source: 'web', plugin_id: '', attrs: null })).toContain('Attrs: {}');
+  const web = formatEntryText({ ...entry, source: 'web', plugin_id: '', attrs: null });
+  expect(web).toContain('Attrs: {}');
+  expect(web).toContain('unverified');
+  expect(text).not.toContain('unverified');
 });
 
 test('source name is the plugin ID for plugins', () => {

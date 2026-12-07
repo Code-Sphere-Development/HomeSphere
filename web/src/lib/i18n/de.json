@@ -1360,6 +1360,7 @@
     },
     "logs": {
       "title": "Fehlerprotokoll",
+      "web_unverified": "Von einem Browser gemeldet: Jeder angemeldete Benutzer kann solche Meldungen senden, der Inhalt ist ungeprüft.",
       "intro": "Warnungen und Fehler des Kerns, der Plugins und der Weboberfläche. Gleiche Meldungen werden zusammengefasst.",
       "time": "Zuletzt",
       "level": "Stufe",

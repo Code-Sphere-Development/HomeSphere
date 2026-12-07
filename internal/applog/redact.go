@@ -14,17 +14,21 @@ const (
 )
 
 var (
-	sensitiveKey = regexp.MustCompile(`(?i)token|password|passwd|secret|authorization|cookie|api_key|apikey|credential`)
-	queryParam   = regexp.MustCompile(`(?i)\b(token|access_token|refresh_token|key|apikey|api_key|password|secret|sig|signature|code)=([^&\s"']+)`)
-	bearer       = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`)
-	userinfo     = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/\s@?#]+@`)
+	sensitiveKey = regexp.MustCompile(`(?i)token|password|passwd|secret|authorization|cookie|api_key|apikey|credential|jwt|session|private_key|privatekey|signing|otp|pin$|^pw$|refresh`)
+	queryParam   = regexp.MustCompile(`(?i)\b(token|access_token|refresh_token|id_token|key|apikey|api_key|password|passwd|secret|client_secret|sig|signature|code|pin|otp|session|jwt)=([^&\s"']+)`)
+	// "password": "x", password: x, Authorization: x (JSON, headers, key:value text).
+	keyValue = regexp.MustCompile(`(?i)("?\b(?:password|passwd|secret|client_secret|token|access_token|refresh_token|id_token|api[_-]?key|x-api-key|authorization|proxy-authorization|cookie|set-cookie|pin|otp|jwt)"?\s*:\s*)((?:Bearer|Basic|Digest)\s+)?("[^"]*"|[^\s,;}]+)`)
+	bearer   = regexp.MustCompile(`(?i)\b(Bearer|Basic|Digest)\s+[A-Za-z0-9._~+/=-]+`)
+	userinfo = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/\s@?#]+@`)
 )
 
 // RedactString removes secrets from free text: values of well-known
-// query/form parameters, bearer tokens and userinfo in URLs.
+// query/form parameters, key: value pairs of secret-looking keys (JSON,
+// headers), Bearer/Basic/Digest credentials and userinfo in URLs.
 func RedactString(s string) string {
 	s = userinfo.ReplaceAllString(s, "${1}"+redacted+"@")
-	s = bearer.ReplaceAllString(s, "Bearer "+redacted)
+	s = keyValue.ReplaceAllString(s, "${1}${2}"+redacted)
+	s = bearer.ReplaceAllString(s, "${1} "+redacted)
 	s = queryParam.ReplaceAllString(s, "${1}="+redacted)
 	return s
 }
