@@ -260,6 +260,31 @@ func (r *Registry) MarkPluginUnavailable(ctx context.Context, pluginID string, a
 // commit for each changed capability and each group whose derived state
 // changed with them.
 func (r *Registry) SetPluginAvailability(ctx context.Context, pluginID string, avail Availability, at time.Time) error {
+	return r.setPluginAvailability(ctx, pluginID, avail, at, nil)
+}
+
+// ResetStalePluginUnavailable sets the capabilities of the plugin that are
+// unavailable and not heard from since the given time back to unknown. This
+// is for a new plugin session (since = its start): the core marked them
+// unavailable when the previous session ended, so the plugin's next reports
+// take over. A capability the plugin reported on in the new session
+// (last_seen_at is set by every report, never by the core) stays as it is,
+// so an unavailable the plugin reported itself is not overridden.
+func (r *Registry) ResetStalePluginUnavailable(ctx context.Context, pluginID string, since, at time.Time) error {
+	return r.setPluginAvailability(ctx, pluginID, AvailUnknown, at, &since)
+}
+
+// setPluginAvailability implements SetPluginAvailability; with staleBefore
+// only capabilities that are unavailable and not reported on since then
+// change.
+func (r *Registry) setPluginAvailability(ctx context.Context, pluginID string, avail Availability, at time.Time, staleBefore *time.Time) error {
+	var selCond, updCond string
+	var condArgs []any
+	if staleBefore != nil {
+		selCond = ` AND s.availability = 'unavailable' AND (s.last_seen_at IS NULL OR s.last_seen_at < ?)`
+		updCond = ` AND availability = 'unavailable' AND (last_seen_at IS NULL OR last_seen_at < ?)`
+		condArgs = []any{ts(*staleBefore)}
+	}
 	switch avail {
 	case AvailAvailable, AvailUnavailable, AvailUnknown:
 	default:
@@ -273,8 +298,8 @@ func (r *Registry) SetPluginAvailability(ctx context.Context, pluginID string, a
 		rows, err := tx.QueryContext(ctx, `SELECT c.id, c.device_id FROM capability_sources cs
 			JOIN capabilities c ON c.id = cs.capability_id
 			LEFT JOIN capability_state s ON s.capability_id = c.id
-			WHERE cs.plugin_id = ? AND COALESCE(s.availability, 'unknown') <> ?
-			ORDER BY c.id`, pluginID, string(avail))
+			WHERE cs.plugin_id = ? AND COALESCE(s.availability, 'unknown') <> ?`+selCond+`
+			ORDER BY c.id`, append([]any{pluginID, string(avail)}, condArgs...)...)
 		if err != nil {
 			return err
 		}
@@ -299,7 +324,8 @@ func (r *Registry) SetPluginAvailability(ctx context.Context, pluginID string, a
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?, availability_since = ?, availability_reason = NULL
-			WHERE availability <> ? AND capability_id IN (`+ofPlugin+`)`, string(avail), ts(at), string(avail), pluginID); err != nil {
+			WHERE availability <> ?`+updCond+` AND capability_id IN (`+ofPlugin+`)`,
+			append(append([]any{string(avail), ts(at), string(avail)}, condArgs...), pluginID)...); err != nil {
 			return err
 		}
 		states := map[string]CapState{}

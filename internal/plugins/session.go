@@ -80,6 +80,7 @@ func replyError(pluginID, code, msg string) error {
 type session struct {
 	out       chan *pluginpb.CoreMessage
 	ready     atomic.Bool
+	started   time.Time // when the session was attached (stale unavailability is older)
 	closeOnce sync.Once
 	closed    chan struct{} // closed by close(): the handler returns
 	gone      chan struct{} // closed when the session ends: requests fail
@@ -254,6 +255,7 @@ func (s *socketServer) Session(stream pluginpb.Core_SessionServer) error {
 	}
 
 	sess := newSession()
+	sess.started = h.now()
 	h.attach(p, sess)
 	defer h.detach(p, sess)
 
@@ -412,6 +414,7 @@ func (h *Host) handle(ctx context.Context, p *plugin, sess *session, m *pluginpb
 		h.pluginLog(id, msg.Log)
 	case *pluginpb.PluginMessage_Ready:
 		if !sess.ready.Swap(true) {
+			h.resetStaleUnavailable(p, sess.started)
 			notify(p.readyCh)
 		}
 	default:

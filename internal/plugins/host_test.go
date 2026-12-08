@@ -909,6 +909,52 @@ func TestDiscoverOrigins(t *testing.T) {
 	}
 }
 
+// A restarted plugin session resets what the core marked unavailable when
+// the previous one ended: buttons and rarely reported values must not stay
+// unavailable until the plugin happens to report them.
+func TestReadyResetsUnavailableToUnknown(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "fake", builtin: true})
+	ctx := context.Background()
+	// A button the fake plugin never reports.
+	err := e.reg.UpsertFromPlugin(ctx, "fake", devices.PluginDevice{ExternalID: "dev2", Name: "Knopf",
+		Capabilities: []devices.PluginCapability{{ExternalID: "btn", Key: "run", Name: "Run", Type: devices.CapButton}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.start(t)
+	e.waitReady(t, "fake")
+	if err := e.host.Disable(ctx, "fake"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "button unavailable", func() bool {
+		_, st, ok := e.capState("fake", "btn")
+		return ok && st.Availability == devices.AvailUnavailable
+	})
+	if err := e.host.Enable(ctx, "fake"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitReady(t, "fake")
+	waitFor(t, "button unknown", func() bool {
+		_, st, ok := e.capState("fake", "btn")
+		return ok && st.Availability == devices.AvailUnknown
+	})
+}
+
+// Update leaves <id>.prev (and .new/.swap) next to the plugin; scanning the
+// market directory as a plain directory must not see them as duplicates.
+func TestDiscoverIgnoresInstallerDirsInPlainDirectory(t *testing.T) {
+	root := shortTempDir(t)
+	for _, suffix := range []string{".prev", ".new", ".swap"} {
+		writeFakePlugin(t, root, fakeSpec{id: "cc", origin: OriginMarket, version: "1.0.0"})
+		moveDir(t, root, "market/cc", "market/cc"+suffix)
+	}
+	writeFakePlugin(t, root, fakeSpec{id: "cc", origin: OriginMarket, version: "2.0.0"})
+	got := Discover([]string{filepath.Join(root, "market")})
+	if len(got) != 1 || got[0].ID != "cc" || got[0].Version != "2.0.0" {
+		t.Fatalf("discovered %+v", got)
+	}
+}
+
 func TestDiscoverSkipsMarketBuiltin(t *testing.T) {
 	root := shortTempDir(t)
 	writeFakePlugin(t, root, fakeSpec{id: "bundled", builtin: true})

@@ -600,6 +600,13 @@ func DiscoverOrigins(bundled, manual []string, market string) []Discovered {
 	return out
 }
 
+// isInstallerDir reports whether a directory name is a version the
+// installer keeps or stages next to a plugin (rollback target, new copy,
+// transient swap), not a plugin of its own.
+func isInstallerDir(name string) bool {
+	return strings.HasSuffix(name, suffixPrev) || strings.HasSuffix(name, suffixNew) || strings.HasSuffix(name, suffixSwap)
+}
+
 // discoverDir appends the plugins of directory root to out.
 func discoverDir(out []Discovered, seen map[string]bool, root string, origin Origin) []Discovered {
 	entries, err := os.ReadDir(root)
@@ -612,8 +619,12 @@ func discoverDir(out []Discovered, seen map[string]bool, root string, origin Ori
 		if !e.IsDir() {
 			continue
 		}
-		if origin == OriginMarket && !pluginIDPattern.MatchString(e.Name()) {
+		if isInstallerDir(e.Name()) {
 			continue // <id>.prev, <id>.new, <id>.swap: versions kept by the installer
+			// (Discover also scans the market directory as a plain directory)
+		}
+		if origin == OriginMarket && !pluginIDPattern.MatchString(e.Name()) {
+			continue
 		}
 		if _, err := os.Stat(filepath.Join(dir, ManifestFile)); err != nil {
 			continue
@@ -806,6 +817,19 @@ func (h *Host) markUnavailable(p *plugin) {
 	defer cancel()
 	if err := h.reg.MarkPluginUnavailable(ctx, p.man.ID, h.now()); err != nil {
 		slog.Error("plugins: mark capabilities unavailable failed", "plugin", p.man.ID, "err", err)
+	}
+}
+
+// resetStaleUnavailable sets the capabilities the core marked unavailable
+// when an earlier session of the plugin ended back to unknown, as at core
+// start: the plugin's reports take over, and capabilities it never reports
+// (buttons, rarely reported values) are no longer shown as unavailable.
+// What the plugin itself reported unavailable in this session stays.
+func (h *Host) resetStaleUnavailable(p *plugin, since time.Time) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := h.reg.ResetStalePluginUnavailable(ctx, p.man.ID, since, h.now()); err != nil {
+		slog.Error("plugins: reset availability failed", "plugin", p.man.ID, "err", err)
 	}
 }
 
