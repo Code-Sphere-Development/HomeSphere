@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,5 +194,73 @@ func TestWSNotificationReadChangeReachesOtherTab(t *testing.T) {
 	m := w.expect("notification")
 	if _, has := m["notification"]; has || m["unread"] != float64(0) {
 		t.Fatalf("message %v", m)
+	}
+}
+
+func TestNotificationsDelete(t *testing.T) {
+	e := newEnv(t)
+	bAnna, anna := e.signedIn("anna", false)
+	bBob, bob := e.signedIn("bob", false)
+	anon := e.browser()
+	e.notifyUser(anna, "info", notify.LevelInfo)
+	e.notifyUser(anna, "kritisch", notify.LevelCritical)
+	e.notifyUser(bob, "fuer bob", notify.LevelInfo)
+
+	ids := map[string]string{}
+	for _, b := range []*browser{bAnna, bBob} {
+		l, _ := b.do("GET", notifyPath, nil).body["notifications"].([]any)
+		for _, it := range l {
+			m := it.(map[string]any)
+			ids[m["title"].(string)] = m["id"].(string)
+		}
+	}
+
+	if r := anon.do("DELETE", notifyPath+"/"+ids["info"], nil); r.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous: %d", r.status)
+	}
+	if r := anon.do("POST", notifyPath+"/delete-read", nil); r.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous delete-read: %d", r.status)
+	}
+	// Somebody else's and unknown entries: 404, untouched.
+	if r := bAnna.do("DELETE", notifyPath+"/"+ids["fuer bob"], nil); r.status != http.StatusNotFound {
+		t.Fatalf("bob's entry: %d", r.status)
+	}
+	if r := bAnna.do("DELETE", notifyPath+"/ghost", nil); r.status != http.StatusNotFound {
+		t.Fatalf("unknown id: %d", r.status)
+	}
+	if l, _ := bBob.do("GET", notifyPath, nil).body["notifications"].([]any); len(l) != 1 {
+		t.Fatalf("bob's entry was deleted: %v", l)
+	}
+	// An unacknowledged critical entry: 409 until acknowledged.
+	if r := bAnna.do("DELETE", notifyPath+"/"+ids["kritisch"], nil); r.status != http.StatusConflict || !strings.Contains(string(r.raw), `"conflict"`) {
+		t.Fatalf("unacknowledged critical: %d %s", r.status, r.raw)
+	}
+	// delete-read keeps unread and pending critical entries.
+	if r := bAnna.do("POST", notifyPath+"/delete-read", nil); r.status != http.StatusOK || r.body["deleted"] != float64(0) {
+		t.Fatalf("delete-read without read entries: %d %s", r.status, r.raw)
+	}
+	bAnna.do("POST", notifyPath+"/"+ids["info"]+"/read", nil)
+	bAnna.do("POST", notifyPath+"/"+ids["kritisch"]+"/read", nil)
+	if r := bAnna.do("POST", notifyPath+"/delete-read", nil); r.status != http.StatusOK || r.body["deleted"] != float64(1) {
+		t.Fatalf("delete-read: %d %s", r.status, r.raw)
+	}
+	r := bAnna.do("GET", notifyPath, nil)
+	if l, _ := r.body["notifications"].([]any); len(l) != 1 || l[0].(map[string]any)["title"] != "kritisch" {
+		t.Fatalf("remaining: %s", r.raw)
+	}
+	if bBob.do("GET", notifyPath, nil).body["unread"] != float64(1) {
+		t.Fatal("delete-read touched bob")
+	}
+	if r := bAnna.do("POST", notifyPath+"/"+ids["kritisch"]+"/ack", nil); r.status != http.StatusNoContent {
+		t.Fatalf("ack: %d", r.status)
+	}
+	if r := bAnna.do("DELETE", notifyPath+"/"+ids["kritisch"], nil); r.status != http.StatusNoContent {
+		t.Fatalf("delete acknowledged: %d", r.status)
+	}
+	if r := bAnna.do("DELETE", notifyPath+"/"+ids["kritisch"], nil); r.status != http.StatusNotFound {
+		t.Fatalf("delete twice: %d", r.status)
+	}
+	if l, _ := bAnna.do("GET", notifyPath, nil).body["notifications"].([]any); len(l) != 0 {
+		t.Fatalf("entries left: %v", l)
 	}
 }

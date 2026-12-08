@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import { locale } from '$lib/i18n';
 import { notifications, onNotificationMessage, sortEntries, applyEntry, resetNotifications, type NotificationEntry } from '$lib/notify';
@@ -35,6 +35,14 @@ beforeEach(() => {
   api.request.mockImplementation(async (method: string, path: string) => {
     if (method === 'GET') {
       return { notifications: sortEntries(server), unread: server.filter((e) => !e.read_at).length, next_cursor: '' };
+    }
+    if (method === 'DELETE') {
+      server = server.filter((x) => x.id !== decodeURIComponent(path.split('/').pop()!));
+      return undefined;
+    }
+    if (path.endsWith('/delete-read')) {
+      server = server.filter((e) => !e.read_at || (e.level === 'critical' && !e.acked_at));
+      return undefined;
     }
     const m = /\/me\/notifications\/(.+)\/(read|ack)$/.exec(path);
     if (m) {
@@ -139,4 +147,55 @@ test('a task reminder leads to the Aufgaben dashboard', async () => {
   await fireEvent.click(buttons[0]);
   await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/d/aufgaben'));
   expect(onclose).toHaveBeenCalled();
+});
+
+test('an entry is deleted with its button; an unacknowledged critical one cannot be', async () => {
+  server = [entry({ id: 'c', level: 'critical', title: 'Leck' }), entry({ id: 'i', title: 'Info', last_at: '2026-11-21T09:00:00Z' })];
+  render(Center);
+  await screen.findByText('Leck');
+  const buttons = screen.getAllByRole('button', { name: 'Löschen' }) as HTMLButtonElement[];
+  expect(buttons).toHaveLength(2);
+  expect(buttons[0].disabled).toBe(true); // critical, not acknowledged
+  expect(buttons[0].title).toContain('bestätigt');
+  expect(buttons[1].disabled).toBe(false);
+  await fireEvent.click(buttons[1]);
+  await waitFor(() => expect(api.request).toHaveBeenCalledWith('DELETE', '/me/notifications/i'));
+  await waitFor(() => expect(screen.queryByText('Info')).toBeNull());
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Bestätigen' }));
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Löschen' }) as HTMLButtonElement).disabled).toBe(false));
+});
+
+test('"Gelesene löschen" asks first and then deletes the read entries', async () => {
+  server = [
+    entry({ id: 'r', title: 'Gelesen', read_at: 'x' }),
+    entry({ id: 'u', title: 'Ungelesen', last_at: '2026-11-21T09:00:00Z' })
+  ];
+  render(Center);
+  await screen.findByText('Gelesen');
+  await fireEvent.click(screen.getByRole('button', { name: 'Gelesene löschen' }));
+  expect(api.request).not.toHaveBeenCalledWith('POST', '/me/notifications/delete-read');
+  const dialog = screen.getByRole('dialog');
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Gelesene löschen' }));
+  await waitFor(() => expect(api.request).toHaveBeenCalledWith('POST', '/me/notifications/delete-read'));
+  await waitFor(() => expect(screen.queryByText('Gelesen')).toBeNull());
+  expect(screen.getByText('Ungelesen')).toBeTruthy();
+});
+
+test('cancelling the confirmation deletes nothing; a failed delete shows an error', async () => {
+  server = [entry({ id: 'r', title: 'Gelesen', read_at: 'x' })];
+  render(Center);
+  await screen.findByText('Gelesen');
+  await fireEvent.click(screen.getByRole('button', { name: 'Gelesene löschen' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }));
+  expect(api.request).not.toHaveBeenCalledWith('POST', '/me/notifications/delete-read');
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  const impl = api.request.getMockImplementation()!;
+  api.request.mockImplementation(async (method: string, path: string) => {
+    if (method === 'DELETE') throw new Error('boom');
+    return impl(method, path);
+  });
+  await fireEvent.click(screen.getByRole('button', { name: 'Löschen' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('Das Löschen ist fehlgeschlagen');
 });

@@ -2,8 +2,22 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { formatDate, t } from '$lib/i18n';
-  import { ack, levelIcons, loadMoreNotifications, loadNotifications, markAllRead, markRead, notifications } from '$lib/notify';
+  import {
+    ack,
+    deleteNotification,
+    deleteReadNotifications,
+    isDeletable,
+    levelIcons,
+    loadMoreNotifications,
+    loadNotifications,
+    markAllRead,
+    markRead,
+    notifications
+  } from '$lib/notify';
+  import { Confirmer } from '$lib/admin/confirm.svelte';
+  import ConfirmHost from '../admin/ConfirmHost.svelte';
   import { isTaskNotification, taskDashboardPath } from '$lib/tasks';
+  import { mdiDelete } from '@mdi/js';
   import Icon from '../Icon.svelte';
 
   /**
@@ -15,6 +29,7 @@
   let busy = $state(false);
   /** Why the last read/acknowledge failed ('' while none did). */
   let actionError = $state('');
+  const confirm = new Confirmer();
 
   onMount(() => {
     if (!$notifications.loaded) void loadNotifications();
@@ -48,6 +63,14 @@
     <div class="row">
       <button type="button" class="secondary" disabled={busy || $notifications.unread === 0} onclick={() => run(markAllRead)}>
         {t('notify.read_all')}
+      </button>
+      <button
+        type="button"
+        class="secondary"
+        disabled={busy || $notifications.items.length === 0}
+        onclick={() => confirm.ask(t('notify.delete_read_confirm'), () => run(deleteReadNotifications, 'notify.delete_failed'), t('notify.delete_read'))}
+      >
+        {t('notify.delete_read')}
       </button>
       {#if onclose}<button type="button" class="secondary" onclick={onclose}>{t('notify.close')}</button>{/if}
     </div>
@@ -83,6 +106,16 @@
             {#if !n.read_at}
               <button type="button" class="secondary" disabled={busy} onclick={() => run(() => markRead(n.id))}>{t('notify.mark_read')}</button>
             {/if}
+            <button
+              type="button"
+              class="secondary icon-btn"
+              disabled={busy || !isDeletable(n)}
+              aria-label={t('notify.delete')}
+              title={isDeletable(n) ? t('notify.delete') : t('notify.delete_blocked')}
+              onclick={() => run(() => deleteNotification(n.id), 'notify.delete_failed')}
+            >
+              <Icon path={mdiDelete} size="1.1rem" />
+            </button>
           </div>
         </li>
       {/each}
@@ -94,6 +127,7 @@
     {/if}
   {/if}
 </section>
+<ConfirmHost c={confirm} />
 
 <style>
   .center {
@@ -177,6 +211,11 @@
     margin: 0;
     color: var(--color-text-muted);
     overflow-wrap: anywhere;
+  }
+  .icon-btn {
+    margin-inline-start: auto;
+    display: inline-flex;
+    align-items: center;
   }
   .needs-ack {
     font-weight: 600;
