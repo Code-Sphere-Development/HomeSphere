@@ -16,6 +16,17 @@ test('unknown codes and foreign errors give the generic message', () => {
   expect(errorMessage(new Error('x'))).toBe(t('errors.unknown'));
 });
 
+test('Zigbee plugin errors have their own texts in both languages', () => {
+  for (const code of ['plugin_level_too_low', 'plugin_read_only', 'plugin_mqtt_error']) {
+    for (const lang of ['de', 'en'] as const) {
+      setLocale(lang);
+      const msg = errorMessage(new ApiError(code, 502));
+      expect(msg).toBe(t(`errors.${code}`));
+      expect(msg).not.toBe(t('errors.unknown'));
+    }
+  }
+});
+
 test('messages follow the language', () => {
   setLocale('en');
   expect(errorMessage(new ApiError('rate_limited', 429))).toBe(t('errors.rate_limited'));

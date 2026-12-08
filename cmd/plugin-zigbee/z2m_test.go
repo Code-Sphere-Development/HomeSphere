@@ -392,6 +392,10 @@ func TestHandlerWriteFailureCoordinatorOffline(t *testing.T) {
 	if h.z2m != nil {
 		t.Error("child started")
 	}
+	waitFor(t, "coordinator_offline", 2*time.Second, func() bool {
+		st, _ := out.last(h2Switch)
+		return st.Reason == pluginsdk.ReasonCoordinatorOffline
+	})
 	if st, _ := out.last(h2Switch); st.Reason != pluginsdk.ReasonCoordinatorOffline {
 		t.Errorf("state = %+v", st)
 	}

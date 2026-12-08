@@ -221,9 +221,7 @@ func (b *bridge) onBridgeInfo(payload []byte) {
 }
 
 func (b *bridge) baseTopic() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.base
+	return *b.baseT.Load()
 }
 
 func (b *bridge) currentLevel() string {

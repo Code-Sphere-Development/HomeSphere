@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
@@ -90,12 +91,25 @@ type bridge struct {
 	// groups are the friendly names of Zigbee2MQTT's groups (bridge/groups):
 	// their state topics look like a device's but never belong to one.
 	groups map[string]bool
+
+	// async, in, outq: queued processing (async.go); sent: dedup of reports.
+	async  bool
+	in     *inbox
+	outq   *outbox
+	sentMu sync.Mutex
+	sent   map[string]sentState
+	now    func() time.Time       // test clock for the heartbeat (nil: time.Now)
+	baseT  atomic.Pointer[string] // base, readable without mu (MQTT callback)
 }
 
 func newBridge(out sink, pub publisher, start time.Time) *bridge {
-	return &bridge{out: out, pub: pub, seq: pluginutil.NewSeqGen(start), base: defaultBaseTopic, level: levelControl,
+	b := &bridge{out: out, pub: pub, seq: pluginutil.NewSeqGen(start), base: defaultBaseTopic, level: levelControl,
 		devs: map[string]*devState{}, byName: map[string]string{}, caps: map[string]capRef{},
-		memo: map[string]*cmdMemo{}, pendingAvail: map[string]string{}, pendingPayload: map[string]map[string]any{}}
+		memo: map[string]*cmdMemo{}, pendingAvail: map[string]string{}, pendingPayload: map[string]map[string]any{}, sent: map[string]sentState{}}
+	newAsync(b)
+	d := defaultBaseTopic
+	b.baseT.Store(&d)
+	return b
 }
 
 // configure sets the base topic and level; the topic only matters for
@@ -104,6 +118,7 @@ func (b *bridge) configure(base, level string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.base, b.level = base, level
+	b.baseT.Store(&base)
 }
 
 func (b *bridge) logf(level, format string, args ...any) { b.out.Logf(level, format, args...) }
@@ -117,6 +132,7 @@ func (b *bridge) setCoordinatorOffline(off bool) {
 		return
 	}
 	b.coordOffline = off
+	b.resetSent()
 	b.emitAll()
 }
 
@@ -127,6 +143,7 @@ func (b *bridge) setConnected(up bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.connected = up
+	b.resetSent() // the core gets the full picture again
 	if !up {
 		b.bridgeState = ""
 		for _, ds := range b.devs {
@@ -196,6 +213,7 @@ func (b *bridge) onBridgeState(word string) {
 		return
 	}
 	b.bridgeState = word
+	b.resetSent()
 	b.emitAll()
 }
 
@@ -254,6 +272,10 @@ func (b *bridge) onDevices(payload []byte) {
 		if ds.sig != string(sigBytes) {
 			for _, old := range ds.bindings {
 				delete(b.memo, old.CapID) // remembered commands belong to the old definition
+				b.forgetSent(old.CapID)
+			}
+			for _, nb := range binds {
+				b.forgetSent(nb.CapID)
 			}
 			ds.sig, ds.dev, ds.bindings = string(sigBytes), dev, binds
 			changed = true
@@ -501,13 +523,15 @@ func (b *bridge) emitEvent(ds *devState, action string) {
 		}
 	}
 	// Only event and seq: a later report must not drop seq.
-	b.report(id, pluginsdk.Available, "", map[string]any{"event": ev, "seq": b.seq.Next(id)})
+	// Events are never deduplicated or coalesced.
+	b.dispatch(outItem{capID: id, avail: pluginsdk.Available, state: map[string]any{"event": ev, "seq": b.seq.Next(id)}, event: true})
 }
 
 func (b *bridge) report(capID string, avail pluginsdk.Availability, reason string, state any) {
-	if err := b.out.StateWithReason(capID, avail, reason, state); err != nil {
-		b.logf("error", "reporting state of %s failed: %v", capID, err)
+	if !b.changed(capID, avail, reason, state) {
+		return
 	}
+	b.dispatch(outItem{capID: capID, avail: avail, reason: reason, state: state})
 }
 
 // availability of a device: bridge_offline while the MQTT connection or
