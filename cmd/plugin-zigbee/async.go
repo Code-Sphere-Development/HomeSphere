@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
@@ -24,6 +25,11 @@ import (
 // that must not be coalesced (actions, events, responses) are always kept,
 // so the limit is soft.
 const inboxSoftLimit = 2048
+
+// heartbeat is how long an unchanged report may be withheld: the core marks a
+// capability stale after hours without reports, so a duplicate goes out once
+// the last send is older than this (it only refreshes last_seen there).
+const heartbeat = 10 * time.Minute
 
 // Thresholds below which a change of battery or linkquality alone is not
 // worth a report.
@@ -71,6 +77,7 @@ type sentState struct {
 	hasState bool
 	base     map[string]any     // state without battery and linkquality
 	extras   map[string]float64 // battery and linkquality as sent
+	at       time.Time          // of the last send
 }
 
 func newAsync(b *bridge) {
@@ -96,9 +103,15 @@ func (b *bridge) submit(topic string, payload []byte, retained bool) {
 	q.mu.Lock()
 	if m.kind != coalesceNone && len(q.items) >= inboxSoftLimit {
 		if old := q.idx[topic]; old != nil {
-			old.payload, old.retained = mergePayload(old.payload, m.payload, m.kind), m.retained
-			q.mu.Unlock()
-			return
+			// The merged message takes the newer one's place, so it does
+			// not jump ahead of messages of other topics.
+			for i := len(q.items) - 1; i >= 0; i-- {
+				if q.items[i] == old {
+					q.items = append(q.items[:i], q.items[i+1:]...)
+					break
+				}
+			}
+			m.payload = mergePayload(old.payload, m.payload, m.kind)
 		}
 	}
 	q.items = append(q.items, m)
@@ -211,7 +224,7 @@ func (b *bridge) dispatch(it outItem) {
 	}
 	q := b.outq
 	q.mu.Lock()
-	if old := q.idx[it.capID]; old != nil && !it.event {
+	if old := q.idx[it.capID]; old != nil && !it.event && mergeable(old, &it) {
 		if it.state == nil {
 			it.state = old.state // nil keeps the last value: do not lose the queued one
 		}
@@ -230,6 +243,39 @@ func (b *bridge) dispatch(it outItem) {
 	case q.wake <- struct{}{}:
 	default:
 	}
+}
+
+// mergeable says whether a queued report may be replaced by a newer one:
+// same availability and reason, and states that differ only in numeric
+// fields. Any change of a boolean, string or other discrete value is sent as
+// its own report.
+func mergeable(old, cur *outItem) bool {
+	if old.avail != cur.avail || old.reason != cur.reason {
+		return false
+	}
+	if cur.state == nil || old.state == nil {
+		return true
+	}
+	om, ok1 := old.state.(map[string]any)
+	cm, ok2 := cur.state.(map[string]any)
+	if !ok1 || !ok2 || len(om) != len(cm) {
+		return false
+	}
+	for k, ov := range om {
+		cv, ok := cm[k]
+		if !ok {
+			return false
+		}
+		_, of := ov.(float64)
+		_, cf := cv.(float64)
+		if of && cf {
+			continue
+		}
+		if !reflect.DeepEqual(ov, cv) {
+			return false
+		}
+	}
+	return true
 }
 
 func (b *bridge) forgetSent(capIDs ...string) {
@@ -261,7 +307,11 @@ func (b *bridge) changed(capID string, avail pluginsdk.Availability, reason stri
 	cur, seen := b.sent[capID]
 	next := cur
 	next.avail, next.reason = avail, reason
-	diff := !seen || cur.avail != avail || cur.reason != reason
+	now := time.Now()
+	if b.now != nil {
+		now = b.now()
+	}
+	diff := !seen || cur.avail != avail || cur.reason != reason || now.Sub(cur.at) >= heartbeat
 	if m, ok := state.(map[string]any); ok {
 		base := make(map[string]any, len(m))
 		extras := map[string]float64{}
@@ -284,6 +334,7 @@ func (b *bridge) changed(capID string, avail pluginsdk.Availability, reason stri
 		diff = true // not a state map: always send
 	}
 	if diff {
+		next.at = now
 		b.sent[capID] = next
 	}
 	return diff

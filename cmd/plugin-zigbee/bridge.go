@@ -98,6 +98,7 @@ type bridge struct {
 	outq   *outbox
 	sentMu sync.Mutex
 	sent   map[string]sentState
+	now    func() time.Time       // test clock for the heartbeat (nil: time.Now)
 	baseT  atomic.Pointer[string] // base, readable without mu (MQTT callback)
 }
 

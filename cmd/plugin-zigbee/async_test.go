@@ -197,6 +197,60 @@ func TestActionEventsNeverCoalesced(t *testing.T) {
 	}
 }
 
+func TestHeartbeatLetsDuplicateThrough(t *testing.T) {
+	b, out, _ := newTestBridge(t, "aqara_h2")
+	clock := time.Now()
+	b.now = func() time.Time { return clock }
+	b.feed(h2Name, `{"state":"ON"}`)
+	m := out.mark()
+	clock = clock.Add(9 * time.Minute)
+	b.feed(h2Name, `{"state":"ON"}`)
+	if got := out.after(m); len(got) != 0 {
+		t.Fatalf("duplicate within the heartbeat reported: %+v", got)
+	}
+	clock = clock.Add(2 * time.Minute)
+	b.feed(h2Name, `{"state":"ON"}`)
+	if st, _ := out.last(h2Switch); len(out.after(m)) == 0 || st.Reported["on"] != true {
+		t.Fatalf("no heartbeat report after 11 minutes: %+v", out.after(m))
+	}
+}
+
+func TestOutboxDoesNotMergeDiscreteChanges(t *testing.T) {
+	b := newBridge(&recSink{}, &pubRec{}, time.Now())
+	b.async = true
+	av := pluginsdk.Available
+	b.dispatch(outItem{capID: "c", avail: av, state: map[string]any{"on": true, "t": 1.0}})
+	b.dispatch(outItem{capID: "c", avail: av, state: map[string]any{"on": false, "t": 1.0}}) // discrete change
+	b.dispatch(outItem{capID: "c", avail: av, state: map[string]any{"on": false, "t": 2.0}}) // numeric only: merged
+	b.dispatch(outItem{capID: "c", avail: pluginsdk.Unavailable, reason: "x"})               // availability change
+	b.dispatch(outItem{capID: "c", avail: av, state: map[string]any{"on": false, "t": 3.0}})
+	b.outq.mu.Lock()
+	defer b.outq.mu.Unlock()
+	if len(b.outq.items) != 4 {
+		t.Fatalf("queued %d reports, want 4", len(b.outq.items))
+	}
+	if b.outq.items[0].state.(map[string]any)["on"] != true || b.outq.items[1].state.(map[string]any)["t"] != 2.0 {
+		t.Errorf("order or merge wrong: %+v %+v", b.outq.items[0], b.outq.items[1])
+	}
+}
+
+func TestInboxMergeTakesNewerPosition(t *testing.T) {
+	b := newBridge(&recSink{}, &pubRec{}, time.Now())
+	b.async = true
+	for i := 0; i < inboxSoftLimit; i++ {
+		b.submit(testBase+"/filler"+fmt.Sprint(i), []byte(`{"a":1}`), false)
+	}
+	b.submit(testBase+"/dev", []byte(`{"t":1}`), false)
+	b.submit(testBase+"/bridge/devices", []byte(`[]`), false)
+	b.submit(testBase+"/dev", []byte(`{"t":2}`), false) // merged, must come after bridge/devices
+	b.in.mu.Lock()
+	defer b.in.mu.Unlock()
+	n := len(b.in.items)
+	if b.in.items[n-1].topic != testBase+"/dev" || b.in.items[n-2].topic != testBase+"/bridge/devices" {
+		t.Fatalf("merged message jumped ahead: %s, %s", b.in.items[n-2].topic, b.in.items[n-1].topic)
+	}
+}
+
 func TestOutboxCoalescesStateNotEvents(t *testing.T) {
 	b := newBridge(&recSink{}, &pubRec{}, time.Now())
 	b.async = true
