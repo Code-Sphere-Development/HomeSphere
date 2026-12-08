@@ -6,7 +6,9 @@
    * One event of the agenda or a day list, as a button: its time (or
    * "Ganztägig"), "jetzt" while it runs (as text), title ("Privater
    * Termin" for a masked one), location and calendar (colour dot plus
-   * name, never colour alone); all of it is the button's accessible name.
+   * name, never colour alone; `showCalendar` false drops both); all of it
+   * is the button's accessible name. The row adapts to its own width: below
+   * 20rem the time (and "jetzt") sits on its own line above the body.
    */
   let {
     event,
@@ -14,6 +16,7 @@
     now,
     t,
     compact = false,
+    showCalendar = true,
     onclick
   }: {
     event: CalendarEvent;
@@ -24,6 +27,8 @@
     t: (key: string, params?: Record<string, string | number>) => string;
     /** One tight line: time and title, calendar as a dot (its name stays in the accessible name), no location. */
     compact?: boolean;
+    /** Colour dot and calendar name (default true); false drops both, also from the accessible name. */
+    showCalendar?: boolean;
     onclick: () => void;
   } = $props();
 
@@ -31,6 +36,7 @@
 </script>
 
 <!-- No aria-label: the content (time, "jetzt", title, location, calendar) is the name. -->
+<div class="row">
 <button type="button" class="item" class:compact {onclick}>
   <span class="time">
     {time}
@@ -39,11 +45,18 @@
   <span class="body">
     <span class="title" class:private={event.private}>{title}</span>
     {#if event.location}<span class="sub">{event.location}</span>{/if}
-    <span class="sub cal"><span class="dot" style:background={colorOf(event.color, event.calendar_id)} aria-hidden="true"></span><span class="calname">{event.calendar_name}</span></span>
+    {#if showCalendar}<span class="sub cal"><span class="dot" style:background={colorOf(event.color, event.calendar_id)} aria-hidden="true"></span><span class="calname">{event.calendar_name}</span></span>{/if}
   </span>
 </button>
+</div>
 
 <style>
+  /* Container of the row: the layout follows the row's width, not the viewport. */
+  .row {
+    container-type: inline-size;
+    container-name: evrow;
+    width: 100%;
+  }
   .item {
     display: flex;
     align-items: flex-start;
@@ -91,7 +104,7 @@
     gap: 2px;
   }
   .title {
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
   .title.private {
     font-style: italic;
@@ -99,12 +112,21 @@
   .sub {
     font-size: var(--font-size-s);
     color: var(--color-text-muted);
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
   .cal {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
+  }
+  /* A long single token (e-mail address as calendar name) is cut with an ellipsis, never split. */
+  .calname {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   /* compact: tight line; what is dropped visually stays readable for screen readers */
   .compact {
@@ -141,6 +163,24 @@
   }
   .compact {
     position: relative;
+  }
+  /* Narrow: time on its own line above the title, the body takes the full width. */
+  @container evrow (max-width: 20rem) {
+    .item:not(.compact) {
+      flex-direction: column;
+      gap: 2px;
+    }
+    .item:not(.compact) .time {
+      width: auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-2);
+    }
+    .item:not(.compact) .body {
+      width: 100%;
+      flex: none;
+    }
   }
   .dot {
     flex: none;

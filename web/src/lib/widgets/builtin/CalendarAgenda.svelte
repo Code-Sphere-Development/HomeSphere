@@ -26,6 +26,7 @@
    * location and calendar (colour dot plus name, never colour alone);
    * running events say "jetzt". A click opens the event dialog; "+ Termin"
    * shows when the viewer may write to a calendar.
+   * `show_calendar` (default true) shows or hides the calendar of each event.
    * `compact`: one tight line per event, at most `max_events` (default 3) in
    * all. `weather_capability_id`: a weather capability (weather contract)
    * whose daily forecast adds a symbol with high/low to each day's heading.
@@ -35,6 +36,7 @@
   const ids = $derived(configIds(config));
   const days = $derived(Number.isInteger(config.days) && (config.days as number) >= 1 ? Math.min(31, config.days as number) : 7);
   const compact = $derived(config.compact === true);
+  const showCalendar = $derived(config.show_calendar !== false);
   const count = (v: unknown, def: number, top: number) => (Number.isInteger(v) && (v as number) >= 1 ? Math.min(top, v as number) : def);
   const max = $derived(compact ? count(config.max_events, 3, 50) : count(config.max_items, 20, 100));
 
@@ -88,7 +90,7 @@
           <h4><span>{dayHeading(g.day, data.today, host.t, formatDay)}</span>{#if wx}<span class="wx" data-testid="day-weather"><Icon path={weatherIcon(wx.condition)} size="1.25em" label={host.t(`widgets.weather.conditions.${wx.condition}`)} /><span>{deg(wx.max)} / {deg(wx.min)}</span></span>{/if}</h4>
           <ul>
             {#each g.items as it (it.event.calendar_id + '|' + it.event.occ_key)}
-              <li><EventRow event={it.event} time={timeText(it.event, host.t, formatClock, g.day)} now={$now} t={host.t} {compact} onclick={() => (dialog = { event: it.event })} /></li>
+              <li><EventRow event={it.event} time={timeText(it.event, host.t, formatClock, g.day)} now={$now} t={host.t} {compact} {showCalendar} onclick={() => (dialog = { event: it.event })} /></li>
             {/each}
           </ul>
         </section>

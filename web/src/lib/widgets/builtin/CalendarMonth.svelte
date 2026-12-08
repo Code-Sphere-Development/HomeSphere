@@ -32,6 +32,7 @@
    * click on a day lists its events (time, title, calendar name with colour
    * dot); a click on one opens the event dialog. Narrow (phones, tiles below
    * six columns): dots in the grid, the chosen day's list below it.
+   * `show_calendar` (default true) shows or hides the calendar in those lists.
    */
   let { config, size, formFactor, host }: WidgetProps = $props();
 
@@ -102,6 +103,7 @@
     dayOpen = false;
     dialog = { event: e, day: selected };
   };
+  const showCalendar = $derived(config.show_calendar !== false);
   const done = () => {
     dialog = null;
     feed.reload();
@@ -115,7 +117,7 @@
   {:else}
     <ul class="list">
       {#each list as e (e.calendar_id + '|' + e.occ_key)}
-        <li><EventRow event={e} time={timeText(e, host.t, formatClock, day)} now={$now} t={host.t} onclick={() => open(e)} /></li>
+        <li><EventRow event={e} time={timeText(e, host.t, formatClock, day)} now={$now} t={host.t} {showCalendar} onclick={() => open(e)} /></li>
       {/each}
     </ul>
   {/if}

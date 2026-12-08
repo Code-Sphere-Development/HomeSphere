@@ -2772,6 +2772,7 @@
         "yellow": "Yellow"
       },
       "max_events": "At most this many events (compact)",
+      "show_calendar": "Show calendar",
       "compact": "Compact (one line per event)",
       "agenda_weather": "Weather per day (weather source)",
       "shortcuts": "Shortcuts (up to 8)",

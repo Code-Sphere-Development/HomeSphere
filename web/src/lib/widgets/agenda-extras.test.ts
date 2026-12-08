@@ -126,3 +126,35 @@ test('without weather_capability_id (or an unknown one) no weather and no device
   await screen.findByText('Zahnarzt');
   expect(unknown.container.querySelector('[data-testid="day-weather"]')).toBeNull();
 });
+
+test('show_calendar: schema option for agenda and month; false drops dot and name, also compact and from the accessible name', async () => {
+  const list = specs as unknown as { type: string; config_schema: { properties: Record<string, { default?: boolean; title?: string; ['x-group']?: string }> } }[];
+  for (const type of ['calendar_agenda', 'calendar_month']) {
+    const p = list.find((s) => s.type === type)!.config_schema.properties.show_calendar;
+    expect(p).toMatchObject({ default: true, title: 'editor.config.show_calendar', 'x-group': 'display' });
+  }
+  expect(t('editor.config.show_calendar')).toBe('Kalender anzeigen');
+
+  events = [ev('a', 'Zahnarzt', '2026-11-24', '14:00')];
+  const on = render(CalendarAgenda, props({ days: 4 }));
+  await screen.findByText('Zahnarzt');
+  expect(on.container.querySelector('.calname')?.textContent).toBe('Familie');
+  expect(on.container.querySelector('.dot')).toBeTruthy();
+  cleanup();
+  for (const compact of [false, true]) {
+    const off = render(CalendarAgenda, props({ days: 4, compact, show_calendar: false }));
+    await screen.findByText('Zahnarzt');
+    expect(off.container.querySelector('.calname')).toBeNull();
+    expect(off.container.querySelector('.dot')).toBeNull();
+    expect(screen.getByRole('button', { name: /Zahnarzt/ }).textContent).not.toContain('Familie');
+    cleanup();
+  }
+});
+
+test('EventRow: row is a width container; a long calendar name (e-mail) stays one token in its own ellipsis element', async () => {
+  events = [{ ...ev('a', 'Zahnarzt', '2026-11-24', '14:00'), calendar_name: 'sehr.langer.name@example.com' }];
+  const { container } = render(CalendarAgenda, props({ days: 4 }));
+  await screen.findByText('Zahnarzt');
+  expect(container.querySelector('li > .row > .item')).toBeTruthy();
+  expect(container.querySelector('.calname')?.textContent).toBe('sehr.langer.name@example.com');
+});
