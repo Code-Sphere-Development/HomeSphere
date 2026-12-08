@@ -47,6 +47,7 @@ const (
 // Errors.
 var (
 	ErrNotFound     = errors.New("notify: not found")
+	ErrNotDeletable = errors.New("notify: critical entry must be acknowledged first")
 	ErrBadCursor    = errors.New("notify: invalid cursor")
 	ErrInvalid      = errors.New("notify: invalid notification")
 	ErrNoRecipients = errors.New("notify: no recipients")

@@ -695,3 +695,174 @@ func TestRepeatNotSentWhenAckedMeanwhile(t *testing.T) {
 		t.Fatalf("acknowledged entry repeated: %d", f.ch.count())
 	}
 }
+
+func TestDeleteOwnOnlyAndCriticalGuard(t *testing.T) {
+	f := newFixture(t)
+	anna, bob := f.user(t, "anna"), f.user(t, "bob")
+	ctx := context.Background()
+	f.send(t, Notification{Title: "info", Recipients: to(anna)})
+	f.send(t, Notification{Level: LevelCritical, Title: "Wasser", Recipients: to(anna)})
+	f.send(t, Notification{Title: "bobs", Recipients: to(bob)})
+	var info, crit Entry
+	for _, e := range f.list(t, anna) {
+		if e.Level == LevelCritical {
+			crit = e
+		} else {
+			info = e
+		}
+	}
+	bEntry := f.list(t, bob)[0]
+	if err := f.n.Delete(ctx, anna.ID, bEntry.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("delete of another's: %v", err)
+	}
+	if err := f.n.Delete(ctx, anna.ID, "ghost"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("delete of unknown: %v", err)
+	}
+	if len(f.list(t, bob)) != 1 {
+		t.Fatal("bob's entry was deleted")
+	}
+	if err := f.n.Delete(ctx, anna.ID, crit.ID); !errors.Is(err, ErrNotDeletable) {
+		t.Fatalf("unacknowledged critical: %v", err)
+	}
+	if len(f.list(t, anna)) != 2 {
+		t.Fatal("critical entry vanished")
+	}
+	// Unread entries may be deleted; the unread count follows.
+	if err := f.n.Delete(ctx, anna.ID, info.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, unread, _ := f.n.List(ctx, anna.ID, 10, ""); unread != 1 {
+		t.Fatalf("unread %d", unread)
+	}
+	if err := f.n.Ack(ctx, anna.ID, crit.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.n.Delete(ctx, anna.ID, crit.ID); err != nil {
+		t.Fatalf("acknowledged critical: %v", err)
+	}
+	if len(f.list(t, anna)) != 0 {
+		t.Fatal("entries left")
+	}
+}
+
+func TestDeleteReadKeepsUnreadAndPendingCritical(t *testing.T) {
+	f := newFixture(t)
+	anna, bob := f.user(t, "anna"), f.user(t, "bob")
+	ctx := context.Background()
+	f.send(t, Notification{Title: "read", Recipients: to(anna, bob)})
+	f.send(t, Notification{Title: "unread", Recipients: to(anna)})
+	f.send(t, Notification{Level: LevelCritical, Title: "Wasser", Recipients: to(anna)})
+	for _, e := range f.list(t, anna) {
+		if e.Title == "read" || e.Level == LevelCritical {
+			if err := f.n.MarkRead(ctx, anna.ID, e.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := f.n.MarkAllRead(ctx, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	n, err := f.n.DeleteRead(ctx, anna.ID)
+	if err != nil || n != 1 {
+		t.Fatalf("deleted %d: %v", n, err)
+	}
+	titles := map[string]bool{}
+	for _, e := range f.list(t, anna) {
+		titles[e.Title] = true
+	}
+	if len(titles) != 2 || !titles["unread"] || !titles["Wasser"] {
+		t.Fatalf("remaining %v", titles)
+	}
+	if len(f.list(t, bob)) != 1 {
+		t.Fatal("delete-read touched another user")
+	}
+	if n, err := f.n.DeleteRead(ctx, anna.ID); err != nil || n != 0 {
+		t.Fatalf("second run: %d %v", n, err)
+	}
+}
+
+func TestDeleteAnnouncesReloadWithUnreadCount(t *testing.T) {
+	f := newFixture(t)
+	anna := f.user(t, "anna")
+	f.send(t, Notification{Title: "a", Recipients: to(anna)})
+	f.send(t, Notification{Title: "b", Recipients: to(anna)})
+	es := f.list(t, anna)
+	ch, cancel := f.bus.Subscribe(8, events.KindNotification)
+	defer cancel()
+	ctx := context.Background()
+	if err := f.n.Delete(ctx, anna.ID, es[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.n.DeleteRead(ctx, anna.ID); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int{1, 1} {
+		select {
+		case ev := <-ch:
+			e, ok := ev.Payload.(Event)
+			if !ok || e.UserID != anna.ID || e.Entry != nil || e.Unread != want {
+				t.Fatalf("event %d: %+v", i, ev.Payload)
+			}
+		default:
+			t.Fatalf("no event %d", i)
+		}
+	}
+}
+
+// A deleted entry is gone for good: the next occurrence of its key creates
+// a new entry (no error, no merge into the deleted one), and the repetition
+// of a critical entry copes with the missing row.
+func TestOccurrenceAfterDeleteCreatesNewEntry(t *testing.T) {
+	f := newFixture(t)
+	anna := f.user(t, "anna")
+	ctx := context.Background()
+	f.send(t, Notification{Title: "Tür", Key: "door", Recipients: to(anna)})
+	f.clock.Advance(time.Minute)
+	f.send(t, Notification{Title: "Tür", Key: "door", Recipients: to(anna)})
+	first := f.list(t, anna)[0]
+	if first.Count != 2 {
+		t.Fatalf("count %d", first.Count)
+	}
+	if err := f.n.Delete(ctx, anna.ID, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(time.Minute)
+	f.send(t, Notification{Title: "Tür", Key: "door", Recipients: to(anna)})
+	es := f.list(t, anna)
+	if len(es) != 1 || es[0].ID == first.ID || es[0].Count != 1 {
+		t.Fatalf("entries %+v", es)
+	}
+
+	// Critical: acknowledged, deleted, due time long gone; nothing repeats.
+	f.send(t, Notification{Level: LevelCritical, Title: "Wasser", Key: "leak", Recipients: to(anna)})
+	var crit Entry
+	for _, e := range f.list(t, anna) {
+		if e.Level == LevelCritical {
+			crit = e
+		}
+	}
+	sent := f.ch.count()
+	if err := f.n.Ack(ctx, anna.ID, crit.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.n.Delete(ctx, anna.ID, crit.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(2 * RepeatEvery)
+	if f.ch.count() != sent {
+		t.Fatalf("deleted entry repeated: %d vs %d", f.ch.count(), sent)
+	}
+	f.send(t, Notification{Level: LevelCritical, Title: "Wasser", Key: "leak", Recipients: to(anna)})
+	n := 0
+	for _, e := range f.list(t, anna) {
+		if e.Level == LevelCritical {
+			n++
+			if e.ID == crit.ID || e.Count != 1 {
+				t.Fatalf("resurrected: %+v", e)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("critical entries %d", n)
+	}
+}

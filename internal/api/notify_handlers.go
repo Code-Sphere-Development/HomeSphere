@@ -18,6 +18,8 @@ import (
 func (s *server) notifyRoutes(r chi.Router) {
 	r.Get("/me/notifications", s.listMyNotifications)
 	r.Post("/me/notifications/read-all", s.readAllMyNotifications)
+	r.Post("/me/notifications/delete-read", s.deleteReadMyNotifications)
+	r.Delete("/me/notifications/{id}", s.deleteMyNotification)
 	r.Post("/me/notifications/{id}/read", s.readMyNotification)
 	r.Post("/me/notifications/{id}/ack", s.ackMyNotification)
 	r.Get("/me/notify-prefs", s.getNotifyPrefs)
@@ -68,6 +70,33 @@ func (s *server) notifyAction(w http.ResponseWriter, r *http.Request, fn func(ct
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// deleteMyNotification removes the user's own entry; an unacknowledged
+// critical one answers 409 (acknowledge it first).
+func (s *server) deleteMyNotification(w http.ResponseWriter, r *http.Request) {
+	err := s.deps.Notify.Delete(r.Context(), authFrom(r.Context()).user.ID, chi.URLParam(r, "id"))
+	switch {
+	case errors.Is(err, notify.ErrNotFound):
+		notFound(w, r)
+	case errors.Is(err, notify.ErrNotDeletable):
+		writeError(w, http.StatusConflict, CodeConflict, "a critical notification must be acknowledged before it can be deleted")
+	case err != nil:
+		internalError(w, r, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// deleteReadMyNotifications removes all read entries that are not pending
+// acknowledgement and answers how many.
+func (s *server) deleteReadMyNotifications(w http.ResponseWriter, r *http.Request) {
+	n, err := s.deps.Notify.DeleteRead(r.Context(), authFrom(r.Context()).user.ID)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"deleted": n})
 }
 
 func (s *server) readAllMyNotifications(w http.ResponseWriter, r *http.Request) {

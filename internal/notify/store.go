@@ -216,6 +216,42 @@ func (s *db) readAll(ctx context.Context, userID string, now time.Time) error {
 	return err
 }
 
+// deleteOne removes an entry of the user. ErrNotFound if it is not theirs,
+// ErrNotDeletable if it is a critical entry still awaiting acknowledgement.
+// The guard is part of the DELETE itself, so an acknowledgement racing with
+// it cannot be bypassed.
+func (s *db) deleteOne(ctx context.Context, userID, id string) error {
+	res, err := s.ExecContext(ctx, `DELETE FROM notifications WHERE id = ? AND user_id = ?
+		AND NOT (level = 'critical' AND acked_at IS NULL)`, id, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return nil
+	}
+	var one int
+	err = s.QueryRowContext(ctx, `SELECT 1 FROM notifications WHERE id = ? AND user_id = ?`, id, userID).Scan(&one)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrNotFound
+	case err != nil:
+		return err
+	}
+	return ErrNotDeletable
+}
+
+// deleteRead removes the user's read entries that are not pending
+// acknowledgement and returns how many it removed.
+func (s *db) deleteRead(ctx context.Context, userID string) (int, error) {
+	res, err := s.ExecContext(ctx, `DELETE FROM notifications WHERE user_id = ? AND read_at IS NOT NULL
+		AND NOT (level = 'critical' AND acked_at IS NULL)`, userID)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // dueRepeats lists the entries whose repetition is due at now.
 func (s *db) dueRepeats(ctx context.Context, now time.Time) ([]Entry, error) {
 	rows, err := s.QueryContext(ctx, `SELECT `+entryCols+` FROM notifications

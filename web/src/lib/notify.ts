@@ -114,6 +114,20 @@ export async function markAllRead(): Promise<void> {
   await loadNotifications();
 }
 
+/** An unacknowledged critical entry cannot be deleted (the server answers 409). */
+export const isDeletable = (e: NotificationEntry): boolean => !(e.level === 'critical' && !e.acked_at);
+
+export async function deleteNotification(id: string): Promise<void> {
+  await request('DELETE', `/me/notifications/${encodeURIComponent(id)}`);
+  await loadNotifications();
+}
+
+/** Deletes all read entries that are not pending acknowledgement. */
+export async function deleteReadNotifications(): Promise<void> {
+  await request('POST', '/me/notifications/delete-read');
+  await loadNotifications();
+}
+
 /** A member of a recipient group (notify.Member). */
 export interface GroupMember {
   kind: 'user' | 'device';

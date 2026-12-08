@@ -204,6 +204,27 @@ func (n *Notifier) MarkAllRead(ctx context.Context, userID string) error {
 	return nil
 }
 
+// Delete removes one of the user's entries. A critical entry that is not
+// yet acknowledged is kept (ErrNotDeletable): it must be acknowledged first.
+func (n *Notifier) Delete(ctx context.Context, userID, id string) error {
+	if err := n.db.deleteOne(ctx, userID, id); err != nil {
+		return err
+	}
+	n.publish(userID, nil)
+	return nil
+}
+
+// DeleteRead removes the user's read entries (not those awaiting
+// acknowledgement) and returns how many were removed.
+func (n *Notifier) DeleteRead(ctx context.Context, userID string) (int, error) {
+	deleted, err := n.db.deleteRead(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	n.publish(userID, nil)
+	return deleted, nil
+}
+
 // Prefs returns the user's notification settings.
 func (n *Notifier) Prefs(ctx context.Context, userID string) (Prefs, error) {
 	return n.db.prefs(ctx, userID)
