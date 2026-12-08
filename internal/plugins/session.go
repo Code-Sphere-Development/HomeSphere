@@ -385,18 +385,20 @@ func notify(ch chan struct{}) {
 // handled at once (neither writes to the database), state reports and all
 // other messages are queued in q for the session's goroutine (drainInbox),
 // which applies them in order. False if the session ended while q was full.
+//
+// A result never waits for state reports, but it does wait for other
+// messages sent before it (a device upsert, Ready …) that are not applied
+// yet: then it is queued behind them, so a caller seeing the result also
+// sees what the plugin did before answering.
 func (h *Host) receive(p *plugin, sess *session, q *inbox, m *pluginpb.PluginMessage, ctxDone <-chan struct{}) bool {
+	if reqID, ok := resultRequestID(m); ok {
+		queued, ok := q.pushResult(m, sess.closed, ctxDone)
+		if ok && !queued {
+			sess.deliver(reqID, m)
+		}
+		return ok
+	}
 	switch msg := m.GetMsg().(type) {
-	case *pluginpb.PluginMessage_CommandResult:
-		sess.deliver(msg.CommandResult.GetRequestId(), m)
-	case *pluginpb.PluginMessage_ActionResult:
-		sess.deliver(msg.ActionResult.GetRequestId(), m)
-	case *pluginpb.PluginMessage_SnapshotResult:
-		sess.deliver(msg.SnapshotResult.GetRequestId(), m)
-	case *pluginpb.PluginMessage_StreamResult:
-		sess.deliver(msg.StreamResult.GetRequestId(), m)
-	case *pluginpb.PluginMessage_ProviderResult:
-		sess.deliver(msg.ProviderResult.GetRequestId(), m)
 	case *pluginpb.PluginMessage_ProviderChanged:
 		h.providerChanged(p, msg.ProviderChanged)
 	case *pluginpb.PluginMessage_Log:
@@ -409,10 +411,32 @@ func (h *Host) receive(p *plugin, sess *session, q *inbox, m *pluginpb.PluginMes
 	return true
 }
 
+// resultRequestID returns the request ID of a result message (the answer
+// to a request of the core); false for every other message.
+func resultRequestID(m *pluginpb.PluginMessage) (string, bool) {
+	switch msg := m.GetMsg().(type) {
+	case *pluginpb.PluginMessage_CommandResult:
+		return msg.CommandResult.GetRequestId(), true
+	case *pluginpb.PluginMessage_ActionResult:
+		return msg.ActionResult.GetRequestId(), true
+	case *pluginpb.PluginMessage_SnapshotResult:
+		return msg.SnapshotResult.GetRequestId(), true
+	case *pluginpb.PluginMessage_StreamResult:
+		return msg.StreamResult.GetRequestId(), true
+	case *pluginpb.PluginMessage_ProviderResult:
+		return msg.ProviderResult.GetRequestId(), true
+	}
+	return "", false
+}
+
 // handle processes one queued plugin message on the session's goroutine,
 // in the order the plugin sent it. State reports normally arrive in
 // batches through drainInbox.
 func (h *Host) handle(ctx context.Context, p *plugin, sess *session, m *pluginpb.PluginMessage) {
+	if reqID, ok := resultRequestID(m); ok {
+		sess.deliver(reqID, m) // queued behind earlier messages (receive)
+		return
+	}
 	id := p.man.ID
 	switch msg := m.GetMsg().(type) {
 	case *pluginpb.PluginMessage_UpsertDevice:
@@ -469,6 +493,22 @@ func (h *Host) applyStates(ctx context.Context, pluginID string, us []*pluginpb.
 			Reason: u.GetAvailabilityReason(), Reported: reported, At: at}
 	}
 	errs, err := h.reg.ApplyStatesFromPlugin(ctx, pluginID, updates)
+	if err != nil && len(updates) > 1 {
+		// One bad report or a lasting BUSY must not cost the whole batch
+		// (availability changes included): each report on its own, each
+		// with its own transaction and retries.
+		slog.Warn("plugins: state batch failed, storing the reports one by one", "plugin", pluginID,
+			"count", len(updates), "err", err)
+		errs, err = make([]error, len(updates)), nil
+		for i := range updates {
+			one, oneErr := h.reg.ApplyStatesFromPlugin(ctx, pluginID, updates[i:i+1])
+			if oneErr != nil {
+				errs[i] = oneErr
+				continue
+			}
+			errs[i] = one[0]
+		}
+	}
 	if err != nil {
 		slog.Warn("plugins: state reports not stored", "plugin", pluginID, "count", len(updates), "err", err)
 		return

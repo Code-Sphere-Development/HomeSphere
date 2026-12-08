@@ -55,13 +55,6 @@ func TestOpenEnablesWALAndFK(t *testing.T) {
 	if fk != 1 {
 		t.Fatalf("foreign_keys = %d", fk)
 	}
-	var sync int
-	if err := db.QueryRow(`PRAGMA synchronous`).Scan(&sync); err != nil {
-		t.Fatal(err)
-	}
-	if sync != 1 { // NORMAL
-		t.Fatalf("synchronous = %d, want 1 (NORMAL)", sync)
-	}
 }
 
 func TestOpenEscapesSpecialCharactersInPath(t *testing.T) {

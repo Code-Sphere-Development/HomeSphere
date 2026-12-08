@@ -72,6 +72,20 @@ func TestInboxCoalescesStateReports(t *testing.T) {
 		{"latest value wins per capability", []any{
 			su("a", avOK, "1"), su("b", avOK, "1"), su("a", avOK, "2"), su("a", avOK, "3"), su("b", avOK, "2"),
 		}, []string{"a=3/1", "b=2/1"}},
+		{"measurements merge", []any{
+			su("t", avOK, `{"value":20.1}`), su("t", avOK, `{"value":20.3}`),
+			su("l", avOK, `{"on":true,"brightness":10,"color":{"x":0.1,"y":0.2}}`),
+			su("l", avOK, `{"on":true,"brightness":20,"color":{"x":0.3,"y":0.2}}`),
+		}, []string{`t={"value":20.3}/1`, `l={"on":true,"brightness":20,"color":{"x":0.3,"y":0.2}}/1`}},
+		{"a discrete change is never merged", []any{
+			su("m", avOK, `{"on":true}`), su("m", avOK, `{"on":false}`), su("m", avOK, `{"on":true}`),
+			su("d", avOK, `{"contact":"open","linkquality":80}`), su("d", avOK, `{"contact":"closed","linkquality":81}`),
+			su("k", avOK, `{"mode":"heat","value":20}`), su("k", avOK, `{"mode":"heat","value":21,"extra":1}`),
+			su("s", avOK, `"on"`), su("s", avOK, `"off"`),
+		}, []string{`m={"on":true}/1`, `m={"on":false}/1`, `m={"on":true}/1`,
+			`d={"contact":"open","linkquality":80}/1`, `d={"contact":"closed","linkquality":81}/1`,
+			`k={"mode":"heat","value":20}/1`, `k={"mode":"heat","value":21,"extra":1}/1`,
+			`s="on"/1`, `s="off"/1`}},
 		{"availability change is kept as its own step", []any{
 			su("a", avOK, "1"), su("a", avOff, ""), su("a", avOff, ""), su("a", avOK, "2"), su("a", avOK, "3"),
 		}, []string{"a=1/1", "a=/2", "a=3/1"}},
@@ -348,5 +362,81 @@ func TestStateFloodCoalesced(t *testing.T) {
 	tail := seen[len(seen)-3:]
 	if tail[0] != devices.AvailAvailable || tail[1] != devices.AvailUnavailable || tail[2] != devices.AvailAvailable {
 		t.Fatalf("availability steps lost: %v", seen)
+	}
+}
+
+// A result waits for the non-state messages the plugin sent before it: an
+// action result after a device upsert that is still being stored arrives
+// only once the device exists.
+func TestResultWaitsForEarlierUpsert(t *testing.T) {
+	e := newEnv(t, fakeSpec{id: "order"})
+	e.start(t)
+	ctx := context.Background()
+	f := connectFake(t, e, "order")
+
+	conn, err := e.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		t.Fatal(err)
+	}
+	res := make(chan error, 1)
+	go func() {
+		_, err := e.host.Action(ctx, "order", "echo", nil)
+		res <- err
+	}()
+	m, err := f.stream.Recv()
+	if err != nil || m.GetActionRequest() == nil {
+		t.Fatalf("action request: %v %v", m, err)
+	}
+	f.send(t, upsertMsg("dev1", &pluginpb.Capability{ExternalId: "c1", Key: "power", Type: string(devices.CapSwitch)}))
+	f.send(t, stateMsg(su("c1", avOK, `{"on":true}`)))
+	f.send(t, &pluginpb.PluginMessage{Msg: &pluginpb.PluginMessage_ActionResult{ActionResult: &pluginpb.ActionResult{
+		RequestId: m.GetActionRequest().GetRequestId(), Ok: true}}})
+	select {
+	case err := <-res:
+		t.Fatalf("result delivered before the upsert was stored: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-res; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := e.capState("order", "c1"); !ok {
+		t.Fatal("device not stored when the result arrived")
+	}
+}
+
+// A batch whose transaction fails is stored report by report: only the bad
+// report is lost, the availability change in the same batch is kept.
+func TestStateBatchFallsBackToSingleReports(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	err := e.reg.UpsertFromPlugin(ctx, "x", devices.PluginDevice{ExternalID: "dev1", Name: "D",
+		Capabilities: []devices.PluginCapability{
+			{ExternalID: "a", Key: "a", Name: "A", Type: devices.CapSensor},
+			{ExternalID: "b", Key: "b", Name: "B", Type: devices.CapSensor},
+			{ExternalID: "c", Key: "c", Name: "C", Type: devices.CapSwitch}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Exec(`CREATE TRIGGER boom BEFORE UPDATE OF reported ON capability_state
+		WHEN NEW.reported = '"boom"' BEGIN SELECT RAISE(ABORT, 'boom'); END`); err != nil {
+		t.Fatal(err)
+	}
+	e.host.applyStates(ctx, "x", []*pluginpb.StateUpdate{
+		su("a", avOK, `{"value":1}`), su("b", avOK, `"boom"`), su("c", avOff, "")})
+	if _, st, _ := e.capState("x", "a"); string(st.Reported) != `{"value":1}` {
+		t.Fatalf("a: %+v", st)
+	}
+	if _, st, _ := e.capState("x", "b"); st.Reported != nil {
+		t.Fatalf("b: %+v", st)
+	}
+	if _, st, _ := e.capState("x", "c"); st.Availability != devices.AvailUnavailable {
+		t.Fatalf("c: availability change lost: %+v", st)
 	}
 }
