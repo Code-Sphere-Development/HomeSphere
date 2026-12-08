@@ -4120,7 +4120,9 @@
     },
     "select": {
       "label": "Kalender anzeigen",
-      "all": "Alle"
+      "all": "Alle",
+      "button": "Kalender {shown}/{total}",
+      "button_all": "Kalender: Alle"
     },
     "chip": {
       "free": "Heute frei",

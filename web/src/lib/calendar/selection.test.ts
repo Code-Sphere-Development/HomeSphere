@@ -2,7 +2,7 @@
 import { beforeEach, expect, test } from 'vitest';
 import { get } from 'svelte/store';
 import type { Calendar, CalendarEvent } from './api';
-import { SELECTION_KEY, filterEvents, hiddenCalendars, loadHidden, pruneHidden, saveHidden, sortedCalendars, toggleHidden } from './selection';
+import { SELECTION_KEY, filterEvents, hiddenCalendars, loadHidden, pruneHidden, saveHidden, setShown, sortedCalendars } from './selection';
 
 const all = ['a', 'b', 'c'];
 
@@ -20,17 +20,19 @@ test('default: nothing hidden, so all calendars show', () => {
   expect(get(hiddenCalendars)).toEqual([]);
 });
 
-test('the first click chooses one calendar alone, further clicks toggle', () => {
-  let h = toggleHidden([], 'b', all);
-  expect(h).toEqual(['a', 'c']);
-  h = toggleHidden(h, 'a', all); // a on again
-  expect(h).toEqual(['c']);
-  h = toggleHidden(h, 'c', all); // c on again: all show
-  expect(h).toEqual([]);
-  h = toggleHidden(['a', 'c'], 'b', all); // the last one shown goes off: back to all
-  expect(h).toEqual([]);
-  h = toggleHidden(['c'], 'a', all);
-  expect(h).toEqual(['c', 'a']);
+test('setShown: unchecking from all hides just that calendar', () => {
+  expect(setShown([], 'b', false, all)).toEqual(['b']);
+  expect(setShown(['b'], 'a', false, all)).toEqual(['b', 'a']);
+});
+
+test('setShown: checking shows it again, all shown is the empty list', () => {
+  expect(setShown(['a', 'b'], 'a', true, all)).toEqual(['b']);
+  expect(setShown(['b'], 'b', true, all)).toEqual([]);
+  expect(setShown([], 'b', true, all)).toEqual([]);
+});
+
+test('setShown: unchecking the last shown calendar returns to all', () => {
+  expect(setShown(['a', 'c'], 'b', false, all)).toEqual([]);
 });
 
 test('"Alle" is the empty hidden list and is persisted', () => {

@@ -13,6 +13,9 @@ export interface Calendar {
   level: CalendarLevel;
   /** A CalDAV calendar that takes changes (subscriptions and read-only calendars do not). */
   writable: boolean;
+  /** The account (calendar source) and its display name; absent/empty for older answers. */
+  source_id?: string;
+  source_name?: string;
 }
 
 /**

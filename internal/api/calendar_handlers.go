@@ -203,6 +203,10 @@ type calendarView struct {
 	Color    string `json:"color"`
 	Level    string `json:"level"`
 	Writable bool   `json:"writable"`
+	// SourceID and SourceName name the account (calendar source) for
+	// grouping in the client; only the display name, never URL or login.
+	SourceID   string `json:"source_id"`
+	SourceName string `json:"source_name"`
 }
 
 type occurrenceView struct {
@@ -247,9 +251,19 @@ func (s *server) listCalendars(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	sources, err := s.deps.Calendars.ListSources(r.Context())
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	names := make(map[string]string, len(sources))
+	for _, src := range sources {
+		names[src.ID] = src.Name
+	}
 	out := make([]calendarView, 0, len(cals))
 	for _, c := range cals {
-		out = append(out, calendarView{ID: c.ID, Name: c.Name, Color: c.Color, Level: string(c.Level), Writable: c.Writable})
+		out = append(out, calendarView{ID: c.ID, Name: c.Name, Color: c.Color, Level: string(c.Level), Writable: c.Writable,
+			SourceID: c.SourceID, SourceName: names[c.SourceID]})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"calendars": out})
 }

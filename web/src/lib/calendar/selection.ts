@@ -40,15 +40,13 @@ export function saveHidden(hidden: string[], storage: Pick<Storage, 'setItem' | 
 }
 
 /**
- * The hidden ids after a click on calendar id among allIds. While every
- * calendar shows, a click chooses that one alone (the usual wish: "only
- * Gmail"); afterwards a click switches the calendar on or off. Switching
- * off the last one shown returns to all.
+ * The hidden ids after calendar id was checked (on) or unchecked among
+ * allIds: plain toggle semantics. Unchecking the last one shown returns to
+ * all, so the view is never empty.
  */
-export function toggleHidden(hidden: string[], id: string, allIds: string[]): string[] {
-  const off = hidden.filter((h) => allIds.includes(h));
-  if (off.length === 0) return allIds.filter((a) => a !== id);
-  if (off.includes(id)) return off.filter((h) => h !== id);
+export function setShown(hidden: string[], id: string, on: boolean, allIds: string[]): string[] {
+  const off = hidden.filter((h) => allIds.includes(h) && h !== id);
+  if (on) return off;
   const next = [...off, id];
   return allIds.every((a) => next.includes(a)) ? [] : next;
 }
