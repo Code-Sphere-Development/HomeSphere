@@ -80,7 +80,7 @@ func (h *handler) onMessage(topic string, payload []byte, retained bool) {
 	if !retained && strings.HasPrefix(topic, h.b.baseTopic()+"/bridge/response/") {
 		h.reqs.deliver(payload)
 	}
-	h.b.handleMessage(topic, payload, retained)
+	h.b.submit(topic, payload, retained)
 }
 
 // request sends <base>/bridge/request/<topic> with a transaction ID and

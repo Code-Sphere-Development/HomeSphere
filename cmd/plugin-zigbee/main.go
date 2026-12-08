@@ -75,6 +75,7 @@ func (h *handler) start(ctx context.Context, out sink, access func() (string, st
 	h.out, h.access, h.ctx = out, access, ctx
 	h.b = newBridge(out, h, time.Now())
 	h.b.locale = h.locale
+	h.b.startAsync(ctx)
 	if h.dataDir == "" {
 		h.dataDir = os.Getenv(pluginsdk.EnvData)
 	}
