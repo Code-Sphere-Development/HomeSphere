@@ -4115,7 +4115,9 @@
     },
     "select": {
       "label": "Show calendars",
-      "all": "All"
+      "all": "All",
+      "button": "Calendars {shown}/{total}",
+      "button_all": "Calendars: all"
     },
     "chip": {
       "free": "Free today",

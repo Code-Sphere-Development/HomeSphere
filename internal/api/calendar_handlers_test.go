@@ -177,6 +177,29 @@ func TestCalendarAPIHidesForeignCalendars(t *testing.T) {
 	}
 }
 
+func TestCalendarListCarriesSourceNameOnly(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	d := newDAV(t, caldavtest.Calendar{Slug: "work", Name: "Work"})
+	r := admin.do("POST", adminCalPath+"/sources", map[string]any{"kind": "caldav", "name": "Mein Konto", "url": d.srv.URL,
+		"username": davUser, "password": davPass,
+		"calendars": []map[string]any{{"url": d.calURL("work"), "name": "Work", "writable": true}}})
+	if r.status != 201 {
+		t.Fatalf("create: %d %s", r.status, r.raw)
+	}
+	srcID := r.body["id"].(string)
+	lr := admin.do("GET", calPath, nil)
+	cals := listOf(lr, "calendars")
+	if len(cals) != 1 || cals[0]["source_id"] != srcID || cals[0]["source_name"] != "Mein Konto" {
+		t.Fatalf("calendars %v", cals)
+	}
+	for _, secret := range []string{davPass, davUser, d.srv.URL, `"url"`, `"password"`, `"username"`} {
+		if strings.Contains(string(lr.raw), secret) {
+			t.Fatalf("list exposes %q: %s", secret, lr.raw)
+		}
+	}
+}
+
 func TestCalendarAPIMasksPrivate(t *testing.T) {
 	e := newEnv(t)
 	admin, _ := e.signedIn("admin", true)

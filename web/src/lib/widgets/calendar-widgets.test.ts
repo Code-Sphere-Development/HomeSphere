@@ -393,34 +393,66 @@ test('agenda and month follow the selection only with follow_selection', async (
   expect(screen.getByText('Zahnarzt')).toBeTruthy();
 });
 
-test('selection chips: sorted by name, aria-pressed, toggle, "Alle", persisted', async () => {
-  calendars = [familie, arbeit, zuhause];
+test('selection popover: count label, groups by account, sorted, toggle, "Alle", Escape', async () => {
+  const gm = { ...zuhause, name: 'Geburtstage', source_id: 's2', source_name: 'someone@gmail.com' };
+  const priv = { ...familie, name: 'Privat', source_id: 's1', source_name: 'iCloud' };
+  const job = { ...arbeit, name: 'Arbeit', source_id: 's1', source_name: 'iCloud' };
+  const loose = { ...abo, name: 'Ohne Konto' };
+  calendars = [loose, gm, priv, job];
   render(InfoCalendarSelect, props({}));
-  const group = await screen.findByRole('group', { name: 'Kalender anzeigen' });
-  const names = () => within(group).getAllByRole('button').map((b) => b.textContent?.trim());
-  expect(names()).toEqual(['Alle', 'Arbeit', 'Familie', 'Zuhause']);
-  const pressed = () => within(group).getAllByRole('button').map((b) => b.getAttribute('aria-pressed'));
-  expect(pressed()).toEqual(['true', 'true', 'true', 'true']);
+  const btn = await screen.findByRole('button', { name: /Kalender/ });
+  expect(btn.textContent).toContain('Kalender: Alle');
+  expect(btn.getAttribute('aria-haspopup')).toBe('true');
+  expect(btn.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByRole('group', { name: 'Kalender anzeigen' })).toBeNull();
+  await fireEvent.click(btn);
+  expect(btn.getAttribute('aria-expanded')).toBe('true');
+  const pop = screen.getByRole('group', { name: 'Kalender anzeigen' });
+  expect(within(pop).getAllByRole('checkbox').map((c) => c.closest('label')?.textContent?.trim())).toEqual([
+    'Alle',
+    'Arbeit',
+    'Privat',
+    'Geburtstage',
+    'Ohne Konto'
+  ]);
+  expect([...pop.querySelectorAll('.heading')].map((h) => h.textContent)).toEqual(['iCloud', 'someone@gmail.com']);
+  const on = () => within(pop).getAllByRole('checkbox').map((c) => (c as HTMLInputElement).checked);
+  expect(on()).toEqual([true, true, true, true, true]);
   // From "all" a click chooses that calendar alone.
-  await fireEvent.click(within(group).getByRole('button', { name: 'Familie' }));
-  expect(pressed()).toEqual(['false', 'false', 'true', 'false']);
-  expect(JSON.parse(localStorage.getItem(SELECTION_KEY)!).hidden.sort()).toEqual(['c2', 'c4']);
-  // A further click adds one.
-  await fireEvent.click(within(group).getByRole('button', { name: 'Arbeit' }));
-  expect(pressed()).toEqual(['false', 'true', 'true', 'false']);
-  await fireEvent.click(within(group).getByRole('button', { name: 'Alle' }));
-  expect(pressed()).toEqual(['true', 'true', 'true', 'true']);
+  await fireEvent.click(within(pop).getByRole('checkbox', { name: 'Privat' }));
+  expect(on()).toEqual([false, false, true, false, false]);
+  expect(btn.textContent).toContain('Kalender 1/4');
+  expect(JSON.parse(localStorage.getItem(SELECTION_KEY)!).hidden.sort()).toEqual(['c2', 'c3', 'c4']);
+  await fireEvent.click(within(pop).getByRole('checkbox', { name: 'Arbeit' }));
+  expect(on()).toEqual([false, true, true, false, false]);
+  expect(btn.textContent).toContain('Kalender 2/4');
+  await fireEvent.click(within(pop).getByRole('checkbox', { name: 'Alle' }));
+  expect(on()).toEqual([true, true, true, true, true]);
   expect(localStorage.getItem(SELECTION_KEY)).toBeNull();
+  await fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('group', { name: 'Kalender anzeigen' })).toBeNull();
+  expect(btn.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(btn);
 });
 
-test('selection chips drop vanished calendars from the stored choice and show nothing for one calendar', async () => {
+test('selection popover closes on a click outside', async () => {
+  calendars = [familie, arbeit];
+  render(InfoCalendarSelect, props({}));
+  await fireEvent.click(await screen.findByRole('button', { name: /Kalender/ }));
+  expect(screen.getByRole('group', { name: 'Kalender anzeigen' })).toBeTruthy();
+  await fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole('group', { name: 'Kalender anzeigen' })).toBeNull();
+});
+
+test('selection popover drops vanished calendars from the stored choice and show nothing for one calendar', async () => {
   calendars = [familie, arbeit];
   localStorage.setItem(SELECTION_KEY, JSON.stringify({ hidden: ['c2', 'gone'] }));
   hiddenCalendars.reload();
   render(InfoCalendarSelect, props({}));
-  const group = await screen.findByRole('group', { name: 'Kalender anzeigen' });
+  await screen.findByRole('button', { name: /Kalender/ });
   await waitFor(() => expect(JSON.parse(localStorage.getItem(SELECTION_KEY)!).hidden).toEqual(['c2']));
-  expect(within(group).getByRole('button', { name: 'Arbeit' }).getAttribute('aria-pressed')).toBe('false');
+  await fireEvent.click(screen.getByRole('button', { name: /Kalender/ }));
+  expect((screen.getByRole('checkbox', { name: 'Arbeit' }) as HTMLInputElement).checked).toBe(false);
   cleanup();
   calendars = [familie];
   render(InfoCalendarSelect, props({}));
