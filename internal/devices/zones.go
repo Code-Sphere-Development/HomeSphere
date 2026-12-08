@@ -26,13 +26,15 @@ const (
 // found by. RoomCount and DeviceCount (devices of its rooms) are filled by
 // ListZones. Zones are ordered by name (CompareZones).
 type Zone struct {
-	ID          string
-	Name        string
-	Icon        string
-	Address     string
-	Latitude    *float64
-	Longitude   *float64
-	RadiusM     *int
+	ID        string
+	Name      string
+	Icon      string
+	Address   string
+	Latitude  *float64
+	Longitude *float64
+	RadiusM   *int
+	// IsHome: whoever is in this zone counts as at home.
+	IsHome      bool
 	RoomCount   int
 	DeviceCount int
 }
@@ -45,6 +47,7 @@ type ZoneInput struct {
 	Latitude  *float64
 	Longitude *float64
 	RadiusM   *int
+	IsHome    bool
 }
 
 // ZonePatch changes a zone; nil fields stay. SetLocation replaces the whole
@@ -59,6 +62,7 @@ type ZonePatch struct {
 	Latitude    *float64
 	Longitude   *float64
 	RadiusM     *int
+	IsHome      *bool
 }
 
 // CompareZones orders zones by name (natural), then ID.
@@ -103,13 +107,13 @@ func normalizeZone(z *Zone) error {
 // CreateZone adds a zone; invalid input is ErrInvalid.
 func (r *Registry) CreateZone(ctx context.Context, in ZoneInput) (Zone, error) {
 	z := Zone{ID: ids.New(), Name: strings.TrimSpace(in.Name), Icon: strings.TrimSpace(in.Icon), Address: strings.TrimSpace(in.Address),
-		Latitude: in.Latitude, Longitude: in.Longitude, RadiusM: in.RadiusM}
+		Latitude: in.Latitude, Longitude: in.Longitude, RadiusM: in.RadiusM, IsHome: in.IsHome}
 	if err := normalizeZone(&z); err != nil {
 		return Zone{}, err
 	}
 	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO zones (id,name,icon,address,latitude,longitude,radius_m,created_at) VALUES (?,?,?,?,?,?,?,?)`,
-			z.ID, z.Name, z.Icon, z.Address, z.Latitude, z.Longitude, z.RadiusM, ts(time.Now()))
+		_, err := tx.ExecContext(ctx, `INSERT INTO zones (id,name,icon,address,latitude,longitude,radius_m,is_home,created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+			z.ID, z.Name, z.Icon, z.Address, z.Latitude, z.Longitude, z.RadiusM, b2i(z.IsHome), ts(time.Now()))
 		return err
 	})
 	if err != nil {
@@ -119,14 +123,16 @@ func (r *Registry) CreateZone(ctx context.Context, in ZoneInput) (Zone, error) {
 	return z, nil
 }
 
-const zoneCols = `z.id, z.name, z.icon, z.address, z.latitude, z.longitude, z.radius_m`
+const zoneCols = `z.id, z.name, z.icon, z.address, z.latitude, z.longitude, z.radius_m, z.is_home`
 
 func scanZone(row interface{ Scan(...any) error }, z *Zone, extra ...any) error {
 	var lat, lon sql.NullFloat64
 	var radius sql.NullInt64
-	if err := row.Scan(append([]any{&z.ID, &z.Name, &z.Icon, &z.Address, &lat, &lon, &radius}, extra...)...); err != nil {
+	var home int
+	if err := row.Scan(append([]any{&z.ID, &z.Name, &z.Icon, &z.Address, &lat, &lon, &radius, &home}, extra...)...); err != nil {
 		return err
 	}
+	z.IsHome = home != 0
 	if lat.Valid && lon.Valid {
 		z.Latitude, z.Longitude = &lat.Float64, &lon.Float64
 	}
@@ -158,6 +164,9 @@ func (r *Registry) UpdateZone(ctx context.Context, id string, p ZonePatch) error
 		if p.Address != nil {
 			z.Address = strings.TrimSpace(*p.Address)
 		}
+		if p.IsHome != nil {
+			z.IsHome = *p.IsHome
+		}
 		if p.SetLocation {
 			z.Latitude, z.Longitude, z.RadiusM = p.Latitude, p.Longitude, p.RadiusM
 		} else if p.RadiusM != nil {
@@ -166,8 +175,8 @@ func (r *Registry) UpdateZone(ctx context.Context, id string, p ZonePatch) error
 		if err := normalizeZone(&z); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE zones SET name=?, icon=?, address=?, latitude=?, longitude=?, radius_m=? WHERE id=?`,
-			z.Name, z.Icon, z.Address, z.Latitude, z.Longitude, z.RadiusM, id)
+		_, err = tx.ExecContext(ctx, `UPDATE zones SET name=?, icon=?, address=?, latitude=?, longitude=?, radius_m=?, is_home=? WHERE id=?`,
+			z.Name, z.Icon, z.Address, z.Latitude, z.Longitude, z.RadiusM, b2i(z.IsHome), id)
 		return err
 	})
 	if err != nil {

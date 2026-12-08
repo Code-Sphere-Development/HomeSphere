@@ -9,9 +9,9 @@ let calls: { method: string; url: string; body?: any }[];
 let places: unknown[];
 
 const ZONES = [
-  { id: 'w', name: 'Wohnung', icon: 'mdi:home-outline', address: 'Weg 1, Berlin', latitude: 52.5, longitude: 13.4, radius_m: 250, room_count: 3, device_count: 12 },
-  { id: 'a', name: 'Arbeit', icon: '', address: '', latitude: null, longitude: null, radius_m: null, room_count: 0, device_count: 0 },
-  { id: 'p', name: 'Parkplatz', icon: 'mdi:parking', address: '', latitude: 48.1, longitude: 11.5, radius_m: 50, room_count: 1, device_count: 2 }
+  { id: 'w', name: 'Wohnung', icon: 'mdi:home-outline', address: 'Weg 1, Berlin', latitude: 52.5, longitude: 13.4, radius_m: 250, is_home: true, room_count: 3, device_count: 12 },
+  { id: 'a', name: 'Arbeit', icon: '', address: '', latitude: null, longitude: null, radius_m: null, is_home: false, room_count: 0, device_count: 0 },
+  { id: 'p', name: 'Parkplatz', icon: 'mdi:parking', address: '', latitude: 48.1, longitude: 11.5, radius_m: 50, is_home: false, room_count: 1, device_count: 2 }
 ];
 
 beforeEach(() => {
@@ -50,11 +50,11 @@ test('the table is sorted by name; place, radius and counts are shown', async ()
   render(Page);
   await screen.findByText('Wohnung');
   const rows = within(screen.getByRole('table', { name: 'Bereiche' })).getAllByRole('row').slice(1);
-  expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent!.trim())).toEqual(['Arbeit', 'Parkplatz', 'Wohnung']);
+  expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent!.trim())).toEqual(['Arbeit', 'Parkplatz', 'WohnungZuhause']);
   const arbeit = within(rows[0]).getAllByRole('cell').map((c) => c.textContent!.trim());
   expect(arbeit.slice(0, 5)).toEqual(['Arbeit', 'ohne Ort', '', '0', '0']);
   const wohnung = within(rows[2]).getAllByRole('cell').map((c) => c.textContent!.trim());
-  expect(wohnung.slice(0, 5)).toEqual(['Wohnung', 'Weg 1, Berlin', '250 m', '3', '12']);
+  expect(wohnung.slice(0, 5)).toEqual(['WohnungZuhause', 'Weg 1, Berlin', '250 m', '3', '12']);
   expect(within(rows[1]).getAllByRole('cell')[1].textContent!.trim()).toBe('48.1, 11.5'); // no address: the coordinates
 });
 
@@ -90,7 +90,7 @@ test('create: address search fills the place, radius preset, OpenStreetMap link,
   expect(writes()[0]).toMatchObject({
     method: 'POST',
     url: '/api/v1/admin/zones',
-    body: { name: 'Büro', icon: '', address: 'Hauptstraße 5, Hamburg', latitude: 53.55, longitude: 10, radius_m: 750 }
+    body: { name: 'Büro', icon: '', address: 'Hauptstraße 5, Hamburg', latitude: 53.55, longitude: 10, radius_m: 750, is_home: false }
   });
 });
 
@@ -124,7 +124,7 @@ test('edit: a zone without a place is saved without coordinates; removing a plac
   await fireEvent.input(within(dialog).getByLabelText('Name'), { target: { value: 'Arbeitsplatz' } });
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(writes()).toHaveLength(1));
-  expect(writes()[0]).toMatchObject({ method: 'PATCH', url: '/api/v1/admin/zones/a', body: { name: 'Arbeitsplatz', latitude: null, longitude: null, radius_m: null, address: '' } });
+  expect(writes()[0]).toMatchObject({ method: 'PATCH', url: '/api/v1/admin/zones/a', body: { name: 'Arbeitsplatz', latitude: null, longitude: null, radius_m: null, address: '', is_home: false } });
 
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten: Wohnung' }));
@@ -133,7 +133,7 @@ test('edit: a zone without a place is saved without coordinates; removing a plac
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Ort entfernen' }));
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }));
   await waitFor(() => expect(writes()).toHaveLength(2));
-  expect(writes()[1]).toMatchObject({ url: '/api/v1/admin/zones/w', body: { name: 'Wohnung', latitude: null, longitude: null, radius_m: null, address: '' } });
+  expect(writes()[1]).toMatchObject({ url: '/api/v1/admin/zones/w', body: { name: 'Wohnung', latitude: null, longitude: null, radius_m: null, address: '', is_home: true } });
 });
 
 test('delete asks first and tells that rooms stay', async () => {
@@ -144,4 +144,25 @@ test('delete asks first and tells that rooms stay', async () => {
   expect(writes()).toHaveLength(0);
   await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Löschen' }));
   await waitFor(() => expect(writes()).toEqual([expect.objectContaining({ method: 'DELETE', url: '/api/v1/admin/zones/p' })]));
+});
+
+test('home zones carry a badge; the checkbox is sent with the zone', async () => {
+  render(Page);
+  await screen.findByText('Wohnung');
+  expect(screen.getAllByTestId('home-badge')).toHaveLength(1);
+  expect(within(screen.getAllByRole('row').find((r) => r.textContent!.includes('Wohnung'))!).getByTestId('home-badge').textContent).toBe('Zuhause');
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten: Arbeit' }));
+  const dialog = screen.getByRole('dialog');
+  const box = within(dialog).getByLabelText('Gehört zum Zuhause') as HTMLInputElement;
+  expect(box.checked).toBe(false);
+  expect(within(dialog).getByText('Wer sich in dieser Zone aufhält, gilt als anwesend.')).toBeTruthy();
+  await fireEvent.click(box);
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  expect(writes()[0]).toMatchObject({ method: 'PATCH', url: '/api/v1/admin/zones/a', body: { is_home: true } });
+
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten: Wohnung' }));
+  expect((within(screen.getByRole('dialog')).getByLabelText('Gehört zum Zuhause') as HTMLInputElement).checked).toBe(true);
 });

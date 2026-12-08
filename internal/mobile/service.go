@@ -393,7 +393,7 @@ func (s *Service) zones(ctx context.Context) ([]Zone, error) {
 		if z.RadiusM != nil {
 			r = *z.RadiusM
 		}
-		out = append(out, Zone{ID: z.ID, Name: z.Name, Latitude: *z.Latitude, Longitude: *z.Longitude, RadiusM: r})
+		out = append(out, Zone{ID: z.ID, Name: z.Name, Latitude: *z.Latitude, Longitude: *z.Longitude, RadiusM: r, Home: z.IsHome})
 	}
 	return out, nil
 }
@@ -772,13 +772,7 @@ func (s *Service) Report(ctx context.Context, id string, in ReportInput) (Report
 			if err := apply(KeyZone, devices.AvailAvailable, "", valueState(zone)); err != nil {
 				return ReportResult{}, err
 			}
-			if hasHome(zones) {
-				err = apply(KeyPresence, devices.AvailAvailable, "", onState(zone == HomeZoneID))
-			} else {
-				// Without a home there is no "at home": say so instead of guessing.
-				err = apply(KeyPresence, devices.AvailUnavailable, "home location not set", nil)
-			}
-			if err != nil {
+			if err := applyPresence(apply, zone, zones); err != nil {
 				return ReportResult{}, err
 			}
 		}
@@ -814,6 +808,61 @@ func (s *Service) Report(ctx context.Context, id string, in ReportInput) (Report
 		return ReportResult{}, err
 	}
 	return ReportResult{Zones: zones, ReportIntervalS: int(s.ReportInterval(ctx) / time.Second)}, nil
+}
+
+// applyPresence sets the presence capability for the zone a device is in:
+// present in HomeZoneID or in a zone flagged as home (Zone.Home).
+func applyPresence(apply func(string, devices.Availability, string, json.RawMessage) error, zone string, zones []Zone) error {
+	if !hasHome(zones) {
+		// Without a home there is no "at home": say so instead of guessing.
+		return apply(KeyPresence, devices.AvailUnavailable, "home location not set", nil)
+	}
+	return apply(KeyPresence, devices.AvailAvailable, "", onState(inHome(zone, zones)))
+}
+
+// inHome: zone is HomeZoneID or the ID of a zone with Home set.
+func inHome(zone string, zones []Zone) bool {
+	if zone == HomeZoneID {
+		return true
+	}
+	for _, z := range zones {
+		if z.Home && z.ID == zone {
+			return true
+		}
+	}
+	return false
+}
+
+// ResyncPresence recomputes the presence of every device from its stored
+// zone (after zones or their home flag changed); positions stay as they are.
+func (s *Service) ResyncPresence(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, err := s.list(ctx, "")
+	if err != nil {
+		return err
+	}
+	zones, err := s.zones(ctx)
+	if err != nil {
+		return err
+	}
+	for _, d := range list {
+		if d.ZoneID == "" {
+			continue
+		}
+		id := d.ID
+		apply := func(key string, avail devices.Availability, reason string, state json.RawMessage) error {
+			err := s.reg.ApplyStateFromPlugin(ctx, devices.MobileAppPluginID, extID(id, key), avail, reason, state, s.now())
+			if errors.Is(err, devices.ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+		if err := applyPresence(apply, d.ZoneID, zones); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func hasHome(zones []Zone) bool {

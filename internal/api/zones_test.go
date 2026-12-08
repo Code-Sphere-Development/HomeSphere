@@ -96,3 +96,24 @@ func TestZonesAdmin(t *testing.T) {
 		}
 	}
 }
+
+// TestZoneIsHome: is_home is stored, returned and patchable; default false.
+func TestZoneIsHome(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	p := admin.do("POST", "/api/v1/admin/zones", map[string]any{"name": "Wohnung", "is_home": true})
+	if p.status != http.StatusCreated || p.body["is_home"] != true {
+		t.Fatalf("create: %d %s", p.status, p.raw)
+	}
+	id := p.body["id"].(string)
+	if r := admin.do("PATCH", "/api/v1/admin/zones/"+id, map[string]any{"name": "Flat"}); r.status != 200 || r.body["is_home"] != true {
+		t.Fatalf("patch without flag keeps it: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PATCH", "/api/v1/admin/zones/"+id, map[string]any{"is_home": false}); r.status != 200 || r.body["is_home"] != false {
+		t.Fatalf("clear: %d %s", r.status, r.raw)
+	}
+	q := admin.do("POST", "/api/v1/admin/zones", map[string]any{"name": "Arbeit"})
+	if q.body["is_home"] != false {
+		t.Fatalf("default: %s", q.raw)
+	}
+}

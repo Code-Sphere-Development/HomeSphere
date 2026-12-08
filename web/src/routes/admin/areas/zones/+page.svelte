@@ -28,6 +28,7 @@
     lat: number | null;
     lon: number | null;
     radius: string;
+    isHome: boolean;
   }
 
   let zones = $state<Zone[]>([]);
@@ -85,7 +86,8 @@
       address: z?.address ?? '',
       lat: z?.latitude ?? null,
       lon: z?.longitude ?? null,
-      radius: String(z?.radius_m ?? DEFAULT_RADIUS)
+      radius: String(z?.radius_m ?? DEFAULT_RADIUS),
+      isHome: z?.is_home ?? false
     };
   }
 
@@ -132,7 +134,7 @@
       return;
     }
     formError = '';
-    const body = { name: f.name, icon: f.icon, address: located ? f.address : '', latitude: f.lat, longitude: f.lon, radius_m: located ? radius : null };
+    const body = { name: f.name, icon: f.icon, address: located ? f.address : '', latitude: f.lat, longitude: f.lon, radius_m: located ? radius : null, is_home: f.isHome };
     const ok = await act.run(() => (f.id ? request('PATCH', `/admin/zones/${encodeURIComponent(f.id)}`, body) : request('POST', '/admin/zones', body)));
     if (ok) {
       form = null;
@@ -161,7 +163,7 @@
   <DataTable {columns} rows={zones} rowKey={(z) => z.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.zones.title')} empty={t('admin.zones.empty')}>
     {#snippet cell(z, col, text)}
       {#if col.key === 'name'}
-        <span class="name"><Icon path={zoneIconPath(z.icon)} size="1.1em" /> {text}</span>
+        <span class="name"><Icon path={zoneIconPath(z.icon)} size="1.1em" /> {text}{#if z.is_home} <span class="badge" data-testid="home-badge">{t('admin.zones.home_badge')}</span>{/if}</span>
       {:else}
         {text}
       {/if}
@@ -211,6 +213,8 @@
           {#each ZONE_ICONS as i (i.id)}<option value={i.id}>{t(i.label)}</option>{/each}
         </select>
       </label>
+      <label class="row"><input type="checkbox" bind:checked={form.isHome} /> {t('admin.zones.is_home')}</label>
+      <span class="meta">{t('admin.zones.is_home_hint')}</span>
       {#if form.lat !== null && form.lon !== null}
         <dl class="facts">
           <dt>{t('admin.zones.address')}</dt>

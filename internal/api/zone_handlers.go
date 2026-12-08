@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -29,13 +30,14 @@ type zoneView struct {
 	Latitude    *float64 `json:"latitude"`
 	Longitude   *float64 `json:"longitude"`
 	RadiusM     *int     `json:"radius_m"`
+	IsHome      bool     `json:"is_home"`
 	RoomCount   int      `json:"room_count"`
 	DeviceCount int      `json:"device_count"`
 }
 
 func viewZone(z devices.Zone) zoneView {
 	return zoneView{ID: z.ID, Name: z.Name, Icon: z.Icon, Address: z.Address, Latitude: z.Latitude, Longitude: z.Longitude,
-		RadiusM: z.RadiusM, RoomCount: z.RoomCount, DeviceCount: z.DeviceCount}
+		RadiusM: z.RadiusM, IsHome: z.IsHome, RoomCount: z.RoomCount, DeviceCount: z.DeviceCount}
 }
 
 // patchField is an optional JSON value: Set tells whether the field was
@@ -102,6 +104,7 @@ func (s *server) adminCreateZone(w http.ResponseWriter, r *http.Request) {
 		Latitude  *float64 `json:"latitude"`
 		Longitude *float64 `json:"longitude"`
 		RadiusM   *int     `json:"radius_m"`
+		IsHome    bool     `json:"is_home"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -115,7 +118,7 @@ func (s *server) adminCreateZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	z, err := s.deps.Devices.CreateZone(r.Context(), devices.ZoneInput{Name: name, Icon: req.Icon, Address: req.Address,
-		Latitude: req.Latitude, Longitude: req.Longitude, RadiusM: req.RadiusM})
+		Latitude: req.Latitude, Longitude: req.Longitude, RadiusM: req.RadiusM, IsHome: req.IsHome})
 	if err != nil {
 		deviceError(w, r, err)
 		return
@@ -124,6 +127,7 @@ func (s *server) adminCreateZone(w http.ResponseWriter, r *http.Request) {
 	if z.Latitude != nil {
 		details = map[string]any{"latitude": *z.Latitude, "longitude": *z.Longitude, "radius_m": *z.RadiusM}
 	}
+	s.resyncPresence(r)
 	s.recordAdmin(r, "zone.create", "zone", z.ID, z.Name, details)
 	writeJSON(w, http.StatusCreated, viewZone(z))
 }
@@ -137,6 +141,7 @@ func (s *server) adminPatchZone(w http.ResponseWriter, r *http.Request) {
 		Latitude  patchField[float64] `json:"latitude"`
 		Longitude patchField[float64] `json:"longitude"`
 		RadiusM   patchField[int]     `json:"radius_m"`
+		IsHome    *bool               `json:"is_home"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -176,11 +181,15 @@ func (s *server) adminPatchZone(w http.ResponseWriter, r *http.Request) {
 		}
 		p.RadiusM, changes["radius_m"] = req.RadiusM.Val, *req.RadiusM.Val
 	}
+	if req.IsHome != nil {
+		p.IsHome, changes["is_home"] = req.IsHome, *req.IsHome
+	}
 	id := chi.URLParam(r, "id")
 	if err := s.deps.Devices.UpdateZone(ctx, id, p); err != nil {
 		deviceError(w, r, err)
 		return
 	}
+	s.resyncPresence(r)
 	list, err := s.deps.Devices.ListZones(ctx)
 	if err != nil {
 		internalError(w, r, err)
@@ -203,6 +212,18 @@ func (s *server) adminDeleteZone(w http.ResponseWriter, r *http.Request) {
 		deviceError(w, r, err)
 		return
 	}
+	s.resyncPresence(r)
 	s.recordAdmin(r, "zone.delete", "zone", id, "", nil)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// resyncPresence recomputes the presence of all phones from their stored
+// zones after the zones changed (a zone may count as home now, or no more).
+func (s *server) resyncPresence(r *http.Request) {
+	if s.deps.Mobile == nil {
+		return
+	}
+	if err := s.deps.Mobile.ResyncPresence(r.Context()); err != nil {
+		slog.Error("api: resync presence after zone change", "err", err)
+	}
 }

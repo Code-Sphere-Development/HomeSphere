@@ -71,6 +71,7 @@ export interface Zone {
   latitude: number | null;
   longitude: number | null;
   radius_m: number | null;
+  is_home: boolean;
   room_count: number;
   device_count: number;
 }
