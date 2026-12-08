@@ -3,7 +3,7 @@
   import { tick } from 'svelte';
   import type { Calendar } from '$lib/calendar/api';
   import { colorOf } from '$lib/calendar/format';
-  import { hiddenCalendars, pruneHidden, sortedCalendars, toggleHidden } from '$lib/calendar/selection';
+  import { hiddenCalendars, pruneHidden, setShown, sortedCalendars } from '$lib/calendar/selection';
   import { calendarList } from '$lib/calendar/store.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import type { WidgetProps } from '../contract';
@@ -120,14 +120,14 @@
   });
 
   /**
-   * Stores the choice and puts the checkbox back to what the store says: a
-   * click may leave a different calendar chosen than the one toggled (from
-   * "all" a click chooses that one alone), and Svelte does not rewrite a
-   * value that did not change.
+   * Plain toggle. Unchecking the last shown calendar returns to all, which
+   * leaves the box checked as before; Svelte does not rewrite a value that
+   * did not change, so the box is put back to what the store says.
    */
-  function choose(input: HTMLInputElement, next: string[], id?: string): void {
+  function choose(input: HTMLInputElement, id: string, on: boolean): void {
+    const next = setShown(hidden, id, on, ids);
     hiddenCalendars.set(next);
-    input.checked = id === undefined ? true : !next.includes(id);
+    input.checked = !next.includes(id);
   }
 
   function onFocusOut(e: FocusEvent): void {
@@ -169,7 +169,7 @@
             type="checkbox"
             checked={all}
             indeterminate={!all && shown > 0}
-            onchange={(e) => choose(e.currentTarget, [])}
+            onchange={() => hiddenCalendars.set([])}
           />
           <span class="name">{host.t('calendar.select.all')}</span>
         </label>
@@ -181,7 +181,7 @@
                 <input
                   type="checkbox"
                   checked={!hidden.includes(c.id)}
-                  onchange={(e) => choose(e.currentTarget, toggleHidden(hidden, c.id, ids), c.id)}
+                  onchange={(e) => choose(e.currentTarget, c.id, e.currentTarget.checked)}
                 />
                 <span class="dot" style:background={colorOf(c.color, c.id)} aria-hidden="true"></span>
                 <span class="name" title={c.name}>{c.name}</span>

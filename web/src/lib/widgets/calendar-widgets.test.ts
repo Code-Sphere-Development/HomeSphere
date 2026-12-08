@@ -418,14 +418,17 @@ test('selection popover: count label, groups by account, sorted, toggle, "Alle",
   expect([...pop.querySelectorAll('.heading')].map((h) => h.textContent)).toEqual(['iCloud', 'someone@gmail.com']);
   const on = () => within(pop).getAllByRole('checkbox').map((c) => (c as HTMLInputElement).checked);
   expect(on()).toEqual([true, true, true, true, true]);
-  // From "all" a click chooses that calendar alone.
-  await fireEvent.click(within(pop).getByRole('checkbox', { name: 'Privat' }));
-  expect(on()).toEqual([false, false, true, false, false]);
-  expect(btn.textContent).toContain('Kalender 1/4');
-  expect(JSON.parse(localStorage.getItem(SELECTION_KEY)!).hidden.sort()).toEqual(['c2', 'c3', 'c4']);
+  // Unchecking from "all" hides just that calendar.
   await fireEvent.click(within(pop).getByRole('checkbox', { name: 'Arbeit' }));
-  expect(on()).toEqual([false, true, true, false, false]);
-  expect(btn.textContent).toContain('Kalender 2/4');
+  expect(on()).toEqual([false, false, true, true, true]);
+  expect(btn.textContent).toContain('Kalender 3/4');
+  expect(JSON.parse(localStorage.getItem(SELECTION_KEY)!).hidden).toEqual(['c2']);
+  // Unchecking the last shown ones returns to all.
+  for (const n of ['Privat', 'Geburtstage', 'Ohne Konto']) await fireEvent.click(within(pop).getByRole('checkbox', { name: n }));
+  expect(on()).toEqual([true, true, true, true, true]);
+  expect(localStorage.getItem(SELECTION_KEY)).toBeNull();
+  await fireEvent.click(within(pop).getByRole('checkbox', { name: 'Arbeit' }));
+  expect(btn.textContent).toContain('Kalender 3/4');
   await fireEvent.click(within(pop).getByRole('checkbox', { name: 'Alle' }));
   expect(on()).toEqual([true, true, true, true, true]);
   expect(localStorage.getItem(SELECTION_KEY)).toBeNull();
