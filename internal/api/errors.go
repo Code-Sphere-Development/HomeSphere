@@ -31,6 +31,7 @@ const (
 	CodeTOTPAlreadyEnrolled  = "totp_already_enrolled"
 	CodeRateLimited          = "rate_limited"
 	CodeConflict             = "conflict"
+	CodeEmailTaken           = "email_taken" // 409: address is already another user's (primary or additional)
 	CodeHostNotAllowed       = "host_not_allowed"
 	CodePluginError          = "plugin_error"
 	CodeTimeout              = "timeout"

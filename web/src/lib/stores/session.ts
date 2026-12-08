@@ -8,6 +8,8 @@ export interface User {
   username: string;
   display_name: string;
   email?: string;
+  /** Additional e-mail addresses (sorted). */
+  emails?: string[];
   kind: string;
   locale: string;
   is_admin: boolean;

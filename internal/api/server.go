@@ -385,6 +385,7 @@ func (s *server) apiRouter() http.Handler {
 			}
 			r.Get("/me", s.getMe)
 			r.Patch("/me", s.patchMe)
+			r.Put("/me/emails", s.putMeEmails)
 			r.Post("/me/password", s.changePassword)
 			r.Post("/me/pin", s.changePIN)
 			r.Post("/me/totp/begin", s.beginTOTP)

@@ -117,7 +117,7 @@ func (s *server) patchMe(w http.ResponseWriter, r *http.Request) {
 	// Only the profile columns: the session's user snapshot may be stale.
 	if err := s.deps.Identity.UpdateProfile(ctx, a.user.ID, name, locale, req.Email); err != nil {
 		if errors.Is(err, identity.ErrDuplicateEmail) {
-			writeError(w, http.StatusConflict, CodeConflict, "e-mail address taken")
+			writeError(w, http.StatusConflict, CodeEmailTaken, "e-mail address taken")
 			return
 		}
 		internalError(w, r, err)
@@ -129,6 +129,44 @@ func (s *server) patchMe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	u, err := s.deps.Identity.GetUser(ctx, a.user.ID)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	v, err := s.meView(ctx, a, u)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// putMeEmails replaces the caller's additional e-mail addresses with the
+// given list (max identity.MaxExtraEmails). An address of another user
+// (primary or additional) or the caller's own primary is 409 email_taken.
+func (s *server) putMeEmails(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	a := authFrom(ctx)
+	var req struct {
+		Emails []string `json:"emails"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	list, err := s.deps.Identity.SetUserEmails(ctx, a.user.ID, req.Emails)
+	switch {
+	case errors.Is(err, identity.ErrInvalidInput):
+		invalidInput(w, "invalid e-mail address list")
+		return
+	case errors.Is(err, identity.ErrDuplicateEmail):
+		writeError(w, http.StatusConflict, CodeEmailTaken, "e-mail address taken")
+		return
+	case err != nil:
+		internalError(w, r, err)
+		return
+	}
+	s.recordUser(r, "user.emails", "user", a.user.ID, map[string]any{"emails": list})
 	u, err := s.deps.Identity.GetUser(ctx, a.user.ID)
 	if err != nil {
 		internalError(w, r, err)

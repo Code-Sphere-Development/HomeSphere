@@ -39,8 +39,9 @@ const (
 // User is an account. Hashes are never exposed.
 type User struct {
 	ID, Username, DisplayName, Kind, Locale string
-	Email                                   string // "" = none; unique ignoring case
-	Theme                                   string // "" = not set (inherits ThemeAuto)
+	Email                                   string   // "" = none; unique ignoring case (primary)
+	Emails                                  []string // additional addresses, sorted; unique across all users
+	Theme                                   string   // "" = not set (inherits ThemeAuto)
 	IsAdmin, Disabled                       bool
 	RoleIDs                                 []string
 	CreatedAt                               time.Time
@@ -249,6 +250,13 @@ type execer interface {
 // insertUser inserts a prepared user and returns its ID.
 func (s *Service) insertUser(ctx context.Context, ex execer, nu NewUser, hash string) (string, error) {
 	id := ids.New()
+	if nu.Email != "" {
+		if taken, err := emailTaken(ctx, s.db, "", nu.Email); err != nil {
+			return "", err
+		} else if taken {
+			return "", ErrDuplicateEmail
+		}
+	}
 	_, err := ex.ExecContext(ctx, `INSERT INTO users(id, username, display_name, kind, password_hash, locale, is_admin, created_at, email)
 		VALUES (?,?,?,?,?,?,?,?,?)`, id, nu.Username, nu.DisplayName, nu.Kind, hash, nu.Locale, b2i(nu.IsAdmin),
 		store.FormatTime(s.now()), nullEmail(nu.Email))
@@ -268,6 +276,9 @@ func (s *Service) GetUser(ctx context.Context, id string) (User, error) {
 		return User{}, err
 	}
 	if u.RoleIDs, err = loadRoleIDs(ctx, s.db, id); err != nil {
+		return User{}, err
+	}
+	if u.Emails, err = loadEmails(ctx, s.db, id); err != nil {
 		return User{}, err
 	}
 	return u, nil
@@ -310,6 +321,9 @@ func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 		if out[i].RoleIDs, err = loadRoleIDs(ctx, s.db, out[i].ID); err != nil {
 			return nil, err
 		}
+		if out[i].Emails, err = loadEmails(ctx, s.db, out[i].ID); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -347,6 +361,11 @@ func (s *Service) UpdateUser(ctx context.Context, u User) error {
 				return err
 			} else if n == 0 {
 				return ErrLastAdmin
+			}
+		}
+		if email != strings.ToLower(cur.Email) {
+			if err := claimPrimaryEmail(ctx, tx, u.ID, email); err != nil {
+				return err
 			}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE users SET username=?, display_name=?, locale=?, is_admin=?, disabled=?, email=? WHERE id=?`,
@@ -389,19 +408,30 @@ func (s *Service) UpdateProfile(ctx context.Context, userID, displayName, locale
 		}
 		setEmail = 1
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE users SET display_name = COALESCE(NULLIF(?, ''), display_name),
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		if setEmail == 1 {
+			var cur string
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(lower(email), '') FROM users WHERE id = ?`, userID).Scan(&cur); err == nil && cur != newEmail {
+				if err := claimPrimaryEmail(ctx, tx, userID, newEmail); err != nil {
+					return err
+				}
+			}
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE users SET display_name = COALESCE(NULLIF(?, ''), display_name),
 		locale = COALESCE(NULLIF(?, ''), locale), email = CASE WHEN ? = 1 THEN ? ELSE email END WHERE id = ?`,
-		displayName, locale, setEmail, nullEmail(newEmail), userID)
+			displayName, locale, setEmail, nullEmail(newEmail), userID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 	if isUnique(err) {
 		return uniqueErr(err)
 	}
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return err
 }
 
 // DeleteUser removes a user (role memberships cascade). Deleting the last

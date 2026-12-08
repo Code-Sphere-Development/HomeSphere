@@ -231,7 +231,7 @@ func (s *server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 	u, err := s.deps.Identity.CreateUser(ctx, identity.NewUser{Username: username, DisplayName: displayName,
 		Kind: req.Kind, Locale: req.Locale, Password: req.Password, IsAdmin: req.IsAdmin, Email: email})
 	if errors.Is(err, identity.ErrDuplicateEmail) {
-		writeError(w, http.StatusConflict, CodeConflict, "e-mail address taken")
+		writeError(w, http.StatusConflict, CodeEmailTaken, "e-mail address taken")
 		return
 	}
 	if errors.Is(err, identity.ErrDuplicate) {
@@ -271,6 +271,7 @@ func (s *server) adminPatchUser(w http.ResponseWriter, r *http.Request) {
 		Username    *string   `json:"username"`
 		DisplayName *string   `json:"display_name"`
 		Email       *string   `json:"email"`
+		Emails      *[]string `json:"emails"` // additional addresses, replaced as a whole
 		Locale      *string   `json:"locale"`
 		IsAdmin     *bool     `json:"is_admin"`
 		Disabled    *bool     `json:"disabled"`
@@ -304,6 +305,14 @@ func (s *server) adminPatchUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		u.Email, changes["email"] = email, email
+	}
+	var extra []string
+	if req.Emails != nil {
+		var err error
+		if extra, err = identity.NormalizeEmails(*req.Emails); err != nil {
+			invalidInput(w, "invalid e-mail address list")
+			return
+		}
 	}
 	if req.Locale != nil {
 		if !identity.ValidLocale(*req.Locale) {
@@ -343,7 +352,7 @@ func (s *server) adminPatchUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, CodeConflict, "the last active administrator cannot be demoted or disabled")
 		return
 	case errors.Is(err, identity.ErrDuplicateEmail):
-		writeError(w, http.StatusConflict, CodeConflict, "e-mail address taken")
+		writeError(w, http.StatusConflict, CodeEmailTaken, "e-mail address taken")
 		return
 	case errors.Is(err, identity.ErrDuplicate):
 		writeError(w, http.StatusConflict, CodeConflict, "username taken")
@@ -354,6 +363,18 @@ func (s *server) adminPatchUser(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		internalError(w, r, err)
 		return
+	}
+	if req.Emails != nil {
+		if _, err := s.deps.Identity.SetUserEmails(ctx, u.ID, extra); err != nil {
+			s.recordPartial(r, "user.update", "user", u.ID, u.DisplayName, changes, "emails")
+			if errors.Is(err, identity.ErrDuplicateEmail) {
+				writeError(w, http.StatusConflict, CodeEmailTaken, "e-mail address taken")
+				return
+			}
+			internalError(w, r, err)
+			return
+		}
+		changes["emails"] = extra
 	}
 	if req.RoleIDs != nil {
 		if err := s.deps.Identity.SetUserRoles(ctx, u.ID, *req.RoleIDs); err != nil {

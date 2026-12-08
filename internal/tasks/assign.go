@@ -14,9 +14,10 @@ import (
 // responsible person of an item (provider.TaskAssignee: e-mail and/or name).
 // The core assigns the task to a user when exactly one user matches:
 //
-//  1. the e-mail, ignoring case, against the users' e-mail address and, as a
-//     fallback for accounts without one, the user name (names like
-//     "anna@example.org" are common); several matches stop here (ambiguous);
+//  1. the e-mail, ignoring case, against the users' e-mail addresses (the
+//     primary and the additional ones) and, as a fallback for accounts without
+//     any address, the user name (names like "anna@example.org" are common);
+//     several matches stop here (ambiguous);
 //  2. else the name, trimmed and ignoring case, against the display name or
 //     the user name.
 //
@@ -30,7 +31,26 @@ import (
 const maxAssignTextLen = 200
 
 // dirUser is a user a task may be assigned to.
-type dirUser struct{ id, name, username, email string }
+type dirUser struct {
+	id, name, username, email string   // email: the primary address
+	extra                     []string // additional addresses
+}
+
+// hasEmail reports whether the user has any address (primary or additional).
+func (u dirUser) hasEmail() bool { return u.email != "" || len(u.extra) > 0 }
+
+// hasAddress reports whether addr (ignoring case) is one of the user's addresses.
+func (u dirUser) hasAddress(addr string) bool {
+	if u.email != "" && strings.EqualFold(u.email, addr) {
+		return true
+	}
+	for _, e := range u.extra {
+		if strings.EqualFold(e, addr) {
+			return true
+		}
+	}
+	return false
+}
 
 // userDir is the set of users automatic assignment chooses from (enabled
 // persons).
@@ -49,26 +69,49 @@ func loadUserDir(ctx context.Context, q queryer) (*userDir, error) {
 	for rows.Next() {
 		var u dirUser
 		if err := rows.Scan(&u.id, &u.name, &u.username, &u.email); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		u.name = strings.TrimSpace(u.name)
 		d.users = append(d.users, u)
 	}
-	return d, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	extra, err := q.QueryContext(ctx, `SELECT user_id, email FROM user_emails ORDER BY user_id, email`)
+	if err != nil {
+		return nil, err
+	}
+	defer extra.Close()
+	byID := map[string]*dirUser{}
+	for i := range d.users {
+		byID[d.users[i].id] = &d.users[i]
+	}
+	for extra.Next() {
+		var id, e string
+		if err := extra.Scan(&id, &e); err != nil {
+			return nil, err
+		}
+		if u := byID[id]; u != nil {
+			u.extra = append(u.extra, e)
+		}
+	}
+	return d, extra.Err()
 }
 
 // match returns the id of the one user the e-mail or name denotes ("" when
 // there is none or several).
 func (d *userDir) match(email, name string) string {
 	if email != "" {
-		// The user's own e-mail first; the username only for accounts without
-		// an e-mail (a username that looks like someone else's address never
-		// beats that person's stored address).
+		// The users' own addresses (primary or additional) first; the username
+		// only for accounts without any address (a username that looks like
+		// someone else's address never beats that person's stored address).
 		for _, byEmail := range []bool{true, false} {
 			var found []string
 			for _, u := range d.users {
-				if byEmail && u.email != "" && strings.EqualFold(u.email, email) ||
-					!byEmail && u.email == "" && strings.EqualFold(u.username, email) {
+				if byEmail && u.hasAddress(email) ||
+					!byEmail && !u.hasEmail() && strings.EqualFold(u.username, email) {
 					found = append(found, u.id)
 				}
 			}
