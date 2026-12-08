@@ -117,6 +117,10 @@ func onlyMeasurementsChanged(prev, next string) bool {
 		return true
 	case next == "":
 		return false
+	case len(prev) > maxMergePayload || len(next) > maxMergePayload:
+		// Large payloads are not compared (the comparison runs under the
+		// inbox lock); they are simply not merged.
+		return false
 	}
 	var a, b any
 	if json.Unmarshal([]byte(prev), &a) != nil || json.Unmarshal([]byte(next), &b) != nil {
@@ -125,11 +129,18 @@ func onlyMeasurementsChanged(prev, next string) bool {
 	return sameDiscrete(a, b)
 }
 
+// maxMergePayload is the largest reported JSON compared for merging.
+const maxMergePayload = 4096
+
+func isFlag(v float64) bool { return v == 0 || v == 1 }
+
 func sameDiscrete(a, b any) bool {
 	switch av := a.(type) {
 	case float64:
-		_, ok := b.(float64)
-		return ok
+		bv, ok := b.(float64)
+		// 0 and 1 are often a discrete flag (alarm, tamper, contact as
+		// number): a change between them is kept as its own step.
+		return ok && (av == bv || !(isFlag(av) && isFlag(bv)))
 	case map[string]any:
 		bv, ok := b.(map[string]any)
 		if !ok || len(av) != len(bv) {

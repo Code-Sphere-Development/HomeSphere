@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -438,5 +439,24 @@ func TestStateBatchFallsBackToSingleReports(t *testing.T) {
 	}
 	if _, st, _ := e.capState("x", "c"); st.Availability != devices.AvailUnavailable {
 		t.Fatalf("c: availability change lost: %+v", st)
+	}
+}
+
+func TestOnlyMeasurementsChangedFlagsAndSize(t *testing.T) {
+	big := `{"value":1,"pad":"` + strings.Repeat("x", maxMergePayload) + `"}`
+	for _, c := range []struct {
+		prev, next string
+		want       bool
+	}{
+		{`{"value":20.1}`, `{"value":20.3}`, true},
+		{`{"value":0}`, `{"value":1}`, false}, // a numeric flag flips
+		{`{"value":1}`, `{"value":0}`, false},
+		{`{"value":1}`, `{"value":1}`, true},
+		{`{"value":1}`, `{"value":2}`, true}, // a level, not a flag
+		{big, big, false},                    // too large to compare
+	} {
+		if got := onlyMeasurementsChanged(c.prev, c.next); got != c.want {
+			t.Errorf("onlyMeasurementsChanged(%.30s, %.30s) = %v, want %v", c.prev, c.next, got, c.want)
+		}
 	}
 }
