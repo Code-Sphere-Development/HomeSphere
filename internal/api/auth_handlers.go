@@ -108,7 +108,9 @@ type userView struct {
 	DisplayName string `json:"display_name"`
 	// Email is personal data: userView only describes the caller themselves
 	// (session, /me) or is sent to administrators.
-	Email   string      `json:"email"`
+	Email string `json:"email"`
+	// Emails are the additional addresses (sorted, never null).
+	Emails  []string    `json:"emails"`
 	Kind    string      `json:"kind"`
 	Locale  string      `json:"locale"`
 	IsAdmin bool        `json:"is_admin"`
@@ -121,7 +123,11 @@ func viewUser(u identity.User) userView {
 	if roles == nil {
 		roles = []string{}
 	}
-	return userView{ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Email: u.Email, Kind: u.Kind, Locale: u.Locale,
+	emails := u.Emails
+	if emails == nil {
+		emails = []string{}
+	}
+	return userView{ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Email: u.Email, Emails: emails, Kind: u.Kind, Locale: u.Locale,
 		IsAdmin: u.IsAdmin, RoleIDs: roles}
 }
 

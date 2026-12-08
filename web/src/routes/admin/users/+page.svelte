@@ -10,6 +10,7 @@
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import EmailAddresses from '$lib/components/settings/EmailAddresses.svelte';
   import RoleChoices from '$lib/components/admin/RoleChoices.svelte';
   import UserPresenceFields, { presenceForm, type PresenceForm, type UserPresence } from '$lib/components/admin/UserPresenceFields.svelte';
 
@@ -86,6 +87,8 @@
     username: string;
     display_name: string;
     email: string;
+    emails: string[]; // additional addresses (edit only)
+    emails_draft: string;
     kind: string;
     locale: string;
     password: string;
@@ -97,11 +100,11 @@
 
   const openCreate = () => {
     formAct.error = '';
-    form = { id: '', username: '', display_name: '', email: '', kind: 'person', locale: 'de', password: '', is_admin: false, disabled: false, role_ids: [], presence: null };
+    form = { id: '', username: '', display_name: '', email: '', emails: [], emails_draft: '', kind: 'person', locale: 'de', password: '', is_admin: false, disabled: false, role_ids: [], presence: null };
   };
   const openEdit = async (u: AdminUser) => {
     formAct.error = '';
-    form = { id: u.id, username: u.username, display_name: u.display_name, email: u.email ?? '', kind: u.kind, locale: u.locale || 'de', password: '', is_admin: u.is_admin, disabled: u.disabled, role_ids: [...u.role_ids], presence: null };
+    form = { id: u.id, username: u.username, display_name: u.display_name, email: u.email ?? '', emails: [...(u.emails ?? [])], emails_draft: '', kind: u.kind, locale: u.locale || 'de', password: '', is_admin: u.is_admin, disabled: u.disabled, role_ids: [...u.role_ids], presence: null };
     if (u.kind !== 'person') return;
     try {
       const p = presenceForm(await request<UserPresence>('GET', `/admin/users/${encodeURIComponent(u.id)}/presence`));
@@ -146,6 +149,7 @@
           username: f.username,
           display_name: f.display_name,
           email: f.email.trim(),
+          emails: (f.emails_draft.trim() ? [...f.emails, f.emails_draft.trim()] : f.emails).map((a) => a.trim()),
           locale: f.locale,
           ...(person ? { is_admin: f.is_admin } : {}),
           disabled: f.disabled,
@@ -219,7 +223,11 @@
     <form onsubmit={save}>
       <label class="field"><span>{t('common.username')}</span><input bind:value={form.username} required autocomplete="off" /></label>
       <label class="field"><span>{t('common.display_name')}</span><input bind:value={form.display_name} autocomplete="off" /></label>
-      <label class="field"><span>{t('common.email')}</span><input type="email" bind:value={form.email} maxlength="254" autocomplete="off" /></label>
+      {#if form.id === ''}
+        <label class="field"><span>{t('common.email')}</span><input type="email" bind:value={form.email} maxlength="254" autocomplete="off" /></label>
+      {:else}
+        <EmailAddresses bind:primary={form.email} bind:extras={form.emails} bind:draft={form.emails_draft} />
+      {/if}
       {#if form.id === ''}
         <fieldset class="choices">
           <legend>{t('admin.users.kind')}</legend>
