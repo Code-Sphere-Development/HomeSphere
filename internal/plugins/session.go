@@ -272,7 +272,11 @@ func (s *socketServer) Session(stream pluginpb.Core_SessionServer) error {
 	}
 	go sess.sendLoop(ctx, stream)
 
-	in := make(chan *pluginpb.PluginMessage)
+	// The receive goroutine delivers results at once and queues everything
+	// else in the inbox, which this goroutine applies in order. So a
+	// backlog of state reports (database writes) never delays the result
+	// of a command, action or request.
+	q := newInbox()
 	recvErr := make(chan error, 1)
 	go func() {
 		for {
@@ -281,20 +285,18 @@ func (s *socketServer) Session(stream pluginpb.Core_SessionServer) error {
 				recvErr <- err
 				return
 			}
-			select {
-			case in <- m:
-			case <-ctx.Done():
-				return
-			case <-sess.closed:
+			if !h.receive(p, sess, q, m, ctx.Done()) {
 				return
 			}
 		}
 	}()
 	for {
 		select {
-		case m := <-in:
-			h.handle(ctx, p, sess, m)
+		case <-q.wake:
+			h.drainInbox(ctx, p, sess, q)
 		case err := <-recvErr:
+			// What the plugin sent before it ended the stream still counts.
+			h.drainInbox(ctx, p, sess, q)
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
@@ -378,8 +380,38 @@ func notify(ch chan struct{}) {
 	}
 }
 
-// handle processes one plugin message on the session's goroutine, so a
-// plugin flooding reports is slowed down by flow control, not the core.
+// receive takes one plugin message on the session's receive goroutine:
+// results go to the requests waiting for them, logs and provider changes are
+// handled at once (neither writes to the database), state reports and all
+// other messages are queued in q for the session's goroutine (drainInbox),
+// which applies them in order. False if the session ended while q was full.
+func (h *Host) receive(p *plugin, sess *session, q *inbox, m *pluginpb.PluginMessage, ctxDone <-chan struct{}) bool {
+	switch msg := m.GetMsg().(type) {
+	case *pluginpb.PluginMessage_CommandResult:
+		sess.deliver(msg.CommandResult.GetRequestId(), m)
+	case *pluginpb.PluginMessage_ActionResult:
+		sess.deliver(msg.ActionResult.GetRequestId(), m)
+	case *pluginpb.PluginMessage_SnapshotResult:
+		sess.deliver(msg.SnapshotResult.GetRequestId(), m)
+	case *pluginpb.PluginMessage_StreamResult:
+		sess.deliver(msg.StreamResult.GetRequestId(), m)
+	case *pluginpb.PluginMessage_ProviderResult:
+		sess.deliver(msg.ProviderResult.GetRequestId(), m)
+	case *pluginpb.PluginMessage_ProviderChanged:
+		h.providerChanged(p, msg.ProviderChanged)
+	case *pluginpb.PluginMessage_Log:
+		h.pluginLog(p.man.ID, msg.Log)
+	case *pluginpb.PluginMessage_StateUpdate:
+		return q.push(inboxItem{state: msg.StateUpdate}, sess.closed, ctxDone)
+	default:
+		return q.push(inboxItem{msg: m}, sess.closed, ctxDone)
+	}
+	return true
+}
+
+// handle processes one queued plugin message on the session's goroutine,
+// in the order the plugin sent it. State reports normally arrive in
+// batches through drainInbox.
 func (h *Host) handle(ctx context.Context, p *plugin, sess *session, m *pluginpb.PluginMessage) {
 	id := p.man.ID
 	switch msg := m.GetMsg().(type) {
@@ -397,21 +429,7 @@ func (h *Host) handle(ctx context.Context, p *plugin, sess *session, m *pluginpb
 			slog.Warn("plugins: device removal failed", "plugin", id, "err", err)
 		}
 	case *pluginpb.PluginMessage_StateUpdate:
-		h.applyState(ctx, id, msg.StateUpdate)
-	case *pluginpb.PluginMessage_CommandResult:
-		sess.deliver(msg.CommandResult.GetRequestId(), m)
-	case *pluginpb.PluginMessage_ActionResult:
-		sess.deliver(msg.ActionResult.GetRequestId(), m)
-	case *pluginpb.PluginMessage_SnapshotResult:
-		sess.deliver(msg.SnapshotResult.GetRequestId(), m)
-	case *pluginpb.PluginMessage_StreamResult:
-		sess.deliver(msg.StreamResult.GetRequestId(), m)
-	case *pluginpb.PluginMessage_ProviderResult:
-		sess.deliver(msg.ProviderResult.GetRequestId(), m)
-	case *pluginpb.PluginMessage_ProviderChanged:
-		h.providerChanged(p, msg.ProviderChanged)
-	case *pluginpb.PluginMessage_Log:
-		h.pluginLog(id, msg.Log)
+		h.applyStates(ctx, id, []*pluginpb.StateUpdate{msg.StateUpdate})
 	case *pluginpb.PluginMessage_Ready:
 		if !sess.ready.Swap(true) {
 			h.resetStaleUnavailable(p, sess.started)
@@ -429,25 +447,39 @@ var availabilities = map[pluginpb.Availability]devices.Availability{
 	pluginpb.Availability_AVAILABILITY_UNKNOWN:     devices.AvailUnknown,
 }
 
-func (h *Host) applyState(ctx context.Context, pluginID string, u *pluginpb.StateUpdate) {
-	avail, ok := availabilities[u.GetAvailability()]
-	if !ok {
-		avail = devices.AvailUnknown
+// applyStates records state reports of a plugin, in order, in one
+// transaction (devices.Registry.ApplyStatesFromPlugin).
+func (h *Host) applyStates(ctx context.Context, pluginID string, us []*pluginpb.StateUpdate) {
+	now := h.now()
+	updates := make([]devices.PluginStateUpdate, len(us))
+	for i, u := range us {
+		avail, ok := availabilities[u.GetAvailability()]
+		if !ok {
+			avail = devices.AvailUnknown
+		}
+		at := now
+		if u.GetAt().IsValid() {
+			at = u.GetAt().AsTime()
+		}
+		var reported json.RawMessage
+		if u.GetReportedJson() != "" {
+			reported = json.RawMessage(u.GetReportedJson())
+		}
+		updates[i] = devices.PluginStateUpdate{ExternalCapabilityID: u.GetExternalCapabilityId(), Availability: avail,
+			Reason: u.GetAvailabilityReason(), Reported: reported, At: at}
 	}
-	at := h.now()
-	if u.GetAt().IsValid() {
-		at = u.GetAt().AsTime()
+	errs, err := h.reg.ApplyStatesFromPlugin(ctx, pluginID, updates)
+	if err != nil {
+		slog.Warn("plugins: state reports not stored", "plugin", pluginID, "count", len(updates), "err", err)
+		return
 	}
-	var reported json.RawMessage
-	if u.GetReportedJson() != "" {
-		reported = json.RawMessage(u.GetReportedJson())
-	}
-	err := h.reg.ApplyStateFromPlugin(ctx, pluginID, u.GetExternalCapabilityId(), avail, u.GetAvailabilityReason(), reported, at)
-	switch {
-	case errors.Is(err, devices.ErrNotFound):
-		slog.Debug("plugins: state for unknown capability", "plugin", pluginID, "capability", u.GetExternalCapabilityId())
-	case err != nil:
-		slog.Warn("plugins: state report rejected", "plugin", pluginID, "capability", u.GetExternalCapabilityId(), "err", err)
+	for i, err := range errs {
+		switch {
+		case errors.Is(err, devices.ErrNotFound):
+			slog.Debug("plugins: state for unknown capability", "plugin", pluginID, "capability", updates[i].ExternalCapabilityID)
+		case err != nil:
+			slog.Warn("plugins: state report rejected", "plugin", pluginID, "capability", updates[i].ExternalCapabilityID, "err", err)
+		}
 	}
 }
 

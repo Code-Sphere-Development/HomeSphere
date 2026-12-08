@@ -142,81 +142,243 @@ func normalizeReason(s string) string {
 // and for every group whose derived state changed with it. For a capability
 // of type event it also publishes events.KindDeviceEvent when the report
 // carries a new seq.
+//
+// Every report is written and published, even one that changes nothing;
+// plugin sessions use ApplyStatesFromPlugin, which skips those.
 func (r *Registry) ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID string, avail Availability, reason string, reported json.RawMessage, at time.Time) error {
-	switch avail {
-	case AvailAvailable, AvailUnavailable, AvailUnknown:
-	default:
-		return fmt.Errorf("%w: availability %q", ErrInvalid, avail)
-	}
-	rep := nullJSON(reported)
-	if rep != nil && !json.Valid(reported) {
-		return fmt.Errorf("%w: reported is not JSON", ErrInvalid)
-	}
-	var ev StateEvent
-	var groupEvents []StateEvent
-	var devEvent *DeviceEvent
-	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
-		devEvent = nil // the transaction may run again
-		var capType CapType
-		err := tx.QueryRowContext(ctx, `SELECT c.id, c.device_id, c.type FROM capability_sources cs
-			JOIN capabilities c ON c.id = cs.capability_id
-			WHERE cs.plugin_id = ? AND cs.external_capability_id = ?`, pluginID, extCapID).Scan(&ev.CapabilityID, &ev.DeviceID, &capType)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO capability_state (capability_id) VALUES (?)`, ev.CapabilityID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?, last_seen_at = ?,
-			availability_since = CASE WHEN availability <> ? OR availability_since IS NULL THEN ? ELSE availability_since END,
-			availability_reason = ?
-			WHERE capability_id = ?`, string(avail), ts(at), string(avail), ts(at), storedReason(avail, reason), ev.CapabilityID); err != nil {
-			return err
-		}
-		if rep != nil {
-			if capType == CapEvent {
-				var err error
-				if devEvent, err = newDeviceEventTx(ctx, tx, ev, reported, at); err != nil {
-					return err
-				}
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET reported = ?, reported_at = ? WHERE capability_id = ?`,
-				rep, ts(at), ev.CapabilityID); err != nil {
-				return err
-			}
-			var (
-				desired     sql.NullString
-				unconfirmed bool
-			)
-			if err := tx.QueryRowContext(ctx, `SELECT desired, desired_unconfirmed FROM capability_state WHERE capability_id = ?`,
-				ev.CapabilityID).Scan(&desired, &unconfirmed); err != nil {
-				return err
-			}
-			if desired.Valid && (unconfirmed || reportedSatisfiesDesired(json.RawMessage(desired.String), reported)) {
-				if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET desired = NULL, desired_at = NULL, desired_unconfirmed = 0
-					WHERE capability_id = ?`, ev.CapabilityID); err != nil {
-					return err
-				}
-			}
-		}
-		ev.State, err = scanState(tx.QueryRowContext(ctx, `SELECT `+stateCols+` FROM capability_state s WHERE s.capability_id = ?`, ev.CapabilityID))
-		if err != nil {
-			return err
-		}
-		groupEvents, err = propagateGroupStateTx(ctx, tx, ev.CapabilityID, at)
-		return err
-	})
+	errs, err := r.applyStates(ctx, pluginID, []PluginStateUpdate{{ExternalCapabilityID: extCapID,
+		Availability: avail, Reason: reason, Reported: reported, At: at}}, false)
 	if err != nil {
 		return err
 	}
-	r.publishStates(append([]StateEvent{ev}, groupEvents...))
-	if devEvent != nil && r.bus != nil && !r.disabledAmong([]string{ev.DeviceID})[ev.DeviceID] {
-		r.bus.Publish(events.Event{Kind: events.KindDeviceEvent, Payload: *devEvent, At: at})
+	return errs[0]
+}
+
+// PluginStateUpdate is one state report of a plugin, see
+// ApplyStatesFromPlugin.
+type PluginStateUpdate struct {
+	ExternalCapabilityID string
+	Availability         Availability
+	Reason               string
+	Reported             json.RawMessage // nil: no value (availability only)
+	At                   time.Time
+}
+
+// LastSeenRefresh is how stale last_seen_at may get before a report that
+// changes nothing writes it again (ApplyStatesFromPlugin). Readers of
+// last_seen_at (health's stale check) see it at most this much behind.
+const LastSeenRefresh = 60 * time.Second
+
+// ApplyStatesFromPlugin records several state reports of a plugin in one
+// transaction, in order, each as ApplyStateFromPlugin does, and publishes
+// the same events after commit, in the same order. The result has one
+// entry per update: nil, or why that report was rejected (ErrNotFound for
+// an unknown capability, ErrInvalid); a rejected report does not stop the
+// others. The returned error is a failure of the transaction: then nothing
+// was written.
+//
+// Unlike ApplyStateFromPlugin, a report that changes nothing (same
+// availability, reason and reported value, no desired state waiting for
+// it, capability not unavailable) is not written and publishes nothing;
+// only last_seen_at is refreshed, at most once per LastSeenRefresh. A
+// chatty plugin repeating its values then costs reads, not writes.
+func (r *Registry) ApplyStatesFromPlugin(ctx context.Context, pluginID string, updates []PluginStateUpdate) ([]error, error) {
+	return r.applyStates(ctx, pluginID, updates, true)
+}
+
+// appliedState is what applying one report produced, published after commit.
+type appliedState struct {
+	states   []StateEvent // the capability's and its groups'; nil if nothing changed
+	devEvent *DeviceEvent
+}
+
+func (r *Registry) applyStates(ctx context.Context, pluginID string, updates []PluginStateUpdate, skipNoop bool) ([]error, error) {
+	errs := make([]error, len(updates))
+	valid := make([]bool, len(updates))
+	anyValid := false
+	for i, u := range updates {
+		switch u.Availability {
+		case AvailAvailable, AvailUnavailable, AvailUnknown:
+		default:
+			errs[i] = fmt.Errorf("%w: availability %q", ErrInvalid, u.Availability)
+			continue
+		}
+		if nullJSON(u.Reported) != nil && !json.Valid(u.Reported) {
+			errs[i] = fmt.Errorf("%w: reported is not JSON", ErrInvalid)
+			continue
+		}
+		valid[i], anyValid = true, true
 	}
-	return nil
+	if !anyValid {
+		return errs, nil
+	}
+	applied := make([]appliedState, len(updates))
+	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
+		// The transaction may run again: start from scratch.
+		clear(applied)
+		for i, u := range updates {
+			if !valid[i] {
+				continue
+			}
+			errs[i] = nil
+			a, err := applyStateTx(ctx, tx, pluginID, u, skipNoop)
+			if errors.Is(err, ErrNotFound) {
+				errs[i] = err
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			applied[i] = a
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	r.publishApplied(applied)
+	return errs, nil
+}
+
+// publishApplied publishes the events of applied reports in order, each
+// report's state events before its device event; events of disabled
+// devices stay silent (stored, but no automations, history or live updates).
+func (r *Registry) publishApplied(applied []appliedState) {
+	if r.bus == nil {
+		return
+	}
+	var all []StateEvent
+	for _, a := range applied {
+		all = append(all, a.states...)
+	}
+	if len(all) == 0 {
+		return
+	}
+	off := r.disabledDevices(all...)
+	for _, a := range applied {
+		for _, ev := range a.states {
+			if !off[ev.DeviceID] {
+				r.bus.Publish(events.Event{Kind: events.KindState, Payload: ev})
+			}
+		}
+		if a.devEvent != nil && !off[a.devEvent.DeviceID] {
+			r.bus.Publish(events.Event{Kind: events.KindDeviceEvent, Payload: *a.devEvent, At: a.devEvent.At})
+		}
+	}
+}
+
+// applyStateTx applies one validated report inside tx (see
+// ApplyStatesFromPlugin); ErrNotFound for an unknown capability.
+func applyStateTx(ctx context.Context, tx *sql.Tx, pluginID string, u PluginStateUpdate, skipNoop bool) (appliedState, error) {
+	var (
+		ev                          StateEvent
+		capType                     CapType
+		hasRow                      bool
+		curAvail, curReason, curRep sql.NullString
+		curDesired, curSeen         sql.NullString
+	)
+	at, reported, avail := u.At, u.Reported, u.Availability
+	rep := nullJSON(reported)
+	err := tx.QueryRowContext(ctx, `SELECT c.id, c.device_id, c.type, s.capability_id IS NOT NULL,
+		s.availability, s.availability_reason, s.reported, s.desired, s.last_seen_at
+		FROM capability_sources cs
+		JOIN capabilities c ON c.id = cs.capability_id
+		LEFT JOIN capability_state s ON s.capability_id = c.id
+		WHERE cs.plugin_id = ? AND cs.external_capability_id = ?`, pluginID, u.ExternalCapabilityID).Scan(
+		&ev.CapabilityID, &ev.DeviceID, &capType, &hasRow, &curAvail, &curReason, &curRep, &curDesired, &curSeen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return appliedState{}, ErrNotFound
+	}
+	if err != nil {
+		return appliedState{}, err
+	}
+	reason := storedReason(avail, u.Reason)
+	if skipNoop && hasRow && unchangedReport(avail, reason, rep, curAvail, curReason, curRep, curDesired) {
+		if refreshLastSeen(curSeen, at) {
+			if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET last_seen_at = ? WHERE capability_id = ?`,
+				ts(at), ev.CapabilityID); err != nil {
+				return appliedState{}, err
+			}
+		}
+		return appliedState{}, nil
+	}
+	if !hasRow {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO capability_state (capability_id) VALUES (?)`, ev.CapabilityID); err != nil {
+			return appliedState{}, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET availability = ?, last_seen_at = ?,
+		availability_since = CASE WHEN availability <> ? OR availability_since IS NULL THEN ? ELSE availability_since END,
+		availability_reason = ?
+		WHERE capability_id = ?`, string(avail), ts(at), string(avail), ts(at), reason, ev.CapabilityID); err != nil {
+		return appliedState{}, err
+	}
+	var devEvent *DeviceEvent
+	if rep != nil {
+		if capType == CapEvent {
+			if devEvent, err = newDeviceEventTx(ctx, tx, ev, reported, at); err != nil {
+				return appliedState{}, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET reported = ?, reported_at = ? WHERE capability_id = ?`,
+			rep, ts(at), ev.CapabilityID); err != nil {
+			return appliedState{}, err
+		}
+		var (
+			desired     sql.NullString
+			unconfirmed bool
+		)
+		if err := tx.QueryRowContext(ctx, `SELECT desired, desired_unconfirmed FROM capability_state WHERE capability_id = ?`,
+			ev.CapabilityID).Scan(&desired, &unconfirmed); err != nil {
+			return appliedState{}, err
+		}
+		if desired.Valid && (unconfirmed || reportedSatisfiesDesired(json.RawMessage(desired.String), reported)) {
+			if _, err := tx.ExecContext(ctx, `UPDATE capability_state SET desired = NULL, desired_at = NULL, desired_unconfirmed = 0
+				WHERE capability_id = ?`, ev.CapabilityID); err != nil {
+				return appliedState{}, err
+			}
+		}
+	}
+	ev.State, err = scanState(tx.QueryRowContext(ctx, `SELECT `+stateCols+` FROM capability_state s WHERE s.capability_id = ?`, ev.CapabilityID))
+	if err != nil {
+		return appliedState{}, err
+	}
+	groupEvents, err := propagateGroupStateTx(ctx, tx, ev.CapabilityID, at)
+	if err != nil {
+		return appliedState{}, err
+	}
+	return appliedState{states: append([]StateEvent{ev}, groupEvents...), devEvent: devEvent}, nil
+}
+
+// unchangedReport reports whether a report would change nothing but
+// last_seen_at: same availability and stored reason, no value or the same
+// value (byte for byte), and no desired state (a report may confirm or
+// clear it). Unavailable never counts as unchanged: a new session must see
+// the plugin's own unavailable reports in last_seen_at (see
+// ResetStalePluginUnavailable).
+func unchangedReport(avail Availability, reason, rep any, curAvail, curReason, curRep, curDesired sql.NullString) bool {
+	if !curAvail.Valid || Availability(curAvail.String) != avail || avail == AvailUnavailable || curDesired.Valid {
+		return false
+	}
+	r, hasReason := reason.(string)
+	if hasReason != curReason.Valid || r != curReason.String {
+		return false
+	}
+	if rep == nil {
+		return true
+	}
+	v, _ := rep.(string)
+	return curRep.Valid && curRep.String == v
+}
+
+// refreshLastSeen reports whether last_seen_at (stored) is to be written
+// with at: if it is missing, unreadable or LastSeenRefresh older than at.
+func refreshLastSeen(stored sql.NullString, at time.Time) bool {
+	if !stored.Valid {
+		return true
+	}
+	t, err := store.ParseTime(stored.String)
+	return err != nil || at.Sub(t) >= LastSeenRefresh
 }
 
 // newDeviceEventTx returns the DeviceEvent a report of an event capability

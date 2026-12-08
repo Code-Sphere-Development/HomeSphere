@@ -82,6 +82,13 @@ func (d *DB) SetTxBudget(b time.Duration) { d.retry.budget = b }
 func dsnFor(path string, busy time.Duration) string {
 	q := url.Values{}
 	q.Add("_pragma", "journal_mode(WAL)")
+	// synchronous=NORMAL is the recommended setting for WAL: commits no
+	// longer wait for an fsync (only checkpoints do), which is what lets a
+	// chatty plugin's reports be written on a slow VM disk. Trade-off: the
+	// database stays consistent and durable against crashes of the
+	// application, but a power loss or OS crash may roll back the last
+	// commits before the most recent checkpoint. It never corrupts the file.
+	q.Add("_pragma", "synchronous(NORMAL)")
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busy.Milliseconds()))
 	q.Set("_txlock", "immediate") // modernc.org/sqlite: BEGIN IMMEDIATE for read-write tx
