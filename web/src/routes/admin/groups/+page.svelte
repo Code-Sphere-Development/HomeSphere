@@ -147,7 +147,6 @@
         <legend>{t('admin.groups.members')}</legend>
         <GroupMemberPicker {choices} bind:selected={form.member_ids} {areas} {floors} />
       </fieldset>
-      {#if form.member_ids.length === 0}<p class="meta" id="group-members-hint">{t('admin.groups.members_required')}</p>{/if}
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
     </form>
     {#snippet footer()}

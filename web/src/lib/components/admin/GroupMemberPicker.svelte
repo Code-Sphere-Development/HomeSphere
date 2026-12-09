@@ -13,6 +13,7 @@
   let { choices, selected = $bindable(), areas, floors }: { choices: MemberDevice[]; selected: string[]; areas: AdminArea[]; floors: Floor[] } = $props();
 
   const COLLAPSED = 12;
+  const headId = `gmp-${Math.random().toString(36).slice(2)}`;
   let query = $state('');
   let area = $state('');
   let kind = $state('');
@@ -28,7 +29,8 @@
   const filtered = $derived(query.trim() !== '' || area !== '' || kind !== '' || onlySelected);
   const roomLabel = (name: string) => name || t('devices.no_area');
   const roomIds = (r: { devices: MemberDevice[] }) => r.devices.flatMap((d) => d.options.map((o) => o.id));
-  const totalOf = (r: { area_id: string | null }) => choices.filter((d) => d.area_id === r.area_id).reduce((n, d) => n + d.options.length, 0);
+  // Count over all choices of the room, not only the visible ones.
+  const roomAll = (r: { area_id: string | null }) => choices.filter((d) => d.area_id === r.area_id).flatMap((d) => d.options.map((o) => o.id));
 
   function toggle(id: string, on: boolean) {
     selected = on ? [...new Set([...selected, id])] : selected.filter((m) => m !== id);
@@ -46,14 +48,16 @@
 </script>
 
 <div class="picker">
-  <section class="chosen" aria-label={t('admin.groups.selected', { count: selected.length })}>
+  <section class="chosen" aria-labelledby={headId}>
     <div class="chosen-head">
-      <strong>{t('admin.groups.selected', { count: selected.length })}</strong>
+      <strong id={headId}>{t('admin.groups.selected', { count: selected.length })}</strong>
       {#if selected.length > 0}
         <button type="button" class="link" onclick={() => (selected = [])}>{t('admin.groups.clear_all')}</button>
       {/if}
     </div>
-    {#if selected.length > 0}
+    {#if selected.length === 0}
+      <p class="meta" id="group-members-hint">{t('admin.groups.members_required')}</p>
+    {:else}
       <div class="chips">
         {#each shownChips as m (m.id)}
           <button type="button" class="chip" class:unknown={!m.known} aria-label={t('admin.groups.remove', { name: m.label })} onclick={() => toggle(m.id, false)}>
@@ -73,13 +77,13 @@
     <p class="meta">{t('admin.groups.no_choices')}</p>
   {:else}
     <div class="filters">
-      <input type="search" class="search" bind:value={query} placeholder={t('admin.groups.search')} aria-label={t('admin.groups.search')} />
+      <input type="search" class="search" bind:value={query} onkeydown={(e) => e.key === 'Enter' && e.preventDefault()} placeholder={t('admin.groups.search')} aria-label={t('admin.groups.search')} />
       <select bind:value={area} aria-label={t('admin.devices.area')}>
         <option value="">{t('admin.groups.filter_area_all')}</option>
         <option value={NO_AREA}>{t('devices.no_area')}</option>
         <AreaOptions {areas} {floors} />
       </select>
-      <select bind:value={kind} aria-label={t('admin.groups.filter_kind_all')}>
+      <select bind:value={kind} aria-label={t('admin.groups.filter_kind')}>
         <option value="">{t('admin.groups.filter_kind_all')}</option>
         <option value="light">{t('admin.groups.kind_light')}</option>
         <option value="switch">{t('admin.groups.kind_switch')}</option>
@@ -92,11 +96,13 @@
       {#each rooms as r (r.area_id ?? '')}
         {@const ids = roomIds(r)}
         {@const chosen = ids.filter((i) => selectedSet.has(i)).length}
+        {@const all = roomAll(r)}
+        {@const room = roomLabel(r.area_name)}
         <section class="room">
           <header>
-            <h3>{roomLabel(r.area_name)}</h3>
-            <span class="meta">{t('admin.groups.room_count', { selected: chosen, total: totalOf(r) })}</span>
-            <button type="button" class="link" onclick={() => setRoom(r, chosen < ids.length)}>
+            <h3>{room}</h3>
+            <span class="meta">{t('admin.groups.room_count', { selected: all.filter((i) => selectedSet.has(i)).length, total: all.length })}</span>
+            <button type="button" class="link" aria-label={t(chosen < ids.length ? 'admin.groups.select_all_in' : 'admin.groups.deselect_all_in', { room })} onclick={() => setRoom(r, chosen < ids.length)}>
               {chosen < ids.length ? t('admin.groups.select_all') : t('admin.groups.deselect_all')}
             </button>
           </header>
@@ -122,7 +128,7 @@
         {t('admin.groups.no_hits')}
         {#if filtered}<button type="button" class="link" onclick={reset}>{t('admin.groups.reset_filters')}</button>{/if}
       {:else}
-        {t('admin.groups.hits', { count: hits })}
+        {hits === 1 ? t('admin.groups.hits_one') : t('admin.groups.hits', { count: hits })}
       {/if}
     </p>
   {/if}
@@ -199,6 +205,7 @@
   .list {
     max-height: min(28rem, 50vh);
     overflow-y: auto;
+    overflow-x: hidden;
     border: 1px solid var(--color-border-subtle);
     border-radius: var(--radius-m, 0.5rem);
     padding: 0 var(--space-3) var(--space-2);
@@ -227,6 +234,8 @@
     padding-block: var(--space-1);
   }
   .item label {
+    min-width: 0;
+    overflow-wrap: anywhere;
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
@@ -235,6 +244,7 @@
     display: block;
     font-size: var(--font-size-s);
     font-weight: 600;
+    overflow-wrap: anywhere;
     margin-block-start: var(--space-2);
   }
   .cap {

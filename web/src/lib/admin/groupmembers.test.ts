@@ -30,7 +30,7 @@ test('only switchable capabilities, by room then device name; a single choice ca
 test('other groups are choices, but not the edited group nor groups containing it', () => {
   const devices = [dev('d1', 'Lampe', null, [cap('c1', 'light')]), dev('g1', 'Unten', null, [cap('gc1', 'light')], true), dev('g2', 'Alle', null, [cap('gc2', 'light')], true), dev('g3', 'Flur', null, [cap('gc3', 'switch')], true)];
   const groups = [grp('g1', 'gc1', ['c1']), grp('g2', 'gc2', ['gc1']), grp('g3', 'gc3', ['c1'])];
-  const ids = (editing: Group | null) => groupMemberChoices(devices, groups, editing, rank).flatMap((d) => d.options.map((o) => o.id));
+  const ids = (editing: Group | null) => groupMemberChoices(devices, groups, editing, rank, () => '').flatMap((d) => d.options.map((o) => o.id));
   expect(ids(null)).toEqual(['gc2', 'gc3', 'c1', 'gc1']);
   expect(ids(groups[0])).toEqual(['gc3', 'c1']); // not itself, not "Alle" (contains it)
 });
@@ -112,4 +112,12 @@ test('memberLabels: device or "device · function", sorted, unknown ids stay', (
     { id: 'c2b', label: 'Leiste · Dose 2', known: true },
     { id: 'zzz', label: 'zzz', known: false }
   ]);
+});
+
+test('a device in a room that no longer exists counts as without room', () => {
+  const devices = [dev('d1', 'Lampe', 'weg', [cap('c1', 'light')]), dev('d2', 'Spiegel', 'bad', [cap('c2', 'light')])];
+  const out = groupMemberChoices(devices, [], null, rank, (a) => (a === 'bad' ? 'Bad' : ''));
+  expect(out.map((d) => [d.id, d.area_id])).toEqual([['d2', 'bad'], ['d1', null]]);
+  expect(groupChoicesByRoom(out).map((r) => r.area_id)).toEqual(['bad', null]);
+  expect(filterMemberChoices(out, { query: '', area: NO_AREA, kind: '', onlySelected: false, selected: new Set() }).map((d) => d.id)).toEqual(['d1']);
 });

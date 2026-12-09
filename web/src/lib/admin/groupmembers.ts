@@ -31,7 +31,7 @@ const MEMBER_TYPES = new Set(['light', 'switch']);
  * (areaRank: the position of the room in the room order, rooms without
  * one last) and then device name.
  */
-export function groupMemberChoices(devices: AdminDevice[], groups: Group[], editing: Group | null, areaRank: (areaId: string | null) => number, areaName: (areaId: string | null) => string = () => ''): MemberDevice[] {
+export function groupMemberChoices(devices: AdminDevice[], groups: Group[], editing: Group | null, areaRank: (areaId: string | null) => number, areaName: (areaId: string | null) => string): MemberDevice[] {
   const membersOf = new Map(groups.map((g) => [g.capability_id, g.member_ids]));
   // Does group capability `from` contain `target`, directly or through other groups?
   const reaches = (from: string, target: string, seen = new Set<string>()): boolean => {
@@ -50,7 +50,8 @@ export function groupMemberChoices(devices: AdminDevice[], groups: Group[], edit
     out.push({
       id: d.id,
       name: d.name,
-      area_id: d.area_id,
+      // A room that does not exist (anymore) counts as no room.
+      area_id: d.area_id && areaName(d.area_id) ? d.area_id : null,
       area_name: d.area_id ? areaName(d.area_id) : '',
       is_group: d.is_group,
       rank: areaRank(d.area_id),

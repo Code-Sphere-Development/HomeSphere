@@ -49,8 +49,23 @@ test('a chip removes its member, an unknown id stays removable', async () => {
 test('"Alle wählen" of a room acts on its visible entries only', async () => {
   open([]);
   await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'decken' } });
-  await fireEvent.click(screen.getByRole('button', { name: 'Alle wählen' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Alle in WZ wählen' }));
   expect(screen.getByText('Ausgewählt (1)')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Deckenlampe entfernen' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Alle abwählen' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Alle in WZ abwählen' })).toBeTruthy();
+});
+
+test('Enter in the search field does not submit the form', () => {
+  open([]);
+  const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  screen.getByRole('searchbox').dispatchEvent(ev);
+  expect(ev.defaultPrevented).toBe(true);
+});
+
+test('room count covers all entries of the room, even when filtered', async () => {
+  open(['c1']);
+  await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'decken' } });
+  expect(screen.getByText('1 von 2 gewählt')).toBeTruthy();
+  await fireEvent.click(screen.getByRole('button', { name: 'Alle in WZ wählen' }));
+  expect(screen.getByText('2 von 2 gewählt')).toBeTruthy();
 });
