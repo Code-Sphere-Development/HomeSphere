@@ -293,13 +293,20 @@
   }
 
   // Tiles pushed aside (and the dragged one after the drop) glide to their new cells (FLIP).
+  // The cell is compared and the position read from the layout (offsetLeft/Top ignore the running
+  // animation's transform): the preview hands over a new `widget` object on every pointer move, and
+  // measuring the transformed box then fed the animation back into itself, so the tile flew off.
   let lastBox: { x: number; y: number } | null = null;
+  let lastCellKey = '';
   $effect(() => {
-    void [widget.x, widget.y, widget.w, widget.h, cols];
-    if (!el?.parentElement) return;
-    const g = el.parentElement.getBoundingClientRect();
-    const r = el.getBoundingClientRect();
-    const box = { x: r.left - g.left, y: r.top - g.top };
+    const key = `${widget.x},${widget.y},${widget.w},${widget.h},${cols}`;
+    if (!el) return;
+    if (key === lastCellKey) {
+      skipFlip = false;
+      return;
+    }
+    lastCellKey = key;
+    const box = { x: el.offsetLeft, y: el.offsetTop };
     if (lastBox && !drag && !skipFlip) {
       const dx = lastBox.x - box.x;
       const dy = lastBox.y - box.y;
