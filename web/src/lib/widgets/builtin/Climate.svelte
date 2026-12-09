@@ -55,7 +55,7 @@
   }
 </script>
 
-{#if props.size.h < 2 && !look.pill && props.size.w < 2}
+{#if props.size.h < 2 && !look.pill && (props.size.w < 2 || look.vertical)}
   <Tile {...props} warm={heating} />
 {:else if b && s}
   <TileBody
@@ -63,7 +63,7 @@
     capId={b.cap.id}
     name={tileName(b, props.config)}
     icon={iconPath(typeof props.config.icon === 'string' ? props.config.icon : null, b.cap.display_type)}
-    text={tight && target !== undefined ? deg(target) : text}
+    text={tight && target !== undefined ? `${host.t('tile.target')} ${deg(target)}` : text}
     showState={props.config.show_state !== false}
     active={undefined}
     pending={s.pending}
@@ -74,12 +74,13 @@
     pill={look.pill}
     row={oneRow}
     nosym={tight}
+    nomore={oneRow && props.size.w <= 3}
     accent={look.accent}
     vertical={look.vertical}
     warm={heating}
   >
     {#snippet children()}
-      <div class="adjust" class:compact={look.pill || oneRow} class:tight>
+      <div class="adjust" class:compact={look.pill || oneRow} class:force={tight && props.config.show_state === false}>
         {#if canSet && target !== undefined}
           <button
             type="button"
@@ -127,9 +128,9 @@
     width: 2.25rem;
     height: 2.25rem;
   }
-  .tight button {
-    width: 2rem;
-    height: 2rem;
+  /* A tight row without a state line: the target number stays visible. */
+  .adjust.force .target {
+    display: block;
   }
   .compact .target {
     flex: none;

@@ -38,6 +38,8 @@
     accent = 'amber',
     row = false,
     nosym = false,
+    nomore = false,
+    showLevel = false,
     level,
     onlevel,
     levelLabel = '',
@@ -72,6 +74,10 @@
     row?: boolean;
     /** Hide the symbol circle (a very narrow row needs the room). */
     nosym?: boolean;
+    /** Hide the "…" button (details stay reachable by long press / context menu and keyboard focus). */
+    nomore?: boolean;
+    /** Show the level as a fill without making it adjustable (no drag, no arrow keys). */
+    showLevel?: boolean;
     /** The level 0..100 behind the pill (with onlevel: dragging or arrow keys sets it). */
     level?: number;
     onlevel?: (value: number) => void;
@@ -186,6 +192,7 @@
   class:pill={pill || row}
   class:vertical
   class:nosym
+  class:nomore
   class:stateless={!(showState || unavailable || pending)}
   class:warm={warm && !unavailable}
   class:active={active === true && !unavailable}
@@ -210,7 +217,7 @@
     aria-haspopup={acts ? undefined : 'dialog'}
     onclick={tap}
   >
-    {#if canLevel}<span class="fill" class:live={held !== undefined} style:width="{shown}%" aria-hidden="true"></span>{/if}
+    {#if canLevel || (showLevel && level !== undefined && !unavailable)}<span class="fill" class:live={held !== undefined} style:width="{shown}%" aria-hidden="true"></span>{/if}
     {#if canLevel && held !== undefined}<span class="sr" role="status">{levelLabel} {levelText}</span>{/if}
     <span class="inner">
       <span class="sym"><Icon path={icon} size="1.25rem" /></span>
@@ -524,6 +531,14 @@
     background: color-mix(in srgb, var(--color-tile-orange) 14%, var(--color-surface-raised));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-tile-orange) 60%, transparent);
   }
+  .tile.warm[data-accent] {
+    background: color-mix(in srgb, var(--color-on) 14%, var(--color-surface-raised));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on) 60%, transparent);
+  }
+  .tile.warm[data-accent] .sym {
+    background: var(--color-on);
+    color: var(--color-on-text);
+  }
   .warm .sym {
     background: var(--color-tile-orange);
     color: var(--color-tile-icon);
@@ -597,9 +612,9 @@
     -webkit-line-clamp: 1;
     line-clamp: 1;
   }
-  /* A pill two cells wide or more: one line with an ellipsis instead of hyphenating ("Bade-zimme…"). */
-  @container (min-width: 7rem) {
-    .pill:not(.vertical) .name {
+  /* A pill two cells wide or more (the tile's width, not the face's): one line with an ellipsis instead of hyphenating ("Bade-zimme…"). Two-line stateless pills keep their clamp. */
+  @container tile (min-width: 10rem) {
+    .pill:not(.vertical):not(.stateless) .name {
       display: block;
       white-space: nowrap;
       text-overflow: ellipsis;
@@ -611,15 +626,17 @@
     display: none !important;
   }
   /* A tight row (two cells): the "…" gives way to the controls (keyboard focus and long press still reach it). */
-  .tile.nosym .more {
+  .tile.nomore .more {
     position: absolute;
     top: 0;
     right: 0;
     margin: 0;
     opacity: 0;
+    pointer-events: none;
   }
-  .tile.nosym .more:focus-visible {
+  .tile.nomore .more:focus-visible {
     opacity: 1;
+    pointer-events: auto;
   }
   /* The tight row keeps its name and state line however narrow the face gets (the generic narrow-pill rules would centre and hide them). */
   @container (max-width: 5.5rem) {

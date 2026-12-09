@@ -27,9 +27,10 @@
     group = false,
     level,
     onlevel,
+    showLevel = false,
     warm = false,
     children
-  }: WidgetProps & { group?: boolean; level?: number; onlevel?: (value: number) => void; warm?: boolean; children?: Snippet } = $props();
+  }: WidgetProps & { group?: boolean; level?: number; onlevel?: (value: number) => void; showLevel?: boolean; warm?: boolean; children?: Snippet } = $props();
   const look = $derived(tileStyle(config));
 
   const b = $derived(bound[0]);
@@ -70,6 +71,7 @@
     {warm}
     {level}
     {onlevel}
+    {showLevel}
     levelLabel={host.t('controls.brightness')}
     onprimary={action ? () => void host.command(b.cap.id, action.name).catch(() => {}) : undefined}
     {children}

@@ -1,4 +1,4 @@
-import { mdiBattery, mdiDownload, mdiFlash, mdiSpeedometer, mdiThermometer, mdiTimerOutline, mdiUpload, mdiWaterPercent, mdiWeatherCloudyAlert } from '@mdi/js';
+import { mdiDownload, mdiFlash, mdiGauge, mdiSpeedometer, mdiThermometer, mdiTimerOutline, mdiUpload, mdiWeatherCloudyAlert } from '@mdi/js';
 import { bool, str, type Capability, type CapabilityState } from '$lib/devices';
 import { iconPath, namedIcon } from '$lib/icons';
 import { conditionOf, isWeatherCap } from './home-data';
@@ -10,7 +10,8 @@ const norm = (s: unknown): string => (typeof s === 'string' ? s.trim().toLowerCa
  * The symbol of an info chip, by precedence: (a) the configured `icon`, (b) the
  * icon the capability itself carries (attributes.icon), (c) derived from the
  * capability: weather by condition, bit/s family (download/upload by name),
- * ms, battery, W, temperature, humidity; else the display type's icon.
+ * ms, W; a plain sensor by unit (°C thermometer, else gauge); else the display type's icon
+ * (battery, temperature, humidity ...).
  */
 export function infoValueIcon(cap: Capability, state: CapabilityState | undefined, configIcon?: unknown): string {
   const configured = namedIcon(typeof configIcon === 'string' ? configIcon : null);
@@ -29,9 +30,8 @@ export function infoValueIcon(cap: Capability, state: CapabilityState | undefine
     return mdiSpeedometer;
   }
   if (unit === 'ms') return mdiTimerOutline;
-  if (cap.display_type === 'battery') return mdiBattery;
   if (unit === 'w' || unit === 'kw') return mdiFlash;
-  if (cap.display_type === 'temperature') return mdiThermometer;
-  if (cap.display_type === 'humidity') return mdiWaterPercent;
+  // A plain sensor is a thermometer only when it measures a temperature; any other unit gets a gauge.
+  if (cap.display_type === 'sensor') return ['°c', '°f', 'k'].includes(unit) ? mdiThermometer : mdiGauge;
   return iconPath(null, cap.display_type);
 }

@@ -236,3 +236,39 @@ test('climate pill: one row with − and + inline, target changes by a step', as
   await fireEvent.click(screen.getByRole('button', { name: t('controls.colder') }));
   expect(command).toHaveBeenLastCalledWith(props.bound[0].cap.id, 'set_target_temperature', { value: 21.5 });
 });
+
+test('climate vertical in one row stays the plain tile (as before)', () => {
+  const { container } = render(Climate, setup(thermostat({ mode: 'heat', target_temperature: 22 }), { layout: 'vertical' }, { size: { w: 2, h: 1 } }).props);
+  expect(container.querySelector('.tile.vertical')).toBeTruthy();
+  expect(container.querySelector('.adjust')).toBeNull();
+});
+
+test('climate one row: + raises the target; the hidden "..." is marked nomore up to three cells', async () => {
+  const { props, command } = setup(thermostat({ mode: 'heat', current_temperature: 20, target_temperature: 22 }), {}, { size: { w: 3, h: 1 } });
+  const { container } = render(Climate, props);
+  expect(container.querySelector('.tile.nomore')).toBeTruthy();
+  await fireEvent.click(container.querySelectorAll('.adjust button')[1]);
+  expect(command).toHaveBeenCalledWith(props.bound[0].cap.id, 'set_target_temperature', { value: 22.5 });
+  cleanup();
+  const wide = render(Climate, setup(thermostat({ mode: 'heat', target_temperature: 22 }), {}, { size: { w: 4, h: 1 } }).props);
+  expect(wide.container.querySelector('.tile.nomore')).toBeNull();
+});
+
+test('default-style light: the fill is only shown, no drag or arrow keys; the level is clamped', async () => {
+  const { props, command } = setup(lamp({ on: true, brightness: 140 }));
+  const { container } = render(Light, props);
+  const face = container.querySelector('.face') as HTMLElement;
+  expect((container.querySelector('.fill') as HTMLElement).style.width).toBe('100%');
+  expect(face.hasAttribute('aria-keyshortcuts')).toBe(false);
+  expect(face.classList.contains('leveled')).toBe(false);
+  await fireEvent.keyDown(face, { key: 'ArrowRight' });
+  await drag(face, 10, 80);
+  expect(command).not.toHaveBeenCalled();
+});
+
+test('a heating climate with active_color uses the accent instead of orange', () => {
+  const { container } = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 18, target_temperature: 22 }), { active_color: 'blue' }, { size: { w: 4, h: 2 } }).props);
+  const tile = container.querySelector('.tile') as HTMLElement;
+  expect(tile.classList.contains('warm')).toBe(true);
+  expect(tile.getAttribute('data-accent')).toBe('blue');
+});

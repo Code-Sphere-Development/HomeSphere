@@ -157,6 +157,7 @@
     border-radius: var(--radius-l);
     /* On a dashboard background (page): half-transparent with a blur, see --dash-card. */
     background: var(--dash-card, var(--color-surface-raised));
+    -webkit-backdrop-filter: var(--dash-card-blur, none);
     backdrop-filter: var(--dash-card-blur, none);
     box-shadow: var(--shadow-1);
     overflow: hidden;

@@ -19,7 +19,7 @@
   const dimmable = $derived(!!b && (b.cap.commands ?? []).includes('set_brightness') && !isReadOnly(props.readOnly, b.cap));
   /** The level behind a pill: 0 while off (100 when it is on without reporting one). */
   const fillable = $derived(pill || (props.size.h < 2 && props.config.layout !== 'vertical'));
-  const level = $derived(fillable && dimmable && s ? (bool(s.reported, 'on') === false ? 0 : (brightness ?? 100)) : undefined);
+  const level = $derived(fillable && dimmable && s ? (bool(s.reported, 'on') === false ? 0 : Math.min(100, Math.max(0, brightness ?? 100))) : undefined);
   const slider = $derived(
     !pill && !!b && !!s && props.size.h >= 2 && (b.cap.commands ?? []).includes('set_brightness') && !isReadOnly(props.readOnly, b.cap)
   );
@@ -28,7 +28,8 @@
 <Tile
   {...props}
   {level}
-  onlevel={level !== undefined && b ? (v: number) => void props.host.command(b.cap.id, 'set_brightness', { value: v }).catch(() => {}) : undefined}
+  showLevel={level !== undefined}
+  onlevel={pill && level !== undefined && b ? (v: number) => void props.host.command(b.cap.id, 'set_brightness', { value: v }).catch(() => {}) : undefined}
 >
   {#snippet children()}
     {#if slider && b && s}

@@ -26,3 +26,10 @@ test('bit/s family, ms, battery, power, humidity', () => {
   expect(infoValueIcon(cap(), st({ unit: 'W' }))).toBe(mdiFlash);
   expect(infoValueIcon(cap({ display_type: 'humidity' }), st({}))).toBe(mdiWaterPercent);
 });
+
+test('a plain sensor is a thermometer only for temperature units, else a gauge', async () => {
+  const { mdiGauge, mdiThermometer } = await import('@mdi/js');
+  expect(infoValueIcon(cap(), st({ unit: '°C' }))).toBe(mdiThermometer);
+  expect(infoValueIcon(cap(), st({ unit: 'lx' }))).toBe(mdiGauge);
+  expect(infoValueIcon(cap(), st({}))).toBe(mdiGauge);
+});

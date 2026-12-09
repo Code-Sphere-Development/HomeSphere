@@ -117,9 +117,9 @@
   <!-- The background sits behind the whole content area, out of the flow (the
        grid's fit measures its real top, which this layer must not move). -->
   {#if background?.kind === 'preset'}
-    <div class="dash-bg" aria-hidden="true" style="background: var(--dash-bg-{background.preset})"></div>
+    <div class="dash-bg" class:kiosk aria-hidden="true" style="background: var(--dash-bg-{background.preset})"></div>
   {:else if background?.kind === 'image'}
-    <div class="dash-bg image" aria-hidden="true">
+    <div class="dash-bg image" class:kiosk aria-hidden="true">
       <img src={background.url} alt="" onerror={() => (failedImage = background.url ?? null)} />
       <div class="dim" style:opacity={background.dim / 100}></div>
     </div>
@@ -226,14 +226,18 @@
   }
   /* Cards on a background: tiles and chips become half-transparent with a blur, so the
      picture or gradient shows through; text keeps its theme colour (the card stays opaque
-     enough for >= 4.5:1: a photo gets the denser mix). Without a background nothing changes. */
+     enough for >= 4.5:1: a photo gets the denser mix; gradients get transparency but no blur). Without a background nothing changes. */
   :global(main.content:has(> .dash-bg)) {
     --dash-card: color-mix(in srgb, var(--color-surface-raised) 68%, transparent);
     --dash-card-inner: transparent;
-    --dash-card-blur: blur(14px) saturate(1.15);
   }
+  /* A photo: a dense card (muted text stays >= 4.5:1 on any picture) and a light blur; not in kiosk mode (a wall tablet stays cheap to paint). */
   :global(main.content:has(> .dash-bg.image)) {
-    --dash-card: color-mix(in srgb, var(--color-surface-raised) 80%, transparent);
+    --dash-card: color-mix(in srgb, var(--color-surface-raised) 92%, transparent);
+    --dash-card-blur: blur(8px);
+  }
+  :global(main.content:has(> .dash-bg.image.kiosk)) {
+    --dash-card-blur: none;
   }
   @media (prefers-reduced-transparency: reduce) {
     :global(main.content:has(> .dash-bg)) {

@@ -82,6 +82,7 @@
     max-width: 100%;
     border-radius: var(--radius-l);
     background: var(--dash-card, var(--color-surface-raised));
+    -webkit-backdrop-filter: var(--dash-card-blur, none);
     backdrop-filter: var(--dash-card-blur, none);
     box-shadow: var(--shadow-1);
   }
