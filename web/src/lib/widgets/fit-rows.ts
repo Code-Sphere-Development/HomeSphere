@@ -24,10 +24,8 @@ export function fitRows(node: HTMLElement, param: FitRowsParam) {
       button = document.createElement('button');
       button.type = 'button';
       button.className = 'more-rows-button';
-      button.style.cssText = 'all: unset; cursor: pointer; text-decoration: underline; border-radius: var(--radius-s, 4px);';
+      button.setAttribute('aria-haspopup', 'dialog');
       button.addEventListener('click', () => onmore?.());
-      button.addEventListener('focus', () => (button!.style.outline = '2px solid var(--color-accent)'));
-      button.addEventListener('blur', () => (button!.style.outline = ''));
       more.textContent = '';
       more.appendChild(button);
     }
@@ -50,6 +48,7 @@ export function fitRows(node: HTMLElement, param: FitRowsParam) {
     const rows = Array.from(node.querySelectorAll<HTMLElement>('li'));
     for (const r of rows) r.style.display = '';
     syncSections();
+    const hadFocus = !!button && document.activeElement === button;
     if (more.parentNode) more.remove();
     if (rows.length < 2 || !over()) return;
     node.appendChild(more);
@@ -63,6 +62,7 @@ export function fitRows(node: HTMLElement, param: FitRowsParam) {
       setText(label(hidden));
     }
     if (hidden === 0) more.remove();
+    else if (hadFocus) button?.focus();
   }
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(fit);

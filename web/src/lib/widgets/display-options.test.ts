@@ -257,6 +257,16 @@ test('BatteryList: show_icon off hides the icons, show_area puts the room under 
   expect(container.querySelector('li .area')!.textContent).toBe('Küche');
 });
 
+test('BatteryList: replace hint sits under the name; a custom icon is shown even without show_icon', async () => {
+  const a = dev('A', [cap('battery', 'battery', 'sensor', { value: 60, replace: true })]);
+  api.devices = [a];
+  const { container } = render(BatteryList, props({ show_icon: false, show_date: false, icons: { [idOf(a)]: 'mdi:door' } }));
+  await waitFor(() => expect(container.querySelectorAll('li').length).toBe(1));
+  expect(container.querySelector('li .sub .replace')!.textContent).toBe('tauschen');
+  expect(container.querySelectorAll('li .nm svg').length).toBe(1);
+  expect(container.querySelector('li .ico.auto')).toBeNull();
+});
+
 test('BatteryList: the "more" line opens a dialog with the complete list', async () => {
   api.devices = [15, 55, 95].map((v, k) => dev(`D${k}`, [cap('battery', 'battery', 'sensor', { value: v })]));
   // jsdom has no layout: one row fits into the tile.

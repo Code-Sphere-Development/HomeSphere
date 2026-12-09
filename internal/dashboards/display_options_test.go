@@ -28,7 +28,7 @@ func TestBuiltinDisplayOptions(t *testing.T) {
 		return oneSection(WidgetV2{ID: "a", Type: typ, W: 4, H: 4, Config: json.RawMessage(cfg)})
 	}
 	good := map[string]string{
-		"battery_list":     `{"limit":5,"include_ids":["c1","c2"],"exclude_ids":["c3"],"show_bar":false,"show_date":false,"labels":{"c1":"Küche"},"icons":{"c1":"mdi:door"}}`,
+		"battery_list":     `{"limit":5,"include_ids":["c1","c2"],"exclude_ids":["c3"],"show_bar":false,"show_date":false,"show_icon":false,"show_area":true,"labels":{"c1":"Küche"},"icons":{"c1":"mdi:door"}}`,
 		"temperature_list": `{"show_humidity":false,"show_trend":false,"show_area":false,"labels":{"c1":"Bad"}}`,
 		"opening_list":     `{"layout":"grid","columns":4,"show_status":false,"show_icon":true,"labels":{"c1":"Haustür"},"icons":{"c1":"mdi:door"}}`,
 		"presence":         `{"show_detail":false,"show_icon":false,"labels":{"c1":"Collin"}}`,

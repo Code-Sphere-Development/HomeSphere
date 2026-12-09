@@ -1,6 +1,7 @@
 <script lang="ts">
   import { mdiBatteryCharging } from '@mdi/js';
   import { onMount } from 'svelte';
+  import { portal } from '$lib/actions/portal';
   import { batteryIcon } from '$lib/battery';
   import Dialog from '$lib/components/Dialog.svelte';
   import Icon from '$lib/components/Icon.svelte';
@@ -37,12 +38,6 @@
   const nameOf = (b: { capabilityId: string; name: string }) => entryName(config, b.capabilityId, b.name);
   let allOpen = $state(false);
 
-  /** Moves the node to <body>: the tile clips and contains fixed children, a dialog must not be cut off. */
-  function portal(node: HTMLElement) {
-    document.body.appendChild(node);
-    return { destroy: () => node.remove() };
-  }
-
   // Compact summary (one row or one column): the lowest battery and how many are low.
   const lowest = $derived(batteries.find((b) => b.percent !== null));
   const lowCount = $derived(all.filter((b) => b.level === 'warning' || b.level === 'problem').length);
@@ -56,17 +51,18 @@
 </script>
 
 {#snippet rows(list: typeof batteries)}
-  <ul class="batteries" class:no-bar={!showBar} class:no-date={!showDate}>
+  <ul class="batteries" class:no-bar={!showBar}>
     {#each list as b (b.capabilityId)}
       {@const own = entryIcon(config, b.capabilityId)}
-      {@const sub = showArea && b.area}
+      {@const area = showArea ? b.area : null}
       {@const dated = showDate && b.reportedAt}
+      {@const auto = showIcon && !own}
       <li data-level={b.level}>
-        <span class="nm">{#if showIcon}<span class="ico"><Icon path={own ?? batteryIcon(b)} size="1.35em" /></span>{/if}<span class="txt"><span class="n">{nameOf(b)}</span>{#if sub || dated}<span class="meta sub">{#if sub}<span class="area">{b.area}</span>{/if}{#if dated}<span class="date">{formatDate(new Date(b.reportedAt!))}</span>{/if}</span>{/if}</span></span>
+        <span class="nm">{#if own}<span class="ico"><Icon path={own} size="1.1em" /></span>{:else if showIcon}<span class="ico auto"><Icon path={batteryIcon(b)} size="1.35em" /></span>{/if}<span class="txt"><span class="n">{nameOf(b)}</span>{#if area || dated || b.replace}<span class="meta sub">{#if area}<span class="area">{area}</span>{/if}{#if b.replace}<span class="replace">{host.t('health.replace_battery')}</span>{/if}{#if dated}<span class="date">{formatDate(new Date(b.reportedAt!))}</span>{/if}</span>{/if}</span></span>
         {#if showBar}<span class="bar" aria-hidden="true"><span style:width="{b.percent ?? 0}%"></span></span>{/if}
         <span class="pct">
-          {#if b.charging === 'charging'}<Icon path={mdiBatteryCharging} size="1em" label={host.t('widgets.battery.charging')} />{/if}
-          {b.percent === null ? '–' : `${Math.round(b.percent)} %`}{#if b.replace}<span class="replace"> · {host.t('health.replace_battery')}</span>{/if}
+          {#if b.charging === 'charging'}{#if auto}<span class="sr-only">{host.t('widgets.battery.charging')}</span>{:else}<Icon path={mdiBatteryCharging} size="1em" label={host.t('widgets.battery.charging')} />{/if}{/if}
+          {b.percent === null ? '–' : `${Math.round(b.percent)} %`}
         </span>
       </li>
     {/each}
@@ -163,16 +159,31 @@
   .ico {
     flex: none;
     display: inline-flex;
+  }
+  /* Only the automatic level icon is coloured; a custom icon keeps the text colour. */
+  .ico.auto {
     color: var(--color-ok);
   }
-  li[data-level='warning'] .ico {
+  li[data-level='warning'] .ico.auto {
     color: var(--color-warn);
   }
-  li[data-level='problem'] .ico {
+  li[data-level='problem'] .ico.auto {
     color: var(--color-problem);
   }
-  li[data-level='unknown'] .ico {
+  li[data-level='unknown'] .ico.auto {
     color: var(--color-text-muted);
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .replace {
+    color: var(--color-warn);
+    font-weight: 600;
   }
   .sub > :not(:first-child)::before {
     content: ' · ';
@@ -206,21 +217,12 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
-  /* The date only where there is room (one line under the name). */
+  /* The date only where the tile is wide enough; the cell truncates it. */
   .date {
     display: none;
   }
-  /* One column only: with several columns the cells are too narrow for it. */
-  @container tile (min-width: 28rem) and (max-width: 38rem) {
+  @container tile (min-width: 28rem) {
     .date {
-      display: inline;
-    }
-  }
-  .replace {
-    display: none;
-  }
-  @container tile (min-width: 22rem) and (max-width: 38rem) {
-    .replace {
       display: inline;
     }
   }
@@ -251,8 +253,12 @@
     .nm {
       font-size: var(--font-size-s);
     }
-    .sub {
+    .area,
+    .date {
       display: none;
+    }
+    .replace::before {
+      content: none;
     }
     .batteries {
       gap: var(--space-3);
@@ -348,11 +354,11 @@
       line-clamp: 2;
     }
   }
+  /* The dialog is its own container: the same width rules as a tile. */
+  .all {
+    container: tile / inline-size;
+  }
   .all .batteries {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .all .date,
-  .all .replace {
-    display: inline;
   }
 </style>
