@@ -243,7 +243,49 @@ test('BatteryList: custom names and icons, hidden bar and date, N weakest', asyn
   const first = second.container.querySelector('li .nm')!;
   expect(first.textContent).toContain('Rauchmelder');
   expect(first.querySelector('svg')).toBeTruthy();
-  expect(second.container.querySelectorAll('li .nm svg').length).toBe(1);
+  // Every row has its level icon, a's own icon wins over it.
+  const icons = [...second.container.querySelectorAll('li .nm svg path')].map((x) => x.getAttribute('d'));
+  expect(icons).toHaveLength(2);
+  expect(icons[0]).not.toBe(icons[1]);
+});
+
+test('BatteryList: show_icon off hides the icons, show_area puts the room under the name', async () => {
+  api.devices = [dev('A', [cap('battery', 'battery', 'sensor', { value: 15 })], 'Küche')];
+  const { container } = render(BatteryList, props({ show_icon: false, show_area: true, show_date: false }));
+  await waitFor(() => expect(container.querySelectorAll('li').length).toBe(1));
+  expect(container.querySelectorAll('li .nm svg').length).toBe(0);
+  expect(container.querySelector('li .area')!.textContent).toBe('Küche');
+});
+
+test('BatteryList: the "more" line opens a dialog with the complete list', async () => {
+  api.devices = [15, 55, 95].map((v, k) => dev(`D${k}`, [cap('battery', 'battery', 'sensor', { value: v })]));
+  // jsdom has no layout: one row fits into the tile.
+  const proto = HTMLElement.prototype;
+  Object.defineProperty(proto, 'clientHeight', { get: () => 10, configurable: true });
+  Object.defineProperty(proto, 'scrollHeight', {
+    get(this: HTMLElement) {
+      return this.classList.contains('health') ? (Array.from(this.querySelectorAll<HTMLElement>('li')).filter((li) => li.style.display !== 'none').length + (this.querySelector('.more-rows') ? 1 : 0)) * 10 : 10;
+    },
+    configurable: true
+  });
+  try {
+    const { container } = render(BatteryList, props());
+    const more = await waitFor(() => {
+      const b = container.querySelector<HTMLButtonElement>('.more-rows button');
+      expect(b).toBeTruthy();
+      return b!;
+    });
+    expect(more.textContent).toBe('+2 weitere');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await fireEvent.click(more);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelectorAll('li').length).toBe(3);
+    await fireEvent.click(screen.getByLabelText('Schließen'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  } finally {
+    delete (proto as unknown as Record<string, unknown>).clientHeight;
+    delete (proto as unknown as Record<string, unknown>).scrollHeight;
+  }
 });
 
 test('BatteryList: explicit list in a fixed order', async () => {

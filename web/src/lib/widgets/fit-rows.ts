@@ -4,10 +4,35 @@
  * "+N weitere" says how many there are, instead of a row cut in half while
  * scrolling. Put it on the scrolling container; rows are its `li` elements
  * (a `section` whose rows are all hidden is hidden too). `text(n)` gives the
- * line's text. Idempotent: re-fits on resize and when rows come or go.
+ * line's text; with `onmore` the line is a button (for "show all").
+ * Idempotent: re-fits on resize and when rows come or go.
  */
-export function fitRows(node: HTMLElement, text: (n: number) => string) {
-  let label = text;
+export type FitRowsParam = ((n: number) => string) | { text: (n: number) => string; onmore?: () => void };
+const parts = (p: FitRowsParam) => (typeof p === 'function' ? { text: p, onmore: undefined } : p);
+
+export function fitRows(node: HTMLElement, param: FitRowsParam) {
+  let { text: label, onmore } = parts(param);
+  let button: HTMLButtonElement | null = null;
+  const setText = (s: string) => {
+    if (!onmore) {
+      button?.remove();
+      button = null;
+      more.textContent = s;
+      return;
+    }
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'more-rows-button';
+      button.style.cssText = 'all: unset; cursor: pointer; text-decoration: underline; border-radius: var(--radius-s, 4px);';
+      button.addEventListener('click', () => onmore?.());
+      button.addEventListener('focus', () => (button!.style.outline = '2px solid var(--color-accent)'));
+      button.addEventListener('blur', () => (button!.style.outline = ''));
+      more.textContent = '';
+      more.appendChild(button);
+    }
+    button.textContent = s;
+  };
   const more = document.createElement('p');
   more.className = 'more-rows';
   more.setAttribute('data-testid', 'more-rows');
@@ -29,13 +54,13 @@ export function fitRows(node: HTMLElement, text: (n: number) => string) {
     if (rows.length < 2 || !over()) return;
     node.appendChild(more);
     let hidden = 0;
-    more.textContent = label(0);
+    setText(label(0));
     while (over() && hidden < rows.length - 1) {
       const row = rows[rows.length - 1 - hidden];
       row.style.display = 'none';
       hidden += 1;
       syncSections();
-      more.textContent = label(hidden);
+      setText(label(hidden));
     }
     if (hidden === 0) more.remove();
   }
@@ -47,14 +72,14 @@ export function fitRows(node: HTMLElement, text: (n: number) => string) {
   resize?.observe(node);
   // Rows added or removed (not our own style changes), but also our own line: ignore that one.
   const mutations = new MutationObserver((list) => {
-    if (list.some((m) => m.target !== more && Array.from(m.addedNodes).concat(Array.from(m.removedNodes)).some((n) => n !== more))) schedule();
+    if (list.some((m) => !more.contains(m.target) && Array.from(m.addedNodes).concat(Array.from(m.removedNodes)).some((n) => n !== more))) schedule();
   });
   mutations.observe(node, { childList: true, subtree: true });
   schedule();
 
   return {
-    update(next: (n: number) => string) {
-      label = next;
+    update(next: FitRowsParam) {
+      ({ text: label, onmore } = parts(next));
       schedule();
     },
     destroy() {

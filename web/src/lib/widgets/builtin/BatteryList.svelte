@@ -1,6 +1,8 @@
 <script lang="ts">
   import { mdiBatteryCharging } from '@mdi/js';
   import { onMount } from 'svelte';
+  import { batteryIcon } from '$lib/battery';
+  import Dialog from '$lib/components/Dialog.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import { formatDate } from '$lib/i18n';
   import { createCapabilityWatcher } from '$lib/live';
@@ -16,9 +18,12 @@
    * below `critical_below`; defaults 20 and 10 %), with "lädt" for a device
    * whose battery_state sensor says charging. `only_low`: only batteries
    * below the warning limit. `include_ids` (fixed order), `exclude_ids` and
-   * `limit` (the N weakest) choose the entries. Display options: `show_bar`,
-   * `show_date`, `labels` and `icons` per battery (see ../display). Values are
-   * live (subscribed for what is listed).
+   * `limit` (the N weakest) choose the entries. Display options: `show_icon`
+   * (battery icon by level, a custom icon wins), `show_area` (room under the
+   * name, default off), `show_bar`, `show_date`, `labels` and `icons` per
+   * battery (see ../display). A wide tile spreads the list over several
+   * columns; "+N weitere" opens the complete list. Values are live
+   * (subscribed for what is listed).
    */
   let { config, host }: WidgetProps = $props();
 
@@ -27,7 +32,16 @@
   const batteries = $derived(picked.shown);
   const showBar = $derived(shows(config, 'show_bar'));
   const showDate = $derived(shows(config, 'show_date'));
+  const showIcon = $derived(shows(config, 'show_icon'));
+  const showArea = $derived(config.show_area === true);
   const nameOf = (b: { capabilityId: string; name: string }) => entryName(config, b.capabilityId, b.name);
+  let allOpen = $state(false);
+
+  /** Moves the node to <body>: the tile clips and contains fixed children, a dialog must not be cut off. */
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return { destroy: () => node.remove() };
+  }
 
   // Compact summary (one row or one column): the lowest battery and how many are low.
   const lowest = $derived(batteries.find((b) => b.percent !== null));
@@ -41,7 +55,25 @@
   onMount(() => () => watcher.stop());
 </script>
 
-<div class="health" use:fitRows={(n) => host.t('widgets.more_rows', { n })}>
+{#snippet rows(list: typeof batteries)}
+  <ul class="batteries" class:no-bar={!showBar} class:no-date={!showDate}>
+    {#each list as b (b.capabilityId)}
+      {@const own = entryIcon(config, b.capabilityId)}
+      {@const sub = showArea && b.area}
+      {@const dated = showDate && b.reportedAt}
+      <li data-level={b.level}>
+        <span class="nm">{#if showIcon}<span class="ico"><Icon path={own ?? batteryIcon(b)} size="1.35em" /></span>{/if}<span class="txt"><span class="n">{nameOf(b)}</span>{#if sub || dated}<span class="meta sub">{#if sub}<span class="area">{b.area}</span>{/if}{#if dated}<span class="date">{formatDate(new Date(b.reportedAt!))}</span>{/if}</span>{/if}</span></span>
+        {#if showBar}<span class="bar" aria-hidden="true"><span style:width="{b.percent ?? 0}%"></span></span>{/if}
+        <span class="pct">
+          {#if b.charging === 'charging'}<Icon path={mdiBatteryCharging} size="1em" label={host.t('widgets.battery.charging')} />{/if}
+          {b.percent === null ? '–' : `${Math.round(b.percent)} %`}{#if b.replace}<span class="replace"> · {host.t('health.replace_battery')}</span>{/if}
+        </span>
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
+<div class="health" use:fitRows={{ text: (n) => host.t('widgets.more_rows', { n }), onmore: () => (allOpen = true) }}>
   <div class="summary" data-level={lowest?.level ?? 'ok'}>
     {#if message}
       <p class="meta" role={$deviceSource.loaded ? undefined : 'status'}>{message}</p>
@@ -58,23 +90,18 @@
     {#if message}
       <p class="meta" role={$deviceSource.loaded ? undefined : 'status'}>{message}</p>
     {:else}
-      <ul class="batteries" class:no-bar={!showBar} class:no-date={!showDate}>
-        {#each batteries as b (b.capabilityId)}
-          {@const own = entryIcon(config, b.capabilityId)}
-          <li data-level={b.level}>
-            <span class="nm">{#if own}<Icon path={own} size="1.1em" />{/if}{nameOf(b)}</span>
-            {#if showBar}<span class="bar" aria-hidden="true"><span style:width="{b.percent ?? 0}%"></span></span>{/if}
-            <span class="pct">
-              {#if b.charging === 'charging'}<Icon path={mdiBatteryCharging} size="1em" label={host.t('widgets.battery.charging')} />{/if}
-              {b.percent === null ? '–' : `${Math.round(b.percent)} %`}{#if b.replace}<span class="replace"> · {host.t('health.replace_battery')}</span>{/if}
-            </span>
-            {#if showDate && b.reportedAt}<span class="meta date">{formatDate(new Date(b.reportedAt))}</span>{/if}
-          </li>
-        {/each}
-      </ul>
+      {@render rows(batteries)}
     {/if}
   </div>
 </div>
+
+{#if allOpen}
+  <div use:portal>
+    <Dialog title={host.t('health.batteries')} wide closable backdropCancel oncancel={() => (allOpen = false)}>
+      <div class="all">{@render rows(batteries)}</div>
+    </Dialog>
+  </div>
+{/if}
 
 <style>
   .health {
@@ -100,22 +127,55 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: var(--space-2);
+    /* A wide tile gets several columns (reading order: weakest first, left to right). */
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+    gap: var(--space-2) var(--space-5, 1.5rem);
   }
-  /* Wide (about three columns and more): name, bar, value. */
+  /* Name (with icon), bar, value. */
   .batteries li {
     display: grid;
     grid-template-areas: 'nm bar pct';
-    grid-template-columns: minmax(0, 1fr) minmax(3rem, 10rem) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(2.5rem, 5rem) auto;
     align-items: center;
     gap: var(--space-3);
   }
   .nm {
     grid-area: nm;
     min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .txt {
+    display: grid;
+    min-width: 0;
+  }
+  .n,
+  .sub {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .sub {
+    font-size: var(--font-size-s);
+  }
+  .ico {
+    flex: none;
+    display: inline-flex;
+    color: var(--color-ok);
+  }
+  li[data-level='warning'] .ico {
+    color: var(--color-warn);
+  }
+  li[data-level='problem'] .ico {
+    color: var(--color-problem);
+  }
+  li[data-level='unknown'] .ico {
+    color: var(--color-text-muted);
+  }
+  .sub > :not(:first-child)::before {
+    content: ' · ';
   }
   .bar {
     grid-area: bar;
@@ -146,22 +206,22 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
+  /* The date only where there is room (one line under the name). */
   .date {
     display: none;
-    white-space: nowrap;
   }
-  @container tile (min-width: 28rem) {
-    .batteries li {
-      grid-template-areas: 'nm bar pct date';
-      grid-template-columns: minmax(0, 1fr) minmax(3rem, 10rem) auto auto;
-    }
+  /* One column only: with several columns the cells are too narrow for it. */
+  @container tile (min-width: 28rem) and (max-width: 38rem) {
     .date {
       display: inline;
     }
   }
-  @container tile (max-width: 22rem) {
+  .replace {
+    display: none;
+  }
+  @container tile (min-width: 22rem) and (max-width: 38rem) {
     .replace {
-      display: none;
+      display: inline;
     }
   }
   /* Narrow (two columns): name and value on one line, the bar below. */
@@ -190,6 +250,9 @@
     }
     .nm {
       font-size: var(--font-size-s);
+    }
+    .sub {
+      display: none;
     }
     .batteries {
       gap: var(--space-3);
@@ -234,24 +297,10 @@
       flex: 1 1 4rem;
     }
   }
-  .nm :global(svg) {
-    vertical-align: -0.15em;
-    margin-inline-end: var(--space-1);
-  }
-  /* Without the bar (option "Balken"): name and value, the date after them when wide. */
+  /* Without the bar (option "Balken"): name and value. */
   .no-bar li {
     grid-template-areas: 'nm pct';
     grid-template-columns: minmax(0, 1fr) auto;
-  }
-  @container tile (min-width: 28rem) {
-    .no-bar:not(.no-date) li {
-      grid-template-areas: 'nm pct date';
-      grid-template-columns: minmax(0, 1fr) auto auto;
-    }
-    .no-date:not(.no-bar) li {
-      grid-template-areas: 'nm bar pct';
-      grid-template-columns: minmax(0, 1fr) minmax(3rem, 10rem) auto;
-    }
   }
   @container tile (max-width: 8rem) {
     .no-bar li {
@@ -298,5 +347,12 @@
       -webkit-line-clamp: 2;
       line-clamp: 2;
     }
+  }
+  .all .batteries {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .all .date,
+  .all .replace {
+    display: inline;
   }
 </style>
