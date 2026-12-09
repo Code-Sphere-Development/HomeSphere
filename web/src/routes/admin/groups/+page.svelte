@@ -12,6 +12,7 @@
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
+  import GroupMemberPicker from '$lib/components/admin/GroupMemberPicker.svelte';
   import { areaRanker, type Floor } from '$lib/floors';
   import AdminTabs from '$lib/components/hub/AdminTabs.svelte';
 
@@ -43,7 +44,7 @@
   // Members are capabilities (lights, switches, other groups), not devices.
   const editing = $derived(form?.id ? (groups.find((g) => g.id === form?.id) ?? null) : null);
   const choices = $derived(
-    groupMemberChoices(devices, groups, editing, areaRanker(areas, floors)) // by room (floor), then name
+    groupMemberChoices(devices, groups, editing, areaRanker(areas, floors), (id) => areas.find((a) => a.id === id)?.name ?? '') // by room (floor), then name
   );
   const groupTypes = displayTypesFor('switch');
   const areaName = (g: Group) => areas.find((a) => a.id === g.area_id)?.name ?? '';
@@ -71,10 +72,6 @@
     form.member_ids = [...new Set([...form.member_ids, ...roomMembers(devices, fromArea, type)])];
     if (!form.name) form.name = `${areas.find((a) => a.id === fromArea)?.name ?? ''} ${t(type === 'light' ? 'admin.groups.suffix_light' : 'admin.groups.suffix_switch')}`.trim();
     if (!form.area_id) form.area_id = fromArea;
-  }
-  function toggleMember(id: string, on: boolean) {
-    if (!form) return;
-    form.member_ids = on ? [...form.member_ids, id] : form.member_ids.filter((m) => m !== id);
   }
 
   async function save(e: Event) {
@@ -118,8 +115,8 @@
 {/if}
 
 {#if form}
-  <Dialog title={form.id ? t('admin.groups.edit') : t('admin.groups.create')} oncancel={() => (form = null)}>
-    <form onsubmit={save}>
+  <Dialog title={form.id ? t('admin.groups.edit') : t('admin.groups.create')} oncancel={() => (form = null)} wide>
+    <form id="group-form" onsubmit={save}>
       <label class="field"><span>{t('admin.groups.name')}</span><input bind:value={form.name} required /></label>
       <label class="field">
         <span>{t('admin.devices.area')}</span>
@@ -146,29 +143,17 @@
           <button type="button" class="secondary" disabled={!fromArea} onclick={() => takeFromArea('switch')}>{t('admin.groups.take_switches')}</button>
         </div>
       </div>
-      <fieldset class="choices members">
+      <fieldset class="members">
         <legend>{t('admin.groups.members')}</legend>
-        {#each choices as d (d.id)}
-          {#if d.options.length === 1}
-            {@const c = d.options[0]}
-            <label><input type="checkbox" checked={form.member_ids.includes(c.id)} onchange={(e) => toggleMember(c.id, e.currentTarget.checked)} /> {d.name}</label>
-          {:else}
-            <span class="device">{d.name}</span>
-            {#each d.options as c (c.id)}
-              <label class="cap"><input type="checkbox" checked={form.member_ids.includes(c.id)} onchange={(e) => toggleMember(c.id, e.currentTarget.checked)} /> {c.name}</label>
-            {/each}
-          {/if}
-        {:else}
-          <span class="meta">{t('admin.groups.no_choices')}</span>
-        {/each}
+        <GroupMemberPicker {choices} bind:selected={form.member_ids} {areas} {floors} />
       </fieldset>
       {#if form.member_ids.length === 0}<p class="meta" id="group-members-hint">{t('admin.groups.members_required')}</p>{/if}
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
-      <div class="actions">
-        <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
-        <button type="submit" disabled={act.busy || form.member_ids.length === 0} aria-describedby={form.member_ids.length === 0 ? 'group-members-hint' : undefined}>{t('common.save')}</button>
-      </div>
     </form>
+    {#snippet footer()}
+      <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
+      <button type="submit" form="group-form" disabled={act.busy || (form?.member_ids.length ?? 0) === 0} aria-describedby={form?.member_ids.length === 0 ? 'group-members-hint' : undefined}>{t('common.save')}</button>
+    {/snippet}
   </Dialog>
 {/if}
 
@@ -181,16 +166,14 @@
     gap: var(--space-2);
   }
   .members {
-    max-height: 16rem;
-    overflow-y: auto;
-    flex-direction: column;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
   }
-  .device {
-    font-size: var(--font-size-s);
+  .members legend {
+    padding: 0;
+    margin-block-end: var(--space-2);
     font-weight: 600;
-    margin-block-start: var(--space-1);
-  }
-  .cap {
-    padding-inline-start: var(--space-4);
   }
 </style>
