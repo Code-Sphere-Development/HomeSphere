@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { iconPath } from '$lib/icons';
+  import { infoValueIcon } from '../info-icon';
   import type { WidgetProps } from '../contract';
   import ChipBody from './ChipBody.svelte';
   import { describe, tileName } from './describe';
@@ -16,5 +16,5 @@
 </script>
 
 {#if b}
-  <ChipBody icon={iconPath(null, b.cap.display_type)} pairs={[{ value: text, label: tileName(b, config) }]} onclick={() => host.openDetails(b.cap.id)} />
+  <ChipBody icon={infoValueIcon(b.cap, s, config.icon)} pairs={[{ value: text, label: tileName(b, config) }]} onclick={() => host.openDetails(b.cap.id)} />
 {/if}
