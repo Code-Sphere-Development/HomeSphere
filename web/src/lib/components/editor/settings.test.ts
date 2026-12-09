@@ -87,6 +87,7 @@ test('the dialog shows the fields, the presets and the own image choice', async 
     'Glut',
     'Wald',
     'Nacht',
+    'Aurora',
     'Eigenes Bild'
   ]);
   expect((within(group).getByRole('radio', { name: 'Kein Hintergrund' }) as HTMLInputElement).checked).toBe(true);

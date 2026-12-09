@@ -36,7 +36,7 @@ var (
 )
 
 // BackgroundPresets are the ids of the colour and gradient presets.
-var BackgroundPresets = []string{"sand", "mist", "sage", "dusk", "ocean", "ember", "forest", "night"}
+var BackgroundPresets = []string{"sand", "mist", "sage", "dusk", "ocean", "ember", "forest", "night", "aurora"}
 
 // Background is the background of a dashboard. Preset is set for kind
 // "preset", Dim (0..80 in steps of 10) for kind "image".

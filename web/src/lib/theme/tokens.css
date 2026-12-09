@@ -92,6 +92,7 @@
   --dash-bg-ember: linear-gradient(160deg, #fbe6d6 0%, #f2c9b8 100%);
   --dash-bg-forest: linear-gradient(160deg, #dcebdf 0%, #b9d4c0 100%);
   --dash-bg-night: linear-gradient(160deg, #e3e5f0 0%, #c8cce2 100%);
+  --dash-bg-aurora: linear-gradient(160deg, #e6dcf3 0%, #f1d2e4 55%, #f6cdcd 100%);
 
   --tile-row: 4.5rem;
   --tile-gap: var(--space-2);
@@ -147,6 +148,7 @@
   --dash-bg-ember: linear-gradient(160deg, #36211a 0%, #1e1411 100%);
   --dash-bg-forest: linear-gradient(160deg, #143020 0%, #0d1a12 100%);
   --dash-bg-night: linear-gradient(160deg, #1b2038 0%, #0c0f1d 100%);
+  --dash-bg-aurora: linear-gradient(160deg, #1d1b45 0%, #3d1b52 50%, #5a1a3c 100%);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -197,5 +199,6 @@
     --dash-bg-ember: linear-gradient(160deg, #36211a 0%, #1e1411 100%);
     --dash-bg-forest: linear-gradient(160deg, #143020 0%, #0d1a12 100%);
     --dash-bg-night: linear-gradient(160deg, #1b2038 0%, #0c0f1d 100%);
+    --dash-bg-aurora: linear-gradient(160deg, #1d1b45 0%, #3d1b52 50%, #5a1a3c 100%);
   }
 }

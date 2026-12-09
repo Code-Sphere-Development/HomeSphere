@@ -155,7 +155,9 @@
     min-width: 0;
     min-height: 0;
     border-radius: var(--radius-l);
-    background: var(--color-surface-raised);
+    /* On a dashboard background (page): half-transparent with a blur, see --dash-card. */
+    background: var(--dash-card, var(--color-surface-raised));
+    backdrop-filter: var(--dash-card-blur, none);
     box-shadow: var(--shadow-1);
     overflow: hidden;
     /* The tile's own size is the container of the widget inside: widgets adapt with @container tile (...)

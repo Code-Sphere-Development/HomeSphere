@@ -2603,7 +2603,8 @@
         "ocean": "Ozean",
         "ember": "Glut",
         "forest": "Wald",
-        "night": "Nacht"
+        "night": "Nacht",
+        "aurora": "Aurora"
       },
       "unknown_icon": "Unbekanntes Symbol. Möglich sind Namen wie „home“ oder „sofa“ (Vorschläge beim Tippen).",
       "title_required": "Bitte einen Namen angeben."

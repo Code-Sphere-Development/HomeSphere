@@ -81,7 +81,8 @@
     min-width: 0;
     max-width: 100%;
     border-radius: var(--radius-l);
-    background: var(--color-surface-raised);
+    background: var(--dash-card, var(--color-surface-raised));
+    backdrop-filter: var(--dash-card-blur, none);
     box-shadow: var(--shadow-1);
   }
   .broken {

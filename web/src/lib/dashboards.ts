@@ -18,7 +18,7 @@ export interface Dashboard {
 }
 
 /** The fixed background presets (CSS tokens --dash-bg-<id>, light and dark). */
-export const BACKGROUND_PRESETS = ['sand', 'mist', 'sage', 'dusk', 'ocean', 'ember', 'forest', 'night'] as const;
+export const BACKGROUND_PRESETS = ['sand', 'mist', 'sage', 'dusk', 'ocean', 'ember', 'forest', 'night', 'aurora'] as const;
 export type BackgroundPreset = (typeof BACKGROUND_PRESETS)[number];
 
 /**

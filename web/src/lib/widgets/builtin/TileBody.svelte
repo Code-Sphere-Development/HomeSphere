@@ -204,7 +204,7 @@
     onpointerup={up}
     onpointercancel={cancel}
     onkeydown={key}
-    oncontextmenu={pill ? (e) => (e.preventDefault(), host.openDetails(capId)) : undefined}
+    oncontextmenu={pill || row ? (e) => (e.preventDefault(), host.openDetails(capId)) : undefined}
     aria-keyshortcuts={canLevel ? 'ArrowLeft ArrowRight' : undefined}
     aria-pressed={acts && toggle && active !== undefined ? active : undefined}
     aria-haspopup={acts ? undefined : 'dialog'}
@@ -241,7 +241,7 @@
   >
     <Icon path={appIcons.more} size="1.2rem" />
   </button>
-  {#if children}<div class="extra" class:trail={pill}>{@render children()}</div>{/if}
+  {#if children}<div class="extra" class:trail={pill || row}>{@render children()}</div>{/if}
 </div>
 
 <style>
@@ -257,7 +257,8 @@
     display: flex;
     flex-direction: column;
     border-radius: inherit;
-    background: var(--color-surface-raised);
+    /* the frame paints the card (translucent on a dashboard background) */
+    background: var(--dash-card-inner, var(--color-surface-raised));
     color: var(--color-text);
     transition:
       background-color 0.15s,
@@ -608,6 +609,27 @@
   }
   .nosym .sym {
     display: none !important;
+  }
+  /* A tight row (two cells): the "…" gives way to the controls (keyboard focus and long press still reach it). */
+  .tile.nosym .more {
+    position: absolute;
+    top: 0;
+    right: 0;
+    margin: 0;
+    opacity: 0;
+  }
+  .tile.nosym .more:focus-visible {
+    opacity: 1;
+  }
+  /* The tight row keeps its name and state line however narrow the face gets (the generic narrow-pill rules would centre and hide them). */
+  @container (max-width: 5.5rem) {
+    .nosym.pill:not(.vertical) .inner {
+      justify-content: flex-start;
+      padding: var(--space-2) var(--space-1) var(--space-2) var(--space-2);
+    }
+    .nosym.pill:not(.vertical) .state {
+      display: flex;
+    }
   }
   /* the "…" sits in the pill's row, small; the face leaves it room */
   .pill .more {

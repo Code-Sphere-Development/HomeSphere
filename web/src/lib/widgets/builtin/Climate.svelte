@@ -63,7 +63,7 @@
     capId={b.cap.id}
     name={tileName(b, props.config)}
     icon={iconPath(typeof props.config.icon === 'string' ? props.config.icon : null, b.cap.display_type)}
-    text={tight && target !== undefined ? `${host.t('tile.target')} ${deg(target)}` : text}
+    text={tight && target !== undefined ? deg(target) : text}
     showState={props.config.show_state !== false}
     active={undefined}
     pending={s.pending}
@@ -79,7 +79,7 @@
     warm={heating}
   >
     {#snippet children()}
-      <div class="adjust" class:compact={look.pill || oneRow}>
+      <div class="adjust" class:compact={look.pill || oneRow} class:tight>
         {#if canSet && target !== undefined}
           <button
             type="button"
@@ -126,6 +126,10 @@
   .compact button {
     width: 2.25rem;
     height: 2.25rem;
+  }
+  .tight button {
+    width: 2rem;
+    height: 2rem;
   }
   .compact .target {
     flex: none;

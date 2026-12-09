@@ -107,7 +107,7 @@
     padding: var(--space-3);
     cursor: pointer;
     color: var(--color-text);
-    background: var(--color-surface-raised);
+    background: var(--dash-card-inner, var(--color-surface-raised));
     border-radius: inherit;
     -webkit-tap-highlight-color: transparent;
   }

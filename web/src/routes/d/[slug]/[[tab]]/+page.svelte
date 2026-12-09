@@ -224,6 +224,24 @@
     inset: 0;
     background: #000;
   }
+  /* Cards on a background: tiles and chips become half-transparent with a blur, so the
+     picture or gradient shows through; text keeps its theme colour (the card stays opaque
+     enough for >= 4.5:1: a photo gets the denser mix). Without a background nothing changes. */
+  :global(main.content:has(> .dash-bg)) {
+    --dash-card: color-mix(in srgb, var(--color-surface-raised) 68%, transparent);
+    --dash-card-inner: transparent;
+    --dash-card-blur: blur(14px) saturate(1.15);
+  }
+  :global(main.content:has(> .dash-bg.image)) {
+    --dash-card: color-mix(in srgb, var(--color-surface-raised) 80%, transparent);
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    :global(main.content:has(> .dash-bg)) {
+      --dash-card: var(--color-surface-raised);
+      --dash-card-inner: var(--color-surface-raised);
+      --dash-card-blur: none;
+    }
+  }
   /* Text standing on a photo (title, tabs, section labels) gets a light
      colour with a shadow; tiles and chips keep their own surfaces. */
   :global(main.content:has(> .dash-bg.image) > .page-head .page-title),

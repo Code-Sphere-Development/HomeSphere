@@ -30,6 +30,12 @@ func TestBackgroundDefaultsToNone(t *testing.T) {
 	}
 }
 
+func TestBackgroundAuroraPresetIsValid(t *testing.T) {
+	if err := ValidateBackground(Background{Kind: BackgroundPreset, Preset: "aurora"}, false); err != nil {
+		t.Fatalf("aurora preset refused: %v", err)
+	}
+}
+
 func TestBackgroundPresetValidation(t *testing.T) {
 	f, d, _ := bgFixture(t)
 	ctx := context.Background()
