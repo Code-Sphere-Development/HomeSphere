@@ -240,7 +240,9 @@
     --dash-card-blur: none;
   }
   @media (prefers-reduced-transparency: reduce) {
-    :global(main.content:has(> .dash-bg)) {
+    :global(main.content:has(> .dash-bg)),
+    :global(main.content:has(> .dash-bg.image)),
+    :global(main.content:has(> .dash-bg.image.kiosk)) {
       --dash-card: var(--color-surface-raised);
       --dash-card-inner: var(--color-surface-raised);
       --dash-card-blur: none;

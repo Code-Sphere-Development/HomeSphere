@@ -678,9 +678,11 @@
       right: 0;
       margin: 0;
       opacity: 0;
+      pointer-events: none;
     }
     .pill:not(.vertical) .more:focus-visible {
       opacity: 1;
+      pointer-events: auto;
     }
   }
   /* A pill tall enough and without a state line: the name may take two lines (smaller when narrow). */
