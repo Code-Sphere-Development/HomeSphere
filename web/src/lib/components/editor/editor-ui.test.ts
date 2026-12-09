@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { Dashboard } from '$lib/dashboards';
@@ -99,6 +100,33 @@ test('dragging shows a live placeholder and pushes tiles in the way; releasing i
   await fireEvent.click(screen.getByRole('button', { name: 'Rückgängig' }));
   await waitFor(() => expect(area(container, 'a')).toBe('1 / 1 / span 1 / span 2'));
   expect(area(container, 'b')).toBe('1 / 3 / span 1 / span 2');
+});
+
+test('a tile pushed aside glides once per cell change; further pointer moves do not restart its animation from the moving box', async () => {
+  serve([textTile('a', 0, 0), textTile('b', 2, 0)]);
+  const { container } = renderEditor();
+  const a = await tile(container, 'a');
+  const b = await tile(container, 'b');
+  geometry(a);
+  // b: its layout position follows its grid row; its transformed box also carries the running animation (as in a browser).
+  const row = () => Number(b.style.gridArea.split('/')[0]) - 1;
+  const animate = vi.fn();
+  (b as HTMLElement & { animate: unknown }).animate = animate;
+  Object.defineProperty(b, 'offsetTop', { get: () => row() * 72, configurable: true });
+  Object.defineProperty(b, 'offsetLeft', { value: 200, configurable: true });
+  b.getBoundingClientRect = () => ({ left: 200, top: row() * 72 + animate.mock.calls.length * 37, width: 200, height: 72, right: 400, bottom: 72, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+
+  await fireEvent.pointerDown(a, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
+  await fireEvent.pointerMove(a, { pointerId: 1, clientX: 210, clientY: 10 }); // onto b: b is pushed one row down
+  await waitFor(() => expect(area(container, 'b')).toBe('2 / 3 / span 1 / span 2'));
+  expect(animate).toHaveBeenCalledTimes(1);
+  for (const dx of [212, 214, 216, 218]) await fireEvent.pointerMove(a, { pointerId: 1, clientX: dx, clientY: 10 }); // same cell
+  await tick();
+  expect(animate).toHaveBeenCalledTimes(1);
+
+  await fireEvent.pointerMove(a, { pointerId: 1, clientX: 10, clientY: 300 }); // away: b returns to its cell
+  await waitFor(() => expect(area(container, 'b')).toBe('1 / 3 / span 1 / span 2'));
+  expect(animate).toHaveBeenCalledTimes(2);
 });
 
 test('a drag cancelled by the browser (pointercancel) leaves the layout and the preview untouched', async () => {
