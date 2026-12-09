@@ -2791,6 +2791,16 @@
         "horizontal": "Icon at the left",
         "vertical": "Icon above the name"
       },
+      "active_color": "Colour when on",
+      "active_colors": {
+        "amber": "Amber (default)",
+        "accent": "Accent colour",
+        "blue": "Blue",
+        "green": "Green",
+        "red": "Red",
+        "purple": "Purple",
+        "orange": "Orange"
+      },
       "show_sparkline": "Last 24 hours as a background line",
       "entry_colors": "Colours",
       "color_none": "None",

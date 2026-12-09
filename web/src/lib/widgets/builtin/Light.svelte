@@ -7,7 +7,8 @@
   /**
  * `light`: tap switches; with two rows or more the brightness is set
  * directly on the tile. Pill style: a drag across the pill (or arrow keys)
- * sets the brightness of a dimmable light, with a fill showing the level.
+ * sets the brightness of a dimmable light, with a fill showing the level;
+ * the default style does the same in one row (from two rows a slider).
  */
   let props: WidgetProps = $props();
 
@@ -17,7 +18,8 @@
   const pill = $derived(props.config.style === 'pill');
   const dimmable = $derived(!!b && (b.cap.commands ?? []).includes('set_brightness') && !isReadOnly(props.readOnly, b.cap));
   /** The level behind a pill: 0 while off (100 when it is on without reporting one). */
-  const level = $derived(pill && dimmable && s ? (bool(s.reported, 'on') === false ? 0 : (brightness ?? 100)) : undefined);
+  const fillable = $derived(pill || (props.size.h < 2 && props.config.layout !== 'vertical'));
+  const level = $derived(fillable && dimmable && s ? (bool(s.reported, 'on') === false ? 0 : (brightness ?? 100)) : undefined);
   const slider = $derived(
     !pill && !!b && !!s && props.size.h >= 2 && (b.cap.commands ?? []).includes('set_brightness') && !isReadOnly(props.readOnly, b.cap)
   );

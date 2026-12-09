@@ -52,9 +52,15 @@ export function shortcutItems<T extends { kind: string }>(items: T[], kind: stri
 
 // ------------------------------------------------------------- Tile look
 
-/** The look options of the tile family (tile, light, climate): `style` "pill", `layout` "vertical". */
-export function tileStyle(config: Record<string, unknown>): { pill: boolean; vertical: boolean } {
-  return { pill: config.style === 'pill', vertical: config.layout === 'vertical' };
+/** The accents `active_color` knows; "amber" (the default) is the unchanged look of an active tile. */
+export const ACTIVE_COLORS = ['amber', 'accent', 'blue', 'green', 'red', 'purple', 'orange'] as const;
+export type ActiveColor = (typeof ACTIVE_COLORS)[number];
+
+/** The look options of the tile family (tile, light, climate): `style` "pill", `layout` "vertical", `active_color`. */
+export function tileStyle(config: Record<string, unknown>): { pill: boolean; vertical: boolean; accent: ActiveColor } {
+  const c = config.active_color;
+  const accent = (ACTIVE_COLORS as readonly unknown[]).includes(c) ? (c as ActiveColor) : 'amber';
+  return { pill: config.style === 'pill', vertical: config.layout === 'vertical', accent };
 }
 
 /**

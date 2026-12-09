@@ -70,9 +70,42 @@ async function drag(face: HTMLElement, x0: number, x1: number, y1 = 0) {
 }
 
 test('tileStyle reads style and layout', () => {
-  expect(tileStyle({})).toEqual({ pill: false, vertical: false });
-  expect(tileStyle({ style: 'pill', layout: 'vertical' })).toEqual({ pill: true, vertical: true });
-  expect(tileStyle({ style: 'default', layout: 'horizontal' })).toEqual({ pill: false, vertical: false });
+  expect(tileStyle({})).toEqual({ pill: false, vertical: false, accent: 'amber' });
+  expect(tileStyle({ style: 'pill', layout: 'vertical' })).toEqual({ pill: true, vertical: true, accent: 'amber' });
+  expect(tileStyle({ style: 'default', layout: 'horizontal' })).toEqual({ pill: false, vertical: false, accent: 'amber' });
+});
+
+test('active_color: known accents pass, unknown ones fall back to amber; amber sets no attribute', () => {
+  expect(tileStyle({ active_color: 'blue' }).accent).toBe('blue');
+  expect(tileStyle({ active_color: 'pink' }).accent).toBe('amber');
+  const blue = render(Tile, setup(lamp({ on: true }), { active_color: 'blue' }).props);
+  expect(blue.container.querySelector('.tile')?.getAttribute('data-accent')).toBe('blue');
+  cleanup();
+  const plain = render(Tile, setup(lamp({ on: true }), { active_color: 'amber' }).props);
+  expect(plain.container.querySelector('.tile')?.hasAttribute('data-accent')).toBe(false);
+});
+
+test('a dimmable light in the default style shows the brightness as a fill in one row, not from two rows (slider)', () => {
+  const one = render(Light, setup(lamp({ on: true, brightness: 30 })).props);
+  expect((one.container.querySelector('.fill') as HTMLElement).style.width).toBe('30%');
+  cleanup();
+  const two = render(Light, setup(lamp({ on: true, brightness: 30 }), {}, { size: { w: 2, h: 2 } }).props);
+  expect(two.container.querySelector('.fill')).toBeNull();
+  expect(two.container.querySelector('input[type=range]')).toBeTruthy();
+});
+
+test('climate in one row (default style): row layout with − and +, the tight two-cell case shows the target as state line', () => {
+  const wide = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 20.5, target_temperature: 22 }), {}, { size: { w: 4, h: 1 } }).props);
+  expect(wide.container.querySelector('.tile.pill:not(.nosym)')).toBeTruthy();
+  expect(wide.container.querySelectorAll('.adjust button')).toHaveLength(2);
+  expect(wide.container.textContent).toContain('20,5');
+  cleanup();
+  const tight = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 20.5, target_temperature: 22 }), {}, { size: { w: 2, h: 1 } }).props);
+  expect(tight.container.querySelector('.tile.nosym')).toBeTruthy();
+  expect(tight.container.querySelector('[data-testid=tile-state]')?.textContent).toContain('22');
+  cleanup();
+  const tall = render(Climate, setup(thermostat({ mode: 'heat', target_temperature: 22 }), {}, { size: { w: 4, h: 2 } }).props);
+  expect(tall.container.querySelector('.tile.pill')).toBeNull();
 });
 
 test('climateHeating: hvac_action wins; else mode heat below the target', () => {

@@ -2791,6 +2791,16 @@
         "horizontal": "Symbol links",
         "vertical": "Symbol über dem Namen"
       },
+      "active_color": "Farbe im eingeschalteten Zustand",
+      "active_colors": {
+        "amber": "Bernstein (Standard)",
+        "accent": "Akzentfarbe",
+        "blue": "Blau",
+        "green": "Grün",
+        "red": "Rot",
+        "purple": "Violett",
+        "orange": "Orange"
+      },
       "show_sparkline": "Verlauf der letzten 24 Stunden im Hintergrund",
       "entry_colors": "Farben",
       "color_none": "Keine",

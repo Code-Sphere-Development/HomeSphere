@@ -24,6 +24,10 @@
   const b = $derived(props.bound[0]);
   const s = $derived(b ? host.state(b.cap.id) : undefined);
   const look = $derived(tileStyle(props.config));
+  /** One row high (and at least two wide): symbol, name, actual temperature below, − target + on the right. */
+  const oneRow = $derived(props.size.h < 2 && !look.pill && !look.vertical);
+  /** Two cells wide: name and target only. */
+  const tight = $derived(oneRow && props.size.w < 3);
   const heating = $derived(s ? climateHeating(s.reported) : false);
   const mode = $derived(s ? str(s.reported, 'mode') : undefined);
   const target = $derived(s ? num(s.reported, 'target_temperature') : undefined);
@@ -51,7 +55,7 @@
   }
 </script>
 
-{#if props.size.h < 2 && !look.pill}
+{#if props.size.h < 2 && !look.pill && props.size.w < 2}
   <Tile {...props} warm={heating} />
 {:else if b && s}
   <TileBody
@@ -59,20 +63,23 @@
     capId={b.cap.id}
     name={tileName(b, props.config)}
     icon={iconPath(typeof props.config.icon === 'string' ? props.config.icon : null, b.cap.display_type)}
-    {text}
+    text={tight && target !== undefined ? `${host.t('tile.target')} ${deg(target)}` : text}
     showState={props.config.show_state !== false}
     active={undefined}
     pending={s.pending}
     unavailable={s.availability === 'unavailable'}
     reason={unavailableReason(s, host.t)}
     readOnly={isReadOnly(props.readOnly, b.cap)}
-    scale={look.pill ? 'm' : 'l'}
+    scale={look.pill || oneRow ? 'm' : 'l'}
     pill={look.pill}
+    row={oneRow}
+    nosym={tight}
+    accent={look.accent}
     vertical={look.vertical}
     warm={heating}
   >
     {#snippet children()}
-      <div class="adjust" class:compact={look.pill}>
+      <div class="adjust" class:compact={look.pill || oneRow}>
         {#if canSet && target !== undefined}
           <button
             type="button"
@@ -84,7 +91,7 @@
           </button>
         {/if}
         <span class="target">
-          {#if !look.pill}<span class="label">{host.t('tile.target')}</span>{/if}
+          {#if !look.pill && !oneRow}<span class="label">{host.t('tile.target')}</span>{/if}
           {target !== undefined ? deg(target) : '–'}
         </span>
         {#if canSet && target !== undefined}

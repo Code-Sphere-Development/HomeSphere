@@ -35,6 +35,9 @@
     pill = false,
     vertical = false,
     warm = false,
+    accent = 'amber',
+    row = false,
+    nosym = false,
     level,
     onlevel,
     levelLabel = '',
@@ -63,6 +66,12 @@
     vertical?: boolean;
     /** Warm accent (a thermostat that is heating). */
     warm?: boolean;
+    /** Colour of the active state (`active_color`); amber is the default look. */
+    accent?: string;
+    /** One-row layout (symbol, name, trailing controls) without the pill rounding of the frame. */
+    row?: boolean;
+    /** Hide the symbol circle (a very narrow row needs the room). */
+    nosym?: boolean;
     /** The level 0..100 behind the pill (with onlevel: dragging or arrow keys sets it). */
     level?: number;
     onlevel?: (value: number) => void;
@@ -174,13 +183,15 @@
 
 <div
   class="tile"
-  class:pill
+  class:pill={pill || row}
   class:vertical
+  class:nosym
   class:stateless={!(showState || unavailable || pending)}
   class:warm={warm && !unavailable}
   class:active={active === true && !unavailable}
   class:unavailable
   data-scale={scale}
+  data-accent={accent === 'amber' ? undefined : accent}
   data-active={unavailable || active === undefined ? undefined : String(active)}
   aria-busy={pending || undefined}
 >
@@ -479,6 +490,34 @@
     }
   }
 
+  /* ---- active_color: the accent of the active state (tint, border, fill and symbol circle) ---- */
+  .tile[data-accent='accent'] {
+    --color-on: var(--color-accent);
+    --color-on-text: var(--color-accent-text);
+    --color-on-soft: var(--color-accent-soft);
+  }
+  .tile[data-accent='blue'] {
+    --accent-tile: var(--color-tile-blue);
+  }
+  .tile[data-accent='green'] {
+    --accent-tile: var(--color-tile-green);
+  }
+  .tile[data-accent='red'] {
+    --accent-tile: var(--color-tile-red);
+  }
+  .tile[data-accent='purple'] {
+    --accent-tile: var(--color-tile-violet);
+  }
+  .tile[data-accent='orange'] {
+    --accent-tile: var(--color-tile-orange);
+  }
+  /* Colour tiles carry a white symbol (>= 3:1); the tint stays light enough for the normal text colour. */
+  .tile[data-accent]:not([data-accent='accent']) {
+    --color-on: var(--accent-tile);
+    --color-on-text: var(--color-tile-icon);
+    --color-on-soft: color-mix(in srgb, var(--accent-tile) 22%, var(--color-surface-raised));
+  }
+
   /* ---- warm: a thermostat that is heating (accent border and tint, the word says it too) ---- */
   .warm {
     background: color-mix(in srgb, var(--color-tile-orange) 14%, var(--color-surface-raised));
@@ -556,6 +595,19 @@
   .pill .name {
     -webkit-line-clamp: 1;
     line-clamp: 1;
+  }
+  /* A pill two cells wide or more: one line with an ellipsis instead of hyphenating ("Bade-zimme…"). */
+  @container (min-width: 7rem) {
+    .pill:not(.vertical) .name {
+      display: block;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      hyphens: none;
+      overflow-wrap: normal;
+    }
+  }
+  .nosym .sym {
+    display: none !important;
   }
   /* the "…" sits in the pill's row, small; the face leaves it room */
   .pill .more {
