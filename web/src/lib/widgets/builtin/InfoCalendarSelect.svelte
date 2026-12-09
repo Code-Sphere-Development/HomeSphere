@@ -1,6 +1,7 @@
 <script lang="ts">
   import { mdiCalendarMonth, mdiChevronDown } from '@mdi/js';
   import { tick } from 'svelte';
+  import { portal } from '$lib/actions/portal';
   import type { Calendar } from '$lib/calendar/api';
   import { colorOf } from '$lib/calendar/format';
   import { hiddenCalendars, pruneHidden, setShown, sortedCalendars } from '$lib/calendar/selection';
@@ -88,12 +89,6 @@
     if (!open) return;
     open = false;
     if (refocus) button?.focus();
-  }
-
-  /** Moves the popover into <body> (out of every clipping ancestor). */
-  function portal(node: HTMLElement) {
-    document.body.appendChild(node);
-    return { destroy: () => node.remove() };
   }
 
   $effect(() => {

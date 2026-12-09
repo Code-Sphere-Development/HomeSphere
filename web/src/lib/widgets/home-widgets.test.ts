@@ -452,8 +452,14 @@ test('BatteryList: lowest first, colour level, charging, thresholds and only_low
     ['HomeSphere App', 'ok'],
     ['Fernbedienung', 'ok']
   ]);
-  expect(screen.getByRole('img', { name: 'lädt' })).toBeTruthy();
+  // With the automatic level icon (charging variant) "lädt" is read as text, not shown twice.
+  expect(container.querySelector('.pct .sr-only')!.textContent).toBe('lädt');
+  expect(screen.queryByRole('img', { name: 'lädt' })).toBeNull();
   unmount();
+  const noIcon = render(BatteryList, props({ show_icon: false }));
+  await waitFor(() => expect(noIcon.container.querySelectorAll('li').length).toBe(3));
+  expect(screen.getByRole('img', { name: 'lädt' })).toBeTruthy();
+  noIcon.unmount();
   const second = render(BatteryList, props({ warn_below: 50, critical_below: 20, only_low: true }));
   await waitFor(() => expect(second.container.querySelectorAll('li').length).toBe(2));
   expect([...second.container.querySelectorAll('li')].map((li) => li.getAttribute('data-level'))).toEqual(['problem', 'warning']);
