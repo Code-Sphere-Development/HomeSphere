@@ -223,7 +223,7 @@
       <span class="sym"><Icon path={icon} size="1.25rem" /></span>
       <span class="body">
         <span class="head">
-          <span class="name">{name}</span>
+          <span class="name" title={name}>{name}</span>
           {#if readOnly}<span class="flag"><Icon path={appIcons.readOnly} size="0.95rem" label={host.t('tile.read_only')} /></span>{/if}
         </span>
         {#if showState || unavailable || pending}
@@ -620,6 +620,18 @@
       text-overflow: ellipsis;
       hyphens: none;
       overflow-wrap: normal;
+    }
+  }
+  /* The same for a one-row tile in the default style (symbol left, name over the state; e.g. a light group that is on): never hyphenated, whatever its state. */
+  @container tile (min-width: 10rem) {
+    @container (max-height: 7.99rem) {
+      .tile:not(.pill):not(.vertical):not(.stateless) .name {
+        display: block;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        hyphens: none;
+        overflow-wrap: normal;
+      }
     }
   }
   .nosym .sym {
