@@ -75,6 +75,7 @@
     row={oneRow}
     nosym={tight}
     nomore={oneRow && props.size.w <= 3}
+    wide={props.size.w >= 2}
     accent={look.accent}
     vertical={look.vertical}
     warm={heating}

@@ -9,6 +9,7 @@
   import { formatDate, formatNumber, locale, t } from '$lib/i18n';
   import { localized, type LocalizedText } from '$lib/plugins';
   import { errorMessage } from '$lib/errors';
+  import ProblemMembers from '$lib/components/ProblemMembers.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import DevicesByRoom from '$lib/components/admin/DevicesByRoom.svelte';
 
@@ -69,9 +70,10 @@
     { key: 'severity', label: t('admin.health.severity'), sortable: true, value: (p: Problem) => label('health.severity', p.severity), sortValue: (p: Problem) => [p.severity === 'problem' ? 0 : 1, Date.parse(p.since)] },
     { key: 'kind', label: t('admin.health.kind'), sortable: true, value: (p: Problem) => label('health.kinds', p.kind) },
     { key: 'subject', label: t('admin.health.subject'), sortable: true, value: (p: Problem) => problemSubject(p, deviceName, pluginName) },
-    { key: 'detail', label: t('admin.health.detail'), sortable: true, value: (p: Problem & { count?: number }) => [problemDetail(p, t, pluginName), (p.count ?? 1) > 1 ? t('health.grouped_values', { count: p.count ?? 1 }) : ''].filter(Boolean).join(' · ') },
+    { key: 'detail', label: t('admin.health.detail'), sortable: true, value: (p: Problem) => problemDetail(p, t, pluginName) },
     { key: 'since', label: t('admin.health.since'), sortable: true, value: (p: Problem) => formatDate(new Date(p.since)), sortValue: (p: Problem) => Date.parse(p.since) }
   ];
+  const capName = (id?: string) => devices.flatMap((d) => d.capabilities).find((c) => c.id === id)?.name || id || '';
   const pluginCols = [
     { key: 'id', label: t('admin.plugins.name'), sortable: true, value: (p: PluginHealth) => pluginName(p.id) },
     { key: 'status', label: t('admin.plugins.status'), sortable: true, value: (p: PluginHealth) => label('admin.plugins.statuses', p.status) },
@@ -101,7 +103,12 @@
   </p>
 
   <h2>{t('admin.health.platform_problems')}</h2>
-  <DataTable columns={problemCols} rows={groupProblems(report.problems)} rowKey={problemKey} defaultSort={{ key: 'severity', dir: 'asc' }} caption={t('admin.health.platform_problems')} empty={t('health.no_problems')} />
+  <DataTable columns={problemCols} rows={groupProblems(report.problems)} rowKey={problemKey} defaultSort={{ key: 'severity', dir: 'asc' }} caption={t('admin.health.platform_problems')} empty={t('health.no_problems')}>
+    {#snippet cell(p, col, text)}
+      {text}
+      {#if col.key === 'detail' && p.count > 1}<ProblemMembers members={p.members} name={capName} id={`pm-${problemKey(p)}`} />{/if}
+    {/snippet}
+  </DataTable>
 
   {#if report.plugins}
     <h2>{t('admin.plugins.title')}</h2>
