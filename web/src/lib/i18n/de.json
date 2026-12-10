@@ -3032,7 +3032,9 @@
       "calendar_ids": "Kalender (keine: alle sichtbaren)",
       "channels": "Kanäle",
       "id": "Kennung",
-      "ids": "Kennungen"
+      "ids": "Kennungen",
+      "automation_ids": "Automationen",
+      "enabled": "Aktion"
     },
     "errors": {
       "unknown_type": "Unbekannte Art.",
@@ -3043,7 +3045,7 @@
       "too_many": "Zu viele Bausteine (höchstens 100).",
       "security_not_allowed": "Sicherheitsrelevant: Die Regel braucht dafür die Freigabe „Darf sicherheitsrelevante Geräte steuern“ (nur Administratoren).",
       "pin_protected": "Durch eine PIN geschützt: Automationen steuern das nie.",
-      "owner_not_admin": "Plattform-Probleme sind nur für Regeln von Administratoren verfügbar. Wähle einen Administrator als Besitzer.",
+      "owner_not_admin": "Das ist nur für Regeln von Administratoren verfügbar (Plattform-Probleme, Automationen schalten oder abfragen). Wähle einen Administrator als Besitzer.",
       "owner_no_right": "Der Besitzer der Regel hat auf diese Aufgabenliste nicht das nötige Recht (Auslöser: Ansehen, Aktion: Bearbeiten)."
     },
     "trigger_types": {
@@ -3072,7 +3074,8 @@
       "not": "Nicht",
       "script": "Skript",
       "calendar_active": "Termin läuft",
-      "trigger": "Auslöser"
+      "trigger": "Auslöser",
+      "automation_active": "Automation ist an"
     },
     "action_types": {
       "command": "Gerät steuern",
@@ -3084,7 +3087,8 @@
       "choose": "Fallunterscheidung",
       "script": "Skript",
       "stop": "Beenden",
-      "task_create": "Aufgabe anlegen"
+      "task_create": "Aufgabe anlegen",
+      "automation": "Automation ein-/ausschalten"
     },
     "before": "davor",
     "after": "danach",
@@ -3259,7 +3263,13 @@
       "offset_hours_one_after": "1 Stunde nachher",
       "group_one": "eine Empfängergruppe",
       "groups": "{n} Empfängergruppen",
-      "trigger_is": "ausgelöst durch {ids}"
+      "trigger_is": "ausgelöst durch {ids}",
+      "switch_on": "Automation {names} einschalten",
+      "switch_off": "Automation {names} ausschalten",
+      "switch_toggle": "Automation {names} umschalten",
+      "automation_on": "Automation {names} ist an",
+      "automation_off": "Automation {names} ist aus",
+      "unknown_automation": "(unbekannte Automation)"
     },
     "trace": {
       "title": "Ablaufprotokoll",
@@ -3306,7 +3316,7 @@
       "reason": {
         "owner_missing": "Besitzer existiert nicht mehr",
         "owner_disabled": "Besitzer ist deaktiviert",
-        "owner_not_admin": "Plattform-Probleme nur für Regeln von Administratoren (Besitzer ist kein aktiver Administrator)",
+        "owner_not_admin": "nur für Regeln von Administratoren (Besitzer ist kein aktiver Administrator)",
         "no_right": "Besitzer hat dafür kein Recht",
         "device_disabled": "Gerät ist deaktiviert",
         "security_not_allowed": "sicherheitsrelevant, Regel nicht freigegeben",
@@ -3331,7 +3341,9 @@
         "already_right": "Zustand schon richtig, nichts gesendet",
         "not_predictable": "Ergebnis nicht vorhersehbar",
         "not_reported": "Zustand nicht gemeldet",
-        "on_undetermined": "als unbestimmt gewertet laut Einstellung"
+        "on_undetermined": "als unbestimmt gewertet laut Einstellung",
+        "self": "eine Regel schaltet sich nicht selbst",
+        "rate_limited": "zu oft von Automationen geschaltet (Schleifenschutz)"
       },
       "type": {
         "command": "Gerät steuern",
@@ -3365,7 +3377,9 @@
         "task_completed": "Aufgabe erledigt",
         "task_create": "Aufgabe anlegen",
         "calendar_event": "Termin beginnt / endet",
-        "calendar_active": "Termin läuft"
+        "calendar_active": "Termin läuft",
+        "automation": "Automation schalten",
+        "automation_active": "Automation an/aus"
       }
     },
     "status": {
@@ -3573,7 +3587,19 @@
     },
     "trigger_id_hint": "Optional, frei wählbar und je Regel eindeutig (höchstens 64 Zeichen). Eine Bedingung „Auslöser“ und Skripte (ctx.trigger.id) erkennen daran, welcher Auslöser die Regel gestartet hat.",
     "trigger_condition_hint": "Wahr, wenn einer der gewählten Auslöser den Lauf gestartet hat.",
-    "trigger_condition_empty": "Noch kein Auslöser hat eine Kennung: Trage sie oben unter „Erweitert“ des Auslösers ein."
+    "trigger_condition_empty": "Noch kein Auslöser hat eine Kennung: Trage sie oben unter „Erweitert“ des Auslösers ein.",
+    "switch_mode": {
+      "on": "Einschalten",
+      "off": "Ausschalten",
+      "toggle": "Umschalten"
+    },
+    "switch_state": {
+      "on": "ist an",
+      "off": "ist aus"
+    },
+    "no_automations": "Es gibt noch keine weiteren Automationen.",
+    "switch_hint": "Nur für Regeln von Administratoren, so wie auch nur Administratoren Regeln bearbeiten. Jede Änderung steht im Protokoll. Eine Regel schaltet sich nie selbst; eine Regel, die durch Automationen öfter als 10-mal in 10 Minuten geschaltet wird, wird bis dahin abgelehnt (Schleifenschutz). Ausschalten bricht laufende Läufe der Regel ab.",
+    "automation_active_hint": "Wahr, wenn jede der Automationen an (bzw. aus) ist. Nur für Regeln von Administratoren. Eine Zustandsregel prüft das nur, wenn sich sonst etwas ändert."
   },
   "haimport": {
     "title": "HA-Import",

@@ -27,6 +27,8 @@ describe('task lists and tasks of the editor', () => {
           return { lists: [{ id: 'l10', name: 'Liste 10', level: 'edit' }, { id: 'l2', name: 'liste 2' }, { id: 'lb', name: 'Bad' }] };
         case '/admin/calendars/sources':
           return { sources: [{ calendars: [{ id: 'c2', name: 'familie' }] }, { calendars: [{ id: 'c1', name: 'Arbeit' }, { id: 'c3', name: 'Zuhause' }] }] };
+        case '/admin/automations':
+          return { automations: [{ id: 'a2', name: 'beta', enabled: true }, { id: 'a1', name: 'Alpha', enabled: false }] };
         case '/tasks/lists/l2':
           return { list: {}, tasks: [{ id: 't2', title: 'Wäsche' }, { id: 't1', title: 'abwaschen' }] };
       }
@@ -53,6 +55,13 @@ describe('task lists and tasks of the editor', () => {
     expect(env.calendars.map((c) => c.name)).toEqual(['Arbeit', 'familie', 'Zuhause']);
     expect(env.refs.calendar!('c2')).toBe('familie');
     expect(env.refs.taskList!('l2')).toBe('liste 2');
+    // Rules by name (what the switching action can name).
+    expect(env.loaded.automations).toBe(true);
+    expect(env.automations).toEqual([
+      { id: 'a1', name: 'Alpha' },
+      { id: 'a2', name: 'beta' }
+    ]);
+    expect(env.refs.automation!('a2')).toBe('beta');
     expect(env.refs.task!('t2')).toBe('Wäsche');
   });
 

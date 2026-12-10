@@ -221,7 +221,7 @@ func (s *Service) BrokenReferences(ctx context.Context) ([]string, error) {
 		if !a.Enabled || a.PausedReason != "" {
 			continue
 		}
-		err := ValidateContext(ctx, a, s.refs)
+		err := validateRule(ctx, a, s.refs, s)
 		var ve *Error
 		if errors.As(err, &ve) && ve.Code == CodeUnknownRef {
 			ids = append(ids, a.ID)

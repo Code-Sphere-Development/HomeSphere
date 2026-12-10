@@ -3032,7 +3032,9 @@
       "calendar_ids": "Calendars (none: all visible)",
       "channels": "Channels",
       "id": "ID",
-      "ids": "IDs"
+      "ids": "IDs",
+      "automation_ids": "Automations",
+      "enabled": "Action"
     },
     "errors": {
       "unknown_type": "Unknown type.",
@@ -3043,7 +3045,7 @@
       "too_many": "Too many blocks (at most 100).",
       "security_not_allowed": "Security relevant: the rule needs the permission \"May control security-relevant devices\" (administrators only).",
       "pin_protected": "Protected by a PIN: automations never control it.",
-      "owner_not_admin": "Platform problems are only available to rules owned by an administrator. Choose an administrator as owner.",
+      "owner_not_admin": "This is only available to rules owned by an administrator (platform problems, switching or asking about automations). Choose an administrator as owner.",
       "owner_no_right": "The rule's owner lacks the required level on this task list (triggers: view, action: edit)."
     },
     "trigger_types": {
@@ -3072,7 +3074,8 @@
       "not": "Not",
       "script": "Script",
       "calendar_active": "Event in progress",
-      "trigger": "Trigger"
+      "trigger": "Trigger",
+      "automation_active": "Automation is switched on"
     },
     "action_types": {
       "command": "Control a device",
@@ -3084,7 +3087,8 @@
       "choose": "Choose between cases",
       "script": "Script",
       "stop": "Stop",
-      "task_create": "Create task"
+      "task_create": "Create task",
+      "automation": "Switch an automation on/off"
     },
     "before": "before",
     "after": "after",
@@ -3259,7 +3263,13 @@
       "offset_hours_one_after": "1 hour after",
       "group_one": "one recipient group",
       "groups": "{n} recipient groups",
-      "trigger_is": "started by {ids}"
+      "trigger_is": "started by {ids}",
+      "switch_on": "switch automation {names} on",
+      "switch_off": "switch automation {names} off",
+      "switch_toggle": "toggle automation {names}",
+      "automation_on": "automation {names} is on",
+      "automation_off": "automation {names} is off",
+      "unknown_automation": "(unknown automation)"
     },
     "trace": {
       "title": "Run log",
@@ -3306,7 +3316,7 @@
       "reason": {
         "owner_missing": "owner no longer exists",
         "owner_disabled": "owner is disabled",
-        "owner_not_admin": "platform problems only for rules of administrators (owner is no active administrator)",
+        "owner_not_admin": "only for rules of administrators (owner is no active administrator)",
         "no_right": "owner has no right for this",
         "device_disabled": "device is disabled",
         "security_not_allowed": "security relevant, rule not permitted",
@@ -3331,7 +3341,9 @@
         "already_right": "already in the right state, nothing sent",
         "not_predictable": "result not predictable",
         "not_reported": "state not reported",
-        "on_undetermined": "counted as set in the condition's setting"
+        "on_undetermined": "counted as set in the condition's setting",
+        "self": "a rule does not switch itself",
+        "rate_limited": "switched by automations too often (loop protection)"
       },
       "type": {
         "command": "Control a device",
@@ -3365,7 +3377,9 @@
         "task_completed": "Task completed",
         "task_create": "Create task",
         "calendar_event": "Event starts / ends",
-        "calendar_active": "Event in progress"
+        "calendar_active": "Event in progress",
+        "automation": "Switch automation",
+        "automation_active": "Automation on/off"
       }
     },
     "status": {
@@ -3573,7 +3587,19 @@
     },
     "trigger_id_hint": "Optional, free text, unique within the rule (at most 64 characters). A \"Trigger\" condition and scripts (ctx.trigger.id) use it to tell which trigger started the rule.",
     "trigger_condition_hint": "True if one of the chosen triggers started the run.",
-    "trigger_condition_empty": "No trigger has an ID yet: set it under \"Advanced\" of the trigger above."
+    "trigger_condition_empty": "No trigger has an ID yet: set it under \"Advanced\" of the trigger above.",
+    "switch_mode": {
+      "on": "Switch on",
+      "off": "Switch off",
+      "toggle": "Toggle"
+    },
+    "switch_state": {
+      "on": "is on",
+      "off": "is off"
+    },
+    "no_automations": "There are no other automations yet.",
+    "switch_hint": "Only for rules of administrators, as only administrators edit rules. Every change is logged. A rule never switches itself; a rule switched by automations more than 10 times in 10 minutes is refused until then (loop protection). Switching off cancels the rule's running runs.",
+    "automation_active_hint": "True if every one of the automations is switched on (or off). Only for rules of administrators. A state rule checks it only when something else changes."
   },
   "haimport": {
     "title": "HA import",

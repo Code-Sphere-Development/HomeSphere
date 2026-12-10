@@ -1231,6 +1231,19 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
   sie ebenfalls. Beispiel:
   `{"triggers":[{"type":"event","capability_id":"…","events":["press"],"id":"taste"},{"type":"time","at":"07:00","id":"morgens"}],"conditions":[{"type":"trigger","ids":["taste"]}]}`.
 
+- **Automationen ein- und ausschalten:** Die Aktion „Automation ein-/ausschalten“
+  (`{"type":"automation","automation_ids":["…"],"enabled":false}` oder `"toggle":true`) schaltet andere Regeln wie der
+  Schalter in der Liste; die Bedingung „Automation ist an“ (`{"type":"automation_active","automation_ids":["…"],"enabled":true}`,
+  `enabled` fehlt = an) fragt den Schalter ab (eine pausierte Regel zählt nach ihrem Schalter). Beides gibt es nur für
+  Regeln von **Administratoren** (wie das Bearbeiten von Regeln): beim Speichern `owner_not_admin`, zur Laufzeit lehnt der
+  Lauf ab, wenn der Besitzer inzwischen kein aktiver Administrator mehr ist. Jede Änderung steht im Protokoll
+  (`automation.enable` / `automation.disable`, Akteur „Automation <Name>“, Detail `by_automation`); Schalten auf den
+  schon bestehenden Zustand ändert nichts. Ausschalten bricht laufende Läufe der Zielregel ab. **Schutz gegen Schleifen:**
+  eine Regel schaltet sich nie selbst (beim Speichern `invalid_value`, zur Laufzeit abgelehnt mit Grund `self`), und eine
+  Regel, die Automationen mehr als 10-mal in 10 Minuten schalten, wird bis zum Ablauf des Fensters abgelehnt (Grund
+  `rate_limited`). Wird die Zielregel gelöscht, endet der Lauf mit `missing` (Gesundheitsproblem
+  `automation_broken_reference`). Eine Zustandsregel wertet „Automation ist an“ nur aus, wenn sich sonst etwas ändert.
+
 ### Standard-Regeln
 
 Beim Start legt der Kern fünf Regeln an: Wasserleck, verstummte Geräte, schwache Batterien, Massenausfall und offene
@@ -1481,6 +1494,12 @@ nichts verändert, und HA-Automationen laufen dort weiter.
   übernommener Auslöser trägt (der Auslöser fiel weg), kann nie zutreffen und wird aus der Liste gestrichen (Hinweis
   `unknown_trigger_id`); bleibt keine übrig, gilt die Bedingung als unvollständig (Lücke, nie gelockert). `choose`-Zweige,
   die nur auf `condition: trigger` prüfen, sind damit übernehmbar. IDs in `wait_for_trigger` entfallen.
+- **Automationen schalten:** `automation.turn_on`, `turn_off` und `toggle` auf Automationen (`automation.*`) werden zur
+  Aktion „Automation ein-/ausschalten“, `condition: state` auf `automation.*` (`on`/`off`, ohne Attribut und Dauer) zur
+  Bedingung „Automation ist an“. Das geht nur für HA-Automationen, die **schon übernommen** wurden (erst die Ziele
+  übernehmen, dann die Regel, die sie schaltet); sonst eine Lücke `unknown_entity`. `turn_off` mit `stop_actions: false`,
+  `automation.trigger` und andere Daten fallen als Lücke weg. Der Besitzer der importierten Regel (der Importierende)
+  ist Administrator.
 
 ## Kalender
 

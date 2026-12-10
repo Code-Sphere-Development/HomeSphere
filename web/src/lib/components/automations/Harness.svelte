@@ -4,7 +4,7 @@
   import ActionEditor from './ActionEditor.svelte';
   import ConditionEditor from './ConditionEditor.svelte';
   import TriggerEditor from './TriggerEditor.svelte';
-  import { byName, EditorEnv, setEnv, type CalendarRef, type PersonRef, type TaskListRef, type UserRef, type TaskRef } from './env.svelte';
+  import { byName, EditorEnv, setEnv, type AutomationRef, type CalendarRef, type PersonRef, type TaskListRef, type UserRef, type TaskRef } from './env.svelte';
 
   let {
     kind,
@@ -16,6 +16,7 @@
     taskLists = [],
     tasks = {},
     calendars = [],
+    automations = [],
     triggerIds = [],
     ruleKind = 'event'
   }: {
@@ -28,6 +29,7 @@
     taskLists?: TaskListRef[];
     tasks?: Record<string, TaskRef[]>;
     calendars?: CalendarRef[];
+    automations?: AutomationRef[];
     triggerIds?: string[];
     ruleKind?: 'event' | 'state';
   } = $props();
@@ -47,6 +49,9 @@
   env.tasks = tasks;
   // svelte-ignore state_referenced_locally
   env.calendars = byName(calendars, (c) => c.name);
+  // svelte-ignore state_referenced_locally
+  env.automations = byName(automations, (a) => a.name);
+  env.loaded.automations = true;
   // svelte-ignore state_referenced_locally
   env.triggerIds = triggerIds;
   // svelte-ignore state_referenced_locally

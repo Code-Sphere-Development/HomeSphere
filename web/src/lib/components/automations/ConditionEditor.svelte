@@ -14,6 +14,7 @@
     WEEKDAYS,
     type Node
   } from '$lib/automations';
+  import AutomationPicker from './AutomationPicker.svelte';
   import CalendarFilter from './CalendarFilter.svelte';
   import Field from './Field.svelte';
   import ScriptField from './ScriptField.svelte';
@@ -167,6 +168,9 @@
     </div>
   {:else if node.type === 'script'}
     <ScriptField bind:source={() => str(node, 'source'), (v) => (node.source = v)} label={t('automations.fields.source_condition')} issues={at('source')} />
+  {:else if node.type === 'automation_active'}
+    <AutomationPicker bind:node {path} />
+    <p class="meta">{t('automations.automation_active_hint')}</p>
   {:else if node.type === 'trigger'}
     <fieldset class="choices">
       <legend>{t('automations.fields.ids')}</legend>

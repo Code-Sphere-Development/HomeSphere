@@ -115,7 +115,7 @@ func (s *Service) Draft(ctx context.Context, n NewRule) (Automation, error) {
 	if n.Override != nil {
 		a.Override = *n.Override
 	}
-	if err := ValidateContext(ctx, a, s.refs); err != nil {
+	if err := validateRule(ctx, a, s.refs, s); err != nil {
 		return Automation{}, err
 	}
 	return a, nil
@@ -207,7 +207,7 @@ func (s *Service) Update(ctx context.Context, id string, revision int, p Patch) 
 	if len(p.Definition) > 0 {
 		a.Definition = compactJSON(p.Definition)
 	}
-	if err := ValidateContext(ctx, a, s.refs); err != nil {
+	if err := validateRule(ctx, a, s.refs, s); err != nil {
 		return Automation{}, err
 	}
 	override, err := json.Marshal(a.Override)

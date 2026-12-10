@@ -217,6 +217,9 @@ func (t *translator) serviceCall(m map[string]any, svc, path string, depth int) 
 	if domain == "notify" || (domain == "persistent_notification" && service == "create") {
 		return t.notify(svc, data, path)
 	}
+	if domain == "automation" {
+		return t.automationCall(m, service, data, path)
+	}
 	var ids []string
 	if domain == "script" && service != "turn_on" && service != "turn_off" && service != "toggle" && service != "reload" {
 		// script.<name> waits for the script to finish; a started script
@@ -295,6 +298,57 @@ func (t *translator) serviceCall(m map[string]any, svc, path string, depth int) 
 		}
 	}
 	return out
+}
+
+// automationCall: automation.turn_on, turn_off and toggle on imported
+// automations become the switching action. HA's turn_off stops the actions
+// the target is running unless stop_actions is false; switching a rule off
+// always ends its runs, so false cannot be kept and the call is left out.
+func (t *translator) automationCall(m map[string]any, service string, data map[string]any, path string) []automations.Node {
+	var n automations.Node
+	yes, no := true, false
+	switch service {
+	case "turn_on":
+		n.Enabled = &yes
+	case "turn_off":
+		n.Enabled = &no
+		if v, has := data["stop_actions"]; has {
+			if b, isBool := v.(bool); !isBool || !b {
+				t.gap(path+".data.stop_actions", CodeUnsupportedOption, "stop_actions: false")
+				return nil
+			}
+		}
+	case "toggle":
+		n.Toggle = true
+	default:
+		t.gap(path, CodeUnsupportedSvc, "automation."+service)
+		return nil
+	}
+	for k := range data {
+		if k != "entity_id" && k != "stop_actions" {
+			t.gap(path+".data."+k, CodeIgnoredData, k)
+			return nil
+		}
+	}
+	ids := t.targetEntities(m, data, path)
+	if len(ids) == 0 {
+		t.gap(path, CodeUnsupportedSvc, "automation."+service+": no entity target")
+		return nil
+	}
+	for _, id := range ids {
+		if !strings.HasPrefix(id, "automation.") {
+			t.gap(path, CodeUnsupportedSvc, "automation."+service+" on "+id)
+			continue
+		}
+		if rule, ok := t.resolveAutomation(id, path); ok {
+			n.AutomationIDs = append(n.AutomationIDs, rule)
+		}
+	}
+	if len(n.AutomationIDs) == 0 {
+		return nil
+	}
+	n.Type = "automation"
+	return t.one(path, n)
 }
 
 func (t *translator) runHandler(h serviceHandler, data map[string]any) ([]serviceCmd, map[string]bool, error) {

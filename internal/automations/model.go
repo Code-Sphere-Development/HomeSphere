@@ -173,6 +173,14 @@ type Node struct {
 	// calendar_event and calendar_active filter on CalendarIDs (empty: all
 	// calendars the owner can view) and Match (case-insensitive substring
 	// of the title).
+	// Switching rules: the automation action sets (Enabled) or flips
+	// (Toggle) the enabled state of the rules AutomationIDs; the
+	// automation_active condition holds while all of them have the state
+	// Enabled (absent: on).
+	AutomationIDs []string `json:"automation_ids,omitempty"`
+	Enabled       *bool    `json:"enabled,omitempty"`
+	Toggle        bool     `json:"toggle,omitempty"`
+
 	Edge        string   `json:"edge,omitempty"`
 	OffsetMin   int      `json:"offset_min,omitempty"`
 	CalendarIDs []string `json:"calendar_ids,omitempty"`
@@ -266,4 +274,6 @@ const (
 	MaxTriggerIDLen = 64
 	// MaxTriggerIDs bounds the IDs of a trigger condition.
 	MaxTriggerIDs = 50
+	// MaxAutomationIDs bounds the rules one automation node names.
+	MaxAutomationIDs = 50
 )

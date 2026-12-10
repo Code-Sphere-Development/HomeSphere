@@ -147,6 +147,8 @@ type EngineDeps struct {
 	// WaterSensors, if set, lists the water sensor capabilities; it feeds
 	// the automation_sensor_uncovered health problem.
 	WaterSensors func(ctx context.Context) []string
+	// Audit, if set, records the rules an automation action switched.
+	Audit Auditor
 }
 
 // Engine runs the enabled rules that are not paused: for event rules it
@@ -225,6 +227,11 @@ type Engine struct {
 	// occurrences per rule and trigger (see refuseHealth).
 	refusedMu sync.Mutex
 	refusedAt map[string]time.Time
+
+	// switches are the recent switches of rules by automation actions, per
+	// switched rule (see allowSwitch).
+	switchMu sync.Mutex
+	switches map[string][]time.Time
 }
 
 // Stats are the engine's counters. BusDropped counts bus events the engine

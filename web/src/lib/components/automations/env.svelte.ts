@@ -2,7 +2,7 @@ import { getContext, setContext } from 'svelte';
 import { listRoles, listUsers, type Role } from '$lib/admin/types';
 import { request } from '$lib/api';
 import { loadDevices } from '$lib/devices';
-import { capRefs, type CapRef, type Issue, type SummaryRefs } from '$lib/automations';
+import { capRefs, listAutomations, type CapRef, type Issue, type SummaryRefs } from '$lib/automations';
 
 export interface ModeRef {
   id: string;
@@ -19,6 +19,10 @@ export interface TaskListRef {
   name: string;
 }
 export interface CalendarRef {
+  id: string;
+  name: string;
+}
+export interface AutomationRef {
   id: string;
   name: string;
 }
@@ -62,25 +66,29 @@ export class EditorEnv {
   allowSecurity = $state(false);
   /** The rule's kind and, for an event rule, the ids of its triggers (what a trigger condition can name). */
   ruleKind = $state<'event' | 'state'>('event');
+  /** The rule being edited ('' while it is new) and all rules by name: what the switching action and condition can name. */
+  ruleId = $state('');
+  automations = $state<AutomationRef[]>([]);
   triggerIds = $state<string[]>([]);
 
   /** Loads what rules refer to (devices, modes, persons, users, roles); throws on a failed request. */
   /** Which reference lists could be loaded; a list that failed is not used to judge references or owners. */
-  loaded = $state({ caps: false, modes: false, persons: false, users: false, roles: false, taskLists: false, calendars: false });
+  loaded = $state({ caps: false, modes: false, persons: false, users: false, roles: false, taskLists: false, calendars: false, automations: false });
 
   /**
    * Loads what rules refer to (devices, modes, persons, users, roles, task lists).
    * One failed request does not discard the others; the first error is thrown afterwards.
    */
   async load(): Promise<void> {
-    const [devices, modes, persons, users, roles, taskLists, calendars] = await Promise.allSettled([
+    const [devices, modes, persons, users, roles, taskLists, calendars, rules] = await Promise.allSettled([
       loadDevices(),
       request<{ modes: ModeRef[] }>('GET', '/admin/modes'),
       request<{ persons: PersonRef[] }>('GET', '/admin/persons'),
       listUsers(),
       listRoles(),
       request<{ lists: TaskListRef[] }>('GET', '/admin/tasks/lists'),
-      request<{ sources: { calendars: CalendarRef[] }[] }>('GET', '/admin/calendars/sources')
+      request<{ sources: { calendars: CalendarRef[] }[] }>('GET', '/admin/calendars/sources'),
+      listAutomations()
     ]);
     if (devices.status === 'fulfilled') this.caps = capRefs(devices.value);
     if (modes.status === 'fulfilled') this.modes = modes.value.modes;
@@ -89,6 +97,7 @@ export class EditorEnv {
     if (roles.status === 'fulfilled') this.roles = roles.value;
     if (taskLists.status === 'fulfilled') this.taskLists = byName(taskLists.value.lists.map(({ id, name }) => ({ id, name })), (l) => l.name);
     if (calendars.status === 'fulfilled') this.calendars = byName(calendars.value.sources.flatMap((x) => x.calendars.map(({ id, name }) => ({ id, name }))), (c) => c.name);
+    if (rules.status === 'fulfilled') this.automations = byName(rules.value.map(({ id, name }) => ({ id, name })), (a) => a.name);
     this.loaded = {
       caps: devices.status === 'fulfilled',
       modes: modes.status === 'fulfilled',
@@ -96,7 +105,8 @@ export class EditorEnv {
       users: users.status === 'fulfilled',
       roles: roles.status === 'fulfilled',
       taskLists: taskLists.status === 'fulfilled',
-      calendars: calendars.status === 'fulfilled'
+      calendars: calendars.status === 'fulfilled',
+      automations: rules.status === 'fulfilled'
     };
     // Groups and channels only enrich the notify editor: not loading them is no error.
     const [groups, channels] = await Promise.allSettled([
@@ -105,7 +115,7 @@ export class EditorEnv {
     ]);
     if (groups.status === 'fulfilled') this.notifyGroups = byName((groups.value.groups ?? []).map(({ id, name }) => ({ id, name })), (g) => g.name);
     if (channels.status === 'fulfilled') this.notifyChannels = [...(channels.value.channels ?? [])].sort();
-    const failed = [devices, modes, persons, users, roles, taskLists, calendars].find((r) => r.status === 'rejected');
+    const failed = [devices, modes, persons, users, roles, taskLists, calendars, rules].find((r) => r.status === 'rejected');
     if (failed) throw (failed as PromiseRejectedResult).reason;
   }
 
@@ -147,7 +157,8 @@ export class EditorEnv {
       role: (id) => this.roles.find((r) => r.id === id)?.name,
       taskList: (id) => this.taskLists.find((l) => l.id === id)?.name,
       calendar: (id) => this.calendars.find((c) => c.id === id)?.name,
-      task: (id) => Object.values(this.tasks).flat().find((x) => x.id === id)?.title
+      task: (id) => Object.values(this.tasks).flat().find((x) => x.id === id)?.title,
+      automation: (id) => this.automations.find((a) => a.id === id)?.name
     };
   }
 }

@@ -212,6 +212,8 @@ func (r *runner) evalLeaf(ctx context.Context, n *Node) condResult {
 		return condResult{t: triOf(r.trig.ID != "" && slices.Contains(n.IDs, r.trig.ID)), value: r.trig.ID}
 	case "calendar_active":
 		return r.calendarActive(ctx, n, now)
+	case "automation_active":
+		return r.automationActive(ctx, n)
 	default:
 		return condResult{t: triUndetermined, reason: ReasonUnsupported}
 	}

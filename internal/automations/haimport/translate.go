@@ -36,6 +36,16 @@ type Resolver interface {
 	Resolve(entityID string) (Cap, bool)
 }
 
+// AutomationResolver is implemented by a Resolver that also knows the rules
+// the HA automations (entities automation.*) became: automation.turn_on,
+// turn_off, toggle and states of automation entities are translated for the
+// ones it resolves (an automation not imported yet cannot be named).
+type AutomationResolver interface {
+	// ResolveAutomation returns the ID of the platform rule that the HA
+	// automation entity was imported as.
+	ResolveAutomation(entityID string) (string, bool)
+}
+
 // ResolverFunc is a Resolver as a function.
 type ResolverFunc func(entityID string) (Cap, bool)
 
@@ -551,6 +561,18 @@ func clockParts(v any) (h, m int, sec float64, ok bool) {
 		}
 	}
 	return h, m, sec, true
+}
+
+// resolveAutomation looks up the rule an HA automation entity was imported
+// as; one that is not (yet) imported is reported like an unknown entity.
+func (t *translator) resolveAutomation(entityID, path string) (string, bool) {
+	if ar, ok := t.res.(AutomationResolver); ok {
+		if id, found := ar.ResolveAutomation(entityID); found {
+			return id, true
+		}
+	}
+	t.gap(path, CodeUnknownEntity, entityID+": import this automation first")
+	return "", false
 }
 
 // resolve looks the entity up; an unknown one is reported at path.

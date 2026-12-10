@@ -17,6 +17,7 @@
     type Node
   } from '$lib/automations';
   import ActionList from './ActionList.svelte';
+  import AutomationPicker from './AutomationPicker.svelte';
   import CapabilityPicker from './CapabilityPicker.svelte';
   import ConditionEditor from './ConditionEditor.svelte';
   import DurationInput from './DurationInput.svelte';
@@ -375,6 +376,10 @@
     <ScriptField bind:source={() => str(node, 'source'), (v) => (node.source = v)} label={t('automations.fields.source')} issues={at('source')} />
   {:else if node.type === 'stop'}
     <p class="meta">{t('automations.stop_hint')}</p>
+  {:else if node.type === 'automation'}
+    <AutomationPicker bind:node {path} action />
+    <label class="field inline"><input type="checkbox" checked={node.continue_on_error === true} onchange={(e) => flag('continue_on_error', e.currentTarget.checked)} /> {t('automations.continue_on_error')}</label>
+    <p class="meta">{t('automations.switch_hint')}</p>
   {:else if node.type === 'task_create'}
     <div class="ae-grid">
       <Field label={t('automations.fields.list_id')} issues={at('list_id')}>

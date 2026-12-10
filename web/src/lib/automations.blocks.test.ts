@@ -88,5 +88,49 @@ describe('trigger ids and the trigger condition', () => {
   });
 });
 
+describe('switching automations', () => {
+  const known = { automationExists: (id: string) => id === 'r1' || id === 'r2' };
+  const sw = (extra: Record<string, unknown>) => ({ type: 'automation', automation_ids: ['r1'], ...extra });
+  const stop = [{ type: 'stop' }];
+
+  test('valid actions and conditions', () => {
+    const d = rule([{ type: 'interval', minutes: 5 }], [{ type: 'automation_active', automation_ids: ['r1', 'r2'], enabled: false }], [sw({ enabled: true }), sw({ toggle: true }), sw({ enabled: false, continue_on_error: true })]);
+    expect(codes(d, known)).toEqual([]);
+    expect(newNode('action', 'automation')).toEqual({ type: 'automation', automation_ids: [], enabled: false });
+    expect(newNode('condition', 'automation_active')).toEqual({ type: 'automation_active', automation_ids: [] });
+  });
+
+  test('findings', () => {
+    const at = (a: unknown) => codes(rule([{ type: 'interval', minutes: 5 }], [], [a]), known);
+    expect(at(sw({ automation_ids: [], enabled: true }))).toEqual(['missing_field@actions[0].automation_ids']);
+    expect(at(sw({ automation_ids: ['zz'], enabled: true }))).toEqual(['unknown_ref@actions[0].automation_ids[0]']);
+    expect(at(sw({ automation_ids: ['r1', 'r1'], enabled: true }))).toEqual(['invalid_value@actions[0].automation_ids[1]']);
+    expect(at(sw({}))).toEqual(['missing_field@actions[0].enabled']);
+    expect(at(sw({ enabled: true, toggle: true }))).toEqual(['invalid_value@actions[0].toggle']);
+    expect(codes(rule([{ type: 'interval', minutes: 5 }], [{ type: 'automation_active', automation_ids: ['r1'], toggle: true }], stop), known)).toEqual(['invalid_value@conditions[0].toggle']);
+  });
+
+  test('an action never names the rule itself, a condition may', () => {
+    const d = rule([{ type: 'interval', minutes: 5 }], [{ type: 'automation_active', automation_ids: ['r1'] }], [sw({ enabled: false })]);
+    d.id = 'r1';
+    expect(codes(d, known)).toEqual(['invalid_value@actions[0].automation_ids[0]']);
+  });
+
+  test('only for rules of administrators', () => {
+    const d = rule([{ type: 'interval', minutes: 5 }], [{ type: 'automation_active', automation_ids: ['r1'] }], [sw({ enabled: false })]);
+    const issues = validateDraft(d, { refs: { ...lookup, ...known }, ownerIsAdmin: false }).map((i) => `${i.code}@${i.path}`);
+    expect(issues).toEqual(['owner_not_admin@conditions[0]', 'owner_not_admin@actions[0]']);
+  });
+
+  test('summaries name the rules', () => {
+    const r: SummaryRefs = { ...refs, automation: (id) => (id === 'r1' ? 'Anwesenheit Küche' : undefined) };
+    expect(describeAction(r, sw({ enabled: false }) as never)).toBe('Automation Anwesenheit Küche ausschalten');
+    expect(describeAction(r, sw({ enabled: true }) as never)).toBe('Automation Anwesenheit Küche einschalten');
+    expect(describeAction(r, sw({ toggle: true, automation_ids: ['r1', 'zz'] }) as never)).toBe('Automation Anwesenheit Küche, (unbekannte Automation) umschalten');
+    expect(describeCondition(r, { type: 'automation_active', automation_ids: ['r1'] })).toBe('Automation Anwesenheit Küche ist an');
+    expect(describeCondition(r, { type: 'automation_active', automation_ids: ['r1'], enabled: false })).toBe('Automation Anwesenheit Küche ist aus');
+  });
+});
+
 // Used by the later blocks of this file.
 export { codes, describeAction, lookup, refs, rule };

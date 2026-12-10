@@ -85,7 +85,8 @@
             personExists: env.loaded.persons ? (pid) => env.persons.some((p) => p.id === pid) : undefined,
             userExists: env.loaded.users ? (uid) => env.users.some((u) => u.id === uid) : undefined,
             taskListExists: env.loaded.taskLists ? (lid) => env.taskLists.some((l) => l.id === lid) : undefined,
-            calendarExists: env.loaded.calendars ? (cid) => env.calendars.some((c) => c.id === cid) : undefined
+            calendarExists: env.loaded.calendars ? (cid) => env.calendars.some((c) => c.id === cid) : undefined,
+            automationExists: env.loaded.automations ? (aid) => env.automations.some((a) => a.id === aid) : undefined
           }
         })
       : []
@@ -103,6 +104,7 @@
     env.ownerIsAdmin = owner === me?.id ? !!me?.is_admin : (env.isEnabledAdmin(owner) ?? true);
     env.allowSecurity = draft?.allow_security ?? false;
     env.ruleKind = draft?.kind ?? 'event';
+    env.ruleId = draft?.id ?? '';
     env.triggerIds = draft?.kind === 'event' ? ((draft.definition.triggers ?? []) as { id?: unknown }[]).map((n) => (typeof n.id === 'string' ? n.id : '')).filter(Boolean) : [];
   });
   // A finding the core reported goes away when the draft changes.

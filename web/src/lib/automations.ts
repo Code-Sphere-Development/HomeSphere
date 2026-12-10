@@ -103,11 +103,13 @@ export const COMPARE_OPS = ['eq', 'ne', 'gt', 'lt', 'ge', 'le'] as const;
 export const OP_SYMBOL: Record<string, string> = { eq: '=', ne: '≠', gt: '>', lt: '<', ge: '≥', le: '≤' };
 
 export const TRIGGER_TYPES = ['state', 'event', 'time', 'sun', 'interval', 'mode', 'presence', 'health', 'availability', 'task_due', 'task_completed', 'calendar_event'] as const;
-export const CONDITION_TYPES = ['state', 'mode', 'presence', 'time_window', 'weekday', 'sun', 'and', 'or', 'not', 'script', 'calendar_active', 'trigger'] as const;
-export const ACTION_TYPES = ['command', 'set_mode', 'notify', 'delay', 'wait', 'if', 'choose', 'script', 'stop', 'task_create'] as const;
+export const CONDITION_TYPES = ['state', 'mode', 'presence', 'time_window', 'weekday', 'sun', 'and', 'or', 'not', 'script', 'calendar_active', 'trigger', 'automation_active'] as const;
+export const ACTION_TYPES = ['command', 'set_mode', 'notify', 'delay', 'wait', 'if', 'choose', 'script', 'stop', 'task_create', 'automation'] as const;
 /** Limits of trigger ids, as the core checks them. */
 export const TRIGGER_ID_MAX = 64;
 export const TRIGGER_IDS_MAX = 50;
+/** The most rules one automation node names. */
+export const AUTOMATION_IDS_MAX = 50;
 /** Task triggers: driven by the task lists, never awaited by a wait action. */
 export const TASK_TRIGGER_TYPES = ['task_due', 'task_completed'] as const;
 /** Limits of the calendar trigger and condition, as the core checks them. */
@@ -215,6 +217,10 @@ export function newNode(role: 'trigger' | 'condition' | 'action', type: string):
       return { type, edge: 'start', offset_min: 0 };
     case 'trigger':
       return { type, ids: [] };
+    case 'automation':
+      return { type, automation_ids: [], enabled: false };
+    case 'automation_active':
+      return { type, automation_ids: [] };
     case 'task_create':
       return { type, list_id: '', title: '', due_in_days: 0 };
     default:
@@ -517,6 +523,8 @@ export interface RefLookup {
   taskListExists?: (id: string) => boolean;
   /** Whether a calendar exists (the owner's level on it is the core's to judge). */
   calendarExists?: (id: string) => boolean;
+  /** Whether a rule exists (for the automation action and condition). */
+  automationExists?: (id: string) => boolean;
 }
 
 export interface ValidateOpts {
@@ -698,12 +706,29 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
           });
         break;
       }
+      case 'automation_active':
+        if (n.toggle) bad('invalid_value', `${path}.toggle`);
+        automationTargets(n, path, false);
+        break;
       case 'task_due':
       case 'task_completed':
         if (str(n, 'list_id')) taskListRef(str(n, 'list_id'), `${path}.list_id`);
         personRef(str(n, 'person_id'), `${path}.person_id`);
         break;
     }
+  }
+
+  /** The rules a switching node names: they exist, an action never names the rule itself, and the owner is an administrator. */
+  function automationTargets(n: Node, path: string, isAction: boolean) {
+    const ids = strings(n, 'automation_ids');
+    if (ids.length === 0) return bad('missing_field', `${path}.automation_ids`);
+    if (ids.length > AUTOMATION_IDS_MAX) return bad('invalid_value', `${path}.automation_ids`);
+    ids.forEach((id, i) => {
+      const p = `${path}.automation_ids[${i}]`;
+      if (!id || ids.indexOf(id) !== i || (isAction && id === d.id)) bad('invalid_value', p);
+      else if (refs.automationExists && !refs.automationExists(id)) bad('unknown_ref', p);
+    });
+    adminOwner(path);
   }
 
   function taskListRef(id: string, path: string) {
@@ -790,7 +815,7 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
   function action(n: unknown, path: string, depth: number) {
     if (!count(path, depth)) return;
     if (!isNode(n) || !(ACTION_TYPES as readonly string[]).includes(n.type)) return bad('unknown_type', path);
-    if (n.continue_on_error && n.type !== 'command' && n.type !== 'set_mode') bad('invalid_value', `${path}.continue_on_error`);
+    if (n.continue_on_error && n.type !== 'command' && n.type !== 'set_mode' && n.type !== 'automation') bad('invalid_value', `${path}.continue_on_error`);
     if (!missing(n.continue_on_timeout) && n.type !== 'wait') bad('invalid_value', `${path}.continue_on_timeout`);
     switch (n.type) {
       case 'command':
@@ -841,6 +866,11 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
         break;
       case 'task_create':
         taskCreate(n, path);
+        break;
+      case 'automation':
+        if (n.toggle === true && !missing(n.enabled)) bad('invalid_value', `${path}.toggle`);
+        else if (n.toggle !== true && typeof n.enabled !== 'boolean') bad('missing_field', `${path}.enabled`);
+        automationTargets(n, path, true);
         break;
     }
   }
@@ -934,6 +964,8 @@ export interface SummaryRefs {
   /** Name of a calendar, where known. */
   calendar?(id: string): string | undefined;
   task?(id: string): string | undefined;
+  /** Name of a rule, where known. */
+  automation?(id: string): string | undefined;
 }
 
 const capText = (r: SummaryRefs, id: unknown): string => {
@@ -1082,6 +1114,12 @@ function presenceText(r: SummaryRefs, n: Node, trigger: boolean): string {
   return t(`automations.sum.${trigger ? 'person_arrives' : 'person_home'}_${present ? 'present' : 'absent'}`, { name: who });
 }
 
+/** The rules of an automation node by name ("Anwesenheit Küche, Nachtmodus"). */
+const automationNames = (r: SummaryRefs, n: Node): string =>
+  strings(n, 'automation_ids')
+    .map((id) => r.automation?.(id) ?? t('automations.sum.unknown_automation'))
+    .join(', ') || '…';
+
 /** A condition as a phrase. */
 export function describeCondition(r: SummaryRefs, n: Node | null | undefined): string {
   if (!n) return '…';
@@ -1102,6 +1140,8 @@ export function describeCondition(r: SummaryRefs, n: Node | null | undefined): s
       return t('automations.sum.script_condition');
     case 'trigger':
       return t('automations.sum.trigger_is', { ids: strings(n, 'ids').join(', ') || '…' });
+    case 'automation_active':
+      return t(n.enabled === false ? 'automations.sum.automation_off' : 'automations.sum.automation_on', { names: automationNames(r, n) });
     case 'calendar_active': {
       const match = str(n, 'match').trim();
       return t(match ? 'automations.sum.calendar_active_match' : 'automations.sum.calendar_active', { match, calendars: calendarsText(r, n) });
@@ -1162,6 +1202,8 @@ export function describeAction(r: SummaryRefs, n: Node): string {
       return t('automations.sum.script');
     case 'stop':
       return t('automations.sum.stop');
+    case 'automation':
+      return t(n.toggle === true ? 'automations.sum.switch_toggle' : n.enabled === true ? 'automations.sum.switch_on' : 'automations.sum.switch_off', { names: automationNames(r, n) });
     case 'task_create':
       return t('automations.sum.task_create', { title: str(n, 'title') || '…', list: listName(r, str(n, 'list_id')), due: dueInDaysText(n.due_in_days) });
   }
@@ -1342,6 +1384,7 @@ export function describeTraceTrigger(r: SummaryRefs, tr: TriggerInfo | null): st
     default:
       s = stepTypeLabel(tr.type) + (name ? `: ${name}` : '');
   }
+  if (tr.id) s += ` [${tr.id}]`;
   return tr.simulated ? `${s} (${t('automations.trace.simulated')})` : s;
 }
 

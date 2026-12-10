@@ -51,6 +51,13 @@ type RefChecker interface {
 	PersonExists(ctx context.Context, id string) (bool, error)
 }
 
+// AutomationChecker tells whether a rule exists. Service implements it; a
+// RefChecker with it is asked as well. Without either, every rule is
+// unknown (fail closed).
+type AutomationChecker interface {
+	AutomationExists(ctx context.Context, id string) (bool, error)
+}
+
 // OwnerChecker is implemented by a RefChecker that knows the owners. A
 // RefChecker without it treats every owner as a non-administrator (fail
 // closed).
@@ -83,9 +90,9 @@ var (
 		"task_due": true, "task_completed": true, "calendar_event": true}
 	conditionTypes = map[string]bool{"state": true, "mode": true, "presence": true, "time_window": true,
 		"weekday": true, "sun": true, "and": true, "or": true, "not": true, "script": true, "calendar_active": true,
-		"trigger": true}
+		"trigger": true, "automation_active": true}
 	actionTypes = map[string]bool{"command": true, "set_mode": true, "notify": true, "delay": true, "wait": true,
-		"if": true, "choose": true, "script": true, "stop": true, "task_create": true}
+		"if": true, "choose": true, "script": true, "stop": true, "task_create": true, "automation": true}
 	compareOps = map[string]bool{"eq": true, "ne": true, "gt": true, "lt": true, "ge": true, "le": true}
 )
 
@@ -98,7 +105,16 @@ func Validate(a Automation, refs RefChecker) error {
 
 // ValidateContext is Validate with the context for the reference lookups.
 func ValidateContext(ctx context.Context, a Automation, refs RefChecker) error {
-	v := &validator{ctx: ctx, refs: refs, a: a, caps: map[string]capLookup{}, exists: map[string]bool{}}
+	return validateRule(ctx, a, refs, nil)
+}
+
+// validateRule is ValidateContext with the lookup of rules (nil: refs, if
+// it implements AutomationChecker).
+func validateRule(ctx context.Context, a Automation, refs RefChecker, autos AutomationChecker) error {
+	if autos == nil {
+		autos, _ = refs.(AutomationChecker)
+	}
+	v := &validator{ctx: ctx, refs: refs, a: a, autos: autos, caps: map[string]capLookup{}, exists: map[string]bool{}}
 	if err := v.rule(); err != nil {
 		return err
 	}
@@ -114,6 +130,7 @@ type capLookup struct {
 type validator struct {
 	ctx    context.Context
 	refs   RefChecker
+	autos  AutomationChecker
 	a      Automation
 	err    error
 	nodes  int
@@ -447,7 +464,53 @@ func (v *validator) leaf(n *Node, path string, trigger bool) {
 		v.script(n, path)
 	case "trigger":
 		v.triggerCondition(n, path)
+	case "automation_active":
+		if n.Toggle {
+			v.bad(CodeInvalidValue, path+".toggle", "toggle applies to the automation action only")
+		}
+		v.automationTargets(n, path, false)
 	}
+}
+
+// automationTargets checks the rules a node names (automation action:
+// self is refused, the rule's owner must be an administrator, as for
+// editing rules; the automation_active condition reads them as an
+// administrator as well, but may ask about itself).
+func (v *validator) automationTargets(n *Node, path string, action bool) {
+	if v.err != nil {
+		return
+	}
+	switch {
+	case len(n.AutomationIDs) == 0:
+		v.bad(CodeMissingField, path+".automation_ids", "at least one rule is required")
+		return
+	case len(n.AutomationIDs) > MaxAutomationIDs:
+		v.bad(CodeInvalidValue, path+".automation_ids", "at most %d rules", MaxAutomationIDs)
+		return
+	}
+	seen := map[string]bool{}
+	for i, id := range n.AutomationIDs {
+		p := fmt.Sprintf("%s.automation_ids[%d]", path, i)
+		switch {
+		case id == "":
+			v.bad(CodeInvalidValue, p, "rule id is empty")
+		case seen[id]:
+			v.bad(CodeInvalidValue, p, "rule %q is named twice", id)
+		case action && id == v.a.ID:
+			v.bad(CodeInvalidValue, p, "a rule cannot switch itself")
+		case !v.automationExists(id):
+			v.refFail(p, "automation", id)
+		}
+		seen[id] = true
+	}
+	v.adminOwner(path, "switching rules and reading their state is limited to administrators")
+}
+
+func (v *validator) automationExists(id string) bool {
+	if v.autos == nil {
+		return false
+	}
+	return v.exist("automation", id, v.autos.AutomationExists)
 }
 
 // triggerID checks the optional ID of a trigger of the rule: a short
@@ -553,8 +616,8 @@ func (v *validator) action(n *Node, path string, depth int) {
 		v.bad(CodeUnknownType, path, "unknown action type %q", n.Type)
 		return
 	}
-	if n.ContinueOnError && n.Type != "command" && n.Type != "set_mode" {
-		v.bad(CodeInvalidValue, path+".continue_on_error", "continue_on_error applies to command and set_mode only")
+	if n.ContinueOnError && n.Type != "command" && n.Type != "set_mode" && n.Type != "automation" {
+		v.bad(CodeInvalidValue, path+".continue_on_error", "continue_on_error applies to command, set_mode and automation only")
 	}
 	if n.ContinueOnTimeout != nil && n.Type != "wait" {
 		v.bad(CodeInvalidValue, path+".continue_on_timeout", "continue_on_timeout applies to wait only")
@@ -620,8 +683,22 @@ func (v *validator) action(n *Node, path string, depth int) {
 		v.script(n, path)
 	case "task_create":
 		v.taskCreate(n, path)
+	case "automation":
+		v.automationAction(n, path)
 	case "stop":
 	}
+}
+
+// automationAction checks an automation action: the rules and exactly one of
+// enabled (on or off) and toggle.
+func (v *validator) automationAction(n *Node, path string) {
+	switch {
+	case n.Toggle && n.Enabled != nil:
+		v.bad(CodeInvalidValue, path+".toggle", "toggle and enabled exclude each other")
+	case !n.Toggle && n.Enabled == nil:
+		v.bad(CodeMissingField, path+".enabled", "enabled (true or false) or toggle is required")
+	}
+	v.automationTargets(n, path, true)
 }
 
 // taskFilter checks the optional filters of a task trigger: the rule's
