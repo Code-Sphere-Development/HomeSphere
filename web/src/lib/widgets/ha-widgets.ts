@@ -77,6 +77,16 @@ export function climateHeating(reported: unknown): boolean {
   return now === undefined || target === undefined || now < target;
 }
 
+/**
+ * Whether a thermostat tile is tinted (all sizes alike): only when the tile
+ * has an `active_color` set AND the thermostat is heating (`climateHeating`).
+ * Without `active_color` no size is ever tinted (a thermostat is "on" all the
+ * time; the state line already says "Heizen").
+ */
+export function climateTinted(config: Record<string, unknown>, reported: unknown): boolean {
+  return (ACTIVE_COLORS as readonly unknown[]).includes(config.active_color) && climateHeating(reported);
+}
+
 // ------------------------------------------------------------------- Timer
 
 export type TimerStatus = 'idle' | 'active' | 'paused';

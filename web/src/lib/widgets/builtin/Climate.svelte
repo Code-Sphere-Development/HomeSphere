@@ -5,16 +5,18 @@
   import { formatNumber } from '$lib/i18n';
   import { iconPath } from '$lib/icons';
   import type { WidgetProps } from '../contract';
-  import { climateHeating, tileStyle } from '../ha-widgets';
+  import { climateTinted, tileStyle } from '../ha-widgets';
   import { isReadOnly, tileName, unavailableReason } from './describe';
   import Tile from './Tile.svelte';
   import TileBody from './TileBody.svelte';
 
   /**
    * `climate`: current temperature and mode; the target is changed with −/+
-   * on the tile (two rows or more). One row: like a plain tile. The mode is
-   * written out, the tile is not filled (a thermostat is "on" all the time).
-   * While it heats (hvac_action / mode heat) the tile gets a warm accent.
+   * on the tile. One row high: the same card, only flatter (name small,
+   * "actual · mode" bold, "− Soll x +" on the right). Two cells wide: name and
+   * target only. The mode is written out. Tint (every size alike): only with
+   * `active_color` set and while it heats (hvac_action "heating", else mode
+   * heat below the target); without `active_color` the tile is never tinted.
    * Pill style (`style`: "pill"): one row with −/+ inline, also one row high;
    * `layout` "vertical": symbol above the name.
    */
@@ -28,7 +30,7 @@
   const oneRow = $derived(props.size.h < 2 && !look.pill && !look.vertical);
   /** Two cells wide: name and target only. */
   const tight = $derived(oneRow && props.size.w < 3);
-  const heating = $derived(s ? climateHeating(s.reported) : false);
+  const heating = $derived(s ? climateTinted(props.config, s.reported) : false);
   const mode = $derived(s ? str(s.reported, 'mode') : undefined);
   const target = $derived(s ? num(s.reported, 'target_temperature') : undefined);
   const now = $derived(s ? num(s.reported, 'current_temperature') : undefined);
@@ -70,7 +72,7 @@
     unavailable={s.availability === 'unavailable'}
     reason={unavailableReason(s, host.t)}
     readOnly={isReadOnly(props.readOnly, b.cap)}
-    scale={look.pill || oneRow ? 'm' : 'l'}
+    scale={look.pill ? 'm' : 'l'}
     pill={look.pill}
     row={oneRow}
     nosym={tight}
@@ -81,7 +83,7 @@
     warm={heating}
   >
     {#snippet children()}
-      <div class="adjust" class:compact={look.pill || oneRow} class:force={tight && props.config.show_state === false}>
+      <div class="adjust" class:compact={look.pill || oneRow} class:stack={oneRow} class:force={tight && props.config.show_state === false}>
         {#if canSet && target !== undefined}
           <button
             type="button"
@@ -93,7 +95,7 @@
           </button>
         {/if}
         <span class="target">
-          {#if !look.pill && !oneRow}<span class="label">{host.t('tile.target')}</span>{/if}
+          {#if !look.pill}<span class="label">{host.t('tile.target')}</span>{/if}
           {target !== undefined ? deg(target) : '–'}
         </span>
         {#if canSet && target !== undefined}
@@ -128,6 +130,17 @@
   .compact button {
     width: 2.25rem;
     height: 2.25rem;
+  }
+  /* One row: "Soll" above the number (no extra width, the label stays for screen readers too). */
+  .stack .target {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    line-height: 1.2;
+  }
+  .stack .label {
+    margin: 0;
+    font-size: var(--font-size-xs, 0.75rem);
   }
   /* A tight row without a state line: the target number stays visible. */
   .adjust.force .target {
