@@ -10,10 +10,19 @@ import (
 
 // Dispatch applies a command to the helper capability extCapID (the
 // plugin-side half of devices.Dispatcher for plugin "helpers"): turn_on,
-// turn_off and toggle for switch modes, select_option for select modes. The
+// turn_off and toggle for switch modes, select_option for select modes,
+// set_value for numbers, select_option (active, paused, idle) for timers. The
 // new value is persisted and reported back, so Execute's desired state is
 // confirmed at once.
 func (s *Service) Dispatch(ctx context.Context, extCapID string, cmd devices.Command) error {
+	if id, ok := strings.CutPrefix(extCapID, extTimerPrefix); ok {
+		return s.dispatchTimer(ctx, id, cmd) // takes the lock itself
+	}
+	if id, ok := strings.CutPrefix(extCapID, extNumberPrefix); ok {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.dispatchNumber(ctx, id, cmd)
+	}
 	id, ok := strings.CutPrefix(extCapID, extModePrefix)
 	if !ok {
 		return fmt.Errorf("%w: unknown helper capability %q", devices.ErrNotFound, extCapID)

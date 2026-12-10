@@ -817,11 +817,11 @@ func (t *translator) stateTrigger(m map[string]any, path string) []automations.N
 		case c.Type == "event":
 			t.gap(path, CodeUnsupportedOption, id+": state of an event entity")
 		case attr == "" && toV == "unavailable":
-			if forSecs > 0 || fromV != nil {
-				t.gap(path, CodeUnsupportedOption, "unavailable with for/from")
+			if fromV != nil {
+				t.gap(path, CodeUnsupportedOption, "unavailable with from")
 				continue
 			}
-			out = append(out, t.one(path, automations.Node{Type: "availability", CapabilityID: c.ID, To: "unavailable"})...)
+			out = append(out, t.one(path, automations.Node{Type: "availability", CapabilityID: c.ID, To: "unavailable", ForSeconds: forSecs})...)
 		case toV == nil:
 			out = append(out, t.one(path, automations.Node{Type: "state", CapabilityID: c.ID})...)
 		default:

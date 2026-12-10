@@ -119,6 +119,12 @@ func (r registryRefs) ModeExists(ctx context.Context, id string) (bool, error) {
 	return found(err, helpers.ErrNotFound)
 }
 
+// TimerExists implements TimerChecker.
+func (r registryRefs) TimerExists(ctx context.Context, id string) (bool, error) {
+	_, err := r.h.Timer(ctx, id)
+	return found(err, helpers.ErrNotFound)
+}
+
 func (r registryRefs) PersonExists(ctx context.Context, id string) (bool, error) {
 	_, err := r.h.Person(ctx, id)
 	return found(err, helpers.ErrNotFound)

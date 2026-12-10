@@ -11,10 +11,12 @@
     num,
     str,
     strings,
+    TIMER_STATES,
     WEEKDAYS,
     type Node
   } from '$lib/automations';
   import AutomationPicker from './AutomationPicker.svelte';
+  import TimerPicker from './TimerPicker.svelte';
   import CalendarFilter from './CalendarFilter.svelte';
   import Field from './Field.svelte';
   import ScriptField from './ScriptField.svelte';
@@ -168,6 +170,15 @@
     </div>
   {:else if node.type === 'script'}
     <ScriptField bind:source={() => str(node, 'source'), (v) => (node.source = v)} label={t('automations.fields.source_condition')} issues={at('source')} />
+  {:else if node.type === 'timer'}
+    <div class="ae-grid">
+      <TimerPicker bind:node {path} />
+      <Field label={t('automations.fields.to_cond')} issues={at('to')}>
+        <select value={str(node, 'to')} onchange={(e) => (node.to = e.currentTarget.value)}>
+          {#each TIMER_STATES as s (s)}<option value={s}>{t(`automations.timer_states.${s}`)}</option>{/each}
+        </select>
+      </Field>
+    </div>
   {:else if node.type === 'automation_active'}
     <AutomationPicker bind:node {path} />
     <p class="meta">{t('automations.automation_active_hint')}</p>
@@ -198,7 +209,7 @@
     {#each at('items') as i (i.code)}<span class="error" role="alert">{t(`automations.errors.${i.code}`, { field: t('automations.fields.items') })}</span>{/each}
   {/if}
 
-  {#if ['state', 'mode', 'presence'].includes(node.type)}
+  {#if ['state', 'mode', 'presence', 'timer'].includes(node.type)}
     <details class="ae-adv" open={node.on_undetermined !== undefined}>
       <summary>{t('automations.advanced')}</summary>
       <Field label={t('automations.fields.on_undetermined')} hint={t('automations.on_undetermined_hint')}>

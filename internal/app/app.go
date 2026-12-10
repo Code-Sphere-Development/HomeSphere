@@ -990,6 +990,11 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.autoEngine.Close()
+	// Timers that ran out while the core was down finish now, so the rules
+	// listening for them see it.
+	if err := a.helpers.ResumeTimers(context.Background()); err != nil {
+		return err
+	}
 	// The task history older than tasks.history_days is pruned daily;
 	// task reminders run while the notifier is up (stopped before it);
 	// the task triggers of automations fire while the engine runs.

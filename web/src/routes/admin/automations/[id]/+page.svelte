@@ -86,7 +86,8 @@
             userExists: env.loaded.users ? (uid) => env.users.some((u) => u.id === uid) : undefined,
             taskListExists: env.loaded.taskLists ? (lid) => env.taskLists.some((l) => l.id === lid) : undefined,
             calendarExists: env.loaded.calendars ? (cid) => env.calendars.some((c) => c.id === cid) : undefined,
-            automationExists: env.loaded.automations ? (aid) => env.automations.some((a) => a.id === aid) : undefined
+            automationExists: env.loaded.automations ? (aid) => env.automations.some((a) => a.id === aid) : undefined,
+            timerExists: env.loaded.timers ? (tid) => env.timers.some((x) => x.id === tid) : undefined
           }
         })
       : []

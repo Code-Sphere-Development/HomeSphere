@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from 'vitest';
 import {
   describeAction,
   describeCondition,
+  describeTrigger,
   newDraft,
   newNode,
   PLACEHOLDERS,
@@ -155,6 +156,63 @@ describe('message placeholders', () => {
       setLocale(loc);
       for (const p of [...PLACEHOLDERS, 'state']) expect(t(`automations.placeholder.${p}`), `${loc} ${p}`).not.toBe(`automations.placeholder.${p}`);
     }
+  });
+});
+
+describe('timers and waiting triggers', () => {
+  const known = { timerExists: (id: string) => id === 't1' };
+  const trig = [{ type: 'interval', minutes: 5 }];
+  const act = (extra: Record<string, unknown>) => ({ type: 'timer', timer_id: 't1', action: 'start', ...extra });
+
+  test('valid timer nodes', () => {
+    const d = rule([...trig, { type: 'timer_finished', timer_id: 't1' }], [{ type: 'timer', timer_id: 't1', to: 'active' }], [act({}), act({ seconds: 90 }), act({ action: 'pause' }), act({ action: 'cancel', continue_on_error: true }), act({ action: 'finish' })]);
+    expect(codes(d, known)).toEqual([]);
+    expect(newNode('action', 'timer')).toEqual({ type: 'timer', timer_id: '', action: 'start' });
+    expect(newNode('condition', 'timer')).toEqual({ type: 'timer', timer_id: '', to: 'active' });
+    expect(newNode('trigger', 'timer_finished')).toEqual({ type: 'timer_finished', timer_id: '' });
+  });
+
+  test('findings', () => {
+    const at = (a: unknown) => codes(rule(trig, [], [a]), known);
+    expect(at(act({ timer_id: 'zz' }))).toEqual(['unknown_ref@actions[0].timer_id']);
+    expect(at(act({ timer_id: '' }))).toEqual(['missing_field@actions[0].timer_id']);
+    expect(at(act({ action: '' }))).toEqual(['missing_field@actions[0].action']);
+    expect(at(act({ action: 'reset' }))).toEqual(['invalid_value@actions[0].action']);
+    expect(at(act({ action: 'pause', seconds: 5 }))).toEqual(['invalid_value@actions[0].seconds']);
+    expect(at(act({ seconds: -1 }))).toEqual(['invalid_value@actions[0].seconds']);
+    expect(codes(rule([{ type: 'timer_finished', timer_id: 'zz' }]), known)).toEqual(['unknown_ref@triggers[0].timer_id']);
+    expect(codes(rule(trig, [{ type: 'timer', timer_id: 't1', to: 'done' }]), known)).toEqual(['invalid_value@conditions[0].to']);
+    expect(codes(rule(trig, [{ type: 'timer', timer_id: 't1' }]), known)).toEqual(['missing_field@conditions[0].to']);
+    // Without the timer list (not loaded) nothing is judged unknown.
+    expect(codes(rule(trig, [], [act({ timer_id: 'zz' })]))).toEqual([]);
+  });
+
+  test('a wait cannot await a timer or a duration; a wait on a timer state needs no timeout', () => {
+    const wait = (until: unknown, extra: Record<string, unknown> = {}) => [{ type: 'wait', until, timeout_seconds: 60, ...extra }];
+    expect(codes(rule(trig, [], wait({ type: 'timer_finished', timer_id: 't1' })), known)).toEqual(['invalid_value@actions[0].until']);
+    expect(codes(rule(trig, [], wait({ type: 'availability', capability_id: 'c-lamp', to: 'unavailable', for_seconds: 60 })), known)).toEqual(['invalid_value@actions[0].until.for_seconds']);
+    expect(codes(rule(trig, [], wait({ type: 'timer', timer_id: 't1', to: 'idle' }, { timeout_seconds: 0 })), known)).toEqual([]);
+  });
+
+  test('for_seconds of availability and health triggers', () => {
+    const t = (n: Record<string, unknown>) => codes(rule([n]), known);
+    expect(t({ type: 'availability', capability_id: 'c-lamp', to: 'unavailable', for_seconds: 1800 })).toEqual([]);
+    expect(t({ type: 'health', kind: 'unavailable', for_seconds: 600 })).toEqual([]);
+    expect(t({ type: 'availability', capability_id: 'c-lamp', to: 'unavailable', for_seconds: -1 })).toEqual(['invalid_value@triggers[0].for_seconds']);
+    expect(t({ type: 'health', kind: 'unavailable', for_seconds: 7 * 86400 + 1 })).toEqual(['invalid_value@triggers[0].for_seconds']);
+    expect(t({ type: 'health', kind: 'mass_outage', for_seconds: 60 })).toEqual(['invalid_value@triggers[0].for_seconds']);
+    expect(t({ type: 'health', kind: 'command_unconfirmed', for_seconds: 60 })).toEqual(['invalid_value@triggers[0].for_seconds']);
+  });
+
+  test('summaries', () => {
+    const r: SummaryRefs = { ...refs, timer: (id) => (id === 't1' ? 'Waschmaschine' : undefined) };
+    expect(describeTrigger(r, { type: 'timer_finished', timer_id: 't1' })).toBe('Timer Waschmaschine abläuft');
+    expect(describeTrigger(r, { type: 'timer_finished', timer_id: 'zz' })).toBe('Timer (unbekannter Timer) abläuft');
+    expect(describeCondition(r, { type: 'timer', timer_id: 't1', to: 'paused' })).toBe('Timer Waschmaschine ist pausiert');
+    expect(describeAction(r, act({ seconds: 5400 }) as never)).toBe('Timer Waschmaschine starten (1 h 30 min)');
+    expect(describeAction(r, act({ action: 'finish' }) as never)).toBe('Timer Waschmaschine beenden');
+    expect(describeTrigger(r, { type: 'availability', capability_id: 'c-lamp', to: 'unavailable', for_seconds: 1800 })).toContain('30 min');
+    expect(describeTrigger(r, { type: 'health', kind: 'unavailable' })).not.toContain('mindestens');
   });
 });
 

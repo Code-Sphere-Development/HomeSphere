@@ -1258,6 +1258,32 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
   existieren (`unknown_ref`). Die Platzhalter gelten auch für `ctx.notify` in Skripten. Im Editor stehen sie als Liste
   unter dem Text („Platzhalter“) und lassen sich einfügen.
 
+- **Zahlen-Helfer** (Verwaltung → Helfer → Zahlen; wie `input_number`): Name, Minimum, Maximum, Schrittweite (Standard 1),
+  Einheit und ein Wert, der einen Neustart übersteht. Eine Zahl ist ein virtuelles Gerät mit einer Fähigkeit vom Typ
+  `number` (Befehl `set_value`); wer sie setzen darf, regeln die normalen Rechte. Werte außerhalb von Min und Max lehnt
+  der Befehl ab, andere werden auf die Schrittweite gerundet; ändert man die Grenzen, rückt der Wert in den neuen Bereich.
+  In Automationen setzt man sie mit der Aktion „Gerät steuern“ (`set_value`) und vergleicht sie mit einer Bedingung oder
+  einem Auslöser „Gerätezustand“ (`op`: `gt`, `lt`, …). Die Tabelle ist nach Name sortiert (änderbar).
+- **Timer-Helfer** (Verwaltung → Helfer → Timer; wie `timer`): Name und Dauer (1 s bis 7 Tage). Zustände `idle` (bereit),
+  `active` (läuft bis `finishes_at`), `paused` (Restzeit bleibt). Als Gerät: eine Auswahl „Zustand“ (`select_option` mit
+  `active` = starten/fortsetzen, `paused`, `idle` = abbrechen; gemeldet werden außerdem `remaining`, `duration`,
+  `finishes_at`) und ein Ereignis „abgelaufen“ (`finished`). **Aktion „Timer steuern“**
+  (`{"type":"timer","timer_id":"…","action":"start|pause|cancel|finish","seconds":90}`, `seconds` nur bei `start`, 0/leer =
+  Dauer des Timers): Starten auf einem aktiven Timer startet neu, auf einem pausierten setzt es mit der Restzeit fort (außer
+  mit `seconds`); „Abbrechen“ endet ohne Ablauf-Ereignis, „Beenden“ löst es sofort aus. Der Besitzer der Regel braucht auf
+  dem Timer **Steuern** (sonst `no_right`); die Aktion steht im Protokoll (`timer.<aktion>`, Akteur „Automation <Name>“).
+  **Auslöser „Timer läuft ab“** (`{"type":"timer_finished","timer_id":"…"}`; kein „Warten auf“) und **Bedingung
+  „Timer-Zustand“** (`{"type":"timer","timer_id":"…","to":"active"}`). **Neustart:** das Ende steht in der Datenbank; ein
+  laufender Timer läuft weiter, ein pausierter behält die Restzeit, und einer, der bei ausgeschaltetem Kern ablief, meldet
+  „abgelaufen“, sobald die Automationen nach dem Start laufen. Löschen eines laufenden Timers endet ihn ohne Ereignis.
+  Die Migration `0068_helper_numbers_timers.sql` legt nur zwei neue Tabellen an; vorhandene Daten bleiben unberührt.
+- **Dauer an Erreichbarkeit und Gesundheit:** Die Auslöser „Erreichbarkeit“ (`availability`) und „Gesundheitsproblem“
+  (`health`) haben ein optionales `for_seconds`: sie feuern erst, wenn das Gerät so lange nicht (bzw. wieder) erreichbar
+  bleibt oder das Problem so lange offen bleibt (zum Beispiel „Wasserleck-Sensor 30 Minuten offline“). Wird der Zustand
+  vorher beendet (Gerät kommt zurück, Problem gelöst), entfällt der Lauf. Nicht verfügbar für `mass_outage` und
+  `command_unconfirmed` (sie werden nie „gelöst“); „Warten auf“ kennt keine Dauer. Nach einem Neustart des Kerns laufen
+  wartende Zeiten nicht weiter (wie bei „Gerätezustand“ mit Dauer).
+
 ### Standard-Regeln
 
 Beim Start legt der Kern fünf Regeln an: Wasserleck, verstummte Geräte, schwache Batterien, Massenausfall und offene
@@ -1514,6 +1540,10 @@ nichts verändert, und HA-Automationen laufen dort weiter.
   übernehmen, dann die Regel, die sie schaltet); sonst eine Lücke `unknown_entity`. `turn_off` mit `stop_actions: false`,
   `automation.trigger` und andere Daten fallen als Lücke weg. Der Besitzer der importierten Regel (der Importierende)
   ist Administrator.
+- **Zahlen und Dauer:** `input_number.set_value` wird zu `set_value` auf der Zahl, wenn die Brücke die Entität als Gerät
+  kennt; `state … to: unavailable` mit `for` wird zum Auslöser „Erreichbarkeit“ mit Dauer (`for_seconds`). `timer.*`-Aufrufe
+  gibt es als Lücke (`unsupported_service`): Timer-Helfer lassen sich nicht automatisch zuordnen, die Aktion „Timer
+  steuern“ legt man von Hand an.
 
 ## Kalender
 

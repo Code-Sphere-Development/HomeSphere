@@ -222,6 +222,8 @@ func (r *runner) action(ctx context.Context, n *Node, path string) bool {
 		return !r.taskCreate(ctx, n, path)
 	case "automation":
 		return !r.automationAction(ctx, n, path) && !n.ContinueOnError
+	case "timer":
+		return !r.timerAction(ctx, n, path) && !n.ContinueOnError
 	default:
 		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonUnsupported})
 	}

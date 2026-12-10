@@ -22,6 +22,10 @@ export interface CalendarRef {
   id: string;
   name: string;
 }
+export interface TimerRef {
+  id: string;
+  name: string;
+}
 export interface AutomationRef {
   id: string;
   name: string;
@@ -69,18 +73,20 @@ export class EditorEnv {
   /** The rule being edited ('' while it is new) and all rules by name: what the switching action and condition can name. */
   ruleId = $state('');
   automations = $state<AutomationRef[]>([]);
+  /** The timer helpers by name. */
+  timers = $state<TimerRef[]>([]);
   triggerIds = $state<string[]>([]);
 
   /** Loads what rules refer to (devices, modes, persons, users, roles); throws on a failed request. */
   /** Which reference lists could be loaded; a list that failed is not used to judge references or owners. */
-  loaded = $state({ caps: false, modes: false, persons: false, users: false, roles: false, taskLists: false, calendars: false, automations: false });
+  loaded = $state({ caps: false, modes: false, persons: false, users: false, roles: false, taskLists: false, calendars: false, automations: false, timers: false });
 
   /**
    * Loads what rules refer to (devices, modes, persons, users, roles, task lists).
    * One failed request does not discard the others; the first error is thrown afterwards.
    */
   async load(): Promise<void> {
-    const [devices, modes, persons, users, roles, taskLists, calendars, rules] = await Promise.allSettled([
+    const [devices, modes, persons, users, roles, taskLists, calendars, rules, timers] = await Promise.allSettled([
       loadDevices(),
       request<{ modes: ModeRef[] }>('GET', '/admin/modes'),
       request<{ persons: PersonRef[] }>('GET', '/admin/persons'),
@@ -88,7 +94,8 @@ export class EditorEnv {
       listRoles(),
       request<{ lists: TaskListRef[] }>('GET', '/admin/tasks/lists'),
       request<{ sources: { calendars: CalendarRef[] }[] }>('GET', '/admin/calendars/sources'),
-      listAutomations()
+      listAutomations(),
+      request<{ timers: TimerRef[] }>('GET', '/admin/timers')
     ]);
     if (devices.status === 'fulfilled') this.caps = capRefs(devices.value);
     if (modes.status === 'fulfilled') this.modes = modes.value.modes;
@@ -98,6 +105,7 @@ export class EditorEnv {
     if (taskLists.status === 'fulfilled') this.taskLists = byName(taskLists.value.lists.map(({ id, name }) => ({ id, name })), (l) => l.name);
     if (calendars.status === 'fulfilled') this.calendars = byName(calendars.value.sources.flatMap((x) => x.calendars.map(({ id, name }) => ({ id, name }))), (c) => c.name);
     if (rules.status === 'fulfilled') this.automations = byName(rules.value.map(({ id, name }) => ({ id, name })), (a) => a.name);
+    if (timers.status === 'fulfilled') this.timers = byName(timers.value.timers.map(({ id, name }) => ({ id, name })), (x) => x.name);
     this.loaded = {
       caps: devices.status === 'fulfilled',
       modes: modes.status === 'fulfilled',
@@ -106,7 +114,8 @@ export class EditorEnv {
       roles: roles.status === 'fulfilled',
       taskLists: taskLists.status === 'fulfilled',
       calendars: calendars.status === 'fulfilled',
-      automations: rules.status === 'fulfilled'
+      automations: rules.status === 'fulfilled',
+      timers: timers.status === 'fulfilled'
     };
     // Groups and channels only enrich the notify editor: not loading them is no error.
     const [groups, channels] = await Promise.allSettled([
@@ -115,7 +124,7 @@ export class EditorEnv {
     ]);
     if (groups.status === 'fulfilled') this.notifyGroups = byName((groups.value.groups ?? []).map(({ id, name }) => ({ id, name })), (g) => g.name);
     if (channels.status === 'fulfilled') this.notifyChannels = [...(channels.value.channels ?? [])].sort();
-    const failed = [devices, modes, persons, users, roles, taskLists, calendars, rules].find((r) => r.status === 'rejected');
+    const failed = [devices, modes, persons, users, roles, taskLists, calendars, rules, timers].find((r) => r.status === 'rejected');
     if (failed) throw (failed as PromiseRejectedResult).reason;
   }
 
@@ -158,7 +167,8 @@ export class EditorEnv {
       taskList: (id) => this.taskLists.find((l) => l.id === id)?.name,
       calendar: (id) => this.calendars.find((c) => c.id === id)?.name,
       task: (id) => Object.values(this.tasks).flat().find((x) => x.id === id)?.title,
-      automation: (id) => this.automations.find((a) => a.id === id)?.name
+      automation: (id) => this.automations.find((a) => a.id === id)?.name,
+      timer: (id) => this.timers.find((x) => x.id === id)?.name
     };
   }
 }

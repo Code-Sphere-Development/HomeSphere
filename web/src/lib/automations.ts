@@ -102,9 +102,9 @@ export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as con
 export const COMPARE_OPS = ['eq', 'ne', 'gt', 'lt', 'ge', 'le'] as const;
 export const OP_SYMBOL: Record<string, string> = { eq: '=', ne: '≠', gt: '>', lt: '<', ge: '≥', le: '≤' };
 
-export const TRIGGER_TYPES = ['state', 'event', 'time', 'sun', 'interval', 'mode', 'presence', 'health', 'availability', 'task_due', 'task_completed', 'calendar_event'] as const;
-export const CONDITION_TYPES = ['state', 'mode', 'presence', 'time_window', 'weekday', 'sun', 'and', 'or', 'not', 'script', 'calendar_active', 'trigger', 'automation_active'] as const;
-export const ACTION_TYPES = ['command', 'set_mode', 'notify', 'delay', 'wait', 'if', 'choose', 'script', 'stop', 'task_create', 'automation'] as const;
+export const TRIGGER_TYPES = ['state', 'event', 'time', 'sun', 'interval', 'mode', 'presence', 'health', 'availability', 'task_due', 'task_completed', 'calendar_event', 'timer_finished'] as const;
+export const CONDITION_TYPES = ['state', 'mode', 'presence', 'time_window', 'weekday', 'sun', 'and', 'or', 'not', 'script', 'calendar_active', 'trigger', 'automation_active', 'timer'] as const;
+export const ACTION_TYPES = ['command', 'set_mode', 'notify', 'delay', 'wait', 'if', 'choose', 'script', 'stop', 'task_create', 'automation', 'timer'] as const;
 /** The placeholders of a notify action's title and body (the core fills them in; {state:<capability id>} is the open one). */
 export const PLACEHOLDERS = ['device', 'capability', 'area', 'value', 'time', 'date', 'trigger_id'] as const;
 const STATE_PLACEHOLDER_RE = /\{state:([A-Za-z0-9_-]{1,64})\}/g;
@@ -126,6 +126,11 @@ export const CALENDAR_IDS_MAX = 50;
 export const TASK_TITLE_MAX = 200;
 export const TASK_NOTES_MAX = 4000;
 export const TASK_DUE_DAYS_MAX = 365;
+/** The actions of the timer action. */
+export const TIMER_ACTIONS = ['start', 'pause', 'cancel', 'finish'] as const;
+export const TIMER_STATES = ['idle', 'active', 'paused'] as const;
+/** Health kinds that are never resolved: a health trigger cannot wait on them (for_seconds). */
+export const UNRESOLVED_HEALTH_KINDS = ['mass_outage', 'command_unconfirmed'];
 /** Triggers a wait action can await besides the conditions. */
 export const AWAIT_TRIGGER_TYPES = ['event', 'availability', 'health'] as const;
 
@@ -227,6 +232,10 @@ export function newNode(role: 'trigger' | 'condition' | 'action', type: string):
       return { type, automation_ids: [], enabled: false };
     case 'automation_active':
       return { type, automation_ids: [] };
+    case 'timer_finished':
+      return { type, timer_id: '' };
+    case 'timer':
+      return role === 'action' ? { type, timer_id: '', action: 'start' } : { type, timer_id: '', to: 'active' };
     case 'task_create':
       return { type, list_id: '', title: '', due_in_days: 0 };
     default:
@@ -531,6 +540,8 @@ export interface RefLookup {
   calendarExists?: (id: string) => boolean;
   /** Whether a rule exists (for the automation action and condition). */
   automationExists?: (id: string) => boolean;
+  /** Whether a timer helper exists. */
+  timerExists?: (id: string) => boolean;
 }
 
 export interface ValidateOpts {
@@ -547,7 +558,7 @@ const missing = (v: unknown) => v === undefined || v === null;
 
 /** Reads a capability state (so a wait on it is re-checked on changes). */
 function readsCapability(n: Node): boolean {
-  if (n.type === 'state' || n.type === 'mode' || n.type === 'presence') return true;
+  if (n.type === 'state' || n.type === 'mode' || n.type === 'presence' || n.type === 'timer') return true;
   return ['and', 'or', 'not'].includes(n.type) && list(n, 'items').some(readsCapability);
 }
 
@@ -672,10 +683,21 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
         else if (isPlatformHealthKind(str(n, 'kind'))) adminOwner(`${path}.kind`);
         if (str(n, 'plugin_id')) adminOwner(`${path}.plugin_id`);
         if (str(n, 'capability_id')) capRef(n.capability_id, `${path}.capability_id`);
+        forSeconds(n, path);
+        if (num(n, 'for_seconds') > 0 && UNRESOLVED_HEALTH_KINDS.includes(str(n, 'kind'))) bad('invalid_value', `${path}.for_seconds`);
         break;
       case 'availability':
         capRef(n.capability_id, `${path}.capability_id`);
         if (!['available', 'unavailable'].includes(str(n, 'to'))) bad('invalid_value', `${path}.to`);
+        forSeconds(n, path);
+        break;
+      case 'timer_finished':
+        timerRef(n.timer_id, `${path}.timer_id`);
+        break;
+      case 'timer':
+        timerRef(n.timer_id, `${path}.timer_id`);
+        if (blank(n.to)) bad('missing_field', `${path}.to`);
+        else if (!(TIMER_STATES as readonly string[]).includes(str(n, 'to'))) bad('invalid_value', `${path}.to`);
         break;
       case 'time_window': {
         const from = str(n, 'from');
@@ -735,6 +757,16 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
       else if (refs.automationExists && !refs.automationExists(id)) bad('unknown_ref', p);
     });
     adminOwner(path);
+  }
+
+  function forSeconds(n: Node, path: string) {
+    const f = num(n, 'for_seconds');
+    if (f < 0 || f > MAX_SECONDS) bad('invalid_value', `${path}.for_seconds`);
+  }
+
+  function timerRef(id: unknown, path: string) {
+    if (blank(id)) return bad('missing_field', path);
+    if (typeof id === 'string' && refs.timerExists && !refs.timerExists(id)) bad('unknown_ref', path);
   }
 
   function taskListRef(id: string, path: string) {
@@ -821,7 +853,7 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
   function action(n: unknown, path: string, depth: number) {
     if (!count(path, depth)) return;
     if (!isNode(n) || !(ACTION_TYPES as readonly string[]).includes(n.type)) return bad('unknown_type', path);
-    if (n.continue_on_error && n.type !== 'command' && n.type !== 'set_mode' && n.type !== 'automation') bad('invalid_value', `${path}.continue_on_error`);
+    if (n.continue_on_error && !['command', 'set_mode', 'automation', 'timer'].includes(n.type)) bad('invalid_value', `${path}.continue_on_error`);
     if (!missing(n.continue_on_timeout) && n.type !== 'wait') bad('invalid_value', `${path}.continue_on_timeout`);
     switch (n.type) {
       case 'command':
@@ -850,7 +882,8 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
         const isCondition = (CONDITION_TYPES as readonly string[]).includes(n.until.type);
         if (to === 0 && isCondition && !readsCapability(n.until)) bad('invalid_value', `${path}.timeout_seconds`);
         if (isCondition) condition(n.until, `${path}.until`, depth + 1);
-        else if ((TASK_TRIGGER_TYPES as readonly string[]).includes(n.until.type) || n.until.type === 'calendar_event') bad('invalid_value', `${path}.until`);
+        else if ((TASK_TRIGGER_TYPES as readonly string[]).includes(n.until.type) || n.until.type === 'calendar_event' || n.until.type === 'timer_finished') bad('invalid_value', `${path}.until`);
+        else if (num(n.until, 'for_seconds') !== 0) bad('invalid_value', `${path}.until.for_seconds`);
         else trigger(n.until, `${path}.until`, depth + 1);
         break;
       }
@@ -880,6 +913,15 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
       case 'task_create':
         taskCreate(n, path);
         break;
+      case 'timer': {
+        timerRef(n.timer_id, `${path}.timer_id`);
+        const a = str(n, 'action');
+        const secs = num(n, 'seconds');
+        if (!a) bad('missing_field', `${path}.action`);
+        else if (!(TIMER_ACTIONS as readonly string[]).includes(a)) bad('invalid_value', `${path}.action`);
+        else if (a === 'start' ? secs < 0 || secs > MAX_SECONDS : secs !== 0) bad('invalid_value', `${path}.seconds`);
+        break;
+      }
       case 'automation':
         if (n.toggle === true && !missing(n.enabled)) bad('invalid_value', `${path}.toggle`);
         else if (n.toggle !== true && typeof n.enabled !== 'boolean') bad('missing_field', `${path}.enabled`);
@@ -979,6 +1021,8 @@ export interface SummaryRefs {
   task?(id: string): string | undefined;
   /** Name of a rule, where known. */
   automation?(id: string): string | undefined;
+  /** Name of a timer helper, where known. */
+  timer?(id: string): string | undefined;
 }
 
 const capText = (r: SummaryRefs, id: unknown): string => {
@@ -1017,6 +1061,11 @@ function stateText(r: SummaryRefs, n: Node, trigger: boolean): string {
   return trigger ? t('automations.sum.state_changes', { cap: name }) + holding : name;
 }
 
+/** " für 30 min" after a trigger that waits (availability, health). */
+const holdingText = (n: Node): string => (num(n, 'for_seconds') > 0 ? ` ${t('automations.sum.for', { duration: formatDuration(num(n, 'for_seconds')) })}` : '');
+
+const timerName = (r: SummaryRefs, n: Node): string => (str(n, 'timer_id') ? (r.timer?.(str(n, 'timer_id')) ?? t('automations.sum.unknown_timer')) : '…');
+
 /** A trigger as a phrase ("Wassersensor Küche wird nass"). */
 export function describeTrigger(r: SummaryRefs, n: Node): string {
   switch (n.type) {
@@ -1035,9 +1084,11 @@ export function describeTrigger(r: SummaryRefs, n: Node): string {
     case 'presence':
       return presenceText(r, n, true);
     case 'health':
-      return t('automations.sum.health', { kind: healthKindLabel(str(n, 'kind')) }) + (typeof n.capability_id === 'string' && n.capability_id ? ` (${capText(r, n.capability_id)})` : '');
+      return t('automations.sum.health', { kind: healthKindLabel(str(n, 'kind')) }) + (typeof n.capability_id === 'string' && n.capability_id ? ` (${capText(r, n.capability_id)})` : '') + holdingText(n);
     case 'availability':
-      return t(str(n, 'to') === 'available' ? 'automations.sum.available' : 'automations.sum.unavailable', { cap: capText(r, n.capability_id) });
+      return t(str(n, 'to') === 'available' ? 'automations.sum.available' : 'automations.sum.unavailable', { cap: capText(r, n.capability_id) }) + holdingText(n);
+    case 'timer_finished':
+      return t('automations.sum.timer_finished', { timer: timerName(r, n) });
     case 'task_due':
     case 'task_completed':
       return taskTriggerText(r, n);
@@ -1153,6 +1204,8 @@ export function describeCondition(r: SummaryRefs, n: Node | null | undefined): s
       return t('automations.sum.script_condition');
     case 'trigger':
       return t('automations.sum.trigger_is', { ids: strings(n, 'ids').join(', ') || '…' });
+    case 'timer':
+      return t('automations.sum.timer_is', { timer: timerName(r, n), state: t(`automations.timer_states.${str(n, 'to')}`) });
     case 'automation_active':
       return t(n.enabled === false ? 'automations.sum.automation_off' : 'automations.sum.automation_on', { names: automationNames(r, n) });
     case 'calendar_active': {
@@ -1215,6 +1268,10 @@ export function describeAction(r: SummaryRefs, n: Node): string {
       return t('automations.sum.script');
     case 'stop':
       return t('automations.sum.stop');
+    case 'timer': {
+      const a = (TIMER_ACTIONS as readonly string[]).includes(str(n, 'action')) ? str(n, 'action') : 'start';
+      return t(`automations.sum.timer_${a}`, { timer: timerName(r, n), duration: num(n, 'seconds') > 0 ? ` (${formatDuration(num(n, 'seconds'))})` : '' });
+    }
     case 'automation':
       return t(n.toggle === true ? 'automations.sum.switch_toggle' : n.enabled === true ? 'automations.sum.switch_on' : 'automations.sum.switch_off', { names: automationNames(r, n) });
     case 'task_create':

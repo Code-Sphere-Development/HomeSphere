@@ -173,6 +173,13 @@ type Node struct {
 	// calendar_event and calendar_active filter on CalendarIDs (empty: all
 	// calendars the owner can view) and Match (case-insensitive substring
 	// of the title).
+	// Timers: the timer action (Action start, pause, cancel or finish; start
+	// may take Seconds as the duration of this run) and the timer_finished
+	// trigger and timer condition (To: idle, active or paused) name a timer
+	// helper by TimerID.
+	TimerID string `json:"timer_id,omitempty"`
+	Action  string `json:"action,omitempty"`
+
 	// Switching rules: the automation action sets (Enabled) or flips
 	// (Toggle) the enabled state of the rules AutomationIDs; the
 	// automation_active condition holds while all of them have the state

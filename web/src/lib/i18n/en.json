@@ -155,7 +155,9 @@
     "locked": "locked",
     "unlocked": "unlocked",
     "playing": "playing",
-    "paused": "paused"
+    "paused": "paused",
+    "idle": "idle",
+    "active": "running"
   },
   "controls": {
     "slider_value": "{percent} %",
@@ -448,7 +450,8 @@
       "sunset": "Sunset",
       "civil_dusk": "Civil dusk",
       "nautical_dusk": "Nautical dusk",
-      "astronomical_dusk": "Astronomical dusk"
+      "astronomical_dusk": "Astronomical dusk",
+      "finished": "Finished"
     },
     "sources": {
       "manual": "by hand",
@@ -1740,7 +1743,37 @@
       "assign_title": "Assign \"{name}\" to a user",
       "assign_hint": "The presence is then named after the user; the user's phones count automatically.",
       "no_free_user": "All users already have a presence.",
-      "sources": "Sources"
+      "sources": "Sources",
+      "numbers": "Numbers",
+      "numbers_intro": "Numbers are virtual devices with a minimum, maximum, step and unit (like input_number): comfort and setback temperatures, thresholds, counters. Set them like any device and compare them in automations; the value survives a restart.",
+      "number_create": "Create number",
+      "number_edit": "Edit number",
+      "number_none": "No numbers yet.",
+      "number_hint": "Values outside min and max are refused, others are rounded to the step. Changing the bounds moves the current value into the new range.",
+      "confirm_delete_number": "The number \"{name}\" and its device are deleted. Automations that use it then report a missing reference.",
+      "range": "Range",
+      "min": "Minimum",
+      "max": "Maximum",
+      "step": "Step",
+      "unit": "Unit",
+      "timers": "Timers",
+      "timers_intro": "A timer counts a duration down (start, pause, cancel, finish) and survives a restart. Automations start it, react to \"Timer runs out\" and ask for its state. As a device it has a state (idle, running, paused) and a \"finished\" event.",
+      "timer_create": "Create timer",
+      "timer_edit": "Edit timer",
+      "timer_none": "No timers yet.",
+      "timer_hint": "The duration applies to the next start; a running timer keeps its end. An automation can give another duration when starting.",
+      "confirm_delete_timer": "The timer \"{name}\" and its device are deleted; a running timer ends without finishing. Automations that use it then report a missing reference.",
+      "duration": "Duration",
+      "timer_idle": "idle",
+      "timer_active": "running",
+      "timer_paused": "paused",
+      "remaining": "{time} left",
+      "start": "Start",
+      "resume": "Resume",
+      "pause": "Pause",
+      "cancel_timer": "Cancel",
+      "finish": "Finish",
+      "refresh": "Refresh"
     },
     "mqtt": {
       "title": "MQTT broker",
@@ -3034,7 +3067,10 @@
       "id": "ID",
       "ids": "IDs",
       "automation_ids": "Automations",
-      "enabled": "Action"
+      "enabled": "Action",
+      "timer_id": "Timer",
+      "action": "Action",
+      "timer_duration": "Duration"
     },
     "errors": {
       "unknown_type": "Unknown type.",
@@ -3060,7 +3096,8 @@
       "availability": "Device becomes (un)available",
       "task_due": "Task due",
       "task_completed": "Task completed",
-      "calendar_event": "Event starts / ends"
+      "calendar_event": "Event starts / ends",
+      "timer_finished": "Timer runs out"
     },
     "condition_types": {
       "state": "Device state",
@@ -3075,7 +3112,8 @@
       "script": "Script",
       "calendar_active": "Event in progress",
       "trigger": "Trigger",
-      "automation_active": "Automation is switched on"
+      "automation_active": "Automation is switched on",
+      "timer": "Timer state"
     },
     "action_types": {
       "command": "Control a device",
@@ -3088,7 +3126,8 @@
       "script": "Script",
       "stop": "Stop",
       "task_create": "Create task",
-      "automation": "Switch an automation on/off"
+      "automation": "Switch an automation on/off",
+      "timer": "Control a timer"
     },
     "before": "before",
     "after": "after",
@@ -3269,7 +3308,14 @@
       "switch_toggle": "toggle automation {names}",
       "automation_on": "automation {names} is on",
       "automation_off": "automation {names} is off",
-      "unknown_automation": "(unknown automation)"
+      "unknown_automation": "(unknown automation)",
+      "timer_finished": "timer {timer} runs out",
+      "timer_is": "timer {timer} {state}",
+      "timer_start": "start timer {timer}{duration}",
+      "timer_pause": "pause timer {timer}",
+      "timer_cancel": "cancel timer {timer}",
+      "timer_finish": "finish timer {timer}",
+      "unknown_timer": "(unknown timer)"
     },
     "trace": {
       "title": "Run log",
@@ -3379,7 +3425,9 @@
         "calendar_event": "Event starts / ends",
         "calendar_active": "Event in progress",
         "automation": "Switch automation",
-        "automation_active": "Automation on/off"
+        "automation_active": "Automation on/off",
+        "timer_finished": "Timer finished",
+        "timer": "Timer"
       }
     },
     "status": {
@@ -3613,7 +3661,24 @@
       "date": "date of the trigger",
       "trigger_id": "id of the trigger",
       "state": "value of another capability (only if the rule owner may see it)"
-    }
+    },
+    "timer_actions": {
+      "start": "Start (or resume)",
+      "pause": "Pause",
+      "cancel": "Cancel (without finishing)",
+      "finish": "Finish now (as if run out)"
+    },
+    "timer_states": {
+      "idle": "is idle",
+      "active": "is running",
+      "paused": "is paused"
+    },
+    "no_timers": "There are no timers yet (Administration › Helpers).",
+    "timer_finished_hint": "Fires when the timer runs out or is finished with \"Finish now\", not when it is cancelled. A timer that ran out while the core was off reports after the start.",
+    "timer_duration_hint": "Empty: the timer's own duration. A paused timer continues with the time left unless a duration is given.",
+    "timer_action_hint": "The rule owner needs control on the timer.",
+    "availability_for_hint": "Empty: at once. Otherwise the trigger fires only if the device stays in this state that long.",
+    "health_for_hint": "Empty: at once. Otherwise the trigger fires only if the problem stays open that long (not for mass outage and unconfirmed commands)."
   },
   "haimport": {
     "title": "HA import",

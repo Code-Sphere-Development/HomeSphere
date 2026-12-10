@@ -29,6 +29,8 @@ describe('task lists and tasks of the editor', () => {
           return { sources: [{ calendars: [{ id: 'c2', name: 'familie' }] }, { calendars: [{ id: 'c1', name: 'Arbeit' }, { id: 'c3', name: 'Zuhause' }] }] };
         case '/admin/automations':
           return { automations: [{ id: 'a2', name: 'beta', enabled: true }, { id: 'a1', name: 'Alpha', enabled: false }] };
+        case '/admin/timers':
+          return { timers: [{ id: 't2', name: 'wäsche' }, { id: 't1', name: 'Backen' }] };
         case '/tasks/lists/l2':
           return { list: {}, tasks: [{ id: 't2', title: 'Wäsche' }, { id: 't1', title: 'abwaschen' }] };
       }
@@ -62,6 +64,13 @@ describe('task lists and tasks of the editor', () => {
       { id: 'a2', name: 'beta' }
     ]);
     expect(env.refs.automation!('a2')).toBe('beta');
+    // Timers by name.
+    expect(env.loaded.timers).toBe(true);
+    expect(env.timers).toEqual([
+      { id: 't1', name: 'Backen' },
+      { id: 't2', name: 'wäsche' }
+    ]);
+    expect(env.refs.timer!('t1')).toBe('Backen');
     expect(env.refs.task!('t2')).toBe('Wäsche');
   });
 

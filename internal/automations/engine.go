@@ -72,6 +72,11 @@ type Devices interface {
 // Helpers is what the engine uses of *helpers.Service.
 type Helpers interface {
 	Mode(ctx context.Context, id string) (helpers.Mode, error)
+	Timer(ctx context.Context, id string) (helpers.Timer, error)
+	StartTimer(ctx context.Context, id string, seconds int) (helpers.Timer, error)
+	PauseTimer(ctx context.Context, id string) (helpers.Timer, error)
+	CancelTimer(ctx context.Context, id string) (helpers.Timer, error)
+	FinishTimer(ctx context.Context, id string) (helpers.Timer, error)
 }
 
 // TriggerSource is an extension point for triggers not driven by the event
@@ -636,6 +641,13 @@ func (e *Engine) compile(ctx context.Context, a Automation) (*ruleRT, error) {
 				continue
 			}
 			t.capID = id
+		case "timer_finished":
+			id, err := e.timerEventCapability(ctx, n.TimerID)
+			if err != nil {
+				slog.Warn("automations: timer trigger without capability", "automation", a.ID, "timer", n.TimerID, "err", err)
+				continue
+			}
+			t.capID = id
 		case "presence":
 			id, err := e.presenceCapability(ctx, n.PersonID)
 			if err != nil {
@@ -657,6 +669,16 @@ func (e *Engine) compile(ctx context.Context, a Automation) (*ruleRT, error) {
 
 func (e *Engine) modeCapability(ctx context.Context, modeID string) (string, error) {
 	return e.deps.Devices.CapabilityBySource(ctx, devices.HelpersPluginID, helpers.ExternalID(modeID))
+}
+
+// timerCapability is the state capability of timer id, timerEventCapability
+// its event capability (the one that emits "finished").
+func (e *Engine) timerCapability(ctx context.Context, id string) (string, error) {
+	return e.deps.Devices.CapabilityBySource(ctx, devices.HelpersPluginID, helpers.TimerExternalID(id))
+}
+
+func (e *Engine) timerEventCapability(ctx context.Context, id string) (string, error) {
+	return e.deps.Devices.CapabilityBySource(ctx, devices.HelpersPluginID, helpers.TimerEventExternalID(id))
 }
 
 func (e *Engine) presenceCapability(ctx context.Context, personID string) (string, error) {
@@ -800,6 +822,13 @@ func (e *Engine) handle(ctx context.Context, ev events.Event) {
 			e.mu.Unlock()
 			for _, rt := range rts {
 				rt.onHealth(h, at)
+			}
+		} else if h, ok := healthResolvedOf(p); ok {
+			e.mu.Lock()
+			rts := append([]*ruleRT(nil), e.health...)
+			e.mu.Unlock()
+			for _, rt := range rts {
+				rt.onHealthResolved(h)
 			}
 		}
 	}

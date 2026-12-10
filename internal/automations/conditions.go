@@ -163,6 +163,22 @@ func (r *runner) evalLeaf(ctx context.Context, n *Node) condResult {
 			res.t = triOf(match(v, n.To))
 		}
 		return res
+	case "timer":
+		capID, err := r.e.timerCapability(ctx, n.TimerID)
+		if err != nil {
+			return condResult{t: triUndetermined, reason: ReasonMissing}
+		}
+		st, res, ok := r.readState(ctx, capID)
+		if !ok {
+			return res
+		}
+		v, ok := modeValue(st)
+		if !ok {
+			return condResult{t: triUndetermined, capID: capID, reason: ReasonNoValue}
+		}
+		res.value = v
+		res.t = triOf(match(v, n.To))
+		return res
 	case "presence":
 		capID, err := r.e.presenceCapability(ctx, n.PersonID)
 		if err != nil {
@@ -289,6 +305,10 @@ func (e *Engine) conditionCaps(ctx context.Context, n *Node, out map[string]bool
 		out[n.CapabilityID] = true
 	case "mode":
 		if id, err := e.modeCapability(ctx, n.ModeID); err == nil {
+			out[id] = true
+		}
+	case "timer":
+		if id, err := e.timerCapability(ctx, n.TimerID); err == nil {
 			out[id] = true
 		}
 	case "presence":

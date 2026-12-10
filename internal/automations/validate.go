@@ -51,6 +51,12 @@ type RefChecker interface {
 	PersonExists(ctx context.Context, id string) (bool, error)
 }
 
+// TimerChecker is implemented by a RefChecker that knows the timer helpers.
+// A RefChecker without it treats every timer as unknown (fail closed).
+type TimerChecker interface {
+	TimerExists(ctx context.Context, id string) (bool, error)
+}
+
 // AutomationChecker tells whether a rule exists. Service implements it; a
 // RefChecker with it is asked as well. Without either, every rule is
 // unknown (fail closed).
@@ -87,12 +93,12 @@ var weekdays = map[string]bool{"mon": true, "tue": true, "wed": true, "thu": tru
 var (
 	triggerTypes = map[string]bool{"state": true, "event": true, "time": true, "sun": true, "interval": true,
 		"mode": true, "presence": true, "health": true, "availability": true,
-		"task_due": true, "task_completed": true, "calendar_event": true}
+		"task_due": true, "task_completed": true, "calendar_event": true, "timer_finished": true}
 	conditionTypes = map[string]bool{"state": true, "mode": true, "presence": true, "time_window": true,
 		"weekday": true, "sun": true, "and": true, "or": true, "not": true, "script": true, "calendar_active": true,
-		"trigger": true, "automation_active": true}
+		"trigger": true, "automation_active": true, "timer": true}
 	actionTypes = map[string]bool{"command": true, "set_mode": true, "notify": true, "delay": true, "wait": true,
-		"if": true, "choose": true, "script": true, "stop": true, "task_create": true, "automation": true}
+		"if": true, "choose": true, "script": true, "stop": true, "task_create": true, "automation": true, "timer": true}
 	compareOps = map[string]bool{"eq": true, "ne": true, "gt": true, "lt": true, "ge": true, "le": true}
 )
 
@@ -430,11 +436,28 @@ func (v *validator) leaf(n *Node, path string, trigger bool) {
 		if n.DeviceID != "" && !v.exist("device", n.DeviceID, v.refs.DeviceExists) {
 			v.refFail(path+".device_id", "device", n.DeviceID)
 		}
+		v.forSeconds(n, path)
+		// Only a problem that is resolved again can be waited on.
+		if n.ForSeconds > 0 && (n.Kind == health.KindMassOutage || n.Kind == devices.HealthCommandUnconfirmed) {
+			v.bad(CodeInvalidValue, path+".for_seconds", "health kind %q is never resolved; for_seconds cannot wait on it", n.Kind)
+		}
+	case "timer_finished":
+		v.timerRef(n.TimerID, path+".timer_id")
+	case "timer":
+		v.timerRef(n.TimerID, path+".timer_id")
+		switch to, _ := n.To.(string); to {
+		case "idle", "active", "paused":
+		case "":
+			v.bad(CodeMissingField, path+".to", "to is required (idle, active or paused)")
+		default:
+			v.bad(CodeInvalidValue, path+".to", "to must be idle, active or paused")
+		}
 	case "availability":
 		v.capRef(n.CapabilityID, path+".capability_id")
 		if to, _ := n.To.(string); to != "available" && to != "unavailable" {
 			v.bad(CodeInvalidValue, path+".to", "to must be available or unavailable")
 		}
+		v.forSeconds(n, path)
 	case "task_due", "task_completed":
 		v.taskFilter(n, path)
 	case "calendar_event":
@@ -550,6 +573,23 @@ func (v *validator) triggerCondition(n *Node, path string) {
 	}
 }
 
+// forSeconds checks the duration an availability or health trigger waits.
+func (v *validator) forSeconds(n *Node, path string) {
+	if n.ForSeconds < 0 || n.ForSeconds > maxSeconds {
+		v.bad(CodeInvalidValue, path+".for_seconds", "for_seconds must be between 0 and %d", maxSeconds)
+	}
+}
+
+func (v *validator) timerRef(id, path string) {
+	if id == "" {
+		v.bad(CodeMissingField, path, "timer_id is required")
+		return
+	}
+	if tc, ok := v.refs.(TimerChecker); !ok || !v.exist("timer", id, tc.TimerExists) {
+		v.refFail(path, "timer", id)
+	}
+}
+
 // adminOwner fails with CodeOwnerNotAdmin unless the rule's owner is an
 // administrator (also if that cannot be told).
 func (v *validator) adminOwner(path, format string, args ...any) {
@@ -616,8 +656,8 @@ func (v *validator) action(n *Node, path string, depth int) {
 		v.bad(CodeUnknownType, path, "unknown action type %q", n.Type)
 		return
 	}
-	if n.ContinueOnError && n.Type != "command" && n.Type != "set_mode" && n.Type != "automation" {
-		v.bad(CodeInvalidValue, path+".continue_on_error", "continue_on_error applies to command, set_mode and automation only")
+	if n.ContinueOnError && n.Type != "command" && n.Type != "set_mode" && n.Type != "automation" && n.Type != "timer" {
+		v.bad(CodeInvalidValue, path+".continue_on_error", "continue_on_error applies to command, set_mode, automation and timer only")
 	}
 	if n.ContinueOnTimeout != nil && n.Type != "wait" {
 		v.bad(CodeInvalidValue, path+".continue_on_timeout", "continue_on_timeout applies to wait only")
@@ -688,6 +728,22 @@ func (v *validator) action(n *Node, path string, depth int) {
 		v.taskCreate(n, path)
 	case "automation":
 		v.automationAction(n, path)
+	case "timer":
+		v.timerRef(n.TimerID, path+".timer_id")
+		switch n.Action {
+		case "start":
+			if n.Seconds < 0 || n.Seconds > maxSeconds {
+				v.bad(CodeInvalidValue, path+".seconds", "seconds must be between 0 and %d (0: the timer's own duration)", maxSeconds)
+			}
+		case "pause", "cancel", "finish":
+			if n.Seconds != 0 {
+				v.bad(CodeInvalidValue, path+".seconds", "seconds applies to start only")
+			}
+		case "":
+			v.bad(CodeMissingField, path+".action", "action is required (start, pause, cancel or finish)")
+		default:
+			v.bad(CodeInvalidValue, path+".action", "action must be start, pause, cancel or finish")
+		}
 	case "stop":
 	}
 }
@@ -866,9 +922,14 @@ func (v *validator) until(n *Node, path string, depth int) {
 		v.condition(n, path, depth)
 		return
 	}
-	if n.Type == "task_due" || n.Type == "task_completed" || n.Type == "calendar_event" {
+	if n.Type == "task_due" || n.Type == "task_completed" || n.Type == "calendar_event" || n.Type == "timer_finished" {
 		// Waits follow the device events only.
 		v.bad(CodeInvalidValue, path, "a wait cannot await %s", n.Type)
+		return
+	}
+	if n.ForSeconds != 0 {
+		// A wait awaits the occurrence itself, not for a duration.
+		v.bad(CodeInvalidValue, path+".for_seconds", "a wait cannot await for a duration")
 		return
 	}
 	v.trigger(n, path, depth)
@@ -962,7 +1023,7 @@ func (v *validator) exist(kind, id string, f func(context.Context, string) (bool
 // (state, mode, presence), so a wait on it is re-checked on changes.
 func readsCapability(n *Node) bool {
 	switch n.Type {
-	case "state", "mode", "presence":
+	case "state", "mode", "presence", "timer":
 		return true
 	case "and", "or", "not":
 		for i := range n.Items {

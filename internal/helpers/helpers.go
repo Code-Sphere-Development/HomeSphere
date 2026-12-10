@@ -64,6 +64,11 @@ type Service struct {
 	bySource map[string][]string       // source capability ID -> person IDs
 	anyone   anyoneState
 
+	// timerRT are the armed run-outs of the running timers; timerSeq is the
+	// last sequence number of a "finished" event (see timers.go).
+	timerRT  map[string]*timerRun
+	timerSeq int64
+
 	resyncTimer stopper
 	resyncGen   uint64
 	sub         *events.Subscription
@@ -102,7 +107,15 @@ func (s *Service) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.reconcile(ctx, modes, persons); err != nil {
+	numbers, err := s.numbers(ctx)
+	if err != nil {
+		return err
+	}
+	timers, err := s.timerRows(ctx)
+	if err != nil {
+		return err
+	}
+	if err := s.reconcile(ctx, modes, persons, numbers, timers); err != nil {
 		return err
 	}
 	for _, m := range modes {
@@ -110,10 +123,18 @@ func (s *Service) Start(ctx context.Context) error {
 			return fmt.Errorf("helpers: report mode %s: %w", m.ID, err)
 		}
 	}
+	for _, n := range numbers {
+		if err := s.publishNumber(ctx, n); err != nil {
+			return fmt.Errorf("helpers: report number %s: %w", n.ID, err)
+		}
+	}
+	if err := s.startTimers(ctx); err != nil {
+		return err
+	}
 	if err := s.startPresence(ctx, persons); err != nil {
 		return err
 	}
-	slog.Info("helpers started", "modes", len(modes), "persons", len(persons))
+	slog.Info("helpers started", "modes", len(modes), "persons", len(persons), "numbers", len(numbers), "timers", len(timers))
 	return nil
 }
 
@@ -129,6 +150,9 @@ func (s *Service) Close() {
 	for _, st := range s.presence {
 		st.stopTimer()
 	}
+	for id := range s.timerRT {
+		s.stopTimerLocked(id)
+	}
 	if s.resyncTimer != nil {
 		s.resyncTimer.Stop()
 		s.resyncTimer = nil
@@ -142,12 +166,18 @@ func (s *Service) Close() {
 	}
 }
 
-// reconcile removes devices of the helper source that no mode or person
-// backs.
-func (s *Service) reconcile(ctx context.Context, modes []Mode, persons []Person) error {
+// reconcile removes devices of the helper source that no mode, person,
+// number or timer backs.
+func (s *Service) reconcile(ctx context.Context, modes []Mode, persons []Person, numbers []Number, timers []timerRow) error {
 	keep := map[string]bool{}
 	for _, m := range modes {
 		keep[ExternalID(m.ID)] = true
+	}
+	for _, n := range numbers {
+		keep[NumberExternalID(n.ID)] = true
+	}
+	for _, t := range timers {
+		keep[TimerExternalID(t.ID)] = true
 	}
 	if len(persons) > 0 {
 		keep[presenceDeviceID] = true

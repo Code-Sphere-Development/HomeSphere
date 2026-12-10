@@ -21,6 +21,20 @@ type HelperService interface {
 	CreateMode(ctx context.Context, name, kind string, options []string, initial any) (helpers.Mode, error)
 	UpdateMode(ctx context.Context, id string, p helpers.ModePatch) (helpers.Mode, error)
 	DeleteMode(ctx context.Context, id string) error
+	Numbers(ctx context.Context) ([]helpers.Number, error)
+	Number(ctx context.Context, id string) (helpers.Number, error)
+	CreateNumber(ctx context.Context, in helpers.NumberInput) (helpers.Number, error)
+	UpdateNumber(ctx context.Context, id string, p helpers.NumberPatch) (helpers.Number, error)
+	DeleteNumber(ctx context.Context, id string) error
+	Timers(ctx context.Context) ([]helpers.Timer, error)
+	Timer(ctx context.Context, id string) (helpers.Timer, error)
+	CreateTimer(ctx context.Context, name string, durationSeconds int) (helpers.Timer, error)
+	UpdateTimer(ctx context.Context, id string, p helpers.TimerPatch) (helpers.Timer, error)
+	DeleteTimer(ctx context.Context, id string) error
+	StartTimer(ctx context.Context, id string, seconds int) (helpers.Timer, error)
+	PauseTimer(ctx context.Context, id string) (helpers.Timer, error)
+	CancelTimer(ctx context.Context, id string) (helpers.Timer, error)
+	FinishTimer(ctx context.Context, id string) (helpers.Timer, error)
 	Persons(ctx context.Context) ([]helpers.Person, error)
 	Person(ctx context.Context, id string) (helpers.Person, error)
 	CreatePerson(ctx context.Context, actor policy.Actor, in helpers.PersonInput) (helpers.Person, error)
@@ -37,6 +51,7 @@ func (s *server) helperRoutes(r chi.Router) {
 	r.Post("/modes", s.adminCreateMode)
 	r.Patch("/modes/{id}", s.adminPatchMode)
 	r.Delete("/modes/{id}", s.adminDeleteMode)
+	s.numberAndTimerRoutes(r)
 	r.Get("/persons", s.adminListPersons)
 	r.Post("/persons", s.adminCreatePerson) // no user: a household member of the tasks
 	r.Get("/users/{id}/presence", s.adminGetUserPresence)

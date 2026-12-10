@@ -18,13 +18,14 @@
   } from '$lib/automations';
   import ActionList from './ActionList.svelte';
   import AutomationPicker from './AutomationPicker.svelte';
+  import TimerPicker from './TimerPicker.svelte';
   import CapabilityPicker from './CapabilityPicker.svelte';
   import ConditionEditor from './ConditionEditor.svelte';
   import DurationInput from './DurationInput.svelte';
   import Field from './Field.svelte';
   import ScriptField from './ScriptField.svelte';
   import { getEnv } from './env.svelte';
-  import { ACTION_TYPES, PLACEHOLDERS, TASK_DUE_DAYS_MAX, TASK_NOTES_MAX, TASK_TITLE_MAX } from '$lib/automations';
+  import { ACTION_TYPES, PLACEHOLDERS, TIMER_ACTIONS, TASK_DUE_DAYS_MAX, TASK_NOTES_MAX, TASK_TITLE_MAX } from '$lib/automations';
 
   /**
    * One action. The type decides the fields; if/choose hold lists of actions of
@@ -147,6 +148,10 @@
     const n = Math.trunc(Number(raw));
     if (raw.trim() === '' || !Number.isFinite(n)) return;
     node.due_in_days = Math.min(TASK_DUE_DAYS_MAX, Math.max(1, n));
+  }
+  function setTimerAction(a: string) {
+    node.action = a;
+    if (a !== 'start') delete node.seconds;
   }
   function setOptional(k: string, v: string) {
     if (v) node[k] = v;
@@ -394,6 +399,20 @@
     <ScriptField bind:source={() => str(node, 'source'), (v) => (node.source = v)} label={t('automations.fields.source')} issues={at('source')} />
   {:else if node.type === 'stop'}
     <p class="meta">{t('automations.stop_hint')}</p>
+  {:else if node.type === 'timer'}
+    <div class="ae-grid">
+      <TimerPicker bind:node {path} />
+      <Field label={t('automations.fields.action')} issues={at('action')}>
+        <select value={str(node, 'action')} onchange={(e) => setTimerAction(e.currentTarget.value)}>
+          {#each TIMER_ACTIONS as a (a)}<option value={a}>{t(`automations.timer_actions.${a}`)}</option>{/each}
+        </select>
+      </Field>
+    </div>
+    {#if str(node, 'action') === 'start'}
+      <DurationInput bind:seconds={() => num(node, 'seconds'), (v) => (v > 0 ? (node.seconds = v) : delete node.seconds)} label={t('automations.fields.timer_duration')} hint={t('automations.timer_duration_hint')} issues={at('seconds')} />
+    {/if}
+    <label class="field inline"><input type="checkbox" checked={node.continue_on_error === true} onchange={(e) => flag('continue_on_error', e.currentTarget.checked)} /> {t('automations.continue_on_error')}</label>
+    <p class="meta">{t('automations.timer_action_hint')}</p>
   {:else if node.type === 'automation'}
     <AutomationPicker bind:node {path} action />
     <label class="field inline"><input type="checkbox" checked={node.continue_on_error === true} onchange={(e) => flag('continue_on_error', e.currentTarget.checked)} /> {t('automations.continue_on_error')}</label>

@@ -155,7 +155,9 @@
     "locked": "verriegelt",
     "unlocked": "entriegelt",
     "playing": "spielt",
-    "paused": "pausiert"
+    "paused": "pausiert",
+    "idle": "bereit",
+    "active": "läuft"
   },
   "controls": {
     "slider_value": "{percent} %",
@@ -448,7 +450,8 @@
       "sunset": "Sonnenuntergang",
       "civil_dusk": "Bürgerliche Abenddämmerung",
       "nautical_dusk": "Nautische Abenddämmerung",
-      "astronomical_dusk": "Astronomische Abenddämmerung"
+      "astronomical_dusk": "Astronomische Abenddämmerung",
+      "finished": "Abgelaufen"
     },
     "sources": {
       "manual": "von Hand",
@@ -1740,7 +1743,37 @@
       "assign_title": "„{name}“ einem Benutzer zuordnen",
       "assign_hint": "Die Anwesenheit wird danach nach dem Benutzer benannt; die Handys des Benutzers zählen automatisch dazu.",
       "no_free_user": "Alle Benutzer haben schon eine Anwesenheit.",
-      "sources": "Quellen"
+      "sources": "Quellen",
+      "numbers": "Zahlen",
+      "numbers_intro": "Zahlen sind virtuelle Geräte mit Mindest- und Höchstwert, Schrittweite und Einheit (wie input_number): Komfort- und Absenktemperaturen, Schwellen, Zähler. Sie lassen sich wie jedes Gerät setzen und in Automationen vergleichen; der Wert bleibt nach einem Neustart erhalten.",
+      "number_create": "Zahl anlegen",
+      "number_edit": "Zahl bearbeiten",
+      "number_none": "Noch keine Zahlen.",
+      "number_hint": "Werte außerhalb von Min und Max werden abgelehnt, andere auf die Schrittweite gerundet. Beim Ändern der Grenzen rückt der aktuelle Wert in den neuen Bereich.",
+      "confirm_delete_number": "Die Zahl „{name}“ und ihr Gerät werden gelöscht. Automationen, die sie verwenden, melden danach einen fehlenden Verweis.",
+      "range": "Bereich",
+      "min": "Minimum",
+      "max": "Maximum",
+      "step": "Schrittweite",
+      "unit": "Einheit",
+      "timers": "Timer",
+      "timers_intro": "Ein Timer zählt eine Dauer herunter (starten, pausieren, abbrechen, beenden) und übersteht einen Neustart. Automationen starten ihn, reagieren auf „Timer läuft ab“ und fragen seinen Zustand ab. Als Gerät hat er einen Zustand (bereit, läuft, pausiert) und ein Ereignis „abgelaufen“.",
+      "timer_create": "Timer anlegen",
+      "timer_edit": "Timer bearbeiten",
+      "timer_none": "Noch keine Timer.",
+      "timer_hint": "Die Dauer gilt für den nächsten Start; ein laufender Timer behält sein Ende. Eine Automation kann beim Starten eine andere Dauer angeben.",
+      "confirm_delete_timer": "Der Timer „{name}“ und sein Gerät werden gelöscht; ein laufender Timer endet ohne Ablauf. Automationen, die ihn verwenden, melden danach einen fehlenden Verweis.",
+      "duration": "Dauer",
+      "timer_idle": "bereit",
+      "timer_active": "läuft",
+      "timer_paused": "pausiert",
+      "remaining": "noch {time}",
+      "start": "Starten",
+      "resume": "Fortsetzen",
+      "pause": "Pausieren",
+      "cancel_timer": "Abbrechen",
+      "finish": "Beenden",
+      "refresh": "Aktualisieren"
     },
     "mqtt": {
       "title": "MQTT-Broker",
@@ -3034,7 +3067,10 @@
       "id": "Kennung",
       "ids": "Kennungen",
       "automation_ids": "Automationen",
-      "enabled": "Aktion"
+      "enabled": "Aktion",
+      "timer_id": "Timer",
+      "action": "Aktion",
+      "timer_duration": "Dauer"
     },
     "errors": {
       "unknown_type": "Unbekannte Art.",
@@ -3060,7 +3096,8 @@
       "availability": "Gerät wird (nicht) erreichbar",
       "task_due": "Aufgabe fällig",
       "task_completed": "Aufgabe erledigt",
-      "calendar_event": "Termin beginnt / endet"
+      "calendar_event": "Termin beginnt / endet",
+      "timer_finished": "Timer läuft ab"
     },
     "condition_types": {
       "state": "Gerätezustand",
@@ -3075,7 +3112,8 @@
       "script": "Skript",
       "calendar_active": "Termin läuft",
       "trigger": "Auslöser",
-      "automation_active": "Automation ist an"
+      "automation_active": "Automation ist an",
+      "timer": "Timer-Zustand"
     },
     "action_types": {
       "command": "Gerät steuern",
@@ -3088,7 +3126,8 @@
       "script": "Skript",
       "stop": "Beenden",
       "task_create": "Aufgabe anlegen",
-      "automation": "Automation ein-/ausschalten"
+      "automation": "Automation ein-/ausschalten",
+      "timer": "Timer steuern"
     },
     "before": "davor",
     "after": "danach",
@@ -3269,7 +3308,14 @@
       "switch_toggle": "Automation {names} umschalten",
       "automation_on": "Automation {names} ist an",
       "automation_off": "Automation {names} ist aus",
-      "unknown_automation": "(unbekannte Automation)"
+      "unknown_automation": "(unbekannte Automation)",
+      "timer_finished": "Timer {timer} abläuft",
+      "timer_is": "Timer {timer} {state}",
+      "timer_start": "Timer {timer} starten{duration}",
+      "timer_pause": "Timer {timer} pausieren",
+      "timer_cancel": "Timer {timer} abbrechen",
+      "timer_finish": "Timer {timer} beenden",
+      "unknown_timer": "(unbekannter Timer)"
     },
     "trace": {
       "title": "Ablaufprotokoll",
@@ -3379,7 +3425,9 @@
         "calendar_event": "Termin beginnt / endet",
         "calendar_active": "Termin läuft",
         "automation": "Automation schalten",
-        "automation_active": "Automation an/aus"
+        "automation_active": "Automation an/aus",
+        "timer_finished": "Timer abgelaufen",
+        "timer": "Timer"
       }
     },
     "status": {
@@ -3613,7 +3661,24 @@
       "date": "Datum des Auslösers",
       "trigger_id": "Kennung des Auslösers",
       "state": "Wert einer anderen Fähigkeit (nur, wenn der Besitzer der Regel sie sehen darf)"
-    }
+    },
+    "timer_actions": {
+      "start": "Starten (oder fortsetzen)",
+      "pause": "Pausieren",
+      "cancel": "Abbrechen (ohne Ablauf)",
+      "finish": "Sofort beenden (wie abgelaufen)"
+    },
+    "timer_states": {
+      "idle": "ist nicht gestartet",
+      "active": "läuft",
+      "paused": "ist pausiert"
+    },
+    "no_timers": "Es gibt noch keine Timer (Verwaltung › Helfer).",
+    "timer_finished_hint": "Feuert, wenn der Timer abläuft oder per „Sofort beenden“ beendet wird, nicht beim Abbrechen. Ein Timer, der bei ausgeschaltetem Kern ablief, meldet sich nach dem Start.",
+    "timer_duration_hint": "Leer: die Dauer des Timers. Ein pausierter Timer läuft ohne Angabe mit der Restzeit weiter.",
+    "timer_action_hint": "Der Besitzer der Regel braucht auf dem Timer das Recht Steuern.",
+    "availability_for_hint": "Leer: sofort. Sonst feuert der Auslöser erst, wenn das Gerät so lange in diesem Zustand bleibt.",
+    "health_for_hint": "Leer: sofort. Sonst feuert der Auslöser erst, wenn das Problem so lange offen bleibt (nicht für Massenausfall und unbestätigte Befehle)."
   },
   "haimport": {
     "title": "HA-Import",

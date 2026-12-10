@@ -32,9 +32,10 @@ type ruleRT struct {
 	mu        sync.Mutex
 	running   []*run
 	queue     []TriggerInfo
-	forTimers map[int]*forTimer // pending for_seconds per trigger index
-	stops     []func()          // TriggerSource watches
-	drops     *dropBatch        // occurrences dropped during the current run(s)
+	forTimers map[int]*forTimer    // pending for_seconds per trigger index
+	healthFor map[string]*forTimer // pending for_seconds of health triggers, per problem (see healthKey)
+	stops     []func()             // TriggerSource watches
+	drops     *dropBatch           // occurrences dropped during the current run(s)
 	closed    bool
 }
 
@@ -89,6 +90,10 @@ func (rt *ruleRT) close() {
 	for idx, ft := range rt.forTimers {
 		ft.t.Stop()
 		delete(rt.forTimers, idx)
+	}
+	for key, ft := range rt.healthFor {
+		ft.t.Stop()
+		delete(rt.healthFor, key)
 	}
 	stops := rt.stops
 	rt.stops = nil

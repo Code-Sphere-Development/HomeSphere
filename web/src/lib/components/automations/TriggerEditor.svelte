@@ -20,8 +20,10 @@
   } from '$lib/automations';
   import CalendarFilter from './CalendarFilter.svelte';
   import CapabilityPicker from './CapabilityPicker.svelte';
+  import DurationInput from './DurationInput.svelte';
   import Field from './Field.svelte';
   import StateFields from './StateFields.svelte';
+  import TimerPicker from './TimerPicker.svelte';
   import ValueInput from './ValueInput.svelte';
   import { getEnv } from './env.svelte';
 
@@ -61,6 +63,11 @@
   function setFilter(k: string, v: string) {
     if (v) node[k] = v;
     else delete node[k];
+  }
+  /** The duration a trigger waits (0 removes it). */
+  function setFor(v: number) {
+    if (v > 0) node.for_seconds = v;
+    else delete node.for_seconds;
   }
   function setTaskList(v: string) {
     setFilter('list_id', v);
@@ -175,6 +182,10 @@
         <option value="available">{t('automations.available')}</option>
       </select>
     </Field>
+    <DurationInput bind:seconds={() => num(node, 'for_seconds'), setFor} label={t('automations.fields.for_trigger')} hint={t('automations.availability_for_hint')} issues={at('for_seconds')} />
+  {:else if node.type === 'timer_finished'}
+    <TimerPicker bind:node {path} />
+    <p class="meta">{t('automations.timer_finished_hint')}</p>
   {:else if node.type === 'health'}
     <Field label={t('automations.fields.kind')} issues={at('kind')}>
       <select value={node.kind} onchange={(e) => (node.kind = e.currentTarget.value)}>
@@ -192,6 +203,7 @@
       </select>
     </Field>
     {#if !env.ownerIsAdmin}<p class="meta">{t('automations.health_admin_only')}</p>{/if}
+    <DurationInput bind:seconds={() => num(node, 'for_seconds'), setFor} label={t('automations.fields.for_trigger')} hint={t('automations.health_for_hint')} issues={at('for_seconds')} />
     <details class="ae-adv" open={!!node.capability_id || !!node.plugin_id}>
       <summary>{t('automations.health_filter')}</summary>
       <div class="ae-grid">

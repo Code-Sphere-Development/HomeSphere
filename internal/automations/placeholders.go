@@ -232,7 +232,7 @@ func (x *expander) triggerValue() string {
 	switch {
 	case r.trig.Type == "state" && r.trig.To != nil:
 		v = r.trig.To
-	case r.trig.Type == "event" && r.trig.Event != "":
+	case (r.trig.Type == "event" || r.trig.Type == "timer_finished") && r.trig.Event != "":
 		x.refer(capID)
 		return r.trig.Event
 	default:
