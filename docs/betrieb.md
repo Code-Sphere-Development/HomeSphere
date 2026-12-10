@@ -1290,8 +1290,9 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
   (`{"type":"brightness_step","capability_id":"…","step":-20}`, `step` ganzzahlig von −100 bis 100, nicht 0) rechnet
   vom **aktuellen** Wert jedes Lichts: ein ausgeschaltetes zählt als 0 %;
   das Ergebnis wird auf 0 bis 100 begrenzt, 0 schaltet das Licht aus (`turn_off`), alles darüber wird als
-  `set_brightness` gesendet; ein eingeschaltetes Licht, das **keine Helligkeit meldet** (nicht dimmbar), wird übersprungen
-  (Grund `not_dimmable`; die Validierung lässt nur Lichter und Lichtgruppen zu, keine Steckdosen); ändert sich nichts (schon ganz hell oder aus), wird nichts gesendet (Schritt „übersprungen:
+  `set_brightness` gesendet; ein Licht, dessen Fähigkeit `dimmable: false` angibt, wird übersprungen (Grund `not_dimmable`, auch
+  ausgeschaltet); ein eingeschaltetes ohne gemeldete Helligkeit zählt als 100 %, ein Licht ganz ohne Meldung als nicht erreichbar
+  (die Validierung lässt nur Lichter und Lichtgruppen zu, keine Steckdosen); ändert sich nichts (schon ganz hell oder aus), wird nichts gesendet (Schritt „übersprungen:
   schon richtig“). Ziel ist ein Licht, eine **Lichtgruppe** (jedes Mitglied geht von seiner eigenen Helligkeit aus) oder mit
   `"area_id":"…"` **alle Lichter eines Raums**. Mit `area_id` statt `capability_id` kann auch die Aktion „Gerät steuern“
   alle Lichter eines Raums schalten (`turn_on`, `turn_off`, `toggle`, `set_brightness`, `set_color_temp`, `set_color`);
@@ -1312,10 +1313,10 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
   Warum: Die Nachricht geht als der Kern selbst in den Broker, also **an den Zugriffsregeln der MQTT-Konten vorbei**, und eine
   MQTT-Nachricht kann Geräte steuern, die über die Befehlswege hinter PIN-Schutz oder Sicherheitsfreigabe liegen (etwa
   `zigbee2mqtt/<Gerät>/set` oder `…/bridge/request/…`). **Gesperrt** sind deshalb alle Topics **auf oder unter den
-  `mqtt_topics`-Präfixen der Plugins** (auch deaktivierter) und unter denen des Kerns (`smarthome`, `homesphere`); das wird
+  `mqtt_topics`-Präfixen der Plugins** (auch deaktivierter; maßgeblich ist, was das Plugin tatsächlich nutzt, also `mqtt_topics` und ein per Konfiguration geändertes `base_topic`, auch bei gestopptem Plugin) und unter denen des Kerns (`smarthome`, `homesphere`); das wird
   beim Speichern (`invalid_value`) und bei jedem Lauf geprüft (Schritt abgelehnt mit Grund `reserved_topic`), denn Plugins
   können nach dem Speichern dazukommen. **Erlaubt** bleibt alles andere, etwa Topics eigener Geräte oder Anzeigen
-  (`magicmirror/…`); wer ein Plugin-Gerät steuern will, nimmt die Aktion „Gerät steuern“ mit ihren Prüfungen. Das Topic
+  (`magicmirror/…`); **Nicht gesperrt** sind Topics, die externe Broker-Konten nutzen (etwa Home Assistant als „Variante B“ mit `homeassistant/…`): der Kern kennt sie nicht, hier sind Administrator und `allow_security` die einzige Schranke. wer ein Plugin-Gerät steuern will, nimmt die Aktion „Gerät steuern“ mit ihren Prüfungen. Das Topic
   ist wörtlich (Platzhalter gelten nur im Inhalt): konkret, ohne `#` und `+`, nicht mit `$` beginnend, höchstens 512 Bytes.
   Der Inhalt darf die Platzhalter der Benachrichtigungen enthalten (siehe oben), höchstens 64 KiB; `retain` speichert die
   Nachricht im Broker (ein leerer Inhalt mit `retain` löscht sie), `qos` ist 0, 1 oder 2 (Standard 0). **`format: "json"`**:

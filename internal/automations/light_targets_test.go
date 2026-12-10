@@ -331,12 +331,15 @@ func TestBrightnessStepSkipsWhatCannotBeDimmedOrReached(t *testing.T) {
 			{ExternalID: "k2", Key: "k2", Name: "Leiste", Type: devices.CapLight},
 			{ExternalID: "ks", Key: "ks", Name: "Steckdose", Type: devices.CapSwitch},
 			{ExternalID: "k3", Key: "k3", Name: "Spots", Type: devices.CapLight},
+			{ExternalID: "k4", Key: "k4", Name: "Schalter-Lampe", Type: devices.CapLight, Attributes: map[string]any{"dimmable": false}},
 		}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	id, _ := f.reg.CapabilityBySource(context.Background(), "sim", "k3")
 	f.caps["k3"] = id
+	id4, _ := f.reg.CapabilityBySource(context.Background(), "sim", "k4")
+	f.report(t, "k4", `{"on":false}`) // off, and a plugin says it cannot dim: no set_brightness
 	f.report(t, "k3", `{"on":true,"brightness":50}`)
 	f.sim.takenWithArgs()
 	a := f.rule(t, RunQueued, false, pressTrigger, ``, fmt.Sprintf(`{"type":"brightness_step","area_id":%q,"step":10}`, k.area))
@@ -349,7 +352,8 @@ func TestBrightnessStepSkipsWhatCannotBeDimmedOrReached(t *testing.T) {
 	for _, s := range steps(t, tr) {
 		reasons[s.CapabilityID] = s.Reason
 	}
-	if reasons[k.k1] != ReasonNotDimmable || reasons[k.k2] != ReasonUnavailable {
+	// k1 is on without a brightness: counts as 100, already at the top.
+	if reasons[k.k1] != ReasonAlreadyRight || reasons[k.k2] != ReasonUnavailable || reasons[id4] != ReasonNotDimmable {
 		t.Fatalf("reasons %v", reasons)
 	}
 	wantCalls(t, f.sim.takenWithArgs(), "k3:set_brightness map[value:60]")

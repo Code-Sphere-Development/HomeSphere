@@ -396,11 +396,7 @@ func New(cfg Config) (*App, error) {
 	// Rules do not publish MQTT messages below the topics of plugins (their
 	// mqtt_topics, whether enabled or not) or of the core.
 	a.automations.UseTopicGuard(func(ctx context.Context, topic string) error {
-		var prefixes []string
-		for _, p := range a.host.List(ctx) {
-			prefixes = append(prefixes, p.Manifest.MQTTTopics...)
-		}
-		return automations.CheckReservedTopic(topic, prefixes)
+		return automations.CheckReservedTopic(topic, a.host.ReservedMQTTTopics(ctx))
 	})
 	// Notifications: the center of every user; Web Push and Telegram
 	// register as channels.

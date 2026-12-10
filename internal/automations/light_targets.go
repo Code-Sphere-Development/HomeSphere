@@ -2,6 +2,7 @@ package automations
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -151,9 +152,14 @@ func (r *runner) stepOne(ctx context.Context, path string, n *Node, capID string
 		r.add(s)
 		return false
 	}
-	if !dimmable(st) {
+	if !r.dimmable(ctx, capID) {
 		r.add(Step{Path: path, Type: n.Type, CapabilityID: capID, Result: StepSkipped, Reason: ReasonNotDimmable})
 		return true
+	}
+	if _, reported := reportedMap(st); !reported {
+		// Nothing reported: no basis to step from.
+		r.add(Step{Path: path, Type: n.Type, CapabilityID: capID, Result: StepUnavailable, Reason: ReasonUnavailable})
+		return false
 	}
 	cur := currentBrightness(st)
 	next := math.Min(100, math.Max(0, cur+float64(n.Step)))
@@ -168,23 +174,31 @@ func (r *runner) stepOne(ctx context.Context, path string, n *Node, capID string
 	return r.command(ctx, path, n.Type, capID, cmd)
 }
 
-// dimmable reports whether a light can be dimmed as far as its report
-// tells: an on light that reports no brightness only switches on and off.
-// (An off light reports none either way, so it is tried.)
-func dimmable(st devices.CapState) bool {
-	m, ok := reportedMap(st)
-	if !ok {
+// dimmable reports whether the capability's specification says the light can
+// be dimmed: its commands include set_brightness (every light's type does)
+// and its attribute dimmable is not false (a plugin states that a light only
+// switches). The state does not decide: an off light reports no brightness.
+func (r *runner) dimmable(ctx context.Context, capID string) bool {
+	c, err := r.e.deps.Devices.GetCapability(ctx, capID)
+	if err != nil {
 		return false
 	}
-	if on, isBool := m["on"].(bool); isBool && !on {
-		return true
+	var attrs map[string]any
+	_ = json.Unmarshal(c.Attributes, &attrs)
+	if d, ok := attrs["dimmable"].(bool); ok && !d {
+		return false
 	}
-	_, has := m["brightness"]
-	return has
+	for _, cmd := range devices.CommandsFor(c.Type, c.Attributes) {
+		if cmd.Name == "set_brightness" {
+			return true
+		}
+	}
+	return false
 }
 
 // currentBrightness is the brightness (0 to 100) a light reports: 0 while
-// off, the reported brightness while on.
+// off, the reported brightness while on, 100 for an on light that reports
+// none (or null).
 func currentBrightness(st devices.CapState) float64 {
 	m, ok := reportedMap(st)
 	if !ok {
@@ -196,5 +210,5 @@ func currentBrightness(st devices.CapState) float64 {
 	if b, ok := number(m["brightness"]); ok {
 		return math.Min(100, math.Max(0, math.Round(b)))
 	}
-	return 0
+	return 100
 }
