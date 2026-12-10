@@ -427,6 +427,10 @@ func New(cfg Config) (*App, error) {
 		Users:    policy.NewIdentityLookup(a.identity),
 		Geo:      geo,
 		Audit:    a.audit,
+		Locale: func(ctx context.Context) string {
+			l, _ := a.settings.GetString(ctx, plugins.SettingLocale)
+			return l
+		},
 		// Task and calendar triggers, the task_create action and the
 		// calendar_active condition.
 		TriggerSources: []automations.TriggerSource{a.taskAuto, a.calendarAuto},

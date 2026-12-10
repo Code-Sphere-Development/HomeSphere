@@ -24,7 +24,7 @@
   import Field from './Field.svelte';
   import ScriptField from './ScriptField.svelte';
   import { getEnv } from './env.svelte';
-  import { ACTION_TYPES, TASK_DUE_DAYS_MAX, TASK_NOTES_MAX, TASK_TITLE_MAX } from '$lib/automations';
+  import { ACTION_TYPES, PLACEHOLDERS, TASK_DUE_DAYS_MAX, TASK_NOTES_MAX, TASK_TITLE_MAX } from '$lib/automations';
 
   /**
    * One action. The type decides the fields; if/choose hold lists of actions of
@@ -126,6 +126,11 @@
   const removeOption = (i: number) => (node.options = options.filter((_, k) => k !== i));
   const addElse = () => (node.else = [newNode('action', 'stop')]);
   const addDefault = () => (node.default = [newNode('action', 'stop')]);
+  /** Appends a placeholder to the body (the text field has no cursor to speak of once the button is pressed). */
+  function insertPlaceholder(p: string) {
+    const body = str(node, 'body');
+    node.body = body && !body.endsWith(' ') ? `${body} ${p}` : `${body}${p}`;
+  }
   const levelOf = (e: Event) => (node.level = (e.currentTarget as HTMLSelectElement).value);
   const awaitContinue = $derived(node.continue_on_timeout !== false);
   // task_create: due "none" (no due_in_days), "today" (0) or "in" N days. The
@@ -238,9 +243,22 @@
           {#each ['info', 'warning', 'critical'] as l (l)}<option value={l}>{t(`notify.level.${l}`)}</option>{/each}
         </select>
       </Field>
-      <Field label={t('automations.fields.title')}><input bind:value={node.title} autocomplete="off" /></Field>
+      <Field label={t('automations.fields.title')} issues={at('title')}><input bind:value={node.title} autocomplete="off" /></Field>
     </div>
-    <Field label={t('automations.fields.body')} hint={t('automations.notify_body_hint')}><textarea rows="2" bind:value={node.body}></textarea></Field>
+    <Field label={t('automations.fields.body')} hint={t('automations.notify_body_hint')} issues={at('body')}><textarea rows="2" bind:value={node.body}></textarea></Field>
+    <details class="ae-adv" data-testid="placeholders">
+      <summary>{t('automations.placeholders')}</summary>
+      <p class="meta">{t('automations.placeholders_hint')}</p>
+      <ul class="ae-placeholders">
+        {#each PLACEHOLDERS as p (p)}
+          <li>
+            <button type="button" class="secondary" onclick={() => insertPlaceholder(`{${p}}`)} aria-label={t('automations.placeholder_insert', { name: `{${p}}` })}><code>{`{${p}}`}</code></button>
+            {t(`automations.placeholder.${p}`)}
+          </li>
+        {/each}
+        <li><code>{'{state:<' + t('automations.placeholder_state_id') + '>}'}</code> {t('automations.placeholder.state')}</li>
+      </ul>
+    </details>
     <fieldset class="choices">
       <legend>{t('automations.fields.recipients')}</legend>
       <label><input type="checkbox" checked={recipients.admins === true} onchange={(e) => setRecipients('admins', e.currentTarget.checked)} /> {t('automations.recipients_admins')}</label>

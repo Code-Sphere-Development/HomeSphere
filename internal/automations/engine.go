@@ -149,6 +149,9 @@ type EngineDeps struct {
 	WaterSensors func(ctx context.Context) []string
 	// Audit, if set, records the rules an automation action switched.
 	Audit Auditor
+	// Locale, if set, gives the instance's language ("de" or "en") for the
+	// values that message placeholders insert; default de.
+	Locale func(ctx context.Context) string
 }
 
 // Engine runs the enabled rules that are not paused: for event rules it

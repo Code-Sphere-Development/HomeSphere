@@ -105,6 +105,12 @@ export const OP_SYMBOL: Record<string, string> = { eq: '=', ne: '≠', gt: '>', 
 export const TRIGGER_TYPES = ['state', 'event', 'time', 'sun', 'interval', 'mode', 'presence', 'health', 'availability', 'task_due', 'task_completed', 'calendar_event'] as const;
 export const CONDITION_TYPES = ['state', 'mode', 'presence', 'time_window', 'weekday', 'sun', 'and', 'or', 'not', 'script', 'calendar_active', 'trigger', 'automation_active'] as const;
 export const ACTION_TYPES = ['command', 'set_mode', 'notify', 'delay', 'wait', 'if', 'choose', 'script', 'stop', 'task_create', 'automation'] as const;
+/** The placeholders of a notify action's title and body (the core fills them in; {state:<capability id>} is the open one). */
+export const PLACEHOLDERS = ['device', 'capability', 'area', 'value', 'time', 'date', 'trigger_id'] as const;
+const STATE_PLACEHOLDER_RE = /\{state:([A-Za-z0-9_-]{1,64})\}/g;
+/** The capability IDs {state:<id>} placeholders in a text name. */
+export const statePlaceholderIds = (text: string): string[] => [...text.matchAll(STATE_PLACEHOLDER_RE)].map((m) => m[1]);
+
 /** Limits of trigger ids, as the core checks them. */
 export const TRIGGER_ID_MAX = 64;
 export const TRIGGER_IDS_MAX = 50;
@@ -824,6 +830,13 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
       case 'set_mode':
         modeRef(n.mode_id, `${path}.mode_id`);
         if (missing(n.value)) bad('missing_field', `${path}.value`);
+        break;
+      case 'notify':
+        // {state:<id>} in the text must name an existing capability.
+        for (const f of ['title', 'body'] as const) {
+          const unknown = refs.capability ? statePlaceholderIds(str(n, f)).some((id) => !refs.capability!(id)) : false;
+          if (unknown) bad('unknown_ref', `${path}.${f}`);
+        }
         break;
       case 'delay': {
         const s = num(n, 'seconds');

@@ -4,13 +4,15 @@ import {
   describeCondition,
   newDraft,
   newNode,
+  PLACEHOLDERS,
   simulatedTrigger,
+  statePlaceholderIds,
   validateDraft,
   type CapRef,
   type Draft,
   type SummaryRefs
 } from './automations';
-import { setLocale } from './i18n';
+import { setLocale, t } from './i18n';
 
 /*
  * The automation building blocks added for the Home Assistant migration:
@@ -129,6 +131,30 @@ describe('switching automations', () => {
     expect(describeAction(r, sw({ toggle: true, automation_ids: ['r1', 'zz'] }) as never)).toBe('Automation Anwesenheit Küche, (unbekannte Automation) umschalten');
     expect(describeCondition(r, { type: 'automation_active', automation_ids: ['r1'] })).toBe('Automation Anwesenheit Küche ist an');
     expect(describeCondition(r, { type: 'automation_active', automation_ids: ['r1'], enabled: false })).toBe('Automation Anwesenheit Küche ist aus');
+  });
+});
+
+describe('message placeholders', () => {
+  const notify = (title: string, body: string) => ({ type: 'notify', level: 'info', title, body, recipients: { admins: true } });
+
+  test('{state:<id>} must name an existing capability; the other placeholders are free', () => {
+    const d = (title: string, body: string) => rule([{ type: 'interval', minutes: 5 }], [], [notify(title, body)]);
+    expect(codes(d('{device}: {value}', '{capability} {area} {time} {date} {trigger_id} {state:c-lamp} {unknown}'))).toEqual([]);
+    expect(codes(d('x', '{state:c-ghost}'))).toEqual(['unknown_ref@actions[0].body']);
+    expect(codes(d('{state:c-ghost} {state:c-lamp}', 'x'))).toEqual(['unknown_ref@actions[0].title']);
+    // Without the capability list (not loaded) nothing is judged.
+    expect(validateDraft(d('x', '{state:c-ghost}'), { refs: {} })).toEqual([]);
+  });
+
+  test('statePlaceholderIds reads the capabilities a text shows', () => {
+    expect(statePlaceholderIds('{state:a1} und {state:b_2}, {state:} {device} {state:x y}')).toEqual(['a1', 'b_2']);
+  });
+
+  test('the placeholders have a description in both languages', () => {
+    for (const loc of ['de', 'en'] as const) {
+      setLocale(loc);
+      for (const p of [...PLACEHOLDERS, 'state']) expect(t(`automations.placeholder.${p}`), `${loc} ${p}`).not.toBe(`automations.placeholder.${p}`);
+    }
   });
 });
 

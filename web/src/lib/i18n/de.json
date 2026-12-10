@@ -3481,7 +3481,7 @@
     "trigger_capability": "Meldung bezieht sich auf das auslösende Gerät",
     "trigger_capability_hint": "Das Gerät, das die Regel ausgelöst hat, wird der Meldung hinzugefügt; zugestellt wird nur an Empfänger, die es sehen dürfen.",
     "capability_ids_hint": "Meldungen zu Geräten gehen nur an Empfänger, die diese Geräte mindestens sehen dürfen.",
-    "notify_body_hint": "{device} wird durch den Namen des auslösenden Geräts ersetzt.",
+    "notify_body_hint": "Platzhalter wie {device} (Name des auslösenden Geräts) oder {value} (gemeldeter Wert mit Einheit) werden beim Senden ersetzt; die Liste steht darunter. Wer das gezeigte Gerät nicht sehen darf, bekommt die Meldung nicht.",
     "notify_key_hint": "Gleiche Schlüssel innerhalb von 10 Minuten werden zusammengefasst.",
     "wait_for": "Warten auf",
     "timeout_hint": "0 = ohne Zeitlimit.",
@@ -3599,7 +3599,21 @@
     },
     "no_automations": "Es gibt noch keine weiteren Automationen.",
     "switch_hint": "Nur für Regeln von Administratoren, so wie auch nur Administratoren Regeln bearbeiten. Jede Änderung steht im Protokoll. Eine Regel schaltet sich nie selbst; eine Regel, die durch Automationen öfter als 10-mal in 10 Minuten geschaltet wird, wird bis dahin abgelehnt (Schleifenschutz). Ausschalten bricht laufende Läufe der Regel ab.",
-    "automation_active_hint": "Wahr, wenn jede der Automationen an (bzw. aus) ist. Nur für Regeln von Administratoren. Eine Zustandsregel prüft das nur, wenn sich sonst etwas ändert."
+    "automation_active_hint": "Wahr, wenn jede der Automationen an (bzw. aus) ist. Nur für Regeln von Administratoren. Eine Zustandsregel prüft das nur, wenn sich sonst etwas ändert.",
+    "placeholders": "Platzhalter",
+    "placeholders_hint": "Gelten in Titel und Text. Was kein Wert ist oder fehlt, wird zu „?“. Eingesetzte Werte werden nie noch einmal als Platzhalter gelesen. Ein Platzhalter, der ein Gerät zeigt, begrenzt die Empfänger auf die, die es sehen dürfen.",
+    "placeholder_insert": "{name} einfügen",
+    "placeholder_state_id": "Fähigkeit",
+    "placeholder": {
+      "device": "Name des auslösenden Geräts",
+      "capability": "Name der auslösenden Fähigkeit",
+      "area": "Raum des Geräts",
+      "value": "gemeldeter Wert mit Einheit, in der Sprache der Instanz (21,5 °C, offen)",
+      "time": "Uhrzeit des Auslösers (HH:MM, Zeitzone der Instanz)",
+      "date": "Datum des Auslösers",
+      "trigger_id": "Kennung des Auslösers",
+      "state": "Wert einer anderen Fähigkeit (nur, wenn der Besitzer der Regel sie sehen darf)"
+    }
   },
   "haimport": {
     "title": "HA-Import",

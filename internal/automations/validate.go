@@ -631,7 +631,10 @@ func (v *validator) action(n *Node, path string, depth int) {
 			v.bad(CodeMissingField, path+".value", "value is required")
 		}
 	case "notify":
-		// The notification shape belongs to the notification service.
+		// The notification shape belongs to the notification service;
+		// {state:<id>} in the text must name an existing capability.
+		v.statePlaceholders(n.Title, path+".title")
+		v.statePlaceholders(n.Body, path+".body")
 	case "delay":
 		if n.Seconds < 1 || n.Seconds > maxSeconds {
 			v.bad(CodeInvalidValue, path+".seconds", "seconds must be between 1 and %d", maxSeconds)
@@ -686,6 +689,17 @@ func (v *validator) action(n *Node, path string, depth int) {
 	case "automation":
 		v.automationAction(n, path)
 	case "stop":
+	}
+}
+
+// statePlaceholders checks the capabilities {state:<id>} placeholders in a
+// message text name.
+func (v *validator) statePlaceholders(text, path string) {
+	for _, m := range statePlaceholderRe.FindAllStringSubmatch(text, -1) {
+		if _, ok := v.capability(m[1]); !ok {
+			v.refFail(path, "capability", m[1])
+			return
+		}
 	}
 }
 

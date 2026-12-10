@@ -1244,6 +1244,20 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
   `rate_limited`). Wird die Zielregel gelöscht, endet der Lauf mit `missing` (Gesundheitsproblem
   `automation_broken_reference`). Eine Zustandsregel wertet „Automation ist an“ nur aus, wenn sich sonst etwas ändert.
 
+- **Platzhalter in Benachrichtigungen** (Titel und Text der Aktion „Benachrichtigen“, ohne Skript): `{device}` (Gerät des
+  Auslösers), `{capability}` (Fähigkeit), `{area}` (Raum des Geräts), `{value}` (gemeldeter Wert mit Einheit, in der
+  Sprache der Instanz: „21,5 °C“, „offen“; bei einem Gesundheitsproblem der aktuelle Wert, bei einer Taste der
+  Ereignisname), `{time}` (HH:MM) und `{date}` (de 24.12.2026, en 2026-12-24) des Auslösers in der Zeitzone der Instanz,
+  `{trigger_id}` sowie `{state:<Fähigkeits-ID>}` für den Wert einer beliebigen anderen Fähigkeit. Es gilt eine feste
+  Liste; alles andere in geschweiften Klammern bleibt unverändert, und ein Platzhalter, der nichts liefert, wird zu „?“.
+  **Sicherheit:** Es wird in einem Durchgang ersetzt, ein eingesetzter Wert (etwa ein Gerätename oder ein gemeldeter
+  Text) wird nie noch einmal als Platzhalter gelesen und von Steuerzeichen befreit und auf 200 Zeichen gekürzt. Jeder
+  Platzhalter, der etwas über ein Gerät zeigt, macht die Meldung zu einer Meldung über diese Fähigkeit: Sie geht nur an
+  Empfänger, die sie sehen dürfen. `{state:<ID>}` liest mit den Rechten des **Besitzers der Regel** und zeigt „?“, wo der
+  Besitzer die Fähigkeit nicht sehen darf (sie wird dann auch nicht als Bezug aufgenommen); die ID muss beim Speichern
+  existieren (`unknown_ref`). Die Platzhalter gelten auch für `ctx.notify` in Skripten. Im Editor stehen sie als Liste
+  unter dem Text („Platzhalter“) und lassen sich einfügen.
+
 ### Standard-Regeln
 
 Beim Start legt der Kern fünf Regeln an: Wasserleck, verstummte Geräte, schwache Batterien, Massenausfall und offene

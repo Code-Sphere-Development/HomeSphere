@@ -3481,7 +3481,7 @@
     "trigger_capability": "The message refers to the device that triggered the rule",
     "trigger_capability_hint": "The device that triggered the run is added to the message; it is delivered only to recipients who may see it.",
     "capability_ids_hint": "Messages about devices go only to recipients who may at least view these devices.",
-    "notify_body_hint": "{device} is replaced by the name of the triggering device.",
+    "notify_body_hint": "Placeholders such as {device} (name of the triggering device) or {value} (reported value with unit) are filled in when sending; the list is below. Anyone who may not see the device shown does not get the message.",
     "notify_key_hint": "Equal keys within 10 minutes are merged.",
     "wait_for": "Wait for",
     "timeout_hint": "0 = no time limit.",
@@ -3599,7 +3599,21 @@
     },
     "no_automations": "There are no other automations yet.",
     "switch_hint": "Only for rules of administrators, as only administrators edit rules. Every change is logged. A rule never switches itself; a rule switched by automations more than 10 times in 10 minutes is refused until then (loop protection). Switching off cancels the rule's running runs.",
-    "automation_active_hint": "True if every one of the automations is switched on (or off). Only for rules of administrators. A state rule checks it only when something else changes."
+    "automation_active_hint": "True if every one of the automations is switched on (or off). Only for rules of administrators. A state rule checks it only when something else changes.",
+    "placeholders": "Placeholders",
+    "placeholders_hint": "Valid in the title and the text. What is no value or missing becomes \"?\". Inserted values are never read as placeholders again. A placeholder that shows a device limits the recipients to those who may see it.",
+    "placeholder_insert": "Insert {name}",
+    "placeholder_state_id": "capability",
+    "placeholder": {
+      "device": "name of the triggering device",
+      "capability": "name of the triggering capability",
+      "area": "the device's room",
+      "value": "reported value with unit, in the instance language (21.5 °C, open)",
+      "time": "time of the trigger (HH:MM, time zone of the instance)",
+      "date": "date of the trigger",
+      "trigger_id": "id of the trigger",
+      "state": "value of another capability (only if the rule owner may see it)"
+    }
   },
   "haimport": {
     "title": "HA import",
