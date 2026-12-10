@@ -3070,7 +3070,9 @@
       "enabled": "Action",
       "timer_id": "Timer",
       "action": "Action",
-      "timer_duration": "Duration"
+      "timer_duration": "Duration",
+      "area_id": "Room",
+      "step": "Step (percentage points)"
     },
     "errors": {
       "unknown_type": "Unknown type.",
@@ -3127,7 +3129,8 @@
       "stop": "Stop",
       "task_create": "Create task",
       "automation": "Switch an automation on/off",
-      "timer": "Control a timer"
+      "timer": "Control a timer",
+      "brightness_step": "Change brightness (relative)"
     },
     "before": "before",
     "after": "after",
@@ -3315,7 +3318,10 @@
       "timer_pause": "pause timer {timer}",
       "timer_cancel": "cancel timer {timer}",
       "timer_finish": "finish timer {timer}",
-      "unknown_timer": "(unknown timer)"
+      "unknown_timer": "(unknown timer)",
+      "brightness_step": "brightness {delta}: {target}",
+      "room_lights": "all lights in {room}",
+      "unknown_room": "(unknown room)"
     },
     "trace": {
       "title": "Run log",
@@ -3389,7 +3395,8 @@
         "not_reported": "state not reported",
         "on_undetermined": "counted as set in the condition's setting",
         "self": "a rule does not switch itself",
-        "rate_limited": "switched by automations too often (loop protection)"
+        "rate_limited": "switched by automations too often (loop protection)",
+        "no_target": "no light the owner may control"
       },
       "type": {
         "command": "Control a device",
@@ -3427,7 +3434,8 @@
         "automation": "Switch automation",
         "automation_active": "Automation on/off",
         "timer_finished": "Timer finished",
-        "timer": "Timer"
+        "timer": "Timer",
+        "brightness_step": "Change brightness"
       }
     },
     "status": {
@@ -3678,7 +3686,15 @@
     "timer_duration_hint": "Empty: the timer's own duration. A paused timer continues with the time left unless a duration is given.",
     "timer_action_hint": "The rule owner needs control on the timer.",
     "availability_for_hint": "Empty: at once. Otherwise the trigger fires only if the device stays in this state that long.",
-    "health_for_hint": "Empty: at once. Otherwise the trigger fires only if the problem stays open that long (not for mass outage and unconfirmed commands)."
+    "health_for_hint": "Empty: at once. Otherwise the trigger fires only if the problem stays open that long (not for mass outage and unconfirmed commands).",
+    "target": {
+      "device": "Device or group",
+      "lights": "Light or light group",
+      "room_lights": "All lights of a room"
+    },
+    "no_areas": "There are no rooms yet (Administration › Rooms).",
+    "step_hint": "Positive is brighter, negative darker (−100 to 100). Each light starts from its own brightness; below 0 it turns off, a light that is off counts as 0.",
+    "brightness_step_hint": "For a group or a room each light is handled on its own. The rule owner needs control on each light; lights he may only see are skipped, others are not mentioned."
   },
   "haimport": {
     "title": "HA import",

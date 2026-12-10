@@ -180,6 +180,14 @@ type Node struct {
 	TimerID string `json:"timer_id,omitempty"`
 	Action  string `json:"action,omitempty"`
 
+	// Lights: the brightness_step action adds Step percentage points (-100
+	// to 100, not 0) to the brightness of the light or light group
+	// CapabilityID, or with AreaID of every light in a room; a command
+	// action may name AreaID instead of CapabilityID to command all lights
+	// of a room.
+	AreaID string `json:"area_id,omitempty"`
+	Step   int    `json:"step,omitempty"`
+
 	// Switching rules: the automation action sets (Enabled) or flips
 	// (Toggle) the enabled state of the rules AutomationIDs; the
 	// automation_active condition holds while all of them have the state
@@ -283,4 +291,6 @@ const (
 	MaxTriggerIDs = 50
 	// MaxAutomationIDs bounds the rules one automation node names.
 	MaxAutomationIDs = 50
+	// MaxBrightnessStep bounds the Step of a brightness_step action.
+	MaxBrightnessStep = 100
 )

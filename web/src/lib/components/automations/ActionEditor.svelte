@@ -18,6 +18,7 @@
   } from '$lib/automations';
   import ActionList from './ActionList.svelte';
   import AutomationPicker from './AutomationPicker.svelte';
+  import RoomPicker from './RoomPicker.svelte';
   import TimerPicker from './TimerPicker.svelte';
   import CapabilityPicker from './CapabilityPicker.svelte';
   import ConditionEditor from './ConditionEditor.svelte';
@@ -25,7 +26,7 @@
   import Field from './Field.svelte';
   import ScriptField from './ScriptField.svelte';
   import { getEnv } from './env.svelte';
-  import { ACTION_TYPES, PLACEHOLDERS, TIMER_ACTIONS, TASK_DUE_DAYS_MAX, TASK_NOTES_MAX, TASK_TITLE_MAX } from '$lib/automations';
+  import { ACTION_TYPES, BRIGHTNESS_STEP_MAX, LIGHT_COMMANDS, PLACEHOLDERS, TIMER_ACTIONS, TASK_DUE_DAYS_MAX, TASK_NOTES_MAX, TASK_TITLE_MAX } from '$lib/automations';
 
   /**
    * One action. The type decides the fields; if/choose hold lists of actions of
@@ -56,7 +57,10 @@
   const env = getEnv();
   const at = (f: string) => issuesAt(env.issues, path, f);
   const cap = $derived(env.cap(node.capability_id));
-  const params = $derived(paramsFor(str(node, 'name'), cap?.type));
+  // A command on all lights of a room (area_id instead of capability_id).
+  const room = $derived(typeof node.area_id === 'string');
+  const commandChoices = $derived<string[]>(room ? [...LIGHT_COMMANDS] : (cap?.commands ?? []));
+  const params = $derived(paramsFor(str(node, 'name'), room ? 'light' : cap?.type));
   const args = $derived((node.args && typeof node.args === 'object' ? node.args : {}) as Record<string, unknown>);
   const mode = $derived(env.modes.find((m) => m.id === node.mode_id));
   const recipients = $derived((node.recipients ?? {}) as Record<string, unknown>);
@@ -86,6 +90,29 @@
     return [];
   }
 
+  /** Switches a command or brightness step between one device (or group) and all lights of a room. */
+  function setTargetKind(kind: string) {
+    if (kind === 'room') {
+      delete node.capability_id;
+      node.area_id = '';
+      if (node.type === 'command' && !(LIGHT_COMMANDS as readonly string[]).includes(str(node, 'name'))) {
+        node.name = 'turn_on';
+        delete node.args;
+      }
+    } else {
+      delete node.area_id;
+      node.capability_id = '';
+      if (node.type === 'command') {
+        node.name = '';
+        delete node.args;
+      }
+    }
+  }
+  function setStep(raw: string) {
+    const n = Math.trunc(Number(raw));
+    if (raw.trim() === '' || !Number.isFinite(n)) return;
+    node.step = Math.max(-BRIGHTNESS_STEP_MAX, Math.min(BRIGHTNESS_STEP_MAX, n));
+  }
   function setCommand(e: Event) {
     node.name = (e.currentTarget as HTMLSelectElement).value;
     delete node.args;
@@ -177,12 +204,22 @@
 
   {#if node.type === 'command'}
     <div class="ae-grid">
-      <CapabilityPicker bind:value={() => str(node, 'capability_id'), setCapability} label={t('automations.fields.capability_id')} accept={(c) => c.commands.length > 0} issues={at('capability_id')} />
+      <Field label={t('automations.fields.target')}>
+        <select value={room ? 'room' : 'device'} onchange={(e) => setTargetKind(e.currentTarget.value)}>
+          <option value="device">{t('automations.target.device')}</option>
+          <option value="room">{t('automations.target.room_lights')}</option>
+        </select>
+      </Field>
+      {#if room}
+        <RoomPicker bind:node {path} />
+      {:else}
+        <CapabilityPicker bind:value={() => str(node, 'capability_id'), setCapability} label={t('automations.fields.capability_id')} accept={(c) => c.commands.length > 0} issues={at('capability_id')} />
+      {/if}
       <Field label={t('automations.fields.name')} issues={at('name')}>
         <select value={str(node, 'name')} onchange={setCommand}>
           {#if !str(node, 'name')}<option value="">{t('automations.choose')}</option>{/if}
-          {#if str(node, 'name') && !cap?.commands.includes(str(node, 'name'))}<option value={str(node, 'name')}>{commandLabel(str(node, 'name'))}</option>{/if}
-          {#each cap?.commands ?? [] as c (c)}<option value={c}>{commandLabel(c)}</option>{/each}
+          {#if str(node, 'name') && !commandChoices.includes(str(node, 'name'))}<option value={str(node, 'name')}>{commandLabel(str(node, 'name'))}</option>{/if}
+          {#each commandChoices as c (c)}<option value={c}>{commandLabel(c)}</option>{/each}
         </select>
       </Field>
       {#each params as p (p.name)}
@@ -399,6 +436,30 @@
     <ScriptField bind:source={() => str(node, 'source'), (v) => (node.source = v)} label={t('automations.fields.source')} issues={at('source')} />
   {:else if node.type === 'stop'}
     <p class="meta">{t('automations.stop_hint')}</p>
+  {:else if node.type === 'brightness_step'}
+    <div class="ae-grid">
+      <Field label={t('automations.fields.target')}>
+        <select value={room ? 'room' : 'device'} onchange={(e) => setTargetKind(e.currentTarget.value)}>
+          <option value="device">{t('automations.target.lights')}</option>
+          <option value="room">{t('automations.target.room_lights')}</option>
+        </select>
+      </Field>
+      {#if room}
+        <RoomPicker bind:node {path} />
+      {:else}
+        <CapabilityPicker bind:value={() => str(node, 'capability_id'), (v) => (node.capability_id = v)} label={t('automations.fields.capability_id')} types={['light']} issues={at('capability_id')} />
+      {/if}
+      <Field label={t('automations.fields.step')} hint={t('automations.step_hint')} issues={at('step')}>
+        <input type="number" min={-BRIGHTNESS_STEP_MAX} max={BRIGHTNESS_STEP_MAX} step="1" value={num(node, 'step')} oninput={(e) => setStep(e.currentTarget.value)} />
+      </Field>
+    </div>
+    {#if cap?.require_pin}
+      <p class="error" role="note">{t('automations.pin_protected')}</p>
+    {:else if cap?.security_relevant && !env.allowSecurity}
+      <p class="meta warn" role="note">{t('automations.security_needed')}</p>
+    {/if}
+    <label class="field inline"><input type="checkbox" checked={node.continue_on_error === true} onchange={(e) => flag('continue_on_error', e.currentTarget.checked)} /> {t('automations.continue_on_error')}</label>
+    <p class="meta">{t('automations.brightness_step_hint')}</p>
   {:else if node.type === 'timer'}
     <div class="ae-grid">
       <TimerPicker bind:node {path} />

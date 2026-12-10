@@ -74,6 +74,9 @@ const (
 	ReasonTimeout        = "timeout"
 	// ReasonSelf: a rule tried to switch itself (an automation action).
 	ReasonSelf = "self"
+	// ReasonNoTarget: an action aimed at the lights of a room (or a group)
+	// found none the rule's owner may control.
+	ReasonNoTarget = "no_target"
 	// ReasonRateLimited: a rule was switched too often by automations (a loop).
 	ReasonRateLimited = "rate_limited"
 )

@@ -171,10 +171,12 @@ func TestMeaningChangingDataOmitsTheCommand(t *testing.T) {
 	  {"action":"light.turn_on","target":{"entity_id":"light.flur"},"data":{"transition":3}}]}`)
 	var d automations.EventDefinition
 	_ = json.Unmarshal(a.Definition, &d)
-	if len(d.Actions) != 1 || d.Actions[0].Name != "turn_on" || len(d.Actions[0].Args) != 0 {
+	// The relative brightness is an action of its own; data with a meaning of its own is left out.
+	if len(d.Actions) != 2 || d.Actions[0].Type != "brightness_step" || d.Actions[0].Step != -10 ||
+		d.Actions[1].Name != "turn_on" || len(d.Actions[1].Args) != 0 {
 		t.Fatalf("actions = %s", a.Definition)
 	}
-	if !hasGap(gaps, CodeIgnoredData, "actions[0].data.brightness_step_pct") || !hasGap(gaps, CodeIgnoredData, "actions[1].data.effect") {
+	if !hasGap(gaps, CodeIgnoredData, "actions[1].data.effect") || len(gaps) != 2 {
 		t.Errorf("gaps = %v", codes(gaps))
 	}
 }

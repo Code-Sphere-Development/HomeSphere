@@ -29,6 +29,19 @@ describe('task lists and tasks of the editor', () => {
           return { sources: [{ calendars: [{ id: 'c2', name: 'familie' }] }, { calendars: [{ id: 'c1', name: 'Arbeit' }, { id: 'c3', name: 'Zuhause' }] }] };
         case '/admin/automations':
           return { automations: [{ id: 'a2', name: 'beta', enabled: true }, { id: 'a1', name: 'Alpha', enabled: false }] };
+        case '/admin/areas':
+          return {
+            areas: [
+              { id: 'a3', name: 'Bad', floor_id: 'f2' },
+              { id: 'a1', name: 'Küche', floor_id: 'f1' },
+              { id: 'a2', name: 'Arbeitszimmer', floor_id: 'f2' },
+              { id: 'a4', name: 'Garten', floor_id: null }
+            ],
+            floors: [
+              { id: 'f1', name: 'Erdgeschoss', level: 0 },
+              { id: 'f2', name: 'Obergeschoss', level: 1 }
+            ]
+          };
         case '/admin/timers':
           return { timers: [{ id: 't2', name: 'wäsche' }, { id: 't1', name: 'Backen' }] };
         case '/tasks/lists/l2':
@@ -64,6 +77,10 @@ describe('task lists and tasks of the editor', () => {
       { id: 'a2', name: 'beta' }
     ]);
     expect(env.refs.automation!('a2')).toBe('beta');
+    // Rooms by floor, then by name; a room without a floor comes last.
+    expect(env.loaded.areas).toBe(true);
+    expect(env.areas.map((a) => a.label)).toEqual(['Erdgeschoss · Küche', 'Obergeschoss · Arbeitszimmer', 'Obergeschoss · Bad', 'Garten']);
+    expect(env.refs.area!('a1')).toBe('Erdgeschoss · Küche');
     // Timers by name.
     expect(env.loaded.timers).toBe(true);
     expect(env.timers).toEqual([

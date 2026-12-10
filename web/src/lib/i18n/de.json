@@ -3070,7 +3070,9 @@
       "enabled": "Aktion",
       "timer_id": "Timer",
       "action": "Aktion",
-      "timer_duration": "Dauer"
+      "timer_duration": "Dauer",
+      "area_id": "Raum",
+      "step": "Schritt (Prozentpunkte)"
     },
     "errors": {
       "unknown_type": "Unbekannte Art.",
@@ -3127,7 +3129,8 @@
       "stop": "Beenden",
       "task_create": "Aufgabe anlegen",
       "automation": "Automation ein-/ausschalten",
-      "timer": "Timer steuern"
+      "timer": "Timer steuern",
+      "brightness_step": "Helligkeit ändern (relativ)"
     },
     "before": "davor",
     "after": "danach",
@@ -3315,7 +3318,10 @@
       "timer_pause": "Timer {timer} pausieren",
       "timer_cancel": "Timer {timer} abbrechen",
       "timer_finish": "Timer {timer} beenden",
-      "unknown_timer": "(unbekannter Timer)"
+      "unknown_timer": "(unbekannter Timer)",
+      "brightness_step": "Helligkeit {delta}: {target}",
+      "room_lights": "alle Lichter in {room}",
+      "unknown_room": "(unbekannter Raum)"
     },
     "trace": {
       "title": "Ablaufprotokoll",
@@ -3389,7 +3395,8 @@
         "not_reported": "Zustand nicht gemeldet",
         "on_undetermined": "als unbestimmt gewertet laut Einstellung",
         "self": "eine Regel schaltet sich nicht selbst",
-        "rate_limited": "zu oft von Automationen geschaltet (Schleifenschutz)"
+        "rate_limited": "zu oft von Automationen geschaltet (Schleifenschutz)",
+        "no_target": "kein Licht, das der Besitzer steuern darf"
       },
       "type": {
         "command": "Gerät steuern",
@@ -3427,7 +3434,8 @@
         "automation": "Automation schalten",
         "automation_active": "Automation an/aus",
         "timer_finished": "Timer abgelaufen",
-        "timer": "Timer"
+        "timer": "Timer",
+        "brightness_step": "Helligkeit ändern"
       }
     },
     "status": {
@@ -3678,7 +3686,15 @@
     "timer_duration_hint": "Leer: die Dauer des Timers. Ein pausierter Timer läuft ohne Angabe mit der Restzeit weiter.",
     "timer_action_hint": "Der Besitzer der Regel braucht auf dem Timer das Recht Steuern.",
     "availability_for_hint": "Leer: sofort. Sonst feuert der Auslöser erst, wenn das Gerät so lange in diesem Zustand bleibt.",
-    "health_for_hint": "Leer: sofort. Sonst feuert der Auslöser erst, wenn das Problem so lange offen bleibt (nicht für Massenausfall und unbestätigte Befehle)."
+    "health_for_hint": "Leer: sofort. Sonst feuert der Auslöser erst, wenn das Problem so lange offen bleibt (nicht für Massenausfall und unbestätigte Befehle).",
+    "target": {
+      "device": "Gerät oder Gruppe",
+      "lights": "Licht oder Lichtgruppe",
+      "room_lights": "Alle Lichter eines Raums"
+    },
+    "no_areas": "Es gibt noch keine Räume (Verwaltung › Räume).",
+    "step_hint": "Positiv heller, negativ dunkler (−100 bis 100). Jedes Licht geht von seiner eigenen Helligkeit aus; unter 0 geht es aus, ein ausgeschaltetes zählt als 0.",
+    "brightness_step_hint": "Bei einer Gruppe oder einem Raum geht jedes Licht für sich. Der Besitzer der Regel braucht auf jedem Licht das Recht Steuern; Lichter, die er nur sehen darf, werden übersprungen, andere nicht erwähnt."
   },
   "haimport": {
     "title": "HA-Import",

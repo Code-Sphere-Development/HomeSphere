@@ -216,5 +216,61 @@ describe('timers and waiting triggers', () => {
   });
 });
 
+describe('relative brightness and room targets', () => {
+  const known = { areaExists: (id: string) => id === 'room1' };
+  const step = (extra: Record<string, unknown>) => ({ type: 'brightness_step', capability_id: 'c-lamp', step: 10, ...extra });
+  const trig = [{ type: 'interval', minutes: 5 }];
+  const at = (a: unknown, extra: Record<string, unknown> = {}) => codes(rule(trig, [], [a]), { ...known, ...extra });
+
+  test('valid steps and room commands', () => {
+    expect(at(step({}))).toEqual([]);
+    expect(at(step({ step: -100 }))).toEqual([]);
+    expect(at({ type: 'brightness_step', area_id: 'room1', step: 5, continue_on_error: true })).toEqual([]);
+    expect(at({ type: 'command', area_id: 'room1', name: 'set_brightness', args: { value: 30 } })).toEqual([]);
+    expect(newNode('action', 'brightness_step')).toEqual({ type: 'brightness_step', capability_id: '', step: 10 });
+  });
+
+  test('findings', () => {
+    expect(at(step({ step: 0 }))).toEqual(['invalid_value@actions[0].step']);
+    expect(at(step({ step: 101 }))).toEqual(['invalid_value@actions[0].step']);
+    expect(at(step({ step: 2.5 }))).toEqual(['invalid_value@actions[0].step']);
+    expect(at(step({ step: undefined }))).toEqual(['invalid_value@actions[0].step']);
+    expect(at(step({ capability_id: '' }))).toEqual(['missing_field@actions[0].capability_id']);
+    expect(at(step({ capability_id: 'zz' }))).toEqual(['unknown_ref@actions[0].capability_id']);
+    expect(at(step({ area_id: 'room1' }))).toEqual(['invalid_value@actions[0].area_id']);
+    expect(at(step({ capability_id: undefined, area_id: 'zz' }))).toEqual(['unknown_ref@actions[0].area_id']);
+    expect(at(step({ capability_id: undefined, area_id: '' }))).toEqual(['missing_field@actions[0].area_id']);
+    expect(at({ type: 'command', area_id: 'room1', name: 'lock' })).toEqual(['invalid_value@actions[0].name']);
+    expect(at({ type: 'command', area_id: 'room1' })).toEqual(['missing_field@actions[0].name']);
+    expect(at({ type: 'command', area_id: 'room1', capability_id: 'c-lamp', name: 'turn_off' })).toEqual(['invalid_value@actions[0].area_id']);
+    expect(at({ type: 'command', area_id: 'zz', name: 'turn_off' })).toEqual(['unknown_ref@actions[0].area_id']);
+    // Without the room list (not loaded) nothing is judged unknown.
+    expect(codes(rule(trig, [], [{ type: 'command', area_id: 'zz', name: 'turn_off' }]))).toEqual([]);
+  });
+
+  test('a security relevant light needs the permission, as for a command', () => {
+    const d = rule(trig, [], [step({ capability_id: 'c-lock' })]);
+    const withLock = { ...lookup, ...known, capability: (id: string) => (id === 'c-lock' ? { security_relevant: true, require_pin: false } : lookup.capability(id)) };
+    expect(validateDraft(d, { refs: withLock }).map((i) => i.code)).toEqual(['security_not_allowed']);
+    d.allow_security = true;
+    expect(validateDraft(d, { refs: withLock })).toEqual([]);
+  });
+
+  test('the target of a state rule is one capability', () => {
+    const d = newDraft('state', 'u1');
+    d.name = 'Zustand';
+    d.definition = { version: 1, condition: { type: 'mode', mode_id: 'm-night' }, target: { type: 'command', area_id: 'room1', name: 'turn_off' }, else_target: null, delay_seconds: 0 };
+    expect(validateDraft(d, { refs: { ...lookup, ...known } }).map((i) => `${i.code}@${i.path}`)).toEqual(['invalid_value@target.area_id']);
+  });
+
+  test('summaries', () => {
+    const r: SummaryRefs = { ...refs, area: (id) => (id === 'room1' ? 'Erdgeschoss · Küche' : undefined) };
+    expect(describeAction(r, step({ step: 15 }) as never)).toBe('Helligkeit +15 %: Lampe Flur');
+    expect(describeAction(r, step({ step: -20, capability_id: undefined, area_id: 'room1' }) as never)).toBe('Helligkeit −20 %: alle Lichter in Erdgeschoss · Küche');
+    expect(describeAction(r, { type: 'command', area_id: 'room1', name: 'turn_off' } as never)).toBe('Ausschalten: alle Lichter in Erdgeschoss · Küche');
+    expect(describeAction(r, { type: 'command', area_id: 'zz', name: 'turn_off' } as never)).toContain('unbekannter Raum');
+  });
+});
+
 // Used by the later blocks of this file.
 export { codes, describeAction, lookup, refs, rule };

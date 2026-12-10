@@ -39,6 +39,15 @@ const (
 type CapInfo struct {
 	SecurityRelevant bool
 	RequirePIN       bool
+	// Type is the capability type ("light"); "" if the RefChecker does not
+	// tell (the type is then not checked).
+	Type string
+}
+
+// AreaChecker is implemented by a RefChecker that knows the rooms (areas).
+// A RefChecker without it treats every area as unknown (fail closed).
+type AreaChecker interface {
+	AreaExists(ctx context.Context, id string) (bool, error)
 }
 
 // RefChecker tells whether referenced objects exist (deleted or merged ones
@@ -98,7 +107,7 @@ var (
 		"weekday": true, "sun": true, "and": true, "or": true, "not": true, "script": true, "calendar_active": true,
 		"trigger": true, "automation_active": true, "timer": true}
 	actionTypes = map[string]bool{"command": true, "set_mode": true, "notify": true, "delay": true, "wait": true,
-		"if": true, "choose": true, "script": true, "stop": true, "task_create": true, "automation": true, "timer": true}
+		"if": true, "choose": true, "script": true, "stop": true, "task_create": true, "automation": true, "timer": true, "brightness_step": true}
 	compareOps = map[string]bool{"eq": true, "ne": true, "gt": true, "lt": true, "ge": true, "le": true}
 )
 
@@ -310,6 +319,10 @@ func (v *validator) target(n *Node, path string) {
 	}
 	if n.Type != "command" {
 		v.bad(CodeUnknownType, path, "a target must be a command")
+		return
+	}
+	if n.AreaID != "" {
+		v.bad(CodeInvalidValue, path+".area_id", "the target of a state rule is a single capability")
 		return
 	}
 	v.count(path, 1)
@@ -656,8 +669,8 @@ func (v *validator) action(n *Node, path string, depth int) {
 		v.bad(CodeUnknownType, path, "unknown action type %q", n.Type)
 		return
 	}
-	if n.ContinueOnError && n.Type != "command" && n.Type != "set_mode" && n.Type != "automation" && n.Type != "timer" {
-		v.bad(CodeInvalidValue, path+".continue_on_error", "continue_on_error applies to command, set_mode, automation and timer only")
+	if n.ContinueOnError && n.Type != "command" && n.Type != "set_mode" && n.Type != "automation" && n.Type != "timer" && n.Type != "brightness_step" {
+		v.bad(CodeInvalidValue, path+".continue_on_error", "continue_on_error applies to command, set_mode, automation, timer and brightness_step only")
 	}
 	if n.ContinueOnTimeout != nil && n.Type != "wait" {
 		v.bad(CodeInvalidValue, path+".continue_on_timeout", "continue_on_timeout applies to wait only")
@@ -728,6 +741,8 @@ func (v *validator) action(n *Node, path string, depth int) {
 		v.taskCreate(n, path)
 	case "automation":
 		v.automationAction(n, path)
+	case "brightness_step":
+		v.brightnessStep(n, path)
 	case "timer":
 		v.timerRef(n.TimerID, path+".timer_id")
 		switch n.Action {
@@ -935,7 +950,64 @@ func (v *validator) until(n *Node, path string, depth int) {
 	v.trigger(n, path, depth)
 }
 
+// lightCommands are the commands of a light: what a command on all lights of
+// a room may be.
+var lightCommands = func() map[string]bool {
+	m := map[string]bool{}
+	for _, c := range devices.Commands(devices.CapLight) {
+		m[c.Name] = true
+	}
+	return m
+}()
+
+func (v *validator) areaRef(id, path string) {
+	if id == "" {
+		v.bad(CodeMissingField, path, "area_id is required")
+		return
+	}
+	if ac, ok := v.refs.(AreaChecker); !ok || !v.exist("area", id, ac.AreaExists) {
+		v.refFail(path, "area", id)
+	}
+}
+
+// brightnessStep checks a brightness_step action: a step, and a light (or
+// light group) or a room.
+func (v *validator) brightnessStep(n *Node, path string) {
+	if n.Step == 0 || n.Step < -MaxBrightnessStep || n.Step > MaxBrightnessStep {
+		v.bad(CodeInvalidValue, path+".step", "step must be between -%d and %d, not 0", MaxBrightnessStep, MaxBrightnessStep)
+	}
+	switch {
+	case n.AreaID != "" && n.CapabilityID != "":
+		v.bad(CodeInvalidValue, path+".area_id", "capability_id and area_id exclude each other")
+	case n.AreaID != "":
+		v.areaRef(n.AreaID, path+".area_id")
+	default:
+		// A group of lights and switches has the type switch; its lights
+		// are the ones that step (at run time).
+		if info, ok := v.capabilityGuard(n.CapabilityID, path+".capability_id"); ok &&
+			info.Type != "" && info.Type != string(devices.CapLight) && info.Type != string(devices.CapSwitch) {
+			v.bad(CodeInvalidValue, path+".capability_id", "brightness_step needs a light or a group of lights, not %s", info.Type)
+		}
+	}
+}
+
 func (v *validator) command(n *Node, path string) {
+	if n.AreaID != "" {
+		// All lights of a room: only what a light accepts.
+		switch {
+		case n.CapabilityID != "":
+			v.bad(CodeInvalidValue, path+".area_id", "capability_id and area_id exclude each other")
+		case n.Name == "":
+			v.bad(CodeMissingField, path+".name", "command name is required")
+		case !lightCommands[n.Name]:
+			v.bad(CodeInvalidValue, path+".name", "a command on the lights of a room must be a light command, not %q", n.Name)
+		}
+		if a := bytes.TrimSpace(n.Args); len(a) > 0 && !bytes.Equal(a, []byte("null")) && a[0] != '{' {
+			v.bad(CodeInvalidValue, path+".args", "args must be an object")
+		}
+		v.areaRef(n.AreaID, path+".area_id")
+		return
+	}
 	if n.CapabilityID == "" {
 		v.bad(CodeMissingField, path+".capability_id", "capability_id is required")
 		return
@@ -946,16 +1018,27 @@ func (v *validator) command(n *Node, path string) {
 	if a := bytes.TrimSpace(n.Args); len(a) > 0 && !bytes.Equal(a, []byte("null")) && a[0] != '{' {
 		v.bad(CodeInvalidValue, path+".args", "args must be an object")
 	}
-	info, ok := v.capability(n.CapabilityID)
+	v.capabilityGuard(n.CapabilityID, path+".capability_id")
+}
+
+// capabilityGuard checks a capability a rule commands: it exists, is not PIN
+// protected, and is security relevant only for a rule that is allowed to.
+func (v *validator) capabilityGuard(id, path string) (CapInfo, bool) {
+	if id == "" {
+		v.bad(CodeMissingField, path, "capability_id is required")
+		return CapInfo{}, false
+	}
+	info, ok := v.capability(id)
 	if !ok {
-		v.refFail(path+".capability_id", "capability", n.CapabilityID)
-		return
+		v.refFail(path, "capability", id)
+		return CapInfo{}, false
 	}
 	if info.RequirePIN {
-		v.bad(CodePinProtected, path+".capability_id", "capability %s is protected by a PIN; rules never command it", n.CapabilityID)
+		v.bad(CodePinProtected, path, "capability %s is protected by a PIN; rules never command it", id)
 	} else if info.SecurityRelevant && !v.a.AllowSecurity {
-		v.bad(CodeSecurityNotAllow, path+".capability_id", "capability %s is security relevant; the rule needs allow_security", n.CapabilityID)
+		v.bad(CodeSecurityNotAllow, path, "capability %s is security relevant; the rule needs allow_security", id)
 	}
+	return info, true
 }
 
 // Reference lookups, memoised per Validate call. A lookup error ends

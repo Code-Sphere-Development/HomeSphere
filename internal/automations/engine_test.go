@@ -109,6 +109,7 @@ type simDispatcher struct {
 	reg   *devices.Registry
 	clock *engineClock
 	calls []string // "ext:command"
+	sent  []string // "ext:command" with the arguments, e.g. "k1:set_brightness map[value:75]"
 	// hang, if set, makes Dispatch signal entered and block until ctx ends.
 	hang    bool
 	entered chan struct{}
@@ -117,6 +118,7 @@ type simDispatcher struct {
 func (d *simDispatcher) Dispatch(ctx context.Context, pluginID, ext string, cmd devices.Command) error {
 	d.mu.Lock()
 	d.calls = append(d.calls, ext+":"+cmd.Name)
+	d.sent = append(d.sent, ext+":"+cmd.Name+" "+fmt.Sprint(cmd.Args))
 	hang, entered := d.hang, d.entered
 	d.mu.Unlock()
 	if hang {
@@ -134,6 +136,15 @@ func (d *simDispatcher) Dispatch(ctx context.Context, pluginID, ext string, cmd 
 		return nil
 	}
 	return d.reg.ApplyStateFromPlugin(ctx, pluginID, ext, devices.AvailAvailable, "", json.RawMessage(rep), d.clock.Now())
+}
+
+// takenWithArgs is taken with the arguments of each command.
+func (d *simDispatcher) takenWithArgs() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := d.sent
+	d.sent, d.calls = nil, nil
+	return out
 }
 
 func (d *simDispatcher) taken() []string {

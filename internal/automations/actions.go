@@ -160,7 +160,12 @@ func (r *runner) actions(ctx context.Context, list []Node, path string) bool {
 
 func (r *runner) action(ctx context.Context, n *Node, path string) bool {
 	switch n.Type {
+	case "brightness_step":
+		return !r.brightnessStep(ctx, n, path) && !n.ContinueOnError
 	case "command":
+		if n.AreaID != "" {
+			return !r.areaCommand(ctx, n, path) && !n.ContinueOnError
+		}
 		args, err := decodeArgs(n.Args)
 		if err != nil {
 			r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonInvalid, CapabilityID: n.CapabilityID, Error: err.Error()})

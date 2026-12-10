@@ -1284,6 +1284,22 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
   `command_unconfirmed` (sie werden nie „gelöst“); „Warten auf“ kennt keine Dauer. Nach einem Neustart des Kerns laufen
   wartende Zeiten nicht weiter (wie bei „Gerätezustand“ mit Dauer).
 
+- **Relative Helligkeit und Räume als Ziel:** Die Aktion „Helligkeit ändern (relativ)“
+  (`{"type":"brightness_step","capability_id":"…","step":-20}`, `step` ganzzahlig von −100 bis 100, nicht 0) rechnet
+  vom **aktuellen** Wert jedes Lichts: ein ausgeschaltetes zählt als 0 %, ein eingeschaltetes ohne gemeldete Helligkeit als
+  100 %; das Ergebnis wird auf 0 bis 100 begrenzt, 0 schaltet das Licht aus (`turn_off`), alles darüber wird als
+  `set_brightness` gesendet; ändert sich nichts (schon ganz hell oder aus), wird nichts gesendet (Schritt „übersprungen:
+  schon richtig“). Ziel ist ein Licht, eine **Lichtgruppe** (jedes Mitglied geht von seiner eigenen Helligkeit aus) oder mit
+  `"area_id":"…"` **alle Lichter eines Raums**. Mit `area_id` statt `capability_id` kann auch die Aktion „Gerät steuern“
+  alle Lichter eines Raums schalten (`turn_on`, `turn_off`, `toggle`, `set_brightness`, `set_color_temp`, `set_color`);
+  Zielregeln einer Zustandsregel bleiben eine einzelne Fähigkeit. Räume zählen nur die Lichter selbst (keine Gruppen, keine
+  Steckdosen, deaktivierte Geräte nicht). Jedes Licht geht den normalen Befehlsweg: Rechte des Besitzers, erneute
+  Sicherheits- und PIN-Prüfung, Handbefehl-Sperre, Hin-und-her-Erkennung und Protokoll (Schritte `actions[n].targets[i]`).
+  Lichter, die der Besitzer nicht sehen darf, werden übergangen, ohne dass das Protokoll sie nennt; solche, die er nur sehen
+  darf, erscheinen als „übersprungen“; findet sich gar kein Licht, ist der Schritt „übersprungen: kein Licht, das der
+  Besitzer steuern darf“ (`no_target`) und die Regel läuft weiter. Der Geräte-Befehlssatz (Plugins, SDK-Vertrag) bleibt
+  unverändert: der Kern rechnet vor dem Senden auf `set_brightness` um.
+
 ### Standard-Regeln
 
 Beim Start legt der Kern fünf Regeln an: Wasserleck, verstummte Geräte, schwache Batterien, Massenausfall und offene
@@ -1540,6 +1556,10 @@ nichts verändert, und HA-Automationen laufen dort weiter.
   übernehmen, dann die Regel, die sie schaltet); sonst eine Lücke `unknown_entity`. `turn_off` mit `stop_actions: false`,
   `automation.trigger` und andere Daten fallen als Lücke weg. Der Besitzer der importierten Regel (der Importierende)
   ist Administrator.
+- **Relative Helligkeit:** `light.turn_on` mit `brightness_step_pct` (oder `brightness_step`, 0 bis 255, auf Prozent
+  umgerechnet) wird zur Aktion „Helligkeit ändern (relativ)“; Werte außerhalb von −100 bis 100, 0, die Kombination mit
+  `brightness_pct` und Vorlagen fallen als Lücke weg. Ziele per `area_id` (Raum) bleiben eine Lücke (`target_scope`): HA-Räume
+  lassen sich nicht automatisch HomeSphere-Räumen zuordnen, die Aktion legt man von Hand an.
 - **Zahlen und Dauer:** `input_number.set_value` wird zu `set_value` auf der Zahl, wenn die Brücke die Entität als Gerät
   kennt; `state … to: unavailable` mit `for` wird zum Auslöser „Erreichbarkeit“ mit Dauer (`for_seconds`). `timer.*`-Aufrufe
   gibt es als Lücke (`unsupported_service`): Timer-Helfer lassen sich nicht automatisch zuordnen, die Aktion „Timer

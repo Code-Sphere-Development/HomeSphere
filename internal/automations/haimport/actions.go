@@ -291,7 +291,11 @@ func (t *translator) serviceCall(m map[string]any, svc, path string, depth int) 
 		}
 		for _, cmd := range cmds {
 			n := automations.Node{Type: "command", CapabilityID: c.ID, Name: cmd.name}
-			if len(cmd.args) > 0 {
+			if cmd.name == "brightness_step" {
+				// Relative brightness is an action of its own.
+				v, _ := cmd.args["value"].(float64)
+				n = automations.Node{Type: "brightness_step", CapabilityID: c.ID, Step: int(v)}
+			} else if len(cmd.args) > 0 {
 				n.Args, _ = json.Marshal(cmd.args)
 			}
 			out = append(out, t.one(path, n)...)

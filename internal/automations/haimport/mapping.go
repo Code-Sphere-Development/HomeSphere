@@ -185,6 +185,10 @@ func lightOn(data map[string]any, used map[string]bool) ([]serviceCmd, error) {
 		}
 		out = append(out, serviceCmd{name: "set_color", args: map[string]any{"rgb": hex}})
 	}
+	step, okStep, err := brightnessStep(data, used)
+	if err != nil {
+		return nil, err
+	}
 	pct, okPct, err := numData(data, "brightness_pct", used)
 	if err != nil {
 		return nil, err
@@ -204,10 +208,42 @@ func lightOn(data map[string]any, used map[string]bool) ([]serviceCmd, error) {
 		}
 		out = append(out, serviceCmd{name: "set_brightness", args: map[string]any{"value": math.Round(pct)}})
 	}
+	if okStep {
+		if okPct {
+			return nil, fmt.Errorf("brightness_step with brightness: not both")
+		}
+		out = append(out, serviceCmd{name: "brightness_step", args: map[string]any{"value": step}})
+	}
 	if len(out) == 0 {
 		out = []serviceCmd{{name: "turn_on"}}
 	}
 	return out, nil
+}
+
+// brightnessStep reads brightness_step_pct (percent points) or brightness_step
+// (0 to 255 steps, scaled to percent) as whole percent points, -100 to 100.
+func brightnessStep(data map[string]any, used map[string]bool) (step float64, ok bool, err error) {
+	pct, okPct, err := numData(data, "brightness_step_pct", used)
+	if err != nil {
+		return 0, false, err
+	}
+	raw, okRaw, err := numData(data, "brightness_step", used)
+	if err != nil {
+		return 0, false, err
+	}
+	switch {
+	case okPct && okRaw:
+		return 0, false, fmt.Errorf("brightness_step_pct and brightness_step: not both")
+	case okRaw:
+		pct, okPct = raw*100/255, true
+	case !okPct:
+		return 0, false, nil
+	}
+	step = math.Round(pct)
+	if step == 0 || step < -100 || step > 100 {
+		return 0, false, fmt.Errorf("brightness_step: out of range or no change")
+	}
+	return step, true, nil
 }
 
 func rgbHex(v any) (string, bool) {
