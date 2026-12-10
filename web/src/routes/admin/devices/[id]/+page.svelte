@@ -20,6 +20,7 @@
   import { createCapabilityWatcher } from '$lib/live';
   import { onAccessChanged, onDeviceChanged, onReconnected } from '$lib/ws';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
+  import { orderBySize } from '$lib/admin/capOrder';
   import ReducedAccessView from '$lib/components/admin/ReducedAccess.svelte';
 
   const id = $derived(page.params.id ?? '');
@@ -83,7 +84,8 @@
     return v ? (v.commands ?? []).length > 0 : !readOnlyTypes.has(cap.type);
   };
   const active = $derived((device?.capabilities ?? []).filter((c) => !c.disabled));
-  const controls = $derived(active.filter(isControl));
+  // Cards of a similar height side by side (see orderBySize); sensors are all compact.
+  const controls = $derived(orderBySize(active.filter(isControl)));
   const sensors = $derived(active.filter((c) => !isControl(c)));
   // Disabled capabilities: only here, below the others; everywhere else they are hidden.
   const disabled = $derived((device?.capabilities ?? []).filter((c) => c.disabled));
@@ -421,6 +423,9 @@
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
     gap: var(--space-3);
     margin-bottom: 1rem;
+    /* A card keeps its own height: next to a tall card (vacuum, select) a
+       switch must not stretch to the height of the row. */
+    align-items: start;
   }
   /* Deleting sits apart from cancel and save, at the start of the row. */
   .actions .delete {
