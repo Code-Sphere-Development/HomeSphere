@@ -215,15 +215,27 @@ test('default style keeps the range slider of a two-row light and has no fill', 
   expect(container.querySelector('.fill')).toBeNull();
 });
 
-test('climate: warm while heating, plain otherwise, also on one row', () => {
-  const heating = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 19, target_temperature: 22 }), {}, { size: { w: 4, h: 2 } }).props);
-  expect(heating.container.querySelector('.tile.warm')).toBeTruthy();
-  cleanup();
-  const idle = render(Climate, setup(thermostat({ mode: 'heat', hvac_action: 'idle', current_temperature: 19, target_temperature: 22 }), {}, { size: { w: 4, h: 2 } }).props);
-  expect(idle.container.querySelector('.tile.warm')).toBeNull();
-  cleanup();
-  const oneRow = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 19, target_temperature: 22 })).props);
-  expect(oneRow.container.querySelector('.tile.warm')).toBeTruthy();
+test('climate: tinted only with active_color AND while heating, in every size alike', () => {
+  const cfg = { active_color: 'orange' };
+  for (const size of [{ w: 4, h: 2 }, { w: 4, h: 1 }, { w: 2, h: 1 }]) {
+    const heating = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 19, target_temperature: 22 }), cfg, { size }).props);
+    expect(heating.container.querySelector('.tile.warm')).toBeTruthy();
+    cleanup();
+    const idle = render(Climate, setup(thermostat({ mode: 'heat', hvac_action: 'idle', current_temperature: 19, target_temperature: 22 }), cfg, { size }).props);
+    expect(idle.container.querySelector('.tile.warm')).toBeNull();
+    cleanup();
+    const plain = render(Climate, setup(thermostat({ mode: 'heat', hvac_action: 'heating', current_temperature: 19, target_temperature: 22 }), {}, { size }).props);
+    expect(plain.container.querySelector('.tile.warm')).toBeNull();
+    cleanup();
+  }
+});
+
+test('climate in one row: normal card look (bold state line, "Soll" label, "…" kept), the frame decides the corners', () => {
+  const { container } = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 19, target_temperature: 22 }), {}, { size: { w: 4, h: 1 } }).props);
+  expect(container.querySelector('.tile')?.getAttribute('data-scale')).toBe('l');
+  expect(container.querySelector('.tile.row')).toBeTruthy();
+  expect(container.querySelector('.target .label')?.textContent).toBe('Soll');
+  expect(container.querySelector('button.more')).toBeTruthy();
 });
 
 test('climate pill: one row with − and + inline, target changes by a step', async () => {
@@ -243,8 +255,8 @@ test('climate vertical in one row stays the plain tile (as before)', () => {
   expect(container.querySelector('.adjust')).toBeNull();
 });
 
-test('climate one row: + raises the target; the hidden "..." is marked nomore up to three cells', async () => {
-  const { props, command } = setup(thermostat({ mode: 'heat', current_temperature: 20, target_temperature: 22 }), {}, { size: { w: 3, h: 1 } });
+test('climate one row: + raises the target; the hidden "..." is marked nomore only for two cells', async () => {
+  const { props, command } = setup(thermostat({ mode: 'heat', current_temperature: 20, target_temperature: 22 }), {}, { size: { w: 2, h: 1 } });
   const { container } = render(Climate, props);
   expect(container.querySelector('.tile.nomore')).toBeTruthy();
   await fireEvent.click(container.querySelectorAll('.adjust button')[1]);
@@ -252,6 +264,15 @@ test('climate one row: + raises the target; the hidden "..." is marked nomore up
   cleanup();
   const wide = render(Climate, setup(thermostat({ mode: 'heat', target_temperature: 22 }), {}, { size: { w: 4, h: 1 } }).props);
   expect(wide.container.querySelector('.tile.nomore')).toBeNull();
+  cleanup();
+  const three = render(Climate, setup(thermostat({ mode: 'heat', target_temperature: 22 }), {}, { size: { w: 3, h: 1 } }).props);
+  expect(three.container.querySelector('.tile.nomore')).toBeNull();
+});
+
+test('climate one row: the target number stays in the DOM (visually hidden when narrow) and the "…" keeps its place', () => {
+  const { container } = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 20, target_temperature: 22 }), { show_state: false }, { size: { w: 3, h: 1 } }).props);
+  expect(container.querySelector('.adjust .target')?.textContent).toContain('22');
+  expect(container.querySelector('.tile.row:not(.nomore) button.more')).toBeTruthy();
 });
 
 test('default-style light: the fill is only shown, no drag or arrow keys; the level is clamped', async () => {

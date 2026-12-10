@@ -71,7 +71,7 @@
     warm?: boolean;
     /** Colour of the active state (`active_color`); amber is the default look. */
     accent?: string;
-    /** One-row layout (symbol, name, trailing controls) without the pill rounding of the frame. */
+    /** One-row layout (symbol, name, trailing controls) in the normal tile look: the frame keeps its corners, the "…" sits top right with room reserved for it. */
     row?: boolean;
     /** Hide the symbol circle (a very narrow row needs the room). */
     nosym?: boolean;
@@ -193,6 +193,7 @@
 <div
   class="tile"
   class:pill={pill || row}
+  class:row
   class:vertical
   class:nosym
   class:nomore
@@ -532,11 +533,11 @@
 
   /* ---- warm: a thermostat that is heating (accent border and tint, the word says it too) ---- */
   .warm {
-    background: color-mix(in srgb, var(--color-tile-orange) 14%, var(--color-surface-raised));
+    background: color-mix(in srgb, var(--color-tile-orange) 14%, var(--dash-card-inner, var(--color-surface-raised)));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-tile-orange) 60%, transparent);
   }
   .tile.warm[data-accent] {
-    background: color-mix(in srgb, var(--color-on) 14%, var(--color-surface-raised));
+    background: color-mix(in srgb, var(--color-on) 14%, var(--dash-card-inner, var(--color-surface-raised)));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on) 60%, transparent);
   }
   .tile.warm[data-accent] .sym {
@@ -696,6 +697,20 @@
       opacity: 1;
       pointer-events: auto;
     }
+  }
+  /* ---- row: a one-row tile in the normal look (not a pill): the "…" stays top right like on every tile, the controls leave it room ---- */
+  .pill.row .more {
+    position: absolute;
+    top: 0;
+    right: 0;
+    /* hit area 2rem (32px, above the 24px WCAG minimum) = the room the controls reserve on the right */
+    width: 2rem;
+    height: 2rem;
+    margin: 0;
+    border-radius: 0 var(--radius-l) 0 var(--radius-m);
+  }
+  .pill.row:not(.nomore) .extra.trail {
+    padding-right: 2rem;
   }
   /* A pill tall enough and without a state line: the name may take two lines (smaller when narrow). */
   @container (min-height: 3.25rem) {
